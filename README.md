@@ -45,7 +45,7 @@ npm run world:validate
 
 The realtime layer intentionally uses no paid coordination service. Vercel WebSockets are pinned to individual function instances, so players only see other players connected to the same instance. Presence and chat are therefore best-effort rather than one guaranteed global room. Function duration limits can close sockets; the client reconnects automatically.
 
-`vite dev` and `vite preview` do not serve `/api/realtime`; local browser smoke tests degrade offline unless the endpoint is run through Vercel or the realtime verifier.
+`vite dev` and `vite preview` do not serve `/api/realtime`; plain local builds therefore stay intentionally offline instead of repeatedly failing a WebSocket handshake. Vercel builds enable the endpoint automatically through the `VERCEL` build environment, and local realtime behavior can still be proven with `node scripts/verify-realtime.mjs`.
 
 ## Attribution and disclaimer
 

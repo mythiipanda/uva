@@ -44,6 +44,9 @@ function compressedWorldPackPlugin(): Plugin {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), compressedWorldPackPlugin()],
+  define: {
+    "import.meta.env.VITE_UVA_REALTIME": JSON.stringify(process.env.VERCEL === "1" ? "1" : "0"),
+  },
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "./src"),

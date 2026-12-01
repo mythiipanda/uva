@@ -616,10 +616,15 @@ export class GameEngine {
     this.controller?.setGlideUnlocked(view.unlockedGlide);
   }
 
-  /** Connects only while online mode is wanted and the world is loaded;
-   * anything else leaves the game strictly single-player. */
+  /** Connects only while online mode is wanted, the world is loaded, and the
+   * build or explicit test socket exposes a realtime endpoint. Plain Vite
+   * previews cannot upgrade `/api/realtime`, so they remain strictly offline. */
   private syncRealtime(): void {
-    if (this.onlineWanted && this.systems !== null && !this.disposed) {
+    const endpointAvailable =
+      this.engineOptions.realtimeUrl !== undefined ||
+      this.engineOptions.createSocket !== undefined ||
+      import.meta.env.VITE_UVA_REALTIME === "1";
+    if (this.onlineWanted && endpointAvailable && this.systems !== null && !this.disposed) {
       if (!this.net) this.openRealtime();
     } else if (this.net) {
       this.closeRealtime();
