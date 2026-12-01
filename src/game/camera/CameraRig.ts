@@ -38,7 +38,6 @@ export function createCameraRig(camera: THREE.PerspectiveCamera, options: Camera
   let shakeTime = 0;
   const eye = new THREE.Vector3();
   const look = new THREE.Vector3();
-  const ahead = new THREE.Vector3();
 
   camera.rotation.order = "YXZ";
 
@@ -108,8 +107,7 @@ export function createCameraRig(camera: THREE.PerspectiveCamera, options: Camera
 
       camera.position.set(cameraX, cameraY, cameraZ);
       look.set(eye.x + lookX * 1.8, eye.y + lookY * 1.8, eye.z + lookZ * 1.8);
-      ahead.copy(look);
-      camera.lookAt(ahead);
+      camera.lookAt(look);
     },
 
     setFirstPerson(value: boolean): void {
