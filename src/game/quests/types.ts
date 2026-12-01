@@ -1,6 +1,6 @@
-import type { GameClock } from "@/game/events/types";
-import type { QuestProgress } from "@/types/game";
-import type { PersistedGameplay } from "@/game/persistence/types";
+import type { GameClock } from "../events/types.js";
+import type { QuestProgress } from "../../types/game.js";
+import type { PersistedGameplay } from "../persistence/types.js";
 
 export type { GameClock };
 

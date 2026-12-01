@@ -1,4 +1,4 @@
-import type { GameplayEvent } from "@/game/quests/types";
+import type { GameplayEvent } from "../game/quests/types.js";
 
 export type AppMode = "boot" | "menu" | "playing" | "paused" | "customizing" | "map";
 export type MovementMode = "grounded" | "jumping" | "gliding" | "grappling" | "riding";

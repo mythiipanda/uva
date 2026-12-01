@@ -1,4 +1,4 @@
-import type { ClientRealtimeMessage } from "../../types/realtime";
+import type { ClientRealtimeMessage } from "../../types/realtime.js";
 
 export interface RateLimitRule {
   capacity: number;

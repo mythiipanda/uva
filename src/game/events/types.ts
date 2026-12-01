@@ -1,5 +1,5 @@
-import type { Season } from "@/types/game";
-import type { WorldSnapshot } from "@/types/world";
+import type { Season } from "../../types/game.js";
+import type { WorldSnapshot } from "../../types/world.js";
 
 /**
  * The slice of a WorldSnapshot that gameplay systems read. WorldSnapshot

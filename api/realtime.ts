@@ -2,14 +2,14 @@ import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import http from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
-import type { PlayerCustomization, PlayerTransform } from "../src/types/game";
-import type { ClientRealtimeMessage, PlayerIdentity, ServerRealtimeMessage } from "../src/types/realtime";
+import type { PlayerCustomization, PlayerTransform } from "../src/types/game.js";
+import type { ClientRealtimeMessage, PlayerIdentity, ServerRealtimeMessage } from "../src/types/realtime.js";
 import {
   REALTIME_MAX_CLIENTS_PER_INSTANCE,
   REALTIME_MAX_CLIENT_MESSAGE_BYTES,
   validateClientRealtimeMessage,
-} from "../src/game/net/protocol";
-import { MessageRateLimiter } from "../src/game/net/rate-limit";
+} from "../src/game/net/protocol.js";
+import { MessageRateLimiter } from "../src/game/net/rate-limit.js";
 
 interface ClientState {
   socket: WebSocket;
