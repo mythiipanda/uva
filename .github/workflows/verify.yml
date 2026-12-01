@@ -1,0 +1,22 @@
+name: verify
+
+on:
+  push:
+    branches: [main, feature/uva-simulator]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run verify
+      - run: node scripts/verify-realtime.mjs
+      - run: npx playwright install chromium --with-deps
+      - run: npx vite preview --host 127.0.0.1 --port 4173 --strictPort > /tmp/uva-preview.log 2>&1 &
+      - run: node scripts/smoke-shots.mjs http://127.0.0.1:4173 .artifacts/ci-smoke
