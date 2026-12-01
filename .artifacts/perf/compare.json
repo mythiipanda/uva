@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "kind": "uva-perf-comparison",
-  "generatedAt": "2026-12-01T20:16:31.097Z",
+  "generatedAt": "2026-12-01T20:30:13.698Z",
   "status": "mixed",
   "baseline": {
     "path": ".artifacts/perf/baseline.json",
@@ -9,9 +9,9 @@
     "gitSha": "0ae5fe987aa3e8cdb044d5083ae3508b191f9090"
   },
   "candidate": {
-    "path": ".artifacts/perf/2026-12-01T20-15-44-199Z-compare.json",
-    "generatedAt": "2026-12-01T20:15:44.199Z",
-    "gitSha": "ceb99418936149e3fecb16aa7671e69e8469ab7a"
+    "path": ".artifacts/perf/2026-12-01T20-29-28-401Z-compare.json",
+    "generatedAt": "2026-12-01T20:29:28.401Z",
+    "gitSha": "d1ad7c2055eb0a5d3e9b7aad398e659bf614800d"
   },
   "metrics": [
     {
@@ -57,9 +57,9 @@
       "direction": "lower",
       "noiseFloor": 1,
       "baseline": 143,
-      "candidate": 290,
-      "delta": 147,
-      "percentDelta": 102.79720279720279,
+      "candidate": 287,
+      "delta": 144,
+      "percentDelta": 100.69930069930071,
       "verdict": "regression"
     },
     {
@@ -69,9 +69,9 @@
       "direction": "lower",
       "noiseFloor": 524288,
       "baseline": 16925996,
-      "candidate": 20351240,
-      "delta": 3425244,
-      "percentDelta": 20.236587554434017,
+      "candidate": 20163320,
+      "delta": 3237324,
+      "percentDelta": 19.126342697942267,
       "verdict": "regression"
     },
     {
@@ -81,9 +81,9 @@
       "direction": "lower",
       "noiseFloor": 150,
       "baseline": 281.5,
-      "candidate": 371,
-      "delta": 89.5,
-      "percentDelta": 31.793960923623445,
+      "candidate": 336.59999999403954,
+      "delta": 55.099999994039536,
+      "percentDelta": 19.573712253655252,
       "verdict": "unchanged"
     },
     {
@@ -93,9 +93,9 @@
       "direction": "lower",
       "noiseFloor": 1024,
       "baseline": 934241,
-      "candidate": 837608,
-      "delta": -96633,
-      "percentDelta": -10.343476683211291,
+      "candidate": 833312,
+      "delta": -100929,
+      "percentDelta": -10.80331520453502,
       "verdict": "improvement"
     },
     {
@@ -105,21 +105,21 @@
       "direction": "lower",
       "noiseFloor": 0,
       "baseline": 1,
-      "candidate": 6,
-      "delta": 5,
-      "percentDelta": 500,
-      "verdict": "regression"
+      "candidate": 0,
+      "delta": -1,
+      "percentDelta": -100,
+      "verdict": "improvement"
     }
   ],
   "regressions": [
     "Long tasks",
-    "Used JS heap",
-    "Console errors"
+    "Used JS heap"
   ],
   "improvements": [
     "Median frame time",
     "P95 frame time",
     "Median FPS",
-    "Encoded network bytes"
+    "Encoded network bytes",
+    "Console errors"
   ]
 }
