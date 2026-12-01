@@ -1,5 +1,5 @@
-import { AnimatePresence } from "motion/react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { AnimatePresence, MotionConfig } from "motion/react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { AnimatedToastStack, useAnimatedToastStack } from "@/components/motion/animated-toast-stack";
 import { confetti } from "@/components/motion/confetti";
 import { InterfaceProvider } from "@/lib/context";
@@ -67,16 +67,23 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
   const phase = useInterfaceStore((s) => s.phase);
   const overlay = useInterfaceStore((s) => s.overlay);
   const soundOn = useInterfaceStore((s) => s.settings.sound);
+  const reducedMotion = useInterfaceStore((s) => s.settings.reducedMotion);
+  const worldError = useInterfaceStore((s) => s.worldError);
   const { toasts, showToast, dismissToast, pause, resume } = useAnimatedToastStack({
     limit: 4,
   });
   const [bootProgress, setBootProgress] = useState(0);
+  const fetchFraction = useRef(0);
   const networkToastSeen = useRef(new Set<string>());
 
   // World data: the shell owns the fetch so the engine sees a ready world.
-  useEffect(() => {
+  // The stream reports real byte fractions for the veil's progress bar.
+  const loadWorld = useCallback(() => {
     let cancelled = false;
-    loadWorldData()
+    fetchFraction.current = 0;
+    loadWorldData((fraction) => {
+      fetchFraction.current = fraction;
+    })
       .then(({ world }) => {
         if (!cancelled) useInterfaceStore.getState().setWorld(world);
       })
@@ -87,18 +94,42 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
       cancelled = true;
     };
   }, []);
+  useEffect(() => loadWorld(), [loadWorld]);
 
-  // Boot veil: ease toward done, hold a minimum beat, then lift.
+  const retryWorld = useCallback(() => {
+    useInterfaceStore.getState().setWorld(null, false);
+    setBootProgress(0);
+    loadWorld();
+  }, [loadWorld]);
+
+  // Boot veil: real fetch bytes fill most of the bar, the reveal beat the
+  // rest. State moves only per whole percent — the bar itself smooths on
+  // the compositor, so boot never renders per frame.
   useEffect(() => {
     if (phase !== "boot") return;
     let raf = 0;
+    let shown = 0;
+    let lastPct = -1;
     const t0 = performance.now();
     const tick = (t: number) => {
       const { world, worldError, bootDone } = useInterfaceStore.getState();
-      const ready = world !== null || worldError;
-      const target = ready ? 1 : 0.8;
-      setBootProgress((p) => p + (target - p) * 0.08);
-      if (ready && t - t0 > BOOT_MIN_MS) {
+      if (worldError) {
+        // Bar frozen behind the veil's error state; keep ticking so a retry
+        // picks the loop back up without remounting the effect.
+        raf = requestAnimationFrame(tick);
+        return;
+      }
+      const ready = world !== null;
+      const target = ready ? 1 : Math.min(0.94, 0.08 + fetchFraction.current * 0.86);
+      shown += (target - shown) * 0.08;
+      const pct = Math.round(shown * 100);
+      if (pct !== lastPct) {
+        lastPct = pct;
+        setBootProgress(pct / 100);
+      }
+      if (ready && t - t0 > BOOT_MIN_MS && shown > 0.98) {
+        lastPct = 100;
+        setBootProgress(1);
         bootDone();
         return;
       }
@@ -216,6 +247,7 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
   }, [driver]);
 
   return (
+    <MotionConfig reducedMotion={reducedMotion ? "always" : "user"}>
     <SoundProvider enabled={soundOn}>
       <InterfaceProvider value={driver}>
         <div className="uva-app">
@@ -258,7 +290,15 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
           </AnimatePresence>
 
           <AnimatePresence>
-            {phase === "boot" ? <BootVeil key="boot" progress={bootProgress} /> : null}
+            {phase === "boot" ? (
+              <BootVeil
+                key="boot"
+                progress={bootProgress}
+                failed={worldError}
+                onRetry={retryWorld}
+                onSkip={() => useInterfaceStore.getState().bootDone()}
+              />
+            ) : null}
           </AnimatePresence>
         </div>
       </InterfaceProvider>
@@ -273,5 +313,6 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
         fixed
       />
     </SoundProvider>
+    </MotionConfig>
   );
 }

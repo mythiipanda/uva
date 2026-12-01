@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { parsePersistedSlice } from "../src/lib/persistence";
 import { useInterfaceStore } from "../src/lib/store";
+import { BOOT_STAGES, bootStageFor } from "../src/ui/boot";
 import type { GameSnapshot } from "../src/types/game";
 
 function snapshot(patch: Partial<GameSnapshot> = {}): GameSnapshot {
@@ -37,6 +38,17 @@ function snapshot(patch: Partial<GameSnapshot> = {}): GameSnapshot {
     ...patch,
   };
 }
+
+describe("bootStageFor", () => {
+  it("walks the fetch/build/reveal stages in order and never blanks", () => {
+    expect(bootStageFor(0)).toBe(BOOT_STAGES[0]!.label);
+    expect(bootStageFor(0.5)).toBe(BOOT_STAGES[0]!.label);
+    expect(bootStageFor(0.72)).toBe(BOOT_STAGES[1]!.label);
+    expect(bootStageFor(0.9)).toBe(BOOT_STAGES[1]!.label);
+    expect(bootStageFor(0.97)).toBe(BOOT_STAGES[2]!.label);
+    expect(bootStageFor(1)).toBe(BOOT_STAGES[2]!.label);
+  });
+});
 
 describe("parsePersistedSlice", () => {
   it("drops non-object input entirely", () => {

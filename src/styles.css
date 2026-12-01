@@ -26,6 +26,7 @@
   --animate-flicker: flicker 4s ease-in-out infinite;
   --animate-boot-bar: boot-bar 1.4s var(--ease-in-out) infinite;
   --animate-serene: serene 8s ease-in-out infinite;
+  --animate-keypulse: keypulse 2.4s ease-in-out infinite;
 
   @keyframes flicker {
     0%, 100% { opacity: 0.55; }
@@ -38,6 +39,10 @@
   @keyframes serene {
     0%, 100% { transform: translateY(0); }
     50% { transform: translateY(-4px); }
+  }
+  @keyframes keypulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgb(229 114 0 / 0.5); }
+    50% { box-shadow: 0 0 0 6px rgb(229 114 0 / 0); }
   }
 }
 
@@ -184,6 +189,27 @@ canvas {
 }
 .press:active {
   transform: scale(0.97);
+}
+
+/* On-screen controls hold deeper than a tap: scale down and take an orange
+   tint so a held sprint/jump reads at a glance. */
+.touch-ctl {
+  transition:
+    transform 120ms var(--ease-out),
+    background-color 120ms var(--ease-out),
+    border-color 120ms var(--ease-out);
+}
+.touch-ctl:active {
+  transform: scale(0.9);
+  background: rgb(229 114 0 / 0.18);
+  border-color: rgb(229 114 0 / 0.55);
+}
+
+/* Focus floor: controls that style their own ring keep it (utilities beat
+   :where()'s zero specificity); every other focusable surface gets one. */
+:where(button, [role="button"], [role="radio"], [role="switch"], a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 /* Engraved plaque: hairline double frame, archival glass, letterpress cap. */

@@ -2,7 +2,8 @@ import { motion } from "motion/react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
-/** Radio-row of engraved segments; the active one fills with orange. */
+/** Radio-row of engraved segments; the active one fills with orange.
+ * Roving tabindex + arrow keys, as a radiogroup expects. */
 export function Segmented<T extends string>({
   value,
   options,
@@ -14,9 +15,13 @@ export function Segmented<T extends string>({
   onChange: (value: T) => void;
   ariaLabel: string;
 }) {
+  const move = (from: number, step: number) => {
+    const next = (from + step + options.length) % options.length;
+    onChange(options[next]!.value);
+  };
   return (
     <div role="radiogroup" aria-label={ariaLabel} className="flex flex-wrap gap-1.5">
-      {options.map((option) => {
+      {options.map((option, index) => {
         const active = option.value === value;
         return (
           <button
@@ -25,7 +30,29 @@ export function Segmented<T extends string>({
             role="radio"
             aria-checked={active}
             aria-label={option.ariaLabel}
+            tabIndex={active ? 0 : -1}
             onClick={() => onChange(option.value)}
+            onKeyDown={(event) => {
+              const radios = event.currentTarget.parentElement?.querySelectorAll('[role="radio"]');
+              const focus = (i: number) => (radios?.[i] as HTMLElement | undefined)?.focus();
+              if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+                event.preventDefault();
+                move(index, 1);
+                focus((index + 1) % options.length);
+              } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+                event.preventDefault();
+                move(index, -1);
+                focus((index - 1 + options.length) % options.length);
+              } else if (event.key === "Home") {
+                event.preventDefault();
+                move(0, 0);
+                focus(0);
+              } else if (event.key === "End") {
+                event.preventDefault();
+                move(options.length - 1, 0);
+                focus(options.length - 1);
+              }
+            }}
             className={cn(
               "press relative inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors",
               active

@@ -1,4 +1,4 @@
-import { Keyboard, Map, Settings2, Shirt, Volume2, VolumeX } from "lucide-react";
+import { Keyboard, Map, Pause, Settings2, Shirt, Volume2, VolumeX } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { DynamicIsland, DynamicIslandView } from "@/components/motion/dynamic-island";
@@ -130,11 +130,27 @@ export function Hud() {
         </DynamicIsland>
       </div>
 
+      {/* Mobile pause chip: the island is desktop-only, so small screens
+          get their own way into the pause sheet. */}
+      <div className="safe-pt pointer-events-auto absolute left-1/2 top-3 -translate-x-1/2 sm:hidden">
+        <button
+          type="button"
+          aria-label="Pause"
+          onClick={() => {
+            openOverlay("pause");
+            send({ type: "pause" });
+          }}
+          className="press chip inline-flex h-9 w-9 items-center justify-center rounded-full text-parchment"
+        >
+          <Pause className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+
       {/* Objectives plaque */}
       <motion.div
         initial={{ opacity: 0, x: -12 }}
         animate={{ opacity: 1, x: 0 }}
-        className="safe-pl plaque pointer-events-auto absolute left-3 top-3 w-56 rounded-xl p-4 sm:left-4 sm:top-4"
+        className="safe-pl plaque pointer-events-auto absolute left-3 top-3 w-40 rounded-xl p-4 sm:left-4 sm:top-4 sm:w-56"
       >
         <p className="eyebrow text-uva-orange">Bucket list</p>
         <p className="mt-2 font-display text-3xl text-parchment">
@@ -181,9 +197,13 @@ export function Hud() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 6 }}
             className="safe-pb absolute bottom-24 left-1/2 -translate-x-1/2 sm:bottom-28"
+            role="status"
+            aria-live="polite"
           >
             <div className="plaque pointer-events-auto inline-flex items-center gap-2.5 rounded-full py-2 pl-3 pr-5">
-              <kbd className="chip rounded-lg px-2 py-0.5 text-xs font-black text-uva-orange">E</kbd>
+              <kbd className="animate-keypulse chip rounded-lg px-2 py-0.5 text-xs font-black text-uva-orange">
+                E
+              </kbd>
               <span className="text-sm font-semibold text-parchment">{prompt.label}</span>
             </div>
           </motion.div>

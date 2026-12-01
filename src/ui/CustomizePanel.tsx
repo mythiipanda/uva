@@ -129,7 +129,7 @@ export function CustomizePanel() {
           <div>
             <p className="eyebrow mb-3 text-parchment-dim">Hat</p>
             <div role="radiogroup" aria-label="Hat" className="grid grid-cols-2 gap-2">
-              {HAT_OPTIONS.map((hat) => {
+              {HAT_OPTIONS.map((hat, index) => {
                 const active = customization.hat === hat.id;
                 return (
                   <button
@@ -137,7 +137,23 @@ export function CustomizePanel() {
                     type="button"
                     role="radio"
                     aria-checked={active}
+                    tabIndex={active ? 0 : -1}
                     onClick={() => patch({ hat: hat.id })}
+                    onKeyDown={(event) => {
+                      const steps: Record<string, number> = {
+                        ArrowRight: 1,
+                        ArrowDown: 2,
+                        ArrowLeft: -1,
+                        ArrowUp: -2,
+                      };
+                      const step = steps[event.key];
+                      if (step === undefined) return;
+                      event.preventDefault();
+                      const next = (index + step + HAT_OPTIONS.length) % HAT_OPTIONS.length;
+                      patch({ hat: HAT_OPTIONS[next]!.id });
+                      (event.currentTarget.parentElement
+                        ?.querySelectorAll('[role="radio"]')[next] as HTMLElement | undefined)?.focus();
+                    }}
                     className={cn(
                       "press hover-lift rounded-xl border px-3 py-2.5 text-left text-sm font-semibold transition-colors",
                       active

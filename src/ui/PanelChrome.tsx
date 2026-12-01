@@ -1,7 +1,8 @@
 import { X } from "lucide-react";
 import { motion } from "motion/react";
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { SPRING_PANEL } from "@/lib/ease";
+import { useFocusTrap } from "@/lib/hooks/use-focus-trap";
 import { cn } from "@/lib/utils";
 
 /**
@@ -26,6 +27,12 @@ export function PanelChrome({
   panelClassName?: string;
   closeLabel?: string;
 }) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  // A modal surface: focus moves in on open, Tab cycles inside, and focus
+  // returns to whatever opened it on close. Escape stays with the shell's
+  // overlay stack, so it is deliberately not handled here.
+  useFocusTrap(true, panelRef);
+
   return (
     <motion.div
       role="dialog"
@@ -45,6 +52,8 @@ export function PanelChrome({
       }}
     >
       <motion.div
+        ref={panelRef}
+        tabIndex={-1}
         initial={{ opacity: 0, y: 18, scale: 0.985 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         exit={{ opacity: 0, y: 10, scale: 0.99 }}
