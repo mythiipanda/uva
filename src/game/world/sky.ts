@@ -305,7 +305,7 @@ export class SkyRig {
       if (h >= seg.start && h < seg.end) {
         const t = (h - seg.start) / (seg.end - seg.start);
         const next = seg.name === "dawn" ? "day" : seg.name === "day" ? "sunset" : seg.name === "sunset" ? "night" : "dawn";
-        const blendIn = smoothstep(clamp01(t * 2.5));
+        const blendIn = smoothstep(clamp01((t - 0.65) / 0.35));
         return { presetA: seg.name, presetB: next, t: blendIn };
       }
     }
