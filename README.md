@@ -2,20 +2,50 @@
 
 An unofficial, fan-made walkable browser model of the University of Virginia Grounds.
 
-The project is inspired by browser campus simulators, but uses an original implementation, OpenStreetMap-derived data, procedural geometry, and a lightweight Vercel WebSocket presence layer.
+The project uses an original Vite/React/Three.js implementation, real OpenStreetMap-derived Grounds data, procedural low-poly geometry, quests and secrets, and a lightweight Vercel WebSocket presence layer. It is inspired by browser campus simulators but is not affiliated with the University of Virginia.
 
-## Status
+## What is implemented
 
-Active construction. The current scaffold establishes the app shell, typed contracts, data pipeline boundary, realtime boundary, and verification scripts.
+- Walkable third-person UVA Grounds with 4,942 OSM-derived buildings, roads, paths, green areas, trees, and 29 curated landmarks
+- Desktop keyboard/mouse controls and mobile touch controls
+- Polished React interface with start menu, HUD, minimap, Grounds map, teleport palette, customization, settings, chat, toasts, and pause flow
+- Landmark bucket-list progression and persistent quest state
+- Seven Society hidden triggers, glide and foam-saber unlocks, timed runs, NPCs, and Beta Bridge repainting
+- Best-effort multiplayer presence, remote avatars, chat, emotes, and bridge-paint synchronization over Vercel-native WebSockets
+- Measured rendering optimizations: spatial chunking, LOD, static geometry merging, lower-density geometry, baked shadows, blob shadows, and compact world payloads
+- Reproducible unit, integration, realtime, browser, and performance verification
 
 ## Commands
 
 ```powershell
 npm install
 npm run dev
-npm run world:build
 npm run verify
+npm run perf -- --sample-ms=4000
+node scripts/verify-realtime.mjs
 ```
+
+World data maintenance:
+
+```powershell
+npm run world:build
+npm run world:validate
+```
+
+`world:build` can regenerate the derived data from cached or freshly fetched OpenStreetMap inputs. Normal gameplay never calls Overpass at runtime.
+
+## Verification
+
+- `npm run verify` runs TypeScript, unit/integration tests, and a production build.
+- `node scripts/verify-realtime.mjs` starts a local realtime server and proves two-client presence, chat, transforms, emotes, paint sync, rate limiting, and leave behavior.
+- `npm run perf -- --sample-ms=4000` builds the app, launches a browser probe, and writes comparison artifacts under `.artifacts/perf/`.
+- Headless performance numbers are reference-environment measurements, useful for relative comparisons rather than universal device frame rates.
+
+## Multiplayer limitations
+
+The realtime layer intentionally uses no paid coordination service. Vercel WebSockets are pinned to individual function instances, so players only see other players connected to the same instance. Presence and chat are therefore best-effort rather than one guaranteed global room. Function duration limits can close sockets; the client reconnects automatically.
+
+`vite dev` and `vite preview` do not serve `/api/realtime`; local browser smoke tests degrade offline unless the endpoint is run through Vercel or the realtime verifier.
 
 ## Attribution and disclaimer
 
