@@ -1,0 +1,2180 @@
+{
+  "generated": "2026-12-01T18:38:53.512Z",
+  "bbox": {
+    "south": 38.02,
+    "west": -78.522,
+    "north": 38.052,
+    "east": -78.49,
+    "note": "s,w,n,e"
+  },
+  "endpoint": "https://overpass.openstreetmap.fr/api/interpreter",
+  "cacheFiles": {
+    "osm-barriers.json": {
+      "bytes": 261746,
+      "elements": 881,
+      "osmTimestamp": "2026-12-01T18:34:19Z"
+    },
+    "osm-buildings.json": {
+      "bytes": 5372292,
+      "elements": 5194,
+      "osmTimestamp": "2026-12-01T18:30:21Z"
+    },
+    "osm-entrances.json": {
+      "bytes": 38883,
+      "elements": 307,
+      "osmTimestamp": "2026-12-01T18:36:28Z"
+    },
+    "osm-landuse-leisure-natural.json": {
+      "bytes": 1260704,
+      "elements": 2657,
+      "osmTimestamp": "2026-12-01T18:31:21Z"
+    },
+    "osm-memorials-art.json": {
+      "bytes": 14194,
+      "elements": 34,
+      "osmTimestamp": "2026-12-01T18:36:28Z"
+    },
+    "osm-named-landmarks.json": {
+      "bytes": 140568,
+      "elements": 77,
+      "osmTimestamp": "2026-12-01T18:36:28Z"
+    },
+    "osm-parking-misc.json": {
+      "bytes": 411237,
+      "elements": 828,
+      "osmTimestamp": "2026-12-01T18:36:28Z"
+    },
+    "osm-paths.json": {
+      "bytes": 2334789,
+      "elements": 3728,
+      "osmTimestamp": "2026-12-01T18:31:21Z"
+    },
+    "osm-play-sport.json": {
+      "bytes": 143638,
+      "elements": 132,
+      "osmTimestamp": "2026-12-01T18:36:28Z"
+    },
+    "osm-pois.json": {
+      "bytes": 692886,
+      "elements": 1203,
+      "osmTimestamp": "2026-12-01T18:36:28Z"
+    },
+    "osm-roads.json": {
+      "bytes": 1341626,
+      "elements": 1768,
+      "osmTimestamp": "2026-12-01T18:30:21Z"
+    },
+    "osm-routes.json": {
+      "bytes": 2919222,
+      "elements": 29,
+      "osmTimestamp": "2026-12-01T18:36:28Z"
+    },
+    "osm-transit-stops.json": {
+      "bytes": 35232,
+      "elements": 111,
+      "osmTimestamp": "2026-12-01T18:35:28Z"
+    },
+    "osm-trees.json": {
+      "bytes": 245990,
+      "elements": 1820,
+      "osmTimestamp": "2026-12-01T18:33:20Z"
+    },
+    "osm-water.json": {
+      "bytes": 108351,
+      "elements": 101,
+      "osmTimestamp": "2026-12-01T18:32:21Z"
+    }
+  },
+  "elements": {
+    "total": 15951,
+    "nodes": 3753,
+    "ways": 12111,
+    "relations": 87,
+    "withGeometry": 15951,
+    "withName": 1695
+  },
+  "buildings": {
+    "total": 4945,
+    "ways": 4911,
+    "relations": 34,
+    "nodes": 0,
+    "named": 495,
+    "withHeight": 3,
+    "withLevels": 411,
+    "withRoofShape": 65,
+    "withAddress": 4317,
+    "heightValues": [
+      "2.5",
+      "2"
+    ],
+    "levelsValues": [
+      "1",
+      "2",
+      "3",
+      "3.5",
+      "5",
+      "4",
+      "6",
+      "1.5",
+      "0.5",
+      "8",
+      "9"
+    ],
+    "roofShapes": {
+      "gabled": 108,
+      "hipped": 51,
+      "flat": 12,
+      "pyramidal": 6,
+      "gambrel": 5,
+      "mansard": 4,
+      "many": 3,
+      "skillion": 3,
+      "quadruple_saltbox": 2,
+      "saltbox": 2,
+      "dome": 1,
+      "double_saltbox": 1
+    },
+    "byValue": {
+      "house": 2005,
+      "yes": 1673,
+      "residential": 248,
+      "detached": 241,
+      "apartments": 210,
+      "university": 143,
+      "stadium": 81,
+      "dormitory": 72,
+      "garage": 56,
+      "commercial": 50,
+      "roof": 37,
+      "shed": 33,
+      "retail": 27,
+      "construction": 12,
+      "service": 11,
+      "school": 9,
+      "parking": 8,
+      "semidetached_house": 8,
+      "church": 5,
+      "hospital": 3,
+      "office": 3,
+      "guardhouse": 1,
+      "kindergarten": 1,
+      "utility": 1,
+      "garages": 1,
+      "train_station": 1,
+      "hotel": 1,
+      "healthcare": 1,
+      "bridge": 1,
+      "cabin": 1,
+      "university;yes": 1
+    }
+  },
+  "buildingParts": 264,
+  "trees": {
+    "treeNodes": 1813,
+    "treeWays": 0,
+    "treeRows": 7,
+    "woodAreas": 66,
+    "scrubAreas": 11,
+    "withSpecies": 0
+  },
+  "roads": {
+    "totalHighwayWays": 5498,
+    "roadWays": 579,
+    "serviceWays": 1180,
+    "pathWays": 3728,
+    "namedRoadWays": 635,
+    "byHighwayValue": {
+      "footway": 3230,
+      "service": 1180,
+      "steps": 360,
+      "residential": 332,
+      "primary": 88,
+      "path": 80,
+      "tertiary": 78,
+      "secondary": 63,
+      "pedestrian": 38,
+      "unclassified": 18,
+      "cycleway": 9,
+      "corridor": 9,
+      "primary_link": 6,
+      "track": 2,
+      "secondary_link": 2,
+      "bus_stop": 1,
+      "elevator": 1,
+      "tertiary_link": 1
+    },
+    "withSidewalkTag": 94,
+    "bridges": 58,
+    "tunnels": 9
+  },
+  "water": {
+    "waterwayWays": 76,
+    "waterwayRelations": 2,
+    "naturalWater": 25,
+    "waterTagged": {
+      "reservoir": 11,
+      "basin": 9,
+      "pond": 3
+    },
+    "waterwayValues": {
+      "stream": 71,
+      "ditch": 6,
+      "drain": 1
+    }
+  },
+  "memorialsArt": {
+    "historicElements": 18,
+    "historicValues": {
+      "memorial": 12,
+      "district": 4,
+      "monument": 1,
+      "ruins": 1
+    },
+    "artworkTagged": 13,
+    "memorialTagged": 10,
+    "manMadeStatuesEtc": 0,
+    "named": [
+      {
+        "ref": "node/356592471",
+        "name": "Rugby Road-University Corner Historic District",
+        "historic": "district"
+      },
+      {
+        "ref": "node/356592481",
+        "name": "University of Virginia Historic District",
+        "historic": "district"
+      },
+      {
+        "ref": "node/356592590",
+        "name": "Ridge Street Historic District",
+        "historic": "district"
+      },
+      {
+        "ref": "node/356592608",
+        "name": "Wertland Street Historic District",
+        "historic": "district"
+      },
+      {
+        "ref": "node/585530878",
+        "name": "University of Virginia Historic Marker",
+        "historic": "monument"
+      },
+      {
+        "ref": "node/1362915373",
+        "name": "Lambeth Ruins",
+        "historic": "ruins"
+      },
+      {
+        "ref": "node/2105949495",
+        "name": "The Aviator Statue - James Rogers McConnell",
+        "historic": "memorial",
+        "memorial": "statue"
+      },
+      {
+        "ref": "node/6981426893",
+        "name": "Graveyard Site",
+        "historic": "memorial",
+        "memorial": "plaque"
+      },
+      {
+        "ref": "node/12803373869",
+        "name": "Anatomical Theater Marker",
+        "historic": "memorial",
+        "memorial": "plaque"
+      },
+      {
+        "ref": "node/12803491336",
+        "name": "November 13, 2022 Memorial Tree and Plaque",
+        "historic": "memorial",
+        "memorial": "plaque"
+      },
+      {
+        "ref": "way/1382854809",
+        "name": "Kitty Foster Homestead",
+        "historic": "memorial",
+        "memorial": "memorial"
+      },
+      {
+        "ref": "way/1382854811",
+        "name": "Kitty Foster Cemetery",
+        "historic": "memorial",
+        "memorial": "graveyard"
+      },
+      {
+        "ref": "relation/15550258",
+        "name": "Memorial to Enslaved Laborers",
+        "historic": "memorial",
+        "memorial": "memorial"
+      },
+      {
+        "ref": "node/3327828481",
+        "name": "Homer",
+        "artwork_type": "statue"
+      },
+      {
+        "ref": "node/3465746548",
+        "name": "Thomas Jefferson Statue",
+        "artwork_type": "statue"
+      },
+      {
+        "ref": "node/3485420128",
+        "name": "George Washington Statue",
+        "artwork_type": "statue"
+      },
+      {
+        "ref": "node/3485420131",
+        "name": "Thomas Jefferson Statue",
+        "artwork_type": "statue"
+      },
+      {
+        "ref": "node/6899219901",
+        "name": "George Welsh",
+        "artwork_type": "statue"
+      },
+      {
+        "ref": "node/7952120118",
+        "name": "Whirled Peace",
+        "artwork_type": "installation"
+      },
+      {
+        "ref": "node/11896888529",
+        "name": "Beta Bridge",
+        "artwork_type": "graffiti"
+      },
+      {
+        "ref": "node/12148014749",
+        "name": "Thomas Jefferson",
+        "artwork_type": "statue"
+      },
+      {
+        "ref": "node/12406070148",
+        "name": "IN-trospection",
+        "artwork_type": "sculpture"
+      },
+      {
+        "ref": "node/2105949495",
+        "name": "The Aviator Statue - James Rogers McConnell",
+        "historic": "memorial",
+        "memorial": "statue"
+      },
+      {
+        "ref": "node/6981426893",
+        "name": "Graveyard Site",
+        "historic": "memorial",
+        "memorial": "plaque"
+      },
+      {
+        "ref": "node/12803373869",
+        "name": "Anatomical Theater Marker",
+        "historic": "memorial",
+        "memorial": "plaque"
+      },
+      {
+        "ref": "node/12803491336",
+        "name": "November 13, 2022 Memorial Tree and Plaque",
+        "historic": "memorial",
+        "memorial": "plaque"
+      },
+      {
+        "ref": "way/1382854809",
+        "name": "Kitty Foster Homestead",
+        "historic": "memorial",
+        "memorial": "memorial"
+      },
+      {
+        "ref": "way/1382854811",
+        "name": "Kitty Foster Cemetery",
+        "historic": "memorial",
+        "memorial": "graveyard"
+      },
+      {
+        "ref": "relation/15550258",
+        "name": "Memorial to Enslaved Laborers",
+        "historic": "memorial",
+        "memorial": "memorial"
+      }
+    ]
+  },
+  "pois": {
+    "amenity": {
+      "count": 1034,
+      "top": {
+        "parking": 331,
+        "bicycle_parking": 151,
+        "bench": 134,
+        "parking_space": 73,
+        "restaurant": 60,
+        "waste_basket": 45,
+        "parking_entrance": 34,
+        "place_of_worship": 19,
+        "social_centre": 18,
+        "fast_food": 14,
+        "cafe": 12,
+        "toilets": 10,
+        "bbq": 9,
+        "bank": 8,
+        "post_box": 8,
+        "clinic": 7,
+        "library": 7,
+        "fuel": 6,
+        "bicycle_repair_station": 6,
+        "vending_machine": 6,
+        "shelter": 5,
+        "recycling": 5,
+        "university": 5,
+        "ice_cream": 5,
+        "social_facility": 4,
+        "waste_disposal": 4,
+        "theatre": 3,
+        "dentist": 3,
+        "drinking_water": 3,
+        "post_office": 3
+      }
+    },
+    "tourism": {
+      "count": 38,
+      "values": {
+        "artwork": 14,
+        "hotel": 12,
+        "information": 9,
+        "museum": 1,
+        "guest_house": 1,
+        "chalet": 1
+      }
+    },
+    "shop": {
+      "count": 112,
+      "top": {
+        "clothes": 15,
+        "convenience": 14,
+        "vacant": 8,
+        "hairdresser": 7,
+        "beauty": 7,
+        "car_repair": 5,
+        "books": 3,
+        "laundry": 3,
+        "chemist": 3,
+        "shoes": 3,
+        "mobile_phone": 3,
+        "tailor": 3,
+        "bakery": 3,
+        "interior_decoration": 2,
+        "tobacco": 2,
+        "cannabis": 2,
+        "supermarket": 2,
+        "wine": 2,
+        "optician": 2,
+        "florist": 2
+      }
+    },
+    "office": {
+      "count": 21,
+      "top": {
+        "company": 4,
+        "insurance": 3,
+        "government": 2,
+        "yes": 2,
+        "estate_agent": 2,
+        "employment_agency": 2,
+        "architect": 1,
+        "property_management": 1,
+        "tax_advisor": 1,
+        "lawyer": 1,
+        "graphic_design": 1,
+        "financial_advisor": 1
+      }
+    },
+    "entrances": 307,
+    "barriers": {
+      "count": 881,
+      "values": {
+        "kerb": 645,
+        "fence": 62,
+        "wall": 59,
+        "gate": 53,
+        "retaining_wall": 19,
+        "bollard": 17,
+        "hedge": 16,
+        "yes": 3,
+        "lift_gate": 3,
+        "chain": 2,
+        "entrance": 1,
+        "swing_gate": 1
+      }
+    },
+    "transit": {
+      "busStops": 101,
+      "platforms": 107,
+      "stopPositions": 3,
+      "routeRelations": 29
+    },
+    "parking": 404,
+    "pitches": 63,
+    "stadiums": 6,
+    "playgrounds": 24
+  },
+  "landmarks": {
+    "Rotunda": [
+      {
+        "ref": "way/1042675571",
+        "name": "The Rotunda",
+        "tags": {
+          "building": "yes"
+        },
+        "lat": 38.03564795,
+        "lon": -78.50338725,
+        "distFromRotundaM": 1
+      },
+      {
+        "ref": "relation/4809573",
+        "name": "Rotunda",
+        "tags": {
+          "building": "university"
+        },
+        "lat": 38.0356391,
+        "lon": -78.5033927,
+        "distFromRotundaM": 0
+      },
+      {
+        "ref": "way/19779518",
+        "name": "Rotunda Drive",
+        "tags": {
+          "highway": "residential"
+        },
+        "lat": 38.03469185,
+        "lon": -78.50167245,
+        "distFromRotundaM": 184
+      },
+      {
+        "ref": "way/19779853",
+        "name": "Rotunda Alley",
+        "tags": {
+          "highway": "service"
+        },
+        "lat": 38.0350251,
+        "lon": -78.5027868,
+        "distFromRotundaM": 87
+      }
+    ],
+    "The Lawn": [
+      {
+        "ref": "way/44528191",
+        "name": "East Lawn Garage",
+        "tags": {
+          "building": "shed"
+        },
+        "lat": 38.03379395,
+        "lon": -78.50388975,
+        "distFromRotundaM": 210
+      },
+      {
+        "ref": "way/153041032",
+        "name": "South Lawn Commons Building",
+        "tags": {
+          "building": "university",
+          "bridge": "yes"
+        },
+        "lat": 38.032082,
+        "lon": -78.5053,
+        "distFromRotundaM": 430
+      },
+      {
+        "ref": "way/339379987",
+        "name": "The Lawn",
+        "tags": {
+          "leisure": "park"
+        },
+        "lat": 38.03425405,
+        "lon": -78.50413865,
+        "distFromRotundaM": 168
+      }
+    ],
+    "Old Cabell Hall": [
+      {
+        "ref": "way/339366928",
+        "name": "Old Cabell Hall",
+        "tags": {
+          "building": "university"
+        },
+        "lat": 38.032901249999995,
+        "lon": -78.5048597,
+        "distFromRotundaM": 331
+      }
+    ],
+    "New Cabell Hall": [
+      {
+        "ref": "way/339366929",
+        "name": "New Cabell Hall",
+        "tags": {
+          "building": "university"
+        },
+        "lat": 38.03262915,
+        "lon": -78.50500199999999,
+        "distFromRotundaM": 364
+      }
+    ],
+    "Shannon Library": [
+      {
+        "ref": "way/339417460",
+        "name": "Shannon House",
+        "tags": {
+          "building": "dormitory"
+        },
+        "lat": 38.033602,
+        "lon": -78.5151302,
+        "distFromRotundaM": 1054
+      },
+      {
+        "ref": "way/382400471",
+        "name": "Shannon's Car Care",
+        "tags": {
+          "building": "yes"
+        },
+        "lat": 38.02954975,
+        "lon": -78.49475875,
+        "distFromRotundaM": 1016
+      },
+      {
+        "ref": "relation/4866579",
+        "name": "Shannon Library",
+        "tags": {
+          "building": "university",
+          "amenity": "library"
+        },
+        "lat": 38.036615999999995,
+        "lon": -78.50526805000001,
+        "distFromRotundaM": 197
+      },
+      {
+        "ref": "node/158572648",
+        "name": "Alderman Road Houses",
+        "tags": {},
+        "lat": 38.0340279,
+        "lon": -78.5164017,
+        "distFromRotundaM": 1155
+      },
+      {
+        "ref": "node/4467148072",
+        "name": "Alderman Rd @ AFC",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.0338366,
+        "lon": -78.5140626,
+        "distFromRotundaM": 957
+      },
+      {
+        "ref": "node/8217854018",
+        "name": "Alderman Rd @ Gooch/Dillard (Southbound)",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.0292839,
+        "lon": -78.516479,
+        "distFromRotundaM": 1348
+      },
+      {
+        "ref": "node/8217854027",
+        "name": "Alderman Rd @ O-Hill Dining Hall",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.033937,
+        "lon": -78.51424,
+        "distFromRotundaM": 970
+      },
+      {
+        "ref": "node/8217887251",
+        "name": "Alderman Rd @ Gooch/Dillard (Northbound)",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.029033,
+        "lon": -78.516388,
+        "distFromRotundaM": 1356
+      },
+      {
+        "ref": "node/8217887262",
+        "name": "Stadium Rd @ Alderman Rd",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.0287197,
+        "lon": -78.5163863,
+        "distFromRotundaM": 1375
+      },
+      {
+        "ref": "node/8217999123",
+        "name": "Alderman Rd @ Facilities Management",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.0362342,
+        "lon": -78.5140726,
+        "distFromRotundaM": 939
+      },
+      {
+        "ref": "node/8217999124",
+        "name": "Alderman Rd @ Ivy Rd",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.0417964,
+        "lon": -78.5121149,
+        "distFromRotundaM": 1027
+      },
+      {
+        "ref": "way/19777364",
+        "name": "Alderman Road",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.03787145,
+        "lon": -78.51489675,
+        "distFromRotundaM": 1039
+      },
+      {
+        "ref": "way/20560951",
+        "name": "Alderman Road",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.0417361,
+        "lon": -78.512388,
+        "distFromRotundaM": 1041
+      },
+      {
+        "ref": "way/495495538",
+        "name": "Alderman Road",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.039945,
+        "lon": -78.514233,
+        "distFromRotundaM": 1065
+      },
+      {
+        "ref": "way/883599218",
+        "name": "Alderman Road",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.034496250000004,
+        "lon": -78.51414355,
+        "distFromRotundaM": 951
+      },
+      {
+        "ref": "way/883599220",
+        "name": "Alderman Road",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.03057525,
+        "lon": -78.51556055,
+        "distFromRotundaM": 1207
+      },
+      {
+        "ref": "way/929314303",
+        "name": "Alderman Road",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.03315165,
+        "lon": -78.51440245,
+        "distFromRotundaM": 1005
+      },
+      {
+        "ref": "way/1518785026",
+        "name": "Alderman Road",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.0359883,
+        "lon": -78.5142897,
+        "distFromRotundaM": 956
+      }
+    ],
+    "Memorial to Enslaved Laborers": [
+      {
+        "ref": "relation/15550258",
+        "name": "Memorial to Enslaved Laborers",
+        "tags": {
+          "historic": "memorial",
+          "highway": "pedestrian"
+        },
+        "lat": 38.03530655,
+        "lon": -78.50148185,
+        "distFromRotundaM": 171
+      }
+    ],
+    "Beta Bridge": [
+      {
+        "ref": "way/164045097",
+        "name": "Zeta Beta Tau - Phi Epsilon Chapter",
+        "tags": {
+          "building": "dormitory",
+          "amenity": "social_centre"
+        },
+        "lat": 38.04145045,
+        "lon": -78.50094655000001,
+        "distFromRotundaM": 681
+      },
+      {
+        "ref": "way/484351536",
+        "name": "Gamma Phi Beta",
+        "tags": {
+          "building": "yes",
+          "amenity": "social_centre"
+        },
+        "lat": 38.040677450000004,
+        "lon": -78.49935719999999,
+        "distFromRotundaM": 663
+      },
+      {
+        "ref": "way/676432366",
+        "name": "Beta Theta Pi",
+        "tags": {
+          "building": "yes",
+          "amenity": "social_centre"
+        },
+        "lat": 38.0391891,
+        "lon": -78.5017323,
+        "distFromRotundaM": 421
+      },
+      {
+        "ref": "node/11896888529",
+        "name": "Beta Bridge",
+        "tags": {
+          "tourism": "artwork"
+        },
+        "lat": 38.0395819,
+        "lon": -78.5019044,
+        "distFromRotundaM": 458
+      },
+      {
+        "ref": "way/1282280413",
+        "name": "Beta Bridge",
+        "tags": {
+          "man_made": "bridge"
+        },
+        "lat": 38.03956915,
+        "lon": -78.50181860000001,
+        "distFromRotundaM": 459
+      }
+    ],
+    "Scott Stadium": [
+      {
+        "ref": "way/242316963",
+        "name": "Scott Stadium",
+        "tags": {
+          "leisure": "stadium"
+        },
+        "lat": 38.03092065,
+        "lon": -78.51348625,
+        "distFromRotundaM": 1029
+      },
+      {
+        "ref": "node/8216466609",
+        "name": "Whitehead Rd @ Scott Stadium",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.0321405,
+        "lon": -78.5127703,
+        "distFromRotundaM": 910
+      }
+    ],
+    "John Paul Jones Arena": [
+      {
+        "ref": "way/44528080",
+        "name": "John Paul Jones Arena",
+        "tags": {
+          "building": "university",
+          "leisure": "sports_centre"
+        },
+        "lat": 38.045987100000005,
+        "lon": -78.50664675,
+        "distFromRotundaM": 1187
+      },
+      {
+        "ref": "node/8217854021",
+        "name": "Massie Rd @ John Paul Jones Arena",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.0450453,
+        "lon": -78.5066476,
+        "distFromRotundaM": 1085
+      },
+      {
+        "ref": "node/8217854023",
+        "name": "Massie Rd @ JPJ West Lot",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.0462614,
+        "lon": -78.5093282,
+        "distFromRotundaM": 1292
+      },
+      {
+        "ref": "node/8217999121",
+        "name": "Massie Rd @ JPJ East Lot",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.0447249,
+        "lon": -78.5061906,
+        "distFromRotundaM": 1041
+      },
+      {
+        "ref": "node/8217999122",
+        "name": "Massie Rd @ JPJ South Lot",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.0458151,
+        "lon": -78.5086629,
+        "distFromRotundaM": 1223
+      }
+    ],
+    "The Corner": [
+      {
+        "ref": "way/44528258",
+        "name": "Corner Building",
+        "tags": {
+          "building": "university"
+        },
+        "lat": 38.033939950000004,
+        "lon": -78.4999569,
+        "distFromRotundaM": 356
+      },
+      {
+        "ref": "way/396640876",
+        "name": "Dinsmore Row at The Corner",
+        "tags": {
+          "building": "apartments"
+        },
+        "lat": 38.035491,
+        "lon": -78.49941875,
+        "distFromRotundaM": 349
+      },
+      {
+        "ref": "way/396640931",
+        "name": "Corner Village Apartments",
+        "tags": {
+          "building": "apartments"
+        },
+        "lat": 38.03481705,
+        "lon": -78.49732315,
+        "distFromRotundaM": 540
+      },
+      {
+        "ref": "way/396641010",
+        "name": "The Warehouse at the Corner",
+        "tags": {
+          "building": "apartments"
+        },
+        "lat": 38.034208750000005,
+        "lon": -78.49853759999999,
+        "distFromRotundaM": 454
+      },
+      {
+        "ref": "way/676432170",
+        "name": "Chabad on the Corner",
+        "tags": {
+          "landuse": "religious"
+        },
+        "lat": 38.036312949999996,
+        "lon": -78.50015755,
+        "distFromRotundaM": 293
+      },
+      {
+        "ref": "way/737101352",
+        "name": "The Corner",
+        "tags": {
+          "landuse": "retail"
+        },
+        "lat": 38.0351576,
+        "lon": -78.4997441,
+        "distFromRotundaM": 324
+      },
+      {
+        "ref": "node/356592471",
+        "name": "Rugby Road-University Corner Historic District",
+        "tags": {
+          "leisure": "park",
+          "historic": "district"
+        },
+        "lat": 38.0418055,
+        "lon": -78.50029,
+        "distFromRotundaM": 738
+      },
+      {
+        "ref": "node/2633347584",
+        "name": "The Corner Grocery",
+        "tags": {},
+        "lat": 38.0337944,
+        "lon": -78.4989337,
+        "distFromRotundaM": 441
+      },
+      {
+        "ref": "node/10261535118",
+        "name": "Corner Juice",
+        "tags": {
+          "amenity": "fast_food"
+        },
+        "lat": 38.034877,
+        "lon": -78.500397,
+        "distFromRotundaM": 276
+      }
+    ],
+    "Observatory Hill": [
+      {
+        "ref": "way/44528179",
+        "name": "Observatory Hill Dining",
+        "tags": {
+          "building": "university"
+        },
+        "lat": 38.03480315,
+        "lon": -78.51511355,
+        "distFromRotundaM": 1032
+      },
+      {
+        "ref": "way/44528490",
+        "name": "National Radio Astronomy Observatory/Stone Hall",
+        "tags": {
+          "building": "university"
+        },
+        "lat": 38.03694795,
+        "lon": -78.5178638,
+        "distFromRotundaM": 1277
+      },
+      {
+        "ref": "way/44528715",
+        "name": "Observatory Mountain Engineering Research Facility",
+        "tags": {
+          "building": "yes"
+        },
+        "lat": 38.03549815,
+        "lon": -78.5210776,
+        "distFromRotundaM": 1551
+      },
+      {
+        "ref": "way/673015920",
+        "name": "McCormick Road Chiller Plant",
+        "tags": {
+          "building": "service"
+        },
+        "lat": 38.0332592,
+        "lon": -78.5129608,
+        "distFromRotundaM": 880
+      },
+      {
+        "ref": "way/1332624549",
+        "name": "O-Hill",
+        "tags": {
+          "leisure": "mountain_biking"
+        },
+        "lat": 38.03374135,
+        "lon": -78.5224902,
+        "distFromRotundaM": 1688
+      },
+      {
+        "ref": "node/8217887260",
+        "name": "Jefferson Park Ave @ Observatory Ave",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.026406,
+        "lon": -78.513313,
+        "distFromRotundaM": 1347
+      },
+      {
+        "ref": "way/339417459",
+        "name": "Observatory Water Treatment Plant",
+        "tags": {
+          "man_made": "water_works"
+        },
+        "lat": 38.032057699999996,
+        "lon": -78.51719095,
+        "distFromRotundaM": 1274
+      },
+      {
+        "ref": "way/378065670",
+        "name": "Observatory Avenue",
+        "tags": {
+          "highway": "residential"
+        },
+        "lat": 38.0269906,
+        "lon": -78.5140193,
+        "distFromRotundaM": 1340
+      },
+      {
+        "ref": "node/3455072141",
+        "name": "McCormick Mail Room",
+        "tags": {
+          "amenity": "post_office"
+        },
+        "lat": 38.0350401,
+        "lon": -78.5113304,
+        "distFromRotundaM": 699
+      },
+      {
+        "ref": "way/19754733",
+        "name": "McCormick Road",
+        "tags": {
+          "highway": "unclassified"
+        },
+        "lat": 38.0334725,
+        "lon": -78.51747735000001,
+        "distFromRotundaM": 1259
+      },
+      {
+        "ref": "way/19778505",
+        "name": "McCormick Road",
+        "tags": {
+          "highway": "unclassified"
+        },
+        "lat": 38.0350896,
+        "lon": -78.5154996,
+        "distFromRotundaM": 1064
+      },
+      {
+        "ref": "way/19778506",
+        "name": "McCormick Road",
+        "tags": {
+          "highway": "tertiary"
+        },
+        "lat": 38.03660825,
+        "lon": -78.5041148,
+        "distFromRotundaM": 125
+      },
+      {
+        "ref": "way/19778507",
+        "name": "McCormick Road",
+        "tags": {
+          "highway": "unclassified"
+        },
+        "lat": 38.03274315,
+        "lon": -78.5205499,
+        "distFromRotundaM": 1539
+      },
+      {
+        "ref": "way/135994163",
+        "name": "McCormick Road",
+        "tags": {
+          "highway": "tertiary",
+          "bridge": "yes"
+        },
+        "lat": 38.033711350000004,
+        "lon": -78.50885425,
+        "distFromRotundaM": 525
+      },
+      {
+        "ref": "way/135994164",
+        "name": "McCormick Road",
+        "tags": {
+          "highway": "tertiary"
+        },
+        "lat": 38.03389885,
+        "lon": -78.50764365,
+        "distFromRotundaM": 420
+      },
+      {
+        "ref": "way/264070435",
+        "name": "McCormick Road",
+        "tags": {
+          "highway": "tertiary"
+        },
+        "lat": 38.03495825,
+        "lon": -78.513481,
+        "distFromRotundaM": 888
+      },
+      {
+        "ref": "way/338431177",
+        "name": "McCormick Road",
+        "tags": {
+          "highway": "tertiary"
+        },
+        "lat": 38.036581,
+        "lon": -78.50459384999999,
+        "distFromRotundaM": 149
+      },
+      {
+        "ref": "way/341713427",
+        "name": "McCormick Road",
+        "tags": {
+          "highway": "tertiary"
+        },
+        "lat": 38.03389265,
+        "lon": -78.5100344,
+        "distFromRotundaM": 614
+      },
+      {
+        "ref": "way/341713428",
+        "name": "McCormick Road",
+        "tags": {
+          "highway": "tertiary"
+        },
+        "lat": 38.03439135,
+        "lon": -78.51195855,
+        "distFromRotundaM": 764
+      },
+      {
+        "ref": "way/656867826",
+        "name": "McCormick Road",
+        "tags": {
+          "highway": "tertiary"
+        },
+        "lat": 38.035426799999996,
+        "lon": -78.50525275,
+        "distFromRotundaM": 165
+      },
+      {
+        "ref": "way/656867827",
+        "name": "McCormick Road",
+        "tags": {
+          "highway": "tertiary"
+        },
+        "lat": 38.034281199999995,
+        "lon": -78.5062367,
+        "distFromRotundaM": 292
+      },
+      {
+        "ref": "way/1492304679",
+        "name": "McCormick Road",
+        "tags": {
+          "highway": "tertiary"
+        },
+        "lat": 38.03703155,
+        "lon": -78.50461949999999,
+        "distFromRotundaM": 189
+      },
+      {
+        "ref": "way/1492304680",
+        "name": "McCormick Road",
+        "tags": {
+          "highway": "tertiary"
+        },
+        "lat": 38.0368089,
+        "lon": -78.50457315,
+        "distFromRotundaM": 166
+      },
+      {
+        "ref": "node/8216466611",
+        "name": "McCormick Rd @ Kellogg House",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.033832,
+        "lon": -78.517766,
+        "distFromRotundaM": 1276
+      },
+      {
+        "ref": "node/8216466615",
+        "name": "McCormick Rd @ Lile-Maupin House",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.035015,
+        "lon": -78.516131,
+        "distFromRotundaM": 1119
+      }
+    ],
+    "Newcomb Hall": [
+      {
+        "ref": "way/44528295",
+        "name": "Newcomb Hall",
+        "tags": {
+          "building": "university"
+        },
+        "lat": 38.03580475,
+        "lon": -78.50662715,
+        "distFromRotundaM": 284
+      },
+      {
+        "ref": "way/553840969",
+        "name": "Newcomb Road Chiller Plant",
+        "tags": {
+          "building": "service"
+        },
+        "lat": 38.0369447,
+        "lon": -78.50687884999999,
+        "distFromRotundaM": 339
+      },
+      {
+        "ref": "way/19779492",
+        "name": "Newcomb Road North",
+        "tags": {
+          "highway": "unclassified"
+        },
+        "lat": 38.0367931,
+        "lon": -78.50588555,
+        "distFromRotundaM": 254
+      },
+      {
+        "ref": "way/609296265",
+        "name": "Newcomb Road South",
+        "tags": {
+          "highway": "unclassified"
+        },
+        "lat": 38.0345166,
+        "lon": -78.50810390000001,
+        "distFromRotundaM": 432
+      }
+    ],
+    "McIntire Amphitheatre": [
+      {
+        "ref": "way/44528583",
+        "name": "McIntire Amphitheatre",
+        "tags": {
+          "building": "university",
+          "amenity": "theatre"
+        },
+        "lat": 38.03347875,
+        "lon": -78.5058314,
+        "distFromRotundaM": 322
+      },
+      {
+        "ref": "way/19778225",
+        "name": "Amphitheater Way",
+        "tags": {
+          "highway": "residential"
+        },
+        "lat": 38.0342403,
+        "lon": -78.50586815,
+        "distFromRotundaM": 267
+      }
+    ],
+    "Fralin Museum": [
+      {
+        "ref": "way/44528133",
+        "name": "Fralin Museum of Art",
+        "tags": {
+          "building": "university",
+          "tourism": "museum"
+        },
+        "lat": 38.038277199999996,
+        "lon": -78.50307565,
+        "distFromRotundaM": 295
+      }
+    ],
+    "Memorial Gymnasium": [
+      {
+        "ref": "way/44528512",
+        "name": "Memorial Gymnasium",
+        "tags": {
+          "building": "university"
+        },
+        "lat": 38.037394,
+        "lon": -78.50719319999999,
+        "distFromRotundaM": 386
+      }
+    ],
+    "Rice Hall": [
+      {
+        "ref": "way/44528406",
+        "name": "Rice Hall",
+        "tags": {
+          "building": "school"
+        },
+        "lat": 38.0316158,
+        "lon": -78.51078795000001,
+        "distFromRotundaM": 788
+      }
+    ],
+    "Davenport Field": [
+      {
+        "ref": "way/44528309",
+        "name": "Davenport Field at Disharoon Park",
+        "tags": {
+          "building": "yes",
+          "leisure": "stadium"
+        },
+        "lat": 38.04554485,
+        "lon": -78.51377744999999,
+        "distFromRotundaM": 1430
+      },
+      {
+        "ref": "way/138989395",
+        "name": "Davenport Field at Disharoon Park",
+        "tags": {
+          "leisure": "pitch"
+        },
+        "lat": 38.04579124999999,
+        "lon": -78.5135355,
+        "distFromRotundaM": 1438
+      }
+    ],
+    "Aquatic and Fitness Center": [
+      {
+        "ref": "way/44528462",
+        "name": "Aquatic and Fitness Center",
+        "tags": {
+          "building": "yes",
+          "leisure": "sports_centre"
+        },
+        "lat": 38.0329194,
+        "lon": -78.51351009999999,
+        "distFromRotundaM": 938
+      },
+      {
+        "ref": "way/378868231",
+        "name": "Smith Aquatic & Fitness Center",
+        "tags": {
+          "building": "yes",
+          "leisure": "sports_centre"
+        },
+        "lat": 38.02725665,
+        "lon": -78.49740120000001,
+        "distFromRotundaM": 1071
+      }
+    ],
+    "Madison Bowl": [
+      {
+        "ref": "way/44528323",
+        "name": "Madison Hall - President's Office",
+        "tags": {
+          "building": "university"
+        },
+        "lat": 38.03700415,
+        "lon": -78.50270395000001,
+        "distFromRotundaM": 163
+      },
+      {
+        "ref": "way/676432188",
+        "name": "Madison House",
+        "tags": {
+          "building": "yes"
+        },
+        "lat": 38.0389336,
+        "lon": -78.5018494,
+        "distFromRotundaM": 391
+      },
+      {
+        "ref": "way/240399780",
+        "name": "Madison Bowl",
+        "tags": {
+          "leisure": "pitch"
+        },
+        "lat": 38.0377547,
+        "lon": -78.5022209,
+        "distFromRotundaM": 257
+      },
+      {
+        "ref": "node/8217887244",
+        "name": "Madison Ave @ Preston Ave",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.041785,
+        "lon": -78.493186,
+        "distFromRotundaM": 1126
+      },
+      {
+        "ref": "node/8217887256",
+        "name": "Madison Ave @ Grady Ave",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.040431,
+        "lon": -78.496028,
+        "distFromRotundaM": 837
+      },
+      {
+        "ref": "way/20561390",
+        "name": "Madison Avenue",
+        "tags": {
+          "highway": "residential"
+        },
+        "lat": 38.0416728,
+        "lon": -78.48711234999999,
+        "distFromRotundaM": 1577
+      },
+      {
+        "ref": "way/20561393",
+        "name": "Madison Avenue",
+        "tags": {
+          "highway": "tertiary"
+        },
+        "lat": 38.04137145,
+        "lon": -78.49396375,
+        "distFromRotundaM": 1044
+      },
+      {
+        "ref": "way/20561480",
+        "name": "Madison Lane",
+        "tags": {
+          "highway": "residential"
+        },
+        "lat": 38.03758545,
+        "lon": -78.50167645,
+        "distFromRotundaM": 264
+      },
+      {
+        "ref": "relation/12002274",
+        "name": "Bus Orange Line: Madison Avenue @ Preston Avenue",
+        "tags": {},
+        "lat": 38.0338719,
+        "lon": -78.5038668,
+        "distFromRotundaM": 201
+      }
+    ],
+    "Clark Hall": [
+      {
+        "ref": "way/44528589",
+        "name": "Clark Hall",
+        "tags": {
+          "building": "university"
+        },
+        "lat": 38.0330154,
+        "lon": -78.5078698,
+        "distFromRotundaM": 490
+      }
+    ],
+    "Rouss Hall": [
+      {
+        "ref": "way/44528563",
+        "name": "Rouss Hall",
+        "tags": {
+          "building": "university"
+        },
+        "lat": 38.03307325,
+        "lon": -78.50408795,
+        "distFromRotundaM": 292
+      }
+    ],
+    "Clemons Library": [
+      {
+        "ref": "way/44528141",
+        "name": "Clemons Library",
+        "tags": {
+          "building": "university"
+        },
+        "lat": 38.0364732,
+        "lon": -78.50612415,
+        "distFromRotundaM": 257
+      }
+    ],
+    "Physics": [
+      {
+        "ref": "way/44528171",
+        "name": "High Energy Physics Annex",
+        "tags": {
+          "building": "yes"
+        },
+        "lat": 38.034442999999996,
+        "lon": -78.52017029999999,
+        "distFromRotundaM": 1477
+      },
+      {
+        "ref": "way/44528404",
+        "name": "Physics Building / Jesse Beams Laboratory",
+        "tags": {
+          "building": "university"
+        },
+        "lat": 38.034388500000006,
+        "lon": -78.51021739999999,
+        "distFromRotundaM": 615
+      },
+      {
+        "ref": "way/44528511",
+        "name": "High Energy Physics Laboratory",
+        "tags": {
+          "building": "yes"
+        },
+        "lat": 38.03454495,
+        "lon": -78.52000265000001,
+        "distFromRotundaM": 1462
+      },
+      {
+        "ref": "way/44528558",
+        "name": "Gilmer Hall",
+        "tags": {
+          "building": "university"
+        },
+        "lat": 38.0342196,
+        "lon": -78.5128607,
+        "distFromRotundaM": 845
+      },
+      {
+        "ref": "way/19777571",
+        "name": "Gilmer Drive",
+        "tags": {
+          "highway": "service"
+        },
+        "lat": 38.03408585,
+        "lon": -78.5140287,
+        "distFromRotundaM": 949
+      }
+    ],
+    "Jefferson statue": [
+      {
+        "ref": "way/44528560",
+        "name": "Jefferson Park Medical Office Building",
+        "tags": {
+          "building": "university"
+        },
+        "lat": 38.032630049999995,
+        "lon": -78.49817875,
+        "distFromRotundaM": 567
+      },
+      {
+        "ref": "way/44528636",
+        "name": "Hotel C - Jefferson Hall",
+        "tags": {
+          "building": "university"
+        },
+        "lat": 38.03525905,
+        "lon": -78.50504735,
+        "distFromRotundaM": 151
+      },
+      {
+        "ref": "way/1203335235",
+        "name": "Jefferson Quarry",
+        "tags": {
+          "building": "office"
+        },
+        "lat": 38.04696875,
+        "lon": -78.5198723,
+        "distFromRotundaM": 1918
+      },
+      {
+        "ref": "relation/9389919",
+        "name": "Martha Jefferson Home for the Aged",
+        "tags": {
+          "building": "yes",
+          "amenity": "social_facility"
+        },
+        "lat": 38.0389871,
+        "lon": -78.4989624,
+        "distFromRotundaM": 538
+      },
+      {
+        "ref": "way/844796600",
+        "name": "Jefferson Scholars Foundation",
+        "tags": {
+          "landuse": "commercial"
+        },
+        "lat": 38.02743925,
+        "lon": -78.51580075,
+        "distFromRotundaM": 1420
+      },
+      {
+        "ref": "way/844796616",
+        "name": "Jefferson Commons",
+        "tags": {
+          "landuse": "residential"
+        },
+        "lat": 38.0308313,
+        "lon": -78.50786545,
+        "distFromRotundaM": 664
+      },
+      {
+        "ref": "way/1474328465",
+        "name": "2005 Jefferson Park Avenue",
+        "tags": {
+          "landuse": "construction"
+        },
+        "lat": 38.02706795,
+        "lon": -78.51356154999999,
+        "distFromRotundaM": 1306
+      },
+      {
+        "ref": "way/1498613727",
+        "name": "Jeffersonian Apartments",
+        "tags": {
+          "landuse": "residential"
+        },
+        "lat": 38.05082515,
+        "lon": -78.5074477,
+        "distFromRotundaM": 1727
+      },
+      {
+        "ref": "node/3465746548",
+        "name": "Thomas Jefferson Statue",
+        "tags": {
+          "tourism": "artwork"
+        },
+        "lat": 38.036044,
+        "lon": -78.503182,
+        "distFromRotundaM": 49
+      },
+      {
+        "ref": "node/3485420131",
+        "name": "Thomas Jefferson Statue",
+        "tags": {
+          "tourism": "artwork"
+        },
+        "lat": 38.0338776,
+        "lon": -78.5048531,
+        "distFromRotundaM": 234
+      },
+      {
+        "ref": "node/12148014749",
+        "name": "Thomas Jefferson",
+        "tags": {
+          "tourism": "artwork"
+        },
+        "lat": 38.0513814,
+        "lon": -78.5152563,
+        "distFromRotundaM": 2038
+      },
+      {
+        "ref": "node/8217887260",
+        "name": "Jefferson Park Ave @ Observatory Ave",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.026406,
+        "lon": -78.513313,
+        "distFromRotundaM": 1347
+      },
+      {
+        "ref": "node/8217887264",
+        "name": "Jefferson Park Ave @ Cabell Hall",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.032126,
+        "lon": -78.504069,
+        "distFromRotundaM": 396
+      },
+      {
+        "ref": "way/20562920",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "primary"
+        },
+        "lat": 38.0317362,
+        "lon": -78.5079106,
+        "distFromRotundaM": 588
+      },
+      {
+        "ref": "way/20562923",
+        "name": "Jefferson Park Avenue Extended",
+        "tags": {
+          "highway": "tertiary"
+        },
+        "lat": 38.020058000000006,
+        "lon": -78.5146872,
+        "distFromRotundaM": 1997
+      },
+      {
+        "ref": "way/42744880",
+        "name": "Jefferson Park Avenue Extended",
+        "tags": {
+          "highway": "tertiary"
+        },
+        "lat": 38.0227778,
+        "lon": -78.5147917,
+        "distFromRotundaM": 1746
+      },
+      {
+        "ref": "way/142531625",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "primary"
+        },
+        "lat": 38.0287531,
+        "lon": -78.51138614999999,
+        "distFromRotundaM": 1039
+      },
+      {
+        "ref": "way/199523324",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "primary"
+        },
+        "lat": 38.02830145,
+        "lon": -78.51143594999999,
+        "distFromRotundaM": 1079
+      },
+      {
+        "ref": "way/199523325",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "primary"
+        },
+        "lat": 38.031784200000004,
+        "lon": -78.5077883,
+        "distFromRotundaM": 577
+      },
+      {
+        "ref": "way/199529801",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.03311585,
+        "lon": -78.49839664999999,
+        "distFromRotundaM": 520
+      },
+      {
+        "ref": "way/199529802",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.0320271,
+        "lon": -78.50727810000001,
+        "distFromRotundaM": 527
+      },
+      {
+        "ref": "way/377896939",
+        "name": "Jefferson Park Avenue Extended",
+        "tags": {
+          "highway": "tertiary"
+        },
+        "lat": 38.0207952,
+        "lon": -78.51481530000001,
+        "distFromRotundaM": 1932
+      },
+      {
+        "ref": "way/377896940",
+        "name": "Jefferson Park Avenue Extended",
+        "tags": {
+          "highway": "tertiary"
+        },
+        "lat": 38.0257428,
+        "lon": -78.5150573,
+        "distFromRotundaM": 1503
+      },
+      {
+        "ref": "way/495507974",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.0323355,
+        "lon": -78.500975,
+        "distFromRotundaM": 424
+      },
+      {
+        "ref": "way/507300063",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.0320909,
+        "lon": -78.50275005,
+        "distFromRotundaM": 399
+      },
+      {
+        "ref": "way/656861272",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.03225805,
+        "lon": -78.5012657,
+        "distFromRotundaM": 420
+      },
+      {
+        "ref": "way/656861274",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.03242565,
+        "lon": -78.5006577,
+        "distFromRotundaM": 431
+      },
+      {
+        "ref": "way/656861275",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.03242565,
+        "lon": -78.5006577,
+        "distFromRotundaM": 431
+      },
+      {
+        "ref": "way/656861277",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.03250585,
+        "lon": -78.50038280000001,
+        "distFromRotundaM": 437
+      },
+      {
+        "ref": "way/656861279",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.0325285,
+        "lon": -78.50030275,
+        "distFromRotundaM": 440
+      },
+      {
+        "ref": "way/656861281",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.03272775,
+        "lon": -78.49960835,
+        "distFromRotundaM": 464
+      },
+      {
+        "ref": "way/656861282",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.032929100000004,
+        "lon": -78.49891005,
+        "distFromRotundaM": 495
+      },
+      {
+        "ref": "way/844796604",
+        "name": "Jefferson Park Avenue Extended",
+        "tags": {
+          "highway": "tertiary"
+        },
+        "lat": 38.02300565,
+        "lon": -78.514911,
+        "distFromRotundaM": 1732
+      },
+      {
+        "ref": "way/844796605",
+        "name": "Jefferson Park Avenue Extended",
+        "tags": {
+          "highway": "tertiary",
+          "bridge": "yes"
+        },
+        "lat": 38.02515,
+        "lon": -78.51499989999999,
+        "distFromRotundaM": 1549
+      },
+      {
+        "ref": "way/844796606",
+        "name": "Jefferson Park Avenue Extended",
+        "tags": {
+          "highway": "tertiary",
+          "bridge": "yes"
+        },
+        "lat": 38.02517855,
+        "lon": -78.51488915,
+        "distFromRotundaM": 1540
+      },
+      {
+        "ref": "way/844796607",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "primary_link"
+        },
+        "lat": 38.02569245,
+        "lon": -78.51466685,
+        "distFromRotundaM": 1485
+      },
+      {
+        "ref": "way/844796641",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "primary"
+        },
+        "lat": 38.0259509,
+        "lon": -78.5147623,
+        "distFromRotundaM": 1469
+      },
+      {
+        "ref": "way/876602437",
+        "name": "Jefferson Park Avenue Extended",
+        "tags": {
+          "highway": "tertiary"
+        },
+        "lat": 38.02544605,
+        "lon": -78.51501735,
+        "distFromRotundaM": 1525
+      },
+      {
+        "ref": "way/882595977",
+        "name": "Jefferson Park Avenue Extended",
+        "tags": {
+          "highway": "tertiary"
+        },
+        "lat": 38.019991700000006,
+        "lon": -78.5145254,
+        "distFromRotundaM": 1997
+      },
+      {
+        "ref": "way/882609250",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.0321898,
+        "lon": -78.5015121,
+        "distFromRotundaM": 418
+      },
+      {
+        "ref": "way/885195531",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.0321517,
+        "lon": -78.5016973,
+        "distFromRotundaM": 416
+      },
+      {
+        "ref": "way/1010495163",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "primary"
+        },
+        "lat": 38.0259724,
+        "lon": -78.51493205,
+        "distFromRotundaM": 1477
+      },
+      {
+        "ref": "way/1012929988",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.032056749999995,
+        "lon": -78.506113,
+        "distFromRotundaM": 465
+      },
+      {
+        "ref": "way/1012929989",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.0320373,
+        "lon": -78.50532145,
+        "distFromRotundaM": 435
+      },
+      {
+        "ref": "way/1121038170",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "primary"
+        },
+        "lat": 38.03109755,
+        "lon": -78.50810655000001,
+        "distFromRotundaM": 653
+      },
+      {
+        "ref": "way/1382885666",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.0320381,
+        "lon": -78.5041216,
+        "distFromRotundaM": 406
+      },
+      {
+        "ref": "way/1429878166",
+        "name": "Jefferson Park Avenue",
+        "tags": {
+          "highway": "secondary"
+        },
+        "lat": 38.03202915,
+        "lon": -78.50486235,
+        "distFromRotundaM": 422
+      },
+      {
+        "ref": "node/8217887248",
+        "name": "Jefferson Park Ave @ Kent Terrace",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.0286274,
+        "lon": -78.5096342,
+        "distFromRotundaM": 953
+      },
+      {
+        "ref": "node/8217887249",
+        "name": "Jefferson Park Ave @ Montebello Circle",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.028784,
+        "lon": -78.5098208,
+        "distFromRotundaM": 949
+      },
+      {
+        "ref": "node/8217887252",
+        "name": "Jefferson Park Ave @ Brandon Ave",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.032023,
+        "lon": -78.503314,
+        "distFromRotundaM": 403
+      },
+      {
+        "ref": "node/8217887254",
+        "name": "Jefferson Park Ave @ Valley Rd",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.0310094,
+        "lon": -78.5080861,
+        "distFromRotundaM": 660
+      },
+      {
+        "ref": "node/8217887255",
+        "name": "Jefferson Park Ave @ Shamrock Rd (Northbound)",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.0277014,
+        "lon": -78.5109979,
+        "distFromRotundaM": 1107
+      },
+      {
+        "ref": "node/8217887258",
+        "name": "Jefferson Park Ave @ Maury Ave",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.026107,
+        "lon": -78.514556,
+        "distFromRotundaM": 1444
+      },
+      {
+        "ref": "node/8217887263",
+        "name": "Jefferson Park Ave @ Woodrow St",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.0310296,
+        "lon": -78.5083551,
+        "distFromRotundaM": 673
+      },
+      {
+        "ref": "node/8217887265",
+        "name": "Jefferson Park Ave @ Shamrock Rd (Southbound)",
+        "tags": {
+          "highway": "bus_stop"
+        },
+        "lat": 38.027642,
+        "lon": -78.511548,
+        "distFromRotundaM": 1142
+      }
+    ],
+    "Homer statue": [
+      {
+        "ref": "node/3327828481",
+        "name": "Homer",
+        "tags": {
+          "tourism": "artwork"
+        },
+        "lat": 38.0332601,
+        "lon": -78.5046756,
+        "distFromRotundaM": 288
+      }
+    ]
+  },
+  "namedElementCount": 1695
+}

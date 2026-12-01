@@ -1,0 +1,6782 @@
+[
+  {
+    "ref": "way/44528420",
+    "name": "1 Dawson's Row"
+  },
+  {
+    "ref": "way/20562470",
+    "name": "10 1/2 Street Northwest"
+  },
+  {
+    "ref": "way/20562474",
+    "name": "10 1/2 Street Northwest"
+  },
+  {
+    "ref": "way/339403869",
+    "name": "101"
+  },
+  {
+    "ref": "way/339403876",
+    "name": "102"
+  },
+  {
+    "ref": "way/396640873",
+    "name": "1029 Wertland Street Apartments"
+  },
+  {
+    "ref": "way/339403874",
+    "name": "103"
+  },
+  {
+    "ref": "way/339403888",
+    "name": "104"
+  },
+  {
+    "ref": "way/339403873",
+    "name": "105"
+  },
+  {
+    "ref": "way/339403871",
+    "name": "106"
+  },
+  {
+    "ref": "way/339403867",
+    "name": "107"
+  },
+  {
+    "ref": "way/339403866",
+    "name": "108"
+  },
+  {
+    "ref": "way/339403878",
+    "name": "109"
+  },
+  {
+    "ref": "way/20560459",
+    "name": "10th Street Northwest"
+  },
+  {
+    "ref": "way/20562302",
+    "name": "10th Street Northwest"
+  },
+  {
+    "ref": "way/20562303",
+    "name": "10th Street Northwest"
+  },
+  {
+    "ref": "way/20562304",
+    "name": "10th Street Northwest"
+  },
+  {
+    "ref": "way/395709786",
+    "name": "10th Street Northwest"
+  },
+  {
+    "ref": "way/883603979",
+    "name": "10th Street Northwest"
+  },
+  {
+    "ref": "way/20562338",
+    "name": "10th Street Southwest"
+  },
+  {
+    "ref": "way/20562341",
+    "name": "10th Street Southwest"
+  },
+  {
+    "ref": "way/339403877",
+    "name": "110"
+  },
+  {
+    "ref": "way/339403875",
+    "name": "111"
+  },
+  {
+    "ref": "way/339403890",
+    "name": "112"
+  },
+  {
+    "ref": "way/339403879",
+    "name": "113"
+  },
+  {
+    "ref": "relation/4811100",
+    "name": "114"
+  },
+  {
+    "ref": "way/339406579",
+    "name": "115"
+  },
+  {
+    "ref": "way/339406573",
+    "name": "116"
+  },
+  {
+    "ref": "way/339406571",
+    "name": "117"
+  },
+  {
+    "ref": "relation/4811101",
+    "name": "118"
+  },
+  {
+    "ref": "way/339406593",
+    "name": "119"
+  },
+  {
+    "ref": "way/20562004",
+    "name": "11th Street Northwest"
+  },
+  {
+    "ref": "way/221228138",
+    "name": "11th Street Parking Garage"
+  },
+  {
+    "ref": "way/20562059",
+    "name": "11th Street Southwest"
+  },
+  {
+    "ref": "way/20561845",
+    "name": "12 1/2 Street Northwest"
+  },
+  {
+    "ref": "way/339406591",
+    "name": "120"
+  },
+  {
+    "ref": "way/339406578",
+    "name": "121"
+  },
+  {
+    "ref": "way/339406576",
+    "name": "122"
+  },
+  {
+    "ref": "way/339406565",
+    "name": "123"
+  },
+  {
+    "ref": "way/339406562",
+    "name": "124"
+  },
+  {
+    "ref": "way/339406570",
+    "name": "125"
+  },
+  {
+    "ref": "way/339406559",
+    "name": "126"
+  },
+  {
+    "ref": "way/339406557",
+    "name": "127"
+  },
+  {
+    "ref": "way/339406574",
+    "name": "128"
+  },
+  {
+    "ref": "way/339406563",
+    "name": "129"
+  },
+  {
+    "ref": "way/20561689",
+    "name": "12th Street Northwest"
+  },
+  {
+    "ref": "way/20561691",
+    "name": "12th Street Northwest"
+  },
+  {
+    "ref": "way/339406560",
+    "name": "130"
+  },
+  {
+    "ref": "way/339406584",
+    "name": "131"
+  },
+  {
+    "ref": "node/879247070",
+    "name": "138"
+  },
+  {
+    "ref": "way/20561180",
+    "name": "13th Street Northwest"
+  },
+  {
+    "ref": "way/20561182",
+    "name": "13th Street Northwest"
+  },
+  {
+    "ref": "way/20561183",
+    "name": "13th Street Northwest"
+  },
+  {
+    "ref": "way/1484755226",
+    "name": "13th Street Northwest"
+  },
+  {
+    "ref": "node/8217887245",
+    "name": "14th Street @ John St"
+  },
+  {
+    "ref": "node/8217887253",
+    "name": "14th Street @ Virginia Ave"
+  },
+  {
+    "ref": "node/8217887247",
+    "name": "14th Street @ Wertland St (Northbound)"
+  },
+  {
+    "ref": "node/8217887257",
+    "name": "14th Street @ Wertland St (Southbound)"
+  },
+  {
+    "ref": "way/20560947",
+    "name": "14th Street Northwest"
+  },
+  {
+    "ref": "way/304726273",
+    "name": "14th Street Northwest"
+  },
+  {
+    "ref": "way/883603976",
+    "name": "14th Street Northwest"
+  },
+  {
+    "ref": "way/1420051892",
+    "name": "14th Street Northwest"
+  },
+  {
+    "ref": "way/264230378",
+    "name": "1515"
+  },
+  {
+    "ref": "way/20562572",
+    "name": "15th Street Northwest"
+  },
+  {
+    "ref": "way/442794391",
+    "name": "15th Street Northwest"
+  },
+  {
+    "ref": "way/20562346",
+    "name": "16th Street Northwest"
+  },
+  {
+    "ref": "way/20562069",
+    "name": "17th Street Northwest"
+  },
+  {
+    "ref": "way/1474328465",
+    "name": "2005 Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/378065330",
+    "name": "2101 JPA"
+  },
+  {
+    "ref": "way/378065331",
+    "name": "2108 JPA"
+  },
+  {
+    "ref": "way/339411141",
+    "name": "301"
+  },
+  {
+    "ref": "way/339411142",
+    "name": "302"
+  },
+  {
+    "ref": "relation/1542282",
+    "name": "302 (unsigned)"
+  },
+  {
+    "ref": "way/339411143",
+    "name": "311"
+  },
+  {
+    "ref": "way/339411144",
+    "name": "313"
+  },
+  {
+    "ref": "way/339411145",
+    "name": "315"
+  },
+  {
+    "ref": "way/339411146",
+    "name": "317"
+  },
+  {
+    "ref": "way/339411147",
+    "name": "319"
+  },
+  {
+    "ref": "way/339411148",
+    "name": "321"
+  },
+  {
+    "ref": "way/339411149",
+    "name": "329"
+  },
+  {
+    "ref": "way/339411150",
+    "name": "330"
+  },
+  {
+    "ref": "node/3953026289",
+    "name": "4 Star Camps"
+  },
+  {
+    "ref": "way/339403891",
+    "name": "501"
+  },
+  {
+    "ref": "way/339403850",
+    "name": "502"
+  },
+  {
+    "ref": "way/339403851",
+    "name": "503"
+  },
+  {
+    "ref": "way/339403885",
+    "name": "504"
+  },
+  {
+    "ref": "way/339403868",
+    "name": "505"
+  },
+  {
+    "ref": "relation/4811102",
+    "name": "506"
+  },
+  {
+    "ref": "way/339406598",
+    "name": "507"
+  },
+  {
+    "ref": "relation/4811103",
+    "name": "508"
+  },
+  {
+    "ref": "way/339406586",
+    "name": "509"
+  },
+  {
+    "ref": "way/339406589",
+    "name": "510"
+  },
+  {
+    "ref": "way/339406587",
+    "name": "511"
+  },
+  {
+    "ref": "way/339406553",
+    "name": "512"
+  },
+  {
+    "ref": "way/339407642",
+    "name": "513"
+  },
+  {
+    "ref": "way/339407675",
+    "name": "514"
+  },
+  {
+    "ref": "way/339407639",
+    "name": "515"
+  },
+  {
+    "ref": "way/339407678",
+    "name": "516"
+  },
+  {
+    "ref": "way/339407674",
+    "name": "517"
+  },
+  {
+    "ref": "way/339407643",
+    "name": "518"
+  },
+  {
+    "ref": "way/339407644",
+    "name": "519"
+  },
+  {
+    "ref": "way/339407667",
+    "name": "520"
+  },
+  {
+    "ref": "way/339407645",
+    "name": "521"
+  },
+  {
+    "ref": "way/339407640",
+    "name": "522"
+  },
+  {
+    "ref": "way/339407679",
+    "name": "523"
+  },
+  {
+    "ref": "way/339407666",
+    "name": "524"
+  },
+  {
+    "ref": "way/339407672",
+    "name": "525"
+  },
+  {
+    "ref": "way/339407677",
+    "name": "526"
+  },
+  {
+    "ref": "way/339407641",
+    "name": "527"
+  },
+  {
+    "ref": "way/339407646",
+    "name": "528"
+  },
+  {
+    "ref": "way/339407676",
+    "name": "529"
+  },
+  {
+    "ref": "way/339407663",
+    "name": "530"
+  },
+  {
+    "ref": "way/339407662",
+    "name": "531"
+  },
+  {
+    "ref": "relation/4811104",
+    "name": "532"
+  },
+  {
+    "ref": "way/339407661",
+    "name": "533"
+  },
+  {
+    "ref": "relation/4811105",
+    "name": "534"
+  },
+  {
+    "ref": "way/339406600",
+    "name": "535"
+  },
+  {
+    "ref": "way/339406602",
+    "name": "536"
+  },
+  {
+    "ref": "way/339406599",
+    "name": "537"
+  },
+  {
+    "ref": "way/339403881",
+    "name": "538"
+  },
+  {
+    "ref": "way/339403880",
+    "name": "539"
+  },
+  {
+    "ref": "node/2689303922",
+    "name": "5th St SW at Bailey Rd"
+  },
+  {
+    "ref": "way/20562222",
+    "name": "5th Street Southwest"
+  },
+  {
+    "ref": "way/20562225",
+    "name": "5th Street Southwest"
+  },
+  {
+    "ref": "way/20562230",
+    "name": "5th Street Southwest"
+  },
+  {
+    "ref": "way/199521637",
+    "name": "5th Street Southwest"
+  },
+  {
+    "ref": "way/382197102",
+    "name": "5th Street Southwest"
+  },
+  {
+    "ref": "way/382197104",
+    "name": "5th Street Southwest"
+  },
+  {
+    "ref": "way/887906393",
+    "name": "5th Street Southwest"
+  },
+  {
+    "ref": "way/906619503",
+    "name": "5th Street Southwest"
+  },
+  {
+    "ref": "way/906619504",
+    "name": "5th Street Southwest"
+  },
+  {
+    "ref": "relation/11999001",
+    "name": "5th Street Station"
+  },
+  {
+    "ref": "way/20562008",
+    "name": "6 1/2 Street Southwest"
+  },
+  {
+    "ref": "way/382400178",
+    "name": "601 Cherry Avenue"
+  },
+  {
+    "ref": "way/20561495",
+    "name": "6th Street Southwest"
+  },
+  {
+    "ref": "way/20562956",
+    "name": "7 1/2 Street Southwest"
+  },
+  {
+    "ref": "way/1296260244",
+    "name": "7 1/2 Street Southwest"
+  },
+  {
+    "ref": "node/13613154664",
+    "name": "7 Day Jr Harry's Market"
+  },
+  {
+    "ref": "node/2784023038",
+    "name": "7 Day Junior"
+  },
+  {
+    "ref": "node/5256376181",
+    "name": "7 Day Junior"
+  },
+  {
+    "ref": "node/13613154665",
+    "name": "7 Day Junior"
+  },
+  {
+    "ref": "node/13613154668",
+    "name": "7 Day Junior"
+  },
+  {
+    "ref": "node/9685605548",
+    "name": "7 Days Jr. Deli & Bar"
+  },
+  {
+    "ref": "relation/90555",
+    "name": "76 (Virginia)"
+  },
+  {
+    "ref": "way/20561200",
+    "name": "7th Street Southwest"
+  },
+  {
+    "ref": "way/20559678",
+    "name": "8th Lane North"
+  },
+  {
+    "ref": "way/20560461",
+    "name": "8th Street Northwest"
+  },
+  {
+    "ref": "way/20560843",
+    "name": "8th Street Northwest"
+  },
+  {
+    "ref": "way/20562719",
+    "name": "9th Street Northwest"
+  },
+  {
+    "ref": "way/20562789",
+    "name": "9th Street Southwest"
+  },
+  {
+    "ref": "way/20562792",
+    "name": "9th Street Southwest"
+  },
+  {
+    "ref": "way/199521640",
+    "name": "9th Street Southwest"
+  },
+  {
+    "ref": "node/7149838789",
+    "name": "A Forgotten Cemetery"
+  },
+  {
+    "ref": "way/341563346",
+    "name": "A-Wing"
+  },
+  {
+    "ref": "way/339395916",
+    "name": "A1 Permit"
+  },
+  {
+    "ref": "way/341586501",
+    "name": "A3 Permit"
+  },
+  {
+    "ref": "node/11902513802",
+    "name": "AAMCO"
+  },
+  {
+    "ref": "way/44528401",
+    "name": "Abbott House"
+  },
+  {
+    "ref": "node/12230145700",
+    "name": "Acme"
+  },
+  {
+    "ref": "way/44528572",
+    "name": "Aersopace Research Quonset #2"
+  },
+  {
+    "ref": "way/44528150",
+    "name": "Aersopace Research Quonset #3"
+  },
+  {
+    "ref": "way/676722006",
+    "name": "Afghan Kabob"
+  },
+  {
+    "ref": "way/1526780654",
+    "name": "Aggarwal Hall"
+  },
+  {
+    "ref": "way/1587252487",
+    "name": "Albemarle Place"
+  },
+  {
+    "ref": "node/367988049",
+    "name": "Albert and Shirley Small Special Collections Library"
+  },
+  {
+    "ref": "way/341569773",
+    "name": "Albert H. Small Building"
+  },
+  {
+    "ref": "way/44528543",
+    "name": "Alden House"
+  },
+  {
+    "ref": "node/4467148072",
+    "name": "Alderman Rd @ AFC"
+  },
+  {
+    "ref": "node/8217999123",
+    "name": "Alderman Rd @ Facilities Management"
+  },
+  {
+    "ref": "node/8217887251",
+    "name": "Alderman Rd @ Gooch/Dillard (Northbound)"
+  },
+  {
+    "ref": "node/8217854018",
+    "name": "Alderman Rd @ Gooch/Dillard (Southbound)"
+  },
+  {
+    "ref": "node/8217999124",
+    "name": "Alderman Rd @ Ivy Rd"
+  },
+  {
+    "ref": "node/8217854027",
+    "name": "Alderman Rd @ O-Hill Dining Hall"
+  },
+  {
+    "ref": "way/19777364",
+    "name": "Alderman Road"
+  },
+  {
+    "ref": "way/20560951",
+    "name": "Alderman Road"
+  },
+  {
+    "ref": "way/495495538",
+    "name": "Alderman Road"
+  },
+  {
+    "ref": "way/883599218",
+    "name": "Alderman Road"
+  },
+  {
+    "ref": "way/883599220",
+    "name": "Alderman Road"
+  },
+  {
+    "ref": "way/929314303",
+    "name": "Alderman Road"
+  },
+  {
+    "ref": "way/1518785026",
+    "name": "Alderman Road"
+  },
+  {
+    "ref": "node/158572648",
+    "name": "Alderman Road Houses"
+  },
+  {
+    "ref": "way/484351493",
+    "name": "Alpha Phi"
+  },
+  {
+    "ref": "way/1138097539",
+    "name": "Alto Place"
+  },
+  {
+    "ref": "relation/9390079",
+    "name": "Alumni Hall - University of Virginia"
+  },
+  {
+    "ref": "node/9807492922",
+    "name": "American Eagle Outfitters"
+  },
+  {
+    "ref": "way/20561773",
+    "name": "Amherst Commons"
+  },
+  {
+    "ref": "way/20562577",
+    "name": "Amherst Street"
+  },
+  {
+    "ref": "way/19778225",
+    "name": "Amphitheater Way"
+  },
+  {
+    "ref": "way/395709788",
+    "name": "An-noor Educational Foundation and Islamic Study Center"
+  },
+  {
+    "ref": "node/12803373869",
+    "name": "Anatomical Theater Marker"
+  },
+  {
+    "ref": "way/20562033",
+    "name": "Anderson Street"
+  },
+  {
+    "ref": "way/20560769",
+    "name": "Antoinette Avenue"
+  },
+  {
+    "ref": "way/673204959",
+    "name": "Antoinette Avenue"
+  },
+  {
+    "ref": "way/20560989",
+    "name": "Antoinette Court"
+  },
+  {
+    "ref": "way/20561059",
+    "name": "Appletree Road"
+  },
+  {
+    "ref": "way/382400184",
+    "name": "Aqua Air Laboratories"
+  },
+  {
+    "ref": "way/44528462",
+    "name": "Aquatic and Fitness Center"
+  },
+  {
+    "ref": "way/44528465",
+    "name": "Arena Parking Garage"
+  },
+  {
+    "ref": "way/240436331",
+    "name": "Arena Surface Parking"
+  },
+  {
+    "ref": "node/8217854030",
+    "name": "Arlington Blvd @ Millmont St"
+  },
+  {
+    "ref": "way/20559698",
+    "name": "Arlington Boulevard"
+  },
+  {
+    "ref": "way/199529786",
+    "name": "Arlington Boulevard"
+  },
+  {
+    "ref": "way/199529787",
+    "name": "Arlington Boulevard"
+  },
+  {
+    "ref": "way/781499856",
+    "name": "Arlington Boulevard"
+  },
+  {
+    "ref": "way/906430912",
+    "name": "Arlington Boulevard"
+  },
+  {
+    "ref": "way/906430913",
+    "name": "Arlington Boulevard"
+  },
+  {
+    "ref": "way/1070055939",
+    "name": "Arlington Boulevard"
+  },
+  {
+    "ref": "way/1070055940",
+    "name": "Arlington Boulevard"
+  },
+  {
+    "ref": "relation/21371861",
+    "name": "Arlington Court Condominiums"
+  },
+  {
+    "ref": "way/1568696411",
+    "name": "Arlington Park Condos"
+  },
+  {
+    "ref": "way/210263796",
+    "name": "Artificial Turf Field"
+  },
+  {
+    "ref": "node/2633347585",
+    "name": "Asado Wing & Taco Company"
+  },
+  {
+    "ref": "node/13613154669",
+    "name": "Asian Express"
+  },
+  {
+    "ref": "way/44528604",
+    "name": "Astronomy Building"
+  },
+  {
+    "ref": "node/3093064983",
+    "name": "AT&T"
+  },
+  {
+    "ref": "node/3093102998",
+    "name": "Athleta"
+  },
+  {
+    "ref": "way/1049684295",
+    "name": "Athletic Village"
+  },
+  {
+    "ref": "node/2342356558",
+    "name": "Atlas Coffee"
+  },
+  {
+    "ref": "way/341563347",
+    "name": "B-Wing"
+  },
+  {
+    "ref": "way/20562012",
+    "name": "Bailey Road"
+  },
+  {
+    "ref": "way/906619505",
+    "name": "Bailey Road"
+  },
+  {
+    "ref": "way/906619507",
+    "name": "Bailey Road"
+  },
+  {
+    "ref": "way/20561514",
+    "name": "Baker Street"
+  },
+  {
+    "ref": "way/20561516",
+    "name": "Baker Street"
+  },
+  {
+    "ref": "way/210899373",
+    "name": "Balz - Dobie House"
+  },
+  {
+    "ref": "node/3093102996",
+    "name": "Banana Republic"
+  },
+  {
+    "ref": "way/676432163",
+    "name": "Bank of America"
+  },
+  {
+    "ref": "node/6879496585",
+    "name": "Bank of America"
+  },
+  {
+    "ref": "way/20562793",
+    "name": "Barbour Drive"
+  },
+  {
+    "ref": "way/263305159",
+    "name": "Barksdale Street"
+  },
+  {
+    "ref": "node/3093065028",
+    "name": "Barnes & Noble"
+  },
+  {
+    "ref": "way/20560807",
+    "name": "Barracks Road"
+  },
+  {
+    "ref": "way/304719124",
+    "name": "Barracks Road Shopping Center"
+  },
+  {
+    "ref": "relation/5135386",
+    "name": "Barringer Wing"
+  },
+  {
+    "ref": "node/12092510978",
+    "name": "Basta Pasta"
+  },
+  {
+    "ref": "way/254297278",
+    "name": "Battle Building"
+  },
+  {
+    "ref": "way/240441117",
+    "name": "Bavaro Hall / School of Education"
+  },
+  {
+    "ref": "way/19777591",
+    "name": "Bayly Drive"
+  },
+  {
+    "ref": "node/12230226145",
+    "name": "Beijing Station"
+  },
+  {
+    "ref": "way/44528185",
+    "name": "Bemiss House"
+  },
+  {
+    "ref": "node/3093065032",
+    "name": "Ben & Jerry's"
+  },
+  {
+    "ref": "node/6879654885",
+    "name": "Ben & Jerry's"
+  },
+  {
+    "ref": "way/44528590",
+    "name": "Benjamin Franklin Dewees Runk Dining Hall"
+  },
+  {
+    "ref": "way/254177868",
+    "name": "Benjamin Tonsler Park"
+  },
+  {
+    "ref": "node/6879654785",
+    "name": "Bento Sushi"
+  },
+  {
+    "ref": "way/20561374",
+    "name": "Berring Street"
+  },
+  {
+    "ref": "way/382197105",
+    "name": "Berring Street"
+  },
+  {
+    "ref": "node/11896888529",
+    "name": "Beta Bridge"
+  },
+  {
+    "ref": "way/1282280413",
+    "name": "Beta Bridge"
+  },
+  {
+    "ref": "way/676432366",
+    "name": "Beta Theta Pi"
+  },
+  {
+    "ref": "way/382400185",
+    "name": "Bethel Church of God in Christ"
+  },
+  {
+    "ref": "way/44528357",
+    "name": "Bice House"
+  },
+  {
+    "ref": "node/2783934576",
+    "name": "Bike Rack"
+  },
+  {
+    "ref": "node/2783934589",
+    "name": "Bike Rack"
+  },
+  {
+    "ref": "node/3427859949",
+    "name": "Bike Repair Station"
+  },
+  {
+    "ref": "way/34999136",
+    "name": "Bing Lane"
+  },
+  {
+    "ref": "way/44528246",
+    "name": "Biology Greenhouse"
+  },
+  {
+    "ref": "way/344842951",
+    "name": "Biomedical Engineering and Medical Science Building"
+  },
+  {
+    "ref": "way/676942069",
+    "name": "Bishop's Wayside Barber Shop"
+  },
+  {
+    "ref": "way/254182413",
+    "name": "Blue Ridge Commons Apartments"
+  },
+  {
+    "ref": "way/20561857",
+    "name": "Blue Ridge Road"
+  },
+  {
+    "ref": "way/20561862",
+    "name": "Blue Ridge Road"
+  },
+  {
+    "ref": "way/351718857",
+    "name": "Blue Ridge Road"
+  },
+  {
+    "ref": "way/1383476359",
+    "name": "Blume on Ivy"
+  },
+  {
+    "ref": "node/2784023035",
+    "name": "Bodo's Bagels"
+  },
+  {
+    "ref": "way/20561956",
+    "name": "Bollingwood Road"
+  },
+  {
+    "ref": "way/856078339",
+    "name": "Bond House"
+  },
+  {
+    "ref": "way/19775708",
+    "name": "Bonnycastle Drive"
+  },
+  {
+    "ref": "way/44528229",
+    "name": "Bonnycastle House"
+  },
+  {
+    "ref": "way/240399781",
+    "name": "Booker House"
+  },
+  {
+    "ref": "node/3994615706",
+    "name": "Boom Boom Nail and Waxing Salon"
+  },
+  {
+    "ref": "way/264070432",
+    "name": "Boone Trail"
+  },
+  {
+    "ref": "node/3855933558",
+    "name": "Boost Mobile"
+  },
+  {
+    "ref": "node/2633347575",
+    "name": "Box'd Kitchen"
+  },
+  {
+    "ref": "way/44528630",
+    "name": "Boyd House"
+  },
+  {
+    "ref": "node/2633347588",
+    "name": "Boylan Heights"
+  },
+  {
+    "ref": "way/378868232",
+    "name": "Boys & Girls Club"
+  },
+  {
+    "ref": "way/676941970",
+    "name": "BP"
+  },
+  {
+    "ref": "way/20562287",
+    "name": "Brandon Avenue"
+  },
+  {
+    "ref": "way/1049684269",
+    "name": "Brandon Avenue"
+  },
+  {
+    "ref": "node/1393864526",
+    "name": "Brazos"
+  },
+  {
+    "ref": "way/912237749",
+    "name": "Breeden Way"
+  },
+  {
+    "ref": "way/20561316",
+    "name": "Briarcliff Avenue"
+  },
+  {
+    "ref": "way/20561256",
+    "name": "Broad Avenue"
+  },
+  {
+    "ref": "way/448368617",
+    "name": "Brody Jewish Center"
+  },
+  {
+    "ref": "way/44528321",
+    "name": "Brooks Hall"
+  },
+  {
+    "ref": "node/356605248",
+    "name": "Brown College at Monroe Hill"
+  },
+  {
+    "ref": "way/20562827",
+    "name": "Brunswick Road"
+  },
+  {
+    "ref": "way/339366926",
+    "name": "Bryan Hall"
+  },
+  {
+    "ref": "way/20562250",
+    "name": "Buckingham Road"
+  },
+  {
+    "ref": "way/20560962",
+    "name": "Buckler Drive"
+  },
+  {
+    "ref": "way/82492996",
+    "name": "Buford Middle School"
+  },
+  {
+    "ref": "way/20563032",
+    "name": "Burnley Avenue"
+  },
+  {
+    "ref": "relation/12002258",
+    "name": "Bus Gold Line: Massie Rd @ Copeley Student Housing"
+  },
+  {
+    "ref": "relation/12002274",
+    "name": "Bus Orange Line: Madison Avenue @ Preston Avenue"
+  },
+  {
+    "ref": "relation/12002336",
+    "name": "Bus Silver Line: Whitehead Rd"
+  },
+  {
+    "ref": "relation/12036469",
+    "name": "Bus T: Free Trolley"
+  },
+  {
+    "ref": "way/676942051",
+    "name": "C-Ville Imports"
+  },
+  {
+    "ref": "way/341563348",
+    "name": "C-Wing"
+  },
+  {
+    "ref": "node/2784209721",
+    "name": "C.K. Nails & Spa"
+  },
+  {
+    "ref": "way/316170743",
+    "name": "C1 Permit"
+  },
+  {
+    "ref": "way/341582720",
+    "name": "C1 Permit"
+  },
+  {
+    "ref": "way/341582721",
+    "name": "C3 Permit"
+  },
+  {
+    "ref": "way/341586502",
+    "name": "C5 Permit"
+  },
+  {
+    "ref": "way/20562515",
+    "name": "Cabell Avenue"
+  },
+  {
+    "ref": "way/20562523",
+    "name": "Cabell Avenue"
+  },
+  {
+    "ref": "way/647158456",
+    "name": "Cabell Avenue"
+  },
+  {
+    "ref": "way/19780349",
+    "name": "Cabell Drive"
+  },
+  {
+    "ref": "way/339392145",
+    "name": "Cabell Drive"
+  },
+  {
+    "ref": "way/264070433",
+    "name": "Cairn Heights Court"
+  },
+  {
+    "ref": "node/11902384145",
+    "name": "Cake Bloom"
+  },
+  {
+    "ref": "way/253736698",
+    "name": "Camden Plaza"
+  },
+  {
+    "ref": "way/20562586",
+    "name": "Cameron Lane"
+  },
+  {
+    "ref": "way/44528176",
+    "name": "Campbell Hall - School of Architecture"
+  },
+  {
+    "ref": "way/676197454",
+    "name": "Car Lovers Ivy"
+  },
+  {
+    "ref": "node/7149880421",
+    "name": "Carl Smith Center"
+  },
+  {
+    "ref": "way/1382902949",
+    "name": "Carl Smith Clock Tower"
+  },
+  {
+    "ref": "way/19778494",
+    "name": "Carl Smith Way"
+  },
+  {
+    "ref": "way/240399779",
+    "name": "Carr's Hill Field"
+  },
+  {
+    "ref": "way/378065333",
+    "name": "Carratt Apartments"
+  },
+  {
+    "ref": "way/20560378",
+    "name": "Carrollton Terrace"
+  },
+  {
+    "ref": "way/20562689",
+    "name": "Carrollton Terrace"
+  },
+  {
+    "ref": "way/20562692",
+    "name": "Carrollton Terrace"
+  },
+  {
+    "ref": "way/844796621",
+    "name": "Carrollton Terrace Apartments"
+  },
+  {
+    "ref": "way/19779398",
+    "name": "Carrs Hill Road"
+  },
+  {
+    "ref": "way/44528400",
+    "name": "Carruthers Hall"
+  },
+  {
+    "ref": "relation/19068641",
+    "name": "Carter-Harrison Research Building"
+  },
+  {
+    "ref": "way/44528746",
+    "name": "Casa Bolivar - Spanish House"
+  },
+  {
+    "ref": "node/2783934762",
+    "name": "CAT 11186 Bus Stop"
+  },
+  {
+    "ref": "way/44528664",
+    "name": "Cauthen House"
+  },
+  {
+    "ref": "way/378065335",
+    "name": "Cavalier Court Apartments"
+  },
+  {
+    "ref": "way/33700539",
+    "name": "Cemetery Road"
+  },
+  {
+    "ref": "way/553840971",
+    "name": "Cemetery Road"
+  },
+  {
+    "ref": "way/20561490",
+    "name": "Center Avenue"
+  },
+  {
+    "ref": "way/89967154",
+    "name": "Center Avenue"
+  },
+  {
+    "ref": "way/342870532",
+    "name": "Central Grounds Parking"
+  },
+  {
+    "ref": "way/676432170",
+    "name": "Chabad on the Corner"
+  },
+  {
+    "ref": "way/20561555",
+    "name": "Chancellor Street"
+  },
+  {
+    "ref": "way/1474409483",
+    "name": "Chancellor Street"
+  },
+  {
+    "ref": "way/1474409487",
+    "name": "Chancellor Street"
+  },
+  {
+    "ref": "way/1574919903",
+    "name": "Chancellor Street"
+  },
+  {
+    "ref": "node/11908119686",
+    "name": "Chaps"
+  },
+  {
+    "ref": "node/540970350",
+    "name": "Charlottesville"
+  },
+  {
+    "ref": "node/2188095418",
+    "name": "Charlottesville"
+  },
+  {
+    "ref": "node/7022584313",
+    "name": "Charlottesville"
+  },
+  {
+    "ref": "node/7022584315",
+    "name": "Charlottesville"
+  },
+  {
+    "ref": "way/208516283",
+    "name": "Charlottesville Amtrak Station"
+  },
+  {
+    "ref": "node/2689303937",
+    "name": "Charlottesville Area Transit"
+  },
+  {
+    "ref": "node/2689303938",
+    "name": "Charlottesville Area Transit"
+  },
+  {
+    "ref": "node/2689303939",
+    "name": "Charlottesville Area Transit"
+  },
+  {
+    "ref": "node/2689303940",
+    "name": "Charlottesville Area Transit"
+  },
+  {
+    "ref": "node/2689303941",
+    "name": "Charlottesville Area Transit"
+  },
+  {
+    "ref": "node/2689306434",
+    "name": "Charlottesville Area Transit"
+  },
+  {
+    "ref": "node/2689306435",
+    "name": "Charlottesville Area Transit"
+  },
+  {
+    "ref": "node/2689306436",
+    "name": "Charlottesville Area Transit"
+  },
+  {
+    "ref": "way/382197111",
+    "name": "Charlottesville Church of Christ"
+  },
+  {
+    "ref": "node/9384581919",
+    "name": "Charlottesville Fire Department"
+  },
+  {
+    "ref": "node/3093065026",
+    "name": "Charlottesville Post Office"
+  },
+  {
+    "ref": "relation/16631959",
+    "name": "Charlottesville Seventh Day Adventist Church"
+  },
+  {
+    "ref": "node/11902446565",
+    "name": "Charlottesville Skin and Laser Center"
+  },
+  {
+    "ref": "way/20562846",
+    "name": "Charlton Avenue"
+  },
+  {
+    "ref": "node/10261535116",
+    "name": "Chase"
+  },
+  {
+    "ref": "way/20562262",
+    "name": "Chelsea Drive"
+  },
+  {
+    "ref": "way/44528542",
+    "name": "Chemical Engineering Building"
+  },
+  {
+    "ref": "way/44528749",
+    "name": "Chemistry Building"
+  },
+  {
+    "ref": "relation/11995837",
+    "name": "Cherry Ave & Harris Rd"
+  },
+  {
+    "ref": "node/8207975166",
+    "name": "Cherry Ave at 10th St SW"
+  },
+  {
+    "ref": "node/8231647707",
+    "name": "Cherry Ave at 10th St SW"
+  },
+  {
+    "ref": "node/8231647694",
+    "name": "Cherry Ave at 6th St SW"
+  },
+  {
+    "ref": "node/8231647695",
+    "name": "Cherry Ave at 6th St SW"
+  },
+  {
+    "ref": "node/8208095990",
+    "name": "Cherry Ave at Cherry Avenue Shopping Ctr"
+  },
+  {
+    "ref": "node/8207975165",
+    "name": "Cherry Ave at Hanover St"
+  },
+  {
+    "ref": "node/8231647706",
+    "name": "Cherry Ave at Hanover St"
+  },
+  {
+    "ref": "node/8231647703",
+    "name": "Cherry Ave at Highland Ave"
+  },
+  {
+    "ref": "node/8207967774",
+    "name": "Cherry Ave at Rainier Rd"
+  },
+  {
+    "ref": "node/8207975164",
+    "name": "Cherry Ave at Rockcreek Rd"
+  },
+  {
+    "ref": "node/8231647705",
+    "name": "Cherry Ave at Rockcreek Rd"
+  },
+  {
+    "ref": "node/8207975163",
+    "name": "Cherry Ave at Shamrock Rd"
+  },
+  {
+    "ref": "node/8231647704",
+    "name": "Cherry Ave at Shamrock Rd"
+  },
+  {
+    "ref": "node/8208095991",
+    "name": "Cherry Ave at the Independence Resource Ctr"
+  },
+  {
+    "ref": "way/199521620",
+    "name": "Cherry Avenue"
+  },
+  {
+    "ref": "way/382400187",
+    "name": "Cherry Avenue"
+  },
+  {
+    "ref": "way/1226064946",
+    "name": "Cherry Avenue"
+  },
+  {
+    "ref": "way/378848099",
+    "name": "Cherry Avenue Christian Church"
+  },
+  {
+    "ref": "way/382396550",
+    "name": "Cherry Avenue Shopping Center"
+  },
+  {
+    "ref": "way/254093532",
+    "name": "Cherry Hill"
+  },
+  {
+    "ref": "way/844796610",
+    "name": "Chi Alpha Christian Fellowship at University of Virginia"
+  },
+  {
+    "ref": "way/44528146",
+    "name": "Chi Phi"
+  },
+  {
+    "ref": "way/304719170",
+    "name": "Chick-fil-A"
+  },
+  {
+    "ref": "node/6879655085",
+    "name": "Chick-fil-A"
+  },
+  {
+    "ref": "way/304719149",
+    "name": "Chipotle"
+  },
+  {
+    "ref": "node/3205107184",
+    "name": "Chipotle"
+  },
+  {
+    "ref": "node/12294986266",
+    "name": "Chopt"
+  },
+  {
+    "ref": "node/2633347594",
+    "name": "Christian's Pizza"
+  },
+  {
+    "ref": "way/44528589",
+    "name": "Clark Hall"
+  },
+  {
+    "ref": "way/844796602",
+    "name": "Clarke Court"
+  },
+  {
+    "ref": "way/20562609",
+    "name": "Clarke Court"
+  },
+  {
+    "ref": "way/844796601",
+    "name": "Clarke Court Apartments"
+  },
+  {
+    "ref": "way/344842944",
+    "name": "Claude Moore Health Sciences Library"
+  },
+  {
+    "ref": "way/223462136",
+    "name": "Claude Moore Medical Education Building"
+  },
+  {
+    "ref": "way/240403215",
+    "name": "Claude Moore Nursing Education Building"
+  },
+  {
+    "ref": "way/44528141",
+    "name": "Clemons Library"
+  },
+  {
+    "ref": "node/8207967776",
+    "name": "Cleveland Ave at Hammond St"
+  },
+  {
+    "ref": "node/8231647701",
+    "name": "Cleveland Ave at JPA"
+  },
+  {
+    "ref": "node/8231647702",
+    "name": "Cleveland Ave at Woodland Dr"
+  },
+  {
+    "ref": "way/20559773",
+    "name": "Cleveland Avenue"
+  },
+  {
+    "ref": "way/82492978",
+    "name": "Cleveland Avenue"
+  },
+  {
+    "ref": "way/882595976",
+    "name": "Cleveland Avenue"
+  },
+  {
+    "ref": "node/11899125277",
+    "name": "CNC Electronics"
+  },
+  {
+    "ref": "way/44528120",
+    "name": "Coal Unloading Facility"
+  },
+  {
+    "ref": "way/1290085119",
+    "name": "Cobb Hall"
+  },
+  {
+    "ref": "way/339366927",
+    "name": "Cocke Hall"
+  },
+  {
+    "ref": "way/253736699",
+    "name": "College Court"
+  },
+  {
+    "ref": "way/19776841",
+    "name": "Colonnade Alley"
+  },
+  {
+    "ref": "way/210523442",
+    "name": "Colonnade Drive"
+  },
+  {
+    "ref": "way/210523448",
+    "name": "Colonnade Drive"
+  },
+  {
+    "ref": "relation/12305363",
+    "name": "Commonwealth Dr"
+  },
+  {
+    "ref": "way/339412745",
+    "name": "Commuter Permit"
+  },
+  {
+    "ref": "way/223468516",
+    "name": "Commuter Permit"
+  },
+  {
+    "ref": "way/223468519",
+    "name": "Commuter Permit"
+  },
+  {
+    "ref": "way/223468520",
+    "name": "Commuter Permit"
+  },
+  {
+    "ref": "way/339413572",
+    "name": "Commuter Permit"
+  },
+  {
+    "ref": "way/341582722",
+    "name": "Commuter Permit"
+  },
+  {
+    "ref": "node/11999821752",
+    "name": "Computer Cave"
+  },
+  {
+    "ref": "relation/17833317",
+    "name": "Contemplative Commons"
+  },
+  {
+    "ref": "node/2641546160",
+    "name": "Continental Divide"
+  },
+  {
+    "ref": "way/359622451",
+    "name": "Coogan Lane"
+  },
+  {
+    "ref": "way/377896921",
+    "name": "Cooper's Row Townhomes"
+  },
+  {
+    "ref": "way/210261901",
+    "name": "Copeley Field"
+  },
+  {
+    "ref": "way/676194879",
+    "name": "Copeley Hill Apartments"
+  },
+  {
+    "ref": "way/676195976",
+    "name": "Copeley Hill Residences"
+  },
+  {
+    "ref": "way/19779896",
+    "name": "Copeley Road"
+  },
+  {
+    "ref": "way/288862399",
+    "name": "Copeley Road"
+  },
+  {
+    "ref": "way/288862401",
+    "name": "Copeley Road"
+  },
+  {
+    "ref": "way/883622475",
+    "name": "Copeley Road"
+  },
+  {
+    "ref": "way/44528258",
+    "name": "Corner Building"
+  },
+  {
+    "ref": "node/10261535118",
+    "name": "Corner Juice"
+  },
+  {
+    "ref": "way/396640931",
+    "name": "Corner Village Apartments"
+  },
+  {
+    "ref": "way/396640874",
+    "name": "Cottage at Graduate Court"
+  },
+  {
+    "ref": "way/20562581",
+    "name": "Cottage Lane"
+  },
+  {
+    "ref": "node/11902513810",
+    "name": "Cottonwood"
+  },
+  {
+    "ref": "way/44528266",
+    "name": "Courtenay House"
+  },
+  {
+    "ref": "way/253736693",
+    "name": "Courtyard Charlottesville - University Medical Center"
+  },
+  {
+    "ref": "way/396640875",
+    "name": "Courtyard Marriott Parking"
+  },
+  {
+    "ref": "way/20562384",
+    "name": "Cresap Road"
+  },
+  {
+    "ref": "way/1587252483",
+    "name": "Crestmont"
+  },
+  {
+    "ref": "way/20561766",
+    "name": "Crestmont Avenue"
+  },
+  {
+    "ref": "way/19778367",
+    "name": "Crestwood Drive"
+  },
+  {
+    "ref": "way/264077423",
+    "name": "Crestwood Drive"
+  },
+  {
+    "ref": "way/621347464",
+    "name": "Crestwood Field Path"
+  },
+  {
+    "ref": "way/182099610",
+    "name": "Crispell Drive"
+  },
+  {
+    "ref": "way/673015972",
+    "name": "Crispell Drive"
+  },
+  {
+    "ref": "way/673015973",
+    "name": "Crispell Drive"
+  },
+  {
+    "ref": "node/11908119689",
+    "name": "Crozet Pizza at Buddhist Biker Bar"
+  },
+  {
+    "ref": "node/367990337",
+    "name": "Culbreth and Helms Theatre"
+  },
+  {
+    "ref": "way/339395918",
+    "name": "Culbreth Road"
+  },
+  {
+    "ref": "way/202761346",
+    "name": "Culbreth Road Garage"
+  },
+  {
+    "ref": "node/12092510982",
+    "name": "Currylicious"
+  },
+  {
+    "ref": "way/750622253",
+    "name": "CVS Pharmacy"
+  },
+  {
+    "ref": "node/2633347589",
+    "name": "CVS Pharmacy"
+  },
+  {
+    "ref": "way/341563349",
+    "name": "D-Wing"
+  },
+  {
+    "ref": "way/44528132",
+    "name": "Dabney House"
+  },
+  {
+    "ref": "way/1208600307",
+    "name": "Dairy Central"
+  },
+  {
+    "ref": "way/202567435",
+    "name": "Darden Boulevard"
+  },
+  {
+    "ref": "way/44528271",
+    "name": "Darden Court"
+  },
+  {
+    "ref": "way/676196016",
+    "name": "Darden School of Business"
+  },
+  {
+    "ref": "way/44528309",
+    "name": "Davenport Field at Disharoon Park"
+  },
+  {
+    "ref": "way/138989395",
+    "name": "Davenport Field at Disharoon Park"
+  },
+  {
+    "ref": "way/676194705",
+    "name": "David A Harrison III Law Grounds"
+  },
+  {
+    "ref": "way/20561650",
+    "name": "David Terrace"
+  },
+  {
+    "ref": "way/338430118",
+    "name": "Davis Portal"
+  },
+  {
+    "ref": "way/19778641",
+    "name": "Dawsons Row"
+  },
+  {
+    "ref": "way/611882594",
+    "name": "Dawsons Row"
+  },
+  {
+    "ref": "way/153041027",
+    "name": "Dean Commons"
+  },
+  {
+    "ref": "way/20561846",
+    "name": "Delevan Street"
+  },
+  {
+    "ref": "way/44528331",
+    "name": "Dell Building 1"
+  },
+  {
+    "ref": "way/44528219",
+    "name": "Dell Building 2"
+  },
+  {
+    "ref": "node/3058211400",
+    "name": "Dell Tax and Auto Insurance"
+  },
+  {
+    "ref": "way/157034337",
+    "name": "Dell Tennis Courts"
+  },
+  {
+    "ref": "way/267717522",
+    "name": "Dell Tennis Courts"
+  },
+  {
+    "ref": "node/11902490775",
+    "name": "DeLoria and Hofmann LLC"
+  },
+  {
+    "ref": "way/676185209",
+    "name": "Delta Delta Delta"
+  },
+  {
+    "ref": "way/676185219",
+    "name": "Delta Delta Delta"
+  },
+  {
+    "ref": "way/483761494",
+    "name": "Delta Upsilon"
+  },
+  {
+    "ref": "way/396518825",
+    "name": "Details In Motion"
+  },
+  {
+    "ref": "way/20562026",
+    "name": "Dice Street"
+  },
+  {
+    "ref": "way/382400188",
+    "name": "Dice Street"
+  },
+  {
+    "ref": "way/44528238",
+    "name": "Dillard Houses"
+  },
+  {
+    "ref": "node/11902384146",
+    "name": "Dillishus Fish & Chik'n"
+  },
+  {
+    "ref": "node/12092510981",
+    "name": "Dino's Wood-Fired Pizza and Grill"
+  },
+  {
+    "ref": "node/13613154667",
+    "name": "Dinsmore Inn at the University"
+  },
+  {
+    "ref": "way/396640876",
+    "name": "Dinsmore Row at The Corner"
+  },
+  {
+    "ref": "node/11902369837",
+    "name": "Domoishi"
+  },
+  {
+    "ref": "way/396640877",
+    "name": "Dovecote on Wertland Apartments"
+  },
+  {
+    "ref": "way/44528168",
+    "name": "Drama Building and Theatre"
+  },
+  {
+    "ref": "way/1382907199",
+    "name": "Drama Building and Theatre Addition"
+  },
+  {
+    "ref": "way/389639014",
+    "name": "Drewary J. Brown Memorial Bridge"
+  },
+  {
+    "ref": "way/19779603",
+    "name": "Duffy Boulevard"
+  },
+  {
+    "ref": "way/202567058",
+    "name": "Duffy Boulevard"
+  },
+  {
+    "ref": "way/264077412",
+    "name": "Duffy Boulevard"
+  },
+  {
+    "ref": "way/676194738",
+    "name": "Duffy Boulevard"
+  },
+  {
+    "ref": "way/44528756",
+    "name": "Dunglison House"
+  },
+  {
+    "ref": "way/1312845319",
+    "name": "Dunlodge"
+  },
+  {
+    "ref": "way/20561167",
+    "name": "Dunova Court"
+  },
+  {
+    "ref": "way/378065336",
+    "name": "Dunova Court"
+  },
+  {
+    "ref": "node/2342361937",
+    "name": "Durty Nelly's Pub-Wayside Deli"
+  },
+  {
+    "ref": "way/1527258987",
+    "name": "Duval Drive"
+  },
+  {
+    "ref": "way/341563350",
+    "name": "E-Wing"
+  },
+  {
+    "ref": "way/339412259",
+    "name": "E3 Permit"
+  },
+  {
+    "ref": "way/223468518",
+    "name": "E3 Permit"
+  },
+  {
+    "ref": "way/339403863",
+    "name": "E3 Permit"
+  },
+  {
+    "ref": "way/339403864",
+    "name": "E3 Permit"
+  },
+  {
+    "ref": "way/341582723",
+    "name": "E3 Permit"
+  },
+  {
+    "ref": "way/588650580",
+    "name": "East Chiller Plant"
+  },
+  {
+    "ref": "way/44528191",
+    "name": "East Lawn Garage"
+  },
+  {
+    "ref": "way/344866075",
+    "name": "East Range"
+  },
+  {
+    "ref": "way/44528738",
+    "name": "Echols House"
+  },
+  {
+    "ref": "way/19754730",
+    "name": "Edgemont Road"
+  },
+  {
+    "ref": "way/273585511",
+    "name": "Edgemont Road"
+  },
+  {
+    "ref": "way/273585512",
+    "name": "Edgemont Road"
+  },
+  {
+    "ref": "way/20562710",
+    "name": "Edgewood Lane"
+  },
+  {
+    "ref": "node/6977920272",
+    "name": "Einstein Bros. Bagels"
+  },
+  {
+    "ref": "node/3093117592",
+    "name": "El Puerto Mexican Restaurant"
+  },
+  {
+    "ref": "node/12164575769",
+    "name": "El Tio"
+  },
+  {
+    "ref": "way/609327274",
+    "name": "Elevated walkway"
+  },
+  {
+    "ref": "way/20562094",
+    "name": "Elkhorn Road"
+  },
+  {
+    "ref": "node/11908119690",
+    "name": "Ellie's Country Club"
+  },
+  {
+    "ref": "way/20562390",
+    "name": "Elliewood Avenue"
+  },
+  {
+    "ref": "way/20561678",
+    "name": "Elm Street"
+  },
+  {
+    "ref": "way/676432314",
+    "name": "Elmo - Delta Phi"
+  },
+  {
+    "ref": "way/20561253",
+    "name": "Elsom Street"
+  },
+  {
+    "ref": "way/20561254",
+    "name": "Elsom Street"
+  },
+  {
+    "ref": "way/389639021",
+    "name": "Elsom Street"
+  },
+  {
+    "ref": "way/44528527",
+    "name": "Elson Builiding"
+  },
+  {
+    "ref": "way/44528227",
+    "name": "Emily Couric Clinical Cancer Center"
+  },
+  {
+    "ref": "way/44528199",
+    "name": "Emmet / Ivy Parking Garage"
+  },
+  {
+    "ref": "way/44528235",
+    "name": "Emmet House"
+  },
+  {
+    "ref": "node/8216466612",
+    "name": "Emmet St @ Alumni Hall"
+  },
+  {
+    "ref": "node/8217854020",
+    "name": "Emmet St @ Central Grounds Garage"
+  },
+  {
+    "ref": "node/8217854031",
+    "name": "Emmet St @ Goodwin Bridge (Northbound)"
+  },
+  {
+    "ref": "node/8217854022",
+    "name": "Emmet St @ Goodwin Bridge (Southbound)"
+  },
+  {
+    "ref": "node/8217854029",
+    "name": "Emmet St @ Ridley Hall"
+  },
+  {
+    "ref": "node/8217854024",
+    "name": "Emmet St @ Rothery Rd (Northbound)"
+  },
+  {
+    "ref": "node/8216466614",
+    "name": "Emmet St @ Rothery Rd (Southbound)"
+  },
+  {
+    "ref": "node/8217854019",
+    "name": "Emmet St @ Snyder Tennis Courts"
+  },
+  {
+    "ref": "relation/12308066",
+    "name": "Emmet St & Seminole Trl"
+  },
+  {
+    "ref": "way/20561292",
+    "name": "Emmet Street North"
+  },
+  {
+    "ref": "way/41098845",
+    "name": "Emmet Street North"
+  },
+  {
+    "ref": "way/131220961",
+    "name": "Emmet Street North"
+  },
+  {
+    "ref": "way/135945689",
+    "name": "Emmet Street North"
+  },
+  {
+    "ref": "way/781499857",
+    "name": "Emmet Street North"
+  },
+  {
+    "ref": "way/781499858",
+    "name": "Emmet Street North"
+  },
+  {
+    "ref": "way/883599217",
+    "name": "Emmet Street North"
+  },
+  {
+    "ref": "way/883622477",
+    "name": "Emmet Street North"
+  },
+  {
+    "ref": "way/883622478",
+    "name": "Emmet Street North"
+  },
+  {
+    "ref": "way/906430905",
+    "name": "Emmet Street North"
+  },
+  {
+    "ref": "way/906430908",
+    "name": "Emmet Street North"
+  },
+  {
+    "ref": "way/1420049254",
+    "name": "Emmet Street North"
+  },
+  {
+    "ref": "way/1420049255",
+    "name": "Emmet Street North"
+  },
+  {
+    "ref": "way/1476785139",
+    "name": "Emmet Street North"
+  },
+  {
+    "ref": "way/1569699463",
+    "name": "Emmet Street North"
+  },
+  {
+    "ref": "way/1569699464",
+    "name": "Emmet Street North"
+  },
+  {
+    "ref": "way/20561394",
+    "name": "Emmet Street South"
+  },
+  {
+    "ref": "way/483687553",
+    "name": "Emmet Street South"
+  },
+  {
+    "ref": "way/483687554",
+    "name": "Emmet Street South"
+  },
+  {
+    "ref": "way/483687555",
+    "name": "Emmet Street South"
+  },
+  {
+    "ref": "way/483687556",
+    "name": "Emmet Street South"
+  },
+  {
+    "ref": "way/483687557",
+    "name": "Emmet Street South"
+  },
+  {
+    "ref": "way/483687558",
+    "name": "Emmet Street South"
+  },
+  {
+    "ref": "way/495500997",
+    "name": "Emmet Street South"
+  },
+  {
+    "ref": "way/495500998",
+    "name": "Emmet Street South"
+  },
+  {
+    "ref": "way/656867823",
+    "name": "Emmet Street South"
+  },
+  {
+    "ref": "way/656867824",
+    "name": "Emmet Street South"
+  },
+  {
+    "ref": "way/883599223",
+    "name": "Emmet Street South"
+  },
+  {
+    "ref": "way/906867412",
+    "name": "Emmet Street South"
+  },
+  {
+    "ref": "way/1518509356",
+    "name": "Emmet Street South"
+  },
+  {
+    "ref": "node/8217999125",
+    "name": "Emmet/Ivy Garage"
+  },
+  {
+    "ref": "node/5256376185",
+    "name": "Endeavor Cycles"
+  },
+  {
+    "ref": "way/338428766",
+    "name": "Engineer's Way"
+  },
+  {
+    "ref": "way/44528586",
+    "name": "Environmental Sciences Shop"
+  },
+  {
+    "ref": "way/273581511",
+    "name": "Ern Commons"
+  },
+  {
+    "ref": "way/20562821",
+    "name": "Estes Street"
+  },
+  {
+    "ref": "node/9807505957",
+    "name": "Ethos Wine and Tea"
+  },
+  {
+    "ref": "way/735380879",
+    "name": "Eunoia Creative Community"
+  },
+  {
+    "ref": "way/676942001",
+    "name": "Express Laundry Center"
+  },
+  {
+    "ref": "way/382400479",
+    "name": "Exxon"
+  },
+  {
+    "ref": "way/676941971",
+    "name": "Exxon"
+  },
+  {
+    "ref": "way/44528705",
+    "name": "Facilities Management Garages"
+  },
+  {
+    "ref": "way/44528402",
+    "name": "Facilities Management Shop #1"
+  },
+  {
+    "ref": "way/676185106",
+    "name": "Faith, Hope, and Love Church of Deliverance"
+  },
+  {
+    "ref": "node/10699983754",
+    "name": "Farm Bell Kitchen"
+  },
+  {
+    "ref": "node/9384582018",
+    "name": "Fas Mart"
+  },
+  {
+    "ref": "way/44528137",
+    "name": "Faulkner Carriage House"
+  },
+  {
+    "ref": "way/19780183",
+    "name": "Faulkner Drive"
+  },
+  {
+    "ref": "way/44528521",
+    "name": "Faulkner Hedge House"
+  },
+  {
+    "ref": "way/44528212",
+    "name": "Faulkner House - Miller Center of Public Affairs"
+  },
+  {
+    "ref": "way/44528111",
+    "name": "Faulkner Orchard House"
+  },
+  {
+    "ref": "way/19769165",
+    "name": "Faulkner Way"
+  },
+  {
+    "ref": "way/1544665812",
+    "name": "Faulkner Way"
+  },
+  {
+    "ref": "way/20561502",
+    "name": "Fauquier Road"
+  },
+  {
+    "ref": "way/44528244",
+    "name": "Fayerweather Hall"
+  },
+  {
+    "ref": "node/3169791869",
+    "name": "FedEx"
+  },
+  {
+    "ref": "node/2783934545",
+    "name": "FedEx Drop-off"
+  },
+  {
+    "ref": "way/20561550",
+    "name": "Fendall Avenue"
+  },
+  {
+    "ref": "way/20561551",
+    "name": "Fendall Avenue"
+  },
+  {
+    "ref": "way/20562952",
+    "name": "Fendall Terrace"
+  },
+  {
+    "ref": "way/20561401",
+    "name": "Field Road"
+  },
+  {
+    "ref": "way/1147166570",
+    "name": "Fifeville Community Trail"
+  },
+  {
+    "ref": "way/1147166571",
+    "name": "Fifeville Community Trail"
+  },
+  {
+    "ref": "way/1147166572",
+    "name": "Fifeville Community Trail"
+  },
+  {
+    "ref": "way/1147166573",
+    "name": "Fifeville Community Trail"
+  },
+  {
+    "ref": "way/1147166574",
+    "name": "Fifeville Community Trail"
+  },
+  {
+    "ref": "way/1147166575",
+    "name": "Fifeville Community Trail"
+  },
+  {
+    "ref": "way/1147166576",
+    "name": "Fifeville Community Trail"
+  },
+  {
+    "ref": "way/377813406",
+    "name": "Fifeville Park"
+  },
+  {
+    "ref": "node/2633347597",
+    "name": "FIG Bistro & Bar"
+  },
+  {
+    "ref": "way/676432313",
+    "name": "FIJI - Phi Gamma Delta"
+  },
+  {
+    "ref": "node/2784023018",
+    "name": "Finch"
+  },
+  {
+    "ref": "node/2692149349",
+    "name": "Fink's Jewelers"
+  },
+  {
+    "ref": "node/3994615707",
+    "name": "Fiori Floral Studio"
+  },
+  {
+    "ref": "way/676185418",
+    "name": "First Church of Christ Scientist"
+  },
+  {
+    "ref": "way/1312838465",
+    "name": "First National Bank"
+  },
+  {
+    "ref": "node/11999821754",
+    "name": "First Watch"
+  },
+  {
+    "ref": "node/367988317",
+    "name": "Fiske Kimball Fine Arts Library"
+  },
+  {
+    "ref": "way/44528095",
+    "name": "Fitzhugh House"
+  },
+  {
+    "ref": "way/1341880115",
+    "name": "Flagler Court"
+  },
+  {
+    "ref": "way/19780222",
+    "name": "Floyd Drive"
+  },
+  {
+    "ref": "way/735006549",
+    "name": "Floyd Drive"
+  },
+  {
+    "ref": "way/44528138",
+    "name": "Focused Ultrasound Center"
+  },
+  {
+    "ref": "way/42744882",
+    "name": "Fontaine Avenue"
+  },
+  {
+    "ref": "way/199523322",
+    "name": "Fontaine Avenue"
+  },
+  {
+    "ref": "way/495508915",
+    "name": "Fontaine Avenue"
+  },
+  {
+    "ref": "way/1583430081",
+    "name": "Fontaine Avenue"
+  },
+  {
+    "ref": "way/44528452",
+    "name": "Fontana Food Center"
+  },
+  {
+    "ref": "node/2732040172",
+    "name": "Food Carts"
+  },
+  {
+    "ref": "node/2717133016",
+    "name": "Foods of All Nations"
+  },
+  {
+    "ref": "way/264070434",
+    "name": "Foothill Court"
+  },
+  {
+    "ref": "way/20561388",
+    "name": "Forest Hills Avenue"
+  },
+  {
+    "ref": "way/378252521",
+    "name": "Forest Hills Park"
+  },
+  {
+    "ref": "way/20562024",
+    "name": "Forest Ridge Road"
+  },
+  {
+    "ref": "way/44528085",
+    "name": "Forestry Building Garage"
+  },
+  {
+    "ref": "way/492016881",
+    "name": "Former Excel Inn & Suites (razed)"
+  },
+  {
+    "ref": "way/44528133",
+    "name": "Fralin Museum of Art"
+  },
+  {
+    "ref": "way/44528175",
+    "name": "Frank C McCue III Center"
+  },
+  {
+    "ref": "way/844796603",
+    "name": "Fry's Spring Station"
+  },
+  {
+    "ref": "way/484351536",
+    "name": "Gamma Phi Beta"
+  },
+  {
+    "ref": "way/44528592",
+    "name": "Garrett Hall"
+  },
+  {
+    "ref": "way/1316238491",
+    "name": "Gaston House"
+  },
+  {
+    "ref": "way/19778792",
+    "name": "Geldard Drive"
+  },
+  {
+    "ref": "node/3485420128",
+    "name": "George Washington Statue"
+  },
+  {
+    "ref": "node/6899219901",
+    "name": "George Welsh"
+  },
+  {
+    "ref": "way/210263795",
+    "name": "George Welsh Indoor Practice Field"
+  },
+  {
+    "ref": "way/202030150",
+    "name": "George Welsh Way"
+  },
+  {
+    "ref": "way/497020255",
+    "name": "Gibbons House"
+  },
+  {
+    "ref": "way/153041024",
+    "name": "Gibson Hall"
+  },
+  {
+    "ref": "way/338430133",
+    "name": "Gildersleeve Portal"
+  },
+  {
+    "ref": "way/20561326",
+    "name": "Gildersleeve Wood"
+  },
+  {
+    "ref": "way/20561329",
+    "name": "Gildersleeve Wood"
+  },
+  {
+    "ref": "way/378065338",
+    "name": "Gildersleeve Wood"
+  },
+  {
+    "ref": "way/19777571",
+    "name": "Gilmer Drive"
+  },
+  {
+    "ref": "way/44528558",
+    "name": "Gilmer Hall"
+  },
+  {
+    "ref": "node/8172365687",
+    "name": "Gingko Bookshop"
+  },
+  {
+    "ref": "way/44528646",
+    "name": "Glenn House"
+  },
+  {
+    "ref": "way/44528276",
+    "name": "Gooch Houses"
+  },
+  {
+    "ref": "way/210263799",
+    "name": "Goodwin Bridge"
+  },
+  {
+    "ref": "node/10754577435",
+    "name": "Goodwin William Workforce Center"
+  },
+  {
+    "ref": "way/20562119",
+    "name": "Gordon Avenue"
+  },
+  {
+    "ref": "way/676185127",
+    "name": "Gordon Avenue Library"
+  },
+  {
+    "ref": "node/2633347587",
+    "name": "Got Dumplings"
+  },
+  {
+    "ref": "way/396640941",
+    "name": "Graduate by Hilton Charlottesville"
+  },
+  {
+    "ref": "relation/5956383",
+    "name": "Graduate Court Apartments"
+  },
+  {
+    "ref": "node/8217887261",
+    "name": "Grady Ave @ 10 ½ St"
+  },
+  {
+    "ref": "node/8217887243",
+    "name": "Grady Ave @ 14th St"
+  },
+  {
+    "ref": "way/20562765",
+    "name": "Grady Avenue"
+  },
+  {
+    "ref": "way/130643510",
+    "name": "Grady Avenue"
+  },
+  {
+    "ref": "way/199529798",
+    "name": "Grady Avenue"
+  },
+  {
+    "ref": "way/395714331",
+    "name": "Grady Avenue"
+  },
+  {
+    "ref": "way/395714332",
+    "name": "Grady Avenue"
+  },
+  {
+    "ref": "way/395714333",
+    "name": "Grady Avenue"
+  },
+  {
+    "ref": "way/442794392",
+    "name": "Grady Avenue"
+  },
+  {
+    "ref": "way/883603977",
+    "name": "Grady Avenue"
+  },
+  {
+    "ref": "way/883603978",
+    "name": "Grady Avenue"
+  },
+  {
+    "ref": "relation/5956384",
+    "name": "Grand Marc Apartments"
+  },
+  {
+    "ref": "node/3058211401",
+    "name": "Grape & Grain Exchange"
+  },
+  {
+    "ref": "way/154078611",
+    "name": "Gravel Doubletrack"
+  },
+  {
+    "ref": "way/1326097712",
+    "name": "Gravel Doubletrack"
+  },
+  {
+    "ref": "node/6981426893",
+    "name": "Graveyard Site"
+  },
+  {
+    "ref": "way/19778064",
+    "name": "Green Alley"
+  },
+  {
+    "ref": "node/13723933295",
+    "name": "Green Light Driving School, LLC"
+  },
+  {
+    "ref": "node/3093102984",
+    "name": "Greenberry's Coffee & Tea Co"
+  },
+  {
+    "ref": "node/12182836164",
+    "name": "Grit Coffee"
+  },
+  {
+    "ref": "way/446429918",
+    "name": "Grit Coffee Bar & Cafe"
+  },
+  {
+    "ref": "way/20559768",
+    "name": "Grove Street"
+  },
+  {
+    "ref": "way/382400189",
+    "name": "Grove Street"
+  },
+  {
+    "ref": "way/382400190",
+    "name": "Grove Street"
+  },
+  {
+    "ref": "way/20560681",
+    "name": "Grove Street Extension"
+  },
+  {
+    "ref": "node/12125681940",
+    "name": "Guajiros Miami Eatery"
+  },
+  {
+    "ref": "node/11103502204",
+    "name": "Gus's Custom Tailoring"
+  },
+  {
+    "ref": "node/13723933294",
+    "name": "Hachi Alterations"
+  },
+  {
+    "ref": "node/3093102992",
+    "name": "Hair Cuttery"
+  },
+  {
+    "ref": "node/10261529223",
+    "name": "Hair Graphics"
+  },
+  {
+    "ref": "way/44528482",
+    "name": "Halsey Hall"
+  },
+  {
+    "ref": "way/1587252479",
+    "name": "Hammond Square"
+  },
+  {
+    "ref": "way/20560896",
+    "name": "Hammond Street"
+  },
+  {
+    "ref": "way/253736676",
+    "name": "Hampton Inn and Suites Charlottesville - At The University"
+  },
+  {
+    "ref": "way/676942079",
+    "name": "Hamster House"
+  },
+  {
+    "ref": "way/19777857",
+    "name": "Hancock Drive"
+  },
+  {
+    "ref": "way/44528094",
+    "name": "Hancock House"
+  },
+  {
+    "ref": "way/609304104",
+    "name": "Handicapped Street Parking"
+  },
+  {
+    "ref": "way/20563006",
+    "name": "Hanover Street"
+  },
+  {
+    "ref": "way/20562054",
+    "name": "Hardy Drive"
+  },
+  {
+    "ref": "way/20561586",
+    "name": "Harmon Street"
+  },
+  {
+    "ref": "way/20560381",
+    "name": "Harmony Ridge Lane"
+  },
+  {
+    "ref": "node/2692149345",
+    "name": "Harris Teeter"
+  },
+  {
+    "ref": "way/44528691",
+    "name": "Harrison Institute and Small Special Collections Library"
+  },
+  {
+    "ref": "way/338430134",
+    "name": "Harrison Portal"
+  },
+  {
+    "ref": "way/20560968",
+    "name": "Hartmans Mill Road"
+  },
+  {
+    "ref": "way/19767935",
+    "name": "Harvest Drive"
+  },
+  {
+    "ref": "way/20562468",
+    "name": "Hemlock Lane"
+  },
+  {
+    "ref": "way/44528125",
+    "name": "Hench Student Residence"
+  },
+  {
+    "ref": "node/8217854025",
+    "name": "Hereford Dr @ Johnson House (Northbound)"
+  },
+  {
+    "ref": "node/13143774040",
+    "name": "Hereford Dr @ Johnson House (Southbound)"
+  },
+  {
+    "ref": "node/8217854028",
+    "name": "Hereford Dr @ Runk Dining Hall"
+  },
+  {
+    "ref": "way/19778108",
+    "name": "Hereford Drive"
+  },
+  {
+    "ref": "way/20562655",
+    "name": "Hessian Road"
+  },
+  {
+    "ref": "way/44528171",
+    "name": "High Energy Physics Annex"
+  },
+  {
+    "ref": "way/44528511",
+    "name": "High Energy Physics Laboratory"
+  },
+  {
+    "ref": "node/11902490779",
+    "name": "High Peak"
+  },
+  {
+    "ref": "way/20561382",
+    "name": "Highland Avenue"
+  },
+  {
+    "ref": "way/1319012482",
+    "name": "Hiker-Only Loop"
+  },
+  {
+    "ref": "way/20560975",
+    "name": "Hill Street"
+  },
+  {
+    "ref": "way/20560457",
+    "name": "Hilltop Road"
+  },
+  {
+    "ref": "way/20560879",
+    "name": "Hilltop Road"
+  },
+  {
+    "ref": "way/20560883",
+    "name": "Hilltop Road"
+  },
+  {
+    "ref": "node/3093102985",
+    "name": "His Barber Shop"
+  },
+  {
+    "ref": "way/20562132",
+    "name": "Holly Drive"
+  },
+  {
+    "ref": "way/338430193",
+    "name": "Holmes Portal"
+  },
+  {
+    "ref": "way/1527258988",
+    "name": "Holt Hollow"
+  },
+  {
+    "ref": "node/3327828481",
+    "name": "Homer"
+  },
+  {
+    "ref": "way/339411151",
+    "name": "Hoo Vision"
+  },
+  {
+    "ref": "way/19779352",
+    "name": "Hospital Drive"
+  },
+  {
+    "ref": "way/316170737",
+    "name": "Hospital Drive"
+  },
+  {
+    "ref": "way/316170738",
+    "name": "Hospital Drive"
+  },
+  {
+    "ref": "way/44528211",
+    "name": "Hotel A"
+  },
+  {
+    "ref": "way/44528561",
+    "name": "Hotel B - Washington Hall"
+  },
+  {
+    "ref": "way/44528636",
+    "name": "Hotel C - Jefferson Hall"
+  },
+  {
+    "ref": "way/44528358",
+    "name": "Hotel D"
+  },
+  {
+    "ref": "way/44528089",
+    "name": "Hotel E - Colonnade Hotel"
+  },
+  {
+    "ref": "way/44528648",
+    "name": "Hotel F - Levering Hall"
+  },
+  {
+    "ref": "node/3994615708",
+    "name": "House of Cuts"
+  },
+  {
+    "ref": "way/20562727",
+    "name": "Howard Drive"
+  },
+  {
+    "ref": "way/44528270",
+    "name": "Hoxton House"
+  },
+  {
+    "ref": "way/338429291",
+    "name": "Humphreys House"
+  },
+  {
+    "ref": "way/1049684277",
+    "name": "Hunter Smith Band Building"
+  },
+  {
+    "ref": "way/82494465",
+    "name": "Huntington Village"
+  },
+  {
+    "ref": "way/20561629",
+    "name": "Huntley Avenue"
+  },
+  {
+    "ref": "node/12092510979",
+    "name": "I Am Thai"
+  },
+  {
+    "ref": "way/377896938",
+    "name": "Immanuel Lutheran Church"
+  },
+  {
+    "ref": "node/12406070148",
+    "name": "IN-trospection"
+  },
+  {
+    "ref": "node/11899280318",
+    "name": "Independence Resource Center"
+  },
+  {
+    "ref": "node/11902531982",
+    "name": "Inka Grill"
+  },
+  {
+    "ref": "node/10261535115",
+    "name": "Insomnia Cookies"
+  },
+  {
+    "ref": "node/356605251",
+    "name": "International Residential College"
+  },
+  {
+    "ref": "way/382396947",
+    "name": "Islamic Society of Central Virginia"
+  },
+  {
+    "ref": "relation/20825050",
+    "name": "Ivy Corridor Housing"
+  },
+  {
+    "ref": "way/1282649968",
+    "name": "Ivy Corridor Phase 2"
+  },
+  {
+    "ref": "way/676197459",
+    "name": "Ivy Dental"
+  },
+  {
+    "ref": "way/19779507",
+    "name": "Ivy Drive"
+  },
+  {
+    "ref": "way/19779508",
+    "name": "Ivy Drive"
+  },
+  {
+    "ref": "way/1130741195",
+    "name": "Ivy Garden Apartments"
+  },
+  {
+    "ref": "way/621347737",
+    "name": "Ivy Garden-Faulkner Way connector"
+  },
+  {
+    "ref": "way/1307264034",
+    "name": "Ivy Inn Restaurant"
+  },
+  {
+    "ref": "way/1307264035",
+    "name": "Ivy Professional Centre"
+  },
+  {
+    "ref": "node/11902513798",
+    "name": "Ivy Provisions"
+  },
+  {
+    "ref": "way/20561666",
+    "name": "Ivy Road"
+  },
+  {
+    "ref": "way/130643511",
+    "name": "Ivy Road"
+  },
+  {
+    "ref": "way/130764282",
+    "name": "Ivy Road"
+  },
+  {
+    "ref": "way/160029435",
+    "name": "Ivy Road"
+  },
+  {
+    "ref": "way/160029442",
+    "name": "Ivy Road"
+  },
+  {
+    "ref": "way/199523323",
+    "name": "Ivy Road"
+  },
+  {
+    "ref": "relation/21371879",
+    "name": "Ivy Square"
+  },
+  {
+    "ref": "way/44528488",
+    "name": "Ivy Stacks"
+  },
+  {
+    "ref": "node/12128346527",
+    "name": "Ivy Stacks Reading Room"
+  },
+  {
+    "ref": "way/341577692",
+    "name": "J C Herbert Bryant Hall"
+  },
+  {
+    "ref": "node/3093102988",
+    "name": "J.Jill"
+  },
+  {
+    "ref": "way/44528718",
+    "name": "James C Slaughter Recreation Center"
+  },
+  {
+    "ref": "relation/4167951",
+    "name": "James Monroe Hall"
+  },
+  {
+    "ref": "node/10754512046",
+    "name": "JCrew Factory"
+  },
+  {
+    "ref": "way/182099723",
+    "name": "Jeanette Lancaster Way"
+  },
+  {
+    "ref": "way/844796616",
+    "name": "Jefferson Commons"
+  },
+  {
+    "ref": "node/8217887252",
+    "name": "Jefferson Park Ave @ Brandon Ave"
+  },
+  {
+    "ref": "node/8217887264",
+    "name": "Jefferson Park Ave @ Cabell Hall"
+  },
+  {
+    "ref": "node/8217887248",
+    "name": "Jefferson Park Ave @ Kent Terrace"
+  },
+  {
+    "ref": "node/8217887258",
+    "name": "Jefferson Park Ave @ Maury Ave"
+  },
+  {
+    "ref": "node/8217887249",
+    "name": "Jefferson Park Ave @ Montebello Circle"
+  },
+  {
+    "ref": "node/8217887260",
+    "name": "Jefferson Park Ave @ Observatory Ave"
+  },
+  {
+    "ref": "node/8217887255",
+    "name": "Jefferson Park Ave @ Shamrock Rd (Northbound)"
+  },
+  {
+    "ref": "node/8217887265",
+    "name": "Jefferson Park Ave @ Shamrock Rd (Southbound)"
+  },
+  {
+    "ref": "node/8217887254",
+    "name": "Jefferson Park Ave @ Valley Rd"
+  },
+  {
+    "ref": "node/8217887263",
+    "name": "Jefferson Park Ave @ Woodrow St"
+  },
+  {
+    "ref": "way/20562920",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/142531625",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/199523324",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/199523325",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/199529801",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/199529802",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/495507974",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/507300063",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/656861272",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/656861274",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/656861275",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/656861277",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/656861279",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/656861281",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/656861282",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/844796607",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/844796641",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/882609250",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/885195531",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/1010495163",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/1012929988",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/1012929989",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/1121038170",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/1382885666",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/1429878166",
+    "name": "Jefferson Park Avenue"
+  },
+  {
+    "ref": "way/20562923",
+    "name": "Jefferson Park Avenue Extended"
+  },
+  {
+    "ref": "way/42744880",
+    "name": "Jefferson Park Avenue Extended"
+  },
+  {
+    "ref": "way/377896939",
+    "name": "Jefferson Park Avenue Extended"
+  },
+  {
+    "ref": "way/377896940",
+    "name": "Jefferson Park Avenue Extended"
+  },
+  {
+    "ref": "way/844796604",
+    "name": "Jefferson Park Avenue Extended"
+  },
+  {
+    "ref": "way/844796605",
+    "name": "Jefferson Park Avenue Extended"
+  },
+  {
+    "ref": "way/844796606",
+    "name": "Jefferson Park Avenue Extended"
+  },
+  {
+    "ref": "way/876602437",
+    "name": "Jefferson Park Avenue Extended"
+  },
+  {
+    "ref": "way/882595977",
+    "name": "Jefferson Park Avenue Extended"
+  },
+  {
+    "ref": "way/44528560",
+    "name": "Jefferson Park Medical Office Building"
+  },
+  {
+    "ref": "way/1203335235",
+    "name": "Jefferson Quarry"
+  },
+  {
+    "ref": "way/844796600",
+    "name": "Jefferson Scholars Foundation"
+  },
+  {
+    "ref": "way/1498613727",
+    "name": "Jeffersonian Apartments"
+  },
+  {
+    "ref": "way/857255763",
+    "name": "Jenkins Park"
+  },
+  {
+    "ref": "way/44528393",
+    "name": "Jesser Hall"
+  },
+  {
+    "ref": "way/341688937",
+    "name": "Jesser Hall (formerly Materials Science)"
+  },
+  {
+    "ref": "node/13723933293",
+    "name": "JJ's Barbershop"
+  },
+  {
+    "ref": "way/44528080",
+    "name": "John Paul Jones Arena"
+  },
+  {
+    "ref": "way/20561453",
+    "name": "John Street"
+  },
+  {
+    "ref": "way/396641002",
+    "name": "John Street Place"
+  },
+  {
+    "ref": "way/44528685",
+    "name": "John W. Warner Hall"
+  },
+  {
+    "ref": "way/378094524",
+    "name": "Johnson Elementary School"
+  },
+  {
+    "ref": "way/44528599",
+    "name": "Johnson House"
+  },
+  {
+    "ref": "way/20563021",
+    "name": "Jones Street"
+  },
+  {
+    "ref": "way/344842958",
+    "name": "Josephine McLeod Hall"
+  },
+  {
+    "ref": "node/8208095988",
+    "name": "JPA at Pinn Hall"
+  },
+  {
+    "ref": "node/8208095987",
+    "name": "JPA at the UVA Hospital"
+  },
+  {
+    "ref": "node/3011151744",
+    "name": "JPA Fast Mart"
+  },
+  {
+    "ref": "way/676722010",
+    "name": "Kappa Kappa Gamma"
+  },
+  {
+    "ref": "way/44528661",
+    "name": "Kappa Sigma"
+  },
+  {
+    "ref": "way/1526776237",
+    "name": "Karsh Institute of Democracy"
+  },
+  {
+    "ref": "way/20559652",
+    "name": "Kearny Lane"
+  },
+  {
+    "ref": "way/1135470730",
+    "name": "Kellogg"
+  },
+  {
+    "ref": "way/121836436",
+    "name": "Kellogg House"
+  },
+  {
+    "ref": "way/20561154",
+    "name": "Kensington Avenue"
+  },
+  {
+    "ref": "way/338429403",
+    "name": "Kent House"
+  },
+  {
+    "ref": "way/20562393",
+    "name": "Kent Road"
+  },
+  {
+    "ref": "way/121834282",
+    "name": "Kent Terrace"
+  },
+  {
+    "ref": "way/44528119",
+    "name": "Kerchof Hall"
+  },
+  {
+    "ref": "way/1341880111",
+    "name": "Keunen Garden"
+  },
+  {
+    "ref": "way/19776022",
+    "name": "Key Alley"
+  },
+  {
+    "ref": "way/20562753",
+    "name": "King Street"
+  },
+  {
+    "ref": "way/20562760",
+    "name": "King Street"
+  },
+  {
+    "ref": "way/284718744",
+    "name": "King Street"
+  },
+  {
+    "ref": "way/377814032",
+    "name": "King Street"
+  },
+  {
+    "ref": "way/396641003",
+    "name": "King-Runkle House"
+  },
+  {
+    "ref": "way/1382854811",
+    "name": "Kitty Foster Cemetery"
+  },
+  {
+    "ref": "way/1382854809",
+    "name": "Kitty Foster Homestead"
+  },
+  {
+    "ref": "way/44528286",
+    "name": "Klockner Stadium"
+  },
+  {
+    "ref": "way/240436261",
+    "name": "Klockner Stadium"
+  },
+  {
+    "ref": "way/377812673",
+    "name": "Korner Restaurant"
+  },
+  {
+    "ref": "node/12092510983",
+    "name": "Krissy Cakes"
+  },
+  {
+    "ref": "node/8148165917",
+    "name": "Kuma Sushi Noodles & Bar"
+  },
+  {
+    "ref": "node/3855933565",
+    "name": "Kush Kingdom"
+  },
+  {
+    "ref": "way/339385944",
+    "name": "L1 Permit"
+  },
+  {
+    "ref": "way/339385950",
+    "name": "L2 Permit"
+  },
+  {
+    "ref": "way/339385942",
+    "name": "L3 Permit"
+  },
+  {
+    "ref": "way/339385946",
+    "name": "L4 Permit"
+  },
+  {
+    "ref": "way/339377813",
+    "name": "L5 Permit"
+  },
+  {
+    "ref": "way/339377815",
+    "name": "L5 Permit"
+  },
+  {
+    "ref": "way/339377817",
+    "name": "L6 Permit"
+  },
+  {
+    "ref": "way/339377818",
+    "name": "L6 Permit"
+  },
+  {
+    "ref": "way/339377814",
+    "name": "L7 Permit"
+  },
+  {
+    "ref": "way/339377816",
+    "name": "L7 Permit"
+  },
+  {
+    "ref": "way/339377811",
+    "name": "L8 Permit"
+  },
+  {
+    "ref": "way/339377812",
+    "name": "L8 Permit"
+  },
+  {
+    "ref": "node/3855985766",
+    "name": "La Flor Michoacana"
+  },
+  {
+    "ref": "way/44528287",
+    "name": "La Maison Francaise - French House"
+  },
+  {
+    "ref": "way/380604628",
+    "name": "Lacy Hall"
+  },
+  {
+    "ref": "way/352708524",
+    "name": "Lafayette Street"
+  },
+  {
+    "ref": "way/44528317",
+    "name": "Lambeth Commons"
+  },
+  {
+    "ref": "way/240395426",
+    "name": "Lambeth Field"
+  },
+  {
+    "ref": "way/975849541",
+    "name": "Lambeth Field Stands"
+  },
+  {
+    "ref": "way/19777885",
+    "name": "Lambeth Lane"
+  },
+  {
+    "ref": "way/19777887",
+    "name": "Lambeth Lane"
+  },
+  {
+    "ref": "way/1021517184",
+    "name": "Lambeth Lane"
+  },
+  {
+    "ref": "way/339454223",
+    "name": "Lambeth Residence Area"
+  },
+  {
+    "ref": "node/1362915373",
+    "name": "Lambeth Ruins"
+  },
+  {
+    "ref": "way/844796631",
+    "name": "Landmark Apartments"
+  },
+  {
+    "ref": "way/199529803",
+    "name": "Lane Road"
+  },
+  {
+    "ref": "way/656861268",
+    "name": "Lane Road"
+  },
+  {
+    "ref": "way/656861269",
+    "name": "Lane Road"
+  },
+  {
+    "ref": "way/656861271",
+    "name": "Lane Road"
+  },
+  {
+    "ref": "way/885195532",
+    "name": "Lane Road"
+  },
+  {
+    "ref": "way/1518785022",
+    "name": "Lane Road"
+  },
+  {
+    "ref": "way/1382896242",
+    "name": "Lane Road Modular Unit"
+  },
+  {
+    "ref": "way/20562419",
+    "name": "Lankford Avenue"
+  },
+  {
+    "ref": "way/539335393",
+    "name": "Lannigan Field"
+  },
+  {
+    "ref": "relation/9354953",
+    "name": "Lannigan Track"
+  },
+  {
+    "ref": "way/575374622",
+    "name": "Lark on Main"
+  },
+  {
+    "ref": "way/20562867",
+    "name": "Latrobe Court"
+  },
+  {
+    "ref": "way/20559662",
+    "name": "Laurel Circle"
+  },
+  {
+    "ref": "way/44528308",
+    "name": "Leake Building"
+  },
+  {
+    "ref": "way/34299229",
+    "name": "Leake Drive"
+  },
+  {
+    "ref": "way/1518785024",
+    "name": "Leake Drive"
+  },
+  {
+    "ref": "way/382400466",
+    "name": "Lee Building"
+  },
+  {
+    "ref": "way/20562292",
+    "name": "Lee Street"
+  },
+  {
+    "ref": "way/223462133",
+    "name": "Lee Street"
+  },
+  {
+    "ref": "way/395709823",
+    "name": "Lee Street"
+  },
+  {
+    "ref": "way/395709824",
+    "name": "Lee Street"
+  },
+  {
+    "ref": "way/395709825",
+    "name": "Lee Street"
+  },
+  {
+    "ref": "way/395709826",
+    "name": "Lee Street"
+  },
+  {
+    "ref": "way/656861280",
+    "name": "Lee Street"
+  },
+  {
+    "ref": "way/1112134599",
+    "name": "Lee Street"
+  },
+  {
+    "ref": "way/1112134600",
+    "name": "Lee Street"
+  },
+  {
+    "ref": "way/44528657",
+    "name": "Lefevre House"
+  },
+  {
+    "ref": "node/3994615709",
+    "name": "Lemongrass"
+  },
+  {
+    "ref": "way/33699519",
+    "name": "Leonard Sandridge Drive"
+  },
+  {
+    "ref": "way/676197655",
+    "name": "Lewis House"
+  },
+  {
+    "ref": "node/356581938",
+    "name": "Lewis Mountain"
+  },
+  {
+    "ref": "way/20561816",
+    "name": "Lewis Mountain Circle"
+  },
+  {
+    "ref": "way/20560103",
+    "name": "Lewis Mountain Drive"
+  },
+  {
+    "ref": "way/1317253635",
+    "name": "Lewis Mountain Drive"
+  },
+  {
+    "ref": "way/1315731632",
+    "name": "Lewis Mountain Loop"
+  },
+  {
+    "ref": "way/1330255550",
+    "name": "Lewis Mountain Loop"
+  },
+  {
+    "ref": "relation/18243054",
+    "name": "Lewis Mountain Loop"
+  },
+  {
+    "ref": "way/20561553",
+    "name": "Lewis Mountain Road"
+  },
+  {
+    "ref": "way/20562461",
+    "name": "Lewis Street"
+  },
+  {
+    "ref": "way/733721350",
+    "name": "Lewis Street"
+  },
+  {
+    "ref": "way/339417458",
+    "name": "Lile - Maupin House"
+  },
+  {
+    "ref": "way/202030151",
+    "name": "Lile Alley"
+  },
+  {
+    "ref": "way/382197635",
+    "name": "Linden Street"
+  },
+  {
+    "ref": "node/7804244046",
+    "name": "Little Free Library"
+  },
+  {
+    "ref": "node/3855933563",
+    "name": "Little Manila Resto"
+  },
+  {
+    "ref": "way/304724615",
+    "name": "Little Mod Hotel"
+  },
+  {
+    "ref": "way/396641004",
+    "name": "Livers House"
+  },
+  {
+    "ref": "way/1204553126",
+    "name": "Lodge Creek"
+  },
+  {
+    "ref": "way/1204553128",
+    "name": "Lodge Creek"
+  },
+  {
+    "ref": "way/1226064949",
+    "name": "Lodge Creek"
+  },
+  {
+    "ref": "way/1473275549",
+    "name": "Lodge Creek"
+  },
+  {
+    "ref": "way/1473275550",
+    "name": "Lodge Creek"
+  },
+  {
+    "ref": "way/1473275551",
+    "name": "Lodge Creek"
+  },
+  {
+    "ref": "way/1473275552",
+    "name": "Lodge Creek"
+  },
+  {
+    "ref": "way/1474076641",
+    "name": "Lodge Creek"
+  },
+  {
+    "ref": "way/1474076642",
+    "name": "Lodge Creek"
+  },
+  {
+    "ref": "way/1474076643",
+    "name": "Lodge Creek"
+  },
+  {
+    "ref": "way/1474076644",
+    "name": "Lodge Creek"
+  },
+  {
+    "ref": "way/1474076645",
+    "name": "Lodge Creek"
+  },
+  {
+    "ref": "way/1474076646",
+    "name": "Lodge Creek"
+  },
+  {
+    "ref": "way/1474076647",
+    "name": "Lodge Creek"
+  },
+  {
+    "ref": "way/1474076648",
+    "name": "Lodge Creek"
+  },
+  {
+    "ref": "relation/16272136",
+    "name": "Lodge Creek"
+  },
+  {
+    "ref": "way/338430120",
+    "name": "Long Portal"
+  },
+  {
+    "ref": "way/44528470",
+    "name": "Lorna Sundberg International Center"
+  },
+  {
+    "ref": "node/3093102995",
+    "name": "Lou Lou"
+  },
+  {
+    "ref": "way/44528716",
+    "name": "Luther P. Jackson Cultural Center"
+  },
+  {
+    "ref": "way/844796626",
+    "name": "M&P Associates Apartments"
+  },
+  {
+    "ref": "way/341586503",
+    "name": "M1 Permit"
+  },
+  {
+    "ref": "way/341586504",
+    "name": "M1 Permit"
+  },
+  {
+    "ref": "way/341586505",
+    "name": "M3 Permit"
+  },
+  {
+    "ref": "node/11908119685",
+    "name": "Mac Simple Charlottesville"
+  },
+  {
+    "ref": "node/3093065030",
+    "name": "Madewell"
+  },
+  {
+    "ref": "node/8217887256",
+    "name": "Madison Ave @ Grady Ave"
+  },
+  {
+    "ref": "node/8217887244",
+    "name": "Madison Ave @ Preston Ave"
+  },
+  {
+    "ref": "way/20561390",
+    "name": "Madison Avenue"
+  },
+  {
+    "ref": "way/20561393",
+    "name": "Madison Avenue"
+  },
+  {
+    "ref": "way/240399780",
+    "name": "Madison Bowl"
+  },
+  {
+    "ref": "way/44528323",
+    "name": "Madison Hall - President's Office"
+  },
+  {
+    "ref": "way/676432188",
+    "name": "Madison House"
+  },
+  {
+    "ref": "way/20561480",
+    "name": "Madison Lane"
+  },
+  {
+    "ref": "way/44528278",
+    "name": "Main Heat Plant"
+  },
+  {
+    "ref": "node/12092510984",
+    "name": "Maizal"
+  },
+  {
+    "ref": "way/338430119",
+    "name": "Mallet Portal"
+  },
+  {
+    "ref": "way/44528260",
+    "name": "Malone House"
+  },
+  {
+    "ref": "node/1523622997",
+    "name": "Marco and Luca"
+  },
+  {
+    "ref": "node/5256376180",
+    "name": "Marshall Tire and Auto"
+  },
+  {
+    "ref": "relation/9389919",
+    "name": "Martha Jefferson Home for the Aged"
+  },
+  {
+    "ref": "way/396519051",
+    "name": "Martin Hardware"
+  },
+  {
+    "ref": "node/11902513806",
+    "name": "Martin's Tailoring Center"
+  },
+  {
+    "ref": "way/676197629",
+    "name": "Mary Munford House"
+  },
+  {
+    "ref": "node/12092510985",
+    "name": "Mashu Festival"
+  },
+  {
+    "ref": "node/12092559596",
+    "name": "Mashumen"
+  },
+  {
+    "ref": "way/20560995",
+    "name": "Mason Lane"
+  },
+  {
+    "ref": "node/8217854017",
+    "name": "Massie Rd @ Copeley Apts"
+  },
+  {
+    "ref": "node/8216466610",
+    "name": "Massie Rd @ Faulkner Apts (Northbound)"
+  },
+  {
+    "ref": "node/8217854021",
+    "name": "Massie Rd @ John Paul Jones Arena"
+  },
+  {
+    "ref": "node/8217999121",
+    "name": "Massie Rd @ JPJ East Lot"
+  },
+  {
+    "ref": "node/8217999122",
+    "name": "Massie Rd @ JPJ South Lot"
+  },
+  {
+    "ref": "node/8217854023",
+    "name": "Massie Rd @ JPJ West Lot"
+  },
+  {
+    "ref": "node/8216466613",
+    "name": "Massie Rd @ North Grounds Rec (Northbound)"
+  },
+  {
+    "ref": "way/19780340",
+    "name": "Massie Road"
+  },
+  {
+    "ref": "way/20560836",
+    "name": "Massie Road"
+  },
+  {
+    "ref": "way/288862400",
+    "name": "Massie Road"
+  },
+  {
+    "ref": "way/883599224",
+    "name": "Massie Road"
+  },
+  {
+    "ref": "way/883622479",
+    "name": "Massie Road"
+  },
+  {
+    "ref": "way/883622480",
+    "name": "Massie Road"
+  },
+  {
+    "ref": "node/13725938701",
+    "name": "MassMutual"
+  },
+  {
+    "ref": "node/8217887250",
+    "name": "Maury Ave @ Clark Ct"
+  },
+  {
+    "ref": "way/20562828",
+    "name": "Maury Avenue"
+  },
+  {
+    "ref": "way/378065641",
+    "name": "Maury Avenue"
+  },
+  {
+    "ref": "way/844796609",
+    "name": "Maury Avenue"
+  },
+  {
+    "ref": "way/876602436",
+    "name": "Maury Avenue"
+  },
+  {
+    "ref": "way/844796628",
+    "name": "Maywood"
+  },
+  {
+    "ref": "way/20559658",
+    "name": "Maywood Lane"
+  },
+  {
+    "ref": "way/20560347",
+    "name": "Maywood Lane"
+  },
+  {
+    "ref": "node/3455072141",
+    "name": "McCormick Mail Room"
+  },
+  {
+    "ref": "node/8216466611",
+    "name": "McCormick Rd @ Kellogg House"
+  },
+  {
+    "ref": "node/8216466615",
+    "name": "McCormick Rd @ Lile-Maupin House"
+  },
+  {
+    "ref": "way/19754733",
+    "name": "McCormick Road"
+  },
+  {
+    "ref": "way/19778505",
+    "name": "McCormick Road"
+  },
+  {
+    "ref": "way/19778506",
+    "name": "McCormick Road"
+  },
+  {
+    "ref": "way/19778507",
+    "name": "McCormick Road"
+  },
+  {
+    "ref": "way/135994163",
+    "name": "McCormick Road"
+  },
+  {
+    "ref": "way/135994164",
+    "name": "McCormick Road"
+  },
+  {
+    "ref": "way/264070435",
+    "name": "McCormick Road"
+  },
+  {
+    "ref": "way/338431177",
+    "name": "McCormick Road"
+  },
+  {
+    "ref": "way/341713427",
+    "name": "McCormick Road"
+  },
+  {
+    "ref": "way/341713428",
+    "name": "McCormick Road"
+  },
+  {
+    "ref": "way/656867826",
+    "name": "McCormick Road"
+  },
+  {
+    "ref": "way/656867827",
+    "name": "McCormick Road"
+  },
+  {
+    "ref": "way/1492304679",
+    "name": "McCormick Road"
+  },
+  {
+    "ref": "way/1492304680",
+    "name": "McCormick Road"
+  },
+  {
+    "ref": "way/673015920",
+    "name": "McCormick Road Chiller Plant"
+  },
+  {
+    "ref": "way/304719147",
+    "name": "McDonald's"
+  },
+  {
+    "ref": "way/338430135",
+    "name": "McGuffey Portal"
+  },
+  {
+    "ref": "way/44528583",
+    "name": "McIntire Amphitheatre"
+  },
+  {
+    "ref": "way/344842954",
+    "name": "McKim Hall (School of Medicine Administration)"
+  },
+  {
+    "ref": "way/1289722655",
+    "name": "McKinney Trail"
+  },
+  {
+    "ref": "way/1475270418",
+    "name": "McKinney Trail"
+  },
+  {
+    "ref": "way/1475270419",
+    "name": "McKinney Trail"
+  },
+  {
+    "ref": "way/44528421",
+    "name": "Mechanical and Aerospace Engineering Building"
+  },
+  {
+    "ref": "way/44528354",
+    "name": "Medical Research Building 4"
+  },
+  {
+    "ref": "node/13613154670",
+    "name": "Mejicali"
+  },
+  {
+    "ref": "node/2600843565",
+    "name": "Mellow Mushroom"
+  },
+  {
+    "ref": "way/1227438966",
+    "name": "Mem Gym Basketball Courts"
+  },
+  {
+    "ref": "node/13725902800",
+    "name": "Member Wealth Management"
+  },
+  {
+    "ref": "way/44528512",
+    "name": "Memorial Gymnasium"
+  },
+  {
+    "ref": "relation/15550258",
+    "name": "Memorial to Enslaved Laborers"
+  },
+  {
+    "ref": "way/338429400",
+    "name": "Metcalf House"
+  },
+  {
+    "ref": "node/11103495658",
+    "name": "Metro by T-Mobile"
+  },
+  {
+    "ref": "way/19775406",
+    "name": "Mews Alley"
+  },
+  {
+    "ref": "node/3093065029",
+    "name": "Michaels"
+  },
+  {
+    "ref": "way/44528367",
+    "name": "Michie North"
+  },
+  {
+    "ref": "way/44528707",
+    "name": "Michie South"
+  },
+  {
+    "ref": "way/19776984",
+    "name": "Midmont Lane"
+  },
+  {
+    "ref": "way/20561109",
+    "name": "Midmont Lane"
+  },
+  {
+    "ref": "way/1531739568",
+    "name": "Midmont Lane"
+  },
+  {
+    "ref": "way/1531739591",
+    "name": "Midmont Lane"
+  },
+  {
+    "ref": "way/1531739592",
+    "name": "Midmont Lane"
+  },
+  {
+    "ref": "way/1531739593",
+    "name": "Midmont Lane"
+  },
+  {
+    "ref": "node/11899105728",
+    "name": "Milkman's Bar"
+  },
+  {
+    "ref": "way/20562819",
+    "name": "Millmont Street"
+  },
+  {
+    "ref": "way/1583429400",
+    "name": "Millmont Street"
+  },
+  {
+    "ref": "way/19779448",
+    "name": "Mimosa Court"
+  },
+  {
+    "ref": "way/19778800",
+    "name": "Mimosa Drive"
+  },
+  {
+    "ref": "way/19779447",
+    "name": "Mimosa Drive"
+  },
+  {
+    "ref": "node/11902369844",
+    "name": "Mincer's"
+  },
+  {
+    "ref": "node/9807516037",
+    "name": "Mini Mart"
+  },
+  {
+    "ref": "way/20562020",
+    "name": "Minor Court Lane"
+  },
+  {
+    "ref": "way/44528476",
+    "name": "Minor Hall"
+  },
+  {
+    "ref": "way/20561760",
+    "name": "Minor Road"
+  },
+  {
+    "ref": "way/1312615622",
+    "name": "Mitchell Matthews Architects"
+  },
+  {
+    "ref": "way/44528633",
+    "name": "Mitchell Student Residence"
+  },
+  {
+    "ref": "way/676197460",
+    "name": "Moe's Original BBQ"
+  },
+  {
+    "ref": "node/3994615705",
+    "name": "Moge Tee"
+  },
+  {
+    "ref": "way/684834656",
+    "name": "Monroe Hill"
+  },
+  {
+    "ref": "way/44528609",
+    "name": "Monroe Hill Garage"
+  },
+  {
+    "ref": "way/44528735",
+    "name": "Monroe Hill Houses"
+  },
+  {
+    "ref": "way/20562324",
+    "name": "Monroe Lane"
+  },
+  {
+    "ref": "way/378065644",
+    "name": "Montebello"
+  },
+  {
+    "ref": "way/20561964",
+    "name": "Montebello Circle"
+  },
+  {
+    "ref": "way/378065643",
+    "name": "Montebello Pointe"
+  },
+  {
+    "ref": "way/676194654",
+    "name": "Montesano Center For Politics"
+  },
+  {
+    "ref": "node/10996338389",
+    "name": "Montessori School"
+  },
+  {
+    "ref": "way/20562244",
+    "name": "Montpelier Street"
+  },
+  {
+    "ref": "node/12092510977",
+    "name": "Moo Thru"
+  },
+  {
+    "ref": "node/6879496488",
+    "name": "Moped Parking"
+  },
+  {
+    "ref": "way/44528350",
+    "name": "Morea Garage"
+  },
+  {
+    "ref": "way/44528638",
+    "name": "Morea House"
+  },
+  {
+    "ref": "way/149505684",
+    "name": "Morgan Court"
+  },
+  {
+    "ref": "way/1128353791",
+    "name": "Morningside of Charlottesville"
+  },
+  {
+    "ref": "way/20562191",
+    "name": "Morris Road"
+  },
+  {
+    "ref": "way/395714517",
+    "name": "Morton Lane"
+  },
+  {
+    "ref": "node/12125681941",
+    "name": "Mudhouse Coffee"
+  },
+  {
+    "ref": "way/20562685",
+    "name": "Mulberry Avenue"
+  },
+  {
+    "ref": "node/3855933560",
+    "name": "Nail Art Salon and Spa"
+  },
+  {
+    "ref": "way/20559693",
+    "name": "Nalle Street"
+  },
+  {
+    "ref": "way/240430245",
+    "name": "Nameless Field"
+  },
+  {
+    "ref": "way/19778208",
+    "name": "Nash Drive"
+  },
+  {
+    "ref": "way/44528490",
+    "name": "National Radio Astronomy Observatory/Stone Hall"
+  },
+  {
+    "ref": "way/153041025",
+    "name": "Nau Hall"
+  },
+  {
+    "ref": "way/339366929",
+    "name": "New Cabell Hall"
+  },
+  {
+    "ref": "node/3855985767",
+    "name": "New York Fashions"
+  },
+  {
+    "ref": "way/44528295",
+    "name": "Newcomb Hall"
+  },
+  {
+    "ref": "way/553840969",
+    "name": "Newcomb Road Chiller Plant"
+  },
+  {
+    "ref": "way/19779492",
+    "name": "Newcomb Road North"
+  },
+  {
+    "ref": "way/609296265",
+    "name": "Newcomb Road South"
+  },
+  {
+    "ref": "way/1527258990",
+    "name": "Nickerson Drive"
+  },
+  {
+    "ref": "way/44528550",
+    "name": "Norris House"
+  },
+  {
+    "ref": "way/20561250",
+    "name": "North Baker Street"
+  },
+  {
+    "ref": "way/1382902947",
+    "name": "North Chiller Plant"
+  },
+  {
+    "ref": "way/1384356297",
+    "name": "North Grounds Parking Garage"
+  },
+  {
+    "ref": "way/44528577",
+    "name": "North Grounds Recreation Center"
+  },
+  {
+    "ref": "node/12803491336",
+    "name": "November 13, 2022 Memorial Tree and Plaque"
+  },
+  {
+    "ref": "way/254093533",
+    "name": "Nunley Street"
+  },
+  {
+    "ref": "way/1332624549",
+    "name": "O-Hill"
+  },
+  {
+    "ref": "relation/18294809",
+    "name": "O-Hill Black Loop"
+  },
+  {
+    "ref": "relation/18217427",
+    "name": "O-Hill Blue Loop"
+  },
+  {
+    "ref": "relation/18159899",
+    "name": "O-Hill Fire Road"
+  },
+  {
+    "ref": "way/44528116",
+    "name": "O'Neil Hall"
+  },
+  {
+    "ref": "way/20562834",
+    "name": "Oakhurst Circle"
+  },
+  {
+    "ref": "way/844796615",
+    "name": "Oakhurst Circle Common Area"
+  },
+  {
+    "ref": "way/920885059",
+    "name": "Oakhurst Hall"
+  },
+  {
+    "ref": "way/378065670",
+    "name": "Observatory Avenue"
+  },
+  {
+    "ref": "way/44528179",
+    "name": "Observatory Hill Dining"
+  },
+  {
+    "ref": "way/44528715",
+    "name": "Observatory Mountain Engineering Research Facility"
+  },
+  {
+    "ref": "way/339417459",
+    "name": "Observatory Water Treatment Plant"
+  },
+  {
+    "ref": "way/44528656",
+    "name": "Office of African American"
+  },
+  {
+    "ref": "way/339366928",
+    "name": "Old Cabell Hall"
+  },
+  {
+    "ref": "way/20563051",
+    "name": "Old Farm Road"
+  },
+  {
+    "ref": "way/1049684300",
+    "name": "Old Ivy Hall"
+  },
+  {
+    "ref": "way/1312456817",
+    "name": "Old Ivy Offices"
+  },
+  {
+    "ref": "way/19779821",
+    "name": "Old Ivy Road"
+  },
+  {
+    "ref": "way/1420049464",
+    "name": "Old Ivy Road"
+  },
+  {
+    "ref": "way/1420049465",
+    "name": "Old Ivy Road"
+  },
+  {
+    "ref": "way/1307264037",
+    "name": "Old Ivy Way"
+  },
+  {
+    "ref": "relation/5135387",
+    "name": "Old Medical School Building"
+  },
+  {
+    "ref": "node/2692149353",
+    "name": "Old Navy"
+  },
+  {
+    "ref": "way/19777826",
+    "name": "Old Reservoir Road"
+  },
+  {
+    "ref": "way/1321632350",
+    "name": "Old Reservoir Road"
+  },
+  {
+    "ref": "way/925331399",
+    "name": "Old Reservoir Road Connector"
+  },
+  {
+    "ref": "way/1321632349",
+    "name": "Old Reservoir Road Connector"
+  },
+  {
+    "ref": "relation/18131247",
+    "name": "Old Reservoir Road Connector"
+  },
+  {
+    "ref": "way/20561278",
+    "name": "Olinda Drive"
+  },
+  {
+    "ref": "node/3093065027",
+    "name": "Olivia"
+  },
+  {
+    "ref": "way/44528325",
+    "name": "Olsson Hall"
+  },
+  {
+    "ref": "way/20561178",
+    "name": "Orangedale Avenue"
+  },
+  {
+    "ref": "node/2317620742",
+    "name": "Outdoor Shower"
+  },
+  {
+    "ref": "way/44528425",
+    "name": "Outpatient Surgery Center"
+  },
+  {
+    "ref": "way/396641005",
+    "name": "Oxbridge Courtyard"
+  },
+  {
+    "ref": "way/396641006",
+    "name": "Oxbridge Place"
+  },
+  {
+    "ref": "way/20562016",
+    "name": "Oxford Road"
+  },
+  {
+    "ref": "way/338429292",
+    "name": "Page House"
+  },
+  {
+    "ref": "way/20560751",
+    "name": "Page Street"
+  },
+  {
+    "ref": "way/20560758",
+    "name": "Page Street"
+  },
+  {
+    "ref": "relation/14011230",
+    "name": "Palmer Park"
+  },
+  {
+    "ref": "way/20561009",
+    "name": "Paoli Street"
+  },
+  {
+    "ref": "node/12157464250",
+    "name": "Papa John's"
+  },
+  {
+    "ref": "way/1060105454",
+    "name": "Park at Ivy"
+  },
+  {
+    "ref": "node/11902446564",
+    "name": "Parker Dental Associates of Ivy"
+  },
+  {
+    "ref": "way/44528471",
+    "name": "Parking & Transportation"
+  },
+  {
+    "ref": "way/223457676",
+    "name": "Patient and Patient Visitor Parking"
+  },
+  {
+    "ref": "way/20561524",
+    "name": "Paton Street"
+  },
+  {
+    "ref": "way/202030152",
+    "name": "Patterson Alley"
+  },
+  {
+    "ref": "relation/4809667",
+    "name": "Pavilion Garden I"
+  },
+  {
+    "ref": "relation/4809414",
+    "name": "Pavilion Garden II"
+  },
+  {
+    "ref": "relation/4809664",
+    "name": "Pavilion Garden III"
+  },
+  {
+    "ref": "relation/4809663",
+    "name": "Pavilion Garden IX"
+  },
+  {
+    "ref": "relation/4809665",
+    "name": "Pavilion Garden V"
+  },
+  {
+    "ref": "relation/4809415",
+    "name": "Pavilion Garden VI"
+  },
+  {
+    "ref": "relation/4809416",
+    "name": "Pavilion Garden VI"
+  },
+  {
+    "ref": "relation/4809666",
+    "name": "Pavilion Garden VII"
+  },
+  {
+    "ref": "relation/4809206",
+    "name": "Pavilion Garden VIII"
+  },
+  {
+    "ref": "relation/4809207",
+    "name": "Pavilion Garden X"
+  },
+  {
+    "ref": "way/339379985",
+    "name": "Pavillion I"
+  },
+  {
+    "ref": "way/339377823",
+    "name": "Pavillion II"
+  },
+  {
+    "ref": "way/339379983",
+    "name": "Pavillion III"
+  },
+  {
+    "ref": "way/339377824",
+    "name": "Pavillion IV"
+  },
+  {
+    "ref": "way/339379984",
+    "name": "Pavillion IX"
+  },
+  {
+    "ref": "way/339377819",
+    "name": "Pavillion V"
+  },
+  {
+    "ref": "way/339377826",
+    "name": "Pavillion VI"
+  },
+  {
+    "ref": "way/339379986",
+    "name": "Pavillion VII"
+  },
+  {
+    "ref": "way/341692884",
+    "name": "Pavillion VIII"
+  },
+  {
+    "ref": "way/339377827",
+    "name": "Pavillion X"
+  },
+  {
+    "ref": "node/3855933562",
+    "name": "Payne's Beauty & Barber Supply"
+  },
+  {
+    "ref": "node/3855933564",
+    "name": "Paynes Check Cashing"
+  },
+  {
+    "ref": "way/841720411",
+    "name": "Paynes Mill Road"
+  },
+  {
+    "ref": "way/44528653",
+    "name": "Peabody Hall"
+  },
+  {
+    "ref": "node/367980956",
+    "name": "Performing Arts Center"
+  },
+  {
+    "ref": "way/141596859",
+    "name": "Perimeter Loop"
+  },
+  {
+    "ref": "way/621353165",
+    "name": "Perimeter Loop"
+  },
+  {
+    "ref": "way/1328642332",
+    "name": "Perimeter Loop"
+  },
+  {
+    "ref": "relation/18101631",
+    "name": "Perimeter Loop"
+  },
+  {
+    "ref": "way/338430197",
+    "name": "Peters Portal"
+  },
+  {
+    "ref": "way/19777472",
+    "name": "Peyton Court"
+  },
+  {
+    "ref": "way/264070436",
+    "name": "Peyton Court"
+  },
+  {
+    "ref": "way/44528440",
+    "name": "Peyton House"
+  },
+  {
+    "ref": "way/44528697",
+    "name": "Peyton House Annex"
+  },
+  {
+    "ref": "way/676432354",
+    "name": "Peyton House Modular Unit"
+  },
+  {
+    "ref": "way/483759573",
+    "name": "Phi Kappa Psi"
+  },
+  {
+    "ref": "way/676185398",
+    "name": "Phi Sigma Kappa"
+  },
+  {
+    "ref": "way/676722012",
+    "name": "Phi Society"
+  },
+  {
+    "ref": "way/273581534",
+    "name": "Physical and Life Sciences Building"
+  },
+  {
+    "ref": "way/44528404",
+    "name": "Physics Building / Jesse Beams Laboratory"
+  },
+  {
+    "ref": "way/676185117",
+    "name": "Pi Lamda"
+  },
+  {
+    "ref": "node/12187373228",
+    "name": "Pi-Napo Pizzeria"
+  },
+  {
+    "ref": "node/11902446561",
+    "name": "Pico Wrap"
+  },
+  {
+    "ref": "way/20563024",
+    "name": "Piedmont Avenue North"
+  },
+  {
+    "ref": "way/20559674",
+    "name": "Piedmont Avenue South"
+  },
+  {
+    "ref": "way/20562547",
+    "name": "Pine Street"
+  },
+  {
+    "ref": "way/1312615631",
+    "name": "Pink Cottage @ Locust Grange"
+  },
+  {
+    "ref": "way/344842947",
+    "name": "Pinn Hall"
+  },
+  {
+    "ref": "way/20560825",
+    "name": "Plateau Road"
+  },
+  {
+    "ref": "way/19779444",
+    "name": "Poe Alley"
+  },
+  {
+    "ref": "node/3093102993",
+    "name": "Poke Sushi Bowl"
+  },
+  {
+    "ref": "node/10261535114",
+    "name": "Poke Sushi Bowl"
+  },
+  {
+    "ref": "way/996722127",
+    "name": "Poplar Glen Court"
+  },
+  {
+    "ref": "way/210284253",
+    "name": "Poplar Glen Lane"
+  },
+  {
+    "ref": "way/264070438",
+    "name": "Poplar Glen Road"
+  },
+  {
+    "ref": "way/925331396",
+    "name": "Poplar Ridge"
+  },
+  {
+    "ref": "way/1328642330",
+    "name": "Poplar Ridge"
+  },
+  {
+    "ref": "way/1332525341",
+    "name": "Poplar Ridge Challenge Course"
+  },
+  {
+    "ref": "node/5626026797",
+    "name": "Posh Pets Supply Co"
+  },
+  {
+    "ref": "node/11902446566",
+    "name": "Pour la Maison"
+  },
+  {
+    "ref": "way/34299534",
+    "name": "Pratt Drive"
+  },
+  {
+    "ref": "way/1518785023",
+    "name": "Pratt Drive"
+  },
+  {
+    "ref": "node/571729004",
+    "name": "Pratt Ginkgo"
+  },
+  {
+    "ref": "way/44528143",
+    "name": "President's House"
+  },
+  {
+    "ref": "node/8217887259",
+    "name": "Preston Ave @ Washington Park"
+  },
+  {
+    "ref": "relation/12308166",
+    "name": "Preston Ave & Emmet St"
+  },
+  {
+    "ref": "way/69022741",
+    "name": "Preston Avenue"
+  },
+  {
+    "ref": "way/82490579",
+    "name": "Preston Avenue"
+  },
+  {
+    "ref": "way/199529809",
+    "name": "Preston Avenue"
+  },
+  {
+    "ref": "way/223884309",
+    "name": "Preston Avenue"
+  },
+  {
+    "ref": "way/395714519",
+    "name": "Preston Avenue"
+  },
+  {
+    "ref": "way/395714520",
+    "name": "Preston Avenue"
+  },
+  {
+    "ref": "way/395714523",
+    "name": "Preston Avenue"
+  },
+  {
+    "ref": "way/395714527",
+    "name": "Preston Avenue"
+  },
+  {
+    "ref": "way/395714529",
+    "name": "Preston Avenue"
+  },
+  {
+    "ref": "way/495503061",
+    "name": "Preston Avenue"
+  },
+  {
+    "ref": "way/883603980",
+    "name": "Preston Avenue"
+  },
+  {
+    "ref": "way/883603981",
+    "name": "Preston Avenue"
+  },
+  {
+    "ref": "way/910812641",
+    "name": "Preston Avenue"
+  },
+  {
+    "ref": "way/1303925232",
+    "name": "Preston Avenue"
+  },
+  {
+    "ref": "way/484351312",
+    "name": "Preston Court"
+  },
+  {
+    "ref": "way/20562163",
+    "name": "Preston Place"
+  },
+  {
+    "ref": "way/20562165",
+    "name": "Preston Place"
+  },
+  {
+    "ref": "way/396519083",
+    "name": "Preston Plaza Shopping Center"
+  },
+  {
+    "ref": "way/20562504",
+    "name": "Price Avenue"
+  },
+  {
+    "ref": "way/44528240",
+    "name": "Primary Care Center"
+  },
+  {
+    "ref": "node/2641546149",
+    "name": "Pro Camera"
+  },
+  {
+    "ref": "way/20562155",
+    "name": "Prospect Avenue"
+  },
+  {
+    "ref": "way/906619506",
+    "name": "Prospect Avenue"
+  },
+  {
+    "ref": "way/382396551",
+    "name": "Prospect Market BP"
+  },
+  {
+    "ref": "node/10304868491",
+    "name": "Q Noodles"
+  },
+  {
+    "ref": "node/11899105726",
+    "name": "Quattro Tizi"
+  },
+  {
+    "ref": "way/311357278",
+    "name": "R1 Permit"
+  },
+  {
+    "ref": "way/341556532",
+    "name": "R2 Permit"
+  },
+  {
+    "ref": "way/341571026",
+    "name": "R2 Permit"
+  },
+  {
+    "ref": "way/341571027",
+    "name": "R2 Permit"
+  },
+  {
+    "ref": "node/3093102986",
+    "name": "Rack Room Shoes"
+  },
+  {
+    "ref": "node/11908119688",
+    "name": "Ragged Mountain Running Shop"
+  },
+  {
+    "ref": "way/34999126",
+    "name": "Rainier Road"
+  },
+  {
+    "ref": "way/378848589",
+    "name": "Rainier Road"
+  },
+  {
+    "ref": "way/378848590",
+    "name": "Rainier Road"
+  },
+  {
+    "ref": "node/11902369843",
+    "name": "Raising Cane's"
+  },
+  {
+    "ref": "way/1316238492",
+    "name": "Ramazani House"
+  },
+  {
+    "ref": "way/44528483",
+    "name": "Randall Hall"
+  },
+  {
+    "ref": "way/20560102",
+    "name": "Raymond Avenue"
+  },
+  {
+    "ref": "way/20561444",
+    "name": "Raymond Road"
+  },
+  {
+    "ref": "way/506774476",
+    "name": "Reactor Trail"
+  },
+  {
+    "ref": "way/925331394",
+    "name": "Reactor Trail"
+  },
+  {
+    "ref": "relation/18131167",
+    "name": "Reactor Trail"
+  },
+  {
+    "ref": "node/11902490780",
+    "name": "Real Estate III"
+  },
+  {
+    "ref": "way/395709828",
+    "name": "Red Hub Food Co."
+  },
+  {
+    "ref": "way/19779330",
+    "name": "Reed Lane"
+  },
+  {
+    "ref": "way/44528126",
+    "name": "Ribble House"
+  },
+  {
+    "ref": "way/44528406",
+    "name": "Rice Hall"
+  },
+  {
+    "ref": "way/396519092",
+    "name": "Richard A. Oliva & Sons, Inc."
+  },
+  {
+    "ref": "relation/12308032",
+    "name": "Ridge St & Prospect Ave"
+  },
+  {
+    "ref": "way/20562541",
+    "name": "Ridge Street"
+  },
+  {
+    "ref": "way/20562559",
+    "name": "Ridge Street"
+  },
+  {
+    "ref": "way/887906392",
+    "name": "Ridge Street"
+  },
+  {
+    "ref": "node/356592590",
+    "name": "Ridge Street Historic District"
+  },
+  {
+    "ref": "way/44528335",
+    "name": "Ridley Hall/School of Education and Human Development"
+  },
+  {
+    "ref": "node/11902446567",
+    "name": "Rio Ivy Cleaners"
+  },
+  {
+    "ref": "relation/17608291",
+    "name": "Rivanna Trail Loop"
+  },
+  {
+    "ref": "way/676197451",
+    "name": "Roberta Gwathmey House"
+  },
+  {
+    "ref": "way/20560628",
+    "name": "Robertson Avenue"
+  },
+  {
+    "ref": "way/341343965",
+    "name": "Robertson Hall"
+  },
+  {
+    "ref": "way/20563027",
+    "name": "Robinson Woods"
+  },
+  {
+    "ref": "way/673204952",
+    "name": "Rock Creek"
+  },
+  {
+    "ref": "way/673204954",
+    "name": "Rock Creek"
+  },
+  {
+    "ref": "relation/16650505",
+    "name": "Rock Creek"
+  },
+  {
+    "ref": "way/20562084",
+    "name": "Rock Creek Road"
+  },
+  {
+    "ref": "way/240435800",
+    "name": "Rock Revolution"
+  },
+  {
+    "ref": "way/20562080",
+    "name": "Rockcreek Road"
+  },
+  {
+    "ref": "way/338430195",
+    "name": "Rogers Portal"
+  },
+  {
+    "ref": "way/382400468",
+    "name": "Ronald McDonald House Charlottesville"
+  },
+  {
+    "ref": "node/8207975167",
+    "name": "Roosevelt Brown Blvd at Grove St"
+  },
+  {
+    "ref": "node/8208095989",
+    "name": "Roosevelt Brown Blvd at King St"
+  },
+  {
+    "ref": "way/20559848",
+    "name": "Roosevelt Brown Boulevard"
+  },
+  {
+    "ref": "way/20562787",
+    "name": "Roosevelt Brown Boulevard"
+  },
+  {
+    "ref": "way/382400179",
+    "name": "Roosevelt Brown Boulevard"
+  },
+  {
+    "ref": "way/382400180",
+    "name": "Roosevelt Brown Boulevard"
+  },
+  {
+    "ref": "way/382400181",
+    "name": "Roosevelt Brown Boulevard"
+  },
+  {
+    "ref": "way/382400182",
+    "name": "Roosevelt Brown Boulevard"
+  },
+  {
+    "ref": "way/382400183",
+    "name": "Roosevelt Brown Boulevard"
+  },
+  {
+    "ref": "way/395709787",
+    "name": "Roosevelt Brown Boulevard"
+  },
+  {
+    "ref": "way/656862035",
+    "name": "Roosevelt Brown Boulevard"
+  },
+  {
+    "ref": "way/656862036",
+    "name": "Roosevelt Brown Boulevard"
+  },
+  {
+    "ref": "node/3327769594",
+    "name": "Roots Natural Kitchen"
+  },
+  {
+    "ref": "node/2633347595",
+    "name": "Roots Rock Reggae"
+  },
+  {
+    "ref": "way/20561015",
+    "name": "Rosser Avenue East"
+  },
+  {
+    "ref": "way/1303925233",
+    "name": "Rosser Avenue East"
+  },
+  {
+    "ref": "way/20561017",
+    "name": "Rosser Avenue West"
+  },
+  {
+    "ref": "way/20561880",
+    "name": "Rosser Lane"
+  },
+  {
+    "ref": "way/44964409",
+    "name": "Rothery Road"
+  },
+  {
+    "ref": "way/1227438963",
+    "name": "Rothery Road"
+  },
+  {
+    "ref": "way/1526766398",
+    "name": "Rothery Road"
+  },
+  {
+    "ref": "way/1526766399",
+    "name": "Rothery Road"
+  },
+  {
+    "ref": "relation/4809573",
+    "name": "Rotunda"
+  },
+  {
+    "ref": "way/19779853",
+    "name": "Rotunda Alley"
+  },
+  {
+    "ref": "way/19779518",
+    "name": "Rotunda Drive"
+  },
+  {
+    "ref": "way/44528563",
+    "name": "Rouss Hall"
+  },
+  {
+    "ref": "node/3855933557",
+    "name": "Royalty Eats"
+  },
+  {
+    "ref": "node/5256376183",
+    "name": "Rudy's Dry Cleaners"
+  },
+  {
+    "ref": "way/889297488",
+    "name": "Ruffin Hall"
+  },
+  {
+    "ref": "way/20561068",
+    "name": "Rugby Avenue"
+  },
+  {
+    "ref": "way/1548756079",
+    "name": "Rugby Circle"
+  },
+  {
+    "ref": "way/20560655",
+    "name": "Rugby Place"
+  },
+  {
+    "ref": "way/20562954",
+    "name": "Rugby Place"
+  },
+  {
+    "ref": "way/20562355",
+    "name": "Rugby Road"
+  },
+  {
+    "ref": "way/20562356",
+    "name": "Rugby Road"
+  },
+  {
+    "ref": "way/20562357",
+    "name": "Rugby Road"
+  },
+  {
+    "ref": "way/20562375",
+    "name": "Rugby Road"
+  },
+  {
+    "ref": "way/82490583",
+    "name": "Rugby Road"
+  },
+  {
+    "ref": "way/199523331",
+    "name": "Rugby Road"
+  },
+  {
+    "ref": "way/199523332",
+    "name": "Rugby Road"
+  },
+  {
+    "ref": "way/204088803",
+    "name": "Rugby Road"
+  },
+  {
+    "ref": "way/204088804",
+    "name": "Rugby Road"
+  },
+  {
+    "ref": "node/356592471",
+    "name": "Rugby Road-University Corner Historic District"
+  },
+  {
+    "ref": "way/20562124",
+    "name": "Run Street"
+  },
+  {
+    "ref": "way/19779353",
+    "name": "Ruppel Drive"
+  },
+  {
+    "ref": "way/1527258989",
+    "name": "Russell Road"
+  },
+  {
+    "ref": "way/676197574",
+    "name": "Russian House"
+  },
+  {
+    "ref": "way/20562441",
+    "name": "Sadler Street"
+  },
+  {
+    "ref": "way/396641007",
+    "name": "Sadlet Court Apartments"
+  },
+  {
+    "ref": "way/676197537",
+    "name": "Saint Mark Lutheran Church"
+  },
+  {
+    "ref": "way/264230381",
+    "name": "Saint Paul Memorial Episcopal Church"
+  },
+  {
+    "ref": "way/240440552",
+    "name": "Saint Thomas Aquinas Catholic Church"
+  },
+  {
+    "ref": "node/2784209723",
+    "name": "Salon Trifecta"
+  },
+  {
+    "ref": "node/11902490777",
+    "name": "Salute the Sun Yoga"
+  },
+  {
+    "ref": "way/210284247",
+    "name": "Samara Court"
+  },
+  {
+    "ref": "way/222817256",
+    "name": "Sand Volleyball Courts"
+  },
+  {
+    "ref": "relation/4218706",
+    "name": "Saunders Hall"
+  },
+  {
+    "ref": "node/12215132719",
+    "name": "Sbrocco's Donuts"
+  },
+  {
+    "ref": "node/570088901",
+    "name": "Scholars' Lab"
+  },
+  {
+    "ref": "way/1291005629",
+    "name": "School of Data Science"
+  },
+  {
+    "ref": "way/242316963",
+    "name": "Scott Stadium"
+  },
+  {
+    "ref": "node/11999821741",
+    "name": "Sedona Taphouse"
+  },
+  {
+    "ref": "relation/12311882",
+    "name": "Seminole Trl"
+  },
+  {
+    "ref": "way/1312615624",
+    "name": "Sentara"
+  },
+  {
+    "ref": "node/11902513807",
+    "name": "Serendipity"
+  },
+  {
+    "ref": "way/19777937",
+    "name": "Seymour Road"
+  },
+  {
+    "ref": "way/844796620",
+    "name": "Shamrock Gardens Apartment"
+  },
+  {
+    "ref": "way/20561414",
+    "name": "Shamrock Road"
+  },
+  {
+    "ref": "way/1112131509",
+    "name": "Shamrock Road"
+  },
+  {
+    "ref": "way/1343538961",
+    "name": "Shamrock Road"
+  },
+  {
+    "ref": "way/339417460",
+    "name": "Shannon House"
+  },
+  {
+    "ref": "relation/4866579",
+    "name": "Shannon Library"
+  },
+  {
+    "ref": "way/382400471",
+    "name": "Shannon's Car Care"
+  },
+  {
+    "ref": "way/44528165",
+    "name": "Shea House"
+  },
+  {
+    "ref": "way/44528253",
+    "name": "Shelburne Hall"
+  },
+  {
+    "ref": "way/676684396",
+    "name": "Shell"
+  },
+  {
+    "ref": "node/11902446562",
+    "name": "Shenandoah Joe"
+  },
+  {
+    "ref": "node/3993304388",
+    "name": "Shenandoah Joe Coffee Roaster"
+  },
+  {
+    "ref": "way/267694968",
+    "name": "Sheridan Snyder Tennis Center"
+  },
+  {
+    "ref": "node/2692149348",
+    "name": "Shoe Fly"
+  },
+  {
+    "ref": "way/20562142",
+    "name": "Short Street"
+  },
+  {
+    "ref": "way/1290085120",
+    "name": "Shumway Hall"
+  },
+  {
+    "ref": "way/44528435",
+    "name": "Sigma Phi"
+  },
+  {
+    "ref": "way/676185210",
+    "name": "Sigma Pi"
+  },
+  {
+    "ref": "node/11997823902",
+    "name": "Silk Thai"
+  },
+  {
+    "ref": "node/11908119684",
+    "name": "SK Coffee & Co"
+  },
+  {
+    "ref": "way/553840963",
+    "name": "Skipwith Hall"
+  },
+  {
+    "ref": "way/378868231",
+    "name": "Smith Aquatic & Fitness Center"
+  },
+  {
+    "ref": "way/338430124",
+    "name": "Smith Portal"
+  },
+  {
+    "ref": "way/738355227",
+    "name": "Smo-king"
+  },
+  {
+    "ref": "node/5521229781",
+    "name": "Smoothie King"
+  },
+  {
+    "ref": "way/44528352",
+    "name": "Snavely House"
+  },
+  {
+    "ref": "relation/19068640",
+    "name": "South Chiller Plant"
+  },
+  {
+    "ref": "way/44528187",
+    "name": "South Garage"
+  },
+  {
+    "ref": "way/153041032",
+    "name": "South Lawn Commons Building"
+  },
+  {
+    "ref": "way/1319263388",
+    "name": "South O-Hill Fire Road"
+  },
+  {
+    "ref": "way/1334583252",
+    "name": "South O-Hill Fire Road"
+  },
+  {
+    "ref": "way/382400186",
+    "name": "Southern Development Homes Design Center"
+  },
+  {
+    "ref": "node/10261529220",
+    "name": "Southern Teachers Agency"
+  },
+  {
+    "ref": "relation/12305326",
+    "name": "Southwood & Belmont"
+  },
+  {
+    "ref": "relation/4812055",
+    "name": "Special Materials Handling Facility"
+  },
+  {
+    "ref": "node/3994615711",
+    "name": "Special Threading and Accessories"
+  },
+  {
+    "ref": "way/20561307",
+    "name": "Spottswood Road"
+  },
+  {
+    "ref": "way/20562398",
+    "name": "Sprigg Lane"
+  },
+  {
+    "ref": "way/676197665",
+    "name": "Sprigg Lane House"
+  },
+  {
+    "ref": "node/5521229780",
+    "name": "Spring Street"
+  },
+  {
+    "ref": "way/20562706",
+    "name": "Spring Street"
+  },
+  {
+    "ref": "way/1090381825",
+    "name": "Spring Street"
+  },
+  {
+    "ref": "way/1090381826",
+    "name": "Spring Street"
+  },
+  {
+    "ref": "way/1381831729",
+    "name": "Spring Valley"
+  },
+  {
+    "ref": "way/44528288",
+    "name": "Stacey Hall"
+  },
+  {
+    "ref": "node/8217887262",
+    "name": "Stadium Rd @ Alderman Rd"
+  },
+  {
+    "ref": "node/8217854026",
+    "name": "Stadium Rd @ Runk Dining Hall"
+  },
+  {
+    "ref": "node/8217887246",
+    "name": "Stadium Rd @ Stadium Garage"
+  },
+  {
+    "ref": "way/19779339",
+    "name": "Stadium Road"
+  },
+  {
+    "ref": "way/883599219",
+    "name": "Stadium Road"
+  },
+  {
+    "ref": "way/883599221",
+    "name": "Stadium Road"
+  },
+  {
+    "ref": "way/883599222",
+    "name": "Stadium Road"
+  },
+  {
+    "ref": "way/1578787269",
+    "name": "Stadium Road"
+  },
+  {
+    "ref": "node/9807512445",
+    "name": "Starbucks"
+  },
+  {
+    "ref": "node/10261529218",
+    "name": "Starbucks"
+  },
+  {
+    "ref": "node/11649758429",
+    "name": "Starbucks"
+  },
+  {
+    "ref": "node/11899105727",
+    "name": "Starr Hill"
+  },
+  {
+    "ref": "node/11902513804",
+    "name": "State Farm"
+  },
+  {
+    "ref": "way/264070439",
+    "name": "Stevenson Place"
+  },
+  {
+    "ref": "way/20562192",
+    "name": "Stewart Circle"
+  },
+  {
+    "ref": "way/20562607",
+    "name": "Stewart Street"
+  },
+  {
+    "ref": "way/19776616",
+    "name": "Stillfried Lane"
+  },
+  {
+    "ref": "node/2641546146",
+    "name": "Stock Provisions"
+  },
+  {
+    "ref": "way/20562816",
+    "name": "Stonefield Lane"
+  },
+  {
+    "ref": "way/44528743",
+    "name": "Stores Warehouse"
+  },
+  {
+    "ref": "way/676197559",
+    "name": "Story House Real Estate"
+  },
+  {
+    "ref": "way/20561139",
+    "name": "Stratford Court"
+  },
+  {
+    "ref": "way/20561479",
+    "name": "Stribling Avenue"
+  },
+  {
+    "ref": "way/44528376",
+    "name": "Student Activities Building"
+  },
+  {
+    "ref": "way/1036312330",
+    "name": "Student Health and Wellness Center"
+  },
+  {
+    "ref": "node/3465940059",
+    "name": "Students & Public"
+  },
+  {
+    "ref": "node/3465940066",
+    "name": "Students & Public"
+  },
+  {
+    "ref": "node/3465940069",
+    "name": "Students & Public"
+  },
+  {
+    "ref": "node/3465940074",
+    "name": "Students & Public"
+  },
+  {
+    "ref": "node/3465940047",
+    "name": "Students, Public & Student Guests"
+  },
+  {
+    "ref": "node/3465940053",
+    "name": "Students, Public & Student Guests"
+  },
+  {
+    "ref": "node/6879654685",
+    "name": "Subway"
+  },
+  {
+    "ref": "way/20562797",
+    "name": "Summit Street"
+  },
+  {
+    "ref": "way/20562091",
+    "name": "Sunset Avenue"
+  },
+  {
+    "ref": "way/20561512",
+    "name": "Sunset Road"
+  },
+  {
+    "ref": "way/382400475",
+    "name": "Sunshine Super Market"
+  },
+  {
+    "ref": "node/12408539831",
+    "name": "Superfly Brewing Company"
+  },
+  {
+    "ref": "way/339403883",
+    "name": "T3 Permit"
+  },
+  {
+    "ref": "way/339403886",
+    "name": "T4 Permit"
+  },
+  {
+    "ref": "way/339403870",
+    "name": "T5 Permit"
+  },
+  {
+    "ref": "node/2692149338",
+    "name": "Taco Bell"
+  },
+  {
+    "ref": "node/13725938702",
+    "name": "Tailored Insurance"
+  },
+  {
+    "ref": "node/10261529219",
+    "name": "Take It Away"
+  },
+  {
+    "ref": "node/2692149350",
+    "name": "Talbots"
+  },
+  {
+    "ref": "way/82493002",
+    "name": "Tall Oaks Elementary School"
+  },
+  {
+    "ref": "way/1312615621",
+    "name": "Teague Funeral Service"
+  },
+  {
+    "ref": "way/44528082",
+    "name": "Telephone Exchange"
+  },
+  {
+    "ref": "relation/5941062",
+    "name": "Ten-Ten Apartments"
+  },
+  {
+    "ref": "node/2105949495",
+    "name": "The Aviator Statue - James Rogers McConnell"
+  },
+  {
+    "ref": "way/683378586",
+    "name": "The Barringer"
+  },
+  {
+    "ref": "node/3455072148",
+    "name": "The Castle"
+  },
+  {
+    "ref": "way/676432319",
+    "name": "The Center for Christian Study"
+  },
+  {
+    "ref": "way/253278290",
+    "name": "The Condominiums at Walker Square"
+  },
+  {
+    "ref": "way/737101352",
+    "name": "The Corner"
+  },
+  {
+    "ref": "node/2633347584",
+    "name": "The Corner Grocery"
+  },
+  {
+    "ref": "way/676684395",
+    "name": "The Country Store"
+  },
+  {
+    "ref": "way/44528252",
+    "name": "The Crackerbox"
+  },
+  {
+    "ref": "way/378065646",
+    "name": "The Crossroads Apartments"
+  },
+  {
+    "ref": "way/1208600306",
+    "name": "The Dairy Market"
+  },
+  {
+    "ref": "way/1327390171",
+    "name": "The David & Linda Gibson Family Orchard"
+  },
+  {
+    "ref": "way/264232089",
+    "name": "The Dell"
+  },
+  {
+    "ref": "way/264228024",
+    "name": "The Dinsmore House Bed & Breakfast"
+  },
+  {
+    "ref": "way/575374619",
+    "name": "The Draftsman, Charlottesville, University, Autograph Collection Hotel"
+  },
+  {
+    "ref": "way/470204900",
+    "name": "The Field"
+  },
+  {
+    "ref": "relation/5941063",
+    "name": "The Flats @ West Village"
+  },
+  {
+    "ref": "relation/17859973",
+    "name": "The Forum Hotel"
+  },
+  {
+    "ref": "way/396641008",
+    "name": "The Fred Apartments"
+  },
+  {
+    "ref": "way/483849497",
+    "name": "The Greek"
+  },
+  {
+    "ref": "way/396641009",
+    "name": "The Greenhouse Apartments"
+  },
+  {
+    "ref": "node/3093103001",
+    "name": "The Happy Cook"
+  },
+  {
+    "ref": "relation/12310123",
+    "name": "The Health Dept & YMCA"
+  },
+  {
+    "ref": "way/253736700",
+    "name": "The John Street Apartments"
+  },
+  {
+    "ref": "way/339379987",
+    "name": "The Lawn"
+  },
+  {
+    "ref": "way/382400473",
+    "name": "The Market at Cherry"
+  },
+  {
+    "ref": "way/683378589",
+    "name": "The Monroe"
+  },
+  {
+    "ref": "way/676194662",
+    "name": "The Park"
+  },
+  {
+    "ref": "way/1498612864",
+    "name": "The Pavilion at North Grounds"
+  },
+  {
+    "ref": "way/396640965",
+    "name": "The Ranch"
+  },
+  {
+    "ref": "node/6176835631",
+    "name": "The Ridley"
+  },
+  {
+    "ref": "way/1042675571",
+    "name": "The Rotunda"
+  },
+  {
+    "ref": "way/382396949",
+    "name": "The Salvation Army"
+  },
+  {
+    "ref": "node/2633347590",
+    "name": "The Spot"
+  },
+  {
+    "ref": "relation/9354954",
+    "name": "The Standard at Charlottesville"
+  },
+  {
+    "ref": "way/1301320564",
+    "name": "The Tahija Arboretum & Lacross Botanical Gardens"
+  },
+  {
+    "ref": "way/676185101",
+    "name": "The Tenth Street Bed and Breakfast"
+  },
+  {
+    "ref": "way/925299010",
+    "name": "The Tibet Trail"
+  },
+  {
+    "ref": "way/264230385",
+    "name": "The V"
+  },
+  {
+    "ref": "way/378065649",
+    "name": "The Verve"
+  },
+  {
+    "ref": "node/2784023032",
+    "name": "The Virginian"
+  },
+  {
+    "ref": "way/396641010",
+    "name": "The Warehouse at the Corner"
+  },
+  {
+    "ref": "way/138989826",
+    "name": "The Wedge"
+  },
+  {
+    "ref": "way/304724616",
+    "name": "The Wertland Apartments"
+  },
+  {
+    "ref": "relation/4785298",
+    "name": "The Whispering Well"
+  },
+  {
+    "ref": "way/676721744",
+    "name": "Theta Delta Chi"
+  },
+  {
+    "ref": "way/20562513",
+    "name": "Thomas Drive"
+  },
+  {
+    "ref": "node/12148014749",
+    "name": "Thomas Jefferson"
+  },
+  {
+    "ref": "node/3465746548",
+    "name": "Thomas Jefferson Statue"
+  },
+  {
+    "ref": "node/3485420131",
+    "name": "Thomas Jefferson Statue"
+  },
+  {
+    "ref": "way/495497299",
+    "name": "Thomson Road"
+  },
+  {
+    "ref": "relation/330904",
+    "name": "Thornton Hall"
+  },
+  {
+    "ref": "way/676721980",
+    "name": "Three Chimneys"
+  },
+  {
+    "ref": "node/11908119687",
+    "name": "Thyme and Co"
+  },
+  {
+    "ref": "way/341577693",
+    "name": "Tickets"
+  },
+  {
+    "ref": "node/11902513805",
+    "name": "Tobacco Hut"
+  },
+  {
+    "ref": "way/199521635",
+    "name": "Todd Avenue"
+  },
+  {
+    "ref": "node/7952061075",
+    "name": "Top Notch Pharmacy"
+  },
+  {
+    "ref": "node/11902490778",
+    "name": "Tourterelle Floral Design"
+  },
+  {
+    "ref": "relation/21367319",
+    "name": "Townside Shopping Center"
+  },
+  {
+    "ref": "way/82490575",
+    "name": "Trailblazer Elementary School"
+  },
+  {
+    "ref": "way/20561998",
+    "name": "Trailridge Road"
+  },
+  {
+    "ref": "node/2784209720",
+    "name": "Travel Leaders"
+  },
+  {
+    "ref": "way/339417461",
+    "name": "Tree House Drive"
+  },
+  {
+    "ref": "way/676185299",
+    "name": "Trinity Episcopal Church"
+  },
+  {
+    "ref": "node/2784023021",
+    "name": "Trinity Irish Pub"
+  },
+  {
+    "ref": "way/338430130",
+    "name": "Tucker Portal"
+  },
+  {
+    "ref": "way/210284251",
+    "name": "Tulip Tree Court"
+  },
+  {
+    "ref": "way/20561492",
+    "name": "Tunlaw Place"
+  },
+  {
+    "ref": "way/339417462",
+    "name": "Tuttle-Dunnington House"
+  },
+  {
+    "ref": "way/19777908",
+    "name": "Twin Sycamores Lane"
+  },
+  {
+    "ref": "way/20562380",
+    "name": "Twyman Road"
+  },
+  {
+    "ref": "way/396641011",
+    "name": "U-Quad Apartments"
+  },
+  {
+    "ref": "node/2692149347",
+    "name": "Ulta Beauty"
+  },
+  {
+    "ref": "node/6883743263",
+    "name": "Unearthing Slavery"
+  },
+  {
+    "ref": "way/676721964",
+    "name": "Unitarian Universalist Congregation of Charlottesville"
+  },
+  {
+    "ref": "way/254093529",
+    "name": "United States Army Reserve"
+  },
+  {
+    "ref": "way/396641013",
+    "name": "University Apartments"
+  },
+  {
+    "ref": "way/19780202",
+    "name": "University Avenue"
+  },
+  {
+    "ref": "way/199523333",
+    "name": "University Avenue"
+  },
+  {
+    "ref": "way/259324940",
+    "name": "University Avenue"
+  },
+  {
+    "ref": "way/339389078",
+    "name": "University Avenue"
+  },
+  {
+    "ref": "way/339392148",
+    "name": "University Avenue"
+  },
+  {
+    "ref": "way/483689968",
+    "name": "University Avenue"
+  },
+  {
+    "ref": "way/483689969",
+    "name": "University Avenue"
+  },
+  {
+    "ref": "way/483689976",
+    "name": "University Avenue"
+  },
+  {
+    "ref": "way/886266692",
+    "name": "University Avenue"
+  },
+  {
+    "ref": "way/1122655186",
+    "name": "University Avenue"
+  },
+  {
+    "ref": "way/1420051890",
+    "name": "University Avenue"
+  },
+  {
+    "ref": "way/264228029",
+    "name": "University Baptist Church"
+  },
+  {
+    "ref": "way/44528552",
+    "name": "University Bookstore"
+  },
+  {
+    "ref": "way/44528532",
+    "name": "University Chapel"
+  },
+  {
+    "ref": "way/20559666",
+    "name": "University Circle"
+  },
+  {
+    "ref": "way/647153985",
+    "name": "University Circle"
+  },
+  {
+    "ref": "way/240440550",
+    "name": "University Confederate Cemetery"
+  },
+  {
+    "ref": "way/20560847",
+    "name": "University Court"
+  },
+  {
+    "ref": "way/1296742499",
+    "name": "University Gardens"
+  },
+  {
+    "ref": "way/20562327",
+    "name": "University Gardens"
+  },
+  {
+    "ref": "way/461646424",
+    "name": "University Gardens Playground"
+  },
+  {
+    "ref": "way/20560933",
+    "name": "University Manor"
+  },
+  {
+    "ref": "way/395709796",
+    "name": "University of Virgina Community Credit Union"
+  },
+  {
+    "ref": "node/14280574554",
+    "name": "University of Virginia"
+  },
+  {
+    "ref": "way/1315553632",
+    "name": "University of Virginia Child Development Center"
+  },
+  {
+    "ref": "node/356592481",
+    "name": "University of Virginia Historic District"
+  },
+  {
+    "ref": "node/585530878",
+    "name": "University of Virginia Historic Marker"
+  },
+  {
+    "ref": "way/344842960",
+    "name": "University of Virginia Hospital"
+  },
+  {
+    "ref": "way/673015970",
+    "name": "University of Virginia Hospital Heliport"
+  },
+  {
+    "ref": "way/1150221510",
+    "name": "University of Virginia Hospital Heliport"
+  },
+  {
+    "ref": "way/517817443",
+    "name": "University of Virginia Medical Center"
+  },
+  {
+    "ref": "node/13534217990",
+    "name": "University of Virginia Police"
+  },
+  {
+    "ref": "way/44528076",
+    "name": "University Press Warehouse"
+  },
+  {
+    "ref": "relation/21371880",
+    "name": "University Shopping Center"
+  },
+  {
+    "ref": "way/382400469",
+    "name": "University Tire & Auto"
+  },
+  {
+    "ref": "way/1205078369",
+    "name": "University Village"
+  },
+  {
+    "ref": "way/19777455",
+    "name": "University Way"
+  },
+  {
+    "ref": "way/20562750",
+    "name": "University Way"
+  },
+  {
+    "ref": "node/3169791867",
+    "name": "UPS"
+  },
+  {
+    "ref": "node/3091505441",
+    "name": "USPS"
+  },
+  {
+    "ref": "node/3169791868",
+    "name": "USPS"
+  },
+  {
+    "ref": "node/3455064362",
+    "name": "USPS"
+  },
+  {
+    "ref": "node/2783934521",
+    "name": "UTS 11782 Bus Stop"
+  },
+  {
+    "ref": "node/2783934533",
+    "name": "UTS Bus Stop"
+  },
+  {
+    "ref": "node/2783934572",
+    "name": "UTS Stop"
+  },
+  {
+    "ref": "node/3058211402",
+    "name": "UVA Children's Hospital Clinics"
+  },
+  {
+    "ref": "way/1112307118",
+    "name": "UVA Community Credit Union"
+  },
+  {
+    "ref": "node/11902369841",
+    "name": "UVA Health Construction Office"
+  },
+  {
+    "ref": "way/1049684298",
+    "name": "UVA Health Orthopedic Center"
+  },
+  {
+    "ref": "way/396641012",
+    "name": "UVA Hospital Auxiliary Hospitality House"
+  },
+  {
+    "ref": "node/13960741913",
+    "name": "UVA Office of Emergency Management"
+  },
+  {
+    "ref": "node/3058211403",
+    "name": "UVA Outpatient Surgery Center"
+  },
+  {
+    "ref": "node/11401514757",
+    "name": "UVA Pharmacy"
+  },
+  {
+    "ref": "node/10261535117",
+    "name": "UVA Public Safety Substation"
+  },
+  {
+    "ref": "way/1309926723",
+    "name": "UVA Recycling Sorting Facility"
+  },
+  {
+    "ref": "way/1112307115",
+    "name": "UVA WorkMed"
+  },
+  {
+    "ref": "way/20562158",
+    "name": "Valley Circle"
+  },
+  {
+    "ref": "way/20561269",
+    "name": "Valley Road"
+  },
+  {
+    "ref": "way/273574158",
+    "name": "Valley Road"
+  },
+  {
+    "ref": "way/378065647",
+    "name": "Valley Road"
+  },
+  {
+    "ref": "way/378065648",
+    "name": "Valley Road"
+  },
+  {
+    "ref": "way/20561263",
+    "name": "Valley Road Extension"
+  },
+  {
+    "ref": "way/44528713",
+    "name": "Varsity Hall"
+  },
+  {
+    "ref": "way/44528594",
+    "name": "Vaughan House"
+  },
+  {
+    "ref": "way/338430128",
+    "name": "Venable Portal"
+  },
+  {
+    "ref": "way/20562210",
+    "name": "Village Court"
+  },
+  {
+    "ref": "way/20562063",
+    "name": "Village Road"
+  },
+  {
+    "ref": "way/20563055",
+    "name": "Virginia Avenue"
+  },
+  {
+    "ref": "node/2773600564",
+    "name": "Virginia Center for Transportation Innovation and Research"
+  },
+  {
+    "ref": "way/1049684282",
+    "name": "Virginia Guesthouse"
+  },
+  {
+    "ref": "node/2692149340",
+    "name": "Virginia National Bank"
+  },
+  {
+    "ref": "node/2784023026",
+    "name": "Virginia National Bank ATM"
+  },
+  {
+    "ref": "node/3093102983",
+    "name": "Virginia Shop"
+  },
+  {
+    "ref": "node/3093065034",
+    "name": "Visionworks"
+  },
+  {
+    "ref": "node/12162413944",
+    "name": "Vivace Italian Ristorante"
+  },
+  {
+    "ref": "way/396641014",
+    "name": "Vowles House"
+  },
+  {
+    "ref": "way/44528334",
+    "name": "W E B Dubois Tutorial Center"
+  },
+  {
+    "ref": "relation/12311968",
+    "name": "W Main St & UVA"
+  },
+  {
+    "ref": "node/2783934748",
+    "name": "W Main St at 11th St NW"
+  },
+  {
+    "ref": "node/2783934719",
+    "name": "W Main St at 11th St SW"
+  },
+  {
+    "ref": "way/253278291",
+    "name": "Walker Square"
+  },
+  {
+    "ref": "node/3093065031",
+    "name": "Warby Parker"
+  },
+  {
+    "ref": "way/20562127",
+    "name": "Washington Avenue"
+  },
+  {
+    "ref": "way/253736880",
+    "name": "Washington Park"
+  },
+  {
+    "ref": "way/1138478297",
+    "name": "Washington Park Bog Garden"
+  },
+  {
+    "ref": "way/378252683",
+    "name": "Water Park"
+  },
+  {
+    "ref": "way/154078613",
+    "name": "Water Spout"
+  },
+  {
+    "ref": "way/210899372",
+    "name": "Watson - Webb House"
+  },
+  {
+    "ref": "way/676722024",
+    "name": "Watson Manor - Institute for Advanced Studies in Culture"
+  },
+  {
+    "ref": "way/20562781",
+    "name": "Wayside Place"
+  },
+  {
+    "ref": "way/676942056",
+    "name": "Wayside Takeout And Catering"
+  },
+  {
+    "ref": "way/44528647",
+    "name": "Weedon House"
+  },
+  {
+    "ref": "way/396641015",
+    "name": "Wellington Court Apartments"
+  },
+  {
+    "ref": "way/304719154",
+    "name": "Wells Fargo"
+  },
+  {
+    "ref": "way/396641016",
+    "name": "Wertland Square Apartments"
+  },
+  {
+    "ref": "way/20561934",
+    "name": "Wertland Street"
+  },
+  {
+    "ref": "way/304726269",
+    "name": "Wertland Street"
+  },
+  {
+    "ref": "way/1150779387",
+    "name": "Wertland Street"
+  },
+  {
+    "ref": "way/1150779388",
+    "name": "Wertland Street"
+  },
+  {
+    "ref": "way/1150779389",
+    "name": "Wertland Street"
+  },
+  {
+    "ref": "node/356592608",
+    "name": "Wertland Street Historic District"
+  },
+  {
+    "ref": "way/676197697",
+    "name": "Wesley Memorial United Methodist Church"
+  },
+  {
+    "ref": "way/344842965",
+    "name": "West Complex"
+  },
+  {
+    "ref": "relation/5135388",
+    "name": "West Complex: Outpatient Clinics"
+  },
+  {
+    "ref": "node/11902384147",
+    "name": "West Main Design Co. Salon"
+  },
+  {
+    "ref": "way/20561450",
+    "name": "West Main Street"
+  },
+  {
+    "ref": "way/208516284",
+    "name": "West Main Street"
+  },
+  {
+    "ref": "way/208516290",
+    "name": "West Main Street"
+  },
+  {
+    "ref": "way/395709831",
+    "name": "West Main Street"
+  },
+  {
+    "ref": "way/395709832",
+    "name": "West Main Street"
+  },
+  {
+    "ref": "way/395709833",
+    "name": "West Main Street"
+  },
+  {
+    "ref": "way/396641018",
+    "name": "West Main Street"
+  },
+  {
+    "ref": "way/396641019",
+    "name": "West Main Street"
+  },
+  {
+    "ref": "way/396641020",
+    "name": "West Main Street"
+  },
+  {
+    "ref": "way/396641021",
+    "name": "West Main Street"
+  },
+  {
+    "ref": "way/917811560",
+    "name": "West Main Street"
+  },
+  {
+    "ref": "way/1420051891",
+    "name": "West Main Street"
+  },
+  {
+    "ref": "way/1484755225",
+    "name": "West Main Street"
+  },
+  {
+    "ref": "way/1566019110",
+    "name": "West Main Street"
+  },
+  {
+    "ref": "way/344866073",
+    "name": "West Range"
+  },
+  {
+    "ref": "node/3499497265",
+    "name": "West Range Cafe"
+  },
+  {
+    "ref": "way/20563048",
+    "name": "West Street"
+  },
+  {
+    "ref": "way/20562183",
+    "name": "Westerly Avenue"
+  },
+  {
+    "ref": "way/253278286",
+    "name": "Westhaven"
+  },
+  {
+    "ref": "way/395709834",
+    "name": "Westhaven Community Center"
+  },
+  {
+    "ref": "way/676185421",
+    "name": "Westminster Presbyterian Church"
+  },
+  {
+    "ref": "way/20561675",
+    "name": "Westview Road"
+  },
+  {
+    "ref": "way/20562556",
+    "name": "Westwood Road"
+  },
+  {
+    "ref": "way/609302223",
+    "name": "Wheelchair Ramp to garden/ Colonade club"
+  },
+  {
+    "ref": "node/7952120118",
+    "name": "Whirled Peace"
+  },
+  {
+    "ref": "way/377896712",
+    "name": "White-Cross Huntley Hall"
+  },
+  {
+    "ref": "node/8216466616",
+    "name": "Whitehead Rd @ Chemistry Drive"
+  },
+  {
+    "ref": "node/8216466609",
+    "name": "Whitehead Rd @ Scott Stadium"
+  },
+  {
+    "ref": "way/19778614",
+    "name": "Whitehead Rd."
+  },
+  {
+    "ref": "way/44528700",
+    "name": "Whyburn House"
+  },
+  {
+    "ref": "way/44528694",
+    "name": "William A Lambeth House"
+  },
+  {
+    "ref": "node/11902490776",
+    "name": "Willis and Associates Family Dentistry"
+  },
+  {
+    "ref": "way/44528451",
+    "name": "Wilsdorf Hall"
+  },
+  {
+    "ref": "way/339403940",
+    "name": "Wilsdorf Hall Loading Dock"
+  },
+  {
+    "ref": "node/1645809134",
+    "name": "Wilson Collegiate Tennis Camps University of Virginia"
+  },
+  {
+    "ref": "way/339366931",
+    "name": "Wilson Hall"
+  },
+  {
+    "ref": "way/20560985",
+    "name": "Winston Road"
+  },
+  {
+    "ref": "way/20562382",
+    "name": "Winston Terrace"
+  },
+  {
+    "ref": "node/12697474811",
+    "name": "WNRN"
+  },
+  {
+    "ref": "way/20562703",
+    "name": "Woodland Drive"
+  },
+  {
+    "ref": "way/44528364",
+    "name": "Woody House"
+  },
+  {
+    "ref": "node/11902446546",
+    "name": "WTJU 91.1 FM"
+  },
+  {
+    "ref": "node/3093102989",
+    "name": "Yankee Candle"
+  },
+  {
+    "ref": "way/44528160",
+    "name": "Younger Student Residence"
+  },
+  {
+    "ref": "node/2705023892",
+    "name": "Yuan Ho Gao"
+  },
+  {
+    "ref": "way/44528394",
+    "name": "Zehmer Hall"
+  },
+  {
+    "ref": "way/164045097",
+    "name": "Zeta Beta Tau - Phi Epsilon Chapter"
+  },
+  {
+    "ref": "way/889297489",
+    "name": "Zeta Psi"
+  },
+  {
+    "ref": "way/676431661",
+    "name": "Zion Union Baptist Church"
+  }
+]
