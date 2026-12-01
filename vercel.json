@@ -4,6 +4,7 @@
   "outputDirectory": "dist",
   "installCommand": "npm install",
   "framework": "vite",
+  "fluid": true,
   "headers": [
     {
       "source": "/data/(.*)",
