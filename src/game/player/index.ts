@@ -25,3 +25,5 @@ export type { AvatarAnimation, AvatarCustomization, AvatarHandle } from "./Avata
 export { InteractionRegistry, createInteractionRegistry } from "./interactions";
 export type { Interactable } from "./interactions";
 export { createFlatCollision } from "./flatCollision";
+export { buildSkylineHitches, skylineInteractId } from "./skyline";
+export type { SkylineHitch } from "./skyline";

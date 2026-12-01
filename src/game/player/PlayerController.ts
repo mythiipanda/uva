@@ -20,6 +20,8 @@ import type { Interactable, InteractionRegistry } from "./interactions";
 export type PlayerEvent =
   | { type: "jumped" }
   | { type: "landed"; fallSpeed: number }
+  | { type: "rolled"; fallSpeed: number }
+  | { type: "flow-streak"; count: number }
   | { type: "mode-changed"; mode: MovementMode; previous: MovementMode }
   | { type: "interact"; id: string }
   | { type: "primary-action" }
@@ -59,6 +61,7 @@ export interface PlayerController extends PlayerControllerSystem {
   beginGrapple(point: GrappleAnchor): boolean;
   cancelGrapple(): void;
   nearestGrapplePoint(maxDistance: number): GrapplePoint | null;
+  setGrapplePoints(points: readonly GrapplePoint[]): void;
 }
 
 const MAX_SUBSTEPS = 12;
@@ -83,7 +86,7 @@ class DefaultPlayerController implements PlayerController {
   private readonly invertY: boolean;
   private readonly pitchLimit: number;
   private readonly interactions: InteractionRegistry | null;
-  private readonly grapplePoints: readonly GrapplePoint[];
+  private grapplePoints: readonly GrapplePoint[];
   private readonly onEvent: ((event: PlayerEvent) => void) | undefined;
   private readonly wish = { x: 0, z: 0 };
   private readonly substep: SubstepInput = {
@@ -160,7 +163,10 @@ class DefaultPlayerController implements PlayerController {
       }
     }
     const canJump =
-      (state.grounded || state.coyote > 0) && state.mode !== "gliding" && state.mode !== "grappling";
+      (state.grounded || state.coyote > 0) &&
+      state.mode !== "gliding" &&
+      state.mode !== "grappling" &&
+      state.mode !== "mantling";
     if (state.bufferedJump > 0 && canJump) {
       state.riding = false;
       state.vy = tuning.jumpVelocity;
@@ -169,6 +175,12 @@ class DefaultPlayerController implements PlayerController {
       state.bufferedJump = 0;
       this.setMode("jumping");
       this.emit({ type: "jumped" });
+      const hopSpeed = Math.hypot(state.vx, state.vz);
+      if (state.flowWindow > 0 && input.sprint && hopSpeed > tuning.walkSpeed) {
+        state.flow = Math.min(tuning.flowCap, state.flow + tuning.flowHopGain);
+        state.flowStreak += 1;
+        this.emit({ type: "flow-streak", count: state.flowStreak });
+      }
     }
     if (input.interactPressed && this.activeInteraction !== null) {
       this.emit({ type: "interact", id: this.activeInteraction.id });
@@ -179,15 +191,30 @@ class DefaultPlayerController implements PlayerController {
 
     state.coyote = Math.max(0, state.coyote - clampedDt);
     state.bufferedJump = Math.max(0, state.bufferedJump - clampedDt);
+    state.mantleCooldown = Math.max(0, state.mantleCooldown - clampedDt);
+    state.flowWindow = Math.max(0, state.flowWindow - clampedDt);
     this.emoteTimer = Math.max(0, this.emoteTimer - clampedDt);
     if (!state.grounded) state.airTime += clampedDt;
 
     worldWishDirection(state.yaw, input.moveX, input.moveZ, this.wish);
+    const wishMag = Math.hypot(this.wish.x, this.wish.z);
+    const sprintMoving = input.sprint && wishMag > 0.15;
+    if (state.grounded && state.rollTime <= 0) {
+      const decay = sprintMoving ? tuning.flowDecaySprint : tuning.flowDecayIdle;
+      state.flow = Math.max(0, state.flow - decay * clampedDt);
+      if (state.flow <= 0) state.flowStreak = 0;
+    }
+
     const sub = this.substep;
     sub.wishX = this.wish.x;
     sub.wishZ = this.wish.z;
     const stride = this.strideUnlocked ? STRIDE_SPEED_FACTOR : 1;
-    sub.speed = state.riding ? tuning.rideSpeed * (input.sprint ? 1.15 : 1) : input.sprint ? tuning.runSpeed * stride : tuning.walkSpeed;
+    const baseSpeed = state.riding
+      ? tuning.rideSpeed * (input.sprint ? 1.15 : 1)
+      : input.sprint
+        ? tuning.runSpeed * stride
+        : tuning.walkSpeed;
+    sub.speed = input.sprint ? baseSpeed + state.flow : baseSpeed;
     sub.acceleration = tuning.acceleration;
     sub.jumpHeld = input.jumpHeld;
     sub.groundMode = state.riding ? "riding" : "grounded";
@@ -206,6 +233,7 @@ class DefaultPlayerController implements PlayerController {
       events.grappleArrived = false;
       stepSubstep(state, sub, collision, tuning, h, events);
       if (events.landed) {
+        this.onLanded(-events.landedVy);
         this.emit({ type: "landed", fallSpeed: -events.landedVy });
       }
       if (state.mode !== previousMode) {
@@ -219,6 +247,10 @@ class DefaultPlayerController implements PlayerController {
       facingTarget = state.yaw;
     } else if (state.mode === "grappling") {
       facingTarget = Math.atan2(-(state.grappleX - state.x), -(state.grappleZ - state.z));
+    } else if (state.mode === "mantling") {
+      facingTarget = Math.atan2(-(state.mantleToX - state.x), -(state.mantleToZ - state.z));
+    } else if (state.rollTime > 0) {
+      facingTarget = Math.atan2(-state.rollDirX, -state.rollDirZ);
     } else if (horizontalSpeed > 0.4) {
       facingTarget = Math.atan2(-state.vx, -state.vz);
     }
@@ -244,6 +276,12 @@ class DefaultPlayerController implements PlayerController {
     state.mode = state.riding ? "riding" : "grounded";
     state.coyote = 0;
     state.bufferedJump = 0;
+    state.rollTime = 0;
+    state.mantleT = 0;
+    state.mantleCooldown = 0;
+    state.flow = 0;
+    state.flowStreak = 0;
+    state.flowWindow = 0;
     this.pendingGroundSnap = true;
     this.writeTransform();
   }
@@ -281,11 +319,14 @@ class DefaultPlayerController implements PlayerController {
 
   beginGrapple(point: GrappleAnchor): boolean {
     const state = this.state;
+    if (state.mode === "mantling") return false;
     state.grappleX = point.x;
     state.grappleY = point.y;
     state.grappleZ = point.z;
     state.grounded = false;
+    state.riding = false;
     state.coyote = 0;
+    state.rollTime = 0;
     this.setMode("grappling");
     return true;
   }
@@ -318,6 +359,40 @@ class DefaultPlayerController implements PlayerController {
     this.disposed = true;
   }
 
+  setGrapplePoints(points: readonly GrapplePoint[]): void {
+    this.grapplePoints = points;
+  }
+
+  private onLanded(fallSpeed: number): void {
+    const state = this.state;
+    const tuning = this.tuning;
+    const hSpeed = Math.hypot(state.vx, state.vz);
+    if (hSpeed > tuning.runSpeed) {
+      state.flow = Math.min(tuning.flowCap, state.flow + (hSpeed - tuning.runSpeed) * tuning.flowLandFactor);
+    }
+    state.flowWindow = tuning.flowHopWindow;
+    if (fallSpeed >= tuning.rollThreshold) this.startRoll(fallSpeed);
+  }
+
+  private startRoll(fallSpeed: number): void {
+    const state = this.state;
+    const tuning = this.tuning;
+    const speed = Math.hypot(state.vx, state.vz);
+    if (speed > 0.5) {
+      state.rollDirX = state.vx / speed;
+      state.rollDirZ = state.vz / speed;
+    } else {
+      state.rollDirX = -Math.sin(state.facingYaw);
+      state.rollDirZ = -Math.cos(state.facingYaw);
+    }
+    state.rollTime = tuning.rollDuration;
+    state.rollSpeed = Math.min(Math.max(speed * tuning.rollBoost, tuning.runSpeed * 0.85), tuning.rollMaxSpeed);
+    state.flow = Math.min(tuning.flowCap, state.flow + 0.5 + fallSpeed * tuning.flowLandFactor * 0.25);
+    state.riding = false;
+    if (state.mode === "riding") this.setMode("grounded");
+    this.emit({ type: "rolled", fallSpeed });
+  }
+
   private setMode(next: MovementMode): void {
     const previous = this.state.mode;
     if (previous === next) return;
@@ -326,8 +401,15 @@ class DefaultPlayerController implements PlayerController {
   }
 
   private updateInteractions(): void {
-    if (this.interactions === null) {
-      this.activeInteraction = null;
+    if (
+      this.interactions === null ||
+      this.state.mode === "grappling" ||
+      this.state.mode === "mantling"
+    ) {
+      if (this.activeInteraction !== null) {
+        this.activeInteraction = null;
+        this.emit({ type: "interaction-cleared" });
+      }
       return;
     }
     const next = this.interactions.nearest(this.state.x, this.state.z);
@@ -358,12 +440,14 @@ class DefaultPlayerController implements PlayerController {
     if (this.emoteTimer > 0 && state.mode === "grounded" && speed < 0.6) return "wave";
     switch (state.mode) {
       case "grounded":
+        if (state.rollTime > 0) return "roll";
         if (speed < 0.35) return "idle";
         return speed > 6 ? "run" : "walk";
       case "riding":
         return "ride";
       case "gliding":
         return "glide";
+      case "mantling":
       case "grappling":
       case "jumping":
         return "jump";

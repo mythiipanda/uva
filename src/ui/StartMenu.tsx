@@ -8,6 +8,7 @@ const HINTS = [
   ["WASD", "walk"],
   ["Shift", "sprint"],
   ["Space", "jump"],
+  ["E", "hitch"],
   ["M", "map"],
   ["Enter", "chat"],
   ["⌘K", "places"],

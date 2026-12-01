@@ -4,6 +4,9 @@ import { closestPointOnSegment, ensureCCW, pointInPolygon, polygonCentroid } fro
 
 const CELL_SIZE = 32;
 const WALL_HEIGHT = 1.6;
+/** A mover whose feet are within this of a collider's crown counts as
+ * standing on it: the sides stop pushing and the top stays walkable. */
+const SURFACE_CLEARANCE = 0.12;
 
 interface PolyCollider {
   id: string;
@@ -128,11 +131,12 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
   return {
     colliderCount,
 
-    resolveCircle(x: number, z: number, radius: number): CollisionHit[] {
+    resolveCircle(x: number, z: number, radius: number, feetY = 0): CollisionHit[] {
       const hits: CollisionHit[] = [];
       scratchIds.clear();
       gather(x, z, radius + 2, (cell) => {
         for (const poly of cell.polys) {
+          if (feetY + SURFACE_CLEARANCE >= poly.height) continue;
           if (scratchIds.has(poly.id)) continue;
           scratchIds.add(poly.id);
           if (Math.hypot(x - poly.cx, z - poly.cz) > radius + poly.radius + 1) continue;
@@ -169,6 +173,7 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
           }
         }
         for (const seg of cell.segs) {
+          if (feetY + SURFACE_CLEARANCE >= seg.height) continue;
           if (scratchIds.has(seg.id)) continue;
           scratchIds.add(seg.id);
           const close = closestPointOnSegment(x, z, seg.ax, seg.az, seg.bx, seg.bz);
