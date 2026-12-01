@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { access, copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
@@ -617,6 +617,18 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function killProcessTree(child: ChildProcess): void {
+  if (child.exitCode !== null) return;
+  if (process.platform === "win32" && child.pid) {
+    // Windows does not propagate ChildProcess.kill() to a process tree. The
+    // harness owns this preview process, so taskkill is safe and prevents a
+    // stale server from contaminating later measurements.
+    spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
+    return;
+  }
+  child.kill();
+}
+
 async function startPreview(root: string, port: number): Promise<{ child: ChildProcess; url: string }> {
   const viteBin = path.join(root, "node_modules", "vite", "bin", "vite.js");
   if (!(await fileExists(viteBin))) throw new Error("dependencies are missing; run npm ci before npm run perf");
@@ -650,13 +662,13 @@ async function startPreview(root: string, port: number): Promise<{ child: ChildP
       await delay(150);
     }
   }
-  child.kill();
+  killProcessTree(child);
   throw new Error(`vite preview did not become ready at ${url}\n${output.trim()}`);
 }
 
 async function stopPreview(child: ChildProcess | null): Promise<void> {
   if (!child || child.exitCode !== null) return;
-  child.kill();
+  killProcessTree(child);
   await Promise.race([once(child, "exit"), delay(2500)]);
 }
 
