@@ -101,7 +101,8 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
         confetti({ colors: CONFETTI_COLORS, count: 60, power: 0.9 });
       }
       const net = effects.networkChanged;
-      if (net && !networkToastSeen.current.has(net)) {
+      const inGame = useInterfaceStore.getState().phase === "game";
+      if (net && inGame && !networkToastSeen.current.has(net)) {
         networkToastSeen.current.add(net);
         if (net === "online") {
           showToast({ title: "Back online", description: "Other Wahoos are on the Lawn.", status: "success" });
