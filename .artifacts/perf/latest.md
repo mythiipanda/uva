@@ -2,27 +2,27 @@
 
 - Status: ok
 - Mode: compare
-- Generated: 2026-12-01T22:44:19.323Z
-- Target: http://127.0.0.1:4318
-- Git: b4dcdba206076977b3f580775692979e30849300 (dirty)
+- Generated: 2026-12-01T22:47:25.488Z
+- Target: http://127.0.0.1:4321
+- Git: a589478b55bc0b472b8db3d3f800295482daa40d
 - Browser: chromium 159.0.8154.6
 
 ## Headline metrics
 
 | Metric | Value |
 | --- | ---: |
-| Median FPS | 11.99 fps |
-| Median frame time | 83.4 ms |
-| P95 frame time | 116.6 ms |
-| Frame samples | 194 |
-| Long tasks | 266 |
-| Long-task total | 22,905 ms |
-| Used JS heap | 19.14 MiB |
-| Startup time | 318.5 ms |
+| Median FPS | 10.01 fps |
+| Median frame time | 99.9 ms |
+| P95 frame time | 116.7 ms |
+| Frame samples | 187 |
+| Long tasks | 255 |
+| Long-task total | 24,526 ms |
+| Used JS heap | 19.19 MiB |
+| Startup time | 477.9 ms |
 | Startup measurements | 5 |
-| World parse time | 12.8 ms |
-| First contentful paint | 56 ms |
-| Encoded network bytes | 839.77 KiB |
+| World parse time | 20.1 ms |
+| First contentful paint | 116 ms |
+| Encoded network bytes | 841.73 KiB |
 | Network requests | 25 |
 | Console errors | 0 |
 
@@ -30,10 +30,10 @@
 
 | Probe | Camera hook | Median frame | P95 frame | Samples | Long tasks |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Rotunda overview | setViewpoint | 99.9 ms | 116.6 ms | 42 | 87 |
-| Lawn center | setViewpoint | 100 ms | 116.6 ms | 42 | 48 |
-| West Grounds | setViewpoint | 100 ms | 116.7 ms | 39 | 48 |
-| South Grounds | setViewpoint | 50.1 ms | 66.7 ms | 71 | 81 |
+| Rotunda overview | setViewpoint | 100 ms | 116.7 ms | 41 | 83 |
+| Lawn center | setViewpoint | 100 ms | 116.7 ms | 41 | 47 |
+| West Grounds | setViewpoint | 116.6 ms | 116.8 ms | 37 | 46 |
+| South Grounds | setViewpoint | 66.6 ms | 66.7 ms | 68 | 78 |
 
 ## Renderer and hooks
 

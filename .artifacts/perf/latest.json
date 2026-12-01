@@ -3,16 +3,16 @@
   "kind": "uva-perf-report",
   "status": "ok",
   "mode": "compare",
-  "generatedAt": "2026-12-01T22:44:19.323Z",
+  "generatedAt": "2026-12-01T22:47:25.488Z",
   "run": {
-    "id": "2026-12-01T22-44-19-323Z-compare",
-    "command": "npm run perf -- --mode=compare --baseline=.artifacts/perf/before.json --port=4318 --sample-ms=4000",
-    "targetUrl": "http://127.0.0.1:4318",
+    "id": "2026-12-01T22-47-25-488Z-compare",
+    "command": "npm run perf -- --sample-ms=4000 --port=4321",
+    "targetUrl": "http://127.0.0.1:4321",
     "attached": false,
     "git": {
-      "branch": "t3/00d1eb8f",
-      "sha": "b4dcdba206076977b3f580775692979e30849300",
-      "dirty": true
+      "branch": "feature/uva-simulator",
+      "sha": "a589478b55bc0b472b8db3d3f800295482daa40d",
+      "dirty": false
     },
     "node": "v24.13.1",
     "platform": "win32",
@@ -110,145 +110,145 @@
       "deviceScaleFactor": 1
     },
     "startup": {
-      "startupMs": 318.5,
+      "startupMs": 477.90000000596046,
       "samplesMs": [
-        292.20000000298023,
-        318.5,
-        325.29999999701977,
-        281.90000000596046,
-        336
+        524.7000000029802,
+        511.5,
+        422.40000000596046,
+        351.8999999910593,
+        477.90000000596046
       ],
       "measurementCount": 5,
-      "canvasReadyMs": 292.20000000298023,
-      "automationWallMs": 1714,
-      "navigationMs": 63.29999999701977,
-      "responseEndMs": 6.5,
-      "domInteractiveMs": 46.099999994039536,
-      "domContentLoadedMs": 63.29999999701977,
-      "loadEventMs": 63.29999999701977,
-      "firstPaintMs": 56,
-      "firstContentfulPaintMs": 56
+      "canvasReadyMs": 524.7000000029802,
+      "automationWallMs": 3216,
+      "navigationMs": 123.29999999701977,
+      "responseEndMs": 12.799999997019768,
+      "domInteractiveMs": 92.5,
+      "domContentLoadedMs": 123.20000000298023,
+      "loadEventMs": 123.29999999701977,
+      "firstPaintMs": 116,
+      "firstContentfulPaintMs": 116
     },
     "frame": {
-      "samples": 194,
-      "medianFps": 11.990407673860833,
-      "medianFrameMs": 83.40000000000055,
-      "p95FrameMs": 116.60000000000036,
-      "meanFrameMs": 83.33092783505153,
+      "samples": 187,
+      "medianFps": 10.010010010010047,
+      "medianFrameMs": 99.89999999999964,
+      "p95FrameMs": 116.70000000000073,
+      "meanFrameMs": 86.98395721925134,
       "minFrameMs": 49.89999999999782,
-      "maxFrameMs": 183.39999999999964
+      "maxFrameMs": 183.29999999999927
     },
     "longTasks": {
-      "count": 266,
-      "totalMs": 22905,
-      "maxMs": 933,
+      "count": 255,
+      "totalMs": 24526,
+      "maxMs": 1738,
       "tasks": [
         {
           "name": "self",
-          "startTimeMs": 173.3999999910593,
-          "durationMs": 93
+          "startTimeMs": 233.09999999403954,
+          "durationMs": 90
         },
         {
           "name": "self",
-          "startTimeMs": 308.8999999910593,
-          "durationMs": 265
+          "startTimeMs": 323.59999999403954,
+          "durationMs": 166
         },
         {
           "name": "self",
-          "startTimeMs": 574.2999999970198,
-          "durationMs": 933
+          "startTimeMs": 571.2000000029802,
+          "durationMs": 492
         },
         {
           "name": "self",
-          "startTimeMs": 1513.0999999940395,
-          "durationMs": 112
+          "startTimeMs": 1064.5999999940395,
+          "durationMs": 1738
         },
         {
           "name": "self",
-          "startTimeMs": 1627.3999999910593,
-          "durationMs": 77
+          "startTimeMs": 2817.8999999910593,
+          "durationMs": 200
         },
         {
           "name": "self",
-          "startTimeMs": 1706.3999999910593,
-          "durationMs": 76
+          "startTimeMs": 3021.2000000029802,
+          "durationMs": 87
         },
         {
           "name": "self",
-          "startTimeMs": 1784.8999999910593,
-          "durationMs": 73
+          "startTimeMs": 3111.8999999910593,
+          "durationMs": 87
         },
         {
           "name": "self",
-          "startTimeMs": 1859.7000000029802,
-          "durationMs": 73
+          "startTimeMs": 3200.8999999910593,
+          "durationMs": 86
         },
         {
           "name": "self",
-          "startTimeMs": 1934.2000000029802,
-          "durationMs": 74
+          "startTimeMs": 3291.7000000029802,
+          "durationMs": 81
         },
         {
           "name": "self",
-          "startTimeMs": 2010.5999999940395,
-          "durationMs": 72
+          "startTimeMs": 3374.8999999910593,
+          "durationMs": 85
         },
         {
           "name": "self",
-          "startTimeMs": 2083.8999999910593,
-          "durationMs": 73
+          "startTimeMs": 3462.5,
+          "durationMs": 84
         },
         {
           "name": "self",
-          "startTimeMs": 2157.8999999910593,
-          "durationMs": 76
+          "startTimeMs": 3554,
+          "durationMs": 82
         },
         {
           "name": "self",
-          "startTimeMs": 2235.7000000029802,
-          "durationMs": 78
+          "startTimeMs": 3638.7000000029802,
+          "durationMs": 85
         },
         {
           "name": "self",
-          "startTimeMs": 2314.7999999970198,
-          "durationMs": 75
+          "startTimeMs": 3725.8999999910593,
+          "durationMs": 84
         },
         {
           "name": "self",
-          "startTimeMs": 2391.2000000029802,
-          "durationMs": 77
+          "startTimeMs": 3812.2999999970198,
+          "durationMs": 85
         },
         {
           "name": "self",
-          "startTimeMs": 2471.0999999940395,
-          "durationMs": 75
+          "startTimeMs": 3898.7999999970198,
+          "durationMs": 83
         },
         {
           "name": "self",
-          "startTimeMs": 2546.8999999910593,
-          "durationMs": 74
+          "startTimeMs": 3983.5,
+          "durationMs": 83
         },
         {
           "name": "self",
-          "startTimeMs": 2622.3999999910593,
-          "durationMs": 70
+          "startTimeMs": 4068.8999999910593,
+          "durationMs": 86
         },
         {
           "name": "self",
-          "startTimeMs": 2696.7999999970198,
-          "durationMs": 71
+          "startTimeMs": 4156.399999991059,
+          "durationMs": 83
         },
         {
           "name": "self",
-          "startTimeMs": 2768.8999999910593,
-          "durationMs": 79
+          "startTimeMs": 4241.29999999702,
+          "durationMs": 83
         }
       ],
       "observerError": null
     },
     "memory": {
-      "usedJSHeapSizeBytes": 20065544,
-      "totalJSHeapSizeBytes": 21303296,
+      "usedJSHeapSizeBytes": 20122676,
+      "totalJSHeapSizeBytes": 21041152,
       "jsHeapSizeLimitBytes": 3760000000,
       "source": "cdp"
     },
@@ -256,7 +256,7 @@
       "requestCount": 25,
       "finishedCount": 25,
       "failedCount": 0,
-      "totalEncodedBytes": 859929
+      "totalEncodedBytes": 861936
     },
     "console": {
       "errorCount": 0,
@@ -264,10 +264,10 @@
       "errors": [],
       "warnings": [
         "THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.",
-        "[.WebGL-0x16e4016d4e00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
-        "[.WebGL-0x16e4016d4e00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
-        "[.WebGL-0x16e4016d4e00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
-        "[.WebGL-0x16e4016d4e00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)"
+        "[.WebGL-0x24b401199400]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+        "[.WebGL-0x24b401199400]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+        "[.WebGL-0x24b401199400]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+        "[.WebGL-0x24b401199400]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)"
       ]
     },
     "hooks": {
@@ -289,8 +289,8 @@
       "available": true,
       "source": "hook",
       "reason": null,
-      "parseMs": 12.800000011920929,
-      "loadMs": 138.70000000298023,
+      "parseMs": 20.100000008940697,
+      "loadMs": 246,
       "bytes": 446662
     },
     "probes": [
@@ -317,17 +317,17 @@
           "reason": null
         },
         "frame": {
-          "samples": 42,
-          "medianFps": 10.010010010009955,
-          "medianFrameMs": 99.90000000000055,
-          "p95FrameMs": 116.60000000000036,
-          "meanFrameMs": 97.22142857142856,
-          "minFrameMs": 83.29999999999927,
-          "maxFrameMs": 183.39999999999964,
-          "elapsedMs": 4077.5,
+          "samples": 41,
+          "medianFps": 10,
+          "medianFrameMs": 100,
+          "p95FrameMs": 116.69999999999982,
+          "meanFrameMs": 99.99512195121952,
+          "minFrameMs": 83.19999999999891,
+          "maxFrameMs": 183.29999999999927,
+          "elapsedMs": 4105.20000000298,
           "unsupported": false
         },
-        "longTaskCount": 87,
+        "longTaskCount": 83,
         "render": {
           "available": true,
           "source": "webgl-instrumentation",
@@ -362,23 +362,23 @@
           "reason": null
         },
         "frame": {
-          "samples": 42,
+          "samples": 41,
           "medianFps": 10,
           "medianFrameMs": 100,
-          "p95FrameMs": 116.60000000000036,
-          "meanFrameMs": 96.0285714285714,
-          "minFrameMs": 83.19999999999891,
-          "maxFrameMs": 116.60000000000036,
-          "elapsedMs": 4031.199999988079,
+          "p95FrameMs": 116.70000000000073,
+          "meanFrameMs": 98.36829268292684,
+          "minFrameMs": 83.20000000000073,
+          "maxFrameMs": 116.70000000000073,
+          "elapsedMs": 4026,
           "unsupported": false
         },
-        "longTaskCount": 48,
+        "longTaskCount": 47,
         "render": {
           "available": true,
           "source": "webgl-instrumentation",
           "reason": "renderer info hook invalid; using WebGL instrumentation",
-          "drawCalls": 128,
-          "triangles": 67305,
+          "drawCalls": 129,
+          "triangles": 67485,
           "geometries": null,
           "textures": null,
           "programs": null
@@ -407,23 +407,23 @@
           "reason": null
         },
         "frame": {
-          "samples": 39,
-          "medianFps": 10,
-          "medianFrameMs": 100,
-          "p95FrameMs": 116.69999999999891,
-          "meanFrameMs": 103.41538461538458,
-          "minFrameMs": 83.40000000000146,
-          "maxFrameMs": 116.70000000000073,
-          "elapsedMs": 4040.6000000089407,
+          "samples": 37,
+          "medianFps": 8.57632933104642,
+          "medianFrameMs": 116.59999999999854,
+          "p95FrameMs": 116.79999999999927,
+          "meanFrameMs": 109.90810810810807,
+          "minFrameMs": 99.89999999999782,
+          "maxFrameMs": 116.80000000000291,
+          "elapsedMs": 4083.2999999970198,
           "unsupported": false
         },
-        "longTaskCount": 48,
+        "longTaskCount": 46,
         "render": {
           "available": true,
           "source": "webgl-instrumentation",
           "reason": "renderer info hook invalid; using WebGL instrumentation",
-          "drawCalls": 144,
-          "triangles": 74169,
+          "drawCalls": 143,
+          "triangles": 73780,
           "geometries": null,
           "textures": null,
           "programs": null
@@ -452,17 +452,17 @@
           "reason": null
         },
         "frame": {
-          "samples": 71,
-          "medianFps": 19.960079840319942,
-          "medianFrameMs": 50.099999999998545,
+          "samples": 68,
+          "medianFps": 15.015015015015344,
+          "medianFrameMs": 66.59999999999854,
           "p95FrameMs": 66.70000000000073,
-          "meanFrameMs": 56.570422535211264,
+          "meanFrameMs": 59.8014705882353,
           "minFrameMs": 49.89999999999782,
-          "maxFrameMs": 66.80000000000291,
-          "elapsedMs": 4020.6000000089407,
+          "maxFrameMs": 83.29999999999927,
+          "elapsedMs": 4077.6000000089407,
           "unsupported": false
         },
-        "longTaskCount": 81,
+        "longTaskCount": 78,
         "render": {
           "available": true,
           "source": "webgl-instrumentation",
@@ -482,8 +482,8 @@
     "problems": []
   },
   "artifacts": {
-    "json": ".artifacts/perf/2026-12-01T22-44-19-323Z-compare.json",
-    "markdown": ".artifacts/perf/2026-12-01T22-44-19-323Z-compare.md",
+    "json": ".artifacts/perf/2026-12-01T22-47-25-488Z-compare.json",
+    "markdown": ".artifacts/perf/2026-12-01T22-47-25-488Z-compare.md",
     "latestJson": ".artifacts/perf/latest.json",
     "latestMarkdown": ".artifacts/perf/latest.md"
   }

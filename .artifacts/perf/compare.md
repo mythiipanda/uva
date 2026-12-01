@@ -1,17 +1,23 @@
 # UVA Simulator performance comparison
 
-- Status: improved
-- Generated: 2026-12-01T22:45:00.965Z
-- Baseline: .artifacts/perf/before.json
-- Candidate: .artifacts/perf/2026-12-01T22-44-19-323Z-compare.json
+- Status: mixed
+- Generated: 2026-12-01T22:48:16.396Z
+- Baseline: .artifacts/perf/baseline.json
+- Candidate: .artifacts/perf/2026-12-01T22-47-25-488Z-compare.json
 
 | Metric | Baseline | Candidate | Delta | Noise floor | Verdict |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Median frame time | 99.9 ms | 83.4 ms | -16.52% | 1 ms | improvement |
-| P95 frame time | 116.7 ms | 116.6 ms | -0.09% | 2 ms | unchanged |
-| Median FPS | 10.01 fps | 11.99 fps | 19.78% | 1 fps | improvement |
-| Long tasks | 262 | 266 | 1.53% | 1 | unchanged |
-| Used JS heap | 19.27 MiB | 19.14 MiB | -0.7% | 512 KiB | unchanged |
-| Startup time | 1,265.7 ms | 318.5 ms | -74.84% | 150 ms | improvement |
-| Encoded network bytes | 839.66 KiB | 839.77 KiB | 0.01% | 1 KiB | unchanged |
-| Console errors | 0 | 0 | 0% | 0 | unchanged |
+| Median frame time | 83.3 ms | 99.9 ms | 19.93% | 1 ms | regression |
+| P95 frame time | 100.1 ms | 116.7 ms | 16.58% | 2 ms | regression |
+| Median FPS | 12 fps | 10.01 fps | -16.62% | 1 fps | regression |
+| Long tasks | 304 | 255 | -16.12% | 1 | improvement |
+| Used JS heap | 19.42 MiB | 19.19 MiB | -1.16% | 512 KiB | unchanged |
+| Startup time | 480.7 ms | 477.9 ms | -0.58% | 150 ms | unchanged |
+| Encoded network bytes | 813.79 KiB | 841.73 KiB | 3.43% | 1 KiB | unchanged |
+| Console errors | 1 | 0 | -100% | 0 | improvement |
+
+## Regressions
+
+- Median frame time
+- P95 frame time
+- Median FPS
