@@ -1,0 +1,120 @@
+import type { WorldBuilding } from "@/types/world";
+import { BRICK, CONCRETE, GLASS, ROOF_SLATE, TRIM_WHITE } from "../materials/palette";
+import { colorRGB, type GeometrySink } from "../render/merge";
+import type { ChunkBuilder } from "./chunks";
+import { pushGableRoof, pushHipRoof, pushPolygonCap } from "./extrude";
+import { ensureCCW, hashString, polygonCentroid } from "./geo";
+
+const MATERIAL_COLORS: Record<WorldBuilding["material"], number> = {
+  brick: BRICK,
+  white: TRIM_WHITE,
+  concrete: CONCRETE,
+  glass: GLASS,
+  unknown: CONCRETE,
+};
+
+function buildingTint(building: WorldBuilding): [number, number, number] {
+  const base = building.kind === "landmark" ? BRICK : MATERIAL_COLORS[building.material];
+  const [r, g, b] = colorRGB(base);
+  const jitter = ((hashString(building.id) % 13) - 6) / 100;
+  const t = 1 + jitter;
+  return [r * t, g * t, b * t];
+}
+
+export function pushBuilding(
+  chunks: ChunkBuilder,
+  building: WorldBuilding,
+): void {
+  if (building.footprint.length < 3) return;
+  const ring = ensureCCW(building.footprint);
+  const centroid = polygonCentroid(ring);
+  const solid = chunks.sinkFor(centroid[0], centroid[1], "solid");
+  const [r, g, b] = buildingTint(building);
+  const h = Math.max(1.5, building.height);
+
+  pushExtrudedWallsColored(solid, ring, 0, h, r, g, b);
+  pushPolygonCap(solid, ring, building.holes, h, building.roof === "flat" ? 0x4a4f57 : 0x2e3238);
+
+  if (building.material === "brick" || building.material === "white" || building.kind === "landmark") {
+    pushExtrudedWallsColored(solid, ring, h - 0.45, h, 0.949, 0.929, 0.878, 0.07);
+  }
+
+  const halfW = approximateHalfWidth(ring);
+  const rise = Math.min(halfW * 0.42, h * 0.45, 5.5);
+  if (building.roof === "hipped" || building.roof === "custom") {
+    pushHipRoof(solid, ring, h, rise, ROOF_SLATE);
+  } else if (building.roof === "gabled") {
+    pushGableRoof(solid, ring, h, rise, ROOF_SLATE, building.material === "brick" ? BRICK : TRIM_WHITE);
+  }
+
+  if (h > 4) {
+    const windows = chunks.sinkFor(centroid[0], centroid[1], "window");
+    pushExtrudedWallsColored(windows, ring, h * 0.4, h * 0.68, 0.24, 0.29, 0.35, -0.06);
+    if (h > 9) {
+      pushExtrudedWallsColored(windows, ring, h * 0.74, h * 0.86, 0.2, 0.25, 0.31, -0.06);
+    }
+  }
+}
+
+function approximateHalfWidth(ring: readonly (readonly number[])[]): number {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const p of ring) {
+    minX = Math.min(minX, p[0]!);
+    maxX = Math.max(maxX, p[0]!);
+    minZ = Math.min(minZ, p[1]!);
+    maxZ = Math.max(maxZ, p[1]!);
+  }
+  return Math.min(maxX - minX, maxZ - minZ) / 2;
+}
+
+function pushExtrudedWallsColored(
+  sink: GeometrySink,
+  ring: readonly (readonly number[])[],
+  y0: number,
+  y1: number,
+  r: number,
+  g: number,
+  b: number,
+  outset = 0,
+): void {
+  for (let i = 0; i < ring.length; i += 1) {
+    const a = ring[i]!;
+    const c = ring[(i + 1) % ring.length]!;
+    const ex = c[0]! - a[0]!;
+    const ez = c[1]! - a[1]!;
+    const len = Math.hypot(ex, ez);
+    if (len < 1e-6) continue;
+    const nx = ez / len;
+    const nz = -ex / len;
+    const ax = a[0]! + nx * outset;
+    const az = a[1]! + nz * outset;
+    const cx = c[0]! + nx * outset;
+    const cz = c[1]! + nz * outset;
+    pushQuadRaw(sink, ax, y0, az, cx, y0, cz, cx, y1, cz, ax, y1, az, nx, nz, r, g, b);
+  }
+}
+
+function pushQuadRaw(
+  sink: GeometrySink,
+  ax: number, ay: number, az: number,
+  bx: number, by: number, bz: number,
+  cx: number, cy: number, cz: number,
+  dx: number, dy: number, dz: number,
+  nx: number, nz: number,
+  r: number, g: number, b: number,
+): void {
+  sink.positions.push(
+    ax, ay, az, bx, by, bz, cx, cy, cz,
+    ax, ay, az, cx, cy, cz, dx, dy, dz,
+  );
+  for (let i = 0; i < 6; i += 1) {
+    sink.normals.push(nx, 0, nz);
+    sink.colors.push(r, g, b);
+  }
+  sink.triangleCount += 2;
+}
+
+
