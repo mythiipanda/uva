@@ -69,7 +69,7 @@ export function TouchControls() {
         ref={baseRef}
         role="application"
         aria-label="Movement joystick"
-        className="safe-pb absolute bottom-8 left-6 z-30 h-28 w-28 rounded-full border border-parchment/15 bg-uva-navy/40 backdrop-blur-sm"
+        className="safe-pb pointer-events-auto absolute bottom-8 left-6 z-30 h-28 w-28 rounded-full border border-parchment/15 bg-uva-navy/40 backdrop-blur-sm"
         style={{ touchAction: "none" }}
         onPointerDown={(e) => {
           stickId.current = e.pointerId;
@@ -89,7 +89,7 @@ export function TouchControls() {
       </div>
 
       {/* Action cluster, bottom-right */}
-      <div className="safe-pb safe-pr absolute bottom-8 right-5 z-30 flex items-end gap-3">
+      <div className="safe-pb safe-pr pointer-events-auto absolute bottom-8 right-5 z-30 flex items-end gap-3">
         {prompt ? (
           <button
             type="button"

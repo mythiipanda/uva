@@ -1,5 +1,5 @@
 import { AnimatePresence } from "motion/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatedToastStack, useAnimatedToastStack } from "@/components/motion/animated-toast-stack";
 import { confetti } from "@/components/motion/confetti";
 import { InterfaceProvider } from "@/lib/context";
@@ -44,6 +44,7 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
     limit: 4,
   });
   const [bootProgress, setBootProgress] = useState(0);
+  const networkToastSeen = useRef(new Set<string>());
 
   // World data: the shell owns the fetch so the engine sees a ready world.
   useEffect(() => {
@@ -100,12 +101,15 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
         confetti({ colors: CONFETTI_COLORS, count: 60, power: 0.9 });
       }
       const net = effects.networkChanged;
-      if (net === "online") {
-        showToast({ title: "Back online", description: "Other Wahoos are on the Lawn.", status: "success" });
-      } else if (net === "degraded") {
-        showToast({ title: "Connection unsteady", status: "loading" });
-      } else if (net === "offline") {
-        showToast({ title: "Offline", description: "The Grounds still walk solo.", status: "neutral" });
+      if (net && !networkToastSeen.current.has(net)) {
+        networkToastSeen.current.add(net);
+        if (net === "online") {
+          showToast({ title: "Back online", description: "Other Wahoos are on the Lawn.", status: "success" });
+        } else if (net === "degraded") {
+          showToast({ title: "Connection unsteady", status: "loading" });
+        } else if (net === "offline") {
+          showToast({ title: "Offline", description: "The Grounds still walk solo.", status: "neutral" });
+        }
       }
       for (const gameplay of effects.gameplay ?? []) {
         if (gameplay.type === "toast") {

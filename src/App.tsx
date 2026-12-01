@@ -37,7 +37,11 @@ export default function App({ engineFactory = defaultEngineFactory }: AppProps) 
       reactorRef.current?.(event, effects);
     });
     runtime.start();
-    setDriver(createInterfaceDriver(runtime));
+    const nextDriver = createInterfaceDriver(runtime);
+    const persisted = useInterfaceStore.getState();
+    nextDriver.send({ type: "apply-settings", settings: persisted.settings });
+    nextDriver.send({ type: "apply-customization", customization: persisted.customization });
+    setDriver(nextDriver);
     return () => runtime.dispose();
   }, [engineFactory]);
 

@@ -36,7 +36,7 @@ export function PanelChrome({
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2 }}
       className={cn(
-        "absolute inset-0 z-40 flex items-stretch justify-center bg-uva-ink/60 p-3 sm:items-center sm:p-6",
+        "pointer-events-auto absolute inset-0 z-40 flex items-stretch justify-center bg-uva-ink/60 p-3 sm:items-center sm:p-6",
         "safe-pt safe-pb safe-pl safe-pr",
         className,
       )}

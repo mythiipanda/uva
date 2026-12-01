@@ -10,7 +10,7 @@ export function BootVeil({ progress }: { progress: number }) {
   const stage = STAGES[Math.min(STAGES.length - 1, Math.floor(progress * STAGES.length))];
   return (
     <motion.div
-      className="engraved-veil absolute inset-0 z-50 grid place-items-center"
+      className="engraved-veil pointer-events-auto absolute inset-0 z-50 grid place-items-center"
       exit={{ opacity: 0, transition: { duration: 0.5 } }}
       role="status"
       aria-label="Loading UVA Simulator"

@@ -162,7 +162,8 @@ canvas {
   height: 100dvh;
   width: 100%;
   overflow: hidden;
-  background: var(--background);
+  background: transparent;
+  pointer-events: none;
   color: var(--foreground);
 }
 
