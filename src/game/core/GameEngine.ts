@@ -6,16 +6,55 @@ import { createDiscObject, createNpcObject, syncNpcObject, type NpcContext, type
 import { createAvatar, createFlatCollision, createInteractionRegistry, createPlayerController, type AvatarHandle, type PlayerController } from "@/game/player";
 import { BETA_BRIDGE_PAINTS, type GameplayEvent, type QuestContext, type QuestStateView } from "@/game/quests";
 import { createCollisionSystem, createWorldRenderer, type WorldRenderer } from "@/game/world";
+import {
+  createRealtimeClient,
+  realtimeWebSocketUrl,
+  validatePlayerCustomization,
+  type RealtimeClient,
+  type RealtimeClientOptions,
+  type RealtimeConnectionStatus,
+} from "@/game/net";
 import { createGameplayRuntime, type GameplayRuntime } from "./gameplay";
+import { createRemotePlayerManager, type RemotePlayerManager } from "./remote-players";
 import type { CollisionSystem, InputFrame } from "@/game/core/systems";
-import type { GameEvent, GameSettings, GameSnapshot } from "@/types/game";
+import type { GameEvent, GameSettings, GameSnapshot, PlayerCustomization } from "@/types/game";
 import type { WorldSnapshot } from "@/types/world";
 
 export type GameEventListener = (event: GameEvent) => void;
 
+export interface GameEngineOptions {
+  /** Enter online mode once the world finishes loading. Default true. */
+  online?: boolean;
+  /** WebSocket endpoint; defaults to same-origin /api/realtime. */
+  realtimeUrl?: string;
+  /** Socket factory override for tests and embeds. */
+  createSocket?: (url: string) => WebSocket;
+  /** Local identity broadcast to remote players. */
+  customization?: Partial<PlayerCustomization>;
+}
+
 const UVA_BLUE = 0x232d4b;
 const OFFER_REFRESH_SECONDS = 0.15;
 const BRIDGE_SLAB_Z = 3.35;
+
+const DEFAULT_PLAYER_CUSTOMIZATION: PlayerCustomization = {
+  displayName: "Wahoo",
+  skinTone: "#e0a884",
+  shirtColor: "#e57200",
+  pantsColor: "#232d4b",
+  hat: "cavalier",
+};
+
+function mergeCustomization(base: PlayerCustomization, patch?: Partial<PlayerCustomization>): PlayerCustomization {
+  const next = { ...base };
+  if (!patch) return next;
+  if (patch.displayName !== undefined) next.displayName = patch.displayName;
+  if (patch.skinTone !== undefined) next.skinTone = patch.skinTone;
+  if (patch.shirtColor !== undefined) next.shirtColor = patch.shirtColor;
+  if (patch.pantsColor !== undefined) next.pantsColor = patch.pantsColor;
+  if (patch.hat !== undefined) next.hat = patch.hat;
+  return next;
+}
 
 interface RuntimeSystems {
   world: WorldSnapshot;
@@ -74,6 +113,13 @@ export class GameEngine {
     this.gameplay?.flush();
   };
 
+  private customization: PlayerCustomization;
+  private onlineWanted: boolean;
+  private net: RealtimeClient | null = null;
+  private netDetach: (() => void) | null = null;
+  private netStatus: RealtimeConnectionStatus = "offline";
+  private remotePlayers: RemotePlayerManager | null = null;
+
   private settings: GameSettings = {
     quality: "high",
     season: "autumn",
@@ -83,9 +129,14 @@ export class GameEngine {
     firstPerson: false,
   };
 
-  constructor(container: HTMLElement, emit: GameEventListener) {
+  private readonly engineOptions: GameEngineOptions;
+
+  constructor(container: HTMLElement, emit: GameEventListener, options: GameEngineOptions = {}) {
     this.container = container;
     this.emit = emit;
+    this.engineOptions = options;
+    this.onlineWanted = options.online ?? true;
+    this.customization = mergeCustomization(DEFAULT_PLAYER_CUSTOMIZATION, options.customization);
   }
 
   start(): void {
@@ -121,7 +172,7 @@ export class GameEngine {
         else if (event.type === "primary-action") this.handlePrimaryAction();
       },
     });
-    this.avatar = createAvatar({ hat: "cavalier", shirtColor: "#e57200", pantsColor: "#232d4b" });
+    this.avatar = createAvatar(this.customization);
     scene.add(this.avatar.group);
     this.rig = createCameraRig(camera, { collideWithWorld: true });
 
@@ -129,6 +180,10 @@ export class GameEngine {
     npcGroup.name = "npcs";
     scene.add(npcGroup);
     this.npcGroup = npcGroup;
+
+    const remotePlayers = createRemotePlayerManager();
+    scene.add(remotePlayers.group);
+    this.remotePlayers = remotePlayers;
 
     this.input = createKeyboardMouseInput(renderer.domElement);
     if (window.matchMedia("(pointer: coarse)").matches) {
@@ -176,7 +231,8 @@ export class GameEngine {
             bestTimesMs: {},
             betaBridgePaintIndex: 0,
           },
-      onlineCount: 0,
+      onlineCount: this.netStatus === "online" ? (this.net?.snapshot().onlineCount ?? 0) : 0,
+      networkStatus: this.netStatus,
     };
     const place = this.nearestPlace(transform.x, transform.z);
     if (place !== null) snap.nearbyPlace = place;
@@ -196,13 +252,47 @@ export class GameEngine {
     this.controller?.teleport(x, z, yaw);
   }
 
-  /** Chat path: forwards text to the secret-phrase tracker. */
+  /** Enter or leave online mode. Connecting waits for the world to load;
+   * leaving drops the socket and every remote avatar. */
+  setOnline(enabled: boolean): void {
+    this.onlineWanted = enabled;
+    this.syncRealtime();
+  }
+
+  /** Socket status; "offline" until the world is ready and a socket opens. */
+  networkStatus(): RealtimeConnectionStatus {
+    return this.netStatus;
+  }
+
+  /** Merge a customization patch into the local identity, rebuild the avatar,
+   * and re-hello the socket when online. Invalid patches are ignored. */
+  setPlayerCustomization(patch: Partial<PlayerCustomization>): void {
+    const merged = mergeCustomization(this.customization, patch);
+    if (!validatePlayerCustomization(merged)) return;
+    this.customization = merged;
+    this.net?.setCustomization(merged);
+    if (this.scene && this.avatar) {
+      const next = createAvatar(merged);
+      next.setFirstPerson(this.settings.firstPerson);
+      this.scene.add(next.group);
+      this.avatar.dispose();
+      this.avatar = next;
+    }
+  }
+
+  /** Chat path: feeds the secret-phrase tracker and, when online, the wire. */
   submitChat(text: string): void {
     if (this.gameplay) this.dispatchGameplay(this.gameplay.submitChat(text));
+    this.net?.sendChat(text);
   }
 
   playEmote(id: string): void {
-    if (this.gameplay) this.dispatchGameplay(this.gameplay.playEmote(id));
+    if (!this.gameplay) return;
+    const events = this.gameplay.playEmote(id);
+    this.dispatchGameplay(events);
+    for (const event of events) {
+      if (event.type === "emote") this.net?.sendEmote(event.emote);
+    }
   }
 
   /** Net seam: a Beta Bridge repaint that arrived over the wire. */
@@ -259,6 +349,9 @@ export class GameEngine {
     this.rig?.dispose();
     this.gameplay?.dispose();
     this.gameplay = null;
+    this.closeRealtime();
+    this.remotePlayers?.dispose();
+    this.remotePlayers = null;
     for (const object of this.npcObjects.values()) disposeNpcObject(object);
     for (const object of this.discObjects.values()) disposeNpcObject(object);
     this.npcObjects.clear();
@@ -308,6 +401,7 @@ export class GameEngine {
       this.bridgeObject = render.group.getObjectByName("landmark-beta-bridge") ?? null;
       this.applyBridgePaint(view.paintIndex);
       this.emit({ type: "quest-updated" });
+      this.syncRealtime();
     } catch (error) {
       console.error("Unable to load UVA world", error);
     }
@@ -356,6 +450,7 @@ export class GameEngine {
           break;
         case "paint-applied":
           this.applyBridgePaint(event.index);
+          if (!event.remote) this.net?.sendBetaPaint(event.index);
           break;
       }
       if (event.type === "landmark-discovered") {
@@ -386,6 +481,69 @@ export class GameEngine {
   private applyUnlocks(view: QuestStateView): void {
     this.foamSaberUnlocked = view.unlockedFoamSaber;
     this.controller?.setGlideUnlocked(view.unlockedGlide);
+  }
+
+  /** Connects only while online mode is wanted and the world is loaded;
+   * anything else leaves the game strictly single-player. */
+  private syncRealtime(): void {
+    if (this.onlineWanted && this.systems !== null && !this.disposed) {
+      if (!this.net) this.openRealtime();
+    } else if (this.net) {
+      this.closeRealtime();
+    }
+  }
+
+  private openRealtime(): void {
+    if (this.net || this.disposed) return;
+    const url = this.engineOptions.realtimeUrl ?? realtimeWebSocketUrl(window.location);
+    const clientOptions: RealtimeClientOptions = {
+      url,
+      customization: { ...this.customization },
+      autoConnect: false,
+    };
+    if (this.engineOptions.createSocket) clientOptions.createSocket = this.engineOptions.createSocket;
+    const client = createRealtimeClient(clientOptions);
+    this.net = client;
+    const detach: Array<() => void> = [];
+    if (this.remotePlayers) detach.push(this.remotePlayers.attach(client));
+    detach.push(
+      client.on("status", (status) => {
+        this.netStatus = status;
+        if (status === "offline") this.remotePlayers?.clear();
+        this.emit({ type: "network-status", status });
+      }),
+      client.on("chat", (message) => {
+        // Own messages already ran through submitChat locally.
+        if (message.id === client.snapshot().id) return;
+        // Remote text echoes through the secret-phrase tracker: a remote
+        // "wahoowa" wakes the local Seven Society like a local one does.
+        if (this.gameplay) this.dispatchGameplay(this.gameplay.submitChat(message.text));
+        this.emit({ type: "chat", id: message.id, displayName: message.displayName, text: message.text });
+      }),
+      client.on("beta-paint", (message) => {
+        if (message.id === client.snapshot().id) return;
+        if (this.gameplay) this.dispatchGameplay(this.gameplay.applyRemotePaint(message.paintIndex));
+      }),
+      client.on("error", (message) => {
+        this.dispatchGameplay([{ type: "toast", text: message.message, tone: "warn" }]);
+      }),
+    );
+    this.netDetach = () => {
+      for (const off of detach) off();
+    };
+    client.connect();
+  }
+
+  private closeRealtime(): void {
+    this.netDetach?.();
+    this.netDetach = null;
+    this.net?.disconnect();
+    this.net = null;
+    this.remotePlayers?.clear();
+    if (this.netStatus !== "offline") {
+      this.netStatus = "offline";
+      this.emit({ type: "network-status", status: "offline" });
+    }
   }
 
   private syncInteractionOffers(): void {
@@ -495,6 +653,8 @@ export class GameEngine {
       }
       this.input.readFrame(this.inputFrame, joystickInput);
       this.controller.update(dt, this.inputFrame, collision);
+      // Throttled inside the client; gated on status so degraded sockets cost nothing per frame.
+      if (this.netStatus === "online") this.net?.sendTransform(this.controller.transform);
     }
     if (this.gameplay && this.controller) {
       const gameplay = this.gameplay;
@@ -523,6 +683,7 @@ export class GameEngine {
     if (this.avatar && this.controller) {
       this.avatar.update(dt, this.controller.transform, this.controller.state.facingYaw);
     }
+    this.remotePlayers?.update(dt);
     if (this.rig && this.controller) {
       this.rig.update(dt, this.controller.transform, collision);
     }
