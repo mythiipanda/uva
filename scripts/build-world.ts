@@ -4,21 +4,24 @@ import { REQUIRED_LANDMARK_IDS } from "./lib/landmarks";
 import type { OsmElement } from "./lib/osm";
 import { DATASETS, loadDataset } from "./lib/overpass";
 import { buildWorldSnapshot } from "./lib/world-build";
+import { encodeWorldPack } from "./lib/world-pack";
 import { validateWorldSnapshot } from "./lib/world-schema";
 
-function parseArgs(argv: string[]): { cacheDir: string; outPath: string; forceFetch: boolean } {
+function parseArgs(argv: string[]): { cacheDir: string; outPath: string; packPath: string; forceFetch: boolean } {
   let cacheDir = path.join(process.cwd(), "data", "cache");
   let outPath = path.join(process.cwd(), "public", "data", "world.json");
+  let packPath = path.join(process.cwd(), "public", "data", "world.bin");
   let forceFetch = false;
   for (const arg of argv) {
     if (arg === "--fetch") forceFetch = true;
     else if (arg.startsWith("--cache-dir=")) cacheDir = path.resolve(arg.slice("--cache-dir=".length));
     else if (arg.startsWith("--out=")) outPath = path.resolve(arg.slice("--out=".length));
+    else if (arg.startsWith("--pack-out=")) packPath = path.resolve(arg.slice("--pack-out=".length));
   }
   if (process.env["UVA_OSM_CACHE_DIR"] && !argv.some((arg) => arg.startsWith("--cache-dir="))) {
     cacheDir = path.resolve(process.env["UVA_OSM_CACHE_DIR"]);
   }
-  return { cacheDir, outPath, forceFetch };
+  return { cacheDir, outPath, packPath, forceFetch };
 }
 
 async function gatherElements(cacheDir: string, forceFetch: boolean): Promise<{ elements: OsmElement[]; sources: Record<string, "cache" | "fetch"> }> {
@@ -36,7 +39,7 @@ async function gatherElements(cacheDir: string, forceFetch: boolean): Promise<{ 
 }
 
 async function main(): Promise<void> {
-  const { cacheDir, outPath, forceFetch } = parseArgs(process.argv.slice(2));
+  const { cacheDir, outPath, packPath, forceFetch } = parseArgs(process.argv.slice(2));
   const { elements, sources } = await gatherElements(cacheDir, forceFetch);
   if (elements.length === 0) throw new Error(`no OSM elements available (cache dir: ${cacheDir})`);
 
@@ -53,11 +56,14 @@ async function main(): Promise<void> {
   }
 
   await mkdir(path.dirname(outPath), { recursive: true });
+  await mkdir(path.dirname(packPath), { recursive: true });
+  const pack = encodeWorldPack(world);
   await writeFile(outPath, `${JSON.stringify(world)}\n`, "utf8");
+  await writeFile(packPath, pack);
 
   console.log(`sources: ${Object.entries(sources).map(([name, source]) => `${name}:${source}`).join(" ")}`);
   console.log(
-    `wrote ${outPath}\n` +
+    `wrote ${outPath} and ${packPath} (${pack.byteLength} bytes)\n` +
       `buildings=${world.stats.buildingCount} lines=${world.stats.lineCount} areas=${world.stats.areaCount} ` +
       `points=${world.stats.pointCount} trees=${world.stats.treeCount} names=${world.names.length} landmarks=${world.landmarks.length}`,
   );

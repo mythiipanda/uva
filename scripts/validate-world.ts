@@ -1,12 +1,12 @@
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import type { WorldSnapshot } from "../src/types/world";
+import { decodeWorldPack } from "../src/game/world/pack";
 import { REQUIRED_LANDMARK_IDS } from "./lib/landmarks";
 import { validateWorldSnapshot } from "./lib/world-schema";
 
 async function main(): Promise<void> {
-  const file = path.join(process.cwd(), "public", "data", "world.json");
-  const world = JSON.parse(await readFile(file, "utf8")) as WorldSnapshot;
+  const file = path.join(process.cwd(), "public", "data", "world.bin");
+  const world = decodeWorldPack(await readFile(file));
   const errors = validateWorldSnapshot(world, {
     requiredLandmarks: REQUIRED_LANDMARK_IDS,
     minBuildings: 1500,
