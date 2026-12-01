@@ -3,7 +3,7 @@ import type { Season } from "@/types/game";
 import type { WorldSnapshot } from "@/types/world";
 import { BENCH_WOOD, LAMP_DARK, SEASON_TINTS, TREE_TRUNK } from "../materials/palette";
 import { mergeStaticGeometries } from "../render/merge";
-import { hashString, mulberry32 } from "./geo";
+import { hashGrid, hashString, mulberry32 } from "./geo";
 
 export interface VegetationSystem {
   group: THREE.Group;
@@ -24,7 +24,7 @@ const scratchEuler = new THREE.Euler();
 const TREE_CELL_SIZE = 256;
 /** Nearest-distance thresholds (m) for tree LOD bands, with hysteresis margin. */
 const TREE_NEAR_DISTANCE = 380;
-const TREE_MID_DISTANCE = 780;
+const TREE_MID_DISTANCE = 640;
 const TREE_BAND_HYSTERESIS = 48;
 
 interface TreeCell {
@@ -34,6 +34,21 @@ interface TreeCell {
   band: 0 | 1 | 2;
   trunks: THREE.InstancedMesh;
   canopies: THREE.InstancedMesh;
+}
+
+/** Displaces icosahedron vertices deterministically for a lumpy canopy. */
+function jitterCanopy(geometry: THREE.IcosahedronGeometry, seed: number, amount: number): THREE.IcosahedronGeometry {
+  const positions = geometry.getAttribute("position");
+  for (let i = 0; i < positions.count; i += 1) {
+    const x = positions.getX(i);
+    const y = positions.getY(i);
+    const z = positions.getZ(i);
+    const k = 1 + (hashGrid(i * 3 + seed, i * 7 + seed * 13) - 0.5) * 2 * amount;
+    positions.setXYZ(i, x * k, y * (1 + (hashGrid(i + seed * 31, 7) - 0.5) * amount), z * k);
+  }
+  positions.needsUpdate = true;
+  geometry.computeVertexNormals();
+  return geometry;
 }
 
 export function buildVegetation(world: WorldSnapshot): VegetationSystem {
@@ -61,11 +76,13 @@ export function buildVegetation(world: WorldSnapshot): VegetationSystem {
       list.push(tree);
     }
 
-    const trunkGeometry = new THREE.CylinderGeometry(0.16, 0.26, 2.6, 4, 1, true);
-    trunkGeometry.translate(0, 1.3, 0);
-    const canopyGeometry = new THREE.IcosahedronGeometry(1.9, 0);
-    canopyGeometry.scale(1, 1.15, 1);
-    canopyGeometry.translate(0, 3.9, 0);
+    const trunkGeometry = new THREE.CylinderGeometry(0.16, 0.28, 3.0, 4, 1, true);
+    trunkGeometry.translate(0, 1.5, 0);
+    // Detail-0 icosphere with strong vertex jitter reads as a lumpy canopy
+    // rather than a regular gem, at 20 triangles per visible tree.
+    const canopyGeometry = jitterCanopy(new THREE.IcosahedronGeometry(2.05, 0), 11, 0.3);
+    canopyGeometry.scale(1, 1.08, 1);
+    canopyGeometry.translate(0, 4.05, 0);
     disposables.push(trunkGeometry, canopyGeometry);
 
     const trunkMaterial = new THREE.MeshLambertMaterial({ color: TREE_TRUNK });

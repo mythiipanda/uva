@@ -19,6 +19,7 @@ export function pushPolygonCapTo(
   y: number,
   hex: number,
   sinkFor: SinkResolver,
+  tint?: (cx: number, cz: number) => number,
 ): void {
   const outer = ensureCCW(outline);
   const flat: number[] = [];
@@ -37,13 +38,16 @@ export function pushPolygonCapTo(
     const ia = indices[i]! * 2;
     const ib = indices[i + 1]! * 2;
     const ic = indices[i + 2]! * 2;
+    const cx = (flat[ia]! + flat[ib]! + flat[ic]!) / 3;
+    const cz = (flat[ia + 1]! + flat[ib + 1]! + flat[ic + 1]!) / 3;
+    const k = tint ? tint(cx, cz) : 1;
     pushTri(
-      sinkFor((flat[ia]! + flat[ib]! + flat[ic]!) / 3, (flat[ia + 1]! + flat[ib + 1]! + flat[ic + 1]!) / 3),
+      sinkFor(cx, cz),
       flat[ia]!, y, flat[ia + 1]!,
       flat[ib]!, y, flat[ib + 1]!,
       flat[ic]!, y, flat[ic + 1]!,
       0, 1, 0,
-      r, g, b,
+      r * k, g * k, b * k,
     );
   }
 }
