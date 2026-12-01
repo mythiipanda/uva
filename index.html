@@ -3,16 +3,97 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#232D4B" />
+    <meta name="theme-color" content="#0B0F22" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta
       name="description"
       content="An unofficial, fan-made walkable browser model of the University of Virginia Grounds."
     />
     <link rel="icon" type="image/svg+xml" href="/assets/icon.svg" />
     <title>UVA Simulator</title>
+    <style>
+      /* Pre-bundle splash: paints before any JavaScript, then hands off to the
+         React boot veil, which removes it. Mirrors .engraved-veil in styles.css. */
+      #uva-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 50;
+        display: grid;
+        place-items: center;
+        background:
+          radial-gradient(ellipse 90% 65% at 50% 38%, rgb(35 45 75 / 0.5), rgb(11 15 34 / 0.88) 78%),
+          repeating-linear-gradient(to bottom, rgb(242 234 214 / 0.024) 0 1px, transparent 1px 4px),
+          #0b0f22;
+        color: #f2ead6;
+        font-family: "Libre Franklin", "Franklin Gothic Medium", Arial, ui-sans-serif, system-ui, sans-serif;
+      }
+      #uva-splash .splash-mid { display: grid; justify-items: center; gap: 18px; text-align: center; }
+      #uva-splash .splash-eyebrow {
+        margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.32em;
+        text-transform: uppercase; color: #e57200;
+      }
+      #uva-splash .splash-title {
+        margin: 0; font-family: "Bodoni Moda", Didot, "Bodoni MT", Georgia, serif;
+        font-size: clamp(40px, 9vw, 60px); font-weight: 800; letter-spacing: -0.02em; line-height: 1;
+      }
+      #uva-splash .splash-title em { font-style: normal; font-weight: 300; }
+      #uva-splash .splash-title .dot {
+        display: inline-block; width: 6px; height: 6px; margin: 0 12px;
+        transform: rotate(45deg) translateY(-4px); background: #e57200;
+      }
+      #uva-splash .splash-bar {
+        width: min(240px, 56vw); height: 1px; overflow: hidden;
+        background: rgb(242 234 214 / 0.1); border-radius: 999px;
+      }
+      #uva-splash .splash-bar b {
+        display: block; height: 100%; width: 33%; background: #e57200; border-radius: 999px;
+        animation: uva-boot-bar 1.4s cubic-bezier(0.77, 0, 0.175, 1) infinite;
+      }
+      #uva-splash .splash-note {
+        margin: 4px 0 0; max-width: 320px; min-height: 18px;
+        font-size: 12px; line-height: 1.5; color: #b9b2a0;
+      }
+      @keyframes uva-boot-bar {
+        0% { transform: translateX(-110%); }
+        100% { transform: translateX(310%); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #uva-splash .splash-bar b { animation: none; width: 100%; opacity: 0.35; }
+      }
+    </style>
   </head>
   <body>
+    <div id="uva-splash" aria-hidden="true">
+      <div class="splash-mid">
+        <p class="splash-eyebrow">An academical village</p>
+        <h1 class="splash-title">UVA<span class="dot"></span><em>Simulator</em></h1>
+        <div class="splash-bar"><b></b></div>
+        <p class="splash-note" id="uva-splash-note"></p>
+      </div>
+    </div>
     <div id="root"></div>
+    <script>
+      // The splash yields the moment React paints; if boot code fails before
+      // that, name the failure on the veil instead of a silent stuck bar.
+      (function () {
+        var splash = document.getElementById("uva-splash");
+        var note = document.getElementById("uva-splash-note");
+        // BootVeil (src/ui/BootVeil.tsx) removes the splash once the React
+        // veil is painted — never the bare canvas between the two.
+        var fail = function (m) {
+          if (!splash || !splash.isConnected || !note) return;
+          note.textContent =
+            "Could not start the simulator: " + String(m || "unknown error").slice(0, 140);
+        };
+        addEventListener("error", function (e) { fail(e.message); });
+        addEventListener("unhandledrejection", function (e) {
+          fail((e.reason && e.reason.message) || e.reason);
+        });
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

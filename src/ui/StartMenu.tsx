@@ -29,7 +29,7 @@ export function StartMenu() {
       className="engraved-veil pointer-events-auto absolute inset-0 z-30 grid place-items-center overflow-y-auto p-5"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      exit={{ opacity: 0, transition: { duration: 0.35 } }}
+      exit={{ opacity: 0, transition: { duration: 0.45, ease: [0.4, 0, 1, 1] } }}
       aria-label="Start menu"
     >
       <div className="flex w-full max-w-3xl flex-col items-center py-8 text-center">
@@ -83,35 +83,38 @@ export function StartMenu() {
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.5, duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-          className="mt-9 flex flex-col items-center gap-3 sm:flex-row"
+          className="mt-10 flex flex-col items-center gap-5"
         >
           <MagneticButton
             strength={0.3}
             sound
+            autoFocus
             onClick={() => {
               send({ type: "enter-grounds" });
               enterGrounds();
             }}
-            className="h-13 rounded-full bg-uva-orange px-9 text-sm font-black uppercase tracking-[0.2em] text-uva-navy shadow-[0_18px_50px_-14px_rgb(229_114_0/0.55)] hover:bg-uva-flame focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-parchment"
+            className="h-14 rounded-full bg-uva-orange px-12 text-[15px] font-black uppercase tracking-[0.22em] text-uva-navy shadow-[0_18px_50px_-14px_rgb(229_114_0/0.55),0_0_0_1px_rgb(255_138_18/0.35)] hover:bg-uva-flame focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-parchment"
           >
             Enter Grounds
           </MagneticButton>
-          <button
-            type="button"
-            onClick={() => openOverlay("customize")}
-            className="press chip hover-lift inline-flex h-13 items-center gap-2.5 rounded-full px-7 text-sm font-bold uppercase tracking-[0.16em] text-parchment hover:border-parchment/30 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-uva-orange"
-          >
-            <Shirt className="h-4 w-4 text-uva-orange" aria-hidden="true" />
-            Customize
-          </button>
-          <button
-            type="button"
-            onClick={() => openOverlay("settings")}
-            aria-label="Open settings"
-            className="press chip hover-lift inline-flex h-13 w-13 items-center justify-center rounded-full text-parchment hover:border-parchment/30 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-uva-orange"
-          >
-            <Settings2 className="h-4.5 w-4.5" aria-hidden="true" />
-          </button>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => openOverlay("customize")}
+              className="press chip hover-lift inline-flex h-10 items-center gap-2 rounded-full px-5 text-[11px] font-bold uppercase tracking-[0.16em] text-parchment-dim hover:border-parchment/30 hover:text-parchment focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-uva-orange"
+            >
+              <Shirt className="h-3.5 w-3.5 text-uva-orange" aria-hidden="true" />
+              Customize
+            </button>
+            <button
+              type="button"
+              onClick={() => openOverlay("settings")}
+              aria-label="Open settings"
+              className="press chip hover-lift inline-flex h-10 w-10 items-center justify-center rounded-full text-parchment-dim hover:border-parchment/30 hover:text-parchment focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-uva-orange"
+            >
+              <Settings2 className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
         </motion.div>
 
         {discovered > 0 ? (
