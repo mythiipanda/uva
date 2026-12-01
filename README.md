@@ -49,4 +49,8 @@ The realtime layer intentionally uses no paid coordination service. Vercel WebSo
 
 ## Attribution and disclaimer
 
-Map data is © OpenStreetMap contributors and is available under the Open Database License. This is an unofficial student and fan project. It is not affiliated with, endorsed by, or sponsored by the University of Virginia.
+Map data is © OpenStreetMap contributors and is available under the Open Database License.
+
+Design inspiration credit: [Matthew Yuart’s Stanford Simulator](https://github.com/matthewyuart/stanford-simulator), a walkable stylized Stanford in the browser. This project does not copy its code or assets; it uses the reference as inspiration for exploration feel, world polish, and verifiable build discipline.
+
+This is an unofficial student and fan project. It is not affiliated with, endorsed by, or sponsored by the University of Virginia.
