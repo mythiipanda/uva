@@ -58,7 +58,7 @@ export function Hud() {
   return (
     <div className="pointer-events-none absolute inset-0 z-20">
       {/* Island: place + session, expandable for quick actions */}
-      <div className="safe-pt pointer-events-auto absolute left-1/2 top-3 -translate-x-1/2">
+      <div className="safe-pt pointer-events-auto absolute left-1/2 top-3 hidden -translate-x-1/2 sm:block">
         <DynamicIsland
           view={islandView}
           className="border border-parchment/15 bg-uva-ink/90 text-parchment backdrop-blur-xl"

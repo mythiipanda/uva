@@ -207,6 +207,7 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
         onPause={pause}
         onResume={resume}
         position="bottom-center"
+        className="bottom-44 sm:bottom-6"
         sound
         fixed
       />

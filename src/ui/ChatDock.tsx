@@ -80,7 +80,7 @@ export function ChatDock() {
   };
 
   return (
-    <div className="safe-pl safe-pb pointer-events-auto absolute bottom-3 left-3 z-20 sm:bottom-4 sm:left-4">
+    <div className="safe-pl safe-pb pointer-events-auto absolute bottom-36 left-3 z-20 sm:bottom-4 sm:left-4">
       <AnimatePresence mode="wait">
         {chatOpen ? (
           <motion.div
