@@ -1,4 +1,4 @@
-import type { PlayerCustomization, PlayerTransform } from "./game";
+import type { PlayerCustomization, PlayerTransform } from "./game.js";
 
 export interface PlayerIdentity {
   id: string;

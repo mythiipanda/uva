@@ -1,6 +1,6 @@
-import type { PlayerCustomization, PlayerTransform } from "../../types/game";
-import type { ClientRealtimeMessage, PlayerIdentity, ServerRealtimeMessage } from "../../types/realtime";
-import { isRecord } from "../../types/realtime";
+import type { PlayerCustomization, PlayerTransform } from "../../types/game.js";
+import type { ClientRealtimeMessage, PlayerIdentity, ServerRealtimeMessage } from "../../types/realtime.js";
+import { isRecord } from "../../types/realtime.js";
 
 export const REALTIME_MAX_CLIENT_MESSAGE_BYTES = 4096;
 export const REALTIME_MAX_SERVER_MESSAGE_BYTES = 65536;
@@ -141,7 +141,7 @@ function validatePlayerIdentity(value: unknown): PlayerIdentity | null {
 
 function validatePresencePlayer(value: unknown): PresencePlayer | null {
   if (!isRecord(value)) return null;
-  const hasTransform = Object.hasOwn(value, "transform");
+  const hasTransform = Object.prototype.hasOwnProperty.call(value, "transform");
   const expectedKeys = hasTransform ? ["id", "joinedAt", "customization", "transform"] : ["id", "joinedAt", "customization"];
   if (!hasOnlyKeys(value, expectedKeys)) return null;
   const identity = validatePlayerIdentity({ id: value.id, joinedAt: value.joinedAt, customization: value.customization });

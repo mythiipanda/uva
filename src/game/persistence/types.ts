@@ -1,4 +1,4 @@
-import type { QuestProgress } from "@/types/game";
+import type { QuestProgress } from "../../types/game.js";
 
 export const SAVE_VERSION = 2;
 export const DEFAULT_SAVE_KEY = "uva-simulator:save";
