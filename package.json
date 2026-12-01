@@ -18,7 +18,9 @@
     "verify": "npm run typecheck && npm run test && npm run build"
   },
   "dependencies": {
+    "@floating-ui/dom": "1.8.0",
     "@tailwindcss/vite": "4.3.5",
+    "@tanstack/react-virtual": "3.14.28",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "earcut": "3.2.4",

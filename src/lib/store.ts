@@ -1,0 +1,283 @@
+import { create } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
+import type { GameEvent, GameSnapshot, PlayerCustomization, QuestProgress } from "@/types/game";
+import type { ServerRealtimeMessage } from "@/types/realtime";
+import type { WorldSnapshot } from "@/types/world";
+import {
+  DEFAULT_CUSTOMIZATION,
+  defaultSettings,
+  HAT_OPTIONS,
+  PANTS_COLORS,
+  SHIRT_COLORS,
+  SKIN_TONES,
+} from "./interface";
+import {
+  INTERFACE_STORAGE_KEY,
+  INTERFACE_STORAGE_VERSION,
+  parsePersistedSlice,
+  type PersistedSlice,
+} from "./persistence";
+
+export type ShellPhase = "boot" | "menu" | "game";
+export type OverlayKind = "settings" | "customize" | "map" | "pause" | null;
+export type NetworkStatus = "offline" | "connecting" | "online" | "degraded";
+
+export interface ChatEntry {
+  id: string;
+  name: string;
+  text: string;
+  at: number;
+  self?: boolean;
+  system?: boolean;
+}
+
+/** What `applyEvent` reports back so the shell can fire toasts and sounds. */
+export interface EventEffects {
+  newDiscovery?: { id: string; name: string };
+  networkChanged?: NetworkStatus;
+  promptShown?: string;
+}
+
+const CHAT_LIMIT = 60;
+const EMPTY_PROGRESS: QuestProgress = {
+  discoveredLandmarks: [],
+  foundSevenMarks: [],
+  unlockedGlide: false,
+  unlockedFoamSaber: false,
+  bestTimesMs: {},
+  betaBridgePaintIndex: 0,
+};
+
+export interface InterfaceState extends PersistedSlice {
+  phase: ShellPhase;
+  overlay: OverlayKind;
+  engineMode: GameSnapshot["mode"] | null;
+  world: WorldSnapshot | null;
+  worldError: boolean;
+  placeName: string | null;
+  playerPos: { x: number; z: number; yaw: number } | null;
+  network: NetworkStatus;
+  onlineCount: number;
+  fps: number | null;
+  prompt: { id: string; label: string } | null;
+  progress: QuestProgress;
+  chatLog: ChatEntry[];
+  chatOpen: boolean;
+  chatUnread: number;
+
+  bootDone(): void;
+  enterGrounds(): void;
+  quitToMenu(): void;
+  openOverlay(overlay: Exclude<OverlayKind, null>): void;
+  closeOverlay(): void;
+  updateSettings(patch: Partial<GameSettingsLike>): void;
+  updateCustomization(patch: Partial<PlayerCustomization>): void;
+  surpriseMe(): void;
+  setWorld(world: WorldSnapshot | null, failed?: boolean): void;
+  applyEvent(event: GameEvent): EventEffects;
+  applySnapshot(snapshot: GameSnapshot): void;
+  setChatOpen(open: boolean): void;
+  appendChat(entry: ChatEntry): void;
+  ingestRealtime(message: ServerRealtimeMessage): void;
+}
+
+// GameSettings is used through Partial<> in updateSettings; alias keeps the
+// signature legible in the public store surface.
+type GameSettingsLike = InterfaceState["settings"];
+
+function uniq(list: string[]): string[] {
+  return [...new Set(list)];
+}
+
+function pick<T>(list: readonly T[], seed: number): T {
+  return list[seed % list.length] as T;
+}
+
+export const useInterfaceStore = create<InterfaceState>()(
+  persist(
+    (set, get) => ({
+      settings: defaultSettings(),
+      customization: DEFAULT_CUSTOMIZATION,
+      discoveredLandmarks: [],
+      foundMarks: [],
+
+      phase: "boot",
+      overlay: null,
+      engineMode: null,
+      world: null,
+      worldError: false,
+      placeName: null,
+      playerPos: null,
+      network: "offline",
+      onlineCount: 0,
+      fps: null,
+      prompt: null,
+      progress: EMPTY_PROGRESS,
+      chatLog: [],
+      chatOpen: false,
+      chatUnread: 0,
+
+      bootDone: () => set({ phase: "menu" }),
+      enterGrounds: () => set({ phase: "game", overlay: null }),
+      quitToMenu: () => set({ phase: "menu", overlay: null, prompt: null }),
+      openOverlay: (overlay) => set({ overlay }),
+      closeOverlay: () => set({ overlay: null }),
+
+      updateSettings: (patch) => set({ settings: { ...get().settings, ...patch } }),
+      updateCustomization: (patch) =>
+        set({ customization: { ...get().customization, ...patch } }),
+      surpriseMe: () => {
+        const seed = () => Math.floor(Math.random() * 1e6);
+        set({
+          customization: {
+            ...get().customization,
+            skinTone: pick(SKIN_TONES, seed()),
+            shirtColor: pick(SHIRT_COLORS, seed()),
+            pantsColor: pick(PANTS_COLORS, seed()),
+            hat: pick(
+              HAT_OPTIONS.map((h) => h.id),
+              seed(),
+            ),
+          },
+        });
+      },
+
+      setWorld: (world, failed = false) => set({ world, worldError: failed }),
+
+      applyEvent: (event) => {
+        const effects: EventEffects = {};
+        switch (event.type) {
+          case "mode-changed":
+            set({ engineMode: event.mode });
+            break;
+          case "landmark-discovered": {
+            const current = get().discoveredLandmarks;
+            if (!current.includes(event.landmarkId)) {
+              set({ discoveredLandmarks: uniq([...current, event.landmarkId]) });
+              effects.newDiscovery = { id: event.landmarkId, name: event.name };
+            }
+            break;
+          }
+          case "quest-updated":
+            break;
+          case "interaction-available":
+            set({ prompt: { id: event.id, label: event.label } });
+            effects.promptShown = event.id;
+            break;
+          case "interaction-cleared":
+            set({ prompt: null });
+            break;
+          case "network-status":
+            if (get().network !== event.status) {
+              set({ network: event.status });
+              effects.networkChanged = event.status;
+            }
+            break;
+          case "fps-sample": {
+            const rounded = Math.round(event.fps);
+            if (get().fps !== rounded) set({ fps: rounded });
+            break;
+          }
+        }
+        return effects;
+      },
+
+      applySnapshot: (snapshot) => {
+        const state = get();
+        const patch: Partial<InterfaceState> = {};
+        const place = snapshot.nearbyPlace ?? null;
+        if (state.placeName !== place) patch.placeName = place;
+        if (state.onlineCount !== snapshot.onlineCount) patch.onlineCount = snapshot.onlineCount;
+        if (state.progress !== snapshot.progress) {
+          patch.progress = snapshot.progress;
+          // Progress is authoritative for the register; mirror it into the
+          // persisted fields so storage stays in step with the engine.
+          patch.discoveredLandmarks = uniq([
+            ...state.discoveredLandmarks,
+            ...snapshot.progress.discoveredLandmarks,
+          ]);
+          patch.foundMarks = uniq([...state.foundMarks, ...snapshot.progress.foundSevenMarks]);
+        }
+        if (state.engineMode !== snapshot.mode) patch.engineMode = snapshot.mode;
+        const p = snapshot.player;
+        if (
+          !state.playerPos ||
+          Math.abs(state.playerPos.x - p.x) > 0.05 ||
+          Math.abs(state.playerPos.z - p.z) > 0.05 ||
+          Math.abs(state.playerPos.yaw - p.yaw) > 0.02
+        ) {
+          patch.playerPos = { x: p.x, z: p.z, yaw: p.yaw };
+        }
+        if (Object.keys(patch).length) set(patch);
+      },
+
+      setChatOpen: (open) =>
+        set({ chatOpen: open, chatUnread: open ? 0 : get().chatUnread }),
+
+      appendChat: (entry) => {
+        const log = [...get().chatLog, entry].slice(-CHAT_LIMIT);
+        set({
+          chatLog: log,
+          chatUnread: get().chatOpen || entry.self ? get().chatUnread : get().chatUnread + 1,
+        });
+      },
+
+      ingestRealtime: (message) => {
+        switch (message.type) {
+          case "welcome":
+          case "presence":
+            set({ onlineCount: message.onlineCount });
+            break;
+          case "player-joined":
+            set({ onlineCount: message.onlineCount });
+            break;
+          case "player-left":
+            set({ onlineCount: message.onlineCount });
+            break;
+          case "chat":
+            get().appendChat({
+              id: `net-${message.id}-${message.sentAt}`,
+              name: message.displayName,
+              text: message.text,
+              at: message.sentAt,
+            });
+            break;
+          case "error":
+            get().appendChat({
+              id: `err-${Date.now()}`,
+              name: "system",
+              text: message.code === "rate-limited" ? "Chat rate limited." : "Message rejected.",
+              at: Date.now(),
+              system: true,
+            });
+            break;
+          default:
+            break;
+        }
+      },
+    }),
+    {
+      name: INTERFACE_STORAGE_KEY,
+      version: INTERFACE_STORAGE_VERSION,
+      storage: createJSONStorage(() =>
+        typeof window === "undefined" || !window.localStorage
+          ? {
+              getItem: () => null,
+              setItem: () => undefined,
+              removeItem: () => undefined,
+            }
+          : window.localStorage,
+      ),
+      partialize: (state): PersistedSlice => ({
+        settings: state.settings,
+        customization: state.customization,
+        discoveredLandmarks: state.discoveredLandmarks,
+        foundMarks: state.foundMarks,
+      }),
+      merge: (persisted, current) => ({
+        ...current,
+        ...parsePersistedSlice(persisted),
+      }),
+    },
+  ),
+);
