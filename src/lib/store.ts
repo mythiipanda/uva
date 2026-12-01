@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import type { GameplayEvent } from "@/game/quests/types";
 import type { GameEvent, GameSnapshot, PlayerCustomization, QuestProgress } from "@/types/game";
 import type { ServerRealtimeMessage } from "@/types/realtime";
 import type { WorldSnapshot } from "@/types/world";
@@ -36,6 +37,7 @@ export interface EventEffects {
   newDiscovery?: { id: string; name: string };
   networkChanged?: NetworkStatus;
   promptShown?: string;
+  gameplay?: GameplayEvent[];
 }
 
 const CHAT_LIMIT = 60;
@@ -172,6 +174,18 @@ export const useInterfaceStore = create<InterfaceState>()(
               set({ network: event.status });
               effects.networkChanged = event.status;
             }
+            break;
+          case "chat":
+            get().appendChat({
+              id: event.id,
+              name: event.displayName,
+              text: event.text,
+              at: Date.now(),
+              self: false,
+            });
+            break;
+          case "gameplay":
+            effects.gameplay = [event.event];
             break;
           case "fps-sample": {
             const rounded = Math.round(event.fps);

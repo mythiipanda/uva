@@ -17,7 +17,9 @@ import {
 import { createGameplayRuntime, type GameplayRuntime } from "./gameplay";
 import { createRemotePlayerManager, type RemotePlayerManager } from "./remote-players";
 import type { CollisionSystem, InputFrame } from "@/game/core/systems";
-import type { GameEvent, GameSettings, GameSnapshot, PlayerCustomization } from "@/types/game";
+import type { InterfaceCommand } from "@/lib/interface";
+import { loadWorldData } from "@/lib/world-data";
+import type { AppMode, GameEvent, GameSettings, GameSnapshot, PlayerCustomization } from "@/types/game";
 import type { WorldSnapshot } from "@/types/world";
 
 export type GameEventListener = (event: GameEvent) => void;
@@ -112,6 +114,13 @@ export class GameEngine {
   private readonly npcCtx: NpcContext = { playerX: 0, playerZ: 0, clock: this.gameClock, foamSaberUnlocked: false };
   private frameEmaMs = 16;
   private shadowRefreshTick = 0;
+  private mode: AppMode = "menu";
+  private touchMoveX = 0;
+  private touchMoveZ = 0;
+  private touchJumpHeld = false;
+  private touchJumpQueued = false;
+  private touchSprintHeld = false;
+  private queuedInteract = false;
   private readonly handlePageHide = (): void => {
     this.gameplay?.flush();
   };
@@ -216,7 +225,7 @@ export class GameEngine {
     };
     const view = this.gameplay?.questView();
     const snap: GameSnapshot = {
-      mode: "menu",
+      mode: this.mode,
       movementMode: transform.movementMode,
       player: { ...transform },
       settings: { ...this.settings },
@@ -256,6 +265,70 @@ export class GameEngine {
 
   teleport(x: number, z: number, yaw?: number): void {
     this.controller?.teleport(x, z, yaw);
+  }
+
+  /** Command boundary used by the React shell. Commands are deliberately
+   * small semantic intents; the shell never reaches into mutable internals. */
+  dispatch(command: InterfaceCommand): void {
+    switch (command.type) {
+      case "enter-grounds":
+        this.setMode("playing");
+        this.input?.requestPointerLock();
+        break;
+      case "pause":
+        this.setMode("paused");
+        this.input?.exitPointerLock();
+        break;
+      case "resume":
+        this.setMode("playing");
+        break;
+      case "return-to-menu":
+        this.setMode("menu");
+        this.input?.exitPointerLock();
+        break;
+      case "teleport": {
+        const landmark = this.systems?.world.landmarks.find((item) => item.id === command.landmarkId);
+        if (!landmark) return;
+        this.controller?.teleport(landmark.position[0], landmark.position[1], this.controller.transform.yaw);
+        this.setMode("playing");
+        break;
+      }
+      case "apply-settings":
+        this.updateSettings(command.settings);
+        break;
+      case "apply-customization":
+        this.setPlayerCustomization(command.customization);
+        break;
+      case "chat":
+        this.submitChat(command.text);
+        break;
+      case "emote":
+        this.playEmote(command.emote);
+        break;
+      case "interact":
+        this.queuedInteract = true;
+        break;
+      case "touch-move":
+        this.touchMoveX = command.x;
+        this.touchMoveZ = command.z;
+        break;
+      case "touch-button":
+        if (command.button === "jump") {
+          if (command.pressed && !this.touchJumpHeld) this.touchJumpQueued = true;
+          this.touchJumpHeld = command.pressed;
+        } else if (command.button === "sprint") {
+          this.touchSprintHeld = command.pressed;
+        } else if (command.pressed) {
+          this.queuedInteract = true;
+        }
+        break;
+    }
+  }
+
+  private setMode(mode: AppMode): void {
+    if (this.mode === mode) return;
+    this.mode = mode;
+    this.emit({ type: "mode-changed", mode });
   }
 
   /** Enter or leave online mode. Connecting waits for the world to load;
@@ -412,17 +485,13 @@ export class GameEngine {
     if (!this.scene) return;
     const loadStart = performance.now();
     try {
-      const response = await fetch("/data/world.json", { cache: "force-cache" });
-      if (!response.ok) throw new Error(`world fetch failed: ${response.status}`);
-      const bytes = await response.arrayBuffer();
-      const parseStart = performance.now();
-      const world = JSON.parse(new TextDecoder().decode(bytes)) as WorldSnapshot;
-      const parseMs = performance.now() - parseStart;
+      const data = await loadWorldData();
+      const world = data.world;
       if (this.disposed || !this.scene) return;
       this.worldInfo = {
-        parseMs,
+        parseMs: data.parseMs,
         loadMs: performance.now() - loadStart,
-        bytes: bytes.byteLength,
+        bytes: data.bytes,
         buildings: world.buildings.length,
         landmarks: world.landmarks.length,
       };
@@ -669,6 +738,28 @@ export class GameEngine {
     }
   }
 
+  private mergeTouchInput(): void {
+    let moveX = this.inputFrame.moveX + this.touchMoveX;
+    let moveZ = this.inputFrame.moveZ + this.touchMoveZ;
+    const magnitude = Math.hypot(moveX, moveZ);
+    if (magnitude > 1) {
+      moveX /= magnitude;
+      moveZ /= magnitude;
+    }
+    this.inputFrame.moveX = moveX;
+    this.inputFrame.moveZ = moveZ;
+    this.inputFrame.sprint = this.inputFrame.sprint || this.touchSprintHeld;
+    this.inputFrame.jumpHeld = this.inputFrame.jumpHeld || this.touchJumpHeld;
+    if (this.touchJumpQueued) {
+      this.inputFrame.jumpPressed = true;
+      this.touchJumpQueued = false;
+    }
+    if (this.queuedInteract) {
+      this.inputFrame.interactPressed = true;
+      this.queuedInteract = false;
+    }
+  }
+
   private nearestPlace(x: number, z: number): string | null {
     const world = this.systems?.world;
     if (!world) return null;
@@ -699,6 +790,16 @@ export class GameEngine {
         joystickInput = this.joystickFrame;
       }
       this.input.readFrame(this.inputFrame, joystickInput);
+      this.mergeTouchInput();
+      if (this.mode !== "playing") {
+        this.inputFrame.moveX = 0;
+        this.inputFrame.moveZ = 0;
+        this.inputFrame.sprint = false;
+        this.inputFrame.jumpPressed = false;
+        this.inputFrame.jumpHeld = false;
+        this.inputFrame.interactPressed = false;
+        this.inputFrame.primaryActionPressed = false;
+      }
       this.controller.update(dt, this.inputFrame, collision);
       // Throttled inside the client; gated on status so degraded sockets cost nothing per frame.
       if (this.netStatus === "online") this.net?.sendTransform(this.controller.transform);

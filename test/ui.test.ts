@@ -33,6 +33,7 @@ function snapshot(patch: Partial<GameSnapshot> = {}): GameSnapshot {
       betaBridgePaintIndex: 0,
     },
     onlineCount: 0,
+    networkStatus: "offline",
     ...patch,
   };
 }

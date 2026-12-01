@@ -6,8 +6,8 @@ import { InterfaceProvider } from "@/lib/context";
 import type { AppInterface } from "@/lib/interface";
 import { SoundProvider } from "@/lib/sound";
 import { useInterfaceStore, type EventEffects } from "@/lib/store";
+import { loadWorldData } from "@/lib/world-data";
 import type { GameEvent } from "@/types/game";
-import type { WorldSnapshot } from "@/types/world";
 import { BootVeil } from "./BootVeil";
 import { ChatDock } from "./ChatDock";
 import { CustomizePanel } from "./CustomizePanel";
@@ -48,9 +48,8 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
   // World data: the shell owns the fetch so the engine sees a ready world.
   useEffect(() => {
     let cancelled = false;
-    fetch("/data/world.json")
-      .then((res) => (res.ok ? (res.json() as Promise<WorldSnapshot>) : Promise.reject(res.status)))
-      .then((world) => {
+    loadWorldData()
+      .then(({ world }) => {
         if (!cancelled) useInterfaceStore.getState().setWorld(world);
       })
       .catch(() => {
@@ -107,6 +106,31 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
         showToast({ title: "Connection unsteady", status: "loading" });
       } else if (net === "offline") {
         showToast({ title: "Offline", description: "The Grounds still walk solo.", status: "neutral" });
+      }
+      for (const gameplay of effects.gameplay ?? []) {
+        if (gameplay.type === "toast") {
+          showToast({ title: gameplay.text, status: gameplay.tone === "warn" ? "error" : gameplay.tone === "secret" ? "success" : "info" });
+        } else if (gameplay.type === "run-started") {
+          showToast({ title: gameplay.name, description: "Run started — go.", status: "loading" });
+        } else if (gameplay.type === "run-finished") {
+          showToast({
+            title: `${gameplay.name}: ${(gameplay.elapsedMs / 1000).toFixed(1)}s`,
+            description: `${gameplay.medal}${gameplay.best ? " · personal best" : ""}`,
+            status: "success",
+          });
+          confetti({ colors: CONFETTI_COLORS, count: gameplay.best ? 70 : 30, power: 0.7 });
+        } else if (gameplay.type === "unlock-granted") {
+          showToast({
+            title: gameplay.unlock === "glide" ? "Glide unlocked" : "Foam saber unlocked",
+            description: "The Seven Society remembers.",
+            status: "success",
+          });
+          confetti({ colors: CONFETTI_COLORS, count: 90, power: 1 });
+        } else if (gameplay.type === "paint-applied" && !gameplay.remote) {
+          showToast({ title: "Beta Bridge repainted", description: gameplay.name, status: "success" });
+        } else if (gameplay.type === "saber-tag") {
+          showToast({ title: "Mascot tagged", description: `${gameplay.combo} hit combo`, status: "success" });
+        }
       }
     });
   }, [subscribeEvents, showToast]);
