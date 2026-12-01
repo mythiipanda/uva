@@ -7,17 +7,21 @@ import type { QuestProgress } from "@/types/game";
 import { createPaintTracker } from "./beta-bridge";
 import {
   BUCKET_LIST,
+  ECHOES,
+  ECHO_COLLECT_RADIUS,
   EMOTE_COOLDOWN_MS,
   EMOTES,
   MARK_COLLECT_RADIUS,
   SEVEN_MARKS,
   TIMED_RUNS,
+  TRADITIONS,
   isBucketComplete,
 } from "./catalog";
 import {
   BETA_BRIDGE_INTERACTION,
   JEFFERSON_INTERACTION,
   RUN_START_PREFIX,
+  TRADITION_PREFIX,
   createInteractionRegistry,
   defaultInteractionDefs,
 } from "./interactions";
@@ -35,6 +39,11 @@ import type {
 } from "./types";
 
 const SABER_COMBO_WINDOW_MS = 10_000;
+/** Discovery feedback band: ping an undiscovered landmark inside
+ * `radius * NEAR_SCALE_IN`, then re-arm only beyond `radius *
+ * NEAR_SCALE_OUT` so the ping cannot flicker at the edge. */
+const NEAR_SCALE_IN = 1.8;
+const NEAR_SCALE_OUT = 2.6;
 
 export interface QuestSystemOptions {
   events?: EventRegistry;
@@ -54,6 +63,9 @@ export function createQuestSystem(world: GameplayWorld, options: QuestSystemOpti
   const markPositions = new Map(
     SEVEN_MARKS.map((mark) => [mark.id, resolveAnchor(world, mark.anchor)] as const),
   );
+  const echoPositions = new Map(
+    ECHOES.map((echo) => [echo.id, resolveAnchor(world, echo.anchor)] as const),
+  );
   const registry: InteractionRegistry = createInteractionRegistry(
     defaultInteractionDefs(world, resolvedRuns),
   );
@@ -62,6 +74,11 @@ export function createQuestSystem(world: GameplayWorld, options: QuestSystemOpti
   const bucketDone = new Set<string>();
   const emotesUsed = new Set<string>();
   const attended = new Set<string>();
+  const echoesFound = new Set<string>();
+  const traditionsDone = new Set<string>();
+  /** Landmarks currently inside the nearby band; edge state for the
+   * discovery ping. */
+  const nearbyLandmarks = new Set<string>();
 
   let nowMs = 0;
   let paintsApplied = 0;
@@ -91,6 +108,9 @@ export function createQuestSystem(world: GameplayWorld, options: QuestSystemOpti
       emotesUsed: [...emotesUsed],
       runsCompleted: [...runTracker.completed],
       eventsAttended: [...attended],
+      echoesFound: [...echoesFound],
+      traditionsHonored: [...traditionsDone],
+      unlockedStride: ECHOES.length > 0 && echoesFound.size >= ECHOES.length,
     };
   }
 
@@ -123,11 +143,45 @@ export function createQuestSystem(world: GameplayWorld, options: QuestSystemOpti
     }
 
     for (const landmark of world.landmarks) {
-      if (discovered.has(landmark.id)) continue;
       const distance = distance2D(ctx.playerX, ctx.playerZ, landmark.position[0], landmark.position[1]);
+      if (discovered.has(landmark.id)) {
+        nearbyLandmarks.delete(landmark.id);
+        continue;
+      }
       if (distance <= landmark.radius) {
         discovered.add(landmark.id);
+        nearbyLandmarks.delete(landmark.id);
         events.push({ type: "landmark-discovered", landmarkId: landmark.id, name: landmark.name });
+      } else if (distance <= landmark.radius * NEAR_SCALE_IN) {
+        if (!nearbyLandmarks.has(landmark.id)) {
+          nearbyLandmarks.add(landmark.id);
+          events.push({ type: "landmark-nearby", landmarkId: landmark.id, name: landmark.name });
+        }
+      } else if (distance > landmark.radius * NEAR_SCALE_OUT) {
+        nearbyLandmarks.delete(landmark.id);
+      }
+    }
+
+    for (const echo of ECHOES) {
+      if (echoesFound.has(echo.id)) continue;
+      const position = echoPositions.get(echo.id);
+      if (!position) continue;
+      if (distance2D(ctx.playerX, ctx.playerZ, position[0], position[1]) <= ECHO_COLLECT_RADIUS) {
+        echoesFound.add(echo.id);
+        events.push({
+          type: "echo-collected",
+          echoId: echo.id,
+          name: echo.name,
+          remaining: ECHOES.length - echoesFound.size,
+        });
+        if (echoesFound.size >= ECHOES.length) {
+          events.push({ type: "echoes-complete" });
+          events.push({
+            type: "toast",
+            text: "Every echo answers — Grounds stride unlocked.",
+            tone: "secret",
+          });
+        }
       }
     }
 
@@ -171,6 +225,22 @@ export function createQuestSystem(world: GameplayWorld, options: QuestSystemOpti
         events.push(...society.awaken("statue"));
       } else {
         events.push({ type: "toast", text: "The marble keeps its counsel until dusk.", tone: "info" });
+      }
+    } else if (id.startsWith(TRADITION_PREFIX)) {
+      const traditionId = id.slice(TRADITION_PREFIX.length);
+      const def = registry.defs.find((candidate) => candidate.id === id);
+      const tradition = TRADITIONS.find((candidate) => candidate.id === traditionId);
+      if (
+        tradition === undefined ||
+        def === undefined ||
+        !def.available(snapshot(), ctx.clock) ||
+        distance2D(ctx.playerX, ctx.playerZ, def.position[0], def.position[1]) > def.radius
+      ) {
+        events.push({ type: "toast", text: "Nothing to do here.", tone: "info" });
+      } else {
+        traditionsDone.add(tradition.id);
+        events.push({ type: "tradition-honored", traditionId: tradition.id, title: tradition.title });
+        events.push({ type: "toast", text: tradition.toast, tone: "info" });
       }
     } else if (id.startsWith(RUN_START_PREFIX)) {
       const runId = id.slice(RUN_START_PREFIX.length);
@@ -237,6 +307,8 @@ export function createQuestSystem(world: GameplayWorld, options: QuestSystemOpti
       emotesUsed: [...view.emotesUsed],
       runsCompleted: [...view.runsCompleted],
       eventsAttended: [...view.eventsAttended],
+      echoesFound: [...view.echoesFound],
+      traditionsHonored: [...view.traditionsHonored],
     };
     return { progress, gameplay };
   }
@@ -254,6 +326,11 @@ export function createQuestSystem(world: GameplayWorld, options: QuestSystemOpti
     for (const id of gameplay.emotesUsed) emotesUsed.add(id as EmoteId);
     attended.clear();
     for (const id of gameplay.eventsAttended) attended.add(id);
+    echoesFound.clear();
+    for (const id of gameplay.echoesFound) echoesFound.add(id);
+    traditionsDone.clear();
+    for (const id of gameplay.traditionsHonored) traditionsDone.add(id);
+    nearbyLandmarks.clear();
     paintsApplied = gameplay.paintsApplied;
     saberTags = gameplay.saberTags;
     saberComboBest = gameplay.saberComboBest;

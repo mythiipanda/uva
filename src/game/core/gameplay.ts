@@ -93,6 +93,9 @@ const DIRTY_EVENTS = new Set<GameplayEvent["type"]>([
   "saber-tag",
   "emote",
   "event-entered",
+  "echo-collected",
+  "echoes-complete",
+  "tradition-honored",
 ]);
 
 /** Milestones worth an immediate write rather than waiting for autosave. */
@@ -105,6 +108,9 @@ const FLUSH_EVENTS = new Set<GameplayEvent["type"]>([
   "unlock-granted",
   "paint-applied",
   "saber-tag",
+  "echo-collected",
+  "echoes-complete",
+  "tradition-honored",
 ]);
 
 export function createGameplayRuntime(

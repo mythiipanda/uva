@@ -3,6 +3,7 @@ import type { MovementMode, PlayerTransform } from "@/types/game";
 import {
   DEFAULT_TUNING,
   FIXED_SUBSTEP,
+  STRIDE_SPEED_FACTOR,
   createMovementState,
   stepSubstep,
   turnToward,
@@ -34,6 +35,8 @@ export interface PlayerControllerOptions {
   spawn?: SpawnPoint;
   tuning?: Partial<MovementTuning>;
   glideUnlocked?: boolean;
+  /** Sprint speed bonus earned by hearing every Grounds echo. */
+  strideUnlocked?: boolean;
   lookSensitivity?: number;
   invertY?: boolean;
   pitchLimit?: number;
@@ -49,6 +52,7 @@ export interface PlayerController extends PlayerControllerSystem {
   readonly riding: boolean;
   readonly activeInteraction: Interactable | null;
   setGlideUnlocked(unlocked: boolean): void;
+  setStrideUnlocked(unlocked: boolean): void;
   playEmote(kind: "wave", durationSeconds?: number): void;
   startRiding(): boolean;
   stopRiding(): void;
@@ -98,6 +102,7 @@ class DefaultPlayerController implements PlayerController {
   };
 
   private glideUnlocked: boolean;
+  private strideUnlocked: boolean;
   private emoteTimer = 0;
   private pendingGroundSnap = false;
   private disposed = false;
@@ -112,6 +117,7 @@ class DefaultPlayerController implements PlayerController {
     this.grapplePoints = options.grapplePoints ?? [];
     this.onEvent = options.onEvent;
     this.glideUnlocked = options.glideUnlocked ?? false;
+    this.strideUnlocked = options.strideUnlocked ?? false;
     this.writeTransform();
   }
 
@@ -180,7 +186,8 @@ class DefaultPlayerController implements PlayerController {
     const sub = this.substep;
     sub.wishX = this.wish.x;
     sub.wishZ = this.wish.z;
-    sub.speed = state.riding ? tuning.rideSpeed * (input.sprint ? 1.15 : 1) : input.sprint ? tuning.runSpeed : tuning.walkSpeed;
+    const stride = this.strideUnlocked ? STRIDE_SPEED_FACTOR : 1;
+    sub.speed = state.riding ? tuning.rideSpeed * (input.sprint ? 1.15 : 1) : input.sprint ? tuning.runSpeed * stride : tuning.walkSpeed;
     sub.acceleration = tuning.acceleration;
     sub.jumpHeld = input.jumpHeld;
     sub.groundMode = state.riding ? "riding" : "grounded";
@@ -246,6 +253,10 @@ class DefaultPlayerController implements PlayerController {
     if (!unlocked && this.state.mode === "gliding") {
       this.setMode("jumping");
     }
+  }
+
+  setStrideUnlocked(unlocked: boolean): void {
+    this.strideUnlocked = unlocked;
   }
 
   playEmote(kind: "wave", durationSeconds = 1.6): void {

@@ -132,7 +132,7 @@ describe("gameplay runtime composition", () => {
     );
     const runtime = createGameplayRuntime(world, { storage, now: () => "2026-12-01T00:00:00Z" });
     const { source, view } = runtime.load();
-    expect(source).toBe("loaded");
+    expect(source).toBe("migrated");
     expect(view.secretStage).toBe("sealed");
     expect(view.unlockedGlide).toBe(true);
     expect(view.unlockedFoamSaber).toBe(true);

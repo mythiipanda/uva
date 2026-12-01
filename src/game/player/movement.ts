@@ -3,6 +3,9 @@ import type { MovementMode } from "@/types/game";
 
 export const FIXED_SUBSTEP = 1 / 120;
 
+/** Sprint multiplier granted by the Grounds stride unlock. */
+export const STRIDE_SPEED_FACTOR = 1.15;
+
 export interface MovementTuning {
   walkSpeed: number;
   runSpeed: number;
