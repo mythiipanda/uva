@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "kind": "uva-perf-comparison",
-  "generatedAt": "2026-12-01T19:35:29.227Z",
+  "generatedAt": "2026-12-01T19:37:53.972Z",
   "status": "mixed",
   "baseline": {
     "path": ".artifacts/perf/baseline.json",
@@ -9,9 +9,9 @@
     "gitSha": "0ae5fe987aa3e8cdb044d5083ae3508b191f9090"
   },
   "candidate": {
-    "path": ".artifacts/perf/2026-12-01T19-33-57-233Z-compare.json",
-    "generatedAt": "2026-12-01T19:33:57.233Z",
-    "gitSha": "ef562acb843b90e0c7d91a641fbb2e1e1661a103"
+    "path": ".artifacts/perf/2026-12-01T19-37-04-517Z-compare.json",
+    "generatedAt": "2026-12-01T19:37:04.517Z",
+    "gitSha": "4bf44abf0a5038f0417523ad7517911b50aa6d73"
   },
   "metrics": [
     {
@@ -21,9 +21,9 @@
       "direction": "lower",
       "noiseFloor": 1,
       "baseline": 200,
-      "candidate": 116.70000000000073,
-      "delta": -83.29999999999927,
-      "percentDelta": -41.649999999999636,
+      "candidate": 116.69999999999891,
+      "delta": -83.30000000000109,
+      "percentDelta": -41.650000000000546,
       "verdict": "improvement"
     },
     {
@@ -33,9 +33,9 @@
       "direction": "lower",
       "noiseFloor": 2,
       "baseline": 216.70000000000073,
-      "candidate": 149.89999999999782,
-      "delta": -66.80000000000291,
-      "percentDelta": -30.8260267651143,
+      "candidate": 133.40000000000146,
+      "delta": -83.29999999999927,
+      "percentDelta": -38.44023996308214,
       "verdict": "improvement"
     },
     {
@@ -57,9 +57,9 @@
       "direction": "lower",
       "noiseFloor": 1,
       "baseline": 143,
-      "candidate": 211,
-      "delta": 68,
-      "percentDelta": 47.55244755244755,
+      "candidate": 208,
+      "delta": 65,
+      "percentDelta": 45.45454545454545,
       "verdict": "regression"
     },
     {
@@ -69,9 +69,9 @@
       "direction": "lower",
       "noiseFloor": 524288,
       "baseline": 16925996,
-      "candidate": 16602376,
-      "delta": -323620,
-      "percentDelta": -1.9119702025216123,
+      "candidate": 16586792,
+      "delta": -339204,
+      "percentDelta": -2.004041593770907,
       "verdict": "unchanged"
     },
     {
@@ -81,9 +81,9 @@
       "direction": "lower",
       "noiseFloor": 150,
       "baseline": 281.5,
-      "candidate": 412,
-      "delta": 130.5,
-      "percentDelta": 46.35879218472469,
+      "candidate": 426.1000000014901,
+      "delta": 144.60000000149012,
+      "percentDelta": 51.36767317992545,
       "verdict": "unchanged"
     },
     {

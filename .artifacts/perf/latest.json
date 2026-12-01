@@ -3,15 +3,15 @@
   "kind": "uva-perf-report",
   "status": "ok",
   "mode": "compare",
-  "generatedAt": "2026-12-01T19:33:57.233Z",
+  "generatedAt": "2026-12-01T19:37:04.517Z",
   "run": {
-    "id": "2026-12-01T19-33-57-233Z-compare",
+    "id": "2026-12-01T19-37-04-517Z-compare",
     "command": "npm run perf -- --sample-ms=4000",
     "targetUrl": "http://127.0.0.1:4173",
     "attached": false,
     "git": {
-      "branch": "t3/2a7ba084",
-      "sha": "ef562acb843b90e0c7d91a641fbb2e1e1661a103",
+      "branch": "feature/uva-simulator",
+      "sha": "4bf44abf0a5038f0417523ad7517911b50aa6d73",
       "dirty": true
     },
     "node": "v24.13.1",
@@ -110,145 +110,145 @@
       "deviceScaleFactor": 1
     },
     "startup": {
-      "startupMs": 412,
+      "startupMs": 426.1000000014901,
       "samplesMs": [
-        444.29999999701977,
-        412,
-        437.6000000014901,
-        400.1000000014901,
-        377.5
+        349.3999999985099,
+        426.1000000014901,
+        387,
+        430.8999999985099,
+        437.19999999552965
       ],
       "measurementCount": 5,
-      "canvasReadyMs": 444.29999999701977,
-      "automationWallMs": 2417,
-      "navigationMs": 157.39999999850988,
-      "responseEndMs": 40.099999994039536,
-      "domInteractiveMs": 48.69999999552965,
-      "domContentLoadedMs": 157.39999999850988,
-      "loadEventMs": 157.39999999850988,
-      "firstPaintMs": 72,
-      "firstContentfulPaintMs": 480
+      "canvasReadyMs": 349.3999999985099,
+      "automationWallMs": 2370,
+      "navigationMs": 82.10000000149012,
+      "responseEndMs": 5.100000001490116,
+      "domInteractiveMs": 12.100000001490116,
+      "domContentLoadedMs": 82,
+      "loadEventMs": 82.10000000149012,
+      "firstPaintMs": 20,
+      "firstContentfulPaintMs": 392
     },
     "frame": {
-      "samples": 136,
+      "samples": 138,
       "medianFps": 8.568980291345277,
-      "medianFrameMs": 116.70000000000073,
-      "p95FrameMs": 149.89999999999782,
-      "meanFrameMs": 119.72573529411763,
-      "minFrameMs": 83.29999999999927,
-      "maxFrameMs": 150.10000000000218
+      "medianFrameMs": 116.69999999999891,
+      "p95FrameMs": 133.40000000000146,
+      "meanFrameMs": 118.35217391304344,
+      "minFrameMs": 99.89999999999782,
+      "maxFrameMs": 150
     },
     "longTasks": {
-      "count": 211,
-      "totalMs": 26376,
-      "maxMs": 1032,
+      "count": 208,
+      "totalMs": 25850,
+      "maxMs": 1035,
       "tasks": [
         {
           "name": "self",
-          "startTimeMs": 164.39999999850988,
-          "durationMs": 104
+          "startTimeMs": 89.5,
+          "durationMs": 93
         },
         {
           "name": "self",
-          "startTimeMs": 269.19999999552965,
-          "durationMs": 159
+          "startTimeMs": 183.39999999850988,
+          "durationMs": 150
         },
         {
           "name": "self",
-          "startTimeMs": 493.8999999985099,
-          "durationMs": 484
+          "startTimeMs": 399.20000000298023,
+          "durationMs": 530
         },
         {
           "name": "self",
-          "startTimeMs": 978.1999999955297,
-          "durationMs": 1032
+          "startTimeMs": 929.3000000044703,
+          "durationMs": 1035
         },
         {
           "name": "self",
-          "startTimeMs": 2013.1999999955297,
-          "durationMs": 119
-        },
-        {
-          "name": "self",
-          "startTimeMs": 2134.0999999940395,
-          "durationMs": 122
-        },
-        {
-          "name": "self",
-          "startTimeMs": 2257.1999999955297,
+          "startTimeMs": 1973.7000000029802,
           "durationMs": 118
         },
         {
           "name": "self",
-          "startTimeMs": 2375.39999999851,
-          "durationMs": 116
+          "startTimeMs": 2096.39999999851,
+          "durationMs": 121
         },
         {
           "name": "self",
-          "startTimeMs": 2498.7999999970198,
+          "startTimeMs": 2218.5,
+          "durationMs": 121
+        },
+        {
+          "name": "self",
+          "startTimeMs": 2340,
           "durationMs": 117
         },
         {
           "name": "self",
-          "startTimeMs": 2618.5,
+          "startTimeMs": 2464.5,
+          "durationMs": 118
+        },
+        {
+          "name": "self",
+          "startTimeMs": 2585,
           "durationMs": 114
         },
         {
           "name": "self",
-          "startTimeMs": 2733.5,
-          "durationMs": 116
+          "startTimeMs": 2700.7000000029802,
+          "durationMs": 113
         },
         {
           "name": "self",
-          "startTimeMs": 2850.5999999940395,
+          "startTimeMs": 2815.10000000149,
           "durationMs": 117
         },
         {
           "name": "self",
-          "startTimeMs": 2969.1999999955297,
-          "durationMs": 114
+          "startTimeMs": 2933.8000000044703,
+          "durationMs": 117
         },
         {
           "name": "self",
-          "startTimeMs": 3083.1999999955297,
-          "durationMs": 115
+          "startTimeMs": 3051.8000000044703,
+          "durationMs": 118
         },
         {
           "name": "self",
-          "startTimeMs": 3199.0999999940395,
-          "durationMs": 115
+          "startTimeMs": 3170.5,
+          "durationMs": 117
         },
         {
           "name": "self",
-          "startTimeMs": 3315.6999999955297,
-          "durationMs": 119
+          "startTimeMs": 3291.10000000149,
+          "durationMs": 117
         },
         {
           "name": "self",
-          "startTimeMs": 3436.5,
-          "durationMs": 115
+          "startTimeMs": 3411.89999999851,
+          "durationMs": 113
         },
         {
           "name": "self",
-          "startTimeMs": 3562.89999999851,
-          "durationMs": 116
+          "startTimeMs": 3567.89999999851,
+          "durationMs": 112
         },
         {
           "name": "self",
-          "startTimeMs": 3680.1999999955297,
-          "durationMs": 114
+          "startTimeMs": 3681,
+          "durationMs": 113
         },
         {
           "name": "self",
-          "startTimeMs": 3795.39999999851,
-          "durationMs": 116
+          "startTimeMs": 3797.10000000149,
+          "durationMs": 113
         }
       ],
       "observerError": null
     },
     "memory": {
-      "usedJSHeapSizeBytes": 16602376,
-      "totalJSHeapSizeBytes": 18681856,
+      "usedJSHeapSizeBytes": 16586792,
+      "totalJSHeapSizeBytes": 18157568,
       "jsHeapSizeLimitBytes": 3760000000,
       "source": "cdp"
     },
@@ -264,10 +264,10 @@
       "errors": [],
       "warnings": [
         "THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.",
-        "[.WebGL-0xac003ce000]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
-        "[.WebGL-0xac003ce000]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
-        "[.WebGL-0xac003ce000]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
-        "[.WebGL-0xac003ce000]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)"
+        "[.WebGL-0x11d400626000]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+        "[.WebGL-0x11d400626000]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+        "[.WebGL-0x11d400626000]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+        "[.WebGL-0x11d400626000]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)"
       ]
     },
     "hooks": {
@@ -289,8 +289,8 @@
       "available": true,
       "source": "hook",
       "reason": null,
-      "parseMs": 31.19999999552965,
-      "loadMs": 306.3999999985099,
+      "parseMs": 38,
+      "loadMs": 299.8999999985099,
       "bytes": 3387139
     },
     "probes": [
@@ -320,14 +320,14 @@
           "samples": 33,
           "medianFps": 8.568980291345277,
           "medianFrameMs": 116.70000000000073,
-          "p95FrameMs": 133.40000000000055,
-          "meanFrameMs": 123.7333333333333,
-          "minFrameMs": 116.59999999999945,
-          "maxFrameMs": 133.40000000000055,
-          "elapsedMs": 4097.29999999702,
+          "p95FrameMs": 133.39999999999964,
+          "meanFrameMs": 122.72121212121213,
+          "minFrameMs": 116.59999999999854,
+          "maxFrameMs": 133.39999999999964,
+          "elapsedMs": 4047.2999999970198,
           "unsupported": false
         },
-        "longTaskCount": 80,
+        "longTaskCount": 79,
         "render": {
           "available": true,
           "source": "webgl-instrumentation",
@@ -362,17 +362,17 @@
           "reason": null
         },
         "frame": {
-          "samples": 33,
+          "samples": 34,
           "medianFps": 8.568980291345277,
           "medianFrameMs": 116.70000000000073,
           "p95FrameMs": 133.39999999999964,
-          "meanFrameMs": 122.72424242424242,
-          "minFrameMs": 116.59999999999854,
-          "maxFrameMs": 133.40000000000146,
-          "elapsedMs": 4059.8000000044703,
+          "meanFrameMs": 120.58235294117645,
+          "minFrameMs": 116.5,
+          "maxFrameMs": 133.39999999999964,
+          "elapsedMs": 4112.5,
           "unsupported": false
         },
-        "longTaskCount": 42,
+        "longTaskCount": 41,
         "render": {
           "available": true,
           "source": "webgl-instrumentation",
@@ -409,15 +409,15 @@
         "frame": {
           "samples": 30,
           "medianFps": 7.496251874063091,
-          "medianFrameMs": 133.3000000000029,
+          "medianFrameMs": 133.39999999999782,
           "p95FrameMs": 150,
-          "meanFrameMs": 137.21333333333325,
+          "meanFrameMs": 136.10666666666657,
           "minFrameMs": 133.1999999999971,
-          "maxFrameMs": 150.10000000000218,
-          "elapsedMs": 4119.20000000298,
+          "maxFrameMs": 150,
+          "elapsedMs": 4078.2999999970198,
           "unsupported": false
         },
-        "longTaskCount": 38,
+        "longTaskCount": 37,
         "render": {
           "available": true,
           "source": "webgl-instrumentation",
@@ -452,14 +452,14 @@
           "reason": null
         },
         "frame": {
-          "samples": 40,
+          "samples": 41,
           "medianFps": 10,
           "medianFrameMs": 100,
-          "p95FrameMs": 116.70000000000073,
-          "meanFrameMs": 100.83000000000001,
-          "minFrameMs": 83.29999999999927,
-          "maxFrameMs": 116.70000000000073,
-          "elapsedMs": 4026.60000000149,
+          "p95FrameMs": 100.09999999999854,
+          "meanFrameMs": 99.99512195121949,
+          "minFrameMs": 99.89999999999782,
+          "maxFrameMs": 100.10000000000218,
+          "elapsedMs": 4094.7000000029802,
           "unsupported": false
         },
         "longTaskCount": 49,
@@ -482,8 +482,8 @@
     "problems": []
   },
   "artifacts": {
-    "json": ".artifacts/perf/2026-12-01T19-33-57-233Z-compare.json",
-    "markdown": ".artifacts/perf/2026-12-01T19-33-57-233Z-compare.md",
+    "json": ".artifacts/perf/2026-12-01T19-37-04-517Z-compare.json",
+    "markdown": ".artifacts/perf/2026-12-01T19-37-04-517Z-compare.md",
     "latestJson": ".artifacts/perf/latest.json",
     "latestMarkdown": ".artifacts/perf/latest.md"
   }
