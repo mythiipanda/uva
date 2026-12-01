@@ -801,6 +801,7 @@ export class GameEngine {
   private loop = (): void => {
     if (this.disposed || !this.renderer || !this.scene || !this.camera) return;
     const dt = Math.min(this.clock.getDelta(), 0.05);
+    const simulationDt = this.mode === "paused" ? 0 : dt;
     const elapsed = this.clock.elapsedTime;
     const collision = this.systems?.collision ?? this.fallbackCollision;
 
@@ -823,7 +824,7 @@ export class GameEngine {
         this.inputFrame.interactPressed = false;
         this.inputFrame.primaryActionPressed = false;
       }
-      this.controller.update(dt, this.inputFrame, collision);
+      this.controller.update(simulationDt, this.inputFrame, collision);
       // Throttled inside the client; gated on status so degraded sockets cost nothing per frame.
       if (this.netStatus === "online") this.net?.sendTransform(this.controller.transform);
     }
@@ -837,23 +838,23 @@ export class GameEngine {
       const ctx = this.gameplayCtx;
       ctx.playerX = transform.x;
       ctx.playerZ = transform.z;
-      this.dispatchGameplay(gameplay.update(dt, ctx));
+      this.dispatchGameplay(gameplay.update(simulationDt, ctx));
 
       const npcCtx = this.npcCtx;
       npcCtx.playerX = transform.x;
       npcCtx.playerZ = transform.z;
       npcCtx.foamSaberUnlocked = this.foamSaberUnlocked;
-      gameplay.updateNpcs(dt, npcCtx);
+      gameplay.updateNpcs(simulationDt, npcCtx);
       this.syncNpcObjects(elapsed);
 
-      this.offerTimer += dt;
+      this.offerTimer += simulationDt;
       if (this.offerTimer >= OFFER_REFRESH_SECONDS) {
         this.offerTimer = 0;
         this.syncInteractionOffers();
       }
     }
     if (this.avatar && this.controller) {
-      this.avatar.update(dt, this.controller.transform, this.controller.state.facingYaw);
+      this.avatar.update(simulationDt, this.controller.transform, this.controller.state.facingYaw);
       this.blobShadows?.add(this.controller.transform.x, this.controller.transform.z, 0.6);
     }
     this.remotePlayers?.update(dt);
