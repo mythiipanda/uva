@@ -56,6 +56,7 @@ export class GameEngine {
   private rig: CameraRig | null = null;
   private systems: RuntimeSystems | null = null;
   private readonly fallbackCollision = createFlatCollision();
+  private worldInfo = { parseMs: 0, loadMs: 0, bytes: 0, buildings: 0, landmarks: 0 };
 
   private gameplay: GameplayRuntime | null = null;
   private npcGroup: THREE.Group | null = null;
@@ -139,6 +140,7 @@ export class GameEngine {
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(this.container);
     this.clock.start();
+    this.installPerfHooks();
     void this.loadWorld();
     this.loop();
   }
@@ -280,13 +282,53 @@ export class GameEngine {
     this.systems = null;
   }
 
+  private installPerfHooks(): void {
+    const target = window as typeof window & {
+      __UVA_PERF__?: {
+        teleport: (x: number, z: number, yaw?: number) => boolean;
+        setViewpoint: (viewpoint: { position: { x: number; z: number }; yaw?: number }) => boolean;
+        getWorldInfo: () => { parseMs: number; loadMs: number; bytes: number; buildings: number; landmarks: number };
+        getRendererInfo: () => { calls: number; triangles: number; geometries: number; textures: number; programs: number };
+      };
+    };
+    target.__UVA_PERF__ = {
+      teleport: (x, z, yaw) => {
+        this.teleport(x, z, yaw);
+        return true;
+      },
+      setViewpoint: (viewpoint) => {
+        this.teleport(viewpoint.position.x, viewpoint.position.z, viewpoint.yaw ?? 0);
+        return true;
+      },
+      getWorldInfo: () => ({ ...this.worldInfo }),
+      getRendererInfo: () => ({
+        calls: this.renderer?.info.render.calls ?? 0,
+        triangles: this.renderer?.info.render.triangles ?? 0,
+        geometries: this.renderer?.info.memory.geometries ?? 0,
+        textures: this.renderer?.info.memory.textures ?? 0,
+        programs: this.renderer?.info.programs?.length ?? 0,
+      }),
+    };
+  }
+
   private async loadWorld(): Promise<void> {
     if (!this.scene) return;
+    const loadStart = performance.now();
     try {
       const response = await fetch("/data/world.json", { cache: "force-cache" });
       if (!response.ok) throw new Error(`world fetch failed: ${response.status}`);
-      const world = (await response.json()) as WorldSnapshot;
+      const bytes = await response.arrayBuffer();
+      const parseStart = performance.now();
+      const world = JSON.parse(new TextDecoder().decode(bytes)) as WorldSnapshot;
+      const parseMs = performance.now() - parseStart;
       if (this.disposed || !this.scene) return;
+      this.worldInfo = {
+        parseMs,
+        loadMs: performance.now() - loadStart,
+        bytes: bytes.byteLength,
+        buildings: world.buildings.length,
+        landmarks: world.landmarks.length,
+      };
 
       const render = createWorldRenderer(world, {
         scene: this.scene,
