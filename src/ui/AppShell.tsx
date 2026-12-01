@@ -151,8 +151,13 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
 
       if (e.key === "Escape") {
         if (typing) return;
-        if (o) closeOverlay();
-        else if (p === "game") openOverlay("pause");
+        if (o) {
+          closeOverlay();
+          if (o === "pause") driver.send({ type: "resume" });
+        } else if (p === "game") {
+          openOverlay("pause");
+          driver.send({ type: "pause" });
+        }
         return;
       }
       if (typing || e.metaKey || e.ctrlKey || e.altKey || p !== "game") return;
@@ -169,7 +174,7 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [driver]);
 
   return (
     <SoundProvider enabled={soundOn}>

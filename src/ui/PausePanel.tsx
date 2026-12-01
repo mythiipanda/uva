@@ -8,13 +8,17 @@ export function PausePanel() {
   const closeOverlay = useInterfaceStore((s) => s.closeOverlay);
   const openOverlay = useInterfaceStore((s) => s.openOverlay);
   const quitToMenu = useInterfaceStore((s) => s.quitToMenu);
+  const resume = () => {
+    closeOverlay();
+    send({ type: "resume" });
+  };
 
   return (
-    <PanelChrome title="Paused" eyebrow="Taking five" onClose={closeOverlay}>
+    <PanelChrome title="Paused" eyebrow="Taking five" onClose={resume}>
       <div className="flex flex-col gap-2.5">
         <button
           type="button"
-          onClick={closeOverlay}
+          onClick={resume}
           className="press hover-lift inline-flex items-center justify-center gap-2.5 rounded-full bg-uva-orange px-6 py-3.5 text-sm font-black uppercase tracking-[0.16em] text-uva-navy hover:bg-uva-flame"
         >
           <Play className="h-4 w-4" aria-hidden="true" />
