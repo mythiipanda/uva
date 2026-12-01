@@ -26,6 +26,9 @@ export interface WorldRendererStats {
   landmarkGroups: number;
 }
 
+const WINDOW_CULL_DISTANCE = 520;
+const WINDOW_CULL_HYSTERESIS = 72;
+
 export interface WorldRenderer extends WorldRenderSystem {
   readonly stats: WorldRendererStats;
   readonly materials: WorldMaterials;
@@ -54,7 +57,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
   const sky = new SkyRig(skyOptions);
   group.add(sky.group);
 
-  const chunks = new ChunkBuilder(options.chunkSize ?? 256);
+  const chunks = new ChunkBuilder(options.chunkSize ?? 128);
   const terrain = buildTerrain(world, chunks, materials);
   group.add(terrain.group);
 
@@ -69,6 +72,15 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
   const built = chunks.build({ solid: materials.solid, water: materials.water, window: materials.window });
   group.add(built.group);
 
+  // Window bands are sub-pixel past a few hundred meters; drop them at
+  // distance (with hysteresis) while the wall shell stays for the skyline.
+  const windowCells: { x: number; z: number; mesh: THREE.Mesh; near: boolean }[] = [];
+  const cellRadius = Math.SQRT1_2 * chunks.cellSize;
+  for (const cell of built.cells) {
+    const mesh = cell.meshes.window;
+    if (mesh) windowCells.push({ x: cell.x, z: cell.z, mesh, near: true });
+  }
+
   const vegetation = buildVegetation(world);
   group.add(vegetation.group);
 
@@ -79,6 +91,17 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
   if (options.quality) sky.setQuality(options.quality);
   vegetation.setNight(sky.nightAmount > 0.5);
   materials.window.emissiveIntensity = sky.nightAmount;
+
+  // Bake matrices once, then freeze the static subtrees (chunks, terrain,
+  // landmarks, vegetation) so per-frame matrix updates skip thousands of
+  // never-moving objects. The sky rig stays live: the sun moves with
+  // time-of-day and clouds animate.
+  group.updateMatrixWorld(true);
+  for (const root of [built.group, terrain.group, landmarks.group, vegetation.group]) {
+    root.traverse((object) => {
+      object.matrixAutoUpdate = false;
+    });
+  }
 
   let season = initialSeason;
   let quality: QualityLevel = options.quality ?? "high";
@@ -95,8 +118,19 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
     stats,
     materials,
 
-    update(elapsedSeconds: number, nextQuality: QualityLevel, nextSeason: Season): void {
+    update(elapsedSeconds: number, nextQuality: QualityLevel, nextSeason: Season, cameraX?: number, cameraZ?: number): void {
       if (disposed) return;
+      if (cameraX !== undefined && cameraZ !== undefined) {
+        vegetation.updateView(cameraX, cameraZ);
+        for (const cell of windowCells) {
+          const d = Math.max(0, Math.hypot(cell.x - cameraX, cell.z - cameraZ) - cellRadius);
+          const near = cell.near ? d < WINDOW_CULL_DISTANCE + WINDOW_CULL_HYSTERESIS : d < WINDOW_CULL_DISTANCE;
+          if (near !== cell.near) {
+            cell.near = near;
+            cell.mesh.visible = near;
+          }
+        }
+      }
       if (nextQuality !== quality) {
         quality = nextQuality;
         sky.setQuality(quality);

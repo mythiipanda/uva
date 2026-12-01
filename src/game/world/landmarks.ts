@@ -12,7 +12,7 @@ import {
 } from "../materials/palette";
 import type { WorldMaterials } from "../render/materials";
 import { polygonCentroid } from "./geo";
-import { buildGeometry, createSink } from "../render/merge";
+import { buildGeometry, createSink, mergeStaticGeometries } from "../render/merge";
 import { pushHipRoof } from "./extrude";
 import { pushWallStrip } from "./ribbons";
 import { mulberry32, hashString } from "./geo";
@@ -424,6 +424,56 @@ export interface LandmarkBuildResult {
   consumedBuildingIds: Set<string>;
 }
 
+interface MaterialBucket {
+  material: THREE.Material;
+  colored: boolean;
+  castShadow: boolean;
+  receiveShadow: boolean;
+  geometries: THREE.BufferGeometry[];
+}
+
+/**
+ * Collapses a static landmark group's many small meshes into one mesh per
+ * material bucket so each landmark costs a handful of draw calls instead of
+ * dozens. Geometry is baked into landmark-local space; the landmark group
+ * transform is preserved.
+ */
+function mergeStaticLandmark(group: THREE.Group): void {
+  group.updateMatrixWorld(true);
+  const inverseRoot = new THREE.Matrix4().copy(group.matrixWorld).invert();
+  const intoLocal = new THREE.Matrix4();
+  const buckets = new Map<string, MaterialBucket>();
+  const originals = new Set<THREE.BufferGeometry>();
+  group.traverse((object) => {
+    if (!(object instanceof THREE.Mesh) || Array.isArray(object.material)) return;
+    const material = object.material;
+    const colored = object.geometry.hasAttribute("color");
+    const key = `${material.uuid}:${colored ? "c" : "p"}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = { material, colored, castShadow: false, receiveShadow: false, geometries: [] };
+      buckets.set(key, bucket);
+    }
+    bucket.castShadow ||= object.castShadow;
+    bucket.receiveShadow ||= object.receiveShadow;
+    const geometry = object.geometry.clone();
+    originals.add(object.geometry);
+    geometry.applyMatrix4(intoLocal.multiplyMatrices(inverseRoot, object.matrixWorld));
+    bucket.geometries.push(geometry);
+  });
+  if (buckets.size === 0) return;
+  group.clear();
+  for (const bucket of buckets.values()) {
+    const merged = new THREE.Mesh(mergeStaticGeometries(bucket.geometries, bucket.colored), bucket.material);
+    merged.name = `${group.name}-merged`;
+    merged.castShadow = bucket.castShadow;
+    merged.receiveShadow = bucket.receiveShadow;
+    group.add(merged);
+    for (const geometry of bucket.geometries) geometry.dispose();
+  }
+  for (const geometry of originals) geometry.dispose();
+}
+
 export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials): LandmarkBuildResult {
   const group = new THREE.Group();
   group.name = "landmarks";
@@ -465,6 +515,13 @@ export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials):
 
   const homer = world.points.find((p) => p.id.includes("homer"));
   if (homer) buildHomerStatue(group, kit, homer.position);
+
+  for (const child of group.children) {
+    // Beta Bridge paint slabs are recolored live and must stay separate meshes.
+    if (child instanceof THREE.Group && child.name !== "landmark-beta-bridge") {
+      mergeStaticLandmark(child);
+    }
+  }
 
   return { group, consumedBuildingIds: consumed };
 }

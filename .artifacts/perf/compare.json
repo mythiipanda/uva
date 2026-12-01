@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
   "kind": "uva-perf-comparison",
-  "generatedAt": "2026-12-01T19:16:52.198Z",
-  "status": "regressed",
+  "generatedAt": "2026-12-01T19:35:29.227Z",
+  "status": "mixed",
   "baseline": {
     "path": ".artifacts/perf/baseline.json",
-    "generatedAt": "2026-12-01T19:04:19.784Z",
-    "gitSha": "6170efa91e7103620aaf329423d272784d913dec"
+    "generatedAt": "2026-12-01T19:17:05.378Z",
+    "gitSha": "0ae5fe987aa3e8cdb044d5083ae3508b191f9090"
   },
   "candidate": {
-    "path": ".artifacts/perf/2026-12-01T19-15-54-175Z-compare.json",
-    "generatedAt": "2026-12-01T19:15:54.175Z",
-    "gitSha": "0ae5fe987aa3e8cdb044d5083ae3508b191f9090"
+    "path": ".artifacts/perf/2026-12-01T19-33-57-233Z-compare.json",
+    "generatedAt": "2026-12-01T19:33:57.233Z",
+    "gitSha": "ef562acb843b90e0c7d91a641fbb2e1e1661a103"
   },
   "metrics": [
     {
@@ -20,11 +20,11 @@
       "unit": "ms",
       "direction": "lower",
       "noiseFloor": 1,
-      "baseline": 33.30000000000109,
-      "candidate": 200,
-      "delta": 166.6999999999989,
-      "percentDelta": 500.60060060058095,
-      "verdict": "regression"
+      "baseline": 200,
+      "candidate": 116.70000000000073,
+      "delta": -83.29999999999927,
+      "percentDelta": -41.649999999999636,
+      "verdict": "improvement"
     },
     {
       "label": "P95 frame time",
@@ -32,11 +32,11 @@
       "unit": "ms",
       "direction": "lower",
       "noiseFloor": 2,
-      "baseline": 50,
-      "candidate": 216.70000000000073,
-      "delta": 166.70000000000073,
-      "percentDelta": 333.40000000000146,
-      "verdict": "regression"
+      "baseline": 216.70000000000073,
+      "candidate": 149.89999999999782,
+      "delta": -66.80000000000291,
+      "percentDelta": -30.8260267651143,
+      "verdict": "improvement"
     },
     {
       "label": "Median FPS",
@@ -44,11 +44,11 @@
       "unit": "fps",
       "direction": "higher",
       "noiseFloor": 1,
-      "baseline": 30.030030030029046,
-      "candidate": 5,
-      "delta": -25.030030030029046,
-      "percentDelta": -83.34999999999945,
-      "verdict": "regression"
+      "baseline": 5,
+      "candidate": 8.568980291345277,
+      "delta": 3.5689802913452766,
+      "percentDelta": 71.37960582690553,
+      "verdict": "improvement"
     },
     {
       "label": "Long tasks",
@@ -56,10 +56,10 @@
       "unit": "count",
       "direction": "lower",
       "noiseFloor": 1,
-      "baseline": 2,
-      "candidate": 144,
-      "delta": 142,
-      "percentDelta": 7100,
+      "baseline": 143,
+      "candidate": 211,
+      "delta": 68,
+      "percentDelta": 47.55244755244755,
       "verdict": "regression"
     },
     {
@@ -68,11 +68,11 @@
       "unit": "bytes",
       "direction": "lower",
       "noiseFloor": 524288,
-      "baseline": 4571336,
-      "candidate": 16911224,
-      "delta": 12339888,
-      "percentDelta": 269.940516295455,
-      "verdict": "regression"
+      "baseline": 16925996,
+      "candidate": 16602376,
+      "delta": -323620,
+      "percentDelta": -1.9119702025216123,
+      "verdict": "unchanged"
     },
     {
       "label": "Startup time",
@@ -80,10 +80,10 @@
       "unit": "ms",
       "direction": "lower",
       "noiseFloor": 150,
-      "baseline": 384.8999999985099,
-      "candidate": 307.5,
-      "delta": -77.39999999850988,
-      "percentDelta": -20.10911925144441,
+      "baseline": 281.5,
+      "candidate": 412,
+      "delta": 130.5,
+      "percentDelta": 46.35879218472469,
       "verdict": "unchanged"
     },
     {
@@ -92,11 +92,11 @@
       "unit": "bytes",
       "direction": "lower",
       "noiseFloor": 1024,
-      "baseline": 207584,
-      "candidate": 934241,
-      "delta": 726657,
-      "percentDelta": 350.0544357946663,
-      "verdict": "regression"
+      "baseline": 934241,
+      "candidate": 934789,
+      "delta": 548,
+      "percentDelta": 0.05865724154688137,
+      "verdict": "unchanged"
     },
     {
       "label": "Console errors",
@@ -104,21 +104,20 @@
       "unit": "count",
       "direction": "lower",
       "noiseFloor": 0,
-      "baseline": 0,
-      "candidate": 1,
-      "delta": 1,
-      "percentDelta": null,
-      "verdict": "regression"
+      "baseline": 1,
+      "candidate": 0,
+      "delta": -1,
+      "percentDelta": -100,
+      "verdict": "improvement"
     }
   ],
   "regressions": [
+    "Long tasks"
+  ],
+  "improvements": [
     "Median frame time",
     "P95 frame time",
     "Median FPS",
-    "Long tasks",
-    "Used JS heap",
-    "Encoded network bytes",
     "Console errors"
-  ],
-  "improvements": []
+  ]
 }

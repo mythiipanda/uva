@@ -1,7 +1,7 @@
 import earcut from "earcut";
 import type { Vec2 } from "@/types/world";
 import { ensureCCW } from "./geo";
-import { colorRGB, pushQuad, pushTri, type GeometrySink } from "../render/merge";
+import { colorRGB, pushQuad, pushTri, type GeometrySink, type SinkResolver } from "../render/merge";
 
 export function pushPolygonCap(
   sink: GeometrySink,
@@ -9,6 +9,16 @@ export function pushPolygonCap(
   holes: readonly Vec2[][] | undefined,
   y: number,
   hex: number,
+): void {
+  pushPolygonCapTo(outline, holes, y, hex, () => sink);
+}
+
+export function pushPolygonCapTo(
+  outline: readonly Vec2[],
+  holes: readonly Vec2[][] | undefined,
+  y: number,
+  hex: number,
+  sinkFor: SinkResolver,
 ): void {
   const outer = ensureCCW(outline);
   const flat: number[] = [];
@@ -28,7 +38,7 @@ export function pushPolygonCap(
     const ib = indices[i + 1]! * 2;
     const ic = indices[i + 2]! * 2;
     pushTri(
-      sink,
+      sinkFor((flat[ia]! + flat[ib]! + flat[ic]!) / 3, (flat[ia + 1]! + flat[ib + 1]! + flat[ic + 1]!) / 3),
       flat[ia]!, y, flat[ia + 1]!,
       flat[ib]!, y, flat[ib + 1]!,
       flat[ic]!, y, flat[ic + 1]!,
