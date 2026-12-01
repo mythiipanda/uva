@@ -1,4 +1,7 @@
-@import url("https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..900;1,6..96,400..900&family=Libre+Franklin:ital,wght@0,300..900;1,300..900&display=swap");
+@import "@fontsource-variable/libre-franklin/index.css";
+@import "@fontsource-variable/libre-franklin/wght-italic.css";
+@import "@fontsource-variable/bodoni-moda/opsz.css";
+@import "@fontsource-variable/bodoni-moda/opsz-italic.css";
 @import "tailwindcss";
 
 @theme {
@@ -13,8 +16,8 @@
   --color-parchment-dim: #b9b2a0;
   --color-brick: #9b3f32;
 
-  --font-sans: "Libre Franklin", "Franklin Gothic Medium", "Arial Narrow", Arial, ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Bodoni Moda", "Didot", "Bodoni MT", "Playfair Display", Georgia, serif;
+  --font-sans: "Libre Franklin Variable", "Libre Franklin", "Franklin Gothic Medium", "Arial Narrow", Arial, ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Bodoni Moda Variable", "Bodoni Moda", "Didot", "Bodoni MT", "Playfair Display", Georgia, serif;
 
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);

@@ -6,7 +6,6 @@ import type {
   Season,
   QualityLevel,
 } from "@/types/game";
-import { GameEngine } from "@/game/core/GameEngine";
 
 export type EmoteKind = "wave" | "cheer" | "dance" | "point";
 export type TouchButton = "jump" | "interact" | "sprint";
@@ -63,18 +62,72 @@ export function createInterfaceDriver(runtime: EngineRuntime): AppInterface {
   };
 }
 
+/** Snapshot the shell reads while the engine chunk is still loading. */
+const EMPTY_ENGINE_SNAPSHOT: GameSnapshot = {
+  mode: "menu",
+  movementMode: "grounded",
+  player: { x: 0, y: 0, z: 8, yaw: 0, pitch: 0, movementMode: "grounded", animation: "idle" },
+  settings: defaultSettings(),
+  progress: {
+    discoveredLandmarks: [],
+    foundSevenMarks: [],
+    unlockedGlide: false,
+    unlockedFoamSaber: false,
+    bestTimesMs: {},
+    betaBridgePaintIndex: 0,
+  },
+  onlineCount: 0,
+  networkStatus: "offline",
+};
+
+/**
+ * Production factory: the engine (three.js, world systems) loads as an async
+ * chunk in parallel with the first paint instead of joining the entry bundle.
+ * Commands sent while the chunk loads are queued and replayed in order once
+ * the engine mounts; `start`/`dispose` keep their old semantics.
+ */
 export const defaultEngineFactory: EngineFactory = (container, emit) => {
-  const engine = new GameEngine(container, emit, { virtualJoystick: false });
-  // The GameEngine class grows a `dispatch` method on the engine side; until
-  // then commands are dropped, which is the shell's documented contract.
-  const dispatchable = engine as GameEngine & {
-    dispatch?: (command: InterfaceCommand) => void;
-  };
+  let runtime: EngineRuntime | null = null;
+  let started = false;
+  let disposed = false;
+  const queued: InterfaceCommand[] = [];
+
+  const mount = import("@/game/core/GameEngine")
+    .then(({ GameEngine }) => {
+      if (disposed) return;
+      const engine = new GameEngine(container, emit, { virtualJoystick: false });
+      runtime = {
+        start: () => engine.start(),
+        dispose: () => engine.dispose(),
+        snapshot: () => engine.snapshot(),
+        dispatch: (command) => engine.dispatch(command),
+      };
+      for (const command of queued.splice(0)) runtime.dispatch?.(command);
+    })
+    .catch((error: unknown) => {
+      console.error("Unable to load the game engine", error);
+    });
+
   return {
-    start: () => engine.start(),
-    dispose: () => engine.dispose(),
-    snapshot: () => engine.snapshot(),
-    dispatch: (command) => dispatchable.dispatch?.(command),
+    start: () => {
+      started = true;
+      void mount
+        .then(() => {
+          if (started && !disposed) runtime?.start();
+        })
+        .catch((error: unknown) => {
+          console.error("Unable to start the game engine", error);
+        });
+    },
+    dispose: () => {
+      disposed = true;
+      runtime?.dispose();
+    },
+    snapshot: () => runtime?.snapshot() ?? EMPTY_ENGINE_SNAPSHOT,
+    dispatch: (command) => {
+      if (runtime) runtime.dispatch?.(command);
+      else queued.push(command);
+    },
   };
 };
 

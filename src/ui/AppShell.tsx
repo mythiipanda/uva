@@ -1,5 +1,5 @@
 import { AnimatePresence } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { AnimatedToastStack, useAnimatedToastStack } from "@/components/motion/animated-toast-stack";
 import { confetti } from "@/components/motion/confetti";
 import { InterfaceProvider } from "@/lib/context";
@@ -9,15 +9,42 @@ import { useInterfaceStore, type EventEffects } from "@/lib/store";
 import { loadWorldData } from "@/lib/world-data";
 import type { GameEvent } from "@/types/game";
 import { BootVeil } from "./BootVeil";
-import { ChatDock } from "./ChatDock";
-import { CustomizePanel } from "./CustomizePanel";
-import { GoToPalette } from "./GoToPalette";
 import { Hud } from "./Hud";
-import { MapOverlay } from "./MapOverlay";
-import { PausePanel } from "./PausePanel";
-import { SettingsPanel } from "./SettingsPanel";
 import { StartMenu } from "./StartMenu";
-import { TouchControls } from "./TouchControls";
+
+// Deferred UI: game-phase docks and overlay panels stay out of the entry
+// bundle. Chunks are prefetched on idle once the boot veil lifts, so the first
+// open still renders instantly.
+const loadChatDock = () => import("./ChatDock");
+const loadCustomizePanel = () => import("./CustomizePanel");
+const loadGoToPalette = () => import("./GoToPalette");
+const loadMapOverlay = () => import("./MapOverlay");
+const loadPausePanel = () => import("./PausePanel");
+const loadSettingsPanel = () => import("./SettingsPanel");
+const loadTouchControls = () => import("./TouchControls");
+
+const ChatDock = lazy(() => loadChatDock().then((m) => ({ default: m.ChatDock })));
+const CustomizePanel = lazy(() => loadCustomizePanel().then((m) => ({ default: m.CustomizePanel })));
+const GoToPalette = lazy(() => loadGoToPalette().then((m) => ({ default: m.GoToPalette })));
+const MapOverlay = lazy(() => loadMapOverlay().then((m) => ({ default: m.MapOverlay })));
+const PausePanel = lazy(() => loadPausePanel().then((m) => ({ default: m.PausePanel })));
+const SettingsPanel = lazy(() => loadSettingsPanel().then((m) => ({ default: m.SettingsPanel })));
+const TouchControls = lazy(() => loadTouchControls().then((m) => ({ default: m.TouchControls })));
+
+function prefetchDeferredUi(): void {
+  void loadChatDock();
+  void loadCustomizePanel();
+  void loadGoToPalette();
+  void loadMapOverlay();
+  void loadPausePanel();
+  void loadSettingsPanel();
+  void loadTouchControls();
+}
+
+interface IdleWindow {
+  requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
+  cancelIdleCallback?: (id: number) => void;
+}
 
 const SNAPSHOT_MS = 250;
 const BOOT_MIN_MS = 1400;
@@ -79,6 +106,18 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
+  }, [phase]);
+
+  // Idle prefetch: deferred chunks arrive before the player reaches for them.
+  useEffect(() => {
+    if (phase === "boot") return;
+    const idleWindow = window as Window & IdleWindow;
+    if (typeof idleWindow.requestIdleCallback === "function") {
+      const id = idleWindow.requestIdleCallback(prefetchDeferredUi, { timeout: 3000 });
+      return () => idleWindow.cancelIdleCallback?.(id);
+    }
+    const id = window.setTimeout(prefetchDeferredUi, 0);
+    return () => window.clearTimeout(id);
   }, [phase]);
 
   // Low-cadence snapshot poll: place, position, counts. Never per frame.
@@ -181,19 +220,41 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
       <InterfaceProvider value={driver}>
         <div className="uva-app">
           <Hud />
-          <ChatDock />
-          <TouchControls />
-          <GoToPalette />
+          <Suspense fallback={null}>
+            <ChatDock />
+          </Suspense>
+          <Suspense fallback={null}>
+            <TouchControls />
+          </Suspense>
+          <Suspense fallback={null}>
+            <GoToPalette />
+          </Suspense>
 
           <AnimatePresence>
             {phase === "menu" ? <StartMenu key="menu" /> : null}
           </AnimatePresence>
 
           <AnimatePresence>
-            {overlay === "settings" ? <SettingsPanel key="settings" /> : null}
-            {overlay === "customize" ? <CustomizePanel key="customize" /> : null}
-            {overlay === "map" ? <MapOverlay key="map" /> : null}
-            {overlay === "pause" ? <PausePanel key="pause" /> : null}
+            {overlay === "settings" ? (
+              <Suspense key="settings" fallback={null}>
+                <SettingsPanel />
+              </Suspense>
+            ) : null}
+            {overlay === "customize" ? (
+              <Suspense key="customize" fallback={null}>
+                <CustomizePanel />
+              </Suspense>
+            ) : null}
+            {overlay === "map" ? (
+              <Suspense key="map" fallback={null}>
+                <MapOverlay />
+              </Suspense>
+            ) : null}
+            {overlay === "pause" ? (
+              <Suspense key="pause" fallback={null}>
+                <PausePanel />
+              </Suspense>
+            ) : null}
           </AnimatePresence>
 
           <AnimatePresence>
