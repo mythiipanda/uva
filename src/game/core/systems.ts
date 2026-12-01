@@ -8,7 +8,7 @@ export interface DisposableSystem {
 
 export interface WorldRenderSystem extends DisposableSystem {
   readonly group: THREE.Group;
-  update(elapsedSeconds: number, quality: QualityLevel, season: Season): void;
+  update(elapsedSeconds: number, quality: QualityLevel, season: Season, cameraX?: number, cameraZ?: number): void;
 }
 
 export interface CollisionHit {

@@ -7,6 +7,8 @@ export interface GeometrySink {
   triangleCount: number;
 }
 
+export type SinkResolver = (x: number, z: number) => GeometrySink;
+
 export function createSink(): GeometrySink {
   return { positions: [], normals: [], colors: [], triangleCount: 0 };
 }
@@ -87,6 +89,33 @@ export function pushQuadHex(
     normal[0]!, normal[1]!, normal[2]!,
     r * tint, g * tint, bl * tint,
   );
+}
+
+export function mergeStaticGeometries(geometries: THREE.BufferGeometry[], includeColor = false): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const colors: number[] = [];
+  for (const geometry of geometries) {
+    const nonIndexed = geometry.index ? geometry.toNonIndexed() : geometry;
+    const pos = nonIndexed.getAttribute("position");
+    const nrm = nonIndexed.getAttribute("normal");
+    const col = includeColor ? nonIndexed.getAttribute("color") : undefined;
+    for (let i = 0; i < pos.count; i += 1) {
+      positions.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+      normals.push(nrm ? nrm.getX(i) : 0, nrm ? nrm.getY(i) : 1, nrm ? nrm.getZ(i) : 0);
+      if (includeColor) {
+        if (col) colors.push(col.getX(i), col.getY(i), col.getZ(i));
+        else colors.push(1, 1, 1);
+      }
+    }
+    if (nonIndexed !== geometry) nonIndexed.dispose();
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  merged.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  if (includeColor) merged.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  merged.computeBoundingSphere();
+  return merged;
 }
 
 export function buildGeometry(sink: GeometrySink): THREE.BufferGeometry {

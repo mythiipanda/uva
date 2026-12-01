@@ -71,6 +71,8 @@ export class GameEngine {
   private readonly gameClock: GameClock = { hourOfDay: 12, season: "autumn" };
   private readonly gameplayCtx: QuestContext = { playerX: 0, playerZ: 0, clock: this.gameClock };
   private readonly npcCtx: NpcContext = { playerX: 0, playerZ: 0, clock: this.gameClock, foamSaberUnlocked: false };
+  private frameEmaMs = 16;
+  private shadowRefreshTick = 0;
   private readonly handlePageHide = (): void => {
     this.gameplay?.flush();
   };
@@ -98,6 +100,8 @@ export class GameEngine {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     this.container.appendChild(renderer.domElement);
     this.renderer = renderer;
 
@@ -336,7 +340,7 @@ export class GameEngine {
         quality: this.settings.quality,
         season: this.settings.season,
         timeOfDay: this.timeOfDayHours(),
-        chunkSize: 256,
+        chunkSize: 128,
       });
       const collision = createCollisionSystem(world);
       this.scene.add(render.group);
@@ -365,6 +369,7 @@ export class GameEngine {
       const cap = this.settings.quality === "high" ? 2 : this.settings.quality === "medium" ? 1.5 : 1;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, cap));
       this.renderer.shadowMap.enabled = this.settings.quality !== "low";
+      this.renderer.shadowMap.needsUpdate = true;
     }
   }
 
@@ -569,8 +574,16 @@ export class GameEngine {
       this.rig.update(dt, this.controller.transform, collision);
     }
     if (this.systems) {
-      this.systems.render.update(elapsed, this.settings.quality, this.settings.season);
+      this.systems.render.update(elapsed, this.settings.quality, this.settings.season, this.camera.position.x, this.camera.position.z);
     }
+
+    // Adaptive shadow refresh: the static world doesn't move, so the depth
+    // pass only needs to run often enough to track moving avatars/NPCs. Under
+    // load, space out shadow renders.
+    this.frameEmaMs = this.frameEmaMs * 0.92 + dt * 1000 * 0.08;
+    const interval = this.frameEmaMs > 140 ? 3 : this.frameEmaMs > 90 ? 2 : 1;
+    this.shadowRefreshTick = (this.shadowRefreshTick + 1) % interval;
+    if (this.shadowRefreshTick === 0) this.renderer.shadowMap.needsUpdate = true;
 
     this.renderer.render(this.scene, this.camera);
     this.frameCount += 1;

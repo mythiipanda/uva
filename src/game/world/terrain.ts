@@ -17,9 +17,8 @@ import {
 } from "../materials/palette";
 import type { WorldMaterials } from "../render/materials";
 import type { ChunkBuilder } from "./chunks";
-import { pushPolygonCap } from "./extrude";
-import { polygonCentroid } from "./geo";
-import { pushFlatRibbon, pushWallStrip } from "./ribbons";
+import { pushPolygonCapTo } from "./extrude";
+import { pushFlatRibbonTo, pushWallStripTo } from "./ribbons";
 
 const AREA_COLORS: Record<WorldArea["kind"], number> = {
   grass: GRASS,
@@ -63,30 +62,29 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     if (area.outline.length < 3) continue;
     const color = AREA_COLORS[area.kind] ?? PLAZA;
     const y = AREA_HEIGHTS[area.kind] ?? 0.04;
-    const centroid = polygonCentroid(area.outline);
     const slot = area.kind === "water" ? "water" : "solid";
-    pushPolygonCap(chunks.sinkFor(centroid[0], centroid[1], slot), area.outline, area.holes, y, color);
+    pushPolygonCapTo(area.outline, area.holes, y, color, (x, z) => chunks.sinkFor(x, z, slot));
   }
 
   const colonnadeSpots: [number, number][] = [];
+  const solidSink = (x: number, z: number) => chunks.sinkFor(x, z, "solid");
   for (const line of world.lines) {
     if (line.points.length < 2) continue;
-    const centroid = polygonCentroid(line.points);
     if (line.id.startsWith("colonnade")) {
-      pushFlatRibbon(chunks.sinkFor(centroid[0], centroid[1], "solid"), line.points, line.width, 0.07, PATH);
-      pushFlatRibbon(chunks.sinkFor(centroid[0], centroid[1], "solid"), line.points, line.width + 1.2, 3.05, TRIM_WHITE);
-      pushWallStrip(chunks.sinkFor(centroid[0], centroid[1], "solid"), line.points, line.width + 1.2, 0.3, TRIM_WHITE, 3.05);
+      pushFlatRibbonTo(line.points, line.width, 0.07, PATH, solidSink);
+      pushFlatRibbonTo(line.points, line.width + 1.2, 3.05, TRIM_WHITE, solidSink);
+      pushWallStripTo(line.points, line.width + 1.2, 0.3, TRIM_WHITE, 3.05, solidSink);
       collectColonnadeColumns(line, colonnadeSpots);
       continue;
     }
     if (line.kind === "wall" || line.kind === "barrier") {
       const height = line.kind === "wall" ? 1.05 : 0.85;
-      pushWallStrip(chunks.sinkFor(centroid[0], centroid[1], "solid"), line.points, line.width, height, LINE_COLORS[line.kind]);
+      pushWallStripTo(line.points, line.width, height, LINE_COLORS[line.kind], 0, solidSink);
       continue;
     }
     const slot = line.kind === "water" ? "water" : "solid";
     const y = line.kind === "road" ? 0.08 : line.kind === "water" ? 0.03 : 0.09;
-    pushFlatRibbon(chunks.sinkFor(centroid[0], centroid[1], slot), line.points, line.width, y, LINE_COLORS[line.kind]);
+    pushFlatRibbonTo(line.points, line.width, y, LINE_COLORS[line.kind], (x, z) => chunks.sinkFor(x, z, slot));
   }
 
   if (colonnadeSpots.length > 0) {
