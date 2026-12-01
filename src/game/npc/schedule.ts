@@ -48,6 +48,26 @@ export function joggersEnabled(clock: GameClock): boolean {
   return inHourRange(clock.hourOfDay, 6, 9.5) || inHourRange(clock.hourOfDay, 17, 20);
 }
 
+/** The Hokie heckler only makes the road trip during waking hours. */
+export function hecklerHours(clock: GameClock): boolean {
+  return inHourRange(clock.hourOfDay, 8, 23);
+}
+
+/**
+ * Good-natured maroon-and-orange banter. The heckler teases the
+ * architecture, the colors, and the vocabulary — never the person.
+ */
+export const HECKLER_LINES: readonly string[] = [
+  "Nice columns! Did Jefferson order them on clearance?",
+  "I hiked all the way from Blacksburg and your Lawn is STILL mid!",
+  "Maroon and orange is a color scheme. Orange and blue is a cry for help!",
+  "Your Rotunda is just a gazebo with a diploma!",
+  "Behold, a wild Wahoo in its natural habitat: the brunch line!",
+  "'Wahoowa' isn't a word. Ask anyone. ANYONE.",
+  "I've seen steeper hills in a dining-hall tray!",
+  "Gobble gobble, Cavalier! The turkey sends its regards!",
+];
+
 /**
  * Class-change rush: for roughly the ten minutes on either side of the
  * hour, Grounds crowds up and everyone hurries. Deep night never rushes.
@@ -74,3 +94,22 @@ export const SHUTTLE_SPEED = 7.5;
 export const SHUTTLE_DWELL_SECONDS = 4;
 export const MASCOT_TAG_COOLDOWN_SECONDS = 15;
 export const TAGGED_SECONDS = 2.5;
+
+export const HECKLER_SPEED = 1.6;
+export const HECKLER_FLEE_SPEED = 3.8;
+/** Seconds between heckler spawn rolls while the player haunts a busy spot. */
+export const HECKLER_CHECK_SECONDS = 5;
+/** Low per-check chance; the heckler stays a rare treat, not a tour guide. */
+export const HECKLER_SPAWN_CHANCE = 0.06;
+/** Quiet stretch after a heckler leaves before another dares the trip. */
+export const HECKLER_COOLDOWN_SECONDS = 150;
+/** How close the player must be before the heckler starts chirping. */
+export const HECKLER_TAUNT_RADIUS = 18;
+/** How far the heckler will waddle toward a promising audience. */
+export const HECKLER_APPROACH_RADIUS = 45;
+export const HECKLER_TAUNT_SECONDS = 7;
+/** Once ignored this long, the heckler gets bored and waddles home. */
+export const HECKLER_LINGER_SECONDS = 90;
+/** Theatrical spin-and-stagger after a bonk or a superior heckle. */
+export const HECKLER_SURRENDER_SECONDS = 1.8;
+export const HECKLER_FLEE_SECONDS = 5;

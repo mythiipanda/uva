@@ -320,7 +320,26 @@ export const BUCKET_LIST: readonly BucketEntry[] = [
   { id: "echo-hunter", title: "Hear every echo", hint: "Ten echoes hide across Grounds." },
   { id: "tradition-keeper", title: "Honor four Grounds traditions", hint: "Live the Grounds the way students do." },
   { id: "ground-strider", title: "Earn the Grounds stride", hint: "The echoes teach you the short ways." },
+  { id: "defend-the-grounds", title: "Defend the Grounds", hint: "Send a Hokie heckler waddling back over the Blue Ridge." },
 ];
+
+/** Theatrical last words when a foam saber bonk ends the heckling. */
+export const HECKLER_BONK_SURRENDER_LINES: readonly string[] = [
+  "Bonked by foam! The shame! The maroon shame!",
+  "I yield! Tell the Rotunda it wins this round!",
+  "Retreating to Blacksburg — foam is my one weakness!",
+];
+
+/** Theatrical last words when sharper banter ends the heckling. */
+export const HECKLER_HECKLE_SURRENDER_LINES: readonly string[] = [
+  "Out-banter'd on my own road trip. The Grounds stand!",
+  "Okay, okay — your Lawn is slightly above mid. SLIGHTLY.",
+  "A Wahoo with a sharper tongue? I must lie down.",
+];
+
+/** Toast shown when the first repelled heckler drops the collectible. */
+export const HOKIE_FEATHER_TOAST =
+  "The heckler flees, dropping a Gobbler Feather. Collectible earned.";
 
 export function isBucketComplete(id: string, view: QuestStateView): boolean {
   switch (id) {
@@ -356,6 +375,8 @@ export function isBucketComplete(id: string, view: QuestStateView): boolean {
       return view.traditionsHonored.length >= TRADITION_KEEPER_COUNT;
     case "ground-strider":
       return view.unlockedStride;
+    case "defend-the-grounds":
+      return view.hecklersRepelled > 0;
     default:
       return false;
   }

@@ -1,5 +1,5 @@
 import type { GameClock, GameplayWorld } from "@/game/events";
-import { resolveAnchor } from "@/game/events";
+import { distance2D, resolveAnchor } from "@/game/events";
 import { createNpcSystem } from "@/game/npc";
 import type { DiscState, NpcContext, NpcState, NpcSystem, NpcSystemOptions } from "@/game/npc";
 import { createPersistenceSystem, defaultGameplay, defaultProgress, SAVE_VERSION } from "@/game/persistence";
@@ -48,8 +48,9 @@ export interface LoadOutcome {
 export interface GameplayRuntime {
   /** Advance quests, timers, and world events; returns this tick's events. */
   update(dtSeconds: number, ctx: QuestContext): GameplayEvent[];
-  /** Advance ambient NPC simulation. */
-  updateNpcs(dtSeconds: number, ctx: NpcContext): void;
+  /** Advance ambient NPC simulation; returns events the NPCs queued
+   * (heckler taunts ride out as toast-ready gameplay events). */
+  updateNpcs(dtSeconds: number, ctx: NpcContext): GameplayEvent[];
   /** Currently available proximity interactions near a position. */
   offers(x: number, z: number, clock: GameClock): RuntimeOffer[];
   interact(id: string, ctx: QuestContext): GameplayEvent[];
@@ -79,6 +80,10 @@ export interface GameplayRuntime {
 
 const AUTOSAVE_SECONDS = 25;
 const SABER_REACH = 2.75;
+/** Banter range for the heckle-back prompt; the heckler holds court
+ * farther out, so the player still has to walk up to it. */
+export const HECKLE_BACK_INTERACTION = "heckle-back";
+const HECKLE_RADIUS = 6;
 
 /** Events that change persisted fields; anything else is transient UI. */
 const DIRTY_EVENTS = new Set<GameplayEvent["type"]>([
@@ -96,6 +101,7 @@ const DIRTY_EVENTS = new Set<GameplayEvent["type"]>([
   "echo-collected",
   "echoes-complete",
   "tradition-honored",
+  "heckler-repelled",
 ]);
 
 /** Milestones worth an immediate write rather than waiting for autosave. */
@@ -111,6 +117,7 @@ const FLUSH_EVENTS = new Set<GameplayEvent["type"]>([
   "echo-collected",
   "echoes-complete",
   "tradition-honored",
+  "heckler-repelled",
 ]);
 
 export function createGameplayRuntime(
@@ -156,6 +163,15 @@ export function createGameplayRuntime(
     return events;
   }
 
+  /** Bonk or out-heckle the heckler currently holding court, then let the
+   * quest layer score the repel and mint the feather collectible. */
+  function repelNearestHeckler(x: number, z: number, manner: "bonk" | "heckle"): GameplayEvent[] {
+    const range = manner === "heckle" ? HECKLE_RADIUS : SABER_REACH;
+    const repelled = npcSystem.bonkNearestHeckler(x, z, range);
+    if (!repelled) return [{ type: "toast", text: "No heckler within earshot.", tone: "info" }];
+    return quests.recordHecklerRepel(manner);
+  }
+
   return {
     update(dtSeconds, ctx) {
       const events = record(quests.update(dtSeconds, ctx));
@@ -166,6 +182,14 @@ export function createGameplayRuntime(
 
     updateNpcs(dtSeconds, ctx) {
       npcSystem.update(dtSeconds, ctx);
+      const events: GameplayEvent[] = [];
+      for (const npcEvent of npcSystem.drainEvents()) {
+        if (npcEvent.type === "heckler-taunt") {
+          events.push({ type: "heckler-taunt", npcId: npcEvent.npcId, line: npcEvent.line });
+          events.push({ type: "toast", text: `Hokie Heckler: “${npcEvent.line}”`, tone: "info" });
+        }
+      }
+      return record(events);
     },
 
     offers(x, z, clock) {
@@ -182,10 +206,28 @@ export function createGameplayRuntime(
           distance: offer.distance,
         });
       }
+      const heckler = npcSystem.npcs.find((npc) => npc.kind === "heckler" && npc.activity === "taunting");
+      if (heckler) {
+        const distance = distance2D(x, z, heckler.x, heckler.z);
+        if (distance <= HECKLE_RADIUS) {
+          resolved.push({
+            id: HECKLE_BACK_INTERACTION,
+            label: "Heckle back",
+            x: heckler.x,
+            z: heckler.z,
+            radius: HECKLE_RADIUS,
+            distance,
+          });
+          resolved.sort((a, b) => a.distance - b.distance);
+        }
+      }
       return resolved;
     },
 
     interact(id, ctx) {
+      if (id === HECKLE_BACK_INTERACTION) {
+        return record(repelNearestHeckler(ctx.playerX, ctx.playerZ, "heckle"));
+      }
       return record(quests.interact(id, ctx));
     },
 
@@ -207,6 +249,8 @@ export function createGameplayRuntime(
 
     swing(x, z) {
       if (!quests.snapshot().unlockedFoamSaber) return [];
+      const heckler = npcSystem.bonkNearestHeckler(x, z, SABER_REACH);
+      if (heckler) return record(quests.recordHecklerRepel("bonk"));
       const tagged = npcSystem.tagNearestMascot(x, z, SABER_REACH);
       if (!tagged) return [];
       return record(quests.recordSaberTag());

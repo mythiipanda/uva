@@ -1,6 +1,6 @@
 import type { GameClock } from "@/game/events/types";
 
-export type NpcKind = "walker" | "sitter" | "frisbee" | "singer" | "shuttle" | "mascot" | "jogger";
+export type NpcKind = "walker" | "sitter" | "frisbee" | "singer" | "shuttle" | "mascot" | "jogger" | "heckler";
 
 export type NpcActivity =
   | "walking"
@@ -11,6 +11,8 @@ export type NpcActivity =
   | "driving"
   | "parked"
   | "wandering"
+  | "taunting"
+  | "surrendering"
   | "tagged"
   | "fleeing";
 
@@ -52,10 +54,17 @@ export interface NpcSystemOptions {
   mascotCap?: number;
 }
 
+/** Happenings the NPC sim queues for the gameplay runtime to surface. */
+export type NpcEvent = { type: "heckler-taunt"; npcId: string; line: string };
+
 export interface NpcSystem {
   readonly npcs: readonly NpcState[];
   readonly discs: readonly DiscState[];
   update(dtSeconds: number, ctx: NpcContext): void;
   /** Nonviolent tag: nearest mascot within reach takes a foam hit and flees. */
   tagNearestMascot(x: number, z: number, maxDistance: number): NpcState | null;
+  /** Foam-bonk or out-heckle the heckler: it spins into a comic surrender. */
+  bonkNearestHeckler(x: number, z: number, maxDistance: number): NpcState | null;
+  /** Events queued since the last drain (heckler taunts). */
+  drainEvents(): NpcEvent[];
 }

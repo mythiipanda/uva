@@ -308,7 +308,7 @@ describe("traditions persistence", () => {
     const raw = storage.getItem(SAVE_KEY);
     expect(raw).not.toBeNull();
     const saved = JSON.parse(raw as string) as { version: number; gameplay: { echoesFound: string[]; traditionsHonored: string[] } };
-    expect(saved.version).toBe(3);
+    expect(saved.version).toBe(4);
     expect(saved.gameplay.echoesFound).toContain("echo-rotunda-sing");
     expect(saved.gameplay.traditionsHonored).toContain("memorial-names");
 
@@ -354,7 +354,7 @@ describe("traditions persistence", () => {
     const system = createPersistenceSystem({ storage, now: () => "2026-12-01T00:00:00Z" });
     const loaded = system.load();
     expect(loaded.source).toBe("migrated");
-    expect(loaded.save.version).toBe(3);
+    expect(loaded.save.version).toBe(4);
     expect(loaded.save.gameplay.echoesFound).toEqual([]);
     expect(loaded.save.gameplay.traditionsHonored).toEqual([]);
     expect(loaded.save.gameplay.bucketCompleted).toContain("first-steps");

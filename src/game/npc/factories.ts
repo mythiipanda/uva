@@ -4,6 +4,7 @@ import type { NpcState } from "./types";
 const UVA_ORANGE = 0xe57200;
 const UVA_BLUE = 0x232d4b;
 const HOKIE_MAROON = 0x861f41;
+const HOKIE_ORANGE = 0xe87722;
 
 const STUDENT_COLORS = [0x4f7fb0, 0xb0563f, 0x6b9e5a, 0x8a7fb8, 0xc9a24b, 0x7a8b99];
 
@@ -60,11 +61,30 @@ export function createNpcObject(npc: NpcState): THREE.Group {
     group.add(head(HOKIE_MAROON));
     const beak = new THREE.Mesh(
       new THREE.ConeGeometry(0.12, 0.3, 8),
-      new THREE.MeshStandardMaterial({ color: 0xe87722, roughness: 0.6 }),
+      new THREE.MeshStandardMaterial({ color: HOKIE_ORANGE, roughness: 0.6 }),
     );
     beak.position.set(0, 1.62, 0.28);
     beak.rotation.x = Math.PI / 2;
     group.add(beak);
+    return group;
+  }
+
+  if (npc.kind === "heckler") {
+    group.add(body(HOKIE_MAROON));
+    group.add(head(HOKIE_MAROON));
+    const finger = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 0.55, 0.1),
+      new THREE.MeshStandardMaterial({ color: HOKIE_ORANGE, roughness: 0.6 }),
+    );
+    finger.position.set(0.36, 1.3, 0);
+    finger.rotation.z = -0.25;
+    group.add(finger);
+    const cap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.25, 0.25, 0.12, 12),
+      new THREE.MeshStandardMaterial({ color: HOKIE_ORANGE, roughness: 0.7 }),
+    );
+    cap.position.y = 1.82;
+    group.add(cap);
     return group;
   }
 
@@ -86,13 +106,22 @@ export function createDiscObject(): THREE.Mesh {
 export function syncNpcObject(group: THREE.Group, npc: NpcState, elapsedSeconds: number): void {
   group.position.set(npc.x, 0, npc.z);
   group.rotation.y = npc.heading;
-  if (npc.kind === "walker" || npc.kind === "mascot" || npc.kind === "jogger") {
+  if (
+    npc.kind === "walker" ||
+    npc.kind === "mascot" ||
+    npc.kind === "jogger" ||
+    npc.kind === "heckler"
+  ) {
     group.position.y = Math.abs(Math.sin(npc.phase * 2 + elapsedSeconds)) * 0.06;
   }
   if (npc.activity === "sitting") {
     group.scale.y = 0.72;
   } else if (npc.activity === "tagged") {
     group.rotation.z = 0.55;
+  } else if (npc.activity === "surrendering") {
+    // Dramatic comic surrender: a fast spin with a wobble, no harm done.
+    group.rotation.y = npc.heading + npc.phase;
+    group.rotation.z = Math.sin(npc.phase * 1.5) * 0.18;
   } else {
     group.scale.y = 1;
     group.rotation.z = 0;

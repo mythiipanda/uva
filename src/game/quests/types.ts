@@ -35,6 +35,10 @@ export interface QuestStateView {
   traditionsHonored: readonly string[];
   /** Sprint-speed unlock granted for hearing every echo. */
   unlockedStride: boolean;
+  /** Hokie hecklers bonked or out-heckled into surrender. */
+  hecklersRepelled: number;
+  /** The Gobbler Feather collectible dropped by the first repelled heckler. */
+  hokieFeather: boolean;
 }
 
 export interface QuestContext {
@@ -69,6 +73,8 @@ export type GameplayEvent =
   | { type: "echo-collected"; echoId: string; name: string; remaining: number }
   | { type: "echoes-complete" }
   | { type: "tradition-honored"; traditionId: string; title: string }
+  | { type: "heckler-taunt"; npcId: string; line: string }
+  | { type: "heckler-repelled"; manner: "bonk" | "heckle" }
   /** Transient hint that an undiscovered landmark is close; discovery
    *  feedback for map/HUD surfaces, never persisted. */
   | { type: "landmark-nearby"; landmarkId: string; name: string }
@@ -100,6 +106,8 @@ export interface QuestSystem {
   interactions(x: number, z: number, clock: GameClock): InteractionOffer[];
   playEmote(id: string): GameplayEvent[];
   recordSaberTag(): GameplayEvent[];
+  /** A heckler was sent home by foam bonk or by superior heckling. */
+  recordHecklerRepel(manner: "bonk" | "heckle"): GameplayEvent[];
   applyRemotePaint(index: number): GameplayEvent[];
   cancelRun(): GameplayEvent[];
   snapshot(): QuestStateView;

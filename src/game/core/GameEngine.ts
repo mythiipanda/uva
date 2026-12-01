@@ -853,7 +853,7 @@ export class GameEngine {
       npcCtx.playerX = transform.x;
       npcCtx.playerZ = transform.z;
       npcCtx.foamSaberUnlocked = this.foamSaberUnlocked;
-      gameplay.updateNpcs(simulationDt, npcCtx);
+      this.dispatchGameplay(gameplay.updateNpcs(simulationDt, npcCtx));
       this.syncNpcObjects(elapsed);
 
       this.offerTimer += simulationDt;

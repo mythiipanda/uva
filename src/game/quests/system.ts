@@ -11,6 +11,9 @@ import {
   ECHO_COLLECT_RADIUS,
   EMOTE_COOLDOWN_MS,
   EMOTES,
+  HECKLER_BONK_SURRENDER_LINES,
+  HECKLER_HECKLE_SURRENDER_LINES,
+  HOKIE_FEATHER_TOAST,
   MARK_COLLECT_RADIUS,
   SEVEN_MARKS,
   TIMED_RUNS,
@@ -85,6 +88,7 @@ export function createQuestSystem(world: GameplayWorld, options: QuestSystemOpti
   let saberTags = 0;
   let saberCombo = 0;
   let saberComboBest = 0;
+  let hecklersRepelled = 0;
   let lastTagMs = -Infinity;
   let lastEmoteMs = -Infinity;
 
@@ -111,6 +115,8 @@ export function createQuestSystem(world: GameplayWorld, options: QuestSystemOpti
       echoesFound: [...echoesFound],
       traditionsHonored: [...traditionsDone],
       unlockedStride: ECHOES.length > 0 && echoesFound.size >= ECHOES.length,
+      hecklersRepelled,
+      hokieFeather: hecklersRepelled > 0,
     };
   }
 
@@ -280,6 +286,21 @@ export function createQuestSystem(world: GameplayWorld, options: QuestSystemOpti
     return events;
   }
 
+  function recordHecklerRepel(manner: "bonk" | "heckle"): GameplayEvent[] {
+    hecklersRepelled += 1;
+    const lines = manner === "bonk" ? HECKLER_BONK_SURRENDER_LINES : HECKLER_HECKLE_SURRENDER_LINES;
+    const line = lines[(hecklersRepelled - 1) % lines.length] ?? "I yield!";
+    const events: GameplayEvent[] = [
+      { type: "heckler-repelled", manner },
+      { type: "toast", text: line, tone: "info" },
+    ];
+    if (hecklersRepelled === 1) {
+      events.push({ type: "toast", text: HOKIE_FEATHER_TOAST, tone: "secret" });
+    }
+    evaluateBucket(events);
+    return events;
+  }
+
   function applyRemotePaint(index: number): GameplayEvent[] {
     return paintTracker.applyRemote(index);
   }
@@ -309,6 +330,7 @@ export function createQuestSystem(world: GameplayWorld, options: QuestSystemOpti
       eventsAttended: [...view.eventsAttended],
       echoesFound: [...view.echoesFound],
       traditionsHonored: [...view.traditionsHonored],
+      hecklersRepelled,
     };
     return { progress, gameplay };
   }
@@ -334,6 +356,7 @@ export function createQuestSystem(world: GameplayWorld, options: QuestSystemOpti
     paintsApplied = gameplay.paintsApplied;
     saberTags = gameplay.saberTags;
     saberComboBest = gameplay.saberComboBest;
+    hecklersRepelled = gameplay.hecklersRepelled;
     saberCombo = 0;
     lastTagMs = -Infinity;
   }
@@ -345,6 +368,7 @@ export function createQuestSystem(world: GameplayWorld, options: QuestSystemOpti
     interactions,
     playEmote,
     recordSaberTag,
+    recordHecklerRepel,
     applyRemotePaint,
     cancelRun,
     snapshot,
