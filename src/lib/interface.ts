@@ -1,0 +1,145 @@
+import type {
+  GameEvent,
+  GameSettings,
+  GameSnapshot,
+  PlayerCustomization,
+  Season,
+  QualityLevel,
+} from "@/types/game";
+import { GameEngine } from "@/game/core/GameEngine";
+
+export type EmoteKind = "wave" | "cheer" | "dance" | "point";
+export type TouchButton = "jump" | "interact" | "sprint";
+
+/**
+ * Every command the interface can ask the engine to perform. The engine
+ * implements `dispatch` as it grows; unknown or unsupported commands are
+ * dropped silently, so the shell never breaks against an older engine.
+ */
+export type InterfaceCommand =
+  | { type: "enter-grounds" }
+  | { type: "pause" }
+  | { type: "resume" }
+  | { type: "return-to-menu" }
+  | { type: "teleport"; landmarkId: string }
+  | { type: "apply-settings"; settings: Partial<GameSettings> }
+  | { type: "apply-customization"; customization: PlayerCustomization }
+  | { type: "chat"; text: string }
+  | { type: "emote"; emote: EmoteKind }
+  | { type: "interact" }
+  | { type: "touch-move"; x: number; z: number }
+  | { type: "touch-button"; button: TouchButton; pressed: boolean };
+
+/**
+ * The narrow boundary the shell knows about the engine: start it, dispose it,
+ * read a snapshot on demand, and (when the engine provides it) dispatch
+ * commands. Events flow the other way through the factory's `emit` callback.
+ */
+export interface EngineRuntime {
+  start(): void;
+  dispose(): void;
+  snapshot(): GameSnapshot;
+  dispatch?: (command: InterfaceCommand) => void;
+}
+
+export type EngineFactory = (
+  container: HTMLElement,
+  emit: (event: GameEvent) => void,
+) => EngineRuntime;
+
+/**
+ * What parent code wires: the interface's command surface plus on-demand
+ * snapshots. `send` is a no-op for commands the mounted engine cannot take.
+ */
+export interface AppInterface {
+  send(command: InterfaceCommand): void;
+  snapshot(): GameSnapshot;
+}
+
+export function createInterfaceDriver(runtime: EngineRuntime): AppInterface {
+  return {
+    send: (command) => runtime.dispatch?.(command),
+    snapshot: () => runtime.snapshot(),
+  };
+}
+
+export const defaultEngineFactory: EngineFactory = (container, emit) => {
+  const engine = new GameEngine(container, emit);
+  // The GameEngine class grows a `dispatch` method on the engine side; until
+  // then commands are dropped, which is the shell's documented contract.
+  const dispatchable = engine as GameEngine & {
+    dispatch?: (command: InterfaceCommand) => void;
+  };
+  return {
+    start: () => engine.start(),
+    dispose: () => engine.dispose(),
+    snapshot: () => engine.snapshot(),
+    dispatch: (command) => dispatchable.dispatch?.(command),
+  };
+};
+
+export const UVA = {
+  blue: "#232D4B",
+  navy: "#141A33",
+  ink: "#0B0F22",
+  orange: "#E57200",
+  orangeBright: "#FF8A12",
+  cyan: "#009FDF",
+  yellow: "#FDDA24",
+  parchment: "#F2EAD6",
+  parchmentDim: "#B9B2A0",
+} as const;
+
+export const DEFAULT_CUSTOMIZATION: PlayerCustomization = {
+  displayName: "Wahoo",
+  skinTone: "#C68642",
+  shirtColor: "#E57200",
+  pantsColor: "#232D4B",
+  hat: "cap",
+};
+
+export const SKIN_TONES = ["#F6D7B0", "#E8B98A", "#C68642", "#9C6B3F", "#6F4A2F", "#4A3120"];
+export const SHIRT_COLORS = ["#E57200", "#232D4B", "#F2EAD6", "#009FDF", "#7A2830", "#3E5C3A", "#555E75", "#232020"];
+export const PANTS_COLORS = ["#232D4B", "#1C2E4A", "#4A4038", "#6B7280", "#2F3A2B", "#F2EAD6", "#232020", "#7A2830"];
+export const HAT_OPTIONS: Array<{ id: PlayerCustomization["hat"]; label: string }> = [
+  { id: "none", label: "No hat" },
+  { id: "cap", label: "Ball cap" },
+  { id: "beanie", label: "Beanie" },
+  { id: "cavalier", label: "Cavalier hat" },
+];
+
+export const SEASON_LABEL: Record<Season, string> = {
+  spring: "Spring",
+  summer: "Summer",
+  autumn: "Autumn",
+  winter: "Winter",
+};
+
+export const QUALITY_LABEL: Record<QualityLevel, string> = {
+  low: "Low",
+  medium: "Balanced",
+  high: "High",
+};
+
+export const TIME_LABEL: Record<GameSettings["timeOfDay"], string> = {
+  live: "Live",
+  dawn: "Dawn",
+  day: "Day",
+  sunset: "Sunset",
+  night: "Night",
+};
+
+export function defaultSettings(): GameSettings {
+  const reduced =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return {
+    quality: "high",
+    season: "autumn",
+    timeOfDay: "day",
+    sound: true,
+    reducedMotion: reduced,
+    firstPerson: false,
+  };
+}
