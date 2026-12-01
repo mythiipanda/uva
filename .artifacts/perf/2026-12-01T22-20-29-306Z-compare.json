@@ -1,0 +1,490 @@
+{
+  "schemaVersion": 1,
+  "kind": "uva-perf-report",
+  "status": "ok",
+  "mode": "compare",
+  "generatedAt": "2026-12-01T22:20:29.306Z",
+  "run": {
+    "id": "2026-12-01T22-20-29-306Z-compare",
+    "command": "npm run perf -- --sample-ms=4000",
+    "targetUrl": "http://127.0.0.1:4173",
+    "attached": false,
+    "git": {
+      "branch": "feature/uva-simulator",
+      "sha": "a9f1c7a4e0dc0e1a121b6bd0cf1323c9f373ca69",
+      "dirty": true
+    },
+    "node": "v24.13.1",
+    "platform": "win32",
+    "arch": "x64"
+  },
+  "workload": {
+    "warmupMs": 2500,
+    "sampleMs": 4000,
+    "settleMs": 350,
+    "viewpointCount": 4,
+    "deterministicProbes": [
+      {
+        "id": "rotunda-overview",
+        "label": "Rotunda overview",
+        "viewpoint": {
+          "position": {
+            "x": 24,
+            "y": 18,
+            "z": 42
+          },
+          "target": {
+            "x": 0,
+            "y": 5,
+            "z": 28
+          },
+          "yaw": 0,
+          "pitch": -0.2
+        }
+      },
+      {
+        "id": "lawn-center",
+        "label": "Lawn center",
+        "viewpoint": {
+          "position": {
+            "x": 0,
+            "y": 7,
+            "z": -34
+          },
+          "target": {
+            "x": 0,
+            "y": 4,
+            "z": 28
+          },
+          "yaw": 0,
+          "pitch": -0.1
+        }
+      },
+      {
+        "id": "west-grounds",
+        "label": "West Grounds",
+        "viewpoint": {
+          "position": {
+            "x": -120,
+            "y": 12,
+            "z": 20
+          },
+          "target": {
+            "x": -180,
+            "y": 3,
+            "z": -10
+          },
+          "yaw": -0.7,
+          "pitch": -0.12
+        }
+      },
+      {
+        "id": "south-grounds",
+        "label": "South Grounds",
+        "viewpoint": {
+          "position": {
+            "x": 40,
+            "y": 16,
+            "z": 160
+          },
+          "target": {
+            "x": 0,
+            "y": 4,
+            "z": 80
+          },
+          "yaw": 2.8,
+          "pitch": -0.16
+        }
+      }
+    ]
+  },
+  "metrics": {
+    "browser": {
+      "name": "chromium",
+      "version": "159.0.8154.6",
+      "headless": true
+    },
+    "viewport": {
+      "width": 1280,
+      "height": 720,
+      "deviceScaleFactor": 1
+    },
+    "startup": {
+      "startupMs": 1391.5999999940395,
+      "samplesMs": [
+        993.8000000119209,
+        1391.5999999940395,
+        1482.5999999940395,
+        1473.8999999910593,
+        823.7000000029802
+      ],
+      "measurementCount": 5,
+      "canvasReadyMs": 993.8000000119209,
+      "automationWallMs": 2155,
+      "navigationMs": 70.30000001192093,
+      "responseEndMs": 6.300000011920929,
+      "domInteractiveMs": 33.900000005960464,
+      "domContentLoadedMs": 68.40000000596046,
+      "loadEventMs": 70.30000001192093,
+      "firstPaintMs": 104,
+      "firstContentfulPaintMs": 104
+    },
+    "frame": {
+      "samples": 193,
+      "medianFps": 11.990407673860963,
+      "medianFrameMs": 83.39999999999964,
+      "p95FrameMs": 116.60000000000218,
+      "meanFrameMs": 84.02020725388601,
+      "minFrameMs": 49.89999999999782,
+      "maxFrameMs": 150
+    },
+    "longTasks": {
+      "count": 265,
+      "totalMs": 23492,
+      "maxMs": 1161,
+      "tasks": [
+        {
+          "name": "self",
+          "startTimeMs": 157.30000001192093,
+          "durationMs": 54
+        },
+        {
+          "name": "self",
+          "startTimeMs": 214.40000000596046,
+          "durationMs": 101
+        },
+        {
+          "name": "self",
+          "startTimeMs": 315.6000000089407,
+          "durationMs": 347
+        },
+        {
+          "name": "self",
+          "startTimeMs": 663.3000000119209,
+          "durationMs": 1161
+        },
+        {
+          "name": "self",
+          "startTimeMs": 1834.9000000059605,
+          "durationMs": 143
+        },
+        {
+          "name": "self",
+          "startTimeMs": 1984.6000000089407,
+          "durationMs": 81
+        },
+        {
+          "name": "self",
+          "startTimeMs": 2069.4000000059605,
+          "durationMs": 77
+        },
+        {
+          "name": "self",
+          "startTimeMs": 2148.6000000089407,
+          "durationMs": 78
+        },
+        {
+          "name": "self",
+          "startTimeMs": 2231,
+          "durationMs": 76
+        },
+        {
+          "name": "self",
+          "startTimeMs": 2308.7000000029802,
+          "durationMs": 82
+        },
+        {
+          "name": "self",
+          "startTimeMs": 2392.5,
+          "durationMs": 82
+        },
+        {
+          "name": "self",
+          "startTimeMs": 2477.300000011921,
+          "durationMs": 78
+        },
+        {
+          "name": "self",
+          "startTimeMs": 2557.1000000089407,
+          "durationMs": 85
+        },
+        {
+          "name": "self",
+          "startTimeMs": 2643.800000011921,
+          "durationMs": 80
+        },
+        {
+          "name": "self",
+          "startTimeMs": 2725.2000000029802,
+          "durationMs": 82
+        },
+        {
+          "name": "self",
+          "startTimeMs": 2809.300000011921,
+          "durationMs": 83
+        },
+        {
+          "name": "self",
+          "startTimeMs": 2894.1000000089407,
+          "durationMs": 83
+        },
+        {
+          "name": "self",
+          "startTimeMs": 2978.5,
+          "durationMs": 85
+        },
+        {
+          "name": "self",
+          "startTimeMs": 3065.9000000059605,
+          "durationMs": 84
+        },
+        {
+          "name": "self",
+          "startTimeMs": 3151.800000011921,
+          "durationMs": 83
+        }
+      ],
+      "observerError": null
+    },
+    "memory": {
+      "usedJSHeapSizeBytes": 20052908,
+      "totalJSHeapSizeBytes": 21565440,
+      "jsHeapSizeLimitBytes": 3760000000,
+      "source": "cdp"
+    },
+    "network": {
+      "requestCount": 25,
+      "finishedCount": 25,
+      "failedCount": 0,
+      "totalEncodedBytes": 859816
+    },
+    "console": {
+      "errorCount": 0,
+      "warningCount": 5,
+      "errors": [],
+      "warnings": [
+        "THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.",
+        "[.WebGL-0x314c0062ba00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+        "[.WebGL-0x314c0062ba00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+        "[.WebGL-0x314c0062ba00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+        "[.WebGL-0x314c0062ba00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)"
+      ]
+    },
+    "hooks": {
+      "perfHookAvailable": true,
+      "cameraControlAvailable": true,
+      "rendererInfoAvailable": true
+    },
+    "render": {
+      "available": true,
+      "source": "webgl-instrumentation",
+      "reason": "renderer info hook invalid; using WebGL instrumentation",
+      "drawCalls": 139,
+      "triangles": 33087,
+      "geometries": null,
+      "textures": null,
+      "programs": null
+    },
+    "world": {
+      "available": true,
+      "source": "hook",
+      "reason": null,
+      "parseMs": 12.099999994039536,
+      "loadMs": 154.5,
+      "bytes": 446662
+    },
+    "probes": [
+      {
+        "id": "rotunda-overview",
+        "label": "Rotunda overview",
+        "viewpoint": {
+          "position": {
+            "x": 24,
+            "y": 18,
+            "z": 42
+          },
+          "target": {
+            "x": 0,
+            "y": 5,
+            "z": 28
+          },
+          "yaw": 0,
+          "pitch": -0.2
+        },
+        "camera": {
+          "applied": true,
+          "method": "setViewpoint",
+          "reason": null
+        },
+        "frame": {
+          "samples": 43,
+          "medianFps": 10.010010010010047,
+          "medianFrameMs": 99.89999999999964,
+          "p95FrameMs": 116.69999999999982,
+          "meanFrameMs": 94.56976744186046,
+          "minFrameMs": 83.19999999999982,
+          "maxFrameMs": 150,
+          "elapsedMs": 4069.8999999910593,
+          "unsupported": false
+        },
+        "longTaskCount": 89,
+        "render": {
+          "available": true,
+          "source": "webgl-instrumentation",
+          "reason": "renderer info hook invalid; using WebGL instrumentation",
+          "drawCalls": 150,
+          "triangles": 76540,
+          "geometries": null,
+          "textures": null,
+          "programs": null
+        }
+      },
+      {
+        "id": "lawn-center",
+        "label": "Lawn center",
+        "viewpoint": {
+          "position": {
+            "x": 0,
+            "y": 7,
+            "z": -34
+          },
+          "target": {
+            "x": 0,
+            "y": 4,
+            "z": 28
+          },
+          "yaw": 0,
+          "pitch": -0.1
+        },
+        "camera": {
+          "applied": true,
+          "method": "setViewpoint",
+          "reason": null
+        },
+        "frame": {
+          "samples": 43,
+          "medianFps": 10,
+          "medianFrameMs": 100,
+          "p95FrameMs": 116.60000000000036,
+          "meanFrameMs": 94.56976744186046,
+          "minFrameMs": 83.20000000000073,
+          "maxFrameMs": 116.70000000000073,
+          "elapsedMs": 4077.5999999940395,
+          "unsupported": false
+        },
+        "longTaskCount": 50,
+        "render": {
+          "available": true,
+          "source": "webgl-instrumentation",
+          "reason": "renderer info hook invalid; using WebGL instrumentation",
+          "drawCalls": 128,
+          "triangles": 67305,
+          "geometries": null,
+          "textures": null,
+          "programs": null
+        }
+      },
+      {
+        "id": "west-grounds",
+        "label": "West Grounds",
+        "viewpoint": {
+          "position": {
+            "x": -120,
+            "y": 12,
+            "z": 20
+          },
+          "target": {
+            "x": -180,
+            "y": 3,
+            "z": -10
+          },
+          "yaw": -0.7,
+          "pitch": -0.12
+        },
+        "camera": {
+          "applied": true,
+          "method": "setViewpoint",
+          "reason": null
+        },
+        "frame": {
+          "samples": 39,
+          "medianFps": 10,
+          "medianFrameMs": 100,
+          "p95FrameMs": 116.70000000000073,
+          "meanFrameMs": 103.41282051282052,
+          "minFrameMs": 83.30000000000109,
+          "maxFrameMs": 116.70000000000073,
+          "elapsedMs": 4046.9000000059605,
+          "unsupported": false
+        },
+        "longTaskCount": 47,
+        "render": {
+          "available": true,
+          "source": "webgl-instrumentation",
+          "reason": "renderer info hook invalid; using WebGL instrumentation",
+          "drawCalls": 144,
+          "triangles": 74169,
+          "geometries": null,
+          "textures": null,
+          "programs": null
+        }
+      },
+      {
+        "id": "south-grounds",
+        "label": "South Grounds",
+        "viewpoint": {
+          "position": {
+            "x": 40,
+            "y": 16,
+            "z": 160
+          },
+          "target": {
+            "x": 0,
+            "y": 4,
+            "z": 80
+          },
+          "yaw": 2.8,
+          "pitch": -0.16
+        },
+        "camera": {
+          "applied": true,
+          "method": "setViewpoint",
+          "reason": null
+        },
+        "frame": {
+          "samples": 68,
+          "medianFps": 15.015015015015344,
+          "medianFrameMs": 66.59999999999854,
+          "p95FrameMs": 66.70000000000073,
+          "meanFrameMs": 59.55588235294117,
+          "minFrameMs": 49.89999999999782,
+          "maxFrameMs": 66.80000000000291,
+          "elapsedMs": 4056.5,
+          "unsupported": false
+        },
+        "longTaskCount": 77,
+        "render": {
+          "available": true,
+          "source": "webgl-instrumentation",
+          "reason": "renderer info hook invalid; using WebGL instrumentation",
+          "drawCalls": 139,
+          "triangles": 33087,
+          "geometries": null,
+          "textures": null,
+          "programs": null
+        }
+      }
+    ],
+    "probeCount": 4
+  },
+  "validation": {
+    "complete": true,
+    "problems": []
+  },
+  "artifacts": {
+    "json": ".artifacts/perf/2026-12-01T22-20-29-306Z-compare.json",
+    "markdown": ".artifacts/perf/2026-12-01T22-20-29-306Z-compare.md",
+    "latestJson": ".artifacts/perf/latest.json",
+    "latestMarkdown": ".artifacts/perf/latest.md"
+  }
+}
