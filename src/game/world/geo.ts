@@ -86,6 +86,93 @@ export function majorAxis(points: readonly Vec2[]): MajorAxis {
   return { dirX: dx, dirZ: dz, halfLength: (maxP - minP) / 2, halfWidth: maxW, center };
 }
 
+function rdpOpen(points: readonly Vec2[], eps2: number): Vec2[] {
+  const n = points.length;
+  if (n <= 2) return [...points];
+  const keep = new Uint8Array(n);
+  keep[0] = 1;
+  keep[n - 1] = 1;
+  const stack: [number, number][] = [[0, n - 1]];
+  while (stack.length > 0) {
+    const [first, last] = stack.pop()!;
+    const a = points[first]!;
+    const b = points[last]!;
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const len2 = dx * dx + dz * dz;
+    let maxD2 = -1;
+    let maxI = -1;
+    for (let i = first + 1; i < last; i += 1) {
+      const p = points[i]!;
+      let d2: number;
+      if (len2 < 1e-12) {
+        const ox = p[0] - a[0];
+        const oz = p[1] - a[1];
+        d2 = ox * ox + oz * oz;
+      } else {
+        const cross = (p[0] - a[0]) * dz - (p[1] - a[1]) * dx;
+        d2 = (cross * cross) / len2;
+      }
+      if (d2 > maxD2) {
+        maxD2 = d2;
+        maxI = i;
+      }
+    }
+    if (maxI > 0 && maxD2 > eps2) {
+      keep[maxI] = 1;
+      stack.push([first, maxI], [maxI, last]);
+    }
+  }
+  const out: Vec2[] = [];
+  for (let i = 0; i < n; i += 1) {
+    if (keep[i]) out.push(points[i]!);
+  }
+  return out;
+}
+
+export function simplifyPolyline(points: readonly Vec2[], epsilon: number): Vec2[] {
+  if (points.length <= 2 || epsilon <= 0) return [...points];
+  return rdpOpen(points, epsilon * epsilon);
+}
+
+export function simplifyRing(points: readonly Vec2[], epsilon: number): Vec2[] {
+  const open = stripClosing(points);
+  if (open.length <= 4 || epsilon <= 0) return open;
+  const [cx, cz] = polygonCentroid(open);
+  let aIdx = 0;
+  let dA = -1;
+  for (let i = 0; i < open.length; i += 1) {
+    const dx = open[i]![0] - cx;
+    const dz = open[i]![1] - cz;
+    const d = dx * dx + dz * dz;
+    if (d > dA) {
+      dA = d;
+      aIdx = i;
+    }
+  }
+  const a = open[aIdx]!;
+  let bIdx = 0;
+  let dB = -1;
+  for (let i = 0; i < open.length; i += 1) {
+    if (i === aIdx) continue;
+    const dx = open[i]![0] - a[0];
+    const dz = open[i]![1] - a[1];
+    const d = dx * dx + dz * dz;
+    if (d > dB) {
+      dB = d;
+      bIdx = i;
+    }
+  }
+  const lo = Math.min(aIdx, bIdx);
+  const hi = Math.max(aIdx, bIdx);
+  const arc1 = open.slice(lo, hi + 1);
+  const arc2 = [...open.slice(hi), ...open.slice(0, lo + 1)];
+  const s1 = rdpOpen(arc1, epsilon * epsilon);
+  const s2 = rdpOpen(arc2, epsilon * epsilon);
+  const out = [...s1.slice(0, -1), ...s2.slice(0, -1)];
+  return out.length >= 3 ? out : open;
+}
+
 export function pointInPolygon(x: number, z: number, points: readonly Vec2[]): boolean {
   let inside = false;
   for (let i = 0, j = points.length - 1; i < points.length; j = i, i += 1) {

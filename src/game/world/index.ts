@@ -139,6 +139,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
         season = nextSeason;
         sky.setSeason(season);
         vegetation.setSeason(season);
+        sky.refreshShadows();
       }
       sky.update(elapsedSeconds);
       const night = sky.nightAmount > 0.55;
@@ -155,6 +156,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
       season = next;
       sky.setSeason(next);
       vegetation.setSeason(next);
+      sky.refreshShadows();
     },
 
     dispose(): void {

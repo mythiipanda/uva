@@ -1,8 +1,10 @@
-import type * as THREE from "three";
+import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import type { WorldSnapshot } from "../src/types/world";
 import { createCollisionSystem } from "../src/game/world/collision";
 import { createWorldRenderer, LANDMARK_OVERRIDE_IDS } from "../src/game/world";
+import { simplifyPolyline, simplifyRing } from "../src/game/world/geo";
+import { createBlobShadows } from "../src/game/render/blobShadow";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 
 function testWorld(): WorldSnapshot {
@@ -59,6 +61,14 @@ function testWorld(): WorldSnapshot {
   return world;
 }
 
+function findSun(group: THREE.Object3D): THREE.DirectionalLight | null {
+  let sun: THREE.DirectionalLight | null = null;
+  group.traverse((object) => {
+    if (object instanceof THREE.DirectionalLight && object.shadow.mapSize.x === 2048) sun = object;
+  });
+  return sun;
+}
+
 describe("createWorldRenderer", () => {
   it("builds a populated group and reports stats", () => {
     const renderer = createWorldRenderer(testWorld());
@@ -95,6 +105,48 @@ describe("createWorldRenderer", () => {
     }
   });
 
+  it("bakes the sun shadow map on demand instead of every frame", () => {
+    const renderer = createWorldRenderer(testWorld(), { timeOfDay: 13 });
+    const sun = findSun(renderer.group);
+    expect(sun).toBeTruthy();
+    expect(sun!.shadow.autoUpdate).toBe(false);
+    expect(sun!.shadow.needsUpdate).toBe(true);
+    sun!.shadow.needsUpdate = false;
+    renderer.setTimeOfDay(13);
+    expect(sun!.shadow.needsUpdate).toBe(false);
+    renderer.setTimeOfDay(9);
+    expect(sun!.shadow.needsUpdate).toBe(true);
+    renderer.dispose();
+  });
+
+  it("skips the sun shadow pass when the sun contributes nothing at night", () => {
+    const renderer = createWorldRenderer(testWorld(), { timeOfDay: 13 });
+    const sun = findSun(renderer.group);
+    expect(sun!.castShadow).toBe(true);
+    renderer.setTimeOfDay(1);
+    expect(sun!.castShadow).toBe(false);
+    expect(sun!.visible).toBe(false);
+    renderer.setTimeOfDay(13);
+    expect(sun!.castShadow).toBe(true);
+    renderer.dispose();
+  });
+
+  it("scales the baked shadow map with quality and rebakes on season change", () => {
+    const renderer = createWorldRenderer(testWorld(), { timeOfDay: 13 });
+    const sun = findSun(renderer.group);
+    expect(sun!.shadow.mapSize.x).toBe(2048);
+    sun!.shadow.needsUpdate = false;
+    renderer.update(1, "medium", "summer");
+    expect(sun!.shadow.mapSize.x).toBe(1024);
+    expect(sun!.shadow.needsUpdate).toBe(true);
+    sun!.shadow.needsUpdate = false;
+    renderer.update(2, "medium", "winter");
+    expect(sun!.shadow.needsUpdate).toBe(true);
+    renderer.update(3, "low", "winter");
+    expect(sun!.castShadow).toBe(false);
+    renderer.dispose();
+  });
+
   it("supports day-night lighting through setTimeOfDay", () => {
     const renderer = createWorldRenderer(testWorld());
     renderer.setTimeOfDay(12);
@@ -111,6 +163,31 @@ describe("createWorldRenderer", () => {
     renderer.dispose();
     expect(renderer.group.children.length).toBe(0);
     renderer.update(0, "high", "summer");
+  });
+});
+
+describe("geometry simplification", () => {
+  it("drops collinear ring vertices but keeps corners", () => {
+    const ring: [number, number][] = [
+      [0, 0], [5, 0], [10, 0], [10, 10], [0, 10],
+    ];
+    const simplified = simplifyRing(ring, 0.4);
+    expect(simplified.length).toBeLessThan(ring.length);
+    expect(simplified).toContainEqual([10, 0]);
+    expect(simplified.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("never degenerates below three vertices", () => {
+    const triangle: [number, number][] = [[0, 0], [10, 0], [5, 8]];
+    expect(simplifyRing(triangle, 5)).toHaveLength(3);
+  });
+
+  it("preserves polyline endpoints while decimating the middle", () => {
+    const line: [number, number][] = [[0, 0], [1, 0.05], [2, -0.05], [3, 0], [10, 0]];
+    const simplified = simplifyPolyline(line, 0.3);
+    expect(simplified[0]).toEqual([0, 0]);
+    expect(simplified[simplified.length - 1]).toEqual([10, 0]);
+    expect(simplified.length).toBeLessThan(line.length);
   });
 });
 
@@ -149,5 +226,32 @@ describe("createCollisionSystem", () => {
     const collision = createCollisionSystem(testWorld());
     collision.dispose();
     expect(collision.resolveCircle(0, 52, 0.6)).toEqual([]);
+  });
+});
+
+describe("createBlobShadows", () => {
+  it("packs mover shadows into one instanced draw and clamps at capacity", () => {
+    const blobs = createBlobShadows(2);
+    blobs.begin();
+    blobs.add(1, 2, 0.6);
+    blobs.add(-3, 8, 1.2);
+    blobs.add(50, 50, 1);
+    blobs.commit();
+    expect(blobs.object.count).toBe(2);
+    const m0 = new THREE.Matrix4();
+    const m1 = new THREE.Matrix4();
+    blobs.object.getMatrixAt(0, m0);
+    blobs.object.getMatrixAt(1, m1);
+    const position = new THREE.Vector3();
+    position.setFromMatrixPosition(m0);
+    expect(position.x).toBeCloseTo(1);
+    expect(position.z).toBeCloseTo(2);
+    position.setFromMatrixPosition(m1);
+    expect(position.x).toBeCloseTo(-3);
+    expect(position.z).toBeCloseTo(8);
+    blobs.begin();
+    blobs.commit();
+    expect(blobs.object.count).toBe(0);
+    blobs.dispose();
   });
 });

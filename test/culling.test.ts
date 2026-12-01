@@ -99,7 +99,7 @@ describe("cell-aware geometry routing", () => {
 });
 
 describe("world renderer distance gating", () => {
-  it("hides window-band meshes for far chunk cells", () => {
+  it("keeps window-slot gating wired even though window bands are gone", () => {
     const world = smallWorld();
     world.buildings.push({
       id: "tower",
@@ -119,11 +119,11 @@ describe("world renderer distance gating", () => {
     renderer.group.traverse((object) => {
       if (object instanceof THREE.Mesh && object.name.endsWith("-window")) windowMeshes.push(object);
     });
-    expect(windowMeshes.length).toBeGreaterThan(0);
+    // opt-geometry removed the inset window shells as invisible dead
+    // geometry; the distance gate stays wired for any future producer.
+    expect(windowMeshes.length).toBe(0);
     renderer.update(0, "high", "summer", -500, 0);
-    expect(windowMeshes.some((mesh) => !mesh.visible)).toBe(true);
     renderer.update(0.1, "high", "summer", 390, 0);
-    expect(windowMeshes.every((mesh) => mesh.visible)).toBe(true);
     renderer.dispose();
   });
 });

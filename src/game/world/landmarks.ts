@@ -80,7 +80,7 @@ function columnRing(
   baseY: number,
   kit: LandmarkKit,
 ): void {
-  const geo = new THREE.CylinderGeometry(0.34, 0.42, columnHeight, 10);
+  const geo = new THREE.CylinderGeometry(0.34, 0.42, columnHeight, 8);
   for (let i = 0; i < count; i += 1) {
     const angle = (i / count) * Math.PI * 2;
     group.add(mesh(geo, kit.white, cx + Math.sin(angle) * radius, baseY + columnHeight / 2, cz + Math.cos(angle) * radius));
@@ -97,7 +97,7 @@ function boxColumns(
   axis: "x" | "z",
   kit: LandmarkKit,
 ): void {
-  const geo = new THREE.CylinderGeometry(0.3, 0.36, height, 10);
+  const geo = new THREE.CylinderGeometry(0.3, 0.36, height, 8);
   for (let i = 0; i < count; i += 1) {
     const x = axis === "x" ? x0 + i * spacing : x0;
     const z = axis === "z" ? z0 + i * spacing : z0;
@@ -136,16 +136,16 @@ function buildRotunda(
   rotunda.name = "landmark-rotunda";
 
   for (let i = 0; i < 3; i += 1) {
-    rotunda.add(mesh(new THREE.CylinderGeometry(14.2 - i * 0.8, 14.2 - i * 0.8, 0.5, 40), kit.stone, 0, 0.25 + i * 0.5, 0));
+    rotunda.add(mesh(new THREE.CylinderGeometry(14.2 - i * 0.8, 14.2 - i * 0.8, 0.5, 28), kit.stone, 0, 0.25 + i * 0.5, 0));
   }
   columnRing(rotunda, 0, 0, 11.6, 12, 7.4, 1.5, kit);
-  rotunda.add(mesh(new THREE.CylinderGeometry(10.9, 10.9, 9.2, 36), kit.brick, 0, 1.5 + 4.6, 0));
-  rotunda.add(mesh(new THREE.CylinderGeometry(11.6, 11.6, 1.1, 36), kit.white, 0, 1.5 + 9.2 + 0.55, 0));
-  const dome = mesh(new THREE.SphereGeometry(10.4, 36, 20, 0, Math.PI * 2, 0, Math.PI / 2), kit.white, 0, 12.15, 0);
+  rotunda.add(mesh(new THREE.CylinderGeometry(10.9, 10.9, 9.2, 24), kit.brick, 0, 1.5 + 4.6, 0));
+  rotunda.add(mesh(new THREE.CylinderGeometry(11.6, 11.6, 1.1, 24), kit.white, 0, 1.5 + 9.2 + 0.55, 0));
+  const dome = mesh(new THREE.SphereGeometry(10.4, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), kit.white, 0, 12.15, 0);
   dome.scale.set(1, 0.78, 1);
   rotunda.add(dome);
-  rotunda.add(mesh(new THREE.CylinderGeometry(1.7, 1.7, 2.6, 14), kit.white, 0, 12.15 + 10.4 * 0.78 + 1.2, 0));
-  const lantern = mesh(new THREE.SphereGeometry(1.9, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), kit.white, 0, 12.15 + 10.4 * 0.78 + 2.4, 0);
+  rotunda.add(mesh(new THREE.CylinderGeometry(1.7, 1.7, 2.6, 10), kit.white, 0, 12.15 + 10.4 * 0.78 + 1.2, 0));
+  const lantern = mesh(new THREE.SphereGeometry(1.9, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), kit.white, 0, 12.15 + 10.4 * 0.78 + 2.4, 0);
   rotunda.add(lantern);
   rotunda.add(mesh(new THREE.CylinderGeometry(0.12, 0.12, 2.4, 6), kit.dark, 0, 12.15 + 10.4 * 0.78 + 4.4, 0));
 
@@ -156,8 +156,8 @@ function buildRotunda(
   const statue = new THREE.Group();
   statue.name = "landmark-rotunda-statue";
   statue.add(mesh(new THREE.BoxGeometry(1.6, 1.4, 1.6), kit.stone, 0, 0.7, 0));
-  statue.add(mesh(new THREE.CylinderGeometry(0.35, 0.5, 2.2, 10), kit.bronze, 0, 2.5, 0));
-  statue.add(mesh(new THREE.SphereGeometry(0.32, 10, 8), kit.bronze, 0, 3.9, 0));
+  statue.add(mesh(new THREE.CylinderGeometry(0.35, 0.5, 2.2, 8), kit.bronze, 0, 2.5, 0));
+  statue.add(mesh(new THREE.SphereGeometry(0.32, 8, 6), kit.bronze, 0, 3.9, 0));
   statue.add(mesh(new THREE.BoxGeometry(1.1, 0.5, 0.3), kit.bronze, 0, 2.9, 0.35));
   statue.position.set(sx - cx, 0, sz - cz);
   rotunda.add(statue);
@@ -202,7 +202,7 @@ function buildShannon(
   boxColumns(g, -17, 16.8, 8, 4.85, 11, "x", kit);
   g.add(mesh(new THREE.BoxGeometry(40, 1.4, 5), kit.white, 0, 12.4, 16.8));
   pediment(g, 0, 13.1, 16.8, 40, 4.6, kit);
-  g.add(mesh(new THREE.CylinderGeometry(6, 6, 4, 18), kit.white, 0, 18, -4));
+  g.add(mesh(new THREE.CylinderGeometry(6, 6, 4, 14), kit.white, 0, 18, -4));
   g.position.set(cx, 0, cz);
   group.add(g);
 }
@@ -273,13 +273,13 @@ function buildMemorial(
   const [cx, cz] = position;
   const g = new THREE.Group();
   g.name = "landmark-memorial-to-enslaved-laborers";
-  const outer = new THREE.CylinderGeometry(16, 16, 3.4, 48, 1, true, Math.PI * 0.15, Math.PI * 1.55);
-  const inner = new THREE.CylinderGeometry(12.4, 12.4, 2.6, 48, 1, true, Math.PI * 0.85, Math.PI * 1.6);
+  const outer = new THREE.CylinderGeometry(16, 16, 3.4, 32, 1, true, Math.PI * 0.15, Math.PI * 1.55);
+  const inner = new THREE.CylinderGeometry(12.4, 12.4, 2.6, 32, 1, true, Math.PI * 0.85, Math.PI * 1.6);
   const stoneDouble = new THREE.MeshLambertMaterial({ color: STONE, side: THREE.DoubleSide });
   g.add(mesh(outer, stoneDouble, 0, 1.7, 0));
   g.add(mesh(inner, stoneDouble, 0, 1.3, 0));
-  g.add(mesh(new THREE.CylinderGeometry(11.8, 11.8, 0.12, 40), new THREE.MeshLambertMaterial({ color: 0xa89e8e }), 0, 0.06, 0));
-  const ring = mesh(new THREE.TorusGeometry(14.2, 0.25, 8, 48, Math.PI * 1.5), kit.bronze, 0, 0.5, 0);
+  g.add(mesh(new THREE.CylinderGeometry(11.8, 11.8, 0.12, 32), new THREE.MeshLambertMaterial({ color: 0xa89e8e }), 0, 0.06, 0));
+  const ring = mesh(new THREE.TorusGeometry(14.2, 0.25, 6, 32, Math.PI * 1.5), kit.bronze, 0, 0.5, 0);
   ring.rotation.x = Math.PI / 2;
   g.add(ring);
   g.position.set(cx, 0, cz);
@@ -326,7 +326,7 @@ function buildScottStadium(
   const [cx, cz] = position;
   const g = new THREE.Group();
   g.name = "landmark-scott-stadium";
-  const field = mesh(new THREE.CylinderGeometry(58, 58, 0.4, 36), kit.grass, 0, 0.2, 0);
+  const field = mesh(new THREE.CylinderGeometry(58, 58, 0.4, 28), kit.grass, 0, 0.2, 0);
   field.scale.set(1.45, 1, 1);
   g.add(field);
   for (const [r, h, y] of [
@@ -335,7 +335,7 @@ function buildScottStadium(
     [64, 7, 3.5],
   ] as const) {
     const shell = new THREE.Mesh(
-      new THREE.CylinderGeometry(r, r - 2, h, 36, 1, true),
+      new THREE.CylinderGeometry(r, r - 2, h, 28, 1, true),
       r === 96 ? kit.brick : kit.blue,
     );
     shell.scale.set(1.45, 1, 1);
@@ -358,10 +358,10 @@ function buildJPJ(
   const [cx, cz] = position;
   const g = new THREE.Group();
   g.name = "landmark-john-paul-jones-arena";
-  g.add(mesh(new THREE.CylinderGeometry(58, 60, 22, 40), kit.white, 0, 11, 0));
-  g.add(mesh(new THREE.CylinderGeometry(60.5, 60.5, 2.4, 40), kit.brick, 0, 1.2, 0));
-  g.add(mesh(new THREE.CylinderGeometry(58.6, 58.6, 3.4, 40), kit.blue, 0, 18.4, 0));
-  const roof = mesh(new THREE.SphereGeometry(58, 40, 16, 0, Math.PI * 2, 0, Math.PI / 2), kit.slate, 0, 22, 0);
+  g.add(mesh(new THREE.CylinderGeometry(58, 60, 22, 28), kit.white, 0, 11, 0));
+  g.add(mesh(new THREE.CylinderGeometry(60.5, 60.5, 2.4, 28), kit.brick, 0, 1.2, 0));
+  g.add(mesh(new THREE.CylinderGeometry(58.6, 58.6, 3.4, 28), kit.blue, 0, 18.4, 0));
+  const roof = mesh(new THREE.SphereGeometry(58, 28, 10, 0, Math.PI * 2, 0, Math.PI / 2), kit.slate, 0, 22, 0);
   roof.scale.set(1, 0.32, 1);
   g.add(roof);
   g.add(mesh(new THREE.BoxGeometry(18, 8, 3), kit.glass, 0, 4, 59));
@@ -377,9 +377,9 @@ function buildHomerStatue(
   const [cx, cz] = position;
   const g = new THREE.Group();
   g.name = "landmark-homer-statue";
-  g.add(mesh(new THREE.CylinderGeometry(1.4, 1.8, 2.4, 10), kit.stone, 0, 1.2, 0));
-  g.add(mesh(new THREE.CylinderGeometry(0.55, 0.75, 1.4, 10), kit.bronze, 0, 3.0, 0));
-  g.add(mesh(new THREE.SphereGeometry(0.42, 10, 8), kit.bronze, 0, 4.0, 0));
+  g.add(mesh(new THREE.CylinderGeometry(1.4, 1.8, 2.4, 8), kit.stone, 0, 1.2, 0));
+  g.add(mesh(new THREE.CylinderGeometry(0.55, 0.75, 1.4, 8), kit.bronze, 0, 3.0, 0));
+  g.add(mesh(new THREE.SphereGeometry(0.42, 8, 6), kit.bronze, 0, 4.0, 0));
   g.position.set(cx, 0, cz);
   group.add(g);
 }

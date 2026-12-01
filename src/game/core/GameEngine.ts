@@ -14,6 +14,7 @@ import {
   type RealtimeClientOptions,
   type RealtimeConnectionStatus,
 } from "@/game/net";
+import { createBlobShadows, type BlobShadows } from "@/game/render/blobShadow";
 import { createGameplayRuntime, type GameplayRuntime } from "./gameplay";
 import { createRemotePlayerManager, type RemotePlayerManager } from "./remote-players";
 import type { CollisionSystem, InputFrame } from "@/game/core/systems";
@@ -101,6 +102,7 @@ export class GameEngine {
 
   private gameplay: GameplayRuntime | null = null;
   private npcGroup: THREE.Group | null = null;
+  private blobShadows: BlobShadows | null = null;
   private readonly npcObjects = new Map<string, THREE.Group>();
   private readonly discObjects = new Map<string, THREE.Mesh>();
   private readonly liveIds = new Set<string>();
@@ -159,7 +161,7 @@ export class GameEngine {
     renderer.setSize(this.container.clientWidth, this.container.clientHeight);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = true;
     this.container.appendChild(renderer.domElement);
@@ -187,7 +189,14 @@ export class GameEngine {
       },
     });
     this.avatar = createAvatar(this.customization);
+    // The sun shadow map is baked on demand; movers keep out of it and use blob shadows.
+    this.avatar.group.traverse((object) => {
+      if (object instanceof THREE.Mesh) object.castShadow = false;
+    });
     scene.add(this.avatar.group);
+
+    this.blobShadows = createBlobShadows(192);
+    scene.add(this.blobShadows.object);
     this.rig = createCameraRig(camera, { collideWithWorld: true });
 
     const npcGroup = new THREE.Group();
@@ -353,6 +362,9 @@ export class GameEngine {
     if (this.scene && this.avatar) {
       const next = createAvatar(merged);
       next.setFirstPerson(this.settings.firstPerson);
+      next.group.traverse((object) => {
+        if (object instanceof THREE.Mesh) object.castShadow = false;
+      });
       this.scene.add(next.group);
       this.avatar.dispose();
       this.avatar = next;
@@ -435,6 +447,8 @@ export class GameEngine {
     for (const object of this.discObjects.values()) disposeNpcObject(object);
     this.npcObjects.clear();
     this.discObjects.clear();
+    this.blobShadows?.dispose();
+    this.blobShadows = null;
     this.npcGroup?.removeFromParent();
     this.npcGroup = null;
     this.bridgeObject = null;
@@ -686,10 +700,14 @@ export class GameEngine {
       let object = this.npcObjects.get(npc.id);
       if (!object) {
         object = createNpcObject(npc);
+        object.traverse((child) => {
+          if (child instanceof THREE.Mesh) child.castShadow = false;
+        });
         this.npcObjects.set(npc.id, object);
         group.add(object);
       }
       syncNpcObject(object, npc, elapsed);
+      this.blobShadows?.add(npc.x, npc.z, npc.kind === "shuttle" ? 2.1 : 0.55);
     }
     for (const [id, object] of this.npcObjects) {
       if (!live.has(id)) {
@@ -703,11 +721,13 @@ export class GameEngine {
       let object = this.discObjects.get(disc.id);
       if (!object) {
         object = createDiscObject();
+        object.castShadow = false;
         this.discObjects.set(disc.id, object);
         group.add(object);
       }
       object.position.set(disc.x, disc.y, disc.z);
       object.rotation.y = elapsed * 3;
+      this.blobShadows?.add(disc.x, disc.z, 0.35);
     }
     for (const [id, object] of this.discObjects) {
       if (!live.has(id)) {
@@ -804,6 +824,7 @@ export class GameEngine {
       // Throttled inside the client; gated on status so degraded sockets cost nothing per frame.
       if (this.netStatus === "online") this.net?.sendTransform(this.controller.transform);
     }
+    this.blobShadows?.begin();
     if (this.gameplay && this.controller) {
       const gameplay = this.gameplay;
       const transform = this.controller.transform;
@@ -830,8 +851,12 @@ export class GameEngine {
     }
     if (this.avatar && this.controller) {
       this.avatar.update(dt, this.controller.transform, this.controller.state.facingYaw);
+      this.blobShadows?.add(this.controller.transform.x, this.controller.transform.z, 0.6);
     }
     this.remotePlayers?.update(dt);
+    this.remotePlayers?.forEachTransform((t) => {
+      this.blobShadows?.add(t.x, t.z, 0.6);
+    });
     if (this.rig && this.controller) {
       this.rig.update(dt, this.controller.transform, collision);
     }
@@ -839,14 +864,15 @@ export class GameEngine {
       this.systems.render.update(elapsed, this.settings.quality, this.settings.season, this.camera.position.x, this.camera.position.z);
     }
 
-    // Adaptive shadow refresh: the static world doesn't move, so the depth
-    // pass only needs to run often enough to track moving avatars/NPCs. Under
-    // load, space out shadow renders.
+    // Adaptive shadow refresh: the sun's shadow map is baked on demand and
+    // movers use blob shadows, so the renderer-level pass is a cheap pickup
+    // point for light-level rebake requests. Under load, space out checks.
     this.frameEmaMs = this.frameEmaMs * 0.92 + dt * 1000 * 0.08;
     const interval = this.frameEmaMs > 140 ? 3 : this.frameEmaMs > 90 ? 2 : 1;
     this.shadowRefreshTick = (this.shadowRefreshTick + 1) % interval;
     if (this.shadowRefreshTick === 0) this.renderer.shadowMap.needsUpdate = true;
 
+    this.blobShadows?.commit();
     this.renderer.render(this.scene, this.camera);
     this.frameCount += 1;
     if (this.frameCount % 30 === 0 && dt > 0) {
