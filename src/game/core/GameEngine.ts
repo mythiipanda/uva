@@ -76,10 +76,10 @@ export class GameEngine {
 
     const interactionRegistry = createInteractionRegistry();
     this.controller = createPlayerController({
-      spawn: { x: 0, z: 8, yaw: Math.PI },
+      spawn: { x: -40, z: -60, yaw: -2.55 },
       glideUnlocked: false,
       interactions: interactionRegistry,
-      grapplePoints: [{ id: "rotunda-roof", x: 0, y: 19, z: 52, radius: 8 }],
+      grapplePoints: [{ id: "rotunda-roof", x: -8.7, y: 19, z: 0.25, radius: 8 }],
       onEvent: (event) => {
         if (event.type === "interaction-available") this.emit({ type: "interaction-available", id: event.id, label: event.label });
         if (event.type === "interaction-cleared") this.emit({ type: "interaction-cleared" });
@@ -181,7 +181,7 @@ export class GameEngine {
       const collision = createCollisionSystem(world);
       this.scene.add(render.group);
       this.systems = { world, render, collision };
-      this.controller?.teleport(0, 8, Math.PI);
+      this.controller?.teleport(-40, -60, -2.55);
     } catch (error) {
       console.error("Unable to load UVA world", error);
     }
