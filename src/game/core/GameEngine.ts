@@ -1,8 +1,12 @@
 import * as THREE from "three";
 import { createCameraRig, type CameraRig } from "@/game/camera";
+import type { GameClock } from "@/game/events";
 import { createKeyboardMouseInput, createInputFrame, createVirtualJoystick, type KeyboardMouseInput, type VirtualJoystick } from "@/game/input";
+import { createDiscObject, createNpcObject, syncNpcObject, type NpcContext, type NpcState } from "@/game/npc";
 import { createAvatar, createFlatCollision, createInteractionRegistry, createPlayerController, type AvatarHandle, type PlayerController } from "@/game/player";
+import { BETA_BRIDGE_PAINTS, type GameplayEvent, type QuestContext, type QuestStateView } from "@/game/quests";
 import { createCollisionSystem, createWorldRenderer, type WorldRenderer } from "@/game/world";
+import { createGameplayRuntime, type GameplayRuntime } from "./gameplay";
 import type { CollisionSystem, InputFrame } from "@/game/core/systems";
 import type { GameEvent, GameSettings, GameSnapshot } from "@/types/game";
 import type { WorldSnapshot } from "@/types/world";
@@ -10,11 +14,25 @@ import type { WorldSnapshot } from "@/types/world";
 export type GameEventListener = (event: GameEvent) => void;
 
 const UVA_BLUE = 0x232d4b;
+const OFFER_REFRESH_SECONDS = 0.15;
+const BRIDGE_SLAB_Z = 3.35;
 
 interface RuntimeSystems {
   world: WorldSnapshot;
   render: WorldRenderer;
   collision: CollisionSystem;
+}
+
+function disposeNpcObject(object: THREE.Object3D): void {
+  object.removeFromParent();
+  object.traverse((child) => {
+    if (child instanceof THREE.Mesh) {
+      child.geometry.dispose();
+      const material = child.material;
+      if (Array.isArray(material)) for (const m of material) m.dispose();
+      else material.dispose();
+    }
+  });
 }
 
 export class GameEngine {
@@ -38,6 +56,23 @@ export class GameEngine {
   private rig: CameraRig | null = null;
   private systems: RuntimeSystems | null = null;
   private readonly fallbackCollision = createFlatCollision();
+
+  private gameplay: GameplayRuntime | null = null;
+  private npcGroup: THREE.Group | null = null;
+  private readonly npcObjects = new Map<string, THREE.Group>();
+  private readonly discObjects = new Map<string, THREE.Mesh>();
+  private readonly liveIds = new Set<string>();
+  private bridgeObject: THREE.Object3D | null = null;
+  private foamSaberUnlocked = false;
+  private readonly interactions = createInteractionRegistry();
+  private offerSignature = "";
+  private offerTimer = 0;
+  private readonly gameClock: GameClock = { hourOfDay: 12, season: "autumn" };
+  private readonly gameplayCtx: QuestContext = { playerX: 0, playerZ: 0, clock: this.gameClock };
+  private readonly npcCtx: NpcContext = { playerX: 0, playerZ: 0, clock: this.gameClock, foamSaberUnlocked: false };
+  private readonly handlePageHide = (): void => {
+    this.gameplay?.flush();
+  };
 
   private settings: GameSettings = {
     quality: "high",
@@ -74,26 +109,33 @@ export class GameEngine {
     camera.position.set(10, 5, 12);
     this.camera = camera;
 
-    const interactionRegistry = createInteractionRegistry();
     this.controller = createPlayerController({
       spawn: { x: -40, z: -60, yaw: -2.55 },
       glideUnlocked: false,
-      interactions: interactionRegistry,
+      interactions: this.interactions,
       grapplePoints: [{ id: "rotunda-roof", x: -8.7, y: 19, z: 0.25, radius: 8 }],
       onEvent: (event) => {
         if (event.type === "interaction-available") this.emit({ type: "interaction-available", id: event.id, label: event.label });
-        if (event.type === "interaction-cleared") this.emit({ type: "interaction-cleared" });
+        else if (event.type === "interaction-cleared") this.emit({ type: "interaction-cleared" });
+        else if (event.type === "interact") this.handleInteract(event.id);
+        else if (event.type === "primary-action") this.handlePrimaryAction();
       },
     });
     this.avatar = createAvatar({ hat: "cavalier", shirtColor: "#e57200", pantsColor: "#232d4b" });
     scene.add(this.avatar.group);
     this.rig = createCameraRig(camera, { collideWithWorld: true });
 
+    const npcGroup = new THREE.Group();
+    npcGroup.name = "npcs";
+    scene.add(npcGroup);
+    this.npcGroup = npcGroup;
+
     this.input = createKeyboardMouseInput(renderer.domElement);
     if (window.matchMedia("(pointer: coarse)").matches) {
       this.joystick = createVirtualJoystick(this.container);
     }
 
+    window.addEventListener("pagehide", this.handlePageHide);
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(this.container);
     this.clock.start();
@@ -111,21 +153,34 @@ export class GameEngine {
       movementMode: "grounded" as const,
       animation: "idle" as const,
     };
-    return {
+    const view = this.gameplay?.questView();
+    const snap: GameSnapshot = {
       mode: "menu",
       movementMode: transform.movementMode,
       player: { ...transform },
       settings: { ...this.settings },
-      progress: {
-        discoveredLandmarks: [],
-        foundSevenMarks: [],
-        unlockedGlide: false,
-        unlockedFoamSaber: false,
-        bestTimesMs: {},
-        betaBridgePaintIndex: 0,
-      },
+      progress: view
+        ? {
+            discoveredLandmarks: [...view.discoveredLandmarks],
+            foundSevenMarks: [...view.foundMarks],
+            unlockedGlide: view.unlockedGlide,
+            unlockedFoamSaber: view.unlockedFoamSaber,
+            bestTimesMs: { ...view.bestTimesMs },
+            betaBridgePaintIndex: view.paintIndex,
+          }
+        : {
+            discoveredLandmarks: [],
+            foundSevenMarks: [],
+            unlockedGlide: false,
+            unlockedFoamSaber: false,
+            bestTimesMs: {},
+            betaBridgePaintIndex: 0,
+          },
       onlineCount: 0,
     };
+    const place = this.nearestPlace(transform.x, transform.z);
+    if (place !== null) snap.nearbyPlace = place;
+    return snap;
   }
 
   updateSettings(patch: Partial<GameSettings>): void {
@@ -141,15 +196,78 @@ export class GameEngine {
     this.controller?.teleport(x, z, yaw);
   }
 
+  /** Chat path: forwards text to the secret-phrase tracker. */
+  submitChat(text: string): void {
+    if (this.gameplay) this.dispatchGameplay(this.gameplay.submitChat(text));
+  }
+
+  playEmote(id: string): void {
+    if (this.gameplay) this.dispatchGameplay(this.gameplay.playEmote(id));
+  }
+
+  /** Net seam: a Beta Bridge repaint that arrived over the wire. */
+  applyRemotePaint(index: number): void {
+    if (this.gameplay) this.dispatchGameplay(this.gameplay.applyRemotePaint(index));
+  }
+
+  cancelRun(): void {
+    if (this.gameplay) this.dispatchGameplay(this.gameplay.cancelRun());
+  }
+
+  /** Same path as the primary-action input binding, for touch buttons. */
+  triggerPrimaryAction(): void {
+    this.handlePrimaryAction();
+  }
+
+  /** Read-only quest state for HUD/debug; fresh copies, safe to retain. */
+  questState(): QuestStateView | null {
+    return this.gameplay?.questView() ?? null;
+  }
+
+  /** Copied NPC rows for debug/perf inspection; no live internals leak. */
+  npcStates(): NpcState[] {
+    const gameplay = this.gameplay;
+    return gameplay ? gameplay.npcStates().map((npc) => ({ ...npc })) : [];
+  }
+
+  /** Wipe stored and live progress back to a fresh visit. */
+  resetProgress(): void {
+    const gameplay = this.gameplay;
+    if (!gameplay) return;
+    const view = gameplay.reset();
+    this.applyUnlocks(view);
+    this.applyBridgePaint(view.paintIndex);
+    this.offerTimer = OFFER_REFRESH_SECONDS;
+    this.emit({ type: "quest-updated" });
+    this.dispatchGameplay([{ type: "toast", text: "Progress reset.", tone: "info" }]);
+  }
+
+  /** Force a save write, for tests and explicit UI checkpoints. */
+  flushProgress(): void {
+    this.gameplay?.flush();
+  }
+
   dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.frameHandle);
+    window.removeEventListener("pagehide", this.handlePageHide);
     this.resizeObserver?.disconnect();
     this.input?.dispose();
     this.joystick?.dispose();
     this.controller?.dispose();
     this.avatar?.dispose();
     this.rig?.dispose();
+    this.gameplay?.dispose();
+    this.gameplay = null;
+    for (const object of this.npcObjects.values()) disposeNpcObject(object);
+    for (const object of this.discObjects.values()) disposeNpcObject(object);
+    this.npcObjects.clear();
+    this.discObjects.clear();
+    this.npcGroup?.removeFromParent();
+    this.npcGroup = null;
+    this.bridgeObject = null;
+    this.interactions.clear();
+    this.offerSignature = "";
     this.systems?.render.dispose();
     this.systems?.collision.dispose();
     if (this.renderer) {
@@ -182,6 +300,14 @@ export class GameEngine {
       this.scene.add(render.group);
       this.systems = { world, render, collision };
       this.controller?.teleport(-40, -60, -2.55);
+
+      const gameplay = createGameplayRuntime(world);
+      const { view } = gameplay.load();
+      this.gameplay = gameplay;
+      this.applyUnlocks(view);
+      this.bridgeObject = render.group.getObjectByName("landmark-beta-bridge") ?? null;
+      this.applyBridgePaint(view.paintIndex);
+      this.emit({ type: "quest-updated" });
     } catch (error) {
       console.error("Unable to load UVA world", error);
     }
@@ -217,6 +343,142 @@ export class GameEngine {
     this.camera.updateProjectionMatrix();
   }
 
+  private dispatchGameplay(events: GameplayEvent[]): void {
+    if (events.length === 0) return;
+    for (const event of events) {
+      switch (event.type) {
+        case "unlock-granted":
+          if (event.unlock === "glide") this.controller?.setGlideUnlocked(true);
+          else this.foamSaberUnlocked = true;
+          break;
+        case "emote":
+          this.controller?.playEmote("wave");
+          break;
+        case "paint-applied":
+          this.applyBridgePaint(event.index);
+          break;
+      }
+      if (event.type === "landmark-discovered") {
+        this.emit({ type: "landmark-discovered", landmarkId: event.landmarkId, name: event.name });
+      } else {
+        this.emit({ type: "gameplay", event });
+      }
+    }
+    this.emit({ type: "quest-updated" });
+  }
+
+  private handleInteract(id: string): void {
+    const gameplay = this.gameplay;
+    if (!gameplay || !this.controller) return;
+    const ctx = this.gameplayCtx;
+    ctx.playerX = this.controller.transform.x;
+    ctx.playerZ = this.controller.transform.z;
+    this.dispatchGameplay(gameplay.interact(id, ctx));
+    this.offerTimer = OFFER_REFRESH_SECONDS;
+  }
+
+  private handlePrimaryAction(): void {
+    const gameplay = this.gameplay;
+    if (!gameplay || !this.controller || !this.foamSaberUnlocked) return;
+    this.dispatchGameplay(gameplay.swing(this.controller.transform.x, this.controller.transform.z));
+  }
+
+  private applyUnlocks(view: QuestStateView): void {
+    this.foamSaberUnlocked = view.unlockedFoamSaber;
+    this.controller?.setGlideUnlocked(view.unlockedGlide);
+  }
+
+  private syncInteractionOffers(): void {
+    const gameplay = this.gameplay;
+    if (!gameplay || !this.controller) return;
+    const offers = gameplay.offers(this.controller.transform.x, this.controller.transform.z, this.gameClock);
+    const signature = offers.map((offer) => offer.id).join("|");
+    if (signature === this.offerSignature) return;
+    this.offerSignature = signature;
+    this.interactions.clear();
+    for (const offer of offers) {
+      this.interactions.add({ id: offer.id, label: offer.label, x: offer.x, z: offer.z, radius: offer.radius });
+    }
+  }
+
+  private syncNpcObjects(elapsed: number): void {
+    const gameplay = this.gameplay;
+    const group = this.npcGroup;
+    if (!gameplay || !group) return;
+    const live = this.liveIds;
+    live.clear();
+    for (const npc of gameplay.npcStates()) {
+      live.add(npc.id);
+      let object = this.npcObjects.get(npc.id);
+      if (!object) {
+        object = createNpcObject(npc);
+        this.npcObjects.set(npc.id, object);
+        group.add(object);
+      }
+      syncNpcObject(object, npc, elapsed);
+    }
+    for (const [id, object] of this.npcObjects) {
+      if (!live.has(id)) {
+        disposeNpcObject(object);
+        this.npcObjects.delete(id);
+      }
+    }
+    live.clear();
+    for (const disc of gameplay.discStates()) {
+      live.add(disc.id);
+      let object = this.discObjects.get(disc.id);
+      if (!object) {
+        object = createDiscObject();
+        this.discObjects.set(disc.id, object);
+        group.add(object);
+      }
+      object.position.set(disc.x, disc.y, disc.z);
+      object.rotation.y = elapsed * 3;
+    }
+    for (const [id, object] of this.discObjects) {
+      if (!live.has(id)) {
+        disposeNpcObject(object);
+        this.discObjects.delete(id);
+      }
+    }
+  }
+
+  private applyBridgePaint(index: number): void {
+    const bridge = this.bridgeObject;
+    if (!bridge) return;
+    const count = BETA_BRIDGE_PAINTS.length;
+    const paint = BETA_BRIDGE_PAINTS[((index % count) + count) % count];
+    if (!paint) return;
+    const base = new THREE.Color(paint.baseColor);
+    const accent = new THREE.Color(paint.accentColor);
+    let slab = 0;
+    for (const child of bridge.children) {
+      // The bridge landmark's paintable face boards sit proud of the
+      // railings (|z| > BRIDGE_SLAB_Z); deck, abutments, and rails share
+      // kit materials and must not be touched.
+      if (!(child instanceof THREE.Mesh) || Math.abs(child.position.z) <= BRIDGE_SLAB_Z) continue;
+      if (child.material instanceof THREE.MeshLambertMaterial) {
+        child.material.color.copy(slab % 2 === 0 ? base : accent);
+        slab += 1;
+      }
+    }
+  }
+
+  private nearestPlace(x: number, z: number): string | null {
+    const world = this.systems?.world;
+    if (!world) return null;
+    let best: string | null = null;
+    let bestDistance = Infinity;
+    for (const landmark of world.landmarks) {
+      const distance = Math.hypot(landmark.position[0] - x, landmark.position[1] - z);
+      if (distance <= landmark.radius && distance < bestDistance) {
+        bestDistance = distance;
+        best = landmark.name;
+      }
+    }
+    return best;
+  }
+
   private loop = (): void => {
     if (this.disposed || !this.renderer || !this.scene || !this.camera) return;
     const dt = Math.min(this.clock.getDelta(), 0.05);
@@ -233,6 +495,30 @@ export class GameEngine {
       }
       this.input.readFrame(this.inputFrame, joystickInput);
       this.controller.update(dt, this.inputFrame, collision);
+    }
+    if (this.gameplay && this.controller) {
+      const gameplay = this.gameplay;
+      const transform = this.controller.transform;
+      const clock = this.gameClock;
+      clock.hourOfDay = this.timeOfDayHours();
+      clock.season = this.settings.season;
+      const ctx = this.gameplayCtx;
+      ctx.playerX = transform.x;
+      ctx.playerZ = transform.z;
+      this.dispatchGameplay(gameplay.update(dt, ctx));
+
+      const npcCtx = this.npcCtx;
+      npcCtx.playerX = transform.x;
+      npcCtx.playerZ = transform.z;
+      npcCtx.foamSaberUnlocked = this.foamSaberUnlocked;
+      gameplay.updateNpcs(dt, npcCtx);
+      this.syncNpcObjects(elapsed);
+
+      this.offerTimer += dt;
+      if (this.offerTimer >= OFFER_REFRESH_SECONDS) {
+        this.offerTimer = 0;
+        this.syncInteractionOffers();
+      }
     }
     if (this.avatar && this.controller) {
       this.avatar.update(dt, this.controller.transform, this.controller.state.facingYaw);

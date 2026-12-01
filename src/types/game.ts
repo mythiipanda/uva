@@ -1,3 +1,5 @@
+import type { GameplayEvent } from "@/game/quests/types";
+
 export type AppMode = "boot" | "menu" | "playing" | "paused" | "customizing" | "map";
 export type MovementMode = "grounded" | "jumping" | "gliding" | "grappling" | "riding";
 export type Season = "spring" | "summer" | "autumn" | "winter";
@@ -43,6 +45,7 @@ export type GameEvent =
   | { type: "mode-changed"; mode: AppMode }
   | { type: "landmark-discovered"; landmarkId: string; name: string }
   | { type: "quest-updated" }
+  | { type: "gameplay"; event: GameplayEvent }
   | { type: "interaction-available"; id: string; label: string }
   | { type: "interaction-cleared" }
   | { type: "network-status"; status: "offline" | "connecting" | "online" | "degraded" }
