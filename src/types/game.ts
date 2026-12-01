@@ -4,6 +4,7 @@ export type AppMode = "boot" | "menu" | "playing" | "paused" | "customizing" | "
 export type MovementMode = "grounded" | "jumping" | "gliding" | "grappling" | "riding";
 export type Season = "spring" | "summer" | "autumn" | "winter";
 export type QualityLevel = "low" | "medium" | "high";
+export type NetworkStatus = "offline" | "connecting" | "online" | "degraded";
 
 export interface PlayerCustomization {
   displayName: string;
@@ -48,7 +49,8 @@ export type GameEvent =
   | { type: "gameplay"; event: GameplayEvent }
   | { type: "interaction-available"; id: string; label: string }
   | { type: "interaction-cleared" }
-  | { type: "network-status"; status: "offline" | "connecting" | "online" | "degraded" }
+  | { type: "network-status"; status: NetworkStatus }
+  | { type: "chat"; id: string; displayName: string; text: string }
   | { type: "fps-sample"; fps: number; frameMs: number };
 
 export interface GameSnapshot {
@@ -59,4 +61,5 @@ export interface GameSnapshot {
   progress: QuestProgress;
   nearbyPlace?: string;
   onlineCount: number;
+  networkStatus: NetworkStatus;
 }
