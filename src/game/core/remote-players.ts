@@ -31,6 +31,8 @@ export interface RemotePlayerManager {
   has(id: string): boolean;
   /** Live render transform for a remote player; do not retain or mutate. */
   transformOf(id: string): PlayerTransform | null;
+  /** Invoke for each remote player with a live transform. Allocation-free. */
+  forEachTransform(callback: (transform: PlayerTransform) => void): void;
   /** Drop every remote avatar. */
   clear(): void;
   dispose(): void;
@@ -146,6 +148,11 @@ export function createRemotePlayerManager(options: RemotePlayerManagerOptions = 
       accentColor: identity.customization.shirtColor,
     });
     avatar.group.name = `remote-player-${identity.id}`;
+    // Remote movers stay out of the baked sun shadow map; GameEngine grounds
+    // them with blob shadows via forEachTransform.
+    avatar.group.traverse((object) => {
+      if (object instanceof THREE.Mesh) object.castShadow = false;
+    });
     const tag = nameTags ? createNameTag(identity.customization.displayName) : null;
     if (tag) avatar.group.add(tag);
     const entry: RemoteEntry = {
@@ -297,6 +304,12 @@ export function createRemotePlayerManager(options: RemotePlayerManagerOptions = 
     transformOf(id) {
       const entry = remotes.get(id);
       return entry && entry.hasTransform ? entry.render : null;
+    },
+
+    forEachTransform(callback) {
+      for (const entry of remotes.values()) {
+        if (entry.hasTransform) callback(entry.render);
+      }
     },
 
     clear() {

@@ -111,6 +111,7 @@ export class SkyRig {
 
     this.sun = new THREE.DirectionalLight(SKY_PRESETS.day.sun, SKY_PRESETS.day.sunIntensity);
     this.sun.castShadow = this.shadows;
+    this.sun.shadow.autoUpdate = false;
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.camera.left = -260;
     this.sun.shadow.camera.right = 260;
@@ -184,7 +185,9 @@ export class SkyRig {
   }
 
   setTimeOfDay(hours: number): void {
-    this.timeHours = ((hours % 24) + 24) % 24;
+    const next = ((hours % 24) + 24) % 24;
+    if (next === this.timeHours) return;
+    this.timeHours = next;
     this.applyTimeOfDay();
   }
 
@@ -199,15 +202,27 @@ export class SkyRig {
   setQuality(quality: QualityLevel): void {
     if (quality === this.quality) return;
     this.quality = quality;
-    this.sun.castShadow = this.shadows && quality !== "low";
+    const mapSize = quality === "high" ? 2048 : 1024;
+    if (this.sun.shadow.mapSize.x !== mapSize) {
+      this.sun.shadow.mapSize.set(mapSize, mapSize);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+    }
+    this.applyTimeOfDay();
     this.clouds.visible = quality !== "low";
     this.stars.visible = quality !== "low";
     this.fireflies.visible = quality === "high";
   }
 
   setSeason(season: Season): void {
+    if (season === this.season) return;
     this.season = season;
     this.applyTimeOfDay();
+  }
+
+  /** Mark the baked sun shadow map for re-rendering on the next frame. */
+  refreshShadows(): void {
+    this.sun.shadow.needsUpdate = true;
   }
 
   update(elapsedSeconds: number): void {
@@ -216,6 +231,8 @@ export class SkyRig {
     const fireflySeason = this.season === "summer" || this.season === "spring" ? 1 : 0;
     this.firefliesMaterial.opacity = this.sample.night * fireflySeason * 0.85 * flicker;
     this.starsMaterial.opacity = this.sample.night;
+    this.stars.visible = this.quality !== "low" && this.sample.night > 0.02;
+    this.fireflies.visible = this.quality === "high" && this.firefliesMaterial.opacity > 0.03;
   }
 
   dispose(): void {
@@ -254,6 +271,9 @@ export class SkyRig {
     );
     this.sun.intensity = s.sunIntensity * (0.15 + daylight * 0.85);
     this.sun.color.copy(s.sunColor);
+    this.sun.visible = daylight > 0.02;
+    this.sun.castShadow = this.shadows && this.quality !== "low" && daylight > 0.02;
+    this.sun.shadow.needsUpdate = true;
 
     const moonAngle = sunAngle + Math.PI;
     const moonElevation = Math.max(0.12, Math.sin(moonAngle) * 0.8);
@@ -263,6 +283,7 @@ export class SkyRig {
       this.center.z - Math.sin(azimuth) * dist * 0.6,
     );
     this.moon.intensity = s.night * 0.45;
+    this.moon.visible = this.moon.intensity > 0.005;
 
     this.hemi.intensity = s.hemi;
     this.ambient.intensity = s.ambient;
