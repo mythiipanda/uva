@@ -61,9 +61,9 @@ export function buildVegetation(world: WorldSnapshot): VegetationSystem {
       list.push(tree);
     }
 
-    const trunkGeometry = new THREE.CylinderGeometry(0.16, 0.26, 2.6, 6);
+    const trunkGeometry = new THREE.CylinderGeometry(0.16, 0.26, 2.6, 4, 1, true);
     trunkGeometry.translate(0, 1.3, 0);
-    const canopyGeometry = new THREE.IcosahedronGeometry(1.9, 1);
+    const canopyGeometry = new THREE.IcosahedronGeometry(1.9, 0);
     canopyGeometry.scale(1, 1.15, 1);
     canopyGeometry.translate(0, 3.9, 0);
     disposables.push(trunkGeometry, canopyGeometry);

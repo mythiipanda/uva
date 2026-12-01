@@ -3,7 +3,7 @@ import { BRICK, CONCRETE, GLASS, ROOF_SLATE, TRIM_WHITE } from "../materials/pal
 import { colorRGB, type GeometrySink } from "../render/merge";
 import type { ChunkBuilder } from "./chunks";
 import { pushGableRoof, pushHipRoof, pushPolygonCap } from "./extrude";
-import { ensureCCW, hashString, polygonCentroid } from "./geo";
+import { ensureCCW, hashString, polygonCentroid, simplifyRing } from "./geo";
 
 const MATERIAL_COLORS: Record<WorldBuilding["material"], number> = {
   brick: BRICK,
@@ -32,27 +32,26 @@ export function pushBuilding(
   const [r, g, b] = buildingTint(building);
   const h = Math.max(1.5, building.height);
 
-  pushExtrudedWallsColored(solid, ring, 0, h, r, g, b);
-  pushPolygonCap(solid, ring, building.holes, h, building.roof === "flat" ? 0x4a4f57 : 0x2e3238);
+  const halfW = approximateHalfWidth(ring);
+  const epsilon = Math.min(0.5, Math.max(0.15, halfW * 0.04));
+  const simple = simplifyRing(ring, epsilon);
+  const holes = building.holes?.map((hole) => simplifyRing(hole, epsilon));
+
+  pushExtrudedWallsColored(solid, simple, 0, h, r, g, b);
+  const pitched = building.roof === "hipped" || building.roof === "custom" || building.roof === "gabled";
+  if (!pitched) {
+    pushPolygonCap(solid, simple, holes, h, building.roof === "flat" ? 0x4a4f57 : 0x2e3238);
+  }
 
   if (building.material === "brick" || building.material === "white" || building.kind === "landmark") {
-    pushExtrudedWallsColored(solid, ring, h - 0.45, h, 0.949, 0.929, 0.878, 0.07);
+    pushExtrudedWallsColored(solid, simple, h - 0.45, h, 0.949, 0.929, 0.878, 0.07);
   }
 
-  const halfW = approximateHalfWidth(ring);
   const rise = Math.min(halfW * 0.42, h * 0.45, 5.5);
   if (building.roof === "hipped" || building.roof === "custom") {
-    pushHipRoof(solid, ring, h, rise, ROOF_SLATE);
+    pushHipRoof(solid, simple, h, rise, ROOF_SLATE);
   } else if (building.roof === "gabled") {
-    pushGableRoof(solid, ring, h, rise, ROOF_SLATE, building.material === "brick" ? BRICK : TRIM_WHITE);
-  }
-
-  if (h > 4) {
-    const windows = chunks.sinkFor(centroid[0], centroid[1], "window");
-    pushExtrudedWallsColored(windows, ring, h * 0.4, h * 0.68, 0.24, 0.29, 0.35, -0.06);
-    if (h > 9) {
-      pushExtrudedWallsColored(windows, ring, h * 0.74, h * 0.86, 0.2, 0.25, 0.31, -0.06);
-    }
+    pushGableRoof(solid, simple, h, rise, ROOF_SLATE, building.material === "brick" ? BRICK : TRIM_WHITE);
   }
 }
 

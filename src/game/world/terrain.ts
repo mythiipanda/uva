@@ -18,6 +18,7 @@ import {
 import type { WorldMaterials } from "../render/materials";
 import type { ChunkBuilder } from "./chunks";
 import { pushPolygonCapTo } from "./extrude";
+import { simplifyPolyline, simplifyRing } from "./geo";
 import { pushFlatRibbonTo, pushWallStripTo } from "./ribbons";
 
 const AREA_COLORS: Record<WorldArea["kind"], number> = {
@@ -63,7 +64,9 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     const color = AREA_COLORS[area.kind] ?? PLAZA;
     const y = AREA_HEIGHTS[area.kind] ?? 0.04;
     const slot = area.kind === "water" ? "water" : "solid";
-    pushPolygonCapTo(area.outline, area.holes, y, color, (x, z) => chunks.sinkFor(x, z, slot));
+    const outline = simplifyRing(area.outline, 0.4);
+    const holes = area.holes?.map((hole) => simplifyRing(hole, 0.4));
+    pushPolygonCapTo(outline, holes, y, color, (x, z) => chunks.sinkFor(x, z, slot));
   }
 
   const colonnadeSpots: [number, number][] = [];
@@ -84,7 +87,9 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     }
     const slot = line.kind === "water" ? "water" : "solid";
     const y = line.kind === "road" ? 0.08 : line.kind === "water" ? 0.03 : 0.09;
-    pushFlatRibbonTo(line.points, line.width, y, LINE_COLORS[line.kind], (x, z) => chunks.sinkFor(x, z, slot));
+    const epsilon = Math.min(0.75, Math.max(0.3, line.width * 0.12));
+    const points = simplifyPolyline(line.points, epsilon);
+    pushFlatRibbonTo(points, line.width, y, LINE_COLORS[line.kind], (x, z) => chunks.sinkFor(x, z, slot));
   }
 
   if (colonnadeSpots.length > 0) {
@@ -141,7 +146,7 @@ let columnGeometry: THREE.CylinderGeometry | null = null;
 
 function buildColonnadeColumns(spots: [number, number][], materials: WorldMaterials): THREE.InstancedMesh {
   if (!columnGeometry) {
-    columnGeometry = new THREE.CylinderGeometry(0.16, 0.2, 3.05, 8);
+    columnGeometry = new THREE.CylinderGeometry(0.16, 0.2, 3.05, 6);
     columnGeometry.translate(0, 3.05 / 2, 0);
   }
   const white = materials.accent.clone();

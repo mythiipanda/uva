@@ -91,7 +91,7 @@ export class SkyRig {
       this.boundScene.fog = this.fog;
     }
 
-    const domeGeometry = new THREE.SphereGeometry(760, 28, 14);
+    const domeGeometry = new THREE.SphereGeometry(760, 20, 10);
     this.domeMaterial = new THREE.MeshBasicMaterial({
       color: SKY_PRESETS.day.sky,
       side: THREE.BackSide,
@@ -141,7 +141,7 @@ export class SkyRig {
     this.disposables.push(this.stars.geometry, this.starsMaterial);
     this.group.add(this.stars);
 
-    const cloudGeometry = new THREE.IcosahedronGeometry(18, 1);
+    const cloudGeometry = new THREE.IcosahedronGeometry(18, 0);
     cloudGeometry.scale(1.9, 0.5, 1.1);
     const cloudMaterial = new THREE.MeshLambertMaterial({
       color: 0xffffff,

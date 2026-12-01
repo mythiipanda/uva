@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { WorldSnapshot } from "../src/types/world";
 import { createCollisionSystem } from "../src/game/world/collision";
 import { createWorldRenderer, LANDMARK_OVERRIDE_IDS } from "../src/game/world";
+import { simplifyPolyline, simplifyRing } from "../src/game/world/geo";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 
 function testWorld(): WorldSnapshot {
@@ -111,6 +112,31 @@ describe("createWorldRenderer", () => {
     renderer.dispose();
     expect(renderer.group.children.length).toBe(0);
     renderer.update(0, "high", "summer");
+  });
+});
+
+describe("geometry simplification", () => {
+  it("drops collinear ring vertices but keeps corners", () => {
+    const ring: [number, number][] = [
+      [0, 0], [5, 0], [10, 0], [10, 10], [0, 10],
+    ];
+    const simplified = simplifyRing(ring, 0.4);
+    expect(simplified.length).toBeLessThan(ring.length);
+    expect(simplified).toContainEqual([10, 0]);
+    expect(simplified.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("never degenerates below three vertices", () => {
+    const triangle: [number, number][] = [[0, 0], [10, 0], [5, 8]];
+    expect(simplifyRing(triangle, 5)).toHaveLength(3);
+  });
+
+  it("preserves polyline endpoints while decimating the middle", () => {
+    const line: [number, number][] = [[0, 0], [1, 0.05], [2, -0.05], [3, 0], [10, 0]];
+    const simplified = simplifyPolyline(line, 0.3);
+    expect(simplified[0]).toEqual([0, 0]);
+    expect(simplified[simplified.length - 1]).toEqual([10, 0]);
+    expect(simplified.length).toBeLessThan(line.length);
   });
 });
 
