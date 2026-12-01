@@ -39,7 +39,14 @@ const SEASON_SUN_TILT: Record<Season, number> = {
 export class SkyRig {
   readonly group = new THREE.Group();
   private readonly dome: THREE.Mesh;
-  private readonly domeMaterial: THREE.MeshBasicMaterial;
+  private readonly domeMaterial: THREE.ShaderMaterial;
+  private readonly domeUniforms: {
+    topColor: { value: THREE.Color };
+    horizonColor: { value: THREE.Color };
+    sunDir: { value: THREE.Vector3 };
+    glowColor: { value: THREE.Color };
+    glowStrength: { value: number };
+  };
   private readonly sun: THREE.DirectionalLight;
   private readonly moon: THREE.DirectionalLight;
   private readonly hemi: THREE.HemisphereLight;
@@ -91,12 +98,44 @@ export class SkyRig {
       this.boundScene.fog = this.fog;
     }
 
-    const domeGeometry = new THREE.SphereGeometry(760, 20, 10);
-    this.domeMaterial = new THREE.MeshBasicMaterial({
-      color: SKY_PRESETS.day.sky,
+    const domeGeometry = new THREE.SphereGeometry(760, 24, 12);
+    this.domeUniforms = {
+      topColor: { value: new THREE.Color(SKY_PRESETS.day.sky) },
+      horizonColor: { value: new THREE.Color(SKY_PRESETS.day.fog) },
+      sunDir: { value: new THREE.Vector3(0, 1, 0) },
+      glowColor: { value: new THREE.Color(0xffcf9e) },
+      glowStrength: { value: 0 },
+    };
+    this.domeMaterial = new THREE.ShaderMaterial({
+      uniforms: this.domeUniforms,
       side: THREE.BackSide,
       fog: false,
       depthWrite: false,
+      vertexShader: /* glsl */ `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 topColor;
+        uniform vec3 horizonColor;
+        uniform vec3 sunDir;
+        uniform vec3 glowColor;
+        uniform float glowStrength;
+        varying vec3 vDir;
+        void main() {
+          float h = clamp(vDir.y, -0.05, 1.0);
+          float blend = clamp(1.0 - h * 2.6, 0.0, 1.0);
+          blend = blend * blend * (3.0 - 2.0 * blend);
+          vec3 col = mix(topColor, horizonColor, blend);
+          float s = max(dot(vDir, sunDir), 0.0);
+          s = s * s; s = s * s; s = s * s;
+          col += glowColor * s * glowStrength;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
     });
     this.dome = new THREE.Mesh(domeGeometry, this.domeMaterial);
     this.dome.name = "sky-dome";
@@ -288,7 +327,15 @@ export class SkyRig {
     this.hemi.intensity = s.hemi;
     this.ambient.intensity = s.ambient;
 
-    this.domeMaterial.color.copy(s.sky);
+    // Gradient dome: zenith takes the preset sky color, the horizon eases
+    // toward the fog color so the ground plane dissolves into haze.
+    this.domeUniforms.topColor.value.copy(s.sky);
+    this.domeUniforms.horizonColor.value.copy(s.fog);
+    this.tmpVec.copy(this.sun.position).sub(this.dome.position);
+    if (this.tmpVec.lengthSq() < 1) this.tmpVec.set(0, 1, 0);
+    this.domeUniforms.sunDir.value.copy(this.tmpVec.normalize());
+    this.domeUniforms.glowColor.value.copy(s.sunColor).lerp(this.tmpColorA.setHex(0xfff4e0), 0.4);
+    this.domeUniforms.glowStrength.value = daylight * 0.55;
     if (this.boundScene) {
       this.backgroundColor.copy(s.sky);
       this.boundScene.background = this.backgroundColor;

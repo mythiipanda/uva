@@ -1,5 +1,6 @@
 import type { Vec2 } from "@/types/world";
 import { colorRGB, pushQuad, type GeometrySink, type SinkResolver } from "../render/merge";
+import { hashGrid } from "./geo";
 
 export function pushFlatRibbon(
   sink: GeometrySink,
@@ -17,6 +18,7 @@ export function pushFlatRibbonTo(
   y: number,
   hex: number,
   sinkFor: SinkResolver,
+  tintSeed = 0,
 ): void {
   if (points.length < 2 || width <= 0) return;
   const half = width / 2;
@@ -39,14 +41,17 @@ export function pushFlatRibbonTo(
     const naz = normalsZ[i]!;
     const ncx = normalsX[i + 1]!;
     const ncz = normalsZ[i + 1]!;
+    const mx = (a[0] + c[0]) / 2;
+    const mz = (a[1] + c[1]) / 2;
+    const k = tintSeed === 0 ? 1 : 1 + (hashGrid(Math.floor(mx * 5 + tintSeed), Math.floor(mz * 5)) - 0.5) * 2 * 0.045;
     pushQuad(
-      sinkFor((a[0] + c[0]) / 2, (a[1] + c[1]) / 2),
+      sinkFor(mx, mz),
       a[0] + nax * half, y, a[1] + naz * half,
       c[0] + ncx * half, y, c[1] + ncz * half,
       c[0] - ncx * half, y, c[1] - ncz * half,
       a[0] - nax * half, y, a[1] - naz * half,
       0, 1, 0,
-      r, g, b,
+      r * k, g * k, b * k,
     );
   }
 }
