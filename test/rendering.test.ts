@@ -1,0 +1,153 @@
+import type * as THREE from "three";
+import { describe, expect, it } from "vitest";
+import type { WorldSnapshot } from "../src/types/world";
+import { createCollisionSystem } from "../src/game/world/collision";
+import { createWorldRenderer, LANDMARK_OVERRIDE_IDS } from "../src/game/world";
+import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
+
+function testWorld(): WorldSnapshot {
+  const world = emptyWorldSnapshot();
+  world.bounds = { minX: -400, minZ: -400, maxX: 400, maxZ: 400 };
+  world.buildings.push(
+    {
+      id: "rotunda",
+      footprint: [[-12, 40], [12, 40], [12, 64], [-12, 64]],
+      height: 20,
+      kind: "landmark",
+      roof: "dome",
+      material: "brick",
+      nameIndex: 0,
+      landmarkId: "rotunda",
+    },
+    {
+      id: "blocky-hall",
+      footprint: [[60, -80], [90, -80], [90, -50], [60, -50]],
+      height: 10,
+      kind: "academic",
+      roof: "hipped",
+      material: "brick",
+    },
+  );
+  world.lines.push({
+    id: "garden-wall",
+    points: [[-60, 0], [-60, 40]],
+    kind: "wall",
+    width: 0.6,
+  });
+  world.areas.push({
+    id: "quad",
+    outline: [[-20, -20], [20, -20], [20, 20], [-20, 20]],
+    kind: "grass",
+  });
+  world.points.push(
+    { id: "tree-a", position: [100, 100], kind: "tree" },
+    { id: "lamp-a", position: [30, 30], kind: "lamp" },
+    { id: "bench-a", position: [10, 10], kind: "bench" },
+  );
+  world.landmarks.push(
+    { id: "rotunda", name: "Rotunda", position: [0, 52], radius: 34, category: "core", description: "test" },
+    { id: "the-lawn", name: "The Lawn", position: [0, -95], radius: 110, category: "core", description: "test" },
+    { id: "beta-bridge", name: "Beta Bridge", position: [200, 200], radius: 30, category: "student-life", description: "test" },
+  );
+  world.stats = {
+    buildingCount: world.buildings.length,
+    lineCount: world.lines.length,
+    areaCount: world.areas.length,
+    pointCount: world.points.length,
+    treeCount: 1,
+  };
+  return world;
+}
+
+describe("createWorldRenderer", () => {
+  it("builds a populated group and reports stats", () => {
+    const renderer = createWorldRenderer(testWorld());
+    expect(renderer.group.name).toBe("world");
+    expect(renderer.group.children.length).toBeGreaterThan(3);
+    expect(renderer.stats.chunks).toBeGreaterThan(0);
+    expect(renderer.stats.triangles).toBeGreaterThan(0);
+    renderer.dispose();
+  });
+
+  it("creates landmark overrides once and skips generic extrusion for them", () => {
+    const renderer = createWorldRenderer(testWorld());
+    const found: THREE.Object3D[] = [];
+    renderer.group.traverse((object) => {
+      if (object.name === "landmark-rotunda") found.push(object);
+    });
+    expect(found.length).toBe(1);
+    expect(found[0]!.children.length).toBeGreaterThan(5);
+    expect(renderer.group.getObjectByName("landmark-the-lawn")).toBeTruthy();
+    expect(renderer.group.getObjectByName("landmark-beta-bridge")).toBeTruthy();
+    renderer.dispose();
+  });
+
+  it("exposes every required override id", () => {
+    for (const id of [
+      "rotunda",
+      "the-lawn",
+      "beta-bridge",
+      "memorial-to-enslaved-laborers",
+      "scott-stadium",
+      "john-paul-jones-arena",
+    ]) {
+      expect(LANDMARK_OVERRIDE_IDS).toContain(id);
+    }
+  });
+
+  it("supports day-night lighting through setTimeOfDay", () => {
+    const renderer = createWorldRenderer(testWorld());
+    renderer.setTimeOfDay(12);
+    renderer.update(1, "high", "summer");
+    renderer.setTimeOfDay(1);
+    renderer.update(2, "high", "summer");
+    renderer.setSeason("winter");
+    renderer.update(3, "low", "winter");
+    renderer.dispose();
+  });
+
+  it("disposes without errors and clears the group", () => {
+    const renderer = createWorldRenderer(testWorld());
+    renderer.dispose();
+    expect(renderer.group.children.length).toBe(0);
+    renderer.update(0, "high", "summer");
+  });
+});
+
+describe("createCollisionSystem", () => {
+  it("pushes a circle out of a building footprint", () => {
+    const collision = createCollisionSystem(testWorld());
+    const hits = collision.resolveCircle(0, 52, 0.6);
+    const rotunda = hits.find((h) => h.id === "rotunda");
+    expect(rotunda).toBeTruthy();
+    expect(rotunda!.depth).toBeGreaterThan(0.6);
+    const dir = Math.hypot(rotunda!.normalX, rotunda!.normalZ);
+    expect(dir).toBeCloseTo(1, 5);
+  });
+
+  it("resolves grazing contact with a wall line", () => {
+    const collision = createCollisionSystem(testWorld());
+    const hits = collision.resolveCircle(-59.5, 20, 0.5);
+    const wall = hits.find((h) => h.id.startsWith("garden-wall"));
+    expect(wall).toBeTruthy();
+    expect(wall!.normalX).toBeGreaterThan(0.5);
+  });
+
+  it("returns no hits in open space", () => {
+    const collision = createCollisionSystem(testWorld());
+    expect(collision.resolveCircle(150, 150, 0.5)).toEqual([]);
+  });
+
+  it("raycasts down onto roofs and ground", () => {
+    const collision = createCollisionSystem(testWorld());
+    expect(collision.raycastDown(0, 52, 30)).toBe(20);
+    expect(collision.raycastDown(150, 150, 30)).toBe(0);
+    expect(collision.raycastDown(75, -65, 30)).toBe(10);
+  });
+
+  it("disposes", () => {
+    const collision = createCollisionSystem(testWorld());
+    collision.dispose();
+    expect(collision.resolveCircle(0, 52, 0.6)).toEqual([]);
+  });
+});
