@@ -54,7 +54,19 @@ function isQuestProgress(value: unknown): value is QuestProgress {
   );
 }
 
-function isGameplay(value: unknown): value is PersistedGameplay {
+/** Version-2 gameplay shape: everything but the traditions layer. */
+interface PersistedGameplayV2 {
+  sevenAwakened: boolean;
+  bucketCompleted: string[];
+  paintsApplied: number;
+  saberTags: number;
+  saberComboBest: number;
+  emotesUsed: string[];
+  runsCompleted: string[];
+  eventsAttended: string[];
+}
+
+function isGameplayV2(value: unknown): value is PersistedGameplayV2 {
   if (!isRecord(value)) return false;
   return (
     typeof value.sevenAwakened === "boolean" &&
@@ -71,6 +83,15 @@ function isGameplay(value: unknown): value is PersistedGameplay {
   );
 }
 
+function isGameplay(value: unknown): value is PersistedGameplay {
+  if (!isRecord(value)) return false;
+  return (
+    isGameplayV2(value) &&
+    isStringArray(value.echoesFound) &&
+    isStringArray(value.traditionsHonored)
+  );
+}
+
 /** Version 1 shipped with only progress; gameplay fields fill from defaults. */
 function migrateFromV1(raw: Record<string, unknown>): PersistedSave | null {
   if (!isQuestProgress(raw.progress)) return null;
@@ -82,9 +103,21 @@ function migrateFromV1(raw: Record<string, unknown>): PersistedSave | null {
   };
 }
 
+/** Version 2 predates echoes and traditions; the new lists start empty. */
+function migrateFromV2(raw: Record<string, unknown>): PersistedSave | null {
+  if (!isQuestProgress(raw.progress) || !isGameplayV2(raw.gameplay)) return null;
+  return {
+    version: SAVE_VERSION,
+    savedAt: typeof raw.savedAt === "string" ? raw.savedAt : new Date(0).toISOString(),
+    progress: raw.progress,
+    gameplay: { ...raw.gameplay, echoesFound: [], traditionsHonored: [] },
+  };
+}
+
 function parseSave(raw: unknown): PersistedSave | null {
   if (!isRecord(raw)) return null;
   if (raw.version === 1) return migrateFromV1(raw);
+  if (raw.version === 2) return migrateFromV2(raw);
   if (raw.version !== SAVE_VERSION) return null;
   if (typeof raw.savedAt !== "string" || !isQuestProgress(raw.progress) || !isGameplay(raw.gameplay)) {
     return null;

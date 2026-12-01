@@ -86,7 +86,7 @@ export function createDiscObject(): THREE.Mesh {
 export function syncNpcObject(group: THREE.Group, npc: NpcState, elapsedSeconds: number): void {
   group.position.set(npc.x, 0, npc.z);
   group.rotation.y = npc.heading;
-  if (npc.kind === "walker" || npc.kind === "mascot") {
+  if (npc.kind === "walker" || npc.kind === "mascot" || npc.kind === "jogger") {
     group.position.y = Math.abs(Math.sin(npc.phase * 2 + elapsedSeconds)) * 0.06;
   }
   if (npc.activity === "sitting") {

@@ -1,9 +1,10 @@
 import type { GameClock } from "@/game/events/types";
 
-export type NpcKind = "walker" | "sitter" | "frisbee" | "singer" | "shuttle" | "mascot";
+export type NpcKind = "walker" | "sitter" | "frisbee" | "singer" | "shuttle" | "mascot" | "jogger";
 
 export type NpcActivity =
   | "walking"
+  | "jogging"
   | "sitting"
   | "playing"
   | "singing"

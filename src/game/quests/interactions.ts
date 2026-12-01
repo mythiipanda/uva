@@ -1,14 +1,17 @@
-import { isAfterDusk } from "@/game/events/clock";
+import { inHourRange, isAfterDusk } from "@/game/events/clock";
 import type { GameplayWorld } from "@/game/events/types";
 import { distance2D, resolveAnchor } from "@/game/events/world";
+import { TRADITIONS } from "./catalog";
 import { START_RADIUS, type ResolvedRun } from "./timed-runs";
 import type { InteractionDef, InteractionOffer, InteractionRegistry } from "./types";
 
 export const RUN_START_PREFIX = "run-start:";
+export const TRADITION_PREFIX = "tradition:";
 export const BETA_BRIDGE_INTERACTION = "beta-bridge";
 export const JEFFERSON_INTERACTION = "jefferson-statue";
 
-/** Build the default interactable set for a world: bridge, statue, run starts. */
+/** Build the default interactable set for a world: bridge, statue,
+ * tradition rituals, and run starts. */
 export function defaultInteractionDefs(
   world: GameplayWorld,
   runs: readonly ResolvedRun[],
@@ -32,6 +35,19 @@ export function defaultInteractionDefs(
       available: (view, clock) => view.secretStage === "dormant" && isAfterDusk(clock),
     },
   ];
+
+  for (const tradition of TRADITIONS) {
+    const hours = tradition.hours;
+    defs.push({
+      id: `${TRADITION_PREFIX}${tradition.id}`,
+      label: tradition.label,
+      position: resolveAnchor(world, tradition.anchor),
+      radius: tradition.radius,
+      available: (view, clock) =>
+        !view.traditionsHonored.includes(tradition.id) &&
+        (hours === undefined || inHourRange(clock.hourOfDay, hours[0], hours[1])),
+    });
+  }
 
   for (const run of runs) {
     defs.push({

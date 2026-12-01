@@ -112,6 +112,163 @@ export const SEVEN_MARKS: readonly SevenMarkDef[] = [
 
 export const MARK_COLLECT_RADIUS = 3.5;
 
+export interface EchoDef {
+  id: string;
+  name: string;
+  hint: string;
+  anchor: Anchor;
+}
+
+/**
+ * Grounds echoes: ten fragments of old-Grounds life the player hears by
+ * walking over them. Unlike the Seven marks they are always active and
+ * spread across the whole map, far beyond the Academical Village core.
+ * `at` fallbacks carry the real-world coordinates so sparse worlds still
+ * place the echoes correctly.
+ */
+export const ECHOES: readonly EchoDef[] = [
+  {
+    id: "echo-rotunda-sing",
+    name: "Rotunda Sing",
+    hint: "The welcome the first-years never forget.",
+    anchor: { landmarkId: "rotunda", at: [-8.7, 0.2], offset: [6, 4] },
+  },
+  {
+    id: "echo-newcomb",
+    name: "Newcomb Lunch Line",
+    hint: "Noon crowds still queue in spirit.",
+    anchor: { landmarkId: "newcomb-hall", at: [-284.4, 24.4], offset: [8, -6] },
+  },
+  {
+    id: "echo-corner",
+    name: "Corner Rally",
+    hint: "Game-day noise drifts up the block.",
+    anchor: { landmarkId: "the-corner", at: [314.9, -68.9], offset: [-12, 8] },
+  },
+  {
+    id: "echo-shannon",
+    name: "Midnight Oil",
+    hint: "Stacks of pages, a whispered deadline.",
+    anchor: { landmarkId: "shannon-library", at: [-164.3, 103.3], offset: [10, -10] },
+  },
+  {
+    id: "echo-memorial",
+    name: "Names in the Stone",
+    hint: "A ring of memory, spoken softly.",
+    anchor: { landmarkId: "memorial-to-enslaved-laborers", at: [166.7, -38.0], offset: [0, -18] },
+  },
+  {
+    id: "echo-madbowl",
+    name: "Mad Bowl Pickup",
+    hint: "Shirts vs. skins in the sunken field.",
+    anchor: { landmarkId: "madison-bowl", at: [102.1, 248.8] },
+  },
+  {
+    id: "echo-amp",
+    name: "Amphitheatre Chorus",
+    hint: "Pitch pipes tune under open sky.",
+    anchor: { landmarkId: "mcintire-amphitheatre", at: [-215.3, -240.3], offset: [0, 12] },
+  },
+  {
+    id: "echo-fralin",
+    name: "Gallery Light",
+    hint: "Quiet rooms, loud ideas.",
+    anchor: { landmarkId: "fralin-museum", at: [32.3, 293.8], offset: [8, 0] },
+  },
+  {
+    id: "echo-davenport",
+    name: "Davenport Doubleheader",
+    hint: "The crack of the bat off the Blue Ridge.",
+    anchor: { landmarkId: "davenport-field", at: [-931.1, 1109.4], offset: [0, -30] },
+  },
+  {
+    id: "echo-ohill",
+    name: "O-Hill Line",
+    hint: "The dining hall line that never quite ends.",
+    anchor: { landmarkId: "observatory-hill", at: [-1555.4, -12.2], offset: [20, 0] },
+  },
+];
+
+export const ECHO_COLLECT_RADIUS = 4;
+
+export interface TraditionDef {
+  id: string;
+  /** Interaction label shown at the prompt. */
+  label: string;
+  /** Title carried on the honored event. */
+  title: string;
+  anchor: Anchor;
+  radius: number;
+  /** Optional daily window [fromHour, toHour); ranges may wrap midnight. */
+  hours?: readonly [number, number];
+  /** Text toasted when the tradition is honored. */
+  toast: string;
+}
+
+/**
+ * Once-per-save environmental rituals scattered over Grounds. Each is a
+ * small time-windowed thing to do while wandering — the activity density
+ * that keeps exploration rewarding between quests.
+ */
+export const TRADITIONS: readonly TraditionDef[] = [
+  {
+    id: "corner-lunch",
+    label: "Grab lunch on The Corner",
+    title: "Corner Lunch",
+    anchor: { landmarkId: "the-corner", at: [314.9, -68.9], offset: [-20, 10] },
+    radius: 14,
+    hours: [9, 22],
+    toast: "A paper-wrapped lunch from The Corner. Worth the line.",
+  },
+  {
+    id: "ohill-sunset",
+    label: "Watch the O-Hill sunset",
+    title: "O-Hill Sunset",
+    anchor: { landmarkId: "observatory-hill", at: [-1555.4, -12.2] },
+    radius: 16,
+    hours: [17, 20.5],
+    toast: "The sun drops behind the mountains. O-Hill stays quiet.",
+  },
+  {
+    id: "davenport-nine",
+    label: "Catch an inning at Davenport",
+    title: "Davenport Inning",
+    anchor: { landmarkId: "davenport-field", at: [-931.1, 1109.4] },
+    radius: 18,
+    hours: [12, 19],
+    toast: "The crack of the bat echoes off the Blue Ridge.",
+  },
+  {
+    id: "madbowl-pickup",
+    label: "Join a Mad Bowl pickup game",
+    title: "Mad Bowl Pickup",
+    anchor: { landmarkId: "madison-bowl", at: [102.1, 248.8] },
+    radius: 16,
+    hours: [10, 21],
+    toast: "Shirts vs. skins until the lights come on.",
+  },
+  {
+    id: "memorial-names",
+    label: "Read the names at the Memorial",
+    title: "Names Remembered",
+    anchor: { landmarkId: "memorial-to-enslaved-laborers", at: [166.7, -38.0], offset: [0, -14] },
+    radius: 12,
+    toast: "You read the names. They are not forgotten.",
+  },
+  {
+    id: "fralin-visit",
+    label: "Visit The Fralin",
+    title: "Fralin Visit",
+    anchor: { landmarkId: "fralin-museum", at: [32.3, 293.8], offset: [6, -8] },
+    radius: 12,
+    hours: [10, 17],
+    toast: "Quiet galleries, loud ideas.",
+  },
+];
+
+/** Honoring this many traditions completes the tradition-keeper bucket. */
+export const TRADITION_KEEPER_COUNT = 4;
+
 export interface PaintDef {
   name: string;
   baseColor: string;
@@ -159,6 +316,10 @@ export const BUCKET_LIST: readonly BucketEntry[] = [
   { id: "gameday", title: "Hear the Scott Stadium crowd", hint: "Afternoons near the bowl." },
   { id: "explorer", title: "Discover six landmarks", hint: "Wander far." },
   { id: "sociable", title: "Use a quick emote", hint: "Say hi without words." },
+  { id: "first-echo", title: "Hear a Grounds echo", hint: "Something of the old Grounds still echoes out there." },
+  { id: "echo-hunter", title: "Hear every echo", hint: "Ten echoes hide across Grounds." },
+  { id: "tradition-keeper", title: "Honor four Grounds traditions", hint: "Live the Grounds the way students do." },
+  { id: "ground-strider", title: "Earn the Grounds stride", hint: "The echoes teach you the short ways." },
 ];
 
 export function isBucketComplete(id: string, view: QuestStateView): boolean {
@@ -187,6 +348,14 @@ export function isBucketComplete(id: string, view: QuestStateView): boolean {
       return view.discoveredLandmarks.length >= 6;
     case "sociable":
       return view.emotesUsed.length >= 1;
+    case "first-echo":
+      return view.echoesFound.length >= 1;
+    case "echo-hunter":
+      return view.echoesFound.length >= ECHOES.length;
+    case "tradition-keeper":
+      return view.traditionsHonored.length >= TRADITION_KEEPER_COUNT;
+    case "ground-strider":
+      return view.unlockedStride;
     default:
       return false;
   }

@@ -29,6 +29,12 @@ export interface QuestStateView {
   emotesUsed: readonly string[];
   runsCompleted: readonly string[];
   eventsAttended: readonly string[];
+  /** Grounds echoes heard so far. */
+  echoesFound: readonly string[];
+  /** Once-per-save traditions already honored. */
+  traditionsHonored: readonly string[];
+  /** Sprint-speed unlock granted for hearing every echo. */
+  unlockedStride: boolean;
 }
 
 export interface QuestContext {
@@ -60,6 +66,12 @@ export type GameplayEvent =
   | { type: "event-entered"; eventId: string; title: string }
   | { type: "event-exited"; eventId: string }
   | { type: "crowd-moment"; eventId: string; kind: string; index: number }
+  | { type: "echo-collected"; echoId: string; name: string; remaining: number }
+  | { type: "echoes-complete" }
+  | { type: "tradition-honored"; traditionId: string; title: string }
+  /** Transient hint that an undiscovered landmark is close; discovery
+   *  feedback for map/HUD surfaces, never persisted. */
+  | { type: "landmark-nearby"; landmarkId: string; name: string }
   | { type: "toast"; text: string; tone: "info" | "secret" | "warn" };
 
 export interface InteractionOffer {

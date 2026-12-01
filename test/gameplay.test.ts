@@ -286,7 +286,7 @@ describe("persistence", () => {
     const system = createPersistenceSystem({ storage, now: () => "2026-12-01T00:00:00Z" });
     const loaded = system.load();
     expect(loaded.source).toBe("migrated");
-    expect(loaded.save.version).toBe(2);
+    expect(loaded.save.version).toBe(3);
     expect(loaded.save.progress.bestTimesMs["homer-dash"]).toBe(42000);
     expect(loaded.save.gameplay.sevenAwakened).toBe(false);
   });
@@ -306,7 +306,7 @@ describe("persistence", () => {
   it("rejects saves with malformed fields instead of trusting them", () => {
     const storage = createMemoryStorage();
     const bad: PersistedSave = {
-      version: 2,
+      version: 3,
       savedAt: "now",
       progress: {
         discoveredLandmarks: "rotunda" as unknown as string[],
@@ -325,6 +325,8 @@ describe("persistence", () => {
         emotesUsed: [],
         runsCompleted: [],
         eventsAttended: [],
+        echoesFound: [],
+        traditionsHonored: [],
       },
     };
     storage.setItem("uva-simulator:save", JSON.stringify(bad));
@@ -352,7 +354,7 @@ describe("persistence", () => {
     quests.update(0.1, ctx(0, 52));
     quests.handleChatMessage("wahoowa");
     const { progress, gameplay } = quests.capture();
-    persistence.save({ version: 2, savedAt: "", progress, gameplay });
+    persistence.save({ version: 3, savedAt: "", progress, gameplay });
 
     const loaded = persistence.load();
     const restored = createQuestSystem(world);
@@ -407,7 +409,7 @@ describe("NPC scheduling", () => {
   it("scales walker density by hour", () => {
     const world = testWorld();
     const npcs = createNpcSystem(world, { rng: createSeededRng(42) });
-    npcs.update(0.016, npcCtx(0, -95, 12));
+    npcs.update(0.016, npcCtx(0, -95, 12.5));
     const dayWalkers = npcs.npcs.filter((n) => n.kind === "walker").length;
     expect(dayWalkers).toBe(14);
     npcs.update(0.016, npcCtx(0, -95, 3));

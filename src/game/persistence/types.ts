@@ -1,6 +1,6 @@
 import type { QuestProgress } from "../../types/game.js";
 
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 export const DEFAULT_SAVE_KEY = "uva-simulator:save";
 
 /** Gameplay progress beyond the shared QuestProgress contract. */
@@ -13,6 +13,8 @@ export interface PersistedGameplay {
   emotesUsed: string[];
   runsCompleted: string[];
   eventsAttended: string[];
+  echoesFound: string[];
+  traditionsHonored: string[];
 }
 
 /** Current on-disk save shape. */
@@ -54,6 +56,8 @@ export function defaultGameplay(): PersistedGameplay {
     emotesUsed: [],
     runsCompleted: [],
     eventsAttended: [],
+    echoesFound: [],
+    traditionsHonored: [],
   };
 }
 

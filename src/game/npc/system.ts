@@ -2,15 +2,21 @@ import { distance2D } from "@/game/events/world";
 import type { GameplayWorld } from "@/game/events/types";
 import type { Vec2 } from "@/types/world";
 import {
+  JOGGER_COUNT,
+  JOGGER_SPEED,
   MASCOT_SPEED,
   MASCOT_TAG_COOLDOWN_SECONDS,
+  RUSH_SPEED_FACTOR,
+  RUSH_WALKER_BONUS,
   SHUTTLE_DWELL_SECONDS,
   SHUTTLE_SPEED,
   TAGGED_SECONDS,
   WALKER_SPEED_MAX,
   WALKER_SPEED_MIN,
+  classRush,
   createSeededRng,
   frisbeeEnabled,
+  joggersEnabled,
   shuttleRunning,
   singersEnabled,
   sittersEnabled,
@@ -88,6 +94,18 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
       [-120, -160],
       [-120, 80],
     ];
+  })();
+
+  /** Joggers run a fixed ellipse that hugs the Lawn's long axis. */
+  const joggerRoute: Vec2[] = (() => {
+    const points: Vec2[] = [];
+    const rx = lawn.radius * 0.55;
+    const rz = lawn.radius * 0.9;
+    for (let i = 0; i < 10; i += 1) {
+      const angle = (i / 10) * Math.PI * 2;
+      points.push([lawn.position[0] + Math.cos(angle) * rx, lawn.position[1] + Math.sin(angle) * rz]);
+    }
+    return points;
   })();
 
   function makeNpc(kind: NpcKind, x: number, z: number, heading: number, speed: number, activity: NpcState["activity"], groupId?: string): InternalNpc {
@@ -170,6 +188,17 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
     npc.waypointIndex = 1;
   }
 
+  function spawnJoggers(ctx: NpcContext): void {
+    if (npcs.some((n) => n.kind === "jogger")) return;
+    if (!nearPlayer(lawn.position, ctx, cullRadius)) return;
+    for (let i = 0; i < JOGGER_COUNT; i += 1) {
+      const startIndex = (i * 3) % joggerRoute.length;
+      const start = joggerRoute[startIndex] ?? [0, 0];
+      const npc = makeNpc("jogger", start[0], start[1], 0, JOGGER_SPEED, "jogging");
+      npc.waypointIndex = (startIndex + 1) % joggerRoute.length;
+    }
+  }
+
   function spawnMascot(ctx: NpcContext): void {
     const angle = rng() * Math.PI * 2;
     const dist = 40 + rng() * 50;
@@ -183,24 +212,31 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
     );
   }
 
-  function moveToward(npc: InternalNpc, tx: number, tz: number, dt: number): boolean {
+  function moveToward(npc: InternalNpc, tx: number, tz: number, dt: number, speedScale = 1): boolean {
     const dx = tx - npc.x;
     const dz = tz - npc.z;
     const dist = Math.hypot(dx, dz);
     if (dist < 0.05) return true;
     npc.heading = Math.atan2(dx, dz);
-    const step = Math.min(dist, npc.speed * dt);
+    const step = Math.min(dist, npc.speed * speedScale * dt);
     npc.x += (dx / dist) * step;
     npc.z += (dz / dist) * step;
-    npc.phase += dt * 4;
+    npc.phase += dt * 4 * speedScale;
     return dist <= 0.6;
   }
 
-  function updateWalker(npc: InternalNpc, dt: number): void {
-    if (npc.targetX === undefined || npc.targetZ === undefined || moveToward(npc, npc.targetX, npc.targetZ, dt)) {
+  function updateWalker(npc: InternalNpc, dt: number, speedScale: number): void {
+    if (npc.targetX === undefined || npc.targetZ === undefined || moveToward(npc, npc.targetX, npc.targetZ, dt, speedScale)) {
       const target = randomWalkTarget();
       npc.targetX = target[0];
       npc.targetZ = target[1];
+    }
+  }
+
+  function updateJogger(npc: InternalNpc, dt: number): void {
+    const target = joggerRoute[(npc.waypointIndex ?? 0) % joggerRoute.length] ?? [0, 0];
+    if (moveToward(npc, target[0], target[1], dt)) {
+      npc.waypointIndex = ((npc.waypointIndex ?? 0) + 1) % joggerRoute.length;
     }
   }
 
@@ -265,18 +301,24 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
     }
   }
 
+  function desiredWalkerCount(clock: NpcContext["clock"]): number {
+    return targetWalkers(clock) + (classRush(clock) ? RUSH_WALKER_BONUS : 0);
+  }
+
   function cullAndCap(ctx: NpcContext): void {
-    const desiredWalkers = targetWalkers(ctx.clock);
+    const desiredWalkers = desiredWalkerCount(ctx.clock);
     const sittersOn = sittersEnabled(ctx.clock);
     const frisbeeOn = frisbeeEnabled(ctx.clock);
     const singersOn = singersEnabled(ctx.clock);
+    const joggersOn = joggersEnabled(ctx.clock);
     for (let i = npcs.length - 1; i >= 0; i -= 1) {
       const npc = npcs[i];
       if (!npc || npc.kind === "shuttle") continue;
       const offShift =
         (npc.kind === "sitter" && !sittersOn) ||
         (npc.kind === "frisbee" && !frisbeeOn) ||
-        (npc.kind === "singer" && !singersOn);
+        (npc.kind === "singer" && !singersOn) ||
+        (npc.kind === "jogger" && !joggersOn);
       const far = distance2D(npc.x, npc.z, ctx.playerX, ctx.playerZ) > cullRadius;
       const doneFleeing = npc.activity === "fleeing" && (npc.tagTimer ?? 0) <= 0;
       if (far || offShift || doneFleeing) {
@@ -313,7 +355,7 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
   function update(dt: number, ctx: NpcContext): void {
     mascotRespawnTimer = Math.max(0, mascotRespawnTimer - dt);
 
-    const desiredWalkers = targetWalkers(ctx.clock);
+    const desiredWalkers = desiredWalkerCount(ctx.clock);
     let walkers = npcs.filter((n) => n.kind === "walker").length;
     while (walkers < desiredWalkers) {
       spawnWalker(ctx);
@@ -322,6 +364,7 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
     if (sittersEnabled(ctx.clock)) spawnSitters(ctx);
     if (frisbeeEnabled(ctx.clock)) spawnFrisbee(ctx);
     if (singersEnabled(ctx.clock)) spawnSingers(ctx);
+    if (joggersEnabled(ctx.clock)) spawnJoggers(ctx);
     spawnShuttle();
 
     const mascots = npcs.filter((n) => n.kind === "mascot" && n.activity !== "fleeing").length;
@@ -329,8 +372,10 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
       spawnMascot(ctx);
     }
 
+    const walkerSpeed = classRush(ctx.clock) ? RUSH_SPEED_FACTOR : 1;
     for (const npc of npcs) {
-      if (npc.kind === "walker") updateWalker(npc, dt);
+      if (npc.kind === "walker") updateWalker(npc, dt, walkerSpeed);
+      else if (npc.kind === "jogger") updateJogger(npc, dt);
       else if (npc.kind === "shuttle") updateShuttle(npc, dt, ctx);
       else if (npc.kind === "mascot") updateMascot(npc, dt, ctx);
       else npc.phase += dt;

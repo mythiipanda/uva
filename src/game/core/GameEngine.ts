@@ -578,6 +578,9 @@ export class GameEngine {
           if (event.unlock === "glide") this.controller?.setGlideUnlocked(true);
           else this.foamSaberUnlocked = true;
           break;
+        case "echoes-complete":
+          this.controller?.setStrideUnlocked(true);
+          break;
         case "emote":
           this.controller?.playEmote("wave");
           break;
@@ -614,6 +617,7 @@ export class GameEngine {
   private applyUnlocks(view: QuestStateView): void {
     this.foamSaberUnlocked = view.unlockedFoamSaber;
     this.controller?.setGlideUnlocked(view.unlockedGlide);
+    this.controller?.setStrideUnlocked(view.unlockedStride);
   }
 
   /** Connects only while online mode is wanted, the world is loaded, and the
