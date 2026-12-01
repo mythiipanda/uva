@@ -21,7 +21,9 @@ export interface CollisionHit {
 }
 
 export interface CollisionSystem extends DisposableSystem {
-  resolveCircle(x: number, z: number, radius: number): CollisionHit[];
+  /** `feetY` lets a collider stop blocking once the mover is already at or
+   * above its top surface, so rooftops and wall crowns stay walkable. */
+  resolveCircle(x: number, z: number, radius: number, feetY?: number): CollisionHit[];
   raycastDown(x: number, z: number, fromY: number): number | null;
 }
 

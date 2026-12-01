@@ -38,7 +38,12 @@ const POSE_TARGETS: Record<AvatarAnimation, PoseChannels> = {
   glide: { legSwing: 0.08, armSwing: 0, legLift: 0.35, armRaise: 0.15, armSpread: 1.35, lean: 0.62, bob: 0, sit: 0, breathe: 0 },
   wave: { legSwing: 0, armSwing: 0.08, legLift: 0, armRaise: 0, armSpread: 0.1, lean: 0, bob: 0, sit: 0, breathe: 1 },
   ride: { legSwing: 0, armSwing: 0, legLift: -1.05, armRaise: 0.5, armSpread: 0.12, lean: 0.24, bob: 0.4, sit: 1, breathe: 0 },
+  roll: { legSwing: 0.25, armSwing: 0.1, legLift: 1.0, armRaise: 0.55, armSpread: 0.2, lean: 0.9, bob: 0, sit: 0.6, breathe: 0 },
 };
+
+/** Matches MovementTuning.rollDuration: the tuck swings forward and back
+ * once per roll so the rig reads as a somersault without clipping ground. */
+const ROLL_SECONDS = 0.55;
 
 const HIP_HEIGHT = 0.86;
 const BLEND_RATE = 11;
@@ -174,6 +179,7 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
   const current: PoseChannels = { ...POSE_TARGETS.idle };
   let stridePhase = 0;
   let clockSeconds = 0;
+  let rollPhase = 0;
   let firstPerson = false;
 
   const applyChannels = (animation: AvatarAnimation): void => {
@@ -196,6 +202,8 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
       clockSeconds += dt;
       const animation = transform.animation;
       applyChannels(animation);
+      if (animation === "roll") rollPhase = Math.min(1, rollPhase + dt / ROLL_SECONDS);
+      else rollPhase = 0;
 
       const blend = Math.min(1, BLEND_RATE * dt);
       current.legSwing += (goal.legSwing - current.legSwing) * blend;
@@ -226,6 +234,7 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
       armR.rotation.x = stride * current.armSwing - (animation === "wave" ? 2.5 : current.armRaise * 2.4);
       armR.rotation.z = animation === "wave" ? -0.5 + wave * 0.45 : current.armSpread;
 
+      hips.rotation.x = Math.sin(rollPhase * Math.PI) * 1.05;
       torso.rotation.x = current.lean;
       torso.position.y = 0.06 - current.sit * 0.16;
       torso.scale.y = 1 + breathe * 0.015 * current.breathe;

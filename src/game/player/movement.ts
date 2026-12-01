@@ -24,6 +24,23 @@ export interface MovementTuning {
   grappleSpeed: number;
   grappleArriveDistance: number;
   grappleExitBoost: number;
+  rollThreshold: number;
+  rollDuration: number;
+  rollBoost: number;
+  rollMaxSpeed: number;
+  rollSteer: number;
+  mantleReach: number;
+  mantleProbe: number;
+  mantleDuration: number;
+  mantleCooldown: number;
+  mantleExitSpeed: number;
+  mantleMaxRise: number;
+  flowCap: number;
+  flowHopGain: number;
+  flowHopWindow: number;
+  flowLandFactor: number;
+  flowDecaySprint: number;
+  flowDecayIdle: number;
   radius: number;
   height: number;
   stepHeight: number;
@@ -48,6 +65,23 @@ export const DEFAULT_TUNING: MovementTuning = {
   grappleSpeed: 15,
   grappleArriveDistance: 1.6,
   grappleExitBoost: 4.5,
+  rollThreshold: 14.5,
+  rollDuration: 0.55,
+  rollBoost: 1.06,
+  rollMaxSpeed: 11.5,
+  rollSteer: 2.6,
+  mantleReach: 2.7,
+  mantleProbe: 0.6,
+  mantleDuration: 0.3,
+  mantleCooldown: 0.4,
+  mantleExitSpeed: 3.2,
+  mantleMaxRise: 4,
+  flowCap: 3.4,
+  flowHopGain: 0.75,
+  flowHopWindow: 0.16,
+  flowLandFactor: 0.5,
+  flowDecaySprint: 0.5,
+  flowDecayIdle: 5,
   radius: 0.36,
   height: 1.7,
   stepHeight: 0.55,
@@ -80,6 +114,21 @@ export interface MovementState {
   grappleX: number;
   grappleY: number;
   grappleZ: number;
+  rollTime: number;
+  rollDirX: number;
+  rollDirZ: number;
+  rollSpeed: number;
+  mantleT: number;
+  mantleFromX: number;
+  mantleFromY: number;
+  mantleFromZ: number;
+  mantleToX: number;
+  mantleToY: number;
+  mantleToZ: number;
+  mantleCooldown: number;
+  flow: number;
+  flowStreak: number;
+  flowWindow: number;
 }
 
 export interface SpawnPoint {
@@ -110,6 +159,21 @@ export function createMovementState(spawn: SpawnPoint): MovementState {
     grappleX: 0,
     grappleY: 0,
     grappleZ: 0,
+    rollTime: 0,
+    rollDirX: 0,
+    rollDirZ: -1,
+    rollSpeed: 0,
+    mantleT: 0,
+    mantleFromX: 0,
+    mantleFromY: 0,
+    mantleFromZ: 0,
+    mantleToX: 0,
+    mantleToY: 0,
+    mantleToZ: 0,
+    mantleCooldown: 0,
+    flow: 0,
+    flowStreak: 0,
+    flowWindow: 0,
   };
 }
 
@@ -166,7 +230,7 @@ export function turnToward(current: number, target: number, maxDelta: number): n
 
 export function resolveHorizontalCollisions(state: MovementState, collision: CollisionSystem, radius: number): void {
   for (let iteration = 0; iteration < 3; iteration += 1) {
-    const hits = collision.resolveCircle(state.x, state.z, radius);
+    const hits = collision.resolveCircle(state.x, state.z, radius, state.y);
     if (hits.length === 0) return;
     for (const hit of hits) {
       state.x += hit.normalX * hit.depth;
@@ -188,6 +252,50 @@ export function probeGround(state: MovementState, collision: CollisionSystem, st
   return ground;
 }
 
+/** Probes just ahead of an airborne mover for a crown within mantle range.
+ * Requires a committed push toward the ledge so brushing a wall sideways
+ * never yanks the player up it. */
+function tryStartMantle(
+  state: MovementState,
+  input: SubstepInput,
+  collision: CollisionSystem,
+  tuning: MovementTuning,
+): void {
+  if (state.mantleCooldown > 0 || state.vy > tuning.mantleMaxRise) return;
+  const hSpeed = Math.hypot(state.vx, state.vz);
+  const wishMag = Math.hypot(input.wishX, input.wishZ);
+  let dirX = 0;
+  let dirZ = 0;
+  if (hSpeed > 1.2) {
+    dirX = state.vx / hSpeed;
+    dirZ = state.vz / hSpeed;
+  } else if (wishMag > 0.3) {
+    dirX = input.wishX / wishMag;
+    dirZ = input.wishZ / wishMag;
+  } else {
+    return;
+  }
+  if (input.wishX * dirX + input.wishZ * dirZ < 0.2) return;
+  const px = state.x + dirX * (tuning.radius + tuning.mantleProbe);
+  const pz = state.z + dirZ * (tuning.radius + tuning.mantleProbe);
+  const ledge = collision.raycastDown(px, pz, state.y + tuning.mantleReach);
+  if (ledge === null) return;
+  const rise = ledge - state.y;
+  if (rise <= tuning.stepHeight || rise > tuning.mantleReach + 0.6) return;
+  state.mantleT = 0;
+  state.mantleFromX = state.x;
+  state.mantleFromY = state.y;
+  state.mantleFromZ = state.z;
+  state.mantleToX = px;
+  state.mantleToY = ledge;
+  state.mantleToZ = pz;
+  state.vx = 0;
+  state.vy = 0;
+  state.vz = 0;
+  state.grounded = false;
+  state.mode = "mantling";
+}
+
 export function stepSubstep(
   state: MovementState,
   input: SubstepInput,
@@ -199,8 +307,24 @@ export function stepSubstep(
   switch (state.mode) {
     case "grounded":
     case "riding": {
-      state.vx = approach(state.vx, input.wishX * input.speed, input.acceleration * dt);
-      state.vz = approach(state.vz, input.wishZ * input.speed, input.acceleration * dt);
+      if (state.rollTime > 0) {
+        state.rollTime = Math.max(0, state.rollTime - dt);
+        const wishMag = Math.hypot(input.wishX, input.wishZ);
+        if (wishMag > 0.25) {
+          const dirAngle = Math.atan2(state.rollDirZ, state.rollDirX);
+          const wishAngle = Math.atan2(input.wishZ, input.wishX);
+          const next = turnToward(dirAngle, wishAngle, tuning.rollSteer * dt);
+          state.rollDirX = Math.cos(next);
+          state.rollDirZ = Math.sin(next);
+        }
+        const ease = 0.45 + 0.55 * (state.rollTime / tuning.rollDuration);
+        const target = state.rollSpeed * ease;
+        state.vx = approach(state.vx, state.rollDirX * target, input.acceleration * 1.5 * dt);
+        state.vz = approach(state.vz, state.rollDirZ * target, input.acceleration * 1.5 * dt);
+      } else {
+        state.vx = approach(state.vx, input.wishX * input.speed, input.acceleration * dt);
+        state.vz = approach(state.vz, input.wishZ * input.speed, input.acceleration * dt);
+      }
       state.vy = 0;
       state.x += state.vx * dt;
       state.z += state.vz * dt;
@@ -210,6 +334,7 @@ export function stepSubstep(
         state.grounded = false;
         state.mode = "jumping";
         state.coyote = tuning.coyoteTime;
+        state.rollTime = 0;
         events.leftGround = true;
       } else {
         state.y = ground;
@@ -227,7 +352,10 @@ export function stepSubstep(
       state.y += state.vy * dt;
       state.z += state.vz * dt;
       resolveHorizontalCollisions(state, collision, tuning.radius);
-      tryLand(state, collision, tuning, input.groundMode, events);
+      tryStartMantle(state, input, collision, tuning);
+      if (state.mode === "jumping") {
+        tryLand(state, collision, tuning, input.groundMode, events);
+      }
       break;
     }
     case "gliding": {
@@ -242,7 +370,33 @@ export function stepSubstep(
       state.y += state.vy * dt;
       state.z += state.vz * dt;
       resolveHorizontalCollisions(state, collision, tuning.radius);
-      tryLand(state, collision, tuning, input.groundMode, events);
+      tryStartMantle(state, input, collision, tuning);
+      if (state.mode === "gliding") {
+        tryLand(state, collision, tuning, input.groundMode, events);
+      }
+      break;
+    }
+    case "mantling": {
+      state.mantleT += dt / tuning.mantleDuration;
+      const t = Math.min(1, state.mantleT);
+      const ease = 1 - (1 - t) * (1 - t);
+      state.x = state.mantleFromX + (state.mantleToX - state.mantleFromX) * ease;
+      state.y = state.mantleFromY + (state.mantleToY - state.mantleFromY) * ease;
+      state.z = state.mantleFromZ + (state.mantleToZ - state.mantleFromZ) * ease;
+      state.vx = 0;
+      state.vy = 0;
+      state.vz = 0;
+      if (state.mantleT >= 1) {
+        const dx = state.mantleToX - state.mantleFromX;
+        const dz = state.mantleToZ - state.mantleFromZ;
+        const d = Math.hypot(dx, dz) || 1;
+        state.vx = (dx / d) * tuning.mantleExitSpeed;
+        state.vz = (dz / d) * tuning.mantleExitSpeed;
+        state.grounded = true;
+        state.groundY = state.mantleToY;
+        state.mantleCooldown = tuning.mantleCooldown;
+        state.mode = input.groundMode;
+      }
       break;
     }
     case "grappling": {

@@ -3,7 +3,7 @@ import { createCameraRig, type CameraRig } from "@/game/camera";
 import type { GameClock } from "@/game/events";
 import { createKeyboardMouseInput, createInputFrame, createVirtualJoystick, type KeyboardMouseInput, type VirtualJoystick } from "@/game/input";
 import { createDiscObject, createNpcObject, syncNpcObject, type NpcContext, type NpcState } from "@/game/npc";
-import { createAvatar, createFlatCollision, createInteractionRegistry, createPlayerController, type AvatarHandle, type PlayerController } from "@/game/player";
+import { buildSkylineHitches, createAvatar, createFlatCollision, createInteractionRegistry, createPlayerController, type AvatarHandle, type PlayerController, type SkylineHitch } from "@/game/player";
 import { BETA_BRIDGE_PAINTS, type GameplayEvent, type QuestContext, type QuestStateView } from "@/game/quests";
 import { createCollisionSystem, createWorldRenderer, type WorldRenderer } from "@/game/world";
 import {
@@ -114,6 +114,8 @@ export class GameEngine {
   private readonly interactions = createInteractionRegistry();
   private offerSignature = "";
   private offerTimer = 0;
+  private skylineHitches: SkylineHitch[] = [];
+  private readonly mechanicToasts = new Set<string>();
   private readonly gameClock: GameClock = { hourOfDay: 12, season: "autumn" };
   private readonly gameplayCtx: QuestContext = { playerX: 0, playerZ: 0, clock: this.gameClock };
   private readonly npcCtx: NpcContext = { playerX: 0, playerZ: 0, clock: this.gameClock, foamSaberUnlocked: false };
@@ -183,12 +185,20 @@ export class GameEngine {
       spawn: { x: -40, z: -60, yaw: -2.55 },
       glideUnlocked: false,
       interactions: this.interactions,
-      grapplePoints: [{ id: "rotunda-roof", x: -8.7, y: 19, z: 0.25, radius: 8 }],
       onEvent: (event) => {
         if (event.type === "interaction-available") this.emit({ type: "interaction-available", id: event.id, label: event.label });
         else if (event.type === "interaction-cleared") this.emit({ type: "interaction-cleared" });
         else if (event.type === "interact") this.handleInteract(event.id);
         else if (event.type === "primary-action") this.handlePrimaryAction();
+        else if (event.type === "landed") this.onLandedEffect(event.fallSpeed);
+        else if (event.type === "rolled") {
+          this.rig?.impulse(this.settings.reducedMotion ? 0.1 : 0.35);
+          this.cheerOnce("cavalier-roll", "Cavalier roll — tucked out of the fall");
+        }
+        else if (event.type === "flow-streak" && event.count === 3) this.cheerOnce("wahoo-flow", "Wahoo flow — stride on stride");
+        else if (event.type === "mode-changed" && event.mode === "mantling") {
+          this.cheerOnce("garden-vault", "Garden vault — over the serpentine wall");
+        }
       },
     });
     this.avatar = createAvatar(this.customization);
@@ -457,6 +467,8 @@ export class GameEngine {
     this.bridgeObject = null;
     this.interactions.clear();
     this.offerSignature = "";
+    this.skylineHitches = [];
+    this.mechanicToasts.clear();
     this.systems?.render.dispose();
     this.systems?.collision.dispose();
     if (this.renderer) {
@@ -524,6 +536,8 @@ export class GameEngine {
       const collision = createCollisionSystem(world);
       this.scene.add(render.group);
       this.systems = { world, render, collision };
+      this.skylineHitches = buildSkylineHitches(world);
+      this.controller?.setGrapplePoints(this.skylineHitches);
       this.controller?.teleport(-40, -60, -2.55);
 
       const gameplay = createGameplayRuntime(world);
@@ -601,11 +615,31 @@ export class GameEngine {
   private handleInteract(id: string): void {
     const gameplay = this.gameplay;
     if (!gameplay || !this.controller) return;
+    if (id.startsWith("skyline:")) {
+      const hitch = this.skylineHitches.find((h) => h.id === id);
+      if (hitch && this.controller.beginGrapple(hitch)) {
+        this.rig?.impulse(this.settings.reducedMotion ? 0.1 : 0.4);
+        this.cheerOnce(`hitch:${hitch.landmarkId}`, `Skyline ride to ${hitch.name}`);
+      }
+      return;
+    }
     const ctx = this.gameplayCtx;
     ctx.playerX = this.controller.transform.x;
     ctx.playerZ = this.controller.transform.z;
     this.dispatchGameplay(gameplay.interact(id, ctx));
     this.offerTimer = OFFER_REFRESH_SECONDS;
+  }
+
+  private onLandedEffect(fallSpeed: number): void {
+    const strength = Math.min(1, Math.max(0, (fallSpeed - 8) / 18));
+    if (strength <= 0) return;
+    this.rig?.impulse(this.settings.reducedMotion ? strength * 0.25 : strength);
+  }
+
+  private cheerOnce(key: string, text: string): void {
+    if (this.mechanicToasts.has(key)) return;
+    this.mechanicToasts.add(key);
+    this.dispatchGameplay([{ type: "toast", text, tone: "info" }]);
   }
 
   private handlePrimaryAction(): void {
@@ -691,13 +725,19 @@ export class GameEngine {
   private syncInteractionOffers(): void {
     const gameplay = this.gameplay;
     if (!gameplay || !this.controller) return;
-    const offers = gameplay.offers(this.controller.transform.x, this.controller.transform.z, this.gameClock);
-    const signature = offers.map((offer) => offer.id).join("|");
+    const px = this.controller.transform.x;
+    const pz = this.controller.transform.z;
+    const offers = gameplay.offers(px, pz, this.gameClock);
+    const hitches = this.skylineHitches.filter((h) => Math.hypot(h.x - px, h.z - pz) <= h.radius);
+    const signature = offers.map((offer) => offer.id).concat(hitches.map((h) => h.id)).join("|");
     if (signature === this.offerSignature) return;
     this.offerSignature = signature;
     this.interactions.clear();
     for (const offer of offers) {
       this.interactions.add({ id: offer.id, label: offer.label, x: offer.x, z: offer.z, radius: offer.radius });
+    }
+    for (const hitch of hitches) {
+      this.interactions.add({ id: hitch.id, label: hitch.label, x: hitch.x, z: hitch.z, radius: hitch.radius });
     }
   }
 

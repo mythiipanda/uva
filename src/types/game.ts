@@ -1,7 +1,7 @@
 import type { GameplayEvent } from "../game/quests/types.js";
 
 export type AppMode = "boot" | "menu" | "playing" | "paused" | "customizing" | "map";
-export type MovementMode = "grounded" | "jumping" | "gliding" | "grappling" | "riding";
+export type MovementMode = "grounded" | "jumping" | "gliding" | "grappling" | "riding" | "mantling";
 export type Season = "spring" | "summer" | "autumn" | "winter";
 export type QualityLevel = "low" | "medium" | "high";
 export type NetworkStatus = "offline" | "connecting" | "online" | "degraded";
@@ -21,7 +21,7 @@ export interface PlayerTransform {
   yaw: number;
   pitch: number;
   movementMode: MovementMode;
-  animation: "idle" | "walk" | "run" | "jump" | "glide" | "wave" | "ride";
+  animation: "idle" | "walk" | "run" | "jump" | "glide" | "wave" | "ride" | "roll";
 }
 
 export interface QuestProgress {
