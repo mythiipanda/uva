@@ -1,0 +1,59 @@
+export type AppMode = "boot" | "menu" | "playing" | "paused" | "customizing" | "map";
+export type MovementMode = "grounded" | "jumping" | "gliding" | "grappling" | "riding";
+export type Season = "spring" | "summer" | "autumn" | "winter";
+export type QualityLevel = "low" | "medium" | "high";
+
+export interface PlayerCustomization {
+  displayName: string;
+  skinTone: string;
+  shirtColor: string;
+  pantsColor: string;
+  hat: "none" | "cap" | "beanie" | "cavalier";
+}
+
+export interface PlayerTransform {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  movementMode: MovementMode;
+  animation: "idle" | "walk" | "run" | "jump" | "glide" | "wave" | "ride";
+}
+
+export interface QuestProgress {
+  discoveredLandmarks: string[];
+  foundSevenMarks: string[];
+  unlockedGlide: boolean;
+  unlockedFoamSaber: boolean;
+  bestTimesMs: Record<string, number>;
+  betaBridgePaintIndex: number;
+}
+
+export interface GameSettings {
+  quality: QualityLevel;
+  season: Season;
+  timeOfDay: "live" | "dawn" | "day" | "sunset" | "night";
+  sound: boolean;
+  reducedMotion: boolean;
+  firstPerson: boolean;
+}
+
+export type GameEvent =
+  | { type: "mode-changed"; mode: AppMode }
+  | { type: "landmark-discovered"; landmarkId: string; name: string }
+  | { type: "quest-updated" }
+  | { type: "interaction-available"; id: string; label: string }
+  | { type: "interaction-cleared" }
+  | { type: "network-status"; status: "offline" | "connecting" | "online" | "degraded" }
+  | { type: "fps-sample"; fps: number; frameMs: number };
+
+export interface GameSnapshot {
+  mode: AppMode;
+  movementMode: MovementMode;
+  player: PlayerTransform;
+  settings: GameSettings;
+  progress: QuestProgress;
+  nearbyPlace?: string;
+  onlineCount: number;
+}
