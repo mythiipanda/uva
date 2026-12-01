@@ -5,6 +5,7 @@ export type {
   DiscState,
   NpcActivity,
   NpcContext,
+  NpcEvent,
   NpcKind,
   NpcState,
   NpcSystem,

@@ -286,7 +286,7 @@ describe("persistence", () => {
     const system = createPersistenceSystem({ storage, now: () => "2026-12-01T00:00:00Z" });
     const loaded = system.load();
     expect(loaded.source).toBe("migrated");
-    expect(loaded.save.version).toBe(3);
+    expect(loaded.save.version).toBe(4);
     expect(loaded.save.progress.bestTimesMs["homer-dash"]).toBe(42000);
     expect(loaded.save.gameplay.sevenAwakened).toBe(false);
   });
@@ -306,7 +306,7 @@ describe("persistence", () => {
   it("rejects saves with malformed fields instead of trusting them", () => {
     const storage = createMemoryStorage();
     const bad: PersistedSave = {
-      version: 3,
+      version: 4,
       savedAt: "now",
       progress: {
         discoveredLandmarks: "rotunda" as unknown as string[],
@@ -327,6 +327,7 @@ describe("persistence", () => {
         eventsAttended: [],
         echoesFound: [],
         traditionsHonored: [],
+        hecklersRepelled: 0,
       },
     };
     storage.setItem("uva-simulator:save", JSON.stringify(bad));
@@ -354,7 +355,7 @@ describe("persistence", () => {
     quests.update(0.1, ctx(0, 52));
     quests.handleChatMessage("wahoowa");
     const { progress, gameplay } = quests.capture();
-    persistence.save({ version: 3, savedAt: "", progress, gameplay });
+    persistence.save({ version: 4, savedAt: "", progress, gameplay });
 
     const loaded = persistence.load();
     const restored = createQuestSystem(world);

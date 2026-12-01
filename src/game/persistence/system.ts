@@ -83,12 +83,27 @@ function isGameplayV2(value: unknown): value is PersistedGameplayV2 {
   );
 }
 
-function isGameplay(value: unknown): value is PersistedGameplay {
+/** Version-3 gameplay shape: everything but the heckler tally. */
+interface PersistedGameplayV3 extends PersistedGameplayV2 {
+  echoesFound: string[];
+  traditionsHonored: string[];
+}
+
+function isGameplayV3(value: unknown): value is PersistedGameplayV3 {
   if (!isRecord(value)) return false;
   return (
     isGameplayV2(value) &&
     isStringArray(value.echoesFound) &&
     isStringArray(value.traditionsHonored)
+  );
+}
+
+function isGameplay(value: unknown): value is PersistedGameplay {
+  if (!isRecord(value)) return false;
+  return (
+    isGameplayV3(value) &&
+    typeof value.hecklersRepelled === "number" &&
+    value.hecklersRepelled >= 0
   );
 }
 
@@ -110,7 +125,18 @@ function migrateFromV2(raw: Record<string, unknown>): PersistedSave | null {
     version: SAVE_VERSION,
     savedAt: typeof raw.savedAt === "string" ? raw.savedAt : new Date(0).toISOString(),
     progress: raw.progress,
-    gameplay: { ...raw.gameplay, echoesFound: [], traditionsHonored: [] },
+    gameplay: { ...raw.gameplay, echoesFound: [], traditionsHonored: [], hecklersRepelled: 0 },
+  };
+}
+
+/** Version 3 predates the Hokie heckler; the repel tally starts at zero. */
+function migrateFromV3(raw: Record<string, unknown>): PersistedSave | null {
+  if (!isQuestProgress(raw.progress) || !isGameplayV3(raw.gameplay)) return null;
+  return {
+    version: SAVE_VERSION,
+    savedAt: typeof raw.savedAt === "string" ? raw.savedAt : new Date(0).toISOString(),
+    progress: raw.progress,
+    gameplay: { ...raw.gameplay, hecklersRepelled: 0 },
   };
 }
 
@@ -118,6 +144,7 @@ function parseSave(raw: unknown): PersistedSave | null {
   if (!isRecord(raw)) return null;
   if (raw.version === 1) return migrateFromV1(raw);
   if (raw.version === 2) return migrateFromV2(raw);
+  if (raw.version === 3) return migrateFromV3(raw);
   if (raw.version !== SAVE_VERSION) return null;
   if (typeof raw.savedAt !== "string" || !isQuestProgress(raw.progress) || !isGameplay(raw.gameplay)) {
     return null;
