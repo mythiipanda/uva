@@ -510,6 +510,25 @@ export class GameEngine {
     };
   }
 
+  private waitForPresentedFrames(frames: number, capMs: number): Promise<void> {
+    if (this.frameCount >= frames) return new Promise((resolve) => setTimeout(resolve, 0));
+    return new Promise((resolve) => {
+      const started = performance.now();
+      const timer = setTimeout(resolve, capMs);
+      const tick = () => {
+        if (this.disposed || this.frameCount >= frames || performance.now() - started >= capMs) {
+          clearTimeout(timer);
+          // Resolve through a fresh task so the build can never preempt rAF
+          // callbacks still queued in the current frame batch.
+          setTimeout(resolve, 0);
+          return;
+        }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+  }
+
   private async loadWorld(): Promise<void> {
     if (!this.scene) return;
     const loadStart = performance.now();
@@ -524,6 +543,12 @@ export class GameEngine {
         buildings: world.buildings.length,
         landmarks: world.landmarks.length,
       };
+
+      // The build is a multi-hundred-ms monolith. Wait for the first frames
+      // to present so the canvas paints promptly, then build behind the boot
+      // veil; the cap keeps hidden tabs (no rAF) from stalling the load.
+      await this.waitForPresentedFrames(3, 800);
+      if (this.disposed || !this.scene) return;
 
       const render = createWorldRenderer(world, {
         scene: this.scene,
