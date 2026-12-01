@@ -34,6 +34,9 @@ export interface GameEngineOptions {
   createSocket?: (url: string) => WebSocket;
   /** Local identity broadcast to remote players. */
   customization?: Partial<PlayerCustomization>;
+  /** Built-in DOM joystick for bare engine embeds. React shells should disable
+   * this when they provide their own touch controls. Default true. */
+  virtualJoystick?: boolean;
 }
 
 const UVA_BLUE = 0x232d4b;
@@ -209,7 +212,7 @@ export class GameEngine {
     this.remotePlayers = remotePlayers;
 
     this.input = createKeyboardMouseInput(renderer.domElement);
-    if (window.matchMedia("(pointer: coarse)").matches) {
+    if ((this.engineOptions.virtualJoystick ?? true) && window.matchMedia("(pointer: coarse)").matches) {
       this.joystick = createVirtualJoystick(this.container);
     }
 

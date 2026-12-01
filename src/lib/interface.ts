@@ -64,7 +64,7 @@ export function createInterfaceDriver(runtime: EngineRuntime): AppInterface {
 }
 
 export const defaultEngineFactory: EngineFactory = (container, emit) => {
-  const engine = new GameEngine(container, emit);
+  const engine = new GameEngine(container, emit, { virtualJoystick: false });
   // The GameEngine class grows a `dispatch` method on the engine side; until
   // then commands are dropped, which is the shell's documented contract.
   const dispatchable = engine as GameEngine & {
