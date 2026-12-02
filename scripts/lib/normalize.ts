@@ -5,6 +5,19 @@ export type Tags = Record<string, string>;
 export const LEVEL_HEIGHT_M = 3.1;
 export const PITCHED_ROOF_BONUS_M = 1.5;
 
+const KIND_LEVEL_HEIGHT: Record<BuildingKind, number> = {
+  academic: 3.4,
+  residential: 3,
+  athletics: 3.8,
+  medical: 3.7,
+  parking: 3.2,
+  religious: 3.4,
+  commercial: 3.4,
+  service: 2.8,
+  landmark: 3.4,
+  other: LEVEL_HEIGHT_M,
+};
+
 const KIND_DEFAULT_HEIGHT: Record<BuildingKind, number> = {
   academic: 11,
   residential: 9,
@@ -16,6 +29,30 @@ const KIND_DEFAULT_HEIGHT: Record<BuildingKind, number> = {
   service: 5,
   landmark: 12,
   other: 9,
+};
+
+interface FallbackHeightRule {
+  base: number;
+  referenceArea: number;
+  areaScale: number;
+  areaDown: number;
+  areaUp: number;
+  jitter: number;
+  min: number;
+  max: number;
+}
+
+const FALLBACK_HEIGHT_RULES: Record<BuildingKind, FallbackHeightRule> = {
+  academic: { base: 10.8, referenceArea: 650, areaScale: 0.42, areaDown: -2.8, areaUp: 4.5, jitter: 0.8, min: 7, max: 20 },
+  residential: { base: 6.9, referenceArea: 130, areaScale: 0.55, areaDown: -2.3, areaUp: 3.4, jitter: 0.7, min: 4.2, max: 11.5 },
+  athletics: { base: 11.5, referenceArea: 300, areaScale: 0.8, areaDown: -4, areaUp: 8, jitter: 1.1, min: 4, max: 26 },
+  medical: { base: 13.5, referenceArea: 2500, areaScale: 0.65, areaDown: -4, areaUp: 8, jitter: 1, min: 8, max: 30 },
+  parking: { base: 7.2, referenceArea: 1600, areaScale: 0.45, areaDown: -2, areaUp: 2.8, jitter: 0.4, min: 3.5, max: 11.5 },
+  religious: { base: 9.8, referenceArea: 600, areaScale: 0.55, areaDown: -2.5, areaUp: 4, jitter: 0.8, min: 6, max: 18 },
+  commercial: { base: 7.3, referenceArea: 400, areaScale: 0.55, areaDown: -2, areaUp: 4, jitter: 0.8, min: 4, max: 15 },
+  service: { base: 3.8, referenceArea: 45, areaScale: 0.48, areaDown: -1.2, areaUp: 2.5, jitter: 0.5, min: 2.4, max: 8 },
+  landmark: { base: KIND_DEFAULT_HEIGHT.landmark, referenceArea: 700, areaScale: 0, areaDown: 0, areaUp: 0, jitter: 0, min: KIND_DEFAULT_HEIGHT.landmark, max: KIND_DEFAULT_HEIGHT.landmark },
+  other: { base: 6.8, referenceArea: 145, areaScale: 0.6, areaDown: -2.6, areaUp: 4, jitter: 0.8, min: 3.2, max: 15 },
 };
 
 export function parseHeightTag(raw: string | undefined): number | undefined {
@@ -100,22 +137,73 @@ export function classifyMaterial(tags: Tags, kind: BuildingKind): BuildingMateri
   return "unknown";
 }
 
+export interface HeightInferenceContext {
+  id?: string;
+  area?: number;
+}
+
+export type HeightInferenceSource = "explicit" | "levels" | "inferred";
+
 export interface InferredHeight {
   height: number;
   levels?: number;
+  source: HeightInferenceSource;
 }
 
-export function inferHeight(tags: Tags, kind: BuildingKind, roof: RoofKind): InferredHeight {
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function hashUnitInterval(value: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i += 1) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  hash ^= hash >>> 16;
+  hash = Math.imul(hash, 2246822507);
+  hash ^= hash >>> 13;
+  hash = Math.imul(hash, 3266489909);
+  hash ^= hash >>> 16;
+  return (hash >>> 0) / 4294967296;
+}
+
+function fallbackHeight(tags: Tags, kind: BuildingKind, context: HeightInferenceContext): number {
+  const rule = FALLBACK_HEIGHT_RULES[kind];
+  const building = tags["building"] ?? "";
+  let base = rule.base;
+  let max = rule.max;
+  if (kind === "residential" && ["apartments", "dormitory", "dorm"].includes(building)) {
+    base += 2.2;
+    max += 3;
+  }
+  if (kind === "service" && ["shed", "hut", "canopy", "roof", "garage", "garages"].includes(building)) {
+    base -= 0.6;
+    max = Math.min(max, 5);
+  }
+
+  const area = Math.max(1, context.area ?? rule.referenceArea);
+  const sizeAdjustment = clamp(
+    (Math.sqrt(area) - Math.sqrt(rule.referenceArea)) * rule.areaScale,
+    rule.areaDown,
+    rule.areaUp,
+  );
+  const unit = context.id === undefined ? 0.5 : hashUnitInterval(`${context.id}:massing-height`);
+  const jitter = (unit * 2 - 1) * rule.jitter;
+  return clamp(base + sizeAdjustment + jitter, rule.min, max);
+}
+
+export function inferHeight(tags: Tags, kind: BuildingKind, roof: RoofKind, context: HeightInferenceContext = {}): InferredHeight {
   const explicit = parseHeightTag(tags["height"]);
   const levels = parseLevelsTag(tags["building:levels"]);
   if (explicit !== undefined) {
-    return levels !== undefined ? { height: explicit, levels } : { height: explicit };
+    return levels !== undefined ? { height: explicit, levels, source: "explicit" } : { height: explicit, source: "explicit" };
   }
   if (levels !== undefined) {
     const bonus = roof === "flat" ? 0 : PITCHED_ROOF_BONUS_M;
-    return { height: levels * LEVEL_HEIGHT_M + bonus, levels };
+    return { height: levels * KIND_LEVEL_HEIGHT[kind] + bonus, levels, source: "levels" };
   }
-  return { height: KIND_DEFAULT_HEIGHT[kind] };
+  return { height: fallbackHeight(tags, kind, context), source: "inferred" };
 }
 
 const ROAD_WIDTH: Record<string, number> = {

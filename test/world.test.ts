@@ -129,18 +129,33 @@ describe("height inference", () => {
     expect(parseHeightTag("9999")).toBeUndefined();
   });
 
-  it("derives height from building:levels with a roof bonus", () => {
+  it("derives height from building:levels with kind-aware floor heights and a roof bonus", () => {
     const gabled = inferHeight({ building: "house", "building:levels": "2" }, "residential", "gabled");
-    expect(gabled.height).toBeCloseTo(2 * 3.1 + 1.5);
+    expect(gabled.height).toBeCloseTo(2 * 3 + 1.5);
     expect(gabled.levels).toBe(2);
+    expect(gabled.source).toBe("levels");
     const flat = inferHeight({ building: "office", "building:levels": "6" }, "commercial", "flat");
-    expect(flat.height).toBeCloseTo(6 * 3.1);
+    expect(flat.height).toBeCloseTo(6 * 3.4);
   });
 
-  it("falls back to kind defaults when no tags exist", () => {
-    expect(inferHeight({ building: "stadium" }, "athletics", "flat").height).toBe(14);
-    expect(inferHeight({ building: "parking" }, "parking", "flat").height).toBe(8);
-    expect(inferHeight({}, "other", "flat").height).toBe(9);
+  it("infers deterministic kind-aware and footprint-aware fallback heights", () => {
+    const small = inferHeight({ building: "house" }, "residential", "gabled", { id: "house-small", area: 70 });
+    const large = inferHeight({ building: "house" }, "residential", "gabled", { id: "house-large", area: 330 });
+    expect(large.height).toBeGreaterThan(small.height + 2);
+    expect(inferHeight({ building: "house" }, "residential", "gabled", { id: "house-small", area: 70 }).height).toBe(small.height);
+
+    const varied = ["a", "b", "c", "d", "e", "f"].map(
+      (id) => inferHeight({ building: "yes" }, "other", "flat", { id, area: 150 }).height,
+    );
+    expect(new Set(varied.map((height) => height.toFixed(2))).size).toBeGreaterThan(1);
+    for (const height of varied) {
+      expect(height).toBeGreaterThanOrEqual(3.2);
+      expect(height).toBeLessThanOrEqual(15);
+    }
+
+    expect(inferHeight({ building: "stadium" }, "athletics", "flat").height).toBeCloseTo(11.5);
+    expect(inferHeight({ building: "parking" }, "parking", "flat").height).toBeCloseTo(7.2);
+    expect(inferHeight({}, "other", "flat").height).toBeCloseTo(6.8);
   });
 });
 
@@ -350,27 +365,77 @@ describe("world build", () => {
     expect(building).toBeDefined();
     expect(building?.holes).toHaveLength(1);
     expect(building?.levels).toBe(3);
-    expect(building?.height).toBeCloseTo(3 * 3.1 + 1.5, 1);
+    expect(building?.height).toBeCloseTo(3 * 3.4 + 1.5, 1);
     expect(building?.kind).toBe("academic");
     expect(world.names[building?.nameIndex ?? -1]).toBe("Test Hall");
   });
 
-  it("skips building:part elements and keeps parent outlines", () => {
+  it("emits taller building-part accents without consuming the parent outline", () => {
     const parent: OsmElement = {
       type: "way",
       id: 10,
       geometry: ring(origin.lon, origin.lat, 0.0004),
-      tags: { building: "university" },
+      tags: { building: "university", "building:levels": "1" },
     };
     const part: OsmElement = {
       type: "way",
       id: 11,
       geometry: ring(origin.lon + 0.0001, origin.lat + 0.0001, 0.0001),
-      tags: { "building:part": "yes" },
+      tags: { "building:part": "yes", "building:levels": "4", "roof:shape": "flat" },
+    };
+    const { world, report } = buildWorldSnapshot([parent, part]);
+    expect(world.buildings).toHaveLength(2);
+    expect(world.buildings.find((building) => building.id === "w10")?.height).toBeCloseTo(4.9, 1);
+    expect(world.buildings.find((building) => building.id === "w11")?.height).toBeCloseTo(13.6, 1);
+    expect(report.matchedBuildingParts).toBe(1);
+    expect(report.emittedBuildingParts).toBe(1);
+    expect(report.skippedBuildingParts).toBe(0);
+  });
+
+  it("uses building-part levels as the parent baseline when the parent has no direct height data", () => {
+    const parent: OsmElement = {
+      type: "way",
+      id: 12,
+      geometry: ring(origin.lon, origin.lat, 0.0004),
+      tags: { building: "university" },
+    };
+    const part: OsmElement = {
+      type: "way",
+      id: 13,
+      geometry: ring(origin.lon + 0.0001, origin.lat + 0.0001, 0.0001),
+      tags: { "building:part": "yes", "building:levels": "2", "roof:shape": "flat" },
     };
     const { world, report } = buildWorldSnapshot([parent, part]);
     expect(world.buildings).toHaveLength(1);
-    expect(report.skippedBuildingParts).toBe(1);
+    expect(world.buildings[0]?.height).toBeCloseTo(6.8, 1);
+    expect(report.matchedBuildingParts).toBe(1);
+    expect(report.emittedBuildingParts).toBe(0);
+    expect(report.partInformedBuildings).toBe(1);
+  });
+
+  it("keeps only one of several overlapping same-height building-part accents", () => {
+    const parent: OsmElement = {
+      type: "way",
+      id: 14,
+      geometry: ring(origin.lon, origin.lat, 0.0005),
+      tags: { building: "university", "building:levels": "1" },
+    };
+    const first: OsmElement = {
+      type: "way",
+      id: 15,
+      geometry: ring(origin.lon + 0.0001, origin.lat + 0.0001, 0.0002),
+      tags: { "building:part": "yes", "building:levels": "4", "roof:shape": "flat" },
+    };
+    const second: OsmElement = {
+      type: "way",
+      id: 16,
+      geometry: ring(origin.lon + 0.00015, origin.lat + 0.0001, 0.0002),
+      tags: { "building:part": "yes", "building:levels": "4", "roof:shape": "flat" },
+    };
+    const { world, report } = buildWorldSnapshot([parent, first, second]);
+    expect(world.buildings).toHaveLength(2);
+    expect(report.matchedBuildingParts).toBe(2);
+    expect(report.emittedBuildingParts).toBe(1);
   });
 
   it("emits lines, areas, and points with deduplication", () => {
@@ -387,17 +452,27 @@ describe("world build", () => {
     expect(world.stats.treeCount).toBe(1);
   });
 
-  it("attaches landmarkId to matched buildings and forces landmark kind", () => {
+  it("attaches landmarkId to matched buildings and preserves consumed landmark footprints", () => {
     const pavilion: OsmElement = {
       type: "way",
       id: 339377819,
       geometry: ring(origin.lon - 0.0009, origin.lat - 0.0006, 0.0001),
       tags: { building: "university", name: "Pavillion V" },
     };
-    const { world } = buildWorldSnapshot([pavilion]);
+    const part: OsmElement = {
+      type: "way",
+      id: 40,
+      geometry: ring(origin.lon - 0.00088, origin.lat - 0.00058, 0.00006),
+      tags: { "building:part": "yes", "building:levels": "4", "roof:shape": "flat" },
+    };
+    const { world, report } = buildWorldSnapshot([pavilion, part]);
+    expect(world.buildings).toHaveLength(1);
     const building = world.buildings[0];
     expect(building?.landmarkId).toBe("pavilion-v");
     expect(building?.kind).toBe("landmark");
+    expect(building?.height).toBeCloseTo(13.6, 1);
+    expect(report.matchedBuildingParts).toBe(1);
+    expect(report.emittedBuildingParts).toBe(0);
     const landmark = world.landmarks.find((candidate) => candidate.id === "pavilion-v");
     const xs = (building?.footprint ?? []).map((point) => point[0]);
     expect(landmark?.position[0]).toBeGreaterThanOrEqual(Math.min(...xs) - 0.5);

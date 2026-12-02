@@ -64,6 +64,7 @@ const DATASET_SELECTORS: Record<string, string[]> = {
   "parking-misc": [
     'way["amenity"~"^(parking|parking_space)$"]',
     'node["amenity"~"^(bicycle_parking|bench|drinking_water|fountain|waste_basket|recycling|charging_station)$"]',
+    'node["highway"="street_lamp"]',
     'node["emergency"]',
   ],
   "named-landmarks": [

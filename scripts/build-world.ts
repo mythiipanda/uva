@@ -70,7 +70,8 @@ async function main(): Promise<void> {
   console.log(
     `skipped: parts=${report.skippedBuildingParts} members=${report.skippedRelationMembers} ` +
       `landmarkDupes=${report.skippedLandmarkDuplicates} ringSegments=${report.droppedRingSegments} ` +
-      `holes=${report.droppedHoles} unclassifiedAreas=${report.unclassifiedAreas} unclassifiedPoints=${report.unclassifiedPoints}`,
+      `holes=${report.droppedHoles} unclassifiedAreas=${report.unclassifiedAreas} unclassifiedPoints=${report.unclassifiedPoints}\n` +
+      `building parts: matched=${report.matchedBuildingParts} emitted=${report.emittedBuildingParts} informed=${report.partInformedBuildings}`,
   );
   for (const resolution of resolutions) {
     console.log(`landmark ${resolution.id}: ${resolution.source} (${resolution.detail})`);

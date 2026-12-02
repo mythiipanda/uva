@@ -1,5 +1,5 @@
 import type { Vec2, WorldBuilding, WorldSnapshot } from "../../src/types/world";
-import { dropClosingDuplicate, pointInRing, projectPoint, quantize, quantizeRing, signedRingArea } from "./geo";
+import { dropClosingDuplicate, pointInRing, projectPoint, quantize, quantizeRing, ringCentroid, signedRingArea } from "./geo";
 import { LANDMARKS, resolveLandmarks, type LandmarkResolution } from "./landmarks";
 import {
   classifyAreaKind,
@@ -10,6 +10,9 @@ import {
   classifyRoof,
   inferHeight,
   lineWidth,
+  parseHeightTag,
+  parseLevelsTag,
+  type Tags,
 } from "./normalize";
 import {
   buildNodeIndex,
@@ -27,6 +30,9 @@ export const WORLD_ORIGIN = { lat: ROTUNDA_LAT, lon: ROTUNDA_LON } as const;
 
 export interface BuildReport {
   skippedBuildingParts: number;
+  matchedBuildingParts: number;
+  emittedBuildingParts: number;
+  partInformedBuildings: number;
   skippedRelationMembers: number;
   skippedLandmarkDuplicates: number;
   droppedRingSegments: number;
@@ -39,6 +45,116 @@ export interface BuildResult {
   world: WorldSnapshot;
   report: BuildReport;
   resolutions: LandmarkResolution[];
+}
+
+interface EmittedBuildingRecord {
+  building: WorldBuilding;
+  area: number;
+  directHeight: boolean;
+}
+
+interface BuildingPartRecord {
+  elementKey: string;
+  id: string;
+  tags: Tags;
+  outline: Vec2[];
+  holes: Vec2[][];
+  area: number;
+}
+
+interface PreparedBuildingPart extends BuildingPartRecord {
+  height: number;
+  levels?: number;
+  roof: WorldBuilding["roof"];
+  material: WorldBuilding["material"];
+}
+
+const MIN_BUILDING_PART_AREA_M2 = 20;
+const MIN_PART_ACCENT_DELTA_M = 1;
+
+function ringContainmentScore(ring: readonly Vec2[], building: WorldBuilding): number {
+  const probes = [ringCentroid([...ring]), ...ring];
+  let inside = 0;
+  for (const probe of probes) {
+    if (!pointInRing(probe, building.footprint)) continue;
+    if ((building.holes ?? []).some((hole) => pointInRing(probe, hole))) continue;
+    inside += 1;
+  }
+  return inside / probes.length;
+}
+
+function pointInReadonlyRing(point: Vec2, ring: readonly Vec2[]): boolean {
+  return pointInRing(point, ring as Vec2[]);
+}
+
+function ringBounds(ring: readonly Vec2[]): { minX: number; minZ: number; maxX: number; maxZ: number } {
+  let minX = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxZ = -Infinity;
+  for (const [x, z] of ring) {
+    minX = Math.min(minX, x);
+    minZ = Math.min(minZ, z);
+    maxX = Math.max(maxX, x);
+    maxZ = Math.max(maxZ, z);
+  }
+  return { minX, minZ, maxX, maxZ };
+}
+
+function sampledOverlapRatio(a: readonly Vec2[], b: readonly Vec2[]): number {
+  const areaA = Math.abs(signedRingArea([...a]));
+  const areaB = Math.abs(signedRingArea([...b]));
+  const small = areaA <= areaB ? a : b;
+  const other = areaA <= areaB ? b : a;
+  const bounds = ringBounds(small);
+  const width = bounds.maxX - bounds.minX;
+  const depth = bounds.maxZ - bounds.minZ;
+  if (!(width > 0) || !(depth > 0)) return 0;
+  const steps = 16;
+  let insideSmall = 0;
+  let insideBoth = 0;
+  for (let ix = 0; ix < steps; ix += 1) {
+    for (let iz = 0; iz < steps; iz += 1) {
+      const probe: Vec2 = [bounds.minX + ((ix + 0.5) / steps) * width, bounds.minZ + ((iz + 0.5) / steps) * depth];
+      if (!pointInReadonlyRing(probe, small)) continue;
+      insideSmall += 1;
+      if (pointInReadonlyRing(probe, other)) insideBoth += 1;
+    }
+  }
+  return insideSmall === 0 ? 0 : insideBoth / insideSmall;
+}
+
+function conflictsWithAcceptedAccent(part: PreparedBuildingPart, accepted: readonly PreparedBuildingPart[]): boolean {
+  for (const other of accepted) {
+    const overlap = sampledOverlapRatio(part.outline, other.outline);
+    if (overlap < 0.2) continue;
+    if (Math.abs(part.height - other.height) < 0.5) return true;
+    if (overlap > 0.8 && part.height < other.height) return true;
+  }
+  return false;
+}
+
+function weightedMedian(entries: readonly { height: number; weight: number }[]): number | undefined {
+  const sorted = [...entries].sort((a, b) => a.height - b.height);
+  const total = sorted.reduce((sum, entry) => sum + entry.weight, 0);
+  if (total <= 0) return undefined;
+  let cumulative = 0;
+  for (const entry of sorted) {
+    cumulative += entry.weight;
+    if (cumulative >= total / 2) return entry.height;
+  }
+  return sorted[sorted.length - 1]?.height;
+}
+
+function hasExplicitPartHeight(tags: Tags): boolean {
+  return parseHeightTag(tags["height"]) !== undefined || parseLevelsTag(tags["building:levels"]) !== undefined;
+}
+
+function isMassingPart(part: BuildingPartRecord): boolean {
+  if (part.area < MIN_BUILDING_PART_AREA_M2) return false;
+  if (["roof", "canopy"].includes(part.tags["building"] ?? "")) return false;
+  if (part.tags["man_made"] === "column") return false;
+  return hasExplicitPartHeight(part.tags);
 }
 
 function latLonCentroid(points: OsmGeoPoint[]): { lat: number; lon: number } | undefined {
@@ -55,6 +171,9 @@ function latLonCentroid(points: OsmGeoPoint[]): { lat: number; lon: number } | u
 export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
   const report: BuildReport = {
     skippedBuildingParts: 0,
+    matchedBuildingParts: 0,
+    emittedBuildingParts: 0,
+    partInformedBuildings: 0,
     skippedRelationMembers: 0,
     skippedLandmarkDuplicates: 0,
     droppedRingSegments: 0,
@@ -123,26 +242,31 @@ export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
     }
   }
 
-  const emitBuilding = (id: string, tags: Record<string, string>, outline: Vec2[], holes: Vec2[][]): void => {
+  const emittedBuildings: EmittedBuildingRecord[] = [];
+  const buildingPartElements: OsmElement[] = [];
+
+  const emitBuilding = (id: string, tags: Tags, outline: Vec2[], holes: Vec2[][]): void => {
     const landmarkId = landmarkIdOf.get(id.split(":")[0] ?? id) ?? landmarkIdOf.get(id);
     const kind = landmarkId ? "landmark" : classifyBuildingKind(tags);
     const roof = landmarkId ? (landmarkRoof.get(landmarkId) ?? classifyRoof(tags, kind)) : classifyRoof(tags, kind);
-    const { height, levels } = inferHeight(tags, kind, roof);
+    const footprintArea = Math.abs(signedRingArea(outline));
+    const inferred = inferHeight(tags, kind, roof, { id, area: footprintArea });
     const displayName = landmarkId ? (landmarkName.get(landmarkId) ?? tags["name"]) : tags["name"];
     const nameIdx = indexOfName(displayName);
     const building: WorldBuilding = {
       id,
       footprint: outline,
-      height: quantize(height, 0.1),
+      height: quantize(inferred.height, 0.1),
       kind,
       roof,
       material: classifyMaterial(tags, kind),
     };
     if (holes.length > 0) building.holes = holes;
-    if (levels !== undefined) building.levels = levels;
+    if (inferred.levels !== undefined) building.levels = inferred.levels;
     if (nameIdx !== undefined) building.nameIndex = nameIdx;
     if (landmarkId) building.landmarkId = landmarkId;
     world.buildings.push(building);
+    emittedBuildings.push({ building, area: footprintArea, directHeight: inferred.source !== "inferred" });
   };
 
   const assignHoles = (outers: Vec2[][], inners: Vec2[][]): Vec2[][][] => {
@@ -162,7 +286,7 @@ export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
     const tags = element.tags ?? {};
     if (tags["building"] === undefined && tags["building:part"] === undefined) continue;
     if (tags["building:part"] !== undefined) {
-      report.skippedBuildingParts += 1;
+      buildingPartElements.push(element);
       continue;
     }
     const { outers, inners, droppedSegments } = relationRings(element.members);
@@ -184,7 +308,7 @@ export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
     const tags = element.tags ?? {};
     if (tags["building"] === undefined && tags["building:part"] === undefined) continue;
     if (tags["building:part"] !== undefined) {
-      report.skippedBuildingParts += 1;
+      buildingPartElements.push(element);
       continue;
     }
     const key = elementKey(element);
@@ -202,6 +326,120 @@ export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
     if (outline.length < 3 || Math.abs(signedRingArea(outline)) < 1) continue;
     emitBuilding(key, tags, outline, []);
     emitted.add(key);
+  }
+
+  const partRecords: BuildingPartRecord[] = [];
+  for (const element of buildingPartElements) {
+    const key = elementKey(element);
+    emitted.add(key);
+    const tags = element.tags ?? {};
+    const before = partRecords.length;
+    if (element.type === "way") {
+      const points = wayGeoPoints(element, nodeIndex);
+      if (isClosedRing(points)) {
+        const outline = projectRing(points);
+        const area = Math.abs(signedRingArea(outline));
+        if (outline.length >= 3 && area >= 1) {
+          partRecords.push({ elementKey: key, id: key, tags, outline, holes: [], area });
+        }
+      }
+    } else if (element.type === "relation") {
+      const { outers, inners, droppedSegments } = relationRings(element.members);
+      report.droppedRingSegments += droppedSegments;
+      const projectedOuters = outers.map(projectRing);
+      const projectedInners = inners.map(projectRing);
+      const holesPerOuter = assignHoles(projectedOuters, projectedInners);
+      projectedOuters.forEach((outline, index) => {
+        const area = Math.abs(signedRingArea(outline));
+        if (outline.length < 3 || area < 1) return;
+        const id = index === 0 ? key : `${key}:${index}`;
+        partRecords.push({ elementKey: key, id, tags, outline, holes: holesPerOuter[index] ?? [], area });
+      });
+    }
+    if (partRecords.length === before) report.skippedBuildingParts += 1;
+  }
+
+  const partsByParent = new Map<string, { parent: EmittedBuildingRecord; parts: BuildingPartRecord[] }>();
+  for (const part of partRecords) {
+    if (!isMassingPart(part)) {
+      report.skippedBuildingParts += 1;
+      continue;
+    }
+    let best: { parent: EmittedBuildingRecord; score: number } | undefined;
+    for (const parent of emittedBuildings) {
+      const score = ringContainmentScore(part.outline, parent.building);
+      if (score < 0.5) continue;
+      if (!best || score > best.score + 1e-6 || (Math.abs(score - best.score) <= 1e-6 && parent.area < best.parent.area)) {
+        best = { parent, score };
+      }
+    }
+    if (!best) {
+      report.skippedBuildingParts += 1;
+      continue;
+    }
+    report.matchedBuildingParts += 1;
+    const key = best.parent.building.id;
+    const group = partsByParent.get(key) ?? { parent: best.parent, parts: [] };
+    group.parts.push(part);
+    partsByParent.set(key, group);
+  }
+
+  for (const { parent, parts } of partsByParent.values()) {
+    const prepared: PreparedBuildingPart[] = parts.map((part) => {
+      const roof = classifyRoof(part.tags, parent.building.kind);
+      const inferred = inferHeight(part.tags, parent.building.kind, roof, { id: part.id, area: part.area });
+      const material = classifyMaterial(part.tags, parent.building.kind);
+      return {
+        ...part,
+        height: quantize(inferred.height, 0.1),
+        roof,
+        material: material === "unknown" ? parent.building.material : material,
+        ...(inferred.levels !== undefined ? { levels: inferred.levels } : {}),
+      };
+    });
+
+    let baseline = parent.building.height;
+    if (parent.building.landmarkId) {
+      const peak = Math.max(...prepared.map((part) => part.height));
+      if (peak > baseline + 0.5) {
+        parent.building.height = quantize(peak, 0.1);
+        report.partInformedBuildings += 1;
+      }
+      continue;
+    }
+
+    if (!parent.directHeight) {
+      const median = weightedMedian(prepared.map((part) => ({ height: part.height, weight: part.area })));
+      if (median !== undefined) {
+        const nextBaseline = quantize(median, 0.1);
+        if (Math.abs(nextBaseline - baseline) > 0.05) report.partInformedBuildings += 1;
+        baseline = nextBaseline;
+        parent.building.height = nextBaseline;
+      }
+    }
+
+    const candidates = prepared
+      .filter((part) => part.height >= baseline + MIN_PART_ACCENT_DELTA_M)
+      .sort((a, b) => b.height - a.height || b.area - a.area || a.id.localeCompare(b.id));
+    const accepted: PreparedBuildingPart[] = [];
+    for (const part of candidates) {
+      if (conflictsWithAcceptedAccent(part, accepted)) continue;
+      accepted.push(part);
+      const nameIdx = indexOfName(part.tags["name"]);
+      const accent: WorldBuilding = {
+        id: part.id,
+        footprint: part.outline,
+        height: part.height,
+        kind: parent.building.kind,
+        roof: part.roof,
+        material: part.material,
+      };
+      if (part.holes.length > 0) accent.holes = part.holes;
+      if (part.levels !== undefined) accent.levels = part.levels;
+      if (nameIdx !== undefined) accent.nameIndex = nameIdx;
+      world.buildings.push(accent);
+      report.emittedBuildingParts += 1;
+    }
   }
 
   for (const element of elements) {
