@@ -3,6 +3,7 @@ import worldJson from "../public/data/world.json";
 import { createCollisionSystem } from "../src/game/world/collision";
 import { createTeleportPlanner } from "../src/game/world/teleport";
 import { pointInPolygon } from "../src/game/world/geo";
+import { lawnAxis, pavilionSpecs } from "../src/game/world/lawn";
 import { createTerrainSampler, measureTerrainPad } from "../src/game/world/terrain-sampler";
 import { DEFAULT_TUNING } from "../src/game/player/movement";
 import type { WorldSnapshot } from "../src/types/world";
@@ -30,7 +31,7 @@ describe("teleport planner", () => {
         landmark.id,
       ).toEqual([]);
       expect(isWater(world, destination.x, destination.z), landmark.id).toBe(false);
-      expect(destination.arrivalOffset, landmark.id).toBeLessThan(130);
+      expect(destination.arrivalOffset, landmark.id).toBeLessThan(165);
     }
   });
 
@@ -38,6 +39,13 @@ describe("teleport planner", () => {
     const collision = createCollisionSystem(world);
     const planner = createTeleportPlanner(world, collision);
 
+    const maximumOffsets: Record<string, number> = {
+      rotunda: 32,
+      "pavilion-i": 30,
+      "pavilion-ii": 30,
+      "shannon-library": 54,
+      "john-paul-jones-arena": 124,
+    };
     for (const id of ["rotunda", "pavilion-i", "pavilion-ii", "shannon-library", "john-paul-jones-arena"]) {
       const landmark = world.landmarks.find((item) => item.id === id);
       const destination = planner.destinationFor(id, 0);
@@ -47,7 +55,7 @@ describe("teleport planner", () => {
       const feetY = createTerrainSampler(world.terrain).sampleHeight(landmark.position[0], landmark.position[1]);
       expect(collision.resolveCircle(landmark.position[0], landmark.position[1], 0.55, feetY).length).toBeGreaterThan(0);
       expect(destination.arrivalOffset).toBeGreaterThan(2);
-      expect(destination.arrivalOffset).toBeLessThan(70);
+      expect(destination.arrivalOffset).toBeLessThan(maximumOffsets[id]!);
     }
   });
 
@@ -74,6 +82,73 @@ describe("teleport planner", () => {
     const stadiumNx = (stadiumDestination.x - stadium.position[0]) / 143;
     const stadiumNz = (stadiumDestination.z - stadium.position[1]) / 100;
     expect(stadiumNx * stadiumNx + stadiumNz * stadiumNz).toBeGreaterThan(1);
+  });
+
+  it("uses landmark-scale-aware outdoor front approaches", () => {
+    const collision = createCollisionSystem(world);
+    const planner = createTeleportPlanner(world, collision);
+    const axis = lawnAxis(world);
+    expect(axis).not.toBeNull();
+    if (!axis) return;
+
+    const expectations: Record<string, { min: number; max: number; front?: readonly [number, number]; tolerance?: number }> = {
+      "shannon-library": { min: 38, max: 54, front: [0, 1], tolerance: 18 },
+      rotunda: { min: 20, max: 28, front: [axis.dx, axis.dz], tolerance: 15 },
+      "old-cabell-hall": { min: 35, max: 50, front: [-axis.dx, -axis.dz], tolerance: 15 },
+      "beta-bridge": { min: 2, max: 12 },
+      "newcomb-hall": { min: 48, max: 70, front: [1, 0], tolerance: 25 },
+      "scott-stadium": { min: 138, max: 160, front: [0, -1], tolerance: 18 },
+      "john-paul-jones-arena": { min: 100, max: 124, front: [0, -1], tolerance: 18 },
+    };
+
+    for (const [id, expectation] of Object.entries(expectations)) {
+      const destination = planner.destinationFor(id, 0);
+      expect(destination, id).not.toBeNull();
+      if (!destination) continue;
+      expect(destination.arrivalOffset, id).toBeGreaterThanOrEqual(expectation.min);
+      expect(destination.arrivalOffset, id).toBeLessThanOrEqual(expectation.max);
+      if (expectation.front) {
+        const arrivalAngle = Math.atan2(destination.z - destination.targetZ, destination.x - destination.targetX);
+        const frontAngle = Math.atan2(expectation.front[1], expectation.front[0]);
+        expect(angularDifferenceDegrees(arrivalAngle, frontAngle), id).toBeLessThanOrEqual(expectation.tolerance ?? 20);
+      }
+    }
+
+    const pavilions = new Map(pavilionSpecs(world, axis).map((spec) => [spec.id, spec]));
+    for (const id of ["pavilion-i", "pavilion-v", "pavilion-x"]) {
+      const spec = pavilions.get(id);
+      const destination = planner.destinationFor(id, 0);
+      expect(spec, id).toBeDefined();
+      expect(destination, id).not.toBeNull();
+      if (!spec || !destination) continue;
+      expect(destination.arrivalOffset, id).toBeGreaterThanOrEqual(14);
+      expect(destination.arrivalOffset, id).toBeLessThanOrEqual(28);
+      const arrivalAngle = Math.atan2(destination.z - destination.targetZ, destination.x - destination.targetX);
+      const frontAngle = Math.atan2(-spec.side * axis.dx, spec.side * axis.dz);
+      expect(angularDifferenceDegrees(arrivalAngle, frontAngle), id).toBeLessThanOrEqual(25);
+    }
+  });
+
+  it("faces large-landmark arrivals toward their facades", () => {
+    const collision = createCollisionSystem(world);
+    const planner = createTeleportPlanner(world, collision);
+
+    for (const id of [
+      "shannon-library",
+      "rotunda",
+      "old-cabell-hall",
+      "beta-bridge",
+      "newcomb-hall",
+      "scott-stadium",
+      "john-paul-jones-arena",
+    ]) {
+      const destination = planner.destinationFor(id, 0);
+      expect(destination, id).not.toBeNull();
+      if (!destination) continue;
+      const centroidAngle = Math.atan2(destination.targetZ - destination.z, destination.targetX - destination.x);
+      const lookAngle = Math.atan2(-Math.cos(destination.yaw), -Math.sin(destination.yaw));
+      expect(angularDifferenceDegrees(lookAngle, centroidAngle), id).toBeLessThanOrEqual(10);
+    }
   });
 
   it("faces the arrival back toward the destination", () => {
@@ -211,6 +286,10 @@ describe("teleport planner", () => {
     expect(Math.abs(destination!.z)).toBeLessThan(4);
   });
 });
+
+function angularDifferenceDegrees(a: number, b: number): number {
+  return Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) * 180 / Math.PI;
+}
 
 function isWater(snapshot: WorldSnapshot, x: number, z: number): boolean {
   for (const area of snapshot.areas) {
