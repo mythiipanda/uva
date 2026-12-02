@@ -42,7 +42,7 @@ export interface InputFrame {
 export interface PlayerControllerSystem extends DisposableSystem {
   readonly transform: PlayerTransform;
   update(dt: number, input: InputFrame, collision: CollisionSystem): void;
-  teleport(x: number, z: number, yaw?: number): void;
+  teleport(x: number, z: number, yaw?: number, groundY?: number): void;
 }
 
 export interface WorldSystems {

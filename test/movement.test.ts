@@ -195,6 +195,13 @@ describe("teleport", () => {
     run(controller, collision, frame(), 0.1);
     expect(controller.transform.y).toBeCloseTo(0, 3);
   });
+
+  it("uses a validated arrival ground height immediately", () => {
+    const controller = createPlayerController();
+    controller.teleport(4, 6, 0, 2.5);
+    expect(controller.transform.y).toBe(2.5);
+    expect(controller.state.groundY).toBe(2.5);
+  });
 });
 
 describe("riding and grappling", () => {

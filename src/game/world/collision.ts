@@ -37,7 +37,7 @@ interface PolyCollider {
   cz: number;
   radius: number;
   height: number;
-  baseY: number;
+  bottomY: number;
 }
 
 interface SegCollider {
@@ -48,6 +48,7 @@ interface SegCollider {
   bz: number;
   halfWidth: number;
   height: number;
+  bottomY: number;
 }
 
 interface Cell {
@@ -61,6 +62,7 @@ export interface CollisionOptions {
 
 export interface WorldCollisionSystem extends CollisionSystem {
   readonly colliderCount: number;
+  resolveCapsule(x: number, z: number, radius: number, bottomY: number, topY: number): CollisionHit[];
 }
 
 function approximateHalfWidth(ring: readonly Vec2[]): number {
@@ -198,7 +200,16 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
       radius = Math.max(radius, Math.hypot(p[0] - cx, p[1] - cz));
     }
     const pad = measureTerrainPad(terrain, outer);
-    insertPoly({ id: building.id, points, holes, cx, cz, radius, height: pad.base + resolveBuildingHeight(building), baseY: pad.base });
+    insertPoly({
+      id: building.id,
+      points,
+      holes,
+      cx,
+      cz,
+      radius,
+      height: pad.base + resolveBuildingHeight(building),
+      bottomY: pad.base - pad.skirtDepth,
+    });
   }
 
   for (const line of world.lines) {
@@ -210,7 +221,9 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
     for (let i = 0; i < collisionPoints.length - 1; i += 1) {
       const a = collisionPoints[i]!;
       const b = collisionPoints[i + 1]!;
-      const ground = (terrain.sampleHeight(a[0], a[1]) + terrain.sampleHeight(b[0], b[1])) / 2;
+      const groundA = terrain.sampleHeight(a[0], a[1]);
+      const groundB = terrain.sampleHeight(b[0], b[1]);
+      const ground = (groundA + groundB) / 2;
       insertSeg({
         id: `${line.id}#${i}`,
         ax: a[0],
@@ -219,6 +232,7 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
         bz: b[1],
         halfWidth,
         height: ground + wallHeight,
+        bottomY: Math.min(groundA, groundB),
       });
     }
   }
@@ -264,6 +278,65 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
     }
   };
 
+  const polyCircleHit = (poly: PolyCollider, x: number, z: number, radius: number): CollisionHit | null => {
+    if (Math.hypot(x - poly.cx, z - poly.cz) > radius + poly.radius + 1) return null;
+    const insideOuter = pointInPolygon(x, z, poly.points);
+    let insideHole = false;
+    for (const hole of poly.holes) {
+      if (pointInPolygon(x, z, hole)) {
+        insideHole = true;
+        break;
+      }
+    }
+    const inSolid = insideOuter && !insideHole;
+    boundaryD2 = Infinity;
+    boundaryNx = 0;
+    boundaryNz = 0;
+    scanBoundary(poly.points, false, x, z);
+    for (const hole of poly.holes) {
+      scanBoundary(hole, true, x, z);
+    }
+    if (boundaryD2 === Infinity) return null;
+    const dist = Math.sqrt(boundaryD2);
+    let nx = boundaryNx;
+    let nz = boundaryNz;
+    if (!inSolid) {
+      const dx = x - boundaryCloseX;
+      const dz = z - boundaryCloseZ;
+      const dl = Math.hypot(dx, dz);
+      if (dl > 1e-4) {
+        nx = dx / dl;
+        nz = dz / dl;
+      }
+    }
+    if (inSolid) return { x, z, normalX: nx, normalZ: nz, depth: radius + dist, id: poly.id };
+    if (dist < radius) return { x, z, normalX: nx, normalZ: nz, depth: radius - dist, id: poly.id };
+    return null;
+  };
+
+  const segCircleHit = (seg: SegCollider, x: number, z: number, radius: number): CollisionHit | null => {
+    const close = closestPointOnSegment(x, z, seg.ax, seg.az, seg.bx, seg.bz);
+    const reach = radius + seg.halfWidth;
+    if (close.d2 >= reach * reach) return null;
+    const dist = Math.sqrt(close.d2);
+    let nx: number;
+    let nz: number;
+    if (dist > 1e-4) {
+      nx = (x - close.x) / dist;
+      nz = (z - close.z) / dist;
+    } else {
+      const ex = seg.bx - seg.ax;
+      const ez = seg.bz - seg.az;
+      const len = Math.hypot(ex, ez) || 1;
+      nx = ez / len;
+      nz = -ex / len;
+    }
+    return { x, z, normalX: nx, normalZ: nz, depth: reach - dist, id: seg.id };
+  };
+
+  const overlapsVertical = (bottomA: number, topA: number, bottomB: number, topB: number): boolean =>
+    bottomA < topB && topA > bottomB;
+
   return {
     colliderCount,
 
@@ -275,63 +348,37 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
           if (feetY + SURFACE_CLEARANCE >= poly.height) continue;
           if (scratchIds.has(poly.id)) continue;
           scratchIds.add(poly.id);
-          if (Math.hypot(x - poly.cx, z - poly.cz) > radius + poly.radius + 1) continue;
-          const insideOuter = pointInPolygon(x, z, poly.points);
-          let insideHole = false;
-          for (const hole of poly.holes) {
-            if (pointInPolygon(x, z, hole)) {
-              insideHole = true;
-              break;
-            }
-          }
-          const inSolid = insideOuter && !insideHole;
-          boundaryD2 = Infinity;
-          boundaryNx = 0;
-          boundaryNz = 0;
-          scanBoundary(poly.points, false, x, z);
-          for (const hole of poly.holes) {
-            scanBoundary(hole, true, x, z);
-          }
-          if (boundaryD2 === Infinity) continue;
-          const dist = Math.sqrt(boundaryD2);
-          let nx = boundaryNx;
-          let nz = boundaryNz;
-          if (!inSolid) {
-            const dx = x - boundaryCloseX;
-            const dz = z - boundaryCloseZ;
-            const dl = Math.hypot(dx, dz);
-            if (dl > 1e-4) {
-              nx = dx / dl;
-              nz = dz / dl;
-            }
-          }
-          if (inSolid) {
-            hits.push({ x, z, normalX: nx, normalZ: nz, depth: radius + dist, id: poly.id });
-          } else if (dist < radius) {
-            hits.push({ x, z, normalX: nx, normalZ: nz, depth: radius - dist, id: poly.id });
-          }
+          const hit = polyCircleHit(poly, x, z, radius);
+          if (hit) hits.push(hit);
         }
         for (const seg of cell.segs) {
           if (feetY + SURFACE_CLEARANCE >= seg.height) continue;
           if (scratchIds.has(seg.id)) continue;
           scratchIds.add(seg.id);
-          const close = closestPointOnSegment(x, z, seg.ax, seg.az, seg.bx, seg.bz);
-          const reach = radius + seg.halfWidth;
-          if (close.d2 >= reach * reach) continue;
-          const dist = Math.sqrt(close.d2);
-          let nx: number;
-          let nz: number;
-          if (dist > 1e-4) {
-            nx = (x - close.x) / dist;
-            nz = (z - close.z) / dist;
-          } else {
-            const ex = seg.bx - seg.ax;
-            const ez = seg.bz - seg.az;
-            const len = Math.hypot(ex, ez) || 1;
-            nx = ez / len;
-            nz = -ex / len;
-          }
-          hits.push({ x, z, normalX: nx, normalZ: nz, depth: reach - dist, id: seg.id });
+          const hit = segCircleHit(seg, x, z, radius);
+          if (hit) hits.push(hit);
+        }
+      });
+      return hits;
+    },
+
+    resolveCapsule(x: number, z: number, radius: number, bottomY: number, topY: number): CollisionHit[] {
+      const hits: CollisionHit[] = [];
+      scratchIds.clear();
+      gather(x, z, radius, (cell) => {
+        for (const poly of cell.polys) {
+          if (!overlapsVertical(bottomY, topY, poly.bottomY, poly.height)) continue;
+          if (scratchIds.has(poly.id)) continue;
+          scratchIds.add(poly.id);
+          const hit = polyCircleHit(poly, x, z, radius);
+          if (hit) hits.push(hit);
+        }
+        for (const seg of cell.segs) {
+          if (!overlapsVertical(bottomY, topY, seg.bottomY, seg.height)) continue;
+          if (scratchIds.has(seg.id)) continue;
+          scratchIds.add(seg.id);
+          const hit = segCircleHit(seg, x, z, radius);
+          if (hit) hits.push(hit);
         }
       });
       return hits;

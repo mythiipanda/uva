@@ -92,6 +92,15 @@ describe("building collision alignment", () => {
     collision.dispose();
   });
 
+  it("distinguishes vertical body overlap from standing on a building crown", () => {
+    const collision = createCollisionSystem(courtyardWorld());
+
+    expect(collision.resolveCircle(2, 10, 0.36, 7.9)).toEqual([]);
+    expect(collision.resolveCapsule(2, 10, 0.36, 7.93, 9.63).length).toBeGreaterThan(0);
+    expect(collision.resolveCapsule(2, 10, 0.36, 8.03, 9.73)).toEqual([]);
+    collision.dispose();
+  });
+
   it("uses the same simplified exterior footprint as the rendered mesh", () => {
     const world = baseWorld();
     world.buildings.push({

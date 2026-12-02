@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
 import { createCollisionSystem } from "../src/game/world/collision";
 import { createTeleportPlanner } from "../src/game/world/teleport";
-import { createTerrainSampler } from "../src/game/world/terrain-sampler";
+import { pointInPolygon } from "../src/game/world/geo";
+import { createTerrainSampler, measureTerrainPad } from "../src/game/world/terrain-sampler";
+import { DEFAULT_TUNING } from "../src/game/player/movement";
 import type { WorldSnapshot } from "../src/types/world";
+import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 
 const world = worldJson as unknown as WorldSnapshot;
 
@@ -12,12 +15,22 @@ describe("teleport planner", () => {
     const collision = createCollisionSystem(world);
     const planner = createTeleportPlanner(world, collision);
 
+    const terrain = createTerrainSampler(world.terrain);
+    const radius = DEFAULT_TUNING.radius + 0.24;
     for (const landmark of world.landmarks) {
       const destination = planner.destinationFor(landmark.id, 0);
       expect(destination, landmark.id).not.toBeNull();
       if (!destination) continue;
-      const feetY = createTerrainSampler(world.terrain).sampleHeight(destination.x, destination.z);
-      expect(collision.resolveCircle(destination.x, destination.z, 0.55, feetY), landmark.id).toEqual([]);
+      const terrainY = terrain.sampleHeight(destination.x, destination.z);
+      expect(destination.groundY, landmark.id).toBeCloseTo(terrainY, 4);
+      expect(collision.raycastDown(destination.x, destination.z, terrainY + 80), landmark.id).toBeCloseTo(terrainY, 4);
+      expect(collision.resolveCircle(destination.x, destination.z, radius, terrainY), landmark.id).toEqual([]);
+      expect(
+        collision.resolveCapsule(destination.x, destination.z, radius, terrainY + 0.03, terrainY + DEFAULT_TUNING.height + 0.3),
+        landmark.id,
+      ).toEqual([]);
+      expect(isWater(world, destination.x, destination.z), landmark.id).toBe(false);
+      expect(destination.arrivalOffset, landmark.id).toBeLessThan(130);
     }
   });
 
@@ -38,6 +51,31 @@ describe("teleport planner", () => {
     }
   });
 
+  it("uses perimeter approaches instead of landmark override massing", () => {
+    const collision = createCollisionSystem(world);
+    const planner = createTeleportPlanner(world, collision);
+    const minimumOffsets: Record<string, number> = {
+      rotunda: 18,
+      "pavilion-iii": 10,
+      "shannon-library": 18,
+      "scott-stadium": 100,
+      "john-paul-jones-arena": 63.5,
+    };
+
+    for (const [id, minimumOffset] of Object.entries(minimumOffsets)) {
+      const destination = planner.destinationFor(id, 0);
+      expect(destination, id).not.toBeNull();
+      if (!destination) continue;
+      expect(destination.arrivalOffset, id).toBeGreaterThan(minimumOffset);
+    }
+
+    const stadium = world.landmarks.find((item) => item.id === "scott-stadium")!;
+    const stadiumDestination = planner.destinationFor("scott-stadium", 0)!;
+    const stadiumNx = (stadiumDestination.x - stadium.position[0]) / 143;
+    const stadiumNz = (stadiumDestination.z - stadium.position[1]) / 100;
+    expect(stadiumNx * stadiumNx + stadiumNz * stadiumNz).toBeGreaterThan(1);
+  });
+
   it("faces the arrival back toward the destination", () => {
     const collision = createCollisionSystem(world);
     const planner = createTeleportPlanner(world, collision);
@@ -55,7 +93,7 @@ describe("teleport planner", () => {
     const collision = createCollisionSystem(world);
     const planner = createTeleportPlanner(world, collision);
 
-    for (const id of ["the-lawn", "the-corner", "madison-bowl", "beta-bridge"]) {
+    for (const id of ["the-lawn", "the-corner", "madison-bowl"]) {
       const landmark = world.landmarks.find((item) => item.id === id);
       const destination = planner.destinationFor(id, 0);
       expect(landmark).toBeDefined();
@@ -65,4 +103,143 @@ describe("teleport planner", () => {
       expect(destination.z).toBeCloseTo(landmark.position[1], 5);
     }
   });
+
+  it("moves Beta Bridge away from its low overhead deck", () => {
+    const collision = createCollisionSystem(world);
+    const planner = createTeleportPlanner(world, collision);
+    const destination = planner.destinationFor("beta-bridge", 0);
+
+    expect(destination).not.toBeNull();
+    expect(destination!.arrivalOffset).toBeGreaterThan(2);
+    expect(destination!.arrivalOffset).toBeLessThan(20);
+  });
+
+  it("resolves arrivals on sloped terrain around elevated building pads and skirts", () => {
+    const synthetic = slopedTeleportWorld();
+    synthetic.buildings.push({
+      id: "hill-hall",
+      footprint: [[-12, -8], [12, -8], [12, 8], [-12, 8]],
+      height: 5,
+      kind: "academic",
+      roof: "flat",
+      material: "brick",
+    });
+    synthetic.landmarks.push({
+      id: "hill-hall",
+      name: "Hill Hall",
+      position: [0, 0],
+      radius: 20,
+      category: "academic",
+      description: "Synthetic slope test",
+    });
+    const collision = createCollisionSystem(synthetic);
+    const planner = createTeleportPlanner(synthetic, collision);
+    const terrain = createTerrainSampler(synthetic.terrain);
+    const pad = measureTerrainPad(terrain, synthetic.buildings[0]!.footprint);
+    expect(pad.skirtDepth).toBeGreaterThan(1.6);
+
+    const destination = planner.destinationFor("hill-hall", 0);
+    expect(destination).not.toBeNull();
+    if (!destination) return;
+    const terrainY = terrain.sampleHeight(destination.x, destination.z);
+    expect(destination.groundY).toBeCloseTo(terrainY, 4);
+    expect(Math.abs(destination.x) > 12.55 || Math.abs(destination.z) > 8.55).toBe(true);
+    expect(collision.resolveCapsule(destination.x, destination.z, 0.6, terrainY + 0.03, terrainY + 2)).toEqual([]);
+  });
+
+  it("keeps open courtyard holes on terrain instead of treating them as roof", () => {
+    const synthetic = slopedTeleportWorld();
+    synthetic.buildings.push({
+      id: "courtyard-hall",
+      footprint: [[-12, -8], [12, -8], [12, 8], [-12, 8]],
+      holes: [[[-4, -4], [4, -4], [4, 4], [-4, 4]]],
+      height: 5,
+      kind: "academic",
+      roof: "flat",
+      material: "brick",
+    });
+    synthetic.landmarks.push({
+      id: "courtyard-hall",
+      name: "Courtyard Hall",
+      position: [0, 0],
+      radius: 20,
+      category: "academic",
+      description: "Synthetic courtyard test",
+    });
+    const collision = createCollisionSystem(synthetic);
+    const planner = createTeleportPlanner(synthetic, collision);
+    const destination = planner.destinationFor("courtyard-hall", 0);
+
+    expect(destination).not.toBeNull();
+    expect(destination!.x).toBeCloseTo(0, 5);
+    expect(destination!.z).toBeCloseTo(0, 5);
+    expect(destination!.groundY).toBeCloseTo(createTerrainSampler(synthetic.terrain).sampleHeight(0, 0), 4);
+  });
+
+  it("prefers a mapped entrance on the circulation-adjacent frontage", () => {
+    const synthetic = slopedTeleportWorld();
+    synthetic.buildings.push({
+      id: "frontage-hall",
+      footprint: [[-12, -8], [12, -8], [12, 8], [-12, 8]],
+      height: 5,
+      kind: "academic",
+      roof: "flat",
+      material: "brick",
+      landmarkId: "frontage-hall",
+    });
+    synthetic.landmarks.push({
+      id: "frontage-hall",
+      name: "Frontage Hall",
+      position: [0, 0],
+      radius: 20,
+      category: "academic",
+      description: "Synthetic frontage test",
+    });
+    synthetic.lines.push({
+      id: "west-walk",
+      points: [[-17, -20], [-17, 20]],
+      kind: "path",
+      width: 3,
+    });
+    synthetic.points.push({ id: "west-entry", position: [-15, 0], kind: "entrance" });
+    const collision = createCollisionSystem(synthetic);
+    const planner = createTeleportPlanner(synthetic, collision);
+    const destination = planner.destinationFor("frontage-hall", 0);
+
+    expect(destination).not.toBeNull();
+    expect(destination!.x).toBeLessThan(-12.55);
+    expect(Math.abs(destination!.z)).toBeLessThan(4);
+  });
 });
+
+function isWater(snapshot: WorldSnapshot, x: number, z: number): boolean {
+  for (const area of snapshot.areas) {
+    if (area.kind !== "water" || !pointInPolygon(x, z, area.outline)) continue;
+    if (!(area.holes ?? []).some((hole) => pointInPolygon(x, z, hole))) return true;
+  }
+  return false;
+}
+
+function slopedTeleportWorld(): WorldSnapshot {
+  const synthetic = emptyWorldSnapshot();
+  synthetic.bounds = { minX: -100, minZ: -100, maxX: 100, maxZ: 100 };
+  const cols = 21;
+  const rows = 21;
+  const heights: number[] = [];
+  for (let row = 0; row < rows; row += 1) {
+    const z = -100 + row * 10;
+    for (let col = 0; col < cols; col += 1) {
+      const x = -100 + col * 10;
+      heights.push(x * 0.18 + z * 0.08);
+    }
+  }
+  synthetic.terrain = {
+    cellSize: 10,
+    originX: -100,
+    originZ: -100,
+    cols,
+    rows,
+    heights,
+  };
+  return synthetic;
+}

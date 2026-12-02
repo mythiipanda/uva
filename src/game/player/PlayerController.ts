@@ -260,10 +260,11 @@ class DefaultPlayerController implements PlayerController {
     this.writeTransform();
   }
 
-  teleport(x: number, z: number, yaw?: number): void {
+  teleport(x: number, z: number, yaw?: number, groundY?: number): void {
     const state = this.state;
     state.x = x;
-    state.y = state.groundY;
+    state.y = groundY ?? state.groundY;
+    state.groundY = state.y;
     state.z = z;
     state.vx = 0;
     state.vy = 0;

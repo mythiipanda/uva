@@ -341,7 +341,7 @@ export class GameEngine {
         if (!this.systems || !this.controller) return;
         const destination = this.systems.teleport.destinationFor(command.landmarkId, this.controller.transform.yaw);
         if (!destination) return;
-        this.controller.teleport(destination.x, destination.z, destination.yaw);
+        this.controller.teleport(destination.x, destination.z, destination.yaw, destination.groundY);
         this.setMode("playing");
         break;
       }
