@@ -134,7 +134,7 @@ export interface WorldLandmark {
   hidden?: boolean;
 }
 
-export interface WorldTerrain {
+export interface WorldHeightGrid {
   cellSize: number;
   originX: number;
   originZ: number;
@@ -143,8 +143,75 @@ export interface WorldTerrain {
   heights: number[];
 }
 
+export interface WorldInnerTerrain extends WorldHeightGrid {
+  /** Width of the deterministic inner/outer crossfade ring measured inward from the inner extent. */
+  blendMeters: number;
+}
+
+export interface TerrainTileProvenance {
+  tile: string;
+  downloadUrl: string;
+  sizeBytes?: number;
+  publicationDate?: string;
+  bbox?: [west: number, south: number, east: number, north: number];
+}
+
+export interface TerrainSourceProvenance {
+  sourceId: string;
+  dataset: string;
+  project?: string;
+  workUnit?: string;
+  qualityLevel?: string;
+  acquisitionStart?: string;
+  acquisitionEnd?: string;
+  publicationDate?: string;
+  horizontalCrs: string;
+  verticalCrs: string;
+  sourceCellSizeMeters: number;
+  processing: string;
+  license: string;
+  attribution: string;
+  tiles: TerrainTileProvenance[];
+}
+
+export interface WorldTerrainProvenance {
+  generatedAt: string;
+  generatorVersion: string;
+  outer: TerrainSourceProvenance;
+  inner?: TerrainSourceProvenance;
+  innerGrid?: {
+    cellSizeMeters: number;
+    extent: [minX: number, minZ: number, maxX: number, maxZ: number];
+    blendMeters: number;
+    quantizationMeters: number;
+    resampling: string;
+  };
+  verticalAlignment?: {
+    method: string;
+    sampleCount: number;
+    medianSourceBiasMeters: number;
+    outerShiftMeters: number;
+    innerOriginElevationMeters: number;
+    outerOriginElevationMeters: number;
+  };
+  validation?: {
+    innerNodataSamples: number;
+    innerNodataPercent: number;
+    innerCoveragePercent: number;
+    boundaryMaxSourceDifferenceMeters?: number;
+    boundaryMaxBlendedDifferenceMeters?: number;
+    innerHeightSha256?: string;
+    outerHeightSha256?: string;
+  };
+}
+
+export interface WorldTerrain extends WorldHeightGrid {
+  inner?: WorldInnerTerrain;
+  provenance?: WorldTerrainProvenance;
+}
+
 export interface WorldSnapshot {
-  schemaVersion: 1;
+  schemaVersion: 2;
   generatedAt: string;
   source: "openstreetmap" | "placeholder";
   attribution: string;

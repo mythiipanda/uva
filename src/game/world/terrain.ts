@@ -27,7 +27,7 @@ import type { ChunkBuilder } from "./chunks";
 import { ensureCCW, hashString, pointInPolygon, simplifyPolyline, simplifyRing, valueNoise2 } from "./geo";
 import { axisCoords, axisPoint, lawnAxis, pavilionSpecs, type LawnAxis } from "./lawn";
 import { pushDashedRibbonTo, pushFlatRibbonTo, pushWallStripTo } from "./ribbons";
-import { createTerrainSampler, type TerrainSampler } from "./terrain-sampler";
+import { createBlendedInnerGrid, createTerrainSampler, type TerrainSampler } from "./terrain-sampler";
 
 const AREA_COLORS: Record<WorldArea["kind"], number> = {
   grass: GRASS,
@@ -228,9 +228,9 @@ function pushShadedPolygonCapTo(
 function densifyPolyline(
   points: readonly (readonly [number, number])[],
   terrain: TerrainSampler,
-  maxStep = 32,
+  maxStep?: number,
   tolerance = 0.08,
-  minStep = 8,
+  minStep?: number,
 ): [number, number][] {
   if (points.length < 2) return points.map((p) => [p[0], p[1]]);
   const dense: [number, number][] = [[points[0]![0], points[0]![1]]];
@@ -238,9 +238,12 @@ function densifyPolyline(
     const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
     const mx = (a[0] + b[0]) / 2;
     const mz = (a[1] + b[1]) / 2;
+    const localCell = terrain.cellSizeAt(mx, mz) || 10;
+    const effectiveMaxStep = maxStep ?? Math.min(32, Math.max(4, localCell * 2));
+    const effectiveMinStep = minStep ?? Math.min(8, Math.max(1.5, localCell));
     const hm = terrain.sampleHeight(mx, mz);
     const error = Math.abs(hm - (ha + hb) / 2);
-    if (length <= maxStep && (error <= tolerance || length <= minStep)) {
+    if (length <= effectiveMaxStep && (error <= tolerance || length <= effectiveMinStep)) {
       dense.push([b[0], b[1]]);
       return;
     }
@@ -985,9 +988,12 @@ function createNaturalCoverLookup(areas: readonly WorldArea[]): (x: number, z: n
 }
 
 const HEIGHTFIELD_TILE_CELLS = 32;
+const INNER_HEIGHTFIELD_TILE_CELLS = 64;
 const HEIGHTFIELD_LOD_STEPS = [1, 2, 4, 8] as const;
 const HEIGHTFIELD_LOD_BOUNDARIES = [150, 350, 650] as const;
 const HEIGHTFIELD_LOD_HYSTERESIS = 28;
+const INNER_HEIGHTFIELD_LOD_BOUNDARIES = [60, 180, 420] as const;
+const INNER_HEIGHTFIELD_LOD_HYSTERESIS = 18;
 
 interface HeightfieldTile {
   minX: number;
@@ -998,9 +1004,163 @@ interface HeightfieldTile {
   meshes: THREE.Mesh[];
 }
 
+interface LazyHeightfieldTile {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  level: number;
+  mesh: THREE.Mesh | null;
+  tx: number;
+  tz: number;
+  widthCells: number;
+  depthCells: number;
+}
+
 interface HeightfieldBuildResult {
   summary: TerrainHeightfieldSummary;
   updateView(cameraX: number, cameraZ: number): void;
+}
+
+interface HeightfieldClipRect {
+  minX: number;
+  minZ: number;
+  maxX: number;
+  maxZ: number;
+}
+
+interface ClipVertex {
+  x: number;
+  y: number;
+  z: number;
+  nx: number;
+  ny: number;
+  nz: number;
+  r: number;
+  g: number;
+  b: number;
+}
+
+function interpolateClipVertex(a: ClipVertex, b: ClipVertex, t: number): ClipVertex {
+  const mix = (av: number, bv: number): number => av + (bv - av) * t;
+  return {
+    x: mix(a.x, b.x),
+    y: mix(a.y, b.y),
+    z: mix(a.z, b.z),
+    nx: mix(a.nx, b.nx),
+    ny: mix(a.ny, b.ny),
+    nz: mix(a.nz, b.nz),
+    r: mix(a.r, b.r),
+    g: mix(a.g, b.g),
+    b: mix(a.b, b.b),
+  };
+}
+
+function clipPolygonHalf(vertices: readonly ClipVertex[], axis: "x" | "z", limit: number, keepGreater: boolean): ClipVertex[] {
+  if (vertices.length === 0) return [];
+  const out: ClipVertex[] = [];
+  const inside = (vertex: ClipVertex): boolean => (keepGreater ? vertex[axis] >= limit - 1e-9 : vertex[axis] <= limit + 1e-9);
+  for (let i = 0; i < vertices.length; i += 1) {
+    const current = vertices[i]!;
+    const previous = vertices[(i + vertices.length - 1) % vertices.length]!;
+    const currentInside = inside(current);
+    const previousInside = inside(previous);
+    if (currentInside !== previousInside) {
+      const denominator = current[axis] - previous[axis];
+      const t = Math.abs(denominator) < 1e-12 ? 0 : (limit - previous[axis]) / denominator;
+      out.push(interpolateClipVertex(previous, current, Math.min(Math.max(t, 0), 1)));
+    }
+    if (currentInside) out.push(current);
+  }
+  return out;
+}
+
+function polygonAreaXZ(vertices: readonly ClipVertex[]): number {
+  let area = 0;
+  for (let i = 0; i < vertices.length; i += 1) {
+    const a = vertices[i]!;
+    const b = vertices[(i + 1) % vertices.length]!;
+    area += a.x * b.z - b.x * a.z;
+  }
+  return area / 2;
+}
+
+function outsideRectanglePieces(triangle: readonly ClipVertex[], rect: HeightfieldClipRect): ClipVertex[][] {
+  const pieces: ClipVertex[][] = [];
+  let inside = [...triangle];
+  const emit = (polygon: ClipVertex[]): void => {
+    if (polygon.length >= 3 && Math.abs(polygonAreaXZ(polygon)) > 1e-8) pieces.push(polygon);
+  };
+  emit(clipPolygonHalf(inside, "x", rect.minX, false));
+  inside = clipPolygonHalf(inside, "x", rect.minX, true);
+  emit(clipPolygonHalf(inside, "x", rect.maxX, true));
+  inside = clipPolygonHalf(inside, "x", rect.maxX, false);
+  emit(clipPolygonHalf(inside, "z", rect.minZ, false));
+  inside = clipPolygonHalf(inside, "z", rect.minZ, true);
+  emit(clipPolygonHalf(inside, "z", rect.maxZ, true));
+  return pieces;
+}
+
+function clipHeightfieldGeometryOutsideRectangle(geometry: THREE.BufferGeometry, rect: HeightfieldClipRect): THREE.BufferGeometry {
+  const index = geometry.getIndex();
+  const position = geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
+  const normal = geometry.getAttribute("normal") as THREE.BufferAttribute | undefined;
+  const color = geometry.getAttribute("color") as THREE.BufferAttribute | undefined;
+  if (!index || !position || !normal || !color) return geometry;
+
+  const positions = Array.from(position.array as ArrayLike<number>);
+  const normals = Array.from(normal.array as ArrayLike<number>);
+  const colors = Array.from(color.array as ArrayLike<number>);
+  const indices: number[] = [];
+  const vertexAt = (vertexIndex: number): ClipVertex => {
+    const offset = vertexIndex * 3;
+    return {
+      x: positions[offset]!,
+      y: positions[offset + 1]!,
+      z: positions[offset + 2]!,
+      nx: normals[offset]!,
+      ny: normals[offset + 1]!,
+      nz: normals[offset + 2]!,
+      r: colors[offset]!,
+      g: colors[offset + 1]!,
+      b: colors[offset + 2]!,
+    };
+  };
+  const appendVertex = (vertex: ClipVertex): number => {
+    const outputIndex = positions.length / 3;
+    positions.push(vertex.x, vertex.y, vertex.z);
+    normals.push(vertex.nx, vertex.ny, vertex.nz);
+    colors.push(vertex.r, vertex.g, vertex.b);
+    return outputIndex;
+  };
+
+  for (let triangleOffset = 0; triangleOffset + 2 < index.count; triangleOffset += 3) {
+    const ia = index.getX(triangleOffset);
+    const ib = index.getX(triangleOffset + 1);
+    const ic = index.getX(triangleOffset + 2);
+    const triangle = [vertexAt(ia), vertexAt(ib), vertexAt(ic)] as const;
+    const pieces = outsideRectanglePieces(triangle, rect);
+    const originalArea = Math.abs(polygonAreaXZ(triangle));
+    const outsideArea = pieces.reduce((sum, piece) => sum + Math.abs(polygonAreaXZ(piece)), 0);
+    if (outsideArea >= originalArea - Math.max(1e-7, originalArea * 1e-7)) {
+      indices.push(ia, ib, ic);
+      continue;
+    }
+    for (const piece of pieces) {
+      const remapped = piece.map(appendVertex);
+      for (let vertex = 1; vertex + 1 < remapped.length; vertex += 1) {
+        indices.push(remapped[0]!, remapped[vertex]!, remapped[vertex + 1]!);
+      }
+    }
+  }
+
+  const clipped = new THREE.BufferGeometry();
+  clipped.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  clipped.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  clipped.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  clipped.setIndex(indices);
+  clipped.computeBoundingSphere();
+  return clipped;
 }
 
 function axisSamplePositions(cellCount: number, step: number): number[] {
@@ -1035,15 +1195,142 @@ function effectiveTileStep(requestedStep: number, widthCells: number, depthCells
   return step;
 }
 
-function desiredHeightfieldLevel(distance: number): number {
+function desiredHeightfieldLevel(distance: number, boundaries: readonly number[] = HEIGHTFIELD_LOD_BOUNDARIES): number {
   let level = 0;
-  while (level < HEIGHTFIELD_LOD_BOUNDARIES.length && distance >= HEIGHTFIELD_LOD_BOUNDARIES[level]!) level += 1;
+  while (level < boundaries.length && distance >= boundaries[level]!) level += 1;
   return level;
+}
+
+function buildSampledGridTileGeometry(
+  grid: {
+    cellSize: number;
+    originX: number;
+    originZ: number;
+    cols: number;
+    rows: number;
+    heights: readonly number[];
+  },
+  tx: number,
+  tz: number,
+  widthCells: number,
+  depthCells: number,
+  requestedStep: number,
+  writeColor: (x: number, z: number, offset: number, colors: number[]) => void,
+): THREE.BufferGeometry {
+  const step = effectiveTileStep(requestedStep, widthCells, depthCells);
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+  const heightAt = (gx: number, gz: number): number => grid.heights[gz * grid.cols + gx] ?? 0;
+  const pushVertex = (gx: number, gz: number): number => {
+    const globalX = tx + gx;
+    const globalZ = tz + gz;
+    const x = grid.originX + globalX * grid.cellSize;
+    const z = grid.originZ + globalZ * grid.cellSize;
+    const height = heightAt(globalX, globalZ);
+    const west = heightAt(Math.max(0, globalX - 1), globalZ);
+    const east = heightAt(Math.min(grid.cols - 1, globalX + 1), globalZ);
+    const south = heightAt(globalX, Math.max(0, globalZ - 1));
+    const north = heightAt(globalX, Math.min(grid.rows - 1, globalZ + 1));
+    const dhdx = (east - west) / (grid.cellSize * (globalX === 0 || globalX === grid.cols - 1 ? 1 : 2));
+    const dhdz = (north - south) / (grid.cellSize * (globalZ === 0 || globalZ === grid.rows - 1 ? 1 : 2));
+    const invNormalLength = 1 / Math.hypot(dhdx, 1, dhdz);
+    const vertex = positions.length / 3;
+    positions.push(x, height, z);
+    normals.push(-dhdx * invNormalLength, invNormalLength, -dhdz * invNormalLength);
+    const colorOffset = colors.length;
+    colors.push(0, 0, 0);
+    writeColor(x, z, colorOffset, colors);
+    return vertex;
+  };
+
+  if (step === 1) {
+    const xs = denseAxisPositions(widthCells);
+    const zs = denseAxisPositions(depthCells);
+    const vertexGrid: number[][] = [];
+    for (let rz = 0; rz < zs.length; rz += 1) {
+      const row: number[] = [];
+      for (let rx = 0; rx < xs.length; rx += 1) row.push(pushVertex(xs[rx]!, zs[rz]!));
+      vertexGrid.push(row);
+    }
+    for (let rz = 0; rz < zs.length - 1; rz += 1) {
+      for (let rx = 0; rx < xs.length - 1; rx += 1) {
+        const a = vertexGrid[rz]![rx]!;
+        const b = vertexGrid[rz]![rx + 1]!;
+        const c = vertexGrid[rz + 1]![rx]!;
+        const d = vertexGrid[rz + 1]![rx + 1]!;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+  } else {
+    const coarseXs = axisSamplePositions(widthCells, step);
+    const coarseZs = axisSamplePositions(depthCells, step);
+    const innerXs = coarseXs.slice(1, -1);
+    const innerZs = coarseZs.slice(1, -1);
+    const outerXs = denseAxisPositions(widthCells);
+    const outerZs = denseAxisPositions(depthCells);
+    const outerRing = rectanglePerimeter(outerXs, outerZs);
+    const innerRing = rectanglePerimeter(innerXs, innerZs).reverse();
+    const ringPoints = [...outerRing, ...innerRing];
+    const flat: number[] = [];
+    for (const point of ringPoints) {
+      const jitterX = Math.sin(point[0] * 12.9898 + point[1] * 78.989) * 0.0007;
+      const jitterZ = Math.sin(point[0] * 39.346 + point[1] * 11.135) * 0.0007;
+      flat.push(point[0] + jitterX, point[1] + jitterZ);
+    }
+    const ringVertex = ringPoints.map(([gx, gz]) => pushVertex(gx, gz));
+    const ringIndices = earcut(flat, [outerRing.length], 2);
+    for (let i = 0; i + 2 < ringIndices.length; i += 3) {
+      const ia = ringIndices[i]!;
+      const ib = ringIndices[i + 1]!;
+      const ic = ringIndices[i + 2]!;
+      const a = ringPoints[ia]!;
+      const b = ringPoints[ib]!;
+      const c = ringPoints[ic]!;
+      const area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+      if (area < 0) indices.push(ringVertex[ia]!, ringVertex[ib]!, ringVertex[ic]!);
+      else indices.push(ringVertex[ia]!, ringVertex[ic]!, ringVertex[ib]!);
+    }
+
+    const interiorGrid: number[][] = [];
+    for (let rz = 0; rz < innerZs.length; rz += 1) {
+      const row: number[] = [];
+      for (let rx = 0; rx < innerXs.length; rx += 1) row.push(pushVertex(innerXs[rx]!, innerZs[rz]!));
+      interiorGrid.push(row);
+    }
+    for (let rz = 0; rz < innerZs.length - 1; rz += 1) {
+      for (let rx = 0; rx < innerXs.length - 1; rx += 1) {
+        const a = interiorGrid[rz]![rx]!;
+        const b = interiorGrid[rz]![rx + 1]!;
+        const c = interiorGrid[rz + 1]![rx]!;
+        const d = interiorGrid[rz + 1]![rx + 1]!;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setIndex(indices);
+  geometry.computeBoundingSphere();
+  return geometry;
 }
 
 function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, materials: WorldMaterials, terrain: TerrainSampler): HeightfieldBuildResult | null {
   const grid = terrain.terrain;
   if (!grid || grid.cols < 2 || grid.rows < 2) return null;
+  const blendedInner = createBlendedInnerGrid(grid, grid.inner);
+  const innerRect = blendedInner
+    ? {
+        minX: blendedInner.originX,
+        minZ: blendedInner.originZ,
+        maxX: blendedInner.originX + (blendedInner.cols - 1) * blendedInner.cellSize,
+        maxZ: blendedInner.originZ + (blendedInner.rows - 1) * blendedInner.cellSize,
+      }
+    : null;
   const baseRGB = colorRGB(GRASS_DARK);
   const grassRGB = colorRGB(GRASS);
   const woodRGB = colorRGB(WOOD_AREA);
@@ -1077,6 +1364,13 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
       const widthCells = cols - 1;
       const depthCells = rows - 1;
       const meshes: THREE.Mesh[] = [];
+      const tileMinX = grid.originX + tx * grid.cellSize;
+      const tileMaxX = grid.originX + (tx + widthCells) * grid.cellSize;
+      const tileMinZ = grid.originZ + tz * grid.cellSize;
+      const tileMaxZ = grid.originZ + (tz + depthCells) * grid.cellSize;
+      const intersectsInner = innerRect !== null && tileMinX < innerRect.maxX && tileMaxX > innerRect.minX && tileMinZ < innerRect.maxZ && tileMaxZ > innerRect.minZ;
+      const fullyInsideInner = innerRect !== null && tileMinX >= innerRect.minX && tileMaxX <= innerRect.maxX && tileMinZ >= innerRect.minZ && tileMaxZ <= innerRect.maxZ;
+      if (fullyInsideInner) continue;
 
       const pushVertexFactory = (positions: number[], normals: number[], colors: number[]) => (gx: number, gz: number): number => {
         const globalX = tx + gx;
@@ -1101,6 +1395,7 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
       };
 
       for (let level = 0; level < HEIGHTFIELD_LOD_STEPS.length; level += 1) {
+        if (intersectsInner && level > 0) continue;
         const requestedStep = HEIGHTFIELD_LOD_STEPS[level]!;
         const step = effectiveTileStep(requestedStep, widthCells, depthCells);
         const positions: number[] = [];
@@ -1174,12 +1469,17 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
           }
         }
 
-        const geometry = new THREE.BufferGeometry();
+        let geometry = new THREE.BufferGeometry();
         geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
         geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
         geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
         geometry.setIndex(indices);
         geometry.computeBoundingSphere();
+        if (innerRect && intersectsInner) {
+          const clipped = clipHeightfieldGeometryOutsideRectangle(geometry, innerRect);
+          geometry.dispose();
+          geometry = clipped;
+        }
         const mesh = new THREE.Mesh(geometry, materials.solid);
         mesh.name = `terrain-heightfield-${tx}-${tz}-lod${requestedStep}`;
         mesh.receiveShadow = true;
@@ -1189,15 +1489,79 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
         group.add(mesh);
       }
 
+      if (intersectsInner) {
+        for (let level = 1; level < HEIGHTFIELD_LOD_STEPS.length; level += 1) meshes[level] = meshes[0]!;
+      }
       tiles.push({
-        minX: grid.originX + tx * grid.cellSize,
-        maxX: grid.originX + (tx + widthCells) * grid.cellSize,
-        minZ: grid.originZ + tz * grid.cellSize,
-        maxZ: grid.originZ + (tz + depthCells) * grid.cellSize,
+        minX: tileMinX,
+        maxX: tileMaxX,
+        minZ: tileMinZ,
+        maxZ: tileMaxZ,
         level: -1,
         meshes,
       });
     }
+  }
+
+  const lazyInnerTiles: LazyHeightfieldTile[] = [];
+  let buildLazyInnerMesh: ((tile: LazyHeightfieldTile, level: number) => THREE.Mesh) | null = null;
+  if (blendedInner) {
+    const innerCoverCache = new Int8Array(blendedInner.cols * blendedInner.rows).fill(-1);
+    const writeInnerColor = (x: number, z: number, offset: number, colors: number[]): void => {
+      const gx = Math.min(Math.max(Math.round((x - blendedInner.originX) / blendedInner.cellSize), 0), blendedInner.cols - 1);
+      const gz = Math.min(Math.max(Math.round((z - blendedInner.originZ) / blendedInner.cellSize), 0), blendedInner.rows - 1);
+      const cacheIndex = gz * blendedInner.cols + gx;
+      let cover = innerCoverCache[cacheIndex]!;
+      if (cover === -1) {
+        cover = coverAt(x, z);
+        innerCoverCache[cacheIndex] = cover;
+      }
+      const rgb = cover === 2 ? woodRGB : cover === 1 ? grassRGB : baseRGB;
+      const tint = naturalGroundTint(x, z);
+      colors[offset] = rgb[0] * tint[0];
+      colors[offset + 1] = rgb[1] * tint[1];
+      colors[offset + 2] = rgb[2] * tint[2];
+    };
+
+    for (let tz = 0; tz < blendedInner.rows - 1; tz += INNER_HEIGHTFIELD_TILE_CELLS) {
+      const rows = Math.min(INNER_HEIGHTFIELD_TILE_CELLS + 1, blendedInner.rows - tz);
+      for (let tx = 0; tx < blendedInner.cols - 1; tx += INNER_HEIGHTFIELD_TILE_CELLS) {
+        const cols = Math.min(INNER_HEIGHTFIELD_TILE_CELLS + 1, blendedInner.cols - tx);
+        const widthCells = cols - 1;
+        const depthCells = rows - 1;
+        lazyInnerTiles.push({
+          minX: blendedInner.originX + tx * blendedInner.cellSize,
+          maxX: blendedInner.originX + (tx + widthCells) * blendedInner.cellSize,
+          minZ: blendedInner.originZ + tz * blendedInner.cellSize,
+          maxZ: blendedInner.originZ + (tz + depthCells) * blendedInner.cellSize,
+          level: -1,
+          mesh: null,
+          tx,
+          tz,
+          widthCells,
+          depthCells,
+        });
+      }
+    }
+
+    buildLazyInnerMesh = (tile, level) => {
+      const requestedStep = HEIGHTFIELD_LOD_STEPS[level]!;
+      const geometry = buildSampledGridTileGeometry(
+        blendedInner,
+        tile.tx,
+        tile.tz,
+        tile.widthCells,
+        tile.depthCells,
+        requestedStep,
+        writeInnerColor,
+      );
+      trianglesByStep[level] = (trianglesByStep[level] ?? 0) + (geometry.getIndex()?.count ?? 0) / 3;
+      const mesh = new THREE.Mesh(geometry, materials.solid);
+      mesh.name = `terrain-inner-heightfield-${tile.tx}-${tile.tz}-lod${requestedStep}`;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+      return mesh;
+    };
   }
 
   const updateView = (cameraX: number, cameraZ: number): void => {
@@ -1219,13 +1583,37 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
         tile.level = desired;
       }
     }
+
+    if (!buildLazyInnerMesh) return;
+    for (const tile of lazyInnerTiles) {
+      const dx = Math.max(tile.minX - cameraX, 0, cameraX - tile.maxX);
+      const dz = Math.max(tile.minZ - cameraZ, 0, cameraZ - tile.maxZ);
+      const distance = Math.hypot(dx, dz);
+      let desired = desiredHeightfieldLevel(distance, INNER_HEIGHTFIELD_LOD_BOUNDARIES);
+      if (tile.level !== -1) {
+        if (desired > tile.level && distance < INNER_HEIGHTFIELD_LOD_BOUNDARIES[tile.level]! + INNER_HEIGHTFIELD_LOD_HYSTERESIS) {
+          desired = tile.level;
+        } else if (desired < tile.level && distance > INNER_HEIGHTFIELD_LOD_BOUNDARIES[desired]! - INNER_HEIGHTFIELD_LOD_HYSTERESIS) {
+          desired = tile.level;
+        }
+      }
+      if (desired === tile.level) continue;
+      if (tile.mesh) {
+        trianglesByStep[tile.level] = (trianglesByStep[tile.level] ?? 0) - (tile.mesh.geometry.getIndex()?.count ?? 0) / 3;
+        group.remove(tile.mesh);
+        tile.mesh.geometry.dispose();
+        tile.mesh = null;
+      }
+      tile.mesh = buildLazyInnerMesh(tile, desired);
+      tile.level = desired;
+    }
   };
   updateView(0, 0);
 
   return {
     summary: {
       tileCells: HEIGHTFIELD_TILE_CELLS,
-      tileCount: tiles.length,
+      tileCount: tiles.length + lazyInnerTiles.length,
       lodSteps: HEIGHTFIELD_LOD_STEPS,
       trianglesByStep,
     },

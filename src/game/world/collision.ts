@@ -13,14 +13,16 @@ const BARRIER_HEIGHT = 0.85;
 const SURFACE_CLEARANCE = 0.12;
 const TERRAIN_COLLISION_STEP = 8;
 
-function densifyPoints(points: readonly Vec2[], maxStep: number): Vec2[] {
+function densifyPoints(points: readonly Vec2[], maxStep: number, terrain?: ReturnType<typeof createTerrainSampler>): Vec2[] {
   if (points.length < 2) return [...points];
   const dense: Vec2[] = [points[0]!];
   for (let i = 0; i < points.length - 1; i += 1) {
     const a = points[i]!;
     const b = points[i + 1]!;
     const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const divisions = Math.max(1, Math.ceil(length / maxStep));
+    const midpointCell = terrain?.cellSizeAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) ?? 0;
+    const spacing = midpointCell > 0 ? Math.min(maxStep, Math.max(2, midpointCell * 2)) : maxStep;
+    const divisions = Math.max(1, Math.ceil(length / spacing));
     for (let division = 1; division <= divisions; division += 1) {
       const t = division / divisions;
       dense.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
@@ -222,7 +224,7 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
     if (line.width <= 0) continue;
     const halfWidth = line.width / 2;
     const wallHeight = line.kind === "wall" ? WALL_HEIGHT : BARRIER_HEIGHT;
-    const collisionPoints = terrain.hasTerrain ? densifyPoints(line.points, TERRAIN_COLLISION_STEP) : line.points;
+    const collisionPoints = terrain.hasTerrain ? densifyPoints(line.points, TERRAIN_COLLISION_STEP, terrain) : line.points;
     for (let i = 0; i < collisionPoints.length - 1; i += 1) {
       const a = collisionPoints[i]!;
       const b = collisionPoints[i + 1]!;

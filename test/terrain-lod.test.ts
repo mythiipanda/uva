@@ -27,6 +27,28 @@ function buildFlatTerrain(world: WorldSnapshot) {
   return { materials, terrain };
 }
 
+function nestedWorld(): WorldSnapshot {
+  const world = flatWorld(41, 41);
+  world.terrain!.inner = {
+    cellSize: 2,
+    originX: 100,
+    originZ: 100,
+    cols: 51,
+    rows: 51,
+    heights: new Array(51 * 51).fill(5),
+    blendMeters: 20,
+  };
+  return world;
+}
+
+function innerHeightfieldMeshes(terrain: ReturnType<typeof buildTerrain>): THREE.Mesh[] {
+  const meshes: THREE.Mesh[] = [];
+  terrain.group.traverse((object) => {
+    if (object instanceof THREE.Mesh && object.name.startsWith("terrain-inner-heightfield-")) meshes.push(object);
+  });
+  return meshes;
+}
+
 function heightfieldMeshes(terrain: ReturnType<typeof buildTerrain>, tileX: number, tileZ: number): THREE.Mesh[] {
   const meshes: THREE.Mesh[] = [];
   terrain.group.traverse((object) => {
@@ -245,6 +267,65 @@ describe("terrain heightfield LOD", () => {
       }
     }
     expect(sharedPositions).toBeGreaterThan(0);
+    materials.dispose();
+  });
+
+  it("renders the blended inner lattice densely while clipping outer triangles out of the core", () => {
+    const { materials, terrain } = buildFlatTerrain(nestedWorld());
+    terrain.updateView(150, 150);
+
+    const dense = innerHeightfieldMeshes(terrain).find((mesh) => mesh.name === "terrain-inner-heightfield-0-0-lod1");
+    expect(dense).toBeDefined();
+    const positions = dense!.geometry.getAttribute("position") as THREE.BufferAttribute;
+    let centerHeight: number | undefined;
+    let boundaryHeight: number | undefined;
+    for (let i = 0; i < positions.count; i += 1) {
+      if (Math.abs(positions.getX(i) - 150) < 1e-5 && Math.abs(positions.getZ(i) - 150) < 1e-5) centerHeight = positions.getY(i);
+      if (Math.abs(positions.getX(i) - 100) < 1e-5 && Math.abs(positions.getZ(i) - 150) < 1e-5) boundaryHeight = positions.getY(i);
+    }
+    expect(centerHeight).toBeCloseTo(5, 5);
+    expect(boundaryHeight).toBeCloseTo(0, 5);
+
+    terrain.group.traverse((object) => {
+      if (!(object instanceof THREE.Mesh) || !object.name.startsWith("terrain-heightfield-") || !object.visible) return;
+      const outerPositions = object.geometry.getAttribute("position") as THREE.BufferAttribute;
+      const index = object.geometry.getIndex();
+      expect(index).not.toBeNull();
+      for (let triangle = 0; triangle + 2 < index!.count; triangle += 3) {
+        let cx = 0;
+        let cz = 0;
+        for (let vertex = 0; vertex < 3; vertex += 1) {
+          const vertexIndex = index!.getX(triangle + vertex);
+          cx += outerPositions.getX(vertexIndex) / 3;
+          cz += outerPositions.getZ(vertexIndex) / 3;
+        }
+        expect(cx > 100.0001 && cx < 199.9999 && cz > 100.0001 && cz < 199.9999).toBe(false);
+      }
+    });
+    materials.dispose();
+  });
+
+  it("keeps only one lazily rebuilt inner mesh per tile across LOD transitions", () => {
+    const { materials, terrain } = buildFlatTerrain(nestedWorld());
+    terrain.updateView(150, 150);
+    expect(innerHeightfieldMeshes(terrain).some((mesh) => mesh.name.endsWith("lod1"))).toBe(true);
+
+    terrain.updateView(320, 150);
+    expect(innerHeightfieldMeshes(terrain).every((mesh) => mesh.name.endsWith("lod2"))).toBe(true);
+    terrain.updateView(430, 150);
+    expect(innerHeightfieldMeshes(terrain).every((mesh) => mesh.name.endsWith("lod4"))).toBe(true);
+
+    terrain.updateView(1000, 1000);
+    const meshes = innerHeightfieldMeshes(terrain);
+    expect(meshes.length).toBeGreaterThan(0);
+    expect(meshes.every((mesh) => mesh.name.endsWith("lod8"))).toBe(true);
+    expect(new Set(meshes.map((mesh) => mesh.name)).size).toBe(meshes.length);
+
+    terrain.updateView(150, 150);
+    const firstNearBudget = [...terrain.heightfield!.trianglesByStep];
+    terrain.updateView(1000, 1000);
+    terrain.updateView(150, 150);
+    expect([...terrain.heightfield!.trianglesByStep]).toEqual(firstNearBudget);
     materials.dispose();
   });
 });

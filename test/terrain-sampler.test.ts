@@ -55,4 +55,73 @@ describe("triangulated terrain sampler", () => {
     expect(pad.skirtDepth).toBeGreaterThanOrEqual(1.6);
     expect(pad.base - pad.skirtDepth).toBeLessThanOrEqual(pad.min);
   });
+
+  it("blends an aligned inner grid smoothly into exact outer boundary nodes", () => {
+    const outer = terrain(new Array(21 * 21).fill(0), 21, 21);
+    outer.originX = -100;
+    outer.originZ = -100;
+    outer.inner = {
+      cellSize: 5,
+      originX: -50,
+      originZ: -50,
+      cols: 21,
+      rows: 21,
+      heights: new Array(21 * 21).fill(10),
+      blendMeters: 20,
+    };
+    const sampler = createTerrainSampler(outer);
+
+    expect(sampler.cellSizeAt(0, 0)).toBe(5);
+    expect(sampler.cellSizeAt(-51, 0)).toBe(10);
+    expect(sampler.sampleHeight(-50, 0)).toBe(0);
+    expect(sampler.sampleHeight(0, -50)).toBe(0);
+    expect(sampler.sampleHeight(-40, 0)).toBeCloseTo(5, 6);
+    expect(sampler.sampleHeight(0, 0)).toBe(10);
+    expect(sampler.sampleHeight(-50 - 1e-6, 0)).toBeCloseTo(sampler.sampleHeight(-50 + 1e-6, 0), 5);
+  });
+
+  it("keeps anti-diagonal triangle semantics inside the measured inner core", () => {
+    const outer = terrain(new Array(21 * 21).fill(0), 21, 21);
+    outer.originX = -100;
+    outer.originZ = -100;
+    const heights = new Array(21 * 21).fill(0);
+    const setNode = (gx: number, gz: number, height: number): void => {
+      heights[gz * 21 + gx] = height;
+    };
+    setNode(10, 10, 0);
+    setNode(11, 10, 10);
+    setNode(10, 11, 20);
+    setNode(11, 11, 100);
+    outer.inner = {
+      cellSize: 5,
+      originX: -50,
+      originZ: -50,
+      cols: 21,
+      rows: 21,
+      heights,
+      blendMeters: 20,
+    };
+    const sampler = createTerrainSampler(outer);
+
+    expect(sampler.sampleHeight(1.25, 1.25)).toBeCloseTo(7.5);
+    expect(sampler.sampleHeight(3.75, 3.75)).toBeCloseTo(57.5);
+  });
+
+  it("falls back to the outer grid when inner lattice alignment is invalid", () => {
+    const outer = terrain(new Array(21 * 21).fill(0), 21, 21);
+    outer.originX = -100;
+    outer.originZ = -100;
+    outer.inner = {
+      cellSize: 5,
+      originX: -48,
+      originZ: -50,
+      cols: 21,
+      rows: 21,
+      heights: new Array(21 * 21).fill(10),
+      blendMeters: 20,
+    };
+    const sampler = createTerrainSampler(outer);
+    expect(sampler.cellSizeAt(0, 0)).toBe(10);
+    expect(sampler.sampleHeight(0, 0)).toBe(0);
+  });
 });

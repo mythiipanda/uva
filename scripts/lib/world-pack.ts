@@ -18,9 +18,6 @@ import {
   ROOF_KINDS,
   WORLD_PACK_MAGIC,
   WORLD_PACK_VERSION,
-  WORLD_PACK_VERSION_1,
-  WORLD_PACK_VERSION_2,
-  WORLD_PACK_VERSION_3,
   enumIndex,
   quantizedDecimeters,
   PackWriter,
@@ -79,6 +76,7 @@ function internEntityStrings(table: StringTable, world: WorldSnapshot): void {
     intern(table, landmark.name);
     intern(table, landmark.description);
   }
+  if (world.terrain?.provenance) intern(table, JSON.stringify(world.terrain.provenance));
 }
 
 function writeStringTable(writer: PackWriter, table: StringTable): void {
@@ -191,7 +189,7 @@ function writeArchitecture(writer: PackWriter, building: WorldSnapshot["building
   if ((mask & ARCHITECTURE_MASK_WINDOW_HEIGHT) !== 0) writeDecimeters(writer, architecture.windowHeight!, "architecture window height");
 }
 
-function writeBuildings(writer: PackWriter, table: StringTable, world: WorldSnapshot, version: number): void {
+function writeBuildings(writer: PackWriter, table: StringTable, world: WorldSnapshot): void {
   writer.writeVarint(world.buildings.length);
   writeIds(writer, table, world.buildings.map((building) => building.id));
   for (const building of world.buildings) {
@@ -206,7 +204,7 @@ function writeBuildings(writer: PackWriter, table: StringTable, world: WorldSnap
     }
     writeOptionalIndex(writer, building.nameIndex);
     writer.writeVarint(building.landmarkId === undefined ? 0 : stringRef(table, building.landmarkId) + 1);
-    if (version === WORLD_PACK_VERSION_3) writeArchitecture(writer, building);
+    writeArchitecture(writer, building);
     writeRing(writer, building.footprint);
     const holes = building.holes ?? [];
     writer.writeVarint(holes.length);
@@ -269,39 +267,48 @@ function writeLandmarks(writer: PackWriter, table: StringTable, world: WorldSnap
   }
 }
 
-function writeTerrain(writer: PackWriter, terrain: WorldTerrain | undefined): void {
-  if (terrain === undefined) {
-    writer.writeU8(0);
-    return;
-  }
-  const { cellSize, originX, originZ, cols, rows, heights } = terrain;
-  if (!Number.isInteger(cols) || cols <= 0) throw new Error(`invalid terrain column count ${cols}`);
-  if (!Number.isInteger(rows) || rows <= 0) throw new Error(`invalid terrain row count ${rows}`);
-  if (cols > Math.floor(Number.MAX_SAFE_INTEGER / rows)) throw new Error("terrain dimensions exceed the safe integer range");
+function quantizedUnits(value: number, unitsPerMeter: number, label: string): number {
+  if (!Number.isFinite(value)) throw new Error(`${label} must be finite`);
+  const quantized = Math.round(value * unitsPerMeter);
+  if (!Number.isSafeInteger(quantized)) throw new Error(`${label} is outside the integer terrain range`);
+  return quantized;
+}
+
+function writeHeightGridPayload(writer: PackWriter, grid: {
+  cellSize: number;
+  originX: number;
+  originZ: number;
+  cols: number;
+  rows: number;
+  heights: number[];
+}, unitsPerMeter: number, label: string): void {
+  const { cellSize, originX, originZ, cols, rows, heights } = grid;
+  if (!Number.isInteger(cols) || cols <= 0) throw new Error(`invalid ${label} column count ${cols}`);
+  if (!Number.isInteger(rows) || rows <= 0) throw new Error(`invalid ${label} row count ${rows}`);
+  if (cols > Math.floor(Number.MAX_SAFE_INTEGER / rows)) throw new Error(`${label} dimensions exceed the safe integer range`);
   const nodeCount = cols * rows;
   if (heights.length !== nodeCount) {
-    throw new Error(`terrain height count ${heights.length} does not match ${cols} × ${rows} nodes`);
+    throw new Error(`${label} height count ${heights.length} does not match ${cols} × ${rows} nodes`);
   }
 
-  const cellSizeDm = quantizedDecimeters(cellSize, "terrain cell size");
-  if (cellSizeDm <= 0) throw new Error(`terrain cell size ${cellSize} must quantize to a positive decimeter value`);
-  const originXDm = quantizedDecimeters(originX, "terrain origin x");
-  const originZDm = quantizedDecimeters(originZ, "terrain origin z");
+  const cellSizeDm = quantizedDecimeters(cellSize, `${label} cell size`);
+  if (cellSizeDm <= 0) throw new Error(`${label} cell size ${cellSize} must quantize to a positive decimeter value`);
+  const originXDm = quantizedDecimeters(originX, `${label} origin x`);
+  const originZDm = quantizedDecimeters(originZ, `${label} origin z`);
 
   const payload = new PackWriter();
   for (let row = 0; row < rows; row += 1) {
     const rowOffset = row * cols;
-    let previous = quantizedDecimeters(heights[rowOffset]!, `terrain height at row ${row}, column 0`);
+    let previous = quantizedUnits(heights[rowOffset]!, unitsPerMeter, `${label} height at row ${row}, column 0`);
     payload.writeSignedVarint(previous);
     for (let col = 1; col < cols; col += 1) {
-      const value = quantizedDecimeters(heights[rowOffset + col]!, `terrain height at row ${row}, column ${col}`);
+      const value = quantizedUnits(heights[rowOffset + col]!, unitsPerMeter, `${label} height at row ${row}, column ${col}`);
       payload.writeSignedVarint(value - previous);
       previous = value;
     }
   }
   const payloadBytes = payload.finish();
 
-  writer.writeU8(1);
   writer.writeVarint(cellSizeDm);
   writer.writeSignedVarint(originXDm);
   writer.writeSignedVarint(originZDm);
@@ -311,14 +318,32 @@ function writeTerrain(writer: PackWriter, terrain: WorldTerrain | undefined): vo
   writer.writeBytes(payloadBytes);
 }
 
-export function encodeWorldPack(world: WorldSnapshot, version = WORLD_PACK_VERSION): Uint8Array {
-  if (![WORLD_PACK_VERSION_1, WORLD_PACK_VERSION_2, WORLD_PACK_VERSION_3].includes(version)) throw new Error(`unsupported world pack encode version ${version}`);
+function writeTerrain(writer: PackWriter, table: StringTable, terrain: WorldTerrain | undefined): void {
+  if (terrain === undefined) {
+    writer.writeU8(0);
+    return;
+  }
+  writer.writeU8(1);
+  writeHeightGridPayload(writer, terrain, 10, "terrain");
+
+  const inner = terrain.inner;
+  writer.writeU8(inner ? 1 : 0);
+  if (inner) {
+    writeHeightGridPayload(writer, inner, 100, "inner terrain");
+    writer.writeVarint(quantizedDecimeters(inner.blendMeters, "inner terrain blend width"));
+  }
+
+  writer.writeU8(terrain.provenance ? 1 : 0);
+  if (terrain.provenance) writer.writeVarint(stringRef(table, JSON.stringify(terrain.provenance)));
+}
+
+export function encodeWorldPack(world: WorldSnapshot): Uint8Array {
   const table = createStringTable();
   internEntityStrings(table, world);
 
   const writer = new PackWriter();
   for (const byte of WORLD_PACK_MAGIC) writer.writeU8(byte);
-  writer.writeU8(version);
+  writer.writeU8(WORLD_PACK_VERSION);
   writeStringTable(writer, table);
 
   writer.writeU8(world.source === "openstreetmap" ? 1 : 0);
@@ -341,11 +366,11 @@ export function encodeWorldPack(world: WorldSnapshot, version = WORLD_PACK_VERSI
   writer.writeVarint(world.names.length);
   for (const name of world.names) writer.writeVarint(stringRef(table, name));
 
-  writeBuildings(writer, table, world, version);
+  writeBuildings(writer, table, world);
   writeLines(writer, table, world);
   writeAreas(writer, table, world);
   writePoints(writer, table, world);
   writeLandmarks(writer, table, world);
-  if (version !== WORLD_PACK_VERSION_1) writeTerrain(writer, world.terrain);
+  writeTerrain(writer, table, world.terrain);
   return writer.finish();
 }

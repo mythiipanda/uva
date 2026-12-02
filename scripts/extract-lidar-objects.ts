@@ -96,7 +96,7 @@ function parseWorldSnapshot(raw: string): WorldSnapshot {
   const value: unknown = JSON.parse(raw);
   if (typeof value !== "object" || value === null) throw new Error("world input is not an object");
   const world = value as WorldSnapshot;
-  if (world.schemaVersion !== 1) throw new Error(`world input schemaVersion must be 1, got ${String(world.schemaVersion)}`);
+  if (world.schemaVersion !== 2) throw new Error(`world input schemaVersion must be 2, got ${String(world.schemaVersion)}`);
   if (!Array.isArray(world.buildings) || !Array.isArray(world.points) || !Array.isArray(world.names)) {
     throw new Error("world input is missing buildings, points, or names arrays");
   }

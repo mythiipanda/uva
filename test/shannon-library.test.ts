@@ -155,6 +155,7 @@ describe("Shannon Library landmark reconstruction", () => {
       terrain: undefined,
       hasTerrain: true,
       sampleHeight: () => 7,
+      cellSizeAt: () => 10,
     };
     const materials = createWorldMaterials();
     const result = buildLandmarks(shannonOnlyWorld(), materials, sampler);

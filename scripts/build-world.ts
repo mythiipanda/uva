@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { acquireUsgsTerrain, USGS_3DEP_ATTRIBUTION } from "./lib/elevation";
+import { acquireUsgsD24InnerTerrain, D24_ATTRIBUTION, hashHeightArray, INNER_TERRAIN_GENERATOR_VERSION } from "./lib/inner-terrain";
 import { REQUIRED_LANDMARK_IDS } from "./lib/landmarks";
 import type { OsmElement } from "./lib/osm";
 import { DATASETS, loadDataset } from "./lib/overpass";
@@ -51,13 +52,75 @@ async function main(): Promise<void> {
     cacheDir,
     forceFetch,
   });
-  world.terrain = terrainResult.terrain;
-  world.attribution = `${world.attribution}; ${USGS_3DEP_ATTRIBUTION}`;
+  const innerTerrainResult = await acquireUsgsD24InnerTerrain({
+    origin: world.origin,
+    outerTerrain: terrainResult.terrain,
+    outerOriginElevation: terrainResult.report.originElevation,
+    cacheDir,
+    forceFetch,
+  });
+  world.schemaVersion = 2;
+  world.terrain = {
+    ...terrainResult.terrain,
+    inner: innerTerrainResult.inner,
+    provenance: {
+      generatedAt: world.generatedAt,
+      generatorVersion: INNER_TERRAIN_GENERATOR_VERSION,
+      outer: {
+        sourceId: "USGS_3DEP_EXPORT_IMAGE_1_3_ARCSECOND",
+        dataset: "3DEPElevation ImageServer exportImage",
+        horizontalCrs: "EPSG:4326",
+        verticalCrs: "NAVD88 meters (USGS 3DEP service)",
+        sourceCellSizeMeters: 10,
+        processing: "dynamic 1/3 arc-second USGS 3DEP exportImage BSQ resampled to the 10m outer local lattice; nodata filled by nearest-valid flood fill; quantized to decimeters relative to the Rotunda origin",
+        license: "US Government public domain",
+        attribution: USGS_3DEP_ATTRIBUTION,
+        tiles: [
+          {
+            tile: "outer-export-image-window",
+            downloadUrl: terrainResult.requestUrl,
+          },
+        ],
+      },
+      inner: innerTerrainResult.provenance,
+      innerGrid: {
+        cellSizeMeters: innerTerrainResult.inner.cellSize,
+        extent: [
+          innerTerrainResult.inner.originX,
+          innerTerrainResult.inner.originZ,
+          innerTerrainResult.inner.originX + (innerTerrainResult.inner.cols - 1) * innerTerrainResult.inner.cellSize,
+          innerTerrainResult.inner.originZ + (innerTerrainResult.inner.rows - 1) * innerTerrainResult.inner.cellSize,
+        ],
+        blendMeters: innerTerrainResult.inner.blendMeters,
+        quantizationMeters: 0.01,
+        resampling: "seamless bilinear interpolation of 0.5m pixel-as-area source values at pixel-center coordinates, including across source tile boundaries",
+      },
+      verticalAlignment: {
+        method: "median constant bias over the aligned inner/outer overlap, sampled every 10m; inner grid shifted into the outer vertical frame; outer grid unchanged",
+        sampleCount: innerTerrainResult.report.verticalAlignmentSampleCount,
+        medianSourceBiasMeters: innerTerrainResult.report.medianSourceBiasMeters,
+        outerShiftMeters: 0,
+        innerOriginElevationMeters: innerTerrainResult.report.innerOriginElevationMeters,
+        outerOriginElevationMeters: innerTerrainResult.report.outerOriginElevationMeters,
+      },
+      validation: {
+        innerNodataSamples: innerTerrainResult.report.nodataSamples,
+        innerNodataPercent: innerTerrainResult.report.nodataPercent,
+        innerCoveragePercent: innerTerrainResult.report.coveragePercent,
+        boundaryMaxSourceDifferenceMeters: innerTerrainResult.report.boundaryMaxAbsoluteDifferenceMeters,
+        boundaryMaxBlendedDifferenceMeters: 0,
+        innerHeightSha256: innerTerrainResult.report.innerHeightSha256,
+        outerHeightSha256: hashHeightArray(terrainResult.terrain.heights),
+      },
+    },
+  };
+  world.attribution = `${world.attribution}; ${USGS_3DEP_ATTRIBUTION}; ${D24_ATTRIBUTION}`;
 
   const errors = validateWorldSnapshot(world, {
     requiredLandmarks: REQUIRED_LANDMARK_IDS,
     minBuildings: 1500,
     minTrees: 1000,
+    requireMeasuredInnerTerrain: true,
   });
   if (errors.length) {
     console.error(errors.join("\n"));
@@ -70,14 +133,19 @@ async function main(): Promise<void> {
   await writeFile(outPath, `${JSON.stringify(world)}\n`, "utf8");
   await writeFile(packPath, pack);
 
-  console.log(`sources: ${Object.entries(sources).map(([name, source]) => `${name}:${source}`).join(" ")} elevation:${terrainResult.source}`);
+  const innerTileSourceSummary = Object.values(innerTerrainResult.tileSources).every((source) => source === "cache") ? "cache" : "fetch";
+  console.log(`sources: ${Object.entries(sources).map(([name, source]) => `${name}:${source}`).join(" ")} elevation:${terrainResult.source} d24-inner:${innerTileSourceSummary}`);
   console.log(
     `wrote ${outPath} and ${packPath} (${pack.byteLength} bytes)\n` +
       `buildings=${world.stats.buildingCount} lines=${world.stats.lineCount} areas=${world.stats.areaCount} ` +
       `points=${world.stats.pointCount} trees=${world.stats.treeCount} names=${world.names.length} landmarks=${world.landmarks.length}\n` +
       `terrain=${world.terrain.cols}x${world.terrain.rows}@${world.terrain.cellSize}m ` +
       `range=${terrainResult.report.minHeight.toFixed(1)}..${terrainResult.report.maxHeight.toFixed(1)}m ` +
-      `originElevation=${terrainResult.report.originElevation.toFixed(2)}m nodataFilled=${terrainResult.report.nodataCount}`,
+      `originElevation=${terrainResult.report.originElevation.toFixed(2)}m nodataFilled=${terrainResult.report.nodataCount}\n` +
+      `innerTerrain=${innerTerrainResult.inner.cols}x${innerTerrainResult.inner.rows}@${innerTerrainResult.inner.cellSize}m ` +
+      `range=${innerTerrainResult.report.minHeight.toFixed(2)}..${innerTerrainResult.report.maxHeight.toFixed(2)}m ` +
+      `coverage=${innerTerrainResult.report.coveragePercent.toFixed(2)}% nodata=${innerTerrainResult.report.nodataSamples} ` +
+      `medianBias=${innerTerrainResult.report.medianSourceBiasMeters.toFixed(3)}m boundarySourceMax=${innerTerrainResult.report.boundaryMaxAbsoluteDifferenceMeters.toFixed(2)}m`,
   );
   console.log(
     `skipped: parts=${report.skippedBuildingParts} members=${report.skippedRelationMembers} ` +

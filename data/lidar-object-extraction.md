@@ -107,7 +107,7 @@ The output artifact is deterministic for the same input world snapshot, source p
 
 ## Integration handoff
 
-A later world-pack worker should consume `.artifacts/lidar-object-measurements.v1.json` as offline evidence. It should not re-download rasters at runtime and should not treat this artifact as a schema v3 world pack.
+A later world-pack worker should consume `.artifacts/lidar-object-measurements.v1.json` as offline evidence. It should not re-download rasters at runtime and should not treat this artifact as a binary world pack.
 
 Recommended consumption rules:
 

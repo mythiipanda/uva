@@ -131,6 +131,83 @@ function fixtureTerrainWorld() {
   return world;
 }
 
+function fixtureInnerTerrainWorld() {
+  const world = fixtureTerrainWorld();
+  world.schemaVersion = 2;
+  const heights: number[] = [];
+  for (let row = 0; row < 6; row += 1) {
+    for (let col = 0; col < 6; col += 1) heights.push((row * 6 + col) / 100);
+  }
+  world.terrain!.inner = {
+    cellSize: 2,
+    originX: 0,
+    originZ: 0,
+    cols: 6,
+    rows: 6,
+    heights,
+    blendMeters: 2,
+  };
+  const innerSource = {
+    sourceId: "USGS_VA_Central_D24_OPR_DEM",
+    dataset: "VA_Central_1_D24",
+    project: "VA_Central_D24",
+    workUnit: "301145",
+    qualityLevel: "QL1",
+    acquisitionStart: "2025-03-04",
+    acquisitionEnd: "2025-05-11",
+    publicationDate: "2026-08-12",
+    horizontalCrs: "EPSG:6346",
+    verticalCrs: "EPSG:5703",
+    sourceCellSizeMeters: 0.5,
+    processing: "test resampling",
+    license: "US Government public domain",
+    attribution: "USGS test attribution",
+    tiles: [
+      {
+        tile: "USGS_OPR_VA_Central_D24_17SQC190120.tif",
+        downloadUrl: "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/OPR/Projects/VA_Central_D24/VA_Central_1_D24/TIFF/USGS_OPR_VA_Central_D24_17SQC190120.tif",
+        sizeBytes: 12328840,
+        publicationDate: "2026-08-12",
+      },
+    ],
+  };
+  world.terrain!.provenance = {
+    generatedAt: world.generatedAt,
+    generatorVersion: "test-generator",
+    outer: {
+      ...innerSource,
+      sourceId: "outer-test",
+      tiles: [],
+    },
+    inner: innerSource,
+    innerGrid: {
+      cellSizeMeters: 2,
+      extent: [0, 0, 10, 10],
+      blendMeters: 2,
+      quantizationMeters: 0.01,
+      resampling: "test bilinear",
+    },
+    verticalAlignment: {
+      method: "test median bias",
+      sampleCount: 4,
+      medianSourceBiasMeters: -0.01,
+      outerShiftMeters: 0,
+      innerOriginElevationMeters: 175.1,
+      outerOriginElevationMeters: 174.9,
+    },
+    validation: {
+      innerNodataSamples: 0,
+      innerNodataPercent: 0,
+      innerCoveragePercent: 100,
+      boundaryMaxSourceDifferenceMeters: 1.2,
+      boundaryMaxBlendedDifferenceMeters: 0,
+      innerHeightSha256: "abc",
+      outerHeightSha256: "def",
+    },
+  };
+  return world;
+}
+
 function fixtureLargeTerrainWorld() {
   const world = fixtureWorld();
   const cols = 32;
@@ -162,7 +239,8 @@ function mutateByteAt(bytes: Uint8Array, offset: number, value: number): Uint8Ar
 }
 
 function terrainControlOffsets(bytes: Uint8Array, payloadByteLength: number) {
-  const payloadStart = bytes.byteLength - payloadByteLength;
+  const trailingControlBytes = 2;
+  const payloadStart = bytes.byteLength - payloadByteLength - trailingControlBytes;
   return { cols: payloadStart - 3, rows: payloadStart - 2, byteLength: payloadStart - 1 };
 }
 
@@ -173,7 +251,8 @@ describe("world binary pack", () => {
     const decoded = decodeWorldPack(encoded);
 
     expect(encoded.byteLength).toBeLessThan(JSON.stringify(source).length);
-    expect(decoded.schemaVersion).toBe(1);
+    expect(encoded[4]).toBe(4);
+    expect(decoded.schemaVersion).toBe(2);
     expect(decoded.source).toBe("openstreetmap");
     expect(decoded.generatedAt).toBe(source.generatedAt);
     expect(decoded.attribution).toBe(source.attribution);
@@ -204,27 +283,23 @@ describe("world binary pack", () => {
     expect(validateWorldSnapshot(decoded)).toEqual([]);
   });
 
-  it("writes v3 with an empty terrain section for terrainless snapshots", () => {
+  it("writes the current pack contract with an empty terrain section for terrainless snapshots", () => {
     const encoded = encodeWorldPack(fixtureWorld());
     const decoded = decodeWorldPack(encoded);
 
-    expect(encoded[4]).toBe(3);
+    expect(encoded[4]).toBe(4);
     expect(encoded[encoded.byteLength - 1]).toBe(0);
-    expect(decoded.schemaVersion).toBe(1);
+    expect(decoded.schemaVersion).toBe(2);
     expect(decoded.terrain).toBeUndefined();
     expect(decoded.names).toEqual(["Test Hall", "Test Path"]);
   });
 
-  it("decodes v1 packs exactly as before with no terrain", () => {
-    const v1 = encodeWorldPack(fixtureWorld(), 1);
-    expect(v1[4]).toBe(1);
-
-    const decoded = decodeWorldPack(v1);
-    expect(decoded.schemaVersion).toBe(1);
-    expect(decoded.terrain).toBeUndefined();
-    expect(decoded.names).toEqual(["Test Hall", "Test Path"]);
-    expect(decoded.buildings[0]?.footprint).toEqual(fixtureWorld().buildings[0]?.footprint);
-    expect(decoded.stats).toEqual(fixtureWorld().stats);
+  it("rejects legacy or unknown pack versions instead of maintaining migration shims", () => {
+    const encoded = encodeWorldPack(fixtureWorld());
+    for (const version of [1, 2, 3, 5]) {
+      const foreign = mutateByteAt(encoded, 4, version);
+      expect(() => decodeWorldPack(foreign)).toThrow(/unsupported world pack version/);
+    }
   });
 
   it("round-trips terrain metadata and heights at decimeter precision", () => {
@@ -232,8 +307,8 @@ describe("world binary pack", () => {
     const encoded = encodeWorldPack(source);
     const decoded = decodeWorldPack(encoded);
 
-    expect(encoded[4]).toBe(3);
-    expect(decoded.schemaVersion).toBe(1);
+    expect(encoded[4]).toBe(4);
+    expect(decoded.schemaVersion).toBe(2);
     expect(decoded.terrain).toEqual(source.terrain);
     expect(validateWorldSnapshot(decoded)).toEqual([]);
   });
@@ -271,6 +346,39 @@ describe("world binary pack", () => {
     expect(terrainBytes).toBeLessThan(nodeCount + 32);
   });
 
+  it("round-trips current-pack inner terrain, centimeter heights, blend width, and provenance", () => {
+    const source = fixtureInnerTerrainWorld();
+    const encoded = encodeWorldPack(source);
+    const decoded = decodeWorldPack(encoded);
+
+    expect(encoded[4]).toBe(4);
+    expect(decoded.schemaVersion).toBe(2);
+    expect(decoded.buildings[0]?.architecture).toEqual(source.buildings[0]?.architecture);
+    expect(decoded.terrain?.inner).toEqual(source.terrain?.inner);
+    expect(decoded.terrain?.provenance).toEqual(source.terrain?.provenance);
+    expect(decoded.terrain?.heights).toEqual(source.terrain?.heights);
+    expect(validateWorldSnapshot(decoded)).toEqual([]);
+  });
+
+  it("quantizes current-pack inner heights to centimeters independently of the outer grid", () => {
+    const source = fixtureInnerTerrainWorld();
+    source.terrain!.inner!.heights[0] = 0.024;
+    source.terrain!.inner!.heights[1] = 0.026;
+    source.terrain!.heights[0] = 0.24;
+
+    const decoded = decodeWorldPack(encodeWorldPack(source));
+    expect(decoded.terrain?.inner?.heights[0]).toBeCloseTo(0.02);
+    expect(decoded.terrain?.inner?.heights[1]).toBeCloseTo(0.03);
+    expect(decoded.terrain?.heights[0]).toBeCloseTo(0.2);
+  });
+
+  it("rejects truncated current-pack inner terrain and provenance payloads", () => {
+    const encoded = encodeWorldPack(fixtureInnerTerrainWorld());
+    for (const missingBytes of [1, 2, 5, 12, 40]) {
+      expect(() => decodeWorldPack(encoded.subarray(0, encoded.byteLength - missingBytes))).toThrow(/end|terrain|varint/);
+    }
+  });
+
   it("keeps a decoded ring identity while a consumer retains it", () => {
     const decoded = decodeWorldPack(encodeWorldPack(fixtureWorld()));
     const footprint = decoded.buildings[0]?.footprint;
@@ -294,7 +402,7 @@ describe("world binary pack", () => {
     expect(() => decodeWorldPack(mutateByteAt(encoded, controls.rows, 0))).toThrow(/row count/);
     expect(() => decodeWorldPack(mutateByteAt(encoded, controls.cols, 20))).toThrow(/too short/);
     expect(() => decodeWorldPack(mutateByteAt(encoded, controls.byteLength, 41))).toThrow(/too short/);
-    expect(() => decodeWorldPack(mutateByteAt(encoded, controls.byteLength, 43))).toThrow(/end/);
+    expect(() => decodeWorldPack(mutateByteAt(encoded, controls.byteLength, 43))).toThrow(/trailing/);
     expect(() => decodeWorldPack(encoded.subarray(0, encoded.byteLength - 1))).toThrow(/end/);
 
     const trailing = new Uint8Array(encoded.byteLength + 1);
@@ -302,9 +410,17 @@ describe("world binary pack", () => {
     expect(() => decodeWorldPack(trailing)).toThrow(/trailing/);
   });
 
-  it("rejects an invalid v2 terrain presence flag", () => {
+  it("rejects an invalid terrain presence flag", () => {
     const encoded = encodeWorldPack(fixtureWorld());
     expect(() => decodeWorldPack(mutateByte(encoded, 1, 2))).toThrow(/presence flag/);
+  });
+
+  it("requires the measured inner core for production artifacts while allowing synthetic terrain fixtures", () => {
+    expect(validateWorldSnapshot(fixtureTerrainWorld())).toEqual([]);
+    expect(validateWorldSnapshot(fixtureTerrainWorld(), { requireMeasuredInnerTerrain: true })).toEqual([
+      "production world is missing the measured inner terrain core and its provenance",
+    ]);
+    expect(validateWorldSnapshot(fixtureInnerTerrainWorld(), { requireMeasuredInnerTerrain: true })).toEqual([]);
   });
 
   it("rejects invalid terrain values before encoding", () => {

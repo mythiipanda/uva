@@ -1,4 +1,4 @@
-import type { Vec2, WorldArea, WorldBuilding, WorldLine, WorldSnapshot, WorldTerrain } from "@/types/world";
+import type { Vec2, WorldArea, WorldBuilding, WorldHeightGrid, WorldLine, WorldSnapshot, WorldTerrain, WorldTerrainProvenance } from "@/types/world";
 import {
   ARCHITECTURE_CONFIDENCE,
   AREA_KINDS,
@@ -17,9 +17,7 @@ import {
   POINT_KINDS,
   ROOF_KINDS,
   WORLD_PACK_MAGIC,
-  WORLD_PACK_VERSION_1,
-  WORLD_PACK_VERSION_2,
-  WORLD_PACK_VERSION_3,
+  WORLD_PACK_VERSION,
   enumValue,
   PackReader,
 } from "./pack-format";
@@ -271,46 +269,96 @@ function metersFromDecimeters(value: number, label: string): number {
   return meters;
 }
 
-function readTerrain(reader: PackReader): WorldTerrain | undefined {
-  const present = reader.readU8();
-  if (present === 0) return undefined;
-  if (present !== 1) throw new Error(`invalid terrain presence flag ${present}`);
-
+function readHeightGridPayload(reader: PackReader, unitsPerMeter: number, label: string): WorldHeightGrid {
   const cellSizeDm = reader.readVarint();
-  if (cellSizeDm <= 0) throw new Error(`invalid terrain cell size ${metersFromDecimeters(cellSizeDm, "terrain cell size")}`);
+  if (cellSizeDm <= 0) throw new Error(`invalid ${label} cell size ${metersFromDecimeters(cellSizeDm, `${label} cell size`)}`);
   const originXDm = reader.readSignedVarint();
   const originZDm = reader.readSignedVarint();
   const cols = reader.readVarint();
   const rows = reader.readVarint();
-  if (!Number.isInteger(cols) || cols <= 0) throw new Error(`invalid terrain column count ${cols}`);
-  if (!Number.isInteger(rows) || rows <= 0) throw new Error(`invalid terrain row count ${rows}`);
-  if (cols > Math.floor(Number.MAX_SAFE_INTEGER / rows)) throw new Error("terrain dimensions exceed the safe integer range");
+  if (!Number.isInteger(cols) || cols <= 0) throw new Error(`invalid ${label} column count ${cols}`);
+  if (!Number.isInteger(rows) || rows <= 0) throw new Error(`invalid ${label} row count ${rows}`);
+  if (cols > Math.floor(Number.MAX_SAFE_INTEGER / rows)) throw new Error(`${label} dimensions exceed the safe integer range`);
   const nodeCount = cols * rows;
   const byteLength = reader.readVarint();
-  if (byteLength < nodeCount) throw new Error("terrain height payload is too short for its dimensions");
+  if (byteLength < nodeCount) throw new Error(`${label} height payload is too short for its dimensions`);
 
   const payload = new PackReader(reader.readBytes(byteLength));
   const heights: number[] = new Array(nodeCount);
   for (let row = 0; row < rows; row += 1) {
     const rowOffset = row * cols;
-    let heightDm = payload.readSignedVarint();
-    heights[rowOffset] = metersFromDecimeters(heightDm, `terrain height at row ${row}, column 0`);
+    let heightUnits = payload.readSignedVarint();
+    heights[rowOffset] = heightUnits / unitsPerMeter;
     for (let col = 1; col < cols; col += 1) {
-      heightDm += payload.readSignedVarint();
-      if (!Number.isSafeInteger(heightDm)) throw new Error(`terrain height at row ${row}, column ${col} is outside the decimeter integer range`);
-      heights[rowOffset + col] = metersFromDecimeters(heightDm, `terrain height at row ${row}, column ${col}`);
+      heightUnits += payload.readSignedVarint();
+      if (!Number.isSafeInteger(heightUnits)) throw new Error(`${label} height at row ${row}, column ${col} is outside the integer terrain range`);
+      heights[rowOffset + col] = heightUnits / unitsPerMeter;
     }
   }
   payload.expectEnd();
 
   return {
-    cellSize: metersFromDecimeters(cellSizeDm, "terrain cell size"),
-    originX: metersFromDecimeters(originXDm, "terrain origin x"),
-    originZ: metersFromDecimeters(originZDm, "terrain origin z"),
+    cellSize: metersFromDecimeters(cellSizeDm, `${label} cell size`),
+    originX: metersFromDecimeters(originXDm, `${label} origin x`),
+    originZ: metersFromDecimeters(originZDm, `${label} origin z`),
     cols,
     rows,
     heights,
   };
+}
+
+function parseTerrainProvenance(encoded: string): WorldTerrainProvenance {
+  const parsed: unknown = JSON.parse(encoded);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("terrain provenance is not an object");
+  const provenance = parsed as Partial<WorldTerrainProvenance>;
+  if (typeof provenance.generatedAt !== "string" || typeof provenance.generatorVersion !== "string" || !provenance.outer) {
+    throw new Error("terrain provenance is missing required fields");
+  }
+  return provenance as WorldTerrainProvenance;
+}
+
+function readTerrain(reader: PackReader, strings: readonly string[]): WorldTerrain | undefined {
+  const present = reader.readU8();
+  if (present === 0) return undefined;
+  if (present !== 1) throw new Error(`invalid terrain presence flag ${present}`);
+
+  const outer = readHeightGridPayload(reader, 10, "terrain");
+  const terrain: WorldTerrain = outer;
+  const innerPresent = reader.readU8();
+  if (innerPresent > 1) throw new Error(`invalid inner terrain presence flag ${innerPresent}`);
+  if (innerPresent === 1) {
+    const innerGrid = readHeightGridPayload(reader, 100, "inner terrain");
+    const blendDm = reader.readVarint();
+    const inner: NonNullable<WorldTerrain["inner"]> = {
+      ...innerGrid,
+      blendMeters: metersFromDecimeters(blendDm, "inner terrain blend width"),
+    };
+    const ratio = terrain.cellSize / inner.cellSize;
+    const aligned = (value: number, origin: number, cell: number): boolean => Math.abs((value - origin) / cell - Math.round((value - origin) / cell)) < 1e-7;
+    const innerMaxX = inner.originX + (inner.cols - 1) * inner.cellSize;
+    const innerMaxZ = inner.originZ + (inner.rows - 1) * inner.cellSize;
+    const outerMaxX = terrain.originX + (terrain.cols - 1) * terrain.cellSize;
+    const outerMaxZ = terrain.originZ + (terrain.rows - 1) * terrain.cellSize;
+    if (!Number.isInteger(ratio) || ratio < 1) throw new Error("inner terrain cell size does not divide the outer terrain cell size");
+    if (!aligned(inner.originX, terrain.originX, terrain.cellSize) || !aligned(inner.originZ, terrain.originZ, terrain.cellSize)) {
+      throw new Error("inner terrain origin is not aligned to the outer terrain lattice");
+    }
+    if (!aligned(innerMaxX, terrain.originX, terrain.cellSize) || !aligned(innerMaxZ, terrain.originZ, terrain.cellSize)) {
+      throw new Error("inner terrain extent is not aligned to the outer terrain lattice");
+    }
+    if (inner.originX < terrain.originX || innerMaxX > outerMaxX || inner.originZ < terrain.originZ || innerMaxZ > outerMaxZ) {
+      throw new Error("inner terrain extent is not covered by the outer terrain grid");
+    }
+    if (!Number.isFinite(inner.blendMeters) || inner.blendMeters <= 0 || inner.blendMeters * 2 >= Math.min(innerMaxX - inner.originX, innerMaxZ - inner.originZ)) {
+      throw new Error("invalid inner terrain blend width");
+    }
+    terrain.inner = inner;
+  }
+
+  const provenancePresent = reader.readU8();
+  if (provenancePresent > 1) throw new Error(`invalid terrain provenance presence flag ${provenancePresent}`);
+  if (provenancePresent === 1) terrain.provenance = parseTerrainProvenance(readString(reader, strings));
+  return terrain;
 }
 
 export function decodeWorldPack(input: ArrayBuffer | Uint8Array): WorldSnapshot {
@@ -319,7 +367,9 @@ export function decodeWorldPack(input: ArrayBuffer | Uint8Array): WorldSnapshot 
     if (reader.readU8() !== expected) throw new Error("invalid world pack magic");
   }
   const packVersion = reader.readU8();
-  if (![WORLD_PACK_VERSION_1, WORLD_PACK_VERSION_2, WORLD_PACK_VERSION_3].includes(packVersion)) throw new Error("unsupported world pack version");
+  if (packVersion !== WORLD_PACK_VERSION) {
+    throw new Error(`unsupported world pack version ${packVersion}; regenerate world.bin with the current world pipeline`);
+  }
 
   const stringCount = reader.readVarint();
   const strings: string[] = new Array(stringCount);
@@ -367,7 +417,7 @@ export function decodeWorldPack(input: ArrayBuffer | Uint8Array): WorldSnapshot 
     const levelsValue = reader.readVarint();
     const nameIndex = readOptionalIndex(reader);
     const landmarkValue = reader.readVarint();
-    const architecture = packVersion === WORLD_PACK_VERSION_3 ? readArchitecture(reader) : undefined;
+    const architecture = readArchitecture(reader);
     const footprint = readRingRef(reader);
     const holes = readHoleRefs(reader);
     const building = new PackedWorldBuilding(buildingIds[index]!, height, kind, roof, material, sourceBytes, footprint, holes);
@@ -456,10 +506,10 @@ export function decodeWorldPack(input: ArrayBuffer | Uint8Array): WorldSnapshot 
     };
   }
 
-  const terrain = packVersion === WORLD_PACK_VERSION_2 || packVersion === WORLD_PACK_VERSION_3 ? readTerrain(reader) : undefined;
+  const terrain = readTerrain(reader, strings);
   reader.expectEnd();
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     generatedAt,
     source: sourceToken === 1 ? "openstreetmap" : "placeholder",
     attribution,

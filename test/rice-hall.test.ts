@@ -141,6 +141,7 @@ describe("Rice Hall landmark reconstruction", () => {
       terrain: undefined,
       hasTerrain: true,
       sampleHeight: () => 7,
+      cellSizeAt: () => 10,
     };
     const materials = createWorldMaterials();
     const result = buildLandmarks(riceOnlyWorld(), materials, sampler);

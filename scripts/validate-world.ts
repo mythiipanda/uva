@@ -12,6 +12,7 @@ async function main(): Promise<void> {
     requiredLandmarks: REQUIRED_LANDMARK_IDS,
     minBuildings: 1500,
     minTrees: 1000,
+    requireMeasuredInnerTerrain: true,
   });
   if (errors.length) {
     console.error(errors.join("\n"));
@@ -38,10 +39,21 @@ async function main(): Promise<void> {
       })
       .filter((value): value is string => value !== undefined)
       .join(" ");
+    const validation = terrain.provenance?.validation;
+    const alignment = terrain.provenance?.verticalAlignment;
+    const innerSummary = terrain.inner
+      ? ` inner=${terrain.inner.cols}x${terrain.inner.rows}@${terrain.inner.cellSize}m blend=${terrain.inner.blendMeters}m` +
+        ` coverage=${validation?.innerCoveragePercent?.toFixed(2) ?? "?"}%` +
+        ` nodata=${validation?.innerNodataSamples ?? "?"}` +
+        ` innerHash=${validation?.innerHeightSha256?.slice(0, 12) ?? "?"}` +
+        ` outerHash=${validation?.outerHeightSha256?.slice(0, 12) ?? "?"}` +
+        ` medianBias=${alignment?.medianSourceBiasMeters?.toFixed(3) ?? "?"}m` +
+        ` innerOrigin=${alignment?.innerOriginElevationMeters?.toFixed(2) ?? "?"}m`
+      : "";
     terrainSummary =
       `terrain=${terrain.cols}x${terrain.rows}@${terrain.cellSize}m ` +
       `range=${min.toFixed(1)}..${max.toFixed(1)}m mean=${(sum / terrain.heights.length).toFixed(1)}m ` +
-      `origin=${sampleTerrainHeight(terrain, 0, 0).toFixed(1)}m ${spots}`;
+      `origin=${sampleTerrainHeight(terrain, 0, 0).toFixed(1)}m${innerSummary} ${spots}`;
   }
   console.log(
     `world valid: source=${world.source} bytes=${size} ` +

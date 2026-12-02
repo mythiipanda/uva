@@ -8,7 +8,7 @@ export const ATTRIBUTION = "© OpenStreetMap contributors, available under the O
 
 export function emptyWorldSnapshot(): WorldSnapshot {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     generatedAt: new Date().toISOString(),
     source: "placeholder",
     attribution: ATTRIBUTION,
@@ -28,15 +28,23 @@ export interface ValidateOptions {
   requiredLandmarks?: readonly string[];
   minBuildings?: number;
   minTrees?: number;
+  /** Production artifacts must carry the measured nested core; synthetic test worlds may omit it. */
+  requireMeasuredInnerTerrain?: boolean;
 }
 
 function finiteRing(ring: readonly Vec2[]): boolean {
   return ring.every(([x, z]) => Number.isFinite(x) && Number.isFinite(z));
 }
 
-function validateTerrain(world: WorldSnapshot, errors: string[]): void {
+function validateTerrain(world: WorldSnapshot, errors: string[], options: ValidateOptions): void {
   const terrain = world.terrain;
-  if (!terrain) return;
+  if (!terrain) {
+    if (options.requireMeasuredInnerTerrain) errors.push("production world is missing measured terrain");
+    return;
+  }
+  if (options.requireMeasuredInnerTerrain && (!terrain.inner || !terrain.provenance?.inner)) {
+    errors.push("production world is missing the measured inner terrain core and its provenance");
+  }
 
   if (!world.attribution.includes("USGS") || !world.attribution.includes("3DEP")) {
     errors.push("terrain present without USGS National Geospatial Program / 3DEP attribution");
@@ -124,11 +132,81 @@ function validateTerrain(world: WorldSnapshot, errors: string[]): void {
       }
     }
   }
+
+  const inner = terrain.inner;
+  if (inner) {
+    if (!Number.isFinite(inner.cellSize) || inner.cellSize <= 0) errors.push("inner terrain cell size must be positive and finite");
+    if (!Number.isInteger(inner.cols) || inner.cols <= 0 || !Number.isInteger(inner.rows) || inner.rows <= 0) {
+      errors.push("inner terrain dimensions must be positive integers");
+    } else if (inner.heights.length !== inner.cols * inner.rows) {
+      errors.push(`inner terrain height count ${inner.heights.length} does not match ${inner.cols} × ${inner.rows} nodes`);
+    } else {
+      let badHeights = 0;
+      let minHeight = Infinity;
+      let maxHeight = -Infinity;
+      for (const height of inner.heights) {
+        if (!Number.isFinite(height)) badHeights += 1;
+        else {
+          minHeight = Math.min(minHeight, height);
+          maxHeight = Math.max(maxHeight, height);
+        }
+      }
+      if (badHeights > 0) errors.push(`inner terrain has ${badHeights} non-finite height(s)`);
+      if (minHeight < -100 || maxHeight > 100) errors.push("inner terrain elevation range is outside the expected ±100m origin-relative range");
+      for (const [index, height] of inner.heights.entries()) {
+        if (Number.isFinite(height) && Math.abs(height * 100 - Math.round(height * 100)) > 1e-4) {
+          errors.push(`inner terrain height at index ${index} is not quantized to centimeters`);
+          break;
+        }
+      }
+    }
+
+    const ratio = terrain.cellSize / inner.cellSize;
+    if (!Number.isInteger(ratio) || ratio < 1) errors.push("inner terrain cell size must exactly divide the outer terrain cell size");
+    const aligned = (value: number, origin: number, cell: number): boolean => Math.abs((value - origin) / cell - Math.round((value - origin) / cell)) < 1e-7;
+    const innerEastX = inner.originX + (inner.cols - 1) * inner.cellSize;
+    const innerNorthZ = inner.originZ + (inner.rows - 1) * inner.cellSize;
+    if (!aligned(inner.originX, terrain.originX, terrain.cellSize) || !aligned(inner.originZ, terrain.originZ, terrain.cellSize)) {
+      errors.push("inner terrain origin is not aligned to the outer terrain lattice");
+    }
+    if (!aligned(innerEastX, terrain.originX, terrain.cellSize) || !aligned(innerNorthZ, terrain.originZ, terrain.cellSize)) {
+      errors.push("inner terrain extent is not aligned to the outer terrain lattice");
+    }
+    if (!Number.isFinite(inner.blendMeters) || inner.blendMeters <= 0 || inner.blendMeters > 100) {
+      errors.push("inner terrain blend width must be positive and no more than 100m");
+    }
+    if (inner.blendMeters * 2 >= Math.min(innerEastX - inner.originX, innerNorthZ - inner.originZ)) {
+      errors.push("inner terrain blend width consumes the entire inner extent");
+    }
+    const outerEastX = terrain.originX + (terrain.cols - 1) * terrain.cellSize;
+    const outerNorthZ = terrain.originZ + (terrain.rows - 1) * terrain.cellSize;
+    if (inner.originX < terrain.originX || innerEastX > outerEastX || inner.originZ < terrain.originZ || innerNorthZ > outerNorthZ) {
+      errors.push("inner terrain extent is not covered by the outer terrain grid");
+    }
+
+    const provenance = terrain.provenance;
+    if (!provenance?.inner) {
+      errors.push("inner terrain present without inner source provenance");
+    } else {
+      if (provenance.inner.sourceId !== "USGS_VA_Central_D24_OPR_DEM") errors.push("inner terrain provenance has an unexpected sourceId");
+      if (provenance.inner.dataset !== "VA_Central_1_D24") errors.push("inner terrain provenance has an unexpected dataset");
+      if (provenance.inner.horizontalCrs !== "EPSG:6346") errors.push("inner terrain provenance horizontal CRS must be EPSG:6346");
+      if (provenance.inner.verticalCrs !== "EPSG:5703") errors.push("inner terrain provenance vertical CRS must be EPSG:5703");
+      if (!provenance.inner.license.toLowerCase().includes("public domain")) errors.push("inner terrain provenance must record the public-domain license");
+      if (!provenance.inner.tiles.some((tile) => tile.tile === "USGS_OPR_VA_Central_D24_17SQC190120.tif")) {
+        errors.push("inner terrain provenance does not include the Rotunda-containing D24 tile");
+      }
+      if (!provenance.inner.acquisitionStart || !provenance.inner.acquisitionEnd || !provenance.inner.publicationDate) {
+        errors.push("inner terrain provenance is missing acquisition or publication dates");
+      }
+    }
+    if (!provenance?.verticalAlignment || !provenance.innerGrid) errors.push("inner terrain present without alignment and grid provenance");
+  }
 }
 
 export function validateWorldSnapshot(world: WorldSnapshot, options: ValidateOptions = {}): string[] {
   const errors: string[] = [];
-  if (world.schemaVersion !== 1) errors.push("schemaVersion must be 1");
+  if (world.schemaVersion !== 2) errors.push("schemaVersion must be 2");
   if (!world.attribution.includes("OpenStreetMap")) errors.push("missing OpenStreetMap attribution");
   if (world.bounds.minX >= world.bounds.maxX || world.bounds.minZ >= world.bounds.maxZ) {
     errors.push("invalid bounds");
@@ -207,7 +285,7 @@ export function validateWorldSnapshot(world: WorldSnapshot, options: ValidateOpt
     errors.push(`tree count ${world.stats.treeCount} below expected minimum ${options.minTrees}`);
   }
 
-  validateTerrain(world, errors);
+  validateTerrain(world, errors, options);
 
   const { stats } = world;
   if (stats.buildingCount !== world.buildings.length) errors.push("building count mismatch");
