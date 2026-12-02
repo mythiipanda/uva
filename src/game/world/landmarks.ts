@@ -18,6 +18,7 @@ import { buildGeometry, colorRGB, createSink, mergeStaticGeometries, pushQuad, p
 import { pushExtrudedWalls, pushHipRoof, pushPolygonCap } from "./extrude";
 import { mulberry32, hashString } from "./geo";
 import { axisCoords, axisYaw, lawnAxis, pavilionSpecs, type LawnAxis, type PavilionSpec } from "./lawn";
+import { pushLocalClassicalWindow } from "./architecture-details";
 
 export interface LandmarkKit {
   brick: THREE.MeshLambertMaterial;
@@ -148,6 +149,31 @@ function buildRotunda(
   const drumH = 9.6;
   rotunda.add(mesh(new THREE.CylinderGeometry(10.8, 10.95, drumH, 24), kit.brick, 0, baseY + drumH / 2, 0));
   columnRing(rotunda, 0, 0, 12.4, 16, columnH, baseY, kit);
+
+  for (let i = 0; i < 16; i += 1) {
+    const angle = ((i + 0.5) / 16) * Math.PI * 2;
+    const wrapped = Math.atan2(Math.sin(angle), Math.cos(angle));
+    if (Math.abs(wrapped) < 0.68) continue;
+    const sx = Math.sin(angle);
+    const sz = Math.cos(angle);
+    const backing = mesh(new THREE.BoxGeometry(1.34, 2.3, 0.14), kit.white, sx * 10.98, baseY + 4.65, sz * 10.98);
+    backing.rotation.y = angle;
+    rotunda.add(backing);
+    const pane = mesh(new THREE.BoxGeometry(1.02, 1.96, 0.16), kit.dark, sx * 11.06, baseY + 4.65, sz * 11.06);
+    pane.rotation.y = angle;
+    rotunda.add(pane);
+    const sill = mesh(new THREE.BoxGeometry(1.52, 0.16, 0.3), kit.white, sx * 11.1, baseY + 3.43, sz * 11.1);
+    sill.rotation.y = angle;
+    rotunda.add(sill);
+  }
+
+  const dentilGeo = new THREE.BoxGeometry(0.42, 0.26, 0.24);
+  for (let i = 0; i < 32; i += 1) {
+    const angle = (i / 32) * Math.PI * 2;
+    const dentil = mesh(dentilGeo, kit.white, Math.sin(angle) * 12.94, baseY + columnH + 0.04, Math.cos(angle) * 12.94);
+    dentil.rotation.y = angle;
+    rotunda.add(dentil);
+  }
   rotunda.add(mesh(new THREE.CylinderGeometry(12.9, 12.9, 1.0, 24), kit.white, 0, baseY + columnH + 0.5, 0));
   rotunda.add(mesh(new THREE.CylinderGeometry(11.2, 11.2, 1.1, 24), kit.white, 0, baseY + drumH + 0.55, 0));
   const domeBaseY = baseY + drumH + 1.1;
@@ -171,6 +197,11 @@ function buildRotunda(
     rotunda.add(mesh(new THREE.BoxGeometry(15.2, 0.34, 1.0), kit.stone, 0, baseY - 0.17 - i * 0.34, porticoZ + 1.9 + i * 0.95));
   }
   rotunda.add(mesh(new THREE.BoxGeometry(4.2, 5.2, 0.4), kit.dark, 0, baseY + 2.6, porticoZ - 2.1));
+  rotunda.add(mesh(new THREE.BoxGeometry(0.38, 5.45, 0.48), kit.white, -2.32, baseY + 2.72, porticoZ - 2.02));
+  rotunda.add(mesh(new THREE.BoxGeometry(0.38, 5.45, 0.48), kit.white, 2.32, baseY + 2.72, porticoZ - 2.02));
+  rotunda.add(mesh(new THREE.BoxGeometry(4.95, 0.38, 0.52), kit.white, 0, baseY + 5.36, porticoZ - 2.0));
+  rotunda.add(mesh(new THREE.BoxGeometry(0.08, 4.75, 0.46), kit.bronze, 0, baseY + 2.38, porticoZ - 1.96));
+  rotunda.add(mesh(new THREE.BoxGeometry(3.3, 0.72, 0.44), kit.glass, 0, baseY + 4.55, porticoZ - 1.95));
 
   const statueSpot = world.points.find((p) => p.id.includes("jefferson")) ?? {
     position: [0, cz - 18] as [number, number],
@@ -354,7 +385,44 @@ function buildPavilion(
     pushBox(sink, 0, frontZ + 2.6 + i * 0.85, w * 0.84, 1.0, 0.27 - i * 0.22, 0.49 - i * 0.22, STONE);
   }
   pushBox(sink, 0, frontZ + 0.05, 1.7, 0.3, 0.6, 3.7, 0x2c2f36);
+  pushBox(sink, -1.02, frontZ + 0.07, 0.2, 0.2, 0.6, 3.95, COLUMN_WHITE);
+  pushBox(sink, 1.02, frontZ + 0.07, 0.2, 0.2, 0.6, 3.95, COLUMN_WHITE);
+  pushBox(sink, 0, frontZ + 0.07, 2.25, 0.22, 3.82, 4.08, COLUMN_WHITE);
   pushBox(sink, w * 0.28, -d * 0.2, 0.9, 0.9, h + 0.4, h + 2.8, BRICK_DARK);
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const p of ring) {
+    minX = Math.min(minX, p[0]);
+    maxX = Math.max(maxX, p[0]);
+    minZ = Math.min(minZ, p[1]);
+    maxZ = Math.max(maxZ, p[1]);
+  }
+  const seed = hashString(`${spec.id}:windows`);
+  const floorYs = h > 8 ? [2.35, Math.min(h - 2.15, 5.7)] : [Math.min(2.35, h * 0.42)];
+  const frontBays = Math.max(2, Math.min(5, Math.floor((w - 3.2) / 2.65)));
+  for (const y of floorYs) {
+    for (let i = 0; i < frontBays; i += 1) {
+      const x = -w * 0.32 + (w * 0.64 * i) / Math.max(1, frontBays - 1);
+      if (y === floorYs[0] && Math.abs(x) < 1.35) continue;
+      pushLocalClassicalWindow(sink, x, frontZ, 1, 0, 0, 1, y, 0.84, 1.46, seed + i * 31 + Math.round(y * 17));
+    }
+    for (let i = 0; i < frontBays; i += 1) {
+      const x = -w * 0.32 + (w * 0.64 * i) / Math.max(1, frontBays - 1);
+      pushLocalClassicalWindow(sink, x, minZ, 1, 0, 0, -1, y, 0.84, 1.46, seed + 700 + i * 31 + Math.round(y * 17));
+    }
+    if (d > 8.2) {
+      for (const side of [-1, 1] as const) {
+        const x = side < 0 ? minX : maxX;
+        for (const zFrac of [-0.24, 0.24]) {
+          const z = (minZ + maxZ) / 2 + zFrac * d;
+          pushLocalClassicalWindow(sink, x, z, 0, 1, side, 0, y, 0.8, 1.38, seed + 1400 + side * 7 + Math.round(zFrac * 100) + Math.round(y * 17));
+        }
+      }
+    }
+  }
 
   const body = new THREE.Mesh(buildGeometry(sink), materials.solid);
   body.castShadow = true;

@@ -52,6 +52,11 @@ export class SkyRig {
   private readonly hemi: THREE.HemisphereLight;
   private readonly ambient: THREE.AmbientLight;
   private readonly clouds: THREE.InstancedMesh;
+  private readonly cloudUniforms: {
+    lightColor: { value: THREE.Color };
+    shadeColor: { value: THREE.Color };
+    opacity: { value: number };
+  };
   private readonly stars: THREE.Points;
   private readonly starsMaterial: THREE.PointsMaterial;
   private readonly fireflies: THREE.Points;
@@ -126,13 +131,19 @@ export class SkyRig {
         uniform float glowStrength;
         varying vec3 vDir;
         void main() {
-          float h = clamp(vDir.y, -0.05, 1.0);
-          float blend = clamp(1.0 - h * 2.6, 0.0, 1.0);
+          float h = clamp(vDir.y, -0.06, 1.0);
+          float blend = clamp(1.0 - h * 2.35, 0.0, 1.0);
           blend = blend * blend * (3.0 - 2.0 * blend);
-          vec3 col = mix(topColor, horizonColor, blend);
-          float s = max(dot(vDir, sunDir), 0.0);
-          s = s * s; s = s * s; s = s * s;
-          col += glowColor * s * glowStrength;
+          vec3 zenith = topColor * vec3(0.9, 0.95, 1.07);
+          vec3 col = mix(zenith, horizonColor, blend);
+          float sunAmount = max(dot(vDir, sunDir), 0.0);
+          float halo = pow(sunAmount, 18.0) * 0.24 + pow(sunAmount, 140.0) * 0.9 + pow(sunAmount, 900.0) * 1.8;
+          vec2 xz = vDir.xz;
+          vec2 sunXz = sunDir.xz;
+          float lateral = dot(xz / max(length(xz), 0.001), sunXz / max(length(sunXz), 0.001));
+          float lowSun = pow(max(lateral, 0.0), 2.6) * pow(1.0 - clamp(abs(vDir.y) * 3.2, 0.0, 1.0), 2.0);
+          col += glowColor * (halo + lowSun * 0.32) * glowStrength;
+          col += horizonColor * pow(1.0 - clamp(abs(vDir.y) * 4.0, 0.0, 1.0), 2.0) * 0.08;
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -181,13 +192,52 @@ export class SkyRig {
     this.disposables.push(this.stars.geometry, this.starsMaterial);
     this.group.add(this.stars);
 
-    const cloudGeometry = new THREE.IcosahedronGeometry(18, 0);
-    cloudGeometry.scale(1.9, 0.5, 1.1);
-    const cloudMaterial = new THREE.MeshLambertMaterial({
-      color: 0xffffff,
+    const cloudGeometry = new THREE.PlaneGeometry(46, 18, 1, 1);
+    this.cloudUniforms = {
+      lightColor: { value: new THREE.Color(0xfff7eb) },
+      shadeColor: { value: new THREE.Color(0x91a6bd) },
+      opacity: { value: 0.72 },
+    };
+    const cloudMaterial = new THREE.ShaderMaterial({
+      uniforms: this.cloudUniforms,
       transparent: true,
-      opacity: 0.82,
+      depthWrite: false,
       fog: false,
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        varying float vSeed;
+        void main() {
+          vUv = uv;
+          vec4 center = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+          vec2 cloudScale = vec2(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz));
+          center.xy += position.xy * cloudScale;
+          vSeed = fract(instanceMatrix[3].x * 0.173 + instanceMatrix[3].z * 0.311);
+          gl_Position = projectionMatrix * center;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 lightColor;
+        uniform vec3 shadeColor;
+        uniform float opacity;
+        varying vec2 vUv;
+        varying float vSeed;
+        float puff(vec2 uv, vec2 center, vec2 radius) {
+          vec2 q = (uv - center) / radius;
+          return 1.0 - smoothstep(0.62, 1.0, dot(q, q));
+        }
+        void main() {
+          float wobble = (vSeed - 0.5) * 0.08;
+          float a = puff(vUv, vec2(0.28 + wobble, 0.46), vec2(0.26, 0.28));
+          a = max(a, puff(vUv, vec2(0.48, 0.56 - wobble), vec2(0.31, 0.34)));
+          a = max(a, puff(vUv, vec2(0.68 - wobble, 0.45), vec2(0.27, 0.27)));
+          a = max(a, puff(vUv, vec2(0.52 + wobble, 0.36), vec2(0.42, 0.2)) * 0.86);
+          float edge = smoothstep(0.0, 0.1, vUv.x) * (1.0 - smoothstep(0.9, 1.0, vUv.x)) * smoothstep(0.0, 0.12, vUv.y) * (1.0 - smoothstep(0.86, 1.0, vUv.y));
+          float alpha = clamp(a * edge, 0.0, 1.0) * opacity;
+          if (alpha < 0.012) discard;
+          vec3 col = mix(shadeColor, lightColor, clamp(vUv.y * 1.18 - 0.04 + a * 0.18, 0.0, 1.0));
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
     });
     this.disposables.push(cloudGeometry, cloudMaterial);
     const rng = mulberry32(1337);
@@ -326,6 +376,9 @@ export class SkyRig {
 
     this.hemi.intensity = s.hemi;
     this.ambient.intensity = s.ambient;
+    this.hemi.color.copy(s.sky).lerp(this.tmpColorA.setHex(0xfff4e4), 0.42);
+    this.hemi.groundColor.setHex(0x55613f).lerp(s.fog, 0.24).multiplyScalar(0.5 + daylight * 0.5);
+    this.ambient.color.copy(s.sunColor).lerp(this.tmpColorA.setHex(0xffffff), 0.68);
 
     // Gradient dome: zenith takes the preset sky color, the horizon eases
     // toward the fog color so the ground plane dissolves into haze.
@@ -336,6 +389,9 @@ export class SkyRig {
     this.domeUniforms.sunDir.value.copy(this.tmpVec.normalize());
     this.domeUniforms.glowColor.value.copy(s.sunColor).lerp(this.tmpColorA.setHex(0xfff4e0), 0.4);
     this.domeUniforms.glowStrength.value = daylight * 0.55;
+    this.cloudUniforms.lightColor.value.setHex(0xfff8ee).lerp(s.sunColor, 0.24).multiplyScalar(0.52 + daylight * 0.48);
+    this.cloudUniforms.shadeColor.value.copy(s.sky).lerp(s.fog, 0.54).multiplyScalar(0.48 + daylight * 0.52);
+    this.cloudUniforms.opacity.value = 0.72 * (1 - s.night * 0.55);
     if (this.boundScene) {
       this.backgroundColor.copy(s.sky);
       this.boundScene.background = this.backgroundColor;

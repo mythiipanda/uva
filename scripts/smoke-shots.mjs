@@ -16,7 +16,7 @@ page.on("pageerror", (err) => pageErrors.push(err.message));
 
 await page.goto(url, { waitUntil: "domcontentloaded" });
 await page.waitForSelector(".engraved-veil", { timeout: 15000 }).catch(() => {});
-const menuButton = page.getByRole("button", { name: /enter grounds/i }).first();
+const menuButton = page.getByRole("button", { name: /enter the grounds/i }).first();
 await menuButton.waitFor({ state: "visible", timeout: 20000 });
 await page.screenshot({ path: `${outDir}/shot-menu.png` });
 await menuButton.click();

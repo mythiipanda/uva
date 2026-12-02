@@ -29,36 +29,28 @@ export function BootVeil({
   const percent = Math.round(Math.min(Math.max(progress, 0), 1) * 100);
   return (
     <motion.div
-      className="engraved-veil pointer-events-auto absolute inset-0 z-50 grid place-items-center"
-      exit={{ opacity: 0, transition: { duration: 0.5 } }}
+      className="pointer-events-auto absolute inset-0 z-50 grid place-items-center bg-uva-ink/92"
+      exit={{ opacity: 0, transition: { duration: 0.35 } }}
       role="status"
       aria-label={failed ? "UVA Simulator failed to load" : "Loading UVA Simulator"}
     >
-      <div className="flex w-[min(80vw,26rem)] flex-col items-center text-center">
-        <p className="eyebrow text-uva-orange">An academical village</p>
-        <h1 className="mt-4 font-display text-5xl leading-none tracking-tight text-parchment sm:text-6xl">
-          UVA
-          <span className="mx-3 inline-block h-1.5 w-1.5 -translate-y-1 rotate-45 bg-uva-orange" aria-hidden="true" />
-          <span className="font-light">Simulator</span>
+      <div className="flex w-[min(80vw,24rem)] flex-col items-start">
+        <h1 className="text-4xl font-bold tracking-[-0.04em] text-parchment sm:text-5xl">
+          UVA <span className="font-light text-parchment/72">Simulator</span>
         </h1>
-        <div className="engraved-rule mt-5 w-full text-[10px]" aria-hidden="true">
-          ◆
-        </div>
 
         {failed ? (
-          <div className="mt-7 flex flex-col items-center gap-4">
+          <div className="mt-7 flex flex-col items-start gap-4">
             <p className="text-sm leading-6 text-parchment">
               The Grounds would not load.
-              <span className="block text-xs text-parchment-dim">
-                Check your connection and try again.
-              </span>
+              <span className="block text-parchment-dim">Check your connection and try again.</span>
             </p>
             <div className="flex items-center gap-3">
               {onRetry ? (
                 <button
                   type="button"
                   onClick={onRetry}
-                  className="press chip hover-lift inline-flex h-10 items-center rounded-full px-6 text-xs font-bold uppercase tracking-[0.16em] text-parchment hover:border-parchment/30"
+                  className="press inline-flex h-10 items-center rounded-xl bg-uva-orange px-5 text-sm font-semibold text-uva-navy hover:bg-uva-flame"
                 >
                   Try again
                 </button>
@@ -67,7 +59,7 @@ export function BootVeil({
                 <button
                   type="button"
                   onClick={onSkip}
-                  className="press inline-flex h-10 items-center rounded-full px-4 text-[11px] font-semibold uppercase tracking-[0.16em] text-parchment-dim/70 hover:text-parchment"
+                  className="press inline-flex h-10 items-center rounded-xl px-3 text-sm font-semibold text-parchment-dim hover:text-parchment"
                 >
                   Enter anyway
                 </button>
@@ -77,7 +69,7 @@ export function BootVeil({
         ) : (
           <>
             <div
-              className="mt-7 h-px w-full overflow-hidden rounded-full bg-parchment/10"
+              className="mt-7 h-1 w-full overflow-hidden rounded-full bg-white/10"
               role="progressbar"
               aria-valuenow={percent}
               aria-valuemin={0}
@@ -93,21 +85,15 @@ export function BootVeil({
                 }}
               />
             </div>
-            <p className="mt-4 flex w-full items-baseline justify-between text-xs font-medium uppercase tracking-[0.22em] text-parchment-dim">
-              <span>
-                {bootStageFor(progress)}
-                <span className="animate-flicker" aria-hidden="true">…</span>
-              </span>
-              <span className="text-[10px] tabular-nums tracking-[0.14em] text-parchment-dim/70">
-                {percent}%
-              </span>
+            <p className="mt-3 flex w-full items-baseline justify-between text-sm text-parchment-dim">
+              <span>{bootStageFor(progress)}</span>
+              <span className="text-xs tabular-nums text-parchment-dim/70">{percent}%</span>
             </p>
           </>
         )}
 
         <p className="mt-10 max-w-xs text-[11px] leading-5 text-parchment-dim/70">
-          OpenStreetMap contributors · ODbL. Not affiliated with or endorsed by the
-          University of Virginia.
+          OpenStreetMap contributors · ODbL. Not affiliated with or endorsed by the University of Virginia.
         </p>
       </div>
     </motion.div>

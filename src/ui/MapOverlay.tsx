@@ -1,41 +1,31 @@
 import { Crosshair, MapPin, Minus, Plus } from "lucide-react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useInterface } from "@/lib/context";
 import { useInterfaceStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import type { Vec2, WorldLandmark, WorldSnapshot } from "@/types/world";
+import type { WorldLandmark } from "@/types/world";
 import { PanelChrome } from "./PanelChrome";
-
-/**
- * The full Grounds map contract. World geometry projects straight through —
- * areas, roads, and footprints draw from the snapshot, the player wedge
- * follows `playerPos`, and picking a landmark dispatches `teleport`. If the
- * engine cannot teleport yet the command is simply dropped.
- */
-
-interface View {
-  x: number;
-  y: number;
-  w: number;
-}
-
-const LINE_STROKE: Record<string, string> = {
-  road: "rgb(242 234 214 / 0.34)",
-  path: "rgb(242 234 214 / 0.18)",
-  wall: "rgb(242 234 214 / 0.22)",
-  barrier: "rgb(242 234 214 / 0.22)",
-  water: "rgb(0 159 223 / 0.55)",
-};
+import {
+  getWorldMapModel,
+  intersectsBounds,
+  playerArrowRotation,
+  viewBounds,
+  type MapFeature,
+  type MapView,
+} from "./mapGeometry";
 
 const AREA_FILL: Record<string, string> = {
-  grass: "rgb(62 92 58 / 0.28)",
-  plaza: "rgb(242 234 214 / 0.07)",
-  water: "rgb(0 159 223 / 0.22)",
-  wood: "rgb(47 58 43 / 0.42)",
-  parking: "rgb(85 94 117 / 0.22)",
-  sports: "rgb(229 114 0 / 0.14)",
-  construction: "rgb(253 218 36 / 0.1)",
+  grass: "#2d4a34",
+  plaza: "#626873",
+  water: "#1e6882",
+  wood: "#233b2a",
+  parking: "#444b55",
+  sports: "#4d5a38",
+  construction: "#5f543c",
 };
+
+const AREA_ORDER = ["grass", "wood", "sports", "parking", "plaza", "construction", "water"];
+const LINE_ORDER = ["water", "wall", "road-minor", "road-major", "path"];
 
 const CATEGORY_LABEL: Record<WorldLandmark["category"], string> = {
   core: "The Lawn",
@@ -46,41 +36,27 @@ const CATEGORY_LABEL: Record<WorldLandmark["category"], string> = {
   nature: "Nature",
 };
 
-interface ProjectedLandmark extends WorldLandmark {
-  mx: number;
-  my: number;
+function lineBucket(line: MapFeature): string {
+  if (line.kind === "road") return (line.width ?? 0) >= 5.5 ? "road-major" : "road-minor";
+  if (line.kind === "wall" || line.kind === "barrier") return "wall";
+  return line.kind;
 }
 
-interface Projection {
-  /** Full-extent view in map space. */
-  home: View;
-  aspect: number;
-  X: (x: number) => number;
-  Y: (z: number) => number;
-  ring: (points: readonly Vec2[]) => string;
-  landmarks: ProjectedLandmark[];
+function buildingFill(building: MapFeature, discovered: readonly string[], selected: string | null): string {
+  if (building.landmarkId) {
+    if (building.landmarkId === selected) return "#d96f28";
+    return discovered.includes(building.landmarkId) ? "#b95f32" : "#96523f";
+  }
+  if (building.material === "white") return "#a79d89";
+  if (building.material === "concrete") return "#73736e";
+  if (building.material === "glass") return "#526c78";
+  return "#754a3f";
 }
 
-function useProjection(world: WorldSnapshot | null): Projection | null {
-  return useMemo(() => {
-    if (!world) return null;
-    const { minX, minZ, maxX, maxZ } = world.bounds;
-    const cx = (minX + maxX) / 2;
-    const cz = (minZ + maxZ) / 2;
-    const s = 1000 / Math.max(maxX - minX, maxZ - minZ);
-    const vw = (maxX - minX) * s;
-    const vh = (maxZ - minZ) * s;
-    const X = (x: number) => (x - cx) * s;
-    const Y = (z: number) => (z - cz) * s;
-    return {
-      home: { x: -vw / 2, y: -vh / 2, w: vw },
-      aspect: vh / vw,
-      X,
-      Y,
-      ring: (points) => points.map(([x, z]) => `${X(x).toFixed(1)},${Y(z).toFixed(1)}`).join(" "),
-      landmarks: world.landmarks.map((l) => ({ ...l, mx: X(l.position[0]), my: Y(l.position[1]) })),
-    };
-  }, [world]);
+function niceScaleMeters(metersPerPixel: number): number {
+  const target = metersPerPixel * 88;
+  const options = [25, 50, 100, 200, 500, 1000, 2000];
+  return options.reduce((best, next) => (Math.abs(next - target) < Math.abs(best - target) ? next : best), options[0]!);
 }
 
 export function MapOverlay() {
@@ -89,29 +65,44 @@ export function MapOverlay() {
   const discovered = useInterfaceStore((s) => s.discoveredLandmarks);
   const playerPos = useInterfaceStore((s) => s.playerPos);
   const closeOverlay = useInterfaceStore((s) => s.closeOverlay);
-  const proj = useProjection(world);
+  const model = useMemo(() => (world ? getWorldMapModel(world) : null), [world]);
 
-  const [view, setView] = useState<View | null>(null);
+  const [view, setView] = useState<MapView | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [canvasWidth, setCanvasWidth] = useState(720);
   const drag = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
 
-  const aspect = proj?.aspect ?? 1;
+  const aspect = model?.aspect ?? 1;
   const current = useMemo(
-    () => view ?? proj?.home ?? { x: -500, y: -500, w: 1000 },
-    [view, proj],
+    () => view ?? model?.home ?? { x: -500, y: -500, w: 1000 },
+    [view, model],
   );
   const vh = current.w * aspect;
+  const metersPerPixel = current.w / Math.max(canvasWidth, 1);
+  const detailed = current.w < 1050;
+
+  useEffect(() => {
+    const element = canvasRef.current;
+    if (!element) return;
+    const measure = () => setCanvasWidth(element.getBoundingClientRect().width);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   const zoom = useCallback(
     (factor: number) => {
-      const next = Math.min(Math.max(current.w / factor, 50), (proj?.home.w ?? 1000) * 1.5);
+      const next = Math.min(Math.max(current.w / factor, 70), (model?.home.w ?? 1000) * 1.15);
       setView({
         x: current.x + (current.w - next) / 2,
         y: current.y + (vh - next * aspect) / 2,
         w: next,
       });
     },
-    [current, vh, aspect, proj],
+    [current, vh, aspect, model],
   );
 
   const onPointerDown = useCallback(
@@ -143,36 +134,110 @@ export function MapOverlay() {
   );
 
   const flyTo = useCallback(
-    (landmark: ProjectedLandmark) => {
+    (landmark: { id: string; x: number; y: number }) => {
       setSelected(landmark.id);
-      const w = Math.min(current.w, 220);
-      setView({ x: landmark.mx - w / 2, y: landmark.my - (w * aspect) / 2, w });
+      const w = Math.min(current.w, 260);
+      setView({ x: landmark.x - w / 2, y: landmark.y - (w * aspect) / 2, w });
     },
     [current.w, aspect],
   );
 
   const goHome = useCallback(() => {
-    if (proj) setView(proj.home);
-  }, [proj]);
+    if (model) setView(model.home);
+  }, [model]);
 
-  const selectedLandmark = proj?.landmarks.find((l) => l.id === selected) ?? null;
-  const visibleLandmarks = (proj?.landmarks ?? []).filter((l) => !l.hidden || discovered.includes(l.id));
+  const visibleLandmarks = useMemo(
+    () => (model?.landmarks ?? []).filter((l) => !l.hidden || discovered.includes(l.id)),
+    [model, discovered],
+  );
+  const sortedLandmarks = useMemo(
+    () =>
+      [...visibleLandmarks].sort((a, b) => {
+        if ((a.category === "core") !== (b.category === "core")) return a.category === "core" ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      }),
+    [visibleLandmarks],
+  );
+  const filteredLandmarks = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return sortedLandmarks;
+    return sortedLandmarks.filter((landmark) =>
+      `${landmark.name} ${CATEGORY_LABEL[landmark.category]}`.toLowerCase().includes(needle),
+    );
+  }, [query, sortedLandmarks]);
+  const selectedLandmark = visibleLandmarks.find((l) => l.id === selected) ?? null;
+
+  const detailFeatures = useMemo(() => {
+    if (!model || !detailed) return { areas: [], lines: [], buildings: [] };
+    const bounds = viewBounds(current, aspect, 60);
+    const areaRank = (kind: string) => AREA_ORDER.indexOf(kind);
+    const lineRank = (line: MapFeature) => LINE_ORDER.indexOf(lineBucket(line));
+    return {
+      areas: model.areas
+        .filter((feature) => intersectsBounds(feature.bbox, bounds))
+        .sort((a, b) => areaRank(a.kind) - areaRank(b.kind)),
+      lines: model.lines
+        .filter((feature) => intersectsBounds(feature.bbox, bounds, 12))
+        .sort((a, b) => lineRank(a) - lineRank(b)),
+      buildings: model.buildings.filter((feature) => intersectsBounds(feature.bbox, bounds)),
+    };
+  }, [model, detailed, current, aspect]);
+
+  const unit = metersPerPixel;
+  const labelSize = Math.max(11 * unit, 2.8);
+  const smallLabelSize = Math.max(9 * unit, 2.2);
+  const markerRadius = Math.max(4.2 * unit, 1.4);
+  const hitRadius = Math.max(14 * unit, 7);
+  const scaleMeters = niceScaleMeters(metersPerPixel);
+  const total = (model?.landmarks ?? []).filter((l) => !l.hidden).length;
+
+  const renderLine = (line: MapFeature) => {
+    const bucket = lineBucket(line);
+    const width =
+      bucket === "road-major"
+        ? Math.max(line.width ?? 6, 1.7 * unit)
+        : bucket === "road-minor"
+          ? Math.max((line.width ?? 4) * 0.72, 1.1 * unit)
+          : bucket === "water"
+            ? Math.max(line.width ?? 3, 1.4 * unit)
+            : bucket === "path"
+              ? Math.max((line.width ?? 2) * 0.55, 0.65 * unit)
+              : Math.max(0.7 * unit, 0.7);
+    const stroke =
+      bucket === "road-major"
+        ? "#ddd5be"
+        : bucket === "road-minor"
+          ? "#b9b19e"
+          : bucket === "water"
+            ? "#59a9bf"
+            : bucket === "path"
+              ? "#a99f89"
+              : "#817b70";
+    return (
+      <path
+        key={line.id}
+        d={line.detail}
+        fill="none"
+        stroke={stroke}
+        strokeWidth={width}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        opacity={bucket === "path" || bucket === "wall" ? 0.62 : 0.86}
+      />
+    );
+  };
 
   return (
     <PanelChrome
-      title="Grounds Map"
-      eyebrow={`${discovered.length} of ${(proj?.landmarks ?? []).filter((l) => !l.hidden).length} registered`}
+      title="Grounds map"
       onClose={closeOverlay}
-      panelClassName="max-w-5xl h-[min(44rem,100%)]"
+      panelClassName="max-w-6xl h-[min(45rem,100%)]"
     >
-      {!proj ? (
-        <p className="py-16 text-center text-sm text-parchment-dim">
-          The map room is still being surveyed.
-        </p>
+      {!model ? (
+        <p className="py-16 text-center text-sm text-parchment-dim">Map data is still loading.</p>
       ) : (
-        <div className="grid h-full min-h-0 gap-5 md:grid-cols-[1fr_16rem]">
-          {/* Map canvas */}
-          <div className="plaque-inner relative min-h-[18rem] overflow-hidden rounded-xl bg-uva-ink/70 md:min-h-0">
+        <div className="grid h-full min-h-0 gap-4 md:grid-cols-[minmax(0,1fr)_17rem]">
+          <div ref={canvasRef} className="relative min-h-[18rem] overflow-hidden rounded-xl border border-white/10 bg-[#17211f] md:min-h-0">
             <svg
               className="absolute inset-0 h-full w-full cursor-grab select-none active:cursor-grabbing"
               viewBox={`${current.x} ${current.y} ${current.w} ${vh}`}
@@ -185,89 +250,157 @@ export function MapOverlay() {
               aria-label="Map of the Grounds"
               style={{ touchAction: "none" }}
             >
-              {(world?.areas ?? []).map((area) => (
-                <polygon
-                  key={area.id}
-                  points={proj.ring(area.outline)}
-                  fill={AREA_FILL[area.kind] ?? "rgb(242 234 214 / 0.05)"}
-                />
-              ))}
-              {(world?.lines ?? []).map((line) => (
-                <polyline
-                  key={line.id}
-                  points={proj.ring(line.points)}
-                  fill="none"
-                  stroke={LINE_STROKE[line.kind] ?? "rgb(242 234 214 / 0.15)"}
-                  strokeWidth={Math.max(line.width * 0.3, 0.8)}
-                  strokeLinecap="round"
-                />
-              ))}
-              {(world?.buildings ?? []).map((building) => (
-                <polygon
-                  key={building.id}
-                  points={proj.ring(building.footprint)}
-                  fill={
-                    building.landmarkId && discovered.includes(building.landmarkId)
-                      ? "rgb(229 114 0 / 0.35)"
-                      : "rgb(155 63 50 / 0.35)"
-                  }
-                  stroke="rgb(242 234 214 / 0.3)"
-                  strokeWidth={0.8}
-                />
-              ))}
+              <rect x={current.x} y={current.y} width={current.w} height={vh} fill="#17211f" />
+
+              {detailed ? (
+                <>
+                  {detailFeatures.areas.map((area) => (
+                    <path key={area.id} d={area.detail} fill={AREA_FILL[area.kind] ?? "#3d4745"} fillRule="evenodd" opacity={area.kind === "plaza" ? 0.76 : 0.96} />
+                  ))}
+                  {detailFeatures.lines.map(renderLine)}
+                  {detailFeatures.buildings.map((building) => (
+                    <path
+                      key={building.id}
+                      d={building.detail}
+                      fill={buildingFill(building, discovered, selected)}
+                      fillRule="evenodd"
+                      stroke="#101820"
+                      strokeWidth={Math.max(0.45 * unit, 0.35)}
+                      opacity={0.97}
+                    />
+                  ))}
+                </>
+              ) : (
+                <>
+                  {AREA_ORDER.map((kind) =>
+                    model.overview.areas[kind] ? (
+                      <path key={kind} d={model.overview.areas[kind]} fill={AREA_FILL[kind]} fillRule="evenodd" opacity={kind === "plaza" ? 0.76 : 0.96} />
+                    ) : null,
+                  )}
+                  {LINE_ORDER.map((bucket) => {
+                    const d = model.overview.lines[bucket];
+                    if (!d) return null;
+                    const width =
+                      bucket === "road-major" ? 7 : bucket === "road-minor" ? 4 : bucket === "water" ? 4 : bucket === "path" ? 1.8 : 1.4;
+                    const stroke =
+                      bucket === "road-major" ? "#ddd5be" : bucket === "road-minor" ? "#b9b19e" : bucket === "water" ? "#59a9bf" : bucket === "path" ? "#a99f89" : "#817b70";
+                    return <path key={bucket} d={d} fill="none" stroke={stroke} strokeWidth={Math.max(width, unit)} strokeLinecap="round" strokeLinejoin="round" opacity={bucket === "path" || bucket === "wall" ? 0.58 : 0.84} />;
+                  })}
+                  {model.overview.buildings ? (
+                    <path d={model.overview.buildings} fill="#754a3f" fillRule="evenodd" opacity={0.78} />
+                  ) : null}
+                  {model.buildings.filter((building) => building.landmarkId).map((building) => (
+                    <path
+                      key={building.id}
+                      d={building.overview}
+                      fill={buildingFill(building, discovered, selected)}
+                      fillRule="evenodd"
+                      opacity={0.95}
+                    />
+                  ))}
+                </>
+              )}
+
+              {detailed && current.w < 430
+                ? detailFeatures.buildings.map((building) => {
+                    if (!building.name || (!building.landmarkId && building.kind !== "academic")) return null;
+                    const x = (building.bbox.minX + building.bbox.maxX) / 2;
+                    const y = (building.bbox.minY + building.bbox.maxY) / 2;
+                    return (
+                      <text
+                        key={`${building.id}-label`}
+                        x={x}
+                        y={y}
+                        textAnchor="middle"
+                        fontSize={smallLabelSize}
+                        fontWeight={500}
+                        fill="#c9c2b0"
+                        stroke="#101820"
+                        strokeWidth={smallLabelSize * 0.28}
+                        paintOrder="stroke"
+                        style={{ fontFamily: "var(--font-sans)" }}
+                        pointerEvents="none"
+                      >
+                        {building.name}
+                      </text>
+                    );
+                  })
+                : null}
+
               {visibleLandmarks.map((landmark) => {
                 const found = discovered.includes(landmark.id);
                 const isSelected = landmark.id === selected;
+                const major = landmark.id === "rotunda" || landmark.id === "the-lawn";
+                const core = landmark.category === "core";
+                const showLabel = isSelected || major || (core && current.w < 1550) || current.w < 850;
+                const radius = markerRadius * (major ? 1.28 : core ? 1 : 0.78);
                 return (
                   <g
                     key={landmark.id}
-                    transform={`translate(${landmark.mx} ${landmark.my})`}
+                    transform={`translate(${landmark.x} ${landmark.y})`}
                     onPointerDown={(e) => {
                       e.stopPropagation();
                       flyTo(landmark);
                     }}
                     className="cursor-pointer"
-                    role="button"
-                    aria-label={landmark.name}
+                    aria-hidden="true"
                   >
-                    <circle r={Math.max(landmark.radius * 0.35, 8)} fill="transparent" />
-                    <circle
-                      r={isSelected ? 7 : 5}
-                      fill={found ? "#E57200" : "rgb(35 45 75 / 0.9)"}
-                      stroke={isSelected ? "#F2EAD6" : found ? "#FF8A12" : "rgb(242 234 214 / 0.6)"}
-                      strokeWidth={isSelected ? 2 : 1.2}
+                    <circle r={hitRadius} fill="transparent" />
+                    <rect
+                      x={-radius}
+                      y={-radius}
+                      width={radius * 2}
+                      height={radius * 2}
+                      transform="rotate(45)"
+                      fill={found ? "#e57200" : isSelected ? "#f2ead6" : core ? "#d9d0ba" : "#8995a0"}
+                      stroke="#101820"
+                      strokeWidth={Math.max(0.7 * unit, 0.35)}
+                      opacity={found || core || isSelected ? 0.96 : 0.68}
                     />
-                    {isSelected ? (
-                      <circle r={11} fill="none" stroke="rgb(229 114 0 / 0.6)" strokeWidth={1} />
+                    {showLabel ? (
+                      <text
+                        y={-radius - 3.5 * unit}
+                        textAnchor="middle"
+                        fontSize={labelSize * (major ? 1.12 : 0.9)}
+                        fontWeight={major || isSelected ? 700 : 600}
+                        fill={found ? "#f2ead6" : "#d2cab8"}
+                        stroke="#101820"
+                        strokeWidth={labelSize * 0.32}
+                        paintOrder="stroke"
+                        style={{ fontFamily: "var(--font-sans)" }}
+                        pointerEvents="none"
+                      >
+                        {landmark.name}
+                      </text>
                     ) : null}
-                    <text
-                      y={-10}
-                      textAnchor="middle"
-                      fontSize={11}
-                      fontWeight={isSelected ? 700 : 500}
-                      fill={found ? "#F2EAD6" : "rgb(185 178 160 / 0.9)"}
-                      stroke="rgb(11 15 34 / 0.85)"
-                      strokeWidth={3}
-                      paintOrder="stroke"
-                      style={{ fontFamily: "var(--font-sans)" }}
-                    >
-                      {landmark.name}
-                    </text>
                   </g>
                 );
               })}
+
               {playerPos ? (
-                <g
-                  transform={`translate(${proj.X(playerPos.x)} ${proj.Y(playerPos.z)}) rotate(${(-playerPos.yaw * 180) / Math.PI})`}
-                >
-                  <circle r={10} fill="rgb(0 159 223 / 0.18)" />
-                  <path d="M0 -7 L5 5.4 L0 2.8 L-5 5.4 Z" fill="#009FDF" stroke="#0B0F22" strokeWidth={1} />
+                <g transform={`translate(${playerPos.x} ${-playerPos.z}) rotate(${playerArrowRotation(playerPos.yaw)})`}>
+                  <circle r={Math.max(7 * unit, 2.5)} fill="rgb(0 159 223 / 0.2)" />
+                  <path
+                    d={`M0 ${-6 * unit} L${4.2 * unit} ${4.6 * unit} L0 ${2.4 * unit} L${-4.2 * unit} ${4.6 * unit} Z`}
+                    fill="#36b7eb"
+                    stroke="#101820"
+                    strokeWidth={Math.max(0.8 * unit, 0.4)}
+                  />
                 </g>
               ) : null}
             </svg>
 
-            {/* Zoom / recenter controls */}
-            <div className="absolute bottom-3 right-3 flex flex-col gap-1.5">
+            <div className="absolute left-3 top-3 flex items-center gap-1.5 text-xs font-semibold text-parchment" aria-hidden="true">
+              <span className="grid h-7 w-7 place-items-center rounded-lg border border-white/10 bg-uva-ink/70">N</span>
+              <span className="h-3 w-px rotate-0 bg-uva-orange" />
+            </div>
+
+            <div className="absolute bottom-3 left-3 text-[11px] font-medium text-parchment-dim" aria-hidden="true">
+              <div className="mb-1 h-px bg-parchment/70" style={{ width: `${scaleMeters / metersPerPixel}px` }} />
+              {scaleMeters} m
+            </div>
+
+            <div className="absolute bottom-3 right-3 flex overflow-hidden rounded-lg border border-white/10 bg-uva-ink/78 backdrop-blur-md">
               {[
                 { icon: Plus, label: "Zoom in", onClick: () => zoom(1.4) },
                 { icon: Minus, label: "Zoom out", onClick: () => zoom(1 / 1.4) },
@@ -278,7 +411,7 @@ export function MapOverlay() {
                   type="button"
                   onClick={onClick}
                   aria-label={label}
-                  className="press chip inline-flex h-9 w-9 items-center justify-center rounded-full text-parchment hover:border-parchment/30"
+                  className="press inline-flex h-9 w-9 items-center justify-center border-r border-white/10 text-parchment last:border-r-0 hover:bg-white/8"
                 >
                   <Icon className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -286,10 +419,21 @@ export function MapOverlay() {
             </div>
           </div>
 
-          {/* Landmark register */}
-          <div className="scroll-gutter min-h-0 pr-1">
-            <ul className="space-y-1.5">
-              {visibleLandmarks.map((landmark) => {
+          <aside className="relative z-10 flex min-h-0 flex-col">
+            <div className="flex items-baseline justify-between gap-3 border-b border-white/10 pb-2">
+              <p className="text-sm font-semibold text-parchment">Landmarks</p>
+              <p className="text-xs tabular-nums text-parchment-dim">{discovered.length}/{total} registered</p>
+            </div>
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Find a landmark"
+              aria-label="Find a landmark"
+              className="mt-3 h-10 w-full rounded-lg border border-white/10 bg-uva-ink/55 px-3 text-sm text-parchment outline-none placeholder:text-parchment-dim/55 focus:border-uva-orange/70"
+            />
+            <ul className="scroll-gutter mt-1 min-h-0 flex-1">
+              {filteredLandmarks.map((landmark) => {
                 const found = discovered.includes(landmark.id);
                 const isSelected = landmark.id === selected;
                 return (
@@ -298,27 +442,22 @@ export function MapOverlay() {
                       type="button"
                       onClick={() => flyTo(landmark)}
                       className={cn(
-                        "press hover-lift w-full rounded-xl border px-3.5 py-2.5 text-left transition-colors",
-                        isSelected
-                          ? "border-uva-orange/60 bg-uva-orange/10"
-                          : "border-border hover:border-parchment/25",
+                        "flex w-full items-start gap-3 border-b border-white/8 px-1 py-2 text-left transition-colors hover:bg-white/5",
+                        isSelected && "bg-uva-orange/10",
                       )}
                     >
-                      <span className="flex items-center gap-2">
-                        <span
-                          className={cn(
-                            "h-1.5 w-1.5 shrink-0 rotate-45",
-                            found ? "bg-uva-orange" : "bg-parchment-dim/40",
-                          )}
-                          aria-hidden="true"
-                        />
-                        <span className="font-display text-sm leading-tight text-parchment">
-                          {landmark.name}
+                      <span
+                        className={cn(
+                          "mt-1.5 h-2 w-2 shrink-0 rotate-45",
+                          found ? "bg-uva-orange" : "bg-parchment-dim/35",
+                        )}
+                        aria-hidden="true"
+                      />
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-medium text-parchment">{landmark.name}</span>
+                        <span className="mt-0.5 block text-xs text-parchment-dim/80">
+                          {CATEGORY_LABEL[landmark.category]}{found ? " · Registered" : ""}
                         </span>
-                      </span>
-                      <span className="mt-1 block pl-3.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-parchment-dim/80">
-                        {CATEGORY_LABEL[landmark.category]}
-                        {found ? " · Registered" : ""}
                       </span>
                     </button>
                   </li>
@@ -327,9 +466,9 @@ export function MapOverlay() {
             </ul>
 
             {selectedLandmark ? (
-              <div className="plaque mt-4 rounded-xl p-4">
-                <p className="font-display text-base text-parchment">{selectedLandmark.name}</p>
-                <p className="mt-1.5 text-xs leading-5 text-parchment-dim">
+              <div className="mt-3 border-t border-white/10 pt-3">
+                <p className="text-base font-semibold text-parchment">{selectedLandmark.name}</p>
+                <p className="mt-1.5 line-clamp-4 text-sm leading-6 text-parchment-dim">
                   {selectedLandmark.description}
                 </p>
                 <button
@@ -338,14 +477,14 @@ export function MapOverlay() {
                     send({ type: "teleport", landmarkId: selectedLandmark.id });
                     closeOverlay();
                   }}
-                  className="press mt-3 inline-flex w-full items-center justify-center gap-2 rounded-full bg-uva-orange px-4 py-2.5 text-xs font-black uppercase tracking-[0.16em] text-uva-navy hover:bg-uva-flame"
+                  className="press mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-uva-orange px-4 py-2.5 text-sm font-semibold text-uva-navy hover:bg-uva-flame"
                 >
-                  <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                  <MapPin className="h-4 w-4" aria-hidden="true" />
                   Walk there
                 </button>
               </div>
             ) : null}
-          </div>
+          </aside>
         </div>
       )}
     </PanelChrome>

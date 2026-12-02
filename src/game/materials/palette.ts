@@ -14,12 +14,18 @@ export const BRONZE = 0x4c4237;
 
 export const GRASS = 0x557a3d;
 export const GRASS_DARK = 0x46652f;
+export const GRASS_DRY = 0x77824b;
 export const PLAZA = 0xb3a68e;
 export const ROAD = 0x474a50;
 export const PATH = 0xc4b291;
+export const PATH_EDGE = 0x9b8d72;
 export const PARKING = 0x54565c;
 export const WATER = 0x39698c;
+export const WATER_SHORE = 0x74a3a5;
 export const WOOD_AREA = 0x4e3d2b;
+export const FOREST_EDGE = 0x3a613e;
+export const RIDGE_NEAR = 0x47674f;
+export const RIDGE_FAR = 0x6f8790;
 export const SPORTS = 0x4d7c46;
 export const CONSTRUCTION = 0xa08a5a;
 

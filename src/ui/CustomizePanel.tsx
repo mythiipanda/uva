@@ -67,14 +67,13 @@ export function CustomizePanel() {
   return (
     <PanelChrome
       title="Your Cavalier"
-      eyebrow="Atelier"
       onClose={closeOverlay}
       panelClassName="max-w-3xl"
     >
       <div className="grid gap-8 sm:grid-cols-[1fr_auto]">
         <div className="min-w-0 space-y-6">
           <div>
-            <label htmlFor="display-name" className="eyebrow block text-parchment-dim">
+            <label htmlFor="display-name" className="block text-sm font-semibold text-parchment">
               Name over your head
             </label>
             <input
@@ -94,7 +93,7 @@ export function CustomizePanel() {
             value={customization.shirtColor}
             onValueChange={(shirtColor) => patch({ shirtColor })}
           >
-            <ColorSelectorLabel className="eyebrow text-parchment-dim">Jersey</ColorSelectorLabel>
+            <ColorSelectorLabel className="text-sm font-semibold text-parchment">Jersey</ColorSelectorLabel>
             <ColorSelectorList>
               {SHIRT_COLORS.map((color) => (
                 <ColorSelectorItem key={color} value={color} color={color} label={`Jersey ${color}`} />
@@ -106,7 +105,7 @@ export function CustomizePanel() {
             value={customization.pantsColor}
             onValueChange={(pantsColor) => patch({ pantsColor })}
           >
-            <ColorSelectorLabel className="eyebrow text-parchment-dim">Trousers</ColorSelectorLabel>
+            <ColorSelectorLabel className="text-sm font-semibold text-parchment">Trousers</ColorSelectorLabel>
             <ColorSelectorList>
               {PANTS_COLORS.map((color) => (
                 <ColorSelectorItem key={color} value={color} color={color} label={`Trousers ${color}`} />
@@ -118,7 +117,7 @@ export function CustomizePanel() {
             value={customization.skinTone}
             onValueChange={(skinTone) => patch({ skinTone })}
           >
-            <ColorSelectorLabel className="eyebrow text-parchment-dim">Complexion</ColorSelectorLabel>
+            <ColorSelectorLabel className="text-sm font-semibold text-parchment">Complexion</ColorSelectorLabel>
             <ColorSelectorList>
               {SKIN_TONES.map((color) => (
                 <ColorSelectorItem key={color} value={color} color={color} label={`Complexion ${color}`} />
@@ -127,7 +126,7 @@ export function CustomizePanel() {
           </ColorSelector>
 
           <div>
-            <p className="eyebrow mb-3 text-parchment-dim">Hat</p>
+            <p className="mb-3 text-sm font-semibold text-parchment">Hat</p>
             <div role="radiogroup" aria-label="Hat" className="grid grid-cols-2 gap-2">
               {HAT_OPTIONS.map((hat, index) => {
                 const active = customization.hat === hat.id;
@@ -185,10 +184,10 @@ export function CustomizePanel() {
         </div>
 
         <div className="flex flex-col items-center gap-3">
-          <div className="plaque-inner animate-serene rounded-2xl bg-uva-navy/60 px-6 py-4">
+          <div className="rounded-2xl border border-white/10 bg-uva-navy/60 px-6 py-4">
             <CavalierFigure customization={customization} />
           </div>
-          <p className="font-display text-sm italic text-parchment-dim">
+          <p className="text-sm text-parchment-dim">
             {customization.displayName || "Wahoo"} of the Lawn
           </p>
         </div>

@@ -6,6 +6,7 @@ import { createWorldMaterials, type WorldMaterials } from "../render/materials";
 import { pushBuilding } from "./buildings";
 import { ChunkBuilder } from "./chunks";
 import { type CollisionOptions } from "./collision";
+import { buildWorldEdge } from "./edge";
 import { buildLandmarks } from "./landmarks";
 import { SkyRig } from "./sky";
 import { buildTerrain } from "./terrain";
@@ -49,8 +50,8 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
 
   const skyOptions: ConstructorParameters<typeof SkyRig>[0] = {
     shadows: options.shadows ?? true,
-    fogNear: Math.max(60, span * 0.1),
-    fogFar: Math.max(400, span * 0.55),
+    fogNear: Math.max(70, span * 0.085),
+    fogFar: Math.max(420, span * 0.48),
     center,
   };
   if (options.scene) skyOptions.scene = options.scene;
@@ -60,6 +61,9 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
   const chunks = new ChunkBuilder(options.chunkSize ?? 128);
   const terrain = buildTerrain(world, chunks, materials);
   group.add(terrain.group);
+
+  const edge = buildWorldEdge(world);
+  group.add(edge);
 
   const landmarks = buildLandmarks(world, materials);
   group.add(landmarks.group);
@@ -97,7 +101,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
   // never-moving objects. The sky rig stays live: the sun moves with
   // time-of-day and clouds animate.
   group.updateMatrixWorld(true);
-  for (const root of [built.group, terrain.group, landmarks.group, vegetation.group]) {
+  for (const root of [built.group, terrain.group, edge, landmarks.group, vegetation.group]) {
     root.traverse((object) => {
       object.matrixAutoUpdate = false;
     });
@@ -142,6 +146,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
         sky.refreshShadows();
       }
       sky.update(elapsedSeconds);
+      materials.waterTime.value = elapsedSeconds;
       const night = sky.nightAmount > 0.55;
       vegetation.setNight(night);
       materials.window.emissiveIntensity = sky.nightAmount * 0.95;

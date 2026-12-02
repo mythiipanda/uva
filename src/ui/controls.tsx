@@ -54,7 +54,7 @@ export function Segmented<T extends string>({
               }
             }}
             className={cn(
-              "press relative inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors",
+              "press relative inline-flex h-9 items-center gap-1.5 rounded-lg border px-3.5 text-xs font-semibold transition-colors",
               active
                 ? "border-uva-orange/70 bg-uva-orange/15 text-uva-flame"
                 : "border-border text-parchment-dim hover:border-parchment/30 hover:text-parchment",

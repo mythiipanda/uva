@@ -1,8 +1,4 @@
-import { Keyboard, Map, Pause, Settings2, Shirt, Volume2, VolumeX } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
-import { useState } from "react";
-import { DynamicIsland, DynamicIslandView } from "@/components/motion/dynamic-island";
-import { NumberTicker } from "@/components/motion/number-ticker";
+import { Pause, Volume2, VolumeX } from "lucide-react";
 import { useInterface } from "@/lib/context";
 import { SEASON_LABEL, TIME_LABEL } from "@/lib/interface";
 import { useInterfaceStore, type NetworkStatus } from "@/lib/store";
@@ -16,14 +12,14 @@ function StatusDot({ status }: { status: NetworkStatus }) {
       className={cn(
         "inline-block h-1.5 w-1.5 rounded-full",
         status === "online" && "bg-uva-cyan",
-        (status === "degraded" || status === "connecting") && "animate-flicker bg-uva-yellow",
+        (status === "degraded" || status === "connecting") && "bg-uva-yellow",
         status === "offline" && "bg-parchment-dim/50",
       )}
     />
   );
 }
 
-/** Live overlay during play: island status, objectives, minimap, prompt. */
+/** Live overlay during play: place, progress, minimap, and the active prompt. */
 export function Hud() {
   const { send } = useInterface();
   const phase = useInterfaceStore((s) => s.phase);
@@ -38,9 +34,7 @@ export function Hud() {
   const settings = useInterfaceStore((s) => s.settings);
   const updateSettings = useInterfaceStore((s) => s.updateSettings);
   const openOverlay = useInterfaceStore((s) => s.openOverlay);
-  const fps = useInterfaceStore((s) => s.fps);
 
-  const [islandView, setIslandView] = useState<string | null>(null);
   if (phase !== "game") return null;
 
   const foundCount = discovered.length;
@@ -48,91 +42,56 @@ export function Hud() {
   const remaining = total - foundCount;
   const objective =
     remaining > 0
-      ? `Register ${remaining} more landmark${remaining === 1 ? "" : "s"} across the Grounds`
+      ? `Register ${remaining} more landmark${remaining === 1 ? "" : "s"}`
       : total > 0
         ? marksFound < 7
-          ? `Every landmark registered — ${7 - marksFound} society mark${7 - marksFound === 1 ? "" : "s"} remain`
+          ? `${7 - marksFound} society mark${7 - marksFound === 1 ? "" : "s"} remain`
           : "The Grounds are yours"
         : "Walk the Lawn";
 
+  const networkLabel =
+    network === "online" ? `${Math.max(onlineCount, 1)} online` : network === "offline" ? "Offline" : "Connecting";
+
   return (
     <div className="pointer-events-none absolute inset-0 z-20">
-      {/* Island: place + session, expandable for quick actions */}
-      <div className="safe-pt pointer-events-auto absolute left-1/2 top-3 hidden -translate-x-1/2 sm:block">
-        <DynamicIsland
-          view={islandView}
-          className="border border-parchment/15 bg-uva-ink/90 text-parchment backdrop-blur-xl"
-          compact={
-            <button
-              type="button"
-              onClick={() => setIslandView(islandView === null ? "status" : null)}
-              className="flex items-center gap-2.5 px-1 py-0.5 text-left"
-              aria-expanded={islandView === "status"}
-            >
-              <StatusDot status={network} />
-              <span className="font-display text-sm text-parchment">
-                {placeName ?? "The Grounds"}
-              </span>
-              <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-parchment-dim">
-                {SEASON_LABEL[settings.season]} · {TIME_LABEL[settings.timeOfDay]}
-              </span>
-              {onlineCount > 0 ? (
-                <span className="text-[10px] font-semibold text-uva-cyan">{onlineCount} online</span>
-              ) : null}
-            </button>
-          }
-        >
-          <DynamicIslandView id="status" className="w-[19rem]">
-            <div className="flex flex-col gap-3">
-              <p className="eyebrow text-uva-orange">On the register</p>
-              <p className="text-sm leading-6 text-parchment">{objective}</p>
-              <div className="flex items-center gap-2 border-t border-border/70 pt-3">
-                <button
-                  type="button"
-                  onClick={() => openOverlay("map")}
-                  className="press chip inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold text-parchment"
-                >
-                  <Map className="h-3.5 w-3.5 text-uva-orange" aria-hidden="true" /> Map
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openOverlay("customize")}
-                  className="press chip inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold text-parchment"
-                >
-                  <Shirt className="h-3.5 w-3.5 text-uva-orange" aria-hidden="true" /> Style
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openOverlay("settings")}
-                  className="press chip inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold text-parchment"
-                >
-                  <Settings2 className="h-3.5 w-3.5 text-uva-orange" aria-hidden="true" /> Settings
-                </button>
-                <button
-                  type="button"
-                  aria-label={settings.sound ? "Mute sound" : "Enable sound"}
-                  onClick={() => {
-                    const sound = !settings.sound;
-                    updateSettings({ sound });
-                    send({ type: "apply-settings", settings: { sound } });
-                  }}
-                  className="press chip ml-auto inline-flex h-7 w-7 items-center justify-center rounded-full text-parchment"
-                >
-                  {settings.sound ? (
-                    <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  ) : (
-                    <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                </button>
-              </div>
-            </div>
-          </DynamicIslandView>
-        </DynamicIsland>
+      {/* Desktop command strip: always visible, no expansion choreography. */}
+      <div className="safe-pt pointer-events-auto absolute left-1/2 top-3 hidden -translate-x-1/2 lg:block">
+        <div className="hud-panel flex h-10 items-center gap-3 rounded-xl px-3 text-sm text-parchment">
+          <span className="flex min-w-0 items-center gap-2">
+            <StatusDot status={network} />
+            <span className="max-w-44 truncate font-medium">{placeName ?? "The Grounds"}</span>
+          </span>
+          <span className="text-xs text-parchment-dim">
+            {SEASON_LABEL[settings.season]} · {TIME_LABEL[settings.timeOfDay]}
+          </span>
+          <span className="text-xs text-parchment-dim/80">{networkLabel}</span>
+          <span className="h-4 w-px bg-white/10" aria-hidden="true" />
+          <button type="button" onClick={() => openOverlay("map")} className="press rounded-md px-2 py-1 text-xs font-semibold text-parchment-dim hover:text-parchment">
+            Map
+          </button>
+          <button type="button" onClick={() => openOverlay("customize")} className="press rounded-md px-2 py-1 text-xs font-semibold text-parchment-dim hover:text-parchment">
+            Style
+          </button>
+          <button type="button" onClick={() => openOverlay("settings")} className="press rounded-md px-2 py-1 text-xs font-semibold text-parchment-dim hover:text-parchment">
+            Settings
+          </button>
+          <button
+            type="button"
+            aria-label={settings.sound ? "Mute sound" : "Enable sound"}
+            onClick={() => {
+              const sound = !settings.sound;
+              updateSettings({ sound });
+              send({ type: "apply-settings", settings: { sound } });
+            }}
+            className="press inline-flex h-7 w-7 items-center justify-center rounded-md text-parchment-dim hover:text-parchment"
+          >
+            {settings.sound ? <Volume2 className="h-3.5 w-3.5" aria-hidden="true" /> : <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />}
+          </button>
+        </div>
       </div>
 
-      {/* Mobile pause chip: the island is desktop-only, so small screens
-          get their own way into the pause sheet. */}
-      <div className="safe-pt pointer-events-auto absolute left-1/2 top-3 -translate-x-1/2 sm:hidden">
+      {/* Small screens keep pause reachable without crowding the touch stick. */}
+      <div className="safe-pt pointer-events-auto absolute left-1/2 top-3 -translate-x-1/2 lg:hidden">
         <button
           type="button"
           aria-label="Pause"
@@ -140,86 +99,53 @@ export function Hud() {
             openOverlay("pause");
             send({ type: "pause" });
           }}
-          className="press chip inline-flex h-9 w-9 items-center justify-center rounded-full text-parchment"
+          className="press hud-panel inline-flex h-9 w-9 items-center justify-center rounded-xl text-parchment"
         >
           <Pause className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
 
-      {/* Objectives plaque */}
-      <motion.div
-        initial={{ opacity: 0, x: -12 }}
-        animate={{ opacity: 1, x: 0 }}
-        className="safe-pl plaque pointer-events-auto absolute left-3 top-3 w-40 rounded-xl p-4 sm:left-4 sm:top-4 sm:w-56"
+      <section
+        aria-label="Landmark progress"
+        className="hud-panel safe-pl pointer-events-auto absolute left-3 top-3 w-28 rounded-xl p-3 sm:left-4 sm:top-4 sm:w-52"
       >
-        <p className="eyebrow text-uva-orange">Bucket list</p>
-        <p className="mt-2 font-display text-3xl text-parchment">
-          <NumberTicker value={foundCount} />
-          <span className="ml-1 text-sm text-parchment-dim">/ {total}</span>
-        </p>
-        <p className="mt-1.5 text-xs leading-5 text-parchment-dim">{objective}</p>
-        <div className="mt-3 flex gap-1.5" aria-label={`${marksFound} of 7 society marks found`}>
+        <div className="flex items-baseline justify-between gap-3">
+          <h2 className="text-xs font-semibold text-parchment">Landmarks</h2>
+          <p className="text-sm font-semibold tabular-nums text-parchment">
+            {foundCount}<span className="text-parchment-dim/70">/{total}</span>
+          </p>
+        </div>
+        <p className="mt-1.5 hidden text-xs leading-5 text-parchment-dim sm:block">{objective}</p>
+        <div className="mt-2.5 flex gap-1.5" aria-label={`${marksFound} of 7 society marks found`}>
           {Array.from({ length: 7 }).map((_, i) => (
             <span
               key={i}
               className={cn(
-                "h-2 w-2 rotate-45 border",
-                i < marksFound ? "border-uva-yellow bg-uva-yellow" : "border-parchment-dim/40",
+                "h-1.5 w-1.5 rotate-45",
+                i < marksFound ? "bg-uva-yellow" : "bg-parchment-dim/25",
               )}
             />
           ))}
         </div>
-      </motion.div>
+      </section>
 
-      {/* Minimap + session badge */}
-      <div className="safe-pr pointer-events-auto absolute right-3 top-3 flex flex-col items-end gap-2 sm:right-4 sm:top-4">
+      <div className="safe-pr pointer-events-auto absolute right-3 top-3 sm:right-4 sm:top-4">
         <Minimap
           world={world}
           player={playerPos}
           discovered={discovered}
           onOpenMap={() => openOverlay("map")}
         />
-        <div className="chip inline-flex items-center gap-2 rounded-full px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-parchment-dim">
-          <StatusDot status={network} />
-          {network === "online" ? `${onlineCount} online` : network}
-          {fps !== null ? (
-            <span className="hidden text-parchment-dim/60 sm:inline">· {fps}fps</span>
-          ) : null}
-        </div>
       </div>
 
-      {/* Interaction prompt */}
-      <AnimatePresence mode="wait">
-        {prompt ? (
-          <motion.div
-            key={prompt.id}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 6 }}
-            className="safe-pb absolute bottom-24 left-1/2 -translate-x-1/2 sm:bottom-28"
-            role="status"
-            aria-live="polite"
-          >
-            <div className="plaque pointer-events-auto inline-flex items-center gap-2.5 rounded-full py-2 pl-3 pr-5">
-              <kbd className="animate-keypulse chip rounded-lg px-2 py-0.5 text-xs font-black text-uva-orange">
-                E
-              </kbd>
-              <span className="text-sm font-semibold text-parchment">{prompt.label}</span>
-            </div>
-          </motion.div>
-        ) : (
-          <motion.div
-            key="hints"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1, transition: { delay: 1.2 } }}
-            exit={{ opacity: 0 }}
-            className="safe-pb absolute bottom-24 left-1/2 hidden -translate-x-1/2 items-center gap-2 text-[11px] text-parchment-dim/70 sm:bottom-28 sm:flex"
-          >
-            <Keyboard className="h-3.5 w-3.5" aria-hidden="true" />
-            WASD walk · M map · Enter chat · Esc pause
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {prompt ? (
+        <div className="safe-pb absolute bottom-24 left-1/2 -translate-x-1/2 sm:bottom-28" role="status" aria-live="polite">
+          <div className="hud-panel pointer-events-auto flex items-center gap-2.5 rounded-xl px-3 py-2">
+            <kbd className="rounded-md border border-white/12 bg-white/8 px-1.5 py-0.5 text-xs font-bold text-uva-orange">E</kbd>
+            <span className="text-sm font-medium text-parchment">{prompt.label}</span>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

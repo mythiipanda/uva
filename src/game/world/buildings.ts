@@ -3,7 +3,8 @@ import { BRICK, CONCRETE, GLASS, ROOF_SLATE, TRIM_WHITE } from "../materials/pal
 import { colorRGB, type GeometrySink } from "../render/merge";
 import type { ChunkBuilder } from "./chunks";
 import { pushGableRoof, pushHipRoof, pushPolygonCap } from "./extrude";
-import { ensureCCW, hashString, polygonCentroid, simplifyRing } from "./geo";
+import { ensureCCW, hashString, mulberry32, polygonCentroid, simplifyRing } from "./geo";
+import { pushBuildingArchitecture } from "./architecture-details";
 
 const MATERIAL_COLORS: Record<WorldBuilding["material"], number> = {
   brick: BRICK,
@@ -16,9 +17,14 @@ const MATERIAL_COLORS: Record<WorldBuilding["material"], number> = {
 function buildingTint(building: WorldBuilding): [number, number, number] {
   const base = building.kind === "landmark" ? BRICK : MATERIAL_COLORS[building.material];
   const [r, g, b] = colorRGB(base);
-  const jitter = ((hashString(building.id) % 13) - 6) / 100;
-  const t = 1 + jitter;
-  return [r * t, g * t, b * t];
+  const rng = mulberry32(hashString(`${building.id}:material`));
+  const brightness = 0.955 + rng() * 0.085;
+  const warmth = (rng() - 0.5) * 0.045;
+  return [
+    Math.min(1, r * brightness * (1 + warmth)),
+    Math.min(1, g * brightness),
+    Math.min(1, b * brightness * (1 - warmth * 0.55)),
+  ];
 }
 
 export function pushBuilding(
@@ -29,6 +35,7 @@ export function pushBuilding(
   const ring = ensureCCW(building.footprint);
   const centroid = polygonCentroid(ring);
   const solid = chunks.sinkFor(centroid[0], centroid[1], "solid");
+  const glazing = chunks.sinkFor(centroid[0], centroid[1], "window");
   const [r, g, b] = buildingTint(building);
   const h = Math.max(1.5, building.height);
 
@@ -43,9 +50,7 @@ export function pushBuilding(
     pushPolygonCap(solid, simple, holes, h, building.roof === "flat" ? 0x4a4f57 : 0x2e3238);
   }
 
-  if (building.material === "brick" || building.material === "white" || building.kind === "landmark") {
-    pushExtrudedWallsColored(solid, simple, h - 0.45, h, 0.949, 0.929, 0.878, 0.07);
-  }
+  pushBuildingArchitecture(solid, glazing, building, simple, h);
 
   const rise = Math.min(halfW * 0.42, h * 0.45, 5.5);
   if (building.roof === "hipped" || building.roof === "custom") {

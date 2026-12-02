@@ -92,7 +92,7 @@ export function ChatDock() {
             className="plaque flex w-[min(21rem,calc(100vw-6rem))] flex-col rounded-2xl"
           >
             <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3.5 py-2.5">
-              <p className="eyebrow text-parchment-dim">Grounds chat</p>
+              <p className="text-sm font-semibold text-parchment">Grounds chat</p>
               <div className="flex items-center gap-1.5">
                 <BloomMenu
                   items={EMOTE_ITEMS}
@@ -168,7 +168,7 @@ export function ChatDock() {
                 autoComplete="off"
                 placeholder="Say something…"
                 aria-label="Chat message"
-                className="chip min-w-0 flex-1 rounded-full px-3.5 py-2 text-sm text-parchment placeholder:text-parchment-dim/50 focus:outline-2 focus:outline-uva-orange"
+                className="chip min-w-0 flex-1 rounded-lg px-3.5 py-2 text-sm text-parchment placeholder:text-parchment-dim/50 focus:outline-2 focus:outline-uva-orange"
               />
               <button
                 type="submit"
@@ -189,7 +189,7 @@ export function ChatDock() {
             exit={{ opacity: 0, y: 6 }}
             onClick={() => setChatOpen(true)}
             aria-label={chatUnread > 0 ? `Open chat, ${chatUnread} unread` : "Open chat"}
-            className="press plaque hover-lift flex h-11 max-w-[16rem] items-center gap-2.5 rounded-full px-4"
+            className="press plaque hover-lift flex h-11 max-w-[16rem] items-center gap-2.5 rounded-xl px-4"
           >
             <MessageCircle className="h-4 w-4 shrink-0 text-uva-orange" aria-hidden="true" />
             <span className="truncate text-xs text-parchment-dim">

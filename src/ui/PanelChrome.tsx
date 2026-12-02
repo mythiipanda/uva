@@ -12,7 +12,6 @@ import { cn } from "@/lib/utils";
  */
 export function PanelChrome({
   title,
-  eyebrow,
   onClose,
   children,
   className,
@@ -20,7 +19,6 @@ export function PanelChrome({
   closeLabel = "Close",
 }: {
   title: string;
-  eyebrow?: string;
   onClose: () => void;
   children: ReactNode;
   className?: string;
@@ -63,18 +61,15 @@ export function PanelChrome({
           panelClassName,
         )}
       >
-        <header className="flex items-start justify-between gap-4 border-b border-border px-5 pb-4 pt-5 sm:px-7">
-          <div className="min-w-0">
-            {eyebrow ? <p className="eyebrow text-uva-orange">{eyebrow}</p> : null}
-            <h2 className="mt-1 font-display text-2xl leading-tight text-parchment sm:text-3xl">
-              {title}
-            </h2>
-          </div>
+        <header className="flex items-center justify-between gap-4 border-b border-border px-5 py-4 sm:px-6">
+          <h2 className="min-w-0 truncate text-xl font-semibold leading-tight text-parchment">
+            {title}
+          </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label={closeLabel}
-            className="press chip -mr-1 mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-parchment-dim transition-colors hover:text-parchment focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-uva-orange"
+            className="press -mr-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-parchment-dim transition-colors hover:bg-white/6 hover:text-parchment focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-uva-orange"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>

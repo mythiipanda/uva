@@ -6,6 +6,7 @@ import { createDiscObject, createNpcObject, syncNpcObject, type NpcContext, type
 import { buildSkylineHitches, createAvatar, createFlatCollision, createInteractionRegistry, createPlayerController, type AvatarHandle, type PlayerController, type SkylineHitch } from "@/game/player";
 import { BETA_BRIDGE_PAINTS, type GameplayEvent, type QuestContext, type QuestStateView } from "@/game/quests";
 import { createCollisionSystem, createWorldRenderer, type WorldRenderer } from "@/game/world";
+import { createTeleportPlanner, type TeleportPlanner } from "@/game/world/teleport";
 import {
   createRealtimeClient,
   realtimeWebSocketUrl,
@@ -66,6 +67,7 @@ interface RuntimeSystems {
   world: WorldSnapshot;
   render: WorldRenderer;
   collision: CollisionSystem;
+  teleport: TeleportPlanner;
 }
 
 function disposeNpcObject(object: THREE.Object3D): void {
@@ -295,7 +297,6 @@ export class GameEngine {
     switch (command.type) {
       case "enter-grounds":
         this.setMode("playing");
-        this.input?.requestPointerLock();
         break;
       case "pause":
         this.setMode("paused");
@@ -309,9 +310,10 @@ export class GameEngine {
         this.input?.exitPointerLock();
         break;
       case "teleport": {
-        const landmark = this.systems?.world.landmarks.find((item) => item.id === command.landmarkId);
-        if (!landmark) return;
-        this.controller?.teleport(landmark.position[0], landmark.position[1], this.controller.transform.yaw);
+        if (!this.systems || !this.controller) return;
+        const destination = this.systems.teleport.destinationFor(command.landmarkId, this.controller.transform.yaw);
+        if (!destination) return;
+        this.controller.teleport(destination.x, destination.z, destination.yaw);
         this.setMode("playing");
         break;
       }
@@ -488,6 +490,7 @@ export class GameEngine {
         setViewpoint: (viewpoint: { position: { x: number; z: number }; yaw?: number }) => boolean;
         getWorldInfo: () => { parseMs: number; loadMs: number; bytes: number; buildings: number; landmarks: number };
         getRendererInfo: () => { calls: number; triangles: number; geometries: number; textures: number; programs: number };
+        getPlayer: () => { x: number; y: number; z: number; yaw: number } | null;
       };
     };
     target.__UVA_PERF__ = {
@@ -507,6 +510,11 @@ export class GameEngine {
         textures: this.renderer?.info.memory.textures ?? 0,
         programs: this.renderer?.info.programs?.length ?? 0,
       }),
+      getPlayer: () => {
+        if (!this.controller) return null;
+        const { x, y, z, yaw } = this.controller.transform;
+        return { x, y, z, yaw };
+      },
     };
   }
 
@@ -560,7 +568,7 @@ export class GameEngine {
       });
       const collision = createCollisionSystem(world);
       this.scene.add(render.group);
-      this.systems = { world, render, collision };
+      this.systems = { world, render, collision, teleport: createTeleportPlanner(world, collision) };
       this.skylineHitches = buildSkylineHitches(world);
       this.controller?.setGrapplePoints(this.skylineHitches);
       this.controller?.teleport(-40, -60, -2.55);

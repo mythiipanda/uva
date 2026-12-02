@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import earcut from "earcut";
 import type { Vec2, WorldSnapshot, WorldArea, WorldLine } from "@/types/world";
 import {
   BRICK,
@@ -8,6 +9,7 @@ import {
   GRASS_DARK,
   PARKING,
   PATH,
+  PATH_EDGE,
   PLAZA,
   ROAD,
   ROOF_SLATE,
@@ -15,13 +17,13 @@ import {
   STONE,
   TRIM_WHITE,
   WATER,
+  WATER_SHORE,
   WOOD_AREA,
 } from "../materials/palette";
 import type { WorldMaterials } from "../render/materials";
-import type { GeometrySink } from "../render/merge";
+import { colorRGB, pushQuadHex, pushTri, type GeometrySink, type SinkResolver } from "../render/merge";
 import type { ChunkBuilder } from "./chunks";
-import { pushPolygonCapTo } from "./extrude";
-import { hashString, simplifyPolyline, simplifyRing, valueNoise2 } from "./geo";
+import { ensureCCW, hashString, simplifyPolyline, simplifyRing, valueNoise2 } from "./geo";
 import { axisCoords, axisPoint, lawnAxis, pavilionSpecs, type LawnAxis } from "./lawn";
 import { pushFlatRibbonTo, pushWallStripTo } from "./ribbons";
 
@@ -57,6 +59,47 @@ export interface TerrainResult {
   group: THREE.Group;
 }
 
+type CapTint = readonly [red: number, green: number, blue: number];
+
+function pushShadedPolygonCapTo(
+  outline: readonly Vec2[],
+  holes: readonly Vec2[][] | undefined,
+  y: number,
+  hex: number,
+  sinkFor: SinkResolver,
+  tint?: (cx: number, cz: number) => CapTint,
+): void {
+  const outer = ensureCCW(outline);
+  const flat: number[] = [];
+  const holeIndices: number[] = [];
+  for (const p of outer) flat.push(p[0], p[1]);
+  if (holes) {
+    for (const hole of holes) {
+      holeIndices.push(flat.length / 2);
+      const inner = ensureCCW(hole).reverse();
+      for (const p of inner) flat.push(p[0], p[1]);
+    }
+  }
+  const indices = earcut(flat, holeIndices.length > 0 ? holeIndices : undefined, 2);
+  const [r, g, b] = colorRGB(hex);
+  for (let i = 0; i + 2 < indices.length; i += 3) {
+    const ia = indices[i]! * 2;
+    const ib = indices[i + 1]! * 2;
+    const ic = indices[i + 2]! * 2;
+    const cx = (flat[ia]! + flat[ib]! + flat[ic]!) / 3;
+    const cz = (flat[ia + 1]! + flat[ib + 1]! + flat[ic + 1]!) / 3;
+    const k = tint ? tint(cx, cz) : [1, 1, 1];
+    pushTri(
+      sinkFor(cx, cz),
+      flat[ia]!, y, flat[ia + 1]!,
+      flat[ib]!, y, flat[ib + 1]!,
+      flat[ic]!, y, flat[ic + 1]!,
+      0, 1, 0,
+      r * k[0], g * k[1], b * k[2],
+    );
+  }
+}
+
 export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materials: WorldMaterials): TerrainResult {
   const group = new THREE.Group();
   group.name = "terrain";
@@ -65,6 +108,8 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
 
   const axis = lawnAxis(world);
   const stripedLawn = axis ? findLawnArea(world, axis) : null;
+  const colonnadeSpots: [number, number][] = [];
+  const solidSink = (x: number, z: number) => chunks.sinkFor(x, z, "solid");
 
   for (const area of world.areas) {
     if (area.outline.length < 3) continue;
@@ -73,11 +118,18 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     const slot = area.kind === "water" ? "water" : "solid";
     const outline = simplifyRing(area.outline, 0.4);
     const holes = area.holes?.map((hole) => simplifyRing(hole, 0.4));
-    pushPolygonCapTo(outline, holes, y, color, (x, z) => chunks.sinkFor(x, z, slot), areaTint(area, stripedLawn === area.id ? axis : null));
+    pushShadedPolygonCapTo(outline, holes, y, color, (x, z) => chunks.sinkFor(x, z, slot), areaTint(area, stripedLawn === area.id ? axis : null));
+    if (area.kind === "water") {
+      const shoreline = [...outline, outline[0]!];
+      pushFlatRibbonTo(shoreline, 0.34, y + 0.026, WATER_SHORE, solidSink, (hashString(area.id) % 389) + 1);
+    }
   }
 
-  const colonnadeSpots: [number, number][] = [];
-  const solidSink = (x: number, z: number) => chunks.sinkFor(x, z, "solid");
+  if (axis && stripedLawn) {
+    const lawnArea = world.areas.find((area) => area.id === stripedLawn);
+    if (lawnArea) emitLawnMowStripes(lawnArea, axis, solidSink);
+  }
+
   let explicitColonnades = false;
   for (const line of world.lines) {
     if (line.points.length < 2) continue;
@@ -95,11 +147,17 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
       continue;
     }
     const slot = line.kind === "water" ? "water" : "solid";
-    const y = line.kind === "road" ? 0.08 : line.kind === "water" ? 0.03 : 0.09;
+    const y = line.kind === "road" ? 0.08 : line.kind === "water" ? 0.045 : 0.09;
     const epsilon = Math.min(0.75, Math.max(0.3, line.width * 0.12));
     const points = simplifyPolyline(line.points, epsilon);
     const tintSeed = line.kind === "path" ? (hashString(line.id) % 977) + 1 : 0;
+    if (line.kind === "water") {
+      pushFlatRibbonTo(points, line.width + 1.35, 0.018, GRASS_DARK, solidSink, (hashString(line.id) % 733) + 1);
+    }
     pushFlatRibbonTo(points, line.width, y, LINE_COLORS[line.kind], (x, z) => chunks.sinkFor(x, z, slot), tintSeed);
+    if (line.kind === "path" && line.width >= 1.5 && axis && isCentralLawnPath(line, axis)) {
+      emitPathEdges(points, line.width, y, solidSink, tintSeed);
+    }
   }
 
   if (!explicitColonnades && axis) {
@@ -114,22 +172,129 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
 }
 
 /** Per-triangle color variation for area caps; `axis` enables Lawn mow stripes. */
-function areaTint(area: WorldArea, axis: LawnAxis | null): ((cx: number, cz: number) => number) | undefined {
+function areaTint(area: WorldArea, axis: LawnAxis | null): ((cx: number, cz: number) => CapTint) | undefined {
   if (axis) {
     return (cx, cz) => {
       const c = axisCoords(axis, cx, cz);
-      const mottle = 0.95 + valueNoise2(cx * 0.09, cz * 0.09) * 0.1;
-      const band = Math.floor((c.t + c.l * 0.2) / 4.4) % 2 === 0 ? 1.05 : 0.97;
-      return mottle * band;
+      const broad = valueNoise2(cx * 0.035 + 4.7, cz * 0.035 - 2.1);
+      const fine = valueNoise2(cx * 0.18 - 1.3, cz * 0.18 + 8.4);
+      const band = Math.floor((c.t + c.l * 0.12) / 4.6) % 2 === 0 ? 1.035 : 0.965;
+      return [
+        (0.91 + broad * 0.1 + fine * 0.035) * band,
+        (0.95 + broad * 0.075 + fine * 0.045) * band,
+        (0.88 + broad * 0.07 + fine * 0.03) * band,
+      ];
     };
   }
   if (area.kind === "grass" || area.kind === "sports") {
-    return (cx, cz) => 0.95 + valueNoise2(cx * 0.09, cz * 0.09) * 0.1;
+    return (cx, cz) => {
+      const broad = valueNoise2(cx * 0.035 + 4.7, cz * 0.035 - 2.1);
+      const fine = valueNoise2(cx * 0.16 - 1.3, cz * 0.16 + 8.4);
+      const dry = Math.max(0, valueNoise2(cx * 0.022 + 19.1, cz * 0.022 - 7.3) - 0.56) * 2.2;
+      return [
+        0.9 + broad * 0.1 + fine * 0.04 + dry * 0.13,
+        0.94 + broad * 0.075 + fine * 0.045 + dry * 0.04,
+        0.86 + broad * 0.07 + fine * 0.03 - dry * 0.08,
+      ];
+    };
   }
   if (area.kind === "plaza" || area.kind === "parking") {
-    return (cx, cz) => 0.97 + valueNoise2(cx * 0.05, cz * 0.05) * 0.06;
+    return (cx, cz) => {
+      const slab = valueNoise2(cx * 0.045 + 2.4, cz * 0.045 - 5.2);
+      const pores = valueNoise2(cx * 0.31 - 8.8, cz * 0.31 + 3.3);
+      return [
+        0.94 + slab * 0.075 + pores * 0.025,
+        0.945 + slab * 0.07 + pores * 0.026,
+        0.94 + slab * 0.06 + pores * 0.03,
+      ];
+    };
+  }
+  if (area.kind === "wood") {
+    return (cx, cz) => {
+      const leaf = valueNoise2(cx * 0.12 + 6.1, cz * 0.12 - 3.9);
+      return [0.9 + leaf * 0.16, 0.91 + leaf * 0.1, 0.88 + leaf * 0.06];
+    };
+  }
+  if (area.kind === "water") {
+    return (cx, cz) => {
+      const depth = valueNoise2(cx * 0.06 - 4.2, cz * 0.06 + 9.6);
+      return [0.88 + depth * 0.08, 0.94 + depth * 0.08, 0.98 + depth * 0.08];
+    };
   }
   return undefined;
+}
+
+function emitLawnMowStripes(area: WorldArea, axis: LawnAxis, sinkFor: (x: number, z: number) => GeometrySink): void {
+  let minT = Infinity;
+  let maxT = -Infinity;
+  let minL = Infinity;
+  let maxL = -Infinity;
+  for (const p of area.outline) {
+    const c = axisCoords(axis, p[0], p[1]);
+    minT = Math.min(minT, c.t);
+    maxT = Math.max(maxT, c.t);
+    minL = Math.min(minL, c.l);
+    maxL = Math.max(maxL, c.l);
+  }
+  const t0 = minT + 3;
+  const t1 = maxT - 3;
+  const l0 = Math.max(minL + 1.5, -43);
+  const l1 = Math.min(maxL - 1.5, 43);
+  if (!(t1 > t0 && l1 > l0)) return;
+  const stripeWidth = 4.6;
+  const stepT = 24;
+  let stripeIndex = 0;
+  for (let l = l0; l < l1; l += stripeWidth, stripeIndex += 1) {
+    if (stripeIndex % 2 === 1) continue;
+    const bandL1 = Math.min(l + stripeWidth * 0.92, l1);
+    for (let t = t0; t < t1; t += stepT) {
+      const bandT1 = Math.min(t + stepT, t1);
+      const midT = (t + bandT1) / 2;
+      const midL = (l + bandL1) / 2;
+      const p00 = axisPoint(axis, t, l);
+      const p10 = axisPoint(axis, bandT1, l);
+      const p11 = axisPoint(axis, bandT1, bandL1);
+      const p01 = axisPoint(axis, t, bandL1);
+      const cx = (p00[0] + p10[0] + p11[0] + p01[0]) / 4;
+      const cz = (p00[1] + p10[1] + p11[1] + p01[1]) / 4;
+      const tint = 0.97 + valueNoise2(midT * 0.07 + 1.8, midL * 0.21 - 3.1) * 0.07;
+      pushQuadHex(sinkFor(cx, cz), [p00[0], 0.018, p00[1]], [p01[0], 0.018, p01[1]], [p11[0], 0.018, p11[1]], [p10[0], 0.018, p10[1]], [0, 1, 0], GRASS_DARK, tint);
+    }
+  }
+}
+
+function isCentralLawnPath(line: WorldLine, axis: LawnAxis): boolean {
+  for (let i = 0; i < line.points.length; i += 1) {
+    const p = line.points[i]!;
+    const c = axisCoords(axis, p[0], p[1]);
+    if (c.t > -45 && c.t < axis.length + 65 && Math.abs(c.l) < 108) return true;
+  }
+  return false;
+}
+
+function offsetPolyline(points: readonly Vec2[], distance: number): Vec2[] {
+  const out: Vec2[] = [];
+  for (let i = 0; i < points.length; i += 1) {
+    const prev = points[Math.max(0, i - 1)]!;
+    const next = points[Math.min(points.length - 1, i + 1)]!;
+    const dx = next[0] - prev[0];
+    const dz = next[1] - prev[1];
+    const len = Math.hypot(dx, dz) || 1;
+    out.push([points[i]![0] + (dz / len) * distance, points[i]![1] + (-dx / len) * distance]);
+  }
+  return out;
+}
+
+function emitPathEdges(
+  points: readonly Vec2[],
+  width: number,
+  y: number,
+  sinkFor: (x: number, z: number) => GeometrySink,
+  tintSeed: number,
+): void {
+  const inset = Math.max(0.12, width / 2 - 0.12);
+  pushFlatRibbonTo(offsetPolyline(points, inset), 0.15, y + 0.012, PATH_EDGE, sinkFor, tintSeed + 17);
+  pushFlatRibbonTo(offsetPolyline(points, -inset), 0.15, y + 0.012, PATH_EDGE, sinkFor, tintSeed + 31);
 }
 
 /** The big grass cap between the colonnades gets mowing stripes along the axis. */
@@ -219,7 +384,7 @@ function emitLawnColonnades(
  * costs frame time under software rasterization.
  */
 function buildBaseGround(world: WorldSnapshot, group: THREE.Group, materials: WorldMaterials): void {
-  const margin = 160;
+  const margin = 620;
   const { minX, minZ, maxX, maxZ } = world.bounds;
   const geometry = new THREE.PlaneGeometry(maxX - minX + margin * 2, maxZ - minZ + margin * 2, 1, 1);
   geometry.rotateX(-Math.PI / 2);

@@ -40,7 +40,7 @@ export function SettingsPanel() {
   };
 
   return (
-    <PanelChrome title="Settings" eyebrow="Grounds register" onClose={closeOverlay}>
+    <PanelChrome title="Settings" onClose={closeOverlay}>
       <Row label="Quality" hint="Render detail">
         <Segmented<QualityLevel>
           ariaLabel="Render quality"
