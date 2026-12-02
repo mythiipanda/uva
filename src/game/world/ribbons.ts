@@ -172,6 +172,7 @@ export function pushFlatRibbonTo(
   hex: number,
   sinkFor: SinkResolver,
   tintSeed = 0,
+  tintScale = 1,
 ): void {
   const line = cleanPolyline(points);
   if (line.length < 2 || width <= 0) return;
@@ -185,7 +186,7 @@ export function pushFlatRibbonTo(
     : (x: number, z: number) => {
       const broad = valueNoise2(x * 0.018 + tintSeed * 0.013, z * 0.018 - tintSeed * 0.007);
       const close = valueNoise2(x * 0.065 - tintSeed * 0.017, z * 0.065 + tintSeed * 0.011);
-      return 1 + (broad - 0.5) * 0.036 + (close - 0.5) * 0.014;
+      return tintScale * (1 + (broad - 0.5) * 0.036 + (close - 0.5) * 0.014);
     };
   const leftTints = new Array<number>(vertices.length).fill(1);
   const rightTints = new Array<number>(vertices.length).fill(1);

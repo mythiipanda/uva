@@ -149,4 +149,108 @@ describe("terrain heightfield LOD", () => {
     }
     materials.dispose();
   });
+
+  it("keeps the designed central Lawn cap instead of reducing it to heightfield cover color", () => {
+    const world = lawnWorld();
+    const materials = createWorldMaterials();
+    const chunks = new ChunkBuilder(128);
+    buildTerrain(world, chunks, materials);
+    const built = chunks.build({ solid: materials.solid, water: materials.water, window: materials.window });
+
+    let capVertices = 0;
+    built.group.traverse((object) => {
+      if (!(object instanceof THREE.Mesh) || !object.name.endsWith("-solid")) return;
+      const positions = object.geometry.getAttribute("position") as THREE.BufferAttribute;
+      for (let i = 0; i < positions.count; i += 1) {
+        if (Math.abs(positions.getY(i)) < 1e-5) capVertices += 1;
+      }
+    });
+    expect(capVertices).toBeGreaterThan(100);
+    materials.dispose();
+  });
+
+  it("densifies mowing stripes into short terrain-conforming segments", () => {
+    const world = lawnWorld();
+    const materials = createWorldMaterials();
+    const chunks = new ChunkBuilder(1024);
+    buildTerrain(world, chunks, materials);
+    const built = chunks.build({ solid: materials.solid, water: materials.water, window: materials.window });
+
+    const stripeZs = new Set<number>();
+    let stripeVertices = 0;
+    built.group.traverse((object) => {
+      if (!(object instanceof THREE.Mesh) || !object.name.endsWith("-solid")) return;
+      const positions = object.geometry.getAttribute("position") as THREE.BufferAttribute;
+      for (let i = 0; i < positions.count; i += 1) {
+        if (Math.abs(positions.getY(i) - 0.024) > 1e-5) continue;
+        stripeVertices += 1;
+        stripeZs.add(Math.round(positions.getZ(i) * 1000) / 1000);
+      }
+    });
+    const ordered = [...stripeZs].sort((a, b) => a - b);
+    let maxGap = 0;
+    for (let i = 1; i < ordered.length; i += 1) maxGap = Math.max(maxGap, ordered[i]! - ordered[i - 1]!);
+    expect(stripeVertices).toBeGreaterThan(100);
+    expect(maxGap).toBeLessThanOrEqual(10.001);
+    materials.dispose();
+  });
+
+  it("uses smooth terrain-following normals on displaced horizontal caps", () => {
+    const world = flatWorld(3, 3);
+    world.terrain!.heights = [
+      0, 2, 0,
+      4, 1, 3,
+      0, 2, 0,
+    ];
+    world.areas.push({
+      id: "small-sloped-lawn",
+      outline: [[2, 2], [18, 2], [18, 18], [2, 18]],
+      kind: "grass",
+    });
+    const materials = createWorldMaterials();
+    const chunks = new ChunkBuilder(1024);
+    buildTerrain(world, chunks, materials);
+    const built = chunks.build({ solid: materials.solid, water: materials.water, window: materials.window });
+
+    const normalsByPosition = new Map<string, [number, number, number][]>();
+    built.group.traverse((object) => {
+      if (!(object instanceof THREE.Mesh) || !object.name.endsWith("-solid")) return;
+      const positions = object.geometry.getAttribute("position") as THREE.BufferAttribute;
+      const normals = object.geometry.getAttribute("normal") as THREE.BufferAttribute;
+      for (let i = 0; i < positions.count; i += 1) {
+        const key = `${positions.getX(i).toFixed(4)},${positions.getZ(i).toFixed(4)}`;
+        const list = normalsByPosition.get(key) ?? [];
+        list.push([normals.getX(i), normals.getY(i), normals.getZ(i)]);
+        normalsByPosition.set(key, list);
+      }
+    });
+
+    let sharedPositions = 0;
+    for (const normals of normalsByPosition.values()) {
+      if (normals.length < 2) continue;
+      sharedPositions += 1;
+      const [x, y, z] = normals[0]!;
+      for (const normal of normals.slice(1)) {
+        expect(normal[0]).toBeCloseTo(x, 5);
+        expect(normal[1]).toBeCloseTo(y, 5);
+        expect(normal[2]).toBeCloseTo(z, 5);
+      }
+    }
+    expect(sharedPositions).toBeGreaterThan(0);
+    materials.dispose();
+  });
 });
+
+function lawnWorld(): WorldSnapshot {
+  const world = flatWorld(65, 65);
+  world.landmarks.push(
+    { id: "rotunda", name: "Rotunda", position: [320, 600], radius: 30, category: "core", description: "test" },
+    { id: "old-cabell-hall", name: "Old Cabell Hall", position: [320, 300], radius: 30, category: "core", description: "test" },
+  );
+  world.areas.push({
+    id: "central-lawn",
+    outline: [[290, 580], [350, 580], [350, 320], [290, 320]],
+    kind: "grass",
+  });
+  return world;
+}
