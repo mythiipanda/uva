@@ -27,7 +27,6 @@ export function Hud() {
   const placeName = useInterfaceStore((s) => s.placeName);
   const playerPos = useInterfaceStore((s) => s.playerPos);
   const discovered = useInterfaceStore((s) => s.discoveredLandmarks);
-  const marksFound = useInterfaceStore((s) => s.progress.foundSevenMarks.length);
   const onlineCount = useInterfaceStore((s) => s.onlineCount);
   const network = useInterfaceStore((s) => s.network);
   const prompt = useInterfaceStore((s) => s.prompt);
@@ -44,9 +43,7 @@ export function Hud() {
     remaining > 0
       ? `Register ${remaining} more landmark${remaining === 1 ? "" : "s"}`
       : total > 0
-        ? marksFound < 7
-          ? `${7 - marksFound} society mark${7 - marksFound === 1 ? "" : "s"} remain`
-          : "The Grounds are yours"
+        ? "The Grounds are yours"
         : "Walk the Lawn";
 
   const networkLabel =
@@ -116,16 +113,8 @@ export function Hud() {
           </p>
         </div>
         <p className="mt-1.5 hidden text-xs leading-5 text-parchment-dim sm:block">{objective}</p>
-        <div className="mt-2.5 flex gap-1.5" aria-label={`${marksFound} of 7 society marks found`}>
-          {Array.from({ length: 7 }).map((_, i) => (
-            <span
-              key={i}
-              className={cn(
-                "h-1.5 w-1.5 rotate-45",
-                i < marksFound ? "bg-uva-yellow" : "bg-parchment-dim/25",
-              )}
-            />
-          ))}
+        <div className="mt-2.5 h-1.5 rounded-full bg-parchment-dim/15">
+          <div className="h-full rounded-full bg-uva-orange" style={{ width: `${total > 0 ? Math.min(100, (foundCount / total) * 100) : 0}%` }} />
         </div>
       </section>
 

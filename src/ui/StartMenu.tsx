@@ -7,7 +7,7 @@ const HINTS = [
   ["Shift", "sprint"],
   ["Space", "jump"],
   ["Drag", "look"],
-  ["E", "hitch"],
+  ["E", "interact"],
   ["M", "map"],
   ["Enter", "chat"],
   ["Ctrl/⌘ K", "places"],
@@ -41,7 +41,7 @@ export function StartMenu() {
             UVA <span className="font-light text-parchment/78">Simulator</span>
           </h1>
           <p className="mt-5 max-w-md text-pretty text-base leading-7 text-parchment-dim">
-            Walk the Lawn, climb the Rotunda, repaint Beta Bridge, and look for the marks of the Seven Society.
+            Walk the Lawn, visit the Rotunda, repaint Beta Bridge, and explore the real places and traditions of Grounds.
           </p>
 
           <div className="mt-8 flex flex-wrap items-center gap-3">

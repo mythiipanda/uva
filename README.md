@@ -10,7 +10,7 @@ The project uses an original Vite/React/Three.js implementation, real OpenStreet
 - Desktop keyboard/mouse controls and mobile touch controls
 - Polished React interface with start menu, HUD, minimap, Grounds map, teleport palette, customization, settings, chat, toasts, and pause flow
 - Landmark bucket-list progression and persistent quest state
-- Seven Society hidden triggers, glide and foam-saber unlocks, timed runs, NPCs, and Beta Bridge repainting
+- Landmark discovery, ambient student life, real Grounds traditions, and Beta Bridge repainting
 - Best-effort multiplayer presence, remote avatars, chat, emotes, and bridge-paint synchronization over Vercel-native WebSockets
 - Measured rendering optimizations: spatial chunking, LOD, static geometry merging, lower-density geometry, baked shadows, blob shadows, and compact world payloads
 - Reproducible unit, integration, realtime, browser, and performance verification

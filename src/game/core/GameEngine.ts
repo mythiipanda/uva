@@ -3,7 +3,7 @@ import { createCameraRig, type CameraRig } from "@/game/camera";
 import type { GameClock } from "@/game/events";
 import { createKeyboardMouseInput, createInputFrame, createVirtualJoystick, type KeyboardMouseInput, type VirtualJoystick } from "@/game/input";
 import { createDiscObject, createNpcObject, syncNpcObject, type NpcContext, type NpcState } from "@/game/npc";
-import { buildSkylineHitches, createAvatar, createFlatCollision, createInteractionRegistry, createPlayerController, type AvatarHandle, type PlayerController, type SkylineHitch } from "@/game/player";
+import { createAvatar, createFlatCollision, createInteractionRegistry, createPlayerController, type AvatarHandle, type PlayerController, type SkylineHitch } from "@/game/player";
 import { BETA_BRIDGE_PAINTS, type GameplayEvent, type QuestContext, type QuestStateView } from "@/game/quests";
 import { createCollisionSystem, createWorldRenderer, type WorldRenderer } from "@/game/world";
 import { createTeleportPlanner, type TeleportPlanner } from "@/game/world/teleport";
@@ -25,6 +25,38 @@ import type { AppMode, GameEvent, GameSettings, GameSnapshot, PlayerCustomizatio
 import type { WorldSnapshot } from "@/types/world";
 
 export type GameEventListener = (event: GameEvent) => void;
+
+const REMOVED_GAMEPLAY_EVENTS = new Set<GameplayEvent["type"]>([
+  "run-started",
+  "run-finished",
+  "run-abandoned",
+  "seven-awakened",
+  "seven-mark-found",
+  "seven-complete",
+  "unlock-granted",
+  "saber-tag",
+  "echo-collected",
+  "echoes-complete",
+  "heckler-taunt",
+  "heckler-repelled",
+]);
+
+const REMOVED_BUCKET_ITEMS = new Set([
+  "homer-dash",
+  "seven-awakened",
+  "all-marks",
+  "glider",
+  "saber-debut",
+  "first-echo",
+  "echo-hunter",
+  "ground-strider",
+  "defend-the-grounds",
+]);
+
+function isRetiredGameplayEvent(event: GameplayEvent): boolean {
+  if (REMOVED_GAMEPLAY_EVENTS.has(event.type)) return true;
+  return event.type === "bucket-item-completed" && REMOVED_BUCKET_ITEMS.has(event.id);
+}
 
 export interface GameEngineOptions {
   /** Enter online mode once the world finishes loading. Default true. */
@@ -195,11 +227,6 @@ export class GameEngine {
         else if (event.type === "landed") this.onLandedEffect(event.fallSpeed);
         else if (event.type === "rolled") {
           this.rig?.impulse(this.settings.reducedMotion ? 0.1 : 0.35);
-          this.cheerOnce("cavalier-roll", "Cavalier roll — tucked out of the fall");
-        }
-        else if (event.type === "flow-streak" && event.count === 3) this.cheerOnce("wahoo-flow", "Wahoo flow — stride on stride");
-        else if (event.type === "mode-changed" && event.mode === "mantling") {
-          this.cheerOnce("garden-vault", "Garden vault — over the serpentine wall");
         }
       },
     });
@@ -569,8 +596,8 @@ export class GameEngine {
       const collision = createCollisionSystem(world);
       this.scene.add(render.group);
       this.systems = { world, render, collision, teleport: createTeleportPlanner(world, collision) };
-      this.skylineHitches = buildSkylineHitches(world);
-      this.controller?.setGrapplePoints(this.skylineHitches);
+      this.skylineHitches = [];
+      this.controller?.setGrapplePoints([]);
       this.controller?.teleport(-40, -60, -2.55);
 
       const gameplay = createGameplayRuntime(world);
@@ -620,14 +647,8 @@ export class GameEngine {
   private dispatchGameplay(events: GameplayEvent[]): void {
     if (events.length === 0) return;
     for (const event of events) {
+      if (isRetiredGameplayEvent(event)) continue;
       switch (event.type) {
-        case "unlock-granted":
-          if (event.unlock === "glide") this.controller?.setGlideUnlocked(true);
-          else this.foamSaberUnlocked = true;
-          break;
-        case "echoes-complete":
-          this.controller?.setStrideUnlocked(true);
-          break;
         case "emote":
           this.controller?.playEmote("wave");
           break;
@@ -681,10 +702,10 @@ export class GameEngine {
     this.dispatchGameplay(gameplay.swing(this.controller.transform.x, this.controller.transform.z));
   }
 
-  private applyUnlocks(view: QuestStateView): void {
-    this.foamSaberUnlocked = view.unlockedFoamSaber;
-    this.controller?.setGlideUnlocked(view.unlockedGlide);
-    this.controller?.setStrideUnlocked(view.unlockedStride);
+  private applyUnlocks(_view: QuestStateView): void {
+    this.foamSaberUnlocked = false;
+    this.controller?.setGlideUnlocked(false);
+    this.controller?.setStrideUnlocked(false);
   }
 
   /** Connects only while online mode is wanted, the world is loaded, and the
@@ -760,7 +781,9 @@ export class GameEngine {
     if (!gameplay || !this.controller) return;
     const px = this.controller.transform.x;
     const pz = this.controller.transform.z;
-    const offers = gameplay.offers(px, pz, this.gameClock);
+    const offers = gameplay.offers(px, pz, this.gameClock).filter((offer) =>
+      !offer.id.startsWith("run-start:") && offer.id !== "jefferson-statue" && offer.id !== "heckle-back",
+    );
     const hitches = this.skylineHitches.filter((h) => Math.hypot(h.x - px, h.z - pz) <= h.radius);
     const signature = offers.map((offer) => offer.id).concat(hitches.map((h) => h.id)).join("|");
     if (signature === this.offerSignature) return;
@@ -781,6 +804,7 @@ export class GameEngine {
     const live = this.liveIds;
     live.clear();
     for (const npc of gameplay.npcStates()) {
+      if (npc.kind === "mascot" || npc.kind === "heckler") continue;
       live.add(npc.id);
       let object = this.npcObjects.get(npc.id);
       if (!object) {
