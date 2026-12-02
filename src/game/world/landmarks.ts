@@ -22,6 +22,8 @@ import { buildPavilionLandmark } from "./landmarks/pavilion";
 import { buildShannonLandmark } from "./landmarks/shannon";
 import { buildRiceLandmark } from "./landmarks/rice";
 import { buildNewcombLandmark } from "./landmarks/newcomb";
+import { buildScottStadiumLandmark } from "./landmarks/scott-stadium";
+import { buildJPJArenaLandmark } from "./landmarks/jpj-arena";
 import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
 
 export interface LandmarkKit {
@@ -98,57 +100,6 @@ function buildMemorial(
   group.add(g);
 }
 
-function buildScottStadium(
-  group: THREE.Group,
-  kit: LandmarkKit,
-  position: readonly [number, number],
-): void {
-  const [cx, cz] = position;
-  const g = new THREE.Group();
-  g.name = "landmark-scott-stadium";
-  const field = mesh(new THREE.CylinderGeometry(58, 58, 0.4, 28), kit.grass, 0, 0.2, 0);
-  field.scale.set(1.45, 1, 1);
-  g.add(field);
-  for (const [r, h, y] of [
-    [96, 15, 7.5],
-    [80, 11, 5.5],
-    [64, 7, 3.5],
-  ] as const) {
-    const shell = new THREE.Mesh(
-      new THREE.CylinderGeometry(r, r - 2, h, 28, 1, true),
-      r === 96 ? kit.brick : kit.blue,
-    );
-    shell.scale.set(1.45, 1, 1);
-    shell.position.y = y;
-    shell.material.side = THREE.DoubleSide;
-    shell.castShadow = true;
-    g.add(shell);
-  }
-  g.add(mesh(new THREE.BoxGeometry(4, 20, 14), kit.dark, -118, 10, 0));
-  g.add(mesh(new THREE.BoxGeometry(0.6, 12, 12), kit.orange, -115.6, 11, 0));
-  g.position.set(cx, 0, cz);
-  group.add(g);
-}
-
-function buildJPJ(
-  group: THREE.Group,
-  kit: LandmarkKit,
-  position: readonly [number, number],
-): void {
-  const [cx, cz] = position;
-  const g = new THREE.Group();
-  g.name = "landmark-john-paul-jones-arena";
-  g.add(mesh(new THREE.CylinderGeometry(58, 60, 22, 28), kit.white, 0, 11, 0));
-  g.add(mesh(new THREE.CylinderGeometry(60.5, 60.5, 2.4, 28), kit.brick, 0, 1.2, 0));
-  g.add(mesh(new THREE.CylinderGeometry(58.6, 58.6, 3.4, 28), kit.blue, 0, 18.4, 0));
-  const roof = mesh(new THREE.SphereGeometry(58, 28, 10, 0, Math.PI * 2, 0, Math.PI / 2), kit.slate, 0, 22, 0);
-  roof.scale.set(1, 0.32, 1);
-  g.add(roof);
-  g.add(mesh(new THREE.BoxGeometry(18, 8, 3), kit.glass, 0, 4, 59));
-  g.position.set(cx, 0, cz);
-  group.add(g);
-}
-
 function buildHomerStatue(
   group: THREE.Group,
   kit: LandmarkKit,
@@ -183,8 +134,8 @@ const LANDMARK_BUILDERS: Record<string, LandmarkBuilder> = {
   "newcomb-hall": (g, _kit, pos, building, world, materials, terrain) => buildNewcombLandmark(g, pos, building, world, materials, terrain),
   "memorial-to-enslaved-laborers": (g, kit, pos) => buildMemorial(g, kit, pos),
   "beta-bridge": (g, _kit, _pos, _building, _world, materials, terrain) => buildBetaBridgeLandmark(g, materials, terrain),
-  "scott-stadium": (g, kit, pos) => buildScottStadium(g, kit, pos),
-  "john-paul-jones-arena": (g, kit, pos) => buildJPJ(g, kit, pos),
+  "scott-stadium": (g, _kit, pos, _building, _world, materials, terrain) => buildScottStadiumLandmark(g, pos, materials, terrain),
+  "john-paul-jones-arena": (g, _kit, pos, building, _world, materials, terrain) => buildJPJArenaLandmark(g, pos, building, materials, terrain),
 };
 
 export const LANDMARK_OVERRIDE_IDS = Object.keys(LANDMARK_BUILDERS);

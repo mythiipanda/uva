@@ -1,0 +1,610 @@
+import * as THREE from "three";
+import {
+  BRICK,
+  BRICK_DARK,
+  COLUMN_WHITE,
+  CONCRETE,
+  GLASS,
+  GRASS,
+  GRASS_DARK,
+  LAMP_DARK,
+  PLAZA,
+  STONE,
+  TRIM_WHITE,
+  UVA_ORANGE,
+} from "../../materials/palette";
+import type { WorldMaterials } from "../../render/materials";
+import { buildGeometry, createSink, type GeometrySink } from "../../render/merge";
+import { createTerrainSampler, measureTerrainPad, type TerrainSampler } from "../terrain-sampler";
+import {
+  ATHLETIC_FRONTAGE_HINTS,
+  SCOTT_STADIUM_FRAME,
+  ellipsePoint,
+  ellipseRingInWorld,
+  planDirection,
+  planPoint,
+  pushBeam,
+  pushEllipseBand,
+  pushEllipseWall,
+  pushPlanBox,
+  pushRadialBox,
+  pushSlopedQuad,
+  type PlanFrame,
+} from "./athletic";
+import { pushBeamBetween, pushOrientedBox } from "./classical";
+
+const FRAME = SCOTT_STADIUM_FRAME;
+const CENTER_V = -8;
+const INNER_U = 32;
+const INNER_V = 72;
+const OUTER_U = 84;
+const OUTER_V = 114;
+const ARC_START = (142 * Math.PI) / 180;
+const ARC_END = ((360 + 38) * Math.PI) / 180;
+const ARC_SEGMENTS = 64;
+const SEAT_ROWS = 16;
+const SEAT_LIGHT = 0xb8bdc3;
+const SEAT_MID = 0xaeb4bb;
+const SEAT_DARK = 0x828891;
+const AISLE_BLUE = 0x424e67;
+const STEEL = 0x646b73;
+const SCREEN_BLACK = 0x070a0f;
+const FIELD_GREEN = 0x4f873d;
+const VOMITORY_DARK = 0x101720;
+const VIDEOBOARD_BACK = 0x151c24;
+const VOMITORY_DEGREES = [180, 208, 236, 264, 276, 304, 332, 360] as const;
+const GATE_DEGREES = [150, 178, 206, 234, 270, 306, 334, 362, 390] as const;
+
+export const SCOTT_STADIUM_BUDGET = {
+  maxTriangles: 22_000,
+  maxMeshes: 3,
+};
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function rimHeight(theta: number): number {
+  const southLift = Math.max(0, -Math.sin(theta));
+  return 16.7 + southLift * 5.4;
+}
+
+function seatY(theta: number, t: number): number {
+  return 1.15 + (rimHeight(theta) - 1.15) * Math.pow(t, 1.12);
+}
+
+function normalizedTheta(theta: number): number {
+  let value = theta % (Math.PI * 2);
+  if (value < 0) value += Math.PI * 2;
+  return value;
+}
+
+function angularDistance(a: number, b: number): number {
+  const difference = Math.abs(normalizedTheta(a) - normalizedTheta(b));
+  return Math.min(difference, Math.PI * 2 - difference);
+}
+
+function isVomitoryTheta(theta: number): boolean {
+  const tolerance = (2.1 * Math.PI) / 180;
+  return VOMITORY_DEGREES.some((degrees) => angularDistance(theta, (degrees * Math.PI) / 180) < tolerance);
+}
+
+function isSouthExteriorTheta(theta: number): boolean {
+  const degrees = (normalizedTheta(theta) * 180) / Math.PI;
+  return degrees >= 218 && degrees <= 322;
+}
+
+function radialGroundY(
+  localHeightAt: (x: number, z: number) => number,
+  theta: number,
+  radialOffset: number,
+  radiusU = OUTER_U,
+  radiusV = OUTER_V,
+): number {
+  const base = ellipsePoint(FRAME, 0, CENTER_V, radiusU, radiusV, theta);
+  const [radialX, radialZ] = planDirection(FRAME, Math.cos(theta), Math.sin(theta));
+  return localHeightAt(base[0] + radialX * radialOffset, base[1] + radialZ * radialOffset);
+}
+
+function planVec3(frame: PlanFrame, u: number, v: number, y: number): [number, number, number] {
+  const [x, z] = planPoint(frame, u, v);
+  return [x, y, z];
+}
+
+function addField(solid: GeometrySink): void {
+  pushPlanBox(solid, FRAME, 0, CENTER_V, 51.5, 114, 0.02, 0.24, FIELD_GREEN);
+  pushPlanBox(solid, FRAME, 0, CENTER_V - 52.2, 51.5, 9.8, 0.245, 0.28, GRASS_DARK);
+  pushPlanBox(solid, FRAME, 0, CENTER_V + 52.2, 51.5, 9.8, 0.245, 0.28, GRASS_DARK);
+
+  for (let i = 0; i <= 20; i += 1) {
+    const v = CENTER_V - 45.7 + i * 4.57;
+    pushPlanBox(solid, FRAME, 0, v, 50.4, 0.18, 0.285, 0.32, COLUMN_WHITE);
+    if (i % 2 === 0 && i > 0 && i < 20) {
+      for (const side of [-1, 1]) {
+        pushPlanBox(solid, FRAME, side * 8.6, v + 1.2, 0.32, 1.7, 0.285, 0.32, COLUMN_WHITE);
+        pushPlanBox(solid, FRAME, side * 20.8, v + 1.2, 0.32, 1.7, 0.285, 0.32, COLUMN_WHITE);
+      }
+    }
+  }
+  pushPlanBox(solid, FRAME, 0, CENTER_V - 47.5, 51.2, 0.34, 0.29, 0.34, COLUMN_WHITE);
+  pushPlanBox(solid, FRAME, 0, CENTER_V + 47.5, 51.2, 0.34, 0.29, 0.34, COLUMN_WHITE);
+
+  for (const end of [-1, 1]) {
+    const v = CENTER_V + end * 52.4;
+    pushBeam(FRAME, solid, -4.7, v, 3.25, 4.7, v, 3.25, 0.2, 0xf0d35f);
+    pushBeam(FRAME, solid, 0, v, 0.25, 0, v, 3.3, 0.22, 0xf0d35f);
+    pushBeam(FRAME, solid, -4.7, v, 3.25, -4.7, v, 11.2, 0.18, 0xf0d35f);
+    pushBeam(FRAME, solid, 4.7, v, 3.25, 4.7, v, 11.2, 0.18, 0xf0d35f);
+  }
+}
+
+function addHillAndBrickyard(solid: GeometrySink): void {
+  const strips = 8;
+  for (let i = 0; i < strips; i += 1) {
+    const t0 = i / strips;
+    const t1 = (i + 1) / strips;
+    const v0 = lerp(49, 96, t0);
+    const v1 = lerp(49, 96, t1);
+    const w0 = lerp(46, 72, t0);
+    const w1 = lerp(46, 72, t1);
+    const y0 = lerp(0.28, 6.0, Math.pow(t0, 1.12));
+    const y1 = lerp(0.28, 6.0, Math.pow(t1, 1.12));
+    pushSlopedQuad(
+      solid,
+      planVec3(FRAME, -w0 / 2, v0, y0),
+      planVec3(FRAME, w0 / 2, v0, y0),
+      planVec3(FRAME, w1 / 2, v1, y1),
+      planVec3(FRAME, -w1 / 2, v1, y1),
+      i % 2 === 0 ? GRASS : GRASS_DARK,
+    );
+  }
+
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 6; i += 1) {
+      const t0 = i / 6;
+      const t1 = (i + 1) / 6;
+      const v0 = lerp(55, 96, t0);
+      const v1 = lerp(55, 96, t1);
+      const u0 = side * lerp(26, 34, t0);
+      const u1 = side * lerp(26, 34, t1);
+      const y0 = lerp(0.5, 6.05, t0);
+      const y1 = lerp(0.5, 6.05, t1);
+      pushSlopedQuad(
+        solid,
+        planVec3(FRAME, u0 - side * 1.5, v0, y0 + 0.05),
+        planVec3(FRAME, u0 + side * 1.5, v0, y0 + 0.05),
+        planVec3(FRAME, u1 + side * 1.5, v1, y1 + 0.05),
+        planVec3(FRAME, u1 - side * 1.5, v1, y1 + 0.05),
+        STONE,
+      );
+    }
+  }
+
+  pushPlanBox(solid, FRAME, 0, 105, 82, 18, 5.92, 6.18, 0x8f3f31);
+  pushPlanBox(solid, FRAME, 0, 105, 84, 19, 5.82, 5.94, PLAZA);
+  for (const u of [-30, -15, 0, 15, 30]) {
+    pushPlanBox(solid, FRAME, u, 105, 0.18, 17.4, 6.19, 6.24, BRICK_DARK);
+  }
+}
+
+function addSeatingBowl(solid: GeometrySink): void {
+  const segmentWidth = (ARC_END - ARC_START) / ARC_SEGMENTS;
+  for (let row = 0; row < SEAT_ROWS; row += 1) {
+    const t0 = row / SEAT_ROWS;
+    const t1 = (row + 1) / SEAT_ROWS;
+    const innerU = lerp(INNER_U, OUTER_U, t0);
+    const innerV = lerp(INNER_V, OUTER_V, t0);
+    const outerU = lerp(INNER_U, OUTER_U, t1);
+    const outerV = lerp(INNER_V, OUTER_V, t1);
+    pushEllipseBand(
+      solid,
+      FRAME,
+      0,
+      CENTER_V,
+      innerU,
+      innerV,
+      outerU,
+      outerV,
+      ARC_START,
+      ARC_END,
+      ARC_SEGMENTS,
+      (theta) => seatY(theta, t0),
+      (theta) => seatY(theta, t0),
+      row % 2 === 0 ? SEAT_LIGHT : SEAT_MID,
+      (theta) => {
+        const index = Math.floor((theta - ARC_START) / segmentWidth);
+        if (index % 4 === 2) return AISLE_BLUE;
+        return row % 2 === 0 ? SEAT_LIGHT : SEAT_MID;
+      },
+      row < 6 ? (theta) => !isVomitoryTheta(theta) : undefined,
+    );
+    if (row > 0) {
+      const radiusU = lerp(INNER_U, OUTER_U, t0);
+      const radiusV = lerp(INNER_V, OUTER_V, t0);
+      pushEllipseWall(
+        solid,
+        FRAME,
+        0,
+        CENTER_V,
+        radiusU,
+        radiusV,
+        ARC_START,
+        ARC_END,
+        ARC_SEGMENTS,
+        (theta) => seatY(theta, t0) - 0.72,
+        (theta) => seatY(theta, t0) + 0.02,
+        SEAT_DARK,
+        false,
+        (theta) => {
+          const index = Math.floor((theta - ARC_START) / segmentWidth);
+          return index % 4 === 2 ? 0x343d52 : SEAT_DARK;
+        },
+        row < 6 ? (theta) => !isVomitoryTheta(theta) : undefined,
+      );
+    }
+  }
+
+  pushEllipseWall(
+    solid,
+    FRAME,
+    0,
+    CENTER_V,
+    INNER_U,
+    INNER_V,
+    ARC_START,
+    ARC_END,
+    ARC_SEGMENTS,
+    () => 0.24,
+    (theta) => seatY(theta, 0) + 0.04,
+    SEAT_DARK,
+    false,
+    undefined,
+    (theta) => !isVomitoryTheta(theta),
+  );
+
+  const vomitoryT = 6 / SEAT_ROWS;
+  const vomitoryU = lerp(INNER_U, OUTER_U, vomitoryT);
+  const vomitoryV = lerp(INNER_V, OUTER_V, vomitoryT);
+  for (const degrees of VOMITORY_DEGREES) {
+    const theta = (degrees * Math.PI) / 180;
+    const headY = seatY(theta, vomitoryT) + 0.32;
+    pushRadialBox(solid, FRAME, 0, CENTER_V, vomitoryU, vomitoryV, theta, -0.18, 4.9, 0.48, 0.28, headY, VOMITORY_DARK);
+    pushRadialBox(solid, FRAME, 0, CENTER_V, vomitoryU, vomitoryV, theta, -0.22, 5.35, 0.62, headY, headY + 0.48, CONCRETE);
+  }
+
+  pushEllipseBand(
+    solid,
+    FRAME,
+    0,
+    CENTER_V,
+    OUTER_U - 6.5,
+    OUTER_V - 6.5,
+    OUTER_U + 0.4,
+    OUTER_V + 0.4,
+    ARC_START,
+    ARC_END,
+    ARC_SEGMENTS,
+    (theta) => rimHeight(theta) + 0.06,
+    (theta) => rimHeight(theta) + 0.18,
+    CONCRETE,
+  );
+}
+
+function addGate(
+  solid: GeometrySink,
+  glazing: GeometrySink,
+  localHeightAt: (x: number, z: number) => number,
+  degrees: number,
+  width = 4.8,
+): void {
+  const theta = (degrees * Math.PI) / 180;
+  const groundY = radialGroundY(localHeightAt, theta, 0.65, OUTER_U + 0.12, OUTER_V + 0.12);
+  const plinthBottom = Math.min(groundY - 0.8, -0.8);
+  const plinthTop = Math.max(groundY + 0.18, 0.28);
+  const gateTop = Math.max(groundY + 5.35, 5.35);
+  pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U + 0.12, OUTER_V + 0.12, theta, 0.2, width + 4.6, 4.1, plinthBottom, plinthTop, BRICK_DARK);
+  pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U + 0.12, OUTER_V + 0.12, theta, 0.22, width + 1.0, 0.52, plinthTop - 0.08, gateTop, TRIM_WHITE);
+  pushRadialBox(glazing, FRAME, 0, CENTER_V, OUTER_U + 0.12, OUTER_V + 0.12, theta, 0.5, width, 0.28, plinthTop + 0.32, gateTop - 0.85, 0x18222c);
+  pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U + 0.12, OUTER_V + 0.12, theta, 0.68, width + 0.8, 0.38, gateTop - 0.5, gateTop, BRICK_DARK);
+}
+
+function addOuterArchitecture(
+  solid: GeometrySink,
+  glazing: GeometrySink,
+  skirtDepth: number,
+  localHeightAt: (x: number, z: number) => number,
+): void {
+  pushEllipseWall(
+    solid,
+    FRAME,
+    0,
+    CENTER_V,
+    OUTER_U,
+    OUTER_V,
+    ARC_START,
+    ARC_END,
+    ARC_SEGMENTS,
+    () => -Math.max(2.2, skirtDepth),
+    () => 4.3,
+    BRICK,
+    true,
+    (theta) => (isSouthExteriorTheta(theta) ? CONCRETE : BRICK),
+  );
+  pushEllipseWall(
+    solid,
+    FRAME,
+    0,
+    CENTER_V,
+    OUTER_U,
+    OUTER_V,
+    ARC_START,
+    ARC_END,
+    ARC_SEGMENTS,
+    () => 4.3,
+    (theta) => rimHeight(theta) - 0.15,
+    CONCRETE,
+    true,
+    (theta) => (Math.floor(((theta - ARC_START) / (ARC_END - ARC_START)) * 24) % 2 === 0 ? CONCRETE : 0xa9a49a),
+  );
+  pushEllipseWall(
+    solid,
+    FRAME,
+    0,
+    CENTER_V,
+    OUTER_U + 0.35,
+    OUTER_V + 0.35,
+    ARC_START,
+    ARC_END,
+    ARC_SEGMENTS,
+    (theta) => rimHeight(theta) - 0.2,
+    (theta) => rimHeight(theta) + 0.9,
+    TRIM_WHITE,
+  );
+
+  const southArcStart = (222 * Math.PI) / 180;
+  const southArcEnd = (318 * Math.PI) / 180;
+  for (const bandY of [5.05, 8.55]) {
+    pushEllipseWall(
+      glazing,
+      FRAME,
+      0,
+      CENTER_V,
+      OUTER_U + 0.16,
+      OUTER_V + 0.16,
+      southArcStart,
+      southArcEnd,
+      24,
+      () => bandY,
+      () => bandY + 1.18,
+      0x26394a,
+    );
+    pushEllipseWall(
+      solid,
+      FRAME,
+      0,
+      CENTER_V,
+      OUTER_U + 0.24,
+      OUTER_V + 0.24,
+      southArcStart,
+      southArcEnd,
+      24,
+      () => bandY - 0.2,
+      () => bandY,
+      TRIM_WHITE,
+    );
+  }
+
+  for (const degrees of [150, 166, 182, 198, 214, 230, 246, 262, 278, 294, 310, 326, 342, 358, 374, 390]) {
+    const theta = (degrees * Math.PI) / 180;
+    const groundY = radialGroundY(localHeightAt, theta, 0.48);
+    const bottomY = Math.min(groundY - 0.7, -0.4);
+    const capTopY = Math.max(11.55, groundY + 2.4);
+    pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U, OUTER_V, theta, 0.48, 1.35, 1.1, bottomY, capTopY - 0.65, isSouthExteriorTheta(theta) ? CONCRETE : BRICK_DARK);
+    pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U, OUTER_V, theta, 0.53, 1.7, 1.28, capTopY - 0.65, capTopY, TRIM_WHITE);
+  }
+  for (const degrees of GATE_DEGREES) addGate(solid, glazing, localHeightAt, degrees);
+
+  for (const degrees of [142, 398]) {
+    const theta = (degrees * Math.PI) / 180;
+    pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U - 1.5, OUTER_V - 1.5, theta, 0.9, 8.2, 7.2, -0.4, 17.8, BRICK);
+    pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U - 1.5, OUTER_V - 1.5, theta, 0.9, 8.8, 7.8, 17.8, 18.45, TRIM_WHITE);
+    pushRadialBox(glazing, FRAME, 0, CENTER_V, OUTER_U - 1.5, OUTER_V - 1.5, theta, 4.55, 2.4, 0.2, 4.8, 11.2, GLASS);
+  }
+}
+
+function addPressAndSouthBuildings(solid: GeometrySink, glazing: GeometrySink): void {
+  const west = planPoint(FRAME, -86.8, -14);
+  const [vx, vz] = planDirection(FRAME, 0, 1);
+  pushOrientedBox(solid, west[0], west[1], vx, vz, 73, 7.2, 19.8, 25.9, CONCRETE);
+  const westGlass = planPoint(FRAME, -82.9, -14);
+  pushOrientedBox(glazing, westGlass[0], westGlass[1], vx, vz, 66, 0.34, 21.5, 23.8, 0x26394a);
+  pushOrientedBox(solid, west[0], west[1], vx, vz, 74.2, 7.8, 25.9, 26.45, TRIM_WHITE);
+
+  const east = planPoint(FRAME, 86.2, -10);
+  pushOrientedBox(solid, east[0], east[1], vx, vz, 62, 6.4, 18.5, 23.2, CONCRETE);
+  const eastGlass = planPoint(FRAME, 82.8, -10);
+  pushOrientedBox(glazing, eastGlass[0], eastGlass[1], vx, vz, 55, 0.32, 20.1, 22.0, 0x26394a);
+  pushOrientedBox(solid, east[0], east[1], vx, vz, 63, 7, 23.2, 23.75, TRIM_WHITE);
+
+  pushPlanBox(solid, FRAME, 0, -119, 91, 17, -0.6, 16.5, CONCRETE);
+  pushPlanBox(solid, FRAME, 0, -128, 94, 3.2, -0.8, 15.4, BRICK_DARK);
+  for (const y of [4.0, 8.3, 12.6]) {
+    for (const u of [-31, 0, 31]) {
+      pushPlanBox(glazing, FRAME, u, -129.75, 23, 0.28, y, y + 1.55, 0x26394a);
+      pushPlanBox(solid, FRAME, u, -129.58, 24, 0.22, y + 1.55, y + 1.82, TRIM_WHITE);
+    }
+  }
+  for (const side of [-1, 1]) {
+    pushPlanBox(solid, FRAME, side * 54, -116, 11, 13, -0.7, 23.2, BRICK);
+    pushPlanBox(solid, FRAME, side * 54, -116, 11.8, 13.8, 23.2, 23.9, TRIM_WHITE);
+    pushPlanBox(glazing, FRAME, side * 54, -122.7, 3.2, 0.24, 5.0, 15.4, GLASS);
+  }
+}
+
+function addPergola(solid: GeometrySink): void {
+  const rows: Array<{ v: number; count: number }> = [
+    { v: 109.5, count: 36 },
+    { v: 115.2, count: 36 },
+  ];
+  const allColumns: Array<{ u: number; v: number; x: number; z: number }[]> = [];
+  for (const row of rows) {
+    const columns: { u: number; v: number; x: number; z: number }[] = [];
+    for (let i = 0; i < row.count; i += 1) {
+      const u = -66.5 + (133 * i) / (row.count - 1);
+      const v = row.v + 0.0028 * u * u;
+      const [x, z] = planPoint(FRAME, u, v);
+      pushPlanBox(solid, FRAME, u, v, 0.74, 0.74, 6.14, 11.48, BRICK);
+      pushPlanBox(solid, FRAME, u, v, 0.96, 0.96, 11.48, 11.78, TRIM_WHITE);
+      columns.push({ u, v, x, z });
+    }
+    allColumns.push(columns);
+    for (let i = 0; i + 1 < columns.length; i += 1) {
+      pushBeamBetween(solid, [columns[i]!.x, 11.72, columns[i]!.z], [columns[i + 1]!.x, 11.72, columns[i + 1]!.z], 0.32, COLUMN_WHITE);
+    }
+  }
+  for (let i = 0; i < allColumns[0]!.length; i += 1) {
+    const inner = allColumns[0]![i]!;
+    const outer = allColumns[1]![i]!;
+    pushBeamBetween(solid, [inner.x, 11.92, inner.z], [outer.x, 11.92, outer.z], 0.24, COLUMN_WHITE);
+    if (i % 2 === 0) {
+      const [tailX, tailZ] = planPoint(FRAME, inner.u, inner.v - 2.4);
+      pushBeamBetween(solid, [inner.x, 11.88, inner.z], [tailX, 11.88, tailZ], 0.18, COLUMN_WHITE);
+    }
+  }
+}
+
+function addVideoBoard(solid: GeometrySink, glazing: GeometrySink): void {
+  pushPlanBox(solid, FRAME, 0, 102.8, 41.5, 2.5, 9.6, 26.4, VIDEOBOARD_BACK);
+  pushPlanBox(glazing, FRAME, 0, 101.35, 39.2, 0.28, 10.25, 25.55, SCREEN_BLACK);
+  pushPlanBox(solid, FRAME, 0, 101.12, 40.2, 0.24, 25.48, 26.05, UVA_ORANGE);
+  pushPlanBox(solid, FRAME, 0, 101.12, 40.2, 0.24, 10.0, 10.42, UVA_ORANGE);
+  pushPlanBox(solid, FRAME, 0, 104.18, 39.7, 0.24, 10.15, 25.5, 0x101720);
+  for (const u of [-16, -8, 0, 8, 16]) {
+    pushPlanBox(solid, FRAME, u, 104.38, 0.32, 0.34, 10.25, 25.45, STEEL);
+  }
+  for (const y of [13.15, 17.85, 22.55]) {
+    pushPlanBox(solid, FRAME, 0, 104.42, 38.8, 0.32, y, y + 0.28, STEEL);
+  }
+  for (const side of [-1, 1]) {
+    pushPlanBox(solid, FRAME, side * 14.4, 104.1, 2.5, 3.4, 5.9, 10.2, LAMP_DARK);
+    pushPlanBox(solid, FRAME, side * 14.4, 104.1, 4.4, 5.0, 5.75, 6.25, CONCRETE);
+  }
+  pushPlanBox(solid, FRAME, 0, 104.4, 28, 1.2, 26.4, 28.2, LAMP_DARK);
+}
+
+function addLightTower(solid: GeometrySink, u: number, v: number): void {
+  const levels = [0, 8, 16, 24, 32, 39];
+  const widthAt = (y: number) => lerp(4.4, 1.35, y / 39);
+  const corner = (y: number, su: number, sv: number): [number, number, number] => {
+    const half = widthAt(y) / 2;
+    return planVec3(FRAME, u + su * half, v + sv * half, y + 0.4);
+  };
+  for (let level = 0; level + 1 < levels.length; level += 1) {
+    const y0 = levels[level]!;
+    const y1 = levels[level + 1]!;
+    for (const su of [-1, 1]) {
+      for (const sv of [-1, 1]) {
+        pushBeamBetween(solid, corner(y0, su, sv), corner(y1, su, sv), 0.18, STEEL);
+      }
+    }
+    for (const sv of [-1, 1]) {
+      pushBeamBetween(solid, corner(y0, -1, sv), corner(y1, 1, sv), 0.11, STEEL);
+      pushBeamBetween(solid, corner(y0, 1, sv), corner(y1, -1, sv), 0.11, STEEL);
+    }
+    for (const su of [-1, 1]) {
+      pushBeamBetween(solid, corner(y0, su, -1), corner(y1, su, 1), 0.11, STEEL);
+      pushBeamBetween(solid, corner(y0, su, 1), corner(y1, su, -1), 0.11, STEEL);
+    }
+  }
+  pushPlanBox(solid, FRAME, u, v, 9.2, 1.1, 39.5, 42.2, LAMP_DARK);
+  for (let i = 0; i < 6; i += 1) {
+    pushPlanBox(solid, FRAME, u - 3.55 + i * 1.42, v - 0.68, 0.82, 0.34, 40.0, 41.35, 0xd8d5c8);
+  }
+}
+
+function addLightTowers(solid: GeometrySink): void {
+  for (const [u, v] of [
+    [-76, 55],
+    [76, 55],
+    [-82, -76],
+    [82, -76],
+  ] as const) {
+    addLightTower(solid, u, v);
+  }
+}
+
+export function buildScottStadiumLandmark(
+  group: THREE.Group,
+  position: readonly [number, number],
+  materials: WorldMaterials,
+  terrain?: TerrainSampler,
+): void {
+  const [cx, cz] = position;
+  const sampler = terrain ?? createTerrainSampler(undefined);
+  const padRing = ellipseRingInWorld(cx, cz, FRAME, 0, CENTER_V, OUTER_U + 5, OUTER_V + 5, 40);
+  const pad = terrain ? measureTerrainPad(sampler, padRing) : { base: 0, min: 0, max: 0, skirtDepth: 2.4 };
+  const centerTerrain = sampler.sampleHeight(cx, cz);
+  const alignmentY = 0;
+  const skirtDepth = Math.max(2.4, pad.skirtDepth);
+  const localHeightAt = (x: number, z: number) => (terrain ? sampler.sampleHeight(cx + x, cz + z) - centerTerrain : 0);
+
+  const solid = createSink();
+  const glazing = createSink();
+  addField(solid);
+  addHillAndBrickyard(solid);
+  addSeatingBowl(solid);
+  addOuterArchitecture(solid, glazing, skirtDepth, localHeightAt);
+  addPressAndSouthBuildings(solid, glazing);
+  addPergola(solid);
+  addVideoBoard(solid, glazing);
+  addLightTowers(solid);
+
+  const body = new THREE.Mesh(buildGeometry(solid), materials.solid);
+  body.name = "landmark-scott-stadium-body";
+  body.castShadow = true;
+  body.receiveShadow = true;
+  body.position.y = alignmentY;
+  const glass = new THREE.Mesh(buildGeometry(glazing), materials.window);
+  glass.name = "landmark-scott-stadium-glass";
+  glass.castShadow = false;
+  glass.receiveShadow = true;
+  glass.position.y = alignmentY;
+
+  const stadium = new THREE.Group();
+  stadium.name = "landmark-scott-stadium";
+  stadium.userData.features = {
+    horseshoeBowl: true,
+    openNorthEnd: true,
+    fieldOrientation: [FRAME.vx, FRAME.vz],
+    seatRows: SEAT_ROWS,
+    lightTowers: 4,
+    pergolaColumns: 72,
+    perimeterGates: GATE_DEGREES.length,
+    vomitories: VOMITORY_DEGREES.length,
+    terrainResponsiveEntries: true,
+    videoBoardWidthMeters: 40,
+    videoBoardHeightMeters: 16.5,
+    pressBoxWest: true,
+    southServiceMass: true,
+    naturalGrassField: true,
+    runningTrack: false,
+    closedCylinder: false,
+  };
+  stadium.userData.frontageHints = ATHLETIC_FRONTAGE_HINTS["scott-stadium"];
+  stadium.userData.terrainFit = {
+    padBase: pad.base,
+    centerTerrain,
+    alignmentY,
+    skirtDepth,
+    padRelief: pad.max - pad.min,
+  };
+  stadium.userData.triangleBudget = {
+    solid: solid.triangleCount,
+    glazing: glazing.triangleCount,
+    total: solid.triangleCount + glazing.triangleCount,
+    maxTriangles: SCOTT_STADIUM_BUDGET.maxTriangles,
+  };
+  stadium.add(body, glass);
+  stadium.position.set(cx, 0, cz);
+  group.add(stadium);
+}

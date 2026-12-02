@@ -1,0 +1,347 @@
+import * as THREE from "three";
+import { describe, expect, it } from "vitest";
+import worldJson from "../public/data/world.json";
+import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
+import { createWorldMaterials, type WorldMaterials } from "../src/game/render/materials";
+import { buildLandmarks } from "../src/game/world/landmarks";
+import { ATHLETIC_FRONTAGE_HINTS, JPJ_ARENA_FRAME, SCOTT_STADIUM_FRAME } from "../src/game/world/landmarks/athletic";
+import { measureTerrainPad, type TerrainSampler } from "../src/game/world/terrain-sampler";
+import type { WorldSnapshot } from "../src/types/world";
+
+const world = worldJson as unknown as WorldSnapshot;
+const scottLandmark = world.landmarks.find((candidate) => candidate.id === "scott-stadium")!;
+const jpjLandmark = world.landmarks.find((candidate) => candidate.id === "john-paul-jones-arena")!;
+const jpjBuilding = world.buildings.find((building) => building.landmarkId === "john-paul-jones-arena")!;
+
+function triangleCount(object: THREE.Object3D): number {
+  let triangles = 0;
+  object.traverse((child) => {
+    if (child instanceof THREE.Mesh) triangles += child.geometry.getAttribute("position").count / 3;
+  });
+  return Math.round(triangles);
+}
+
+function meshCount(object: THREE.Object3D): number {
+  let count = 0;
+  object.traverse((child) => {
+    if (child instanceof THREE.Mesh) count += 1;
+  });
+  return count;
+}
+
+function localBounds(object: THREE.Object3D): THREE.Box3 {
+  const bounds = new THREE.Box3();
+  object.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    child.geometry.computeBoundingBox();
+    bounds.union(child.geometry.boundingBox!);
+  });
+  return bounds;
+}
+
+function materialAreas(object: THREE.Object3D, materials: WorldMaterials): { grass: number; brick: number; white: number; seat: number; dark: number; glass: number } {
+  const areas = { grass: 0, brick: 0, white: 0, seat: 0, dark: 0, glass: 0 };
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  const ab = new THREE.Vector3();
+  const ac = new THREE.Vector3();
+  object.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    const positions = child.geometry.getAttribute("position");
+    const colors = child.geometry.getAttribute("color");
+    for (let i = 0; i < positions.count; i += 3) {
+      a.fromBufferAttribute(positions, i);
+      b.fromBufferAttribute(positions, i + 1);
+      c.fromBufferAttribute(positions, i + 2);
+      ab.subVectors(b, a);
+      ac.subVectors(c, a);
+      const area = ab.cross(ac).length() / 2;
+      const r = (colors.getX(i) + colors.getX(i + 1) + colors.getX(i + 2)) / 3;
+      const g = (colors.getY(i) + colors.getY(i + 1) + colors.getY(i + 2)) / 3;
+      const bl = (colors.getZ(i) + colors.getZ(i + 1) + colors.getZ(i + 2)) / 3;
+      const sum = r + g + bl;
+      const spread = Math.max(r, g, bl) - Math.min(r, g, bl);
+      if (child.material === materials.window) areas.glass += area;
+      else if (g > r * 1.5 && g > bl * 1.8) areas.grass += area;
+      else if (r > g * 2 && g > bl * 1.2) areas.brick += area;
+      else if (Math.min(r, g, bl) > 0.65 && spread < 0.18) areas.white += area;
+      else if (sum < 0.22) areas.dark += area;
+      else if (spread < 0.12 && sum > 0.45 && sum < 1.5) areas.seat += area;
+    }
+  });
+  return areas;
+}
+
+function coloredVertexCount(
+  object: THREE.Object3D,
+  hex: number,
+  predicate: (x: number, y: number, z: number) => boolean,
+): number {
+  const color = new THREE.Color(hex);
+  const target = [color.r, color.g, color.b];
+  let count = 0;
+  object.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    const positions = child.geometry.getAttribute("position");
+    const colors = child.geometry.getAttribute("color");
+    for (let i = 0; i < positions.count; i += 1) {
+      const close =
+        Math.abs(colors.getX(i) - target[0]!) < 0.01 &&
+        Math.abs(colors.getY(i) - target[1]!) < 0.01 &&
+        Math.abs(colors.getZ(i) - target[2]!) < 0.01;
+      if (close && predicate(positions.getX(i), positions.getY(i), positions.getZ(i))) count += 1;
+    }
+  });
+  return count;
+}
+
+function athleticWorld(id: "scott-stadium" | "john-paul-jones-arena"): WorldSnapshot {
+  const snapshot = emptyWorldSnapshot();
+  snapshot.landmarks.push(structuredClone(id === "scott-stadium" ? scottLandmark : jpjLandmark));
+  if (id === "john-paul-jones-arena") snapshot.buildings.push(structuredClone(jpjBuilding));
+  return snapshot;
+}
+
+function sampler(sampleHeight: (x: number, z: number) => number): TerrainSampler {
+  return { terrain: undefined, hasTerrain: true, sampleHeight, cellSizeAt: () => 10 };
+}
+
+function scottFrameUv(x: number, z: number): { u: number; v: number } {
+  return {
+    u: x * SCOTT_STADIUM_FRAME.ux + z * SCOTT_STADIUM_FRAME.uz,
+    v: x * SCOTT_STADIUM_FRAME.vx + z * SCOTT_STADIUM_FRAME.vz,
+  };
+}
+
+function scottBowlVertexCounts(object: THREE.Object3D): { northOpen: number; southClosed: number } {
+  const counts = { northOpen: 0, southClosed: 0 };
+  object.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    const positions = child.geometry.getAttribute("position");
+    for (let i = 0; i < positions.count; i += 1) {
+      const { u, v } = scottFrameUv(positions.getX(i), positions.getZ(i));
+      const y = positions.getY(i);
+      if (Math.abs(u) >= 38 || y <= 7 || y >= 16) continue;
+      if (v > 38 && v < 82) counts.northOpen += 1;
+      if (v < -38 && v > -82) counts.southClosed += 1;
+    }
+  });
+  return counts;
+}
+
+function scottFieldLevelMean(object: THREE.Object3D): number {
+  let sum = 0;
+  let count = 0;
+  object.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    const positions = child.geometry.getAttribute("position");
+    for (let i = 0; i < positions.count; i += 1) {
+      const { u, v } = scottFrameUv(positions.getX(i), positions.getZ(i));
+      const y = positions.getY(i);
+      if (Math.abs(u) < 24 && Math.abs(v + 8) < 48 && y < 1) {
+        sum += y;
+        count += 1;
+      }
+    }
+  });
+  return count === 0 ? Infinity : sum / count;
+}
+
+function jpjEntranceVertexCounts(object: THREE.Object3D): { west: number; east: number } {
+  const counts = { west: 0, east: 0 };
+  object.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    const positions = child.geometry.getAttribute("position");
+    const colors = child.geometry.getAttribute("color");
+    for (let i = 0; i < positions.count; i += 1) {
+      const r = colors.getX(i);
+      const g = colors.getY(i);
+      const b = colors.getZ(i);
+      const spread = Math.max(r, g, b) - Math.min(r, g, b);
+      const y = positions.getY(i);
+      if (Math.min(r, g, b) <= 0.65 || spread >= 0.18 || y <= 4 || y >= 13) continue;
+      if (positions.getX(i) < -50) counts.west += 1;
+      if (positions.getX(i) > 50) counts.east += 1;
+    }
+  });
+  return counts;
+}
+
+describe("athletic landmark reconstruction", () => {
+  it("uses the canonical east/south coordinate contract in athletic frames and frontage metadata", () => {
+    expect(SCOTT_STADIUM_FRAME.ux).toBeGreaterThan(0);
+    expect(SCOTT_STADIUM_FRAME.uz).toBeLessThan(0);
+    expect(SCOTT_STADIUM_FRAME.vz).toBeLessThan(0);
+    expect(Math.hypot(SCOTT_STADIUM_FRAME.ux, SCOTT_STADIUM_FRAME.uz)).toBeCloseTo(1, 4);
+    expect(Math.hypot(SCOTT_STADIUM_FRAME.vx, SCOTT_STADIUM_FRAME.vz)).toBeCloseTo(1, 4);
+    expect(
+      SCOTT_STADIUM_FRAME.ux * SCOTT_STADIUM_FRAME.vx + SCOTT_STADIUM_FRAME.uz * SCOTT_STADIUM_FRAME.vz,
+    ).toBeCloseTo(0, 4);
+    expect(JPJ_ARENA_FRAME).toMatchObject({ ux: 1, uz: 0, vx: 0, vz: 1 });
+
+    const scottHints = ATHLETIC_FRONTAGE_HINTS["scott-stadium"];
+    expect(scottHints.find((hint) => hint.id === "north-brickyard-pergola")?.direction[1]).toBeLessThan(0);
+    expect(scottHints.find((hint) => hint.id === "south-bryant-concourse")?.direction[1]).toBeGreaterThan(0);
+    expect(scottHints.find((hint) => hint.id === "east-side-gates")?.direction[0]).toBeGreaterThan(0);
+    expect(scottHints.find((hint) => hint.id === "west-side-gates")?.direction[0]).toBeLessThan(0);
+
+    const jpjHints = ATHLETIC_FRONTAGE_HINTS["john-paul-jones-arena"];
+    expect(jpjHints.find((hint) => hint.id === "north-concourse-apron")?.direction).toEqual([0, -1]);
+    expect(jpjHints.find((hint) => hint.id === "south-service-dock")?.direction).toEqual([0, 1]);
+  });
+
+  it("builds Scott Stadium as an open asymmetric horseshoe with bounded merged geometry and separated materials", () => {
+    const materials = createWorldMaterials();
+    const result = buildLandmarks(world, materials);
+    const stadium = result.group.getObjectByName("landmark-scott-stadium");
+    expect(stadium).toBeTruthy();
+    expect(meshCount(stadium!)).toBeLessThanOrEqual(2);
+
+    const triangles = triangleCount(stadium!);
+    expect(triangles).toBeGreaterThan(8000);
+    expect(triangles).toBeLessThanOrEqual(22_000);
+    expect(stadium!.userData.triangleBudget.total).toBe(triangles);
+    expect(stadium!.userData.features).toMatchObject({
+      horseshoeBowl: true,
+      openNorthEnd: true,
+      seatRows: 16,
+      lightTowers: 4,
+      pergolaColumns: 72,
+      perimeterGates: 9,
+      vomitories: 8,
+      videoBoardWidthMeters: 40,
+      naturalGrassField: true,
+      runningTrack: false,
+      closedCylinder: false,
+    });
+
+    const areas = materialAreas(stadium!, materials);
+    expect(areas.grass).toBeGreaterThan(6000);
+    expect(areas.seat).toBeGreaterThan(areas.grass);
+    expect(areas.brick).toBeGreaterThan(7000);
+    expect(areas.white).toBeGreaterThan(2500);
+    expect(areas.glass).toBeGreaterThan(1200);
+    expect(areas.dark).toBeGreaterThan(700);
+
+    const bounds = localBounds(stadium!);
+    expect(bounds.max.x - bounds.min.x).toBeGreaterThan(170);
+    expect(bounds.max.z - bounds.min.z).toBeGreaterThan(220);
+    expect(bounds.max.y).toBeGreaterThan(38);
+    materials.dispose();
+  });
+
+  it("keeps Scott Stadium open at the north end and anchors the playing field at the center terrain datum", () => {
+    const materials = createWorldMaterials();
+    const result = buildLandmarks(world, materials);
+    const stadium = result.group.getObjectByName("landmark-scott-stadium")!;
+    const counts = scottBowlVertexCounts(stadium);
+    expect(counts.southClosed).toBeGreaterThan(100);
+    expect(counts.northOpen).toBeLessThan(counts.southClosed * 0.35);
+    materials.dispose();
+
+    const [cx, cz] = scottLandmark.position;
+    const slope = sampler((_x, z) => (z - cz) * 0.08);
+    const slopeMaterials = createWorldMaterials();
+    const slopeResult = buildLandmarks(athleticWorld("scott-stadium"), slopeMaterials, slope);
+    const fitted = slopeResult.group.getObjectByName("landmark-scott-stadium")!;
+    expect(fitted.position.y).toBeCloseTo(slope.sampleHeight(cx, cz), 5);
+    expect(fitted.userData.terrainFit.alignmentY).toBeCloseTo(0, 5);
+    expect(fitted.userData.terrainFit.padRelief).toBeGreaterThan(1);
+    expect(scottFieldLevelMean(fitted)).toBeGreaterThan(-0.2);
+    expect(scottFieldLevelMean(fitted)).toBeLessThan(0.5);
+    slopeMaterials.dispose();
+  });
+
+  it("builds John Paul Jones Arena as a brick and glass rounded arena with bounded merged geometry", () => {
+    const materials = createWorldMaterials();
+    const result = buildLandmarks(world, materials);
+    const arena = result.group.getObjectByName("landmark-john-paul-jones-arena");
+    expect(arena).toBeTruthy();
+    expect(result.consumedBuildingIds.has(jpjBuilding.id)).toBe(true);
+    expect(meshCount(arena!)).toBeLessThanOrEqual(2);
+
+    const triangles = triangleCount(arena!);
+    expect(triangles).toBeGreaterThan(3500);
+    expect(triangles).toBeLessThanOrEqual(10_000);
+    expect(triangles).toBeLessThan(22_000 * 0.6);
+    expect(arena!.userData.triangleBudget.total).toBe(triangles);
+    expect(arena!.userData.features).toMatchObject({
+      brickDrum: true,
+      shallowDarkRoof: true,
+      paleRoofRim: true,
+      continuousClerestory: true,
+      westPergolaColumns: 16,
+      eastTerraceColumns: 8,
+      flattenedEastEnd: true,
+      practiceServiceWing: true,
+      northAuxiliaryEntry: true,
+      southServiceDock: true,
+      genericCylinder: false,
+      whiteDrum: false,
+    });
+
+    const areas = materialAreas(arena!, materials);
+    expect(areas.brick).toBeGreaterThan(areas.dark * 0.75);
+    expect(areas.dark).toBeGreaterThan(6000);
+    expect(areas.white).toBeGreaterThan(2000);
+    expect(areas.glass).toBeGreaterThan(1800);
+
+    const bounds = localBounds(arena!);
+    expect(bounds.max.x - bounds.min.x).toBeGreaterThan(150);
+    expect(bounds.max.z - bounds.min.z).toBeGreaterThan(115);
+    expect(bounds.max.y).toBeGreaterThan(22);
+    materials.dispose();
+  });
+
+  it("gives John Paul Jones Arena a stronger west entrance and a continuous clerestory below a dark roof", () => {
+    const materials = createWorldMaterials();
+    const result = buildLandmarks(world, materials);
+    const arena = result.group.getObjectByName("landmark-john-paul-jones-arena")!;
+    const entrances = jpjEntranceVertexCounts(arena);
+    expect(entrances.west).toBeGreaterThan(entrances.east * 2);
+
+    let roofDarkVertices = 0;
+    let clerestoryVertices = 0;
+    arena.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      const positions = child.geometry.getAttribute("position");
+      const colors = child.geometry.getAttribute("color");
+      for (let i = 0; i < positions.count; i += 1) {
+        const y = positions.getY(i);
+        if (y > 15 && colors.getX(i) + colors.getY(i) + colors.getZ(i) < 0.2) roofDarkVertices += 1;
+        if (child.material === materials.window && y > 12 && y < 16) clerestoryVertices += 1;
+      }
+    });
+    expect(roofDarkVertices).toBeGreaterThan(1500);
+    expect(clerestoryVertices).toBeGreaterThan(250);
+
+    const northApron = coloredVertexCount(arena, 0xb9b2a4, (_x, y, z) => z < -45 && y < 1);
+    const southApron = coloredVertexCount(arena, 0xb9b2a4, (_x, y, z) => z > 45 && y < 1);
+    expect(northApron).toBeGreaterThan(20);
+    expect(northApron).toBeGreaterThan(southApron);
+    const southService = coloredVertexCount(arena, 0x777c7f, (_x, y, z) => z > 45 && y < 2);
+    const northService = coloredVertexCount(arena, 0x777c7f, (_x, y, z) => z < -45 && y < 2);
+    expect(southService).toBeGreaterThan(0);
+    expect(northService).toBe(0);
+    materials.dispose();
+  });
+
+  it("fits the John Paul Jones Arena plinth to the measured building pad without a second vertical offset", () => {
+    const slope = sampler((x, z) => x * 0.055 + z * 0.018);
+    const pad = measureTerrainPad(slope, jpjBuilding.footprint);
+    const materials = createWorldMaterials();
+    const result = buildLandmarks(athleticWorld("john-paul-jones-arena"), materials, slope);
+    const arena = result.group.getObjectByName("landmark-john-paul-jones-arena")!;
+
+    expect(arena.position.y).toBeCloseTo(pad.base, 5);
+    expect(arena.userData.terrainFit.padBase).toBeCloseTo(pad.base, 5);
+    expect(arena.userData.terrainFit.alignmentY).toBeCloseTo(0, 5);
+    expect(arena.userData.terrainFit.padRelief).toBeCloseTo(pad.max - pad.min, 5);
+    expect(arena.userData.terrainFit.skirtDepth).toBeGreaterThanOrEqual(pad.skirtDepth);
+
+    const bounds = localBounds(arena);
+    expect(bounds.min.y).toBeLessThanOrEqual(-arena.userData.terrainFit.skirtDepth + 0.2);
+    materials.dispose();
+  });
+});
