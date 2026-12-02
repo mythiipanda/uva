@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { WorldSnapshot } from "@/types/world";
 import {
   boundsAround,
@@ -6,6 +6,14 @@ import {
   intersectsBounds,
   playerArrowRotation,
 } from "./mapGeometry";
+import {
+  ATLAS_AREA_FILL,
+  ATLAS_COLORS,
+  atlasBuildingFill,
+  centeredMapView,
+  drawAtlasCrop,
+  useMapAtlas,
+} from "./map-atlas";
 
 export interface MinimapPlayer {
   x: number;
@@ -17,7 +25,6 @@ export interface MinimapProps {
   world: WorldSnapshot | null;
   player: MinimapPlayer | null;
   discovered: string[];
-  /** Engine-rendered base image; vector geography still draws above it. */
   tile?: string;
   onOpenMap?: () => void;
 }
@@ -25,48 +32,49 @@ export interface MinimapProps {
 const SIZE = 148;
 const RADIUS_M = 230;
 
-const AREA_FILL: Record<string, string> = {
-  grass: "#2f4b35",
-  plaza: "#5b6067",
-  water: "#1f667e",
-  wood: "#243b2a",
-  parking: "#454c56",
-  sports: "#4d5638",
-  construction: "#5d5138",
-};
-
 const LINE_STYLE: Record<string, { stroke: string; width: number; opacity?: number }> = {
-  road: { stroke: "#c9c1ae", width: 2.2, opacity: 0.82 },
-  path: { stroke: "#a9a18e", width: 1.05, opacity: 0.58 },
-  wall: { stroke: "#8d8678", width: 0.9, opacity: 0.48 },
-  barrier: { stroke: "#8d8678", width: 0.9, opacity: 0.48 },
-  water: { stroke: "#57a5bd", width: 1.8, opacity: 0.85 },
+  road: { stroke: ATLAS_COLORS.roadMinor, width: 2.4, opacity: 0.92 },
+  path: { stroke: ATLAS_COLORS.path, width: 1.1, opacity: 0.82 },
+  wall: { stroke: ATLAS_COLORS.wall, width: 0.85, opacity: 0.7 },
+  barrier: { stroke: ATLAS_COLORS.wall, width: 0.85, opacity: 0.7 },
+  water: { stroke: ATLAS_COLORS.waterLine, width: 1.9, opacity: 0.9 },
 };
-
-function buildingFill(material: string | undefined, landmark: boolean): string {
-  if (landmark) return "#b55c37";
-  if (material === "white") return "#a99f8b";
-  if (material === "concrete") return "#72706a";
-  return "#75483c";
-}
 
 export function Minimap({ world, player, discovered, tile, onOpenMap }: MinimapProps) {
   const model = useMemo(() => (world ? getWorldMapModel(world) : null), [world]);
+  const atlas = useMapAtlas(model);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
   const centerX = player?.x ?? (model ? (model.bounds.minX + model.bounds.maxX) / 2 : 0);
   const centerY = player ? -player.z : model ? (model.bounds.minY + model.bounds.maxY) / 2 : 0;
-  const scale = (SIZE - 18) / (RADIUS_M * 2);
+  const scale = SIZE / (RADIUS_M * 2);
   const tx = SIZE / 2 - centerX * scale;
   const ty = SIZE / 2 - centerY * scale;
+  const atlasStatus = atlas?.status ?? "missing";
+  const atlasProgress = atlas?.progress ?? 0;
 
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !atlas || atlas.status === "error") return;
+    const pixelRatio = typeof window === "undefined" ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    drawAtlasCrop(
+      canvas,
+      atlas,
+      centeredMapView(centerX, centerY, RADIUS_M),
+      { width: SIZE, height: SIZE },
+      pixelRatio,
+    );
+  }, [atlas, atlasStatus, atlasProgress, centerX, centerY]);
+
+  const vectorFallback = atlas?.status === "error";
   const visible = useMemo(() => {
-    if (!model) return { areas: [], lines: [], buildings: [] };
+    if (!model || !vectorFallback) return { areas: [], lines: [], buildings: [] };
     const nearby = boundsAround(centerX, centerY, RADIUS_M + 45);
     return {
       areas: model.areas.filter((feature) => intersectsBounds(feature.bbox, nearby)),
       lines: model.lines.filter((feature) => intersectsBounds(feature.bbox, nearby, 6)),
       buildings: model.buildings.filter((feature) => intersectsBounds(feature.bbox, nearby)),
     };
-  }, [model, centerX, centerY]);
+  }, [model, vectorFallback, centerX, centerY]);
 
   const projectX = (x: number) => SIZE / 2 + (x - centerX) * scale;
   const projectY = (y: number) => SIZE / 2 + (y - centerY) * scale;
@@ -82,60 +90,68 @@ export function Minimap({ world, player, discovered, tile, onOpenMap }: MinimapP
       type="button"
       onClick={onOpenMap}
       aria-label="Open Grounds map"
-      className="press relative block h-32 w-32 overflow-hidden rounded-full border border-white/12 bg-[#15211f] shadow-[0_16px_42px_rgb(0_0_0/0.38)] outline-none transition-colors hover:border-white/24 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-uva-orange sm:h-[148px] sm:w-[148px]"
+      className="press relative block h-32 w-32 overflow-hidden rounded-full border border-white/12 bg-[#d6ceb8] shadow-[0_16px_42px_rgb(0_0_0/0.38)] outline-none transition-colors hover:border-white/24 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-uva-orange sm:h-[148px] sm:w-[148px]"
     >
-      <svg width="100%" height="100%" viewBox={`0 0 ${SIZE} ${SIZE}`} className="block" role="img" aria-hidden="true">
+      <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" aria-hidden="true" />
+      <svg width="100%" height="100%" viewBox={`0 0 ${SIZE} ${SIZE}`} className="absolute inset-0 block" role="img" aria-hidden="true">
         <defs>
           <clipPath id="minimap-clip">
             <circle cx={SIZE / 2} cy={SIZE / 2} r={SIZE / 2 - 2} />
           </clipPath>
+          <radialGradient id="minimap-vignette" cx="50%" cy="50%" r="50%">
+            <stop offset="72%" stopColor="rgb(11 15 22 / 0)" />
+            <stop offset="100%" stopColor="rgb(11 15 22 / 0.24)" />
+          </radialGradient>
         </defs>
-        <circle cx={SIZE / 2} cy={SIZE / 2} r={SIZE / 2} fill="#15211f" />
         <g clipPath="url(#minimap-clip)">
-          {tile ? <image href={tile} x={0} y={0} width={SIZE} height={SIZE} preserveAspectRatio="xMidYMid slice" /> : null}
-          <g transform={`matrix(${scale} 0 0 ${scale} ${tx} ${ty})`}>
-            {visible.areas.map((area) => (
-              <path
-                key={area.id}
-                d={area.detail}
-                fill={AREA_FILL[area.kind] ?? "#3c4645"}
-                fillRule="evenodd"
-                opacity={area.kind === "plaza" ? 0.72 : 0.95}
-              />
-            ))}
-            {visible.lines.map((line) => {
-              const style = LINE_STYLE[line.kind] ?? LINE_STYLE.path!;
-              return (
+          {vectorFallback && tile ? (
+            <image href={tile} x={0} y={0} width={SIZE} height={SIZE} preserveAspectRatio="xMidYMid slice" opacity={0.35} />
+          ) : null}
+          {vectorFallback ? (
+            <g transform={`matrix(${scale} 0 0 ${scale} ${tx} ${ty})`}>
+              {visible.areas.map((area) => (
                 <path
-                  key={line.id}
-                  d={line.detail}
-                  fill="none"
-                  stroke={style.stroke}
-                  strokeWidth={style.width}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  opacity={style.opacity}
-                  vectorEffect="non-scaling-stroke"
+                  key={area.id}
+                  d={area.detail}
+                  fill={ATLAS_AREA_FILL[area.kind] ?? "#b9b09d"}
+                  fillRule="evenodd"
+                  opacity={area.kind === "plaza" ? 0.9 : 0.96}
                 />
-              );
-            })}
-            {visible.buildings.map((building) => (
-              <path
-                key={building.id}
-                d={building.detail}
-                fill={buildingFill(building.material, Boolean(building.landmarkId))}
-                fillRule="evenodd"
-                stroke="#131a22"
-                strokeWidth={0.45}
-                vectorEffect="non-scaling-stroke"
-                opacity={0.95}
-              />
-            ))}
-          </g>
+              ))}
+              {visible.lines.map((line) => {
+                const style = LINE_STYLE[line.kind] ?? LINE_STYLE.path!;
+                return (
+                  <path
+                    key={line.id}
+                    d={line.detail}
+                    fill="none"
+                    stroke={style.stroke}
+                    strokeWidth={style.width}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    opacity={style.opacity}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                );
+              })}
+              {visible.buildings.map((building) => (
+                <path
+                  key={building.id}
+                  d={building.detail}
+                  fill={atlasBuildingFill(building.material, Boolean(building.landmarkId))}
+                  fillRule="evenodd"
+                  stroke={ATLAS_COLORS.buildingStroke}
+                  strokeWidth={0.45}
+                  vectorEffect="non-scaling-stroke"
+                  opacity={0.92}
+                />
+              ))}
+            </g>
+          ) : null}
           {landmarks.map((landmark) => {
             const found = discovered.includes(landmark.id);
             const core = landmark.category === "core";
-            const size = core ? 3.2 : 2.1;
+            const size = core ? 3.4 : 2.2;
             const x = projectX(landmark.x);
             const y = projectY(landmark.y);
             return (
@@ -146,29 +162,30 @@ export function Minimap({ world, player, discovered, tile, onOpenMap }: MinimapP
                 width={size}
                 height={size}
                 transform={`rotate(45 ${x} ${y})`}
-                fill={found ? "#e57200" : core ? "#f2ead6" : "#8f9aa6"}
-                stroke="#101820"
-                strokeWidth={0.65}
-                opacity={found || core ? 0.95 : 0.65}
+                fill={found ? ATLAS_COLORS.orange : core ? "#f2ead6" : "#5f6d78"}
+                stroke={ATLAS_COLORS.ink}
+                strokeWidth={0.7}
+                opacity={found || core ? 0.98 : 0.72}
               />
             );
           })}
           {player ? (
             <g transform={`translate(${SIZE / 2} ${SIZE / 2}) rotate(${playerArrowRotation(player.yaw)})`}>
-              <path d="M0 -7.2 L5 5.4 L0 2.8 L-5 5.4 Z" fill="#f2ead6" stroke="#101820" strokeWidth={1.2} />
+              <path d="M0 -7.2 L5 5.4 L0 2.8 L-5 5.4 Z" fill={ATLAS_COLORS.orange} stroke={ATLAS_COLORS.ink} strokeWidth={1.25} />
             </g>
           ) : null}
+          <circle cx={SIZE / 2} cy={SIZE / 2} r={SIZE / 2 - 2} fill="url(#minimap-vignette)" pointerEvents="none" />
         </g>
         <circle cx={SIZE / 2} cy={SIZE / 2} r={SIZE / 2 - 1.5} fill="none" stroke="rgb(11 15 22 / 0.82)" strokeWidth={3} />
-        <circle cx={SIZE / 2} cy={SIZE / 2} r={SIZE / 2 - 3.5} fill="none" stroke="rgb(242 234 214 / 0.18)" strokeWidth={1} />
+        <circle cx={SIZE / 2} cy={SIZE / 2} r={SIZE / 2 - 3.5} fill="none" stroke="rgb(242 234 214 / 0.2)" strokeWidth={1} />
         <text
           x={SIZE / 2}
           y={15}
           textAnchor="middle"
           fontSize={9}
           fontWeight={700}
-          fill="#f2ead6"
-          stroke="#101820"
+          fill={ATLAS_COLORS.ink}
+          stroke="#f2ead6"
           strokeWidth={2.5}
           paintOrder="stroke"
           style={{ fontFamily: "var(--font-sans)" }}

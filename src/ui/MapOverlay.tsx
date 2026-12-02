@@ -13,19 +13,22 @@ import {
   type MapFeature,
   type MapView,
 } from "./mapGeometry";
-
-const AREA_FILL: Record<string, string> = {
-  grass: "#2d4a34",
-  plaza: "#626873",
-  water: "#1e6882",
-  wood: "#233b2a",
-  parking: "#444b55",
-  sports: "#4d5a38",
-  construction: "#5f543c",
-};
+import {
+  ATLAS_AREA_FILL,
+  ATLAS_COLORS,
+  MAP_DETAIL_VECTOR_WIDTH_M,
+  atlasBuildingFill,
+  atlasLineBucket,
+  drawAtlasCrop,
+  fitMapViewToViewport,
+  mapScaleForViewport,
+  mapViewHeight,
+  projectMapPoint,
+  useMapAtlas,
+} from "./map-atlas";
 
 const AREA_ORDER = ["grass", "wood", "sports", "parking", "plaza", "construction", "water"];
-const LINE_ORDER = ["water", "wall", "road-minor", "road-major", "path"];
+const LINE_ORDER = ["water", "wall", "path", "road-minor", "road-major"];
 
 const CATEGORY_LABEL: Record<WorldLandmark["category"], string> = {
   core: "The Lawn",
@@ -36,21 +39,12 @@ const CATEGORY_LABEL: Record<WorldLandmark["category"], string> = {
   nature: "Nature",
 };
 
-function lineBucket(line: MapFeature): string {
-  if (line.kind === "road") return (line.width ?? 0) >= 5.5 ? "road-major" : "road-minor";
-  if (line.kind === "wall" || line.kind === "barrier") return "wall";
-  return line.kind;
-}
-
 function buildingFill(building: MapFeature, discovered: readonly string[], selected: string | null): string {
   if (building.landmarkId) {
     if (building.landmarkId === selected) return "#d96f28";
-    return discovered.includes(building.landmarkId) ? "#b95f32" : "#96523f";
+    if (discovered.includes(building.landmarkId)) return "#b8592c";
   }
-  if (building.material === "white") return "#a79d89";
-  if (building.material === "concrete") return "#73736e";
-  if (building.material === "glass") return "#526c78";
-  return "#754a3f";
+  return atlasBuildingFill(building.material, Boolean(building.landmarkId));
 }
 
 function niceScaleMeters(metersPerPixel: number): number {
@@ -66,70 +60,107 @@ export function MapOverlay() {
   const playerPos = useInterfaceStore((s) => s.playerPos);
   const closeOverlay = useInterfaceStore((s) => s.closeOverlay);
   const model = useMemo(() => (world ? getWorldMapModel(world) : null), [world]);
+  const atlas = useMapAtlas(model);
 
   const [view, setView] = useState<MapView | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [canvasWidth, setCanvasWidth] = useState(720);
-  const drag = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null);
-  const canvasRef = useRef<HTMLDivElement>(null);
+  const [viewport, setViewport] = useState({ width: 720, height: 480 });
+  const drag = useRef<{ x: number; y: number; vx: number; vy: number; scale: number; w: number } | null>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const rasterRef = useRef<HTMLCanvasElement>(null);
 
-  const aspect = model?.aspect ?? 1;
+  const home = useMemo(() => (model ? fitMapViewToViewport(model, viewport) : null), [model, viewport]);
   const current = useMemo(
-    () => view ?? model?.home ?? { x: -500, y: -500, w: 1000 },
-    [view, model],
+    () => view ?? home ?? { x: -500, y: -500, w: 1000 },
+    [view, home],
   );
-  const vh = current.w * aspect;
-  const metersPerPixel = current.w / Math.max(canvasWidth, 1);
-  const detailed = current.w < 1050;
+  const viewH = mapViewHeight(current, viewport);
+  const scale = mapScaleForViewport(current, viewport);
+  const metersPerPixel = current.w / Math.max(viewport.width, 1);
+  const detailed = current.w < MAP_DETAIL_VECTOR_WIDTH_M;
+  const atlasStatus = atlas?.status ?? "missing";
+  const atlasProgress = atlas?.progress ?? 0;
 
   useEffect(() => {
-    const element = canvasRef.current;
+    const element = frameRef.current;
     if (!element) return;
-    const measure = () => setCanvasWidth(element.getBoundingClientRect().width);
+    const measure = () => {
+      const rect = element.getBoundingClientRect();
+      const width = Math.max(rect.width, 1);
+      const height = Math.max(rect.height, 1);
+      setViewport((previous) =>
+        Math.abs(previous.width - width) < 0.5 && Math.abs(previous.height - height) < 0.5
+          ? previous
+          : { width, height },
+      );
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
 
+  useEffect(() => {
+    const canvas = rasterRef.current;
+    if (!canvas || !atlas || atlas.status === "error") return;
+    const pixelRatio = typeof window === "undefined" ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    drawAtlasCrop(
+      canvas,
+      atlas,
+      { x: current.x, y: current.y, w: current.w, h: viewH },
+      viewport,
+      pixelRatio,
+    );
+  }, [atlas, atlasStatus, atlasProgress, current.x, current.y, current.w, viewH, viewport]);
+
   const zoom = useCallback(
-    (factor: number) => {
-      const next = Math.min(Math.max(current.w / factor, 70), (model?.home.w ?? 1000) * 1.15);
+    (factor: number, anchor?: { x: number; y: number }) => {
+      const maxW = (home?.w ?? 1000) * 1.15;
+      const nextW = Math.min(Math.max(current.w / factor, 70), maxW);
+      if (Math.abs(nextW - current.w) < 0.001) return;
+      const px = anchor?.x ?? viewport.width / 2;
+      const py = anchor?.y ?? viewport.height / 2;
+      const anchorWorldX = current.x + px / scale;
+      const anchorWorldY = current.y + py / scale;
+      const nextScale = Math.max(viewport.width, 1) / nextW;
       setView({
-        x: current.x + (current.w - next) / 2,
-        y: current.y + (vh - next * aspect) / 2,
-        w: next,
+        x: anchorWorldX - px / nextScale,
+        y: anchorWorldY - py / nextScale,
+        w: nextW,
       });
     },
-    [current, vh, aspect, model],
+    [current, home, scale, viewport],
   );
 
   const onPointerDown = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
-      drag.current = { x: e.clientX, y: e.clientY, vx: current.x, vy: current.y };
+      if (e.button !== 0) return;
+      drag.current = { x: e.clientX, y: e.clientY, vx: current.x, vy: current.y, scale, w: current.w };
       e.currentTarget.setPointerCapture(e.pointerId);
     },
-    [current],
+    [current, scale],
   );
   const onPointerMove = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
       const d = drag.current;
       if (!d) return;
-      const rect = e.currentTarget.getBoundingClientRect();
       setView({
-        x: d.vx - ((e.clientX - d.x) / rect.width) * current.w,
-        y: d.vy - ((e.clientY - d.y) / rect.height) * current.w * aspect,
-        w: current.w,
+        x: d.vx - (e.clientX - d.x) / d.scale,
+        y: d.vy - (e.clientY - d.y) / d.scale,
+        w: d.w,
       });
     },
-    [current, aspect],
+    [],
   );
   const endDrag = useCallback(() => {
     drag.current = null;
   }, []);
   const onWheel = useCallback(
-    (e: React.WheelEvent<SVGSVGElement>) => zoom(e.deltaY > 0 ? 1 / 1.2 : 1.2),
+    (e: React.WheelEvent<SVGSVGElement>) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      zoom(e.deltaY > 0 ? 1 / 1.2 : 1.2, { x: e.clientX - rect.left, y: e.clientY - rect.top });
+    },
     [zoom],
   );
 
@@ -137,14 +168,15 @@ export function MapOverlay() {
     (landmark: { id: string; x: number; y: number }) => {
       setSelected(landmark.id);
       const w = Math.min(current.w, 260);
-      setView({ x: landmark.x - w / 2, y: landmark.y - (w * aspect) / 2, w });
+      const h = mapViewHeight({ w }, viewport);
+      setView({ x: landmark.x - w / 2, y: landmark.y - h / 2, w });
     },
-    [current.w, aspect],
+    [current.w, viewport],
   );
 
   const goHome = useCallback(() => {
-    if (model) setView(model.home);
-  }, [model]);
+    if (home) setView(home);
+  }, [home]);
 
   const visibleLandmarks = useMemo(
     () => (model?.landmarks ?? []).filter((l) => !l.hidden || discovered.includes(l.id)),
@@ -166,53 +198,50 @@ export function MapOverlay() {
     );
   }, [query, sortedLandmarks]);
   const selectedLandmark = visibleLandmarks.find((l) => l.id === selected) ?? null;
+  const selectedBuilding = useMemo(
+    () => model?.buildings.find((building) => building.landmarkId === selected) ?? null,
+    [model, selected],
+  );
 
   const detailFeatures = useMemo(() => {
-    if (!model || !detailed) return { areas: [], lines: [], buildings: [] };
-    const bounds = viewBounds(current, aspect, 60);
-    const areaRank = (kind: string) => AREA_ORDER.indexOf(kind);
-    const lineRank = (line: MapFeature) => LINE_ORDER.indexOf(lineBucket(line));
+    if (!model || !detailed) return { lines: [], buildings: [] };
+    const bounds = viewBounds(current, viewH / current.w, 60);
+    const lineRank = (line: MapFeature) => LINE_ORDER.indexOf(atlasLineBucket(line));
     return {
-      areas: model.areas
-        .filter((feature) => intersectsBounds(feature.bbox, bounds))
-        .sort((a, b) => areaRank(a.kind) - areaRank(b.kind)),
       lines: model.lines
-        .filter((feature) => intersectsBounds(feature.bbox, bounds, 12))
+        .filter((feature) => feature.kind !== "path" && intersectsBounds(feature.bbox, bounds, 12))
         .sort((a, b) => lineRank(a) - lineRank(b)),
       buildings: model.buildings.filter((feature) => intersectsBounds(feature.bbox, bounds)),
     };
-  }, [model, detailed, current, aspect]);
+  }, [model, detailed, current, viewH]);
 
   const unit = metersPerPixel;
-  const labelSize = Math.max(11 * unit, 2.8);
-  const smallLabelSize = Math.max(9 * unit, 2.2);
-  const markerRadius = Math.max(4.2 * unit, 1.4);
-  const hitRadius = Math.max(14 * unit, 7);
   const scaleMeters = niceScaleMeters(metersPerPixel);
   const total = (model?.landmarks ?? []).filter((l) => !l.hidden).length;
+  const geographyTransform = `matrix(${scale} 0 0 ${scale} ${-current.x * scale} ${-current.y * scale})`;
 
   const renderLine = (line: MapFeature) => {
-    const bucket = lineBucket(line);
+    const bucket = atlasLineBucket(line);
     const width =
       bucket === "road-major"
-        ? Math.max(line.width ?? 6, 1.7 * unit)
+        ? Math.max((line.width ?? 7) * 0.74, 2.2 * unit)
         : bucket === "road-minor"
-          ? Math.max((line.width ?? 4) * 0.72, 1.1 * unit)
+          ? Math.max((line.width ?? 4.5) * 0.66, 1.5 * unit)
           : bucket === "water"
-            ? Math.max(line.width ?? 3, 1.4 * unit)
+            ? Math.max((line.width ?? 3) * 0.82, 1.5 * unit)
             : bucket === "path"
-              ? Math.max((line.width ?? 2) * 0.55, 0.65 * unit)
-              : Math.max(0.7 * unit, 0.7);
+              ? Math.max((line.width ?? 2) * 0.58, 0.75 * unit)
+              : Math.max(0.65 * unit, 0.45);
     const stroke =
       bucket === "road-major"
-        ? "#ddd5be"
+        ? ATLAS_COLORS.roadMajor
         : bucket === "road-minor"
-          ? "#b9b19e"
+          ? ATLAS_COLORS.roadMinor
           : bucket === "water"
-            ? "#59a9bf"
+            ? ATLAS_COLORS.waterLine
             : bucket === "path"
-              ? "#a99f89"
-              : "#817b70";
+              ? ATLAS_COLORS.path
+              : ATLAS_COLORS.wall;
     return (
       <path
         key={line.id}
@@ -222,7 +251,7 @@ export function MapOverlay() {
         strokeWidth={width}
         strokeLinecap="round"
         strokeLinejoin="round"
-        opacity={bucket === "path" || bucket === "wall" ? 0.62 : 0.86}
+        opacity={bucket === "path" || bucket === "wall" ? 0.78 : 0.94}
       />
     );
   };
@@ -237,10 +266,11 @@ export function MapOverlay() {
         <p className="py-16 text-center text-sm text-parchment-dim">Map data is still loading.</p>
       ) : (
         <div className="grid h-full min-h-0 gap-4 md:grid-cols-[minmax(0,1fr)_17rem]">
-          <div ref={canvasRef} className="relative min-h-[18rem] overflow-hidden rounded-xl border border-white/10 bg-[#17211f] md:min-h-0">
+          <div ref={frameRef} className="relative min-h-[18rem] overflow-hidden rounded-xl border border-white/10 bg-[#d6ceb8] md:min-h-0">
+            <canvas ref={rasterRef} className="absolute inset-0 h-full w-full" aria-hidden="true" />
             <svg
               className="absolute inset-0 h-full w-full cursor-grab select-none active:cursor-grabbing"
-              viewBox={`${current.x} ${current.y} ${current.w} ${vh}`}
+              viewBox={`0 0 ${viewport.width} ${viewport.height}`}
               onPointerDown={onPointerDown}
               onPointerMove={onPointerMove}
               onPointerUp={endDrag}
@@ -250,76 +280,116 @@ export function MapOverlay() {
               aria-label="Map of the Grounds"
               style={{ touchAction: "none" }}
             >
-              <rect x={current.x} y={current.y} width={current.w} height={vh} fill="#17211f" />
+              <rect x={0} y={0} width={viewport.width} height={viewport.height} fill="transparent" />
 
-              {detailed ? (
-                <>
-                  {detailFeatures.areas.map((area) => (
-                    <path key={area.id} d={area.detail} fill={AREA_FILL[area.kind] ?? "#3d4745"} fillRule="evenodd" opacity={area.kind === "plaza" ? 0.76 : 0.96} />
-                  ))}
-                  {detailFeatures.lines.map(renderLine)}
-                  {detailFeatures.buildings.map((building) => (
-                    <path
-                      key={building.id}
-                      d={building.detail}
-                      fill={buildingFill(building, discovered, selected)}
-                      fillRule="evenodd"
-                      stroke="#101820"
-                      strokeWidth={Math.max(0.45 * unit, 0.35)}
-                      opacity={0.97}
-                    />
-                  ))}
-                </>
-              ) : (
-                <>
-                  {AREA_ORDER.map((kind) =>
-                    model.overview.areas[kind] ? (
-                      <path key={kind} d={model.overview.areas[kind]} fill={AREA_FILL[kind]} fillRule="evenodd" opacity={kind === "plaza" ? 0.76 : 0.96} />
-                    ) : null,
-                  )}
-                  {LINE_ORDER.map((bucket) => {
-                    const d = model.overview.lines[bucket];
-                    if (!d) return null;
-                    const width =
-                      bucket === "road-major" ? 7 : bucket === "road-minor" ? 4 : bucket === "water" ? 4 : bucket === "path" ? 1.8 : 1.4;
-                    const stroke =
-                      bucket === "road-major" ? "#ddd5be" : bucket === "road-minor" ? "#b9b19e" : bucket === "water" ? "#59a9bf" : bucket === "path" ? "#a99f89" : "#817b70";
-                    return <path key={bucket} d={d} fill="none" stroke={stroke} strokeWidth={Math.max(width, unit)} strokeLinecap="round" strokeLinejoin="round" opacity={bucket === "path" || bucket === "wall" ? 0.58 : 0.84} />;
-                  })}
-                  {model.overview.buildings ? (
-                    <path d={model.overview.buildings} fill="#754a3f" fillRule="evenodd" opacity={0.78} />
-                  ) : null}
-                  {model.buildings.filter((building) => building.landmarkId).map((building) => (
-                    <path
-                      key={building.id}
-                      d={building.overview}
-                      fill={buildingFill(building, discovered, selected)}
-                      fillRule="evenodd"
-                      opacity={0.95}
-                    />
-                  ))}
-                </>
-              )}
+              <g transform={geographyTransform}>
+                {detailed ? (
+                  <>
+                    {detailFeatures.lines.map(renderLine)}
+                    {detailFeatures.buildings.map((building) => (
+                      <path
+                        key={building.id}
+                        d={building.detail}
+                        fill={buildingFill(building, discovered, selected)}
+                        fillRule="evenodd"
+                        stroke={ATLAS_COLORS.buildingStroke}
+                        strokeWidth={Math.max(0.45 * unit, 0.28)}
+                        opacity={0.95}
+                      />
+                    ))}
+                  </>
+                ) : null}
+                {atlasStatus === "error" && !detailed ? (
+                  <>
+                    {AREA_ORDER.map((kind) =>
+                      model.overview.areas[kind] ? (
+                        <path
+                          key={kind}
+                          d={model.overview.areas[kind]}
+                          fill={ATLAS_AREA_FILL[kind]}
+                          fillRule="evenodd"
+                          opacity={kind === "plaza" ? 0.9 : 0.96}
+                        />
+                      ) : null,
+                    )}
+                    {LINE_ORDER.map((bucket) => {
+                      const d = model.overview.lines[bucket];
+                      if (!d) return null;
+                      const width = bucket === "road-major" ? 5.2 : bucket === "road-minor" ? 3 : bucket === "water" ? 2.6 : bucket === "path" ? 1.15 : 0.75;
+                      const stroke =
+                        bucket === "road-major"
+                          ? ATLAS_COLORS.roadMajor
+                          : bucket === "road-minor"
+                            ? ATLAS_COLORS.roadMinor
+                            : bucket === "water"
+                              ? ATLAS_COLORS.waterLine
+                              : bucket === "path"
+                                ? ATLAS_COLORS.path
+                                : ATLAS_COLORS.wall;
+                      return (
+                        <path
+                          key={bucket}
+                          d={d}
+                          fill="none"
+                          stroke={stroke}
+                          strokeWidth={Math.max(width, unit)}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          opacity={bucket === "path" || bucket === "wall" ? 0.72 : 0.9}
+                        />
+                      );
+                    })}
+                    {model.overview.buildings ? (
+                      <path d={model.overview.buildings} fill="#9c4a36" fillRule="evenodd" opacity={0.82} />
+                    ) : null}
+                    {model.buildings.filter((building) => building.landmarkId).map((building) => (
+                      <path
+                        key={building.id}
+                        d={building.overview}
+                        fill={buildingFill(building, discovered, selected)}
+                        fillRule="evenodd"
+                        opacity={0.92}
+                      />
+                    ))}
+                  </>
+                ) : null}
+                {selectedBuilding ? (
+                  <path
+                    d={selectedBuilding.detail}
+                    fill={ATLAS_COLORS.orange}
+                    fillRule="evenodd"
+                    opacity={0.24}
+                    stroke={ATLAS_COLORS.orange}
+                    strokeWidth={Math.max(1.8 * unit, 0.6)}
+                  />
+                ) : null}
+              </g>
 
               {detailed && current.w < 430
                 ? detailFeatures.buildings.map((building) => {
                     if (!building.name || (!building.landmarkId && building.kind !== "academic")) return null;
-                    const x = (building.bbox.minX + building.bbox.maxX) / 2;
-                    const y = (building.bbox.minY + building.bbox.maxY) / 2;
+                    const point = projectMapPoint(
+                      (building.bbox.minX + building.bbox.maxX) / 2,
+                      (building.bbox.minY + building.bbox.maxY) / 2,
+                      current,
+                      viewport,
+                    );
+                    if (point.x < -80 || point.x > viewport.width + 80 || point.y < -30 || point.y > viewport.height + 30) return null;
                     return (
                       <text
                         key={`${building.id}-label`}
-                        x={x}
-                        y={y}
+                        x={point.x}
+                        y={point.y}
                         textAnchor="middle"
-                        fontSize={smallLabelSize}
-                        fontWeight={500}
-                        fill="#c9c2b0"
-                        stroke="#101820"
-                        strokeWidth={smallLabelSize * 0.28}
+                        fontSize={9.5}
+                        fontWeight={600}
+                        fill="#3f4a5e"
+                        stroke="#e8dfc9"
+                        strokeWidth={2.4}
                         paintOrder="stroke"
                         style={{ fontFamily: "var(--font-sans)" }}
                         pointerEvents="none"
+                        opacity={0.86}
                       >
                         {building.name}
                       </text>
@@ -333,11 +403,13 @@ export function MapOverlay() {
                 const major = landmark.id === "rotunda" || landmark.id === "the-lawn";
                 const core = landmark.category === "core";
                 const showLabel = isSelected || major || (core && current.w < 1550) || current.w < 850;
-                const radius = markerRadius * (major ? 1.28 : core ? 1 : 0.78);
+                const radius = major ? 5.6 : core ? 4.7 : 3.8;
+                const point = projectMapPoint(landmark.x, landmark.y, current, viewport);
+                if (point.x < -90 || point.x > viewport.width + 90 || point.y < -60 || point.y > viewport.height + 60) return null;
                 return (
                   <g
                     key={landmark.id}
-                    transform={`translate(${landmark.x} ${landmark.y})`}
+                    transform={`translate(${point.x} ${point.y})`}
                     onPointerDown={(e) => {
                       e.stopPropagation();
                       flyTo(landmark);
@@ -345,27 +417,27 @@ export function MapOverlay() {
                     className="cursor-pointer"
                     aria-hidden="true"
                   >
-                    <circle r={hitRadius} fill="transparent" />
+                    <circle r={14} fill="transparent" />
                     <rect
                       x={-radius}
                       y={-radius}
                       width={radius * 2}
                       height={radius * 2}
                       transform="rotate(45)"
-                      fill={found ? "#e57200" : isSelected ? "#f2ead6" : core ? "#d9d0ba" : "#8995a0"}
-                      stroke="#101820"
-                      strokeWidth={Math.max(0.7 * unit, 0.35)}
-                      opacity={found || core || isSelected ? 0.96 : 0.68}
+                      fill={found ? ATLAS_COLORS.orange : isSelected ? "#f2ead6" : core ? "#ece2c9" : "#687889"}
+                      stroke={ATLAS_COLORS.ink}
+                      strokeWidth={1}
+                      opacity={found || core || isSelected ? 0.98 : 0.78}
                     />
                     {showLabel ? (
                       <text
-                        y={-radius - 3.5 * unit}
+                        y={-radius - 6}
                         textAnchor="middle"
-                        fontSize={labelSize * (major ? 1.12 : 0.9)}
+                        fontSize={major || isSelected ? 11.5 : 10.5}
                         fontWeight={major || isSelected ? 700 : 600}
-                        fill={found ? "#f2ead6" : "#d2cab8"}
-                        stroke="#101820"
-                        strokeWidth={labelSize * 0.32}
+                        fill={found ? ATLAS_COLORS.ink : "#424d61"}
+                        stroke="#e8dfc9"
+                        strokeWidth={3}
                         paintOrder="stroke"
                         style={{ fontFamily: "var(--font-sans)" }}
                         pointerEvents="none"
@@ -377,17 +449,20 @@ export function MapOverlay() {
                 );
               })}
 
-              {playerPos ? (
-                <g transform={`translate(${playerPos.x} ${-playerPos.z}) rotate(${playerArrowRotation(playerPos.yaw)})`}>
-                  <circle r={Math.max(7 * unit, 2.5)} fill="rgb(0 159 223 / 0.2)" />
-                  <path
-                    d={`M0 ${-6 * unit} L${4.2 * unit} ${4.6 * unit} L0 ${2.4 * unit} L${-4.2 * unit} ${4.6 * unit} Z`}
-                    fill="#36b7eb"
-                    stroke="#101820"
-                    strokeWidth={Math.max(0.8 * unit, 0.4)}
-                  />
-                </g>
-              ) : null}
+              {playerPos ? (() => {
+                const point = projectMapPoint(playerPos.x, -playerPos.z, current, viewport);
+                return (
+                  <g transform={`translate(${point.x} ${point.y}) rotate(${playerArrowRotation(playerPos.yaw)})`}>
+                    <circle r={9} fill="rgb(0 159 223 / 0.2)" />
+                    <path
+                      d="M0 -7 L4.8 5.2 L0 2.8 L-4.8 5.2 Z"
+                      fill="#009fdf"
+                      stroke={ATLAS_COLORS.ink}
+                      strokeWidth={1.1}
+                    />
+                  </g>
+                );
+              })() : null}
             </svg>
 
             <div className="absolute left-3 top-3 flex items-center gap-1.5 text-xs font-semibold text-parchment" aria-hidden="true">
@@ -395,8 +470,8 @@ export function MapOverlay() {
               <span className="h-3 w-px rotate-0 bg-uva-orange" />
             </div>
 
-            <div className="absolute bottom-3 left-3 text-[11px] font-medium text-parchment-dim" aria-hidden="true">
-              <div className="mb-1 h-px bg-parchment/70" style={{ width: `${scaleMeters / metersPerPixel}px` }} />
+            <div className="absolute bottom-3 left-3 rounded-md border border-uva-ink/10 bg-[#e8dfc9]/78 px-2 py-1 text-[11px] font-semibold text-uva-ink backdrop-blur-sm" aria-hidden="true">
+              <div className="mb-1 h-px bg-uva-ink/75" style={{ width: `${scaleMeters / metersPerPixel}px` }} />
               {scaleMeters} m
             </div>
 
