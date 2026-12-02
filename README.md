@@ -38,7 +38,7 @@ npm run world:validate
 
 - `npm run verify` runs TypeScript, unit/integration tests, and a production build.
 - `node scripts/verify-realtime.mjs` starts a local realtime server and proves two-client presence, chat, transforms, emotes, paint sync, rate limiting, and leave behavior.
-- `npm run perf -- --sample-ms=4000` builds the app, launches a browser probe, and writes comparison artifacts under `.artifacts/perf/`.
+- `npm run perf -- --sample-ms=4000` builds the app, launches a browser probe, and writes local comparison artifacts under `.artifacts/perf/`; generated artifacts are intentionally untracked.
 - Headless performance numbers are reference-environment measurements, useful for relative comparisons rather than universal device frame rates.
 
 ## Multiplayer limitations

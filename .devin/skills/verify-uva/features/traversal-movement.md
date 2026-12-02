@@ -42,7 +42,7 @@ Inspect `smoke-moving.png`, `smoke-hitch.png`, and `smoke-after-hitch.png` copie
 
 ## Gotchas
 
-- `smoke-traversal.mjs` writes fixed tracked paths: `.artifacts/smoke-menu.png`, `.artifacts/smoke-moving.png`, `.artifacts/smoke-hitch.png`, and `.artifacts/smoke-after-hitch.png`. Copy them into the run directory immediately, then restore those tracked files only if they were clean before the run.
+- `smoke-traversal.mjs` writes fixed local paths: `.artifacts/smoke-menu.png`, `.artifacts/smoke-moving.png`, `.artifacts/smoke-hitch.png`, and `.artifacts/smoke-after-hitch.png`. Copy them into the run directory immediately. `.artifacts/` is intentionally untracked, so no git restore step is needed.
 - Headless FPS is a reference signal only. In a seeded interview run it was single digits/low tens in headless Chromium while the behavior still passed.
 - `entered` is derived by finding a button whose text matches `enter`; a false value means the menu did not enter and the rest of the output is weak evidence.
 - If the prompt does not appear, do not simply increase timeout once and pass it. Capture the hitch screenshot, player position setup, console output, and whether the world finished loading.

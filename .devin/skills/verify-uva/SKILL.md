@@ -58,7 +58,7 @@ Use this table before changing test procedure:
 | `Enter Grounds` never appears | Inspect whether the boot veil is still present and whether `public/data/world.bin` was copied into `dist`. Capture the console before retrying. |
 | `Enter Grounds` click times out immediately after it appears | Wait for the entrance motion to settle (about one second), then click. The repo smoke script already does this indirectly by screenshotting first. |
 | HUD buttons are hard to click in headless Chromium | Pointer lock may be active on the canvas. For diagnosis, evaluate `document.pointerLockElement`; keyboard-driven verification should use `Escape`/inputs as the real user paths. |
-| `smoke-traversal` evidence looks stale | That script overwrites tracked `.artifacts/smoke-*.png` files. Check timestamps and copy immediately after a successful run. |
+| `smoke-traversal` evidence looks stale | That script overwrites local `.artifacts/smoke-*.png` files. Check timestamps and copy immediately after a successful run. |
 | Network badge says `offline` in local preview | Expected. Prove the realtime wire separately with `node scripts/verify-realtime.mjs` or use the production deployment. |
 | Low headless FPS | Headless GPU numbers are reference values only. A blank canvas, zero frames, console errors, or missing world info are failures; low FPS alone is not. |
 
@@ -87,7 +87,7 @@ node scripts/smoke-traversal.mjs | Tee-Object "$run/smoke-traversal-output.json"
 Copy-Item .artifacts/smoke-menu.png,.artifacts/smoke-moving.png,.artifacts/smoke-hitch.png,.artifacts/smoke-after-hitch.png $run -ErrorAction SilentlyContinue
 ```
 
-`smoke-traversal.mjs` uses the real keyboard path (`w`, `Shift`, `Space`, `e`), teleports only through the exposed `window.__UVA_PERF__.teleport` debug hook, exercises the Pavilion V skyline hitch, and prints prompt text, toast text, FPS, and errors. It writes fixed tracked screenshot names under `.artifacts/`; copy them into `$run` immediately.
+`smoke-traversal.mjs` uses the real keyboard path (`w`, `Shift`, `Space`, `e`), teleports only through the exposed `window.__UVA_PERF__.teleport` debug hook, exercises the Pavilion V skyline hitch, and prints prompt text, toast text, FPS, and errors. It writes fixed local screenshot names under `.artifacts/`; copy them into `$run` immediately.
 
 Realtime wire proof:
 
@@ -130,13 +130,9 @@ Cleanup means stopping only the processes and temporary browser sessions started
 
 1. Close the Playwright browser (the repo scripts do this themselves).
 2. Stop the preview server in the terminal where it was started.
-3. If `smoke-traversal` overwrote the tracked `.artifacts/smoke-*.png` files and they were clean before the run, restore only those tracked files after copying evidence:
+3. Leave `.artifacts/` in place. It is intentionally untracked and ignored, so generated screenshots and proof output do not need git cleanup.
 
-```powershell
-git restore -- .artifacts/smoke-menu.png .artifacts/smoke-moving.png .artifacts/smoke-hitch.png .artifacts/smoke-after-hitch.png
-```
-
-If those files were already dirty before the run, leave them untouched and report the pre-existing state. Keep `.artifacts/verify-uva/` and every completed run directory. Do not delete evidence during cleanup.
+Keep `.artifacts/verify-uva/` and every completed run directory locally. Do not delete evidence during cleanup.
 
 ## Helpers
 

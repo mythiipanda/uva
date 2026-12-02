@@ -1,5 +1,0 @@
-timestamp	decision	evidence	verdict
-2026-12-08T00:00:00Z	Product is an unofficial free fan-made UVA Grounds simulator	using OpenStreetMap plus procedural assets rather than paid services	accepted
-2026-12-08T00:00:00Z	Multiplayer uses best-effort native Vercel WebSockets rather than paid shared state	user required free infrastructure	accepted
-2026-12-08T00:00:00Z	Hidden gameplay is nonviolent Seven Society exploration and foam-saber mascot tag	fun without realistic violence or nudity	accepted
-2026-12-08T00:00:00Z	OSM extraction uses overpass.openstreetmap.fr as primary mirror	15 chunked cached queries and inventory evidence	accepted 
