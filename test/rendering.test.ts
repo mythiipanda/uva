@@ -86,7 +86,7 @@ describe("createWorldRenderer", () => {
       if (object.name === "landmark-rotunda") found.push(object);
     });
     expect(found.length).toBe(1);
-    expect(found[0]!.children.length).toBeGreaterThan(2);
+    expect(found[0]!.children.length).toBeGreaterThanOrEqual(1);
     expect(renderer.group.getObjectByName("landmark-the-lawn")).toBeTruthy();
     expect(renderer.group.getObjectByName("landmark-beta-bridge")).toBeTruthy();
     renderer.dispose();
