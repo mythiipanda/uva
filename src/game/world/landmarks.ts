@@ -20,6 +20,7 @@ import { buildCabellLandmark } from "./landmarks/cabell";
 import { buildLawnLandmark } from "./landmarks/lawn";
 import { buildPavilionLandmark } from "./landmarks/pavilion";
 import { buildShannonLandmark } from "./landmarks/shannon";
+import { buildRiceLandmark } from "./landmarks/rice";
 import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
 
 export interface LandmarkKit {
@@ -209,6 +210,7 @@ const LANDMARK_BUILDERS: Record<string, LandmarkBuilder> = {
   "the-lawn": (g, _kit, _pos, _b, world, materials, terrain) => buildLawnLandmark(g, world, materials, terrain),
   "old-cabell-hall": (g, _kit, pos, _b, world, materials) => buildCabellLandmark(g, pos, world, materials),
   "shannon-library": (g, _kit, pos, building, _world, materials, terrain) => buildShannonLandmark(g, pos, building, materials, terrain),
+  "rice-hall": (g, _kit, pos, building, _world, materials, terrain) => buildRiceLandmark(g, pos, building, materials, terrain),
   "memorial-to-enslaved-laborers": (g, kit, pos) => buildMemorial(g, kit, pos),
   "beta-bridge": (g, kit, pos) => buildBetaBridge(g, kit, pos),
   "scott-stadium": (g, kit, pos) => buildScottStadium(g, kit, pos),
