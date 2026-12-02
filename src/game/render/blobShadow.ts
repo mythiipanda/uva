@@ -3,7 +3,7 @@ import * as THREE from "three";
 export interface BlobShadows {
   readonly object: THREE.InstancedMesh;
   begin(): void;
-  add(x: number, z: number, radius: number): void;
+  add(x: number, z: number, radius: number, groundY?: number): void;
   commit(): void;
   dispose(): void;
 }
@@ -60,10 +60,10 @@ export function createBlobShadows(capacity = 128): BlobShadows {
     begin() {
       cursor = 0;
     },
-    add(x: number, z: number, radius: number) {
+    add(x: number, z: number, radius: number, groundY = 0) {
       if (cursor >= capacity) return;
       matrix.makeScale(radius, 1, radius);
-      matrix.setPosition(x, BLOB_Y, z);
+      matrix.setPosition(x, groundY + BLOB_Y, z);
       mesh.setMatrixAt(cursor, matrix);
       cursor += 1;
     },

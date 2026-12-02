@@ -11,6 +11,7 @@ import { buildLandmarks } from "./landmarks";
 import { SkyRig } from "./sky";
 import { createFrontageIndex } from "./frontage";
 import { buildTerrain } from "./terrain";
+import { createTerrainSampler } from "./terrain-sampler";
 import { buildVegetation } from "./vegetation";
 
 export interface WorldRendererOptions extends CollisionOptions {
@@ -59,20 +60,21 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
   const sky = new SkyRig(skyOptions);
   group.add(sky.group);
 
+  const terrainSampler = createTerrainSampler(world.terrain);
   const chunks = new ChunkBuilder(options.chunkSize ?? 128);
-  const terrain = buildTerrain(world, chunks, materials);
+  const terrain = buildTerrain(world, chunks, materials, terrainSampler);
   group.add(terrain.group);
 
   const edge = buildWorldEdge(world);
   group.add(edge);
 
-  const landmarks = buildLandmarks(world, materials);
+  const landmarks = buildLandmarks(world, materials, terrainSampler);
   group.add(landmarks.group);
 
   const frontage = createFrontageIndex(world);
   for (const building of world.buildings) {
     if (landmarks.consumedBuildingIds.has(building.id)) continue;
-    pushBuilding(chunks, building, frontage);
+    pushBuilding(chunks, building, frontage, terrainSampler);
   }
 
   const built = chunks.build({ solid: materials.solid, water: materials.water, window: materials.window });
@@ -87,7 +89,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
     if (mesh) windowCells.push({ x: cell.x, z: cell.z, mesh, near: true });
   }
 
-  const vegetation = buildVegetation(world);
+  const vegetation = buildVegetation(world, terrainSampler);
   group.add(vegetation.group);
 
   if (options.timeOfDay !== undefined) sky.setTimeOfDay(options.timeOfDay);

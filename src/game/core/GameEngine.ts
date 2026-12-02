@@ -816,8 +816,10 @@ export class GameEngine {
         this.npcObjects.set(npc.id, object);
         group.add(object);
       }
-      syncNpcObject(object, npc, elapsed);
-      this.blobShadows?.add(npc.x, npc.z, npc.kind === "shuttle" ? 2.1 : 0.55);
+      const collision = this.systems?.collision ?? this.fallbackCollision;
+      const groundY = collision.raycastDown(npc.x, npc.z, 4) ?? 0;
+      syncNpcObject(object, npc, elapsed, groundY);
+      this.blobShadows?.add(npc.x, npc.z, npc.kind === "shuttle" ? 2.1 : 0.55, groundY);
     }
     for (const [id, object] of this.npcObjects) {
       if (!live.has(id)) {
@@ -835,9 +837,11 @@ export class GameEngine {
         this.discObjects.set(disc.id, object);
         group.add(object);
       }
-      object.position.set(disc.x, disc.y, disc.z);
+      const collision = this.systems?.collision ?? this.fallbackCollision;
+      const groundY = collision.raycastDown(disc.x, disc.z, 4) ?? 0;
+      object.position.set(disc.x, groundY + disc.y, disc.z);
       object.rotation.y = elapsed * 3;
-      this.blobShadows?.add(disc.x, disc.z, 0.35);
+      this.blobShadows?.add(disc.x, disc.z, 0.35, groundY);
     }
     for (const [id, object] of this.discObjects) {
       if (!live.has(id)) {
@@ -962,11 +966,13 @@ export class GameEngine {
     }
     if (this.avatar && this.controller) {
       this.avatar.update(simulationDt, this.controller.transform, this.controller.state.facingYaw);
-      this.blobShadows?.add(this.controller.transform.x, this.controller.transform.z, 0.6);
+      const playerGround = collision.raycastDown(this.controller.transform.x, this.controller.transform.z, this.controller.transform.y + 0.5) ?? 0;
+      this.blobShadows?.add(this.controller.transform.x, this.controller.transform.z, 0.6, playerGround);
     }
     this.remotePlayers?.update(dt);
     this.remotePlayers?.forEachTransform((t) => {
-      this.blobShadows?.add(t.x, t.z, 0.6);
+      const remoteGround = collision.raycastDown(t.x, t.z, t.y + 0.5) ?? 0;
+      this.blobShadows?.add(t.x, t.z, 0.6, remoteGround);
     });
     if (this.rig && this.controller) {
       this.rig.update(dt, this.controller.transform, collision);

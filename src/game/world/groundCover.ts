@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { Season } from "@/types/game";
 import type { WorldSnapshot } from "@/types/world";
+import type { TerrainSampler } from "./terrain-sampler";
 import { AUTUMN_FOLIAGE } from "../materials/palette";
 import { applyStylizedLighting } from "../render/materials";
 import { hashString, mulberry32, pointInPolygon, simplifyRing, valueNoise2 } from "./geo";
@@ -197,12 +198,12 @@ function collectLeafEntries(world: WorldSnapshot): CoverEntry[] {
   return entries;
 }
 
-function fillInstances(mesh: THREE.InstancedMesh, entries: CoverEntry[], y: number): void {
+function fillInstances(mesh: THREE.InstancedMesh, entries: CoverEntry[], y: number, terrain?: TerrainSampler): void {
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i]!;
     scratchEuler.set(0, entry.yaw, 0);
     scratchQuat.setFromEuler(scratchEuler);
-    scratchPos.set(entry.x, y, entry.z);
+    scratchPos.set(entry.x, y + (terrain?.sampleHeight(entry.x, entry.z) ?? 0), entry.z);
     scratchScale.set(entry.scale, entry.scale, entry.scale);
     scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
     mesh.setMatrixAt(i, scratchMatrix);
@@ -210,7 +211,7 @@ function fillInstances(mesh: THREE.InstancedMesh, entries: CoverEntry[], y: numb
   mesh.instanceMatrix.needsUpdate = true;
 }
 
-export function buildGroundCover(world: WorldSnapshot): GroundCoverSystem {
+export function buildGroundCover(world: WorldSnapshot, terrain?: TerrainSampler): GroundCoverSystem {
   const group = new THREE.Group();
   group.name = "ground-cover";
   const disposables: { dispose(): void }[] = [];
@@ -225,7 +226,7 @@ export function buildGroundCover(world: WorldSnapshot): GroundCoverSystem {
   grass.name = "grass-tufts";
   grass.count = grassEntries.length;
   grass.receiveShadow = true;
-  fillInstances(grass, grassEntries, 0.025);
+  fillInstances(grass, grassEntries, 0.025, terrain);
   group.add(grass);
   disposables.push(grassGeometry, grassMaterial);
 
@@ -236,7 +237,7 @@ export function buildGroundCover(world: WorldSnapshot): GroundCoverSystem {
   leaves.name = "fallen-leaves";
   leaves.count = leafEntries.length;
   leaves.receiveShadow = true;
-  fillInstances(leaves, leafEntries, 0.105);
+  fillInstances(leaves, leafEntries, 0.105, terrain);
   group.add(leaves);
   disposables.push(leafGeometry, leafMaterial);
 

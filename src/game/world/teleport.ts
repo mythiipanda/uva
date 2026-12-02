@@ -1,6 +1,7 @@
 import type { CollisionSystem } from "@/game/core/systems";
 import type { WorldLandmark, WorldSnapshot } from "@/types/world";
 import { closestPointOnSegment, pointInPolygon } from "./geo";
+import { createTerrainSampler } from "./terrain-sampler";
 
 export interface TeleportDestination {
   x: number;
@@ -40,6 +41,7 @@ function yawToward(fromX: number, fromZ: number, toX: number, toZ: number, fallb
 }
 
 export function createTeleportPlanner(world: WorldSnapshot, collision: CollisionSystem): TeleportPlanner {
+  const terrain = createTerrainSampler(world.terrain);
   const walkSegments: WalkSegment[] = [];
   for (const line of world.lines) {
     if (line.kind !== "road" && line.kind !== "path") continue;
@@ -59,7 +61,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: Collision
     z <= world.bounds.maxZ - BOUNDS_MARGIN;
 
   const valid = (x: number, z: number): boolean =>
-    inBounds(x, z) && collision.resolveCircle(x, z, PLAYER_RADIUS, 0).length === 0;
+    inBounds(x, z) && collision.resolveCircle(x, z, PLAYER_RADIUS, terrain.sampleHeight(x, z)).length === 0;
 
   const walkwayDistance = (x: number, z: number): number => {
     let best = Infinity;

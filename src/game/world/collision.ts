@@ -3,6 +3,7 @@ import type { Vec2, WorldSnapshot } from "@/types/world";
 import { closestPointOnSegment, ensureCCW, pointInPolygon, polygonCentroid, simplifyRing } from "./geo";
 import { axisYaw, lawnAxis } from "./lawn";
 import { resolveBuildingHeight } from "./massing";
+import { createTerrainSampler, measureTerrainPad } from "./terrain-sampler";
 
 const CELL_SIZE = 32;
 const WALL_HEIGHT = 1.05;
@@ -10,6 +11,23 @@ const BARRIER_HEIGHT = 0.85;
 /** A mover whose feet are within this of a collider's crown counts as
  * standing on it: the sides stop pushing and the top stays walkable. */
 const SURFACE_CLEARANCE = 0.12;
+const TERRAIN_COLLISION_STEP = 8;
+
+function densifyPoints(points: readonly Vec2[], maxStep: number): Vec2[] {
+  if (points.length < 2) return [...points];
+  const dense: Vec2[] = [points[0]!];
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const a = points[i]!;
+    const b = points[i + 1]!;
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const divisions = Math.max(1, Math.ceil(length / maxStep));
+    for (let division = 1; division <= divisions; division += 1) {
+      const t = division / divisions;
+      dense.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    }
+  }
+  return dense;
+}
 
 interface PolyCollider {
   id: string;
@@ -19,6 +37,7 @@ interface PolyCollider {
   cz: number;
   radius: number;
   height: number;
+  baseY: number;
 }
 
 interface SegCollider {
@@ -80,6 +99,7 @@ function boxRing(cx: number, cz: number, width: number, depth: number, yaw = 0):
 export function createCollisionSystem(world: WorldSnapshot, options: CollisionOptions = {}): WorldCollisionSystem {
   const cellSize = options.cellSize ?? CELL_SIZE;
   const axis = lawnAxis(world);
+  const terrain = createTerrainSampler(world.terrain);
   const cells = new Map<string, Cell>();
   let colliderCount = 0;
 
@@ -177,17 +197,20 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
     for (const p of points) {
       radius = Math.max(radius, Math.hypot(p[0] - cx, p[1] - cz));
     }
-    insertPoly({ id: building.id, points, holes, cx, cz, radius, height: resolveBuildingHeight(building) });
+    const pad = measureTerrainPad(terrain, outer);
+    insertPoly({ id: building.id, points, holes, cx, cz, radius, height: pad.base + resolveBuildingHeight(building), baseY: pad.base });
   }
 
   for (const line of world.lines) {
     if (line.kind !== "wall" && line.kind !== "barrier") continue;
     if (line.width <= 0) continue;
     const halfWidth = line.width / 2;
-    const height = line.kind === "wall" ? WALL_HEIGHT : BARRIER_HEIGHT;
-    for (let i = 0; i < line.points.length - 1; i += 1) {
-      const a = line.points[i]!;
-      const b = line.points[i + 1]!;
+    const wallHeight = line.kind === "wall" ? WALL_HEIGHT : BARRIER_HEIGHT;
+    const collisionPoints = terrain.hasTerrain ? densifyPoints(line.points, TERRAIN_COLLISION_STEP) : line.points;
+    for (let i = 0; i < collisionPoints.length - 1; i += 1) {
+      const a = collisionPoints[i]!;
+      const b = collisionPoints[i + 1]!;
+      const ground = (terrain.sampleHeight(a[0], a[1]) + terrain.sampleHeight(b[0], b[1])) / 2;
       insertSeg({
         id: `${line.id}#${i}`,
         ax: a[0],
@@ -195,7 +218,7 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
         bx: b[0],
         bz: b[1],
         halfWidth,
-        height,
+        height: ground + wallHeight,
       });
     }
   }
@@ -315,8 +338,8 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
     },
 
     raycastDown(x: number, z: number, fromY: number): number | null {
-      let ground = 0;
-      let found = false;
+      let ground = terrain.sampleHeight(x, z);
+      let found = true;
       gather(x, z, 0, (cell) => {
         for (const poly of cell.polys) {
           if (!pointInPolygon(x, z, poly.points)) continue;

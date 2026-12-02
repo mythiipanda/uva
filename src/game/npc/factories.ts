@@ -103,8 +103,8 @@ export function createDiscObject(): THREE.Mesh {
 }
 
 /** Copy simulation state into the mesh each frame. */
-export function syncNpcObject(group: THREE.Group, npc: NpcState, elapsedSeconds: number): void {
-  group.position.set(npc.x, 0, npc.z);
+export function syncNpcObject(group: THREE.Group, npc: NpcState, elapsedSeconds: number, groundY = 0): void {
+  group.position.set(npc.x, groundY, npc.z);
   group.rotation.y = npc.heading;
   if (
     npc.kind === "walker" ||
@@ -112,7 +112,7 @@ export function syncNpcObject(group: THREE.Group, npc: NpcState, elapsedSeconds:
     npc.kind === "jogger" ||
     npc.kind === "heckler"
   ) {
-    group.position.y = Math.abs(Math.sin(npc.phase * 2 + elapsedSeconds)) * 0.06;
+    group.position.y = groundY + Math.abs(Math.sin(npc.phase * 2 + elapsedSeconds)) * 0.06;
   }
   if (npc.activity === "sitting") {
     group.scale.y = 0.72;

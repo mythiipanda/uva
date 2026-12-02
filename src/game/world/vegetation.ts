@@ -6,6 +6,7 @@ import { applyStylizedLighting } from "../render/materials";
 import { mergeStaticGeometries } from "../render/merge";
 import { buildGroundCover } from "./groundCover";
 import { hashString, mulberry32, valueNoise2 } from "./geo";
+import type { TerrainSampler } from "./terrain-sampler";
 
 export interface VegetationSystem {
   group: THREE.Group;
@@ -233,7 +234,7 @@ function buildTreeDensity(trees: TreePoint[]): Map<string, number> {
   return density;
 }
 
-export function buildVegetation(world: WorldSnapshot): VegetationSystem {
+export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler): VegetationSystem {
   const group = new THREE.Group();
   group.name = "vegetation";
   const disposables: { dispose(): void }[] = [];
@@ -289,7 +290,7 @@ export function buildVegetation(world: WorldSnapshot): VegetationSystem {
         const yaw = rng() * Math.PI * 2;
         scratchEuler.set((rng() - 0.5) * 0.07, yaw, (rng() - 0.5) * 0.07);
         scratchQuat.setFromEuler(scratchEuler);
-        scratchPos.set(tree.position[0], 0, tree.position[1]);
+        scratchPos.set(tree.position[0], terrain?.sampleHeight(tree.position[0], tree.position[1]) ?? 0, tree.position[1]);
 
         const crownWidth = scale * (1.06 + openGrown * 0.14 + rng() * 0.1);
         const canopyX = Math.min(2.1, crownWidth * (0.88 + rng() * 0.2));
@@ -347,7 +348,7 @@ export function buildVegetation(world: WorldSnapshot): VegetationSystem {
     bulbs.name = "lamp-glow";
     for (let i = 0; i < lamps.length; i += 1) {
       const lamp = lamps[i]!;
-      scratchMatrix.makeTranslation(lamp.position[0], 0, lamp.position[1]);
+      scratchMatrix.makeTranslation(lamp.position[0], terrain?.sampleHeight(lamp.position[0], lamp.position[1]) ?? 0, lamp.position[1]);
       poles.setMatrixAt(i, scratchMatrix);
       bulbs.setMatrixAt(i, scratchMatrix);
     }
@@ -384,7 +385,7 @@ export function buildVegetation(world: WorldSnapshot): VegetationSystem {
       const rng = mulberry32(hashString(bench.id));
       scratchEuler.set(0, rng() * Math.PI * 2, 0);
       scratchQuat.setFromEuler(scratchEuler);
-      scratchPos.set(bench.position[0], 0, bench.position[1]);
+      scratchPos.set(bench.position[0], terrain?.sampleHeight(bench.position[0], bench.position[1]) ?? 0, bench.position[1]);
       scratchScale.set(1, 1, 1);
       scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
       mesh.setMatrixAt(i, scratchMatrix);
@@ -393,7 +394,7 @@ export function buildVegetation(world: WorldSnapshot): VegetationSystem {
     group.add(mesh);
   }
 
-  const groundCover = buildGroundCover(world);
+  const groundCover = buildGroundCover(world, terrain);
   group.add(groundCover.group);
 
   function applyTreeCell(cell: TreeCell): void {

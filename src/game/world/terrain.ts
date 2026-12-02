@@ -27,6 +27,7 @@ import type { ChunkBuilder } from "./chunks";
 import { ensureCCW, hashString, pointInPolygon, simplifyPolyline, simplifyRing, valueNoise2 } from "./geo";
 import { axisCoords, axisPoint, lawnAxis, pavilionSpecs, type LawnAxis } from "./lawn";
 import { pushDashedRibbonTo, pushFlatRibbonTo, pushWallStripTo } from "./ribbons";
+import { createTerrainSampler, type TerrainSampler } from "./terrain-sampler";
 
 const AREA_COLORS: Record<WorldArea["kind"], number> = {
   grass: GRASS,
@@ -145,10 +146,10 @@ function subdivideCapTriangle(
 }
 
 function capDetailSize(kind: WorldArea["kind"]): number {
-  if (kind === "grass" || kind === "sports") return 19;
-  if (kind === "plaza" || kind === "parking") return 21;
-  if (kind === "water") return 30;
-  return 25;
+  if (kind === "grass" || kind === "sports") return 13;
+  if (kind === "plaza" || kind === "parking") return 12;
+  if (kind === "water") return 18;
+  return 14;
 }
 
 function pushShadedPolygonCapTo(
@@ -186,17 +187,81 @@ function pushShadedPolygonCapTo(
   }
 }
 
-export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materials: WorldMaterials): TerrainResult {
+function densifyPolyline(points: readonly (readonly [number, number])[], maxStep = 8): [number, number][] {
+  if (points.length < 2) return points.map((p) => [p[0], p[1]]);
+  const dense: [number, number][] = [[points[0]![0], points[0]![1]]];
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const a = points[i]!;
+    const b = points[i + 1]!;
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const divisions = Math.max(1, Math.ceil(length / maxStep));
+    for (let division = 1; division <= divisions; division += 1) {
+      const t = division / divisions;
+      dense.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    }
+  }
+  return dense;
+}
+
+export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materials: WorldMaterials, sampler?: TerrainSampler): TerrainResult {
   const group = new THREE.Group();
   group.name = "terrain";
+  const terrain = sampler ?? createTerrainSampler(world.terrain);
 
-  buildBaseGround(world, group, materials);
+  buildBaseGround(world, group, materials, terrain);
+  buildHeightfieldTerrain(world, group, materials, terrain);
+
+  const tracked = new Map<GeometrySink, number>();
+  const trackSink = (x: number, z: number, slot: "solid" | "water"): GeometrySink => {
+    const sink = chunks.sinkFor(x, z, slot);
+    if (!tracked.has(sink)) tracked.set(sink, sink.positions.length);
+    return sink;
+  };
+  const displaceTrackedSinks = (): void => {
+    for (const [sink, start] of tracked) {
+      for (let i = start; i < sink.positions.length; i += 3) {
+        sink.positions[i + 1] = (sink.positions[i + 1] ?? 0) + terrain.sampleHeight(sink.positions[i] ?? 0, sink.positions[i + 2] ?? 0);
+      }
+      for (let tri = start; tri + 8 < sink.positions.length; tri += 9) {
+        const ax = sink.positions[tri]!;
+        const ay = sink.positions[tri + 1]!;
+        const az = sink.positions[tri + 2]!;
+        const bx = sink.positions[tri + 3]!;
+        const by = sink.positions[tri + 4]!;
+        const bz = sink.positions[tri + 5]!;
+        const cx = sink.positions[tri + 6]!;
+        const cy = sink.positions[tri + 7]!;
+        const cz = sink.positions[tri + 8]!;
+        const ux = bx - ax;
+        const uy = by - ay;
+        const uz = bz - az;
+        const vx = cx - ax;
+        const vy = cy - ay;
+        const vz = cz - az;
+        let nx = uy * vz - uz * vy;
+        let ny = uz * vx - ux * vz;
+        let nz = ux * vy - uy * vx;
+        const len = Math.hypot(nx, ny, nz);
+        if (len < 1e-8) continue;
+        nx /= len;
+        ny /= len;
+        nz /= len;
+        for (let v = 0; v < 3; v += 1) {
+          const n = tri + v * 3;
+          sink.normals[n] = nx;
+          sink.normals[n + 1] = ny;
+          sink.normals[n + 2] = nz;
+        }
+      }
+    }
+  };
 
   const axis = lawnAxis(world);
   const lawnPanels = axis ? findLawnPanelLayout(world, axis) : null;
   const plazaMasks = collectSurfaceMasks(world.areas, "plaza");
   const colonnadeSpots: [number, number][] = [];
-  const solidSink = (x: number, z: number) => chunks.sinkFor(x, z, "solid");
+  const solidSink = (x: number, z: number) => trackSink(x, z, "solid");
+  const waterSink = (x: number, z: number) => trackSink(x, z, "water");
 
   for (const area of world.areas) {
     if (area.outline.length < 3) continue;
@@ -210,15 +275,15 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
       holes,
       y,
       color,
-      (x, z) => chunks.sinkFor(x, z, slot),
+      (x, z) => trackSink(x, z, slot),
       areaTint(area, lawnPanels?.areaId === area.id ? lawnPanels : null),
       capDetailSize(area.kind),
     );
     if (area.kind === "water") {
-      const shoreline = [...outline, outline[0]!];
+      const shoreline = densifyPolyline([...outline, outline[0]!]);
       pushFlatRibbonTo(shoreline, 0.34, SURFACE_Y.shore, WATER_SHORE, solidSink, (hashString(area.id) % 389) + 1);
     } else if (area.kind === "plaza") {
-      const perimeter = [...outline, outline[0]!];
+      const perimeter = densifyPolyline([...outline, outline[0]!]);
       pushFlatRibbonTo(perimeter, 0.24, y + 0.018, PATH_EDGE, solidSink, (hashString(area.id) % 457) + 1);
     }
   }
@@ -232,23 +297,24 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     if (line.points.length < 2) continue;
     if (line.id.startsWith("colonnade")) {
       explicitColonnades = true;
-      pushFlatRibbonTo(line.points, line.width, SURFACE_Y.path + 0.004, PATH, solidSink);
-      pushFlatRibbonTo(line.points, line.width + 1.2, 3.05, TRIM_WHITE, solidSink);
-      pushWallStripTo(line.points, line.width + 1.2, 0.3, TRIM_WHITE, 3.05, solidSink);
+      const colonnadePoints = densifyPolyline(line.points);
+      pushFlatRibbonTo(colonnadePoints, line.width, SURFACE_Y.path + 0.004, PATH, solidSink);
+      pushFlatRibbonTo(colonnadePoints, line.width + 1.2, 3.05, TRIM_WHITE, solidSink);
+      pushWallStripTo(colonnadePoints, line.width + 1.2, 0.3, TRIM_WHITE, 3.05, solidSink);
       collectColonnadeColumns(line, colonnadeSpots);
       continue;
     }
     if (line.kind === "wall" || line.kind === "barrier") {
       const height = line.kind === "wall" ? 1.05 : 0.85;
-      pushWallStripTo(line.points, line.width, height, LINE_COLORS[line.kind], 0, solidSink);
+      pushWallStripTo(densifyPolyline(line.points), line.width, height, LINE_COLORS[line.kind], 0, solidSink);
       continue;
     }
     const epsilon = Math.min(0.75, Math.max(0.3, line.width * 0.12));
-    const points = simplifyPolyline(line.points, epsilon);
+    const points = densifyPolyline(simplifyPolyline(line.points, epsilon));
     const tintSeed = (hashString(line.id) % 977) + 1;
     if (line.kind === "water") {
       pushFlatRibbonTo(points, line.width + 1.35, 0.012, GRASS_DARK, solidSink, (hashString(line.id) % 733) + 1);
-      pushFlatRibbonTo(points, line.width, 0.03, LINE_COLORS.water, (x, z) => chunks.sinkFor(x, z, "water"), tintSeed);
+      pushFlatRibbonTo(points, line.width, 0.03, LINE_COLORS.water, waterSink, tintSeed);
       continue;
     }
     if (line.kind === "road") {
@@ -280,9 +346,10 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   }
 
   if (colonnadeSpots.length > 0) {
-    group.add(buildColonnadeColumns(colonnadeSpots, materials));
+    group.add(buildColonnadeColumns(colonnadeSpots, materials, terrain));
   }
 
+  displaceTrackedSinks();
   return { group };
 }
 
@@ -696,7 +763,7 @@ function emitLawnColonnades(
  * Base ground uses a coarse vertex-colored grid: smooth broad and middle-scale
  * variation without textures, while the finer read stays on land-cover caps.
  */
-function buildBaseGround(world: WorldSnapshot, group: THREE.Group, materials: WorldMaterials): void {
+function buildBaseGround(world: WorldSnapshot, group: THREE.Group, materials: WorldMaterials, terrain: TerrainSampler): void {
   const margin = 620;
   const cell = 48;
   const { minX, minZ, maxX, maxZ } = world.bounds;
@@ -722,7 +789,7 @@ function buildBaseGround(world: WorldSnapshot, group: THREE.Group, materials: Wo
       const x = x0 + ix * xStep;
       const offset = vertex * 3;
       positions[offset] = x;
-      positions[offset + 1] = 0;
+      positions[offset + 1] = terrain.sampleHeight(x, z) - 0.55;
       positions[offset + 2] = z;
       normals[offset + 1] = 1;
       const macro = valueNoise2(x * 0.006 + 3.1, z * 0.006 - 8.2);
@@ -751,10 +818,78 @@ function buildBaseGround(world: WorldSnapshot, group: THREE.Group, materials: Wo
   geometry.setIndex(indices);
   geometry.computeBoundingSphere();
   const mesh = new THREE.Mesh(geometry, materials.solid);
-  mesh.position.y = -0.09;
   mesh.receiveShadow = true;
   mesh.name = "ground-base";
   group.add(mesh);
+}
+
+/** Exact triangulated terrain tiles. Tile boundaries share grid nodes, and each
+ * quad uses the same anti-diagonal triangles as TerrainSampler. */
+function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, materials: WorldMaterials, terrain: TerrainSampler): void {
+  const grid = terrain.terrain;
+  if (!grid || grid.cols < 2 || grid.rows < 2) return;
+  const [baseR, baseG, baseB] = colorRGB(GRASS_DARK);
+  const tileCells = 64;
+  const stride = grid.cols;
+  for (let tz = 0; tz < grid.rows - 1; tz += tileCells) {
+    const rows = Math.min(tileCells + 1, grid.rows - tz);
+    for (let tx = 0; tx < grid.cols - 1; tx += tileCells) {
+      const cols = Math.min(tileCells + 1, grid.cols - tx);
+      const positions = new Float32Array(rows * cols * 3);
+      const normals = new Float32Array(rows * cols * 3);
+      const colors = new Float32Array(rows * cols * 3);
+      const indices: number[] = [];
+      let vertex = 0;
+      for (let rz = 0; rz < rows; rz += 1) {
+        const gz = tz + rz;
+        const z = grid.originZ + gz * grid.cellSize;
+        for (let rx = 0; rx < cols; rx += 1, vertex += 1) {
+          const gx = tx + rx;
+          const x = grid.originX + gx * grid.cellSize;
+          const height = grid.heights[gz * stride + gx] ?? 0;
+          const offset = vertex * 3;
+          positions[offset] = x;
+          positions[offset + 1] = height;
+          positions[offset + 2] = z;
+          const west = grid.heights[gz * stride + Math.max(0, gx - 1)] ?? height;
+          const east = grid.heights[gz * stride + Math.min(grid.cols - 1, gx + 1)] ?? height;
+          const south = grid.heights[Math.max(0, gz - 1) * stride + gx] ?? height;
+          const north = grid.heights[Math.min(grid.rows - 1, gz + 1) * stride + gx] ?? height;
+          const dhdx = (east - west) / (grid.cellSize * (gx === 0 || gx === grid.cols - 1 ? 1 : 2));
+          const dhdz = (north - south) / (grid.cellSize * (gz === 0 || gz === grid.rows - 1 ? 1 : 2));
+          const invNormalLength = 1 / Math.hypot(dhdx, 1, dhdz);
+          normals[offset] = -dhdx * invNormalLength;
+          normals[offset + 1] = invNormalLength;
+          normals[offset + 2] = -dhdz * invNormalLength;
+          const macro = valueNoise2(x * 0.006 + 3.1, z * 0.006 - 8.2);
+          const middle = valueNoise2(x * 0.017 - 5.4, z * 0.017 + 2.6);
+          const dry = Math.max(0, valueNoise2(x * 0.009 + 14.8, z * 0.009 - 4.4) - 0.58) * 1.5;
+          colors[offset] = baseR * (0.92 + macro * 0.1 + middle * 0.04 + dry * 0.08);
+          colors[offset + 1] = baseG * (0.94 + macro * 0.075 + middle * 0.045 + dry * 0.025);
+          colors[offset + 2] = baseB * (0.91 + macro * 0.065 + middle * 0.032 - dry * 0.05);
+        }
+      }
+      for (let rz = 0; rz < rows - 1; rz += 1) {
+        for (let rx = 0; rx < cols - 1; rx += 1) {
+          const a = rz * cols + rx;
+          const b = a + 1;
+          const c = a + cols;
+          const d = c + 1;
+          indices.push(a, c, b, b, c, d);
+        }
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+      geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      geometry.setIndex(indices);
+      geometry.computeBoundingSphere();
+      const mesh = new THREE.Mesh(geometry, materials.solid);
+      mesh.name = `terrain-heightfield-${tx}-${tz}`;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+  }
 }
 
 function collectColonnadeColumns(line: WorldLine, out: [number, number][]): void {
@@ -782,7 +917,7 @@ function collectColonnadeColumns(line: WorldLine, out: [number, number][]): void
 
 let columnGeometry: THREE.CylinderGeometry | null = null;
 
-function buildColonnadeColumns(spots: [number, number][], materials: WorldMaterials): THREE.InstancedMesh {
+function buildColonnadeColumns(spots: [number, number][], materials: WorldMaterials, terrain: TerrainSampler): THREE.InstancedMesh {
   if (!columnGeometry) {
     // Square posts match the real colonnade and cost half a cylinder's tris.
     columnGeometry = new THREE.CylinderGeometry(0.17, 0.21, 3.05, 4, 1, true);
@@ -795,7 +930,7 @@ function buildColonnadeColumns(spots: [number, number][], materials: WorldMateri
   mesh.name = "colonnade-columns";
   const matrix = new THREE.Matrix4();
   for (let i = 0; i < spots.length; i += 1) {
-    matrix.makeTranslation(spots[i]![0], 0, spots[i]![1]);
+    matrix.makeTranslation(spots[i]![0], terrain.sampleHeight(spots[i]![0], spots[i]![1]), spots[i]![1]);
     mesh.setMatrixAt(i, matrix);
   }
   mesh.instanceMatrix.needsUpdate = true;

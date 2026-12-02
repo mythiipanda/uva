@@ -7,6 +7,7 @@ import { ensureCCW, hashString, mulberry32, polygonCentroid, simplifyRing } from
 import { pushBuildingArchitecture } from "./architecture-details";
 import type { FrontageIndex } from "./frontage";
 import { resolveBuildingHeight } from "./massing";
+import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
 
 const DESIGN_BRICK = 0x9c4a36;
 const DESIGN_TRIM = 0xefe8dc;
@@ -38,6 +39,7 @@ export function pushBuilding(
   chunks: ChunkBuilder,
   building: WorldBuilding,
   frontage?: FrontageIndex,
+  terrain?: TerrainSampler,
 ): void {
   if (building.footprint.length < 3) return;
   const ring = ensureCCW(building.footprint);
@@ -46,6 +48,9 @@ export function pushBuilding(
   const glazing = chunks.sinkFor(centroid[0], centroid[1], "window");
   const [r, g, b] = buildingTint(building);
   const h = resolveBuildingHeight(building);
+  const pad = terrain ? measureTerrainPad(terrain, ring) : { base: 0, min: 0, max: 0, skirtDepth: 1.6 };
+  const solidStart = solid.positions.length;
+  const glazingStart = glazing.positions.length;
 
   const halfW = approximateHalfWidth(ring);
   const epsilon = Math.min(0.5, Math.max(0.15, halfW * 0.04));
@@ -54,10 +59,10 @@ export function pushBuilding(
     ?.map((hole) => ensureCCW(simplifyRing(hole, epsilon)))
     .filter((hole) => hole.length >= 3);
 
-  pushExtrudedWallsColored(solid, simple, 0, h, r, g, b);
+  pushExtrudedWallsColored(solid, simple, -pad.skirtDepth, h, r, g, b);
   if (holes) {
     for (const hole of holes) {
-      pushExtrudedWallsColored(solid, hole, 0, h, r * 0.78, g * 0.78, b * 0.78, 0, -1);
+      pushExtrudedWallsColored(solid, hole, -pad.skirtDepth, h, r * 0.78, g * 0.78, b * 0.78, 0, -1);
     }
   }
   const pitched = building.roof === "hipped" || building.roof === "custom" || building.roof === "gabled";
@@ -83,6 +88,11 @@ export function pushBuilding(
     pushHipRoof(solid, simple, h, rise, DESIGN_SLATE, ROOF_DARK);
   } else if (building.roof === "gabled") {
     pushGableRoof(solid, simple, h, rise, DESIGN_SLATE, building.material === "brick" ? DESIGN_BRICK : DESIGN_TRIM, ROOF_DARK);
+  }
+  if (pad.base !== 0) {
+    for (const [sink, start] of [[solid, solidStart], [glazing, glazingStart]] as const) {
+      for (let i = start + 1; i < sink.positions.length; i += 3) sink.positions[i] = (sink.positions[i] ?? 0) + pad.base;
+    }
   }
 }
 

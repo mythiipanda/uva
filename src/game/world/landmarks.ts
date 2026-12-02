@@ -21,6 +21,7 @@ import { buildRotundaLandmark } from "./landmarks/rotunda";
 import { buildCabellLandmark } from "./landmarks/cabell";
 import { buildLawnLandmark } from "./landmarks/lawn";
 import { buildPavilionLandmark } from "./landmarks/pavilion";
+import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
 
 export interface LandmarkKit {
   brick: THREE.MeshLambertMaterial;
@@ -256,11 +257,12 @@ type LandmarkBuilder = (
   building: WorldBuilding | undefined,
   world: WorldSnapshot,
   materials: WorldMaterials,
+  terrain?: TerrainSampler,
 ) => void;
 
 const LANDMARK_BUILDERS: Record<string, LandmarkBuilder> = {
   rotunda: (g, _kit, pos, _b, world, materials) => buildRotundaLandmark(g, pos, world, materials),
-  "the-lawn": (g, _kit, _pos, _b, world, materials) => buildLawnLandmark(g, world, materials),
+  "the-lawn": (g, _kit, _pos, _b, world, materials, terrain) => buildLawnLandmark(g, world, materials, terrain),
   "old-cabell-hall": (g, _kit, pos, _b, world, materials) => buildCabellLandmark(g, pos, world, materials),
   "shannon-library": (g, kit, pos) => buildShannon(g, kit, pos),
   "memorial-to-enslaved-laborers": (g, kit, pos) => buildMemorial(g, kit, pos),
@@ -326,7 +328,7 @@ function mergeStaticLandmark(group: THREE.Group): void {
   for (const geometry of originals) geometry.dispose();
 }
 
-export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials): LandmarkBuildResult {
+export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials, terrain?: TerrainSampler): LandmarkBuildResult {
   const group = new THREE.Group();
   group.name = "landmarks";
   const kit = createLandmarkKit();
@@ -356,7 +358,12 @@ export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials):
     const building = buildingsByLandmark.get(landmark.id);
     if (building) consumed.add(building.id);
     const position = building ? polygonCentroid(building.footprint) : landmark.position;
-    builder(group, kit, position, building, world, materials);
+    const before = group.children.length;
+    builder(group, kit, position, building, world, materials, terrain);
+    const child = group.children[group.children.length - 1];
+    if (terrain && landmark.id !== "the-lawn" && group.children.length > before && child instanceof THREE.Group) {
+      child.position.y = building ? measureTerrainPad(terrain, building.footprint).base : terrain.sampleHeight(position[0], position[1]);
+    }
   }
 
   for (const building of world.buildings) {
@@ -364,6 +371,7 @@ export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials):
     const builder = building.landmarkId ? LANDMARK_BUILDERS[building.landmarkId] : undefined;
     if (builder) {
       consumed.add(building.id);
+      const before = group.children.length;
       builder(
         group,
         kit,
@@ -371,14 +379,28 @@ export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials):
         building,
         world,
         materials,
+        terrain,
       );
+      const child = group.children[group.children.length - 1];
+      if (terrain && building.landmarkId !== "the-lawn" && group.children.length > before && child instanceof THREE.Group) {
+        child.position.y = measureTerrainPad(terrain, building.footprint).base;
+      }
     }
   }
 
+  if (terrain) {
+    for (const child of pavilionGroup.children) {
+      child.position.y = terrain.sampleHeight(child.position.x, child.position.z);
+    }
+  }
   if (pavilionGroup.children.length > 0) group.add(pavilionGroup);
 
   const homer = world.points.find((p) => p.nameIndex !== undefined && world.names[p.nameIndex]?.toLowerCase() === "homer");
-  if (homer) buildHomerStatue(group, kit, homer.position);
+  if (homer) {
+    buildHomerStatue(group, kit, homer.position);
+    const statue = group.children[group.children.length - 1];
+    if (terrain && statue instanceof THREE.Group) statue.position.y = terrain.sampleHeight(homer.position[0], homer.position[1]);
+  }
 
   for (const child of group.children) {
     // Beta Bridge paint slabs are recolored live and must stay separate meshes.

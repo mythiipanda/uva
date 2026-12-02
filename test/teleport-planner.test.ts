@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
 import { createCollisionSystem } from "../src/game/world/collision";
 import { createTeleportPlanner } from "../src/game/world/teleport";
+import { createTerrainSampler } from "../src/game/world/terrain-sampler";
 import type { WorldSnapshot } from "../src/types/world";
 
 const world = worldJson as unknown as WorldSnapshot;
@@ -15,7 +16,8 @@ describe("teleport planner", () => {
       const destination = planner.destinationFor(landmark.id, 0);
       expect(destination, landmark.id).not.toBeNull();
       if (!destination) continue;
-      expect(collision.resolveCircle(destination.x, destination.z, 0.55, 0), landmark.id).toEqual([]);
+      const feetY = createTerrainSampler(world.terrain).sampleHeight(destination.x, destination.z);
+      expect(collision.resolveCircle(destination.x, destination.z, 0.55, feetY), landmark.id).toEqual([]);
     }
   });
 
@@ -29,7 +31,8 @@ describe("teleport planner", () => {
       expect(landmark).toBeDefined();
       expect(destination).not.toBeNull();
       if (!landmark || !destination) continue;
-      expect(collision.resolveCircle(landmark.position[0], landmark.position[1], 0.55, 0).length).toBeGreaterThan(0);
+      const feetY = createTerrainSampler(world.terrain).sampleHeight(landmark.position[0], landmark.position[1]);
+      expect(collision.resolveCircle(landmark.position[0], landmark.position[1], 0.55, feetY).length).toBeGreaterThan(0);
       expect(destination.arrivalOffset).toBeGreaterThan(2);
       expect(destination.arrivalOffset).toBeLessThan(70);
     }

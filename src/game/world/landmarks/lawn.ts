@@ -12,6 +12,7 @@ import {
 } from "../../materials/palette";
 import type { WorldMaterials } from "../../render/materials";
 import { buildGeometry, createSink, type GeometrySink } from "../../render/merge";
+import type { TerrainSampler } from "../terrain-sampler";
 import { pushFlatRibbon, pushWallStrip } from "../ribbons";
 import { axisCoords, axisPoint, lawnAxis, pavilionSpecs, type LawnAxis } from "../lawn";
 import {
@@ -159,6 +160,7 @@ export function buildLawnLandmark(
   group: THREE.Group,
   world: WorldSnapshot,
   materials: WorldMaterials,
+  terrain?: TerrainSampler,
 ): void {
   const g = new THREE.Group();
   g.name = "landmark-the-lawn";
@@ -198,6 +200,36 @@ export function buildLawnLandmark(
 
   for (const run of colonnadeRuns(world, axis)) emitColonnadeRun(sink, axis, run);
 
+  if (terrain) {
+    for (let i = 0; i < sink.positions.length; i += 3) {
+      sink.positions[i + 1] = (sink.positions[i + 1] ?? 0) + terrain.sampleHeight(sink.positions[i] ?? 0, sink.positions[i + 2] ?? 0);
+    }
+    for (let tri = 0; tri + 8 < sink.positions.length; tri += 9) {
+      const ax = sink.positions[tri]!;
+      const ay = sink.positions[tri + 1]!;
+      const az = sink.positions[tri + 2]!;
+      const ux = sink.positions[tri + 3]! - ax;
+      const uy = sink.positions[tri + 4]! - ay;
+      const uz = sink.positions[tri + 5]! - az;
+      const vx = sink.positions[tri + 6]! - ax;
+      const vy = sink.positions[tri + 7]! - ay;
+      const vz = sink.positions[tri + 8]! - az;
+      let nx = uy * vz - uz * vy;
+      let ny = uz * vx - ux * vz;
+      let nz = ux * vy - uy * vx;
+      const length = Math.hypot(nx, ny, nz);
+      if (length < 1e-8) continue;
+      nx /= length;
+      ny /= length;
+      nz /= length;
+      for (let vertex = 0; vertex < 3; vertex += 1) {
+        const n = tri + vertex * 3;
+        sink.normals[n] = nx;
+        sink.normals[n + 1] = ny;
+        sink.normals[n + 2] = nz;
+      }
+    }
+  }
   const body = new THREE.Mesh(buildGeometry(sink), materials.solid);
   body.name = serpentineCount > 0 ? "landmark-the-lawn-body-serpentine" : "landmark-the-lawn-body";
   body.castShadow = true;
