@@ -166,7 +166,12 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
     if (building.landmarkId === "rotunda") {
       points = regularRing(sourceCx, sourceCz, 11.1, 24);
     } else if (building.landmarkId === "shannon-library") {
-      points = boxRing(sourceCx, sourceCz, 46, 30);
+      const epsilon = 0.12;
+      points = ensureCCW(simplifyRing(outer, epsilon));
+      holes = (building.holes ?? [])
+        .filter((hole) => hole.length >= 3)
+        .map((hole) => ensureCCW(simplifyRing(hole, epsilon)))
+        .filter((hole) => hole.length >= 3);
     } else if (building.landmarkId === "john-paul-jones-arena") {
       points = regularRing(sourceCx, sourceCz, 60, 28);
     } else if (building.landmarkId === "old-cabell-hall" && axis) {

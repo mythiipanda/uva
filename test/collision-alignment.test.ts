@@ -197,24 +197,24 @@ describe("building collision alignment", () => {
     collision.dispose();
   });
 
-  it("limits Shannon Library collision to its rendered rectangular mass", () => {
+  it("uses Shannon Library's irregular courtyard footprint instead of a rectangular proxy", () => {
     const world = baseWorld();
     world.buildings.push({
       id: "shannon-relation",
-      footprint: [[-40, -48], [40, -48], [40, 48], [-40, 48]],
+      footprint: [[-40, -48], [40, -48], [40, 48], [20, 48], [20, 20], [-20, 20], [-20, 48], [-40, 48]],
       holes: [[[-10, -10], [-10, 10], [10, 10], [10, -10]]],
       height: 12.4,
       kind: "landmark",
       roof: "flat",
-      material: "white",
+      material: "brick",
       landmarkId: "shannon-library",
     });
     const collision = createCollisionSystem(world);
 
-    expect(collision.resolveCircle(0, 0, 0.36).length).toBeGreaterThan(0);
-    expect(collision.resolveCircle(20, 10, 0.36).length).toBeGreaterThan(0);
-    expect(collision.resolveCircle(30, 0, 0.36)).toEqual([]);
-    expect(collision.resolveCircle(0, 20, 0.36)).toEqual([]);
+    expect(collision.resolveCircle(30, 0, 0.36).length).toBeGreaterThan(0);
+    expect(collision.resolveCircle(30, 35, 0.36).length).toBeGreaterThan(0);
+    expect(collision.resolveCircle(0, 0, 0.36)).toEqual([]);
+    expect(collision.resolveCircle(0, 35, 0.36)).toEqual([]);
     collision.dispose();
   });
 });

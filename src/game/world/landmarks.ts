@@ -6,9 +6,7 @@ import {
   BRONZE,
   COLUMN_WHITE,
   GLASS,
-  ROOF_SLATE,
   STONE,
-  TRIM_WHITE,
   UVA_BLUE,
   UVA_ORANGE,
 } from "../materials/palette";
@@ -21,6 +19,7 @@ import { buildRotundaLandmark } from "./landmarks/rotunda";
 import { buildCabellLandmark } from "./landmarks/cabell";
 import { buildLawnLandmark } from "./landmarks/lawn";
 import { buildPavilionLandmark } from "./landmarks/pavilion";
+import { buildShannonLandmark } from "./landmarks/shannon";
 import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
 
 export interface LandmarkKit {
@@ -74,61 +73,6 @@ function mesh(
   m.castShadow = true;
   m.receiveShadow = true;
   return m;
-}
-
-function boxColumns(
-  group: THREE.Group,
-  x0: number,
-  z0: number,
-  count: number,
-  spacing: number,
-  height: number,
-  axis: "x" | "z",
-  kit: LandmarkKit,
-): void {
-  const geo = new THREE.CylinderGeometry(0.3, 0.36, height, 8);
-  for (let i = 0; i < count; i += 1) {
-    const x = axis === "x" ? x0 + i * spacing : x0;
-    const z = axis === "z" ? z0 + i * spacing : z0;
-    group.add(mesh(geo, kit.white, x, height / 2 + 0.6, z));
-  }
-}
-
-function pediment(
-  group: THREE.Group,
-  cx: number,
-  y: number,
-  z: number,
-  width: number,
-  depth: number,
-  kit: LandmarkKit,
-): void {
-  const shape = new THREE.Shape();
-  shape.moveTo(-width / 2, 0);
-  shape.lineTo(width / 2, 0);
-  shape.lineTo(0, width * 0.22);
-  shape.closePath();
-  const geometry = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
-  geometry.translate(0, 0, -depth / 2);
-  const m = mesh(geometry, kit.white, cx, y, z);
-  group.add(m);
-}
-
-function buildShannon(
-  group: THREE.Group,
-  kit: LandmarkKit,
-  position: readonly [number, number],
-): void {
-  const [cx, cz] = position;
-  const g = new THREE.Group();
-  g.name = "landmark-shannon-library";
-  g.add(mesh(new THREE.BoxGeometry(46, 16, 30), kit.white, 0, 8, 0));
-  boxColumns(g, -17, 16.8, 8, 4.85, 11, "x", kit);
-  g.add(mesh(new THREE.BoxGeometry(40, 1.4, 5), kit.white, 0, 12.4, 16.8));
-  pediment(g, 0, 13.1, 16.8, 40, 4.6, kit);
-  g.add(mesh(new THREE.CylinderGeometry(6, 6, 4, 14), kit.white, 0, 18, -4));
-  g.position.set(cx, 0, cz);
-  group.add(g);
 }
 
 function buildMemorial(
@@ -264,7 +208,7 @@ const LANDMARK_BUILDERS: Record<string, LandmarkBuilder> = {
   rotunda: (g, _kit, pos, _b, world, materials) => buildRotundaLandmark(g, pos, world, materials),
   "the-lawn": (g, _kit, _pos, _b, world, materials, terrain) => buildLawnLandmark(g, world, materials, terrain),
   "old-cabell-hall": (g, _kit, pos, _b, world, materials) => buildCabellLandmark(g, pos, world, materials),
-  "shannon-library": (g, kit, pos) => buildShannon(g, kit, pos),
+  "shannon-library": (g, _kit, pos, building, _world, materials, terrain) => buildShannonLandmark(g, pos, building, materials, terrain),
   "memorial-to-enslaved-laborers": (g, kit, pos) => buildMemorial(g, kit, pos),
   "beta-bridge": (g, kit, pos) => buildBetaBridge(g, kit, pos),
   "scott-stadium": (g, kit, pos) => buildScottStadium(g, kit, pos),
