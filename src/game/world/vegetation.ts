@@ -25,7 +25,18 @@ const scratchQuat = new THREE.Quaternion();
 const scratchScale = new THREE.Vector3();
 const scratchEuler = new THREE.Euler();
 const scratchColor = new THREE.Color();
+const scratchAutumnColor = new THREE.Color();
 const scratchHsl = { h: 0, s: 0, l: 0 };
+
+const AUTUMN_RAMP = [
+  [0, AUTUMN_FOLIAGE.redMaple],
+  [0.2, AUTUMN_FOLIAGE.scarletOak],
+  [0.4, AUTUMN_FOLIAGE.russetOak],
+  [0.58, AUTUMN_FOLIAGE.amberMaple],
+  [0.74, AUTUMN_FOLIAGE.goldHickory],
+  [0.9, AUTUMN_FOLIAGE.lingeringGreen],
+  [1, AUTUMN_FOLIAGE.lingeringGreen],
+] as const;
 
 /** Spatial cell size for chunked tree instancing; enables real frustum culling. */
 const TREE_CELL_SIZE = 256;
@@ -44,6 +55,30 @@ interface TreeCell {
   canopies: THREE.InstancedMesh;
 }
 
+function weldCanopyGeometry(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  const positions = geometry.getAttribute("position");
+  const vertices: number[] = [];
+  const indices: number[] = [];
+  const lookup = new Map<string, number>();
+  for (let i = 0; i < positions.count; i += 1) {
+    const x = positions.getX(i);
+    const y = positions.getY(i);
+    const z = positions.getZ(i);
+    const key = `${x.toFixed(5)},${y.toFixed(5)},${z.toFixed(5)}`;
+    let index = lookup.get(key);
+    if (index === undefined) {
+      index = vertices.length / 3;
+      lookup.set(key, index);
+      vertices.push(x, y, z);
+    }
+    indices.push(index);
+  }
+  const welded = new THREE.BufferGeometry();
+  welded.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+  welded.setIndex(indices);
+  return welded;
+}
+
 function jitterCanopy(geometry: THREE.BufferGeometry, seed: number, amount: number): THREE.BufferGeometry {
   const positions = geometry.getAttribute("position");
   for (let i = 0; i < positions.count; i += 1) {
@@ -55,7 +90,7 @@ function jitterCanopy(geometry: THREE.BufferGeometry, seed: number, amount: numb
     const verticalNoise = valueNoise2((x + z - seed) * 2.41, (y - seed * 0.23) * 2.83);
     const radial = 1 + (broad - 0.5) * 2 * amount + (tuftNoise - 0.5) * amount * 0.72;
     const shear = (tuftNoise - 0.5) * 0.18;
-    const underside = y < 0 ? 0.62 + verticalNoise * 0.2 : 0.9 + (verticalNoise - 0.5) * amount * 0.72;
+    const underside = y < 0 ? 0.76 + verticalNoise * 0.14 : 0.94 + (verticalNoise - 0.5) * amount * 0.6;
     positions.setXYZ(i, x * radial + z * shear, y * underside, z * radial - x * shear);
   }
   positions.needsUpdate = true;
@@ -63,7 +98,7 @@ function jitterCanopy(geometry: THREE.BufferGeometry, seed: number, amount: numb
   return geometry;
 }
 
-function paintCanopyGeometry(geometry: THREE.BufferGeometry): void {
+export function paintCanopyGeometry(geometry: THREE.BufferGeometry): void {
   const positions = geometry.getAttribute("position");
   let minY = Infinity;
   let maxY = -Infinity;
@@ -81,10 +116,10 @@ function paintCanopyGeometry(geometry: THREE.BufferGeometry): void {
     const radial = Math.min(1, Math.hypot(x, z) / 2.35);
     const heart = (1 - radial) * (1 - t) * 0.11;
     const dab = (valueNoise2(x * 3.9 + y * 1.3, z * 4.1 - y * 0.7) - 0.5) * 0.13;
-    const shade = Math.max(0.43, Math.min(1, 0.57 + t * 0.43 + dab - heart));
-    colors[i * 3] = shade * (0.88 + t * 0.12);
-    colors[i * 3 + 1] = shade * (0.95 + t * 0.06);
-    colors[i * 3 + 2] = shade * (0.82 + t * 0.08);
+    const shade = Math.max(0.47, Math.min(1, 0.59 + t * 0.41 + dab - heart));
+    colors[i * 3] = shade;
+    colors[i * 3 + 1] = shade;
+    colors[i * 3 + 2] = shade;
   }
   geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
 }
@@ -94,11 +129,11 @@ function canopyBlob(
   scale: [number, number, number],
   center: [number, number, number],
   seed: number,
-  rounded: boolean,
 ): THREE.BufferGeometry {
-  const primitive = new THREE.SphereGeometry(radius, rounded ? 6 : 5, 2);
-  const geometry = jitterCanopy(primitive.toNonIndexed(), seed, 0.24);
+  const primitive = new THREE.IcosahedronGeometry(radius, 0);
+  const welded = weldCanopyGeometry(primitive);
   primitive.dispose();
+  const geometry = jitterCanopy(welded, seed, 0.24);
   const rng = mulberry32(Math.floor(seed * 10037));
   geometry.scale(scale[0], scale[1], scale[2]);
   geometry.rotateX((rng() - 0.5) * 0.42);
@@ -110,15 +145,12 @@ function canopyBlob(
 
 export function buildCanopyGeometry(): THREE.BufferGeometry {
   const blobs = [
-    canopyBlob(1, [1.52, 0.92, 1.18], [-0.86, 4.08, 0.02], 3.1, true),
-    canopyBlob(1, [1.32, 0.82, 1.05], [1.0, 3.98, -0.12], 8.7, true),
-    canopyBlob(1, [0.95, 0.68, 0.86], [0.04, 3.65, 0.88], 14.2, false),
-    canopyBlob(1, [0.88, 0.62, 0.82], [-0.3, 4.22, -0.82], 21.9, false),
-    canopyBlob(1, [0.9, 0.72, 0.82], [0.22, 5.14, 0.04], 29.4, false),
+    canopyBlob(1, [1.5, 0.94, 1.18], [-0.76, 4.08, 0.04], 3.1),
+    canopyBlob(1, [1.34, 0.98, 1.1], [0.78, 4.0, -0.12], 8.7),
+    canopyBlob(1, [1.18, 0.94, 1.02], [0.04, 4.68, 0.02], 29.4),
   ];
   const merged = mergeStaticGeometries(blobs, true);
   for (const blob of blobs) blob.dispose();
-  merged.computeVertexNormals();
   paintCanopyGeometry(merged);
   return merged;
 }
@@ -168,7 +200,7 @@ function offsetHsl(color: THREE.Color, h: number, s: number, l: number): void {
   color.getHSL(scratchHsl);
   color.setHSL(
     (scratchHsl.h + h + 1) % 1,
-    Math.max(0.12, Math.min(0.68, scratchHsl.s + s)),
+    Math.max(0.12, Math.min(0.72, scratchHsl.s + s)),
     Math.max(0.18, Math.min(0.52, scratchHsl.l + l)),
   );
 }
@@ -179,24 +211,16 @@ export function canopyColor(tree: TreePoint, season: Season, out: THREE.Color): 
   const b = rng();
   const c = rng();
   if (season === "autumn") {
-    const broad = valueNoise2(tree.position[0] * 0.012 + 4.3, tree.position[1] * 0.012 - 8.1);
-    const local = valueNoise2(tree.position[0] * 0.043 - 2.2, tree.position[1] * 0.043 + 5.4);
-    const grove = broad * 0.72 + local * 0.28;
-    const species = grove + (a - 0.5) * 0.07;
-    const base =
-      species < 0.3
-        ? AUTUMN_FOLIAGE.redMaple
-        : species < 0.44
-          ? AUTUMN_FOLIAGE.scarletOak
-          : species < 0.54
-            ? AUTUMN_FOLIAGE.russetOak
-            : species < 0.68
-              ? AUTUMN_FOLIAGE.amberMaple
-              : species < 0.8
-                ? AUTUMN_FOLIAGE.goldHickory
-                : AUTUMN_FOLIAGE.lingeringGreen;
-    out.setHex(base);
-    offsetHsl(out, (a - 0.5) * 0.018, (b - 0.5) * 0.09, (c - 0.5) * 0.07);
+    const region = valueNoise2(tree.position[0] * 0.007 + 4.3, tree.position[1] * 0.007 - 8.1);
+    const groveNoise = valueNoise2(tree.position[0] * 0.018 - 2.2, tree.position[1] * 0.018 + 5.4);
+    const species = Math.max(0, Math.min(1, region * 0.45 + groveNoise * 0.5 + (a - 0.5) * 0.05));
+    let upper = 1;
+    while (upper < AUTUMN_RAMP.length - 1 && species > AUTUMN_RAMP[upper]![0]) upper += 1;
+    const lowerStop = AUTUMN_RAMP[upper - 1]!;
+    const upperStop = AUTUMN_RAMP[upper]!;
+    const blend = (species - lowerStop[0]) / Math.max(0.0001, upperStop[0] - lowerStop[0]);
+    out.setHex(lowerStop[1]).lerp(scratchAutumnColor.setHex(upperStop[1]), Math.max(0, Math.min(1, blend)));
+    offsetHsl(out, (a - 0.5) * 0.012, (b - 0.5) * 0.09, (c - 0.5) * 0.07);
     return;
   }
   out.setHex(SEASON_TINTS[season]);
@@ -292,12 +316,13 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
         scratchQuat.setFromEuler(scratchEuler);
         scratchPos.set(tree.position[0], terrain?.sampleHeight(tree.position[0], tree.position[1]) ?? 0, tree.position[1]);
 
-        const crownWidth = scale * (1.06 + openGrown * 0.14 + rng() * 0.1);
-        const canopyX = Math.min(2.1, crownWidth * (0.88 + rng() * 0.2));
-        const canopyZ = Math.min(2.1, crownWidth * (0.88 + rng() * 0.2));
-        const heightScale = Math.min(1.98, scale * (1.08 + density * 0.12 + rng() * 0.14));
+        const crownWidth = scale * (1.1 + openGrown * 0.18 + rng() * 0.12);
+        const canopyX = Math.min(2.24, crownWidth * (0.9 + rng() * 0.2));
+        const canopyZ = Math.min(2.24, crownWidth * (0.9 + rng() * 0.2));
+        const trunkHeightScale = Math.min(1.98, scale * (1.08 + density * 0.12 + rng() * 0.14));
+        const canopyHeightScale = Math.min(1.74, trunkHeightScale * (0.84 + rng() * 0.08));
 
-        scratchScale.set(canopyX * 0.8, heightScale, canopyZ * 0.8);
+        scratchScale.set(canopyX * 0.8, trunkHeightScale, canopyZ * 0.8);
         scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
         trunks.setMatrixAt(i, scratchMatrix);
         const trunkRng = mulberry32(hashString(`${tree.id}:trunk`));
@@ -308,7 +333,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
         );
         trunks.setColorAt(i, scratchColor);
 
-        scratchScale.set(canopyX, heightScale, canopyZ);
+        scratchScale.set(canopyX, canopyHeightScale, canopyZ);
         scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
         canopies.setMatrixAt(i, scratchMatrix);
         canopyColor(tree, "summer", scratchColor);

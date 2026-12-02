@@ -169,29 +169,37 @@ describe("terrain heightfield LOD", () => {
     materials.dispose();
   });
 
-  it("densifies mowing stripes into short terrain-conforming segments", () => {
+  it("uses dense restrained color bands on the Lawn instead of raised wedge ribbons", () => {
     const world = lawnWorld();
     const materials = createWorldMaterials();
     const chunks = new ChunkBuilder(1024);
     buildTerrain(world, chunks, materials);
     const built = chunks.build({ solid: materials.solid, water: materials.water, window: materials.window });
 
-    const stripeZs = new Set<number>();
-    let stripeVertices = 0;
+    let ribbonVertices = 0;
+    let capVertices = 0;
+    const greenValues: number[] = [];
     built.group.traverse((object) => {
       if (!(object instanceof THREE.Mesh) || !object.name.endsWith("-solid")) return;
       const positions = object.geometry.getAttribute("position") as THREE.BufferAttribute;
+      const colors = object.geometry.getAttribute("color") as THREE.BufferAttribute;
       for (let i = 0; i < positions.count; i += 1) {
-        if (Math.abs(positions.getY(i) - 0.024) > 1e-5) continue;
-        stripeVertices += 1;
-        stripeZs.add(Math.round(positions.getZ(i) * 1000) / 1000);
+        const x = positions.getX(i);
+        const y = positions.getY(i);
+        const z = positions.getZ(i);
+        if (Math.abs(y - 0.024) <= 1e-5) ribbonVertices += 1;
+        if (Math.abs(y) > 1e-5 || x <= 291 || x >= 349 || z <= 321 || z >= 579) continue;
+        capVertices += 1;
+        greenValues.push(colors.getY(i));
       }
     });
-    const ordered = [...stripeZs].sort((a, b) => a - b);
-    let maxGap = 0;
-    for (let i = 1; i < ordered.length; i += 1) maxGap = Math.max(maxGap, ordered[i]! - ordered[i - 1]!);
-    expect(stripeVertices).toBeGreaterThan(100);
-    expect(maxGap).toBeLessThanOrEqual(10.001);
+
+    expect(ribbonVertices).toBe(0);
+    expect(capVertices).toBeGreaterThan(1800);
+    const minGreen = Math.min(...greenValues);
+    const maxGreen = Math.max(...greenValues);
+    expect(maxGreen - minGreen).toBeGreaterThan(0.015);
+    expect(maxGreen / minGreen).toBeLessThan(1.17);
     materials.dispose();
   });
 

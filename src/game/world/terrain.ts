@@ -86,6 +86,19 @@ type CapVertex = readonly [x: number, z: number];
 
 const UNIT_TINT: CapTint = [1, 1, 1];
 
+function naturalGroundTint(x: number, z: number): CapTint {
+  const macro = valueNoise2(x * 0.006 + 3.1, z * 0.006 - 8.2);
+  const middle = valueNoise2(x * 0.017 - 5.4, z * 0.017 + 2.6);
+  const clump = valueNoise2(x * 0.047 - 2.9, z * 0.047 + 7.6);
+  const dry = Math.max(0, valueNoise2(x * 0.009 + 14.8, z * 0.009 - 4.4) - 0.58) * 1.5;
+  const shared = (macro - 0.5) * 0.11 + (middle - 0.5) * 0.055 + (clump - 0.5) * 0.018;
+  return [
+    0.975 + shared + dry * 0.095,
+    0.99 + shared * 0.82 + dry * 0.025,
+    0.945 + shared * 0.65 - dry * 0.06,
+  ];
+}
+
 function pushCapTriangle(
   sink: GeometrySink,
   a: CapVertex,
@@ -129,28 +142,29 @@ function subdivideCapTriangle(
   bl: number,
   tint: ((x: number, z: number) => CapTint) | undefined,
   maxEdge: number,
+  maxDepth: number,
   depth: number,
 ): void {
   const ab = Math.hypot(b[0] - a[0], b[1] - a[1]);
   const bc = Math.hypot(c[0] - b[0], c[1] - b[1]);
   const ca = Math.hypot(a[0] - c[0], a[1] - c[1]);
   const longest = Math.max(ab, bc, ca);
-  if (longest <= maxEdge || depth >= 7) {
+  if (longest <= maxEdge || depth >= maxDepth) {
     pushCapTriangle(sink, a, b, c, y, r, g, bl, tint);
     return;
   }
   if (ab >= bc && ab >= ca) {
     const mid: CapVertex = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    subdivideCapTriangle(sink, a, mid, c, y, r, g, bl, tint, maxEdge, depth + 1);
-    subdivideCapTriangle(sink, mid, b, c, y, r, g, bl, tint, maxEdge, depth + 1);
+    subdivideCapTriangle(sink, a, mid, c, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1);
+    subdivideCapTriangle(sink, mid, b, c, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1);
   } else if (bc >= ca) {
     const mid: CapVertex = [(b[0] + c[0]) / 2, (b[1] + c[1]) / 2];
-    subdivideCapTriangle(sink, a, b, mid, y, r, g, bl, tint, maxEdge, depth + 1);
-    subdivideCapTriangle(sink, a, mid, c, y, r, g, bl, tint, maxEdge, depth + 1);
+    subdivideCapTriangle(sink, a, b, mid, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1);
+    subdivideCapTriangle(sink, a, mid, c, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1);
   } else {
     const mid: CapVertex = [(c[0] + a[0]) / 2, (c[1] + a[1]) / 2];
-    subdivideCapTriangle(sink, a, b, mid, y, r, g, bl, tint, maxEdge, depth + 1);
-    subdivideCapTriangle(sink, mid, b, c, y, r, g, bl, tint, maxEdge, depth + 1);
+    subdivideCapTriangle(sink, a, b, mid, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1);
+    subdivideCapTriangle(sink, mid, b, c, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1);
   }
 }
 
@@ -183,6 +197,7 @@ function pushShadedPolygonCapTo(
   sinkFor: SinkResolver,
   tint?: (cx: number, cz: number) => CapTint,
   maxEdge = 24,
+  maxDepth = 7,
 ): void {
   const outer = ensureCCW(outline);
   const flat: number[] = [];
@@ -206,7 +221,7 @@ function pushShadedPolygonCapTo(
     const c: CapVertex = [flat[ic]!, flat[ic + 1]!];
     const cx = (a[0] + b[0] + c[0]) / 3;
     const cz = (a[1] + b[1] + c[1]) / 3;
-    subdivideCapTriangle(sinkFor(cx, cz), a, b, c, y, r, g, bl, tint, maxEdge, 0);
+    subdivideCapTriangle(sinkFor(cx, cz), a, b, c, y, r, g, bl, tint, maxEdge, maxDepth, 0);
   }
 }
 
@@ -410,7 +425,8 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
         color,
         (x, z) => trackSink(x, z, slot),
         areaTint(area, designedLawn ? lawnPanels : null),
-        designedLawn ? 6 : capDetailSize(area.kind),
+        designedLawn ? 3.8 : capDetailSize(area.kind),
+        designedLawn ? 9 : 7,
       );
     }
     if (area.kind === "water") {
@@ -420,10 +436,6 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
       const perimeter = densifyPolyline([...outline, outline[0]!], terrain);
       pushFlatRibbonTo(perimeter, 0.24, y + 0.018, PATH_EDGE, solidSink, (hashString(area.id) % 457) + 1);
     }
-  }
-
-  if (lawnPanels) {
-    emitLawnMowStripes(lawnPanels, solidSink, terrain);
   }
 
   let explicitColonnades = false;
@@ -615,15 +627,9 @@ function clipPolylineOutsideMasks(points: readonly Vec2[], masks: readonly Surfa
   return runs;
 }
 
-interface AxisRingPoint {
-  t: number;
-  l: number;
-}
-
 interface LawnPanelLayout {
   axis: LawnAxis;
   areaId: string;
-  ring: AxisRingPoint[];
   breaks: number[];
   minT: number;
   maxT: number;
@@ -631,19 +637,17 @@ interface LawnPanelLayout {
   maxL: number;
 }
 
-function findLawnPanelLayout(world: WorldSnapshot, axis: LawnAxis): LawnPanelLayout | null {
+export function findLawnPanelLayout(world: WorldSnapshot, axis: LawnAxis): LawnPanelLayout | null {
   const areaId = findLawnArea(world, axis);
   if (!areaId) return null;
   const area = world.areas.find((candidate) => candidate.id === areaId);
   if (!area) return null;
-  const ring: AxisRingPoint[] = [];
   let minT = Infinity;
   let maxT = -Infinity;
   let minL = Infinity;
   let maxL = -Infinity;
   for (const p of area.outline) {
     const c = axisCoords(axis, p[0], p[1]);
-    ring.push(c);
     minT = Math.min(minT, c.t);
     maxT = Math.max(maxT, c.t);
     minL = Math.min(minL, c.l);
@@ -681,7 +685,7 @@ function findLawnPanelLayout(world: WorldSnapshot, axis: LawnAxis): LawnPanelLay
       breaks.push(candidate);
     }
   }
-  return { axis, areaId, ring, breaks, minT, maxT, minL, maxL };
+  return { axis, areaId, breaks, minT, maxT, minL, maxL };
 }
 
 function lawnPanelIndex(layout: LawnPanelLayout, t: number): number {
@@ -690,32 +694,47 @@ function lawnPanelIndex(layout: LawnPanelLayout, t: number): number {
   return index;
 }
 
+function smoothstep(edge0: number, edge1: number, value: number): number {
+  const t = Math.max(0, Math.min(1, (value - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
 /** Per-vertex color variation for area caps; `layout` enables Lawn panel separation. */
 function areaTint(area: WorldArea, layout: LawnPanelLayout | null): ((cx: number, cz: number) => CapTint) | undefined {
   if (layout) {
     return (cx, cz) => {
       const c = axisCoords(layout.axis, cx, cz);
       const panel = lawnPanelIndex(layout, c.t);
-      const panelTone = panel % 2 === 0 ? 1.012 : 0.99;
-      const broad = valueNoise2(cx * 0.024 + 4.7, cz * 0.024 - 2.1);
-      const middle = valueNoise2(cx * 0.071 - 3.2, cz * 0.071 + 6.8);
-      const fine = valueNoise2(cx * 0.14 - 1.3, cz * 0.14 + 8.4);
+      const laneWidth = 5.4;
+      const lane = (c.l - layout.minL) / laneWidth + (panel % 2) * 0.5;
+      const laneIndex = Math.floor(lane);
+      const phase = lane - laneIndex;
+      const centerWeight = smoothstep(0.04, 0.2, phase) * (1 - smoothstep(0.8, 0.96, phase));
+      const lightPass = ((laneIndex % 2) + 2) % 2 === 0;
+      const stripeTone = 1 + (lightPass ? 0.046 : -0.036) * centerWeight;
+      const macro = valueNoise2(cx * 0.012 + 4.7, cz * 0.012 - 2.1);
+      const clump = valueNoise2(cx * 0.041 - 3.2, cz * 0.041 + 6.8);
+      const fine = valueNoise2(cx * 0.118 - 1.3, cz * 0.118 + 8.4);
+      const dry = Math.max(0, valueNoise2(cx * 0.016 + 19.1, cz * 0.016 - 7.3) - 0.58) * 1.1;
+      const shared = (macro - 0.5) * 0.058 + (clump - 0.5) * 0.026 + (fine - 0.5) * 0.01;
       return [
-        (0.92 + broad * 0.075 + middle * 0.035 + fine * 0.018) * panelTone,
-        (0.95 + broad * 0.06 + middle * 0.038 + fine * 0.022) * panelTone,
-        (0.89 + broad * 0.052 + middle * 0.028 + fine * 0.016) * panelTone,
+        (0.985 + shared + dry * 0.07) * stripeTone,
+        (0.995 + shared * 0.78 + dry * 0.018) * stripeTone,
+        (0.955 + shared * 0.62 - dry * 0.045) * stripeTone,
       ];
     };
   }
   if (area.kind === "grass" || area.kind === "sports") {
     return (cx, cz) => {
-      const broad = valueNoise2(cx * 0.035 + 4.7, cz * 0.035 - 2.1);
-      const fine = valueNoise2(cx * 0.16 - 1.3, cz * 0.16 + 8.4);
-      const dry = Math.max(0, valueNoise2(cx * 0.022 + 19.1, cz * 0.022 - 7.3) - 0.56) * 2.2;
+      const macro = valueNoise2(cx * 0.014 + 4.7, cz * 0.014 - 2.1);
+      const clump = valueNoise2(cx * 0.045 - 3.2, cz * 0.045 + 6.8);
+      const fine = valueNoise2(cx * 0.12 - 1.3, cz * 0.12 + 8.4);
+      const dry = Math.max(0, valueNoise2(cx * 0.018 + 19.1, cz * 0.018 - 7.3) - 0.57) * 1.35;
+      const shared = (macro - 0.5) * 0.105 + (clump - 0.5) * 0.045 + (fine - 0.5) * 0.016;
       return [
-        0.9 + broad * 0.1 + fine * 0.04 + dry * 0.13,
-        0.94 + broad * 0.075 + fine * 0.045 + dry * 0.04,
-        0.86 + broad * 0.07 + fine * 0.03 - dry * 0.08,
+        0.955 + shared + dry * 0.1,
+        0.975 + shared * 0.8 + dry * 0.025,
+        0.915 + shared * 0.65 - dry * 0.06,
       ];
     };
   }
@@ -743,62 +762,6 @@ function areaTint(area: WorldArea, layout: LawnPanelLayout | null): ((cx: number
     };
   }
   return undefined;
-}
-
-function lawnLateralBounds(layout: LawnPanelLayout, t: number): [number, number] {
-  let minL = Infinity;
-  let maxL = -Infinity;
-  let found = false;
-  for (let i = 0; i < layout.ring.length; i += 1) {
-    const a = layout.ring[i]!;
-    const b = layout.ring[(i + 1) % layout.ring.length]!;
-    const span = b.t - a.t;
-    if (Math.abs(span) < 1e-8) continue;
-    const f = (t - a.t) / span;
-    if (f < -1e-7 || f > 1 + 1e-7) continue;
-    const l = a.l + (b.l - a.l) * f;
-    minL = Math.min(minL, l);
-    maxL = Math.max(maxL, l);
-    found = true;
-  }
-  if (!found) return [layout.minL, layout.maxL];
-  return [minL, maxL];
-}
-
-function lawnStripePoint(layout: LawnPanelLayout, t: number, fraction: number): Vec2 {
-  const [minL, maxL] = lawnLateralBounds(layout, t);
-  const inset = 1.15;
-  const l0 = minL + inset;
-  const l1 = maxL - inset;
-  return axisPoint(layout.axis, t, l0 + (l1 - l0) * fraction);
-}
-
-function emitLawnMowStripes(layout: LawnPanelLayout, sinkFor: (x: number, z: number) => GeometrySink, terrain: TerrainSampler): void {
-  const panelBounds = [layout.minT + 1.2, ...layout.breaks, layout.maxT - 1.2];
-  for (let panel = 0; panel < panelBounds.length - 1; panel += 1) {
-    let t0 = panelBounds[panel]!;
-    let t1 = panelBounds[panel + 1]!;
-    if (panel > 0) t0 += 1.35;
-    if (panel < panelBounds.length - 2) t1 -= 1.35;
-    if (t1 - t0 < 7) continue;
-    const [midMinL, midMaxL] = lawnLateralBounds(layout, (t0 + t1) / 2);
-    const width = Math.max(20, midMaxL - midMinL - 2.3);
-    const stripeCount = Math.max(8, Math.min(16, Math.round(width / 4.6)));
-    const parity = panel % 2;
-    for (let stripe = 0; stripe < stripeCount; stripe += 1) {
-      const f0 = stripe / stripeCount + 0.006;
-      const f1 = Math.min((stripe + 0.96) / stripeCount, 0.994);
-      const centerF = (f0 + f1) / 2;
-      const stripeWidth = Math.max(1.2, width * (f1 - f0));
-      const lightPass = stripe % 2 === parity;
-      const stripeTint = lightPass ? 1.042 : 0.958;
-      const controls: Vec2[] = [];
-      for (let t = t0; t < t1 - 1e-6; t += 10) controls.push(lawnStripePoint(layout, t, centerF));
-      controls.push(lawnStripePoint(layout, t1, centerF));
-      const points = densifyPolyline(controls, terrain, 10, 0.025, 2.5);
-      pushFlatRibbonTo(points, stripeWidth, 0.024, GRASS_DARK, sinkFor, panel * 197 + stripe * 23 + 11, stripeTint);
-    }
-  }
 }
 
 function isCentralLawnPath(line: WorldLine, axis: LawnAxis): boolean {
@@ -930,12 +893,10 @@ function buildBaseGround(world: WorldSnapshot, group: THREE.Group, materials: Wo
       positions[offset + 1] = terrain.sampleHeight(x, z) - 0.55;
       positions[offset + 2] = z;
       normals[offset + 1] = 1;
-      const macro = valueNoise2(x * 0.006 + 3.1, z * 0.006 - 8.2);
-      const middle = valueNoise2(x * 0.017 - 5.4, z * 0.017 + 2.6);
-      const dry = Math.max(0, valueNoise2(x * 0.009 + 14.8, z * 0.009 - 4.4) - 0.58) * 1.5;
-      colors[offset] = baseR * (0.92 + macro * 0.1 + middle * 0.04 + dry * 0.08);
-      colors[offset + 1] = baseG * (0.94 + macro * 0.075 + middle * 0.045 + dry * 0.025);
-      colors[offset + 2] = baseB * (0.91 + macro * 0.065 + middle * 0.032 - dry * 0.05);
+      const tint = naturalGroundTint(x, z);
+      colors[offset] = baseR * tint[0];
+      colors[offset + 1] = baseG * tint[1];
+      colors[offset + 2] = baseB * tint[2];
     }
   }
 
@@ -1103,12 +1064,10 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
   };
   const writeColor = (x: number, z: number, cover: 0 | 1 | 2, offset: number, colors: number[]): void => {
     const rgb = cover === 2 ? woodRGB : cover === 1 ? grassRGB : baseRGB;
-    const macro = valueNoise2(x * 0.006 + 3.1, z * 0.006 - 8.2);
-    const middle = valueNoise2(x * 0.017 - 5.4, z * 0.017 + 2.6);
-    const dry = Math.max(0, valueNoise2(x * 0.009 + 14.8, z * 0.009 - 4.4) - 0.58) * 1.5;
-    colors[offset] = rgb[0] * (0.92 + macro * 0.1 + middle * 0.04 + dry * 0.08);
-    colors[offset + 1] = rgb[1] * (0.94 + macro * 0.075 + middle * 0.045 + dry * 0.025);
-    colors[offset + 2] = rgb[2] * (0.91 + macro * 0.065 + middle * 0.032 - dry * 0.05);
+    const tint = naturalGroundTint(x, z);
+    colors[offset] = rgb[0] * tint[0];
+    colors[offset + 1] = rgb[1] * tint[1];
+    colors[offset + 2] = rgb[2] * tint[2];
   };
 
   for (let tz = 0; tz < grid.rows - 1; tz += HEIGHTFIELD_TILE_CELLS) {

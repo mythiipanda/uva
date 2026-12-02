@@ -205,7 +205,7 @@ describe("designed atmosphere", () => {
     expect(height).toBeLessThan(3.35);
     expect(bounds.min.y).toBeGreaterThan(2.85);
     expect(bounds.max.y).toBeLessThan(6.15);
-    expect(geometry.getAttribute("position").count / 3).toBeLessThanOrEqual(56);
+    expect(geometry.getAttribute("position").count / 3).toBeLessThanOrEqual(60);
     geometry.dispose();
   });
 

@@ -35,12 +35,12 @@ export const LAMP_DARK = 0x2c2f36;
 export const BENCH_WOOD = 0x8a6a45;
 
 export const AUTUMN_FOLIAGE = {
-  redMaple: 0x983b2a,
-  scarletOak: 0x9f5129,
-  russetOak: 0x8f5c2e,
-  amberMaple: 0xbd772d,
-  goldHickory: 0xc49a42,
-  lingeringGreen: 0x687641,
+  redMaple: 0xb64a32,
+  scarletOak: 0xbb5c2b,
+  russetOak: 0xaa6832,
+  amberMaple: 0xca812f,
+  goldHickory: 0xc99a42,
+  lingeringGreen: 0x6d7342,
 } as const;
 
 export const SKY_PRESETS = {

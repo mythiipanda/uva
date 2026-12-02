@@ -4,7 +4,8 @@ import { createWorldMaterials } from "../src/game/render/materials";
 import { colorRGB, createSink } from "../src/game/render/merge";
 import { ChunkBuilder } from "../src/game/world/chunks";
 import { pushDashedRibbonTo, pushFlatRibbonTo } from "../src/game/world/ribbons";
-import { buildTerrain } from "../src/game/world/terrain";
+import { lawnAxis } from "../src/game/world/lawn";
+import { buildTerrain, findLawnPanelLayout } from "../src/game/world/terrain";
 import type { WorldSnapshot } from "../src/types/world";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 
@@ -221,14 +222,17 @@ describe("ground cover realism", () => {
       { id: "crossing-b", points: [[-35, -160], [35, -160]], kind: "path", width: 2 },
     );
     const ground = buildGround(world);
-    const stripeVertices = verticesAtY(solidVertices(ground.built.group), 0.024);
+    const axis = lawnAxis(world);
+    expect(axis).not.toBeNull();
+    const layout = findLawnPanelLayout(world, axis!);
+    expect(layout?.areaId).toBe("the-lawn");
+    expect(layout?.breaks.length).toBe(2);
+    expect(Math.abs(layout!.breaks[0]! - 80)).toBeLessThan(1.5);
+    expect(Math.abs(layout!.breaks[1]! - 160)).toBeLessThan(1.5);
 
-    expect(stripeVertices.length).toBeGreaterThan(20);
-    for (const z of [-80, -160]) {
-      for (const vertex of stripeVertices) {
-        expect(Math.abs(vertex.z - z)).toBeGreaterThan(1.1);
-      }
-    }
+    const vertices = solidVertices(ground.built.group);
+    expect(verticesAtY(vertices, 0.024)).toHaveLength(0);
+    expect(vertices.filter((vertex) => Math.abs(vertex.y) < 0.0002 && Math.abs(vertex.x) < 29 && vertex.z < -21 && vertex.z > -279).length).toBeGreaterThan(300);
     ground.dispose();
   });
 
