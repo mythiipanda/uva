@@ -1,0 +1,198 @@
+import * as THREE from "three";
+import { describe, expect, it } from "vitest";
+import { AUTUMN_FOLIAGE, BRICK, GRASS, PATH, SKY_PRESETS } from "../src/game/materials/palette";
+import { applyStylizedLighting, ATMOSPHERE_UNIFORMS, createWorldMaterials } from "../src/game/render/materials";
+import { SkyRig } from "../src/game/world/sky";
+import { buildCanopyGeometry, buildVegetation, canopyColor } from "../src/game/world/vegetation";
+import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
+
+type FakeShader = {
+  uniforms: Record<string, unknown>;
+  vertexShader: string;
+  fragmentShader: string;
+};
+
+function compileForTest(material: THREE.MeshLambertMaterial, shader: FakeShader): void {
+  (material.onBeforeCompile as unknown as (parameters: FakeShader, renderer: null) => void)(shader, null);
+}
+
+function hslOf(color: THREE.Color): { h: number; s: number; l: number } {
+  const hsl = { h: 0, s: 0, l: 0 };
+  color.getHSL(hsl);
+  return hsl;
+}
+
+function findSun(rig: SkyRig): THREE.DirectionalLight {
+  let sun: THREE.DirectionalLight | undefined;
+  rig.group.traverse((object) => {
+    if (!sun && object instanceof THREE.DirectionalLight && object.shadow.mapSize.x === 2048) sun = object;
+  });
+  if (!sun) throw new Error("missing sun");
+  return sun;
+}
+
+function firstCanopyScale(treeCount: number): THREE.Vector3 {
+  const world = emptyWorldSnapshot();
+  world.points.push({ id: "tree-center", position: [0, 0], kind: "tree" });
+  for (let i = 1; i < treeCount; i += 1) {
+    world.points.push({ id: `tree-neighbor-${i}`, position: [(i % 4) * 7 - 10, Math.floor(i / 4) * 7 - 5], kind: "tree" });
+  }
+  const vegetation = buildVegetation(world);
+  let canopies: THREE.InstancedMesh | undefined;
+  vegetation.group.traverse((object) => {
+    if (!canopies && object.name.startsWith("tree-canopies") && object instanceof THREE.InstancedMesh) canopies = object;
+  });
+  if (!canopies) throw new Error("missing canopy instances");
+  const matrix = new THREE.Matrix4();
+  const position = new THREE.Vector3();
+  const quaternion = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  canopies.getMatrixAt(0, matrix);
+  matrix.decompose(position, quaternion, scale);
+  vegetation.dispose();
+  return scale;
+}
+
+describe("designed atmosphere", () => {
+  it("keeps the material palette aligned to the UVA design language", () => {
+    expect(BRICK).toBe(0x9c4a36);
+    expect(GRASS).toBe(0x6f9a4a);
+    expect(PATH).toBe(0xb9b2a4);
+
+    const nightSky = new THREE.Color(SKY_PRESETS.night.sky);
+    expect(nightSky.b).toBeGreaterThan(nightSky.r * 1.8);
+    expect(SKY_PRESETS.night.sky).not.toBe(0);
+    const daySun = new THREE.Color(SKY_PRESETS.day.sun);
+    expect(daySun.r).toBeGreaterThan(daySun.g);
+    expect(daySun.g).toBeGreaterThan(daySun.b);
+
+    for (const hex of Object.values(AUTUMN_FOLIAGE)) {
+      const hsl = hslOf(new THREE.Color(hex));
+      expect(hsl.s).toBeLessThan(0.95);
+      expect(hsl.l).toBeGreaterThan(0.1);
+      expect(hsl.l).toBeLessThan(0.36);
+    }
+  });
+
+  it("injects hue-preserving two-tone lighting and directional aerial perspective", () => {
+    const material = new THREE.MeshLambertMaterial();
+    applyStylizedLighting(material);
+    const shader: FakeShader = {
+      uniforms: {},
+      vertexShader: "#define LAMBERT\n#include <project_vertex>",
+      fragmentShader: [
+        "#define LAMBERT",
+        "#include <lights_lambert_pars_fragment>",
+        "vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;",
+        "#include <fog_fragment>",
+      ].join("\n"),
+    };
+
+    compileForTest(material, shader);
+
+    expect(shader.vertexShader).toContain("varying vec3 vUvaWorldPosition");
+    expect(shader.fragmentShader).toContain("smoothstep( -0.035, 0.105, dotNL )");
+    expect(shader.fragmentShader).toContain("uvaAlbedoHue");
+    expect(shader.fragmentShader).toContain("uvaHorizonAway");
+    expect(shader.fragmentShader).toContain("1.0 - exp(-uvaFogDensity * uvaFogDensity * uvaDistance * uvaDistance)");
+    expect(shader.fragmentShader).toContain("uvaFogDesat * uvaFogFactor");
+    expect(shader.uniforms.uvaHorizonAway).toBe(ATMOSPHERE_UNIFORMS.horizonAway);
+    material.dispose();
+  });
+
+  it("keeps water shimmer on cheap triangle waves rather than sine hashes", () => {
+    const materials = createWorldMaterials();
+    const shader: FakeShader = {
+      uniforms: {},
+      vertexShader: THREE.ShaderLib.lambert.vertexShader,
+      fragmentShader: THREE.ShaderLib.lambert.fragmentShader,
+    };
+    compileForTest(materials.water, shader);
+    expect(shader.fragmentShader).toContain("uvaWaveA");
+    expect(shader.fragmentShader).toContain("fract(");
+    expect(shader.fragmentShader).not.toContain("sin(");
+    materials.dispose();
+  });
+
+  it("uses exponential fog shared with the sky and sun-warmed horizon uniforms", () => {
+    const scene = new THREE.Scene();
+    const rig = new SkyRig({ scene, fogNear: 300, fogFar: 2000 });
+    const sun = findSun(rig);
+
+    rig.setTimeOfDay(9);
+    expect(sun.position.x).toBeGreaterThan(0);
+    expect(sun.position.z).toBeGreaterThan(0);
+    rig.setTimeOfDay(15);
+    expect(sun.position.x).toBeLessThan(0);
+    expect(sun.position.z).toBeGreaterThan(0);
+
+    rig.setTimeOfDay(12);
+    expect(scene.fog).toBeInstanceOf(THREE.FogExp2);
+    const dayFog = scene.fog as THREE.FogExp2;
+    const dayDensity = dayFog.density;
+    expect(dayDensity).toBeGreaterThan(0.00015);
+    expect(dayDensity).toBeLessThan(0.001);
+    expect(ATMOSPHERE_UNIFORMS.fogDensity.value).toBeCloseTo(dayDensity, 8);
+    expect(ATMOSPHERE_UNIFORMS.horizonAway.value.getHex()).not.toBe(
+      ATMOSPHERE_UNIFORMS.horizonSun.value.getHex(),
+    );
+
+    rig.setTimeOfDay(17.8);
+    expect((scene.fog as THREE.FogExp2).density).toBeGreaterThan(dayDensity);
+    expect(rig.nightAmount).toBeLessThan(0.25);
+    rig.setTimeOfDay(0);
+    expect(rig.nightAmount).toBeGreaterThan(0.9);
+    rig.dispose();
+    expect(scene.fog).toBeNull();
+  });
+
+  it("gives autumn crowns muted, continuous grove colors instead of neon per-tree noise", () => {
+    const nearA = new THREE.Color();
+    const nearB = new THREE.Color();
+    const far = new THREE.Color();
+    canopyColor({ id: "tree-a", position: [0, 0], kind: "tree" }, "autumn", nearA);
+    canopyColor({ id: "tree-b", position: [2, 0], kind: "tree" }, "autumn", nearB);
+    canopyColor({ id: "tree-c", position: [300, 300], kind: "tree" }, "autumn", far);
+
+    const nearAHsl = hslOf(nearA);
+    const nearBHsl = hslOf(nearB);
+    const farHsl = hslOf(far);
+    const nearHueDelta = Math.abs(nearAHsl.h - nearBHsl.h);
+    const farHueDelta = Math.abs(nearAHsl.h - farHsl.h);
+    expect(nearHueDelta).toBeLessThan(0.015);
+    expect(farHueDelta).toBeGreaterThan(nearHueDelta + 0.015);
+    expect(nearAHsl.s).toBeLessThan(0.75);
+    expect(nearAHsl.l).toBeGreaterThan(0.14);
+    expect(nearAHsl.l).toBeLessThan(0.36);
+
+    const repeat = new THREE.Color();
+    canopyColor({ id: "tree-a", position: [0, 0], kind: "tree" }, "autumn", repeat);
+    expect(repeat.getHex()).toBe(nearA.getHex());
+  });
+
+  it("makes open-grown crowns broader and grove crowns more upright", () => {
+    const open = firstCanopyScale(1);
+    const grove = firstCanopyScale(10);
+    const openSpread = open.x / open.y;
+    const groveSpread = grove.x / grove.y;
+    expect(openSpread).toBeGreaterThan(groveSpread + 0.2);
+    expect(grove.y).toBeGreaterThan(open.y * 0.82);
+  });
+
+  it("paints value variation into low-poly crown geometry", () => {
+    const geometry = buildCanopyGeometry();
+    const colorAttribute = geometry.getAttribute("color");
+    expect(colorAttribute).toBeInstanceOf(THREE.BufferAttribute);
+    expect(colorAttribute.count).toBeGreaterThan(20);
+
+    let minimum = 1;
+    let maximum = 0;
+    for (let i = 0; i < colorAttribute.count; i += 1) {
+      minimum = Math.min(minimum, colorAttribute.getX(i));
+      maximum = Math.max(maximum, colorAttribute.getX(i));
+    }
+    expect(maximum - minimum).toBeGreaterThan(0.18);
+    expect(minimum).toBeGreaterThan(0.35);
+    geometry.dispose();
+  });
+});

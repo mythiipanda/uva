@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import type { Season } from "@/types/game";
 import type { WorldSnapshot } from "@/types/world";
+import { AUTUMN_FOLIAGE } from "../materials/palette";
 import { applyStylizedLighting } from "../render/materials";
-import { hashString, mulberry32, simplifyRing } from "./geo";
+import { hashString, mulberry32, pointInPolygon, simplifyRing, valueNoise2 } from "./geo";
 import { axisCoords, lawnAxis } from "./lawn";
 import { polygonArea, samplePolygonUniform } from "./scatter";
 
@@ -12,8 +13,8 @@ export interface GroundCoverSystem {
   dispose(): void;
 }
 
-const TUFT_TARGET = 1450;
-const LEAF_TARGET = 1050;
+const TUFT_TARGET = 980;
+const LEAF_TARGET = 720;
 
 const scratchMatrix = new THREE.Matrix4();
 const scratchPos = new THREE.Vector3();
@@ -85,17 +86,30 @@ function isCoreGrassPosition(axis: ReturnType<typeof lawnAxis>, x: number, z: nu
 }
 
 function grassColor(season: Season, a: number, b: number, out: THREE.Color): void {
-  if (season === "spring") out.setHSL(0.25 + a * 0.055, 0.46 + b * 0.16, 0.32 + a * 0.12);
-  else if (season === "summer") out.setHSL(0.285 + a * 0.045, 0.42 + b * 0.17, 0.28 + a * 0.1);
-  else if (season === "autumn") out.setHSL(0.16 + a * 0.065, 0.34 + b * 0.18, 0.3 + a * 0.11);
-  else out.setHSL(0.11 + a * 0.035, 0.17 + b * 0.08, 0.29 + a * 0.08);
+  if (season === "spring") out.setHSL(0.25 + a * 0.045, 0.38 + b * 0.12, 0.19 + a * 0.08);
+  else if (season === "summer") out.setHSL(0.285 + a * 0.04, 0.34 + b * 0.12, 0.16 + a * 0.07);
+  else if (season === "autumn") out.setHSL(0.15 + a * 0.055, 0.28 + b * 0.12, 0.18 + a * 0.07);
+  else out.setHSL(0.1 + a * 0.03, 0.14 + b * 0.06, 0.18 + a * 0.06);
 }
 
 function leafColor(season: Season, a: number, b: number, out: THREE.Color): void {
-  if (season === "winter") out.setHSL(0.065 + a * 0.025, 0.28 + b * 0.12, 0.19 + a * 0.08);
-  else if (a < 0.16) out.setHSL(0.97 + b * 0.025, 0.52 + a * 0.8, 0.3 + b * 0.12);
-  else if (a < 0.62) out.setHSL(0.055 + b * 0.035, 0.66 + a * 0.2, 0.35 + b * 0.13);
-  else out.setHSL(0.12 + b * 0.035, 0.6 + a * 0.18, 0.38 + b * 0.12);
+  if (season === "winter") {
+    out.setHex(0x594330);
+    out.offsetHSL((b - 0.5) * 0.012, (a - 0.5) * 0.05, (a - 0.5) * 0.04);
+    return;
+  }
+  const base =
+    a < 0.1
+      ? AUTUMN_FOLIAGE.redMaple
+      : a < 0.3
+        ? AUTUMN_FOLIAGE.scarletOak
+        : a < 0.65
+          ? AUTUMN_FOLIAGE.russetOak
+          : a < 0.87
+            ? AUTUMN_FOLIAGE.amberMaple
+            : AUTUMN_FOLIAGE.goldHickory;
+  out.setHex(base);
+  out.offsetHSL((b - 0.5) * 0.018, (a - 0.5) * 0.08, (b - 0.5) * 0.05);
 }
 
 function writeInstanceColors(mesh: THREE.InstancedMesh, entries: CoverEntry[], season: Season, leaf: boolean): void {
@@ -133,17 +147,28 @@ function collectGrassEntries(world: WorldSnapshot): CoverEntry[] {
   for (const candidate of candidates) {
     const count = Math.max(3, Math.floor((candidate.size / totalSize) * TUFT_TARGET));
     const simplified = simplifyRing(candidate.area.outline, 0.75);
-    const samples = samplePolygonUniform(simplified, count, hashString(candidate.area.id));
+    const centerCount = Math.max(1, Math.ceil(count / 6));
+    const centers = samplePolygonUniform(simplified, centerCount, hashString(candidate.area.id));
     const rng = mulberry32(hashString(candidate.area.id) ^ 0x9e3779b9);
-    for (const sample of samples) {
-      entries.push({
-        x: sample[0],
-        z: sample[1],
-        seed: Math.floor(rng() * 0xffffffff),
-        scale: 0.72 + rng() * 0.88,
-        yaw: rng() * Math.PI * 2,
-      });
-      if (entries.length >= TUFT_TARGET) return entries;
+    for (const center of centers) {
+      const patch = valueNoise2(center[0] * 0.045 + 1.7, center[1] * 0.045 - 4.2);
+      const clumpCount = Math.min(count, 2 + Math.floor(rng() * 3 + patch * 4));
+      const clumpRadius = 0.65 + rng() * 1.65;
+      for (let i = 0; i < clumpCount; i += 1) {
+        const angle = rng() * Math.PI * 2;
+        const radius = clumpRadius * Math.sqrt(rng());
+        const x = center[0] + Math.cos(angle) * radius;
+        const z = center[1] + Math.sin(angle) * radius;
+        if (!pointInPolygon(x, z, simplified)) continue;
+        entries.push({
+          x,
+          z,
+          seed: Math.floor(rng() * 0xffffffff),
+          scale: 0.42 + rng() * 0.48,
+          yaw: rng() * Math.PI * 2,
+        });
+        if (entries.length >= TUFT_TARGET) return entries;
+      }
     }
   }
   return entries;
@@ -158,7 +183,7 @@ function collectLeafEntries(world: WorldSnapshot): CoverEntry[] {
     const drops = 1 + Math.floor(rng() * 3);
     for (let i = 0; i < drops; i += 1) {
       const angle = rng() * Math.PI * 2;
-      const radius = 0.35 + rng() * 2.5;
+      const radius = 0.45 + Math.pow(rng(), 0.72) * 4.4;
       entries.push({
         x: tree.position[0] + Math.cos(angle) * radius,
         z: tree.position[1] + Math.sin(angle) * radius,

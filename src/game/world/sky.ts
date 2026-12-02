@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { QualityLevel, Season } from "@/types/game";
 import { SKY_PRESETS, type SkyPresetName } from "../materials/palette";
+import { ATMOSPHERE_UNIFORMS } from "../render/materials";
 import { mulberry32 } from "./geo";
 
 export interface SkyRigOptions {
@@ -13,20 +14,29 @@ export interface SkyRigOptions {
 
 interface SkySample {
   sky: THREE.Color;
+  mid: THREE.Color;
   fog: THREE.Color;
+  horizonSun: THREE.Color;
   sunColor: THREE.Color;
   sunIntensity: number;
   hemi: number;
   ambient: number;
+  haze: number;
+  fogMax: number;
   night: number;
 }
 
-const PRESET_ORDER: { name: SkyPresetName; start: number; end: number }[] = [
-  { name: "night", start: 0, end: 5 },
-  { name: "dawn", start: 5, end: 8 },
-  { name: "day", start: 8, end: 17 },
-  { name: "sunset", start: 17, end: 20 },
-  { name: "night", start: 20, end: 24 },
+const SKY_KEYFRAMES: { hour: number; name: SkyPresetName }[] = [
+  { hour: 0, name: "night" },
+  { hour: 4.7, name: "night" },
+  { hour: 6.2, name: "dawn" },
+  { hour: 8, name: "morning" },
+  { hour: 11, name: "day" },
+  { hour: 15.5, name: "afternoon" },
+  { hour: 17.8, name: "sunset" },
+  { hour: 19.4, name: "dusk" },
+  { hour: 21.2, name: "night" },
+  { hour: 24, name: "night" },
 ];
 
 const SEASON_SUN_TILT: Record<Season, number> = {
@@ -42,7 +52,9 @@ export class SkyRig {
   private readonly domeMaterial: THREE.ShaderMaterial;
   private readonly domeUniforms: {
     topColor: { value: THREE.Color };
+    midColor: { value: THREE.Color };
     horizonColor: { value: THREE.Color };
+    horizonSunColor: { value: THREE.Color };
     sunDir: { value: THREE.Vector3 };
     glowColor: { value: THREE.Color };
     glowStrength: { value: number };
@@ -68,18 +80,22 @@ export class SkyRig {
   private readonly fogNear: number;
   private readonly fogFar: number;
   private readonly center: { x: number; z: number };
-  private fog: THREE.Fog | null = null;
+  private fog: THREE.FogExp2 | null = null;
   private timeHours = 15;
   private quality: QualityLevel = "high";
   private season: Season = "autumn";
   private shadows: boolean;
   private readonly sample: SkySample = {
     sky: new THREE.Color(),
+    mid: new THREE.Color(),
     fog: new THREE.Color(),
+    horizonSun: new THREE.Color(),
     sunColor: new THREE.Color(),
     sunIntensity: 0,
     hemi: 0,
     ambient: 0,
+    haze: 1,
+    fogMax: 0.82,
     night: 0,
   };
   private readonly tmpColorA = new THREE.Color();
@@ -99,14 +115,16 @@ export class SkyRig {
 
     if (this.boundScene) {
       this.previousFog = this.boundScene.fog;
-      this.fog = new THREE.Fog(SKY_PRESETS.day.fog, this.fogNear, this.fogFar);
+      this.fog = new THREE.FogExp2(SKY_PRESETS.day.fog, ATMOSPHERE_UNIFORMS.fogDensity.value);
       this.boundScene.fog = this.fog;
     }
 
     const domeGeometry = new THREE.SphereGeometry(760, 24, 12);
     this.domeUniforms = {
       topColor: { value: new THREE.Color(SKY_PRESETS.day.sky) },
+      midColor: { value: new THREE.Color(SKY_PRESETS.day.mid) },
       horizonColor: { value: new THREE.Color(SKY_PRESETS.day.fog) },
+      horizonSunColor: { value: new THREE.Color(SKY_PRESETS.day.horizonSun) },
       sunDir: { value: new THREE.Vector3(0, 1, 0) },
       glowColor: { value: new THREE.Color(0xffcf9e) },
       glowStrength: { value: 0 },
@@ -125,25 +143,36 @@ export class SkyRig {
       `,
       fragmentShader: /* glsl */ `
         uniform vec3 topColor;
+        uniform vec3 midColor;
         uniform vec3 horizonColor;
+        uniform vec3 horizonSunColor;
         uniform vec3 sunDir;
         uniform vec3 glowColor;
         uniform float glowStrength;
         varying vec3 vDir;
         void main() {
-          float h = clamp(vDir.y, -0.06, 1.0);
-          float blend = clamp(1.0 - h * 2.35, 0.0, 1.0);
-          blend = blend * blend * (3.0 - 2.0 * blend);
-          vec3 zenith = topColor * vec3(0.9, 0.95, 1.07);
-          vec3 col = mix(zenith, horizonColor, blend);
-          float sunAmount = max(dot(vDir, sunDir), 0.0);
-          float halo = pow(sunAmount, 18.0) * 0.24 + pow(sunAmount, 140.0) * 0.9 + pow(sunAmount, 900.0) * 1.8;
-          vec2 xz = vDir.xz;
-          vec2 sunXz = sunDir.xz;
-          float lateral = dot(xz / max(length(xz), 0.001), sunXz / max(length(sunXz), 0.001));
-          float lowSun = pow(max(lateral, 0.0), 2.6) * pow(1.0 - clamp(abs(vDir.y) * 3.2, 0.0, 1.0), 2.0);
-          col += glowColor * (halo + lowSun * 0.32) * glowStrength;
-          col += horizonColor * pow(1.0 - clamp(abs(vDir.y) * 4.0, 0.0, 1.0), 2.0) * 0.08;
+          vec3 d = normalize(vDir);
+          float h = clamp(d.y, -0.08, 1.0);
+          vec2 flatDir = d.xz;
+          float flatLength = max(length(flatDir), 0.0001);
+          vec2 sunFlat = sunDir.xz;
+          float sunFlatLength = max(length(sunFlat), 0.0001);
+          float lateral = dot(flatDir / flatLength, sunFlat / sunFlatLength);
+          float toSun = pow(max(lateral, 0.0), 3.5);
+          vec3 horizon = mix(horizonColor, horizonSunColor, toSun);
+          vec3 col;
+          if (h < 0.18) {
+            col = mix(horizon, midColor, smoothstep(-0.02, 0.18, h));
+          } else {
+            col = mix(midColor, topColor, smoothstep(0.18, 0.82, h));
+          }
+          float away = 0.5 - 0.5 * lateral;
+          col *= 1.0 - 0.09 * away * smoothstep(0.02, 0.52, h);
+          float sunAmount = max(dot(d, sunDir), 0.0);
+          float halo = pow(sunAmount, 9.0) * 0.18 + pow(sunAmount, 64.0) * 0.52;
+          float disc = smoothstep(0.99925, 0.99965, sunAmount) * 2.4;
+          col += glowColor * (halo + disc) * glowStrength;
+          col += horizon * pow(1.0 - clamp(abs(d.y) * 4.2, 0.0, 1.0), 2.0) * 0.055;
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -339,80 +368,99 @@ export class SkyRig {
     const b = SKY_PRESETS[presetB];
     const s = this.sample;
     s.sky.setHex(a.sky).lerp(this.tmpColorA.setHex(b.sky), t);
+    s.mid.setHex(a.mid).lerp(this.tmpColorA.setHex(b.mid), t);
     s.fog.setHex(a.fog).lerp(this.tmpColorA.setHex(b.fog), t);
+    s.horizonSun.setHex(a.horizonSun).lerp(this.tmpColorA.setHex(b.horizonSun), t);
     s.sunColor.setHex(a.sun).lerp(this.tmpColorA.setHex(b.sun), t);
     s.sunIntensity = a.sunIntensity + (b.sunIntensity - a.sunIntensity) * t;
     s.hemi = a.hemi + (b.hemi - a.hemi) * t;
     s.ambient = a.ambient + (b.ambient - a.ambient) * t;
+    s.haze = a.haze + (b.haze - a.haze) * t;
+    s.fogMax = a.fogMax + (b.fogMax - a.fogMax) * t;
+    s.night = a.night + (b.night - a.night) * t;
 
     const daylight = smoothstep(clamp01(Math.sin(((h - 6) / 12) * Math.PI)));
-    s.night = 1 - daylight;
 
     const tilt = SEASON_SUN_TILT[this.season];
     const sunAngle = ((h - 6) / 12) * Math.PI;
     const elevation = Math.sin(sunAngle) * tilt;
-    const azimuth = Math.PI * 0.85 - sunAngle * 0.35;
+    const hourAngle = (h - 12) * (Math.PI / 12);
+    const horizontal = Math.cos(elevation);
+    const sunEast = -Math.sin(hourAngle) * horizontal;
+    const sunSouth = Math.cos(hourAngle) * horizontal;
     const dist = 420;
     this.sun.position.set(
-      this.center.x + Math.cos(azimuth) * Math.cos(elevation) * dist,
+      this.center.x + sunEast * dist,
       Math.max(6, Math.sin(elevation) * dist),
-      this.center.z + Math.sin(azimuth) * Math.cos(elevation) * dist,
+      this.center.z + sunSouth * dist,
     );
     this.sun.intensity = s.sunIntensity * (0.15 + daylight * 0.85);
     this.sun.color.copy(s.sunColor);
-    this.sun.visible = daylight > 0.02;
-    this.sun.castShadow = this.shadows && this.quality !== "low" && daylight > 0.02;
+    this.sun.visible = daylight > 0.003;
+    this.sun.castShadow = this.shadows && this.quality !== "low" && daylight > 0.05;
     this.sun.shadow.needsUpdate = true;
 
     const moonAngle = sunAngle + Math.PI;
     const moonElevation = Math.max(0.12, Math.sin(moonAngle) * 0.8);
     this.moon.position.set(
-      this.center.x - Math.cos(azimuth) * dist * 0.6,
+      this.center.x - sunEast * dist * 0.6,
       moonElevation * dist * 0.6,
-      this.center.z - Math.sin(azimuth) * dist * 0.6,
+      this.center.z - sunSouth * dist * 0.6,
     );
-    this.moon.intensity = s.night * 0.45;
+    this.moon.intensity = s.night * 0.42;
     this.moon.visible = this.moon.intensity > 0.005;
 
     this.hemi.intensity = s.hemi;
     this.ambient.intensity = s.ambient;
-    this.hemi.color.copy(s.sky).lerp(this.tmpColorA.setHex(0xfff4e4), 0.42);
-    this.hemi.groundColor.setHex(0x55613f).lerp(s.fog, 0.24).multiplyScalar(0.5 + daylight * 0.5);
-    this.ambient.color.copy(s.sunColor).lerp(this.tmpColorA.setHex(0xffffff), 0.68);
+    this.hemi.color.copy(s.mid).lerp(this.tmpColorA.setHex(0xfff0dc), daylight * 0.18);
+    this.hemi.groundColor.setHex(0x58633f).lerp(s.fog, 0.22).multiplyScalar(0.48 + daylight * 0.52);
+    this.ambient.color.copy(s.fog).lerp(this.tmpColorA.setHex(0xffffff), daylight * 0.22);
 
     // Gradient dome: zenith takes the preset sky color, the horizon eases
     // toward the fog color so the ground plane dissolves into haze.
     this.domeUniforms.topColor.value.copy(s.sky);
+    this.domeUniforms.midColor.value.copy(s.mid);
     this.domeUniforms.horizonColor.value.copy(s.fog);
+    this.domeUniforms.horizonSunColor.value.copy(s.horizonSun);
     this.tmpVec.copy(this.sun.position).sub(this.dome.position);
     if (this.tmpVec.lengthSq() < 1) this.tmpVec.set(0, 1, 0);
     this.domeUniforms.sunDir.value.copy(this.tmpVec.normalize());
-    this.domeUniforms.glowColor.value.copy(s.sunColor).lerp(this.tmpColorA.setHex(0xfff4e0), 0.4);
-    this.domeUniforms.glowStrength.value = daylight * 0.55;
+    this.domeUniforms.glowColor.value.copy(s.sunColor).lerp(this.tmpColorA.setHex(0xfff4e0), 0.32);
+    this.domeUniforms.glowStrength.value = daylight * 0.48;
     this.cloudUniforms.lightColor.value.setHex(0xfff8ee).lerp(s.sunColor, 0.24).multiplyScalar(0.52 + daylight * 0.48);
-    this.cloudUniforms.shadeColor.value.copy(s.sky).lerp(s.fog, 0.54).multiplyScalar(0.48 + daylight * 0.52);
-    this.cloudUniforms.opacity.value = 0.72 * (1 - s.night * 0.55);
+    this.cloudUniforms.shadeColor.value.copy(s.mid).lerp(s.fog, 0.58).multiplyScalar(0.48 + daylight * 0.52);
+    this.cloudUniforms.opacity.value = 0.64 * (1 - s.night * 0.62);
+
+    const flatSunLength = Math.max(0.001, Math.hypot(sunEast, sunSouth));
+    ATMOSPHERE_UNIFORMS.sunAzimuth.value.set(sunEast / flatSunLength, sunSouth / flatSunLength);
+    ATMOSPHERE_UNIFORMS.horizonAway.value.copy(s.fog);
+    ATMOSPHERE_UNIFORMS.horizonSun.value.copy(s.horizonSun);
+    ATMOSPHERE_UNIFORMS.fogMax.value = s.fogMax;
+    ATMOSPHERE_UNIFORMS.fogDesat.value = 0.17 - s.night * 0.09;
+    const visibilityDistance = Math.max(900, this.fogFar * 1.5 + this.fogNear * 0.25);
+    const fogDensity = (Math.sqrt(-Math.log(1 - s.fogMax)) / visibilityDistance) * s.haze;
+    ATMOSPHERE_UNIFORMS.fogDensity.value = fogDensity;
+
     if (this.boundScene) {
       this.backgroundColor.copy(s.sky);
       this.boundScene.background = this.backgroundColor;
     }
     if (this.fog) {
       this.fog.color.copy(s.fog);
-      this.fog.near = this.fogNear * (1 - s.night * 0.4);
-      this.fog.far = this.fogFar * (1 - s.night * 0.45);
+      this.fog.density = fogDensity;
     }
   }
 
   private lerpPresets(h: number): { presetA: SkyPresetName; presetB: SkyPresetName; t: number } {
-    for (const seg of PRESET_ORDER) {
-      if (h >= seg.start && h < seg.end) {
-        const t = (h - seg.start) / (seg.end - seg.start);
-        const next = seg.name === "dawn" ? "day" : seg.name === "day" ? "sunset" : seg.name === "sunset" ? "night" : "dawn";
-        const blendIn = smoothstep(clamp01((t - 0.65) / 0.35));
-        return { presetA: seg.name, presetB: next, t: blendIn };
+    for (let i = 0; i < SKY_KEYFRAMES.length - 1; i += 1) {
+      const current = SKY_KEYFRAMES[i]!;
+      const next = SKY_KEYFRAMES[i + 1]!;
+      if (h >= current.hour && h < next.hour) {
+        const t = smoothstep(clamp01((h - current.hour) / (next.hour - current.hour)));
+        return { presetA: current.name, presetB: next.name, t };
       }
     }
-    return { presetA: "night", presetB: "dawn", t: 0 };
+    return { presetA: "night", presetB: "night", t: 0 };
   }
 
   private updateClouds(elapsed: number): void {

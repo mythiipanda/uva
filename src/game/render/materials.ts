@@ -12,28 +12,119 @@ export interface WorldMaterials {
   dispose(): void;
 }
 
+export const ATMOSPHERE_UNIFORMS = {
+  horizonAway: { value: new THREE.Color(0xb7c9d2) },
+  horizonSun: { value: new THREE.Color(0xd8c8aa) },
+  sunAzimuth: { value: new THREE.Vector2(0, 1) },
+  fogDensity: { value: 0.00042 },
+  fogMax: { value: 0.8 },
+  fogDesat: { value: 0.16 },
+};
+
 const LAMBERT_OUTGOING = "vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;";
+const LAMBERT_PARS_INCLUDE = "#include <lights_lambert_pars_fragment>";
+const FOG_INCLUDE = "#include <fog_fragment>";
+
+const TWO_TONE_LAMBERT_PARS = /* glsl */ `
+varying vec3 vViewPosition;
+
+struct LambertMaterial {
+  vec3 diffuseColor;
+  float specularStrength;
+};
+
+void RE_Direct_Lambert( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
+  float dotNL = dot( geometryNormal, directLight.direction );
+  float litAmount = smoothstep( -0.035, 0.105, dotNL );
+  vec3 irradiance = litAmount * directLight.color;
+  reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );
+}
+
+void RE_IndirectDiffuse_Lambert( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
+  vec3 skyFill = irradiance * vec3( 0.94, 0.99, 1.05 );
+  reflectedLight.indirectDiffuse += skyFill * BRDF_Lambert( material.diffuseColor );
+}
+
+#define RE_Direct        RE_Direct_Lambert
+#define RE_IndirectDiffuse    RE_IndirectDiffuse_Lambert
+`;
 
 const STYLIZED_OUTGOING = /* glsl */ `
-vec3 uvaDirect = reflectedLight.directDiffuse * 1.07;
-vec3 uvaIndirect = reflectedLight.indirectDiffuse * vec3(0.88, 0.96, 1.08) * 0.94;
-vec3 uvaLit = uvaDirect + uvaIndirect;
+vec3 uvaLit = reflectedLight.directDiffuse * 1.03 + reflectedLight.indirectDiffuse;
 vec3 uvaAlbedo = max(diffuseColor.rgb, vec3(0.0));
 float uvaAlbedoLum = max(dot(uvaAlbedo, vec3(0.2126, 0.7152, 0.0722)), 0.045);
 vec3 uvaAlbedoHue = uvaAlbedo / uvaAlbedoLum;
 float uvaLitLum = dot(uvaLit, vec3(0.2126, 0.7152, 0.0722));
 vec3 uvaHueLit = uvaAlbedoHue * uvaLitLum;
-vec3 uvaStylized = mix(uvaLit, uvaHueLit, 0.34);
+vec3 uvaStylized = mix(uvaLit, uvaHueLit, 0.42);
 float uvaStylizedLum = dot(uvaStylized, vec3(0.2126, 0.7152, 0.0722));
-uvaStylized = mix(vec3(uvaStylizedLum), uvaStylized, 1.06);
+uvaStylized = max(vec3(0.0), mix(vec3(uvaStylizedLum), uvaStylized, 1.045));
 vec3 outgoingLight = uvaStylized + totalEmissiveRadiance;
+`;
+
+const ATMOSPHERIC_FOG = /* glsl */ `
+#ifdef USE_FOG
+  vec3 uvaRay = vUvaWorldPosition - cameraPosition;
+  float uvaDistance = length(uvaRay);
+  if (uvaDistance > 0.001) {
+    vec3 uvaDir = uvaRay / uvaDistance;
+    float uvaFlatLength = max(length(uvaDir.xz), 0.0001);
+    vec2 uvaFlatDir = uvaDir.xz / uvaFlatLength;
+    float uvaToSun = max(dot(uvaFlatDir, uvaSunAzimuth), 0.0);
+    uvaToSun = uvaToSun * uvaToSun * uvaToSun;
+    vec3 uvaHorizon = mix(uvaHorizonAway, uvaHorizonSun, uvaToSun);
+    float uvaDistanceFog = 1.0 - exp(-uvaFogDensity * uvaFogDensity * uvaDistance * uvaDistance);
+    float uvaHeightLift = clamp(1.0 - max(vUvaWorldPosition.y - cameraPosition.y, 0.0) * 0.004, 0.78, 1.0);
+    float uvaFogFactor = min(uvaDistanceFog * uvaHeightLift, uvaFogMax);
+    vec3 uvaGrey = vec3(dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114)));
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, uvaGrey, uvaFogDesat * uvaFogFactor);
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, uvaHorizon, uvaFogFactor);
+  }
+#endif
 `;
 
 export function applyStylizedLighting(material: THREE.MeshLambertMaterial): void {
   material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(LAMBERT_OUTGOING, STYLIZED_OUTGOING);
+    shader.uniforms.uvaHorizonAway = ATMOSPHERE_UNIFORMS.horizonAway;
+    shader.uniforms.uvaHorizonSun = ATMOSPHERE_UNIFORMS.horizonSun;
+    shader.uniforms.uvaSunAzimuth = ATMOSPHERE_UNIFORMS.sunAzimuth;
+    shader.uniforms.uvaFogDensity = ATMOSPHERE_UNIFORMS.fogDensity;
+    shader.uniforms.uvaFogMax = ATMOSPHERE_UNIFORMS.fogMax;
+    shader.uniforms.uvaFogDesat = ATMOSPHERE_UNIFORMS.fogDesat;
+    shader.vertexShader = shader.vertexShader
+      .replace("#define LAMBERT", "#define LAMBERT\nvarying vec3 vUvaWorldPosition;")
+      .replace(
+        "#include <project_vertex>",
+        `#include <project_vertex>
+        {
+          vec4 uvaWorldPosition = vec4(transformed, 1.0);
+          #ifdef USE_BATCHING
+            uvaWorldPosition = batchingMatrix * uvaWorldPosition;
+          #endif
+          #ifdef USE_INSTANCING
+            uvaWorldPosition = instanceMatrix * uvaWorldPosition;
+          #endif
+          uvaWorldPosition = modelMatrix * uvaWorldPosition;
+          vUvaWorldPosition = uvaWorldPosition.xyz;
+        }`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#define LAMBERT",
+        `#define LAMBERT
+        varying vec3 vUvaWorldPosition;
+        uniform vec3 uvaHorizonAway;
+        uniform vec3 uvaHorizonSun;
+        uniform vec2 uvaSunAzimuth;
+        uniform float uvaFogDensity;
+        uniform float uvaFogMax;
+        uniform float uvaFogDesat;`,
+      )
+      .replace(LAMBERT_PARS_INCLUDE, TWO_TONE_LAMBERT_PARS)
+      .replace(LAMBERT_OUTGOING, STYLIZED_OUTGOING)
+      .replace(FOG_INCLUDE, ATMOSPHERIC_FOG);
   };
-  material.customProgramCacheKey = () => "uva-stylized-lambert-v1";
+  material.customProgramCacheKey = () => "uva-stylized-lambert-v2";
 }
 
 function applyWaterShimmer(material: THREE.MeshLambertMaterial, waterTime: { value: number }): void {
@@ -41,34 +132,28 @@ function applyWaterShimmer(material: THREE.MeshLambertMaterial, waterTime: { val
   material.onBeforeCompile = (shader, renderer) => {
     baseOnBeforeCompile(shader, renderer);
     shader.uniforms.uvaWaterTime = waterTime;
-    shader.vertexShader = shader.vertexShader
-      .replace("#define LAMBERT", "#define LAMBERT\nvarying vec3 vUvaWorldPosition;")
-      .replace(
-        "#include <project_vertex>",
-        "#include <project_vertex>\n vUvaWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;",
-      );
     shader.fragmentShader = shader.fragmentShader
-      .replace("#define LAMBERT", "#define LAMBERT\nvarying vec3 vUvaWorldPosition;\nuniform float uvaWaterTime;")
+      .replace("#define LAMBERT", "#define LAMBERT\nuniform float uvaWaterTime;")
       .replace(
         "#include <color_fragment>",
         `#include <color_fragment>
-        float uvaWaveA = sin(vUvaWorldPosition.x * 0.53 + uvaWaterTime * 1.35);
-        float uvaWaveB = sin(vUvaWorldPosition.z * 0.71 - uvaWaterTime * 0.92);
-        float uvaWaveC = sin((vUvaWorldPosition.x + vUvaWorldPosition.z) * 0.19 + uvaWaterTime * 0.58);
-        float uvaRipple = (uvaWaveA + uvaWaveB + uvaWaveC) / 3.0;
-        diffuseColor.rgb *= 0.95 + uvaRipple * 0.045;
-        diffuseColor.rgb += vec3(0.012, 0.038, 0.048) * (0.5 + 0.5 * uvaRipple);`,
+        float uvaWaveA = abs(fract(vUvaWorldPosition.x * 0.047 + uvaWaterTime * 0.075) - 0.5) * 2.0;
+        float uvaWaveB = abs(fract(vUvaWorldPosition.z * 0.063 - uvaWaterTime * 0.052) - 0.5) * 2.0;
+        float uvaWaveC = abs(fract((vUvaWorldPosition.x + vUvaWorldPosition.z) * 0.018 + uvaWaterTime * 0.031) - 0.5) * 2.0;
+        float uvaRipple = (uvaWaveA + uvaWaveB + uvaWaveC) / 3.0 - 0.5;
+        diffuseColor.rgb *= 0.965 + uvaRipple * 0.055;
+        diffuseColor.rgb += vec3(0.012, 0.034, 0.042) * (0.5 + uvaRipple);`,
       )
       .replace(
         "#include <envmap_fragment>",
-        `float uvaSparkleSeed = sin(vUvaWorldPosition.x * 3.17 + uvaWaterTime * 2.1) * sin(vUvaWorldPosition.z * 3.71 - uvaWaterTime * 1.7);
-        float uvaSparkle = smoothstep(0.9, 1.0, uvaSparkleSeed);
+        `float uvaSparkleSeed = uvaWaveA * uvaWaveB * (0.65 + 0.35 * uvaWaveC);
+        float uvaSparkle = smoothstep(0.16, 0.24, uvaSparkleSeed);
         float uvaSunAmount = clamp(dot(reflectedLight.directDiffuse, vec3(0.2126, 0.7152, 0.0722)) * 2.4, 0.0, 1.0);
-        outgoingLight += vec3(0.12, 0.19, 0.2) * uvaSparkle * uvaSunAmount;
+        outgoingLight += vec3(0.1, 0.16, 0.17) * uvaSparkle * uvaSunAmount;
         #include <envmap_fragment>`,
       );
   };
-  material.customProgramCacheKey = () => "uva-stylized-water-v1";
+  material.customProgramCacheKey = () => "uva-stylized-water-v2";
 }
 
 export function createWorldMaterials(): WorldMaterials {
