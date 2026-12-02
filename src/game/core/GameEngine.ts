@@ -7,6 +7,7 @@ import { createAvatar, createFlatCollision, createInteractionRegistry, createPla
 import { BETA_BRIDGE_PAINTS, type GameplayEvent, type QuestContext, type QuestStateView } from "@/game/quests";
 import { createCollisionSystem, createWorldRenderer, type WorldRenderer } from "@/game/world";
 import { createTeleportPlanner, type TeleportPlanner } from "@/game/world/teleport";
+import { createPlaceIndex, createPlaceResolutionTarget, type PlaceIndex } from "@/game/world/place-index";
 import {
   createRealtimeClient,
   realtimeWebSocketUrl,
@@ -135,6 +136,8 @@ export class GameEngine {
   private avatar: AvatarHandle | null = null;
   private rig: CameraRig | null = null;
   private systems: RuntimeSystems | null = null;
+  private placeIndex: PlaceIndex | null = null;
+  private readonly placeResolution = createPlaceResolutionTarget();
   private readonly fallbackCollision = createFlatCollision();
   private worldInfo = { parseMs: 0, loadMs: 0, bytes: 0, buildings: 0, landmarks: 0 };
 
@@ -301,8 +304,11 @@ export class GameEngine {
       onlineCount: this.netStatus === "online" ? (this.net?.snapshot().onlineCount ?? 0) : 0,
       networkStatus: this.netStatus,
     };
-    const place = this.nearestPlace(transform.x, transform.z);
-    if (place !== null) snap.nearbyPlace = place;
+    const place = this.placeIndex?.resolve(transform.x, transform.z, this.placeResolution) ?? null;
+    if (place !== null) {
+      snap.nearbyPlace = place.name;
+      snap.place = { ...place };
+    }
     return snap;
   }
 
@@ -509,6 +515,7 @@ export class GameEngine {
     this.scene = null;
     this.camera = null;
     this.systems = null;
+    this.placeIndex = null;
   }
 
   private installPerfHooks(): void {
@@ -597,6 +604,7 @@ export class GameEngine {
       const collision = createCollisionSystem(world);
       this.scene.add(render.group);
       this.systems = { world, render, collision, teleport: createTeleportPlanner(world, collision) };
+      this.placeIndex = createPlaceIndex(world);
       this.skylineHitches = [];
       this.controller?.setGrapplePoints([]);
       this.controller?.teleport(INITIAL_SPAWN.x, INITIAL_SPAWN.z, INITIAL_SPAWN.yaw);
@@ -892,21 +900,6 @@ export class GameEngine {
       this.inputFrame.interactPressed = true;
       this.queuedInteract = false;
     }
-  }
-
-  private nearestPlace(x: number, z: number): string | null {
-    const world = this.systems?.world;
-    if (!world) return null;
-    let best: string | null = null;
-    let bestDistance = Infinity;
-    for (const landmark of world.landmarks) {
-      const distance = Math.hypot(landmark.position[0] - x, landmark.position[1] - z);
-      if (distance <= landmark.radius && distance < bestDistance) {
-        bestDistance = distance;
-        best = landmark.name;
-      }
-    }
-    return best;
   }
 
   private loop = (): void => {

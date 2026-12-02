@@ -24,6 +24,17 @@ export interface PlayerTransform {
   animation: "idle" | "walk" | "run" | "jump" | "glide" | "wave" | "ride" | "roll";
 }
 
+export interface PlaceSnapshot {
+  id: string;
+  name: string;
+  kind: "building" | "area" | "landmark" | "road" | "path" | "water" | "point";
+  classification: string;
+  importance: number;
+  contained: boolean;
+  distance: number;
+  banner: boolean;
+}
+
 export interface QuestProgress {
   discoveredLandmarks: string[];
   foundSevenMarks: string[];
@@ -60,6 +71,7 @@ export interface GameSnapshot {
   settings: GameSettings;
   progress: QuestProgress;
   nearbyPlace?: string;
+  place?: PlaceSnapshot;
   onlineCount: number;
   networkStatus: NetworkStatus;
 }

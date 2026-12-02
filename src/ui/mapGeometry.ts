@@ -24,6 +24,10 @@ export interface MapFeature {
   name?: string;
   landmarkId?: string;
   material?: string;
+  labelX?: number;
+  labelY?: number;
+  area?: number;
+  length?: number;
 }
 
 export interface MapLandmark extends WorldLandmark {
@@ -33,6 +37,7 @@ export interface MapLandmark extends WorldLandmark {
 
 export interface WorldMapModel {
   bounds: MapBounds;
+  focusBounds: MapBounds;
   aspect: number;
   home: MapView;
   areas: MapFeature[];
@@ -98,16 +103,6 @@ function linePath(points: readonly Vec2[], epsilon: number): string {
   return d;
 }
 
-function mergeBounds(bounds: MapBounds, points: readonly Vec2[]): MapBounds {
-  const next = bboxForRing(points);
-  return {
-    minX: Math.min(bounds.minX, next.minX),
-    minY: Math.min(bounds.minY, next.minY),
-    maxX: Math.max(bounds.maxX, next.maxX),
-    maxY: Math.max(bounds.maxY, next.maxY),
-  };
-}
-
 function lineBucket(feature: { kind: string; width?: number }): string {
   if (feature.kind === "road") return (feature.width ?? 0) >= 5.5 ? "road-major" : "road-minor";
   if (feature.kind === "wall" || feature.kind === "barrier") return "wall";
@@ -117,6 +112,102 @@ function lineBucket(feature: { kind: string; width?: number }): string {
 function addAggregate(target: Record<string, string>, key: string, path: string): void {
   if (!path) return;
   target[key] = (target[key] ?? "") + path;
+}
+
+function polygonLabelMetrics(points: readonly Vec2[]): { x: number; y: number; area: number } {
+  let twiceArea = 0;
+  let cx = 0;
+  let cz = 0;
+  for (let index = 0; index < points.length; index += 1) {
+    const a = points[index]!;
+    const b = points[(index + 1) % points.length]!;
+    const cross = a[0] * b[1] - b[0] * a[1];
+    twiceArea += cross;
+    cx += (a[0] + b[0]) * cross;
+    cz += (a[1] + b[1]) * cross;
+  }
+  if (Math.abs(twiceArea) > 1e-6) {
+    return { x: cx / (3 * twiceArea), y: -cz / (3 * twiceArea), area: Math.abs(twiceArea) / 2 };
+  }
+  const bbox = bboxForRing(points);
+  return { x: (bbox.minX + bbox.maxX) / 2, y: (bbox.minY + bbox.maxY) / 2, area: 0 };
+}
+
+function lineLabelMetrics(points: readonly Vec2[]): { x: number; y: number; length: number } {
+  let length = 0;
+  for (let index = 1; index < points.length; index += 1) {
+    const a = points[index - 1]!;
+    const b = points[index]!;
+    length += Math.hypot(b[0] - a[0], b[1] - a[1]);
+  }
+  if (length <= 0 || points.length === 0) {
+    const point = points[0] ?? [0, 0];
+    return { x: point[0], y: -point[1], length: 0 };
+  }
+  const halfway = length / 2;
+  let walked = 0;
+  for (let index = 1; index < points.length; index += 1) {
+    const a = points[index - 1]!;
+    const b = points[index]!;
+    const segment = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (walked + segment >= halfway && segment > 0) {
+      const t = (halfway - walked) / segment;
+      const x = a[0] + (b[0] - a[0]) * t;
+      const z = a[1] + (b[1] - a[1]) * t;
+      return { x, y: -z, length };
+    }
+    walked += segment;
+  }
+  const point = points[points.length - 1]!;
+  return { x: point[0], y: -point[1], length };
+}
+
+function quantile(sorted: readonly number[], q: number): number {
+  if (sorted.length === 0) return 0;
+  const index = Math.max(0, Math.min(sorted.length - 1, Math.floor(q * (sorted.length - 1))));
+  return sorted[index]!;
+}
+
+function focusBoundsFor(world: WorldSnapshot): MapBounds {
+  const xs: number[] = [];
+  const zs: number[] = [];
+  const collect = (points: readonly Vec2[]) => {
+    for (const [x, z] of points) {
+      xs.push(x);
+      zs.push(z);
+    }
+  };
+  for (const building of world.buildings) collect(building.footprint);
+  for (const area of world.areas) collect(area.outline);
+  for (const line of world.lines) collect(line.points);
+  if (xs.length < 20) {
+    return { minX: world.bounds.minX, minY: -world.bounds.maxZ, maxX: world.bounds.maxX, maxY: -world.bounds.minZ };
+  }
+  xs.sort((a, b) => a - b);
+  zs.sort((a, b) => a - b);
+  const padding = 150;
+  const minX = Math.max(world.bounds.minX, quantile(xs, 0.01) - padding);
+  const maxX = Math.min(world.bounds.maxX, quantile(xs, 0.99) + padding);
+  const minZ = Math.max(world.bounds.minZ, quantile(zs, 0.01) - padding);
+  const maxZ = Math.min(world.bounds.maxZ, quantile(zs, 0.99) + padding);
+  if (maxX - minX < 100 || maxZ - minZ < 100) {
+    return { minX: world.bounds.minX, minY: -world.bounds.maxZ, maxX: world.bounds.maxX, maxY: -world.bounds.minZ };
+  }
+  const distributionBounds = { minX, minY: -maxZ, maxX, maxY: -minZ };
+  if (world.landmarks.length >= 3) {
+    const landmarkXs = world.landmarks.map((landmark) => landmark.position[0]).sort((a, b) => a - b);
+    const landmarkZs = world.landmarks.map((landmark) => landmark.position[1]).sort((a, b) => a - b);
+    const centerX = quantile(landmarkXs, 0.5);
+    const centerZ = quantile(landmarkZs, 0.5);
+    const radius = 1200;
+    return {
+      minX: Math.max(world.bounds.minX, centerX - radius),
+      minY: Math.max(-world.bounds.maxZ, -centerZ - radius),
+      maxX: Math.min(world.bounds.maxX, centerX + radius),
+      maxY: Math.min(-world.bounds.minZ, -centerZ + radius),
+    };
+  }
+  return distributionBounds;
 }
 
 /** Builds the shared cartographic model once per immutable world snapshot.
@@ -130,12 +221,16 @@ export function getWorldMapModel(world: WorldSnapshot): WorldMapModel {
     const detail = polygonPath(area.outline, area.holes, 0.2);
     const overview = polygonPath(area.outline, area.holes, 3);
     if (!detail) continue;
+    const label = polygonLabelMetrics(area.outline);
     areas.push({
       id: area.id,
       kind: area.kind,
       detail,
       overview,
       bbox: bboxForRing(area.outline),
+      labelX: label.x,
+      labelY: label.y,
+      area: label.area,
       ...(area.nameIndex !== undefined ? { name: world.names[area.nameIndex] } : {}),
     });
   }
@@ -145,6 +240,7 @@ export function getWorldMapModel(world: WorldSnapshot): WorldMapModel {
     const detail = linePath(line.points, 0.2);
     const overview = linePath(line.points, 3);
     if (!detail) continue;
+    const label = lineLabelMetrics(line.points);
     lines.push({
       id: line.id,
       kind: line.kind,
@@ -152,6 +248,9 @@ export function getWorldMapModel(world: WorldSnapshot): WorldMapModel {
       overview,
       width: line.width,
       bbox: bboxForRing(line.points),
+      labelX: label.x,
+      labelY: label.y,
+      length: label.length,
       ...(line.nameIndex !== undefined ? { name: world.names[line.nameIndex] } : {}),
     });
   }
@@ -161,7 +260,8 @@ export function getWorldMapModel(world: WorldSnapshot): WorldMapModel {
     const detail = polygonPath(building.footprint, building.holes, 0.15);
     const overview = polygonPath(building.footprint, building.holes, 2.5);
     if (!detail) continue;
-    let bbox = bboxForRing(building.footprint);
+    const bbox = bboxForRing(building.footprint);
+    const label = polygonLabelMetrics(building.footprint);
     buildings.push({
       id: building.id,
       kind: building.kind,
@@ -169,10 +269,12 @@ export function getWorldMapModel(world: WorldSnapshot): WorldMapModel {
       overview,
       bbox,
       material: building.material,
+      labelX: label.x,
+      labelY: label.y,
+      area: label.area,
       ...(building.nameIndex !== undefined ? { name: world.names[building.nameIndex] } : {}),
       ...(building.landmarkId ? { landmarkId: building.landmarkId } : {}),
     });
-    bbox = mergeBounds(bbox, building.footprint);
   }
 
   const worldMinY = -world.bounds.maxZ;
@@ -180,9 +282,12 @@ export function getWorldMapModel(world: WorldSnapshot): WorldMapModel {
   const width = Math.max(world.bounds.maxX - world.bounds.minX, 1);
   const height = Math.max(worldMaxY - worldMinY, 1);
   const aspect = height / width;
+  const focusBounds = focusBoundsFor(world);
+  const focusW = Math.max(focusBounds.maxX - focusBounds.minX, 1);
+  const focusH = Math.max(focusBounds.maxY - focusBounds.minY, 1);
   const margin = 80;
-  const homeW = width + margin * 2;
-  const homeH = homeW * aspect;
+  const homeW = focusW + margin * 2;
+  const homeH = homeW * (focusH / focusW);
 
   const areaOverview: Record<string, string> = {};
   for (const area of areas) addAggregate(areaOverview, area.kind, area.overview);
@@ -195,10 +300,11 @@ export function getWorldMapModel(world: WorldSnapshot): WorldMapModel {
 
   const model: WorldMapModel = {
     bounds: { minX: world.bounds.minX, minY: worldMinY, maxX: world.bounds.maxX, maxY: worldMaxY },
+    focusBounds,
     aspect,
     home: {
-      x: (world.bounds.minX + world.bounds.maxX) / 2 - homeW / 2,
-      y: (worldMinY + worldMaxY) / 2 - homeH / 2,
+      x: (focusBounds.minX + focusBounds.maxX) / 2 - homeW / 2,
+      y: (focusBounds.minY + focusBounds.maxY) / 2 - homeH / 2,
       w: homeW,
     },
     areas,

@@ -5,11 +5,14 @@ import {
   getWorldMapModel,
   intersectsBounds,
   playerArrowRotation,
+  type MapFeature,
+  type WorldMapModel,
 } from "./mapGeometry";
 import {
   ATLAS_AREA_FILL,
   ATLAS_COLORS,
   atlasBuildingFill,
+  atlasLineBucket,
   centeredMapView,
   drawAtlasCrop,
   useMapAtlas,
@@ -30,7 +33,7 @@ export interface MinimapProps {
 }
 
 const SIZE = 148;
-const RADIUS_M = 230;
+const RADIUS_M = 190;
 
 const LINE_STYLE: Record<string, { stroke: string; width: number; opacity?: number }> = {
   road: { stroke: ATLAS_COLORS.roadMinor, width: 2.4, opacity: 0.92 },
@@ -39,6 +42,94 @@ const LINE_STYLE: Record<string, { stroke: string; width: number; opacity?: numb
   barrier: { stroke: ATLAS_COLORS.wall, width: 0.85, opacity: 0.7 },
   water: { stroke: ATLAS_COLORS.waterLine, width: 1.9, opacity: 0.9 },
 };
+
+const detailPathCache = new WeakMap<MapFeature, Path2D>();
+
+function detailPath(feature: MapFeature): Path2D | null {
+  if (!feature.detail) return null;
+  let path = detailPathCache.get(feature);
+  if (!path) {
+    path = new Path2D(feature.detail);
+    detailPathCache.set(feature, path);
+  }
+  return path;
+}
+
+function strokeDetail(
+  ctx: CanvasRenderingContext2D,
+  feature: MapFeature,
+  stroke: string,
+  widthPx: number,
+  scale: number,
+  opacity: number,
+): void {
+  const path = detailPath(feature);
+  if (!path) return;
+  ctx.globalAlpha = opacity;
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = widthPx / scale;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.stroke(path);
+  ctx.globalAlpha = 1;
+}
+
+function drawMinimapVectorDetail(
+  canvas: HTMLCanvasElement,
+  model: WorldMapModel,
+  centerX: number,
+  centerY: number,
+): void {
+  if (typeof Path2D === "undefined") return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const scale = SIZE / (RADIUS_M * 2);
+  const nearby = boundsAround(centerX, centerY, RADIUS_M + 42);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(SIZE / 2, SIZE / 2, SIZE / 2 - 2, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.translate(SIZE / 2, SIZE / 2);
+  ctx.scale(scale, scale);
+  ctx.translate(-centerX, -centerY);
+
+  const lines = model.lines.filter((feature) => intersectsBounds(feature.bbox, nearby, 8));
+  for (const line of lines) {
+    if (line.kind === "water") strokeDetail(ctx, line, ATLAS_COLORS.waterLine, 2, scale, 0.8);
+  }
+  for (const line of lines) {
+    if (line.kind === "wall" || line.kind === "barrier") strokeDetail(ctx, line, ATLAS_COLORS.wall, 0.85, scale, 0.58);
+  }
+  for (const line of lines) {
+    if (line.kind === "path") strokeDetail(ctx, line, ATLAS_COLORS.path, 1.35, scale, 0.76);
+  }
+  for (const line of lines) {
+    if (line.kind === "road") {
+      const major = atlasLineBucket(line) === "road-major";
+      strokeDetail(ctx, line, ATLAS_COLORS.roadCasing, major ? 4.7 : 3.5, scale, 0.76);
+    }
+  }
+  for (const line of lines) {
+    if (line.kind === "road") {
+      const major = atlasLineBucket(line) === "road-major";
+      strokeDetail(ctx, line, major ? ATLAS_COLORS.roadMajor : ATLAS_COLORS.roadMinor, major ? 3 : 2.05, scale, 0.94);
+    }
+  }
+  for (const building of model.buildings) {
+    if (!intersectsBounds(building.bbox, nearby)) continue;
+    const path = detailPath(building);
+    if (!path) continue;
+    ctx.globalAlpha = 0.32;
+    ctx.fillStyle = atlasBuildingFill(building.material, Boolean(building.landmarkId));
+    ctx.fill(path, "evenodd");
+    ctx.globalAlpha = 0.72;
+    ctx.strokeStyle = ATLAS_COLORS.buildingStroke;
+    ctx.lineWidth = 0.72 / scale;
+    ctx.stroke(path);
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+}
 
 export function Minimap({ world, player, discovered, tile, onOpenMap }: MinimapProps) {
   const model = useMemo(() => (world ? getWorldMapModel(world) : null), [world]);
@@ -63,7 +154,8 @@ export function Minimap({ world, player, discovered, tile, onOpenMap }: MinimapP
       { width: SIZE, height: SIZE },
       pixelRatio,
     );
-  }, [atlas, atlasStatus, atlasProgress, centerX, centerY]);
+    if (model) drawMinimapVectorDetail(canvas, model, centerX, centerY);
+  }, [atlas, atlasStatus, atlasProgress, model, centerX, centerY]);
 
   const vectorFallback = atlas?.status === "error";
   const visible = useMemo(() => {
@@ -178,20 +270,29 @@ export function Minimap({ world, player, discovered, tile, onOpenMap }: MinimapP
         </g>
         <circle cx={SIZE / 2} cy={SIZE / 2} r={SIZE / 2 - 1.5} fill="none" stroke="rgb(11 15 22 / 0.82)" strokeWidth={3} />
         <circle cx={SIZE / 2} cy={SIZE / 2} r={SIZE / 2 - 3.5} fill="none" stroke="rgb(242 234 214 / 0.2)" strokeWidth={1} />
-        <text
-          x={SIZE / 2}
-          y={15}
-          textAnchor="middle"
-          fontSize={9}
-          fontWeight={700}
-          fill={ATLAS_COLORS.ink}
-          stroke="#f2ead6"
-          strokeWidth={2.5}
-          paintOrder="stroke"
-          style={{ fontFamily: "var(--font-sans)" }}
-        >
-          N
-        </text>
+        {[
+          ["N", SIZE / 2, 15, 1],
+          ["E", SIZE - 11, SIZE / 2 + 3, 0.62],
+          ["S", SIZE / 2, SIZE - 7, 0.62],
+          ["W", 11, SIZE / 2 + 3, 0.62],
+        ].map(([label, x, y, opacity]) => (
+          <text
+            key={label as string}
+            x={x as number}
+            y={y as number}
+            textAnchor="middle"
+            fontSize={label === "N" ? 9 : 7.5}
+            fontWeight={700}
+            fill={ATLAS_COLORS.ink}
+            stroke="#f2ead6"
+            strokeWidth={2.3}
+            paintOrder="stroke"
+            opacity={opacity as number}
+            style={{ fontFamily: "var(--font-sans)" }}
+          >
+            {label}
+          </text>
+        ))}
       </svg>
     </button>
   );

@@ -11,8 +11,10 @@ import {
   createAtlasRenderSteps,
   createAtlasSpec,
   fitMapViewToViewport,
+  mapViewHeight,
   projectMapPoint,
 } from "../src/ui/map-atlas";
+import { collectMapLabels } from "../src/ui/mapLabels";
 
 function feature(id: string, kind: string, overrides: Partial<MapFeature> = {}): MapFeature {
   return {
@@ -28,6 +30,7 @@ function feature(id: string, kind: string, overrides: Partial<MapFeature> = {}):
 function makeModel(): WorldMapModel {
   return {
     bounds: { minX: -100, minY: -50, maxX: 100, maxY: 50 },
+    focusBounds: { minX: -100, minY: -50, maxX: 100, maxY: 50 },
     aspect: 0.5,
     home: { x: -100, y: -50, w: 200 },
     areas: [feature("grass", "grass")],
@@ -144,6 +147,45 @@ describe("atlas cartographic rendering", () => {
     expect(spec.widthPx * spec.heightPx * 4).toBeLessThan(40 * 1024 * 1024);
     expect(steps.reduce((sum, step) => sum + step.weight, 0)).toBe(weightedFeatures);
     expect(steps.length).toBeLessThan(40);
+
+    const fullW = model.bounds.maxX - model.bounds.minX;
+    const focusW = model.focusBounds.maxX - model.focusBounds.minX;
+    expect(focusW).toBeLessThan(fullW * 0.82);
+    expect(model.focusBounds.minX).toBeGreaterThanOrEqual(model.bounds.minX);
+    expect(model.focusBounds.maxX).toBeLessThanOrEqual(model.bounds.maxX);
+  });
+
+  it("keeps area and line label anchors inside their source geography", () => {
+    const world = JSON.parse(readFileSync(new URL("../public/data/world.json", import.meta.url), "utf8")) as WorldSnapshot;
+    const model = getWorldMapModel(world);
+    const lawn = model.areas.find((area) => area.name === "The Lawn");
+    expect(lawn?.area).toBeGreaterThan(0);
+    if (lawn) {
+      expect(lawn.labelX).toBeGreaterThanOrEqual(lawn.bbox.minX);
+      expect(lawn.labelX).toBeLessThanOrEqual(lawn.bbox.maxX);
+      expect(lawn.labelY).toBeGreaterThanOrEqual(lawn.bbox.minY);
+      expect(lawn.labelY).toBeLessThanOrEqual(lawn.bbox.maxY);
+    }
+    const namedRoad = model.lines.find((line) => line.kind === "road" && line.name === "Rugby Road");
+    expect(namedRoad?.length).toBeGreaterThan(0);
+    expect(namedRoad?.labelX).toBeTypeOf("number");
+    expect(namedRoad?.labelY).toBeTypeOf("number");
+  });
+
+  it("produces a restrained mixed hierarchy of overview labels", () => {
+    const world = JSON.parse(readFileSync(new URL("../public/data/world.json", import.meta.url), "utf8")) as WorldSnapshot;
+    const model = getWorldMapModel(world);
+    const viewport = { width: 756, height: 620 };
+    const view = fitMapViewToViewport(model, viewport);
+    const labels = collectMapLabels(model, view, mapViewHeight(view, viewport), viewport);
+    const tiers = new Set(labels.map((label) => label.tier));
+
+    expect(view.w).toBeLessThan(3400);
+    expect(labels.length).toBeGreaterThan(8);
+    expect(labels.length).toBeLessThan(36);
+    expect(tiers.has("area")).toBe(true);
+    expect(tiers.has("major-road")).toBe(true);
+    expect(labels.some((label) => /parking/i.test(label.text))).toBe(false);
   });
 
   it("draws generalized areas, water, paths, cased roads, then buildings", () => {

@@ -365,13 +365,14 @@ export function mapViewHeight(view: Pick<MapView, "w">, viewport: AtlasViewport)
 
 export function fitMapViewToViewport(model: WorldMapModel, viewport: AtlasViewport, padding = 80): MapView {
   const viewportAspect = Math.max(viewport.width, 1) / Math.max(viewport.height, 1);
-  const contentW = model.bounds.maxX - model.bounds.minX + padding * 2;
-  const contentH = model.bounds.maxY - model.bounds.minY + padding * 2;
+  const bounds = model.focusBounds ?? model.bounds;
+  const contentW = bounds.maxX - bounds.minX + padding * 2;
+  const contentH = bounds.maxY - bounds.minY + padding * 2;
   const w = Math.max(contentW, contentH * viewportAspect);
   const h = w / viewportAspect;
   return {
-    x: (model.bounds.minX + model.bounds.maxX) / 2 - w / 2,
-    y: (model.bounds.minY + model.bounds.maxY) / 2 - h / 2,
+    x: (bounds.minX + bounds.maxX) / 2 - w / 2,
+    y: (bounds.minY + bounds.maxY) / 2 - h / 2,
     w,
   };
 }

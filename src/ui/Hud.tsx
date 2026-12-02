@@ -1,4 +1,5 @@
 import { Pause, Volume2, VolumeX } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useInterface } from "@/lib/context";
 import { SEASON_LABEL, TIME_LABEL } from "@/lib/interface";
 import { useInterfaceStore, type NetworkStatus } from "@/lib/store";
@@ -19,12 +20,65 @@ function StatusDot({ status }: { status: NetworkStatus }) {
   );
 }
 
+const PLACE_BANNER_MS = 3900;
+const PLACE_BANNER_GAP_MS = 7000;
+
+function PlaceBanner() {
+  const place = useInterfaceStore((s) => s.place);
+  const [banner, setBanner] = useState<typeof place>(null);
+  const lastPlaceId = useRef<string | null>(null);
+  const lastBannerAt = useRef(0);
+  const hideTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!place) {
+      lastPlaceId.current = null;
+      return;
+    }
+    if (place.id === lastPlaceId.current) return;
+    lastPlaceId.current = place.id;
+    if (!place.banner) return;
+    const now = Date.now();
+    if (now - lastBannerAt.current < PLACE_BANNER_GAP_MS) return;
+    lastBannerAt.current = now;
+    if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
+    setBanner(place);
+    hideTimer.current = window.setTimeout(() => {
+      setBanner(null);
+      hideTimer.current = null;
+    }, PLACE_BANNER_MS);
+  }, [place]);
+
+  useEffect(
+    () => () => {
+      if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
+    },
+    [],
+  );
+
+  if (!banner) return null;
+  return (
+    <div className="safe-pt pointer-events-none absolute left-1/2 top-16 z-10 -translate-x-1/2" role="status" aria-live="polite">
+      <div className="hud-panel flex items-center gap-3 rounded-xl px-4 py-3">
+        <span className="h-2.5 w-2.5 rotate-45 bg-uva-orange" aria-hidden="true" />
+        <span>
+          <span className="block text-[10px] font-bold uppercase tracking-[0.2em] text-parchment-dim/80">
+            {banner.contained ? "Now entering" : "Arriving at"}
+          </span>
+          <span className="mt-0.5 block max-w-64 truncate text-base font-semibold text-parchment">{banner.name}</span>
+        </span>
+      </div>
+    </div>
+  );
+}
+
 /** Live overlay during play: place, progress, minimap, and the active prompt. */
 export function Hud() {
   const { send } = useInterface();
   const phase = useInterfaceStore((s) => s.phase);
   const world = useInterfaceStore((s) => s.world);
   const placeName = useInterfaceStore((s) => s.placeName);
+  const currentPlace = useInterfaceStore((s) => s.place);
   const playerPos = useInterfaceStore((s) => s.playerPos);
   const discovered = useInterfaceStore((s) => s.discoveredLandmarks);
   const onlineCount = useInterfaceStore((s) => s.onlineCount);
@@ -56,7 +110,7 @@ export function Hud() {
         <div className="hud-panel flex h-10 items-center gap-3 rounded-xl px-3 text-sm text-parchment">
           <span className="flex min-w-0 items-center gap-2">
             <StatusDot status={network} />
-            <span className="max-w-44 truncate font-medium">{placeName ?? "The Grounds"}</span>
+            <span className="max-w-44 truncate font-medium">{currentPlace?.name ?? placeName ?? "The Grounds"}</span>
           </span>
           <span className="text-xs text-parchment-dim">
             {SEASON_LABEL[settings.season]} · {TIME_LABEL[settings.timeOfDay]}
@@ -126,6 +180,8 @@ export function Hud() {
           onOpenMap={() => openOverlay("map")}
         />
       </div>
+
+      <PlaceBanner />
 
       {prompt ? (
         <div className="safe-pb absolute bottom-24 left-1/2 -translate-x-1/2 sm:bottom-28" role="status" aria-live="polite">

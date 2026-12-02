@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type { GameplayEvent } from "@/game/quests/types";
-import type { GameEvent, GameSnapshot, PlayerCustomization, QuestProgress } from "@/types/game";
+import type { GameEvent, GameSnapshot, PlaceSnapshot, PlayerCustomization, QuestProgress } from "@/types/game";
 import type { ServerRealtimeMessage } from "@/types/realtime";
 import type { WorldSnapshot } from "@/types/world";
 import {
@@ -57,6 +57,7 @@ export interface InterfaceState extends PersistedSlice {
   world: WorldSnapshot | null;
   worldError: boolean;
   placeName: string | null;
+  place: PlaceSnapshot | null;
   playerPos: { x: number; z: number; yaw: number } | null;
   network: NetworkStatus;
   onlineCount: number;
@@ -109,6 +110,7 @@ export const useInterfaceStore = create<InterfaceState>()(
       world: null,
       worldError: false,
       placeName: null,
+      place: null,
       playerPos: null,
       network: "offline",
       onlineCount: 0,
@@ -201,6 +203,10 @@ export const useInterfaceStore = create<InterfaceState>()(
         const patch: Partial<InterfaceState> = {};
         const place = snapshot.nearbyPlace ?? null;
         if (state.placeName !== place) patch.placeName = place;
+        const detailedPlace = snapshot.place ?? null;
+        const placeKey = detailedPlace ? `${detailedPlace.id}:${detailedPlace.contained}:${detailedPlace.banner}` : null;
+        const currentPlaceKey = state.place ? `${state.place.id}:${state.place.contained}:${state.place.banner}` : null;
+        if (placeKey !== currentPlaceKey) patch.place = detailedPlace;
         if (state.onlineCount !== snapshot.onlineCount) patch.onlineCount = snapshot.onlineCount;
         if (state.progress !== snapshot.progress) {
           patch.progress = snapshot.progress;

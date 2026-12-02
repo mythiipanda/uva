@@ -26,6 +26,7 @@ import {
   projectMapPoint,
   useMapAtlas,
 } from "./map-atlas";
+import { collectMapLabels, type MapLabel } from "./mapLabels";
 
 const AREA_ORDER = ["grass", "wood", "sports", "parking", "plaza", "construction", "water"];
 const LINE_ORDER = ["water", "wall", "path", "road-minor", "road-major"];
@@ -51,6 +52,14 @@ function niceScaleMeters(metersPerPixel: number): number {
   const target = metersPerPixel * 88;
   const options = [25, 50, 100, 200, 500, 1000, 2000];
   return options.reduce((best, next) => (Math.abs(next - target) < Math.abs(best - target) ? next : best), options[0]!);
+}
+
+function cartographicLabelFill(tier: MapLabel["tier"]): string {
+  if (tier === "water") return "#426f80";
+  if (tier === "area") return "#4f6246";
+  if (tier === "building") return "#3f4a5e";
+  if (tier === "major-road") return "#555a55";
+  return "#68675e";
 }
 
 export function MapOverlay() {
@@ -116,7 +125,14 @@ export function MapOverlay() {
 
   const zoom = useCallback(
     (factor: number, anchor?: { x: number; y: number }) => {
-      const maxW = (home?.w ?? 1000) * 1.15;
+      const viewportAspect = Math.max(viewport.width, 1) / Math.max(viewport.height, 1);
+      const outerW = model
+        ? Math.max(
+            model.bounds.maxX - model.bounds.minX + 160,
+            (model.bounds.maxY - model.bounds.minY + 160) * viewportAspect,
+          )
+        : 1000;
+      const maxW = Math.max((home?.w ?? 1000) * 1.15, outerW);
       const nextW = Math.min(Math.max(current.w / factor, 70), maxW);
       if (Math.abs(nextW - current.w) < 0.001) return;
       const px = anchor?.x ?? viewport.width / 2;
@@ -130,7 +146,7 @@ export function MapOverlay() {
         w: nextW,
       });
     },
-    [current, home, scale, viewport],
+    [current, home, model, scale, viewport],
   );
 
   const onPointerDown = useCallback(
@@ -214,6 +230,28 @@ export function MapOverlay() {
       buildings: model.buildings.filter((feature) => intersectsBounds(feature.bbox, bounds)),
     };
   }, [model, detailed, current, viewH]);
+
+  const cartographicLabels = useMemo(() => {
+    if (!model) return [];
+    const reserved = [];
+    for (const landmark of visibleLandmarks) {
+      const isSelected = landmark.id === selected;
+      const major = landmark.id === "rotunda" || landmark.id === "the-lawn";
+      const core = landmark.category === "core";
+      const showLabel = isSelected || major || (core && current.w < 1550) || current.w < 850;
+      if (!showLabel) continue;
+      const point = projectMapPoint(landmark.x, landmark.y, current, viewport);
+      if (point.x < -90 || point.x > viewport.width + 90 || point.y < -60 || point.y > viewport.height + 60) continue;
+      const fontSize = major || isSelected ? 11.5 : 10.5;
+      reserved.push({
+        x: point.x,
+        y: point.y - (major ? 5.6 : core ? 4.7 : 3.8) - 10,
+        width: landmark.name.length * fontSize * 0.58 + 12,
+        height: fontSize + 8,
+      });
+    }
+    return collectMapLabels(model, current, viewH, viewport, reserved);
+  }, [model, visibleLandmarks, selected, current, viewH, viewport]);
 
   const unit = metersPerPixel;
   const scaleMeters = niceScaleMeters(metersPerPixel);
@@ -365,37 +403,27 @@ export function MapOverlay() {
                 ) : null}
               </g>
 
-              {detailed && current.w < 430
-                ? detailFeatures.buildings.map((building) => {
-                    if (!building.name || (!building.landmarkId && building.kind !== "academic")) return null;
-                    const point = projectMapPoint(
-                      (building.bbox.minX + building.bbox.maxX) / 2,
-                      (building.bbox.minY + building.bbox.maxY) / 2,
-                      current,
-                      viewport,
-                    );
-                    if (point.x < -80 || point.x > viewport.width + 80 || point.y < -30 || point.y > viewport.height + 30) return null;
-                    return (
-                      <text
-                        key={`${building.id}-label`}
-                        x={point.x}
-                        y={point.y}
-                        textAnchor="middle"
-                        fontSize={9.5}
-                        fontWeight={600}
-                        fill="#3f4a5e"
-                        stroke="#e8dfc9"
-                        strokeWidth={2.4}
-                        paintOrder="stroke"
-                        style={{ fontFamily: "var(--font-sans)" }}
-                        pointerEvents="none"
-                        opacity={0.86}
-                      >
-                        {building.name}
-                      </text>
-                    );
-                  })
-                : null}
+              {cartographicLabels.map((label) => (
+                <text
+                  key={label.key}
+                  x={label.x}
+                  y={label.y}
+                  textAnchor="middle"
+                  fontSize={label.fontSize}
+                  fontWeight={label.weight}
+                  fontStyle={label.italic ? "italic" : undefined}
+                  letterSpacing={label.letterSpacing}
+                  fill={cartographicLabelFill(label.tier)}
+                  stroke="#e8dfc9"
+                  strokeWidth={label.tier === "major-road" || label.tier === "area" ? 3 : 2.4}
+                  paintOrder="stroke"
+                  style={{ fontFamily: "var(--font-sans)", textTransform: label.uppercase ? "uppercase" : undefined }}
+                  pointerEvents="none"
+                  opacity={label.opacity}
+                >
+                  {label.text}
+                </text>
+              ))}
 
               {visibleLandmarks.map((landmark) => {
                 const found = discovered.includes(landmark.id);
