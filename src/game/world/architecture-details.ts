@@ -1,7 +1,7 @@
 import type { Vec2, WorldBuilding } from "@/types/world";
 import { BRICK_DARK, COLUMN_WHITE, CONCRETE, GLASS, ROOF_DARK, STONE, TRIM_WHITE, WOOD_AREA } from "../materials/palette";
-import { colorRGB, pushQuad, type GeometrySink } from "../render/merge";
-import { hashString, majorAxis, mulberry32, pointInPolygon, signedArea } from "./geo";
+import { colorRGB, pushQuad, pushTri, type GeometrySink } from "../render/merge";
+import { ensureCCW, hashString, majorAxis, mulberry32, pointInPolygon, signedArea } from "./geo";
 
 export type ArchitectureDetailStyle = "classical" | "residential" | "ribbon" | "sparse";
 
@@ -10,6 +10,7 @@ export interface ArchitectureDetailOptions {
   skipRoofline?: boolean;
   forceStyle?: ArchitectureDetailStyle;
   frontEdgeIndex?: number;
+  holes?: readonly Vec2[][];
 }
 
 export interface ArchitectureDetailSummary {
@@ -21,6 +22,9 @@ export interface ArchitectureDetailSummary {
   rooftopMassing: number;
   roofEquipment: number;
   frontEdgeIndex: number | null;
+  baseCourses: number;
+  floorCourses: number;
+  courtyardWindows: number;
 }
 
 interface FacadeEdge {
@@ -41,12 +45,17 @@ interface FacadeEdge {
 const GLASS_PALETTE = [0x213442, 0x263d4b, 0x1d303c, 0x304650] as const;
 const DOOR_DARK = 0x252a30;
 const CORNICE_SHADOW = 0x6f3e31;
+const JEFFERSON_TRIM = 0xefe8dc;
+const JEFFERSON_SLATE = 0x4a5058;
+const MASONRY_SHADOW = 0x593026;
+const WINDOW_REVEAL = 0x20282c;
+const FLUE_DARK = 0x171b1f;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
-function collectFacadeEdges(ring: readonly Vec2[]): FacadeEdge[] {
+function collectFacadeEdges(ring: readonly Vec2[], facing = 1): FacadeEdge[] {
   const edges: FacadeEdge[] = [];
   for (let i = 0; i < ring.length; i += 1) {
     const a = ring[i]!;
@@ -67,8 +76,8 @@ function collectFacadeEdges(ring: readonly Vec2[]): FacadeEdge[] {
       mz: (a[1] + b[1]) / 2,
       ux,
       uz,
-      nx: uz,
-      nz: -ux,
+      nx: uz * facing,
+      nz: -ux * facing,
       length,
     });
   }
@@ -103,8 +112,40 @@ function pushQuadFacing(
   }
 }
 
+function pushTriFacing(
+  sink: GeometrySink,
+  ax: number, ay: number, az: number,
+  bx: number, by: number, bz: number,
+  cx: number, cy: number, cz: number,
+  nx: number, ny: number, nz: number,
+  hex: number,
+  tint = 1,
+): void {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const abz = bz - az;
+  const acx = cx - ax;
+  const acy = cy - ay;
+  const acz = cz - az;
+  const crossX = aby * acz - abz * acy;
+  const crossY = abz * acx - abx * acz;
+  const crossZ = abx * acy - aby * acx;
+  const flip = crossX * nx + crossY * ny + crossZ * nz < 0;
+  const [r, g, b] = colorRGB(hex);
+  if (flip) {
+    pushTri(sink, ax, ay, az, cx, cy, cz, bx, by, bz, nx, ny, nz, r * tint, g * tint, b * tint);
+  } else {
+    pushTri(sink, ax, ay, az, bx, by, bz, cx, cy, cz, nx, ny, nz, r * tint, g * tint, b * tint);
+  }
+}
+
 function facadePoint(edge: FacadeEdge, along: number, outward: number): [number, number] {
   return [edge.mx + edge.ux * along + edge.nx * outward, edge.mz + edge.uz * along + edge.nz * outward];
+}
+
+function facadePoint3(edge: FacadeEdge, along: number, outward: number, y: number): [number, number, number] {
+  const [x, z] = facadePoint(edge, along, outward);
+  return [x, y, z];
 }
 
 function pushFacadePanel(
@@ -127,6 +168,69 @@ function pushFacadePanel(
   const y0 = centerY - height / 2;
   const y1 = centerY + height / 2;
   pushQuadFacing(sink, lx, y0, lz, rx, y0, rz, rx, y1, rz, lx, y1, lz, edge.nx, 0, edge.nz, hex, tint);
+}
+
+function pushWindowReveals(
+  sink: GeometrySink,
+  edge: FacadeEdge,
+  along: number,
+  centerY: number,
+  width: number,
+  height: number,
+  innerOutward: number,
+  outerOutward: number,
+  hex: number,
+  tint = 1,
+): void {
+  const y0 = centerY - height / 2;
+  const y1 = centerY + height / 2;
+  const left = along - width / 2;
+  const right = along + width / 2;
+
+  const li0 = facadePoint3(edge, left, innerOutward, y0);
+  const lo0 = facadePoint3(edge, left, outerOutward, y0);
+  const lo1 = facadePoint3(edge, left, outerOutward, y1);
+  const li1 = facadePoint3(edge, left, innerOutward, y1);
+  pushQuadFacing(
+    sink,
+    li0[0], li0[1], li0[2],
+    lo0[0], lo0[1], lo0[2],
+    lo1[0], lo1[1], lo1[2],
+    li1[0], li1[1], li1[2],
+    edge.ux, 0, edge.uz,
+    hex,
+    tint,
+  );
+
+  const ri0 = facadePoint3(edge, right, innerOutward, y0);
+  const ro0 = facadePoint3(edge, right, outerOutward, y0);
+  const ro1 = facadePoint3(edge, right, outerOutward, y1);
+  const ri1 = facadePoint3(edge, right, innerOutward, y1);
+  pushQuadFacing(
+    sink,
+    ri0[0], ri0[1], ri0[2],
+    ri1[0], ri1[1], ri1[2],
+    ro1[0], ro1[1], ro1[2],
+    ro0[0], ro0[1], ro0[2],
+    -edge.ux, 0, -edge.uz,
+    hex,
+    tint,
+  );
+
+  const tli = facadePoint3(edge, left, innerOutward, y1);
+  const tri = facadePoint3(edge, right, innerOutward, y1);
+  const tro = facadePoint3(edge, right, outerOutward, y1);
+  const tlo = facadePoint3(edge, left, outerOutward, y1);
+  pushQuadFacing(
+    sink,
+    tli[0], tli[1], tli[2],
+    tri[0], tri[1], tri[2],
+    tro[0], tro[1], tro[2],
+    tlo[0], tlo[1], tlo[2],
+    0, -1, 0,
+    hex,
+    tint * 0.86,
+  );
 }
 
 function pushOrientedBox(
@@ -266,8 +370,9 @@ function pushPerimeterBand(
   hex: number,
   outset: number,
   tint = 1,
+  facing = 1,
 ): void {
-  for (const edge of collectFacadeEdges(ring)) {
+  for (const edge of collectFacadeEdges(ring, facing)) {
     if (edge.length < 1.4) continue;
     const ax = edge.ax + edge.nx * outset;
     const az = edge.az + edge.nz * outset;
@@ -285,8 +390,9 @@ function pushPerimeterCoping(
   outset: number,
   depth: number,
   tint = 1,
+  facing = 1,
 ): void {
-  for (const edge of collectFacadeEdges(ring)) {
+  for (const edge of collectFacadeEdges(ring, facing)) {
     if (edge.length < 1.4) continue;
     const [cx, cz] = facadePoint(edge, 0, outset);
     pushHorizontalOrientedQuad(sink, cx, cz, edge.ux, edge.uz, edge.nx, edge.nz, edge.length + 0.1, depth, y, hex, tint);
@@ -333,12 +439,90 @@ function windowSpec(style: ArchitectureDetailStyle): {
   }
 }
 
+function orderedDetailEdges(
+  edges: readonly FacadeEdge[],
+  style: ArchitectureDetailStyle,
+  primary: FacadeEdge | undefined,
+): FacadeEdge[] {
+  const limit = style === "classical" ? 4 : style === "ribbon" ? 3 : style === "residential" ? 2 : 1;
+  const minLength = style === "sparse" ? 3.6 : 4.1;
+  return [...edges]
+    .filter((edge) => edge.length >= minLength)
+    .sort((a, b) => {
+      const aPrimary = primary && a.index === primary.index ? 0 : 1;
+      const bPrimary = primary && b.index === primary.index ? 0 : 1;
+      if (aPrimary !== bPrimary) return aPrimary - bPrimary;
+      return b.length - a.length;
+    })
+    .slice(0, limit);
+}
+
+function pushBaseAndFloorCourses(
+  solid: GeometrySink,
+  building: WorldBuilding,
+  edges: readonly FacadeEdge[],
+  height: number,
+  style: ArchitectureDetailStyle,
+  primary: FacadeEdge | undefined,
+): { baseCourses: number; floorCourses: number } {
+  const detailEdges = orderedDetailEdges(edges, style, primary);
+  if (detailEdges.length === 0) return { baseCourses: 0, floorCourses: 0 };
+
+  const masonry = building.material === "brick" || building.kind === "landmark";
+  const plinthHeight = style === "classical" ? 0.82 : style === "ribbon" ? 0.58 : style === "residential" ? 0.56 : 0.42;
+  const baseHex = masonry ? BRICK_DARK : building.material === "white" ? STONE : CONCRETE;
+  const capHex = masonry || building.material === "white" ? STONE : CONCRETE;
+  const courseHex = masonry ? MASONRY_SHADOW : baseHex;
+  const floors = floorCountFor(building, height, style);
+  const floorPitch = clamp((height - 1.1) / floors, 2.65, 3.35);
+  const firstCenter = 1.76 + (style === "classical" ? 0.16 : 0);
+  let baseCourses = 0;
+  let floorCourses = 0;
+
+  for (const edge of detailEdges) {
+    const endInset = Math.min(style === "classical" ? 1.05 : 0.72, edge.length * 0.16);
+    const width = edge.length - endInset * 2;
+    if (width < 1.8) continue;
+    pushFacadePanel(solid, edge, 0, plinthHeight / 2 + 0.012, width, plinthHeight, 0.024, baseHex, masonry ? 0.82 : 0.88);
+    pushFacadePanel(solid, edge, 0, plinthHeight + 0.052, width + 0.08, 0.105, 0.052, capHex, 0.94);
+    baseCourses += 1;
+
+    for (let floor = 1; floor < floors; floor += 1) {
+      const y = firstCenter + (floor - 0.5) * floorPitch;
+      if (y < plinthHeight + 0.34 || y > height - 0.82) continue;
+      const lineHeight = style === "classical" ? 0.068 : style === "ribbon" ? 0.075 : 0.056;
+      pushFacadePanel(solid, edge, 0, y, width, lineHeight, 0.034, courseHex, masonry ? 0.78 : 0.84);
+      floorCourses += 1;
+    }
+  }
+  return { baseCourses, floorCourses };
+}
+
+function pushDetailBand(
+  solid: GeometrySink,
+  edges: readonly FacadeEdge[],
+  style: ArchitectureDetailStyle,
+  primary: FacadeEdge | undefined,
+  y0: number,
+  y1: number,
+  hex: number,
+  outset: number,
+  tint = 1,
+): void {
+  for (const edge of orderedDetailEdges(edges, style, primary)) {
+    const inset = Math.min(0.32, edge.length * 0.06);
+    const width = edge.length - inset * 2;
+    if (width < 1.2) continue;
+    pushFacadePanel(solid, edge, 0, (y0 + y1) / 2, width, y1 - y0, outset, hex, tint);
+  }
+}
+
 function windowBudget(style: ArchitectureDetailStyle, area: number): number {
   switch (style) {
     case "classical":
       return clamp(Math.round(area / 42), 8, 36);
     case "residential":
-      return clamp(Math.round(area / 38), 2, 5);
+      return clamp(Math.round(area / 30), 3, 7);
     case "ribbon":
       return clamp(Math.round(area / 55), 6, 28);
     case "sparse":
@@ -361,27 +545,52 @@ function pushWindow(
   height: number,
   style: ArchitectureDetailStyle,
   rng: () => number,
+  detailed = true,
 ): void {
   const glass = glassHex(rng);
   if (style === "sparse" || style === "ribbon") {
-    pushFacadePanel(glazing, edge, along, centerY, width, height, 0.046, glass.hex, glass.tint);
+    pushFacadePanel(solid, edge, along, centerY, width + 0.12, height + 0.12, 0.026, WINDOW_REVEAL, 0.72);
+    pushFacadePanel(glazing, edge, along, centerY, width, height, 0.044, glass.hex, glass.tint);
     if (style === "ribbon") {
-      pushFacadePanel(solid, edge, along, centerY + height / 2 + 0.08, width + 0.2, 0.08, 0.038, CONCRETE, 0.86);
+      pushFacadePanel(solid, edge, along, centerY + height / 2 + 0.08, width + 0.2, 0.08, 0.052, CONCRETE, 0.86);
     }
     return;
   }
 
   const trimTint = 0.94 + rng() * 0.08;
-  pushFacadePanel(solid, edge, along, centerY, width + 0.18, height + 0.18, 0.032, COLUMN_WHITE, trimTint);
-  pushFacadePanel(glazing, edge, along, centerY, width, height, 0.052, glass.hex, glass.tint);
+  if (!detailed) {
+    const trim = style === "classical" ? COLUMN_WHITE : JEFFERSON_TRIM;
+    pushFacadePanel(solid, edge, along, centerY, width + 0.18, height + 0.18, 0.032, trim, trimTint);
+    pushFacadePanel(glazing, edge, along, centerY, width, height, 0.052, glass.hex, glass.tint);
+    if (style === "classical") {
+      pushFacadeSill(solid, edge, along, centerY - height / 2 - 0.14, width + 0.34, STONE);
+      pushFacadePanel(solid, edge, along, centerY, 0.045, height, 0.064, trim, trimTint);
+      pushFacadePanel(solid, edge, along, centerY, width, 0.045, 0.064, trim, trimTint);
+    } else {
+      pushFacadePanel(solid, edge, along, centerY - height / 2 - 0.065, width + 0.25, 0.09, 0.05, trim, 0.95);
+      pushFacadePanel(solid, edge, along, centerY, 0.042, height, 0.062, trim, trimTint);
+    }
+    return;
+  }
+
+  const trim = style === "classical" ? COLUMN_WHITE : JEFFERSON_TRIM;
+  const trimWidth = style === "classical" ? 0.105 : 0.082;
+  const outer = 0.118;
+  const glassOutward = 0.032;
+
+  pushWindowReveals(solid, edge, along, centerY, width, height, glassOutward, outer, WINDOW_REVEAL, style === "classical" ? 0.78 : 0.7);
+  pushFacadePanel(solid, edge, along - width / 2 - trimWidth / 2, centerY, trimWidth, height + trimWidth * 1.3, outer + 0.012, trim, trimTint);
+  pushFacadePanel(solid, edge, along + width / 2 + trimWidth / 2, centerY, trimWidth, height + trimWidth * 1.3, outer + 0.012, trim, trimTint);
+  pushFacadePanel(solid, edge, along, centerY + height / 2 + trimWidth / 2, width + trimWidth * 2, trimWidth, outer + 0.012, trim, trimTint);
+  pushFacadePanel(glazing, edge, along, centerY, width, height, glassOutward, glass.hex, glass.tint);
 
   if (style === "classical") {
     pushFacadeSill(solid, edge, along, centerY - height / 2 - 0.14, width + 0.34, STONE);
-    pushFacadePanel(solid, edge, along, centerY, 0.045, height, 0.064, COLUMN_WHITE, trimTint);
-    pushFacadePanel(solid, edge, along, centerY, width, 0.045, 0.064, COLUMN_WHITE, trimTint);
+    pushFacadePanel(solid, edge, along, centerY, 0.045, height, glassOutward + 0.012, trim, trimTint);
+    pushFacadePanel(solid, edge, along, centerY, width, 0.045, glassOutward + 0.012, trim, trimTint);
   } else {
-    pushFacadePanel(solid, edge, along, centerY - height / 2 - 0.065, width + 0.25, 0.09, 0.05, TRIM_WHITE, 0.95);
-    pushFacadePanel(solid, edge, along, centerY, 0.042, height, 0.062, TRIM_WHITE, trimTint);
+    pushFacadePanel(solid, edge, along, centerY - height / 2 - 0.065, width + 0.25, 0.09, outer + 0.006, trim, 0.95);
+    pushFacadePanel(solid, edge, along, centerY, 0.042, height, glassOutward + 0.012, trim, trimTint);
   }
 }
 
@@ -401,22 +610,45 @@ function pushEntrance(
   const spec = entranceSpec(style);
   const along = style === "classical" || style === "ribbon" ? 0 : (rng() - 0.5) * Math.min(1.8, edge.length * 0.2);
   const centerY = spec.height / 2 + 0.03;
-  const trim = style === "sparse" ? CONCRETE : COLUMN_WHITE;
+  const trim = style === "sparse" ? CONCRETE : style === "residential" ? JEFFERSON_TRIM : COLUMN_WHITE;
+  const doorHex = style === "residential" ? WOOD_AREA : DOOR_DARK;
 
-  if (style !== "sparse") {
-    pushFacadePanel(solid, edge, along, centerY + 0.06, spec.width + 0.3, spec.height + 0.22, 0.035, trim, 0.98);
+  if (style === "sparse") {
+    pushFacadePanel(solid, edge, along, centerY, spec.width + 0.16, spec.height + 0.12, 0.028, WINDOW_REVEAL, 0.72);
+    pushFacadePanel(solid, edge, along, centerY, spec.width, spec.height, 0.046, doorHex, 0.88);
+  } else {
+    const outer = 0.112;
+    const trimWidth = style === "classical" ? 0.13 : 0.095;
+    pushWindowReveals(solid, edge, along, centerY, spec.width, spec.height, 0.03, outer, WINDOW_REVEAL, 0.72);
+    pushFacadePanel(solid, edge, along - spec.width / 2 - trimWidth / 2, centerY, trimWidth, spec.height + trimWidth, outer + 0.012, trim, 0.98);
+    pushFacadePanel(solid, edge, along + spec.width / 2 + trimWidth / 2, centerY, trimWidth, spec.height + trimWidth, outer + 0.012, trim, 0.98);
+    pushFacadePanel(solid, edge, along, spec.height + trimWidth / 2 + 0.03, spec.width + trimWidth * 2, trimWidth, outer + 0.012, trim, 0.98);
+    pushFacadePanel(solid, edge, along, centerY, spec.width, spec.height, 0.034, doorHex, 0.88);
+    pushFacadePanel(solid, edge, along, centerY, 0.026, spec.height * 0.88, 0.04, DOOR_DARK, 0.62);
   }
-  pushFacadePanel(solid, edge, along, centerY, spec.width, spec.height, 0.058, style === "residential" ? WOOD_AREA : DOOR_DARK, 0.9);
 
   if (style === "classical") {
-    pushFacadePanel(glazing, edge, along, spec.height + 0.34, spec.width * 0.72, 0.42, 0.06, GLASS, 0.62);
-    pushFacadeBox(solid, edge, along, spec.height + 0.2, spec.height + 0.42, spec.width + 0.82, 0.52, 0.01, COLUMN_WHITE, 1);
-    pushFacadeBox(solid, edge, along - spec.width / 2 - 0.19, 0.02, spec.height + 0.2, 0.16, 0.13, 0.015, COLUMN_WHITE, 0.98);
-    pushFacadeBox(solid, edge, along + spec.width / 2 + 0.19, 0.02, spec.height + 0.2, 0.16, 0.13, 0.015, COLUMN_WHITE, 0.98);
+    pushFacadePanel(glazing, edge, along, spec.height + 0.35, spec.width * 0.74, 0.42, 0.062, GLASS, 0.62);
+    pushFacadePanel(solid, edge, along, spec.height + 0.35, 0.04, 0.42, 0.07, COLUMN_WHITE, 0.96);
+    pushFacadeBox(solid, edge, along, spec.height + 0.18, spec.height + 0.43, spec.width + 0.98, 0.42, 0.024, COLUMN_WHITE, 1);
+    pushFacadeBox(solid, edge, along - spec.width / 2 - 0.28, 0.02, spec.height + 0.18, 0.18, 0.2, 0.018, COLUMN_WHITE, 0.98);
+    pushFacadeBox(solid, edge, along + spec.width / 2 + 0.28, 0.02, spec.height + 0.18, 0.18, 0.2, 0.018, COLUMN_WHITE, 0.98);
+    const pedimentWidth = spec.width + 1.02;
+    const pedimentBase = spec.height + 0.43;
+    const pedimentOut = 0.455;
+    const pl = facadePoint3(edge, along - pedimentWidth / 2, pedimentOut, pedimentBase);
+    const pr = facadePoint3(edge, along + pedimentWidth / 2, pedimentOut, pedimentBase);
+    const pa = facadePoint3(edge, along, pedimentOut, pedimentBase + 0.42);
+    pushTriFacing(solid, pl[0], pl[1], pl[2], pr[0], pr[1], pr[2], pa[0], pa[1], pa[2], edge.nx, 0, edge.nz, COLUMN_WHITE, 0.99);
   } else if (style === "residential") {
-    pushFacadePanel(solid, edge, along, spec.height + 0.11, spec.width + 0.42, 0.16, 0.048, TRIM_WHITE, 0.96);
+    const hoodDepth = 0.32;
+    const hoodWidth = spec.width + 0.5;
+    const [hx, hz] = facadePoint(edge, along, 0.018 + hoodDepth / 2);
+    pushHorizontalOrientedQuad(solid, hx, hz, edge.ux, edge.uz, edge.nx, edge.nz, hoodWidth, hoodDepth, spec.height + 0.22, JEFFERSON_TRIM, 0.97);
+    pushFacadePanel(solid, edge, along, spec.height + 0.13, hoodWidth, 0.18, 0.018 + hoodDepth, JEFFERSON_TRIM, 0.93);
   } else if (style === "ribbon") {
     pushFacadePanel(glazing, edge, along, spec.height + 0.32, spec.width + 0.5, 0.44, 0.052, GLASS, 0.72);
+    pushFacadeBox(solid, edge, along, spec.height + 0.12, spec.height + 0.28, spec.width + 0.74, 0.36, 0.018, CONCRETE, 0.86);
   }
 
   pushFacadeSteps(solid, edge, along, spec.width + (style === "classical" ? 1.15 : 0.72), spec.steps, STONE);
@@ -427,6 +659,16 @@ function floorCountFor(building: WorldBuilding, height: number, style: Architect
   const inferred = building.levels ?? Math.round((height - 0.8) / 3.3);
   const cap = style === "ribbon" ? 7 : style === "classical" ? 5 : 3;
   return clamp(inferred, 1, cap);
+}
+
+function centeredBayOrder(count: number): number[] {
+  const center = (count - 1) / 2;
+  return Array.from({ length: count }, (_, index) => index).sort((a, b) => {
+    const da = Math.abs(a - center);
+    const db = Math.abs(b - center);
+    if (da !== db) return da - db;
+    return a - b;
+  });
 }
 
 function pushWindows(
@@ -440,32 +682,47 @@ function pushWindows(
   primary: FacadeEdge | undefined,
   entrance: { along: number; width: number } | null,
   rng: () => number,
+  budgetOverride?: number,
 ): number {
   const spec = windowSpec(style);
   const floors = floorCountFor(building, height, style);
   const floorPitch = clamp((height - 1.1) / floors, 2.65, 3.35);
   const ranked = new Map<number, number>();
   [...edges].sort((a, b) => b.length - a.length).forEach((edge, rank) => ranked.set(edge.index, rank));
-  const layouts = new Map<number, { bays: number; first: number }>();
+  const layouts = new Map<number, { bays: number; first: number; bayOrder: number[] }>();
   for (const edge of edges) {
     if (edge.length < spec.minEdge || (ranked.get(edge.index) ?? 99) >= spec.edgeLimit) continue;
     const endInset = Math.min(style === "classical" ? 1.25 : 0.9, edge.length * 0.17);
     const usable = edge.length - endInset * 2;
     if (usable < spec.width + 0.35) continue;
     const bays = clamp(Math.floor((usable - spec.width) / spec.spacing) + 1, 1, spec.maxPerEdge);
-    layouts.set(edge.index, { bays, first: -((bays - 1) * spec.spacing) / 2 });
+    layouts.set(edge.index, { bays, first: -((bays - 1) * spec.spacing) / 2, bayOrder: centeredBayOrder(bays) });
   }
 
-  let remaining = windowBudget(style, area);
+  const orderedEdges = edges
+    .filter((edge) => layouts.has(edge.index))
+    .sort((a, b) => {
+      const aPrimary = primary && a.index === primary.index ? 0 : 1;
+      const bPrimary = primary && b.index === primary.index ? 0 : 1;
+      if (aPrimary !== bPrimary) return aPrimary - bPrimary;
+      return b.length - a.length;
+    });
+  if (orderedEdges.length === 0) return 0;
+
+  let remaining = budgetOverride ?? windowBudget(style, area);
   let count = 0;
-  for (let floor = 0; floor < floors && remaining > 0; floor += 1) {
-    let centerY = 1.76 + floor * floorPitch + (style === "classical" ? 0.16 : 0);
-    centerY = Math.min(centerY, height - 0.76 - spec.height / 2);
-    if (centerY - spec.height / 2 < 0.82) continue;
-    for (const edge of edges) {
-      const layout = layouts.get(edge.index);
-      if (!layout) continue;
-      for (let bay = 0; bay < layout.bays && remaining > 0; bay += 1) {
+  for (let edgePos = 0; edgePos < orderedEdges.length && remaining > 0; edgePos += 1) {
+    const edge = orderedEdges[edgePos]!;
+    const layout = layouts.get(edge.index)!;
+    const edgeShare = primary && edgePos === 0
+      ? Math.max(1, Math.ceil(remaining * 0.55))
+      : Math.ceil(remaining / (orderedEdges.length - edgePos));
+    let placedOnEdge = 0;
+    for (const bay of layout.bayOrder) {
+      for (let floor = 0; floor < floors && placedOnEdge < edgeShare; floor += 1) {
+        let centerY = 1.76 + floor * floorPitch + (style === "classical" ? 0.16 : 0);
+        centerY = Math.min(centerY, height - 0.76 - spec.height / 2);
+        if (centerY - spec.height / 2 < 0.82) continue;
         const along = layout.first + bay * spec.spacing;
         if (rng() < spec.skipChance) continue;
         if (
@@ -477,10 +734,13 @@ function pushWindows(
         ) {
           continue;
         }
-        pushWindow(solid, glazing, edge, along, centerY, spec.width, spec.height, style, rng);
+        const detailed = floor === 0 || (style === "classical" && floor === 1 && primary?.index === edge.index);
+        pushWindow(solid, glazing, edge, along, centerY, spec.width, spec.height, style, rng, detailed);
         count += 1;
+        placedOnEdge += 1;
         remaining -= 1;
       }
+      if (placedOnEdge >= edgeShare) break;
     }
   }
   return count;
@@ -492,21 +752,33 @@ function pushRoofline(
   building: WorldBuilding,
   height: number,
   style: ArchitectureDetailStyle,
+  facing = 1,
+  primary?: FacadeEdge,
 ): void {
   const decorative = style === "classical" || style === "residential";
+  const pitched = building.roof === "hipped" || building.roof === "gabled" || building.roof === "custom" || building.roof === "dome";
+  const facadeEdges = collectFacadeEdges(ring, facing);
   if (decorative && height > 3.4) {
     if (style === "classical") {
-      pushPerimeterBand(solid, ring, height - 0.64, height - 0.5, building.material === "white" ? STONE : CORNICE_SHADOW, 0.045, 0.92);
+      pushPerimeterBand(solid, ring, height - 0.6, height - 0.47, building.material === "white" ? STONE : CORNICE_SHADOW, 0.048, 0.9, facing);
+      pushPerimeterBand(solid, ring, height - 0.31, height - 0.045, JEFFERSON_TRIM, 0.102, 0.98, facing);
+      pushPerimeterBand(solid, ring, height - 0.045, height + 0.052, JEFFERSON_SLATE, 0.128, 0.84, facing);
+    } else {
+      pushDetailBand(solid, facadeEdges, style, primary, height - 0.19, height + 0.005, JEFFERSON_TRIM, 0.092, 0.96);
+      pushPerimeterBand(solid, ring, height + 0.005, height + 0.062, JEFFERSON_SLATE, 0.12, 0.84, facing);
     }
-    pushPerimeterBand(solid, ring, height - 0.25, height + 0.015, COLUMN_WHITE, 0.105, 0.98);
-    if (style === "classical") pushPerimeterBand(solid, ring, height - 0.05, height + 0.07, ROOF_DARK, 0.13, 0.82);
+  } else if (pitched && height > 3.2) {
+    pushDetailBand(solid, facadeEdges, style, primary, height - 0.075, height + 0.028, JEFFERSON_SLATE, 0.082, 0.82);
   }
+
   if (building.roof === "flat" && height > 3.2) {
     const parapet = building.material === "brick" || building.kind === "landmark" ? BRICK_DARK : CONCRETE;
-    pushPerimeterBand(solid, ring, height + 0.01, height + 0.42, parapet, 0.025, 0.9);
-    if (decorative) pushPerimeterBand(solid, ring, height + 0.42, height + 0.55, COLUMN_WHITE, 0.095, 0.96);
-    const coping = decorative ? COLUMN_WHITE : building.material === "brick" ? BRICK_DARK : STONE;
-    pushPerimeterCoping(solid, ring, decorative ? height + 0.565 : height + 0.435, coping, 0.045, 0.28, decorative ? 0.98 : 0.9);
+    pushPerimeterBand(solid, ring, height + 0.01, height + 0.42, parapet, 0.025, 0.9, facing);
+    if (decorative) {
+      pushDetailBand(solid, facadeEdges, style, primary, height + 0.42, height + 0.55, JEFFERSON_TRIM, 0.095, 0.96);
+    }
+    const coping = decorative ? JEFFERSON_TRIM : building.material === "brick" ? BRICK_DARK : STONE;
+    pushPerimeterCoping(solid, ring, decorative ? height + 0.565 : height + 0.435, coping, 0.045, 0.28, decorative ? 0.98 : 0.9, facing);
   }
 }
 
@@ -578,6 +850,13 @@ function pushRoofVents(
 
   const axis = majorAxis(ring);
   const rise = Math.min(halfWidth * 0.42, height * 0.45, 5.5);
+  if (pitched && ring.length === 4) {
+    const ridgeY = height + rise + 0.025;
+    const ventLength = clamp(axis.halfLength * 0.32, 1.35, 4.4);
+    pushOrientedBox(solid, axis.center[0], axis.center[1], axis.dirX, axis.dirZ, -axis.dirZ, axis.dirX, ventLength, 0.18, ridgeY, ridgeY + 0.12, ROOF_DARK, 0.82);
+    return 1;
+  }
+
   let placed = 0;
   for (let i = 0; i < target; i += 1) {
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -660,21 +939,76 @@ function pushChimney(
 ): number {
   const pitched = building.roof === "hipped" || building.roof === "gabled" || building.roof === "custom";
   if (!pitched || building.material !== "brick" || area < 55 || height < 4.2) return 0;
-  if (rng() < (building.kind === "residential" ? 0.84 : 0.86)) return 0;
+  const likelihood = building.kind === "residential" ? 0.38 : building.kind === "academic" || building.kind === "religious" ? 0.24 : 0.16;
+  if (rng() > likelihood) return 0;
+
   const axis = majorAxis(ring);
   const rise = Math.min(halfWidth * 0.42, height * 0.45, 5.5);
   const sign = rng() < 0.5 ? -1 : 1;
-  for (const factor of [0.28 * sign, -0.28 * sign, 0]) {
-    const px = axis.center[0] + axis.dirX * axis.halfLength * factor + -axis.dirZ * axis.halfWidth * 0.16;
-    const pz = axis.center[1] + axis.dirZ * axis.halfLength * factor + axis.dirX * axis.halfWidth * 0.16;
-    if (!pointInPolygon(px, pz, ring)) continue;
-    const y0 = height + rise * 0.18;
-    const y1 = height + rise + 0.92;
-    pushOrientedBox(solid, px, pz, axis.dirX, axis.dirZ, -axis.dirZ, axis.dirX, 0.68, 0.68, y0, y1, BRICK_DARK, 0.94);
-    pushHorizontalOrientedQuad(solid, px, pz, axis.dirX, axis.dirZ, -axis.dirZ, axis.dirX, 0.86, 0.86, y1 + 0.03, STONE, 0.95);
-    return 1;
+  const target = axis.halfLength > 10.5 && area > 125 && rng() < 0.32 ? 2 : 1;
+  const factors = target === 2 ? [-0.38, 0.38] : [0.38 * sign, -0.38 * sign, 0];
+  let placed = 0;
+
+  for (const factor of factors) {
+    if (placed >= target) break;
+    for (const sideFactor of [0, 0.12, -0.12]) {
+      const px = axis.center[0] + axis.dirX * axis.halfLength * factor + -axis.dirZ * axis.halfWidth * sideFactor;
+      const pz = axis.center[1] + axis.dirZ * axis.halfLength * factor + axis.dirX * axis.halfWidth * sideFactor;
+      if (!pointInPolygon(px, pz, ring)) continue;
+      const shaftWidth = building.kind === "residential" ? 0.58 : 0.68;
+      const y0 = height + rise * 0.18;
+      const y1 = height + rise + 0.78;
+      pushOrientedBox(solid, px, pz, axis.dirX, axis.dirZ, -axis.dirZ, axis.dirX, shaftWidth, shaftWidth, y0, y1, BRICK_DARK, 0.94);
+      pushOrientedBox(solid, px, pz, axis.dirX, axis.dirZ, -axis.dirZ, axis.dirX, shaftWidth + 0.24, shaftWidth + 0.24, y1, y1 + 0.12, STONE, 0.95);
+      pushHorizontalOrientedQuad(solid, px, pz, axis.dirX, axis.dirZ, -axis.dirZ, axis.dirX, shaftWidth * 0.58, shaftWidth * 0.58, y1 + 0.126, FLUE_DARK, 0.9);
+      placed += 1;
+      break;
+    }
   }
-  return 0;
+  return placed;
+}
+
+function pushCourtyardArchitecture(
+  solid: GeometrySink,
+  glazing: GeometrySink,
+  building: WorldBuilding,
+  holes: readonly Vec2[][],
+  height: number,
+  style: ArchitectureDetailStyle,
+  skipRoofline: boolean,
+  rng: () => number,
+): { windows: number; baseCourses: number; floorCourses: number } {
+  let windows = 0;
+  let baseCourses = 0;
+  let floorCourses = 0;
+  for (const rawHole of holes) {
+    if (rawHole.length < 3) continue;
+    const hole = ensureCCW(rawHole);
+    const edges = collectFacadeEdges(hole, -1);
+    const perimeter = edges.reduce((sum, edge) => sum + edge.length, 0);
+    if (perimeter < 12) continue;
+
+    const courses = pushBaseAndFloorCourses(solid, building, edges, height, style, undefined);
+    baseCourses += courses.baseCourses;
+    floorCourses += courses.floorCourses;
+
+    const budget = clamp(Math.round(perimeter / 18), 3, style === "classical" ? 18 : style === "ribbon" ? 14 : 10);
+    windows += pushWindows(
+      solid,
+      glazing,
+      building,
+      edges,
+      height,
+      style,
+      Math.abs(signedArea(hole)),
+      undefined,
+      null,
+      rng,
+      budget,
+    );
+    if (!skipRoofline) pushRoofline(solid, hole, building, height, style, -1);
+  }
+  return { windows, baseCourses, floorCourses };
 }
 
 function approximateHalfWidth(ring: readonly Vec2[]): number {
@@ -699,7 +1033,19 @@ export function pushBuildingArchitecture(
   height: number,
   options: ArchitectureDetailOptions = {},
 ): ArchitectureDetailSummary {
-  const summary: ArchitectureDetailSummary = { style: null, windows: 0, entrances: 0, chimneys: 0, roofVents: 0, rooftopMassing: 0, roofEquipment: 0, frontEdgeIndex: null };
+  const summary: ArchitectureDetailSummary = {
+    style: null,
+    windows: 0,
+    entrances: 0,
+    chimneys: 0,
+    roofVents: 0,
+    rooftopMassing: 0,
+    roofEquipment: 0,
+    frontEdgeIndex: null,
+    baseCourses: 0,
+    floorCourses: 0,
+    courtyardWindows: 0,
+  };
   if (ring.length < 3 || height < 2.7) return summary;
   const area = Math.abs(signedArea(ring));
   const halfWidth = approximateHalfWidth(ring);
@@ -717,6 +1063,10 @@ export function pushBuildingArchitecture(
   const primary = preferred ?? longest;
   summary.frontEdgeIndex = primary?.index ?? null;
 
+  const courses = pushBaseAndFloorCourses(solid, building, edges, height, style, primary);
+  summary.baseCourses += courses.baseCourses;
+  summary.floorCourses += courses.floorCourses;
+
   let entrance: { along: number; width: number } | null = null;
   if (!options.skipEntrance && primary && primary.length > 5.2 && style !== "sparse" && building.kind !== "parking") {
     entrance = pushEntrance(solid, glazing, primary, style, rng);
@@ -724,8 +1074,14 @@ export function pushBuildingArchitecture(
   }
 
   summary.windows = pushWindows(solid, glazing, building, edges, height, style, area, primary, entrance, rng);
+  if (options.holes && options.holes.length > 0) {
+    const courtyard = pushCourtyardArchitecture(solid, glazing, building, options.holes, height, style, options.skipRoofline ?? false, rng);
+    summary.courtyardWindows = courtyard.windows;
+    summary.baseCourses += courtyard.baseCourses;
+    summary.floorCourses += courtyard.floorCourses;
+  }
   if (!options.skipRoofline) {
-    pushRoofline(solid, ring, building, height, style);
+    pushRoofline(solid, ring, building, height, style, 1, primary);
     summary.rooftopMassing = pushRooftopMassing(solid, ring, building, height, area, rng);
     summary.roofEquipment = pushRoofEquipment(solid, ring, building, height, area, rng);
     summary.chimneys = pushChimney(solid, ring, building, height, halfWidth, area, rng);

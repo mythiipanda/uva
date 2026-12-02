@@ -25,8 +25,13 @@ describe("procedural architecture details", () => {
     expect(result.windows).toBeGreaterThan(0);
     expect(result.windows).toBeLessThanOrEqual(7);
     expect(result.chimneys).toBeLessThanOrEqual(1);
+    expect(result.baseCourses).toBeGreaterThan(0);
+    expect(result.floorCourses).toBeGreaterThan(0);
     expect(solid.triangleCount).toBeGreaterThan(glazing.triangleCount);
+    expect(solid.triangleCount).toBeLessThan(140);
     expect(glazing.triangleCount).toBe(result.windows * 2);
+    const maxGlassY = Math.max(...glazing.positions.filter((_, index) => index % 3 === 1));
+    expect(maxGlassY).toBeGreaterThan(4);
     expect(Number.isFinite(solid.positions.reduce((sum, value) => sum + value, 0))).toBe(true);
   });
 
@@ -66,6 +71,42 @@ describe("procedural architecture details", () => {
     expect(result.roofVents).toBeLessThanOrEqual(2);
     expect(result.roofEquipment + result.roofVents).toBeLessThanOrEqual(4);
     expect(solid.triangleCount).toBeGreaterThan(glazing.triangleCount);
+  });
+
+  it("models brick window openings with reveal geometry perpendicular to the facade", () => {
+    const input = building({ id: "recessed-window-test" });
+    const solid = createSink();
+    const glazing = createSink();
+    const result = pushBuildingArchitecture(solid, glazing, input, input.footprint, 9, {
+      skipEntrance: true,
+      skipRoofline: true,
+    });
+    expect(result.windows).toBeGreaterThan(0);
+    const hasRevealNormal = solid.normals.some((value, index) => (
+      index % 3 === 0 && Math.abs(value) > 0.95 && Math.abs(solid.normals[index + 2]!) < 0.1
+    ));
+    expect(hasRevealNormal).toBe(true);
+  });
+
+  it("details courtyard interiors without exceeding the large-building detail budget", () => {
+    const hallInput = building({
+      id: "courtyard-hall",
+      footprint: [[0, 0], [48, 0], [48, 24], [0, 24]],
+      height: 14,
+      kind: "academic",
+      roof: "hipped",
+      material: "brick",
+    });
+    const holes: NonNullable<WorldBuilding["holes"]> = [[[16, 8], [16, 16], [32, 16], [32, 8]]];
+    const hall = building({ ...hallInput, holes });
+    const solid = createSink();
+    const glazing = createSink();
+    const result = pushBuildingArchitecture(solid, glazing, hall, hall.footprint, 14, { holes });
+    expect(result.courtyardWindows).toBeGreaterThan(0);
+    expect(result.baseCourses).toBeGreaterThan(4);
+    expect(result.floorCourses).toBeGreaterThan(12);
+    expect(result.windows + result.courtyardWindows).toBeLessThanOrEqual(50);
+    expect(solid.triangleCount).toBeLessThan(700);
   });
 
   it("is deterministic and skips utility-scaled footprints", () => {
