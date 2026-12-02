@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
 import { createCollisionSystem } from "../src/game/world/collision";
 import { createTeleportPlanner } from "../src/game/world/teleport";
-import { pointInPolygon } from "../src/game/world/geo";
+import { pointInPolygon, polygonDistance } from "../src/game/world/geo";
 import { lawnAxis, pavilionSpecs } from "../src/game/world/lawn";
+import { shannonFrontDirection } from "../src/game/world/shannon-orientation";
 import { createTerrainSampler, measureTerrainPad } from "../src/game/world/terrain-sampler";
 import { DEFAULT_TUNING } from "../src/game/player/movement";
 import type { WorldSnapshot } from "../src/types/world";
@@ -43,7 +44,6 @@ describe("teleport planner", () => {
       rotunda: 32,
       "pavilion-i": 30,
       "pavilion-ii": 30,
-      "shannon-library": 54,
       "john-paul-jones-arena": 124,
     };
     for (const id of ["rotunda", "pavilion-i", "pavilion-ii", "shannon-library", "john-paul-jones-arena"]) {
@@ -55,7 +55,16 @@ describe("teleport planner", () => {
       const feetY = createTerrainSampler(world.terrain).sampleHeight(landmark.position[0], landmark.position[1]);
       expect(collision.resolveCircle(landmark.position[0], landmark.position[1], 0.55, feetY).length).toBeGreaterThan(0);
       expect(destination.arrivalOffset).toBeGreaterThan(2);
-      expect(destination.arrivalOffset).toBeLessThan(maximumOffsets[id]!);
+      if (id === "shannon-library") {
+        const building = world.buildings.find((item) => item.landmarkId === id);
+        expect(building).toBeDefined();
+        if (!building) continue;
+        const facadeClearance = polygonDistance(destination.x, destination.z, building.footprint, building.holes ?? []);
+        expect(facadeClearance).toBeGreaterThan(24);
+        expect(facadeClearance).toBeLessThan(40);
+      } else {
+        expect(destination.arrivalOffset).toBeLessThan(maximumOffsets[id]!);
+      }
     }
   });
 
@@ -91,8 +100,19 @@ describe("teleport planner", () => {
     expect(axis).not.toBeNull();
     if (!axis) return;
 
-    const expectations: Record<string, { min: number; max: number; front?: readonly [number, number]; tolerance?: number }> = {
-      "shannon-library": { min: 38, max: 54, front: [0, 1], tolerance: 18 },
+    const shannonBuilding = world.buildings.find((building) => building.landmarkId === "shannon-library");
+    const shannonFront = shannonBuilding ? shannonFrontDirection(shannonBuilding.footprint) : null;
+    expect(shannonFront).not.toBeNull();
+    if (!shannonFront) return;
+
+    const expectations: Record<string, {
+      min?: number;
+      max?: number;
+      facadeClearance?: { min: number; max: number };
+      front?: readonly [number, number];
+      tolerance?: number;
+    }> = {
+      "shannon-library": { facadeClearance: { min: 24, max: 40 }, front: shannonFront, tolerance: 18 },
       rotunda: { min: 20, max: 28, front: [axis.dx, axis.dz], tolerance: 15 },
       "old-cabell-hall": { min: 35, max: 50, front: [-axis.dx, -axis.dz], tolerance: 15 },
       "beta-bridge": { min: 2, max: 12 },
@@ -105,8 +125,18 @@ describe("teleport planner", () => {
       const destination = planner.destinationFor(id, 0);
       expect(destination, id).not.toBeNull();
       if (!destination) continue;
-      expect(destination.arrivalOffset, id).toBeGreaterThanOrEqual(expectation.min);
-      expect(destination.arrivalOffset, id).toBeLessThanOrEqual(expectation.max);
+      if (expectation.facadeClearance) {
+        const building = world.buildings.find((item) => item.landmarkId === id);
+        expect(building, id).toBeDefined();
+        if (building) {
+          const clearance = polygonDistance(destination.x, destination.z, building.footprint, building.holes ?? []);
+          expect(clearance, id).toBeGreaterThanOrEqual(expectation.facadeClearance.min);
+          expect(clearance, id).toBeLessThanOrEqual(expectation.facadeClearance.max);
+        }
+      } else {
+        expect(destination.arrivalOffset, id).toBeGreaterThanOrEqual(expectation.min!);
+        expect(destination.arrivalOffset, id).toBeLessThanOrEqual(expectation.max!);
+      }
       if (expectation.front) {
         const arrivalAngle = Math.atan2(destination.z - destination.targetZ, destination.x - destination.targetX);
         const frontAngle = Math.atan2(expectation.front[1], expectation.front[0]);

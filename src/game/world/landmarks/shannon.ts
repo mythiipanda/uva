@@ -16,6 +16,7 @@ import { buildGeometry, colorRGB, createSink, pushQuad, pushTri, type GeometrySi
 import { pushHipRoof, pushPolygonCap } from "../extrude";
 import { ensureCCW } from "../geo";
 import { measureTerrainPad, type TerrainSampler } from "../terrain-sampler";
+import { shannonFrameFromFootprint, type ShannonFrame } from "../shannon-orientation";
 import { pushBeamBetween, pushClassicalColumn, pushOrientedBox } from "./classical";
 
 const HISTORIC_HEIGHT = 11.7;
@@ -25,13 +26,6 @@ const PALE_GLASS = 0x718d99;
 const ROOF_MEMBRANE = 0x2d333a;
 
 type Sink = GeometrySink;
-
-interface ShannonFrame {
-  ux: number;
-  uz: number;
-  vx: number;
-  vz: number;
-}
 
 interface UvFacade {
   u: number;
@@ -57,29 +51,6 @@ function fallbackFootprint(cx: number, cz: number): Vec2[] {
     [cx + 23, cz + 15],
     [cx - 23, cz + 15],
   ];
-}
-
-function frameFromFootprint(ring: readonly Vec2[]): ShannonFrame {
-  let bestLength = -1;
-  let dx = Math.cos((-23 * Math.PI) / 180);
-  let dz = Math.sin((-23 * Math.PI) / 180);
-  for (let i = 0; i < ring.length; i += 1) {
-    const a = ring[i]!;
-    const b = ring[(i + 1) % ring.length]!;
-    const ex = b[0] - a[0];
-    const ez = b[1] - a[1];
-    const length = Math.hypot(ex, ez);
-    if (length > bestLength) {
-      bestLength = length;
-      dx = ex / length;
-      dz = ez / length;
-    }
-  }
-  if (dx < 0) {
-    dx = -dx;
-    dz = -dz;
-  }
-  return { ux: dx, uz: dz, vx: -dz, vz: dx };
 }
 
 function xzToUv(frame: ShannonFrame, x: number, z: number): [number, number] {
@@ -747,7 +718,7 @@ export function buildShannonLandmark(
   const [cx, cz] = position;
   const sourceRing = building?.footprint && building.footprint.length >= 3 ? building.footprint : fallbackFootprint(cx, cz);
   const outerWorld = ensureCCW(sourceRing);
-  const frame = frameFromFootprint(outerWorld);
+  const frame = shannonFrameFromFootprint(outerWorld);
   const localOuter = outerWorld.map(([x, z]): Vec2 => [x - cx, z - cz]);
   const localHoles = (building?.holes ?? [])
     .filter((hole) => hole.length >= 3)

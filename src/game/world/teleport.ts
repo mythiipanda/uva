@@ -2,9 +2,10 @@ import type { WorldCollisionSystem } from "./collision";
 import type { Vec2, WorldBuilding, WorldLandmark, WorldSnapshot } from "@/types/world";
 import { DEFAULT_TUNING } from "../player/movement";
 import { createFrontageIndex } from "./frontage";
-import { closestPointOnSegment, ensureCCW, pointInPolygon, polygonCentroid, simplifyRing } from "./geo";
+import { closestPointOnSegment, ensureCCW, pointInPolygon, polygonCentroid, polygonDistance, simplifyRing } from "./geo";
 import { axisYaw, lawnAxis, pavilionSpecs } from "./lawn";
 import { resolveBuildingHeight } from "./massing";
+import { shannonFrontDirection } from "./shannon-orientation";
 import { createTerrainSampler, measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
 
 export interface TeleportDestination {
@@ -170,22 +171,8 @@ function makeVolume(id: string, points: Vec2[], bottomY: number, topY: number, s
   return { id, points, holes, bottomY, topY, standoff, cx, cz, radius };
 }
 
-function ringDistance(x: number, z: number, ring: readonly Vec2[]): number {
-  let best = Infinity;
-  for (let i = 0; i < ring.length; i += 1) {
-    const a = ring[i]!;
-    const b = ring[(i + 1) % ring.length]!;
-    best = Math.min(best, closestPointOnSegment(x, z, a[0], a[1], b[0], b[1]).d2);
-  }
-  return Math.sqrt(best);
-}
-
 function massingDistance(volume: MassingVolume, x: number, z: number): number {
-  for (const hole of volume.holes) {
-    if (pointInPolygon(x, z, hole)) return ringDistance(x, z, hole);
-  }
-  if (pointInPolygon(x, z, volume.points)) return 0;
-  return ringDistance(x, z, volume.points);
+  return polygonDistance(x, z, volume.points, volume.holes);
 }
 
 function targetMassingDistance(target: TargetMassing, x: number, z: number): number {
@@ -328,17 +315,20 @@ function buildMassingVolumes(world: WorldSnapshot, terrain: TerrainSampler): Mas
   }
 
   const shannon = landmarks.get("shannon-library");
-  if (shannon) {
-    const building = buildings.get("shannon-library");
-    const [cx, cz] = building ? polygonCentroid(building.footprint) : shannon.position;
-    const pad = padMeasure(terrain, building, cx, cz);
-    const base = pad.base;
+  const shannonBuilding = buildings.get("shannon-library");
+  if (shannon && shannonBuilding?.footprint && shannonBuilding.footprint.length >= 3) {
+    const outer = ensureCCW(shannonBuilding.footprint);
+    const holes = (shannonBuilding.holes ?? [])
+      .filter((hole) => hole.length >= 3)
+      .map((hole) => ensureCCW(hole));
+    const pad = measureTerrainPad(terrain, outer);
     volumes.push(makeVolume(
       "shannon-library",
-      orientedBoxRing(cx, cz, 0, 0, 2.05, 46.8, 34.9),
-      base - pad.skirtDepth,
-      base + 20.5,
+      outer,
+      pad.base - pad.skirtDepth,
+      pad.base + 20.5,
       3.5,
+      holes,
     ));
   }
 
@@ -572,7 +562,10 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
   const frontDirectionFor = (landmarkId: string): Vec2 | null => {
     if (landmarkId === "rotunda" && axis) return [axis.dx, axis.dz];
     if (landmarkId === "old-cabell-hall" && axis) return [-axis.dx, -axis.dz];
-    if (landmarkId === "shannon-library") return [0, 1];
+    if (landmarkId === "shannon-library") {
+      const building = buildingsByLandmark.get(landmarkId);
+      return building ? shannonFrontDirection(building.footprint) : null;
+    }
     if (landmarkId === "john-paul-jones-arena" || landmarkId === "scott-stadium") return [0, -1];
     const pavilion = pavilions.get(landmarkId);
     if (pavilion && axis) return [pavilion.side * axis.dz, -pavilion.side * axis.dx];

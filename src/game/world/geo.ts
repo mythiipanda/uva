@@ -202,6 +202,24 @@ export function closestPointOnSegment(
   return { x, z, d2: dx * dx + dz * dz };
 }
 
+export function ringDistance(x: number, z: number, ring: readonly Vec2[]): number {
+  let best = Infinity;
+  for (let i = 0; i < ring.length; i += 1) {
+    const a = ring[i]!;
+    const b = ring[(i + 1) % ring.length]!;
+    best = Math.min(best, closestPointOnSegment(x, z, a[0], a[1], b[0], b[1]).d2);
+  }
+  return Math.sqrt(best);
+}
+
+export function polygonDistance(x: number, z: number, points: readonly Vec2[], holes: readonly Vec2[][] = []): number {
+  for (const hole of holes) {
+    if (pointInPolygon(x, z, hole)) return ringDistance(x, z, hole);
+  }
+  if (pointInPolygon(x, z, points)) return 0;
+  return ringDistance(x, z, points);
+}
+
 export function hashString(value: string): number {
   let hash = 2166136261;
   for (let i = 0; i < value.length; i += 1) {
