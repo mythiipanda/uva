@@ -1,6 +1,159 @@
 import type { Vec2 } from "@/types/world";
 import { colorRGB, pushQuad, type GeometrySink, type SinkResolver } from "../render/merge";
-import { hashGrid } from "./geo";
+import { valueNoise2 } from "./geo";
+
+interface SegmentFrame {
+  dx: number;
+  dz: number;
+  nx: number;
+  nz: number;
+  length: number;
+}
+
+interface RibbonVertex {
+  leftX: number;
+  leftZ: number;
+  rightX: number;
+  rightZ: number;
+}
+
+function cleanPolyline(points: readonly Vec2[]): Vec2[] {
+  const out: Vec2[] = [];
+  for (const point of points) {
+    const last = out[out.length - 1];
+    if (!last || Math.hypot(point[0] - last[0], point[1] - last[1]) > 1e-7) out.push(point);
+  }
+  return out;
+}
+
+function segmentFrames(points: readonly Vec2[]): SegmentFrame[] {
+  const frames: SegmentFrame[] = [];
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const a = points[i]!;
+    const b = points[i + 1]!;
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const length = Math.hypot(dx, dz);
+    if (length < 1e-7) continue;
+    frames.push({
+      dx: dx / length,
+      dz: dz / length,
+      nx: dz / length,
+      nz: -dx / length,
+      length,
+    });
+  }
+  return frames;
+}
+
+function joinedOffset(
+  x: number,
+  z: number,
+  before: SegmentFrame,
+  after: SegmentFrame,
+  side: 1 | -1,
+  half: number,
+): [number, number] {
+  const denominator = before.dx * after.dz - before.dz * after.dx;
+  let ox = before.nx * side * half;
+  let oz = before.nz * side * half;
+  if (Math.abs(denominator) > 1e-7) {
+    const rx = (after.nx - before.nx) * side * half;
+    const rz = (after.nz - before.nz) * side * half;
+    const along = (rx * after.dz - rz * after.dx) / denominator;
+    ox += before.dx * along;
+    oz += before.dz * along;
+  }
+  const length = Math.hypot(ox, oz);
+  const cap = half * 2.15;
+  if (length > cap) {
+    ox = (ox / length) * cap;
+    oz = (oz / length) * cap;
+  }
+  return [x + ox, z + oz];
+}
+
+function ribbonVertices(points: readonly Vec2[], half: number, frames: readonly SegmentFrame[]): RibbonVertex[] {
+  const out: RibbonVertex[] = [];
+  for (let i = 0; i < points.length; i += 1) {
+    const p = points[i]!;
+    if (i === 0) {
+      const frame = frames[0]!;
+      out.push({
+        leftX: p[0] + frame.nx * half,
+        leftZ: p[1] + frame.nz * half,
+        rightX: p[0] - frame.nx * half,
+        rightZ: p[1] - frame.nz * half,
+      });
+    } else if (i === points.length - 1) {
+      const frame = frames[frames.length - 1]!;
+      out.push({
+        leftX: p[0] + frame.nx * half,
+        leftZ: p[1] + frame.nz * half,
+        rightX: p[0] - frame.nx * half,
+        rightZ: p[1] - frame.nz * half,
+      });
+    } else {
+      const before = frames[i - 1]!;
+      const after = frames[i]!;
+      const [leftX, leftZ] = joinedOffset(p[0], p[1], before, after, 1, half);
+      const [rightX, rightZ] = joinedOffset(p[0], p[1], before, after, -1, half);
+      out.push({ leftX, leftZ, rightX, rightZ });
+    }
+  }
+  return out;
+}
+
+function pushHorizontalTri(
+  sink: GeometrySink,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  cx: number,
+  cz: number,
+  y: number,
+  r: number,
+  g: number,
+  b: number,
+  at = 1,
+  bt = 1,
+  ct = 1,
+): void {
+  const crossY = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+  sink.normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+  if (crossY >= 0) {
+    sink.positions.push(ax, y, az, bx, y, bz, cx, y, cz);
+    sink.colors.push(r * at, g * at, b * at, r * bt, g * bt, b * bt, r * ct, g * ct, b * ct);
+  } else {
+    sink.positions.push(ax, y, az, cx, y, cz, bx, y, bz);
+    sink.colors.push(r * at, g * at, b * at, r * ct, g * ct, b * ct, r * bt, g * bt, b * bt);
+  }
+  sink.triangleCount += 1;
+}
+
+function pushHorizontalQuad(
+  sink: GeometrySink,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  cx: number,
+  cz: number,
+  dx: number,
+  dz: number,
+  y: number,
+  r: number,
+  g: number,
+  b: number,
+  at = 1,
+  bt = 1,
+  ct = 1,
+  dt = 1,
+): void {
+  pushHorizontalTri(sink, ax, az, bx, bz, cx, cz, y, r, g, b, at, bt, ct);
+  pushHorizontalTri(sink, ax, az, cx, cz, dx, dz, y, r, g, b, at, ct, dt);
+}
 
 export function pushFlatRibbon(
   sink: GeometrySink,
@@ -20,39 +173,127 @@ export function pushFlatRibbonTo(
   sinkFor: SinkResolver,
   tintSeed = 0,
 ): void {
-  if (points.length < 2 || width <= 0) return;
+  const line = cleanPolyline(points);
+  if (line.length < 2 || width <= 0) return;
   const half = width / 2;
   const [r, g, b] = colorRGB(hex);
-  const normalsX: number[] = [];
-  const normalsZ: number[] = [];
-  for (let i = 0; i < points.length; i += 1) {
-    const prev = points[Math.max(0, i - 1)]!;
-    const next = points[Math.min(points.length - 1, i + 1)]!;
-    const dx = next[0] - prev[0];
-    const dz = next[1] - prev[1];
-    const len = Math.hypot(dx, dz) || 1;
-    normalsX.push(dz / len);
-    normalsZ.push(-dx / len);
+  const frames = segmentFrames(line);
+  if (frames.length !== line.length - 1) return;
+  const vertices = ribbonVertices(line, half, frames);
+  const tint = tintSeed === 0
+    ? undefined
+    : (x: number, z: number) => {
+      const broad = valueNoise2(x * 0.018 + tintSeed * 0.013, z * 0.018 - tintSeed * 0.007);
+      const close = valueNoise2(x * 0.065 - tintSeed * 0.017, z * 0.065 + tintSeed * 0.011);
+      return 1 + (broad - 0.5) * 0.036 + (close - 0.5) * 0.014;
+    };
+  const leftTints = new Array<number>(vertices.length).fill(1);
+  const rightTints = new Array<number>(vertices.length).fill(1);
+  if (tint) {
+    for (let i = 0; i < vertices.length; i += 1) {
+      const vertex = vertices[i]!;
+      leftTints[i] = tint(vertex.leftX, vertex.leftZ);
+      rightTints[i] = tint(vertex.rightX, vertex.rightZ);
+    }
   }
-  for (let i = 0; i < points.length - 1; i += 1) {
-    const a = points[i]!;
-    const c = points[i + 1]!;
-    const nax = normalsX[i]!;
-    const naz = normalsZ[i]!;
-    const ncx = normalsX[i + 1]!;
-    const ncz = normalsZ[i + 1]!;
+  for (let i = 0; i < line.length - 1; i += 1) {
+    const a = line[i]!;
+    const c = line[i + 1]!;
+    const va = vertices[i]!;
+    const vc = vertices[i + 1]!;
     const mx = (a[0] + c[0]) / 2;
     const mz = (a[1] + c[1]) / 2;
-    const k = tintSeed === 0 ? 1 : 1 + (hashGrid(Math.floor(mx * 5 + tintSeed), Math.floor(mz * 5)) - 0.5) * 2 * 0.045;
-    pushQuad(
+    pushHorizontalQuad(
       sinkFor(mx, mz),
-      a[0] + nax * half, y, a[1] + naz * half,
-      c[0] + ncx * half, y, c[1] + ncz * half,
-      c[0] - ncx * half, y, c[1] - ncz * half,
-      a[0] - nax * half, y, a[1] - naz * half,
-      0, 1, 0,
-      r * k, g * k, b * k,
+      va.leftX, va.leftZ,
+      vc.leftX, vc.leftZ,
+      vc.rightX, vc.rightZ,
+      va.rightX, va.rightZ,
+      y,
+      r, g, b,
+      leftTints[i]!,
+      leftTints[i + 1]!,
+      rightTints[i + 1]!,
+      rightTints[i]!,
     );
+  }
+}
+
+export function pushDashedRibbonTo(
+  points: readonly Vec2[],
+  width: number,
+  y: number,
+  hex: number,
+  sinkFor: SinkResolver,
+  dashLength: number,
+  gapLength: number,
+  lateralOffset = 0,
+  endMargin = 0,
+): void {
+  const line = cleanPolyline(points);
+  if (line.length < 2 || width <= 0 || dashLength <= 0 || gapLength < 0) return;
+  const frames = segmentFrames(line);
+  if (frames.length !== line.length - 1) return;
+  let totalLength = 0;
+  for (const frame of frames) totalLength += frame.length;
+  const startAt = Math.max(0, endMargin);
+  const endAt = totalLength - Math.max(0, endMargin);
+  if (!(endAt > startAt)) return;
+
+  const [r, g, b] = colorRGB(hex);
+  const half = width / 2;
+  let position = startAt;
+  let inDash = true;
+  let dashRemaining = dashLength;
+  let gapRemaining = 0;
+  let travelled = 0;
+
+  for (let i = 0; i < frames.length && position < endAt; i += 1) {
+    const frame = frames[i]!;
+    const a = line[i]!;
+    const segmentEnd = travelled + frame.length;
+    while (position < segmentEnd - 1e-7 && position < endAt - 1e-7) {
+      const stateRemaining = inDash ? dashRemaining : gapRemaining;
+      const take = Math.min(stateRemaining, segmentEnd - position, endAt - position);
+      if (take <= 1e-7) {
+        position = segmentEnd;
+        break;
+      }
+      const s0 = position - travelled;
+      const s1 = s0 + take;
+      if (inDash) {
+        const cx0 = a[0] + frame.dx * s0 + frame.nx * lateralOffset;
+        const cz0 = a[1] + frame.dz * s0 + frame.nz * lateralOffset;
+        const cx1 = a[0] + frame.dx * s1 + frame.nx * lateralOffset;
+        const cz1 = a[1] + frame.dz * s1 + frame.nz * lateralOffset;
+        pushHorizontalQuad(
+          sinkFor((cx0 + cx1) / 2, (cz0 + cz1) / 2),
+          cx0 + frame.nx * half, cz0 + frame.nz * half,
+          cx1 + frame.nx * half, cz1 + frame.nz * half,
+          cx1 - frame.nx * half, cz1 - frame.nz * half,
+          cx0 - frame.nx * half, cz0 - frame.nz * half,
+          y,
+          r, g, b,
+        );
+      }
+      position += take;
+      if (inDash) {
+        dashRemaining -= take;
+        if (dashRemaining <= 1e-7) {
+          inDash = false;
+          gapRemaining = gapLength;
+          dashRemaining = 0;
+        }
+      } else {
+        gapRemaining -= take;
+        if (gapRemaining <= 1e-7) {
+          inDash = true;
+          dashRemaining = dashLength;
+          gapRemaining = 0;
+        }
+      }
+    }
+    travelled = segmentEnd;
   }
 }
 
