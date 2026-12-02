@@ -92,8 +92,8 @@ function pushShadedPolygonCapTo(
     pushTri(
       sinkFor(cx, cz),
       flat[ia]!, y, flat[ia + 1]!,
-      flat[ib]!, y, flat[ib + 1]!,
       flat[ic]!, y, flat[ic + 1]!,
+      flat[ib]!, y, flat[ib + 1]!,
       0, 1, 0,
       r * k[0], g * k[1], b * k[2],
     );

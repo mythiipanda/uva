@@ -9,6 +9,7 @@ import { type CollisionOptions } from "./collision";
 import { buildWorldEdge } from "./edge";
 import { buildLandmarks } from "./landmarks";
 import { SkyRig } from "./sky";
+import { createFrontageIndex } from "./frontage";
 import { buildTerrain } from "./terrain";
 import { buildVegetation } from "./vegetation";
 
@@ -68,9 +69,10 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
   const landmarks = buildLandmarks(world, materials);
   group.add(landmarks.group);
 
+  const frontage = createFrontageIndex(world);
   for (const building of world.buildings) {
     if (landmarks.consumedBuildingIds.has(building.id)) continue;
-    pushBuilding(chunks, building);
+    pushBuilding(chunks, building, frontage);
   }
 
   const built = chunks.build({ solid: materials.solid, water: materials.water, window: materials.window });

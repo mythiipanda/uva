@@ -58,8 +58,23 @@ export function pushQuad(
   g: number,
   b: number,
 ): void {
-  pushTri(sink, ax, ay, az, bx, by, bz, cx, cy, cz, nx, ny, nz, r, g, b);
-  pushTri(sink, ax, ay, az, cx, cy, cz, dx, dy, dz, nx, ny, nz, r, g, b);
+  const abx = bx - ax;
+  const aby = by - ay;
+  const abz = bz - az;
+  const acx = cx - ax;
+  const acy = cy - ay;
+  const acz = cz - az;
+  const geometricX = aby * acz - abz * acy;
+  const geometricY = abz * acx - abx * acz;
+  const geometricZ = abx * acy - aby * acx;
+  const facesNormal = geometricX * nx + geometricY * ny + geometricZ * nz >= 0;
+  if (facesNormal) {
+    pushTri(sink, ax, ay, az, bx, by, bz, cx, cy, cz, nx, ny, nz, r, g, b);
+    pushTri(sink, ax, ay, az, cx, cy, cz, dx, dy, dz, nx, ny, nz, r, g, b);
+  } else {
+    pushTri(sink, ax, ay, az, dx, dy, dz, cx, cy, cz, nx, ny, nz, r, g, b);
+    pushTri(sink, ax, ay, az, cx, cy, cz, bx, by, bz, nx, ny, nz, r, g, b);
+  }
 }
 
 const _color = new THREE.Color();

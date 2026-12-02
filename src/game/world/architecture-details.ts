@@ -9,6 +9,7 @@ export interface ArchitectureDetailOptions {
   skipEntrance?: boolean;
   skipRoofline?: boolean;
   forceStyle?: ArchitectureDetailStyle;
+  frontEdgeIndex?: number;
 }
 
 export interface ArchitectureDetailSummary {
@@ -19,6 +20,7 @@ export interface ArchitectureDetailSummary {
   roofVents: number;
   rooftopMassing: number;
   roofEquipment: number;
+  frontEdgeIndex: number | null;
 }
 
 interface FacadeEdge {
@@ -697,7 +699,7 @@ export function pushBuildingArchitecture(
   height: number,
   options: ArchitectureDetailOptions = {},
 ): ArchitectureDetailSummary {
-  const summary: ArchitectureDetailSummary = { style: null, windows: 0, entrances: 0, chimneys: 0, roofVents: 0, rooftopMassing: 0, roofEquipment: 0 };
+  const summary: ArchitectureDetailSummary = { style: null, windows: 0, entrances: 0, chimneys: 0, roofVents: 0, rooftopMassing: 0, roofEquipment: 0, frontEdgeIndex: null };
   if (ring.length < 3 || height < 2.7) return summary;
   const area = Math.abs(signedArea(ring));
   const halfWidth = approximateHalfWidth(ring);
@@ -710,7 +712,10 @@ export function pushBuildingArchitecture(
   const rng = mulberry32(hashString(`${building.id}:architecture`));
   const edges = collectFacadeEdges(ring);
   if (edges.length === 0) return summary;
-  const primary = edges.reduce((best, edge) => (edge.length > (best?.length ?? -1) ? edge : best), undefined as FacadeEdge | undefined);
+  const longest = edges.reduce((best, edge) => (edge.length > (best?.length ?? -1) ? edge : best), undefined as FacadeEdge | undefined);
+  const preferred = options.frontEdgeIndex === undefined ? undefined : edges.find((edge) => edge.index === options.frontEdgeIndex);
+  const primary = preferred ?? longest;
+  summary.frontEdgeIndex = primary?.index ?? null;
 
   let entrance: { along: number; width: number } | null = null;
   if (!options.skipEntrance && primary && primary.length > 5.2 && style !== "sparse" && building.kind !== "parking") {

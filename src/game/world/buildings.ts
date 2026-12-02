@@ -5,6 +5,7 @@ import type { ChunkBuilder } from "./chunks";
 import { pushGableRoof, pushHipRoof, pushPolygonCap } from "./extrude";
 import { ensureCCW, hashString, mulberry32, polygonCentroid, simplifyRing } from "./geo";
 import { pushBuildingArchitecture } from "./architecture-details";
+import type { FrontageIndex } from "./frontage";
 import { resolveBuildingHeight } from "./massing";
 
 const MATERIAL_COLORS: Record<WorldBuilding["material"], number> = {
@@ -31,6 +32,7 @@ function buildingTint(building: WorldBuilding): [number, number, number] {
 export function pushBuilding(
   chunks: ChunkBuilder,
   building: WorldBuilding,
+  frontage?: FrontageIndex,
 ): void {
   if (building.footprint.length < 3) return;
   const ring = ensureCCW(building.footprint);
@@ -51,7 +53,15 @@ export function pushBuilding(
     pushPolygonCap(solid, simple, holes, h, building.roof === "flat" ? 0x4a4f57 : 0x2e3238);
   }
 
-  pushBuildingArchitecture(solid, glazing, { ...building, height: h }, simple, h);
+  const frontEdgeIndex = frontage?.chooseEdgeIndex(simple);
+  pushBuildingArchitecture(
+    solid,
+    glazing,
+    { ...building, height: h },
+    simple,
+    h,
+    frontEdgeIndex === undefined ? {} : { frontEdgeIndex },
+  );
 
   const rise = Math.min(halfW * 0.42, h * 0.45, 5.5);
   if (building.roof === "hipped" || building.roof === "custom") {
@@ -112,8 +122,8 @@ function pushQuadRaw(
   r: number, g: number, b: number,
 ): void {
   sink.positions.push(
-    ax, ay, az, bx, by, bz, cx, cy, cz,
-    ax, ay, az, cx, cy, cz, dx, dy, dz,
+    ax, ay, az, dx, dy, dz, cx, cy, cz,
+    ax, ay, az, cx, cy, cz, bx, by, bz,
   );
   for (let i = 0; i < 6; i += 1) {
     sink.normals.push(nx, 0, nz);

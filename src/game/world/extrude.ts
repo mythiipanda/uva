@@ -44,8 +44,8 @@ export function pushPolygonCapTo(
     pushTri(
       sinkFor(cx, cz),
       flat[ia]!, y, flat[ia + 1]!,
-      flat[ib]!, y, flat[ib + 1]!,
       flat[ic]!, y, flat[ic + 1]!,
+      flat[ib]!, y, flat[ib + 1]!,
       0, 1, 0,
       r * k, g * k, b * k,
     );
@@ -78,9 +78,9 @@ export function pushExtrudedWalls(
     pushQuad(
       sink,
       ax, y0, az,
-      cx, y0, cz,
-      cx, y1, cz,
       ax, y1, az,
+      cx, y1, cz,
+      cx, y0, cz,
       nx, 0, nz,
       r, g, b,
     );
