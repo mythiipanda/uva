@@ -79,8 +79,9 @@ export function createCameraRig(camera: THREE.PerspectiveCamera, options: Camera
         for (let i = 1; i <= BOOM_SAMPLES; i += 1) {
           const t = (i / BOOM_SAMPLES) * requestedBoom;
           const sampleX = eye.x - lookX * t;
+          const sampleY = eye.y - lookY * t;
           const sampleZ = eye.z - lookZ * t;
-          const hits = collision.resolveCircle(sampleX, sampleZ, CAMERA_RADIUS);
+          const hits = collision.resolveCircle(sampleX, sampleZ, CAMERA_RADIUS, sampleY - CAMERA_RADIUS);
           if (hits.length > 0) {
             effectiveBoom = Math.max(minBoom, t - 0.4);
             break;

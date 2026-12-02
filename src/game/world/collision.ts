@@ -1,10 +1,12 @@
 import type { CollisionHit, CollisionSystem } from "@/game/core/systems";
 import type { Vec2, WorldSnapshot } from "@/types/world";
-import { closestPointOnSegment, ensureCCW, pointInPolygon, polygonCentroid } from "./geo";
+import { closestPointOnSegment, ensureCCW, pointInPolygon, polygonCentroid, simplifyRing } from "./geo";
+import { axisYaw, lawnAxis } from "./lawn";
 import { resolveBuildingHeight } from "./massing";
 
 const CELL_SIZE = 32;
-const WALL_HEIGHT = 1.6;
+const WALL_HEIGHT = 1.05;
+const BARRIER_HEIGHT = 0.85;
 /** A mover whose feet are within this of a collider's crown counts as
  * standing on it: the sides stop pushing and the top stays walkable. */
 const SURFACE_CLEARANCE = 0.12;
@@ -12,6 +14,7 @@ const SURFACE_CLEARANCE = 0.12;
 interface PolyCollider {
   id: string;
   points: Vec2[];
+  holes: Vec2[][];
   cx: number;
   cz: number;
   radius: number;
@@ -41,19 +44,65 @@ export interface WorldCollisionSystem extends CollisionSystem {
   readonly colliderCount: number;
 }
 
+function approximateHalfWidth(ring: readonly Vec2[]): number {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const p of ring) {
+    minX = Math.min(minX, p[0]);
+    maxX = Math.max(maxX, p[0]);
+    minZ = Math.min(minZ, p[1]);
+    maxZ = Math.max(maxZ, p[1]);
+  }
+  return Math.min(maxX - minX, maxZ - minZ) / 2;
+}
+
+function regularRing(cx: number, cz: number, radius: number, sides: number): Vec2[] {
+  const ring: Vec2[] = [];
+  for (let i = 0; i < sides; i += 1) {
+    const angle = (i / sides) * Math.PI * 2;
+    ring.push([cx + Math.cos(angle) * radius, cz + Math.sin(angle) * radius]);
+  }
+  return ring;
+}
+
+function boxRing(cx: number, cz: number, width: number, depth: number, yaw = 0): Vec2[] {
+  const cos = Math.cos(yaw);
+  const sin = Math.sin(yaw);
+  const ring: Vec2[] = [];
+  for (const [x, z] of [[-width / 2, -depth / 2], [width / 2, -depth / 2], [width / 2, depth / 2], [-width / 2, depth / 2]] as const) {
+    ring.push([cx + cos * x + sin * z, cz - sin * x + cos * z]);
+  }
+  return ring;
+}
+
 export function createCollisionSystem(world: WorldSnapshot, options: CollisionOptions = {}): WorldCollisionSystem {
   const cellSize = options.cellSize ?? CELL_SIZE;
+  const axis = lawnAxis(world);
   const cells = new Map<string, Cell>();
   let colliderCount = 0;
 
-  const cellFor = (x: number, z: number): Cell => {
-    const key = `${Math.floor(x / cellSize)},${Math.floor(z / cellSize)}`;
+  const cellFor = (cx: number, cz: number): Cell => {
+    const key = `${cx},${cz}`;
     let cell = cells.get(key);
     if (!cell) {
       cell = { polys: [], segs: [] };
       cells.set(key, cell);
     }
     return cell;
+  };
+
+  const insertCells = (minX: number, minZ: number, maxX: number, maxZ: number, insert: (cell: Cell) => void): void => {
+    const minCX = Math.floor(minX / cellSize);
+    const maxCX = Math.floor(maxX / cellSize);
+    const minCZ = Math.floor(minZ / cellSize);
+    const maxCZ = Math.floor(maxZ / cellSize);
+    for (let cx = minCX; cx <= maxCX; cx += 1) {
+      for (let cz = minCZ; cz <= maxCZ; cz += 1) {
+        insert(cellFor(cx, cz));
+      }
+    }
   };
 
   const insertPoly = (poly: PolyCollider): void => {
@@ -67,38 +116,75 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
       minZ = Math.min(minZ, p[1]);
       maxZ = Math.max(maxZ, p[1]);
     }
-    for (let x = minX; x <= maxX + cellSize; x += cellSize) {
-      for (let z = minZ; z <= maxZ + cellSize; z += cellSize) {
-        cellFor(x, z).polys.push(poly);
-      }
-    }
+    insertCells(minX, minZ, maxX, maxZ, (cell) => {
+      cell.polys.push(poly);
+    });
     colliderCount += 1;
   };
 
   const insertSeg = (seg: SegCollider): void => {
-    const steps = Math.max(1, Math.ceil(Math.hypot(seg.bx - seg.ax, seg.bz - seg.az) / cellSize));
-    for (let i = 0; i <= steps; i += 1) {
-      const t = i / steps;
-      cellFor(seg.ax + (seg.bx - seg.ax) * t, seg.az + (seg.bz - seg.az) * t).segs.push(seg);
-    }
+    insertCells(
+      Math.min(seg.ax, seg.bx) - seg.halfWidth,
+      Math.min(seg.az, seg.bz) - seg.halfWidth,
+      Math.max(seg.ax, seg.bx) + seg.halfWidth,
+      Math.max(seg.az, seg.bz) + seg.halfWidth,
+      (cell) => {
+        cell.segs.push(seg);
+      },
+    );
     colliderCount += 1;
   };
 
   for (const building of world.buildings) {
     if (building.footprint.length < 3) continue;
-    const points = ensureCCW(building.footprint);
+    const outer = ensureCCW(building.footprint);
+    const [sourceCx, sourceCz] = polygonCentroid(outer);
+    let points: Vec2[];
+    let holes: Vec2[][] = [];
+    if (building.landmarkId === "rotunda") {
+      points = regularRing(sourceCx, sourceCz, 11.1, 24);
+    } else if (building.landmarkId === "shannon-library") {
+      points = boxRing(sourceCx, sourceCz, 46, 30);
+    } else if (building.landmarkId === "john-paul-jones-arena") {
+      points = regularRing(sourceCx, sourceCz, 60, 28);
+    } else if (building.landmarkId === "old-cabell-hall" && axis) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const p of outer) {
+        minX = Math.min(minX, p[0]);
+        maxX = Math.max(maxX, p[0]);
+        minZ = Math.min(minZ, p[1]);
+        maxZ = Math.max(maxZ, p[1]);
+      }
+      points = boxRing(sourceCx, sourceCz, maxX - minX, maxZ - minZ, axisYaw(axis) + Math.PI);
+    } else {
+      const epsilon = building.landmarkId?.startsWith("pavilion-")
+        ? 0
+        : Math.min(0.5, Math.max(0.15, approximateHalfWidth(outer) * 0.04));
+      points = ensureCCW(simplifyRing(outer, epsilon));
+      if (!building.landmarkId?.startsWith("pavilion-")) {
+        holes = (building.holes ?? [])
+          .filter((hole) => hole.length >= 3)
+          .map((hole) => ensureCCW(simplifyRing(hole, epsilon)))
+          .filter((hole) => hole.length >= 3);
+      }
+    }
+    if (points.length < 3) continue;
     const [cx, cz] = polygonCentroid(points);
     let radius = 0;
     for (const p of points) {
       radius = Math.max(radius, Math.hypot(p[0] - cx, p[1] - cz));
     }
-    insertPoly({ id: building.id, points, cx, cz, radius, height: resolveBuildingHeight(building) });
+    insertPoly({ id: building.id, points, holes, cx, cz, radius, height: resolveBuildingHeight(building) });
   }
 
   for (const line of world.lines) {
     if (line.kind !== "wall" && line.kind !== "barrier") continue;
-    const halfWidth = Math.max(0.3, line.width / 2);
-    const height = line.kind === "wall" ? WALL_HEIGHT : WALL_HEIGHT * 0.8;
+    if (line.width <= 0) continue;
+    const halfWidth = line.width / 2;
+    const height = line.kind === "wall" ? WALL_HEIGHT : BARRIER_HEIGHT;
     for (let i = 0; i < line.points.length - 1; i += 1) {
       const a = line.points[i]!;
       const b = line.points[i + 1]!;
@@ -115,6 +201,32 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
   }
 
   const scratchIds = new Set<string>();
+  let boundaryD2 = Infinity;
+  let boundaryNx = 0;
+  let boundaryNz = 0;
+  let boundaryCloseX = 0;
+  let boundaryCloseZ = 0;
+
+  const scanBoundary = (ring: readonly Vec2[], hole: boolean, x: number, z: number): void => {
+    for (let i = 0; i < ring.length; i += 1) {
+      const a = ring[i]!;
+      const b = ring[(i + 1) % ring.length]!;
+      const ex = b[0] - a[0];
+      const ez = b[1] - a[1];
+      const len = Math.hypot(ex, ez);
+      if (len < 1e-6) continue;
+      const close = closestPointOnSegment(x, z, a[0], a[1], b[0], b[1]);
+      if (close.d2 < boundaryD2) {
+        const outwardX = ez / len;
+        const outwardZ = -ex / len;
+        boundaryD2 = close.d2;
+        boundaryCloseX = close.x;
+        boundaryCloseZ = close.z;
+        boundaryNx = hole ? -outwardX : outwardX;
+        boundaryNz = hole ? -outwardZ : outwardZ;
+      }
+    }
+  };
 
   const gather = (x: number, z: number, radius: number, cb: (cell: Cell) => void): void => {
     const minCX = Math.floor((x - radius) / cellSize);
@@ -135,42 +247,45 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
     resolveCircle(x: number, z: number, radius: number, feetY = 0): CollisionHit[] {
       const hits: CollisionHit[] = [];
       scratchIds.clear();
-      gather(x, z, radius + 2, (cell) => {
+      gather(x, z, radius, (cell) => {
         for (const poly of cell.polys) {
           if (feetY + SURFACE_CLEARANCE >= poly.height) continue;
           if (scratchIds.has(poly.id)) continue;
           scratchIds.add(poly.id);
           if (Math.hypot(x - poly.cx, z - poly.cz) > radius + poly.radius + 1) continue;
-          const inside = pointInPolygon(x, z, poly.points);
-          let bestD2 = Infinity;
-          let bestNx = 0;
-          let bestNz = 0;
-          for (let i = 0; i < poly.points.length; i += 1) {
-            const a = poly.points[i]!;
-            const b = poly.points[(i + 1) % poly.points.length]!;
-            const close = closestPointOnSegment(x, z, a[0], a[1], b[0], b[1]);
-            if (close.d2 < bestD2) {
-              bestD2 = close.d2;
-              const ex = b[0] - a[0];
-              const ez = b[1] - a[1];
-              const len = Math.hypot(ex, ez) || 1;
-              if (inside) {
-                bestNx = ez / len;
-                bestNz = -ex / len;
-              } else {
-                const dx = x - close.x;
-                const dz = z - close.z;
-                const dl = Math.hypot(dx, dz) || 1;
-                bestNx = dx / dl;
-                bestNz = dz / dl;
-              }
+          const insideOuter = pointInPolygon(x, z, poly.points);
+          let insideHole = false;
+          for (const hole of poly.holes) {
+            if (pointInPolygon(x, z, hole)) {
+              insideHole = true;
+              break;
             }
           }
-          const dist = Math.sqrt(bestD2);
-          if (inside) {
-            hits.push({ x, z, normalX: bestNx, normalZ: bestNz, depth: radius + dist, id: poly.id });
+          const inSolid = insideOuter && !insideHole;
+          boundaryD2 = Infinity;
+          boundaryNx = 0;
+          boundaryNz = 0;
+          scanBoundary(poly.points, false, x, z);
+          for (const hole of poly.holes) {
+            scanBoundary(hole, true, x, z);
+          }
+          if (boundaryD2 === Infinity) continue;
+          const dist = Math.sqrt(boundaryD2);
+          let nx = boundaryNx;
+          let nz = boundaryNz;
+          if (!inSolid) {
+            const dx = x - boundaryCloseX;
+            const dz = z - boundaryCloseZ;
+            const dl = Math.hypot(dx, dz);
+            if (dl > 1e-4) {
+              nx = dx / dl;
+              nz = dz / dl;
+            }
+          }
+          if (inSolid) {
+            hits.push({ x, z, normalX: nx, normalZ: nz, depth: radius + dist, id: poly.id });
           } else if (dist < radius) {
-            hits.push({ x, z, normalX: bestNx, normalZ: bestNz, depth: radius - dist, id: poly.id });
+            hits.push({ x, z, normalX: nx, normalZ: nz, depth: radius - dist, id: poly.id });
           }
         }
         for (const seg of cell.segs) {
@@ -202,9 +317,17 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
     raycastDown(x: number, z: number, fromY: number): number | null {
       let ground = 0;
       let found = false;
-      gather(x, z, 1, (cell) => {
+      gather(x, z, 0, (cell) => {
         for (const poly of cell.polys) {
-          if (pointInPolygon(x, z, poly.points) && poly.height <= fromY + 0.6 && poly.height > ground) {
+          if (!pointInPolygon(x, z, poly.points)) continue;
+          let insideHole = false;
+          for (const hole of poly.holes) {
+            if (pointInPolygon(x, z, hole)) {
+              insideHole = true;
+              break;
+            }
+          }
+          if (!insideHole && poly.height <= fromY + 0.6 && poly.height > ground) {
             ground = poly.height;
             found = true;
           }
