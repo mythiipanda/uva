@@ -1,7 +1,14 @@
 import type {
+  ArchitectureConfidence,
   BuildingKind,
+  BuildingTypology,
+  EntranceTreatment,
+  FacadeOpening,
+  FacadeTrim,
+  GroundFloorTreatment,
   LandmarkCategory,
   RoofKind,
+  RooflineTreatment,
   WorldArea,
   WorldBuilding,
   WorldLine,
@@ -11,7 +18,8 @@ import type {
 export const WORLD_PACK_MAGIC = [0x55, 0x56, 0x41, 0x57] as const;
 export const WORLD_PACK_VERSION_1 = 1;
 export const WORLD_PACK_VERSION_2 = 2;
-export const WORLD_PACK_VERSION = WORLD_PACK_VERSION_2;
+export const WORLD_PACK_VERSION_3 = 3;
+export const WORLD_PACK_VERSION = WORLD_PACK_VERSION_3;
 
 export const BUILDING_KINDS = [
   "academic",
@@ -29,6 +37,30 @@ export const BUILDING_KINDS = [
 export const ROOF_KINDS = ["flat", "hipped", "gabled", "dome", "custom"] as const satisfies readonly RoofKind[];
 
 export const BUILDING_MATERIALS = ["brick", "white", "concrete", "glass", "unknown"] as const satisfies readonly WorldBuilding["material"][];
+
+export const BUILDING_TYPOLOGIES = [
+  "jeffersonian",
+  "classical-academic",
+  "terrace-range",
+  "georgian-revival",
+  "postwar-modern",
+  "contemporary",
+  "residential-college",
+  "small-house",
+  "corner-storefront",
+  "parking",
+  "athletic",
+  "medical-campus",
+  "utilitarian",
+  "generic",
+] as const satisfies readonly BuildingTypology[];
+
+export const FACADE_OPENINGS = ["blank", "punched", "ribbon", "curtain", "storefront", "garage", "sparse", "punched-large"] as const satisfies readonly FacadeOpening[];
+export const GROUND_FLOOR_TREATMENTS = ["punched", "arcade", "storefront", "garage-open", "curtain", "service", "blank"] as const satisfies readonly GroundFloorTreatment[];
+export const FACADE_TRIMS = ["painted-white", "stone", "concrete", "metal", "brick", "none"] as const satisfies readonly FacadeTrim[];
+export const ROOFLINE_TREATMENTS = ["cornice", "parapet", "eave", "modern-band", "deck-edge", "none"] as const satisfies readonly RooflineTreatment[];
+export const ENTRANCE_TREATMENTS = ["portico", "recessed", "storefront", "canopy", "service", "athletic-gate", "none"] as const satisfies readonly EntranceTreatment[];
+export const ARCHITECTURE_CONFIDENCE = ["explicit", "manual", "inferred", "fallback"] as const satisfies readonly ArchitectureConfidence[];
 
 export const LINE_KINDS = ["road", "path", "wall", "barrier", "water"] as const satisfies readonly WorldLine["kind"][];
 

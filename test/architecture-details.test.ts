@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WorldBuilding } from "../src/types/world";
+import { ARCHITECTURE_FEATURE_AWNING, ARCHITECTURE_SOURCE_MANUAL } from "../src/types/world";
 import { createSink } from "../src/game/render/merge";
 import { pushBuildingArchitecture } from "../src/game/world/architecture-details";
 
@@ -11,6 +12,21 @@ function building(overrides: Partial<WorldBuilding>): WorldBuilding {
     kind: "residential",
     roof: "gabled",
     material: "brick",
+    ...overrides,
+  };
+}
+
+function architecture(overrides: Partial<NonNullable<WorldBuilding["architecture"]>>): NonNullable<WorldBuilding["architecture"]> {
+  return {
+    typology: "generic",
+    opening: "sparse",
+    groundFloor: "punched",
+    trim: "none",
+    roofline: "none",
+    entrance: "recessed",
+    confidence: "fallback",
+    sourceFlags: 0,
+    featureFlags: 0,
     ...overrides,
   };
 }
@@ -126,5 +142,131 @@ describe("procedural architecture details", () => {
     const glazing = createSink();
     expect(pushBuildingArchitecture(solid, glazing, shed, shed.footprint, 2.4).style).toBeNull();
     expect(solid.triangleCount + glazing.triangleCount).toBe(0);
+  });
+
+  it("builds a three-part Corner storefront with ground glass and bounded upper punched windows", () => {
+    const input = building({
+      id: "corner-storefront-test",
+      footprint: [[0, 0], [24, 0], [24, 12], [0, 12]],
+      height: 9.2,
+      levels: 3,
+      kind: "commercial",
+      roof: "flat",
+      material: "brick",
+      architecture: architecture({
+        typology: "corner-storefront",
+        opening: "storefront",
+        groundFloor: "storefront",
+        trim: "painted-white",
+        roofline: "cornice",
+        entrance: "storefront",
+        floorPitch: 3.2,
+        bayPitch: 3.35,
+        windowWidth: 0.95,
+        windowHeight: 1.55,
+        confidence: "manual",
+        sourceFlags: ARCHITECTURE_SOURCE_MANUAL,
+        featureFlags: ARCHITECTURE_FEATURE_AWNING,
+      }),
+    });
+    const solid = createSink();
+    const glazing = createSink();
+    const result = pushBuildingArchitecture(solid, glazing, input, input.footprint, 9.2);
+    const glassYs = glazing.positions.filter((_, index) => index % 3 === 1);
+
+    expect(result.style).toBe("classical");
+    expect(result.entrances).toBe(1);
+    expect(result.windows).toBeGreaterThan(0);
+    expect(result.windows).toBeLessThanOrEqual(18);
+    expect(glassYs.some((y) => y < 3.2)).toBe(true);
+    expect(glassYs.some((y) => y > 4.2)).toBe(true);
+    expect(solid.triangleCount).toBeLessThan(280);
+  });
+
+  it("renders parking decks as open slab-and-fin edges rather than ordinary windows", () => {
+    const input = building({
+      id: "parking-deck-test",
+      footprint: [[0, 0], [34, 0], [34, 24], [0, 24]],
+      height: 12.8,
+      levels: 4,
+      kind: "parking",
+      roof: "flat",
+      material: "concrete",
+      architecture: architecture({
+        typology: "parking",
+        opening: "garage",
+        groundFloor: "garage-open",
+        trim: "concrete",
+        roofline: "deck-edge",
+        entrance: "service",
+        floorPitch: 3.2,
+        bayPitch: 4.8,
+        confidence: "explicit",
+      }),
+    });
+    const solid = createSink();
+    const glazing = createSink();
+    const result = pushBuildingArchitecture(solid, glazing, input, input.footprint, 12.8);
+
+    expect(result.style).toBe("sparse");
+    expect(result.windows).toBeGreaterThan(4);
+    expect(result.entrances).toBe(0);
+    expect(glazing.triangleCount).toBe(0);
+    expect(solid.triangleCount).toBeLessThan(430);
+  });
+
+  it("keeps fallback low-evidence buildings quiet and free of invented roof or entrance clutter", () => {
+    const input = building({
+      id: "weak-evidence-test",
+      kind: "other",
+      roof: "flat",
+      material: "unknown",
+      architecture: architecture({}),
+    });
+    const solid = createSink();
+    const glazing = createSink();
+    const result = pushBuildingArchitecture(solid, glazing, input, input.footprint, 9);
+
+    expect(result.style).toBe("sparse");
+    expect(result.entrances).toBe(0);
+    expect(result.chimneys).toBe(0);
+    expect(result.rooftopMassing).toBe(0);
+    expect(result.roofEquipment).toBe(0);
+    expect(result.roofVents).toBe(0);
+    expect(result.windows).toBeLessThanOrEqual(4);
+  });
+
+  it("reserves portico geometry for explicit portico evidence", () => {
+    const base = building({
+      id: "classical-entrance-test",
+      footprint: [[0, 0], [24, 0], [24, 14], [0, 14]],
+      height: 10.5,
+      kind: "academic",
+      roof: "hipped",
+      material: "brick",
+      architecture: architecture({
+        typology: "classical-academic",
+        opening: "punched",
+        groundFloor: "punched",
+        trim: "painted-white",
+        roofline: "cornice",
+        entrance: "recessed",
+        confidence: "manual",
+        sourceFlags: ARCHITECTURE_SOURCE_MANUAL,
+      }),
+    });
+    const recessedSolid = createSink();
+    const recessedGlass = createSink();
+    pushBuildingArchitecture(recessedSolid, recessedGlass, base, base.footprint, 10.5);
+
+    const portico = {
+      ...base,
+      architecture: architecture({ ...base.architecture, entrance: "portico" }),
+    };
+    const porticoSolid = createSink();
+    const porticoGlass = createSink();
+    pushBuildingArchitecture(porticoSolid, porticoGlass, portico, portico.footprint, 10.5);
+
+    expect(porticoSolid.triangleCount).toBeGreaterThan(recessedSolid.triangleCount);
   });
 });

@@ -1,8 +1,15 @@
 import type { Vec2, WorldSnapshot, WorldTerrain } from "../../src/types/world";
 import {
+  ARCHITECTURE_CONFIDENCE,
   AREA_KINDS,
   BUILDING_KINDS,
   BUILDING_MATERIALS,
+  BUILDING_TYPOLOGIES,
+  ENTRANCE_TREATMENTS,
+  FACADE_OPENINGS,
+  FACADE_TRIMS,
+  GROUND_FLOOR_TREATMENTS,
+  ROOFLINE_TREATMENTS,
   ID_PREFIXES,
   ID_STRING_TOKEN,
   LANDMARK_CATEGORIES,
@@ -11,10 +18,14 @@ import {
   ROOF_KINDS,
   WORLD_PACK_MAGIC,
   WORLD_PACK_VERSION,
+  WORLD_PACK_VERSION_1,
+  WORLD_PACK_VERSION_2,
+  WORLD_PACK_VERSION_3,
   enumIndex,
   quantizedDecimeters,
   PackWriter,
 } from "../../src/game/world/pack-format";
+import { FACADE_PROFILES } from "../../src/game/world/architecture/profiles";
 
 const NUMERIC_ID = /^([nwr])(\d+)$/;
 const textEncoder = new TextEncoder();
@@ -134,7 +145,53 @@ function writeOptionalIndex(writer: PackWriter, value: number | undefined): void
   }
 }
 
-function writeBuildings(writer: PackWriter, table: StringTable, world: WorldSnapshot): void {
+const ARCHITECTURE_MASK_OPENING = 1 << 0;
+const ARCHITECTURE_MASK_GROUND_FLOOR = 1 << 1;
+const ARCHITECTURE_MASK_TRIM = 1 << 2;
+const ARCHITECTURE_MASK_ROOFLINE = 1 << 3;
+const ARCHITECTURE_MASK_ENTRANCE = 1 << 4;
+const ARCHITECTURE_MASK_FLOOR_PITCH = 1 << 5;
+const ARCHITECTURE_MASK_BAY_PITCH = 1 << 6;
+const ARCHITECTURE_MASK_WINDOW_WIDTH = 1 << 7;
+const ARCHITECTURE_MASK_WINDOW_HEIGHT = 1 << 8;
+
+function writeArchitecture(writer: PackWriter, building: WorldSnapshot["buildings"][number]): void {
+  const architecture = building.architecture;
+  if (!architecture) {
+    writer.writeU8(0);
+    return;
+  }
+  writer.writeU8(1);
+  writer.writeU8(enumIndex(BUILDING_TYPOLOGIES, architecture.typology, "building typology"));
+  writer.writeU8(enumIndex(ARCHITECTURE_CONFIDENCE, architecture.confidence, "architecture confidence"));
+  writer.writeVarint(architecture.sourceFlags);
+  writer.writeVarint(architecture.featureFlags);
+
+  const profile = FACADE_PROFILES[architecture.typology];
+  let mask = 0;
+  if (architecture.opening !== profile.opening) mask |= ARCHITECTURE_MASK_OPENING;
+  if (architecture.groundFloor !== profile.groundFloor) mask |= ARCHITECTURE_MASK_GROUND_FLOOR;
+  if (architecture.trim !== profile.trim) mask |= ARCHITECTURE_MASK_TRIM;
+  if (architecture.roofline !== profile.roofline) mask |= ARCHITECTURE_MASK_ROOFLINE;
+  if (architecture.entrance !== profile.entrance) mask |= ARCHITECTURE_MASK_ENTRANCE;
+  if (architecture.floorPitch !== undefined && architecture.floorPitch !== profile.floorPitch) mask |= ARCHITECTURE_MASK_FLOOR_PITCH;
+  if (architecture.bayPitch !== undefined && architecture.bayPitch !== profile.bayPitch) mask |= ARCHITECTURE_MASK_BAY_PITCH;
+  if (architecture.windowWidth !== undefined && architecture.windowWidth !== profile.windowWidth) mask |= ARCHITECTURE_MASK_WINDOW_WIDTH;
+  if (architecture.windowHeight !== undefined && architecture.windowHeight !== profile.windowHeight) mask |= ARCHITECTURE_MASK_WINDOW_HEIGHT;
+  writer.writeVarint(mask);
+
+  if ((mask & ARCHITECTURE_MASK_OPENING) !== 0) writer.writeU8(enumIndex(FACADE_OPENINGS, architecture.opening, "facade opening"));
+  if ((mask & ARCHITECTURE_MASK_GROUND_FLOOR) !== 0) writer.writeU8(enumIndex(GROUND_FLOOR_TREATMENTS, architecture.groundFloor, "ground floor treatment"));
+  if ((mask & ARCHITECTURE_MASK_TRIM) !== 0) writer.writeU8(enumIndex(FACADE_TRIMS, architecture.trim, "facade trim"));
+  if ((mask & ARCHITECTURE_MASK_ROOFLINE) !== 0) writer.writeU8(enumIndex(ROOFLINE_TREATMENTS, architecture.roofline, "roofline treatment"));
+  if ((mask & ARCHITECTURE_MASK_ENTRANCE) !== 0) writer.writeU8(enumIndex(ENTRANCE_TREATMENTS, architecture.entrance, "entrance treatment"));
+  if ((mask & ARCHITECTURE_MASK_FLOOR_PITCH) !== 0) writeDecimeters(writer, architecture.floorPitch!, "architecture floor pitch");
+  if ((mask & ARCHITECTURE_MASK_BAY_PITCH) !== 0) writeDecimeters(writer, architecture.bayPitch!, "architecture bay pitch");
+  if ((mask & ARCHITECTURE_MASK_WINDOW_WIDTH) !== 0) writeDecimeters(writer, architecture.windowWidth!, "architecture window width");
+  if ((mask & ARCHITECTURE_MASK_WINDOW_HEIGHT) !== 0) writeDecimeters(writer, architecture.windowHeight!, "architecture window height");
+}
+
+function writeBuildings(writer: PackWriter, table: StringTable, world: WorldSnapshot, version: number): void {
   writer.writeVarint(world.buildings.length);
   writeIds(writer, table, world.buildings.map((building) => building.id));
   for (const building of world.buildings) {
@@ -149,6 +206,7 @@ function writeBuildings(writer: PackWriter, table: StringTable, world: WorldSnap
     }
     writeOptionalIndex(writer, building.nameIndex);
     writer.writeVarint(building.landmarkId === undefined ? 0 : stringRef(table, building.landmarkId) + 1);
+    if (version === WORLD_PACK_VERSION_3) writeArchitecture(writer, building);
     writeRing(writer, building.footprint);
     const holes = building.holes ?? [];
     writer.writeVarint(holes.length);
@@ -253,13 +311,14 @@ function writeTerrain(writer: PackWriter, terrain: WorldTerrain | undefined): vo
   writer.writeBytes(payloadBytes);
 }
 
-export function encodeWorldPack(world: WorldSnapshot): Uint8Array {
+export function encodeWorldPack(world: WorldSnapshot, version = WORLD_PACK_VERSION): Uint8Array {
+  if (![WORLD_PACK_VERSION_1, WORLD_PACK_VERSION_2, WORLD_PACK_VERSION_3].includes(version)) throw new Error(`unsupported world pack encode version ${version}`);
   const table = createStringTable();
   internEntityStrings(table, world);
 
   const writer = new PackWriter();
   for (const byte of WORLD_PACK_MAGIC) writer.writeU8(byte);
-  writer.writeU8(WORLD_PACK_VERSION);
+  writer.writeU8(version);
   writeStringTable(writer, table);
 
   writer.writeU8(world.source === "openstreetmap" ? 1 : 0);
@@ -282,11 +341,11 @@ export function encodeWorldPack(world: WorldSnapshot): Uint8Array {
   writer.writeVarint(world.names.length);
   for (const name of world.names) writer.writeVarint(stringRef(table, name));
 
-  writeBuildings(writer, table, world);
+  writeBuildings(writer, table, world, version);
   writeLines(writer, table, world);
   writeAreas(writer, table, world);
   writePoints(writer, table, world);
   writeLandmarks(writer, table, world);
-  writeTerrain(writer, world.terrain);
+  if (version !== WORLD_PACK_VERSION_1) writeTerrain(writer, world.terrain);
   return writer.finish();
 }

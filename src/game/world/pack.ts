@@ -1,8 +1,15 @@
 import type { Vec2, WorldArea, WorldBuilding, WorldLine, WorldSnapshot, WorldTerrain } from "@/types/world";
 import {
+  ARCHITECTURE_CONFIDENCE,
   AREA_KINDS,
   BUILDING_KINDS,
   BUILDING_MATERIALS,
+  BUILDING_TYPOLOGIES,
+  ENTRANCE_TREATMENTS,
+  FACADE_OPENINGS,
+  FACADE_TRIMS,
+  GROUND_FLOOR_TREATMENTS,
+  ROOFLINE_TREATMENTS,
   ID_PREFIXES,
   ID_STRING_TOKEN,
   LANDMARK_CATEGORIES,
@@ -12,9 +19,11 @@ import {
   WORLD_PACK_MAGIC,
   WORLD_PACK_VERSION_1,
   WORLD_PACK_VERSION_2,
+  WORLD_PACK_VERSION_3,
   enumValue,
   PackReader,
 } from "./pack-format";
+import { FACADE_PROFILES } from "./architecture/profiles";
 
 interface RingRef {
   count: number;
@@ -89,6 +98,7 @@ class PackedWorldBuilding extends PackedRingEntity implements WorldBuilding {
   levels?: number;
   nameIndex?: number;
   landmarkId?: string;
+  architecture?: NonNullable<WorldBuilding["architecture"]>;
 
   constructor(
     readonly id: string,
@@ -178,6 +188,54 @@ function readOptionalIndex(reader: PackReader): number | undefined {
   return value === 0 ? undefined : value - 1;
 }
 
+const ARCHITECTURE_MASK_OPENING = 1 << 0;
+const ARCHITECTURE_MASK_GROUND_FLOOR = 1 << 1;
+const ARCHITECTURE_MASK_TRIM = 1 << 2;
+const ARCHITECTURE_MASK_ROOFLINE = 1 << 3;
+const ARCHITECTURE_MASK_ENTRANCE = 1 << 4;
+const ARCHITECTURE_MASK_FLOOR_PITCH = 1 << 5;
+const ARCHITECTURE_MASK_BAY_PITCH = 1 << 6;
+const ARCHITECTURE_MASK_WINDOW_WIDTH = 1 << 7;
+const ARCHITECTURE_MASK_WINDOW_HEIGHT = 1 << 8;
+
+function readArchitecture(reader: PackReader): NonNullable<WorldBuilding["architecture"]> | undefined {
+  const present = reader.readU8();
+  if (present === 0) return undefined;
+  if (present !== 1) throw new Error(`invalid architecture presence flag ${present}`);
+  const typology = enumValue(BUILDING_TYPOLOGIES, reader.readU8(), "building typology");
+  const confidence = enumValue(ARCHITECTURE_CONFIDENCE, reader.readU8(), "architecture confidence");
+  const sourceFlags = reader.readVarint();
+  const featureFlags = reader.readVarint();
+  const mask = reader.readVarint();
+  if (mask >= 1 << 9) throw new Error(`unsupported architecture override mask ${mask}`);
+  const profile = FACADE_PROFILES[typology];
+  const architecture: NonNullable<WorldBuilding["architecture"]> = {
+    typology,
+    opening: profile.opening,
+    groundFloor: profile.groundFloor,
+    trim: profile.trim,
+    roofline: profile.roofline,
+    entrance: profile.entrance,
+    floorPitch: profile.floorPitch,
+    bayPitch: profile.bayPitch,
+    windowWidth: profile.windowWidth,
+    windowHeight: profile.windowHeight,
+    confidence,
+    sourceFlags,
+    featureFlags,
+  };
+  if ((mask & ARCHITECTURE_MASK_OPENING) !== 0) architecture.opening = enumValue(FACADE_OPENINGS, reader.readU8(), "facade opening");
+  if ((mask & ARCHITECTURE_MASK_GROUND_FLOOR) !== 0) architecture.groundFloor = enumValue(GROUND_FLOOR_TREATMENTS, reader.readU8(), "ground floor treatment");
+  if ((mask & ARCHITECTURE_MASK_TRIM) !== 0) architecture.trim = enumValue(FACADE_TRIMS, reader.readU8(), "facade trim");
+  if ((mask & ARCHITECTURE_MASK_ROOFLINE) !== 0) architecture.roofline = enumValue(ROOFLINE_TREATMENTS, reader.readU8(), "roofline treatment");
+  if ((mask & ARCHITECTURE_MASK_ENTRANCE) !== 0) architecture.entrance = enumValue(ENTRANCE_TREATMENTS, reader.readU8(), "entrance treatment");
+  if ((mask & ARCHITECTURE_MASK_FLOOR_PITCH) !== 0) architecture.floorPitch = reader.readSignedVarint() / 10;
+  if ((mask & ARCHITECTURE_MASK_BAY_PITCH) !== 0) architecture.bayPitch = reader.readSignedVarint() / 10;
+  if ((mask & ARCHITECTURE_MASK_WINDOW_WIDTH) !== 0) architecture.windowWidth = reader.readSignedVarint() / 10;
+  if ((mask & ARCHITECTURE_MASK_WINDOW_HEIGHT) !== 0) architecture.windowHeight = reader.readSignedVarint() / 10;
+  return architecture;
+}
+
 function readIds(reader: PackReader, strings: readonly string[], count: number): string[] {
   const ids: string[] = new Array(count);
   const lastByPrefix = [0, 0, 0];
@@ -261,7 +319,7 @@ export function decodeWorldPack(input: ArrayBuffer | Uint8Array): WorldSnapshot 
     if (reader.readU8() !== expected) throw new Error("invalid world pack magic");
   }
   const packVersion = reader.readU8();
-  if (packVersion !== WORLD_PACK_VERSION_1 && packVersion !== WORLD_PACK_VERSION_2) throw new Error("unsupported world pack version");
+  if (![WORLD_PACK_VERSION_1, WORLD_PACK_VERSION_2, WORLD_PACK_VERSION_3].includes(packVersion)) throw new Error("unsupported world pack version");
 
   const stringCount = reader.readVarint();
   const strings: string[] = new Array(stringCount);
@@ -309,9 +367,11 @@ export function decodeWorldPack(input: ArrayBuffer | Uint8Array): WorldSnapshot 
     const levelsValue = reader.readVarint();
     const nameIndex = readOptionalIndex(reader);
     const landmarkValue = reader.readVarint();
+    const architecture = packVersion === WORLD_PACK_VERSION_3 ? readArchitecture(reader) : undefined;
     const footprint = readRingRef(reader);
     const holes = readHoleRefs(reader);
     const building = new PackedWorldBuilding(buildingIds[index]!, height, kind, roof, material, sourceBytes, footprint, holes);
+    if (architecture !== undefined) building.architecture = architecture;
     if (levelsValue !== 0) building.levels = levelsValue;
     if (nameIndex !== undefined) building.nameIndex = nameIndex;
     if (landmarkValue !== 0) {
@@ -396,7 +456,7 @@ export function decodeWorldPack(input: ArrayBuffer | Uint8Array): WorldSnapshot 
     };
   }
 
-  const terrain = packVersion === WORLD_PACK_VERSION_2 ? readTerrain(reader) : undefined;
+  const terrain = packVersion === WORLD_PACK_VERSION_2 || packVersion === WORLD_PACK_VERSION_3 ? readTerrain(reader) : undefined;
   reader.expectEnd();
   return {
     schemaVersion: 1,

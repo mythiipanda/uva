@@ -1,0 +1,304 @@
+import type {
+  BuildingArchitecture,
+  BuildingKind,
+  BuildingTypology,
+  RoofKind,
+  Vec2,
+  WorldBuilding,
+} from "../../src/types/world";
+import {
+  ARCHITECTURE_FEATURE_AWNING,
+  ARCHITECTURE_FEATURE_COURTYARD_FOCUS,
+  ARCHITECTURE_FEATURE_PARAPET,
+  ARCHITECTURE_FEATURE_ROOF_SCREEN,
+  ARCHITECTURE_SOURCE_CONTEXT,
+  ARCHITECTURE_SOURCE_ENTRANCE,
+  ARCHITECTURE_SOURCE_HEIGHT,
+  ARCHITECTURE_SOURCE_LEVELS,
+  ARCHITECTURE_SOURCE_MANUAL,
+  ARCHITECTURE_SOURCE_MATERIAL,
+  ARCHITECTURE_SOURCE_ROOF,
+  ARCHITECTURE_SOURCE_TYPOLOGY,
+} from "../../src/types/world";
+import { FACADE_PROFILES } from "../../src/game/world/architecture/profiles";
+import { quantize, signedRingArea } from "./geo";
+import { parseHeightTag, parseLevelsTag, type Tags } from "./normalize";
+
+export interface ArchitectureInferenceInput {
+  id: string;
+  tags: Tags;
+  kind: BuildingKind;
+  roof: RoofKind;
+  material: WorldBuilding["material"];
+  footprint: readonly Vec2[];
+  holes?: readonly (readonly Vec2[])[];
+  height: number;
+  levels?: number | undefined;
+  retailEvidence?: boolean | undefined;
+}
+
+interface ArchitectureOverride {
+  id: RegExp;
+  values: Partial<BuildingArchitecture> & Pick<BuildingArchitecture, "typology">;
+  note: string;
+}
+
+const MANUAL_OVERRIDES: readonly ArchitectureOverride[] = [
+  {
+    id: /^w44528176(?::\d+)?$/,
+    values: { typology: "postwar-modern", opening: "ribbon", groundFloor: "curtain", trim: "concrete", roofline: "modern-band", entrance: "canopy" },
+    note: "Campbell Hall arts-precinct brick/concrete/glass modernism",
+  },
+  {
+    id: /^w44528295(?::\d+)?$/,
+    values: { typology: "georgian-revival", opening: "punched", groundFloor: "punched", trim: "painted-white", roofline: "eave", entrance: "recessed" },
+    note: "Newcomb Hall restrained revival student-life mass",
+  },
+  {
+    id: /^w44528258(?::\d+)?$/,
+    values: { typology: "corner-storefront", opening: "storefront", groundFloor: "storefront", trim: "painted-white", roofline: "cornice", entrance: "storefront", featureFlags: ARCHITECTURE_FEATURE_AWNING },
+    note: "Corner Building three-part storefront row",
+  },
+  {
+    id: /^w396640876(?::\d+)?$/,
+    values: { typology: "corner-storefront", opening: "storefront", groundFloor: "storefront", trim: "painted-white", roofline: "cornice", entrance: "storefront", featureFlags: ARCHITECTURE_FEATURE_AWNING },
+    note: "Dinsmore Row at the Corner",
+  },
+  {
+    id: /^w396641010(?::\d+)?$/,
+    values: { typology: "corner-storefront", opening: "storefront", groundFloor: "storefront", trim: "brick", roofline: "cornice", entrance: "storefront", featureFlags: ARCHITECTURE_FEATURE_AWNING },
+    note: "Warehouse at the Corner mixed-use row",
+  },
+  {
+    id: /^w44528735(?::\d+)?$/,
+    values: { typology: "residential-college", opening: "punched", groundFloor: "punched", trim: "painted-white", roofline: "eave", entrance: "recessed" },
+    note: "Monroe Hill residential portal fabric",
+  },
+  {
+    id: /^w153041025(?::\d+)?$/,
+    values: { typology: "classical-academic", opening: "punched", groundFloor: "punched", trim: "painted-white", roofline: "cornice", entrance: "recessed" },
+    note: "Nau Hall classical academic edge",
+  },
+  {
+    id: /^w339366927(?::\d+)?$/,
+    values: { typology: "classical-academic", opening: "punched", groundFloor: "punched", trim: "painted-white", roofline: "cornice", entrance: "recessed" },
+    note: "Cocke Hall classical academic edge",
+  },
+  {
+    id: /^w44528563(?::\d+)?$/,
+    values: { typology: "classical-academic", opening: "punched", groundFloor: "punched", trim: "painted-white", roofline: "cornice", entrance: "recessed" },
+    note: "Rouss Hall classical academic edge",
+  },
+  {
+    id: /^w44528589(?::\d+)?$/,
+    values: { typology: "georgian-revival", opening: "punched", groundFloor: "punched", trim: "painted-white", roofline: "eave", entrance: "recessed" },
+    note: "Clark Hall restrained revival academic edge",
+  },
+  {
+    id: /^r330904(?::\d+)?$/,
+    values: { typology: "postwar-modern", opening: "ribbon", groundFloor: "punched", trim: "concrete", roofline: "modern-band", entrance: "canopy" },
+    note: "Thornton Hall engineering modernism",
+  },
+  {
+    id: /^w44528325(?::\d+)?$/,
+    values: { typology: "postwar-modern", opening: "ribbon", groundFloor: "punched", trim: "concrete", roofline: "modern-band", entrance: "canopy" },
+    note: "Olsson Hall engineering modernism",
+  },
+  {
+    id: /^w44528406(?::\d+)?$/,
+    values: { typology: "contemporary", opening: "curtain", groundFloor: "curtain", trim: "metal", roofline: "modern-band", entrance: "canopy", featureFlags: ARCHITECTURE_FEATURE_ROOF_SCREEN },
+    note: "Rice Hall contemporary engineering mass",
+  },
+];
+
+interface FootprintMetrics {
+  centroidX: number;
+  centroidZ: number;
+  area: number;
+  width: number;
+  depth: number;
+  aspect: number;
+}
+
+function metricsFor(footprint: readonly Vec2[]): FootprintMetrics {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  let cx = 0;
+  let cz = 0;
+  for (const [x, z] of footprint) {
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minZ = Math.min(minZ, z);
+    maxZ = Math.max(maxZ, z);
+    cx += x;
+    cz += z;
+  }
+  const width = maxX - minX;
+  const depth = maxZ - minZ;
+  return {
+    centroidX: cx / Math.max(1, footprint.length),
+    centroidZ: cz / Math.max(1, footprint.length),
+    area: Math.abs(signedRingArea([...footprint])),
+    width,
+    depth,
+    aspect: Math.max(width, depth) / Math.max(0.1, Math.min(width, depth)),
+  };
+}
+
+function inRect(metrics: FootprintMetrics, minX: number, maxX: number, minZ: number, maxZ: number): boolean {
+  return metrics.centroidX >= minX && metrics.centroidX <= maxX && metrics.centroidZ >= minZ && metrics.centroidZ <= maxZ;
+}
+
+function isCornerStorefrontCandidate(input: ArchitectureInferenceInput, metrics: FootprintMetrics): boolean {
+  const building = input.tags["building"] ?? "";
+  const amenity = input.tags["amenity"] ?? "";
+  const foodOrRetailAmenity = ["restaurant", "cafe", "fast_food", "bar", "pub", "ice_cream", "food_court"].includes(amenity);
+  const retailTagged = input.retailEvidence === true || input.tags["shop"] !== undefined || foodOrRetailAmenity || ["retail", "commercial"].includes(building);
+  const cornerRowCore = inRect(metrics, 250, 430, -215, -70);
+  const widerCorner = inRect(metrics, 210, 470, -225, 135);
+  if (!widerCorner) return false;
+  const rowScale = metrics.area >= 45 && metrics.area <= 3400 && input.height <= 17 && metrics.aspect < 5.5;
+  if (retailTagged && rowScale && ["yes", "university", "apartments", "residential", "retail", "commercial"].includes(building)) return true;
+  const smallAttachedScale = metrics.area >= 45 && metrics.area <= 720 && input.height <= 14 && metrics.aspect < 5.5;
+  return cornerRowCore && smallAttachedScale && ["yes", "university", "apartments", "residential"].includes(building);
+}
+
+function inferTypology(input: ArchitectureInferenceInput, metrics: FootprintMetrics): { typology: BuildingTypology; evidence: "explicit" | "inferred" | "fallback"; context: boolean } {
+  const name = (input.tags["name"] ?? "").toLowerCase();
+  const buildingTag = input.tags["building"] ?? "";
+  const amenity = input.tags["amenity"] ?? "";
+
+  if (input.kind === "parking" || amenity === "parking" || /parking garage|garage\b/.test(name) && metrics.area > 350) {
+    return { typology: "parking", evidence: input.kind === "parking" || amenity === "parking" ? "explicit" : "inferred", context: false };
+  }
+  if (input.kind === "athletics") return { typology: "athletic", evidence: "explicit", context: false };
+  if (input.kind === "medical") return { typology: "medical-campus", evidence: "explicit", context: false };
+  if (input.kind === "service") return { typology: "utilitarian", evidence: "explicit", context: false };
+  if (isCornerStorefrontCandidate(input, metrics)) return { typology: "corner-storefront", evidence: "inferred", context: true };
+
+  if (/campbell hall/.test(name)) return { typology: "postwar-modern", evidence: "inferred", context: true };
+  if (/monroe hill|brown college|hereford|munford|mccormick/.test(name)) return { typology: "residential-college", evidence: "inferred", context: true };
+
+  const central = inRect(metrics, -260, 120, -380, 150);
+  const lawnEdge = inRect(metrics, -115, 90, -365, 90);
+  const campbellArts = inRect(metrics, -135, 45, 240, 440);
+  const monroeNewcomb = inRect(metrics, -465, -185, -165, 190);
+  const engineering = inRect(metrics, -780, -330, -570, -230);
+
+  if (input.kind === "academic" || input.kind === "religious" || buildingTag === "university") {
+    if (campbellArts) return { typology: "postwar-modern", evidence: "inferred", context: true };
+    if (engineering) return { typology: input.material === "brick" && input.roof !== "flat" ? "georgian-revival" : "postwar-modern", evidence: "inferred", context: true };
+    if (monroeNewcomb) return { typology: "georgian-revival", evidence: "inferred", context: true };
+    if (lawnEdge && input.height <= 9.5 && metrics.aspect > 1.9) return { typology: "terrace-range", evidence: "inferred", context: true };
+    if (lawnEdge && input.material === "brick" && input.roof !== "flat") return { typology: "jeffersonian", evidence: "inferred", context: true };
+    if (central) {
+      return {
+        typology: input.roof === "flat" && input.material !== "brick" ? "postwar-modern" : "classical-academic",
+        evidence: "inferred",
+        context: true,
+      };
+    }
+    if (input.material === "glass") return { typology: "contemporary", evidence: "inferred", context: false };
+    if (input.roof === "flat" && input.material !== "brick") return { typology: "postwar-modern", evidence: "inferred", context: false };
+    const facadeEvidence = input.tags["building:material"] !== undefined || input.tags["facade:material"] !== undefined || input.tags["roof:shape"] !== undefined;
+    return { typology: "classical-academic", evidence: facadeEvidence ? "inferred" : "fallback", context: false };
+  }
+
+  if (input.kind === "residential") {
+    const campusResidential = central || monroeNewcomb || inRect(metrics, -520, -180, -450, 240);
+    if (campusResidential && (metrics.area > 180 || (input.levels ?? 0) >= 3 || ["dormitory", "apartments", "terrace"].includes(buildingTag))) {
+      return { typology: "residential-college", evidence: "inferred", context: true };
+    }
+    if (["house", "detached", "semidetached_house", "terrace"].includes(buildingTag)) {
+      return { typology: "small-house", evidence: "explicit", context: false };
+    }
+    if (["dormitory", "apartments", "residential"].includes(buildingTag) && input.roof === "flat" && input.material !== "brick") {
+      return { typology: "postwar-modern", evidence: "inferred", context: false };
+    }
+    return { typology: "small-house", evidence: "inferred", context: false };
+  }
+
+  if (input.kind === "commercial") {
+    if (input.material === "glass") return { typology: "contemporary", evidence: "inferred", context: false };
+    return { typology: input.roof === "flat" ? "postwar-modern" : "generic", evidence: "inferred", context: false };
+  }
+
+  if (input.material === "glass") return { typology: "contemporary", evidence: "inferred", context: false };
+  if (input.roof === "flat" && input.material === "concrete" && metrics.area > 500) return { typology: "utilitarian", evidence: "inferred", context: false };
+  return { typology: "generic", evidence: "fallback", context: false };
+}
+
+function mergeOverride(base: BuildingArchitecture, override: ArchitectureOverride): BuildingArchitecture {
+  return {
+    ...base,
+    ...override.values,
+    confidence: "manual",
+    sourceFlags: base.sourceFlags | ARCHITECTURE_SOURCE_MANUAL | ARCHITECTURE_SOURCE_TYPOLOGY,
+    featureFlags: (base.featureFlags | (override.values.featureFlags ?? 0)) & 255,
+  };
+}
+
+export function inferBuildingArchitecture(input: ArchitectureInferenceInput): BuildingArchitecture {
+  const metrics = metricsFor(input.footprint);
+  const typologyResult = inferTypology(input, metrics);
+  const profile = FACADE_PROFILES[typologyResult.typology];
+  let sourceFlags = 0;
+  if (parseHeightTag(input.tags["height"]) !== undefined) sourceFlags |= ARCHITECTURE_SOURCE_HEIGHT;
+  if (parseLevelsTag(input.tags["building:levels"]) !== undefined) sourceFlags |= ARCHITECTURE_SOURCE_LEVELS;
+  if (input.tags["roof:shape"] !== undefined) sourceFlags |= ARCHITECTURE_SOURCE_ROOF;
+  if (input.tags["building:material"] !== undefined || input.tags["facade:material"] !== undefined) sourceFlags |= ARCHITECTURE_SOURCE_MATERIAL;
+  if (typologyResult.evidence === "explicit") sourceFlags |= ARCHITECTURE_SOURCE_TYPOLOGY;
+  if (typologyResult.context) sourceFlags |= ARCHITECTURE_SOURCE_CONTEXT;
+
+  let featureFlags = 0;
+  if ((input.holes?.length ?? 0) > 0) featureFlags |= ARCHITECTURE_FEATURE_COURTYARD_FOCUS;
+  if (profile.roofline === "parapet" || profile.roofline === "deck-edge" || input.roof === "flat") featureFlags |= ARCHITECTURE_FEATURE_PARAPET;
+  if (typologyResult.typology === "contemporary" && metrics.area > 550) featureFlags |= ARCHITECTURE_FEATURE_ROOF_SCREEN;
+
+  let confidence: BuildingArchitecture["confidence"] = typologyResult.evidence;
+  if (typologyResult.evidence === "explicit" && input.kind === "other") confidence = "fallback";
+
+  const architecture: BuildingArchitecture = {
+    typology: profile.typology,
+    opening: profile.opening,
+    groundFloor: profile.groundFloor,
+    trim: profile.trim,
+    roofline: profile.roofline,
+    entrance: profile.entrance,
+    confidence,
+    sourceFlags,
+    featureFlags,
+  };
+
+  if (input.levels !== undefined && input.levels > 0) {
+    const roofBonus = parseHeightTag(input.tags["height"]) === undefined && input.roof !== "flat" ? 1.5 : 0;
+    const pitch = (input.height - roofBonus) / input.levels;
+    if (pitch >= 2.45 && pitch <= 4.4) architecture.floorPitch = quantize(pitch, 0.1);
+  }
+
+  if (typologyResult.typology === "parking") {
+    architecture.entrance = "service";
+    architecture.trim = input.material === "brick" ? "brick" : "concrete";
+  } else if (typologyResult.typology === "utilitarian") {
+    architecture.entrance = "service";
+  }
+
+  const override = MANUAL_OVERRIDES.find((candidate) => candidate.id.test(input.id));
+  const resolved = override ? mergeOverride(architecture, override) : architecture;
+  if ((resolved.sourceFlags & ARCHITECTURE_SOURCE_ENTRANCE) === 0 && input.tags["entrance"] !== undefined) {
+    resolved.sourceFlags |= ARCHITECTURE_SOURCE_ENTRANCE;
+  }
+  return resolved;
+}
+
+export function summarizeArchitecture(buildings: readonly WorldBuilding[]): Record<string, number> {
+  const summary: Record<string, number> = {};
+  for (const building of buildings) {
+    const architecture = building.architecture;
+    const key = architecture ? `${architecture.typology}/${architecture.confidence}` : "missing";
+    summary[key] = (summary[key] ?? 0) + 1;
+  }
+  return Object.fromEntries(Object.entries(summary).sort(([a], [b]) => a.localeCompare(b)));
+}

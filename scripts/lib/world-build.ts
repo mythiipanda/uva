@@ -1,4 +1,5 @@
 import type { Vec2, WorldBuilding, WorldSnapshot } from "../../src/types/world";
+import { inferBuildingArchitecture, summarizeArchitecture } from "./architecture-infer";
 import { dropClosingDuplicate, pointInRing, projectPoint, quantize, quantizeRing, ringCentroid, signedRingArea } from "./geo";
 import { LANDMARKS, resolveLandmarks, type LandmarkResolution } from "./landmarks";
 import {
@@ -39,6 +40,7 @@ export interface BuildReport {
   droppedHoles: number;
   unclassifiedAreas: number;
   unclassifiedPoints: number;
+  architecture: Record<string, number>;
 }
 
 export interface BuildResult {
@@ -71,6 +73,7 @@ interface PreparedBuildingPart extends BuildingPartRecord {
 
 const MIN_BUILDING_PART_AREA_M2 = 20;
 const MIN_PART_ACCENT_DELTA_M = 1;
+const RETAIL_GROUND_FLOOR_AMENITIES = new Set(["restaurant", "cafe", "fast_food", "bar", "pub", "ice_cream", "food_court"]);
 
 function ringContainmentScore(ring: readonly Vec2[], building: WorldBuilding): number {
   const probes = [ringCentroid([...ring]), ...ring];
@@ -180,6 +183,7 @@ export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
     droppedHoles: 0,
     unclassifiedAreas: 0,
     unclassifiedPoints: 0,
+    architecture: {},
   };
 
   const nodeIndex = buildNodeIndex(elements);
@@ -202,6 +206,17 @@ export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
       const centroid = best ? latLonCentroid(best) : undefined;
       if (centroid) centroidOf.set(key, centroid);
     }
+  }
+
+  const cornerRetailPoints: Vec2[] = [];
+  for (const element of elements) {
+    const tags = element.tags ?? {};
+    const retailUse = tags["shop"] !== undefined || RETAIL_GROUND_FLOOR_AMENITIES.has(tags["amenity"] ?? "");
+    if (!retailUse) continue;
+    const centroid = centroidOf.get(elementKey(element));
+    if (!centroid) continue;
+    const [x, z] = project(centroid.lat, centroid.lon);
+    if (x >= 200 && x <= 480 && z >= -235 && z <= 145) cornerRetailPoints.push([x, z]);
   }
 
   const resolved = resolveLandmarks(LANDMARKS, elements, (key) => centroidOf.get(key), project);
@@ -253,16 +268,30 @@ export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
     const inferred = inferHeight(tags, kind, roof, { id, area: footprintArea });
     const displayName = landmarkId ? (landmarkName.get(landmarkId) ?? tags["name"]) : tags["name"];
     const nameIdx = indexOfName(displayName);
+    const material = classifyMaterial(tags, kind);
+    const height = quantize(inferred.height, 0.1);
     const building: WorldBuilding = {
       id,
       footprint: outline,
-      height: quantize(inferred.height, 0.1),
+      height,
       kind,
       roof,
-      material: classifyMaterial(tags, kind),
+      material,
     };
     if (holes.length > 0) building.holes = holes;
     if (inferred.levels !== undefined) building.levels = inferred.levels;
+    building.architecture = inferBuildingArchitecture({
+      id,
+      tags,
+      kind,
+      roof,
+      material,
+      footprint: outline,
+      holes,
+      height,
+      levels: inferred.levels,
+      retailEvidence: cornerRetailPoints.some((point) => pointInRing(point, outline)),
+    });
     if (nameIdx !== undefined) building.nameIndex = nameIdx;
     if (landmarkId) building.landmarkId = landmarkId;
     world.buildings.push(building);
@@ -436,6 +465,18 @@ export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
       };
       if (part.holes.length > 0) accent.holes = part.holes;
       if (part.levels !== undefined) accent.levels = part.levels;
+      accent.architecture = inferBuildingArchitecture({
+        id: part.id,
+        tags: part.tags,
+        kind: parent.building.kind,
+        roof: part.roof,
+        material: part.material,
+        footprint: part.outline,
+        holes: part.holes,
+        height: part.height,
+        levels: part.levels,
+        retailEvidence: cornerRetailPoints.some((point) => pointInRing(point, part.outline)),
+      });
       if (nameIdx !== undefined) accent.nameIndex = nameIdx;
       world.buildings.push(accent);
       report.emittedBuildingParts += 1;
@@ -578,6 +619,7 @@ export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
     pointCount: world.points.length,
     treeCount: world.points.filter((point) => point.kind === "tree").length,
   };
+  report.architecture = summarizeArchitecture(world.buildings);
 
   return { world, report, resolutions: resolved.resolutions };
 }

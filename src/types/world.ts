@@ -27,6 +27,63 @@ export type BuildingKind =
 
 export type RoofKind = "flat" | "hipped" | "gabled" | "dome" | "custom";
 
+export type BuildingTypology =
+  | "jeffersonian"
+  | "classical-academic"
+  | "terrace-range"
+  | "georgian-revival"
+  | "postwar-modern"
+  | "contemporary"
+  | "residential-college"
+  | "small-house"
+  | "corner-storefront"
+  | "parking"
+  | "athletic"
+  | "medical-campus"
+  | "utilitarian"
+  | "generic";
+
+export type FacadeOpening = "blank" | "punched" | "ribbon" | "curtain" | "storefront" | "garage" | "sparse" | "punched-large";
+export type GroundFloorTreatment = "punched" | "arcade" | "storefront" | "garage-open" | "curtain" | "service" | "blank";
+export type FacadeTrim = "painted-white" | "stone" | "concrete" | "metal" | "brick" | "none";
+export type RooflineTreatment = "cornice" | "parapet" | "eave" | "modern-band" | "deck-edge" | "none";
+export type EntranceTreatment = "portico" | "recessed" | "storefront" | "canopy" | "service" | "athletic-gate" | "none";
+export type ArchitectureConfidence = "explicit" | "manual" | "inferred" | "fallback";
+
+export const ARCHITECTURE_SOURCE_HEIGHT = 1 << 0;
+export const ARCHITECTURE_SOURCE_LEVELS = 1 << 1;
+export const ARCHITECTURE_SOURCE_ROOF = 1 << 2;
+export const ARCHITECTURE_SOURCE_MATERIAL = 1 << 3;
+export const ARCHITECTURE_SOURCE_ENTRANCE = 1 << 4;
+export const ARCHITECTURE_SOURCE_TYPOLOGY = 1 << 5;
+export const ARCHITECTURE_SOURCE_MANUAL = 1 << 6;
+export const ARCHITECTURE_SOURCE_CONTEXT = 1 << 7;
+
+export const ARCHITECTURE_FEATURE_SHUTTERS = 1 << 0;
+export const ARCHITECTURE_FEATURE_ARCADE = 1 << 1;
+export const ARCHITECTURE_FEATURE_PORCH = 1 << 2;
+export const ARCHITECTURE_FEATURE_AWNING = 1 << 3;
+export const ARCHITECTURE_FEATURE_CHIMNEY = 1 << 4;
+export const ARCHITECTURE_FEATURE_PARAPET = 1 << 5;
+export const ARCHITECTURE_FEATURE_ROOF_SCREEN = 1 << 6;
+export const ARCHITECTURE_FEATURE_COURTYARD_FOCUS = 1 << 7;
+
+export interface BuildingArchitecture {
+  typology: BuildingTypology;
+  opening: FacadeOpening;
+  groundFloor: GroundFloorTreatment;
+  trim: FacadeTrim;
+  roofline: RooflineTreatment;
+  entrance: EntranceTreatment;
+  floorPitch?: number;
+  bayPitch?: number;
+  windowWidth?: number;
+  windowHeight?: number;
+  confidence: ArchitectureConfidence;
+  sourceFlags: number;
+  featureFlags: number;
+}
+
 export interface WorldBuilding {
   id: string;
   footprint: Vec2[];
@@ -38,6 +95,7 @@ export interface WorldBuilding {
   material: "brick" | "white" | "concrete" | "glass" | "unknown";
   nameIndex?: number;
   landmarkId?: string;
+  architecture?: BuildingArchitecture;
 }
 
 export interface WorldLine {

@@ -85,6 +85,7 @@ async function main(): Promise<void> {
       `holes=${report.droppedHoles} unclassifiedAreas=${report.unclassifiedAreas} unclassifiedPoints=${report.unclassifiedPoints}\n` +
       `building parts: matched=${report.matchedBuildingParts} emitted=${report.emittedBuildingParts} informed=${report.partInformedBuildings}`,
   );
+  console.log(`architecture: ${Object.entries(report.architecture).map(([key, count]) => `${key}=${count}`).join(" ")}`);
   for (const resolution of resolutions) {
     console.log(`landmark ${resolution.id}: ${resolution.source} (${resolution.detail})`);
   }

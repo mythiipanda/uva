@@ -32,6 +32,21 @@ function fixtureWorld() {
     material: "brick",
     nameIndex: 0,
     landmarkId: "rotunda",
+    architecture: {
+      typology: "classical-academic",
+      opening: "punched",
+      groundFloor: "punched",
+      trim: "painted-white",
+      roofline: "cornice",
+      entrance: "recessed",
+      floorPitch: 3.4,
+      bayPitch: 2.9,
+      windowWidth: 1,
+      windowHeight: 1.7,
+      confidence: "manual",
+      sourceFlags: 0b11000000,
+      featureFlags: 0b00100001,
+    },
   });
   world.buildings.push({
     id: "r4811100:1",
@@ -174,6 +189,7 @@ describe("world binary pack", () => {
     expect(decoded.buildings[0]?.levels).toBe(3);
     expect(decoded.buildings[0]?.nameIndex).toBe(0);
     expect(decoded.buildings[0]?.landmarkId).toBe("rotunda");
+    expect(decoded.buildings[0]?.architecture).toEqual(source.buildings[0]?.architecture);
     expect(decoded.buildings[1]?.id).toBe("r4811100:1");
     expect(decoded.buildings[1]?.holes).toBeUndefined();
 
@@ -188,11 +204,11 @@ describe("world binary pack", () => {
     expect(validateWorldSnapshot(decoded)).toEqual([]);
   });
 
-  it("writes v2 with an empty terrain section for terrainless snapshots", () => {
+  it("writes v3 with an empty terrain section for terrainless snapshots", () => {
     const encoded = encodeWorldPack(fixtureWorld());
     const decoded = decodeWorldPack(encoded);
 
-    expect(encoded[4]).toBe(2);
+    expect(encoded[4]).toBe(3);
     expect(encoded[encoded.byteLength - 1]).toBe(0);
     expect(decoded.schemaVersion).toBe(1);
     expect(decoded.terrain).toBeUndefined();
@@ -200,10 +216,8 @@ describe("world binary pack", () => {
   });
 
   it("decodes v1 packs exactly as before with no terrain", () => {
-    const encoded = encodeWorldPack(fixtureWorld());
-    expect(encoded[encoded.byteLength - 1]).toBe(0);
-    const v1 = encoded.slice(0, encoded.byteLength - 1);
-    v1[4] = 1;
+    const v1 = encodeWorldPack(fixtureWorld(), 1);
+    expect(v1[4]).toBe(1);
 
     const decoded = decodeWorldPack(v1);
     expect(decoded.schemaVersion).toBe(1);
@@ -218,7 +232,7 @@ describe("world binary pack", () => {
     const encoded = encodeWorldPack(source);
     const decoded = decodeWorldPack(encoded);
 
-    expect(encoded[4]).toBe(2);
+    expect(encoded[4]).toBe(3);
     expect(decoded.schemaVersion).toBe(1);
     expect(decoded.terrain).toEqual(source.terrain);
     expect(validateWorldSnapshot(decoded)).toEqual([]);
