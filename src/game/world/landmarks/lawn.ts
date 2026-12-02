@@ -11,7 +11,7 @@ import {
   WOOD_AREA,
 } from "../../materials/palette";
 import type { WorldMaterials } from "../../render/materials";
-import { buildGeometry, createSink, type GeometrySink } from "../../render/merge";
+import { buildGeometry, colorRGB, createSink, pushQuad, type GeometrySink } from "../../render/merge";
 import type { TerrainSampler } from "../terrain-sampler";
 import { pushFlatRibbon, pushWallStrip } from "../ribbons";
 import { axisCoords, axisPoint, lawnAxis, pavilionSpecs, type LawnAxis } from "../lawn";
@@ -78,6 +78,31 @@ function wallRenderPoints(points: readonly Vec2[]): readonly Vec2[] {
   return thinned;
 }
 
+function pushRibbonUnderside(sink: GeometrySink, points: readonly Vec2[], width: number, y: number, hex: number): void {
+  if (points.length < 2 || width <= 0) return;
+  const half = width / 2;
+  const [r, g, b] = colorRGB(hex);
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const a = points[i]!;
+    const c = points[i + 1]!;
+    const dx = c[0] - a[0];
+    const dz = c[1] - a[1];
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-6) continue;
+    const nx = dz / len;
+    const nz = -dx / len;
+    pushQuad(
+      sink,
+      a[0] + nx * half, y, a[1] + nz * half,
+      c[0] + nx * half, y, c[1] + nz * half,
+      c[0] - nx * half, y, c[1] - nz * half,
+      a[0] - nx * half, y, a[1] - nz * half,
+      0, -1, 0,
+      r, g, b,
+    );
+  }
+}
+
 function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun): void {
   const { side, path } = run;
   const tx = axis.dx;
@@ -86,8 +111,11 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
   const lz = axis.dx;
 
   pushFlatRibbon(sink, path, 2.72, 0.105, BRICK_PAVER);
-  pushWallStrip(sink, path, 3.22, 0.5, TRIM_WHITE, 3.0);
-  pushWallStrip(sink, path, 3.48, 0.16, COLUMN_WHITE, 3.48);
+  pushRibbonUnderside(sink, path, 3.02, 3.0, TRIM_WHITE);
+  pushWallStrip(sink, path, 3.02, 0.16, TRIM_WHITE, 3.0);
+  pushWallStrip(sink, path, 3.2, 0.22, COLUMN_WHITE, 3.16);
+  pushWallStrip(sink, path, 3.38, 0.12, TRIM_WHITE, 3.38);
+  pushWallStrip(sink, path, 3.5, 0.16, COLUMN_WHITE, 3.5);
   pushFlatRibbon(sink, path, 3.18, 3.67, ROOF_SLATE);
 
   const columnSpots: { x: number; z: number }[] = [];
@@ -112,8 +140,8 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
   }
   for (const spot of columnSpots) {
     // A round casing over the square terrain post, plus a restrained cap block.
-    pushPrism(sink, spot.x, spot.z, 0.255, 0.215, 0.1, 2.88, 8, COLUMN_WHITE, false);
-    pushOrientedBox(sink, spot.x, spot.z, tx, tz, 0.52, 0.52, 2.86, 3.02, COLUMN_WHITE);
+    pushPrism(sink, spot.x, spot.z, 0.255, 0.215, 0.1, 2.88, 12, COLUMN_WHITE, false, true);
+    pushOrientedBox(sink, spot.x, spot.z, tx, tz, 0.46, 0.46, 2.86, 3.02, COLUMN_WHITE);
   }
 
   // X lattice at the Lawn-facing roof edge, the strongest repeated silhouette
@@ -123,7 +151,7 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
     return axisPoint(axis, c.t, c.l - side * 1.5);
   });
   for (let i = 0; i < outer.length - 1; i += 1) {
-    pushLatticeSpan(sink, outer[i]![0], outer[i]![1], outer[i + 1]![0], outer[i + 1]![1], 3.72, 0.78, TRIM_WHITE, 3.0);
+    pushLatticeSpan(sink, outer[i]![0], outer[i]![1], outer[i + 1]![0], outer[i + 1]![1], 3.72, 0.78, TRIM_WHITE, 1.15);
   }
 
   // Repeating doors and windows on the brick back wall.
@@ -205,6 +233,13 @@ export function buildLawnLandmark(
       sink.positions[i + 1] = (sink.positions[i + 1] ?? 0) + terrain.sampleHeight(sink.positions[i] ?? 0, sink.positions[i + 2] ?? 0);
     }
     for (let tri = 0; tri + 8 < sink.positions.length; tri += 9) {
+      let flatShaded = true;
+      for (let vertex = 1; vertex < 3; vertex += 1) {
+        for (let component = 0; component < 3; component += 1) {
+          if (Math.abs((sink.normals[tri + component] ?? 0) - (sink.normals[tri + vertex * 3 + component] ?? 0)) > 1e-6) flatShaded = false;
+        }
+      }
+      if (!flatShaded) continue;
       const ax = sink.positions[tri]!;
       const ay = sink.positions[tri + 1]!;
       const az = sink.positions[tri + 2]!;

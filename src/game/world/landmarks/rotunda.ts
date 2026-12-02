@@ -137,9 +137,9 @@ export function buildRotundaLandmark(
 
   // Raised circular terrace and brick basement story, with the arched white-
   // framed openings that read strongly from the Lawn and the southeast approach.
-  pushPrism(sink, 0, 0, 14.1, 14.1, 0, 0.36, 32, STONE);
-  pushPrism(sink, 0, 0, 13.55, 13.55, 0.34, 0.72, 32, STONE);
-  pushPrism(sink, 0, 0, 12.95, 12.95, 0.7, terraceY, 32, BRICK_DARK, false);
+  pushPrism(sink, 0, 0, 14.1, 14.1, 0, 0.36, 32, STONE, true, true);
+  pushPrism(sink, 0, 0, 13.55, 13.55, 0.34, 0.72, 32, STONE, true, true);
+  pushPrism(sink, 0, 0, 12.95, 12.95, 0.7, terraceY, 32, BRICK_DARK, false, true);
   for (let i = 0; i < 12; i += 1) {
     const angle = -Math.PI * 0.82 + (i / 11) * Math.PI * 1.64;
     if (Math.abs(angle) < 0.32) continue;
@@ -149,7 +149,7 @@ export function buildRotundaLandmark(
 
   // Two-story brick drum. Taller lower windows and smaller upper windows keep
   // the brick cylinder legible behind the portico instead of reading as a white wedding cake.
-  pushPrism(sink, 0, 0, drumR + 0.12, drumR, terraceY, drumTop, 32, BRICK, false);
+  pushPrism(sink, 0, 0, drumR + 0.12, drumR, terraceY, drumTop, 32, BRICK, false, true);
   for (let row = 0; row < 2; row += 1) {
     const centerY = row === 0 ? 4.75 : 8.0;
     const height = row === 0 ? 2.15 : 1.65;
@@ -165,14 +165,14 @@ export function buildRotundaLandmark(
 
   // Layered circular entablature, then the shorter brick attic drum that the
   // shallow dome actually springs from.
-  pushPrism(sink, 0, 0, 11.22, 11.22, drumTop - 0.15, drumTop + 0.22, 32, TRIM_WHITE, false);
-  pushPrism(sink, 0, 0, 11.48, 11.48, drumTop + 0.2, drumTop + 0.48, 32, COLUMN_WHITE, false);
-  pushPrism(sink, 0, 0, 10.78, 10.72, drumTop + 0.48, 14.42, 32, BRICK, false);
-  pushPrism(sink, 0, 0, 10.98, 10.98, 14.35, 14.68, 32, TRIM_WHITE, false);
-  pushPrism(sink, 0, 0, 11.18, 11.18, 14.66, 14.9, 32, COLUMN_WHITE, false);
-  pushDome(sink, 0, 0, 10.62, 14.88, 5.65, 28, 7, COLUMN_WHITE);
-  pushPrism(sink, 0, 0, 1.28, 1.44, 20.35, 20.85, 12, COLUMN_WHITE);
-  pushPrism(sink, 0, 0, 0.95, 0.12, 20.82, 21.35, 12, COLUMN_WHITE);
+  pushPrism(sink, 0, 0, 11.22, 11.22, drumTop - 0.15, drumTop + 0.22, 32, TRIM_WHITE, false, true);
+  pushPrism(sink, 0, 0, 11.48, 11.48, drumTop + 0.2, drumTop + 0.48, 32, COLUMN_WHITE, false, true);
+  pushPrism(sink, 0, 0, 10.78, 10.72, drumTop + 0.48, 14.42, 32, BRICK, false, true);
+  pushPrism(sink, 0, 0, 10.98, 10.98, 14.35, 14.68, 32, TRIM_WHITE, false, true);
+  pushPrism(sink, 0, 0, 11.18, 11.18, 14.66, 14.9, 32, COLUMN_WHITE, false, true);
+  pushDome(sink, 0, 0, 10.62, 14.88, 5.65, 36, 10, COLUMN_WHITE);
+  pushPrism(sink, 0, 0, 1.28, 1.44, 20.35, 20.85, 16, COLUMN_WHITE, true, true);
+  pushPrism(sink, 0, 0, 0.95, 0.12, 20.82, 21.35, 16, COLUMN_WHITE, true, true);
 
   // Deep hexastyle south portico. Side return columns and a continuous ceiling
   // make the portico read as a room-depth shadow rather than a flat colonnade decal.
@@ -180,26 +180,26 @@ export function buildRotundaLandmark(
   pushBox(sink, 0, porticoZ + 0.25, 17.1, 6.2, terraceY - 0.18, terraceY + 0.02, STONE);
   const columnXs = [-6.55, -3.93, -1.31, 1.31, 3.93, 6.55];
   for (const x of columnXs) {
-    pushClassicalColumn(sink, x, porticoZ + 1.0, terraceY, 8.35, 0.43, COLUMN_WHITE, { sides: 12 });
+    pushClassicalColumn(sink, x, porticoZ + 1.0, terraceY, 8.35, 0.43, COLUMN_WHITE, { sides: 16 });
   }
   for (const x of [-6.55, 6.55]) {
-    pushClassicalColumn(sink, x, porticoZ - 1.55, terraceY, 8.35, 0.4, COLUMN_WHITE, { sides: 10 });
+    pushClassicalColumn(sink, x, porticoZ - 1.55, terraceY, 8.35, 0.4, COLUMN_WHITE, { sides: 14 });
   }
-  pushBox(sink, 0, porticoZ - 0.05, 16.4, 5.7, terraceY + 8.02, terraceY + 8.42, TRIM_WHITE);
+  pushBox(sink, 0, porticoZ - 0.05, 16.4, 5.7, terraceY + 8.02, terraceY + 8.42, TRIM_WHITE, true);
   pushBox(sink, 0, porticoZ - 0.02, 17.0, 6.05, terraceY + 8.4, terraceY + 8.82, COLUMN_WHITE);
   pushBox(sink, 0, porticoZ + 0.04, 17.35, 6.35, terraceY + 8.8, terraceY + 9.18, TRIM_WHITE);
-  for (let i = 0; i < 15; i += 1) {
-    pushBox(sink, -7.2 + i * 1.03, porticoZ + 3.24, 0.34, 0.18, terraceY + 8.62, terraceY + 8.84, COLUMN_WHITE);
+  for (let i = 0; i < 27; i += 1) {
+    pushBox(sink, -7.28 + i * 0.56, porticoZ + 3.09, 0.24, 0.16, terraceY + 8.62, terraceY + 8.84, COLUMN_WHITE);
   }
-  pushPediment(sink, 0, porticoZ + 0.03, 16.7, 5.8, terraceY + 9.18, terraceY + 12.1, COLUMN_WHITE);
+  pushPediment(sink, 0, porticoZ + 0.03, 16.7, 5.8, terraceY + 9.18, terraceY + 12.1, COLUMN_WHITE, 0.18);
 
   // Clock and hands sit proud of the pediment face; this tiny high-contrast
   // circle is one of the Rotunda's strongest walking-scale cues.
   const clockZ = porticoZ + 2.96;
-  pushVerticalDisc(sink, 0, terraceY + 10.45, clockZ + 0.025, 0.72, 16, TRIM_WHITE);
-  pushVerticalDisc(sink, 0, terraceY + 10.45, clockZ + 0.045, 0.54, 16, LAMP_DARK);
-  pushBeamBetween(sink, [0, terraceY + 10.45, clockZ + 0.08], [0.22, terraceY + 10.66, clockZ + 0.08], 0.045, TRIM_WHITE);
-  pushBeamBetween(sink, [0, terraceY + 10.45, clockZ + 0.08], [-0.1, terraceY + 10.26, clockZ + 0.08], 0.04, TRIM_WHITE);
+  pushVerticalDisc(sink, 0, terraceY + 10.45, clockZ + 0.03, 0.72, 16, TRIM_WHITE);
+  pushVerticalDisc(sink, 0, terraceY + 10.45, clockZ + 0.085, 0.54, 16, LAMP_DARK);
+  pushBeamBetween(sink, [0, terraceY + 10.45, clockZ + 0.12], [0.22, terraceY + 10.66, clockZ + 0.12], 0.045, TRIM_WHITE);
+  pushBeamBetween(sink, [0, terraceY + 10.45, clockZ + 0.12], [-0.1, terraceY + 10.26, clockZ + 0.12], 0.04, TRIM_WHITE);
 
   // Recessed door, fanlight, flanking windows, and a broad seven-step run.
   pushBox(sink, 0, drumR + 0.06, 4.25, 0.18, terraceY, terraceY + 4.65, LAMP_DARK);

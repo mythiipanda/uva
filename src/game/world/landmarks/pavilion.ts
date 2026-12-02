@@ -83,12 +83,15 @@ export function buildPavilionLandmark(
   pushBox(sink, 0, 0, w, d, 0.48, h, BRICK);
   pushBox(sink, 0, frontZ + 0.035, w + 0.18, 0.18, h - 0.62, h - 0.28, TRIM_WHITE);
   pushBox(sink, 0, -frontZ - 0.035, w + 0.18, 0.18, h - 0.62, h - 0.28, TRIM_WHITE);
+  for (const side of [-1, 1]) {
+    pushBox(sink, side * (w / 2 + 0.035), 0, 0.18, d + 0.18, h - 0.62, h - 0.28, TRIM_WHITE);
+  }
   pushHipRoof(sink, ring, h, Math.min(3.0, w * 0.19), ROOF_SLATE, ROOF_SLATE);
   const roofSeed = hashString(`${spec.id}:roofline`);
   for (const side of [-1, 1]) {
     const chimneyX = side * w * 0.33;
-    pushBox(sink, chimneyX, -d * 0.12, 0.82, 1.0, h + 1.05, h + 2.45, BRICK_DARK);
-    pushBox(sink, chimneyX, -d * 0.12, 1.02, 1.16, h + 2.42, h + 2.6, TRIM_WHITE);
+    pushBox(sink, chimneyX, -d * 0.12, 0.78, 0.94, h + 0.85, h + 3.34, BRICK_DARK);
+    pushBox(sink, chimneyX, -d * 0.12, 0.94, 1.08, h + 3.32, h + 3.5, TRIM_WHITE);
   }
 
   // Door and regular sash rhythm behind the portico/gallery. The center bays
@@ -115,19 +118,19 @@ export function buildPavilionLandmark(
     const cols = character.columns;
     for (let i = 0; i < cols; i += 1) {
       const x = -porticoW * 0.39 + (porticoW * 0.78 * i) / Math.max(1, cols - 1);
-      pushClassicalColumn(sink, x, porticoZ + 0.55, 0.62, colH, 0.31, COLUMN_WHITE, { sides: 10 });
+      pushClassicalColumn(sink, x, porticoZ + 0.55, 0.62, colH, 0.31, COLUMN_WHITE, { sides: 14 });
     }
-    pushBox(sink, 0, porticoZ, porticoW + 0.4, 3.2, 0.62 + colH - 0.15, 0.62 + colH + 0.34, TRIM_WHITE);
+    pushBox(sink, 0, porticoZ, porticoW + 0.4, 3.2, 0.62 + colH - 0.15, 0.62 + colH + 0.34, TRIM_WHITE, true);
     pushBox(sink, 0, porticoZ + 0.03, porticoW + 0.65, 3.45, 0.62 + colH + 0.32, 0.62 + colH + 0.78, COLUMN_WHITE);
     if (character.pediment) {
-      pushPediment(sink, 0, porticoZ + 0.03, porticoW + 0.55, 3.2, 0.62 + colH + 0.78, 0.62 + colH + 0.78 + porticoW * 0.19, COLUMN_WHITE);
+      pushPediment(sink, 0, porticoZ + 0.03, porticoW + 0.55, 3.2, 0.62 + colH + 0.78, 0.62 + colH + 0.78 + porticoW * 0.19, COLUMN_WHITE, 0.11);
     }
     // White balcony/lattice fragments at the sides echo the Chinese-railing
     // rhythm without covering the temple front in noise.
     for (const side of [-1, 1]) {
       const x0 = side * (porticoW * 0.5);
       const x1 = side * (w * 0.49);
-      pushLatticeSpan(sink, x0, frontZ + 0.32, x1, frontZ + 0.32, 3.62, 0.68, TRIM_WHITE, 1.45);
+      pushLatticeSpan(sink, x0, frontZ + 0.32, x1, frontZ + 0.32, 3.62, 0.68, TRIM_WHITE, 1.15);
     }
   } else {
     // Gallery/arcade pavilions: a one-story deep lower walk, lattice at its
@@ -141,7 +144,7 @@ export function buildPavilionLandmark(
       if (character.order === "arcade") {
         pushBox(sink, x, porticoZ + 0.42, 0.55, 0.5, 0.62, lowerH, BRICK_DARK);
       } else {
-        pushClassicalColumn(sink, x, porticoZ + 0.42, 0.62, lowerH - 0.4, 0.25, COLUMN_WHITE, { sides: 8, simple: true });
+        pushClassicalColumn(sink, x, porticoZ + 0.42, 0.62, lowerH - 0.4, 0.25, COLUMN_WHITE, { sides: 10, simple: true });
       }
     }
     if (character.order === "arcade") {
@@ -152,8 +155,8 @@ export function buildPavilionLandmark(
         pushBeamBetween(sink, [x, 3.1, frontZ + 0.24], [x + 0.58, 2.65, frontZ + 0.24], 0.13, TRIM_WHITE);
       }
     }
-    pushBox(sink, 0, porticoZ + 0.1, porticoW + 0.42, 3.25, lowerH, lowerH + 0.38, COLUMN_WHITE);
-    pushLatticeSpan(sink, -porticoW / 2, porticoZ + 1.52, porticoW / 2, porticoZ + 1.52, lowerH + 0.42, 0.78, TRIM_WHITE, 1.45);
+    pushBox(sink, 0, porticoZ + 0.1, porticoW + 0.42, 3.25, lowerH, lowerH + 0.38, COLUMN_WHITE, true);
+    pushLatticeSpan(sink, -porticoW / 2, porticoZ + 1.52, porticoW / 2, porticoZ + 1.52, lowerH + 0.42, 0.78, TRIM_WHITE, 1.15);
     // Upper gallery doors and slender order.
     for (let i = 0; i < cols; i += 1) {
       const x = -porticoW * 0.36 + (porticoW * 0.72 * i) / Math.max(1, cols - 1);

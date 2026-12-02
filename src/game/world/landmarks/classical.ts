@@ -2,7 +2,7 @@ import type { Vec2 } from "@/types/world";
 import { colorRGB, pushQuad, pushTri, type GeometrySink } from "../../render/merge";
 import { pushExtrudedWalls, pushPolygonCap } from "../extrude";
 
-/** Axis-aligned box (walls + top cap) emitted into a triangle sink. */
+/** Axis-aligned box (walls + caps) emitted into a triangle sink. */
 export function pushBox(
   sink: GeometrySink,
   cx: number,
@@ -12,6 +12,7 @@ export function pushBox(
   y0: number,
   y1: number,
   hex: number,
+  underside = false,
 ): void {
   const ring: [number, number][] = [
     [cx - w / 2, cz - d / 2],
@@ -21,6 +22,15 @@ export function pushBox(
   ];
   pushExtrudedWalls(sink, ring, y0, y1, hex);
   pushPolygonCap(sink, ring, undefined, y1, hex);
+  if (underside) {
+    const [r, g, b] = colorRGB(hex);
+    const x0 = cx - w / 2;
+    const x1 = cx + w / 2;
+    const z0 = cz - d / 2;
+    const z1 = cz + d / 2;
+    pushTri(sink, x0, y0, z0, x1, y0, z0, x1, y0, z1, 0, -1, 0, r, g, b);
+    pushTri(sink, x0, y0, z0, x1, y0, z1, x0, y0, z1, 0, -1, 0, r, g, b);
+  }
 }
 
 /** Box whose width axis follows (ux, uz), emitted as wall and cap triangles. */
@@ -53,6 +63,39 @@ export function pushOrientedBox(
   pushPolygonCap(sink, ring, undefined, y1, hex);
 }
 
+type ShadedPoint = readonly [number, number, number];
+
+function pushShadedTri(
+  sink: GeometrySink,
+  a: ShadedPoint,
+  b: ShadedPoint,
+  c: ShadedPoint,
+  na: ShadedPoint,
+  nb: ShadedPoint,
+  nc: ShadedPoint,
+  r: number,
+  g: number,
+  bhex: number,
+  ta = 1,
+  tb = 1,
+  tc = 1,
+): void {
+  sink.positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+  sink.normals.push(na[0], na[1], na[2], nb[0], nb[1], nb[2], nc[0], nc[1], nc[2]);
+  sink.colors.push(r * ta, g * ta, bhex * ta, r * tb, g * tb, bhex * tb, r * tc, g * tc, bhex * tc);
+  sink.triangleCount += 1;
+}
+
+function taperedNormal(angle: number, radiusBottom: number, radiusTop: number, y0: number, y1: number): ShadedPoint {
+  const rise = Math.max(y1 - y0, 1e-5);
+  const slope = (radiusTop - radiusBottom) / rise;
+  const nx = Math.sin(angle);
+  const ny = -slope;
+  const nz = Math.cos(angle);
+  const length = Math.hypot(nx, ny, nz) || 1;
+  return [nx / length, ny / length, nz / length];
+}
+
 /** Faceted tapered prism used for columns, drums, capitals and small ornaments. */
 export function pushPrism(
   sink: GeometrySink,
@@ -65,6 +108,7 @@ export function pushPrism(
   sides: number,
   hex: number,
   cap = true,
+  smooth = false,
 ): void {
   const [r, g, b] = colorRGB(hex);
   for (let i = 0; i < sides; i += 1) {
@@ -74,17 +118,28 @@ export function pushPrism(
     const c0 = Math.cos(a0);
     const s1 = Math.sin(a1);
     const c1 = Math.cos(a1);
-    const nx = Math.sin((a0 + a1) / 2);
-    const nz = Math.cos((a0 + a1) / 2);
-    pushQuad(
-      sink,
-      cx + s0 * radiusBottom, y0, cz + c0 * radiusBottom,
-      cx + s1 * radiusBottom, y0, cz + c1 * radiusBottom,
-      cx + s1 * radiusTop, y1, cz + c1 * radiusTop,
-      cx + s0 * radiusTop, y1, cz + c0 * radiusTop,
-      nx, 0, nz,
-      r, g, b,
-    );
+    if (smooth) {
+      const n0 = taperedNormal(a0, radiusBottom, radiusTop, y0, y1);
+      const n1 = taperedNormal(a1, radiusBottom, radiusTop, y0, y1);
+      const p00: ShadedPoint = [cx + s0 * radiusBottom, y0, cz + c0 * radiusBottom];
+      const p01: ShadedPoint = [cx + s1 * radiusBottom, y0, cz + c1 * radiusBottom];
+      const p10: ShadedPoint = [cx + s0 * radiusTop, y1, cz + c0 * radiusTop];
+      const p11: ShadedPoint = [cx + s1 * radiusTop, y1, cz + c1 * radiusTop];
+      pushShadedTri(sink, p00, p01, p11, n0, n1, n1, r, g, b);
+      pushShadedTri(sink, p00, p11, p10, n0, n1, n0, r, g, b);
+    } else {
+      const nx = Math.sin((a0 + a1) / 2);
+      const nz = Math.cos((a0 + a1) / 2);
+      pushQuad(
+        sink,
+        cx + s0 * radiusBottom, y0, cz + c0 * radiusBottom,
+        cx + s1 * radiusBottom, y0, cz + c1 * radiusBottom,
+        cx + s1 * radiusTop, y1, cz + c1 * radiusTop,
+        cx + s0 * radiusTop, y1, cz + c0 * radiusTop,
+        nx, 0, nz,
+        r, g, b,
+      );
+    }
     if (cap) {
       pushTri(
         sink,
@@ -108,6 +163,7 @@ export function pushPediment(
   y0: number,
   apexY: number,
   hex: number,
+  rakingCornice = 0,
 ): void {
   const [r, g, b] = colorRGB(hex);
   const x0 = cx - width / 2;
@@ -120,7 +176,13 @@ export function pushPediment(
   const slope = Math.hypot(rise, width / 2);
   pushQuad(sink, x0, y0, zf, x0, y0, zb, cx, apexY, zb, cx, apexY, zf, -rise / slope, width / 2 / slope, 0, r, g, b);
   pushQuad(sink, x1, y0, zb, x1, y0, zf, cx, apexY, zf, cx, apexY, zb, rise / slope, width / 2 / slope, 0, r, g, b);
-  pushQuad(sink, x0, y0, zf, x1, y0, zf, x1, y0, zb, x0, y0, zb, 0, -1, 0, r, g, b);
+  if (rakingCornice > 0) {
+    const inset = rakingCornice * 0.45;
+    for (const z of [zf + rakingCornice * 0.38, zb - rakingCornice * 0.38]) {
+      pushBeamBetween(sink, [x0 + inset, y0 + inset, z], [cx, apexY + inset * 0.35, z], rakingCornice, hex);
+      pushBeamBetween(sink, [cx, apexY + inset * 0.35, z], [x1 - inset, y0 + inset, z], rakingCornice, hex);
+    }
+  }
 }
 
 export interface ColumnOptions {
@@ -141,23 +203,30 @@ export function pushClassicalColumn(
   hex: number,
   options: ColumnOptions = {},
 ): void {
-  const sides = options.sides ?? 10;
+  const sides = options.sides ?? 12;
   const ux = options.ux ?? 1;
   const uz = options.uz ?? 0;
-  const baseH = Math.min(0.2, height * 0.06);
-  const capH = options.simple ? Math.min(0.18, height * 0.06) : Math.min(0.46, height * 0.085);
+  const baseH = options.simple ? Math.min(0.18, height * 0.05) : Math.min(0.28, height * 0.055);
+  const capH = options.simple ? Math.min(0.22, height * 0.07) : Math.min(0.64, height * 0.095);
+  const plinthH = baseH * 0.48;
   const shaftY0 = y0 + baseH;
   const shaftY1 = y0 + height - capH;
-  pushOrientedBox(sink, x, z, ux, uz, radius * 2.7, radius * 2.7, y0, y0 + baseH, hex);
-  pushPrism(sink, x, z, radius * 1.08, radius * 0.9, shaftY0, shaftY1, sides, hex);
+  pushOrientedBox(sink, x, z, ux, uz, radius * 2.7, radius * 2.7, y0, y0 + plinthH, hex);
+  pushPrism(sink, x, z, radius * 1.24, radius * 1.1, y0 + plinthH, shaftY0, sides, hex, false, true);
+  pushPrism(sink, x, z, radius * 1.08, radius * 0.9, shaftY0, shaftY1, sides, hex, false, true);
   if (!options.simple) {
-    pushPrism(sink, x, z, radius * 0.94, radius * 1.18, shaftY1, shaftY1 + capH * 0.52, sides, hex);
-    pushPrism(sink, x, z, radius * 1.18, radius * 1.28, shaftY1 + capH * 0.52, y0 + height - 0.08, sides, hex, false);
+    const neckY = shaftY1 + capH * 0.14;
+    const flareY = shaftY1 + capH * 0.62;
+    pushPrism(sink, x, z, radius * 0.9, radius * 0.95, shaftY1, neckY, sides, hex, false, true);
+    pushPrism(sink, x, z, radius * 0.95, radius * 1.2, neckY, flareY, sides, hex, false, true);
+    pushPrism(sink, x, z, radius * 1.2, radius * 1.31, flareY, y0 + height - 0.08, sides, hex, false, true);
+  } else {
+    pushPrism(sink, x, z, radius * 0.94, radius * 1.14, shaftY1, y0 + height - 0.08, sides, hex, false, true);
   }
   pushOrientedBox(sink, x, z, ux, uz, radius * 2.55, radius * 2.55, y0 + height - 0.08, y0 + height, hex);
 }
 
-/** A faceted shallow dome, with theta stepped from springing to crown. */
+/** A smooth-shaded shallow dome, theta stepped from springing to crown. */
 export function pushDome(
   sink: GeometrySink,
   cx: number,
@@ -170,27 +239,40 @@ export function pushDome(
   hex: number,
 ): void {
   const [r, g, b] = colorRGB(hex);
+  const point = (angle: number, theta: number): ShadedPoint => {
+    const ringRadius = Math.cos(theta) * radius;
+    return [
+      cx + Math.sin(angle) * ringRadius,
+      yBase + Math.sin(theta) * rise,
+      cz + Math.cos(angle) * ringRadius,
+    ];
+  };
+  const normal = (angle: number, theta: number): ShadedPoint => {
+    const nx = Math.sin(angle) * Math.cos(theta) / Math.max(radius, 0.001);
+    const ny = Math.sin(theta) / Math.max(rise, 0.001);
+    const nz = Math.cos(angle) * Math.cos(theta) / Math.max(radius, 0.001);
+    const length = Math.hypot(nx, ny, nz) || 1;
+    return [nx / length, ny / length, nz / length];
+  };
+  const tint = (theta: number) => 0.965 + Math.sin(theta) * 0.035;
   for (let band = 0; band < rings; band += 1) {
     const t0 = (band / rings) * Math.PI / 2;
     const t1 = ((band + 1) / rings) * Math.PI / 2;
-    const r0 = Math.cos(t0) * radius;
-    const r1 = Math.cos(t1) * radius;
-    const y0 = yBase + Math.sin(t0) * rise;
-    const y1 = yBase + Math.sin(t1) * rise;
     for (let i = 0; i < segments; i += 1) {
       const a0 = (i / segments) * Math.PI * 2;
       const a1 = ((i + 1) / segments) * Math.PI * 2;
-      const p00: [number, number, number] = [cx + Math.sin(a0) * r0, y0, cz + Math.cos(a0) * r0];
-      const p01: [number, number, number] = [cx + Math.sin(a1) * r0, y0, cz + Math.cos(a1) * r0];
-      const p11: [number, number, number] = [cx + Math.sin(a1) * r1, y1, cz + Math.cos(a1) * r1];
-      const p10: [number, number, number] = [cx + Math.sin(a0) * r1, y1, cz + Math.cos(a0) * r1];
-      const midR = (r0 + r1) / 2;
-      const midY = (y0 + y1) / 2 - yBase;
-      const nx = Math.sin((a0 + a1) / 2) * midR / Math.max(radius, 0.001);
-      const nz = Math.cos((a0 + a1) / 2) * midR / Math.max(radius, 0.001);
-      const ny = Math.max(0.25, midY / Math.max(rise, 0.001));
-      const nl = Math.hypot(nx, ny, nz) || 1;
-      pushQuad(sink, p00[0], p00[1], p00[2], p01[0], p01[1], p01[2], p11[0], p11[1], p11[2], p10[0], p10[1], p10[2], nx / nl, ny / nl, nz / nl, r, g, b);
+      const p00 = point(a0, t0);
+      const p01 = point(a1, t0);
+      const p11 = point(a1, t1);
+      const p10 = point(a0, t1);
+      const n00 = normal(a0, t0);
+      const n01 = normal(a1, t0);
+      const n11 = normal(a1, t1);
+      const n10 = normal(a0, t1);
+      const tint0 = tint(t0);
+      const tint1 = tint(t1);
+      pushShadedTri(sink, p00, p01, p11, n00, n01, n11, r, g, b, tint0, tint0, tint1);
+      if (band < rings - 1) pushShadedTri(sink, p00, p11, p10, n00, n11, n10, r, g, b, tint0, tint1, tint1);
     }
   }
 }
@@ -253,7 +335,30 @@ export function pushBeamBetween(
   face(b00, b01, b11, b10, axis);
 }
 
-/** Alternating diagonal lattice between two points in a vertical plane. */
+function pushLatticeSlat(
+  sink: GeometrySink,
+  a: P3,
+  b: P3,
+  width: number,
+  hex: number,
+): void {
+  const axis = vnorm(vsub(b, a));
+  const horizontal = Math.hypot(axis[0], axis[2]);
+  const normal: P3 = horizontal > 1e-5 ? vnorm([axis[2], 0, -axis[0]]) : [0, 0, 1];
+  const across = vnorm(vcross(normal, axis));
+  const h = width / 2;
+  const am: [number, number, number] = [a[0] - across[0] * h, a[1] - across[1] * h, a[2] - across[2] * h];
+  const ap: [number, number, number] = [a[0] + across[0] * h, a[1] + across[1] * h, a[2] + across[2] * h];
+  const bm: [number, number, number] = [b[0] - across[0] * h, b[1] - across[1] * h, b[2] - across[2] * h];
+  const bp: [number, number, number] = [b[0] + across[0] * h, b[1] + across[1] * h, b[2] + across[2] * h];
+  const [r, g, bl] = colorRGB(hex);
+  pushTri(sink, am[0], am[1], am[2], ap[0], ap[1], ap[2], bp[0], bp[1], bp[2], normal[0], normal[1], normal[2], r, g, bl);
+  pushTri(sink, am[0], am[1], am[2], bp[0], bp[1], bp[2], bm[0], bm[1], bm[2], normal[0], normal[1], normal[2], r, g, bl);
+  pushTri(sink, am[0], am[1], am[2], bp[0], bp[1], bp[2], ap[0], ap[1], ap[2], -normal[0], -normal[1], -normal[2], r, g, bl);
+  pushTri(sink, am[0], am[1], am[2], bm[0], bm[1], bm[2], bp[0], bp[1], bp[2], -normal[0], -normal[1], -normal[2], r, g, bl);
+}
+
+/** Dense Chinese-railing lattice between two points in a vertical plane. */
 export function pushLatticeSpan(
   sink: GeometrySink,
   ax: number,
@@ -263,7 +368,7 @@ export function pushLatticeSpan(
   baseY: number,
   height: number,
   hex: number,
-  panelLength = 1.8,
+  panelLength = 1.2,
 ): void {
   const dx = bx - ax;
   const dz = bz - az;
@@ -271,6 +376,9 @@ export function pushLatticeSpan(
   if (length < 0.4 || height <= 0) return;
   const panels = Math.max(1, Math.ceil(length / panelLength));
   const thickness = 0.085;
+  const nx = dz / length;
+  const nz = -dx / length;
+  const weave = thickness * 0.22;
   pushBeamBetween(sink, [ax, baseY, az], [bx, baseY, bz], thickness, hex);
   pushBeamBetween(sink, [ax, baseY + height, az], [bx, baseY + height, bz], thickness, hex);
   for (let i = 0; i < panels; i += 1) {
@@ -280,9 +388,15 @@ export function pushLatticeSpan(
     const z0 = az + dz * t0;
     const x1 = ax + dx * t1;
     const z1 = az + dz * t1;
-    pushBeamBetween(sink, [x0, baseY + 0.04, z0], [x1, baseY + height - 0.04, z1], thickness * 0.82, hex);
-    pushBeamBetween(sink, [x0, baseY + height - 0.04, z0], [x1, baseY + 0.04, z1], thickness * 0.82, hex);
-    if (i % 4 === 0) pushBeamBetween(sink, [x0, baseY, z0], [x0, baseY + height, z0], thickness, hex);
+    pushLatticeSlat(sink, [x0 + nx * weave, baseY + 0.045, z0 + nz * weave], [x1 + nx * weave, baseY + height - 0.045, z1 + nz * weave], thickness * 0.72, hex);
+    pushLatticeSlat(sink, [x0 - nx * weave, baseY + height - 0.045, z0 - nz * weave], [x1 - nx * weave, baseY + 0.045, z1 - nz * weave], thickness * 0.72, hex);
+  }
+  for (let i = 0; i <= panels; i += 1) {
+    if (i % 4 !== 0) continue;
+    const t = i / panels;
+    const x = ax + dx * t;
+    const z = az + dz * t;
+    pushLatticeSlat(sink, [x, baseY, z], [x, baseY + height, z], thickness, hex);
   }
 }
 

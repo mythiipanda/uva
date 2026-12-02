@@ -91,14 +91,14 @@ export function buildCabellLandmark(
   const colZ = frontZ + 2.45;
   for (let i = 0; i < 6; i += 1) {
     const x = -12.4 + i * 4.96;
-    pushClassicalColumn(sink, x, colZ, 1.18, 8.18, 0.43, COLUMN_WHITE, { sides: 12 });
+    pushClassicalColumn(sink, x, colZ, 1.18, 8.18, 0.43, COLUMN_WHITE, { sides: 16 });
     // Volute ears give the Ionic capital its sideways silhouette at 20-60 m.
     pushBox(sink, x, colZ, 1.08, 0.34, 8.96, 9.22, COLUMN_WHITE);
   }
-  pushBox(sink, 0, frontZ + 1.25, 30.6, 4.6, 8.86, 9.28, TRIM_WHITE);
+  pushBox(sink, 0, frontZ + 1.25, 30.6, 4.6, 8.86, 9.28, TRIM_WHITE, true);
   pushBox(sink, 0, frontZ + 1.32, 31.6, 5.05, 9.24, 10.14, COLUMN_WHITE);
   pushBox(sink, 0, frontZ + 1.42, 32.1, 5.35, 10.1, 10.55, TRIM_WHITE);
-  pushPediment(sink, 0, frontZ + 1.42, 31.6, 5.15, 10.55, 14.05, COLUMN_WHITE);
+  pushPediment(sink, 0, frontZ + 1.42, 31.6, 5.15, 10.55, 14.05, COLUMN_WHITE, 0.2);
 
   // Restrained pediment relief: a few shallow light masses break the tympanum
   // without pretending to reproduce Zolnay's figures at gameplay distance.
