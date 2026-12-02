@@ -68,8 +68,17 @@ const LINE_COLORS: Record<WorldLine["kind"], number> = {
   water: WATER,
 };
 
+export interface TerrainHeightfieldSummary {
+  tileCells: number;
+  tileCount: number;
+  lodSteps: readonly number[];
+  trianglesByStep: readonly number[];
+}
+
 export interface TerrainResult {
   group: THREE.Group;
+  updateView(cameraX: number, cameraZ: number): void;
+  heightfield: TerrainHeightfieldSummary | null;
 }
 
 type CapTint = readonly [red: number, green: number, blue: number];
@@ -152,6 +161,20 @@ function capDetailSize(kind: WorldArea["kind"]): number {
   return 14;
 }
 
+function ringArea(ring: readonly Vec2[]): number {
+  let area = 0;
+  for (let i = 0; i < ring.length; i += 1) {
+    const a = ring[i]!;
+    const b = ring[(i + 1) % ring.length]!;
+    area += a[0] * b[1] - b[0] * a[1];
+  }
+  return Math.abs(area) / 2;
+}
+
+function usesHeightfieldCoverColor(area: WorldArea, enabled: boolean): boolean {
+  return enabled && (area.kind === "grass" || area.kind === "wood") && ringArea(area.outline) >= 500;
+}
+
 function pushShadedPolygonCapTo(
   outline: readonly Vec2[],
   holes: readonly Vec2[][] | undefined,
@@ -187,18 +210,33 @@ function pushShadedPolygonCapTo(
   }
 }
 
-function densifyPolyline(points: readonly (readonly [number, number])[], maxStep = 8): [number, number][] {
+function densifyPolyline(
+  points: readonly (readonly [number, number])[],
+  terrain: TerrainSampler,
+  maxStep = 32,
+  tolerance = 0.08,
+  minStep = 8,
+): [number, number][] {
   if (points.length < 2) return points.map((p) => [p[0], p[1]]);
   const dense: [number, number][] = [[points[0]![0], points[0]![1]]];
+  const emit = (a: readonly [number, number], b: readonly [number, number], ha: number, hb: number): void => {
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const mx = (a[0] + b[0]) / 2;
+    const mz = (a[1] + b[1]) / 2;
+    const hm = terrain.sampleHeight(mx, mz);
+    const error = Math.abs(hm - (ha + hb) / 2);
+    if (length <= maxStep && (error <= tolerance || length <= minStep)) {
+      dense.push([b[0], b[1]]);
+      return;
+    }
+    const mid: [number, number] = [mx, mz];
+    emit(a, mid, ha, hm);
+    emit(mid, b, hm, hb);
+  };
   for (let i = 0; i < points.length - 1; i += 1) {
     const a = points[i]!;
     const b = points[i + 1]!;
-    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const divisions = Math.max(1, Math.ceil(length / maxStep));
-    for (let division = 1; division <= divisions; division += 1) {
-      const t = division / divisions;
-      dense.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-    }
+    emit(a, b, terrain.sampleHeight(a[0], a[1]), terrain.sampleHeight(b[0], b[1]));
   }
   return dense;
 }
@@ -209,7 +247,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   const terrain = sampler ?? createTerrainSampler(world.terrain);
 
   buildBaseGround(world, group, materials, terrain);
-  buildHeightfieldTerrain(world, group, materials, terrain);
+  const heightfield = buildHeightfieldTerrain(world, group, materials, terrain);
 
   const tracked = new Map<GeometrySink, number>();
   const trackSink = (x: number, z: number, slot: "solid" | "water"): GeometrySink => {
@@ -270,20 +308,22 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     const slot = area.kind === "water" ? "water" : "solid";
     const outline = simplifyRing(area.outline, 0.4);
     const holes = area.holes?.map((hole) => simplifyRing(hole, 0.4));
-    pushShadedPolygonCapTo(
-      outline,
-      holes,
-      y,
-      color,
-      (x, z) => trackSink(x, z, slot),
-      areaTint(area, lawnPanels?.areaId === area.id ? lawnPanels : null),
-      capDetailSize(area.kind),
-    );
+    if (!usesHeightfieldCoverColor(area, heightfield !== null)) {
+      pushShadedPolygonCapTo(
+        outline,
+        holes,
+        y,
+        color,
+        (x, z) => trackSink(x, z, slot),
+        areaTint(area, lawnPanels?.areaId === area.id ? lawnPanels : null),
+        capDetailSize(area.kind),
+      );
+    }
     if (area.kind === "water") {
-      const shoreline = densifyPolyline([...outline, outline[0]!]);
+      const shoreline = densifyPolyline([...outline, outline[0]!], terrain);
       pushFlatRibbonTo(shoreline, 0.34, SURFACE_Y.shore, WATER_SHORE, solidSink, (hashString(area.id) % 389) + 1);
     } else if (area.kind === "plaza") {
-      const perimeter = densifyPolyline([...outline, outline[0]!]);
+      const perimeter = densifyPolyline([...outline, outline[0]!], terrain);
       pushFlatRibbonTo(perimeter, 0.24, y + 0.018, PATH_EDGE, solidSink, (hashString(area.id) % 457) + 1);
     }
   }
@@ -297,7 +337,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     if (line.points.length < 2) continue;
     if (line.id.startsWith("colonnade")) {
       explicitColonnades = true;
-      const colonnadePoints = densifyPolyline(line.points);
+      const colonnadePoints = densifyPolyline(line.points, terrain);
       pushFlatRibbonTo(colonnadePoints, line.width, SURFACE_Y.path + 0.004, PATH, solidSink);
       pushFlatRibbonTo(colonnadePoints, line.width + 1.2, 3.05, TRIM_WHITE, solidSink);
       pushWallStripTo(colonnadePoints, line.width + 1.2, 0.3, TRIM_WHITE, 3.05, solidSink);
@@ -306,11 +346,11 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     }
     if (line.kind === "wall" || line.kind === "barrier") {
       const height = line.kind === "wall" ? 1.05 : 0.85;
-      pushWallStripTo(densifyPolyline(line.points), line.width, height, LINE_COLORS[line.kind], 0, solidSink);
+      pushWallStripTo(densifyPolyline(line.points, terrain), line.width, height, LINE_COLORS[line.kind], 0, solidSink);
       continue;
     }
     const epsilon = Math.min(0.75, Math.max(0.3, line.width * 0.12));
-    const points = densifyPolyline(simplifyPolyline(line.points, epsilon));
+    const points = densifyPolyline(simplifyPolyline(line.points, epsilon), terrain);
     const tintSeed = (hashString(line.id) % 977) + 1;
     if (line.kind === "water") {
       pushFlatRibbonTo(points, line.width + 1.35, 0.012, GRASS_DARK, solidSink, (hashString(line.id) % 733) + 1);
@@ -350,7 +390,11 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   }
 
   displaceTrackedSinks();
-  return { group };
+  return {
+    group,
+    updateView: heightfield?.updateView ?? (() => {}),
+    heightfield: heightfield?.summary ?? null,
+  };
 }
 
 interface SurfaceMask {
@@ -765,8 +809,13 @@ function emitLawnColonnades(
  */
 function buildBaseGround(world: WorldSnapshot, group: THREE.Group, materials: WorldMaterials, terrain: TerrainSampler): void {
   const margin = 620;
-  const cell = 48;
+  const cell = 64;
   const { minX, minZ, maxX, maxZ } = world.bounds;
+  const heightfield = terrain.terrain;
+  const innerMinX = heightfield ? heightfield.originX : minX;
+  const innerMinZ = heightfield ? heightfield.originZ : minZ;
+  const innerMaxX = heightfield ? heightfield.originX + (heightfield.cols - 1) * heightfield.cellSize : maxX;
+  const innerMaxZ = heightfield ? heightfield.originZ + (heightfield.rows - 1) * heightfield.cellSize : maxZ;
   const x0 = minX - margin;
   const z0 = minZ - margin;
   const width = maxX - minX + margin * 2;
@@ -803,6 +852,11 @@ function buildBaseGround(world: WorldSnapshot, group: THREE.Group, materials: Wo
 
   for (let iz = 0; iz < zSegments; iz += 1) {
     for (let ix = 0; ix < xSegments; ix += 1) {
+      const xa = x0 + ix * xStep;
+      const xb = x0 + (ix + 1) * xStep;
+      const za = z0 + iz * zStep;
+      const zb = z0 + (iz + 1) * zStep;
+      if (xa >= innerMinX && xb <= innerMaxX && za >= innerMinZ && zb <= innerMaxZ) continue;
       const a = iz * (xSegments + 1) + ix;
       const b = a + 1;
       const c = a + xSegments + 1;
@@ -823,73 +877,312 @@ function buildBaseGround(world: WorldSnapshot, group: THREE.Group, materials: Wo
   group.add(mesh);
 }
 
-/** Exact triangulated terrain tiles. Tile boundaries share grid nodes, and each
- * quad uses the same anti-diagonal triangles as TerrainSampler. */
-function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, materials: WorldMaterials, terrain: TerrainSampler): void {
-  const grid = terrain.terrain;
-  if (!grid || grid.cols < 2 || grid.rows < 2) return;
-  const [baseR, baseG, baseB] = colorRGB(GRASS_DARK);
-  const tileCells = 64;
-  const stride = grid.cols;
-  for (let tz = 0; tz < grid.rows - 1; tz += tileCells) {
-    const rows = Math.min(tileCells + 1, grid.rows - tz);
-    for (let tx = 0; tx < grid.cols - 1; tx += tileCells) {
-      const cols = Math.min(tileCells + 1, grid.cols - tx);
-      const positions = new Float32Array(rows * cols * 3);
-      const normals = new Float32Array(rows * cols * 3);
-      const colors = new Float32Array(rows * cols * 3);
-      const indices: number[] = [];
-      let vertex = 0;
-      for (let rz = 0; rz < rows; rz += 1) {
-        const gz = tz + rz;
-        const z = grid.originZ + gz * grid.cellSize;
-        for (let rx = 0; rx < cols; rx += 1, vertex += 1) {
-          const gx = tx + rx;
-          const x = grid.originX + gx * grid.cellSize;
-          const height = grid.heights[gz * stride + gx] ?? 0;
-          const offset = vertex * 3;
-          positions[offset] = x;
-          positions[offset + 1] = height;
-          positions[offset + 2] = z;
-          const west = grid.heights[gz * stride + Math.max(0, gx - 1)] ?? height;
-          const east = grid.heights[gz * stride + Math.min(grid.cols - 1, gx + 1)] ?? height;
-          const south = grid.heights[Math.max(0, gz - 1) * stride + gx] ?? height;
-          const north = grid.heights[Math.min(grid.rows - 1, gz + 1) * stride + gx] ?? height;
-          const dhdx = (east - west) / (grid.cellSize * (gx === 0 || gx === grid.cols - 1 ? 1 : 2));
-          const dhdz = (north - south) / (grid.cellSize * (gz === 0 || gz === grid.rows - 1 ? 1 : 2));
-          const invNormalLength = 1 / Math.hypot(dhdx, 1, dhdz);
-          normals[offset] = -dhdx * invNormalLength;
-          normals[offset + 1] = invNormalLength;
-          normals[offset + 2] = -dhdz * invNormalLength;
-          const macro = valueNoise2(x * 0.006 + 3.1, z * 0.006 - 8.2);
-          const middle = valueNoise2(x * 0.017 - 5.4, z * 0.017 + 2.6);
-          const dry = Math.max(0, valueNoise2(x * 0.009 + 14.8, z * 0.009 - 4.4) - 0.58) * 1.5;
-          colors[offset] = baseR * (0.92 + macro * 0.1 + middle * 0.04 + dry * 0.08);
-          colors[offset + 1] = baseG * (0.94 + macro * 0.075 + middle * 0.045 + dry * 0.025);
-          colors[offset + 2] = baseB * (0.91 + macro * 0.065 + middle * 0.032 - dry * 0.05);
-        }
+interface NaturalCoverRegion {
+  kind: "grass" | "wood";
+  outline: readonly Vec2[];
+  holes: readonly Vec2[][];
+  minX: number;
+  minZ: number;
+  maxX: number;
+  maxZ: number;
+}
+
+function createNaturalCoverLookup(areas: readonly WorldArea[]): (x: number, z: number) => 0 | 1 | 2 {
+  const binSize = 128;
+  const bins = new Map<string, NaturalCoverRegion[]>();
+  for (const area of areas) {
+    if ((area.kind !== "grass" && area.kind !== "wood") || area.outline.length < 3) continue;
+    let minX = Infinity;
+    let minZ = Infinity;
+    let maxX = -Infinity;
+    let maxZ = -Infinity;
+    for (const p of area.outline) {
+      minX = Math.min(minX, p[0]);
+      minZ = Math.min(minZ, p[1]);
+      maxX = Math.max(maxX, p[0]);
+      maxZ = Math.max(maxZ, p[1]);
+    }
+    const region: NaturalCoverRegion = { kind: area.kind, outline: area.outline, holes: area.holes ?? [], minX, minZ, maxX, maxZ };
+    for (let bx = Math.floor(minX / binSize); bx <= Math.floor(maxX / binSize); bx += 1) {
+      for (let bz = Math.floor(minZ / binSize); bz <= Math.floor(maxZ / binSize); bz += 1) {
+        const key = `${bx},${bz}`;
+        const bin = bins.get(key);
+        if (bin) bin.push(region);
+        else bins.set(key, [region]);
       }
-      for (let rz = 0; rz < rows - 1; rz += 1) {
-        for (let rx = 0; rx < cols - 1; rx += 1) {
-          const a = rz * cols + rx;
-          const b = a + 1;
-          const c = a + cols;
-          const d = c + 1;
-          indices.push(a, c, b, b, c, d);
-        }
-      }
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-      geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
-      geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-      geometry.setIndex(indices);
-      geometry.computeBoundingSphere();
-      const mesh = new THREE.Mesh(geometry, materials.solid);
-      mesh.name = `terrain-heightfield-${tx}-${tz}`;
-      mesh.receiveShadow = true;
-      group.add(mesh);
     }
   }
+  return (x, z) => {
+    const bin = bins.get(`${Math.floor(x / binSize)},${Math.floor(z / binSize)}`);
+    if (!bin) return 0;
+    let cover: 0 | 1 | 2 = 0;
+    for (const region of bin) {
+      if (x < region.minX || x > region.maxX || z < region.minZ || z > region.maxZ) continue;
+      if (!pointInPolygon(x, z, region.outline)) continue;
+      let inHole = false;
+      for (const hole of region.holes) {
+        if (pointInPolygon(x, z, hole)) {
+          inHole = true;
+          break;
+        }
+      }
+      if (inHole) continue;
+      if (region.kind === "wood") return 2;
+      cover = 1;
+    }
+    return cover;
+  };
+}
+
+const HEIGHTFIELD_TILE_CELLS = 32;
+const HEIGHTFIELD_LOD_STEPS = [1, 2, 4, 8] as const;
+const HEIGHTFIELD_LOD_BOUNDARIES = [150, 350, 650] as const;
+const HEIGHTFIELD_LOD_HYSTERESIS = 28;
+
+interface HeightfieldTile {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  level: number;
+  meshes: THREE.Mesh[];
+}
+
+interface HeightfieldBuildResult {
+  summary: TerrainHeightfieldSummary;
+  updateView(cameraX: number, cameraZ: number): void;
+}
+
+function axisSamplePositions(cellCount: number, step: number): number[] {
+  const out: number[] = [];
+  for (let position = 0; position < cellCount; position += step) out.push(position);
+  if (out[out.length - 1] !== cellCount) out.push(cellCount);
+  return out;
+}
+
+function denseAxisPositions(cellCount: number): number[] {
+  const out: number[] = [];
+  for (let position = 0; position <= cellCount; position += 1) out.push(position);
+  return out;
+}
+
+function rectanglePerimeter(xs: readonly number[], zs: readonly number[]): [number, number][] {
+  const x0 = xs[0]!;
+  const x1 = xs[xs.length - 1]!;
+  const z0 = zs[0]!;
+  const z1 = zs[zs.length - 1]!;
+  const out: [number, number][] = [];
+  for (let i = 0; i < xs.length - 1; i += 1) out.push([xs[i]!, z0]);
+  for (let i = 0; i < zs.length - 1; i += 1) out.push([x1, zs[i]!]);
+  for (let i = xs.length - 1; i >= 1; i -= 1) out.push([xs[i]!, z1]);
+  for (let i = zs.length - 1; i >= 1; i -= 1) out.push([x0, zs[i]!]);
+  return out;
+}
+
+function effectiveTileStep(requestedStep: number, widthCells: number, depthCells: number): number {
+  let step = requestedStep;
+  while (step > 1 && (widthCells < step * 2 + 1 || depthCells < step * 2 + 1)) step /= 2;
+  return step;
+}
+
+function desiredHeightfieldLevel(distance: number): number {
+  let level = 0;
+  while (level < HEIGHTFIELD_LOD_BOUNDARIES.length && distance >= HEIGHTFIELD_LOD_BOUNDARIES[level]!) level += 1;
+  return level;
+}
+
+function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, materials: WorldMaterials, terrain: TerrainSampler): HeightfieldBuildResult | null {
+  const grid = terrain.terrain;
+  if (!grid || grid.cols < 2 || grid.rows < 2) return null;
+  const baseRGB = colorRGB(GRASS_DARK);
+  const grassRGB = colorRGB(GRASS);
+  const woodRGB = colorRGB(WOOD_AREA);
+  const coverAt = createNaturalCoverLookup(world.areas);
+  const coverCache = new Int8Array(grid.cols * grid.rows).fill(-1);
+  const stride = grid.cols;
+  const tiles: HeightfieldTile[] = [];
+  const trianglesByStep = HEIGHTFIELD_LOD_STEPS.map(() => 0);
+
+  const heightAt = (gx: number, gz: number): number => grid.heights[gz * stride + gx] ?? 0;
+  const coverFor = (gx: number, gz: number, x: number, z: number): 0 | 1 | 2 => {
+    const index = gz * stride + gx;
+    const cached = coverCache[index]!;
+    if (cached !== -1) return cached as 0 | 1 | 2;
+    const cover = coverAt(x, z);
+    coverCache[index] = cover;
+    return cover;
+  };
+  const writeColor = (x: number, z: number, cover: 0 | 1 | 2, offset: number, colors: number[]): void => {
+    const rgb = cover === 2 ? woodRGB : cover === 1 ? grassRGB : baseRGB;
+    const macro = valueNoise2(x * 0.006 + 3.1, z * 0.006 - 8.2);
+    const middle = valueNoise2(x * 0.017 - 5.4, z * 0.017 + 2.6);
+    const dry = Math.max(0, valueNoise2(x * 0.009 + 14.8, z * 0.009 - 4.4) - 0.58) * 1.5;
+    colors[offset] = rgb[0] * (0.92 + macro * 0.1 + middle * 0.04 + dry * 0.08);
+    colors[offset + 1] = rgb[1] * (0.94 + macro * 0.075 + middle * 0.045 + dry * 0.025);
+    colors[offset + 2] = rgb[2] * (0.91 + macro * 0.065 + middle * 0.032 - dry * 0.05);
+  };
+
+  for (let tz = 0; tz < grid.rows - 1; tz += HEIGHTFIELD_TILE_CELLS) {
+    const rows = Math.min(HEIGHTFIELD_TILE_CELLS + 1, grid.rows - tz);
+    for (let tx = 0; tx < grid.cols - 1; tx += HEIGHTFIELD_TILE_CELLS) {
+      const cols = Math.min(HEIGHTFIELD_TILE_CELLS + 1, grid.cols - tx);
+      const widthCells = cols - 1;
+      const depthCells = rows - 1;
+      const meshes: THREE.Mesh[] = [];
+
+      const pushVertexFactory = (positions: number[], normals: number[], colors: number[]) => (gx: number, gz: number): number => {
+        const globalX = tx + gx;
+        const globalZ = tz + gz;
+        const x = grid.originX + globalX * grid.cellSize;
+        const z = grid.originZ + globalZ * grid.cellSize;
+        const height = heightAt(globalX, globalZ);
+        const west = heightAt(Math.max(0, globalX - 1), globalZ);
+        const east = heightAt(Math.min(grid.cols - 1, globalX + 1), globalZ);
+        const south = heightAt(globalX, Math.max(0, globalZ - 1));
+        const north = heightAt(globalX, Math.min(grid.rows - 1, globalZ + 1));
+        const dhdx = (east - west) / (grid.cellSize * (globalX === 0 || globalX === grid.cols - 1 ? 1 : 2));
+        const dhdz = (north - south) / (grid.cellSize * (globalZ === 0 || globalZ === grid.rows - 1 ? 1 : 2));
+        const invNormalLength = 1 / Math.hypot(dhdx, 1, dhdz);
+        const vertex = positions.length / 3;
+        positions.push(x, height, z);
+        normals.push(-dhdx * invNormalLength, invNormalLength, -dhdz * invNormalLength);
+        const colorOffset = colors.length;
+        colors.push(0, 0, 0);
+        writeColor(x, z, coverFor(globalX, globalZ, x, z), colorOffset, colors);
+        return vertex;
+      };
+
+      for (let level = 0; level < HEIGHTFIELD_LOD_STEPS.length; level += 1) {
+        const requestedStep = HEIGHTFIELD_LOD_STEPS[level]!;
+        const step = effectiveTileStep(requestedStep, widthCells, depthCells);
+        const positions: number[] = [];
+        const normals: number[] = [];
+        const colors: number[] = [];
+        const indices: number[] = [];
+        const pushVertex = pushVertexFactory(positions, normals, colors);
+
+        if (step === 1) {
+          const xs = denseAxisPositions(widthCells);
+          const zs = denseAxisPositions(depthCells);
+          const vertexGrid: number[][] = [];
+          for (let rz = 0; rz < zs.length; rz += 1) {
+            const row: number[] = [];
+            for (let rx = 0; rx < xs.length; rx += 1) row.push(pushVertex(xs[rx]!, zs[rz]!));
+            vertexGrid.push(row);
+          }
+          for (let rz = 0; rz < zs.length - 1; rz += 1) {
+            for (let rx = 0; rx < xs.length - 1; rx += 1) {
+              const a = vertexGrid[rz]![rx]!;
+              const b = vertexGrid[rz]![rx + 1]!;
+              const c = vertexGrid[rz + 1]![rx]!;
+              const d = vertexGrid[rz + 1]![rx + 1]!;
+              indices.push(a, c, b, b, c, d);
+            }
+          }
+        } else {
+          const coarseXs = axisSamplePositions(widthCells, step);
+          const coarseZs = axisSamplePositions(depthCells, step);
+          const innerXs = coarseXs.slice(1, -1);
+          const innerZs = coarseZs.slice(1, -1);
+          const outerXs = denseAxisPositions(widthCells);
+          const outerZs = denseAxisPositions(depthCells);
+          const outerRing = rectanglePerimeter(outerXs, outerZs);
+          const innerRing = rectanglePerimeter(innerXs, innerZs).reverse();
+          const ringPoints = [...outerRing, ...innerRing];
+          const flat: number[] = [];
+          for (const point of ringPoints) {
+            const jitterX = Math.sin(point[0] * 12.9898 + point[1] * 78.989) * 0.0007;
+            const jitterZ = Math.sin(point[0] * 39.346 + point[1] * 11.135) * 0.0007;
+            flat.push(point[0] + jitterX, point[1] + jitterZ);
+          }
+          const ringVertex = ringPoints.map(([gx, gz]) => pushVertex(gx, gz));
+          const ringIndices = earcut(flat, [outerRing.length], 2);
+          for (let i = 0; i + 2 < ringIndices.length; i += 3) {
+            const ia = ringIndices[i]!;
+            const ib = ringIndices[i + 1]!;
+            const ic = ringIndices[i + 2]!;
+            const a = ringPoints[ia]!;
+            const b = ringPoints[ib]!;
+            const c = ringPoints[ic]!;
+            const area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            if (area < 0) indices.push(ringVertex[ia]!, ringVertex[ib]!, ringVertex[ic]!);
+            else indices.push(ringVertex[ia]!, ringVertex[ic]!, ringVertex[ib]!);
+          }
+
+          const interiorGrid: number[][] = [];
+          for (let rz = 0; rz < innerZs.length; rz += 1) {
+            const row: number[] = [];
+            for (let rx = 0; rx < innerXs.length; rx += 1) row.push(pushVertex(innerXs[rx]!, innerZs[rz]!));
+            interiorGrid.push(row);
+          }
+          for (let rz = 0; rz < innerZs.length - 1; rz += 1) {
+            for (let rx = 0; rx < innerXs.length - 1; rx += 1) {
+              const a = interiorGrid[rz]![rx]!;
+              const b = interiorGrid[rz]![rx + 1]!;
+              const c = interiorGrid[rz + 1]![rx]!;
+              const d = interiorGrid[rz + 1]![rx + 1]!;
+              indices.push(a, c, b, b, c, d);
+            }
+          }
+        }
+
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+        geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+        geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+        geometry.setIndex(indices);
+        geometry.computeBoundingSphere();
+        const mesh = new THREE.Mesh(geometry, materials.solid);
+        mesh.name = `terrain-heightfield-${tx}-${tz}-lod${requestedStep}`;
+        mesh.receiveShadow = true;
+        mesh.visible = false;
+        trianglesByStep[level] = (trianglesByStep[level] ?? 0) + indices.length / 3;
+        meshes.push(mesh);
+        group.add(mesh);
+      }
+
+      tiles.push({
+        minX: grid.originX + tx * grid.cellSize,
+        maxX: grid.originX + (tx + widthCells) * grid.cellSize,
+        minZ: grid.originZ + tz * grid.cellSize,
+        maxZ: grid.originZ + (tz + depthCells) * grid.cellSize,
+        level: -1,
+        meshes,
+      });
+    }
+  }
+
+  const updateView = (cameraX: number, cameraZ: number): void => {
+    for (const tile of tiles) {
+      const dx = Math.max(tile.minX - cameraX, 0, cameraX - tile.maxX);
+      const dz = Math.max(tile.minZ - cameraZ, 0, cameraZ - tile.maxZ);
+      const distance = Math.hypot(dx, dz);
+      let desired = desiredHeightfieldLevel(distance);
+      if (tile.level !== -1) {
+        if (desired > tile.level && distance < HEIGHTFIELD_LOD_BOUNDARIES[tile.level]! + HEIGHTFIELD_LOD_HYSTERESIS) {
+          desired = tile.level;
+        } else if (desired < tile.level && distance > HEIGHTFIELD_LOD_BOUNDARIES[desired]! - HEIGHTFIELD_LOD_HYSTERESIS) {
+          desired = tile.level;
+        }
+      }
+      if (desired !== tile.level) {
+        if (tile.level !== -1) tile.meshes[tile.level]!.visible = false;
+        tile.meshes[desired]!.visible = true;
+        tile.level = desired;
+      }
+    }
+  };
+  updateView(0, 0);
+
+  return {
+    summary: {
+      tileCells: HEIGHTFIELD_TILE_CELLS,
+      tileCount: tiles.length,
+      lodSteps: HEIGHTFIELD_LOD_STEPS,
+      trianglesByStep,
+    },
+    updateView,
+  };
 }
 
 function collectColonnadeColumns(line: WorldLine, out: [number, number][]): void {

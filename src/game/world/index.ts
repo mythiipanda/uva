@@ -129,6 +129,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
     update(elapsedSeconds: number, nextQuality: QualityLevel, nextSeason: Season, cameraX?: number, cameraZ?: number): void {
       if (disposed) return;
       if (cameraX !== undefined && cameraZ !== undefined) {
+        terrain.updateView(cameraX, cameraZ);
         vegetation.updateView(cameraX, cameraZ);
         for (const cell of windowCells) {
           const d = Math.max(0, Math.hypot(cell.x - cameraX, cell.z - cameraZ) - cellRadius);
