@@ -1,4 +1,5 @@
 import type { Vec2, WorldSnapshot } from "../../src/types/world";
+import { sampleTerrainHeight } from "./elevation";
 import { signedRingArea } from "./geo";
 
 export const ROTUNDA_LAT = 38.03564;
@@ -31,6 +32,98 @@ export interface ValidateOptions {
 
 function finiteRing(ring: readonly Vec2[]): boolean {
   return ring.every(([x, z]) => Number.isFinite(x) && Number.isFinite(z));
+}
+
+function validateTerrain(world: WorldSnapshot, errors: string[]): void {
+  const terrain = world.terrain;
+  if (!terrain) return;
+
+  if (!world.attribution.includes("USGS") || !world.attribution.includes("3DEP")) {
+    errors.push("terrain present without USGS National Geospatial Program / 3DEP attribution");
+  }
+  if (!Number.isFinite(terrain.cellSize) || terrain.cellSize <= 0) errors.push("terrain cell size must be positive and finite");
+  if (!Number.isInteger(terrain.cols) || terrain.cols <= 0) errors.push("terrain column count must be a positive integer");
+  if (!Number.isInteger(terrain.rows) || terrain.rows <= 0) errors.push("terrain row count must be a positive integer");
+  if (!Number.isFinite(terrain.originX) || !Number.isFinite(terrain.originZ)) errors.push("terrain origin must be finite");
+  if (
+    Number.isInteger(terrain.cols) &&
+    Number.isInteger(terrain.rows) &&
+    terrain.cols > 0 &&
+    terrain.rows > 0 &&
+    terrain.cols > Math.floor(Number.MAX_SAFE_INTEGER / terrain.rows)
+  ) {
+    errors.push("terrain dimensions exceed the safe integer range");
+  }
+  if (
+    !Number.isInteger(terrain.cols) ||
+    !Number.isInteger(terrain.rows) ||
+    terrain.cols <= 0 ||
+    terrain.rows <= 0 ||
+    terrain.heights.length !== terrain.cols * terrain.rows
+  ) {
+    errors.push(`terrain height count ${terrain.heights.length} does not match ${terrain.cols} × ${terrain.rows} nodes`);
+    return;
+  }
+
+  let nonFiniteCount = 0;
+  let minHeight = Infinity;
+  let maxHeight = -Infinity;
+  for (const height of terrain.heights) {
+    if (!Number.isFinite(height)) {
+      nonFiniteCount += 1;
+      continue;
+    }
+    minHeight = Math.min(minHeight, height);
+    maxHeight = Math.max(maxHeight, height);
+  }
+  if (nonFiniteCount > 0) errors.push(`terrain has ${nonFiniteCount} non-finite height(s)`);
+  if (nonFiniteCount === 0) {
+    if (minHeight < -100 || maxHeight > 100) {
+      errors.push(`terrain elevation range ${minHeight.toFixed(1)}..${maxHeight.toFixed(1)}m is outside the expected ±100m origin-relative range`);
+    }
+    for (const [index, height] of terrain.heights.entries()) {
+      if (Math.abs(height * 10 - Math.round(height * 10)) > 1e-5) {
+        errors.push(`terrain height at index ${index} is not quantized to decimeters`);
+        break;
+      }
+    }
+  }
+
+  if (terrain.cellSize > 0) {
+    const eastX = terrain.originX + (terrain.cols - 1) * terrain.cellSize;
+    const northZ = terrain.originZ + (terrain.rows - 1) * terrain.cellSize;
+    if (terrain.originX > world.bounds.minX || eastX < world.bounds.maxX || terrain.originZ > world.bounds.minZ || northZ < world.bounds.maxZ) {
+      errors.push(
+        `terrain coverage ${terrain.originX}..${eastX} x ${terrain.originZ}..${northZ} does not cover world bounds ` +
+          `${world.bounds.minX}..${world.bounds.maxX} x ${world.bounds.minZ}..${world.bounds.maxZ}`,
+      );
+    }
+    if (terrain.originX > 0 || eastX < 0 || terrain.originZ > 0 || northZ < 0) {
+      errors.push("terrain coverage does not contain the Rotunda local origin");
+    } else if (nonFiniteCount === 0) {
+      const originHeight = sampleTerrainHeight(terrain, 0, 0);
+      if (!Number.isFinite(originHeight) || Math.abs(originHeight) > 0.2) {
+        errors.push(`terrain height at the Rotunda local origin must be approximately zero (got ${originHeight.toFixed(2)}m)`);
+      }
+    }
+
+    if (nonFiniteCount === 0) {
+      const reliefChecks = [
+        { id: "old-cabell-hall", min: -13, max: -5 },
+        { id: "scott-stadium", min: -21, max: -13 },
+      ];
+      for (const check of reliefChecks) {
+        const landmark = world.landmarks.find((candidate) => candidate.id === check.id);
+        if (!landmark) continue;
+        const [x, z] = landmark.position;
+        if (x < terrain.originX || x > eastX || z < terrain.originZ || z > northZ) continue;
+        const height = sampleTerrainHeight(terrain, x, z);
+        if (!Number.isFinite(height) || height < check.min || height > check.max) {
+          errors.push(`terrain relief spot check ${check.id} expected ${check.min}..${check.max}m relative to Rotunda, got ${height.toFixed(1)}m`);
+        }
+      }
+    }
+  }
 }
 
 export function validateWorldSnapshot(world: WorldSnapshot, options: ValidateOptions = {}): string[] {
@@ -113,6 +206,8 @@ export function validateWorldSnapshot(world: WorldSnapshot, options: ValidateOpt
   if (options.minTrees !== undefined && world.stats.treeCount < options.minTrees) {
     errors.push(`tree count ${world.stats.treeCount} below expected minimum ${options.minTrees}`);
   }
+
+  validateTerrain(world, errors);
 
   const { stats } = world;
   if (stats.buildingCount !== world.buildings.length) errors.push("building count mismatch");

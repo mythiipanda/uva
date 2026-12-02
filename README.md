@@ -32,7 +32,7 @@ npm run world:build
 npm run world:validate
 ```
 
-`world:build` can regenerate the derived data from cached or freshly fetched OpenStreetMap inputs. Normal gameplay never calls Overpass at runtime.
+`world:build` can regenerate the derived data from cached or freshly fetched OpenStreetMap inputs and a cached or freshly fetched USGS 3DEP elevation raster. Normal gameplay never calls Overpass or the elevation service at runtime.
 
 ## Verification
 
@@ -49,7 +49,7 @@ The realtime layer intentionally uses no paid coordination service. Vercel WebSo
 
 ## Attribution and disclaimer
 
-Map data is © OpenStreetMap contributors and is available under the Open Database License.
+Map data is © OpenStreetMap contributors and is available under the Open Database License. Elevation data is provided by the USGS National Geospatial Program / 3D Elevation Program (3DEP).
 
 Design inspiration credit: [Matthew Yuart’s Stanford Simulator](https://github.com/matthewyuart/stanford-simulator), a walkable stylized Stanford in the browser. This project does not copy its code or assets; it uses the reference as inspiration for exploration feel, world polish, and verifiable build discipline.
 

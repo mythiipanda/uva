@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { acquireUsgsTerrain, USGS_3DEP_ATTRIBUTION } from "./lib/elevation";
 import { REQUIRED_LANDMARK_IDS } from "./lib/landmarks";
 import type { OsmElement } from "./lib/osm";
 import { DATASETS, loadDataset } from "./lib/overpass";
@@ -44,6 +45,14 @@ async function main(): Promise<void> {
   if (elements.length === 0) throw new Error(`no OSM elements available (cache dir: ${cacheDir})`);
 
   const { world, report, resolutions } = buildWorldSnapshot(elements);
+  const terrainResult = await acquireUsgsTerrain({
+    bounds: world.bounds,
+    origin: world.origin,
+    cacheDir,
+    forceFetch,
+  });
+  world.terrain = terrainResult.terrain;
+  world.attribution = `${world.attribution}; ${USGS_3DEP_ATTRIBUTION}`;
 
   const errors = validateWorldSnapshot(world, {
     requiredLandmarks: REQUIRED_LANDMARK_IDS,
@@ -61,11 +70,14 @@ async function main(): Promise<void> {
   await writeFile(outPath, `${JSON.stringify(world)}\n`, "utf8");
   await writeFile(packPath, pack);
 
-  console.log(`sources: ${Object.entries(sources).map(([name, source]) => `${name}:${source}`).join(" ")}`);
+  console.log(`sources: ${Object.entries(sources).map(([name, source]) => `${name}:${source}`).join(" ")} elevation:${terrainResult.source}`);
   console.log(
     `wrote ${outPath} and ${packPath} (${pack.byteLength} bytes)\n` +
       `buildings=${world.stats.buildingCount} lines=${world.stats.lineCount} areas=${world.stats.areaCount} ` +
-      `points=${world.stats.pointCount} trees=${world.stats.treeCount} names=${world.names.length} landmarks=${world.landmarks.length}`,
+      `points=${world.stats.pointCount} trees=${world.stats.treeCount} names=${world.names.length} landmarks=${world.landmarks.length}\n` +
+      `terrain=${world.terrain.cols}x${world.terrain.rows}@${world.terrain.cellSize}m ` +
+      `range=${terrainResult.report.minHeight.toFixed(1)}..${terrainResult.report.maxHeight.toFixed(1)}m ` +
+      `originElevation=${terrainResult.report.originElevation.toFixed(2)}m nodataFilled=${terrainResult.report.nodataCount}`,
   );
   console.log(
     `skipped: parts=${report.skippedBuildingParts} members=${report.skippedRelationMembers} ` +

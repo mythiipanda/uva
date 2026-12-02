@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { USGS_3DEP_ATTRIBUTION } from "../scripts/lib/elevation";
 import { encodeWorldPack } from "../scripts/lib/world-pack";
 import { emptyWorldSnapshot, validateWorldSnapshot } from "../scripts/lib/world-schema";
 import { decodeWorldPack } from "../src/game/world/pack";
@@ -90,23 +91,28 @@ function fixtureWorld() {
 }
 
 function fixtureTerrain() {
+  const cols = 6;
+  const rows = 7;
+  const heights: number[] = [];
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      heights.push(((row - 2) * 10 + (col - 2)) / 10);
+    }
+  }
   return {
     cellSize: 10,
-    originX: -500,
-    originZ: -600,
-    cols: 4,
-    rows: 3,
-    heights: [
-      -1, -0.8, -0.9, -0.7,
-      0, 0.2, 0.1, 0.3,
-      1, 0.8, 0.9, 0.7,
-    ],
+    originX: -20,
+    originZ: -20,
+    cols,
+    rows,
+    heights,
   };
 }
 
 function fixtureTerrainWorld() {
   const world = fixtureWorld();
   world.terrain = fixtureTerrain();
+  world.attribution = `${world.attribution}; ${USGS_3DEP_ATTRIBUTION}`;
   return world;
 }
 
@@ -126,6 +132,7 @@ function fixtureLargeTerrainWorld() {
     rows,
     heights,
   };
+  world.attribution = `${world.attribution}; ${USGS_3DEP_ATTRIBUTION}`;
   return world;
 }
 
@@ -220,9 +227,9 @@ describe("world binary pack", () => {
   it("preserves west-to-east rows in south-to-north order", () => {
     const decoded = decodeWorldPack(encodeWorldPack(fixtureTerrainWorld()));
 
-    expect(decoded.terrain?.heights.slice(0, 4)).toEqual([-1, -0.8, -0.9, -0.7]);
-    expect(decoded.terrain?.heights.slice(4, 8)).toEqual([0, 0.2, 0.1, 0.3]);
-    expect(decoded.terrain?.heights.slice(8, 12)).toEqual([1, 0.8, 0.9, 0.7]);
+    expect(decoded.terrain?.heights.slice(0, 6)).toEqual([-2.2, -2.1, -2, -1.9, -1.8, -1.7]);
+    expect(decoded.terrain?.heights.slice(6, 12)).toEqual([-1.2, -1.1, -1, -0.9, -0.8, -0.7]);
+    expect(decoded.terrain?.heights.slice(36, 42)).toEqual([3.8, 3.9, 4, 4.1, 4.2, 4.3]);
   });
 
   it("quantizes terrain heights to decimeters", () => {
@@ -238,7 +245,9 @@ describe("world binary pack", () => {
   });
 
   it("keeps gentle terrain close to one encoded byte per height node", () => {
-    const withoutTerrain = encodeWorldPack(fixtureWorld());
+    const baseline = fixtureWorld();
+    baseline.attribution = `${baseline.attribution}; ${USGS_3DEP_ATTRIBUTION}`;
+    const withoutTerrain = encodeWorldPack(baseline);
     const source = fixtureLargeTerrainWorld();
     const withTerrain = encodeWorldPack(source);
     const nodeCount = source.terrain!.cols * source.terrain!.rows;
@@ -263,15 +272,15 @@ describe("world binary pack", () => {
 
   it("rejects malformed terrain dimensions and height payload lengths", () => {
     const encoded = encodeWorldPack(fixtureTerrainWorld());
-    const controls = terrainControlOffsets(encoded, 12);
-    expect(encoded[controls.cols]).toBe(4);
-    expect(encoded[controls.rows]).toBe(3);
-    expect(encoded[controls.byteLength]).toBe(12);
+    const controls = terrainControlOffsets(encoded, 42);
+    expect(encoded[controls.cols]).toBe(6);
+    expect(encoded[controls.rows]).toBe(7);
+    expect(encoded[controls.byteLength]).toBe(42);
 
     expect(() => decodeWorldPack(mutateByteAt(encoded, controls.rows, 0))).toThrow(/row count/);
     expect(() => decodeWorldPack(mutateByteAt(encoded, controls.cols, 20))).toThrow(/too short/);
-    expect(() => decodeWorldPack(mutateByteAt(encoded, controls.byteLength, 11))).toThrow(/too short/);
-    expect(() => decodeWorldPack(mutateByteAt(encoded, controls.byteLength, 13))).toThrow(/end/);
+    expect(() => decodeWorldPack(mutateByteAt(encoded, controls.byteLength, 41))).toThrow(/too short/);
+    expect(() => decodeWorldPack(mutateByteAt(encoded, controls.byteLength, 43))).toThrow(/end/);
     expect(() => decodeWorldPack(encoded.subarray(0, encoded.byteLength - 1))).toThrow(/end/);
 
     const trailing = new Uint8Array(encoded.byteLength + 1);
