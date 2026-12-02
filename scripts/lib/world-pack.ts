@@ -1,4 +1,4 @@
-import type { Vec2, WorldSnapshot } from "../../src/types/world";
+import type { Vec2, WorldSnapshot, WorldTerrain } from "../../src/types/world";
 import {
   AREA_KINDS,
   BUILDING_KINDS,
@@ -211,6 +211,48 @@ function writeLandmarks(writer: PackWriter, table: StringTable, world: WorldSnap
   }
 }
 
+function writeTerrain(writer: PackWriter, terrain: WorldTerrain | undefined): void {
+  if (terrain === undefined) {
+    writer.writeU8(0);
+    return;
+  }
+  const { cellSize, originX, originZ, cols, rows, heights } = terrain;
+  if (!Number.isInteger(cols) || cols <= 0) throw new Error(`invalid terrain column count ${cols}`);
+  if (!Number.isInteger(rows) || rows <= 0) throw new Error(`invalid terrain row count ${rows}`);
+  if (cols > Math.floor(Number.MAX_SAFE_INTEGER / rows)) throw new Error("terrain dimensions exceed the safe integer range");
+  const nodeCount = cols * rows;
+  if (heights.length !== nodeCount) {
+    throw new Error(`terrain height count ${heights.length} does not match ${cols} × ${rows} nodes`);
+  }
+
+  const cellSizeDm = quantizedDecimeters(cellSize, "terrain cell size");
+  if (cellSizeDm <= 0) throw new Error(`terrain cell size ${cellSize} must quantize to a positive decimeter value`);
+  const originXDm = quantizedDecimeters(originX, "terrain origin x");
+  const originZDm = quantizedDecimeters(originZ, "terrain origin z");
+
+  const payload = new PackWriter();
+  for (let row = 0; row < rows; row += 1) {
+    const rowOffset = row * cols;
+    let previous = quantizedDecimeters(heights[rowOffset]!, `terrain height at row ${row}, column 0`);
+    payload.writeSignedVarint(previous);
+    for (let col = 1; col < cols; col += 1) {
+      const value = quantizedDecimeters(heights[rowOffset + col]!, `terrain height at row ${row}, column ${col}`);
+      payload.writeSignedVarint(value - previous);
+      previous = value;
+    }
+  }
+  const payloadBytes = payload.finish();
+
+  writer.writeU8(1);
+  writer.writeVarint(cellSizeDm);
+  writer.writeSignedVarint(originXDm);
+  writer.writeSignedVarint(originZDm);
+  writer.writeVarint(cols);
+  writer.writeVarint(rows);
+  writer.writeVarint(payloadBytes.byteLength);
+  writer.writeBytes(payloadBytes);
+}
+
 export function encodeWorldPack(world: WorldSnapshot): Uint8Array {
   const table = createStringTable();
   internEntityStrings(table, world);
@@ -245,5 +287,6 @@ export function encodeWorldPack(world: WorldSnapshot): Uint8Array {
   writeAreas(writer, table, world);
   writePoints(writer, table, world);
   writeLandmarks(writer, table, world);
+  writeTerrain(writer, world.terrain);
   return writer.finish();
 }

@@ -76,6 +76,15 @@ export interface WorldLandmark {
   hidden?: boolean;
 }
 
+export interface WorldTerrain {
+  cellSize: number;
+  originX: number;
+  originZ: number;
+  cols: number;
+  rows: number;
+  heights: number[];
+}
+
 export interface WorldSnapshot {
   schemaVersion: 1;
   generatedAt: string;
@@ -89,6 +98,7 @@ export interface WorldSnapshot {
   areas: WorldArea[];
   points: WorldPoint[];
   landmarks: WorldLandmark[];
+  terrain?: WorldTerrain;
   stats: {
     buildingCount: number;
     lineCount: number;

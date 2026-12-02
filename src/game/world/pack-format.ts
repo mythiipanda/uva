@@ -9,7 +9,9 @@ import type {
 } from "@/types/world";
 
 export const WORLD_PACK_MAGIC = [0x55, 0x56, 0x41, 0x57] as const;
-export const WORLD_PACK_VERSION = 1;
+export const WORLD_PACK_VERSION_1 = 1;
+export const WORLD_PACK_VERSION_2 = 2;
+export const WORLD_PACK_VERSION = WORLD_PACK_VERSION_2;
 
 export const BUILDING_KINDS = [
   "academic",

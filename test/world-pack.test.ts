@@ -89,6 +89,61 @@ function fixtureWorld() {
   return world;
 }
 
+function fixtureTerrain() {
+  return {
+    cellSize: 10,
+    originX: -500,
+    originZ: -600,
+    cols: 4,
+    rows: 3,
+    heights: [
+      -1, -0.8, -0.9, -0.7,
+      0, 0.2, 0.1, 0.3,
+      1, 0.8, 0.9, 0.7,
+    ],
+  };
+}
+
+function fixtureTerrainWorld() {
+  const world = fixtureWorld();
+  world.terrain = fixtureTerrain();
+  return world;
+}
+
+function fixtureLargeTerrainWorld() {
+  const world = fixtureWorld();
+  const cols = 32;
+  const rows = 24;
+  const heights: number[] = [];
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) heights.push((row * 2 + col) / 10);
+  }
+  world.terrain = {
+    cellSize: 10,
+    originX: -500,
+    originZ: -600,
+    cols,
+    rows,
+    heights,
+  };
+  return world;
+}
+
+function mutateByte(bytes: Uint8Array, offsetFromEnd: number, value: number): Uint8Array {
+  return mutateByteAt(bytes, bytes.byteLength - offsetFromEnd, value);
+}
+
+function mutateByteAt(bytes: Uint8Array, offset: number, value: number): Uint8Array {
+  const copy = bytes.slice();
+  copy[offset] = value;
+  return copy;
+}
+
+function terrainControlOffsets(bytes: Uint8Array, payloadByteLength: number) {
+  const payloadStart = bytes.byteLength - payloadByteLength;
+  return { cols: payloadStart - 3, rows: payloadStart - 2, byteLength: payloadStart - 1 };
+}
+
 describe("world binary pack", () => {
   it("round-trips a typed world snapshot losslessly at decimeter precision", () => {
     const source = fixtureWorld();
@@ -126,6 +181,73 @@ describe("world binary pack", () => {
     expect(validateWorldSnapshot(decoded)).toEqual([]);
   });
 
+  it("writes v2 with an empty terrain section for terrainless snapshots", () => {
+    const encoded = encodeWorldPack(fixtureWorld());
+    const decoded = decodeWorldPack(encoded);
+
+    expect(encoded[4]).toBe(2);
+    expect(encoded[encoded.byteLength - 1]).toBe(0);
+    expect(decoded.schemaVersion).toBe(1);
+    expect(decoded.terrain).toBeUndefined();
+    expect(decoded.names).toEqual(["Test Hall", "Test Path"]);
+  });
+
+  it("decodes v1 packs exactly as before with no terrain", () => {
+    const encoded = encodeWorldPack(fixtureWorld());
+    expect(encoded[encoded.byteLength - 1]).toBe(0);
+    const v1 = encoded.slice(0, encoded.byteLength - 1);
+    v1[4] = 1;
+
+    const decoded = decodeWorldPack(v1);
+    expect(decoded.schemaVersion).toBe(1);
+    expect(decoded.terrain).toBeUndefined();
+    expect(decoded.names).toEqual(["Test Hall", "Test Path"]);
+    expect(decoded.buildings[0]?.footprint).toEqual(fixtureWorld().buildings[0]?.footprint);
+    expect(decoded.stats).toEqual(fixtureWorld().stats);
+  });
+
+  it("round-trips terrain metadata and heights at decimeter precision", () => {
+    const source = fixtureTerrainWorld();
+    const encoded = encodeWorldPack(source);
+    const decoded = decodeWorldPack(encoded);
+
+    expect(encoded[4]).toBe(2);
+    expect(decoded.schemaVersion).toBe(1);
+    expect(decoded.terrain).toEqual(source.terrain);
+    expect(validateWorldSnapshot(decoded)).toEqual([]);
+  });
+
+  it("preserves west-to-east rows in south-to-north order", () => {
+    const decoded = decodeWorldPack(encodeWorldPack(fixtureTerrainWorld()));
+
+    expect(decoded.terrain?.heights.slice(0, 4)).toEqual([-1, -0.8, -0.9, -0.7]);
+    expect(decoded.terrain?.heights.slice(4, 8)).toEqual([0, 0.2, 0.1, 0.3]);
+    expect(decoded.terrain?.heights.slice(8, 12)).toEqual([1, 0.8, 0.9, 0.7]);
+  });
+
+  it("quantizes terrain heights to decimeters", () => {
+    const source = fixtureTerrainWorld();
+    source.terrain!.heights[1] = -0.84;
+    source.terrain!.heights[2] = -0.85;
+    source.terrain!.heights[5] = 0.25;
+
+    const decoded = decodeWorldPack(encodeWorldPack(source));
+    expect(decoded.terrain?.heights[1]).toBeCloseTo(-0.8);
+    expect(decoded.terrain?.heights[2]).toBeCloseTo(-0.8);
+    expect(decoded.terrain?.heights[5]).toBeCloseTo(0.3);
+  });
+
+  it("keeps gentle terrain close to one encoded byte per height node", () => {
+    const withoutTerrain = encodeWorldPack(fixtureWorld());
+    const source = fixtureLargeTerrainWorld();
+    const withTerrain = encodeWorldPack(source);
+    const nodeCount = source.terrain!.cols * source.terrain!.rows;
+    const terrainBytes = withTerrain.byteLength - withoutTerrain.byteLength;
+
+    expect(terrainBytes).toBeGreaterThan(nodeCount);
+    expect(terrainBytes).toBeLessThan(nodeCount + 32);
+  });
+
   it("keeps a decoded ring identity while a consumer retains it", () => {
     const decoded = decodeWorldPack(encodeWorldPack(fixtureWorld()));
     const footprint = decoded.buildings[0]?.footprint;
@@ -137,5 +259,42 @@ describe("world binary pack", () => {
     const encoded = encodeWorldPack(fixtureWorld());
     expect(() => decodeWorldPack(encoded.subarray(0, encoded.byteLength - 1))).toThrow();
     expect(() => decodeWorldPack(new Uint8Array([1, 2, 3, 4]))).toThrow(/magic|end/);
+  });
+
+  it("rejects malformed terrain dimensions and height payload lengths", () => {
+    const encoded = encodeWorldPack(fixtureTerrainWorld());
+    const controls = terrainControlOffsets(encoded, 12);
+    expect(encoded[controls.cols]).toBe(4);
+    expect(encoded[controls.rows]).toBe(3);
+    expect(encoded[controls.byteLength]).toBe(12);
+
+    expect(() => decodeWorldPack(mutateByteAt(encoded, controls.rows, 0))).toThrow(/row count/);
+    expect(() => decodeWorldPack(mutateByteAt(encoded, controls.cols, 20))).toThrow(/too short/);
+    expect(() => decodeWorldPack(mutateByteAt(encoded, controls.byteLength, 11))).toThrow(/too short/);
+    expect(() => decodeWorldPack(mutateByteAt(encoded, controls.byteLength, 13))).toThrow(/end/);
+    expect(() => decodeWorldPack(encoded.subarray(0, encoded.byteLength - 1))).toThrow(/end/);
+
+    const trailing = new Uint8Array(encoded.byteLength + 1);
+    trailing.set(encoded);
+    expect(() => decodeWorldPack(trailing)).toThrow(/trailing/);
+  });
+
+  it("rejects an invalid v2 terrain presence flag", () => {
+    const encoded = encodeWorldPack(fixtureWorld());
+    expect(() => decodeWorldPack(mutateByte(encoded, 1, 2))).toThrow(/presence flag/);
+  });
+
+  it("rejects invalid terrain values before encoding", () => {
+    const wrongHeightCount = fixtureTerrainWorld();
+    wrongHeightCount.terrain!.heights.pop();
+    expect(() => encodeWorldPack(wrongHeightCount)).toThrow(/height count/);
+
+    const nonFiniteHeight = fixtureTerrainWorld();
+    nonFiniteHeight.terrain!.heights[0] = Number.NaN;
+    expect(() => encodeWorldPack(nonFiniteHeight)).toThrow(/must be finite/);
+
+    const invalidDimensions = fixtureTerrainWorld();
+    invalidDimensions.terrain!.cols = 0;
+    expect(() => encodeWorldPack(invalidDimensions)).toThrow(/column count/);
   });
 });

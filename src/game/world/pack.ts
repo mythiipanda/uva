@@ -1,4 +1,4 @@
-import type { Vec2, WorldArea, WorldBuilding, WorldLine, WorldSnapshot } from "@/types/world";
+import type { Vec2, WorldArea, WorldBuilding, WorldLine, WorldSnapshot, WorldTerrain } from "@/types/world";
 import {
   AREA_KINDS,
   BUILDING_KINDS,
@@ -10,7 +10,8 @@ import {
   POINT_KINDS,
   ROOF_KINDS,
   WORLD_PACK_MAGIC,
-  WORLD_PACK_VERSION,
+  WORLD_PACK_VERSION_1,
+  WORLD_PACK_VERSION_2,
   enumValue,
   PackReader,
 } from "./pack-format";
@@ -205,12 +206,62 @@ function readHoleRefs(reader: PackReader): RingRef[] {
   return refs;
 }
 
+function metersFromDecimeters(value: number, label: string): number {
+  if (!Number.isSafeInteger(value)) throw new Error(`${label} is outside the decimeter integer range`);
+  const meters = value / 10;
+  if (!Number.isFinite(meters)) throw new Error(`${label} must decode to a finite value`);
+  return meters;
+}
+
+function readTerrain(reader: PackReader): WorldTerrain | undefined {
+  const present = reader.readU8();
+  if (present === 0) return undefined;
+  if (present !== 1) throw new Error(`invalid terrain presence flag ${present}`);
+
+  const cellSizeDm = reader.readVarint();
+  if (cellSizeDm <= 0) throw new Error(`invalid terrain cell size ${metersFromDecimeters(cellSizeDm, "terrain cell size")}`);
+  const originXDm = reader.readSignedVarint();
+  const originZDm = reader.readSignedVarint();
+  const cols = reader.readVarint();
+  const rows = reader.readVarint();
+  if (!Number.isInteger(cols) || cols <= 0) throw new Error(`invalid terrain column count ${cols}`);
+  if (!Number.isInteger(rows) || rows <= 0) throw new Error(`invalid terrain row count ${rows}`);
+  if (cols > Math.floor(Number.MAX_SAFE_INTEGER / rows)) throw new Error("terrain dimensions exceed the safe integer range");
+  const nodeCount = cols * rows;
+  const byteLength = reader.readVarint();
+  if (byteLength < nodeCount) throw new Error("terrain height payload is too short for its dimensions");
+
+  const payload = new PackReader(reader.readBytes(byteLength));
+  const heights: number[] = new Array(nodeCount);
+  for (let row = 0; row < rows; row += 1) {
+    const rowOffset = row * cols;
+    let heightDm = payload.readSignedVarint();
+    heights[rowOffset] = metersFromDecimeters(heightDm, `terrain height at row ${row}, column 0`);
+    for (let col = 1; col < cols; col += 1) {
+      heightDm += payload.readSignedVarint();
+      if (!Number.isSafeInteger(heightDm)) throw new Error(`terrain height at row ${row}, column ${col} is outside the decimeter integer range`);
+      heights[rowOffset + col] = metersFromDecimeters(heightDm, `terrain height at row ${row}, column ${col}`);
+    }
+  }
+  payload.expectEnd();
+
+  return {
+    cellSize: metersFromDecimeters(cellSizeDm, "terrain cell size"),
+    originX: metersFromDecimeters(originXDm, "terrain origin x"),
+    originZ: metersFromDecimeters(originZDm, "terrain origin z"),
+    cols,
+    rows,
+    heights,
+  };
+}
+
 export function decodeWorldPack(input: ArrayBuffer | Uint8Array): WorldSnapshot {
   const reader = new PackReader(input);
   for (const expected of WORLD_PACK_MAGIC) {
     if (reader.readU8() !== expected) throw new Error("invalid world pack magic");
   }
-  if (reader.readU8() !== WORLD_PACK_VERSION) throw new Error("unsupported world pack version");
+  const packVersion = reader.readU8();
+  if (packVersion !== WORLD_PACK_VERSION_1 && packVersion !== WORLD_PACK_VERSION_2) throw new Error("unsupported world pack version");
 
   const stringCount = reader.readVarint();
   const strings: string[] = new Array(stringCount);
@@ -345,6 +396,7 @@ export function decodeWorldPack(input: ArrayBuffer | Uint8Array): WorldSnapshot 
     };
   }
 
+  const terrain = packVersion === WORLD_PACK_VERSION_2 ? readTerrain(reader) : undefined;
   reader.expectEnd();
   return {
     schemaVersion: 1,
@@ -359,6 +411,7 @@ export function decodeWorldPack(input: ArrayBuffer | Uint8Array): WorldSnapshot 
     areas,
     points,
     landmarks,
+    ...(terrain === undefined ? {} : { terrain }),
     stats,
   };
 }
