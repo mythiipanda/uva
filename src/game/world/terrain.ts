@@ -286,8 +286,8 @@ function createSmoothTerrainNormalSampler(terrain: TerrainSampler): (x: number, 
     const i11 = (z1 * stride + x1) * 3;
 
     let w00 = 0;
-    let w10 = 0;
-    let w01 = 0;
+    let w10: number;
+    let w01: number;
     let w11 = 0;
     if (tx + tz <= 1) {
       w00 = 1 - tx - tz;
