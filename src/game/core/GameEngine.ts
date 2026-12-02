@@ -75,6 +75,7 @@ export interface GameEngineOptions {
 const UVA_BLUE = 0x232d4b;
 const OFFER_REFRESH_SECONDS = 0.15;
 const BRIDGE_SLAB_Z = 3.35;
+const INITIAL_SPAWN = { x: -61.56, z: -144.46, yaw: -2.7915 } as const;
 
 const DEFAULT_PLAYER_CUSTOMIZATION: PlayerCustomization = {
   displayName: "Wahoo",
@@ -216,7 +217,7 @@ export class GameEngine {
     this.camera = camera;
 
     this.controller = createPlayerController({
-      spawn: { x: -40, z: -60, yaw: -2.55 },
+      spawn: INITIAL_SPAWN,
       glideUnlocked: false,
       interactions: this.interactions,
       onEvent: (event) => {
@@ -598,7 +599,7 @@ export class GameEngine {
       this.systems = { world, render, collision, teleport: createTeleportPlanner(world, collision) };
       this.skylineHitches = [];
       this.controller?.setGrapplePoints([]);
-      this.controller?.teleport(-40, -60, -2.55);
+      this.controller?.teleport(INITIAL_SPAWN.x, INITIAL_SPAWN.z, INITIAL_SPAWN.yaw);
 
       const gameplay = createGameplayRuntime(world);
       const { view } = gameplay.load();

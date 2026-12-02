@@ -31,18 +31,27 @@ function findSun(rig: SkyRig): THREE.DirectionalLight {
   return sun;
 }
 
-function firstCanopyScale(treeCount: number): THREE.Vector3 {
+function treeTestWorld(treeCount: number) {
   const world = emptyWorldSnapshot();
   world.points.push({ id: "tree-center", position: [0, 0], kind: "tree" });
   for (let i = 1; i < treeCount; i += 1) {
     world.points.push({ id: `tree-neighbor-${i}`, position: [(i % 4) * 7 - 10, Math.floor(i / 4) * 7 - 5], kind: "tree" });
   }
-  const vegetation = buildVegetation(world);
-  let canopies: THREE.InstancedMesh | undefined;
+  return world;
+}
+
+function firstTreeMesh(vegetation: ReturnType<typeof buildVegetation>, prefix: string): THREE.InstancedMesh {
+  let mesh: THREE.InstancedMesh | undefined;
   vegetation.group.traverse((object) => {
-    if (!canopies && object.name.startsWith("tree-canopies") && object instanceof THREE.InstancedMesh) canopies = object;
+    if (!mesh && object.name.startsWith(prefix) && object instanceof THREE.InstancedMesh) mesh = object;
   });
-  if (!canopies) throw new Error("missing canopy instances");
+  if (!mesh) throw new Error(`missing ${prefix} instances`);
+  return mesh;
+}
+
+function firstCanopyScale(treeCount: number): THREE.Vector3 {
+  const vegetation = buildVegetation(treeTestWorld(treeCount));
+  const canopies = firstTreeMesh(vegetation, "tree-canopies");
   const matrix = new THREE.Matrix4();
   const position = new THREE.Vector3();
   const quaternion = new THREE.Quaternion();
@@ -177,6 +186,59 @@ describe("designed atmosphere", () => {
     const groveSpread = grove.x / grove.y;
     expect(openSpread).toBeGreaterThan(groveSpread + 0.2);
     expect(grove.y).toBeGreaterThan(open.y * 0.82);
+  });
+
+  it("keeps mature crowns compact enough to frame rather than occlude the Lawn", () => {
+    const open = firstCanopyScale(1);
+    expect(open.x).toBeLessThan(2.05);
+    expect(open.y).toBeLessThan(1.95);
+    expect(open.z).toBeLessThan(2.05);
+
+    const geometry = buildCanopyGeometry();
+    geometry.computeBoundingBox();
+    const bounds = geometry.boundingBox!;
+    const width = bounds.max.x - bounds.min.x;
+    const height = bounds.max.y - bounds.min.y;
+    const depth = bounds.max.z - bounds.min.z;
+    expect(width).toBeLessThan(4.8);
+    expect(depth).toBeLessThan(4.2);
+    expect(height).toBeLessThan(3.35);
+    expect(bounds.min.y).toBeGreaterThan(2.85);
+    expect(bounds.max.y).toBeLessThan(6.15);
+    expect(geometry.getAttribute("position").count / 3).toBeLessThanOrEqual(56);
+    geometry.dispose();
+  });
+
+  it("uses an asymmetric crown silhouette instead of centered stacked cones", () => {
+    const geometry = buildCanopyGeometry();
+    geometry.computeBoundingBox();
+    const bounds = geometry.boundingBox!;
+    const xCentering = Math.abs(bounds.min.x + bounds.max.x) / (bounds.max.x - bounds.min.x);
+    const zCentering = Math.abs(bounds.min.z + bounds.max.z) / (bounds.max.z - bounds.min.z);
+    expect(Math.max(xCentering, zCentering)).toBeGreaterThan(0.025);
+
+    const positions = geometry.getAttribute("position");
+    const lower: number[] = [];
+    const upper: number[] = [];
+    for (let i = 0; i < positions.count; i += 1) {
+      const y = positions.getY(i);
+      if (y < 3.75) lower.push(positions.getX(i), positions.getZ(i));
+      if (y > 4.8) upper.push(positions.getX(i), positions.getZ(i));
+    }
+    expect(lower.length).toBeGreaterThan(12);
+    expect(upper.length).toBeGreaterThan(12);
+    geometry.dispose();
+  });
+
+  it("extends a branched skeleton into the crown without a large triangle increase", () => {
+    const vegetation = buildVegetation(treeTestWorld(1));
+    const trunks = firstTreeMesh(vegetation, "tree-trunks");
+    trunks.geometry.computeBoundingBox();
+    const bounds = trunks.geometry.boundingBox!;
+    expect(bounds.max.y).toBeGreaterThan(4.1);
+    expect(Math.max(bounds.max.x - bounds.min.x, bounds.max.z - bounds.min.z)).toBeGreaterThan(1.9);
+    expect(trunks.geometry.getAttribute("position").count / 3).toBeLessThanOrEqual(46);
+    vegetation.dispose();
   });
 
   it("paints value variation into low-poly crown geometry", () => {
