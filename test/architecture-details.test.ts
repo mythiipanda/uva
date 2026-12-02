@@ -48,6 +48,26 @@ describe("procedural architecture details", () => {
     expect(glazing.triangleCount).toBeGreaterThanOrEqual(result.windows * 2);
   });
 
+  it("adds bounded rooftop massing, coping, equipment, and vents to large flat roofs", () => {
+    const block = building({
+      id: "flat-roof-block",
+      footprint: [[0, 0], [30, 0], [30, 30], [0, 30]],
+      height: 12,
+      kind: "commercial",
+      roof: "flat",
+      material: "concrete",
+    });
+    const solid = createSink();
+    const glazing = createSink();
+    const result = pushBuildingArchitecture(solid, glazing, block, block.footprint, 12);
+    expect(result.style).toBe("ribbon");
+    expect(result.rooftopMassing).toBe(1);
+    expect(result.roofEquipment).toBeLessThanOrEqual(2);
+    expect(result.roofVents).toBeLessThanOrEqual(2);
+    expect(result.roofEquipment + result.roofVents).toBeLessThanOrEqual(4);
+    expect(solid.triangleCount).toBeGreaterThan(glazing.triangleCount);
+  });
+
   it("is deterministic and skips utility-scaled footprints", () => {
     const input = building({ id: "repeatable" });
     const aSolid = createSink();

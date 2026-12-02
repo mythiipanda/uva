@@ -1,10 +1,11 @@
 import type { WorldBuilding } from "@/types/world";
-import { BRICK, CONCRETE, GLASS, ROOF_SLATE, TRIM_WHITE } from "../materials/palette";
+import { BRICK, CONCRETE, GLASS, ROOF_DARK, ROOF_SLATE, TRIM_WHITE } from "../materials/palette";
 import { colorRGB, type GeometrySink } from "../render/merge";
 import type { ChunkBuilder } from "./chunks";
 import { pushGableRoof, pushHipRoof, pushPolygonCap } from "./extrude";
 import { ensureCCW, hashString, mulberry32, polygonCentroid, simplifyRing } from "./geo";
 import { pushBuildingArchitecture } from "./architecture-details";
+import { resolveBuildingHeight } from "./massing";
 
 const MATERIAL_COLORS: Record<WorldBuilding["material"], number> = {
   brick: BRICK,
@@ -37,7 +38,7 @@ export function pushBuilding(
   const solid = chunks.sinkFor(centroid[0], centroid[1], "solid");
   const glazing = chunks.sinkFor(centroid[0], centroid[1], "window");
   const [r, g, b] = buildingTint(building);
-  const h = Math.max(1.5, building.height);
+  const h = resolveBuildingHeight(building);
 
   const halfW = approximateHalfWidth(ring);
   const epsilon = Math.min(0.5, Math.max(0.15, halfW * 0.04));
@@ -50,13 +51,13 @@ export function pushBuilding(
     pushPolygonCap(solid, simple, holes, h, building.roof === "flat" ? 0x4a4f57 : 0x2e3238);
   }
 
-  pushBuildingArchitecture(solid, glazing, building, simple, h);
+  pushBuildingArchitecture(solid, glazing, { ...building, height: h }, simple, h);
 
   const rise = Math.min(halfW * 0.42, h * 0.45, 5.5);
   if (building.roof === "hipped" || building.roof === "custom") {
-    pushHipRoof(solid, simple, h, rise, ROOF_SLATE);
+    pushHipRoof(solid, simple, h, rise, ROOF_SLATE, ROOF_DARK);
   } else if (building.roof === "gabled") {
-    pushGableRoof(solid, simple, h, rise, ROOF_SLATE, building.material === "brick" ? BRICK : TRIM_WHITE);
+    pushGableRoof(solid, simple, h, rise, ROOF_SLATE, building.material === "brick" ? BRICK : TRIM_WHITE, ROOF_DARK);
   }
 }
 

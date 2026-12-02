@@ -1,6 +1,7 @@
 import type { CollisionHit, CollisionSystem } from "@/game/core/systems";
 import type { Vec2, WorldSnapshot } from "@/types/world";
 import { closestPointOnSegment, ensureCCW, pointInPolygon, polygonCentroid } from "./geo";
+import { resolveBuildingHeight } from "./massing";
 
 const CELL_SIZE = 32;
 const WALL_HEIGHT = 1.6;
@@ -91,7 +92,7 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
     for (const p of points) {
       radius = Math.max(radius, Math.hypot(p[0] - cx, p[1] - cz));
     }
-    insertPoly({ id: building.id, points, cx, cz, radius, height: building.height });
+    insertPoly({ id: building.id, points, cx, cz, radius, height: resolveBuildingHeight(building) });
   }
 
   for (const line of world.lines) {

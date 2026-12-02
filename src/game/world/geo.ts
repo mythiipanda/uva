@@ -47,30 +47,23 @@ export interface MajorAxis {
 
 export function majorAxis(points: readonly Vec2[]): MajorAxis {
   const center = polygonCentroid(points);
-  let bestI = 0;
-  let bestJ = 1;
-  let bestD = -1;
-  for (let i = 0; i < points.length; i += 1) {
-    const a = points[i]!;
-    for (let j = i + 1; j < points.length; j += 1) {
-      const b = points[j]!;
-      const dx = b[0] - a[0];
-      const dz = b[1] - a[1];
-      const d = dx * dx + dz * dz;
-      if (d > bestD) {
-        bestD = d;
-        bestI = i;
-        bestJ = j;
-      }
-    }
+  let xx = 0;
+  let xz = 0;
+  let zz = 0;
+  for (const p of points) {
+    const rx = p[0] - center[0];
+    const rz = p[1] - center[1];
+    xx += rx * rx;
+    xz += rx * rz;
+    zz += rz * rz;
   }
-  const a = points[bestI]!;
-  const b = points[bestJ]!;
-  let dx = b[0] - a[0];
-  let dz = b[1] - a[1];
-  const len = Math.hypot(dx, dz) || 1;
-  dx /= len;
-  dz /= len;
+  const theta = Math.atan2(2 * xz, xx - zz) / 2;
+  let dx = Math.cos(theta);
+  let dz = Math.sin(theta);
+  if (!Number.isFinite(dx) || !Number.isFinite(dz) || (Math.abs(dx) < 1e-8 && Math.abs(dz) < 1e-8)) {
+    dx = 1;
+    dz = 0;
+  }
   let minP = Infinity;
   let maxP = -Infinity;
   let maxW = 0;

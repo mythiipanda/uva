@@ -1,5 +1,6 @@
 import type { WorldSnapshot } from "@/types/world";
 import { polygonCentroid } from "../world/geo";
+import { resolveBuildingHeight } from "../world/massing";
 import type { GrapplePoint } from "./PlayerController";
 
 /**
@@ -84,7 +85,7 @@ export function buildSkylineHitches(
     if (!ROOF_HITCH_IDS.has(landmark.id)) continue;
     const building = world.buildings.find((b) => b.landmarkId === landmark.id);
     const [cx, cz] = building ? polygonCentroid(building.footprint) : landmark.position;
-    const roof = building ? building.height : FALLBACK_ROOF_HEIGHT;
+    const roof = building ? resolveBuildingHeight(building) : FALLBACK_ROOF_HEIGHT;
     hitches.push({
       id: skylineInteractId({ landmarkId: landmark.id }),
       landmarkId: landmark.id,

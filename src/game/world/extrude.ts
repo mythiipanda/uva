@@ -130,12 +130,81 @@ function longestEdgeIndex(ring: readonly Vec2[]): { index: number; length: numbe
   return { index, length };
 }
 
+function pushRidgeCap(
+  sink: GeometrySink,
+  x0: number,
+  z0: number,
+  x1: number,
+  z1: number,
+  y: number,
+  hex: number,
+): void {
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+  const length = Math.hypot(dx, dz);
+  if (length < 1.2) return;
+  const ux = dx / length;
+  const uz = dz / length;
+  const px = uz;
+  const pz = -ux;
+  const half = 0.18;
+  const lift = 0.17;
+  const slopeLength = Math.hypot(half, lift);
+  const horizontalNormal = half / slopeLength;
+  const verticalNormal = lift / slopeLength;
+  const overhang = 0.16;
+  const ax = x0 - ux * overhang;
+  const az = z0 - uz * overhang;
+  const bx = x1 + ux * overhang;
+  const bz = z1 + uz * overhang;
+  const baseY = y + 0.015;
+  const apexY = y + lift;
+  const [r, g, b] = colorRGB(hex);
+  const tint = 0.88;
+
+  pushQuad(
+    sink,
+    ax, apexY, az,
+    bx, apexY, bz,
+    bx + px * half, baseY, bz + pz * half,
+    ax + px * half, baseY, az + pz * half,
+    px * horizontalNormal, verticalNormal, pz * horizontalNormal,
+    r * tint, g * tint, b * tint,
+  );
+  pushQuad(
+    sink,
+    bx, apexY, bz,
+    ax, apexY, az,
+    ax - px * half, baseY, az - pz * half,
+    bx - px * half, baseY, bz - pz * half,
+    -px * horizontalNormal, verticalNormal, -pz * horizontalNormal,
+    r * tint, g * tint, b * tint,
+  );
+  pushTri(
+    sink,
+    ax + px * half, baseY, az + pz * half,
+    ax - px * half, baseY, az - pz * half,
+    ax, apexY, az,
+    -ux, 0, -uz,
+    r * tint, g * tint, b * tint,
+  );
+  pushTri(
+    sink,
+    bx + px * half, baseY, bz + pz * half,
+    bx, apexY, bz,
+    bx - px * half, baseY, bz - pz * half,
+    ux, 0, uz,
+    r * tint, g * tint, b * tint,
+  );
+}
+
 export function pushHipRoof(
   sink: GeometrySink,
   outline: readonly Vec2[],
   baseY: number,
   rise: number,
   hex: number,
+  ridgeCapHex?: number,
 ): void {
   const ring = ensureCCW(outline);
   const [r, g, b] = colorRGB(hex);
@@ -161,6 +230,7 @@ export function pushHipRoof(
     pushTri(sink, e1[0], baseY, e1[1], e2[0], baseY, e2[1], r1x, ry, r1z, nC[0], nC[1], nC[2], r, g, b);
     const nD = slopeNormal(e3, e0, baseY, r0x, r0z, ry);
     pushTri(sink, e3[0], baseY, e3[1], e0[0], baseY, e0[1], r0x, ry, r0z, nD[0], nD[1], nD[2], r, g, b);
+    if (ridgeCapHex !== undefined) pushRidgeCap(sink, r0x, r0z, r1x, r1z, ry, ridgeCapHex);
     return;
   }
   let cx = 0;
@@ -187,10 +257,11 @@ export function pushGableRoof(
   rise: number,
   roofHex: number,
   gableHex: number,
+  ridgeCapHex?: number,
 ): void {
   const ring = ensureCCW(outline);
   if (ring.length !== 4) {
-    pushHipRoof(sink, outline, baseY, rise, roofHex);
+    pushHipRoof(sink, outline, baseY, rise, roofHex, ridgeCapHex);
     return;
   }
   const [rr, rg, rb] = colorRGB(roofHex);
@@ -213,4 +284,5 @@ export function pushGableRoof(
   pushTri(sink, e1[0], baseY, e1[1], e2[0], baseY, e2[1], mAx, ry, mAz, -g1[0], -g1[1], -g1[2], gr, gg, gb);
   const g2 = slopeNormal(e3, e0, baseY, mBx, mBz, ry);
   pushTri(sink, e3[0], baseY, e3[1], e0[0], baseY, e0[1], mBx, ry, mBz, -g2[0], -g2[1], -g2[2], gr, gg, gb);
+  if (ridgeCapHex !== undefined) pushRidgeCap(sink, mBx, mBz, mAx, mAz, ry, ridgeCapHex);
 }

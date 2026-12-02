@@ -16,6 +16,8 @@ export interface ArchitectureDetailSummary {
   windows: number;
   entrances: number;
   chimneys: number;
+  roofVents: number;
+  rooftopMassing: number;
   roofEquipment: number;
 }
 
@@ -273,6 +275,22 @@ function pushPerimeterBand(
   }
 }
 
+function pushPerimeterCoping(
+  sink: GeometrySink,
+  ring: readonly Vec2[],
+  y: number,
+  hex: number,
+  outset: number,
+  depth: number,
+  tint = 1,
+): void {
+  for (const edge of collectFacadeEdges(ring)) {
+    if (edge.length < 1.4) continue;
+    const [cx, cz] = facadePoint(edge, 0, outset);
+    pushHorizontalOrientedQuad(sink, cx, cz, edge.ux, edge.uz, edge.nx, edge.nz, edge.length + 0.1, depth, y, hex, tint);
+  }
+}
+
 function chooseStyle(building: WorldBuilding, area: number): ArchitectureDetailStyle | null {
   if (building.kind === "athletics" && building.roof === "custom") return null;
   if (building.kind === "parking") return "sparse";
@@ -485,7 +503,112 @@ function pushRoofline(
     const parapet = building.material === "brick" || building.kind === "landmark" ? BRICK_DARK : CONCRETE;
     pushPerimeterBand(solid, ring, height + 0.01, height + 0.42, parapet, 0.025, 0.9);
     if (decorative) pushPerimeterBand(solid, ring, height + 0.42, height + 0.55, COLUMN_WHITE, 0.095, 0.96);
+    const coping = decorative ? COLUMN_WHITE : building.material === "brick" ? BRICK_DARK : STONE;
+    pushPerimeterCoping(solid, ring, decorative ? height + 0.565 : height + 0.435, coping, 0.045, 0.28, decorative ? 0.98 : 0.9);
   }
+}
+
+function pushRooftopMassing(
+  solid: GeometrySink,
+  ring: readonly Vec2[],
+  building: WorldBuilding,
+  height: number,
+  area: number,
+  rng: () => number,
+): number {
+  if (building.roof !== "flat" || area < 320 || height < 5.4) return 0;
+  if (
+    building.kind === "parking" ||
+    building.kind === "athletics" ||
+    building.kind === "service" ||
+    building.kind === "landmark"
+  ) {
+    return 0;
+  }
+  if (area < 800 && rng() < 0.65) return 0;
+
+  const axis = majorAxis(ring);
+  const width = clamp(axis.halfLength * (0.15 + rng() * 0.07), 2.2, 4.8);
+  const depth = clamp(axis.halfWidth * (0.34 + rng() * 0.12), 1.7, 3.8);
+  const massHeight = clamp(height * (0.15 + rng() * 0.06), 1.45, 2.45);
+  const hex = building.material === "brick" ? BRICK_DARK : building.material === "white" ? TRIM_WHITE : CONCRETE;
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const alongRange = axis.halfLength * (attempt === 0 ? 0.24 : 0.52);
+    const sideRange = axis.halfWidth * (attempt === 0 ? 0.18 : 0.36);
+    const along = (rng() - 0.5) * alongRange;
+    const side = (rng() - 0.5) * sideRange;
+    const px = axis.center[0] + axis.dirX * along + -axis.dirZ * side;
+    const pz = axis.center[1] + axis.dirZ * along + axis.dirX * side;
+    if (!pointInPolygon(px, pz, ring)) continue;
+    const y0 = height + 0.035;
+    const y1 = y0 + massHeight;
+    pushOrientedBox(solid, px, pz, axis.dirX, axis.dirZ, -axis.dirZ, axis.dirX, width, depth, y0, y1, hex, 0.9);
+    pushOrientedBox(solid, px, pz, axis.dirX, axis.dirZ, -axis.dirZ, axis.dirX, width + 0.18, depth + 0.18, y1, y1 + 0.09, ROOF_DARK, 0.86);
+    return 1;
+  }
+  return 0;
+}
+
+function pushRoofVents(
+  solid: GeometrySink,
+  ring: readonly Vec2[],
+  building: WorldBuilding,
+  height: number,
+  halfWidth: number,
+  area: number,
+  hasChimney: boolean,
+  rng: () => number,
+): number {
+  if (area < 38 || height < 3.4) return 0;
+  if (building.kind === "parking" || building.kind === "athletics" || building.kind === "landmark") return 0;
+  const pitched = building.roof === "hipped" || building.roof === "gabled" || building.roof === "custom";
+  if (!pitched && building.roof !== "flat") return 0;
+
+  let target = 0;
+  if (building.roof === "flat") {
+    if (rng() < (area > 180 ? 0.28 : 0.18)) target = 1;
+    if (area > 320 && rng() < 0.12) target += 1;
+  } else if (!hasChimney && area > 48 && rng() < 0.12) {
+    target = 1;
+  }
+  if (target === 0) return 0;
+
+  const axis = majorAxis(ring);
+  const rise = Math.min(halfWidth * 0.42, height * 0.45, 5.5);
+  let placed = 0;
+  for (let i = 0; i < target; i += 1) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const along = (rng() - 0.5) * axis.halfLength * (attempt === 0 ? 0.38 : 0.62);
+      const size = 0.24 + rng() * 0.14;
+      let px: number;
+      let pz: number;
+      let y0: number;
+      let y1: number;
+      if (building.roof === "flat") {
+        const side = (rng() - 0.5) * axis.halfWidth * (attempt === 0 ? 0.32 : 0.52);
+        px = axis.center[0] + axis.dirX * along + -axis.dirZ * side;
+        pz = axis.center[1] + axis.dirZ * along + axis.dirX * side;
+        y0 = height + 0.04;
+        y1 = height + 0.48 + rng() * 0.22;
+      } else {
+        const sideMagnitude = axis.halfWidth * (0.12 + rng() * 0.14);
+        const side = (rng() < 0.5 ? -1 : 1) * sideMagnitude;
+        px = axis.center[0] + axis.dirX * along + -axis.dirZ * side;
+        pz = axis.center[1] + axis.dirZ * along + axis.dirX * side;
+        const slopeFraction = clamp(1 - Math.abs(side) / Math.max(axis.halfWidth, 0.1), 0.35, 0.92);
+        const roofY = height + rise * slopeFraction;
+        y0 = roofY - 0.03;
+        y1 = roofY + 0.36 + rng() * 0.18;
+      }
+      if (!pointInPolygon(px, pz, ring)) continue;
+      pushOrientedBox(solid, px, pz, axis.dirX, axis.dirZ, -axis.dirZ, axis.dirX, size, size, y0, y1, ROOF_DARK, 0.82);
+      pushHorizontalOrientedQuad(solid, px, pz, axis.dirX, axis.dirZ, -axis.dirZ, axis.dirX, size * 1.45, size * 1.45, y1 + 0.025, STONE, 0.88);
+      placed += 1;
+      break;
+    }
+  }
+  return placed;
 }
 
 function pushRoofEquipment(
@@ -535,7 +658,7 @@ function pushChimney(
 ): number {
   const pitched = building.roof === "hipped" || building.roof === "gabled" || building.roof === "custom";
   if (!pitched || building.material !== "brick" || area < 55 || height < 4.2) return 0;
-  if (building.kind === "residential" && rng() < 0.58) return 0;
+  if (rng() < (building.kind === "residential" ? 0.84 : 0.86)) return 0;
   const axis = majorAxis(ring);
   const rise = Math.min(halfWidth * 0.42, height * 0.45, 5.5);
   const sign = rng() < 0.5 ? -1 : 1;
@@ -574,7 +697,7 @@ export function pushBuildingArchitecture(
   height: number,
   options: ArchitectureDetailOptions = {},
 ): ArchitectureDetailSummary {
-  const summary: ArchitectureDetailSummary = { style: null, windows: 0, entrances: 0, chimneys: 0, roofEquipment: 0 };
+  const summary: ArchitectureDetailSummary = { style: null, windows: 0, entrances: 0, chimneys: 0, roofVents: 0, rooftopMassing: 0, roofEquipment: 0 };
   if (ring.length < 3 || height < 2.7) return summary;
   const area = Math.abs(signedArea(ring));
   const halfWidth = approximateHalfWidth(ring);
@@ -598,8 +721,10 @@ export function pushBuildingArchitecture(
   summary.windows = pushWindows(solid, glazing, building, edges, height, style, area, primary, entrance, rng);
   if (!options.skipRoofline) {
     pushRoofline(solid, ring, building, height, style);
+    summary.rooftopMassing = pushRooftopMassing(solid, ring, building, height, area, rng);
     summary.roofEquipment = pushRoofEquipment(solid, ring, building, height, area, rng);
     summary.chimneys = pushChimney(solid, ring, building, height, halfWidth, area, rng);
+    summary.roofVents = pushRoofVents(solid, ring, building, height, halfWidth, area, summary.chimneys > 0, rng);
   }
   return summary;
 }
