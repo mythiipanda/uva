@@ -1,21 +1,25 @@
 import * as THREE from "three";
-import type { Season } from "@/types/game";
+import type { QualityLevel, Season } from "@/types/game";
 import type { WorldSnapshot } from "@/types/world";
 import type { TerrainSampler } from "./terrain-sampler";
 import { AUTUMN_FOLIAGE } from "../materials/palette";
 import { applyStylizedLighting } from "../render/materials";
+import { QUALITY_PROFILES } from "../render/quality";
 import { hashString, mulberry32, pointInPolygon, simplifyRing, valueNoise2 } from "./geo";
 import { axisCoords, lawnAxis } from "./lawn";
 import { polygonArea, samplePolygonUniform } from "./scatter";
 
 export interface GroundCoverSystem {
   group: THREE.Group;
+  updateView(x: number, z: number): void;
+  setQuality(quality: QualityLevel): void;
   setSeason(season: Season): void;
   dispose(): void;
 }
 
 const TUFT_TARGET = 1350;
 const LEAF_TARGET = 720;
+const COVER_DISTANCE_HYSTERESIS = 64;
 
 const scratchMatrix = new THREE.Matrix4();
 const scratchPos = new THREE.Vector3();
@@ -211,13 +215,35 @@ function fillInstances(mesh: THREE.InstancedMesh, entries: CoverEntry[], y: numb
   mesh.instanceMatrix.needsUpdate = true;
 }
 
+function prepareEntries(entries: CoverEntry[]): CoverEntry[] {
+  return entries.sort((a, b) => a.seed - b.seed);
+}
+
+function measureEntries(entries: CoverEntry[]): { x: number; z: number; radius: number } | null {
+  if (entries.length === 0) return null;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const entry of entries) {
+    minX = Math.min(minX, entry.x);
+    maxX = Math.max(maxX, entry.x);
+    minZ = Math.min(minZ, entry.z);
+    maxZ = Math.max(maxZ, entry.z);
+  }
+  const x = (minX + maxX) / 2;
+  const z = (minZ + maxZ) / 2;
+  return { x, z, radius: Math.max(8, Math.hypot(maxX - x, maxZ - z)) };
+}
+
 export function buildGroundCover(world: WorldSnapshot, terrain?: TerrainSampler): GroundCoverSystem {
   const group = new THREE.Group();
   group.name = "ground-cover";
   const disposables: { dispose(): void }[] = [];
 
-  const grassEntries = collectGrassEntries(world);
-  const leafEntries = collectLeafEntries(world);
+  const grassEntries = prepareEntries(collectGrassEntries(world));
+  const leafEntries = prepareEntries(collectLeafEntries(world));
+  const coverBounds = measureEntries([...grassEntries, ...leafEntries]);
 
   const grassGeometry = buildTuftGeometry();
   const grassMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
@@ -242,15 +268,45 @@ export function buildGroundCover(world: WorldSnapshot, terrain?: TerrainSampler)
   disposables.push(leafGeometry, leafMaterial);
 
   let season: Season | null = null;
+  let quality: QualityLevel = "high";
+  let inRange = true;
+  let viewX: number | null = null;
+  let viewZ: number | null = null;
+  const scaledCount = (count: number) => (count === 0 ? 0 : Math.max(1, Math.floor(count * QUALITY_PROFILES[quality].groundCoverDensity)));
+  const applyCounts = () => {
+    grass.count = scaledCount(grassEntries.length);
+    if (season) leaves.count = season === "autumn" ? scaledCount(leafEntries.length) : Math.floor(scaledCount(leafEntries.length) * 0.38);
+  };
+  const applyRange = () => {
+    if (!coverBounds || viewX === null || viewZ === null) {
+      group.visible = inRange;
+      return;
+    }
+    const limit = QUALITY_PROFILES[quality].groundCoverDistance;
+    const d = Math.max(0, Math.hypot(coverBounds.x - viewX, coverBounds.z - viewZ) - coverBounds.radius);
+    inRange = inRange ? d < limit + COVER_DISTANCE_HYSTERESIS : d < limit - COVER_DISTANCE_HYSTERESIS;
+    group.visible = inRange;
+  };
   return {
     group,
+    updateView(x: number, z: number) {
+      viewX = x;
+      viewZ = z;
+      applyRange();
+    },
+    setQuality(next: QualityLevel) {
+      if (quality === next) return;
+      quality = next;
+      applyCounts();
+      applyRange();
+    },
     setSeason(next: Season) {
       if (season === next) return;
       season = next;
       writeInstanceColors(grass, grassEntries, next, false);
       writeInstanceColors(leaves, leafEntries, next, true);
       leaves.visible = next === "autumn" || next === "winter";
-      leaves.count = next === "autumn" ? leafEntries.length : Math.floor(leafEntries.length * 0.38);
+      applyCounts();
     },
     dispose() {
       for (const item of disposables) item.dispose();

@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { QualityLevel, Season } from "@/types/game";
 import { SKY_PRESETS, type SkyPresetName } from "../materials/palette";
 import { ATMOSPHERE_UNIFORMS } from "../render/materials";
+import { QUALITY_PROFILES } from "../render/quality";
 import { mulberry32 } from "./geo";
 
 export interface SkyRigOptions {
@@ -82,6 +83,7 @@ export class SkyRig {
   private readonly center: { x: number; z: number };
   private fog: THREE.FogExp2 | null = null;
   private timeHours = 15;
+  private cloudUpdateElapsed = Number.NEGATIVE_INFINITY;
   private quality: QualityLevel = "high";
   private season: Season = "autumn";
   private shadows: boolean;
@@ -320,16 +322,20 @@ export class SkyRig {
   setQuality(quality: QualityLevel): void {
     if (quality === this.quality) return;
     this.quality = quality;
-    const mapSize = quality === "high" ? 2048 : 1024;
-    if (this.sun.shadow.mapSize.x !== mapSize) {
+    const profile = QUALITY_PROFILES[quality];
+    const mapSize = profile.shadows ? profile.shadows.mapSize : 0;
+    if (mapSize > 0 && this.sun.shadow.mapSize.x !== mapSize) {
       this.sun.shadow.mapSize.set(mapSize, mapSize);
       this.sun.shadow.map?.dispose();
       this.sun.shadow.map = null;
+    } else if (mapSize === 0 && this.sun.shadow.map) {
+      this.sun.shadow.map.dispose();
+      this.sun.shadow.map = null;
     }
     this.applyTimeOfDay();
-    this.clouds.visible = quality !== "low";
-    this.stars.visible = quality !== "low";
-    this.fireflies.visible = quality === "high";
+    this.clouds.visible = profile.clouds;
+    this.stars.visible = profile.stars;
+    this.fireflies.visible = profile.fireflies;
   }
 
   setSeason(season: Season): void {
@@ -344,13 +350,19 @@ export class SkyRig {
   }
 
   update(elapsedSeconds: number): void {
-    this.updateClouds(elapsedSeconds);
+    // Cloud drift is slow enough that a quarter-second cadence is visually
+    // identical while avoiding a full instance-buffer upload every frame.
+    if (this.clouds.visible && elapsedSeconds - this.cloudUpdateElapsed >= 0.24) {
+      this.cloudUpdateElapsed = elapsedSeconds;
+      this.updateClouds(elapsedSeconds);
+    }
     const flicker = 0.6 + 0.4 * Math.sin(elapsedSeconds * 5.3) * Math.sin(elapsedSeconds * 1.7);
     const fireflySeason = this.season === "summer" || this.season === "spring" ? 1 : 0;
     this.firefliesMaterial.opacity = this.sample.night * fireflySeason * 0.85 * flicker;
     this.starsMaterial.opacity = this.sample.night;
-    this.stars.visible = this.quality !== "low" && this.sample.night > 0.02;
-    this.fireflies.visible = this.quality === "high" && this.firefliesMaterial.opacity > 0.03;
+    const profile = QUALITY_PROFILES[this.quality];
+    this.stars.visible = profile.stars && this.sample.night > 0.02;
+    this.fireflies.visible = profile.fireflies && this.firefliesMaterial.opacity > 0.03;
   }
 
   dispose(): void {
@@ -397,7 +409,7 @@ export class SkyRig {
     this.sun.intensity = s.sunIntensity * (0.15 + daylight * 0.85);
     this.sun.color.copy(s.sunColor);
     this.sun.visible = daylight > 0.003;
-    this.sun.castShadow = this.shadows && this.quality !== "low" && daylight > 0.05;
+    this.sun.castShadow = this.shadows && QUALITY_PROFILES[this.quality].shadows !== false && daylight > 0.05;
     this.sun.shadow.needsUpdate = true;
 
     const moonAngle = sunAngle + Math.PI;
@@ -435,6 +447,14 @@ export class SkyRig {
     ATMOSPHERE_UNIFORMS.sunAzimuth.value.set(sunEast / flatSunLength, sunSouth / flatSunLength);
     ATMOSPHERE_UNIFORMS.horizonAway.value.copy(s.fog);
     ATMOSPHERE_UNIFORMS.horizonSun.value.copy(s.horizonSun);
+    ATMOSPHERE_UNIFORMS.sunTint.value.copy(s.sunColor).lerp(this.tmpColorA.setHex(0xfff2dc), 0.18);
+    ATMOSPHERE_UNIFORMS.shadeTint.value.setHex(0x9fb8cf).lerp(s.mid, 0.28).lerp(s.fog, s.night * 0.22);
+    ATMOSPHERE_UNIFORMS.bounceTint.value.setHex(0xb98a5e).lerp(s.horizonSun, 0.24 + daylight * 0.12);
+    const lowSunAmount = clamp01(1 - Math.max(0, elevation) / 0.52);
+    const sunPresence = smoothstep(clamp01(Math.max(0, elevation) / 0.06));
+    const goldenAmount = sunPresence * lowSunAmount;
+    ATMOSPHERE_UNIFORMS.goldenAmount.value = goldenAmount;
+    ATMOSPHERE_UNIFORMS.nightAmount.value = s.night;
     ATMOSPHERE_UNIFORMS.fogMax.value = s.fogMax;
     ATMOSPHERE_UNIFORMS.fogDesat.value = 0.17 - s.night * 0.09;
     const visibilityDistance = Math.max(900, this.fogFar * 1.5 + this.fogNear * 0.25);

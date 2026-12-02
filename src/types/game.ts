@@ -4,6 +4,17 @@ export type AppMode = "boot" | "menu" | "playing" | "paused" | "customizing" | "
 export type MovementMode = "grounded" | "jumping" | "gliding" | "grappling" | "riding" | "mantling";
 export type Season = "spring" | "summer" | "autumn" | "winter";
 export type QualityLevel = "low" | "medium" | "high";
+export type QualityPreference = QualityLevel | "auto";
+export type QualityChangeReason = "manual" | "device-profile" | "performance-pressure" | "headroom-recovered";
+
+export interface QualityStatus {
+  preference: QualityPreference;
+  activeLevel: QualityLevel;
+  deviceCeiling: QualityLevel;
+  resolutionScale: number;
+  averageFrameMs: number;
+  reason: QualityChangeReason;
+}
 export type NetworkStatus = "offline" | "connecting" | "online" | "degraded";
 
 export interface PlayerCustomization {
@@ -45,7 +56,7 @@ export interface QuestProgress {
 }
 
 export interface GameSettings {
-  quality: QualityLevel;
+  qualityPreference: QualityPreference;
   season: Season;
   timeOfDay: "live" | "dawn" | "day" | "sunset" | "night";
   sound: boolean;

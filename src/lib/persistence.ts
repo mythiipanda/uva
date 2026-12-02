@@ -1,12 +1,13 @@
 import type {
   GameSettings,
   PlayerCustomization,
-  QualityLevel,
+  QualityPreference,
   Season,
 } from "@/types/game";
+import { DEFAULT_CUSTOMIZATION, defaultSettings } from "./interface";
 
 export const INTERFACE_STORAGE_KEY = "uva-simulator:interface";
-export const INTERFACE_STORAGE_VERSION = 1;
+export const INTERFACE_STORAGE_VERSION = 2;
 
 export interface PersistedSlice {
   settings: GameSettings;
@@ -15,7 +16,7 @@ export interface PersistedSlice {
   foundMarks: string[];
 }
 
-const QUALITIES: QualityLevel[] = ["low", "medium", "high"];
+const QUALITY_PREFERENCES: QualityPreference[] = ["auto", "low", "medium", "high"];
 const SEASONS: Season[] = ["spring", "summer", "autumn", "winter"];
 const TIMES: GameSettings["timeOfDay"][] = ["live", "dawn", "day", "sunset", "night"];
 const HATS: PlayerCustomization["hat"][] = ["none", "cap", "beanie", "cavalier"];
@@ -36,7 +37,9 @@ function stringList(value: unknown): string[] {
 function parseSettings(raw: unknown): GameSettings | undefined {
   if (!isRecord(raw)) return undefined;
   return {
-    quality: QUALITIES.includes(raw.quality as QualityLevel) ? (raw.quality as QualityLevel) : "high",
+    qualityPreference: QUALITY_PREFERENCES.includes(raw.qualityPreference as QualityPreference)
+      ? (raw.qualityPreference as QualityPreference)
+      : "auto",
     season: SEASONS.includes(raw.season as Season) ? (raw.season as Season) : "autumn",
     timeOfDay: TIMES.includes(raw.timeOfDay as GameSettings["timeOfDay"])
       ? (raw.timeOfDay as GameSettings["timeOfDay"])
@@ -73,6 +76,25 @@ export function parsePersistedSlice(raw: unknown): Partial<PersistedSlice> {
   if (Array.isArray(raw.discoveredLandmarks)) out.discoveredLandmarks = stringList(raw.discoveredLandmarks);
   if (Array.isArray(raw.foundMarks)) out.foundMarks = stringList(raw.foundMarks);
   return out;
+}
+
+function renameV1QualitySetting(raw: unknown): unknown {
+  if (!isRecord(raw) || !isRecord(raw.settings)) return raw;
+  if ("qualityPreference" in raw.settings || !("quality" in raw.settings)) return raw;
+  const settings: Record<string, unknown> = { ...raw.settings, qualityPreference: raw.settings.quality };
+  delete settings.quality;
+  return { ...raw, settings };
+}
+
+export function migratePersistedSlice(raw: unknown, version: number): PersistedSlice {
+  const renamed = version < INTERFACE_STORAGE_VERSION ? renameV1QualitySetting(raw) : raw;
+  const parsed = parsePersistedSlice(renamed);
+  return {
+    settings: parsed.settings ?? defaultSettings(),
+    customization: parsed.customization ?? DEFAULT_CUSTOMIZATION,
+    discoveredLandmarks: parsed.discoveredLandmarks ?? [],
+    foundMarks: parsed.foundMarks ?? [],
+  };
 }
 
 export function serializePersistedSlice(slice: PersistedSlice): string {

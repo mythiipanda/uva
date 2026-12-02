@@ -36,7 +36,7 @@ vi.mock("@/game/core/GameEngine", () => ({
         movementMode: "grounded",
         player: { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, movementMode: "grounded", animation: "idle" },
         settings: {
-          quality: "high",
+          qualityPreference: "auto",
           season: "autumn",
           timeOfDay: "day",
           sound: true,

@@ -1,17 +1,21 @@
 import * as THREE from "three";
-import type { Season } from "@/types/game";
+import type { QualityLevel, Season } from "@/types/game";
 import type { WorldSnapshot } from "@/types/world";
 import { AUTUMN_FOLIAGE, BENCH_WOOD, LAMP_DARK, SEASON_TINTS, TREE_TRUNK } from "../materials/palette";
 import { applyStylizedLighting } from "../render/materials";
+import { QUALITY_PROFILES } from "../render/quality";
 import { mergeStaticGeometries } from "../render/merge";
 import { buildGroundCover } from "./groundCover";
 import { hashString, mulberry32, valueNoise2 } from "./geo";
+import { axisCoords, lawnAxis } from "./lawn";
 import type { TerrainSampler } from "./terrain-sampler";
 
 export interface VegetationSystem {
   group: THREE.Group;
-  /** Re-evaluates per-cell tree LOD against a world-space view position. */
-  updateView(x: number, z: number): void;
+  /** Re-evaluates per-cell tree LOD against a world-space view position.
+   * Returns true when visibility changed enough to require a shadow rebake. */
+  updateView(x: number, z: number): boolean;
+  setQuality(quality: QualityLevel): void;
   setSeason(season: Season): void;
   setNight(night: boolean): void;
   dispose(): void;
@@ -40,19 +44,21 @@ const AUTUMN_RAMP = [
 
 /** Spatial cell size for chunked tree instancing; enables real frustum culling. */
 const TREE_CELL_SIZE = 256;
-/** Nearest-distance thresholds (m) for tree LOD bands, with hysteresis margin. */
-const TREE_NEAR_DISTANCE = 380;
-const TREE_MID_DISTANCE = 640;
+/** Hysteresis margin (m) shared by the three tree LOD bands. */
 const TREE_BAND_HYSTERESIS = 48;
+
+type TreeBand = 0 | 1 | 2 | 3;
 
 interface TreeCell {
   x: number;
   z: number;
   radius: number;
-  band: 0 | 1 | 2;
+  band: TreeBand;
+  visibleCount: number;
   trees: TreePoint[];
   trunks: THREE.InstancedMesh;
   canopies: THREE.InstancedMesh;
+  farCanopies: THREE.InstancedMesh;
 }
 
 function weldCanopyGeometry(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -155,6 +161,21 @@ export function buildCanopyGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
+/** Single broad crown mass for distant trees. It intentionally shares the
+ * detailed canopy material and instance colors so the LOD handoff preserves
+ * the autumn palette and light direction instead of turning into billboard
+ * noise. */
+export function buildFarCanopyGeometry(): THREE.BufferGeometry {
+  const primitive = new THREE.IcosahedronGeometry(1, 0);
+  const welded = weldCanopyGeometry(primitive);
+  primitive.dispose();
+  const geometry = jitterCanopy(welded, 17.3, 0.13);
+  geometry.scale(1.72, 0.92, 1.28);
+  geometry.translate(0.02, 4.28, -0.03);
+  paintCanopyGeometry(geometry);
+  return geometry;
+}
+
 function cylinderBetween(
   ax: number,
   ay: number,
@@ -232,8 +253,10 @@ function writeCanopyColors(cell: TreeCell, season: Season): void {
   for (let i = 0; i < cell.trees.length; i += 1) {
     canopyColor(cell.trees[i]!, season, scratchColor);
     cell.canopies.setColorAt(i, scratchColor);
+    cell.farCanopies.setColorAt(i, scratchColor);
   }
   if (cell.canopies.instanceColor) cell.canopies.instanceColor.needsUpdate = true;
+  if (cell.farCanopies.instanceColor) cell.farCanopies.instanceColor.needsUpdate = true;
 }
 
 function buildTreeDensity(trees: TreePoint[]): Map<string, number> {
@@ -258,12 +281,19 @@ function buildTreeDensity(trees: TreePoint[]): Map<string, number> {
   return density;
 }
 
+function centralGroundsPriority(tree: TreePoint, axis: ReturnType<typeof lawnAxis>): number {
+  if (!axis) return Math.hypot(tree.position[0], tree.position[1]) < 520 ? 1 : 0;
+  const c = axisCoords(axis, tree.position[0], tree.position[1]);
+  return c.t > -85 && c.t < axis.length + 145 && Math.abs(c.l) < 142 ? 1 : 0;
+}
+
 export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler): VegetationSystem {
   const group = new THREE.Group();
   group.name = "vegetation";
   const disposables: { dispose(): void }[] = [];
 
   const trees = world.points.filter((p) => p.kind === "tree");
+  const axis = lawnAxis(world);
   const treeDensity = buildTreeDensity(trees);
   const lamps = world.points.filter((p) => p.kind === "lamp");
   const benches = world.points.filter((p) => p.kind === "bench");
@@ -285,7 +315,8 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
 
     const trunkGeometry = buildTrunkGeometry();
     const canopyGeometry = buildCanopyGeometry();
-    disposables.push(trunkGeometry, canopyGeometry);
+    const farCanopyGeometry = buildFarCanopyGeometry();
+    disposables.push(trunkGeometry, canopyGeometry, farCanopyGeometry);
 
     const trunkMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff });
     const canopyMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -293,11 +324,25 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
     applyStylizedLighting(canopyMaterial);
     disposables.push(trunkMaterial, canopyMaterial);
 
-    for (const [key, cellTrees] of byCell) {
+    for (const [key, unorderedTrees] of byCell) {
+      // Stable priority order: Central Grounds trees first, deterministic
+      // hashes elsewhere. Low quality therefore feathers peripheral woodland
+      // rather than deleting the Lawn's designed autumn composition.
+      const indexedTrees = unorderedTrees.map((tree, index) => ({ tree, index }));
+      indexedTrees.sort((a, b) => {
+        const coreA = centralGroundsPriority(a.tree, axis);
+        const coreB = centralGroundsPriority(b.tree, axis);
+        if (coreA !== coreB) return coreB - coreA;
+        if (coreA) return a.index - b.index;
+        return hashString(a.tree.id) - hashString(b.tree.id);
+      });
+      const cellTrees = indexedTrees.map((entry) => entry.tree);
       const trunks = new THREE.InstancedMesh(trunkGeometry, trunkMaterial, cellTrees.length);
       const canopies = new THREE.InstancedMesh(canopyGeometry, canopyMaterial, cellTrees.length);
+      const farCanopies = new THREE.InstancedMesh(farCanopyGeometry, canopyMaterial, cellTrees.length);
       trunks.name = `tree-trunks-${key}`;
       canopies.name = `tree-canopies-${key}`;
+      farCanopies.name = `tree-far-canopies-${key}`;
       trunks.castShadow = true;
       canopies.castShadow = true;
 
@@ -336,8 +381,10 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
         scratchScale.set(canopyX, canopyHeightScale, canopyZ);
         scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
         canopies.setMatrixAt(i, scratchMatrix);
+        farCanopies.setMatrixAt(i, scratchMatrix);
         canopyColor(tree, "summer", scratchColor);
         canopies.setColorAt(i, scratchColor);
+        farCanopies.setColorAt(i, scratchColor);
       }
       cx /= cellTrees.length;
       cz /= cellTrees.length;
@@ -347,10 +394,21 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
       }
       trunks.instanceMatrix.needsUpdate = true;
       canopies.instanceMatrix.needsUpdate = true;
+      farCanopies.instanceMatrix.needsUpdate = true;
       if (trunks.instanceColor) trunks.instanceColor.needsUpdate = true;
       if (canopies.instanceColor) canopies.instanceColor.needsUpdate = true;
-      group.add(trunks, canopies);
-      treeCells.push({ x: cx, z: cz, radius, band: 0, trees: cellTrees, trunks, canopies });
+      if (farCanopies.instanceColor) farCanopies.instanceColor.needsUpdate = true;
+      // Instances use world-space matrices, so assign explicit cell bounds for
+      // useful frustum culling of each independent batch.
+      const bounds = new THREE.Sphere(new THREE.Vector3(cx, 5, cz), radius + 13);
+      trunks.boundingSphere = bounds.clone();
+      canopies.boundingSphere = bounds.clone();
+      farCanopies.boundingSphere = bounds;
+      trunks.frustumCulled = true;
+      canopies.frustumCulled = true;
+      farCanopies.frustumCulled = true;
+      group.add(trunks, canopies, farCanopies);
+      treeCells.push({ x: cx, z: cz, radius, band: 0, visibleCount: cellTrees.length, trees: cellTrees, trunks, canopies, farCanopies });
     }
   }
 
@@ -422,29 +480,84 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
   const groundCover = buildGroundCover(world, terrain);
   group.add(groundCover.group);
 
+  let viewX: number | null = null;
+  let viewZ: number | null = null;
+  let quality: QualityLevel = "high";
+  function distances() {
+    return QUALITY_PROFILES[quality];
+  }
+
+  function desiredBand(d: number): TreeBand {
+    const profile = distances();
+    return d < profile.vegetationNearDistance ? 0 : d < profile.vegetationMidDistance ? 1 : d < profile.vegetationFarDistance ? 2 : 3;
+  }
+
   function applyTreeCell(cell: TreeCell): void {
+    const density = distances().vegetationDensity;
+    const visibleCount = density >= 1 ? cell.trees.length : Math.max(1, Math.ceil(cell.trees.length * density));
+    if (cell.visibleCount !== visibleCount) {
+      cell.visibleCount = visibleCount;
+      cell.trunks.count = visibleCount;
+      cell.canopies.count = visibleCount;
+      cell.farCanopies.count = visibleCount;
+    }
     cell.trunks.visible = cell.band === 0;
     cell.canopies.visible = canopiesAllowed && cell.band < 2;
+    // Winter strips leaves from the mid tier, but a sparse distant winter mass
+    // still gives the eye terrain-scale cover without imitating green foliage.
+    cell.farCanopies.visible = cell.band === 2;
+  }
+
+  function updateAllTreeCells(): boolean {
+    let changed = false;
+    for (const cell of treeCells) {
+      const trunksVisible = cell.trunks.visible;
+      const canopiesVisible = cell.canopies.visible;
+      const farVisible = cell.farCanopies.visible;
+      const count = cell.visibleCount;
+      applyTreeCell(cell);
+      changed ||= trunksVisible !== cell.trunks.visible || canopiesVisible !== cell.canopies.visible || farVisible !== cell.farCanopies.visible || count !== cell.visibleCount;
+    }
+    return changed;
   }
 
   let season: Season = "summer";
   return {
     group,
     updateView(x: number, z: number) {
+      viewX = x;
+      viewZ = z;
+      groundCover.updateView(x, z);
+      let changed = false;
       for (const cell of treeCells) {
         const d = Math.max(0, Math.hypot(cell.x - x, cell.z - z) - cell.radius);
         const keep =
           cell.band === 0
-            ? d < TREE_NEAR_DISTANCE + TREE_BAND_HYSTERESIS
+            ? d < distances().vegetationNearDistance + TREE_BAND_HYSTERESIS
             : cell.band === 1
-              ? d >= TREE_NEAR_DISTANCE - TREE_BAND_HYSTERESIS && d < TREE_MID_DISTANCE + TREE_BAND_HYSTERESIS
-              : d >= TREE_MID_DISTANCE - TREE_BAND_HYSTERESIS;
-        const band: 0 | 1 | 2 = keep ? cell.band : d < TREE_NEAR_DISTANCE ? 0 : d < TREE_MID_DISTANCE ? 1 : 2;
+              ? d >= distances().vegetationNearDistance - TREE_BAND_HYSTERESIS && d < distances().vegetationMidDistance + TREE_BAND_HYSTERESIS
+              : cell.band === 2
+                ? d >= distances().vegetationMidDistance - TREE_BAND_HYSTERESIS && d < distances().vegetationFarDistance + TREE_BAND_HYSTERESIS
+                : d >= distances().vegetationFarDistance - TREE_BAND_HYSTERESIS;
+        const band: TreeBand = keep ? cell.band : desiredBand(d);
         if (band !== cell.band) {
           cell.band = band;
           applyTreeCell(cell);
+          changed = true;
         }
       }
+      return changed;
+    },
+    setQuality(next: QualityLevel) {
+      if (next === quality) return;
+      quality = next;
+      if (viewX !== null && viewZ !== null) {
+        for (const cell of treeCells) {
+          cell.band = desiredBand(Math.max(0, Math.hypot(cell.x - viewX, cell.z - viewZ) - cell.radius));
+        }
+      }
+      updateAllTreeCells();
+      groundCover.setQuality(next);
     },
     setSeason(next: Season) {
       if (next === season) {
@@ -454,7 +567,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
       season = next;
       for (const cell of treeCells) writeCanopyColors(cell, season);
       canopiesAllowed = next !== "winter";
-      for (const cell of treeCells) applyTreeCell(cell);
+      updateAllTreeCells();
       groundCover.setSeason(next);
     },
     setNight(night: boolean) {

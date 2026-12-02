@@ -15,6 +15,7 @@ import {
 import {
   INTERFACE_STORAGE_KEY,
   INTERFACE_STORAGE_VERSION,
+  migratePersistedSlice,
   parsePersistedSlice,
   type PersistedSlice,
 } from "./persistence";
@@ -294,6 +295,7 @@ export const useInterfaceStore = create<InterfaceState>()(
         discoveredLandmarks: state.discoveredLandmarks,
         foundMarks: state.foundMarks,
       }),
+      migrate: migratePersistedSlice,
       merge: (persisted, current) => ({
         ...current,
         ...parsePersistedSlice(persisted),

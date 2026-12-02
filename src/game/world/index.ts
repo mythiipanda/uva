@@ -96,7 +96,10 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
   const initialSeason = options.season ?? "summer";
   vegetation.setSeason(initialSeason);
   sky.setSeason(initialSeason);
-  if (options.quality) sky.setQuality(options.quality);
+  if (options.quality) {
+    sky.setQuality(options.quality);
+    vegetation.setQuality(options.quality);
+  }
   vegetation.setNight(sky.nightAmount > 0.5);
   materials.window.emissiveIntensity = sky.nightAmount;
 
@@ -130,7 +133,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
       if (disposed) return;
       if (cameraX !== undefined && cameraZ !== undefined) {
         terrain.updateView(cameraX, cameraZ);
-        vegetation.updateView(cameraX, cameraZ);
+        if (vegetation.updateView(cameraX, cameraZ)) sky.refreshShadows();
         for (const cell of windowCells) {
           const d = Math.max(0, Math.hypot(cell.x - cameraX, cell.z - cameraZ) - cellRadius);
           const near = cell.near ? d < WINDOW_CULL_DISTANCE + WINDOW_CULL_HYSTERESIS : d < WINDOW_CULL_DISTANCE;
@@ -143,6 +146,8 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
       if (nextQuality !== quality) {
         quality = nextQuality;
         sky.setQuality(quality);
+        vegetation.setQuality(quality);
+        sky.refreshShadows();
       }
       if (nextSeason !== season) {
         season = nextSeason;

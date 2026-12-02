@@ -16,9 +16,14 @@ export const ATMOSPHERE_UNIFORMS = {
   horizonAway: { value: new THREE.Color(0xb7c9d2) },
   horizonSun: { value: new THREE.Color(0xd8c8aa) },
   sunAzimuth: { value: new THREE.Vector2(0, 1) },
+  sunTint: { value: new THREE.Color(0xffedd0) },
+  shadeTint: { value: new THREE.Color(0x9fb8cf) },
+  bounceTint: { value: new THREE.Color(0xb98a5e) },
   fogDensity: { value: 0.00042 },
   fogMax: { value: 0.8 },
   fogDesat: { value: 0.16 },
+  goldenAmount: { value: 0 },
+  nightAmount: { value: 0 },
 };
 
 const LAMBERT_OUTGOING = "vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;";
@@ -50,8 +55,18 @@ void RE_IndirectDiffuse_Lambert( const in vec3 irradiance, const in vec3 geometr
 `;
 
 const STYLIZED_OUTGOING = /* glsl */ `
-vec3 uvaLit = reflectedLight.directDiffuse * 1.03 + reflectedLight.indirectDiffuse;
+vec3 uvaWorldNormal = normalize(vUvaWorldNormal);
+float uvaUpAmount = clamp(uvaWorldNormal.y * 0.5 + 0.5, 0.0, 1.0);
+vec3 uvaIndirectTint = mix(uvaBounceTint, uvaShadeTint, uvaUpAmount);
+uvaIndirectTint = mix(vec3(1.0), uvaIndirectTint, 0.34 + uvaNightAmount * 0.12);
+vec3 uvaDirectTint = mix(vec3(1.0), uvaSunTint, 0.18 + uvaGoldenAmount * 0.2);
+vec3 uvaDirect = reflectedLight.directDiffuse * uvaDirectTint * (1.02 + uvaGoldenAmount * 0.08);
+vec3 uvaIndirect = reflectedLight.indirectDiffuse * uvaIndirectTint;
 vec3 uvaAlbedo = max(diffuseColor.rgb, vec3(0.0));
+float uvaIndirectLum = dot(uvaIndirect, vec3(0.2126, 0.7152, 0.0722));
+float uvaBounceMask = pow(clamp(1.0 - abs(uvaWorldNormal.y), 0.0, 1.0), 1.6);
+uvaIndirect += uvaAlbedo * uvaBounceTint * uvaIndirectLum * uvaBounceMask * (0.2 + uvaGoldenAmount * 0.22);
+vec3 uvaLit = uvaDirect + uvaIndirect;
 float uvaAlbedoLum = max(dot(uvaAlbedo, vec3(0.2126, 0.7152, 0.0722)), 0.045);
 vec3 uvaAlbedoHue = uvaAlbedo / uvaAlbedoLum;
 float uvaLitLum = dot(uvaLit, vec3(0.2126, 0.7152, 0.0722));
@@ -88,11 +103,30 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial): void
     shader.uniforms.uvaHorizonAway = ATMOSPHERE_UNIFORMS.horizonAway;
     shader.uniforms.uvaHorizonSun = ATMOSPHERE_UNIFORMS.horizonSun;
     shader.uniforms.uvaSunAzimuth = ATMOSPHERE_UNIFORMS.sunAzimuth;
+    shader.uniforms.uvaSunTint = ATMOSPHERE_UNIFORMS.sunTint;
+    shader.uniforms.uvaShadeTint = ATMOSPHERE_UNIFORMS.shadeTint;
+    shader.uniforms.uvaBounceTint = ATMOSPHERE_UNIFORMS.bounceTint;
     shader.uniforms.uvaFogDensity = ATMOSPHERE_UNIFORMS.fogDensity;
     shader.uniforms.uvaFogMax = ATMOSPHERE_UNIFORMS.fogMax;
     shader.uniforms.uvaFogDesat = ATMOSPHERE_UNIFORMS.fogDesat;
+    shader.uniforms.uvaGoldenAmount = ATMOSPHERE_UNIFORMS.goldenAmount;
+    shader.uniforms.uvaNightAmount = ATMOSPHERE_UNIFORMS.nightAmount;
     shader.vertexShader = shader.vertexShader
-      .replace("#define LAMBERT", "#define LAMBERT\nvarying vec3 vUvaWorldPosition;")
+      .replace("#define LAMBERT", "#define LAMBERT\nvarying vec3 vUvaWorldPosition;\nvarying vec3 vUvaWorldNormal;")
+      .replace(
+        "#include <defaultnormal_vertex>",
+        `#include <defaultnormal_vertex>
+        {
+          vec3 uvaObjectNormal = objectNormal;
+          #ifdef USE_BATCHING
+            uvaObjectNormal = mat3(batchingMatrix) * uvaObjectNormal;
+          #endif
+          #ifdef USE_INSTANCING
+            uvaObjectNormal = mat3(instanceMatrix) * uvaObjectNormal;
+          #endif
+          vUvaWorldNormal = normalize(mat3(modelMatrix) * uvaObjectNormal);
+        }`,
+      )
       .replace(
         "#include <project_vertex>",
         `#include <project_vertex>
@@ -113,18 +147,24 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial): void
         "#define LAMBERT",
         `#define LAMBERT
         varying vec3 vUvaWorldPosition;
+        varying vec3 vUvaWorldNormal;
         uniform vec3 uvaHorizonAway;
         uniform vec3 uvaHorizonSun;
         uniform vec2 uvaSunAzimuth;
+        uniform vec3 uvaSunTint;
+        uniform vec3 uvaShadeTint;
+        uniform vec3 uvaBounceTint;
         uniform float uvaFogDensity;
         uniform float uvaFogMax;
-        uniform float uvaFogDesat;`,
+        uniform float uvaFogDesat;
+        uniform float uvaGoldenAmount;
+        uniform float uvaNightAmount;`,
       )
       .replace(LAMBERT_PARS_INCLUDE, TWO_TONE_LAMBERT_PARS)
       .replace(LAMBERT_OUTGOING, STYLIZED_OUTGOING)
       .replace(FOG_INCLUDE, ATMOSPHERIC_FOG);
   };
-  material.customProgramCacheKey = () => "uva-stylized-lambert-v2";
+  material.customProgramCacheKey = () => "uva-stylized-lambert-v3";
 }
 
 function applyWaterShimmer(material: THREE.MeshLambertMaterial, waterTime: { value: number }): void {
@@ -153,7 +193,7 @@ function applyWaterShimmer(material: THREE.MeshLambertMaterial, waterTime: { val
         #include <envmap_fragment>`,
       );
   };
-  material.customProgramCacheKey = () => "uva-stylized-water-v2";
+  material.customProgramCacheKey = () => "uva-stylized-water-v3";
 }
 
 export function createWorldMaterials(): WorldMaterials {

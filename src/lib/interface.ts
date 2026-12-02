@@ -4,7 +4,7 @@ import type {
   GameSnapshot,
   PlayerCustomization,
   Season,
-  QualityLevel,
+  QualityPreference,
 } from "@/types/game";
 
 export type EmoteKind = "wave" | "cheer" | "dance" | "point";
@@ -168,7 +168,8 @@ export const SEASON_LABEL: Record<Season, string> = {
   winter: "Winter",
 };
 
-export const QUALITY_LABEL: Record<QualityLevel, string> = {
+export const QUALITY_LABEL: Record<QualityPreference, string> = {
+  auto: "Auto",
   low: "Low",
   medium: "Balanced",
   high: "High",
@@ -188,7 +189,7 @@ export function defaultSettings(): GameSettings {
     typeof window.matchMedia === "function" &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   return {
-    quality: "high",
+    qualityPreference: "auto",
     season: "autumn",
     timeOfDay: "day",
     sound: true,

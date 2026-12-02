@@ -18,7 +18,7 @@ function snapshot(patch: Partial<GameSnapshot> = {}): GameSnapshot {
       animation: "idle",
     },
     settings: {
-      quality: "high",
+      qualityPreference: "auto",
       season: "autumn",
       timeOfDay: "day",
       sound: true,
@@ -59,12 +59,12 @@ describe("parsePersistedSlice", () => {
 
   it("keeps valid fields and normalises invalid ones", () => {
     const parsed = parsePersistedSlice({
-      settings: { quality: "ultra", season: "winter", timeOfDay: "night", sound: false },
+      settings: { qualityPreference: "ultra", season: "winter", timeOfDay: "night", sound: false },
       customization: { displayName: "  ", hat: "sombrero", shirtColor: "#E57200" },
       discoveredLandmarks: ["rotunda", 7, "beta-bridge"],
     });
     expect(parsed.settings?.season).toBe("winter");
-    expect(parsed.settings?.quality).toBe("high");
+    expect(parsed.settings?.qualityPreference).toBe("auto");
     expect(parsed.settings?.sound).toBe(false);
     expect(parsed.customization?.displayName).toBe("Wahoo");
     expect(parsed.customization?.hat).toBe("cap");

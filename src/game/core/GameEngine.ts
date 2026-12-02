@@ -17,12 +17,13 @@ import {
   type RealtimeConnectionStatus,
 } from "@/game/net";
 import { createBlobShadows, type BlobShadows } from "@/game/render/blobShadow";
+import { createAdaptiveQualityGovernor, QUALITY_PROFILES, type AdaptiveQualityGovernor } from "@/game/render/quality";
 import { createGameplayRuntime, type GameplayRuntime } from "./gameplay";
 import { createRemotePlayerManager, type RemotePlayerManager } from "./remote-players";
 import type { CollisionSystem, InputFrame } from "@/game/core/systems";
 import type { InterfaceCommand } from "@/lib/interface";
 import { loadWorldData } from "@/lib/world-data";
-import type { AppMode, GameEvent, GameSettings, GameSnapshot, PlayerCustomization } from "@/types/game";
+import type { AppMode, GameEvent, GameSettings, GameSnapshot, PlayerCustomization, QualityStatus } from "@/types/game";
 import type { WorldSnapshot } from "@/types/world";
 
 export type GameEventListener = (event: GameEvent) => void;
@@ -176,9 +177,10 @@ export class GameEngine {
   private netDetach: (() => void) | null = null;
   private netStatus: RealtimeConnectionStatus = "offline";
   private remotePlayers: RemotePlayerManager | null = null;
+  private readonly qualityGovernor: AdaptiveQualityGovernor = createAdaptiveQualityGovernor();
 
   private settings: GameSettings = {
-    quality: "high",
+    qualityPreference: "auto",
     season: "autumn",
     timeOfDay: "sunset",
     sound: true,
@@ -209,6 +211,7 @@ export class GameEngine {
     renderer.shadowMap.needsUpdate = true;
     this.container.appendChild(renderer.domElement);
     this.renderer = renderer;
+    this.applyQualityToRenderer();
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(UVA_BLUE);
@@ -318,6 +321,7 @@ export class GameEngine {
 
   updateSettings(patch: Partial<GameSettings>): void {
     this.settings = { ...this.settings, ...patch };
+    if (patch.qualityPreference !== undefined) this.qualityGovernor.setPreference(patch.qualityPreference);
     this.applySettings();
   }
 
@@ -529,6 +533,7 @@ export class GameEngine {
         setViewpoint: (viewpoint: { position: { x: number; z: number }; yaw?: number }) => boolean;
         getWorldInfo: () => { parseMs: number; loadMs: number; bytes: number; buildings: number; landmarks: number };
         getRendererInfo: () => { calls: number; triangles: number; geometries: number; textures: number; programs: number };
+        getQualityStatus: () => Readonly<QualityStatus>;
         getPlayer: () => { x: number; y: number; z: number; yaw: number } | null;
       };
     };
@@ -549,6 +554,7 @@ export class GameEngine {
         textures: this.renderer?.info.memory.textures ?? 0,
         programs: this.renderer?.info.programs?.length ?? 0,
       }),
+      getQualityStatus: () => ({ ...this.qualityGovernor.status }),
       getPlayer: () => {
         if (!this.controller) return null;
         const { x, y, z, yaw } = this.controller.transform;
@@ -597,10 +603,11 @@ export class GameEngine {
       await this.waitForPresentedFrames(3, 800);
       if (this.disposed || !this.scene) return;
 
+      const initialQuality = this.qualityGovernor.activeLevel;
       const render = createWorldRenderer(world, {
         scene: this.scene,
-        shadows: this.settings.quality !== "low",
-        quality: this.settings.quality,
+        shadows: QUALITY_PROFILES[initialQuality].shadows !== false,
+        quality: initialQuality,
         season: this.settings.season,
         timeOfDay: this.timeOfDayHours(),
         chunkSize: 128,
@@ -633,12 +640,17 @@ export class GameEngine {
     this.rig?.setFirstPerson(this.settings.firstPerson);
     this.rig?.setReducedMotion(this.settings.reducedMotion);
     this.avatar?.setFirstPerson(this.settings.firstPerson);
-    if (this.renderer) {
-      const cap = this.settings.quality === "high" ? 2 : this.settings.quality === "medium" ? 1.5 : 1;
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, cap));
-      this.renderer.shadowMap.enabled = this.settings.quality !== "low";
-      this.renderer.shadowMap.needsUpdate = true;
-    }
+    if (this.renderer) this.applyQualityToRenderer();
+  }
+
+  private applyQualityToRenderer(): void {
+    if (!this.renderer) return;
+    const status = this.qualityGovernor.status;
+    const profile = QUALITY_PROFILES[status.activeLevel];
+    const ratio = Math.min(window.devicePixelRatio, profile.pixelRatioCap) * status.resolutionScale;
+    this.renderer.setPixelRatio(Math.max(0.55, ratio));
+    this.renderer.shadowMap.enabled = profile.shadows !== false;
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   private timeOfDayHours(): number {
@@ -909,7 +921,8 @@ export class GameEngine {
 
   private loop = (): void => {
     if (this.disposed || !this.renderer || !this.scene || !this.camera) return;
-    const dt = Math.min(this.clock.getDelta(), 0.05);
+    const rawDt = this.clock.getDelta();
+    const dt = Math.min(rawDt, 0.05);
     const simulationDt = this.mode === "paused" ? 0 : dt;
     const elapsed = this.clock.elapsedTime;
     const collision = this.systems?.collision ?? this.fallbackCollision;
@@ -975,8 +988,11 @@ export class GameEngine {
     if (this.rig && this.controller) {
       this.rig.update(dt, this.controller.transform, collision, this.controller.state);
     }
+    if (this.mode === "playing" && this.systems && rawDt > 0 && this.qualityGovernor.update(rawDt * 1000, rawDt * 1000)) {
+      this.applyQualityToRenderer();
+    }
     if (this.systems) {
-      this.systems.render.update(elapsed, this.settings.quality, this.settings.season, this.camera.position.x, this.camera.position.z);
+      this.systems.render.update(elapsed, this.qualityGovernor.activeLevel, this.settings.season, this.camera.position.x, this.camera.position.z);
     }
 
     // Adaptive shadow refresh: the sun's shadow map is baked on demand and

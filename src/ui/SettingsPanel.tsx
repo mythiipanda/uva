@@ -9,7 +9,7 @@ import {
   Sunset,
   Timer,
 } from "lucide-react";
-import type { QualityLevel, Season } from "@/types/game";
+import type { QualityPreference, Season } from "@/types/game";
 import { useInterface } from "@/lib/context";
 import { QUALITY_LABEL, SEASON_LABEL, TIME_LABEL } from "@/lib/interface";
 import { useInterfaceStore } from "@/lib/store";
@@ -41,12 +41,12 @@ export function SettingsPanel() {
 
   return (
     <PanelChrome title="Settings" onClose={closeOverlay}>
-      <Row label="Quality" hint="Render detail">
-        <Segmented<QualityLevel>
+      <Row label="Quality" hint="Auto adapts detail for smooth motion">
+        <Segmented<QualityPreference>
           ariaLabel="Render quality"
-          value={settings.quality}
-          onChange={(quality) => patch({ quality })}
-          options={(["low", "medium", "high"] as const).map((q) => ({
+          value={settings.qualityPreference}
+          onChange={(qualityPreference) => patch({ qualityPreference })}
+          options={(["auto", "low", "medium", "high"] as const).map((q) => ({
             value: q,
             label: QUALITY_LABEL[q],
           }))}
