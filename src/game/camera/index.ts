@@ -1,2 +1,2 @@
 export { createCameraRig } from "./CameraRig";
-export type { CameraRig, CameraRigOptions } from "./CameraRig";
+export type { CameraKinematics, CameraRig, CameraRigOptions } from "./CameraRig";

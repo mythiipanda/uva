@@ -13,6 +13,7 @@ export interface KeyboardMouseInputOptions {
   bindings?: Partial<InputBindings>;
   preventGameKeys?: boolean;
   dragToLook?: boolean;
+  pointerLockOnClick?: boolean;
 }
 
 function isTypingTarget(): boolean {
@@ -26,6 +27,7 @@ export class KeyboardMouseInput {
   private readonly bindings: InputBindings;
   private readonly preventGameKeys: boolean;
   private readonly dragToLook: boolean;
+  private readonly pointerLockOnClick: boolean;
   private readonly boundCodes: Set<string>;
   private readonly keys = new Set<string>();
   private readonly edges = new Set<string>();
@@ -45,6 +47,7 @@ export class KeyboardMouseInput {
     this.bindings = { ...DEFAULT_BINDINGS, ...options.bindings };
     this.preventGameKeys = options.preventGameKeys ?? true;
     this.dragToLook = options.dragToLook ?? true;
+    this.pointerLockOnClick = options.pointerLockOnClick ?? false;
     this.boundCodes = new Set<string>();
     for (const list of Object.values(this.bindings)) {
       for (const code of list) this.boundCodes.add(code);
@@ -85,7 +88,8 @@ export class KeyboardMouseInput {
   }
 
   requestPointerLock(): void {
-    this.target.requestPointerLock();
+    const request = this.target.requestPointerLock() as unknown as Promise<void> | undefined;
+    request?.catch(() => undefined);
   }
 
   exitPointerLock(): void {
@@ -143,8 +147,9 @@ export class KeyboardMouseInput {
       if (event.button === 0) this.primaryEdge = true;
       return;
     }
-    if (!this.dragToLook) return;
     if (event.pointerType === "mouse" && event.button !== 0) return;
+    if (this.pointerLockOnClick && event.pointerType === "mouse") this.requestPointerLock();
+    if (!this.dragToLook) return;
     if (this.dragPointerId !== null) return;
     this.dragPointerId = event.pointerId;
     this.lastPointerX = event.clientX;

@@ -8,6 +8,7 @@ export {
   probeGround,
   resolveHorizontalCollisions,
   shortestAngle,
+  slopeSpeedFactor,
   stepSubstep,
   turnToward,
   worldWishDirection,
@@ -21,7 +22,7 @@ export type {
   SubstepInput,
 } from "./movement";
 export { createAvatar } from "./Avatar";
-export type { AvatarAnimation, AvatarCustomization, AvatarHandle } from "./Avatar";
+export type { AvatarAnimation, AvatarCustomization, AvatarHandle, AvatarLocomotion } from "./Avatar";
 export { InteractionRegistry, createInteractionRegistry } from "./interactions";
 export type { Interactable } from "./interactions";
 export { createFlatCollision } from "./flatCollision";

@@ -1,5 +1,6 @@
 import { ChevronsUp, Hand } from "lucide-react";
 import { useCallback, useRef } from "react";
+import { computeJoystickVector } from "@/game/input";
 import { useCoarsePointer } from "@/hooks/use-media";
 import { useInterface } from "@/lib/context";
 import { useInterfaceStore } from "@/lib/store";
@@ -22,6 +23,7 @@ export function TouchControls() {
   const baseRef = useRef<HTMLDivElement>(null);
   const knobRef = useRef<HTMLDivElement>(null);
   const stickId = useRef<number | null>(null);
+  const stickVector = useRef({ x: 0, y: 0 });
 
   const moveKnob = useCallback((dx: number, dy: number) => {
     if (knobRef.current) {
@@ -41,8 +43,8 @@ export function TouchControls() {
         dy = (dy / len) * RADIUS;
       }
       moveKnob(dx, dy);
-      // Screen +y is toward the player; world forward is -z.
-      send({ type: "touch-move", x: dx / RADIUS, z: dy / RADIUS });
+      computeJoystickVector(dx, dy, RADIUS, 0.12, stickVector.current);
+      send({ type: "touch-move", x: stickVector.current.x, z: stickVector.current.y });
     },
     [send, moveKnob],
   );

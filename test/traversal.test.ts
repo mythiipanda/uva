@@ -148,7 +148,9 @@ describe("garden wall vault (auto-mantle)", () => {
     run(controller, collision, frame({ moveZ: 1, sprint: true }), 0.6);
     expect(controller.transform.x).toBeLessThan(2);
     controller.update(DT, frame({ moveZ: 1, sprint: true, jumpPressed: true, jumpHeld: true }), collision);
-    run(controller, collision, frame({ moveZ: 1, sprint: true, jumpHeld: true }), 1.2);
+    for (let i = 0; i < 120 && controller.mode !== "grounded"; i += 1) {
+      controller.update(DT, frame({ moveZ: 1, sprint: true, jumpHeld: true }), collision);
+    }
     expect(events.some((e) => e.type === "mode-changed" && e.mode === "mantling")).toBe(true);
     expect(controller.mode).toBe("grounded");
     expect(controller.transform.y).toBeCloseTo(1.6, 1);
@@ -160,7 +162,9 @@ describe("garden wall vault (auto-mantle)", () => {
     const controller = createPlayerController({ spawn: { x: 0, z: 0, yaw: -Math.PI / 2 } });
     run(controller, collision, frame({ moveZ: 1, sprint: true }), 0.6);
     controller.update(DT, frame({ moveZ: 1, sprint: true, jumpPressed: true, jumpHeld: true }), collision);
-    run(controller, collision, frame({ moveZ: 1, sprint: true, jumpHeld: true }), 1.2);
+    for (let i = 0; i < 120 && controller.mode !== "grounded"; i += 1) {
+      controller.update(DT, frame({ moveZ: 1, sprint: true, jumpHeld: true }), collision);
+    }
     expect(controller.transform.y).toBeCloseTo(1.6, 1);
     // The crown is walkable: no shove-back, movement continues.
     run(controller, collision, frame({ moveZ: 1 }), 0.4);

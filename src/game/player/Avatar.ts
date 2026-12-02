@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { PlayerCustomization, PlayerTransform } from "@/types/game";
+import { shortestAngle } from "./movement";
 
 export type AvatarAnimation = PlayerTransform["animation"];
 
@@ -11,9 +12,19 @@ export interface AvatarCustomization {
   accentColor?: string;
 }
 
+export interface AvatarLocomotion {
+  speed?: number;
+  vx?: number;
+  vz?: number;
+  vy?: number;
+  grounded?: boolean;
+  slopeGrade?: number;
+  landingRecovery?: number;
+}
+
 export interface AvatarHandle {
   readonly group: THREE.Group;
-  update(dt: number, transform: PlayerTransform, facingYaw?: number): void;
+  update(dt: number, transform: PlayerTransform, facingYaw?: number, locomotion?: AvatarLocomotion): void;
   setFirstPerson(firstPerson: boolean): void;
   dispose(): void;
 }
@@ -47,6 +58,15 @@ const ROLL_SECONDS = 0.55;
 
 const HIP_HEIGHT = 0.86;
 const BLEND_RATE = 11;
+
+export function strideCycleLength(speed: number): number {
+  return Math.min(3.1, Math.max(1.55, 1.55 + Math.max(0, speed) * 0.18));
+}
+
+export function strideAngularRate(speed: number): number {
+  if (speed <= 0.2) return 0;
+  return (speed / strideCycleLength(speed)) * Math.PI * 2;
+}
 
 export function createAvatar(customization: AvatarCustomization = {}): AvatarHandle {
   const skin = customization.skinTone ?? "#e0a884";
@@ -181,6 +201,14 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
   let clockSeconds = 0;
   let rollPhase = 0;
   let firstPerson = false;
+  let measuredSpeed = 0;
+  let lastX: number | null = null;
+  let lastZ: number | null = null;
+  let lastMoveX = 0;
+  let lastMoveZ = -1;
+  let lastFacingYaw: number | null = null;
+  let turnLean = 0;
+  let gaitActivity = 0;
 
   const applyChannels = (animation: AvatarAnimation): void => {
     const next = POSE_TARGETS[animation] ?? POSE_TARGETS.idle;
@@ -198,12 +226,78 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
   return {
     group,
 
-    update(dt: number, transform: PlayerTransform, facingYaw?: number): void {
+    update(dt: number, transform: PlayerTransform, facingYaw?: number, locomotion?: AvatarLocomotion): void {
       clockSeconds += dt;
       const animation = transform.animation;
+      const bodyYaw = facingYaw ?? transform.yaw;
       applyChannels(animation);
       if (animation === "roll") rollPhase = Math.min(1, rollPhase + dt / ROLL_SECONDS);
       else rollPhase = 0;
+
+      if (dt > 0) {
+        if (lastX !== null && lastZ !== null) {
+          const dx = transform.x - lastX;
+          const dz = transform.z - lastZ;
+          const distance = Math.hypot(dx, dz);
+          const instantaneous = distance / dt;
+          if (instantaneous > 25) {
+            measuredSpeed = 0;
+          } else {
+            measuredSpeed += (instantaneous - measuredSpeed) * Math.min(1, dt * 10);
+            if (distance > 1e-5) {
+              lastMoveX = dx / distance;
+              lastMoveZ = dz / distance;
+            }
+          }
+        }
+        lastX = transform.x;
+        lastZ = transform.z;
+      }
+
+      const speed = Math.max(0, locomotion?.speed ?? measuredSpeed);
+      const grounded = locomotion?.grounded ?? (animation !== "jump" && animation !== "glide");
+      if ((animation === "walk" || animation === "run") && locomotion) {
+        const speedScale = 0.62 + 0.38 * Math.min(1, speed / 4.6);
+        goal.legSwing *= speedScale;
+        goal.armSwing *= speedScale;
+        goal.lean += Math.max(-0.06, Math.min(0.1, (locomotion.slopeGrade ?? 0) * 0.12));
+      }
+      if (animation === "jump" && locomotion) {
+        const vertical = locomotion.vy ?? 0;
+        const falling = Math.min(1, Math.max(0, -vertical / 10));
+        const rising = Math.min(1, Math.max(0, vertical / 8));
+        goal.armRaise = 0.35 + falling * 0.45 + rising * 0.1;
+        goal.armSpread = 0.18 + falling * 0.5;
+        goal.legLift = 0.3 + falling * 0.38 + rising * 0.12;
+        goal.lean = 0.08 + falling * 0.03;
+      }
+      const recovery01 = Math.min(1, Math.max(0, (locomotion?.landingRecovery ?? 0) / 0.34));
+      if ((animation === "idle" || animation === "walk" || animation === "run") && recovery01 > 0) {
+        goal.sit += recovery01 * 0.38;
+        goal.lean += recovery01 * 0.14;
+        goal.bob *= 1 - recovery01;
+      }
+
+      if (lastFacingYaw === null || dt <= 0) {
+        lastFacingYaw = bodyYaw;
+      } else {
+        const yawRate = shortestAngle(bodyYaw - lastFacingYaw) / dt;
+        lastFacingYaw = bodyYaw;
+        const targetLean = Math.max(-0.15, Math.min(0.15, yawRate * speed * 0.0035));
+        turnLean += (targetLean - turnLean) * Math.min(1, dt * 8);
+      }
+
+      const gaiting = (animation === "walk" || animation === "run") && grounded && speed > 0.25;
+      gaitActivity += ((gaiting ? 1 : 0) - gaitActivity) * Math.min(1, dt * 10);
+      if (gaiting) {
+        const forwardX = -Math.sin(bodyYaw);
+        const forwardZ = -Math.cos(bodyYaw);
+        const moveX = locomotion ? (locomotion.vx ?? 0) : lastMoveX;
+        const moveZ = locomotion ? (locomotion.vz ?? 0) : lastMoveZ;
+        const forwardness = moveX * forwardX + moveZ * forwardZ;
+        const direction = forwardness < -0.15 ? -1 : 1;
+        stridePhase += direction * strideAngularRate(speed) * dt;
+      }
 
       const blend = Math.min(1, BLEND_RATE * dt);
       current.legSwing += (goal.legSwing - current.legSwing) * blend;
@@ -216,14 +310,11 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
       current.sit += (goal.sit - current.sit) * blend;
       current.breathe += (goal.breathe - current.breathe) * blend;
 
-      const strideRate = animation === "run" ? 11.5 : animation === "walk" ? 7 : 0;
-      stridePhase += strideRate * dt;
-
       group.position.set(transform.x, transform.y, transform.z);
-      group.rotation.y = facingYaw ?? transform.yaw;
+      group.rotation.y = bodyYaw;
 
-      const stride = Math.sin(stridePhase);
-      const counterStride = Math.sin(stridePhase + Math.PI);
+      const stride = Math.sin(stridePhase) * gaitActivity;
+      const counterStride = Math.sin(stridePhase + Math.PI) * gaitActivity;
       const wave = Math.sin(clockSeconds * 7);
       const breathe = Math.sin(clockSeconds * 1.6);
 
@@ -235,12 +326,14 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
       armR.rotation.z = animation === "wave" ? -0.5 + wave * 0.45 : current.armSpread;
 
       hips.rotation.x = Math.sin(rollPhase * Math.PI) * 1.05;
+      hips.rotation.z = turnLean * 0.45;
       torso.rotation.x = current.lean;
+      torso.rotation.z = turnLean;
       torso.position.y = 0.06 - current.sit * 0.16;
       torso.scale.y = 1 + breathe * 0.015 * current.breathe;
       hips.position.y =
         HIP_HEIGHT +
-        Math.abs(Math.cos(stridePhase)) * 0.05 * current.bob +
+        Math.abs(Math.cos(stridePhase)) * 0.05 * current.bob * (0.35 + gaitActivity * 0.65) +
         breathe * 0.012 * current.breathe -
         current.sit * 0.08;
       head.rotation.x = -current.lean * 0.7;

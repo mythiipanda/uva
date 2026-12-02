@@ -3,7 +3,7 @@ import { createCameraRig, type CameraRig } from "@/game/camera";
 import type { GameClock } from "@/game/events";
 import { createKeyboardMouseInput, createInputFrame, createVirtualJoystick, type KeyboardMouseInput, type VirtualJoystick } from "@/game/input";
 import { createDiscObject, createNpcObject, syncNpcObject, type NpcContext, type NpcState } from "@/game/npc";
-import { createAvatar, createFlatCollision, createInteractionRegistry, createPlayerController, type AvatarHandle, type PlayerController, type SkylineHitch } from "@/game/player";
+import { buildSkylineHitches, createAvatar, createFlatCollision, createInteractionRegistry, createPlayerController, type AvatarHandle, type PlayerController, type SkylineHitch } from "@/game/player";
 import { BETA_BRIDGE_PAINTS, type GameplayEvent, type QuestContext, type QuestStateView } from "@/game/quests";
 import { createCollisionSystem, createWorldRenderer, type WorldRenderer } from "@/game/world";
 import { createTeleportPlanner, type TeleportPlanner } from "@/game/world/teleport";
@@ -243,7 +243,11 @@ export class GameEngine {
 
     this.blobShadows = createBlobShadows(192);
     scene.add(this.blobShadows.object);
-    this.rig = createCameraRig(camera, { collideWithWorld: true });
+    this.rig = createCameraRig(camera, {
+      collideWithWorld: true,
+      shoulderOffset: 0.34,
+      reducedMotion: this.settings.reducedMotion,
+    });
 
     const npcGroup = new THREE.Group();
     npcGroup.name = "npcs";
@@ -254,7 +258,7 @@ export class GameEngine {
     scene.add(remotePlayers.group);
     this.remotePlayers = remotePlayers;
 
-    this.input = createKeyboardMouseInput(renderer.domElement);
+    this.input = createKeyboardMouseInput(renderer.domElement, { pointerLockOnClick: true });
     if ((this.engineOptions.virtualJoystick ?? true) && window.matchMedia("(pointer: coarse)").matches) {
       this.joystick = createVirtualJoystick(this.container);
     }
@@ -605,8 +609,8 @@ export class GameEngine {
       this.scene.add(render.group);
       this.systems = { world, render, collision, teleport: createTeleportPlanner(world, collision) };
       this.placeIndex = createPlaceIndex(world);
-      this.skylineHitches = [];
-      this.controller?.setGrapplePoints([]);
+      this.skylineHitches = buildSkylineHitches(world);
+      this.controller?.setGrapplePoints(this.skylineHitches);
       this.controller?.teleport(INITIAL_SPAWN.x, INITIAL_SPAWN.z, INITIAL_SPAWN.yaw);
 
       const gameplay = createGameplayRuntime(world);
@@ -627,6 +631,7 @@ export class GameEngine {
     this.systems.render.setSeason(this.settings.season);
     this.systems.render.setTimeOfDay(this.timeOfDayHours());
     this.rig?.setFirstPerson(this.settings.firstPerson);
+    this.rig?.setReducedMotion(this.settings.reducedMotion);
     this.avatar?.setFirstPerson(this.settings.firstPerson);
     if (this.renderer) {
       const cap = this.settings.quality === "high" ? 2 : this.settings.quality === "medium" ? 1.5 : 1;
@@ -958,7 +963,7 @@ export class GameEngine {
       }
     }
     if (this.avatar && this.controller) {
-      this.avatar.update(simulationDt, this.controller.transform, this.controller.state.facingYaw);
+      this.avatar.update(simulationDt, this.controller.transform, this.controller.state.facingYaw, this.controller.state);
       const playerGround = collision.raycastDown(this.controller.transform.x, this.controller.transform.z, this.controller.transform.y + 0.5) ?? 0;
       this.blobShadows?.add(this.controller.transform.x, this.controller.transform.z, 0.6, playerGround);
     }
@@ -968,7 +973,7 @@ export class GameEngine {
       this.blobShadows?.add(t.x, t.z, 0.6, remoteGround);
     });
     if (this.rig && this.controller) {
-      this.rig.update(dt, this.controller.transform, collision);
+      this.rig.update(dt, this.controller.transform, collision, this.controller.state);
     }
     if (this.systems) {
       this.systems.render.update(elapsed, this.settings.quality, this.settings.season, this.camera.position.x, this.camera.position.z);

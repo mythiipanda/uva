@@ -11,6 +11,7 @@ export interface MovementTuning {
   runSpeed: number;
   rideSpeed: number;
   acceleration: number;
+  groundDeceleration: number;
   airAcceleration: number;
   gravity: number;
   jumpVelocity: number;
@@ -45,18 +46,23 @@ export interface MovementTuning {
   height: number;
   stepHeight: number;
   turnSpeed: number;
+  slopeUphillPenalty: number;
+  slopeDownhillBoost: number;
+  slopeFeedbackRate: number;
+  landingRecoveryMax: number;
 }
 
 export const DEFAULT_TUNING: MovementTuning = {
   walkSpeed: 4.6,
   runSpeed: 8.4,
   rideSpeed: 11.5,
-  acceleration: 42,
-  airAcceleration: 18,
-  gravity: 26,
-  jumpVelocity: 9.2,
-  jumpCutMultiplier: 1.9,
-  terminalVelocity: 38,
+  acceleration: 34,
+  groundDeceleration: 44,
+  airAcceleration: 12,
+  gravity: 31,
+  jumpVelocity: 8,
+  jumpCutMultiplier: 2.1,
+  terminalVelocity: 34,
   coyoteTime: 0.12,
   jumpBuffer: 0.14,
   glideFallSpeed: 3.1,
@@ -85,7 +91,11 @@ export const DEFAULT_TUNING: MovementTuning = {
   radius: 0.36,
   height: 1.7,
   stepHeight: 0.55,
-  turnSpeed: 11,
+  turnSpeed: 12,
+  slopeUphillPenalty: 1.15,
+  slopeDownhillBoost: 0.28,
+  slopeFeedbackRate: 10,
+  landingRecoveryMax: 0.34,
 };
 
 export interface GrappleAnchor {
@@ -129,6 +139,10 @@ export interface MovementState {
   flow: number;
   flowStreak: number;
   flowWindow: number;
+  speed: number;
+  slopeGrade: number;
+  landingRecovery: number;
+  sprinting: boolean;
 }
 
 export interface SpawnPoint {
@@ -174,6 +188,10 @@ export function createMovementState(spawn: SpawnPoint): MovementState {
     flow: 0,
     flowStreak: 0,
     flowWindow: 0,
+    speed: 0,
+    slopeGrade: 0,
+    landingRecovery: 0,
+    sprinting: false,
   };
 }
 
@@ -213,6 +231,25 @@ export function approach(current: number, target: number, delta: number): number
   if (current < target) return Math.min(current + delta, target);
   if (current > target) return Math.max(current - delta, target);
   return target;
+}
+
+export function slopeSpeedFactor(grade: number, tuning: MovementTuning): number {
+  if (grade > 0) return Math.max(0.48, Math.min(1, 1 - grade * tuning.slopeUphillPenalty));
+  return Math.min(1.1, Math.max(1, 1 - grade * tuning.slopeDownhillBoost));
+}
+
+function approachHorizontal(state: MovementState, targetX: number, targetZ: number, delta: number): void {
+  const dx = targetX - state.vx;
+  const dz = targetZ - state.vz;
+  const distance = Math.hypot(dx, dz);
+  if (distance <= delta || distance < 1e-6) {
+    state.vx = targetX;
+    state.vz = targetZ;
+    return;
+  }
+  const scale = delta / distance;
+  state.vx += dx * scale;
+  state.vz += dz * scale;
 }
 
 export function shortestAngle(angle: number): number {
@@ -264,8 +301,8 @@ function tryStartMantle(
   if (state.mantleCooldown > 0 || state.vy > tuning.mantleMaxRise) return;
   const hSpeed = Math.hypot(state.vx, state.vz);
   const wishMag = Math.hypot(input.wishX, input.wishZ);
-  let dirX = 0;
-  let dirZ = 0;
+  let dirX: number;
+  let dirZ: number;
   if (hSpeed > 1.2) {
     dirX = state.vx / hSpeed;
     dirZ = state.vz / hSpeed;
@@ -319,13 +356,30 @@ export function stepSubstep(
         }
         const ease = 0.45 + 0.55 * (state.rollTime / tuning.rollDuration);
         const target = state.rollSpeed * ease;
-        state.vx = approach(state.vx, state.rollDirX * target, input.acceleration * 1.5 * dt);
-        state.vz = approach(state.vz, state.rollDirZ * target, input.acceleration * 1.5 * dt);
+        approachHorizontal(state, state.rollDirX * target, state.rollDirZ * target, input.acceleration * 1.5 * dt);
       } else {
-        state.vx = approach(state.vx, input.wishX * input.speed, input.acceleration * dt);
-        state.vz = approach(state.vz, input.wishZ * input.speed, input.acceleration * dt);
+        const wishMag = Math.hypot(input.wishX, input.wishZ);
+        let targetSpeed = input.speed;
+        if (wishMag > 0.05) {
+          const wishDirX = input.wishX / wishMag;
+          const wishDirZ = input.wishZ / wishMag;
+          const velocityMag = Math.hypot(state.vx, state.vz);
+          const referenceX = velocityMag > 0.5 ? state.vx / velocityMag : wishDirX;
+          const referenceZ = velocityMag > 0.5 ? state.vz / velocityMag : wishDirZ;
+          const alignment = referenceX * wishDirX + referenceZ * wishDirZ;
+          targetSpeed *= slopeSpeedFactor(state.slopeGrade * alignment, tuning);
+        }
+        const targetX = input.wishX * targetSpeed;
+        const targetZ = input.wishZ * targetSpeed;
+        const targetMag = Math.hypot(targetX, targetZ);
+        const recoveryScale = state.landingRecovery > 0 ? 0.68 : 1;
+        const rate = targetMag > 0.05 ? input.acceleration * recoveryScale : tuning.groundDeceleration;
+        approachHorizontal(state, targetX, targetZ, rate * dt);
       }
       state.vy = 0;
+      const previousX = state.x;
+      const previousY = state.y;
+      const previousZ = state.z;
       state.x += state.vx * dt;
       state.z += state.vz * dt;
       resolveHorizontalCollisions(state, collision, tuning.radius);
@@ -335,17 +389,24 @@ export function stepSubstep(
         state.mode = "jumping";
         state.coyote = tuning.coyoteTime;
         state.rollTime = 0;
+        state.slopeGrade *= Math.max(0, 1 - dt * 4);
         events.leftGround = true;
       } else {
+        const travel = Math.hypot(state.x - previousX, state.z - previousZ);
+        if (travel > 1e-5) {
+          const grade = Math.max(-0.75, Math.min(0.75, (ground - previousY) / travel));
+          const blend = Math.min(1, tuning.slopeFeedbackRate * dt);
+          state.slopeGrade += (grade - state.slopeGrade) * blend;
+        } else {
+          state.slopeGrade *= Math.max(0, 1 - dt * 2);
+        }
         state.y = ground;
         state.groundY = ground;
       }
       break;
     }
     case "jumping": {
-      const airAccel = input.acceleration * (tuning.airAcceleration / tuning.acceleration);
-      state.vx = approach(state.vx, input.wishX * input.speed, airAccel * dt);
-      state.vz = approach(state.vz, input.wishZ * input.speed, airAccel * dt);
+      approachHorizontal(state, input.wishX * input.speed, input.wishZ * input.speed, tuning.airAcceleration * dt);
       const cut = state.vy > 0 && !input.jumpHeld ? tuning.jumpCutMultiplier : 1;
       state.vy = Math.max(state.vy - tuning.gravity * cut * dt, -tuning.terminalVelocity);
       state.x += state.vx * dt;
@@ -363,8 +424,7 @@ export function stepSubstep(
       const forwardZ = -Math.cos(state.yaw);
       const targetX = forwardX * tuning.glideForwardSpeed + input.wishX * tuning.glideSteerAcceleration * 0.4;
       const targetZ = forwardZ * tuning.glideForwardSpeed + input.wishZ * tuning.glideSteerAcceleration * 0.4;
-      state.vx = approach(state.vx, targetX, tuning.glideSteerAcceleration * dt);
-      state.vz = approach(state.vz, targetZ, tuning.glideSteerAcceleration * dt);
+      approachHorizontal(state, targetX, targetZ, tuning.glideSteerAcceleration * dt);
       state.vy = approach(state.vy, -tuning.glideFallSpeed, tuning.gravity * 0.75 * dt);
       state.x += state.vx * dt;
       state.y += state.vy * dt;

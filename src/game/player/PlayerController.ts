@@ -193,12 +193,14 @@ class DefaultPlayerController implements PlayerController {
     state.bufferedJump = Math.max(0, state.bufferedJump - clampedDt);
     state.mantleCooldown = Math.max(0, state.mantleCooldown - clampedDt);
     state.flowWindow = Math.max(0, state.flowWindow - clampedDt);
+    state.landingRecovery = Math.max(0, state.landingRecovery - clampedDt);
     this.emoteTimer = Math.max(0, this.emoteTimer - clampedDt);
     if (!state.grounded) state.airTime += clampedDt;
 
     worldWishDirection(state.yaw, input.moveX, input.moveZ, this.wish);
     const wishMag = Math.hypot(this.wish.x, this.wish.z);
     const sprintMoving = input.sprint && wishMag > 0.15;
+    state.sprinting = sprintMoving;
     if (state.grounded && state.rollTime <= 0) {
       const decay = sprintMoving ? tuning.flowDecaySprint : tuning.flowDecayIdle;
       state.flow = Math.max(0, state.flow - decay * clampedDt);
@@ -242,6 +244,7 @@ class DefaultPlayerController implements PlayerController {
     }
 
     const horizontalSpeed = Math.hypot(state.vx, state.vz);
+    state.speed = horizontalSpeed;
     let facingTarget = state.facingYaw;
     if (state.mode === "gliding") {
       facingTarget = state.yaw;
@@ -252,9 +255,11 @@ class DefaultPlayerController implements PlayerController {
     } else if (state.rollTime > 0) {
       facingTarget = Math.atan2(-state.rollDirX, -state.rollDirZ);
     } else if (horizontalSpeed > 0.4) {
-      facingTarget = Math.atan2(-state.vx, -state.vz);
+      const backpedaling = input.moveZ < -0.2 && Math.abs(input.moveX) < 0.35 && !input.sprint;
+      facingTarget = backpedaling ? state.yaw : Math.atan2(-state.vx, -state.vz);
     }
-    state.facingYaw = turnToward(state.facingYaw, facingTarget, tuning.turnSpeed * clampedDt);
+    const turnRate = state.grounded ? tuning.turnSpeed : tuning.turnSpeed * 0.55;
+    state.facingYaw = turnToward(state.facingYaw, facingTarget, turnRate * clampedDt);
 
     this.updateInteractions();
     this.writeTransform();
@@ -283,6 +288,10 @@ class DefaultPlayerController implements PlayerController {
     state.flow = 0;
     state.flowStreak = 0;
     state.flowWindow = 0;
+    state.speed = 0;
+    state.slopeGrade = 0;
+    state.landingRecovery = 0;
+    state.sprinting = false;
     this.pendingGroundSnap = true;
     this.writeTransform();
   }
@@ -372,7 +381,17 @@ class DefaultPlayerController implements PlayerController {
       state.flow = Math.min(tuning.flowCap, state.flow + (hSpeed - tuning.runSpeed) * tuning.flowLandFactor);
     }
     state.flowWindow = tuning.flowHopWindow;
-    if (fallSpeed >= tuning.rollThreshold) this.startRoll(fallSpeed);
+    if (fallSpeed >= tuning.rollThreshold) {
+      this.startRoll(fallSpeed);
+    } else {
+      const severity = Math.min(1, Math.max(0, (fallSpeed - 5.5) / 9));
+      if (severity > 0) {
+        state.landingRecovery = Math.max(state.landingRecovery, severity * tuning.landingRecoveryMax);
+        const speedScale = 1 - severity * 0.22;
+        state.vx *= speedScale;
+        state.vz *= speedScale;
+      }
+    }
   }
 
   private startRoll(fallSpeed: number): void {
@@ -443,7 +462,7 @@ class DefaultPlayerController implements PlayerController {
       case "grounded":
         if (state.rollTime > 0) return "roll";
         if (speed < 0.35) return "idle";
-        return speed > 6 ? "run" : "walk";
+        return speed > this.tuning.walkSpeed * 1.18 ? "run" : "walk";
       case "riding":
         return "ride";
       case "gliding":
