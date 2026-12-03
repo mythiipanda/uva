@@ -1,4 +1,5 @@
 import type { Vec2, WorldSnapshot } from "../../src/types/world";
+import { STAIR_INCLINES, STAIR_RAMPS, WORLD_LINE_FEATURES, WORLD_LINE_STRUCTURES, WORLD_LINE_SURFACES } from "../../src/types/world";
 import { sampleTerrainHeight } from "./elevation";
 import { signedRingArea } from "./geo";
 
@@ -30,6 +31,69 @@ export interface ValidateOptions {
   minTrees?: number;
   /** Production artifacts must carry the measured nested core; synthetic test worlds may omit it. */
   requireMeasuredInnerTerrain?: boolean;
+  requireCirculationSemantics?: boolean;
+}
+
+export interface WorldCirculationCounts {
+  linesWithMetadata: number;
+  steps: number;
+  stepsWithStepCount: number;
+  bridges: number;
+  tunnels: number;
+  buildingPassages: number;
+  layered: number;
+  retainingWalls: number;
+  surfaced: number;
+  surfacedPaths: number;
+  explicitWidths: number;
+  corridors: number;
+  sidewalks: number;
+  crossings: number;
+  covered: number;
+}
+
+export function countCirculationFeatures(world: WorldSnapshot): WorldCirculationCounts {
+  const counts: WorldCirculationCounts = {
+    linesWithMetadata: 0,
+    steps: 0,
+    stepsWithStepCount: 0,
+    bridges: 0,
+    tunnels: 0,
+    buildingPassages: 0,
+    layered: 0,
+    retainingWalls: 0,
+    surfaced: 0,
+    surfacedPaths: 0,
+    explicitWidths: 0,
+    corridors: 0,
+    sidewalks: 0,
+    crossings: 0,
+    covered: 0,
+  };
+  for (const line of world.lines) {
+    const circulation = line.circulation;
+    if (!circulation) continue;
+    counts.linesWithMetadata += 1;
+    if (circulation.feature === "steps") {
+      counts.steps += 1;
+      if (circulation.stairs?.stepCount !== undefined) counts.stepsWithStepCount += 1;
+    }
+    if (circulation.feature === "retaining-wall") counts.retainingWalls += 1;
+    if (circulation.feature === "corridor") counts.corridors += 1;
+    if (circulation.feature === "sidewalk") counts.sidewalks += 1;
+    if (circulation.feature === "crossing") counts.crossings += 1;
+    if (circulation.structure === "bridge" || circulation.structure === "boardwalk") counts.bridges += 1;
+    if (circulation.structure === "tunnel" || circulation.structure === "culvert" || circulation.structure === "building-passage") counts.tunnels += 1;
+    if (circulation.structure === "building-passage") counts.buildingPassages += 1;
+    if (circulation.layer !== undefined) counts.layered += 1;
+    if (circulation.surface !== undefined) {
+      counts.surfaced += 1;
+      if (line.kind === "path") counts.surfacedPaths += 1;
+    }
+    if (circulation.explicitWidth === true) counts.explicitWidths += 1;
+    if (circulation.covered === true) counts.covered += 1;
+  }
+  return counts;
 }
 
 function finiteRing(ring: readonly Vec2[]): boolean {
@@ -238,6 +302,37 @@ export function validateWorldSnapshot(world: WorldSnapshot, options: ValidateOpt
     if (!finiteRing(line.points)) errors.push(`line ${line.id} has non-finite coordinates`);
     if (!(line.width > 0)) errors.push(`line ${line.id} has non-positive width`);
     nameIndexBad(`line ${line.id}`, line.nameIndex);
+    const circulation = line.circulation;
+    if (circulation) {
+      if (!WORLD_LINE_FEATURES.includes(circulation.feature)) errors.push(`line ${line.id} has unknown circulation feature ${circulation.feature}`);
+      if (circulation.surface !== undefined && !WORLD_LINE_SURFACES.includes(circulation.surface)) {
+        errors.push(`line ${line.id} has unknown circulation surface ${circulation.surface}`);
+      }
+      if (circulation.structure !== undefined && !WORLD_LINE_STRUCTURES.includes(circulation.structure)) {
+        errors.push(`line ${line.id} has unknown circulation structure ${circulation.structure}`);
+      }
+      if (circulation.covered !== undefined && typeof circulation.covered !== "boolean") errors.push(`line ${line.id} has non-boolean covered circulation metadata`);
+      if (circulation.explicitWidth !== undefined && typeof circulation.explicitWidth !== "boolean") errors.push(`line ${line.id} has non-boolean explicitWidth circulation metadata`);
+      if (circulation.layer !== undefined && (!Number.isInteger(circulation.layer) || Math.abs(circulation.layer) > 20)) {
+        errors.push(`line ${line.id} has invalid circulation layer ${circulation.layer}`);
+      }
+      if (circulation.stairs) {
+        if (circulation.feature !== "steps") errors.push(`line ${line.id} has stair metadata without the steps feature`);
+        if (circulation.stairs.incline !== undefined && !STAIR_INCLINES.includes(circulation.stairs.incline)) {
+          errors.push(`line ${line.id} has unknown stair incline ${circulation.stairs.incline}`);
+        }
+        if (circulation.stairs.ramp !== undefined && !STAIR_RAMPS.includes(circulation.stairs.ramp)) {
+          errors.push(`line ${line.id} has unknown stair ramp value ${circulation.stairs.ramp}`);
+        }
+        if (circulation.stairs.handrail !== undefined && typeof circulation.stairs.handrail !== "boolean") errors.push(`line ${line.id} has non-boolean handrail metadata`);
+        if (circulation.stairs.stepCount !== undefined && (!Number.isInteger(circulation.stairs.stepCount) || circulation.stairs.stepCount <= 0 || circulation.stairs.stepCount >= 1000)) {
+          errors.push(`line ${line.id} has invalid stair count ${circulation.stairs.stepCount}`);
+        }
+      }
+      if ((circulation.feature === "wall" || circulation.feature === "retaining-wall" || circulation.feature === "city-wall") && line.kind !== "wall") {
+        errors.push(`line ${line.id} has wall circulation feature ${circulation.feature} with kind ${line.kind}`);
+      }
+    }
   }
 
   for (const area of world.areas) {
@@ -283,6 +378,20 @@ export function validateWorldSnapshot(world: WorldSnapshot, options: ValidateOpt
   }
   if (options.minTrees !== undefined && world.stats.treeCount < options.minTrees) {
     errors.push(`tree count ${world.stats.treeCount} below expected minimum ${options.minTrees}`);
+  }
+
+  if (options.requireCirculationSemantics) {
+    const counts = countCirculationFeatures(world);
+    if (counts.linesWithMetadata !== world.lines.length) {
+      errors.push(`circulation metadata missing from ${world.lines.length - counts.linesWithMetadata} line(s)`);
+    }
+    if (counts.steps === 0) errors.push("circulation metadata preserves no stair flights");
+    if (counts.bridges === 0) errors.push("circulation metadata preserves no bridges or boardwalks");
+    if (counts.tunnels === 0) errors.push("circulation metadata preserves no tunnels, culverts, or building passages");
+    if (counts.layered === 0) errors.push("circulation metadata preserves no layer values");
+    if (counts.retainingWalls === 0) errors.push("circulation metadata preserves no retaining walls");
+    if (counts.surfacedPaths === 0) errors.push("circulation metadata preserves no path surfaces");
+    if (counts.corridors + counts.buildingPassages === 0) errors.push("circulation metadata preserves no corridors or building passages");
   }
 
   validateTerrain(world, errors, options);

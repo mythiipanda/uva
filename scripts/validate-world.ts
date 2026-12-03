@@ -3,7 +3,7 @@ import path from "node:path";
 import { decodeWorldPack } from "../src/game/world/pack";
 import { sampleTerrainHeight } from "./lib/elevation";
 import { REQUIRED_LANDMARK_IDS } from "./lib/landmarks";
-import { validateWorldSnapshot } from "./lib/world-schema";
+import { countCirculationFeatures, validateWorldSnapshot } from "./lib/world-schema";
 
 async function main(): Promise<void> {
   const file = path.join(process.cwd(), "public", "data", "world.bin");
@@ -13,6 +13,7 @@ async function main(): Promise<void> {
     minBuildings: 1500,
     minTrees: 1000,
     requireMeasuredInnerTerrain: true,
+    requireCirculationSemantics: true,
   });
   if (errors.length) {
     console.error(errors.join("\n"));
@@ -55,11 +56,17 @@ async function main(): Promise<void> {
       `range=${min.toFixed(1)}..${max.toFixed(1)}m mean=${(sum / terrain.heights.length).toFixed(1)}m ` +
       `origin=${sampleTerrainHeight(terrain, 0, 0).toFixed(1)}m${innerSummary} ${spots}`;
   }
+  const circulation = countCirculationFeatures(world);
+  const circulationSummary =
+    `circulation: lines=${circulation.linesWithMetadata} steps=${circulation.steps} stepCounts=${circulation.stepsWithStepCount} ` +
+    `bridges=${circulation.bridges} tunnels=${circulation.tunnels} layers=${circulation.layered} retainingWalls=${circulation.retainingWalls} ` +
+    `surfaces=${circulation.surfaced} pathSurfaces=${circulation.surfacedPaths} explicitWidths=${circulation.explicitWidths} ` +
+    `corridors=${circulation.corridors} buildingPassages=${circulation.buildingPassages} covered=${circulation.covered}`;
   console.log(
     `world valid: source=${world.source} bytes=${size} ` +
       `buildings=${world.buildings.length} lines=${world.lines.length} areas=${world.areas.length} ` +
       `points=${world.points.length} trees=${world.stats.treeCount} landmarks=${world.landmarks.length}/${REQUIRED_LANDMARK_IDS.length}\n` +
-      terrainSummary,
+      `${terrainSummary}\n${circulationSummary}`,
   );
 }
 

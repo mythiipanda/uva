@@ -13,9 +13,14 @@ import {
   ID_PREFIXES,
   ID_STRING_TOKEN,
   LANDMARK_CATEGORIES,
+  LINE_CIRCULATION_FEATURES,
   LINE_KINDS,
+  LINE_STRUCTURES,
+  LINE_SURFACES,
   POINT_KINDS,
   ROOF_KINDS,
+  STAIR_INCLINES,
+  STAIR_RAMPS,
   WORLD_PACK_MAGIC,
   WORLD_PACK_VERSION,
   enumIndex,
@@ -212,6 +217,59 @@ function writeBuildings(writer: PackWriter, table: StringTable, world: WorldSnap
   }
 }
 
+const CIRCULATION_MASK_FEATURE = 1 << 0;
+const CIRCULATION_MASK_SURFACE = 1 << 1;
+const CIRCULATION_MASK_STRUCTURE = 1 << 2;
+const CIRCULATION_MASK_LAYER = 1 << 3;
+const CIRCULATION_MASK_COVERED = 1 << 4;
+const CIRCULATION_MASK_EXPLICIT_WIDTH = 1 << 5;
+const CIRCULATION_MASK_STAIRS = 1 << 6;
+
+const STAIRS_MASK_INCLINE = 1 << 0;
+const STAIRS_MASK_STEP_COUNT = 1 << 1;
+const STAIRS_MASK_HANDRAIL = 1 << 2;
+const STAIRS_MASK_RAMP = 1 << 3;
+
+function writeLineCirculation(writer: PackWriter, line: WorldSnapshot["lines"][number]): void {
+  const circulation = line.circulation;
+  if (!circulation) {
+    writer.writeVarint(0);
+    return;
+  }
+  let mask = CIRCULATION_MASK_FEATURE;
+  if (circulation.surface !== undefined) mask |= CIRCULATION_MASK_SURFACE;
+  if (circulation.structure !== undefined) mask |= CIRCULATION_MASK_STRUCTURE;
+  if (circulation.layer !== undefined) mask |= CIRCULATION_MASK_LAYER;
+  if (circulation.covered === true) mask |= CIRCULATION_MASK_COVERED;
+  if (circulation.explicitWidth === true) mask |= CIRCULATION_MASK_EXPLICIT_WIDTH;
+  if (circulation.stairs !== undefined) mask |= CIRCULATION_MASK_STAIRS;
+  writer.writeVarint(mask);
+
+  writer.writeU8(enumIndex(LINE_CIRCULATION_FEATURES, circulation.feature, "line circulation feature"));
+  if (circulation.surface !== undefined) writer.writeU8(enumIndex(LINE_SURFACES, circulation.surface, "line surface"));
+  if (circulation.structure !== undefined) writer.writeU8(enumIndex(LINE_STRUCTURES, circulation.structure, "line structure"));
+  if (circulation.layer !== undefined) {
+    if (!Number.isInteger(circulation.layer) || Math.abs(circulation.layer) > 20) throw new Error(`invalid line layer ${circulation.layer}`);
+    writer.writeSignedVarint(circulation.layer);
+  }
+  if (circulation.stairs !== undefined) {
+    const stairs = circulation.stairs;
+    let stairMask = 0;
+    if (stairs.incline !== undefined) stairMask |= STAIRS_MASK_INCLINE;
+    if (stairs.stepCount !== undefined) stairMask |= STAIRS_MASK_STEP_COUNT;
+    if (stairs.handrail !== undefined) stairMask |= STAIRS_MASK_HANDRAIL;
+    if (stairs.ramp !== undefined) stairMask |= STAIRS_MASK_RAMP;
+    writer.writeVarint(stairMask);
+    if (stairs.incline !== undefined) writer.writeU8(enumIndex(STAIR_INCLINES, stairs.incline, "stair incline"));
+    if (stairs.stepCount !== undefined) {
+      if (!Number.isInteger(stairs.stepCount) || stairs.stepCount <= 0 || stairs.stepCount >= 1000) throw new Error(`invalid stair count ${stairs.stepCount}`);
+      writer.writeVarint(stairs.stepCount);
+    }
+    if (stairs.handrail !== undefined) writer.writeU8(stairs.handrail ? 1 : 0);
+    if (stairs.ramp !== undefined) writer.writeU8(enumIndex(STAIR_RAMPS, stairs.ramp, "stair ramp"));
+  }
+}
+
 function writeLines(writer: PackWriter, table: StringTable, world: WorldSnapshot): void {
   writer.writeVarint(world.lines.length);
   writeIds(writer, table, world.lines.map((line) => line.id));
@@ -219,6 +277,7 @@ function writeLines(writer: PackWriter, table: StringTable, world: WorldSnapshot
     writer.writeU8(enumIndex(LINE_KINDS, line.kind, "line kind"));
     writeDecimeters(writer, line.width, "line width");
     writeOptionalIndex(writer, line.nameIndex);
+    writeLineCirculation(writer, line);
     writeRing(writer, line.points);
   }
 }

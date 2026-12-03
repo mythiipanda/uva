@@ -1,4 +1,16 @@
-import type { BuildingKind, RoofKind, WorldArea, WorldBuilding, WorldLine, WorldPoint } from "../../src/types/world";
+import type {
+  BuildingKind,
+  RoofKind,
+  WorldArea,
+  WorldBuilding,
+  WorldLine,
+  WorldLineCirculation,
+  WorldLineFeature,
+  WorldLineStairs,
+  WorldLineStructure,
+  WorldLineSurface,
+  WorldPoint,
+} from "../../src/types/world";
 
 export type Tags = Record<string, string>;
 
@@ -222,25 +234,66 @@ const ROAD_WIDTH: Record<string, number> = {
 
 export type LineKind = WorldLine["kind"];
 
-export function classifyLineKind(tags: Tags): LineKind | null {
+export function classifyLineFeature(tags: Tags): WorldLineFeature | null {
   const highway = tags["highway"];
   const barrier = tags["barrier"];
-  const waterway = tags["waterway"];
-  if (waterway) return "water";
+  if (tags["waterway"]) return "water";
   if (barrier) {
-    return ["wall", "retaining_wall", "city_wall"].includes(barrier) ? "wall" : "barrier";
+    if (barrier === "retaining_wall") return "retaining-wall";
+    if (barrier === "city_wall") return "city-wall";
+    if (barrier === "wall") return "wall";
+    return "barrier";
   }
-  if (tags["railway"] === "rail") return "barrier";
+  if (tags["railway"] === "rail") return "rail";
   if (!highway) return null;
   const base = highway.replace(/_link$/, "");
   if (base in ROAD_WIDTH) return "road";
-  if (["footway", "path", "cycleway", "pedestrian", "steps", "track", "bridleway", "corridor", "sidewalk", "crossing", "construction"].includes(highway)) {
-    return "path";
+  if (highway === "footway") {
+    const footway = tags["footway"];
+    if (footway === "sidewalk") return "sidewalk";
+    if (footway === "crossing") return "crossing";
+    return "footway";
+  }
+  if (["path", "cycleway", "pedestrian", "steps", "track", "bridleway", "corridor", "sidewalk", "crossing", "construction"].includes(highway)) {
+    return highway as WorldLineFeature;
   }
   return "path";
 }
 
+export function classifyLineKind(tags: Tags): LineKind | null {
+  const feature = classifyLineFeature(tags);
+  if (feature === null) return null;
+  if (feature === "water") return "water";
+  if (feature === "road") return "road";
+  if (feature === "wall" || feature === "retaining-wall" || feature === "city-wall") return "wall";
+  if (feature === "barrier" || feature === "rail") return "barrier";
+  return "path";
+}
+
+export function parseWidthTag(raw: string | undefined): number | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim().toLowerCase();
+  const meters = /^(\d+(?:\.\d+)?)\s*(?:m|meters?|metres?)?$/.exec(trimmed);
+  if (meters?.[1]) {
+    const value = Number(meters[1]);
+    return value > 0 && value < 30 ? value : undefined;
+  }
+  const feetInches = /^(\d+(?:\.\d+)?)'\s*(?:(\d+(?:\.\d+)?)(?:"|in|inches)?)?$/.exec(trimmed);
+  if (feetInches?.[1]) {
+    const value = (Number(feetInches[1]) + Number(feetInches[2] ?? 0) / 12) * 0.3048;
+    return value > 0 && value < 30 ? value : undefined;
+  }
+  const feet = /^(\d+(?:\.\d+)?)\s*(?:ft|feet)$/.exec(trimmed);
+  if (feet?.[1]) {
+    const value = Number(feet[1]) * 0.3048;
+    return value > 0 && value < 30 ? value : undefined;
+  }
+  return undefined;
+}
+
 export function lineWidth(tags: Tags, kind: LineKind): number {
+  const explicitWidth = parseWidthTag(tags["width"]);
+  if (explicitWidth !== undefined) return explicitWidth;
   if (kind === "wall" || kind === "barrier") return tags["railway"] === "rail" ? 3 : 0.4;
   if (kind === "water") {
     const waterway = tags["waterway"] ?? "";
@@ -256,9 +309,79 @@ export function lineWidth(tags: Tags, kind: LineKind): number {
   if (highway === "pedestrian") return 5;
   if (highway === "cycleway") return 3;
   if (highway === "steps") return 2.5;
-  const width = Number(tags["width"]);
-  if (Number.isFinite(width) && width > 0 && width < 30) return width;
   return 2;
+}
+
+export function classifyLineSurface(tags: Tags): WorldLineSurface | undefined {
+  const surface = tags["surface"]?.trim().toLowerCase();
+  if (!surface) return undefined;
+  if (surface.includes("asphalt")) return "asphalt";
+  if (surface.includes("concrete")) return "concrete";
+  if (["paving_stones", "paving stones", "sett", "cobblestone", "flagstone"].some((value) => surface.includes(value))) return "paving-stones";
+  if (surface.includes("brick")) return "brick";
+  if (surface.includes("gravel")) return "gravel";
+  if (surface === "paved") return "paved";
+  if (surface.includes("grass") || surface.includes("lawn")) return "grass";
+  if (surface.includes("wood") || surface.includes("boardwalk")) return "wood";
+  if (surface.includes("synthetic") || surface.includes("rubber")) return "synthetic";
+  if (surface.includes("metal") || surface.includes("steel")) return "metal";
+  if (["unpaved", "ground", "earth", "dirt", "compacted", "mulch", "sand", "soil"].some((value) => surface.includes(value))) return "unpaved";
+  return "other";
+}
+
+export function classifyLineStructure(tags: Tags): WorldLineStructure | undefined {
+  const bridge = tags["bridge"]?.trim().toLowerCase();
+  if (bridge && bridge !== "no") return bridge === "boardwalk" ? "boardwalk" : "bridge";
+  const tunnel = tags["tunnel"]?.trim().toLowerCase();
+  if (!tunnel || tunnel === "no" || tunnel === "covered") return undefined;
+  if (tunnel === "building_passage") return "building-passage";
+  if (tunnel === "culvert") return "culvert";
+  return "tunnel";
+}
+
+export function lineIsCovered(tags: Tags): boolean {
+  const covered = tags["covered"]?.trim().toLowerCase();
+  return (covered !== undefined && covered !== "" && covered !== "no") || tags["tunnel"]?.trim().toLowerCase() === "covered";
+}
+
+export function parseLayerTag(raw: string | undefined): number | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!/^[+-]?\d+$/.test(trimmed)) return undefined;
+  const value = Number(trimmed);
+  return Math.abs(value) <= 20 ? value : undefined;
+}
+
+export function extractStairs(tags: Tags): WorldLineStairs | undefined {
+  if (tags["highway"] !== "steps") return undefined;
+  const stairs: WorldLineStairs = {};
+  const incline = tags["incline"]?.trim().toLowerCase();
+  if (incline === "up" || incline === "down") stairs.incline = incline;
+  const stepCount = Number(tags["step_count"]);
+  if (Number.isInteger(stepCount) && stepCount > 0 && stepCount < 1000) stairs.stepCount = stepCount;
+  const handrail = tags["handrail"]?.trim().toLowerCase();
+  if (handrail === "yes" || handrail === "both" || handrail === "left" || handrail === "right") stairs.handrail = true;
+  else if (handrail === "no") stairs.handrail = false;
+  const ramp = tags["ramp"]?.trim().toLowerCase();
+  if (ramp === "yes" || ramp === "no" || ramp === "separate") stairs.ramp = ramp;
+  return Object.keys(stairs).length > 0 ? stairs : undefined;
+}
+
+export function extractLineCirculation(tags: Tags): WorldLineCirculation | undefined {
+  const feature = classifyLineFeature(tags);
+  if (feature === null) return undefined;
+  const circulation: WorldLineCirculation = { feature };
+  const surface = classifyLineSurface(tags);
+  if (surface !== undefined) circulation.surface = surface;
+  const structure = classifyLineStructure(tags);
+  if (structure !== undefined) circulation.structure = structure;
+  if (lineIsCovered(tags)) circulation.covered = true;
+  const layer = parseLayerTag(tags["layer"]);
+  if (layer !== undefined) circulation.layer = layer;
+  if (parseWidthTag(tags["width"]) !== undefined) circulation.explicitWidth = true;
+  const stairs = extractStairs(tags);
+  if (stairs !== undefined) circulation.stairs = stairs;
+  return circulation;
 }
 
 export type AreaKind = WorldArea["kind"];

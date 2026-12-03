@@ -9,6 +9,7 @@ import {
   classifyMaterial,
   classifyPointKind,
   classifyRoof,
+  extractLineCirculation,
   inferHeight,
   lineWidth,
   parseHeightTag,
@@ -583,12 +584,14 @@ export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
       return [quantize(x), quantize(z)];
     });
     const nameIdx = indexOfName(tags["name"]);
+    const circulation = extractLineCirculation(tags);
     world.lines.push({
       id: key,
       points: projected,
       kind,
       width: quantize(lineWidth(tags, kind)),
       ...(nameIdx !== undefined ? { nameIndex: nameIdx } : {}),
+      ...(circulation !== undefined ? { circulation } : {}),
     });
     emitted.add(key);
   }

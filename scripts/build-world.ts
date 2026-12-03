@@ -7,7 +7,7 @@ import type { OsmElement } from "./lib/osm";
 import { DATASETS, loadDataset } from "./lib/overpass";
 import { buildWorldSnapshot } from "./lib/world-build";
 import { encodeWorldPack } from "./lib/world-pack";
-import { validateWorldSnapshot } from "./lib/world-schema";
+import { countCirculationFeatures, validateWorldSnapshot } from "./lib/world-schema";
 
 function parseArgs(argv: string[]): { cacheDir: string; outPath: string; packPath: string; forceFetch: boolean } {
   let cacheDir = path.join(process.cwd(), "data", "cache");
@@ -121,6 +121,7 @@ async function main(): Promise<void> {
     minBuildings: 1500,
     minTrees: 1000,
     requireMeasuredInnerTerrain: true,
+    requireCirculationSemantics: true,
   });
   if (errors.length) {
     console.error(errors.join("\n"));
@@ -152,6 +153,13 @@ async function main(): Promise<void> {
       `landmarkDupes=${report.skippedLandmarkDuplicates} ringSegments=${report.droppedRingSegments} ` +
       `holes=${report.droppedHoles} unclassifiedAreas=${report.unclassifiedAreas} unclassifiedPoints=${report.unclassifiedPoints}\n` +
       `building parts: matched=${report.matchedBuildingParts} emitted=${report.emittedBuildingParts} informed=${report.partInformedBuildings}`,
+  );
+  const circulation = countCirculationFeatures(world);
+  console.log(
+    `circulation: lines=${circulation.linesWithMetadata} steps=${circulation.steps} stepCounts=${circulation.stepsWithStepCount} ` +
+      `bridges=${circulation.bridges} tunnels=${circulation.tunnels} layers=${circulation.layered} retainingWalls=${circulation.retainingWalls} ` +
+      `surfaces=${circulation.surfaced} pathSurfaces=${circulation.surfacedPaths} explicitWidths=${circulation.explicitWidths} ` +
+      `corridors=${circulation.corridors} buildingPassages=${circulation.buildingPassages} covered=${circulation.covered}`,
   );
   console.log(`architecture: ${Object.entries(report.architecture).map(([key, count]) => `${key}=${count}`).join(" ")}`);
   for (const resolution of resolutions) {

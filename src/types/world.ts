@@ -98,12 +98,74 @@ export interface WorldBuilding {
   architecture?: BuildingArchitecture;
 }
 
+export const WORLD_LINE_FEATURES = [
+  "road",
+  "footway",
+  "path",
+  "cycleway",
+  "pedestrian",
+  "steps",
+  "track",
+  "bridleway",
+  "corridor",
+  "sidewalk",
+  "crossing",
+  "construction",
+  "wall",
+  "retaining-wall",
+  "city-wall",
+  "barrier",
+  "rail",
+  "water",
+] as const;
+export type WorldLineFeature = (typeof WORLD_LINE_FEATURES)[number];
+
+export const WORLD_LINE_SURFACES = [
+  "asphalt",
+  "concrete",
+  "paving-stones",
+  "brick",
+  "gravel",
+  "paved",
+  "unpaved",
+  "grass",
+  "wood",
+  "synthetic",
+  "metal",
+  "other",
+] as const;
+export type WorldLineSurface = (typeof WORLD_LINE_SURFACES)[number];
+
+export const WORLD_LINE_STRUCTURES = ["bridge", "boardwalk", "tunnel", "culvert", "building-passage"] as const;
+export type WorldLineStructure = (typeof WORLD_LINE_STRUCTURES)[number];
+
+export const STAIR_INCLINES = ["up", "down"] as const;
+export const STAIR_RAMPS = ["yes", "no", "separate"] as const;
+
+export interface WorldLineStairs {
+  incline?: (typeof STAIR_INCLINES)[number];
+  stepCount?: number;
+  handrail?: boolean;
+  ramp?: (typeof STAIR_RAMPS)[number];
+}
+
+export interface WorldLineCirculation {
+  feature: WorldLineFeature;
+  surface?: WorldLineSurface;
+  structure?: WorldLineStructure;
+  covered?: boolean;
+  layer?: number;
+  explicitWidth?: boolean;
+  stairs?: WorldLineStairs;
+}
+
 export interface WorldLine {
   id: string;
   points: Vec2[];
   kind: "road" | "path" | "wall" | "barrier" | "water";
   width: number;
   nameIndex?: number;
+  circulation?: WorldLineCirculation;
 }
 
 export interface WorldArea {

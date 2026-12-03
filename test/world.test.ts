@@ -1,21 +1,26 @@
 import { describe, expect, it } from "vitest";
-import type { Vec2 } from "../src/types/world";
+import type { Vec2, WorldLine } from "../src/types/world";
 import { projectPoint, quantize, signedRingArea, pointInRing, dropClosingDuplicate, METERS_PER_DEGREE_LAT } from "../scripts/lib/geo";
 import { assembleRings, isClosedRing, relationRings, type OsmElement, type OsmGeoPoint } from "../scripts/lib/osm";
 import {
   classifyAreaKind,
   classifyBuildingKind,
+  classifyLineFeature,
   classifyLineKind,
+  classifyLineStructure,
+  classifyLineSurface,
   classifyMaterial,
   classifyPointKind,
   classifyRoof,
+  extractLineCirculation,
   inferHeight,
   lineWidth,
   parseHeightTag,
+  parseWidthTag,
 } from "../scripts/lib/normalize";
 import { LANDMARKS, REQUIRED_LANDMARK_IDS, matchElements, resolveLandmarks } from "../scripts/lib/landmarks";
 import { buildWorldSnapshot, latLonCentroid } from "../scripts/lib/world-build";
-import { emptyWorldSnapshot, validateWorldSnapshot } from "../scripts/lib/world-schema";
+import { countCirculationFeatures, emptyWorldSnapshot, validateWorldSnapshot } from "../scripts/lib/world-schema";
 
 const origin = { lat: 38.03564, lon: -78.50339 };
 
@@ -192,6 +197,45 @@ describe("classification", () => {
     expect(classifyLineKind({})).toBeNull();
     expect(lineWidth({ highway: "secondary", lanes: "3" }, "road")).toBe(9);
     expect(lineWidth({ highway: "footway" }, "path")).toBe(2);
+    expect(lineWidth({ highway: "service", width: "12'0\"" }, "road")).toBeCloseTo(3.6576);
+    expect(parseWidthTag("1.5 m")).toBe(1.5);
+    expect(parseWidthTag("23'0\"")).toBeCloseTo(7.0104);
+  });
+
+  it("extracts typed circulation semantics without raw tag passthrough", () => {
+    expect(classifyLineFeature({ highway: "steps" })).toBe("steps");
+    expect(classifyLineFeature({ highway: "footway", footway: "sidewalk" })).toBe("sidewalk");
+    expect(classifyLineFeature({ highway: "footway", footway: "crossing" })).toBe("crossing");
+    expect(classifyLineFeature({ highway: "corridor" })).toBe("corridor");
+    expect(classifyLineFeature({ barrier: "retaining_wall" })).toBe("retaining-wall");
+    expect(classifyLineFeature({ barrier: "wall" })).toBe("wall");
+    expect(classifyLineFeature({ railway: "rail" })).toBe("rail");
+    expect(classifyLineSurface({ surface: "paving_stones" })).toBe("paving-stones");
+    expect(classifyLineSurface({ surface: "concrete:plates" })).toBe("concrete");
+    expect(classifyLineSurface({ surface: "fine_gravel" })).toBe("gravel");
+    expect(classifyLineStructure({ bridge: "yes" })).toBe("bridge");
+    expect(classifyLineStructure({ bridge: "boardwalk" })).toBe("boardwalk");
+    expect(classifyLineStructure({ tunnel: "building_passage" })).toBe("building-passage");
+    expect(classifyLineStructure({ tunnel: "culvert" })).toBe("culvert");
+
+    expect(
+      extractLineCirculation({
+        highway: "steps",
+        incline: "up",
+        step_count: "18",
+        handrail: "yes",
+        ramp: "separate",
+        surface: "concrete",
+        layer: "-1",
+        tunnel: "building_passage",
+      }),
+    ).toEqual({
+      feature: "steps",
+      surface: "concrete",
+      structure: "building-passage",
+      layer: -1,
+      stairs: { incline: "up", stepCount: 18, handrail: true, ramp: "separate" },
+    });
   });
 
   it("classifies areas with relation-aware plaza gating", () => {
@@ -452,6 +496,96 @@ describe("world build", () => {
     expect(world.areas[0]?.kind).toBe("grass");
     expect(world.points.filter((point) => point.kind === "tree")).toHaveLength(1);
     expect(world.stats.treeCount).toBe(1);
+  });
+
+  it("preserves stair, structure, layer, surface, width, and retaining-wall semantics on emitted lines", () => {
+    const openLine = (offset: number) => ring(origin.lon + offset, origin.lat + offset, 0.0003).slice(0, 4);
+    const steps: OsmElement = {
+      type: "way",
+      id: 50,
+      geometry: openLine(0),
+      tags: {
+        highway: "steps",
+        incline: "down",
+        step_count: "27",
+        handrail: "yes",
+        ramp: "no",
+        surface: "paving_stones",
+        layer: "-1",
+        tunnel: "building_passage",
+      },
+    };
+    const retainingWall: OsmElement = { type: "way", id: 51, geometry: openLine(0.001), tags: { barrier: "retaining_wall", material: "brick" } };
+    const bridge: OsmElement = {
+      type: "way",
+      id: 52,
+      geometry: openLine(0.002),
+      tags: { highway: "footway", footway: "sidewalk", bridge: "yes", layer: "1", covered: "yes", surface: "wood", width: "1.5" },
+    };
+    const { world } = buildWorldSnapshot([steps, retainingWall, bridge]);
+
+    const stairLine = world.lines.find((line) => line.id === "w50");
+    expect(stairLine?.kind).toBe("path");
+    expect(stairLine?.circulation).toEqual({
+      feature: "steps",
+      surface: "paving-stones",
+      structure: "building-passage",
+      layer: -1,
+      stairs: { incline: "down", stepCount: 27, handrail: true, ramp: "no" },
+    });
+    const wallLine = world.lines.find((line) => line.id === "w51");
+    expect(wallLine?.kind).toBe("wall");
+    expect(wallLine?.circulation?.feature).toBe("retaining-wall");
+    const bridgeLine = world.lines.find((line) => line.id === "w52");
+    expect(bridgeLine?.width).toBeCloseTo(1.5);
+    expect(bridgeLine?.circulation).toEqual({
+      feature: "sidewalk",
+      surface: "wood",
+      structure: "bridge",
+      covered: true,
+      layer: 1,
+      explicitWidth: true,
+    });
+
+    const counts = countCirculationFeatures(world);
+    expect(counts).toMatchObject({
+      linesWithMetadata: 3,
+      steps: 1,
+      stepsWithStepCount: 1,
+      bridges: 1,
+      tunnels: 1,
+      buildingPassages: 1,
+      layered: 2,
+      retainingWalls: 1,
+      surfacedPaths: 2,
+      explicitWidths: 1,
+    });
+    world.landmarks = [];
+    expect(validateWorldSnapshot(world, { requireCirculationSemantics: true })).toEqual([]);
+  });
+
+  it("rejects circulation values outside the controlled vocabulary", () => {
+    const world = emptyWorldSnapshot();
+    world.stats.lineCount = 1;
+    world.lines.push({
+      id: "bad-line",
+      points: [
+        [0, 0],
+        [10, 0],
+      ],
+      kind: "path",
+      width: 1,
+      circulation: {
+        feature: "steps",
+        surface: "mystery",
+        stairs: { incline: "sideways", stepCount: 0, handrail: "yes" },
+      } as unknown as NonNullable<WorldLine["circulation"]>,
+    });
+    const errors = validateWorldSnapshot(world);
+    expect(errors.join("\n")).toContain("unknown circulation surface mystery");
+    expect(errors.join("\n")).toContain("unknown stair incline sideways");
+    expect(errors.join("\n")).toContain("invalid stair count 0");
+    expect(errors.join("\n")).toContain("non-boolean handrail");
   });
 
   it("attaches landmarkId to matched buildings and preserves consumed landmark footprints", () => {

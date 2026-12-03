@@ -12,17 +12,22 @@ import type {
   WorldArea,
   WorldBuilding,
   WorldLine,
+  WorldLineFeature,
+  WorldLineStairs,
+  WorldLineStructure,
+  WorldLineSurface,
   WorldPoint,
 } from "@/types/world";
 
 export const WORLD_PACK_MAGIC = [0x55, 0x56, 0x41, 0x57] as const;
 /**
- * Current binary world contract: facade architecture metadata plus nested measured terrain,
- * encoded in east-up-south coordinates. Version 4 combined architecture and nested terrain;
- * version 5 keeps that layout but changes the horizontal coordinate meaning. Regenerate
- * `public/data/world.bin`; older packs are deliberately rejected rather than migration-decoded.
+ * Current binary world contract: facade architecture metadata, nested measured terrain, and
+ * typed line circulation metadata encoded in east-up-south coordinates. Version 4 combined
+ * architecture and nested terrain; version 5 changed the horizontal coordinate meaning;
+ * version 6 adds compact circulation tags. Regenerate `public/data/world.bin`; older packs
+ * are deliberately rejected rather than migration-decoded.
  */
-export const WORLD_PACK_VERSION = 5;
+export const WORLD_PACK_VERSION = 6;
 
 export const BUILDING_KINDS = [
   "academic",
@@ -66,6 +71,47 @@ export const ENTRANCE_TREATMENTS = ["portico", "recessed", "storefront", "canopy
 export const ARCHITECTURE_CONFIDENCE = ["explicit", "manual", "inferred", "fallback"] as const satisfies readonly ArchitectureConfidence[];
 
 export const LINE_KINDS = ["road", "path", "wall", "barrier", "water"] as const satisfies readonly WorldLine["kind"][];
+
+export const LINE_CIRCULATION_FEATURES = [
+  "road",
+  "footway",
+  "path",
+  "cycleway",
+  "pedestrian",
+  "steps",
+  "track",
+  "bridleway",
+  "corridor",
+  "sidewalk",
+  "crossing",
+  "construction",
+  "wall",
+  "retaining-wall",
+  "city-wall",
+  "barrier",
+  "rail",
+  "water",
+] as const satisfies readonly WorldLineFeature[];
+
+export const LINE_SURFACES = [
+  "asphalt",
+  "concrete",
+  "paving-stones",
+  "brick",
+  "gravel",
+  "paved",
+  "unpaved",
+  "grass",
+  "wood",
+  "synthetic",
+  "metal",
+  "other",
+] as const satisfies readonly WorldLineSurface[];
+
+export const LINE_STRUCTURES = ["bridge", "boardwalk", "tunnel", "culvert", "building-passage"] as const satisfies readonly WorldLineStructure[];
+
+export const STAIR_INCLINES = ["up", "down"] as const satisfies readonly NonNullable<WorldLineStairs["incline"]>[];
+export const STAIR_RAMPS = ["yes", "no", "separate"] as const satisfies readonly NonNullable<WorldLineStairs["ramp"]>[];
 
 export const AREA_KINDS = ["grass", "plaza", "water", "wood", "parking", "sports", "construction"] as const satisfies readonly WorldArea["kind"][];
 

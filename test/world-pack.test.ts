@@ -70,6 +70,30 @@ function fixtureWorld() {
     kind: "road",
     width: 4.5,
     nameIndex: 1,
+    circulation: {
+      feature: "road",
+      surface: "asphalt",
+      structure: "bridge",
+      layer: 1,
+      explicitWidth: true,
+    },
+  });
+  world.lines.push({
+    id: "w19754731",
+    points: [
+      [1.2, 3.4],
+      [2.3, 4.5],
+    ],
+    kind: "path",
+    width: 2.5,
+    circulation: {
+      feature: "steps",
+      surface: "concrete",
+      structure: "building-passage",
+      covered: true,
+      layer: -1,
+      stairs: { incline: "up", stepCount: 18, handrail: true, ramp: "separate" },
+    },
   });
   world.areas.push({
     id: "r4785298:1",
@@ -251,7 +275,7 @@ describe("world binary pack", () => {
     const decoded = decodeWorldPack(encoded);
 
     expect(encoded.byteLength).toBeLessThan(JSON.stringify(source).length);
-    expect(encoded[4]).toBe(5);
+    expect(encoded[4]).toBe(6);
     expect(decoded.schemaVersion).toBe(2);
     expect(decoded.source).toBe("openstreetmap");
     expect(decoded.generatedAt).toBe(source.generatedAt);
@@ -274,6 +298,9 @@ describe("world binary pack", () => {
 
     expect(decoded.lines[0]?.points).toEqual(source.lines[0]?.points);
     expect(decoded.lines[0]?.width).toBeCloseTo(4.5);
+    expect(decoded.lines[0]?.circulation).toEqual(source.lines[0]?.circulation);
+    expect(decoded.lines[1]?.points).toEqual(source.lines[1]?.points);
+    expect(decoded.lines[1]?.circulation).toEqual(source.lines[1]?.circulation);
     expect(decoded.areas[0]?.outline).toEqual(source.areas[0]?.outline);
     expect(decoded.points[0]?.id).toBe("n14430630951");
     expect(decoded.points[0]?.position).toEqual([3.3, -4.4]);
@@ -283,11 +310,20 @@ describe("world binary pack", () => {
     expect(validateWorldSnapshot(decoded)).toEqual([]);
   });
 
+  it("keeps circulation metadata optional for legacy-shaped snapshots", () => {
+    const source = fixtureWorld();
+    for (const line of source.lines) delete line.circulation;
+    const decoded = decodeWorldPack(encodeWorldPack(source));
+    expect(decoded.lines).toHaveLength(source.lines.length);
+    expect(decoded.lines.every((line) => line.circulation === undefined)).toBe(true);
+    expect(validateWorldSnapshot(decoded)).toEqual([]);
+  });
+
   it("writes the current pack contract with an empty terrain section for terrainless snapshots", () => {
     const encoded = encodeWorldPack(fixtureWorld());
     const decoded = decodeWorldPack(encoded);
 
-    expect(encoded[4]).toBe(5);
+    expect(encoded[4]).toBe(6);
     expect(encoded[encoded.byteLength - 1]).toBe(0);
     expect(decoded.schemaVersion).toBe(2);
     expect(decoded.terrain).toBeUndefined();
@@ -296,7 +332,7 @@ describe("world binary pack", () => {
 
   it("rejects legacy or unknown pack versions instead of maintaining migration shims", () => {
     const encoded = encodeWorldPack(fixtureWorld());
-    for (const version of [1, 2, 3, 4, 6]) {
+    for (const version of [1, 2, 3, 4, 5, 7]) {
       const foreign = mutateByteAt(encoded, 4, version);
       expect(() => decodeWorldPack(foreign)).toThrow(/unsupported world pack version/);
     }
@@ -307,7 +343,7 @@ describe("world binary pack", () => {
     const encoded = encodeWorldPack(source);
     const decoded = decodeWorldPack(encoded);
 
-    expect(encoded[4]).toBe(5);
+    expect(encoded[4]).toBe(6);
     expect(decoded.schemaVersion).toBe(2);
     expect(decoded.terrain).toEqual(source.terrain);
     expect(validateWorldSnapshot(decoded)).toEqual([]);
@@ -351,7 +387,7 @@ describe("world binary pack", () => {
     const encoded = encodeWorldPack(source);
     const decoded = decodeWorldPack(encoded);
 
-    expect(encoded[4]).toBe(5);
+    expect(encoded[4]).toBe(6);
     expect(decoded.schemaVersion).toBe(2);
     expect(decoded.buildings[0]?.architecture).toEqual(source.buildings[0]?.architecture);
     expect(decoded.terrain?.inner).toEqual(source.terrain?.inner);

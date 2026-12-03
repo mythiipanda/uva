@@ -1,4 +1,4 @@
-import type { Vec2, WorldArea, WorldBuilding, WorldHeightGrid, WorldLine, WorldSnapshot, WorldTerrain, WorldTerrainProvenance } from "@/types/world";
+import type { Vec2, WorldArea, WorldBuilding, WorldHeightGrid, WorldLine, WorldLineCirculation, WorldSnapshot, WorldTerrain, WorldTerrainProvenance } from "@/types/world";
 import {
   ARCHITECTURE_CONFIDENCE,
   AREA_KINDS,
@@ -13,9 +13,14 @@ import {
   ID_PREFIXES,
   ID_STRING_TOKEN,
   LANDMARK_CATEGORIES,
+  LINE_CIRCULATION_FEATURES,
   LINE_KINDS,
+  LINE_STRUCTURES,
+  LINE_SURFACES,
   POINT_KINDS,
   ROOF_KINDS,
+  STAIR_INCLINES,
+  STAIR_RAMPS,
   WORLD_PACK_MAGIC,
   WORLD_PACK_VERSION,
   enumValue,
@@ -129,6 +134,7 @@ class PackedHolesValue extends PackedHolesEntity {
 
 class PackedWorldLine extends PackedRingEntity implements WorldLine {
   nameIndex?: number;
+  circulation?: WorldLineCirculation;
 
   constructor(
     readonly id: string,
@@ -232,6 +238,54 @@ function readArchitecture(reader: PackReader): NonNullable<WorldBuilding["archit
   if ((mask & ARCHITECTURE_MASK_WINDOW_WIDTH) !== 0) architecture.windowWidth = reader.readSignedVarint() / 10;
   if ((mask & ARCHITECTURE_MASK_WINDOW_HEIGHT) !== 0) architecture.windowHeight = reader.readSignedVarint() / 10;
   return architecture;
+}
+
+const CIRCULATION_MASK_FEATURE = 1 << 0;
+const CIRCULATION_MASK_SURFACE = 1 << 1;
+const CIRCULATION_MASK_STRUCTURE = 1 << 2;
+const CIRCULATION_MASK_LAYER = 1 << 3;
+const CIRCULATION_MASK_COVERED = 1 << 4;
+const CIRCULATION_MASK_EXPLICIT_WIDTH = 1 << 5;
+const CIRCULATION_MASK_STAIRS = 1 << 6;
+
+const STAIRS_MASK_INCLINE = 1 << 0;
+const STAIRS_MASK_STEP_COUNT = 1 << 1;
+const STAIRS_MASK_HANDRAIL = 1 << 2;
+const STAIRS_MASK_RAMP = 1 << 3;
+
+function readLineCirculation(reader: PackReader): WorldLineCirculation | undefined {
+  const mask = reader.readVarint();
+  if (mask === 0) return undefined;
+  if (mask >= 1 << 7) throw new Error(`unsupported line circulation mask ${mask}`);
+  if ((mask & CIRCULATION_MASK_FEATURE) === 0) throw new Error(`line circulation mask ${mask} is missing its feature`);
+  const feature = enumValue(LINE_CIRCULATION_FEATURES, reader.readU8(), "line circulation feature");
+  const circulation: WorldLineCirculation = { feature };
+  if ((mask & CIRCULATION_MASK_SURFACE) !== 0) circulation.surface = enumValue(LINE_SURFACES, reader.readU8(), "line surface");
+  if ((mask & CIRCULATION_MASK_STRUCTURE) !== 0) circulation.structure = enumValue(LINE_STRUCTURES, reader.readU8(), "line structure");
+  if ((mask & CIRCULATION_MASK_LAYER) !== 0) {
+    circulation.layer = reader.readSignedVarint();
+    if (Math.abs(circulation.layer) > 20) throw new Error(`invalid line layer ${circulation.layer}`);
+  }
+  if ((mask & CIRCULATION_MASK_COVERED) !== 0) circulation.covered = true;
+  if ((mask & CIRCULATION_MASK_EXPLICIT_WIDTH) !== 0) circulation.explicitWidth = true;
+  if ((mask & CIRCULATION_MASK_STAIRS) !== 0) {
+    const stairMask = reader.readVarint();
+    if (stairMask >= 1 << 4) throw new Error(`unsupported stair metadata mask ${stairMask}`);
+    const stairs: NonNullable<WorldLineCirculation["stairs"]> = {};
+    if ((stairMask & STAIRS_MASK_INCLINE) !== 0) stairs.incline = enumValue(STAIR_INCLINES, reader.readU8(), "stair incline");
+    if ((stairMask & STAIRS_MASK_STEP_COUNT) !== 0) {
+      stairs.stepCount = reader.readVarint();
+      if (stairs.stepCount <= 0 || stairs.stepCount >= 1000) throw new Error(`invalid stair count ${stairs.stepCount}`);
+    }
+    if ((stairMask & STAIRS_MASK_HANDRAIL) !== 0) {
+      const handrail = reader.readU8();
+      if (handrail > 1) throw new Error(`invalid stair handrail flag ${handrail}`);
+      stairs.handrail = handrail === 1;
+    }
+    if ((stairMask & STAIRS_MASK_RAMP) !== 0) stairs.ramp = enumValue(STAIR_RAMPS, reader.readU8(), "stair ramp");
+    circulation.stairs = stairs;
+  }
+  return circulation;
 }
 
 function readIds(reader: PackReader, strings: readonly string[], count: number): string[] {
@@ -439,9 +493,11 @@ export function decodeWorldPack(input: ArrayBuffer | Uint8Array): WorldSnapshot 
     const kind = enumValue(LINE_KINDS, reader.readU8(), "line kind");
     const width = reader.readSignedVarint() / 10;
     const nameIndex = readOptionalIndex(reader);
+    const circulation = readLineCirculation(reader);
     const pointsRef = readRingRef(reader);
     const line = new PackedWorldLine(lineIds[index]!, kind, width, sourceBytes, pointsRef);
     if (nameIndex !== undefined) line.nameIndex = nameIndex;
+    if (circulation !== undefined) line.circulation = circulation;
     lines[index] = line;
   }
 
