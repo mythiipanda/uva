@@ -1,0 +1,105 @@
+import { readFileSync } from "node:fs";
+import * as THREE from "three";
+import { describe, expect, it } from "vitest";
+import { createWorldRenderer } from "../src/game/world";
+import type { WorldSnapshot } from "../src/types/world";
+
+interface CostBucket {
+  objects: number;
+  triangles: number;
+}
+
+interface VisibleSceneCost extends CostBucket {
+  vegetation: CostBucket;
+  treeTrunks: CostBucket;
+  detailedCanopies: CostBucket;
+  farCanopies: CostBucket;
+  other: CostBucket;
+}
+
+const BASELINE_VISIBLE_TRIANGLES = 1340508;
+const BASELINE_LOADED_TRIANGLES = 1466744;
+const VISIBLE_OBJECT_BUDGET = 1538;
+const VEGETATION_OBJECT_BUDGET = 51;
+
+function emptyBucket(): CostBucket {
+  return { objects: 0, triangles: 0 };
+}
+
+function add(target: CostBucket, triangles: number): void {
+  target.objects += 1;
+  target.triangles += triangles;
+}
+
+function geometryTriangles(geometry: THREE.BufferGeometry): number {
+  return Math.floor((geometry.index ? geometry.index.count : geometry.getAttribute("position").count) / 3);
+}
+
+function inVegetation(object: THREE.Object3D): boolean {
+  let current: THREE.Object3D | null = object;
+  while (current) {
+    if (current.name === "vegetation") return true;
+    current = current.parent;
+  }
+  return false;
+}
+
+function collectVisibleCost(root: THREE.Object3D): VisibleSceneCost {
+  const total = emptyBucket();
+  const vegetation = emptyBucket();
+  const treeTrunks = emptyBucket();
+  const detailedCanopies = emptyBucket();
+  const farCanopies = emptyBucket();
+  const other = emptyBucket();
+
+  function visit(object: THREE.Object3D, ancestorsVisible: boolean): void {
+    const visible = ancestorsVisible && object.visible;
+    if (visible && object instanceof THREE.Mesh) {
+      const instances = object instanceof THREE.InstancedMesh ? Math.max(0, object.count) : 1;
+      const triangles = geometryTriangles(object.geometry) * instances;
+      add(total, triangles);
+      if (inVegetation(object)) add(vegetation, triangles);
+      else add(other, triangles);
+      if (object.name.startsWith("tree-trunks-")) add(treeTrunks, triangles);
+      else if (object.name.startsWith("tree-canopies-")) add(detailedCanopies, triangles);
+      else if (object.name.startsWith("tree-far-canopies-")) add(farCanopies, triangles);
+    }
+    for (const child of object.children) visit(child, visible);
+  }
+
+  visit(root, true);
+  return { ...total, vegetation, treeTrunks, detailedCanopies, farCanopies, other };
+}
+
+function collectLoadedCost(root: THREE.Object3D): CostBucket {
+  const total = emptyBucket();
+  root.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    const instances = object instanceof THREE.InstancedMesh ? Math.max(0, object.count) : 1;
+    add(total, geometryTriangles(object.geometry) * instances);
+  });
+  return total;
+}
+
+describe("vegetation scene cost", () => {
+  it("keeps the refined canopy within 5% of the pre-refinement full-scene triangle cost", () => {
+    const world = JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
+    const renderer = createWorldRenderer(world, { quality: "high", season: "summer", shadows: false });
+    renderer.update(0, "high", "summer", { cameraX: 0, cameraZ: 0, resolutionScale: 1 });
+    const report = {
+      viewpoint: { x: 0, z: 0 },
+      quality: "high",
+      season: "summer",
+      visible: collectVisibleCost(renderer.group),
+      loaded: collectLoadedCost(renderer.group),
+      rendererStatsTriangles: renderer.stats.triangles,
+    };
+    console.info(`vegetation-scene-cost ${JSON.stringify(report)}`);
+
+    expect(report.visible.objects).toBeLessThanOrEqual(VISIBLE_OBJECT_BUDGET);
+    expect(report.visible.vegetation.objects).toBeLessThanOrEqual(VEGETATION_OBJECT_BUDGET);
+    expect(report.visible.triangles).toBeLessThanOrEqual(Math.ceil(BASELINE_VISIBLE_TRIANGLES * 1.05));
+    expect(report.loaded.triangles).toBeLessThanOrEqual(Math.ceil(BASELINE_LOADED_TRIANGLES * 1.05));
+    renderer.dispose();
+  }, 15_000);
+});

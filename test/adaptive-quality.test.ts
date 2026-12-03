@@ -181,8 +181,13 @@ describe("quality-scaled atmosphere and vegetation", () => {
     const vegetation = buildVegetation(treeWorld());
     vegetation.updateView(0, 0);
     const detailed = instancedByPrefix(vegetation.group, "tree-canopies");
+    const trunks = instancedByPrefix(vegetation.group, "tree-trunks");
     const far = instancedByPrefix(vegetation.group, "tree-far-canopies");
     expect(detailed.some((mesh) => mesh.visible)).toBe(true);
+    vegetation.updateView(500, 0);
+    expect(detailed.some((mesh) => mesh.visible)).toBe(true);
+    expect(trunks.some((mesh) => mesh.visible)).toBe(true);
+    expect(far.every((mesh) => !mesh.visible)).toBe(true);
     vegetation.updateView(900, 0);
     expect(far.some((mesh) => mesh.visible)).toBe(true);
     vegetation.setQuality("low");

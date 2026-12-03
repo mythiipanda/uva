@@ -60,6 +60,7 @@ interface CanopyArchetypeSpec {
   autumnCenter: number;
   autumnSpread: number;
   lightnessBias: number;
+  growingSeasonHueBias: number;
 }
 
 export const CANOPY_ARCHETYPES: Record<CanopyArchetype, CanopyArchetypeSpec> = {
@@ -69,6 +70,7 @@ export const CANOPY_ARCHETYPES: Record<CanopyArchetype, CanopyArchetypeSpec> = {
     autumnCenter: 0.28,
     autumnSpread: 0.16,
     lightnessBias: -0.012,
+    growingSeasonHueBias: 0.008,
   },
   rounded: {
     referenceHeightMeters: 5.57,
@@ -76,6 +78,7 @@ export const CANOPY_ARCHETYPES: Record<CanopyArchetype, CanopyArchetypeSpec> = {
     autumnCenter: 0.48,
     autumnSpread: 0.18,
     lightnessBias: 0,
+    growingSeasonHueBias: 0,
   },
   upright: {
     referenceHeightMeters: 6.2,
@@ -83,6 +86,7 @@ export const CANOPY_ARCHETYPES: Record<CanopyArchetype, CanopyArchetypeSpec> = {
     autumnCenter: 0.68,
     autumnSpread: 0.16,
     lightnessBias: 0.018,
+    growingSeasonHueBias: -0.007,
   },
 };
 
@@ -100,6 +104,9 @@ export interface TreeRenderPlan {
   canopyXScale: number;
   canopyYScale: number;
   canopyZScale: number;
+  canopyYawOffset: number;
+  canopyLeanX: number;
+  canopyLeanZ: number;
 }
 
 interface TreeCell {
@@ -176,6 +183,7 @@ function jitterCanopy(geometry: THREE.BufferGeometry, seed: number, amount: numb
 
 export function paintCanopyGeometry(geometry: THREE.BufferGeometry): void {
   const positions = geometry.getAttribute("position");
+  const baseColors = geometry.getAttribute("color");
   let minY = Infinity;
   let maxY = -Infinity;
   for (let i = 0; i < positions.count; i += 1) {
@@ -191,56 +199,82 @@ export function paintCanopyGeometry(geometry: THREE.BufferGeometry): void {
     const t = (y - minY) / range;
     const radial = Math.min(1, Math.hypot(x, z) / 2.35);
     const heart = (1 - radial) * (1 - t) * 0.07;
-    const dab = (valueNoise2(x * 3.9 + y * 1.3, z * 4.1 - y * 0.7) - 0.5) * 0.11;
-    const shade = Math.max(0.56, Math.min(1, 0.66 + t * 0.34 + dab - heart));
-    colors[i * 3] = shade;
-    colors[i * 3 + 1] = shade;
-    colors[i * 3 + 2] = shade;
+    const dab = (valueNoise2(x * 3.9 + y * 1.3, z * 4.1 - y * 0.7) - 0.5) * 0.1;
+    const clump = (valueNoise2(x * 1.45 - y * 0.72, z * 1.52 + y * 0.48) - 0.5) * 0.075;
+    const shade = Math.max(0.54, Math.min(1, 0.64 + t * 0.34 + dab + clump - heart));
+    colors[i * 3] = shade * (baseColors?.getX(i) ?? 1);
+    colors[i * 3 + 1] = shade * (baseColors?.getY(i) ?? 1);
+    colors[i * 3 + 2] = shade * (baseColors?.getZ(i) ?? 1);
   }
   geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
 }
 
-function canopyBlob(
-  radius: number,
-  scale: [number, number, number],
-  center: [number, number, number],
-  seed: number,
-): THREE.BufferGeometry {
-  const primitive = new THREE.IcosahedronGeometry(radius, 0);
+interface CanopyBlobSpec {
+  radius: number;
+  scale: readonly [number, number, number];
+  center: readonly [number, number, number];
+  seed: number;
+  tint: readonly [number, number, number];
+}
+
+function paintBlobTint(geometry: THREE.BufferGeometry, tint: readonly [number, number, number]): void {
+  const positions = geometry.getAttribute("position");
+  const colors = new Float32Array(positions.count * 3);
+  for (let i = 0; i < positions.count; i += 1) {
+    colors[i * 3] = tint[0];
+    colors[i * 3 + 1] = tint[1];
+    colors[i * 3 + 2] = tint[2];
+  }
+  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+}
+
+function canopyBlob(spec: CanopyBlobSpec): THREE.BufferGeometry {
+  const primitive = new THREE.IcosahedronGeometry(spec.radius, 0);
   const welded = weldCanopyGeometry(primitive);
   primitive.dispose();
-  const geometry = jitterCanopy(welded, seed, 0.24);
-  const rng = mulberry32(Math.floor(seed * 10037));
-  geometry.scale(scale[0], scale[1], scale[2]);
-  geometry.rotateX((rng() - 0.5) * 0.42);
+  const geometry = jitterCanopy(welded, spec.seed, 0.27);
+  const rng = mulberry32(Math.floor(spec.seed * 10037));
+  geometry.scale(spec.scale[0], spec.scale[1], spec.scale[2]);
+  geometry.rotateX((rng() - 0.5) * 0.52);
   geometry.rotateY(rng() * Math.PI * 2);
-  geometry.rotateZ((rng() - 0.5) * 0.42);
-  geometry.translate(center[0], center[1], center[2]);
+  geometry.rotateZ((rng() - 0.5) * 0.52);
+  geometry.translate(spec.center[0], spec.center[1], spec.center[2]);
+  paintBlobTint(geometry, spec.tint);
   return geometry;
 }
 
-const CANOPY_BLOBS: Record<CanopyArchetype, readonly [number, [number, number, number], [number, number, number], number][]> = {
+const CANOPY_BLOBS: Record<CanopyArchetype, readonly CanopyBlobSpec[]> = {
   spreading: [
-    [1, [1.58, 0.82, 1.38], [-1.08, 3.88, 0.14], 3.1],
-    [1, [1.48, 0.86, 1.34], [1.02, 3.96, -0.24], 8.7],
-    [1, [1.18, 0.9, 1.14], [-0.08, 4.56, 0.22], 29.4],
+    { radius: 1, scale: [1.14, 0.76, 1.12], center: [-1.08, 3.86, 0.04], seed: 3.1, tint: [0.94, 1, 0.91] },
+    { radius: 1, scale: [1.04, 0.8, 1.08], center: [1.02, 3.98, -0.22], seed: 8.7, tint: [1, 0.94, 0.88] },
+    { radius: 1, scale: [1.0, 0.86, 1.08], center: [-0.12, 4.58, 0.1], seed: 29.4, tint: [0.96, 1, 0.96] },
+    { radius: 1, scale: [0.78, 0.62, 0.84], center: [0.24, 3.58, 0.62], seed: 41.8, tint: [0.9, 0.97, 1] },
   ],
   rounded: [
-    [1, [1.38, 0.94, 1.16], [-0.72, 4.02, 0.1], 5.2],
-    [1, [1.24, 1.02, 1.08], [0.72, 4.16, -0.2], 11.8],
-    [1, [1.16, 0.98, 1.0], [-0.02, 4.78, 0.02], 31.4],
+    { radius: 1, scale: [1.04, 0.82, 1.04], center: [-0.68, 3.94, 0.02], seed: 5.2, tint: [0.95, 1, 0.9] },
+    { radius: 1, scale: [0.98, 0.88, 0.98], center: [0.66, 4.1, -0.2], seed: 11.8, tint: [1, 0.95, 0.9] },
+    { radius: 1, scale: [0.94, 0.88, 0.98], center: [-0.04, 4.86, 0.02], seed: 31.4, tint: [0.97, 1, 0.97] },
+    { radius: 1, scale: [0.74, 0.64, 0.8], center: [0.18, 3.62, 0.52], seed: 43.6, tint: [0.9, 0.96, 1] },
   ],
   upright: [
-    [1, [1.02, 1.02, 0.9], [-0.34, 3.76, 0.08], 4.6],
-    [1, [1.08, 1.16, 0.94], [0.34, 4.48, -0.16], 13.9],
-    [1, [0.94, 1.22, 0.86], [-0.08, 5.24, 0.06], 37.2],
+    { radius: 1, scale: [0.78, 0.86, 0.78], center: [-0.3, 3.66, 0.06], seed: 4.6, tint: [0.93, 1, 0.9] },
+    { radius: 1, scale: [0.82, 1.0, 0.82], center: [0.3, 4.3, -0.14], seed: 13.9, tint: [1, 0.95, 0.89] },
+    { radius: 1, scale: [0.72, 1.02, 0.72], center: [-0.06, 5.38, 0.02], seed: 37.2, tint: [0.96, 1, 0.97] },
+    { radius: 1, scale: [0.56, 0.7, 0.6], center: [0.2, 4.02, 0.42], seed: 48.1, tint: [0.89, 0.96, 1] },
   ],
 };
 
 export function buildCanopyGeometry(archetype: CanopyArchetype = "rounded"): THREE.BufferGeometry {
-  const blobs = CANOPY_BLOBS[archetype].map(([radius, scale, center, seed]) => canopyBlob(radius, scale, center, seed));
+  const blobs = CANOPY_BLOBS[archetype].map((spec) => canopyBlob(spec));
   const merged = mergeStaticGeometries(blobs, true);
   for (const blob of blobs) blob.dispose();
+  merged.computeBoundingBox();
+  const box = merged.boundingBox!;
+  const horizontalRadius = Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z);
+  if (horizontalRadius > 0.001) {
+    const footprintScale = CANOPY_ARCHETYPES[archetype].referenceCrownRadiusMeters / horizontalRadius;
+    merged.scale(footprintScale, 1, footprintScale);
+  }
   paintCanopyGeometry(merged);
   return merged;
 }
@@ -250,12 +284,13 @@ export function buildCanopyGeometry(archetype: CanopyArchetype = "rounded"): THR
  * the autumn palette and light direction instead of turning into billboard
  * noise. */
 export function buildFarCanopyGeometry(): THREE.BufferGeometry {
-  const primitive = new THREE.IcosahedronGeometry(1, 0);
+  const primitive = new THREE.OctahedronGeometry(1, 0);
   const welded = weldCanopyGeometry(primitive);
   primitive.dispose();
-  const geometry = jitterCanopy(welded, 17.3, 0.13);
-  geometry.scale(1.72, 0.92, 1.28);
-  geometry.translate(0.02, 4.28, -0.03);
+  const geometry = jitterCanopy(welded, 17.3, 0.16);
+  geometry.scale(1.66, 0.94, 1.22);
+  geometry.rotateZ(-0.08);
+  geometry.translate(0.04, 4.26, -0.04);
   paintCanopyGeometry(geometry);
   return geometry;
 }
@@ -291,14 +326,60 @@ function buildTrunkGeometry(): THREE.BufferGeometry {
   trunk.translate(0, 1.625, 0);
   const pieces = [
     trunk,
-    cylinderBetween(0, 1.85, 0, -0.56, 2.9, 0.16, 0.13, 0.07),
-    cylinderBetween(-0.56, 2.9, 0.16, -1.18, 3.82, -0.28, 0.07, 0.032),
-    cylinderBetween(0, 2.05, 0, 1.2, 3.92, 0.42, 0.12, 0.034),
-    cylinderBetween(0, 2.28, 0.02, 0.08, 4.32, -0.1, 0.1, 0.04),
+    cylinderBetween(0, 1.85, 0, -0.68, 2.86, 0.18, 0.13, 0.068),
+    cylinderBetween(-0.68, 2.86, 0.18, -1.48, 3.76, -0.34, 0.068, 0.03),
+    cylinderBetween(0, 2.05, 0, 1.42, 3.88, 0.48, 0.12, 0.032),
+    cylinderBetween(0, 2.28, 0.02, 0.08, 4.34, -0.1, 0.1, 0.038),
   ];
   const merged = mergeStaticGeometries(pieces);
   for (const piece of pieces) piece.dispose();
   return merged;
+}
+
+function applyCanopyInstanceVariation(material: THREE.MeshLambertMaterial): void {
+  const baseOnBeforeCompile = material.onBeforeCompile;
+  const baseCacheKey = material.customProgramCacheKey;
+  material.onBeforeCompile = (shader, renderer) => {
+    baseOnBeforeCompile(shader, renderer);
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#define LAMBERT",
+        `#define LAMBERT
+        #ifdef USE_INSTANCING
+        float uvaCanopyHash12(vec2 p) {
+          vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+          p3 += dot(p3, p3.yzx + 33.33);
+          return fract((p3.x + p3.y) * p3.z);
+        }
+        #endif`,
+      )
+      .replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+        {
+          vec2 uvaTreePosition = instanceMatrix[3].xz;
+          float uvaTreeSeedA = uvaCanopyHash12(uvaTreePosition * 0.173 + vec2(4.7, 9.1));
+          float uvaTreeSeedB = uvaCanopyHash12(uvaTreePosition * 0.311 + vec2(1.3, 6.8));
+          float uvaTreeSeedC = uvaCanopyHash12(uvaTreePosition * 0.227 + vec2(8.4, 2.6));
+          vec2 uvaCrownOffset = transformed.xz;
+          float uvaCrownRadius = max(length(uvaCrownOffset), 0.001);
+          vec2 uvaCrownDir = uvaCrownOffset / uvaCrownRadius;
+          vec2 uvaLeanDir = normalize(vec2(uvaTreeSeedA - 0.5, uvaTreeSeedB - 0.5) + vec2(0.31, 0.17));
+          float uvaSide = dot(uvaCrownDir, uvaLeanDir);
+          float uvaCrownMask = smoothstep(2.95, 3.55, transformed.y) * (1.0 - smoothstep(5.75, 6.3, transformed.y));
+          float uvaOuterMask = smoothstep(0.35, 1.25, uvaCrownRadius);
+          float uvaAngle = atan(uvaCrownDir.y, uvaCrownDir.x);
+          float uvaScallop = sin(uvaAngle * (3.0 + floor(uvaTreeSeedC * 3.0)) + uvaTreeSeedA * 6.2831853);
+          float uvaShape = (uvaTreeSeedB - 0.5) * 0.05 + uvaSide * (0.03 + uvaTreeSeedC * 0.035) + uvaScallop * (0.015 + uvaTreeSeedA * 0.022);
+          transformed.xz *= 1.0 + uvaOuterMask * uvaCrownMask * uvaShape;
+          transformed.xz += uvaLeanDir * (uvaTreeSeedC - 0.5) * 0.11 * uvaCrownMask * smoothstep(3.4, 4.6, transformed.y);
+          transformed.y += uvaOuterMask * uvaCrownMask * uvaSide * (uvaTreeSeedA - 0.5) * 0.14;
+        }
+        #endif`,
+      );
+  };
+  material.customProgramCacheKey = () => `${baseCacheKey()}-canopy-instanced-v1`;
 }
 
 function offsetHsl(color: THREE.Color, h: number, s: number, l: number): void {
@@ -340,7 +421,8 @@ export function canopyColor(tree: TreePoint, season: Season, out: THREE.Color, c
   }
   out.setHex(SEASON_TINTS[season]);
   const spread = season === "spring" ? 0.04 : season === "summer" ? 0.03 : 0.022;
-  offsetHsl(out, (a - 0.5) * spread, (b - 0.5) * 0.14, (c - 0.5) * 0.11 + spec.lightnessBias * 0.55);
+  const seasonalHueBias = season === "winter" ? 0 : spec.growingSeasonHueBias * (season === "spring" ? 1.25 : 1);
+  offsetHsl(out, (a - 0.5) * spread + seasonalHueBias, (b - 0.5) * 0.14, (c - 0.5) * 0.11 + spec.lightnessBias * 0.55);
 }
 
 function writeCanopyColors(cell: TreeCell, season: Season): void {
@@ -412,6 +494,9 @@ export function planTreeRender(tree: TreePoint, density: number, placement: Tree
   const b = rng();
   const c = rng();
   const d = rng();
+  const e = rng();
+  const f = rng();
+  const g = rng();
   const openGrown = 1 - density;
   let targetHeightMeters: number;
   let targetCrownRadiusMeters: number;
@@ -442,9 +527,12 @@ export function planTreeRender(tree: TreePoint, density: number, placement: Tree
     targetCrownRadiusMeters,
     trunkWidthScale: clamp(0.72 + targetCrownRadiusMeters * 0.085 + targetHeightMeters * 0.012, 0.86, 1.72),
     trunkHeightScale: canopyYScale * (0.9 + d * 0.12),
-    canopyXScale: crownScale * (0.91 + a * 0.18),
+    canopyXScale: crownScale * (0.88 + a * 0.24),
     canopyYScale,
-    canopyZScale: crownScale * (0.91 + (1 - a) * 0.18),
+    canopyZScale: crownScale * (0.88 + (1 - a) * 0.24),
+    canopyYawOffset: (e - 0.5) * 0.46,
+    canopyLeanX: (f - 0.5) * 0.05,
+    canopyLeanZ: (g - 0.5) * 0.05,
   };
 }
 
@@ -493,6 +581,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
     const canopyMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
     applyStylizedLighting(trunkMaterial);
     applyStylizedLighting(canopyMaterial);
+    applyCanopyInstanceVariation(canopyMaterial);
     disposables.push(trunkMaterial, canopyMaterial);
 
     for (const [key, unorderedTrees] of byCell) {
@@ -554,6 +643,13 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
         );
         trunks.setColorAt(i, scratchColor);
 
+        const crownRng = mulberry32(hashString(`${tree.id}:crown-pose`));
+        scratchEuler.set(
+          (crownRng() - 0.5) * 0.025 + plan.canopyLeanX,
+          yaw + plan.canopyYawOffset,
+          (crownRng() - 0.5) * 0.025 + plan.canopyLeanZ,
+        );
+        scratchQuat.setFromEuler(scratchEuler);
         scratchScale.set(plan.canopyXScale, plan.canopyYScale, plan.canopyZScale);
         scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
         const canopyIndex = canopyWriteCounts[plan.archetype];
@@ -701,7 +797,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
         cell.canopies[archetype].count = canopyCounts[archetype];
       }
     }
-    cell.trunks.visible = cell.band === 0;
+    cell.trunks.visible = cell.band < 2;
     const detailedVisible = canopiesAllowed && cell.band < 2;
     for (const mesh of Object.values(cell.canopies)) mesh.visible = detailedVisible;
     // Winter strips leaves from the mid tier, but a sparse distant winter mass

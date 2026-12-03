@@ -7,6 +7,7 @@ import {
   buildCanopyGeometry,
   buildVegetation,
   CANOPY_ARCHETYPE_IDS,
+  CANOPY_ARCHETYPES,
   planTreeRender,
 } from "../src/game/world/vegetation";
 import { isUpperLawnClearZone, treePlacement } from "../src/game/world/tree-evidence";
@@ -96,9 +97,9 @@ describe("measured vegetation realism", () => {
     expect(trunks.length).toBe(far.length);
     expect(detailed.length).toBe(far.length * 3);
     expect(detailed.reduce((sum, mesh) => sum + mesh.count, 0)).toBe(trunks.reduce((sum, mesh) => sum + mesh.count, 0));
-    expect(triangleCount(detailed[0]!)).toBeLessThanOrEqual(60);
-    expect(triangleCount(far[0]!)).toBeLessThanOrEqual(20);
-    expect(triangleCount(trunks[0]!)).toBeLessThanOrEqual(34);
+    expect(triangleCount(detailed[0]!)).toBe(80);
+    expect(triangleCount(far[0]!)).toBe(8);
+    expect(triangleCount(trunks[0]!)).toBe(34);
 
     const highCount = detailed.reduce((sum, mesh) => sum + mesh.count, 0);
     vegetation.setQuality("low");
@@ -108,7 +109,7 @@ describe("measured vegetation realism", () => {
     vegetation.dispose();
   });
 
-  it("uses visibly distinct broad and upright crown silhouettes without extra triangles", () => {
+  it("uses visibly distinct broad and upright crown silhouettes within the detailed-canopy budget", () => {
     const measurements = new Map<string, { ratio: number; triangles: number }>();
     for (const archetype of CANOPY_ARCHETYPE_IDS) {
       const geometry = buildCanopyGeometry(archetype);
@@ -124,7 +125,49 @@ describe("measured vegetation realism", () => {
     }
     expect(measurements.get("spreading")!.ratio).toBeGreaterThan(measurements.get("upright")!.ratio * 1.8);
     expect(measurements.get("rounded")!.ratio).toBeGreaterThan(measurements.get("upright")!.ratio * 1.25);
-    for (const measurement of measurements.values()) expect(measurement.triangles).toBeLessThanOrEqual(60);
+    for (const measurement of measurements.values()) expect(measurement.triangles).toBe(80);
+  });
+
+  it("keeps canonical crowns dimensioned against measured evidence references", () => {
+    for (const archetype of CANOPY_ARCHETYPE_IDS) {
+      const geometry = buildCanopyGeometry(archetype);
+      geometry.computeBoundingBox();
+      const box = geometry.boundingBox!;
+      const spec = CANOPY_ARCHETYPES[archetype];
+      const horizontalRadius = Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z);
+      expect(horizontalRadius).toBeCloseTo(spec.referenceCrownRadiusMeters, 2);
+      expect(box.max.y).toBeCloseTo(spec.referenceHeightMeters, 1);
+      expect(box.min.y).toBeGreaterThan(spec.referenceHeightMeters * 0.48);
+      geometry.dispose();
+    }
+  });
+
+  it("varies crown rotation and horizontal proportions instead of repeating one silhouette", () => {
+    const trees = world.points.filter((point) => point.kind === "tree").slice(0, 240);
+    const plans = trees.map((tree) => planTreeRender(tree, 0, treePlacement(tree)));
+    const ratios = plans.map((plan) => plan.canopyXScale / plan.canopyZScale);
+    const yawOffsets = plans.map((plan) => plan.canopyYawOffset);
+    expect(new Set(ratios.map((ratio) => ratio.toFixed(3))).size).toBeGreaterThan(100);
+    expect(Math.max(...ratios) / Math.min(...ratios)).toBeGreaterThan(1.25);
+    expect(new Set(yawOffsets.map((yaw) => yaw.toFixed(3))).size).toBeGreaterThan(100);
+    expect(Math.max(...yawOffsets.map(Math.abs))).toBeLessThanOrEqual(0.231);
+  });
+
+  it("installs deterministic per-instance crown deformation on the shared canopy material", () => {
+    const vegetation = buildVegetation(world);
+    const mesh = instancedMeshes(vegetation.group, "tree-canopies-")[0]!;
+    const material = mesh.material as THREE.MeshLambertMaterial;
+    const shader = {
+      uniforms: {} as Record<string, unknown>,
+      vertexShader: "#define LAMBERT\n#include <defaultnormal_vertex>\n#include <project_vertex>\n#include <begin_vertex>",
+      fragmentShader: "#define LAMBERT\n#include <lights_lambert_pars_fragment>\n#include <color_fragment>\n#include <fog_fragment>",
+    };
+    (material.onBeforeCompile as unknown as (target: typeof shader, renderer: null) => void)(shader, null);
+    expect(shader.vertexShader).toContain("uvaCanopyHash12");
+    expect(shader.vertexShader).toContain("instanceMatrix[3].xz");
+    expect(shader.vertexShader).toContain("uvaScallop");
+    expect(material.customProgramCacheKey()).toContain("canopy-instanced");
+    vegetation.dispose();
   });
 
   it("lifts summer grass out of black-shard values while retaining quality scaling", () => {
