@@ -1,5 +1,5 @@
 import type { WorldBuilding } from "@/types/world";
-import { CONCRETE, ROOF_DARK } from "../materials/palette";
+import { BRICK, CONCRETE, GLASS, ROOF_DARK, ROOF_SLATE, TRIM_WHITE } from "../materials/palette";
 import { colorRGB, type GeometrySink } from "../render/merge";
 import type { ChunkBuilder } from "./chunks";
 import { pushGableRoof, pushHipRoof, pushPolygonCap } from "./extrude";
@@ -9,21 +9,16 @@ import type { FrontageIndex } from "./frontage";
 import { resolveBuildingHeight } from "./massing";
 import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
 
-const DESIGN_BRICK = 0x9c4a36;
-const DESIGN_TRIM = 0xefe8dc;
-const DESIGN_GLASS = 0x496a78;
-const DESIGN_SLATE = 0x4a5058;
-
 const MATERIAL_COLORS: Record<WorldBuilding["material"], number> = {
-  brick: DESIGN_BRICK,
-  white: DESIGN_TRIM,
+  brick: BRICK,
+  white: TRIM_WHITE,
   concrete: CONCRETE,
-  glass: DESIGN_GLASS,
+  glass: GLASS,
   unknown: CONCRETE,
 };
 
 function buildingTint(building: WorldBuilding): [number, number, number] {
-  const base = building.kind === "landmark" ? DESIGN_BRICK : MATERIAL_COLORS[building.material];
+  const base = building.kind === "landmark" ? BRICK : MATERIAL_COLORS[building.material];
   const [r, g, b] = colorRGB(base);
   const rng = mulberry32(hashString(`${building.id}:material`));
   const brightness = 0.955 + rng() * 0.085;
@@ -67,7 +62,7 @@ export function pushBuilding(
   }
   const pitched = building.roof === "hipped" || building.roof === "custom" || building.roof === "gabled";
   if (!pitched) {
-    pushPolygonCap(solid, simple, holes, h, building.roof === "flat" ? DESIGN_SLATE : 0x2e3238);
+    pushPolygonCap(solid, simple, holes, h, building.roof === "flat" ? ROOF_SLATE : 0x2e3238);
   }
 
   const frontEdgeIndex = frontage?.chooseEdgeIndex(simple);
@@ -85,9 +80,9 @@ export function pushBuilding(
 
   const rise = Math.min(halfW * 0.42, h * 0.45, 5.5);
   if (building.roof === "hipped" || building.roof === "custom") {
-    pushHipRoof(solid, simple, h, rise, DESIGN_SLATE, ROOF_DARK);
+    pushHipRoof(solid, simple, h, rise, ROOF_SLATE, ROOF_DARK);
   } else if (building.roof === "gabled") {
-    pushGableRoof(solid, simple, h, rise, DESIGN_SLATE, building.material === "brick" ? DESIGN_BRICK : DESIGN_TRIM, ROOF_DARK);
+    pushGableRoof(solid, simple, h, rise, ROOF_SLATE, building.material === "brick" ? BRICK : TRIM_WHITE, ROOF_DARK);
   }
   if (pad.base !== 0) {
     for (const [sink, start] of [[solid, solidStart], [glazing, glazingStart]] as const) {

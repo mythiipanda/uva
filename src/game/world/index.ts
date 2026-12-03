@@ -2,7 +2,8 @@ import * as THREE from "three";
 import type { WorldRenderSystem } from "@/game/core/systems";
 import type { QualityLevel, Season } from "@/types/game";
 import type { WorldSnapshot } from "@/types/world";
-import { createWorldMaterials, type WorldMaterials } from "../render/materials";
+import { ATMOSPHERE_UNIFORMS, createWorldMaterials, type WorldMaterials } from "../render/materials";
+import { QUALITY_PROFILES } from "../render/quality";
 import { pushBuilding } from "./buildings";
 import { ChunkBuilder } from "./chunks";
 import { type CollisionOptions } from "./collision";
@@ -38,6 +39,7 @@ export interface WorldRenderer extends WorldRenderSystem {
   readonly materials: WorldMaterials;
   setTimeOfDay(hours: number): void;
   setSeason(season: Season): void;
+  consumeShadowRefresh(): boolean;
 }
 
 export function createWorldRenderer(world: WorldSnapshot, options: WorldRendererOptions = {}): WorldRenderer {
@@ -95,6 +97,8 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
   group.add(vegetation.group);
 
   if (options.timeOfDay !== undefined) sky.setTimeOfDay(options.timeOfDay);
+  const initialQuality = options.quality ?? "high";
+  ATMOSPHERE_UNIFORMS.surfaceDetail.value = QUALITY_PROFILES[initialQuality].surfaceDetail;
   const initialSeason = options.season ?? "summer";
   vegetation.setSeason(initialSeason);
   sky.setSeason(initialSeason);
@@ -117,7 +121,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
   }
 
   let season = initialSeason;
-  let quality: QualityLevel = options.quality ?? "high";
+  let quality: QualityLevel = initialQuality;
   let disposed = false;
 
   const stats: WorldRendererStats = {
@@ -136,6 +140,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
       if (cameraX !== undefined && cameraZ !== undefined) {
         terrain.updateView(cameraX, cameraZ);
         if (vegetation.updateView(cameraX, cameraZ)) sky.refreshShadows();
+        sky.setShadowFocus(cameraX, cameraZ);
         for (const cell of windowCells) {
           const d = Math.max(0, Math.hypot(cell.x - cameraX, cell.z - cameraZ) - cellRadius);
           const near = cell.near ? d < WINDOW_CULL_DISTANCE + WINDOW_CULL_HYSTERESIS : d < WINDOW_CULL_DISTANCE;
@@ -149,6 +154,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
         quality = nextQuality;
         sky.setQuality(quality);
         vegetation.setQuality(quality);
+        ATMOSPHERE_UNIFORMS.surfaceDetail.value = QUALITY_PROFILES[quality].surfaceDetail;
         sky.refreshShadows();
       }
       if (nextSeason !== season) {
@@ -163,6 +169,10 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
       vegetation.setNight(night);
       materials.window.emissiveIntensity = sky.nightAmount * 0.95;
       materials.water.opacity = 0.82 - sky.nightAmount * 0.12;
+    },
+
+    consumeShadowRefresh(): boolean {
+      return sky.consumeShadowRefresh();
     },
 
     setTimeOfDay(hours: number): void {

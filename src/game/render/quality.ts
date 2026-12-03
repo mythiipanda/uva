@@ -17,7 +17,8 @@ export interface QualityProfile {
   vegetationMidDistance: number;
   vegetationFarDistance: number;
   groundCoverDistance: number;
-  shadows: false | { mapSize: 1024 | 2048 };
+  shadows: { mapSize: 512 | 1024 | 2048; extent: number };
+  surfaceDetail: number;
   clouds: boolean;
   stars: boolean;
   fireflies: boolean;
@@ -34,7 +35,8 @@ export const QUALITY_PROFILES: Record<QualityLevel, QualityProfile> = {
     vegetationMidDistance: 400,
     vegetationFarDistance: 680,
     groundCoverDistance: 520,
-    shadows: false,
+    shadows: { mapSize: 512, extent: 150 },
+    surfaceDetail: 0,
     clouds: false,
     stars: false,
     fireflies: false,
@@ -49,7 +51,8 @@ export const QUALITY_PROFILES: Record<QualityLevel, QualityProfile> = {
     vegetationMidDistance: 520,
     vegetationFarDistance: 880,
     groundCoverDistance: 660,
-    shadows: { mapSize: 1024 },
+    shadows: { mapSize: 1024, extent: 170 },
+    surfaceDetail: 0.65,
     clouds: true,
     stars: true,
     fireflies: false,
@@ -64,7 +67,8 @@ export const QUALITY_PROFILES: Record<QualityLevel, QualityProfile> = {
     vegetationMidDistance: 640,
     vegetationFarDistance: 1100,
     groundCoverDistance: 820,
-    shadows: { mapSize: 2048 },
+    shadows: { mapSize: 2048, extent: 190 },
+    surfaceDetail: 1,
     clouds: true,
     stars: true,
     fireflies: true,

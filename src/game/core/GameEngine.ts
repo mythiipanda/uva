@@ -157,8 +157,6 @@ export class GameEngine {
   private readonly gameClock: GameClock = { hourOfDay: 12, season: "autumn" };
   private readonly gameplayCtx: QuestContext = { playerX: 0, playerZ: 0, clock: this.gameClock };
   private readonly npcCtx: NpcContext = { playerX: 0, playerZ: 0, clock: this.gameClock, foamSaberUnlocked: false };
-  private frameEmaMs = 16;
-  private shadowRefreshTick = 0;
   private mode: AppMode = "menu";
   private touchMoveX = 0;
   private touchMoveZ = 0;
@@ -605,7 +603,7 @@ export class GameEngine {
       const initialQuality = this.qualityGovernor.activeLevel;
       const render = createWorldRenderer(world, {
         scene: this.scene,
-        shadows: QUALITY_PROFILES[initialQuality].shadows !== false,
+        shadows: true,
         quality: initialQuality,
         season: this.settings.season,
         timeOfDay: this.timeOfDayHours(),
@@ -649,7 +647,7 @@ export class GameEngine {
     const profile = QUALITY_PROFILES[status.activeLevel];
     const ratio = Math.min(window.devicePixelRatio, profile.pixelRatioCap) * status.resolutionScale;
     this.renderer.setPixelRatio(Math.max(0.55, ratio));
-    this.renderer.shadowMap.enabled = profile.shadows !== false;
+    this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.needsUpdate = true;
   }
 
@@ -992,15 +990,8 @@ export class GameEngine {
     }
     if (this.systems) {
       this.systems.render.update(elapsed, this.qualityGovernor.activeLevel, this.settings.season, this.camera.position.x, this.camera.position.z);
+      if (this.systems.render.consumeShadowRefresh()) this.renderer.shadowMap.needsUpdate = true;
     }
-
-    // Adaptive shadow refresh: the sun's shadow map is baked on demand and
-    // movers use blob shadows, so the renderer-level pass is a cheap pickup
-    // point for light-level rebake requests. Under load, space out checks.
-    this.frameEmaMs = this.frameEmaMs * 0.92 + dt * 1000 * 0.08;
-    const interval = this.frameEmaMs > 140 ? 3 : this.frameEmaMs > 90 ? 2 : 1;
-    this.shadowRefreshTick = (this.shadowRefreshTick + 1) % interval;
-    if (this.shadowRefreshTick === 0) this.renderer.shadowMap.needsUpdate = true;
 
     this.blobShadows?.commit();
     this.renderer.render(this.scene, this.camera);

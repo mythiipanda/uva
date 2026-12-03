@@ -1,6 +1,6 @@
 import type { Vec2, WorldBuilding } from "@/types/world";
 import { ARCHITECTURE_FEATURE_AWNING, ARCHITECTURE_FEATURE_CHIMNEY, ARCHITECTURE_FEATURE_ROOF_SCREEN } from "@/types/world";
-import { BRICK_DARK, COLUMN_WHITE, CONCRETE, GLASS, ROOF_DARK, STONE, TRIM_WHITE, WOOD_AREA } from "../materials/palette";
+import { BRICK_DARK, COLUMN_WHITE, CONCRETE, GLASS, ROOF_DARK, ROOF_SLATE, STONE, TRIM_WHITE, WOOD_AREA } from "../materials/palette";
 import { colorRGB, pushQuad, pushTri, type GeometrySink } from "../render/merge";
 import { resolveFacade, type ResolvedFacade } from "./architecture/profiles";
 import { ensureCCW, hashString, majorAxis, mulberry32, pointInPolygon, signedArea } from "./geo";
@@ -44,11 +44,11 @@ interface FacadeEdge {
   length: number;
 }
 
-const GLASS_PALETTE = [0x213442, 0x263d4b, 0x1d303c, 0x304650] as const;
+const GLASS_PALETTE = [0x2a4654, 0x315165, 0x274050, 0x3a5662] as const;
 const DOOR_DARK = 0x252a30;
 const CORNICE_SHADOW = 0x6f3e31;
-const JEFFERSON_TRIM = 0xefe8dc;
-const JEFFERSON_SLATE = 0x4a5058;
+const JEFFERSON_TRIM = TRIM_WHITE;
+const JEFFERSON_SLATE = ROOF_SLATE;
 const MASONRY_SHADOW = 0x593026;
 const WINDOW_REVEAL = 0x20282c;
 const FLUE_DARK = 0x171b1f;
@@ -414,7 +414,7 @@ function trimColor(facade: ResolvedFacade, building: WorldBuilding, style: Archi
     case "concrete":
       return CONCRETE;
     case "metal":
-      return 0x687078;
+      return 0x56616a;
     case "brick":
       return building.material === "brick" ? BRICK_DARK : CONCRETE;
     case "none":

@@ -81,12 +81,14 @@ export class SkyRig {
   private readonly fogNear: number;
   private readonly fogFar: number;
   private readonly center: { x: number; z: number };
+  private readonly shadowFocus = { x: 0, z: 0 };
   private fog: THREE.FogExp2 | null = null;
   private timeHours = 15;
   private cloudUpdateElapsed = Number.NEGATIVE_INFINITY;
   private quality: QualityLevel = "high";
   private season: Season = "autumn";
   private shadows: boolean;
+  private shadowRefreshPending = false;
   private readonly sample: SkySample = {
     sky: new THREE.Color(),
     mid: new THREE.Color(),
@@ -113,6 +115,8 @@ export class SkyRig {
     this.fogNear = options.fogNear ?? 120;
     this.fogFar = options.fogFar ?? 850;
     this.center = options.center ?? { x: 0, z: 0 };
+    this.shadowFocus.x = this.center.x;
+    this.shadowFocus.z = this.center.z;
     this.boundScene = options.scene ?? null;
 
     if (this.boundScene) {
@@ -194,12 +198,13 @@ export class SkyRig {
     this.sun.castShadow = this.shadows;
     this.sun.shadow.autoUpdate = false;
     this.sun.shadow.mapSize.set(2048, 2048);
-    this.sun.shadow.camera.left = -260;
-    this.sun.shadow.camera.right = 260;
-    this.sun.shadow.camera.top = 260;
-    this.sun.shadow.camera.bottom = -260;
+    this.sun.shadow.camera.left = -190;
+    this.sun.shadow.camera.right = 190;
+    this.sun.shadow.camera.top = 190;
+    this.sun.shadow.camera.bottom = -190;
     this.sun.shadow.camera.near = 10;
     this.sun.shadow.camera.far = 900;
+    this.sun.shadow.camera.updateProjectionMatrix();
     this.sun.shadow.bias = -0.0006;
     this.sun.target.position.set(this.center.x, 0, this.center.z);
     this.group.add(this.sun, this.sun.target);
@@ -323,14 +328,20 @@ export class SkyRig {
     if (quality === this.quality) return;
     this.quality = quality;
     const profile = QUALITY_PROFILES[quality];
-    const mapSize = profile.shadows ? profile.shadows.mapSize : 0;
-    if (mapSize > 0 && this.sun.shadow.mapSize.x !== mapSize) {
+    const mapSize = profile.shadows.mapSize;
+    if (this.sun.shadow.mapSize.x !== mapSize) {
       this.sun.shadow.mapSize.set(mapSize, mapSize);
       this.sun.shadow.map?.dispose();
       this.sun.shadow.map = null;
-    } else if (mapSize === 0 && this.sun.shadow.map) {
-      this.sun.shadow.map.dispose();
-      this.sun.shadow.map = null;
+    }
+    const extent = profile.shadows.extent;
+    const camera = this.sun.shadow.camera;
+    if (camera.right !== extent) {
+      camera.left = -extent;
+      camera.right = extent;
+      camera.top = extent;
+      camera.bottom = -extent;
+      camera.updateProjectionMatrix();
     }
     this.applyTimeOfDay();
     this.clouds.visible = profile.clouds;
@@ -347,6 +358,25 @@ export class SkyRig {
   /** Mark the baked sun shadow map for re-rendering on the next frame. */
   refreshShadows(): void {
     this.sun.shadow.needsUpdate = true;
+    this.shadowRefreshPending = true;
+  }
+
+  consumeShadowRefresh(): boolean {
+    const pending = this.shadowRefreshPending;
+    this.shadowRefreshPending = false;
+    return pending;
+  }
+
+  setShadowFocus(x: number, z: number): boolean {
+    const shadowProfile = QUALITY_PROFILES[this.quality].shadows;
+    const threshold = shadowProfile.extent * 0.36;
+    const dx = x - this.shadowFocus.x;
+    const dz = z - this.shadowFocus.z;
+    if (dx * dx + dz * dz < threshold * threshold) return false;
+    this.shadowFocus.x = x;
+    this.shadowFocus.z = z;
+    this.applyTimeOfDay();
+    return true;
   }
 
   update(elapsedSeconds: number): void {
@@ -401,23 +431,27 @@ export class SkyRig {
     const sunEast = -Math.sin(hourAngle) * horizontal;
     const sunSouth = Math.cos(hourAngle) * horizontal;
     const dist = 420;
+    const sunY = Math.max(6, Math.sin(elevation) * dist);
     this.sun.position.set(
-      this.center.x + sunEast * dist,
-      Math.max(6, Math.sin(elevation) * dist),
-      this.center.z + sunSouth * dist,
+      this.shadowFocus.x + sunEast * dist,
+      sunY,
+      this.shadowFocus.z + sunSouth * dist,
     );
+    this.sun.target.position.set(this.shadowFocus.x, 0, this.shadowFocus.z);
+    this.moon.target.position.set(this.shadowFocus.x, 0, this.shadowFocus.z);
     this.sun.intensity = s.sunIntensity * (0.15 + daylight * 0.85);
     this.sun.color.copy(s.sunColor);
     this.sun.visible = daylight > 0.003;
-    this.sun.castShadow = this.shadows && QUALITY_PROFILES[this.quality].shadows !== false && daylight > 0.05;
+    this.sun.castShadow = this.shadows && daylight > 0.05;
     this.sun.shadow.needsUpdate = true;
+    this.shadowRefreshPending = true;
 
     const moonAngle = sunAngle + Math.PI;
     const moonElevation = Math.max(0.12, Math.sin(moonAngle) * 0.8);
     this.moon.position.set(
-      this.center.x - sunEast * dist * 0.6,
+      this.shadowFocus.x - sunEast * dist * 0.6,
       moonElevation * dist * 0.6,
-      this.center.z - sunSouth * dist * 0.6,
+      this.shadowFocus.z - sunSouth * dist * 0.6,
     );
     this.moon.intensity = s.night * 0.42;
     this.moon.visible = this.moon.intensity > 0.005;
@@ -434,7 +468,7 @@ export class SkyRig {
     this.domeUniforms.midColor.value.copy(s.mid);
     this.domeUniforms.horizonColor.value.copy(s.fog);
     this.domeUniforms.horizonSunColor.value.copy(s.horizonSun);
-    this.tmpVec.copy(this.sun.position).sub(this.dome.position);
+    this.tmpVec.set(sunEast * dist, sunY, sunSouth * dist);
     if (this.tmpVec.lengthSq() < 1) this.tmpVec.set(0, 1, 0);
     this.domeUniforms.sunDir.value.copy(this.tmpVec.normalize());
     this.domeUniforms.glowColor.value.copy(s.sunColor).lerp(this.tmpColorA.setHex(0xfff4e0), 0.32);
@@ -457,7 +491,7 @@ export class SkyRig {
     ATMOSPHERE_UNIFORMS.nightAmount.value = s.night;
     ATMOSPHERE_UNIFORMS.fogMax.value = s.fogMax;
     ATMOSPHERE_UNIFORMS.fogDesat.value = 0.17 - s.night * 0.09;
-    const visibilityDistance = Math.max(900, this.fogFar * 1.5 + this.fogNear * 0.25);
+    const visibilityDistance = Math.max(1050, this.fogFar * 1.05 + this.fogNear * 0.2);
     const fogDensity = (Math.sqrt(-Math.log(1 - s.fogMax)) / visibilityDistance) * s.haze;
     ATMOSPHERE_UNIFORMS.fogDensity.value = fogDensity;
 

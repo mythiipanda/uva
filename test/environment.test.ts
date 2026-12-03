@@ -85,6 +85,35 @@ describe("environment detail systems", () => {
     renderer.dispose();
   });
 
+  it("builds layered transition bedding for paths and roads", () => {
+    const world = emptyWorldSnapshot();
+    world.bounds = { minX: -40, minZ: -40, maxX: 40, maxZ: 40 };
+    world.areas.push({
+      id: "central-lawn",
+      outline: [[-24, -32], [24, -32], [24, 4], [-24, 4]],
+      kind: "grass",
+    });
+    world.landmarks.push(
+      { id: "rotunda", name: "Rotunda", position: [0, 28], radius: 10, category: "core", description: "test" },
+      { id: "the-lawn", name: "The Lawn", position: [0, -14], radius: 32, category: "core", description: "test" },
+    );
+    world.lines.push(
+      { id: "test-path", points: [[-20, -8], [20, -8]], kind: "path", width: 2.8 },
+      { id: "test-road", points: [[-20, 12], [20, 12]], kind: "road", width: 9, nameIndex: 0 },
+    );
+    const renderer = createWorldRenderer(world, { timeOfDay: 13 });
+    const heights = new Set<number>();
+    renderer.group.traverse((object) => {
+      if (!(object instanceof THREE.Mesh) || !object.name.endsWith("-solid")) return;
+      const positions = object.geometry.getAttribute("position");
+      for (let i = 0; i < positions.count; i += 1) heights.add(Math.round(positions.getY(i) * 1000) / 1000);
+    });
+    for (const expected of [0.031, 0.041, 0.048, 0.063, 0.078, 0.093]) {
+      expect(heights.has(expected)).toBe(true);
+    }
+    renderer.dispose();
+  });
+
   it("advances the shared water shimmer clock and hides leaf litter in spring", () => {
     const renderer = createWorldRenderer(detailedWorld(), { season: "spring", timeOfDay: 13 });
     const leaves = renderer.group.getObjectByName("fallen-leaves") as THREE.InstancedMesh;

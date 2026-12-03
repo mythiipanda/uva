@@ -5,6 +5,7 @@ import { createCollisionSystem } from "../src/game/world/collision";
 import { createWorldRenderer, LANDMARK_OVERRIDE_IDS } from "../src/game/world";
 import { simplifyPolyline, simplifyRing } from "../src/game/world/geo";
 import { createBlobShadows } from "../src/game/render/blobShadow";
+import { ATMOSPHERE_UNIFORMS } from "../src/game/render/materials";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 
 function testWorld(): WorldSnapshot {
@@ -64,7 +65,7 @@ function testWorld(): WorldSnapshot {
 function findSun(group: THREE.Object3D): THREE.DirectionalLight | null {
   let sun: THREE.DirectionalLight | null = null;
   group.traverse((object) => {
-    if (object instanceof THREE.DirectionalLight && object.shadow.mapSize.x === 2048) sun = object;
+    if (object instanceof THREE.DirectionalLight && object.shadow.camera.far === 900) sun = object;
   });
   return sun;
 }
@@ -111,11 +112,15 @@ describe("createWorldRenderer", () => {
     expect(sun).toBeTruthy();
     expect(sun!.shadow.autoUpdate).toBe(false);
     expect(sun!.shadow.needsUpdate).toBe(true);
+    expect(renderer.consumeShadowRefresh()).toBe(true);
+    expect(renderer.consumeShadowRefresh()).toBe(false);
     sun!.shadow.needsUpdate = false;
     renderer.setTimeOfDay(13);
     expect(sun!.shadow.needsUpdate).toBe(false);
+    expect(renderer.consumeShadowRefresh()).toBe(false);
     renderer.setTimeOfDay(9);
     expect(sun!.shadow.needsUpdate).toBe(true);
+    expect(renderer.consumeShadowRefresh()).toBe(true);
     renderer.dispose();
   });
 
@@ -143,7 +148,12 @@ describe("createWorldRenderer", () => {
     renderer.update(2, "medium", "winter");
     expect(sun!.shadow.needsUpdate).toBe(true);
     renderer.update(3, "low", "winter");
-    expect(sun!.castShadow).toBe(false);
+    expect(sun!.castShadow).toBe(true);
+    expect(sun!.shadow.mapSize.x).toBe(512);
+    expect(sun!.shadow.camera.right).toBe(150);
+    expect(ATMOSPHERE_UNIFORMS.surfaceDetail.value).toBe(0);
+    renderer.update(4, "high", "winter");
+    expect(ATMOSPHERE_UNIFORMS.surfaceDetail.value).toBe(1);
     renderer.dispose();
   });
 

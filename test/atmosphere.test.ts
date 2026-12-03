@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { AUTUMN_FOLIAGE, BRICK, GRASS, PATH, SKY_PRESETS } from "../src/game/materials/palette";
+import { AUTUMN_FOLIAGE, BRICK, COLUMN_WHITE, GLASS, GRASS, PATH, PATH_EDGE, ROOF_DARK, ROOF_SLATE, SKY_PRESETS, TRIM_WHITE } from "../src/game/materials/palette";
 import { applyStylizedLighting, ATMOSPHERE_UNIFORMS, createWorldMaterials } from "../src/game/render/materials";
 import { SkyRig } from "../src/game/world/sky";
 import { buildCanopyGeometry, buildVegetation, canopyColor, planTreeRender } from "../src/game/world/vegetation";
@@ -16,6 +16,23 @@ function compileForTest(material: THREE.MeshLambertMaterial, shader: FakeShader)
   (material.onBeforeCompile as unknown as (parameters: FakeShader, renderer: null) => void)(shader, null);
 }
 
+function srgbHslOfHex(hex: number): { h: number; s: number; l: number } {
+  const r = ((hex >> 16) & 255) / 255;
+  const g = ((hex >> 8) & 255) / 255;
+  const b = (hex & 255) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return { h: 0, s: 0, l };
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  return { h: h / 6, s, l };
+}
+
 function hslOf(color: THREE.Color): { h: number; s: number; l: number } {
   const hsl = { h: 0, s: 0, l: 0 };
   color.getHSL(hsl);
@@ -25,7 +42,7 @@ function hslOf(color: THREE.Color): { h: number; s: number; l: number } {
 function findSun(rig: SkyRig): THREE.DirectionalLight {
   let sun: THREE.DirectionalLight | undefined;
   rig.group.traverse((object) => {
-    if (!sun && object instanceof THREE.DirectionalLight && object.shadow.mapSize.x === 2048) sun = object;
+    if (!sun && object instanceof THREE.DirectionalLight && object.shadow.camera.far === 900) sun = object;
   });
   if (!sun) throw new Error("missing sun");
   return sun;
@@ -64,9 +81,24 @@ function firstCanopyScale(treeCount: number): THREE.Vector3 {
 
 describe("designed atmosphere", () => {
   it("keeps the material palette aligned to the UVA design language", () => {
-    expect(BRICK).toBe(0x9c4a36);
-    expect(GRASS).toBe(0x6f9a4a);
-    expect(PATH).toBe(0xb9b2a4);
+    const luminance = (hex: number) => {
+      const color = new THREE.Color(hex);
+      return color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722;
+    };
+    const brick = new THREE.Color(BRICK);
+    const brickHsl = srgbHslOfHex(BRICK);
+    expect(brickHsl.h).toBeGreaterThan(0.015);
+    expect(brickHsl.h).toBeLessThan(0.055);
+    expect(brickHsl.s).toBeLessThan(0.5);
+    expect(brick.r - Math.max(brick.g, brick.b)).toBeGreaterThan(0.12);
+    expect(srgbHslOfHex(GRASS).s).toBeLessThan(0.32);
+    expect(luminance(COLUMN_WHITE)).toBeGreaterThan(luminance(TRIM_WHITE));
+    expect(luminance(TRIM_WHITE)).toBeGreaterThan(luminance(PATH));
+    expect(luminance(PATH)).toBeGreaterThan(luminance(BRICK));
+    expect(luminance(BRICK)).toBeGreaterThan(luminance(GLASS));
+    expect(luminance(GLASS)).toBeGreaterThan(luminance(ROOF_SLATE));
+    expect(luminance(ROOF_SLATE)).toBeGreaterThan(luminance(ROOF_DARK));
+    expect(luminance(PATH_EDGE)).toBeLessThan(luminance(PATH));
 
     const nightSky = new THREE.Color(SKY_PRESETS.night.sky);
     expect(nightSky.b).toBeGreaterThan(nightSky.r * 1.8);
@@ -92,6 +124,7 @@ describe("designed atmosphere", () => {
       fragmentShader: [
         "#define LAMBERT",
         "#include <lights_lambert_pars_fragment>",
+        "#include <color_fragment>",
         "vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;",
         "#include <fog_fragment>",
       ].join("\n"),
@@ -100,13 +133,65 @@ describe("designed atmosphere", () => {
     compileForTest(material, shader);
 
     expect(shader.vertexShader).toContain("varying vec3 vUvaWorldPosition");
-    expect(shader.fragmentShader).toContain("smoothstep( -0.035, 0.105, dotNL )");
+    expect(shader.fragmentShader).toContain("smoothstep( -0.055, 0.24, dotNL )");
     expect(shader.fragmentShader).toContain("uvaAlbedoHue");
+    expect(shader.fragmentShader).toContain("uvaValueNoise");
+    expect(shader.fragmentShader).toContain("uvaBrickMask");
+    expect(shader.fragmentShader).toContain("uvaVegetationMask");
+    expect(shader.fragmentShader).toContain("uvaMineralMask");
+    expect(shader.fragmentShader).toContain("uvaSurfaceDetail > 0.85");
+    expect(shader.fragmentShader).toContain("mix(uvaLit, uvaHueLit, 0.22)");
+    expect(shader.uniforms.uvaSurfaceDetail).toBe(ATMOSPHERE_UNIFORMS.surfaceDetail);
     expect(shader.fragmentShader).toContain("uvaHorizonAway");
     expect(shader.fragmentShader).toContain("1.0 - exp(-uvaFogDensity * uvaFogDensity * uvaDistance * uvaDistance)");
     expect(shader.fragmentShader).toContain("uvaFogDesat * uvaFogFactor");
     expect(shader.uniforms.uvaHorizonAway).toBe(ATMOSPHERE_UNIFORMS.horizonAway);
     material.dispose();
+  });
+
+  it("adds view-dependent glass separation without a specular material chain", () => {
+    const materials = createWorldMaterials();
+    const shader: FakeShader = {
+      uniforms: {},
+      vertexShader: "#define LAMBERT\n#include <project_vertex>",
+      fragmentShader: [
+        "#define LAMBERT",
+        "#include <lights_lambert_pars_fragment>",
+        "vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;",
+        "#include <fog_fragment>",
+      ].join("\n"),
+    };
+    compileForTest(materials.window, shader);
+    expect(shader.fragmentShader).toContain("uvaGlassReflection");
+    expect(shader.fragmentShader).toContain("uvaGlassGrazing");
+    expect(shader.fragmentShader).toContain("uvaNightAmount * 0.58");
+    materials.dispose();
+  });
+
+  it("keeps low-quality contact shadows baked around a thresholded camera focus", () => {
+    const rig = new SkyRig({ center: { x: 0, z: 0 } });
+    const sun = findSun(rig);
+    rig.setQuality("low");
+    expect(sun.shadow.mapSize.x).toBe(512);
+    expect(sun.shadow.camera.right).toBe(150);
+    expect(sun.shadow.camera.projectionMatrix.elements[0]).toBeCloseTo(1 / 150, 5);
+    expect(sun.castShadow).toBe(true);
+
+    rig.setTimeOfDay(13);
+    const offsetX = sun.position.x - sun.target.position.x;
+    const dome = rig.group.getObjectByName("sky-dome") as THREE.Mesh;
+    const domeSun = (dome.material as THREE.ShaderMaterial).uniforms.sunDir!.value as THREE.Vector3;
+    const domeSunBefore = domeSun.clone();
+    sun.shadow.needsUpdate = false;
+    expect(rig.setShadowFocus(20, 0)).toBe(false);
+    expect(sun.target.position.x).toBe(0);
+    expect(sun.shadow.needsUpdate).toBe(false);
+    expect(rig.setShadowFocus(60, 0)).toBe(true);
+    expect(sun.target.position.x).toBe(60);
+    expect(sun.position.x - sun.target.position.x).toBeCloseTo(offsetX, 5);
+    expect(domeSun.distanceTo(domeSunBefore)).toBeLessThan(0.0001);
+    expect(sun.shadow.needsUpdate).toBe(true);
+    rig.dispose();
   });
 
   it("keeps water shimmer on cheap triangle waves rather than sine hashes", () => {
@@ -196,6 +281,31 @@ describe("designed atmosphere", () => {
     expect(open.archetype).toBe(grove.archetype);
     expect(openSpread).toBeGreaterThan(groveSpread + 0.02);
     expect(grove.canopyYScale).toBeGreaterThan(open.canopyYScale * 0.82);
+  });
+
+  it("keeps measured crown dimensions stable across grove density", () => {
+    const tree = { id: "measured-tree", position: [0, 0] as [number, number], kind: "tree" as const };
+    const placement = {
+      x: 0,
+      z: 0,
+      measured: {
+        osmTreeId: tree.id,
+        position: [0, 0] as [number, number],
+        heightMeters: 20,
+        crownRadiusMeters: 7.5,
+        confidence: 100,
+        matchDistanceMeters: 0.8,
+      },
+      positionCorrected: true,
+    };
+    const open = planTreeRender(tree, 0, placement);
+    const grove = planTreeRender(tree, 1, placement);
+    expect(open.targetHeightMeters).toBeCloseTo(20, 8);
+    expect(grove.targetHeightMeters).toBeCloseTo(20, 8);
+    expect(open.targetCrownRadiusMeters).toBeCloseTo(7.5, 8);
+    expect(grove.targetCrownRadiusMeters).toBeCloseTo(7.5, 8);
+    expect(open.canopyYScale).toBeCloseTo(grove.canopyYScale, 8);
+    expect(open.archetype).toBe(grove.archetype);
   });
 
   it("keeps mature crowns compact enough to frame rather than occlude the Lawn", () => {

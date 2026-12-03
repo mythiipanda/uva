@@ -10,9 +10,11 @@ import {
   GRASS_DARK,
   PARKING,
   PATH,
+  PATH_BLEND,
   PATH_EDGE,
   PLAZA,
   ROAD,
+  ROAD_EDGE,
   ROOF_SLATE,
   SPORTS,
   STONE,
@@ -51,7 +53,9 @@ const AREA_HEIGHTS: Record<WorldArea["kind"], number> = {
 };
 
 const SURFACE_Y = {
+  roadShoulder: 0.031,
   roadBed: 0.048,
+  pathBlend: 0.041,
   pathBed: 0.063,
   path: 0.078,
   road: 0.093,
@@ -407,6 +411,13 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   };
 
   const axis = lawnAxis(world);
+  const centralGroundsLine = (line: WorldLine): boolean => {
+    if (!axis) return false;
+    return line.points.some((point) => {
+      const c = axisCoords(axis, point[0], point[1]);
+      return c.t > -85 && c.t < axis.length + 145 && Math.abs(c.l) < 142;
+    });
+  };
   const lawnPanels = axis ? findLawnPanelLayout(world, axis) : null;
   const plazaMasks = collectSurfaceMasks(world.areas, "plaza");
   const colonnadeSpots: [number, number][] = [];
@@ -460,18 +471,24 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
       continue;
     }
     const epsilon = Math.min(0.75, Math.max(0.3, line.width * 0.12));
-    const points = densifyPolyline(simplifyPolyline(line.points, epsilon), terrain);
+    const simplified = simplifyPolyline(line.points, epsilon);
+    const points = densifyPolyline(simplified, terrain);
     const tintSeed = (hashString(line.id) % 977) + 1;
     if (line.kind === "water") {
       pushFlatRibbonTo(points, line.width + 1.35, 0.012, GRASS_DARK, solidSink, (hashString(line.id) % 733) + 1);
       pushFlatRibbonTo(points, line.width, 0.03, LINE_COLORS.water, waterSink, tintSeed);
       continue;
     }
+    const centralEdge = centralGroundsLine(line);
+    const edgePoints = centralEdge ? densifyPolyline(simplified, terrain, 20, 0.14) : [];
     if (line.kind === "road") {
       const named = line.nameIndex !== undefined;
       const curb = named && line.width >= 8;
+      if (centralEdge) {
+        pushFlatRibbonTo(edgePoints, line.width + 0.92, SURFACE_Y.roadShoulder, ROAD_EDGE, solidSink, tintSeed + 7, 0.9);
+      }
       if (curb) {
-        pushFlatRibbonTo(points, line.width + 0.46, SURFACE_Y.roadBed, CONCRETE, solidSink, tintSeed + 11);
+        pushFlatRibbonTo(points, line.width + 0.56, SURFACE_Y.roadBed, CONCRETE, solidSink, tintSeed + 11);
       }
       pushFlatRibbonTo(points, line.width, SURFACE_Y.road, ROAD, solidSink, tintSeed);
       if (named && line.width >= 8) {
@@ -480,12 +497,18 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
       continue;
     }
     const runs = clipPolylineOutsideMasks(points, plazaMasks);
+    const edgeRuns = clipPolylineOutsideMasks(edgePoints, plazaMasks);
     const centralLawn = axis && isCentralLawnPath(line, axis);
     const surfaceColor = line.width >= 4.5 ? PLAZA : PATH;
-    const edgeColor = centralLawn ? BRICK_DARK : PATH_EDGE;
+    const edgeColor = centralLawn ? BRICK_DARK : PATH_BLEND;
+    if (centralEdge) {
+      for (const run of edgeRuns) {
+        pushFlatRibbonTo(run, line.width + 0.56, SURFACE_Y.pathBlend, PATH_BLEND, solidSink, tintSeed + 13, 0.85);
+      }
+    }
     for (const run of runs) {
       if (line.width >= 1.8) {
-        pushFlatRibbonTo(run, line.width + (centralLawn ? 0.3 : 0.22), SURFACE_Y.pathBed, edgeColor, solidSink, tintSeed + 17);
+        pushFlatRibbonTo(run, line.width + (centralLawn ? 0.3 : 0.34), SURFACE_Y.pathBed, edgeColor, solidSink, tintSeed + 17);
       }
       pushFlatRibbonTo(run, line.width, SURFACE_Y.path, surfaceColor, solidSink, tintSeed);
     }

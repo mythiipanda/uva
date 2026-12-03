@@ -62,9 +62,15 @@ describe("quality profiles", () => {
       expect(QUALITY_PROFILES.low[key]).toBeLessThan(QUALITY_PROFILES.medium[key]);
       expect(QUALITY_PROFILES.medium[key]).toBeLessThan(QUALITY_PROFILES.high[key]);
     }
-    expect(QUALITY_PROFILES.low.shadows).toBe(false);
-    expect(QUALITY_PROFILES.medium.shadows).toEqual({ mapSize: 1024 });
-    expect(QUALITY_PROFILES.high.shadows).toEqual({ mapSize: 2048 });
+    expect(QUALITY_PROFILES.low.shadows).toEqual({ mapSize: 512, extent: 150 });
+    expect(QUALITY_PROFILES.medium.shadows).toEqual({ mapSize: 1024, extent: 170 });
+    expect(QUALITY_PROFILES.high.shadows).toEqual({ mapSize: 2048, extent: 190 });
+    expect(QUALITY_PROFILES.low.surfaceDetail).toBe(0);
+    expect(QUALITY_PROFILES.low.surfaceDetail).toBeLessThan(QUALITY_PROFILES.medium.surfaceDetail);
+    expect(QUALITY_PROFILES.medium.surfaceDetail).toBeLessThan(QUALITY_PROFILES.high.surfaceDetail);
+    expect(QUALITY_PROFILES.low.clouds).toBe(false);
+    expect(QUALITY_PROFILES.low.stars).toBe(false);
+    expect(QUALITY_PROFILES.low.fireflies).toBe(false);
     expect(QUALITY_PROFILES.low.vegetationFarDistance).toBeGreaterThan(QUALITY_PROFILES.low.vegetationMidDistance);
   });
 });
