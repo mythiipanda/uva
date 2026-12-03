@@ -123,24 +123,56 @@ function coversPointXZ(mesh: THREE.Mesh, x: number, z: number): boolean {
 }
 
 describe("terrain heightfield LOD", () => {
-  it("builds decreasing triangle budgets for each mip level", () => {
-    const world = flatWorld(33, 33);
+  it("materializes one decreasing-cost mesh for the active mip level", () => {
+    const cases = [
+      { cameraX: 0, lod: 1, triangles: 2048, stepIndex: 0 },
+      { cameraX: 500, lod: 2, triangles: 489, stepIndex: 1 },
+      { cameraX: 800, lod: 4, triangles: 168, stepIndex: 2 },
+      { cameraX: 1000, lod: 8, triangles: 125, stepIndex: 3 },
+    ] as const;
+    for (const testCase of cases) {
+      const world = flatWorld(33, 33);
+      const { materials, terrain } = buildFlatTerrain(world);
+      terrain.updateView(testCase.cameraX, 160);
+      const meshes = heightfieldMeshes(terrain, 0, 0);
+      expect(meshes).toHaveLength(1);
+      expect(meshes[0]!.name.endsWith(`lod${testCase.lod}`)).toBe(true);
+      expect(meshes[0]!.geometry.getIndex()!.count / 3).toBe(testCase.triangles);
+      const expectedTrianglesByStep = [0, 0, 0, 0];
+      expectedTrianglesByStep[testCase.stepIndex] = testCase.triangles;
+      expect(terrain.heightfield).toEqual({
+        tileCells: 32,
+        tileCount: 1,
+        lodSteps: [1, 2, 4, 8],
+        trianglesByStep: expectedTrianglesByStep,
+      });
+      materials.dispose();
+    }
+  });
+
+  it("materializes partial world-edge tiles exactly once", () => {
+    const world = flatWorld(40, 35);
     const { materials, terrain } = buildFlatTerrain(world);
-    expect(terrain.heightfield).toEqual({
-      tileCells: 32,
-      tileCount: 1,
-      lodSteps: [1, 2, 4, 8],
-      trianglesByStep: [2048, 489, 168, 125],
+    expect(terrain.heightfield?.tileCount).toBe(4);
+    const meshes: THREE.Mesh[] = [];
+    terrain.group.traverse((object) => {
+      if (object instanceof THREE.Mesh && object.name.startsWith("terrain-heightfield-")) meshes.push(object);
     });
+    expect(meshes).toHaveLength(4);
+    expect(new Set(meshes.map((mesh) => mesh.name)).size).toBe(4);
+    expect(meshes.every((mesh) => mesh.visible)).toBe(true);
     materials.dispose();
   });
 
   it("uses hysteresis when switching between near and coarser tile levels", () => {
     const world = flatWorld(33, 33);
     const { materials, terrain } = buildFlatTerrain(world);
-    const meshes = heightfieldMeshes(terrain, 0, 0);
-    expect(meshes).toHaveLength(4);
-    const visibleLevel = () => meshes.findIndex((mesh) => mesh.visible);
+    const visibleLevel = () => {
+      const meshes = heightfieldMeshes(terrain, 0, 0);
+      expect(meshes).toHaveLength(1);
+      const step = Number(meshes[0]!.name.match(/lod(\d+)$/)?.[1]);
+      return [1, 2, 4, 8].indexOf(step);
+    };
 
     terrain.updateView(0, 160);
     expect(visibleLevel()).toBe(0);

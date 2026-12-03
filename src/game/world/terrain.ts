@@ -1010,15 +1010,6 @@ const HEIGHTFIELD_LOD_HYSTERESIS = 28;
 const INNER_HEIGHTFIELD_LOD_BOUNDARIES = [60, 180, 420] as const;
 const INNER_HEIGHTFIELD_LOD_HYSTERESIS = 18;
 
-interface HeightfieldTile {
-  minX: number;
-  maxX: number;
-  minZ: number;
-  maxZ: number;
-  level: number;
-  meshes: THREE.Mesh[];
-}
-
 interface LazyHeightfieldTile {
   minX: number;
   maxX: number;
@@ -1030,6 +1021,7 @@ interface LazyHeightfieldTile {
   tz: number;
   widthCells: number;
   depthCells: number;
+  forceDense?: boolean;
 }
 
 interface HeightfieldBuildResult {
@@ -1335,6 +1327,40 @@ function buildSampledGridTileGeometry(
   return geometry;
 }
 
+function updateLazyHeightfieldTiles(
+  tiles: readonly LazyHeightfieldTile[],
+  cameraX: number,
+  cameraZ: number,
+  boundaries: readonly number[],
+  hysteresis: number,
+  buildMesh: (tile: LazyHeightfieldTile, level: number) => THREE.Mesh,
+  group: THREE.Group,
+  trianglesByStep: number[],
+): void {
+  for (const tile of tiles) {
+    const dx = Math.max(tile.minX - cameraX, 0, cameraX - tile.maxX);
+    const dz = Math.max(tile.minZ - cameraZ, 0, cameraZ - tile.maxZ);
+    const distance = Math.hypot(dx, dz);
+    let desired = tile.forceDense ? 0 : desiredHeightfieldLevel(distance, boundaries);
+    if (tile.level !== -1) {
+      if (desired > tile.level && distance < boundaries[tile.level]! + hysteresis) {
+        desired = tile.level;
+      } else if (desired < tile.level && distance > boundaries[desired]! - hysteresis) {
+        desired = tile.level;
+      }
+    }
+    if (desired === tile.level) continue;
+    if (tile.mesh) {
+      trianglesByStep[tile.level] = (trianglesByStep[tile.level] ?? 0) - (tile.mesh.geometry.getIndex()?.count ?? 0) / 3;
+      group.remove(tile.mesh);
+      tile.mesh.geometry.dispose();
+      tile.mesh = null;
+    }
+    tile.mesh = buildMesh(tile, desired);
+    tile.level = desired;
+  }
+}
+
 function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, materials: WorldMaterials, terrain: TerrainSampler): HeightfieldBuildResult | null {
   const grid = terrain.terrain;
   if (!grid || grid.cols < 2 || grid.rows < 2) return null;
@@ -1353,10 +1379,9 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
   const coverAt = createNaturalCoverLookup(world.areas);
   const coverCache = new Int8Array(grid.cols * grid.rows).fill(-1);
   const stride = grid.cols;
-  const tiles: HeightfieldTile[] = [];
+  const tiles: LazyHeightfieldTile[] = [];
   const trianglesByStep = HEIGHTFIELD_LOD_STEPS.map(() => 0);
 
-  const heightAt = (gx: number, gz: number): number => grid.heights[gz * stride + gx] ?? 0;
   const coverFor = (gx: number, gz: number, x: number, z: number): 0 | 1 | 2 => {
     const index = gz * stride + gx;
     const cached = coverCache[index]!;
@@ -1379,7 +1404,6 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
       const cols = Math.min(HEIGHTFIELD_TILE_CELLS + 1, grid.cols - tx);
       const widthCells = cols - 1;
       const depthCells = rows - 1;
-      const meshes: THREE.Mesh[] = [];
       const tileMinX = grid.originX + tx * grid.cellSize;
       const tileMaxX = grid.originX + (tx + widthCells) * grid.cellSize;
       const tileMinZ = grid.originZ + tz * grid.cellSize;
@@ -1387,138 +1411,51 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
       const intersectsInner = innerRect !== null && tileMinX < innerRect.maxX && tileMaxX > innerRect.minX && tileMinZ < innerRect.maxZ && tileMaxZ > innerRect.minZ;
       const fullyInsideInner = innerRect !== null && tileMinX >= innerRect.minX && tileMaxX <= innerRect.maxX && tileMinZ >= innerRect.minZ && tileMaxZ <= innerRect.maxZ;
       if (fullyInsideInner) continue;
-
-      const pushVertexFactory = (positions: number[], normals: number[], colors: number[]) => (gx: number, gz: number): number => {
-        const globalX = tx + gx;
-        const globalZ = tz + gz;
-        const x = grid.originX + globalX * grid.cellSize;
-        const z = grid.originZ + globalZ * grid.cellSize;
-        const height = heightAt(globalX, globalZ);
-        const west = heightAt(Math.max(0, globalX - 1), globalZ);
-        const east = heightAt(Math.min(grid.cols - 1, globalX + 1), globalZ);
-        const north = heightAt(globalX, Math.max(0, globalZ - 1));
-        const south = heightAt(globalX, Math.min(grid.rows - 1, globalZ + 1));
-        const dhdx = (east - west) / (grid.cellSize * (globalX === 0 || globalX === grid.cols - 1 ? 1 : 2));
-        const dhdz = (south - north) / (grid.cellSize * (globalZ === 0 || globalZ === grid.rows - 1 ? 1 : 2));
-        const invNormalLength = 1 / Math.hypot(dhdx, 1, dhdz);
-        const vertex = positions.length / 3;
-        positions.push(x, height, z);
-        normals.push(-dhdx * invNormalLength, invNormalLength, -dhdz * invNormalLength);
-        const colorOffset = colors.length;
-        colors.push(0, 0, 0);
-        writeColor(x, z, coverFor(globalX, globalZ, x, z), colorOffset, colors);
-        return vertex;
-      };
-
-      for (let level = 0; level < HEIGHTFIELD_LOD_STEPS.length; level += 1) {
-        if (intersectsInner && level > 0) continue;
-        const requestedStep = HEIGHTFIELD_LOD_STEPS[level]!;
-        const step = effectiveTileStep(requestedStep, widthCells, depthCells);
-        const positions: number[] = [];
-        const normals: number[] = [];
-        const colors: number[] = [];
-        const indices: number[] = [];
-        const pushVertex = pushVertexFactory(positions, normals, colors);
-
-        if (step === 1) {
-          const xs = denseAxisPositions(widthCells);
-          const zs = denseAxisPositions(depthCells);
-          const vertexGrid: number[][] = [];
-          for (let rz = 0; rz < zs.length; rz += 1) {
-            const row: number[] = [];
-            for (let rx = 0; rx < xs.length; rx += 1) row.push(pushVertex(xs[rx]!, zs[rz]!));
-            vertexGrid.push(row);
-          }
-          for (let rz = 0; rz < zs.length - 1; rz += 1) {
-            for (let rx = 0; rx < xs.length - 1; rx += 1) {
-              const a = vertexGrid[rz]![rx]!;
-              const b = vertexGrid[rz]![rx + 1]!;
-              const c = vertexGrid[rz + 1]![rx]!;
-              const d = vertexGrid[rz + 1]![rx + 1]!;
-              indices.push(a, c, b, b, c, d);
-            }
-          }
-        } else {
-          const coarseXs = axisSamplePositions(widthCells, step);
-          const coarseZs = axisSamplePositions(depthCells, step);
-          const innerXs = coarseXs.slice(1, -1);
-          const innerZs = coarseZs.slice(1, -1);
-          const outerXs = denseAxisPositions(widthCells);
-          const outerZs = denseAxisPositions(depthCells);
-          const outerRing = rectanglePerimeter(outerXs, outerZs);
-          const innerRing = rectanglePerimeter(innerXs, innerZs).reverse();
-          const ringPoints = [...outerRing, ...innerRing];
-          const flat: number[] = [];
-          for (const point of ringPoints) {
-            const jitterX = Math.sin(point[0] * 12.9898 + point[1] * 78.989) * 0.0007;
-            const jitterZ = Math.sin(point[0] * 39.346 + point[1] * 11.135) * 0.0007;
-            flat.push(point[0] + jitterX, point[1] + jitterZ);
-          }
-          const ringVertex = ringPoints.map(([gx, gz]) => pushVertex(gx, gz));
-          const ringIndices = earcut(flat, [outerRing.length], 2);
-          for (let i = 0; i + 2 < ringIndices.length; i += 3) {
-            const ia = ringIndices[i]!;
-            const ib = ringIndices[i + 1]!;
-            const ic = ringIndices[i + 2]!;
-            const a = ringPoints[ia]!;
-            const b = ringPoints[ib]!;
-            const c = ringPoints[ic]!;
-            const area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-            if (Math.abs(area) <= 1e-8) continue;
-            if (area < 0) indices.push(ringVertex[ia]!, ringVertex[ib]!, ringVertex[ic]!);
-            else indices.push(ringVertex[ia]!, ringVertex[ic]!, ringVertex[ib]!);
-          }
-
-          const interiorGrid: number[][] = [];
-          for (let rz = 0; rz < innerZs.length; rz += 1) {
-            const row: number[] = [];
-            for (let rx = 0; rx < innerXs.length; rx += 1) row.push(pushVertex(innerXs[rx]!, innerZs[rz]!));
-            interiorGrid.push(row);
-          }
-          for (let rz = 0; rz < innerZs.length - 1; rz += 1) {
-            for (let rx = 0; rx < innerXs.length - 1; rx += 1) {
-              const a = interiorGrid[rz]![rx]!;
-              const b = interiorGrid[rz]![rx + 1]!;
-              const c = interiorGrid[rz + 1]![rx]!;
-              const d = interiorGrid[rz + 1]![rx + 1]!;
-              indices.push(a, c, b, b, c, d);
-            }
-          }
-        }
-
-        let geometry = new THREE.BufferGeometry();
-        geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-        geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
-        geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-        geometry.setIndex(indices);
-        geometry.computeBoundingSphere();
-        if (innerRect && intersectsInner) {
-          const clipped = clipHeightfieldGeometryOutsideRectangle(geometry, innerRect);
-          geometry.dispose();
-          geometry = clipped;
-        }
-        const mesh = new THREE.Mesh(geometry, materials.solid);
-        mesh.name = `terrain-heightfield-${tx}-${tz}-lod${requestedStep}`;
-        mesh.receiveShadow = true;
-        mesh.visible = false;
-        trianglesByStep[level] = (trianglesByStep[level] ?? 0) + indices.length / 3;
-        meshes.push(mesh);
-        group.add(mesh);
-      }
-
-      if (intersectsInner) {
-        for (let level = 1; level < HEIGHTFIELD_LOD_STEPS.length; level += 1) meshes[level] = meshes[0]!;
-      }
       tiles.push({
         minX: tileMinX,
         maxX: tileMaxX,
         minZ: tileMinZ,
         maxZ: tileMaxZ,
         level: -1,
-        meshes,
+        mesh: null,
+        tx,
+        tz,
+        widthCells,
+        depthCells,
+        forceDense: intersectsInner,
       });
     }
   }
+
+  const writeOuterColor = (x: number, z: number, offset: number, colors: number[]): void => {
+    const gx = Math.min(Math.max(Math.round((x - grid.originX) / grid.cellSize), 0), grid.cols - 1);
+    const gz = Math.min(Math.max(Math.round((z - grid.originZ) / grid.cellSize), 0), grid.rows - 1);
+    writeColor(x, z, coverFor(gx, gz, x, z), offset, colors);
+  };
+  const buildOuterMesh = (tile: LazyHeightfieldTile, level: number): THREE.Mesh => {
+    const requestedStep = HEIGHTFIELD_LOD_STEPS[level]!;
+    let geometry = buildSampledGridTileGeometry(
+      grid,
+      tile.tx,
+      tile.tz,
+      tile.widthCells,
+      tile.depthCells,
+      requestedStep,
+      writeOuterColor,
+    );
+    if (innerRect && tile.forceDense) {
+      const clipped = clipHeightfieldGeometryOutsideRectangle(geometry, innerRect);
+      geometry.dispose();
+      geometry = clipped;
+    }
+    trianglesByStep[level] = (trianglesByStep[level] ?? 0) + (geometry.getIndex()?.count ?? 0) / 3;
+    const mesh = new THREE.Mesh(geometry, materials.solid);
+    mesh.name = `terrain-heightfield-${tile.tx}-${tile.tz}-lod${requestedStep}`;
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    group.add(mesh);
+    return mesh;
+  };
 
   const lazyInnerTiles: LazyHeightfieldTile[] = [];
   let buildLazyInnerMesh: ((tile: LazyHeightfieldTile, level: number) => THREE.Mesh) | null = null;
@@ -1576,53 +1513,25 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
       const mesh = new THREE.Mesh(geometry, materials.solid);
       mesh.name = `terrain-inner-heightfield-${tile.tx}-${tile.tz}-lod${requestedStep}`;
       mesh.receiveShadow = true;
+      mesh.matrixAutoUpdate = false;
       group.add(mesh);
       return mesh;
     };
   }
 
   const updateView = (cameraX: number, cameraZ: number): void => {
-    for (const tile of tiles) {
-      const dx = Math.max(tile.minX - cameraX, 0, cameraX - tile.maxX);
-      const dz = Math.max(tile.minZ - cameraZ, 0, cameraZ - tile.maxZ);
-      const distance = Math.hypot(dx, dz);
-      let desired = desiredHeightfieldLevel(distance);
-      if (tile.level !== -1) {
-        if (desired > tile.level && distance < HEIGHTFIELD_LOD_BOUNDARIES[tile.level]! + HEIGHTFIELD_LOD_HYSTERESIS) {
-          desired = tile.level;
-        } else if (desired < tile.level && distance > HEIGHTFIELD_LOD_BOUNDARIES[desired]! - HEIGHTFIELD_LOD_HYSTERESIS) {
-          desired = tile.level;
-        }
-      }
-      if (desired !== tile.level) {
-        if (tile.level !== -1) tile.meshes[tile.level]!.visible = false;
-        tile.meshes[desired]!.visible = true;
-        tile.level = desired;
-      }
-    }
-
-    if (!buildLazyInnerMesh) return;
-    for (const tile of lazyInnerTiles) {
-      const dx = Math.max(tile.minX - cameraX, 0, cameraX - tile.maxX);
-      const dz = Math.max(tile.minZ - cameraZ, 0, cameraZ - tile.maxZ);
-      const distance = Math.hypot(dx, dz);
-      let desired = desiredHeightfieldLevel(distance, INNER_HEIGHTFIELD_LOD_BOUNDARIES);
-      if (tile.level !== -1) {
-        if (desired > tile.level && distance < INNER_HEIGHTFIELD_LOD_BOUNDARIES[tile.level]! + INNER_HEIGHTFIELD_LOD_HYSTERESIS) {
-          desired = tile.level;
-        } else if (desired < tile.level && distance > INNER_HEIGHTFIELD_LOD_BOUNDARIES[desired]! - INNER_HEIGHTFIELD_LOD_HYSTERESIS) {
-          desired = tile.level;
-        }
-      }
-      if (desired === tile.level) continue;
-      if (tile.mesh) {
-        trianglesByStep[tile.level] = (trianglesByStep[tile.level] ?? 0) - (tile.mesh.geometry.getIndex()?.count ?? 0) / 3;
-        group.remove(tile.mesh);
-        tile.mesh.geometry.dispose();
-        tile.mesh = null;
-      }
-      tile.mesh = buildLazyInnerMesh(tile, desired);
-      tile.level = desired;
+    updateLazyHeightfieldTiles(tiles, cameraX, cameraZ, HEIGHTFIELD_LOD_BOUNDARIES, HEIGHTFIELD_LOD_HYSTERESIS, buildOuterMesh, group, trianglesByStep);
+    if (buildLazyInnerMesh) {
+      updateLazyHeightfieldTiles(
+        lazyInnerTiles,
+        cameraX,
+        cameraZ,
+        INNER_HEIGHTFIELD_LOD_BOUNDARIES,
+        INNER_HEIGHTFIELD_LOD_HYSTERESIS,
+        buildLazyInnerMesh,
+        group,
+        trianglesByStep,
+      );
     }
   };
   updateView(0, 0);
