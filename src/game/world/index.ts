@@ -9,7 +9,7 @@ import { ChunkBuilder } from "./chunks";
 import { type CollisionOptions } from "./collision";
 import { buildWorldEdge } from "./edge";
 import { buildLandmarks } from "./landmarks";
-import { SkyRig } from "./sky";
+import { atmosphereFogDistances, SkyRig } from "./sky";
 import { createFrontageIndex } from "./frontage";
 import { buildTerrain } from "./terrain";
 import { createTerrainSampler } from "./terrain-sampler";
@@ -55,8 +55,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
 
   const skyOptions: ConstructorParameters<typeof SkyRig>[0] = {
     shadows: options.shadows ?? true,
-    fogNear: Math.max(70, span * 0.085),
-    fogFar: Math.max(420, span * 0.48),
+    ...atmosphereFogDistances(span),
     center,
   };
   if (options.scene) skyOptions.scene = options.scene;

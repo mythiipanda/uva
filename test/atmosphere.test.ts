@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { AUTUMN_FOLIAGE, BRICK, COLUMN_WHITE, GLASS, GRASS, PATH, PATH_EDGE, ROOF_DARK, ROOF_SLATE, SKY_PRESETS, TRIM_WHITE } from "../src/game/materials/palette";
 import { applyStylizedLighting, ATMOSPHERE_UNIFORMS, createWorldMaterials } from "../src/game/render/materials";
-import { SkyRig } from "../src/game/world/sky";
+import { atmosphereFogDistances, SkyRig } from "../src/game/world/sky";
 import { buildCanopyGeometry, buildVegetation, canopyColor, planTreeRender } from "../src/game/world/vegetation";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 
@@ -26,7 +26,7 @@ function srgbHslOfHex(hex: number): { h: number; s: number; l: number } {
   if (max === min) return { h: 0, s: 0, l };
   const d = max - min;
   const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-  let h = 0;
+  let h: number;
   if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
   else if (max === g) h = (b - r) / d + 2;
   else h = (r - g) / d + 4;
@@ -37,6 +37,10 @@ function hslOf(color: THREE.Color): { h: number; s: number; l: number } {
   const hsl = { h: 0, s: 0, l: 0 };
   color.getHSL(hsl);
   return hsl;
+}
+
+function fogFactorAtDistance(distance: number, density: number, maximum: number): number {
+  return Math.min(1 - Math.exp(-density * density * distance * distance), maximum);
 }
 
 function findSun(rig: SkyRig): THREE.DirectionalLight {
@@ -245,6 +249,119 @@ describe("designed atmosphere", () => {
     expect(rig.nightAmount).toBeGreaterThan(0.9);
     rig.dispose();
     expect(scene.fog).toBeNull();
+  });
+
+  it("keeps walking-scale views clear while separating campus-scale depth", () => {
+    const distances = atmosphereFogDistances(4567);
+    expect(distances.fogNear).toBeCloseTo(388.195, 5);
+    expect(distances.fogFar).toBeCloseTo(1826.8, 5);
+
+    const scene = new THREE.Scene();
+    const rig = new SkyRig({ scene, ...distances });
+    rig.setTimeOfDay(12);
+    const fog = scene.fog as THREE.FogExp2;
+    const density = fog.density;
+    const maximum = ATMOSPHERE_UNIFORMS.fogMax.value;
+    expect(density).toBeGreaterThan(0.0005);
+    expect(density).toBeLessThan(0.00056);
+    expect(fogFactorAtDistance(120, density, maximum)).toBeLessThan(0.006);
+    expect(fogFactorAtDistance(400, density, maximum)).toBeGreaterThan(0.035);
+    expect(fogFactorAtDistance(400, density, maximum)).toBeLessThan(0.055);
+    expect(fogFactorAtDistance(800, density, maximum)).toBeGreaterThan(0.14);
+    expect(fogFactorAtDistance(800, density, maximum)).toBeLessThan(0.2);
+    expect(fogFactorAtDistance(1200, density, maximum)).toBeLessThan(0.38);
+    expect(ATMOSPHERE_UNIFORMS.fogDesat.value).toBeCloseTo(0.21, 5);
+    rig.dispose();
+  });
+
+  it("keeps daylight fill restrained and the sunset sun warm", () => {
+    expect(SKY_PRESETS.dawn.fog).toBe(0xc0bac5);
+    expect(SKY_PRESETS.morning.fog).toBe(0xc4d2d7);
+    expect(SKY_PRESETS.day.fog).toBe(0xc0cfd7);
+    expect(SKY_PRESETS.afternoon.fog).toBe(0xc1cacc);
+    expect(SKY_PRESETS.morning.sunIntensity).toBeCloseTo(2.0, 5);
+    expect(SKY_PRESETS.morning.hemi).toBeCloseTo(0.86, 5);
+    expect(SKY_PRESETS.morning.ambient).toBeCloseTo(0.15, 5);
+    expect(SKY_PRESETS.day.sunIntensity).toBeCloseTo(2.22, 5);
+    expect(SKY_PRESETS.day.hemi).toBeCloseTo(0.89, 5);
+    expect(SKY_PRESETS.day.ambient).toBeCloseTo(0.14, 5);
+    expect(SKY_PRESETS.afternoon.sunIntensity).toBeCloseTo(2.02, 5);
+    expect(SKY_PRESETS.afternoon.hemi).toBeCloseTo(0.83, 5);
+    expect(SKY_PRESETS.afternoon.ambient).toBeCloseTo(0.14, 5);
+    expect(SKY_PRESETS.sunset.sun).toBe(0xff9f4e);
+    expect(SKY_PRESETS.sunset.sunIntensity).toBeCloseTo(1.43, 5);
+    expect(SKY_PRESETS.sunset.hemi).toBeCloseTo(0.64, 5);
+    expect(SKY_PRESETS.sunset.ambient).toBeCloseTo(0.12, 5);
+    expect(SKY_PRESETS.night.haze).toBeCloseTo(0.96, 5);
+    expect(SKY_PRESETS.dawn.haze).toBeCloseTo(1.04, 5);
+    expect(SKY_PRESETS.sunset.haze).toBeCloseTo(1.02, 5);
+    expect(SKY_PRESETS.dusk.haze).toBeCloseTo(1.02, 5);
+
+    const luminance = (hex: number) => {
+      const color = new THREE.Color(hex);
+      return color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722;
+    };
+    for (const name of ["dawn", "morning", "day", "afternoon"] as const) {
+      expect(luminance(SKY_PRESETS[name].fog)).toBeGreaterThan(luminance(SKY_PRESETS[name].mid) + 0.04);
+    }
+    const sunsetSun = new THREE.Color(SKY_PRESETS.sunset.sun);
+    expect(sunsetSun.r).toBeGreaterThan(sunsetSun.g * 1.45);
+    expect(sunsetSun.g).toBeGreaterThan(sunsetSun.b * 1.8);
+  });
+
+  it("keeps season and time-of-day atmosphere distinct", () => {
+    const distances = atmosphereFogDistances(4567);
+    const scene = new THREE.Scene();
+    const rig = new SkyRig({ scene, ...distances });
+    const sun = findSun(rig);
+    rig.setSeason("summer");
+    rig.setTimeOfDay(12);
+    const summerNoonY = sun.position.y;
+    const dayFog = scene.fog as THREE.FogExp2;
+    const dayFogHex = dayFog.color.getHex();
+    const dayDensity = dayFog.density;
+    expect(rig.nightAmount).toBe(0);
+    expect(ATMOSPHERE_UNIFORMS.goldenAmount.value).toBe(0);
+
+    rig.setTimeOfDay(17.8);
+    const sunsetFog = scene.fog as THREE.FogExp2;
+    expect(rig.nightAmount).toBeGreaterThan(0.1);
+    expect(rig.nightAmount).toBeLessThan(0.25);
+    expect(ATMOSPHERE_UNIFORMS.goldenAmount.value).toBeGreaterThan(0.7);
+    expect(sunsetFog.density).toBeGreaterThan(dayDensity);
+    expect(sunsetFog.color.getHex()).not.toBe(dayFogHex);
+
+    rig.setTimeOfDay(0);
+    expect(rig.nightAmount).toBeGreaterThan(0.9);
+    expect(ATMOSPHERE_UNIFORMS.fogDesat.value).toBeCloseTo(0.11, 5);
+
+    rig.setSeason("winter");
+    rig.setTimeOfDay(12);
+    expect(rig.nightAmount).toBe(0);
+    expect(sun.position.y).toBeLessThan(summerNoonY - 80);
+    rig.dispose();
+  });
+
+  it("keeps atmosphere on the existing lightweight sky rig geometry", () => {
+    const rig = new SkyRig();
+    let meshObjects = 0;
+    let pointsObjects = 0;
+    let triangles = 0;
+    rig.group.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        meshObjects += 1;
+        const index = object.geometry.getIndex();
+        const position = object.geometry.getAttribute("position");
+        const baseTriangles = Math.floor((index ? index.count : (position?.count ?? 0)) / 3);
+        triangles += baseTriangles * (object instanceof THREE.InstancedMesh ? object.count : 1);
+      } else if (object instanceof THREE.Points) {
+        pointsObjects += 1;
+      }
+    });
+    expect(meshObjects).toBe(2);
+    expect(pointsObjects).toBe(2);
+    expect(triangles).toBe(556);
+    rig.dispose();
   });
 
   it("gives autumn crowns muted, spatially coherent grove colors instead of neon per-tree noise", () => {

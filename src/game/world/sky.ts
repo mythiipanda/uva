@@ -27,6 +27,13 @@ interface SkySample {
   night: number;
 }
 
+export function atmosphereFogDistances(span: number): { fogNear: number; fogFar: number } {
+  return {
+    fogNear: Math.max(70, span * 0.085),
+    fogFar: Math.max(420, span * 0.4),
+  };
+}
+
 const SKY_KEYFRAMES: { hour: number; name: SkyPresetName }[] = [
   { hour: 0, name: "night" },
   { hour: 4.7, name: "night" },
@@ -490,7 +497,7 @@ export class SkyRig {
     ATMOSPHERE_UNIFORMS.goldenAmount.value = goldenAmount;
     ATMOSPHERE_UNIFORMS.nightAmount.value = s.night;
     ATMOSPHERE_UNIFORMS.fogMax.value = s.fogMax;
-    ATMOSPHERE_UNIFORMS.fogDesat.value = 0.17 - s.night * 0.09;
+    ATMOSPHERE_UNIFORMS.fogDesat.value = 0.21 - s.night * 0.1;
     const visibilityDistance = Math.max(1050, this.fogFar * 1.05 + this.fogNear * 0.2);
     const fogDensity = (Math.sqrt(-Math.log(1 - s.fogMax)) / visibilityDistance) * s.haze;
     ATMOSPHERE_UNIFORMS.fogDensity.value = fogDensity;
