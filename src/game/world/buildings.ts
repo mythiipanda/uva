@@ -10,6 +10,13 @@ import type { FrontageIndex } from "./frontage";
 import { resolveBuildingHeight } from "./massing";
 import { foundationColorForMaterial, pushTerrainConformingFoundation } from "./foundation";
 import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
+import { MEASURED_BUILDING_HEIGHT_BY_ID } from "./measured-building-evidence";
+import {
+  buildStraightSkeletonRoof,
+  pushStraightSkeletonRoof,
+  type BuildingRoofOutcome,
+  type RoofGenerationMethod,
+} from "./roof-skeleton";
 
 export function pitchedRoofEaveOverhang(building: WorldBuilding, halfWidth: number, minimumEdgeLength = Infinity): number {
   if ((building.roof !== "hipped" && building.roof !== "gabled") || halfWidth < 2.1) return 0;
@@ -34,6 +41,7 @@ export function pushBuilding(
   building: WorldBuilding,
   frontage?: FrontageIndex,
   terrain?: TerrainSampler,
+  onRoofOutcome?: (outcome: BuildingRoofOutcome) => void,
 ): void {
   if (building.footprint.length < 3) return;
   const ring = ensureCCW(building.footprint);
@@ -87,15 +95,68 @@ export function pushBuilding(
 
   const rise = Math.min(halfW * 0.42, h * 0.45, 5.5);
   const eaveOverhang = pitchedRoofEaveOverhang(building, halfW, minimumRingEdgeLength(simple));
-  const roofRing = eaveOverhang > 0 ? outsetRing(simple, eaveOverhang) : simple;
-  const eaveDrop = eaveOverhang > 0 ? Math.min(0.18, (rise * eaveOverhang) / Math.max(0.1, halfW)) : 0;
-  const roofBaseY = h - eaveDrop;
-  const roofRise = rise + eaveDrop;
-  if (building.roof === "hipped" || building.roof === "custom") {
-    pushHipRoof(solid, roofRing, roofBaseY, roofRise, ROOF_SLATE, ROOF_DARK);
-  } else if (building.roof === "gabled") {
-    pushGableRoof(solid, roofRing, roofBaseY, roofRise, ROOF_SLATE, building.material === "brick" ? BRICK : TRIM_WHITE, ROOF_DARK);
+  const holeCount = holes?.length ?? 0;
+  const skeletonCandidate = pitched && !building.landmarkId && building.kind !== "landmark" && (simple.length > 4 || holeCount > 0);
+  let roofOutcome: BuildingRoofOutcome | undefined;
+  let skeletonRoof = false;
+  if (skeletonCandidate) {
+    const skeletonBuild = buildStraightSkeletonRoof({
+      buildingId: building.id,
+      outline: simple,
+      ...(holes && holes.length > 0 ? { holes } : {}),
+      wallHeight: h,
+      overhang: eaveOverhang,
+    });
+    const model = skeletonBuild.model;
+    if (model) {
+      const triangles = pushStraightSkeletonRoof(solid, model, h, ROOF_SLATE);
+      const coarse = model.quality === "coarse";
+      const noHoles = model.holeMode === "dropped";
+      const method: RoofGenerationMethod = coarse
+        ? noHoles ? "straight-skeleton-coarse-no-holes" : "straight-skeleton-coarse"
+        : noHoles ? "straight-skeleton-no-holes" : "straight-skeleton";
+      roofOutcome = {
+        roof: building.roof as BuildingRoofOutcome["roof"],
+        method,
+        holeCount,
+        holesPreserved: model.holeMode === "preserved",
+        skeletonAttempts: skeletonBuild.attempts,
+        triangles,
+        pitch: model.pitch,
+        rise: model.rise,
+        maxDistance: model.maxDistance,
+        measuredEvidence: MEASURED_BUILDING_HEIGHT_BY_ID.has(building.id),
+      };
+      skeletonRoof = true;
+    } else {
+      roofOutcome = {
+        roof: building.roof as BuildingRoofOutcome["roof"],
+        method: "legacy-fallback",
+        holeCount,
+        holesPreserved: false,
+        skeletonAttempts: skeletonBuild.attempts,
+        triangles: 0,
+        pitch: 0,
+        rise,
+        maxDistance: 0,
+        measuredEvidence: MEASURED_BUILDING_HEIGHT_BY_ID.has(building.id),
+      };
+    }
   }
+  if (!skeletonRoof && pitched) {
+    const roofRing = eaveOverhang > 0 ? outsetRing(simple, eaveOverhang) : simple;
+    const eaveDrop = eaveOverhang > 0 ? Math.min(0.18, (rise * eaveOverhang) / Math.max(0.1, halfW)) : 0;
+    const roofBaseY = h - eaveDrop;
+    const roofRise = rise + eaveDrop;
+    const roofStart = solid.triangleCount;
+    if (building.roof === "hipped" || building.roof === "custom") {
+      pushHipRoof(solid, roofRing, roofBaseY, roofRise, ROOF_SLATE, ROOF_DARK);
+    } else if (building.roof === "gabled") {
+      pushGableRoof(solid, roofRing, roofBaseY, roofRise, ROOF_SLATE, building.material === "brick" ? BRICK : TRIM_WHITE, ROOF_DARK);
+    }
+    if (roofOutcome) roofOutcome.triangles = solid.triangleCount - roofStart;
+  }
+  if (roofOutcome && onRoofOutcome) onRoofOutcome(roofOutcome);
   if (pad.base !== 0) {
     for (const [sink, start] of [[solid, solidStart], [glazing, glazingStart]] as const) {
       for (let i = start + 1; i < sink.positions.length; i += 3) sink.positions[i] = (sink.positions[i] ?? 0) + pad.base;

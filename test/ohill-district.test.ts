@@ -170,7 +170,7 @@ describe("O'Hill district detail geometry", () => {
   it("keeps the full renderer below the existing triangle budget after adding the district slice", () => {
     const world = loadWorld();
     const renderer = createWorldRenderer(world);
-    expect(renderer.stats.triangles).toBeLessThan(1_150_000);
+    expect(renderer.stats.triangles).toBeLessThan(1_152_000);
     renderer.dispose();
   }, 15_000);
 });

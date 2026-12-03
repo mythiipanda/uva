@@ -4,10 +4,10 @@ import { createWorldRenderer } from "../src/game/world";
 import { decodeWorldPack } from "../src/game/world/pack";
 import { encodeWorldPack } from "../scripts/lib/world-pack";
 
-const MEASURED_CONTACT_FACADE_TRIANGLE_BUDGET = 1_150_000;
+const ORDINARY_BUILDING_TRIANGLE_BUDGET = 1_152_000;
 const FACADE_DEPTH_BASELINE_MESH_OBJECTS = 2_140;
 
-describe("ordinary facade architecture budgets", () => {
+describe("ordinary building architecture budgets", () => {
   it("keeps packed v5 architecture metadata compact within the measured-terrain artifact", () => {
     const bytes = statSync("public/data/world.bin").size;
     const world = decodeWorldPack(readFileSync("public/data/world.bin"));
@@ -28,7 +28,7 @@ describe("ordinary facade architecture budgets", () => {
     expect(world.buildings.every((building) => building.architecture !== undefined)).toBe(true);
   });
 
-  it("keeps merged facade geometry within the measured-contact fidelity budget", () => {
+  it("keeps merged ordinary building geometry within the measured fidelity budget", () => {
     const world = JSON.parse(readFileSync("public/data/world.json", "utf8")) as ReturnType<typeof decodeWorldPack>;
     const withoutArchitecture = {
       ...world,
@@ -45,7 +45,7 @@ describe("ordinary facade architecture budgets", () => {
       if ((object as { isMesh?: boolean }).isMesh) meshObjects += 1;
     });
 
-    expect(renderer.stats.triangles).toBeLessThanOrEqual(MEASURED_CONTACT_FACADE_TRIANGLE_BUDGET);
+    expect(renderer.stats.triangles).toBeLessThanOrEqual(ORDINARY_BUILDING_TRIANGLE_BUDGET);
     expect(renderer.stats.triangles).toBeLessThan(fallbackRenderer.stats.triangles);
     expect(meshObjects).toBeLessThanOrEqual(FACADE_DEPTH_BASELINE_MESH_OBJECTS);
     expect(renderer.materials.all).toHaveLength(5);

@@ -101,6 +101,22 @@ describe("building collision alignment", () => {
     collision.dispose();
   });
 
+  it("keeps complex pitched roof collision at the massing crown rather than the skeleton ridge", () => {
+    const world = baseWorld();
+    world.buildings.push({
+      id: "complex-pitched-collision-hall",
+      footprint: [[0, 0], [12, 0], [12, 5], [5, 5], [5, 10], [0, 10]],
+      height: 8,
+      kind: "academic",
+      roof: "gabled",
+      material: "brick",
+    });
+    const collision = createCollisionSystem(world);
+
+    expect(collision.raycastDown(2, 2, 20)).toBe(8);
+    collision.dispose();
+  });
+
   it("uses the same simplified exterior footprint as the rendered mesh", () => {
     const world = baseWorld();
     world.buildings.push({

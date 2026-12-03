@@ -35,6 +35,7 @@
     "osm2geojson-lite": "3.0.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "straight-skeleton": "1.1.0",
     "tailwind-merge": "3.7.2",
     "tailwindcss": "4.3.5",
     "three": "0.187.0",

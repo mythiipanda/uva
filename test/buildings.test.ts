@@ -44,6 +44,11 @@ describe("ordinary building roof massing", () => {
     expect(offset[2]![0]).toBeCloseTo(16.25, 5);
     expect(offset[2]![1]).toBeCloseTo(10.25, 5);
     expect(outsetRing(ring, 0)).toEqual(ring);
+    const inset = outsetRing(ring, -0.25);
+    expect(inset[0]![0]).toBeCloseTo(0.25, 5);
+    expect(inset[0]![1]).toBeCloseTo(0.25, 5);
+    expect(inset[2]![0]).toBeCloseTo(15.75, 5);
+    expect(inset[2]![1]).toBeCloseTo(9.75, 5);
 
     const concave: [number, number][] = [[0, 0], [8, 0], [8, 2], [2, 2], [2, 4], [0, 4]];
     const concaveOffset = outsetRing(concave, 0.2);

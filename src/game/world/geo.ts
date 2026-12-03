@@ -28,7 +28,7 @@ export function ensureCCW(points: readonly Vec2[]): Vec2[] {
 
 export function outsetRing(points: readonly Vec2[], outset: number): Vec2[] {
   const ring = ensureCCW(points);
-  if (outset <= 0 || ring.length < 3) return [...ring];
+  if (outset === 0 || ring.length < 3) return [...ring];
   const out: Vec2[] = [];
   for (let i = 0; i < ring.length; i += 1) {
     const previous = ring[(i - 1 + ring.length) % ring.length]!;
@@ -55,7 +55,7 @@ export function outsetRing(points: readonly Vec2[], outset: number): Vec2[] {
     let offsetX = sumX * scale;
     let offsetZ = sumZ * scale;
     const offsetLength = Math.hypot(offsetX, offsetZ);
-    const maxOffset = outset * 1.65;
+    const maxOffset = Math.abs(outset) * 1.65;
     if (offsetLength > maxOffset) {
       offsetX *= maxOffset / offsetLength;
       offsetZ *= maxOffset / offsetLength;
