@@ -8,9 +8,12 @@ import {
   buildVegetation,
   CANOPY_ARCHETYPE_IDS,
   CANOPY_ARCHETYPES,
+  canopyArchetypeForTree,
   planTreeRender,
+  type CanopyArchetype,
 } from "../src/game/world/vegetation";
 import { isUpperLawnClearZone, treePlacement } from "../src/game/world/tree-evidence";
+import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 
 const world = JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
 
@@ -25,6 +28,30 @@ function instancedMeshes(group: THREE.Group, prefix: string): THREE.InstancedMes
 function triangleCount(mesh: THREE.InstancedMesh): number {
   const geometry = mesh.geometry;
   return (geometry.index ? geometry.index.count : geometry.getAttribute("position").count) / 3;
+}
+
+function horizontalReferenceRadius(geometry: THREE.BufferGeometry): number {
+  geometry.computeBoundingBox();
+  const box = geometry.boundingBox!;
+  return Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z);
+}
+
+function verticalExtent(geometry: THREE.BufferGeometry): { min: number; max: number } {
+  geometry.computeBoundingBox();
+  const box = geometry.boundingBox!;
+  return { min: box.min.y, max: box.max.y };
+}
+
+function treeForArchetype(archetype: CanopyArchetype): WorldSnapshot["points"][number] {
+  for (let i = 0; i < 2000; i += 1) {
+    const tree: WorldSnapshot["points"][number] = {
+      id: `far-lod-${archetype}-${i}`,
+      position: [(i % 23) * 17 - 180, Math.floor(i / 23) * 19 - 180],
+      kind: "tree",
+    };
+    if (canopyArchetypeForTree(tree) === archetype) return tree;
+  }
+  throw new Error(`No deterministic ${archetype} test tree found`);
 }
 
 describe("measured vegetation realism", () => {
@@ -126,6 +153,41 @@ describe("measured vegetation realism", () => {
     expect(measurements.get("spreading")!.ratio).toBeGreaterThan(measurements.get("upright")!.ratio * 1.8);
     expect(measurements.get("rounded")!.ratio).toBeGreaterThan(measurements.get("upright")!.ratio * 1.25);
     for (const measurement of measurements.values()) expect(measurement.triangles).toBe(80);
+  });
+
+  it("preserves crown dimensions across the detailed-to-far LOD handoff", () => {
+    const matrix = new THREE.Matrix4();
+    const detailedPosition = new THREE.Vector3();
+    const farPosition = new THREE.Vector3();
+    const quaternion = new THREE.Quaternion();
+    const detailedScale = new THREE.Vector3();
+    const farScale = new THREE.Vector3();
+
+    for (const archetype of CANOPY_ARCHETYPE_IDS) {
+      const testWorld = emptyWorldSnapshot();
+      testWorld.bounds = { minX: -250, minZ: -250, maxX: 250, maxZ: 250 };
+      testWorld.points.push(treeForArchetype(archetype));
+      const vegetation = buildVegetation(testWorld);
+      const detailed = instancedMeshes(vegetation.group, "tree-canopies-").find((mesh) => mesh.count === 1);
+      const far = instancedMeshes(vegetation.group, "tree-far-canopies-")[0];
+      expect(detailed).toBeTruthy();
+      expect(far).toBeTruthy();
+
+      detailed!.getMatrixAt(0, matrix);
+      matrix.decompose(detailedPosition, quaternion, detailedScale);
+      far!.getMatrixAt(0, matrix);
+      matrix.decompose(farPosition, quaternion, farScale);
+
+      const detailedRadius = horizontalReferenceRadius(detailed!.geometry);
+      const farRadius = horizontalReferenceRadius(far!.geometry);
+      expect(farScale.x * farRadius).toBeCloseTo(detailedScale.x * detailedRadius, 5);
+      expect(farScale.z * farRadius).toBeCloseTo(detailedScale.z * detailedRadius, 5);
+      const detailedVertical = verticalExtent(detailed!.geometry);
+      const farVertical = verticalExtent(far!.geometry);
+      expect(farPosition.y + farScale.y * farVertical.min).toBeCloseTo(detailedPosition.y + detailedScale.y * detailedVertical.min, 5);
+      expect(farPosition.y + farScale.y * farVertical.max).toBeCloseTo(detailedPosition.y + detailedScale.y * detailedVertical.max, 5);
+      vegetation.dispose();
+    }
   });
 
   it("keeps canonical crowns dimensioned against measured evidence references", () => {

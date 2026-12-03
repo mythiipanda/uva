@@ -27,6 +27,7 @@ type TreePoint = WorldSnapshot["points"][number];
 
 const scratchMatrix = new THREE.Matrix4();
 const scratchPos = new THREE.Vector3();
+const scratchFarPos = new THREE.Vector3();
 const scratchQuat = new THREE.Quaternion();
 const scratchScale = new THREE.Vector3();
 const scratchEuler = new THREE.Euler();
@@ -48,6 +49,7 @@ const AUTUMN_RAMP = [
 const TREE_CELL_SIZE = 512;
 /** Hysteresis margin (m) shared by the three tree LOD bands. */
 const TREE_BAND_HYSTERESIS = 48;
+const FAR_CANOPY_REFERENCE_CROWN_RADIUS_METERS = 1.6;
 
 type TreeBand = 0 | 1 | 2 | 3;
 
@@ -291,8 +293,25 @@ export function buildFarCanopyGeometry(): THREE.BufferGeometry {
   geometry.scale(1.66, 0.94, 1.22);
   geometry.rotateZ(-0.08);
   geometry.translate(0.04, 4.26, -0.04);
+  geometry.computeBoundingBox();
+  const box = geometry.boundingBox!;
+  const horizontalRadius = Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z);
+  if (horizontalRadius > 0.001) {
+    geometry.scale(
+      FAR_CANOPY_REFERENCE_CROWN_RADIUS_METERS / horizontalRadius,
+      1,
+      FAR_CANOPY_REFERENCE_CROWN_RADIUS_METERS / horizontalRadius,
+    );
+    geometry.computeBoundingBox();
+  }
   paintCanopyGeometry(geometry);
   return geometry;
+}
+
+function verticalExtentOf(geometry: THREE.BufferGeometry): { min: number; max: number } {
+  geometry.computeBoundingBox();
+  const box = geometry.boundingBox!;
+  return { min: box.min.y, max: box.max.y };
 }
 
 function cylinderBetween(
@@ -574,7 +593,12 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
       rounded: buildCanopyGeometry("rounded"),
       upright: buildCanopyGeometry("upright"),
     };
+    const canopyVerticalExtents = {} as Record<CanopyArchetype, { min: number; max: number }>;
+    for (const archetype of CANOPY_ARCHETYPE_IDS) {
+      canopyVerticalExtents[archetype] = verticalExtentOf(canopyGeometries[archetype]);
+    }
     const farCanopyGeometry = buildFarCanopyGeometry();
+    const farVerticalExtent = verticalExtentOf(farCanopyGeometry);
     disposables.push(trunkGeometry, ...Object.values(canopyGeometries), farCanopyGeometry);
 
     const trunkMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff });
@@ -656,6 +680,17 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
         canopyWriteCounts[plan.archetype] += 1;
         canopyIndexes.push(canopyIndex);
         canopies[plan.archetype].setMatrixAt(canopyIndex, scratchMatrix);
+        const archetypeSpec = CANOPY_ARCHETYPES[plan.archetype];
+        const detailedVerticalExtent = canopyVerticalExtents[plan.archetype];
+        const farHorizontalCorrection = archetypeSpec.referenceCrownRadiusMeters / FAR_CANOPY_REFERENCE_CROWN_RADIUS_METERS;
+        const farYScale =
+          plan.canopyYScale *
+          ((detailedVerticalExtent.max - detailedVerticalExtent.min) / (farVerticalExtent.max - farVerticalExtent.min));
+        const farYOffset = plan.canopyYScale * detailedVerticalExtent.min - farYScale * farVerticalExtent.min;
+        scratchScale.set(plan.canopyXScale * farHorizontalCorrection, farYScale, plan.canopyZScale * farHorizontalCorrection);
+        scratchFarPos.copy(scratchPos);
+        scratchFarPos.y += farYOffset;
+        scratchMatrix.compose(scratchFarPos, scratchQuat, scratchScale);
         farCanopies.setMatrixAt(i, scratchMatrix);
         canopyColor(tree, "summer", scratchColor, { archetype: plan.archetype, measured: plan.measured });
         canopies[plan.archetype].setColorAt(canopyIndex, scratchColor);
