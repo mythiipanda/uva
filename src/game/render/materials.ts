@@ -104,8 +104,14 @@ if (uvaSurfaceDetail > 0.001) {
     : (abs(uvaDetailNormal.x) > abs(uvaDetailNormal.z) ? vec2(vUvaWorldPosition.z, vUvaWorldPosition.y) : vec2(vUvaWorldPosition.x, vUvaWorldPosition.y));
   float uvaDetailBroad = uvaValueNoise(uvaDetailUv * 0.13 + vec2(7.1, 3.7));
   float uvaDetailFine = uvaDetailBroad;
+  float uvaCourseRelief = 1.0;
   if (uvaSurfaceDetail > 0.85) {
     uvaDetailFine = uvaValueNoise(uvaDetailUv * 0.68 + vec2(2.3, 9.2));
+    float uvaCoursePosition = uvaDetailUv.y * 12.0;
+    float uvaCourseIndex = floor(uvaCoursePosition);
+    float uvaCourseLine = smoothstep(0.86, 0.985, abs(fract(uvaCoursePosition) - 0.5) * 2.0);
+    float uvaCourseTone = 0.972 + fract(uvaCourseIndex * 0.618033) * 0.045;
+    uvaCourseRelief = uvaCourseTone - uvaCourseLine * 0.075;
   }
   float uvaDetailNoise = uvaDetailBroad * 0.62 + uvaDetailFine * 0.38;
   vec3 uvaBase = diffuseColor.rgb;
@@ -122,6 +128,7 @@ if (uvaSurfaceDetail > 0.001) {
   vec3 uvaDetailColor = uvaBase;
   vec3 uvaBrickColor = uvaGray + (uvaBase - uvaGray) * (0.91 + uvaDetailNoise * 0.18);
   uvaBrickColor *= 0.94 + uvaDetailNoise * 0.1;
+  uvaBrickColor *= mix(1.0, uvaCourseRelief, uvaBrickMask);
   uvaDetailColor = mix(uvaDetailColor, uvaBrickColor, uvaBrickMask);
   vec3 uvaVegetationColor = uvaGray + (uvaBase - uvaGray) * (0.9 + uvaDetailNoise * 0.14);
   uvaVegetationColor *= 0.94 + uvaDetailBroad * 0.11;
@@ -222,7 +229,7 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial): void
       .replace(LAMBERT_OUTGOING, STYLIZED_OUTGOING)
       .replace(FOG_INCLUDE, ATMOSPHERIC_FOG);
   };
-  material.customProgramCacheKey = () => "uva-stylized-lambert-v4";
+  material.customProgramCacheKey = () => "uva-stylized-lambert-v5";
 }
 
 function applyGlassReflection(material: THREE.MeshLambertMaterial): void {
@@ -239,11 +246,19 @@ function applyGlassReflection(material: THREE.MeshLambertMaterial): void {
       float uvaGlassGrazing = pow(clamp(1.0 - uvaGlassFacing, 0.0, 1.0), 1.45);
       float uvaGlassVertical = 1.0 - smoothstep(0.35, 0.75, abs(uvaGlassNormal.y));
       vec3 uvaGlassTint = mix(vec3(0.045, 0.085, 0.105), vec3(0.12, 0.15, 0.15), uvaGlassSunward);
+      vec2 uvaGlassDetailUv = abs(uvaGlassNormal.y) > 0.55
+        ? vUvaWorldPosition.xz
+        : (abs(uvaGlassNormal.x) > abs(uvaGlassNormal.z) ? vec2(vUvaWorldPosition.z, vUvaWorldPosition.y) : vec2(vUvaWorldPosition.x, vUvaWorldPosition.y));
+      float uvaMuntinDetail = smoothstep(0.85, 1.0, uvaSurfaceDetail);
+      float uvaMullionX = smoothstep(0.86, 0.97, abs(fract(uvaGlassDetailUv.x * 1.9) - 0.5) * 2.0);
+      float uvaMullionY = smoothstep(0.88, 0.98, abs(fract(uvaGlassDetailUv.y * 1.35) - 0.5) * 2.0);
+      float uvaMuntin = max(uvaMullionX, uvaMullionY * 0.65) * uvaMuntinDetail * uvaGlassVertical;
       vec3 uvaGlassReflection = uvaGlassTint * uvaGlassVertical * (0.22 + uvaGlassGrazing * 0.78) * (0.45 + uvaGlassSunward * 0.55) * (1.0 - uvaNightAmount * 0.58);
-      vec3 outgoingLight = uvaStylized + uvaGlassReflection + totalEmissiveRadiance;`,
+      uvaGlassReflection *= 1.0 - uvaMuntin * 0.22;
+      vec3 outgoingLight = uvaStylized * (1.0 - uvaMuntin * 0.08) + uvaGlassReflection + totalEmissiveRadiance;`,
     );
   };
-  material.customProgramCacheKey = () => "uva-stylized-glass-v4";
+  material.customProgramCacheKey = () => "uva-stylized-glass-v5";
 }
 
 function applyWaterShimmer(material: THREE.MeshLambertMaterial, waterTime: { value: number }): void {

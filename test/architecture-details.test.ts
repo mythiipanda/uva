@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { WorldBuilding } from "../src/types/world";
 import { ARCHITECTURE_FEATURE_AWNING, ARCHITECTURE_SOURCE_MANUAL } from "../src/types/world";
-import { createSink } from "../src/game/render/merge";
+import { buildGeometry, createSink } from "../src/game/render/merge";
 import { pushBuildingArchitecture } from "../src/game/world/architecture-details";
 
 function building(overrides: Partial<WorldBuilding>): WorldBuilding {
@@ -268,5 +268,188 @@ describe("procedural architecture details", () => {
     pushBuildingArchitecture(porticoSolid, porticoGlass, portico, portico.footprint, 10.5);
 
     expect(porticoSolid.triangleCount).toBeGreaterThan(recessedSolid.triangleCount);
+  });
+
+  it("uses real facade-normal depth for high-confidence punched and ribbon windows", () => {
+    const punchedInput = building({
+      id: "deep-punched-test",
+      footprint: [[0, 0], [14, 0], [14, 10], [0, 10]],
+      height: 7.2,
+      kind: "residential",
+      roof: "gabled",
+      material: "brick",
+      architecture: architecture({
+        typology: "small-house",
+        opening: "punched",
+        groundFloor: "punched",
+        trim: "painted-white",
+        roofline: "eave",
+        entrance: "recessed",
+        confidence: "explicit",
+      }),
+    });
+    const punchedSolid = createSink();
+    const punchedGlazing = createSink();
+    const punched = pushBuildingArchitecture(punchedSolid, punchedGlazing, punchedInput, punchedInput.footprint, 7.2, {
+      skipEntrance: true,
+      skipRoofline: true,
+    });
+    const punchedMinZ = Math.min(...punchedSolid.positions.filter((_, index) => index % 3 === 2));
+
+    expect(punched.windows).toBeGreaterThan(0);
+    expect(punchedMinZ).toBeLessThan(-0.17);
+    expect(punchedSolid.normals.some((value, index) => index % 3 === 0 && Math.abs(value) > 0.9)).toBe(true);
+    expect(punchedGlazing.triangleCount).toBe(punched.windows * 2);
+
+    const ribbonInput = building({
+      id: "deep-ribbon-test",
+      footprint: [[0, 0], [30, 0], [30, 18], [0, 18]],
+      height: 12.2,
+      levels: 4,
+      kind: "academic",
+      roof: "flat",
+      material: "brick",
+      architecture: architecture({
+        typology: "postwar-modern",
+        opening: "ribbon",
+        groundFloor: "punched",
+        trim: "concrete",
+        roofline: "modern-band",
+        entrance: "canopy",
+        confidence: "manual",
+        sourceFlags: ARCHITECTURE_SOURCE_MANUAL,
+      }),
+    });
+    const ribbonSolid = createSink();
+    const ribbonGlazing = createSink();
+    const ribbon = pushBuildingArchitecture(ribbonSolid, ribbonGlazing, ribbonInput, ribbonInput.footprint, 12.2, {
+      skipEntrance: true,
+      skipRoofline: true,
+    });
+    const ribbonMinZ = Math.min(...ribbonSolid.positions.filter((_, index) => index % 3 === 2));
+
+    expect(ribbon.windows).toBeGreaterThan(8);
+    expect(ribbonMinZ).toBeLessThan(-0.15);
+    expect(ribbonGlazing.triangleCount).toBe(ribbon.windows * 2);
+  });
+
+  it("scales courses, ornament, entrances, and geometric depth by evidence confidence", () => {
+    const classicalInput = (id: string, confidence: "manual" | "inferred" | "fallback") => building({
+      id,
+      footprint: [[0, 0], [48, 0], [48, 24], [0, 24]],
+      height: 11.5,
+      levels: 3,
+      kind: "academic",
+      roof: "hipped",
+      material: "brick",
+      architecture: architecture({
+        typology: "classical-academic",
+        opening: "punched",
+        groundFloor: "punched",
+        trim: "painted-white",
+        roofline: "cornice",
+        entrance: "recessed",
+        confidence,
+        sourceFlags: confidence === "manual" ? ARCHITECTURE_SOURCE_MANUAL : 0,
+      }),
+    });
+    const run = (input: WorldBuilding) => {
+      const solid = createSink();
+      const glazing = createSink();
+      const result = pushBuildingArchitecture(solid, glazing, input, input.footprint, input.height);
+      return { solid, glazing, result };
+    };
+    const high = run(classicalInput("confidence-high", "manual"));
+    const medium = run(classicalInput("confidence-medium", "inferred"));
+    const low = run(classicalInput("confidence-low", "fallback"));
+
+    expect(high.result.entrances).toBe(2);
+    expect(high.result.secondaryEntrances).toBe(1);
+    expect(medium.result.entrances).toBe(1);
+    expect(medium.result.secondaryEntrances).toBe(0);
+    expect(low.result.entrances).toBe(0);
+    expect(high.result.floorCourses).toBeGreaterThan(medium.result.floorCourses);
+    expect(medium.result.floorCourses).toBeGreaterThan(0);
+    expect(low.result.floorCourses).toBe(0);
+    expect(high.solid.triangleCount).toBeGreaterThan(medium.solid.triangleCount);
+    expect(medium.solid.triangleCount).toBeGreaterThan(low.solid.triangleCount);
+    expect(medium.result.windows).toBeGreaterThan(0);
+  });
+
+  it("adds rear entrance articulation only where a high-confidence footprint supports it", () => {
+    const input = building({
+      id: "rear-articulation-test",
+      footprint: [[0, 0], [48, 0], [48, 24], [0, 24]],
+      height: 11.5,
+      levels: 3,
+      kind: "academic",
+      roof: "hipped",
+      material: "brick",
+      architecture: architecture({
+        typology: "classical-academic",
+        opening: "punched",
+        groundFloor: "punched",
+        trim: "painted-white",
+        roofline: "cornice",
+        entrance: "recessed",
+        confidence: "manual",
+        sourceFlags: ARCHITECTURE_SOURCE_MANUAL,
+      }),
+    });
+    const solid = createSink();
+    const glazing = createSink();
+    const result = pushBuildingArchitecture(solid, glazing, input, input.footprint, 11.5);
+    const zs = solid.positions.filter((_, index) => index % 3 === 2);
+
+    expect(result.secondaryEntrances).toBe(1);
+    expect(Math.max(...zs)).toBeGreaterThan(24.2);
+    expect(Math.min(...zs)).toBeLessThan(-0.35);
+    expect(zs.filter((z) => z > 24.025).length).toBeGreaterThanOrEqual(6);
+
+    const small = building({
+      ...input,
+      id: "rear-articulation-small-test",
+      footprint: [[0, 0], [10, 0], [10, 9], [0, 9]],
+    });
+    const smallSolid = createSink();
+    const smallGlazing = createSink();
+    const smallResult = pushBuildingArchitecture(smallSolid, smallGlazing, small, small.footprint, 11.5);
+    expect(smallResult.secondaryEntrances).toBe(0);
+  });
+
+  it("keeps merged detail geometry finite and tightly bounded around the footprint", () => {
+    const input = building({
+      id: "merged-bounds-test",
+      footprint: [[0, 0], [48, 0], [48, 24], [0, 24]],
+      height: 11.5,
+      levels: 3,
+      kind: "academic",
+      roof: "hipped",
+      material: "brick",
+      architecture: architecture({
+        typology: "classical-academic",
+        opening: "punched",
+        groundFloor: "punched",
+        trim: "painted-white",
+        roofline: "cornice",
+        entrance: "recessed",
+        confidence: "manual",
+        sourceFlags: ARCHITECTURE_SOURCE_MANUAL,
+      }),
+    });
+    const solid = createSink();
+    const glazing = createSink();
+    pushBuildingArchitecture(solid, glazing, input, input.footprint, 11.5);
+    const geometry = buildGeometry(solid);
+
+    expect(geometry.getAttribute("position").count).toBe(solid.triangleCount * 3);
+    expect(geometry.boundingSphere).not.toBeNull();
+    expect(Number.isFinite(geometry.boundingSphere?.radius ?? NaN)).toBe(true);
+    expect(geometry.boundingSphere?.radius ?? Infinity).toBeLessThan(32);
+    expect(geometry.boundingSphere?.center.x ?? NaN).toBeGreaterThan(20);
+    expect(geometry.boundingSphere?.center.x ?? NaN).toBeLessThan(28);
+    expect(geometry.boundingSphere?.center.z ?? NaN).toBeGreaterThan(8);
+    expect(geometry.boundingSphere?.center.z ?? NaN).toBeLessThan(16);
+    geometry.dispose();
   });
 });

@@ -4,6 +4,9 @@ import { createWorldRenderer } from "../src/game/world";
 import { decodeWorldPack } from "../src/game/world/pack";
 import { encodeWorldPack } from "../scripts/lib/world-pack";
 
+const FACADE_DEPTH_BASELINE_TRIANGLES = 971_573;
+const FACADE_DEPTH_BASELINE_MESH_OBJECTS = 2_140;
+
 describe("ordinary facade architecture budgets", () => {
   it("keeps packed v5 architecture metadata compact within the measured-terrain artifact", () => {
     const bytes = statSync("public/data/world.bin").size;
@@ -37,8 +40,16 @@ describe("ordinary facade architecture budgets", () => {
     };
     const renderer = createWorldRenderer(world);
     const fallbackRenderer = createWorldRenderer(withoutArchitecture);
+    let meshObjects = 0;
+    renderer.group.traverse((object) => {
+      if ((object as { isMesh?: boolean }).isMesh) meshObjects += 1;
+    });
+
     expect(renderer.stats.triangles).toBeLessThan(1_000_000);
     expect(renderer.stats.triangles).toBeLessThan(fallbackRenderer.stats.triangles);
+    expect(renderer.stats.triangles).toBeLessThanOrEqual(Math.ceil(FACADE_DEPTH_BASELINE_TRIANGLES * 1.05));
+    expect(meshObjects).toBeLessThanOrEqual(FACADE_DEPTH_BASELINE_MESH_OBJECTS);
+    expect(renderer.materials.all).toHaveLength(5);
     renderer.dispose();
     fallbackRenderer.dispose();
   }, 30_000);

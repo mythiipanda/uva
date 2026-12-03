@@ -140,6 +140,9 @@ describe("designed atmosphere", () => {
     expect(shader.fragmentShader).toContain("uvaVegetationMask");
     expect(shader.fragmentShader).toContain("uvaMineralMask");
     expect(shader.fragmentShader).toContain("uvaSurfaceDetail > 0.85");
+    expect(shader.fragmentShader).toContain("uvaCourseRelief");
+    expect(shader.fragmentShader).toContain("uvaCourseLine");
+    expect(shader.fragmentShader).toContain("uvaCourseTone");
     expect(shader.fragmentShader).toContain("mix(uvaLit, uvaHueLit, 0.22)");
     expect(shader.uniforms.uvaSurfaceDetail).toBe(ATMOSPHERE_UNIFORMS.surfaceDetail);
     expect(shader.fragmentShader).toContain("uvaHorizonAway");
@@ -162,8 +165,12 @@ describe("designed atmosphere", () => {
       ].join("\n"),
     };
     compileForTest(materials.window, shader);
+    expect(materials.all).toHaveLength(5);
     expect(shader.fragmentShader).toContain("uvaGlassReflection");
     expect(shader.fragmentShader).toContain("uvaGlassGrazing");
+    expect(shader.fragmentShader).toContain("uvaMuntinDetail");
+    expect(shader.fragmentShader).toContain("uvaMullionX");
+    expect(shader.fragmentShader).toContain("uvaMullionY");
     expect(shader.fragmentShader).toContain("uvaNightAmount * 0.58");
     materials.dispose();
   });
