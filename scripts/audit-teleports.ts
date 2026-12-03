@@ -15,6 +15,7 @@ for (const result of report.results) {
     `walk=${result.walkwayDistance.toFixed(1)}:${result.walkwayKind ?? "-"}`,
     `area=${result.areaKinds.join("+") || "-"}`,
     `yawErr=${result.yawErrorDegrees.toFixed(1)}`,
+    `frame=${result.framing ? `${result.framing.topElevationDegrees.toFixed(1)}up/${result.framing.horizontalSpreadDegrees.toFixed(1)}wide/${result.framing.nearestClearance.toFixed(1)}clear` : "-"}`,
     `view=${result.centralViewMaxSeverity.toFixed(2)}:${result.centralViewOccluders.length}`,
   ].join("\t"));
 }

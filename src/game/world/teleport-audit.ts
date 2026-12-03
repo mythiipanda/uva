@@ -3,7 +3,8 @@ import { DEFAULT_TUNING } from "../player/movement";
 import { createCollisionSystem } from "./collision";
 import { closestPointOnSegment, pointInPolygon, polygonDistance } from "./geo";
 import { createTeleportPlanner, type TeleportDestination } from "./teleport";
-import { createTeleportMassingVolumes } from "./teleport-massing";
+import { measureArrivalFraming, type ArrivalFramingMetrics } from "./teleport-framing";
+import { createTeleportMassingVolumes, teleportMassingVolumesForLandmark } from "./teleport-massing";
 import { createViewOccluderIndex, MATERIAL_CENTRAL_VIEW_SEVERITY, type CentralViewOccluder } from "./teleport-sightlines";
 import { createTerrainSampler } from "./terrain-sampler";
 
@@ -18,6 +19,7 @@ export interface TeleportAuditResult {
   walkwayKind: "road" | "path" | null;
   areaKinds: string[];
   yawErrorDegrees: number;
+  framing: ArrivalFramingMetrics | null;
   centralViewOccluders: CentralViewOccluder[];
   centralViewMaxSeverity: number;
 }
@@ -149,7 +151,7 @@ export function auditTeleportDestinations(world: WorldSnapshot): TeleportAuditRe
     let nearestMassingId = "";
     const intrusions: string[] = [];
     for (const volume of massingVolumes) {
-      if (Math.hypot(destination.x - volume.cx, destination.z - volume.cz) - volume.radius > 30) continue;
+      if (Math.hypot(destination.x - volume.cx, destination.z - volume.cz) - volume.radius > 70) continue;
       const clearance = polygonDistance(destination.x, destination.z, volume.points, volume.holes);
       if (clearance < massingClearance) {
         massingClearance = clearance;
@@ -173,6 +175,14 @@ export function auditTeleportDestinations(world: WorldSnapshot): TeleportAuditRe
     const centroidAngle = Math.atan2(destination.targetZ - destination.z, destination.targetX - destination.x);
     const lookAngle = Math.atan2(-Math.cos(destination.yaw), -Math.sin(destination.yaw));
     const sightline = viewOccluders.assessSightline(destination.x, destination.z, destination.aimX, destination.aimZ);
+    const framing = measureArrivalFraming(
+      destination.x,
+      destination.z,
+      destination.groundY,
+      destination.aimX,
+      destination.aimZ,
+      teleportMassingVolumesForLandmark(massingVolumes, landmark.id),
+    );
     if (sightline.maxSeverity >= MATERIAL_CENTRAL_VIEW_SEVERITY) {
       violations.push({
         landmarkId: landmark.id,
@@ -195,6 +205,7 @@ export function auditTeleportDestinations(world: WorldSnapshot): TeleportAuditRe
       walkwayKind: walkway.kind,
       areaKinds,
       yawErrorDegrees: angularDifferenceDegrees(lookAngle, centroidAngle),
+      framing,
       centralViewOccluders: sightline.occluders,
       centralViewMaxSeverity: sightline.maxSeverity,
     });

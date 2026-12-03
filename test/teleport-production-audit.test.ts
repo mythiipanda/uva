@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest";
 import { decodeWorldPack } from "../src/game/world/pack";
 import { ATHLETIC_FRONTAGE_HINTS } from "../src/game/world/landmarks/athletic";
 import { auditTeleportDestinations } from "../src/game/world/teleport-audit";
+import {
+  ARRIVAL_COMPOSITION_HORIZONTAL_SPREAD_DEGREES,
+  ARRIVAL_COMPOSITION_TOP_ELEVATION_DEGREES,
+} from "../src/game/world/teleport-framing";
 import { MATERIAL_CENTRAL_VIEW_SEVERITY } from "../src/game/world/teleport-sightlines";
 
 function angularDifferenceDegrees(a: number, b: number): number {
@@ -36,6 +40,17 @@ describe("production teleport destination audit", () => {
     }
   });
 
+  it("frames the visually poor landmark arrivals inside the reference first-person composition", () => {
+    for (const landmarkId of ["rotunda", "shannon-library", "newcomb-hall"]) {
+      const result = report.results.find((item) => item.landmarkId === landmarkId);
+      expect(result, landmarkId).toBeDefined();
+      expect(result?.framing, landmarkId).toBeDefined();
+      if (!result?.framing) continue;
+      expect(result.framing.topElevationDegrees, landmarkId).toBeLessThan(ARRIVAL_COMPOSITION_TOP_ELEVATION_DEGREES);
+      expect(result.framing.horizontalSpreadDegrees, landmarkId).toBeLessThan(ARRIVAL_COMPOSITION_HORIZONTAL_SPREAD_DEGREES);
+    }
+  });
+
   it("uses the authored primary athletic frontages", () => {
     for (const landmarkId of ["scott-stadium", "john-paul-jones-arena"] as const) {
       const result = report.results.find((item) => item.landmarkId === landmarkId);
@@ -65,8 +80,8 @@ describe("production teleport destination audit", () => {
     const davenport = report.results.find((item) => item.landmarkId === "davenport-field");
     expect(davenport).toBeDefined();
     if (davenport) {
-      expect(davenport.destination.arrivalOffset).toBeGreaterThanOrEqual(32);
-      expect(davenport.destination.arrivalOffset).toBeLessThanOrEqual(46);
+      expect(davenport.destination.arrivalOffset).toBeGreaterThanOrEqual(80);
+      expect(davenport.destination.arrivalOffset).toBeLessThanOrEqual(100);
       expect(davenport.walkwayDistance).toBeLessThanOrEqual(5);
       expect(davenport.areaKinds).not.toContain("sports");
       expect(davenport.massingClearance).toBeGreaterThanOrEqual(8);

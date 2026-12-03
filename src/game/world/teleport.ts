@@ -9,7 +9,13 @@ import { ATHLETIC_FRONTAGE_HINTS, type AthleticFrontageHint } from "./landmarks/
 import { BETA_BRIDGE_ROAD_CENTER_OFFSET, betaBridgeLocalToWorld, createBetaBridgeLayout } from "./landmarks/beta-bridge-layout";
 import { shannonFrontDirection } from "./shannon-orientation";
 import { createTerrainSampler } from "./terrain-sampler";
-import { createTeleportMassingVolumes, type TeleportMassingVolume } from "./teleport-massing";
+import {
+  ARRIVAL_COMPOSITION_TOP_ELEVATION_DEGREES,
+  ARRIVAL_FIRST_PERSON_EYE_HEIGHT,
+  arrivalFramingPenalty,
+  measureArrivalFraming,
+} from "./teleport-framing";
+import { createTeleportMassingVolumes, teleportMassingVolumesForLandmark, type TeleportMassingVolume } from "./teleport-massing";
 import { createViewOccluderIndex } from "./teleport-sightlines";
 
 export interface TeleportDestination {
@@ -68,7 +74,6 @@ type MassingVolume = TeleportMassingVolume;
 interface TargetMassing {
   shapes: MassingVolume[];
   halfExtent: number;
-  height: number;
   maxRadius: number;
   visualStandoff: number;
   visual: boolean;
@@ -101,13 +106,7 @@ const WALK_CELL_SIZE = 64;
 const MASSING_CELL_SIZE = 64;
 const WALK_QUERY_RADIUS = 9;
 const RING_RADII = [3, 5, 7, 9, 12, 15, 18, 22, 26, 31, 36, 42, 50, 60, 75, 90, 110, 130, 155, 180, 210, 240];
-const CENTRAL_VIEW_SCORE_PENALTY = 20;
-const VISUAL_STANDOFF_OVERRIDES: Record<string, number> = {
-  rotunda: 4.5,
-  "old-cabell-hall": 20,
-  "beta-bridge": 0,
-  "shannon-library": 24,
-};
+const CENTRAL_VIEW_SCORE_PENALTY = 35;
 const NON_VISUAL_MASSING = new Set(["beta-bridge"]);
 const SUPPLEMENTAL_FRONTAGE_HINTS: Record<string, readonly AthleticFrontageHint[]> = {
   "davenport-field": [
@@ -153,11 +152,9 @@ function targetMassingDistance(target: TargetMassing, x: number, z: number): num
   return best;
 }
 
-function visualStandoffFor(landmarkId: string, halfExtent: number, height: number): number {
-  const override = VISUAL_STANDOFF_OVERRIDES[landmarkId];
-  if (override !== undefined) return override;
-  const scaleAware = clamp(3.5 + height * 0.14 + halfExtent * 0.06, 5, 10);
-  return halfExtent < 15 ? Math.min(scaleAware, 8) : scaleAware;
+function visualStandoffFor(height: number): number {
+  const topAngle = ARRIVAL_COMPOSITION_TOP_ELEVATION_DEGREES * Math.PI / 180;
+  return clamp((height - ARRIVAL_FIRST_PERSON_EYE_HEIGHT) / Math.tan(topAngle), 7, 48);
 }
 
 function angularDifference(a: number, b: number): number {
@@ -378,24 +375,19 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     return penalty;
   };
 
-  const massingVolumesForLandmark = (landmarkId: string): MassingVolume[] => {
-    const authored = massingVolumes.filter((volume) => volume.source === "landmark" && volume.landmarkId === landmarkId);
-    if (authored.length > 0) return authored;
-    return massingVolumes.filter((volume) => volume.source === "building" && volume.landmarkId === landmarkId);
-  };
-
   const targetMassingCache = new Map<string, TargetMassing | null>();
   const targetMassingFor = (landmarkId: string, targetX: number, targetZ: number): TargetMassing | null => {
     if (targetMassingCache.has(landmarkId)) return targetMassingCache.get(landmarkId) ?? null;
-    const shapes = massingVolumesForLandmark(landmarkId);
+    const shapes = teleportMassingVolumesForLandmark(massingVolumes, landmarkId);
     let target: TargetMassing | null = null;
     if (shapes.length > 0) {
+      const targetGroundY = terrain.sampleHeight(targetX, targetZ);
       let halfExtent = 0;
       let height = 1;
       let maxRadius = 1;
       for (const shape of shapes) {
         halfExtent = Math.max(halfExtent, approximateHalfWidth(shape.points));
-        height = Math.max(height, shape.topY - shape.bottomY);
+        height = Math.max(height, shape.topY - targetGroundY);
         for (const point of shape.points) {
           maxRadius = Math.max(maxRadius, Math.hypot(point[0] - targetX, point[1] - targetZ));
         }
@@ -404,9 +396,8 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
       target = {
         shapes,
         halfExtent,
-        height,
         maxRadius,
-        visualStandoff: visual ? visualStandoffFor(landmarkId, halfExtent, height) : 0,
+        visualStandoff: visual ? visualStandoffFor(height) : 0,
         visual,
       };
     }
@@ -560,6 +551,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     targetMassing: TargetMassing | null,
     primaryDirection: DirectionPreference | null,
     centralViewSeverity: number,
+    framingPenalty: number,
   ): number => {
     const distance = Math.hypot(candidate.x - targetX, candidate.z - targetZ);
     const walkwayQueryRadius = targetMassing?.visual ? clamp(12 + targetMassing.halfExtent * 0.35, 14, 48) : WALK_QUERY_RADIUS;
@@ -573,6 +565,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     const circulationPenalty = circulationDistance <= 12 ? 0 : Math.min(24, (circulationDistance - 12) * (walkway.road ? 0.45 : 0.8));
     let score = distance + areaPenalty(candidate.x, candidate.z) + nearbyMassingPenalty(candidate.x, candidate.z, targetMassing) + circulationPenalty - walkwayBonus - entrancePreference(candidate.x, candidate.z, targetX, targetZ, hints) - candidate.preferenceBonus;
     score += centralViewSeverity * CENTRAL_VIEW_SCORE_PENALTY;
+    score += framingPenalty;
     if (targetMassing?.visual) {
       const clearance = targetMassingDistance(targetMassing, candidate.x, candidate.z);
       const desired = targetMassing.visualStandoff;
@@ -590,7 +583,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     return score;
   };
 
-  const hasOverrideMassing = (landmarkId: string): boolean => massingVolumesForLandmark(landmarkId).length > 0;
+  const hasOverrideMassing = (landmarkId: string): boolean => teleportMassingVolumesForLandmark(massingVolumes, landmarkId).length > 0;
 
   const addFrontageCandidates = (landmarkId: string, candidates: Candidate[], targetMassing: TargetMassing | null): void => {
     if (hasOverrideMassing(landmarkId)) return;
@@ -639,7 +632,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
   ): number => {
     if (!targetMassing.visual || targetMassing.visualStandoff <= 0) return 0;
     const desired = targetMassing.visualStandoff;
-    const goals = Array.from(new Set([desired * 0.6, desired, desired + 9]));
+    const goals = Array.from(new Set([desired * 0.65, desired, desired + 10, desired + 22, desired + 34]));
     const angleSteps = targetMassing.halfExtent > 45 ? 64 : 48;
     const angles: number[] = [];
     for (let i = 0; i < angleSteps; i += 1) angles.push((i / angleSteps) * Math.PI * 2);
@@ -649,7 +642,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
       .slice(0, 10);
     for (const hint of hintAngles) angles.push(hint.angle);
 
-    const maxRadius = targetMassing.maxRadius + desired + 30;
+    const maxRadius = targetMassing.maxRadius + desired + 38;
     const seen = new Set<string>();
     let added = 0;
     for (const angle of angles) {
@@ -712,11 +705,11 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     z: number,
     targetX: number,
     targetZ: number,
-    targetMassing: TargetMassing | null,
+    aimX: number,
+    aimZ: number,
   ): number => {
     const broadAssessment = viewOccluders.assessSightline(x, z, targetX, targetZ);
     if (broadAssessment.totalSeverity === 0) return 0;
-    const [aimX, aimZ] = aimPointFor(x, z, targetX, targetZ, targetMassing);
     if (aimX === targetX && aimZ === targetZ) return broadAssessment.totalSeverity;
     return viewOccluders.assessSightline(x, z, aimX, aimZ).totalSeverity;
   };
@@ -798,8 +791,13 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     for (const candidate of candidates) {
       const assessment = assess(candidate.x, candidate.z);
       if (!assessment) continue;
-      const centralViewSeverity = centralViewSeverityFor(candidate.x, candidate.z, targetX, targetZ, targetMassing);
-      const score = scoreCandidate(candidate, targetX, targetZ, hints, targetMassing, primaryDirection, centralViewSeverity);
+      const [candidateAimX, candidateAimZ] = aimPointFor(candidate.x, candidate.z, targetX, targetZ, targetMassing);
+      const centralViewSeverity = centralViewSeverityFor(candidate.x, candidate.z, targetX, targetZ, candidateAimX, candidateAimZ);
+      const framing = targetMassing?.visual
+        ? measureArrivalFraming(candidate.x, candidate.z, assessment.groundY, candidateAimX, candidateAimZ, targetMassing.shapes)
+        : null;
+      const framingPenalty = framing ? arrivalFramingPenalty(framing) : 0;
+      const score = scoreCandidate(candidate, targetX, targetZ, hints, targetMassing, primaryDirection, centralViewSeverity, framingPenalty);
       if (score < bestScore) {
         best = candidate;
         bestScore = score;

@@ -21,6 +21,12 @@ export interface TeleportMassingVolume {
   radius: number;
 }
 
+export function teleportMassingVolumesForLandmark(volumes: readonly TeleportMassingVolume[], landmarkId: string): TeleportMassingVolume[] {
+  const authored = volumes.filter((volume) => volume.source === "landmark" && volume.landmarkId === landmarkId);
+  if (authored.length > 0) return authored;
+  return volumes.filter((volume) => volume.source === "building" && volume.landmarkId === landmarkId);
+}
+
 function orientedPoint(cx: number, cz: number, yaw: number, x: number, z: number): Vec2 {
   const cos = Math.cos(yaw);
   const sin = Math.sin(yaw);

@@ -43,10 +43,10 @@ describe("teleport planner", () => {
     const planner = createTeleportPlanner(world, collision);
 
     const maximumOffsets: Record<string, number> = {
-      rotunda: 32,
-      "pavilion-i": 30,
-      "pavilion-ii": 30,
-      "john-paul-jones-arena": 124,
+      rotunda: 70,
+      "pavilion-i": 50,
+      "pavilion-ii": 50,
+      "john-paul-jones-arena": 135,
     };
     for (const id of ["rotunda", "pavilion-i", "pavilion-ii", "shannon-library", "john-paul-jones-arena"]) {
       const landmark = world.landmarks.find((item) => item.id === id);
@@ -62,8 +62,8 @@ describe("teleport planner", () => {
         expect(building).toBeDefined();
         if (!building) continue;
         const facadeClearance = polygonDistance(destination.x, destination.z, building.footprint, building.holes ?? []);
-        expect(facadeClearance).toBeGreaterThan(24);
-        expect(facadeClearance).toBeLessThan(40);
+        expect(facadeClearance).toBeGreaterThan(40);
+        expect(facadeClearance).toBeLessThan(55);
       } else {
         expect(destination.arrivalOffset).toBeLessThan(maximumOffsets[id]!);
       }
@@ -120,13 +120,13 @@ describe("teleport planner", () => {
       front?: readonly [number, number];
       tolerance?: number;
     }> = {
-      "shannon-library": { facadeClearance: { min: 24, max: 40 }, front: shannonFront, tolerance: 18 },
-      rotunda: { min: 20, max: 28, front: [axis.dx, axis.dz], tolerance: 15 },
-      "old-cabell-hall": { min: 35, max: 50, front: [-axis.dx, -axis.dz], tolerance: 15 },
+      "shannon-library": { facadeClearance: { min: 40, max: 55 }, front: shannonFront, tolerance: 18 },
+      rotunda: { min: 55, max: 70, front: [axis.dx, axis.dz], tolerance: 15 },
+      "old-cabell-hall": { min: 50, max: 65, front: [-axis.dx, -axis.dz], tolerance: 18 },
       "beta-bridge": { min: 2, max: 14 },
-      "newcomb-hall": { facadeClearance: { min: 8, max: 14 }, front: [1, 0], tolerance: 25 },
-      "scott-stadium": { min: 110, max: 135, front: scottPrimary, tolerance: 18 },
-      "john-paul-jones-arena": { min: 80, max: 105, front: arenaPrimary, tolerance: 18 },
+      "newcomb-hall": { facadeClearance: { min: 30, max: 45 }, front: [1, 0], tolerance: 25 },
+      "scott-stadium": { min: 145, max: 160, front: scottPrimary, tolerance: 18 },
+      "john-paul-jones-arena": { min: 115, max: 135, front: arenaPrimary, tolerance: 18 },
     };
 
     for (const [id, expectation] of Object.entries(expectations)) {
@@ -159,8 +159,8 @@ describe("teleport planner", () => {
       expect(spec, id).toBeDefined();
       expect(destination, id).not.toBeNull();
       if (!spec || !destination) continue;
-      expect(destination.arrivalOffset, id).toBeGreaterThanOrEqual(14);
-      expect(destination.arrivalOffset, id).toBeLessThanOrEqual(28);
+      expect(destination.arrivalOffset, id).toBeGreaterThanOrEqual(35);
+      expect(destination.arrivalOffset, id).toBeLessThanOrEqual(60);
       const arrivalAngle = Math.atan2(destination.z - destination.targetZ, destination.x - destination.targetX);
       const frontAngle = Math.atan2(spec.side * axis.dx, -spec.side * axis.dz);
       expect(angularDifferenceDegrees(arrivalAngle, frontAngle), id).toBeLessThanOrEqual(25);
@@ -203,8 +203,8 @@ describe("teleport planner", () => {
     expect(building).toBeDefined();
     if (!building) return;
     const facadeClearance = polygonDistance(destination.x, destination.z, building.footprint, building.holes ?? []);
-    expect(facadeClearance).toBeGreaterThanOrEqual(8);
-    expect(facadeClearance).toBeLessThanOrEqual(14);
+    expect(facadeClearance).toBeGreaterThanOrEqual(30);
+    expect(facadeClearance).toBeLessThanOrEqual(45);
   });
 
   it("faces the arrival back toward the destination", () => {
