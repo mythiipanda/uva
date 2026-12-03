@@ -102,18 +102,44 @@ if (uvaSurfaceDetail > 0.001) {
   vec2 uvaDetailUv = abs(uvaDetailNormal.y) > 0.55
     ? vUvaWorldPosition.xz
     : (abs(uvaDetailNormal.x) > abs(uvaDetailNormal.z) ? vec2(vUvaWorldPosition.z, vUvaWorldPosition.y) : vec2(vUvaWorldPosition.x, vUvaWorldPosition.y));
-  float uvaDetailBroad = uvaValueNoise(uvaDetailUv * 0.13 + vec2(7.1, 3.7));
-  float uvaDetailFine = uvaDetailBroad;
+  float uvaDetailDistance = length(vUvaWorldPosition - cameraPosition);
+  float uvaDetailPixelPitch = max(fwidth(uvaDetailUv.x), fwidth(uvaDetailUv.y));
+  float uvaMacroFade = 1.0 - smoothstep(3.5, 9.0, uvaDetailPixelPitch);
+  float uvaMidFade = (1.0 - smoothstep(120.0, 320.0, uvaDetailDistance)) * (1.0 - smoothstep(0.38, 1.15, uvaDetailPixelPitch));
+  float uvaHighDetail = smoothstep(0.82, 0.96, uvaSurfaceDetail);
+  float uvaFineFade = uvaHighDetail * (1.0 - smoothstep(32.0, 110.0, uvaDetailDistance)) * (1.0 - smoothstep(0.12, 0.34, uvaDetailPixelPitch));
+  float uvaBrushFade = uvaHighDetail * (1.0 - smoothstep(8.0, 32.0, uvaDetailDistance)) * (1.0 - smoothstep(0.035, 0.11, uvaDetailPixelPitch));
+  float uvaGritFade = uvaHighDetail * (1.0 - smoothstep(5.0, 22.0, uvaDetailDistance)) * (1.0 - smoothstep(0.018, 0.055, uvaDetailPixelPitch));
+  float uvaCourseFade = uvaHighDetail * (1.0 - smoothstep(12.0, 42.0, uvaDetailDistance)) * (1.0 - smoothstep(0.018, 0.055, uvaDetailPixelPitch));
+  float uvaDetailMacro = 0.5;
+  float uvaDetailMiddle = uvaValueNoise(uvaDetailUv * 0.31 + vec2(7.1, 3.7));
+  float uvaDetailFine = uvaDetailMiddle;
+  float uvaDetailBrush = uvaDetailMiddle;
+  float uvaDetailGrit = 0.5;
   float uvaCourseRelief = 1.0;
   if (uvaSurfaceDetail > 0.85) {
-    uvaDetailFine = uvaValueNoise(uvaDetailUv * 0.68 + vec2(2.3, 9.2));
-    float uvaCoursePosition = uvaDetailUv.y * 12.0;
-    float uvaCourseIndex = floor(uvaCoursePosition);
-    float uvaCourseLine = smoothstep(0.86, 0.985, abs(fract(uvaCoursePosition) - 0.5) * 2.0);
-    float uvaCourseTone = 0.972 + fract(uvaCourseIndex * 0.618033) * 0.045;
-    uvaCourseRelief = uvaCourseTone - uvaCourseLine * 0.075;
+    uvaDetailMacro = uvaValueNoise(uvaDetailUv * 0.024 + vec2(5.9, 1.7));
+    if (uvaFineFade > 0.001) uvaDetailFine = uvaValueNoise(uvaDetailUv * 0.72 + vec2(2.3, 9.2));
+    if (uvaBrushFade > 0.001) uvaDetailBrush = uvaValueNoise(uvaDetailUv * 1.9 + vec2(8.6, 4.4));
+    if (uvaGritFade > 0.001) {
+      vec2 uvaGritCell = mod(floor(uvaDetailUv * 6.5), 512.0);
+      uvaDetailGrit = uvaHash12(uvaGritCell + vec2(11.7, 4.3));
+    }
+    if (uvaCourseFade > 0.001) {
+      float uvaCoursePosition = uvaDetailUv.y * 12.0;
+      float uvaCourseIndex = floor(uvaCoursePosition);
+      float uvaCourseLine = smoothstep(0.86, 0.985, abs(fract(uvaCoursePosition) - 0.5) * 2.0);
+      float uvaCourseTone = 0.972 + fract(uvaCourseIndex * 0.618033) * 0.045;
+      uvaCourseRelief = uvaCourseTone - uvaCourseLine * 0.075;
+    }
   }
-  float uvaDetailNoise = uvaDetailBroad * 0.62 + uvaDetailFine * 0.38;
+  float uvaMacroNoise = mix(0.5, uvaDetailMacro, uvaHighDetail);
+  float uvaMacroCentered = (uvaMacroNoise - 0.5) * uvaMacroFade;
+  float uvaMiddleCentered = (uvaDetailMiddle - 0.5) * uvaMidFade;
+  float uvaFineCentered = (uvaDetailFine - 0.5) * uvaFineFade;
+  float uvaBrushCentered = (uvaDetailBrush - 0.5) * uvaBrushFade;
+  float uvaGritCentered = (uvaDetailGrit - 0.5) * uvaGritFade;
+  float uvaDetailNoise = clamp(0.5 + uvaMacroCentered * 0.5 + uvaMiddleCentered * 0.34 + uvaFineCentered * 0.16, 0.0, 1.0);
   vec3 uvaBase = diffuseColor.rgb;
   float uvaLuma = dot(uvaBase, vec3(0.2126, 0.7152, 0.0722));
   float uvaRedEdge = uvaBase.r - max(uvaBase.g, uvaBase.b);
@@ -122,6 +148,8 @@ if (uvaSurfaceDetail > 0.001) {
   float uvaChroma = uvaMaxChannel - min(uvaBase.r, min(uvaBase.g, uvaBase.b));
   float uvaVertical = 1.0 - smoothstep(0.45, 0.75, abs(uvaDetailNormal.y));
   float uvaUpFacing = smoothstep(0.2, 0.72, uvaDetailNormal.y);
+  float uvaGroundFacing = smoothstep(0.55, 0.86, uvaDetailNormal.y);
+  float uvaHardscapeUpFacing = smoothstep(0.72, 0.94, uvaDetailNormal.y);
   float uvaGreenRatio = uvaBase.g / max(max(uvaBase.r, uvaBase.b), 0.0001) - 1.0;
   float uvaRedGreenRatio = uvaBase.r / max(uvaBase.g, 0.0001);
   float uvaBrickHue = smoothstep(2.5, 3.3, uvaRedGreenRatio)
@@ -132,19 +160,41 @@ if (uvaSurfaceDetail > 0.001) {
   float uvaGlassMask = smoothstep(0.018, 0.04, uvaBlueEdge);
   float uvaNeutral = 1.0 - smoothstep(0.15, 0.23, uvaChroma);
   float uvaMidLuma = smoothstep(0.025, 0.065, uvaLuma) * (1.0 - smoothstep(0.6, 0.76, uvaLuma));
-  float uvaMineralMask = uvaNeutral * uvaMidLuma * (0.3 + 0.7 * uvaUpFacing) * (1.0 - max(max(uvaBrickMask, uvaVegetationMask), uvaGlassMask));
+  float uvaSoilMask = smoothstep(0.035, 0.07, uvaLuma) * (1.0 - smoothstep(0.24, 0.31, uvaLuma))
+    * smoothstep(0.04, 0.085, uvaChroma) * (1.0 - smoothstep(0.1, 0.28, uvaGreenRatio))
+    * uvaGroundFacing * (1.0 - max(uvaBrickMask, uvaGlassMask));
+  float uvaAsphaltBlue = smoothstep(0.008, 0.016, uvaBlueEdge) * (1.0 - smoothstep(0.03, 0.046, uvaBlueEdge));
+  float uvaAsphaltLuma = smoothstep(0.052, 0.068, uvaLuma) * (1.0 - smoothstep(0.105, 0.13, uvaLuma));
+  float uvaAsphaltMask = uvaAsphaltBlue * uvaAsphaltLuma * (1.0 - smoothstep(0.034, 0.05, uvaChroma)) * uvaHardscapeUpFacing * (1.0 - uvaGlassMask);
+  float uvaMineralMask = uvaNeutral * uvaMidLuma * (0.3 + 0.7 * uvaUpFacing)
+    * (1.0 - max(max(uvaBrickMask, uvaVegetationMask), uvaGlassMask))
+    * (1.0 - uvaAsphaltMask) * (1.0 - uvaSoilMask * 0.55);
   vec3 uvaGray = vec3(uvaLuma);
   vec3 uvaDetailColor = uvaBase;
   vec3 uvaBrickColor = uvaGray + (uvaBase - uvaGray) * (0.85 + uvaDetailNoise * 0.18);
   uvaBrickColor *= 0.925 + uvaDetailNoise * 0.13;
-  uvaBrickColor *= mix(1.0, uvaCourseRelief, uvaBrickMask);
+  uvaBrickColor *= mix(1.0, uvaCourseRelief, uvaBrickMask * uvaCourseFade);
   uvaDetailColor = mix(uvaDetailColor, uvaBrickColor, uvaBrickMask);
-  vec3 uvaVegetationColor = uvaGray + (uvaBase - uvaGray) * (0.85 + uvaDetailBroad * 0.12);
-  uvaVegetationColor *= 0.942 + uvaDetailBroad * 0.105;
+  float uvaVegetationTone = uvaMacroCentered * 0.58 + uvaMiddleCentered * 0.3 + uvaFineCentered * 0.12;
+  vec3 uvaVegetationColor = uvaGray + (uvaBase - uvaGray) * (0.88 + uvaMacroNoise * 0.07 + uvaDetailMiddle * 0.04);
+  uvaVegetationColor *= 1.0 + uvaVegetationTone * 0.14 + uvaBrushCentered * uvaGroundFacing * 0.07;
+  float uvaDryPatch = smoothstep(0.08, 0.24, uvaMacroCentered + uvaMiddleCentered * 0.35) * uvaGroundFacing;
+  uvaVegetationColor = mix(uvaVegetationColor, uvaVegetationColor * vec3(1.08, 1.01, 0.8), uvaDryPatch * 0.28);
   uvaDetailColor = mix(uvaDetailColor, uvaVegetationColor, uvaVegetationMask * (1.0 - uvaBrickMask));
-  vec3 uvaMineralTint = mix(vec3(0.978, 0.995, 1.022), vec3(1.022, 1.0, 0.972), uvaDetailBroad);
-  vec3 uvaMineralColor = uvaDetailColor * uvaMineralTint * (0.972 + uvaDetailFine * 0.056);
+  float uvaSoilTone = uvaMacroCentered * 0.45 + uvaMiddleCentered * 0.32 + uvaFineCentered * 0.18 + uvaBrushCentered * 0.12;
+  vec3 uvaSoilColor = uvaGray + (uvaDetailColor - uvaGray) * (0.9 + uvaDetailMiddle * 0.08);
+  uvaSoilColor *= 1.0 + uvaSoilTone * 0.13 + uvaGritCentered * 0.025;
+  uvaSoilColor = mix(uvaSoilColor, uvaSoilColor * vec3(1.06, 0.99, 0.88), smoothstep(-0.02, 0.18, uvaMacroCentered) * 0.18);
+  uvaDetailColor = mix(uvaDetailColor, uvaSoilColor, uvaSoilMask * 0.85);
+  vec3 uvaMineralTint = mix(vec3(0.978, 0.995, 1.022), vec3(1.022, 1.0, 0.972), uvaMacroNoise);
+  float uvaMineralAggregate = uvaMiddleCentered * 0.18 + uvaFineCentered * 0.52 + uvaBrushCentered * 0.48 + uvaGritCentered * 0.35;
+  vec3 uvaMineralColor = uvaDetailColor * uvaMineralTint * (1.0 + uvaMacroCentered * 0.045 + uvaMineralAggregate * 0.068);
   uvaDetailColor = mix(uvaDetailColor, uvaMineralColor, uvaMineralMask * 0.8);
+  float uvaAsphaltGrain = uvaFineCentered * 0.38 + uvaBrushCentered * 0.72 + uvaGritCentered * 0.65;
+  float uvaAsphaltWear = uvaMacroCentered * 0.42 + uvaMiddleCentered * 0.36;
+  vec3 uvaAsphaltColor = uvaGray + (uvaDetailColor - uvaGray) * (0.9 + uvaDetailMiddle * 0.06);
+  uvaAsphaltColor *= 1.0 + uvaAsphaltWear * 0.055 + uvaAsphaltGrain * 0.095;
+  uvaDetailColor = mix(uvaDetailColor, uvaAsphaltColor, uvaAsphaltMask);
   diffuseColor.rgb = mix(uvaBase, uvaDetailColor, uvaSurfaceDetail);
 }
 `;
@@ -239,7 +289,7 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial): void
       .replace(LAMBERT_OUTGOING, STYLIZED_OUTGOING)
       .replace(FOG_INCLUDE, ATMOSPHERIC_FOG);
   };
-  material.customProgramCacheKey = () => "uva-stylized-lambert-v6";
+  material.customProgramCacheKey = () => "uva-stylized-lambert-v7";
 }
 
 function applyGlassReflection(material: THREE.MeshLambertMaterial): void {
@@ -268,7 +318,7 @@ function applyGlassReflection(material: THREE.MeshLambertMaterial): void {
       vec3 outgoingLight = uvaStylized * (1.0 - uvaMuntin * 0.08) + uvaGlassReflection + totalEmissiveRadiance;`,
     );
   };
-  material.customProgramCacheKey = () => "uva-stylized-glass-v6";
+  material.customProgramCacheKey = () => "uva-stylized-glass-v7";
 }
 
 function applyWaterShimmer(material: THREE.MeshLambertMaterial, waterTime: { value: number }): void {
@@ -297,7 +347,7 @@ function applyWaterShimmer(material: THREE.MeshLambertMaterial, waterTime: { val
         #include <envmap_fragment>`,
       );
   };
-  material.customProgramCacheKey = () => "uva-stylized-water-v4";
+  material.customProgramCacheKey = () => "uva-stylized-water-v5";
 }
 
 export function createWorldMaterials(): WorldMaterials {

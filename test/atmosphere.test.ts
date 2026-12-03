@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { AUTUMN_FOLIAGE, BRICK, COLUMN_WHITE, GLASS, GRASS, PATH, PATH_EDGE, ROOF_DARK, ROOF_SLATE, SKY_PRESETS, TRIM_WHITE } from "../src/game/materials/palette";
+import { AUTUMN_FOLIAGE, BRICK, COLUMN_WHITE, CONCRETE, GLASS, GRASS, GRASS_DARK, PARKING, PATH, PATH_BLEND, PATH_EDGE, ROAD, ROOF_DARK, ROOF_SLATE, SKY_PRESETS, TRIM_WHITE } from "../src/game/materials/palette";
 import { applyStylizedLighting, ATMOSPHERE_UNIFORMS, createWorldMaterials } from "../src/game/render/materials";
 import { atmosphereFogDistances, SkyRig } from "../src/game/world/sky";
 import { buildCanopyGeometry, buildVegetation, canopyColor, planTreeRender } from "../src/game/world/vegetation";
@@ -105,6 +105,26 @@ describe("designed atmosphere", () => {
     expect(luminance(GLASS)).toBeGreaterThan(luminance(ROOF_SLATE));
     expect(luminance(ROOF_SLATE)).toBeGreaterThan(luminance(ROOF_DARK));
     expect(luminance(PATH_EDGE)).toBeLessThan(luminance(PATH));
+    expect(luminance(PATH_BLEND)).toBeLessThan(luminance(PATH_EDGE));
+    const colorDistance = (a: number, b: number) => {
+      const ca = new THREE.Color(a);
+      const cb = new THREE.Color(b);
+      return Math.hypot(ca.r - cb.r, ca.g - cb.g, ca.b - cb.b);
+    };
+    expect(colorDistance(GRASS_DARK, PATH_BLEND)).toBeLessThan(0.12);
+    expect(colorDistance(PATH_BLEND, PATH_EDGE)).toBeLessThan(0.1);
+    expect(colorDistance(PATH_BLEND, PATH_EDGE)).toBeLessThan(colorDistance(PATH_EDGE, PATH));
+    const blueEdge = (hex: number) => {
+      const color = new THREE.Color(hex);
+      return color.b - Math.max(color.r, color.g);
+    };
+    for (const hex of [ROAD, PARKING]) {
+      expect(blueEdge(hex)).toBeGreaterThan(0.008);
+      expect(blueEdge(hex)).toBeLessThan(0.03);
+      expect(luminance(hex)).toBeGreaterThan(0.052);
+      expect(luminance(hex)).toBeLessThan(0.13);
+    }
+    expect(blueEdge(CONCRETE)).toBeLessThan(0);
 
     const nightSky = new THREE.Color(SKY_PRESETS.night.sky);
     expect(nightSky.b).toBeGreaterThan(nightSky.r * 1.8);
@@ -151,6 +171,25 @@ describe("designed atmosphere", () => {
     expect(shader.fragmentShader).toContain("uvaChroma");
     expect(shader.fragmentShader).toContain("uvaUpFacing");
     expect(shader.fragmentShader).toContain("uvaMineralTint");
+    expect(shader.fragmentShader).toContain("uvaDetailUv * 0.024");
+    expect(shader.fragmentShader).toContain("uvaDetailUv * 0.31");
+    expect(shader.fragmentShader).toContain("uvaDetailUv * 0.72");
+    expect(shader.fragmentShader).toContain("uvaDetailUv * 1.9");
+    expect(shader.fragmentShader).toContain("fwidth(uvaDetailUv.x)");
+    expect(shader.fragmentShader).toContain("uvaMidFade");
+    expect(shader.fragmentShader).toContain("uvaFineFade");
+    expect(shader.fragmentShader).toContain("uvaBrushFade");
+    expect(shader.fragmentShader).toContain("uvaGritFade");
+    expect(shader.fragmentShader).toContain("uvaCourseFade");
+    expect(shader.fragmentShader).toContain("if (uvaFineFade > 0.001)");
+    expect(shader.fragmentShader).toContain("if (uvaBrushFade > 0.001)");
+    expect(shader.fragmentShader).toContain("if (uvaGritFade > 0.001)");
+    expect(shader.fragmentShader).toContain("uvaSoilMask");
+    expect(shader.fragmentShader).toContain("uvaDryPatch");
+    expect(shader.fragmentShader).toContain("uvaMineralAggregate");
+    expect(shader.fragmentShader).toContain("uvaAsphaltMask");
+    expect(shader.fragmentShader).toContain("uvaAsphaltGrain");
+    expect(shader.fragmentShader).toContain("uvaAsphaltWear");
     expect(shader.fragmentShader).toContain("smoothstep(0.018, 0.04, uvaBlueEdge)");
     expect(shader.fragmentShader).toContain("uvaSurfaceDetail > 0.85");
     expect(shader.fragmentShader).toContain("uvaCourseRelief");
