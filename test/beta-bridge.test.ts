@@ -154,6 +154,9 @@ describe("Beta Bridge collision semantics", () => {
     expect(interaction).toBeTruthy();
     expect(interaction!.label).toBe("Repaint Beta Bridge");
     expect(interaction!.radius).toBe(12);
+    const layout = createBetaBridgeLayout();
+    expect(interaction!.position[0]).toBeCloseTo(layout.center[0], 5);
+    expect(interaction!.position[1]).toBeCloseTo(layout.center[1], 5);
     const view = { paintPhase: "set" } as QuestStateView;
     expect(interaction!.available(view, { hourOfDay: 12, season: "summer" })).toBe(true);
   });

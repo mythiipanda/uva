@@ -1,6 +1,7 @@
 import { inHourRange, isAfterDusk } from "@/game/events/clock";
 import type { GameplayWorld } from "@/game/events/types";
 import { distance2D, resolveAnchor } from "@/game/events/world";
+import { createBetaBridgeLayout } from "@/game/world/landmarks/beta-bridge-layout";
 import { TRADITIONS } from "./catalog";
 import { START_RADIUS, type ResolvedRun } from "./timed-runs";
 import type { InteractionDef, InteractionOffer, InteractionRegistry } from "./types";
@@ -16,7 +17,11 @@ export function defaultInteractionDefs(
   world: GameplayWorld,
   runs: readonly ResolvedRun[],
 ): InteractionDef[] {
-  const bridge = resolveAnchor(world, { landmarkId: "beta-bridge", at: [350, -420] });
+  const bridgeAnchor = resolveAnchor(world, { landmarkId: "beta-bridge", at: [350, -420] });
+  const osmBridgeCenter = createBetaBridgeLayout().center;
+  const bridge = distance2D(bridgeAnchor[0], bridgeAnchor[1], osmBridgeCenter[0], osmBridgeCenter[1]) <= 20
+    ? osmBridgeCenter
+    : bridgeAnchor;
   const statue = resolveAnchor(world, { pointId: "jefferson-statue", landmarkId: "rotunda", at: [0, -34] });
 
   const defs: InteractionDef[] = [
