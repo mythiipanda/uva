@@ -8,6 +8,7 @@ import { QUALITY_PROFILES } from "../render/quality";
 import { hashString, mulberry32, pointInPolygon, simplifyRing, valueNoise2 } from "./geo";
 import { axisCoords, lawnAxis } from "./lawn";
 import { polygonArea, samplePolygonUniform } from "./scatter";
+import { treePlacement } from "./tree-evidence";
 
 export interface GroundCoverSystem {
   group: THREE.Group;
@@ -17,7 +18,7 @@ export interface GroundCoverSystem {
   dispose(): void;
 }
 
-const TUFT_TARGET = 1350;
+const TUFT_TARGET = 1850;
 const LEAF_TARGET = 720;
 const COVER_DISTANCE_HYSTERESIS = 64;
 
@@ -39,17 +40,17 @@ interface CoverEntry {
 function buildTuftGeometry(): THREE.BufferGeometry {
   const positions: number[] = [];
   const colors: number[] = [];
-  for (let blade = 0; blade < 4; blade += 1) {
-    const angle = (blade / 4) * Math.PI * 1.18 + 0.18;
+  for (let blade = 0; blade < 6; blade += 1) {
+    const angle = (blade / 6) * Math.PI * 1.65 + 0.18;
     const dx = Math.cos(angle);
     const dz = Math.sin(angle);
     const px = -dz;
     const pz = dx;
-    const width = 0.075 + blade * 0.01;
-    const height = 0.32 + blade * 0.055;
-    const lean = 0.06 + blade * 0.022;
-    const baseX = dx * blade * 0.024;
-    const baseZ = dz * blade * 0.024;
+    const width = 0.105 + blade * 0.012;
+    const height = 0.34 + blade * 0.045;
+    const lean = 0.055 + blade * 0.02;
+    const baseX = dx * blade * 0.022;
+    const baseZ = dz * blade * 0.022;
     positions.push(
       baseX - px * width, 0, baseZ - pz * width,
       baseX + px * width, 0, baseZ + pz * width,
@@ -91,10 +92,10 @@ function isCoreGrassPosition(axis: ReturnType<typeof lawnAxis>, x: number, z: nu
 }
 
 function grassColor(season: Season, a: number, b: number, out: THREE.Color): void {
-  if (season === "spring") out.setHSL(0.25 + a * 0.045, 0.38 + b * 0.12, 0.19 + a * 0.08);
-  else if (season === "summer") out.setHSL(0.285 + a * 0.04, 0.34 + b * 0.12, 0.16 + a * 0.07);
-  else if (season === "autumn") out.setHSL(0.13 + a * 0.045, 0.3 + b * 0.1, 0.27 + a * 0.07);
-  else out.setHSL(0.1 + a * 0.03, 0.14 + b * 0.06, 0.18 + a * 0.06);
+  if (season === "spring") out.setHSL(0.245 + a * 0.045, 0.42 + b * 0.12, 0.27 + a * 0.08);
+  else if (season === "summer") out.setHSL(0.275 + a * 0.04, 0.38 + b * 0.12, 0.235 + a * 0.08);
+  else if (season === "autumn") out.setHSL(0.125 + a * 0.045, 0.34 + b * 0.1, 0.32 + a * 0.07);
+  else out.setHSL(0.095 + a * 0.03, 0.16 + b * 0.06, 0.22 + a * 0.06);
 }
 
 function leafColor(season: Season, a: number, b: number, out: THREE.Color): void {
@@ -183,15 +184,17 @@ function collectLeafEntries(world: WorldSnapshot): CoverEntry[] {
   const axis = lawnAxis(world);
   const entries: CoverEntry[] = [];
   for (const tree of world.points) {
-    if (tree.kind !== "tree" || !isCoreGrassPosition(axis, tree.position[0], tree.position[1])) continue;
+    if (tree.kind !== "tree") continue;
+    const placement = treePlacement(tree);
+    if (!isCoreGrassPosition(axis, placement.x, placement.z)) continue;
     const rng = mulberry32(hashString(tree.id) ^ 0x51ab34f1);
     const drops = 1 + Math.floor(rng() * 3);
     for (let i = 0; i < drops; i += 1) {
       const angle = rng() * Math.PI * 2;
       const radius = 0.45 + Math.pow(rng(), 0.72) * 4.4;
       entries.push({
-        x: tree.position[0] + Math.cos(angle) * radius,
-        z: tree.position[1] + Math.sin(angle) * radius,
+        x: placement.x + Math.cos(angle) * radius,
+        z: placement.z + Math.sin(angle) * radius,
         seed: Math.floor(rng() * 0xffffffff),
         scale: 0.7 + rng() * 0.85,
         yaw: rng() * Math.PI * 2,
@@ -246,7 +249,7 @@ export function buildGroundCover(world: WorldSnapshot, terrain?: TerrainSampler)
   const coverBounds = measureEntries([...grassEntries, ...leafEntries]);
 
   const grassGeometry = buildTuftGeometry();
-  const grassMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  const grassMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, emissive: 0x101a08, emissiveIntensity: 0.22 });
   applyStylizedLighting(grassMaterial);
   const grass = new THREE.InstancedMesh(grassGeometry, grassMaterial, Math.max(1, grassEntries.length));
   grass.name = "grass-tufts";

@@ -8,7 +8,9 @@ import { mergeStaticGeometries } from "../render/merge";
 import { buildGroundCover } from "./groundCover";
 import { hashString, mulberry32, valueNoise2 } from "./geo";
 import { axisCoords, lawnAxis } from "./lawn";
+import type { MeasuredCanopyEvidence } from "./measured-canopy-evidence";
 import type { TerrainSampler } from "./terrain-sampler";
+import { isUpperLawnClearZone, treePlacement, type TreePlacement } from "./tree-evidence";
 
 export interface VegetationSystem {
   group: THREE.Group;
@@ -43,11 +45,62 @@ const AUTUMN_RAMP = [
 ] as const;
 
 /** Spatial cell size for chunked tree instancing; enables real frustum culling. */
-const TREE_CELL_SIZE = 256;
+const TREE_CELL_SIZE = 384;
 /** Hysteresis margin (m) shared by the three tree LOD bands. */
 const TREE_BAND_HYSTERESIS = 48;
 
 type TreeBand = 0 | 1 | 2 | 3;
+
+export const CANOPY_ARCHETYPE_IDS = ["spreading", "rounded", "upright"] as const;
+export type CanopyArchetype = (typeof CANOPY_ARCHETYPE_IDS)[number];
+
+interface CanopyArchetypeSpec {
+  referenceHeightMeters: number;
+  referenceCrownRadiusMeters: number;
+  autumnCenter: number;
+  autumnSpread: number;
+  lightnessBias: number;
+}
+
+export const CANOPY_ARCHETYPES: Record<CanopyArchetype, CanopyArchetypeSpec> = {
+  spreading: {
+    referenceHeightMeters: 5.28,
+    referenceCrownRadiusMeters: 2.38,
+    autumnCenter: 0.28,
+    autumnSpread: 0.16,
+    lightnessBias: -0.012,
+  },
+  rounded: {
+    referenceHeightMeters: 5.57,
+    referenceCrownRadiusMeters: 1.98,
+    autumnCenter: 0.48,
+    autumnSpread: 0.18,
+    lightnessBias: 0,
+  },
+  upright: {
+    referenceHeightMeters: 6.2,
+    referenceCrownRadiusMeters: 1.05,
+    autumnCenter: 0.68,
+    autumnSpread: 0.16,
+    lightnessBias: 0.018,
+  },
+};
+
+export interface TreeRenderPlan {
+  tree: TreePoint;
+  x: number;
+  z: number;
+  measured: MeasuredCanopyEvidence | null;
+  positionCorrected: boolean;
+  archetype: CanopyArchetype;
+  targetHeightMeters: number;
+  targetCrownRadiusMeters: number;
+  trunkWidthScale: number;
+  trunkHeightScale: number;
+  canopyXScale: number;
+  canopyYScale: number;
+  canopyZScale: number;
+}
 
 interface TreeCell {
   x: number;
@@ -55,10 +108,27 @@ interface TreeCell {
   radius: number;
   band: TreeBand;
   visibleCount: number;
+  visibleCanopyCounts: Record<CanopyArchetype, number>;
   trees: TreePoint[];
+  plans: TreeRenderPlan[];
+  canopyIndexes: number[];
   trunks: THREE.InstancedMesh;
-  canopies: THREE.InstancedMesh;
+  canopies: Record<CanopyArchetype, THREE.InstancedMesh>;
   farCanopies: THREE.InstancedMesh;
+}
+
+function emptyCanopyCounts(): Record<CanopyArchetype, number> {
+  return { spreading: 0, rounded: 0, upright: 0 };
+}
+
+function countPlansByArchetype(plans: readonly TreeRenderPlan[], visibleCount: number): Record<CanopyArchetype, number> {
+  const counts = emptyCanopyCounts();
+  for (let i = 0; i < visibleCount; i += 1) counts[plans[i]!.archetype] += 1;
+  return counts;
+}
+
+function sameCanopyCounts(a: Record<CanopyArchetype, number>, b: Record<CanopyArchetype, number>): boolean {
+  return CANOPY_ARCHETYPE_IDS.every((archetype) => a[archetype] === b[archetype]);
 }
 
 function weldCanopyGeometry(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -120,9 +190,9 @@ export function paintCanopyGeometry(geometry: THREE.BufferGeometry): void {
     const z = positions.getZ(i);
     const t = (y - minY) / range;
     const radial = Math.min(1, Math.hypot(x, z) / 2.35);
-    const heart = (1 - radial) * (1 - t) * 0.11;
-    const dab = (valueNoise2(x * 3.9 + y * 1.3, z * 4.1 - y * 0.7) - 0.5) * 0.13;
-    const shade = Math.max(0.47, Math.min(1, 0.59 + t * 0.41 + dab - heart));
+    const heart = (1 - radial) * (1 - t) * 0.07;
+    const dab = (valueNoise2(x * 3.9 + y * 1.3, z * 4.1 - y * 0.7) - 0.5) * 0.11;
+    const shade = Math.max(0.56, Math.min(1, 0.66 + t * 0.34 + dab - heart));
     colors[i * 3] = shade;
     colors[i * 3 + 1] = shade;
     colors[i * 3 + 2] = shade;
@@ -149,12 +219,26 @@ function canopyBlob(
   return geometry;
 }
 
-export function buildCanopyGeometry(): THREE.BufferGeometry {
-  const blobs = [
-    canopyBlob(1, [1.5, 0.94, 1.18], [-0.76, 4.08, 0.04], 3.1),
-    canopyBlob(1, [1.34, 0.98, 1.1], [0.78, 4.0, -0.12], 8.7),
-    canopyBlob(1, [1.18, 0.94, 1.02], [0.04, 4.68, 0.02], 29.4),
-  ];
+const CANOPY_BLOBS: Record<CanopyArchetype, readonly [number, [number, number, number], [number, number, number], number][]> = {
+  spreading: [
+    [1, [1.58, 0.82, 1.38], [-1.08, 3.88, 0.14], 3.1],
+    [1, [1.48, 0.86, 1.34], [1.02, 3.96, -0.24], 8.7],
+    [1, [1.18, 0.9, 1.14], [-0.08, 4.56, 0.22], 29.4],
+  ],
+  rounded: [
+    [1, [1.38, 0.94, 1.16], [-0.72, 4.02, 0.1], 5.2],
+    [1, [1.24, 1.02, 1.08], [0.72, 4.16, -0.2], 11.8],
+    [1, [1.16, 0.98, 1.0], [-0.02, 4.78, 0.02], 31.4],
+  ],
+  upright: [
+    [1, [1.02, 1.02, 0.9], [-0.34, 3.76, 0.08], 4.6],
+    [1, [1.08, 1.16, 0.94], [0.34, 4.48, -0.16], 13.9],
+    [1, [0.94, 1.22, 0.86], [-0.08, 5.24, 0.06], 37.2],
+  ],
+};
+
+export function buildCanopyGeometry(archetype: CanopyArchetype = "rounded"): THREE.BufferGeometry {
+  const blobs = CANOPY_BLOBS[archetype].map(([radius, scale, center, seed]) => canopyBlob(radius, scale, center, seed));
   const merged = mergeStaticGeometries(blobs, true);
   for (const blob of blobs) blob.dispose();
   paintCanopyGeometry(merged);
@@ -226,36 +310,49 @@ function offsetHsl(color: THREE.Color, h: number, s: number, l: number): void {
   );
 }
 
-export function canopyColor(tree: TreePoint, season: Season, out: THREE.Color): void {
+export interface CanopyColorContext {
+  archetype?: CanopyArchetype;
+  measured?: MeasuredCanopyEvidence | null;
+}
+
+export function canopyColor(tree: TreePoint, season: Season, out: THREE.Color, context: CanopyColorContext = {}): void {
   const rng = mulberry32(hashString(tree.id) ^ 0x72f31a9d);
   const a = rng();
   const b = rng();
   const c = rng();
+  const archetype = context.archetype ?? canopyArchetypeForTree(tree, context.measured ?? null);
+  const spec = CANOPY_ARCHETYPES[archetype];
   if (season === "autumn") {
     const region = valueNoise2(tree.position[0] * 0.007 + 4.3, tree.position[1] * 0.007 - 8.1);
     const groveNoise = valueNoise2(tree.position[0] * 0.018 - 2.2, tree.position[1] * 0.018 + 5.4);
-    const species = Math.max(0, Math.min(1, region * 0.45 + groveNoise * 0.5 + (a - 0.5) * 0.05));
+    const species = Math.max(
+      0,
+      Math.min(1, region * 0.36 + groveNoise * 0.28 + spec.autumnCenter * 0.34 + (a - 0.5) * spec.autumnSpread),
+    );
     let upper = 1;
     while (upper < AUTUMN_RAMP.length - 1 && species > AUTUMN_RAMP[upper]![0]) upper += 1;
     const lowerStop = AUTUMN_RAMP[upper - 1]!;
     const upperStop = AUTUMN_RAMP[upper]!;
     const blend = (species - lowerStop[0]) / Math.max(0.0001, upperStop[0] - lowerStop[0]);
     out.setHex(lowerStop[1]).lerp(scratchAutumnColor.setHex(upperStop[1]), Math.max(0, Math.min(1, blend)));
-    offsetHsl(out, (a - 0.5) * 0.012, (b - 0.5) * 0.09, (c - 0.5) * 0.07);
+    offsetHsl(out, (a - 0.5) * 0.012, (b - 0.5) * 0.09, (c - 0.5) * 0.07 + spec.lightnessBias);
     return;
   }
   out.setHex(SEASON_TINTS[season]);
   const spread = season === "spring" ? 0.04 : season === "summer" ? 0.03 : 0.022;
-  offsetHsl(out, (a - 0.5) * spread, (b - 0.5) * 0.14, (c - 0.5) * 0.11);
+  offsetHsl(out, (a - 0.5) * spread, (b - 0.5) * 0.14, (c - 0.5) * 0.11 + spec.lightnessBias * 0.55);
 }
 
 function writeCanopyColors(cell: TreeCell, season: Season): void {
   for (let i = 0; i < cell.trees.length; i += 1) {
-    canopyColor(cell.trees[i]!, season, scratchColor);
-    cell.canopies.setColorAt(i, scratchColor);
+    const plan = cell.plans[i]!;
+    canopyColor(plan.tree, season, scratchColor, { archetype: plan.archetype, measured: plan.measured });
+    cell.canopies[plan.archetype].setColorAt(cell.canopyIndexes[i]!, scratchColor);
     cell.farCanopies.setColorAt(i, scratchColor);
   }
-  if (cell.canopies.instanceColor) cell.canopies.instanceColor.needsUpdate = true;
+  for (const mesh of Object.values(cell.canopies)) {
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }
   if (cell.farCanopies.instanceColor) cell.farCanopies.instanceColor.needsUpdate = true;
 }
 
@@ -281,10 +378,74 @@ function buildTreeDensity(trees: TreePoint[]): Map<string, number> {
   return density;
 }
 
-function centralGroundsPriority(tree: TreePoint, axis: ReturnType<typeof lawnAxis>): number {
-  if (!axis) return Math.hypot(tree.position[0], tree.position[1]) < 520 ? 1 : 0;
-  const c = axisCoords(axis, tree.position[0], tree.position[1]);
+function centralGroundsPriority(x: number, z: number, axis: ReturnType<typeof lawnAxis>): number {
+  if (!axis) return Math.hypot(x, z) < 520 ? 1 : 0;
+  const c = axisCoords(axis, x, z);
   return c.t > -85 && c.t < axis.length + 145 && Math.abs(c.l) < 142 ? 1 : 0;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+export function canopyArchetypeForTree(tree: TreePoint, measured: MeasuredCanopyEvidence | null = null): CanopyArchetype {
+  if (measured) {
+    const crownToHeight = measured.crownRadiusMeters / measured.heightMeters;
+    if (crownToHeight >= 0.3) return "spreading";
+    if (crownToHeight <= 0.24) return "upright";
+    return "rounded";
+  }
+  const rng = mulberry32(hashString(`${tree.id}:habit`));
+  const regional = valueNoise2(tree.position[0] * 0.006 + 8.4, tree.position[1] * 0.006 - 3.7);
+  const grove = valueNoise2(tree.position[0] * 0.017 - 5.1, tree.position[1] * 0.017 + 2.8);
+  const mixture = regional * 0.54 + grove * 0.34 + (rng() - 0.5) * 0.12 + 0.06;
+  if (mixture < 0.42) return "spreading";
+  if (mixture > 0.68) return "upright";
+  return "rounded";
+}
+
+export function planTreeRender(tree: TreePoint, density: number, placement: TreePlacement = treePlacement(tree)): TreeRenderPlan {
+  const archetype = canopyArchetypeForTree(tree, placement.measured);
+  const spec = CANOPY_ARCHETYPES[archetype];
+  const rng = mulberry32(hashString(tree.id));
+  const a = rng();
+  const b = rng();
+  const c = rng();
+  const d = rng();
+  const openGrown = 1 - density;
+  let targetHeightMeters: number;
+  let targetCrownRadiusMeters: number;
+  if (placement.measured) {
+    targetHeightMeters = clamp(placement.measured.heightMeters, 7, 24);
+    targetCrownRadiusMeters = clamp(placement.measured.crownRadiusMeters, 2.2, 9.5);
+  } else if (archetype === "spreading") {
+    targetHeightMeters = 8.8 + b * 7.2 + openGrown * 2.2;
+    targetCrownRadiusMeters = 3.35 + c * 2.35 + openGrown * 0.9;
+  } else if (archetype === "upright") {
+    targetHeightMeters = 10.8 + b * 9.2 + density * 1.4;
+    targetCrownRadiusMeters = 2.25 + c * 1.45 + openGrown * 0.34;
+  } else {
+    targetHeightMeters = 9.4 + b * 7.6 + openGrown * 1.35;
+    targetCrownRadiusMeters = 2.8 + c * 1.85 + openGrown * 0.56;
+  }
+
+  const canopyYScale = clamp(targetHeightMeters / spec.referenceHeightMeters, 0.9, 3.9);
+  const crownScale = clamp(targetCrownRadiusMeters / spec.referenceCrownRadiusMeters, 0.72, 4.25);
+  return {
+    tree,
+    x: placement.x,
+    z: placement.z,
+    measured: placement.measured,
+    positionCorrected: placement.positionCorrected,
+    archetype,
+    targetHeightMeters,
+    targetCrownRadiusMeters,
+    trunkWidthScale: clamp(0.72 + targetCrownRadiusMeters * 0.085 + targetHeightMeters * 0.012, 0.86, 1.72),
+    trunkHeightScale: canopyYScale * (0.9 + d * 0.12),
+    canopyXScale: crownScale * (0.91 + a * 0.18),
+    canopyYScale,
+    canopyZScale: crownScale * (0.91 + (1 - a) * 0.18),
+  };
 }
 
 export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler): VegetationSystem {
@@ -292,8 +453,13 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
   group.name = "vegetation";
   const disposables: { dispose(): void }[] = [];
 
-  const trees = world.points.filter((p) => p.kind === "tree");
+  const sourceTrees = world.points.filter((p) => p.kind === "tree");
   const axis = lawnAxis(world);
+  const placements = new Map(sourceTrees.map((tree) => [tree.id, treePlacement(tree)]));
+  const trees = sourceTrees.filter((tree) => {
+    const placement = placements.get(tree.id)!;
+    return !isUpperLawnClearZone(axis, placement.x, placement.z);
+  });
   const treeDensity = buildTreeDensity(trees);
   const lamps = world.points.filter((p) => p.kind === "lamp");
   const benches = world.points.filter((p) => p.kind === "bench");
@@ -304,7 +470,8 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
   if (trees.length > 0) {
     const byCell = new Map<string, TreePoint[]>();
     for (const tree of trees) {
-      const key = `${Math.floor(tree.position[0] / TREE_CELL_SIZE)},${Math.floor(tree.position[1] / TREE_CELL_SIZE)}`;
+      const placement = placements.get(tree.id)!;
+      const key = `${Math.floor(placement.x / TREE_CELL_SIZE)},${Math.floor(placement.z / TREE_CELL_SIZE)}`;
       let list = byCell.get(key);
       if (!list) {
         list = [];
@@ -314,9 +481,13 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
     }
 
     const trunkGeometry = buildTrunkGeometry();
-    const canopyGeometry = buildCanopyGeometry();
+    const canopyGeometries: Record<CanopyArchetype, THREE.BufferGeometry> = {
+      spreading: buildCanopyGeometry("spreading"),
+      rounded: buildCanopyGeometry("rounded"),
+      upright: buildCanopyGeometry("upright"),
+    };
     const farCanopyGeometry = buildFarCanopyGeometry();
-    disposables.push(trunkGeometry, canopyGeometry, farCanopyGeometry);
+    disposables.push(trunkGeometry, ...Object.values(canopyGeometries), farCanopyGeometry);
 
     const trunkMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff });
     const canopyMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -330,44 +501,49 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
       // rather than deleting the Lawn's designed autumn composition.
       const indexedTrees = unorderedTrees.map((tree, index) => ({ tree, index }));
       indexedTrees.sort((a, b) => {
-        const coreA = centralGroundsPriority(a.tree, axis);
-        const coreB = centralGroundsPriority(b.tree, axis);
+        const placementA = placements.get(a.tree.id)!;
+        const placementB = placements.get(b.tree.id)!;
+        const coreA = centralGroundsPriority(placementA.x, placementA.z, axis);
+        const coreB = centralGroundsPriority(placementB.x, placementB.z, axis);
         if (coreA !== coreB) return coreB - coreA;
         if (coreA) return a.index - b.index;
         return hashString(a.tree.id) - hashString(b.tree.id);
       });
       const cellTrees = indexedTrees.map((entry) => entry.tree);
+      const cellPlans = cellTrees.map((tree) => planTreeRender(tree, treeDensity.get(tree.id) ?? 0, placements.get(tree.id)!));
+      const fullCanopyCounts = countPlansByArchetype(cellPlans, cellPlans.length);
       const trunks = new THREE.InstancedMesh(trunkGeometry, trunkMaterial, cellTrees.length);
-      const canopies = new THREE.InstancedMesh(canopyGeometry, canopyMaterial, cellTrees.length);
+      const canopies = {
+        spreading: new THREE.InstancedMesh(canopyGeometries.spreading, canopyMaterial, Math.max(1, fullCanopyCounts.spreading)),
+        rounded: new THREE.InstancedMesh(canopyGeometries.rounded, canopyMaterial, Math.max(1, fullCanopyCounts.rounded)),
+        upright: new THREE.InstancedMesh(canopyGeometries.upright, canopyMaterial, Math.max(1, fullCanopyCounts.upright)),
+      };
       const farCanopies = new THREE.InstancedMesh(farCanopyGeometry, canopyMaterial, cellTrees.length);
       trunks.name = `tree-trunks-${key}`;
-      canopies.name = `tree-canopies-${key}`;
       farCanopies.name = `tree-far-canopies-${key}`;
       trunks.castShadow = true;
-      canopies.castShadow = true;
+      for (const archetype of CANOPY_ARCHETYPE_IDS) {
+        canopies[archetype].name = `tree-canopies-${key}-${archetype}`;
+        canopies[archetype].castShadow = true;
+        canopies[archetype].count = fullCanopyCounts[archetype];
+      }
 
       let cx = 0;
       let cz = 0;
+      const canopyIndexes: number[] = [];
+      const canopyWriteCounts = emptyCanopyCounts();
       for (let i = 0; i < cellTrees.length; i += 1) {
         const tree = cellTrees[i]!;
-        cx += tree.position[0];
-        cz += tree.position[1];
-        const rng = mulberry32(hashString(tree.id));
-        const density = treeDensity.get(tree.id) ?? 0;
-        const openGrown = 1 - density;
-        const scale = 1.16 + rng() * 0.42 + openGrown * 0.2;
-        const yaw = rng() * Math.PI * 2;
-        scratchEuler.set((rng() - 0.5) * 0.07, yaw, (rng() - 0.5) * 0.07);
+        const plan = cellPlans[i]!;
+        cx += plan.x;
+        cz += plan.z;
+        const yawRng = mulberry32(hashString(`${tree.id}:yaw`));
+        const yaw = yawRng() * Math.PI * 2;
+        scratchEuler.set((yawRng() - 0.5) * 0.07, yaw, (yawRng() - 0.5) * 0.07);
         scratchQuat.setFromEuler(scratchEuler);
-        scratchPos.set(tree.position[0], terrain?.sampleHeight(tree.position[0], tree.position[1]) ?? 0, tree.position[1]);
+        scratchPos.set(plan.x, terrain?.sampleHeight(plan.x, plan.z) ?? 0, plan.z);
 
-        const crownWidth = scale * (1.1 + openGrown * 0.18 + rng() * 0.12);
-        const canopyX = Math.min(2.24, crownWidth * (0.9 + rng() * 0.2));
-        const canopyZ = Math.min(2.24, crownWidth * (0.9 + rng() * 0.2));
-        const trunkHeightScale = Math.min(1.98, scale * (1.08 + density * 0.12 + rng() * 0.14));
-        const canopyHeightScale = Math.min(1.74, trunkHeightScale * (0.84 + rng() * 0.08));
-
-        scratchScale.set(canopyX * 0.8, trunkHeightScale, canopyZ * 0.8);
+        scratchScale.set(plan.trunkWidthScale, plan.trunkHeightScale, plan.trunkWidthScale);
         scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
         trunks.setMatrixAt(i, scratchMatrix);
         const trunkRng = mulberry32(hashString(`${tree.id}:trunk`));
@@ -378,37 +554,57 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
         );
         trunks.setColorAt(i, scratchColor);
 
-        scratchScale.set(canopyX, canopyHeightScale, canopyZ);
+        scratchScale.set(plan.canopyXScale, plan.canopyYScale, plan.canopyZScale);
         scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
-        canopies.setMatrixAt(i, scratchMatrix);
+        const canopyIndex = canopyWriteCounts[plan.archetype];
+        canopyWriteCounts[plan.archetype] += 1;
+        canopyIndexes.push(canopyIndex);
+        canopies[plan.archetype].setMatrixAt(canopyIndex, scratchMatrix);
         farCanopies.setMatrixAt(i, scratchMatrix);
-        canopyColor(tree, "summer", scratchColor);
-        canopies.setColorAt(i, scratchColor);
+        canopyColor(tree, "summer", scratchColor, { archetype: plan.archetype, measured: plan.measured });
+        canopies[plan.archetype].setColorAt(canopyIndex, scratchColor);
         farCanopies.setColorAt(i, scratchColor);
       }
       cx /= cellTrees.length;
       cz /= cellTrees.length;
       let radius = 8;
-      for (const tree of cellTrees) {
-        radius = Math.max(radius, Math.hypot(tree.position[0] - cx, tree.position[1] - cz) + 8);
+      for (const plan of cellPlans) {
+        radius = Math.max(radius, Math.hypot(plan.x - cx, plan.z - cz) + 8);
       }
       trunks.instanceMatrix.needsUpdate = true;
-      canopies.instanceMatrix.needsUpdate = true;
       farCanopies.instanceMatrix.needsUpdate = true;
       if (trunks.instanceColor) trunks.instanceColor.needsUpdate = true;
-      if (canopies.instanceColor) canopies.instanceColor.needsUpdate = true;
       if (farCanopies.instanceColor) farCanopies.instanceColor.needsUpdate = true;
+      for (const mesh of Object.values(canopies)) {
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      }
       // Instances use world-space matrices, so assign explicit cell bounds for
       // useful frustum culling of each independent batch.
       const bounds = new THREE.Sphere(new THREE.Vector3(cx, 5, cz), radius + 13);
       trunks.boundingSphere = bounds.clone();
-      canopies.boundingSphere = bounds.clone();
       farCanopies.boundingSphere = bounds;
       trunks.frustumCulled = true;
-      canopies.frustumCulled = true;
       farCanopies.frustumCulled = true;
-      group.add(trunks, canopies, farCanopies);
-      treeCells.push({ x: cx, z: cz, radius, band: 0, visibleCount: cellTrees.length, trees: cellTrees, trunks, canopies, farCanopies });
+      for (const mesh of Object.values(canopies)) {
+        mesh.boundingSphere = bounds.clone();
+        mesh.frustumCulled = true;
+      }
+      group.add(trunks, ...Object.values(canopies), farCanopies);
+      treeCells.push({
+        x: cx,
+        z: cz,
+        radius,
+        band: 0,
+        visibleCount: cellTrees.length,
+        visibleCanopyCounts: fullCanopyCounts,
+        trees: cellTrees,
+        plans: cellPlans,
+        canopyIndexes,
+        trunks,
+        canopies,
+        farCanopies,
+      });
     }
   }
 
@@ -495,14 +691,19 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
   function applyTreeCell(cell: TreeCell): void {
     const density = distances().vegetationDensity;
     const visibleCount = density >= 1 ? cell.trees.length : Math.max(1, Math.ceil(cell.trees.length * density));
-    if (cell.visibleCount !== visibleCount) {
+    const canopyCounts = countPlansByArchetype(cell.plans, visibleCount);
+    if (cell.visibleCount !== visibleCount || !sameCanopyCounts(cell.visibleCanopyCounts, canopyCounts)) {
       cell.visibleCount = visibleCount;
+      cell.visibleCanopyCounts = canopyCounts;
       cell.trunks.count = visibleCount;
-      cell.canopies.count = visibleCount;
       cell.farCanopies.count = visibleCount;
+      for (const archetype of CANOPY_ARCHETYPE_IDS) {
+        cell.canopies[archetype].count = canopyCounts[archetype];
+      }
     }
     cell.trunks.visible = cell.band === 0;
-    cell.canopies.visible = canopiesAllowed && cell.band < 2;
+    const detailedVisible = canopiesAllowed && cell.band < 2;
+    for (const mesh of Object.values(cell.canopies)) mesh.visible = detailedVisible;
     // Winter strips leaves from the mid tier, but a sparse distant winter mass
     // still gives the eye terrain-scale cover without imitating green foliage.
     cell.farCanopies.visible = cell.band === 2;
@@ -512,11 +713,11 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
     let changed = false;
     for (const cell of treeCells) {
       const trunksVisible = cell.trunks.visible;
-      const canopiesVisible = cell.canopies.visible;
+      const canopiesVisible = Object.values(cell.canopies).some((mesh) => mesh.visible);
       const farVisible = cell.farCanopies.visible;
       const count = cell.visibleCount;
       applyTreeCell(cell);
-      changed ||= trunksVisible !== cell.trunks.visible || canopiesVisible !== cell.canopies.visible || farVisible !== cell.farCanopies.visible || count !== cell.visibleCount;
+      changed ||= trunksVisible !== cell.trunks.visible || canopiesVisible !== Object.values(cell.canopies).some((mesh) => mesh.visible) || farVisible !== cell.farCanopies.visible || count !== cell.visibleCount;
     }
     return changed;
   }

@@ -156,12 +156,12 @@ describe("quality-scaled atmosphere and vegetation", () => {
     const detailed = instancedByPrefix(vegetation.group, "tree-canopies");
     const far = instancedByPrefix(vegetation.group, "tree-far-canopies");
     expect(detailed.length).toBeGreaterThan(0);
-    expect(far.length).toBe(detailed.length);
+    expect(detailed.length).toBe(far.length * 3);
     const highCount = detailed.reduce((sum, mesh) => sum + mesh.count, 0);
     vegetation.setQuality("low");
     const lowCount = detailed.reduce((sum, mesh) => sum + mesh.count, 0);
     expect(lowCount).toBeLessThan(highCount);
-    expect(lowCount).toBeGreaterThanOrEqual(detailed.length);
+    expect(lowCount).toBeGreaterThanOrEqual(far.length);
 
     const repeat = buildVegetation(treeWorld());
     repeat.setQuality("low");

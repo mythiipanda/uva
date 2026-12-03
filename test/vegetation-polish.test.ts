@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { buildCanopyGeometry, canopyColor, paintCanopyGeometry } from "../src/game/world/vegetation";
 
 describe("vegetation polish", () => {
-  it("keeps the canopy as one low-poly asymmetric mature crown with neutral grayscale shading", () => {
+  it("keeps the default rounded canopy low-poly, asymmetric, and neutrally shaded", () => {
     const geometry = buildCanopyGeometry();
     paintCanopyGeometry(geometry);
 

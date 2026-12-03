@@ -23,7 +23,7 @@ describe("chunked vegetation LOD", () => {
     const vegetation = buildVegetation(world);
     const names = vegetation.group.children.map((child) => child.name);
     expect(names.filter((n) => n.startsWith("tree-trunks-")).length).toBe(2);
-    expect(names.filter((n) => n.startsWith("tree-canopies-")).length).toBe(2);
+    expect(names.filter((n) => n.startsWith("tree-canopies-")).length).toBe(6);
     vegetation.dispose();
   });
 
@@ -45,15 +45,15 @@ describe("chunked vegetation LOD", () => {
     const trunks = instanced.filter((mesh) => mesh.name.startsWith("tree-trunks-"));
     const canopies = instanced.filter((mesh) => mesh.name.startsWith("tree-canopies-"));
     expect(trunks).toHaveLength(3);
-    expect(canopies).toHaveLength(3);
+    expect(canopies).toHaveLength(9);
 
     vegetation.updateView(0, 0);
     expect(trunks.filter((m) => m.visible)).toHaveLength(1);
-    expect(canopies.filter((m) => m.visible)).toHaveLength(2);
+    expect(canopies.filter((m) => m.visible)).toHaveLength(6);
 
     vegetation.updateView(2000, 0);
     expect(trunks.filter((m) => m.visible)).toHaveLength(0);
-    expect(canopies.filter((m) => m.visible)).toHaveLength(1);
+    expect(canopies.filter((m) => m.visible)).toHaveLength(3);
     vegetation.dispose();
   });
 
