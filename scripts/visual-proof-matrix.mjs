@@ -85,7 +85,7 @@ page.on("console", (msg) => {
 });
 page.on("pageerror", (err) => pageErrors.push(err.message));
 
-await page.addInitScript(() => {
+await page.addInitScript((landmarkIds) => {
   window.localStorage.setItem("uva-simulator:interface", JSON.stringify({
     version: 2,
     state: {
@@ -104,11 +104,36 @@ await page.addInitScript(() => {
         pantsColor: "#232D4B",
         hat: "cap",
       },
-      discoveredLandmarks: [],
+      discoveredLandmarks: landmarkIds,
       foundMarks: [],
     },
   }));
-});
+  window.localStorage.setItem("uva-simulator:save", JSON.stringify({
+    version: 4,
+    savedAt: new Date(0).toISOString(),
+    progress: {
+      discoveredLandmarks: landmarkIds,
+      foundSevenMarks: [],
+      unlockedGlide: false,
+      unlockedFoamSaber: false,
+      bestTimesMs: {},
+      betaBridgePaintIndex: 0,
+    },
+    gameplay: {
+      sevenAwakened: false,
+      bucketCompleted: [],
+      paintsApplied: 0,
+      saberTags: 0,
+      saberComboBest: 0,
+      emotesUsed: [],
+      runsCompleted: [],
+      eventsAttended: [],
+      echoesFound: [],
+      traditionsHonored: [],
+      hecklersRepelled: 0,
+    },
+  }));
+}, world.landmarks.map((landmark) => landmark.id));
 
 await page.goto(url, { waitUntil: "domcontentloaded" });
 const menuButton = page.getByRole("button", { name: /enter the grounds/i }).first();
