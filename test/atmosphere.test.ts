@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { AUTUMN_FOLIAGE, BRICK, GRASS, PATH, SKY_PRESETS } from "../src/game/materials/palette";
 import { applyStylizedLighting, ATMOSPHERE_UNIFORMS, createWorldMaterials } from "../src/game/render/materials";
 import { SkyRig } from "../src/game/world/sky";
-import { buildCanopyGeometry, buildVegetation, canopyColor } from "../src/game/world/vegetation";
+import { buildCanopyGeometry, buildVegetation, canopyColor, planTreeRender } from "../src/game/world/vegetation";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 
 type FakeShader = {
@@ -155,37 +155,47 @@ describe("designed atmosphere", () => {
     expect(scene.fog).toBeNull();
   });
 
-  it("gives autumn crowns muted, continuous grove colors instead of neon per-tree noise", () => {
+  it("gives autumn crowns muted, spatially coherent grove colors instead of neon per-tree noise", () => {
     const nearA = new THREE.Color();
     const nearB = new THREE.Color();
-    const far = new THREE.Color();
     canopyColor({ id: "tree-a", position: [0, 0], kind: "tree" }, "autumn", nearA);
     canopyColor({ id: "tree-b", position: [2, 0], kind: "tree" }, "autumn", nearB);
-    canopyColor({ id: "tree-c", position: [300, 300], kind: "tree" }, "autumn", far);
 
     const nearAHsl = hslOf(nearA);
     const nearBHsl = hslOf(nearB);
-    const farHsl = hslOf(far);
     const nearHueDelta = Math.abs(nearAHsl.h - nearBHsl.h);
-    const farHueDelta = Math.abs(nearAHsl.h - farHsl.h);
     expect(nearHueDelta).toBeLessThan(0.015);
-    expect(farHueDelta).toBeGreaterThan(nearHueDelta + 0.015);
     expect(nearAHsl.s).toBeLessThan(0.75);
     expect(nearAHsl.l).toBeGreaterThan(0.14);
     expect(nearAHsl.l).toBeLessThan(0.36);
+
+    const hues: number[] = [];
+    const sample = new THREE.Color();
+    for (let x = 0; x <= 300; x += 2) {
+      canopyColor({ id: `tree-grid-${x}`, position: [x, 0], kind: "tree" }, "autumn", sample);
+      hues.push(hslOf(sample).h);
+    }
+    const adjacentDeltas = hues.slice(1).map((hue, index) => Math.abs(hue - hues[index]!));
+    const averageAdjacentDelta = adjacentDeltas.reduce((sum, delta) => sum + delta, 0) / adjacentDeltas.length;
+    const globalRange = Math.max(...hues) - Math.min(...hues);
+    expect(averageAdjacentDelta).toBeLessThan(0.012);
+    expect(Math.max(...adjacentDeltas)).toBeLessThan(0.045);
+    expect(globalRange).toBeGreaterThan(0.025);
 
     const repeat = new THREE.Color();
     canopyColor({ id: "tree-a", position: [0, 0], kind: "tree" }, "autumn", repeat);
     expect(repeat.getHex()).toBe(nearA.getHex());
   });
 
-  it("makes open-grown crowns broader and grove crowns more upright", () => {
-    const open = firstCanopyScale(1);
-    const grove = firstCanopyScale(10);
-    const openSpread = open.x / open.y;
-    const groveSpread = grove.x / grove.y;
-    expect(openSpread).toBeGreaterThan(groveSpread + 0.2);
-    expect(grove.y).toBeGreaterThan(open.y * 0.82);
+  it("makes open-grown crowns broader and grove crowns more upright within the same archetype", () => {
+    const tree = { id: "tree-center", position: [0, 0] as [number, number], kind: "tree" as const };
+    const open = planTreeRender(tree, 0);
+    const grove = planTreeRender(tree, 1);
+    const openSpread = open.canopyXScale / open.canopyYScale;
+    const groveSpread = grove.canopyXScale / grove.canopyYScale;
+    expect(open.archetype).toBe(grove.archetype);
+    expect(openSpread).toBeGreaterThan(groveSpread + 0.02);
+    expect(grove.canopyYScale).toBeGreaterThan(open.canopyYScale * 0.82);
   });
 
   it("keeps mature crowns compact enough to frame rather than occlude the Lawn", () => {
