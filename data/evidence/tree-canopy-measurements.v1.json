@@ -1,0 +1,5807 @@
+{
+  "artifactVersion": 1,
+  "artifactId": "tree-canopy-measurements.v1",
+  "generator": "uva-measured-canopy-expansion/0.1.0",
+  "deterministic": true,
+  "coordinateSpace": {
+    "positionLocal": "uva-local-xz",
+    "origin": "rotunda",
+    "units": "meters",
+    "caveat": "positions reuse the extractor's approximate UVA-local transform and must be validated before visual insertion"
+  },
+  "inputs": {
+    "measurementArtifact": {
+      "pathHint": ".artifacts/lidar-object-measurements.v1.json",
+      "sha256": "9bf233ed6926d3d227703f2270930df9597cfe441bd2a47f94510d8e76f3b075",
+      "artifactVersion": 1,
+      "inputWorld": {
+        "schemaVersion": 1,
+        "sha256": "2dc94b1103c9a15b7a6b4311b15109abc3a26d102de1a411aa838fa19af66a93",
+        "buildingCount": 4987,
+        "osmTreeCount": 1813,
+        "origin": {
+          "lat": 38.03564,
+          "lon": -78.50339,
+          "label": "rotunda"
+        }
+      }
+    },
+    "world": {
+      "path": "public/data/world.json",
+      "sha256": "fd0a40f4a31a11c07ef87ce57baaae02459e082cac5ce9fcff39b8e3b7929357",
+      "schemaVersion": 2,
+      "buildingCount": 5002,
+      "lineCount": 5698,
+      "areaCount": 1158,
+      "osmTreeCount": 1813
+    },
+    "compatibility": {
+      "worldHashMatchesMeasurementArtifactInput": false,
+      "allMatchedOsmTreesPresentInWorld": true
+    }
+  },
+  "selectionPolicy": {
+    "sizeBudgetBytes": 262144,
+    "maximumUnmatchedInsertionCandidates": 240,
+    "deterministicOrdering": "unmatched candidates are evaluated by descending confidence then stable candidate ID; emitted measurements are ordered by integration class then stable candidate ID",
+    "matchedOsmPolicy": {
+      "confidenceClass": "high",
+      "maximumMatchDistanceMeters": 8,
+      "measurementHeightMeters": [
+        5,
+        35
+      ],
+      "crownRadiusMeters": [
+        1.5,
+        14
+      ],
+      "presentInCurrentWorldRequired": true
+    },
+    "unmatchedInsertionPolicy": {
+      "confidenceClass": "high",
+      "minimumConfidence": 100,
+      "requireNoExtractionFlags": true,
+      "measurementHeightMeters": [
+        5,
+        35
+      ],
+      "crownRadiusMeters": [
+        1.5,
+        14
+      ],
+      "osmDuplicateExclusionRadiusMeters": 8,
+      "duplicateReferencePositions": "every current-world OSM tree position plus every artifact canopy position matched to an OSM tree at any confidence class",
+      "buildingCenterClearanceMeters": 1.5,
+      "roadEdgeClearanceMeters": 1,
+      "pathEdgeClearanceMeters": 0.75,
+      "waterBarrierEdgeClearanceMeters": 0.75,
+      "hardscapeAreaKinds": [
+        "plaza",
+        "water",
+        "parking",
+        "sports",
+        "construction"
+      ],
+      "hardscapeAreaClearanceMeters": 0.25,
+      "lawnClearZone": {
+        "name": "upper-lawn-clear-zone",
+        "tMinMeters": 0,
+        "tMaxMeters": 22,
+        "halfWidthMeters": 52
+      },
+      "acceptedSpacing": {
+        "minimumCenterDistanceMeters": 8,
+        "crownRadiusSumFactor": 0.8
+      },
+      "rejectionEvaluationOrder": [
+        "implausible-dimensions",
+        "confidence-below-100",
+        "extraction-caution-flags",
+        "osm-duplicate-risk",
+        "building-clear-zone",
+        "road-clear-zone",
+        "path-clear-zone",
+        "water-barrier-clear-zone",
+        "hardscape-area-clear-zone",
+        "lawn-clear-zone",
+        "accepted-candidate-spacing",
+        "cohort-size-cap"
+      ]
+    }
+  },
+  "summary": {
+    "inputCandidateCount": 9067,
+    "confidenceClassCounts": {
+      "high": 1066,
+      "medium": 6327,
+      "low": 1674
+    },
+    "highConfidenceCandidateCount": 1066,
+    "excludedNonHighConfidenceCandidateCount": 8001,
+    "matchedHighConfidenceCandidateCount": 126,
+    "unmatchedHighConfidenceCandidateCount": 940,
+    "acceptedOsmMatchedCount": 126,
+    "acceptedUnmatchedInsertionCount": 219,
+    "acceptedMeasurementCount": 345,
+    "rejectedUnmatchedHighConfidenceCount": 721,
+    "rejectedHighConfidenceCandidateCount": 721,
+    "missingWorldTreeMatchedHighCount": 0,
+    "primaryRejectionReasonCounts": {
+      "implausible-dimensions": 3,
+      "confidence-below-100": 402,
+      "extraction-caution-flags": 0,
+      "osm-duplicate-risk": 22,
+      "building-clear-zone": 161,
+      "road-clear-zone": 64,
+      "path-clear-zone": 33,
+      "water-barrier-clear-zone": 4,
+      "hardscape-area-clear-zone": 31,
+      "lawn-clear-zone": 0,
+      "accepted-candidate-spacing": 1,
+      "cohort-size-cap": 0
+    },
+    "hardscapeRejectionByKind": {
+      "plaza": 2,
+      "water": 0,
+      "parking": 16,
+      "sports": 8,
+      "construction": 5
+    }
+  },
+  "measurements": [
+    {
+      "id": "lidar-canopy-e7182095-n42120005",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -914.28,
+        -688.8
+      ],
+      "heightMeters": 15.04,
+      "crownRadiusMeters": 5.53,
+      "crownAreaM2": 96,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3466039152",
+      "matchDistanceMeters": 2.04
+    },
+    {
+      "id": "lidar-canopy-e7182095-n42123025",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -906.22,
+        -386.09
+      ],
+      "heightMeters": 12.28,
+      "crownRadiusMeters": 5.38,
+      "crownAreaM2": 91,
+      "confidence": 90,
+      "extractionFlags": [
+        "irregular-crown"
+      ],
+      "osmTreeId": "n3466032693",
+      "matchDistanceMeters": 2.71
+    },
+    {
+      "id": "lidar-canopy-e7182285-n42122995",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -887.33,
+        -389.61
+      ],
+      "heightMeters": 11.37,
+      "crownRadiusMeters": 2.33,
+      "crownAreaM2": 17,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3466032689",
+      "matchDistanceMeters": 0.75
+    },
+    {
+      "id": "lidar-canopy-e7182375-n42122925",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -878.54,
+        -396.86
+      ],
+      "heightMeters": 14.37,
+      "crownRadiusMeters": 3.91,
+      "crownAreaM2": 48,
+      "confidence": 80,
+      "extractionFlags": [
+        "close-neighboring-maximum",
+        "irregular-crown"
+      ],
+      "osmTreeId": "n3466032680",
+      "matchDistanceMeters": 1.23
+    },
+    {
+      "id": "lidar-canopy-e7182435-n42120525",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -878.96,
+        -637.59
+      ],
+      "heightMeters": 17.21,
+      "crownRadiusMeters": 5.11,
+      "crownAreaM2": 82,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3466039190",
+      "matchDistanceMeters": 3.07
+    },
+    {
+      "id": "lidar-canopy-e7182655-n42122955",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -850.51,
+        -394.61
+      ],
+      "heightMeters": 20.92,
+      "crownRadiusMeters": 6.23,
+      "crownAreaM2": 122,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3466032682",
+      "matchDistanceMeters": 1.15
+    },
+    {
+      "id": "lidar-canopy-e7182725-n42122965",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -843.5,
+        -393.79
+      ],
+      "heightMeters": 14.66,
+      "crownRadiusMeters": 6.89,
+      "crownAreaM2": 149,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3466032681",
+      "matchDistanceMeters": 1.37
+    },
+    {
+      "id": "lidar-canopy-e7183525-n42122245",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -765.57,
+        -468.11
+      ],
+      "heightMeters": 9.03,
+      "crownRadiusMeters": 3.14,
+      "crownAreaM2": 31,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3466032643",
+      "matchDistanceMeters": 1.44
+    },
+    {
+      "id": "lidar-canopy-e7183545-n42123325",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -760.69,
+        -359.91
+      ],
+      "heightMeters": 10.51,
+      "crownRadiusMeters": 2.93,
+      "crownAreaM2": 27,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n6907072286",
+      "matchDistanceMeters": 4.13
+    },
+    {
+      "id": "lidar-canopy-e7183615-n42122115",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -756.93,
+        -481.38
+      ],
+      "heightMeters": 13.28,
+      "crownRadiusMeters": 4.33,
+      "crownAreaM2": 59,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3466032626",
+      "matchDistanceMeters": 1.42
+    },
+    {
+      "id": "lidar-canopy-e7183695-n42123165",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -746.14,
+        -376.35
+      ],
+      "heightMeters": 8.57,
+      "crownRadiusMeters": 3.57,
+      "crownAreaM2": 40,
+      "confidence": 90,
+      "extractionFlags": [
+        "small-or-occluded-candidate"
+      ],
+      "osmTreeId": "n6896735885",
+      "matchDistanceMeters": 2.05
+    },
+    {
+      "id": "lidar-canopy-e7183775-n42123255",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -737.92,
+        -367.54
+      ],
+      "heightMeters": 8.88,
+      "crownRadiusMeters": 3.43,
+      "crownAreaM2": 37,
+      "confidence": 90,
+      "extractionFlags": [
+        "small-or-occluded-candidate"
+      ],
+      "osmTreeId": "n6896712592",
+      "matchDistanceMeters": 1.22
+    },
+    {
+      "id": "lidar-canopy-e7183845-n42125975",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -723.66,
+        -95.09
+      ],
+      "heightMeters": 16.23,
+      "crownRadiusMeters": 5.11,
+      "crownAreaM2": 82,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3488253093",
+      "matchDistanceMeters": 3.28
+    },
+    {
+      "id": "lidar-canopy-e7183905-n42123305",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -724.81,
+        -362.88
+      ],
+      "heightMeters": 17.69,
+      "crownRadiusMeters": 4.82,
+      "crownAreaM2": 73,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465940117",
+      "matchDistanceMeters": 0.93
+    },
+    {
+      "id": "lidar-canopy-e7183955-n42122565",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -721.79,
+        -437.19
+      ],
+      "heightMeters": 11.65,
+      "crownRadiusMeters": 5.59,
+      "crownAreaM2": 98,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465939803",
+      "matchDistanceMeters": 0.5
+    },
+    {
+      "id": "lidar-canopy-e7184035-n42125095",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -707.05,
+        -183.8
+      ],
+      "heightMeters": 15.87,
+      "crownRadiusMeters": 7.61,
+      "crownAreaM2": 182,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465940544",
+      "matchDistanceMeters": 3.89
+    },
+    {
+      "id": "lidar-canopy-e7184115-n42122445",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -706.14,
+        -449.64
+      ],
+      "heightMeters": 9.41,
+      "crownRadiusMeters": 3.87,
+      "crownAreaM2": 47,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n6896716797",
+      "matchDistanceMeters": 1.55
+    },
+    {
+      "id": "lidar-canopy-e7184135-n42123295",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -701.88,
+        -364.5
+      ],
+      "heightMeters": 26.7,
+      "crownRadiusMeters": 9.34,
+      "crownAreaM2": 274,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465940115",
+      "matchDistanceMeters": 0.95
+    },
+    {
+      "id": "lidar-canopy-e7184215-n42118275",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -707.31,
+        -867.9
+      ],
+      "heightMeters": 13.43,
+      "crownRadiusMeters": 5.94,
+      "crownAreaM2": 111,
+      "confidence": 90,
+      "extractionFlags": [
+        "close-neighboring-maximum"
+      ],
+      "osmTreeId": "n6896735901",
+      "matchDistanceMeters": 3.13
+    },
+    {
+      "id": "lidar-canopy-e7184275-n42118245",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -701.4,
+        -871.07
+      ],
+      "heightMeters": 10.2,
+      "crownRadiusMeters": 6.36,
+      "crownAreaM2": 127,
+      "confidence": 90,
+      "extractionFlags": [
+        "close-neighboring-maximum"
+      ],
+      "osmTreeId": "n6896735902",
+      "matchDistanceMeters": 4.08
+    },
+    {
+      "id": "lidar-canopy-e7184305-n42125735",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -678.39,
+        -120.38
+      ],
+      "heightMeters": 16.61,
+      "crownRadiusMeters": 4.44,
+      "crownAreaM2": 62,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3488265960",
+      "matchDistanceMeters": 2.85
+    },
+    {
+      "id": "lidar-canopy-e7184505-n42123185",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -665.24,
+        -376.52
+      ],
+      "heightMeters": 15.94,
+      "crownRadiusMeters": 5.73,
+      "crownAreaM2": 103,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465940098",
+      "matchDistanceMeters": 2.26
+    },
+    {
+      "id": "lidar-canopy-e7184565-n42122305",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -661.6,
+        -464.89
+      ],
+      "heightMeters": 15.56,
+      "crownRadiusMeters": 4.33,
+      "crownAreaM2": 59,
+      "confidence": 90,
+      "extractionFlags": [
+        "irregular-crown"
+      ],
+      "osmTreeId": "n6896716799",
+      "matchDistanceMeters": 3.11
+    },
+    {
+      "id": "lidar-canopy-e7184595-n42122985",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -656.79,
+        -396.81
+      ],
+      "heightMeters": 21.12,
+      "crownRadiusMeters": 3.95,
+      "crownAreaM2": 49,
+      "confidence": 80,
+      "extractionFlags": [
+        "near-building-mask"
+      ],
+      "osmTreeId": "n3465940038",
+      "matchDistanceMeters": 3.82
+    },
+    {
+      "id": "lidar-canopy-e7184625-n42123385",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -652.73,
+        -356.79
+      ],
+      "heightMeters": 19.97,
+      "crownRadiusMeters": 6.98,
+      "crownAreaM2": 153,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465940127",
+      "matchDistanceMeters": 2.58
+    },
+    {
+      "id": "lidar-canopy-e7184695-n42123545",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -645.31,
+        -340.94
+      ],
+      "heightMeters": 16.76,
+      "crownRadiusMeters": 7.02,
+      "crownAreaM2": 155,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465940163",
+      "matchDistanceMeters": 4.76
+    },
+    {
+      "id": "lidar-canopy-e7184965-n42124515",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -615.77,
+        -244.44
+      ],
+      "heightMeters": 8.82,
+      "crownRadiusMeters": 3.43,
+      "crownAreaM2": 37,
+      "confidence": 90,
+      "extractionFlags": [
+        "small-or-occluded-candidate"
+      ],
+      "osmTreeId": "n3465940504",
+      "matchDistanceMeters": 5.81
+    },
+    {
+      "id": "lidar-canopy-e7184995-n42126535",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -607.37,
+        -42.04
+      ],
+      "heightMeters": 15.34,
+      "crownRadiusMeters": 6.7,
+      "crownAreaM2": 141,
+      "confidence": 90,
+      "extractionFlags": [
+        "close-neighboring-maximum"
+      ],
+      "osmTreeId": "n13914932062",
+      "matchDistanceMeters": 3.26
+    },
+    {
+      "id": "lidar-canopy-e7185265-n42123935",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -587.37,
+        -303.38
+      ],
+      "heightMeters": 17.04,
+      "crownRadiusMeters": 6.53,
+      "crownAreaM2": 134,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465940320",
+      "matchDistanceMeters": 1.29
+    },
+    {
+      "id": "lidar-canopy-e7185315-n42123385",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -583.85,
+        -358.64
+      ],
+      "heightMeters": 19.77,
+      "crownRadiusMeters": 7.88,
+      "crownAreaM2": 195,
+      "confidence": 90,
+      "extractionFlags": [
+        "close-neighboring-maximum"
+      ],
+      "osmTreeId": "n3465940139",
+      "matchDistanceMeters": 3.34
+    },
+    {
+      "id": "lidar-canopy-e7185355-n42124255",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -577.54,
+        -271.55
+      ],
+      "heightMeters": 18.28,
+      "crownRadiusMeters": 7.76,
+      "crownAreaM2": 189,
+      "confidence": 90,
+      "extractionFlags": [
+        "close-neighboring-maximum"
+      ],
+      "osmTreeId": "n3465940365",
+      "matchDistanceMeters": 2.64
+    },
+    {
+      "id": "lidar-canopy-e7185445-n42126585",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -562.32,
+        -38.24
+      ],
+      "heightMeters": 9.45,
+      "crownRadiusMeters": 2.93,
+      "crownAreaM2": 27,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3487149774",
+      "matchDistanceMeters": 4.68
+    },
+    {
+      "id": "lidar-canopy-e7185505-n42120105",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -573.66,
+        -687.93
+      ],
+      "heightMeters": 12,
+      "crownRadiusMeters": 3.95,
+      "crownAreaM2": 49,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n6883030985",
+      "matchDistanceMeters": 1.81
+    },
+    {
+      "id": "lidar-canopy-e7185525-n42126555",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -554.42,
+        -41.46
+      ],
+      "heightMeters": 9.05,
+      "crownRadiusMeters": 2.99,
+      "crownAreaM2": 28,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3487149769",
+      "matchDistanceMeters": 3.75
+    },
+    {
+      "id": "lidar-canopy-e7185545-n42123815",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -559.75,
+        -316.16
+      ],
+      "heightMeters": 15.26,
+      "crownRadiusMeters": 6.26,
+      "crownAreaM2": 123,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n6947083793",
+      "matchDistanceMeters": 1.69
+    },
+    {
+      "id": "lidar-canopy-e7185605-n42126345",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -546.99,
+        -62.72
+      ],
+      "heightMeters": 16.58,
+      "crownRadiusMeters": 5.14,
+      "crownAreaM2": 83,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3487149735",
+      "matchDistanceMeters": 0.47
+    },
+    {
+      "id": "lidar-canopy-e7185685-n42119765",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -556.6,
+        -722.49
+      ],
+      "heightMeters": 20.17,
+      "crownRadiusMeters": 4.79,
+      "crownAreaM2": 72,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n6883030986",
+      "matchDistanceMeters": 2.2
+    },
+    {
+      "id": "lidar-canopy-e7185685-n42124135",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -544.92,
+        -284.46
+      ],
+      "heightMeters": 16.25,
+      "crownRadiusMeters": 7.61,
+      "crownAreaM2": 182,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465940345",
+      "matchDistanceMeters": 2.1
+    },
+    {
+      "id": "lidar-canopy-e7185765-n42125595",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -533.03,
+        -138.33
+      ],
+      "heightMeters": 9.12,
+      "crownRadiusMeters": 4.48,
+      "crownAreaM2": 63,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3487149545",
+      "matchDistanceMeters": 0.54
+    },
+    {
+      "id": "lidar-canopy-e7185925-n42123665",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -522.22,
+        -332.22
+      ],
+      "heightMeters": 26.08,
+      "crownRadiusMeters": 7.33,
+      "crownAreaM2": 169,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465940174",
+      "matchDistanceMeters": 3.33
+    },
+    {
+      "id": "lidar-canopy-e7186005-n42123865",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -513.7,
+        -312.38
+      ],
+      "heightMeters": 23.29,
+      "crownRadiusMeters": 7,
+      "crownAreaM2": 154,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465940314",
+      "matchDistanceMeters": 4.64
+    },
+    {
+      "id": "lidar-canopy-e7186175-n42125325",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -492.82,
+        -166.5
+      ],
+      "heightMeters": 16.69,
+      "crownRadiusMeters": 5.35,
+      "crownAreaM2": 90,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3487149506",
+      "matchDistanceMeters": 0.61
+    },
+    {
+      "id": "lidar-canopy-e7186295-n42125445",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -480.53,
+        -154.79
+      ],
+      "heightMeters": 15.64,
+      "crownRadiusMeters": 5.17,
+      "crownAreaM2": 84,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3487149513",
+      "matchDistanceMeters": 1.43
+    },
+    {
+      "id": "lidar-canopy-e7186705-n42125715",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -438.88,
+        -128.83
+      ],
+      "heightMeters": 9.48,
+      "crownRadiusMeters": 4.18,
+      "crownAreaM2": 55,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3498290177",
+      "matchDistanceMeters": 2.23
+    },
+    {
+      "id": "lidar-canopy-e7186755-n42124935",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -435.97,
+        -207.15
+      ],
+      "heightMeters": 14.41,
+      "crownRadiusMeters": 4.58,
+      "crownAreaM2": 66,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465800480",
+      "matchDistanceMeters": 6.98
+    },
+    {
+      "id": "lidar-canopy-e7186995-n42125045",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -411.72,
+        -196.77
+      ],
+      "heightMeters": 17.07,
+      "crownRadiusMeters": 6.82,
+      "crownAreaM2": 146,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465800495",
+      "matchDistanceMeters": 2.35
+    },
+    {
+      "id": "lidar-canopy-e7187075-n42127225",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -397.9,
+        21.53
+      ],
+      "heightMeters": 20.91,
+      "crownRadiusMeters": 7.78,
+      "crownAreaM2": 190,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3498297618",
+      "matchDistanceMeters": 3.85
+    },
+    {
+      "id": "lidar-canopy-e7187105-n42124635",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -401.84,
+        -238.16
+      ],
+      "heightMeters": 13.39,
+      "crownRadiusMeters": 6.05,
+      "crownAreaM2": 115,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465800442",
+      "matchDistanceMeters": 1.67
+    },
+    {
+      "id": "lidar-canopy-e7187165-n42126555",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -390.71,
+        -45.87
+      ],
+      "heightMeters": 9.58,
+      "crownRadiusMeters": 3.95,
+      "crownAreaM2": 49,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3498297577",
+      "matchDistanceMeters": 7.1
+    },
+    {
+      "id": "lidar-canopy-e7187185-n42126965",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -387.62,
+        -4.82
+      ],
+      "heightMeters": 12.98,
+      "crownRadiusMeters": 7.31,
+      "crownAreaM2": 168,
+      "confidence": 90,
+      "extractionFlags": [
+        "close-neighboring-maximum"
+      ],
+      "osmTreeId": "n3498297591",
+      "matchDistanceMeters": 0.97
+    },
+    {
+      "id": "lidar-canopy-e7187225-n42125815",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -386.71,
+        -120.2
+      ],
+      "heightMeters": 16.47,
+      "crownRadiusMeters": 5.47,
+      "crownAreaM2": 94,
+      "confidence": 80,
+      "extractionFlags": [
+        "near-building-mask"
+      ],
+      "osmTreeId": "n3465800579",
+      "matchDistanceMeters": 4.07
+    },
+    {
+      "id": "lidar-canopy-e7187305-n42124725",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -381.64,
+        -229.68
+      ],
+      "heightMeters": 11.96,
+      "crownRadiusMeters": 4.15,
+      "crownAreaM2": 54,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n6893568395",
+      "matchDistanceMeters": 1.44
+    },
+    {
+      "id": "lidar-canopy-e7187505-n42124215",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -363.04,
+        -281.33
+      ],
+      "heightMeters": 15.81,
+      "crownRadiusMeters": 4.37,
+      "crownAreaM2": 60,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465800270",
+      "matchDistanceMeters": 2.17
+    },
+    {
+      "id": "lidar-canopy-e7187675-n42129565",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -331.75,
+        254.47
+      ],
+      "heightMeters": 11.12,
+      "crownRadiusMeters": 6.31,
+      "crownAreaM2": 125,
+      "confidence": 90,
+      "extractionFlags": [
+        "close-neighboring-maximum"
+      ],
+      "osmTreeId": "n3465836590",
+      "matchDistanceMeters": 2.36
+    },
+    {
+      "id": "lidar-canopy-e7187685-n42125625",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -341.3,
+        -140.48
+      ],
+      "heightMeters": 10.2,
+      "crownRadiusMeters": 6.7,
+      "crownAreaM2": 141,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465800559",
+      "matchDistanceMeters": 1.86
+    },
+    {
+      "id": "lidar-canopy-e7187705-n42124415",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -342.54,
+        -261.82
+      ],
+      "heightMeters": 17.19,
+      "crownRadiusMeters": 5.35,
+      "crownAreaM2": 90,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465800400",
+      "matchDistanceMeters": 2.25
+    },
+    {
+      "id": "lidar-canopy-e7187725-n42125085",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -338.75,
+        -194.72
+      ],
+      "heightMeters": 16.89,
+      "crownRadiusMeters": 6.13,
+      "crownAreaM2": 118,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465800499",
+      "matchDistanceMeters": 5.08
+    },
+    {
+      "id": "lidar-canopy-e7187725-n42125855",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -336.69,
+        -117.54
+      ],
+      "heightMeters": 19.94,
+      "crownRadiusMeters": 4.58,
+      "crownAreaM2": 66,
+      "confidence": 80,
+      "extractionFlags": [
+        "near-building-mask"
+      ],
+      "osmTreeId": "n3465800586",
+      "matchDistanceMeters": 0.94
+    },
+    {
+      "id": "lidar-canopy-e7187735-n42129725",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -325.33,
+        270.35
+      ],
+      "heightMeters": 21.45,
+      "crownRadiusMeters": 7.51,
+      "crownAreaM2": 177,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465836822",
+      "matchDistanceMeters": 2.47
+    },
+    {
+      "id": "lidar-canopy-e7187825-n42127325",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -322.77,
+        29.54
+      ],
+      "heightMeters": 10.21,
+      "crownRadiusMeters": 4.15,
+      "crownAreaM2": 54,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n6879654688",
+      "matchDistanceMeters": 0.69
+    },
+    {
+      "id": "lidar-canopy-e7187855-n42126035",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -323.23,
+        -99.84
+      ],
+      "heightMeters": 17.13,
+      "crownRadiusMeters": 5.44,
+      "crownAreaM2": 93,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465800598",
+      "matchDistanceMeters": 3.18
+    },
+    {
+      "id": "lidar-canopy-e7187895-n42124285",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -323.92,
+        -275.36
+      ],
+      "heightMeters": 30.24,
+      "crownRadiusMeters": 6.43,
+      "crownAreaM2": 130,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465800273",
+      "matchDistanceMeters": 4.1
+    },
+    {
+      "id": "lidar-canopy-e7187915-n42123975",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -322.76,
+        -306.49
+      ],
+      "heightMeters": 19.04,
+      "crownRadiusMeters": 6.28,
+      "crownAreaM2": 124,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3499438709",
+      "matchDistanceMeters": 2.39
+    },
+    {
+      "id": "lidar-canopy-e7187915-n42125555",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -318.53,
+        -148.12
+      ],
+      "heightMeters": 13.88,
+      "crownRadiusMeters": 4.22,
+      "crownAreaM2": 56,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465800548",
+      "matchDistanceMeters": 0.58
+    },
+    {
+      "id": "lidar-canopy-e7187915-n42129565",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -307.79,
+        253.83
+      ],
+      "heightMeters": 8.13,
+      "crownRadiusMeters": 5.14,
+      "crownAreaM2": 83,
+      "confidence": 90,
+      "extractionFlags": [
+        "small-or-occluded-candidate"
+      ],
+      "osmTreeId": "n3465836585",
+      "matchDistanceMeters": 2.87
+    },
+    {
+      "id": "lidar-canopy-e7187925-n42124835",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -319.46,
+        -220.32
+      ],
+      "heightMeters": 10.84,
+      "crownRadiusMeters": 4.22,
+      "crownAreaM2": 56,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465800467",
+      "matchDistanceMeters": 0.87
+    },
+    {
+      "id": "lidar-canopy-e7187935-n42126515",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -313.96,
+        -51.95
+      ],
+      "heightMeters": 8.55,
+      "crownRadiusMeters": 5.17,
+      "crownAreaM2": 84,
+      "confidence": 90,
+      "extractionFlags": [
+        "small-or-occluded-candidate"
+      ],
+      "osmTreeId": "n3465800621",
+      "matchDistanceMeters": 2.47
+    },
+    {
+      "id": "lidar-canopy-e7188105-n42131425",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -283.84,
+        439.75
+      ],
+      "heightMeters": 12.56,
+      "crownRadiusMeters": 6.84,
+      "crownAreaM2": 147,
+      "confidence": 90,
+      "extractionFlags": [
+        "close-neighboring-maximum"
+      ],
+      "osmTreeId": "n3465837615",
+      "matchDistanceMeters": 0.61
+    },
+    {
+      "id": "lidar-canopy-e7188165-n42125175",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -294.59,
+        -186.88
+      ],
+      "heightMeters": 17.95,
+      "crownRadiusMeters": 5.56,
+      "crownAreaM2": 97,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465724339",
+      "matchDistanceMeters": 1.12
+    },
+    {
+      "id": "lidar-canopy-e7188295-n42131225",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -265.41,
+        419.2
+      ],
+      "heightMeters": 24.28,
+      "crownRadiusMeters": 6.65,
+      "crownAreaM2": 139,
+      "confidence": 90,
+      "extractionFlags": [
+        "close-neighboring-maximum"
+      ],
+      "osmTreeId": "n3465837611",
+      "matchDistanceMeters": 6.45
+    },
+    {
+      "id": "lidar-canopy-e7188305-n42126375",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -277.4,
+        -66.97
+      ],
+      "heightMeters": 14.74,
+      "crownRadiusMeters": 5.81,
+      "crownAreaM2": 106,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465800615",
+      "matchDistanceMeters": 2.52
+    },
+    {
+      "id": "lidar-canopy-e7188345-n42123615",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -280.8,
+        -343.73
+      ],
+      "heightMeters": 9.57,
+      "crownRadiusMeters": 5.08,
+      "crownAreaM2": 81,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3499438543",
+      "matchDistanceMeters": 2.81
+    },
+    {
+      "id": "lidar-canopy-e7188345-n42131245",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -260.37,
+        421.07
+      ],
+      "heightMeters": 23.35,
+      "crownRadiusMeters": 6.75,
+      "crownAreaM2": 143,
+      "confidence": 90,
+      "extractionFlags": [
+        "close-neighboring-maximum"
+      ],
+      "osmTreeId": "n3465837609",
+      "matchDistanceMeters": 0.78
+    },
+    {
+      "id": "lidar-canopy-e7188485-n42123875",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -266.13,
+        -318.05
+      ],
+      "heightMeters": 15.3,
+      "crownRadiusMeters": 5.41,
+      "crownAreaM2": 92,
+      "confidence": 80,
+      "extractionFlags": [
+        "near-building-mask"
+      ],
+      "osmTreeId": "n3499438669",
+      "matchDistanceMeters": 0.95
+    },
+    {
+      "id": "lidar-canopy-e7188565-n42125695",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -253.27,
+        -135.83
+      ],
+      "heightMeters": 14.5,
+      "crownRadiusMeters": 8.31,
+      "crownAreaM2": 217,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465800560",
+      "matchDistanceMeters": 3.08
+    },
+    {
+      "id": "lidar-canopy-e7188575-n42125375",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -253.13,
+        -167.94
+      ],
+      "heightMeters": 21.01,
+      "crownRadiusMeters": 8.1,
+      "crownAreaM2": 206,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465724369",
+      "matchDistanceMeters": 1.64
+    },
+    {
+      "id": "lidar-canopy-e7188585-n42125875",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -250.79,
+        -117.85
+      ],
+      "heightMeters": 16.14,
+      "crownRadiusMeters": 6,
+      "crownAreaM2": 113,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465800583",
+      "matchDistanceMeters": 0.89
+    },
+    {
+      "id": "lidar-canopy-e7188585-n42128235",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -244.47,
+        118.71
+      ],
+      "heightMeters": 18.74,
+      "crownRadiusMeters": 5.78,
+      "crownAreaM2": 105,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465814067",
+      "matchDistanceMeters": 1.92
+    },
+    {
+      "id": "lidar-canopy-e7188705-n42123235",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -245.89,
+        -382.79
+      ],
+      "heightMeters": 9.96,
+      "crownRadiusMeters": 3.48,
+      "crownAreaM2": 38,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3499438156",
+      "matchDistanceMeters": 5.98
+    },
+    {
+      "id": "lidar-canopy-e7188715-n42126165",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -237.04,
+        -89.13
+      ],
+      "heightMeters": 12.5,
+      "crownRadiusMeters": 5.01,
+      "crownAreaM2": 79,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465724594",
+      "matchDistanceMeters": 2.48
+    },
+    {
+      "id": "lidar-canopy-e7188805-n42126845",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -226.24,
+        -21.21
+      ],
+      "heightMeters": 18.85,
+      "crownRadiusMeters": 6.65,
+      "crownAreaM2": 139,
+      "confidence": 80,
+      "extractionFlags": [
+        "near-building-mask"
+      ],
+      "osmTreeId": "n3465724852",
+      "matchDistanceMeters": 3.29
+    },
+    {
+      "id": "lidar-canopy-e7188835-n42123255",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -232.86,
+        -381.14
+      ],
+      "heightMeters": 10.62,
+      "crownRadiusMeters": 4.07,
+      "crownAreaM2": 52,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3499438152",
+      "matchDistanceMeters": 2.28
+    },
+    {
+      "id": "lidar-canopy-e7188935-n42126005",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -215.51,
+        -105.76
+      ],
+      "heightMeters": 8.45,
+      "crownRadiusMeters": 3.14,
+      "crownAreaM2": 31,
+      "confidence": 90,
+      "extractionFlags": [
+        "small-or-occluded-candidate"
+      ],
+      "osmTreeId": "n3465724556",
+      "matchDistanceMeters": 4.74
+    },
+    {
+      "id": "lidar-canopy-e7189035-n42126275",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -204.8,
+        -78.96
+      ],
+      "heightMeters": 7.77,
+      "crownRadiusMeters": 3.78,
+      "crownAreaM2": 45,
+      "confidence": 90,
+      "extractionFlags": [
+        "small-or-occluded-candidate"
+      ],
+      "osmTreeId": "n3465724636",
+      "matchDistanceMeters": 2.74
+    },
+    {
+      "id": "lidar-canopy-e7189045-n42125765",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -205.17,
+        -130.11
+      ],
+      "heightMeters": 20.62,
+      "crownRadiusMeters": 9.03,
+      "crownAreaM2": 256,
+      "confidence": 90,
+      "extractionFlags": [
+        "close-neighboring-maximum"
+      ],
+      "osmTreeId": "n3465724474",
+      "matchDistanceMeters": 2.45
+    },
+    {
+      "id": "lidar-canopy-e7189065-n42129975",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -191.9,
+        291.83
+      ],
+      "heightMeters": 19.98,
+      "crownRadiusMeters": 7.14,
+      "crownAreaM2": 160,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465836847",
+      "matchDistanceMeters": 1.63
+    },
+    {
+      "id": "lidar-canopy-e7189995-n42127755",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -105.01,
+        66.8
+      ],
+      "heightMeters": 10.24,
+      "crownRadiusMeters": 4.44,
+      "crownAreaM2": 62,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465746589",
+      "matchDistanceMeters": 1.88
+    },
+    {
+      "id": "lidar-canopy-e7190125-n42127555",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -92.57,
+        46.41
+      ],
+      "heightMeters": 9.8,
+      "crownRadiusMeters": 4.26,
+      "crownAreaM2": 57,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465746551",
+      "matchDistanceMeters": 1.74
+    },
+    {
+      "id": "lidar-canopy-e7190155-n42128105",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -88.1,
+        101.46
+      ],
+      "heightMeters": 16.01,
+      "crownRadiusMeters": 3.61,
+      "crownAreaM2": 41,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465746651",
+      "matchDistanceMeters": 0.74
+    },
+    {
+      "id": "lidar-canopy-e7190215-n42123325",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -94.93,
+        -377.83
+      ],
+      "heightMeters": 14.56,
+      "crownRadiusMeters": 6.7,
+      "crownAreaM2": 141,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3485417247",
+      "matchDistanceMeters": 0.7
+    },
+    {
+      "id": "lidar-canopy-e7190295-n42123515",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -86.43,
+        -359
+      ],
+      "heightMeters": 15.59,
+      "crownRadiusMeters": 8.54,
+      "crownAreaM2": 229,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3485417279",
+      "matchDistanceMeters": 2
+    },
+    {
+      "id": "lidar-canopy-e7190345-n42127355",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -71.15,
+        25.77
+      ],
+      "heightMeters": 9.76,
+      "crownRadiusMeters": 3.61,
+      "crownAreaM2": 41,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465746504",
+      "matchDistanceMeters": 2.11
+    },
+    {
+      "id": "lidar-canopy-e7190355-n42128005",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -68.41,
+        90.89
+      ],
+      "heightMeters": 16.29,
+      "crownRadiusMeters": 4.41,
+      "crownAreaM2": 61,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465746646",
+      "matchDistanceMeters": 4.47
+    },
+    {
+      "id": "lidar-canopy-e7190365-n42128265",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -66.71,
+        116.93
+      ],
+      "heightMeters": 20.35,
+      "crownRadiusMeters": 7.57,
+      "crownAreaM2": 180,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465746670",
+      "matchDistanceMeters": 2.09
+    },
+    {
+      "id": "lidar-canopy-e7190465-n42123425",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -69.71,
+        -368.48
+      ],
+      "heightMeters": 8.27,
+      "crownRadiusMeters": 3.04,
+      "crownAreaM2": 29,
+      "confidence": 90,
+      "extractionFlags": [
+        "small-or-occluded-candidate"
+      ],
+      "osmTreeId": "n3485417269",
+      "matchDistanceMeters": 2.74
+    },
+    {
+      "id": "lidar-canopy-e7190495-n42128475",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -53.17,
+        137.63
+      ],
+      "heightMeters": 8.85,
+      "crownRadiusMeters": 6.68,
+      "crownAreaM2": 140,
+      "confidence": 90,
+      "extractionFlags": [
+        "small-or-occluded-candidate"
+      ],
+      "osmTreeId": "n3465814091",
+      "matchDistanceMeters": 4.92
+    },
+    {
+      "id": "lidar-canopy-e7190505-n42128045",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -53.33,
+        94.5
+      ],
+      "heightMeters": 9.09,
+      "crownRadiusMeters": 3.14,
+      "crownAreaM2": 31,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465746645",
+      "matchDistanceMeters": 1.09
+    },
+    {
+      "id": "lidar-canopy-e7190565-n42123805",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -58.71,
+        -330.66
+      ],
+      "heightMeters": 11.37,
+      "crownRadiusMeters": 3.48,
+      "crownAreaM2": 38,
+      "confidence": 80,
+      "extractionFlags": [
+        "near-building-mask"
+      ],
+      "osmTreeId": "n3485420108",
+      "matchDistanceMeters": 1.27
+    },
+    {
+      "id": "lidar-canopy-e7190585-n42126565",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -49.31,
+        -54.06
+      ],
+      "heightMeters": 21.3,
+      "crownRadiusMeters": 6.1,
+      "crownAreaM2": 117,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465657211",
+      "matchDistanceMeters": 3.61
+    },
+    {
+      "id": "lidar-canopy-e7190725-n42123745",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -42.9,
+        -337.11
+      ],
+      "heightMeters": 12.32,
+      "crownRadiusMeters": 5.64,
+      "crownAreaM2": 100,
+      "confidence": 80,
+      "extractionFlags": [
+        "near-building-mask"
+      ],
+      "osmTreeId": "n3485420096",
+      "matchDistanceMeters": 1.31
+    },
+    {
+      "id": "lidar-canopy-e7190755-n42126725",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -31.91,
+        -38.48
+      ],
+      "heightMeters": 22.36,
+      "crownRadiusMeters": 7.27,
+      "crownAreaM2": 166,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465657217",
+      "matchDistanceMeters": 3.08
+    },
+    {
+      "id": "lidar-canopy-e7190775-n42126915",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -29.41,
+        -19.49
+      ],
+      "heightMeters": 23.4,
+      "crownRadiusMeters": 8.16,
+      "crownAreaM2": 209,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465657226",
+      "matchDistanceMeters": 5.3
+    },
+    {
+      "id": "lidar-canopy-e7190825-n42127475",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -22.91,
+        36.5
+      ],
+      "heightMeters": 15.08,
+      "crownRadiusMeters": 7.11,
+      "crownAreaM2": 159,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465746525",
+      "matchDistanceMeters": 2.42
+    },
+    {
+      "id": "lidar-canopy-e7190845-n42125315",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -26.71,
+        -180.06
+      ],
+      "heightMeters": 11.73,
+      "crownRadiusMeters": 4.98,
+      "crownAreaM2": 78,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465800508",
+      "matchDistanceMeters": 2.56
+    },
+    {
+      "id": "lidar-canopy-e7191015-n42126485",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -6.6,
+        -63.24
+      ],
+      "heightMeters": 22.61,
+      "crownRadiusMeters": 7.07,
+      "crownAreaM2": 157,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465657210",
+      "matchDistanceMeters": 1.34
+    },
+    {
+      "id": "lidar-canopy-e7191175-n42127875",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        13.1,
+        75.65
+      ],
+      "heightMeters": 20.02,
+      "crownRadiusMeters": 4.37,
+      "crownAreaM2": 60,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465746605",
+      "matchDistanceMeters": 1.42
+    },
+    {
+      "id": "lidar-canopy-e7191215-n42128425",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        18.56,
+        130.68
+      ],
+      "heightMeters": 14.47,
+      "crownRadiusMeters": 5.23,
+      "crownAreaM2": 86,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n12811428564",
+      "matchDistanceMeters": 1.1
+    },
+    {
+      "id": "lidar-canopy-e7191435-n42128985",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        42.03,
+        186.22
+      ],
+      "heightMeters": 23.52,
+      "crownRadiusMeters": 7,
+      "crownAreaM2": 154,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n12811428689",
+      "matchDistanceMeters": 2.11
+    },
+    {
+      "id": "lidar-canopy-e7191675-n42128885",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        65.71,
+        175.55
+      ],
+      "heightMeters": 16.28,
+      "crownRadiusMeters": 4.95,
+      "crownAreaM2": 77,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n12811428690",
+      "matchDistanceMeters": 2.32
+    },
+    {
+      "id": "lidar-canopy-e7191815-n42124635",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        68.29,
+        -250.83
+      ],
+      "heightMeters": 25.22,
+      "crownRadiusMeters": 4.65,
+      "crownAreaM2": 68,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465800413",
+      "matchDistanceMeters": 2.24
+    },
+    {
+      "id": "lidar-canopy-e7191975-n42125145",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        85.63,
+        -200.14
+      ],
+      "heightMeters": 20.2,
+      "crownRadiusMeters": 6.23,
+      "crownAreaM2": 122,
+      "confidence": 90,
+      "extractionFlags": [
+        "close-neighboring-maximum"
+      ],
+      "osmTreeId": "n3465800490",
+      "matchDistanceMeters": 1.86
+    },
+    {
+      "id": "lidar-canopy-e7191995-n42127825",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        94.81,
+        68.43
+      ],
+      "heightMeters": 16.16,
+      "crownRadiusMeters": 5.47,
+      "crownAreaM2": 94,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465746594",
+      "matchDistanceMeters": 2.12
+    },
+    {
+      "id": "lidar-canopy-e7191995-n42128315",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        96.13,
+        117.55
+      ],
+      "heightMeters": 7.36,
+      "crownRadiusMeters": 5.26,
+      "crownAreaM2": 87,
+      "confidence": 90,
+      "extractionFlags": [
+        "small-or-occluded-candidate"
+      ],
+      "osmTreeId": "n12811428621",
+      "matchDistanceMeters": 2.22
+    },
+    {
+      "id": "lidar-canopy-e7192015-n42126375",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        92.92,
+        -76.96
+      ],
+      "heightMeters": 17.99,
+      "crownRadiusMeters": 3.95,
+      "crownAreaM2": 49,
+      "confidence": 80,
+      "extractionFlags": [
+        "near-building-mask"
+      ],
+      "osmTreeId": "n3465800611",
+      "matchDistanceMeters": 2.13
+    },
+    {
+      "id": "lidar-canopy-e7192035-n42125255",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        91.91,
+        -189.28
+      ],
+      "heightMeters": 11.93,
+      "crownRadiusMeters": 4.41,
+      "crownAreaM2": 61,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465800501",
+      "matchDistanceMeters": 2.97
+    },
+    {
+      "id": "lidar-canopy-e7192085-n42125365",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        97.2,
+        -178.39
+      ],
+      "heightMeters": 14.87,
+      "crownRadiusMeters": 5.01,
+      "crownAreaM2": 79,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465800516",
+      "matchDistanceMeters": 4.19
+    },
+    {
+      "id": "lidar-canopy-e7192135-n42128695",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        111.12,
+        155.26
+      ],
+      "heightMeters": 16.22,
+      "crownRadiusMeters": 6.31,
+      "crownAreaM2": 125,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n12811428695",
+      "matchDistanceMeters": 3.81
+    },
+    {
+      "id": "lidar-canopy-e7192145-n42126935",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        107.4,
+        -21.18
+      ],
+      "heightMeters": 15.47,
+      "crownRadiusMeters": 4.75,
+      "crownAreaM2": 71,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465755521",
+      "matchDistanceMeters": 1.53
+    },
+    {
+      "id": "lidar-canopy-e7192265-n42123085",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        109.05,
+        -407.41
+      ],
+      "heightMeters": 20.37,
+      "crownRadiusMeters": 7.94,
+      "crownAreaM2": 198,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n12803307967",
+      "matchDistanceMeters": 4.53
+    },
+    {
+      "id": "lidar-canopy-e7192595-n42122355",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        140.03,
+        -481.47
+      ],
+      "heightMeters": 14.24,
+      "crownRadiusMeters": 4.95,
+      "crownAreaM2": 77,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n12803403903",
+      "matchDistanceMeters": 0.67
+    },
+    {
+      "id": "lidar-canopy-e7192625-n42127525",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        156.89,
+        36.67
+      ],
+      "heightMeters": 15.18,
+      "crownRadiusMeters": 3.83,
+      "crownAreaM2": 46,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465755551",
+      "matchDistanceMeters": 2.8
+    },
+    {
+      "id": "lidar-canopy-e7192705-n42125975",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        160.72,
+        -118.91
+      ],
+      "heightMeters": 12.77,
+      "crownRadiusMeters": 5.92,
+      "crownAreaM2": 110,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465755431",
+      "matchDistanceMeters": 5.12
+    },
+    {
+      "id": "lidar-canopy-e7192785-n42127175",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        171.93,
+        1.15
+      ],
+      "heightMeters": 27.87,
+      "crownRadiusMeters": 5.11,
+      "crownAreaM2": 82,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n6977743292",
+      "matchDistanceMeters": 2.5
+    },
+    {
+      "id": "lidar-canopy-e7193215-n42125675",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        210.82,
+        -150.36
+      ],
+      "heightMeters": 10.4,
+      "crownRadiusMeters": 3.83,
+      "crownAreaM2": 46,
+      "confidence": 90,
+      "extractionFlags": [
+        "irregular-crown"
+      ],
+      "osmTreeId": "n3465800544",
+      "matchDistanceMeters": 1.4
+    },
+    {
+      "id": "lidar-canopy-e7193335-n42125835",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        223.23,
+        -134.64
+      ],
+      "heightMeters": 11.74,
+      "crownRadiusMeters": 7.31,
+      "crownAreaM2": 168,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n3465755414",
+      "matchDistanceMeters": 1.57
+    },
+    {
+      "id": "lidar-canopy-e7197715-n42129565",
+      "integration": "osm-matched",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        670.46,
+        227.41
+      ],
+      "heightMeters": 12.88,
+      "crownRadiusMeters": 4.03,
+      "crownAreaM2": 51,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": "n9654309695",
+      "matchDistanceMeters": 4.24
+    },
+    {
+      "id": "lidar-canopy-e7182135-n42134015",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -872.87,
+        715.4
+      ],
+      "heightMeters": 18.46,
+      "crownRadiusMeters": 5.35,
+      "crownAreaM2": 90,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7182165-n42126845",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -889.03,
+        -3.37
+      ],
+      "heightMeters": 21.35,
+      "crownRadiusMeters": 4.41,
+      "crownAreaM2": 61,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7182265-n42125815",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -881.8,
+        -106.89
+      ],
+      "heightMeters": 17.63,
+      "crownRadiusMeters": 5.05,
+      "crownAreaM2": 80,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7182455-n42135235",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -837.67,
+        836.83
+      ],
+      "heightMeters": 17.5,
+      "crownRadiusMeters": 7.42,
+      "crownAreaM2": 173,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7182565-n42127385",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -847.66,
+        49.68
+      ],
+      "heightMeters": 25.63,
+      "crownRadiusMeters": 6.28,
+      "crownAreaM2": 124,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7182635-n42126755",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -842.36,
+        -13.66
+      ],
+      "heightMeters": 20.75,
+      "crownRadiusMeters": 5.53,
+      "crownAreaM2": 96,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7182635-n42129715",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -834.45,
+        283.04
+      ],
+      "heightMeters": 9.68,
+      "crownRadiusMeters": 4.72,
+      "crownAreaM2": 70,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7182725-n42135105",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -811.06,
+        823.08
+      ],
+      "heightMeters": 23.74,
+      "crownRadiusMeters": 7.86,
+      "crownAreaM2": 194,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7182815-n42133495",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -806.38,
+        661.45
+      ],
+      "heightMeters": 13.52,
+      "crownRadiusMeters": 6.31,
+      "crownAreaM2": 125,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7182825-n42135465",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -800.12,
+        858.89
+      ],
+      "heightMeters": 13.88,
+      "crownRadiusMeters": 4.33,
+      "crownAreaM2": 59,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7182885-n42131195",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -805.54,
+        430.72
+      ],
+      "heightMeters": 17.15,
+      "crownRadiusMeters": 5.08,
+      "crownAreaM2": 81,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7183005-n42133995",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -786.08,
+        711.06
+      ],
+      "heightMeters": 12.55,
+      "crownRadiusMeters": 6.05,
+      "crownAreaM2": 115,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7183165-n42135725",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -765.48,
+        884.04
+      ],
+      "heightMeters": 10.19,
+      "crownRadiusMeters": 2.71,
+      "crownAreaM2": 23,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7183195-n42126695",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -786.62,
+        -21.17
+      ],
+      "heightMeters": 25.37,
+      "crownRadiusMeters": 6.38,
+      "crownAreaM2": 128,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7183255-n42135795",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -756.31,
+        890.82
+      ],
+      "heightMeters": 12.17,
+      "crownRadiusMeters": 3.66,
+      "crownAreaM2": 42,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7183265-n42125425",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -783.02,
+        -148.66
+      ],
+      "heightMeters": 13.15,
+      "crownRadiusMeters": 5.81,
+      "crownAreaM2": 106,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7183485-n42134515",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -736.77,
+        761.9
+      ],
+      "heightMeters": 13.64,
+      "crownRadiusMeters": 5.41,
+      "crownAreaM2": 92,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7183975-n42134165",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -688.79,
+        725.5
+      ],
+      "heightMeters": 13.02,
+      "crownRadiusMeters": 4.85,
+      "crownAreaM2": 74,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7184155-n42132815",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -674.43,
+        589.7
+      ],
+      "heightMeters": 11.9,
+      "crownRadiusMeters": 3.66,
+      "crownAreaM2": 42,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7184165-n42135475",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -666.32,
+        856.3
+      ],
+      "heightMeters": 9.55,
+      "crownRadiusMeters": 3.29,
+      "crownAreaM2": 34,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7184235-n42121235",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -697.4,
+        -571.25
+      ],
+      "heightMeters": 13.22,
+      "crownRadiusMeters": 3.91,
+      "crownAreaM2": 48,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7184275-n42130815",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -667.8,
+        388.9
+      ],
+      "heightMeters": 29.84,
+      "crownRadiusMeters": 7.02,
+      "crownAreaM2": 155,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7184315-n42121305",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -689.23,
+        -564.45
+      ],
+      "heightMeters": 13.7,
+      "crownRadiusMeters": 4.3,
+      "crownAreaM2": 58,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7184365-n42121395",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -684,
+        -555.56
+      ],
+      "heightMeters": 14.12,
+      "crownRadiusMeters": 3.61,
+      "crownAreaM2": 41,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7184505-n42133435",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -637.83,
+        650.9
+      ],
+      "heightMeters": 14.48,
+      "crownRadiusMeters": 3.19,
+      "crownAreaM2": 32,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7184605-n42134985",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -623.7,
+        806
+      ],
+      "heightMeters": 13.79,
+      "crownRadiusMeters": 4.37,
+      "crownAreaM2": 60,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7184655-n42125385",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -644.39,
+        -156.4
+      ],
+      "heightMeters": 18.54,
+      "crownRadiusMeters": 5.44,
+      "crownAreaM2": 93,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7184675-n42132115",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -624.39,
+        518.13
+      ],
+      "heightMeters": 12.17,
+      "crownRadiusMeters": 4.26,
+      "crownAreaM2": 57,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7184845-n42132575",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -606.19,
+        563.79
+      ],
+      "heightMeters": 11.85,
+      "crownRadiusMeters": 5.29,
+      "crownAreaM2": 88,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7184935-n42121405",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -627.08,
+        -556.09
+      ],
+      "heightMeters": 15.2,
+      "crownRadiusMeters": 5.64,
+      "crownAreaM2": 100,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7184945-n42128715",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -606.53,
+        176.61
+      ],
+      "heightMeters": 21.66,
+      "crownRadiusMeters": 5.53,
+      "crownAreaM2": 96,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7184975-n42118325",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -631.32,
+        -864.93
+      ],
+      "heightMeters": 15.44,
+      "crownRadiusMeters": 6.21,
+      "crownAreaM2": 121,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7185085-n42132505",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -582.42,
+        556.13
+      ],
+      "heightMeters": 16.28,
+      "crownRadiusMeters": 6.38,
+      "crownAreaM2": 128,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7185195-n42118385",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -609.2,
+        -859.5
+      ],
+      "heightMeters": 14.98,
+      "crownRadiusMeters": 5.41,
+      "crownAreaM2": 92,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7185385-n42128845",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -562.26,
+        188.46
+      ],
+      "heightMeters": 20.27,
+      "crownRadiusMeters": 5.84,
+      "crownAreaM2": 107,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7185455-n42126805",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -560.73,
+        -16.21
+      ],
+      "heightMeters": 10.67,
+      "crownRadiusMeters": 4.33,
+      "crownAreaM2": 59,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7185585-n42126775",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -547.84,
+        -19.57
+      ],
+      "heightMeters": 12.97,
+      "crownRadiusMeters": 4.89,
+      "crownAreaM2": 75,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7185725-n42126725",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -534,
+        -24.96
+      ],
+      "heightMeters": 11.51,
+      "crownRadiusMeters": 4.48,
+      "crownAreaM2": 63,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7185735-n42118815",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -554.15,
+        -817.85
+      ],
+      "heightMeters": 12.8,
+      "crownRadiusMeters": 2.59,
+      "crownAreaM2": 21,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7185825-n42132685",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -508.07,
+        572.18
+      ],
+      "heightMeters": 17.13,
+      "crownRadiusMeters": 5.17,
+      "crownAreaM2": 84,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7185975-n42120335",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -526.14,
+        -666.14
+      ],
+      "heightMeters": 14.43,
+      "crownRadiusMeters": 4.18,
+      "crownAreaM2": 55,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7186045-n42128465",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -497.4,
+        148.59
+      ],
+      "heightMeters": 12.57,
+      "crownRadiusMeters": 4.62,
+      "crownAreaM2": 67,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7186055-n42134725",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -479.65,
+        776.04
+      ],
+      "heightMeters": 10.37,
+      "crownRadiusMeters": 2.76,
+      "crownAreaM2": 24,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7186135-n42125005",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -497.67,
+        -198.46
+      ],
+      "heightMeters": 16.06,
+      "crownRadiusMeters": 4.65,
+      "crownAreaM2": 68,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7186355-n42123495",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -479.75,
+        -350.41
+      ],
+      "heightMeters": 22.72,
+      "crownRadiusMeters": 6.31,
+      "crownAreaM2": 125,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7186545-n42130445",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -442.19,
+        345.72
+      ],
+      "heightMeters": 14.45,
+      "crownRadiusMeters": 4.26,
+      "crownAreaM2": 57,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7186635-n42120365",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -460.18,
+        -664.9
+      ],
+      "heightMeters": 15.75,
+      "crownRadiusMeters": 6.28,
+      "crownAreaM2": 124,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7186645-n42130225",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -432.8,
+        323.4
+      ],
+      "heightMeters": 16.29,
+      "crownRadiusMeters": 5.5,
+      "crownAreaM2": 95,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7186735-n42128855",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -427.48,
+        185.83
+      ],
+      "heightMeters": 25.03,
+      "crownRadiusMeters": 5.89,
+      "crownAreaM2": 109,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7187055-n42134605",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -380.14,
+        761.33
+      ],
+      "heightMeters": 27.85,
+      "crownRadiusMeters": 2.03,
+      "crownAreaM2": 13,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7187085-n42130795",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -387.35,
+        379.35
+      ],
+      "heightMeters": 19.14,
+      "crownRadiusMeters": 4.55,
+      "crownAreaM2": 65,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7187135-n42123395",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -402.17,
+        -362.53
+      ],
+      "heightMeters": 16.31,
+      "crownRadiusMeters": 4.89,
+      "crownAreaM2": 75,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7187275-n42134335",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -358.9,
+        733.67
+      ],
+      "heightMeters": 24.61,
+      "crownRadiusMeters": 2.33,
+      "crownAreaM2": 17,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7187355-n42135235",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -348.51,
+        823.67
+      ],
+      "heightMeters": 28.25,
+      "crownRadiusMeters": 2.03,
+      "crownAreaM2": 13,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7187655-n42135085",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -318.96,
+        807.83
+      ],
+      "heightMeters": 24.25,
+      "crownRadiusMeters": 2.39,
+      "crownAreaM2": 18,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7187665-n42118695",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -361.85,
+        -835.07
+      ],
+      "heightMeters": 28.43,
+      "crownRadiusMeters": 6.68,
+      "crownAreaM2": 140,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7187685-n42135355",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -315.24,
+        834.81
+      ],
+      "heightMeters": 24.25,
+      "crownRadiusMeters": 1.95,
+      "crownAreaM2": 12,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7188005-n42135985",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -281.61,
+        897.1
+      ],
+      "heightMeters": 24.58,
+      "crownRadiusMeters": 1.95,
+      "crownAreaM2": 12,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7188085-n42118565",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -320.27,
+        -849.23
+      ],
+      "heightMeters": 18.18,
+      "crownRadiusMeters": 3.19,
+      "crownAreaM2": 32,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7188345-n42134715",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -251.07,
+        768.88
+      ],
+      "heightMeters": 24.53,
+      "crownRadiusMeters": 2.26,
+      "crownAreaM2": 16,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7188395-n42132595",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -251.76,
+        556.25
+      ],
+      "heightMeters": 10.29,
+      "crownRadiusMeters": 5.84,
+      "crownAreaM2": 107,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7188525-n42123495",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -263.16,
+        -356.25
+      ],
+      "heightMeters": 11.76,
+      "crownRadiusMeters": 2.88,
+      "crownAreaM2": 26,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7188605-n42135665",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -222.57,
+        863.41
+      ],
+      "heightMeters": 24.47,
+      "crownRadiusMeters": 2.03,
+      "crownAreaM2": 13,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7188765-n42132335",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -215.52,
+        529.19
+      ],
+      "heightMeters": 23.87,
+      "crownRadiusMeters": 1.95,
+      "crownAreaM2": 12,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7188825-n42119415",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -244.14,
+        -766.01
+      ],
+      "heightMeters": 9.23,
+      "crownRadiusMeters": 2.52,
+      "crownAreaM2": 20,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7189015-n42119215",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -225.71,
+        -786.57
+      ],
+      "heightMeters": 34.42,
+      "crownRadiusMeters": 6.15,
+      "crownAreaM2": 119,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7189275-n42123505",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -188.27,
+        -357.26
+      ],
+      "heightMeters": 10.57,
+      "crownRadiusMeters": 3.14,
+      "crownAreaM2": 31,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7189405-n42131655",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -153.45,
+        459.31
+      ],
+      "heightMeters": 23.58,
+      "crownRadiusMeters": 1.95,
+      "crownAreaM2": 12,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7189545-n42135135",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -130.15,
+        807.75
+      ],
+      "heightMeters": 18.61,
+      "crownRadiusMeters": 5.05,
+      "crownAreaM2": 80,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7189565-n42131755",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -137.21,
+        468.9
+      ],
+      "heightMeters": 13.58,
+      "crownRadiusMeters": 5.32,
+      "crownAreaM2": 89,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7189635-n42132095",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -129.32,
+        502.79
+      ],
+      "heightMeters": 16.36,
+      "crownRadiusMeters": 1.78,
+      "crownAreaM2": 10,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7189755-n42134005",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -112.22,
+        693.92
+      ],
+      "heightMeters": 10.12,
+      "crownRadiusMeters": 4.72,
+      "crownAreaM2": 70,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7189805-n42122975",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -136.79,
+        -411.81
+      ],
+      "heightMeters": 13.97,
+      "crownRadiusMeters": 3.43,
+      "crownAreaM2": 37,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7189825-n42121675",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -138.28,
+        -542.17
+      ],
+      "heightMeters": 14.79,
+      "crownRadiusMeters": 7.02,
+      "crownAreaM2": 155,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7189855-n42131805",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -108.13,
+        473.13
+      ],
+      "heightMeters": 16.01,
+      "crownRadiusMeters": 7.16,
+      "crownAreaM2": 161,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7190115-n42118845",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -116.91,
+        -826.62
+      ],
+      "heightMeters": 29.59,
+      "crownRadiusMeters": 8.74,
+      "crownAreaM2": 240,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7190125-n42131885",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -80.96,
+        480.43
+      ],
+      "heightMeters": 13.11,
+      "crownRadiusMeters": 3.04,
+      "crownAreaM2": 29,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7190205-n42131845",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -73.09,
+        476.2
+      ],
+      "heightMeters": 12.78,
+      "crownRadiusMeters": 3.57,
+      "crownAreaM2": 40,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7190445-n42118535",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -84.81,
+        -858.58
+      ],
+      "heightMeters": 19.32,
+      "crownRadiusMeters": 3.43,
+      "crownAreaM2": 37,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7190865-n42118265",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        -43.61,
+        -886.77
+      ],
+      "heightMeters": 11.69,
+      "crownRadiusMeters": 2.11,
+      "crownAreaM2": 14,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7191395-n42124445",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        25.86,
+        -268.75
+      ],
+      "heightMeters": 9.26,
+      "crownRadiusMeters": 3.91,
+      "crownAreaM2": 48,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7191465-n42130675",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        49.55,
+        355.53
+      ],
+      "heightMeters": 9.65,
+      "crownRadiusMeters": 5.5,
+      "crownAreaM2": 95,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7191505-n42127245",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        44.35,
+        11.62
+      ],
+      "heightMeters": 23.09,
+      "crownRadiusMeters": 6.23,
+      "crownAreaM2": 122,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7191645-n42132505",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        72.43,
+        538.48
+      ],
+      "heightMeters": 19.99,
+      "crownRadiusMeters": 6.1,
+      "crownAreaM2": 117,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7191885-n42132315",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        95.88,
+        518.79
+      ],
+      "heightMeters": 20.11,
+      "crownRadiusMeters": 5.14,
+      "crownAreaM2": 83,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7191925-n42118915",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        63.93,
+        -824.48
+      ],
+      "heightMeters": 16.86,
+      "crownRadiusMeters": 4.89,
+      "crownAreaM2": 75,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7191995-n42122575",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        80.73,
+        -457.8
+      ],
+      "heightMeters": 10.23,
+      "crownRadiusMeters": 5.17,
+      "crownAreaM2": 84,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7192085-n42119075",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        80.33,
+        -808.87
+      ],
+      "heightMeters": 11.41,
+      "crownRadiusMeters": 4.26,
+      "crownAreaM2": 57,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7192165-n42130425",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        118.76,
+        328.59
+      ],
+      "heightMeters": 10.22,
+      "crownRadiusMeters": 4.51,
+      "crownAreaM2": 64,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7192225-n42133735",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        133.63,
+        660.21
+      ],
+      "heightMeters": 13.29,
+      "crownRadiusMeters": 1.6,
+      "crownAreaM2": 8,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7192245-n42133955",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        136.22,
+        682.2
+      ],
+      "heightMeters": 15.83,
+      "crownRadiusMeters": 2.59,
+      "crownAreaM2": 21,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7192305-n42131275",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        135.01,
+        413.41
+      ],
+      "heightMeters": 11.96,
+      "crownRadiusMeters": 4.03,
+      "crownAreaM2": 51,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7192355-n42119535",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        108.51,
+        -763.49
+      ],
+      "heightMeters": 20.78,
+      "crownRadiusMeters": 3.43,
+      "crownAreaM2": 37,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7192365-n42134095",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        148.57,
+        695.91
+      ],
+      "heightMeters": 13.32,
+      "crownRadiusMeters": 2.19,
+      "crownAreaM2": 15,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7192385-n42134275",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        151.05,
+        713.9
+      ],
+      "heightMeters": 24.15,
+      "crownRadiusMeters": 6.56,
+      "crownAreaM2": 135,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7192455-n42134115",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        157.61,
+        697.68
+      ],
+      "heightMeters": 13.88,
+      "crownRadiusMeters": 4.92,
+      "crownAreaM2": 76,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7192485-n42132185",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        155.43,
+        504.14
+      ],
+      "heightMeters": 12.12,
+      "crownRadiusMeters": 3.66,
+      "crownAreaM2": 42,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7192535-n42118255",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        123.04,
+        -892.27
+      ],
+      "heightMeters": 15.25,
+      "crownRadiusMeters": 5.81,
+      "crownAreaM2": 106,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7192615-n42127345",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        155.41,
+        18.65
+      ],
+      "heightMeters": 17.71,
+      "crownRadiusMeters": 3.74,
+      "crownAreaM2": 44,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7192685-n42131365",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        173.19,
+        421.41
+      ],
+      "heightMeters": 14.39,
+      "crownRadiusMeters": 4.72,
+      "crownAreaM2": 70,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7192705-n42118355",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        140.27,
+        -882.71
+      ],
+      "heightMeters": 13.59,
+      "crownRadiusMeters": 5.56,
+      "crownAreaM2": 97,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7192815-n42134035",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        193.33,
+        688.69
+      ],
+      "heightMeters": 13.87,
+      "crownRadiusMeters": 6.15,
+      "crownAreaM2": 119,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7192895-n42127705",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        184.33,
+        53.98
+      ],
+      "heightMeters": 15.7,
+      "crownRadiusMeters": 6.33,
+      "crownAreaM2": 126,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7192905-n42130325",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        192.36,
+        316.57
+      ],
+      "heightMeters": 9.08,
+      "crownRadiusMeters": 2.76,
+      "crownAreaM2": 24,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7193015-n42133785",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        212.63,
+        663.09
+      ],
+      "heightMeters": 17.01,
+      "crownRadiusMeters": 4.95,
+      "crownAreaM2": 77,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7193065-n42135565",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        222.4,
+        841.37
+      ],
+      "heightMeters": 21.28,
+      "crownRadiusMeters": 4.82,
+      "crownAreaM2": 73,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7193095-n42134965",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        223.78,
+        781.15
+      ],
+      "heightMeters": 12.85,
+      "crownRadiusMeters": 4.33,
+      "crownAreaM2": 59,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7193205-n42135705",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        236.75,
+        855.03
+      ],
+      "heightMeters": 10.56,
+      "crownRadiusMeters": 3.66,
+      "crownAreaM2": 42,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7193265-n42134175",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        238.63,
+        701.51
+      ],
+      "heightMeters": 22.8,
+      "crownRadiusMeters": 5.89,
+      "crownAreaM2": 109,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7193295-n42130985",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        233.06,
+        381.67
+      ],
+      "heightMeters": 15.73,
+      "crownRadiusMeters": 4.26,
+      "crownAreaM2": 57,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7193335-n42133965",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        245.06,
+        680.27
+      ],
+      "heightMeters": 12.45,
+      "crownRadiusMeters": 5.84,
+      "crownAreaM2": 107,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7193345-n42118275",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        203.94,
+        -892.45
+      ],
+      "heightMeters": 9.83,
+      "crownRadiusMeters": 6.93,
+      "crownAreaM2": 151,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7193355-n42118805",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        206.36,
+        -839.35
+      ],
+      "heightMeters": 10.59,
+      "crownRadiusMeters": 3.95,
+      "crownAreaM2": 49,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7193415-n42119395",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        213.93,
+        -780.38
+      ],
+      "heightMeters": 9.24,
+      "crownRadiusMeters": 2.59,
+      "crownAreaM2": 21,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7193545-n42120815",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        230.72,
+        -638.39
+      ],
+      "heightMeters": 14.73,
+      "crownRadiusMeters": 3.29,
+      "crownAreaM2": 34,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7193565-n42132335",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        263.64,
+        516.26
+      ],
+      "heightMeters": 19.65,
+      "crownRadiusMeters": 6.05,
+      "crownAreaM2": 115,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7193945-n42123875",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        278.85,
+        -332.75
+      ],
+      "heightMeters": 17.11,
+      "crownRadiusMeters": 6.43,
+      "crownAreaM2": 130,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7194095-n42118495",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        279.38,
+        -872.42
+      ],
+      "heightMeters": 14.75,
+      "crownRadiusMeters": 4.22,
+      "crownAreaM2": 56,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7194115-n42135435",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        326.87,
+        825.51
+      ],
+      "heightMeters": 18.81,
+      "crownRadiusMeters": 5.7,
+      "crownAreaM2": 102,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7194205-n42127315",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        314.04,
+        11.36
+      ],
+      "heightMeters": 20.33,
+      "crownRadiusMeters": 7.16,
+      "crownAreaM2": 161,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7194225-n42135255",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        337.37,
+        807.17
+      ],
+      "heightMeters": 13.15,
+      "crownRadiusMeters": 3.99,
+      "crownAreaM2": 50,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7194265-n42120865",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        302.71,
+        -635.32
+      ],
+      "heightMeters": 12.16,
+      "crownRadiusMeters": 5.94,
+      "crownAreaM2": 111,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7194335-n42135255",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        348.35,
+        806.87
+      ],
+      "heightMeters": 17.25,
+      "crownRadiusMeters": 3.09,
+      "crownAreaM2": 30,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7194365-n42120255",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        311.06,
+        -696.74
+      ],
+      "heightMeters": 20.4,
+      "crownRadiusMeters": 5.75,
+      "crownAreaM2": 104,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7194405-n42133125",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        349.61,
+        593.18
+      ],
+      "heightMeters": 25.71,
+      "crownRadiusMeters": 6.63,
+      "crownAreaM2": 138,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7194415-n42120435",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        316.53,
+        -678.83
+      ],
+      "heightMeters": 18.65,
+      "crownRadiusMeters": 6,
+      "crownAreaM2": 113,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7194445-n42135465",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        359.89,
+        827.63
+      ],
+      "heightMeters": 21.11,
+      "crownRadiusMeters": 3.61,
+      "crownAreaM2": 41,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7194545-n42118315",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        323.81,
+        -891.68
+      ],
+      "heightMeters": 11.91,
+      "crownRadiusMeters": 2.33,
+      "crownAreaM2": 17,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7194575-n42120965",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        333.92,
+        -626.13
+      ],
+      "heightMeters": 13.57,
+      "crownRadiusMeters": 6.21,
+      "crownAreaM2": 121,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7194605-n42119035",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        331.73,
+        -819.67
+      ],
+      "heightMeters": 15.16,
+      "crownRadiusMeters": 4.58,
+      "crownAreaM2": 66,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7194635-n42127975",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        358.74,
+        76.35
+      ],
+      "heightMeters": 14.47,
+      "crownRadiusMeters": 2.52,
+      "crownAreaM2": 20,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7194635-n42129695",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        363.36,
+        248.76
+      ],
+      "heightMeters": 12.77,
+      "crownRadiusMeters": 2.39,
+      "crownAreaM2": 18,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7194645-n42127835",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        359.36,
+        62.29
+      ],
+      "heightMeters": 13.29,
+      "crownRadiusMeters": 6.91,
+      "crownAreaM2": 150,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7194645-n42133475",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        374.51,
+        627.62
+      ],
+      "heightMeters": 13.8,
+      "crownRadiusMeters": 4.98,
+      "crownAreaM2": 78,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7194655-n42119575",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        338.17,
+        -765.68
+      ],
+      "heightMeters": 17.08,
+      "crownRadiusMeters": 4.15,
+      "crownAreaM2": 54,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7194655-n42120165",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        339.76,
+        -706.54
+      ],
+      "heightMeters": 13.08,
+      "crownRadiusMeters": 3.78,
+      "crownAreaM2": 45,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7194725-n42120415",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        347.42,
+        -681.67
+      ],
+      "heightMeters": 24.84,
+      "crownRadiusMeters": 6.56,
+      "crownAreaM2": 135,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7194955-n42129805",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        395.6,
+        258.92
+      ],
+      "heightMeters": 11.11,
+      "crownRadiusMeters": 4.15,
+      "crownAreaM2": 54,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7195035-n42136045",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        420.35,
+        884.17
+      ],
+      "heightMeters": 13.13,
+      "crownRadiusMeters": 1.78,
+      "crownAreaM2": 10,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7195045-n42121255",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        381.61,
+        -598.33
+      ],
+      "heightMeters": 13.54,
+      "crownRadiusMeters": 4.48,
+      "crownAreaM2": 63,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7195155-n42133345",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        425.07,
+        613.21
+      ],
+      "heightMeters": 14.5,
+      "crownRadiusMeters": 3.83,
+      "crownAreaM2": 46,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7195195-n42119295",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        391.32,
+        -795.2
+      ],
+      "heightMeters": 12.99,
+      "crownRadiusMeters": 2.46,
+      "crownAreaM2": 19,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7195305-n42118905",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        401.25,
+        -834.59
+      ],
+      "heightMeters": 12.99,
+      "crownRadiusMeters": 2.39,
+      "crownAreaM2": 18,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7195395-n42134525",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        452.2,
+        730.84
+      ],
+      "heightMeters": 26.79,
+      "crownRadiusMeters": 4.95,
+      "crownAreaM2": 77,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7195425-n42133535",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        452.54,
+        631.53
+      ],
+      "heightMeters": 9.49,
+      "crownRadiusMeters": 5.29,
+      "crownAreaM2": 88,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7195455-n42135745",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        461.47,
+        852.97
+      ],
+      "heightMeters": 9.56,
+      "crownRadiusMeters": 3.57,
+      "crownAreaM2": 40,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7195555-n42135815",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        471.64,
+        859.71
+      ],
+      "heightMeters": 10.99,
+      "crownRadiusMeters": 4.55,
+      "crownAreaM2": 65,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7195645-n42133105",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        473.34,
+        587.83
+      ],
+      "heightMeters": 17.01,
+      "crownRadiusMeters": 6.33,
+      "crownAreaM2": 126,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7195655-n42119275",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        437.18,
+        -798.44
+      ],
+      "heightMeters": 19.23,
+      "crownRadiusMeters": 5.92,
+      "crownAreaM2": 110,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7195675-n42128275",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        463.36,
+        103.62
+      ],
+      "heightMeters": 11.29,
+      "crownRadiusMeters": 5.17,
+      "crownAreaM2": 84,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7195695-n42119015",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        440.47,
+        -824.61
+      ],
+      "heightMeters": 12.21,
+      "crownRadiusMeters": 1.95,
+      "crownAreaM2": 12,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7195795-n42135605",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        495.04,
+        838.02
+      ],
+      "heightMeters": 12.19,
+      "crownRadiusMeters": 4.89,
+      "crownAreaM2": 75,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7195925-n42135525",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        507.8,
+        829.65
+      ],
+      "heightMeters": 13.14,
+      "crownRadiusMeters": 5.84,
+      "crownAreaM2": 107,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7195935-n42118125",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        462.03,
+        -914.47
+      ],
+      "heightMeters": 13.68,
+      "crownRadiusMeters": 6.21,
+      "crownAreaM2": 121,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7195945-n42132725",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        502.27,
+        548.93
+      ],
+      "heightMeters": 16.44,
+      "crownRadiusMeters": 6.02,
+      "crownAreaM2": 114,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7196015-n42135765",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        517.43,
+        853.46
+      ],
+      "heightMeters": 13.68,
+      "crownRadiusMeters": 7.59,
+      "crownAreaM2": 181,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7196225-n42133925",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        533.45,
+        668.46
+      ],
+      "heightMeters": 12.1,
+      "crownRadiusMeters": 4.18,
+      "crownAreaM2": 55,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7196385-n42127775",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        532.88,
+        51.58
+      ],
+      "heightMeters": 10.08,
+      "crownRadiusMeters": 5.35,
+      "crownAreaM2": 90,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7196465-n42118835",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        516.84,
+        -844.73
+      ],
+      "heightMeters": 25.34,
+      "crownRadiusMeters": 7.31,
+      "crownAreaM2": 168,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7196565-n42125635",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        545.1,
+        -163.4
+      ],
+      "heightMeters": 11.73,
+      "crownRadiusMeters": 1.87,
+      "crownAreaM2": 11,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7196625-n42134565",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        575.1,
+        731.53
+      ],
+      "heightMeters": 19.13,
+      "crownRadiusMeters": 5.81,
+      "crownAreaM2": 106,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7196685-n42128065",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        563.61,
+        79.84
+      ],
+      "heightMeters": 10.98,
+      "crownRadiusMeters": 5.53,
+      "crownAreaM2": 96,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7196685-n42128475",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        564.71,
+        120.94
+      ],
+      "heightMeters": 11.67,
+      "crownRadiusMeters": 1.95,
+      "crownAreaM2": 12,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7196725-n42131385",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        576.53,
+        412.51
+      ],
+      "heightMeters": 10.24,
+      "crownRadiusMeters": 4.26,
+      "crownAreaM2": 57,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7196765-n42131495",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        580.82,
+        423.43
+      ],
+      "heightMeters": 11.26,
+      "crownRadiusMeters": 4.3,
+      "crownAreaM2": 58,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7196785-n42120845",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        554.18,
+        -644.12
+      ],
+      "heightMeters": 11.86,
+      "crownRadiusMeters": 5.44,
+      "crownAreaM2": 93,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7196835-n42133505",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        593.21,
+        624.72
+      ],
+      "heightMeters": 9.55,
+      "crownRadiusMeters": 5.2,
+      "crownAreaM2": 85,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7196905-n42123135",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        572.31,
+        -414.91
+      ],
+      "heightMeters": 11.55,
+      "crownRadiusMeters": 3.99,
+      "crownAreaM2": 50,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7197125-n42129835",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        612.29,
+        256.07
+      ],
+      "heightMeters": 11.39,
+      "crownRadiusMeters": 5.84,
+      "crownAreaM2": 107,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7197195-n42119845",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        592.41,
+        -745.47
+      ],
+      "heightMeters": 17.77,
+      "crownRadiusMeters": 7.53,
+      "crownAreaM2": 178,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7197225-n42132085",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        628.32,
+        481.33
+      ],
+      "heightMeters": 12.2,
+      "crownRadiusMeters": 3.95,
+      "crownAreaM2": 49,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7197235-n42134365",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        635.45,
+        709.84
+      ],
+      "heightMeters": 23.11,
+      "crownRadiusMeters": 5.38,
+      "crownAreaM2": 91,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7197265-n42120095",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        600.07,
+        -720.6
+      ],
+      "heightMeters": 12.31,
+      "crownRadiusMeters": 5.01,
+      "crownAreaM2": 79,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7197315-n42120395",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        605.87,
+        -690.66
+      ],
+      "heightMeters": 9.13,
+      "crownRadiusMeters": 4.72,
+      "crownAreaM2": 70,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7197535-n42125435",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        641.38,
+        -186.07
+      ],
+      "heightMeters": 20.43,
+      "crownRadiusMeters": 8.04,
+      "crownAreaM2": 203,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7197535-n42125715",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        642.13,
+        -158.01
+      ],
+      "heightMeters": 14.91,
+      "crownRadiusMeters": 7.09,
+      "crownAreaM2": 158,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7197545-n42135115",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        668.42,
+        784.18
+      ],
+      "heightMeters": 22.91,
+      "crownRadiusMeters": 7.72,
+      "crownAreaM2": 187,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7197665-n42122725",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        647.07,
+        -458.06
+      ],
+      "heightMeters": 9.77,
+      "crownRadiusMeters": 3.74,
+      "crownAreaM2": 44,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7197745-n42125395",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        662.23,
+        -190.65
+      ],
+      "heightMeters": 13.12,
+      "crownRadiusMeters": 5.56,
+      "crownAreaM2": 97,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7197765-n42127365",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        669.53,
+        6.76
+      ],
+      "heightMeters": 13.28,
+      "crownRadiusMeters": 5.26,
+      "crownAreaM2": 87,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7197785-n42121075",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        654.61,
+        -623.77
+      ],
+      "heightMeters": 11.79,
+      "crownRadiusMeters": 1.87,
+      "crownAreaM2": 11,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7197835-n42123875",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        667.13,
+        -343.25
+      ],
+      "heightMeters": 19.5,
+      "crownRadiusMeters": 6.48,
+      "crownAreaM2": 132,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7197835-n42132955",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        691.55,
+        566.89
+      ],
+      "heightMeters": 12.66,
+      "crownRadiusMeters": 4.72,
+      "crownAreaM2": 70,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7197945-n42124645",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        680.18,
+        -266.36
+      ],
+      "heightMeters": 10.48,
+      "crownRadiusMeters": 6.02,
+      "crownAreaM2": 114,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7197955-n42122055",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        674.21,
+        -526
+      ],
+      "heightMeters": 12.51,
+      "crownRadiusMeters": 3.52,
+      "crownAreaM2": 39,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7197985-n42133705",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        708.55,
+        641.66
+      ],
+      "heightMeters": 19.38,
+      "crownRadiusMeters": 6.13,
+      "crownAreaM2": 118,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7198015-n42121735",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        679.34,
+        -558.24
+      ],
+      "heightMeters": 13.13,
+      "crownRadiusMeters": 5.84,
+      "crownAreaM2": 107,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7198025-n42121585",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        679.93,
+        -573.3
+      ],
+      "heightMeters": 12.09,
+      "crownRadiusMeters": 5.01,
+      "crownAreaM2": 79,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7198035-n42125775",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        692.2,
+        -153.34
+      ],
+      "heightMeters": 12.01,
+      "crownRadiusMeters": 1.95,
+      "crownAreaM2": 12,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7198115-n42125875",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        700.46,
+        -143.53
+      ],
+      "heightMeters": 17.8,
+      "crownRadiusMeters": 6.15,
+      "crownAreaM2": 119,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7198405-n42135475",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        755.24,
+        817.94
+      ],
+      "heightMeters": 9.45,
+      "crownRadiusMeters": 3.57,
+      "crownAreaM2": 40,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7198415-n42126565",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        732.26,
+        -75.18
+      ],
+      "heightMeters": 11.48,
+      "crownRadiusMeters": 4.15,
+      "crownAreaM2": 54,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7198465-n42132655",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        753.64,
+        535.11
+      ],
+      "heightMeters": 14.06,
+      "crownRadiusMeters": 4.41,
+      "crownAreaM2": 61,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7198505-n42131795",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        755.32,
+        448.8
+      ],
+      "heightMeters": 10.6,
+      "crownRadiusMeters": 2.76,
+      "crownAreaM2": 24,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7198545-n42119885",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        727.26,
+        -745.1
+      ],
+      "heightMeters": 12.74,
+      "crownRadiusMeters": 2.33,
+      "crownAreaM2": 17,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7198555-n42118865",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        725.52,
+        -847.37
+      ],
+      "heightMeters": 20.67,
+      "crownRadiusMeters": 5.7,
+      "crownAreaM2": 102,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7198555-n42123025",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        736.71,
+        -430.39
+      ],
+      "heightMeters": 10.21,
+      "crownRadiusMeters": 4.55,
+      "crownAreaM2": 65,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7198645-n42123515",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        747.01,
+        -381.52
+      ],
+      "heightMeters": 11.79,
+      "crownRadiusMeters": 5.5,
+      "crownAreaM2": 95,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7198855-n42123795",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        768.72,
+        -354.02
+      ],
+      "heightMeters": 13.03,
+      "crownRadiusMeters": 6.56,
+      "crownAreaM2": 135,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7198855-n42129795",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        784.87,
+        247.39
+      ],
+      "heightMeters": 11.72,
+      "crownRadiusMeters": 2.76,
+      "crownAreaM2": 24,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7198915-n42133155",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        799.9,
+        584.01
+      ],
+      "heightMeters": 18.21,
+      "crownRadiusMeters": 6.38,
+      "crownAreaM2": 128,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7198925-n42124665",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        778.05,
+        -267.01
+      ],
+      "heightMeters": 10.23,
+      "crownRadiusMeters": 4.79,
+      "crownAreaM2": 72,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7199015-n42119835",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        774.04,
+        -751.38
+      ],
+      "heightMeters": 13.11,
+      "crownRadiusMeters": 2.19,
+      "crownAreaM2": 15,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7199025-n42132105",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        808.06,
+        478.47
+      ],
+      "heightMeters": 11.29,
+      "crownRadiusMeters": 4.69,
+      "crownAreaM2": 69,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7199125-n42120375",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        786.47,
+        -697.56
+      ],
+      "heightMeters": 10.41,
+      "crownRadiusMeters": 5.44,
+      "crownAreaM2": 93,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7199145-n42132175",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        820.22,
+        485.16
+      ],
+      "heightMeters": 12.01,
+      "crownRadiusMeters": 2.82,
+      "crownAreaM2": 25,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7199155-n42127795",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        809.43,
+        46.11
+      ],
+      "heightMeters": 11.47,
+      "crownRadiusMeters": 6.79,
+      "crownAreaM2": 145,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7199195-n42133135",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        827.8,
+        581.25
+      ],
+      "heightMeters": 14.81,
+      "crownRadiusMeters": 6.86,
+      "crownAreaM2": 148,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7199365-n42123355",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        818.44,
+        -399.5
+      ],
+      "heightMeters": 9.44,
+      "crownRadiusMeters": 4.22,
+      "crownAreaM2": 56,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7199415-n42125565",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        829.38,
+        -178.12
+      ],
+      "heightMeters": 11.3,
+      "crownRadiusMeters": 1.95,
+      "crownAreaM2": 12,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7199645-n42132245",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        870.33,
+        490.83
+      ],
+      "heightMeters": 16.12,
+      "crownRadiusMeters": 5.29,
+      "crownAreaM2": 88,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7199665-n42133505",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        875.71,
+        617.07
+      ],
+      "heightMeters": 13.27,
+      "crownRadiusMeters": 6.31,
+      "crownAreaM2": 125,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7199715-n42122165",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        850.18,
+        -519.73
+      ],
+      "heightMeters": 11.8,
+      "crownRadiusMeters": 2.11,
+      "crownAreaM2": 14,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7199775-n42132255",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        883.33,
+        491.48
+      ],
+      "heightMeters": 12.74,
+      "crownRadiusMeters": 3.61,
+      "crownAreaM2": 41,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7199855-n42124805",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        871.26,
+        -255.49
+      ],
+      "heightMeters": 11.28,
+      "crownRadiusMeters": 2.03,
+      "crownAreaM2": 13,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7200025-n42122145",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        881.06,
+        -522.57
+      ],
+      "heightMeters": 22.36,
+      "crownRadiusMeters": 6.58,
+      "crownAreaM2": 136,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7200025-n42126485",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        892.75,
+        -87.55
+      ],
+      "heightMeters": 19.68,
+      "crownRadiusMeters": 6.18,
+      "crownAreaM2": 120,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7200025-n42134275",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        913.73,
+        693.28
+      ],
+      "heightMeters": 10.91,
+      "crownRadiusMeters": 2.65,
+      "crownAreaM2": 22,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    },
+    {
+      "id": "lidar-canopy-e7200055-n42124815",
+      "integration": "unmatched-insertion-candidate",
+      "evidenceClass": "measured-canopy",
+      "positionLocal": [
+        891.25,
+        -255.03
+      ],
+      "heightMeters": 17.69,
+      "crownRadiusMeters": 5.89,
+      "crownAreaM2": 109,
+      "confidence": 100,
+      "extractionFlags": [],
+      "osmTreeId": null,
+      "matchDistanceMeters": null
+    }
+  ],
+  "validation": {
+    "status": "pass-with-warnings",
+    "warnings": [
+      "measurement artifact input world hash 2dc94b1103c9a15b7a6b4311b15109abc3a26d102de1a411aa838fa19af66a93 differs from current world hash fd0a40f4a31a11c07ef87ce57baaae02459e082cac5ce9fcff39b8e3b7929357; matched-tree joins and clear-zone masks were evaluated against the current schema-v2 world",
+      "measurement artifact was extracted from world schema v1; current masks and joins use schema v2"
+    ],
+    "checks": [
+      {
+        "id": "matched-osm-world-join",
+        "status": "pass",
+        "detail": "126/126 high-confidence matched records join to current world tree IDs"
+      },
+      {
+        "id": "unique-measurement-ids",
+        "status": "pass",
+        "detail": "345/345 measurement IDs are unique"
+      },
+      {
+        "id": "deterministic-measurement-order",
+        "status": "pass",
+        "detail": "measurements are ordered by integration class and stable lidar candidate ID"
+      },
+      {
+        "id": "unmatched-quality-gates",
+        "status": "pass",
+        "detail": "219 unmatched insertion candidates have confidence 100 and no extraction flags"
+      },
+      {
+        "id": "renderer-integration",
+        "status": "pass",
+        "detail": "no runtime module, world pack, renderer, or gameplay system consumes this evidence artifact"
+      }
+    ]
+  },
+  "renderingIntegration": {
+    "status": "not-integrated",
+    "runtimeConsumers": [],
+    "costImpact": "zero-runtime-impact",
+    "note": "This is an offline evidence contract. It does not add, delete, move, or restyle any tree in the renderer."
+  },
+  "provenance": {
+    "sourceRegistryEntry": "UVA_MEASURED_CANOPY_EXPANSION_V1",
+    "derivedFromSourceIds": [
+      "UVA_LIDAR_OBJECT_MEASUREMENTS_V1",
+      "OPENSTREETMAP_OVERPASS_API"
+    ],
+    "sourceDataset": {
+      "dataset": "VA_Central_D24",
+      "workUnit": "VA_Central_1_D24",
+      "acquisitionStart": "2025-03-04",
+      "acquisitionEnd": "2025-05-11",
+      "horizontalCrs": "EPSG:6346",
+      "verticalCrs": "EPSG:5703"
+    },
+    "attribution": [
+      "Measured object-height candidates derived from U.S. Geological Survey 3DEP VA_Central_D24 lidar products (acquired March-May 2025), including OPR bare-earth DEM and maximum-surface-height raster products. Modified by raster alignment, raster differencing, object extraction, quantization, and compression. Not endorsed by USGS.",
+      "© OpenStreetMap contributors, available under the Open Database License"
+    ],
+    "modifications": [
+      "high-confidence one-to-one OSM matches are carried forward as measured canopy evidence",
+      "unmatched candidates are admitted only when confidence is 100, extraction flags are empty, dimensions are plausible, duplicate-reference clearance is at least 8m, and all vector clear-zone masks pass",
+      "building, road, path, water/barrier, hardscape, parking/sports/construction, and upper-Lawn masks are evaluated against the current shipped world rather than the older extraction input world",
+      "accepted unmatched candidates are greedily spaced in deterministic quality/ID order and capped to keep the derived evidence file bounded"
+    ]
+  }
+}

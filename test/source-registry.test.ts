@@ -12,6 +12,7 @@ import {
   loadSourceRegistry,
   MEASURED_BUILDING_EVIDENCE_SOURCE_ID,
   MEASURED_CANOPY_EVIDENCE_SOURCE_ID,
+  MEASURED_CANOPY_EXPANSION_SOURCE_ID,
   OSM_SOURCE_ID,
   requireSourceRegistryEntry,
   USGS_D24_MSHR_SOURCE_ID,
@@ -41,6 +42,7 @@ describe("machine-readable source registry", () => {
         MEASURED_CANOPY_EVIDENCE_SOURCE_ID,
         MEASURED_BUILDING_EVIDENCE_SOURCE_ID,
         FACADE_ENTRANCE_EVIDENCE_SOURCE_ID,
+        MEASURED_CANOPY_EXPANSION_SOURCE_ID,
       ]),
     );
     for (const entry of registry.entries) {
@@ -114,5 +116,7 @@ describe("machine-readable source registry", () => {
     expect(artifactPaths).toContain("src/game/world/measured-canopy-evidence.ts");
     expect(artifactPaths).toContain("src/game/world/measured-building-evidence.ts");
     expect(artifactPaths).toContain("data/evidence/facade-entrance/corner-bootstrap.v1.json");
+    expect(artifactPaths).toContain("data/evidence/tree-canopy-measurements.v1.json");
+    expect(artifactPaths).toContain("data/reports/measured-canopy-expansion-v1.md");
   });
 });

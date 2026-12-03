@@ -120,4 +120,15 @@ Recommended consumption rules:
 7. Treat tree records as candidates. Merge one-to-one with OSM using the supplied match first, then decide separately whether high-confidence unmatched candidates earn insertion.
 8. Preserve the provenance product list and attribution in any downstream diagnostic world metadata.
 
-Known first-pass gaps are external canopy-continuity estimation for buildings, roof-form classification, road/water masks for tree extraction, automated complex-roofplate splitting, and correction of any residual UVA-local-to-UTM rotational misalignment.
+## Bounded measured-canopy expansion evidence
+
+`npm run canopy:expand` implements the first insertion-review slice without changing the renderer. It reads `.artifacts/lidar-object-measurements.v1.json` (or a caller-supplied equivalent), joins the 126 high-confidence one-to-one OSM matches, and evaluates unmatched high-confidence candidates against the current `public/data/world.json` vector masks. It writes:
+
+```text
+data/evidence/tree-canopy-measurements.v1.json
+data/reports/measured-canopy-expansion-v1.md
+```
+
+The committed evidence artifact is deterministic, provenance-hashed, capped at 240 unmatched insertion candidates, and budgeted at 256KiB. Unmatched insertion candidates are data-only review candidates: they must have confidence 100, no extraction caution flags, plausible dimensions, at least 8m duplicate-reference clearance, building/road/path/water-barrier/hardscape/upper-Lawn clear-zone clearance, and deterministic spacing from other accepted candidates. They are not approved scene trees and have zero renderer cost because no runtime consumer exists.
+
+Known first-pass extraction gaps are external canopy-continuity estimation for buildings, roof-form classification, road/water masks inside the extractor itself, automated complex-roofplate splitting, and correction of any residual UVA-local-to-UTM rotational misalignment. The expansion artifact applies current-world masks downstream; it does not close those extraction gaps or semantically classify vegetation.

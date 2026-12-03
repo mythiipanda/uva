@@ -11,10 +11,11 @@ export const LIDAR_OBJECT_MEASUREMENTS_SOURCE_ID = "UVA_LIDAR_OBJECT_MEASUREMENT
 export const MEASURED_CANOPY_EVIDENCE_SOURCE_ID = "UVA_MEASURED_CANOPY_EVIDENCE_V1";
 export const MEASURED_BUILDING_EVIDENCE_SOURCE_ID = "UVA_MEASURED_BUILDING_EVIDENCE_V1";
 export const FACADE_ENTRANCE_EVIDENCE_SOURCE_ID = "UVA_FACADE_ENTRANCE_EVIDENCE_V1";
+export const MEASURED_CANOPY_EXPANSION_SOURCE_ID = "UVA_MEASURED_CANOPY_EXPANSION_V1";
 
 export type SourceRegistryEntryKind = "upstream" | "derived";
 export type SourceConfidenceLevel = "high" | "medium" | "low";
-export type SourceArtifactKind = "runtime-pack" | "diagnostic-json" | "offline-artifact" | "generated-module";
+export type SourceArtifactKind = "runtime-pack" | "diagnostic-json" | "diagnostic-report" | "offline-artifact" | "generated-module";
 
 export interface SourceRegistryEndpoint {
   label: string;
@@ -95,7 +96,7 @@ const ARTIFACT_KEYS = new Set(["path", "kind", "committed", "role"]);
 const CONFIDENCE_KEYS = new Set(["level", "notes"]);
 const ENTRY_KINDS = new Set<SourceRegistryEntryKind>(["upstream", "derived"]);
 const CONFIDENCE_LEVELS = new Set<SourceConfidenceLevel>(["high", "medium", "low"]);
-const ARTIFACT_KINDS = new Set<SourceArtifactKind>(["runtime-pack", "diagnostic-json", "offline-artifact", "generated-module"]);
+const ARTIFACT_KINDS = new Set<SourceArtifactKind>(["runtime-pack", "diagnostic-json", "diagnostic-report", "offline-artifact", "generated-module"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
