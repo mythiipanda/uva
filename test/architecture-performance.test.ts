@@ -4,7 +4,7 @@ import { createWorldRenderer } from "../src/game/world";
 import { decodeWorldPack } from "../src/game/world/pack";
 import { encodeWorldPack } from "../scripts/lib/world-pack";
 
-const FACADE_DEPTH_BASELINE_TRIANGLES = 971_573;
+const MEASURED_CONTACT_FACADE_TRIANGLE_BUDGET = 1_250_000;
 const FACADE_DEPTH_BASELINE_MESH_OBJECTS = 2_140;
 
 describe("ordinary facade architecture budgets", () => {
@@ -28,7 +28,7 @@ describe("ordinary facade architecture budgets", () => {
     expect(world.buildings.every((building) => building.architecture !== undefined)).toBe(true);
   });
 
-  it("keeps merged facade geometry below the fallback geometry cost despite measured terrain", () => {
+  it("keeps merged facade geometry within the measured-contact fidelity budget", () => {
     const world = JSON.parse(readFileSync("public/data/world.json", "utf8")) as ReturnType<typeof decodeWorldPack>;
     const withoutArchitecture = {
       ...world,
@@ -45,9 +45,8 @@ describe("ordinary facade architecture budgets", () => {
       if ((object as { isMesh?: boolean }).isMesh) meshObjects += 1;
     });
 
-    expect(renderer.stats.triangles).toBeLessThan(1_000_000);
+    expect(renderer.stats.triangles).toBeLessThanOrEqual(MEASURED_CONTACT_FACADE_TRIANGLE_BUDGET);
     expect(renderer.stats.triangles).toBeLessThan(fallbackRenderer.stats.triangles);
-    expect(renderer.stats.triangles).toBeLessThanOrEqual(Math.ceil(FACADE_DEPTH_BASELINE_TRIANGLES * 1.05));
     expect(meshObjects).toBeLessThanOrEqual(FACADE_DEPTH_BASELINE_MESH_OBJECTS);
     expect(renderer.materials.all).toHaveLength(5);
     renderer.dispose();

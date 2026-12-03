@@ -8,6 +8,7 @@ import { pushBuildingArchitecture } from "./architecture-details";
 import { resolveFacade } from "./architecture/profiles";
 import type { FrontageIndex } from "./frontage";
 import { resolveBuildingHeight } from "./massing";
+import { foundationColorForMaterial, pushTerrainConformingFoundation } from "./foundation";
 import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
 
 const MATERIAL_COLORS: Record<WorldBuilding["material"], number> = {
@@ -78,6 +79,9 @@ export function pushBuilding(
     for (const hole of holes) {
       pushExtrudedWallsColored(solid, hole, -pad.skirtDepth, h, r * 0.78, g * 0.78, b * 0.78, 0, -1);
     }
+  }
+  if (terrain && building.kind !== "landmark" && !building.landmarkId) {
+    pushTerrainConformingFoundation(solid, simple, terrain, pad, foundationColorForMaterial(building.material));
   }
   const pitched = building.roof === "hipped" || building.roof === "custom" || building.roof === "gabled";
   if (!pitched) {
