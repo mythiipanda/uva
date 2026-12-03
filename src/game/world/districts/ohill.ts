@@ -50,7 +50,7 @@ interface Frame {
   nz: number;
 }
 
-function frameFor(a: Vec2, b: Vec2, preferPositiveZ = false): Frame {
+function frameFor(a: Vec2, b: Vec2, preferSouth = false): Frame {
   const dx = b[0] - a[0];
   const dz = b[1] - a[1];
   const length = Math.hypot(dx, dz) || 1;
@@ -58,7 +58,7 @@ function frameFor(a: Vec2, b: Vec2, preferPositiveZ = false): Frame {
   const uz = dz / length;
   let nx = uz;
   let nz = -ux;
-  if (preferPositiveZ && nz < 0) {
+  if (preferSouth && nz < 0) {
     nx = -nx;
     nz = -nz;
   }
@@ -197,9 +197,9 @@ function pushOHillDining(
   const pad = measureTerrainPad(terrain, building.footprint);
   const base = pad.base;
   const sinkAt = (x: number, z: number, slot: "solid" | "window") => chunks.sinkFor(x, z, slot);
-  const a: Vec2 = [-1047.0, -116.9];
-  const b: Vec2 = [-989.5, -96.2];
-  const frame = frameFor(a, b);
+  const a: Vec2 = [-1047.0, 116.9];
+  const b: Vec2 = [-989.5, 96.2];
+  const frame = frameFor(a, b, true);
   const solid = (x: number, z: number) => sinkAt(x, z, "solid");
   const glazing = (x: number, z: number) => sinkAt(x, z, "window");
   for (let i = 0; i < 10; i += 1) {
@@ -219,9 +219,9 @@ function pushOHillDining(
   pushVerticalPanel(solid(mid[0], mid[1]), mid[0], mid[1], frame, 59.5, base + 9.32, base + 9.76, 0.09, COLUMN_WHITE, 0.98);
   pushBox(solid(mid[0], mid[1]), mid[0] + frame.nx * 0.85, mid[1] + frame.nz * 0.85, frame, 12.5, 1.7, base + 3.28, base + 3.52, COLUMN_WHITE, 0.96);
   summary.triangles += 12;
-  const axis = frameFor([-1054, -105], [-994, -85]);
+  const axis = frameFor([-1054, 105], [-994, 85], true);
   const monitorCx = -1024.5;
-  const monitorCz = -95.3;
+  const monitorCz = 95.3;
   pushBox(solid(monitorCx, monitorCz), monitorCx, monitorCz, axis, 57, 7.2, base + 11.45, base + 13.45, COLUMN_WHITE, 0.97);
   summary.triangles += 10;
   summary.roofMonitor = true;
@@ -259,9 +259,9 @@ function pushOHillDining(
   pushVerticalPanel(solid(fanCx, fanCz), fanCx, fanCz, axis, radius * 2.25, fanBaseY - 0.12, fanBaseY + 0.08, 0.045, COLUMN_WHITE, 1.04);
   pushVerticalPanel(solid(fanCx, fanCz), fanCx, fanCz, axis, 0.09, fanBaseY, fanBaseY + radius, 0.05, COLUMN_WHITE, 1.04);
   summary.triangles += 4;
-  const eastFrame: Frame = { ux: 0.31, uz: 0.95, nx: 0.95, nz: -0.31 };
+  const eastFrame: Frame = { ux: 0.31, uz: -0.95, nx: 0.95, nz: 0.31 };
   const ex = -984.2;
-  const ez = -84.4;
+  const ez = 84.4;
   pushVerticalPanel(glazing(ex, ez), ex, ez, eastFrame, 3.4, base + 0.7, base + 4.6, 0.12, GLASS, 0.7);
   pushBox(solid(ex, ez), ex + eastFrame.nx * 0.8, ez + eastFrame.nz * 0.8, eastFrame, 5.4, 1.55, base + 4.58, base + 4.86, CONCRETE, 0.9);
   summary.triangles += 12;
@@ -343,9 +343,9 @@ function pushRunkDining(
 ): void {
   const pad = measureTerrainPad(terrain, building.footprint);
   const base = pad.base;
-  const a: Vec2 = [-1365.1, -725.3];
-  const b: Vec2 = [-1332.3, -731.6];
-  const frame = frameFor(a, b, true);
+  const a: Vec2 = [-1365.1, 725.3];
+  const b: Vec2 = [-1332.3, 731.6];
+  const frame = frameFor(a, b);
   const panels = 6;
   for (let i = 0; i < panels; i += 1) {
     const t0 = i / panels;
@@ -414,8 +414,8 @@ function pushStairTreads(world: WorldSnapshot, chunks: ChunkBuilder, terrain: Te
     if (line.kind !== "path" || line.width < 2.35 || line.width > 2.65) continue;
     const [cx] = polygonCentroid(line.points as Vec2[]);
     const cz = line.points.reduce((sum, point) => sum + point[1], 0) / line.points.length;
-    const inDiningSlope = cx > -1135 && cx < -920 && cz > -260 && cz < -20;
-    const inHousingSlope = cx > -1505 && cx < -1070 && cz > -825 && cz < -535;
+    const inDiningSlope = cx > -1135 && cx < -920 && cz > 20 && cz < 260;
+    const inHousingSlope = cx > -1505 && cx < -1070 && cz > 535 && cz < 825;
     if (!inDiningSlope && !inHousingSlope) continue;
     for (let i = 0; i < line.points.length - 1; i += 1) {
       const a = line.points[i]!;

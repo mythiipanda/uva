@@ -91,6 +91,55 @@ describe("O'Hill district detail geometry", () => {
     };
     const built = chunks.build(materials);
     expect(built.triangles).toBe(summary.triangles);
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    let diningGeometry = false;
+    let housingGeometry = false;
+    let runkGeometry = false;
+    let diningSouthFacingNormals = 0;
+    let diningNorthFacingNormals = 0;
+    let runkNorthFacingNormals = 0;
+    let runkSouthFacingNormals = 0;
+    built.group.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      const positions = object.geometry.getAttribute("position");
+      const normals = object.geometry.getAttribute("normal");
+      const isWindow = object.name.endsWith("-window");
+      for (let i = 0; i < positions.count; i += 1) {
+        const x = positions.getX(i);
+        const z = positions.getZ(i);
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x);
+        minZ = Math.min(minZ, z);
+        maxZ = Math.max(maxZ, z);
+        diningGeometry ||= x > -1080 && x < -975 && z > 60 && z < 130;
+        housingGeometry ||= x > -1460 && x < -1120 && z > 560 && z < 790;
+        runkGeometry ||= x > -1405 && x < -1310 && z > 715 && z < 780;
+        if (isWindow && x > -1070 && x < -985 && z > 85 && z < 125) {
+          if (normals.getZ(i) > 0) diningSouthFacingNormals += 1;
+          else diningNorthFacingNormals += 1;
+        }
+        if (isWindow && x > -1370 && x < -1325 && z > 720 && z < 738) {
+          if (normals.getZ(i) < 0) runkNorthFacingNormals += 1;
+          else runkSouthFacingNormals += 1;
+        }
+      }
+    });
+    expect(minX).toBeGreaterThan(-1510);
+    expect(maxX).toBeLessThan(-920);
+    expect(minZ).toBeGreaterThan(0);
+    expect(maxZ).toBeLessThan(830);
+    expect(diningGeometry).toBe(true);
+    expect(housingGeometry).toBe(true);
+    expect(runkGeometry).toBe(true);
+    expect(diningSouthFacingNormals).toBeGreaterThan(50);
+    expect(diningNorthFacingNormals).toBe(0);
+    expect(runkNorthFacingNormals).toBeGreaterThan(20);
+    expect(runkSouthFacingNormals).toBe(0);
+
     built.group.traverse((object) => {
       if (object instanceof THREE.Mesh) object.geometry.dispose();
     });
