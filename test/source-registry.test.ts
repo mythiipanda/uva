@@ -1,0 +1,112 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import type { WorldSnapshot } from "../src/types/world";
+import { USGS_3DEP_ATTRIBUTION, USGS_3DEP_EXPORT_IMAGE } from "../scripts/lib/elevation";
+import { D24_ATTRIBUTION } from "../scripts/lib/inner-terrain";
+import { CENTRAL_LIDAR_TILES, lidarProductDescriptors } from "../scripts/lib/lidar-cache";
+import { LIDAR_ATTRIBUTION } from "../scripts/lib/lidar-objects";
+import { OVERPASS_ENDPOINTS } from "../scripts/lib/overpass";
+import {
+  LIDAR_OBJECT_MEASUREMENTS_SOURCE_ID,
+  loadSourceRegistry,
+  MEASURED_CANOPY_EVIDENCE_SOURCE_ID,
+  OSM_SOURCE_ID,
+  requireSourceRegistryEntry,
+  USGS_D24_MSHR_SOURCE_ID,
+  USGS_D24_OPR_SOURCE_ID,
+  USGS_OUTER_TERRAIN_SOURCE_ID,
+  validateSourceRegistry,
+  validateWorldSourceRegistryLinkage,
+  type SourceRegistry,
+} from "../scripts/lib/source-registry";
+import { ATTRIBUTION } from "../scripts/lib/world-schema";
+
+function cloneRegistry(registry: SourceRegistry): SourceRegistry {
+  return JSON.parse(JSON.stringify(registry)) as SourceRegistry;
+}
+
+describe("machine-readable source registry", () => {
+  it("loads the committed registry with complete typed provenance records", async () => {
+    const registry = await loadSourceRegistry();
+    expect(registry.registryVersion).toBe(1);
+    expect(registry.entries.map((entry) => entry.id)).toEqual(
+      expect.arrayContaining([
+        OSM_SOURCE_ID,
+        USGS_OUTER_TERRAIN_SOURCE_ID,
+        USGS_D24_OPR_SOURCE_ID,
+        USGS_D24_MSHR_SOURCE_ID,
+        LIDAR_OBJECT_MEASUREMENTS_SOURCE_ID,
+        MEASURED_CANOPY_EVIDENCE_SOURCE_ID,
+      ]),
+    );
+    for (const entry of registry.entries) {
+      expect(entry.publisher.length).toBeGreaterThan(0);
+      expect(entry.product.length).toBeGreaterThan(0);
+      expect(entry.license.terms.length).toBeGreaterThan(0);
+      expect(entry.attributionText.length).toBeGreaterThan(0);
+      expect(entry.redistributionConstraints.length).toBeGreaterThan(0);
+      expect(entry.coveredDataLayers.length).toBeGreaterThan(0);
+      expect(entry.generatedArtifacts.length).toBeGreaterThan(0);
+      expect(entry.confidence.notes.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("rejects malformed ids, dangling lineage, invalid endpoints, and unsafe artifact paths", async () => {
+    const registry = cloneRegistry(await loadSourceRegistry());
+    registry.entries[0]!.id = "not a valid id";
+    registry.entries[1]!.endpoints = [];
+    registry.entries[1]!.license.url = "http://insecure.example.com/license";
+    registry.entries[4]!.derivedFromSourceIds = ["MISSING_SOURCE", MEASURED_CANOPY_EVIDENCE_SOURCE_ID];
+    registry.entries[5]!.derivedFromSourceIds = [LIDAR_OBJECT_MEASUREMENTS_SOURCE_ID];
+    registry.entries[0]!.generatedArtifacts[0]!.path = "../outside-repo.json";
+
+    const errors = validateSourceRegistry(registry).join("\n");
+    expect(errors).toContain("entries[0].id");
+    expect(errors).toContain("entries[1].endpoints must name at least one upstream URL or endpoint");
+    expect(errors).toContain("entries[1].license.url must use https");
+    expect(errors).toContain("references unknown source id MISSING_SOURCE");
+    expect(errors).toContain("derived source lineage cycle");
+    expect(errors).toContain("entries[0].generatedArtifacts[0].path");
+  });
+
+  it("keeps registry attribution aligned with existing pipeline attribution constants", async () => {
+    const registry = await loadSourceRegistry();
+    expect(requireSourceRegistryEntry(registry, OSM_SOURCE_ID).attributionText).toBe(ATTRIBUTION);
+    expect(requireSourceRegistryEntry(registry, USGS_OUTER_TERRAIN_SOURCE_ID).attributionText).toBe(USGS_3DEP_ATTRIBUTION);
+    expect(requireSourceRegistryEntry(registry, USGS_D24_OPR_SOURCE_ID).attributionText).toBe(D24_ATTRIBUTION);
+    expect(requireSourceRegistryEntry(registry, USGS_D24_MSHR_SOURCE_ID).attributionText).toBe(LIDAR_ATTRIBUTION);
+    expect(requireSourceRegistryEntry(registry, LIDAR_OBJECT_MEASUREMENTS_SOURCE_ID).attributionText).toBe(LIDAR_ATTRIBUTION);
+  });
+
+  it("matches the acquisition endpoints used by the data pipeline", async () => {
+    const registry = await loadSourceRegistry();
+    const endpointUrls = (id: string) => requireSourceRegistryEntry(registry, id).endpoints.map((endpoint) => endpoint.url);
+    expect(endpointUrls(OSM_SOURCE_ID)).toEqual(expect.arrayContaining([...OVERPASS_ENDPOINTS]));
+    expect(endpointUrls(USGS_OUTER_TERRAIN_SOURCE_ID)).toContain(USGS_3DEP_EXPORT_IMAGE);
+
+    const descriptors = lidarProductDescriptors(CENTRAL_LIDAR_TILES);
+    expect(endpointUrls(USGS_D24_OPR_SOURCE_ID)).toEqual(
+      expect.arrayContaining(descriptors.filter((descriptor) => descriptor.kind === "opr-dem").map((descriptor) => descriptor.url)),
+    );
+    expect(endpointUrls(USGS_D24_MSHR_SOURCE_ID)).toEqual(
+      expect.arrayContaining(descriptors.filter((descriptor) => descriptor.kind === "mshr").map((descriptor) => descriptor.url)),
+    );
+  });
+
+  it("links the shipped world payload to registry source ids without changing runtime payloads", async () => {
+    const registry = await loadSourceRegistry();
+    const world = JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
+    expect(validateWorldSourceRegistryLinkage(world, registry)).toEqual([]);
+    expect(world.attribution).toBe(
+      [OSM_SOURCE_ID, USGS_OUTER_TERRAIN_SOURCE_ID, USGS_D24_OPR_SOURCE_ID]
+        .map((id) => requireSourceRegistryEntry(registry, id).attributionText)
+        .join("; "),
+    );
+
+    const artifactPaths = new Set(registry.entries.flatMap((entry) => entry.generatedArtifacts.map((artifact) => artifact.path)));
+    expect(artifactPaths).toContain("public/data/world.json");
+    expect(artifactPaths).toContain("public/data/world.bin");
+    expect(artifactPaths).toContain(".artifacts/lidar-object-measurements.v1.json");
+    expect(artifactPaths).toContain("src/game/world/measured-canopy-evidence.ts");
+  });
+});

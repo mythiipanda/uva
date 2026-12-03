@@ -8,6 +8,7 @@ How `public/data/world.json` is produced and where the numbers are uncertain.
 - Bbox: `38.020,-78.522,38.052,-78.490` (south,west,north,east), matching the plan's central-plus-extended Grounds extent.
 - Raw Overpass responses live in `data/cache/osm-*.json` plus `manifest.json`. Raw outer 3DEP responses live in `data/cache/usgs-3dep-elevation-*.bsq`. The nine D24 COG tiles live in `data/cache/USGS_OPR_VA_Central_D24_17SQC*.tif` (about 117 MB total) and are not committed. `npm run world:build` reads the cache when present; `npm run world:build -- --fetch` re-fetches OSM through the chunked backoff path (`scripts/lib/overpass.ts`), the outer elevation raster, and the nine D24 tiles. Runtime never fetches terrain. `UVA_OSM_CACHE_DIR` or `--cache-dir=` overrides the cache location.
 - Cache snapshot timestamp: `2026-12-01T18:30Z` (per `manifest.json`). Re-fetching later may shift counts.
+- Machine-readable source, license, redistribution, lineage, and generated-artifact metadata lives in `data/source-registry.json`; `scripts/lib/source-registry.ts` is the typed schema/validator. World build and validation treat the terrain provenance `sourceId` values as registry keys and reject attribution/linkage drift without adding fields to the runtime pack.
 
 ## Output contract
 

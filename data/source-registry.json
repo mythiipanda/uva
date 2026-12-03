@@ -1,0 +1,415 @@
+{
+  "registryVersion": 1,
+  "entries": [
+    {
+      "id": "OPENSTREETMAP_OVERPASS_API",
+      "kind": "upstream",
+      "publisher": "OpenStreetMap contributors",
+      "product": "OpenStreetMap database extract queried through Overpass API mirrors",
+      "endpoints": [
+        {
+          "label": "Primary Overpass mirror configured in scripts/lib/overpass.ts",
+          "url": "https://overpass.private.coffee/api/interpreter"
+        },
+        {
+          "label": "Overpass mirror configured in scripts/lib/overpass.ts",
+          "url": "https://overpass-api.de/api/interpreter"
+        },
+        {
+          "label": "Overpass mirror configured in scripts/lib/overpass.ts",
+          "url": "https://overpass.kumi.systems/api/interpreter"
+        },
+        {
+          "label": "Overpass mirror configured in scripts/lib/overpass.ts",
+          "url": "https://overpass.openstreetmap.fr/api/interpreter"
+        },
+        {
+          "label": "OpenStreetMap copyright and attribution guidance",
+          "url": "https://www.openstreetmap.org/copyright"
+        }
+      ],
+      "license": {
+        "name": "Open Database License (ODbL) 1.0",
+        "url": "https://opendatacommons.org/licenses/odbl/1-0/index.html",
+        "terms": "OpenStreetMap database rights are licensed under ODbL. Public use requires attribution; adapted databases can carry share-alike obligations; produced works must carry a notice reasonably calculated to make users aware of the ODbL source. Because content rights and database rights can vary by jurisdiction and use form, extracted database layers are handled conservatively as ODbL-covered."
+      },
+      "attributionText": "© OpenStreetMap contributors, available under the Open Database License",
+      "redistributionConstraints": [
+        "Preserve OpenStreetMap contributor and ODbL attribution wherever derived map data or produced works are publicly used.",
+        "Before externally redistributing an adapted database rather than a produced work, review ODbL share-alike and notice obligations for that database form.",
+        "Do not remove license notices, obscure provenance, or imply endorsement by OpenStreetMap contributors."
+      ],
+      "acquisition": {
+        "snapshotAt": "2026-12-01T18:30:00Z",
+        "version": "Unversioned live OpenStreetMap database snapshot recorded by the local cache manifest",
+        "method": "Chunked 2x2 bbox Overpass queries for typed datasets over south,west,north,east 38.020,-78.522,38.052,-78.490; responses cached as data/cache/osm-*.json and deduplicated by element type/id."
+      },
+      "coveredDataLayers": [
+        "building footprints and building:part massing elements",
+        "roads and pedestrian circulation ways",
+        "landuse, leisure, natural, and tree features",
+        "water features",
+        "barriers and walls",
+        "transit stops, entrances, points of interest, memorials, artwork, sport, parking, and miscellaneous amenities",
+        "named landmark anchor elements"
+      ],
+      "generatedArtifacts": [
+        {
+          "path": "public/data/world.json",
+          "kind": "diagnostic-json",
+          "committed": true,
+          "role": "Diagnostic world snapshot containing OSM-derived vector geometry, names, tags, and feature classifications."
+        },
+        {
+          "path": "public/data/world.bin",
+          "kind": "runtime-pack",
+          "committed": true,
+          "role": "Runtime binary world pack containing the OSM-derived vector layers in the current packed contract."
+        },
+        {
+          "path": "src/game/world/measured-canopy-evidence.ts",
+          "kind": "generated-module",
+          "committed": true,
+          "role": "Measured canopy evidence joined to OSM tree identifiers; only the 126 selected tree records are present."
+        }
+      ],
+      "confidence": {
+        "level": "high",
+        "notes": "Crowd-sourced geometry and tags are the authoritative current vector base for this project, but completeness and semantics vary by feature. Building heights are mostly inferred rather than measured."
+      },
+      "notes": [
+        "The extraction intentionally omits railways, power lines, street lamps, and several barrier node classes documented in data/pipeline-notes.md.",
+        "BBox-clipped ways and polygons are not topologically cleaned; downstream owners must treat edge artifacts as extraction limitations.",
+        "Only a small minority of buildings carries explicit OSM height tags, so most massing heights remain inference rather than measurement."
+      ]
+    },
+    {
+      "id": "USGS_3DEP_EXPORT_IMAGE_1_3_ARCSECOND",
+      "kind": "upstream",
+      "publisher": "U.S. Geological Survey, National Geospatial Program",
+      "product": "3DEP Bare Earth DEM dynamic ImageServer exportImage service, seamless 1/3 arc-second elevation source",
+      "endpoints": [
+        {
+          "label": "3DEP elevation exportImage service used for the outer terrain lattice",
+          "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage"
+        },
+        {
+          "label": "USGS 3D Elevation Program product and access information",
+          "url": "https://www.usgs.gov/3d-elevation-program"
+        },
+        {
+          "label": "USGS acknowledgment and credit policy",
+          "url": "https://www.usgs.gov/information-policies-and-instructions/acknowledging-or-crediting-usgs"
+        }
+      ],
+      "license": {
+        "name": "US Government public domain",
+        "url": "https://www.usgs.gov/information-policies-and-instructions/acknowledging-or-crediting-usgs",
+        "terms": "USGS states that most USGS information resides in the public domain and asks that proper credit be given. The 3DEP program describes its products as free of charge and without use restrictions. Redistribution should preserve source credit and acquisition context."
+      },
+      "attributionText": "elevation data: USGS National Geospatial Program / 3DEP",
+      "redistributionConstraints": [
+        "Preserve USGS National Geospatial Program / 3DEP credit in derived terrain artifacts and public-facing attribution.",
+        "Do not imply USGS endorsement of derived simulations or measurements.",
+        "Because the dynamic service response is not a fixed-version product, redistribute derived data with acquisition timestamp and processing details rather than presenting it as a stable upstream release."
+      ],
+      "acquisition": {
+        "retrievedAt": "2026-12-01T18:30:00Z",
+        "version": "Dynamic 1/3 arc-second service response; no fixed upstream product version is recorded",
+        "method": "One exportImage BSQ float32 request over the world bounds plus a 30m margin, bilinearly sampled on a 10m local lattice, nodata-filled, origin-shifted, and quantized to decimeters."
+      },
+      "coveredDataLayers": [
+        "outer bare-earth terrain heightfield"
+      ],
+      "generatedArtifacts": [
+        {
+          "path": "public/data/world.json",
+          "kind": "diagnostic-json",
+          "committed": true,
+          "role": "Diagnostic world snapshot containing the outer terrain grid and terrain provenance."
+        },
+        {
+          "path": "public/data/world.bin",
+          "kind": "runtime-pack",
+          "committed": true,
+          "role": "Runtime binary world pack containing quantized outer terrain heights and provenance."
+        }
+      ],
+      "confidence": {
+        "level": "medium",
+        "notes": "Suitable for continuous outer relief at roughly 10m source scale. It is smooth bare-earth elevation and does not represent curbs, retaining-wall steps, stadium seating, or building pads exactly."
+      }
+    },
+    {
+      "id": "USGS_VA_Central_D24_OPR_DEM",
+      "kind": "upstream",
+      "publisher": "U.S. Geological Survey, National Geospatial Program / 3DEP",
+      "product": "VA_Central_D24 / VA_Central_1_D24 OPR hydro-flattened bare-earth DEM, 0.5m GeoTIFF tiles, QL1",
+      "endpoints": [
+        {
+          "label": "OPR DEM tile 17SQC180110",
+          "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/OPR/Projects/VA_Central_D24/VA_Central_1_D24/TIFF/USGS_OPR_VA_Central_D24_17SQC180110.tif"
+        },
+        {
+          "label": "OPR DEM tile 17SQC180120",
+          "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/OPR/Projects/VA_Central_D24/VA_Central_1_D24/TIFF/USGS_OPR_VA_Central_D24_17SQC180120.tif"
+        },
+        {
+          "label": "OPR DEM tile 17SQC180130",
+          "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/OPR/Projects/VA_Central_D24/VA_Central_1_D24/TIFF/USGS_OPR_VA_Central_D24_17SQC180130.tif"
+        },
+        {
+          "label": "OPR DEM tile 17SQC190110",
+          "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/OPR/Projects/VA_Central_D24/VA_Central_1_D24/TIFF/USGS_OPR_VA_Central_D24_17SQC190110.tif"
+        },
+        {
+          "label": "OPR DEM tile 17SQC190120",
+          "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/OPR/Projects/VA_Central_D24/VA_Central_1_D24/TIFF/USGS_OPR_VA_Central_D24_17SQC190120.tif"
+        },
+        {
+          "label": "OPR DEM tile 17SQC190130",
+          "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/OPR/Projects/VA_Central_D24/VA_Central_1_D24/TIFF/USGS_OPR_VA_Central_D24_17SQC190130.tif"
+        },
+        {
+          "label": "OPR DEM tile 17SQC200110",
+          "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/OPR/Projects/VA_Central_D24/VA_Central_1_D24/TIFF/USGS_OPR_VA_Central_D24_17SQC200110.tif"
+        },
+        {
+          "label": "OPR DEM tile 17SQC200120",
+          "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/OPR/Projects/VA_Central_D24/VA_Central_1_D24/TIFF/USGS_OPR_VA_Central_D24_17SQC200120.tif"
+        },
+        {
+          "label": "OPR DEM tile 17SQC200130",
+          "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/OPR/Projects/VA_Central_D24/VA_Central_1_D24/TIFF/USGS_OPR_VA_Central_D24_17SQC200130.tif"
+        },
+        {
+          "label": "USGS 3D Elevation Program product and access information",
+          "url": "https://www.usgs.gov/3d-elevation-program"
+        }
+      ],
+      "license": {
+        "name": "US Government public domain",
+        "url": "https://www.usgs.gov/information-policies-and-instructions/acknowledging-or-crediting-usgs",
+        "terms": "The pipeline records these USGS 3DEP OPR DEM products as US Government public-domain data. USGS requests proper credit. Derived artifacts should preserve product, acquisition, publication, CRS, and processing metadata."
+      },
+      "attributionText": "terrain includes USGS 3DEP VA_Central_D24 lidar-derived bare-earth elevation data; map services and data available from U.S. Geological Survey, National Geospatial Program",
+      "redistributionConstraints": [
+        "Preserve USGS 3DEP and VA_Central_D24 attribution in derived terrain artifacts and public-facing notices.",
+        "Do not imply USGS endorsement of the simulator or of resampled or modeled terrain derivatives.",
+        "Carry forward acquisition, publication, CRS, tile, and resampling metadata so downstream users do not mistake derived 2m terrain for the original 0.5m product."
+      ],
+      "acquisition": {
+        "start": "2025-03-04",
+        "end": "2025-05-11",
+        "publicationDate": "2026-08-12",
+        "version": "VA_Central_1_D24 work unit 301145, quality level QL1",
+        "method": "Nine central 0.5m COG tiles in EPSG:6346/EPSG:5703, pixel-center bilinearly resampled across tile boundaries to the aligned 2m inner local lattice; nearest-valid nodata fill; median outer-overlap bias removed; centimeter quantized."
+      },
+      "coveredDataLayers": [
+        "measured inner bare-earth terrain heightfield",
+        "OPR DEM input to offline normalized surface-height object extraction"
+      ],
+      "generatedArtifacts": [
+        {
+          "path": "public/data/world.json",
+          "kind": "diagnostic-json",
+          "committed": true,
+          "role": "Diagnostic world snapshot containing the measured inner terrain grid and detailed D24 provenance."
+        },
+        {
+          "path": "public/data/world.bin",
+          "kind": "runtime-pack",
+          "committed": true,
+          "role": "Runtime binary world pack containing centimeter-quantized inner terrain heights and provenance."
+        },
+        {
+          "path": ".artifacts/lidar-object-measurements.v1.json",
+          "kind": "offline-artifact",
+          "committed": false,
+          "role": "Offline extraction artifact that uses OPR DEM as the bare-earth reference for height-above-ground measurements when regenerated locally."
+        }
+      ],
+      "confidence": {
+        "level": "high",
+        "notes": "High-quality measured bare-earth input for continuous terrain relief. The integrated artifact is a resampled derivative, not the original raster, and still does not encode hardscape discontinuities exactly."
+      },
+      "notes": [
+        "The central tile set is 17SQC180110, 17SQC180120, 17SQC180130, 17SQC190110, 17SQC190120, 17SQC190130, 17SQC200110, 17SQC200120, and 17SQC200130.",
+        "The current integrated core covers local coordinates [-1000,1000] x [-1000,1000] meters around the Rotunda and has zero nodata samples in the documented bake."
+      ]
+    },
+    {
+      "id": "USGS_VA_Central_D24_MSHR",
+      "kind": "upstream",
+      "publisher": "U.S. Geological Survey, National Geospatial Program / 3DEP",
+      "product": "VA_Central_D24 / VA_Central_1_D24 contractor-provided Maximum Surface Height Raster, 1m GeoTIFF tiles",
+      "endpoints": [
+        {
+          "label": "MSHR tile 17SQC180110",
+          "url": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/metadata/VA_Central_D24/VA_Central_1_D24/spatial_metadata/contractor_provided/maximum_surface_height_rasters/17SQC180110.tif"
+        },
+        {
+          "label": "MSHR tile 17SQC180120",
+          "url": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/metadata/VA_Central_D24/VA_Central_1_D24/spatial_metadata/contractor_provided/maximum_surface_height_rasters/17SQC180120.tif"
+        },
+        {
+          "label": "MSHR tile 17SQC180130",
+          "url": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/metadata/VA_Central_D24/VA_Central_1_D24/spatial_metadata/contractor_provided/maximum_surface_height_rasters/17SQC180130.tif"
+        },
+        {
+          "label": "MSHR tile 17SQC190110",
+          "url": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/metadata/VA_Central_D24/VA_Central_1_D24/spatial_metadata/contractor_provided/maximum_surface_height_rasters/17SQC190110.tif"
+        },
+        {
+          "label": "MSHR tile 17SQC190120",
+          "url": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/metadata/VA_Central_D24/VA_Central_1_D24/spatial_metadata/contractor_provided/maximum_surface_height_rasters/17SQC190120.tif"
+        },
+        {
+          "label": "MSHR tile 17SQC190130",
+          "url": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/metadata/VA_Central_D24/VA_Central_1_D24/spatial_metadata/contractor_provided/maximum_surface_height_rasters/17SQC190130.tif"
+        },
+        {
+          "label": "MSHR tile 17SQC200110",
+          "url": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/metadata/VA_Central_D24/VA_Central_1_D24/spatial_metadata/contractor_provided/maximum_surface_height_rasters/17SQC200110.tif"
+        },
+        {
+          "label": "MSHR tile 17SQC200120",
+          "url": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/metadata/VA_Central_D24/VA_Central_1_D24/spatial_metadata/contractor_provided/maximum_surface_height_rasters/17SQC200120.tif"
+        },
+        {
+          "label": "MSHR tile 17SQC200130",
+          "url": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/metadata/VA_Central_D24/VA_Central_1_D24/spatial_metadata/contractor_provided/maximum_surface_height_rasters/17SQC200130.tif"
+        },
+        {
+          "label": "USGS 3D Elevation Program product and access information",
+          "url": "https://www.usgs.gov/3d-elevation-program"
+        }
+      ],
+      "license": {
+        "name": "USGS 3DEP unrestricted product terms; product-level copyright ownership not separately audited",
+        "url": "https://www.usgs.gov/3d-elevation-program",
+        "terms": "USGS describes 3DEP products as free of charge and without use restrictions, and most USGS information as public domain with requested credit. Because these are contractor-provided spatial-metadata rasters, this repository has not independently audited a product-specific rights statement beyond the USGS distribution terms."
+      },
+      "attributionText": "Measured object-height candidates derived from U.S. Geological Survey 3DEP VA_Central_D24 lidar products (acquired March-May 2025), including OPR bare-earth DEM and maximum-surface-height raster products. Modified by raster alignment, raster differencing, object extraction, quantization, and compression. Not endorsed by USGS.",
+      "redistributionConstraints": [
+        "Preserve USGS attribution and the contractor-provided product caveat in downstream measured-object artifacts.",
+        "Before external bulk redistribution of MSHR-derived products, verify whether any product-specific contractor rights or credit requirements apply beyond the general USGS 3DEP terms.",
+        "Do not present maximum-surface-height measurements as semantic roof, vegetation, or object classifications without the extraction caveats."
+      ],
+      "acquisition": {
+        "start": "2025-03-04",
+        "end": "2025-05-11",
+        "version": "VA_Central_1_D24 contractor-provided spatial metadata raster set",
+        "method": "Nine central 1m MSHR GeoTIFF tiles aligned with exact 2x2 block-mean OPR DEM aggregation to produce height-above-ground evidence."
+      },
+      "coveredDataLayers": [
+        "maximum surface height raster input",
+        "normalized height-above-ground input for measured building evidence",
+        "normalized height-above-ground input for unclassified tree canopy candidates"
+      ],
+      "generatedArtifacts": [
+        {
+          "path": ".artifacts/lidar-object-measurements.v1.json",
+          "kind": "offline-artifact",
+          "committed": false,
+          "role": "Offline extraction artifact containing measured building records, canopy candidates, raster diagnostics, and source-product provenance when regenerated locally."
+        },
+        {
+          "path": "src/game/world/measured-canopy-evidence.ts",
+          "kind": "generated-module",
+          "committed": true,
+          "role": "Committed integration module containing the selected high-confidence canopy measurements derived through the offline artifact."
+        }
+      ],
+      "confidence": {
+        "level": "medium",
+        "notes": "Useful measured evidence, but it is a maximum surface raster rather than a semantic object classification. Tree overhang, vertical walls, roof equipment, adjacent structures, and rasterization artifacts can affect values."
+      }
+    },
+    {
+      "id": "UVA_LIDAR_OBJECT_MEASUREMENTS_V1",
+      "kind": "derived",
+      "publisher": "UVA Simulator offline data pipeline",
+      "product": "lidar-object-measurements artifactVersion 1 generated by scripts/extract-lidar-objects.ts",
+      "endpoints": [],
+      "license": {
+        "name": "Composite derived evidence; no independent upstream license grant",
+        "terms": "This artifact is generated from USGS VA_Central_D24 OPR DEM and MSHR products plus OSM building and tree geometry. It has no independent upstream license. Downstream use must preserve applicable USGS credit and evaluate ODbL obligations for OSM-derived identifiers and geometry."
+      },
+      "attributionText": "Measured object-height candidates derived from U.S. Geological Survey 3DEP VA_Central_D24 lidar products (acquired March-May 2025), including OPR bare-earth DEM and maximum-surface-height raster products. Modified by raster alignment, raster differencing, object extraction, quantization, and compression. Not endorsed by USGS.",
+      "redistributionConstraints": [
+        "Preserve the embedded source-product provenance list, attribution, extraction method, and validation diagnostics in downstream copies or derivatives.",
+        "Treat building records as statistical evidence and tree records as unclassified canopy-maximum candidates, not confirmed semantic objects.",
+        "Assess ODbL database obligations before externally redistributing records joined to OSM building or tree identifiers."
+      ],
+      "acquisition": {
+        "version": "artifactVersion 1; generator uva-lidar-extract/0.1.0",
+        "method": "Deterministic offline extraction: decode OPR DEM and MSHR, aggregate OPR by exact 2x2 means, compute height above ground, mosaic the central tiles, measure eroded OSM building footprints, extract bounded canopy maxima outside buffered building masks, and match canopy candidates one-to-one to nearby OSM trees."
+      },
+      "coveredDataLayers": [
+        "measured building height evidence and confidence classifications",
+        "unclassified tree canopy maximum candidates and OSM tree matches",
+        "raster mosaic diagnostics and extraction validation"
+      ],
+      "generatedArtifacts": [
+        {
+          "path": ".artifacts/lidar-object-measurements.v1.json",
+          "kind": "offline-artifact",
+          "committed": false,
+          "role": "Canonical local offline extraction artifact; intentionally not committed because it is regenerable and potentially large."
+        }
+      ],
+      "derivedFromSourceIds": [
+        "USGS_VA_Central_D24_OPR_DEM",
+        "USGS_VA_Central_D24_MSHR",
+        "OPENSTREETMAP_OVERPASS_API"
+      ],
+      "confidence": {
+        "level": "medium",
+        "notes": "Deterministic and provenance-rich, but still first-pass evidence. Known gaps include no roof-form classification, no road/water masks for tree extraction, no automated complex-roofplate splitting, and possible residual local-to-UTM rotational misalignment."
+      }
+    },
+    {
+      "id": "UVA_MEASURED_CANOPY_EVIDENCE_V1",
+      "kind": "derived",
+      "publisher": "UVA Simulator offline data pipeline",
+      "product": "High-confidence measured canopy evidence module joined one-to-one to shipped OSM tree identifiers",
+      "endpoints": [],
+      "license": {
+        "name": "Composite derived evidence; no independent upstream license grant",
+        "terms": "This module is generated from the lidar-object measurement artifact and shipped OSM-derived world tree identifiers. It has no independent upstream license. Downstream use must preserve USGS credit and evaluate ODbL obligations for OSM identifiers and any OSM-derived geometry."
+      },
+      "attributionText": "Measured canopy evidence derived from U.S. Geological Survey 3DEP VA_Central_D24 lidar products and OpenStreetMap tree identities; OpenStreetMap data © OpenStreetMap contributors under ODbL. Not endorsed by USGS or OpenStreetMap contributors.",
+      "redistributionConstraints": [
+        "Preserve both USGS lidar-product credit and OpenStreetMap/ODbL attribution when redistributing the joined measurements.",
+        "Preserve the integration rule and confidence semantics; the module is a bounded set of high-confidence one-to-one matches, not a complete tree inventory.",
+        "Do not use the evidence to delete or demote unmatched OSM trees without a separate integration decision."
+      ],
+      "acquisition": {
+        "version": "sourceArtifactSha256 9bf233ed6926d3d227703f2270930df9597cfe441bd2a47f94510d8e76f3b075; artifactInputWorldSha256 2dc94b1103c9a15b7a6b4311b15109abc3a26d102de1a411aa838fa19af66a93",
+        "method": "Select only high-confidence one-to-one OSM tree matches present in the shipped world; exclude unmatched canopy candidates; quantize positions and measurements to centimeters."
+      },
+      "coveredDataLayers": [
+        "tree height measurements for 126 matched OSM trees",
+        "tree crown radius measurements for 126 matched OSM trees",
+        "limited measured tree position corrections for close high-confidence matches"
+      ],
+      "generatedArtifacts": [
+        {
+          "path": "src/game/world/measured-canopy-evidence.ts",
+          "kind": "generated-module",
+          "committed": true,
+          "role": "Committed runtime evidence module generated by scripts/generate-measured-canopy-evidence.ts."
+        }
+      ],
+      "derivedFromSourceIds": [
+        "UVA_LIDAR_OBJECT_MEASUREMENTS_V1",
+        "OPENSTREETMAP_OVERPASS_API"
+      ],
+      "confidence": {
+        "level": "high",
+        "notes": "The integrated records are high-confidence deterministic matches fully joined to shipped OSM trees, but they cover only 126 trees and are not a complete canopy survey."
+      }
+    }
+  ]
+}

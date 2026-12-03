@@ -1,13 +1,21 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { acquireUsgsTerrain, USGS_3DEP_ATTRIBUTION } from "./lib/elevation";
-import { acquireUsgsD24InnerTerrain, D24_ATTRIBUTION, hashHeightArray, INNER_TERRAIN_GENERATOR_VERSION } from "./lib/inner-terrain";
+import { acquireUsgsTerrain } from "./lib/elevation";
+import { acquireUsgsD24InnerTerrain, hashHeightArray, INNER_TERRAIN_GENERATOR_VERSION } from "./lib/inner-terrain";
 import { REQUIRED_LANDMARK_IDS } from "./lib/landmarks";
 import type { OsmElement } from "./lib/osm";
 import { DATASETS, loadDataset } from "./lib/overpass";
 import { buildWorldSnapshot } from "./lib/world-build";
 import { encodeWorldPack } from "./lib/world-pack";
 import { countCirculationFeatures, validateWorldSnapshot } from "./lib/world-schema";
+import {
+  loadSourceRegistry,
+  OSM_SOURCE_ID,
+  requireSourceRegistryEntry,
+  USGS_D24_OPR_SOURCE_ID,
+  USGS_OUTER_TERRAIN_SOURCE_ID,
+  validateWorldSourceRegistryLinkage,
+} from "./lib/source-registry";
 
 function parseArgs(argv: string[]): { cacheDir: string; outPath: string; packPath: string; forceFetch: boolean } {
   let cacheDir = path.join(process.cwd(), "data", "cache");
@@ -59,6 +67,10 @@ async function main(): Promise<void> {
     cacheDir,
     forceFetch,
   });
+  const sourceRegistry = await loadSourceRegistry();
+  const osmSource = requireSourceRegistryEntry(sourceRegistry, OSM_SOURCE_ID);
+  const outerTerrainSource = requireSourceRegistryEntry(sourceRegistry, USGS_OUTER_TERRAIN_SOURCE_ID);
+  const innerTerrainSource = requireSourceRegistryEntry(sourceRegistry, USGS_D24_OPR_SOURCE_ID);
   world.schemaVersion = 2;
   world.terrain = {
     ...terrainResult.terrain,
@@ -74,7 +86,7 @@ async function main(): Promise<void> {
         sourceCellSizeMeters: 10,
         processing: "dynamic 1/3 arc-second USGS 3DEP exportImage BSQ resampled to the 10m outer local lattice; nodata filled by nearest-valid flood fill; quantized to decimeters relative to the Rotunda origin",
         license: "US Government public domain",
-        attribution: USGS_3DEP_ATTRIBUTION,
+        attribution: outerTerrainSource.attributionText,
         tiles: [
           {
             tile: "outer-export-image-window",
@@ -114,7 +126,7 @@ async function main(): Promise<void> {
       },
     },
   };
-  world.attribution = `${world.attribution}; ${USGS_3DEP_ATTRIBUTION}; ${D24_ATTRIBUTION}`;
+  world.attribution = [osmSource, outerTerrainSource, innerTerrainSource].map((source) => source.attributionText).join("; ");
 
   const errors = validateWorldSnapshot(world, {
     requiredLandmarks: REQUIRED_LANDMARK_IDS,
@@ -123,6 +135,7 @@ async function main(): Promise<void> {
     requireMeasuredInnerTerrain: true,
     requireCirculationSemantics: true,
   });
+  errors.push(...validateWorldSourceRegistryLinkage(world, sourceRegistry));
   if (errors.length) {
     console.error(errors.join("\n"));
     throw new Error(`world snapshot failed validation with ${errors.length} error(s)`);

@@ -4,6 +4,7 @@ import { decodeWorldPack } from "../src/game/world/pack";
 import { sampleTerrainHeight } from "./lib/elevation";
 import { REQUIRED_LANDMARK_IDS } from "./lib/landmarks";
 import { countCirculationFeatures, validateWorldSnapshot } from "./lib/world-schema";
+import { loadSourceRegistry, validateWorldSourceRegistryLinkage } from "./lib/source-registry";
 
 async function main(): Promise<void> {
   const file = path.join(process.cwd(), "public", "data", "world.bin");
@@ -15,6 +16,7 @@ async function main(): Promise<void> {
     requireMeasuredInnerTerrain: true,
     requireCirculationSemantics: true,
   });
+  errors.push(...validateWorldSourceRegistryLinkage(world, await loadSourceRegistry()));
   if (errors.length) {
     console.error(errors.join("\n"));
     process.exitCode = 1;
