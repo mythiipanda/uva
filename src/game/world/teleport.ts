@@ -105,6 +105,11 @@ interface VistaComposition {
   aimZ: number;
 }
 
+interface NonVisualMassingComposition {
+  occlusionSeverity: number;
+  visibleUpperWidth: number;
+}
+
 const PLAYER_RADIUS = DEFAULT_TUNING.radius;
 const PLAYER_HEIGHT = DEFAULT_TUNING.height;
 const ARRIVAL_RADIUS = PLAYER_RADIUS + 0.24;
@@ -124,6 +129,11 @@ const FOREGROUND_COMPOSITION_HALF_ANGLE = 32 * Math.PI / 180;
 const FOREGROUND_MASSING_RANGE = 42;
 const FOREGROUND_MASSING_WIDTH_REFERENCE_ANGLE = 22 * Math.PI / 180;
 const FOREGROUND_ARTICULATED_MASSING_SCALE = 0.65;
+const NON_VISUAL_FOREGROUND_OCCLUSION_SCORE_PENALTY = 30;
+const NON_VISUAL_UPPER_SURFACE_VISIBILITY_SCORE_REWARD = 6;
+const NON_VISUAL_SUPPORT_STACK_TOLERANCE = 0.35;
+const NON_VISUAL_SUPPORT_MINIMUM_HEIGHT_GAIN = 0.2;
+const NON_VISUAL_OCCLUSION_MINIMUM_WIDTH = 1.5 * Math.PI / 180;
 const ROAD_FOREGROUND_SAMPLE_DISTANCES = [2, 4, 6, 9, 12, 16, 20];
 const SCENIC_VISTA_MINIMUM_LANDMARK_RADIUS = 100;
 const SCENIC_VISTA_DIRECTION_STEPS = 24;
@@ -228,6 +238,52 @@ function insideArea(area: AreaInfo, x: number, z: number): boolean {
     if (pointInPolygon(x, z, hole)) return false;
   }
   return true;
+}
+
+function segmentsIntersect(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  cx: number,
+  cz: number,
+  dx: number,
+  dz: number,
+): boolean {
+  const abx = bx - ax;
+  const abz = bz - az;
+  const cdx = dx - cx;
+  const cdz = dz - cz;
+  const denominator = abx * cdz - abz * cdx;
+  if (Math.abs(denominator) < 1e-9) return false;
+  const acx = cx - ax;
+  const acz = cz - az;
+  const t = (acx * cdz - acz * cdx) / denominator;
+  const u = (acx * abz - acz * abx) / denominator;
+  return t >= -1e-8 && t <= 1 + 1e-8 && u >= -1e-8 && u <= 1 + 1e-8;
+}
+
+function ringsOverlap(a: readonly Vec2[], b: readonly Vec2[]): boolean {
+  if (a.some(([x, z]) => pointInPolygon(x, z, b))) return true;
+  if (b.some(([x, z]) => pointInPolygon(x, z, a))) return true;
+  for (let i = 0; i < a.length; i += 1) {
+    const a0 = a[i]!;
+    const a1 = a[(i + 1) % a.length]!;
+    for (let j = 0; j < b.length; j += 1) {
+      const b0 = b[j]!;
+      const b1 = b[(j + 1) % b.length]!;
+      if (segmentsIntersect(a0[0], a0[1], a1[0], a1[1], b0[0], b0[1], b1[0], b1[1])) return true;
+    }
+  }
+  return false;
+}
+
+function massingStacksAbove(upper: MassingVolume, lower: MassingVolume): boolean {
+  return upper !== lower &&
+    upper.topY > lower.topY + NON_VISUAL_SUPPORT_MINIMUM_HEIGHT_GAIN &&
+    upper.bottomY > lower.bottomY &&
+    upper.bottomY <= lower.topY + NON_VISUAL_SUPPORT_STACK_TOLERANCE &&
+    ringsOverlap(upper.points, lower.points);
 }
 
 export function createTeleportPlanner(world: WorldSnapshot, collision: WorldCollisionSystem): TeleportPlanner {
@@ -617,7 +673,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     return encroachment * encroachment * 1.5;
   };
 
-  const forwardMassingOverlapWidth = (x: number, z: number, ux: number, uz: number, points: readonly Vec2[]): number => {
+  const forwardMassingAngularRange = (x: number, z: number, ux: number, uz: number, points: readonly Vec2[]): [number, number] | null => {
     const minimumAlong = 0.5;
     let minimumAngle = Infinity;
     let maximumAngle = -Infinity;
@@ -641,8 +697,14 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
       const t = (minimumAlong - a.along) / (b.along - a.along);
       include(minimumAlong, a.lateral + (b.lateral - a.lateral) * t);
     }
-    if (!Number.isFinite(minimumAngle) || !Number.isFinite(maximumAngle)) return 0;
-    return Math.max(0, Math.min(maximumAngle, FOREGROUND_COMPOSITION_HALF_ANGLE) - Math.max(minimumAngle, -FOREGROUND_COMPOSITION_HALF_ANGLE));
+    if (!Number.isFinite(minimumAngle) || !Number.isFinite(maximumAngle)) return null;
+    return [minimumAngle, maximumAngle];
+  };
+
+  const forwardMassingOverlapWidth = (x: number, z: number, ux: number, uz: number, points: readonly Vec2[]): number => {
+    const range = forwardMassingAngularRange(x, z, ux, uz, points);
+    if (!range) return 0;
+    return Math.max(0, Math.min(range[1], FOREGROUND_COMPOSITION_HALF_ANGLE) - Math.max(range[0], -FOREGROUND_COMPOSITION_HALF_ANGLE));
   };
 
   const foregroundMassingSeverity = (
@@ -699,6 +761,129 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     }
     if (maxSeverity === 0) return 0;
     return Math.min(1.6, maxSeverity + (totalSeverity - maxSeverity) * 0.35);
+  };
+
+  const nonVisualMassingComposition = (
+    x: number,
+    z: number,
+    groundY: number,
+    aimX: number,
+    aimZ: number,
+    targetMassing: TargetMassing,
+  ): NonVisualMassingComposition => {
+    const viewX = aimX - x;
+    const viewZ = aimZ - z;
+    const viewDistance = Math.hypot(viewX, viewZ);
+    if (viewDistance < 1) return { occlusionSeverity: 0, visibleUpperWidth: 0 };
+    const ux = viewX / viewDistance;
+    const uz = viewZ / viewDistance;
+    const projections = targetMassing.shapes.map((volume) => {
+      const range = forwardMassingAngularRange(x, z, ux, uz, volume.points);
+      const width = range
+        ? Math.max(0, Math.min(range[1], FOREGROUND_COMPOSITION_HALF_ANGLE) - Math.max(range[0], -FOREGROUND_COMPOSITION_HALF_ANGLE))
+        : 0;
+      return {
+        volume,
+        range,
+        width,
+        clearance: polygonDistance(x, z, volume.points, volume.holes),
+      };
+    });
+    const upperProjections = projections.filter((projection) =>
+      !targetMassing.shapes.some((other) => massingStacksAbove(other, projection.volume))
+    );
+    const lowerProjections = projections.filter((projection) =>
+      targetMassing.shapes.some((other) => massingStacksAbove(other, projection.volume))
+    );
+    const mergedIntervalWidth = (intervals: [number, number][]): number => {
+      if (intervals.length === 0) return 0;
+      intervals.sort((a, b) => a[0] - b[0]);
+      let width = 0;
+      let intervalStart = intervals[0]![0];
+      let intervalEnd = intervals[0]![1];
+      for (let i = 1; i < intervals.length; i += 1) {
+        const [start, end] = intervals[i]!;
+        if (start <= intervalEnd + 1e-9) {
+          intervalEnd = Math.max(intervalEnd, end);
+        } else {
+          width += intervalEnd - intervalStart;
+          intervalStart = start;
+          intervalEnd = end;
+        }
+      }
+      return width + intervalEnd - intervalStart;
+    };
+    const severities: number[] = [];
+    const lowerSeverities: number[] = [];
+    let visibleUpperWidth = 0;
+
+    for (const lower of lowerProjections) {
+      if (!lower.range) continue;
+      const overlapIntervals: [number, number][] = [];
+      for (const upper of upperProjections) {
+        if (!upper.range || !massingStacksAbove(upper.volume, lower.volume)) continue;
+        const overlapStart = Math.max(upper.range[0], lower.range[0], -FOREGROUND_COMPOSITION_HALF_ANGLE);
+        const overlapEnd = Math.min(upper.range[1], lower.range[1], FOREGROUND_COMPOSITION_HALF_ANGLE);
+        if (overlapEnd - overlapStart >= NON_VISUAL_OCCLUSION_MINIMUM_WIDTH) overlapIntervals.push([overlapStart, overlapEnd]);
+      }
+      const overlapWidth = mergedIntervalWidth(overlapIntervals);
+      if (overlapWidth < NON_VISUAL_OCCLUSION_MINIMUM_WIDTH) continue;
+      const riseAboveGround = lower.volume.topY - groundY;
+      const riseFactor = clamp((riseAboveGround + 0.15) / 1.25, 0.15, 1);
+      const proximity = clamp(1.05 - lower.clearance / FOREGROUND_MASSING_RANGE, 0.25, 1);
+      const severity = clamp(overlapWidth / FOREGROUND_MASSING_WIDTH_REFERENCE_ANGLE, 0, 1.45) * proximity * riseFactor;
+      if (severity > 0) lowerSeverities.push(severity);
+    }
+
+    for (const upper of upperProjections) {
+      if (!upper.range || upper.width < NON_VISUAL_OCCLUSION_MINIMUM_WIDTH) continue;
+      const intervals: [number, number][] = [];
+      let proximityWeight = 0;
+      let proximityWeightedWidth = 0;
+      let reliefWeight = 0;
+      let reliefWeightedWidth = 0;
+      for (const lower of projections) {
+        if (lower === upper || !lower.range) continue;
+        if (!massingStacksAbove(upper.volume, lower.volume)) continue;
+        if (lower.clearance >= upper.clearance - 0.05) continue;
+        const overlapStart = Math.max(upper.range[0], lower.range[0], -FOREGROUND_COMPOSITION_HALF_ANGLE);
+        const overlapEnd = Math.min(upper.range[1], lower.range[1], FOREGROUND_COMPOSITION_HALF_ANGLE);
+        const overlapWidth = overlapEnd - overlapStart;
+        if (overlapWidth < NON_VISUAL_OCCLUSION_MINIMUM_WIDTH) continue;
+        intervals.push([overlapStart, overlapEnd]);
+        const proximity = clamp(1.05 - lower.clearance / FOREGROUND_MASSING_RANGE, 0.25, 1);
+        const relief = clamp((upper.volume.topY - lower.volume.topY) / 2.5, 0.3, 1);
+        proximityWeightedWidth += proximity * overlapWidth;
+        proximityWeight += overlapWidth;
+        reliefWeightedWidth += relief * overlapWidth;
+        reliefWeight += overlapWidth;
+      }
+
+      const occludedWidth = mergedIntervalWidth(intervals);
+      visibleUpperWidth += Math.max(0, upper.width - occludedWidth);
+      if (occludedWidth < NON_VISUAL_OCCLUSION_MINIMUM_WIDTH || proximityWeight === 0 || reliefWeight === 0) continue;
+      const severity =
+        clamp(occludedWidth / FOREGROUND_MASSING_WIDTH_REFERENCE_ANGLE, 0, 1.45) *
+        (proximityWeightedWidth / proximityWeight) *
+        (reliefWeightedWidth / reliefWeight);
+      if (severity > 0) severities.push(severity);
+    }
+
+    const combineSeverity = (values: readonly number[]): number => {
+      if (values.length === 0) return 0;
+      const maxSeverity = Math.max(...values);
+      const totalSeverity = values.reduce((sum, severity) => sum + severity, 0);
+      return Math.min(1.6, maxSeverity + (totalSeverity - maxSeverity) * 0.35);
+    };
+    const upperOcclusionSeverity = combineSeverity(severities);
+    const lowerForegroundSeverity = combineSeverity(lowerSeverities);
+    return {
+      occlusionSeverity: Math.min(
+        1.6,
+        Math.max(upperOcclusionSeverity, lowerForegroundSeverity) + Math.min(upperOcclusionSeverity, lowerForegroundSeverity) * 0.35,
+      ),
+      visibleUpperWidth,
+    };
   };
 
   const roadForegroundSeverity = (x: number, z: number, aimX: number, aimZ: number): number => {
@@ -1080,10 +1265,18 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
       const roadSeverity = targetMassing && !targetMassing.visual && !scenicVista
         ? roadForegroundSeverity(candidate.x, candidate.z, candidateAimX, candidateAimZ)
         : 0;
+      const nonVisualComposition = targetMassing && !targetMassing.visual && !scenicVista
+        ? nonVisualMassingComposition(candidate.x, candidate.z, assessment.groundY, candidateAimX, candidateAimZ, targetMassing)
+        : null;
+      const nonVisualVisibilityReward = nonVisualComposition
+        ? clamp(nonVisualComposition.visibleUpperWidth / FOREGROUND_MASSING_WIDTH_REFERENCE_ANGLE, 0, 1) * NON_VISUAL_UPPER_SURFACE_VISIBILITY_SCORE_REWARD
+        : 0;
       const compositionPenalty =
         canopySeverity * CANOPY_COMPOSITION_SCORE_PENALTY +
         massingSeverity * FOREGROUND_MASSING_SCORE_PENALTY +
         roadSeverity * ROAD_FOREGROUND_SCORE_PENALTY +
+        (nonVisualComposition?.occlusionSeverity ?? 0) * NON_VISUAL_FOREGROUND_OCCLUSION_SCORE_PENALTY -
+        nonVisualVisibilityReward +
         (vista?.score ?? 0);
       const score = scoreCandidate(candidate, targetX, targetZ, hints, targetMassing, primaryDirection, centralViewSeverity, framingPenalty, compositionPenalty, scenicVista ? landmark.radius : 0);
       if (score < bestScore) {

@@ -150,7 +150,7 @@ describe("teleport planner", () => {
       "shannon-library": { facadeClearance: { min: 40, max: 55 }, front: shannonFront, tolerance: 18 },
       rotunda: { min: 55, max: 70, front: [axis.dx, axis.dz], tolerance: 15 },
       "old-cabell-hall": { min: 50, max: 65, front: [-axis.dx, -axis.dz], tolerance: 18 },
-      "beta-bridge": { min: 2, max: 14 },
+      "beta-bridge": { min: 2, max: 16 },
       "newcomb-hall": { facadeClearance: { min: 20, max: 45 }, front: newcombFront, tolerance: 25 },
       "scott-stadium": { min: 145, max: 160, front: scottPrimary, tolerance: 18 },
       "john-paul-jones-arena": { min: 115, max: 135, front: arenaPrimary, tolerance: 18 },
@@ -394,9 +394,12 @@ describe("teleport planner", () => {
 
     expect(destination).not.toBeNull();
     if (!destination) return;
-    const layout = createBetaBridgeLayout(createTerrainSampler(world.terrain));
+    const terrain = createTerrainSampler(world.terrain);
+    const layout = createBetaBridgeLayout(terrain);
     const [, localV] = betaBridgeWorldToLocal(layout, destination.x, destination.z);
     expect(Math.abs(localV - BETA_BRIDGE_ROAD_CENTER_OFFSET)).toBeGreaterThan(3);
+    expect(Math.abs(localV)).toBeGreaterThanOrEqual(layout.halfWidth * 0.9);
+    expect(destination.groundY).toBeGreaterThanOrEqual(layout.deckTopY - 0.4);
   });
 
   it("keeps Scott Stadium's arrival clear of the video-board foreground massing", () => {
