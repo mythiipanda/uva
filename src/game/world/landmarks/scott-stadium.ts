@@ -52,6 +52,19 @@ const SCREEN_BLACK = 0x070a0f;
 const FIELD_GREEN = 0x4f873d;
 const VOMITORY_DARK = 0x101720;
 const VIDEOBOARD_BACK = 0x151c24;
+const BRICKYARD_PAVER = 0xa66a4d;
+const VIDEOBOARD_WIDTH = 38.1;
+const VIDEOBOARD_HEIGHT = 16.5;
+const HILL_ACCESS = {
+  railV: 96.85,
+  startU: -40,
+  endU: 40,
+  gateWidth: 3.3,
+  gateCenters: [-28, -14, 0, 14, 28],
+  baseY: 6.18,
+  railMidY: 6.73,
+  railTopY: 7.22,
+} as const;
 const VOMITORY_DEGREES = [180, 208, 236, 264, 276, 304, 332, 360] as const;
 const GATE_DEGREES = [150, 178, 206, 234, 270, 306, 334, 362, 390] as const;
 
@@ -180,10 +193,51 @@ function addHillAndBrickyard(solid: GeometrySink): void {
     }
   }
 
-  pushPlanBox(solid, FRAME, 0, 105, 82, 18, 5.92, 6.18, 0x8f3f31);
+  pushPlanBox(solid, FRAME, 0, 105, 82, 18, 5.92, 6.18, BRICKYARD_PAVER);
   pushPlanBox(solid, FRAME, 0, 105, 84, 19, 5.82, 5.94, PLAZA);
-  for (const u of [-30, -15, 0, 15, 30]) {
-    pushPlanBox(solid, FRAME, u, 105, 0.18, 17.4, 6.19, 6.24, BRICK_DARK);
+  for (const u of [-37.5, -30, -22.5, -15, -7.5, 0, 7.5, 15, 22.5, 30, 37.5]) {
+    pushPlanBox(solid, FRAME, u, 105, 0.14, 17.4, 6.19, 6.235, BRICK_DARK);
+  }
+  for (const v of [99, 102, 105, 108, 111]) {
+    pushPlanBox(solid, FRAME, 0, v, 81.5, 0.14, 6.19, 6.235, BRICK_DARK);
+  }
+}
+
+function hillRailSpans(): Array<readonly [number, number]> {
+  const spans: Array<readonly [number, number]> = [];
+  let cursor = HILL_ACCESS.startU;
+  for (const center of HILL_ACCESS.gateCenters) {
+    const openStart = center - HILL_ACCESS.gateWidth / 2;
+    if (openStart > cursor + 0.4) spans.push([cursor, openStart]);
+    cursor = center + HILL_ACCESS.gateWidth / 2;
+  }
+  if (HILL_ACCESS.endU > cursor + 0.4) spans.push([cursor, HILL_ACCESS.endU]);
+  return spans;
+}
+
+function addHillAccessRails(solid: GeometrySink): void {
+  for (const [u0, u1] of hillRailSpans()) {
+    pushBeam(FRAME, solid, u0, HILL_ACCESS.railV, HILL_ACCESS.railTopY, u1, HILL_ACCESS.railV, HILL_ACCESS.railTopY, 0.11, TRIM_WHITE);
+    pushBeam(FRAME, solid, u0, HILL_ACCESS.railV, HILL_ACCESS.railMidY, u1, HILL_ACCESS.railV, HILL_ACCESS.railMidY, 0.085, TRIM_WHITE);
+    const length = u1 - u0;
+    const interiorPosts = Math.max(1, Math.ceil(length / 4));
+    for (let i = 1; i <= interiorPosts; i += 1) {
+      const u = u0 + (length * i) / (interiorPosts + 1);
+      pushPlanBox(solid, FRAME, u, HILL_ACCESS.railV, 0.13, 0.13, HILL_ACCESS.baseY, HILL_ACCESS.railTopY, TRIM_WHITE);
+    }
+  }
+
+  const pierUs = [
+    HILL_ACCESS.startU,
+    ...HILL_ACCESS.gateCenters.flatMap((center) => [
+      center - HILL_ACCESS.gateWidth / 2,
+      center + HILL_ACCESS.gateWidth / 2,
+    ]),
+    HILL_ACCESS.endU,
+  ];
+  for (const u of pierUs) {
+    pushPlanBox(solid, FRAME, u, HILL_ACCESS.railV, 0.62, 0.62, 5.98, HILL_ACCESS.railTopY, BRICK_DARK);
+    pushPlanBox(solid, FRAME, u, HILL_ACCESS.railV, 0.76, 0.76, HILL_ACCESS.railTopY, 7.43, TRIM_WHITE);
   }
 }
 
@@ -453,19 +507,20 @@ function addPergola(solid: GeometrySink): void {
       const u = -66.5 + (133 * i) / (row.count - 1);
       const v = row.v + 0.0028 * u * u;
       const [x, z] = planPoint(FRAME, u, v);
-      pushPlanBox(solid, FRAME, u, v, 0.74, 0.74, 6.14, 11.48, BRICK);
+      pushPlanBox(solid, FRAME, u, v, 0.92, 0.92, 6.04, 6.34, COLUMN_WHITE);
+      pushPlanBox(solid, FRAME, u, v, 0.74, 0.74, 6.34, 11.48, COLUMN_WHITE);
       pushPlanBox(solid, FRAME, u, v, 0.96, 0.96, 11.48, 11.78, TRIM_WHITE);
       columns.push({ u, v, x, z });
     }
     allColumns.push(columns);
     for (let i = 0; i + 1 < columns.length; i += 1) {
-      pushBeamBetween(solid, [columns[i]!.x, 11.72, columns[i]!.z], [columns[i + 1]!.x, 11.72, columns[i + 1]!.z], 0.32, COLUMN_WHITE);
+      pushBeamBetween(solid, [columns[i]!.x, 11.72, columns[i]!.z], [columns[i + 1]!.x, 11.72, columns[i + 1]!.z], 0.36, COLUMN_WHITE);
     }
   }
   for (let i = 0; i < allColumns[0]!.length; i += 1) {
     const inner = allColumns[0]![i]!;
     const outer = allColumns[1]![i]!;
-    pushBeamBetween(solid, [inner.x, 11.92, inner.z], [outer.x, 11.92, outer.z], 0.24, COLUMN_WHITE);
+    pushBeamBetween(solid, [inner.x, 11.92, inner.z], [outer.x, 11.92, outer.z], 0.28, COLUMN_WHITE);
     if (i % 2 === 0) {
       const [tailX, tailZ] = planPoint(FRAME, inner.u, inner.v - 2.4);
       pushBeamBetween(solid, [inner.x, 11.88, inner.z], [tailX, 11.88, tailZ], 0.18, COLUMN_WHITE);
@@ -473,23 +528,90 @@ function addPergola(solid: GeometrySink): void {
   }
 }
 
+function addVideoBoardSupportFrame(solid: GeometrySink): void {
+  for (const side of [-1, 1]) {
+    pushPlanBox(solid, FRAME, side * 18.7, 102.8, 3.8, 4.7, 5.9, 6.42, CONCRETE);
+    const baseU = side * 18.75;
+    const topU = side * 14.25;
+    const pointAt = (t: number): { u: number; y: number } => ({
+      u: lerp(baseU, topU, t),
+      y: lerp(6.28, 12.95, t),
+    });
+    for (const v of [101.55, 104.05]) {
+      pushBeamBetween(solid, planVec3(FRAME, baseU, v, 6.28), planVec3(FRAME, topU, v, 12.95), 0.76, CONCRETE);
+    }
+    for (const t of [0.22, 0.55, 0.88]) {
+      const point = pointAt(t);
+      pushBeamBetween(solid, planVec3(FRAME, point.u, 101.55, point.y), planVec3(FRAME, point.u, 104.05, point.y), 0.24, STEEL);
+    }
+    for (const [t0, t1] of [
+      [0.12, 0.48],
+      [0.48, 0.84],
+    ] as const) {
+      const a = pointAt(t0);
+      const b = pointAt(t1);
+      pushBeamBetween(solid, planVec3(FRAME, a.u, 101.55, a.y), planVec3(FRAME, b.u, 104.05, b.y), 0.18, STEEL);
+      pushBeamBetween(solid, planVec3(FRAME, a.u, 104.05, a.y), planVec3(FRAME, b.u, 101.55, b.y), 0.18, STEEL);
+    }
+  }
+
+  for (const side of [-1, 1]) {
+    pushPlanBox(solid, FRAME, side * 2.95, 103.05, 2.9, 4.55, 5.95, 9.55, BRICK_DARK);
+  }
+  pushPlanBox(solid, FRAME, 0, 103.05, 8.6, 4.55, 8.55, 9.72, BRICK_DARK);
+  pushPlanBox(solid, FRAME, 0, 100.68, 3.35, 0.24, 6.18, 8.55, VOMITORY_DARK);
+  pushPlanBox(solid, FRAME, 0, 105.42, 3.35, 0.24, 6.18, 8.55, VOMITORY_DARK);
+  pushPlanBox(solid, FRAME, 0, 103.05, 9.1, 4.9, 9.55, 9.88, CONCRETE);
+}
+
+function addVideoBoardCrownTruss(solid: GeometrySink): void {
+  const u0 = -7.4;
+  const u1 = 7.4;
+  const v0 = 102.45;
+  const v1 = 103.95;
+  const y0 = 26.55;
+  const y1 = 28.75;
+  for (const u of [u0, u1]) {
+    for (const v of [v0, v1]) {
+      pushBeam(FRAME, solid, u, v, y0, u, v, y1, 0.22, LAMP_DARK);
+    }
+  }
+  for (const y of [y0, y1]) {
+    for (const v of [v0, v1]) pushBeam(FRAME, solid, u0, v, y, u1, v, y, 0.22, LAMP_DARK);
+    for (const u of [u0, u1]) pushBeam(FRAME, solid, u, v0, y, u, v1, y, 0.22, LAMP_DARK);
+  }
+  for (const v of [v0, v1]) {
+    pushBeam(FRAME, solid, u0, v, y0, u1, v, y1, 0.16, LAMP_DARK);
+    pushBeam(FRAME, solid, u0, v, y1, u1, v, y0, 0.16, LAMP_DARK);
+  }
+  for (const v of [101.55, 104.05]) {
+    pushBeam(FRAME, solid, -19.2, v, 26.66, 19.2, v, 26.66, 0.09, STEEL);
+    pushBeam(FRAME, solid, -19.2, v, 27.18, 19.2, v, 27.18, 0.09, STEEL);
+    for (const u of [-18, -9, 0, 9, 18]) {
+      pushBeam(FRAME, solid, u, v, 26.45, u, v, 27.18, 0.075, STEEL);
+    }
+  }
+}
+
 function addVideoBoard(solid: GeometrySink, glazing: GeometrySink): void {
-  pushPlanBox(solid, FRAME, 0, 102.8, 41.5, 2.5, 9.6, 26.4, VIDEOBOARD_BACK);
-  pushPlanBox(glazing, FRAME, 0, 101.35, 39.2, 0.28, 10.25, 25.55, SCREEN_BLACK);
-  pushPlanBox(solid, FRAME, 0, 101.12, 40.2, 0.24, 25.48, 26.05, UVA_ORANGE);
-  pushPlanBox(solid, FRAME, 0, 101.12, 40.2, 0.24, 10.0, 10.42, UVA_ORANGE);
-  pushPlanBox(solid, FRAME, 0, 104.18, 39.7, 0.24, 10.15, 25.5, 0x101720);
+  const displayBottom = 10.05;
+  const displayTop = displayBottom + VIDEOBOARD_HEIGHT;
+  pushPlanBox(solid, FRAME, 0, 102.8, 39.4, 2.5, 9.55, 26.75, VIDEOBOARD_BACK);
+  pushPlanBox(glazing, FRAME, 0, 101.35, VIDEOBOARD_WIDTH, 0.28, displayBottom, displayTop, SCREEN_BLACK);
+  pushPlanBox(solid, FRAME, 0, 101.12, 39.1, 0.24, displayTop, displayTop + 0.34, UVA_ORANGE);
+  pushPlanBox(solid, FRAME, 0, 101.12, 39.1, 0.24, 9.66, displayBottom, UVA_ORANGE);
+  for (const side of [-1, 1]) {
+    pushPlanBox(solid, FRAME, side * 19.25, 101.12, 0.24, 0.24, displayBottom, displayTop, UVA_ORANGE);
+  }
+  pushPlanBox(solid, FRAME, 0, 104.18, 39.0, 0.24, 9.95, 26.55, VOMITORY_DARK);
   for (const u of [-16, -8, 0, 8, 16]) {
-    pushPlanBox(solid, FRAME, u, 104.38, 0.32, 0.34, 10.25, 25.45, STEEL);
+    pushPlanBox(solid, FRAME, u, 104.38, 0.32, 0.34, 10.2, 26.3, STEEL);
   }
   for (const y of [13.15, 17.85, 22.55]) {
-    pushPlanBox(solid, FRAME, 0, 104.42, 38.8, 0.32, y, y + 0.28, STEEL);
+    pushPlanBox(solid, FRAME, 0, 104.42, 38.6, 0.32, y, y + 0.28, STEEL);
   }
-  for (const side of [-1, 1]) {
-    pushPlanBox(solid, FRAME, side * 14.4, 104.1, 2.5, 3.4, 5.9, 10.2, LAMP_DARK);
-    pushPlanBox(solid, FRAME, side * 14.4, 104.1, 4.4, 5.0, 5.75, 6.25, CONCRETE);
-  }
-  pushPlanBox(solid, FRAME, 0, 104.4, 28, 1.2, 26.4, 28.2, LAMP_DARK);
+  addVideoBoardSupportFrame(solid);
+  addVideoBoardCrownTruss(solid);
 }
 
 function addLightTower(solid: GeometrySink, u: number, v: number): void {
@@ -552,6 +674,7 @@ export function buildScottStadiumLandmark(
   const glazing = createSink();
   addField(solid);
   addHillAndBrickyard(solid);
+  addHillAccessRails(solid);
   addSeatingBowl(solid);
   addOuterArchitecture(solid, glazing, skirtDepth, localHeightAt);
   addPressAndSouthBuildings(solid, glazing);
@@ -582,8 +705,14 @@ export function buildScottStadiumLandmark(
     perimeterGates: GATE_DEGREES.length,
     vomitories: VOMITORY_DEGREES.length,
     terrainResponsiveEntries: true,
-    videoBoardWidthMeters: 40,
-    videoBoardHeightMeters: 16.5,
+    northHillAccessEntrances: HILL_ACCESS.gateCenters.length,
+    brickyardPaverGrid: true,
+    palePergolaColumns: true,
+    inclinedVideoBoardSupports: 2,
+    centralBrickUndercroft: true,
+    openVideoBoardRoofTruss: true,
+    videoBoardWidthMeters: VIDEOBOARD_WIDTH,
+    videoBoardHeightMeters: VIDEOBOARD_HEIGHT,
     pressBoxWest: true,
     southServiceMass: true,
     naturalGrassField: true,

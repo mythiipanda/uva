@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
-import { PLAZA } from "../src/game/materials/palette";
+import { BRICK, BRICK_DARK, COLUMN_WHITE, CONCRETE, PLAZA, TRIM_WHITE } from "../src/game/materials/palette";
 import { createWorldMaterials, type WorldMaterials } from "../src/game/render/materials";
 import { buildLandmarks } from "../src/game/world/landmarks";
 import { ATHLETIC_FRONTAGE_HINTS, JPJ_ARENA_FRAME, SCOTT_STADIUM_FRAME } from "../src/game/world/landmarks/athletic";
@@ -92,6 +92,33 @@ function coloredVertexCount(
         Math.abs(colors.getY(i) - target[1]!) < 0.01 &&
         Math.abs(colors.getZ(i) - target[2]!) < 0.01;
       if (close && predicate(positions.getX(i), positions.getY(i), positions.getZ(i))) count += 1;
+    }
+  });
+  return count;
+}
+
+function coloredTriangleCount(
+  object: THREE.Object3D,
+  hex: number,
+  predicate: (x: number, y: number, z: number) => boolean,
+): number {
+  const color = new THREE.Color(hex);
+  const target = [color.r, color.g, color.b];
+  let count = 0;
+  object.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    const positions = child.geometry.getAttribute("position");
+    const colors = child.geometry.getAttribute("color");
+    for (let i = 0; i < positions.count; i += 3) {
+      const close =
+        Math.abs(colors.getX(i) - target[0]!) < 0.01 &&
+        Math.abs(colors.getY(i) - target[1]!) < 0.01 &&
+        Math.abs(colors.getZ(i) - target[2]!) < 0.01;
+      if (!close) continue;
+      const x = (positions.getX(i) + positions.getX(i + 1) + positions.getX(i + 2)) / 3;
+      const y = (positions.getY(i) + positions.getY(i + 1) + positions.getY(i + 2)) / 3;
+      const z = (positions.getZ(i) + positions.getZ(i + 1) + positions.getZ(i + 2)) / 3;
+      if (predicate(x, y, z)) count += 1;
     }
   });
   return count;
@@ -211,7 +238,7 @@ describe("athletic landmark reconstruction", () => {
       pergolaColumns: 72,
       perimeterGates: 9,
       vomitories: 8,
-      videoBoardWidthMeters: 40,
+      videoBoardWidthMeters: 38.1,
       naturalGrassField: true,
       runningTrack: false,
       closedCylinder: false,
@@ -252,6 +279,72 @@ describe("athletic landmark reconstruction", () => {
     expect(scottFieldLevelMean(fitted)).toBeGreaterThan(-0.2);
     expect(scottFieldLevelMean(fitted)).toBeLessThan(0.5);
     slopeMaterials.dispose();
+  });
+
+  it("articulates Scott Stadium's north brickyard frontage with five access points and factual video-board structure", () => {
+    const materials = createWorldMaterials();
+    const result = buildLandmarks(world, materials);
+    const stadium = result.group.getObjectByName("landmark-scott-stadium")!;
+
+    expect(stadium.userData.features).toMatchObject({
+      northHillAccessEntrances: 5,
+      brickyardPaverGrid: true,
+      palePergolaColumns: true,
+      inclinedVideoBoardSupports: 2,
+      centralBrickUndercroft: true,
+      openVideoBoardRoofTruss: true,
+      videoBoardWidthMeters: 38.1,
+      videoBoardHeightMeters: 16.5,
+    });
+
+    const palePergolaTriangles = coloredTriangleCount(stadium, COLUMN_WHITE, (x, y, z) => {
+      const { v } = scottFrameUv(x, z);
+      return v > 108 && y > 6.2 && y < 11.6;
+    });
+    const brickPergolaTriangles = coloredTriangleCount(stadium, BRICK, (x, y, z) => {
+      const { v } = scottFrameUv(x, z);
+      return v > 108 && y > 6.2 && y < 11.6;
+    });
+    expect(palePergolaTriangles).toBeGreaterThan(500);
+    expect(palePergolaTriangles).toBeGreaterThan(brickPergolaTriangles * 4);
+
+    const railTriangles = coloredTriangleCount(stadium, TRIM_WHITE, (x, y, z) => {
+      const { v } = scottFrameUv(x, z);
+      return v > 95.7 && v < 98.4 && y > 6.15 && y < 7.8;
+    });
+    const pierTriangles = coloredTriangleCount(stadium, BRICK_DARK, (x, y, z) => {
+      const { v } = scottFrameUv(x, z);
+      return v > 95.7 && v < 98.4 && y > 6.1 && y < 7.8;
+    });
+    expect(railTriangles).toBeGreaterThan(50);
+    expect(pierTriangles).toBeGreaterThan(20);
+    const gateOpeningTriangles = coloredTriangleCount(stadium, TRIM_WHITE, (x, y, z) => {
+      const { u, v } = scottFrameUv(x, z);
+      return Math.abs(u) < 1.0 && v > 96.3 && v < 97.4 && y > 6.5 && y < 7.35;
+    });
+    const closedRailTriangles = coloredTriangleCount(stadium, TRIM_WHITE, (x, y, z) => {
+      const { u, v } = scottFrameUv(x, z);
+      return Math.abs(u - 7) < 1.0 && v > 96.3 && v < 97.4 && y > 6.5 && y < 7.35;
+    });
+    expect(gateOpeningTriangles).toBe(0);
+    expect(closedRailTriangles).toBeGreaterThan(0);
+
+    const supportTriangles = coloredTriangleCount(stadium, CONCRETE, (x, y, z) => {
+      const { u, v } = scottFrameUv(x, z);
+      return v > 99.5 && v < 106.5 && Math.abs(u) > 10 && Math.abs(u) < 23 && y > 6.1 && y < 11.3;
+    });
+    const undercroftBrickTriangles = coloredTriangleCount(stadium, BRICK_DARK, (x, y, z) => {
+      const { u, v } = scottFrameUv(x, z);
+      return v > 99.5 && v < 106.5 && Math.abs(u) < 8 && y > 6.1 && y < 9.9;
+    });
+    const undercroftOpeningTriangles = coloredTriangleCount(stadium, 0x101720, (x, y, z) => {
+      const { u, v } = scottFrameUv(x, z);
+      return v > 99.5 && v < 103.5 && Math.abs(u) < 3 && y > 6.3 && y < 9.3;
+    });
+    expect(supportTriangles).toBeGreaterThan(20);
+    expect(undercroftBrickTriangles).toBeGreaterThan(20);
+    expect(undercroftOpeningTriangles).toBeGreaterThan(5);
+    materials.dispose();
   });
 
   it("builds John Paul Jones Arena as a brick and glass rounded arena with bounded merged geometry", () => {
