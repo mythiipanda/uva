@@ -318,6 +318,28 @@ describe("teleport planner", () => {
     expect(angularDifferenceDegrees(arrivalAngle, entranceAngle)).toBeLessThanOrEqual(30);
   });
 
+  it("aims Rice's arrival from a clear western approach at its circulation-weighted entrance", () => {
+    const collision = createCollisionSystem(world);
+    const planner = createTeleportPlanner(world, collision);
+    const landmark = world.landmarks.find((item) => item.id === "rice-hall");
+    const destination = planner.destinationFor("rice-hall", 0);
+    const entrance = landmark ? highestEvidenceEntranceNear(landmark, 40) : undefined;
+    const building = world.buildings.find((item) => item.landmarkId === "rice-hall");
+    const foreground = world.buildings.find((item) => item.id === "w341569773");
+
+    expect(landmark).toBeDefined();
+    expect(destination).not.toBeNull();
+    expect(entrance).toBeDefined();
+    expect(building).toBeDefined();
+    expect(foreground).toBeDefined();
+    if (!landmark || !destination || !entrance || !building || !foreground) return;
+    expect(Math.hypot(entrance.position[0] - destination.aimX, entrance.position[1] - destination.aimZ)).toBeLessThan(1);
+    const facadeClearance = polygonDistance(destination.x, destination.z, building.footprint, building.holes ?? []);
+    expect(facadeClearance).toBeGreaterThanOrEqual(32);
+    expect(facadeClearance).toBeLessThanOrEqual(40);
+    expect(polygonDistance(destination.x, destination.z, foreground.footprint, foreground.holes ?? [])).toBeGreaterThan(20);
+  });
+
   it("uses a lateral Beta Bridge approach instead of the road centerline", () => {
     const collision = createCollisionSystem(world);
     const planner = createTeleportPlanner(world, collision);
