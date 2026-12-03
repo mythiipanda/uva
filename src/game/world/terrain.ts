@@ -27,6 +27,16 @@ import type { WorldMaterials } from "../render/materials";
 import { colorRGB, type GeometrySink, type SinkResolver } from "../render/merge";
 import type { ChunkBuilder } from "./chunks";
 import { ensureCCW, hashString, pointInPolygon, simplifyPolyline, simplifyRing, valueNoise2 } from "./geo";
+import {
+  pathEdgeColor,
+  pathSurfaceColor,
+  pathSurfaceJointSpec,
+  pushPathSurfaceJointsTo,
+  pushPedestrianCrossingTo,
+  roadSurfaceColor,
+  usesConstructedPathEdge,
+  usesConstructedRoadEdge,
+} from "./hardscape";
 import { axisCoords, axisPoint, lawnAxis, type LawnAxis } from "./lawn";
 import { buildLawnSection, sampleLongitudinalCenterline } from "./lawn-section";
 import { pushDashedRibbonTo, pushFlatRibbonTo, pushWallStripTo } from "./ribbons";
@@ -499,13 +509,17 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     if (line.kind === "road") {
       const named = line.nameIndex !== undefined;
       const curb = named && line.width >= 8;
+      const constructedEdge = usesConstructedRoadEdge(line);
       if (centralEdge) {
-        pushFlatRibbonTo(edgePoints, line.width + 0.92, SURFACE_Y.roadShoulder, ROAD_EDGE, solidSink, tintSeed + 7, 0.9);
-      }
-      if (curb) {
+        if (constructedEdge) {
+          pushFlatRibbonTo(edgePoints, line.width + 0.56, SURFACE_Y.roadBed, CONCRETE, solidSink, tintSeed + 7, 0.9);
+        } else {
+          pushFlatRibbonTo(edgePoints, line.width + 0.92, SURFACE_Y.roadShoulder, ROAD_EDGE, solidSink, tintSeed + 7, 0.9);
+        }
+      } else if (curb && constructedEdge) {
         pushFlatRibbonTo(points, line.width + 0.56, SURFACE_Y.roadBed, CONCRETE, solidSink, tintSeed + 11);
       }
-      pushFlatRibbonTo(points, line.width, SURFACE_Y.road, ROAD, solidSink, tintSeed);
+      pushFlatRibbonTo(points, line.width, SURFACE_Y.road, roadSurfaceColor(line), solidSink, tintSeed);
       if (named && line.width >= 8) {
         pushDashedRibbonTo(points, 0.14, SURFACE_Y.roadPaint, ROAD_MARKING, solidSink, 3, 9, 0, 2.2);
       }
@@ -515,9 +529,17 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     const runs = clipPolylineOutsideMasks(points, plazaMasks);
     const edgeRuns = clipPolylineOutsideMasks(edgePoints, plazaMasks);
     const centralLawn = axis && isCentralLawnPath(line, axis);
-    const surfaceColor = line.width >= 4.5 ? PLAZA : PATH;
-    const edgeColor = centralLawn ? BRICK_DARK : PATH_BLEND;
-    if (centralEdge) {
+    if (line.circulation?.feature === "crossing") {
+      for (const run of runs) {
+        pushPedestrianCrossingTo(run, line.width, line.circulation.surface, centralEdge, solidSink, tintSeed);
+      }
+      continue;
+    }
+    const surfaceColor = pathSurfaceColor(line);
+    const edgeColor = pathEdgeColor(line, centralLawn === true);
+    const constructedPath = usesConstructedPathEdge(line);
+    const jointSpec = centralEdge ? pathSurfaceJointSpec(line) : null;
+    if (centralEdge && !constructedPath) {
       for (const run of edgeRuns) {
         pushFlatRibbonTo(run, line.width + 0.56, SURFACE_Y.pathBlend, PATH_BLEND, solidSink, tintSeed + 13, 0.85);
       }
@@ -527,6 +549,9 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
         pushFlatRibbonTo(run, line.width + (centralLawn ? 0.3 : 0.34), SURFACE_Y.pathBed, edgeColor, solidSink, tintSeed + 17);
       }
       pushFlatRibbonTo(run, line.width, SURFACE_Y.path, surfaceColor, solidSink, tintSeed);
+      if (jointSpec) {
+        pushPathSurfaceJointsTo(run, line.width, jointSpec, solidSink);
+      }
     }
   }
 

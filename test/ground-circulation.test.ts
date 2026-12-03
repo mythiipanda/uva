@@ -1,13 +1,23 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { createWorldMaterials } from "../src/game/render/materials";
-import { CONSTRUCTION, GRASS_DARK, PATH_BLEND, SPORTS } from "../src/game/materials/palette";
+import { BRICK, BRICK_DARK, CONCRETE, CONSTRUCTION, GRASS_DARK, PATH_BLEND, PATH_EDGE, SPORTS } from "../src/game/materials/palette";
 import { colorRGB, createSink } from "../src/game/render/merge";
 import { ChunkBuilder } from "../src/game/world/chunks";
+import {
+  CROSSING_PLATE_Y,
+  CROSSING_STRIPE_Y,
+  CROSSWALK_PAINT,
+  PATH_SURFACE_JOINT_Y,
+  pathEdgeColor,
+  pathSurfaceColor,
+  pathSurfaceJointSpec,
+  usesConstructedPathEdge,
+} from "../src/game/world/hardscape";
 import { pushDashedRibbonTo, pushFlatRibbonTo } from "../src/game/world/ribbons";
 import { lawnAxis } from "../src/game/world/lawn";
 import { buildTerrain, findLawnPanelLayout } from "../src/game/world/terrain";
-import type { WorldSnapshot } from "../src/types/world";
+import type { WorldLine, WorldSnapshot } from "../src/types/world";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 
 function baseWorld(): WorldSnapshot {
@@ -201,6 +211,83 @@ describe("ground circulation hierarchy", () => {
     expect(pathVertices.length).toBeGreaterThan(0);
     expect(pathVertices.some((vertex) => Math.abs(vertex.x) > 12)).toBe(true);
     expect(Math.min(...pathVertices.map((vertex) => Math.abs(vertex.x)))).toBeGreaterThan(9.7);
+    ground.dispose();
+  });
+
+  it("uses circulation surface evidence for pedestrian material and edge hierarchy", () => {
+    const sidewalk: WorldLine = {
+      id: "sidewalk",
+      points: [[0, 0], [10, 0]],
+      kind: "path",
+      width: 2,
+      circulation: { feature: "sidewalk" },
+    };
+    const brickFootway: WorldLine = {
+      ...sidewalk,
+      id: "brick-footway",
+      circulation: { feature: "footway", surface: "brick" },
+    };
+    const gravelFootway: WorldLine = {
+      ...sidewalk,
+      id: "gravel-footway",
+      circulation: { feature: "footway", surface: "gravel" },
+    };
+
+    expect(pathSurfaceColor(sidewalk)).toBe(CONCRETE);
+    expect(pathEdgeColor(sidewalk, false)).toBe(PATH_EDGE);
+    expect(usesConstructedPathEdge(sidewalk)).toBe(true);
+    expect(pathSurfaceJointSpec(sidewalk)?.spacing).toBe(4.2);
+    expect(pathSurfaceColor(brickFootway)).toBe(BRICK);
+    expect(pathEdgeColor(brickFootway, true)).toBe(BRICK_DARK);
+    expect(usesConstructedPathEdge(brickFootway)).toBe(true);
+    expect(pathSurfaceJointSpec(brickFootway)?.spacing).toBe(0.64);
+    expect(usesConstructedPathEdge(gravelFootway)).toBe(false);
+    expect(pathSurfaceJointSpec(gravelFootway)).toBeNull();
+  });
+
+  it("renders central crossings as asphalt plates with data-scoped markings", () => {
+    const world = baseWorld();
+    world.landmarks.push(
+      { id: "rotunda", name: "Rotunda", position: [0, 0], radius: 30, category: "core", description: "test" },
+      { id: "old-cabell-hall", name: "Old Cabell Hall", position: [0, -300], radius: 30, category: "core", description: "test" },
+    );
+    world.lines.push({
+      id: "central-crossing",
+      points: [[-8, 0], [8, 0]],
+      kind: "path",
+      width: 2,
+      circulation: { feature: "crossing", surface: "asphalt" },
+    });
+    const ground = buildGround(world);
+    const vertices = solidVertices(ground.built.group);
+
+    expect(verticesAtY(vertices, 0.078)).toHaveLength(0);
+    expect(verticesAtY(vertices, CROSSING_PLATE_Y).length).toBeGreaterThan(0);
+    expect(verticesAtY(vertices, CROSSING_STRIPE_Y).length).toBeGreaterThan(0);
+    expect(vertices.some((vertex) => colorClose(vertex, CROSSWALK_PAINT))).toBe(true);
+    ground.dispose();
+  });
+
+  it("scores central concrete sidewalks with control joints instead of a green game-terrain halo", () => {
+    const world = baseWorld();
+    world.landmarks.push(
+      { id: "rotunda", name: "Rotunda", position: [0, 0], radius: 30, category: "core", description: "test" },
+      { id: "old-cabell-hall", name: "Old Cabell Hall", position: [0, -300], radius: 30, category: "core", description: "test" },
+    );
+    world.lines.push({
+      id: "central-sidewalk",
+      points: [[-21, 0], [21, 0]],
+      kind: "path",
+      width: 2,
+      circulation: { feature: "sidewalk", surface: "concrete" },
+    });
+    const ground = buildGround(world);
+    const vertices = solidVertices(ground.built.group);
+
+    expect(verticesAtY(vertices, 0.063).length).toBeGreaterThan(0);
+    expect(verticesAtY(vertices, 0.078).length).toBeGreaterThan(0);
+    expect(verticesAtY(vertices, PATH_SURFACE_JOINT_Y).length).toBeGreaterThan(0);
+    expect(verticesAtY(vertices, 0.041)).toHaveLength(0);
     ground.dispose();
   });
 });
