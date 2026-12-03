@@ -76,7 +76,6 @@ export interface GameEngineOptions {
 
 const UVA_BLUE = 0x232d4b;
 const OFFER_REFRESH_SECONDS = 0.15;
-const BRIDGE_SLAB_Z = 3.35;
 const INITIAL_SPAWN = { x: -61.56, z: 144.46, yaw: -0.35009 } as const;
 
 const DEFAULT_PLAYER_CUSTOMIZATION: PlayerCustomization = {
@@ -885,15 +884,14 @@ export class GameEngine {
     if (!paint) return;
     const base = new THREE.Color(paint.baseColor);
     const accent = new THREE.Color(paint.accentColor);
-    let slab = 0;
     for (const child of bridge.children) {
-      // The bridge landmark's paintable face boards sit proud of the
-      // railings (|z| > BRIDGE_SLAB_Z); deck, abutments, and rails share
-      // kit materials and must not be touched.
-      if (!(child instanceof THREE.Mesh) || Math.abs(child.position.z) <= BRIDGE_SLAB_Z) continue;
+      // Paintable bridge faces are explicit landmark roles; deck, abutments,
+      // and structural concrete must not be touched.
+      if (!(child instanceof THREE.Mesh)) continue;
+      const role = child.userData.betaBridgePaintRole;
+      if (role !== "base" && role !== "accent") continue;
       if (child.material instanceof THREE.MeshLambertMaterial) {
-        child.material.color.copy(slab % 2 === 0 ? base : accent);
-        slab += 1;
+        child.material.color.copy(role === "base" ? base : accent);
       }
     }
   }

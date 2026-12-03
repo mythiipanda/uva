@@ -5,6 +5,7 @@ import { axisYaw, lawnAxis } from "./lawn";
 import { resolveBuildingHeight } from "./massing";
 import { createTerrainSampler, measureTerrainPad } from "./terrain-sampler";
 import { isOHillRetainingLine, OHILL_RETAINING_WALL_HEIGHT } from "./districts/ohill";
+import { createBetaBridgeCollisionVolumes, createBetaBridgeLayout } from "./landmarks/beta-bridge-layout";
 
 const CELL_SIZE = 32;
 const WALL_HEIGHT = 1.05;
@@ -13,6 +14,7 @@ const BARRIER_HEIGHT = 0.85;
  * standing on it: the sides stop pushing and the top stays walkable. */
 const SURFACE_CLEARANCE = 0.12;
 const TERRAIN_COLLISION_STEP = 8;
+const PASS_UNDER_BODY_HEIGHT = 2.0;
 
 function densifyPoints(points: readonly Vec2[], maxStep: number, terrain?: ReturnType<typeof createTerrainSampler>): Vec2[] {
   if (points.length < 2) return [...points];
@@ -41,6 +43,7 @@ interface PolyCollider {
   radius: number;
   height: number;
   bottomY: number;
+  passUnder?: boolean;
 }
 
 interface SegCollider {
@@ -220,6 +223,29 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
     });
   }
 
+  if (world.landmarks.some((landmark) => landmark.id === "beta-bridge")) {
+    const layout = createBetaBridgeLayout(terrain);
+    for (const volume of createBetaBridgeCollisionVolumes(layout)) {
+      const points = ensureCCW(volume.points);
+      const [cx, cz] = polygonCentroid(points);
+      let radius = 0;
+      for (const point of points) {
+        radius = Math.max(radius, Math.hypot(point[0] - cx, point[1] - cz));
+      }
+      insertPoly({
+        id: volume.id,
+        points,
+        holes: [],
+        cx,
+        cz,
+        radius,
+        height: volume.topY,
+        bottomY: volume.bottomY,
+        passUnder: volume.passUnder,
+      });
+    }
+  }
+
   for (const line of world.lines) {
     if (line.kind !== "wall" && line.kind !== "barrier") continue;
     if (line.width <= 0) continue;
@@ -353,6 +379,7 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
       scratchIds.clear();
       gather(x, z, radius, (cell) => {
         for (const poly of cell.polys) {
+          if (poly.passUnder && feetY + PASS_UNDER_BODY_HEIGHT < poly.bottomY) continue;
           if (feetY + SURFACE_CLEARANCE >= poly.height) continue;
           if (scratchIds.has(poly.id)) continue;
           scratchIds.add(poly.id);

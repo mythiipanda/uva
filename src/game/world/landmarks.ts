@@ -13,9 +13,9 @@ import {
 import type { WorldMaterials } from "../render/materials";
 import { polygonCentroid } from "./geo";
 import { mergeStaticGeometries } from "../render/merge";
-import { mulberry32, hashString } from "./geo";
 import { axisYaw, lawnAxis, pavilionSpecs, type PavilionSpec } from "./lawn";
 import { buildRotundaLandmark } from "./landmarks/rotunda";
+import { buildBetaBridgeLandmark } from "./landmarks/beta-bridge";
 import { buildCabellLandmark } from "./landmarks/cabell";
 import { buildLawnLandmark } from "./landmarks/lawn";
 import { buildPavilionLandmark } from "./landmarks/pavilion";
@@ -94,38 +94,6 @@ function buildMemorial(
   const ring = mesh(new THREE.TorusGeometry(14.2, 0.25, 6, 32, Math.PI * 1.5), kit.bronze, 0, 0.5, 0);
   ring.rotation.x = Math.PI / 2;
   g.add(ring);
-  g.position.set(cx, 0, cz);
-  group.add(g);
-}
-
-const PAINT_COLORS = [0xe57200, 0x232d4b, 0xd43d2a, 0xf3d03e, 0x47a04a, 0x8f4fa8, 0xf0efe8];
-
-function buildBetaBridge(
-  group: THREE.Group,
-  kit: LandmarkKit,
-  position: readonly [number, number],
-): void {
-  const [cx, cz] = position;
-  const g = new THREE.Group();
-  g.name = "landmark-beta-bridge";
-  g.add(mesh(new THREE.BoxGeometry(26, 1.6, 7), kit.stone, 0, 2.4, 0));
-  g.add(mesh(new THREE.BoxGeometry(4, 1.2, 9), kit.stone, -13.5, 1.4, 0));
-  g.add(mesh(new THREE.BoxGeometry(4, 1.2, 9), kit.stone, 13.5, 1.4, 0));
-  for (const side of [-1, 1]) {
-    g.add(mesh(new THREE.BoxGeometry(24, 1.15, 0.5), kit.white, 0, 3.9, side * 3.2));
-    const rng = mulberry32(hashString("beta-bridge-paint") + side);
-    for (let i = 0; i < 6; i += 1) {
-      const color = PAINT_COLORS[Math.floor(rng() * PAINT_COLORS.length)]!;
-      const slab = mesh(
-        new THREE.BoxGeometry(3 + rng() * 4, 0.9, 0.12),
-        new THREE.MeshLambertMaterial({ color }),
-        (rng() - 0.5) * 19,
-        3.9,
-        side * (3.2 + 0.32 + i * 0.02),
-      );
-      g.add(slab);
-    }
-  }
   g.position.set(cx, 0, cz);
   group.add(g);
 }
@@ -214,7 +182,7 @@ const LANDMARK_BUILDERS: Record<string, LandmarkBuilder> = {
   "rice-hall": (g, _kit, pos, building, _world, materials, terrain) => buildRiceLandmark(g, pos, building, materials, terrain),
   "newcomb-hall": (g, _kit, pos, building, world, materials, terrain) => buildNewcombLandmark(g, pos, building, world, materials, terrain),
   "memorial-to-enslaved-laborers": (g, kit, pos) => buildMemorial(g, kit, pos),
-  "beta-bridge": (g, kit, pos) => buildBetaBridge(g, kit, pos),
+  "beta-bridge": (g, _kit, _pos, _building, _world, materials, terrain) => buildBetaBridgeLandmark(g, materials, terrain),
   "scott-stadium": (g, kit, pos) => buildScottStadium(g, kit, pos),
   "john-paul-jones-arena": (g, kit, pos) => buildJPJ(g, kit, pos),
 };
@@ -309,7 +277,7 @@ export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials, 
     const before = group.children.length;
     builder(group, kit, position, building, world, materials, terrain);
     const child = group.children[group.children.length - 1];
-    if (terrain && landmark.id !== "the-lawn" && group.children.length > before && child instanceof THREE.Group) {
+    if (terrain && landmark.id !== "the-lawn" && landmark.id !== "beta-bridge" && group.children.length > before && child instanceof THREE.Group) {
       child.position.y = building ? measureTerrainPad(terrain, building.footprint).base : terrain.sampleHeight(position[0], position[1]);
     }
   }
@@ -330,7 +298,7 @@ export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials, 
         terrain,
       );
       const child = group.children[group.children.length - 1];
-      if (terrain && building.landmarkId !== "the-lawn" && group.children.length > before && child instanceof THREE.Group) {
+      if (terrain && building.landmarkId !== "the-lawn" && building.landmarkId !== "beta-bridge" && group.children.length > before && child instanceof THREE.Group) {
         child.position.y = measureTerrainPad(terrain, building.footprint).base;
       }
     }
