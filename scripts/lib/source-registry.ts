@@ -9,6 +9,7 @@ export const USGS_D24_OPR_SOURCE_ID = "USGS_VA_Central_D24_OPR_DEM";
 export const USGS_D24_MSHR_SOURCE_ID = "USGS_VA_Central_D24_MSHR";
 export const LIDAR_OBJECT_MEASUREMENTS_SOURCE_ID = "UVA_LIDAR_OBJECT_MEASUREMENTS_V1";
 export const MEASURED_CANOPY_EVIDENCE_SOURCE_ID = "UVA_MEASURED_CANOPY_EVIDENCE_V1";
+export const MEASURED_BUILDING_EVIDENCE_SOURCE_ID = "UVA_MEASURED_BUILDING_EVIDENCE_V1";
 
 export type SourceRegistryEntryKind = "upstream" | "derived";
 export type SourceConfidenceLevel = "high" | "medium" | "low";

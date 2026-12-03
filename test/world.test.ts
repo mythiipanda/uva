@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Vec2, WorldLine } from "../src/types/world";
+import { ARCHITECTURE_SOURCE_HEIGHT, type Vec2, type WorldLine } from "../src/types/world";
 import { projectPoint, quantize, signedRingArea, pointInRing, dropClosingDuplicate, METERS_PER_DEGREE_LAT } from "../scripts/lib/geo";
 import { assembleRings, isClosedRing, relationRings, type OsmElement, type OsmGeoPoint } from "../scripts/lib/osm";
 import {
@@ -457,6 +457,27 @@ describe("world build", () => {
     expect(report.matchedBuildingParts).toBe(1);
     expect(report.emittedBuildingParts).toBe(0);
     expect(report.partInformedBuildings).toBe(1);
+  });
+
+  it("protects measured parent heights from building-part baseline replacement before facade inference", () => {
+    const parent: OsmElement = {
+      type: "way",
+      id: 44528325,
+      geometry: ring(origin.lon, origin.lat, 0.0004),
+      tags: { building: "university", "roof:shape": "hipped" },
+    };
+    const part: OsmElement = {
+      type: "way",
+      id: 44528326,
+      geometry: ring(origin.lon + 0.0001, origin.lat + 0.0001, 0.0001),
+      tags: { "building:part": "yes", "building:levels": "4", "roof:shape": "flat" },
+    };
+    const { world, report } = buildWorldSnapshot([parent, part]);
+    const measured = world.buildings.find((building) => building.id === "w44528325");
+    expect(measured?.height).toBeCloseTo(11.1, 6);
+    expect((measured?.architecture?.sourceFlags ?? 0) & ARCHITECTURE_SOURCE_HEIGHT).not.toBe(0);
+    expect(report.measuredHeights).toEqual({ evidenceCount: 20, applied: 1 });
+    expect(report.partInformedBuildings).toBe(0);
   });
 
   it("keeps only one of several overlapping same-height building-part accents", () => {

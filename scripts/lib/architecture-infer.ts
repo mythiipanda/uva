@@ -34,6 +34,7 @@ export interface ArchitectureInferenceInput {
   holes?: readonly (readonly Vec2[])[];
   height: number;
   levels?: number | undefined;
+  measuredHeight?: boolean | undefined;
   retailEvidence?: boolean | undefined;
 }
 
@@ -260,7 +261,7 @@ export function inferBuildingArchitecture(input: ArchitectureInferenceInput): Bu
   const typologyResult = inferTypology(input, metrics);
   const profile = FACADE_PROFILES[typologyResult.typology];
   let sourceFlags = 0;
-  if (parseHeightTag(input.tags["height"]) !== undefined) sourceFlags |= ARCHITECTURE_SOURCE_HEIGHT;
+  if (parseHeightTag(input.tags["height"]) !== undefined || input.measuredHeight === true) sourceFlags |= ARCHITECTURE_SOURCE_HEIGHT;
   if (parseLevelsTag(input.tags["building:levels"]) !== undefined) sourceFlags |= ARCHITECTURE_SOURCE_LEVELS;
   if (input.tags["roof:shape"] !== undefined) sourceFlags |= ARCHITECTURE_SOURCE_ROOF;
   if (input.tags["building:material"] !== undefined || input.tags["facade:material"] !== undefined) sourceFlags |= ARCHITECTURE_SOURCE_MATERIAL;
@@ -288,7 +289,7 @@ export function inferBuildingArchitecture(input: ArchitectureInferenceInput): Bu
   };
 
   if (input.levels !== undefined && input.levels > 0) {
-    const roofBonus = parseHeightTag(input.tags["height"]) === undefined && input.roof !== "flat" ? 1.5 : 0;
+    const roofBonus = parseHeightTag(input.tags["height"]) === undefined && input.measuredHeight !== true && input.roof !== "flat" ? 1.5 : 0;
     const pitch = (input.height - roofBonus) / input.levels;
     if (pitch >= 2.45 && pitch <= 4.4) architecture.floorPitch = quantize(pitch, 0.1);
   }

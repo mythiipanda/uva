@@ -9,6 +9,7 @@ import { OVERPASS_ENDPOINTS } from "../scripts/lib/overpass";
 import {
   LIDAR_OBJECT_MEASUREMENTS_SOURCE_ID,
   loadSourceRegistry,
+  MEASURED_BUILDING_EVIDENCE_SOURCE_ID,
   MEASURED_CANOPY_EVIDENCE_SOURCE_ID,
   OSM_SOURCE_ID,
   requireSourceRegistryEntry,
@@ -37,6 +38,7 @@ describe("machine-readable source registry", () => {
         USGS_D24_MSHR_SOURCE_ID,
         LIDAR_OBJECT_MEASUREMENTS_SOURCE_ID,
         MEASURED_CANOPY_EVIDENCE_SOURCE_ID,
+        MEASURED_BUILDING_EVIDENCE_SOURCE_ID,
       ]),
     );
     for (const entry of registry.entries) {
@@ -108,5 +110,6 @@ describe("machine-readable source registry", () => {
     expect(artifactPaths).toContain("public/data/world.bin");
     expect(artifactPaths).toContain(".artifacts/lidar-object-measurements.v1.json");
     expect(artifactPaths).toContain("src/game/world/measured-canopy-evidence.ts");
+    expect(artifactPaths).toContain("src/game/world/measured-building-evidence.ts");
   });
 });

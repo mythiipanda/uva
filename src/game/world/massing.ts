@@ -1,5 +1,6 @@
 import type { WorldBuilding } from "@/types/world";
 import { hashString, mulberry32, signedArea } from "./geo";
+import { MEASURED_BUILDING_HEIGHT_IDS } from "./measured-building-evidence";
 
 const KIND_DEFAULT_HEIGHT: Record<WorldBuilding["kind"], number> = {
   academic: 11,
@@ -33,7 +34,7 @@ function clamp(value: number, min: number, max: number): number {
 
 export function resolveBuildingHeight(building: WorldBuilding): number {
   const base = Math.max(1.5, building.height);
-  if (building.levels !== undefined || building.kind === "landmark") return base;
+  if (MEASURED_BUILDING_HEIGHT_IDS.has(building.id) || building.levels !== undefined || building.kind === "landmark") return base;
   const canonical = KIND_DEFAULT_HEIGHT[building.kind];
   if (Math.abs(building.height - canonical) > 0.051) return base;
   const area = Math.abs(signedArea(building.footprint));

@@ -32,6 +32,7 @@ describe("deterministic building massing", () => {
     expect(resolveBuildingHeight(building("leveled", { height: 9.3, levels: 3 }))).toBe(9.3);
     expect(resolveBuildingHeight(building("explicit", { height: 10 }))).toBe(10);
     expect(resolveBuildingHeight(building("landmark", { height: 12, kind: "landmark" }))).toBe(12);
+    expect(resolveBuildingHeight(building("w44528325", { height: 11, kind: "academic" }))).toBe(11);
   });
 
   it("keeps collision crowns aligned with the rendered height resolver", () => {

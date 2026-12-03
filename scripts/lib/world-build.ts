@@ -1,4 +1,5 @@
 import type { Vec2, WorldBuilding, WorldSnapshot } from "../../src/types/world";
+import { MEASURED_BUILDING_HEIGHT_BY_ID } from "../../src/game/world/measured-building-evidence";
 import { inferBuildingArchitecture, summarizeArchitecture } from "./architecture-infer";
 import { dropClosingDuplicate, pointInRing, projectPoint, quantize, quantizeRing, ringCentroid, signedRingArea, unprojectPoint } from "./geo";
 import { LANDMARKS, resolveLandmarks, type LandmarkResolution } from "./landmarks";
@@ -42,6 +43,10 @@ export interface BuildReport {
   unclassifiedAreas: number;
   unclassifiedPoints: number;
   architecture: Record<string, number>;
+  measuredHeights: {
+    evidenceCount: number;
+    applied: number;
+  };
 }
 
 export interface BuildResult {
@@ -53,7 +58,9 @@ export interface BuildResult {
 interface EmittedBuildingRecord {
   building: WorldBuilding;
   area: number;
+  inferredHeight: number;
   directHeight: boolean;
+  measuredHeight: boolean;
 }
 
 interface BuildingPartRecord {
@@ -67,6 +74,7 @@ interface BuildingPartRecord {
 
 interface PreparedBuildingPart extends BuildingPartRecord {
   height: number;
+  compositionHeight: number;
   levels?: number;
   roof: WorldBuilding["roof"];
   material: WorldBuilding["material"];
@@ -132,8 +140,8 @@ function conflictsWithAcceptedAccent(part: PreparedBuildingPart, accepted: reado
   for (const other of accepted) {
     const overlap = sampledOverlapRatio(part.outline, other.outline);
     if (overlap < 0.2) continue;
-    if (Math.abs(part.height - other.height) < 0.5) return true;
-    if (overlap > 0.8 && part.height < other.height) return true;
+    if (Math.abs(part.compositionHeight - other.compositionHeight) < 0.5) return true;
+    if (overlap > 0.8 && part.compositionHeight < other.compositionHeight) return true;
   }
   return false;
 }
@@ -223,6 +231,10 @@ export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
     unclassifiedAreas: 0,
     unclassifiedPoints: 0,
     architecture: {},
+    measuredHeights: {
+      evidenceCount: MEASURED_BUILDING_HEIGHT_BY_ID.size,
+      applied: 0,
+    },
   };
 
   const nodeIndex = buildNodeIndex(elements);
@@ -313,7 +325,9 @@ export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
     const displayName = landmarkId ? (landmarkName.get(landmarkId) ?? tags["name"]) : tags["name"];
     const nameIdx = indexOfName(displayName);
     const material = isOHillFlatBrick(id) ? "brick" : classifyMaterial(tags, kind);
-    const height = quantize(inferred.height, 0.1);
+    const measured = landmarkId ? undefined : MEASURED_BUILDING_HEIGHT_BY_ID.get(id);
+    const height = quantize(measured?.heightMeters ?? inferred.height, 0.1);
+    if (measured) report.measuredHeights.applied += 1;
     const building: WorldBuilding = {
       id,
       footprint: outline,
@@ -334,12 +348,19 @@ export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
       holes,
       height,
       levels: inferred.levels,
+      measuredHeight: measured !== undefined,
       retailEvidence: cornerRetailPoints.some((point) => pointInRing(point, outline)),
     });
     if (nameIdx !== undefined) building.nameIndex = nameIdx;
     if (landmarkId) building.landmarkId = landmarkId;
     world.buildings.push(building);
-    emittedBuildings.push({ building, area: footprintArea, directHeight: inferred.source !== "inferred" });
+    emittedBuildings.push({
+      building,
+      area: footprintArea,
+      inferredHeight: quantize(inferred.height, 0.1),
+      directHeight: inferred.source !== "inferred",
+      measuredHeight: measured !== undefined,
+    });
   };
 
   const assignHoles = (outers: Vec2[][], inners: Vec2[][]): Vec2[][][] => {
@@ -459,38 +480,43 @@ export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
       const roof = classifyRoof(part.tags, parent.building.kind);
       const inferred = inferHeight(part.tags, parent.building.kind, roof, { id: part.id, area: part.area });
       const material = classifyMaterial(part.tags, parent.building.kind);
+      const measured = parent.building.landmarkId ? undefined : MEASURED_BUILDING_HEIGHT_BY_ID.get(part.id);
+      if (measured) report.measuredHeights.applied += 1;
       return {
         ...part,
-        height: quantize(inferred.height, 0.1),
+        height: quantize(measured?.heightMeters ?? inferred.height, 0.1),
+        compositionHeight: quantize(inferred.height, 0.1),
         roof,
         material: material === "unknown" ? parent.building.material : material,
         ...(inferred.levels !== undefined ? { levels: inferred.levels } : {}),
       };
     });
 
-    let baseline = parent.building.height;
     if (parent.building.landmarkId) {
       const peak = Math.max(...prepared.map((part) => part.height));
-      if (peak > baseline + 0.5) {
+      if (peak > parent.building.height + 0.5) {
         parent.building.height = quantize(peak, 0.1);
         report.partInformedBuildings += 1;
       }
       continue;
     }
 
+    let compositionBaseline = parent.inferredHeight;
     if (!parent.directHeight) {
-      const median = weightedMedian(prepared.map((part) => ({ height: part.height, weight: part.area })));
+      const median = weightedMedian(prepared.map((part) => ({ height: part.compositionHeight, weight: part.area })));
       if (median !== undefined) {
         const nextBaseline = quantize(median, 0.1);
-        if (Math.abs(nextBaseline - baseline) > 0.05) report.partInformedBuildings += 1;
-        baseline = nextBaseline;
-        parent.building.height = nextBaseline;
+        compositionBaseline = nextBaseline;
+        if (!parent.measuredHeight) {
+          if (Math.abs(nextBaseline - parent.building.height) > 0.05) report.partInformedBuildings += 1;
+          parent.building.height = nextBaseline;
+        }
       }
     }
 
     const candidates = prepared
-      .filter((part) => part.height >= baseline + MIN_PART_ACCENT_DELTA_M)
-      .sort((a, b) => b.height - a.height || b.area - a.area || a.id.localeCompare(b.id));
+      .filter((part) => part.compositionHeight >= compositionBaseline + MIN_PART_ACCENT_DELTA_M)
+      .sort((a, b) => b.compositionHeight - a.compositionHeight || b.area - a.area || a.id.localeCompare(b.id));
     const accepted: PreparedBuildingPart[] = [];
     for (const part of candidates) {
       if (conflictsWithAcceptedAccent(part, accepted)) continue;
@@ -516,6 +542,7 @@ export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
         holes: part.holes,
         height: part.height,
         levels: part.levels,
+        measuredHeight: MEASURED_BUILDING_HEIGHT_BY_ID.has(part.id),
         retailEvidence: cornerRetailPoints.some((point) => pointInRing(point, part.outline)),
       });
       if (nameIdx !== undefined) accent.nameIndex = nameIdx;

@@ -1,0 +1,426 @@
+import type { Vec2, WorldBuilding, WorldSnapshot } from "../../src/types/world";
+
+export const MEASURED_BUILDING_EVIDENCE_VERSION = 1;
+export const ENGINEERING_COHORT_BOUNDS = {
+  minX: -780,
+  maxX: -330,
+  minZ: 230,
+  maxZ: 445,
+} as const;
+export const MEASURED_HEIGHT_COMPACTNESS_LIMIT_M = 8;
+export const FLAT_ROOFPLATE_MEDIAN_GAP_LIMIT_M = 2.5;
+
+export type MeasuredHeightTarget = "roofplate" | "peak";
+
+export interface MeasuredBuildingHeightEvidence {
+  buildingId: string;
+  heightMeters: number;
+  target: MeasuredHeightTarget;
+  confidence: number;
+  measuredRoofMeters: number;
+  measuredPeakMeters: number;
+  proceduralRiseMeters: number;
+  compactnessMeters: number;
+}
+
+interface ArtifactQuantiles {
+  q10: number;
+  q50: number;
+  q98: number;
+}
+
+interface ArtifactBuildingRecord {
+  id: string;
+  kind: string;
+  roof: string;
+  landmarkId?: string;
+  packedHeightMeters: number;
+  status: string;
+  sampleCount?: number;
+  validFraction?: number;
+  negativeFraction?: number;
+  confidence: number;
+  flags?: string[];
+  quantiles?: ArtifactQuantiles;
+  estimatedHeights?: {
+    roofMeters: number;
+    peakMeters: number;
+  };
+  recommendation?: {
+    kind: string;
+  };
+}
+
+export interface LidarObjectMeasurementArtifact {
+  artifactVersion?: number;
+  deterministic?: boolean;
+  inputWorld?: { sha256?: string };
+  buildings?: ArtifactBuildingRecord[];
+}
+
+export interface EvidenceRejectionSummary {
+  outsideCohort: number;
+  notUseMeasured: number;
+  confidenceBelow100: number;
+  landmark: number;
+  unsupportedKind: number;
+  unsupportedRoof: number;
+  missingWorldBuilding: number;
+  missingMeasurement: number;
+  weakSamples: number;
+  compactness: number;
+  flatRoofplateGap: number;
+  duplicateFootprint: number;
+}
+
+export interface HeightErrorMetrics {
+  count: number;
+  beforeMedianAbsMeters: number;
+  beforeP90AbsMeters: number;
+  afterMedianAbsMeters: number;
+  afterP90AbsMeters: number;
+  medianDeltaMeters: number;
+  p90DeltaMeters: number;
+  maxAfterAbsMeters: number;
+}
+
+export interface MeasuredBuildingEvidenceSelection {
+  entries: MeasuredBuildingHeightEvidence[];
+  measuredInputCount: number;
+  useMeasuredInputCount: number;
+  boundedCandidateCount: number;
+  rejectionSummary: EvidenceRejectionSummary;
+  errorMetrics: HeightErrorMetrics;
+}
+
+function quantize(value: number, quantum = 0.1): number {
+  return Number((Math.round(value / quantum) * quantum).toFixed(6));
+}
+
+function ringCenter(footprint: readonly Vec2[]): { cx: number; cz: number } {
+  let x = 0;
+  let z = 0;
+  for (const point of footprint) {
+    x += point[0];
+    z += point[1];
+  }
+  return { cx: x / Math.max(1, footprint.length), cz: z / Math.max(1, footprint.length) };
+}
+
+function ringBounds(footprint: readonly Vec2[]): { minX: number; maxX: number; minZ: number; maxZ: number } {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const [x, z] of footprint) {
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minZ = Math.min(minZ, z);
+    maxZ = Math.max(maxZ, z);
+  }
+  return { minX, maxX, minZ, maxZ };
+}
+
+export function approximateHalfWidth(footprint: readonly Vec2[]): number {
+  const bounds = ringBounds(footprint);
+  return Math.min(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ) / 2;
+}
+
+function footprintArea(footprint: readonly Vec2[]): number {
+  let sum = 0;
+  for (let index = 0; index < footprint.length; index += 1) {
+    const a = footprint[index]!;
+    const b = footprint[(index + 1) % footprint.length]!;
+    sum += a[0] * b[1] - b[0] * a[1];
+  }
+  return Math.abs(sum / 2);
+}
+
+function inEngineeringCohort(center: { cx: number; cz: number }): boolean {
+  return (
+    center.cx >= ENGINEERING_COHORT_BOUNDS.minX &&
+    center.cx <= ENGINEERING_COHORT_BOUNDS.maxX &&
+    center.cz >= ENGINEERING_COHORT_BOUNDS.minZ &&
+    center.cz <= ENGINEERING_COHORT_BOUNDS.maxZ
+  );
+}
+
+function pitchedRoofKind(roof: WorldBuilding["roof"] | string): boolean {
+  return roof === "hipped" || roof === "gabled" || roof === "custom";
+}
+
+export function proceduralRoofRise(wallHeightMeters: number, halfWidthMeters: number): number {
+  return Math.min(halfWidthMeters * 0.42, wallHeightMeters * 0.45, 5.5);
+}
+
+export function representativeMeasuredHeight(wallHeightMeters: number, roof: string, halfWidthMeters: number): number {
+  return pitchedRoofKind(roof) ? wallHeightMeters + proceduralRoofRise(wallHeightMeters, halfWidthMeters) : wallHeightMeters;
+}
+
+export function solveMeasuredWallHeight(input: {
+  roof: string;
+  roofMeters: number;
+  peakMeters: number;
+  halfWidthMeters: number;
+}): { heightMeters: number; target: MeasuredHeightTarget; proceduralRiseMeters: number } {
+  if (input.roof === "flat" || input.roof === "dome") {
+    const heightMeters = quantize(input.roofMeters);
+    return { heightMeters, target: "roofplate", proceduralRiseMeters: 0 };
+  }
+  if (!pitchedRoofKind(input.roof)) throw new Error(`unsupported measured roof kind ${input.roof}`);
+
+  let low = 1.5;
+  let high = Math.max(2, input.peakMeters);
+  for (let iteration = 0; iteration < 48; iteration += 1) {
+    const mid = (low + high) / 2;
+    const peak = mid + proceduralRoofRise(mid, input.halfWidthMeters);
+    if (peak < input.peakMeters) low = mid;
+    else high = mid;
+  }
+  const heightMeters = Math.max(1.5, quantize((low + high) / 2));
+  return {
+    heightMeters,
+    target: "peak",
+    proceduralRiseMeters: proceduralRoofRise(heightMeters, input.halfWidthMeters),
+  };
+}
+
+function percentileSorted(sorted: readonly number[], q: number): number {
+  if (sorted.length === 0) return Number.NaN;
+  const position = (sorted.length - 1) * q;
+  const lower = Math.floor(position);
+  const upper = Math.ceil(position);
+  const low = sorted[lower]!;
+  const high = sorted[upper]!;
+  return lower === upper ? low : low + (high - low) * (position - lower);
+}
+
+function errorMetrics(rows: readonly { beforeAbsMeters: number; afterAbsMeters: number }[]): HeightErrorMetrics {
+  const before = rows.map((row) => row.beforeAbsMeters).sort((a, b) => a - b);
+  const after = rows.map((row) => row.afterAbsMeters).sort((a, b) => a - b);
+  const beforeMedian = percentileSorted(before, 0.5);
+  const beforeP90 = percentileSorted(before, 0.9);
+  const afterMedian = percentileSorted(after, 0.5);
+  const afterP90 = percentileSorted(after, 0.9);
+  return {
+    count: rows.length,
+    beforeMedianAbsMeters: quantize(beforeMedian, 0.01),
+    beforeP90AbsMeters: quantize(beforeP90, 0.01),
+    afterMedianAbsMeters: quantize(afterMedian, 0.01),
+    afterP90AbsMeters: quantize(afterP90, 0.01),
+    medianDeltaMeters: quantize(beforeMedian - afterMedian, 0.01),
+    p90DeltaMeters: quantize(beforeP90 - afterP90, 0.01),
+    maxAfterAbsMeters: quantize(after[after.length - 1] ?? 0, 0.01),
+  };
+}
+
+function emptyRejections(): EvidenceRejectionSummary {
+  return {
+    outsideCohort: 0,
+    notUseMeasured: 0,
+    confidenceBelow100: 0,
+    landmark: 0,
+    unsupportedKind: 0,
+    unsupportedRoof: 0,
+    missingWorldBuilding: 0,
+    missingMeasurement: 0,
+    weakSamples: 0,
+    compactness: 0,
+    flatRoofplateGap: 0,
+    duplicateFootprint: 0,
+  };
+}
+
+function nearDuplicateFootprint(a: WorldBuilding, b: WorldBuilding): boolean {
+  const centerA = ringCenter(a.footprint);
+  const centerB = ringCenter(b.footprint);
+  if (Math.hypot(centerA.cx - centerB.cx, centerA.cz - centerB.cz) > 1) return false;
+  const areaA = footprintArea(a.footprint);
+  const areaB = footprintArea(b.footprint);
+  const ratio = Math.min(areaA, areaB) / Math.max(areaA, areaB);
+  if (ratio < 0.95) return false;
+  const boundsA = ringBounds(a.footprint);
+  const boundsB = ringBounds(b.footprint);
+  const overlapX = Math.max(0, Math.min(boundsA.maxX, boundsB.maxX) - Math.max(boundsA.minX, boundsB.minX));
+  const overlapZ = Math.max(0, Math.min(boundsA.maxZ, boundsB.maxZ) - Math.max(boundsA.minZ, boundsB.minZ));
+  const overlapArea = overlapX * overlapZ;
+  const boxA = Math.max(1, (boundsA.maxX - boundsA.minX) * (boundsA.maxZ - boundsA.minZ));
+  const boxB = Math.max(1, (boundsB.maxX - boundsB.minX) * (boundsB.maxZ - boundsB.minZ));
+  return overlapArea / Math.min(boxA, boxB) > 0.9;
+}
+
+export function selectMeasuredBuildingEvidence(artifact: LidarObjectMeasurementArtifact, world: WorldSnapshot): MeasuredBuildingEvidenceSelection {
+  if (artifact.artifactVersion !== 1) throw new Error(`lidar object measurement artifactVersion must be 1, got ${String(artifact.artifactVersion)}`);
+  if (artifact.deterministic !== true) throw new Error("lidar object measurement artifact must be deterministic");
+  if (!Array.isArray(artifact.buildings)) throw new Error("lidar object measurement artifact is missing buildings");
+
+  const rejectionSummary = emptyRejections();
+  const buildingsById = new Map(world.buildings.map((building) => [building.id, building]));
+  const entries: MeasuredBuildingHeightEvidence[] = [];
+  const errors: Array<{ beforeAbsMeters: number; afterAbsMeters: number }> = [];
+  const acceptedBuildings: WorldBuilding[] = [];
+  let measuredInputCount = 0;
+  let useMeasuredInputCount = 0;
+  let boundedCandidateCount = 0;
+
+  for (const record of artifact.buildings) {
+    if (record.status !== "measured") continue;
+    measuredInputCount += 1;
+    if (record.recommendation?.kind !== "use-measured") continue;
+    useMeasuredInputCount += 1;
+    const building = buildingsById.get(record.id);
+    if (!building) {
+      rejectionSummary.missingWorldBuilding += 1;
+      continue;
+    }
+    const center = ringCenter(building.footprint);
+    if (!inEngineeringCohort(center)) {
+      rejectionSummary.outsideCohort += 1;
+      continue;
+    }
+    boundedCandidateCount += 1;
+    if (record.confidence !== 100) {
+      rejectionSummary.confidenceBelow100 += 1;
+      continue;
+    }
+    if (record.landmarkId !== undefined || building.landmarkId !== undefined) {
+      rejectionSummary.landmark += 1;
+      continue;
+    }
+    if (record.kind !== "academic" && record.kind !== "service") {
+      rejectionSummary.unsupportedKind += 1;
+      continue;
+    }
+    if (record.roof !== "flat" && !pitchedRoofKind(record.roof)) {
+      rejectionSummary.unsupportedRoof += 1;
+      continue;
+    }
+    const quantiles = record.quantiles;
+    const estimated = record.estimatedHeights;
+    if (!quantiles || !estimated) {
+      rejectionSummary.missingMeasurement += 1;
+      continue;
+    }
+    if ((record.sampleCount ?? 0) < 30 || (record.validFraction ?? 0) < 0.9 || (record.negativeFraction ?? 1) >= 0.02) {
+      rejectionSummary.weakSamples += 1;
+      continue;
+    }
+    const compactness = quantiles.q98 - quantiles.q10;
+    if (compactness > MEASURED_HEIGHT_COMPACTNESS_LIMIT_M) {
+      rejectionSummary.compactness += 1;
+      continue;
+    }
+    if (record.roof === "flat" && estimated.roofMeters - quantiles.q50 > FLAT_ROOFPLATE_MEDIAN_GAP_LIMIT_M) {
+      rejectionSummary.flatRoofplateGap += 1;
+      continue;
+    }
+
+    const solved = solveMeasuredWallHeight({
+      roof: record.roof,
+      roofMeters: estimated.roofMeters,
+      peakMeters: estimated.peakMeters,
+      halfWidthMeters: approximateHalfWidth(building.footprint),
+    });
+    const beforeRepresentative = representativeMeasuredHeight(record.packedHeightMeters, record.roof, approximateHalfWidth(building.footprint));
+    const afterRepresentative = representativeMeasuredHeight(solved.heightMeters, record.roof, approximateHalfWidth(building.footprint));
+    const measuredTarget = record.roof === "flat" ? estimated.roofMeters : estimated.peakMeters;
+    errors.push({
+      beforeAbsMeters: Math.abs(beforeRepresentative - measuredTarget),
+      afterAbsMeters: Math.abs(afterRepresentative - measuredTarget),
+    });
+    entries.push({
+      buildingId: record.id,
+      heightMeters: quantize(solved.heightMeters),
+      target: solved.target,
+      confidence: record.confidence,
+      measuredRoofMeters: estimated.roofMeters,
+      measuredPeakMeters: estimated.peakMeters,
+      proceduralRiseMeters: quantize(solved.proceduralRiseMeters, 0.01),
+      compactnessMeters: quantize(compactness, 0.01),
+    });
+    acceptedBuildings.push(building);
+  }
+
+  const duplicateIds = new Set<string>();
+  for (let index = 0; index < acceptedBuildings.length; index += 1) {
+    for (let other = index + 1; other < acceptedBuildings.length; other += 1) {
+      const a = acceptedBuildings[index]!;
+      const b = acceptedBuildings[other]!;
+      if (!nearDuplicateFootprint(a, b)) continue;
+      duplicateIds.add(a.id);
+      duplicateIds.add(b.id);
+    }
+  }
+  const filtered = entries.filter((entry) => !duplicateIds.has(entry.buildingId));
+  rejectionSummary.duplicateFootprint = entries.length - filtered.length;
+  const filteredErrors = errors.filter((_, index) => !duplicateIds.has(entries[index]!.buildingId));
+  filtered.sort((a, b) => a.buildingId.localeCompare(b.buildingId));
+
+  return {
+    entries: filtered,
+    measuredInputCount,
+    useMeasuredInputCount,
+    boundedCandidateCount,
+    rejectionSummary,
+    errorMetrics: errorMetrics(filteredErrors),
+  };
+}
+
+export function renderMeasuredBuildingEvidenceModule(
+  selection: MeasuredBuildingEvidenceSelection,
+  provenance: {
+    sourceArtifactSha256: string;
+    artifactInputWorldSha256: string;
+    integrationRule: string;
+  },
+): string {
+  const rows = selection.entries.map((entry) => `  ${JSON.stringify(entry)},`);
+  const metadata = {
+    ...provenance,
+    evidenceVersion: MEASURED_BUILDING_EVIDENCE_VERSION,
+    cohortBounds: ENGINEERING_COHORT_BOUNDS,
+    qualityGates: {
+      recommendation: "use-measured",
+      confidence: 100,
+      kinds: ["academic", "service"],
+      compactnessQ98MinusQ10MaxMeters: MEASURED_HEIGHT_COMPACTNESS_LIMIT_M,
+      flatRoofMinusQ50MaxMeters: FLAT_ROOFPLATE_MEDIAN_GAP_LIMIT_M,
+      minimumSampleCount: 30,
+      minimumValidFraction: 0.9,
+      maximumNegativeFractionExclusive: 0.02,
+      duplicateFootprintsExcluded: true,
+      landmarksExcluded: true,
+    },
+    measuredInputCount: selection.measuredInputCount,
+    useMeasuredInputCount: selection.useMeasuredInputCount,
+    boundedCandidateCount: selection.boundedCandidateCount,
+    integratedBuildingCount: selection.entries.length,
+    rejectionSummary: selection.rejectionSummary,
+    errorMetrics: selection.errorMetrics,
+  };
+  return `export interface MeasuredBuildingHeightEvidence {
+  buildingId: string;
+  heightMeters: number;
+  target: "roofplate" | "peak";
+  confidence: number;
+  measuredRoofMeters: number;
+  measuredPeakMeters: number;
+  proceduralRiseMeters: number;
+  compactnessMeters: number;
+}
+
+export const MEASURED_BUILDING_EVIDENCE_PROVENANCE = ${JSON.stringify(metadata, null, 2)} as const;
+
+export const MEASURED_BUILDING_HEIGHT_EVIDENCE: readonly MeasuredBuildingHeightEvidence[] = [
+${rows.join("\n")}
+];
+
+export const MEASURED_BUILDING_HEIGHT_IDS: ReadonlySet<string> = new Set(
+  MEASURED_BUILDING_HEIGHT_EVIDENCE.map((entry) => entry.buildingId),
+);
+
+export const MEASURED_BUILDING_HEIGHT_BY_ID: ReadonlyMap<string, MeasuredBuildingHeightEvidence> = new Map(
+  MEASURED_BUILDING_HEIGHT_EVIDENCE.map((entry) => [entry.buildingId, entry]),
+);
+`;
+}
