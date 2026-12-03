@@ -99,6 +99,12 @@ interface ArrivalSolution extends ArrivalAssessment {
   aimZ: number;
 }
 
+interface VistaComposition {
+  score: number;
+  aimX: number;
+  aimZ: number;
+}
+
 const PLAYER_RADIUS = DEFAULT_TUNING.radius;
 const PLAYER_HEIGHT = DEFAULT_TUNING.height;
 const ARRIVAL_RADIUS = PLAYER_RADIUS + 0.24;
@@ -119,6 +125,16 @@ const FOREGROUND_MASSING_RANGE = 42;
 const FOREGROUND_MASSING_WIDTH_REFERENCE_ANGLE = 22 * Math.PI / 180;
 const FOREGROUND_ARTICULATED_MASSING_SCALE = 0.65;
 const ROAD_FOREGROUND_SAMPLE_DISTANCES = [2, 4, 6, 9, 12, 16, 20];
+const SCENIC_VISTA_MINIMUM_LANDMARK_RADIUS = 100;
+const SCENIC_VISTA_DIRECTION_STEPS = 24;
+const SCENIC_VISTA_VIEW_DISTANCE = 180;
+const SCENIC_VISTA_TERRAIN_SAMPLE_DISTANCES = [15, 25, 40, 65, 95, 130, 170];
+const SCENIC_VISTA_WIDTH_REFERENCE_ANGLE = 28 * Math.PI / 180;
+const SCENIC_VISTA_MASSING_SCORE_PENALTY = 72;
+const SCENIC_VISTA_CANOPY_SCORE_PENALTY = 14;
+const SCENIC_VISTA_OPENNESS_SCORE_REWARD = 16;
+const SCENIC_VISTA_CENTER_ANCHOR_RADIUS_FRACTION = 0.25;
+const SCENIC_VISTA_DISTANCE_COST_SCALE = 0.55;
 const NON_VISUAL_MASSING = new Set(["beta-bridge"]);
 const SUPPLEMENTAL_FRONTAGE_HINTS: Record<string, readonly AthleticFrontageHint[]> = {
   "davenport-field": [
@@ -167,6 +183,10 @@ function targetMassingDistance(target: TargetMassing, x: number, z: number): num
 function visualStandoffFor(height: number): number {
   const topAngle = ARRIVAL_COMPOSITION_TOP_ELEVATION_DEGREES * Math.PI / 180;
   return clamp((height - ARRIVAL_FIRST_PERSON_EYE_HEIGHT) / Math.tan(topAngle), 7, 48);
+}
+
+function isScenicVistaLandmark(landmark: WorldLandmark): boolean {
+  return landmark.category === "nature" && landmark.radius >= SCENIC_VISTA_MINIMUM_LANDMARK_RADIUS;
 }
 
 function angularDifference(a: number, b: number): number {
@@ -633,6 +653,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     aimZ: number,
     targetMassing: TargetMassing | null,
     landmarkId: string,
+    scenicVista = false,
   ): number => {
     const viewX = aimX - x;
     const viewZ = aimZ - z;
@@ -640,20 +661,21 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     if (viewDistance < 1) return 0;
     const ux = viewX / viewDistance;
     const uz = viewZ / viewDistance;
-    const targetClearance = targetMassing ? Math.max(1, targetMassingDistance(targetMassing, x, z)) : Infinity;
+    const targetClearance = !scenicVista && targetMassing ? Math.max(1, targetMassingDistance(targetMassing, x, z)) : Infinity;
+    const widthReferenceAngle = scenicVista ? SCENIC_VISTA_WIDTH_REFERENCE_ANGLE : FOREGROUND_MASSING_WIDTH_REFERENCE_ANGLE;
     const eyeY = groundY + ARRIVAL_FIRST_PERSON_EYE_HEIGHT;
     let totalSeverity = 0;
     let maxSeverity = 0;
 
     for (const volume of massingVolumesNear(x, z, FOREGROUND_MASSING_RANGE)) {
-      if (volume.landmarkId === landmarkId || targetMassing?.shapes.includes(volume)) continue;
+      if (!scenicVista && (volume.landmarkId === landmarkId || targetMassing?.shapes.includes(volume))) continue;
       const broadDistance = Math.hypot(x - volume.cx, z - volume.cz) - volume.radius;
       if (broadDistance > FOREGROUND_MASSING_RANGE) continue;
       const clearance = polygonDistance(x, z, volume.points, volume.holes);
       if (clearance > FOREGROUND_MASSING_RANGE) continue;
       const overlapWidth = forwardMassingOverlapWidth(x, z, ux, uz, volume.points);
       if (overlapWidth < 1.5 * Math.PI / 180) continue;
-      const widthFactor = clamp(overlapWidth / FOREGROUND_MASSING_WIDTH_REFERENCE_ANGLE, 0, 1.45);
+      const widthFactor = clamp(overlapWidth / widthReferenceAngle, 0, 1.45);
       const topElevation = Math.atan((volume.topY - eyeY) / Math.max(1, clearance));
       const verticalFactor = clamp((topElevation + 4 * Math.PI / 180) / (24 * Math.PI / 180), 0.28, 1.15);
       const depthFactor = Number.isFinite(targetClearance)
@@ -670,8 +692,8 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
         architecture.groundFloor === "garage-open" ||
         architecture.entrance === "service"
       );
-      const foregroundMassingWeight = serviceLike ? 1 : FOREGROUND_ARTICULATED_MASSING_SCALE;
-      const severity = foregroundMassingWeight * widthFactor * Math.max(verticalFactor, 0.45) * Math.max(depthFactor, proximityFactor * 0.75);
+      const foregroundMassingWeight = scenicVista || serviceLike ? 1 : FOREGROUND_ARTICULATED_MASSING_SCALE;
+      const severity = foregroundMassingWeight * widthFactor * Math.max(verticalFactor, scenicVista ? 0.55 : 0.45) * Math.max(depthFactor, proximityFactor * 0.75);
       totalSeverity += severity;
       maxSeverity = Math.max(maxSeverity, severity);
     }
@@ -698,6 +720,50 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     return totalWeight === 0 ? 0 : roadWeight / totalWeight;
   };
 
+  const vistaTerrainOpenness = (x: number, z: number, groundY: number, angle: number): number => {
+    const ux = Math.cos(angle);
+    const uz = Math.sin(angle);
+    const eyeY = groundY + ARRIVAL_FIRST_PERSON_EYE_HEIGHT;
+    let horizon = -Infinity;
+    let drop = 0;
+    let dropWeight = 0;
+    for (const sampleDistance of SCENIC_VISTA_TERRAIN_SAMPLE_DISTANCES) {
+      const sampleY = terrain.sampleHeight(x + ux * sampleDistance, z + uz * sampleDistance);
+      if (sampleDistance >= 25) {
+        horizon = Math.max(horizon, Math.atan((sampleY - eyeY) / sampleDistance));
+      }
+      const weight = 1 / Math.sqrt(sampleDistance);
+      dropWeight += weight;
+      drop += weight * (groundY - sampleY) / sampleDistance;
+    }
+    const averageDrop = dropWeight === 0 ? 0 : drop / dropWeight;
+    const horizonOpenness = clamp((2 * Math.PI / 180 - horizon) / (8 * Math.PI / 180), -1, 1);
+    const descentOpenness = clamp(averageDrop * 8, -0.5, 1);
+    return clamp(horizonOpenness + descentOpenness, -1, 1.6);
+  };
+
+  const scenicVistaCompositionFor = (x: number, z: number, groundY: number, landmarkId: string): VistaComposition => {
+    let bestAngle = 0;
+    let bestOpenness = -Infinity;
+    for (let step = 0; step < SCENIC_VISTA_DIRECTION_STEPS; step += 1) {
+      const angle = (step / SCENIC_VISTA_DIRECTION_STEPS) * Math.PI * 2;
+      const openness = vistaTerrainOpenness(x, z, groundY, angle);
+      if (openness > bestOpenness + 1e-6) {
+        bestAngle = angle;
+        bestOpenness = openness;
+      }
+    }
+    const aimX = x + Math.cos(bestAngle) * SCENIC_VISTA_VIEW_DISTANCE;
+    const aimZ = z + Math.sin(bestAngle) * SCENIC_VISTA_VIEW_DISTANCE;
+    const massingSeverity = foregroundMassingSeverity(x, z, groundY, aimX, aimZ, null, landmarkId, true);
+    const canopySeverity = viewOccluders.assessCanopyComposition(x, z, aimX, aimZ).totalSeverity;
+    const score =
+      massingSeverity * SCENIC_VISTA_MASSING_SCORE_PENALTY +
+      canopySeverity * SCENIC_VISTA_CANOPY_SCORE_PENALTY -
+      bestOpenness * SCENIC_VISTA_OPENNESS_SCORE_REWARD;
+    return { score, aimX, aimZ };
+  };
+
   const scoreCandidate = (
     candidate: Candidate,
     targetX: number,
@@ -708,8 +774,12 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     centralViewSeverity: number,
     framingPenalty: number,
     compositionPenalty: number,
+    scenicVistaRadius: number,
   ): number => {
     const distance = Math.hypot(candidate.x - targetX, candidate.z - targetZ);
+    const distanceCost = scenicVistaRadius > 0
+      ? Math.max(0, distance - scenicVistaRadius * SCENIC_VISTA_CENTER_ANCHOR_RADIUS_FRACTION) * SCENIC_VISTA_DISTANCE_COST_SCALE
+      : distance;
     const walkwayQueryRadius = targetMassing?.visual ? clamp(12 + targetMassing.halfExtent * 0.35, 14, 48) : WALK_QUERY_RADIUS;
     const walkway = walkwayInfo(candidate.x, candidate.z, walkwayQueryRadius);
     let walkwayBonus = 0;
@@ -719,7 +789,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     else if (walkway.distance < walkwayQueryRadius) walkwayBonus = walkway.road ? 0.4 : 0.8;
     const circulationDistance = Number.isFinite(walkway.distance) ? walkway.distance : walkwayQueryRadius;
     const circulationPenalty = circulationDistance <= 12 ? 0 : Math.min(24, (circulationDistance - 12) * (walkway.road ? 0.45 : 0.8));
-    let score = distance + areaPenalty(candidate.x, candidate.z) + nearbyMassingPenalty(candidate.x, candidate.z, targetMassing) + circulationPenalty - walkwayBonus - entrancePreference(candidate.x, candidate.z, targetX, targetZ, hints) - candidate.preferenceBonus;
+    let score = distanceCost + areaPenalty(candidate.x, candidate.z) + nearbyMassingPenalty(candidate.x, candidate.z, targetMassing) + circulationPenalty - walkwayBonus - entrancePreference(candidate.x, candidate.z, targetX, targetZ, hints) - candidate.preferenceBonus;
     score += centralViewSeverity * CENTRAL_VIEW_SCORE_PENALTY;
     score += framingPenalty;
     score += compositionPenalty;
@@ -909,8 +979,14 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     return viewOccluders.assessSightline(x, z, aimX, aimZ).totalSeverity;
   };
 
-  const solve = (targetX: number, targetZ: number, landmarkId: string): ArrivalSolution | null => {
-    const targetMassing = targetMassingFor(landmarkId, targetX, targetZ);
+  const solve = (targetX: number, targetZ: number, landmark: WorldLandmark): ArrivalSolution | null => {
+    const landmarkId = landmark.id;
+    const authoredTargetMassing = targetMassingFor(landmarkId, targetX, targetZ);
+    const scenicVista = isScenicVistaLandmark(landmark);
+    const scenicMinimumClearance = authoredTargetMassing ? clamp(8 + authoredTargetMassing.halfExtent * 0.15, 10, 16) : 5;
+    const targetMassing = authoredTargetMassing && scenicVista
+      ? { ...authoredTargetMassing, visualStandoff: 0, minimumClearance: scenicMinimumClearance, visual: false }
+      : authoredTargetMassing;
     const direct = assess(targetX, targetZ);
     if (direct && areaPenalty(targetX, targetZ) < 8) return { ...direct, aimX: targetX, aimZ: targetZ };
 
@@ -987,8 +1063,9 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     for (const candidate of candidates) {
       const assessment = assess(candidate.x, candidate.z);
       if (!assessment) continue;
-      const [baseAimX, baseAimZ] = aimPointFor(candidate.x, candidate.z, targetX, targetZ, targetMassing);
-      const [candidateAimX, candidateAimZ] = entranceAimFor(candidate.x, candidate.z, targetX, targetZ, targetMassing, hints, baseAimX, baseAimZ);
+      const vista = scenicVista ? scenicVistaCompositionFor(candidate.x, candidate.z, assessment.groundY, landmarkId) : null;
+      const baseAim: Vec2 = vista ? [vista.aimX, vista.aimZ] : aimPointFor(candidate.x, candidate.z, targetX, targetZ, targetMassing);
+      const [candidateAimX, candidateAimZ] = entranceAimFor(candidate.x, candidate.z, targetX, targetZ, targetMassing, hints, baseAim[0], baseAim[1]);
       const centralViewSeverity = centralViewSeverityFor(candidate.x, candidate.z, targetX, targetZ, candidateAimX, candidateAimZ);
       const framing = targetMassing?.visual
         ? measureArrivalFraming(candidate.x, candidate.z, assessment.groundY, candidateAimX, candidateAimZ, targetMassing.shapes)
@@ -1000,14 +1077,15 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
       const massingSeverity = targetMassing?.visual && (hasFacadeEntrance || athleticFrontageFor(landmarkId).length > 0)
         ? foregroundMassingSeverity(candidate.x, candidate.z, assessment.groundY, candidateAimX, candidateAimZ, targetMassing, landmarkId)
         : 0;
-      const roadSeverity = targetMassing && !targetMassing.visual
+      const roadSeverity = targetMassing && !targetMassing.visual && !scenicVista
         ? roadForegroundSeverity(candidate.x, candidate.z, candidateAimX, candidateAimZ)
         : 0;
       const compositionPenalty =
         canopySeverity * CANOPY_COMPOSITION_SCORE_PENALTY +
         massingSeverity * FOREGROUND_MASSING_SCORE_PENALTY +
-        roadSeverity * ROAD_FOREGROUND_SCORE_PENALTY;
-      const score = scoreCandidate(candidate, targetX, targetZ, hints, targetMassing, primaryDirection, centralViewSeverity, framingPenalty, compositionPenalty);
+        roadSeverity * ROAD_FOREGROUND_SCORE_PENALTY +
+        (vista?.score ?? 0);
+      const score = scoreCandidate(candidate, targetX, targetZ, hints, targetMassing, primaryDirection, centralViewSeverity, framingPenalty, compositionPenalty, scenicVista ? landmark.radius : 0);
       if (score < bestScore) {
         best = candidate;
         bestScore = score;
@@ -1015,8 +1093,9 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
       }
     }
     if (!best || !bestAssessment) return null;
-    const [baseAimX, baseAimZ] = aimPointFor(best.x, best.z, targetX, targetZ, targetMassing);
-    const [aimX, aimZ] = entranceAimFor(best.x, best.z, targetX, targetZ, targetMassing, hints, baseAimX, baseAimZ);
+    const vista = scenicVista ? scenicVistaCompositionFor(best.x, best.z, bestAssessment.groundY, landmarkId) : null;
+    const baseAim: Vec2 = vista ? [vista.aimX, vista.aimZ] : aimPointFor(best.x, best.z, targetX, targetZ, targetMassing);
+    const [aimX, aimZ] = entranceAimFor(best.x, best.z, targetX, targetZ, targetMassing, hints, baseAim[0], baseAim[1]);
     return { x: best.x, z: best.z, groundY: bestAssessment.groundY, aimX, aimZ };
   };
 
@@ -1028,7 +1107,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
       if (!landmark || !isUserFacingLandmark(landmark)) return null;
       const targetX = landmark.position[0];
       const targetZ = landmark.position[1];
-      if (!solutionCache.has(landmarkId)) solutionCache.set(landmarkId, solve(targetX, targetZ, landmark.id));
+      if (!solutionCache.has(landmarkId)) solutionCache.set(landmarkId, solve(targetX, targetZ, landmark));
       const arrival = solutionCache.get(landmarkId) ?? null;
       if (!arrival) return null;
       return {

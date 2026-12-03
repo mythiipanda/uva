@@ -11,7 +11,7 @@ import { shannonFrontDirection } from "../src/game/world/shannon-orientation";
 import { createTerrainSampler, measureTerrainPad } from "../src/game/world/terrain-sampler";
 import { entranceCirculationScore } from "../src/game/world/entrance-evidence";
 import { DEFAULT_TUNING } from "../src/game/player/movement";
-import type { WorldSnapshot } from "../src/types/world";
+import type { Vec2, WorldSnapshot } from "../src/types/world";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 
 const world = worldJson as unknown as WorldSnapshot;
@@ -340,6 +340,53 @@ describe("teleport planner", () => {
     expect(polygonDistance(destination.x, destination.z, foreground.footprint, foreground.holes ?? [])).toBeGreaterThan(20);
   });
 
+  it("keeps Observatory Hill's skyline arrival out of its foreground massing", () => {
+    const collision = createCollisionSystem(world);
+    const planner = createTeleportPlanner(world, collision);
+    const destination = planner.destinationFor("observatory-hill", 0);
+    const building = world.buildings.find((item) => item.landmarkId === "observatory-hill");
+
+    expect(destination).not.toBeNull();
+    expect(building).toBeDefined();
+    if (!destination || !building) return;
+    const viewX = destination.aimX - destination.x;
+    const viewZ = destination.aimZ - destination.z;
+    const viewDistance = Math.hypot(viewX, viewZ);
+    expect(viewDistance).toBeGreaterThan(100);
+    expect(nearestForwardMassingAngleDegrees(destination.x, destination.z, destination.aimX, destination.aimZ, building.footprint)).toBeGreaterThan(32);
+    expect(polygonDistance(destination.x, destination.z, building.footprint, building.holes ?? [])).toBeGreaterThanOrEqual(10);
+  });
+
+  it("uses open downhill corridors for large scenic landmarks instead of facade framing", () => {
+    const synthetic = slopedTeleportWorld((x, z) => -x * 0.16 + z * 0.02);
+    synthetic.buildings.push({
+      id: "vista-hall",
+      footprint: [[-12, -8], [12, -8], [12, 8], [-12, 8]],
+      height: 7,
+      kind: "academic",
+      roof: "flat",
+      material: "brick",
+      landmarkId: "vista-hill",
+    });
+    synthetic.landmarks.push({
+      id: "vista-hill",
+      name: "Vista Hill",
+      position: [0, 0],
+      radius: 130,
+      category: "nature",
+      description: "Synthetic scenic vista test",
+    });
+    const collision = createCollisionSystem(synthetic);
+    const planner = createTeleportPlanner(synthetic, collision);
+    const destination = planner.destinationFor("vista-hill", 0);
+
+    expect(destination).not.toBeNull();
+    if (!destination) return;
+    expect(destination.aimX).toBeGreaterThan(destination.x + 50);
+    expect(nearestForwardMassingAngleDegrees(destination.x, destination.z, destination.aimX, destination.aimZ, synthetic.buildings[0]!.footprint)).toBeGreaterThan(32);
+    expect(polygonDistance(destination.x, destination.z, synthetic.buildings[0]!.footprint, [])).toBeGreaterThanOrEqual(8);
+  });
+
   it("uses a lateral Beta Bridge approach instead of the road centerline", () => {
     const collision = createCollisionSystem(world);
     const planner = createTeleportPlanner(world, collision);
@@ -478,6 +525,25 @@ describe("teleport planner", () => {
   });
 });
 
+function nearestForwardMassingAngleDegrees(x: number, z: number, aimX: number, aimZ: number, footprint: readonly Vec2[]): number {
+  const viewX = aimX - x;
+  const viewZ = aimZ - z;
+  const viewDistance = Math.hypot(viewX, viewZ);
+  if (viewDistance < 1) return Infinity;
+  const ux = viewX / viewDistance;
+  const uz = viewZ / viewDistance;
+  let nearestAngle = Infinity;
+  for (const point of footprint) {
+    const dx = point[0] - x;
+    const dz = point[1] - z;
+    const along = dx * ux + dz * uz;
+    if (along <= 0.5) continue;
+    const lateral = dx * uz - dz * ux;
+    nearestAngle = Math.min(nearestAngle, Math.abs(Math.atan2(lateral, along)));
+  }
+  return nearestAngle * 180 / Math.PI;
+}
+
 function angularDifferenceDegrees(a: number, b: number): number {
   return Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) * 180 / Math.PI;
 }
@@ -490,7 +556,7 @@ function isWater(snapshot: WorldSnapshot, x: number, z: number): boolean {
   return false;
 }
 
-function slopedTeleportWorld(): WorldSnapshot {
+function slopedTeleportWorld(heightAt: (x: number, z: number) => number = (x, z) => x * 0.18 + z * 0.08): WorldSnapshot {
   const synthetic = emptyWorldSnapshot();
   synthetic.bounds = { minX: -100, minZ: -100, maxX: 100, maxZ: 100 };
   const cols = 21;
@@ -500,7 +566,7 @@ function slopedTeleportWorld(): WorldSnapshot {
     const z = -100 + row * 10;
     for (let col = 0; col < cols; col += 1) {
       const x = -100 + col * 10;
-      heights.push(x * 0.18 + z * 0.08);
+      heights.push(heightAt(x, z));
     }
   }
   synthetic.terrain = {
