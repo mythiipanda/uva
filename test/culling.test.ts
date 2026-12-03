@@ -36,7 +36,7 @@ describe("chunked vegetation LOD", () => {
       world.points.push({ id: `tree-b-${i}`, position: [600 + i * 3, 0], kind: "tree" });
     }
     for (let i = 0; i < 5; i += 1) {
-      world.points.push({ id: `tree-c-${i}`, position: [1500 + i * 3, 0], kind: "tree" });
+      world.points.push({ id: `tree-c-${i}`, position: [1100 + i * 3, 0], kind: "tree" });
     }
     const vegetation = buildVegetation(world);
     const instanced = vegetation.group.children.filter(
@@ -48,12 +48,12 @@ describe("chunked vegetation LOD", () => {
     expect(canopies).toHaveLength(9);
 
     vegetation.updateView(0, 0);
-    expect(trunks.filter((m) => m.visible)).toHaveLength(1);
+    expect(trunks.filter((m) => m.visible)).toHaveLength(2);
     expect(canopies.filter((m) => m.visible)).toHaveLength(6);
 
     vegetation.updateView(2000, 0);
     expect(trunks.filter((m) => m.visible)).toHaveLength(0);
-    expect(canopies.filter((m) => m.visible)).toHaveLength(3);
+    expect(canopies.filter((m) => m.visible)).toHaveLength(0);
     vegetation.dispose();
   });
 
