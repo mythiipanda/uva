@@ -4,7 +4,7 @@ import { createWorldRenderer } from "../src/game/world";
 import { decodeWorldPack } from "../src/game/world/pack";
 import { encodeWorldPack } from "../scripts/lib/world-pack";
 
-const MEASURED_CONTACT_FACADE_TRIANGLE_BUDGET = 1_250_000;
+const MEASURED_CONTACT_FACADE_TRIANGLE_BUDGET = 1_150_000;
 const FACADE_DEPTH_BASELINE_MESH_OBJECTS = 2_140;
 
 describe("ordinary facade architecture budgets", () => {
