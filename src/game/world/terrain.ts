@@ -1236,6 +1236,8 @@ const INNER_HEIGHTFIELD_LOD_BOUNDARIES = [60, 180, 420] as const;
 const INNER_HEIGHTFIELD_LOD_HYSTERESIS = 18;
 const TERRAIN_DISTANCE_SCALE_HYSTERESIS = 0.08;
 
+type HeightfieldEdgeSteps = readonly [north: number, east: number, south: number, west: number];
+
 interface LazyHeightfieldTile {
   minX: number;
   maxX: number;
@@ -1247,6 +1249,8 @@ interface LazyHeightfieldTile {
   tz: number;
   widthCells: number;
   depthCells: number;
+  edgeSteps: HeightfieldEdgeSteps | null;
+  edgeStepKey: string | null;
   forceDense?: boolean;
 }
 
@@ -1409,17 +1413,92 @@ function denseAxisPositions(cellCount: number): number[] {
   return out;
 }
 
-function rectanglePerimeter(xs: readonly number[], zs: readonly number[]): [number, number][] {
-  const x0 = xs[0]!;
-  const x1 = xs[xs.length - 1]!;
-  const z0 = zs[0]!;
-  const z1 = zs[zs.length - 1]!;
-  const out: [number, number][] = [];
-  for (let i = 0; i < xs.length - 1; i += 1) out.push([xs[i]!, z0]);
-  for (let i = 0; i < zs.length - 1; i += 1) out.push([x1, zs[i]!]);
-  for (let i = xs.length - 1; i >= 1; i -= 1) out.push([xs[i]!, z1]);
-  for (let i = zs.length - 1; i >= 1; i -= 1) out.push([x0, zs[i]!]);
+function axisValuesBetween(values: readonly number[], start: number, end: number): number[] {
+  const out = values.filter((value) => (start <= end ? value >= start && value <= end : value >= end && value <= start));
+  if (start > end) out.reverse();
   return out;
+}
+
+type LatticePoint = readonly [number, number];
+
+interface FrameCellRing {
+  points: LatticePoint[];
+  subdividedNorth: boolean;
+  subdividedEast: boolean;
+  subdividedSouth: boolean;
+  subdividedWest: boolean;
+}
+
+function frameCellRing(
+  x0: number,
+  x1: number,
+  z0: number,
+  z1: number,
+  northXs: readonly number[],
+  eastZs: readonly number[],
+  southXs: readonly number[],
+  westZs: readonly number[],
+  useNorth: boolean,
+  useEast: boolean,
+  useSouth: boolean,
+  useWest: boolean,
+): FrameCellRing {
+  const north = useNorth ? axisValuesBetween(northXs, x0, x1) : [x0, x1];
+  const east = useEast ? axisValuesBetween(eastZs, z0, z1) : [z0, z1];
+  const south = useSouth ? axisValuesBetween(southXs, x1, x0) : [x1, x0];
+  const west = useWest ? axisValuesBetween(westZs, z1, z0) : [z1, z0];
+  const points: LatticePoint[] = north.map((x) => [x, z0]);
+  for (const z of east.slice(1)) points.push([x1, z]);
+  for (const x of south.slice(1)) points.push([x, z1]);
+  for (const z of west.slice(1, -1)) points.push([x0, z]);
+  return {
+    points,
+    subdividedNorth: north.length > 2,
+    subdividedEast: east.length > 2,
+    subdividedSouth: south.length > 2,
+    subdividedWest: west.length > 2,
+  };
+}
+
+function pushOrientedLatticeTriangle(
+  indices: number[],
+  vertexFor: (gx: number, gz: number) => number,
+  a: LatticePoint,
+  b: LatticePoint,
+  c: LatticePoint,
+): void {
+  const area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  if (Math.abs(area) <= 1e-8) return;
+  const ia = vertexFor(a[0], a[1]);
+  const ib = vertexFor(b[0], b[1]);
+  const ic = vertexFor(c[0], c[1]);
+  if (area < 0) indices.push(ia, ib, ic);
+  else indices.push(ia, ic, ib);
+}
+
+function pushFrameCellTriangles(
+  indices: number[],
+  vertexFor: (gx: number, gz: number) => number,
+  cell: FrameCellRing,
+  x0: number,
+  x1: number,
+  z0: number,
+  z1: number,
+): void {
+  const preference: LatticePoint[] = [[x0, z1], [x1, z0], [x1, z1], [x0, z0]];
+  const center = preference.find(([x, z]) => {
+    if (cell.subdividedNorth && z === z0) return false;
+    if (cell.subdividedEast && x === x1) return false;
+    if (cell.subdividedSouth && z === z1) return false;
+    if (cell.subdividedWest && x === x0) return false;
+    return true;
+  }) ?? [x0, z1];
+  const centerIndex = cell.points.findIndex(([x, z]) => x === center[0] && z === center[1]);
+  const pivot = centerIndex >= 0 ? centerIndex : 0;
+  const ring = [...cell.points.slice(pivot), ...cell.points.slice(0, pivot)];
+  for (let i = 1; i < ring.length - 1; i += 1) {
+    pushOrientedLatticeTriangle(indices, vertexFor, ring[0]!, ring[i]!, ring[i + 1]!);
+  }
 }
 
 function effectiveTileStep(requestedStep: number, widthCells: number, depthCells: number): number {
@@ -1450,15 +1529,20 @@ function buildSampledGridTileGeometry(
   depthCells: number,
   requestedStep: number,
   writeColor: (x: number, z: number, offset: number, colors: number[]) => void,
+  edgeSteps: HeightfieldEdgeSteps = [1, 1, 1, 1],
 ): THREE.BufferGeometry {
   const step = effectiveTileStep(requestedStep, widthCells, depthCells);
   const positions: number[] = [];
   const normals: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
+  const vertexByLatticeKey = new Map<string, number>();
   const readHeight = grid.heights ? createTerrainHeightReader(grid.heights) : undefined;
   const heightAt = grid.heightAt ?? ((gx: number, gz: number): number => readHeight?.(gz * grid.cols + gx) ?? 0);
   const pushVertex = (gx: number, gz: number): number => {
+    const latticeKey = `${gx},${gz}`;
+    const cached = vertexByLatticeKey.get(latticeKey);
+    if (cached !== undefined) return cached;
     const globalX = tx + gx;
     const globalZ = tz + gz;
     const x = grid.originX + globalX * grid.cellSize;
@@ -1477,6 +1561,7 @@ function buildSampledGridTileGeometry(
     const colorOffset = colors.length;
     colors.push(0, 0, 0);
     writeColor(x, z, colorOffset, colors);
+    vertexByLatticeKey.set(latticeKey, vertex);
     return vertex;
   };
 
@@ -1501,47 +1586,42 @@ function buildSampledGridTileGeometry(
   } else {
     const coarseXs = axisSamplePositions(widthCells, step);
     const coarseZs = axisSamplePositions(depthCells, step);
-    const innerXs = coarseXs.slice(1, -1);
-    const innerZs = coarseZs.slice(1, -1);
-    const outerXs = denseAxisPositions(widthCells);
-    const outerZs = denseAxisPositions(depthCells);
-    const outerRing = rectanglePerimeter(outerXs, outerZs);
-    const innerRing = rectanglePerimeter(innerXs, innerZs).reverse();
-    const ringPoints = [...outerRing, ...innerRing];
-    const flat: number[] = [];
-    for (const point of ringPoints) {
-      const jitterX = Math.sin(point[0] * 12.9898 + point[1] * 78.989) * 0.0007;
-      const jitterZ = Math.sin(point[0] * 39.346 + point[1] * 11.135) * 0.0007;
-      flat.push(point[0] + jitterX, point[1] + jitterZ);
-    }
-    const ringVertex = ringPoints.map(([gx, gz]) => pushVertex(gx, gz));
-    const ringIndices = earcut(flat, [outerRing.length], 2);
-    for (let i = 0; i + 2 < ringIndices.length; i += 3) {
-      const ia = ringIndices[i]!;
-      const ib = ringIndices[i + 1]!;
-      const ic = ringIndices[i + 2]!;
-      const a = ringPoints[ia]!;
-      const b = ringPoints[ib]!;
-      const c = ringPoints[ic]!;
-      const area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-      if (Math.abs(area) <= 1e-8) continue;
-      if (area < 0) indices.push(ringVertex[ia]!, ringVertex[ib]!, ringVertex[ic]!);
-      else indices.push(ringVertex[ia]!, ringVertex[ic]!, ringVertex[ib]!);
-    }
-
-    const interiorGrid: number[][] = [];
-    for (let rz = 0; rz < innerZs.length; rz += 1) {
-      const row: number[] = [];
-      for (let rx = 0; rx < innerXs.length; rx += 1) row.push(pushVertex(innerXs[rx]!, innerZs[rz]!));
-      interiorGrid.push(row);
-    }
-    for (let rz = 0; rz < innerZs.length - 1; rz += 1) {
-      for (let rx = 0; rx < innerXs.length - 1; rx += 1) {
-        const a = interiorGrid[rz]![rx]!;
-        const b = interiorGrid[rz]![rx + 1]!;
-        const c = interiorGrid[rz + 1]![rx]!;
-        const d = interiorGrid[rz + 1]![rx + 1]!;
-        indices.push(a, c, b, b, c, d);
+    const northXs = axisSamplePositions(widthCells, Math.min(step, edgeSteps[0]));
+    const eastZs = axisSamplePositions(depthCells, Math.min(step, edgeSteps[1]));
+    const southXs = axisSamplePositions(widthCells, Math.min(step, edgeSteps[2]));
+    const westZs = axisSamplePositions(depthCells, Math.min(step, edgeSteps[3]));
+    const lastCellX = coarseXs.length - 2;
+    const lastCellZ = coarseZs.length - 2;
+    for (let rz = 0; rz <= lastCellZ; rz += 1) {
+      for (let rx = 0; rx <= lastCellX; rx += 1) {
+        const x0 = coarseXs[rx]!;
+        const x1 = coarseXs[rx + 1]!;
+        const z0 = coarseZs[rz]!;
+        const z1 = coarseZs[rz + 1]!;
+        const isFrame = rx === 0 || rz === 0 || rx === lastCellX || rz === lastCellZ;
+        if (!isFrame) {
+          const a = pushVertex(x0, z0);
+          const b = pushVertex(x1, z0);
+          const c = pushVertex(x0, z1);
+          const d = pushVertex(x1, z1);
+          indices.push(a, c, b, b, c, d);
+          continue;
+        }
+        const cell = frameCellRing(
+          x0,
+          x1,
+          z0,
+          z1,
+          northXs,
+          eastZs,
+          southXs,
+          westZs,
+          rz === 0,
+          rx === lastCellX,
+          rz === lastCellZ,
+          rx === 0,
+        );
+        pushFrameCellTriangles(indices, pushVertex, cell, x0, x1, z0, z1);
       }
     }
   }
@@ -1567,11 +1647,15 @@ function updateLazyHeightfieldTiles(
   boundaries: readonly number[],
   hysteresis: number,
   distanceScale: number,
+  tileCells: number,
+  gridCols: number,
+  gridRows: number,
+  unmatchedGridBoundaryUsesOwnStep: boolean,
   buildMesh: (tile: LazyHeightfieldTile, level: number) => THREE.Mesh,
   group: THREE.Group,
   trianglesByStep: number[],
 ): void {
-  for (const tile of tiles) {
+  const states = tiles.map((tile) => {
     const dx = Math.max(tile.minX - cameraX, 0, cameraX - tile.maxX);
     const dz = Math.max(tile.minZ - cameraZ, 0, cameraZ - tile.maxZ);
     const distance = Math.hypot(dx, dz) / distanceScale;
@@ -1583,15 +1667,40 @@ function updateLazyHeightfieldTiles(
         desired = tile.level;
       }
     }
-    if (desired === tile.level) continue;
+    return {
+      tile,
+      desired,
+      step: effectiveTileStep(HEIGHTFIELD_LOD_STEPS[desired]!, tile.widthCells, tile.depthCells),
+    };
+  });
+  const statesByOrigin = new Map<string, (typeof states)[number]>();
+  for (const state of states) statesByOrigin.set(`${state.tile.tx},${state.tile.tz}`, state);
+
+  for (const state of states) {
+    const { tile, desired, step } = state;
+    const north = statesByOrigin.get(`${tile.tx},${tile.tz - tileCells}`);
+    const east = statesByOrigin.get(`${tile.tx + tileCells},${tile.tz}`);
+    const south = statesByOrigin.get(`${tile.tx},${tile.tz + tileCells}`);
+    const west = statesByOrigin.get(`${tile.tx - tileCells},${tile.tz}`);
+    const unmatchedStep = (atGridBoundary: boolean): number => (unmatchedGridBoundaryUsesOwnStep && atGridBoundary ? step : 1);
+    const edgeSteps: HeightfieldEdgeSteps = [
+      north ? Math.min(step, north.step) : unmatchedStep(tile.tz === 0),
+      east ? Math.min(step, east.step) : unmatchedStep(tile.tx + tile.widthCells >= gridCols - 1),
+      south ? Math.min(step, south.step) : unmatchedStep(tile.tz + tile.depthCells >= gridRows - 1),
+      west ? Math.min(step, west.step) : unmatchedStep(tile.tx === 0),
+    ];
+    const edgeStepKey = edgeSteps.join(",");
+    if (desired === tile.level && edgeStepKey === tile.edgeStepKey && tile.mesh) continue;
     if (tile.mesh) {
       trianglesByStep[tile.level] = (trianglesByStep[tile.level] ?? 0) - (tile.mesh.geometry.getIndex()?.count ?? 0) / 3;
       group.remove(tile.mesh);
       tile.mesh.geometry.dispose();
       tile.mesh = null;
     }
+    tile.edgeSteps = edgeSteps;
     tile.mesh = buildMesh(tile, desired);
     tile.level = desired;
+    tile.edgeStepKey = edgeStepKey;
   }
 }
 
@@ -1661,6 +1770,8 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
         tz,
         widthCells,
         depthCells,
+        edgeSteps: null,
+        edgeStepKey: null,
         forceDense: intersectsInner,
       });
     }
@@ -1681,6 +1792,7 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
       tile.depthCells,
       requestedStep,
       writeOuterColor,
+      tile.edgeSteps ?? [1, 1, 1, 1],
     );
     if (innerRect && tile.forceDense) {
       const clipped = clipHeightfieldGeometryOutsideRectangle(geometry, innerRect);
@@ -1743,6 +1855,8 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
           tz,
           widthCells,
           depthCells,
+          edgeSteps: null,
+          edgeStepKey: null,
         });
       }
     }
@@ -1757,6 +1871,7 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
         tile.depthCells,
         requestedStep,
         writeInnerColor,
+        tile.edgeSteps ?? [1, 1, 1, 1],
       );
       trianglesByStep[level] = (trianglesByStep[level] ?? 0) + (geometry.getIndex()?.count ?? 0) / 3;
       const mesh = new THREE.Mesh(geometry, materials.solid);
@@ -1774,7 +1889,21 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
     if (Math.abs(requestedDistanceScale - appliedDistanceScale) >= appliedDistanceScale * TERRAIN_DISTANCE_SCALE_HYSTERESIS) {
       appliedDistanceScale = requestedDistanceScale;
     }
-    updateLazyHeightfieldTiles(tiles, cameraX, cameraZ, HEIGHTFIELD_LOD_BOUNDARIES, HEIGHTFIELD_LOD_HYSTERESIS, appliedDistanceScale, buildOuterMesh, group, trianglesByStep);
+    updateLazyHeightfieldTiles(
+      tiles,
+      cameraX,
+      cameraZ,
+      HEIGHTFIELD_LOD_BOUNDARIES,
+      HEIGHTFIELD_LOD_HYSTERESIS,
+      appliedDistanceScale,
+      HEIGHTFIELD_TILE_CELLS,
+      grid.cols,
+      grid.rows,
+      true,
+      buildOuterMesh,
+      group,
+      trianglesByStep,
+    );
     if (buildLazyInnerMesh) {
       updateLazyHeightfieldTiles(
         lazyInnerTiles,
@@ -1783,6 +1912,10 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
         INNER_HEIGHTFIELD_LOD_BOUNDARIES,
         INNER_HEIGHTFIELD_LOD_HYSTERESIS,
         appliedDistanceScale,
+        INNER_HEIGHTFIELD_TILE_CELLS,
+        blendedInner!.cols,
+        blendedInner!.rows,
+        false,
         buildLazyInnerMesh,
         group,
         trianglesByStep,

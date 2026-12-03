@@ -46,6 +46,26 @@ function nestedWorld(): WorldSnapshot {
   return world;
 }
 
+function innerSeamWorld(): WorldSnapshot {
+  const world = flatWorld(41, 41);
+  world.terrain!.inner = {
+    cellSize: 2,
+    originX: 40,
+    originZ: 100,
+    cols: 129,
+    rows: 65,
+    heights: new Array(129 * 65).fill(0),
+    blendMeters: 20,
+  };
+  const inner = world.terrain!.inner;
+  for (let gz = 0; gz < inner.rows; gz += 1) {
+    for (let gx = 0; gx < inner.cols; gx += 1) {
+      inner.heights[gz * inner.cols + gx] = 4 + Math.sin(gx * 0.43) * 2.5 + Math.cos(gz * 0.31) * 1.5;
+    }
+  }
+  return world;
+}
+
 function innerHeightfieldMeshes(terrain: { group: THREE.Group }): THREE.Mesh[] {
   const meshes: THREE.Mesh[] = [];
   terrain.group.traverse((object) => {
@@ -79,6 +99,34 @@ function edgeHeights(mesh: THREE.Mesh, x: number): Map<number, number> {
     out.set(Math.round(positions.getZ(i) * 1000) / 1000, positions.getY(i));
   }
   return out;
+}
+
+function indexedVerticalEdgeSegments(mesh: THREE.Mesh, x: number, spacing: number): Set<number> {
+  const positions = mesh.geometry.getAttribute("position") as THREE.BufferAttribute;
+  const index = mesh.geometry.getIndex();
+  const vertexByZ = new Map<number, number>();
+  if (!index) return new Set();
+  for (let i = 0; i < positions.count; i += 1) {
+    if (Math.abs(positions.getX(i) - x) > 1e-4) continue;
+    vertexByZ.set(Math.round(positions.getZ(i) * 1000) / 1000, i);
+  }
+  const edges = new Set<string>();
+  for (let triangle = 0; triangle + 2 < index.count; triangle += 3) {
+    const ids = [index.getX(triangle), index.getX(triangle + 1), index.getX(triangle + 2)] as const;
+    for (const [a, b] of [[0, 1], [1, 2], [2, 0]] as const) {
+      const first = ids[a]!;
+      const second = ids[b]!;
+      edges.add(first < second ? `${first},${second}` : `${second},${first}`);
+    }
+  }
+  const segments = new Set<number>();
+  for (const [z, first] of vertexByZ) {
+    const second = vertexByZ.get(z + spacing);
+    if (second === undefined) continue;
+    const key = first < second ? `${first},${second}` : `${second},${first}`;
+    if (edges.has(key)) segments.add(z);
+  }
+  return segments;
 }
 
 function forEachGeometryCorner(geometry: THREE.BufferGeometry, callback: (vertexIndex: number) => void): void {
@@ -160,9 +208,9 @@ describe("terrain heightfield LOD", () => {
   it("materializes one decreasing-cost mesh for the active mip level", () => {
     const cases = [
       { cameraX: 0, lod: 1, triangles: 2048, stepIndex: 0 },
-      { cameraX: 500, lod: 2, triangles: 489, stepIndex: 1 },
-      { cameraX: 800, lod: 4, triangles: 168, stepIndex: 2 },
-      { cameraX: 1000, lod: 8, triangles: 125, stepIndex: 3 },
+      { cameraX: 500, lod: 2, triangles: 512, stepIndex: 1 },
+      { cameraX: 800, lod: 4, triangles: 128, stepIndex: 2 },
+      { cameraX: 1000, lod: 8, triangles: 32, stepIndex: 3 },
     ] as const;
     for (const testCase of cases) {
       const world = flatWorld(33, 33);
@@ -304,12 +352,57 @@ describe("terrain heightfield LOD", () => {
 
     const leftEdge = edgeHeights(left!, 320);
     const rightEdge = edgeHeights(right!, 320);
+    const leftSegments = indexedVerticalEdgeSegments(left!, 320, 10);
+    const rightSegments = indexedVerticalEdgeSegments(right!, 320, 10);
     for (let z = 0; z <= 320; z += 10) {
       expect(leftEdge.has(z)).toBe(true);
       expect(rightEdge.has(z)).toBe(true);
       expect(leftEdge.get(z)).toBeCloseTo(rightEdge.get(z)!, 6);
       expect(coversPointXZ(left!, 320, z)).toBe(true);
       expect(coversPointXZ(right!, 320, z)).toBe(true);
+      if (z < 320) {
+        expect(leftSegments.has(z)).toBe(true);
+        expect(rightSegments.has(z)).toBe(true);
+      }
+    }
+    materials.dispose();
+  });
+
+  it("keeps indexed inner edge segments exact when adjacent inner tiles use different LODs", () => {
+    const { materials, terrain } = buildFlatTerrain(innerSeamWorld());
+    terrain.updateView(80, 164);
+
+    const left = innerHeightfieldMeshes(terrain).find((mesh) => mesh.name === "terrain-inner-heightfield-0-0-lod1");
+    const right = innerHeightfieldMeshes(terrain).find((mesh) => mesh.name === "terrain-inner-heightfield-64-0-lod2");
+    expect(left).toBeDefined();
+    expect(right).toBeDefined();
+
+    const leftEdge = edgeHeights(left!, 168);
+    const rightEdge = edgeHeights(right!, 168);
+    const leftSegments = indexedVerticalEdgeSegments(left!, 168, 2);
+    const rightSegments = indexedVerticalEdgeSegments(right!, 168, 2);
+    for (let z = 100; z <= 228; z += 2) {
+      expect(leftEdge.has(z)).toBe(true);
+      expect(rightEdge.has(z)).toBe(true);
+      expect(leftEdge.get(z)).toBeCloseTo(rightEdge.get(z)!, 6);
+      if (z < 228) {
+        expect(leftSegments.has(z)).toBe(true);
+        expect(rightSegments.has(z)).toBe(true);
+      }
+    }
+    materials.dispose();
+  });
+
+  it("uses coarse shared edges when adjacent tiles hold the same coarse LOD", () => {
+    const world = flatWorld(65, 33);
+    const { materials, terrain } = buildFlatTerrain(world);
+    terrain.updateView(2000, 160);
+
+    for (const tileX of [0, 32] as const) {
+      const meshes = heightfieldMeshes(terrain, tileX, 0);
+      expect(meshes).toHaveLength(1);
+      expect(meshes[0]!.name.endsWith("lod8")).toBe(true);
+      expect(meshes[0]!.geometry.getIndex()!.count / 3).toBe(32);
     }
     materials.dispose();
   });
