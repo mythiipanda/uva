@@ -133,11 +133,116 @@ export function mergeStaticGeometries(geometries: THREE.BufferGeometry[], includ
   return merged;
 }
 
+const WELD_COMPONENTS = 9;
+const WELD_WORDS = WELD_COMPONENTS * 2;
+const weldScalars = new Float64Array(WELD_COMPONENTS);
+const weldWords = new Uint32Array(weldScalars.buffer);
+
+interface WeldedSink {
+  positions: number[];
+  normals: number[];
+  colors: number[];
+  indices: Uint32Array;
+  uniqueCount: number;
+}
+
+function hashWeldWords(): number {
+  let hash = 2166136261;
+  for (let i = 0; i < WELD_WORDS; i += 1) {
+    hash ^= weldWords[i]!;
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash;
+}
+
+function weldSink(sink: GeometrySink): WeldedSink {
+  const vertexCount = sink.positions.length / 3;
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const colors: number[] = [];
+  const indices = new Uint32Array(vertexCount);
+  const buckets = new Map<number, number[]>();
+  let uniqueCount = 0;
+
+  for (let vertex = 0; vertex < vertexCount; vertex += 1) {
+    const offset = vertex * 3;
+    const px = sink.positions[offset]!;
+    const py = sink.positions[offset + 1]!;
+    const pz = sink.positions[offset + 2]!;
+    const nx = sink.normals[offset]!;
+    const ny = sink.normals[offset + 1]!;
+    const nz = sink.normals[offset + 2]!;
+    const r = sink.colors[offset]!;
+    const g = sink.colors[offset + 1]!;
+    const b = sink.colors[offset + 2]!;
+    weldScalars[0] = px;
+    weldScalars[1] = py;
+    weldScalars[2] = pz;
+    weldScalars[3] = nx;
+    weldScalars[4] = ny;
+    weldScalars[5] = nz;
+    weldScalars[6] = r;
+    weldScalars[7] = g;
+    weldScalars[8] = b;
+
+    const hash = hashWeldWords();
+    let index = -1;
+    const bucket = buckets.get(hash);
+    if (bucket) {
+      for (const candidate of bucket) {
+        const candidateOffset = candidate * 3;
+        if (
+          positions[candidateOffset] === px &&
+          positions[candidateOffset + 1] === py &&
+          positions[candidateOffset + 2] === pz &&
+          normals[candidateOffset] === nx &&
+          normals[candidateOffset + 1] === ny &&
+          normals[candidateOffset + 2] === nz &&
+          colors[candidateOffset] === r &&
+          colors[candidateOffset + 1] === g &&
+          colors[candidateOffset + 2] === b
+        ) {
+          index = candidate;
+          break;
+        }
+      }
+    }
+
+    if (index === -1) {
+      index = uniqueCount;
+      uniqueCount += 1;
+      positions.push(px, py, pz);
+      normals.push(nx, ny, nz);
+      colors.push(r, g, b);
+      if (bucket) bucket.push(index);
+      else buckets.set(hash, [index]);
+    }
+    indices[vertex] = index;
+  }
+
+  return { positions, normals, colors, indices, uniqueCount };
+}
+
 export function buildGeometry(sink: GeometrySink): THREE.BufferGeometry {
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(sink.positions, 3));
-  geometry.setAttribute("normal", new THREE.Float32BufferAttribute(sink.normals, 3));
-  geometry.setAttribute("color", new THREE.Float32BufferAttribute(sink.colors, 3));
+  const welded = weldSink(sink);
+  const vertexCount = sink.positions.length / 3;
+  const attributeBytesPerVertex = 36;
+  const indexBytesPerVertex = welded.uniqueCount > 65535 ? 4 : 2;
+  const nonIndexedBytes = vertexCount * attributeBytesPerVertex;
+  const indexedBytes = welded.uniqueCount * attributeBytesPerVertex + vertexCount * indexBytesPerVertex;
+
+  if (indexedBytes < nonIndexedBytes) {
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(welded.positions, 3));
+    geometry.setAttribute("normal", new THREE.Float32BufferAttribute(welded.normals, 3));
+    geometry.setAttribute("color", new THREE.Float32BufferAttribute(welded.colors, 3));
+    const indices = welded.uniqueCount > 65535 ? welded.indices : Uint16Array.from(welded.indices);
+    geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  } else {
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(sink.positions, 3));
+    geometry.setAttribute("normal", new THREE.Float32BufferAttribute(sink.normals, 3));
+    geometry.setAttribute("color", new THREE.Float32BufferAttribute(sink.colors, 3));
+  }
   geometry.computeBoundingSphere();
   return geometry;
 }

@@ -22,6 +22,15 @@ function loadWorld(): WorldSnapshot {
   return JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
 }
 
+function forEachGeometryCorner(geometry: THREE.BufferGeometry, callback: (vertexIndex: number) => void): void {
+  if (geometry.index) {
+    for (let corner = 0; corner < geometry.index.count; corner += 1) callback(geometry.index.array[corner]!);
+    return;
+  }
+  const positions = geometry.getAttribute("position");
+  for (let vertexIndex = 0; vertexIndex < positions.count; vertexIndex += 1) callback(vertexIndex);
+}
+
 describe("O'Hill district massing overrides", () => {
   it("flattens the documented brick dining and residential masses without touching the observatory landmark", () => {
     const world = loadWorld();
@@ -118,7 +127,7 @@ describe("O'Hill district detail geometry", () => {
       const positions = object.geometry.getAttribute("position");
       const normals = object.geometry.getAttribute("normal");
       const isWindow = object.name.endsWith("-window");
-      for (let i = 0; i < positions.count; i += 1) {
+      forEachGeometryCorner(object.geometry, (i) => {
         const x = positions.getX(i);
         const z = positions.getZ(i);
         minX = Math.min(minX, x);
@@ -136,7 +145,7 @@ describe("O'Hill district detail geometry", () => {
           if (normals.getZ(i) < 0) runkNorthFacingNormals += 1;
           else runkSouthFacingNormals += 1;
         }
-      }
+      });
     });
     expect(minX).toBeGreaterThan(-1510);
     expect(maxX).toBeLessThan(-920);

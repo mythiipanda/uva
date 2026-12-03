@@ -80,6 +80,25 @@ function forEachTriangle(positions: ArrayLike<number>, callback: (normalY: numbe
   }
 }
 
+function forEachGeometryTriangle(geometry: THREE.BufferGeometry, callback: (normalY: number, index: number) => void): void {
+  const positions = geometry.getAttribute("position");
+  if (!geometry.index) {
+    forEachTriangle(positions.array, callback);
+    return;
+  }
+  const indices = geometry.index.array;
+  for (let corner = 0; corner + 2 < indices.length; corner += 3) {
+    const a = indices[corner]!;
+    const b = indices[corner + 1]!;
+    const c = indices[corner + 2]!;
+    const abx = positions.getX(b) - positions.getX(a);
+    const abz = positions.getZ(b) - positions.getZ(a);
+    const acx = positions.getX(c) - positions.getX(a);
+    const acz = positions.getZ(c) - positions.getZ(a);
+    callback(abz * acx - abx * acz, corner / 3);
+  }
+}
+
 function verticesAtY(vertices: GroundVertex[], y: number): GroundVertex[] {
   return vertices.filter((vertex) => Math.abs(vertex.y - y) < 0.0002);
 }
@@ -201,7 +220,7 @@ describe("ground cover realism", () => {
     expect(Math.max(...green) - Math.min(...green)).toBeGreaterThan(0.002);
     ground.built.group.traverse((object) => {
       if (!(object instanceof THREE.Mesh) || !object.name.endsWith("-solid")) return;
-      forEachTriangle(object.geometry.getAttribute("position").array, (normalY) => expect(normalY).toBeGreaterThan(0));
+      forEachGeometryTriangle(object.geometry, (normalY) => expect(normalY).toBeGreaterThan(0));
     });
     ground.dispose();
   });

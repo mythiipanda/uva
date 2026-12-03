@@ -14,7 +14,7 @@ function triangleCount(object: THREE.Object3D): number {
   object.traverse((child) => {
     if (child instanceof THREE.Mesh) {
       const position = child.geometry.getAttribute("position");
-      triangles += position ? position.count / 3 : 0;
+      triangles += position ? (child.geometry.index ? child.geometry.index.count : position.count) / 3 : 0;
     }
   });
   return Math.round(triangles);

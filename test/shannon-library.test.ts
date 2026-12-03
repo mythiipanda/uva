@@ -13,7 +13,9 @@ const shannonBuilding = world.buildings.find((building) => building.landmarkId =
 function triangleCount(object: THREE.Object3D): number {
   let triangles = 0;
   object.traverse((child) => {
-    if (child instanceof THREE.Mesh) triangles += child.geometry.getAttribute("position").count / 3;
+    if (child instanceof THREE.Mesh) {
+      triangles += (child.geometry.index ? child.geometry.index.count : child.geometry.getAttribute("position").count) / 3;
+    }
   });
   return Math.round(triangles);
 }

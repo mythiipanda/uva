@@ -48,7 +48,7 @@ function measureRotunda(): RotundaGeometryStats {
     meshCount += 1;
     const position = child.geometry.getAttribute("position");
     vertexColored ||= child.geometry.hasAttribute("color");
-    triangles += position.count / 3;
+    triangles += (child.geometry.index ? child.geometry.index.count : position.count) / 3;
     for (let index = 0; index < position.count; index += 1) {
       const x = position.getX(index);
       const y = position.getY(index);

@@ -442,7 +442,7 @@ describe("procedural architecture details", () => {
     pushBuildingArchitecture(solid, glazing, input, input.footprint, 11.5);
     const geometry = buildGeometry(solid);
 
-    expect(geometry.getAttribute("position").count).toBe(solid.triangleCount * 3);
+    expect(geometry.index ? geometry.index.count : geometry.getAttribute("position").count).toBe(solid.triangleCount * 3);
     expect(geometry.boundingSphere).not.toBeNull();
     expect(Number.isFinite(geometry.boundingSphere?.radius ?? NaN)).toBe(true);
     expect(geometry.boundingSphere?.radius ?? Infinity).toBeLessThan(32);

@@ -78,6 +78,15 @@ function edgeHeights(mesh: THREE.Mesh, x: number): Map<number, number> {
   return out;
 }
 
+function forEachGeometryCorner(geometry: THREE.BufferGeometry, callback: (vertexIndex: number) => void): void {
+  if (geometry.index) {
+    for (let corner = 0; corner < geometry.index.count; corner += 1) callback(geometry.index.array[corner]!);
+    return;
+  }
+  const positions = geometry.getAttribute("position");
+  for (let vertexIndex = 0; vertexIndex < positions.count; vertexIndex += 1) callback(vertexIndex);
+}
+
 function triangleOrientationStats(mesh: THREE.Mesh): { downward: number; verticalFins: number } {
   const positions = mesh.geometry.getAttribute("position") as THREE.BufferAttribute;
   const index = mesh.geometry.getIndex();
@@ -389,9 +398,9 @@ describe("terrain heightfield LOD", () => {
     built.group.traverse((object) => {
       if (!(object instanceof THREE.Mesh) || !object.name.endsWith("-solid")) return;
       const positions = object.geometry.getAttribute("position") as THREE.BufferAttribute;
-      for (let i = 0; i < positions.count; i += 1) {
+      forEachGeometryCorner(object.geometry, (i) => {
         if (Math.abs(positions.getY(i)) < 1e-5) capVertices += 1;
-      }
+      });
     });
     expect(capVertices).toBeGreaterThan(100);
     materials.dispose();
@@ -411,15 +420,15 @@ describe("terrain heightfield LOD", () => {
       if (!(object instanceof THREE.Mesh) || !object.name.endsWith("-solid")) return;
       const positions = object.geometry.getAttribute("position") as THREE.BufferAttribute;
       const colors = object.geometry.getAttribute("color") as THREE.BufferAttribute;
-      for (let i = 0; i < positions.count; i += 1) {
+      forEachGeometryCorner(object.geometry, (i) => {
         const x = positions.getX(i);
         const y = positions.getY(i);
         const z = positions.getZ(i);
         if (Math.abs(y - 0.024) <= 1e-5) ribbonVertices += 1;
-        if (Math.abs(y) > 1e-5 || x <= 291 || x >= 349 || z <= 321 || z >= 579) continue;
+        if (Math.abs(y) > 1e-5 || x <= 291 || x >= 349 || z <= 321 || z >= 579) return;
         capVertices += 1;
         greenValues.push(colors.getY(i));
-      }
+      });
     });
 
     expect(ribbonVertices).toBe(0);
@@ -453,12 +462,12 @@ describe("terrain heightfield LOD", () => {
       if (!(object instanceof THREE.Mesh) || !object.name.endsWith("-solid")) return;
       const positions = object.geometry.getAttribute("position") as THREE.BufferAttribute;
       const normals = object.geometry.getAttribute("normal") as THREE.BufferAttribute;
-      for (let i = 0; i < positions.count; i += 1) {
+      forEachGeometryCorner(object.geometry, (i) => {
         const key = `${positions.getX(i).toFixed(4)},${positions.getZ(i).toFixed(4)}`;
         const list = normalsByPosition.get(key) ?? [];
         list.push([normals.getX(i), normals.getY(i), normals.getZ(i)]);
         normalsByPosition.set(key, list);
-      }
+      });
     });
 
     let sharedPositions = 0;
