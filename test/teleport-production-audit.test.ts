@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { decodeWorldPack } from "../src/game/world/pack";
 import { ATHLETIC_FRONTAGE_HINTS } from "../src/game/world/landmarks/athletic";
 import { auditTeleportDestinations } from "../src/game/world/teleport-audit";
+import { MATERIAL_CENTRAL_VIEW_SEVERITY } from "../src/game/world/teleport-sightlines";
 
 function angularDifferenceDegrees(a: number, b: number): number {
   return Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) * 180 / Math.PI;
@@ -23,6 +24,15 @@ describe("production teleport destination audit", () => {
     for (const result of report.results) {
       expect(result.rayDelta, result.landmarkId).toBeCloseTo(0, 4);
       expect(result.massingClearance, `${result.landmarkId}: ${result.nearestMassingId}`).toBeGreaterThanOrEqual(0.75);
+    }
+  });
+
+  it("measures central-view occluders instead of accepting them in first arrival compositions", () => {
+    for (const result of report.results) {
+      expect(
+        result.centralViewMaxSeverity,
+        `${result.landmarkId}: ${result.centralViewOccluders.map((occluder) => `${occluder.id}@${occluder.severity.toFixed(2)}`).join("|")}`,
+      ).toBeLessThan(MATERIAL_CENTRAL_VIEW_SEVERITY);
     }
   });
 

@@ -10,6 +10,7 @@ import { BETA_BRIDGE_ROAD_CENTER_OFFSET, betaBridgeLocalToWorld, createBetaBridg
 import { shannonFrontDirection } from "./shannon-orientation";
 import { createTerrainSampler } from "./terrain-sampler";
 import { createTeleportMassingVolumes, type TeleportMassingVolume } from "./teleport-massing";
+import { createViewOccluderIndex } from "./teleport-sightlines";
 
 export interface TeleportDestination {
   x: number;
@@ -100,6 +101,7 @@ const WALK_CELL_SIZE = 64;
 const MASSING_CELL_SIZE = 64;
 const WALK_QUERY_RADIUS = 9;
 const RING_RADII = [3, 5, 7, 9, 12, 15, 18, 22, 26, 31, 36, 42, 50, 60, 75, 90, 110, 130, 155, 180, 210, 240];
+const CENTRAL_VIEW_SCORE_PENALTY = 20;
 const VISUAL_STANDOFF_OVERRIDES: Record<string, number> = {
   rotunda: 4.5,
   "old-cabell-hall": 20,
@@ -201,6 +203,7 @@ function insideArea(area: AreaInfo, x: number, z: number): boolean {
 
 export function createTeleportPlanner(world: WorldSnapshot, collision: WorldCollisionSystem): TeleportPlanner {
   const terrain = createTerrainSampler(world.terrain);
+  const viewOccluders = createViewOccluderIndex(world);
   const massingVolumes = createTeleportMassingVolumes(world, terrain);
   const frontage = createFrontageIndex(world);
   const axis = lawnAxis(world);
@@ -556,6 +559,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     hints: readonly EntranceHint[],
     targetMassing: TargetMassing | null,
     primaryDirection: DirectionPreference | null,
+    centralViewSeverity: number,
   ): number => {
     const distance = Math.hypot(candidate.x - targetX, candidate.z - targetZ);
     const walkwayQueryRadius = targetMassing?.visual ? clamp(12 + targetMassing.halfExtent * 0.35, 14, 48) : WALK_QUERY_RADIUS;
@@ -568,6 +572,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     const circulationDistance = Number.isFinite(walkway.distance) ? walkway.distance : walkwayQueryRadius;
     const circulationPenalty = circulationDistance <= 12 ? 0 : Math.min(24, (circulationDistance - 12) * (walkway.road ? 0.45 : 0.8));
     let score = distance + areaPenalty(candidate.x, candidate.z) + nearbyMassingPenalty(candidate.x, candidate.z, targetMassing) + circulationPenalty - walkwayBonus - entrancePreference(candidate.x, candidate.z, targetX, targetZ, hints) - candidate.preferenceBonus;
+    score += centralViewSeverity * CENTRAL_VIEW_SCORE_PENALTY;
     if (targetMassing?.visual) {
       const clearance = targetMassingDistance(targetMassing, candidate.x, candidate.z);
       const desired = targetMassing.visualStandoff;
@@ -702,6 +707,20 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     return [targetX + Math.cos(aimAngle) * facadeRadius, targetZ + Math.sin(aimAngle) * facadeRadius];
   };
 
+  const centralViewSeverityFor = (
+    x: number,
+    z: number,
+    targetX: number,
+    targetZ: number,
+    targetMassing: TargetMassing | null,
+  ): number => {
+    const broadAssessment = viewOccluders.assessSightline(x, z, targetX, targetZ);
+    if (broadAssessment.totalSeverity === 0) return 0;
+    const [aimX, aimZ] = aimPointFor(x, z, targetX, targetZ, targetMassing);
+    if (aimX === targetX && aimZ === targetZ) return broadAssessment.totalSeverity;
+    return viewOccluders.assessSightline(x, z, aimX, aimZ).totalSeverity;
+  };
+
   const solve = (targetX: number, targetZ: number, landmarkId: string): ArrivalSolution | null => {
     const targetMassing = targetMassingFor(landmarkId, targetX, targetZ);
     const direct = assess(targetX, targetZ);
@@ -779,7 +798,8 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     for (const candidate of candidates) {
       const assessment = assess(candidate.x, candidate.z);
       if (!assessment) continue;
-      const score = scoreCandidate(candidate, targetX, targetZ, hints, targetMassing, primaryDirection);
+      const centralViewSeverity = centralViewSeverityFor(candidate.x, candidate.z, targetX, targetZ, targetMassing);
+      const score = scoreCandidate(candidate, targetX, targetZ, hints, targetMassing, primaryDirection, centralViewSeverity);
       if (score < bestScore) {
         best = candidate;
         bestScore = score;

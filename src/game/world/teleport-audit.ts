@@ -4,6 +4,7 @@ import { createCollisionSystem } from "./collision";
 import { closestPointOnSegment, pointInPolygon, polygonDistance } from "./geo";
 import { createTeleportPlanner, type TeleportDestination } from "./teleport";
 import { createTeleportMassingVolumes } from "./teleport-massing";
+import { createViewOccluderIndex, MATERIAL_CENTRAL_VIEW_SEVERITY, type CentralViewOccluder } from "./teleport-sightlines";
 import { createTerrainSampler } from "./terrain-sampler";
 
 export interface TeleportAuditResult {
@@ -17,6 +18,8 @@ export interface TeleportAuditResult {
   walkwayKind: "road" | "path" | null;
   areaKinds: string[];
   yawErrorDegrees: number;
+  centralViewOccluders: CentralViewOccluder[];
+  centralViewMaxSeverity: number;
 }
 
 export interface TeleportAuditViolation {
@@ -29,7 +32,8 @@ export interface TeleportAuditViolation {
     | "capsule-collision"
     | "water"
     | "massing-intrusion"
-    | "excessive-offset";
+    | "excessive-offset"
+    | "central-view-occluder";
   detail: string;
 }
 
@@ -78,6 +82,7 @@ export function auditTeleportDestinations(world: WorldSnapshot): TeleportAuditRe
   const collision = createCollisionSystem(world);
   const planner = createTeleportPlanner(world, collision);
   const terrain = createTerrainSampler(world.terrain);
+  const viewOccluders = createViewOccluderIndex(world);
   const massingVolumes = createTeleportMassingVolumes(world, terrain);
   const results: TeleportAuditResult[] = [];
   const violations: TeleportAuditViolation[] = [];
@@ -167,6 +172,18 @@ export function auditTeleportDestinations(world: WorldSnapshot): TeleportAuditRe
       .map((area) => area.kind);
     const centroidAngle = Math.atan2(destination.targetZ - destination.z, destination.targetX - destination.x);
     const lookAngle = Math.atan2(-Math.cos(destination.yaw), -Math.sin(destination.yaw));
+    const sightline = viewOccluders.assessSightline(destination.x, destination.z, destination.aimX, destination.aimZ);
+    if (sightline.maxSeverity >= MATERIAL_CENTRAL_VIEW_SEVERITY) {
+      violations.push({
+        landmarkId: landmark.id,
+        code: "central-view-occluder",
+        detail: sightline.occluders
+          .filter((occluder) => occluder.severity >= MATERIAL_CENTRAL_VIEW_SEVERITY)
+          .slice(0, 3)
+          .map((occluder) => `${occluder.id}@${occluder.alongDistance.toFixed(1)}m severity ${occluder.severity.toFixed(2)}`)
+          .join("|"),
+      });
+    }
     results.push({
       landmarkId: landmark.id,
       destination,
@@ -178,6 +195,8 @@ export function auditTeleportDestinations(world: WorldSnapshot): TeleportAuditRe
       walkwayKind: walkway.kind,
       areaKinds,
       yawErrorDegrees: angularDifferenceDegrees(lookAngle, centroidAngle),
+      centralViewOccluders: sightline.occluders,
+      centralViewMaxSeverity: sightline.maxSeverity,
     });
   }
 

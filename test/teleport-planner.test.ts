@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
 import { createCollisionSystem } from "../src/game/world/collision";
 import { createTeleportPlanner } from "../src/game/world/teleport";
+import { createViewOccluderIndex, MATERIAL_CENTRAL_VIEW_SEVERITY } from "../src/game/world/teleport-sightlines";
 import { pointInPolygon, polygonDistance } from "../src/game/world/geo";
 import { lawnAxis, pavilionSpecs } from "../src/game/world/lawn";
 import { ATHLETIC_FRONTAGE_HINTS } from "../src/game/world/landmarks/athletic";
@@ -186,6 +187,24 @@ describe("teleport planner", () => {
       const lookAngle = Math.atan2(-Math.cos(destination.yaw), -Math.sin(destination.yaw));
       expect(angularDifferenceDegrees(lookAngle, centroidAngle), id).toBeLessThanOrEqual(25);
     }
+  });
+
+  it("keeps Newcomb's facade approach out of central trunk sightlines", () => {
+    const collision = createCollisionSystem(world);
+    const planner = createTeleportPlanner(world, collision);
+    const destination = planner.destinationFor("newcomb-hall", 0);
+
+    expect(destination).not.toBeNull();
+    if (!destination) return;
+    const sightline = createViewOccluderIndex(world).assessSightline(destination.x, destination.z, destination.aimX, destination.aimZ);
+    expect(sightline.maxSeverity).toBeLessThan(MATERIAL_CENTRAL_VIEW_SEVERITY);
+
+    const building = world.buildings.find((item) => item.landmarkId === "newcomb-hall");
+    expect(building).toBeDefined();
+    if (!building) return;
+    const facadeClearance = polygonDistance(destination.x, destination.z, building.footprint, building.holes ?? []);
+    expect(facadeClearance).toBeGreaterThanOrEqual(8);
+    expect(facadeClearance).toBeLessThanOrEqual(14);
   });
 
   it("faces the arrival back toward the destination", () => {
