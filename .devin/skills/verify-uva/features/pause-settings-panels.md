@@ -15,7 +15,7 @@
 1. Enter the Grounds.
 2. Press `Esc` to pause.
 3. Choose `Back to the Grounds` to resume, or choose `Settings` / `Change your look` to open a panel.
-4. In settings, choose segmented options such as quality `Low`/`Medium`/`High`, season, and time of day; toggle sound, reduced motion, or first person.
+4. In settings, choose segmented options such as quality `Low`/`Balanced`/`High`, season, and time of day; toggle sound, reduced motion, or first person.
 5. Close the panel and return to play.
 6. Alternatively use the dynamic island quick actions or `Ctrl+K`/`Cmd+K` and choose an interface command.
 
@@ -27,7 +27,7 @@ Stable selectors:
 - Resume: `getByRole("button", { name: /back to the grounds/i })`
 - Pause-panel settings action: within `Paused`, `getByRole("button", { name: "Settings" })`
 - Settings dialog: `getByRole("dialog", { name: "Settings" })`
-- Quality radios: `getByRole("radio", { name: /low/i })`, `/medium/i`, `/high/i` inside the `Render quality` radiogroup
+- Quality radios: `getByRole("radio", { name: /low/i })`, `/balanced/i`, `/high/i` inside the `Render quality` radiogroup
 - Sound switch: `getByRole("switch", { name: "Sound" })`
 - Reduced motion switch: `getByRole("switch", { name: "Reduced motion" })`
 - First person switch: `getByRole("switch", { name: "First person" })`

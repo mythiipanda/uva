@@ -36,7 +36,7 @@ Suggested probe sequence:
 2. Capture the HUD with the minimap visible.
 3. Open the map through the best available user path: press `M`, click the minimap, or use the command palette. Record which path succeeded.
 4. Assert `Grounds Map` and `Map of the Grounds` are visible; capture the dialog.
-5. Click `Zoom in`, `Zoom out`, and `Show whole Grounds`; capture or assert the SVG `viewBox` changes.
+5. Click `Zoom in`, `Zoom out`, and `Show whole Grounds`; capture or assert the SVG geography `transform` changes. The `viewBox` itself is intentionally stable viewport sizing.
 6. Select `Rotunda` in the register, assert the detail card and `Walk there` button, click it, and capture the returned game view.
 7. Print `consoleErrors` and `pageErrors`; both must be empty.
 
