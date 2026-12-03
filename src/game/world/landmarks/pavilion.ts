@@ -14,7 +14,7 @@ import { buildGeometry, createSink } from "../../render/merge";
 import { pushHipRoof } from "../extrude";
 import { pushLocalClassicalWindow } from "../architecture-details";
 import { hashString, mulberry32 } from "../geo";
-import type { LawnAxis, PavilionSpec } from "../lawn";
+import { axisPoint, type LawnAxis, type PavilionSpec } from "../lawn";
 import {
   pushBeamBetween,
   pushBox,
@@ -51,6 +51,34 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
+
+export function pavilionVisualDimensions(spec: PavilionSpec): { width: number; depth: number; height: number; order: PavilionOrder; columns: number } {
+  const character = CHARACTERS[spec.id] ?? { order: "temple" as const, columns: 4, width: 15.2, depth: 12.4, pediment: true };
+  const measuredW = spec.maxT - spec.minT;
+  const measuredD = (spec.backL - spec.frontL) * spec.side;
+  return {
+    width: clamp(Number.isFinite(measuredW) ? measuredW : character.width, character.width - 1.2, character.width + 1.2),
+    depth: clamp(Number.isFinite(measuredD) ? measuredD : character.depth, character.depth - 1.0, character.depth + 1.0),
+    height: clamp(spec.height, 8.8, character.order === "arcade" ? 10.9 : 11.4),
+    order: character.order,
+    columns: character.columns,
+  };
+}
+
+
+export function pavilionVisualAnchor(spec: PavilionSpec, axis: LawnAxis): { cx: number; cz: number } {
+  const dimensions = pavilionVisualDimensions(spec);
+  // OSM outlines include the colonnade/portico projection. The residence core
+  // begins behind that projection; anchoring the simplified core to the whole
+  // outline otherwise pushes it into the covered walk.
+  const porticoProjection = 3.2;
+  const t = (spec.minT + spec.maxT) / 2;
+  const frontWallL = spec.frontL + spec.side * porticoProjection;
+  const centerL = frontWallL + spec.side * dimensions.depth / 2;
+  const [cx, cz] = axisPoint(axis, t, centerL);
+  return { cx, cz };
+}
+
 function frontWindow(sink: ReturnType<typeof createSink>, x: number, z: number, y: number, seed: number, tall = false): void {
   pushLocalClassicalWindow(sink, x, z, 1, 0, 0, 1, y, tall ? 0.92 : 0.84, tall ? 1.75 : 1.38, seed);
 }
@@ -69,11 +97,10 @@ export function buildPavilionLandmark(
   axis: LawnAxis,
 ): void {
   const character = CHARACTERS[spec.id] ?? { order: "temple" as const, columns: 4, width: 15.2, depth: 12.4, pediment: true };
-  const measuredW = spec.maxT - spec.minT;
-  const measuredD = (spec.backL - spec.frontL) * spec.side;
-  const w = clamp(Number.isFinite(measuredW) ? measuredW : character.width, character.width - 1.2, character.width + 1.2);
-  const d = clamp(Number.isFinite(measuredD) ? measuredD : character.depth, character.depth - 1.0, character.depth + 1.0);
-  const h = clamp(spec.height, 8.8, character.order === "arcade" ? 10.9 : 11.4);
+  const dimensions = pavilionVisualDimensions(spec);
+  const w = dimensions.width;
+  const d = dimensions.depth;
+  const h = dimensions.height;
   const frontZ = d / 2;
   const sink = createSink();
 
@@ -180,7 +207,8 @@ export function buildPavilionLandmark(
   const faceX = -spec.side * axis.dz;
   const faceZ = spec.side * axis.dx;
   pavilion.rotation.y = Math.atan2(faceX, faceZ);
-  pavilion.position.set(spec.cx, 0, spec.cz);
+  const anchor = pavilionVisualAnchor(spec, axis);
+  pavilion.position.set(anchor.cx, 0, anchor.cz);
   group.add(pavilion);
 }
 

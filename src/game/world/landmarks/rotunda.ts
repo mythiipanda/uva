@@ -14,6 +14,8 @@ import {
 import type { WorldMaterials } from "../../render/materials";
 import { buildGeometry, createSink } from "../../render/merge";
 import { axisYaw, lawnAxis } from "../lawn";
+import { buildLawnSection, ROTUNDA_STAIR, ROTUNDA_WINGS } from "../lawn-section";
+import type { TerrainSampler } from "../terrain-sampler";
 import {
   pushBeamBetween,
   pushBox,
@@ -53,7 +55,7 @@ const domeCrownY = domeSpringingY + ROTUNDA_ARCHITECTURAL_HEIGHT_EVIDENCE.domeRi
 export const ROTUNDA_VERTICAL_PROPORTIONS = {
   podium: {
     terraceY: podiumTerraceY,
-    stepCount: 10,
+    stepCount: ROTUNDA_STAIR.count,
   },
   drum: {
     radius: 10.8,
@@ -163,7 +165,8 @@ function balustradeRing(sink: ReturnType<typeof createSink>, radius: number, y0:
     const mid = (a0 + a1) / 2;
     // Leave the south stair throat open; the rail otherwise reads as the
     // continuous white terrace edge visible in ground-level views.
-    if (Math.abs(Math.atan2(Math.sin(mid), Math.cos(mid))) < 0.48) continue;
+    const wrapped = Math.atan2(Math.sin(mid), Math.cos(mid));
+    if (Math.abs(wrapped) < 0.72 || Math.abs(Math.abs(wrapped) - Math.PI / 2) < 0.28) continue;
     const p0: [number, number, number] = [Math.sin(a0) * radius, y0 + 0.66, Math.cos(a0) * radius];
     const p1: [number, number, number] = [Math.sin(a1) * radius, y0 + 0.66, Math.cos(a1) * radius];
     pushBeamBetween(sink, p0, p1, 0.13, TRIM_WHITE);
@@ -184,6 +187,7 @@ export function buildRotundaLandmark(
   position: readonly [number, number],
   world: WorldSnapshot,
   materials: WorldMaterials,
+  terrain?: TerrainSampler,
 ): void {
   const landmark = world.landmarks.find((candidate) => candidate.id === "rotunda");
   const [cx, cz] = landmark?.position ?? position;
@@ -191,6 +195,7 @@ export function buildRotundaLandmark(
   const yaw = axis ? axisYaw(axis) : 0;
   const sink = createSink();
 
+  const section = buildLawnSection(world, terrain);
   const proportions = ROTUNDA_VERTICAL_PROPORTIONS;
   const terraceY = proportions.podium.terraceY;
   const drumR = proportions.drum.radius;
@@ -207,6 +212,26 @@ export function buildRotundaLandmark(
     archPanel(sink, angle, 12.99, 0.86, 1.34, 1.05);
   }
   balustradeRing(sink, 12.72, terraceY + 0.03);
+
+  // Jefferson's broad one-story south terrace wings: approximately eighty feet
+  // long and thirty feet deep, they connect the raised Rotunda section toward
+  // the first pavilions instead of leaving the drum isolated on grass.
+  for (const side of [-1, 1] as const) {
+    const wingX = side * ROTUNDA_WINGS.centerX;
+    const wingZ = ROTUNDA_WINGS.centerT;
+    const wingWidth = ROTUNDA_WINGS.width;
+    const wingDepth = ROTUNDA_WINGS.depth;
+    pushBox(sink, wingX, wingZ, wingWidth, wingDepth, -0.65, terraceY - 0.08, BRICK_DARK);
+    pushBox(sink, wingX, wingZ, wingWidth + 0.3, wingDepth + 0.3, terraceY - 0.1, terraceY + 0.1, STONE);
+    const bayWidth = wingWidth / 9;
+    for (let bay = 0; bay < 9; bay += 1) {
+      const x = wingX - wingWidth / 2 + (bay + 0.5) * bayWidth;
+      pushBox(sink, x, wingZ + wingDepth / 2 + 0.045, bayWidth * 0.52, 0.12, 0.32, 1.5, LAMP_DARK);
+      pushBox(sink, x, wingZ + wingDepth / 2 + 0.1, bayWidth * 0.62, 0.1, 1.44, 1.6, TRIM_WHITE);
+    }
+    pushBox(sink, wingX, wingZ - wingDepth / 2 + 0.08, wingWidth, 0.16, terraceY + 0.08, terraceY + 0.78, TRIM_WHITE);
+    pushBox(sink, wingX + side * (wingWidth / 2 - 0.08), wingZ, 0.16, wingDepth, terraceY + 0.08, terraceY + 0.78, TRIM_WHITE);
+  }
 
   // Two-story brick drum. Taller lower windows and smaller upper windows keep
   // the brick cylinder legible behind the portico instead of reading as a white wedding cake.
@@ -322,7 +347,7 @@ export function buildRotundaLandmark(
     pushBox(sink, x, drumR + 0.08, 1.24, 0.14, terraceY + 1.0, terraceY + 3.4, TRIM_WHITE);
     pushBox(sink, x, drumR + 0.16, 0.94, 0.12, terraceY + 1.16, terraceY + 3.24, GLASS);
   }
-  pushSteps(sink, 0, porticoZ + 3.05, 15.4, 6.4, proportions.podium.stepCount, terraceY, STONE);
+  pushSteps(sink, 0, ROTUNDA_STAIR.startT, ROTUNDA_STAIR.width, ROTUNDA_STAIR.depth, ROTUNDA_STAIR.count, terraceY, STONE, 0);
 
   // Jefferson statue preserved as part of the same vertex-colored draw. Its
   // silhouette is intentionally restrained: plinth, standing figure, head and outheld arm.
@@ -346,6 +371,6 @@ export function buildRotundaLandmark(
   rotunda.name = "landmark-rotunda";
   rotunda.add(body);
   rotunda.rotation.y = yaw;
-  rotunda.position.set(cx, 0, cz);
+  rotunda.position.set(cx, section?.rotunda.bottomElevation ?? 0, cz);
   group.add(rotunda);
 }

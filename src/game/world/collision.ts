@@ -1,7 +1,9 @@
 import type { CollisionHit, CollisionSystem } from "@/game/core/systems";
 import type { Vec2, WorldSnapshot } from "@/types/world";
 import { closestPointOnSegment, ensureCCW, pointInPolygon, polygonCentroid, simplifyRing } from "./geo";
-import { axisYaw, lawnAxis } from "./lawn";
+import { axisPoint, axisYaw, lawnAxis, pavilionSpecs } from "./lawn";
+import { axisBoxRing, buildLawnSection, colonnadeColumnPositions, isCentralLawnColonnadeRoofMass, ROTUNDA_WINGS, terraceSegmentElevations } from "./lawn-section";
+import { pavilionVisualAnchor, pavilionVisualDimensions } from "./landmarks/pavilion";
 import { resolveBuildingHeight } from "./massing";
 import { createTerrainSampler, measureTerrainPad } from "./terrain-sampler";
 import { isOHillRetainingLine, OHILL_RETAINING_WALL_HEIGHT } from "./districts/ohill";
@@ -12,7 +14,7 @@ const WALL_HEIGHT = 1.05;
 const BARRIER_HEIGHT = 0.85;
 /** A mover whose feet are within this of a collider's crown counts as
  * standing on it: the sides stop pushing and the top stays walkable. */
-const SURFACE_CLEARANCE = 0.12;
+const SURFACE_CLEARANCE = 0.14;
 const TERRAIN_COLLISION_STEP = 8;
 const PASS_UNDER_BODY_HEIGHT = 2.0;
 
@@ -108,6 +110,10 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
   const cellSize = options.cellSize ?? CELL_SIZE;
   const axis = lawnAxis(world);
   const terrain = createTerrainSampler(world.terrain);
+  const section = buildLawnSection(world, terrain);
+  const specs = axis ? pavilionSpecs(world, axis) : [];
+  const pavilionBuildingIds = new Set(specs.map((spec) => spec.building?.id).filter((id): id is string => Boolean(id)));
+  const colonnadeRoofIds = new Set(axis ? world.buildings.filter((building) => isCentralLawnColonnadeRoofMass(building, axis)).map((building) => building.id) : []);
   const cells = new Map<string, Cell>();
   let colliderCount = 0;
 
@@ -163,8 +169,19 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
     colliderCount += 1;
   };
 
+
+  const insertSimplePoly = (id: string, points: Vec2[], height: number, bottomY: number): void => {
+    if (points.length < 3) return;
+    const ring = ensureCCW(points);
+    const [cx, cz] = polygonCentroid(ring);
+    let radius = 0;
+    for (const point of ring) radius = Math.max(radius, Math.hypot(point[0] - cx, point[1] - cz));
+    insertPoly({ id, points: ring, holes: [], cx, cz, radius, height, bottomY });
+  };
+
   for (const building of world.buildings) {
     if (building.footprint.length < 3) continue;
+    if (pavilionBuildingIds.has(building.id) || colonnadeRoofIds.has(building.id)) continue;
     const outer = ensureCCW(building.footprint);
     const [sourceCx, sourceCz] = polygonCentroid(outer);
     let points: Vec2[];
@@ -243,6 +260,166 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
         bottomY: volume.bottomY,
         passUnder: volume.passUnder,
       });
+    }
+  }
+
+
+  // Pavilion collision uses the same clean rectangular residence core as the
+  // rendered landmark. OSM footprints often include attached ranges/dependencies;
+  // using them verbatim both blocks the covered walks and misrepresents the
+  // visible pavilion edges. Missing dual-tagged source masses (notably Pavilion
+  // III in the current build) still receive collision from their authored spec.
+  if (axis) {
+    for (const spec of specs) {
+      const dimensions = pavilionVisualDimensions(spec);
+      const faceX = -spec.side * axis.dz;
+      const faceZ = spec.side * axis.dx;
+      const yaw = Math.atan2(faceX, faceZ);
+      const base = spec.building
+        ? measureTerrainPad(terrain, spec.building.footprint).base
+        : terrain.sampleHeight(spec.cx, spec.cz);
+      insertSimplePoly(
+        `${spec.id}:rendered-core`,
+        boxRing(pavilionVisualAnchor(spec, axis).cx, pavilionVisualAnchor(spec, axis).cz, dimensions.width, dimensions.depth, yaw),
+        base + dimensions.height,
+        base - 1.2,
+      );
+    }
+  }
+
+  if (section) {
+    // Rotunda podium, fifteen shallow marble stair treads, portico columns and
+    // terrace rail. The circular platform is walkable; the rail is the vertical
+    // edge control except at the broad south stair throat.
+    const rotunda = section.rotunda;
+    insertSimplePoly(
+      "rotunda:raised-terrace",
+      regularRing(section.axis.ox, section.axis.oz, 12.9, 32),
+      rotunda.platformElevation,
+      rotunda.bottomElevation - 0.8,
+    );
+    insertSimplePoly(
+      "rotunda:portico-landing",
+      axisBoxRing(section.axis, 12.8, 0, 17.1, 6.4),
+      rotunda.platformElevation,
+      rotunda.bottomElevation - 0.8,
+    );
+    for (const side of [-1, 1] as const) {
+      insertSimplePoly(
+        `rotunda:south-wing-${side < 0 ? "west" : "east"}`,
+        axisBoxRing(
+          section.axis,
+          ROTUNDA_WINGS.centerT,
+          -side * ROTUNDA_WINGS.centerX,
+          ROTUNDA_WINGS.width,
+          ROTUNDA_WINGS.depth,
+        ),
+        rotunda.platformElevation,
+        rotunda.bottomElevation - 1.0,
+      );
+    }
+    for (let i = 0; i < rotunda.stepCount; i += 1) {
+      const t = rotunda.stairStartT + (i + 0.5) * rotunda.treadDepth;
+      insertSimplePoly(
+        `rotunda:south-step-${i + 1}`,
+        axisBoxRing(section.axis, t, 0, rotunda.stepWidth, rotunda.treadDepth + 0.02),
+        rotunda.platformElevation - i * rotunda.riserHeight,
+        rotunda.bottomElevation - 0.8,
+      );
+    }
+    const columnXs = [-6.55, -3.93, -1.31, 1.31, 3.93, 6.55];
+    for (const x of columnXs) {
+      const point = axisBoxRing(section.axis, 13.55, -x, 0.86, 0.86);
+      insertSimplePoly(`rotunda:portico-column-${x}`, point, rotunda.platformElevation + 8.35, rotunda.platformElevation - 0.1);
+    }
+    for (const x of [-6.55, 6.55]) {
+      const point = axisBoxRing(section.axis, 11.0, -x, 0.8, 0.8);
+      insertSimplePoly(`rotunda:return-column-${x}`, point, rotunda.platformElevation + 8.35, rotunda.platformElevation - 0.1);
+    }
+    const railSegments = 48;
+    for (let i = 0; i < railSegments; i += 1) {
+      const a0 = (i / railSegments) * Math.PI * 2;
+      const a1 = ((i + 1) / railSegments) * Math.PI * 2;
+      const mid = (a0 + a1) / 2;
+      const wrapped = Math.atan2(Math.sin(mid), Math.cos(mid));
+      if (Math.abs(wrapped) < 0.72 || Math.abs(Math.abs(wrapped) - Math.PI / 2) < 0.28) continue;
+      const radius = 12.78;
+      const pointAt = (angle: number) => {
+        const t = Math.cos(angle) * radius;
+        const l = -Math.sin(angle) * radius;
+        return axisPoint(section.axis, t, l);
+      };
+      const a = pointAt(a0);
+      const b = pointAt(a1);
+      insertSeg({
+        id: `rotunda:terrace-rail-${i}`,
+        ax: a[0],
+        az: a[1],
+        bx: b[0],
+        bz: b[1],
+        halfWidth: 0.1,
+        height: rotunda.platformElevation + 0.78,
+        bottomY: rotunda.bottomElevation - 0.4,
+      });
+    }
+
+    // Terrace retaining edges are one-sided physical controls: a player on the
+    // upper panel can step down, while the exposed lower face cannot be walked
+    // through. Gaps are the measured longitudinal footways/stair crossings.
+    for (const edge of section.terraceEdges) {
+      const intervals: Array<[number, number]> = [];
+      let cursor = edge.minL;
+      for (const gap of edge.gaps) {
+        const end = gap.centerL - gap.halfWidth;
+        if (end - cursor > 0.6) intervals.push([cursor, end]);
+        cursor = Math.max(cursor, gap.centerL + gap.halfWidth);
+      }
+      if (edge.maxL - cursor > 0.6) intervals.push([cursor, edge.maxL]);
+      for (const [l0, l1] of intervals) {
+        const count = Math.max(1, Math.ceil((l1 - l0) / 6));
+        for (let index = 0; index < count; index += 1) {
+          const aL = l0 + ((l1 - l0) * index) / count;
+          const bL = l0 + ((l1 - l0) * (index + 1)) / count;
+          const a = axisPoint(section.axis, edge.t, aL);
+          const b = axisPoint(section.axis, edge.t, bL);
+          const elevations = terraceSegmentElevations(section, edge, aL, bL, terrain);
+          insertSeg({
+            id: `${edge.id}#${index}`,
+            ax: a[0],
+            az: a[1],
+            bx: b[0],
+            bz: b[1],
+            halfWidth: 0.27,
+            height: elevations.crown,
+            bottomY: elevations.bottom,
+          });
+        }
+      }
+      for (const gap of edge.gaps) {
+        const elevations = terraceSegmentElevations(section, edge, gap.centerL - gap.halfWidth, gap.centerL + gap.halfWidth, terrain);
+        for (let step = 0; step < 5; step += 1) {
+          const t = edge.t - 1.55 + step * 0.72;
+          const top = elevations.upper - ((step + 1) * elevations.drop) / 5;
+          insertSimplePoly(
+            `${edge.id}:gap-step-${step + 1}`,
+            axisBoxRing(section.axis, t, gap.centerL, gap.halfWidth * 2 - 0.2, 0.62),
+            top,
+            elevations.lower - 0.14,
+          );
+        }
+      }
+    }
+
+    // Round colonnade columns are real obstacles at the lawn edge of the walk.
+    // Render and collision share the same section-model positions.
+    for (const side of [-1, 1] as const) {
+      const positions = colonnadeColumnPositions(section, side);
+      for (let i = 0; i < positions.length; i += 1) {
+        const position = positions[i]!;
+        const ring = axisBoxRing(section.axis, position.t, position.l, 0.46, 0.46);
+        const base = terrain.sampleHeight(position.x, position.z);
+        insertSimplePoly(`colonnade-${side}:column-${i}`, ring, base + 3.0, base - 0.2);
+      }
     }
   }
 

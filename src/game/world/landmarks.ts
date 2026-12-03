@@ -14,6 +14,7 @@ import type { WorldMaterials } from "../render/materials";
 import { polygonCentroid } from "./geo";
 import { mergeStaticGeometries } from "../render/merge";
 import { axisYaw, lawnAxis, pavilionSpecs, type PavilionSpec } from "./lawn";
+import { isCentralLawnColonnadeRoofMass } from "./lawn-section";
 import { buildRotundaLandmark } from "./landmarks/rotunda";
 import { buildBetaBridgeLandmark } from "./landmarks/beta-bridge";
 import { buildCabellLandmark } from "./landmarks/cabell";
@@ -126,7 +127,7 @@ type LandmarkBuilder = (
 ) => void;
 
 const LANDMARK_BUILDERS: Record<string, LandmarkBuilder> = {
-  rotunda: (g, _kit, pos, _b, world, materials) => buildRotundaLandmark(g, pos, world, materials),
+  rotunda: (g, _kit, pos, _b, world, materials, terrain) => buildRotundaLandmark(g, pos, world, materials, terrain),
   "the-lawn": (g, _kit, _pos, _b, world, materials, terrain) => buildLawnLandmark(g, world, materials, terrain),
   "old-cabell-hall": (g, _kit, pos, _b, world, materials) => buildCabellLandmark(g, pos, world, materials),
   "shannon-library": (g, _kit, pos, building, _world, materials, terrain) => buildShannonLandmark(g, pos, building, materials, terrain),
@@ -211,6 +212,9 @@ export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials, 
   pavilionGroup.name = "landmark-pavilions";
   if (axis) {
     for (const spec of pavilionSpecs(world, axis)) pavilions.set(spec.id, spec);
+    for (const building of world.buildings) {
+      if (isCentralLawnColonnadeRoofMass(building, axis)) consumed.add(building.id);
+    }
   }
 
   for (const landmark of world.landmarks) {
@@ -228,7 +232,7 @@ export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials, 
     const before = group.children.length;
     builder(group, kit, position, building, world, materials, terrain);
     const child = group.children[group.children.length - 1];
-    if (terrain && landmark.id !== "the-lawn" && landmark.id !== "beta-bridge" && group.children.length > before && child instanceof THREE.Group) {
+    if (terrain && landmark.id !== "the-lawn" && landmark.id !== "rotunda" && landmark.id !== "beta-bridge" && group.children.length > before && child instanceof THREE.Group) {
       child.position.y = building ? measureTerrainPad(terrain, building.footprint).base : terrain.sampleHeight(position[0], position[1]);
     }
   }
@@ -249,7 +253,7 @@ export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials, 
         terrain,
       );
       const child = group.children[group.children.length - 1];
-      if (terrain && building.landmarkId !== "the-lawn" && building.landmarkId !== "beta-bridge" && group.children.length > before && child instanceof THREE.Group) {
+      if (terrain && building.landmarkId !== "the-lawn" && building.landmarkId !== "rotunda" && building.landmarkId !== "beta-bridge" && group.children.length > before && child instanceof THREE.Group) {
         child.position.y = measureTerrainPad(terrain, building.footprint).base;
       }
     }

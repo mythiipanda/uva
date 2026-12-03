@@ -15,6 +15,7 @@ import { buildGeometry, colorRGB, createSink, pushQuad, type GeometrySink } from
 import type { TerrainSampler } from "../terrain-sampler";
 import { pushFlatRibbon, pushWallStrip } from "../ribbons";
 import { axisCoords, axisPoint, lawnAxis, pavilionSpecs, type LawnAxis } from "../lawn";
+import { buildLawnSection, colonnadeColumnPositions, sampleLongitudinalCenterline, terraceSegmentElevations, type ColonnadeColumnPosition, type LawnSection } from "../lawn-section";
 import {
   polylineLength,
   pushLatticeSpan,
@@ -27,27 +28,19 @@ const BRICK_PAVER = 0x87503f;
 interface ColonnadeRun {
   side: 1 | -1;
   path: Vec2[];
+  columns: ColonnadeColumnPosition[];
 }
 
-/** Deterministic centerline derivation matching the base colonnade strip in terrain. */
-function colonnadeRuns(world: WorldSnapshot, axis: LawnAxis): ColonnadeRun[] {
-  const specs = pavilionSpecs(world, axis);
+/** Central colonnades follow the measured covered footways rather than the
+ * simplified pavilion fronts; those footways are the surviving circulation
+ * evidence and keep the roofed walk outside the grass panel. */
+function colonnadeRuns(section: LawnSection): ColonnadeRun[] {
   const runs: ColonnadeRun[] = [];
   for (const side of [-1, 1] as const) {
-    const sideSpecs = specs.filter((s) => s.side === side);
-    if (sideSpecs.length < 2) continue;
-    const fronts = sideSpecs.map((s) => s.frontL).sort((a, b) => a - b);
-    const medianFront = fronts[Math.floor(fronts.length / 2)]!;
-    const nodes = sideSpecs.map((s) => ({
-      t: s.t,
-      l: Math.min(Math.max(s.frontL - side * 3.4, medianFront - 2.8), medianFront + 2.8),
-    }));
-    const tStart = Math.max(12, nodes[0]!.t - 12);
-    const tEnd = Math.min(axis.length - 115, nodes[nodes.length - 1]!.t + 26);
-    const path: Vec2[] = [axisPoint(axis, tStart, nodes[0]!.l)];
-    for (const node of nodes) path.push(axisPoint(axis, node.t, node.l));
-    path.push(axisPoint(axis, tEnd, nodes[nodes.length - 1]!.l));
-    runs.push({ side, path });
+    const line = section.colonnadePaths[side];
+    if (!line) continue;
+    const path = sampleLongitudinalCenterline(line, section.axis, 12, 198, 6);
+    if (path.length >= 2) runs.push({ side, path, columns: colonnadeColumnPositions(section, side) });
   }
   return runs;
 }
@@ -118,29 +111,10 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
   pushWallStrip(sink, path, 3.5, 0.16, COLUMN_WHITE, 3.5);
   pushFlatRibbon(sink, path, 3.18, 3.67, ROOF_SLATE);
 
-  const columnSpots: { x: number; z: number }[] = [];
-  for (let i = 0; i < path.length - 1; i += 1) {
-    const a = path[i]!;
-    const b = path[i + 1]!;
-    const dx = b[0] - a[0];
-    const dz = b[1] - a[1];
-    const len = Math.hypot(dx, dz);
-    if (len < 1e-6) continue;
-    const ca = axisCoords(axis, a[0], a[1]);
-    const cb = axisCoords(axis, b[0], b[1]);
-    const count = Math.max(1, Math.floor(len / 4.2));
-    for (let s = 0; s <= count; s += 1) {
-      const f = s / count;
-      const t = ca.t + (cb.t - ca.t) * f;
-      const l = ca.l + (cb.l - ca.l) * f - side * 1.05;
-      const p = axisPoint(axis, t, l);
-      if (s > 0 && s === count && i < path.length - 2) continue;
-      columnSpots.push({ x: p[0], z: p[1] });
-    }
-  }
+  const columnSpots = run.columns;
   for (const spot of columnSpots) {
     // A round casing over the square terrain post, plus a restrained cap block.
-    pushPrism(sink, spot.x, spot.z, 0.255, 0.215, 0.1, 2.88, 12, COLUMN_WHITE, false, true);
+    pushPrism(sink, spot.x, spot.z, 0.255, 0.215, 0.1, 2.88, 6, COLUMN_WHITE, false, true);
     pushOrientedBox(sink, spot.x, spot.z, tx, tz, 0.46, 0.46, 2.86, 3.02, COLUMN_WHITE);
   }
 
@@ -151,7 +125,7 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
     return axisPoint(axis, c.t, c.l - side * 1.5);
   });
   for (let i = 0; i < outer.length - 1; i += 1) {
-    pushLatticeSpan(sink, outer[i]![0], outer[i]![1], outer[i + 1]![0], outer[i + 1]![1], 3.72, 0.78, TRIM_WHITE, 1.15);
+    pushLatticeSpan(sink, outer[i]![0], outer[i]![1], outer[i + 1]![0], outer[i + 1]![1], 3.72, 0.78, TRIM_WHITE, 3.05);
   }
 
   // Repeating doors and windows on the brick back wall.
@@ -183,6 +157,27 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
   }
 }
 
+
+function compensateAddedVertices(sink: GeometrySink, start: number, base: number, terrain: TerrainSampler | undefined): void {
+  if (!terrain) return;
+  for (let i = start; i < sink.positions.length; i += 3) {
+    const x = sink.positions[i] ?? 0;
+    const localY = sink.positions[i + 1] ?? 0;
+    const z = sink.positions[i + 2] ?? 0;
+    sink.positions[i + 1] = base + localY - terrain.sampleHeight(x, z);
+  }
+}
+
+function compensateAbsoluteVertices(sink: GeometrySink, start: number, terrain: TerrainSampler | undefined): void {
+  if (!terrain) return;
+  for (let i = start; i < sink.positions.length; i += 3) {
+    const x = sink.positions[i] ?? 0;
+    const localY = sink.positions[i + 1] ?? 0;
+    const z = sink.positions[i + 2] ?? 0;
+    sink.positions[i + 1] = localY - terrain.sampleHeight(x, z);
+  }
+}
+
 /** Lawn terraces, serpentine garden walls and the architectural colonnade layer in world coordinates. */
 export function buildLawnLandmark(
   group: THREE.Group,
@@ -198,22 +193,47 @@ export function buildLawnLandmark(
     return;
   }
   const sink = createSink();
-  const specs = pavilionSpecs(world, axis);
-  let westEdge = -24;
-  let eastEdge = 34;
-  for (const spec of specs) {
-    if (spec.side < 0) westEdge = Math.max(westEdge, spec.frontL);
-    else eastEdge = Math.min(eastEdge, spec.frontL);
-  }
-  const midL = (westEdge + eastEdge) / 2;
-  const span = Math.max(28, eastEdge - westEdge - 2);
+  const section = buildLawnSection(world, terrain);
   const lx = axis.dz;
   const lz = -axis.dx;
-  for (const t of [95, 160, 225]) {
-    const p = axisPoint(axis, t, midL);
-    pushOrientedBox(sink, p[0], p[1], lx, lz, span, 1.65, 0, 0.48, STONE);
-    const nose = axisPoint(axis, t - 0.62, midL);
-    pushOrientedBox(sink, nose[0], nose[1], lx, lz, span + 0.25, 0.22, 0.45, 0.58, TRIM_WHITE);
+  if (section) {
+    for (const edge of section.terraceEdges) {
+      const intervals: Array<[number, number]> = [];
+      let cursor = edge.minL;
+      for (const gap of edge.gaps) {
+        const end = gap.centerL - gap.halfWidth;
+        if (end - cursor > 0.6) intervals.push([cursor, end]);
+        cursor = Math.max(cursor, gap.centerL + gap.halfWidth);
+      }
+      if (edge.maxL - cursor > 0.6) intervals.push([cursor, edge.maxL]);
+      for (const [l0, l1] of intervals) {
+        const segmentCount = Math.max(1, Math.ceil((l1 - l0) / 8));
+        for (let segment = 0; segment < segmentCount; segment += 1) {
+          const a = l0 + ((l1 - l0) * segment) / segmentCount;
+          const b = l0 + ((l1 - l0) * (segment + 1)) / segmentCount;
+          const mid = (a + b) / 2;
+          const p = axisPoint(axis, edge.t, mid);
+          const elevations = terrain ? terraceSegmentElevations(section, edge, a, b, terrain) : { upper: edge.wallHeight - 0.14, lower: -0.8, crown: edge.wallHeight, bottom: -0.18, drop: edge.wallHeight };
+          const start = sink.positions.length;
+          pushOrientedBox(sink, p[0], p[1], lx, lz, b - a - 0.08, 0.52, elevations.bottom, elevations.crown - 0.02, BRICK);
+          const nose = axisPoint(axis, edge.t - 0.18, mid);
+          pushOrientedBox(sink, nose[0], nose[1], lx, lz, b - a - 0.02, 0.24, elevations.crown - 0.04, elevations.crown + 0.11, TRIM_WHITE);
+          compensateAbsoluteVertices(sink, start, terrain);
+        }
+      }
+      for (const gap of edge.gaps) {
+        const elevations = terrain ? terraceSegmentElevations(section, edge, gap.centerL - gap.halfWidth, gap.centerL + gap.halfWidth, terrain) : null;
+        for (let step = 0; step < 5; step += 1) {
+          const t = edge.t - 1.55 + step * 0.72;
+          const p = axisPoint(axis, t, gap.centerL);
+          const top = elevations ? elevations.upper - ((step + 1) * elevations.drop) / 5 : 0.13 + step * 0.018;
+          const bottom = elevations ? elevations.lower - 0.12 : 0.015;
+          const start = sink.positions.length;
+          pushOrientedBox(sink, p[0], p[1], lx, lz, gap.halfWidth * 2 - 0.2, 0.58, bottom, top, STONE);
+          compensateAbsoluteVertices(sink, start, terrain);
+        }
+      }
+    }
   }
 
   let serpentineCount = 0;
@@ -226,7 +246,9 @@ export function buildLawnLandmark(
     pushWallStrip(sink, renderPoints, Math.max(0.56, line.width + 0.16), 0.13, BRICK_DARK, 1.32);
   }
 
-  for (const run of colonnadeRuns(world, axis)) emitColonnadeRun(sink, axis, run);
+  if (section) {
+    for (const run of colonnadeRuns(section)) emitColonnadeRun(sink, axis, run);
+  }
 
   if (terrain) {
     for (let i = 0; i < sink.positions.length; i += 3) {

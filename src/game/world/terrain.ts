@@ -25,7 +25,8 @@ import type { WorldMaterials } from "../render/materials";
 import { colorRGB, type GeometrySink, type SinkResolver } from "../render/merge";
 import type { ChunkBuilder } from "./chunks";
 import { ensureCCW, hashString, pointInPolygon, simplifyPolyline, simplifyRing, valueNoise2 } from "./geo";
-import { axisCoords, axisPoint, lawnAxis, pavilionSpecs, type LawnAxis } from "./lawn";
+import { axisCoords, axisPoint, lawnAxis, type LawnAxis } from "./lawn";
+import { buildLawnSection, sampleLongitudinalCenterline } from "./lawn-section";
 import { pushDashedRibbonTo, pushFlatRibbonTo, pushWallStripTo } from "./ribbons";
 import { createBlendedInnerGrid, createTerrainSampler, type TerrainSampler } from "./terrain-sampler";
 
@@ -812,21 +813,12 @@ function emitLawnColonnades(
   sinkFor: (x: number, z: number) => GeometrySink,
   columnSpots: [number, number][],
 ): void {
-  const specs = pavilionSpecs(world, axis);
+  const section = buildLawnSection(world);
   for (const side of [-1, 1] as const) {
-    const sideSpecs = specs.filter((s) => s.side === side);
-    if (sideSpecs.length < 2) continue;
-    const fronts = sideSpecs.map((s) => s.frontL).sort((a, b) => a - b);
-    const medianFront = fronts[Math.floor(fronts.length / 2)]!;
-    const nodes: { t: number; l: number }[] = sideSpecs.map((s) => ({
-      t: s.t,
-      l: Math.min(Math.max(s.frontL - side * 3.4, medianFront - 2.8), medianFront + 2.8),
-    }));
-    const tStart = Math.max(12, nodes[0]!.t - 12);
-    const tEnd = Math.min(axis.length - 115, nodes[nodes.length - 1]!.t + 26);
-    const path: Vec2[] = [axisPoint(axis, tStart, nodes[0]!.l)];
-    for (const node of nodes) path.push(axisPoint(axis, node.t, node.l));
-    path.push(axisPoint(axis, tEnd, nodes[nodes.length - 1]!.l));
+    const line = section?.colonnadePaths[side];
+    if (!line) continue;
+    const path = sampleLongitudinalCenterline(line, axis, 12, 198, 6);
+    if (path.length < 2) continue;
 
     pushFlatRibbonTo(path, 3.0, SURFACE_Y.path + 0.004, PATH, sinkFor);
     pushWallStripTo(path, 2.7, 0.5, TRIM_WHITE, 2.85, sinkFor);

@@ -434,12 +434,13 @@ export function pushSteps(
   stepCount: number,
   topY: number,
   hex: number,
+  flarePerStep = 0.32,
 ): void {
   const stepDepth = depth / stepCount;
   const drop = topY / stepCount;
   for (let i = 0; i < stepCount; i += 1) {
     const y1 = Math.max(0.08, topY - i * drop);
-    pushBox(sink, cx, z0 + stepDepth * (i + 0.5), width + i * 0.32, stepDepth + 0.04, 0, y1, hex);
+    pushBox(sink, cx, z0 + stepDepth * (i + 0.5), width + i * flarePerStep, stepDepth + 0.04, 0, y1, hex);
   }
 }
 
