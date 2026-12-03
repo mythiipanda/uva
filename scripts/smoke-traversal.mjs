@@ -33,7 +33,7 @@ await page.keyboard.press("Enter");
 await page.waitForTimeout(1500);
 
 // Sprint forward for a moment (movement sanity).
-await page.evaluate(() => window.__UVA_PERF__.teleport(-40, -60, -2.55));
+await page.evaluate(() => window.__UVA_PERF__.teleport(-40, 60, -2.55));
 await page.keyboard.down("w");
 await page.keyboard.down("Shift");
 await page.waitForTimeout(1200);
@@ -43,27 +43,27 @@ await page.waitForTimeout(900);
 await page.keyboard.up("Shift");
 await page.keyboard.up("w");
 
-// Pavilion V hitch: anchor at its roof centroid (-74.96, 8.0, -72.85), radius 16.
-await page.evaluate(() => window.__UVA_PERF__.teleport(-75, -60, 0));
-await page.waitForTimeout(900);
-const promptText = await page.evaluate(() => {
-  const els = [...document.querySelectorAll("*")].filter(
-    (e) => e.children.length === 0 && /hitch|skyline|press/i.test(e.innerText || ""));
-  return els.map((e) => (e.innerText || "").trim()).filter(Boolean).slice(0, 4);
-});
+// Pavilion V hitch: anchor at its roof centroid (-78.25, 11.7, 71.99), radius 16.
+await page.evaluate(() => window.__UVA_PERF__.teleport(-75, 60, 0));
+await page.waitForFunction(
+  () => document.body.innerText.includes("Skyline hitch"),
+  null,
+  { timeout: 8000 },
+).catch(() => undefined);
+const promptText = await page.evaluate(() =>
+  document.body.innerText.split(/\n+/).map((line) => line.trim()).filter((line) => /hitch|skyline|press/i.test(line)).slice(0, 4),
+);
 await page.screenshot({ path: ".artifacts/smoke-hitch.png" });
 
 // Press E to ride the hitch if prompted.
 await page.keyboard.press("e");
-await page.waitForTimeout(2600);
+await page.waitForTimeout(1200);
 await page.screenshot({ path: ".artifacts/smoke-after-hitch.png" });
 
 // Toast check (first-time mechanic cheer).
-const toastText = await page.evaluate(() => {
-  const els = [...document.querySelectorAll("*")].filter(
-    (e) => e.children.length === 0 && /skyline|hitch|ride/i.test(e.innerText || ""));
-  return els.map((e) => (e.innerText || "").trim()).filter(Boolean).slice(0, 4);
-});
+const toastText = await page.evaluate(() =>
+  document.body.innerText.split(/\n+/).map((line) => line.trim()).filter((line) => /skyline|hitch|ride/i.test(line)).slice(0, 4),
+);
 
 const fps = await page.evaluate(() => new Promise((resolve) => {
   const t0 = performance.now(); let frames = 0;
