@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
-import { BRICK, BRICK_DARK, COLUMN_WHITE, CONCRETE, PLAZA, TRIM_WHITE } from "../src/game/materials/palette";
+import { BRICK, COLUMN_WHITE, CONCRETE, PLAZA, ROOF_DARK, STONE, TRIM_WHITE } from "../src/game/materials/palette";
 import { createWorldMaterials, type WorldMaterials } from "../src/game/render/materials";
 import { buildLandmarks } from "../src/game/world/landmarks";
 import { ATHLETIC_FRONTAGE_HINTS, JPJ_ARENA_FRAME, SCOTT_STADIUM_FRAME } from "../src/game/world/landmarks/athletic";
@@ -121,6 +121,43 @@ function coloredTriangleCount(
       const y = (positions.getY(i) + positions.getY(i + 1) + positions.getY(i + 2)) / 3;
       const z = (positions.getZ(i) + positions.getZ(i + 1) + positions.getZ(i + 2)) / 3;
       if (predicate(x, y, z)) count += 1;
+    }
+  });
+  return count;
+}
+
+function coloredDiagonalTriangleCount(
+  object: THREE.Object3D,
+  hex: number,
+  predicate: (x: number, y: number, z: number) => boolean,
+): number {
+  const color = new THREE.Color(hex);
+  const target = [color.r, color.g, color.b];
+  let count = 0;
+  object.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    const positions = child.geometry.getAttribute("position");
+    const colors = child.geometry.getAttribute("color");
+    for (let i = 0; i < positions.count; i += 3) {
+      const close =
+        Math.abs(colors.getX(i) - target[0]!) < 0.01 &&
+        Math.abs(colors.getY(i) - target[1]!) < 0.01 &&
+        Math.abs(colors.getZ(i) - target[2]!) < 0.01;
+      if (!close) continue;
+      const points = [0, 1, 2].map((offset) => ({
+        x: positions.getX(i + offset),
+        y: positions.getY(i + offset),
+        z: positions.getZ(i + offset),
+      }));
+      const x = (points[0]!.x + points[1]!.x + points[2]!.x) / 3;
+      const y = (points[0]!.y + points[1]!.y + points[2]!.y) / 3;
+      const z = (points[0]!.z + points[1]!.z + points[2]!.z) / 3;
+      if (!predicate(x, y, z)) continue;
+      const us = points.map((point) => point.x * SCOTT_STADIUM_FRAME.ux + point.z * SCOTT_STADIUM_FRAME.uz);
+      const ys = points.map((point) => point.y);
+      const uRange = Math.max(...us) - Math.min(...us);
+      const yRange = Math.max(...ys) - Math.min(...ys);
+      if (uRange > 0.5 && yRange > 0.5) count += 1;
     }
   });
   return count;
@@ -295,6 +332,9 @@ describe("athletic landmark reconstruction", () => {
       inclinedVideoBoardSupports: 2,
       centralBrickUndercroft: true,
       openVideoBoardRoofTruss: true,
+      rearVideoBoardDiagonalBraces: 6,
+      brickLinedVideoBoardUndercroft: true,
+      separatedBowlConcretePanels: true,
       videoBoardWidthMeters: 38.1,
       videoBoardHeightMeters: 16.5,
     });
@@ -314,7 +354,7 @@ describe("athletic landmark reconstruction", () => {
       const { v } = scottFrameUv(x, z);
       return v > 95.7 && v < 98.4 && y > 6.15 && y < 7.8;
     });
-    const pierTriangles = coloredTriangleCount(stadium, BRICK_DARK, (x, y, z) => {
+    const pierTriangles = coloredTriangleCount(stadium, BRICK, (x, y, z) => {
       const { v } = scottFrameUv(x, z);
       return v > 95.7 && v < 98.4 && y > 6.1 && y < 7.8;
     });
@@ -335,7 +375,7 @@ describe("athletic landmark reconstruction", () => {
       const { u, v } = scottFrameUv(x, z);
       return v > 99.5 && v < 106.5 && Math.abs(u) > 10 && Math.abs(u) < 23 && y > 6.1 && y < 11.3;
     });
-    const undercroftBrickTriangles = coloredTriangleCount(stadium, BRICK_DARK, (x, y, z) => {
+    const undercroftBrickTriangles = coloredTriangleCount(stadium, BRICK, (x, y, z) => {
       const { u, v } = scottFrameUv(x, z);
       return v > 99.5 && v < 106.5 && Math.abs(u) < 8 && y > 6.1 && y < 9.9;
     });
@@ -343,9 +383,41 @@ describe("athletic landmark reconstruction", () => {
       const { u, v } = scottFrameUv(x, z);
       return v > 99.5 && v < 103.5 && Math.abs(u) < 3 && y > 6.3 && y < 9.3;
     });
+    const northRevealTriangles = coloredTriangleCount(stadium, CONCRETE, (x, y, z) => {
+      const { u, v } = scottFrameUv(x, z);
+      return v > 105.35 && v < 106.2 && Math.abs(u) < 4.4 && y > 6.0 && y < 9.0;
+    });
     expect(supportTriangles).toBeGreaterThan(20);
     expect(undercroftBrickTriangles).toBeGreaterThan(20);
     expect(undercroftOpeningTriangles).toBeGreaterThan(5);
+    expect(northRevealTriangles).toBeGreaterThanOrEqual(8);
+
+    const rearBlackPanelTriangles = coloredTriangleCount(stadium, 0x101720, (x, y, z) => {
+      const { u, v } = scottFrameUv(x, z);
+      return v > 103.7 && Math.abs(u) < 20.5 && y > 9.8;
+    });
+    const rearGraphiteTriangles = coloredTriangleCount(stadium, ROOF_DARK, (x, y, z) => {
+      const { u, v } = scottFrameUv(x, z);
+      return v > 103.7 && Math.abs(u) < 20.5 && y > 9.8;
+    });
+    const rearFrameTriangles = coloredTriangleCount(stadium, 0x7c858e, (x, y, z) => {
+      const { u, v } = scottFrameUv(x, z);
+      return v > 103.7 && v < 106.8 && Math.abs(u) < 20.5 && y > 9.8 && y < 27.2;
+    });
+    const rearBraceTriangles = coloredDiagonalTriangleCount(stadium, 0x7c858e, (x, y, z) => {
+      const { u, v } = scottFrameUv(x, z);
+      return v > 103.7 && v < 106.8 && Math.abs(u) < 20.5 && y > 9.8 && y < 27.2;
+    });
+    expect(rearBlackPanelTriangles).toBe(0);
+    expect(rearGraphiteTriangles).toBeGreaterThan(0);
+    expect(rearFrameTriangles).toBeGreaterThan(150);
+    expect(rearBraceTriangles).toBeGreaterThan(20);
+
+    const wallPanelShadowTriangles = coloredTriangleCount(stadium, STONE, (x, y, z) => {
+      const { v } = scottFrameUv(x, z);
+      return y > 5 && y < 18 && v > -125 && v < 45;
+    });
+    expect(wallPanelShadowTriangles).toBeGreaterThan(50);
     materials.dispose();
   });
 
