@@ -31,6 +31,7 @@ import { axisCoords, axisPoint, lawnAxis, type LawnAxis } from "./lawn";
 import { buildLawnSection, sampleLongitudinalCenterline } from "./lawn-section";
 import { pushDashedRibbonTo, pushFlatRibbonTo, pushWallStripTo } from "./ribbons";
 import { collectMeasuredStairRuns, pushMeasuredStairRun } from "./steps";
+import { collectStructuredCrossings, pushStructuredCrossing } from "./structured-crossings";
 import { createBlendedInnerGrid, createTerrainSampler, type TerrainSampler } from "./terrain-sampler";
 
 const AREA_COLORS: Record<WorldArea["kind"], number> = {
@@ -433,6 +434,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   const solidSink = (x: number, z: number) => trackSink(x, z, "solid");
   const waterSink = (x: number, z: number) => trackSink(x, z, "water");
   const measuredStairs = collectMeasuredStairRuns(world, terrain);
+  const structuredCrossings = collectStructuredCrossings(world, terrain);
 
   for (const area of world.areas) {
     if (area.outline.length < 3) continue;
@@ -480,6 +482,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
       pushWallStripTo(densifyPolyline(line.points, terrain), line.width, height, LINE_COLORS[line.kind], 0, solidSink);
       continue;
     }
+    if (structuredCrossings.byLineId.has(line.id)) continue;
     const epsilon = Math.min(0.75, Math.max(0.3, line.width * 0.12));
     const simplified = simplifyPolyline(line.points, epsilon);
     const points = densifyPolyline(simplified, terrain);
@@ -536,6 +539,9 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   displaceTrackedSinks();
   for (const stairRun of measuredStairs.runs) {
     pushMeasuredStairRun(stairRun, (x, z) => chunks.sinkFor(x, z, "solid"));
+  }
+  for (const crossing of structuredCrossings.crossings) {
+    pushStructuredCrossing(crossing, (x, z) => chunks.sinkFor(x, z, "solid"));
   }
   return {
     group,

@@ -9,6 +9,7 @@ import { createTerrainSampler, measureTerrainPad } from "./terrain-sampler";
 import { isOHillRetainingLine, OHILL_RETAINING_WALL_HEIGHT } from "./districts/ohill";
 import { createBetaBridgeCollisionVolumes, createBetaBridgeLayout } from "./landmarks/beta-bridge-layout";
 import { collectMeasuredStairRuns, sampleMeasuredStairRampHeight } from "./steps";
+import { collectStructuredCrossings, sampleStructuredCrossingPieceHeight } from "./structured-crossings";
 
 const CELL_SIZE = 32;
 const WALL_HEIGHT = 1.05;
@@ -66,6 +67,7 @@ interface SurfaceCollider {
   cx: number;
   cz: number;
   radius: number;
+  buriedBelowTerrain?: boolean;
   heightAt(x: number, z: number): number;
 }
 
@@ -507,6 +509,25 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
     }
   }
 
+  for (const crossing of collectStructuredCrossings(world, terrain).crossings) {
+    if (crossing.kind === "culvert") continue;
+    for (const [index, piece] of crossing.pieces.entries()) {
+      const points = ensureCCW(piece.points);
+      const [cx, cz] = polygonCentroid(points);
+      let radius = 0;
+      for (const point of points) radius = Math.max(radius, Math.hypot(point[0] - cx, point[1] - cz));
+      insertSurface({
+        id: `${crossing.lineId}:${crossing.kind}-${index + 1}`,
+        points,
+        cx,
+        cz,
+        radius,
+        buriedBelowTerrain: crossing.kind === "underpass",
+        heightAt: (x, z) => sampleStructuredCrossingPieceHeight(piece, x, z),
+      });
+    }
+  }
+
   const scratchIds = new Set<string>();
   let boundaryD2 = Infinity;
   let boundaryNx = 0;
@@ -656,9 +677,11 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
     },
 
     raycastDown(x: number, z: number, fromY: number): number | null {
-      let ground = terrain.sampleHeight(x, z);
+      const terrainHeight = terrain.sampleHeight(x, z);
+      let ground = terrainHeight;
       let solidGround: number | null = null;
-      let stairGround: number | null = null;
+      let exposedSurfaceGround: number | null = null;
+      let buriedSurfaceGround: number | null = null;
       gather(x, z, 0, (cell) => {
         for (const poly of cell.polys) {
           if (!pointInPolygon(x, z, poly.points)) continue;
@@ -685,12 +708,18 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
           if (Math.hypot(x - surface.cx, z - surface.cz) > surface.radius + 1e-6) continue;
           if (!pointInPolygon(x, z, surface.points)) continue;
           const height = surface.heightAt(x, z);
-          if (height <= fromY + 0.6 && (stairGround === null || height > stairGround)) {
-            stairGround = height;
+          if (height > fromY + 0.6) continue;
+          if (surface.buriedBelowTerrain) {
+            if (buriedSurfaceGround === null || height > buriedSurfaceGround) buriedSurfaceGround = height;
+          } else if (exposedSurfaceGround === null || height > exposedSurfaceGround) {
+            exposedSurfaceGround = height;
           }
         }
       });
-      if (stairGround !== null) return Math.max(stairGround, solidGround ?? -Infinity);
+      if (exposedSurfaceGround !== null) return Math.max(exposedSurfaceGround, solidGround ?? -Infinity);
+      if (buriedSurfaceGround !== null && terrainHeight > fromY + 0.6) {
+        return Math.max(buriedSurfaceGround, solidGround ?? -Infinity);
+      }
       return ground;
     },
 
