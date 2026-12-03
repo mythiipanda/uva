@@ -5,7 +5,7 @@ import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 import { createWorldMaterials, type WorldMaterials } from "../src/game/render/materials";
 import { buildLandmarks } from "../src/game/world/landmarks";
 import type { TerrainSampler } from "../src/game/world/terrain-sampler";
-import type { WorldSnapshot } from "../src/types/world";
+import type { Vec2, WorldSnapshot } from "../src/types/world";
 
 const world = worldJson as unknown as WorldSnapshot;
 const shannonBuilding = world.buildings.find((building) => building.landmarkId === "shannon-library")!;
@@ -79,6 +79,102 @@ function shannonFrame(): { ux: number; uz: number; vx: number; vz: number } {
   return { ux, uz, vx: uz, vz: -ux };
 }
 
+interface ShannonTriangleInfo {
+  u: number;
+  v: number;
+  y: number;
+  nu: number;
+  nv: number;
+  area: number;
+  glass: boolean;
+  white: boolean;
+}
+
+function triangleInfos(object: THREE.Object3D, materials: WorldMaterials): ShannonTriangleInfo[] {
+  const frame = shannonFrame();
+  const infos: ShannonTriangleInfo[] = [];
+  object.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    const positions = child.geometry.getAttribute("position");
+    const normals = child.geometry.getAttribute("normal");
+    const colors = child.geometry.getAttribute("color");
+    for (let i = 0; i < positions.count; i += 3) {
+      const ax = positions.getX(i);
+      const ay = positions.getY(i);
+      const az = positions.getZ(i);
+      const bx = positions.getX(i + 1);
+      const by = positions.getY(i + 1);
+      const bz = positions.getZ(i + 1);
+      const cx = positions.getX(i + 2);
+      const cy = positions.getY(i + 2);
+      const cz = positions.getZ(i + 2);
+      const abx = bx - ax;
+      const aby = by - ay;
+      const abz = bz - az;
+      const acx = cx - ax;
+      const acy = cy - ay;
+      const acz = cz - az;
+      const crossX = aby * acz - abz * acy;
+      const crossY = abz * acx - abx * acz;
+      const crossZ = abx * acy - aby * acx;
+      const x = (ax + bx + cx) / 3;
+      const y = (ay + by + cy) / 3;
+      const z = (az + bz + cz) / 3;
+      const nx = (normals.getX(i) + normals.getX(i + 1) + normals.getX(i + 2)) / 3;
+      const nz = (normals.getZ(i) + normals.getZ(i + 1) + normals.getZ(i + 2)) / 3;
+      const r = (colors.getX(i) + colors.getX(i + 1) + colors.getX(i + 2)) / 3;
+      const g = (colors.getY(i) + colors.getY(i + 1) + colors.getY(i + 2)) / 3;
+      const bl = (colors.getZ(i) + colors.getZ(i + 1) + colors.getZ(i + 2)) / 3;
+      infos.push({
+        u: x * frame.ux + z * frame.uz,
+        v: x * frame.vx + z * frame.vz,
+        y,
+        nu: nx * frame.ux + nz * frame.uz,
+        nv: nx * frame.vx + nz * frame.vz,
+        area: Math.hypot(crossX, crossY, crossZ) / 2,
+        glass: child.material === materials.window,
+        white: Math.min(r, g, bl) > 0.6 && Math.max(r, g, bl) - Math.min(r, g, bl) < 0.22,
+      });
+    }
+  });
+  return infos;
+}
+
+function footprintCenter(): Vec2 {
+  let x = 0;
+  let z = 0;
+  for (const point of shannonBuilding.footprint) {
+    x += point[0] / shannonBuilding.footprint.length;
+    z += point[1] / shannonBuilding.footprint.length;
+  }
+  return [x, z];
+}
+
+function worldPointToLocalUv(point: Vec2): [number, number] {
+  const frame = shannonFrame();
+  const [cx, cz] = footprintCenter();
+  const x = point[0] - cx;
+  const z = point[1] - cz;
+  return [x * frame.ux + z * frame.uz, x * frame.vx + z * frame.vz];
+}
+
+function uvBounds(points: readonly Vec2[]): { minU: number; maxU: number; minV: number; maxV: number } {
+  const uvs = points.map(worldPointToLocalUv);
+  return {
+    minU: Math.min(...uvs.map(([u]) => u)),
+    maxU: Math.max(...uvs.map(([u]) => u)),
+    minV: Math.min(...uvs.map(([, v]) => v)),
+    maxV: Math.max(...uvs.map(([, v]) => v)),
+  };
+}
+
+function buildShannonOnly(materials: WorldMaterials): THREE.Object3D {
+  const result = buildLandmarks(shannonOnlyWorld(), materials);
+  const shannon = result.group.getObjectByName("landmark-shannon-library");
+  expect(shannon).toBeTruthy();
+  return shannon!;
+}
+
 function shannonOnlyWorld(): WorldSnapshot {
   const snapshot = emptyWorldSnapshot();
   const building = structuredClone(shannonBuilding);
@@ -116,6 +212,108 @@ describe("Shannon Library landmark reconstruction", () => {
       dome: false,
       pediment: false,
     });
+    materials.dispose();
+  });
+
+  it("articulates the upper addition on both side elevations and its south roofline face", () => {
+    const materials = createWorldMaterials();
+    const shannon = buildShannonOnly(materials);
+    const triangles = triangleInfos(shannon, materials);
+    const upperSide = (sign: number) => triangles.filter((triangle) => (
+      triangle.glass
+      && triangle.y > 11.8
+      && triangle.v > 24
+      && triangle.nu * sign > 0.55
+      && Math.abs(triangle.nu) > Math.abs(triangle.nv)
+    ));
+    const lowerSide = (sign: number) => triangles.filter((triangle) => (
+      triangle.glass
+      && triangle.y > 1
+      && triangle.y < 10
+      && triangle.v > 28
+      && triangle.nu * sign > 0.55
+      && Math.abs(triangle.nu) > Math.abs(triangle.nv)
+    ));
+    const rearUpper = triangles.filter((triangle) => (
+      triangle.glass
+      && triangle.y > 12
+      && triangle.v > 20
+      && triangle.nv < -0.55
+      && Math.abs(triangle.nv) > Math.abs(triangle.nu)
+    ));
+    const upperTrimArea = triangles
+      .filter((triangle) => !triangle.glass && triangle.white && triangle.y > 11.8 && triangle.v > 24)
+      .reduce((sum, triangle) => sum + triangle.area, 0);
+    const northWingEndGlass = (sign: number) => triangles.filter((triangle) => (
+      triangle.glass
+      && triangle.y > 1
+      && triangle.y < 10
+      && triangle.v > 23.5
+      && triangle.v < 29.5
+      && triangle.u * sign > 18
+      && triangle.nv > 0.55
+      && Math.abs(triangle.nv) > Math.abs(triangle.nu)
+    ));
+
+    expect(northWingEndGlass(1).length).toBeGreaterThan(8);
+    expect(northWingEndGlass(-1).length).toBeGreaterThan(8);
+    expect(upperSide(1).length).toBeGreaterThan(30);
+    expect(upperSide(-1).length).toBeGreaterThan(30);
+    expect(lowerSide(1).length).toBeGreaterThan(16);
+    expect(lowerSide(-1).length).toBeGreaterThan(16);
+    expect(rearUpper.length).toBeGreaterThan(10);
+    expect(upperTrimArea).toBeGreaterThan(40);
+    materials.dispose();
+  });
+
+  it("turns both courtyard lightwells into punched brick interiors with ground-floor doors", () => {
+    const materials = createWorldMaterials();
+    const shannon = buildShannonOnly(materials);
+    const triangles = triangleInfos(shannon, materials);
+    const holes = shannonBuilding.holes ?? [];
+    expect(holes).toHaveLength(2);
+
+    for (const hole of holes) {
+      const bounds = uvBounds(hole);
+      const inside = triangles.filter((triangle) => (
+        triangle.u > bounds.minU - 0.45
+        && triangle.u < bounds.maxU + 0.45
+        && triangle.v > bounds.minV - 0.45
+        && triangle.v < bounds.maxV + 0.45
+        && triangle.y > 0.2
+        && triangle.y < 11.5
+      ));
+      const glassTriangles = inside.filter((triangle) => triangle.glass);
+      const lowGlassTriangles = glassTriangles.filter((triangle) => triangle.y < 3.1);
+      const whiteTrimArea = inside
+        .filter((triangle) => !triangle.glass && triangle.white)
+        .reduce((sum, triangle) => sum + triangle.area, 0);
+
+      expect(glassTriangles.length).toBeGreaterThan(30);
+      expect(lowGlassTriangles.length).toBeGreaterThanOrEqual(4);
+      expect(whiteTrimArea).toBeGreaterThan(20);
+    }
+    materials.dispose();
+  });
+
+  it("keeps measurable glass articulation on all four walking-scale elevations", () => {
+    const materials = createWorldMaterials();
+    const shannon = buildShannonOnly(materials);
+    const triangles = triangleInfos(shannon, materials);
+    const glassArea = (orientation: "north" | "south" | "east" | "west") => triangles
+      .filter((triangle) => {
+        if (!triangle.glass) return false;
+        if (orientation === "north") return triangle.nv > 0.45 && Math.abs(triangle.nv) > Math.abs(triangle.nu);
+        if (orientation === "south") return triangle.nv < -0.45 && Math.abs(triangle.nv) > Math.abs(triangle.nu);
+        if (orientation === "east") return triangle.nu > 0.45 && Math.abs(triangle.nu) > Math.abs(triangle.nv);
+        return triangle.nu < -0.45 && Math.abs(triangle.nu) > Math.abs(triangle.nv);
+      })
+      .reduce((sum, triangle) => sum + triangle.area, 0);
+
+    expect(glassArea("north")).toBeGreaterThan(240);
+    expect(glassArea("south")).toBeGreaterThan(150);
+    expect(glassArea("east")).toBeGreaterThan(125);
+    expect(glassArea("west")).toBeGreaterThan(125);
     materials.dispose();
   });
 
@@ -160,6 +358,9 @@ describe("Shannon Library landmark reconstruction", () => {
     const materials = createWorldMaterials();
     const result = buildLandmarks(shannonOnlyWorld(), materials, sampler);
     const shannon = result.group.getObjectByName("landmark-shannon-library")!;
+    const [centerX, centerZ] = footprintCenter();
+    expect(shannon.position.x).toBeCloseTo(centerX, 5);
+    expect(shannon.position.z).toBeCloseTo(centerZ, 5);
     expect(shannon.position.y).toBeCloseTo(7, 5);
 
     const bounds = new THREE.Box3();

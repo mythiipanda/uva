@@ -116,6 +116,7 @@ function pushRingWalls(
   hex: number,
   inward = false,
   outset = 0,
+  skipEdge?: (a: Vec2, c: Vec2) => boolean,
 ): void {
   const ccw = ensureCCW(ring);
   const sign = inward ? -1 : 1;
@@ -123,6 +124,7 @@ function pushRingWalls(
   for (let i = 0; i < ccw.length; i += 1) {
     const a = ccw[i]!;
     const c = ccw[(i + 1) % ccw.length]!;
+    if (skipEdge?.(a, c)) continue;
     const ex = c[0] - a[0];
     const ez = c[1] - a[1];
     const length = Math.hypot(ex, ez);
@@ -287,6 +289,42 @@ function pushRectWindow(
   pushPanel(solid, frame, facade, along, centerY, 0.05, height, outward + 0.065, TRIM_WHITE);
   pushPanel(solid, frame, facade, along, centerY, width, 0.05, outward + 0.065, TRIM_WHITE);
   pushFacadeBox(solid, frame, facade, along, width + 0.44, 0.2, centerY - height / 2 - 0.28, centerY - height / 2 - 0.12, outward, STONE);
+}
+
+function pushSimpleRectWindow(
+  solid: Sink,
+  glazing: Sink,
+  frame: ShannonFrame,
+  facade: UvFacade,
+  along: number,
+  centerY: number,
+  width: number,
+  height: number,
+  outward: number,
+): void {
+  pushPanel(solid, frame, facade, along, centerY, width + 0.24, height + 0.24, outward, TRIM_WHITE);
+  pushPanel(glazing, frame, facade, along, centerY, width, height, outward + 0.032, PALE_GLASS);
+  pushPanel(solid, frame, facade, along, centerY, 0.045, height, outward + 0.06, TRIM_WHITE);
+  pushPanel(solid, frame, facade, along, centerY, width, 0.045, outward + 0.06, TRIM_WHITE);
+  pushPanel(solid, frame, facade, along, centerY - height / 2 - 0.11, width + 0.34, 0.1, outward + 0.055, STONE);
+}
+
+function pushSimpleArchedWindow(
+  solid: Sink,
+  glazing: Sink,
+  frame: ShannonFrame,
+  facade: UvFacade,
+  along: number,
+  baseY: number,
+  width: number,
+  height: number,
+  outward: number,
+): void {
+  pushArchShape(solid, frame, facade, along, baseY - 0.1, width + 0.28, height + 0.2, outward, TRIM_WHITE);
+  pushArchShape(glazing, frame, facade, along, baseY + 0.06, width - 0.16, height - 0.12, outward + 0.032, PALE_GLASS);
+  pushPanel(solid, frame, facade, along, baseY + height * 0.44, 0.05, height * 0.76, outward + 0.06, TRIM_WHITE);
+  pushPanel(solid, frame, facade, along, baseY + height * 0.42, width * 0.8, 0.05, outward + 0.06, TRIM_WHITE);
+  pushPanel(solid, frame, facade, along, baseY - 0.16, width + 0.38, 0.1, outward + 0.055, STONE);
 }
 
 function pushDoubleDoor(
@@ -591,6 +629,14 @@ function addSouthFacades(
   const center: UvFacade = { u: 1.2, v: minV + 3.05, tu: 1, tv: 0, nu: 0, nv: -1 };
   addSouthSection(solid, glazing, frame, center, 30.5, true);
   pushOrientedStairs(solid, frame, center, 0, 22.5, 0.45, 3.4, 4, 0.48, stepBottom, STONE);
+  for (const side of [-1, 1]) {
+    const railAlong = side * 10.35;
+    const p0 = facadePoint(frame, center, railAlong, 0.85);
+    const p1 = facadePoint(frame, center, railAlong, 4.05);
+    pushBeamBetween(solid, [p0[0], 1.12, p0[1]], [p1[0], stepBottom + 0.68, p1[1]], 0.065, LAMP_DARK);
+    const post = facadePoint(frame, center, railAlong, 2.45);
+    pushBeamBetween(solid, [post[0], stepBottom + 0.18, post[1]], [post[0], 0.92, post[1]], 0.052, LAMP_DARK);
+  }
   const endWidth = 12.2;
   for (const side of [-1, 1]) {
     const u = side < 0 ? minU + endWidth / 2 + 0.25 : maxU - endWidth / 2 - 0.25;
@@ -633,6 +679,231 @@ function addSideFacades(
       pushRectWindow(solid, glazing, frame, facade, along, 5.9, 0.42, 2.3, 0.05);
     }
   }
+}
+
+interface FacadeSegment {
+  facade: UvFacade;
+  length: number;
+}
+
+function courtyardFacadeSegments(hole: readonly Vec2[], frame: ShannonFrame): FacadeSegment[] {
+  const points = hole.map(([x, z]) => xzToUv(frame, x, z));
+  let centerU = 0;
+  let centerV = 0;
+  for (const [u, v] of points) {
+    centerU += u / points.length;
+    centerV += v / points.length;
+  }
+  const segments: FacadeSegment[] = [];
+  for (let i = 0; i < points.length; i += 1) {
+    const a = points[i]!;
+    const b = points[(i + 1) % points.length]!;
+    const du = b[0] - a[0];
+    const dv = b[1] - a[1];
+    const length = Math.hypot(du, dv);
+    if (length < 3.2) continue;
+    const tu = du / length;
+    const tv = dv / length;
+    const midU = (a[0] + b[0]) / 2;
+    const midV = (a[1] + b[1]) / 2;
+    const baseNu = -tv;
+    const baseNv = tu;
+    const towardCenter = (centerU - midU) * baseNu + (centerV - midV) * baseNv;
+    const sign = towardCenter >= 0 ? 1 : -1;
+    segments.push({
+      facade: { u: midU, v: midV, tu, tv, nu: baseNu * sign, nv: baseNv * sign },
+      length,
+    });
+  }
+  return segments;
+}
+
+function addCourtyardFacades(
+  solid: Sink,
+  glazing: Sink,
+  frame: ShannonFrame,
+  localHoles: readonly Vec2[][],
+): void {
+  for (const hole of localHoles) {
+    const segments = courtyardFacadeSegments(hole, frame);
+    let doorSegment: FacadeSegment | undefined;
+    for (const segment of segments) {
+      if (!doorSegment || segment.length > doorSegment.length) doorSegment = segment;
+    }
+    for (const segment of segments) {
+      const { facade, length } = segment;
+      const margin = 0.78;
+      const usable = Math.max(0.5, length - margin * 2);
+      const bays = Math.max(1, Math.round(usable / 3.8));
+      const spacing = usable / bays;
+      const width = Math.min(1.08, spacing * 0.34);
+      const start = -length / 2 + margin;
+      const isDoorSegment = segment === doorSegment;
+      for (let bay = 0; bay < bays; bay += 1) {
+        const along = start + spacing * (bay + 0.5);
+        for (const centerY of [1.86, 5.18, 8.42]) {
+          if (isDoorSegment && centerY < 2 && Math.abs(along) < 1.18) continue;
+          pushSimpleRectWindow(solid, glazing, frame, facade, along, centerY, width, 1.58, 0.045);
+        }
+      }
+      if (isDoorSegment) {
+        pushDoubleDoor(solid, glazing, frame, facade, 0, 0.52, 1.62, 2.24, 0.05);
+      }
+      pushPanel(solid, frame, facade, 0, 0.68, length - 0.45, 0.12, 0.04, STONE);
+      pushPanel(solid, frame, facade, 0, 10.56, length - 0.45, 0.13, 0.04, TRIM_WHITE);
+    }
+  }
+}
+
+function addUpperNorthMassFacades(
+  solid: Sink,
+  glazing: Sink,
+  frame: ShannonFrame,
+  north: NorthSpec,
+): void {
+  const u0 = north.u0 + 0.18;
+  const u1 = north.u1 - 0.18;
+  const v0 = north.v - 26.2;
+  const v1 = north.v - 0.08;
+  const sideLength = v1 - v0;
+  const sideCenter = (v0 + v1) / 2;
+
+  for (const side of [-1, 1]) {
+    const facade: UvFacade = { u: side < 0 ? u0 : u1, v: 0, tu: 0, tv: 1, nu: side, nv: 0 };
+    pushFacadeBox(solid, frame, facade, sideCenter, sideLength - 0.35, 0.22, HISTORIC_HEIGHT - 0.03, HISTORIC_HEIGHT + 0.2, 0.025, STONE);
+    pushFacadeBox(solid, frame, facade, sideCenter, sideLength - 0.35, 0.22, 16.54, 16.78, 0.025, TRIM_WHITE);
+    pushFacadeBox(solid, frame, facade, sideCenter, sideLength - 0.25, 0.28, 17.68, 18.08, 0.025, COLUMN_WHITE);
+    for (const v of [v0 + 0.34, v1 - 0.34]) {
+      pushFacadeBox(solid, frame, facade, v, 0.34, 0.2, 0.82, NORTH_HEIGHT - 0.32, 0.025, BRICK_DARK);
+    }
+    const lowerFacade: UvFacade = { ...facade, u: facade.u + side * 0.24 };
+    const first = v0 + 2.5;
+    const step = (sideLength - 5) / 4;
+    const lowerFirst = v0 + 4.3;
+    const lowerStep = (v1 - 2.3 - lowerFirst) / 3;
+    for (let bay = 0; bay < 5; bay += 1) {
+      const v = first + bay * step;
+      pushSimpleArchedWindow(solid, glazing, frame, facade, v, 12.08, 1.5, 4.18, 0.045);
+    }
+    for (let bay = 0; bay < 4; bay += 1) {
+      const v = lowerFirst + bay * lowerStep;
+      for (const centerY of [1.9, 5.14, 8.38]) {
+        pushSimpleRectWindow(solid, glazing, frame, lowerFacade, v, centerY, 0.96, 1.56, 0.045);
+      }
+    }
+  }
+
+  const centerU = (u0 + u1) / 2;
+  const width = u1 - u0 - 0.8;
+  const rear: UvFacade = { u: centerU, v: v0, tu: 1, tv: 0, nu: 0, nv: -1 };
+  pushFacadeBox(solid, frame, rear, 0, width, 0.22, HISTORIC_HEIGHT - 0.03, HISTORIC_HEIGHT + 0.2, 0.025, STONE);
+  pushFacadeBox(solid, frame, rear, 0, width, 0.22, 16.54, 16.78, 0.025, TRIM_WHITE);
+  pushFacadeBox(solid, frame, rear, 0, width + 0.1, 0.28, 17.68, 18.08, 0.025, COLUMN_WHITE);
+  for (let bay = 0; bay < 7; bay += 1) {
+    const along = -width / 2 + 2.15 + bay * ((width - 4.3) / 6);
+    pushSimpleRectWindow(solid, glazing, frame, rear, along, 14.55, 1.08, 3.18, 0.045);
+    if (bay < 6) {
+      pushFacadeBox(solid, frame, rear, along + (width - 4.3) / 12, 0.24, 0.18, HISTORIC_HEIGHT + 0.3, 17.62, 0.02, BRICK_DARK);
+    }
+  }
+}
+
+function northWingEndSegments(
+  localOuter: readonly Vec2[],
+  frame: ShannonFrame,
+  north: NorthSpec,
+): FacadeSegment[] {
+  const points = localOuter.map(([x, z]) => xzToUv(frame, x, z));
+  let centerU = 0;
+  let centerV = 0;
+  for (const [u, v] of points) {
+    centerU += u / points.length;
+    centerV += v / points.length;
+  }
+  const upperSouthV = north.v - 26.2;
+  const segments: FacadeSegment[] = [];
+  for (let i = 0; i < points.length; i += 1) {
+    const a = points[i]!;
+    const b = points[(i + 1) % points.length]!;
+    const du = b[0] - a[0];
+    const dv = b[1] - a[1];
+    const length = Math.hypot(du, dv);
+    if (length < 6 || Math.abs(du) / length < 0.88) continue;
+    const midU = (a[0] + b[0]) / 2;
+    const midV = (a[1] + b[1]) / 2;
+    if (midV < upperSouthV - 0.6 || midV > upperSouthV + 3.4) continue;
+    let tu = du / length;
+    let tv = dv / length;
+    if (tu < 0) {
+      tu = -tu;
+      tv = -tv;
+    }
+    const baseNu = -tv;
+    const baseNv = tu;
+    const awayFromCenter = (midU - centerU) * baseNu + (midV - centerV) * baseNv;
+    const sign = awayFromCenter >= 0 ? 1 : -1;
+    const nu = baseNu * sign;
+    const nv = baseNv * sign;
+    if (nv < 0.72) continue;
+    segments.push({
+      facade: { u: midU, v: midV, tu, tv, nu, nv },
+      length,
+    });
+  }
+  return segments;
+}
+
+function addNorthWingEndFacades(
+  solid: Sink,
+  glazing: Sink,
+  frame: ShannonFrame,
+  localOuter: readonly Vec2[],
+  north: NorthSpec,
+): void {
+  for (const segment of northWingEndSegments(localOuter, frame, north)) {
+    const { facade, length } = segment;
+    const margin = 0.9;
+    const usable = length - margin * 2;
+    const bays = Math.max(2, Math.round(usable / 3.8));
+    const spacing = usable / bays;
+    const width = Math.min(1.14, spacing * 0.34);
+    const start = -length / 2 + margin;
+    for (let bay = 0; bay < bays; bay += 1) {
+      const along = start + spacing * (bay + 0.5);
+      for (const centerY of [1.9, 5.14, 8.38]) {
+        pushSimpleRectWindow(solid, glazing, frame, facade, along, centerY, width, 1.62, 0.045);
+      }
+    }
+    pushPanel(solid, frame, facade, 0, 9.62, length - 0.55, 0.14, 0.04, TRIM_WHITE);
+    pushPanel(solid, frame, facade, 0, 0.72, length - 0.55, 0.14, 0.04, STONE);
+  }
+}
+
+function addContinuousRoofEdges(
+  solid: Sink,
+  frame: ShannonFrame,
+  localOuter: readonly Vec2[],
+  upperRing: readonly Vec2[],
+  north: NorthSpec,
+): void {
+  const upperSouthV = north.v - 26.2;
+  const withinUpperNorth = (a: Vec2, c: Vec2): boolean => {
+    const [au, av] = xzToUv(frame, a[0], a[1]);
+    const [cu, cv] = xzToUv(frame, c[0], c[1]);
+    const u = (au + cu) / 2;
+    const v = (av + cv) / 2;
+    return u > north.u0 - 0.45 && u < north.u1 + 0.45 && v > upperSouthV + 0.2;
+  };
+  pushRingWalls(solid, localOuter, 0.68, 0.9, STONE, false, 0.075);
+  pushRingWalls(solid, localOuter, 3.04, 3.2, TRIM_WHITE, false, 0.055);
+  pushRingWalls(solid, localOuter, 9.4, 9.58, TRIM_WHITE, false, 0.05);
+  pushRingWalls(solid, localOuter, 11.04, 11.5, BRICK, false, 0.025, withinUpperNorth);
+  pushRingWalls(solid, localOuter, 11.5, 11.64, COLUMN_WHITE, false, 0.035, withinUpperNorth);
+  pushRingWalls(solid, upperRing, HISTORIC_HEIGHT - 0.02, HISTORIC_HEIGHT + 0.18, STONE, false, 0.03);
+  pushRingWalls(solid, upperRing, 16.56, 16.82, TRIM_WHITE, false, 0.03);
+  pushRingWalls(solid, upperRing, 17.72, 18.16, COLUMN_WHITE, false, 0.035);
+  pushRingWalls(solid, upperRing, NORTH_HEIGHT, NORTH_PARAPET_TOP - 0.16, BRICK, false, 0.018);
+  pushRingWalls(solid, upperRing, NORTH_PARAPET_TOP - 0.16, NORTH_PARAPET_TOP, COLUMN_WHITE, false, 0.026);
 }
 
 function addRoofscape(
@@ -732,13 +1003,14 @@ export function buildShannonLandmark(
   const north = longestNorthEdge(localOuter, frame);
 
   pushRingWalls(solid, localOuter, -skirtDepth, HISTORIC_HEIGHT, BRICK);
-  for (const hole of localHoles) pushRingWalls(solid, hole, -0.25, HISTORIC_HEIGHT, BRICK_DARK, true);
+  for (const hole of localHoles) pushRingWalls(solid, hole, -0.25, HISTORIC_HEIGHT, BRICK, true);
   pushPolygonCap(solid, localOuter, localHoles, HISTORIC_HEIGHT, ROOF_MEMBRANE);
   pushRingWalls(solid, localOuter, -skirtDepth, 0.72, BRICK_DARK, false, 0.055);
 
   const upperRing = uvRect(frame, north.u0 + 0.18, north.v - 26.2, north.u1 - 0.18, north.v - 0.08);
   pushRingWalls(solid, upperRing, HISTORIC_HEIGHT, NORTH_HEIGHT, BRICK);
   pushPolygonCap(solid, upperRing, undefined, NORTH_HEIGHT, ROOF_MEMBRANE);
+  addContinuousRoofEdges(solid, frame, localOuter, upperRing, north);
 
   const sampleLocalHeight = (u: number, v: number): number => {
     if (!terrain) return 0;
@@ -751,6 +1023,9 @@ export function buildShannonLandmark(
   addNorthFacade(solid, glazing, frame, north, skirtDepth, northStepBottom);
   addSouthFacades(solid, glazing, frame, bounds.minU, bounds.maxU, bounds.minV, southStepBottom);
   addSideFacades(solid, glazing, frame, bounds.minU, bounds.maxU, bounds.minV);
+  addUpperNorthMassFacades(solid, glazing, frame, north);
+  addNorthWingEndFacades(solid, glazing, frame, localOuter, north);
+  addCourtyardFacades(solid, glazing, frame, localHoles);
   addRoofscape(solid, glazing, frame, localHoles, north, bounds.minU, bounds.maxU, bounds.minV);
 
   const body = new THREE.Mesh(buildGeometry(solid), materials.solid);
