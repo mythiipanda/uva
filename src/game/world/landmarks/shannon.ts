@@ -348,6 +348,60 @@ function pushDoubleDoor(
   pushFacadeBox(solid, frame, facade, along, width + 0.72, 0.24, baseY - 0.16, baseY - 0.02, outward, STONE);
 }
 
+function pushNorthEntrance(
+  solid: Sink,
+  glazing: Sink,
+  frame: ShannonFrame,
+  facade: UvFacade,
+  along: number,
+  baseY: number,
+  outward: number,
+  inscribe: boolean,
+): void {
+  const portalWidth = 4.05;
+  const doorWidth = 2.28;
+  const leafWidth = 0.9;
+  pushFacadeBox(solid, frame, facade, along, portalWidth - 0.55, 0.68, baseY - 0.16, baseY + 0.02, outward, STONE);
+  for (const side of [-1, 1]) {
+    pushFacadeBox(
+      solid,
+      frame,
+      facade,
+      along + side * (portalWidth / 2 - 0.17),
+      0.34,
+      0.5,
+      baseY - 0.04,
+      baseY + 3.74,
+      outward,
+      COLUMN_WHITE,
+    );
+  }
+  pushFacadeBox(solid, frame, facade, along, portalWidth, 0.56, baseY + 3.28, baseY + 3.74, outward, COLUMN_WHITE);
+
+  pushPanel(solid, frame, facade, along, baseY + 1.9, 3.1, 3.58, outward + 0.075, COLUMN_WHITE);
+  pushPanel(solid, frame, facade, along, baseY + 1.84, 2.72, 3.2, outward + 0.098, BRONZE);
+  pushPanel(glazing, frame, facade, along, baseY + 2.76, 2.12, 0.52, outward + 0.14, PALE_GLASS);
+  for (const offset of [-0.53, 0, 0.53]) {
+    pushPanel(solid, frame, facade, along + offset, baseY + 2.76, 0.045, 0.58, outward + 0.165, COLUMN_WHITE);
+  }
+  pushPanel(solid, frame, facade, along, baseY + 2.76, 2.18, 0.045, outward + 0.165, COLUMN_WHITE);
+
+  for (const side of [-1, 1]) {
+    const leafAlong = along + side * 0.565;
+    pushPanel(glazing, frame, facade, leafAlong, baseY + 1.64, leafWidth, 1.12, outward + 0.14, PALE_GLASS);
+    pushPanel(solid, frame, facade, leafAlong, baseY + 0.56, leafWidth, 0.78, outward + 0.145, COLUMN_WHITE);
+  }
+  for (const offset of [-doorWidth / 2, 0, doorWidth / 2]) {
+    pushPanel(solid, frame, facade, along + offset, baseY + 1.16, 0.06, 2.26, outward + 0.168, COLUMN_WHITE);
+  }
+  pushPanel(solid, frame, facade, along, baseY + 1.05, doorWidth, 0.075, outward + 0.17, COLUMN_WHITE);
+  pushPanel(solid, frame, facade, along, baseY + 2.28, doorWidth, 0.065, outward + 0.17, COLUMN_WHITE);
+
+  if (inscribe) {
+    pushPixelText(solid, frame, facade, "SHANNON LIBRARY", along, baseY + 3.39, 0.045, outward + 0.605, BRONZE);
+  }
+}
+
 function pushDentils(
   sink: Sink,
   frame: ShannonFrame,
@@ -361,7 +415,11 @@ function pushDentils(
   const count = Math.max(1, Math.floor((halfWidth * 2 - 0.5) / spacing));
   for (let i = 0; i < count; i += 1) {
     const along = -halfWidth + 0.45 + i * spacing;
-    pushFacadeBox(sink, frame, facade, along, 0.32, 0.28, y0, y1, outward, COLUMN_WHITE);
+    if (i % 4 === 0) {
+      pushFacadeBox(sink, frame, facade, along, 0.32, 0.28, y0, y1, outward, COLUMN_WHITE);
+    } else {
+      pushPanel(sink, frame, facade, along, (y0 + y1) / 2, 0.32, y1 - y0, outward + 0.29, COLUMN_WHITE);
+    }
   }
 }
 
@@ -419,7 +477,19 @@ function pushOrientedStairs(
     const outward = innerOutward + (i + 0.5) * stepDepth;
     const [cx, cz] = facadePoint(frame, facade, along, outward);
     const [tx, tz] = uvDir(frame, facade.tu, facade.tv);
-    pushOrientedBox(sink, cx, cz, tx, tz, width + i * 0.16, stepDepth + 0.05, bottomY - 0.28, y1, hex);
+    const treadWidth = width + i * 0.16;
+    pushOrientedBox(sink, cx, cz, tx, tz, treadWidth, stepDepth + 0.05, bottomY - 0.28, y1, hex);
+    pushPanel(
+      sink,
+      frame,
+      facade,
+      along,
+      y1 - 0.028,
+      treadWidth + 0.05,
+      0.055,
+      innerOutward + (i + 1) * stepDepth + 0.022,
+      TRIM_WHITE,
+    );
   }
 }
 
@@ -462,15 +532,22 @@ function pushPixelText(
       continue;
     }
     for (let row = 0; row < glyph.length; row += 1) {
-      for (let col = 0; col < glyph[row]!.length; col += 1) {
-        if (glyph[row]![col] !== "1") continue;
+      let col = 0;
+      while (col < glyph[row]!.length) {
+        if (glyph[row]![col] !== "1") {
+          col += 1;
+          continue;
+        }
+        const start = col;
+        while (col < glyph[row]!.length && glyph[row]![col] === "1") col += 1;
+        const runLength = col - start;
         pushPanel(
           sink,
           frame,
           facade,
-          cursor + (col + 0.5) * scale,
+          cursor + (start + runLength / 2) * scale,
           bottomY + (glyph.length - row - 0.5) * scale,
-          scale * 0.72,
+          Math.max(scale * 0.72, (runLength - 0.28) * scale),
           scale * 0.72,
           outward,
           hex,
@@ -529,18 +606,35 @@ function addNorthFacade(
 
   pushBoxUv(solid, frame, north.centerU, north.v + 1.48, north.width + 6.5, 3.0, -skirtDepth, 0.82, BRICK_DARK);
   pushBoxUv(solid, frame, north.centerU, north.v + 1.48, north.width + 6.8, 3.15, 0.8, 0.96, STONE);
-  const stairWidth = Math.min(13.2, north.width * 0.36);
+  const stairWidth = Math.min(28.6, north.width * 0.72);
+  const stairDepth = 6.2;
+  const stairInnerOutward = 2.65;
+  const stairTopY = 0.95;
   const railEnd = half + 3.0;
   pushBalustrade(solid, frame, facade, -railEnd, -stairWidth / 2 - 0.55, 0.96, 2.78, false);
   pushBalustrade(solid, frame, facade, stairWidth / 2 + 0.55, railEnd, 0.96, 2.78, false);
-  pushOrientedStairs(solid, frame, facade, 0, stairWidth, 2.65, 6.2, 7, 0.95, stairBottom, STONE);
+  pushOrientedStairs(solid, frame, facade, 0, stairWidth, stairInnerOutward, stairDepth, 8, stairTopY, stairBottom, STONE);
   const [nx, nz] = uvDir(frame, 0, 1);
   for (const side of [-1, 1]) {
     const [cheekX, cheekZ] = facadePoint(frame, facade, side * (stairWidth / 2 + 0.55), 5.65);
     pushOrientedBox(solid, cheekX, cheekZ, nx, nz, 6.35, 0.62, stairBottom - 0.42, 1.18, BRICK_DARK);
-    const p0 = facadePoint(frame, facade, side * (stairWidth / 2 - 0.25), 2.9);
-    const p1 = facadePoint(frame, facade, side * (stairWidth / 2 - 0.25), 8.35);
-    pushBeamBetween(solid, [p0[0], 1.58, p0[1]], [p1[0], stairBottom + 0.72, p1[1]], 0.075, LAMP_DARK);
+  }
+  const railAlongs = [
+    -stairWidth / 2 + 0.32,
+    -stairWidth / 6,
+    stairWidth / 6,
+    stairWidth / 2 - 0.32,
+  ];
+  for (const railAlong of railAlongs) {
+    const p0 = facadePoint(frame, facade, railAlong, stairInnerOutward + 0.25);
+    const p1 = facadePoint(frame, facade, railAlong, stairInnerOutward + stairDepth - 0.25);
+    pushBeamBetween(solid, [p0[0], stairTopY + 0.72, p0[1]], [p1[0], stairBottom + 0.7, p1[1]], 0.065, LAMP_DARK);
+    for (const fraction of [0.36, 0.74]) {
+      const outward = stairInnerOutward + stairDepth * fraction;
+      const surfaceY = stairTopY + (stairBottom - stairTopY) * fraction;
+      const post = facadePoint(frame, facade, railAlong, outward);
+      pushBeamBetween(solid, [post[0], surfaceY + 0.04, post[1]], [post[0], surfaceY + 0.68, post[1]], 0.052, LAMP_DARK);
+    }
   }
 
   const margin = Math.min(2.55, north.width * 0.08);
@@ -549,22 +643,23 @@ function addNorthFacade(
   const columnAlong: number[] = [];
   for (let i = 0; i < 6; i += 1) columnAlong.push(colonnadeStart + i * colonnadeStep);
   for (const along of columnAlong) {
-    const [x, z] = facadePoint(frame, facade, along, 0.32);
-    pushClassicalColumn(solid, x, z, 4.92, 11.55, 0.42, COLUMN_WHITE, { sides: 10, ux: frame.ux, uz: frame.uz });
+    const [x, z] = facadePoint(frame, facade, along, 0.46);
+    pushClassicalColumn(solid, x, z, 0.96, 15.51, 0.44, COLUMN_WHITE, { sides: 10, ux: frame.ux, uz: frame.uz });
   }
   const bayCenters: number[] = [];
   for (let i = 0; i < 5; i += 1) bayCenters.push((columnAlong[i]! + columnAlong[i + 1]!) / 2);
+  const entranceBays = bayCenters.filter((along) => Math.abs(along) <= colonnadeStep * 1.5);
   for (const along of bayCenters) {
     pushArchedWindow(solid, glazing, frame, facade, along, 5.58, Math.min(4.25, colonnadeStep * 0.66), 10.72, 0.05);
+    if (entranceBays.includes(along)) continue;
     for (const side of [-1, 1]) {
       pushRectWindow(solid, glazing, frame, facade, along + side * 0.72, 3.35, 1.02, 1.48, 0.05);
     }
-  }
-  for (const along of [-colonnadeStep, 0, colonnadeStep]) {
     pushRectWindow(solid, glazing, frame, facade, along, 1.92, 2.05, 1.72, 0.05);
   }
-  pushDoubleDoor(solid, glazing, frame, facade, -colonnadeStep * 2, 0.98, 2.28, 2.38, 0.06);
-  pushDoubleDoor(solid, glazing, frame, facade, colonnadeStep * 2, 0.98, 2.28, 2.38, 0.06);
+  for (const along of entranceBays) {
+    pushNorthEntrance(solid, glazing, frame, facade, along, 0.98, 0.04, along === bayCenters[2]);
+  }
 
   pushFacadeBox(solid, frame, facade, 0, north.width + 1.2, 0.34, 4.86, 5.18, 0.02, TRIM_WHITE);
   pushFacadeBox(solid, frame, facade, 0, north.width + 1.0, 0.58, 16.58, 17.42, 0.02, COLUMN_WHITE);
@@ -1043,6 +1138,9 @@ export function buildShannonLandmark(
     courtyardHoles: localHoles.length,
     northArchedBays: 5,
     northEngagedColumns: 6,
+    northEntranceDoorPairs: 3,
+    northEntrancePortals: true,
+    northStairRails: 4,
     southDoorPairs: 3,
     roofMonitor: true,
     dome: false,

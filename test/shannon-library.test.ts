@@ -85,9 +85,11 @@ interface ShannonTriangleInfo {
   y: number;
   nu: number;
   nv: number;
+  ny: number;
   area: number;
   glass: boolean;
   white: boolean;
+  dark: boolean;
 }
 
 function triangleInfos(object: THREE.Object3D, materials: WorldMaterials): ShannonTriangleInfo[] {
@@ -121,6 +123,7 @@ function triangleInfos(object: THREE.Object3D, materials: WorldMaterials): Shann
       const y = (ay + by + cy) / 3;
       const z = (az + bz + cz) / 3;
       const nx = (normals.getX(i) + normals.getX(i + 1) + normals.getX(i + 2)) / 3;
+      const ny = (normals.getY(i) + normals.getY(i + 1) + normals.getY(i + 2)) / 3;
       const nz = (normals.getZ(i) + normals.getZ(i + 1) + normals.getZ(i + 2)) / 3;
       const r = (colors.getX(i) + colors.getX(i + 1) + colors.getX(i + 2)) / 3;
       const g = (colors.getY(i) + colors.getY(i + 1) + colors.getY(i + 2)) / 3;
@@ -131,9 +134,11 @@ function triangleInfos(object: THREE.Object3D, materials: WorldMaterials): Shann
         y,
         nu: nx * frame.ux + nz * frame.uz,
         nv: nx * frame.vx + nz * frame.vz,
+        ny,
         area: Math.hypot(crossX, crossY, crossZ) / 2,
         glass: child.material === materials.window,
         white: Math.min(r, g, bl) > 0.6 && Math.max(r, g, bl) - Math.min(r, g, bl) < 0.22,
+        dark: r + g + bl < 0.45,
       });
     }
   });
@@ -168,6 +173,25 @@ function uvBounds(points: readonly Vec2[]): { minU: number; maxU: number; minV: 
   };
 }
 
+function northSpec(): { centerU: number; u0: number; u1: number; v: number; width: number } {
+  const points = shannonBuilding.footprint.map(worldPointToLocalUv);
+  let bestLength = -1;
+  let u0 = 0;
+  let u1 = 0;
+  let v = 0;
+  for (let i = 0; i < points.length; i += 1) {
+    const a = points[i]!;
+    const b = points[(i + 1) % points.length]!;
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (length <= bestLength) continue;
+    bestLength = length;
+    u0 = Math.min(a[0], b[0]);
+    u1 = Math.max(a[0], b[0]);
+    v = (a[1] + b[1]) / 2;
+  }
+  return { centerU: (u0 + u1) / 2, u0, u1, v, width: u1 - u0 };
+}
+
 function buildShannonOnly(materials: WorldMaterials): THREE.Object3D {
   const result = buildLandmarks(shannonOnlyWorld(), materials);
   const shannon = result.group.getObjectByName("landmark-shannon-library");
@@ -195,7 +219,7 @@ describe("Shannon Library landmark reconstruction", () => {
 
     const triangles = triangleCount(shannon!);
     expect(triangles).toBeGreaterThan(4500);
-    expect(triangles).toBeLessThan(10000);
+    expect(triangles).toBeLessThan(9200);
 
     const areas = materialAreas(shannon!, materials);
     expect(areas.brick).toBeGreaterThan(areas.white * 2);
@@ -207,11 +231,118 @@ describe("Shannon Library landmark reconstruction", () => {
       courtyardHoles: 2,
       northArchedBays: 5,
       northEngagedColumns: 6,
+      northEntranceDoorPairs: 3,
+      northEntrancePortals: true,
+      northStairRails: 4,
       southDoorPairs: 3,
       roofMonitor: true,
       dome: false,
       pediment: false,
     });
+    materials.dispose();
+  });
+
+  it("centers three recessed walking-scale entrances beneath the north arched bays", () => {
+    const materials = createWorldMaterials();
+    const shannon = buildShannonOnly(materials);
+    const triangles = triangleInfos(shannon, materials);
+    const north = northSpec();
+    const half = north.width / 2;
+    const margin = Math.min(2.55, north.width * 0.08);
+    const colonnadeStep = (half * 2 - margin * 2) / 5;
+
+    for (const bayOffset of [-colonnadeStep, 0, colonnadeStep]) {
+      const centerU = north.centerU + bayOffset;
+      const near = triangles.filter((triangle) => (
+        Math.abs(triangle.u - centerU) < 2.15
+        && triangle.v > north.v - 0.05
+        && triangle.v < north.v + 0.78
+        && triangle.y > 0.6
+        && triangle.y < 5.1
+      ));
+      expect(near.filter((triangle) => triangle.glass && triangle.y > 1.5 && triangle.y < 3.25 && triangle.nv > 0.45)).toHaveLength(4);
+      expect(near.filter((triangle) => triangle.glass && triangle.y > 3.3 && triangle.y < 4.2 && triangle.nv > 0.45)).toHaveLength(2);
+      expect(near.filter((triangle) => !triangle.glass && triangle.white && triangle.y > 0.9 && triangle.y < 2.1 && triangle.nv > 0.45).length).toBeGreaterThanOrEqual(4);
+      expect(near.filter((triangle) => !triangle.glass && triangle.dark && triangle.nv > 0.45).length).toBeGreaterThanOrEqual(2);
+      expect(near.filter((triangle) => !triangle.glass && triangle.white && triangle.v > north.v + 0.34 && triangle.nv > 0.45).length).toBeGreaterThanOrEqual(4);
+    }
+
+    const centerU = north.centerU;
+    const signTriangles = triangles.filter((triangle) => (
+      !triangle.glass
+      && triangle.dark
+      && Math.abs(triangle.u - centerU) < 2.3
+      && triangle.v > north.v + 0.45
+      && triangle.y > 4.2
+      && triangle.y < 4.9
+    ));
+    expect(signTriangles.length).toBeGreaterThan(80);
+
+    const colonnadeStart = -half + margin;
+    for (let columnIndex = 0; columnIndex < 6; columnIndex += 1) {
+      const columnU = north.centerU + colonnadeStart + columnIndex * colonnadeStep;
+      const lowColumnTriangles = triangles.filter((triangle) => (
+        !triangle.glass
+        && triangle.white
+        && Math.abs(triangle.u - columnU) < 0.55
+        && triangle.v > north.v - 0.2
+        && triangle.v < north.v + 1.2
+        && triangle.y > 0.9
+        && triangle.y < 2.3
+      ));
+      expect(lowColumnTriangles.length).toBeGreaterThanOrEqual(4);
+    }
+    materials.dispose();
+  });
+
+  it("uses a broad divided north stair with walking-scale rails and tread lines", () => {
+    const materials = createWorldMaterials();
+    const shannon = buildShannonOnly(materials);
+    const triangles = triangleInfos(shannon, materials);
+    const north = northSpec();
+    const stairWidth = Math.min(28.6, north.width * 0.72);
+
+    const treadSurface = triangles.filter((triangle) => (
+      triangle.ny > 0.65
+      && triangle.v > north.v + 3.2
+      && triangle.v < north.v + 9.3
+      && triangle.y < 1.3
+    ));
+    const minU = Math.min(...treadSurface.map((triangle) => triangle.u));
+    const maxU = Math.max(...treadSurface.map((triangle) => triangle.u));
+    expect(maxU - minU).toBeGreaterThan(north.width * 0.56);
+    expect(treadSurface.length).toBeGreaterThan(16);
+
+    const treadLines = triangles.filter((triangle) => (
+      !triangle.glass
+      && triangle.white
+      && triangle.nv > 0.45
+      && triangle.v > north.v + 3.1
+      && triangle.v < north.v + 9.0
+      && triangle.y < 1.05
+    ));
+    expect(treadLines.length).toBeGreaterThanOrEqual(12);
+    expect(new Set(treadLines.map((triangle) => Math.round((triangle.v - north.v) * 10))).size).toBeGreaterThanOrEqual(7);
+
+    const railOffsets = [
+      -stairWidth / 2 + 0.32,
+      -stairWidth / 6,
+      stairWidth / 6,
+      stairWidth / 2 - 0.32,
+    ];
+    for (const railOffset of railOffsets) {
+      const railU = north.centerU + railOffset;
+      const railTriangles = triangles.filter((triangle) => (
+        !triangle.glass
+        && triangle.dark
+        && Math.abs(triangle.u - railU) < 0.65
+        && triangle.v > north.v + 2.5
+        && triangle.v < north.v + 9
+        && triangle.y > -0.2
+        && triangle.y < 2.4
+      ));
+      expect(railTriangles.length).toBeGreaterThanOrEqual(20);
+    }
     materials.dispose();
   });
 
