@@ -4,6 +4,7 @@ import { createCollisionSystem } from "../src/game/world/collision";
 import { createTeleportPlanner } from "../src/game/world/teleport";
 import { pointInPolygon, polygonDistance } from "../src/game/world/geo";
 import { lawnAxis, pavilionSpecs } from "../src/game/world/lawn";
+import { ATHLETIC_FRONTAGE_HINTS } from "../src/game/world/landmarks/athletic";
 import { shannonFrontDirection } from "../src/game/world/shannon-orientation";
 import { createTerrainSampler, measureTerrainPad } from "../src/game/world/terrain-sampler";
 import { DEFAULT_TUNING } from "../src/game/player/movement";
@@ -105,6 +106,12 @@ describe("teleport planner", () => {
     expect(shannonFront).not.toBeNull();
     if (!shannonFront) return;
 
+    const scottPrimary = ATHLETIC_FRONTAGE_HINTS["scott-stadium"].find((hint) => hint.kind === "primary-entrance")?.direction;
+    const arenaPrimary = ATHLETIC_FRONTAGE_HINTS["john-paul-jones-arena"].find((hint) => hint.kind === "primary-entrance")?.direction;
+    expect(scottPrimary).toBeDefined();
+    expect(arenaPrimary).toBeDefined();
+    if (!scottPrimary || !arenaPrimary) return;
+
     const expectations: Record<string, {
       min?: number;
       max?: number;
@@ -115,10 +122,10 @@ describe("teleport planner", () => {
       "shannon-library": { facadeClearance: { min: 24, max: 40 }, front: shannonFront, tolerance: 18 },
       rotunda: { min: 20, max: 28, front: [axis.dx, axis.dz], tolerance: 15 },
       "old-cabell-hall": { min: 35, max: 50, front: [-axis.dx, -axis.dz], tolerance: 15 },
-      "beta-bridge": { min: 2, max: 12 },
-      "newcomb-hall": { min: 48, max: 70, front: [1, 0], tolerance: 25 },
-      "scott-stadium": { min: 138, max: 160, front: [0, 1], tolerance: 18 },
-      "john-paul-jones-arena": { min: 95, max: 124, front: [0, 1], tolerance: 18 },
+      "beta-bridge": { min: 2, max: 14 },
+      "newcomb-hall": { facadeClearance: { min: 8, max: 14 }, front: [1, 0], tolerance: 25 },
+      "scott-stadium": { min: 110, max: 135, front: scottPrimary, tolerance: 18 },
+      "john-paul-jones-arena": { min: 80, max: 105, front: arenaPrimary, tolerance: 18 },
     };
 
     for (const [id, expectation] of Object.entries(expectations)) {
@@ -198,7 +205,7 @@ describe("teleport planner", () => {
     const collision = createCollisionSystem(world);
     const planner = createTeleportPlanner(world, collision);
 
-    for (const id of ["the-lawn", "the-corner", "madison-bowl"]) {
+    for (const id of ["the-lawn", "madison-bowl"]) {
       const landmark = world.landmarks.find((item) => item.id === id);
       const destination = planner.destinationFor(id, 0);
       expect(landmark).toBeDefined();
@@ -207,6 +214,22 @@ describe("teleport planner", () => {
       expect(destination.x).toBeCloseTo(landmark.position[0], 5);
       expect(destination.z).toBeCloseTo(landmark.position[1], 5);
     }
+  });
+
+  it("moves The Corner from its service parking centroid to the pedestrian frontage", () => {
+    const collision = createCollisionSystem(world);
+    const planner = createTeleportPlanner(world, collision);
+    const landmark = world.landmarks.find((item) => item.id === "the-corner");
+    const destination = planner.destinationFor("the-corner", 0);
+
+    expect(landmark).toBeDefined();
+    expect(destination).not.toBeNull();
+    if (!landmark || !destination) return;
+    expect(destination.x).toBeGreaterThan(landmark.position[0] + 10);
+    expect(Math.abs(destination.z - landmark.position[1])).toBeLessThan(4);
+    expect(destination.arrivalOffset).toBeGreaterThanOrEqual(12);
+    expect(destination.arrivalOffset).toBeLessThanOrEqual(24);
+    expect(world.areas.some((area) => area.kind === "parking" && pointInPolygon(destination.x, destination.z, area.outline))).toBe(false);
   });
 
   it("moves Beta Bridge away from its low overhead deck", () => {

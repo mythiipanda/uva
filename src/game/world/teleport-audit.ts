@@ -1,0 +1,185 @@
+import type { WorldSnapshot } from "@/types/world";
+import { DEFAULT_TUNING } from "../player/movement";
+import { createCollisionSystem } from "./collision";
+import { closestPointOnSegment, pointInPolygon, polygonDistance } from "./geo";
+import { createTeleportPlanner, type TeleportDestination } from "./teleport";
+import { createTeleportMassingVolumes } from "./teleport-massing";
+import { createTerrainSampler } from "./terrain-sampler";
+
+export interface TeleportAuditResult {
+  landmarkId: string;
+  destination: TeleportDestination;
+  terrainY: number;
+  rayDelta: number;
+  massingClearance: number;
+  nearestMassingId: string;
+  walkwayDistance: number;
+  walkwayKind: "road" | "path" | null;
+  areaKinds: string[];
+  yawErrorDegrees: number;
+}
+
+export interface TeleportAuditViolation {
+  landmarkId: string;
+  code:
+    | "missing-destination"
+    | "terrain-mismatch"
+    | "non-terrain-support"
+    | "circle-collision"
+    | "capsule-collision"
+    | "water"
+    | "massing-intrusion"
+    | "excessive-offset";
+  detail: string;
+}
+
+export interface TeleportAuditReport {
+  results: TeleportAuditResult[];
+  violations: TeleportAuditViolation[];
+}
+
+const ARRIVAL_RADIUS = DEFAULT_TUNING.radius + 0.24;
+const GROUND_PROBE_HEIGHT = 80;
+const GROUND_TOLERANCE = 0.05;
+const MAXIMUM_ARRIVAL_OFFSET = 165;
+
+function angularDifferenceDegrees(a: number, b: number): number {
+  return Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) * 180 / Math.PI;
+}
+
+function isWater(world: WorldSnapshot, x: number, z: number): boolean {
+  for (const area of world.areas) {
+    if (area.kind !== "water" || !pointInPolygon(x, z, area.outline)) continue;
+    if (!(area.holes ?? []).some((hole) => pointInPolygon(x, z, hole))) return true;
+  }
+  return false;
+}
+
+function nearestWalkway(world: WorldSnapshot, x: number, z: number): { distance: number; kind: "road" | "path" | null } {
+  let distance = Infinity;
+  let kind: "road" | "path" | null = null;
+  for (const line of world.lines) {
+    if (line.kind !== "road" && line.kind !== "path") continue;
+    for (let i = 0; i < line.points.length - 1; i += 1) {
+      const a = line.points[i]!;
+      const b = line.points[i + 1]!;
+      const close = closestPointOnSegment(x, z, a[0], a[1], b[0], b[1]);
+      const candidate = Math.max(0, Math.sqrt(close.d2) - line.width / 2);
+      if (candidate < distance) {
+        distance = candidate;
+        kind = line.kind;
+      }
+    }
+  }
+  return { distance, kind };
+}
+
+export function auditTeleportDestinations(world: WorldSnapshot): TeleportAuditReport {
+  const collision = createCollisionSystem(world);
+  const planner = createTeleportPlanner(world, collision);
+  const terrain = createTerrainSampler(world.terrain);
+  const massingVolumes = createTeleportMassingVolumes(world, terrain);
+  const results: TeleportAuditResult[] = [];
+  const violations: TeleportAuditViolation[] = [];
+
+  for (const landmark of world.landmarks.filter((item) => !item.hidden)) {
+    const destination = planner.destinationFor(landmark.id, 0);
+    if (!destination) {
+      violations.push({ landmarkId: landmark.id, code: "missing-destination", detail: "planner returned null" });
+      continue;
+    }
+
+    const terrainY = terrain.sampleHeight(destination.x, destination.z);
+    const ray = collision.raycastDown(destination.x, destination.z, terrainY + GROUND_PROBE_HEIGHT);
+    const rayDelta = ray === null ? Infinity : ray - terrainY;
+    if (Math.abs(destination.groundY - terrainY) > GROUND_TOLERANCE) {
+      violations.push({
+        landmarkId: landmark.id,
+        code: "terrain-mismatch",
+        detail: `groundY ${destination.groundY.toFixed(3)} differs from terrain ${terrainY.toFixed(3)}`,
+      });
+    }
+    if (ray === null || Math.abs(rayDelta) > GROUND_TOLERANCE) {
+      violations.push({
+        landmarkId: landmark.id,
+        code: "non-terrain-support",
+        detail: ray === null ? "downward ray found no support" : `support is ${rayDelta.toFixed(3)}m above terrain`,
+      });
+    }
+
+    const circleHits = collision.resolveCircle(destination.x, destination.z, ARRIVAL_RADIUS, terrainY);
+    if (circleHits.length > 0) {
+      violations.push({
+        landmarkId: landmark.id,
+        code: "circle-collision",
+        detail: circleHits.map((hit) => hit.id).join("|"),
+      });
+    }
+    const capsuleHits = collision.resolveCapsule(
+      destination.x,
+      destination.z,
+      ARRIVAL_RADIUS,
+      terrainY + 0.03,
+      terrainY + DEFAULT_TUNING.height + 0.3,
+    );
+    if (capsuleHits.length > 0) {
+      violations.push({
+        landmarkId: landmark.id,
+        code: "capsule-collision",
+        detail: capsuleHits.map((hit) => hit.id).join("|"),
+      });
+    }
+    if (isWater(world, destination.x, destination.z)) {
+      violations.push({ landmarkId: landmark.id, code: "water", detail: "destination is in a water area" });
+    }
+    if (destination.arrivalOffset > MAXIMUM_ARRIVAL_OFFSET) {
+      violations.push({
+        landmarkId: landmark.id,
+        code: "excessive-offset",
+        detail: `arrival offset ${destination.arrivalOffset.toFixed(2)}m exceeds ${MAXIMUM_ARRIVAL_OFFSET}m`,
+      });
+    }
+
+    let massingClearance = Infinity;
+    let nearestMassingId = "";
+    const intrusions: string[] = [];
+    for (const volume of massingVolumes) {
+      if (Math.hypot(destination.x - volume.cx, destination.z - volume.cz) - volume.radius > 30) continue;
+      const clearance = polygonDistance(destination.x, destination.z, volume.points, volume.holes);
+      if (clearance < massingClearance) {
+        massingClearance = clearance;
+        nearestMassingId = volume.id;
+      }
+      if (clearance < ARRIVAL_RADIUS) intrusions.push(`${volume.id}@${clearance.toFixed(2)}`);
+    }
+    if (intrusions.length > 0) {
+      violations.push({
+        landmarkId: landmark.id,
+        code: "massing-intrusion",
+        detail: intrusions.join("|"),
+      });
+    }
+
+    const walkway = nearestWalkway(world, destination.x, destination.z);
+    const areaKinds = world.areas
+      .filter((area) => pointInPolygon(destination.x, destination.z, area.outline))
+      .filter((area) => !(area.holes ?? []).some((hole) => pointInPolygon(destination.x, destination.z, hole)))
+      .map((area) => area.kind);
+    const centroidAngle = Math.atan2(destination.targetZ - destination.z, destination.targetX - destination.x);
+    const lookAngle = Math.atan2(-Math.cos(destination.yaw), -Math.sin(destination.yaw));
+    results.push({
+      landmarkId: landmark.id,
+      destination,
+      terrainY,
+      rayDelta,
+      massingClearance,
+      nearestMassingId,
+      walkwayDistance: walkway.distance,
+      walkwayKind: walkway.kind,
+      areaKinds,
+      yawErrorDegrees: angularDifferenceDegrees(lookAngle, centroidAngle),
+    });
+  }
+
+  return { results, violations };
+}

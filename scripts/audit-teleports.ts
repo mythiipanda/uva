@@ -1,0 +1,27 @@
+import { readFileSync } from "node:fs";
+import { decodeWorldPack } from "../src/game/world/pack";
+import { auditTeleportDestinations } from "../src/game/world/teleport-audit";
+
+const world = decodeWorldPack(readFileSync("public/data/world.bin"));
+const report = auditTeleportDestinations(world);
+
+for (const result of report.results) {
+  console.log([
+    result.landmarkId,
+    `pos=${result.destination.x.toFixed(1)},${result.destination.z.toFixed(1)}`,
+    `offset=${result.destination.arrivalOffset.toFixed(1)}`,
+    `rayDelta=${result.rayDelta.toFixed(3)}`,
+    `massing=${result.nearestMassingId}@${result.massingClearance.toFixed(2)}`,
+    `walk=${result.walkwayDistance.toFixed(1)}:${result.walkwayKind ?? "-"}`,
+    `area=${result.areaKinds.join("+") || "-"}`,
+    `yawErr=${result.yawErrorDegrees.toFixed(1)}`,
+  ].join("\t"));
+}
+
+if (report.violations.length > 0) {
+  console.error("\nViolations:");
+  for (const violation of report.violations) {
+    console.error(`${violation.landmarkId}\t${violation.code}\t${violation.detail}`);
+  }
+  process.exitCode = 1;
+}

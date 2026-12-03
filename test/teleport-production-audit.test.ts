@@ -1,0 +1,76 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { decodeWorldPack } from "../src/game/world/pack";
+import { ATHLETIC_FRONTAGE_HINTS } from "../src/game/world/landmarks/athletic";
+import { auditTeleportDestinations } from "../src/game/world/teleport-audit";
+
+function angularDifferenceDegrees(a: number, b: number): number {
+  return Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) * 180 / Math.PI;
+}
+
+describe("production teleport destination audit", () => {
+  const world = decodeWorldPack(readFileSync("public/data/world.bin"));
+  const report = auditTeleportDestinations(world);
+  const nonhiddenLandmarks = world.landmarks.filter((landmark) => !landmark.hidden);
+
+  it("audits every nonhidden landmark through the production world pack", () => {
+    expect(nonhiddenLandmarks.length).toBe(29);
+    expect(report.results.map((result) => result.landmarkId).sort()).toEqual(nonhiddenLandmarks.map((landmark) => landmark.id).sort());
+  });
+
+  it("keeps every destination supported, collision-free, and outside massing geometry", () => {
+    expect(report.violations).toEqual([]);
+    for (const result of report.results) {
+      expect(result.rayDelta, result.landmarkId).toBeCloseTo(0, 4);
+      expect(result.massingClearance, `${result.landmarkId}: ${result.nearestMassingId}`).toBeGreaterThanOrEqual(0.75);
+    }
+  });
+
+  it("uses the authored primary athletic frontages", () => {
+    for (const landmarkId of ["scott-stadium", "john-paul-jones-arena"] as const) {
+      const result = report.results.find((item) => item.landmarkId === landmarkId);
+      expect(result, landmarkId).toBeDefined();
+      if (!result) continue;
+      const primary = ATHLETIC_FRONTAGE_HINTS[landmarkId].find((hint) => hint.kind === "primary-entrance");
+      expect(primary, landmarkId).toBeDefined();
+      if (!primary) continue;
+      const arrivalAngle = Math.atan2(result.destination.z - result.destination.targetZ, result.destination.x - result.destination.targetX);
+      const primaryAngle = Math.atan2(primary.direction[1], primary.direction[0]);
+      expect(angularDifferenceDegrees(arrivalAngle, primaryAngle), landmarkId).toBeLessThanOrEqual(18);
+      expect(result.yawErrorDegrees, landmarkId).toBeLessThanOrEqual(25);
+    }
+  });
+
+  it("arrives beside Beta Bridge rather than beneath its deck", () => {
+    const result = report.results.find((item) => item.landmarkId === "beta-bridge");
+    expect(result).toBeDefined();
+    if (!result) return;
+    expect(result.destination.arrivalOffset).toBeGreaterThan(8);
+    expect(result.destination.arrivalOffset).toBeLessThan(16);
+    expect(result.walkwayDistance).toBeLessThanOrEqual(2.5);
+    expect(result.massingClearance).toBeGreaterThanOrEqual(1.5);
+  });
+
+  it("uses circulation-adjacent spectator and district arrivals for Davenport Field and The Corner", () => {
+    const davenport = report.results.find((item) => item.landmarkId === "davenport-field");
+    expect(davenport).toBeDefined();
+    if (davenport) {
+      expect(davenport.destination.arrivalOffset).toBeGreaterThanOrEqual(32);
+      expect(davenport.destination.arrivalOffset).toBeLessThanOrEqual(46);
+      expect(davenport.walkwayDistance).toBeLessThanOrEqual(5);
+      expect(davenport.areaKinds).not.toContain("sports");
+      expect(davenport.massingClearance).toBeGreaterThanOrEqual(8);
+      expect(davenport.yawErrorDegrees).toBeLessThanOrEqual(25);
+    }
+
+    const corner = report.results.find((item) => item.landmarkId === "the-corner");
+    expect(corner).toBeDefined();
+    if (corner) {
+      expect(corner.destination.arrivalOffset).toBeGreaterThanOrEqual(12);
+      expect(corner.destination.arrivalOffset).toBeLessThanOrEqual(24);
+      expect(corner.walkwayDistance).toBeLessThanOrEqual(1.5);
+      expect(corner.areaKinds).not.toContain("parking");
+      expect(corner.yawErrorDegrees).toBeLessThanOrEqual(25);
+    }
+  });
+});
