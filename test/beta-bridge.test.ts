@@ -2,10 +2,11 @@ import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { afterAll, describe, expect, it } from "vitest";
 import type { WorldSnapshot } from "../src/types/world";
+import { BETA_BRIDGE_PAINTS } from "../src/game/quests/catalog";
 import { BETA_BRIDGE_INTERACTION, defaultInteractionDefs } from "../src/game/quests/interactions";
 import type { QuestStateView } from "../src/game/quests/types";
 import { createCollisionSystem, type WorldCollisionSystem } from "../src/game/world/collision";
-import { createBetaBridgeLayout, betaBridgeLocalToWorld, betaBridgeWorldToLocal, createBetaBridgeCollisionVolumes, BETA_BRIDGE_OSM_POLYGON } from "../src/game/world/landmarks/beta-bridge-layout";
+import { createBetaBridgeLayout, betaBridgeLocalToWorld, betaBridgeWorldToLocal, createBetaBridgeCollisionVolumes, BETA_BRIDGE_OSM_POLYGON, BETA_BRIDGE_PARAPET_THICKNESS } from "../src/game/world/landmarks/beta-bridge-layout";
 import { buildBetaBridgeLandmark } from "../src/game/world/landmarks/beta-bridge";
 import { createWorldMaterials } from "../src/game/render/materials";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler";
@@ -77,7 +78,7 @@ describe("Beta Bridge OSM layout", () => {
 });
 
 describe("Beta Bridge rendering", () => {
-  it("builds one oriented bounded group with explicit repaint roles", () => {
+  it("builds one oriented bounded group with layered detail and explicit repaint roles", () => {
     const materials = createWorldMaterials();
     const root = new THREE.Group();
     buildBetaBridgeLandmark(root, materials, terrain);
@@ -93,6 +94,7 @@ describe("Beta Bridge rendering", () => {
     let meshCount = 0;
     let triangles = 0;
     const roles: string[] = [];
+    const paintMaterials = new Map<string, THREE.MeshLambertMaterial>();
     bridge!.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
       meshCount += 1;
@@ -101,12 +103,60 @@ describe("Beta Bridge rendering", () => {
       else materialSet.add(material);
       const position = object.geometry.getAttribute("position");
       triangles += (object.geometry.index ? object.geometry.index.count : position.count) / 3;
-      if (typeof object.userData.betaBridgePaintRole === "string") roles.push(object.userData.betaBridgePaintRole);
+      if (typeof object.userData.betaBridgePaintRole === "string") {
+        roles.push(object.userData.betaBridgePaintRole);
+        if (object.material instanceof THREE.MeshLambertMaterial) paintMaterials.set(object.userData.betaBridgePaintRole, object.material);
+      }
     });
     expect(meshCount).toBe(3);
     expect(roles.sort()).toEqual(["accent", "base"]);
     expect(materialSet.size).toBeLessThanOrEqual(3);
-    expect(triangles).toBeLessThan(180);
+    expect(triangles).toBeGreaterThan(240);
+    expect(triangles).toBeLessThanOrEqual(380);
+    expect(bridge!.userData.triangleCount).toBe(triangles);
+
+    const initialPaint = BETA_BRIDGE_PAINTS[0]!;
+    expect(paintMaterials.get("base")?.color.getHex()).toBe(new THREE.Color(initialPaint.baseColor).getHex());
+    expect(paintMaterials.get("accent")?.color.getHex()).toBe(new THREE.Color(initialPaint.accentColor).getHex());
+
+    const basePaint = bridge!.getObjectByName("landmark-beta-bridge-paint-base") as THREE.Mesh;
+    const basePositions = basePaint.geometry.getAttribute("position");
+    const baseNormals = basePaint.geometry.getAttribute("normal");
+    const innerFace = layout.halfWidth - BETA_BRIDGE_PARAPET_THICKNESS - 0.014;
+    const outerFace = layout.halfWidth + 0.014;
+    let hasInnerPaint = false;
+    let hasOuterPaint = false;
+    let correctlyOrientedBaseVertices = 0;
+    for (let index = 0; index < basePositions.count; index += 1) {
+      const z = basePositions.getZ(index);
+      const absZ = Math.abs(z);
+      const normalZ = baseNormals.getZ(index);
+      const isInner = Math.abs(absZ - innerFace) < 0.001;
+      const isOuter = Math.abs(absZ - outerFace) < 0.001;
+      if (isInner) hasInnerPaint = true;
+      if (isOuter) hasOuterPaint = true;
+      if ((isInner && Math.sign(normalZ) === -Math.sign(z)) || (isOuter && Math.sign(normalZ) === Math.sign(z))) {
+        correctlyOrientedBaseVertices += 1;
+      }
+    }
+    expect(hasInnerPaint).toBe(true);
+    expect(hasOuterPaint).toBe(true);
+    expect(correctlyOrientedBaseVertices).toBe(basePositions.count);
+
+    const accentPaint = bridge!.getObjectByName("landmark-beta-bridge-paint-accent") as THREE.Mesh;
+    const accentNormals = accentPaint.geometry.getAttribute("normal");
+    let endFacingAccentVertices = 0;
+    for (let index = 0; index < accentNormals.count; index += 1) {
+      if (Math.abs(accentNormals.getX(index)) > 0.99) endFacingAccentVertices += 1;
+    }
+    expect(endFacingAccentVertices).toBeGreaterThan(0);
+
+    const structure = bridge!.getObjectByName("landmark-beta-bridge-structure");
+    expect(structure).toBeTruthy();
+    expect(structure).toBeInstanceOf(THREE.Mesh);
+    const structureMesh = structure as THREE.Mesh;
+    structureMesh.geometry.computeBoundingBox();
+    expect(structureMesh.geometry.boundingBox!.max.y).toBeGreaterThan(layout.deckTopY + 1.6);
     materials.dispose();
   });
 });
