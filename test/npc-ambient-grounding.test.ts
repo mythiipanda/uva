@@ -1,3 +1,4 @@
+import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
 import { createNpcObject, npcVisualLod, syncNpcObject } from "../src/game/npc/factories";
@@ -155,5 +156,46 @@ describe("NPC visual distance treatment", () => {
 
     syncNpcObject(object, npc, 0, 0, 150);
     expect(object.visible).toBe(false);
+  });
+
+  it("builds nearby pedestrians as color-blocked humanoid assemblies inside the triangle budget", () => {
+    const npc: NpcState = {
+      id: "npc-humanoid-test",
+      kind: "walker",
+      x: 0,
+      z: 0,
+      heading: 0,
+      speed: 1.5,
+      activity: "walking",
+      phase: 0,
+    };
+    const object = createNpcObject(npc);
+    const detail = object.getObjectByName("npc-detail");
+    const silhouette = object.getObjectByName("npc-silhouette");
+    const detailMeshes = detail?.children.filter((child): child is THREE.Mesh => child instanceof THREE.Mesh) ?? [];
+    expect(detailMeshes).toHaveLength(1);
+    expect(silhouette).toBeInstanceOf(THREE.Mesh);
+
+    const detailGeometry = detailMeshes[0]!.geometry;
+    const silhouetteGeometry = (silhouette as THREE.Mesh).geometry;
+    expect(detailGeometry.getAttribute("color")).toBeDefined();
+    expect(silhouetteGeometry.getAttribute("color")).toBeDefined();
+    const colors = detailGeometry.getAttribute("color");
+    const distinctColors = new Set<string>();
+    for (let i = 0; i < colors.count; i += 1) {
+      distinctColors.add(`${colors.getX(i).toFixed(3)},${colors.getY(i).toFixed(3)},${colors.getZ(i).toFixed(3)}`);
+    }
+    expect(distinctColors.size).toBeGreaterThanOrEqual(5);
+    expect(detailGeometry.index ? detailGeometry.index.count / 3 : detailGeometry.getAttribute("position").count / 3).toBeLessThanOrEqual(260);
+    expect(
+      silhouetteGeometry.index ? silhouetteGeometry.index.count / 3 : silhouetteGeometry.getAttribute("position").count / 3,
+    ).toBeLessThanOrEqual(120);
+
+    const bounds = new THREE.Box3().setFromObject(detailMeshes[0]!);
+    expect(bounds.min.y).toBeGreaterThanOrEqual(-0.001);
+    expect(bounds.min.y).toBeLessThan(0.02);
+    expect(bounds.max.y).toBeGreaterThan(1.8);
+    expect(bounds.max.x).toBeGreaterThan(0.35);
+    expect(bounds.max.z).toBeGreaterThan(0.15);
   });
 });

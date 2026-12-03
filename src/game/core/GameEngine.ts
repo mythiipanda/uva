@@ -108,10 +108,12 @@ function disposeNpcObject(object: THREE.Object3D): void {
   object.removeFromParent();
   object.traverse((child) => {
     if (child instanceof THREE.Mesh) {
-      child.geometry.dispose();
+      if (!child.geometry.userData.sharedNpcAsset) child.geometry.dispose();
       const material = child.material;
-      if (Array.isArray(material)) for (const m of material) m.dispose();
-      else material.dispose();
+      const materials = Array.isArray(material) ? material : [material];
+      for (const m of materials) {
+        if (!m.userData.sharedNpcAsset) m.dispose();
+      }
     }
   });
 }
