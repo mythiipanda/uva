@@ -989,7 +989,11 @@ export class GameEngine {
       this.applyQualityToRenderer();
     }
     if (this.systems) {
-      this.systems.render.update(elapsed, this.qualityGovernor.activeLevel, this.settings.season, this.camera.position.x, this.camera.position.z);
+      this.systems.render.update(elapsed, this.qualityGovernor.activeLevel, this.settings.season, {
+        cameraX: this.camera.position.x,
+        cameraZ: this.camera.position.z,
+        resolutionScale: this.qualityGovernor.status.resolutionScale,
+      });
       if (this.systems.render.consumeShadowRefresh()) this.renderer.shadowMap.needsUpdate = true;
     }
 

@@ -19,6 +19,7 @@ export interface QualityProfile {
   groundCoverDistance: number;
   shadows: { mapSize: 512 | 1024 | 2048; extent: number };
   surfaceDetail: number;
+  terrainDistanceScale: number;
   clouds: boolean;
   stars: boolean;
   fireflies: boolean;
@@ -37,6 +38,7 @@ export const QUALITY_PROFILES: Record<QualityLevel, QualityProfile> = {
     groundCoverDistance: 520,
     shadows: { mapSize: 512, extent: 150 },
     surfaceDetail: 0,
+    terrainDistanceScale: 0.78,
     clouds: false,
     stars: false,
     fireflies: false,
@@ -53,6 +55,7 @@ export const QUALITY_PROFILES: Record<QualityLevel, QualityProfile> = {
     groundCoverDistance: 660,
     shadows: { mapSize: 1024, extent: 170 },
     surfaceDetail: 0.65,
+    terrainDistanceScale: 0.88,
     clouds: true,
     stars: true,
     fireflies: false,
@@ -69,6 +72,7 @@ export const QUALITY_PROFILES: Record<QualityLevel, QualityProfile> = {
     groundCoverDistance: 820,
     shadows: { mapSize: 2048, extent: 190 },
     surfaceDetail: 1,
+    terrainDistanceScale: 1,
     clouds: true,
     stars: true,
     fireflies: true,

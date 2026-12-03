@@ -58,7 +58,7 @@ describe("quality profiles", () => {
   it("monotonically scale cost while preserving complete low-quality coverage", () => {
     expect(QUALITY_PROFILES.low.pixelRatioCap).toBeLessThan(QUALITY_PROFILES.medium.pixelRatioCap);
     expect(QUALITY_PROFILES.medium.pixelRatioCap).toBeLessThan(QUALITY_PROFILES.high.pixelRatioCap);
-    for (const key of ["vegetationDensity", "groundCoverDensity", "vegetationNearDistance", "vegetationMidDistance", "vegetationFarDistance", "groundCoverDistance"] as const) {
+    for (const key of ["vegetationDensity", "groundCoverDensity", "vegetationNearDistance", "vegetationMidDistance", "vegetationFarDistance", "groundCoverDistance", "terrainDistanceScale"] as const) {
       expect(QUALITY_PROFILES.low[key]).toBeLessThan(QUALITY_PROFILES.medium[key]);
       expect(QUALITY_PROFILES.medium[key]).toBeLessThan(QUALITY_PROFILES.high[key]);
     }

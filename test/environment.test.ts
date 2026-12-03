@@ -118,7 +118,7 @@ describe("environment detail systems", () => {
     const renderer = createWorldRenderer(detailedWorld(), { season: "spring", timeOfDay: 13 });
     const leaves = renderer.group.getObjectByName("fallen-leaves") as THREE.InstancedMesh;
     expect(leaves.visible).toBe(false);
-    renderer.update(2.5, "high", "spring", 0, 0);
+    renderer.update(2.5, "high", "spring", { cameraX: 0, cameraZ: 0 });
     expect(renderer.materials.waterTime.value).toBeCloseTo(2.5);
     renderer.setSeason("autumn");
     expect(leaves.visible).toBe(true);

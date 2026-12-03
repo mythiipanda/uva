@@ -80,10 +80,18 @@ export interface TerrainHeightfieldSummary {
   trianglesByStep: readonly number[];
 }
 
+export interface TerrainViewOptions {
+  distanceScale?: number;
+}
+
 export interface TerrainResult {
   group: THREE.Group;
-  updateView(cameraX: number, cameraZ: number): void;
+  updateView(cameraX: number, cameraZ: number, options?: TerrainViewOptions): void;
   heightfield: TerrainHeightfieldSummary | null;
+}
+
+export interface TerrainBuildOptions {
+  initialDistanceScale?: number;
 }
 
 type CapTint = readonly [red: number, green: number, blue: number];
@@ -334,13 +342,13 @@ function createSmoothTerrainNormalSampler(terrain: TerrainSampler): (x: number, 
   };
 }
 
-export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materials: WorldMaterials, sampler?: TerrainSampler): TerrainResult {
+export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materials: WorldMaterials, sampler?: TerrainSampler, options: TerrainBuildOptions = {}): TerrainResult {
   const group = new THREE.Group();
   group.name = "terrain";
   const terrain = sampler ?? createTerrainSampler(world.terrain);
 
   buildBaseGround(world, group, materials, terrain);
-  const heightfield = buildHeightfieldTerrain(world, group, materials, terrain);
+  const heightfield = buildHeightfieldTerrain(world, group, materials, terrain, options.initialDistanceScale ?? 1);
 
   const tracked = new Map<GeometrySink, number>();
   const trackSink = (x: number, z: number, slot: "solid" | "water"): GeometrySink => {
@@ -1009,6 +1017,7 @@ const HEIGHTFIELD_LOD_BOUNDARIES = [150, 350, 650] as const;
 const HEIGHTFIELD_LOD_HYSTERESIS = 28;
 const INNER_HEIGHTFIELD_LOD_BOUNDARIES = [60, 180, 420] as const;
 const INNER_HEIGHTFIELD_LOD_HYSTERESIS = 18;
+const TERRAIN_DISTANCE_SCALE_HYSTERESIS = 0.08;
 
 interface LazyHeightfieldTile {
   minX: number;
@@ -1327,12 +1336,18 @@ function buildSampledGridTileGeometry(
   return geometry;
 }
 
+function normalizedTerrainDistanceScale(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) return 1;
+  return Math.min(1, Math.max(0.35, value));
+}
+
 function updateLazyHeightfieldTiles(
   tiles: readonly LazyHeightfieldTile[],
   cameraX: number,
   cameraZ: number,
   boundaries: readonly number[],
   hysteresis: number,
+  distanceScale: number,
   buildMesh: (tile: LazyHeightfieldTile, level: number) => THREE.Mesh,
   group: THREE.Group,
   trianglesByStep: number[],
@@ -1340,7 +1355,7 @@ function updateLazyHeightfieldTiles(
   for (const tile of tiles) {
     const dx = Math.max(tile.minX - cameraX, 0, cameraX - tile.maxX);
     const dz = Math.max(tile.minZ - cameraZ, 0, cameraZ - tile.maxZ);
-    const distance = Math.hypot(dx, dz);
+    const distance = Math.hypot(dx, dz) / distanceScale;
     let desired = tile.forceDense ? 0 : desiredHeightfieldLevel(distance, boundaries);
     if (tile.level !== -1) {
       if (desired > tile.level && distance < boundaries[tile.level]! + hysteresis) {
@@ -1361,7 +1376,7 @@ function updateLazyHeightfieldTiles(
   }
 }
 
-function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, materials: WorldMaterials, terrain: TerrainSampler): HeightfieldBuildResult | null {
+function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, materials: WorldMaterials, terrain: TerrainSampler, initialDistanceScale = 1): HeightfieldBuildResult | null {
   const grid = terrain.terrain;
   if (!grid || grid.cols < 2 || grid.rows < 2) return null;
   const blendedInner = createBlendedInnerGrid(grid, grid.inner);
@@ -1519,8 +1534,13 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
     };
   }
 
-  const updateView = (cameraX: number, cameraZ: number): void => {
-    updateLazyHeightfieldTiles(tiles, cameraX, cameraZ, HEIGHTFIELD_LOD_BOUNDARIES, HEIGHTFIELD_LOD_HYSTERESIS, buildOuterMesh, group, trianglesByStep);
+  let appliedDistanceScale = normalizedTerrainDistanceScale(initialDistanceScale);
+  const updateView = (cameraX: number, cameraZ: number, options: TerrainViewOptions = {}): void => {
+    const requestedDistanceScale = normalizedTerrainDistanceScale(options.distanceScale);
+    if (Math.abs(requestedDistanceScale - appliedDistanceScale) >= appliedDistanceScale * TERRAIN_DISTANCE_SCALE_HYSTERESIS) {
+      appliedDistanceScale = requestedDistanceScale;
+    }
+    updateLazyHeightfieldTiles(tiles, cameraX, cameraZ, HEIGHTFIELD_LOD_BOUNDARIES, HEIGHTFIELD_LOD_HYSTERESIS, appliedDistanceScale, buildOuterMesh, group, trianglesByStep);
     if (buildLazyInnerMesh) {
       updateLazyHeightfieldTiles(
         lazyInnerTiles,
@@ -1528,13 +1548,14 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
         cameraZ,
         INNER_HEIGHTFIELD_LOD_BOUNDARIES,
         INNER_HEIGHTFIELD_LOD_HYSTERESIS,
+        appliedDistanceScale,
         buildLazyInnerMesh,
         group,
         trianglesByStep,
       );
     }
   };
-  updateView(0, 0);
+  updateView(0, 0, { distanceScale: appliedDistanceScale });
 
   return {
     summary: {

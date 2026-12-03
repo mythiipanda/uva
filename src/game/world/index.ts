@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { WorldRenderSystem } from "@/game/core/systems";
+import type { WorldRenderSystem, WorldViewContext } from "@/game/core/systems";
 import type { QualityLevel, Season } from "@/types/game";
 import type { WorldSnapshot } from "@/types/world";
 import { ATMOSPHERE_UNIFORMS, createWorldMaterials, type WorldMaterials } from "../render/materials";
@@ -63,9 +63,12 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
   const sky = new SkyRig(skyOptions);
   group.add(sky.group);
 
+  const initialQuality = options.quality ?? "high";
   const terrainSampler = createTerrainSampler(world.terrain);
   const chunks = new ChunkBuilder(options.chunkSize ?? 128);
-  const terrain = buildTerrain(world, chunks, materials, terrainSampler);
+  const terrain = buildTerrain(world, chunks, materials, terrainSampler, {
+    initialDistanceScale: QUALITY_PROFILES[initialQuality].terrainDistanceScale,
+  });
   group.add(terrain.group);
 
   const edge = buildWorldEdge(world);
@@ -97,7 +100,6 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
   group.add(vegetation.group);
 
   if (options.timeOfDay !== undefined) sky.setTimeOfDay(options.timeOfDay);
-  const initialQuality = options.quality ?? "high";
   ATMOSPHERE_UNIFORMS.surfaceDetail.value = QUALITY_PROFILES[initialQuality].surfaceDetail;
   const initialSeason = options.season ?? "summer";
   vegetation.setSeason(initialSeason);
@@ -135,10 +137,14 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
     stats,
     materials,
 
-    update(elapsedSeconds: number, nextQuality: QualityLevel, nextSeason: Season, cameraX?: number, cameraZ?: number): void {
+    update(elapsedSeconds: number, nextQuality: QualityLevel, nextSeason: Season, view: WorldViewContext = {}): void {
       if (disposed) return;
-      if (cameraX !== undefined && cameraZ !== undefined) {
-        terrain.updateView(cameraX, cameraZ);
+      if (view.cameraX !== undefined && view.cameraZ !== undefined) {
+        const cameraX = view.cameraX;
+        const cameraZ = view.cameraZ;
+        terrain.updateView(cameraX, cameraZ, {
+          distanceScale: QUALITY_PROFILES[nextQuality].terrainDistanceScale * (view.resolutionScale ?? 1),
+        });
         if (vegetation.updateView(cameraX, cameraZ)) sky.refreshShadows();
         sky.setShadowFocus(cameraX, cameraZ);
         for (const cell of windowCells) {

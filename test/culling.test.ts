@@ -120,9 +120,9 @@ describe("world renderer distance gating", () => {
       if (object instanceof THREE.Mesh && object.name.endsWith("-window")) windowMeshes.push(object);
     });
     expect(windowMeshes.length).toBe(1);
-    renderer.update(0, "high", "summer", -500, 0);
+    renderer.update(0, "high", "summer", { cameraX: -500, cameraZ: 0 });
     expect(windowMeshes[0]!.visible).toBe(false);
-    renderer.update(0.1, "high", "summer", 390, 0);
+    renderer.update(0.1, "high", "summer", { cameraX: 390, cameraZ: 0 });
     expect(windowMeshes[0]!.visible).toBe(true);
     renderer.dispose();
   });

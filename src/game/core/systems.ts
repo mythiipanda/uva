@@ -6,9 +6,15 @@ export interface DisposableSystem {
   dispose(): void;
 }
 
+export interface WorldViewContext {
+  cameraX?: number;
+  cameraZ?: number;
+  resolutionScale?: number;
+}
+
 export interface WorldRenderSystem extends DisposableSystem {
   readonly group: THREE.Group;
-  update(elapsedSeconds: number, quality: QualityLevel, season: Season, cameraX?: number, cameraZ?: number): void;
+  update(elapsedSeconds: number, quality: QualityLevel, season: Season, view?: WorldViewContext): void;
 }
 
 export interface CollisionHit {

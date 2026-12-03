@@ -4,6 +4,8 @@ import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 import { createWorldMaterials } from "../src/game/render/materials";
 import { ChunkBuilder } from "../src/game/world/chunks";
 import { buildTerrain } from "../src/game/world/terrain";
+import { createTerrainSampler } from "../src/game/world/terrain-sampler";
+import { createWorldRenderer } from "../src/game/world";
 import type { WorldSnapshot } from "../src/types/world";
 
 function flatWorld(cols: number, rows: number): WorldSnapshot {
@@ -41,7 +43,7 @@ function nestedWorld(): WorldSnapshot {
   return world;
 }
 
-function innerHeightfieldMeshes(terrain: ReturnType<typeof buildTerrain>): THREE.Mesh[] {
+function innerHeightfieldMeshes(terrain: { group: THREE.Group }): THREE.Mesh[] {
   const meshes: THREE.Mesh[] = [];
   terrain.group.traverse((object) => {
     if (object instanceof THREE.Mesh && object.name.startsWith("terrain-inner-heightfield-")) meshes.push(object);
@@ -49,7 +51,7 @@ function innerHeightfieldMeshes(terrain: ReturnType<typeof buildTerrain>): THREE
   return meshes;
 }
 
-function visibleHeightfieldMeshes(terrain: ReturnType<typeof buildTerrain>): THREE.Mesh[] {
+function visibleHeightfieldMeshes(terrain: { group: THREE.Group }): THREE.Mesh[] {
   const meshes: THREE.Mesh[] = [];
   terrain.group.traverse((object) => {
     if (!(object instanceof THREE.Mesh) || !object.visible) return;
@@ -58,7 +60,7 @@ function visibleHeightfieldMeshes(terrain: ReturnType<typeof buildTerrain>): THR
   return meshes;
 }
 
-function heightfieldMeshes(terrain: ReturnType<typeof buildTerrain>, tileX: number, tileZ: number): THREE.Mesh[] {
+function heightfieldMeshes(terrain: { group: THREE.Group }, tileX: number, tileZ: number): THREE.Mesh[] {
   const meshes: THREE.Mesh[] = [];
   terrain.group.traverse((object) => {
     if (object instanceof THREE.Mesh && object.name.startsWith(`terrain-heightfield-${tileX}-${tileZ}-lod`)) meshes.push(object);
@@ -185,6 +187,40 @@ describe("terrain heightfield LOD", () => {
     terrain.updateView(410, 160);
     expect(visibleLevel()).toBe(0);
     materials.dispose();
+  });
+
+  it("uses resolution-scaled terrain distances without mutating authoritative heights", () => {
+    const world = flatWorld(33, 33);
+    const sourceHeights = [...world.terrain!.heights];
+    const sampler = createTerrainSampler(world.terrain);
+    const sampleBefore = sampler.sampleHeight(115, 115);
+    const materials = createWorldMaterials();
+    const chunks = new ChunkBuilder(128);
+    const terrain = buildTerrain(world, chunks, materials, sampler);
+
+    terrain.updateView(450, 160);
+    expect(heightfieldMeshes(terrain, 0, 0)[0]!.name.endsWith("lod1")).toBe(true);
+    terrain.updateView(450, 160, { distanceScale: 0.6 });
+    expect(heightfieldMeshes(terrain, 0, 0)[0]!.name.endsWith("lod2")).toBe(true);
+    expect(world.terrain!.heights).toEqual(sourceHeights);
+    expect(sampler.sampleHeight(115, 115)).toBeCloseTo(sampleBefore, 8);
+    materials.dispose();
+  });
+
+  it("applies renderer quality and dynamic resolution to terrain LODs", () => {
+    const lowWorld = flatWorld(33, 33);
+    const lowRenderer = createWorldRenderer(lowWorld, { quality: "low", shadows: false });
+    lowRenderer.update(0, "low", "summer", { cameraX: 470, cameraZ: 160, resolutionScale: 1 });
+    expect(heightfieldMeshes(lowRenderer, 0, 0)[0]!.name.endsWith("lod2")).toBe(true);
+    lowRenderer.dispose();
+
+    const highWorld = flatWorld(33, 33);
+    const highRenderer = createWorldRenderer(highWorld, { quality: "high", shadows: false });
+    highRenderer.update(0, "high", "summer", { cameraX: 470, cameraZ: 160, resolutionScale: 1 });
+    expect(heightfieldMeshes(highRenderer, 0, 0)[0]!.name.endsWith("lod1")).toBe(true);
+    highRenderer.update(0.1, "high", "summer", { cameraX: 470, cameraZ: 160, resolutionScale: 0.6 });
+    expect(heightfieldMeshes(highRenderer, 0, 0)[0]!.name.endsWith("lod2")).toBe(true);
+    highRenderer.dispose();
   });
 
   it("keeps the exact shared edge polyline when adjacent tiles use different LODs", () => {
