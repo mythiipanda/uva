@@ -140,9 +140,14 @@ function derivePlan(localRing: readonly Vec2[], world: WorldSnapshot, cx: number
     .map((point) => {
       const x = point.position[0] - cx;
       const z = point.position[1] - cz;
-      return { ...project(x, z), boundaryDistance: ringDistance(x, z, localRing), score: entranceCirculationScore(world, point.position[0], point.position[1]) };
+      return { point, projected: project(x, z), boundaryDistance: ringDistance(x, z, localRing) };
     })
-    .filter((point) => point.boundaryDistance < 1.35)
+    .filter((candidate) => candidate.boundaryDistance < 1.35)
+    .map((candidate) => ({
+      ...candidate.projected,
+      boundaryDistance: candidate.boundaryDistance,
+      score: entranceCirculationScore(world, candidate.point.position[0], candidate.point.position[1]),
+    }))
     .sort((a, b) => b.score - a.score);
 
   let best: (PlanUv & { score: number }) | undefined = entranceCandidates[0];

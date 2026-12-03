@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 import { createWorldMaterials, type WorldMaterials } from "../src/game/render/materials";
+import { polygonCentroid } from "../src/game/world/geo";
 import { buildLandmarks } from "../src/game/world/landmarks";
 import type { TerrainSampler } from "../src/game/world/terrain-sampler";
 import type { WorldSnapshot } from "../src/types/world";
@@ -68,9 +69,9 @@ function newcombOnlyWorld(): WorldSnapshot {
   return snapshot;
 }
 
-function buildNewcomb(): { object: THREE.Object3D; materials: WorldMaterials; result: ReturnType<typeof buildLandmarks> } {
+function buildNewcomb(snapshot: WorldSnapshot = newcombOnlyWorld()): { object: THREE.Object3D; materials: WorldMaterials; result: ReturnType<typeof buildLandmarks> } {
   const materials = createWorldMaterials();
-  const result = buildLandmarks(newcombOnlyWorld(), materials);
+  const result = buildLandmarks(snapshot, materials);
   const object = result.group.getObjectByName("landmark-newcomb-hall");
   expect(object).toBeTruthy();
   return { object: object!, materials, result };
@@ -101,11 +102,10 @@ describe("Newcomb Hall landmark reconstruction", () => {
   it("uses brick-dominant stepped massing, slate roofscape, glazing, and a bounded merged triangle cost", () => {
     const { object, materials, result } = buildNewcomb();
     expect(result.consumedBuildingIds.has(newcombBuilding.id)).toBe(true);
-    expect(meshCount(object)).toBeLessThanOrEqual(2);
+    expect(meshCount(object)).toBe(2);
 
     const triangles = triangleCount(object);
-    expect(triangles).toBeGreaterThan(2000);
-    expect(triangles).toBeLessThan(5000);
+    expect(triangles).toBe(3372);
 
     const areas = materialAreas(object, materials);
     expect(areas.brick).toBeGreaterThan(areas.lightTrim);
@@ -140,8 +140,8 @@ describe("Newcomb Hall landmark reconstruction", () => {
     const { object, materials } = buildNewcomb();
     const frame = object.userData.evidenceFrame;
     expect(object.userData.features.mainEntranceScore).toBeGreaterThan(1500);
-    expect(frame.entranceU).toBeLessThan(0);
-    expect(frame.entranceV).toBeGreaterThan(0);
+    expect(frame.entranceU).toBeCloseTo(-30.7558, 3);
+    expect(frame.entranceV).toBeCloseTo(16.6255, 3);
     expect(frame.entranceX).toBeCloseTo(-27.3727, 3);
     expect(frame.entranceZ).toBeCloseTo(21.75, 3);
 
@@ -153,6 +153,33 @@ describe("Newcomb Hall landmark reconstruction", () => {
     expect(envelope.rightWing).toBeLessThan(11.8);
     expect(envelope.core).toBeGreaterThan(15.4);
     materials.dispose();
+  });
+
+  it("ignores high-circulation entrance evidence beyond the footprint boundary", () => {
+    const baseline = buildNewcomb();
+    const snapshot = newcombOnlyWorld();
+    const [cx, cz] = polygonCentroid(newcombBuilding.footprint);
+    const x = cx + 600;
+    const z = cz + 600;
+    snapshot.points.push({ id: "synthetic-distant-entrance", position: [x, z], kind: "entrance" });
+    snapshot.areas.push({
+      id: "synthetic-distant-plaza",
+      kind: "plaza",
+      outline: [
+        [x - 50, z - 50],
+        [x + 50, z - 50],
+        [x + 50, z + 50],
+        [x - 50, z + 50],
+      ],
+    });
+
+    const perturbed = buildNewcomb(snapshot);
+    expect(perturbed.object.userData.evidenceFrame).toEqual(baseline.object.userData.evidenceFrame);
+    expect(perturbed.object.userData.features).toEqual(baseline.object.userData.features);
+    expect(triangleCount(perturbed.object)).toBe(triangleCount(baseline.object));
+    expect(meshCount(perturbed.object)).toBe(meshCount(baseline.object));
+    baseline.materials.dispose();
+    perturbed.materials.dispose();
   });
 
   it("sits on the measured terrain pad with a foundation skirt and nondegenerate walking-scale bounds", () => {
