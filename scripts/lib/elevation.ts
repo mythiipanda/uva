@@ -97,18 +97,18 @@ export function planTerrainGrid(
   const originX = Math.floor((bounds.minX - margin) / cellSize) * cellSize;
   const originZ = Math.floor((bounds.minZ - margin) / cellSize) * cellSize;
   const eastX = Math.ceil((bounds.maxX + margin) / cellSize) * cellSize;
-  const northZ = Math.ceil((bounds.maxZ + margin) / cellSize) * cellSize;
+  const southZ = Math.ceil((bounds.maxZ + margin) / cellSize) * cellSize;
   const cols = Math.round((eastX - originX) / cellSize) + 1;
-  const rows = Math.round((northZ - originZ) / cellSize) + 1;
+  const rows = Math.round((southZ - originZ) / cellSize) + 1;
   nodeCount(cols, rows);
 
-  const southWest = unprojectPoint(originX, originZ, origin);
-  const northEast = unprojectPoint(eastX, northZ, origin);
+  const northWest = unprojectPoint(originX, originZ, origin);
+  const southEast = unprojectPoint(eastX, southZ, origin);
   const zero = unprojectPoint(0, 0, origin);
   const eastCell = unprojectPoint(cellSize, 0, origin);
-  const northCell = unprojectPoint(0, cellSize, origin);
+  const southCell = unprojectPoint(0, cellSize, origin);
   const lonStep = eastCell.lon - zero.lon;
-  const latStep = northCell.lat - zero.lat;
+  const latStep = zero.lat - southCell.lat;
 
   return {
     cellSize,
@@ -117,14 +117,14 @@ export function planTerrainGrid(
     originZ,
     cols,
     rows,
-    nodeWestLon: southWest.lon,
-    nodeSouthLat: southWest.lat,
-    nodeEastLon: northEast.lon,
-    nodeNorthLat: northEast.lat,
-    bboxWest: southWest.lon - lonStep / 2,
-    bboxSouth: southWest.lat - latStep / 2,
-    bboxEast: northEast.lon + lonStep / 2,
-    bboxNorth: northEast.lat + latStep / 2,
+    nodeWestLon: northWest.lon,
+    nodeSouthLat: southEast.lat,
+    nodeEastLon: southEast.lon,
+    nodeNorthLat: northWest.lat,
+    bboxWest: northWest.lon - lonStep / 2,
+    bboxSouth: southEast.lat - latStep / 2,
+    bboxEast: southEast.lon + lonStep / 2,
+    bboxNorth: northWest.lat + latStep / 2,
   };
 }
 
@@ -224,19 +224,6 @@ export function fillNodata(heights: readonly number[], cols: number, rows: numbe
   return { heights: filled, filledCount: count - validCount };
 }
 
-export function reorderNorthToSouthRows(heights: readonly number[], cols: number, rows: number): number[] {
-  const count = nodeCount(cols, rows);
-  if (heights.length !== count) throw new Error(`terrain height count ${heights.length} does not match ${cols} × ${rows} nodes`);
-  const reordered: number[] = new Array(count);
-  for (let row = 0; row < rows; row += 1) {
-    const sourceRow = rows - 1 - row;
-    for (let col = 0; col < cols; col += 1) {
-      reordered[row * cols + col] = heights[sourceRow * cols + col]!;
-    }
-  }
-  return reordered;
-}
-
 export function sampleTerrainHeight(terrain: WorldTerrain, x: number, z: number): number {
   const fx = (x - terrain.originX) / terrain.cellSize;
   const fz = (z - terrain.originZ) / terrain.cellSize;
@@ -254,9 +241,9 @@ export function sampleTerrainHeight(terrain: WorldTerrain, x: number, z: number)
   const h10 = terrain.heights[row0 + x1]!;
   const h01 = terrain.heights[row1 + x0]!;
   const h11 = terrain.heights[row1 + x1]!;
-  const south = h00 + (h10 - h00) * tx;
-  const north = h01 + (h11 - h01) * tx;
-  return south + (north - south) * tz;
+  const north = h00 + (h10 - h00) * tx;
+  const south = h01 + (h11 - h01) * tx;
+  return north + (south - north) * tz;
 }
 
 function elevationRange(heights: readonly number[]): { min: number; max: number } {
@@ -273,7 +260,7 @@ function elevationRange(heights: readonly number[]): { min: number; max: number 
 export function bakeTerrainFromBsq(input: ArrayBuffer | Uint8Array, spec: TerrainGridSpec): TerrainBakeResult {
   const parsed = parseBsqFloat32(input, spec.cols, spec.rows);
   const filled = fillNodata(parsed.heights, spec.cols, spec.rows);
-  const ordered = reorderNorthToSouthRows(filled.heights, spec.cols, spec.rows);
+  const ordered = filled.heights;
   const sourceRange = elevationRange(ordered);
   const probe: WorldTerrain = {
     cellSize: spec.cellSize,

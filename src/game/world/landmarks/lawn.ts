@@ -107,8 +107,8 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
   const { side, path } = run;
   const tx = axis.dx;
   const tz = axis.dz;
-  const lx = -axis.dz;
-  const lz = axis.dx;
+  const lx = axis.dz;
+  const lz = -axis.dx;
 
   pushFlatRibbon(sink, path, 2.72, 0.105, BRICK_PAVER);
   pushRibbonUnderside(sink, path, 3.02, 3.0, TRIM_WHITE);
@@ -207,8 +207,8 @@ export function buildLawnLandmark(
   }
   const midL = (westEdge + eastEdge) / 2;
   const span = Math.max(28, eastEdge - westEdge - 2);
-  const lx = -axis.dz;
-  const lz = axis.dx;
+  const lx = axis.dz;
+  const lz = -axis.dx;
   for (const t of [95, 160, 225]) {
     const p = axisPoint(axis, t, midL);
     pushOrientedBox(sink, p[0], p[1], lx, lz, span, 1.65, 0, 0.48, STONE);

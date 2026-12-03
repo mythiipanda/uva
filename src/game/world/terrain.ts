@@ -277,10 +277,10 @@ function createSmoothTerrainNormalSampler(terrain: TerrainSampler): (x: number, 
     for (let gx = 0; gx < cols; gx += 1) {
       const west = heightAt(Math.max(0, gx - 1), gz);
       const east = heightAt(Math.min(cols - 1, gx + 1), gz);
-      const south = heightAt(gx, Math.max(0, gz - 1));
-      const north = heightAt(gx, Math.min(rows - 1, gz + 1));
+      const north = heightAt(gx, Math.max(0, gz - 1));
+      const south = heightAt(gx, Math.min(rows - 1, gz + 1));
       const dhdx = (east - west) / (cellSize * (gx === 0 || gx === cols - 1 ? 1 : 2));
-      const dhdz = (north - south) / (cellSize * (gz === 0 || gz === rows - 1 ? 1 : 2));
+      const dhdz = (south - north) / (cellSize * (gz === 0 || gz === rows - 1 ? 1 : 2));
       const invLength = 1 / Math.hypot(dhdx, 1, dhdz);
       const offset = (gz * stride + gx) * 3;
       nodeNormals[offset] = -dhdx * invLength;
@@ -1231,10 +1231,10 @@ function buildSampledGridTileGeometry(
     const height = heightAt(globalX, globalZ);
     const west = heightAt(Math.max(0, globalX - 1), globalZ);
     const east = heightAt(Math.min(grid.cols - 1, globalX + 1), globalZ);
-    const south = heightAt(globalX, Math.max(0, globalZ - 1));
-    const north = heightAt(globalX, Math.min(grid.rows - 1, globalZ + 1));
+    const north = heightAt(globalX, Math.max(0, globalZ - 1));
+    const south = heightAt(globalX, Math.min(grid.rows - 1, globalZ + 1));
     const dhdx = (east - west) / (grid.cellSize * (globalX === 0 || globalX === grid.cols - 1 ? 1 : 2));
-    const dhdz = (north - south) / (grid.cellSize * (globalZ === 0 || globalZ === grid.rows - 1 ? 1 : 2));
+    const dhdz = (south - north) / (grid.cellSize * (globalZ === 0 || globalZ === grid.rows - 1 ? 1 : 2));
     const invNormalLength = 1 / Math.hypot(dhdx, 1, dhdz);
     const vertex = positions.length / 3;
     positions.push(x, height, z);
@@ -1380,10 +1380,10 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
         const height = heightAt(globalX, globalZ);
         const west = heightAt(Math.max(0, globalX - 1), globalZ);
         const east = heightAt(Math.min(grid.cols - 1, globalX + 1), globalZ);
-        const south = heightAt(globalX, Math.max(0, globalZ - 1));
-        const north = heightAt(globalX, Math.min(grid.rows - 1, globalZ + 1));
+        const north = heightAt(globalX, Math.max(0, globalZ - 1));
+        const south = heightAt(globalX, Math.min(grid.rows - 1, globalZ + 1));
         const dhdx = (east - west) / (grid.cellSize * (globalX === 0 || globalX === grid.cols - 1 ? 1 : 2));
-        const dhdz = (north - south) / (grid.cellSize * (globalZ === 0 || globalZ === grid.rows - 1 ? 1 : 2));
+        const dhdz = (south - north) / (grid.cellSize * (globalZ === 0 || globalZ === grid.rows - 1 ? 1 : 2));
         const invNormalLength = 1 / Math.hypot(dhdx, 1, dhdz);
         const vertex = positions.length / 3;
         positions.push(x, height, z);

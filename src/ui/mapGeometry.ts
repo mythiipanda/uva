@@ -64,7 +64,7 @@ function bboxForRing(points: readonly Vec2[]): MapBounds {
   let maxX = -Infinity;
   let maxY = -Infinity;
   for (const [x, z] of points) {
-    const y = -z;
+    const y = z;
     minX = Math.min(minX, x);
     maxX = Math.max(maxX, x);
     minY = Math.min(minY, y);
@@ -77,10 +77,10 @@ function ringPath(points: readonly Vec2[], epsilon: number): string {
   const ring = epsilon > 0 ? simplifyRing(points, epsilon) : points;
   if (ring.length < 3) return "";
   const [x0, z0] = ring[0]!;
-  let d = `M${coordinate(x0)} ${coordinate(-z0)}`;
+  let d = `M${coordinate(x0)} ${coordinate(z0)}`;
   for (let index = 1; index < ring.length; index += 1) {
     const [x, z] = ring[index]!;
-    d += `L${coordinate(x)} ${coordinate(-z)}`;
+    d += `L${coordinate(x)} ${coordinate(z)}`;
   }
   return `${d}Z`;
 }
@@ -95,10 +95,10 @@ function linePath(points: readonly Vec2[], epsilon: number): string {
   const line = epsilon > 0 ? simplifyPolyline(points, epsilon) : points;
   if (line.length < 2) return "";
   const [x0, z0] = line[0]!;
-  let d = `M${coordinate(x0)} ${coordinate(-z0)}`;
+  let d = `M${coordinate(x0)} ${coordinate(z0)}`;
   for (let index = 1; index < line.length; index += 1) {
     const [x, z] = line[index]!;
-    d += `L${coordinate(x)} ${coordinate(-z)}`;
+    d += `L${coordinate(x)} ${coordinate(z)}`;
   }
   return d;
 }
@@ -127,7 +127,7 @@ function polygonLabelMetrics(points: readonly Vec2[]): { x: number; y: number; a
     cz += (a[1] + b[1]) * cross;
   }
   if (Math.abs(twiceArea) > 1e-6) {
-    return { x: cx / (3 * twiceArea), y: -cz / (3 * twiceArea), area: Math.abs(twiceArea) / 2 };
+    return { x: cx / (3 * twiceArea), y: cz / (3 * twiceArea), area: Math.abs(twiceArea) / 2 };
   }
   const bbox = bboxForRing(points);
   return { x: (bbox.minX + bbox.maxX) / 2, y: (bbox.minY + bbox.maxY) / 2, area: 0 };
@@ -142,7 +142,7 @@ function lineLabelMetrics(points: readonly Vec2[]): { x: number; y: number; leng
   }
   if (length <= 0 || points.length === 0) {
     const point = points[0] ?? [0, 0];
-    return { x: point[0], y: -point[1], length: 0 };
+    return { x: point[0], y: point[1], length: 0 };
   }
   const halfway = length / 2;
   let walked = 0;
@@ -154,12 +154,12 @@ function lineLabelMetrics(points: readonly Vec2[]): { x: number; y: number; leng
       const t = (halfway - walked) / segment;
       const x = a[0] + (b[0] - a[0]) * t;
       const z = a[1] + (b[1] - a[1]) * t;
-      return { x, y: -z, length };
+      return { x, y: z, length };
     }
     walked += segment;
   }
   const point = points[points.length - 1]!;
-  return { x: point[0], y: -point[1], length };
+  return { x: point[0], y: point[1], length };
 }
 
 function quantile(sorted: readonly number[], q: number): number {
@@ -181,7 +181,7 @@ function focusBoundsFor(world: WorldSnapshot): MapBounds {
   for (const area of world.areas) collect(area.outline);
   for (const line of world.lines) collect(line.points);
   if (xs.length < 20) {
-    return { minX: world.bounds.minX, minY: -world.bounds.maxZ, maxX: world.bounds.maxX, maxY: -world.bounds.minZ };
+    return { minX: world.bounds.minX, minY: world.bounds.minZ, maxX: world.bounds.maxX, maxY: world.bounds.maxZ };
   }
   xs.sort((a, b) => a - b);
   zs.sort((a, b) => a - b);
@@ -191,9 +191,9 @@ function focusBoundsFor(world: WorldSnapshot): MapBounds {
   const minZ = Math.max(world.bounds.minZ, quantile(zs, 0.01) - padding);
   const maxZ = Math.min(world.bounds.maxZ, quantile(zs, 0.99) + padding);
   if (maxX - minX < 100 || maxZ - minZ < 100) {
-    return { minX: world.bounds.minX, minY: -world.bounds.maxZ, maxX: world.bounds.maxX, maxY: -world.bounds.minZ };
+    return { minX: world.bounds.minX, minY: world.bounds.minZ, maxX: world.bounds.maxX, maxY: world.bounds.maxZ };
   }
-  const distributionBounds = { minX, minY: -maxZ, maxX, maxY: -minZ };
+  const distributionBounds = { minX, minY: minZ, maxX, maxY: maxZ };
   if (world.landmarks.length >= 3) {
     const landmarkXs = world.landmarks.map((landmark) => landmark.position[0]).sort((a, b) => a - b);
     const landmarkZs = world.landmarks.map((landmark) => landmark.position[1]).sort((a, b) => a - b);
@@ -202,9 +202,9 @@ function focusBoundsFor(world: WorldSnapshot): MapBounds {
     const radius = 1200;
     return {
       minX: Math.max(world.bounds.minX, centerX - radius),
-      minY: Math.max(-world.bounds.maxZ, -centerZ - radius),
+      minY: Math.max(world.bounds.minZ, centerZ - radius),
       maxX: Math.min(world.bounds.maxX, centerX + radius),
-      maxY: Math.min(-world.bounds.minZ, -centerZ + radius),
+      maxY: Math.min(world.bounds.maxZ, centerZ + radius),
     };
   }
   return distributionBounds;
@@ -277,8 +277,8 @@ export function getWorldMapModel(world: WorldSnapshot): WorldMapModel {
     });
   }
 
-  const worldMinY = -world.bounds.maxZ;
-  const worldMaxY = -world.bounds.minZ;
+  const worldMinY = world.bounds.minZ;
+  const worldMaxY = world.bounds.maxZ;
   const width = Math.max(world.bounds.maxX - world.bounds.minX, 1);
   const height = Math.max(worldMaxY - worldMinY, 1);
   const aspect = height / width;
@@ -313,7 +313,7 @@ export function getWorldMapModel(world: WorldSnapshot): WorldMapModel {
     landmarks: world.landmarks.map((landmark) => ({
       ...landmark,
       x: landmark.position[0],
-      y: -landmark.position[1],
+      y: landmark.position[1],
     })),
     overview: {
       areas: areaOverview,

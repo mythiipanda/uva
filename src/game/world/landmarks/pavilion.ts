@@ -70,7 +70,7 @@ export function buildPavilionLandmark(
 ): void {
   const character = CHARACTERS[spec.id] ?? { order: "temple" as const, columns: 4, width: 15.2, depth: 12.4, pediment: true };
   const measuredW = spec.maxT - spec.minT;
-  const measuredD = spec.backL - spec.frontL;
+  const measuredD = (spec.backL - spec.frontL) * spec.side;
   const w = clamp(Number.isFinite(measuredW) ? measuredW : character.width, character.width - 1.2, character.width + 1.2);
   const d = clamp(Number.isFinite(measuredD) ? measuredD : character.depth, character.depth - 1.0, character.depth + 1.0);
   const h = clamp(spec.height, 8.8, character.order === "arcade" ? 10.9 : 11.4);
@@ -177,8 +177,8 @@ export function buildPavilionLandmark(
   const pavilion = new THREE.Group();
   pavilion.name = `landmark-${spec.id}`;
   pavilion.add(body);
-  const faceX = spec.side * axis.dz;
-  const faceZ = -spec.side * axis.dx;
+  const faceX = -spec.side * axis.dz;
+  const faceZ = spec.side * axis.dx;
   pavilion.rotation.y = Math.atan2(faceX, faceZ);
   pavilion.position.set(spec.cx, 0, spec.cz);
   group.add(pavilion);

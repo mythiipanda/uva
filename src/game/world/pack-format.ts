@@ -17,13 +17,12 @@ import type {
 
 export const WORLD_PACK_MAGIC = [0x55, 0x56, 0x41, 0x57] as const;
 /**
- * Current binary world contract: facade architecture metadata plus nested measured terrain.
- * Version 3 is ambiguous because the preceding main branch used it for facade-only terrain
- * and the terrain branch independently used it for nested terrain without architecture. The
- * combined incompatible contract is therefore version 4. Regenerate `public/data/world.bin`;
- * older packs are deliberately rejected rather than migration-decoded.
+ * Current binary world contract: facade architecture metadata plus nested measured terrain,
+ * encoded in east-up-south coordinates. Version 4 combined architecture and nested terrain;
+ * version 5 keeps that layout but changes the horizontal coordinate meaning. Regenerate
+ * `public/data/world.bin`; older packs are deliberately rejected rather than migration-decoded.
  */
-export const WORLD_PACK_VERSION = 4;
+export const WORLD_PACK_VERSION = 5;
 
 export const BUILDING_KINDS = [
   "academic",

@@ -136,7 +136,7 @@ export function Minimap({ world, player, discovered, tile, onOpenMap }: MinimapP
   const atlas = useMapAtlas(model);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const centerX = player?.x ?? (model ? (model.bounds.minX + model.bounds.maxX) / 2 : 0);
-  const centerY = player ? -player.z : model ? (model.bounds.minY + model.bounds.maxY) / 2 : 0;
+  const centerY = player ? player.z : model ? (model.bounds.minY + model.bounds.maxY) / 2 : 0;
   const scale = SIZE / (RADIUS_M * 2);
   const tx = SIZE / 2 - centerX * scale;
   const ty = SIZE / 2 - centerY * scale;

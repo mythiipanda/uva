@@ -28,15 +28,15 @@ export function lawnAxis(world: WorldSnapshot): LawnAxis | null {
   return { ox: rotunda.position[0], oz: rotunda.position[1], dx: dx / length, dz: dz / length, length };
 }
 
-/** Axis-space coordinates: t along the axis, l lateral (perp = (-dz, dx)). */
+/** Axis-space coordinates: t along the axis, positive l east of it. */
 export function axisCoords(axis: LawnAxis, x: number, z: number): { t: number; l: number } {
   const rx = x - axis.ox;
   const rz = z - axis.oz;
-  return { t: rx * axis.dx + rz * axis.dz, l: rx * -axis.dz + rz * axis.dx };
+  return { t: rx * axis.dx + rz * axis.dz, l: rx * axis.dz + rz * -axis.dx };
 }
 
 export function axisPoint(axis: LawnAxis, t: number, l: number): Vec2 {
-  return [axis.ox + axis.dx * t + -axis.dz * l, axis.oz + axis.dz * t + axis.dx * l];
+  return [axis.ox + axis.dx * t + axis.dz * l, axis.oz + axis.dz * t + -axis.dx * l];
 }
 
 /** Yaw such that local +z maps to the axis direction. */

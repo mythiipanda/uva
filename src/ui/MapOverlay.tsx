@@ -478,7 +478,7 @@ export function MapOverlay() {
               })}
 
               {playerPos ? (() => {
-                const point = projectMapPoint(playerPos.x, -playerPos.z, current, viewport);
+                const point = projectMapPoint(playerPos.x, playerPos.z, current, viewport);
                 return (
                   <g transform={`translate(${point.x} ${point.y}) rotate(${playerArrowRotation(playerPos.yaw)})`}>
                     <circle r={9} fill="rgb(0 159 223 / 0.2)" />

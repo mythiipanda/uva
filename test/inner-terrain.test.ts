@@ -5,6 +5,7 @@ import {
   createD24MosaicSampler,
   planInnerTerrainGrid,
   sampleD24TileHeight,
+  targetInnerTerrainNodes,
   type D24TileRaster,
 } from "../scripts/lib/inner-terrain";
 
@@ -35,6 +36,20 @@ describe("D24 inner terrain pipeline helpers", () => {
     expect(grid.blendMeters).toBe(INNER_TERRAIN_BLEND_METERS);
     expect(D24_CORE_TILES).toContain("USGS_OPR_VA_Central_D24_17SQC190120.tif");
     expect(D24_CORE_TILES).toHaveLength(9);
+  });
+
+  it("orders measured-terrain target nodes west-to-east and north-to-south", () => {
+    const grid = planInnerTerrainGrid();
+    const nodes = targetInnerTerrainNodes({ lat: 38.03564, lon: -78.50339 }, grid);
+    const northWest = nodes[0]!;
+    const northEast = nodes[1]!;
+    const southWest = nodes[(grid.rows - 1) * grid.cols]!;
+    const center = nodes[500 * grid.cols + 500]!;
+
+    expect(northEast.easting).toBeGreaterThan(northWest.easting);
+    expect(northWest.northing).toBeGreaterThan(center.northing);
+    expect(center.northing).toBeGreaterThan(southWest.northing);
+    expect(southWest.index).toBe((grid.rows - 1) * grid.cols);
   });
 
   it("uses pixel-center bilinear interpolation deterministically", () => {

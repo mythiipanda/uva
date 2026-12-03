@@ -65,7 +65,7 @@ function frameFromFootprint(ring: readonly Vec2[]): PlanFrame {
     ux = -ux;
     uz = -uz;
   }
-  return { ux, uz, vx: -uz, vz: ux };
+  return { ux, uz, vx: uz, vz: -ux };
 }
 
 function uvToXz(frame: PlanFrame, u: number, v: number): [number, number] {
@@ -534,14 +534,14 @@ export function buildRiceLandmark(
   pushPolygonCap(solid, localOuter, undefined, BODY_HEIGHT, ROOF_MEMBRANE);
 
   const hasOsmShape = localOuter.length >= 12;
-  const chain = hasOsmShape ? localOuter.slice(1, 11) : [localOuter[0]!, localOuter[localOuter.length - 1]!];
-  const longA = hasOsmShape ? localOuter[10]! : localOuter[0]!;
-  const longB = hasOsmShape ? localOuter[11]! : localOuter[1]!;
+  const chain = hasOsmShape ? localOuter.slice(6, 16) : [localOuter[0]!, localOuter[localOuter.length - 1]!];
+  const longA = hasOsmShape ? localOuter[5]! : localOuter[0]!;
+  const longB = hasOsmShape ? localOuter[6]! : localOuter[1]!;
   const facadeStats = addCurvedEntranceFacade(solid, glazing, chain);
   addStripWindows(solid, glazing, longA, longB, 0.18, 0.96, 8);
   if (hasOsmShape) {
-    addStripWindows(solid, glazing, localOuter[11]!, localOuter[13]!, 0.12, 0.9, 6);
-    addStripWindows(solid, glazing, localOuter[14]!, localOuter[16]!, 0.08, 0.92, 5);
+    addStripWindows(solid, glazing, localOuter[3]!, localOuter[5]!, 0.12, 0.9, 6);
+    addStripWindows(solid, glazing, localOuter[0]!, localOuter[2]!, 0.08, 0.92, 5);
   }
   addStairTower(solid, glazing, longA, longA, longB);
   addRoofscape(solid, frame, chain, longA, longB);

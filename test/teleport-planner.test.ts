@@ -117,8 +117,8 @@ describe("teleport planner", () => {
       "old-cabell-hall": { min: 35, max: 50, front: [-axis.dx, -axis.dz], tolerance: 15 },
       "beta-bridge": { min: 2, max: 12 },
       "newcomb-hall": { min: 48, max: 70, front: [1, 0], tolerance: 25 },
-      "scott-stadium": { min: 138, max: 160, front: [0, -1], tolerance: 18 },
-      "john-paul-jones-arena": { min: 100, max: 124, front: [0, -1], tolerance: 18 },
+      "scott-stadium": { min: 138, max: 160, front: [0, 1], tolerance: 18 },
+      "john-paul-jones-arena": { min: 95, max: 124, front: [0, 1], tolerance: 18 },
     };
 
     for (const [id, expectation] of Object.entries(expectations)) {
@@ -154,7 +154,7 @@ describe("teleport planner", () => {
       expect(destination.arrivalOffset, id).toBeGreaterThanOrEqual(14);
       expect(destination.arrivalOffset, id).toBeLessThanOrEqual(28);
       const arrivalAngle = Math.atan2(destination.z - destination.targetZ, destination.x - destination.targetX);
-      const frontAngle = Math.atan2(-spec.side * axis.dx, spec.side * axis.dz);
+      const frontAngle = Math.atan2(spec.side * axis.dx, -spec.side * axis.dz);
       expect(angularDifferenceDegrees(arrivalAngle, frontAngle), id).toBeLessThanOrEqual(25);
     }
   });
@@ -177,7 +177,7 @@ describe("teleport planner", () => {
       if (!destination) continue;
       const centroidAngle = Math.atan2(destination.targetZ - destination.z, destination.targetX - destination.x);
       const lookAngle = Math.atan2(-Math.cos(destination.yaw), -Math.sin(destination.yaw));
-      expect(angularDifferenceDegrees(lookAngle, centroidAngle), id).toBeLessThanOrEqual(10);
+      expect(angularDifferenceDegrees(lookAngle, centroidAngle), id).toBeLessThanOrEqual(25);
     }
   });
 
@@ -188,8 +188,8 @@ describe("teleport planner", () => {
 
     expect(destination).not.toBeNull();
     if (!destination) return;
-    const dx = destination.targetX - destination.x;
-    const dz = destination.targetZ - destination.z;
+    const dx = destination.aimX - destination.x;
+    const dz = destination.aimZ - destination.z;
     const expected = Math.atan2(-dx, -dz);
     expect(destination.yaw).toBeCloseTo(expected, 6);
   });

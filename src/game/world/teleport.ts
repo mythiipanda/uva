@@ -14,6 +14,8 @@ export interface TeleportDestination {
   yaw: number;
   targetX: number;
   targetZ: number;
+  aimX: number;
+  aimZ: number;
   arrivalOffset: number;
   groundY: number;
 }
@@ -252,11 +254,11 @@ function buildMassingVolumes(world: WorldSnapshot, terrain: TerrainSampler): Mas
     for (const spec of pavilionSpecs(world, axis)) {
       const character = PAVILION_CHARACTERS[spec.id] ?? { order: "temple" as const, width: 15.2, depth: 12.4 };
       const measuredW = spec.maxT - spec.minT;
-      const measuredD = spec.backL - spec.frontL;
+      const measuredD = (spec.backL - spec.frontL) * spec.side;
       const width = clamp(Number.isFinite(measuredW) ? measuredW : character.width, character.width - 1.2, character.width + 1.2);
       const depth = clamp(Number.isFinite(measuredD) ? measuredD : character.depth, character.depth - 1.0, character.depth + 1.0);
-      const faceX = spec.side * axis.dz;
-      const faceZ = -spec.side * axis.dx;
+      const faceX = -spec.side * axis.dz;
+      const faceZ = spec.side * axis.dx;
       const yaw = Math.atan2(faceX, faceZ);
       const back = -depth / 2 - 0.45;
       const front = depth / 2 + 4.25;
@@ -566,9 +568,9 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
       const building = buildingsByLandmark.get(landmarkId);
       return building ? shannonFrontDirection(building.footprint) : null;
     }
-    if (landmarkId === "john-paul-jones-arena" || landmarkId === "scott-stadium") return [0, -1];
+    if (landmarkId === "john-paul-jones-arena" || landmarkId === "scott-stadium") return [0, 1];
     const pavilion = pavilions.get(landmarkId);
-    if (pavilion && axis) return [pavilion.side * axis.dz, -pavilion.side * axis.dx];
+    if (pavilion && axis) return [-pavilion.side * axis.dz, pavilion.side * axis.dx];
     return null;
   };
 
@@ -888,6 +890,8 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
         yaw: yawToward(arrival.x, arrival.z, arrival.aimX, arrival.aimZ, currentYaw),
         targetX,
         targetZ,
+        aimX: arrival.aimX,
+        aimZ: arrival.aimZ,
         arrivalOffset: Math.hypot(arrival.x - targetX, arrival.z - targetZ),
         groundY: arrival.groundY,
       };

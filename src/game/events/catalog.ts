@@ -2,8 +2,8 @@ import { inHourRange, isNight } from "./clock";
 import type { WorldEventDef } from "./types";
 import { withinLandmark } from "./world";
 
-const LAWN_FALLBACK = { position: [0, -95] as const, radius: 110 };
-const STADIUM_FALLBACK = { position: [-900, 300] as const, radius: 130 };
+const LAWN_FALLBACK = { position: [0, 95] as const, radius: 110 };
+const STADIUM_FALLBACK = { position: [-900, -300] as const, radius: 130 };
 
 /**
  * Lighting of the Lawn: a winter-evening staple. Live on winter nights;

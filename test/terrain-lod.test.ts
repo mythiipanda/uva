@@ -172,6 +172,22 @@ describe("terrain heightfield LOD", () => {
     materials.dispose();
   });
 
+  it("points coarse LOD normals uphill-opposite for southward-rising terrain", () => {
+    const world = flatWorld(33, 33);
+    for (let gz = 0; gz < 33; gz += 1) {
+      for (let gx = 0; gx < 33; gx += 1) world.terrain!.heights[gz * 33 + gx] = gz * 2;
+    }
+    const { materials, terrain } = buildFlatTerrain(world);
+    const mesh = heightfieldMeshes(terrain, 0, 0).find((candidate) => candidate.name.endsWith("lod1"))!;
+    const normals = mesh.geometry.getAttribute("normal") as THREE.BufferAttribute;
+    expect(normals.count).toBeGreaterThan(0);
+    for (let i = 0; i < normals.count; i += 1) {
+      expect(normals.getZ(i)).toBeLessThan(0);
+      expect(normals.getY(i)).toBeGreaterThan(0);
+    }
+    materials.dispose();
+  });
+
   it("keeps the designed central Lawn cap instead of reducing it to heightfield cover color", () => {
     const world = lawnWorld();
     const materials = createWorldMaterials();

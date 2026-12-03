@@ -4,8 +4,8 @@ import type { Vec2, WorldHeightGrid, WorldInnerTerrain, WorldTerrain } from "@/t
  * Runtime terrain sampler shared by rendering, placement and collision.
  *
  * The heightfield is triangulated on the same diagonal as the rendered grid:
- * each cell is `(southwest, northwest, southeast)` plus
- * `(southeast, northwest, northeast)`. Sampling inside those two triangles is
+ * each cell is `(northwest, southwest, northeast)` plus
+ * `(northeast, southwest, southeast)`. Sampling inside those two triangles is
  * deliberately not bilinear: a bilinear patch disagrees with the rendered mesh
  * inside every non-planar quad, which makes objects hover or sink.
  *

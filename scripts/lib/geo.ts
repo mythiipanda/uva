@@ -13,13 +13,13 @@ export function metersPerDegreeLon(originLat: number): number {
 
 export function projectPoint(lat: number, lon: number, origin: GeoOrigin): Vec2 {
   const x = (lon - origin.lon) * metersPerDegreeLon(origin.lat);
-  const z = (lat - origin.lat) * METERS_PER_DEGREE_LAT;
+  const z = (origin.lat - lat) * METERS_PER_DEGREE_LAT;
   return [x, z];
 }
 
 export function unprojectPoint(x: number, z: number, origin: GeoOrigin): GeoOrigin {
   return {
-    lat: origin.lat + z / METERS_PER_DEGREE_LAT,
+    lat: origin.lat - z / METERS_PER_DEGREE_LAT,
     lon: origin.lon + x / metersPerDegreeLon(origin.lat),
   };
 }

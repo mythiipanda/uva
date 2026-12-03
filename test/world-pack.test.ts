@@ -251,7 +251,7 @@ describe("world binary pack", () => {
     const decoded = decodeWorldPack(encoded);
 
     expect(encoded.byteLength).toBeLessThan(JSON.stringify(source).length);
-    expect(encoded[4]).toBe(4);
+    expect(encoded[4]).toBe(5);
     expect(decoded.schemaVersion).toBe(2);
     expect(decoded.source).toBe("openstreetmap");
     expect(decoded.generatedAt).toBe(source.generatedAt);
@@ -287,7 +287,7 @@ describe("world binary pack", () => {
     const encoded = encodeWorldPack(fixtureWorld());
     const decoded = decodeWorldPack(encoded);
 
-    expect(encoded[4]).toBe(4);
+    expect(encoded[4]).toBe(5);
     expect(encoded[encoded.byteLength - 1]).toBe(0);
     expect(decoded.schemaVersion).toBe(2);
     expect(decoded.terrain).toBeUndefined();
@@ -296,7 +296,7 @@ describe("world binary pack", () => {
 
   it("rejects legacy or unknown pack versions instead of maintaining migration shims", () => {
     const encoded = encodeWorldPack(fixtureWorld());
-    for (const version of [1, 2, 3, 5]) {
+    for (const version of [1, 2, 3, 4, 6]) {
       const foreign = mutateByteAt(encoded, 4, version);
       expect(() => decodeWorldPack(foreign)).toThrow(/unsupported world pack version/);
     }
@@ -307,13 +307,13 @@ describe("world binary pack", () => {
     const encoded = encodeWorldPack(source);
     const decoded = decodeWorldPack(encoded);
 
-    expect(encoded[4]).toBe(4);
+    expect(encoded[4]).toBe(5);
     expect(decoded.schemaVersion).toBe(2);
     expect(decoded.terrain).toEqual(source.terrain);
     expect(validateWorldSnapshot(decoded)).toEqual([]);
   });
 
-  it("preserves west-to-east rows in south-to-north order", () => {
+  it("preserves west-to-east rows in north-to-south order", () => {
     const decoded = decodeWorldPack(encodeWorldPack(fixtureTerrainWorld()));
 
     expect(decoded.terrain?.heights.slice(0, 6)).toEqual([-2.2, -2.1, -2, -1.9, -1.8, -1.7]);
@@ -351,7 +351,7 @@ describe("world binary pack", () => {
     const encoded = encodeWorldPack(source);
     const decoded = decodeWorldPack(encoded);
 
-    expect(encoded[4]).toBe(4);
+    expect(encoded[4]).toBe(5);
     expect(decoded.schemaVersion).toBe(2);
     expect(decoded.buildings[0]?.architecture).toEqual(source.buildings[0]?.architecture);
     expect(decoded.terrain?.inner).toEqual(source.terrain?.inner);

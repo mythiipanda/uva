@@ -27,7 +27,7 @@ export function shannonFrameFromFootprint(ring: readonly Vec2[]): ShannonFrame {
     dx = -dx;
     dz = -dz;
   }
-  return { ux: dx, uz: dz, vx: -dz, vz: dx };
+  return { ux: dx, uz: dz, vx: dz, vz: -dx };
 }
 
 export function shannonFrontDirection(ring: readonly Vec2[]): Vec2 | null {

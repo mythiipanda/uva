@@ -16,8 +16,8 @@ export function defaultInteractionDefs(
   world: GameplayWorld,
   runs: readonly ResolvedRun[],
 ): InteractionDef[] {
-  const bridge = resolveAnchor(world, { landmarkId: "beta-bridge", at: [350, 420] });
-  const statue = resolveAnchor(world, { pointId: "jefferson-statue", landmarkId: "rotunda", at: [0, 34] });
+  const bridge = resolveAnchor(world, { landmarkId: "beta-bridge", at: [350, -420] });
+  const statue = resolveAnchor(world, { pointId: "jefferson-statue", landmarkId: "rotunda", at: [0, -34] });
 
   const defs: InteractionDef[] = [
     {

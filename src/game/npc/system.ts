@@ -58,8 +58,8 @@ interface FrisbeeGroup {
   direction: 1 | -1;
 }
 
-const LAWN_FALLBACK = { position: [0, -95] as Vec2, radius: 110 };
-const CABELL_FALLBACK = { position: [0, -220] as Vec2, radius: 34 };
+const LAWN_FALLBACK = { position: [0, 95] as Vec2, radius: 110 };
+const CABELL_FALLBACK = { position: [0, 220] as Vec2, radius: 34 };
 const DISC_FLIGHT_SECONDS = 1.6;
 const SITTER_COUNT = 6;
 const SINGER_COUNT = 5;
@@ -101,11 +101,11 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
    */
   const hecklerSpots = [
     lawn,
-    anchor(world, "the-corner", { position: [314.9, -68.9] as Vec2, radius: 90 }),
-    anchor(world, "rotunda", { position: [-8.7, 0.2] as Vec2, radius: 45 }),
+    anchor(world, "the-corner", { position: [314.9, 68.9] as Vec2, radius: 90 }),
+    anchor(world, "rotunda", { position: [-8.7, -0.2] as Vec2, radius: 45 }),
     cabell,
-    anchor(world, "newcomb-hall", { position: [-284.4, 24.4] as Vec2, radius: 45 }),
-    anchor(world, "madison-bowl", { position: [102.1, 248.8] as Vec2, radius: 80 }),
+    anchor(world, "newcomb-hall", { position: [-284.4, -24.4] as Vec2, radius: 45 }),
+    anchor(world, "madison-bowl", { position: [102.1, -248.8] as Vec2, radius: 80 }),
   ];
 
   const walkTargets: Vec2[] = [

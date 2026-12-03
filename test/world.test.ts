@@ -14,7 +14,7 @@ import {
   parseHeightTag,
 } from "../scripts/lib/normalize";
 import { LANDMARKS, REQUIRED_LANDMARK_IDS, matchElements, resolveLandmarks } from "../scripts/lib/landmarks";
-import { buildWorldSnapshot } from "../scripts/lib/world-build";
+import { buildWorldSnapshot, latLonCentroid } from "../scripts/lib/world-build";
 import { emptyWorldSnapshot, validateWorldSnapshot } from "../scripts/lib/world-schema";
 
 const origin = { lat: 38.03564, lon: -78.50339 };
@@ -26,10 +26,12 @@ describe("projection", () => {
     expect(z).toBeCloseTo(0, 6);
   });
 
-  it("maps north to positive z and east to positive x in meters", () => {
+  it("maps north to negative z, south to positive z, and east to positive x in meters", () => {
     const north = projectPoint(origin.lat + 0.001, origin.lon, origin);
+    const south = projectPoint(origin.lat - 0.001, origin.lon, origin);
     const east = projectPoint(origin.lat, origin.lon + 0.001, origin);
-    expect(north[1]).toBeCloseTo(METERS_PER_DEGREE_LAT / 1000, 0);
+    expect(north[1]).toBeCloseTo(-METERS_PER_DEGREE_LAT / 1000, 0);
+    expect(south[1]).toBeCloseTo(METERS_PER_DEGREE_LAT / 1000, 0);
     expect(north[0]).toBeCloseTo(0, 3);
     expect(east[0]).toBeCloseTo(87.7, 0);
     expect(east[1]).toBeCloseTo(0, 3);
@@ -37,8 +39,8 @@ describe("projection", () => {
 
   it("places Old Cabell Hall south-west of the Rotunda at plausible distance", () => {
     const [x, z] = projectPoint(38.03289, -78.50487, origin);
-    expect(z).toBeLessThan(-250);
-    expect(z).toBeGreaterThan(-360);
+    expect(z).toBeGreaterThan(250);
+    expect(z).toBeLessThan(360);
     expect(x).toBeLessThan(0);
     expect(Math.hypot(x, z)).toBeLessThan(400);
   });
@@ -282,7 +284,7 @@ describe("landmark registry", () => {
       () => ({ lat: origin.lat + 0.001, lon: origin.lon }),
       (lat, lon) => projectPoint(lat, lon, origin),
     );
-    expect(withOsm.landmarks[0]?.position[1]).toBeCloseTo(111.3, 0);
+    expect(withOsm.landmarks[0]?.position[1]).toBeCloseTo(-111.3, 0);
     expect(withOsm.resolutions[0]?.source).toBe("osm");
 
     const noMatch = resolveLandmarks(
@@ -477,5 +479,33 @@ describe("world build", () => {
     const xs = (building?.footprint ?? []).map((point) => point[0]);
     expect(landmark?.position[0]).toBeGreaterThanOrEqual(Math.min(...xs) - 0.5);
     expect(landmark?.position[0]).toBeLessThanOrEqual(Math.max(...xs) + 0.5);
+  });
+
+  it("uses area centroids rather than vertex-density averages for closed rings", () => {
+    const centroid = latLonCentroid([
+      { lat: origin.lat, lon: origin.lon },
+      { lat: origin.lat, lon: origin.lon + 0.0001 },
+      { lat: origin.lat, lon: origin.lon + 0.0002 },
+      { lat: origin.lat, lon: origin.lon + 0.0003 },
+      { lat: origin.lat, lon: origin.lon + 0.0004 },
+      { lat: origin.lat + 0.0002, lon: origin.lon },
+      { lat: origin.lat, lon: origin.lon },
+    ]);
+    expect(centroid?.lon).toBeCloseTo(origin.lon + 0.0004 / 3, 8);
+    expect(centroid?.lat).toBeCloseTo(origin.lat + 0.0002 / 3, 8);
+  });
+
+  it("emits a way tagged as both building and building-part when no parent contains it", () => {
+    const orphan: OsmElement = {
+      type: "way",
+      id: 339379983,
+      geometry: ring(origin.lon + 0.001, origin.lat + 0.001, 0.0002),
+      tags: { building: "university", "building:part": "yes", "building:levels": "2", name: "Pavilion III" },
+    };
+    const { world, report } = buildWorldSnapshot([orphan]);
+    expect(world.buildings).toHaveLength(1);
+    expect(world.buildings[0]?.id).toBe("w339379983");
+    expect(world.names[world.buildings[0]?.nameIndex ?? -1]).toBe("Pavilion III");
+    expect(report.matchedBuildingParts).toBe(0);
   });
 });

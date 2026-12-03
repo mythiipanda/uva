@@ -10,7 +10,6 @@ import {
   fillNodata,
   parseBsqFloat32,
   planTerrainGrid,
-  reorderNorthToSouthRows,
   USGS_3DEP_ATTRIBUTION,
   type TerrainGridSpec,
 } from "../scripts/lib/elevation";
@@ -52,7 +51,7 @@ function specFor(cols: number, rows: number, originX: number, originZ: number, c
 }
 
 describe("USGS 3DEP elevation acquisition helpers", () => {
-  it("parses little-endian float32 BSQ and reorders north-to-south rows into south-to-north order", () => {
+  it("parses little-endian float32 BSQ in north-to-south row order", () => {
     const northRow = [30, 20, 10];
     const southRow = [3, 2, 1];
     const rasterOrder = [...northRow, ...southRow];
@@ -61,9 +60,7 @@ describe("USGS 3DEP elevation acquisition helpers", () => {
     const parsed = parseBsqFloat32(bytes, 3, 2);
     expect(parsed.nodataCount).toBe(0);
     expect(parsed.heights).toEqual(rasterOrder);
-
-    const reordered = reorderNorthToSouthRows(parsed.heights, 3, 2);
-    expect(reordered).toEqual([...southRow, ...northRow]);
+    expect(parsed.heights).toEqual([...northRow, ...southRow]);
   });
 
   it("uses the most-significant mask bit first and nearest-valid filling for nodata", () => {
@@ -95,9 +92,9 @@ describe("USGS 3DEP elevation acquisition helpers", () => {
     // North-to-south source rows for elevation = 150 + 0.2x + 0.5z on a 3×3,
     // 10m lattice centered on the Rotunda local origin.
     const rasterOrder = [
-      153, 155, 157,
-      148, 150, 152,
       143, 145, 147,
+      148, 150, 152,
+      153, 155, 157,
     ];
     const result = bakeTerrainFromBsq(encodeBsq(3, 3, rasterOrder), specFor(3, 3, -10, -10));
 

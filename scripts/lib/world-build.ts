@@ -1,6 +1,6 @@
 import type { Vec2, WorldBuilding, WorldSnapshot } from "../../src/types/world";
 import { inferBuildingArchitecture, summarizeArchitecture } from "./architecture-infer";
-import { dropClosingDuplicate, pointInRing, projectPoint, quantize, quantizeRing, ringCentroid, signedRingArea } from "./geo";
+import { dropClosingDuplicate, pointInRing, projectPoint, quantize, quantizeRing, ringCentroid, signedRingArea, unprojectPoint } from "./geo";
 import { LANDMARKS, resolveLandmarks, type LandmarkResolution } from "./landmarks";
 import {
   classifyAreaKind,
@@ -160,7 +160,7 @@ function isMassingPart(part: BuildingPartRecord): boolean {
   return hasExplicitPartHeight(part.tags);
 }
 
-function latLonCentroid(points: OsmGeoPoint[]): { lat: number; lon: number } | undefined {
+function vertexAverage(points: readonly OsmGeoPoint[]): { lat: number; lon: number } | undefined {
   if (points.length === 0) return undefined;
   let lat = 0;
   let lon = 0;
@@ -169,6 +169,44 @@ function latLonCentroid(points: OsmGeoPoint[]): { lat: number; lon: number } | u
     lon += point.lon;
   }
   return { lat: lat / points.length, lon: lon / points.length };
+}
+
+function projectGeoRing(points: readonly OsmGeoPoint[]): Vec2[] {
+  return points.map((point) => projectPoint(point.lat, point.lon, WORLD_ORIGIN));
+}
+
+export function latLonCentroid(points: OsmGeoPoint[]): { lat: number; lon: number } | undefined {
+  if (points.length === 0) return undefined;
+  if (!isClosedRing(points) || points.length < 4) return vertexAverage(points);
+  const [x, z] = ringCentroid(projectGeoRing(points));
+  return unprojectPoint(x, z, WORLD_ORIGIN);
+}
+
+function latLonAreaCentroid(outers: readonly OsmGeoPoint[][], inners: readonly OsmGeoPoint[][]): { lat: number; lon: number } | undefined {
+  let weightedX = 0;
+  let weightedZ = 0;
+  let totalWeight = 0;
+  const projectedInners = inners.map(projectGeoRing);
+  for (const outer of outers) {
+    if (!isClosedRing(outer) || outer.length < 4) continue;
+    const projectedOuter = projectGeoRing(outer);
+    const rings: Array<{ ring: Vec2[]; sign: 1 | -1 }> = [{ ring: projectedOuter, sign: 1 }];
+    for (const hole of projectedInners) {
+      const probe = hole[0];
+      if (probe && pointInRing(probe, projectedOuter)) rings.push({ ring: hole, sign: -1 });
+    }
+    for (const { ring, sign } of rings) {
+      const area = Math.abs(signedRingArea(ring));
+      if (area < 1e-6) continue;
+      const [cx, cz] = ringCentroid(ring);
+      const weight = area * sign;
+      weightedX += cx * weight;
+      weightedZ += cz * weight;
+      totalWeight += weight;
+    }
+  }
+  if (Math.abs(totalWeight) > 1e-6) return unprojectPoint(weightedX / totalWeight, weightedZ / totalWeight, WORLD_ORIGIN);
+  return vertexAverage(outers.flat());
 }
 
 export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
@@ -198,12 +236,8 @@ export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
       const centroid = latLonCentroid(wayGeoPoints(element, nodeIndex));
       if (centroid) centroidOf.set(key, centroid);
     } else if (element.type === "relation") {
-      const { outers } = relationRings(element.members);
-      let best: OsmGeoPoint[] | undefined;
-      for (const ring of outers) {
-        if (!best || ring.length > best.length) best = ring;
-      }
-      const centroid = best ? latLonCentroid(best) : undefined;
+      const { outers, inners } = relationRings(element.members);
+      const centroid = latLonAreaCentroid(outers, inners);
       if (centroid) centroidOf.set(key, centroid);
     }
   }
@@ -314,10 +348,8 @@ export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
     if (element.type !== "relation") continue;
     const tags = element.tags ?? {};
     if (tags["building"] === undefined && tags["building:part"] === undefined) continue;
-    if (tags["building:part"] !== undefined) {
-      buildingPartElements.push(element);
-      continue;
-    }
+    if (tags["building:part"] !== undefined) buildingPartElements.push(element);
+    if (tags["building"] === undefined) continue;
     const { outers, inners, droppedSegments } = relationRings(element.members);
     report.droppedRingSegments += droppedSegments;
     if (outers.length === 0) continue;
@@ -336,10 +368,8 @@ export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
     if (element.type !== "way") continue;
     const tags = element.tags ?? {};
     if (tags["building"] === undefined && tags["building:part"] === undefined) continue;
-    if (tags["building:part"] !== undefined) {
-      buildingPartElements.push(element);
-      continue;
-    }
+    if (tags["building:part"] !== undefined) buildingPartElements.push(element);
+    if (tags["building"] === undefined) continue;
     const key = elementKey(element);
     if (buildingRelationMembers.has(key)) {
       report.skippedRelationMembers += 1;
@@ -396,6 +426,7 @@ export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
     }
     let best: { parent: EmittedBuildingRecord; score: number } | undefined;
     for (const parent of emittedBuildings) {
+      if (parent.building.id === part.id) continue;
       const score = ringContainmentScore(part.outline, parent.building);
       if (score < 0.5) continue;
       if (!best || score > best.score + 1e-6 || (Math.abs(score - best.score) <= 1e-6 && parent.area < best.parent.area)) {

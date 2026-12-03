@@ -99,14 +99,14 @@ function validateTerrain(world: WorldSnapshot, errors: string[], options: Valida
 
   if (terrain.cellSize > 0) {
     const eastX = terrain.originX + (terrain.cols - 1) * terrain.cellSize;
-    const northZ = terrain.originZ + (terrain.rows - 1) * terrain.cellSize;
-    if (terrain.originX > world.bounds.minX || eastX < world.bounds.maxX || terrain.originZ > world.bounds.minZ || northZ < world.bounds.maxZ) {
+    const southZ = terrain.originZ + (terrain.rows - 1) * terrain.cellSize;
+    if (terrain.originX > world.bounds.minX || eastX < world.bounds.maxX || terrain.originZ > world.bounds.minZ || southZ < world.bounds.maxZ) {
       errors.push(
-        `terrain coverage ${terrain.originX}..${eastX} x ${terrain.originZ}..${northZ} does not cover world bounds ` +
+        `terrain coverage ${terrain.originX}..${eastX} x ${terrain.originZ}..${southZ} does not cover world bounds ` +
           `${world.bounds.minX}..${world.bounds.maxX} x ${world.bounds.minZ}..${world.bounds.maxZ}`,
       );
     }
-    if (terrain.originX > 0 || eastX < 0 || terrain.originZ > 0 || northZ < 0) {
+    if (terrain.originX > 0 || eastX < 0 || terrain.originZ > 0 || southZ < 0) {
       errors.push("terrain coverage does not contain the Rotunda local origin");
     } else if (nonFiniteCount === 0) {
       const originHeight = sampleTerrainHeight(terrain, 0, 0);
@@ -124,7 +124,7 @@ function validateTerrain(world: WorldSnapshot, errors: string[], options: Valida
         const landmark = world.landmarks.find((candidate) => candidate.id === check.id);
         if (!landmark) continue;
         const [x, z] = landmark.position;
-        if (x < terrain.originX || x > eastX || z < terrain.originZ || z > northZ) continue;
+        if (x < terrain.originX || x > eastX || z < terrain.originZ || z > southZ) continue;
         const height = sampleTerrainHeight(terrain, x, z);
         if (!Number.isFinite(height) || height < check.min || height > check.max) {
           errors.push(`terrain relief spot check ${check.id} expected ${check.min}..${check.max}m relative to Rotunda, got ${height.toFixed(1)}m`);
@@ -165,22 +165,22 @@ function validateTerrain(world: WorldSnapshot, errors: string[], options: Valida
     if (!Number.isInteger(ratio) || ratio < 1) errors.push("inner terrain cell size must exactly divide the outer terrain cell size");
     const aligned = (value: number, origin: number, cell: number): boolean => Math.abs((value - origin) / cell - Math.round((value - origin) / cell)) < 1e-7;
     const innerEastX = inner.originX + (inner.cols - 1) * inner.cellSize;
-    const innerNorthZ = inner.originZ + (inner.rows - 1) * inner.cellSize;
+    const innerSouthZ = inner.originZ + (inner.rows - 1) * inner.cellSize;
     if (!aligned(inner.originX, terrain.originX, terrain.cellSize) || !aligned(inner.originZ, terrain.originZ, terrain.cellSize)) {
       errors.push("inner terrain origin is not aligned to the outer terrain lattice");
     }
-    if (!aligned(innerEastX, terrain.originX, terrain.cellSize) || !aligned(innerNorthZ, terrain.originZ, terrain.cellSize)) {
+    if (!aligned(innerEastX, terrain.originX, terrain.cellSize) || !aligned(innerSouthZ, terrain.originZ, terrain.cellSize)) {
       errors.push("inner terrain extent is not aligned to the outer terrain lattice");
     }
     if (!Number.isFinite(inner.blendMeters) || inner.blendMeters <= 0 || inner.blendMeters > 100) {
       errors.push("inner terrain blend width must be positive and no more than 100m");
     }
-    if (inner.blendMeters * 2 >= Math.min(innerEastX - inner.originX, innerNorthZ - inner.originZ)) {
+    if (inner.blendMeters * 2 >= Math.min(innerEastX - inner.originX, innerSouthZ - inner.originZ)) {
       errors.push("inner terrain blend width consumes the entire inner extent");
     }
     const outerEastX = terrain.originX + (terrain.cols - 1) * terrain.cellSize;
-    const outerNorthZ = terrain.originZ + (terrain.rows - 1) * terrain.cellSize;
-    if (inner.originX < terrain.originX || innerEastX > outerEastX || inner.originZ < terrain.originZ || innerNorthZ > outerNorthZ) {
+    const outerSouthZ = terrain.originZ + (terrain.rows - 1) * terrain.cellSize;
+    if (inner.originX < terrain.originX || innerEastX > outerEastX || inner.originZ < terrain.originZ || innerSouthZ > outerSouthZ) {
       errors.push("inner terrain extent is not covered by the outer terrain grid");
     }
 

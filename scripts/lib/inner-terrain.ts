@@ -24,7 +24,7 @@ export const D24_CORE_TILES = [
 export const INNER_TERRAIN_CELL_SIZE_METERS = 2;
 export const INNER_TERRAIN_HALF_EXTENT_METERS = 1000;
 export const INNER_TERRAIN_BLEND_METERS = 40;
-export const INNER_TERRAIN_GENERATOR_VERSION = "uva-inner-terrain-v1";
+export const INNER_TERRAIN_GENERATOR_VERSION = "uva-inner-terrain-v2-east-up-south";
 export const D24_ATTRIBUTION =
   "terrain includes USGS 3DEP VA_Central_D24 lidar-derived bare-earth elevation data; map services and data available from U.S. Geological Survey, National Geospatial Program";
 
@@ -287,7 +287,7 @@ export function hashHeightArray(heights: readonly number[]): string {
   return hash.digest("hex");
 }
 
-function targetNodes(origin: GeoOrigin, grid: Omit<WorldInnerTerrain, "heights">): TargetNode[] {
+export function targetInnerTerrainNodes(origin: GeoOrigin, grid: Omit<WorldInnerTerrain, "heights">): TargetNode[] {
   const nodes: TargetNode[] = [];
   for (let row = 0; row < grid.rows; row += 1) {
     const z = grid.originZ + row * grid.cellSize;
@@ -313,7 +313,7 @@ export function resampleD24InnerTerrain(options: {
 }): InnerTerrainBakeResult {
   const gridSpec = planInnerTerrainGrid();
   const count = nodeCount(gridSpec.cols, gridSpec.rows);
-  const nodes = targetNodes(options.origin, gridSpec);
+  const nodes = targetInnerTerrainNodes(options.origin, gridSpec);
   if (nodes.length !== count) throw new Error("inner terrain target-node count mismatch");
   const mosaic = createD24MosaicSampler(options.tiles);
   const raw = new Array<number>(count).fill(Number.NaN);

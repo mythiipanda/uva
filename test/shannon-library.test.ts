@@ -76,7 +76,7 @@ function shannonFrame(): { ux: number; uz: number; vx: number; vz: number } {
     ux = -ux;
     uz = -uz;
   }
-  return { ux, uz, vx: -uz, vz: ux };
+  return { ux, uz, vx: uz, vz: -ux };
 }
 
 function shannonOnlyWorld(): WorldSnapshot {
