@@ -49,6 +49,15 @@ function innerHeightfieldMeshes(terrain: ReturnType<typeof buildTerrain>): THREE
   return meshes;
 }
 
+function visibleHeightfieldMeshes(terrain: ReturnType<typeof buildTerrain>): THREE.Mesh[] {
+  const meshes: THREE.Mesh[] = [];
+  terrain.group.traverse((object) => {
+    if (!(object instanceof THREE.Mesh) || !object.visible) return;
+    if (object.name.startsWith("terrain-heightfield-") || object.name.startsWith("terrain-inner-heightfield-")) meshes.push(object);
+  });
+  return meshes;
+}
+
 function heightfieldMeshes(terrain: ReturnType<typeof buildTerrain>, tileX: number, tileZ: number): THREE.Mesh[] {
   const meshes: THREE.Mesh[] = [];
   terrain.group.traverse((object) => {
@@ -67,6 +76,52 @@ function edgeHeights(mesh: THREE.Mesh, x: number): Map<number, number> {
   return out;
 }
 
+function triangleOrientationStats(mesh: THREE.Mesh): { downward: number; verticalFins: number } {
+  const positions = mesh.geometry.getAttribute("position") as THREE.BufferAttribute;
+  const index = mesh.geometry.getIndex();
+  let downward = 0;
+  let verticalFins = 0;
+  if (!index) return { downward, verticalFins };
+  for (let triangle = 0; triangle + 2 < index.count; triangle += 3) {
+    const ia = index.getX(triangle);
+    const ib = index.getX(triangle + 1);
+    const ic = index.getX(triangle + 2);
+    const abx = positions.getX(ib) - positions.getX(ia);
+    const abz = positions.getZ(ib) - positions.getZ(ia);
+    const acx = positions.getX(ic) - positions.getX(ia);
+    const acz = positions.getZ(ic) - positions.getZ(ia);
+    const crossY = abz * acx - abx * acz;
+    if (crossY < -1e-8) downward += 1;
+    if (Math.abs(crossY) <= 1e-8) {
+      const minY = Math.min(positions.getY(ia), positions.getY(ib), positions.getY(ic));
+      const maxY = Math.max(positions.getY(ia), positions.getY(ib), positions.getY(ic));
+      if (maxY - minY > 0.05) verticalFins += 1;
+    }
+  }
+  return { downward, verticalFins };
+}
+
+function coversPointXZ(mesh: THREE.Mesh, x: number, z: number): boolean {
+  const positions = mesh.geometry.getAttribute("position") as THREE.BufferAttribute;
+  const index = mesh.geometry.getIndex();
+  if (!index) return false;
+  for (let triangle = 0; triangle + 2 < index.count; triangle += 3) {
+    const ids = [index.getX(triangle), index.getX(triangle + 1), index.getX(triangle + 2)] as const;
+    const xs = ids.map((id) => positions.getX(id));
+    const zs = ids.map((id) => positions.getZ(id));
+    const crosses = [0, 1, 2].map((vertex) => {
+      const next = (vertex + 1) % 3;
+      return (xs[next]! - xs[vertex]!) * (z - zs[vertex]!) - (zs[next]! - zs[vertex]!) * (x - xs[vertex]!);
+    });
+    const tolerance = 1e-7;
+    if ((crosses[0]! >= -tolerance && crosses[1]! >= -tolerance && crosses[2]! >= -tolerance) ||
+      (crosses[0]! <= tolerance && crosses[1]! <= tolerance && crosses[2]! <= tolerance)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 describe("terrain heightfield LOD", () => {
   it("builds decreasing triangle budgets for each mip level", () => {
     const world = flatWorld(33, 33);
@@ -75,7 +130,7 @@ describe("terrain heightfield LOD", () => {
       tileCells: 32,
       tileCount: 1,
       lodSteps: [1, 2, 4, 8],
-      trianglesByStep: [2048, 576, 224, 144],
+      trianglesByStep: [2048, 489, 168, 125],
     });
     materials.dispose();
   });
@@ -121,6 +176,8 @@ describe("terrain heightfield LOD", () => {
       expect(leftEdge.has(z)).toBe(true);
       expect(rightEdge.has(z)).toBe(true);
       expect(leftEdge.get(z)).toBeCloseTo(rightEdge.get(z)!, 6);
+      expect(coversPointXZ(left!, 320, z)).toBe(true);
+      expect(coversPointXZ(right!, 320, z)).toBe(true);
     }
     materials.dispose();
   });
@@ -184,6 +241,71 @@ describe("terrain heightfield LOD", () => {
     for (let i = 0; i < normals.count; i += 1) {
       expect(normals.getZ(i)).toBeLessThan(0);
       expect(normals.getY(i)).toBeGreaterThan(0);
+    }
+    materials.dispose();
+  });
+
+  it("keeps coarse seam triangles upward and omits vertical zero-area fins", () => {
+    const world = flatWorld(33, 33);
+    for (let gz = 0; gz < 33; gz += 1) {
+      for (let gx = 0; gx < 33; gx += 1) {
+        world.terrain!.heights[gz * 33 + gx] = Math.sin(gx * 0.37) * 4 + Math.cos(gz * 0.29) * 3;
+      }
+    }
+    const { materials, terrain } = buildFlatTerrain(world);
+    for (const mesh of heightfieldMeshes(terrain, 0, 0)) {
+      expect(triangleOrientationStats(mesh), mesh.name).toEqual({ downward: 0, verticalFins: 0 });
+    }
+    materials.dispose();
+  });
+
+  it("keeps continuous horizontal coverage after removing degenerate seam triangles", () => {
+    const world = flatWorld(33, 33);
+    for (let gz = 0; gz < 33; gz += 1) {
+      for (let gx = 0; gx < 33; gx += 1) {
+        world.terrain!.heights[gz * 33 + gx] = Math.sin(gx * 0.37) * 4 + Math.cos(gz * 0.29) * 3;
+      }
+    }
+    const { materials, terrain } = buildFlatTerrain(world);
+    for (const mesh of heightfieldMeshes(terrain, 0, 0)) {
+      for (let z = 5; z < 320; z += 10) {
+        for (let x = 5; x < 320; x += 10) {
+          expect(coversPointXZ(mesh, x, z), `${mesh.name} at ${x},${z}`).toBe(true);
+        }
+      }
+    }
+    materials.dispose();
+  });
+
+  it("keeps coarse inner seam triangles upward and free of vertical fins", () => {
+    const world = nestedWorld();
+    const inner = world.terrain!.inner!;
+    for (let gz = 0; gz < inner.rows; gz += 1) {
+      for (let gx = 0; gx < inner.cols; gx += 1) {
+        inner.heights[gz * inner.cols + gx] = 5 + Math.sin(gx * 0.41) * 2 + Math.cos(gz * 0.31) * 1.7;
+      }
+    }
+    const { materials, terrain } = buildFlatTerrain(world);
+    terrain.updateView(1000, 1000);
+
+    const meshes = innerHeightfieldMeshes(terrain);
+    expect(meshes.length).toBeGreaterThan(0);
+    expect(meshes.every((mesh) => mesh.name.endsWith("lod8"))).toBe(true);
+    for (const mesh of meshes) {
+      expect(triangleOrientationStats(mesh), mesh.name).toEqual({ downward: 0, verticalFins: 0 });
+    }
+    materials.dispose();
+  });
+
+  it("keeps combined outer and inner horizontal coverage continuous across the blend boundary", () => {
+    const { materials, terrain } = buildFlatTerrain(nestedWorld());
+    terrain.updateView(150, 150);
+    const meshes = visibleHeightfieldMeshes(terrain);
+    expect(meshes.length).toBeGreaterThan(0);
+    for (let z = 5; z < 400; z += 10) {
+      for (let x = 5; x < 400; x += 10) {
+        expect(meshes.some((mesh) => coversPointXZ(mesh, x, z)), `coverage at ${x},${z}`).toBe(true);
+      }
     }
     materials.dispose();
   });

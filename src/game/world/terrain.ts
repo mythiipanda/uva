@@ -1289,6 +1289,7 @@ function buildSampledGridTileGeometry(
       const b = ringPoints[ib]!;
       const c = ringPoints[ic]!;
       const area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+      if (Math.abs(area) <= 1e-8) continue;
       if (area < 0) indices.push(ringVertex[ia]!, ringVertex[ib]!, ringVertex[ic]!);
       else indices.push(ringVertex[ia]!, ringVertex[ic]!, ringVertex[ib]!);
     }
@@ -1448,6 +1449,7 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
             const b = ringPoints[ib]!;
             const c = ringPoints[ic]!;
             const area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            if (Math.abs(area) <= 1e-8) continue;
             if (area < 0) indices.push(ringVertex[ia]!, ringVertex[ib]!, ringVertex[ic]!);
             else indices.push(ringVertex[ia]!, ringVertex[ic]!, ringVertex[ib]!);
           }
