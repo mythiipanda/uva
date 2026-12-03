@@ -20,6 +20,7 @@ import {
   polylineLength,
   pushLatticeSpan,
   pushOrientedBox,
+  pushOrientedVerticalPanel,
   pushPrism,
 } from "./classical";
 
@@ -114,8 +115,8 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
   const columnSpots = run.columns;
   for (const spot of columnSpots) {
     // A round casing over the square terrain post, plus a restrained cap block.
-    pushPrism(sink, spot.x, spot.z, 0.255, 0.215, 0.1, 2.88, 6, COLUMN_WHITE, false, true);
-    pushOrientedBox(sink, spot.x, spot.z, tx, tz, 0.46, 0.46, 2.86, 3.02, COLUMN_WHITE);
+    pushPrism(sink, spot.x, spot.z, 0.255, 0.215, 0.1, 2.88, 12, COLUMN_WHITE, false, true);
+    pushOrientedBox(sink, spot.x, spot.z, tx, tz, 0.46, 0.46, 2.86, 3.02, COLUMN_WHITE, false);
   }
 
   // X lattice at the Lawn-facing roof edge, the strongest repeated silhouette
@@ -125,7 +126,7 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
     return axisPoint(axis, c.t, c.l - side * 1.5);
   });
   for (let i = 0; i < outer.length - 1; i += 1) {
-    pushLatticeSpan(sink, outer[i]![0], outer[i]![1], outer[i + 1]![0], outer[i + 1]![1], 3.72, 0.78, TRIM_WHITE, 3.05);
+    pushLatticeSpan(sink, outer[i]![0], outer[i]![1], outer[i + 1]![0], outer[i + 1]![1], 3.72, 0.78, TRIM_WHITE, 1.55, true, i === outer.length - 2);
   }
 
   // Repeating doors and windows on the brick back wall.
@@ -145,13 +146,13 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
       const p = axisPoint(axis, c.t, c.l + side * 0.64);
       bay += 1;
       if (bay % 3 === 0) {
-        pushOrientedBox(sink, p[0], p[1], tx, tz, 1.28, 0.13, 0.42, 2.55, TRIM_WHITE);
-        pushOrientedBox(sink, p[0] + normalX * 0.035, p[1] + normalZ * 0.035, tx, tz, 0.98, 0.12, 0.5, 2.38, WOOD_AREA);
-        pushOrientedBox(sink, p[0] + normalX * 0.055, p[1] + normalZ * 0.055, tx, tz, 0.78, 0.1, 2.2, 2.52, GLASS);
+        pushOrientedBox(sink, p[0], p[1], tx, tz, 1.28, 0.13, 0.42, 2.55, TRIM_WHITE, false);
+        pushOrientedVerticalPanel(sink, p[0] + normalX * 0.097, p[1] + normalZ * 0.097, tx, tz, 0.98, 0.5, 2.38, WOOD_AREA);
+        pushOrientedVerticalPanel(sink, p[0] + normalX * 0.107, p[1] + normalZ * 0.107, tx, tz, 0.78, 2.2, 2.52, GLASS);
       } else {
-        pushOrientedBox(sink, p[0], p[1], tx, tz, 1.12, 0.13, 1.0, 2.34, TRIM_WHITE);
-        pushOrientedBox(sink, p[0] + normalX * 0.035, p[1] + normalZ * 0.035, tx, tz, 0.86, 0.12, 1.13, 2.2, GLASS);
-        pushOrientedBox(sink, p[0] + normalX * 0.05, p[1] + normalZ * 0.05, tx, tz, 0.08, 0.1, 1.13, 2.2, TRIM_WHITE);
+        pushOrientedBox(sink, p[0], p[1], tx, tz, 1.12, 0.13, 1.0, 2.34, TRIM_WHITE, false);
+        pushOrientedVerticalPanel(sink, p[0] + normalX * 0.097, p[1] + normalZ * 0.097, tx, tz, 0.86, 1.13, 2.2, GLASS);
+        pushOrientedVerticalPanel(sink, p[0] + normalX * 0.102, p[1] + normalZ * 0.102, tx, tz, 0.08, 1.13, 2.2, TRIM_WHITE);
       }
     }
   }

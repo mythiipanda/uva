@@ -60,7 +60,7 @@ describe("photo-informed core landmarks", () => {
     expect(counts.rotunda).toBeLessThan(9000);
     expect(counts.cabell).toBeGreaterThan(900);
     expect(counts.cabell).toBeLessThan(8000);
-    expect(counts.lawn).toBeGreaterThan(2500);
+    expect(counts.lawn).toBeGreaterThan(14000);
     expect(counts.lawn).toBeLessThan(15000);
     expect(counts.pavilions).toBeGreaterThan(5000);
     expect(counts.pavilions).toBeLessThan(18000);

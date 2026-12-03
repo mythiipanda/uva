@@ -45,6 +45,7 @@ export function pushOrientedBox(
   y0: number,
   y1: number,
   hex: number,
+  cap = true,
 ): void {
   const ul = Math.hypot(ux, uz) || 1;
   const xu = ux / ul;
@@ -60,7 +61,38 @@ export function pushOrientedBox(
     [cx - xu * hw + xv * hd, cz - zu * hw + zv * hd],
   ];
   pushExtrudedWalls(sink, ring, y0, y1, hex);
-  pushPolygonCap(sink, ring, undefined, y1, hex);
+  if (cap) pushPolygonCap(sink, ring, undefined, y1, hex);
+}
+
+/** Thin vertical rectangular panel whose width axis follows (ux, uz).
+ * Both faces are emitted explicitly so thin glazing, muntins and continuous
+ * rails do not need the triangle cost of a shallow solid box. */
+export function pushOrientedVerticalPanel(
+  sink: GeometrySink,
+  cx: number,
+  cz: number,
+  ux: number,
+  uz: number,
+  width: number,
+  y0: number,
+  y1: number,
+  hex: number,
+): void {
+  const ul = Math.hypot(ux, uz) || 1;
+  const xu = ux / ul;
+  const zu = uz / ul;
+  const nx = -zu;
+  const nz = xu;
+  const hw = width / 2;
+  const x0 = cx - xu * hw;
+  const z0 = cz - zu * hw;
+  const x1 = cx + xu * hw;
+  const z1 = cz + zu * hw;
+  const [r, g, b] = colorRGB(hex);
+  pushTri(sink, x0, y0, z0, x1, y0, z1, x1, y1, z1, nx, 0, nz, r, g, b);
+  pushTri(sink, x0, y0, z0, x1, y1, z1, x0, y1, z0, nx, 0, nz, r, g, b);
+  pushTri(sink, x0, y0, z0, x0, y1, z0, x1, y1, z1, -nx, 0, -nz, r, g, b);
+  pushTri(sink, x0, y0, z0, x1, y1, z1, x1, y0, z1, -nx, 0, -nz, r, g, b);
 }
 
 type ShadedPoint = readonly [number, number, number];
@@ -352,10 +384,10 @@ function pushLatticeSlat(
   const bm: [number, number, number] = [b[0] - across[0] * h, b[1] - across[1] * h, b[2] - across[2] * h];
   const bp: [number, number, number] = [b[0] + across[0] * h, b[1] + across[1] * h, b[2] + across[2] * h];
   const [r, g, bl] = colorRGB(hex);
-  pushTri(sink, am[0], am[1], am[2], ap[0], ap[1], ap[2], bp[0], bp[1], bp[2], normal[0], normal[1], normal[2], r, g, bl);
-  pushTri(sink, am[0], am[1], am[2], bp[0], bp[1], bp[2], bm[0], bm[1], bm[2], normal[0], normal[1], normal[2], r, g, bl);
-  pushTri(sink, am[0], am[1], am[2], bp[0], bp[1], bp[2], ap[0], ap[1], ap[2], -normal[0], -normal[1], -normal[2], r, g, bl);
-  pushTri(sink, am[0], am[1], am[2], bm[0], bm[1], bm[2], bp[0], bp[1], bp[2], -normal[0], -normal[1], -normal[2], r, g, bl);
+  pushTri(sink, am[0], am[1], am[2], bp[0], bp[1], bp[2], ap[0], ap[1], ap[2], normal[0], normal[1], normal[2], r, g, bl);
+  pushTri(sink, am[0], am[1], am[2], bm[0], bm[1], bm[2], bp[0], bp[1], bp[2], normal[0], normal[1], normal[2], r, g, bl);
+  pushTri(sink, am[0], am[1], am[2], ap[0], ap[1], ap[2], bp[0], bp[1], bp[2], -normal[0], -normal[1], -normal[2], r, g, bl);
+  pushTri(sink, am[0], am[1], am[2], bp[0], bp[1], bp[2], bm[0], bm[1], bm[2], -normal[0], -normal[1], -normal[2], r, g, bl);
 }
 
 /** Dense Chinese-railing lattice between two points in a vertical plane. */
@@ -369,6 +401,8 @@ export function pushLatticeSpan(
   height: number,
   hex: number,
   panelLength = 1.2,
+  planarRails = false,
+  includeEndPost = true,
 ): void {
   const dx = bx - ax;
   const dz = bz - az;
@@ -379,8 +413,13 @@ export function pushLatticeSpan(
   const nx = dz / length;
   const nz = -dx / length;
   const weave = thickness * 0.22;
-  pushBeamBetween(sink, [ax, baseY, az], [bx, baseY, bz], thickness, hex);
-  pushBeamBetween(sink, [ax, baseY + height, az], [bx, baseY + height, bz], thickness, hex);
+  if (planarRails) {
+    pushLatticeSlat(sink, [ax, baseY, az], [bx, baseY, bz], thickness, hex);
+    pushLatticeSlat(sink, [ax, baseY + height, az], [bx, baseY + height, bz], thickness, hex);
+  } else {
+    pushBeamBetween(sink, [ax, baseY, az], [bx, baseY, bz], thickness, hex);
+    pushBeamBetween(sink, [ax, baseY + height, az], [bx, baseY + height, bz], thickness, hex);
+  }
   for (let i = 0; i < panels; i += 1) {
     const t0 = i / panels;
     const t1 = (i + 1) / panels;
@@ -392,7 +431,7 @@ export function pushLatticeSpan(
     pushLatticeSlat(sink, [x0 - nx * weave, baseY + height - 0.045, z0 - nz * weave], [x1 - nx * weave, baseY + 0.045, z1 - nz * weave], thickness * 0.72, hex);
   }
   for (let i = 0; i <= panels; i += 1) {
-    if (i % 4 !== 0) continue;
+    if (i % 4 !== 0 || (i === panels && !includeEndPost)) continue;
     const t = i / panels;
     const x = ax + dx * t;
     const z = az + dz * t;

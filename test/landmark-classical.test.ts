@@ -1,9 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { createSink } from "../src/game/render/merge";
-import { pushDome, pushLatticeSpan } from "../src/game/world/landmarks/classical";
+import { createSink, type GeometrySink } from "../src/game/render/merge";
+import { pushDome, pushLatticeSpan, pushOrientedVerticalPanel, pushPrism } from "../src/game/world/landmarks/classical";
 
 function normalLength(normals: number[], offset: number): number {
   return Math.hypot(normals[offset] ?? 0, normals[offset + 1] ?? 0, normals[offset + 2] ?? 0);
+}
+
+function windingAlignment(sink: GeometrySink, triangle: number): number {
+  const p = triangle * 9;
+  const ax = sink.positions[p]!;
+  const ay = sink.positions[p + 1]!;
+  const az = sink.positions[p + 2]!;
+  const ux = sink.positions[p + 3]! - ax;
+  const uy = sink.positions[p + 4]! - ay;
+  const uz = sink.positions[p + 5]! - az;
+  const vx = sink.positions[p + 6]! - ax;
+  const vy = sink.positions[p + 7]! - ay;
+  const vz = sink.positions[p + 8]! - az;
+  const nx = uy * vz - uz * vy;
+  const ny = uz * vx - ux * vz;
+  const nz = ux * vy - uy * vx;
+  const length = Math.hypot(nx, ny, nz) || 1;
+  return (nx * sink.normals[p]! + ny * sink.normals[p + 1]! + nz * sink.normals[p + 2]!) / length;
 }
 
 describe("classical landmark geometry polish", () => {
@@ -29,6 +47,60 @@ describe("classical landmark geometry polish", () => {
     expect(sink.positions.length).toBe(sink.triangleCount * 9);
     for (let offset = 0; offset < sink.normals.length; offset += 3) {
       expect(normalLength(sink.normals, offset)).toBeCloseTo(1, 4);
+    }
+  });
+
+  it("uses smooth tapered normals on round column casings", () => {
+    const sink = createSink();
+    pushPrism(sink, 0, 0, 1, 0.8, 0, 4, 8, 0xffffff, false, true);
+
+    expect(sink.triangleCount).toBe(16);
+    expect(sink.normals[1]).toBeGreaterThan(0);
+    const firstRingNormals = [0, 3].map((offset) => sink.normals.slice(offset, offset + 3).map((component) => component.toFixed(4)).join(","));
+    expect(new Set(firstRingNormals).size).toBe(2);
+    for (let offset = 0; offset < sink.normals.length; offset += 3) {
+      expect(normalLength(sink.normals, offset)).toBeCloseTo(1, 4);
+    }
+    for (let triangle = 0; triangle < sink.triangleCount; triangle += 1) {
+      expect(windingAlignment(sink, triangle)).toBeGreaterThan(0.7);
+    }
+  });
+
+  it("keeps continuous planar-rail lattice cheaper without duplicating interior end posts", () => {
+    const solid = createSink();
+    const planar = createSink();
+    pushLatticeSpan(solid, 0, 0, 6, 0, 1, 0.8, 0xffffff, 1.55);
+    pushLatticeSpan(planar, 0, 0, 6, 0, 1, 0.8, 0xffffff, 1.55, true, false);
+
+    expect(solid.triangleCount).toBe(64);
+    expect(planar.triangleCount).toBe(44);
+    for (let triangle = 0; triangle < planar.triangleCount; triangle += 1) {
+      expect(windingAlignment(planar, triangle)).toBeGreaterThan(0.99);
+    }
+    for (let offset = 0; offset < planar.normals.length; offset += 3) {
+      expect(normalLength(planar.normals, offset)).toBeCloseTo(1, 4);
+    }
+  });
+
+  it("emits thin oriented panels with correctly wound opposite faces", () => {
+    const sink = createSink();
+    pushOrientedVerticalPanel(sink, 2, 3, 1, 0, 1.4, 0.5, 2.4, 0xffffff);
+
+    expect(sink.triangleCount).toBe(4);
+    expect(Math.min(...sink.positions.filter((_, index) => index % 3 === 0))).toBeCloseTo(1.3, 5);
+    expect(Math.max(...sink.positions.filter((_, index) => index % 3 === 0))).toBeCloseTo(2.7, 5);
+    for (const offset of [0, 3, 6]) {
+      expect(Math.abs(sink.normals[offset]!)).toBe(0);
+      expect(sink.normals[offset + 1]).toBe(0);
+      expect(sink.normals[offset + 2]).toBe(1);
+    }
+    for (const offset of [18, 21, 24]) {
+      expect(Math.abs(sink.normals[offset]!)).toBe(0);
+      expect(sink.normals[offset + 1]).toBe(0);
+      expect(sink.normals[offset + 2]).toBe(-1);
+    }
+    for (let triangle = 0; triangle < sink.triangleCount; triangle += 1) {
+      expect(windingAlignment(sink, triangle)).toBeGreaterThan(0.99);
     }
   });
 });
