@@ -8,6 +8,7 @@ import { SoundProvider } from "@/lib/sound";
 import { useInterfaceStore, type EventEffects } from "@/lib/store";
 import { loadWorldData } from "@/lib/world-data";
 import type { GameEvent } from "@/types/game";
+import { bootCanComplete, bootProgressAt } from "./boot-progress";
 import { BootVeil } from "./BootVeil";
 import { Hud } from "./Hud";
 import { StartMenu } from "./StartMenu";
@@ -47,7 +48,7 @@ interface IdleWindow {
 }
 
 const SNAPSHOT_MS = 250;
-const BOOT_MIN_MS = 1400;
+const BOOT_PROGRESS_TICK_MS = 50;
 const CONFETTI_COLORS = ["#E57200", "#FF8A12", "#F2EAD6", "#009FDF", "#FDDA24"];
 
 export interface AppShellProps {
@@ -73,6 +74,7 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
     limit: 4,
   });
   const [bootProgress, setBootProgress] = useState(0);
+  const bootProgressStartedAt = useRef<number | null>(null);
   const fetchFraction = useRef(0);
   const networkToastSeen = useRef(new Set<string>());
 
@@ -99,6 +101,7 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
   const retryWorld = useCallback(() => {
     useInterfaceStore.getState().setWorld(null, false);
     setBootProgress(0);
+    bootProgressStartedAt.current = performance.now();
     loadWorld();
   }, [loadWorld]);
 
@@ -107,36 +110,42 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
   // the compositor, so boot never renders per frame.
   useEffect(() => {
     if (phase !== "boot") return;
-    let raf = 0;
-    let shown = 0;
+    let interval = 0;
+    let completed = false;
     let lastPct = -1;
-    const t0 = performance.now();
-    const tick = (t: number) => {
+    const bootStartedAt = performance.now();
+    bootProgressStartedAt.current = bootStartedAt;
+    const tick = () => {
       const { world, worldError, bootDone } = useInterfaceStore.getState();
-      if (worldError) {
-        // Bar frozen behind the veil's error state; keep ticking so a retry
-        // picks the loop back up without remounting the effect.
-        raf = requestAnimationFrame(tick);
+      if (worldError || completed) {
+        // Bar frozen behind the veil's error state; retry restarts the attempt clock.
         return;
       }
+      const now = performance.now();
+      const bootElapsedMs = now - bootStartedAt;
+      const progressElapsedMs = now - (bootProgressStartedAt.current ?? bootStartedAt);
       const ready = world !== null;
-      const target = ready ? 1 : Math.min(0.94, 0.08 + fetchFraction.current * 0.86);
-      shown += (target - shown) * 0.08;
+      const shown = bootProgressAt({
+        elapsedMs: progressElapsedMs,
+        fetchFraction: fetchFraction.current,
+        worldReady: ready,
+      });
       const pct = Math.round(shown * 100);
       if (pct !== lastPct) {
         lastPct = pct;
         setBootProgress(pct / 100);
       }
-      if (ready && t - t0 > BOOT_MIN_MS && shown > 0.98) {
+      if (bootCanComplete({ elapsedMs: bootElapsedMs, worldReady: ready, worldError })) {
+        completed = true;
+        window.clearInterval(interval);
         lastPct = 100;
         setBootProgress(1);
         bootDone();
-        return;
       }
-      raf = requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    interval = window.setInterval(tick, BOOT_PROGRESS_TICK_MS);
+    tick();
+    return () => window.clearInterval(interval);
   }, [phase]);
 
   // Idle prefetch: deferred chunks arrive before the player reaches for them.
