@@ -1224,7 +1224,8 @@ function buildSampledGridTileGeometry(
     originZ: number;
     cols: number;
     rows: number;
-    heights: readonly number[];
+    heights?: readonly number[];
+    heightAt?: (gx: number, gz: number) => number;
   },
   tx: number,
   tz: number,
@@ -1238,7 +1239,7 @@ function buildSampledGridTileGeometry(
   const normals: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
-  const heightAt = (gx: number, gz: number): number => grid.heights[gz * grid.cols + gx] ?? 0;
+  const heightAt = grid.heightAt ?? ((gx: number, gz: number): number => grid.heights?.[gz * grid.cols + gx] ?? 0);
   const pushVertex = (gx: number, gz: number): number => {
     const globalX = tx + gx;
     const globalZ = tz + gz;

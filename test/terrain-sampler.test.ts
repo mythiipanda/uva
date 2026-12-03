@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createTerrainSampler, measureTerrainPad } from "../src/game/world/terrain-sampler";
+import { createBlendedInnerGrid, createTerrainSampler, measureTerrainPad } from "../src/game/world/terrain-sampler";
 import type { WorldTerrain } from "../src/types/world";
 
 function terrain(heights: number[], cols = 2, rows = 2): WorldTerrain {
@@ -105,6 +105,56 @@ describe("triangulated terrain sampler", () => {
 
     expect(sampler.sampleHeight(1.25, 1.25)).toBeCloseTo(7.5);
     expect(sampler.sampleHeight(3.75, 3.75)).toBeCloseTo(57.5);
+  });
+
+  it("matches an independent dense blend reference without materializing inner heights", () => {
+    const outerHeights = new Array(31 * 31);
+    for (let gz = 0; gz < 31; gz += 1) {
+      for (let gx = 0; gx < 31; gx += 1) outerHeights[gz * 31 + gx] = Math.sin(gx * 0.31) * 4 + Math.cos(gz * 0.23) * 3;
+    }
+    const outer = terrain(outerHeights, 31, 31);
+    outer.originX = -150;
+    outer.originZ = -150;
+    const innerHeights = new Array(41 * 41);
+    for (let gz = 0; gz < 41; gz += 1) {
+      for (let gx = 0; gx < 41; gx += 1) innerHeights[gz * 41 + gx] = 8 + Math.sin(gx * 0.17) * 2 + Math.cos(gz * 0.19) * 1.5;
+    }
+    outer.inner = {
+      cellSize: 5,
+      originX: -100,
+      originZ: -100,
+      cols: 41,
+      rows: 41,
+      heights: innerHeights,
+      blendMeters: 35,
+    };
+    const blended = createBlendedInnerGrid(outer, outer.inner)!;
+    expect("heights" in blended).toBe(false);
+    const outerSampler = createTerrainSampler({
+      cellSize: outer.cellSize,
+      originX: outer.originX,
+      originZ: outer.originZ,
+      cols: outer.cols,
+      rows: outer.rows,
+      heights: outer.heights,
+    });
+    const minX = outer.inner.originX;
+    const minZ = outer.inner.originZ;
+    const maxX = minX + (outer.inner.cols - 1) * outer.inner.cellSize;
+    const maxZ = minZ + (outer.inner.rows - 1) * outer.inner.cellSize;
+    for (let gz = 0; gz < outer.inner.rows; gz += 1) {
+      for (let gx = 0; gx < outer.inner.cols; gx += 1) {
+        const x = minX + gx * outer.inner.cellSize;
+        const z = minZ + gz * outer.inner.cellSize;
+        const distanceInside = Math.min(x - minX, maxX - x, z - minZ, maxZ - z);
+        const t = Math.min(Math.max(distanceInside / outer.inner.blendMeters, 0), 1);
+        const weight = t * t * (3 - 2 * t);
+        const innerHeight = innerHeights[gz * outer.inner.cols + gx]!;
+        const outerHeight = outerSampler.sampleHeight(x, z);
+        const expected = weight >= 1 ? innerHeight : weight <= 0 ? outerHeight : outerHeight + (innerHeight - outerHeight) * weight;
+        expect(blended.heightAt(gx, gz)).toBeCloseTo(expected, 8);
+      }
+    }
   });
 
   it("falls back to the outer grid when inner lattice alignment is invalid", () => {

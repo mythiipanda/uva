@@ -46,6 +46,14 @@ function validGrid(terrain: WorldHeightGrid): boolean {
   );
 }
 
+export interface GridDimensions {
+  cellSize: number;
+  originX: number;
+  originZ: number;
+  cols: number;
+  rows: number;
+}
+
 interface CellCoordinates {
   x0: number;
   z0: number;
@@ -55,7 +63,7 @@ interface CellCoordinates {
   tz: number;
 }
 
-function cellCoordinates(grid: WorldHeightGrid, x: number, z: number): CellCoordinates {
+function cellCoordinates(grid: GridDimensions, x: number, z: number): CellCoordinates {
   const fx = (x - grid.originX) / grid.cellSize;
   const fz = (z - grid.originZ) / grid.cellSize;
   const gx = Math.min(Math.max(fx, 0), grid.cols - 1);
@@ -122,9 +130,13 @@ function usableInnerGrid(outer: WorldHeightGrid, inner: WorldInnerTerrain | unde
   return aligned(inner.originX, outer.originX, outer.cellSize) && aligned(inner.originZ, outer.originZ, outer.cellSize);
 }
 
-const blendedInnerGridCache = new WeakMap<WorldHeightGrid, WeakMap<WorldInnerTerrain, WorldHeightGrid>>();
+export interface BlendedInnerGrid extends GridDimensions {
+  heightAt(gx: number, gz: number): number;
+}
 
-export function createBlendedInnerGrid(outer: WorldHeightGrid, inner: WorldInnerTerrain | undefined): WorldHeightGrid | undefined {
+const blendedInnerGridCache = new WeakMap<WorldHeightGrid, WeakMap<WorldInnerTerrain, BlendedInnerGrid>>();
+
+export function createBlendedInnerGrid(outer: WorldHeightGrid, inner: WorldInnerTerrain | undefined): BlendedInnerGrid | undefined {
   if (!usableInnerGrid(outer, inner)) return undefined;
   let outerCache = blendedInnerGridCache.get(outer);
   const cached = outerCache?.get(inner);
@@ -134,28 +146,37 @@ export function createBlendedInnerGrid(outer: WorldHeightGrid, inner: WorldInner
   const maxX = inner.originX + (inner.cols - 1) * inner.cellSize;
   const maxZ = inner.originZ + (inner.rows - 1) * inner.cellSize;
   const blend = Math.min(inner.blendMeters, Math.min(maxX - minX, maxZ - minZ) / 2);
-  const heights = new Array<number>(inner.cols * inner.rows);
+  const xs = new Array<number>(inner.cols);
+  const zs = new Array<number>(inner.rows);
+  const xDistances = new Array<number>(inner.cols);
+  const zDistances = new Array<number>(inner.rows);
+  for (let gx = 0; gx < inner.cols; gx += 1) {
+    const x = minX + gx * inner.cellSize;
+    xs[gx] = x;
+    xDistances[gx] = Math.min(x - minX, maxX - x);
+  }
   for (let gz = 0; gz < inner.rows; gz += 1) {
     const z = minZ + gz * inner.cellSize;
-    for (let gx = 0; gx < inner.cols; gx += 1) {
-      const x = minX + gx * inner.cellSize;
-      const innerHeight = inner.heights[gz * inner.cols + gx] ?? 0;
-      let weight = 1;
-      if (blend > 0) {
-        const distanceInside = Math.min(x - minX, maxX - x, z - minZ, maxZ - z);
-        weight = smoothstep01(distanceInside / blend);
-      }
-      const outerHeight = sampleGridTriangulated(outer, x, z);
-      heights[gz * inner.cols + gx] = weight >= 1 ? innerHeight : weight <= 0 ? outerHeight : outerHeight + (innerHeight - outerHeight) * weight;
-    }
+    zs[gz] = z;
+    zDistances[gz] = Math.min(z - minZ, maxZ - z);
   }
-  const blended = {
+  const blended: BlendedInnerGrid = {
     cellSize: inner.cellSize,
     originX: inner.originX,
     originZ: inner.originZ,
     cols: inner.cols,
     rows: inner.rows,
-    heights,
+    heightAt(gx: number, gz: number): number {
+      const innerHeight = inner.heights[gz * inner.cols + gx] ?? 0;
+      let weight = 1;
+      if (blend > 0) {
+        const distanceInside = Math.min(xDistances[gx]!, zDistances[gz]!);
+        weight = smoothstep01(distanceInside / blend);
+      }
+      if (weight >= 1) return innerHeight;
+      const outerHeight = sampleGridTriangulated(outer, xs[gx]!, zs[gz]!);
+      return weight <= 0 ? outerHeight : outerHeight + (innerHeight - outerHeight) * weight;
+    },
   };
   if (!outerCache) {
     outerCache = new WeakMap();
@@ -163,6 +184,16 @@ export function createBlendedInnerGrid(outer: WorldHeightGrid, inner: WorldInner
   }
   outerCache.set(inner, blended);
   return blended;
+}
+
+function sampleBlendedInnerTriangulated(grid: BlendedInnerGrid, x: number, z: number): number {
+  if (grid.cols === 1 && grid.rows === 1) return grid.heightAt(0, 0);
+  const cell = cellCoordinates(grid, x, z);
+  const h00 = grid.heightAt(cell.x0, cell.z0);
+  const h10 = grid.heightAt(cell.x1, cell.z0);
+  const h01 = grid.heightAt(cell.x0, cell.z1);
+  const h11 = grid.heightAt(cell.x1, cell.z1);
+  return triangulateCell(h00, h10, h01, h11, cell.x0, cell.z0, cell.x1, cell.z1, cell.tx, cell.tz);
 }
 
 export function createTerrainSampler(terrain: WorldTerrain | undefined): TerrainSampler {
@@ -192,7 +223,7 @@ export function createTerrainSampler(terrain: WorldTerrain | undefined): Terrain
   const maxX = inner.originX + (inner.cols - 1) * inner.cellSize;
   const maxZ = inner.originZ + (inner.rows - 1) * inner.cellSize;
   const insideInner = (x: number, z: number): boolean => x >= minX && x <= maxX && z >= minZ && z <= maxZ;
-  const sampleHeight = (x: number, z: number): number => (insideInner(x, z) ? sampleGridTriangulated(blendedInner, x, z) : sampleOuter(x, z));
+  const sampleHeight = (x: number, z: number): number => (insideInner(x, z) ? sampleBlendedInnerTriangulated(blendedInner, x, z) : sampleOuter(x, z));
 
   return {
     terrain,

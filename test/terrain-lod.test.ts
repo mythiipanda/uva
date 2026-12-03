@@ -485,12 +485,15 @@ describe("terrain heightfield LOD", () => {
     const positions = dense!.geometry.getAttribute("position") as THREE.BufferAttribute;
     let centerHeight: number | undefined;
     let boundaryHeight: number | undefined;
+    let blendHeight: number | undefined;
     for (let i = 0; i < positions.count; i += 1) {
       if (Math.abs(positions.getX(i) - 150) < 1e-5 && Math.abs(positions.getZ(i) - 150) < 1e-5) centerHeight = positions.getY(i);
       if (Math.abs(positions.getX(i) - 100) < 1e-5 && Math.abs(positions.getZ(i) - 150) < 1e-5) boundaryHeight = positions.getY(i);
+      if (Math.abs(positions.getX(i) - 110) < 1e-5 && Math.abs(positions.getZ(i) - 150) < 1e-5) blendHeight = positions.getY(i);
     }
     expect(centerHeight).toBeCloseTo(5, 5);
     expect(boundaryHeight).toBeCloseTo(0, 5);
+    expect(blendHeight).toBeCloseTo(2.5, 5);
 
     terrain.group.traverse((object) => {
       if (!(object instanceof THREE.Mesh) || !object.name.startsWith("terrain-heightfield-") || !object.visible) return;
