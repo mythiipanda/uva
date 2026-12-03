@@ -1,3 +1,4 @@
+@import "@fontsource-variable/bodoni-moda/index.css";
 @import "@fontsource-variable/libre-franklin/index.css";
 @import "@fontsource-variable/libre-franklin/wght-italic.css";
 @import "tailwindcss";
@@ -5,16 +6,27 @@
 @theme {
   --color-uva-blue: #232d4b;
   --color-uva-navy: #141a33;
-  --color-uva-ink: #0b0f22;
+  --color-uva-ink: #090f1d;
   --color-uva-orange: #e57200;
   --color-uva-flame: #ff8a12;
   --color-uva-cyan: #009fdf;
   --color-uva-yellow: #fdda24;
   --color-parchment: #f2ead6;
-  --color-parchment-dim: #b9b2a0;
+  --color-parchment-dim: #bdb5a3;
   --color-brick: #9b3f32;
+  --color-map-paper: #d6ceb8;
+  --color-map-paper-light: #e8dfc9;
 
   --font-sans: "Libre Franklin Variable", "Libre Franklin", "Franklin Gothic Medium", "Arial Narrow", Arial, ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Bodoni Moda Variable", "Bodoni Moda", Didot, "Bodoni MT", Georgia, serif;
+
+  --radius-control: 0.625rem;
+  --radius-hud: 0.75rem;
+  --radius-panel: 1rem;
+
+  --shadow-hud: 0 14px 34px -22px rgb(0 0 0 / 0.62);
+  --shadow-menu: 0 16px 42px -24px rgb(0 0 0 / 0.56);
+  --shadow-panel: 0 28px 80px -38px rgb(0 0 0 / 0.78);
 
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
@@ -33,6 +45,7 @@
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
+  --color-primary-strong: var(--primary-strong);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
@@ -46,38 +59,43 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-neon: var(--neon);
+  --color-surface-hud: var(--surface-hud);
+  --color-surface-panel: var(--surface-panel);
+  --color-surface-panel-solid: var(--surface-panel-solid);
+  --color-surface-field: var(--surface-field);
 }
 
 :root {
   color-scheme: dark;
 
-  --background: #0b0f22;
+  --background: #090f1d;
   --foreground: #f2ead6;
-  --card: #1a2140;
+  --card: #111a2a;
   --card-foreground: #f2ead6;
-  --popover: #1a2140;
+  --popover: #101827;
   --popover-foreground: #f2ead6;
   --primary: #e57200;
+  --primary-strong: #ff8a12;
   --primary-foreground: #141a33;
-  --secondary: #1a2140;
+  --secondary: #182338;
   --secondary-foreground: #f2ead6;
-  --muted: #232d4b;
-  --muted-foreground: #b9b2a0;
+  --muted: #162033;
+  --muted-foreground: #bdb5a3;
   --accent: #009fdf;
-  --accent-foreground: #0b0f22;
+  --accent-foreground: #090f1d;
   --destructive: #d0453e;
   --success: #4caf7d;
   --warning: #fdda24;
   --neon: #fdda24;
-  --border: rgb(242 234 214 / 0.12);
-  --border-strong: rgb(242 234 214 / 0.26);
+  --border: rgb(242 234 214 / 0.14);
+  --border-strong: rgb(242 234 214 / 0.28);
   --input: var(--border);
   --ring: #e57200;
 
-  --glass-bg: rgb(26 33 64 / 0.62);
-  --glass-border: rgb(242 234 214 / 0.14);
-  --glass-strong-bg: rgb(26 33 64 / 0.82);
-  --glass-thin-bg: rgb(35 45 75 / 0.45);
+  --surface-hud: rgb(9 15 29 / 0.72);
+  --surface-panel: rgb(17 26 42 / 0.78);
+  --surface-panel-solid: rgb(16 24 39 / 0.95);
+  --surface-field: rgb(9 15 29 / 0.58);
 
   font-family: var(--font-sans);
   background: var(--background);
@@ -113,6 +131,11 @@ body {
   color: var(--foreground);
 }
 
+::selection {
+  background: rgb(229 114 0 / 0.34);
+  color: var(--foreground);
+}
+
 button,
 a,
 [role="button"],
@@ -131,6 +154,7 @@ button {
 
 input,
 textarea {
+  caret-color: var(--primary);
   font-size: 16px;
 }
 
@@ -158,26 +182,120 @@ canvas {
   }
 }
 
-/* A modest press: the only hover-independent feedback every control gets. */
-.press {
-  transition: transform 120ms var(--ease-out);
-}
-.press:active {
-  transform: scale(0.97);
-}
+@layer components {
+  /* A modest press: the only hover-independent feedback every control gets. */
+  .press {
+    transition: transform 120ms var(--ease-out);
+  }
+  .press:active {
+    transform: scale(0.97);
+  }
 
-/* On-screen controls hold deeper than a tap: scale down and take an orange
-   tint so a held sprint/jump reads at a glance. */
-.touch-ctl {
-  transition:
-    transform 120ms var(--ease-out),
-    background-color 120ms var(--ease-out),
-    border-color 120ms var(--ease-out);
-}
-.touch-ctl:active {
-  transform: scale(0.9);
-  background: rgb(229 114 0 / 0.18);
-  border-color: rgb(229 114 0 / 0.55);
+  /* On-screen controls hold deeper than a tap: scale down and take an orange
+     tint so a held sprint/jump reads at a glance. */
+  .touch-ctl {
+    transition:
+      transform 120ms var(--ease-out),
+      background-color 120ms var(--ease-out),
+      border-color 120ms var(--ease-out);
+  }
+  .touch-ctl:active {
+    transform: scale(0.9);
+    background: rgb(229 114 0 / 0.18);
+    border-color: rgb(229 114 0 / 0.55);
+  }
+
+  /* Quiet translucent materials shared by the HUD and overlays. The hairline
+     supplies edge legibility over the scene; the shadow supplies depth. */
+  .plaque,
+  .hud-panel {
+    border: 1px solid var(--border);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+
+  .plaque {
+    background: var(--surface-panel);
+    box-shadow: var(--shadow-menu);
+  }
+
+  .hud-panel {
+    background: var(--surface-hud);
+    box-shadow: var(--shadow-hud);
+  }
+
+  .plaque-solid {
+    background: var(--surface-panel-solid);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-panel);
+  }
+
+  .chip {
+    border: 1px solid var(--border);
+    background: var(--surface-field);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+
+  .menu-veil {
+    background: linear-gradient(
+      90deg,
+      rgb(5 9 17 / 0.92),
+      rgb(5 9 17 / 0.64) 52%,
+      rgb(5 9 17 / 0.22)
+    );
+  }
+
+  .keycap {
+    display: inline-flex;
+    min-width: 1.25rem;
+    height: 1.25rem;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--border);
+    border-radius: 0.375rem;
+    background: rgb(242 234 214 / 0.07);
+    padding-inline: 0.25rem;
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1;
+  }
+
+  .safe-pt { padding-top: env(safe-area-inset-top, 0px); }
+  .safe-pb { padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .safe-pl { padding-left: env(safe-area-inset-left, 0px); }
+  .safe-pr { padding-right: env(safe-area-inset-right, 0px); }
+
+  .scroll-gutter {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: rgb(242 234 214 / 0.24) transparent;
+  }
+  .scroll-gutter::-webkit-scrollbar {
+    width: 5px;
+  }
+  .scroll-gutter::-webkit-scrollbar-thumb {
+    background: rgb(242 234 214 / 0.24);
+    border-radius: 999px;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .hover-lift {
+      transition:
+        transform 160ms var(--ease-out),
+        border-color 160ms var(--ease-out),
+        background-color 160ms var(--ease-out),
+        color 160ms var(--ease-out);
+    }
+    .hover-lift:hover {
+      transform: translateY(-1px);
+    }
+  }
 }
 
 /* Focus floor: controls that style their own ring keep it (utilities beat
@@ -185,63 +303,6 @@ canvas {
 :where(button, [role="button"], [role="radio"], [role="switch"], a, input, select, textarea, [tabindex]):focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
-}
-
-/* Quiet translucent surfaces shared by the HUD and overlays. */
-.plaque,
-.hud-panel {
-  background: rgb(14 22 35 / 0.74);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgb(242 234 214 / 0.1);
-  box-shadow: 0 18px 44px -24px rgb(0 0 0 / 0.58);
-}
-
-.plaque-solid {
-  background: rgb(15 23 37 / 0.94);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgb(242 234 214 / 0.12);
-  box-shadow: 0 30px 80px -34px rgb(0 0 0 / 0.72);
-}
-
-.chip {
-  border: 1px solid rgb(242 234 214 / 0.1);
-  background: rgb(20 29 45 / 0.68);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-}
-
-.safe-pt { padding-top: env(safe-area-inset-top, 0px); }
-.safe-pb { padding-bottom: env(safe-area-inset-bottom, 0px); }
-.safe-pl { padding-left: env(safe-area-inset-left, 0px); }
-.safe-pr { padding-right: env(safe-area-inset-right, 0px); }
-
-.scroll-gutter {
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(242 234 214 / 0.22) transparent;
-}
-.scroll-gutter::-webkit-scrollbar {
-  width: 5px;
-}
-.scroll-gutter::-webkit-scrollbar-thumb {
-  background: rgb(242 234 214 / 0.22);
-  border-radius: 999px;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .hover-lift {
-    transition:
-      transform 160ms var(--ease-out),
-      border-color 160ms var(--ease-out),
-      background-color 160ms var(--ease-out),
-      color 160ms var(--ease-out);
-  }
-  .hover-lift:hover {
-    transform: translateY(-1px);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

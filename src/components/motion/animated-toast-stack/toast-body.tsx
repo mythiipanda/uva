@@ -28,7 +28,7 @@ const STATUS_COLOR: Record<ToastStatus, string> = {
   neutral: "text-muted-foreground",
   info: "text-primary",
   loading: "text-primary",
-  success: "text-emerald-600 dark:text-emerald-400",
+  success: "text-success",
   error: "text-destructive",
 };
 
@@ -102,7 +102,7 @@ export function ToastBody({
     <span
       className={cn(
         // A foreground tint, not bg-muted: muted is the card colour in dark mode.
-        "relative inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-foreground/[0.06]",
+        "relative inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-control bg-foreground/6",
         STATUS_COLOR[status],
         details && "mt-0.5",
         classNames?.iconWrap,
@@ -118,7 +118,7 @@ export function ToastBody({
 
   const count =
     others > 0 ? (
-      <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-foreground/[0.06] px-1.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+      <span className="inline-flex h-5 shrink-0 items-center rounded-control bg-foreground/6 px-1.5 text-xs font-medium tabular-nums text-muted-foreground">
         <span aria-hidden="true">+{others}</span>
         <span className="sr-only">{moreLabel}</span>
       </span>
@@ -176,7 +176,7 @@ export function ToastBody({
             type="button"
             onClick={() => toast.action?.onClick(toast)}
             className={cn(
-              "mt-2 inline-flex h-7 items-center rounded-full bg-foreground/[0.06] px-3 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.1]",
+              "mt-2 inline-flex h-7 items-center rounded-control bg-foreground/6 px-3 text-xs font-medium text-foreground transition-colors hover:bg-foreground/10",
               classNames?.action,
             )}
           >
@@ -191,7 +191,7 @@ export function ToastBody({
           aria-label={dismissLabel}
           title={dismissLabel}
           className={cn(
-            "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground",
+            "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-muted-foreground transition-colors hover:bg-foreground/6 hover:text-foreground",
             classNames?.close,
           )}
         >

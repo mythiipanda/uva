@@ -1,4 +1,5 @@
 import { Dices } from "lucide-react";
+import { Button } from "@/components/motion/button";
 import {
   ColorSelector,
   ColorSelectorItem,
@@ -11,6 +12,7 @@ import { HAT_OPTIONS, PANTS_COLORS, SHIRT_COLORS, SKIN_TONES } from "@/lib/inter
 import { useInterfaceStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { PanelChrome } from "./PanelChrome";
+import { TextInput } from "./controls";
 
 function CavalierFigure({ customization }: { customization: PlayerCustomization }) {
   const { skinTone, shirtColor, pantsColor, hat } = customization;
@@ -25,28 +27,28 @@ function CavalierFigure({ customization }: { customization: PlayerCustomization 
       <circle cx="60" cy="46" r="20" fill={skinTone} />
       {hat === "cap" ? (
         <g>
-          <path d="M40 42 a20 20 0 0 1 40 0 z" fill="#232D4B" />
-          <rect x="58" y="38" width="26" height="6" rx="3" fill="#232D4B" />
-          <circle cx="60" cy="26" r="2.6" fill="#E57200" />
+          <path d="M40 42 a20 20 0 0 1 40 0 z" fill="var(--color-uva-blue)" />
+          <rect x="58" y="38" width="26" height="6" rx="3" fill="var(--color-uva-blue)" />
+          <circle cx="60" cy="26" r="2.6" fill="var(--color-uva-orange)" />
         </g>
       ) : null}
       {hat === "beanie" ? (
         <g>
-          <path d="M40 44 a20 22 0 0 1 40 0 v-4 h-40 z" fill="#7A2830" />
-          <rect x="38" y="40" width="44" height="7" rx="3.5" fill="#9B3F32" />
-          <circle cx="60" cy="24" r="4" fill="#9B3F32" />
+          <path d="M40 44 a20 22 0 0 1 40 0 v-4 h-40 z" fill="var(--color-brick)" />
+          <rect x="38" y="40" width="44" height="7" rx="3.5" fill="var(--color-brick)" />
+          <circle cx="60" cy="24" r="4" fill="var(--color-brick)" />
         </g>
       ) : null}
       {hat === "cavalier" ? (
         <g>
-          <ellipse cx="60" cy="34" rx="26" ry="6" fill="#232D4B" />
-          <path d="M46 34 a14 14 0 0 1 28 0 z" fill="#232D4B" />
-          <path d="M76 28 q10 -14 4 -22" stroke="#E57200" strokeWidth="3" fill="none" strokeLinecap="round" />
+          <ellipse cx="60" cy="34" rx="26" ry="6" fill="var(--color-uva-blue)" />
+          <path d="M46 34 a14 14 0 0 1 28 0 z" fill="var(--color-uva-blue)" />
+          <path d="M76 28 q10 -14 4 -22" stroke="var(--color-uva-orange)" strokeWidth="3" fill="none" strokeLinecap="round" />
         </g>
       ) : null}
-      <circle cx="53" cy="45" r="2.2" fill="#0B0F22" />
-      <circle cx="67" cy="45" r="2.2" fill="#0B0F22" />
-      <path d="M55 54 q5 4 10 0" stroke="#0B0F22" strokeWidth="1.6" fill="none" strokeLinecap="round" />
+      <circle cx="53" cy="45" r="2.2" fill="var(--color-uva-ink)" />
+      <circle cx="67" cy="45" r="2.2" fill="var(--color-uva-ink)" />
+      <path d="M55 54 q5 4 10 0" stroke="var(--color-uva-ink)" strokeWidth="1.6" fill="none" strokeLinecap="round" />
     </svg>
   );
 }
@@ -73,10 +75,10 @@ export function CustomizePanel() {
       <div className="grid gap-8 sm:grid-cols-[1fr_auto]">
         <div className="min-w-0 space-y-6">
           <div>
-            <label htmlFor="display-name" className="block text-sm font-semibold text-parchment">
+            <label htmlFor="display-name" className="block text-sm font-semibold text-foreground">
               Name over your head
             </label>
-            <input
+            <TextInput
               id="display-name"
               value={customization.displayName}
               onChange={(event) => patch({ displayName: event.target.value })}
@@ -84,7 +86,7 @@ export function CustomizePanel() {
               autoComplete="off"
               autoCapitalize="words"
               spellCheck={false}
-              className="chip mt-2 w-full rounded-xl px-4 py-2.5 text-base text-parchment placeholder:text-parchment-dim/50 focus:outline-2 focus:outline-uva-orange"
+              className="mt-2"
               placeholder="Wahoo"
             />
           </div>
@@ -93,7 +95,7 @@ export function CustomizePanel() {
             value={customization.shirtColor}
             onValueChange={(shirtColor) => patch({ shirtColor })}
           >
-            <ColorSelectorLabel className="text-sm font-semibold text-parchment">Jersey</ColorSelectorLabel>
+            <ColorSelectorLabel className="text-sm font-semibold text-foreground">Jersey</ColorSelectorLabel>
             <ColorSelectorList>
               {SHIRT_COLORS.map((color) => (
                 <ColorSelectorItem key={color} value={color} color={color} label={`Jersey ${color}`} />
@@ -105,7 +107,7 @@ export function CustomizePanel() {
             value={customization.pantsColor}
             onValueChange={(pantsColor) => patch({ pantsColor })}
           >
-            <ColorSelectorLabel className="text-sm font-semibold text-parchment">Trousers</ColorSelectorLabel>
+            <ColorSelectorLabel className="text-sm font-semibold text-foreground">Trousers</ColorSelectorLabel>
             <ColorSelectorList>
               {PANTS_COLORS.map((color) => (
                 <ColorSelectorItem key={color} value={color} color={color} label={`Trousers ${color}`} />
@@ -117,7 +119,7 @@ export function CustomizePanel() {
             value={customization.skinTone}
             onValueChange={(skinTone) => patch({ skinTone })}
           >
-            <ColorSelectorLabel className="text-sm font-semibold text-parchment">Complexion</ColorSelectorLabel>
+            <ColorSelectorLabel className="text-sm font-semibold text-foreground">Complexion</ColorSelectorLabel>
             <ColorSelectorList>
               {SKIN_TONES.map((color) => (
                 <ColorSelectorItem key={color} value={color} color={color} label={`Complexion ${color}`} />
@@ -126,7 +128,7 @@ export function CustomizePanel() {
           </ColorSelector>
 
           <div>
-            <p className="mb-3 text-sm font-semibold text-parchment">Hat</p>
+            <p className="mb-3 text-sm font-semibold text-foreground">Hat</p>
             <div role="radiogroup" aria-label="Hat" className="grid grid-cols-2 gap-2">
               {HAT_OPTIONS.map((hat, index) => {
                 const active = customization.hat === hat.id;
@@ -154,10 +156,10 @@ export function CustomizePanel() {
                         ?.querySelectorAll('[role="radio"]')[next] as HTMLElement | undefined)?.focus();
                     }}
                     className={cn(
-                      "press hover-lift rounded-xl border px-3 py-2.5 text-left text-sm font-semibold transition-colors",
+                      "press hover-lift rounded-control border px-3 py-2.5 text-left text-sm font-semibold transition-colors",
                       active
-                        ? "border-uva-orange/70 bg-uva-orange/15 text-parchment"
-                        : "border-border text-parchment-dim hover:text-parchment",
+                        ? "border-primary/70 bg-primary/15 text-foreground"
+                        : "border-border text-muted-foreground hover:text-foreground",
                     )}
                   >
                     {hat.label}
@@ -167,8 +169,10 @@ export function CustomizePanel() {
             </div>
           </div>
 
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="sm"
             onClick={() => {
               surpriseMe();
               send({
@@ -176,18 +180,18 @@ export function CustomizePanel() {
                 customization: useInterfaceStore.getState().customization,
               });
             }}
-            className="press chip hover-lift inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-bold uppercase tracking-[0.16em] text-parchment hover:border-parchment/30"
+            className="uppercase tracking-widest"
           >
-            <Dices className="h-4 w-4 text-uva-orange" aria-hidden="true" />
+            <Dices className="h-4 w-4 text-primary" aria-hidden="true" />
             Surprise me
-          </button>
+          </Button>
         </div>
 
         <div className="flex flex-col items-center gap-3">
-          <div className="rounded-2xl border border-white/10 bg-uva-navy/60 px-6 py-4">
+          <div className="rounded-panel border border-border bg-muted/60 px-6 py-4">
             <CavalierFigure customization={customization} />
           </div>
-          <p className="text-sm text-parchment-dim">
+          <p className="text-sm text-muted-foreground">
             {customization.displayName || "Wahoo"} of the Lawn
           </p>
         </div>

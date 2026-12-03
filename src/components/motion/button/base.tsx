@@ -56,18 +56,19 @@ export interface ButtonLinkProps extends Omit<
 type Ripple = { id: number; x: number; y: number; size: number };
 
 const VARIANT_CLASS: Record<ButtonVariant, string> = {
-  primary: "bg-primary text-primary-foreground hover:bg-primary/90",
-  secondary: "border border-border bg-card text-foreground hover:border-border",
-  ghost: "text-muted-foreground hover:text-foreground hover:bg-muted/60",
+  primary: "bg-primary text-primary-foreground hover:bg-primary-strong",
+  secondary:
+    "border border-border bg-secondary/80 text-secondary-foreground hover:border-border-strong hover:bg-secondary",
+  ghost: "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
   outline:
-    "border border-border bg-transparent text-foreground hover:bg-muted/60",
+    "border border-border bg-transparent text-foreground hover:border-border-strong hover:bg-muted/50",
 };
 
 const SIZE_CLASS: Record<ButtonSize, string> = {
-  sm: "h-8 px-3 text-xs gap-1.5 rounded-full",
-  md: "h-10 px-5 text-sm gap-2 rounded-full",
-  lg: "h-12 px-6 text-base gap-2 rounded-full",
-  icon: "h-8 w-8 rounded-full",
+  sm: "h-8 gap-1.5 rounded-control px-3 text-xs",
+  md: "h-10 gap-2 rounded-control px-4 text-sm",
+  lg: "h-12 gap-2 rounded-control px-6 text-base",
+  icon: "h-10 w-10 rounded-control",
 };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
@@ -133,7 +134,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         onPointerDown={handlePointerDown}
         onClick={handleClick}
         className={cn(
-          "inline-flex items-center justify-center font-medium select-none",
+          "inline-flex items-center justify-center font-semibold select-none",
           "transition-colors",
           "disabled:pointer-events-none disabled:opacity-50",
           ripple && "relative overflow-hidden",
@@ -196,7 +197,7 @@ export const ButtonLink = forwardRef<HTMLAnchorElement, ButtonLinkProps>(
         whileTap={reduce ? {} : { scale: pressScale }}
         transition={SPRING_PRESS}
         className={cn(
-          "inline-flex items-center justify-center font-medium select-none",
+          "inline-flex items-center justify-center font-semibold select-none",
           "transition-colors",
           VARIANT_CLASS[variant],
           SIZE_CLASS[size],

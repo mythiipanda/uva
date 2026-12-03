@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import type { MapFeature, MapView, WorldMapModel } from "./mapGeometry";
 
 export const ATLAS_PADDING_METERS = 96;
@@ -26,6 +26,22 @@ export const ATLAS_COLORS = {
   waterLine: "#668f9e",
   buildingStroke: "#5d4038",
   orange: "#e57200",
+  buildingSelected: "#d96f28",
+  buildingRegistered: "#b8592c",
+  buildingBrick: "#9c4a36",
+  miniWater: "#426f80",
+  miniArea: "#4f6246",
+  miniBuilding: "#3f4a5e",
+  miniRoadMajor: "#555a55",
+  miniRoadMinor: "#68675e",
+  mapPaperLight: "#e8dfc9",
+  landmarkCore: "#ece2c9",
+  landmarkMuted: "#687889",
+  landmarkLabel: "#424d61",
+  player: "#009fdf",
+  minimapAreaFallback: "#b9b09d",
+  minimapLandmarkMuted: "#5f6d78",
+  parchment: "#f2ead6",
 } as const;
 
 const AREA_ORDER = ["grass", "wood", "sports", "parking", "plaza", "construction", "water"];
@@ -339,18 +355,12 @@ export function getMapAtlas(model: WorldMapModel): MapAtlasEntry {
 }
 
 export function useMapAtlas(model: WorldMapModel | null): MapAtlasEntry | null {
-  const [entry, setEntry] = useState<MapAtlasEntry | null>(null);
-  const [, forceUpdate] = useReducer((version: number) => version + 1, 0);
-  useEffect(() => {
-    if (!model) {
-      setEntry(null);
-      return;
-    }
-    const next = getMapAtlas(model);
-    setEntry(next);
-    return next.subscribe(forceUpdate);
-  }, [model]);
-  return entry;
+  const entry = model ? getMapAtlas(model) : null;
+  const subscribe = useCallback(
+    (listener: () => void) => entry?.subscribe(listener) ?? (() => {}),
+    [entry],
+  );
+  return useSyncExternalStore(subscribe, () => entry, () => entry);
 }
 
 export function centeredMapView(centerX: number, centerY: number, radius: number, aspect = 1): AtlasViewBox {

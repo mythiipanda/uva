@@ -1,10 +1,12 @@
 import { Crosshair, MapPin, Minus, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@/components/motion/button";
 import { useInterface } from "@/lib/context";
 import { useInterfaceStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import type { WorldLandmark } from "@/types/world";
 import { PanelChrome } from "./PanelChrome";
+import { TextInput } from "./controls";
 import {
   getWorldMapModel,
   intersectsBounds,
@@ -42,8 +44,8 @@ const CATEGORY_LABEL: Record<WorldLandmark["category"], string> = {
 
 function buildingFill(building: MapFeature, discovered: readonly string[], selected: string | null): string {
   if (building.landmarkId) {
-    if (building.landmarkId === selected) return "#d96f28";
-    if (discovered.includes(building.landmarkId)) return "#b8592c";
+    if (building.landmarkId === selected) return ATLAS_COLORS.buildingSelected;
+    if (discovered.includes(building.landmarkId)) return ATLAS_COLORS.buildingRegistered;
   }
   return atlasBuildingFill(building.material, Boolean(building.landmarkId));
 }
@@ -55,11 +57,11 @@ function niceScaleMeters(metersPerPixel: number): number {
 }
 
 function cartographicLabelFill(tier: MapLabel["tier"]): string {
-  if (tier === "water") return "#426f80";
-  if (tier === "area") return "#4f6246";
-  if (tier === "building") return "#3f4a5e";
-  if (tier === "major-road") return "#555a55";
-  return "#68675e";
+  if (tier === "water") return ATLAS_COLORS.miniWater;
+  if (tier === "area") return ATLAS_COLORS.miniArea;
+  if (tier === "building") return ATLAS_COLORS.miniBuilding;
+  if (tier === "major-road") return ATLAS_COLORS.miniRoadMajor;
+  return ATLAS_COLORS.miniRoadMinor;
 }
 
 export function MapOverlay() {
@@ -301,10 +303,10 @@ export function MapOverlay() {
       panelClassName="max-w-6xl h-[min(45rem,100%)]"
     >
       {!model ? (
-        <p className="py-16 text-center text-sm text-parchment-dim">Map data is still loading.</p>
+        <p className="py-16 text-center text-sm text-muted-foreground">Map data is still loading.</p>
       ) : (
         <div className="grid h-full min-h-0 gap-4 md:grid-cols-[minmax(0,1fr)_17rem]">
-          <div ref={frameRef} className="relative min-h-[18rem] overflow-hidden rounded-xl border border-white/10 bg-[#d6ceb8] md:min-h-0">
+          <div ref={frameRef} className="relative min-h-72 overflow-hidden rounded-hud border border-border bg-map-paper md:min-h-0">
             <canvas ref={rasterRef} className="absolute inset-0 h-full w-full" aria-hidden="true" />
             <svg
               className="absolute inset-0 h-full w-full cursor-grab select-none active:cursor-grabbing"
@@ -378,7 +380,7 @@ export function MapOverlay() {
                       );
                     })}
                     {model.overview.buildings ? (
-                      <path d={model.overview.buildings} fill="#9c4a36" fillRule="evenodd" opacity={0.82} />
+                      <path d={model.overview.buildings} fill={ATLAS_COLORS.buildingBrick} fillRule="evenodd" opacity={0.82} />
                     ) : null}
                     {model.buildings.filter((building) => building.landmarkId).map((building) => (
                       <path
@@ -414,7 +416,7 @@ export function MapOverlay() {
                   fontStyle={label.italic ? "italic" : undefined}
                   letterSpacing={label.letterSpacing}
                   fill={cartographicLabelFill(label.tier)}
-                  stroke="#e8dfc9"
+                  stroke={ATLAS_COLORS.mapPaperLight}
                   strokeWidth={label.tier === "major-road" || label.tier === "area" ? 3 : 2.4}
                   paintOrder="stroke"
                   style={{ fontFamily: "var(--font-sans)", textTransform: label.uppercase ? "uppercase" : undefined }}
@@ -452,7 +454,7 @@ export function MapOverlay() {
                       width={radius * 2}
                       height={radius * 2}
                       transform="rotate(45)"
-                      fill={found ? ATLAS_COLORS.orange : isSelected ? "#f2ead6" : core ? "#ece2c9" : "#687889"}
+                      fill={found ? ATLAS_COLORS.orange : isSelected ? ATLAS_COLORS.parchment : core ? ATLAS_COLORS.landmarkCore : ATLAS_COLORS.landmarkMuted}
                       stroke={ATLAS_COLORS.ink}
                       strokeWidth={1}
                       opacity={found || core || isSelected ? 0.98 : 0.78}
@@ -463,8 +465,8 @@ export function MapOverlay() {
                         textAnchor="middle"
                         fontSize={major || isSelected ? 11.5 : 10.5}
                         fontWeight={major || isSelected ? 700 : 600}
-                        fill={found ? ATLAS_COLORS.ink : "#424d61"}
-                        stroke="#e8dfc9"
+                        fill={found ? ATLAS_COLORS.ink : ATLAS_COLORS.landmarkLabel}
+                        stroke={ATLAS_COLORS.mapPaperLight}
                         strokeWidth={3}
                         paintOrder="stroke"
                         style={{ fontFamily: "var(--font-sans)" }}
@@ -484,7 +486,7 @@ export function MapOverlay() {
                     <circle r={9} fill="rgb(0 159 223 / 0.2)" />
                     <path
                       d="M0 -7 L4.8 5.2 L0 2.8 L-4.8 5.2 Z"
-                      fill="#009fdf"
+                      fill={ATLAS_COLORS.player}
                       stroke={ATLAS_COLORS.ink}
                       strokeWidth={1.1}
                     />
@@ -493,17 +495,17 @@ export function MapOverlay() {
               })() : null}
             </svg>
 
-            <div className="absolute left-3 top-3 flex items-center gap-1.5 text-xs font-semibold text-parchment" aria-hidden="true">
-              <span className="grid h-7 w-7 place-items-center rounded-lg border border-white/10 bg-uva-ink/70">N</span>
-              <span className="h-3 w-px rotate-0 bg-uva-orange" />
+            <div className="absolute left-3 top-3 flex items-center gap-1.5 text-xs font-semibold text-foreground" aria-hidden="true">
+              <span className="grid h-7 w-7 place-items-center rounded-control border border-border bg-uva-ink/70">N</span>
+              <span className="h-3 w-px rotate-0 bg-primary" />
             </div>
 
-            <div className="absolute bottom-3 left-3 rounded-md border border-uva-ink/10 bg-[#e8dfc9]/78 px-2 py-1 text-[11px] font-semibold text-uva-ink backdrop-blur-sm" aria-hidden="true">
+            <div className="absolute bottom-3 left-3 rounded-control border border-uva-ink/10 bg-map-paper-light/80 px-2 py-1 text-xs font-semibold text-uva-ink backdrop-blur-sm" aria-hidden="true">
               <div className="mb-1 h-px bg-uva-ink/75" style={{ width: `${scaleMeters / metersPerPixel}px` }} />
               {scaleMeters} m
             </div>
 
-            <div className="absolute bottom-3 right-3 flex overflow-hidden rounded-lg border border-white/10 bg-uva-ink/78 backdrop-blur-md">
+            <div className="absolute bottom-3 right-3 flex overflow-hidden rounded-control border border-border bg-uva-ink/78 backdrop-blur-md">
               {[
                 { icon: Plus, label: "Zoom in", onClick: () => zoom(1.4) },
                 { icon: Minus, label: "Zoom out", onClick: () => zoom(1 / 1.4) },
@@ -514,7 +516,7 @@ export function MapOverlay() {
                   type="button"
                   onClick={onClick}
                   aria-label={label}
-                  className="press inline-flex h-9 w-9 items-center justify-center border-r border-white/10 text-parchment last:border-r-0 hover:bg-white/8"
+                  className="press inline-flex h-9 w-9 items-center justify-center border-r border-border text-foreground last:border-r-0 hover:bg-foreground/8"
                 >
                   <Icon className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -523,17 +525,17 @@ export function MapOverlay() {
           </div>
 
           <aside className="relative z-10 flex min-h-0 flex-col">
-            <div className="flex items-baseline justify-between gap-3 border-b border-white/10 pb-2">
-              <p className="text-sm font-semibold text-parchment">Landmarks</p>
-              <p className="text-xs tabular-nums text-parchment-dim">{discovered.length}/{total} registered</p>
+            <div className="flex items-baseline justify-between gap-3 border-b border-border pb-2">
+              <p className="text-sm font-semibold text-foreground">Landmarks</p>
+              <p className="text-xs tabular-nums text-muted-foreground">{discovered.length}/{total} registered</p>
             </div>
-            <input
+            <TextInput
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Find a landmark"
               aria-label="Find a landmark"
-              className="mt-3 h-10 w-full rounded-lg border border-white/10 bg-uva-ink/55 px-3 text-sm text-parchment outline-none placeholder:text-parchment-dim/55 focus:border-uva-orange/70"
+              className="mt-3"
             />
             <ul className="scroll-gutter mt-1 min-h-0 flex-1">
               {filteredLandmarks.map((landmark) => {
@@ -545,20 +547,20 @@ export function MapOverlay() {
                       type="button"
                       onClick={() => flyTo(landmark)}
                       className={cn(
-                        "flex w-full items-start gap-3 border-b border-white/8 px-1 py-2 text-left transition-colors hover:bg-white/5",
-                        isSelected && "bg-uva-orange/10",
+                        "flex w-full items-start gap-3 border-b border-border px-1 py-2 text-left transition-colors hover:bg-foreground/5",
+                        isSelected && "bg-primary/10",
                       )}
                     >
                       <span
                         className={cn(
                           "mt-1.5 h-2 w-2 shrink-0 rotate-45",
-                          found ? "bg-uva-orange" : "bg-parchment-dim/35",
+                          found ? "bg-primary" : "bg-muted-foreground/35",
                         )}
                         aria-hidden="true"
                       />
                       <span className="min-w-0">
-                        <span className="block truncate text-sm font-medium text-parchment">{landmark.name}</span>
-                        <span className="mt-0.5 block text-xs text-parchment-dim/80">
+                        <span className="block truncate text-sm font-medium text-foreground">{landmark.name}</span>
+                        <span className="mt-0.5 block text-xs text-muted-foreground/80">
                           {CATEGORY_LABEL[landmark.category]}{found ? " · Registered" : ""}
                         </span>
                       </span>
@@ -569,22 +571,22 @@ export function MapOverlay() {
             </ul>
 
             {selectedLandmark ? (
-              <div className="mt-3 border-t border-white/10 pt-3">
-                <p className="text-base font-semibold text-parchment">{selectedLandmark.name}</p>
-                <p className="mt-1.5 line-clamp-4 text-sm leading-6 text-parchment-dim">
+              <div className="mt-3 border-t border-border pt-3">
+                <p className="text-base font-semibold text-foreground">{selectedLandmark.name}</p>
+                <p className="mt-1.5 line-clamp-4 text-sm leading-6 text-muted-foreground">
                   {selectedLandmark.description}
                 </p>
-                <button
+                <Button
                   type="button"
                   onClick={() => {
                     send({ type: "teleport", landmarkId: selectedLandmark.id });
                     closeOverlay();
                   }}
-                  className="press mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-uva-orange px-4 py-2.5 text-sm font-semibold text-uva-navy hover:bg-uva-flame"
+                  className="mt-3 w-full"
                 >
                   <MapPin className="h-4 w-4" aria-hidden="true" />
                   Walk there
-                </button>
+                </Button>
               </div>
             ) : null}
           </aside>

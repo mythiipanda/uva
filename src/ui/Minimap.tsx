@@ -182,7 +182,7 @@ export function Minimap({ world, player, discovered, tile, onOpenMap }: MinimapP
       type="button"
       onClick={onOpenMap}
       aria-label="Open Grounds map"
-      className="press relative block h-32 w-32 overflow-hidden rounded-full border border-white/12 bg-[#d6ceb8] shadow-[0_16px_42px_rgb(0_0_0/0.38)] outline-none transition-colors hover:border-white/24 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-uva-orange sm:h-[148px] sm:w-[148px]"
+      className="press relative block h-32 w-32 overflow-hidden rounded-full border border-border bg-map-paper shadow-hud outline-none transition-colors hover:border-border-strong focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-ring sm:h-[148px] sm:w-[148px]"
     >
       <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" aria-hidden="true" />
       <svg width="100%" height="100%" viewBox={`0 0 ${SIZE} ${SIZE}`} className="absolute inset-0 block" role="img" aria-hidden="true">
@@ -205,7 +205,7 @@ export function Minimap({ world, player, discovered, tile, onOpenMap }: MinimapP
                 <path
                   key={area.id}
                   d={area.detail}
-                  fill={ATLAS_AREA_FILL[area.kind] ?? "#b9b09d"}
+                  fill={ATLAS_AREA_FILL[area.kind] ?? ATLAS_COLORS.minimapAreaFallback}
                   fillRule="evenodd"
                   opacity={area.kind === "plaza" ? 0.9 : 0.96}
                 />
@@ -254,7 +254,7 @@ export function Minimap({ world, player, discovered, tile, onOpenMap }: MinimapP
                 width={size}
                 height={size}
                 transform={`rotate(45 ${x} ${y})`}
-                fill={found ? ATLAS_COLORS.orange : core ? "#f2ead6" : "#5f6d78"}
+                fill={found ? ATLAS_COLORS.orange : core ? ATLAS_COLORS.parchment : ATLAS_COLORS.minimapLandmarkMuted}
                 stroke={ATLAS_COLORS.ink}
                 strokeWidth={0.7}
                 opacity={found || core ? 0.98 : 0.72}
@@ -284,7 +284,7 @@ export function Minimap({ world, player, discovered, tile, onOpenMap }: MinimapP
             fontSize={label === "N" ? 9 : 7.5}
             fontWeight={700}
             fill={ATLAS_COLORS.ink}
-            stroke="#f2ead6"
+            stroke={ATLAS_COLORS.parchment}
             strokeWidth={2.3}
             paintOrder="stroke"
             opacity={opacity as number}

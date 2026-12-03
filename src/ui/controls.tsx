@@ -1,6 +1,25 @@
 import { motion } from "motion/react";
-import type { ReactNode } from "react";
+import { forwardRef, type InputHTMLAttributes, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
+
+/** Shared text field material. Behavior stays native; the primitive only owns
+ * the shell's field sizing, surface, placeholder and focus treatment. */
+export const TextInput = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(
+  function TextInput({ className, ...props }, ref) {
+    return (
+      <input
+        ref={ref}
+        {...props}
+        className={cn(
+          "chip h-10 w-full rounded-control px-3 text-base font-medium text-foreground outline-none transition-colors",
+          "placeholder:font-normal placeholder:text-muted-foreground/70 focus:border-primary/70",
+          "disabled:cursor-not-allowed disabled:opacity-50",
+          className,
+        )}
+      />
+    );
+  },
+);
 
 /** Radio-row of engraved segments; the active one fills with orange.
  * Roving tabindex + arrow keys, as a radiogroup expects. */
@@ -54,14 +73,14 @@ export function Segmented<T extends string>({
               }
             }}
             className={cn(
-              "press relative inline-flex h-9 items-center gap-1.5 rounded-lg border px-3.5 text-xs font-semibold transition-colors",
+              "press relative inline-flex h-9 items-center gap-1.5 rounded-control border px-3.5 text-xs font-semibold transition-colors",
               active
-                ? "border-uva-orange/70 bg-uva-orange/15 text-uva-flame"
-                : "border-border text-parchment-dim hover:border-parchment/30 hover:text-parchment",
+                ? "border-primary/70 bg-primary/15 text-primary-strong"
+                : "border-border text-muted-foreground hover:border-border-strong hover:text-foreground",
             )}
           >
             {active ? (
-              <motion.span className="h-1.5 w-1.5 rotate-45 bg-uva-orange" aria-hidden="true" />
+              <motion.span className="h-1.5 w-1.5 rotate-45 bg-primary" aria-hidden="true" />
             ) : null}
             {option.label}
           </button>
@@ -90,7 +109,7 @@ export function Toggle({
       onClick={() => onChange(!checked)}
       className={cn(
         "press relative h-7 w-12 shrink-0 rounded-full border transition-colors",
-        checked ? "border-uva-orange/70 bg-uva-orange/25" : "border-border bg-uva-navy",
+        checked ? "border-primary/70 bg-primary/25" : "border-border bg-muted",
       )}
     >
       <motion.span
@@ -98,7 +117,7 @@ export function Toggle({
         transition={{ type: "spring", stiffness: 500, damping: 32 }}
         className={cn(
           "absolute top-1/2 h-5 w-5 -translate-y-1/2 rounded-full",
-          checked ? "left-6 bg-uva-orange" : "left-1 bg-parchment-dim",
+          checked ? "left-6 bg-primary" : "left-1 bg-muted-foreground",
         )}
         aria-hidden="true"
       />

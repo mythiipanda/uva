@@ -28,7 +28,7 @@ export function GoToPalette() {
         icon: MapPin,
         keywords: [l.category, l.description],
         badge: discovered.includes(l.id) ? (
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-uva-orange">
+          <span className="text-xs font-semibold uppercase tracking-wider text-primary">
             Registered
           </span>
         ) : undefined,

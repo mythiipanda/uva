@@ -1,5 +1,6 @@
 import { motion } from "motion/react";
 import { useEffect } from "react";
+import { Button } from "@/components/motion/button";
 import { EASE_OUT_CSS } from "@/lib/ease";
 import { bootStageFor } from "./boot";
 
@@ -29,47 +30,39 @@ export function BootVeil({
   const percent = Math.round(Math.min(Math.max(progress, 0), 1) * 100);
   return (
     <motion.div
-      className="pointer-events-auto absolute inset-0 z-50 grid place-items-center bg-uva-ink/92"
+      className="pointer-events-auto absolute inset-0 z-50 grid place-items-center bg-background/90"
       exit={{ opacity: 0, transition: { duration: 0.35 } }}
       role="status"
       aria-label={failed ? "UVA Simulator failed to load" : "Loading UVA Simulator"}
     >
       <div className="flex w-[min(80vw,24rem)] flex-col items-start">
-        <h1 className="text-4xl font-bold tracking-[-0.04em] text-parchment sm:text-5xl">
-          UVA <span className="font-light text-parchment/72">Simulator</span>
+        <h1 className="font-display text-4xl font-bold tracking-tight text-foreground sm:text-5xl">
+          UVA <span className="font-light text-foreground/75">Simulator</span>
         </h1>
 
         {failed ? (
           <div className="mt-7 flex flex-col items-start gap-4">
-            <p className="text-sm leading-6 text-parchment">
+            <p className="text-sm leading-6 text-foreground">
               The Grounds would not load.
-              <span className="block text-parchment-dim">Check your connection and try again.</span>
+              <span className="block text-muted-foreground">Check your connection and try again.</span>
             </p>
             <div className="flex items-center gap-3">
               {onRetry ? (
-                <button
-                  type="button"
-                  onClick={onRetry}
-                  className="press inline-flex h-10 items-center rounded-xl bg-uva-orange px-5 text-sm font-semibold text-uva-navy hover:bg-uva-flame"
-                >
+                <Button type="button" onClick={onRetry}>
                   Try again
-                </button>
+                </Button>
               ) : null}
               {onSkip ? (
-                <button
-                  type="button"
-                  onClick={onSkip}
-                  className="press inline-flex h-10 items-center rounded-xl px-3 text-sm font-semibold text-parchment-dim hover:text-parchment"
-                >
+                <Button type="button" variant="ghost" onClick={onSkip}>
                   Enter anyway
-                </button>
+                </Button>
               ) : null}
             </div>
           </div>
         ) : (
           <>
             <div
-              className="mt-7 h-1 w-full overflow-hidden rounded-full bg-white/10"
+              className="mt-7 h-1 w-full overflow-hidden rounded-full bg-foreground/10"
               role="progressbar"
               aria-valuenow={percent}
               aria-valuemin={0}
@@ -77,7 +70,7 @@ export function BootVeil({
               aria-label="Loading progress"
             >
               <div
-                className="h-full w-full rounded-full bg-uva-orange"
+                className="h-full w-full rounded-full bg-primary"
                 style={{
                   transform: `scaleX(${percent / 100})`,
                   transformOrigin: "left center",
@@ -85,14 +78,14 @@ export function BootVeil({
                 }}
               />
             </div>
-            <p className="mt-3 flex w-full items-baseline justify-between text-sm text-parchment-dim">
+            <p className="mt-3 flex w-full items-baseline justify-between text-sm text-muted-foreground">
               <span>{bootStageFor(progress)}</span>
-              <span className="text-xs tabular-nums text-parchment-dim/70">{percent}%</span>
+              <span className="text-xs tabular-nums text-muted-foreground/80">{percent}%</span>
             </p>
           </>
         )}
 
-        <p className="mt-10 max-w-xs text-[11px] leading-5 text-parchment-dim/70">
+        <p className="mt-10 max-w-xs text-xs leading-5 text-muted-foreground/80">
           OpenStreetMap contributors · ODbL. Not affiliated with or endorsed by the University of Virginia.
         </p>
       </div>

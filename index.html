@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#0B0F22" />
+    <meta name="theme-color" content="#090F1D" />
     <meta name="color-scheme" content="dark" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -16,31 +16,24 @@
     <link rel="preload" href="/data/world.bin" as="fetch" type="application/octet-stream" crossorigin />
     <style>
       html {
-        background: #0b0f22;
+        background: #090f1d;
       }
     </style>
     <title>UVA Simulator</title>
     <style>
       /* Pre-bundle splash: paints before any JavaScript, then hands off to the
-         React boot veil, which removes it. Mirrors .engraved-veil in styles.css. */
+         React boot veil, which removes it. */
       #uva-splash {
         position: fixed;
         inset: 0;
         z-index: 50;
         display: grid;
         place-items: center;
-        background:
-          radial-gradient(ellipse 90% 65% at 50% 38%, rgb(35 45 75 / 0.5), rgb(11 15 34 / 0.88) 78%),
-          repeating-linear-gradient(to bottom, rgb(242 234 214 / 0.024) 0 1px, transparent 1px 4px),
-          #0b0f22;
+        background: linear-gradient(90deg, rgb(5 9 17 / 0.94), rgb(5 9 17 / 0.78)), #090f1d;
         color: #f2ead6;
         font-family: "Libre Franklin", "Franklin Gothic Medium", Arial, ui-sans-serif, system-ui, sans-serif;
       }
       #uva-splash .splash-mid { display: grid; justify-items: center; gap: 18px; text-align: center; }
-      #uva-splash .splash-eyebrow {
-        margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.32em;
-        text-transform: uppercase; color: #e57200;
-      }
       #uva-splash .splash-title {
         margin: 0; font-family: "Bodoni Moda", Didot, "Bodoni MT", Georgia, serif;
         font-size: clamp(40px, 9vw, 60px); font-weight: 800; letter-spacing: -0.02em; line-height: 1;
@@ -56,7 +49,7 @@
       }
       #uva-splash .splash-bar b {
         display: block; height: 100%; width: 33%; background: #e57200; border-radius: 999px;
-        animation: uva-boot-bar 1.4s cubic-bezier(0.77, 0, 0.175, 1) infinite;
+        opacity: 0.72;
       }
       #uva-splash .splash-note {
         margin: 4px 0 0; max-width: 320px; min-height: 18px;
@@ -74,7 +67,6 @@
   <body>
     <div id="uva-splash" aria-hidden="true">
       <div class="splash-mid">
-        <p class="splash-eyebrow">An academical village</p>
         <h1 class="splash-title">UVA<span class="dot"></span><em>Simulator</em></h1>
         <div class="splash-bar"><b></b></div>
         <p class="splash-note" id="uva-splash-note"></p>

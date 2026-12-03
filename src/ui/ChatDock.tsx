@@ -10,10 +10,12 @@ import {
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { BloomMenu } from "@/components/motion/bloom-menu";
+import { Button } from "@/components/motion/button";
 import { useInterface } from "@/lib/context";
 import type { EmoteKind } from "@/lib/interface";
 import { useInterfaceStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { TextInput } from "./controls";
 
 const EMOTE_ITEMS = [
   { label: "Wave", icon: Hand },
@@ -89,25 +91,27 @@ export function ChatDock() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.98 }}
             transition={{ type: "spring", stiffness: 380, damping: 32 }}
-            className="plaque flex w-[min(21rem,calc(100vw-6rem))] flex-col rounded-2xl"
+            className="plaque flex w-[min(21rem,calc(100vw-6rem))] flex-col rounded-panel"
           >
             <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3.5 py-2.5">
-              <p className="text-sm font-semibold text-parchment">Grounds chat</p>
+              <p className="text-sm font-semibold text-foreground">Grounds chat</p>
               <div className="flex items-center gap-1.5">
                 <BloomMenu
                   items={EMOTE_ITEMS}
                   onSelect={emote}
                   labels={{ create: "Emotes" }}
-                  className="[&_button]:h-8 [&_button]:px-3 [&_button]:text-[10px]"
+                  className="[&_button]:h-8 [&_button]:px-3 [&_button]:text-xs"
                 />
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="icon"
                   onClick={() => setChatOpen(false)}
                   aria-label="Close chat"
-                  className="press chip inline-flex h-7 w-7 items-center justify-center rounded-full text-parchment-dim hover:text-parchment"
+                  className="h-10 w-10"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
+                </Button>
               </div>
             </div>
 
@@ -118,26 +122,26 @@ export function ChatDock() {
               aria-label="Chat messages"
             >
               {chatLog.length === 0 ? (
-                <p className="text-xs italic text-parchment-dim/60">
+                <p className="text-xs italic text-muted-foreground/60">
                   Quiet on the Lawn. Say hello.
                 </p>
               ) : (
                 chatLog.map((entry) => (
-                  <p key={entry.id} className={cn("text-[13px] leading-5", entry.system && "italic text-parchment-dim/70")}>
+                  <p key={entry.id} className={cn("text-sm leading-5", entry.system && "italic text-muted-foreground/70")}>
                     {!entry.system ? (
                       <span
                         className={cn(
                           "mr-1.5 font-semibold",
-                          entry.self ? "text-uva-orange" : "text-uva-cyan",
+                          entry.self ? "text-primary" : "text-accent",
                         )}
                       >
                         {entry.name}
                       </span>
                     ) : null}
-                    <span className={entry.self ? "text-parchment" : "text-parchment/90"}>
+                    <span className={entry.self ? "text-foreground" : "text-foreground/90"}>
                       {entry.text}
                     </span>
-                    <span className="ml-1.5 text-[10px] text-parchment-dim/50">
+                    <span className="ml-1.5 text-xs text-muted-foreground/70">
                       {timeLabel(entry.at)}
                     </span>
                   </p>
@@ -152,7 +156,7 @@ export function ChatDock() {
                 submit();
               }}
             >
-              <input
+              <TextInput
                 ref={inputRef}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
@@ -168,39 +172,41 @@ export function ChatDock() {
                 autoComplete="off"
                 placeholder="Say something…"
                 aria-label="Chat message"
-                className="chip min-w-0 flex-1 rounded-lg px-3.5 py-2 text-sm text-parchment placeholder:text-parchment-dim/50 focus:outline-2 focus:outline-uva-orange"
+                className="min-w-0 flex-1"
               />
-              <button
+              <Button
                 type="submit"
+                size="icon"
                 aria-label="Send message"
                 disabled={!draft.trim()}
-                className="press inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-uva-orange text-uva-navy transition-opacity disabled:opacity-40"
+                className="shrink-0"
               >
                 <Send className="h-4 w-4" aria-hidden="true" />
-              </button>
+              </Button>
             </form>
           </motion.div>
         ) : (
-          <motion.button
+          <Button
             key="closed"
             type="button"
+            variant="ghost"
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 6 }}
             onClick={() => setChatOpen(true)}
             aria-label={chatUnread > 0 ? `Open chat, ${chatUnread} unread` : "Open chat"}
-            className="press plaque hover-lift flex h-11 max-w-[16rem] items-center gap-2.5 rounded-xl px-4"
+            className="plaque hover-lift h-11 max-w-[16rem] justify-start gap-2.5 rounded-hud px-4"
           >
-            <MessageCircle className="h-4 w-4 shrink-0 text-uva-orange" aria-hidden="true" />
-            <span className="truncate text-xs text-parchment-dim">
+            <MessageCircle className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+            <span className="truncate text-xs text-muted-foreground">
               {last ? `${last.system ? "" : `${last.name}: `}${last.text}` : "Chat"}
             </span>
             {chatUnread > 0 ? (
-              <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-uva-orange px-1 text-[10px] font-black text-uva-navy">
+              <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-primary px-1 text-xs font-black text-primary-foreground">
                 {chatUnread}
               </span>
             ) : null}
-          </motion.button>
+          </Button>
         )}
       </AnimatePresence>
     </div>

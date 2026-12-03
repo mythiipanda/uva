@@ -71,7 +71,7 @@ export function TouchControls() {
         ref={baseRef}
         role="application"
         aria-label="Movement joystick"
-        className="pointer-events-auto absolute bottom-[calc(2rem+env(safe-area-inset-bottom,0px))] left-[calc(1.5rem+env(safe-area-inset-left,0px))] z-30 h-28 w-28 rounded-full border border-parchment/15 bg-uva-navy/40 backdrop-blur-sm"
+        className="pointer-events-auto absolute bottom-[calc(2rem+env(safe-area-inset-bottom,0px))] left-[calc(1.5rem+env(safe-area-inset-left,0px))] z-30 h-28 w-28 rounded-full border border-border bg-surface-hud backdrop-blur-sm"
         style={{ touchAction: "none" }}
         onPointerDown={(e) => {
           stickId.current = e.pointerId;
@@ -85,7 +85,7 @@ export function TouchControls() {
         <div className="absolute inset-0 grid place-items-center">
           <div
             ref={knobRef}
-            className="h-12 w-12 rounded-full border border-parchment/30 bg-parchment/15 shadow-[0_4px_16px_rgb(0_0_0/0.4)]"
+            className="h-12 w-12 rounded-full border border-border-strong bg-foreground/15 shadow-hud"
           />
         </div>
       </div>
@@ -97,7 +97,7 @@ export function TouchControls() {
             type="button"
             aria-label={prompt.label}
             onPointerDown={() => send({ type: "interact" })}
-            className="touch-ctl chip grid h-14 w-14 place-items-center rounded-full border-uva-orange/60 text-uva-orange"
+            className="touch-ctl chip grid h-14 w-14 place-items-center rounded-full border-primary/60 text-primary"
           >
             <Hand className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -109,7 +109,7 @@ export function TouchControls() {
           onPointerUp={() => hold("jump", false)}
           onPointerCancel={() => hold("jump", false)}
           onPointerLeave={() => hold("jump", false)}
-          className="touch-ctl chip grid h-16 w-16 place-items-center rounded-full text-parchment"
+          className="touch-ctl chip grid h-16 w-16 place-items-center rounded-full text-foreground"
           style={{ touchAction: "none" }}
         >
           <ChevronsUp className="h-6 w-6" aria-hidden="true" />

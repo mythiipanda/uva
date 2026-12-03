@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import { motion } from "motion/react";
 import { useRef, type ReactNode } from "react";
+import { Button } from "@/components/motion/button";
 import { SPRING_PANEL } from "@/lib/ease";
 import { useFocusTrap } from "@/lib/hooks/use-focus-trap";
 import { cn } from "@/lib/utils";
@@ -41,7 +42,7 @@ export function PanelChrome({
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2 }}
       className={cn(
-        "pointer-events-auto absolute inset-0 z-40 flex items-stretch justify-center bg-uva-ink/60 p-3 sm:items-center sm:p-6",
+        "pointer-events-auto absolute inset-0 z-40 flex items-stretch justify-center bg-background/60 p-3 sm:items-center sm:p-6",
         "safe-pt safe-pb safe-pl safe-pr",
         className,
       )}
@@ -57,22 +58,23 @@ export function PanelChrome({
         exit={{ opacity: 0, y: 10, scale: 0.99 }}
         transition={SPRING_PANEL}
         className={cn(
-          "plaque-solid relative flex max-h-full w-full max-w-xl flex-col overflow-hidden rounded-2xl",
+          "plaque-solid relative flex max-h-full w-full max-w-xl flex-col overflow-hidden rounded-panel",
           panelClassName,
         )}
       >
         <header className="flex items-center justify-between gap-4 border-b border-border px-5 py-4 sm:px-6">
-          <h2 className="min-w-0 truncate text-xl font-semibold leading-tight text-parchment">
+          <h2 className="min-w-0 truncate font-display text-xl font-semibold leading-tight tracking-tight text-foreground">
             {title}
           </h2>
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="icon"
             onClick={onClose}
             aria-label={closeLabel}
-            className="press -mr-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-parchment-dim transition-colors hover:bg-white/6 hover:text-parchment focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-uva-orange"
+            className="-mr-1 shrink-0"
           >
             <X className="h-4 w-4" aria-hidden="true" />
-          </button>
+          </Button>
         </header>
         <div className="scroll-gutter min-h-0 flex-1 px-5 py-5 sm:px-7">{children}</div>
       </motion.div>

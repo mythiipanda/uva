@@ -134,7 +134,7 @@ type Entry =
   | { kind: "row"; key: string; item: CommandItem; index: number; size: number };
 
 const KEY =
-  "inline-flex h-5 min-w-5 items-center justify-center rounded-md border border-border px-1 font-sans text-[11px] text-muted-foreground";
+  "inline-flex h-5 min-w-5 items-center justify-center rounded-control border border-border px-1 font-sans text-xs text-muted-foreground";
 
 export function CommandPalette({
   items,
@@ -424,7 +424,7 @@ export function CommandPalette({
                 {...gate}
                 onKeyDown={onKeyDown}
                 className={cn(
-                  "pointer-events-auto flex w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-border bg-background shadow-[0_16px_48px_-12px_rgb(0_0_0/0.25)] outline-none",
+                  "pointer-events-auto flex w-full max-w-xl flex-col overflow-hidden rounded-panel border border-border bg-background shadow-panel outline-none",
                   className,
                 )}
               >
@@ -518,7 +518,7 @@ export function CommandPalette({
                               onMouseEnter={() => moveTo(it.id)}
                               onClick={() => select(it)}
                               className={cn(
-                                "absolute top-0 left-0 isolate flex w-full items-center gap-3 rounded-lg px-3 text-left text-sm transition-colors duration-150",
+                                "absolute top-0 left-0 isolate flex w-full items-center gap-3 rounded-control px-3 text-left text-sm transition-colors duration-150",
                                 isActive
                                   ? "text-foreground"
                                   : "text-muted-foreground",
@@ -528,7 +528,7 @@ export function CommandPalette({
                                 <motion.span
                                   layoutId="active"
                                   // A light tint of the text colour, not a gray fill.
-                                  className="absolute inset-0 z-0 rounded-lg bg-foreground/[0.06]"
+                                  className="absolute inset-0 z-0 rounded-control bg-foreground/6"
                                   transition={reduce ? { duration: 0 } : HIGHLIGHT}
                                 />
                               ) : null}
