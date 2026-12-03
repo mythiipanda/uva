@@ -4,10 +4,10 @@ import type { TerrainSampler } from "../terrain-sampler";
 
 export const BETA_BRIDGE_OSM_WAY_ID = 1282280413;
 export const BETA_BRIDGE_OSM_POLYGON: readonly Vec2[] = [
-  [134.9, 449.9],
-  [149.2, 443.1],
-  [140.6, 424.9],
-  [126.3, 431.7],
+  [134.9, -449.9],
+  [149.2, -443.1],
+  [140.6, -424.9],
+  [126.3, -431.7],
 ];
 
 export const BETA_BRIDGE_ROAD_CENTER_OFFSET = -1.25;
@@ -106,12 +106,12 @@ export function createBetaBridgeLayout(terrain?: TerrainSampler): BetaBridgeLayo
   const axis = majorAxis(footprint);
   let ux = axis.dirX;
   let uz = axis.dirZ;
-  if (uz < 0 || (Math.abs(uz) < 1e-8 && ux < 0)) {
+  if (uz > 0 || (Math.abs(uz) < 1e-8 && ux < 0)) {
     ux = -ux;
     uz = -uz;
   }
-  const vx = -uz;
-  const vz = ux;
+  const vx = uz;
+  const vz = -ux;
   const center = axis.center;
   const halfLength = axis.halfLength;
   const halfWidth = axis.halfWidth;
@@ -167,7 +167,7 @@ export function createBetaBridgeCollisionVolumes(layout: BetaBridgeLayout): Beta
   ];
   for (const side of [-1, 1] as const) {
     volumes.push({
-      id: `beta-bridge-parapet-${side < 0 ? "west" : "east"}`,
+      id: `beta-bridge-parapet-${side < 0 ? "east" : "west"}`,
       points: betaBridgeOrientedRing(
         layout,
         0,

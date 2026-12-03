@@ -21,14 +21,17 @@ describe("Beta Bridge OSM layout", () => {
   it("derives center, dimensions, and orientation from the OSM bridge ring", () => {
     const layout = createBetaBridgeLayout();
     expect(layout.center[0]).toBeCloseTo(137.75, 2);
-    expect(layout.center[1]).toBeCloseTo(437.4, 2);
+    expect(layout.center[1]).toBeCloseTo(-437.4, 2);
     expect(layout.length).toBeCloseTo(20.23, 1);
     expect(layout.width).toBeCloseTo(15.91, 1);
-    expect(edgeAngle(BETA_BRIDGE_OSM_POLYGON[0]!, BETA_BRIDGE_OSM_POLYGON[1]!)).toBeCloseTo(-25.44, 1);
-    expect(edgeAngle(BETA_BRIDGE_OSM_POLYGON[1]!, BETA_BRIDGE_OSM_POLYGON[2]!)).toBeCloseTo(-115.29, 1);
+    expect(edgeAngle(BETA_BRIDGE_OSM_POLYGON[0]!, BETA_BRIDGE_OSM_POLYGON[1]!)).toBeCloseTo(25.44, 1);
+    expect(edgeAngle(BETA_BRIDGE_OSM_POLYGON[1]!, BETA_BRIDGE_OSM_POLYGON[2]!)).toBeCloseTo(115.29, 1);
     expect(Math.hypot(layout.ux, layout.uz)).toBeCloseTo(1, 8);
     expect(Math.hypot(layout.vx, layout.vz)).toBeCloseTo(1, 8);
     expect(layout.ux * layout.vx + layout.uz * layout.vz).toBeCloseTo(0, 8);
+    expect(layout.ux).toBeGreaterThan(0);
+    expect(layout.uz).toBeLessThan(0);
+    expect(layout.yaw).toBeCloseTo(1.133, 2);
   });
 
   it("moves the visual center away from the stale landmark point", () => {
@@ -47,8 +50,8 @@ describe("Beta Bridge OSM layout", () => {
       expect(Math.abs(Math.abs(u) - layout.halfLength)).toBeLessThan(0.12);
       expect(Math.abs(Math.abs(v) - layout.halfWidth)).toBeLessThan(0.12);
     }
-    const northRoad = betaBridgeWorldToLocal(layout, 142.6, 445);
-    const southRoad = betaBridgeWorldToLocal(layout, 135.3, 428.7);
+    const northRoad = betaBridgeWorldToLocal(layout, 142.6, -445);
+    const southRoad = betaBridgeWorldToLocal(layout, 135.3, -428.7);
     expect(northRoad[0]).toBeGreaterThan(8);
     expect(southRoad[0]).toBeLessThan(-8);
     expect(Math.abs(northRoad[1] + 1.25)).toBeLessThan(0.35);
