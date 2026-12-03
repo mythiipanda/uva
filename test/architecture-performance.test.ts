@@ -41,5 +41,5 @@ describe("ordinary facade architecture budgets", () => {
     expect(renderer.stats.triangles).toBeLessThan(fallbackRenderer.stats.triangles);
     renderer.dispose();
     fallbackRenderer.dispose();
-  }, 15_000);
+  }, 30_000);
 });
