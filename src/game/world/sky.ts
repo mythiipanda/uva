@@ -375,6 +375,8 @@ export class SkyRig {
   }
 
   setShadowFocus(x: number, z: number): boolean {
+    this.dome.position.set(x, 0, z);
+    this.stars.position.set(x, 0, z);
     const shadowProfile = QUALITY_PROFILES[this.quality].shadows;
     const threshold = shadowProfile.extent * 0.36;
     const dx = x - this.shadowFocus.x;

@@ -4,6 +4,7 @@ import { createInputFrame } from "../src/game/input/types";
 import { createPlayerController } from "../src/game/player/PlayerController";
 import { createCollisionSystem } from "../src/game/world/collision";
 import { createTerrainSampler, measureTerrainPad } from "../src/game/world/terrain-sampler";
+import { createWorldRenderer } from "../src/game/world";
 import { markQuantizedHeightStorage } from "../src/game/world/terrain-height-storage";
 import { buildVegetation } from "../src/game/world/vegetation";
 import type { WorldSnapshot } from "../src/types/world";
@@ -96,6 +97,33 @@ describe("runtime terrain integration", () => {
     const pad = measureTerrainPad(sampler, world.buildings[0]!.footprint);
     expect(collision.raycastDown(3, 5, 30)).toBeCloseTo(pad.base + 8);
     collision.dispose();
+  });
+
+  it("keeps the sky dome camera-centric so off-center views cannot open polygonal background voids", () => {
+    const world = slopedWorld();
+    const renderer = createWorldRenderer(world, { quality: "high", shadows: false });
+    const cameraX = 500;
+    const cameraY = 1.55;
+    const cameraZ = 500;
+    renderer.update(0, "high", "autumn", { cameraX, cameraZ, resolutionScale: 1 });
+
+    let dome: THREE.Mesh | undefined;
+    renderer.group.traverse((object) => {
+      if (object instanceof THREE.Mesh && object.name === "sky-dome") dome = object;
+    });
+    expect(dome).toBeDefined();
+    expect(dome!.position.x).toBeCloseTo(cameraX, 5);
+    expect(dome!.position.z).toBeCloseTo(cameraZ, 5);
+
+    const positions = dome!.geometry.getAttribute("position") as THREE.BufferAttribute;
+    let farthest = 0;
+    const vertex = new THREE.Vector3();
+    for (let i = 0; i < positions.count; i += 1) {
+      vertex.fromBufferAttribute(positions, i).add(dome!.position);
+      farthest = Math.max(farthest, vertex.distanceTo(new THREE.Vector3(cameraX, cameraY, cameraZ)));
+    }
+    expect(farthest).toBeLessThan(900);
+    renderer.dispose();
   });
 
   it("preserves v1 no-terrain worlds as flat plane-zero worlds", () => {
