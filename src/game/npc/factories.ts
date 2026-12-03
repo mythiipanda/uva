@@ -48,9 +48,18 @@ type HumanAccessory = "none" | "mascot" | "heckler";
 
 interface HumanBuildOptions {
   detail: boolean;
-  mirrored: boolean;
+  gaitFrame: number;
   overrideColor?: number;
 }
+
+interface NpcVisualState {
+  detailMesh: THREE.Mesh | null;
+  visualHeading: number;
+  lastElapsed: number;
+}
+
+const GAIT_FRAME_COUNT = 4;
+const TAU = Math.PI * 2;
 
 const NPC_VERTEX_MATERIAL = new THREE.MeshStandardMaterial({
   vertexColors: true,
@@ -59,7 +68,9 @@ const NPC_VERTEX_MATERIAL = new THREE.MeshStandardMaterial({
 });
 NPC_VERTEX_MATERIAL.userData.sharedNpcAsset = true;
 
-const npcGeometryCache = new Map<string, THREE.BufferGeometry>();
+const npcSilhouetteGeometryCache = new Map<string, THREE.BufferGeometry>();
+const npcDetailGeometryCache = new Map<number, THREE.BufferGeometry>();
+const npcVisualStates = new WeakMap<THREE.Group, NpcVisualState>();
 
 function hashForId(id: string): number {
   let hash = 0;
@@ -74,11 +85,11 @@ function mutedSilhouetteColor(color: number): number {
 }
 
 function cachedGeometry(key: string, build: () => THREE.BufferGeometry): THREE.BufferGeometry {
-  const existing = npcGeometryCache.get(key);
+  const existing = npcSilhouetteGeometryCache.get(key);
   if (existing) return existing;
   const geometry = build();
   geometry.userData.sharedNpcAsset = true;
-  npcGeometryCache.set(key, geometry);
+  npcSilhouetteGeometryCache.set(key, geometry);
   return geometry;
 }
 
@@ -163,6 +174,50 @@ function humanAccessory(npc: NpcState): HumanAccessory {
   return "none";
 }
 
+function poseIndex(pose: HumanPose): number {
+  if (pose === "walking") return 1;
+  if (pose === "jogging") return 2;
+  if (pose === "sitting") return 3;
+  return 0;
+}
+
+function accessoryIndex(accessory: HumanAccessory): number {
+  if (accessory === "mascot") return 1;
+  if (accessory === "heckler") return 2;
+  return 0;
+}
+
+function strideActive(npc: NpcState): boolean {
+  const pose = humanPose(npc);
+  if (pose !== "walking" && pose !== "jogging") return false;
+  return npc.activity === "walking" || npc.activity === "jogging" || npc.activity === "wandering" || npc.activity === "fleeing";
+}
+
+function gaitRateScale(npc: NpcState): number {
+  return 0.8 + npc.speed * 0.45;
+}
+
+function gaitCycle(npc: NpcState): number {
+  const cycles = (npc.phase * gaitRateScale(npc)) / TAU;
+  return cycles - Math.floor(cycles);
+}
+
+function gaitFrame(cycle: number): number {
+  return Math.min(GAIT_FRAME_COUNT - 1, Math.floor(cycle * GAIT_FRAME_COUNT));
+}
+
+function gaitFrameForNpc(npc: NpcState): number {
+  return strideActive(npc) ? gaitFrame(gaitCycle(npc)) : 0;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function shortestAngleDelta(from: number, to: number): number {
+  return Math.atan2(Math.sin(to - from), Math.cos(to - from));
+}
+
 function humanPalette(npc: NpcState): HumanPalette & { variant: number } {
   const variant = hashForId(npc.id) % HUMAN_VARIANTS.length;
   const base = HUMAN_VARIANTS[variant] ?? HUMAN_VARIANTS[0]!;
@@ -190,11 +245,16 @@ function addStandingParts(
   options: HumanBuildOptions,
 ): void {
   const paint = (hex: number) => options.overrideColor ?? hex;
-  const mirror = options.mirrored ? -1 : 1;
-  const stride = (pose === "jogging" ? 0.085 : pose === "walking" ? 0.045 : 0) * mirror;
-  const legSwing = (pose === "jogging" ? 0.14 : pose === "walking" ? 0.07 : 0) * mirror;
+  const moving = pose === "walking" || pose === "jogging";
+  const cycle = moving ? (((options.gaitFrame % GAIT_FRAME_COUNT) + GAIT_FRAME_COUNT) % GAIT_FRAME_COUNT) / GAIT_FRAME_COUNT : 0;
+  const strideWave = moving ? Math.cos(cycle * TAU) : 0;
+  const liftWave = moving ? Math.sin(cycle * TAU) : 0;
+  const stride = (pose === "jogging" ? 0.15 : pose === "walking" ? 0.095 : 0) * strideWave;
+  const legSwing = (pose === "jogging" ? 0.3 : pose === "walking" ? 0.2 : 0) * strideWave;
   const armStride = stride * 0.85;
-  const footLift = pose === "jogging" ? 0.02 : pose === "walking" ? 0.01 : 0;
+  const lift = pose === "jogging" ? 0.045 : pose === "walking" ? 0.025 : 0;
+  const leftFootLift = Math.max(0, -liftWave) * lift;
+  const rightFootLift = Math.max(0, liftWave) * lift;
   const add = (
     geometry: THREE.BufferGeometry,
     hex: number,
@@ -209,10 +269,10 @@ function addStandingParts(
   };
 
   if (options.detail) {
-    add(box(0.18, 0.09, 0.29), palette.shoes, -0.11, 0.045 + footLift, 0.04 + stride, -legSwing);
-    add(box(0.18, 0.09, 0.29), palette.shoes, 0.11, 0.045 + footLift, 0.04 - stride, legSwing);
-    add(taperedBox(0.14, 0.17, 0.66, 0.15, 0.18), palette.pants, -0.11, 0.42 + footLift, stride, -legSwing);
-    add(taperedBox(0.14, 0.17, 0.66, 0.15, 0.18), palette.pants, 0.11, 0.42 + footLift, -stride, legSwing);
+    add(box(0.18, 0.09, 0.29), palette.shoes, -0.11, 0.045 + leftFootLift, 0.04 + stride);
+    add(box(0.18, 0.09, 0.29), palette.shoes, 0.11, 0.045 + rightFootLift, 0.04 - stride);
+    add(taperedBox(0.14, 0.17, 0.66, 0.15, 0.18), palette.pants, -0.11, 0.42 + leftFootLift * 0.45, stride, -legSwing);
+    add(taperedBox(0.14, 0.17, 0.66, 0.15, 0.18), palette.pants, 0.11, 0.42 + rightFootLift * 0.45, -stride, legSwing);
     add(box(0.42, 0.2, 0.24), palette.pants, 0, 0.8, 0);
     add(taperedBox(0.42, 0.5, 0.58, 0.23, 0.27), palette.shirt, 0, 1.16, 0);
     add(box(0.28, 0.07, 0.27), palette.accent, 0, 1.47, 0.005);
@@ -298,29 +358,38 @@ function buildHumanGeometry(pose: HumanPose, palette: HumanPalette, accessory: H
   return merged;
 }
 
-function detailGeometry(npc: NpcState): THREE.BufferGeometry {
-  const palette = humanPalette(npc);
+function detailGeometry(npc: NpcState, frame: number): THREE.BufferGeometry {
   const pose = humanPose(npc);
   const accessory = humanAccessory(npc);
-  const mirrored = hashForId(npc.id) % 2 === 1;
-  return cachedGeometry(`human-detail:${pose}:${accessory}:${palette.variant}:${mirrored ? "m" : "f"}`, () =>
-    buildHumanGeometry(pose, palette, accessory, { detail: true, mirrored }),
-  );
+  const variant = hashForId(npc.id) % HUMAN_VARIANTS.length;
+  const moving = pose === "walking" || pose === "jogging";
+  const resolvedFrame = moving ? frame : 0;
+  const key =
+    ((poseIndex(pose) * 3 + accessoryIndex(accessory)) * HUMAN_VARIANTS.length + variant) * GAIT_FRAME_COUNT +
+    resolvedFrame;
+  const existing = npcDetailGeometryCache.get(key);
+  if (existing) return existing;
+  const palette = humanPalette(npc);
+  const geometry = buildHumanGeometry(pose, palette, accessory, { detail: true, gaitFrame: resolvedFrame });
+  geometry.userData.sharedNpcAsset = true;
+  npcDetailGeometryCache.set(key, geometry);
+  return geometry;
 }
 
 function silhouetteGeometry(npc: NpcState): THREE.BufferGeometry {
   const palette = humanPalette(npc);
   const pose = humanPose(npc);
-  const mirrored = hashForId(npc.id) % 2 === 1;
   const color = mutedSilhouetteColor(palette.shirt);
-  return cachedGeometry(`human-silhouette:${pose}:${color}:${mirrored ? "m" : "f"}`, () =>
-    buildHumanGeometry(pose, palette, "none", { detail: false, mirrored, overrideColor: color }),
+  return cachedGeometry(`human-silhouette:${pose}:${color}`, () =>
+    buildHumanGeometry(pose, palette, "none", { detail: false, gaitFrame: 0, overrideColor: color }),
   );
 }
 
 function humanMesh(npc: NpcState): THREE.Mesh {
-  const mesh = new THREE.Mesh(detailGeometry(npc), NPC_VERTEX_MATERIAL);
+  const frame = gaitFrameForNpc(npc);
+  const mesh = new THREE.Mesh(detailGeometry(npc, frame), NPC_VERTEX_MATERIAL);
   mesh.name = "npc-human-detail";
+  mesh.userData.gaitFrame = frame;
   mesh.castShadow = true;
   return mesh;
 }
@@ -336,6 +405,34 @@ function attachSilhouette(group: THREE.Group, npc: NpcState): void {
   group.add(silhouette(npc));
 }
 
+export interface NpcVisualAssetStats {
+  detailGeometries: number;
+  silhouetteGeometries: number;
+  strideFrames: number;
+  estimatedAttributeBytes: number;
+}
+
+function estimatedGeometryAttributeBytes(geometry: THREE.BufferGeometry): number {
+  let bytes = 0;
+  for (const name of ["position", "normal", "color"]) {
+    const attribute = geometry.getAttribute(name);
+    if (attribute) bytes += attribute.count * attribute.itemSize * 4;
+  }
+  return bytes;
+}
+
+export function npcVisualAssetStats(): NpcVisualAssetStats {
+  let estimatedAttributeBytes = 0;
+  for (const geometry of npcDetailGeometryCache.values()) estimatedAttributeBytes += estimatedGeometryAttributeBytes(geometry);
+  for (const geometry of npcSilhouetteGeometryCache.values()) estimatedAttributeBytes += estimatedGeometryAttributeBytes(geometry);
+  return {
+    detailGeometries: npcDetailGeometryCache.size,
+    silhouetteGeometries: npcSilhouetteGeometryCache.size,
+    strideFrames: GAIT_FRAME_COUNT,
+    estimatedAttributeBytes,
+  };
+}
+
 /** Low-poly stand-in for an NPC; kind picks the silhouette and palette. */
 export function createNpcObject(npc: NpcState): THREE.Group {
   const group = new THREE.Group();
@@ -343,6 +440,7 @@ export function createNpcObject(npc: NpcState): THREE.Group {
   const detail = new THREE.Group();
   detail.name = "npc-detail";
   group.add(detail);
+  let detailMesh: THREE.Mesh | null = null;
 
   if (npc.kind === "shuttle") {
     const bus = new THREE.Mesh(
@@ -358,11 +456,12 @@ export function createNpcObject(npc: NpcState): THREE.Group {
     );
     stripe.position.y = 1.6;
     detail.add(stripe);
-    return group;
+  } else {
+    detailMesh = humanMesh(npc);
+    detail.add(detailMesh);
+    attachSilhouette(group, npc);
   }
-
-  detail.add(humanMesh(npc));
-  attachSilhouette(group, npc);
+  npcVisualStates.set(group, { detailMesh, visualHeading: Number.NaN, lastElapsed: Number.NaN });
   return group;
 }
 
@@ -377,29 +476,73 @@ export function createDiscObject(): THREE.Mesh {
 
 /** Copy simulation state into the mesh each frame. */
 export function syncNpcObject(group: THREE.Group, npc: NpcState, elapsedSeconds: number, groundY = 0, cameraDistance = 0): void {
+  let visual = npcVisualStates.get(group);
+  if (!visual) {
+    visual = { detailMesh: null, visualHeading: Number.NaN, lastElapsed: Number.NaN };
+    npcVisualStates.set(group, visual);
+  }
+
   group.position.set(npc.x, groundY, npc.z);
-  group.rotation.y = npc.heading;
   const lod = npcVisualLod(npc.kind, cameraDistance);
   group.visible = lod !== "hidden";
   const detail = group.getObjectByName("npc-detail");
   const far = group.getObjectByName("npc-silhouette");
   if (detail) detail.visible = lod === "detail";
   if (far) far.visible = lod === "silhouette";
-  if (
-    npc.kind === "walker" ||
-    npc.kind === "mascot" ||
-    npc.kind === "jogger" ||
-    npc.kind === "heckler"
-  ) {
-    group.position.y = groundY + Math.abs(Math.sin(npc.phase * 2 + elapsedSeconds)) * 0.06;
+
+  const rawDt = Number.isFinite(visual.lastElapsed) ? elapsedSeconds - visual.lastElapsed : 0;
+  const dt = clamp(rawDt, 0, 0.08);
+  visual.lastElapsed = elapsedSeconds;
+  let turnResidual = 0;
+  if (npc.kind === "shuttle" || npc.activity === "surrendering") {
+    visual.visualHeading = npc.heading;
+  } else if (!Number.isFinite(visual.visualHeading)) {
+    visual.visualHeading = npc.heading;
+  } else {
+    const delta = shortestAngleDelta(visual.visualHeading, npc.heading);
+    if (dt > 0) {
+      const appliedTurn = delta * (1 - Math.exp(-dt * 10));
+      visual.visualHeading += appliedTurn;
+      turnResidual = delta - appliedTurn;
+    }
   }
+
+  let bob = 0;
+  let lean = 0;
+  let sway = 0;
+  if (strideActive(npc)) {
+    const cycle = gaitCycle(npc);
+    const contactWave = Math.sin(cycle * TAU);
+    const jogging = humanPose(npc) === "jogging";
+    const speedCue = clamp((npc.speed - 1.2) / 2, 0, 1);
+    const bobAmount = jogging ? 0.032 + speedCue * 0.012 : 0.018 + speedCue * 0.008;
+    const swayAmount = jogging ? 0.018 + speedCue * 0.008 : 0.012 + speedCue * 0.006;
+    bob = bobAmount * contactWave * contactWave;
+    sway = Math.cos(cycle * TAU) * swayAmount;
+    lean = jogging ? 0.05 + speedCue * 0.018 : 0.022 + speedCue * 0.014;
+
+    const mesh = visual.detailMesh;
+    if (lod === "detail" && mesh) {
+      const frame = gaitFrame(cycle);
+      if (mesh.userData.gaitFrame !== frame) {
+        mesh.geometry = detailGeometry(npc, frame);
+        mesh.userData.gaitFrame = frame;
+      }
+    }
+  }
+  group.position.y = groundY + bob;
+  group.rotation.y = visual.visualHeading;
+
   if (npc.activity === "tagged") {
+    group.rotation.x = 0;
     group.rotation.z = 0.55;
   } else if (npc.activity === "surrendering") {
+    group.rotation.x = 0;
     group.rotation.y = npc.heading + npc.phase;
     group.rotation.z = Math.sin(npc.phase * 1.5) * 0.18;
   } else {
     group.scale.y = 1;
-    group.rotation.z = 0;
+    group.rotation.x = lean;
+    group.rotation.z = clamp(turnResidual * 0.08, -0.04, 0.04) + sway;
   }
 }
