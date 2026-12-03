@@ -60,7 +60,7 @@ const VIDEOBOARD_WIDTH = 38.1;
 const VIDEOBOARD_HEIGHT = 16.5;
 const VIDEOBOARD_REAR_FRAME = {
   faceV: 104.42,
-  braceV: 104.5,
+  braceV: 104.72,
   edgeU: 19.25,
   verticals: [-16, -8, 0, 8, 16],
   horizontals: [13.15, 17.85, 22.55],
@@ -71,6 +71,30 @@ const VIDEOBOARD_REAR_FRAME = {
   ],
   braceInnerU: 8,
   braceOuterU: 16,
+} as const;
+const VIDEOBOARD_REAR_CLADDING = {
+  faceV: 104.18,
+  ribV: 104.56,
+  panelEdges: [-18.82, -16, -12, -8, -4, 0, 4, 8, 12, 16, 18.82],
+  secondaryRibs: [-12, -4, 4, 12],
+  rows: [
+    [10.08, 12.92],
+    [13.38, 17.62],
+    [18.08, 22.32],
+    [22.78, 26.48],
+  ],
+  panel: 0x3c4751,
+  panelAlternate: 0x34404a,
+} as const;
+const VIDEOBOARD_UNDERCROFT_RAIL = {
+  centerU: 10.7,
+  width: 11.5,
+  v: 105.52,
+  baseY: 5.98,
+  capY: 6.8,
+  topY: 8.88,
+  midY: 7.72,
+  postOffsets: [-5.5, -2.75, 0, 2.75, 5.5],
 } as const;
 const HILL_ACCESS = {
   railV: 96.85,
@@ -600,6 +624,55 @@ function addVideoBoardSupportFrame(solid: GeometrySink): void {
   pushPlanBox(solid, FRAME, 0, 103.05, 9.1, 4.9, 9.55, 9.88, CONCRETE);
 }
 
+function addVideoBoardNorthConstruction(solid: GeometrySink): void {
+  const cladding = VIDEOBOARD_REAR_CLADDING;
+  for (let column = 0; column + 1 < cladding.panelEdges.length; column += 1) {
+    const left = cladding.panelEdges[column]!;
+    const right = cladding.panelEdges[column + 1]!;
+    const centerU = (left + right) / 2;
+    const width = right - left - 0.22;
+    for (const [rowIndex, [y0, y1]] of cladding.rows.entries()) {
+      pushPlanBox(
+        solid,
+        FRAME,
+        centerU,
+        cladding.faceV,
+        width,
+        0.16,
+        y0,
+        y1,
+        (column + rowIndex) % 2 === 0 ? cladding.panel : cladding.panelAlternate,
+      );
+    }
+  }
+  for (const u of cladding.secondaryRibs) {
+    pushPlanBox(solid, FRAME, u, cladding.ribV - 0.16, 0.18, 0.38, 10.0, 26.55, VIDEOBOARD_STEEL);
+  }
+
+  const rail = VIDEOBOARD_UNDERCROFT_RAIL;
+  for (const side of [-1, 1]) {
+    const centerU = side * rail.centerU;
+    pushPlanBox(solid, FRAME, centerU, rail.v, rail.width, 0.72, rail.baseY, 6.58, BRICK_DARK);
+    pushPlanBox(solid, FRAME, centerU, rail.v + 0.02, rail.width + 0.24, 0.86, 6.58, rail.capY, CONCRETE);
+    for (const offset of rail.postOffsets) {
+      pushPlanBox(solid, FRAME, centerU + offset, rail.v + 0.18, 0.14, 0.18, rail.capY, rail.topY, STEEL);
+    }
+    for (const y of [rail.midY, rail.topY]) {
+      pushBeam(FRAME, solid, side * 5.15, rail.v + 0.18, y, side * 16.25, rail.v + 0.18, y, 0.11, STEEL);
+    }
+  }
+
+  pushPlanBox(solid, FRAME, 0, 105.98, 6.7, 1.24, 5.96, 6.26, CONCRETE);
+  pushPlanBox(solid, FRAME, 0, 106.64, 6.25, 0.28, 6.26, 6.34, STONE);
+  for (const side of [-1, 1]) {
+    pushPlanBox(solid, FRAME, side * 2.18, 105.76, 0.58, 0.86, 6.08, 8.9, BRICK);
+  }
+  pushPlanBox(solid, FRAME, 0, 105.76, 5.0, 0.88, 8.52, 9.16, CONCRETE);
+  pushPlanBox(solid, FRAME, 0, 105.82, 5.18, 0.96, 9.16, 9.34, TRIM_WHITE);
+  pushPlanVerticalPanel(solid, 0, 105.5, 0.12, 6.46, 8.34, VIDEOBOARD_STEEL);
+  pushBeam(FRAME, solid, -1.25, 105.54, 7.35, 1.25, 105.54, 7.35, 0.08, VIDEOBOARD_STEEL);
+}
+
 function addVideoBoardCrownTruss(solid: GeometrySink): void {
   const u0 = -7.4;
   const u1 = 7.4;
@@ -640,16 +713,16 @@ function addVideoBoard(solid: GeometrySink, glazing: GeometrySink): void {
     pushPlanBox(solid, FRAME, side * 19.25, 101.12, 0.24, 0.24, displayBottom, displayTop, UVA_ORANGE);
   }
   const frame = VIDEOBOARD_REAR_FRAME;
-  pushPlanBox(solid, FRAME, 0, frame.faceV, 39.15, 0.34, displayTop + 0.02, displayTop + 0.38, VIDEOBOARD_STEEL);
-  pushPlanBox(solid, FRAME, 0, frame.faceV, 39.15, 0.34, displayBottom - 0.38, displayBottom - 0.02, VIDEOBOARD_STEEL);
+  pushPlanBox(solid, FRAME, 0, frame.faceV + 0.12, 39.15, 0.78, displayTop + 0.02, displayTop + 0.38, VIDEOBOARD_STEEL);
+  pushPlanBox(solid, FRAME, 0, frame.faceV + 0.12, 39.15, 0.78, displayBottom - 0.38, displayBottom - 0.02, VIDEOBOARD_STEEL);
   for (const side of [-1, 1]) {
-    pushPlanBox(solid, FRAME, side * frame.edgeU, frame.faceV, 0.36, 0.34, displayBottom - 0.25, displayTop + 0.25, VIDEOBOARD_STEEL);
+    pushPlanBox(solid, FRAME, side * frame.edgeU, frame.faceV + 0.12, 0.62, 0.82, displayBottom - 0.25, displayTop + 0.25, VIDEOBOARD_STEEL);
   }
   for (const u of frame.verticals) {
-    pushPlanBox(solid, FRAME, u, frame.faceV, 0.38, 0.36, 10.2, 26.3, VIDEOBOARD_STEEL);
+    pushPlanBox(solid, FRAME, u, VIDEOBOARD_REAR_CLADDING.ribV, 0.58, 0.86, 9.95, 26.6, VIDEOBOARD_STEEL);
   }
   for (const y of frame.horizontals) {
-    pushPlanBox(solid, FRAME, 0, frame.faceV, 38.6, 0.36, y, y + 0.3, VIDEOBOARD_STEEL);
+    pushPlanBox(solid, FRAME, 0, frame.faceV + 0.08, 38.6, 0.68, y, y + 0.3, VIDEOBOARD_STEEL);
   }
   for (const side of [-1, 1]) {
     const innerU = side * frame.braceInnerU;
@@ -661,6 +734,7 @@ function addVideoBoard(solid: GeometrySink, glazing: GeometrySink): void {
       pushBeam(FRAME, solid, u0, frame.braceV, y0 + 0.18, u1, frame.braceV, y1 - 0.18, 0.17, VIDEOBOARD_STEEL);
     }
   }
+  addVideoBoardNorthConstruction(solid);
   addVideoBoardSupportFrame(solid);
   addVideoBoardCrownTruss(solid);
 }
@@ -763,6 +837,10 @@ export function buildScottStadiumLandmark(
     centralBrickUndercroft: true,
     openVideoBoardRoofTruss: true,
     rearVideoBoardDiagonalBraces: VIDEOBOARD_REAR_FRAME.braceRows.length * 2,
+    rearVideoBoardCladdingPanels: (VIDEOBOARD_REAR_CLADDING.panelEdges.length - 1) * VIDEOBOARD_REAR_CLADDING.rows.length,
+    rearVideoBoardReliefRibs: VIDEOBOARD_REAR_FRAME.verticals.length + VIDEOBOARD_REAR_CLADDING.secondaryRibs.length + 2,
+    northVideoBoardUndercroftRailBays: 2,
+    recessedVideoBoardThreshold: true,
     brickLinedVideoBoardUndercroft: true,
     separatedBowlConcretePanels: true,
     videoBoardWidthMeters: VIDEOBOARD_WIDTH,

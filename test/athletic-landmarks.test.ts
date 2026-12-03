@@ -333,6 +333,10 @@ describe("athletic landmark reconstruction", () => {
       centralBrickUndercroft: true,
       openVideoBoardRoofTruss: true,
       rearVideoBoardDiagonalBraces: 6,
+      rearVideoBoardCladdingPanels: 40,
+      rearVideoBoardReliefRibs: 11,
+      northVideoBoardUndercroftRailBays: 2,
+      recessedVideoBoardThreshold: true,
       brickLinedVideoBoardUndercroft: true,
       separatedBowlConcretePanels: true,
       videoBoardWidthMeters: 38.1,
@@ -412,6 +416,31 @@ describe("athletic landmark reconstruction", () => {
     expect(rearGraphiteTriangles).toBeGreaterThan(0);
     expect(rearFrameTriangles).toBeGreaterThan(150);
     expect(rearBraceTriangles).toBeGreaterThan(20);
+
+    const rearCladdingPanelTriangles = [0x3c4751, 0x34404a].reduce(
+      (sum, hex) => sum + coloredTriangleCount(stadium, hex, (x, y, z) => {
+        const { u, v } = scottFrameUv(x, z);
+        return v > 103.7 && v < 104.4 && Math.abs(u) < 19.2 && y > 9.8 && y < 26.8;
+      }),
+      0,
+    );
+    const deepRearRibVertices = coloredVertexCount(stadium, 0x7c858e, (x, y, z) => {
+      const { v } = scottFrameUv(x, z);
+      return v > 104.8 && y > 9.8 && y < 27.0;
+    });
+    expect(rearCladdingPanelTriangles).toBe(400);
+    expect(deepRearRibVertices).toBeGreaterThan(30);
+
+    const undercroftRailTriangles = coloredTriangleCount(stadium, 0x646b73, (x, y, z) => {
+      const { u, v } = scottFrameUv(x, z);
+      return v > 105.1 && v < 106.1 && Math.abs(u) > 4.5 && Math.abs(u) < 17 && y > 6.6 && y < 9.1;
+    });
+    const thresholdConcreteTriangles = coloredTriangleCount(stadium, CONCRETE, (x, y, z) => {
+      const { u, v } = scottFrameUv(x, z);
+      return Math.abs(u) < 3.4 && v > 105.2 && v < 106.9 && y > 5.9 && y < 9.4;
+    });
+    expect(undercroftRailTriangles).toBeGreaterThan(100);
+    expect(thresholdConcreteTriangles).toBeGreaterThan(20);
 
     const wallPanelShadowTriangles = coloredTriangleCount(stadium, STONE, (x, y, z) => {
       const { v } = scottFrameUv(x, z);
