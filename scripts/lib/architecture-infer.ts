@@ -76,6 +76,31 @@ const MANUAL_OVERRIDES: readonly ArchitectureOverride[] = [
     note: "Monroe Hill residential portal fabric",
   },
   {
+    id: /^w339366929(?::\d+)?$/,
+    values: { typology: "classical-academic", opening: "punched", groundFloor: "punched", trim: "painted-white", roofline: "cornice", entrance: "recessed", floorPitch: 4.05, bayPitch: 3.2, windowWidth: 1.0, windowHeight: 1.55 },
+    note: "New Cabell Hall six-story brick classroom mass; custom landmark geometry supplies the glass north stair and south porch",
+  },
+  {
+    id: /^w44528133(?::\d+)?$/,
+    values: { typology: "classical-academic", opening: "punched", groundFloor: "punched", trim: "painted-white", roofline: "cornice", entrance: "portico", floorPitch: 3.65, bayPitch: 3.4, windowWidth: 1.05, windowHeight: 1.75 },
+    note: "Fralin/Bayly Museum simplified Neoclassical front with pedimented entrance bay, arch, and circular windows",
+  },
+  {
+    id: /^w44528512(?::\d+)?$/,
+    values: { typology: "classical-academic", opening: "punched-large", groundFloor: "punched", trim: "painted-white", roofline: "cornice", entrance: "recessed", floorPitch: 3.35, bayPitch: 5.6, windowWidth: 1.4, windowHeight: 2.2 },
+    note: "Memorial Gymnasium giant classical bay composition on the east facade",
+  },
+  {
+    id: /^w44528583(?::\d+)?$/,
+    values: { typology: "classical-academic", opening: "blank", groundFloor: "blank", trim: "painted-white", roofline: "cornice", entrance: "none" },
+    note: "McIntire Amphitheatre stage fabric is mostly blank open-air structure rather than ribbon-modern glazing",
+  },
+  {
+    id: /^w44528(?:211|561|636|358|089|648)(?::\d+)?$/,
+    values: { typology: "terrace-range", opening: "punched", groundFloor: "punched", trim: "painted-white", roofline: "eave", entrance: "recessed", floorPitch: 2.9, bayPitch: 2.45, windowWidth: 0.78, windowHeight: 1.34 },
+    note: "Hotels A-F low-scale range fabric around the academical core",
+  },
+  {
     id: /^w153041025(?::\d+)?$/,
     values: { typology: "classical-academic", opening: "punched", groundFloor: "punched", trim: "painted-white", roofline: "cornice", entrance: "recessed" },
     note: "Nau Hall classical academic edge",
@@ -198,8 +223,9 @@ function inferTypology(input: ArchitectureInferenceInput, metrics: FootprintMetr
   if (/monroe hill|brown college|hereford|munford|mccormick/.test(name)) return { typology: "residential-college", evidence: "inferred", context: true };
 
   const central = inRect(metrics, -260, 120, -380, 150);
+  const centralAcademic = inRect(metrics, -280, 140, -400, 470);
   const lawnEdge = inRect(metrics, -115, 90, -365, 90);
-  const campbellArts = inRect(metrics, -135, 45, 240, 440);
+  const campbellArts = inRect(metrics, -85, 15, -395, -315);
   const monroeNewcomb = inRect(metrics, -465, -185, -165, 190);
   const engineering = inRect(metrics, -780, -330, -570, -230);
 
@@ -209,7 +235,7 @@ function inferTypology(input: ArchitectureInferenceInput, metrics: FootprintMetr
     if (monroeNewcomb) return { typology: "georgian-revival", evidence: "inferred", context: true };
     if (lawnEdge && input.height <= 9.5 && metrics.aspect > 1.9) return { typology: "terrace-range", evidence: "inferred", context: true };
     if (lawnEdge && input.material === "brick" && input.roof !== "flat") return { typology: "jeffersonian", evidence: "inferred", context: true };
-    if (central) {
+    if (centralAcademic) {
       return {
         typology: input.roof === "flat" && input.material !== "brick" ? "postwar-modern" : "classical-academic",
         evidence: "inferred",

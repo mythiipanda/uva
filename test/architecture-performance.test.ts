@@ -4,8 +4,8 @@ import { createWorldRenderer } from "../src/game/world";
 import { decodeWorldPack } from "../src/game/world/pack";
 import { encodeWorldPack } from "../scripts/lib/world-pack";
 
-const ORDINARY_BUILDING_TRIANGLE_BUDGET = 1_152_000;
-const FACADE_DEPTH_BASELINE_MESH_OBJECTS = 2_140;
+const ORDINARY_BUILDING_TRIANGLE_BUDGET = 1_250_000;
+const FACADE_DEPTH_BASELINE_MESH_OBJECTS = 2_147;
 
 describe("ordinary building architecture budgets", () => {
   it("keeps packed v5 architecture metadata compact within the measured-terrain artifact", () => {
@@ -53,3 +53,4 @@ describe("ordinary building architecture budgets", () => {
     fallbackRenderer.dispose();
   }, 30_000);
 });
+

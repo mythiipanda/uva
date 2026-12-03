@@ -134,6 +134,71 @@ describe("ordinary building architecture inference", () => {
     expect(result.sourceFlags & ARCHITECTURE_SOURCE_CONTEXT).not.toBe(0);
   });
 
+  it("curates Central Grounds landmark facade grammar without inventing amphitheatre fenestration", () => {
+    const cases = [
+      ["w339366929", "classical-academic", "punched", "recessed"],
+      ["w44528133", "classical-academic", "punched", "portico"],
+      ["w44528512", "classical-academic", "punched-large", "recessed"],
+      ["w44528583", "classical-academic", "blank", "none"],
+    ] as const;
+    for (const [id, typology, opening, entrance] of cases) {
+      const result = inferBuildingArchitecture(input({
+        id,
+        tags: { building: "university" },
+        kind: "academic",
+        roof: "hipped",
+        material: "brick",
+        footprint: rect(-140, 335, 50, 35),
+      }));
+      expect(result.typology).toBe(typology);
+      expect(result.opening).toBe(opening);
+      expect(result.entrance).toBe(entrance);
+      expect(result.confidence).toBe("manual");
+      expect(result.sourceFlags & ARCHITECTURE_SOURCE_MANUAL).not.toBe(0);
+    }
+  });
+
+  it("treats Hotels A-F as low-scale terrace-range fabric", () => {
+    for (const id of ["w44528211", "w44528561", "w44528636", "w44528358", "w44528089", "w44528648"]) {
+      const result = inferBuildingArchitecture(input({
+        id,
+        tags: { building: "university" },
+        kind: "academic",
+        roof: "hipped",
+        material: "brick",
+        footprint: rect(-100, 80, 22, 13),
+        height: 6.5,
+      }));
+      expect(result.typology).toBe("terrace-range");
+      expect(result.opening).toBe("punched");
+      expect(result.roofline).toBe("eave");
+      expect(result.confidence).toBe("manual");
+    }
+  });
+
+  it("keeps South Lawn brick academic fabric classical instead of mislocating the Campbell arts precinct", () => {
+    const southLawn = inferBuildingArchitecture(input({
+      tags: { building: "university" },
+      kind: "academic",
+      roof: "hipped",
+      material: "brick",
+      footprint: rect(-35, 350, 34, 24),
+      height: 13,
+    }));
+    const nearButOutsideCampbellArts = inferBuildingArchitecture(input({
+      tags: { building: "university" },
+      kind: "academic",
+      roof: "hipped",
+      material: "brick",
+      footprint: rect(-44, -250, 30, 18),
+      height: 9,
+    }));
+
+    expect(southLawn.typology).toBe("classical-academic");
+    expect(southLawn.confidence).toBe("inferred");
+    expect(nearButOutsideCampbellArts.typology).not.toBe("postwar-modern");
+  });
+
   it("falls back conservatively for weakly tagged ordinary buildings", () => {
     const result = inferBuildingArchitecture(input({
       tags: { building: "yes" },

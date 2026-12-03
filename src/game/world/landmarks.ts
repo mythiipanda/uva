@@ -13,7 +13,7 @@ import {
 import type { WorldMaterials } from "../render/materials";
 import { polygonCentroid } from "./geo";
 import { mergeStaticGeometries } from "../render/merge";
-import { axisYaw, lawnAxis, pavilionSpecs, type PavilionSpec } from "./lawn";
+import { lawnAxis, pavilionSpecs, type PavilionSpec } from "./lawn";
 import { isCentralLawnColonnadeRoofMass } from "./lawn-section";
 import { buildRotundaLandmark } from "./landmarks/rotunda";
 import { buildBetaBridgeLandmark } from "./landmarks/beta-bridge";
@@ -25,6 +25,7 @@ import { buildRiceLandmark } from "./landmarks/rice";
 import { buildNewcombLandmark } from "./landmarks/newcomb";
 import { buildScottStadiumLandmark } from "./landmarks/scott-stadium";
 import { buildJPJArenaLandmark } from "./landmarks/jpj-arena";
+import { buildFralinMuseumLandmark, buildMcIntireAmphitheatreLandmark, buildMemorialGymnasiumLandmark, buildNewCabellLandmark } from "./landmarks/central-academic";
 import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
 
 export interface LandmarkKit {
@@ -130,6 +131,10 @@ const LANDMARK_BUILDERS: Record<string, LandmarkBuilder> = {
   rotunda: (g, _kit, pos, _b, world, materials, terrain) => buildRotundaLandmark(g, pos, world, materials, terrain),
   "the-lawn": (g, _kit, _pos, _b, world, materials, terrain) => buildLawnLandmark(g, world, materials, terrain),
   "old-cabell-hall": (g, _kit, pos, _b, world, materials) => buildCabellLandmark(g, pos, world, materials),
+  "new-cabell-hall": (g, _kit, pos, building, _world, materials, terrain) => buildNewCabellLandmark(g, pos, building, materials, terrain),
+  "fralin-museum": (g, _kit, pos, building, _world, materials, terrain) => buildFralinMuseumLandmark(g, pos, building, materials, terrain),
+  "memorial-gymnasium": (g, _kit, pos, building, _world, materials, terrain) => buildMemorialGymnasiumLandmark(g, pos, building, materials, terrain),
+  "mcintire-amphitheatre": (g, _kit, pos, building, _world, materials, terrain) => buildMcIntireAmphitheatreLandmark(g, pos, building, materials, terrain),
   "shannon-library": (g, _kit, pos, building, _world, materials, terrain) => buildShannonLandmark(g, pos, building, materials, terrain),
   "rice-hall": (g, _kit, pos, building, _world, materials, terrain) => buildRiceLandmark(g, pos, building, materials, terrain),
   "newcomb-hall": (g, _kit, pos, building, world, materials, terrain) => buildNewcombLandmark(g, pos, building, world, materials, terrain),

@@ -1,0 +1,131 @@
+import * as THREE from "three";
+import { describe, expect, it } from "vitest";
+import worldJson from "../public/data/world.json";
+import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
+import { createWorldMaterials } from "../src/game/render/materials";
+import { buildLandmarks } from "../src/game/world/landmarks";
+import type { WorldSnapshot } from "../src/types/world";
+
+const world = worldJson as unknown as WorldSnapshot;
+const targetLandmarks = ["new-cabell-hall", "fralin-museum", "memorial-gymnasium", "mcintire-amphitheatre"] as const;
+
+function meshCount(object: THREE.Object3D): number {
+  let count = 0;
+  object.traverse((child) => {
+    if (child instanceof THREE.Mesh) count += 1;
+  });
+  return count;
+}
+
+function triangleCount(object: THREE.Object3D): number {
+  let triangles = 0;
+  object.traverse((child) => {
+    if (child instanceof THREE.Mesh) {
+      triangles += (child.geometry.index ? child.geometry.index.count : child.geometry.getAttribute("position").count) / 3;
+    }
+  });
+  return Math.round(triangles);
+}
+
+function targetWorld(): WorldSnapshot {
+  const snapshot = emptyWorldSnapshot();
+  snapshot.buildings.push(...structuredClone(world.buildings.filter((building) => targetLandmarks.includes(building.landmarkId as never))));
+  snapshot.landmarks.push(...structuredClone(world.landmarks.filter((landmark) => targetLandmarks.includes(landmark.id as never))));
+  snapshot.lines.push(...structuredClone(world.lines));
+  snapshot.areas.push(...structuredClone(world.areas));
+  snapshot.points.push(...structuredClone(world.points));
+  snapshot.names.push(...world.names);
+  return snapshot;
+}
+
+describe("Central Grounds academic landmark reconstruction", () => {
+  it("consumes and reconstructs all four high-value Central Grounds landmark gaps", () => {
+    const materials = createWorldMaterials();
+    const result = buildLandmarks(targetWorld(), materials);
+    expect(result.consumedBuildingIds.has("w339366929")).toBe(true);
+    expect(result.consumedBuildingIds.has("w44528133")).toBe(true);
+    expect(result.consumedBuildingIds.has("w44528512")).toBe(true);
+    expect(result.consumedBuildingIds.has("w44528583")).toBe(true);
+
+    const newCabell = result.group.getObjectByName("landmark-new-cabell-hall")!;
+    const fralin = result.group.getObjectByName("landmark-fralin-museum")!;
+    const memorialGym = result.group.getObjectByName("landmark-memorial-gymnasium")!;
+    const mcintire = result.group.getObjectByName("landmark-mcintire-amphitheatre")!;
+    expect(newCabell).toBeTruthy();
+    expect(fralin).toBeTruthy();
+    expect(memorialGym).toBeTruthy();
+    expect(mcintire).toBeTruthy();
+    expect(meshCount(newCabell)).toBe(2);
+    expect(meshCount(fralin)).toBe(2);
+    expect(meshCount(memorialGym)).toBe(2);
+    expect(meshCount(mcintire)).toBe(1);
+    expect(triangleCount(newCabell)).toBeGreaterThan(1200);
+    expect(triangleCount(newCabell)).toBeLessThan(2200);
+    expect(triangleCount(fralin)).toBeGreaterThan(500);
+    expect(triangleCount(fralin)).toBeLessThan(1200);
+    expect(triangleCount(memorialGym)).toBeGreaterThan(700);
+    expect(triangleCount(memorialGym)).toBeLessThan(1500);
+    expect(triangleCount(mcintire)).toBeGreaterThan(180);
+    expect(triangleCount(mcintire)).toBeLessThan(500);
+    materials.dispose();
+  });
+
+  it("records evidence-aware feature semantics and refuses measured-fidelity claims", () => {
+    const materials = createWorldMaterials();
+    const result = buildLandmarks(targetWorld(), materials);
+    const newCabell = result.group.getObjectByName("landmark-new-cabell-hall")!;
+    const fralin = result.group.getObjectByName("landmark-fralin-museum")!;
+    const memorialGym = result.group.getObjectByName("landmark-memorial-gymnasium")!;
+    const mcintire = result.group.getObjectByName("landmark-mcintire-amphitheatre")!;
+
+    expect(newCabell.userData.features).toMatchObject({
+      sixStoryBrickClassroomMass: true,
+      northGlassCentralStair: true,
+      southEntryPorch: true,
+      southTopFloorTerraces: 2,
+      westCourtyardExteriorStair: true,
+      measuredFacade: false,
+    });
+    expect(fralin.userData.features).toMatchObject({
+      neoclassicalEastFront: true,
+      hippedSlateRoof: true,
+      pedimentedEntranceBay: true,
+      archedEntranceSurround: true,
+      circularWindows: 3,
+      measuredFacade: false,
+    });
+    expect(memorialGym.userData.features).toMatchObject({
+      eastNamelessFieldFacade: true,
+      giantEngagedColumnBays: 5,
+      archedWindows: 5,
+      pedimentedBays: 5,
+      wingSashWindows: 12,
+      slateRoofscape: true,
+      measuredFacade: false,
+    });
+    expect(mcintire.userData.features).toMatchObject({
+      classicalSkeneWall: true,
+      steppedSkeneEndPavilions: 2,
+      stageFacingRecessedPanels: 8,
+      blankOpenAirStageStructure: true,
+      inventedFenestration: false,
+      measuredFacade: false,
+    });
+    for (const object of [newCabell, fralin, memorialGym, mcintire]) {
+      expect(object.userData.evidenceQuality).toBe("curated-public-evidence-inferred-dimensions");
+      expect(object.userData.evidenceSources.length).toBeGreaterThan(0);
+    }
+    materials.dispose();
+  });
+
+  it("bakes curated target metadata and keeps McIntire blank rather than ribbon-modern", () => {
+    const byId = new Map(world.buildings.map((building) => [building.id, building]));
+    expect(byId.get("w339366929")?.architecture).toMatchObject({ typology: "classical-academic", confidence: "manual", opening: "punched" });
+    expect(byId.get("w44528133")?.architecture).toMatchObject({ typology: "classical-academic", confidence: "manual", entrance: "portico" });
+    expect(byId.get("w44528512")?.architecture).toMatchObject({ typology: "classical-academic", confidence: "manual", opening: "punched-large" });
+    expect(byId.get("w44528583")?.architecture).toMatchObject({ typology: "classical-academic", confidence: "manual", opening: "blank", entrance: "none" });
+    for (const id of ["w44528211", "w44528561", "w44528636", "w44528358", "w44528089", "w44528648"]) {
+      expect(byId.get(id)?.architecture).toMatchObject({ typology: "terrace-range", confidence: "manual" });
+    }
+  });
+});
