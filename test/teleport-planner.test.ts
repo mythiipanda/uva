@@ -6,6 +6,7 @@ import { createViewOccluderIndex, MATERIAL_CENTRAL_VIEW_SEVERITY } from "../src/
 import { pointInPolygon, polygonDistance } from "../src/game/world/geo";
 import { lawnAxis, pavilionSpecs } from "../src/game/world/lawn";
 import { ATHLETIC_FRONTAGE_HINTS } from "../src/game/world/landmarks/athletic";
+import { BETA_BRIDGE_ROAD_CENTER_OFFSET, betaBridgeWorldToLocal, createBetaBridgeLayout } from "../src/game/world/landmarks/beta-bridge-layout";
 import { shannonFrontDirection } from "../src/game/world/shannon-orientation";
 import { createTerrainSampler, measureTerrainPad } from "../src/game/world/terrain-sampler";
 import { DEFAULT_TUNING } from "../src/game/player/movement";
@@ -259,6 +260,58 @@ describe("teleport planner", () => {
     expect(destination).not.toBeNull();
     expect(destination!.arrivalOffset).toBeGreaterThan(2);
     expect(destination!.arrivalOffset).toBeLessThan(20);
+  });
+
+  it("keeps the Rotunda arrival clear of dominant foreground canopy", () => {
+    const collision = createCollisionSystem(world);
+    const planner = createTeleportPlanner(world, collision);
+    const destination = planner.destinationFor("rotunda", 0);
+
+    expect(destination).not.toBeNull();
+    if (!destination) return;
+    const canopy = createViewOccluderIndex(world).assessCanopyComposition(destination.x, destination.z, destination.aimX, destination.aimZ);
+    expect(canopy.totalSeverity).toBeLessThan(0.4);
+    expect(canopy.maxSeverity).toBeLessThan(0.3);
+  });
+
+  it("aims Newcomb's arrival at its mapped entrance cluster", () => {
+    const collision = createCollisionSystem(world);
+    const planner = createTeleportPlanner(world, collision);
+    const landmark = world.landmarks.find((item) => item.id === "newcomb-hall");
+    const destination = planner.destinationFor("newcomb-hall", 0);
+
+    expect(landmark).toBeDefined();
+    expect(destination).not.toBeNull();
+    if (!landmark || !destination) return;
+    const nearestEntrance = Math.min(...world.points
+      .filter((point) => point.kind === "entrance")
+      .filter((point) => Math.hypot(point.position[0] - landmark.position[0], point.position[1] - landmark.position[1]) < 40)
+      .map((point) => Math.hypot(point.position[0] - destination.aimX, point.position[1] - destination.aimZ)));
+    expect(nearestEntrance).toBeLessThan(5);
+  });
+
+  it("uses a lateral Beta Bridge approach instead of the road centerline", () => {
+    const collision = createCollisionSystem(world);
+    const planner = createTeleportPlanner(world, collision);
+    const destination = planner.destinationFor("beta-bridge", 0);
+
+    expect(destination).not.toBeNull();
+    if (!destination) return;
+    const layout = createBetaBridgeLayout(createTerrainSampler(world.terrain));
+    const [, localV] = betaBridgeWorldToLocal(layout, destination.x, destination.z);
+    expect(Math.abs(localV - BETA_BRIDGE_ROAD_CENTER_OFFSET)).toBeGreaterThan(3);
+  });
+
+  it("keeps Scott Stadium's arrival clear of the video-board foreground massing", () => {
+    const collision = createCollisionSystem(world);
+    const planner = createTeleportPlanner(world, collision);
+    const destination = planner.destinationFor("scott-stadium", 0);
+    const videoBoard = world.buildings.find((building) => building.id === "w339411151");
+
+    expect(destination).not.toBeNull();
+    expect(videoBoard).toBeDefined();
+    if (!destination || !videoBoard) return;
+    expect(polygonDistance(destination.x, destination.z, videoBoard.footprint, videoBoard.holes ?? [])).toBeGreaterThan(40);
   });
 
   it("resolves arrivals on sloped terrain around elevated building pads and skirts", () => {

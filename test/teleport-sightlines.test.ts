@@ -81,6 +81,23 @@ describe("teleport sightline occluders", () => {
     expect(outsideAssessment.maxSeverity).toBe(0);
   });
 
+  it("measures canopy foreground width separately from narrow trunk occlusion", () => {
+    const world = emptyWorldSnapshot();
+    world.points.push({ id: "edge-canopy", position: [8, 3], kind: "tree" });
+    const index = createViewOccluderIndex(world);
+    const trunkAssessment = index.assessSightline(0, 0, 20, 0);
+    const canopyAssessment = index.assessCanopyComposition(0, 0, 20, 0);
+
+    expect(trunkAssessment.occluders).toEqual([]);
+    expect(canopyAssessment.maxSeverity).toBeGreaterThan(0.8);
+    expect(canopyAssessment.occluders[0]?.visualWidthDegrees).toBeGreaterThan(10);
+
+    const distantWorld = emptyWorldSnapshot();
+    distantWorld.points.push({ id: "distant-canopy", position: [30, 11.25], kind: "tree" });
+    const distantAssessment = createViewOccluderIndex(distantWorld).assessCanopyComposition(0, 0, 40, 0);
+    expect(distantAssessment.maxSeverity).toBeLessThan(0.2);
+  });
+
   it("ignores trees behind the viewer and beyond the near field", () => {
     const world = emptyWorldSnapshot();
     world.points.push(

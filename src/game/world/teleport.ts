@@ -76,6 +76,7 @@ interface TargetMassing {
   halfExtent: number;
   maxRadius: number;
   visualStandoff: number;
+  minimumClearance: number;
   visual: boolean;
 }
 
@@ -107,6 +108,13 @@ const MASSING_CELL_SIZE = 64;
 const WALK_QUERY_RADIUS = 9;
 const RING_RADII = [3, 5, 7, 9, 12, 15, 18, 22, 26, 31, 36, 42, 50, 60, 75, 90, 110, 130, 155, 180, 210, 240];
 const CENTRAL_VIEW_SCORE_PENALTY = 35;
+const CANOPY_COMPOSITION_SCORE_PENALTY = 25;
+const FOREGROUND_MASSING_SCORE_PENALTY = 24;
+const ROAD_FOREGROUND_SCORE_PENALTY = 16;
+const FOREGROUND_COMPOSITION_HALF_ANGLE = 32 * Math.PI / 180;
+const FOREGROUND_MASSING_RANGE = 42;
+const FOREGROUND_MASSING_WIDTH_REFERENCE_ANGLE = 22 * Math.PI / 180;
+const ROAD_FOREGROUND_SAMPLE_DISTANCES = [2, 4, 6, 9, 12, 16, 20];
 const NON_VISUAL_MASSING = new Set(["beta-bridge"]);
 const SUPPLEMENTAL_FRONTAGE_HINTS: Record<string, readonly AthleticFrontageHint[]> = {
   "davenport-field": [
@@ -206,7 +214,9 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
   const axis = lawnAxis(world);
   const pavilions = new Map(axis ? pavilionSpecs(world, axis).map((spec) => [spec.id, spec]) : []);
   const buildingsByLandmark = new Map<string, WorldBuilding>();
+  const buildingsById = new Map<string, WorldBuilding>();
   for (const building of world.buildings) {
+    buildingsById.set(building.id, building);
     if (building.landmarkId) buildingsByLandmark.set(building.landmarkId, building);
   }
   const walkGrid = new Map<string, WalkSegment[]>();
@@ -335,7 +345,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     return assessmentCache.get(key) ?? null;
   };
 
-  const walkwayInfo = (x: number, z: number, queryRadius = WALK_QUERY_RADIUS): { distance: number; road: boolean } => {
+  const walkwayInfo = (x: number, z: number, queryRadius = WALK_QUERY_RADIUS, roadOnly = false): { distance: number; road: boolean } => {
     let best = Infinity;
     let road = false;
     walkStamp += 1;
@@ -350,6 +360,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
         for (const segment of bucket) {
           if (segment.stamp === walkStamp) continue;
           segment.stamp = walkStamp;
+          if (roadOnly && !segment.road) continue;
           const close = closestPointOnSegment(x, z, segment.ax, segment.az, segment.bx, segment.bz);
           const distance = Math.max(0, Math.sqrt(close.d2) - segment.width / 2);
           if (distance < best) {
@@ -398,6 +409,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
         halfExtent,
         maxRadius,
         visualStandoff: visual ? visualStandoffFor(height) : 0,
+        minimumClearance: visual ? 0 : 5,
         visual,
       };
     }
@@ -461,17 +473,20 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
 
     if (landmarkId === "beta-bridge" && betaLayout) {
       for (const side of [-1, 1] as const) {
-        const [x, z] = betaBridgeLocalToWorld(betaLayout, side * (betaLayout.halfLength + 2), BETA_BRIDGE_ROAD_CENTER_OFFSET);
-        const dx = x - targetX;
-        const dz = z - targetZ;
-        hints.push({
-          x,
-          z,
-          angle: Math.atan2(dz, dx),
-          distance: Math.hypot(dx, dz),
-          synthetic: true,
-          priority: 10,
-        });
+        for (const lateralSide of [-1, 1] as const) {
+          const lateralOffset = BETA_BRIDGE_ROAD_CENTER_OFFSET + lateralSide * betaLayout.halfWidth * 0.55;
+          const [x, z] = betaBridgeLocalToWorld(betaLayout, side * (betaLayout.halfLength + 2), lateralOffset);
+          const dx = x - targetX;
+          const dz = z - targetZ;
+          hints.push({
+            x,
+            z,
+            angle: Math.atan2(dz, dx),
+            distance: Math.hypot(dx, dz),
+            synthetic: true,
+            priority: 10,
+          });
+        }
       }
     }
 
@@ -543,6 +558,107 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     return encroachment * encroachment * 1.5;
   };
 
+  const forwardMassingOverlapWidth = (x: number, z: number, ux: number, uz: number, points: readonly Vec2[]): number => {
+    const minimumAlong = 0.5;
+    let minimumAngle = Infinity;
+    let maximumAngle = -Infinity;
+    const projected = points.map((point) => {
+      const dx = point[0] - x;
+      const dz = point[1] - z;
+      return { along: dx * ux + dz * uz, lateral: dx * uz - dz * ux };
+    });
+    const include = (along: number, lateral: number): void => {
+      const angle = Math.atan2(lateral, along);
+      minimumAngle = Math.min(minimumAngle, angle);
+      maximumAngle = Math.max(maximumAngle, angle);
+    };
+    for (const point of projected) {
+      if (point.along > minimumAlong) include(point.along, point.lateral);
+    }
+    for (let i = 0; i < projected.length; i += 1) {
+      const a = projected[i]!;
+      const b = projected[(i + 1) % projected.length]!;
+      if ((a.along > minimumAlong) === (b.along > minimumAlong)) continue;
+      const t = (minimumAlong - a.along) / (b.along - a.along);
+      include(minimumAlong, a.lateral + (b.lateral - a.lateral) * t);
+    }
+    if (!Number.isFinite(minimumAngle) || !Number.isFinite(maximumAngle)) return 0;
+    return Math.max(0, Math.min(maximumAngle, FOREGROUND_COMPOSITION_HALF_ANGLE) - Math.max(minimumAngle, -FOREGROUND_COMPOSITION_HALF_ANGLE));
+  };
+
+  const foregroundMassingSeverity = (
+    x: number,
+    z: number,
+    groundY: number,
+    aimX: number,
+    aimZ: number,
+    targetMassing: TargetMassing | null,
+    landmarkId: string,
+  ): number => {
+    const viewX = aimX - x;
+    const viewZ = aimZ - z;
+    const viewDistance = Math.hypot(viewX, viewZ);
+    if (viewDistance < 1) return 0;
+    const ux = viewX / viewDistance;
+    const uz = viewZ / viewDistance;
+    const targetClearance = targetMassing ? Math.max(1, targetMassingDistance(targetMassing, x, z)) : Infinity;
+    const eyeY = groundY + ARRIVAL_FIRST_PERSON_EYE_HEIGHT;
+    let totalSeverity = 0;
+    let maxSeverity = 0;
+
+    for (const volume of massingVolumesNear(x, z, FOREGROUND_MASSING_RANGE)) {
+      if (volume.landmarkId === landmarkId || targetMassing?.shapes.includes(volume)) continue;
+      const broadDistance = Math.hypot(x - volume.cx, z - volume.cz) - volume.radius;
+      if (broadDistance > FOREGROUND_MASSING_RANGE) continue;
+      const clearance = polygonDistance(x, z, volume.points, volume.holes);
+      if (clearance > FOREGROUND_MASSING_RANGE) continue;
+      const overlapWidth = forwardMassingOverlapWidth(x, z, ux, uz, volume.points);
+      if (overlapWidth < 1.5 * Math.PI / 180) continue;
+      const widthFactor = clamp(overlapWidth / FOREGROUND_MASSING_WIDTH_REFERENCE_ANGLE, 0, 1.45);
+      const topElevation = Math.atan((volume.topY - eyeY) / Math.max(1, clearance));
+      const verticalFactor = clamp((topElevation + 4 * Math.PI / 180) / (24 * Math.PI / 180), 0.28, 1.15);
+      const depthFactor = Number.isFinite(targetClearance)
+        ? clamp(1.2 - clearance / (targetClearance * 1.15), 0.2, 1)
+        : clamp(1 - clearance / FOREGROUND_MASSING_RANGE, 0.2, 1);
+      const proximityFactor = clamp(1.05 - clearance / FOREGROUND_MASSING_RANGE, 0.25, 1);
+      const building = volume.source === "building" ? buildingsById.get(volume.id.slice("building:".length)) : undefined;
+      const architecture = building?.architecture;
+      const serviceLike = architecture && (
+        architecture.opening === "blank" ||
+        architecture.opening === "sparse" ||
+        architecture.groundFloor === "blank" ||
+        architecture.groundFloor === "service" ||
+        architecture.groundFloor === "garage-open" ||
+        architecture.entrance === "service"
+      );
+      if (!serviceLike) continue;
+      const severity = widthFactor * Math.max(verticalFactor, 0.45) * Math.max(depthFactor, proximityFactor * 0.75);
+      totalSeverity += severity;
+      maxSeverity = Math.max(maxSeverity, severity);
+    }
+    if (maxSeverity === 0) return 0;
+    return Math.min(1.6, maxSeverity + (totalSeverity - maxSeverity) * 0.35);
+  };
+
+  const roadForegroundSeverity = (x: number, z: number, aimX: number, aimZ: number): number => {
+    const viewX = aimX - x;
+    const viewZ = aimZ - z;
+    const viewDistance = Math.hypot(viewX, viewZ);
+    if (viewDistance < 1) return 0;
+    const ux = viewX / viewDistance;
+    const uz = viewZ / viewDistance;
+    let roadWeight = 0;
+    let totalWeight = 0;
+    for (const sampleDistance of ROAD_FOREGROUND_SAMPLE_DISTANCES) {
+      if (sampleDistance > viewDistance + 1) continue;
+      const weight = 1 / (1 + sampleDistance / 8);
+      totalWeight += weight;
+      const sample = walkwayInfo(x + ux * sampleDistance, z + uz * sampleDistance, 5, true);
+      roadWeight += weight * clamp(1 - sample.distance / 1.5, 0, 1);
+    }
+    return totalWeight === 0 ? 0 : roadWeight / totalWeight;
+  };
+
   const scoreCandidate = (
     candidate: Candidate,
     targetX: number,
@@ -552,6 +668,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     primaryDirection: DirectionPreference | null,
     centralViewSeverity: number,
     framingPenalty: number,
+    compositionPenalty: number,
   ): number => {
     const distance = Math.hypot(candidate.x - targetX, candidate.z - targetZ);
     const walkwayQueryRadius = targetMassing?.visual ? clamp(12 + targetMassing.halfExtent * 0.35, 14, 48) : WALK_QUERY_RADIUS;
@@ -566,16 +683,17 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     let score = distance + areaPenalty(candidate.x, candidate.z) + nearbyMassingPenalty(candidate.x, candidate.z, targetMassing) + circulationPenalty - walkwayBonus - entrancePreference(candidate.x, candidate.z, targetX, targetZ, hints) - candidate.preferenceBonus;
     score += centralViewSeverity * CENTRAL_VIEW_SCORE_PENALTY;
     score += framingPenalty;
-    if (targetMassing?.visual) {
+    score += compositionPenalty;
+    if (targetMassing) {
       const clearance = targetMassingDistance(targetMassing, candidate.x, candidate.z);
-      const desired = targetMassing.visualStandoff;
+      const desired = targetMassing.visual ? targetMassing.visualStandoff : targetMassing.minimumClearance;
       const shortfall = desired - clearance;
       if (shortfall > 0) {
-        score += shortfall * clamp(5 + desired / 2.5, 6, 12);
-      } else {
+        score += shortfall * (targetMassing.visual ? clamp(5 + desired / 2.5, 6, 12) : 3.5);
+      } else if (targetMassing.visual) {
         score += Math.min(8, -shortfall * 0.18);
       }
-      if (primaryDirection && distance > 2) {
+      if (targetMassing.visual && primaryDirection && distance > 2) {
         const candidateAngle = Math.atan2(candidate.z - targetZ, candidate.x - targetX);
         score += (angularDifference(candidateAngle, primaryDirection.angle) / Math.PI) * primaryDirection.weight;
       }
@@ -700,6 +818,40 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     return [targetX + Math.cos(aimAngle) * facadeRadius, targetZ + Math.sin(aimAngle) * facadeRadius];
   };
 
+  const entranceAimFor = (
+    x: number,
+    z: number,
+    targetX: number,
+    targetZ: number,
+    targetMassing: TargetMassing | null,
+    hints: readonly EntranceHint[],
+    baseAimX: number,
+    baseAimZ: number,
+  ): Vec2 => {
+    if (!targetMassing?.visual) return [baseAimX, baseAimZ];
+    const candidateAngle = Math.atan2(z - targetZ, x - targetX);
+    const aligned = hints.filter((hint) => !hint.synthetic && angularDifference(candidateAngle, hint.angle) < 0.55);
+    if (aligned.length === 0) return [baseAimX, baseAimZ];
+    let nearest: EntranceHint | null = null;
+    let nearestDistance = Infinity;
+    for (const hint of aligned) {
+      const distance = Math.hypot(hint.x - baseAimX, hint.z - baseAimZ);
+      if (distance < nearestDistance) {
+        nearest = hint;
+        nearestDistance = distance;
+      }
+    }
+    if (!nearest || nearestDistance > 18) return [baseAimX, baseAimZ];
+    const cluster = aligned.filter((hint) => Math.hypot(hint.x - nearest!.x, hint.z - nearest!.z) <= 8);
+    let aimX = 0;
+    let aimZ = 0;
+    for (const hint of cluster) {
+      aimX += hint.x;
+      aimZ += hint.z;
+    }
+    return [aimX / cluster.length, aimZ / cluster.length];
+  };
+
   const centralViewSeverityFor = (
     x: number,
     z: number,
@@ -791,13 +943,27 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     for (const candidate of candidates) {
       const assessment = assess(candidate.x, candidate.z);
       if (!assessment) continue;
-      const [candidateAimX, candidateAimZ] = aimPointFor(candidate.x, candidate.z, targetX, targetZ, targetMassing);
+      const [baseAimX, baseAimZ] = aimPointFor(candidate.x, candidate.z, targetX, targetZ, targetMassing);
+      const [candidateAimX, candidateAimZ] = entranceAimFor(candidate.x, candidate.z, targetX, targetZ, targetMassing, hints, baseAimX, baseAimZ);
       const centralViewSeverity = centralViewSeverityFor(candidate.x, candidate.z, targetX, targetZ, candidateAimX, candidateAimZ);
       const framing = targetMassing?.visual
         ? measureArrivalFraming(candidate.x, candidate.z, assessment.groundY, candidateAimX, candidateAimZ, targetMassing.shapes)
         : null;
       const framingPenalty = framing ? arrivalFramingPenalty(framing) : 0;
-      const score = scoreCandidate(candidate, targetX, targetZ, hints, targetMassing, primaryDirection, centralViewSeverity, framingPenalty);
+      const canopySeverity = targetMassing?.visual && targetMassing.visualStandoff >= 35
+        ? viewOccluders.assessCanopyComposition(candidate.x, candidate.z, candidateAimX, candidateAimZ).totalSeverity
+        : 0;
+      const massingSeverity = targetMassing?.visual && athleticFrontageFor(landmarkId).length > 0
+        ? foregroundMassingSeverity(candidate.x, candidate.z, assessment.groundY, candidateAimX, candidateAimZ, targetMassing, landmarkId)
+        : 0;
+      const roadSeverity = targetMassing && !targetMassing.visual
+        ? roadForegroundSeverity(candidate.x, candidate.z, candidateAimX, candidateAimZ)
+        : 0;
+      const compositionPenalty =
+        canopySeverity * CANOPY_COMPOSITION_SCORE_PENALTY +
+        massingSeverity * FOREGROUND_MASSING_SCORE_PENALTY +
+        roadSeverity * ROAD_FOREGROUND_SCORE_PENALTY;
+      const score = scoreCandidate(candidate, targetX, targetZ, hints, targetMassing, primaryDirection, centralViewSeverity, framingPenalty, compositionPenalty);
       if (score < bestScore) {
         best = candidate;
         bestScore = score;
@@ -805,7 +971,8 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
       }
     }
     if (!best || !bestAssessment) return null;
-    const [aimX, aimZ] = aimPointFor(best.x, best.z, targetX, targetZ, targetMassing);
+    const [baseAimX, baseAimZ] = aimPointFor(best.x, best.z, targetX, targetZ, targetMassing);
+    const [aimX, aimZ] = entranceAimFor(best.x, best.z, targetX, targetZ, targetMassing, hints, baseAimX, baseAimZ);
     return { x: best.x, z: best.z, groundY: bestAssessment.groundY, aimX, aimZ };
   };
 

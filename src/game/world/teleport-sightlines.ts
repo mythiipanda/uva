@@ -20,8 +20,27 @@ export interface SightlineAssessment {
   totalSeverity: number;
 }
 
+export interface CanopyCompositionOccluder {
+  id: string;
+  distance: number;
+  alongDistance: number;
+  lateralOffset: number;
+  crownRadiusMeters: number;
+  angularWidthDegrees: number;
+  angularOffsetDegrees: number;
+  visualWidthDegrees: number;
+  severity: number;
+}
+
+export interface CanopyCompositionAssessment {
+  occluders: CanopyCompositionOccluder[];
+  maxSeverity: number;
+  totalSeverity: number;
+}
+
 export interface ViewOccluderIndex {
   assessSightline(fromX: number, fromZ: number, aimX: number, aimZ: number): SightlineAssessment;
+  assessCanopyComposition(fromX: number, fromZ: number, aimX: number, aimZ: number): CanopyCompositionAssessment;
 }
 
 interface ViewOccluder {
@@ -30,6 +49,7 @@ interface ViewOccluder {
   x: number;
   z: number;
   radius: number;
+  crownRadius: number;
 }
 
 export const MATERIAL_CENTRAL_VIEW_SEVERITY = 0.65;
@@ -47,6 +67,11 @@ const TREE_TRUNK_BASE_RADIUS = 0.32;
 const TREE_TRUNK_COMPOSITION_PADDING = 0.08;
 const FALLBACK_TREE_TRUNK_WIDTH_SCALE = 1.2;
 const LAMP_OCCLUDER_RADIUS = 0.14;
+const FALLBACK_TREE_CROWN_RADIUS = 3;
+const CANOPY_WIDTH_REFERENCE_ANGLE = 12 * Math.PI / 180;
+const CANOPY_NEAR_FIELD_DISTANCE = 38;
+const CANOPY_MAXIMUM_WIDTH_FACTOR = 1.4;
+const CANOPY_MAXIMUM_TOTAL_SEVERITY = 1.6;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -99,9 +124,10 @@ export function createViewOccluderIndex(world: WorldSnapshot): ViewOccluderIndex
         x: placement.x,
         z: placement.z,
         radius: treeOccluderRadius(placement.measured?.crownRadiusMeters ?? null, placement.measured?.heightMeters ?? null),
+        crownRadius: placement.measured?.crownRadiusMeters ?? FALLBACK_TREE_CROWN_RADIUS,
       });
     } else if (point.kind === "lamp") {
-      insert({ id: point.id, kind: "lamp", x: point.position[0], z: point.position[1], radius: LAMP_OCCLUDER_RADIUS });
+      insert({ id: point.id, kind: "lamp", x: point.position[0], z: point.position[1], radius: LAMP_OCCLUDER_RADIUS, crownRadius: 0 });
     }
   }
 
@@ -180,6 +206,56 @@ export function createViewOccluderIndex(world: WorldSnapshot): ViewOccluderIndex
         occluders,
         maxSeverity,
         totalSeverity: Math.min(MAXIMUM_TOTAL_SEVERITY, totalSeverity),
+      };
+    },
+
+    assessCanopyComposition(fromX, fromZ, aimX, aimZ) {
+      const viewX = aimX - fromX;
+      const viewZ = aimZ - fromZ;
+      const viewDistance = Math.hypot(viewX, viewZ);
+      if (viewDistance < 1) return { occluders: [], maxSeverity: 0, totalSeverity: 0 };
+      const ux = viewX / viewDistance;
+      const uz = viewZ / viewDistance;
+      const alongLimit = Math.min(viewDistance + 1, CANOPY_NEAR_FIELD_DISTANCE);
+      const occluders: CanopyCompositionOccluder[] = [];
+      let totalSeverity = 0;
+      let maxSeverity = 0;
+
+      for (const occluder of near(fromX, fromZ, CANOPY_NEAR_FIELD_DISTANCE + 2)) {
+        if (occluder.kind !== "tree") continue;
+        const dx = occluder.x - fromX;
+        const dz = occluder.z - fromZ;
+        const along = dx * ux + dz * uz;
+        if (along < MINIMUM_ALONG_DISTANCE || along > alongLimit) continue;
+        const lateral = Math.abs(dx * uz - dz * ux);
+        const distance = Math.hypot(dx, dz);
+        const angularOffset = Math.atan2(lateral, along);
+        const angularRadius = Math.atan(occluder.crownRadius / Math.max(distance, 0.001));
+        const visualWidth = forwardCompositionVisualWidth(angularOffset, angularRadius);
+        if (visualWidth <= 0) continue;
+        const proximityFactor = clamp(1.12 - along / 36, 0.25, 1);
+        const severity = clamp(visualWidth / CANOPY_WIDTH_REFERENCE_ANGLE, 0, CANOPY_MAXIMUM_WIDTH_FACTOR) * proximityFactor;
+        if (severity <= 0) continue;
+        totalSeverity += severity;
+        maxSeverity = Math.max(maxSeverity, severity);
+        occluders.push({
+          id: occluder.id,
+          distance,
+          alongDistance: along,
+          lateralOffset: lateral,
+          crownRadiusMeters: occluder.crownRadius,
+          angularWidthDegrees: 2 * angularRadius * 180 / Math.PI,
+          angularOffsetDegrees: angularOffset * 180 / Math.PI,
+          visualWidthDegrees: visualWidth * 180 / Math.PI,
+          severity,
+        });
+      }
+
+      occluders.sort((a, b) => b.severity - a.severity);
+      return {
+        occluders,
+        maxSeverity,
+        totalSeverity: Math.min(CANOPY_MAXIMUM_TOTAL_SEVERITY, totalSeverity),
       };
     },
   };
