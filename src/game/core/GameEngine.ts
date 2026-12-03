@@ -5,7 +5,7 @@ import { createKeyboardMouseInput, createInputFrame, createVirtualJoystick, type
 import { createDiscObject, createNpcObject, npcVisualLod, sampleNpcGround, sampleVehicleGround, syncNpcObject, type NpcContext, type NpcState } from "@/game/npc";
 import { buildSkylineHitches, createAvatar, createFlatCollision, createInteractionRegistry, createPlayerController, type AvatarHandle, type PlayerController, type SkylineHitch } from "@/game/player";
 import { BETA_BRIDGE_PAINTS, type GameplayEvent, type QuestContext, type QuestStateView } from "@/game/quests";
-import { createCollisionSystem, createWorldRenderer, type WorldRenderer } from "@/game/world";
+import { createWorldRuntime, type WorldRuntime, type WorldRuntimeMount } from "@/game/world/runtime";
 import { createTeleportPlanner, type TeleportPlanner } from "@/game/world/teleport";
 import { createPlaceIndex, createPlaceResolutionTarget, type PlaceIndex } from "@/game/world/place-index";
 import {
@@ -20,11 +20,9 @@ import { createBlobShadows, type BlobShadows } from "@/game/render/blobShadow";
 import { createAdaptiveQualityGovernor, QUALITY_PROFILES, type AdaptiveQualityGovernor } from "@/game/render/quality";
 import { createGameplayRuntime, type GameplayRuntime } from "./gameplay";
 import { createRemotePlayerManager, type RemotePlayerManager } from "./remote-players";
-import type { CollisionSystem, InputFrame } from "@/game/core/systems";
+import type { InputFrame } from "@/game/core/systems";
 import type { InterfaceCommand } from "@/lib/interface";
-import { loadWorldData } from "@/lib/world-data";
 import type { AppMode, GameEvent, GameSettings, GameSnapshot, PlayerCustomization, QualityStatus } from "@/types/game";
-import type { WorldSnapshot } from "@/types/world";
 
 export type GameEventListener = (event: GameEvent) => void;
 
@@ -97,12 +95,9 @@ function mergeCustomization(base: PlayerCustomization, patch?: Partial<PlayerCus
   return next;
 }
 
-interface RuntimeSystems {
-  world: WorldSnapshot;
-  render: WorldRenderer;
-  collision: CollisionSystem;
+type RuntimeSystems = WorldRuntimeMount & {
   teleport: TeleportPlanner;
-}
+};
 
 function disposeNpcObject(object: THREE.Object3D): void {
   object.removeFromParent();
@@ -138,6 +133,7 @@ export class GameEngine {
   private avatar: AvatarHandle | null = null;
   private rig: CameraRig | null = null;
   private systems: RuntimeSystems | null = null;
+  private worldRuntime: WorldRuntime | null = null;
   private placeIndex: PlaceIndex | null = null;
   private readonly placeResolution = createPlaceResolutionTarget();
   private readonly fallbackCollision = createFlatCollision();
@@ -472,7 +468,7 @@ export class GameEngine {
     const gameplay = this.gameplay;
     if (!gameplay) return;
     const view = gameplay.reset();
-    this.applyUnlocks(view);
+    this.applyUnlocks();
     this.applyBridgePaint(view.paintIndex);
     this.offerTimer = OFFER_REFRESH_SECONDS;
     this.emit({ type: "quest-updated" });
@@ -512,8 +508,8 @@ export class GameEngine {
     this.offerSignature = "";
     this.skylineHitches = [];
     this.mechanicToasts.clear();
-    this.systems?.render.dispose();
-    this.systems?.collision.dispose();
+    this.worldRuntime?.dispose();
+    this.worldRuntime = null;
     if (this.renderer) {
       this.renderer.domElement.remove();
       this.renderer.dispose();
@@ -582,37 +578,25 @@ export class GameEngine {
   }
 
   private async loadWorld(): Promise<void> {
-    if (!this.scene) return;
-    const loadStart = performance.now();
+    const scene = this.scene;
+    if (!scene) return;
     try {
-      const data = await loadWorldData();
-      const world = data.world;
-      if (this.disposed || !this.scene) return;
-      this.worldInfo = {
-        parseMs: data.parseMs,
-        loadMs: performance.now() - loadStart,
-        bytes: data.bytes,
-        buildings: world.buildings.length,
-        landmarks: world.landmarks.length,
-      };
-
-      // The build is a multi-hundred-ms monolith. Wait for the first frames
-      // to present so the canvas paints promptly, then build behind the boot
-      // veil; the cap keeps hidden tabs (no rAF) from stalling the load.
-      await this.waitForPresentedFrames(3, 800);
-      if (this.disposed || !this.scene) return;
-
-      const initialQuality = this.qualityGovernor.activeLevel;
-      const render = createWorldRenderer(world, {
-        scene: this.scene,
-        shadows: true,
-        quality: initialQuality,
-        season: this.settings.season,
-        timeOfDay: this.timeOfDayHours(),
-        chunkSize: 128,
+      const runtime = createWorldRuntime();
+      this.worldRuntime = runtime;
+      const mounted = await runtime.mount({
+        scene,
+        environment: () => ({
+          quality: this.qualityGovernor.activeLevel,
+          season: this.settings.season,
+          timeOfDay: this.timeOfDayHours(),
+        }),
+        waitForPresentedFrames: (frames, capMs) => this.waitForPresentedFrames(frames, capMs),
+        onDataLoaded: (info) => {
+          this.worldInfo = { ...info };
+        },
       });
-      const collision = createCollisionSystem(world);
-      this.scene.add(render.group);
+      if (!mounted || this.disposed || !this.scene) return;
+      const { world, render, collision } = mounted;
       this.systems = { world, render, collision, teleport: createTeleportPlanner(world, collision) };
       this.applySettings();
       this.placeIndex = createPlaceIndex(world);
@@ -623,7 +607,7 @@ export class GameEngine {
       const gameplay = createGameplayRuntime(world);
       const { view } = gameplay.load();
       this.gameplay = gameplay;
-      this.applyUnlocks(view);
+      this.applyUnlocks();
       this.bridgeObject = render.group.getObjectByName("landmark-beta-bridge") ?? null;
       this.applyBridgePaint(view.paintIndex);
       this.emit({ type: "quest-updated" });
@@ -728,7 +712,7 @@ export class GameEngine {
     this.dispatchGameplay(gameplay.swing(this.controller.transform.x, this.controller.transform.z));
   }
 
-  private applyUnlocks(_view: QuestStateView): void {
+  private applyUnlocks(): void {
     this.foamSaberUnlocked = false;
     this.controller?.setGlideUnlocked(false);
     this.controller?.setStrideUnlocked(false);
