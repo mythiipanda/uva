@@ -35,6 +35,7 @@ import {
   sittersEnabled,
   targetWalkers,
 } from "./schedule";
+import { createPedestrianNetwork } from "./pedestrian-network";
 import type { DiscState, NpcContext, NpcEvent, NpcKind, NpcState, NpcSystem, NpcSystemOptions } from "./types";
 
 interface InternalNpc extends NpcState {
@@ -48,6 +49,11 @@ interface InternalNpc extends NpcState {
   anchorX?: number;
   anchorZ?: number;
   anchorRadius?: number;
+  pathId?: string;
+  pathDistance?: number;
+  pathDirection?: 1 | -1;
+  pathLateral?: number;
+  plazaId?: string;
 }
 
 interface FrisbeeGroup {
@@ -93,6 +99,7 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
 
   const lawn = anchor(world, "the-lawn", LAWN_FALLBACK);
   const cabell = anchor(world, "old-cabell-hall", CABELL_FALLBACK);
+  const pedestrianNetwork = createPedestrianNetwork(world);
 
   /**
    * High-traffic corners of Grounds a maroon-and-orange heckler would pick
@@ -169,15 +176,39 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
     return distance2D(point[0], point[1], ctx.playerX, ctx.playerZ) <= radius;
   }
 
-  function spawnWalker(ctx: NpcContext): void {
+  function spawnWalker(ctx: NpcContext): boolean {
+    if (pedestrianNetwork.hasAuthoredData) {
+      if (!pedestrianNetwork.inCore(ctx.playerX, ctx.playerZ)) return false;
+      const spawn = pedestrianNetwork.spawnNear(ctx.playerX, ctx.playerZ, spawnRadius, rng);
+      if (!spawn) return false;
+      const speed = WALKER_SPEED_MIN + rng() * (WALKER_SPEED_MAX - WALKER_SPEED_MIN);
+      const npc = makeNpc("walker", spawn.x, spawn.z, 0, speed, "walking");
+      if (spawn.surface === "path") {
+        npc.pathId = spawn.pathId;
+        npc.pathDistance = spawn.distance;
+        npc.pathDirection = spawn.direction;
+        npc.pathLateral = spawn.lateral;
+      } else {
+        npc.plazaId = spawn.plazaId;
+        const target = pedestrianNetwork.randomPlazaTarget(spawn.plazaId, spawn.x, spawn.z, rng);
+        if (target) {
+          npc.targetX = target[0];
+          npc.targetZ = target[1];
+        }
+      }
+      return true;
+    }
+
+    const speed = WALKER_SPEED_MIN + rng() * (WALKER_SPEED_MAX - WALKER_SPEED_MIN);
     const angle = rng() * Math.PI * 2;
     const dist = spawnRadius * (0.4 + rng() * 0.6);
     const x = ctx.playerX + Math.cos(angle) * dist;
     const z = ctx.playerZ + Math.sin(angle) * dist;
     const target = randomWalkTarget();
-    const npc = makeNpc("walker", x, z, 0, WALKER_SPEED_MIN + rng() * (WALKER_SPEED_MAX - WALKER_SPEED_MIN), "walking");
+    const npc = makeNpc("walker", x, z, 0, speed, "walking");
     npc.targetX = target[0];
     npc.targetZ = target[1];
+    return true;
   }
 
   function spawnSitters(ctx: NpcContext): void {
@@ -301,6 +332,41 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
   }
 
   function updateWalker(npc: InternalNpc, dt: number, speedScale: number): void {
+    if (npc.pathId !== undefined) {
+      const pose = pedestrianNetwork.advanceOnPath(
+        npc.pathId,
+        npc.pathDistance ?? 0,
+        npc.pathDirection ?? 1,
+        npc.pathLateral ?? 0,
+        npc.speed * speedScale * dt,
+      );
+      if (pose) {
+        npc.x = pose.x;
+        npc.z = pose.z;
+        npc.heading = pose.heading;
+        npc.pathDistance = pose.distance;
+        npc.pathDirection = pose.direction;
+        npc.phase += dt * 4 * speedScale;
+        return;
+      }
+    }
+
+    if (npc.plazaId !== undefined) {
+      if (npc.targetX !== undefined && npc.targetZ !== undefined) {
+        if (!moveToward(npc, npc.targetX, npc.targetZ, dt, speedScale)) return;
+        delete npc.targetX;
+        delete npc.targetZ;
+      }
+      const target = pedestrianNetwork.randomPlazaTarget(npc.plazaId, npc.x, npc.z, rng);
+      if (target) {
+        npc.targetX = target[0];
+        npc.targetZ = target[1];
+      } else {
+        npc.phase += dt;
+      }
+      return;
+    }
+
     if (npc.targetX === undefined || npc.targetZ === undefined || moveToward(npc, npc.targetX, npc.targetZ, dt, speedScale)) {
       const target = randomWalkTarget();
       npc.targetX = target[0];
@@ -492,8 +558,7 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
 
     const desiredWalkers = desiredWalkerCount(ctx.clock);
     let walkers = npcs.filter((n) => n.kind === "walker").length;
-    while (walkers < desiredWalkers) {
-      spawnWalker(ctx);
+    while (walkers < desiredWalkers && spawnWalker(ctx)) {
       walkers += 1;
     }
     if (sittersEnabled(ctx.clock)) spawnSitters(ctx);

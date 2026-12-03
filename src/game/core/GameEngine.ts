@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { createCameraRig, type CameraRig } from "@/game/camera";
 import type { GameClock } from "@/game/events";
 import { createKeyboardMouseInput, createInputFrame, createVirtualJoystick, type KeyboardMouseInput, type VirtualJoystick } from "@/game/input";
-import { createDiscObject, createNpcObject, syncNpcObject, type NpcContext, type NpcState } from "@/game/npc";
+import { createDiscObject, createNpcObject, npcVisualLod, sampleNpcGround, sampleVehicleGround, syncNpcObject, type NpcContext, type NpcState } from "@/game/npc";
 import { buildSkylineHitches, createAvatar, createFlatCollision, createInteractionRegistry, createPlayerController, type AvatarHandle, type PlayerController, type SkylineHitch } from "@/game/player";
 import { BETA_BRIDGE_PAINTS, type GameplayEvent, type QuestContext, type QuestStateView } from "@/game/quests";
 import { createCollisionSystem, createWorldRenderer, type WorldRenderer } from "@/game/world";
@@ -827,6 +827,9 @@ export class GameEngine {
     if (!gameplay || !group) return;
     const live = this.liveIds;
     live.clear();
+    const cameraX = this.camera?.position.x ?? this.npcCtx.playerX;
+    const cameraZ = this.camera?.position.z ?? this.npcCtx.playerZ;
+    const collision = this.systems?.collision ?? this.fallbackCollision;
     for (const npc of gameplay.npcStates()) {
       if (npc.kind === "mascot" || npc.kind === "heckler") continue;
       live.add(npc.id);
@@ -839,10 +842,11 @@ export class GameEngine {
         this.npcObjects.set(npc.id, object);
         group.add(object);
       }
-      const collision = this.systems?.collision ?? this.fallbackCollision;
-      const groundY = collision.raycastDown(npc.x, npc.z, 4) ?? 0;
-      syncNpcObject(object, npc, elapsed, groundY);
-      this.blobShadows?.add(npc.x, npc.z, npc.kind === "shuttle" ? 2.1 : 0.55, groundY);
+      const groundY = npc.kind === "shuttle" ? sampleVehicleGround(collision, npc.x, npc.z) : sampleNpcGround(collision, npc.x, npc.z);
+      const cameraDistance = Math.hypot(npc.x - cameraX, npc.z - cameraZ);
+      const lod = npcVisualLod(npc.kind, cameraDistance);
+      syncNpcObject(object, npc, elapsed, groundY, cameraDistance);
+      if (lod !== "hidden") this.blobShadows?.add(npc.x, npc.z, npc.kind === "shuttle" ? 2.1 : 0.55, groundY);
     }
     for (const [id, object] of this.npcObjects) {
       if (!live.has(id)) {
@@ -860,8 +864,7 @@ export class GameEngine {
         this.discObjects.set(disc.id, object);
         group.add(object);
       }
-      const collision = this.systems?.collision ?? this.fallbackCollision;
-      const groundY = collision.raycastDown(disc.x, disc.z, 4) ?? 0;
+      const groundY = sampleNpcGround(collision, disc.x, disc.z);
       object.position.set(disc.x, groundY + disc.y, disc.z);
       object.rotation.y = elapsed * 3;
       this.blobShadows?.add(disc.x, disc.z, 0.35, groundY);
