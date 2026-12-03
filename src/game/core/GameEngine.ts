@@ -615,6 +615,7 @@ export class GameEngine {
       const collision = createCollisionSystem(world);
       this.scene.add(render.group);
       this.systems = { world, render, collision, teleport: createTeleportPlanner(world, collision) };
+      this.applySettings();
       this.placeIndex = createPlaceIndex(world);
       this.skylineHitches = buildSkylineHitches(world);
       this.controller?.setGrapplePoints(this.skylineHitches);

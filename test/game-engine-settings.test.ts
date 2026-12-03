@@ -28,33 +28,6 @@ vi.mock("@/game/core/gameplay", () => ({
 
 import { GameEngine } from "../src/game/core/GameEngine";
 
-function questView() {
-  return {
-    discoveredLandmarks: [],
-    foundMarks: [],
-    secretStage: "dormant",
-    unlockedGlide: false,
-    unlockedFoamSaber: false,
-    bestTimesMs: {},
-    paintIndex: 0,
-    paintPhase: "base",
-    activeRunId: null,
-    bucketCompleted: [],
-    paintsApplied: 0,
-    saberTags: 0,
-    saberCombo: 0,
-    saberComboBest: 0,
-    emotesUsed: [],
-    runsCompleted: [],
-    eventsAttended: [],
-    echoesFound: [],
-    traditionsHonored: [],
-    unlockedStride: false,
-    hecklersRepelled: 0,
-    hokieFeather: false,
-  };
-}
-
 interface EngineInternals {
   scene: { add(object: unknown): void } | null;
   frameCount: number;
@@ -86,7 +59,7 @@ describe("GameEngine persisted settings lifecycle", () => {
     mocks.createCollisionSystem.mockReturnValue({ dispose: vi.fn() });
     mocks.createTeleportPlanner.mockReturnValue({});
     mocks.createGameplayRuntime.mockReturnValue({
-      load: () => ({ source: "default", view: questView() }),
+      load: () => ({ source: "default", view: { paintIndex: 0 } }),
     });
   });
 
