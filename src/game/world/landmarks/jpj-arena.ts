@@ -20,13 +20,14 @@ import {
   ATHLETIC_FRONTAGE_HINTS,
   JPJ_ARENA_FRAME,
   ellipsePoint,
+  planDirection,
   pushEllipseBand,
   pushEllipseWall,
   pushPlanBox,
   pushRadialBox,
   pushTaperedColumn,
 } from "./athletic";
-import { pushBeamBetween, pushOrientedBox } from "./classical";
+import { pushBeamBetween, pushOrientedBox, pushOrientedVerticalPanel } from "./classical";
 
 const FRAME = JPJ_ARENA_FRAME;
 const BOWL_U = -5.3;
@@ -180,7 +181,142 @@ function addDrum(solid: GeometrySink, glazing: GeometrySink, skirtDepth: number)
   }
 }
 
-function addWestPergola(solid: GeometrySink, glazing: GeometrySink, localHeight: LocalHeight): void {
+const CURTAINWALL_SHADOW = 0x17242e;
+const CURTAINWALL_TRANSOM = 0x39464c;
+const CURTAINWALL_DOOR = 0x142733;
+
+interface CurtainwallStats {
+  primaryMullions: number;
+  secondaryMullions: number;
+  tertiaryMullions: number;
+  transoms: number;
+}
+
+function pushRadialCurtainwallPanel(
+  sink: GeometrySink,
+  theta: number,
+  radialOffset: number,
+  width: number,
+  y0: number,
+  y1: number,
+  hex: number,
+): void {
+  const base = ellipsePoint(FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta);
+  const radial = planDirection(FRAME, Math.cos(theta), Math.sin(theta));
+  const tangent = planDirection(FRAME, -Math.sin(theta) * RADIUS_U, Math.cos(theta) * RADIUS_V);
+  pushOrientedVerticalPanel(
+    sink,
+    base[0] + radial[0] * radialOffset,
+    base[1] + radial[1] * radialOffset,
+    tangent[0],
+    tangent[1],
+    width,
+    y0,
+    y1,
+    hex,
+  );
+}
+
+function addWestCurtainwallBand(
+  solid: GeometrySink,
+  glazing: GeometrySink,
+  startDegree: number,
+  endDegree: number,
+  segments: number,
+  y0: number,
+  y1: number,
+  transomFractions: readonly number[],
+): CurtainwallStats {
+  const thetaStart = (startDegree * Math.PI) / 180;
+  const thetaEnd = (endDegree * Math.PI) / 180;
+  const bayDegrees = (endDegree - startDegree) / segments;
+  pushEllipseWall(
+    solid,
+    FRAME,
+    BOWL_U,
+    BOWL_V,
+    RADIUS_U + 0.16,
+    RADIUS_V + 0.16,
+    thetaStart,
+    thetaEnd,
+    segments,
+    () => y0,
+    () => y1,
+    CURTAINWALL_SHADOW,
+  );
+  pushEllipseWall(
+    glazing,
+    FRAME,
+    BOWL_U,
+    BOWL_V,
+    RADIUS_U + 0.28,
+    RADIUS_V + 0.28,
+    thetaStart,
+    thetaEnd,
+    segments,
+    () => y0 + 0.16,
+    () => y1 - 0.16,
+    CLERESTORY_GLASS,
+  );
+
+  const horizontalLines = [y0 + 0.06, ...transomFractions.map((fraction) => y0 + (y1 - y0) * fraction), y1 - 0.06];
+  for (const y of horizontalLines) {
+    pushEllipseWall(
+      solid,
+      FRAME,
+      BOWL_U,
+      BOWL_V,
+      RADIUS_U + 0.48,
+      RADIUS_V + 0.48,
+      thetaStart,
+      thetaEnd,
+      segments,
+      () => y - 0.055,
+      () => y + 0.055,
+      CURTAINWALL_TRANSOM,
+    );
+  }
+  pushEllipseWall(
+    solid,
+    FRAME,
+    BOWL_U,
+    BOWL_V,
+    RADIUS_U + 0.52,
+    RADIUS_V + 0.52,
+    thetaStart,
+    thetaEnd,
+    segments,
+    () => y1 + 0.02,
+    () => y1 + 0.32,
+    TRIM_WHITE,
+  );
+
+  let primaryMullions = 0;
+  let secondaryMullions = 0;
+  for (let degree = startDegree + bayDegrees; degree < endDegree; degree += bayDegrees * 2) {
+    const theta = (degree * Math.PI) / 180;
+    pushRadialBox(solid, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta, 0.58, 0.2, 0.28, y0 + 0.02, y1 + 0.24, TRIM_WHITE);
+    primaryMullions += 1;
+  }
+  for (let degree = startDegree + bayDegrees * 2; degree < endDegree; degree += bayDegrees * 2) {
+    const theta = (degree * Math.PI) / 180;
+    pushRadialBox(solid, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta, 0.5, 0.09, 0.16, y0 + 0.12, y1 - 0.1, CURTAINWALL_TRANSOM);
+    secondaryMullions += 1;
+  }
+  let tertiaryMullions = 0;
+  for (let degree = startDegree + bayDegrees / 2; degree < endDegree; degree += bayDegrees) {
+    const theta = (degree * Math.PI) / 180;
+    pushRadialCurtainwallPanel(solid, theta, 0.53, 0.055, y0 + 0.18, y1 - 0.18, CURTAINWALL_TRANSOM);
+    tertiaryMullions += 1;
+  }
+  for (const degree of [startDegree, endDegree]) {
+    const theta = (degree * Math.PI) / 180;
+    pushRadialBox(solid, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta, 0.52, 0.52, 0.42, y0 - 0.02, y1 + 0.34, TRIM_WHITE);
+  }
+  return { primaryMullions, secondaryMullions, tertiaryMullions, transoms: horizontalLines.length };
+}
+
+function addWestPergola(solid: GeometrySink, glazing: GeometrySink, localHeight: LocalHeight): { curtainwall: CurtainwallStats & { segments: number } } {
   const centerAngle = Math.PI;
   const span = 1.64;
   const count = 16;
@@ -208,21 +344,34 @@ function addWestPergola(solid: GeometrySink, glazing: GeometrySink, localHeight:
     pushBeamBetween(solid, [inner[0], pergolaTop + 0.24, inner[1]], [outer[0], pergolaTop + 0.24, outer[1]], 0.22, COLUMN_WHITE);
   }
 
-  for (const degree of [150, 165, 180, 195, 210]) {
-    const theta = (degree * Math.PI) / 180;
-    const base = Math.max(0.2, entryGrade - 0.1);
-    pushRadialBox(solid, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta, 0.5, 8.2, 0.45, base - 0.15, base + 5.65, TRIM_WHITE);
-    pushRadialBox(glazing, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta, 0.78, 7.15, 0.24, base + 0.25, base + 5.2, 0x243748);
-    if (degree === 180) {
-      for (const offset of [-2.4, 0, 2.4]) {
-        pushRadialBox(solid, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta + offset / 50, 0.98, 0.13, 0.15, base + 0.2, base + 5.25, COLUMN_WHITE);
-      }
-    }
+  const entranceBase = Math.max(0.2, entryGrade - 0.1);
+  const lowerCurtainwall = addWestCurtainwallBand(
+    solid,
+    glazing,
+    146,
+    214,
+    17,
+    entranceBase + 0.02,
+    entranceBase + 5.48,
+    [0.32, 0.6, 0.82],
+  );
+  const upperCurtainwall = addWestCurtainwallBand(
+    solid,
+    glazing,
+    150,
+    210,
+    15,
+    entryGrade + 6.72,
+    entryGrade + 9.18,
+    [0.48],
+  );
+  const doorTheta = Math.PI;
+  pushRadialBox(glazing, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, doorTheta, 0.44, 3.55, 0.18, entranceBase + 0.18, entranceBase + 2.72, CURTAINWALL_DOOR);
+  for (const side of [-1, 1]) {
+    pushRadialBox(solid, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, doorTheta + (side * 1.78) / 60, 0.58, 0.18, 0.24, entranceBase + 0.1, entranceBase + 2.9, TRIM_WHITE);
   }
-  for (const degree of [153, 167, 193, 207]) {
-    const theta = (degree * Math.PI) / 180;
-    pushRadialBox(glazing, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta, 0.68, 2.7, 0.18, entryGrade + 6.9, entryGrade + 9.1, GLASS);
-  }
+  pushRadialBox(solid, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, doorTheta, 0.59, 0.14, 0.22, entranceBase + 0.15, entranceBase + 2.72, CURTAINWALL_TRANSOM);
+  pushRadialBox(solid, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, doorTheta, 0.58, 3.78, 0.24, entranceBase + 2.68, entranceBase + 2.92, TRIM_WHITE);
 
   const stepCount = 8;
   const width = 42;
@@ -245,6 +394,16 @@ function addWestPergola(solid: GeometrySink, glazing: GeometrySink, localHeight:
       LAMP_DARK,
     );
   }
+
+  return {
+    curtainwall: {
+      primaryMullions: lowerCurtainwall.primaryMullions + upperCurtainwall.primaryMullions,
+      secondaryMullions: lowerCurtainwall.secondaryMullions + upperCurtainwall.secondaryMullions,
+      tertiaryMullions: lowerCurtainwall.tertiaryMullions + upperCurtainwall.tertiaryMullions,
+      transoms: lowerCurtainwall.transoms + upperCurtainwall.transoms,
+      segments: 17 + 15,
+    },
+  };
 }
 
 function addNorthApronAndAuxiliaryEntry(solid: GeometrySink, glazing: GeometrySink, localHeight: LocalHeight): void {
@@ -362,7 +521,7 @@ export function buildJPJArenaLandmark(
   const glazing = createSink();
   addDrum(solid, glazing, skirtDepth);
   addRoof(solid);
-  addWestPergola(solid, glazing, localHeight);
+  const westEntrance = addWestPergola(solid, glazing, localHeight);
   addNorthApronAndAuxiliaryEntry(solid, glazing, localHeight);
   addEastEndAndService(solid, glazing, skirtDepth);
 
@@ -385,6 +544,13 @@ export function buildJPJArenaLandmark(
     paleRoofRim: true,
     continuousClerestory: true,
     westPergolaColumns: 16,
+    westCurtainwallSegments: westEntrance.curtainwall.segments,
+    westCurtainwallPrimaryMullions: westEntrance.curtainwall.primaryMullions,
+    westCurtainwallSecondaryMullions: westEntrance.curtainwall.secondaryMullions,
+    westCurtainwallTertiaryMullions: westEntrance.curtainwall.tertiaryMullions,
+    westCurtainwallTransoms: westEntrance.curtainwall.transoms,
+    westPortalDoorLeaves: 2,
+    recessedWestCurtainwall: true,
     eastTerraceColumns: 8,
     flattenedEastEnd: true,
     practiceServiceWing: true,

@@ -524,6 +524,40 @@ describe("athletic landmark reconstruction", () => {
     materials.dispose();
   });
 
+  it("layers John Paul Jones Arena's west entrance curtainwall with recessed glass, mullions, and transoms", () => {
+    const materials = createWorldMaterials();
+    const result = buildLandmarks(world, materials);
+    const arena = result.group.getObjectByName("landmark-john-paul-jones-arena")!;
+
+    expect(arena.userData.features).toMatchObject({
+      westCurtainwallSegments: 32,
+      westCurtainwallPrimaryMullions: 15,
+      westCurtainwallSecondaryMullions: 15,
+      westCurtainwallTertiaryMullions: 32,
+      westCurtainwallTransoms: 8,
+      westPortalDoorLeaves: 2,
+      recessedWestCurtainwall: true,
+    });
+    expect(triangleCount(arena)).toBeLessThan(6000);
+
+    const lowerGlassNorth = coloredTriangleCount(arena, 0x263949, (x, y, z) => x < -45 && z > 8 && y > 0.5 && y < 5.7);
+    const lowerGlassSouth = coloredTriangleCount(arena, 0x263949, (x, y, z) => x < -45 && z < -8 && y > 0.5 && y < 5.7);
+    const upperGlass = coloredTriangleCount(arena, 0x263949, (x, y) => x < -45 && y > 6.8 && y < 9.1);
+    const doorway = coloredTriangleCount(arena, 0x142733, (x, y, z) => x < -45 && Math.abs(z - 1.4) < 4 && y > 0.3 && y < 3.0);
+    expect(lowerGlassNorth).toBeGreaterThan(10);
+    expect(lowerGlassSouth).toBeGreaterThan(10);
+    expect(upperGlass).toBeGreaterThan(20);
+    expect(doorway).toBeGreaterThan(5);
+
+    const recessTriangles = coloredTriangleCount(arena, 0x17242e, (x, y) => x < -45 && y > 0.2 && y < 9.3);
+    const northTransoms = coloredTriangleCount(arena, 0x39464c, (x, y, z) => x < -45 && z > 5 && y > 0.5 && y < 9.4);
+    const southTransoms = coloredTriangleCount(arena, 0x39464c, (x, y, z) => x < -45 && z < -5 && y > 0.5 && y < 9.4);
+    expect(recessTriangles).toBeGreaterThan(40);
+    expect(northTransoms).toBeGreaterThan(20);
+    expect(southTransoms).toBeGreaterThan(20);
+    materials.dispose();
+  });
+
   it("fits the John Paul Jones Arena plinth to the measured building pad without a second vertical offset", () => {
     const slope = sampler((x, z) => x * 0.055 + z * 0.018);
     const pad = measureTerrainPad(slope, jpjBuilding.footprint);
