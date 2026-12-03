@@ -14,7 +14,7 @@ import type { WorldMaterials } from "../../render/materials";
 import { buildGeometry, colorRGB, createSink, pushQuad, type GeometrySink } from "../../render/merge";
 import type { TerrainSampler } from "../terrain-sampler";
 import { pushFlatRibbon, pushWallStrip } from "../ribbons";
-import { axisCoords, axisPoint, lawnAxis, pavilionSpecs, type LawnAxis } from "../lawn";
+import { axisCoords, axisPoint, lawnAxis, type LawnAxis } from "../lawn";
 import { buildLawnSection, colonnadeColumnPositions, sampleLongitudinalCenterline, terraceSegmentElevations, type ColonnadeColumnPosition, type LawnSection } from "../lawn-section";
 import {
   polylineLength,
@@ -106,9 +106,9 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
 
   pushFlatRibbon(sink, path, 2.72, 0.105, BRICK_PAVER);
   pushRibbonUnderside(sink, path, 3.02, 3.0, TRIM_WHITE);
-  pushWallStrip(sink, path, 3.02, 0.16, TRIM_WHITE, 3.0);
-  pushWallStrip(sink, path, 3.2, 0.22, COLUMN_WHITE, 3.16);
-  pushWallStrip(sink, path, 3.38, 0.12, TRIM_WHITE, 3.38);
+  pushWallStrip(sink, path, 3.02, 0.16, TRIM_WHITE, 3.0, false);
+  pushWallStrip(sink, path, 3.2, 0.22, COLUMN_WHITE, 3.16, false);
+  pushWallStrip(sink, path, 3.38, 0.12, TRIM_WHITE, 3.38, false);
   pushWallStrip(sink, path, 3.5, 0.16, COLUMN_WHITE, 3.5);
   pushFlatRibbon(sink, path, 3.18, 3.67, ROOF_SLATE);
 
@@ -117,6 +117,8 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
     // A round casing over the square terrain post, plus a restrained cap block.
     pushPrism(sink, spot.x, spot.z, 0.255, 0.215, 0.1, 2.88, 12, COLUMN_WHITE, false, true);
     pushOrientedBox(sink, spot.x, spot.z, tx, tz, 0.46, 0.46, 2.86, 3.02, COLUMN_WHITE, false);
+    const tieCenter = axisPoint(axis, spot.t, spot.l + side * 0.845);
+    pushOrientedVerticalPanel(sink, tieCenter[0], tieCenter[1], lx, lz, 2.02, 2.74, 3.03, TRIM_WHITE);
   }
 
   // X lattice at the Lawn-facing roof edge, the strongest repeated silhouette
@@ -158,16 +160,6 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
   }
 }
 
-
-function compensateAddedVertices(sink: GeometrySink, start: number, base: number, terrain: TerrainSampler | undefined): void {
-  if (!terrain) return;
-  for (let i = start; i < sink.positions.length; i += 3) {
-    const x = sink.positions[i] ?? 0;
-    const localY = sink.positions[i + 1] ?? 0;
-    const z = sink.positions[i + 2] ?? 0;
-    sink.positions[i + 1] = base + localY - terrain.sampleHeight(x, z);
-  }
-}
 
 function compensateAbsoluteVertices(sink: GeometrySink, start: number, terrain: TerrainSampler | undefined): void {
   if (!terrain) return;

@@ -305,8 +305,9 @@ export function pushWallStrip(
   height: number,
   hex: number,
   baseY = 0,
+  cap = true,
 ): void {
-  pushWallStripTo(points, width, height, hex, baseY, () => sink);
+  pushWallStripTo(points, width, height, hex, baseY, () => sink, cap);
 }
 
 export function pushWallStripTo(
@@ -316,6 +317,7 @@ export function pushWallStripTo(
   hex: number,
   baseY: number,
   sinkFor: SinkResolver,
+  cap = true,
 ): void {
   if (points.length < 2 || width <= 0 || height <= 0) return;
   const half = width / 2;
@@ -341,6 +343,6 @@ export function pushWallStripTo(
     const sink = sinkFor((a[0] + c[0]) / 2, (a[1] + c[1]) / 2);
     pushQuad(sink, a1x, baseY, a1z, c1x, baseY, c1z, c1x, topY, c1z, a1x, topY, a1z, nx, 0, nz, r, g, b);
     pushQuad(sink, c2x, baseY, c2z, a2x, baseY, a2z, a2x, topY, a2z, c2x, topY, c2z, -nx, 0, -nz, r, g, b);
-    pushQuad(sink, a1x, topY, a1z, c1x, topY, c1z, c2x, topY, c2z, a2x, topY, a2z, 0, 1, 0, r, g, b);
+    if (cap) pushQuad(sink, a1x, topY, a1z, c1x, topY, c1z, c2x, topY, c2z, a2x, topY, a2z, 0, 1, 0, r, g, b);
   }
 }
