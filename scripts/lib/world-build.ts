@@ -293,16 +293,25 @@ export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
 
   const emittedBuildings: EmittedBuildingRecord[] = [];
   const buildingPartElements: OsmElement[] = [];
+  const ohillFlatBrickIds = new Set([
+    "w44528179",
+    "w44528590",
+    "w44528238",
+    "w44528276",
+    "w44528599", "w44528550", "w44528260", "w44528647", "w44528700", "w44528594",
+  ]);
+  const isOHillFlatBrick = (id: string): boolean => ohillFlatBrickIds.has(id.split(":")[0] ?? id);
 
   const emitBuilding = (id: string, tags: Tags, outline: Vec2[], holes: Vec2[][]): void => {
     const landmarkId = landmarkIdOf.get(id.split(":")[0] ?? id) ?? landmarkIdOf.get(id);
     const kind = landmarkId ? "landmark" : classifyBuildingKind(tags);
-    const roof = landmarkId ? (landmarkRoof.get(landmarkId) ?? classifyRoof(tags, kind)) : classifyRoof(tags, kind);
+    const classifiedRoof = landmarkId ? (landmarkRoof.get(landmarkId) ?? classifyRoof(tags, kind)) : classifyRoof(tags, kind);
+    const roof = isOHillFlatBrick(id) ? "flat" : classifiedRoof;
     const footprintArea = Math.abs(signedRingArea(outline));
-    const inferred = inferHeight(tags, kind, roof, { id, area: footprintArea });
+    const inferred = inferHeight(tags, kind, classifiedRoof, { id, area: footprintArea });
     const displayName = landmarkId ? (landmarkName.get(landmarkId) ?? tags["name"]) : tags["name"];
     const nameIdx = indexOfName(displayName);
-    const material = classifyMaterial(tags, kind);
+    const material = isOHillFlatBrick(id) ? "brick" : classifyMaterial(tags, kind);
     const height = quantize(inferred.height, 0.1);
     const building: WorldBuilding = {
       id,

@@ -4,6 +4,7 @@ import { closestPointOnSegment, ensureCCW, pointInPolygon, polygonCentroid, simp
 import { axisYaw, lawnAxis } from "./lawn";
 import { resolveBuildingHeight } from "./massing";
 import { createTerrainSampler, measureTerrainPad } from "./terrain-sampler";
+import { isOHillRetainingLine, OHILL_RETAINING_WALL_HEIGHT } from "./districts/ohill";
 
 const CELL_SIZE = 32;
 const WALL_HEIGHT = 1.05;
@@ -223,7 +224,7 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
     if (line.kind !== "wall" && line.kind !== "barrier") continue;
     if (line.width <= 0) continue;
     const halfWidth = line.width / 2;
-    const wallHeight = line.kind === "wall" ? WALL_HEIGHT : BARRIER_HEIGHT;
+    const wallHeight = line.kind === "wall" ? (isOHillRetainingLine(line.id) ? OHILL_RETAINING_WALL_HEIGHT : WALL_HEIGHT) : BARRIER_HEIGHT;
     const collisionPoints = terrain.hasTerrain ? densifyPoints(line.points, TERRAIN_COLLISION_STEP, terrain) : line.points;
     for (let i = 0; i < collisionPoints.length - 1; i += 1) {
       const a = collisionPoints[i]!;

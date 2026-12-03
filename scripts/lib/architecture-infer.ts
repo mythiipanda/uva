@@ -109,6 +109,21 @@ const MANUAL_OVERRIDES: readonly ArchitectureOverride[] = [
     values: { typology: "contemporary", opening: "curtain", groundFloor: "curtain", trim: "metal", roofline: "modern-band", entrance: "canopy", featureFlags: ARCHITECTURE_FEATURE_ROOF_SCREEN },
     note: "Rice Hall contemporary engineering mass",
   },
+  {
+    id: /^w44528179(?::\d+)?$/,
+    values: { typology: "generic", opening: "blank", groundFloor: "blank", trim: "brick", roofline: "parapet", entrance: "none", floorPitch: 3.1, bayPitch: 5.8, windowWidth: 0.7, windowHeight: 0.8 },
+    note: "Observatory Hill Dining flat-roofed dining pavilion shell; custom district geometry supplies window grids and roof monitor",
+  },
+  {
+    id: /^w44528590(?::\d+)?$/,
+    values: { typology: "generic", opening: "blank", groundFloor: "blank", trim: "metal", roofline: "parapet", entrance: "none", floorPitch: 3.1, bayPitch: 5.8, windowWidth: 0.7, windowHeight: 0.8 },
+    note: "Runk Dining Hall glass-and-steel shell; custom district geometry supplies north curtain wall and canopy",
+  },
+  {
+    id: /^w44528(?:238|276|260|550|594|599|647|700)(?::\d+)?$/,
+    values: { typology: "residential-college", opening: "punched", groundFloor: "punched", trim: "brick", roofline: "parapet", entrance: "recessed", floorPitch: 3.1, bayPitch: 3.55, windowWidth: 0.86, windowHeight: 1.08 },
+    note: "Gooch/Dillard and Hereford four-level residential-college fabric with flat roofs and repetitive suite openings",
+  },
 ];
 
 interface FootprintMetrics {
