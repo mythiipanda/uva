@@ -1419,6 +1419,48 @@ function axisValuesBetween(values: readonly number[], start: number, end: number
   return out;
 }
 
+const HEIGHTFIELD_SEAM_HEIGHT_TOLERANCE = 0.4;
+
+function adaptiveEdgePositions(basePositions: readonly number[], heightAtPosition: (position: number) => number): number[] {
+  if (basePositions.length <= 2) return [...basePositions];
+  const heightCache = new Map<number, number>();
+  const heightAt = (position: number): number => {
+    const cached = heightCache.get(position);
+    if (cached !== undefined) return cached;
+    const height = heightAtPosition(position);
+    heightCache.set(position, height);
+    return height;
+  };
+  const out = [basePositions[0]!];
+  const appendSegment = (start: number, end: number): void => {
+    const span = end - start;
+    if (span <= 1) {
+      out.push(end);
+      return;
+    }
+    const startHeight = heightAt(start);
+    const endHeight = heightAt(end);
+    let worstPosition = -1;
+    let worstError = 0;
+    for (let position = start + 1; position < end; position += 1) {
+      const linearHeight = startHeight + ((endHeight - startHeight) * (position - start)) / span;
+      const error = Math.abs(heightAt(position) - linearHeight);
+      if (error > worstError) {
+        worstError = error;
+        worstPosition = position;
+      }
+    }
+    if (worstPosition < 0 || worstError <= HEIGHTFIELD_SEAM_HEIGHT_TOLERANCE) {
+      out.push(end);
+      return;
+    }
+    appendSegment(start, worstPosition);
+    appendSegment(worstPosition, end);
+  };
+  for (let index = 0; index + 1 < basePositions.length; index += 1) appendSegment(basePositions[index]!, basePositions[index + 1]!);
+  return out;
+}
+
 type LatticePoint = readonly [number, number];
 
 interface FrameCellRing {
@@ -1586,10 +1628,10 @@ function buildSampledGridTileGeometry(
   } else {
     const coarseXs = axisSamplePositions(widthCells, step);
     const coarseZs = axisSamplePositions(depthCells, step);
-    const northXs = axisSamplePositions(widthCells, Math.min(step, edgeSteps[0]));
-    const eastZs = axisSamplePositions(depthCells, Math.min(step, edgeSteps[1]));
-    const southXs = axisSamplePositions(widthCells, Math.min(step, edgeSteps[2]));
-    const westZs = axisSamplePositions(depthCells, Math.min(step, edgeSteps[3]));
+    const northXs = adaptiveEdgePositions(axisSamplePositions(widthCells, Math.min(step, edgeSteps[0])), (gx) => heightAt(tx + gx, tz));
+    const eastZs = adaptiveEdgePositions(axisSamplePositions(depthCells, Math.min(step, edgeSteps[1])), (gz) => heightAt(tx + widthCells, tz + gz));
+    const southXs = adaptiveEdgePositions(axisSamplePositions(widthCells, Math.min(step, edgeSteps[2])), (gx) => heightAt(tx + gx, tz + depthCells));
+    const westZs = adaptiveEdgePositions(axisSamplePositions(depthCells, Math.min(step, edgeSteps[3])), (gz) => heightAt(tx, tz + gz));
     const lastCellX = coarseXs.length - 2;
     const lastCellZ = coarseZs.length - 2;
     for (let rz = 0; rz <= lastCellZ; rz += 1) {

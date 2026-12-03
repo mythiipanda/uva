@@ -129,6 +129,56 @@ function indexedVerticalEdgeSegments(mesh: THREE.Mesh, x: number, spacing: numbe
   return segments;
 }
 
+function verticalEdgeVertices(mesh: THREE.Mesh, x: number): Array<{ z: number; y: number; index: number }> {
+  const positions = mesh.geometry.getAttribute("position") as THREE.BufferAttribute;
+  const byZ = new Map<number, { z: number; y: number; index: number }>();
+  for (let i = 0; i < positions.count; i += 1) {
+    if (Math.abs(positions.getX(i) - x) > 1e-4) continue;
+    const z = Math.round(positions.getZ(i) * 1000) / 1000;
+    byZ.set(z, { z, y: positions.getY(i), index: i });
+  }
+  return [...byZ.values()].sort((a, b) => a.z - b.z);
+}
+
+function verticalEdgeProfile(mesh: THREE.Mesh, x: number): Array<[number, number]> {
+  return verticalEdgeVertices(mesh, x).map(({ z, y }) => [z, y]);
+}
+
+function indexedVerticalEdgeSpans(mesh: THREE.Mesh, x: number): Set<string> {
+  const vertices = verticalEdgeVertices(mesh, x);
+  const index = mesh.geometry.getIndex();
+  const edges = new Set<string>();
+  if (!index) return edges;
+  for (let triangle = 0; triangle + 2 < index.count; triangle += 3) {
+    const ids = [index.getX(triangle), index.getX(triangle + 1), index.getX(triangle + 2)] as const;
+    for (const [a, b] of [[0, 1], [1, 2], [2, 0]] as const) {
+      const first = ids[a]!;
+      const second = ids[b]!;
+      edges.add(first < second ? `${first},${second}` : `${second},${first}`);
+    }
+  }
+  const spans = new Set<string>();
+  for (let i = 0; i + 1 < vertices.length; i += 1) {
+    const first = vertices[i]!.index;
+    const second = vertices[i + 1]!.index;
+    const key = first < second ? `${first},${second}` : `${second},${first}`;
+    if (edges.has(key)) spans.add(`${vertices[i]!.z}-${vertices[i + 1]!.z}`);
+  }
+  return spans;
+}
+
+function interpolatedVerticalEdgeHeight(mesh: THREE.Mesh, x: number, z: number): number {
+  const vertices = verticalEdgeVertices(mesh, x);
+  for (let i = 0; i + 1 < vertices.length; i += 1) {
+    const a = vertices[i]!;
+    const b = vertices[i + 1]!;
+    if (z < a.z - 1e-7 || z > b.z + 1e-7) continue;
+    const t = (z - a.z) / Math.max(1e-9, b.z - a.z);
+    return a.y + (b.y - a.y) * t;
+  }
+  throw new Error(`missing edge interpolation at ${x},${z}`);
+}
+
 function forEachGeometryCorner(geometry: THREE.BufferGeometry, callback: (vertexIndex: number) => void): void {
   if (geometry.index) {
     for (let corner = 0; corner < geometry.index.count; corner += 1) callback(geometry.index.array[corner]!);
@@ -407,6 +457,30 @@ describe("terrain heightfield LOD", () => {
     materials.dispose();
   });
 
+  it("adaptively refines curved coarse seams without splitting indexed continuity", () => {
+    const world = flatWorld(65, 33);
+    const seamHeight = (gz: number): number => {
+      if (gz < 8 || gz > 16) return 0;
+      return Math.sin(((gz - 8) / 8) * Math.PI) * 4;
+    };
+    for (let gz = 0; gz < 33; gz += 1) world.terrain!.heights[gz * 65 + 32] = seamHeight(gz);
+    const { materials, terrain } = buildFlatTerrain(world);
+    terrain.updateView(2000, 160);
+
+    const left = heightfieldMeshes(terrain, 0, 0)[0]!;
+    const right = heightfieldMeshes(terrain, 32, 0)[0]!;
+    expect(left.name.endsWith("lod8")).toBe(true);
+    expect(right.name.endsWith("lod8")).toBe(true);
+    expect(verticalEdgeProfile(left, 320)).toEqual(verticalEdgeProfile(right, 320));
+    expect(indexedVerticalEdgeSpans(left, 320)).toEqual(indexedVerticalEdgeSpans(right, 320));
+    expect(interpolatedVerticalEdgeHeight(left, 320, 120)).toBeCloseTo(4, 5);
+    for (let gz = 0; gz <= 32; gz += 1) {
+      const z = gz * 10;
+      expect(Math.abs(interpolatedVerticalEdgeHeight(left, 320, z) - seamHeight(gz)), `edge error at ${z}`).toBeLessThanOrEqual(0.400001);
+    }
+    materials.dispose();
+  });
+
   it("moves broad woodland color onto the heightfield instead of a redundant cap", () => {
     const world = flatWorld(33, 33);
     world.areas.push({
@@ -557,7 +631,9 @@ describe("terrain heightfield LOD", () => {
       }
     }
     const { materials, terrain } = buildFlatTerrain(world);
+    terrain.updateView(2000, 160);
     for (const mesh of heightfieldMeshes(terrain, 0, 0)) {
+      expect(mesh.name.endsWith("lod8")).toBe(true);
       expect(triangleOrientationStats(mesh), mesh.name).toEqual({ downward: 0, verticalFins: 0 });
     }
     materials.dispose();
@@ -571,7 +647,9 @@ describe("terrain heightfield LOD", () => {
       }
     }
     const { materials, terrain } = buildFlatTerrain(world);
+    terrain.updateView(2000, 160);
     for (const mesh of heightfieldMeshes(terrain, 0, 0)) {
+      expect(mesh.name.endsWith("lod8")).toBe(true);
       for (let z = 5; z < 320; z += 10) {
         for (let x = 5; x < 320; x += 10) {
           expect(coversPointXZ(mesh, x, z), `${mesh.name} at ${x},${z}`).toBe(true);
