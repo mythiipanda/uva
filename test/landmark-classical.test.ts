@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createSink, type GeometrySink } from "../src/game/render/merge";
-import { pushDome, pushLatticeSpan, pushOrientedVerticalPanel, pushPrism } from "../src/game/world/landmarks/classical";
+import { pushDentilCourse, pushDome, pushLatticeSpan, pushOrientedVerticalPanel, pushPrism, pushRecessedPediment } from "../src/game/world/landmarks/classical";
 
 function normalLength(normals: number[], offset: number): number {
   return Math.hypot(normals[offset] ?? 0, normals[offset + 1] ?? 0, normals[offset + 2] ?? 0);
@@ -99,6 +99,45 @@ describe("classical landmark geometry polish", () => {
       expect(sink.normals[offset + 1]).toBe(0);
       expect(sink.normals[offset + 2]).toBe(-1);
     }
+    for (let triangle = 0; triangle < sink.triangleCount; triangle += 1) {
+      expect(windingAlignment(sink, triangle)).toBeGreaterThan(0.99);
+    }
+  });
+
+  it("builds a recessed tympanum with forward frame surfaces and bounded added cost", () => {
+    const sink = createSink();
+    pushRecessedPediment(sink, 0, 10, 10, 4, 2, 5, 0xffffff, {
+      recessDepth: 0.3,
+      reveal: 0.4,
+      tympanumHex: 0x8d887d,
+    });
+
+    expect(sink.triangleCount).toBe(12);
+    const vertices = sink.positions;
+    const hasVertex = (x: number, y: number, z: number) => {
+      for (let i = 0; i < vertices.length; i += 3) {
+        if (Math.abs(vertices[i]! - x) < 1e-5 && Math.abs(vertices[i + 1]! - y) < 1e-5 && Math.abs(vertices[i + 2]! - z) < 1e-5) return true;
+      }
+      return false;
+    };
+    expect(hasVertex(0, 5, 12)).toBe(true);
+    expect(hasVertex(0, 5 - 0.4 * 1.18, 11.7)).toBe(true);
+    for (let triangle = 0; triangle < sink.triangleCount; triangle += 1) {
+      expect(windingAlignment(sink, triangle)).toBeGreaterThan(0.7);
+    }
+    for (let offset = 0; offset < sink.normals.length; offset += 3) {
+      expect(normalLength(sink.normals, offset)).toBeCloseTo(1, 4);
+    }
+  });
+
+  it("emits dentils as a bounded repeated course rather than a solid strip", () => {
+    const sink = createSink();
+    pushDentilCourse(sink, 0, 4, 6, 2, 2.3, 0.3, 0xffffff, 0.78);
+
+    expect(sink.triangleCount).toBe(70);
+    const xs = sink.positions.filter((_, index) => index % 3 === 0);
+    expect(Math.min(...xs)).toBeLessThan(-2.65);
+    expect(Math.max(...xs)).toBeGreaterThan(2.65);
     for (let triangle = 0; triangle < sink.triangleCount; triangle += 1) {
       expect(windingAlignment(sink, triangle)).toBeGreaterThan(0.99);
     }

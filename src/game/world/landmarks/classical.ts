@@ -1,5 +1,5 @@
 import type { Vec2 } from "@/types/world";
-import { colorRGB, pushQuad, pushTri, type GeometrySink } from "../../render/merge";
+import { colorRGB, pushQuad, pushQuadHex, pushTri, type GeometrySink } from "../../render/merge";
 import { pushExtrudedWalls, pushPolygonCap } from "../extrude";
 
 /** Axis-aligned box (walls + caps) emitted into a triangle sink. */
@@ -185,6 +185,81 @@ export function pushPrism(
   }
 }
 
+type PedimentPoint = readonly [number, number, number];
+
+interface PedimentRecess {
+  depth: number;
+  reveal: number;
+  hex: number;
+}
+
+function pedimentFaceNormal(a: PedimentPoint, b: PedimentPoint, c: PedimentPoint): PedimentPoint {
+  const ux = b[0] - a[0];
+  const uy = b[1] - a[1];
+  const uz = b[2] - a[2];
+  const vx = c[0] - a[0];
+  const vy = c[1] - a[1];
+  const vz = c[2] - a[2];
+  const nx = uy * vz - uz * vy;
+  const ny = uz * vx - ux * vz;
+  const nz = ux * vy - uy * vx;
+  const length = Math.hypot(nx, ny, nz) || 1;
+  const sign = nz < 0 ? -1 : 1;
+  return [(nx / length) * sign, (ny / length) * sign, (nz / length) * sign];
+}
+
+function pushPedimentShell(
+  sink: GeometrySink,
+  cx: number,
+  cz: number,
+  width: number,
+  depth: number,
+  y0: number,
+  apexY: number,
+  hex: number,
+  rakingCornice: number,
+  recess?: PedimentRecess,
+): void {
+  const [r, g, b] = colorRGB(hex);
+  const x0 = cx - width / 2;
+  const x1 = cx + width / 2;
+  const zf = cz + depth / 2;
+  const zb = cz - depth / 2;
+  const rise = apexY - y0;
+  if (recess && recess.depth > 0) {
+    const rz = zf - recess.depth;
+    const halfWidth = width / 2;
+    const slopeLength = Math.hypot(halfWidth, rise);
+    const xInset = Math.min(halfWidth * 0.24, (recess.reveal * slopeLength) / Math.max(rise, 0.001));
+    const baseInset = recess.reveal;
+    const apexInset = recess.reveal * 1.18;
+    const left: PedimentPoint = [x0, y0, zf];
+    const right: PedimentPoint = [x1, y0, zf];
+    const apex: PedimentPoint = [cx, apexY, zf];
+    const innerLeft: PedimentPoint = [x0 + xInset, y0 + baseInset, rz];
+    const innerRight: PedimentPoint = [x1 - xInset, y0 + baseInset, rz];
+    const innerApex: PedimentPoint = [cx, apexY - apexInset, rz];
+    pushQuadHex(sink, left, right, innerRight, innerLeft, pedimentFaceNormal(left, right, innerLeft), hex);
+    pushQuadHex(sink, left, apex, innerApex, innerLeft, pedimentFaceNormal(left, apex, innerLeft), hex);
+    pushQuadHex(sink, right, innerRight, innerApex, apex, pedimentFaceNormal(right, innerRight, apex), hex);
+    const [tr, tg, tb] = colorRGB(recess.hex);
+    pushTri(sink, innerLeft[0], innerLeft[1], innerLeft[2], innerRight[0], innerRight[1], innerRight[2], innerApex[0], innerApex[1], innerApex[2], 0, 0, 1, tr, tg, tb);
+  } else {
+    pushTri(sink, x0, y0, zf, x1, y0, zf, cx, apexY, zf, 0, 0, 1, r, g, b);
+  }
+  pushTri(sink, x1, y0, zb, x0, y0, zb, cx, apexY, zb, 0, 0, -1, r, g, b);
+  const slope = Math.hypot(rise, width / 2);
+  pushQuad(sink, x0, y0, zf, x0, y0, zb, cx, apexY, zb, cx, apexY, zf, -rise / slope, width / 2 / slope, 0, r, g, b);
+  pushQuad(sink, x1, y0, zb, x1, y0, zf, cx, apexY, zf, cx, apexY, zb, rise / slope, width / 2 / slope, 0, r, g, b);
+  if (rakingCornice > 0) {
+    const inset = rakingCornice * 0.45;
+    for (const z of [zf + rakingCornice * 0.38, zb - rakingCornice * 0.38]) {
+      pushBeamBetween(sink, [x0 + inset, y0 + inset, z], [cx, apexY + inset * 0.35, z], rakingCornice, hex);
+      pushBeamBetween(sink, [cx, apexY + inset * 0.35, z], [x1 - inset, y0 + inset, z], rakingCornice, hex);
+    }
+  }
+}
+
 /** Triangular pediment prism with its ridge running along z. */
 export function pushPediment(
   sink: GeometrySink,
@@ -197,23 +272,51 @@ export function pushPediment(
   hex: number,
   rakingCornice = 0,
 ): void {
-  const [r, g, b] = colorRGB(hex);
-  const x0 = cx - width / 2;
-  const x1 = cx + width / 2;
-  const zf = cz + depth / 2;
-  const zb = cz - depth / 2;
-  pushTri(sink, x0, y0, zf, x1, y0, zf, cx, apexY, zf, 0, 0, 1, r, g, b);
-  pushTri(sink, x1, y0, zb, x0, y0, zb, cx, apexY, zb, 0, 0, -1, r, g, b);
-  const rise = apexY - y0;
-  const slope = Math.hypot(rise, width / 2);
-  pushQuad(sink, x0, y0, zf, x0, y0, zb, cx, apexY, zb, cx, apexY, zf, -rise / slope, width / 2 / slope, 0, r, g, b);
-  pushQuad(sink, x1, y0, zb, x1, y0, zf, cx, apexY, zf, cx, apexY, zb, rise / slope, width / 2 / slope, 0, r, g, b);
-  if (rakingCornice > 0) {
-    const inset = rakingCornice * 0.45;
-    for (const z of [zf + rakingCornice * 0.38, zb - rakingCornice * 0.38]) {
-      pushBeamBetween(sink, [x0 + inset, y0 + inset, z], [cx, apexY + inset * 0.35, z], rakingCornice, hex);
-      pushBeamBetween(sink, [cx, apexY + inset * 0.35, z], [x1 - inset, y0 + inset, z], rakingCornice, hex);
-    }
+  pushPedimentShell(sink, cx, cz, width, depth, y0, apexY, hex, rakingCornice);
+}
+
+export interface RecessedPedimentOptions {
+  rakingCornice?: number;
+  recessDepth?: number;
+  reveal?: number;
+  tympanumHex?: number;
+}
+
+export function pushRecessedPediment(
+  sink: GeometrySink,
+  cx: number,
+  cz: number,
+  width: number,
+  depth: number,
+  y0: number,
+  apexY: number,
+  hex: number,
+  options: RecessedPedimentOptions = {},
+): void {
+  pushPedimentShell(sink, cx, cz, width, depth, y0, apexY, hex, options.rakingCornice ?? 0, {
+    depth: options.recessDepth ?? 0.24,
+    reveal: options.reveal ?? 0.42,
+    hex: options.tympanumHex ?? hex,
+  });
+}
+
+export function pushDentilCourse(
+  sink: GeometrySink,
+  cx: number,
+  z: number,
+  width: number,
+  y0: number,
+  y1: number,
+  depth: number,
+  hex: number,
+  spacing = 0.78,
+): void {
+  const count = Math.max(1, Math.floor(width / spacing));
+  const actualSpacing = width / count;
+  const toothWidth = Math.min(0.26, actualSpacing * 0.42);
+  for (let i = 0; i < count; i += 1) {
+    const x = cx - width / 2 + actualSpacing * (i + 0.5);
+    pushBox(sink, x, z, toothWidth, depth, y0, y1, hex);
   }
 }
 

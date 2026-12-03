@@ -1,0 +1,97 @@
+import * as THREE from "three";
+import { describe, expect, it } from "vitest";
+import worldJson from "../public/data/world.json";
+import { createWorldMaterials } from "../src/game/render/materials";
+import {
+  buildCabellLandmark,
+  CABELL_FRONT_ELEVATION_EVIDENCE,
+  CABELL_TEMPLE_FRONT,
+} from "../src/game/world/landmarks/cabell";
+import type { WorldSnapshot } from "../src/types/world";
+
+const world = worldJson as unknown as WorldSnapshot;
+
+interface CabellGeometryStats {
+  triangles: number;
+  meshCount: number;
+  vertexColored: boolean;
+  positions: Array<readonly [number, number, number]>;
+}
+
+function measureCabell(): CabellGeometryStats {
+  const materials = createWorldMaterials();
+  const group = new THREE.Group();
+  buildCabellLandmark(group, [0, 0], world, materials);
+  const cabell = group.getObjectByName("landmark-old-cabell-hall");
+  expect(cabell).toBeTruthy();
+
+  let triangles = 0;
+  let meshCount = 0;
+  let vertexColored = false;
+  const positions: Array<readonly [number, number, number]> = [];
+  cabell!.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    meshCount += 1;
+    const position = child.geometry.getAttribute("position");
+    vertexColored ||= child.geometry.hasAttribute("color");
+    triangles += (child.geometry.index ? child.geometry.index.count : position.count) / 3;
+    for (let index = 0; index < position.count; index += 1) {
+      positions.push([position.getX(index), position.getY(index), position.getZ(index)]);
+    }
+  });
+  materials.dispose();
+  return { triangles: Math.round(triangles), meshCount, vertexColored, positions };
+}
+
+function maxZInBand(positions: Array<readonly [number, number, number]>, y0: number, y1: number): number {
+  return Math.max(...positions.filter(([, y]) => y >= y0 && y <= y1).map(([, , z]) => z));
+}
+
+function hasVertex(positions: Array<readonly [number, number, number]>, x: number, y: number, z: number): boolean {
+  return positions.some(([px, py, pz]) => Math.abs(px - x) < 0.01 && Math.abs(py - y) < 0.01 && Math.abs(pz - z) < 0.01);
+}
+
+describe("Old Cabell temple-front fidelity", () => {
+  it("uses the archival front-elevation proportions for a narrow high classical portico", () => {
+    const temple = CABELL_TEMPLE_FRONT;
+    const porticoRatio = temple.porticoWidth / temple.centralBlockWidth;
+    const pedimentRise = temple.pedimentApexY - temple.entablatureTopY;
+    const entablatureHeight = temple.entablatureTopY - temple.entablatureBaseY;
+
+    expect(CABELL_FRONT_ELEVATION_EVIDENCE.porticoToCentralBlockWidthRatio).toBeCloseTo(0.43, 3);
+    expect(porticoRatio).toBeGreaterThan(0.41);
+    expect(porticoRatio).toBeLessThan(0.45);
+    expect(pedimentRise / temple.pedimentWidth).toBeCloseTo(CABELL_FRONT_ELEVATION_EVIDENCE.pedimentRiseToSpanRatio, 2);
+    expect(entablatureHeight / temple.columnHeight).toBeGreaterThan(0.24);
+    expect(entablatureHeight / temple.columnHeight).toBeLessThan(CABELL_FRONT_ELEVATION_EVIDENCE.highEntablatureRatioToColumnHeight + 0.03);
+    expect(temple.columnSpacing * 5).toBeCloseTo(15.25, 5);
+    expect((temple.porticoWidth - temple.columnSpacing * 5) / 2).toBeGreaterThan(1.4);
+  });
+
+  it("steps the entablature forward and recesses the sculptured tympanum behind its frame", () => {
+    const stats = measureCabell();
+    const architraveZ = maxZInBand(stats.positions, 9.2, 9.5);
+    const friezeZ = maxZInBand(stats.positions, 9.8, 10.1);
+    const dentilZ = maxZInBand(stats.positions, 10.35, 10.6);
+    const corniceZ = maxZInBand(stats.positions, 10.9, 11.25);
+
+    expect(friezeZ).toBeGreaterThan(architraveZ);
+    expect(dentilZ).toBeGreaterThan(friezeZ);
+    expect(corniceZ - architraveZ).toBeGreaterThan(0.65);
+    expect(hasVertex(stats.positions, 0, CABELL_TEMPLE_FRONT.pedimentApexY, 13.355)).toBe(true);
+    expect(hasVertex(stats.positions, 0, CABELL_TEMPLE_FRONT.pedimentApexY - CABELL_TEMPLE_FRONT.tympanumReveal * 1.18, 13.055)).toBe(true);
+  });
+
+  it("keeps the narrowed temple front merged, vertex-colored, and exactly budgeted", () => {
+    const stats = measureCabell();
+    const forwardPorticoXs = stats.positions
+      .filter(([, y, z]) => y > CABELL_TEMPLE_FRONT.entablatureBaseY && y < CABELL_TEMPLE_FRONT.pedimentApexY && z > 10)
+      .map(([x]) => Math.abs(x));
+
+    expect(Math.max(...forwardPorticoXs)).toBeLessThan(9.5);
+    expect(stats.meshCount).toBe(1);
+    expect(stats.vertexColored).toBe(true);
+    expect(stats.triangles).toBe(3110);
+    expect(stats.triangles).toBeLessThan(3400);
+  });
+});
