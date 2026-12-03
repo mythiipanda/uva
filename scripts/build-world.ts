@@ -5,10 +5,12 @@ import { acquireUsgsD24InnerTerrain, hashHeightArray, INNER_TERRAIN_GENERATOR_VE
 import { REQUIRED_LANDMARK_IDS } from "./lib/landmarks";
 import type { OsmElement } from "./lib/osm";
 import { DATASETS, loadDataset } from "./lib/overpass";
+import { loadFacadeEntranceEvidencePacks, validateFacadeEntranceEvidenceSourceLinkage } from "./lib/facade-entrance-evidence";
 import { buildWorldSnapshot } from "./lib/world-build";
 import { encodeWorldPack } from "./lib/world-pack";
 import { countCirculationFeatures, validateWorldSnapshot } from "./lib/world-schema";
 import {
+  FACADE_ENTRANCE_EVIDENCE_SOURCE_ID,
   loadSourceRegistry,
   OSM_SOURCE_ID,
   requireSourceRegistryEntry,
@@ -53,7 +55,20 @@ async function main(): Promise<void> {
   const { elements, sources } = await gatherElements(cacheDir, forceFetch);
   if (elements.length === 0) throw new Error(`no OSM elements available (cache dir: ${cacheDir})`);
 
-  const { world, report, resolutions } = buildWorldSnapshot(elements);
+  const sourceRegistry = await loadSourceRegistry();
+  const facadeEntranceEvidence = await loadFacadeEntranceEvidencePacks();
+  const evidenceLinkageErrors = facadeEntranceEvidence.flatMap((artifact) =>
+    validateFacadeEntranceEvidenceSourceLinkage(artifact.pack, sourceRegistry, artifact.artifactPath),
+  );
+  if (evidenceLinkageErrors.length > 0) {
+    console.error(evidenceLinkageErrors.join("\n"));
+    throw new Error(`facade/entrance evidence failed source-registry linkage with ${evidenceLinkageErrors.length} error(s)`);
+  }
+  requireSourceRegistryEntry(sourceRegistry, FACADE_ENTRANCE_EVIDENCE_SOURCE_ID);
+
+  const { world, report, resolutions } = buildWorldSnapshot(elements, {
+    facadeEntranceEvidence: facadeEntranceEvidence.map((artifact) => artifact.pack),
+  });
   const terrainResult = await acquireUsgsTerrain({
     bounds: world.bounds,
     origin: world.origin,
@@ -67,7 +82,6 @@ async function main(): Promise<void> {
     cacheDir,
     forceFetch,
   });
-  const sourceRegistry = await loadSourceRegistry();
   const osmSource = requireSourceRegistryEntry(sourceRegistry, OSM_SOURCE_ID);
   const outerTerrainSource = requireSourceRegistryEntry(sourceRegistry, USGS_OUTER_TERRAIN_SOURCE_ID);
   const innerTerrainSource = requireSourceRegistryEntry(sourceRegistry, USGS_D24_OPR_SOURCE_ID);
@@ -136,6 +150,7 @@ async function main(): Promise<void> {
     requireCirculationSemantics: true,
   });
   errors.push(...validateWorldSourceRegistryLinkage(world, sourceRegistry));
+  errors.push(...report.facadeEntranceEvidence.errors);
   if (errors.length) {
     console.error(errors.join("\n"));
     throw new Error(`world snapshot failed validation with ${errors.length} error(s)`);
@@ -173,6 +188,20 @@ async function main(): Promise<void> {
       `bridges=${circulation.bridges} tunnels=${circulation.tunnels} layers=${circulation.layered} retainingWalls=${circulation.retainingWalls} ` +
       `surfaces=${circulation.surfaced} pathSurfaces=${circulation.surfacedPaths} explicitWidths=${circulation.explicitWidths} ` +
       `corridors=${circulation.corridors} buildingPassages=${circulation.buildingPassages} covered=${circulation.covered}`,
+  );
+  console.log(
+    `entrances: elements=${report.entrances.elementCount} positioned=${report.entrances.positionedCount} ` +
+      `metadata=${report.entrances.observationsWithMetadata}/${report.entrances.positionedCount} fields=${report.entrances.metadataFieldCount} ` +
+      `joined=${report.entrances.joinedCount} unambiguous=${report.entrances.unambiguousJoinedCount} ` +
+      `ambiguous=${report.entrances.ambiguousJoinedCount} unmatched=${report.entrances.unmatchedCount} ` +
+      `joinRate=${(report.entrances.joinRate * 100).toFixed(1)}%`,
+  );
+  console.log(
+    `facade evidence: packs=${report.facadeEntranceEvidence.packCount} active=${report.facadeEntranceEvidence.activePackCount} ` +
+      `fixture=${report.facadeEntranceEvidence.fixturePackCount} records=${report.facadeEntranceEvidence.recordCount} ` +
+      `validated=${report.facadeEntranceEvidence.validatedRecordCount} compiled=${report.facadeEntranceEvidence.compiledRecordCount} ` +
+      `compiledFields=${report.facadeEntranceEvidence.compiledFieldCount} skippedFixture=${report.facadeEntranceEvidence.skippedFixtureRecordCount} ` +
+      `skippedLow=${report.facadeEntranceEvidence.skippedLowConfidenceRecordCount}`,
   );
   console.log(`architecture: ${Object.entries(report.architecture).map(([key, count]) => `${key}=${count}`).join(" ")}`);
   for (const resolution of resolutions) {

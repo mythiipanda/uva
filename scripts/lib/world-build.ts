@@ -1,6 +1,17 @@
 import type { Vec2, WorldBuilding, WorldSnapshot } from "../../src/types/world";
 import { MEASURED_BUILDING_HEIGHT_BY_ID } from "../../src/game/world/measured-building-evidence";
 import { inferBuildingArchitecture, summarizeArchitecture } from "./architecture-infer";
+import {
+  collectOsmEntranceObservations,
+  joinEntranceObservationsToBuildings,
+  normalizeEntranceTags,
+  type EntranceJoinDiagnostics,
+} from "./entrance-metadata";
+import {
+  compileFacadeEntranceEvidence,
+  type FacadeEntranceCompileDiagnostics,
+  type FacadeEntranceEvidencePack,
+} from "./facade-entrance-evidence";
 import { dropClosingDuplicate, pointInRing, projectPoint, quantize, quantizeRing, ringCentroid, signedRingArea, unprojectPoint } from "./geo";
 import { LANDMARKS, resolveLandmarks, type LandmarkResolution } from "./landmarks";
 import {
@@ -42,11 +53,17 @@ export interface BuildReport {
   droppedHoles: number;
   unclassifiedAreas: number;
   unclassifiedPoints: number;
+  entrances: EntranceJoinDiagnostics;
+  facadeEntranceEvidence: FacadeEntranceCompileDiagnostics;
   architecture: Record<string, number>;
   measuredHeights: {
     evidenceCount: number;
     applied: number;
   };
+}
+
+export interface BuildWorldOptions {
+  facadeEntranceEvidence?: readonly FacadeEntranceEvidencePack[];
 }
 
 export interface BuildResult {
@@ -218,7 +235,44 @@ function latLonAreaCentroid(outers: readonly OsmGeoPoint[][], inners: readonly O
   return vertexAverage(outers.flat());
 }
 
-export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
+function emptyEntranceDiagnostics(): EntranceJoinDiagnostics {
+  return {
+    elementCount: 0,
+    positionedCount: 0,
+    duplicateElementCount: 0,
+    unpositionedElementCount: 0,
+    observationsWithMetadata: 0,
+    metadataFieldCount: 0,
+    joinedCount: 0,
+    unambiguousJoinedCount: 0,
+    ambiguousJoinedCount: 0,
+    unmatchedCount: 0,
+    joinRate: 0,
+    unambiguousJoinRate: 0,
+  };
+}
+
+function emptyFacadeEntranceCompileDiagnostics(): FacadeEntranceCompileDiagnostics {
+  return {
+    packCount: 0,
+    activePackCount: 0,
+    fixturePackCount: 0,
+    archivedPackCount: 0,
+    recordCount: 0,
+    validatedRecordCount: 0,
+    missingTargetCount: 0,
+    facadeJoinFailureCount: 0,
+    entranceJoinFailureCount: 0,
+    compiledRecordCount: 0,
+    compiledFieldCount: 0,
+    skippedFixtureRecordCount: 0,
+    skippedArchivedRecordCount: 0,
+    skippedLowConfidenceRecordCount: 0,
+    errors: [],
+  };
+}
+
+export function buildWorldSnapshot(elements: OsmElement[], options: BuildWorldOptions = {}): BuildResult {
   const report: BuildReport = {
     skippedBuildingParts: 0,
     matchedBuildingParts: 0,
@@ -230,6 +284,8 @@ export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
     droppedHoles: 0,
     unclassifiedAreas: 0,
     unclassifiedPoints: 0,
+    entrances: emptyEntranceDiagnostics(),
+    facadeEntranceEvidence: emptyFacadeEntranceCompileDiagnostics(),
     architecture: {},
     measuredHeights: {
       evidenceCount: MEASURED_BUILDING_HEIGHT_BY_ID.size,
@@ -641,16 +697,36 @@ export function buildWorldSnapshot(elements: OsmElement[]): BuildResult {
     }
     if (!position) continue;
     const nameIdx = indexOfName(tags["name"]);
+    const entranceTags = kind === "entrance" ? normalizeEntranceTags(tags) : undefined;
     world.points.push({
       id: key,
       position: [quantize(position[0]), quantize(position[1])],
       kind,
       ...(nameIdx !== undefined ? { nameIndex: nameIdx } : {}),
+      ...(entranceTags !== undefined && Object.keys(entranceTags).length > 0 ? { tags: entranceTags } : {}),
     });
     emitted.add(key);
   }
 
   world.landmarks = resolved.landmarks;
+
+  const entranceCollection = collectOsmEntranceObservations(
+    elements,
+    (element) => centroidOf.get(elementKey(element)),
+    project,
+  );
+  const entranceJoins = joinEntranceObservationsToBuildings(entranceCollection.observations, world.buildings);
+  report.entrances = {
+    elementCount: entranceCollection.elementCount,
+    positionedCount: entranceCollection.positionedCount,
+    duplicateElementCount: entranceCollection.duplicateElementCount,
+    unpositionedElementCount: entranceCollection.unpositionedElementCount,
+    observationsWithMetadata: entranceCollection.observationsWithMetadata,
+    metadataFieldCount: entranceCollection.metadataFieldCount,
+    ...entranceJoins.diagnostics,
+  };
+
+  report.facadeEntranceEvidence = compileFacadeEntranceEvidence(world, options.facadeEntranceEvidence ?? []);
 
   let minX = Infinity;
   let minZ = Infinity;

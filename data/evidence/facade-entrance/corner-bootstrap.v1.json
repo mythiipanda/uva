@@ -1,0 +1,68 @@
+{
+  "packVersion": 1,
+  "packId": "uva-corner-bootstrap",
+  "title": "UVA Corner Building facade and entrance bootstrap fixture",
+  "issuedAt": "2026-12-03T00:00:00Z",
+  "status": "fixture",
+  "curation": {
+    "lane": "bootstrap-fixture",
+    "method": "Schema and spatial-join bootstrap fixture. Classification and rhythm values are transcribed from the repository's existing Corner Building manual architecture override and facade-profile baselines; the entrance anchor is the shipped OSM entrance node position. This is not independent field curation.",
+    "extent": "One Corner Building primary facade record, retained only to prove artifact loading, provenance linkage, footprint validation, and compile gating.",
+    "sourceIds": [
+      "OPENSTREETMAP_OVERPASS_API"
+    ]
+  },
+  "records": [
+    {
+      "recordId": "corner-building-primary-fixture",
+      "target": {
+        "buildingId": "w44528258",
+        "name": "Corner Building"
+      },
+      "confidence": "low",
+      "provenance": [
+        {
+          "sourceId": "OPENSTREETMAP_OVERPASS_API",
+          "role": "Target footprint identity and entrance-node anchor",
+          "citation": "OpenStreetMap way 44528258 (Corner Building) from the 2026-12-01T18:30:21Z OSM-base extraction and entrance node 9416849331 from the 2026-12-01T18:36:28Z OSM-base extraction."
+        }
+      ],
+      "primaryFacade": {
+        "facadeId": "southwest-corner-frontage",
+        "centerLocal": [290.25, 195.7],
+        "classification": {
+          "opening": "storefront",
+          "groundFloor": "storefront",
+          "trim": "painted-white",
+          "roofline": "cornice",
+          "entrance": "storefront"
+        },
+        "rhythm": {
+          "floorPitch": 3.2,
+          "bayPitch": 3.35,
+          "windowWidth": 0.95,
+          "windowHeight": 1.55
+        }
+      },
+      "facades": [
+        {
+          "facadeId": "southwest-corner-frontage",
+          "role": "primary",
+          "centerLocal": [290.25, 195.7],
+          "entrances": [
+            {
+              "entranceId": "corner-building-osm-n9416849331",
+              "positionLocal": [299.5, 199.6],
+              "osmElementId": "n9416849331",
+              "kind": "yes"
+            }
+          ]
+        }
+      ],
+      "notes": [
+        "Fixture-only record: because pack status is fixture and confidence is low, the build validates it but never compiles it into runtime architecture fields.",
+        "Rhythm values are existing facade-profile baselines rather than measured bay or opening dimensions; they must be replaced or removed by a future curation lane before activation."
+      ]
+    }
+  ]
+}

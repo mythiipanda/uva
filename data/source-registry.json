@@ -458,6 +458,48 @@
         "level": "high",
         "notes": "The integrated records pass conservative high-confidence and compactness gates and cover only the bounded Engineering cohort. Nearby complex or duplicate-footprint buildings are intentionally excluded."
       }
+    },
+    {
+      "id": "UVA_FACADE_ENTRANCE_EVIDENCE_V1",
+      "kind": "derived",
+      "publisher": "UVA Simulator evidence curation pipeline",
+      "product": "facade-entrance evidence packVersion 1 artifacts in data/evidence/facade-entrance",
+      "endpoints": [],
+      "license": {
+        "name": "Composite curated evidence; no independent upstream license grant",
+        "terms": "These artifacts join curated facade and entrance observations to OpenStreetMap-derived building identifiers and geometry. They have no independent upstream license. Downstream use must preserve OpenStreetMap/ODbL attribution and assess database obligations for OSM-derived identifiers or coordinates."
+      },
+      "attributionText": "Facade and entrance evidence includes OpenStreetMap-derived building and entrance identifiers; OpenStreetMap data © OpenStreetMap contributors under ODbL.",
+      "redistributionConstraints": [
+        "Preserve per-record provenance, confidence, curation status, source citations, and fixture/active/archived semantics in downstream copies or derivatives.",
+        "Do not activate fixture or low-confidence records as visual truth; they exist to prove schema and pipeline behavior until curated evidence replaces them.",
+        "Assess ODbL database obligations before externally redistributing records joined to OSM building or entrance identifiers."
+      ],
+      "acquisition": {
+        "version": "packVersion 1; bootstrap fixture issued 2026-12-03T00:00:00Z",
+        "method": "Small curated build-time JSON evidence packs validate target names, generated building footprints, facade centers, and exact entrance positions. Only active medium/high-confidence primary-facade classification and rhythm scalars compile into existing BuildingArchitecture fields; archival per-facade and exact entrance evidence remains outside the runtime pack."
+      },
+      "coveredDataLayers": [
+        "building primary-facade classification evidence",
+        "building primary-facade rhythm evidence",
+        "per-facade archival entrance positions and normalized entrance metadata",
+        "evidence-to-generated-footprint spatial join diagnostics"
+      ],
+      "generatedArtifacts": [
+        {
+          "path": "data/evidence/facade-entrance/corner-bootstrap.v1.json",
+          "kind": "offline-artifact",
+          "committed": true,
+          "role": "Committed bootstrap fixture proving the facade/entrance evidence schema, source linkage, and spatial validation path without activating visual changes."
+        }
+      ],
+      "derivedFromSourceIds": [
+        "OPENSTREETMAP_OVERPASS_API"
+      ],
+      "confidence": {
+        "level": "low",
+        "notes": "The initial committed record is explicitly a low-confidence fixture transcribed from existing repository defaults. The schema and validation path are useful infrastructure, but the fixture is not independent curatorial evidence and is never compiled."
+      }
     }
   ]
 }

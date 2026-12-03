@@ -7,6 +7,7 @@ import { CENTRAL_LIDAR_TILES, lidarProductDescriptors } from "../scripts/lib/lid
 import { LIDAR_ATTRIBUTION } from "../scripts/lib/lidar-objects";
 import { OVERPASS_ENDPOINTS } from "../scripts/lib/overpass";
 import {
+  FACADE_ENTRANCE_EVIDENCE_SOURCE_ID,
   LIDAR_OBJECT_MEASUREMENTS_SOURCE_ID,
   loadSourceRegistry,
   MEASURED_BUILDING_EVIDENCE_SOURCE_ID,
@@ -39,6 +40,7 @@ describe("machine-readable source registry", () => {
         LIDAR_OBJECT_MEASUREMENTS_SOURCE_ID,
         MEASURED_CANOPY_EVIDENCE_SOURCE_ID,
         MEASURED_BUILDING_EVIDENCE_SOURCE_ID,
+        FACADE_ENTRANCE_EVIDENCE_SOURCE_ID,
       ]),
     );
     for (const entry of registry.entries) {
@@ -111,5 +113,6 @@ describe("machine-readable source registry", () => {
     expect(artifactPaths).toContain(".artifacts/lidar-object-measurements.v1.json");
     expect(artifactPaths).toContain("src/game/world/measured-canopy-evidence.ts");
     expect(artifactPaths).toContain("src/game/world/measured-building-evidence.ts");
+    expect(artifactPaths).toContain("data/evidence/facade-entrance/corner-bootstrap.v1.json");
   });
 });
