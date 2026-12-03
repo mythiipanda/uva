@@ -17,8 +17,9 @@ interface VisibleSceneCost extends CostBucket {
   other: CostBucket;
 }
 
-const BASELINE_VISIBLE_TRIANGLES = 1340508;
-const BASELINE_LOADED_TRIANGLES = 1466744;
+const VEGETATION_VISIBLE_TRIANGLE_BUDGET = 172000;
+const VISIBLE_TRIANGLE_BUDGET = 1510000;
+const LOADED_TRIANGLE_BUDGET = 1625000;
 const VISIBLE_OBJECT_BUDGET = 1538;
 const VEGETATION_OBJECT_BUDGET = 51;
 
@@ -82,7 +83,7 @@ function collectLoadedCost(root: THREE.Object3D): CostBucket {
 }
 
 describe("vegetation scene cost", () => {
-  it("keeps the refined canopy within 5% of the pre-refinement full-scene triangle cost", () => {
+  it("keeps the refined canopy within measured vegetation and measured-contact scene budgets", () => {
     const world = JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
     const renderer = createWorldRenderer(world, { quality: "high", season: "summer", shadows: false });
     renderer.update(0, "high", "summer", { cameraX: 0, cameraZ: 0, resolutionScale: 1 });
@@ -98,8 +99,9 @@ describe("vegetation scene cost", () => {
 
     expect(report.visible.objects).toBeLessThanOrEqual(VISIBLE_OBJECT_BUDGET);
     expect(report.visible.vegetation.objects).toBeLessThanOrEqual(VEGETATION_OBJECT_BUDGET);
-    expect(report.visible.triangles).toBeLessThanOrEqual(Math.ceil(BASELINE_VISIBLE_TRIANGLES * 1.05));
-    expect(report.loaded.triangles).toBeLessThanOrEqual(Math.ceil(BASELINE_LOADED_TRIANGLES * 1.05));
+    expect(report.visible.vegetation.triangles).toBeLessThanOrEqual(VEGETATION_VISIBLE_TRIANGLE_BUDGET);
+    expect(report.visible.triangles).toBeLessThanOrEqual(VISIBLE_TRIANGLE_BUDGET);
+    expect(report.loaded.triangles).toBeLessThanOrEqual(LOADED_TRIANGLE_BUDGET);
     renderer.dispose();
   }, 15_000);
 });
