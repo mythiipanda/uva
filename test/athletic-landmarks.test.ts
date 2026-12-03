@@ -558,6 +558,51 @@ describe("athletic landmark reconstruction", () => {
     materials.dispose();
   });
 
+  it("articulates John Paul Jones Arena's drum with a projecting plinth, panel joints, and a layered roof edge", () => {
+    const materials = createWorldMaterials();
+    const result = buildLandmarks(world, materials);
+    const arena = result.group.getObjectByName("landmark-john-paul-jones-arena")!;
+
+    expect(arena.userData.features).toMatchObject({
+      drumPilasters: 14,
+      drumExpansionJoints: 16,
+      drumPanelToneVariation: true,
+      drumBeltCourses: 1,
+      projectingBrickPlinth: true,
+      roofEdgeLayers: 3,
+      deepRoofFascia: true,
+      overhangingRoofEdge: true,
+    });
+    expect(arena.userData.triangleBudget.total).toBeLessThan(6000);
+
+    const jointTriangles = coloredTriangleCount(arena, 0x783429, (_x, y) => y > 1.2 && y < 12.8);
+    const plinthTriangles = coloredTriangleCount(arena, 0x73372b, (_x, y) => y > 0.6 && y < 1.0);
+    const beltTriangles = coloredTriangleCount(arena, 0x73372b, (_x, y) => y > 11.5 && y < 11.95);
+    const shadowRevealTriangles = coloredTriangleCount(arena, 0x1d252c, (_x, y) => y > 15.3 && y < 15.7);
+    const fasciaTriangles = coloredTriangleCount(arena, 0x20272e, (_x, y) => y > 15.8 && y < 16.3);
+    expect(jointTriangles).toBe(64);
+    expect(plinthTriangles).toBe(128);
+    expect(beltTriangles).toBe(128);
+    expect(shadowRevealTriangles).toBe(128);
+    expect(fasciaTriangles).toBe(128);
+
+    const paleCorniceTriangles = coloredTriangleCount(arena, TRIM_WHITE, (_x, y) => y > 15.45 && y < 16.0);
+    const warmPanelTriangles = coloredTriangleCount(arena, 0xa04e38, (_x, y) => y > 0.8 && y < 13.1);
+    expect(paleCorniceTriangles).toBeGreaterThanOrEqual(128);
+    expect(warmPanelTriangles).toBe(32);
+
+    const overhangingRoofVertices = [0x252a30, 0x2b3037].reduce(
+      (sum, hex) => sum + coloredVertexCount(arena, hex, (x, y, z) => {
+        const u = (x + 5.3) / 62;
+        const v = (z - 1.4) / 59;
+        return y > 15.7 && y < 16.4 && u * u + v * v > 1.0;
+      }),
+      0,
+    );
+    expect(overhangingRoofVertices).toBeGreaterThan(40);
+    materials.dispose();
+  });
+
   it("fits the John Paul Jones Arena plinth to the measured building pad without a second vertical offset", () => {
     const slope = sampler((x, z) => x * 0.055 + z * 0.018);
     const pad = measureTerrainPad(slope, jpjBuilding.footprint);

@@ -231,13 +231,14 @@ export function pushRadialBox(
   y0: number,
   y1: number,
   hex: number,
+  cap = true,
 ): void {
   const base = ellipsePoint(frame, centerU, centerV, radiusU, radiusV, theta);
   const radial = ellipseRadialDirection(frame, theta);
   const tangent = ellipseTangentDirection(frame, radiusU, radiusV, theta);
   const x = base[0] + radial[0] * radialOffset;
   const z = base[1] + radial[1] * radialOffset;
-  pushOrientedBox(sink, x, z, tangent[0], tangent[1], width, depth, y0, y1, hex);
+  pushOrientedBox(sink, x, z, tangent[0], tangent[1], width, depth, y0, y1, hex, cap);
 }
 
 export function pushTaperedColumn(

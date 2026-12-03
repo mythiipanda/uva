@@ -41,10 +41,16 @@ const ROOF_CROWN = 23.75;
 const SEGMENTS = 64;
 const DRUM_BRICK = 0x9b4935;
 const DRUM_BRICK_ALT = 0x8f412f;
+const DRUM_BRICK_WARM = 0xa04e38;
+const DRUM_EXPANSION_JOINT = 0x783429;
+const PLINTH_BRICK = 0x73372b;
 const CLERESTORY_GLASS = 0x263949;
 const ROOF_BLACK = 0x252a30;
+const ROOF_SHADOW = 0x1d252c;
+const ROOF_FASCIA = 0x20272e;
 const ROOF_CENTER = 0x9da4a7;
 const SERVICE_GRAY = 0x777c7f;
+const ROOF_RADIUS_SCALE = 1.011;
 
 export const JPJ_ARENA_BUDGET = {
   maxTriangles: 18_000,
@@ -62,10 +68,10 @@ function addRoof(solid: GeometrySink): void {
   for (let ring = 0; ring < rings; ring += 1) {
     const t0 = ring / rings;
     const t1 = (ring + 1) / rings;
-    const innerU = Math.max(0.01, RADIUS_U * 0.985 * t0);
-    const innerV = Math.max(0.01, RADIUS_V * 0.985 * t0);
-    const outerU = RADIUS_U * 0.985 * t1;
-    const outerV = RADIUS_V * 0.985 * t1;
+    const innerU = Math.max(0.01, RADIUS_U * ROOF_RADIUS_SCALE * t0);
+    const innerV = Math.max(0.01, RADIUS_V * ROOF_RADIUS_SCALE * t0);
+    const outerU = RADIUS_U * ROOF_RADIUS_SCALE * t1;
+    const outerV = RADIUS_V * ROOF_RADIUS_SCALE * t1;
     const yAt = (t: number) => ROOF_EDGE + (ROOF_CROWN - ROOF_EDGE) * (1 - t * t);
     pushEllipseBand(
       solid,
@@ -98,7 +104,23 @@ function addRoof(solid: GeometrySink): void {
   }
 }
 
-function addDrum(solid: GeometrySink, glazing: GeometrySink, skirtDepth: number): void {
+interface DrumArticulationStats {
+  pilasters: number;
+  expansionJoints: number;
+}
+
+function nearPrimaryDrumOpening(theta: number): boolean {
+  return angularDistance(theta, Math.PI) < 0.88 || angularDistance(theta, 0) < 0.34;
+}
+
+function drumPanelTone(theta: number): number {
+  const bay = Math.floor((theta / (Math.PI * 2)) * 16);
+  if (bay % 4 === 1) return DRUM_BRICK_ALT;
+  if (bay % 4 === 3) return DRUM_BRICK_WARM;
+  return DRUM_BRICK;
+}
+
+function addDrum(solid: GeometrySink, glazing: GeometrySink, skirtDepth: number): DrumArticulationStats {
   pushEllipseWall(
     solid,
     FRAME,
@@ -118,6 +140,20 @@ function addDrum(solid: GeometrySink, glazing: GeometrySink, skirtDepth: number)
     FRAME,
     BOWL_U,
     BOWL_V,
+    RADIUS_U + 0.18,
+    RADIUS_V + 0.18,
+    0,
+    Math.PI * 2,
+    SEGMENTS,
+    () => 0.64,
+    () => 0.94,
+    PLINTH_BRICK,
+  );
+  pushEllipseWall(
+    solid,
+    FRAME,
+    BOWL_U,
+    BOWL_V,
     RADIUS_U,
     RADIUS_V,
     0,
@@ -127,7 +163,21 @@ function addDrum(solid: GeometrySink, glazing: GeometrySink, skirtDepth: number)
     () => WALL_TOP,
     DRUM_BRICK,
     true,
-    (theta) => (Math.floor((theta / (Math.PI * 2)) * 32) % 2 === 0 ? DRUM_BRICK : DRUM_BRICK_ALT),
+    drumPanelTone,
+  );
+  pushEllipseWall(
+    solid,
+    FRAME,
+    BOWL_U,
+    BOWL_V,
+    RADIUS_U + 0.16,
+    RADIUS_V + 0.16,
+    0,
+    Math.PI * 2,
+    SEGMENTS,
+    () => 11.62,
+    () => 11.86,
+    PLINTH_BRICK,
   );
   pushEllipseWall(
     glazing,
@@ -148,21 +198,59 @@ function addDrum(solid: GeometrySink, glazing: GeometrySink, skirtDepth: number)
     FRAME,
     BOWL_U,
     BOWL_V,
+    RADIUS_U + 0.18,
+    RADIUS_V + 0.18,
+    0,
+    Math.PI * 2,
+    SEGMENTS,
+    () => CLERESTORY_TOP,
+    () => CLERESTORY_TOP + 0.27,
+    ROOF_SHADOW,
+  );
+  pushEllipseWall(
+    solid,
+    FRAME,
+    BOWL_U,
+    BOWL_V,
     RADIUS_U + 0.45,
     RADIUS_V + 0.45,
     0,
     Math.PI * 2,
     SEGMENTS,
-    () => CLERESTORY_TOP,
-    () => ROOF_EDGE,
+    () => CLERESTORY_TOP + 0.18,
+    () => ROOF_EDGE - 0.12,
     TRIM_WHITE,
   );
+  pushEllipseWall(
+    solid,
+    FRAME,
+    BOWL_U,
+    BOWL_V,
+    RADIUS_U + 0.66,
+    RADIUS_V + 0.66,
+    0,
+    Math.PI * 2,
+    SEGMENTS,
+    () => ROOF_EDGE - 0.18,
+    () => ROOF_EDGE + 0.18,
+    ROOF_FASCIA,
+  );
 
+  let pilasters = 0;
   for (let degree = 0; degree < 360; degree += 15) {
     const theta = (degree * Math.PI) / 180;
-    if (angularDistance(theta, Math.PI) < 0.88 || angularDistance(theta, 0) < 0.34) continue;
-    pushRadialBox(solid, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta, 0.5, 2.0, 0.95, -0.2, WALL_TOP, degree % 30 === 0 ? BRICK_DARK : DRUM_BRICK_ALT);
-    pushRadialBox(solid, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta, 0.58, 2.25, 1.08, WALL_TOP - 0.15, WALL_TOP + 0.12, TRIM_WHITE);
+    if (nearPrimaryDrumOpening(theta)) continue;
+    pushRadialBox(solid, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta, 0.5, 2.18, 0.95, -0.2, WALL_TOP, degree % 30 === 0 ? BRICK_DARK : DRUM_BRICK_ALT, false);
+    pushRadialBox(solid, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta, 0.58, 2.42, 1.08, WALL_TOP - 0.15, WALL_TOP + 0.12, TRIM_WHITE);
+    pilasters += 1;
+  }
+
+  let expansionJoints = 0;
+  for (let degree = 7.5; degree < 360; degree += 15) {
+    const theta = (degree * Math.PI) / 180;
+    if (nearPrimaryDrumOpening(theta)) continue;
+    pushRadialVerticalPanel(solid, theta, 0.06, 0.16, 1.3, 11.62, DRUM_EXPANSION_JOINT);
+    expansionJoints += 1;
   }
 
   for (const degree of [28, 58, 118, 148, 212, 242, 298, 328]) {
@@ -170,15 +258,17 @@ function addDrum(solid: GeometrySink, glazing: GeometrySink, skirtDepth: number)
     pushRadialBox(solid, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta, 0.5, 7.4, 0.42, 2.25, 10.7, TRIM_WHITE);
     pushRadialBox(glazing, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta, 0.76, 6.55, 0.24, 2.65, 10.25, CLERESTORY_GLASS);
     for (const offset of [-2.1, 0, 2.1]) {
-      pushRadialBox(solid, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta + offset / 50, 0.94, 0.12, 0.14, 2.65, 10.25, TRIM_WHITE);
+      pushRadialBox(solid, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta + offset / 50, 0.94, 0.12, 0.14, 2.65, 10.25, TRIM_WHITE, false);
     }
   }
 
   for (const degree of [12, 42, 72, 108, 138, 222, 252, 282, 312, 342]) {
     const theta = (degree * Math.PI) / 180;
-    pushRadialBox(glazing, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta, 0.62, 0.52, 0.18, 5.7, 9.5, GLASS);
+    pushRadialBox(glazing, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta, 0.62, 0.52, 0.18, 5.7, 9.5, GLASS, false);
     pushRadialBox(solid, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta, 0.52, 0.78, 0.24, 5.55, 9.65, TRIM_WHITE);
   }
+
+  return { pilasters, expansionJoints };
 }
 
 const CURTAINWALL_SHADOW = 0x17242e;
@@ -192,7 +282,7 @@ interface CurtainwallStats {
   transoms: number;
 }
 
-function pushRadialCurtainwallPanel(
+function pushRadialVerticalPanel(
   sink: GeometrySink,
   theta: number,
   radialOffset: number,
@@ -295,18 +385,18 @@ function addWestCurtainwallBand(
   let secondaryMullions = 0;
   for (let degree = startDegree + bayDegrees; degree < endDegree; degree += bayDegrees * 2) {
     const theta = (degree * Math.PI) / 180;
-    pushRadialBox(solid, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta, 0.58, 0.2, 0.28, y0 + 0.02, y1 + 0.24, TRIM_WHITE);
+    pushRadialBox(solid, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta, 0.58, 0.2, 0.28, y0 + 0.02, y1 + 0.24, TRIM_WHITE, false);
     primaryMullions += 1;
   }
   for (let degree = startDegree + bayDegrees * 2; degree < endDegree; degree += bayDegrees * 2) {
     const theta = (degree * Math.PI) / 180;
-    pushRadialBox(solid, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta, 0.5, 0.09, 0.16, y0 + 0.12, y1 - 0.1, CURTAINWALL_TRANSOM);
+    pushRadialBox(solid, FRAME, BOWL_U, BOWL_V, RADIUS_U, RADIUS_V, theta, 0.5, 0.09, 0.16, y0 + 0.12, y1 - 0.1, CURTAINWALL_TRANSOM, false);
     secondaryMullions += 1;
   }
   let tertiaryMullions = 0;
   for (let degree = startDegree + bayDegrees / 2; degree < endDegree; degree += bayDegrees) {
     const theta = (degree * Math.PI) / 180;
-    pushRadialCurtainwallPanel(solid, theta, 0.53, 0.055, y0 + 0.18, y1 - 0.18, CURTAINWALL_TRANSOM);
+    pushRadialVerticalPanel(solid, theta, 0.53, 0.055, y0 + 0.18, y1 - 0.18, CURTAINWALL_TRANSOM);
     tertiaryMullions += 1;
   }
   for (const degree of [startDegree, endDegree]) {
@@ -519,7 +609,7 @@ export function buildJPJArenaLandmark(
 
   const solid = createSink();
   const glazing = createSink();
-  addDrum(solid, glazing, skirtDepth);
+  const drum = addDrum(solid, glazing, skirtDepth);
   addRoof(solid);
   const westEntrance = addWestPergola(solid, glazing, localHeight);
   addNorthApronAndAuxiliaryEntry(solid, glazing, localHeight);
@@ -543,6 +633,14 @@ export function buildJPJArenaLandmark(
     shallowDarkRoof: true,
     paleRoofRim: true,
     continuousClerestory: true,
+    drumPilasters: drum.pilasters,
+    drumExpansionJoints: drum.expansionJoints,
+    drumPanelToneVariation: true,
+    drumBeltCourses: 1,
+    projectingBrickPlinth: true,
+    roofEdgeLayers: 3,
+    deepRoofFascia: true,
+    overhangingRoofEdge: true,
     westPergolaColumns: 16,
     westCurtainwallSegments: westEntrance.curtainwall.segments,
     westCurtainwallPrimaryMullions: westEntrance.curtainwall.primaryMullions,
