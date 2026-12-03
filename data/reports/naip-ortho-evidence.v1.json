@@ -1,0 +1,438 @@
+{
+  "artifactVersion": 1,
+  "generator": "uva-naip-ortho/0.1.0",
+  "deterministic": true,
+  "sourceId": "UVA_NAIP_ROTUNDA_ORTHO_EVIDENCE_V1",
+  "derivedFromSourceIds": [
+    "USDA_NAIP_2023_VA_TILE_M_3807860_SE",
+    "OPENSTREETMAP_OVERPASS_API",
+    "USGS_3DEP_EXPORT_IMAGE_1_3_ARCSECOND",
+    "USGS_VA_Central_D24_OPR_DEM"
+  ],
+  "source": {
+    "license": {
+      "name": "US Government public domain",
+      "terms": "USDA Notice AP-26 states that since the start of NAIP in 2003 all acquired imagery has been placed in the public domain, allowing unrestricted use and sharing. USGS states that map services and data downloaded from The National Map are free and in the public domain with no restrictions; USGS requests originating-agency acknowledgment. USDA Farm Service Agency is the NAIP producer/licensor.",
+      "urls": [
+        "https://www.fsa.usda.gov/Internet/FSA_Notice/ap_26.pdf",
+        "https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map",
+        "https://www.usgs.gov/centers/eros/science/usgs-eros-archive-aerial-photography-national-agriculture-imagery-program-naip"
+      ]
+    },
+    "attributionText": "orthoimagery: USDA National Agriculture Imagery Program (NAIP), distributed by USGS The National Map; public domain, credit requested",
+    "exactTile": {
+      "stacItemId": "va_m_3807860_se_17_060_20231023_20240103",
+      "baseTileName": "m_3807860_se_17_060_20231023",
+      "acquisitionDate": "2023-10-23",
+      "sourceProductCreationDate": "2024-01-03",
+      "filenameDateMeaning": "The first filename date is acquisition; the second is the source NAIP JPEG2000 product-creation date in the USGS data-dictionary naming convention.",
+      "serviceMosaicObjectId": 202828,
+      "imageUrl": "https://naipeuwest.blob.core.windows.net/naip/v002/va/2023/va_060cm_2023/38078/m_3807860_se_17_060_20231023_20240103.tif",
+      "stacItemUrl": "https://planetarycomputer.microsoft.com/api/stac/v1/collections/naip/items/va_m_3807860_se_17_060_20231023_20240103"
+    },
+    "service": {
+      "endpoint": "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer",
+      "exportEndpoint": "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer/exportImage",
+      "description": "USGS The National Map NAIP ImageServer mosaic; the exact Rotunda tile is catalog object 202828 in the authoritative mosaic."
+    }
+  },
+  "derivedEvidenceUse": {
+    "licenseName": "Composite derived evidence; no independent upstream license grant",
+    "attributionText": "NAIP ortho alignment evidence derived from USDA National Agriculture Imagery Program imagery distributed by USGS The National Map, OpenStreetMap building footprints, and USGS 3DEP terrain evidence; OpenStreetMap data © OpenStreetMap contributors under ODbL. Not endorsed by USDA, USGS, or OpenStreetMap contributors.",
+    "redistributionConstraints": [
+      "Preserve USDA NAIP, USGS The National Map, USGS 3DEP terrain, and OpenStreetMap/ODbL attribution when redistributing the report, overlay, or feature-level derivatives.",
+      "Preserve the alignment method, scan diagnostics, cache hash, projection caveats, and limitation statements rather than presenting the overlay as survey control.",
+      "Do not use the compact overlay as a runtime texture or as a substitute for licensed/contextual full orthoimagery redistribution review."
+    ]
+  },
+  "cache": {
+    "directory": ".artifacts/cache/naip",
+    "manifestPath": ".artifacts/cache/naip/manifest.v1.json",
+    "samplePath": ".artifacts/cache/naip/m_3807860_se_17_060_20231023.rotunda-1068x1068.rgbnir.bin",
+    "sampleBytes": 4562496,
+    "manifestBytes": 2239,
+    "canonicalCacheBytesNotCommitted": 4564735,
+    "sampleSha256": "80aab55226bece21e0cc962bc5bf01638144e50d4d9936f0dae54ac1f9656657",
+    "sourceTileBytes": 480809930,
+    "sourceTileEtag": "0x8DD332AD963A4CE",
+    "sourceTileLastModified": "Sun, 12 Jan 2025 17:02:08 GMT",
+    "rawImageryCommitted": false,
+    "reproducibility": "Rerun npm run ortho:naip (or tsx scripts/acquire-naip-ortho.ts) to range-read the same fixed COG window and byte-verify the extracted RGBNIR payload against the manifest SHA-256. canonicalCacheBytesNotCommitted counts only the pipeline-owned sample and manifest, not unrelated scratch files that a developer may place in .artifacts. The full 480 MB source tile is neither downloaded nor committed; source identity is bounded by URL, byte count, ETag, last-modified time, exact metadata, and extracted-window hash."
+  },
+  "tileVerification": {
+    "width": 10120,
+    "height": 12470,
+    "samplesPerPixel": 4,
+    "bands": [
+      "red",
+      "green",
+      "blue",
+      "near-infrared"
+    ],
+    "pixelSizeMeters": 0.6,
+    "originEasting": 713640,
+    "originNorthing": 4215900,
+    "crs": "EPSG:26917",
+    "citation": "NAD83 / UTM zone 17N",
+    "bbox": [
+      713640,
+      4208418,
+      719712,
+      4215900
+    ]
+  },
+  "sampleWindow": {
+    "width": 1068,
+    "height": 1068,
+    "startCol": 8576,
+    "startRow": 4779,
+    "westEasting": 718785.6,
+    "eastEasting": 719426.4,
+    "southNorthing": 4212391.8,
+    "northNorthing": 4213032.6,
+    "radiusMetersAroundRotunda": 320,
+    "encoding": "uint8-interleaved-rgb-nir"
+  },
+  "projectionValidation": {
+    "worldProjection": "equirectangular local meters anchored at the Rotunda; x east-positive, z south-positive",
+    "sourceProjection": "NAD83 / UTM zone 17N (EPSG:26917), pixel-as-area, rows north-to-south",
+    "samplingTransform": "local world coordinate -> WGS84 longitude/latitude -> NAD83 UTM 17N -> source pixel center, with bilinear pixel interpolation",
+    "centerUtm": {
+      "easting": 719106.4165,
+      "northing": 4212711.725
+    },
+    "inverseRoundtripMaxErrorMeters": 0.000096,
+    "approximateGridConvergenceDegreesAtOrigin": 1.5389,
+    "nominalLocalEastVectorLengthInUtmMeters": 1.00146,
+    "nominalLocalNorthVectorLengthInUtmMeters": 0.997291,
+    "nominalScaleNote": "World x/z units are nominal equirectangular meters tied to longitude/latitude degrees. Because the inverse uses the same world projection, feature registration remains consistent; these ratios document geodesic scale distortion rather than NAIP tiepoint residuals.",
+    "tiepointResidualMeters": {
+      "easting": 0,
+      "northing": 0
+    },
+    "pixelSizeResidualMeters": {
+      "eastWest": 0,
+      "northSouth": 0
+    }
+  },
+  "terrainCrossCheck": {
+    "role": "coverage/consistency cross-check, not independent horizontal control",
+    "terrainGrid": {
+      "cellSizeMeters": 10,
+      "originX": -2190,
+      "originZ": -2290,
+      "cols": 434,
+      "rows": 464,
+      "heightCount": 201376
+    },
+    "outerTerrainSourceHorizontalCrs": "EPSG:4326",
+    "innerTerrainSourceHorizontalCrs": "EPSG:6346",
+    "probeCount": 25,
+    "probesInsideLattice": 25,
+    "finiteProbeHeightCount": 25,
+    "probeHeightRangeMetersRelativeToRotunda": {
+      "min": -27.3,
+      "max": 5.2
+    },
+    "alignmentCandidateCount": 76,
+    "maxAlignmentCandidateCoordinateMeters": 284,
+    "approximateFootprintToSampleEdgeMarginMeters": 36,
+    "interpretation": "The existing terrain lattice shares the simulator local frame and fully covers the NAIP evidence window, so all central alignment probes have finite terrain support. Because NAIP is already orthorectified and terrain heights are vertical rather than horizontal control, the imagery alignment measurement uses building footprints; this check verifies terrain/world-frame consistency rather than extracting a shift from elevation."
+  },
+  "alignment": {
+    "method": "Aggregate absolute edge contrast across OSM building footprint boundaries. Each edge sample compares points 1.2 m inside and outside the boundary while rigidly shifting the footprint set against the orthoimage. A reported shift is added to local footprint coordinates before imagery lookup: +x is east and +z is south, so it is not directly a correction vector to apply to world geometry. RGB Euclidean contrast and independent NDVI contrast are scanned coarsely over ±4.8 m at 0.6 m steps and finely over ±1.5 m at 0.3 m steps.",
+    "candidateBuildingCount": 76,
+    "edgeSampleCount": 3996,
+    "edgeSpacingMeters": 1.2,
+    "edgeOffsetMeters": 1.2,
+    "coarse": {
+      "rgb": {
+        "spec": {
+          "min": -4.8,
+          "max": 4.8,
+          "step": 0.6
+        },
+        "evaluatedShiftCount": 289,
+        "best": {
+          "shiftX": 0,
+          "shiftZ": 0,
+          "score": 51.5389
+        },
+        "zero": {
+          "shiftX": 0,
+          "shiftZ": 0,
+          "score": 51.5389
+        },
+        "medianScore": 29.3107,
+        "zeroScoreToMedianRatio": 1.758,
+        "zeroRank": 1,
+        "peakToMedianRatio": 1.758,
+        "subpixelBest": {
+          "shiftX": 0.132,
+          "shiftZ": 0.3
+        }
+      },
+      "ndvi": {
+        "spec": {
+          "min": -4.8,
+          "max": 4.8,
+          "step": 0.6
+        },
+        "evaluatedShiftCount": 289,
+        "best": {
+          "shiftX": 0.6,
+          "shiftZ": 0.6,
+          "score": 0.1041
+        },
+        "zero": {
+          "shiftX": 0,
+          "shiftZ": 0,
+          "score": 0.1011
+        },
+        "medianScore": 0.0648,
+        "zeroScoreToMedianRatio": 1.56,
+        "zeroRank": 4,
+        "peakToMedianRatio": 1.607,
+        "subpixelBest": {
+          "shiftX": 0.342,
+          "shiftZ": 0.449
+        }
+      }
+    },
+    "fine": {
+      "rgb": {
+        "spec": {
+          "min": -1.5,
+          "max": 1.5,
+          "step": 0.3
+        },
+        "evaluatedShiftCount": 121,
+        "best": {
+          "shiftX": 0.3,
+          "shiftZ": 0.3,
+          "score": 52.5355
+        },
+        "zero": {
+          "shiftX": 0,
+          "shiftZ": 0,
+          "score": 51.5389
+        },
+        "medianScore": 44.0965,
+        "zeroScoreToMedianRatio": 1.169,
+        "zeroRank": 6,
+        "peakToMedianRatio": 1.191,
+        "subpixelBest": {
+          "shiftX": 0.25,
+          "shiftZ": 0.322
+        }
+      },
+      "ndvi": {
+        "spec": {
+          "min": -1.5,
+          "max": 1.5,
+          "step": 0.3
+        },
+        "evaluatedShiftCount": 121,
+        "best": {
+          "shiftX": 0.3,
+          "shiftZ": 0.6,
+          "score": 0.1049
+        },
+        "zero": {
+          "shiftX": 0,
+          "shiftZ": 0,
+          "score": 0.1011
+        },
+        "medianScore": 0.09,
+        "zeroScoreToMedianRatio": 1.123,
+        "zeroRank": 12,
+        "peakToMedianRatio": 1.166,
+        "subpixelBest": {
+          "shiftX": 0.342,
+          "shiftZ": 0.461
+        }
+      }
+    },
+    "fineBestOffsets": {
+      "rgb": [
+        0.3,
+        0.3
+      ],
+      "ndvi": [
+        0.3,
+        0.6
+      ],
+      "mean": [
+        0.3,
+        0.45
+      ]
+    },
+    "buildingEvidence": [
+      {
+        "id": "w339379983",
+        "name": "Pavilion III",
+        "landmarkId": "pavilion-iii",
+        "area": 208.9,
+        "sampleCount": 21,
+        "zeroRgbContrast": 97.584,
+        "zeroNdviContrast": 0.1166
+      },
+      {
+        "id": "w676432315",
+        "area": 252.5,
+        "sampleCount": 37,
+        "zeroRgbContrast": 84.459,
+        "zeroNdviContrast": 0.0811
+      },
+      {
+        "id": "w44528592",
+        "name": "Garrett Hall",
+        "area": 592.2,
+        "sampleCount": 58,
+        "zeroRgbContrast": 84.421,
+        "zeroNdviContrast": 0.0793
+      },
+      {
+        "id": "w339366926",
+        "name": "Bryan Hall",
+        "area": 895.9,
+        "sampleCount": 108,
+        "zeroRgbContrast": 81.354,
+        "zeroNdviContrast": 0.0778
+      },
+      {
+        "id": "w339366927",
+        "name": "Cocke Hall",
+        "area": 855.6,
+        "sampleCount": 72,
+        "zeroRgbContrast": 74.539,
+        "zeroNdviContrast": 0.1921
+      },
+      {
+        "id": "w44528141",
+        "name": "Clemons Library",
+        "area": 3240.2,
+        "sampleCount": 148,
+        "zeroRgbContrast": 72.63,
+        "zeroNdviContrast": 0.0668
+      },
+      {
+        "id": "w339377826",
+        "name": "Pavilion VI",
+        "landmarkId": "pavilion-vi",
+        "area": 277.1,
+        "sampleCount": 31,
+        "zeroRgbContrast": 70.897,
+        "zeroNdviContrast": 0.1683
+      },
+      {
+        "id": "w339861006",
+        "area": 187.5,
+        "sampleCount": 29,
+        "zeroRgbContrast": 69.127,
+        "zeroNdviContrast": 0.0515
+      },
+      {
+        "id": "w341692884",
+        "name": "Pavilion VIII",
+        "landmarkId": "pavilion-viii",
+        "area": 292.4,
+        "sampleCount": 40,
+        "zeroRgbContrast": 68.983,
+        "zeroNdviContrast": 0.0917
+      },
+      {
+        "id": "r4167951",
+        "name": "James Monroe Hall",
+        "area": 2977.3,
+        "sampleCount": 128,
+        "zeroRgbContrast": 68.708,
+        "zeroNdviContrast": 0.1726
+      },
+      {
+        "id": "w44528143",
+        "name": "President's House",
+        "area": 483.1,
+        "sampleCount": 56,
+        "zeroRgbContrast": 67.122,
+        "zeroNdviContrast": 0.1215
+      },
+      {
+        "id": "r4809573",
+        "name": "Rotunda",
+        "landmarkId": "rotunda",
+        "area": 2742.4,
+        "sampleCount": 115,
+        "zeroRgbContrast": 65.626,
+        "zeroNdviContrast": 0.1394
+      },
+      {
+        "id": "w676432169",
+        "area": 386,
+        "sampleCount": 50,
+        "zeroRgbContrast": 63.801,
+        "zeroNdviContrast": 0.0997
+      },
+      {
+        "id": "w341343960",
+        "area": 166.5,
+        "sampleCount": 28,
+        "zeroRgbContrast": 62.963,
+        "zeroNdviContrast": 0.0747
+      },
+      {
+        "id": "w676432391",
+        "area": 307.8,
+        "sampleCount": 37,
+        "zeroRgbContrast": 62.867,
+        "zeroNdviContrast": 0.1047
+      },
+      {
+        "id": "w341343956",
+        "area": 164.5,
+        "sampleCount": 30,
+        "zeroRgbContrast": 62.389,
+        "zeroNdviContrast": 0.0808
+      }
+    ],
+    "interpretation": "The unshifted world geometry is already within one source pixel of the NAIP evidence: coarse RGB contrast peaks exactly at zero shift, while fine RGB/NDVI peaks are sub-pixel to one-pixel offsets. Treat the small nonzero fine offsets as residual evidence rather than a correction because roof overhangs, tree occlusion, building shadows, and OSM tracing bias can move contrast peaks."
+  },
+  "derivedArtifacts": [
+    {
+      "path": "data/reports/naip-ortho-evidence.v1.json",
+      "kind": "offline-artifact",
+      "committed": true,
+      "role": "Compact machine-readable provenance, cache, projection, and alignment evidence for the exact Rotunda NAIP tile."
+    },
+    {
+      "path": "data/reports/naip-ortho-alignment-v1.png",
+      "kind": "offline-artifact",
+      "committed": true,
+      "bytes": 40923,
+      "sha256": "365766ede8054321f4c49eb5b26a6d6f9ed105710ad1b502e9f68e00f36bec06",
+      "role": "Compact lossy visual QA overlay; not a runtime texture and not a full-resolution raw imagery copy.",
+      "encoding": "8-bit indexed PNG, 3-3-2 RGB palette, bilinearly resampled RGB bands with vector OSM footprint overlay",
+      "width": 320,
+      "height": 320,
+      "extentMeters": 180,
+      "outlinedBuildingCount": 25
+    }
+  ],
+  "recommendedIntegrationLane": {
+    "lane": "offline ground-color and roof-alignment evidence before any runtime texture work",
+    "steps": [
+      "Keep runtime rendering unchanged; do not stream or bundle NAIP imagery directly.",
+      "Use the hash-verified local RGBNIR window to sample ground/roof color statistics by OSM feature class and by roof material.",
+      "Use the documented UTM/grid-convergence transform and edge-contrast residual as the alignment baseline before assigning roof or ground colors.",
+      "Promote only compact color palettes, correction coefficients, or feature-level evidence into runtime data; regenerate larger image caches locally under .artifacts/cache as needed."
+    ]
+  },
+  "limitations": [
+    "The evidence window is a bounded Rotunda-centered sample, not campus-wide ortho coverage.",
+    "The full source tile SHA-256 is not known to this pipeline because the fixed 480 MB COG is read through HTTP ranges rather than downloaded wholesale.",
+    "The Microsoft Planetary Computer STAC collection uses the generic license value 'proprietary' even though USDA Notice AP-26 and USGS identify NAIP as public domain; preserve the official USDA/USGS evidence and recheck this metadata discrepancy before bulk redistribution.",
+    "EPSG:26917 uses NAD83 while OSM/world coordinates use WGS84 longitude/latitude; the transform is mathematically explicit here, but NAD83/WGS84 datum realization differences are not independently adjusted.",
+    "Building-edge alignment is evidence rather than survey control: shadows, tree canopy, roof overhangs, orthorectification error, and OSM tracing bias can produce sub-meter residuals.",
+    "The overlay PNG is a compact lossy QA derivative and must not be used as a runtime imagery texture."
+  ]
+}

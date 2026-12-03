@@ -554,6 +554,163 @@
         "The artifact is outside public/data runtime loading and has zero renderer cost because no runtime module, world pack, renderer, or gameplay system consumes it.",
         "The flagged confidence-80/90 unmatched cohort remains excluded until LAZ or higher-resolution canopy-continuity evidence can separate true neighboring trees from extraction duplicates."
       ]
+    },
+    {
+      "id": "USDA_NAIP_2023_VA_TILE_M_3807860_SE",
+      "kind": "upstream",
+      "publisher": "USDA Farm Production and Conservation Business Center / Farm Service Agency; distributed by USGS The National Map",
+      "product": "NAIP 2023 Virginia 0.6m 4-band quarter-quad orthoimage tile m_3807860_se_17_060_20231023 covering the Rotunda",
+      "endpoints": [
+        {
+          "label": "Authoritative USGS The National Map NAIP ImageServer mosaic",
+          "url": "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer"
+        },
+        {
+          "label": "USGS NAIP exportImage operation; exact tile is mosaic catalog object 202828",
+          "url": "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer/exportImage"
+        },
+        {
+          "label": "Exact fixed RGBNIR cloud-optimized GeoTIFF tile mirror used for bounded HTTP range acquisition",
+          "url": "https://naipeuwest.blob.core.windows.net/naip/v002/va/2023/va_060cm_2023/38078/m_3807860_se_17_060_20231023_20240103.tif"
+        },
+        {
+          "label": "Planetary Computer STAC metadata for exact item va_m_3807860_se_17_060_20231023_20240103",
+          "url": "https://planetarycomputer.microsoft.com/api/stac/v1/collections/naip/items/va_m_3807860_se_17_060_20231023_20240103"
+        },
+        {
+          "label": "Planetary Computer NAIP STAC collection metadata, including its generic proprietary license label caveat",
+          "url": "https://planetarycomputer.microsoft.com/api/stac/v1/collections/naip"
+        },
+        {
+          "label": "USDA Notice AP-26 NAIP data-rights statement: acquired imagery placed in the public domain",
+          "url": "https://www.fsa.usda.gov/Internet/FSA_Notice/ap_26.pdf"
+        },
+        {
+          "label": "USGS The National Map public-domain terms and requested credit",
+          "url": "https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map"
+        },
+        {
+          "label": "USGS EROS NAIP archive product description",
+          "url": "https://www.usgs.gov/centers/eros/science/usgs-eros-archive-aerial-photography-national-agriculture-imagery-program-naip"
+        },
+        {
+          "label": "USGS NAIP data dictionary filename and date-field definitions",
+          "url": "https://www.usgs.gov/centers/eros/science/national-agriculture-imagery-program-naip-data-dictionary"
+        }
+      ],
+      "license": {
+        "name": "US Government public domain",
+        "url": "https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map",
+        "terms": "USDA Notice AP-26 states that since the start of NAIP in 2003 all acquired imagery has been placed in the public domain, allowing unrestricted use and sharing. USGS states that map services and data downloaded from The National Map are free and in the public domain with no restrictions, while requesting originating-agency acknowledgment. USDA Farm Service Agency is the NAIP producer/licensor. Redistribution should preserve USDA NAIP and USGS credit and acquisition context."
+      },
+      "attributionText": "orthoimagery: USDA National Agriculture Imagery Program (NAIP), distributed by USGS The National Map; public domain, credit requested",
+      "redistributionConstraints": [
+        "Preserve USDA NAIP and USGS The National Map credit in derived orthoimagery evidence and public-facing attribution.",
+        "Do not imply USDA or USGS endorsement of the simulator, alignment measurements, color extraction, or other derived products.",
+        "Carry forward the exact tile name, acquisition date, product-creation date, CRS, resolution, source URL, and extracted-window hash when redistributing derived evidence.",
+        "Treat the Microsoft Planetary Computer blob as a fixed-access mirror of the public-domain tile; the authoritative service endpoint remains the USGS The National Map ImageServer."
+      ],
+      "acquisition": {
+        "start": "2023-10-23",
+        "end": "2023-10-23",
+        "version": "STAC item va_m_3807860_se_17_060_20231023_20240103; USGS mosaic object 202828; 0.6m RGBNIR EPSG:26917; filename product-creation date 2024-01-03",
+        "method": "HTTP range reads of the fixed 10120x12470 cloud-optimized GeoTIFF; exact lossless extraction of a 1068x1068 pixel Rotunda-centered RGBNIR window into a regenerable local cache with SHA-256 validation."
+      },
+      "coveredDataLayers": [
+        "0.6m red orthoimagery band",
+        "0.6m green orthoimagery band",
+        "0.6m blue orthoimagery band",
+        "0.6m near-infrared orthoimagery band",
+        "Rotunda-centered bounded ortho evidence window"
+      ],
+      "generatedArtifacts": [
+        {
+          "path": ".artifacts/cache/naip/m_3807860_se_17_060_20231023.rotunda-1068x1068.rgbnir.bin",
+          "kind": "offline-artifact",
+          "committed": false,
+          "role": "Regenerable exact source-pixel RGBNIR sample window used by offline validation; intentionally not committed."
+        },
+        {
+          "path": ".artifacts/cache/naip/manifest.v1.json",
+          "kind": "offline-artifact",
+          "committed": false,
+          "role": "Local reproducible cache manifest with source identity, window coordinates, byte counts, and extracted-payload SHA-256."
+        },
+        {
+          "path": "data/reports/naip-ortho-evidence.v1.json",
+          "kind": "offline-artifact",
+          "committed": true,
+          "role": "Compact committed provenance, projection, cache, license, and alignment evidence report."
+        },
+        {
+          "path": "data/reports/naip-ortho-alignment-v1.png",
+          "kind": "offline-artifact",
+          "committed": true,
+          "role": "Compact lossy visual QA overlay of OSM building footprints on a downsampled ortho derivative; not a runtime texture."
+        }
+      ],
+      "confidence": {
+        "level": "high",
+        "notes": "Exact fixed tile identity, public-domain terms, four-band 0.6m metadata, EPSG:26917 georeferencing, byte count, ETag, and extracted-window hash are validated. The pipeline currently extracts only a bounded Rotunda-centered window, not campus-wide coverage."
+      },
+      "notes": [
+        "USGS catalog metadata for mosaic object 202828 records raster m_3807860_se_17_060_20231023, State VA, Year 2023, acquisition date 2023-10-23, resolution 0.6 METER, band_count 4, sensor CNIR, projection UTM 17N, datum NAD83.",
+        "The Microsoft Planetary Computer STAC collection uses the generic license value 'proprietary'; USDA Notice AP-26 and USGS public-domain statements are the authoritative licensing evidence recorded here, and the discrepancy should be rechecked before bulk redistribution.",
+        "The extracted local sample is 4562496 bytes plus a small manifest and is intentionally excluded from git; the committed evidence report records SHA-256 80aab55226bece21e0cc962bc5bf01638144e50d4d9936f0dae54ac1f9656657.",
+        "The full 480809930-byte source COG is not downloaded or committed; HTTP range acquisition records source byte count, ETag, last-modified metadata, exact tile metadata, and the extracted-window SHA-256 rather than claiming a full-tile hash."
+      ]
+    },
+    {
+      "id": "UVA_NAIP_ROTUNDA_ORTHO_EVIDENCE_V1",
+      "kind": "derived",
+      "publisher": "UVA Simulator offline data pipeline",
+      "product": "naip-ortho-evidence artifactVersion 1 generated by scripts/acquire-naip-ortho.ts",
+      "endpoints": [],
+      "license": {
+        "name": "Composite derived evidence; no independent upstream license grant",
+        "terms": "This report and overlay are generated from public-domain USDA NAIP orthoimagery, OSM-derived building footprint geometry, and public-domain USGS terrain evidence. They have no independent upstream license. Downstream use must preserve requested USDA/USGS credit and evaluate ODbL obligations for OSM-derived identifiers and geometry."
+      },
+      "attributionText": "NAIP ortho alignment evidence derived from USDA National Agriculture Imagery Program imagery distributed by USGS The National Map, OpenStreetMap building footprints, and USGS 3DEP terrain evidence; OpenStreetMap data © OpenStreetMap contributors under ODbL. Not endorsed by USDA, USGS, or OpenStreetMap contributors.",
+      "redistributionConstraints": [
+        "Preserve USDA NAIP, USGS The National Map, USGS 3DEP terrain, and OpenStreetMap/ODbL attribution when redistributing the report, overlay, or feature-level derivatives.",
+        "Preserve the alignment method, scan diagnostics, cache hash, projection caveats, and limitation statements rather than presenting the overlay as survey control.",
+        "Do not use the compact overlay as a runtime texture or as a substitute for licensed/contextual full orthoimagery redistribution review."
+      ],
+      "acquisition": {
+        "version": "artifactVersion 1; generator uva-naip-ortho/0.1.0; sampleSha256 80aab55226bece21e0cc962bc5bf01638144e50d4d9936f0dae54ac1f9656657",
+        "method": "Extract a fixed RGBNIR source-pixel window by HTTP range reads; validate tile metadata and cache SHA-256; transform local world coordinates through WGS84 longitude/latitude to EPSG:26917; cross-check finite terrain lattice coverage in the shared world frame; scan aggregate RGB and NDVI contrast across OSM building footprint boundaries over coarse and fine rigid translation grids; emit compact JSON and indexed-PNG evidence."
+      },
+      "coveredDataLayers": [
+        "NAIP cache provenance and extracted-window hash evidence",
+        "projection and datum validation evidence for world-to-EPSG:26917 sampling",
+        "terrain lattice coverage and world-frame consistency evidence for the ortho sample window",
+        "building-footprint ortho alignment metrics for 76 bounded central buildings",
+        "compact visual QA overlay for future ground-color and roof-alignment work"
+      ],
+      "generatedArtifacts": [
+        {
+          "path": "data/reports/naip-ortho-evidence.v1.json",
+          "kind": "offline-artifact",
+          "committed": true,
+          "role": "Compact machine-readable provenance, license, cache, projection, alignment, limitation, and integration-lane report."
+        },
+        {
+          "path": "data/reports/naip-ortho-alignment-v1.png",
+          "kind": "offline-artifact",
+          "committed": true,
+          "role": "Compact indexed-PNG visual QA derivative with OSM footprint outlines; not full-resolution imagery."
+        }
+      ],
+      "derivedFromSourceIds": [
+        "USDA_NAIP_2023_VA_TILE_M_3807860_SE",
+        "OPENSTREETMAP_OVERPASS_API",
+        "USGS_3DEP_EXPORT_IMAGE_1_3_ARCSECOND",
+        "USGS_VA_Central_D24_OPR_DEM"
+      ],
+      "confidence": {
+        "level": "medium",
+        "notes": "The pixel extraction and georeferencing validation are deterministic, and coarse RGB alignment peaks at zero shift. Confidence is bounded because edge contrast is affected by shadows, vegetation, roof overhangs, OSM tracing bias, orthorectification error, and NAD83/WGS84 realization differences. Terrain coverage is a consistency check, not independent horizontal control."
+      }
     }
   ]
 }

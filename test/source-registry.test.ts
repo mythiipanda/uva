@@ -5,6 +5,13 @@ import { USGS_3DEP_ATTRIBUTION, USGS_3DEP_EXPORT_IMAGE } from "../scripts/lib/el
 import { D24_ATTRIBUTION } from "../scripts/lib/inner-terrain";
 import { CENTRAL_LIDAR_TILES, lidarProductDescriptors } from "../scripts/lib/lidar-cache";
 import { LIDAR_ATTRIBUTION } from "../scripts/lib/lidar-objects";
+import {
+  NAIP_ATTRIBUTION,
+  NAIP_ORTHO_EVIDENCE_ATTRIBUTION,
+  NAIP_SERVICE_ENDPOINT,
+  NAIP_SERVICE_EXPORT_ENDPOINT,
+  NAIP_TILE_IMAGE_URL,
+} from "../scripts/lib/naip-ortho";
 import { OVERPASS_ENDPOINTS } from "../scripts/lib/overpass";
 import {
   FACADE_ENTRANCE_EVIDENCE_SOURCE_ID,
@@ -13,6 +20,8 @@ import {
   MEASURED_BUILDING_EVIDENCE_SOURCE_ID,
   MEASURED_CANOPY_EVIDENCE_SOURCE_ID,
   MEASURED_CANOPY_EXPANSION_SOURCE_ID,
+  NAIP_ORTHO_EVIDENCE_SOURCE_ID,
+  NAIP_ORTHO_SOURCE_ID,
   OSM_SOURCE_ID,
   requireSourceRegistryEntry,
   USGS_D24_MSHR_SOURCE_ID,
@@ -43,6 +52,8 @@ describe("machine-readable source registry", () => {
         MEASURED_BUILDING_EVIDENCE_SOURCE_ID,
         FACADE_ENTRANCE_EVIDENCE_SOURCE_ID,
         MEASURED_CANOPY_EXPANSION_SOURCE_ID,
+        NAIP_ORTHO_SOURCE_ID,
+        NAIP_ORTHO_EVIDENCE_SOURCE_ID,
       ]),
     );
     for (const entry of registry.entries) {
@@ -82,6 +93,8 @@ describe("machine-readable source registry", () => {
     expect(requireSourceRegistryEntry(registry, USGS_D24_OPR_SOURCE_ID).attributionText).toBe(D24_ATTRIBUTION);
     expect(requireSourceRegistryEntry(registry, USGS_D24_MSHR_SOURCE_ID).attributionText).toBe(LIDAR_ATTRIBUTION);
     expect(requireSourceRegistryEntry(registry, LIDAR_OBJECT_MEASUREMENTS_SOURCE_ID).attributionText).toBe(LIDAR_ATTRIBUTION);
+    expect(requireSourceRegistryEntry(registry, NAIP_ORTHO_SOURCE_ID).attributionText).toBe(NAIP_ATTRIBUTION);
+    expect(requireSourceRegistryEntry(registry, NAIP_ORTHO_EVIDENCE_SOURCE_ID).attributionText).toBe(NAIP_ORTHO_EVIDENCE_ATTRIBUTION);
   });
 
   it("matches the acquisition endpoints used by the data pipeline", async () => {
@@ -96,6 +109,18 @@ describe("machine-readable source registry", () => {
     );
     expect(endpointUrls(USGS_D24_MSHR_SOURCE_ID)).toEqual(
       expect.arrayContaining(descriptors.filter((descriptor) => descriptor.kind === "mshr").map((descriptor) => descriptor.url)),
+    );
+    expect(endpointUrls(NAIP_ORTHO_SOURCE_ID)).toEqual(
+      expect.arrayContaining([
+        NAIP_SERVICE_ENDPOINT,
+        NAIP_SERVICE_EXPORT_ENDPOINT,
+        NAIP_TILE_IMAGE_URL,
+        "https://www.fsa.usda.gov/Internet/FSA_Notice/ap_26.pdf",
+      ]),
+    );
+    expect(requireSourceRegistryEntry(registry, NAIP_ORTHO_SOURCE_ID).license.name).toBe("US Government public domain");
+    expect(requireSourceRegistryEntry(registry, NAIP_ORTHO_EVIDENCE_SOURCE_ID).derivedFromSourceIds).toEqual(
+      expect.arrayContaining([NAIP_ORTHO_SOURCE_ID, OSM_SOURCE_ID]),
     );
   });
 
@@ -118,5 +143,8 @@ describe("machine-readable source registry", () => {
     expect(artifactPaths).toContain("data/evidence/facade-entrance/corner-bootstrap.v1.json");
     expect(artifactPaths).toContain("data/evidence/tree-canopy-measurements.v1.json");
     expect(artifactPaths).toContain("data/reports/measured-canopy-expansion-v1.md");
+    expect(artifactPaths).toContain("data/reports/naip-ortho-evidence.v1.json");
+    expect(artifactPaths).toContain("data/reports/naip-ortho-alignment-v1.png");
+    expect(artifactPaths).toContain(".artifacts/cache/naip/manifest.v1.json");
   });
 });
