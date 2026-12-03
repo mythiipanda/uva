@@ -51,12 +51,25 @@ function buildTuftGeometry(): THREE.BufferGeometry {
     const lean = 0.055 + blade * 0.02;
     const baseX = dx * blade * 0.022;
     const baseZ = dz * blade * 0.022;
+    const tipWidth = width * 0.2;
+    const tipX = baseX + dx * lean;
+    const tipZ = baseZ + dz * lean;
     positions.push(
       baseX - px * width, 0, baseZ - pz * width,
       baseX + px * width, 0, baseZ + pz * width,
-      baseX + dx * lean, height, baseZ + dz * lean,
+      tipX + px * tipWidth, height, tipZ + pz * tipWidth,
+      baseX - px * width, 0, baseZ - pz * width,
+      tipX + px * tipWidth, height, tipZ + pz * tipWidth,
+      tipX - px * tipWidth, height, tipZ - pz * tipWidth,
     );
-    colors.push(0.52, 0.62, 0.42, 0.55, 0.66, 0.43, 1.0, 1.04, 0.78);
+    colors.push(
+      0.52, 0.62, 0.42,
+      0.56, 0.67, 0.44,
+      0.96, 1.04, 0.76,
+      0.52, 0.62, 0.42,
+      0.96, 1.04, 0.76,
+      1.0, 1.08, 0.8,
+    );
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
