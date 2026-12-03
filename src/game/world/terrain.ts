@@ -451,7 +451,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
         y,
         color,
         (x, z) => trackSink(x, z, slot),
-        areaTint(area, designedLawn ? lawnPanels : null),
+        areaTint(area, designedLawn ? lawnPanels : null, outline, holes),
         designedLawn ? 3.8 : capDetailSize(area.kind),
         designedLawn ? 9 : 7,
       );
@@ -746,8 +746,98 @@ function smoothstep(edge0: number, edge1: number, value: number): number {
   return t * t * (3 - 2 * t);
 }
 
+function pointSegmentDistanceSquared(x: number, z: number, ax: number, az: number, bx: number, bz: number): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const lengthSquared = dx * dx + dz * dz;
+  if (lengthSquared < 1e-12) {
+    const ox = x - ax;
+    const oz = z - az;
+    return ox * ox + oz * oz;
+  }
+  const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / lengthSquared));
+  const px = ax + dx * t;
+  const pz = az + dz * t;
+  const ox = x - px;
+  const oz = z - pz;
+  return ox * ox + oz * oz;
+}
+
+function createBoundaryDistanceLookup(outline: readonly Vec2[], holes: readonly Vec2[][] | undefined): (x: number, z: number) => number {
+  const segments: [number, number, number, number][] = [];
+  for (const ring of [outline, ...(holes ?? [])]) {
+    for (let i = 0; i < ring.length; i += 1) {
+      const a = ring[i]!;
+      const b = ring[(i + 1) % ring.length]!;
+      segments.push([a[0], a[1], b[0], b[1]]);
+    }
+  }
+  const cache = new Map<string, number>();
+  return (x, z) => {
+    const key = `${Math.round(x * 10000)},${Math.round(z * 10000)}`;
+    const cached = cache.get(key);
+    if (cached !== undefined) return cached;
+    let closestSquared = Infinity;
+    for (const [ax, az, bx, bz] of segments) {
+      closestSquared = Math.min(closestSquared, pointSegmentDistanceSquared(x, z, ax, az, bx, bz));
+    }
+    const closest = Math.sqrt(closestSquared);
+    cache.set(key, closest);
+    return closest;
+  };
+}
+
+function landcoverEdgeColor(kind: WorldArea["kind"]): number | null {
+  if (kind === "grass" || kind === "sports") return GRASS_DARK;
+  if (kind === "construction") return PATH_BLEND;
+  return null;
+}
+
+function landcoverEdgeWidth(kind: WorldArea["kind"], outline: readonly Vec2[]): number {
+  const nominal = kind === "construction" ? 5.4 : kind === "sports" ? 4.6 : 3.8;
+  let perimeter = 0;
+  for (let i = 0; i < outline.length; i += 1) {
+    const a = outline[i]!;
+    const b = outline[(i + 1) % outline.length]!;
+    perimeter += Math.hypot(b[0] - a[0], b[1] - a[1]);
+  }
+  if (perimeter < 1e-8) return 0;
+  const meanWidth = (2 * ringArea(outline)) / perimeter;
+  if (meanWidth < 12) return 0;
+  return Math.min(nominal, meanWidth * 0.28);
+}
+
+function withLandcoverEdgeTransition(
+  kind: WorldArea["kind"],
+  interiorTint: (x: number, z: number) => CapTint,
+  distanceToEdge: (x: number, z: number) => number,
+  nominalWidth: number,
+): (x: number, z: number) => CapTint {
+  const edgeColor = landcoverEdgeColor(kind);
+  if (edgeColor === null || nominalWidth <= 0) return interiorTint;
+  const base = colorRGB(AREA_COLORS[kind]);
+  const edge = colorRGB(edgeColor);
+  const ratio = [edge[0] / base[0], edge[1] / base[1], edge[2] / base[2]] as const;
+  return (x, z) => {
+    const interior = interiorTint(x, z);
+    const widthNoise = (valueNoise2(x * 0.019 + 9.3, z * 0.019 - 6.1) - 0.5) * 1.25;
+    const width = Math.max(2.8, nominalWidth + widthNoise);
+    const blend = smoothstep(0, width, distanceToEdge(x, z));
+    return [
+      ratio[0] + (interior[0] - ratio[0]) * blend,
+      ratio[1] + (interior[1] - ratio[1]) * blend,
+      ratio[2] + (interior[2] - ratio[2]) * blend,
+    ];
+  };
+}
+
 /** Per-vertex color variation for area caps; `layout` enables Lawn panel separation. */
-function areaTint(area: WorldArea, layout: LawnPanelLayout | null): ((cx: number, cz: number) => CapTint) | undefined {
+function areaTint(
+  area: WorldArea,
+  layout: LawnPanelLayout | null,
+  outline: readonly Vec2[],
+  holes: readonly Vec2[][] | undefined,
+): ((cx: number, cz: number) => CapTint) | undefined {
   if (layout) {
     return (cx, cz) => {
       const c = axisCoords(layout.axis, cx, cz);
@@ -772,10 +862,10 @@ function areaTint(area: WorldArea, layout: LawnPanelLayout | null): ((cx: number
     };
   }
   if (area.kind === "grass" || area.kind === "sports") {
-    return (cx, cz) => {
+    const interiorTint = (cx: number, cz: number): CapTint => {
       const macro = valueNoise2(cx * 0.014 + 4.7, cz * 0.014 - 2.1);
       const clump = valueNoise2(cx * 0.045 - 3.2, cz * 0.045 + 6.8);
-      const fine = valueNoise2(cx * 0.12 - 1.3, cz * 0.12 + 8.4);
+      const fine = valueNoise2(cx * 0.038 - 1.3, cz * 0.038 + 8.4);
       const dry = Math.max(0, valueNoise2(cx * 0.018 + 19.1, cz * 0.018 - 7.3) - 0.57) * 1.35;
       const shared = (macro - 0.5) * 0.105 + (clump - 0.5) * 0.045 + (fine - 0.5) * 0.016;
       return [
@@ -784,6 +874,20 @@ function areaTint(area: WorldArea, layout: LawnPanelLayout | null): ((cx: number
         0.915 + shared * 0.65 - dry * 0.06,
       ];
     };
+    return withLandcoverEdgeTransition(
+      area.kind,
+      interiorTint,
+      createBoundaryDistanceLookup(outline, holes),
+      landcoverEdgeWidth(area.kind, outline),
+    );
+  }
+  if (area.kind === "construction") {
+    return withLandcoverEdgeTransition(
+      area.kind,
+      () => UNIT_TINT,
+      createBoundaryDistanceLookup(outline, holes),
+      landcoverEdgeWidth(area.kind, outline),
+    );
   }
   if (area.kind === "plaza" || area.kind === "parking") {
     return (cx, cz) => {

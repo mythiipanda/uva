@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { createWorldMaterials } from "../src/game/render/materials";
+import { CONSTRUCTION, GRASS_DARK, PATH_BLEND, SPORTS } from "../src/game/materials/palette";
 import { colorRGB, createSink } from "../src/game/render/merge";
 import { ChunkBuilder } from "../src/game/world/chunks";
 import { pushDashedRibbonTo, pushFlatRibbonTo } from "../src/game/world/ribbons";
@@ -222,6 +223,72 @@ describe("ground cover realism", () => {
       if (!(object instanceof THREE.Mesh) || !object.name.endsWith("-solid")) return;
       forEachGeometryTriangle(object.geometry, (normalY) => expect(normalY).toBeGreaterThan(0));
     });
+    ground.dispose();
+  });
+
+  it("feathers large athletic and disturbed-ground cap edges toward a transitional ground color", () => {
+    const world = baseWorld();
+    world.areas.push(
+      {
+        id: "athletic-patch",
+        outline: [[-50, -50], [10, -50], [10, 50], [-50, 50]],
+        kind: "sports",
+      },
+      {
+        id: "disturbed-patch",
+        outline: [[20, -50], [80, -50], [80, 50], [20, 50]],
+        kind: "construction",
+      },
+    );
+    const ground = buildGround(world);
+    const vertices = solidVertices(ground.built.group);
+    const colorDistance = (vertex: GroundVertex, hex: number): number => {
+      const [r, g, b] = colorRGB(hex);
+      return Math.hypot(vertex.r - r, vertex.g - g, vertex.b - b);
+    };
+    const averageDistance = (samples: GroundVertex[], hex: number): number =>
+      samples.reduce((sum, vertex) => sum + colorDistance(vertex, hex), 0) / samples.length;
+    const onSportsBoundary = (vertex: GroundVertex): boolean =>
+      Math.abs(vertex.x + 50) < 0.001 || Math.abs(vertex.x - 10) < 0.001 || Math.abs(vertex.z) > 49.999;
+    const onConstructionBoundary = (vertex: GroundVertex): boolean =>
+      Math.abs(vertex.x - 20) < 0.001 || Math.abs(vertex.x - 80) < 0.001 || Math.abs(vertex.z) > 49.999;
+
+    const sportsVertices = vertices.filter((vertex) => Math.abs(vertex.y - 0.034) < 0.0002);
+    const sportsBoundary = sportsVertices.filter(onSportsBoundary);
+    expect(sportsBoundary.length).toBeGreaterThan(0);
+    for (const vertex of sportsBoundary) expect(colorClose(vertex, GRASS_DARK, 0.006)).toBe(true);
+    const sportsInterior = sportsVertices.filter((vertex) => vertex.x > -40 && vertex.x < 0 && Math.abs(vertex.z) < 40);
+    expect(sportsInterior.length).toBeGreaterThan(30);
+    expect(averageDistance(sportsInterior, SPORTS)).toBeLessThan(averageDistance(sportsInterior, GRASS_DARK));
+
+    const constructionVertices = vertices.filter((vertex) => Math.abs(vertex.y - 0.048) < 0.0002);
+    const constructionBoundary = constructionVertices.filter(onConstructionBoundary);
+    expect(constructionBoundary.length).toBeGreaterThan(0);
+    for (const vertex of constructionBoundary) expect(colorClose(vertex, PATH_BLEND, 0.006)).toBe(true);
+    const constructionInterior = constructionVertices.filter((vertex) => vertex.x > 28 && vertex.x < 72 && Math.abs(vertex.z) < 40);
+    expect(constructionInterior.length).toBeGreaterThan(30);
+    for (const vertex of constructionInterior) expect(colorClose(vertex, CONSTRUCTION, 0.006)).toBe(true);
+    ground.dispose();
+  });
+
+  it("does not wash out narrow athletic strips that lack interior cap tessellation", () => {
+    const world = baseWorld();
+    world.areas.push({
+      id: "narrow-athletic-strip",
+      outline: [[-50, -3], [50, -3], [50, 3], [-50, 3]],
+      kind: "sports",
+    });
+    const ground = buildGround(world);
+    const vertices = solidVertices(ground.built.group).filter((vertex) => Math.abs(vertex.y - 0.034) < 0.0002);
+    const colorDistance = (vertex: GroundVertex, hex: number): number => {
+      const [r, g, b] = colorRGB(hex);
+      return Math.hypot(vertex.r - r, vertex.g - g, vertex.b - b);
+    };
+    const averageDistance = (hex: number): number =>
+      vertices.reduce((sum, vertex) => sum + colorDistance(vertex, hex), 0) / vertices.length;
+
+    expect(vertices.length).toBeGreaterThan(10);
+    expect(averageDistance(SPORTS)).toBeLessThan(averageDistance(GRASS_DARK));
     ground.dispose();
   });
 
