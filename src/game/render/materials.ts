@@ -58,7 +58,7 @@ struct LambertMaterial {
 
 void RE_Direct_Lambert( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
   float dotNL = dot( geometryNormal, directLight.direction );
-  float litAmount = smoothstep( -0.055, 0.24, dotNL );
+  float litAmount = smoothstep( -0.075, 0.3, dotNL );
   vec3 irradiance = litAmount * directLight.color;
   reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );
 }
@@ -89,9 +89,9 @@ float uvaAlbedoLum = max(dot(uvaAlbedo, vec3(0.2126, 0.7152, 0.0722)), 0.045);
 vec3 uvaAlbedoHue = uvaAlbedo / uvaAlbedoLum;
 float uvaLitLum = dot(uvaLit, vec3(0.2126, 0.7152, 0.0722));
 vec3 uvaHueLit = uvaAlbedoHue * uvaLitLum;
-vec3 uvaStylized = mix(uvaLit, uvaHueLit, 0.22);
+vec3 uvaStylized = mix(uvaLit, uvaHueLit, 0.14);
 float uvaStylizedLum = dot(uvaStylized, vec3(0.2126, 0.7152, 0.0722));
-uvaStylized = max(vec3(0.0), mix(vec3(uvaStylizedLum), uvaStylized, 1.012));
+uvaStylized = max(vec3(0.0), mix(vec3(uvaStylizedLum), uvaStylized, 0.986));
 vec3 outgoingLight = uvaStylized + totalEmissiveRadiance;
 `;
 
@@ -117,24 +117,34 @@ if (uvaSurfaceDetail > 0.001) {
   vec3 uvaBase = diffuseColor.rgb;
   float uvaLuma = dot(uvaBase, vec3(0.2126, 0.7152, 0.0722));
   float uvaRedEdge = uvaBase.r - max(uvaBase.g, uvaBase.b);
-  float uvaGreenEdge = uvaBase.g - max(uvaBase.r, uvaBase.b);
   float uvaBlueEdge = uvaBase.b - max(uvaBase.r, uvaBase.g);
+  float uvaMaxChannel = max(uvaBase.r, max(uvaBase.g, uvaBase.b));
+  float uvaChroma = uvaMaxChannel - min(uvaBase.r, min(uvaBase.g, uvaBase.b));
   float uvaVertical = 1.0 - smoothstep(0.45, 0.75, abs(uvaDetailNormal.y));
-  float uvaBrickMask = smoothstep(0.1, 0.18, uvaRedEdge) * uvaVertical;
-  float uvaVegetationMask = smoothstep(0.045, 0.12, uvaGreenEdge) * (0.35 + 0.65 * smoothstep(0.25, 0.75, uvaDetailNormal.y));
-  float uvaGlassMask = smoothstep(0.025, 0.075, uvaBlueEdge);
-  float uvaMineralMask = smoothstep(0.28, 0.52, uvaLuma) * (1.0 - max(max(uvaBrickMask, uvaVegetationMask), uvaGlassMask));
+  float uvaUpFacing = smoothstep(0.2, 0.72, uvaDetailNormal.y);
+  float uvaGreenRatio = uvaBase.g / max(max(uvaBase.r, uvaBase.b), 0.0001) - 1.0;
+  float uvaRedGreenRatio = uvaBase.r / max(uvaBase.g, 0.0001);
+  float uvaBrickHue = smoothstep(2.5, 3.3, uvaRedGreenRatio)
+    * (1.0 - smoothstep(5.2, 6.2, uvaRedGreenRatio));
+  float uvaBrickMask = smoothstep(0.1, 0.18, uvaRedEdge) * uvaBrickHue
+    * (1.0 - smoothstep(0.27, 0.36, uvaChroma)) * uvaVertical;
+  float uvaVegetationMask = smoothstep(0.04, 0.16, uvaGreenRatio) * (0.35 + 0.65 * smoothstep(0.25, 0.75, uvaDetailNormal.y));
+  float uvaGlassMask = smoothstep(0.018, 0.04, uvaBlueEdge);
+  float uvaNeutral = 1.0 - smoothstep(0.15, 0.23, uvaChroma);
+  float uvaMidLuma = smoothstep(0.025, 0.065, uvaLuma) * (1.0 - smoothstep(0.6, 0.76, uvaLuma));
+  float uvaMineralMask = uvaNeutral * uvaMidLuma * (0.3 + 0.7 * uvaUpFacing) * (1.0 - max(max(uvaBrickMask, uvaVegetationMask), uvaGlassMask));
   vec3 uvaGray = vec3(uvaLuma);
   vec3 uvaDetailColor = uvaBase;
-  vec3 uvaBrickColor = uvaGray + (uvaBase - uvaGray) * (0.91 + uvaDetailNoise * 0.18);
-  uvaBrickColor *= 0.94 + uvaDetailNoise * 0.1;
+  vec3 uvaBrickColor = uvaGray + (uvaBase - uvaGray) * (0.85 + uvaDetailNoise * 0.18);
+  uvaBrickColor *= 0.925 + uvaDetailNoise * 0.13;
   uvaBrickColor *= mix(1.0, uvaCourseRelief, uvaBrickMask);
   uvaDetailColor = mix(uvaDetailColor, uvaBrickColor, uvaBrickMask);
-  vec3 uvaVegetationColor = uvaGray + (uvaBase - uvaGray) * (0.9 + uvaDetailNoise * 0.14);
-  uvaVegetationColor *= 0.94 + uvaDetailBroad * 0.11;
+  vec3 uvaVegetationColor = uvaGray + (uvaBase - uvaGray) * (0.85 + uvaDetailBroad * 0.12);
+  uvaVegetationColor *= 0.942 + uvaDetailBroad * 0.105;
   uvaDetailColor = mix(uvaDetailColor, uvaVegetationColor, uvaVegetationMask * (1.0 - uvaBrickMask));
-  vec3 uvaMineralColor = uvaBase * (0.982 + uvaDetailNoise * 0.036);
-  uvaDetailColor = mix(uvaDetailColor, uvaMineralColor, uvaMineralMask * 0.85);
+  vec3 uvaMineralTint = mix(vec3(0.978, 0.995, 1.022), vec3(1.022, 1.0, 0.972), uvaDetailBroad);
+  vec3 uvaMineralColor = uvaDetailColor * uvaMineralTint * (0.972 + uvaDetailFine * 0.056);
+  uvaDetailColor = mix(uvaDetailColor, uvaMineralColor, uvaMineralMask * 0.8);
   diffuseColor.rgb = mix(uvaBase, uvaDetailColor, uvaSurfaceDetail);
 }
 `;
@@ -229,7 +239,7 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial): void
       .replace(LAMBERT_OUTGOING, STYLIZED_OUTGOING)
       .replace(FOG_INCLUDE, ATMOSPHERIC_FOG);
   };
-  material.customProgramCacheKey = () => "uva-stylized-lambert-v5";
+  material.customProgramCacheKey = () => "uva-stylized-lambert-v6";
 }
 
 function applyGlassReflection(material: THREE.MeshLambertMaterial): void {
@@ -258,7 +268,7 @@ function applyGlassReflection(material: THREE.MeshLambertMaterial): void {
       vec3 outgoingLight = uvaStylized * (1.0 - uvaMuntin * 0.08) + uvaGlassReflection + totalEmissiveRadiance;`,
     );
   };
-  material.customProgramCacheKey = () => "uva-stylized-glass-v5";
+  material.customProgramCacheKey = () => "uva-stylized-glass-v6";
 }
 
 function applyWaterShimmer(material: THREE.MeshLambertMaterial, waterTime: { value: number }): void {
@@ -287,7 +297,7 @@ function applyWaterShimmer(material: THREE.MeshLambertMaterial, waterTime: { val
         #include <envmap_fragment>`,
       );
   };
-  material.customProgramCacheKey = () => "uva-stylized-water-v3";
+  material.customProgramCacheKey = () => "uva-stylized-water-v4";
 }
 
 export function createWorldMaterials(): WorldMaterials {

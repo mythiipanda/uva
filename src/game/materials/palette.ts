@@ -5,20 +5,20 @@ export const BRICK = 0x8f4936;
 export const BRICK_DARK = 0x673229;
 export const TRIM_WHITE = 0xe4dccf;
 export const COLUMN_WHITE = 0xebe3d4;
-export const CONCRETE = 0xa9a69b;
+export const CONCRETE = 0xa29e92;
 export const GLASS = 0x35596a;
 export const ROOF_SLATE = 0x38414b;
 export const ROOF_DARK = 0x272e36;
 export const STONE = 0x8d887d;
 export const BRONZE = 0x463d33;
 
-export const GRASS = 0x68824e;
-export const GRASS_DARK = 0x4e663c;
-export const GRASS_DRY = 0x818753;
-export const PLAZA = 0xb4aca0;
+export const GRASS = 0x6c7d51;
+export const GRASS_DARK = 0x516440;
+export const GRASS_DRY = 0x808552;
+export const PLAZA = 0xaea593;
 export const ROAD = 0x484e55;
 export const ROAD_EDGE = 0x3f464d;
-export const PATH = 0xb1a894;
+export const PATH = 0xaca38f;
 export const PATH_BLEND = 0x7b815f;
 export const PATH_EDGE = 0x88836f;
 export const PARKING = 0x4e545b;
@@ -78,9 +78,9 @@ export const SKY_PRESETS = {
     fog: 0xc4d2d7,
     horizonSun: 0xe4c9a4,
     sun: 0xffe4ba,
-    sunIntensity: 2.0,
-    hemi: 0.86,
-    ambient: 0.15,
+    sunIntensity: 1.88,
+    hemi: 0.96,
+    ambient: 0.17,
     haze: 1.0,
     fogMax: 0.72,
     night: 0,
@@ -91,9 +91,9 @@ export const SKY_PRESETS = {
     fog: 0xc0cfd7,
     horizonSun: 0xd8c8aa,
     sun: 0xffedd0,
-    sunIntensity: 2.22,
-    hemi: 0.89,
-    ambient: 0.14,
+    sunIntensity: 1.86,
+    hemi: 1.02,
+    ambient: 0.17,
     haze: 0.95,
     fogMax: 0.7,
     night: 0,
@@ -104,9 +104,9 @@ export const SKY_PRESETS = {
     fog: 0xc1cacc,
     horizonSun: 0xe0bd91,
     sun: 0xffdfb0,
-    sunIntensity: 2.02,
-    hemi: 0.83,
-    ambient: 0.14,
+    sunIntensity: 1.8,
+    hemi: 0.94,
+    ambient: 0.16,
     haze: 1.02,
     fogMax: 0.73,
     night: 0,
