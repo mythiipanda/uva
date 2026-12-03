@@ -160,6 +160,7 @@ describe("Newcomb Hall landmark reconstruction", () => {
       terrain: undefined,
       hasTerrain: true,
       sampleHeight: () => 7,
+      cellSizeAt: () => 2,
     };
     const materials = createWorldMaterials();
     const result = buildLandmarks(newcombOnlyWorld(), materials, sampler);
