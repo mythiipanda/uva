@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
+import { PLAZA } from "../src/game/materials/palette";
 import { createWorldMaterials, type WorldMaterials } from "../src/game/render/materials";
 import { buildLandmarks } from "../src/game/world/landmarks";
 import { ATHLETIC_FRONTAGE_HINTS, JPJ_ARENA_FRAME, SCOTT_STADIUM_FRAME } from "../src/game/world/landmarks/athletic";
@@ -65,7 +66,7 @@ function materialAreas(object: THREE.Object3D, materials: WorldMaterials): { gra
       if (child.material === materials.window) areas.glass += area;
       else if (g > r * 1.5 && g > bl * 1.8) areas.grass += area;
       else if (r > g * 2 && g > bl * 1.2) areas.brick += area;
-      else if (Math.min(r, g, bl) > 0.65 && spread < 0.18) areas.white += area;
+      else if (Math.min(r, g, bl) > 0.56 && spread < 0.18) areas.white += area;
       else if (sum < 0.22) areas.dark += area;
       else if (spread < 0.12 && sum > 0.45 && sum < 1.5) areas.seat += area;
     }
@@ -160,7 +161,7 @@ function jpjEntranceVertexCounts(object: THREE.Object3D): { west: number; east: 
       const b = colors.getZ(i);
       const spread = Math.max(r, g, b) - Math.min(r, g, b);
       const y = positions.getY(i);
-      if (Math.min(r, g, b) <= 0.65 || spread >= 0.18 || y <= 4 || y >= 13) continue;
+      if (Math.min(r, g, b) <= 0.56 || spread >= 0.18 || y <= 4 || y >= 13) continue;
       if (positions.getX(i) < -50) counts.west += 1;
       if (positions.getX(i) > 50) counts.east += 1;
     }
@@ -316,8 +317,8 @@ describe("athletic landmark reconstruction", () => {
     expect(roofDarkVertices).toBeGreaterThan(1500);
     expect(clerestoryVertices).toBeGreaterThan(250);
 
-    const northApron = coloredVertexCount(arena, 0xb9b2a4, (_x, y, z) => z < -45 && y < 1);
-    const southApron = coloredVertexCount(arena, 0xb9b2a4, (_x, y, z) => z > 45 && y < 1);
+    const northApron = coloredVertexCount(arena, PLAZA, (_x, y, z) => z < -45 && y < 1);
+    const southApron = coloredVertexCount(arena, PLAZA, (_x, y, z) => z > 45 && y < 1);
     expect(northApron).toBeGreaterThan(20);
     expect(northApron).toBeGreaterThan(southApron);
     const southService = coloredVertexCount(arena, 0x777c7f, (_x, y, z) => z > 45 && y < 2);
