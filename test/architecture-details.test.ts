@@ -236,6 +236,80 @@ describe("procedural architecture details", () => {
     expect(result.windows).toBeLessThanOrEqual(4);
   });
 
+  it("articulates documented large blank wall planes with shallow structural pilasters", () => {
+    const input = building({
+      id: "blank-wall-pilaster-test",
+      footprint: [[0, 0], [64, 0], [64, 18], [0, 18]],
+      height: 11,
+      kind: "academic",
+      roof: "flat",
+      material: "brick",
+      architecture: architecture({
+        typology: "generic",
+        opening: "blank",
+        groundFloor: "blank",
+        trim: "brick",
+        roofline: "parapet",
+        entrance: "none",
+        confidence: "manual",
+        sourceFlags: ARCHITECTURE_SOURCE_MANUAL,
+        floorPitch: 3.1,
+        bayPitch: 5.8,
+      }),
+    });
+    const solid = createSink();
+    const glazing = createSink();
+    const result = pushBuildingArchitecture(solid, glazing, input, input.footprint, 11);
+    const zs = solid.positions.filter((_, index) => index % 3 === 2);
+
+    expect(result.style).toBe("sparse");
+    expect(result.windows).toBe(0);
+    expect(result.wallPilasters).toBe(20);
+    expect(Math.min(...zs)).toBeLessThan(-0.15);
+    expect(Math.max(...zs)).toBeGreaterThan(18.15);
+    expect(solid.normals.some((value, index) => index % 3 === 0 && Math.abs(value) > 0.95)).toBe(true);
+    expect(glazing.triangleCount).toBe(0);
+    expect(solid.triangleCount).toBeLessThan(260);
+  });
+
+  it("keeps blank-wall pilasters off small spans and fenestrated facades", () => {
+    const smallBlank = building({
+      id: "small-blank-wall-test",
+      footprint: [[0, 0], [20, 0], [20, 12], [0, 12]],
+      height: 9,
+      roof: "flat",
+      architecture: architecture({
+        opening: "blank",
+        groundFloor: "blank",
+        entrance: "none",
+        confidence: "manual",
+        sourceFlags: ARCHITECTURE_SOURCE_MANUAL,
+      }),
+    });
+    const smallSolid = createSink();
+    const smallGlazing = createSink();
+    const smallResult = pushBuildingArchitecture(smallSolid, smallGlazing, smallBlank, smallBlank.footprint, 9);
+    expect(smallResult.wallPilasters).toBe(0);
+
+    const fenestrated = building({
+      id: "fenestrated-large-wall-test",
+      footprint: [[0, 0], [64, 0], [64, 18], [0, 18]],
+      height: 11,
+      roof: "flat",
+      architecture: architecture({
+        opening: "punched",
+        groundFloor: "punched",
+        entrance: "none",
+        confidence: "manual",
+        sourceFlags: ARCHITECTURE_SOURCE_MANUAL,
+      }),
+    });
+    const fenestratedSolid = createSink();
+    const fenestratedGlazing = createSink();
+    const fenestratedResult = pushBuildingArchitecture(fenestratedSolid, fenestratedGlazing, fenestrated, fenestrated.footprint, 11);
+    expect(fenestratedResult.wallPilasters).toBe(0);
+  });
+
   it("reserves portico geometry for explicit portico evidence", () => {
     const base = building({
       id: "classical-entrance-test",

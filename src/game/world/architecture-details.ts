@@ -1,6 +1,6 @@
 import type { Vec2, WorldBuilding } from "@/types/world";
 import { ARCHITECTURE_FEATURE_AWNING, ARCHITECTURE_FEATURE_CHIMNEY, ARCHITECTURE_FEATURE_ROOF_SCREEN } from "@/types/world";
-import { BRICK_DARK, COLUMN_WHITE, CONCRETE, GLASS, ROOF_DARK, ROOF_SLATE, STONE, TRIM_WHITE, WOOD_AREA } from "../materials/palette";
+import { BRICK, BRICK_DARK, COLUMN_WHITE, CONCRETE, GLASS, ROOF_DARK, ROOF_SLATE, STONE, TRIM_WHITE, WOOD_AREA } from "../materials/palette";
 import { colorRGB, pushQuad, pushTri, type GeometrySink } from "../render/merge";
 import { resolveFacade, type ResolvedFacade } from "./architecture/profiles";
 import { ensureCCW, hashString, majorAxis, mulberry32, pointInPolygon, signedArea } from "./geo";
@@ -28,6 +28,7 @@ export interface ArchitectureDetailSummary {
   baseCourses: number;
   floorCourses: number;
   courtyardWindows: number;
+  wallPilasters: number;
 }
 
 interface FacadeEdge {
@@ -308,6 +309,54 @@ function pushFacadeBox(
 ): void {
   const [cx, cz] = facadePoint(edge, along, outward + depth / 2);
   pushOrientedBox(sink, cx, cz, edge.ux, edge.uz, edge.nx, edge.nz, width, depth, y0, y1, hex, tint);
+}
+
+function pushFacadePilaster(
+  sink: GeometrySink,
+  edge: FacadeEdge,
+  along: number,
+  y0: number,
+  y1: number,
+  width: number,
+  depth: number,
+  hex: number,
+  tint: number,
+): void {
+  const innerOutward = 0.018;
+  const outerOutward = innerOutward + depth;
+  pushFacadePanel(sink, edge, along, (y0 + y1) / 2, width, y1 - y0, outerOutward, hex, tint);
+
+  const left = along - width / 2;
+  const right = along + width / 2;
+  const li0 = facadePoint3(edge, left, innerOutward, y0);
+  const lo0 = facadePoint3(edge, left, outerOutward, y0);
+  const lo1 = facadePoint3(edge, left, outerOutward, y1);
+  const li1 = facadePoint3(edge, left, innerOutward, y1);
+  pushQuadFacing(
+    sink,
+    li0[0], li0[1], li0[2],
+    lo0[0], lo0[1], lo0[2],
+    lo1[0], lo1[1], lo1[2],
+    li1[0], li1[1], li1[2],
+    -edge.ux, 0, -edge.uz,
+    hex,
+    tint * 0.88,
+  );
+
+  const ri0 = facadePoint3(edge, right, innerOutward, y0);
+  const ro0 = facadePoint3(edge, right, outerOutward, y0);
+  const ro1 = facadePoint3(edge, right, outerOutward, y1);
+  const ri1 = facadePoint3(edge, right, innerOutward, y1);
+  pushQuadFacing(
+    sink,
+    ri0[0], ri0[1], ri0[2],
+    ri1[0], ri1[1], ri1[2],
+    ro1[0], ro1[1], ro1[2],
+    ro0[0], ro0[1], ro0[2],
+    edge.ux, 0, edge.uz,
+    hex,
+    tint * 0.82,
+  );
 }
 
 function pushHorizontalOrientedQuad(
@@ -876,6 +925,79 @@ function pushSecondaryEntrance(
   return { along: 0, width };
 }
 
+const BLANK_WALL_PILASTER_TYPOLOGIES = new Set([
+  "generic",
+  "utilitarian",
+  "athletic",
+  "postwar-modern",
+  "contemporary",
+]);
+
+function blankWallPilasterColor(building: WorldBuilding): number {
+  if (building.material === "brick" || building.kind === "landmark") return BRICK;
+  if (building.material === "white") return TRIM_WHITE;
+  return CONCRETE;
+}
+
+function blankWallSpanThreshold(facade: ResolvedFacade): number {
+  const tier = detailTier(facade);
+  if (tier === "high") return 24;
+  if (tier === "medium") return 28;
+  return 34;
+}
+
+function pushLargeBlankWallPilasters(
+  solid: GeometrySink,
+  building: WorldBuilding,
+  edges: readonly FacadeEdge[],
+  height: number,
+  primary: FacadeEdge | undefined,
+  facade: ResolvedFacade | undefined,
+  entrance: { along: number; width: number } | null,
+  secondaryEntrance: { edgeIndex: number; along: number; width: number } | null,
+): number {
+  if (!facade || facade.opening !== "blank" || height < 6.4) return 0;
+  if (!BLANK_WALL_PILASTER_TYPOLOGIES.has(facade.typology)) return 0;
+  const minSpan = blankWallSpanThreshold(facade);
+  const largeEdges = [...edges]
+    .filter((edge) => edge.length >= minSpan)
+    .sort((a, b) => b.length - a.length)
+    .slice(0, 2);
+  if (largeEdges.length === 0) return 0;
+
+  const tier = detailTier(facade);
+  const depth = tier === "high" ? 0.17 : tier === "medium" ? 0.13 : 0.1;
+  const hex = blankWallPilasterColor(building);
+  const tint = building.material === "brick" || building.kind === "landmark" ? 0.93 : 0.9;
+  const y0 = 0.08;
+  const y1 = height - 0.16;
+  if (y1 - y0 < 3.8) return 0;
+
+  let placed = 0;
+  for (const edge of largeEdges) {
+    const endInset = clamp(edge.length * 0.025, 0.7, 1.2);
+    const usable = edge.length - endInset * 2;
+    if (usable < 16) continue;
+    const pitch = clamp(facade.bayPitch, 5.2, 8.5);
+    const panelCount = clamp(Math.round(usable / pitch), 3, 12);
+    const panelWidth = usable / panelCount;
+    const width = clamp(edge.length * 0.007, 0.32, 0.46);
+    for (let panel = 1; panel < panelCount; panel += 1) {
+      const along = -usable / 2 + panel * panelWidth;
+      const conflictsWithEntrance = entrance !== null &&
+        primary?.index === edge.index &&
+        Math.abs(along - entrance.along) < entrance.width / 2 + width / 2 + 0.44;
+      const conflictsWithSecondary = secondaryEntrance !== null &&
+        secondaryEntrance.edgeIndex === edge.index &&
+        Math.abs(along - secondaryEntrance.along) < secondaryEntrance.width / 2 + width / 2 + 0.44;
+      if (conflictsWithEntrance || conflictsWithSecondary) continue;
+      pushFacadePilaster(solid, edge, along, y0, y1, width, depth, hex, tint);
+      placed += 1;
+    }
+  }
+  return placed;
+}
+
 function pushStorefrontGroundFloor(
   solid: GeometrySink,
   glazing: GeometrySink,
@@ -1403,6 +1525,7 @@ export function pushBuildingArchitecture(
     baseCourses: 0,
     floorCourses: 0,
     courtyardWindows: 0,
+    wallPilasters: 0,
   };
   if (ring.length < 3 || height < 2.7) return summary;
   const area = Math.abs(signedArea(ring));
@@ -1452,6 +1575,17 @@ export function pushBuildingArchitecture(
       summary.entrances += 1;
     }
   }
+
+  summary.wallPilasters = pushLargeBlankWallPilasters(
+    solid,
+    building,
+    edges,
+    height,
+    primary,
+    detailFacade,
+    entrance,
+    secondaryEntrance,
+  );
 
   summary.windows = isParking
     ? pushParkingDeckOpenings(solid, building, edges, height, style, facade, primary)
