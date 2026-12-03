@@ -460,6 +460,136 @@
       }
     },
     {
+      "id": "VIRGINIA_DHR_RUGBY_CORNER_NR_NOMINATION",
+      "kind": "upstream",
+      "publisher": "Virginia Department of Historic Resources / United States National Park Service",
+      "product": "Rugby Road-University Corner Historic District National Register inventory-nomination, 1984",
+      "endpoints": [
+        {
+          "label": "Official nomination PDF hosted by Virginia DHR",
+          "url": "https://www.dhr.virginia.gov/VLR_to_transfer/PDFNoms/104-0133_Rugby_Rd-University_Corner_HD_1984_Final_Nomination.pdf"
+        }
+      ],
+      "license": {
+        "name": "Public official historic inventory; no explicit open-license grant asserted",
+        "terms": "The nomination is a publicly accessible official historic-district inventory used here as documentary evidence. The project cites the document and transcribes limited factual observations, but does not copy or redistribute its imagery or claim an open license."
+      },
+      "attributionText": "Rugby Road-University Corner Historic District inventory documentation: Virginia Department of Historic Resources / National Park Service",
+      "redistributionConstraints": [
+        "Cite the official DHR-hosted nomination when reusing curated observations derived from it.",
+        "Do not copy nomination photographs or large excerpts into derived artifacts unless separate permission and licensing are verified.",
+        "Do not imply Virginia DHR or National Park Service endorsement of the simulator or its interpretations."
+      ],
+      "acquisition": {
+        "publicationDate": "1984-01-01",
+        "retrievedAt": "2026-12-03T21:05:00Z",
+        "method": "Public PDF inspection for the University Avenue commercial-row inventory entries at 1403-09, 1411-15, 1517, and 1521-23, including documented storefront, parapet, cornice, entrance-recess, and bay-count observations."
+      },
+      "coveredDataLayers": [
+        "official historic-district inventory descriptions for Corner commercial-row buildings",
+        "documented bay counts and facade treatment observations",
+        "historic district context for the University Avenue storefront row"
+      ],
+      "generatedArtifacts": [
+        {
+          "path": "data/evidence/facade-entrance/corner-storefront-row.v1.json",
+          "kind": "offline-artifact",
+          "committed": true,
+          "role": "Committed active Corner storefront-row curation artifact citing this source; the artifact stores citations and observations, not copied imagery."
+        }
+      ],
+      "confidence": {
+        "level": "high",
+        "notes": "The inventory is an official historic-district record with specific per-address architectural descriptions. It is historic rather than current-photo evidence, so current-state claims are made only when corroborated or limited to durable documented form."
+      }
+    },
+    {
+      "id": "CHARLOTTESVILLE_BAR_1517_UNIVERSITY_AVE",
+      "kind": "upstream",
+      "publisher": "City of Charlottesville Board of Architectural Review",
+      "product": "BAR certificate-of-appropriateness application materials for Sheetz Cafe, 1517 University Avenue, December 2016",
+      "endpoints": [
+        {
+          "label": "Official Laserfiche BAR application PDF",
+          "url": "https://weblink.charlottesville.org/Public/0/edoc/708236/BAR_1517%20University%20Ave_Jan%202017.pdf"
+        }
+      ],
+      "license": {
+        "name": "Public official review record; no explicit open-license grant asserted",
+        "terms": "The BAR file is a publicly accessible official review record used as photographic and documentary evidence. The project cites the file and records factual facade observations, but does not copy or redistribute its photographs or claim an open license."
+      },
+      "attributionText": "1517 University Avenue facade evidence: City of Charlottesville Board of Architectural Review public record",
+      "redistributionConstraints": [
+        "Cite the official BAR record when reusing curated observations derived from it.",
+        "Do not copy BAR photographs, drawings, or plans into derived artifacts unless separate permission and licensing are verified.",
+        "Do not imply City of Charlottesville endorsement of the simulator or its interpretations."
+      ],
+      "acquisition": {
+        "publicationDate": "2016-12-21",
+        "retrievedAt": "2026-12-03T21:05:00Z",
+        "method": "Public PDF inspection of existing-facade photographs and application text for ground-floor storefront glazing, recessed entrance, white painted trim, upper punched windows, and parapet/cornice treatment."
+      },
+      "coveredDataLayers": [
+        "current photographic facade evidence for 1517 University Avenue",
+        "official review-document observations of storefront glazing, recessed entry, trim, and upper windows"
+      ],
+      "generatedArtifacts": [
+        {
+          "path": "data/evidence/facade-entrance/corner-storefront-row.v1.json",
+          "kind": "offline-artifact",
+          "committed": true,
+          "role": "Committed active Corner storefront-row curation artifact citing this source; the artifact stores citations and observations, not copied imagery."
+        }
+      ],
+      "confidence": {
+        "level": "high",
+        "notes": "The file contains address-specific facade photographs and applicant statements in an official review process. It is strong current-form evidence for the 2016-2017 storefront condition."
+      }
+    },
+    {
+      "id": "UVA_TODAY_RESEARCH_CORNER_2019",
+      "kind": "upstream",
+      "publisher": "University of Virginia / UVA Today",
+      "product": "New Corner Collaborative Space to Boost UVA Research, 2019 article and exterior street photograph",
+      "endpoints": [
+        {
+          "label": "Official archived UVA Today article",
+          "url": "https://archive.news.virginia.edu/content/new-corner-collaborative-space-boost-uva-research/"
+        }
+      ],
+      "license": {
+        "name": "Official public institutional publication; no explicit open-license grant asserted",
+        "terms": "The UVA article is publicly accessible official institutional evidence. The project cites the article and records factual facade observations from its photograph, but does not copy or redistribute the photograph or claim an open license."
+      },
+      "attributionText": "Corner Building exterior evidence: University of Virginia / UVA Today",
+      "redistributionConstraints": [
+        "Cite the official UVA article when reusing curated observations derived from it.",
+        "Do not copy UVA photographs into derived artifacts unless separate permission and licensing are verified.",
+        "Do not imply University of Virginia endorsement of the simulator or its interpretations."
+      ],
+      "acquisition": {
+        "publicationDate": "2019-04-18",
+        "retrievedAt": "2026-12-03T21:05:00Z",
+        "method": "Public article and photograph inspection for the 1400 University Avenue Corner Building's brick exterior, white classical trim, repeated punched openings, colonnaded entrance treatment, and roofline."
+      },
+      "coveredDataLayers": [
+        "official institutional identity and location evidence for the Corner Building",
+        "current photographic facade evidence for 1400 University Avenue"
+      ],
+      "generatedArtifacts": [
+        {
+          "path": "data/evidence/facade-entrance/corner-storefront-row.v1.json",
+          "kind": "offline-artifact",
+          "committed": true,
+          "role": "Committed active Corner storefront-row curation artifact citing this source; the artifact stores citations and observations, not copied imagery."
+        }
+      ],
+      "confidence": {
+        "level": "high",
+        "notes": "The source is official UVA communications and explicitly identifies 1400 University Avenue. The oblique photograph is strong for visible classification but insufficient for precise dimensional rhythm measurement."
+      }
+    },
+    {
       "id": "UVA_FACADE_ENTRANCE_EVIDENCE_V1",
       "kind": "derived",
       "publisher": "UVA Simulator evidence curation pipeline",
@@ -467,16 +597,16 @@
       "endpoints": [],
       "license": {
         "name": "Composite curated evidence; no independent upstream license grant",
-        "terms": "These artifacts join curated facade and entrance observations to OpenStreetMap-derived building identifiers and geometry. They have no independent upstream license. Downstream use must preserve OpenStreetMap/ODbL attribution and assess database obligations for OSM-derived identifiers or coordinates."
+        "terms": "These artifacts join curated facade and entrance observations to OpenStreetMap-derived building identifiers and geometry. They have no independent upstream license. Downstream use must preserve OpenStreetMap/ODbL attribution and assess database obligations for OSM-derived identifiers or coordinates. Official photographic and historic-review sources are cited as evidence only; their imagery is not copied into the artifacts or granted an open license by this registry."
       },
-      "attributionText": "Facade and entrance evidence includes OpenStreetMap-derived building and entrance identifiers; OpenStreetMap data © OpenStreetMap contributors under ODbL.",
+      "attributionText": "Facade and entrance evidence includes OpenStreetMap-derived building and entrance identifiers; OpenStreetMap data © OpenStreetMap contributors under ODbL. Record citations credit Virginia DHR/National Park Service, the City of Charlottesville Board of Architectural Review, and the University of Virginia; no upstream endorsement is implied.",
       "redistributionConstraints": [
         "Preserve per-record provenance, confidence, curation status, source citations, and fixture/active/archived semantics in downstream copies or derivatives.",
         "Do not activate fixture or low-confidence records as visual truth; they exist to prove schema and pipeline behavior until curated evidence replaces them.",
         "Assess ODbL database obligations before externally redistributing records joined to OSM building or entrance identifiers."
       ],
       "acquisition": {
-        "version": "packVersion 1; bootstrap fixture issued 2026-12-03T00:00:00Z",
+        "version": "packVersion 1; bootstrap fixture issued 2026-12-03T00:00:00Z; Corner storefront-row lane issued 2026-12-03T21:30:00Z",
         "method": "Small curated build-time JSON evidence packs validate target names, generated building footprints, facade centers, and exact entrance positions. Only active medium/high-confidence primary-facade classification and rhythm scalars compile into existing BuildingArchitecture fields; archival per-facade and exact entrance evidence remains outside the runtime pack."
       },
       "coveredDataLayers": [
@@ -491,14 +621,23 @@
           "kind": "offline-artifact",
           "committed": true,
           "role": "Committed bootstrap fixture proving the facade/entrance evidence schema, source linkage, and spatial validation path without activating visual changes."
+        },
+        {
+          "path": "data/evidence/facade-entrance/corner-storefront-row.v1.json",
+          "kind": "offline-artifact",
+          "committed": true,
+          "role": "Committed active Corner storefront-row curation artifact citing this source; the artifact stores citations and observations, not copied imagery."
         }
       ],
       "derivedFromSourceIds": [
-        "OPENSTREETMAP_OVERPASS_API"
+        "OPENSTREETMAP_OVERPASS_API",
+        "VIRGINIA_DHR_RUGBY_CORNER_NR_NOMINATION",
+        "CHARLOTTESVILLE_BAR_1517_UNIVERSITY_AVE",
+        "UVA_TODAY_RESEARCH_CORNER_2019"
       ],
       "confidence": {
-        "level": "low",
-        "notes": "The initial committed record is explicitly a low-confidence fixture transcribed from existing repository defaults. The schema and validation path are useful infrastructure, but the fixture is not independent curatorial evidence and is never compiled."
+        "level": "medium",
+        "notes": "The active Corner storefront-row cohort is independently curated from official photographic and historic-district evidence plus OSM geometry. Confidence remains medium at pack level because some records have ambiguous address/footprint linkage, no exact entrance nodes, or incomplete rhythm evidence; unsupported fields are intentionally absent."
       }
     },
     {

@@ -1,0 +1,178 @@
+{
+  "packVersion": 1,
+  "packId": "uva-corner-storefront-row",
+  "title": "UVA Corner storefront-row facade and entrance evidence",
+  "issuedAt": "2026-12-03T21:30:00Z",
+  "status": "active",
+  "curation": {
+    "lane": "corner-storefront-row",
+    "method": "Independent small-cohort curation from public official photographs, official historic-district inventory descriptions, and OpenStreetMap geometry. Facade classifications are limited to directly supported visible or documented treatments. Bay pitch is transcribed only where an official bay count can be divided into the corresponding shipped OSM street-front edge length; unsupported rhythm dimensions and entrance metadata are omitted rather than inferred. No source imagery is copied into this artifact.",
+    "extent": "Three shipped OSM building footprints at the east end of the Corner: the Corner Building at 1400 University Avenue, the merged angular storefront-row footprint covering the 1403-1415 University Avenue McKennie-Cook/Chancellor frontage, and the merged storefront-row footprint covering the 1517-1523 University Avenue frontage.",
+    "sourceIds": [
+      "OPENSTREETMAP_OVERPASS_API",
+      "VIRGINIA_DHR_RUGBY_CORNER_NR_NOMINATION",
+      "CHARLOTTESVILLE_BAR_1517_UNIVERSITY_AVE",
+      "UVA_TODAY_RESEARCH_CORNER_2019"
+    ]
+  },
+  "records": [
+    {
+      "recordId": "corner-building-university-avenue",
+      "target": {
+        "buildingId": "w44528258",
+        "name": "Corner Building"
+      },
+      "confidence": "medium",
+      "provenance": [
+        {
+          "sourceId": "OPENSTREETMAP_OVERPASS_API",
+          "role": "Target footprint identity and preserved entrance-node anchor",
+          "citation": "OpenStreetMap way 44528258 is tagged name=Corner Building, addr:housenumber=1400, and addr:street=University Avenue; entrance node 9416849331 is tagged entrance=yes and is preserved at local position [299.5, 199.6]. https://www.openstreetmap.org/way/44528258 and https://www.openstreetmap.org/node/9416849331, observed 2026-12-03.",
+          "observedAt": "2026-12-03T21:05:00Z"
+        },
+        {
+          "sourceId": "UVA_TODAY_RESEARCH_CORNER_2019",
+          "role": "Official current exterior photograph and institutional identity",
+          "citation": "University of Virginia Office of the Vice President for Research / UVA Today, 'New Corner Collaborative Space to Boost UVA Research', 2019-04-18, https://archive.news.virginia.edu/content/new-corner-collaborative-space-boost-uva-research/. The article locates the Research Collaboration Corner at 1400 University Avenue; its street photograph shows the brick exterior, white classical trim, repeated punched multi-light openings, colonnaded entrance treatment, and hipped-roof cornice line. Photograph inspected 2026-12-03; imagery is cited only and not copied.",
+          "observedAt": "2026-12-03T21:05:00Z"
+        }
+      ],
+      "primaryFacade": {
+        "facadeId": "university-avenue-frontage",
+        "centerLocal": [306.35, 176.5],
+        "classification": {
+          "opening": "punched",
+          "groundFloor": "arcade",
+          "trim": "painted-white",
+          "roofline": "cornice",
+          "entrance": "portico"
+        }
+      },
+      "facades": [
+        {
+          "facadeId": "university-avenue-frontage",
+          "role": "primary",
+          "centerLocal": [306.35, 176.5],
+          "entrances": []
+        },
+        {
+          "facadeId": "southwest-osm-entrance-frontage",
+          "role": "secondary",
+          "centerLocal": [290.25, 195.7],
+          "entrances": [
+            {
+              "entranceId": "corner-building-osm-n9416849331",
+              "positionLocal": [299.5, 199.6],
+              "kind": "yes",
+              "osmElementId": "n9416849331"
+            }
+          ]
+        }
+      ],
+      "notes": [
+        "Medium confidence because the official UVA photograph strongly supports the visible street-front classification and the OSM target identity is explicit, but the photograph does not provide a reliable orthogonal measurement baseline for rhythm dimensions.",
+        "The primary evidence center is on the shipped footprint's University Avenue-facing edge nearest the road centerline. The preserved OSM entrance node is about 37m from that road centerline on the southwest/rear side of the irregular footprint, so it is retained as exact secondary-facade entrance evidence rather than being mislabeled as the primary street entrance.",
+        "No rhythm values are curated: floor pitch, bay spacing, and window dimensions cannot be measured tightly enough from the oblique official photograph and are therefore absent rather than transcribed from renderer defaults.",
+        "The OSM entrance node is preserved as the only exact entrance position, with kind=yes transcribed from entrance=yes. No access, door, wheelchair, level, ref, or width values are asserted because the OSM entrance has no supporting metadata for those fields."
+      ]
+    },
+    {
+      "recordId": "university-1403-1415-storefront-row",
+      "target": {
+        "buildingId": "w254297282",
+        "name": "1403-1415 University Avenue"
+      },
+      "confidence": "medium",
+      "provenance": [
+        {
+          "sourceId": "OPENSTREETMAP_OVERPASS_API",
+          "role": "Target footprint geometry and row adjacency",
+          "citation": "OpenStreetMap way 254297282 is the small angular commercial footprint at the southeast end of the University Avenue storefront row, directly opposite the Corner Building and adjoining the row continuing northwest; preserved OSM points inside it include multiple storefront occupants, so it is treated as a merged row footprint rather than a single shop unit. https://www.openstreetmap.org/way/254297282, observed 2026-12-03.",
+          "observedAt": "2026-12-03T21:05:00Z"
+        },
+        {
+          "sourceId": "VIRGINIA_DHR_RUGBY_CORNER_NR_NOMINATION",
+          "role": "Official historic-district inventory description and bay count",
+          "citation": "Virginia Department of Historic Resources / National Park Service, Rugby Road-University Corner Historic District National Register nomination, 1984, Description inventory continuation sheet 1/41 (PDF page 45), adjacent entries for 1403-09 University Avenue (McKennie-Cook Building) and 1411-15 University Avenue (Chancellor Building), https://www.dhr.virginia.gov/VLR_to_transfer/PDFNoms/104-0133_Rugby_Rd-University_Corner_HD_1984_Final_Nomination.pdf. The entries describe brick commercial buildings with parapet roofs and multiple early storefronts: the McKennie-Cook section has an eight-bay front including three early storefronts, and the Chancellor section has a nine-bay front with three storefronts and an upstairs-apartment entry. Document inspected 2026-12-03.",
+          "observedAt": "2026-12-03T21:05:00Z"
+        }
+      ],
+      "primaryFacade": {
+        "facadeId": "university-avenue-storefronts",
+        "centerLocal": [299.25, 139.55],
+        "classification": {
+          "groundFloor": "storefront",
+          "roofline": "parapet"
+        }
+      },
+      "facades": [
+        {
+          "facadeId": "university-avenue-storefronts",
+          "role": "primary",
+          "centerLocal": [299.25, 139.55],
+          "entrances": []
+        }
+      ],
+      "notes": [
+        "Medium confidence because the end-of-row location, angular corner-lot siting, and multi-storefront scale correspond tightly to the official inventory descriptions, but the shipped OSM way is a merged footprint covering the adjacent McKennie-Cook and Chancellor storefront sections rather than a single cadastral building. The way also carries no address tag or entrance node.",
+        "Only storefront ground-floor use and the shared parapet roofline are compiled. Opening, trim, and entrance are absent because the two documented sections use different opening, entrance, and trim arrangements that cannot be truthfully generalized across the merged footprint.",
+        "Rhythm is absent even though the inventory gives eight and nine documented bays for the adjacent sections: the bays belong to different heights and facade sections, so combining them into one building-wide pitch would overstate the precision of the merged OSM geometry.",
+        "The entrances array is intentionally empty because no preserved normalized OSM entrance joins this footprint and the historic descriptions do not supply exact current entrance coordinates."
+      ]
+    },
+    {
+      "recordId": "university-1517-1523-storefront-row",
+      "target": {
+        "buildingId": "w254297284",
+        "name": "1517-1523 University Avenue"
+      },
+      "confidence": "medium",
+      "provenance": [
+        {
+          "sourceId": "OPENSTREETMAP_OVERPASS_API",
+          "role": "Target footprint identity and address linkage",
+          "citation": "OpenStreetMap way 254297284 is tagged addr:housenumber=1517 and addr:street=University Avenue; preserved OSM points inside the same simple footprint include both Raising Cane's and The Virginian, so the footprint is treated as a merged 1517-1523 storefront-row envelope rather than as the 1517 shop unit alone. https://www.openstreetmap.org/way/254297284, observed 2026-12-03.",
+          "observedAt": "2026-12-03T21:05:00Z"
+        },
+        {
+          "sourceId": "VIRGINIA_DHR_RUGBY_CORNER_NR_NOMINATION",
+          "role": "Official historic-district inventory description and bay count",
+          "citation": "Virginia Department of Historic Resources / National Park Service, Rugby Road-University Corner Historic District National Register nomination, 1984, Description inventory continuation sheet 1/43 (PDF page 47), adjacent entries for 1517 University Avenue (Sophie's) and 1521-23 University Avenue (The Virginian), https://www.dhr.virginia.gov/VLR_to_transfer/PDFNoms/104-0133_Rugby_Rd-University_Corner_HD_1984_Final_Nomination.pdf. The entries describe brick commercial buildings with parapet roofs and recessed entries: 1517 has a four-bay front including the angled east-corner bay and an arched entry recess, while 1521-23 has a three-bay front, recessed basement-shop entry, and a traditional-form shopfront. Document inspected 2026-12-03.",
+          "observedAt": "2026-12-03T21:05:00Z"
+        },
+        {
+          "sourceId": "CHARLOTTESVILLE_BAR_1517_UNIVERSITY_AVE",
+          "role": "Official current photographs corroborating the 1517 segment",
+          "citation": "City of Charlottesville Board of Architectural Review application BAR materials for Sheetz Cafe, 1517 University Avenue, submitted 2016-12-21, https://weblink.charlottesville.org/Public/0/edoc/708236/BAR_1517%20University%20Ave_Jan%202017.pdf. The existing-facade photographs show large ground-floor storefront glazing, a central recessed entrance, white painted classical trim, punched upper windows, and a parapet/cornice line; the application states that window trim and the recessed entrance are white. Photographs and text inspected 2026-12-03; imagery is cited only and not copied.",
+          "observedAt": "2026-12-03T21:05:00Z"
+        }
+      ],
+      "primaryFacade": {
+        "facadeId": "university-avenue-frontage",
+        "centerLocal": [239.65, 52.3],
+        "classification": {
+          "groundFloor": "storefront",
+          "roofline": "parapet",
+          "entrance": "recessed"
+        },
+        "rhythm": {
+          "bayPitch": 3.4
+        }
+      },
+      "facades": [
+        {
+          "facadeId": "university-avenue-frontage",
+          "role": "primary",
+          "centerLocal": [239.65, 52.3],
+          "entrances": []
+        }
+      ],
+      "notes": [
+        "Medium confidence because the OSM way carries the 1517 address and the official inventory independently documents the adjacent 1517 and 1521-23 storefront sections, but the shipped footprint merges those sections rather than separating the individual historic buildings.",
+        "Only treatments shared by the two documented sections are compiled: storefront ground-floor use, parapet roofline, and recessed entrances. Trim is absent because the sections use different documented cornice and trim systems; opening is absent because the controlled vocabulary does not cleanly represent the mixture of punched upper windows and large ground-floor storefront glazing.",
+        "bayPitch is the 23.52m shipped OSM street-front edge divided by the seven combined documented front bays (four at 1517 plus three at 1521-23), rounded to 0.1m. This is an average row rhythm across the merged footprint, not a claim that every historic bay has identical width.",
+        "The entrances array is intentionally empty because no preserved normalized OSM entrance joins this footprint. The official evidence supports recessed entrance treatments but not exact current entrance coordinates at the pack's spatial precision standard."
+      ]
+    }
+  ]
+}

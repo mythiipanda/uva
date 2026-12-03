@@ -102,21 +102,28 @@ function clone<T>(value: T): T {
 }
 
 describe("facade/entrance evidence schema", () => {
-  it("loads the committed bootstrap fixture, validates it, and links it to the source registry", async () => {
+  it("loads the committed bootstrap fixture and active Corner row, validates them, and links them to the source registry", async () => {
     const artifacts = await loadFacadeEntranceEvidencePacks();
-    expect(artifacts.map((artifact) => artifact.artifactPath)).toEqual(["data/evidence/facade-entrance/corner-bootstrap.v1.json"]);
-    expect(artifacts).toHaveLength(1);
-    const artifact = artifacts[0]!;
-    expect(artifact.pack.status).toBe("fixture");
-    expect(validateFacadeEntranceEvidencePack(artifact.pack)).toEqual([]);
+    expect(artifacts.map((artifact) => artifact.artifactPath)).toEqual([
+      "data/evidence/facade-entrance/corner-bootstrap.v1.json",
+      "data/evidence/facade-entrance/corner-storefront-row.v1.json",
+    ]);
+    expect(artifacts).toHaveLength(2);
+    expect(artifacts.map((artifact) => artifact.pack.status)).toEqual(["fixture", "active"]);
+    expect(artifacts.map((artifact) => artifact.pack.records.length)).toEqual([1, 3]);
 
     const world = JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
-    const validation = validateFacadeEntranceEvidenceAgainstWorld(artifact.pack, world);
-    expect(validation.errors).toEqual([]);
-    expect(validation.validatedRecordCount).toBe(1);
-
     const registry = await loadSourceRegistry();
-    expect(validateFacadeEntranceEvidenceSourceLinkage(artifact.pack, registry, artifact.artifactPath)).toEqual([]);
+    for (const artifact of artifacts) {
+      expect(validateFacadeEntranceEvidencePack(artifact.pack)).toEqual([]);
+      const validation = validateFacadeEntranceEvidenceAgainstWorld(artifact.pack, world);
+      expect(validation.errors).toEqual([]);
+      expect(validation.validatedRecordCount).toBe(artifact.pack.records.length);
+      expect(validation.missingTargetCount).toBe(0);
+      expect(validation.facadeJoinFailureCount).toBe(0);
+      expect(validation.entranceJoinFailureCount).toBe(0);
+      expect(validateFacadeEntranceEvidenceSourceLinkage(artifact.pack, registry, artifact.artifactPath)).toEqual([]);
+    }
   });
 
   it("rejects unknown provenance sources, self-provenance, and artifacts missing from the registry", async () => {
@@ -283,6 +290,68 @@ describe("OSM entrance metadata normalization and spatial joining", () => {
 });
 
 describe("primary-facade evidence compilation", () => {
+  it("compiles the active Corner storefront-row cohort while preserving fixture inactivity and exact OSM entrance joins", async () => {
+    const artifacts = await loadFacadeEntranceEvidencePacks();
+    const sourceWorld = JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
+    const world = clone(sourceWorld);
+    const report = compileFacadeEntranceEvidence(world, artifacts.map((artifact) => artifact.pack));
+    expect(report).toMatchObject({
+      packCount: 2,
+      activePackCount: 1,
+      fixturePackCount: 1,
+      archivedPackCount: 0,
+      recordCount: 4,
+      validatedRecordCount: 4,
+      missingTargetCount: 0,
+      facadeJoinFailureCount: 0,
+      entranceJoinFailureCount: 0,
+      compiledRecordCount: 3,
+      compiledFieldCount: 11,
+      skippedFixtureRecordCount: 1,
+      skippedArchivedRecordCount: 0,
+      skippedLowConfidenceRecordCount: 0,
+    });
+    expect(report.errors).toEqual([]);
+
+    const active = artifacts.find((artifact) => artifact.pack.status === "active")!.pack;
+    const cornerRecord = active.records.find((record) => record.target.buildingId === "w44528258")!;
+    const entrance = cornerRecord.facades.flatMap((facade) => facade.entrances)[0]!;
+    expect(entrance).toMatchObject({ kind: "yes", osmElementId: "n9416849331" });
+    const osmEntrance = sourceWorld.points.find((point) => point.id === entrance.osmElementId);
+    expect(osmEntrance).toMatchObject({ id: "n9416849331", kind: "entrance" });
+    const entranceJoinDeltaMeters = osmEntrance
+      ? Math.hypot(osmEntrance.position[0] - entrance.positionLocal[0], osmEntrance.position[1] - entrance.positionLocal[1])
+      : Number.POSITIVE_INFINITY;
+    expect(entranceJoinDeltaMeters).toBeLessThan(1e-9);
+    expect(active.records.flatMap((record) => record.facades.flatMap((facade) => facade.entrances))).toHaveLength(1);
+
+    const building = (id: string) => world.buildings.find((candidate) => candidate.id === id)?.architecture;
+    expect(building("w44528258")).toMatchObject({
+      opening: "punched",
+      groundFloor: "arcade",
+      trim: "painted-white",
+      roofline: "cornice",
+      entrance: "portico",
+    });
+    expect(building("w44528258")).not.toMatchObject({ opening: "storefront", groundFloor: "storefront", entrance: "storefront" });
+    expect(building("w254297282")).toMatchObject({
+      groundFloor: "storefront",
+      roofline: "parapet",
+    });
+    expect(building("w254297282")).not.toHaveProperty("bayPitch");
+    expect(building("w254297284")).toMatchObject({
+      groundFloor: "storefront",
+      roofline: "parapet",
+      entrance: "recessed",
+      bayPitch: 3.4,
+    });
+    for (const id of ["w44528258", "w254297282", "w254297284"]) {
+      expect(((building(id)?.sourceFlags ?? 0) & ARCHITECTURE_SOURCE_ENTRANCE) !== 0).toBe(true);
+    }
+    expect(world.buildings.find((candidate) => candidate.id === "w44528258")).not.toHaveProperty("facades");
+    expect(world.buildings.find((candidate) => candidate.id === "w44528258")).not.toHaveProperty("evidence");
+  });
+
   function syntheticBuild(pack: FacadeEntranceEvidencePack, mutate?: (pack: FacadeEntranceEvidencePack) => void) {
     const building: OsmElement = {
       type: "way",

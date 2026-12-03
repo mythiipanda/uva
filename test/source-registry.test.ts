@@ -161,5 +161,6 @@ describe("machine-readable source registry", () => {
     expect(artifactPaths).toContain("data/roof-form-evidence.v1.json");
     expect(artifactPaths).toContain("data/roof-form-validation-v1.md");
     expect(artifactPaths).toContain(".artifacts/cache/usgs-va-central-d24-laz/manifest.v1.json");
+    expect(artifactPaths).toContain("data/evidence/facade-entrance/corner-storefront-row.v1.json");
   });
 });
