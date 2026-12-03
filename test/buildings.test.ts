@@ -3,6 +3,7 @@ import type { WorldBuilding } from "../src/types/world";
 import { ChunkBuilder } from "../src/game/world/chunks";
 import { outsetRing } from "../src/game/world/geo";
 import { pitchedRoofEaveOverhang, pushBuilding } from "../src/game/world/buildings";
+import { encodeFacadeShaderColorR, encodeFacadeShaderMeta, resolveFacade } from "../src/game/world/architecture/profiles";
 
 function building(overrides: Partial<WorldBuilding>): WorldBuilding {
   return {
@@ -108,4 +109,60 @@ describe("ordinary building roof massing", () => {
     }
     expect(Math.min(...flatEaveXs)).toBeGreaterThan(-0.25);
   });
+
+  it("packs ordinary wall shells into facade-local shader data without adding triangles", () => {
+    const input = building({ architecture: architecture("explicit") });
+    const facade = resolveFacade(input);
+    const meta = encodeFacadeShaderMeta(facade, input.material, input.height, 2);
+    expect(meta).toBeLessThan(2 ** 24);
+    expect(encodeFacadeShaderColorR(meta)).toBeLessThan(-1);
+    const maximumMeta = encodeFacadeShaderMeta(
+      { ...facade, opening: "punched-large", roofline: "none", confidence: "fallback", floorPitch: 3.9, bayPitch: 5.39 },
+      "unknown",
+      31.5,
+      3,
+    );
+    expect(maximumMeta).toBeLessThan(2 ** 24);
+    expect(Math.fround(encodeFacadeShaderColorR(maximumMeta))).toBe(encodeFacadeShaderColorR(maximumMeta));
+
+    let remaining = meta;
+    const field = (radix: number) => {
+      const value = remaining % radix;
+      remaining = (remaining - value) / radix;
+      return value;
+    };
+    expect(field(8)).toBe(1);
+    expect(field(8)).toBe(0);
+    expect(field(4)).toBe(0);
+    expect(field(8)).toBe(2);
+    expect(field(64)).toBe(14);
+    expect(field(4)).toBe(0);
+    expect(field(8)).toBe(1);
+    expect(remaining).toBe(2);
+
+    const chunks = new ChunkBuilder();
+    pushBuilding(chunks, input);
+    const solid = chunks.sinkFor(8, 5, "solid");
+    const encodedUs: number[] = [];
+    const encodedVs: number[] = [];
+    const encodedMeta = new Set<number>();
+    for (let vertex = 0; vertex < solid.positions.length / 3; vertex += 1) {
+      const offset = vertex * 3;
+      const r = solid.colors[offset]!;
+      if (r < -0.5) {
+        encodedMeta.add(r);
+        encodedUs.push(solid.colors[offset + 1]!);
+        encodedVs.push(solid.colors[offset + 2]!);
+      }
+    }
+
+    expect(encodedUs.length).toBe(24);
+    expect(encodedUs.length / 3).toBe(8);
+    expect(encodedMeta.size).toBe(1);
+    expect(Math.min(...encodedUs)).toBeCloseTo(-8, 5);
+    expect(Math.max(...encodedUs)).toBeCloseTo(8, 5);
+    expect(Math.min(...encodedVs)).toBeCloseTo(-1.6, 5);
+    expect(Math.max(...encodedVs)).toBeCloseTo(input.height, 5);
+  });
+
 });

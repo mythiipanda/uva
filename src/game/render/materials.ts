@@ -49,6 +49,39 @@ float uvaValueNoise(vec2 p) {
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
+float uvaMetaField(inout float value, float radix) {
+  float field = mod(value, radix);
+  value = (value - field) / radix;
+  return field;
+}
+
+vec3 uvaFacadeAlbedo(float materialIndex, float seedUnit) {
+  vec3 base = vec3(0.36131, 0.34191, 0.28744);
+  if (materialIndex < 0.5) {
+    base = vec3(0.27468, 0.06663, 0.03689);
+  } else if (materialIndex < 1.5) {
+    base = vec3(0.77582, 0.71569, 0.62396);
+  } else if (materialIndex < 2.5) {
+    base = vec3(0.36131, 0.34191, 0.28744);
+  } else if (materialIndex < 3.5) {
+    base = vec3(0.03560, 0.09990, 0.14413);
+  }
+  float brightness = 0.955 + seedUnit * 0.085;
+  float warmth = (seedUnit - 0.5) * 0.045;
+  return vec3(
+    min(1.0, base.r * brightness * (1.0 + warmth)),
+    min(1.0, base.g * brightness),
+    min(1.0, base.b * brightness * (1.0 - warmth * 0.55))
+  );
+}
+
+float uvaFacadeFloorPitch(float index) {
+  if (index < 0.5) return 2.85;
+  if (index < 1.5) return 3.2;
+  if (index < 2.5) return 3.55;
+  return 3.9;
+}
+
 varying vec3 vViewPosition;
 
 struct LambertMaterial {
@@ -97,11 +130,39 @@ vec3 outgoingLight = uvaStylized + totalEmissiveRadiance;
 
 const SURFACE_DETAIL_COLOR = /* glsl */ `
 #include <color_fragment>
+vec3 uvaInputColor = vColor.rgb;
+float uvaFacadeLane = 0.0;
+vec2 uvaFacadeUv = vec2(0.0);
+float uvaOpeningIndex = 0.0;
+float uvaMaterialIndex = 2.0;
+float uvaConfidenceIndex = 3.0;
+float uvaRooflineIndex = 5.0;
+float uvaHeightQ = 0.0;
+float uvaFloorQ = 0.0;
+float uvaBayQ = 0.0;
+float uvaSeedUnit = 0.5;
+if (uvaInputColor.r < -0.5) {
+  uvaFacadeLane = 1.0;
+  uvaFacadeUv = uvaInputColor.gb;
+  float uvaMeta = -uvaInputColor.r - 1.0;
+  uvaOpeningIndex = uvaMetaField(uvaMeta, 8.0);
+  uvaMaterialIndex = uvaMetaField(uvaMeta, 8.0);
+  uvaConfidenceIndex = uvaMetaField(uvaMeta, 4.0);
+  uvaRooflineIndex = uvaMetaField(uvaMeta, 8.0);
+  uvaHeightQ = uvaMetaField(uvaMeta, 64.0);
+  uvaFloorQ = uvaMetaField(uvaMeta, 4.0);
+  uvaBayQ = uvaMetaField(uvaMeta, 8.0);
+  uvaSeedUnit = clamp(uvaMeta, 0.0, 3.0) / 3.0;
+  float uvaWallHeight = max(uvaHeightQ * 0.5, 2.0);
+  float uvaWallLift = clamp((uvaFacadeUv.y + 1.6) / (uvaWallHeight + 1.6), 0.0, 1.0);
+  diffuseColor.rgb = uvaFacadeAlbedo(uvaMaterialIndex, uvaSeedUnit) * mix(0.82, 1.035, uvaWallLift);
+}
 if (uvaSurfaceDetail > 0.001) {
   vec3 uvaDetailNormal = normalize(vUvaWorldNormal);
   vec2 uvaDetailUv = abs(uvaDetailNormal.y) > 0.55
     ? vUvaWorldPosition.xz
     : (abs(uvaDetailNormal.x) > abs(uvaDetailNormal.z) ? vec2(vUvaWorldPosition.z, vUvaWorldPosition.y) : vec2(vUvaWorldPosition.x, vUvaWorldPosition.y));
+  if (uvaFacadeLane > 0.5) uvaDetailUv = uvaFacadeUv;
   float uvaDetailDistance = length(vUvaWorldPosition - cameraPosition);
   float uvaDetailPixelPitch = max(fwidth(uvaDetailUv.x), fwidth(uvaDetailUv.y));
   float uvaMacroFade = 1.0 - smoothstep(3.5, 9.0, uvaDetailPixelPitch);
@@ -132,6 +193,11 @@ if (uvaSurfaceDetail > 0.001) {
       float uvaCourseTone = 0.972 + fract(uvaCourseIndex * 0.618033) * 0.045;
       uvaCourseRelief = uvaCourseTone - uvaCourseLine * 0.075;
     }
+  }
+  float uvaCameraDistance = uvaDetailDistance;
+  float uvaMicroDetailFade = 1.0 - smoothstep(24.0, 72.0, uvaCameraDistance);
+  float uvaNearDetailFade = 1.0 - smoothstep(70.0, 220.0, uvaCameraDistance);
+  float uvaMidDetailFade = 1.0 - smoothstep(190.0, 540.0, uvaCameraDistance);
   }
   float uvaMacroNoise = mix(0.5, uvaDetailMacro, uvaHighDetail);
   float uvaMacroCentered = (uvaMacroNoise - 0.5) * uvaMacroFade;
@@ -195,6 +261,151 @@ if (uvaSurfaceDetail > 0.001) {
   vec3 uvaAsphaltColor = uvaGray + (uvaDetailColor - uvaGray) * (0.9 + uvaDetailMiddle * 0.06);
   uvaAsphaltColor *= 1.0 + uvaAsphaltWear * 0.055 + uvaAsphaltGrain * 0.095;
   uvaDetailColor = mix(uvaDetailColor, uvaAsphaltColor, uvaAsphaltMask);
+
+if (uvaFacadeLane > 0.5) {
+    float uvaFloorPitch = uvaFacadeFloorPitch(uvaFloorQ);
+    float uvaBayPitch = 2.45 + uvaBayQ * 0.42;
+    float uvaHeightTop = max(uvaHeightQ * 0.5, 2.0);
+    float uvaEvidenceScale = uvaConfidenceIndex < 1.5 ? 1.0 : (uvaConfidenceIndex < 2.5 ? 0.62 : 0.18);
+    float uvaVerticalMask = smoothstep(0.72, 1.05, uvaFacadeUv.y) * (1.0 - smoothstep(uvaHeightTop - 0.52, uvaHeightTop - 0.08, uvaFacadeUv.y));
+    float uvaFacadeY = max(uvaFacadeUv.y, 0.0);
+    float uvaFloorDistance = abs(fract(uvaFacadeY / uvaFloorPitch + 0.5) - 0.5) * uvaFloorPitch;
+    float uvaFloorLine = 1.0 - smoothstep(0.025, 0.078, uvaFloorDistance);
+    float uvaFloorStrength = 0.025;
+    float uvaOpeningFill = 0.0;
+    float uvaOpeningFrame = 0.0;
+    float uvaOpeningWidth = 0.0;
+    float uvaOpeningHeight = 0.0;
+    if (uvaOpeningIndex > 0.5 && uvaOpeningIndex < 1.5) {
+      uvaFloorStrength = 0.105;
+      uvaOpeningWidth = min(1.02, uvaBayPitch * 0.38);
+      uvaOpeningHeight = min(1.58, uvaFloorPitch * 0.48);
+      uvaOpeningFill = 0.3;
+      uvaOpeningFrame = 0.15;
+    } else if (uvaOpeningIndex > 1.5 && uvaOpeningIndex < 2.5) {
+      uvaFloorStrength = 0.145;
+      uvaOpeningWidth = uvaBayPitch * 0.72;
+      uvaOpeningHeight = min(1.45, uvaFloorPitch * 0.43);
+      uvaOpeningFill = 0.34;
+      uvaOpeningFrame = 0.16;
+    } else if (uvaOpeningIndex > 2.5 && uvaOpeningIndex < 3.5) {
+      uvaFloorStrength = 0.1;
+      uvaOpeningWidth = uvaBayPitch * 0.82;
+      uvaOpeningHeight = uvaFloorPitch * 0.62;
+      uvaOpeningFill = 0.38;
+      uvaOpeningFrame = 0.14;
+    } else if (uvaOpeningIndex > 3.5 && uvaOpeningIndex < 4.5) {
+      uvaFloorStrength = 0.11;
+      uvaOpeningWidth = min(1.0, uvaBayPitch * 0.34);
+      uvaOpeningHeight = min(1.5, uvaFloorPitch * 0.46);
+      uvaOpeningFill = 0.28;
+      uvaOpeningFrame = 0.15;
+    } else if (uvaOpeningIndex > 4.5 && uvaOpeningIndex < 5.5) {
+      uvaFloorStrength = 0.18;
+    } else if (uvaOpeningIndex > 5.5 && uvaOpeningIndex < 6.5) {
+      uvaFloorStrength = 0.045;
+      uvaOpeningWidth = 0.74;
+      uvaOpeningHeight = 1.0;
+      uvaOpeningFill = 0.11;
+      uvaOpeningFrame = 0.08;
+    } else if (uvaOpeningIndex > 6.5) {
+      uvaFloorStrength = 0.115;
+      uvaOpeningWidth = min(1.42, uvaBayPitch * 0.48);
+      uvaOpeningHeight = min(1.72, uvaFloorPitch * 0.52);
+      uvaOpeningFill = 0.32;
+      uvaOpeningFrame = 0.16;
+    }
+    uvaDetailColor *= 1.0 - uvaFloorLine * uvaFloorStrength * uvaEvidenceScale * uvaVerticalMask * uvaMidDetailFade;
+    uvaOpeningWidth = max(uvaOpeningWidth, 0.1);
+    uvaOpeningHeight = max(uvaOpeningHeight, 0.1);
+
+    float uvaXInBay = (fract(uvaFacadeUv.x / uvaBayPitch + 0.5) - 0.5) * uvaBayPitch;
+    float uvaFloorIndex = floor(uvaFacadeY / uvaFloorPitch);
+    float uvaYInFloor = uvaFacadeY - uvaFloorIndex * uvaFloorPitch;
+    float uvaCenterY = 1.76;
+    float uvaYFromCenter = uvaYInFloor - uvaCenterY;
+    float uvaXOuter = 1.0 - smoothstep(uvaOpeningWidth * 0.5, uvaOpeningWidth * 0.5 + 0.09, abs(uvaXInBay));
+    float uvaYOuter = 1.0 - smoothstep(uvaOpeningHeight * 0.5, uvaOpeningHeight * 0.5 + 0.09, abs(uvaYFromCenter));
+    float uvaXCore = 1.0 - smoothstep(max(0.04, uvaOpeningWidth * 0.5 - 0.055), uvaOpeningWidth * 0.5 + 0.018, abs(uvaXInBay));
+    float uvaYCore = 1.0 - smoothstep(max(0.04, uvaOpeningHeight * 0.5 - 0.055), uvaOpeningHeight * 0.5 + 0.018, abs(uvaYFromCenter));
+    float uvaWindowOuter = uvaXOuter * uvaYOuter * uvaVerticalMask;
+    float uvaWindowCore = uvaXCore * uvaYCore * uvaVerticalMask;
+    float uvaWindowFrame = clamp(uvaWindowOuter - uvaWindowCore, 0.0, 1.0);
+    float uvaOpeningActive = step(0.001, uvaOpeningFill);
+    float uvaWindowFill = uvaWindowCore * uvaOpeningFill * uvaEvidenceScale * uvaMidDetailFade;
+    uvaDetailColor = mix(uvaDetailColor, vec3(0.018, 0.05, 0.072), clamp(uvaWindowFill, 0.0, 0.48));
+    float uvaBayIndex = floor(uvaFacadeUv.x / uvaBayPitch + 0.5);
+    float uvaFacadeLitRandom = uvaHash12(vec2(uvaBayIndex + uvaSeedUnit * 19.0, uvaFloorIndex * 7.0 + uvaSeedUnit * 31.0));
+    float uvaFacadeLitBrightness = uvaHash12(vec2(uvaFloorIndex * 11.0 + uvaSeedUnit * 13.0, uvaBayIndex * 3.0 + uvaSeedUnit * 23.0));
+    float uvaFacadeLitWindow = step(0.74, uvaFacadeLitRandom) * uvaWindowCore * uvaOpeningActive * uvaEvidenceScale * uvaMidDetailFade * uvaNightAmount * uvaSurfaceDetail;
+    totalEmissiveRadiance += vec3(0.62, 0.22, 0.035) * (0.45 + uvaFacadeLitBrightness * 0.55) * uvaFacadeLitWindow * 0.55;
+    uvaDetailColor *= 1.0 - uvaWindowFrame * uvaOpeningFrame * uvaEvidenceScale * uvaMidDetailFade;
+
+    float uvaLintelHorizontal = 1.0 - smoothstep(uvaOpeningWidth * 0.5 + 0.02, uvaOpeningWidth * 0.5 + 0.16, abs(uvaXInBay));
+    float uvaLintel = (1.0 - smoothstep(0.025, 0.085, abs(uvaYFromCenter - uvaOpeningHeight * 0.5 - 0.1))) * uvaLintelHorizontal;
+    float uvaSill = (1.0 - smoothstep(0.025, 0.085, abs(uvaYFromCenter + uvaOpeningHeight * 0.5 + 0.1))) * uvaLintelHorizontal;
+    uvaDetailColor *= 1.0 - uvaLintel * 0.1 * uvaOpeningActive * uvaEvidenceScale * uvaNearDetailFade;
+    uvaDetailColor *= 1.0 + uvaSill * 0.035 * uvaOpeningActive * uvaEvidenceScale * uvaNearDetailFade;
+
+    float uvaMullion = 1.0 - smoothstep(0.018, 0.05, abs(uvaXInBay));
+    if (uvaOpeningIndex > 1.5 && uvaOpeningIndex < 3.5) {
+      float uvaMullionPitch = uvaOpeningIndex < 2.5 ? 0.95 : 1.15;
+      float uvaMX = (fract(uvaXInBay / uvaMullionPitch + 0.5) - 0.5) * uvaMullionPitch;
+      uvaMullion = 1.0 - smoothstep(0.018, 0.045, abs(uvaMX));
+    }
+    float uvaTransom = 1.0 - smoothstep(0.018, 0.045, abs(uvaYFromCenter - uvaOpeningHeight * 0.18));
+    float uvaWindowLines = max(uvaMullion, uvaTransom * 0.7) * uvaWindowCore;
+    uvaDetailColor *= 1.0 - uvaWindowLines * 0.13 * uvaOpeningActive * uvaEvidenceScale * uvaNearDetailFade;
+
+    float uvaContact = (1.0 - smoothstep(0.02, 0.72, uvaFacadeUv.y)) * step(-0.25, uvaFacadeUv.y);
+    float uvaPlinthCap = 1.0 - smoothstep(0.025, 0.07, abs(uvaFacadeUv.y - 0.72));
+    uvaDetailColor *= 1.0 - uvaContact * 0.105 * uvaMidDetailFade;
+    uvaDetailColor *= 1.0 - uvaPlinthCap * 0.07 * uvaEvidenceScale * uvaNearDetailFade;
+
+    float uvaTopDistance = uvaHeightTop - uvaFacadeUv.y;
+    float uvaTopShadow = (1.0 - smoothstep(0.05, 0.62, uvaTopDistance)) * step(0.0, uvaTopDistance);
+    float uvaRooflineStrength = 0.0;
+    if (uvaRooflineIndex < 0.5) uvaRooflineStrength = 0.12;
+    else if (uvaRooflineIndex < 1.5) uvaRooflineStrength = 0.085;
+    else if (uvaRooflineIndex < 2.5) uvaRooflineStrength = 0.1;
+    else if (uvaRooflineIndex < 3.5) uvaRooflineStrength = 0.09;
+    else if (uvaRooflineIndex < 4.5) uvaRooflineStrength = 0.075;
+    uvaDetailColor *= 1.0 - uvaTopShadow * uvaRooflineStrength * uvaEvidenceScale * uvaMidDetailFade;
+
+    if (uvaMaterialIndex < 0.5) {
+      float uvaBrickCourse = floor(uvaFacadeUv.y * 12.0);
+      float uvaBrickOffset = mod(uvaBrickCourse, 2.0) * 0.12;
+      float uvaJointDistance = abs(fract((uvaFacadeUv.x + uvaBrickOffset) / 0.24 + 0.5) - 0.5) * 0.24;
+      float uvaVerticalJoint = 1.0 - smoothstep(0.006, 0.018, uvaJointDistance);
+      uvaDetailColor *= 1.0 - uvaVerticalJoint * 0.045 * uvaMicroDetailFade;
+    }
+  }
+
+  float uvaRoofDistance = min(
+    distance(uvaBase, vec3(0.03955, 0.05286, 0.07036)),
+    distance(uvaBase, vec3(0.02029, 0.02732, 0.03689))
+  );
+  float uvaRoofMask = (1.0 - smoothstep(0.01, 0.04, uvaRoofDistance)) * smoothstep(0.22, 0.48, uvaDetailNormal.y);
+  if (uvaRoofMask > 0.001) {
+    float uvaRoofGrain = uvaValueNoise(vUvaWorldPosition.xz * 1.7 + vec2(4.2, 8.4));
+    uvaDetailColor *= mix(1.0, 0.945 + uvaRoofGrain * 0.095, uvaRoofMask * uvaNearDetailFade);
+    vec2 uvaSlopeDirection = uvaDetailNormal.xz;
+    float uvaSlopeLength = length(uvaSlopeDirection);
+    float uvaSlopeAmount = smoothstep(0.08, 0.28, uvaSlopeLength);
+    float uvaCourseCoordinate = dot(vUvaWorldPosition.xz, uvaSlopeDirection / max(uvaSlopeLength, 0.001));
+    float uvaRoofCourseDistance = abs(fract(uvaCourseCoordinate / 0.34 + 0.5) - 0.5) * 0.34;
+    float uvaRoofCourse = 1.0 - smoothstep(0.012, 0.04, uvaRoofCourseDistance);
+    uvaDetailColor *= 1.0 - uvaRoofCourse * 0.055 * uvaRoofMask * uvaSlopeAmount * uvaNearDetailFade;
+    float uvaFlatRoof = smoothstep(0.86, 0.97, uvaDetailNormal.y);
+    float uvaMembraneX = abs(fract(vUvaWorldPosition.x / 3.8 + 0.5) - 0.5) * 3.8;
+    float uvaMembraneZ = abs(fract(vUvaWorldPosition.z / 3.8 + 0.5) - 0.5) * 3.8;
+    float uvaMembraneSeam = max(
+      1.0 - smoothstep(0.018, 0.055, uvaMembraneX),
+      1.0 - smoothstep(0.018, 0.055, uvaMembraneZ)
+    );
+    uvaDetailColor *= 1.0 - uvaMembraneSeam * 0.045 * uvaRoofMask * uvaFlatRoof * uvaMidDetailFade;
+  }
+
   diffuseColor.rgb = mix(uvaBase, uvaDetailColor, uvaSurfaceDetail);
 }
 `;
@@ -309,13 +520,17 @@ function applyGlassReflection(material: THREE.MeshLambertMaterial): void {
       vec2 uvaGlassDetailUv = abs(uvaGlassNormal.y) > 0.55
         ? vUvaWorldPosition.xz
         : (abs(uvaGlassNormal.x) > abs(uvaGlassNormal.z) ? vec2(vUvaWorldPosition.z, vUvaWorldPosition.y) : vec2(vUvaWorldPosition.x, vUvaWorldPosition.y));
-      float uvaMuntinDetail = smoothstep(0.85, 1.0, uvaSurfaceDetail);
+      float uvaMuntinDetail = smoothstep(0.85, 1.0, uvaSurfaceDetail) * (1.0 - smoothstep(70.0, 220.0, length(cameraPosition - vUvaWorldPosition)));
       float uvaMullionX = smoothstep(0.86, 0.97, abs(fract(uvaGlassDetailUv.x * 1.9) - 0.5) * 2.0);
       float uvaMullionY = smoothstep(0.88, 0.98, abs(fract(uvaGlassDetailUv.y * 1.35) - 0.5) * 2.0);
       float uvaMuntin = max(uvaMullionX, uvaMullionY * 0.65) * uvaMuntinDetail * uvaGlassVertical;
       vec3 uvaGlassReflection = uvaGlassTint * uvaGlassVertical * (0.22 + uvaGlassGrazing * 0.78) * (0.45 + uvaGlassSunward * 0.55) * (1.0 - uvaNightAmount * 0.58);
       uvaGlassReflection *= 1.0 - uvaMuntin * 0.22;
-      vec3 outgoingLight = uvaStylized * (1.0 - uvaMuntin * 0.08) + uvaGlassReflection + totalEmissiveRadiance;`,
+      vec3 uvaWindowKey = floor(vColor.rgb * 1024.0 + vec3(0.5));
+      float uvaWindowRandom = uvaHash12(uvaWindowKey.xy + uvaWindowKey.zx * vec2(17.0, 31.0));
+      float uvaWindowBrightness = uvaHash12(uvaWindowKey.zy + uvaWindowKey.yx * vec2(13.0, 7.0));
+      float uvaWindowLit = step(0.66, uvaWindowRandom) * (0.52 + uvaWindowBrightness * 0.48);
+      vec3 outgoingLight = uvaStylized * (1.0 - uvaMuntin * 0.08) + uvaGlassReflection + totalEmissiveRadiance * uvaWindowLit;`,
     );
   };
   material.customProgramCacheKey = () => "uva-stylized-glass-v7";

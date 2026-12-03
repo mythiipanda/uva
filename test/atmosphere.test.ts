@@ -195,6 +195,17 @@ describe("designed atmosphere", () => {
     expect(shader.fragmentShader).toContain("uvaCourseRelief");
     expect(shader.fragmentShader).toContain("uvaCourseLine");
     expect(shader.fragmentShader).toContain("uvaCourseTone");
+    expect(shader.fragmentShader).toContain("uvaFacadeLane");
+    expect(shader.fragmentShader).toContain("uvaMetaField");
+    expect(shader.fragmentShader).toContain("uvaEvidenceScale");
+    expect(shader.fragmentShader).toContain("uvaWindowFill");
+    expect(shader.fragmentShader).toContain("uvaPlinthCap");
+    expect(shader.fragmentShader).toContain("uvaRooflineStrength");
+    expect(shader.fragmentShader).toContain("uvaMicroDetailFade");
+    expect(shader.fragmentShader).toContain("uvaRoofGrain");
+    expect(shader.fragmentShader).toContain("uvaMembraneSeam");
+    expect(shader.fragmentShader).toContain("uvaFacadeLitWindow");
+    expect(shader.fragmentShader).toContain("uvaFacadeLitRandom");
     expect(shader.fragmentShader).toContain("mix(uvaLit, uvaHueLit, 0.14)");
     expect(shader.fragmentShader).toContain("uvaStylized, 0.986");
     expect(shader.uniforms.uvaSurfaceDetail).toBe(ATMOSPHERE_UNIFORMS.surfaceDetail);
@@ -225,6 +236,9 @@ describe("designed atmosphere", () => {
     expect(shader.fragmentShader).toContain("uvaMullionX");
     expect(shader.fragmentShader).toContain("uvaMullionY");
     expect(shader.fragmentShader).toContain("uvaNightAmount * 0.58");
+    expect(shader.fragmentShader).toContain("uvaWindowLit");
+    expect(shader.fragmentShader).toContain("uvaWindowRandom");
+    expect(shader.fragmentShader).toContain("70.0, 220.0");
     materials.dispose();
   });
 

@@ -300,3 +300,41 @@ export function encodeFacadeMeta(facade: ResolvedFacade, seed: number): number {
     boundedSeed * 1048576
   );
 }
+
+export const BUILDING_MATERIAL_INDEX: Record<WorldBuilding["material"], number> = {
+  brick: 0,
+  white: 1,
+  concrete: 2,
+  glass: 3,
+  unknown: 4,
+};
+
+function boundedIndex(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+export function encodeFacadeShaderMeta(
+  facade: ResolvedFacade,
+  material: WorldBuilding["material"],
+  height: number,
+  seed: number,
+): number {
+  const heightQ = boundedIndex(height * 2, 1, 63);
+  const floorQ = boundedIndex((facade.floorPitch - 2.85) / 0.35, 0, 3);
+  const bayQ = boundedIndex((facade.bayPitch - 2.45) / 0.42, 0, 7);
+  const seedQ = boundedIndex(seed, 0, 3);
+  return (
+    FACADE_OPENING_INDEX[facade.opening] +
+    BUILDING_MATERIAL_INDEX[material] * 8 +
+    CONFIDENCE_INDEX[facade.confidence] * 64 +
+    ROOFLINE_INDEX[facade.roofline] * 256 +
+    heightQ * 2048 +
+    floorQ * 131072 +
+    bayQ * 524288 +
+    seedQ * 4194304
+  );
+}
+
+export function encodeFacadeShaderColorR(meta: number): number {
+  return -meta - 1;
+}

@@ -1,36 +1,15 @@
 import type { WorldBuilding } from "@/types/world";
-import { BRICK, CONCRETE, GLASS, ROOF_DARK, ROOF_SLATE, TRIM_WHITE } from "../materials/palette";
-import { colorRGB, type GeometrySink } from "../render/merge";
+import { BRICK, ROOF_DARK, ROOF_SLATE, TRIM_WHITE } from "../materials/palette";
+import type { GeometrySink } from "../render/merge";
 import type { ChunkBuilder } from "./chunks";
 import { pushGableRoof, pushHipRoof, pushPolygonCap } from "./extrude";
-import { ensureCCW, hashString, mulberry32, outsetRing, polygonCentroid, simplifyRing } from "./geo";
+import { ensureCCW, hashString, outsetRing, polygonCentroid, simplifyRing } from "./geo";
 import { pushBuildingArchitecture } from "./architecture-details";
-import { resolveFacade } from "./architecture/profiles";
+import { encodeFacadeShaderColorR, encodeFacadeShaderMeta, resolveFacade } from "./architecture/profiles";
 import type { FrontageIndex } from "./frontage";
 import { resolveBuildingHeight } from "./massing";
 import { foundationColorForMaterial, pushTerrainConformingFoundation } from "./foundation";
 import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
-
-const MATERIAL_COLORS: Record<WorldBuilding["material"], number> = {
-  brick: BRICK,
-  white: TRIM_WHITE,
-  concrete: CONCRETE,
-  glass: GLASS,
-  unknown: CONCRETE,
-};
-
-function buildingTint(building: WorldBuilding): [number, number, number] {
-  const base = building.kind === "landmark" ? BRICK : MATERIAL_COLORS[building.material];
-  const [r, g, b] = colorRGB(base);
-  const rng = mulberry32(hashString(`${building.id}:material`));
-  const brightness = 0.955 + rng() * 0.085;
-  const warmth = (rng() - 0.5) * 0.045;
-  return [
-    Math.min(1, r * brightness * (1 + warmth)),
-    Math.min(1, g * brightness),
-    Math.min(1, b * brightness * (1 - warmth * 0.55)),
-  ];
-}
 
 export function pitchedRoofEaveOverhang(building: WorldBuilding, halfWidth: number, minimumEdgeLength = Infinity): number {
   if ((building.roof !== "hipped" && building.roof !== "gabled") || halfWidth < 2.1) return 0;
@@ -61,7 +40,6 @@ export function pushBuilding(
   const centroid = polygonCentroid(ring);
   const solid = chunks.sinkFor(centroid[0], centroid[1], "solid");
   const glazing = chunks.sinkFor(centroid[0], centroid[1], "window");
-  const [r, g, b] = buildingTint(building);
   const h = resolveBuildingHeight(building);
   const pad = terrain ? measureTerrainPad(terrain, ring) : { base: 0, min: 0, max: 0, skirtDepth: 1.6 };
   const solidStart = solid.positions.length;
@@ -73,11 +51,17 @@ export function pushBuilding(
   const holes = building.holes
     ?.map((hole) => ensureCCW(simplifyRing(hole, epsilon)))
     .filter((hole) => hole.length >= 3);
+  const facadeMeta = encodeFacadeShaderMeta(
+    resolveFacade(building),
+    building.kind === "landmark" ? "brick" : building.material,
+    h,
+    hashString(`${building.id}:facade-shader`) & 3,
+  );
 
-  pushExtrudedWallsColored(solid, simple, -pad.skirtDepth, h, r, g, b);
+  pushExtrudedWallsEncoded(solid, simple, -pad.skirtDepth, h, facadeMeta);
   if (holes) {
     for (const hole of holes) {
-      pushExtrudedWallsColored(solid, hole, -pad.skirtDepth, h, r * 0.78, g * 0.78, b * 0.78, 0, -1);
+      pushExtrudedWallsEncoded(solid, hole, -pad.skirtDepth, h, facadeMeta, 0, -1);
     }
   }
   if (terrain && building.kind !== "landmark" && !building.landmarkId) {
@@ -133,17 +117,49 @@ function approximateHalfWidth(ring: readonly (readonly number[])[]): number {
   return Math.min(maxX - minX, maxZ - minZ) / 2;
 }
 
-function pushExtrudedWallsColored(
+interface EncodedWallVertex {
+  x: number;
+  y: number;
+  z: number;
+  u: number;
+  v: number;
+}
+
+function pushEncodedWallTriangle(
+  sink: GeometrySink,
+  metaR: number,
+  nx: number,
+  nz: number,
+  a: EncodedWallVertex,
+  b: EncodedWallVertex,
+  c: EncodedWallVertex,
+): void {
+  sink.positions.push(
+    a.x, a.y, a.z,
+    b.x, b.y, b.z,
+    c.x, c.y, c.z,
+  );
+  for (let i = 0; i < 3; i += 1) {
+    sink.normals.push(nx, 0, nz);
+  }
+  sink.colors.push(
+    metaR, a.u, a.v,
+    metaR, b.u, b.v,
+    metaR, c.u, c.v,
+  );
+  sink.triangleCount += 1;
+}
+
+function pushExtrudedWallsEncoded(
   sink: GeometrySink,
   ring: readonly (readonly number[])[],
   y0: number,
   y1: number,
-  r: number,
-  g: number,
-  b: number,
+  meta: number,
   outset = 0,
   normalSign = 1,
 ): void {
+  const metaR = encodeFacadeShaderColorR(meta);
   for (let i = 0; i < ring.length; i += 1) {
     const a = ring[i]!;
     const c = ring[(i + 1) % ring.length]!;
@@ -157,45 +173,20 @@ function pushExtrudedWallsColored(
     const az = a[1]! + nz * outset;
     const cx = c[0]! + nx * outset;
     const cz = c[1]! + nz * outset;
+    const u0 = -len / 2;
+    const u1 = len / 2;
+    const startBottom = { x: ax, y: y0, z: az, u: u0, v: y0 };
+    const startTop = { x: ax, y: y1, z: az, u: u0, v: y1 };
+    const endBottom = { x: cx, y: y0, z: cz, u: u1, v: y0 };
+    const endTop = { x: cx, y: y1, z: cz, u: u1, v: y1 };
     if (normalSign === 1) {
-      pushQuadRaw(sink, ax, y0, az, cx, y0, cz, cx, y1, cz, ax, y1, az, nx, nz, r, g, b);
+      pushEncodedWallTriangle(sink, metaR, nx, nz, startBottom, startTop, endTop);
+      pushEncodedWallTriangle(sink, metaR, nx, nz, startBottom, endTop, endBottom);
     } else {
-      pushQuadRaw(sink, ax, y0, az, ax, y1, az, cx, y1, cz, cx, y0, cz, nx, nz, r, g, b);
+      pushEncodedWallTriangle(sink, metaR, nx, nz, startBottom, endBottom, endTop);
+      pushEncodedWallTriangle(sink, metaR, nx, nz, startBottom, endTop, startTop);
     }
   }
-}
-
-function pushQuadRaw(
-  sink: GeometrySink,
-  ax: number, ay: number, az: number,
-  bx: number, by: number, bz: number,
-  cx: number, cy: number, cz: number,
-  dx: number, dy: number, dz: number,
-  nx: number, nz: number,
-  r: number, g: number, b: number,
-): void {
-  sink.positions.push(
-    ax, ay, az, dx, dy, dz, cx, cy, cz,
-    ax, ay, az, cx, cy, cz, bx, by, bz,
-  );
-  const br = r * 0.82;
-  const bg = g * 0.82;
-  const bb = b * 0.82;
-  const tr = Math.min(1, r * 1.035);
-  const tg = Math.min(1, g * 1.035);
-  const tb = Math.min(1, b * 1.035);
-  for (let i = 0; i < 6; i += 1) {
-    sink.normals.push(nx, 0, nz);
-  }
-  sink.colors.push(
-    br, bg, bb,
-    tr, tg, tb,
-    tr, tg, tb,
-    br, bg, bb,
-    tr, tg, tb,
-    br, bg, bb,
-  );
-  sink.triangleCount += 2;
 }
 
 
