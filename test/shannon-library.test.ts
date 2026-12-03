@@ -232,10 +232,10 @@ describe("Shannon Library landmark reconstruction", () => {
     expect(shannon!.userData.features).toMatchObject({
       courtyardHoles: 2,
       northArchedBays: 5,
-      northEngagedColumns: 6,
-      northEntranceDoorPairs: 3,
-      northEntrancePortals: true,
-      northStairRails: 4,
+      northEngagedPilasters: 6,
+      northEntranceDoorPairs: 2,
+      northEntrancePortals: 2,
+      northStairRails: 3,
       southDoorPairs: 3,
       roofMonitor: true,
       dome: false,
@@ -244,65 +244,133 @@ describe("Shannon Library landmark reconstruction", () => {
     materials.dispose();
   });
 
-  it("centers three recessed walking-scale entrances beneath the north arched bays", () => {
+  // North frontage evidence: https://library.virginia.edu/news/2024/depth-look-new-library
+  // (official photo/caption: second-floor north entrance, opposing doors, terrace, west portico) and
+  // https://www.traditionalbuilding.com/the-edgar-shannon-library-at-the-university-of-virginia-hbra-architects-inc
+  // (HBRA account: multistory arched windows, entry porticos flanking the central lobby, stepped terraces).
+  it("compresses the north reading-room arcade and flanks it with two entry porticos", () => {
     const materials = createWorldMaterials();
     const shannon = buildShannonOnly(materials);
     const triangles = triangleInfos(shannon, materials);
     const north = northSpec();
     const half = north.width / 2;
-    const margin = Math.min(2.55, north.width * 0.08);
+    const margin = Math.min(half * 0.42, Math.max(6.8, north.width * 0.2));
+    const colonnadeStart = -half + margin;
     const colonnadeStep = (half * 2 - margin * 2) / 5;
+    const centralHalf = half - margin;
 
-    for (const bayOffset of [-colonnadeStep, 0, colonnadeStep]) {
-      const centerU = north.centerU + bayOffset;
-      const near = triangles.filter((triangle) => (
-        Math.abs(triangle.u - centerU) < 2.15
+    const archGlass = triangles.filter((triangle) => (
+      triangle.glass
+      && triangle.nv > 0.45
+      && Math.abs(triangle.u - north.centerU) < centralHalf
+      && triangle.v > north.v - 0.1
+      && triangle.v < north.v + 0.7
+      && triangle.y > 9.7
+      && triangle.y < 16.5
+    ));
+    const archMinU = Math.min(...archGlass.map((triangle) => triangle.u));
+    const archMaxU = Math.max(...archGlass.map((triangle) => triangle.u));
+    expect(archMaxU - archMinU).toBeGreaterThan(north.width * 0.45);
+    expect(archMaxU - archMinU).toBeLessThan(north.width * 0.65);
+    const sideFieldGlassArea = triangles
+      .filter((triangle) => (
+        triangle.glass
+        && triangle.nv > 0.45
+        && Math.abs(triangle.u - north.centerU) > centralHalf + 1.2
+        && triangle.v > north.v - 0.1
+        && triangle.v < north.v + 0.7
+        && triangle.y > 9.7
+        && triangle.y < 16.5
+      ))
+      .reduce((sum, triangle) => sum + triangle.area, 0);
+    expect(sideFieldGlassArea).toBeLessThan(8);
+
+    for (const centerY of [2.42, 5.62]) {
+      const rowGlass = triangles.filter((triangle) => (
+        triangle.glass
+        && triangle.nv > 0.45
         && triangle.v > north.v - 0.05
-        && triangle.v < north.v + 0.78
-        && triangle.y > 0.6
-        && triangle.y < 5.1
+        && triangle.v < north.v + 0.35
+        && Math.abs(triangle.u - north.centerU) < centralHalf
+        && Math.abs(triangle.y - centerY) < 0.8
       ));
-      expect(near.filter((triangle) => triangle.glass && triangle.y > 1.5 && triangle.y < 3.25 && triangle.nv > 0.45)).toHaveLength(4);
-      expect(near.filter((triangle) => triangle.glass && triangle.y > 3.3 && triangle.y < 4.2 && triangle.nv > 0.45)).toHaveLength(2);
-      expect(near.filter((triangle) => !triangle.glass && triangle.white && triangle.y > 0.9 && triangle.y < 2.1 && triangle.nv > 0.45).length).toBeGreaterThanOrEqual(4);
-      expect(near.filter((triangle) => !triangle.glass && triangle.dark && triangle.nv > 0.45).length).toBeGreaterThanOrEqual(2);
-      expect(near.filter((triangle) => !triangle.glass && triangle.white && triangle.v > north.v + 0.34 && triangle.nv > 0.45).length).toBeGreaterThanOrEqual(4);
+      expect(rowGlass.length).toBeGreaterThanOrEqual(10);
     }
 
-    const centerU = north.centerU;
+    const portalOffset = Math.min(half - 3.05, centralHalf + 1.75);
+    for (const side of [-1, 1]) {
+      const portalU = north.centerU + side * portalOffset;
+      const near = triangles.filter((triangle) => (
+        Math.abs(triangle.u - portalU) < 1.55
+        && triangle.v > north.v - 0.05
+        && triangle.v < north.v + 0.82
+        && triangle.y > 0.6
+        && triangle.y < 4.2
+      ));
+      expect(near.filter((triangle) => triangle.glass && triangle.nv > 0.45).length).toBeGreaterThanOrEqual(6);
+      expect(near.filter((triangle) => !triangle.glass && triangle.white).length).toBeGreaterThanOrEqual(18);
+      expect(near.filter((triangle) => !triangle.glass && triangle.dark).length).toBeGreaterThanOrEqual(4);
+      expect(near.filter((triangle) => !triangle.glass && triangle.white && triangle.v > north.v + 0.25).length).toBeGreaterThanOrEqual(8);
+    }
+
+    const centerBronze = triangles.filter((triangle) => (
+      !triangle.glass
+      && triangle.dark
+      && Math.abs(triangle.u - north.centerU) < 1.5
+      && triangle.v > north.v - 0.05
+      && triangle.v < north.v + 0.82
+      && triangle.y > 0.6
+      && triangle.y < 4.2
+    ));
+    expect(centerBronze).toHaveLength(0);
+
+    const signU = north.centerU - portalOffset;
     const signTriangles = triangles.filter((triangle) => (
       !triangle.glass
       && triangle.dark
-      && Math.abs(triangle.u - centerU) < 2.3
+      && Math.abs(triangle.u - signU) < 1.25
       && triangle.v > north.v + 0.45
-      && triangle.y > 4.2
-      && triangle.y < 4.9
+      && triangle.y > 3.5
+      && triangle.y < 3.9
     ));
     expect(signTriangles.length).toBeGreaterThan(80);
 
-    const colonnadeStart = -half + margin;
     for (let columnIndex = 0; columnIndex < 6; columnIndex += 1) {
       const columnU = north.centerU + colonnadeStart + columnIndex * colonnadeStep;
-      const lowColumnTriangles = triangles.filter((triangle) => (
+      const nearbyWhite = triangles.filter((triangle) => (
         !triangle.glass
         && triangle.white
         && Math.abs(triangle.u - columnU) < 0.55
         && triangle.v > north.v - 0.2
         && triangle.v < north.v + 1.2
-        && triangle.y > 0.9
-        && triangle.y < 2.3
       ));
-      expect(lowColumnTriangles.length).toBeGreaterThanOrEqual(4);
+      const upperPilasterTriangles = nearbyWhite.filter((triangle) => triangle.y > 9.6 && triangle.y < 16.6);
+      const lowPilasterTriangles = nearbyWhite.filter((triangle) => triangle.y > 0.9 && triangle.y < 8.8);
+      expect(upperPilasterTriangles.length).toBeGreaterThanOrEqual(20);
+      expect(lowPilasterTriangles.length).toBeLessThan(upperPilasterTriangles.length * 0.55);
+    }
+
+    const sideWindowAlong = half - 3.05;
+    for (const side of [-1, 1]) {
+      const stripU = north.centerU + side * (sideWindowAlong + 0.35);
+      const stripGlass = triangles.filter((triangle) => (
+        triangle.glass
+        && triangle.nv > 0.45
+        && Math.abs(triangle.u - stripU) < 0.55
+        && triangle.y > 10
+        && triangle.y < 15.9
+      ));
+      expect(stripGlass.length).toBeGreaterThanOrEqual(2);
     }
     materials.dispose();
   });
 
-  it("uses a broad divided north stair with walking-scale rails and tread lines", () => {
+  it("uses a narrow central north stair with walking-scale rails and tread lines", () => {
     const materials = createWorldMaterials();
     const shannon = buildShannonOnly(materials);
     const triangles = triangleInfos(shannon, materials);
     const north = northSpec();
-    const stairWidth = Math.min(28.6, north.width * 0.72);
+    const stairWidth = Math.min(9.4, north.width * 0.24);
 
     const treadSurface = triangles.filter((triangle) => (
       triangle.ny > 0.65
@@ -312,7 +380,8 @@ describe("Shannon Library landmark reconstruction", () => {
     ));
     const minU = Math.min(...treadSurface.map((triangle) => triangle.u));
     const maxU = Math.max(...treadSurface.map((triangle) => triangle.u));
-    expect(maxU - minU).toBeGreaterThan(north.width * 0.56);
+    expect(maxU - minU).toBeGreaterThan(north.width * 0.18);
+    expect(maxU - minU).toBeLessThan(north.width * 0.34);
     expect(treadSurface.length).toBeGreaterThan(16);
 
     const treadLines = triangles.filter((triangle) => (
@@ -328,8 +397,7 @@ describe("Shannon Library landmark reconstruction", () => {
 
     const railOffsets = [
       -stairWidth / 2 + 0.32,
-      -stairWidth / 6,
-      stairWidth / 6,
+      0,
       stairWidth / 2 - 0.32,
     ];
     for (const railOffset of railOffsets) {
@@ -443,7 +511,7 @@ describe("Shannon Library landmark reconstruction", () => {
       })
       .reduce((sum, triangle) => sum + triangle.area, 0);
 
-    expect(glassArea("north")).toBeGreaterThan(240);
+    expect(glassArea("north")).toBeGreaterThan(200);
     expect(glassArea("south")).toBeGreaterThan(150);
     expect(glassArea("east")).toBeGreaterThan(125);
     expect(glassArea("west")).toBeGreaterThan(125);
