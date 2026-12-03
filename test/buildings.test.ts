@@ -1,0 +1,111 @@
+import { describe, expect, it } from "vitest";
+import type { WorldBuilding } from "../src/types/world";
+import { ChunkBuilder } from "../src/game/world/chunks";
+import { outsetRing } from "../src/game/world/geo";
+import { pitchedRoofEaveOverhang, pushBuilding } from "../src/game/world/buildings";
+
+function building(overrides: Partial<WorldBuilding>): WorldBuilding {
+  return {
+    id: "eave-test-building",
+    footprint: [[0, 0], [16, 0], [16, 10], [0, 10]],
+    height: 7,
+    kind: "residential",
+    roof: "gabled",
+    material: "brick",
+    ...overrides,
+  };
+}
+
+function architecture(confidence: NonNullable<WorldBuilding["architecture"]>["confidence"]): NonNullable<WorldBuilding["architecture"]> {
+  return {
+    typology: "small-house",
+    opening: "punched",
+    groundFloor: "punched",
+    trim: "painted-white",
+    roofline: "eave",
+    entrance: "recessed",
+    confidence,
+    sourceFlags: 0,
+    featureFlags: 0,
+  };
+}
+
+describe("ordinary building roof massing", () => {
+  it("offsets simple rings outward by the requested edge distance with bounded miters", () => {
+    const ring: [number, number][] = [[0, 0], [16, 0], [16, 10], [0, 10]];
+    const offset = outsetRing(ring, 0.25);
+
+    expect(offset).toHaveLength(ring.length);
+    expect(offset[0]![0]).toBeCloseTo(-0.25, 5);
+    expect(offset[0]![1]).toBeCloseTo(-0.25, 5);
+    expect(offset[1]![0]).toBeCloseTo(16.25, 5);
+    expect(offset[1]![1]).toBeCloseTo(-0.25, 5);
+    expect(offset[2]![0]).toBeCloseTo(16.25, 5);
+    expect(offset[2]![1]).toBeCloseTo(10.25, 5);
+    expect(outsetRing(ring, 0)).toEqual(ring);
+
+    const concave: [number, number][] = [[0, 0], [8, 0], [8, 2], [2, 2], [2, 4], [0, 4]];
+    const concaveOffset = outsetRing(concave, 0.2);
+    expect(concaveOffset).toHaveLength(concave.length);
+    for (let i = 0; i < concave.length; i += 1) {
+      expect(Number.isFinite(concaveOffset[i]![0])).toBe(true);
+      expect(Number.isFinite(concaveOffset[i]![1])).toBe(true);
+      expect(Math.hypot(concaveOffset[i]![0] - concave[i]![0], concaveOffset[i]![1] - concave[i]![1])).toBeLessThanOrEqual(0.34);
+    }
+  });
+
+  it("scales pitched eave projection by facade dimensions and evidence confidence", () => {
+    const explicit = building({ architecture: architecture("explicit") });
+    const inferred = building({ architecture: architecture("inferred") });
+    const fallback = building({ architecture: architecture("fallback") });
+    const flat = building({ roof: "flat", architecture: architecture("explicit") });
+
+    const high = pitchedRoofEaveOverhang(explicit, 5);
+    expect(high).toBeCloseTo(0.275, 5);
+    expect(pitchedRoofEaveOverhang(inferred, 5)).toBeLessThan(high);
+    expect(pitchedRoofEaveOverhang(fallback, 5)).toBeLessThan(pitchedRoofEaveOverhang(inferred, 5));
+    expect(pitchedRoofEaveOverhang(flat, 5)).toBe(0);
+    expect(pitchedRoofEaveOverhang(explicit, 2)).toBe(0);
+    expect(pitchedRoofEaveOverhang(explicit, 20)).toBeLessThanOrEqual(0.36);
+    expect(pitchedRoofEaveOverhang(explicit, 5, 0.5)).toBeCloseTo(0.15, 5);
+  });
+
+  it("extends gabled roof planes beyond the wall shell with a seated eave edge", () => {
+    const input = building({ architecture: architecture("explicit") });
+    const chunks = new ChunkBuilder();
+    pushBuilding(chunks, input);
+    const solid = chunks.sinkFor(8, 5, "solid");
+    const overhang = pitchedRoofEaveOverhang(input, 5);
+    const eaveXs: number[] = [];
+    const eaveZs: number[] = [];
+    let droppedOuterEave = false;
+    for (let i = 0; i < solid.positions.length; i += 3) {
+      const x = solid.positions[i]!;
+      const y = solid.positions[i + 1]!;
+      const z = solid.positions[i + 2]!;
+      if (y > 6.8 && y < 7.05) {
+        eaveXs.push(x);
+        eaveZs.push(z);
+      }
+      if (x < -overhang + 0.025 && z < -overhang + 0.025 && y < 6.95) droppedOuterEave = true;
+    }
+
+    expect(overhang).toBeGreaterThan(0.25);
+    expect(Math.min(...eaveXs)).toBeLessThan(-overhang + 0.025);
+    expect(Math.min(...eaveZs)).toBeLessThan(-overhang + 0.025);
+    expect(Math.max(...eaveXs)).toBeGreaterThan(16 + overhang - 0.025);
+    expect(Math.max(...eaveZs)).toBeGreaterThan(10 + overhang - 0.025);
+    expect(droppedOuterEave).toBe(true);
+
+    const flatInput = building({ id: "flat-eave-control", roof: "flat", architecture: architecture("explicit") });
+    const flatChunks = new ChunkBuilder();
+    pushBuilding(flatChunks, flatInput);
+    const flatSolid = flatChunks.sinkFor(8, 5, "solid");
+    const flatEaveXs: number[] = [];
+    for (let i = 0; i < flatSolid.positions.length; i += 3) {
+      const y = flatSolid.positions[i + 1]!;
+      if (y > 6.95 && y < 7.05) flatEaveXs.push(flatSolid.positions[i]!);
+    }
+    expect(Math.min(...flatEaveXs)).toBeGreaterThan(-0.25);
+  });
+});

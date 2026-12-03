@@ -3,8 +3,9 @@ import { BRICK, CONCRETE, GLASS, ROOF_DARK, ROOF_SLATE, TRIM_WHITE } from "../ma
 import { colorRGB, type GeometrySink } from "../render/merge";
 import type { ChunkBuilder } from "./chunks";
 import { pushGableRoof, pushHipRoof, pushPolygonCap } from "./extrude";
-import { ensureCCW, hashString, mulberry32, polygonCentroid, simplifyRing } from "./geo";
+import { ensureCCW, hashString, mulberry32, outsetRing, polygonCentroid, simplifyRing } from "./geo";
 import { pushBuildingArchitecture } from "./architecture-details";
+import { resolveFacade } from "./architecture/profiles";
 import type { FrontageIndex } from "./frontage";
 import { resolveBuildingHeight } from "./massing";
 import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
@@ -28,6 +29,24 @@ function buildingTint(building: WorldBuilding): [number, number, number] {
     Math.min(1, g * brightness),
     Math.min(1, b * brightness * (1 - warmth * 0.55)),
   ];
+}
+
+export function pitchedRoofEaveOverhang(building: WorldBuilding, halfWidth: number, minimumEdgeLength = Infinity): number {
+  if ((building.roof !== "hipped" && building.roof !== "gabled") || halfWidth < 2.1) return 0;
+  const facade = resolveFacade(building);
+  const evidenceScale = facade.confidence === "fallback" ? 0.72 : facade.confidence === "inferred" ? 0.88 : 1;
+  const dimensioned = Math.max(0.24, Math.min(0.36, halfWidth * 0.055));
+  return Math.min(dimensioned * evidenceScale, minimumEdgeLength * 0.3);
+}
+
+function minimumRingEdgeLength(ring: readonly (readonly number[])[]): number {
+  let minimum = Infinity;
+  for (let i = 0; i < ring.length; i += 1) {
+    const a = ring[i]!;
+    const b = ring[(i + 1) % ring.length]!;
+    minimum = Math.min(minimum, Math.hypot(b[0]! - a[0]!, b[1]! - a[1]!));
+  }
+  return minimum;
 }
 
 export function pushBuilding(
@@ -79,10 +98,15 @@ export function pushBuilding(
   );
 
   const rise = Math.min(halfW * 0.42, h * 0.45, 5.5);
+  const eaveOverhang = pitchedRoofEaveOverhang(building, halfW, minimumRingEdgeLength(simple));
+  const roofRing = eaveOverhang > 0 ? outsetRing(simple, eaveOverhang) : simple;
+  const eaveDrop = eaveOverhang > 0 ? Math.min(0.18, (rise * eaveOverhang) / Math.max(0.1, halfW)) : 0;
+  const roofBaseY = h - eaveDrop;
+  const roofRise = rise + eaveDrop;
   if (building.roof === "hipped" || building.roof === "custom") {
-    pushHipRoof(solid, simple, h, rise, ROOF_SLATE, ROOF_DARK);
+    pushHipRoof(solid, roofRing, roofBaseY, roofRise, ROOF_SLATE, ROOF_DARK);
   } else if (building.roof === "gabled") {
-    pushGableRoof(solid, simple, h, rise, ROOF_SLATE, building.material === "brick" ? BRICK : TRIM_WHITE, ROOF_DARK);
+    pushGableRoof(solid, roofRing, roofBaseY, roofRise, ROOF_SLATE, building.material === "brick" ? BRICK : TRIM_WHITE, ROOF_DARK);
   }
   if (pad.base !== 0) {
     for (const [sink, start] of [[solid, solidStart], [glazing, glazingStart]] as const) {

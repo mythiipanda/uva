@@ -26,6 +26,45 @@ export function ensureCCW(points: readonly Vec2[]): Vec2[] {
   return signedArea(open) < 0 ? open.reverse() : open;
 }
 
+export function outsetRing(points: readonly Vec2[], outset: number): Vec2[] {
+  const ring = ensureCCW(points);
+  if (outset <= 0 || ring.length < 3) return [...ring];
+  const out: Vec2[] = [];
+  for (let i = 0; i < ring.length; i += 1) {
+    const previous = ring[(i - 1 + ring.length) % ring.length]!;
+    const point = ring[i]!;
+    const next = ring[(i + 1) % ring.length]!;
+    const inX = point[0] - previous[0];
+    const inZ = point[1] - previous[1];
+    const outX = next[0] - point[0];
+    const outZ = next[1] - point[1];
+    const inLength = Math.hypot(inX, inZ);
+    const outLength = Math.hypot(outX, outZ);
+    const inNormalX = inLength > 1e-8 ? inZ / inLength : 0;
+    const inNormalZ = inLength > 1e-8 ? -inX / inLength : 0;
+    const outNormalX = outLength > 1e-8 ? outZ / outLength : 0;
+    const outNormalZ = outLength > 1e-8 ? -outX / outLength : 0;
+    const sumX = inNormalX + outNormalX;
+    const sumZ = inNormalZ + outNormalZ;
+    if (Math.hypot(sumX, sumZ) < 1e-8) {
+      out.push(point);
+      continue;
+    }
+    const dot = inNormalX * outNormalX + inNormalZ * outNormalZ;
+    const scale = outset / Math.max(0.34, 1 + dot);
+    let offsetX = sumX * scale;
+    let offsetZ = sumZ * scale;
+    const offsetLength = Math.hypot(offsetX, offsetZ);
+    const maxOffset = outset * 1.65;
+    if (offsetLength > maxOffset) {
+      offsetX *= maxOffset / offsetLength;
+      offsetZ *= maxOffset / offsetLength;
+    }
+    out.push([point[0] + offsetX, point[1] + offsetZ]);
+  }
+  return out;
+}
+
 export function polygonCentroid(points: readonly Vec2[]): Vec2 {
   let x = 0;
   let z = 0;
