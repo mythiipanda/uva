@@ -33,13 +33,52 @@ describe("teleport sightline occluders", () => {
     expect(distantAssessment.maxSeverity).toBeLessThan(MATERIAL_CENTRAL_VIEW_SEVERITY);
   });
 
-  it("ignores trees outside the central view cone", () => {
+  it("detects a large near trunk intruding from outside the central view cone", () => {
     const world = emptyWorldSnapshot();
-    world.points.push({ id: "side-tree", position: [5, 2], kind: "tree" });
+    world.points.push({ id: "edge-tree", position: [5, 1.6], kind: "tree" });
     const assessment = createViewOccluderIndex(world).assessSightline(0, 0, 20, 0);
 
-    expect(assessment.occluders).toEqual([]);
-    expect(assessment.maxSeverity).toBe(0);
+    expect(assessment.maxSeverity).toBeGreaterThanOrEqual(MATERIAL_CENTRAL_VIEW_SEVERITY);
+    expect(assessment.occluders[0]?.angularOffsetDegrees).toBeGreaterThan(7);
+    expect(assessment.occluders[0]?.angularWidthDegrees).toBeGreaterThan(10);
+    expect(assessment.occluders[0]?.visualWidthDegrees).toBeGreaterThan(4);
+  });
+
+  it("uses proximity-driven apparent width instead of treating every edge tree as dominant", () => {
+    const nearWorld = emptyWorldSnapshot();
+    nearWorld.points.push({ id: "near-edge-tree", position: [5, 1.6], kind: "tree" });
+    const nearAssessment = createViewOccluderIndex(nearWorld).assessSightline(0, 0, 20, 0);
+
+    const distantWorld = emptyWorldSnapshot();
+    distantWorld.points.push({ id: "distant-edge-tree", position: [12, 3.84], kind: "tree" });
+    const distantAssessment = createViewOccluderIndex(distantWorld).assessSightline(0, 0, 20, 0);
+
+    expect(nearAssessment.maxSeverity).toBeGreaterThanOrEqual(MATERIAL_CENTRAL_VIEW_SEVERITY);
+    expect(distantAssessment.occluders).toEqual([]);
+  });
+
+  it("detects a very close off-center lamp as a narrower edge intrusion", () => {
+    const world = emptyWorldSnapshot();
+    world.points.push({ id: "edge-lamp", position: [1.8, 0.58], kind: "lamp" });
+    const assessment = createViewOccluderIndex(world).assessSightline(0, 0, 20, 0);
+
+    expect(assessment.occluders[0]?.id).toBe("edge-lamp");
+    expect(assessment.occluders[0]?.angularOffsetDegrees).toBeGreaterThan(7);
+    expect(assessment.maxSeverity).toBeGreaterThan(0.4);
+    expect(assessment.maxSeverity).toBeLessThan(MATERIAL_CENTRAL_VIEW_SEVERITY);
+  });
+
+  it("ignores narrow edge trees and trees outside the forward composition", () => {
+    const narrowWorld = emptyWorldSnapshot();
+    narrowWorld.points.push({ id: "narrow-edge-tree", position: [8, 3], kind: "tree" });
+    const narrowAssessment = createViewOccluderIndex(narrowWorld).assessSightline(0, 0, 20, 0);
+    expect(narrowAssessment.occluders).toEqual([]);
+
+    const outsideWorld = emptyWorldSnapshot();
+    outsideWorld.points.push({ id: "outside-tree", position: [4, 3], kind: "tree" });
+    const outsideAssessment = createViewOccluderIndex(outsideWorld).assessSightline(0, 0, 20, 0);
+    expect(outsideAssessment.occluders).toEqual([]);
+    expect(outsideAssessment.maxSeverity).toBe(0);
   });
 
   it("ignores trees behind the viewer and beyond the near field", () => {

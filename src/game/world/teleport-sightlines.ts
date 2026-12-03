@@ -9,6 +9,8 @@ export interface CentralViewOccluder {
   alongDistance: number;
   lateralOffset: number;
   angularWidthDegrees: number;
+  angularOffsetDegrees: number;
+  visualWidthDegrees: number;
   severity: number;
 }
 
@@ -34,10 +36,13 @@ export const MATERIAL_CENTRAL_VIEW_SEVERITY = 0.65;
 
 const OCCLUDER_CELL_SIZE = 48;
 const CENTRAL_VIEW_HALF_ANGLE = 7 * Math.PI / 180;
+const FORWARD_COMPOSITION_HALF_ANGLE = 30 * Math.PI / 180;
 const WIDTH_REFERENCE_ANGLE = 6 * Math.PI / 180;
+const EDGE_INTRUSION_MINIMUM_WIDTH = 8 * Math.PI / 180;
 const NEAR_FIELD_OCCLUDER_DISTANCE = 40;
 const MINIMUM_ALONG_DISTANCE = 0.15;
 const MAXIMUM_TOTAL_SEVERITY = 1.4;
+const MAXIMUM_WIDTH_FACTOR = 1.5;
 const TREE_TRUNK_BASE_RADIUS = 0.32;
 const TREE_TRUNK_COMPOSITION_PADDING = 0.08;
 const FALLBACK_TREE_TRUNK_WIDTH_SCALE = 1.2;
@@ -56,6 +61,18 @@ function treeOccluderRadius(crownRadiusMeters: number | null, heightMeters: numb
 
 function emptyAssessment(): SightlineAssessment {
   return { occluders: [], maxSeverity: 0, totalSeverity: 0 };
+}
+
+function forwardCompositionWeightAntiderivative(angle: number): number {
+  if (angle < 0) return angle + angle * angle / (2 * FORWARD_COMPOSITION_HALF_ANGLE);
+  return angle - angle * angle / (2 * FORWARD_COMPOSITION_HALF_ANGLE);
+}
+
+function forwardCompositionVisualWidth(centerAngle: number, angularRadius: number): number {
+  const minimum = Math.max(centerAngle - angularRadius, -FORWARD_COMPOSITION_HALF_ANGLE);
+  const maximum = Math.min(centerAngle + angularRadius, FORWARD_COMPOSITION_HALF_ANGLE);
+  if (maximum <= minimum) return 0;
+  return forwardCompositionWeightAntiderivative(maximum) - forwardCompositionWeightAntiderivative(minimum);
 }
 
 export function createViewOccluderIndex(world: WorldSnapshot): ViewOccluderIndex {
@@ -125,13 +142,24 @@ export function createViewOccluderIndex(world: WorldSnapshot): ViewOccluderIndex
         const distance = Math.hypot(dx, dz);
         const angularOffset = Math.atan2(lateral, along);
         const angularRadius = Math.atan(occluder.radius / Math.max(distance, 0.001));
-        const unobstructedAngle = Math.max(0, angularOffset - angularRadius);
-        if (unobstructedAngle >= CENTRAL_VIEW_HALF_ANGLE) continue;
-        const centrality = 1 - unobstructedAngle / CENTRAL_VIEW_HALF_ANGLE;
         const angularWidth = 2 * angularRadius;
-        const widthFactor = clamp(angularWidth / WIDTH_REFERENCE_ANGLE, 0.2, 1);
+        const centralUnobstructedAngle = Math.max(0, angularOffset - angularRadius);
+        const intersectsCentralView = centralUnobstructedAngle < CENTRAL_VIEW_HALF_ANGLE;
         const proximityFactor = clamp(1.15 - along / 35, 0.35, 1);
-        const severity = centrality * widthFactor * proximityFactor;
+        let centralSeverity = 0;
+        if (intersectsCentralView) {
+          const centrality = 1 - centralUnobstructedAngle / CENTRAL_VIEW_HALF_ANGLE;
+          const widthFactor = clamp(angularWidth / WIDTH_REFERENCE_ANGLE, 0.2, MAXIMUM_WIDTH_FACTOR);
+          centralSeverity = centrality * widthFactor * proximityFactor;
+        }
+        let edgeSeverity = 0;
+        let visualWidth = 0;
+        if (angularWidth >= EDGE_INTRUSION_MINIMUM_WIDTH) {
+          visualWidth = forwardCompositionVisualWidth(angularOffset, angularRadius);
+          edgeSeverity = clamp(visualWidth / WIDTH_REFERENCE_ANGLE, 0, MAXIMUM_WIDTH_FACTOR) * proximityFactor;
+        }
+        const severity = Math.max(centralSeverity, edgeSeverity);
+        if (severity <= 0) continue;
         totalSeverity += severity;
         maxSeverity = Math.max(maxSeverity, severity);
         occluders.push({
@@ -141,6 +169,8 @@ export function createViewOccluderIndex(world: WorldSnapshot): ViewOccluderIndex
           alongDistance: along,
           lateralOffset: lateral,
           angularWidthDegrees: angularWidth * 180 / Math.PI,
+          angularOffsetDegrees: angularOffset * 180 / Math.PI,
+          visualWidthDegrees: visualWidth * 180 / Math.PI,
           severity,
         });
       }
