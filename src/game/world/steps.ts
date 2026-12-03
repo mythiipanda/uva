@@ -13,7 +13,7 @@ import { axisCoords, lawnAxis } from "./lawn";
 import { buildLawnSection, ROTUNDA_STAIR } from "./lawn-section";
 import type { TerrainSampler } from "./terrain-sampler";
 
-export const MEASURED_STAIR_TARGET_RISER = 0.16;
+export const MEASURED_STAIR_TARGET_RISER = 0.17;
 export const MEASURED_STAIR_MAX_RISER = 0.48;
 export const MEASURED_STAIR_MIN_TREAD_DEPTH = 0.22;
 export const MEASURED_STAIR_MAX_COUNT = 96;
