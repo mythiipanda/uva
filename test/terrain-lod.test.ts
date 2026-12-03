@@ -5,6 +5,7 @@ import { createWorldMaterials } from "../src/game/render/materials";
 import { ChunkBuilder } from "../src/game/world/chunks";
 import { buildTerrain } from "../src/game/world/terrain";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler";
+import { markQuantizedHeightStorage } from "../src/game/world/terrain-height-storage";
 import { createWorldRenderer } from "../src/game/world";
 import type { WorldSnapshot } from "../src/types/world";
 
@@ -159,6 +160,38 @@ describe("terrain heightfield LOD", () => {
       });
       materials.dispose();
     }
+  });
+
+  it("renders quantized float32 height storage identically to plain arrays", () => {
+    const plainWorld = flatWorld(9, 9);
+    plainWorld.terrain!.heights = Array.from({ length: 9 * 9 }, (_, index) => ((index * 7) % 13 - 6) / 10);
+    const typedWorld = flatWorld(9, 9);
+    const typedHeights = Float32Array.from(plainWorld.terrain!.heights);
+    markQuantizedHeightStorage(typedHeights, 10);
+    typedWorld.terrain!.heights = typedHeights;
+
+    const snapshot = (terrain: { group: THREE.Group }) => {
+      const rows: Array<Record<string, unknown>> = [];
+      terrain.group.traverse((object) => {
+        if (!(object instanceof THREE.Mesh) || !object.name.startsWith("terrain-heightfield-")) return;
+        const geometry = object.geometry;
+        rows.push({
+          name: object.name,
+          position: Array.from(geometry.getAttribute("position").array),
+          normal: Array.from(geometry.getAttribute("normal").array),
+          color: Array.from(geometry.getAttribute("color").array),
+          index: Array.from(geometry.getIndex()?.array ?? []),
+        });
+      });
+      return rows.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    };
+
+    const plain = buildFlatTerrain(plainWorld);
+    const typed = buildFlatTerrain(typedWorld);
+    expect(typed.terrain.heightfield).toEqual(plain.terrain.heightfield);
+    expect(snapshot(typed.terrain)).toEqual(snapshot(plain.terrain));
+    plain.materials.dispose();
+    typed.materials.dispose();
   });
 
   it("materializes partial world-edge tiles exactly once", () => {

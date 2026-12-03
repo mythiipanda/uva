@@ -4,6 +4,7 @@ import { createInputFrame } from "../src/game/input/types";
 import { createPlayerController } from "../src/game/player/PlayerController";
 import { createCollisionSystem } from "../src/game/world/collision";
 import { createTerrainSampler, measureTerrainPad } from "../src/game/world/terrain-sampler";
+import { markQuantizedHeightStorage } from "../src/game/world/terrain-height-storage";
 import { buildVegetation } from "../src/game/world/vegetation";
 import type { WorldSnapshot } from "../src/types/world";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
@@ -46,6 +47,24 @@ describe("runtime terrain integration", () => {
     trunks!.getMatrixAt(0, matrix);
     expect(matrix.elements[13]).toBeCloseTo(expected);
     vegetation.dispose();
+  });
+
+  it("uses quantized typed storage as authoritative collision terrain without numeric drift", () => {
+    const plainWorld = slopedWorld();
+    plainWorld.terrain!.heights = [0, 0.1, 0.2, 1.3];
+    const typedWorld = slopedWorld();
+    const typedHeights = Float32Array.from(plainWorld.terrain!.heights);
+    markQuantizedHeightStorage(typedHeights, 10);
+    typedWorld.terrain!.heights = typedHeights;
+
+    const plainCollision = createCollisionSystem(plainWorld);
+    const typedCollision = createCollisionSystem(typedWorld);
+    expect(typedCollision.colliderCount).toBe(plainCollision.colliderCount);
+    for (const [x, z] of [[0, 0], [2.5, 2.5], [7.5, 7.5], [10, 10], [5, 7.5]] as const) {
+      expect(typedCollision.raycastDown(x, z, 20)).toBe(plainCollision.raycastDown(x, z, 20));
+    }
+    plainCollision.dispose();
+    typedCollision.dispose();
   });
 
   it("grounds a spawned player on sloped terrain instead of plane zero", () => {

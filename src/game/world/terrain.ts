@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import earcut from "earcut";
-import type { Vec2, WorldSnapshot, WorldArea, WorldLine } from "@/types/world";
+import type { Vec2, WorldSnapshot, WorldArea, WorldHeightStorage, WorldLine } from "@/types/world";
 import {
   BRICK,
   BRICK_DARK,
@@ -33,6 +33,7 @@ import { pushDashedRibbonTo, pushFlatRibbonTo, pushWallStripTo } from "./ribbons
 import { collectMeasuredStairRuns, pushMeasuredStairRun } from "./steps";
 import { collectStructuredCrossings, pushStructuredCrossing } from "./structured-crossings";
 import { createBlendedInnerGrid, createTerrainSampler, type TerrainSampler } from "./terrain-sampler";
+import { createTerrainHeightReader } from "./terrain-height-storage";
 
 const AREA_COLORS: Record<WorldArea["kind"], number> = {
   grass: GRASS,
@@ -287,7 +288,8 @@ function createSmoothTerrainNormalSampler(terrain: TerrainSampler): (x: number, 
   const { cellSize, originX, originZ, cols, rows, heights } = grid;
   const stride = cols;
   const nodeNormals = new Float32Array(cols * rows * 3);
-  const heightAt = (gx: number, gz: number): number => heights[gz * stride + gx] ?? 0;
+  const readHeight = createTerrainHeightReader(heights);
+  const heightAt = (gx: number, gz: number): number => readHeight(gz * stride + gx) ?? 0;
   for (let gz = 0; gz < rows; gz += 1) {
     for (let gx = 0; gx < cols; gx += 1) {
       const west = heightAt(Math.max(0, gx - 1), gz);
@@ -1340,7 +1342,7 @@ function buildSampledGridTileGeometry(
     originZ: number;
     cols: number;
     rows: number;
-    heights?: readonly number[];
+    heights?: WorldHeightStorage;
     heightAt?: (gx: number, gz: number) => number;
   },
   tx: number,
@@ -1355,7 +1357,8 @@ function buildSampledGridTileGeometry(
   const normals: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
-  const heightAt = grid.heightAt ?? ((gx: number, gz: number): number => grid.heights?.[gz * grid.cols + gx] ?? 0);
+  const readHeight = grid.heights ? createTerrainHeightReader(grid.heights) : undefined;
+  const heightAt = grid.heightAt ?? ((gx: number, gz: number): number => readHeight?.(gz * grid.cols + gx) ?? 0);
   const pushVertex = (gx: number, gz: number): number => {
     const globalX = tx + gx;
     const globalZ = tz + gz;

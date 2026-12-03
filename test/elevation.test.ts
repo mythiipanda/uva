@@ -14,6 +14,7 @@ import {
   type TerrainGridSpec,
 } from "../scripts/lib/elevation";
 import { emptyWorldSnapshot, validateWorldSnapshot } from "../scripts/lib/world-schema";
+import { markQuantizedHeightStorage } from "../src/game/world/terrain-height-storage";
 
 const ORIGIN = { lat: 38.03564, lon: -78.50339 };
 
@@ -192,7 +193,7 @@ describe("terrain snapshot validation", () => {
 
   it("flags inconsistent dimensions, non-finite heights, missing coverage, and non-zero origins", () => {
     const wrongCount = validTerrainWorld();
-    wrongCount.terrain!.heights.pop();
+    wrongCount.terrain!.heights = wrongCount.terrain!.heights.slice(0, -1);
     expect(validateWorldSnapshot(wrongCount).some((error) => error.includes("height count"))).toBe(true);
 
     const nonFinite = validTerrainWorld();
@@ -231,5 +232,15 @@ describe("terrain snapshot validation", () => {
     const unquantized = validTerrainWorld();
     unquantized.terrain!.heights[1] = 0.123;
     expect(validateWorldSnapshot(unquantized).some((error) => error.includes("decimeters"))).toBe(true);
+  });
+
+  it("validates quantized float32 storage using authoritative recovered heights", () => {
+    const world = validTerrainWorld();
+    const heights = Float32Array.from(world.terrain!.heights);
+    heights[1] = 80.1;
+    markQuantizedHeightStorage(heights, 10);
+    world.terrain!.heights = heights;
+    expect(Math.abs(Math.fround(80.1) * 10 - Math.round(Math.fround(80.1) * 10))).toBeGreaterThan(1e-5);
+    expect(validateWorldSnapshot(world).some((error) => error.includes("decimeters"))).toBe(false);
   });
 });

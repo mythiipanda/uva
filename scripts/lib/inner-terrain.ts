@@ -277,7 +277,7 @@ function median(values: readonly number[]): number {
   return sorted.length % 2 === 1 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
 }
 
-export function hashHeightArray(heights: readonly number[]): string {
+export function hashHeightArray(heights: Iterable<number>): string {
   const hash = createHash("sha256");
   const buffer = Buffer.alloc(4);
   for (const height of heights) {

@@ -1,4 +1,5 @@
 import type { Vec2, WorldHeightGrid, WorldInnerTerrain, WorldTerrain } from "@/types/world";
+import { createTerrainHeightReader } from "./terrain-height-storage";
 
 /**
  * Runtime terrain sampler shared by rendering, placement and collision.
@@ -104,15 +105,15 @@ function triangulateCell(
   return h11 + (h01 - h11) * u + (h10 - h11) * v;
 }
 
-function sampleGridTriangulated(grid: WorldHeightGrid, x: number, z: number): number {
-  if (grid.cols === 1 && grid.rows === 1) return grid.heights[0] ?? 0;
+function sampleGridTriangulated(grid: WorldHeightGrid, x: number, z: number, heightAtIndex: (index: number) => number | undefined): number {
+  if (grid.cols === 1 && grid.rows === 1) return heightAtIndex(0) ?? 0;
   const cell = cellCoordinates(grid, x, z);
   const row0 = cell.z0 * grid.cols;
   const row1 = cell.z1 * grid.cols;
-  const h00 = grid.heights[row0 + cell.x0] ?? 0;
-  const h10 = grid.heights[row0 + cell.x1] ?? h00;
-  const h01 = grid.heights[row1 + cell.x0] ?? h00;
-  const h11 = grid.heights[row1 + cell.x1] ?? h01;
+  const h00 = heightAtIndex(row0 + cell.x0) ?? 0;
+  const h10 = heightAtIndex(row0 + cell.x1) ?? h00;
+  const h01 = heightAtIndex(row1 + cell.x0) ?? h00;
+  const h11 = heightAtIndex(row1 + cell.x1) ?? h01;
   return triangulateCell(h00, h10, h01, h11, cell.x0, cell.z0, cell.x1, cell.z1, cell.tx, cell.tz);
 }
 
@@ -160,6 +161,8 @@ export function createBlendedInnerGrid(outer: WorldHeightGrid, inner: WorldInner
     zs[gz] = z;
     zDistances[gz] = Math.min(z - minZ, maxZ - z);
   }
+  const readInnerHeight = createTerrainHeightReader(inner.heights);
+  const readOuterHeight = createTerrainHeightReader(outer.heights);
   const blended: BlendedInnerGrid = {
     cellSize: inner.cellSize,
     originX: inner.originX,
@@ -167,14 +170,14 @@ export function createBlendedInnerGrid(outer: WorldHeightGrid, inner: WorldInner
     cols: inner.cols,
     rows: inner.rows,
     heightAt(gx: number, gz: number): number {
-      const innerHeight = inner.heights[gz * inner.cols + gx] ?? 0;
+      const innerHeight = readInnerHeight(gz * inner.cols + gx) ?? 0;
       let weight = 1;
       if (blend > 0) {
         const distanceInside = Math.min(xDistances[gx]!, zDistances[gz]!);
         weight = smoothstep01(distanceInside / blend);
       }
       if (weight >= 1) return innerHeight;
-      const outerHeight = sampleGridTriangulated(outer, xs[gx]!, zs[gz]!);
+      const outerHeight = sampleGridTriangulated(outer, xs[gx]!, zs[gz]!, readOuterHeight);
       return weight <= 0 ? outerHeight : outerHeight + (innerHeight - outerHeight) * weight;
     },
   };
@@ -206,7 +209,8 @@ export function createTerrainSampler(terrain: WorldTerrain | undefined): Terrain
     };
   }
 
-  const sampleOuter = (x: number, z: number): number => sampleGridTriangulated(terrain, x, z);
+  const readOuterHeight = createTerrainHeightReader(terrain.heights);
+  const sampleOuter = (x: number, z: number): number => sampleGridTriangulated(terrain, x, z, readOuterHeight);
   const inner = usableInnerGrid(terrain, terrain.inner) ? terrain.inner : undefined;
   if (!inner) {
     return {

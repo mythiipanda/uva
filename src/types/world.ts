@@ -196,13 +196,15 @@ export interface WorldLandmark {
   hidden?: boolean;
 }
 
+export type WorldHeightStorage = number[] | Float32Array;
+
 export interface WorldHeightGrid {
   cellSize: number;
   originX: number;
   originZ: number;
   cols: number;
   rows: number;
-  heights: number[];
+  heights: WorldHeightStorage;
 }
 
 export interface WorldInnerTerrain extends WorldHeightGrid {

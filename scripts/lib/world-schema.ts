@@ -1,5 +1,6 @@
 import type { Vec2, WorldSnapshot } from "../../src/types/world";
 import { STAIR_INCLINES, STAIR_RAMPS, WORLD_LINE_FEATURES, WORLD_LINE_STRUCTURES, WORLD_LINE_SURFACES } from "../../src/types/world";
+import { createTerrainHeightReader } from "../../src/game/world/terrain-height-storage";
 import { sampleTerrainHeight } from "./elevation";
 import { signedRingArea } from "./geo";
 
@@ -153,8 +154,10 @@ function validateTerrain(world: WorldSnapshot, errors: string[], options: Valida
     if (minHeight < -100 || maxHeight > 100) {
       errors.push(`terrain elevation range ${minHeight.toFixed(1)}..${maxHeight.toFixed(1)}m is outside the expected ±100m origin-relative range`);
     }
-    for (const [index, height] of terrain.heights.entries()) {
-      if (Math.abs(height * 10 - Math.round(height * 10)) > 1e-5) {
+    const readHeight = createTerrainHeightReader(terrain.heights);
+    for (let index = 0; index < terrain.heights.length; index += 1) {
+      const height = readHeight(index);
+      if (height === undefined || Math.abs(height * 10 - Math.round(height * 10)) > 1e-5) {
         errors.push(`terrain height at index ${index} is not quantized to decimeters`);
         break;
       }
@@ -217,8 +220,10 @@ function validateTerrain(world: WorldSnapshot, errors: string[], options: Valida
       }
       if (badHeights > 0) errors.push(`inner terrain has ${badHeights} non-finite height(s)`);
       if (minHeight < -100 || maxHeight > 100) errors.push("inner terrain elevation range is outside the expected ±100m origin-relative range");
-      for (const [index, height] of inner.heights.entries()) {
-        if (Number.isFinite(height) && Math.abs(height * 100 - Math.round(height * 100)) > 1e-4) {
+      const readHeight = createTerrainHeightReader(inner.heights);
+      for (let index = 0; index < inner.heights.length; index += 1) {
+        const height = readHeight(index);
+        if (height !== undefined && Number.isFinite(height) && Math.abs(height * 100 - Math.round(height * 100)) > 1e-4) {
           errors.push(`inner terrain height at index ${index} is not quantized to centimeters`);
           break;
         }

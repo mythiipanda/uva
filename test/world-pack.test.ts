@@ -3,6 +3,34 @@ import { USGS_3DEP_ATTRIBUTION } from "../scripts/lib/elevation";
 import { encodeWorldPack } from "../scripts/lib/world-pack";
 import { emptyWorldSnapshot, validateWorldSnapshot } from "../scripts/lib/world-schema";
 import { decodeWorldPack } from "../src/game/world/pack";
+import { createTerrainHeightReader } from "../src/game/world/terrain-height-storage";
+import type { WorldHeightStorage, WorldTerrain } from "../src/types/world";
+
+function expectDecodedHeightStorage(actual: WorldHeightStorage | undefined, expected: WorldHeightStorage): void {
+  if (!actual) throw new Error("expected decoded height storage");
+  expect(actual).toBeInstanceOf(Float32Array);
+  expect(actual).toHaveLength(expected.length);
+  const readHeight = createTerrainHeightReader(actual);
+  for (let index = 0; index < expected.length; index += 1) {
+    expect(readHeight(index)).toBe(expected[index]);
+  }
+}
+
+function expectTerrainRoundTrip(actual: WorldTerrain | undefined, expected: WorldTerrain): void {
+  if (!actual) throw new Error("expected decoded terrain");
+  const { heights: actualHeights, inner: actualInner, ...actualMetadata } = actual;
+  const { heights: expectedHeights, inner: expectedInner, ...expectedMetadata } = expected;
+  expect(actualMetadata).toEqual(expectedMetadata);
+  expectDecodedHeightStorage(actualHeights, expectedHeights);
+  if (!actualInner || !expectedInner) {
+    expect(actualInner).toBe(expectedInner);
+    return;
+  }
+  const { heights: actualInnerHeights, ...actualInnerMetadata } = actualInner;
+  const { heights: expectedInnerHeights, ...expectedInnerMetadata } = expectedInner;
+  expect(actualInnerMetadata).toEqual(expectedInnerMetadata);
+  expectDecodedHeightStorage(actualInnerHeights, expectedInnerHeights);
+}
 
 function fixtureWorld() {
   const world = emptyWorldSnapshot();
@@ -345,16 +373,20 @@ describe("world binary pack", () => {
 
     expect(encoded[4]).toBe(6);
     expect(decoded.schemaVersion).toBe(2);
-    expect(decoded.terrain).toEqual(source.terrain);
+    expectTerrainRoundTrip(decoded.terrain, source.terrain!);
     expect(validateWorldSnapshot(decoded)).toEqual([]);
   });
 
   it("preserves west-to-east rows in north-to-south order", () => {
     const decoded = decodeWorldPack(encodeWorldPack(fixtureTerrainWorld()));
+    const heights = decoded.terrain?.heights;
+    if (!heights) throw new Error("expected decoded terrain heights");
+    const readHeight = createTerrainHeightReader(heights);
+    const rowValues = (start: number): number[] => Array.from({ length: 6 }, (_, index) => readHeight(start + index) ?? 0);
 
-    expect(decoded.terrain?.heights.slice(0, 6)).toEqual([-2.2, -2.1, -2, -1.9, -1.8, -1.7]);
-    expect(decoded.terrain?.heights.slice(6, 12)).toEqual([-1.2, -1.1, -1, -0.9, -0.8, -0.7]);
-    expect(decoded.terrain?.heights.slice(36, 42)).toEqual([3.8, 3.9, 4, 4.1, 4.2, 4.3]);
+    expect(rowValues(0)).toEqual([-2.2, -2.1, -2, -1.9, -1.8, -1.7]);
+    expect(rowValues(6)).toEqual([-1.2, -1.1, -1, -0.9, -0.8, -0.7]);
+    expect(rowValues(36)).toEqual([3.8, 3.9, 4, 4.1, 4.2, 4.3]);
   });
 
   it("quantizes terrain heights to decimeters", () => {
@@ -390,9 +422,7 @@ describe("world binary pack", () => {
     expect(encoded[4]).toBe(6);
     expect(decoded.schemaVersion).toBe(2);
     expect(decoded.buildings[0]?.architecture).toEqual(source.buildings[0]?.architecture);
-    expect(decoded.terrain?.inner).toEqual(source.terrain?.inner);
-    expect(decoded.terrain?.provenance).toEqual(source.terrain?.provenance);
-    expect(decoded.terrain?.heights).toEqual(source.terrain?.heights);
+    expectTerrainRoundTrip(decoded.terrain, source.terrain!);
     expect(validateWorldSnapshot(decoded)).toEqual([]);
   });
 
@@ -461,7 +491,7 @@ describe("world binary pack", () => {
 
   it("rejects invalid terrain values before encoding", () => {
     const wrongHeightCount = fixtureTerrainWorld();
-    wrongHeightCount.terrain!.heights.pop();
+    wrongHeightCount.terrain!.heights = wrongHeightCount.terrain!.heights.slice(0, -1);
     expect(() => encodeWorldPack(wrongHeightCount)).toThrow(/height count/);
 
     const nonFiniteHeight = fixtureTerrainWorld();

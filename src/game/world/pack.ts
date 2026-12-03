@@ -27,6 +27,7 @@ import {
   PackReader,
 } from "./pack-format";
 import { FACADE_PROFILES } from "./architecture/profiles";
+import { markQuantizedHeightStorage } from "./terrain-height-storage";
 
 interface RingRef {
   count: number;
@@ -338,7 +339,8 @@ function readHeightGridPayload(reader: PackReader, unitsPerMeter: number, label:
   if (byteLength < nodeCount) throw new Error(`${label} height payload is too short for its dimensions`);
 
   const payload = new PackReader(reader.readBytes(byteLength));
-  const heights: number[] = new Array(nodeCount);
+  const heights = new Float32Array(nodeCount);
+  markQuantizedHeightStorage(heights, unitsPerMeter);
   for (let row = 0; row < rows; row += 1) {
     const rowOffset = row * cols;
     let heightUnits = payload.readSignedVarint();

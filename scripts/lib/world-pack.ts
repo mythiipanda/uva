@@ -339,7 +339,7 @@ function writeHeightGridPayload(writer: PackWriter, grid: {
   originZ: number;
   cols: number;
   rows: number;
-  heights: number[];
+  heights: ArrayLike<number>;
 }, unitsPerMeter: number, label: string): void {
   const { cellSize, originX, originZ, cols, rows, heights } = grid;
   if (!Number.isInteger(cols) || cols <= 0) throw new Error(`invalid ${label} column count ${cols}`);

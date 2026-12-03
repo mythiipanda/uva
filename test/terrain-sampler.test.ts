@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createBlendedInnerGrid, createTerrainSampler, measureTerrainPad } from "../src/game/world/terrain-sampler";
+import { markQuantizedHeightStorage } from "../src/game/world/terrain-height-storage";
 import type { WorldTerrain } from "../src/types/world";
 
 function terrain(heights: number[], cols = 2, rows = 2): WorldTerrain {
@@ -154,6 +155,57 @@ describe("triangulated terrain sampler", () => {
         const expected = weight >= 1 ? innerHeight : weight <= 0 ? outerHeight : outerHeight + (innerHeight - outerHeight) * weight;
         expect(blended.heightAt(gx, gz)).toBeCloseTo(expected, 8);
       }
+    }
+  });
+
+  it("preserves bitwise sampler behavior over quantized float32 storage", () => {
+    const outerPlain: number[] = [];
+    const innerPlain: number[] = [];
+    for (let gz = 0; gz < 21; gz += 1) {
+      for (let gx = 0; gx < 21; gx += 1) {
+        outerPlain.push(((gx * 7 + gz * 11) % 23 - 11) / 10);
+        innerPlain.push(((gx * 5 + gz * 3) % 41 - 20) / 100);
+      }
+    }
+    const outerTyped = Float32Array.from(outerPlain);
+    const innerTyped = Float32Array.from(innerPlain);
+    markQuantizedHeightStorage(outerTyped, 10);
+    markQuantizedHeightStorage(innerTyped, 100);
+    const makeTerrain = (outerHeights: number[] | Float32Array, innerHeights: number[] | Float32Array): WorldTerrain => ({
+      cellSize: 10,
+      originX: -100,
+      originZ: -100,
+      cols: 21,
+      rows: 21,
+      heights: outerHeights,
+      inner: {
+        cellSize: 5,
+        originX: -50,
+        originZ: -50,
+        cols: 21,
+        rows: 21,
+        heights: innerHeights,
+        blendMeters: 20,
+      },
+    });
+    const plainTerrain = makeTerrain(outerPlain, innerPlain);
+    const typedTerrain = makeTerrain(outerTyped, innerTyped);
+    const plainSampler = createTerrainSampler(plainTerrain);
+    const typedSampler = createTerrainSampler(typedTerrain);
+
+    for (let index = 0; index < 240; index += 1) {
+      const x = -100 + ((index * 37) % 200) + 0.375;
+      const z = -100 + ((index * 53) % 200) + 0.625;
+      expect(typedSampler.sampleHeight(x, z)).toBe(plainSampler.sampleHeight(x, z));
+    }
+    for (const [x, z] of [[-50, 0], [0, -50], [50, 0], [0, 50], [-50 - 1e-6, 0], [-50 + 1e-6, 0], [0, 0]] as const) {
+      expect(typedSampler.sampleHeight(x, z)).toBe(plainSampler.sampleHeight(x, z));
+    }
+
+    const plainBlend = createBlendedInnerGrid(plainTerrain, plainTerrain.inner)!;
+    const typedBlend = createBlendedInnerGrid(typedTerrain, typedTerrain.inner)!;
+    for (let gz = 0; gz < 21; gz += 1) {
+      for (let gx = 0; gx < 21; gx += 1) expect(typedBlend.heightAt(gx, gz)).toBe(plainBlend.heightAt(gx, gz));
     }
   });
 
