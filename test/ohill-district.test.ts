@@ -12,6 +12,7 @@ import {
   pushOHillDistrictDetail,
 } from "../src/game/world/districts/ohill";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler";
+import { decodeWorldPack } from "../src/game/world/pack";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 import { buildWorldSnapshot } from "../scripts/lib/world-build";
 import type { OsmElement } from "../scripts/lib/osm";
@@ -41,6 +42,15 @@ describe("O'Hill district massing overrides", () => {
 
     const observatory = world.buildings.find((building) => building.id === "w44528715")!;
     expect(applyOHillMassingOverride(observatory)).toBe(observatory);
+  });
+
+  it("preserves lazily decoded packed footprints and holes through massing overrides", () => {
+    const packed = decodeWorldPack(readFileSync("public/data/world.bin"));
+    const source = packed.buildings.find((building) => building.id === "w44528179")!;
+    const overridden = applyOHillMassingOverride(source);
+    expect(overridden.footprint).toEqual(source.footprint);
+    expect(overridden.holes).toEqual(source.holes);
+    expect(overridden.footprint.length).toBeGreaterThanOrEqual(3);
   });
 
   it("preserves the same narrow overrides when world data is regenerated", () => {

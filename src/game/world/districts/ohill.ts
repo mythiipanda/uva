@@ -471,16 +471,24 @@ function architecture(typology: "generic" | "residential-college", trim: "brick"
   };
 }
 
+function overrideMassing(building: WorldBuilding, typology: "generic" | "residential-college", material: "brick" | "metal"): WorldBuilding {
+  const overridden: WorldBuilding = {
+    ...building,
+    footprint: building.footprint,
+    roof: "flat",
+    material: "brick",
+    architecture: architecture(typology, material),
+  };
+  if (building.holes !== undefined) overridden.holes = building.holes;
+  return overridden;
+}
+
 export function applyOHillMassingOverride(building: WorldBuilding): WorldBuilding {
   const baseId = building.id.split(":")[0] ?? building.id;
   if (!OHILL_MASSING_IDS.has(baseId)) return building;
-  if (baseId === OHILL_DINING_ID) {
-    return { ...building, roof: "flat", material: "brick", architecture: architecture("generic", "brick") };
-  }
-  if (baseId === RUNK_DINING_ID) {
-    return { ...building, roof: "flat", material: "brick", architecture: architecture("generic", "metal") };
-  }
-  return { ...building, roof: "flat", material: "brick", architecture: architecture("residential-college", "brick") };
+  if (baseId === OHILL_DINING_ID) return overrideMassing(building, "generic", "brick");
+  if (baseId === RUNK_DINING_ID) return overrideMassing(building, "generic", "metal");
+  return overrideMassing(building, "residential-college", "brick");
 }
 
 export function pushOHillDistrictDetail(chunks: ChunkBuilder, world: WorldSnapshot, terrain: TerrainSampler): OHillDetailSummary {
