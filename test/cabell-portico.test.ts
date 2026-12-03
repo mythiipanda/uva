@@ -5,6 +5,7 @@ import { createWorldMaterials } from "../src/game/render/materials";
 import {
   buildCabellLandmark,
   CABELL_FRONT_ELEVATION_EVIDENCE,
+  CABELL_OPENING_HIERARCHY,
   CABELL_TEMPLE_FRONT,
 } from "../src/game/world/landmarks/cabell";
 import type { WorldSnapshot } from "../src/types/world";
@@ -80,6 +81,24 @@ describe("Old Cabell temple-front fidelity", () => {
     expect(corniceZ - architraveZ).toBeGreaterThan(0.65);
     expect(hasVertex(stats.positions, 0, CABELL_TEMPLE_FRONT.pedimentApexY, 13.355)).toBe(true);
     expect(hasVertex(stats.positions, 0, CABELL_TEMPLE_FRONT.pedimentApexY - CABELL_TEMPLE_FRONT.tympanumReveal * 1.18, 13.055)).toBe(true);
+  });
+
+  it("coordinates pedimented portals, bay-aligned windows, the plinth, and the stair threshold", () => {
+    const openings = CABELL_OPENING_HIERARCHY;
+    const stats = measureCabell();
+
+    expect(openings.portalFloorY).toBeCloseTo(CABELL_TEMPLE_FRONT.columnBaseY, 5);
+    expect(openings.stairWidth).toBeGreaterThan(CABELL_TEMPLE_FRONT.porticoWidth);
+    expect(openings.sidePortalX).toBeGreaterThan(CABELL_TEMPLE_FRONT.porticoWidth / 2);
+    expect(openings.lowerWindowBayCenters).toEqual([-6.1, -3.05, 3.05, 6.1]);
+    expect(openings.porticoBayCenters).toEqual([-6.1, -3.05, 0, 3.05, 6.1]);
+    for (const x of [...openings.lowerWindowBayCenters, ...openings.porticoBayCenters]) {
+      expect(Math.abs(x) % CABELL_TEMPLE_FRONT.columnSpacing).toBeLessThan(0.01);
+    }
+
+    expect(hasVertex(stats.positions, 0, 5.12, 9.37)).toBe(true);
+    expect(hasVertex(stats.positions, -openings.sidePortalX, 5.08, 9.37)).toBe(true);
+    expect(hasVertex(stats.positions, openings.sidePortalX, 5.08, 9.37)).toBe(true);
   });
 
   it("keeps the narrowed temple front merged, vertex-colored, and exactly budgeted", () => {

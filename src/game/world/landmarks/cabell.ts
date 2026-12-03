@@ -3,6 +3,7 @@ import type { WorldSnapshot } from "@/types/world";
 import {
   BRICK,
   BRICK_DARK,
+  BRONZE,
   COLUMN_WHITE,
   GLASS,
   ROOF_SLATE,
@@ -10,7 +11,7 @@ import {
   TRIM_WHITE,
 } from "../../materials/palette";
 import type { WorldMaterials } from "../../render/materials";
-import { buildGeometry, createSink } from "../../render/merge";
+import { buildGeometry, createSink, pushQuadHex } from "../../render/merge";
 import { pushHipRoof } from "../extrude";
 import { pushLocalClassicalWindow } from "../architecture-details";
 import { axisYaw, lawnAxis } from "../lawn";
@@ -19,7 +20,7 @@ import {
   pushBox,
   pushClassicalColumn,
   pushDentilCourse,
-  pushLatticeSpan,
+  pushPediment,
   pushRecessedPediment,
   pushSteps,
 } from "./classical";
@@ -48,6 +49,104 @@ export const CABELL_TEMPLE_FRONT = {
   tympanumReveal: 0.48,
   columnProjection: 2.45,
 } as const;
+
+export const CABELL_OPENING_HIERARCHY = {
+  portalFloorY: CABELL_TEMPLE_FRONT.columnBaseY,
+  plinthTopY: 1.15,
+  centralDoorWidth: 1.5,
+  sideDoorWidth: 1.82,
+  sidePortalX: 13.75,
+  porticoBayCenters: [-6.1, -3.05, 0, 3.05, 6.1],
+  lowerWindowBayCenters: [-6.1, -3.05, 3.05, 6.1],
+  stairWidth: 34.5,
+} as const;
+
+const OPENING_DARK = 0x1f292e;
+const PLINTH_SHADOW = 0x665f56;
+
+type CabellSink = ReturnType<typeof createSink>;
+
+function pushFrontRect(
+  sink: CabellSink,
+  cx: number,
+  z: number,
+  width: number,
+  y0: number,
+  y1: number,
+  hex: number,
+  tint = 1,
+): void {
+  const x0 = cx - width / 2;
+  const x1 = cx + width / 2;
+  pushQuadHex(sink, [x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z], [0, 0, 1], hex, tint);
+}
+
+function pushFrontTrapezoid(
+  sink: CabellSink,
+  cx: number,
+  z: number,
+  bottomWidth: number,
+  topWidth: number,
+  y0: number,
+  y1: number,
+  hex: number,
+): void {
+  pushQuadHex(
+    sink,
+    [cx - bottomWidth / 2, y0, z],
+    [cx + bottomWidth / 2, y0, z],
+    [cx + topWidth / 2, y1, z],
+    [cx - topWidth / 2, y1, z],
+    [0, 0, 1],
+    hex,
+  );
+}
+
+function pushCabellPortal(
+  sink: CabellSink,
+  x: number,
+  frontZ: number,
+  width: number,
+  doorHeight: number,
+  transomHeight: number,
+  trimWidth: number,
+  apexY: number,
+): void {
+  const baseY = CABELL_OPENING_HIERARCHY.portalFloorY;
+  const doorTop = baseY + doorHeight;
+  const transomTop = doorTop + transomHeight;
+  const zRecess = frontZ + 0.052;
+  const zDoor = frontZ + 0.075;
+  const zFace = frontZ + 0.092;
+
+  pushFrontRect(sink, x, zRecess, width + 0.18, baseY + 0.01, transomTop + 0.1, OPENING_DARK);
+  for (const side of [-1, 1]) {
+    pushFrontRect(sink, x + side * width * 0.25, zDoor, width * 0.5 - 0.035, baseY + 0.06, doorTop, BRONZE, side < 0 ? 0.92 : 1.0);
+  }
+  pushFrontRect(sink, x, zFace, 0.055, baseY + 0.06, doorTop, STONE);
+  for (const y of [baseY + 0.72, doorTop - 0.18]) {
+    pushFrontRect(sink, x, zFace, width - 0.08, y - 0.028, y + 0.028, STONE);
+  }
+
+  const glassY0 = doorTop + 0.05;
+  const glassY1 = transomTop - 0.03;
+  pushFrontRect(sink, x, zDoor, width - 0.08, glassY0, glassY1, GLASS, 0.86);
+  for (const fraction of [-0.25, 0, 0.25]) {
+    pushFrontRect(sink, x + width * fraction, zFace, 0.045, glassY0, glassY1, TRIM_WHITE);
+  }
+  const transomMid = (glassY0 + glassY1) / 2;
+  pushFrontRect(sink, x, zFace, width - 0.08, transomMid - 0.025, transomMid + 0.025, TRIM_WHITE);
+
+  const trimX = width / 2 + trimWidth / 2 + 0.04;
+  for (const side of [-1, 1]) {
+    pushBox(sink, x + side * trimX, frontZ + 0.14, trimWidth, 0.2, baseY - 0.02, transomTop + 0.12, TRIM_WHITE);
+  }
+  const headWidth = width + trimWidth * 2 + 0.34;
+  pushBox(sink, x, frontZ + 0.16, headWidth, 0.24, transomTop + 0.02, transomTop + 0.26, COLUMN_WHITE);
+  pushBox(sink, x, frontZ + 0.25, headWidth + 0.18, 0.48, baseY - 0.14, baseY + 0.02, STONE);
+  pushPediment(sink, x, frontZ + 0.19, headWidth + 0.38, 0.36, transomTop + 0.26, apexY, TRIM_WHITE);
+  pushFrontTrapezoid(sink, x, frontZ + 0.385, 0.14, 0.28, transomTop - 0.02, transomTop + 0.28, COLUMN_WHITE);
+}
 
 function acroterion(sink: ReturnType<typeof createSink>, x: number, y: number, z: number, scale: number): void {
   pushBox(sink, x, z, 0.52 * scale, 0.32 * scale, y, y + 0.28 * scale, TRIM_WHITE);
@@ -119,7 +218,7 @@ export function buildCabellLandmark(
   const columnSpan = temple.columnSpacing * 5;
   for (let i = 0; i < 6; i += 1) {
     const x = -columnSpan / 2 + i * temple.columnSpacing;
-    pushClassicalColumn(sink, x, colZ, temple.columnBaseY, temple.columnHeight, temple.columnRadius, COLUMN_WHITE, { sides: 16 });
+    pushClassicalColumn(sink, x, colZ, temple.columnBaseY, temple.columnHeight, temple.columnRadius, COLUMN_WHITE, { sides: 15 });
     // Volute ears give the Ionic capital its sideways silhouette at 20-60 m.
     pushBox(sink, x, colZ, temple.columnRadius * 2.85, 0.34, 8.96, 9.22, COLUMN_WHITE);
   }
@@ -160,15 +259,26 @@ export function buildCabellLandmark(
 
   // Door, transom and the characteristic two-floor rhythm: tall lower sash
   // windows, smaller square upper windows, all recessed behind the column screen.
-  pushBox(sink, 0, frontZ + 0.08, 3.15, 0.2, 1.18, 4.72, TRIM_WHITE);
-  pushBox(sink, 0, frontZ + 0.18, 2.45, 0.13, 1.32, 3.82, COLUMN_WHITE);
-  pushBox(sink, 0, frontZ + 0.25, 0.08, 0.1, 1.38, 3.76, STONE);
-  pushBox(sink, 0, frontZ + 0.22, 2.28, 0.1, 3.82, 4.48, GLASS);
-  for (const x of [-9.8, -4.9, 4.9, 9.8]) {
-    pushLocalClassicalWindow(sink, x, frontZ + 0.03, 1, 0, 0, 1, 3.46, 1.22, 2.55, 4000 + Math.round(x * 10));
+  pushFrontRect(sink, 0, frontZ + 0.035, coreW - 0.7, 0.58, CABELL_OPENING_HIERARCHY.plinthTopY, STONE, 0.92);
+  for (const y of [0.78, 0.97]) {
+    pushFrontRect(sink, 0, frontZ + 0.045, coreW - 0.86, y - 0.018, y + 0.018, PLINTH_SHADOW);
   }
-  for (const x of [-14.9, -9.8, -4.9, 4.9, 9.8, 14.9]) {
-    pushLocalClassicalWindow(sink, x, frontZ + 0.03, 1, 0, 0, 1, 7.34, 1.22, 1.32, 4100 + Math.round(x * 10));
+  pushCabellPortal(sink, 0, frontZ, CABELL_OPENING_HIERARCHY.centralDoorWidth, 2.32, 0.82, 0.22, 5.12);
+  for (const side of [-1, 1]) {
+    pushCabellPortal(sink, side * CABELL_OPENING_HIERARCHY.sidePortalX, frontZ, CABELL_OPENING_HIERARCHY.sideDoorWidth, 2.26, 0.78, 0.24, 5.08);
+  }
+  for (const x of CABELL_OPENING_HIERARCHY.lowerWindowBayCenters) {
+    pushLocalClassicalWindow(sink, x, frontZ + 0.03, 1, 0, 0, 1, 3.42, 1.02, 2.72, 4000 + Math.round(x * 100));
+    pushFrontTrapezoid(sink, x, frontZ + 0.27, 0.13, 0.27, 4.84, 5.18, COLUMN_WHITE);
+  }
+  for (const x of CABELL_OPENING_HIERARCHY.porticoBayCenters) {
+    pushLocalClassicalWindow(sink, x, frontZ + 0.03, 1, 0, 0, 1, 7.34, 0.96, 1.24, 4100 + Math.round(x * 100));
+    pushFrontTrapezoid(sink, x, frontZ + 0.27, 0.12, 0.25, 8.0, 8.32, COLUMN_WHITE);
+  }
+  for (const side of [-1, 1]) {
+    const x = side * CABELL_OPENING_HIERARCHY.sidePortalX;
+    pushLocalClassicalWindow(sink, x, frontZ + 0.03, 1, 0, 0, 1, 7.34, 1.26, 1.3, 4200 + side);
+    pushFrontTrapezoid(sink, x, frontZ + 0.27, 0.13, 0.27, 8.02, 8.35, COLUMN_WHITE);
   }
   for (const side of [-1, 1]) {
     for (const xLocal of [-0.24, 0.24]) {
@@ -177,10 +287,18 @@ export function buildCabellLandmark(
     }
   }
 
-  // A low balustrade at the outer landing edge and a broad shallow stair run
-  // keep the Homer/statue foreground relationship legible from the Lawn.
-  pushLatticeSpan(sink, -16.5, frontZ + 4.15, 16.5, frontZ + 4.15, 1.22, 0.66, TRIM_WHITE, 2.0);
-  pushSteps(sink, 0, frontZ + 4.2, 34.5, 5.4, 6, 1.18, STONE);
+  // Sloped stone cheek caps and a broad shallow stair run keep the
+  // Homer/statue foreground relationship legible from the Lawn.
+  for (const side of [-1, 1]) {
+    pushBeamBetween(
+      sink,
+      [side * 17.25, 1.22, frontZ + 4.28],
+      [side * 18.08, 0.2, frontZ + 9.45],
+      0.32,
+      STONE,
+    );
+  }
+  pushSteps(sink, 0, frontZ + 4.2, CABELL_OPENING_HIERARCHY.stairWidth, 5.4, 6, CABELL_OPENING_HIERARCHY.portalFloorY, STONE);
 
   const body = new THREE.Mesh(buildGeometry(sink), materials.solid);
   body.name = "landmark-old-cabell-hall-body";
