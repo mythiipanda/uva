@@ -17,6 +17,7 @@
     "world:validate": "tsx scripts/validate-world.ts",
     "canopy:expand": "tsx scripts/generate-measured-canopy-expansion.ts",
     "ortho:naip": "tsx scripts/acquire-naip-ortho.ts",
+    "canopy:pilot": "tsx scripts/generate-measured-canopy-pilot.ts",
     "perf": "tsx scripts/perf-harness.ts",
     "verify": "npm run typecheck && npm run test && npm run build"
   },

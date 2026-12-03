@@ -1,6 +1,12 @@
 import type { WorldPoint } from "@/types/world";
 import { axisCoords, type LawnAxis } from "./lawn";
 import { MEASURED_CANOPY_BY_OSM_ID, type MeasuredCanopyEvidence } from "./measured-canopy-evidence";
+import { MEASURED_CANOPY_PILOT_BY_TREE_ID } from "./measured-canopy-pilot";
+
+export type MeasuredCanopyDimensions = Pick<
+  MeasuredCanopyEvidence,
+  "position" | "heightMeters" | "crownRadiusMeters" | "confidence"
+>;
 
 export const MEASURED_POSITION_CORRECTION_LIMIT_METERS = 2.5;
 export const MEASURED_TREE_HEIGHT_MIN_METERS = 5;
@@ -14,7 +20,7 @@ export const UPPER_LAWN_CLEAR_HALF_WIDTH_METERS = 52;
 export interface TreePlacement {
   x: number;
   z: number;
-  measured: MeasuredCanopyEvidence | null;
+  measured: MeasuredCanopyDimensions | null;
   positionCorrected: boolean;
 }
 
@@ -30,16 +36,20 @@ export function treeTrunkWidthScale(crownRadiusMeters: number, heightMeters: num
 
 export function treePlacement(tree: Pick<WorldPoint, "id" | "position">): TreePlacement {
   const measured = MEASURED_CANOPY_BY_OSM_ID.get(tree.id) ?? null;
-  if (!measured) {
-    return { x: tree.position[0], z: tree.position[1], measured, positionCorrected: false };
+  if (measured) {
+    const positionCorrected = measured.matchDistanceMeters <= MEASURED_POSITION_CORRECTION_LIMIT_METERS;
+    return {
+      x: positionCorrected ? measured.position[0] : tree.position[0],
+      z: positionCorrected ? measured.position[1] : tree.position[1],
+      measured,
+      positionCorrected,
+    };
   }
-  const positionCorrected = measured.matchDistanceMeters <= MEASURED_POSITION_CORRECTION_LIMIT_METERS;
-  return {
-    x: positionCorrected ? measured.position[0] : tree.position[0],
-    z: positionCorrected ? measured.position[1] : tree.position[1],
-    measured,
-    positionCorrected,
-  };
+  const pilotMeasured = MEASURED_CANOPY_PILOT_BY_TREE_ID.get(tree.id) ?? null;
+  if (pilotMeasured) {
+    return { x: pilotMeasured.position[0], z: pilotMeasured.position[1], measured: pilotMeasured, positionCorrected: true };
+  }
+  return { x: tree.position[0], z: tree.position[1], measured: null, positionCorrected: false };
 }
 
 export function isUpperLawnClearZone(axis: LawnAxis | null, x: number, z: number): boolean {

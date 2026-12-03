@@ -23,6 +23,7 @@ export interface WorldRendererOptions extends CollisionOptions {
   season?: Season;
   quality?: QualityLevel;
   chunkSize?: number;
+  measuredCanopyPilot?: boolean;
 }
 
 export interface WorldRendererStats {
@@ -95,7 +96,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
     if (mesh) windowCells.push({ x: cell.x, z: cell.z, mesh, near: true });
   }
 
-  const vegetation = buildVegetation(world, terrainSampler);
+  const vegetation = buildVegetation(world, terrainSampler, { measuredCanopyPilot: options.measuredCanopyPilot ?? false });
   group.add(vegetation.group);
 
   if (options.timeOfDay !== undefined) sky.setTimeOfDay(options.timeOfDay);

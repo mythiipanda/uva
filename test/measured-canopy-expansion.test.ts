@@ -291,12 +291,20 @@ describe("committed measured canopy expansion evidence", () => {
     });
   });
 
-  it("is not referenced by runtime source or the shipped world payload", () => {
+  it("is not coupled to runtime expansion generation or the shipped world payload", () => {
+    const generatedPilotModule = "src/game/world/measured-canopy-pilot.ts";
     const references = runtimeSourceFiles("src").filter((path) => {
       const source = readFileSync(path, "utf8");
-      return source.includes("tree-canopy-measurements.v1") || source.includes("measured-canopy-expansion");
+      const referencesRawEvidence = source.includes("tree-canopy-measurements.v1") || source.includes("measured-canopy-expansion");
+      return referencesRawEvidence && path.replace(/\\/g, "/") !== generatedPilotModule;
     });
     expect(references).toEqual([]);
+
+    const pilotSource = readFileSync(generatedPilotModule, "utf8");
+    expect(pilotSource).toContain('"sourceEvidenceArtifactId": "tree-canopy-measurements.v1"');
+    expect(pilotSource).not.toContain('from "../../data/evidence');
+    expect(pilotSource).not.toContain("readFileSync");
+    expect(pilotSource).not.toContain("measured-canopy-expansion");
     expect(readFileSync("public/data/world.json", "utf8")).not.toContain("tree-canopy-measurements.v1");
   });
 });

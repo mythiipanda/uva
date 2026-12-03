@@ -8,7 +8,7 @@ import { mergeStaticGeometries } from "../render/merge";
 import { buildGroundCover } from "./groundCover";
 import { hashString, mulberry32, valueNoise2 } from "./geo";
 import { axisCoords, lawnAxis } from "./lawn";
-import type { MeasuredCanopyEvidence } from "./measured-canopy-evidence";
+import { MEASURED_CANOPY_PILOT_EVIDENCE } from "./measured-canopy-pilot";
 import type { TerrainSampler } from "./terrain-sampler";
 import {
   isUpperLawnClearZone,
@@ -18,6 +18,7 @@ import {
   MEASURED_TREE_HEIGHT_MIN_METERS,
   treePlacement,
   treeTrunkWidthScale,
+  type MeasuredCanopyDimensions,
   type TreePlacement,
 } from "./tree-evidence";
 
@@ -105,7 +106,7 @@ export interface TreeRenderPlan {
   tree: TreePoint;
   x: number;
   z: number;
-  measured: MeasuredCanopyEvidence | null;
+  measured: MeasuredCanopyDimensions | null;
   positionCorrected: boolean;
   archetype: CanopyArchetype;
   targetHeightMeters: number;
@@ -448,7 +449,7 @@ function offsetHsl(color: THREE.Color, h: number, s: number, l: number): void {
 
 export interface CanopyColorContext {
   archetype?: CanopyArchetype;
-  measured?: MeasuredCanopyEvidence | null;
+  measured?: MeasuredCanopyDimensions | null;
 }
 
 export function canopyColor(tree: TreePoint, season: Season, out: THREE.Color, context: CanopyColorContext = {}): void {
@@ -525,7 +526,7 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
-export function canopyArchetypeForTree(tree: TreePoint, measured: MeasuredCanopyEvidence | null = null): CanopyArchetype {
+export function canopyArchetypeForTree(tree: TreePoint, measured: MeasuredCanopyDimensions | null = null): CanopyArchetype {
   if (measured) {
     const crownToHeight = measured.crownRadiusMeters / measured.heightMeters;
     if (crownToHeight >= 0.3) return "spreading";
@@ -599,19 +600,28 @@ export function planTreeRender(tree: TreePoint, density: number, placement: Tree
   };
 }
 
-export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler): VegetationSystem {
+export interface VegetationOptions {
+  measuredCanopyPilot?: boolean;
+}
+
+export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, options: VegetationOptions = {}): VegetationSystem {
   const group = new THREE.Group();
   group.name = "vegetation";
   const disposables: { dispose(): void }[] = [];
 
-  const sourceTrees = world.points.filter((p) => p.kind === "tree");
+  const osmTrees = world.points.filter((p) => p.kind === "tree");
+  const pilotTrees: TreePoint[] = options.measuredCanopyPilot
+    ? MEASURED_CANOPY_PILOT_EVIDENCE.map((entry) => ({ id: entry.treeId, position: entry.position, kind: "tree" }))
+    : [];
+  const sourceTrees = [...osmTrees, ...pilotTrees];
   const axis = lawnAxis(world);
   const placements = new Map(sourceTrees.map((tree) => [tree.id, treePlacement(tree)]));
   const trees = sourceTrees.filter((tree) => {
     const placement = placements.get(tree.id)!;
     return !isUpperLawnClearZone(axis, placement.x, placement.z);
   });
-  const treeDensity = buildTreeDensity(trees);
+  const osmTreeIds = new Set(osmTrees.map((tree) => tree.id));
+  const treeDensity = buildTreeDensity(trees.filter((tree) => osmTreeIds.has(tree.id)));
   const lamps = world.points.filter((p) => p.kind === "lamp");
   const benches = world.points.filter((p) => p.kind === "bench");
 

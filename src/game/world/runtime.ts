@@ -1,6 +1,7 @@
 import type * as THREE from "three";
 import type { WorldSystems } from "@/game/core/systems";
 import { createCollisionSystem, createWorldRenderer, type WorldCollisionSystem, type WorldRenderer } from "@/game/world";
+import { measuredCanopyPilotEnabled } from "@/game/world/measured-canopy-pilot-toggle";
 import { loadWorldData } from "@/lib/world-data";
 import type { QualityLevel, Season } from "@/types/game";
 
@@ -72,6 +73,7 @@ export function createWorldRuntime(): WorldRuntime {
         season: environment.season,
         timeOfDay: environment.timeOfDay,
         chunkSize: 128,
+        measuredCanopyPilot: typeof window !== "undefined" && measuredCanopyPilotEnabled(window.location.search),
       });
       const collision = createCollisionSystem(world);
       options.scene.add(render.group);
