@@ -30,6 +30,7 @@ import { ensureCCW, hashString, pointInPolygon, simplifyPolyline, simplifyRing, 
 import { axisCoords, axisPoint, lawnAxis, type LawnAxis } from "./lawn";
 import { buildLawnSection, sampleLongitudinalCenterline } from "./lawn-section";
 import { pushDashedRibbonTo, pushFlatRibbonTo, pushWallStripTo } from "./ribbons";
+import { collectMeasuredStairRuns, pushMeasuredStairRun } from "./steps";
 import { createBlendedInnerGrid, createTerrainSampler, type TerrainSampler } from "./terrain-sampler";
 
 const AREA_COLORS: Record<WorldArea["kind"], number> = {
@@ -431,6 +432,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   const colonnadeSpots: [number, number][] = [];
   const solidSink = (x: number, z: number) => trackSink(x, z, "solid");
   const waterSink = (x: number, z: number) => trackSink(x, z, "water");
+  const measuredStairs = collectMeasuredStairRuns(world, terrain);
 
   for (const area of world.areas) {
     if (area.outline.length < 3) continue;
@@ -504,6 +506,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
       }
       continue;
     }
+    if (measuredStairs.byLineId.has(line.id)) continue;
     const runs = clipPolylineOutsideMasks(points, plazaMasks);
     const edgeRuns = clipPolylineOutsideMasks(edgePoints, plazaMasks);
     const centralLawn = axis && isCentralLawnPath(line, axis);
@@ -531,6 +534,9 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   }
 
   displaceTrackedSinks();
+  for (const stairRun of measuredStairs.runs) {
+    pushMeasuredStairRun(stairRun, (x, z) => chunks.sinkFor(x, z, "solid"));
+  }
   return {
     group,
     updateView: heightfield?.updateView ?? (() => {}),

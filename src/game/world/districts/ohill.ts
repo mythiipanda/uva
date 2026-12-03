@@ -437,6 +437,7 @@ function pushStairTreads(world: WorldSnapshot, chunks: ChunkBuilder, terrain: Te
         }
         summary.grandStairSegments += 1;
       }
+      if (line.circulation?.feature === "steps") continue;
       const count = Math.max(1, Math.floor(length / 0.82));
       for (let step = 1; step <= count; step += 1) {
         const t = step / (count + 1);

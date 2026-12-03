@@ -89,7 +89,7 @@ describe("O'Hill district detail geometry", () => {
     expect(summary.balconyCount).toBeGreaterThan(8);
     expect(summary.terrainContactEdges).toBeGreaterThan(7);
     expect(summary.retainingWallSegments).toBeGreaterThan(5);
-    expect(summary.stairTreads).toBeGreaterThan(10);
+    expect(summary.stairTreads).toBe(0);
     expect(summary.grandStairSegments).toBe(4);
     expect(summary.triangles).toBeGreaterThan(500);
     expect(summary.triangles).toBeLessThan(4_000);

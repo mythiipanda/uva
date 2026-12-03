@@ -8,6 +8,7 @@ import { resolveBuildingHeight } from "./massing";
 import { createTerrainSampler, measureTerrainPad } from "./terrain-sampler";
 import { isOHillRetainingLine, OHILL_RETAINING_WALL_HEIGHT } from "./districts/ohill";
 import { createBetaBridgeCollisionVolumes, createBetaBridgeLayout } from "./landmarks/beta-bridge-layout";
+import { collectMeasuredStairRuns, sampleMeasuredStairRampHeight } from "./steps";
 
 const CELL_SIZE = 32;
 const WALL_HEIGHT = 1.05;
@@ -59,9 +60,19 @@ interface SegCollider {
   bottomY: number;
 }
 
+interface SurfaceCollider {
+  id: string;
+  points: Vec2[];
+  cx: number;
+  cz: number;
+  radius: number;
+  heightAt(x: number, z: number): number;
+}
+
 interface Cell {
   polys: PolyCollider[];
   segs: SegCollider[];
+  surfaces: SurfaceCollider[];
 }
 
 export interface CollisionOptions {
@@ -121,7 +132,7 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
     const key = `${cx},${cz}`;
     let cell = cells.get(key);
     if (!cell) {
-      cell = { polys: [], segs: [] };
+      cell = { polys: [], segs: [], surfaces: [] };
       cells.set(key, cell);
     }
     return cell;
@@ -166,6 +177,23 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
         cell.segs.push(seg);
       },
     );
+    colliderCount += 1;
+  };
+
+  const insertSurface = (surface: SurfaceCollider): void => {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const point of surface.points) {
+      minX = Math.min(minX, point[0]);
+      maxX = Math.max(maxX, point[0]);
+      minZ = Math.min(minZ, point[1]);
+      maxZ = Math.max(maxZ, point[1]);
+    }
+    insertCells(minX, minZ, maxX, maxZ, (cell) => {
+      cell.surfaces.push(surface);
+    });
     colliderCount += 1;
   };
 
@@ -448,6 +476,37 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
     }
   }
 
+  for (const stairRun of collectMeasuredStairRuns(world, terrain).runs) {
+    for (const tread of stairRun.treads) {
+      const points = ensureCCW(tread.points);
+      const [cx, cz] = polygonCentroid(points);
+      let radius = 0;
+      for (const point of points) radius = Math.max(radius, Math.hypot(point[0] - cx, point[1] - cz));
+      insertSurface({
+        id: `${stairRun.lineId}:tread-${tread.index + 1}`,
+        points,
+        cx,
+        cz,
+        radius,
+        heightAt: () => tread.topY,
+      });
+    }
+    for (const piece of stairRun.rampPieces) {
+      const points = ensureCCW(piece.points);
+      const [cx, cz] = polygonCentroid(points);
+      let radius = 0;
+      for (const point of points) radius = Math.max(radius, Math.hypot(point[0] - cx, point[1] - cz));
+      insertSurface({
+        id: `${stairRun.lineId}:ramp-${piece.centerX.toFixed(1)}-${piece.centerZ.toFixed(1)}`,
+        points,
+        cx,
+        cz,
+        radius,
+        heightAt: (x, z) => sampleMeasuredStairRampHeight(piece, x, z),
+      });
+    }
+  }
+
   const scratchIds = new Set<string>();
   let boundaryD2 = Infinity;
   let boundaryNx = 0;
@@ -598,7 +657,8 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
 
     raycastDown(x: number, z: number, fromY: number): number | null {
       let ground = terrain.sampleHeight(x, z);
-      let found = true;
+      let solidGround: number | null = null;
+      let stairGround: number | null = null;
       gather(x, z, 0, (cell) => {
         for (const poly of cell.polys) {
           if (!pointInPolygon(x, z, poly.points)) continue;
@@ -611,18 +671,27 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
           }
           if (!insideHole && poly.height <= fromY + 0.6 && poly.height > ground) {
             ground = poly.height;
-            found = true;
+            solidGround = poly.height;
           }
         }
         for (const seg of cell.segs) {
           const close = closestPointOnSegment(x, z, seg.ax, seg.az, seg.bx, seg.bz);
           if (close.d2 <= seg.halfWidth * seg.halfWidth && seg.height <= fromY + 0.6 && seg.height > ground) {
             ground = seg.height;
-            found = true;
+            solidGround = seg.height;
+          }
+        }
+        for (const surface of cell.surfaces) {
+          if (Math.hypot(x - surface.cx, z - surface.cz) > surface.radius + 1e-6) continue;
+          if (!pointInPolygon(x, z, surface.points)) continue;
+          const height = surface.heightAt(x, z);
+          if (height <= fromY + 0.6 && (stairGround === null || height > stairGround)) {
+            stairGround = height;
           }
         }
       });
-      return found ? ground : 0;
+      if (stairGround !== null) return Math.max(stairGround, solidGround ?? -Infinity);
+      return ground;
     },
 
     dispose(): void {

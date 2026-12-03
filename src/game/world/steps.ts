@@ -1,0 +1,629 @@
+import type { Vec2, WorldLine, WorldLineSurface, WorldSnapshot } from "@/types/world";
+import {
+  BRICK,
+  CONCRETE,
+  PATH,
+  PLAZA,
+  STONE,
+  WOOD_AREA,
+} from "../materials/palette";
+import { colorRGB, pushQuad, type SinkResolver } from "../render/merge";
+import { polygonCentroid } from "./geo";
+import { axisCoords, lawnAxis } from "./lawn";
+import { buildLawnSection, ROTUNDA_STAIR } from "./lawn-section";
+import type { TerrainSampler } from "./terrain-sampler";
+
+export const MEASURED_STAIR_TARGET_RISER = 0.16;
+export const MEASURED_STAIR_MAX_RISER = 0.48;
+export const MEASURED_STAIR_MIN_TREAD_DEPTH = 0.22;
+export const MEASURED_STAIR_MAX_COUNT = 96;
+
+const MIN_RUN_LENGTH = 0.55;
+const MAX_RUN_LENGTH = 65;
+const MAX_GENTLE_TURN_RADIANS = 1.25;
+const INTEGRATED_RAMP_WIDTH = 0.62;
+const RAMP_PIECE_LENGTH = 1.6;
+const STRINGER_DEPTH = 0.18;
+
+interface CenterlineFrame {
+  x: number;
+  z: number;
+  dx: number;
+  dz: number;
+  nx: number;
+  nz: number;
+}
+
+interface Centerline {
+  points: Vec2[];
+  cumulative: number[];
+  length: number;
+  maxTurn: number;
+}
+
+export type StairInclineConfidence =
+  | "explicit-agrees-with-terrain"
+  | "explicit-conflicts-with-terrain"
+  | "explicit-flat-terrain"
+  | "terrain-strong"
+  | "terrain-weak"
+  | "terrain-flat";
+
+export interface MeasuredStairTread {
+  index: number;
+  points: Vec2[];
+  centerX: number;
+  centerZ: number;
+  stationStart: number;
+  stationEnd: number;
+  riserStation: number;
+  lowerY: number;
+  topY: number;
+  downhillX: number;
+  downhillZ: number;
+}
+
+export interface MeasuredStairRampPiece {
+  points: Vec2[];
+  centerX: number;
+  centerZ: number;
+  startCenterX: number;
+  startCenterZ: number;
+  axisX: number;
+  axisZ: number;
+  axisLength: number;
+  startY: number;
+  endY: number;
+}
+
+export interface MeasuredStairRun {
+  lineId: string;
+  centerline: Vec2[];
+  width: number;
+  treadWidth: number;
+  rampWidth: number;
+  length: number;
+  startY: number;
+  endY: number;
+  signedRise: number;
+  totalRise: number;
+  forwardAscends: boolean;
+  lowEnd: "start" | "end" | "level";
+  stepCount: number;
+  semanticStepCount?: number | undefined;
+  stepCountAdjusted: boolean;
+  stepCountSource: "osm-step-count" | "terrain-inferred";
+  riserHeight: number;
+  treadDepth: number;
+  semanticIncline?: "up" | "down" | undefined;
+  terrainIncline: "up" | "down" | "flat";
+  inclineAgreement: "agrees" | "conflicts" | "indeterminate" | "not-provided";
+  inclineConfidence: StairInclineConfidence;
+  surface?: WorldLineSurface | undefined;
+  covered?: boolean | undefined;
+  layer?: number | undefined;
+  explicitWidth?: boolean | undefined;
+  handrail?: boolean | undefined;
+  ramp?: "yes" | "no" | "separate" | undefined;
+  rampSideConfidence?: "unencoded-side-assumed" | undefined;
+  treads: MeasuredStairTread[];
+  rampPieces: MeasuredStairRampPiece[];
+}
+
+export type MeasuredStairRejectionReason =
+  | "not-a-path"
+  | "non-layer-zero"
+  | "structured-crossing"
+  | "too-short"
+  | "too-long"
+  | "sharp-turn"
+  | "invalid-width"
+  | "invalid-geometry"
+  | "authored-lawn-stair";
+
+export interface MeasuredStairRejection {
+  lineId: string;
+  reason: MeasuredStairRejectionReason;
+}
+
+export interface MeasuredStairCollection {
+  runs: MeasuredStairRun[];
+  byLineId: Map<string, MeasuredStairRun>;
+  rejections: MeasuredStairRejection[];
+}
+
+function cleanPolyline(points: readonly Vec2[]): Vec2[] {
+  const clean: Vec2[] = [];
+  for (const point of points) {
+    const last = clean[clean.length - 1];
+    if (!last || Math.hypot(point[0] - last[0], point[1] - last[1]) > 1e-7) clean.push([point[0], point[1]]);
+  }
+  return clean;
+}
+
+function createCenterline(points: readonly Vec2[]): Centerline | null {
+  const clean = cleanPolyline(points);
+  if (clean.length < 2) return null;
+  const cumulative = [0];
+  let length = 0;
+  let maxTurn = 0;
+  for (let i = 0; i < clean.length - 1; i += 1) {
+    const a = clean[i]!;
+    const b = clean[i + 1]!;
+    length += Math.hypot(b[0] - a[0], b[1] - a[1]);
+    cumulative.push(length);
+  }
+  if (length < 1e-7) return null;
+  for (let i = 1; i < clean.length - 1; i += 1) {
+    const previous = clean[i - 1]!;
+    const point = clean[i]!;
+    const next = clean[i + 1]!;
+    const ax = point[0] - previous[0];
+    const az = point[1] - previous[1];
+    const bx = next[0] - point[0];
+    const bz = next[1] - point[1];
+    const la = Math.hypot(ax, az);
+    const lb = Math.hypot(bx, bz);
+    if (la < 1e-7 || lb < 1e-7) continue;
+    const dot = Math.max(-1, Math.min(1, (ax * bx + az * bz) / (la * lb)));
+    maxTurn = Math.max(maxTurn, Math.acos(dot));
+  }
+  return { points: clean, cumulative, length, maxTurn };
+}
+
+function frameAt(centerline: Centerline, station: number): CenterlineFrame {
+  const clamped = Math.max(0, Math.min(centerline.length, station));
+  let index = 0;
+  while (index < centerline.cumulative.length - 2 && centerline.cumulative[index + 1]! < clamped) index += 1;
+  const a = centerline.points[index]!;
+  const b = centerline.points[index + 1]!;
+  const segmentStart = centerline.cumulative[index]!;
+  const segmentEnd = centerline.cumulative[index + 1]!;
+  const segmentLength = Math.max(1e-7, segmentEnd - segmentStart);
+  const t = (clamped - segmentStart) / segmentLength;
+  let dx = (b[0] - a[0]) / segmentLength;
+  let dz = (b[1] - a[1]) / segmentLength;
+
+  const vertexIndex = clamped - segmentStart < 1e-6 ? index : segmentEnd - clamped < 1e-6 ? index + 1 : -1;
+  if (vertexIndex > 0 && vertexIndex < centerline.points.length - 1) {
+    const beforeA = centerline.points[vertexIndex - 1]!;
+    const beforeB = centerline.points[vertexIndex]!;
+    const afterB = centerline.points[vertexIndex + 1]!;
+    const bax = beforeB[0] - beforeA[0];
+    const baz = beforeB[1] - beforeA[1];
+    const bbX = afterB[0] - beforeB[0];
+    const bbZ = afterB[1] - beforeB[1];
+    const la = Math.hypot(bax, baz);
+    const lb = Math.hypot(bbX, bbZ);
+    if (la > 1e-7 && lb > 1e-7) {
+      const sx = bax / la + bbX / lb;
+      const sz = baz / la + bbZ / lb;
+      const sl = Math.hypot(sx, sz);
+      if (sl > 1e-7) {
+        dx = sx / sl;
+        dz = sz / sl;
+      }
+    }
+  }
+
+  return {
+    x: a[0] + (b[0] - a[0]) * t,
+    z: a[1] + (b[1] - a[1]) * t,
+    dx,
+    dz,
+    nx: dz,
+    nz: -dx,
+  };
+}
+
+function stripCorners(
+  centerline: Centerline,
+  stationStart: number,
+  stationEnd: number,
+  offsetStart: number,
+  offsetEnd: number,
+): Vec2[] {
+  const a = frameAt(centerline, stationStart);
+  const b = frameAt(centerline, stationEnd);
+  return [
+    [a.x + a.nx * offsetStart, a.z + a.nz * offsetStart],
+    [b.x + b.nx * offsetStart, b.z + b.nz * offsetStart],
+    [b.x + b.nx * offsetEnd, b.z + b.nz * offsetEnd],
+    [a.x + a.nx * offsetEnd, a.z + a.nz * offsetEnd],
+  ];
+}
+
+function chooseStepCount(length: number, rise: number, semanticStepCount: number | undefined): {
+  count: number;
+  source: "osm-step-count" | "terrain-inferred";
+  adjusted: boolean;
+} {
+  const requiredForWalkableRise = Math.max(1, Math.ceil(rise / MEASURED_STAIR_MAX_RISER));
+  if (semanticStepCount !== undefined) {
+    let count = Math.max(1, Math.min(MEASURED_STAIR_MAX_COUNT, Math.round(semanticStepCount)));
+    let adjusted = count !== semanticStepCount;
+    if (count < requiredForWalkableRise) {
+      count = requiredForWalkableRise;
+      adjusted = true;
+    }
+    if (length / count < MEASURED_STAIR_MIN_TREAD_DEPTH * 0.55) {
+      count = Math.max(requiredForWalkableRise, Math.floor(length / (MEASURED_STAIR_MIN_TREAD_DEPTH * 0.55)));
+      count = Math.max(1, Math.min(MEASURED_STAIR_MAX_COUNT, count));
+      adjusted = true;
+    }
+    return { count, source: "osm-step-count", adjusted };
+  }
+
+  const byRiser = Math.max(1, Math.round(rise / MEASURED_STAIR_TARGET_RISER), requiredForWalkableRise);
+  const byTreadDepth = Math.max(1, Math.floor(length / MEASURED_STAIR_MIN_TREAD_DEPTH));
+  const count = Math.max(
+    requiredForWalkableRise,
+    Math.min(MEASURED_STAIR_MAX_COUNT, Math.min(byRiser, byTreadDepth)),
+  );
+  return { count, source: "terrain-inferred", adjusted: false };
+}
+
+function inclineDiagnostics(
+  semanticIncline: "up" | "down" | undefined,
+  signedRise: number,
+  length: number,
+): Pick<MeasuredStairRun, "terrainIncline" | "inclineAgreement" | "inclineConfidence"> {
+  const flat = Math.abs(signedRise) < 0.04;
+  const terrainIncline: "up" | "down" | "flat" = flat ? "flat" : signedRise > 0 ? "up" : "down";
+  if (semanticIncline) {
+    if (terrainIncline === "flat") {
+      return { terrainIncline, inclineAgreement: "indeterminate", inclineConfidence: "explicit-flat-terrain" };
+    }
+    const agrees = semanticIncline === terrainIncline;
+    return {
+      terrainIncline,
+      inclineAgreement: agrees ? "agrees" : "conflicts",
+      inclineConfidence: agrees ? "explicit-agrees-with-terrain" : "explicit-conflicts-with-terrain",
+    };
+  }
+  const grade = Math.abs(signedRise) / Math.max(1e-7, length);
+  const confidence = Math.abs(signedRise) >= 0.35 || grade >= 0.025
+    ? "terrain-strong"
+    : Math.abs(signedRise) >= 0.08
+      ? "terrain-weak"
+      : "terrain-flat";
+  return { terrainIncline, inclineAgreement: "not-provided", inclineConfidence: confidence };
+}
+
+export function measureStairLine(line: WorldLine, terrain: TerrainSampler): MeasuredStairRun | MeasuredStairRejection | null {
+  const circulation = line.circulation;
+  if (circulation?.feature !== "steps") return null;
+  if (line.kind !== "path") return { lineId: line.id, reason: "not-a-path" };
+  if ((circulation.layer ?? 0) !== 0) return { lineId: line.id, reason: "non-layer-zero" };
+  if (circulation.structure !== undefined) return { lineId: line.id, reason: "structured-crossing" };
+  const centerline = createCenterline(line.points);
+  if (!centerline) return { lineId: line.id, reason: "invalid-geometry" };
+  if (centerline.length < MIN_RUN_LENGTH) return { lineId: line.id, reason: "too-short" };
+  if (centerline.length > MAX_RUN_LENGTH) return { lineId: line.id, reason: "too-long" };
+  if (centerline.maxTurn > MAX_GENTLE_TURN_RADIANS) return { lineId: line.id, reason: "sharp-turn" };
+  if (!Number.isFinite(line.width) || line.width < 0.55 || line.width > 8) return { lineId: line.id, reason: "invalid-width" };
+
+  const first = centerline.points[0]!;
+  const last = centerline.points[centerline.points.length - 1]!;
+  const startY = terrain.sampleHeight(first[0], first[1]);
+  const endY = terrain.sampleHeight(last[0], last[1]);
+  const signedRise = endY - startY;
+  const totalRise = Math.abs(signedRise);
+  const countChoice = chooseStepCount(centerline.length, totalRise, circulation.stairs?.stepCount);
+  const stepCount = countChoice.count;
+  const treadDepth = centerline.length / stepCount;
+  const forwardAscends = signedRise >= 0;
+  const lowEnd = Math.abs(signedRise) < 1e-8 ? "level" : signedRise > 0 ? "start" : "end";
+  const halfWidth = line.width / 2;
+  const integratedRamp = circulation.stairs?.ramp === "yes" && line.width >= 1.35;
+  const rampWidth = integratedRamp ? Math.min(INTEGRATED_RAMP_WIDTH, line.width * 0.32) : 0;
+  const treadWidth = line.width - rampWidth;
+  const treadOffsetStart = -halfWidth;
+  const treadOffsetEnd = halfWidth - rampWidth;
+  const treads: MeasuredStairTread[] = [];
+
+  for (let index = 0; index < stepCount; index += 1) {
+    let stationStart: number;
+    let stationEnd: number;
+    let lowerY: number;
+    let topY: number;
+    if (forwardAscends) {
+      stationStart = index * treadDepth;
+      stationEnd = (index + 1) * treadDepth;
+      lowerY = startY + (signedRise * index) / stepCount;
+      topY = startY + (signedRise * (index + 1)) / stepCount;
+    } else {
+      stationStart = centerline.length - (index + 1) * treadDepth;
+      stationEnd = centerline.length - index * treadDepth;
+      lowerY = endY + (totalRise * index) / stepCount;
+      topY = endY + (totalRise * (index + 1)) / stepCount;
+    }
+    const riserStation = forwardAscends ? stationStart : stationEnd;
+    const riserFrame = frameAt(centerline, riserStation);
+    const points = stripCorners(centerline, stationStart, stationEnd, treadOffsetStart, treadOffsetEnd);
+    const [centerX, centerZ] = polygonCentroid(points);
+    const downhillSign = forwardAscends ? -1 : 1;
+    treads.push({
+      index,
+      points,
+      centerX,
+      centerZ,
+      stationStart,
+      stationEnd,
+      riserStation,
+      lowerY,
+      topY,
+      downhillX: riserFrame.dx * downhillSign,
+      downhillZ: riserFrame.dz * downhillSign,
+    });
+  }
+
+  const rampPieces: MeasuredStairRampPiece[] = [];
+  if (integratedRamp) {
+    const rampOffsetStart = treadOffsetEnd;
+    const rampOffsetEnd = halfWidth;
+    for (let segment = 0; segment < centerline.points.length - 1; segment += 1) {
+      const segmentStart = centerline.cumulative[segment]!;
+      const segmentEnd = centerline.cumulative[segment + 1]!;
+      const divisions = Math.max(1, Math.ceil((segmentEnd - segmentStart) / RAMP_PIECE_LENGTH));
+      for (let division = 0; division < divisions; division += 1) {
+        const s0 = segmentStart + ((segmentEnd - segmentStart) * division) / divisions;
+        const s1 = segmentStart + ((segmentEnd - segmentStart) * (division + 1)) / divisions;
+        const points = stripCorners(centerline, s0, s1, rampOffsetStart, rampOffsetEnd);
+        const a = frameAt(centerline, s0);
+        const b = frameAt(centerline, s1);
+        const axisX = b.x - a.x;
+        const axisZ = b.z - a.z;
+        const axisLength = Math.hypot(axisX, axisZ);
+        if (axisLength < 1e-6) continue;
+        const [centerX, centerZ] = polygonCentroid(points);
+        rampPieces.push({
+          points,
+          centerX,
+          centerZ,
+          startCenterX: a.x,
+          startCenterZ: a.z,
+          axisX,
+          axisZ,
+          axisLength,
+          startY: startY + signedRise * (s0 / centerline.length),
+          endY: startY + signedRise * (s1 / centerline.length),
+        });
+      }
+    }
+  }
+
+  return {
+    lineId: line.id,
+    centerline: centerline.points,
+    width: line.width,
+    treadWidth,
+    rampWidth,
+    length: centerline.length,
+    startY,
+    endY,
+    signedRise,
+    totalRise,
+    forwardAscends,
+    lowEnd,
+    stepCount,
+    semanticStepCount: circulation.stairs?.stepCount,
+    stepCountAdjusted: countChoice.adjusted,
+    stepCountSource: countChoice.source,
+    riserHeight: totalRise / stepCount,
+    treadDepth,
+    semanticIncline: circulation.stairs?.incline,
+    ...inclineDiagnostics(circulation.stairs?.incline, signedRise, centerline.length),
+    surface: circulation.surface,
+    covered: circulation.covered,
+    layer: circulation.layer,
+    explicitWidth: circulation.explicitWidth,
+    handrail: circulation.stairs?.handrail,
+    ramp: circulation.stairs?.ramp,
+    rampSideConfidence: integratedRamp ? "unencoded-side-assumed" : undefined,
+    treads,
+    rampPieces,
+  };
+}
+
+function authoredLawnStairIds(world: WorldSnapshot, terrain: TerrainSampler): Set<string> {
+  const ids = new Set<string>();
+  const axis = lawnAxis(world);
+  const section = buildLawnSection(world, terrain);
+  if (!axis || !section) return ids;
+  const lineById = new Map(world.lines.map((line) => [line.id, line]));
+  for (const edge of section.terraceEdges) {
+    for (const gap of edge.gaps) {
+      if (lineById.get(gap.sourceId)?.circulation?.feature === "steps") ids.add(gap.sourceId);
+    }
+  }
+  const stairMinT = ROTUNDA_STAIR.startT - 0.35;
+  const stairMaxT = ROTUNDA_STAIR.startT + ROTUNDA_STAIR.depth + 0.35;
+  const stairHalfWidth = ROTUNDA_STAIR.width / 2 + 0.45;
+  for (const line of world.lines) {
+    if (line.circulation?.feature !== "steps" || ids.has(line.id)) continue;
+    let overlaps = false;
+    for (const point of line.points) {
+      const coords = axisCoords(axis, point[0], point[1]);
+      if (coords.t >= stairMinT && coords.t <= stairMaxT && Math.abs(coords.l) <= stairHalfWidth) {
+        overlaps = true;
+        break;
+      }
+    }
+    if (overlaps) ids.add(line.id);
+  }
+  return ids;
+}
+
+export function collectMeasuredStairRuns(world: WorldSnapshot, terrain: TerrainSampler): MeasuredStairCollection {
+  const authored = authoredLawnStairIds(world, terrain);
+  const runs: MeasuredStairRun[] = [];
+  const rejections: MeasuredStairRejection[] = [];
+  for (const line of world.lines) {
+    if (authored.has(line.id)) {
+      rejections.push({ lineId: line.id, reason: "authored-lawn-stair" });
+      continue;
+    }
+    const measured = measureStairLine(line, terrain);
+    if (!measured) continue;
+    if ("reason" in measured) rejections.push(measured);
+    else runs.push(measured);
+  }
+  return {
+    runs,
+    byLineId: new Map(runs.map((run) => [run.lineId, run])),
+    rejections,
+  };
+}
+
+export function sampleMeasuredStairRampHeight(piece: MeasuredStairRampPiece, x: number, z: number): number {
+  const lengthSquared = Math.max(1e-8, piece.axisLength * piece.axisLength);
+  const t = Math.max(0, Math.min(1, ((x - piece.startCenterX) * piece.axisX + (z - piece.startCenterZ) * piece.axisZ) / lengthSquared));
+  return piece.startY + (piece.endY - piece.startY) * t;
+}
+
+function surfaceColor(surface: WorldLineSurface | undefined): number {
+  switch (surface) {
+    case "concrete":
+      return CONCRETE;
+    case "paving-stones":
+    case "paved":
+      return PLAZA;
+    case "brick":
+      return BRICK;
+    case "wood":
+      return WOOD_AREA;
+    case "metal":
+      return STONE;
+    default:
+      return PATH;
+  }
+}
+
+function pushColoredQuad(
+  sinkFor: SinkResolver,
+  cx: number,
+  cz: number,
+  a: readonly number[],
+  b: readonly number[],
+  c: readonly number[],
+  d: readonly number[],
+  normal: readonly [number, number, number],
+  hex: number,
+  tint: number,
+): void {
+  const [r, g, bl] = colorRGB(hex);
+  pushQuad(
+    sinkFor(cx, cz),
+    a[0]!, a[1]!, a[2]!,
+    b[0]!, b[1]!, b[2]!,
+    c[0]!, c[1]!, c[2]!,
+    d[0]!, d[1]!, d[2]!,
+    normal[0], normal[1], normal[2],
+    r * tint,
+    g * tint,
+    bl * tint,
+  );
+}
+
+function pushStringers(run: MeasuredStairRun, centerline: Centerline, hex: number, sinkFor: SinkResolver): void {
+  const halfWidth = run.width / 2 + 0.035;
+  const halfRiser = Math.min(0.09, run.riserHeight * 0.5);
+  for (let segment = 0; segment < centerline.points.length - 1; segment += 1) {
+    const s0 = centerline.cumulative[segment]!;
+    const s1 = centerline.cumulative[segment + 1]!;
+    const f0 = frameAt(centerline, s0);
+    const f1 = frameAt(centerline, s1);
+    const y0 = run.startY + run.signedRise * (s0 / centerline.length) - halfRiser;
+    const y1 = run.startY + run.signedRise * (s1 / centerline.length) - halfRiser;
+    for (const side of [-1, 1] as const) {
+      const offset = halfWidth * side;
+      const ax = f0.x + f0.nx * offset;
+      const az = f0.z + f0.nz * offset;
+      const bx = f1.x + f1.nx * offset;
+      const bz = f1.z + f1.nz * offset;
+      const outwardX = ((f0.nx + f1.nx) * 0.5) * side;
+      const outwardZ = ((f0.nz + f1.nz) * 0.5) * side;
+      pushColoredQuad(
+        sinkFor,
+        (ax + bx) / 2,
+        (az + bz) / 2,
+        [ax, y0 - STRINGER_DEPTH, az],
+        [bx, y1 - STRINGER_DEPTH, bz],
+        [bx, y1, bz],
+        [ax, y0, az],
+        [outwardX, 0, outwardZ],
+        hex,
+        0.64,
+      );
+    }
+  }
+}
+
+/** Emits absolute-elevation stair geometry. Callers must not terrain-displace these vertices again. */
+export function pushMeasuredStairRun(run: MeasuredStairRun, sinkFor: SinkResolver): void {
+  const color = surfaceColor(run.surface);
+  const centerline = createCenterline(run.centerline);
+  if (!centerline) return;
+  const halfWidth = run.width / 2;
+  const treadOffsetStart = -halfWidth;
+  const treadOffsetEnd = halfWidth - run.rampWidth;
+
+  for (const tread of run.treads) {
+    const top = stripCorners(centerline, tread.stationStart, tread.stationEnd, treadOffsetStart, treadOffsetEnd);
+    const tint = tread.index % 2 === 0 ? 0.985 : 1.0;
+    pushColoredQuad(
+      sinkFor,
+      tread.centerX,
+      tread.centerZ,
+      [top[0]![0], tread.topY, top[0]![1]],
+      [top[1]![0], tread.topY, top[1]![1]],
+      [top[2]![0], tread.topY, top[2]![1]],
+      [top[3]![0], tread.topY, top[3]![1]],
+      [0, 1, 0],
+      color,
+      tint,
+    );
+
+    if (tread.topY - tread.lowerY > 1e-5) {
+      const frame = frameAt(centerline, tread.riserStation);
+      const ax = frame.x + frame.nx * treadOffsetStart;
+      const az = frame.z + frame.nz * treadOffsetStart;
+      const bx = frame.x + frame.nx * treadOffsetEnd;
+      const bz = frame.z + frame.nz * treadOffsetEnd;
+      pushColoredQuad(
+        sinkFor,
+        frame.x,
+        frame.z,
+        [ax, tread.lowerY, az],
+        [bx, tread.lowerY, bz],
+        [bx, tread.topY, bz],
+        [ax, tread.topY, az],
+        [tread.downhillX, 0, tread.downhillZ],
+        color,
+        0.72,
+      );
+    }
+  }
+
+  for (const piece of run.rampPieces) {
+    const ux = piece.axisX / piece.axisLength;
+    const uz = piece.axisZ / piece.axisLength;
+    const slope = (piece.endY - piece.startY) / piece.axisLength;
+    const inv = 1 / Math.hypot(1, slope);
+    pushColoredQuad(
+      sinkFor,
+      piece.centerX,
+      piece.centerZ,
+      [piece.points[0]![0], piece.startY, piece.points[0]![1]],
+      [piece.points[1]![0], piece.endY, piece.points[1]![1]],
+      [piece.points[2]![0], piece.endY, piece.points[2]![1]],
+      [piece.points[3]![0], piece.startY, piece.points[3]![1]],
+      [-ux * slope * inv, inv, -uz * slope * inv],
+      color,
+      1.025,
+    );
+  }
+
+  pushStringers(run, centerline, color, sinkFor);
+}
