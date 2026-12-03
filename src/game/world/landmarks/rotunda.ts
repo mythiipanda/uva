@@ -7,6 +7,7 @@ import {
   COLUMN_WHITE,
   GLASS,
   LAMP_DARK,
+  ROOF_SLATE,
   STONE,
   TRIM_WHITE,
 } from "../../materials/palette";
@@ -24,6 +25,65 @@ import {
   pushSteps,
   pushVerticalDisc,
 } from "./classical";
+
+export const ROTUNDA_MEASURED_HEIGHT_EVIDENCE = {
+  source: ".artifacts/lidar-object-measurements.v1.json",
+  packedHeightMeters: 15.1,
+  roofMassingMeters: 20.1,
+  peakMeters: 24.27,
+  q98Meters: 24.265,
+  plausibilityBandMeters: [22, 26],
+  confidenceClass: "complex",
+} as const;
+
+export const ROTUNDA_ARCHITECTURAL_HEIGHT_EVIDENCE = {
+  source: "UVA Rotunda Historic Structure Report Update, 2022",
+  wallBeforeDomeMeters: 17.786,
+  domeRiseMeters: 5.791,
+  porticoColumnShaftMeters: 7.163,
+} as const;
+
+const podiumTerraceY = 2.1;
+const porticoColumnHeight = 8.7;
+const entablatureBaseY = podiumTerraceY + porticoColumnHeight;
+const entablatureTopY = 13.05;
+const domeSpringingY = ROTUNDA_ARCHITECTURAL_HEIGHT_EVIDENCE.wallBeforeDomeMeters;
+const domeCrownY = domeSpringingY + ROTUNDA_ARCHITECTURAL_HEIGHT_EVIDENCE.domeRiseMeters;
+
+export const ROTUNDA_VERTICAL_PROPORTIONS = {
+  podium: {
+    terraceY: podiumTerraceY,
+    stepCount: 10,
+  },
+  drum: {
+    radius: 10.8,
+    orderTopY: entablatureTopY,
+  },
+  portico: {
+    columnHeight: porticoColumnHeight,
+    entablatureBaseY,
+    entablatureTopY,
+    pedimentApexY: 16.85,
+    southDepth: 6.2,
+    northDepth: 3.15,
+  },
+  dome: {
+    radius: 10.62,
+    springingY: domeSpringingY,
+    crownY: domeCrownY,
+  },
+  cap: {
+    peakY: ROTUNDA_MEASURED_HEIGHT_EVIDENCE.peakMeters,
+  },
+  rearMassing: {
+    wallY: 6.25,
+    roofY: 6.7,
+    wingCenterX: 13.6,
+    wingWidth: 10,
+    wingCenterZ: -15.2,
+    wingDepth: 13.6,
+  },
+} as const;
 
 function tangentialBox(
   sink: ReturnType<typeof createSink>,
@@ -131,9 +191,10 @@ export function buildRotundaLandmark(
   const yaw = axis ? axisYaw(axis) : 0;
   const sink = createSink();
 
-  const terraceY = 1.9;
-  const drumR = 10.8;
-  const drumTop = 11.05;
+  const proportions = ROTUNDA_VERTICAL_PROPORTIONS;
+  const terraceY = proportions.podium.terraceY;
+  const drumR = proportions.drum.radius;
+  const drumOrderTopY = proportions.drum.orderTopY;
 
   // Raised circular terrace and brick basement story, with the arched white-
   // framed openings that read strongly from the Lawn and the southeast approach.
@@ -143,16 +204,16 @@ export function buildRotundaLandmark(
   for (let i = 0; i < 12; i += 1) {
     const angle = -Math.PI * 0.82 + (i / 11) * Math.PI * 1.64;
     if (Math.abs(angle) < 0.32) continue;
-    archPanel(sink, angle, 12.99, 0.82, 1.34, 0.9);
+    archPanel(sink, angle, 12.99, 0.86, 1.34, 1.05);
   }
   balustradeRing(sink, 12.72, terraceY + 0.03);
 
   // Two-story brick drum. Taller lower windows and smaller upper windows keep
   // the brick cylinder legible behind the portico instead of reading as a white wedding cake.
-  pushPrism(sink, 0, 0, drumR + 0.12, drumR, terraceY, drumTop, 32, BRICK, false, true);
+  pushPrism(sink, 0, 0, drumR + 0.12, drumR, terraceY, drumOrderTopY, 32, BRICK, false, true);
   for (let row = 0; row < 2; row += 1) {
-    const centerY = row === 0 ? 4.75 : 8.0;
-    const height = row === 0 ? 2.15 : 1.65;
+    const centerY = row === 0 ? 5.0 : 9.65;
+    const height = row === 0 ? 2.1 : 1.9;
     for (let i = 0; i < 16; i += 1) {
       const angle = (i / 16) * Math.PI * 2;
       const wrapped = Math.atan2(Math.sin(angle), Math.cos(angle));
@@ -163,45 +224,93 @@ export function buildRotundaLandmark(
     }
   }
 
-  // Layered circular entablature, then the shorter brick attic drum that the
-  // shallow dome actually springs from.
-  pushPrism(sink, 0, 0, 11.22, 11.22, drumTop - 0.15, drumTop + 0.22, 32, TRIM_WHITE, false, true);
-  pushPrism(sink, 0, 0, 11.48, 11.48, drumTop + 0.2, drumTop + 0.48, 32, COLUMN_WHITE, false, true);
-  pushPrism(sink, 0, 0, 10.78, 10.72, drumTop + 0.48, 14.42, 32, BRICK, false, true);
-  pushPrism(sink, 0, 0, 10.98, 10.98, 14.35, 14.68, 32, TRIM_WHITE, false, true);
-  pushPrism(sink, 0, 0, 11.18, 11.18, 14.66, 14.9, 32, COLUMN_WHITE, false, true);
-  pushDome(sink, 0, 0, 10.62, 14.88, 5.65, 36, 10, COLUMN_WHITE);
-  pushPrism(sink, 0, 0, 1.28, 1.44, 20.35, 20.85, 16, COLUMN_WHITE, true, true);
-  pushPrism(sink, 0, 0, 0.95, 0.12, 20.82, 21.35, 16, COLUMN_WHITE, true, true);
+  // The portico entablature continues around the drum, followed by the tall
+  // brick attic documented in Jefferson's wall height. The shallow dome is a
+  // cap over that wall, not a second building stacked above the portico.
+  const domeSpringingY = proportions.dome.springingY;
+  const domeCrownY = proportions.dome.crownY;
+  pushPrism(sink, 0, 0, 11.22, 11.22, drumOrderTopY - 0.15, drumOrderTopY + 0.22, 32, TRIM_WHITE, false, true);
+  pushPrism(sink, 0, 0, 11.48, 11.48, drumOrderTopY + 0.2, drumOrderTopY + 0.48, 32, COLUMN_WHITE, false, true);
+  pushPrism(sink, 0, 0, 10.78, 10.72, drumOrderTopY + 0.48, domeSpringingY - 0.2, 32, BRICK, false, true);
+  pushPrism(sink, 0, 0, 10.98, 10.98, domeSpringingY - 0.22, domeSpringingY, 32, TRIM_WHITE, false, true);
+  pushPrism(sink, 0, 0, 11.18, 11.18, domeSpringingY - 0.02, domeSpringingY + 0.14, 32, COLUMN_WHITE, false, true);
+  pushDome(sink, 0, 0, proportions.dome.radius, domeSpringingY, domeCrownY - domeSpringingY, 36, 12, COLUMN_WHITE);
+
+  const capBaseY = domeCrownY - 0.04;
+  pushPrism(sink, 0, 0, 1.34, 1.46, capBaseY, capBaseY + 0.18, 16, COLUMN_WHITE, true, true);
+  pushPrism(sink, 0, 0, 1.08, 1.18, capBaseY + 0.16, capBaseY + 0.4, 16, COLUMN_WHITE, false, true);
+  pushDome(sink, 0, 0, 1.06, capBaseY + 0.38, 0.24, 16, 4, COLUMN_WHITE);
+  pushPrism(sink, 0, 0, 0.12, 0.04, capBaseY + 0.58, proportions.cap.peakY, 8, COLUMN_WHITE, true, true);
+
+  const rear = proportions.rearMassing;
+  for (const side of [-1, 1]) {
+    const x = side * rear.wingCenterX;
+    pushBox(sink, x, rear.wingCenterZ, rear.wingWidth, rear.wingDepth, 0, rear.wallY, BRICK);
+    pushBox(sink, x, rear.wingCenterZ, rear.wingWidth + 0.35, rear.wingDepth + 0.22, rear.wallY, rear.wallY + 0.18, TRIM_WHITE);
+    pushBox(sink, x, rear.wingCenterZ, rear.wingWidth + 0.1, rear.wingDepth, rear.wallY + 0.18, rear.roofY, ROOF_SLATE);
+  }
+
+  // McKim, Mead and White's north portico uses the same order as the south
+  // front but is only one bay deep, preserving the south portico's primacy.
+  const northZ = -12.0;
+  const northDepth = proportions.portico.northDepth;
+  const northFrontZ = northZ - northDepth / 2;
+  pushBox(sink, 0, northZ, 17.1, northDepth, terraceY - 0.18, terraceY + 0.02, STONE);
+  const northColumnXs = [-6.55, -3.93, -1.31, 1.31, 3.93, 6.55];
+  for (const x of northColumnXs) {
+    pushClassicalColumn(sink, x, northZ - 0.72, terraceY, proportions.portico.columnHeight, 0.43, COLUMN_WHITE, { sides: 10, simple: true });
+  }
+  for (const x of [-6.55, 6.55]) {
+    pushBox(sink, x, northZ + northDepth / 2 - 0.18, 0.78, 0.32, terraceY, proportions.portico.entablatureBaseY, COLUMN_WHITE);
+  }
+  pushBox(sink, 0, northZ, 16.4, northDepth - 0.45, proportions.portico.entablatureBaseY - 0.3, proportions.portico.entablatureBaseY, TRIM_WHITE, true);
+  pushBox(sink, 0, northZ, 17.0, northDepth - 0.15, proportions.portico.entablatureBaseY, proportions.portico.entablatureBaseY + 0.52, COLUMN_WHITE);
+  pushBox(sink, 0, northZ, 17.18, northDepth, proportions.portico.entablatureBaseY + 0.5, proportions.portico.entablatureBaseY + 1.46, TRIM_WHITE);
+  pushBox(sink, 0, northZ, 17.35, northDepth + 0.15, proportions.portico.entablatureBaseY + 1.42, proportions.portico.entablatureTopY, COLUMN_WHITE);
+  for (let i = 0; i < 27; i += 1) {
+    pushBox(sink, -7.28 + i * 0.56, northFrontZ - 0.02, 0.24, 0.16, proportions.portico.entablatureBaseY + 1.14, proportions.portico.entablatureBaseY + 1.42, COLUMN_WHITE);
+  }
+  pushPediment(sink, 0, northZ, 16.7, northDepth - 0.2, proportions.portico.entablatureTopY, proportions.portico.pedimentApexY, COLUMN_WHITE, 0.18);
+  const northStepCount = 9;
+  const northStepDepth = 4.9 / northStepCount;
+  for (let i = 0; i < northStepCount; i += 1) {
+    const stepY = Math.max(0.08, terraceY - (i / northStepCount) * terraceY);
+    pushBox(sink, 0, northFrontZ - northStepDepth * (i + 0.5), 15.4 + i * 0.32, northStepDepth + 0.04, 0, stepY, STONE);
+  }
 
   // Deep hexastyle south portico. Side return columns and a continuous ceiling
   // make the portico read as a room-depth shadow rather than a flat colonnade decal.
   const porticoZ = 12.55;
   pushBox(sink, 0, porticoZ + 0.25, 17.1, 6.2, terraceY - 0.18, terraceY + 0.02, STONE);
   const columnXs = [-6.55, -3.93, -1.31, 1.31, 3.93, 6.55];
+  const columnHeight = proportions.portico.columnHeight;
   for (const x of columnXs) {
-    pushClassicalColumn(sink, x, porticoZ + 1.0, terraceY, 8.35, 0.43, COLUMN_WHITE, { sides: 16 });
+    pushClassicalColumn(sink, x, porticoZ + 1.0, terraceY, columnHeight, 0.43, COLUMN_WHITE, { sides: 16 });
   }
   for (const x of [-6.55, 6.55]) {
-    pushClassicalColumn(sink, x, porticoZ - 1.55, terraceY, 8.35, 0.4, COLUMN_WHITE, { sides: 14 });
+    pushClassicalColumn(sink, x, porticoZ - 1.55, terraceY, columnHeight, 0.4, COLUMN_WHITE, { sides: 14 });
   }
-  pushBox(sink, 0, porticoZ - 0.05, 16.4, 5.7, terraceY + 8.02, terraceY + 8.42, TRIM_WHITE, true);
-  pushBox(sink, 0, porticoZ - 0.02, 17.0, 6.05, terraceY + 8.4, terraceY + 8.82, COLUMN_WHITE);
-  pushBox(sink, 0, porticoZ + 0.04, 17.35, 6.35, terraceY + 8.8, terraceY + 9.18, TRIM_WHITE);
+  const entablatureBaseY = proportions.portico.entablatureBaseY;
+  const entablatureTopY = proportions.portico.entablatureTopY;
+  pushBox(sink, 0, porticoZ - 0.05, 16.4, 5.7, entablatureBaseY - 0.3, entablatureBaseY, TRIM_WHITE, true);
+  pushBox(sink, 0, porticoZ - 0.02, 17.0, 6.05, entablatureBaseY, entablatureBaseY + 0.52, COLUMN_WHITE);
+  pushBox(sink, 0, porticoZ + 0.01, 17.18, 6.2, entablatureBaseY + 0.5, entablatureBaseY + 1.46, TRIM_WHITE);
+  pushBox(sink, 0, porticoZ + 0.04, 17.35, 6.35, entablatureBaseY + 1.42, entablatureTopY, COLUMN_WHITE);
   for (let i = 0; i < 27; i += 1) {
-    pushBox(sink, -7.28 + i * 0.56, porticoZ + 3.09, 0.24, 0.16, terraceY + 8.62, terraceY + 8.84, COLUMN_WHITE);
+    pushBox(sink, -7.28 + i * 0.56, porticoZ + 3.09, 0.24, 0.16, entablatureBaseY + 1.14, entablatureBaseY + 1.42, COLUMN_WHITE);
   }
-  pushPediment(sink, 0, porticoZ + 0.03, 16.7, 5.8, terraceY + 9.18, terraceY + 12.1, COLUMN_WHITE, 0.18);
+  pushPediment(sink, 0, porticoZ + 0.03, 16.7, 5.8, entablatureTopY, proportions.portico.pedimentApexY, COLUMN_WHITE, 0.18);
 
   // Clock and hands sit proud of the pediment face; this tiny high-contrast
   // circle is one of the Rotunda's strongest walking-scale cues.
   const clockZ = porticoZ + 2.96;
-  pushVerticalDisc(sink, 0, terraceY + 10.45, clockZ + 0.03, 0.72, 16, TRIM_WHITE);
-  pushVerticalDisc(sink, 0, terraceY + 10.45, clockZ + 0.085, 0.54, 16, LAMP_DARK);
-  pushBeamBetween(sink, [0, terraceY + 10.45, clockZ + 0.12], [0.22, terraceY + 10.66, clockZ + 0.12], 0.045, TRIM_WHITE);
-  pushBeamBetween(sink, [0, terraceY + 10.45, clockZ + 0.12], [-0.1, terraceY + 10.26, clockZ + 0.12], 0.04, TRIM_WHITE);
+  const clockY = entablatureTopY + (proportions.portico.pedimentApexY - entablatureTopY) * 0.42;
+  pushVerticalDisc(sink, 0, clockY, clockZ + 0.03, 0.72, 16, TRIM_WHITE);
+  pushVerticalDisc(sink, 0, clockY, clockZ + 0.085, 0.54, 16, LAMP_DARK);
+  pushBeamBetween(sink, [0, clockY, clockZ + 0.12], [0.22, clockY + 0.21, clockZ + 0.12], 0.045, TRIM_WHITE);
+  pushBeamBetween(sink, [0, clockY, clockZ + 0.12], [-0.1, clockY - 0.19, clockZ + 0.12], 0.04, TRIM_WHITE);
 
-  // Recessed door, fanlight, flanking windows, and a broad seven-step run.
+  // Recessed door, fanlight, flanking windows, and the broad stair run.
   pushBox(sink, 0, drumR + 0.06, 4.25, 0.18, terraceY, terraceY + 4.65, LAMP_DARK);
   pushBox(sink, 0, drumR + 0.16, 3.15, 0.12, terraceY + 0.12, terraceY + 3.95, BRONZE);
   pushBox(sink, 0, drumR + 0.22, 0.09, 0.1, terraceY + 0.2, terraceY + 3.82, TRIM_WHITE);
@@ -213,7 +322,7 @@ export function buildRotundaLandmark(
     pushBox(sink, x, drumR + 0.08, 1.24, 0.14, terraceY + 1.0, terraceY + 3.4, TRIM_WHITE);
     pushBox(sink, x, drumR + 0.16, 0.94, 0.12, terraceY + 1.16, terraceY + 3.24, GLASS);
   }
-  pushSteps(sink, 0, porticoZ + 3.05, 15.4, 6.4, 7, terraceY, STONE);
+  pushSteps(sink, 0, porticoZ + 3.05, 15.4, 6.4, proportions.podium.stepCount, terraceY, STONE);
 
   // Jefferson statue preserved as part of the same vertex-colored draw. Its
   // silhouette is intentionally restrained: plinth, standing figure, head and outheld arm.
