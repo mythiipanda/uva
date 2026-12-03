@@ -130,7 +130,11 @@ vec3 outgoingLight = uvaStylized + totalEmissiveRadiance;
 
 const SURFACE_DETAIL_COLOR = /* glsl */ `
 #include <color_fragment>
+#if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )
 vec3 uvaInputColor = vColor.rgb;
+#else
+vec3 uvaInputColor = vec3(1.0);
+#endif
 float uvaFacadeLane = 0.0;
 vec2 uvaFacadeUv = vec2(0.0);
 float uvaOpeningIndex = 0.0;
@@ -198,7 +202,6 @@ if (uvaSurfaceDetail > 0.001) {
   float uvaMicroDetailFade = 1.0 - smoothstep(24.0, 72.0, uvaCameraDistance);
   float uvaNearDetailFade = 1.0 - smoothstep(70.0, 220.0, uvaCameraDistance);
   float uvaMidDetailFade = 1.0 - smoothstep(190.0, 540.0, uvaCameraDistance);
-  }
   float uvaMacroNoise = mix(0.5, uvaDetailMacro, uvaHighDetail);
   float uvaMacroCentered = (uvaMacroNoise - 0.5) * uvaMacroFade;
   float uvaMiddleCentered = (uvaDetailMiddle - 0.5) * uvaMidFade;

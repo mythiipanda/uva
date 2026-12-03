@@ -77,6 +77,7 @@ describe("createWorldRuntime", () => {
       season: "winter",
       timeOfDay: 22,
       chunkSize: 128,
+      measuredCanopyPilot: false,
     });
     expect(mocks.createCollisionSystem.mock.calls[0]).toEqual([data.world]);
     expect(add).toHaveBeenCalledWith(group);
