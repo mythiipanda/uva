@@ -6,13 +6,13 @@ import {
   GLASS,
   ROOF_DARK,
   ROOF_SLATE,
-  STONE,
   TRIM_WHITE,
 } from "../../materials/palette";
 import type { WorldMaterials } from "../../render/materials";
 import { buildGeometry, colorRGB, createSink, pushQuad, pushTri, type GeometrySink } from "../../render/merge";
+import { entranceCirculationScore } from "../entrance-evidence";
 import { pushExtrudedWalls, pushPolygonCap } from "../extrude";
-import { ensureCCW, polygonDistance, ringDistance, signedArea } from "../geo";
+import { ensureCCW, ringDistance } from "../geo";
 import { measureTerrainPad, type TerrainSampler } from "../terrain-sampler";
 import { pushOrientedBox, pushPrism } from "./classical";
 
@@ -24,7 +24,6 @@ const WING_HEIGHT = 10.15;
 const CORE_RISE = 2.2;
 const WING_RISE = 1.45;
 const PORTLAND_STONE = 0xb7b0a4;
-const STONE_SHADOW = 0x79736a;
 const NEWCOMB_GLASS = 0x5f7f8f;
 const NEWCOMB_GLASS_DARK = 0x314c5a;
 const ROOF_MEMBRANE = 0x3c4148;
@@ -74,38 +73,6 @@ function fallbackFootprint(cx: number, cz: number): Vec2[] {
     [cx + 44, cz + 20],
     [cx - 44, cz + 20],
   ];
-}
-
-function distancePointToSegment(px: number, pz: number, a: Vec2, b: Vec2): number {
-  const dx = b[0] - a[0];
-  const dz = b[1] - a[1];
-  const length2 = dx * dx + dz * dz;
-  const t = length2 > 0 ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (pz - a[1]) * dz) / length2)) : 0;
-  const x = a[0] + dx * t;
-  const z = a[1] + dz * t;
-  return Math.hypot(px - x, pz - z);
-}
-
-function entranceCirculationScore(world: WorldSnapshot, x: number, z: number): number {
-  let pathScore = 0;
-  for (const line of world.lines) {
-    if (line.kind !== "path" && line.kind !== "road") continue;
-    let nearest = Infinity;
-    let length = 0;
-    for (let i = 0; i + 1 < line.points.length; i += 1) {
-      nearest = Math.min(nearest, distancePointToSegment(x, z, line.points[i]!, line.points[i + 1]!));
-      length += Math.hypot(line.points[i + 1]![0] - line.points[i]![0], line.points[i + 1]![1] - line.points[i]![1]);
-    }
-    if (nearest < 10) pathScore += ((10 - nearest) * line.width * Math.min(length, 60)) / 10;
-  }
-
-  let plazaScore = 0;
-  for (const area of world.areas) {
-    if (area.kind !== "plaza") continue;
-    const distance = polygonDistance(x, z, area.outline, area.holes ?? []);
-    if (distance < 25) plazaScore += Math.abs(signedArea(area.outline)) / (1 + distance);
-  }
-  return pathScore + plazaScore;
 }
 
 function derivePlan(localRing: readonly Vec2[], world: WorldSnapshot, cx: number, cz: number): PlanModel {
@@ -168,7 +135,6 @@ function derivePlan(localRing: readonly Vec2[], world: WorldSnapshot, cx: number
   if (frontMeanU < 0) {
     ux = -ux;
     uz = -uz;
-    points = projectRing();
     if (best) best = { ...project(best.x, best.z), score: best.score };
   }
 

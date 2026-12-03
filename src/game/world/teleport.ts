@@ -2,8 +2,9 @@ import type { WorldCollisionSystem } from "./collision";
 import { isUserFacingLandmark } from "./place-presentation";
 import type { Vec2, WorldBuilding, WorldLandmark, WorldSnapshot } from "@/types/world";
 import { DEFAULT_TUNING } from "../player/movement";
+import { entranceCirculationScore } from "./entrance-evidence";
 import { createFrontageIndex } from "./frontage";
-import { closestPointOnSegment, ensureCCW, pointInPolygon, polygonDistance, simplifyRing } from "./geo";
+import { closestPointOnSegment, ensureCCW, pointInPolygon, polygonDistance, ringDistance, simplifyRing } from "./geo";
 import { lawnAxis, pavilionSpecs } from "./lawn";
 import { ATHLETIC_FRONTAGE_HINTS, type AthleticFrontageHint } from "./landmarks/athletic";
 import { BETA_BRIDGE_ROAD_CENTER_OFFSET, betaBridgeLocalToWorld, createBetaBridgeLayout } from "./landmarks/beta-bridge-layout";
@@ -57,6 +58,8 @@ interface EntranceHint {
   distance: number;
   synthetic: boolean;
   priority: number;
+  evidence: number;
+  facadeDistance: number;
 }
 
 interface AreaInfo {
@@ -296,6 +299,14 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
   };
 
   const entrances = world.points.filter((point) => point.kind === "entrance");
+  const entranceEvidenceCache = new Map<string, number>();
+  const entranceEvidenceFor = (entrance: (typeof entrances)[number]): number => {
+    const cached = entranceEvidenceCache.get(entrance.id);
+    if (cached !== undefined) return cached;
+    const evidence = entranceCirculationScore(world, entrance.position[0], entrance.position[1]);
+    entranceEvidenceCache.set(entrance.id, evidence);
+    return evidence;
+  };
   const areas: AreaInfo[] = world.areas.map((area) => ({
     outline: area.outline,
     holes: area.holes ?? [],
@@ -446,7 +457,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
 
   const betaLayout = world.landmarks.some((landmark) => landmark.id === "beta-bridge") ? createBetaBridgeLayout(terrain) : null;
 
-  const entranceHints = (targetX: number, targetZ: number, landmarkId: string, searchRadius = 60): EntranceHint[] => {
+  const entranceHints = (targetX: number, targetZ: number, landmarkId: string, targetMassing: TargetMassing | null, searchRadius = 60): EntranceHint[] => {
     const hints: EntranceHint[] = [];
     for (const entrance of entrances) {
       const ex = entrance.position[0];
@@ -455,7 +466,10 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
       const dz = ez - targetZ;
       const distance = Math.hypot(dx, dz);
       if (distance > searchRadius) continue;
-      hints.push({ x: ex, z: ez, angle: Math.atan2(dz, dx), distance, synthetic: false, priority: 5 });
+      const facadeDistance = targetMassing
+        ? Math.min(...targetMassing.shapes.map((shape) => ringDistance(ex, ez, shape.points)))
+        : 0;
+      hints.push({ x: ex, z: ez, angle: Math.atan2(dz, dx), distance, synthetic: false, priority: 5, evidence: entranceEvidenceFor(entrance), facadeDistance });
     }
 
     const athletic = athleticFrontageFor(landmarkId);
@@ -468,6 +482,8 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
         distance: frontage.distance,
         synthetic: true,
         priority: frontagePriority(frontage.kind),
+        evidence: 0,
+        facadeDistance: 0,
       });
     }
 
@@ -485,6 +501,8 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
             distance: Math.hypot(dx, dz),
             synthetic: true,
             priority: 10,
+            evidence: 0,
+            facadeDistance: 0,
           });
         }
       }
@@ -504,6 +522,8 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
         distance,
         synthetic: true,
         priority: 4,
+        evidence: 0,
+        facadeDistance: 0,
       });
     }
     return hints;
@@ -518,14 +538,32 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     if (mapped.length === 0) return null;
     const nearest = Math.min(...mapped.map((hint) => hint.distance));
     const close = mapped.filter((hint) => hint.distance <= nearest + Math.max(12, nearest * 0.35));
+    const attached = close.filter((hint) => hint.facadeDistance <= 3.5);
+    const directional = attached.length > 0 ? attached : close;
+    let strongestEvidence = 0;
+    let secondEvidence = 0;
+    for (const hint of directional) {
+      if (hint.evidence >= strongestEvidence) {
+        secondEvidence = strongestEvidence;
+        strongestEvidence = hint.evidence;
+      } else {
+        secondEvidence = Math.max(secondEvidence, hint.evidence);
+      }
+    }
+    const evidenceDecisive = strongestEvidence >= Math.max(1, secondEvidence * 2);
+    const weightForHint = (hint: EntranceHint): number => (evidenceDecisive ? Math.pow(hint.evidence + 1, 0.75) : 1) / (hint.distance + 8);
+    let strongest = directional[0]!;
+    for (const hint of directional) {
+      if (weightForHint(hint) > weightForHint(strongest)) strongest = hint;
+    }
     let x = 0;
     let z = 0;
-    for (const hint of close) {
-      const weightForHint = 1 / (hint.distance + 8);
-      x += Math.cos(hint.angle) * weightForHint;
-      z += Math.sin(hint.angle) * weightForHint;
+    for (const hint of directional) {
+      const weight = weightForHint(hint);
+      x += Math.cos(hint.angle) * weight;
+      z += Math.sin(hint.angle) * weight;
     }
-    if (Math.hypot(x, z) < 1e-4) return { angle: close[0]!.angle, weight };
+    if (Math.hypot(x, z) < 1e-4) return { angle: strongest.angle, weight };
     return { angle: Math.atan2(z, x), weight };
   };
 
@@ -872,7 +910,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     if (direct && areaPenalty(targetX, targetZ) < 8) return { ...direct, aimX: targetX, aimZ: targetZ };
 
     const entranceSearchRadius = targetMassing?.visual ? clamp(targetMassing.maxRadius + 10, 60, 90) : 60;
-    const hints = entranceHints(targetX, targetZ, landmarkId, entranceSearchRadius);
+    const hints = entranceHints(targetX, targetZ, landmarkId, targetMassing, entranceSearchRadius);
     const primaryDirection = primaryDirectionFor(landmarkId, hints, targetMassing);
     const candidates: Candidate[] = [];
     addFrontageCandidates(landmarkId, candidates, targetMassing);

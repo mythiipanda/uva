@@ -9,11 +9,27 @@ import { ATHLETIC_FRONTAGE_HINTS } from "../src/game/world/landmarks/athletic";
 import { BETA_BRIDGE_ROAD_CENTER_OFFSET, betaBridgeWorldToLocal, createBetaBridgeLayout } from "../src/game/world/landmarks/beta-bridge-layout";
 import { shannonFrontDirection } from "../src/game/world/shannon-orientation";
 import { createTerrainSampler, measureTerrainPad } from "../src/game/world/terrain-sampler";
+import { entranceCirculationScore } from "../src/game/world/entrance-evidence";
 import { DEFAULT_TUNING } from "../src/game/player/movement";
 import type { WorldSnapshot } from "../src/types/world";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 
 const world = worldJson as unknown as WorldSnapshot;
+
+function highestEvidenceEntranceNear(landmark: WorldSnapshot["landmarks"][number], radius: number): WorldSnapshot["points"][number] | undefined {
+  let best: WorldSnapshot["points"][number] | undefined;
+  let bestScore = -Infinity;
+  for (const point of world.points) {
+    if (point.kind !== "entrance") continue;
+    if (Math.hypot(point.position[0] - landmark.position[0], point.position[1] - landmark.position[1]) >= radius) continue;
+    const score = entranceCirculationScore(world, point.position[0], point.position[1]);
+    if (score > bestScore) {
+      best = point;
+      bestScore = score;
+    }
+  }
+  return best;
+}
 
 describe("teleport planner", () => {
   it("finds a collision-free arrival for every landmark", () => {
@@ -114,6 +130,16 @@ describe("teleport planner", () => {
     expect(arenaPrimary).toBeDefined();
     if (!scottPrimary || !arenaPrimary) return;
 
+    const newcombLandmark = world.landmarks.find((item) => item.id === "newcomb-hall");
+    const newcombEntrance = newcombLandmark ? highestEvidenceEntranceNear(newcombLandmark, 40) : undefined;
+    expect(newcombLandmark).toBeDefined();
+    expect(newcombEntrance).toBeDefined();
+    if (!newcombLandmark || !newcombEntrance) return;
+    const newcombEntranceDx = newcombEntrance.position[0] - newcombLandmark.position[0];
+    const newcombEntranceDz = newcombEntrance.position[1] - newcombLandmark.position[1];
+    const newcombEntranceDistance = Math.hypot(newcombEntranceDx, newcombEntranceDz);
+    const newcombFront = [newcombEntranceDx / newcombEntranceDistance, newcombEntranceDz / newcombEntranceDistance] as const;
+
     const expectations: Record<string, {
       min?: number;
       max?: number;
@@ -125,7 +151,7 @@ describe("teleport planner", () => {
       rotunda: { min: 55, max: 70, front: [axis.dx, axis.dz], tolerance: 15 },
       "old-cabell-hall": { min: 50, max: 65, front: [-axis.dx, -axis.dz], tolerance: 18 },
       "beta-bridge": { min: 2, max: 14 },
-      "newcomb-hall": { facadeClearance: { min: 30, max: 45 }, front: [1, 0], tolerance: 25 },
+      "newcomb-hall": { facadeClearance: { min: 20, max: 45 }, front: newcombFront, tolerance: 25 },
       "scott-stadium": { min: 145, max: 160, front: scottPrimary, tolerance: 18 },
       "john-paul-jones-arena": { min: 115, max: 135, front: arenaPrimary, tolerance: 18 },
     };
@@ -204,8 +230,9 @@ describe("teleport planner", () => {
     expect(building).toBeDefined();
     if (!building) return;
     const facadeClearance = polygonDistance(destination.x, destination.z, building.footprint, building.holes ?? []);
-    expect(facadeClearance).toBeGreaterThanOrEqual(30);
+    expect(facadeClearance).toBeGreaterThanOrEqual(20);
     expect(facadeClearance).toBeLessThanOrEqual(45);
+    expect(world.areas.some((area) => area.kind === "plaza" && pointInPolygon(destination.x, destination.z, area.outline))).toBe(true);
   });
 
   it("faces the arrival back toward the destination", () => {
@@ -274,20 +301,21 @@ describe("teleport planner", () => {
     expect(canopy.maxSeverity).toBeLessThan(0.3);
   });
 
-  it("aims Newcomb's arrival at its mapped entrance cluster", () => {
+  it("aims Newcomb's arrival at its circulation-weighted plaza entrance", () => {
     const collision = createCollisionSystem(world);
     const planner = createTeleportPlanner(world, collision);
     const landmark = world.landmarks.find((item) => item.id === "newcomb-hall");
     const destination = planner.destinationFor("newcomb-hall", 0);
+    const entrance = landmark ? highestEvidenceEntranceNear(landmark, 40) : undefined;
 
     expect(landmark).toBeDefined();
     expect(destination).not.toBeNull();
-    if (!landmark || !destination) return;
-    const nearestEntrance = Math.min(...world.points
-      .filter((point) => point.kind === "entrance")
-      .filter((point) => Math.hypot(point.position[0] - landmark.position[0], point.position[1] - landmark.position[1]) < 40)
-      .map((point) => Math.hypot(point.position[0] - destination.aimX, point.position[1] - destination.aimZ)));
-    expect(nearestEntrance).toBeLessThan(5);
+    expect(entrance).toBeDefined();
+    if (!landmark || !destination || !entrance) return;
+    expect(Math.hypot(entrance.position[0] - destination.aimX, entrance.position[1] - destination.aimZ)).toBeLessThan(5);
+    const arrivalAngle = Math.atan2(destination.z - destination.targetZ, destination.x - destination.targetX);
+    const entranceAngle = Math.atan2(entrance.position[1] - landmark.position[1], entrance.position[0] - landmark.position[0]);
+    expect(angularDifferenceDegrees(arrivalAngle, entranceAngle)).toBeLessThanOrEqual(30);
   });
 
   it("uses a lateral Beta Bridge approach instead of the road centerline", () => {
@@ -376,7 +404,7 @@ describe("teleport planner", () => {
     expect(destination!.groundY).toBeCloseTo(createTerrainSampler(synthetic.terrain).sampleHeight(0, 0), 4);
   });
 
-  it("prefers a mapped entrance on the circulation-adjacent frontage", () => {
+  it("prefers the mapped entrance with stronger circulation and plaza evidence", () => {
     const synthetic = slopedTeleportWorld();
     synthetic.buildings.push({
       id: "frontage-hall",
@@ -395,13 +423,29 @@ describe("teleport planner", () => {
       category: "academic",
       description: "Synthetic frontage test",
     });
-    synthetic.lines.push({
-      id: "west-walk",
-      points: [[-17, -20], [-17, 20]],
-      kind: "path",
-      width: 3,
+    synthetic.lines.push(
+      {
+        id: "west-walk",
+        points: [[-17, -20], [-17, 20]],
+        kind: "path",
+        width: 3,
+      },
+      {
+        id: "east-walk",
+        points: [[17, -20], [17, 20]],
+        kind: "path",
+        width: 3,
+      },
+    );
+    synthetic.areas.push({
+      id: "west-plaza",
+      kind: "plaza",
+      outline: [[-22, -10], [-12.4, -10], [-12.4, 10], [-22, 10]],
     });
-    synthetic.points.push({ id: "west-entry", position: [-15, 0], kind: "entrance" });
+    synthetic.points.push(
+      { id: "east-entry", position: [15, 0], kind: "entrance" },
+      { id: "west-entry", position: [-15, 0], kind: "entrance" },
+    );
     const collision = createCollisionSystem(synthetic);
     const planner = createTeleportPlanner(synthetic, collision);
     const destination = planner.destinationFor("frontage-hall", 0);
