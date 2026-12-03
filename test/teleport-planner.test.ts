@@ -152,6 +152,10 @@ describe("teleport planner", () => {
       "old-cabell-hall": { min: 50, max: 65, front: [-axis.dx, -axis.dz], tolerance: 18 },
       "beta-bridge": { min: 2, max: 18 },
       "newcomb-hall": { facadeClearance: { min: 20, max: 45 }, front: newcombFront, tolerance: 25 },
+      "new-cabell-hall": { min: 45, max: 75, front: [0, 1], tolerance: 25 },
+      "fralin-museum": { min: 35, max: 62, front: [0.9805806757, 0.1961161351], tolerance: 25 },
+      "memorial-gymnasium": { min: 45, max: 75, front: [1, 0], tolerance: 25 },
+      "mcintire-amphitheatre": { min: 25, max: 62, front: [0, -1], tolerance: 28 },
       "scott-stadium": { min: 145, max: 160, front: scottPrimary, tolerance: 18 },
       "john-paul-jones-arena": { min: 115, max: 135, front: arenaPrimary, tolerance: 18 },
     };

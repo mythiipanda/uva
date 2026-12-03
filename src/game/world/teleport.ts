@@ -172,6 +172,42 @@ const SUPPLEMENTAL_FRONTAGE_HINTS: Record<string, readonly AthleticFrontageHint[
       kind: "primary-entrance",
     },
   ],
+  "new-cabell-hall": [
+    {
+      id: "south-entry-porch",
+      label: "South entrance porch and terrace frontage",
+      direction: [0, 1],
+      distance: 58,
+      kind: "primary-entrance",
+    },
+  ],
+  "fralin-museum": [
+    {
+      id: "east-neoclassical-front",
+      label: "East neoclassical entrance front",
+      direction: [0.9805806757, 0.1961161351],
+      distance: 46,
+      kind: "primary-entrance",
+    },
+  ],
+  "memorial-gymnasium": [
+    {
+      id: "east-nameless-field-facade",
+      label: "East facade facing Nameless Field",
+      direction: [1, 0],
+      distance: 58,
+      kind: "primary-entrance",
+    },
+  ],
+  "mcintire-amphitheatre": [
+    {
+      id: "stage-facing-audience",
+      label: "Audience approach facing the amphitheatre skene wall",
+      direction: [0, -1],
+      distance: 42,
+      kind: "primary-entrance",
+    },
+  ],
 };
 
 function yawToward(fromX: number, fromZ: number, toX: number, toZ: number, fallback: number): number {
@@ -1210,7 +1246,8 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
       ? { ...authoredTargetMassing, visualStandoff: 0, minimumClearance: scenicMinimumClearance, visual: false }
       : authoredTargetMassing;
     const direct = assess(targetX, targetZ);
-    if (direct && areaPenalty(targetX, targetZ) < 8) return { ...direct, aimX: targetX, aimZ: targetZ };
+    const hasCuratedPrimaryApproach = athleticFrontageFor(landmarkId).some((hint) => hint.kind === "primary-entrance");
+    if (direct && areaPenalty(targetX, targetZ) < 8 && !hasCuratedPrimaryApproach) return { ...direct, aimX: targetX, aimZ: targetZ };
 
     const entranceSearchRadius = targetMassing?.visual ? clamp(targetMassing.maxRadius + 10, 60, 90) : 60;
     const hints = entranceHints(targetX, targetZ, landmarkId, targetMassing, entranceSearchRadius);
