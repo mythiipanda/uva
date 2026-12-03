@@ -1,0 +1,1284 @@
+{
+  "artifactVersion": 1,
+  "generator": "uva-roof-form-extract/0.1.0",
+  "deterministic": true,
+  "sourceDataset": {
+    "dataset": "VA_Central_D24",
+    "workUnit": "VA_Central_1_D24",
+    "acquisitionStart": "2025-03-04",
+    "acquisitionEnd": "2025-05-11",
+    "horizontalCrs": "EPSG:6346 / NAD83(2011) UTM zone 17N",
+    "verticalCrs": "EPSG:5703 / NAVD88 Geoid18"
+  },
+  "inputWorld": {
+    "schemaVersion": 2,
+    "sha256": "fd0a40f4a31a11c07ef87ce57baaae02459e082cac5ce9fcff39b8e3b7929357",
+    "buildingCount": 5002,
+    "origin": {
+      "lat": 38.03564,
+      "lon": -78.50339,
+      "label": "rotunda"
+    }
+  },
+  "cohort": {
+    "buildingIds": [
+      "r4809573",
+      "w339366928",
+      "r4866579",
+      "w44528406",
+      "w44528462"
+    ],
+    "selection": "Rotunda plus four landmark or complex Central Grounds buildings bounded to two LAZ tiles"
+  },
+  "extraction": {
+    "method": "laz-format6-eroded-footprint-ground-annulus-upper-surface-ransac-planes",
+    "coordinateTransform": "UVA local -> WGS84 longitude/latitude -> EPSG:6346 UTM zone 17N; LAZ heights retained as NAVD88 Geoid18 meters",
+    "tuning": {
+      "erosionMeters": 0.65,
+      "groundBufferMeters": 12,
+      "minimumRoofHeightMeters": 2,
+      "maximumRoofHeightMeters": 70,
+      "surfaceCellSizeMeters": 0.75,
+      "planeResidualMeters": 0.24,
+      "maximumPlaneCount": 6,
+      "ransacIterations": 220
+    },
+    "semantics": "geometric upper-surface evidence only; no semantic building/vegetation point classifications are assumed; eave/ridge/peak labels are quantile evidence rather than direct feature detections"
+  },
+  "cache": {
+    "manifestPath": ".artifacts/cache/usgs-va-central-d24-laz/manifest.v1.json",
+    "totalBytes": 255649683,
+    "downloadedBytes": 0,
+    "reusedBytes": 255649683
+  },
+  "tiles": [
+    {
+      "tile": "17SQC180120",
+      "provenance": {
+        "kind": "laz",
+        "tile": "17SQC180120",
+        "url": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/VA_Central_D24/VA_Central_1_D24/LAZ/USGS_LPC_VA_Central_D24_17SQC180120.laz",
+        "relativePath": "laz/USGS_LPC_VA_Central_D24_17SQC180120.laz",
+        "bytes": 133229732,
+        "sha256": "3716a8892596000786318e64718cc520a0853f40f6f968a674fb92f0abfe4752"
+      },
+      "scan": {
+        "header": {
+          "versionMajor": 1,
+          "versionMinor": 4,
+          "headerSize": 375,
+          "pointDataOffset": 1514,
+          "variableLengthRecordCount": 2,
+          "pointDataRecordFormat": 6,
+          "compressed": true,
+          "pointDataRecordLength": 30,
+          "pointCount": 29775416,
+          "scale": [
+            0.01,
+            0.01,
+            0.01
+          ],
+          "offset": [
+            0,
+            0,
+            0
+          ],
+          "min": [
+            718000.01,
+            4212000.01,
+            135.72
+          ],
+          "max": [
+            718999.99,
+            4212999.99,
+            228.06
+          ],
+          "crsWkt": "COMPD_CS[\"NAD83(2011) / UTM zone 17N + NAVD88 height - Geoid18 (Meters)\",PROJCS[\"NAD83(2011) / UTM zone 17N\",GEOGCS[\"NAD83(2011)\",DATUM[\"NAD83 (National Spatial Reference System 2011)\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],AUTHORITY[\"EPSG\",\"1116\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9102\"]],AXIS[\"Geodetic longitude\",EAST],AXIS[\"Geodetic latitude\",NORTH],AUTHORITY[\"EPSG\",\"6318\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-81],PARAMETER[\"scale_factor\",0.9996],PARAMETER[\"false_easting\",500000],PARAMETER[\"false_northing\",0],UNIT[\"meter\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"X\",EAST],AXIS[\"Y\",NORTH],AUTHORITY[\"EPSG\",\"6346\"]],VERT_CS[\"NAVD88 height - Geoid18 (Meters)\",VERT_DATUM[\"North American Vertical Datum 1988\",AUTHORITY[\"EPSG\",\"5103\"]],UNIT[\"Meter\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Gravity-related height\",UP],AUTHORITY[\"EPSG\",\"5703\"]]]",
+          "hasLazzipVlr": true,
+          "variableLengthRecords": [
+            {
+              "userId": "LASF_Projection",
+              "recordId": 2112,
+              "description": "by LAStools of rapidlasso GmbH",
+              "textPreview": "COMPD_CS[\"NAD83(2011) / UTM zone 17N + NAVD88 height - Geoid18 (Meters)\",PROJCS[\"NAD83(2011) / UTM zone 17N\",GEOGCS[\"NAD83(2011)\",DATUM[\"NAD83 (National Spatial Reference System 2011)\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EP"
+            },
+            {
+              "userId": "laszip encoded",
+              "recordId": 22204,
+              "description": "http://laszip.org",
+              "textPreview": "\u0003"
+            }
+          ]
+        },
+        "decodedPointCount": 29775416,
+        "classificationCounts": {
+          "1": 21218938,
+          "2": 8538478,
+          "7": 5671,
+          "17": 11243,
+          "18": 1086
+        }
+      }
+    },
+    {
+      "tile": "17SQC190120",
+      "provenance": {
+        "kind": "laz",
+        "tile": "17SQC190120",
+        "url": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/VA_Central_D24/VA_Central_1_D24/LAZ/USGS_LPC_VA_Central_D24_17SQC190120.laz",
+        "relativePath": "laz/USGS_LPC_VA_Central_D24_17SQC190120.laz",
+        "bytes": 122419951,
+        "sha256": "ff9d0877cddca2c40da446a354d17156891e998712e81a0a18488f5997097974"
+      },
+      "scan": {
+        "header": {
+          "versionMajor": 1,
+          "versionMinor": 4,
+          "headerSize": 375,
+          "pointDataOffset": 1514,
+          "variableLengthRecordCount": 2,
+          "pointDataRecordFormat": 6,
+          "compressed": true,
+          "pointDataRecordLength": 30,
+          "pointCount": 27361473,
+          "scale": [
+            0.01,
+            0.01,
+            0.01
+          ],
+          "offset": [
+            0,
+            0,
+            0
+          ],
+          "min": [
+            719000.01,
+            4212000.01,
+            133
+          ],
+          "max": [
+            719999.99,
+            4212999.99,
+            225.64000000000001
+          ],
+          "crsWkt": "COMPD_CS[\"NAD83(2011) / UTM zone 17N + NAVD88 height - Geoid18 (Meters)\",PROJCS[\"NAD83(2011) / UTM zone 17N\",GEOGCS[\"NAD83(2011)\",DATUM[\"NAD83 (National Spatial Reference System 2011)\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],AUTHORITY[\"EPSG\",\"1116\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9102\"]],AXIS[\"Geodetic longitude\",EAST],AXIS[\"Geodetic latitude\",NORTH],AUTHORITY[\"EPSG\",\"6318\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-81],PARAMETER[\"scale_factor\",0.9996],PARAMETER[\"false_easting\",500000],PARAMETER[\"false_northing\",0],UNIT[\"meter\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"X\",EAST],AXIS[\"Y\",NORTH],AUTHORITY[\"EPSG\",\"6346\"]],VERT_CS[\"NAVD88 height - Geoid18 (Meters)\",VERT_DATUM[\"North American Vertical Datum 1988\",AUTHORITY[\"EPSG\",\"5103\"]],UNIT[\"Meter\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Gravity-related height\",UP],AUTHORITY[\"EPSG\",\"5703\"]]]",
+          "hasLazzipVlr": true,
+          "variableLengthRecords": [
+            {
+              "userId": "LASF_Projection",
+              "recordId": 2112,
+              "description": "by LAStools of rapidlasso GmbH",
+              "textPreview": "COMPD_CS[\"NAD83(2011) / UTM zone 17N + NAVD88 height - Geoid18 (Meters)\",PROJCS[\"NAD83(2011) / UTM zone 17N\",GEOGCS[\"NAD83(2011)\",DATUM[\"NAD83 (National Spatial Reference System 2011)\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EP"
+            },
+            {
+              "userId": "laszip encoded",
+              "recordId": 22204,
+              "description": "http://laszip.org",
+              "textPreview": "\u0003"
+            }
+          ]
+        },
+        "decodedPointCount": 27361473,
+        "classificationCounts": {
+          "1": 19615405,
+          "2": 7719285,
+          "7": 5963,
+          "17": 19478,
+          "18": 1342
+        }
+      }
+    }
+  ],
+  "provenance": {
+    "products": [
+      {
+        "kind": "laz",
+        "tile": "17SQC180120",
+        "url": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/VA_Central_D24/VA_Central_1_D24/LAZ/USGS_LPC_VA_Central_D24_17SQC180120.laz",
+        "relativePath": "laz/USGS_LPC_VA_Central_D24_17SQC180120.laz",
+        "bytes": 133229732,
+        "sha256": "3716a8892596000786318e64718cc520a0853f40f6f968a674fb92f0abfe4752"
+      },
+      {
+        "kind": "laz",
+        "tile": "17SQC190120",
+        "url": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/VA_Central_D24/VA_Central_1_D24/LAZ/USGS_LPC_VA_Central_D24_17SQC190120.laz",
+        "relativePath": "laz/USGS_LPC_VA_Central_D24_17SQC190120.laz",
+        "bytes": 122419951,
+        "sha256": "ff9d0877cddca2c40da446a354d17156891e998712e81a0a18488f5997097974"
+      }
+    ],
+    "attribution": "Roof-form evidence derived from U.S. Geological Survey 3DEP VA_Central_D24 lidar point-cloud products (acquired March-May 2025). Modified by coordinate selection, ground referencing, surface aggregation, deterministic plane segmentation, quantization, and compression. Not endorsed by USGS.",
+    "modifications": [
+      "LAZ tiles were decoded offline and filtered to a bounded five-building Central Grounds cohort",
+      "OSM footprints were transformed from UVA local coordinates through WGS84 longitude/latitude to EPSG:6346",
+      "ground references were fit from nearby ASPRS class-2 returns or a bounded low-quantile fallback",
+      "interior points were eroded from footprint boundaries, aggregated to upper-surface cells, and segmented with deterministic RANSAC planes",
+      "no semantic building or vegetation classification was used even if present in a future tile regeneration"
+    ]
+  },
+  "buildings": [
+    {
+      "id": "r4809573",
+      "name": "Rotunda",
+      "landmarkId": "rotunda",
+      "kind": "landmark",
+      "roof": "dome",
+      "packedHeightMeters": 15.1,
+      "footprintAreaM2": 2738.94,
+      "intersectingTileIds": [
+        "17SQC190120"
+      ],
+      "acquisitionTileIds": [
+        "17SQC190120"
+      ],
+      "status": "measured",
+      "confidence": 89,
+      "confidenceClass": "high",
+      "flags": [
+        "large-or-complex-footprint"
+      ],
+      "ground": {
+        "method": "class2-plane",
+        "referenceMeters": 174.871,
+        "sampleCount": 33683,
+        "rmseMeters": 0.414,
+        "slopeDegrees": 2.51
+      },
+      "pointEvidence": {
+        "insidePointCount": 24921,
+        "acceptedRoofPointCount": 24603,
+        "pointDensityPerM2": 9.099,
+        "noisePointCount": 0,
+        "noiseFraction": 0,
+        "rejectedLowPointCount": 318,
+        "rejectedHighPointCount": 0,
+        "surfaceCellCount": 3155,
+        "surfaceCellSizeMeters": 0.75
+      },
+      "heights": {
+        "quantiles": {
+          "q10": 3.275,
+          "q50": 4.873,
+          "q80": 19.449,
+          "q90": 22.206,
+          "q95": 23.409,
+          "q98": 24.171,
+          "max": 25.693
+        },
+        "eaveMeters": 3.44,
+        "ridgeMeters": 23.41,
+        "peakMeters": 24.17,
+        "roofRiseMeters": 19.97
+      },
+      "planeSummary": {
+        "extractedPlaneCount": 6,
+        "coverageFraction": 0.7563,
+        "unassignedFraction": 0.2437,
+        "weightedRmseMeters": 0.062,
+        "spatialRoughnessFraction": 0.0453,
+        "formHint": "multi-plane"
+      },
+      "planes": [
+        {
+          "planeIndex": 0,
+          "supportCellCount": 1598,
+          "pointCount": 12009,
+          "areaM2": 898.88,
+          "slopeDegrees": 0.12,
+          "azimuthDegrees": null,
+          "normal": {
+            "east": -0.001,
+            "north": -0.0019,
+            "up": 1
+          },
+          "centroidUtm": {
+            "easting": 719105.78,
+            "northing": 4212710.88
+          },
+          "heightQ10Meters": 3.23,
+          "heightQ90Meters": 4.89,
+          "rmseMeters": 0.028
+        },
+        {
+          "planeIndex": 1,
+          "supportCellCount": 198,
+          "pointCount": 1629,
+          "areaM2": 111.38,
+          "slopeDegrees": 0.45,
+          "azimuthDegrees": null,
+          "normal": {
+            "east": 0.0046,
+            "north": -0.0063,
+            "up": 1
+          },
+          "centroidUtm": {
+            "easting": 719107.37,
+            "northing": 4212711.9
+          },
+          "heightQ10Meters": 18.32,
+          "heightQ90Meters": 19.42,
+          "rmseMeters": 0.116
+        },
+        {
+          "planeIndex": 2,
+          "supportCellCount": 221,
+          "pointCount": 1817,
+          "areaM2": 124.31,
+          "slopeDegrees": 23.38,
+          "azimuthDegrees": 291.72,
+          "normal": {
+            "east": -0.3686,
+            "north": 0.1468,
+            "up": 0.9179
+          },
+          "centroidUtm": {
+            "easting": 719099.94,
+            "northing": 4212710.45
+          },
+          "heightQ10Meters": 5.36,
+          "heightQ90Meters": 18.32,
+          "rmseMeters": 0.085
+        },
+        {
+          "planeIndex": 3,
+          "supportCellCount": 214,
+          "pointCount": 1656,
+          "areaM2": 120.38,
+          "slopeDegrees": 21.78,
+          "azimuthDegrees": 111.34,
+          "normal": {
+            "east": 0.3456,
+            "north": -0.1351,
+            "up": 0.9286
+          },
+          "centroidUtm": {
+            "easting": 719109.74,
+            "northing": 4212706.17
+          },
+          "heightQ10Meters": 5.47,
+          "heightQ90Meters": 18.13,
+          "rmseMeters": 0.063
+        },
+        {
+          "planeIndex": 4,
+          "supportCellCount": 77,
+          "pointCount": 673,
+          "areaM2": 43.31,
+          "slopeDegrees": 28.4,
+          "azimuthDegrees": 229.31,
+          "normal": {
+            "east": -0.3607,
+            "north": -0.3101,
+            "up": 0.8796
+          },
+          "centroidUtm": {
+            "easting": 719101.97,
+            "northing": 4212708.25
+          },
+          "heightQ10Meters": 21.26,
+          "heightQ90Meters": 24.94,
+          "rmseMeters": 0.132
+        },
+        {
+          "planeIndex": 5,
+          "supportCellCount": 78,
+          "pointCount": 705,
+          "areaM2": 43.88,
+          "slopeDegrees": 25.44,
+          "azimuthDegrees": 67.9,
+          "normal": {
+            "east": 0.3981,
+            "north": 0.1616,
+            "up": 0.903
+          },
+          "centroidUtm": {
+            "easting": 719111.63,
+            "northing": 4212712.62
+          },
+          "heightQ10Meters": 22.03,
+          "heightQ90Meters": 25.17,
+          "rmseMeters": 0.135
+        }
+      ]
+    },
+    {
+      "id": "w339366928",
+      "name": "Old Cabell Hall",
+      "landmarkId": "old-cabell-hall",
+      "kind": "landmark",
+      "roof": "flat",
+      "packedHeightMeters": 15.1,
+      "footprintAreaM2": 1743.66,
+      "intersectingTileIds": [
+        "17SQC180120",
+        "17SQC190120"
+      ],
+      "acquisitionTileIds": [
+        "17SQC180120",
+        "17SQC190120"
+      ],
+      "status": "measured",
+      "confidence": 91,
+      "confidenceClass": "high",
+      "flags": [
+        "tile-boundary-straddle"
+      ],
+      "ground": {
+        "method": "class2-plane",
+        "referenceMeters": 166.002,
+        "sampleCount": 24128,
+        "rmseMeters": 1.359,
+        "slopeDegrees": 14.06
+      },
+      "pointEvidence": {
+        "insidePointCount": 37792,
+        "acceptedRoofPointCount": 37617,
+        "pointDensityPerM2": 21.674,
+        "noisePointCount": 0,
+        "noiseFraction": 0,
+        "rejectedLowPointCount": 175,
+        "rejectedHighPointCount": 0,
+        "surfaceCellCount": 2982,
+        "surfaceCellSizeMeters": 0.75
+      },
+      "heights": {
+        "quantiles": {
+          "q10": 11.864,
+          "q50": 14.824,
+          "q80": 17.398,
+          "q90": 18.119,
+          "q95": 18.384,
+          "q98": 18.605,
+          "max": 19.316
+        },
+        "eaveMeters": 13.15,
+        "ridgeMeters": 18.38,
+        "peakMeters": 18.6,
+        "roofRiseMeters": 5.23
+      },
+      "planeSummary": {
+        "extractedPlaneCount": 6,
+        "coverageFraction": 0.8028,
+        "unassignedFraction": 0.1972,
+        "weightedRmseMeters": 0.093,
+        "spatialRoughnessFraction": 0.0134,
+        "formHint": "multi-plane"
+      },
+      "planes": [
+        {
+          "planeIndex": 0,
+          "supportCellCount": 754,
+          "pointCount": 9641,
+          "areaM2": 424.13,
+          "slopeDegrees": 0.24,
+          "azimuthDegrees": null,
+          "normal": {
+            "east": -0.0025,
+            "north": -0.0034,
+            "up": 1
+          },
+          "centroidUtm": {
+            "easting": 718986,
+            "northing": 4212405.19
+          },
+          "heightQ10Meters": 13.16,
+          "heightQ90Meters": 17.28,
+          "rmseMeters": 0.08
+        },
+        {
+          "planeIndex": 1,
+          "supportCellCount": 526,
+          "pointCount": 5806,
+          "areaM2": 295.88,
+          "slopeDegrees": 0.1,
+          "azimuthDegrees": null,
+          "normal": {
+            "east": -0.0017,
+            "north": 0.0006,
+            "up": 1
+          },
+          "centroidUtm": {
+            "easting": 718982.34,
+            "northing": 4212398.04
+          },
+          "heightQ10Meters": 10.33,
+          "heightQ90Meters": 17.75,
+          "rmseMeters": 0.097
+        },
+        {
+          "planeIndex": 2,
+          "supportCellCount": 360,
+          "pointCount": 4399,
+          "areaM2": 202.5,
+          "slopeDegrees": 16.24,
+          "azimuthDegrees": 21.44,
+          "normal": {
+            "east": 0.1022,
+            "north": 0.2603,
+            "up": 0.9601
+          },
+          "centroidUtm": {
+            "easting": 718988.38,
+            "northing": 4212407.4
+          },
+          "heightQ10Meters": 10.57,
+          "heightQ90Meters": 14.25,
+          "rmseMeters": 0.067
+        },
+        {
+          "planeIndex": 3,
+          "supportCellCount": 299,
+          "pointCount": 4040,
+          "areaM2": 168.19,
+          "slopeDegrees": 17.19,
+          "azimuthDegrees": 201.47,
+          "normal": {
+            "east": -0.1081,
+            "north": -0.275,
+            "up": 0.9553
+          },
+          "centroidUtm": {
+            "easting": 718984.63,
+            "northing": 4212403.83
+          },
+          "heightQ10Meters": 13.56,
+          "heightQ90Meters": 14.36,
+          "rmseMeters": 0.063
+        },
+        {
+          "planeIndex": 4,
+          "supportCellCount": 244,
+          "pointCount": 3420,
+          "areaM2": 137.25,
+          "slopeDegrees": 17.11,
+          "azimuthDegrees": 118.54,
+          "normal": {
+            "east": 0.2585,
+            "north": -0.1406,
+            "up": 0.9557
+          },
+          "centroidUtm": {
+            "easting": 718989.37,
+            "northing": 4212401.71
+          },
+          "heightQ10Meters": 14.34,
+          "heightQ90Meters": 17.92,
+          "rmseMeters": 0.138
+        },
+        {
+          "planeIndex": 5,
+          "supportCellCount": 211,
+          "pointCount": 2624,
+          "areaM2": 118.69,
+          "slopeDegrees": 9.46,
+          "azimuthDegrees": 240.57,
+          "normal": {
+            "east": -0.1432,
+            "north": -0.0808,
+            "up": 0.9864
+          },
+          "centroidUtm": {
+            "easting": 718976.15,
+            "northing": 4212399.05
+          },
+          "heightQ10Meters": 13.05,
+          "heightQ90Meters": 18.42,
+          "rmseMeters": 0.13
+        }
+      ]
+    },
+    {
+      "id": "r4866579",
+      "name": "Shannon Library",
+      "landmarkId": "shannon-library",
+      "kind": "landmark",
+      "roof": "flat",
+      "packedHeightMeters": 13.6,
+      "footprintAreaM2": 4345.48,
+      "intersectingTileIds": [
+        "17SQC180120"
+      ],
+      "acquisitionTileIds": [
+        "17SQC180120"
+      ],
+      "status": "measured",
+      "confidence": 91,
+      "confidenceClass": "high",
+      "flags": [
+        "large-or-complex-footprint"
+      ],
+      "ground": {
+        "method": "class2-plane",
+        "referenceMeters": 165.941,
+        "sampleCount": 31241,
+        "rmseMeters": 2.263,
+        "slopeDegrees": 5.94
+      },
+      "pointEvidence": {
+        "insidePointCount": 91885,
+        "acceptedRoofPointCount": 88392,
+        "pointDensityPerM2": 21.145,
+        "noisePointCount": 58,
+        "noiseFraction": 0.00063,
+        "rejectedLowPointCount": 3435,
+        "rejectedHighPointCount": 0,
+        "surfaceCellCount": 6632,
+        "surfaceCellSizeMeters": 0.75
+      },
+      "heights": {
+        "quantiles": {
+          "q10": 14.02,
+          "q50": 17.563,
+          "q80": 19.905,
+          "q90": 20.938,
+          "q95": 21.751,
+          "q98": 22.98,
+          "max": 24.187
+        },
+        "eaveMeters": 15.08,
+        "ridgeMeters": 21.75,
+        "peakMeters": 22.98,
+        "roofRiseMeters": 6.67
+      },
+      "planeSummary": {
+        "extractedPlaneCount": 6,
+        "coverageFraction": 0.8878,
+        "unassignedFraction": 0.1122,
+        "weightedRmseMeters": 0.089,
+        "spatialRoughnessFraction": 0.054,
+        "formHint": "multi-plane"
+      },
+      "planes": [
+        {
+          "planeIndex": 0,
+          "supportCellCount": 4273,
+          "pointCount": 51082,
+          "areaM2": 2403.56,
+          "slopeDegrees": 0.09,
+          "azimuthDegrees": null,
+          "normal": {
+            "east": -0.0003,
+            "north": -0.0016,
+            "up": 1
+          },
+          "centroidUtm": {
+            "easting": 718944.96,
+            "northing": 4212822.86
+          },
+          "heightQ10Meters": 13.86,
+          "heightQ90Meters": 20.32,
+          "rmseMeters": 0.084
+        },
+        {
+          "planeIndex": 1,
+          "supportCellCount": 377,
+          "pointCount": 5931,
+          "areaM2": 212.06,
+          "slopeDegrees": 1.24,
+          "azimuthDegrees": 299.68,
+          "normal": {
+            "east": -0.0188,
+            "north": 0.0107,
+            "up": 0.9998
+          },
+          "centroidUtm": {
+            "easting": 718942.64,
+            "northing": 4212816.68
+          },
+          "heightQ10Meters": 18.09,
+          "heightQ90Meters": 23.1,
+          "rmseMeters": 0.122
+        },
+        {
+          "planeIndex": 2,
+          "supportCellCount": 416,
+          "pointCount": 6828,
+          "areaM2": 234,
+          "slopeDegrees": 2.13,
+          "azimuthDegrees": 109.6,
+          "normal": {
+            "east": 0.035,
+            "north": -0.0125,
+            "up": 0.9993
+          },
+          "centroidUtm": {
+            "easting": 718947.9,
+            "northing": 4212806.8
+          },
+          "heightQ10Meters": 14.23,
+          "heightQ90Meters": 19.51,
+          "rmseMeters": 0.12
+        },
+        {
+          "planeIndex": 3,
+          "supportCellCount": 308,
+          "pointCount": 4817,
+          "areaM2": 173.25,
+          "slopeDegrees": 26.76,
+          "azimuthDegrees": 21.48,
+          "normal": {
+            "east": 0.1649,
+            "north": 0.419,
+            "up": 0.8929
+          },
+          "centroidUtm": {
+            "easting": 718933.39,
+            "northing": 4212795.94
+          },
+          "heightQ10Meters": 15.62,
+          "heightQ90Meters": 18,
+          "rmseMeters": 0.056
+        },
+        {
+          "planeIndex": 4,
+          "supportCellCount": 309,
+          "pointCount": 4307,
+          "areaM2": 173.81,
+          "slopeDegrees": 26.4,
+          "azimuthDegrees": 201.43,
+          "normal": {
+            "east": -0.1624,
+            "north": -0.414,
+            "up": 0.8957
+          },
+          "centroidUtm": {
+            "easting": 718930.7,
+            "northing": 4212788.17
+          },
+          "heightQ10Meters": 14.21,
+          "heightQ90Meters": 17.61,
+          "rmseMeters": 0.046
+        },
+        {
+          "planeIndex": 5,
+          "supportCellCount": 205,
+          "pointCount": 3259,
+          "areaM2": 115.31,
+          "slopeDegrees": 0.9,
+          "azimuthDegrees": null,
+          "normal": {
+            "east": -0.0148,
+            "north": 0.0054,
+            "up": 0.9999
+          },
+          "centroidUtm": {
+            "easting": 718941.63,
+            "northing": 4212828.61
+          },
+          "heightQ10Meters": 21.26,
+          "heightQ90Meters": 23.76,
+          "rmseMeters": 0.124
+        }
+      ]
+    },
+    {
+      "id": "w44528406",
+      "name": "Rice Hall",
+      "landmarkId": "rice-hall",
+      "kind": "landmark",
+      "roof": "flat",
+      "packedHeightMeters": 17,
+      "footprintAreaM2": 1885.73,
+      "intersectingTileIds": [
+        "17SQC180120"
+      ],
+      "acquisitionTileIds": [
+        "17SQC180120"
+      ],
+      "status": "measured",
+      "confidence": 98,
+      "confidenceClass": "high",
+      "flags": [],
+      "ground": {
+        "method": "class2-plane",
+        "referenceMeters": 166.717,
+        "sampleCount": 25888,
+        "rmseMeters": 0.718,
+        "slopeDegrees": 2.28
+      },
+      "pointEvidence": {
+        "insidePointCount": 44154,
+        "acceptedRoofPointCount": 41472,
+        "pointDensityPerM2": 23.415,
+        "noisePointCount": 27,
+        "noiseFraction": 0.00061,
+        "rejectedLowPointCount": 2655,
+        "rejectedHighPointCount": 0,
+        "surfaceCellCount": 3230,
+        "surfaceCellSizeMeters": 0.75
+      },
+      "heights": {
+        "quantiles": {
+          "q10": 21.557,
+          "q50": 24.553,
+          "q80": 26.891,
+          "q90": 27.471,
+          "q95": 27.718,
+          "q98": 27.898,
+          "max": 28.148
+        },
+        "eaveMeters": 22.53,
+        "ridgeMeters": 27.72,
+        "peakMeters": 27.9,
+        "roofRiseMeters": 5.19
+      },
+      "planeSummary": {
+        "extractedPlaneCount": 6,
+        "coverageFraction": 0.8752,
+        "unassignedFraction": 0.1248,
+        "weightedRmseMeters": 0.077,
+        "spatialRoughnessFraction": 0.0294,
+        "formHint": "multi-plane"
+      },
+      "planes": [
+        {
+          "planeIndex": 0,
+          "supportCellCount": 805,
+          "pointCount": 9247,
+          "areaM2": 452.81,
+          "slopeDegrees": 22.53,
+          "azimuthDegrees": 205.24,
+          "normal": {
+            "east": -0.1634,
+            "north": -0.3466,
+            "up": 0.9237
+          },
+          "centroidUtm": {
+            "easting": 718463.12,
+            "northing": 4212239.17
+          },
+          "heightQ10Meters": 22.47,
+          "heightQ90Meters": 26.63,
+          "rmseMeters": 0.071
+        },
+        {
+          "planeIndex": 1,
+          "supportCellCount": 573,
+          "pointCount": 7908,
+          "areaM2": 322.31,
+          "slopeDegrees": 23.66,
+          "azimuthDegrees": 21.48,
+          "normal": {
+            "east": 0.147,
+            "north": 0.3734,
+            "up": 0.9159
+          },
+          "centroidUtm": {
+            "easting": 718471.92,
+            "northing": 4212258.4
+          },
+          "heightQ10Meters": 22.88,
+          "heightQ90Meters": 27.02,
+          "rmseMeters": 0.104
+        },
+        {
+          "planeIndex": 2,
+          "supportCellCount": 494,
+          "pointCount": 5763,
+          "areaM2": 277.88,
+          "slopeDegrees": 0.12,
+          "azimuthDegrees": null,
+          "normal": {
+            "east": 0.0003,
+            "north": -0.002,
+            "up": 1
+          },
+          "centroidUtm": {
+            "easting": 718468.86,
+            "northing": 4212247.99
+          },
+          "heightQ10Meters": 26.87,
+          "heightQ90Meters": 27.79,
+          "rmseMeters": 0.046
+        },
+        {
+          "planeIndex": 3,
+          "supportCellCount": 417,
+          "pointCount": 6447,
+          "areaM2": 234.56,
+          "slopeDegrees": 0.32,
+          "azimuthDegrees": null,
+          "normal": {
+            "east": 0.0039,
+            "north": 0.0039,
+            "up": 1
+          },
+          "centroidUtm": {
+            "easting": 718460.33,
+            "northing": 4212255.7
+          },
+          "heightQ10Meters": 21.47,
+          "heightQ90Meters": 23.15,
+          "rmseMeters": 0.082
+        },
+        {
+          "planeIndex": 4,
+          "supportCellCount": 275,
+          "pointCount": 4091,
+          "areaM2": 154.69,
+          "slopeDegrees": 22.72,
+          "azimuthDegrees": 291.38,
+          "normal": {
+            "east": -0.3596,
+            "north": 0.1408,
+            "up": 0.9224
+          },
+          "centroidUtm": {
+            "easting": 718449.25,
+            "northing": 4212256.53
+          },
+          "heightQ10Meters": 22.44,
+          "heightQ90Meters": 25.44,
+          "rmseMeters": 0.031
+        },
+        {
+          "planeIndex": 5,
+          "supportCellCount": 263,
+          "pointCount": 2525,
+          "areaM2": 147.94,
+          "slopeDegrees": 23.7,
+          "azimuthDegrees": 115.84,
+          "normal": {
+            "east": 0.3618,
+            "north": -0.1752,
+            "up": 0.9157
+          },
+          "centroidUtm": {
+            "easting": 718487.36,
+            "northing": 4212239.66
+          },
+          "heightQ10Meters": 24.13,
+          "heightQ90Meters": 26.83,
+          "rmseMeters": 0.098
+        }
+      ]
+    },
+    {
+      "id": "w44528462",
+      "name": "Aquatic and Fitness Center",
+      "landmarkId": "aquatic-fitness-center",
+      "kind": "landmark",
+      "roof": "flat",
+      "packedHeightMeters": 6.8,
+      "footprintAreaM2": 7953.9,
+      "intersectingTileIds": [
+        "17SQC180120"
+      ],
+      "acquisitionTileIds": [
+        "17SQC180120"
+      ],
+      "status": "measured",
+      "confidence": 89,
+      "confidenceClass": "high",
+      "flags": [
+        "large-or-complex-footprint"
+      ],
+      "ground": {
+        "method": "class2-plane",
+        "referenceMeters": 171.485,
+        "sampleCount": 53034,
+        "rmseMeters": 1.343,
+        "slopeDegrees": 2.77
+      },
+      "pointEvidence": {
+        "insidePointCount": 189530,
+        "acceptedRoofPointCount": 188182,
+        "pointDensityPerM2": 23.829,
+        "noisePointCount": 38,
+        "noiseFraction": 0.0002,
+        "rejectedLowPointCount": 1310,
+        "rejectedHighPointCount": 0,
+        "surfaceCellCount": 13926,
+        "surfaceCellSizeMeters": 0.75
+      },
+      "heights": {
+        "quantiles": {
+          "q10": 9.404,
+          "q50": 12.876,
+          "q80": 14.742,
+          "q90": 15.435,
+          "q95": 17.715,
+          "q98": 18.083,
+          "max": 18.526
+        },
+        "eaveMeters": 10.53,
+        "ridgeMeters": 17.71,
+        "peakMeters": 18.08,
+        "roofRiseMeters": 7.19
+      },
+      "planeSummary": {
+        "extractedPlaneCount": 6,
+        "coverageFraction": 0.7426,
+        "unassignedFraction": 0.2574,
+        "weightedRmseMeters": 0.062,
+        "spatialRoughnessFraction": 0.0279,
+        "formHint": "multi-plane"
+      },
+      "planes": [
+        {
+          "planeIndex": 0,
+          "supportCellCount": 2253,
+          "pointCount": 31878,
+          "areaM2": 1267.31,
+          "slopeDegrees": 14.19,
+          "azimuthDegrees": 291.52,
+          "normal": {
+            "east": -0.228,
+            "north": 0.0899,
+            "up": 0.9695
+          },
+          "centroidUtm": {
+            "easting": 718240.72,
+            "northing": 4212378.15
+          },
+          "heightQ10Meters": 11.38,
+          "heightQ90Meters": 15.25,
+          "rmseMeters": 0.038
+        },
+        {
+          "planeIndex": 1,
+          "supportCellCount": 1888,
+          "pointCount": 26035,
+          "areaM2": 1062,
+          "slopeDegrees": 13.94,
+          "azimuthDegrees": 104.23,
+          "normal": {
+            "east": 0.2335,
+            "north": -0.0592,
+            "up": 0.9706
+          },
+          "centroidUtm": {
+            "easting": 718212.6,
+            "northing": 4212394.88
+          },
+          "heightQ10Meters": 12.29,
+          "heightQ90Meters": 15.24,
+          "rmseMeters": 0.054
+        },
+        {
+          "planeIndex": 2,
+          "supportCellCount": 2160,
+          "pointCount": 30003,
+          "areaM2": 1215,
+          "slopeDegrees": 14.29,
+          "azimuthDegrees": 111.46,
+          "normal": {
+            "east": 0.2297,
+            "north": -0.0903,
+            "up": 0.9691
+          },
+          "centroidUtm": {
+            "easting": 718259.91,
+            "northing": 4212369.78
+          },
+          "heightQ10Meters": 13.14,
+          "heightQ90Meters": 15.7,
+          "rmseMeters": 0.041
+        },
+        {
+          "planeIndex": 3,
+          "supportCellCount": 1572,
+          "pointCount": 19139,
+          "areaM2": 884.25,
+          "slopeDegrees": 0.64,
+          "azimuthDegrees": null,
+          "normal": {
+            "east": -0.0006,
+            "north": -0.0112,
+            "up": 0.9999
+          },
+          "centroidUtm": {
+            "easting": 718213.41,
+            "northing": 4212398.74
+          },
+          "heightQ10Meters": 8.56,
+          "heightQ90Meters": 10.21,
+          "rmseMeters": 0.1
+        },
+        {
+          "planeIndex": 4,
+          "supportCellCount": 1643,
+          "pointCount": 22703,
+          "areaM2": 924.19,
+          "slopeDegrees": 13.97,
+          "azimuthDegrees": 284.47,
+          "normal": {
+            "east": -0.2338,
+            "north": 0.0603,
+            "up": 0.9704
+          },
+          "centroidUtm": {
+            "easting": 718196.01,
+            "northing": 4212398.22
+          },
+          "heightQ10Meters": 11.16,
+          "heightQ90Meters": 14.86,
+          "rmseMeters": 0.037
+        },
+        {
+          "planeIndex": 5,
+          "supportCellCount": 825,
+          "pointCount": 11351,
+          "areaM2": 464.06,
+          "slopeDegrees": 10.34,
+          "azimuthDegrees": 291.23,
+          "normal": {
+            "east": -0.1673,
+            "north": 0.065,
+            "up": 0.9838
+          },
+          "centroidUtm": {
+            "easting": 718239.93,
+            "northing": 4212375.92
+          },
+          "heightQ10Meters": 12.23,
+          "heightQ90Meters": 18.27,
+          "rmseMeters": 0.108
+        }
+      ]
+    }
+  ],
+  "validation": {
+    "status": "pass",
+    "errors": [],
+    "warnings": [],
+    "checks": [
+      {
+        "name": "cache provenance",
+        "status": "pass",
+        "detail": "2 LAZ tiles have nonzero byte counts and SHA-256 digests"
+      },
+      {
+        "name": "17SQC180120 LAS contract",
+        "status": "pass",
+        "detail": "LAS 1.4 compressed point format 6, 29,775,416 decoded points"
+      },
+      {
+        "name": "17SQC180120 CRS",
+        "status": "pass",
+        "detail": "WKT names NAD83(2011) UTM zone 17N and NAVD88 height"
+      },
+      {
+        "name": "17SQC180120 ground returns",
+        "status": "pass",
+        "detail": "8,538,478 ASPRS class-2 ground returns"
+      },
+      {
+        "name": "17SQC180120 semantic classification boundary",
+        "status": "pass",
+        "detail": "no class-5 vegetation or class-6 building returns; extraction remains geometric rather than semantic"
+      },
+      {
+        "name": "17SQC190120 LAS contract",
+        "status": "pass",
+        "detail": "LAS 1.4 compressed point format 6, 27,361,473 decoded points"
+      },
+      {
+        "name": "17SQC190120 CRS",
+        "status": "pass",
+        "detail": "WKT names NAD83(2011) UTM zone 17N and NAVD88 height"
+      },
+      {
+        "name": "17SQC190120 ground returns",
+        "status": "pass",
+        "detail": "7,719,285 ASPRS class-2 ground returns"
+      },
+      {
+        "name": "17SQC190120 semantic classification boundary",
+        "status": "pass",
+        "detail": "no class-5 vegetation or class-6 building returns; extraction remains geometric rather than semantic"
+      },
+      {
+        "name": "r4809573 quantile ordering",
+        "status": "pass",
+        "detail": "height quantiles are monotonic"
+      },
+      {
+        "name": "r4809573 plausible height band",
+        "status": "pass",
+        "detail": "peak 24.17m within 8..28m"
+      },
+      {
+        "name": "r4809573 point density",
+        "status": "pass",
+        "detail": "9.099 interior points/m²"
+      },
+      {
+        "name": "w339366928 quantile ordering",
+        "status": "pass",
+        "detail": "height quantiles are monotonic"
+      },
+      {
+        "name": "w339366928 plausible height band",
+        "status": "pass",
+        "detail": "peak 18.6m within 6..28m"
+      },
+      {
+        "name": "w339366928 point density",
+        "status": "pass",
+        "detail": "21.674 interior points/m²"
+      },
+      {
+        "name": "r4866579 quantile ordering",
+        "status": "pass",
+        "detail": "height quantiles are monotonic"
+      },
+      {
+        "name": "r4866579 plausible height band",
+        "status": "pass",
+        "detail": "peak 22.98m within 4..28m"
+      },
+      {
+        "name": "r4866579 point density",
+        "status": "pass",
+        "detail": "21.145 interior points/m²"
+      },
+      {
+        "name": "w44528406 quantile ordering",
+        "status": "pass",
+        "detail": "height quantiles are monotonic"
+      },
+      {
+        "name": "w44528406 plausible height band",
+        "status": "pass",
+        "detail": "peak 27.9m within 4..32m"
+      },
+      {
+        "name": "w44528406 point density",
+        "status": "pass",
+        "detail": "23.415 interior points/m²"
+      },
+      {
+        "name": "w44528462 quantile ordering",
+        "status": "pass",
+        "detail": "height quantiles are monotonic"
+      },
+      {
+        "name": "w44528462 plausible height band",
+        "status": "pass",
+        "detail": "peak 18.08m within 2..28m"
+      },
+      {
+        "name": "w44528462 point density",
+        "status": "pass",
+        "detail": "23.829 interior points/m²"
+      },
+      {
+        "name": "cohort completeness",
+        "status": "pass",
+        "detail": "all 5 cohort buildings produced measured evidence"
+      }
+    ],
+    "summary": {
+      "cohortBuildingCount": 5,
+      "measuredCount": 5,
+      "rejectedCount": 0,
+      "highConfidenceCount": 5,
+      "mediumConfidenceCount": 0,
+      "lowConfidenceCount": 0,
+      "extractedPlaneCount": 30,
+      "meanPlaneCoverageFraction": 0.8129
+    }
+  }
+}

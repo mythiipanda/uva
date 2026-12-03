@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-export type LidarProductKind = "opr-dem" | "mshr";
+export type LidarProductKind = "opr-dem" | "mshr" | "laz";
 export type LidarTileId = string & { readonly __lidarTileId: unique symbol };
 
 export interface LidarProductDescriptor {
@@ -51,6 +51,7 @@ export interface EnsureLidarCacheOptions {
   tiles: readonly LidarTileId[];
   forceFetch?: boolean;
   fetchImpl?: typeof fetch;
+  productDescriptors?: readonly LidarProductDescriptor[];
 }
 
 export function parseLidarTileId(value: string): LidarTileId | undefined {
@@ -100,6 +101,15 @@ export function lidarProductDescriptors(tiles: readonly LidarTileId[]): LidarPro
   return descriptors;
 }
 
+export function lazProductDescriptors(tiles: readonly LidarTileId[]): LidarProductDescriptor[] {
+  return [...new Set(tiles)].sort(compareLidarTileIds).map((tile) => ({
+    kind: "laz",
+    tile,
+    url: `https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/VA_Central_D24/VA_Central_1_D24/LAZ/USGS_LPC_VA_Central_D24_${tile}.laz`,
+    relativePath: path.posix.join("laz", `USGS_LPC_VA_Central_D24_${tile}.laz`),
+  }));
+}
+
 export function sha256Hex(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
@@ -144,7 +154,7 @@ function isLidarProductProvenance(value: unknown): value is LidarProductProvenan
   if (typeof value !== "object" || value === null) return false;
   const record = value as Record<string, unknown>;
   return (
-    (record["kind"] === "opr-dem" || record["kind"] === "mshr") &&
+    (record["kind"] === "opr-dem" || record["kind"] === "mshr" || record["kind"] === "laz") &&
     typeof record["tile"] === "string" &&
     typeof record["url"] === "string" &&
     typeof record["relativePath"] === "string" &&
@@ -178,7 +188,8 @@ export async function ensureLidarCache(options: EnsureLidarCacheOptions): Promis
   let downloadedBytes = 0;
   let reusedBytes = 0;
 
-  for (const descriptor of lidarProductDescriptors(options.tiles)) {
+  const descriptors = options.productDescriptors ?? lidarProductDescriptors(options.tiles);
+  for (const descriptor of descriptors) {
     const absolutePath = path.join(options.cacheDir, ...descriptor.relativePath.split("/"));
     let bytes: Uint8Array;
     let acquiredFrom: LidarCacheEntry["acquiredFrom"];
@@ -259,4 +270,11 @@ export async function ensureLidarCache(options: EnsureLidarCacheOptions): Promis
     downloadedBytes,
     reusedBytes,
   };
+}
+
+export async function ensureLazCache(options: EnsureLidarCacheOptions): Promise<LidarCacheAcquisition> {
+  return ensureLidarCache({
+    ...options,
+    productDescriptors: lazProductDescriptors(options.tiles),
+  });
 }

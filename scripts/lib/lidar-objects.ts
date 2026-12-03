@@ -336,7 +336,7 @@ export function buildNdsmMosaic(tiles: readonly { tile: LidarTileId; result: Nds
   return { grid, placements, overlappingCellCount, unoccupiedCellCount };
 }
 
-function pointInUtmRing(point: UtmPoint, ring: readonly UtmPoint[]): boolean {
+export function pointInUtmRing(point: UtmPoint, ring: readonly UtmPoint[]): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
     const a = ring[i];
@@ -363,7 +363,7 @@ function distanceToSegment(point: UtmPoint, a: UtmPoint, b: UtmPoint): number {
   return Math.hypot(point.easting - x, point.northing - y);
 }
 
-function distanceToUtmRing(point: UtmPoint, ring: readonly UtmPoint[]): number {
+export function distanceToUtmRing(point: UtmPoint, ring: readonly UtmPoint[]): number {
   let distance = Infinity;
   for (let i = 0; i < ring.length; i += 1) {
     const a = ring[i];
@@ -374,12 +374,12 @@ function distanceToUtmRing(point: UtmPoint, ring: readonly UtmPoint[]): number {
   return distance;
 }
 
-function pointInUtmPolygon(point: UtmPoint, polygon: UtmPolygon): boolean {
+export function pointInUtmPolygon(point: UtmPoint, polygon: UtmPolygon): boolean {
   if (!pointInUtmRing(point, polygon.shell)) return false;
   return !polygon.holes.some((hole) => pointInUtmRing(point, hole));
 }
 
-function utmRingBounds(ring: readonly UtmPoint[]): UtmBounds {
+export function utmRingBounds(ring: readonly UtmPoint[]): UtmBounds {
   return {
     minEasting: Math.min(...ring.map((point) => point.easting)),
     maxEasting: Math.max(...ring.map((point) => point.easting)),

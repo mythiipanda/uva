@@ -4,7 +4,9 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   CENTRAL_LIDAR_TILES,
+  ensureLazCache,
   ensureLidarCache,
+  lazProductDescriptors,
   lidarProductDescriptors,
   parseLidarTileId,
   requireLidarTileId,
@@ -51,6 +53,17 @@ describe("VA_Central_D24 lidar cache acquisition", () => {
     );
   });
 
+  it("defines selective LAZ descriptors separately from the raster cache products", () => {
+    const descriptors = lazProductDescriptors([requireLidarTileId("17SQC190120"), requireLidarTileId("17SQC180120")]);
+    expect(descriptors).toHaveLength(2);
+    expect(descriptors.map((descriptor) => descriptor.tile)).toEqual(["17SQC180120", "17SQC190120"]);
+    expect(descriptors.every((descriptor) => descriptor.kind === "laz")).toBe(true);
+    expect(descriptors[0]?.url).toBe(
+      "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/VA_Central_D24/VA_Central_1_D24/LAZ/USGS_LPC_VA_Central_D24_17SQC180120.laz",
+    );
+    expect(descriptors[0]?.relativePath).toBe("laz/USGS_LPC_VA_Central_D24_17SQC180120.laz");
+  });
+
   it("validates tile id syntax at the boundary", () => {
     expect(parseLidarTileId("17SQC190120")).toBe("17SQC190120");
     expect(parseLidarTileId("17sqc190120")).toBeUndefined();
@@ -93,6 +106,30 @@ describe("VA_Central_D24 lidar cache acquisition", () => {
       expect(third.entries.find((entry) => entry.provenance.kind === corrupted.provenance.kind)?.acquiredFrom).toBe("fetch");
       expect(calls.filter((call) => call.startsWith("GET"))).toHaveLength(3);
       expect(third.manifest).toEqual(first.manifest);
+    } finally {
+      await rm(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  it("downloads and reuses LAZ products without raster fan-out", async () => {
+    const cacheDir = await mkdtemp(path.join(os.tmpdir(), "uva-laz-cache-test-"));
+    try {
+      const tile = requireLidarTileId("17SQC180120");
+      const descriptors = lazProductDescriptors([tile]);
+      const payloads = new Map(descriptors.map((descriptor) => [descriptor.url, testPayload(descriptor.kind)]));
+      const calls: string[] = [];
+      const fetchImpl = fetchForPayloads(payloads, calls);
+
+      const first = await ensureLazCache({ cacheDir, tiles: [tile], fetchImpl });
+      expect(first.entries).toHaveLength(1);
+      expect(first.entries[0]?.provenance.kind).toBe("laz");
+      expect(first.entries[0]?.acquiredFrom).toBe("fetch");
+      expect(calls.filter((call) => call.startsWith("GET"))).toHaveLength(1);
+
+      const second = await ensureLazCache({ cacheDir, tiles: [tile], fetchImpl });
+      expect(second.entries[0]?.acquiredFrom).toBe("cache");
+      expect(second.reusedBytes).toBe(testPayload("laz").byteLength);
+      expect(calls.filter((call) => call.startsWith("GET"))).toHaveLength(1);
     } finally {
       await rm(cacheDir, { recursive: true, force: true });
     }

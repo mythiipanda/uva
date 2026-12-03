@@ -7,6 +7,7 @@ export const OSM_SOURCE_ID = "OPENSTREETMAP_OVERPASS_API";
 export const USGS_OUTER_TERRAIN_SOURCE_ID = "USGS_3DEP_EXPORT_IMAGE_1_3_ARCSECOND";
 export const USGS_D24_OPR_SOURCE_ID = "USGS_VA_Central_D24_OPR_DEM";
 export const USGS_D24_MSHR_SOURCE_ID = "USGS_VA_Central_D24_MSHR";
+export const USGS_D24_LAZ_SOURCE_ID = "USGS_VA_Central_D24_LAZ";
 export const LIDAR_OBJECT_MEASUREMENTS_SOURCE_ID = "UVA_LIDAR_OBJECT_MEASUREMENTS_V1";
 export const MEASURED_CANOPY_EVIDENCE_SOURCE_ID = "UVA_MEASURED_CANOPY_EVIDENCE_V1";
 export const MEASURED_BUILDING_EVIDENCE_SOURCE_ID = "UVA_MEASURED_BUILDING_EVIDENCE_V1";
@@ -17,8 +18,8 @@ export const NAIP_ORTHO_EVIDENCE_SOURCE_ID = "UVA_NAIP_ROTUNDA_ORTHO_EVIDENCE_V1
 
 export type SourceRegistryEntryKind = "upstream" | "derived";
 export type SourceConfidenceLevel = "high" | "medium" | "low";
-export type SourceArtifactKind = "runtime-pack" | "diagnostic-json" | "diagnostic-report" | "offline-artifact" | "generated-module";
-
+export const ROOF_FORM_EVIDENCE_SOURCE_ID = "UVA_ROOF_FORM_EVIDENCE_V1";
+export type SourceArtifactKind = "runtime-pack" | "diagnostic-json" | "diagnostic-report" | "offline-artifact" | "generated-module" | "validation-report";
 export interface SourceRegistryEndpoint {
   label: string;
   url: string;
@@ -98,7 +99,7 @@ const ARTIFACT_KEYS = new Set(["path", "kind", "committed", "role"]);
 const CONFIDENCE_KEYS = new Set(["level", "notes"]);
 const ENTRY_KINDS = new Set<SourceRegistryEntryKind>(["upstream", "derived"]);
 const CONFIDENCE_LEVELS = new Set<SourceConfidenceLevel>(["high", "medium", "low"]);
-const ARTIFACT_KINDS = new Set<SourceArtifactKind>(["runtime-pack", "diagnostic-json", "diagnostic-report", "offline-artifact", "generated-module"]);
+const ARTIFACT_KINDS = new Set<SourceArtifactKind>(["runtime-pack", "diagnostic-json", "diagnostic-report", "offline-artifact", "generated-module", "validation-report"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -431,3 +432,4 @@ export function validateWorldSourceRegistryLinkage(world: WorldSnapshot, registr
   }
   return errors;
 }
+

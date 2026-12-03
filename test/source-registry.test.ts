@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { WorldSnapshot } from "../src/types/world";
 import { USGS_3DEP_ATTRIBUTION, USGS_3DEP_EXPORT_IMAGE } from "../scripts/lib/elevation";
 import { D24_ATTRIBUTION } from "../scripts/lib/inner-terrain";
-import { CENTRAL_LIDAR_TILES, lidarProductDescriptors } from "../scripts/lib/lidar-cache";
+import { CENTRAL_LIDAR_TILES, lazProductDescriptors, lidarProductDescriptors, requireLidarTileId } from "../scripts/lib/lidar-cache";
 import { LIDAR_ATTRIBUTION } from "../scripts/lib/lidar-objects";
 import {
   NAIP_ATTRIBUTION,
@@ -12,6 +12,7 @@ import {
   NAIP_SERVICE_EXPORT_ENDPOINT,
   NAIP_TILE_IMAGE_URL,
 } from "../scripts/lib/naip-ortho";
+import { ROOF_FORM_ATTRIBUTION } from "../scripts/lib/roof-form";
 import { OVERPASS_ENDPOINTS } from "../scripts/lib/overpass";
 import {
   FACADE_ENTRANCE_EVIDENCE_SOURCE_ID,
@@ -24,6 +25,8 @@ import {
   NAIP_ORTHO_SOURCE_ID,
   OSM_SOURCE_ID,
   requireSourceRegistryEntry,
+  ROOF_FORM_EVIDENCE_SOURCE_ID,
+  USGS_D24_LAZ_SOURCE_ID,
   USGS_D24_MSHR_SOURCE_ID,
   USGS_D24_OPR_SOURCE_ID,
   USGS_OUTER_TERRAIN_SOURCE_ID,
@@ -54,6 +57,8 @@ describe("machine-readable source registry", () => {
         MEASURED_CANOPY_EXPANSION_SOURCE_ID,
         NAIP_ORTHO_SOURCE_ID,
         NAIP_ORTHO_EVIDENCE_SOURCE_ID,
+        USGS_D24_LAZ_SOURCE_ID,
+        ROOF_FORM_EVIDENCE_SOURCE_ID,
       ]),
     );
     for (const entry of registry.entries) {
@@ -95,6 +100,8 @@ describe("machine-readable source registry", () => {
     expect(requireSourceRegistryEntry(registry, LIDAR_OBJECT_MEASUREMENTS_SOURCE_ID).attributionText).toBe(LIDAR_ATTRIBUTION);
     expect(requireSourceRegistryEntry(registry, NAIP_ORTHO_SOURCE_ID).attributionText).toBe(NAIP_ATTRIBUTION);
     expect(requireSourceRegistryEntry(registry, NAIP_ORTHO_EVIDENCE_SOURCE_ID).attributionText).toBe(NAIP_ORTHO_EVIDENCE_ATTRIBUTION);
+    expect(requireSourceRegistryEntry(registry, USGS_D24_LAZ_SOURCE_ID).attributionText).toBe(ROOF_FORM_ATTRIBUTION);
+    expect(requireSourceRegistryEntry(registry, ROOF_FORM_EVIDENCE_SOURCE_ID).attributionText).toBe(ROOF_FORM_ATTRIBUTION);
   });
 
   it("matches the acquisition endpoints used by the data pipeline", async () => {
@@ -122,6 +129,11 @@ describe("machine-readable source registry", () => {
     expect(requireSourceRegistryEntry(registry, NAIP_ORTHO_EVIDENCE_SOURCE_ID).derivedFromSourceIds).toEqual(
       expect.arrayContaining([NAIP_ORTHO_SOURCE_ID, OSM_SOURCE_ID]),
     );
+
+    const roofTiles = [requireLidarTileId("17SQC180120"), requireLidarTileId("17SQC190120")];
+    expect(endpointUrls(USGS_D24_LAZ_SOURCE_ID)).toEqual(
+      expect.arrayContaining(lazProductDescriptors(roofTiles).map((descriptor) => descriptor.url)),
+    );
   });
 
   it("links the shipped world payload to registry source ids without changing runtime payloads", async () => {
@@ -146,5 +158,8 @@ describe("machine-readable source registry", () => {
     expect(artifactPaths).toContain("data/reports/naip-ortho-evidence.v1.json");
     expect(artifactPaths).toContain("data/reports/naip-ortho-alignment-v1.png");
     expect(artifactPaths).toContain(".artifacts/cache/naip/manifest.v1.json");
+    expect(artifactPaths).toContain("data/roof-form-evidence.v1.json");
+    expect(artifactPaths).toContain("data/roof-form-validation-v1.md");
+    expect(artifactPaths).toContain(".artifacts/cache/usgs-va-central-d24-laz/manifest.v1.json");
   });
 });
