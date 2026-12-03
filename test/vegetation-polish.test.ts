@@ -15,7 +15,7 @@ describe("vegetation polish", () => {
     const widthX = box.max.x - box.min.x;
     const widthZ = box.max.z - box.min.z;
     const height = box.max.y - box.min.y;
-    expect(widthX).toBeGreaterThan(height * 1.45);
+    expect(widthX).toBeGreaterThan(height * 1.1);
     expect(Math.max(widthX, widthZ) / Math.min(widthX, widthZ)).toBeGreaterThan(1.2);
 
     let chromaticSpread = 0;

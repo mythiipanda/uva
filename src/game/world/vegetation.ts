@@ -10,7 +10,16 @@ import { hashString, mulberry32, valueNoise2 } from "./geo";
 import { axisCoords, lawnAxis } from "./lawn";
 import type { MeasuredCanopyEvidence } from "./measured-canopy-evidence";
 import type { TerrainSampler } from "./terrain-sampler";
-import { isUpperLawnClearZone, treePlacement, type TreePlacement } from "./tree-evidence";
+import {
+  isUpperLawnClearZone,
+  MEASURED_CROWN_RADIUS_MAX_METERS,
+  MEASURED_CROWN_RADIUS_MIN_METERS,
+  MEASURED_TREE_HEIGHT_MAX_METERS,
+  MEASURED_TREE_HEIGHT_MIN_METERS,
+  treePlacement,
+  treeTrunkWidthScale,
+  type TreePlacement,
+} from "./tree-evidence";
 
 export interface VegetationSystem {
   group: THREE.Group;
@@ -266,16 +275,43 @@ const CANOPY_BLOBS: Record<CanopyArchetype, readonly CanopyBlobSpec[]> = {
   ],
 };
 
+const CANOPY_CROWN_BASE_RATIOS: Record<CanopyArchetype, number> = {
+  spreading: 0.34,
+  rounded: 0.42,
+  upright: 0.44,
+};
+
+function lowerCanopyCrownBase(geometry: THREE.BufferGeometry, targetBaseRatio: number): void {
+  geometry.computeBoundingBox();
+  const box = geometry.boundingBox!;
+  const minY = box.min.y;
+  const maxY = box.max.y;
+  const depth = maxY - minY;
+  if (depth < 0.001) return;
+  const spread = (maxY - maxY * targetBaseRatio) / depth;
+  if (spread <= 0 || spread === 1) return;
+  const positions = geometry.getAttribute("position");
+  for (let i = 0; i < positions.count; i += 1) {
+    positions.setY(i, maxY - (maxY - positions.getY(i)) * spread);
+  }
+  positions.needsUpdate = true;
+  geometry.computeVertexNormals();
+}
+
 export function buildCanopyGeometry(archetype: CanopyArchetype = "rounded"): THREE.BufferGeometry {
   const blobs = CANOPY_BLOBS[archetype].map((spec) => canopyBlob(spec));
   const merged = mergeStaticGeometries(blobs, true);
   for (const blob of blobs) blob.dispose();
+  lowerCanopyCrownBase(merged, CANOPY_CROWN_BASE_RATIOS[archetype]);
   merged.computeBoundingBox();
   const box = merged.boundingBox!;
   const horizontalRadius = Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z);
   if (horizontalRadius > 0.001) {
     const footprintScale = CANOPY_ARCHETYPES[archetype].referenceCrownRadiusMeters / horizontalRadius;
     merged.scale(footprintScale, 1, footprintScale);
+  }
+  if (box.max.y > 0.001) {
+    merged.scale(1, CANOPY_ARCHETYPES[archetype].referenceHeightMeters / box.max.y, 1);
   }
   paintCanopyGeometry(merged);
   return merged;
@@ -386,7 +422,7 @@ function applyCanopyInstanceVariation(material: THREE.MeshLambertMaterial): void
           vec2 uvaCrownDir = uvaCrownOffset / uvaCrownRadius;
           vec2 uvaLeanDir = normalize(vec2(uvaTreeSeedA - 0.5, uvaTreeSeedB - 0.5) + vec2(0.31, 0.17));
           float uvaSide = dot(uvaCrownDir, uvaLeanDir);
-          float uvaCrownMask = smoothstep(2.95, 3.55, transformed.y) * (1.0 - smoothstep(5.75, 6.3, transformed.y));
+          float uvaCrownMask = smoothstep(1.65, 2.35, transformed.y) * (1.0 - smoothstep(5.75, 6.3, transformed.y));
           float uvaOuterMask = smoothstep(0.35, 1.25, uvaCrownRadius);
           float uvaAngle = atan(uvaCrownDir.y, uvaCrownDir.x);
           float uvaScallop = sin(uvaAngle * (3.0 + floor(uvaTreeSeedC * 3.0)) + uvaTreeSeedA * 6.2831853);
@@ -520,8 +556,8 @@ export function planTreeRender(tree: TreePoint, density: number, placement: Tree
   let targetHeightMeters: number;
   let targetCrownRadiusMeters: number;
   if (placement.measured) {
-    targetHeightMeters = clamp(placement.measured.heightMeters, 7, 24);
-    targetCrownRadiusMeters = clamp(placement.measured.crownRadiusMeters, 2.2, 9.5);
+    targetHeightMeters = clamp(placement.measured.heightMeters, MEASURED_TREE_HEIGHT_MIN_METERS, MEASURED_TREE_HEIGHT_MAX_METERS);
+    targetCrownRadiusMeters = clamp(placement.measured.crownRadiusMeters, MEASURED_CROWN_RADIUS_MIN_METERS, MEASURED_CROWN_RADIUS_MAX_METERS);
   } else if (archetype === "spreading") {
     targetHeightMeters = 8.8 + b * 7.2 + openGrown * 2.2;
     targetCrownRadiusMeters = 3.35 + c * 2.35 + openGrown * 0.9;
@@ -533,8 +569,16 @@ export function planTreeRender(tree: TreePoint, density: number, placement: Tree
     targetCrownRadiusMeters = 2.8 + c * 1.85 + openGrown * 0.56;
   }
 
-  const canopyYScale = clamp(targetHeightMeters / spec.referenceHeightMeters, 0.9, 3.9);
-  const crownScale = clamp(targetCrownRadiusMeters / spec.referenceCrownRadiusMeters, 0.72, 4.25);
+  const canopyYScale = clamp(
+    targetHeightMeters / spec.referenceHeightMeters,
+    MEASURED_TREE_HEIGHT_MIN_METERS / spec.referenceHeightMeters,
+    MEASURED_TREE_HEIGHT_MAX_METERS / spec.referenceHeightMeters,
+  );
+  const crownScale = clamp(
+    targetCrownRadiusMeters / spec.referenceCrownRadiusMeters,
+    0.72,
+    MEASURED_CROWN_RADIUS_MAX_METERS / spec.referenceCrownRadiusMeters,
+  );
   return {
     tree,
     x: placement.x,
@@ -544,7 +588,7 @@ export function planTreeRender(tree: TreePoint, density: number, placement: Tree
     archetype,
     targetHeightMeters,
     targetCrownRadiusMeters,
-    trunkWidthScale: clamp(0.72 + targetCrownRadiusMeters * 0.085 + targetHeightMeters * 0.012, 0.86, 1.72),
+    trunkWidthScale: treeTrunkWidthScale(targetCrownRadiusMeters, targetHeightMeters),
     trunkHeightScale: canopyYScale * (0.9 + d * 0.12),
     canopyXScale: crownScale * (0.88 + a * 0.24),
     canopyYScale,
@@ -643,6 +687,8 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
 
       let cx = 0;
       let cz = 0;
+      let minBaseY = Infinity;
+      let maxCanopyY = -Infinity;
       const canopyIndexes: number[] = [];
       const canopyWriteCounts = emptyCanopyCounts();
       for (let i = 0; i < cellTrees.length; i += 1) {
@@ -655,6 +701,8 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
         scratchEuler.set((yawRng() - 0.5) * 0.07, yaw, (yawRng() - 0.5) * 0.07);
         scratchQuat.setFromEuler(scratchEuler);
         scratchPos.set(plan.x, terrain?.sampleHeight(plan.x, plan.z) ?? 0, plan.z);
+        minBaseY = Math.min(minBaseY, scratchPos.y);
+        maxCanopyY = Math.max(maxCanopyY, scratchPos.y + plan.targetHeightMeters);
 
         scratchScale.set(plan.trunkWidthScale, plan.trunkHeightScale, plan.trunkWidthScale);
         scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
@@ -712,7 +760,9 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler):
       }
       // Instances use world-space matrices, so assign explicit cell bounds for
       // useful frustum culling of each independent batch.
-      const bounds = new THREE.Sphere(new THREE.Vector3(cx, 5, cz), radius + 13);
+      const boundsCenterY = (minBaseY + maxCanopyY) / 2;
+      const boundsRadius = Math.max(radius + 13, (maxCanopyY - minBaseY) / 2 + 13);
+      const bounds = new THREE.Sphere(new THREE.Vector3(cx, boundsCenterY, cz), boundsRadius);
       trunks.boundingSphere = bounds.clone();
       farCanopies.boundingSphere = bounds;
       trunks.frustumCulled = true;

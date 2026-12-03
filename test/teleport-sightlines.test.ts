@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createViewOccluderIndex, MATERIAL_CENTRAL_VIEW_SEVERITY } from "../src/game/world/teleport-sightlines";
+import { treeTrunkWidthScale } from "../src/game/world/tree-evidence";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 
 describe("teleport sightline occluders", () => {
@@ -11,6 +12,21 @@ describe("teleport sightline occluders", () => {
     expect(assessment.maxSeverity).toBeGreaterThanOrEqual(MATERIAL_CENTRAL_VIEW_SEVERITY);
     expect(assessment.occluders[0]?.id).toBe("centered-tree");
     expect(assessment.occluders[0]?.angularWidthDegrees).toBeGreaterThan(8);
+  });
+
+  it("uses the same full-height measured trunk width as the vegetation renderer", () => {
+    const world = emptyWorldSnapshot();
+    world.points.push({ id: "n3465800273", position: [5, 0], kind: "tree" });
+    const assessment = createViewOccluderIndex(world).assessSightline(0, 0, 20, 0);
+    const widthScale = treeTrunkWidthScale(6.43, 30.24);
+    const radius = 0.32 * widthScale + 0.08;
+    const expectedWidthDegrees = 2 * Math.atan(radius / 5) * 180 / Math.PI;
+
+    expect(assessment.occluders[0]?.id).toBe("n3465800273");
+    expect(assessment.occluders[0]?.angularWidthDegrees).toBeCloseTo(expectedWidthDegrees, 5);
+    const clippedWidthScale = treeTrunkWidthScale(6.43, 24);
+    const clippedWidthDegrees = 2 * Math.atan((0.32 * clippedWidthScale + 0.08) / 5) * 180 / Math.PI;
+    expect(assessment.occluders[0]?.angularWidthDegrees).toBeGreaterThan(clippedWidthDegrees);
   });
 
   it("treats an immediately ahead trunk as occluding instead of ignoring it as too close", () => {

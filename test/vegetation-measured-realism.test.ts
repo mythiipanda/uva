@@ -12,7 +12,7 @@ import {
   planTreeRender,
   type CanopyArchetype,
 } from "../src/game/world/vegetation";
-import { isUpperLawnClearZone, treePlacement } from "../src/game/world/tree-evidence";
+import { isUpperLawnClearZone, treePlacement, treeTrunkWidthScale } from "../src/game/world/tree-evidence";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 
 const world = JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
@@ -67,11 +67,33 @@ describe("measured vegetation realism", () => {
     expect(plan.targetHeightMeters).toBeCloseTo(22.61, 2);
     expect(plan.targetCrownRadiusMeters).toBeCloseTo(7.07, 2);
     expect(plan.archetype).toBe("spreading");
+    const referenceCrownScale = plan.targetCrownRadiusMeters / CANOPY_ARCHETYPES[plan.archetype].referenceCrownRadiusMeters;
+    expect((plan.canopyXScale + plan.canopyZScale) / 2).toBeCloseTo(referenceCrownScale, 8);
 
     const repeat = planTreeRender(source!, 0, treePlacement(source!));
     expect(repeat.canopyXScale).toBeCloseTo(plan.canopyXScale, 8);
     expect(repeat.canopyYScale).toBeCloseTo(plan.canopyYScale, 8);
     expect(repeat.canopyZScale).toBeCloseTo(plan.canopyZScale, 8);
+  });
+
+  it("honors the full validated measured height range instead of clipping tall canopy maxima", () => {
+    const source = world.points.find((point) => point.id === "n3465800273");
+    expect(source).toBeTruthy();
+    const plan = planTreeRender(source!, 0, treePlacement(source!));
+    expect(plan.measured?.heightMeters).toBeCloseTo(30.24, 2);
+    expect(plan.targetHeightMeters).toBeCloseTo(30.24, 2);
+    expect(plan.archetype).toBe("upright");
+    expect(plan.canopyYScale).toBeCloseTo(30.24 / CANOPY_ARCHETYPES.upright.referenceHeightMeters, 8);
+    expect(plan.canopyYScale).toBeGreaterThan(3.9);
+    expect(plan.trunkWidthScale).toBeCloseTo(treeTrunkWidthScale(plan.targetCrownRadiusMeters, plan.targetHeightMeters), 8);
+    expect(plan.trunkWidthScale).toBeGreaterThan(treeTrunkWidthScale(plan.targetCrownRadiusMeters, 24));
+
+    const geometry = buildCanopyGeometry(plan.archetype);
+    geometry.computeBoundingBox();
+    const box = geometry.boundingBox!;
+    expect(box.max.y * plan.canopyYScale).toBeCloseTo(plan.targetHeightMeters, 5);
+    expect(box.min.y * plan.canopyYScale).toBeLessThan(plan.targetHeightMeters * 0.45);
+    geometry.dispose();
   });
 
   it("keeps unmatched OSM trees procedural and produces a broad scale distribution", () => {
@@ -99,11 +121,13 @@ describe("measured vegetation realism", () => {
     const vegetation = buildVegetation(world);
     const matrix = new THREE.Matrix4();
     let checked = 0;
-    for (const mesh of instancedMeshes(vegetation.group, "tree-trunks-")) {
-      for (let i = 0; i < mesh.count; i += 1) {
-        mesh.getMatrixAt(i, matrix);
-        expect(isUpperLawnClearZone(axis, matrix.elements[12]!, matrix.elements[14]!)).toBe(false);
-        checked += 1;
+    for (const prefix of ["tree-trunks-", "tree-canopies-", "tree-far-canopies-"]) {
+      for (const mesh of instancedMeshes(vegetation.group, prefix)) {
+        for (let i = 0; i < mesh.count; i += 1) {
+          mesh.getMatrixAt(i, matrix);
+          expect(isUpperLawnClearZone(axis, matrix.elements[12]!, matrix.elements[14]!)).toBe(false);
+          checked += 1;
+        }
       }
     }
     expect(checked).toBeGreaterThan(1700);
@@ -190,18 +214,38 @@ describe("measured vegetation realism", () => {
     }
   });
 
+  it("expands tree-cell frustum bounds for full-height measured crowns", () => {
+    const testWorld = emptyWorldSnapshot();
+    testWorld.bounds = { minX: -100, minZ: -100, maxX: 100, maxZ: 100 };
+    testWorld.points.push({ id: "n3465800273", position: [0, 0], kind: "tree" });
+    const vegetation = buildVegetation(testWorld);
+    const trunks = instancedMeshes(vegetation.group, "tree-trunks-")[0];
+    expect(trunks).toBeTruthy();
+    expect(trunks!.boundingSphere).toBeTruthy();
+    expect(trunks!.boundingSphere!.center.y + trunks!.boundingSphere!.radius).toBeGreaterThanOrEqual(30.24);
+    vegetation.dispose();
+  });
+
   it("keeps canonical crowns dimensioned against measured evidence references", () => {
+    const expectedBaseRatios: Record<CanopyArchetype, number> = { spreading: 0.34, rounded: 0.42, upright: 0.44 };
+    const baseRatios = new Map<CanopyArchetype, number>();
     for (const archetype of CANOPY_ARCHETYPE_IDS) {
       const geometry = buildCanopyGeometry(archetype);
       geometry.computeBoundingBox();
       const box = geometry.boundingBox!;
       const spec = CANOPY_ARCHETYPES[archetype];
       const horizontalRadius = Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z);
+      const baseRatio = box.min.y / box.max.y;
+      baseRatios.set(archetype, baseRatio);
       expect(horizontalRadius).toBeCloseTo(spec.referenceCrownRadiusMeters, 2);
-      expect(box.max.y).toBeCloseTo(spec.referenceHeightMeters, 1);
-      expect(box.min.y).toBeGreaterThan(spec.referenceHeightMeters * 0.48);
+      expect(box.max.y).toBeCloseTo(spec.referenceHeightMeters, 5);
+      expect(baseRatio).toBeCloseTo(expectedBaseRatios[archetype], 5);
+      expect(baseRatio).toBeLessThan(0.45);
+      expect((box.max.y - box.min.y) / box.max.y).toBeGreaterThan(0.55);
       geometry.dispose();
     }
+    expect(baseRatios.get("spreading")!).toBeLessThan(baseRatios.get("rounded")!);
+    expect(baseRatios.get("rounded")!).toBeLessThan(baseRatios.get("upright")!);
   });
 
   it("varies crown rotation and horizontal proportions instead of repeating one silhouette", () => {

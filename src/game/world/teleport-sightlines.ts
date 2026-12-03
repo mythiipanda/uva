@@ -1,6 +1,6 @@
 import type { WorldSnapshot } from "@/types/world";
 import { lawnAxis } from "./lawn";
-import { isUpperLawnClearZone, treePlacement } from "./tree-evidence";
+import { isUpperLawnClearZone, treePlacement, treeTrunkWidthScale } from "./tree-evidence";
 
 export interface CentralViewOccluder {
   id: string;
@@ -80,7 +80,7 @@ function clamp(value: number, min: number, max: number): number {
 function treeOccluderRadius(crownRadiusMeters: number | null, heightMeters: number | null): number {
   const widthScale = crownRadiusMeters === null || heightMeters === null
     ? FALLBACK_TREE_TRUNK_WIDTH_SCALE
-    : clamp(0.72 + clamp(crownRadiusMeters, 2.2, 9.5) * 0.085 + clamp(heightMeters, 7, 24) * 0.012, 0.86, 1.72);
+    : treeTrunkWidthScale(crownRadiusMeters, heightMeters);
   return TREE_TRUNK_BASE_RADIUS * widthScale + TREE_TRUNK_COMPOSITION_PADDING;
 }
 
