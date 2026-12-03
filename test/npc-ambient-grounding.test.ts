@@ -158,6 +158,42 @@ describe("NPC visual distance treatment", () => {
     expect(object.visible).toBe(false);
   });
 
+  it("holds the current pedestrian LOD through a narrow hysteresis band instead of flickering", () => {
+    const npc: NpcState = {
+      id: "npc-lod-hysteresis-test",
+      kind: "walker",
+      x: 0,
+      z: 0,
+      heading: 0,
+      speed: 1.5,
+      activity: "walking",
+      phase: 0,
+    };
+    const object = createNpcObject(npc);
+    const detail = object.getObjectByName("npc-detail");
+    const silhouette = object.getObjectByName("npc-silhouette");
+
+    syncNpcObject(object, npc, 0, 0, 44);
+    expect(detail?.visible).toBe(true);
+    expect(silhouette?.visible).toBe(false);
+
+    syncNpcObject(object, npc, 1 / 60, 0, 46);
+    expect(detail?.visible).toBe(true);
+    expect(silhouette?.visible).toBe(false);
+
+    syncNpcObject(object, npc, 2 / 60, 0, 47);
+    expect(detail?.visible).toBe(false);
+    expect(silhouette?.visible).toBe(true);
+
+    syncNpcObject(object, npc, 3 / 60, 0, 43);
+    expect(detail?.visible).toBe(false);
+    expect(silhouette?.visible).toBe(true);
+
+    syncNpcObject(object, npc, 4 / 60, 0, 42);
+    expect(detail?.visible).toBe(true);
+    expect(silhouette?.visible).toBe(false);
+  });
+
   it("builds nearby pedestrians as color-blocked humanoid assemblies inside the triangle budget", () => {
     const npc: NpcState = {
       id: "npc-humanoid-test",

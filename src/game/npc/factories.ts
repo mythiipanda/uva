@@ -8,13 +8,16 @@ const HOKIE_MAROON = 0x861f41;
 const HOKIE_ORANGE = 0xe87722;
 
 const NPC_DETAIL_DISTANCE = 45;
+const NPC_DETAIL_LOD_HYSTERESIS = 2;
 const NPC_HIDE_DISTANCE = 135;
 
 export type NpcVisualLod = "detail" | "silhouette" | "hidden";
 
-export function npcVisualLod(kind: NpcState["kind"], cameraDistance: number): NpcVisualLod {
+export function npcVisualLod(kind: NpcState["kind"], cameraDistance: number, previousLod?: NpcVisualLod): NpcVisualLod {
   if (kind === "shuttle") return "detail";
   if (cameraDistance >= NPC_HIDE_DISTANCE) return "hidden";
+  if (previousLod === "detail" && cameraDistance < NPC_DETAIL_DISTANCE + NPC_DETAIL_LOD_HYSTERESIS) return "detail";
+  if (previousLod === "silhouette" && cameraDistance >= NPC_DETAIL_DISTANCE - NPC_DETAIL_LOD_HYSTERESIS) return "silhouette";
   if (cameraDistance >= NPC_DETAIL_DISTANCE) return "silhouette";
   return "detail";
 }
@@ -56,6 +59,7 @@ interface NpcVisualState {
   detailMesh: THREE.Mesh | null;
   visualHeading: number;
   lastElapsed: number;
+  lod?: NpcVisualLod;
 }
 
 const GAIT_FRAME_COUNT = 4;
@@ -483,7 +487,8 @@ export function syncNpcObject(group: THREE.Group, npc: NpcState, elapsedSeconds:
   }
 
   group.position.set(npc.x, groundY, npc.z);
-  const lod = npcVisualLod(npc.kind, cameraDistance);
+  const lod = npcVisualLod(npc.kind, cameraDistance, visual.lod);
+  visual.lod = lod;
   group.visible = lod !== "hidden";
   const detail = group.getObjectByName("npc-detail");
   const far = group.getObjectByName("npc-silhouette");
