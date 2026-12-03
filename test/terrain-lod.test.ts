@@ -1,7 +1,9 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
+import { GRASS_DARK, WOOD_AREA } from "../src/game/materials/palette";
 import { createWorldMaterials } from "../src/game/render/materials";
+import { colorRGB } from "../src/game/render/merge";
 import { ChunkBuilder } from "../src/game/world/chunks";
 import { buildTerrain } from "../src/game/world/terrain";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler";
@@ -132,6 +134,26 @@ function coversPointXZ(mesh: THREE.Mesh, x: number, z: number): boolean {
     }
   }
   return false;
+}
+
+function heightfieldColorAt(mesh: THREE.Mesh, x: number, z: number): [number, number, number] {
+  const positions = mesh.geometry.getAttribute("position") as THREE.BufferAttribute;
+  const colors = mesh.geometry.getAttribute("color") as THREE.BufferAttribute;
+  for (let i = 0; i < positions.count; i += 1) {
+    if (Math.abs(positions.getX(i) - x) < 1e-4 && Math.abs(positions.getZ(i) - z) < 1e-4) {
+      return [colors.getX(i), colors.getY(i), colors.getZ(i)];
+    }
+  }
+  throw new Error(`missing heightfield vertex at ${x},${z}`);
+}
+
+function woodInfluenceAt(controlMesh: THREE.Mesh, coverMesh: THREE.Mesh, x: number, z: number): number {
+  const control = heightfieldColorAt(controlMesh, x, z);
+  const covered = heightfieldColorAt(coverMesh, x, z);
+  const baseRGB = colorRGB(GRASS_DARK);
+  const woodRGB = colorRGB(WOOD_AREA);
+  const redRatio = covered[0] / control[0];
+  return (redRatio - 1) / (woodRGB[0] / baseRGB[0] - 1);
 }
 
 describe("terrain heightfield LOD", () => {
@@ -321,6 +343,85 @@ describe("terrain heightfield LOD", () => {
     expect(inside![0]).toBeGreaterThan(inside![1]);
     expect(outside![0]).toBeLessThan(outside![1]);
     materials.dispose();
+  });
+
+  it("feathers natural cover boundaries without changing heightfield geometry", () => {
+    const controlWorld = flatWorld(33, 33);
+    const coverWorld = flatWorld(33, 33);
+    coverWorld.areas.push({
+      id: "feathered-wood",
+      outline: [[100, 100], [200, 100], [200, 200], [100, 200]],
+      kind: "wood",
+    });
+    const control = buildFlatTerrain(controlWorld);
+    const covered = buildFlatTerrain(coverWorld);
+    const controlMesh = heightfieldMeshes(control.terrain, 0, 0).find((mesh) => mesh.name.endsWith("lod1"))!;
+    const coverMesh = heightfieldMeshes(covered.terrain, 0, 0).find((mesh) => mesh.name.endsWith("lod1"))!;
+
+    expect(Array.from(coverMesh.geometry.getAttribute("position").array)).toEqual(Array.from(controlMesh.geometry.getAttribute("position").array));
+    expect(Array.from(coverMesh.geometry.getAttribute("normal").array)).toEqual(Array.from(controlMesh.geometry.getAttribute("normal").array));
+    expect(Array.from(coverMesh.geometry.getIndex()?.array ?? [])).toEqual(Array.from(controlMesh.geometry.getIndex()?.array ?? []));
+
+    const woodness = (x: number): number => woodInfluenceAt(controlMesh, coverMesh, x, 150);
+    expect(woodness(70)).toBe(0);
+    expect(woodness(80)).toBe(0);
+    expect(Number(woodness(90).toFixed(4))).toBe(0.1955);
+    expect(Number(woodness(100).toFixed(4))).toBe(0.8035);
+    expect(Number(woodness(110).toFixed(4))).toBe(1);
+    expect(Number(woodness(150).toFixed(4))).toBe(1);
+    control.materials.dispose();
+    covered.materials.dispose();
+  });
+
+  it("preserves narrow wooded strips while feathering their edges", () => {
+    const controlWorld = flatWorld(33, 33);
+    const stripWorld = flatWorld(33, 33);
+    stripWorld.areas.push({
+      id: "narrow-wood-strip",
+      outline: [[96, 50], [104, 50], [104, 250], [96, 250]],
+      kind: "wood",
+    });
+    const control = buildFlatTerrain(controlWorld);
+    const stripped = buildFlatTerrain(stripWorld);
+    const controlMesh = heightfieldMeshes(control.terrain, 0, 0).find((mesh) => mesh.name.endsWith("lod1"))!;
+    const stripMesh = heightfieldMeshes(stripped.terrain, 0, 0).find((mesh) => mesh.name.endsWith("lod1"))!;
+
+    const edgeInfluence = woodInfluenceAt(controlMesh, stripMesh, 90, 150);
+    const centerInfluence = woodInfluenceAt(controlMesh, stripMesh, 100, 150);
+    expect(edgeInfluence).toBeGreaterThan(0.12);
+    expect(edgeInfluence).toBeLessThan(0.3);
+    expect(centerInfluence).toBeGreaterThan(0.7);
+    expect(centerInfluence).toBeLessThan(0.9);
+    expect(centerInfluence).toBeGreaterThan(edgeInfluence * 3);
+    control.materials.dispose();
+    stripped.materials.dispose();
+  });
+
+  it("ramps inner-grid cover feathering at dense lattice spacing instead of plateaus", () => {
+    const controlWorld = nestedWorld();
+    const coverWorld = nestedWorld();
+    coverWorld.areas.push({
+      id: "inner-feathered-wood",
+      outline: [[150, 130], [190, 130], [190, 190], [150, 190]],
+      kind: "wood",
+    });
+    const control = buildFlatTerrain(controlWorld);
+    const covered = buildFlatTerrain(coverWorld);
+    control.terrain.updateView(150, 150);
+    covered.terrain.updateView(150, 150);
+    const controlMesh = innerHeightfieldMeshes(control.terrain).find((mesh) => mesh.name === "terrain-inner-heightfield-0-0-lod1")!;
+    const coverMesh = innerHeightfieldMeshes(covered.terrain).find((mesh) => mesh.name === "terrain-inner-heightfield-0-0-lod1")!;
+
+    const woodness = (x: number): number => woodInfluenceAt(controlMesh, coverMesh, x, 160);
+    expect(woodness(144)).toBe(0);
+    expect(woodness(146)).toBeGreaterThan(0.05);
+    expect(woodness(148)).toBeGreaterThan(woodness(146) + 0.03);
+    expect(woodness(150)).toBeGreaterThan(woodness(148) + 0.2);
+    expect(woodness(152)).toBeGreaterThan(woodness(150) + 0.03);
+    expect(woodness(152)).toBeLessThan(0.95);
+    expect(Number(woodness(150).toFixed(4))).toBe(0.7967);
+    control.materials.dispose();
+    covered.materials.dispose();
   });
 
   it("keeps coarse LOD normals finite and upward on flat terrain", () => {

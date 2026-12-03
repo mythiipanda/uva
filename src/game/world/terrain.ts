@@ -1081,7 +1081,9 @@ interface NaturalCoverRegion {
   maxZ: number;
 }
 
-function createNaturalCoverLookup(areas: readonly WorldArea[]): (x: number, z: number) => 0 | 1 | 2 {
+type NaturalCover = 0 | 1 | 2;
+
+function createNaturalCoverLookup(areas: readonly WorldArea[]): (x: number, z: number) => NaturalCover {
   const binSize = 128;
   const bins = new Map<string, NaturalCoverRegion[]>();
   for (const area of areas) {
@@ -1125,6 +1127,103 @@ function createNaturalCoverLookup(areas: readonly WorldArea[]): (x: number, z: n
       cover = 1;
     }
     return cover;
+  };
+}
+
+interface NaturalCoverColorWriterOptions {
+  cols: number;
+  rows: number;
+  cellSize: number;
+  originX: number;
+  originZ: number;
+  radiusCells: 1 | 2;
+  coverFor: (gx: number, gz: number, x: number, z: number) => NaturalCover;
+  baseRGB: readonly [number, number, number];
+  grassRGB: readonly [number, number, number];
+  woodRGB: readonly [number, number, number];
+}
+
+function createNaturalCoverColorWriter(options: NaturalCoverColorWriterOptions): (gx: number, gz: number, x: number, z: number, offset: number, colors: number[]) => void {
+  const radius = Math.max(1, Math.round(options.radiusCells));
+  const kernel = radius === 1
+    ? [
+        [0, 0, 0.38],
+        [1, 0, 0.125],
+        [-1, 0, 0.125],
+        [0, 1, 0.125],
+        [0, -1, 0.125],
+        [1, 1, 0.03],
+        [1, -1, 0.03],
+        [-1, 1, 0.03],
+        [-1, -1, 0.03],
+      ] as const
+    : [
+        [0, 0, 0.38],
+        [1, 0, 0.055],
+        [-1, 0, 0.055],
+        [0, 1, 0.055],
+        [0, -1, 0.055],
+        [1, 1, 0.015],
+        [1, -1, 0.015],
+        [-1, 1, 0.015],
+        [-1, -1, 0.015],
+        [2, 0, 0.065],
+        [-2, 0, 0.065],
+        [0, 2, 0.065],
+        [0, -2, 0.065],
+        [2, 2, 0.02],
+        [2, -2, 0.02],
+        [-2, 2, 0.02],
+        [-2, -2, 0.02],
+      ] as const;
+  return (gx, gz, x, z, offset, colors) => {
+    const centerCover = options.coverFor(gx, gz, x, z);
+    const ringNoise = valueNoise2(x * 0.021 + 11.8, z * 0.021 - 5.6);
+    const ringScale = 0.84 + ringNoise * 0.44;
+    let baseWeight = 0;
+    let grassWeight = 0;
+    let woodWeight = 0;
+    let totalWeight = 0;
+    for (let sample = 0; sample < kernel.length; sample += 1) {
+      const [dx, dz, nominalWeight] = kernel[sample]!;
+      const sampleX = gx + dx;
+      const sampleZ = gz + dz;
+      if (sampleX < 0 || sampleX >= options.cols || sampleZ < 0 || sampleZ >= options.rows) continue;
+      const worldX = options.originX + sampleX * options.cellSize;
+      const worldZ = options.originZ + sampleZ * options.cellSize;
+      const cover = sample === 0 ? centerCover : options.coverFor(sampleX, sampleZ, worldX, worldZ);
+      const weight = nominalWeight * (sample === 0 ? 1 : ringScale);
+      if (cover === 2) woodWeight += weight;
+      else if (cover === 1) grassWeight += weight;
+      else baseWeight += weight;
+      totalWeight += weight;
+    }
+
+    const inverseTotal = 1 / totalWeight;
+    baseWeight *= inverseTotal;
+    grassWeight *= inverseTotal;
+    woodWeight *= inverseTotal;
+    const centerWeight = centerCover === 2 ? woodWeight : centerCover === 1 ? grassWeight : baseWeight;
+    const foreignWeight = 1 - centerWeight;
+    if (centerCover !== 0 && foreignWeight > 1e-9) {
+      const support = smoothstep(0.48, 0.78, centerWeight);
+      const foreignScale = 0.35 + support * 0.65;
+      const targetForeignWeight = foreignWeight * foreignScale;
+      const scaleFactor = targetForeignWeight / foreignWeight;
+      baseWeight *= scaleFactor;
+      grassWeight *= scaleFactor;
+      woodWeight *= scaleFactor;
+      if (centerCover === 2) woodWeight = 1 - targetForeignWeight;
+      else grassWeight = 1 - targetForeignWeight;
+    }
+
+    const red = options.baseRGB[0] * baseWeight + options.grassRGB[0] * grassWeight + options.woodRGB[0] * woodWeight;
+    const green = options.baseRGB[1] * baseWeight + options.grassRGB[1] * grassWeight + options.woodRGB[1] * woodWeight;
+    const blue = options.baseRGB[2] * baseWeight + options.grassRGB[2] * grassWeight + options.woodRGB[2] * woodWeight;
+    const tint = naturalGroundTint(x, z);
+    colors[offset] = red * tint[0];
+    colors[offset + 1] = green * tint[1];
+    colors[offset + 2] = blue * tint[2];
   };
 }
 
@@ -1517,21 +1616,26 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
   const tiles: LazyHeightfieldTile[] = [];
   const trianglesByStep = HEIGHTFIELD_LOD_STEPS.map(() => 0);
 
-  const coverFor = (gx: number, gz: number, x: number, z: number): 0 | 1 | 2 => {
+  const coverFor = (gx: number, gz: number, x: number, z: number): NaturalCover => {
     const index = gz * stride + gx;
     const cached = coverCache[index]!;
-    if (cached !== -1) return cached as 0 | 1 | 2;
+    if (cached !== -1) return cached as NaturalCover;
     const cover = coverAt(x, z);
     coverCache[index] = cover;
     return cover;
   };
-  const writeColor = (x: number, z: number, cover: 0 | 1 | 2, offset: number, colors: number[]): void => {
-    const rgb = cover === 2 ? woodRGB : cover === 1 ? grassRGB : baseRGB;
-    const tint = naturalGroundTint(x, z);
-    colors[offset] = rgb[0] * tint[0];
-    colors[offset + 1] = rgb[1] * tint[1];
-    colors[offset + 2] = rgb[2] * tint[2];
-  };
+  const writeNaturalColor = createNaturalCoverColorWriter({
+    cols: grid.cols,
+    rows: grid.rows,
+    cellSize: grid.cellSize,
+    originX: grid.originX,
+    originZ: grid.originZ,
+    radiusCells: 1,
+    coverFor,
+    baseRGB,
+    grassRGB,
+    woodRGB,
+  });
 
   for (let tz = 0; tz < grid.rows - 1; tz += HEIGHTFIELD_TILE_CELLS) {
     const rows = Math.min(HEIGHTFIELD_TILE_CELLS + 1, grid.rows - tz);
@@ -1565,7 +1669,7 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
   const writeOuterColor = (x: number, z: number, offset: number, colors: number[]): void => {
     const gx = Math.min(Math.max(Math.round((x - grid.originX) / grid.cellSize), 0), grid.cols - 1);
     const gz = Math.min(Math.max(Math.round((z - grid.originZ) / grid.cellSize), 0), grid.rows - 1);
-    writeColor(x, z, coverFor(gx, gz, x, z), offset, colors);
+    writeNaturalColor(gx, gz, x, z, offset, colors);
   };
   const buildOuterMesh = (tile: LazyHeightfieldTile, level: number): THREE.Mesh => {
     const requestedStep = HEIGHTFIELD_LOD_STEPS[level]!;
@@ -1596,20 +1700,30 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
   let buildLazyInnerMesh: ((tile: LazyHeightfieldTile, level: number) => THREE.Mesh) | null = null;
   if (blendedInner) {
     const innerCoverCache = new Int8Array(blendedInner.cols * blendedInner.rows).fill(-1);
+    const innerCoverFor = (gx: number, gz: number, x: number, z: number): NaturalCover => {
+      const cacheIndex = gz * blendedInner.cols + gx;
+      const cached = innerCoverCache[cacheIndex]!;
+      if (cached !== -1) return cached as NaturalCover;
+      const cover = coverAt(x, z);
+      innerCoverCache[cacheIndex] = cover;
+      return cover;
+    };
+    const writeInnerNaturalColor = createNaturalCoverColorWriter({
+      cols: blendedInner.cols,
+      rows: blendedInner.rows,
+      cellSize: blendedInner.cellSize,
+      originX: blendedInner.originX,
+      originZ: blendedInner.originZ,
+      radiusCells: 2,
+      coverFor: innerCoverFor,
+      baseRGB,
+      grassRGB,
+      woodRGB,
+    });
     const writeInnerColor = (x: number, z: number, offset: number, colors: number[]): void => {
       const gx = Math.min(Math.max(Math.round((x - blendedInner.originX) / blendedInner.cellSize), 0), blendedInner.cols - 1);
       const gz = Math.min(Math.max(Math.round((z - blendedInner.originZ) / blendedInner.cellSize), 0), blendedInner.rows - 1);
-      const cacheIndex = gz * blendedInner.cols + gx;
-      let cover = innerCoverCache[cacheIndex]!;
-      if (cover === -1) {
-        cover = coverAt(x, z);
-        innerCoverCache[cacheIndex] = cover;
-      }
-      const rgb = cover === 2 ? woodRGB : cover === 1 ? grassRGB : baseRGB;
-      const tint = naturalGroundTint(x, z);
-      colors[offset] = rgb[0] * tint[0];
-      colors[offset + 1] = rgb[1] * tint[1];
-      colors[offset + 2] = rgb[2] * tint[2];
+      writeInnerNaturalColor(gx, gz, x, z, offset, colors);
     };
 
     for (let tz = 0; tz < blendedInner.rows - 1; tz += INNER_HEIGHTFIELD_TILE_CELLS) {
