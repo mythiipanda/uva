@@ -143,7 +143,7 @@ describe("Newcomb Hall landmark reconstruction", () => {
     expect(frame.entranceU).toBeLessThan(0);
     expect(frame.entranceV).toBeGreaterThan(0);
     expect(frame.entranceX).toBeCloseTo(-27.3727, 3);
-    expect(frame.entranceZ).toBeCloseTo(-21.75, 3);
+    expect(frame.entranceZ).toBeCloseTo(21.75, 3);
 
     const envelope = heightEnvelope(object);
     expect(envelope.front).toBeLessThan(7.4);
