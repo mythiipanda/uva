@@ -45,7 +45,7 @@ const AUTUMN_RAMP = [
 ] as const;
 
 /** Spatial cell size for chunked tree instancing; enables real frustum culling. */
-const TREE_CELL_SIZE = 384;
+const TREE_CELL_SIZE = 512;
 /** Hysteresis margin (m) shared by the three tree LOD bands. */
 const TREE_BAND_HYSTERESIS = 48;
 
