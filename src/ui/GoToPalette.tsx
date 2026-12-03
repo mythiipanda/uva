@@ -1,6 +1,7 @@
 import { CornerUpRight, Hand, MapPin, Music2, PartyPopper, Settings2, Shirt, Map as MapIcon } from "lucide-react";
 import { useMemo } from "react";
 import { CommandPalette, type CommandItem } from "@/components/motion/command-palette";
+import { isUserFacingLandmark } from "@/game/world/place-presentation";
 import { useInterface } from "@/lib/context";
 import type { EmoteKind } from "@/lib/interface";
 import { useInterfaceStore } from "@/lib/store";
@@ -19,7 +20,7 @@ export function GoToPalette() {
 
   const items = useMemo<CommandItem[]>(() => {
     const landmarks = (world?.landmarks ?? [])
-      .filter((l) => !l.hidden || discovered.includes(l.id))
+      .filter((l) => isUserFacingLandmark(l) && (!l.hidden || discovered.includes(l.id)))
       .map<CommandItem>((l) => ({
         id: `landmark-${l.id}`,
         label: l.name,

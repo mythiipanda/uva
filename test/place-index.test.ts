@@ -116,4 +116,37 @@ describe("spatial place index", () => {
     expect(second).toBe(target);
     expect(target.name).toBe("Example Road");
   });
+
+  it("does not resolve passageways, hard utility buildings, or numeric buildings as current places", () => {
+    const world = emptyWorldSnapshot();
+    world.bounds = { minX: -80, minZ: -80, maxX: 80, maxZ: 80 };
+    world.areas.push({
+      id: "area-green",
+      outline: [[-45, -45], [45, -45], [45, 45], [-45, 45]],
+      kind: "grass",
+      nameIndex: namedIndex(world, "Campus Green"),
+    });
+    const buildings = [
+      { id: "building-portal", x0: -10, x1: 10, kind: "academic" as const, name: "Smith Portal" },
+      { id: "building-chiller", x0: 20, x1: 30, kind: "service" as const, name: "South Chiller Plant" },
+      { id: "building-numeric", x0: -30, x1: -20, kind: "academic" as const, name: "1515" },
+    ];
+    for (const building of buildings) {
+      world.buildings.push({
+        id: building.id,
+        footprint: [[building.x0, -10], [building.x1, -10], [building.x1, 10], [building.x0, 10]],
+        height: 8,
+        kind: building.kind,
+        roof: "flat",
+        material: "brick",
+        nameIndex: namedIndex(world, building.name),
+      });
+    }
+
+    const index = createPlaceIndex(world);
+    for (const x of [0, 25, -25]) {
+      expect(index.resolve(x, 0)).toMatchObject({ id: "area-green", name: "Campus Green" });
+    }
+    expect(world.names).toEqual(expect.arrayContaining(["Smith Portal", "South Chiller Plant", "1515"]));
+  });
 });

@@ -1,4 +1,4 @@
-import { isMeaningfulPlaceName } from "@/game/world/place-index";
+import { classifyPlacePresentation, type PlaceFeatureKind } from "@/game/world/place-presentation";
 import type { MapFeature, MapView, WorldMapModel } from "./mapGeometry";
 
 export interface MapLabelBox {
@@ -69,6 +69,11 @@ function tierCap(tier: MapLabel["tier"], width: number): number {
   return 8;
 }
 
+function placeFeatureKind(family: string): PlaceFeatureKind {
+  if (family === "building" || family === "area" || family === "road" || family === "path" || family === "water") return family;
+  return "point";
+}
+
 /** Chooses a restrained, zoom-aware cartographic label set in screen space.
  * Names come from the same baked OSM features as the painted atlas; duplicate
  * road segments and multipart buildings are reduced to their best-placed
@@ -94,34 +99,42 @@ export function collectMapLabels(
     fontSize: number,
     options: Partial<Pick<MapLabel, "weight" | "opacity" | "italic" | "uppercase" | "letterSpacing">> = {},
   ) => {
-    if (!feature.name || !isMeaningfulPlaceName(feature.name)) return;
-    if (view.w > 1200 && feature.name.length > 38 && tier !== "area" && tier !== "major-road") return;
+    const presentation = classifyPlacePresentation({
+      feature: placeFeatureKind(family),
+      name: feature.name,
+      classification: feature.kind,
+      landmark: Boolean(feature.landmarkId),
+    });
+    if (!presentation.userFacing || presentation.mapLabel === "suppressed") return;
+    const labelText = presentation.displayName;
+    if (view.w > 1200 && labelText.length > 38 && tier !== "area" && tier !== "major-road") return;
     const point = featureLabelPoint(feature);
     if (point.x < view.x - 90 || point.x > view.x + view.w + 90) return;
     if (point.y < view.y - 70 || point.y > view.y + viewHeight + 70) return;
     const sx = (point.x - view.x) * scale;
     const sy = (point.y - view.y) * scale;
-    const longAdjustment = feature.name.length > 24 ? 0.86 : 1;
+    const longAdjustment = labelText.length > 24 ? 0.86 : 1;
     const adjustedFont = fontSize * longAdjustment;
-    const widthPx = feature.name.length * adjustedFont * (options.uppercase ? 0.62 : 0.56) + 10;
+    const widthPx = labelText.length * adjustedFont * (options.uppercase ? 0.62 : 0.56) + 10;
     const heightPx = adjustedFont + 7;
     const centerDistance = Math.hypot(point.x - centerX, point.y - centerY) / Math.max(view.w, 1);
     const size = feature.area ?? feature.length ?? 1;
-    const rank = priority + Math.min(Math.log10(Math.max(size, 1)) * 2.2, 9) - centerDistance * 10;
-    const key = `${family}:${normalizedName(feature.name)}`;
+    const effectivePriority = priority - (presentation.mapLabel === "contextual" ? 12 : 0);
+    const rank = effectivePriority + Math.min(Math.log10(Math.max(size, 1)) * 2.2, 9) - centerDistance * 10;
+    const key = `${family}:${normalizedName(labelText)}`;
     const candidate: LabelCandidate & { rank: number } = {
       key: `${feature.id}-label`,
-      text: feature.name,
+      text: labelText,
       x: sx,
       y: sy,
       tier,
       fontSize: adjustedFont,
       weight: options.weight ?? 600,
-      opacity: options.opacity ?? 0.86,
+      opacity: Math.min(options.opacity ?? 0.86, presentation.mapLabel === "contextual" ? 0.68 : 1),
       italic: options.italic ?? false,
       uppercase: options.uppercase ?? false,
       letterSpacing: options.letterSpacing ?? 0,
-      priority,
+      priority: effectivePriority,
       widthPx,
       heightPx,
       rank,
@@ -154,6 +167,8 @@ export function collectMapLabels(
     else if (area.kind === "sports") priority += 5;
     else if (area.kind === "grass" || area.kind === "wood") priority += 3;
     else if (area.kind === "parking" || area.kind === "construction") priority -= 15;
+    if (view.w < 1500) priority -= 16;
+    if (view.w < 850) priority -= 8;
     consider(area, "area", "area", priority, major ? 10.2 : mid ? 9.3 : 8.6, {
       weight: major ? 700 : 650,
       italic: area.kind === "water" || area.kind === "grass" || area.kind === "wood",
@@ -168,7 +183,7 @@ export function collectMapLabels(
     const prominent = prominentKind && area >= 1200;
     const maxWidth = prominent ? 1450 : building.kind === "service" || building.kind === "parking" ? 430 : 610;
     if (view.w > maxWidth) continue;
-    consider(building, "building", "building", prominent ? 52 : 35, prominent ? 9.2 : 8.4, {
+    consider(building, "building", "building", prominent ? 56 : 35, prominent ? 9.2 : 8.4, {
       weight: prominent ? 700 : 600,
       opacity: prominent ? 0.84 : 0.76,
     });

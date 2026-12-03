@@ -1,4 +1,5 @@
 import type { WorldCollisionSystem } from "./collision";
+import { isUserFacingLandmark } from "./place-presentation";
 import type { Vec2, WorldBuilding, WorldLandmark, WorldSnapshot } from "@/types/world";
 import { DEFAULT_TUNING } from "../player/movement";
 import { createFrontageIndex } from "./frontage";
@@ -878,7 +879,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
   return {
     destinationFor(landmarkId: string, currentYaw = 0): TeleportDestination | null {
       const landmark: WorldLandmark | undefined = world.landmarks.find((item) => item.id === landmarkId);
-      if (!landmark) return null;
+      if (!landmark || !isUserFacingLandmark(landmark)) return null;
       const targetX = landmark.position[0];
       const targetZ = landmark.position[1];
       if (!solutionCache.has(landmarkId)) solutionCache.set(landmarkId, solve(targetX, targetZ, landmark.id));

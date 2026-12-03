@@ -1,4 +1,5 @@
 import { simplifyPolyline, simplifyRing } from "@/game/world/geo";
+import { isUserFacingLandmark } from "@/game/world/place-presentation";
 import type { Vec2, WorldLandmark, WorldSnapshot } from "@/types/world";
 
 export interface MapBounds {
@@ -310,7 +311,7 @@ export function getWorldMapModel(world: WorldSnapshot): WorldMapModel {
     areas,
     lines,
     buildings,
-    landmarks: world.landmarks.map((landmark) => ({
+    landmarks: world.landmarks.filter(isUserFacingLandmark).map((landmark) => ({
       ...landmark,
       x: landmark.position[0],
       y: landmark.position[1],

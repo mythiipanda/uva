@@ -1,5 +1,12 @@
 import { pointInPolygon, signedArea } from "./geo";
+import {
+  classifyPlacePresentation,
+  isMeaningfulPlaceName,
+  type PlacePresentation,
+} from "./place-presentation";
 import type { Vec2, WorldSnapshot } from "@/types/world";
+
+export { isMeaningfulPlaceName } from "./place-presentation";
 
 export type PlaceKind = "building" | "area" | "landmark" | "road" | "path" | "water" | "point";
 
@@ -27,6 +34,7 @@ interface IndexedPlace {
   kind: PlaceKind;
   classification: string;
   importance: number;
+  presentation: PlacePresentation;
   shape: PlaceShape;
   minX: number;
   minZ: number;
@@ -45,16 +53,8 @@ const CELL_SIZE_M = 64;
 const NEARBY_RADIUS_M = 32;
 const CONTAINED_LINE_ALLOWANCE_M = 1.25;
 const POINT_PLACE_RADIUS_M = 12;
+const MASKING_AREA_CONTAINER_M2 = 20000;
 const BROAD_AREA_CONTAINER_M2 = 700000;
-
-export function isMeaningfulPlaceName(name: string | undefined): name is string {
-  if (!name) return false;
-  const trimmed = name.trim();
-  if (trimmed.length < 3) return false;
-  if (/^[\d\s#.,-]+$/.test(trimmed)) return false;
-  if (/^(unnamed|no name|unknown)$/i.test(trimmed)) return false;
-  return true;
-}
 
 function canonicalPlaceName(name: string): string {
   return name.trim().toLowerCase().replace(/\s+/g, " ");
@@ -147,15 +147,11 @@ function insidePolygon(x: number, z: number, outline: readonly Vec2[], holes: re
   return true;
 }
 
-function buildingImportance(kind: string, landmarkId: string | undefined): number {
-  if (landmarkId) return 3;
-  if (kind === "academic" || kind === "medical" || kind === "athletics" || kind === "religious") return 2;
-  return 1;
-}
-
-function areaImportance(kind: string): number {
-  if (kind === "grass" || kind === "plaza" || kind === "water" || kind === "wood" || kind === "sports") return 2;
-  return 1;
+function containmentScore(place: IndexedPlace, specificity: number): number {
+  if (place.kind === "area") return specificity / (place.importance >= 2 ? 1.35 : 1);
+  if (place.importance >= 3) return specificity / 4.5;
+  if (place.importance >= 2) return specificity / 2.4;
+  return specificity;
 }
 
 function nearbyLimit(place: IndexedPlace): number {
@@ -192,13 +188,21 @@ class WorldPlaceIndex implements PlaceIndex {
     for (const building of world.buildings) {
       const name = building.nameIndex === undefined ? undefined : world.names[building.nameIndex];
       if (!isMeaningfulPlaceName(name)) continue;
+      const presentation = classifyPlacePresentation({
+        feature: "building",
+        name,
+        classification: building.kind,
+        landmark: Boolean(building.landmarkId),
+      });
+      if (!presentation.userFacing) continue;
       const bounds = boundsOf(building.footprint);
       this.places.push({
         id: building.id,
         name,
         kind: "building",
         classification: building.kind,
-        importance: buildingImportance(building.kind, building.landmarkId),
+        importance: presentation.importance,
+        presentation,
         shape: "polygon",
         ...bounds,
         specificity: polygonArea(building.footprint, building.holes) * 0.82,
@@ -214,13 +218,16 @@ class WorldPlaceIndex implements PlaceIndex {
     for (const area of world.areas) {
       const name = area.nameIndex === undefined ? undefined : world.names[area.nameIndex];
       if (!isMeaningfulPlaceName(name)) continue;
+      const presentation = classifyPlacePresentation({ feature: "area", name, classification: area.kind });
+      if (!presentation.userFacing) continue;
       const bounds = boundsOf(area.outline);
       this.places.push({
         id: area.id,
         name,
         kind: "area",
         classification: area.kind,
-        importance: areaImportance(area.kind),
+        importance: presentation.importance,
+        presentation,
         shape: "polygon",
         ...bounds,
         specificity: polygonArea(area.outline, area.holes),
@@ -235,13 +242,16 @@ class WorldPlaceIndex implements PlaceIndex {
 
     for (const landmark of world.landmarks) {
       if (!isMeaningfulPlaceName(landmark.name)) continue;
+      const presentation = classifyPlacePresentation({ feature: "landmark", name: landmark.name, classification: landmark.category });
+      if (!presentation.userFacing) continue;
       const [x, z] = landmark.position;
       this.places.push({
         id: `landmark:${landmark.id}`,
         name: landmark.name,
         kind: "landmark",
         classification: landmark.category,
-        importance: 3,
+        importance: presentation.importance,
+        presentation,
         shape: "circle",
         minX: x - landmark.radius,
         minZ: z - landmark.radius,
@@ -259,6 +269,8 @@ class WorldPlaceIndex implements PlaceIndex {
       if (line.kind !== "road" && line.kind !== "path" && line.kind !== "water") continue;
       const name = line.nameIndex === undefined ? undefined : world.names[line.nameIndex];
       if (!isMeaningfulPlaceName(name)) continue;
+      const presentation = classifyPlacePresentation({ feature: line.kind, name, classification: line.kind });
+      if (!presentation.userFacing) continue;
       const bounds = boundsOf(line.points);
       const width = Math.max(line.width, 1.5);
       const length = Math.max(polylineLength(line.points), width);
@@ -268,7 +280,8 @@ class WorldPlaceIndex implements PlaceIndex {
         name,
         kind: line.kind,
         classification: line.kind,
-        importance: 1,
+        importance: presentation.importance,
+        presentation,
         shape: "line",
         minX: bounds.minX - margin,
         minZ: bounds.minZ - margin,
@@ -288,13 +301,16 @@ class WorldPlaceIndex implements PlaceIndex {
       if (point.kind !== "poi" && point.kind !== "artwork") continue;
       const name = point.nameIndex === undefined ? undefined : world.names[point.nameIndex];
       if (!isMeaningfulPlaceName(name) || nonPointNames.has(canonicalPlaceName(name))) continue;
+      const presentation = classifyPlacePresentation({ feature: "point", name, classification: point.kind });
+      if (!presentation.userFacing) continue;
       const [x, z] = point.position;
       this.places.push({
         id: point.id,
         name,
         kind: "point",
         classification: point.kind,
-        importance: point.kind === "artwork" ? 2 : 1,
+        importance: presentation.importance,
+        presentation,
         shape: "point",
         minX: x - POINT_PLACE_RADIUS_M,
         minZ: z - POINT_PLACE_RADIUS_M,
@@ -359,7 +375,10 @@ class WorldPlaceIndex implements PlaceIndex {
 
   private edgeDistance(place: IndexedPlace, x: number, z: number): number {
     if (place.shape === "polygon") {
-      return place.points ? distanceToRing(x, z, place.points) : Infinity;
+      if (!place.points) return Infinity;
+      let distance = distanceToRing(x, z, place.points);
+      for (const hole of place.holes ?? []) distance = Math.min(distance, distanceToRing(x, z, hole));
+      return distance;
     }
     if (place.shape === "circle" || place.shape === "point") {
       return Math.max(0, Math.hypot(x - place.centerX, z - place.centerZ) - place.radius);
@@ -378,7 +397,7 @@ class WorldPlaceIndex implements PlaceIndex {
     out.contained = contained;
     out.distance = contained ? 0 : distance;
     const broadContainer = place.kind === "area" && place.specificity > BROAD_AREA_CONTAINER_M2;
-    out.banner = !broadContainer && place.importance >= 2 && (contained || distance <= arrivalDistance);
+    out.banner = !broadContainer && place.presentation.banner && (contained || distance <= arrivalDistance);
     return out;
   }
 
@@ -389,8 +408,9 @@ class WorldPlaceIndex implements PlaceIndex {
       this.stamp = 1;
     }
     const stamp = this.stamp;
-    let bestIndex = -1;
-    let bestSpecificity = Infinity;
+    let containedIndex = -1;
+    let containedSpecificity = Infinity;
+    let bestContainmentScore = Infinity;
 
     const containX = this.cellX(x);
     const containZ = this.cellZ(z);
@@ -400,18 +420,19 @@ class WorldPlaceIndex implements PlaceIndex {
         const place = this.places[index]!;
         if (x < place.minX || x > place.maxX || z < place.minZ || z > place.maxZ) continue;
         const specificity = this.containment(place, x, z);
-        if (specificity >= 0 && specificity < bestSpecificity) {
-          bestSpecificity = specificity;
-          bestIndex = index;
+        if (specificity < 0) continue;
+        const score = containmentScore(place, specificity);
+        if (score < bestContainmentScore) {
+          bestContainmentScore = score;
+          containedSpecificity = specificity;
+          containedIndex = index;
         }
       }
     }
 
-    if (bestIndex >= 0) {
-      const contained = this.places[bestIndex]!;
-      if (contained.kind === "area" && bestSpecificity > BROAD_AREA_CONTAINER_M2) {
-        bestIndex = -1;
-      } else {
+    if (containedIndex >= 0) {
+      const contained = this.places[containedIndex]!;
+      if (contained.kind !== "area" || containedSpecificity <= MASKING_AREA_CONTAINER_M2) {
         return this.writeResult(contained, true, 0, out);
       }
     }
@@ -420,6 +441,7 @@ class WorldPlaceIndex implements PlaceIndex {
     const x1 = this.cellX(x + NEARBY_RADIUS_M);
     const z0 = this.cellZ(z - NEARBY_RADIUS_M);
     const z1 = this.cellZ(z + NEARBY_RADIUS_M);
+    let nearbyIndex = -1;
     let bestScore = Infinity;
     let bestDistance = Infinity;
     for (let cz = z0; cz <= z1; cz += 1) {
@@ -427,7 +449,7 @@ class WorldPlaceIndex implements PlaceIndex {
         const cell = this.cells[cz * this.cols + cx];
         if (!cell) continue;
         for (const index of cell) {
-          if (this.stamps[index] === stamp) continue;
+          if (index === containedIndex || this.stamps[index] === stamp) continue;
           this.stamps[index] = stamp;
           const place = this.places[index]!;
           if (x + NEARBY_RADIUS_M < place.minX || x - NEARBY_RADIUS_M > place.maxX) continue;
@@ -439,14 +461,27 @@ class WorldPlaceIndex implements PlaceIndex {
           if (score < bestScore) {
             bestScore = score;
             bestDistance = distance;
-            bestIndex = index;
+            nearbyIndex = index;
           }
         }
       }
     }
 
-    if (bestIndex < 0) return null;
-    return this.writeResult(this.places[bestIndex]!, false, bestDistance, out);
+    if (containedIndex >= 0) {
+      const contained = this.places[containedIndex]!;
+      const broadContainer = containedSpecificity > BROAD_AREA_CONTAINER_M2;
+      if (nearbyIndex >= 0) {
+        const nearby = this.places[nearbyIndex]!;
+        if (broadContainer || nearby.kind !== "area") {
+          return this.writeResult(nearby, false, bestDistance, out);
+        }
+      }
+      if (broadContainer) return null;
+      return this.writeResult(contained, true, 0, out);
+    }
+
+    if (nearbyIndex < 0) return null;
+    return this.writeResult(this.places[nearbyIndex]!, false, bestDistance, out);
   }
 }
 
