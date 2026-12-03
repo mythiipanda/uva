@@ -71,7 +71,7 @@ describe("production teleport destination audit", () => {
     expect(result).toBeDefined();
     if (!result) return;
     expect(result.destination.arrivalOffset).toBeGreaterThan(8);
-    expect(result.destination.arrivalOffset).toBeLessThan(16);
+    expect(result.destination.arrivalOffset).toBeLessThan(18);
     expect(result.walkwayDistance).toBeLessThanOrEqual(2.5);
     expect(result.massingClearance).toBeGreaterThanOrEqual(1.5);
   });

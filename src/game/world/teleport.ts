@@ -4,7 +4,7 @@ import type { Vec2, WorldBuilding, WorldLandmark, WorldSnapshot } from "@/types/
 import { DEFAULT_TUNING } from "../player/movement";
 import { entranceCirculationScore } from "./entrance-evidence";
 import { createFrontageIndex } from "./frontage";
-import { closestPointOnSegment, ensureCCW, pointInPolygon, polygonDistance, ringDistance, simplifyRing } from "./geo";
+import { closestPointOnSegment, ensureCCW, majorAxis, pointInPolygon, polygonDistance, ringDistance, simplifyRing } from "./geo";
 import { lawnAxis, pavilionSpecs } from "./lawn";
 import { ATHLETIC_FRONTAGE_HINTS, type AthleticFrontageHint } from "./landmarks/athletic";
 import { BETA_BRIDGE_ROAD_CENTER_OFFSET, betaBridgeLocalToWorld, createBetaBridgeLayout } from "./landmarks/beta-bridge-layout";
@@ -107,7 +107,9 @@ interface VistaComposition {
 
 interface NonVisualMassingComposition {
   occlusionSeverity: number;
-  visibleUpperWidth: number;
+  broadsideUpperWidth: number;
+  endOnSeverity: number;
+  verticalReliefSeverity: number;
 }
 
 const PLAYER_RADIUS = DEFAULT_TUNING.radius;
@@ -130,7 +132,12 @@ const FOREGROUND_MASSING_RANGE = 42;
 const FOREGROUND_MASSING_WIDTH_REFERENCE_ANGLE = 22 * Math.PI / 180;
 const FOREGROUND_ARTICULATED_MASSING_SCALE = 0.65;
 const NON_VISUAL_FOREGROUND_OCCLUSION_SCORE_PENALTY = 30;
-const NON_VISUAL_UPPER_SURFACE_VISIBILITY_SCORE_REWARD = 6;
+const NON_VISUAL_UPPER_SURFACE_VISIBILITY_SCORE_REWARD = 12;
+const NON_VISUAL_END_CAP_SCORE_PENALTY = 18;
+const NON_VISUAL_VERTICAL_RELIEF_SCORE_PENALTY = 24;
+const NON_VISUAL_VERTICAL_RELIEF_GRADE_TOLERANCE = 0.2;
+const NON_VISUAL_VERTICAL_RELIEF_REFERENCE_HEIGHT = 2;
+const NON_VISUAL_ELONGATED_AXIS_RATIO = 2.5;
 const NON_VISUAL_SUPPORT_STACK_TOLERANCE = 0.35;
 const NON_VISUAL_SUPPORT_MINIMUM_HEIGHT_GAIN = 0.2;
 const NON_VISUAL_OCCLUSION_MINIMUM_WIDTH = 1.5 * Math.PI / 180;
@@ -774,7 +781,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     const viewX = aimX - x;
     const viewZ = aimZ - z;
     const viewDistance = Math.hypot(viewX, viewZ);
-    if (viewDistance < 1) return { occlusionSeverity: 0, visibleUpperWidth: 0 };
+    if (viewDistance < 1) return { occlusionSeverity: 0, broadsideUpperWidth: 0, endOnSeverity: 0, verticalReliefSeverity: 0 };
     const ux = viewX / viewDistance;
     const uz = viewZ / viewDistance;
     const projections = targetMassing.shapes.map((volume) => {
@@ -815,7 +822,9 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     };
     const severities: number[] = [];
     const lowerSeverities: number[] = [];
-    let visibleUpperWidth = 0;
+    const verticalReliefSeverities: number[] = [];
+    let broadsideUpperWidth = 0;
+    let endOnSeverity = 0;
 
     for (const lower of lowerProjections) {
       if (!lower.range) continue;
@@ -833,6 +842,10 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
       const proximity = clamp(1.05 - lower.clearance / FOREGROUND_MASSING_RANGE, 0.25, 1);
       const severity = clamp(overlapWidth / FOREGROUND_MASSING_WIDTH_REFERENCE_ANGLE, 0, 1.45) * proximity * riseFactor;
       if (severity > 0) lowerSeverities.push(severity);
+      const verticalRelief = clamp((riseAboveGround - NON_VISUAL_VERTICAL_RELIEF_GRADE_TOLERANCE) / NON_VISUAL_VERTICAL_RELIEF_REFERENCE_HEIGHT, 0, 1);
+      if (verticalRelief > 0) {
+        verticalReliefSeverities.push(clamp(lower.width / FOREGROUND_MASSING_WIDTH_REFERENCE_ANGLE, 0, 1.45) * proximity * verticalRelief);
+      }
     }
 
     for (const upper of upperProjections) {
@@ -860,7 +873,15 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
       }
 
       const occludedWidth = mergedIntervalWidth(intervals);
-      visibleUpperWidth += Math.max(0, upper.width - occludedWidth);
+      const unoccludedWidth = Math.max(0, upper.width - occludedWidth);
+      const axis = majorAxis(upper.volume.points);
+      const elongation = axis.halfLength / Math.max(0.1, axis.halfWidth);
+      const elongatedFactor = clamp((elongation - 1) / (NON_VISUAL_ELONGATED_AXIS_RATIO - 1), 0, 1);
+      const axisAlignment = Math.abs(ux * axis.dirX + uz * axis.dirZ);
+      const broadsideFactor = (1 - elongatedFactor) + elongatedFactor * Math.sqrt(Math.max(0, 1 - axisAlignment * axisAlignment));
+      broadsideUpperWidth = Math.max(broadsideUpperWidth, unoccludedWidth * broadsideFactor);
+      const endOnProximity = clamp(1.05 - upper.clearance / FOREGROUND_MASSING_RANGE, 0.25, 1);
+      endOnSeverity = Math.max(endOnSeverity, elongatedFactor * axisAlignment * axisAlignment * endOnProximity);
       if (occludedWidth < NON_VISUAL_OCCLUSION_MINIMUM_WIDTH || proximityWeight === 0 || reliefWeight === 0) continue;
       const severity =
         clamp(occludedWidth / FOREGROUND_MASSING_WIDTH_REFERENCE_ANGLE, 0, 1.45) *
@@ -877,12 +898,15 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     };
     const upperOcclusionSeverity = combineSeverity(severities);
     const lowerForegroundSeverity = combineSeverity(lowerSeverities);
+    const verticalReliefSeverity = combineSeverity(verticalReliefSeverities);
     return {
       occlusionSeverity: Math.min(
         1.6,
         Math.max(upperOcclusionSeverity, lowerForegroundSeverity) + Math.min(upperOcclusionSeverity, lowerForegroundSeverity) * 0.35,
       ),
-      visibleUpperWidth,
+      broadsideUpperWidth,
+      endOnSeverity,
+      verticalReliefSeverity,
     };
   };
 
@@ -1104,7 +1128,20 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     targetZ: number,
     targetMassing: TargetMassing | null,
   ): Vec2 => {
-    if (!targetMassing?.visual) return [targetX, targetZ];
+    if (!targetMassing?.visual) {
+      if (!targetMassing) return [targetX, targetZ];
+      const upperShapes = targetMassing.shapes.filter((shape) =>
+        !targetMassing.shapes.some((other) => massingStacksAbove(other, shape))
+      );
+      const aimShapes = upperShapes.length > 0 ? upperShapes : targetMassing.shapes;
+      let aimX = 0;
+      let aimZ = 0;
+      for (const shape of aimShapes) {
+        aimX += shape.cx;
+        aimZ += shape.cz;
+      }
+      return [aimX / aimShapes.length, aimZ / aimShapes.length];
+    }
     const aimAngle = Math.atan2(z - targetZ, x - targetX);
     const boundaryRadius = boundaryRadiusFor(targetMassing, targetX, targetZ, aimAngle);
     if (boundaryRadius === null || boundaryRadius < 2) return [targetX, targetZ];
@@ -1268,14 +1305,17 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
       const nonVisualComposition = targetMassing && !targetMassing.visual && !scenicVista
         ? nonVisualMassingComposition(candidate.x, candidate.z, assessment.groundY, candidateAimX, candidateAimZ, targetMassing)
         : null;
-      const nonVisualVisibilityReward = nonVisualComposition
-        ? clamp(nonVisualComposition.visibleUpperWidth / FOREGROUND_MASSING_WIDTH_REFERENCE_ANGLE, 0, 1) * NON_VISUAL_UPPER_SURFACE_VISIBILITY_SCORE_REWARD
+      const nonVisualVisibilityRatio = nonVisualComposition
+        ? clamp(nonVisualComposition.broadsideUpperWidth / FOREGROUND_MASSING_WIDTH_REFERENCE_ANGLE, 0, 1)
         : 0;
+      const nonVisualVisibilityReward = nonVisualVisibilityRatio * NON_VISUAL_UPPER_SURFACE_VISIBILITY_SCORE_REWARD;
       const compositionPenalty =
         canopySeverity * CANOPY_COMPOSITION_SCORE_PENALTY +
         massingSeverity * FOREGROUND_MASSING_SCORE_PENALTY +
         roadSeverity * ROAD_FOREGROUND_SCORE_PENALTY +
-        (nonVisualComposition?.occlusionSeverity ?? 0) * NON_VISUAL_FOREGROUND_OCCLUSION_SCORE_PENALTY -
+        (nonVisualComposition?.occlusionSeverity ?? 0) * (1 - nonVisualVisibilityRatio) * NON_VISUAL_FOREGROUND_OCCLUSION_SCORE_PENALTY +
+        (nonVisualComposition?.endOnSeverity ?? 0) * NON_VISUAL_END_CAP_SCORE_PENALTY +
+        (nonVisualComposition?.verticalReliefSeverity ?? 0) * NON_VISUAL_VERTICAL_RELIEF_SCORE_PENALTY -
         nonVisualVisibilityReward +
         (vista?.score ?? 0);
       const score = scoreCandidate(candidate, targetX, targetZ, hints, targetMassing, primaryDirection, centralViewSeverity, framingPenalty, compositionPenalty, scenicVista ? landmark.radius : 0);
