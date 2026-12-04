@@ -181,7 +181,8 @@ function createRibbonTint(tintSeed: number, tintScale: number): ((x: number, z: 
   return (x: number, z: number) => {
     const broad = valueNoise2(x * 0.018 + tintSeed * 0.013, z * 0.018 - tintSeed * 0.007);
     const close = valueNoise2(x * 0.065 - tintSeed * 0.017, z * 0.065 + tintSeed * 0.011);
-    return tintScale * (1 + (broad - 0.5) * 0.052 + (close - 0.5) * 0.022);
+    const grain = valueNoise2(x * 0.31 + tintSeed * 0.019, z * 0.31 - tintSeed * 0.023);
+    return tintScale * (1 + (broad - 0.5) * 0.052 + (close - 0.5) * 0.022 + (grain - 0.5) * 0.026);
   };
 }
 
@@ -272,10 +273,10 @@ export function pushFlatRibbonSideBandsTo(
       oa.leftX, oa.leftZ,
       y,
       r, g, b,
-      tintAt(ia.leftX, ia.leftZ),
-      tintAt(ic.leftX, ic.leftZ),
-      tintAt(oc.leftX, oc.leftZ),
-      tintAt(oa.leftX, oa.leftZ),
+      tintAt(ia.leftX, ia.leftZ) * 1.007,
+      tintAt(ic.leftX, ic.leftZ) * 1.007,
+      tintAt(oc.leftX, oc.leftZ) * 0.955,
+      tintAt(oa.leftX, oa.leftZ) * 0.955,
       terrainConformance,
     );
     pushHorizontalQuad(
@@ -286,10 +287,10 @@ export function pushFlatRibbonSideBandsTo(
       ia.rightX, ia.rightZ,
       y,
       r, g, b,
-      tintAt(oa.rightX, oa.rightZ),
-      tintAt(oc.rightX, oc.rightZ),
-      tintAt(ic.rightX, ic.rightZ),
-      tintAt(ia.rightX, ia.rightZ),
+      tintAt(oa.rightX, oa.rightZ) * 0.955,
+      tintAt(oc.rightX, oc.rightZ) * 0.955,
+      tintAt(ic.rightX, ic.rightZ) * 1.007,
+      tintAt(ia.rightX, ia.rightZ) * 1.007,
       terrainConformance,
     );
   }
@@ -356,10 +357,10 @@ export function pushClosedPerimeterBandTo(
       ao[0], ao[1],
       y,
       r, g, b,
-      innerTints[i]!,
-      innerTints[next]!,
-      outerTints[next]!,
-      outerTints[i]!,
+      innerTints[i]! * 1.006,
+      innerTints[next]! * 1.006,
+      outerTints[next]! * 0.956,
+      outerTints[i]! * 0.956,
       terrainConformance,
     );
   }

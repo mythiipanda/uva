@@ -1,11 +1,11 @@
 import * as THREE from "three";
 import type { QualityLevel, Season } from "@/types/game";
-import type { WorldSnapshot } from "@/types/world";
+import type { Vec2, WorldSnapshot } from "@/types/world";
 import type { TerrainSampler } from "./terrain-sampler";
 import { AUTUMN_FOLIAGE } from "../materials/palette";
 import { applyStylizedLighting } from "../render/materials";
 import { QUALITY_PROFILES } from "../render/quality";
-import { hashString, mulberry32, pointInPolygon, simplifyRing, valueNoise2 } from "./geo";
+import { hashString, mulberry32, pointInPolygon, ringDistance, simplifyRing, valueNoise2 } from "./geo";
 import { axisCoords, lawnAxis } from "./lawn";
 import { polygonArea, samplePolygonUniform } from "./scatter";
 import { treePlacement } from "./tree-evidence";
@@ -107,7 +107,7 @@ function isCoreGrassPosition(axis: ReturnType<typeof lawnAxis>, x: number, z: nu
 function grassColor(season: Season, a: number, b: number, out: THREE.Color): void {
   if (season === "spring") out.setHSL(0.245 + a * 0.045, 0.42 + b * 0.12, 0.27 + a * 0.08);
   else if (season === "summer") out.setHSL(0.275 + a * 0.04, 0.38 + b * 0.12, 0.235 + a * 0.08);
-  else if (season === "autumn") out.setHSL(0.125 + a * 0.045, 0.34 + b * 0.1, 0.32 + a * 0.07);
+  else if (season === "autumn") out.setHSL(0.115 + a * 0.035, 0.25 + b * 0.08, 0.28 + a * 0.06);
   else out.setHSL(0.095 + a * 0.03, 0.16 + b * 0.06, 0.22 + a * 0.06);
 }
 
@@ -143,6 +143,26 @@ function writeInstanceColors(mesh: THREE.InstancedMesh, entries: CoverEntry[], s
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
 }
 
+function sampleCoverCenters(outline: readonly Vec2[], count: number, seed: number): Vec2[] {
+  if (count <= 0) return [];
+  const pool = samplePolygonUniform(outline, Math.max(count * 4, count + 8), seed);
+  if (pool.length <= count) return pool;
+  const rng = mulberry32(seed ^ 0x62f1a9d3);
+  const selected: Vec2[] = [];
+  for (const point of pool) {
+    const distance = ringDistance(point[0], point[1], outline);
+    const edgeAffinity = 1 - Math.min(1, Math.max(0, (distance - 4.5) / 13.5));
+    const keepProbability = 0.24 + edgeAffinity * 0.76;
+    if (rng() < keepProbability) selected.push(point);
+    if (selected.length >= count) return selected;
+  }
+  for (const point of pool) {
+    if (selected.length >= count) break;
+    if (!selected.includes(point)) selected.push(point);
+  }
+  return selected;
+}
+
 function collectGrassEntries(world: WorldSnapshot): CoverEntry[] {
   const axis = lawnAxis(world);
   const candidates = world.areas
@@ -167,7 +187,7 @@ function collectGrassEntries(world: WorldSnapshot): CoverEntry[] {
     const count = Math.max(3, Math.floor((candidate.size / totalSize) * TUFT_TARGET));
     const simplified = simplifyRing(candidate.area.outline, 0.75);
     const centerCount = Math.max(1, Math.ceil(count / 6));
-    const centers = samplePolygonUniform(simplified, centerCount, hashString(candidate.area.id));
+    const centers = sampleCoverCenters(simplified, centerCount, hashString(candidate.area.id));
     const rng = mulberry32(hashString(candidate.area.id) ^ 0x9e3779b9);
     for (const center of centers) {
       const patch = valueNoise2(center[0] * 0.045 + 1.7, center[1] * 0.045 - 4.2);

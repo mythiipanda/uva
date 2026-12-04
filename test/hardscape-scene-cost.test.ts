@@ -3,12 +3,14 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { createWorldMaterials } from "../src/game/render/materials";
 import { ChunkBuilder } from "../src/game/world/chunks";
+import { axisCoords, lawnAxis } from "../src/game/world/lawn";
 import { buildTerrain } from "../src/game/world/terrain";
 import type { WorldSnapshot } from "../src/types/world";
 
-function geometryCost(group: THREE.Group): { objects: number; bytes: number } {
+function geometryCost(group: THREE.Group): { objects: number; bytes: number; triangles: number } {
   let objects = 0;
   let bytes = 0;
+  let triangles = 0;
   group.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
     objects += 1;
@@ -18,22 +20,60 @@ function geometryCost(group: THREE.Group): { objects: number; bytes: number } {
     }
     const index = object.geometry.index;
     if (index) bytes += (index.array as ArrayBufferView).byteLength;
+    triangles += Math.floor((index ? index.count : object.geometry.getAttribute("position")?.count ?? 0) / 3);
   });
-  return { objects, bytes };
+  return { objects, bytes, triangles };
 }
 
-function measureChunkCost(plazaPaving: boolean): { objects: number; bytes: number; triangles: number; materials: number } {
+function lawnGrassColorMetric(group: THREE.Group, world: WorldSnapshot): { count: number; unique: number; range: number } {
+  const axis = lawnAxis(world);
+  if (!axis) return { count: 0, unique: 0, range: 0 };
+  const values: number[] = [];
+  group.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    const positions = object.geometry.getAttribute("position");
+    const colors = object.geometry.getAttribute("color");
+    if (!positions || !colors) return;
+    for (let i = 0; i < positions.count; i += 1) {
+      const c = axisCoords(axis, positions.getX(i), positions.getZ(i));
+      if (c.t <= 50 || c.t >= 280 || Math.abs(c.l) >= 25) continue;
+      const red = colors.getX(i);
+      const green = colors.getY(i);
+      const blue = colors.getZ(i);
+      if (green / Math.max(red, 1e-6) < 1.2 || green / Math.max(red, 1e-6) > 1.7 || green / Math.max(blue, 1e-6) < 1.8) continue;
+      values.push(green);
+    }
+  });
+  if (values.length === 0) return { count: 0, unique: 0, range: 0 };
+  return {
+    count: values.length,
+    unique: new Set(values.map((value) => Math.round(value * 2000))).size,
+    range: Math.max(...values) - Math.min(...values),
+  };
+}
+
+interface SceneCost {
+  objects: number;
+  bytes: number;
+  triangles: number;
+  materials: number;
+  lawnColors: { count: number; unique: number; range: number };
+}
+
+function measureChunkCost(plazaPaving: boolean, groundDetail = true): SceneCost {
   const world = JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
   const materials = createWorldMaterials();
   const chunks = new ChunkBuilder(128);
-  const terrain = buildTerrain(world, chunks, materials, undefined, { plazaPaving });
+  const terrain = buildTerrain(world, chunks, materials, undefined, { plazaPaving, groundDetail });
   const built = chunks.build({ solid: materials.solid, water: materials.water, window: materials.window });
-  const geometry = geometryCost(built.group);
+  const chunkGeometry = geometryCost(built.group);
+  const terrainGeometry = geometryCost(terrain.group);
   const cost = {
-    objects: geometry.objects,
-    bytes: geometry.bytes,
-    triangles: built.triangles,
+    objects: chunkGeometry.objects + terrainGeometry.objects,
+    bytes: chunkGeometry.bytes + terrainGeometry.bytes,
+    triangles: chunkGeometry.triangles + terrainGeometry.triangles,
     materials: materials.all.length,
+    lawnColors: lawnGrassColorMetric(built.group, world),
   };
   built.group.traverse((object) => {
     if (object instanceof THREE.Mesh) object.geometry.dispose();
@@ -45,10 +85,20 @@ function measureChunkCost(plazaPaving: boolean): { objects: number; bytes: numbe
   return cost;
 }
 
+const costCache = new Map<string, SceneCost>();
+function measureCached(plazaPaving: boolean, groundDetail: boolean): SceneCost {
+  const key = `${plazaPaving}:${groundDetail}`;
+  const cached = costCache.get(key);
+  if (cached) return cached;
+  const measured = measureChunkCost(plazaPaving, groundDetail);
+  costCache.set(key, measured);
+  return measured;
+}
+
 describe("hardscape scene cost", () => {
   it("keeps Central plaza paving joints inside a bounded merged-geometry cost", () => {
-    const withoutPaving = measureChunkCost(false);
-    const withPaving = measureChunkCost(true);
+    const withoutPaving = measureCached(false, true);
+    const withPaving = measureCached(true, true);
     const delta = {
       objects: withPaving.objects - withoutPaving.objects,
       bytes: withPaving.bytes - withoutPaving.bytes,
@@ -60,6 +110,28 @@ describe("hardscape scene cost", () => {
     expect(delta.triangles).toBeGreaterThan(0);
     expect(delta.triangles).toBeLessThanOrEqual(1600);
     expect(delta.bytes).toBeLessThanOrEqual(70000);
+    expect(delta.objects).toBe(0);
+    expect(delta.materials).toBe(0);
+  }, 30_000);
+
+  it("keeps systemic ground detail color-only while measurably enriching Lawn cap colors", () => {
+    const withoutDetail = measureCached(true, false);
+    const withDetail = measureCached(true, true);
+    const delta = {
+      objects: withDetail.objects - withoutDetail.objects,
+      bytes: withDetail.bytes - withoutDetail.bytes,
+      triangles: withDetail.triangles - withoutDetail.triangles,
+      materials: withDetail.materials - withoutDetail.materials,
+      lawnColorUnique: withDetail.lawnColors.unique - withoutDetail.lawnColors.unique,
+      lawnColorRange: withDetail.lawnColors.range - withoutDetail.lawnColors.range,
+    };
+    console.info(`ground-detail-scene-cost ${JSON.stringify({ baseline: withoutDetail, treatment: withDetail, delta })}`);
+
+    expect(withDetail.lawnColors.count).toBeGreaterThan(200);
+    expect(withDetail.lawnColors.unique).toBeGreaterThan(withoutDetail.lawnColors.unique * 1.15);
+    expect(withDetail.lawnColors.range).toBeGreaterThan(withoutDetail.lawnColors.range * 1.05);
+    expect(delta.triangles).toBe(0);
+    expect(delta.bytes).toBe(0);
     expect(delta.objects).toBe(0);
     expect(delta.materials).toBe(0);
   }, 30_000);

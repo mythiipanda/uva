@@ -41,6 +41,7 @@ import {
 } from "./hardscape";
 import { axisCoords, axisPoint, lawnAxis, type LawnAxis } from "./lawn";
 import { buildLawnSection, sampleLongitudinalCenterline } from "./lawn-section";
+import { composeTurfDetailTint, createGroundDetailLookup, type GroundDetailLookup, type TurfDetailSample } from "./ground-detail";
 import { pushClosedPerimeterBandTo, pushDashedRibbonTo, pushFlatRibbonSideBandsTo, pushFlatRibbonTo, pushWallStripTo } from "./ribbons";
 import { collectMeasuredStairRuns, pushMeasuredStairRun } from "./steps";
 import { collectStructuredCrossings, pushStructuredCrossing } from "./structured-crossings";
@@ -109,12 +110,14 @@ export interface TerrainResult {
 export interface TerrainBuildOptions {
   initialDistanceScale?: number;
   plazaPaving?: boolean;
+  groundDetail?: boolean;
 }
 
 type CapTint = readonly [red: number, green: number, blue: number];
 type CapVertex = readonly [x: number, z: number];
 
 const UNIT_TINT: CapTint = [1, 1, 1];
+const GRASS_RGB = colorRGB(GRASS);
 
 function naturalGroundTint(x: number, z: number): CapTint {
   const macro = valueNoise2(x * 0.006 + 3.1, z * 0.006 - 8.2);
@@ -390,7 +393,19 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   const terrainConformance = createTerrainConformance(terrain);
 
   buildBaseGround(world, group, materials, terrain);
-  const heightfield = buildHeightfieldTerrain(world, group, materials, terrain, options.initialDistanceScale ?? 1);
+  const innerGrid = terrain.terrain?.inner;
+  const detailBounds = innerGrid
+    ? {
+        minX: innerGrid.originX,
+        minZ: innerGrid.originZ,
+        maxX: innerGrid.originX + (innerGrid.cols - 1) * innerGrid.cellSize,
+        maxZ: innerGrid.originZ + (innerGrid.rows - 1) * innerGrid.cellSize,
+      }
+    : undefined;
+  const groundDetail = options.groundDetail === false
+    ? null
+    : createGroundDetailLookup(world.areas, world.lines, world.points, detailBounds);
+  const heightfield = buildHeightfieldTerrain(world, group, materials, terrain, options.initialDistanceScale ?? 1, groundDetail);
 
   const tracked = new Map<GeometrySink, number>();
   const trackSink = (x: number, z: number, slot: "solid" | "water"): GeometrySink => {
@@ -508,7 +523,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
         y,
         color,
         (x, z) => trackSink(x, z, slot),
-        areaTint(area, designedLawn ? lawnPanels : null, outline, holes),
+        areaTint(area, designedLawn ? lawnPanels : null, outline, holes, groundDetail),
         designedLawn ? 3.8 : capDetailSize(area.kind),
         designedLawn ? 9 : 7,
         (area.kind === "plaza" ? measuredArea : (area.kind === "parking" || area.kind === "construction") && centralArea) ? terrainConformance : undefined,
@@ -903,6 +918,7 @@ function areaTint(
   layout: LawnPanelLayout | null,
   outline: readonly Vec2[],
   holes: readonly Vec2[][] | undefined,
+  groundDetail: GroundDetailLookup | null,
 ): ((cx: number, cz: number) => CapTint) | undefined {
   if (layout) {
     return (cx, cz) => {
@@ -920,25 +936,32 @@ function areaTint(
       const fine = valueNoise2(cx * 0.118 - 1.3, cz * 0.118 + 8.4);
       const dry = Math.max(0, valueNoise2(cx * 0.016 + 19.1, cz * 0.016 - 7.3) - 0.58) * 1.1;
       const shared = (macro - 0.5) * 0.058 + (clump - 0.5) * 0.026 + (fine - 0.5) * 0.01;
+      const detailTint = groundDetail
+        ? composeTurfDetailTint(groundDetail.sampleTurf(cx, cz), GRASS_RGB, { mowing: false, edge: false })
+        : UNIT_TINT;
       return [
-        (0.985 + shared + dry * 0.07) * stripeTone,
-        (0.995 + shared * 0.78 + dry * 0.018) * stripeTone,
-        (0.955 + shared * 0.62 - dry * 0.045) * stripeTone,
+        (0.985 + shared + dry * 0.07) * stripeTone * detailTint[0],
+        (0.995 + shared * 0.78 + dry * 0.018) * stripeTone * detailTint[1],
+        (0.955 + shared * 0.62 - dry * 0.045) * stripeTone * detailTint[2],
       ];
     };
   }
   if (area.kind === "grass" || area.kind === "sports") {
+    const baseRGB = colorRGB(AREA_COLORS[area.kind]);
     const interiorTint = (cx: number, cz: number): CapTint => {
       const macro = valueNoise2(cx * 0.014 + 4.7, cz * 0.014 - 2.1);
       const clump = valueNoise2(cx * 0.045 - 3.2, cz * 0.045 + 6.8);
       const fine = valueNoise2(cx * 0.038 - 1.3, cz * 0.038 + 8.4);
       const dry = Math.max(0, valueNoise2(cx * 0.018 + 19.1, cz * 0.018 - 7.3) - 0.57) * 1.35;
       const shared = (macro - 0.5) * 0.105 + (clump - 0.5) * 0.045 + (fine - 0.5) * 0.016;
-      return [
+      const existing: CapTint = [
         0.955 + shared + dry * 0.1,
         0.975 + shared * 0.8 + dry * 0.025,
         0.915 + shared * 0.65 - dry * 0.06,
       ];
+      if (!groundDetail) return existing;
+      const detailTint = composeTurfDetailTint(groundDetail.sampleTurf(cx, cz), baseRGB, { edge: false });
+      return [existing[0] * detailTint[0], existing[1] * detailTint[1], existing[2] * detailTint[2]];
     };
     return withLandcoverEdgeTransition(
       area.kind,
@@ -1202,6 +1225,7 @@ interface NaturalCoverColorWriterOptions {
   originZ: number;
   radiusCells: 1 | 2;
   coverFor: (gx: number, gz: number, x: number, z: number) => NaturalCover;
+  grassDetailFor?: ((x: number, z: number) => TurfDetailSample) | undefined;
   baseRGB: readonly [number, number, number];
   grassRGB: readonly [number, number, number];
   woodRGB: readonly [number, number, number];
@@ -1285,9 +1309,21 @@ function createNaturalCoverColorWriter(options: NaturalCoverColorWriterOptions):
     const green = options.baseRGB[1] * baseWeight + options.grassRGB[1] * grassWeight + options.woodRGB[1] * woodWeight;
     const blue = options.baseRGB[2] * baseWeight + options.grassRGB[2] * grassWeight + options.woodRGB[2] * woodWeight;
     const tint = naturalGroundTint(x, z);
-    colors[offset] = red * tint[0];
-    colors[offset + 1] = green * tint[1];
-    colors[offset + 2] = blue * tint[2];
+    let detailRed = 1;
+    let detailGreen = 1;
+    let detailBlue = 1;
+    if (options.grassDetailFor) {
+      const detailStrength = smoothstep(0.28, 0.78, grassWeight);
+      if (detailStrength > 0.001) {
+        const detailTint = composeTurfDetailTint(options.grassDetailFor(x, z), options.grassRGB);
+        detailRed = 1 + (detailTint[0] - 1) * detailStrength;
+        detailGreen = 1 + (detailTint[1] - 1) * detailStrength;
+        detailBlue = 1 + (detailTint[2] - 1) * detailStrength;
+      }
+    }
+    colors[offset] = red * tint[0] * detailRed;
+    colors[offset + 1] = green * tint[1] * detailGreen;
+    colors[offset + 2] = blue * tint[2] * detailBlue;
   };
 }
 
@@ -1810,7 +1846,14 @@ function updateLazyHeightfieldTiles(
   }
 }
 
-function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, materials: WorldMaterials, terrain: TerrainSampler, initialDistanceScale = 1): HeightfieldBuildResult | null {
+function buildHeightfieldTerrain(
+  world: WorldSnapshot,
+  group: THREE.Group,
+  materials: WorldMaterials,
+  terrain: TerrainSampler,
+  initialDistanceScale = 1,
+  groundDetail: GroundDetailLookup | null = null,
+): HeightfieldBuildResult | null {
   const grid = terrain.terrain;
   if (!grid || grid.cols < 2 || grid.rows < 2) return null;
   const blendedInner = createBlendedInnerGrid(grid, grid.inner);
@@ -1847,6 +1890,7 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
     originZ: grid.originZ,
     radiusCells: 1,
     coverFor,
+    grassDetailFor: groundDetail?.sampleTurf,
     baseRGB,
     grassRGB,
     woodRGB,
@@ -1934,6 +1978,7 @@ function buildHeightfieldTerrain(world: WorldSnapshot, group: THREE.Group, mater
       originZ: blendedInner.originZ,
       radiusCells: 2,
       coverFor: innerCoverFor,
+      grassDetailFor: groundDetail?.sampleTurf,
       baseRGB,
       grassRGB,
       woodRGB,
