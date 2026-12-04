@@ -141,7 +141,7 @@ function paintForestGeometry(geometry: THREE.BufferGeometry): void {
 }
 
 function buildForestClumpGeometry(): THREE.BufferGeometry {
-  const base = new THREE.IcosahedronGeometry(1, 0);
+  const base = new THREE.OctahedronGeometry(1, 0);
   const positions = base.getAttribute("position");
   for (let i = 0; i < positions.count; i += 1) {
     const x = positions.getX(i);
