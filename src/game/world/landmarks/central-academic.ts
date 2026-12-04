@@ -18,6 +18,7 @@ import { pushExtrudedWalls, pushHipRoof, pushPolygonCap } from "../extrude";
 import { ensureCCW, simplifyRing } from "../geo";
 import { measureTerrainPad, type TerrainSampler } from "../terrain-sampler";
 import { pushBeamBetween } from "./classical";
+import { pushFralinEntranceComposition, type FralinEntranceComposition } from "./fralin-entrance";
 
 type Sink = GeometrySink;
 
@@ -35,7 +36,6 @@ interface FacadeFrame {
 const ROOF_MEMBRANE = 0x3c4148;
 const WINDOW_DARK = 0x1f292e;
 const MEMGYM_GLASS = 0x354f5d;
-const FRALIN_GLASS = 0x2f4a58;
 const MCINTIRE_STUCCO = 0xb1a491;
 const MCINTIRE_STUCCO_DARK = 0x776f61;
 const STAGE_RECESS = 0x252928;
@@ -260,32 +260,6 @@ function pushArchedWindow(
     pushPanel(solid, frame, along, baseY + rectangularHeight * fraction, width, 0.055, 0.106, TRIM_WHITE, 1.0);
   }
   pushBoxFrame(solid, frame, along, 0.02, width + 0.42, 0.16, baseY - 0.16, baseY - 0.05, STONE);
-}
-
-function pushCircularWindow(
-  solid: Sink,
-  glazing: Sink,
-  frame: FacadeFrame,
-  along: number,
-  centerY: number,
-  radius: number,
-): void {
-  const segments = 8;
-  for (const [scale, sink, hex, outward] of [
-    [1.18, solid, TRIM_WHITE, 0.046],
-    [1, glazing, FRALIN_GLASS, 0.08],
-  ] as const) {
-    const center = facadePoint3(frame, along, outward, centerY);
-    for (let segment = 0; segment < segments; segment += 1) {
-      const a0 = (segment / segments) * Math.PI * 2;
-      const a1 = ((segment + 1) / segments) * Math.PI * 2;
-      const p0 = facadePoint3(frame, along + Math.cos(a0) * radius * scale, outward, centerY + Math.sin(a0) * radius * scale);
-      const p1 = facadePoint3(frame, along + Math.cos(a1) * radius * scale, outward, centerY + Math.sin(a1) * radius * scale);
-      pushTriFacing(sink, center[0], center[1], center[2], p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], frame.nx, 0, frame.nz, hex, 0.96);
-    }
-  }
-  pushPanel(solid, frame, along, centerY, 0.045, radius * 1.5, 0.104, TRIM_WHITE, 1.0);
-  pushPanel(solid, frame, along, centerY, radius * 1.5, 0.045, 0.105, TRIM_WHITE, 1.0);
 }
 
 function pushOrientedPediment(
@@ -559,22 +533,17 @@ export function buildFralinMuseumLandmark(
     ...(front ? { frontEdgeIndex: front.index } : {}),
   });
 
+  let entranceComposition: FralinEntranceComposition | undefined;
   if (front) {
     const roof = projectedRoofRing(ring, front, 1.15);
     pushHipRoof(solid, roof.ring, wallHeight + 0.02, 2.35, ROOF_SLATE, ROOF_DARK);
 
-    pushBoxFrame(solid, front, 0, 0.03, 7.15, 1.0, 0.32, 7.65, BRICK);
-    pushBoxFrame(solid, front, 0, 0.03, 7.6, 1.12, 7.28, 7.72, TRIM_WHITE);
+    entranceComposition = pushFralinEntranceComposition(solid, glazing, front);
     pushOrientedPediment(solid, front, 0, 7.9, 7.72, 9.58, 1.15, COLUMN_WHITE);
-    pushArchedWindow(solid, glazing, front, 0, 0.62, 2.35, 3.2);
-    pushPanel(solid, front, 0, 1.55, 1.55, 2.05, 0.115, WINDOW_DARK, 0.72);
-    for (const along of [-5.15, -2.15, 2.15]) {
-      pushCircularWindow(solid, glazing, front, along, 5.65, 0.58);
-    }
     for (const along of [-5.2, 5.2]) {
       pushSashWindow(solid, glazing, front, along, 2.88, 1.72, 3.05);
     }
-    pushOrientedSteps(solid, front, 0, 6.2, 2.2, 5, 0.52, STONE);
+    pushOrientedSteps(solid, front, 0, 6.9, 2.45, 5, 0.62, STONE);
   }
 
   finishLandmark(group, "landmark-fralin-museum", cx, cz, solid, glazing, materials, {
@@ -583,6 +552,9 @@ export function buildFralinMuseumLandmark(
     pedimentedEntranceBay: true,
     archedEntranceSurround: true,
     circularWindows: 3,
+    entrancePilasters: entranceComposition?.entrancePilasters ?? 0,
+    projectedCircularWindows: entranceComposition?.projectedCircularWindows ?? 0,
+    portalRecessDepthMeters: entranceComposition?.portalRecessDepth ?? 0,
     measuredFacade: false,
   }, [
     "https://explore.lib.virginia.edu/exhibits/show/architecture-after-jefferson/item/341",

@@ -63,6 +63,31 @@ describe("Central Grounds academic landmark reconstruction", () => {
     expect(triangleCount(newCabell)).toBeLessThan(2200);
     expect(triangleCount(fralin)).toBeGreaterThan(500);
     expect(triangleCount(fralin)).toBeLessThan(1200);
+
+    const fralinMeshes: THREE.Mesh[] = [];
+    fralin.traverse((child) => {
+      if (child instanceof THREE.Mesh) fralinMeshes.push(child);
+    });
+    const fralinSolid = fralinMeshes.find((mesh) => mesh.material === materials.solid);
+    const fralinGlazing = fralinMeshes.find((mesh) => mesh.material === materials.window);
+    expect(fralinSolid).toBeTruthy();
+    expect(fralinGlazing).toBeTruthy();
+    const position = fralinSolid!.geometry.getAttribute("position");
+    const color = fralinSolid!.geometry.getAttribute("color");
+    let darkPortalVertices = 0;
+    let palePortalVertices = 0;
+    for (let i = 0; i < position.count; i += 1) {
+      const inPortalZone = position.getX(i) > -0.2 && position.getX(i) < 2.1
+        && position.getZ(i) > 11.4 && position.getZ(i) < 15.1
+        && position.getY(i) > 0.6 && position.getY(i) < 5.1;
+      if (!inPortalZone) continue;
+      if (color.getX(i) < 0.08 && color.getY(i) < 0.08) darkPortalVertices += 1;
+      if (color.getX(i) > 0.65 && color.getY(i) > 0.55) palePortalVertices += 1;
+    }
+    expect(darkPortalVertices).toBeGreaterThan(4);
+    expect(palePortalVertices).toBeGreaterThan(20);
+    expect(fralinGlazing!.geometry.getAttribute("color")).toBeTruthy();
+
     expect(triangleCount(memorialGym)).toBeGreaterThan(700);
     expect(triangleCount(memorialGym)).toBeLessThan(1500);
     expect(triangleCount(mcintire)).toBeGreaterThan(180);
@@ -92,8 +117,12 @@ describe("Central Grounds academic landmark reconstruction", () => {
       pedimentedEntranceBay: true,
       archedEntranceSurround: true,
       circularWindows: 3,
+      entrancePilasters: 2,
+      projectedCircularWindows: 2,
       measuredFacade: false,
     });
+    expect(fralin.userData.features.portalRecessDepthMeters).toBeGreaterThan(0.7);
+    expect(fralin.userData.features.portalRecessDepthMeters).toBeLessThan(0.9);
     expect(memorialGym.userData.features).toMatchObject({
       eastNamelessFieldFacade: true,
       giantEngagedColumnBays: 5,
