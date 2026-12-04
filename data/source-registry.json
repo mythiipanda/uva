@@ -964,6 +964,66 @@
         "The renderer integration lane should first consume this artifact offline to design measured roofplate templates, then decide whether a compact runtime module is warranted.",
         "Do not force the Rotunda or large merged footprints into one scalar height; use plane coverage, roughness, confidence, and rejection flags as integration gates."
       ]
+    },
+    {
+      "id": "UVA_BETA_RAIL_CORRIDOR_EVIDENCE_V1",
+      "kind": "derived",
+      "publisher": "UVA Simulator evidence curation pipeline",
+      "product": "Beta Bridge Buckingham Branch/North Mountain Subdivision curated rail-corridor evidence module, evidenceVersion 1",
+      "endpoints": [
+        {
+          "label": "OpenStreetMap API full way response for way 259324937",
+          "url": "https://api.openstreetmap.org/api/0.6/way/259324937/full.json"
+        },
+        {
+          "label": "OpenStreetMap API full way response for way 1221880024",
+          "url": "https://api.openstreetmap.org/api/0.6/way/1221880024/full.json"
+        },
+        {
+          "label": "OpenStreetMap copyright and attribution guidance",
+          "url": "https://www.openstreetmap.org/copyright"
+        }
+      ],
+      "license": {
+        "name": "Composite derived evidence; no independent upstream license grant",
+        "url": "https://opendatacommons.org/licenses/odbl/1-0/index.html",
+        "terms": "This typed module preserves a bounded excerpt of OpenStreetMap way/node geometry and tags. It has no independent upstream license. Downstream use must preserve OpenStreetMap contributor and ODbL attribution and assess database obligations before externally redistributing adapted coordinate data."
+      },
+      "attributionText": "Beta rail corridor centerline and railway metadata derived from OpenStreetMap data © OpenStreetMap contributors under ODbL; curated and rendered without endorsement by OpenStreetMap contributors, Buckingham Branch Railroad, or Virginia Passenger Rail Authority.",
+      "redistributionConstraints": [
+        "Preserve the way ids, node ids, upstream versions/timestamps, acquisition timestamp, projection origin, clipping rule, and measured-versus-design constant separation in downstream copies or derivatives.",
+        "Treat gauge, operator, ref, ownership, line name, and track metadata as OSM-measured evidence while tie spacing, rail section, ballast, wall, and static paint-strata dimensions remain visual design constants.",
+        "Assess ODbL database obligations before externally redistributing the adapted centerline as a database rather than as part of the produced visual work."
+      ],
+      "acquisition": {
+        "retrievedAt": "2026-12-04T22:00:00Z",
+        "version": "evidenceVersion 1; OSM way 259324937 version 13 and way 1221880024 version 3, both upstream timestamp 2026-08-16T01:28:13Z",
+        "method": "Read the two OpenStreetMap API full-way responses, preserve node ids and coordinates in a typed module, project them through the shipped Rotunda local origin, concatenate the ways at shared node 8267461253, and clip exactly 77.5m on either side of the centerline position nearest the OSM-derived Beta Bridge layout center."
+      },
+      "coveredDataLayers": [
+        "bounded single-track railway centerline evidence for a 155m corridor centered on Beta Bridge",
+        "OSM railway gauge, operator, ref, ownership, line-name, usage, electrification, and track metadata",
+        "explicit curation, projection, clipping, and design-versus-measured constant provenance"
+      ],
+      "generatedArtifacts": [
+        {
+          "path": "src/game/world/beta-rail-corridor-evidence.ts",
+          "kind": "generated-module",
+          "committed": true,
+          "role": "Committed typed runtime evidence module containing the bounded OSM way/node excerpt and curation provenance consumed by the Beta rail-corridor geometry."
+        }
+      ],
+      "derivedFromSourceIds": [
+        "OPENSTREETMAP_OVERPASS_API"
+      ],
+      "confidence": {
+        "level": "high",
+        "notes": "High-confidence bounded centerline evidence because the exact OSM way/node geometry, versions, join rule, projection, and clipping rule are preserved. Vertical terrain conformance, tie dimensions, rail section, ballast width, wall articulation, and paint strata remain restrained simulator design rather than field measurements."
+      },
+      "notes": [
+        "This is intentionally a Beta Bridge-only curated corridor and must not be treated as global railway ingestion or as authorization to refresh the full world build.",
+        "The centerline is not laterally shifted; only tangent directions are averaged for rendered rail miters after the measured clipped centerline is resampled."
+      ]
     }
   ]
 }

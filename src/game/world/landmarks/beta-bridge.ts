@@ -16,6 +16,7 @@ import {
   createBetaBridgeLayout,
   type BetaBridgeLayout,
 } from "./beta-bridge-layout";
+import { buildBetaRailCorridorLandmark } from "./beta-rail-corridor";
 
 const SIDEWALK_HEX = CONCRETE;
 const ASPHALT_HEX = ROAD;
@@ -466,4 +467,5 @@ export function buildBetaBridgeLandmark(
   bridge.add(accentPaint);
   bridge.userData.triangleCount = meshTriangles(structure) + meshTriangles(basePaint) + meshTriangles(accentPaint);
   group.add(bridge);
+  buildBetaRailCorridorLandmark(group, materials, terrain, layout);
 }
