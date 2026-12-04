@@ -7,6 +7,7 @@ import {
   ARRIVAL_COMPOSITION_HORIZONTAL_SPREAD_DEGREES,
   ARRIVAL_COMPOSITION_TOP_ELEVATION_DEGREES,
 } from "../src/game/world/teleport-framing";
+import { CURATED_FRONT_COMPOSITIONS } from "../src/game/world/teleport-front-composition";
 import { MATERIAL_CENTRAL_VIEW_SEVERITY } from "../src/game/world/teleport-sightlines";
 import {
   MAXIMUM_SAFE_ARRIVAL_TERRAIN_SLOPE,
@@ -102,21 +103,54 @@ describe("production teleport destination audit", () => {
     }
   });
 
-  it("keeps New Cabell and Fralin centered in front of their curated entrance facades", () => {
-    for (const landmarkId of ["new-cabell-hall", "fralin-museum"]) {
+  it("composes New Cabell and Fralin around detailed entrance frontages without close wall dominance", () => {
+    const expectations = {
+      "new-cabell-hall": {
+        minimumNormalDistance: 64,
+        maximumNormalDistance: 78,
+        minimumAlignment: 5,
+        minimumHorizontalSpread: 55,
+        maximumHorizontalSpread: 70,
+        maximumTopElevation: ARRIVAL_COMPOSITION_TOP_ELEVATION_DEGREES,
+        minimumDetailAngularWidth: 15.5,
+        minimumTargetClearance: 55,
+      },
+      "fralin-museum": {
+        minimumNormalDistance: 22,
+        maximumNormalDistance: 27,
+        minimumAlignment: 8,
+        minimumHorizontalSpread: 45,
+        maximumHorizontalSpread: 58,
+        maximumTopElevation: 31,
+        minimumDetailAngularWidth: 22,
+        minimumTargetClearance: 20,
+      },
+    } as const;
+
+    for (const landmarkId of ["new-cabell-hall", "fralin-museum"] as const) {
       const result = report.results.find((item) => item.landmarkId === landmarkId);
+      const curated = CURATED_FRONT_COMPOSITIONS[landmarkId];
+      const expectation = expectations[landmarkId];
       expect(result, landmarkId).toBeDefined();
+      expect(curated, landmarkId).toBeDefined();
       expect(result?.frontComposition, landmarkId).toBeDefined();
       expect(result?.framing, landmarkId).toBeDefined();
-      if (!result?.frontComposition || !result.framing) continue;
+      if (!result?.frontComposition || !result.framing || !curated) continue;
       expect(result.frontComposition.inFront, landmarkId).toBe(true);
-      expect(result.frontComposition.normalAlignmentDegrees, landmarkId).toBeLessThanOrEqual(15);
-      expect(result.frontComposition.normalDistance, landmarkId).toBeGreaterThanOrEqual(18);
-      expect(result.frontComposition.normalDistance, landmarkId).toBeLessThanOrEqual(35);
-      expect(Math.abs(result.frontComposition.lateralOffset), landmarkId).toBeLessThanOrEqual(8);
-      expect(result.frontComposition.centeringRatio, landmarkId).toBeLessThanOrEqual(0.75);
-      expect(result.targetMassingClearance, landmarkId).toBeGreaterThanOrEqual(18);
-      expect(result.framing.horizontalSpreadDegrees, landmarkId).toBeGreaterThanOrEqual(45);
+      expect(result.frontComposition.normalDistance, landmarkId).toBeGreaterThanOrEqual(expectation.minimumNormalDistance);
+      expect(result.frontComposition.normalDistance, landmarkId).toBeLessThanOrEqual(expectation.maximumNormalDistance);
+      expect(result.frontComposition.lateralOffset, landmarkId).toBeGreaterThanOrEqual(curated.minimumLateralOffset);
+      expect(result.frontComposition.lateralOffset, landmarkId).toBeLessThanOrEqual(curated.maximumLateralOffset);
+      expect(result.frontComposition.normalAlignmentDegrees, landmarkId).toBeGreaterThanOrEqual(expectation.minimumAlignment);
+      expect(result.frontComposition.normalAlignmentDegrees, landmarkId).toBeLessThanOrEqual(curated.maximumNormalAlignmentDegrees);
+      expect(result.targetMassingClearance, landmarkId).toBeGreaterThanOrEqual(expectation.minimumTargetClearance);
+      expect(result.framing.topElevationDegrees, landmarkId).toBeLessThanOrEqual(expectation.maximumTopElevation);
+      expect(result.framing.horizontalSpreadDegrees, landmarkId).toBeGreaterThanOrEqual(expectation.minimumHorizontalSpread);
+      expect(result.framing.horizontalSpreadDegrees, landmarkId).toBeLessThanOrEqual(expectation.maximumHorizontalSpread);
+      expect(result.frontComposition.detailAngularWidthDegrees, landmarkId).toBeGreaterThanOrEqual(expectation.minimumDetailAngularWidth);
+      if (result.targetMassingClearance < 45) {
+        expect(result.framing.centralFrameFillRatio, landmarkId).toBeLessThan(0.92);
+      }
       expect(result.walkwayDistance, landmarkId).toBeLessThanOrEqual(2.5);
       expect(result.terrainMaxSlope, landmarkId).toBeLessThan(0.12);
       expect(result.yawErrorDegrees, landmarkId).toBeLessThanOrEqual(15);

@@ -148,9 +148,9 @@ const FOREGROUND_MASSING_WIDTH_REFERENCE_ANGLE = 22 * Math.PI / 180;
 const FOREGROUND_ARTICULATED_MASSING_SCALE = 0.65;
 const CLOSE_FOREGROUND_DOMINANCE_RANGE = 10;
 const CLOSE_FOREGROUND_DOMINANCE_BOOST = 1.4;
-const CURATED_FRONT_ALIGNMENT_REFERENCE_DEGREES = 32;
-const CURATED_FRONT_ALIGNMENT_SCORE_PENALTY = 30;
-const CURATED_FRONT_STANDOFF_SCORE_PENALTY = 14;
+const CURATED_FRONT_ALIGNMENT_SCORE_PENALTY = 24;
+const CURATED_FRONT_STANDOFF_SCORE_PENALTY = 18;
+const CURATED_FRONT_LATERAL_SCORE_PENALTY = 34;
 const CURATED_FRONT_BACKSIDE_SCORE_PENALTY = 28;
 const NON_VISUAL_FOREGROUND_OCCLUSION_SCORE_PENALTY = 30;
 const NON_VISUAL_UPPER_SURFACE_VISIBILITY_SCORE_REWARD = 12;
@@ -198,8 +198,8 @@ const SUPPLEMENTAL_FRONTAGE_HINTS: Record<string, readonly AthleticFrontageHint[
     {
       id: "south-entry-porch",
       label: "South entrance porch and terrace frontage",
-      direction: [0.88536, 0.46529],
-      distance: 72,
+      direction: [-0.7165, 0.6975],
+      distance: 90,
       kind: "primary-entrance",
     },
   ],
@@ -207,8 +207,8 @@ const SUPPLEMENTAL_FRONTAGE_HINTS: Record<string, readonly AthleticFrontageHint[
     {
       id: "east-neoclassical-front",
       label: "East neoclassical entrance front",
-      direction: [0.95576, 0.29448],
-      distance: 40,
+      direction: [0.585, 0.811],
+      distance: 37,
       kind: "primary-entrance",
     },
   ],
@@ -1293,7 +1293,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     const targetMassing = authoredTargetMassing && scenicVista
       ? { ...authoredTargetMassing, visualStandoff: 0, minimumClearance: scenicMinimumClearance, visual: false }
       : authoredTargetMassing && curatedFront
-        ? { ...authoredTargetMassing, visualStandoff: curatedFront.standoff }
+        ? { ...authoredTargetMassing, visualStandoff: Math.max(authoredTargetMassing.visualStandoff, curatedFront.standoff * 0.85) }
         : authoredTargetMassing;
     const direct = assess(targetX, targetZ);
     const hasCuratedPrimaryApproach = athleticFrontageFor(landmarkId).some((hint) => hint.kind === "primary-entrance");
@@ -1340,25 +1340,33 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
 
     if (curatedFront && targetMassing?.visual) {
       const [anchorX, anchorZ] = curatedFrontAnchor(targetX, targetZ, curatedFront);
-      const normalAngle = Math.atan2(curatedFront.normal[1], curatedFront.normal[0]);
-      for (const angleOffsetDegrees of [-18, -9, 0, 9, 18]) {
-        const angle = normalAngle + angleOffsetDegrees * Math.PI / 180;
-        for (const distanceScale of [0.85, 1, 1.15, 1.3]) {
-          const distance = curatedFront.standoff * distanceScale;
-          const baseX = anchorX + Math.cos(angle) * distance;
-          const baseZ = anchorZ + Math.sin(angle) * distance;
-          for (const radius of [0, 2, 4.5]) {
+      const [nx, nz] = curatedFront.normal;
+      const tx = -nz;
+      const tz = nx;
+      const lateralOptions = Array.from(new Set([
+        0,
+        curatedFront.minimumLateralOffset,
+        curatedFront.maximumLateralOffset,
+        curatedFront.preferredLateralOffset,
+        (curatedFront.minimumLateralOffset + curatedFront.preferredLateralOffset) / 2,
+        (curatedFront.maximumLateralOffset + curatedFront.preferredLateralOffset) / 2,
+      ]));
+      const lateralTolerance = Math.max(1, (curatedFront.maximumLateralOffset - curatedFront.minimumLateralOffset) / 2);
+      for (const distanceScale of [0.9, 1, 1.1, 1.22]) {
+        const normalDistance = curatedFront.standoff * distanceScale;
+        for (const lateralOffset of lateralOptions) {
+          const baseX = anchorX + nx * normalDistance + tx * lateralOffset;
+          const baseZ = anchorZ + nz * normalDistance + tz * lateralOffset;
+          for (const radius of [0, 1.5, 3]) {
             const steps = radius === 0 ? 1 : 6;
             for (let step = 0; step < steps; step += 1) {
               const refinementAngle = (step / steps) * Math.PI * 2;
               const x = baseX + Math.cos(refinementAngle) * radius;
               const z = baseZ + Math.sin(refinementAngle) * radius;
               if (assess(x, z)) {
-                candidates.push({
-                  x,
-                  z,
-                  preferenceBonus: angleOffsetDegrees === 0 && distanceScale === 1 ? 8 : 5.5,
-                });
+                const lateralFit = 1 - clamp(Math.abs(lateralOffset - curatedFront.preferredLateralOffset) / lateralTolerance, 0, 1);
+                const distanceFit = 1 - clamp(Math.abs(distanceScale - 1) / 0.22, 0, 1);
+                candidates.push({ x, z, preferenceBonus: 5 + lateralFit * 3 + distanceFit * 3 });
               }
             }
           }
@@ -1437,10 +1445,21 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
       const curatedFrontMetrics = curatedFront
         ? measureCuratedFrontComposition(candidate.x, candidate.z, targetX, targetZ, curatedFront)
         : null;
-      const curatedFrontPenalty = curatedFrontMetrics
-        ? Math.pow(curatedFrontMetrics.normalAlignmentDegrees / CURATED_FRONT_ALIGNMENT_REFERENCE_DEGREES, 2) * CURATED_FRONT_ALIGNMENT_SCORE_PENALTY +
-          clamp(Math.abs(curatedFrontMetrics.standoffError) / curatedFront!.standoff, 0, 1) * CURATED_FRONT_STANDOFF_SCORE_PENALTY +
-          (curatedFrontMetrics.normalDistance < 4 ? CURATED_FRONT_BACKSIDE_SCORE_PENALTY : 0)
+      const curatedFrontPenalty = curatedFrontMetrics && curatedFront
+        ? (() => {
+          const lateralTolerance = Math.max(1, (curatedFront.maximumLateralOffset - curatedFront.minimumLateralOffset) / 2);
+          const lateralOutOfBounds = curatedFrontMetrics.lateralOffset < curatedFront.minimumLateralOffset
+            ? curatedFront.minimumLateralOffset - curatedFrontMetrics.lateralOffset
+            : Math.max(0, curatedFrontMetrics.lateralOffset - curatedFront.maximumLateralOffset);
+          const lateralError = lateralOutOfBounds > 0
+            ? 1 + lateralOutOfBounds / lateralTolerance
+            : Math.abs(curatedFrontMetrics.lateralOffset - curatedFront.preferredLateralOffset) / lateralTolerance;
+          const alignmentExcess = Math.max(0, curatedFrontMetrics.normalAlignmentDegrees - curatedFront.maximumNormalAlignmentDegrees) / curatedFront.maximumNormalAlignmentDegrees;
+          return lateralError * CURATED_FRONT_LATERAL_SCORE_PENALTY +
+            clamp(Math.abs(curatedFrontMetrics.standoffError) / curatedFront.standoff, 0, 1) * CURATED_FRONT_STANDOFF_SCORE_PENALTY +
+            alignmentExcess * alignmentExcess * CURATED_FRONT_ALIGNMENT_SCORE_PENALTY +
+            (curatedFrontMetrics.normalDistance < 4 ? CURATED_FRONT_BACKSIDE_SCORE_PENALTY : 0);
+        })()
         : 0;
       const compositionPenalty =
         canopySeverity * CANOPY_COMPOSITION_SCORE_PENALTY +

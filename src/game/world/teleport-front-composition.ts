@@ -5,6 +5,10 @@ export interface CuratedFrontComposition {
   normal: Vec2;
   standoff: number;
   width: number;
+  preferredLateralOffset: number;
+  minimumLateralOffset: number;
+  maximumLateralOffset: number;
+  maximumNormalAlignmentDegrees: number;
 }
 
 export interface FrontCompositionMetrics {
@@ -15,21 +19,31 @@ export interface FrontCompositionMetrics {
   centeringRatio: number;
   normalAlignmentDegrees: number;
   standoffError: number;
+  radialDistance: number;
+  detailAngularWidthDegrees: number;
   inFront: boolean;
 }
 
 export const CURATED_FRONT_COMPOSITIONS: Record<string, CuratedFrontComposition> = {
   "new-cabell-hall": {
-    anchorOffset: [41.6617580684982, 24.8310109932046],
-    normal: [0.922188, 0.386731],
-    standoff: 32,
-    width: 22,
+    anchorOffset: [-23.838241931501827, 4.281010993204603],
+    normal: [-0.38659889169119954, 0.922247958492257],
+    standoff: 70,
+    width: 21.46928037918364,
+    preferredLateralOffset: 15,
+    minimumLateralOffset: 7,
+    maximumLateralOffset: 22,
+    maximumNormalAlignmentDegrees: 28,
   },
   "fralin-museum": {
-    anchorOffset: [13.20760621, -0.378647],
-    normal: [0.900469, 0.434920],
-    standoff: 25,
-    width: 22,
+    anchorOffset: [3.633510064901124, 12.632204864051857],
+    normal: [0.901666581518659, 0.4324319319528285],
+    standoff: 24,
+    width: 10.86876257906111,
+    preferredLateralOffset: 8,
+    minimumLateralOffset: 4,
+    maximumLateralOffset: 12,
+    maximumNormalAlignmentDegrees: 28,
   },
 };
 
@@ -67,6 +81,8 @@ export function measureCuratedFrontComposition(
     centeringRatio: Math.abs(lateralOffset) / Math.max(1, composition.width / 2),
     normalAlignmentDegrees: radialDistance < 1 ? 180 : angularDifferenceDegrees(arrivalAngle, normalAngle),
     standoffError: normalDistance - composition.standoff,
+    radialDistance,
+    detailAngularWidthDegrees: radialDistance < 1 ? 180 : 2 * Math.atan((composition.width / 2) / radialDistance) * 180 / Math.PI,
     inFront: normalDistance > 0,
   };
 }

@@ -17,8 +17,8 @@ for (const result of report.results) {
     `yawErr=${result.yawErrorDegrees.toFixed(1)}`,
     `slope=${(result.terrainMaxSlope * 100).toFixed(1)}%/${result.terrainRelief.toFixed(2)}m`,
     `target=${result.targetMassingIds.length > 0 ? `${result.targetMassingIds[0]}@${result.targetMassingClearance.toFixed(1)}` : "-"}`,
-    `frame=${result.framing ? `${result.framing.topElevationDegrees.toFixed(1)}up/${result.framing.horizontalSpreadDegrees.toFixed(1)}wide/${result.framing.nearestClearance.toFixed(1)}clear` : "-"}`,
-    `front=${result.frontComposition ? `${result.frontComposition.normalAlignmentDegrees.toFixed(1)}align/${result.frontComposition.normalDistance.toFixed(1)}out/${result.frontComposition.lateralOffset.toFixed(1)}lat/${result.frontComposition.centeringRatio.toFixed(2)}ctr` : "-"}`,
+    `frame=${result.framing ? `${result.framing.topElevationDegrees.toFixed(1)}up/${result.framing.horizontalSpreadDegrees.toFixed(1)}wide/${result.framing.nearestClearance.toFixed(1)}clear/${result.framing.centralFrameFillRatio.toFixed(2)}central` : "-"}`,
+    `front=${result.frontComposition ? `${result.frontComposition.normalAlignmentDegrees.toFixed(1)}align/${result.frontComposition.normalDistance.toFixed(1)}out/${result.frontComposition.lateralOffset.toFixed(1)}lat/${result.frontComposition.centeringRatio.toFixed(2)}ctr/${result.frontComposition.detailAngularWidthDegrees.toFixed(1)}detail` : "-"}`,
     `view=${result.centralViewMaxSeverity.toFixed(2)}:${result.centralViewOccluders.length}`,
   ].join("\t"));
 }
