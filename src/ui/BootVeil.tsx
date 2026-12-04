@@ -1,8 +1,8 @@
-import { motion } from "motion/react";
 import { useEffect } from "react";
 import { Button } from "@/components/motion/button";
 import { EASE_OUT_CSS } from "@/lib/ease";
 import { bootStageFor } from "./boot";
+import { BOOT_VEIL_FADE_MS } from "./boot-veil-lifecycle";
 
 /**
  * The loading veil. Its bar is a real measure — world-data bytes fill the
@@ -13,11 +13,13 @@ import { bootStageFor } from "./boot";
 export function BootVeil({
   progress,
   failed = false,
+  exiting = false,
   onRetry,
   onSkip,
 }: {
   progress: number;
   failed?: boolean;
+  exiting?: boolean;
   onRetry?: () => void;
   onSkip?: () => void;
 }) {
@@ -29,10 +31,17 @@ export function BootVeil({
 
   const percent = Math.round(Math.min(Math.max(progress, 0), 1) * 100);
   return (
-    <motion.div
-      className="pointer-events-auto absolute inset-0 z-50 grid place-items-center bg-background/90"
-      exit={{ opacity: 0, transition: { duration: 0.35 } }}
+    <div
+      data-boot-veil
+      data-state={exiting ? "exiting" : "active"}
+      className={`${exiting ? "pointer-events-none" : "pointer-events-auto"} absolute inset-0 z-50 grid place-items-center bg-background/90`}
+      style={{
+        opacity: exiting ? 0 : 1,
+        transition: `opacity ${BOOT_VEIL_FADE_MS}ms ${EASE_OUT_CSS}`,
+      }}
       role="status"
+      aria-hidden={exiting || undefined}
+      inert={exiting || undefined}
       aria-label={failed ? "UVA Simulator failed to load" : "Loading UVA Simulator"}
     >
       <div className="flex w-[min(80vw,24rem)] flex-col items-start">
@@ -89,6 +98,6 @@ export function BootVeil({
           OpenStreetMap contributors · ODbL. Not affiliated with or endorsed by the University of Virginia.
         </p>
       </div>
-    </motion.div>
+    </div>
   );
 }

@@ -1,5 +1,5 @@
 import { AnimatePresence, MotionConfig } from "motion/react";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatedToastStack, useAnimatedToastStack } from "@/components/motion/animated-toast-stack";
 import { confetti } from "@/components/motion/confetti";
 import { InterfaceProvider } from "@/lib/context";
@@ -10,6 +10,11 @@ import { useInterfaceStore, type EventEffects } from "@/lib/store";
 import { loadWorldData } from "@/lib/world-data";
 import type { GameEvent } from "@/types/game";
 import { bootCanComplete, bootProgressAt } from "./boot-progress";
+import {
+  BOOT_VEIL_REMOVAL_MS,
+  reduceBootVeilLifecycle,
+  type BootVeilLifecycleState,
+} from "./boot-veil-lifecycle";
 import { BootVeil } from "./BootVeil";
 import { Hud } from "./Hud";
 import { StartMenu } from "./StartMenu";
@@ -75,9 +80,26 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
     limit: 4,
   });
   const [bootProgress, setBootProgress] = useState(0);
+  const [bootVeilState, setBootVeilState] = useState<BootVeilLifecycleState>(() =>
+    phase === "boot" ? "active" : "detached",
+  );
+  const nextBootVeilState = reduceBootVeilLifecycle({
+    state: bootVeilState,
+    bootActive: phase === "boot",
+    reducedMotion,
+  });
+  if (nextBootVeilState !== bootVeilState) setBootVeilState(nextBootVeilState);
   const bootProgressStartedAt = useRef<number | null>(null);
   const fetchFraction = useRef(0);
   const networkToastSeen = useRef(new Set<string>());
+
+  useLayoutEffect(() => {
+    if (bootVeilState !== "exiting") return;
+    const timeout = window.setTimeout(() => {
+      setBootVeilState((current) => (current === "exiting" ? "detached" : current));
+    }, BOOT_VEIL_REMOVAL_MS);
+    return () => window.clearTimeout(timeout);
+  }, [bootVeilState]);
 
   // World data: the shell owns the fetch so the engine sees a ready world.
   // The stream reports real byte fractions for the veil's progress bar.
@@ -282,17 +304,15 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
             ) : null}
           </AnimatePresence>
 
-          <AnimatePresence>
-            {phase === "boot" ? (
-              <BootVeil
-                key="boot"
-                progress={bootProgress}
-                failed={worldError}
-                onRetry={retryWorld}
-                onSkip={() => useInterfaceStore.getState().bootDone()}
-              />
-            ) : null}
-          </AnimatePresence>
+          {bootVeilState !== "detached" ? (
+            <BootVeil
+              progress={bootProgress}
+              failed={worldError}
+              exiting={bootVeilState === "exiting"}
+              onRetry={retryWorld}
+              onSkip={() => useInterfaceStore.getState().bootDone()}
+            />
+          ) : null}
         </div>
       </InterfaceProvider>
       <AnimatedToastStack

@@ -125,8 +125,9 @@ export const useInterfaceStore = create<InterfaceState>()(
       chatOpen: false,
       chatUnread: 0,
 
-      bootDone: () => set({ phase: "menu" }),
-      enterGrounds: () => set({ phase: "game", ...OVERLAY_MACHINE_IDLE }),
+      bootDone: () => set((state) => (state.phase === "boot" ? { phase: "menu" } : state)),
+      enterGrounds: () =>
+        set((state) => (state.phase === "menu" ? { phase: "game", ...OVERLAY_MACHINE_IDLE } : state)),
       quitToMenu: () => set({ phase: "menu", ...OVERLAY_MACHINE_IDLE, prompt: null }),
       openOverlay: (overlay) =>
         set((state) => reduceOverlayMachine(state, { type: "open", overlay })),

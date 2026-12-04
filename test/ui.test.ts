@@ -74,6 +74,7 @@ describe("interface store", () => {
     useInterfaceStore.setState({
       phase: "boot",
       overlay: null,
+      pauseOverlaySession: "inactive",
       discoveredLandmarks: [],
       progress: snapshot().progress,
       prompt: null,
@@ -95,6 +96,38 @@ describe("interface store", () => {
     expect(useInterfaceStore.getState().phase).toBe("game");
     useInterfaceStore.getState().quitToMenu();
     expect(useInterfaceStore.getState().phase).toBe("menu");
+  });
+
+  it("ignores late boot completion once the game has started", () => {
+    useInterfaceStore.getState().bootDone();
+    useInterfaceStore.getState().enterGrounds();
+    useInterfaceStore.getState().bootDone();
+    expect(useInterfaceStore.getState().phase).toBe("game");
+  });
+
+  it("does not enter the grounds outside the menu", () => {
+    useInterfaceStore.getState().enterGrounds();
+    expect(useInterfaceStore.getState().phase).toBe("boot");
+
+    useInterfaceStore.getState().bootDone();
+    useInterfaceStore.getState().enterGrounds();
+    useInterfaceStore.getState().openOverlay("pause");
+    useInterfaceStore.getState().enterGrounds();
+    expect(useInterfaceStore.getState().phase).toBe("game");
+    expect(useInterfaceStore.getState().overlay).toBe("pause");
+  });
+
+  it("keeps guarded phase no-ops notification-free", () => {
+    useInterfaceStore.getState().bootDone();
+    useInterfaceStore.getState().enterGrounds();
+    let notifications = 0;
+    const unsubscribe = useInterfaceStore.subscribe(() => {
+      notifications += 1;
+    });
+    useInterfaceStore.getState().bootDone();
+    useInterfaceStore.getState().enterGrounds();
+    unsubscribe();
+    expect(notifications).toBe(0);
   });
 
   it("dedupes landmark discoveries and reports the first one", () => {
