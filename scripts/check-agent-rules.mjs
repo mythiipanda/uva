@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const configPath = path.join(path.dirname(scriptPath), "agent-rules.config.json");
@@ -19,6 +20,7 @@ const RULE_ORDER = [
   "no-local-motion-constants",
   "no-inappropriate-rounded-full",
   "no-decorative-looping-motion",
+  "no-prohibited-mechanics",
   "markdown-script-names",
 ];
 
@@ -77,6 +79,11 @@ const RULE_HELP = {
     summary: "Decorative infinite motion is prohibited outside loading, progress, boot, or explicitly documented exceptions.",
     scope: "TS/TSX/CSS files under src/ui, src/components, and src/lib plus src/App.tsx, src/main.tsx, and src/styles.css. Detects repeat: Infinity, infinite CSS animation declarations, and looping Tailwind animate utilities.",
     remediation: "Remove the loop or tie it to a real loading/progress/boot state. Special material loops require an exact owner/reason/count-bounded exception.",
+  },
+  "no-prohibited-mechanics": {
+    summary: "Runtime product code must not reintroduce retired invented traversal, progression, combat, NPC, timed-challenge, or chat-input mechanics.",
+    scope: "Semantic TypeScript/TSX API, import, file-existence, type-union, interface, persistence, and realtime-protocol checks over the protected runtime surfaces configured in scripts/agent-rules.config.json. Tests, docs, scripts, static fixtures, world art/audio internals, and generated data are outside this runtime surface.",
+    remediation: "Remove the retired mechanic API/state/event/persistence/protocol surface entirely. Preserve only landmark discovery, Beta Bridge repainting, real traditions/events, emotes, chat-as-chat, ambient NPCs, and walking/sprint/jump traversal. This rule has no count-bounded legacy inventory: the prohibited count must stay zero.",
   },
   "markdown-script-names": {
     summary: "Markdown instructions must not reference npm run script names missing from package.json.",
@@ -708,6 +715,311 @@ function checkDecorativeLoopingMotion(context) {
   return applyExceptionLedger(rule, findings, context.config.exceptions.decorativeLoopingMotion);
 }
 
+function isTsLikeFile(file) {
+  return /\.(?:ts|tsx)$/.test(file);
+}
+
+function readTsSource(context, file) {
+  if (!context.tsSources.has(file)) {
+    const text = readRepoFile(context, file);
+    context.tsSources.set(
+      file,
+      text === null
+        ? null
+        : ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS),
+    );
+  }
+  return context.tsSources.get(file);
+}
+
+function visitAstNodes(root, callback) {
+  const stack = [root];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    callback(node);
+    ts.forEachChild(node, (child) => {
+      stack.push(child);
+    });
+  }
+}
+
+function propertyNameText(name, source) {
+  if (!name) return null;
+  if (ts.isIdentifier(name) || ts.isPrivateIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) return name.text;
+  return name.getText(source);
+}
+
+function isPropertyNameNode(node) {
+  const parent = node.parent;
+  if (!parent) return false;
+  return (
+    (ts.isPropertyAssignment(parent) ||
+      ts.isPropertySignature(parent) ||
+      ts.isPropertyDeclaration(parent) ||
+      ts.isMethodSignature(parent) ||
+      ts.isEnumMember(parent)) &&
+    parent.name === node
+  );
+}
+
+function moduleSpecifierText(node) {
+  if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+    return { text: node.moduleSpecifier.text, node: node.moduleSpecifier };
+  }
+  if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+    const first = node.arguments[0];
+    if (first && ts.isStringLiteral(first)) return { text: first.text, node: first };
+  }
+  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "require") {
+    const first = node.arguments[0];
+    if (first && ts.isStringLiteral(first)) return { text: first.text, node: first };
+  }
+  return null;
+}
+
+function signatureTokenForNode(node, signature) {
+  if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node)) {
+    const text = node.text;
+    const lower = text.toLowerCase();
+    if (signature.identifierSet.has(text) || signature.identifierSubstrings.some((part) => lower.includes(part))) return text;
+    return null;
+  }
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+    const text = node.text;
+    if (isPropertyNameNode(node)) {
+      const lower = text.toLowerCase();
+      if (signature.identifierSet.has(text) || signature.identifierSubstrings.some((part) => lower.includes(part))) return text;
+    }
+    if (signature.literalSet.has(text) || signature.literalPrefixes.some((prefix) => text.startsWith(prefix))) return JSON.stringify(text);
+  }
+  if (ts.isTemplateExpression(node) && signature.literalPrefixes.some((prefix) => node.head.text.startsWith(prefix))) {
+    return JSON.stringify(`${node.head.text}…`);
+  }
+  return null;
+}
+
+function astFinding(rule, file, source, text, node, token, reason, remediation) {
+  const start = node.getStart(source);
+  return rawFinding(
+    rule,
+    file,
+    lineNumberAt(text, start),
+    token,
+    reason,
+    remediation,
+    contextAround(text, start, Math.max(1, token.length)),
+  );
+}
+
+function unwrapExpression(expression) {
+  let current = expression;
+  while (ts.isAsExpression(current) || ts.isSatisfiesExpression(current) || ts.isParenthesizedExpression(current)) current = current.expression;
+  return current;
+}
+
+function findInterfaceDeclaration(source, name) {
+  let found = null;
+  visitAstNodes(source, (node) => {
+    if (!found && ts.isInterfaceDeclaration(node) && node.name.text === name) found = node;
+  });
+  return found;
+}
+
+function findTypeAliasDeclaration(source, name) {
+  let found = null;
+  visitAstNodes(source, (node) => {
+    if (!found && ts.isTypeAliasDeclaration(node) && node.name.text === name) found = node;
+  });
+  return found;
+}
+
+function findVariableDeclaration(source, name) {
+  let found = null;
+  visitAstNodes(source, (node) => {
+    if (!found && ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === name) found = node;
+  });
+  return found;
+}
+
+function stringLiteralFromType(typeNode) {
+  if (ts.isLiteralTypeNode(typeNode) && ts.isStringLiteral(typeNode.literal)) return typeNode.literal.text;
+  return null;
+}
+
+function collectStringLiteralTypeValues(typeNode) {
+  if (ts.isUnionTypeNode(typeNode)) return typeNode.types.flatMap((part) => collectStringLiteralTypeValues(part));
+  if (ts.isParenthesizedTypeNode(typeNode)) return collectStringLiteralTypeValues(typeNode.type);
+  const literal = stringLiteralFromType(typeNode);
+  return literal === null ? [`<${ts.SyntaxKind[typeNode.kind] ?? "non-literal"}>`] : [literal];
+}
+
+function collectUnionObjectTypeValues(typeNode, source) {
+  if (ts.isUnionTypeNode(typeNode)) return typeNode.types.flatMap((part) => collectUnionObjectTypeValues(part, source));
+  if (ts.isParenthesizedTypeNode(typeNode)) return collectUnionObjectTypeValues(typeNode.type, source);
+  if (!ts.isTypeLiteralNode(typeNode)) return [`<${ts.SyntaxKind[typeNode.kind] ?? "non-object"}>`];
+  const typeProperty = typeNode.members.find((member) => propertyNameText(member.name, source) === "type");
+  if (!typeProperty || !typeProperty.type) return ["<missing type property>"];
+  return collectStringLiteralTypeValues(typeProperty.type);
+}
+
+function uniqueStrings(values) {
+  return [...new Set(values)];
+}
+
+function evaluateApiContract(source, contract) {
+  if (contract.kind === "type-string-literals") {
+    const declaration = findTypeAliasDeclaration(source, contract.name);
+    return declaration
+      ? { node: declaration, actual: uniqueStrings(collectStringLiteralTypeValues(declaration.type)) }
+      : { node: null, actual: null };
+  }
+  if (contract.kind === "union-object-type-literals") {
+    const declaration = findTypeAliasDeclaration(source, contract.name);
+    return declaration
+      ? { node: declaration, actual: uniqueStrings(collectUnionObjectTypeValues(declaration.type, source)) }
+      : { node: null, actual: null };
+  }
+  if (contract.kind === "interface-members") {
+    const declaration = findInterfaceDeclaration(source, contract.name);
+    if (!declaration) return { node: null, actual: null };
+    return {
+      node: declaration,
+      actual: uniqueStrings(declaration.members.map((member) => propertyNameText(member.name, source)).filter((name) => name !== null)),
+    };
+  }
+  if (contract.kind === "interface-property-string-literals") {
+    const declaration = findInterfaceDeclaration(source, contract.name);
+    if (!declaration) return { node: null, actual: null };
+    const property = declaration.members.find((member) => propertyNameText(member.name, source) === contract.property);
+    if (!property || !property.type) return { node: declaration, actual: null };
+    return { node: property, actual: uniqueStrings(collectStringLiteralTypeValues(property.type)) };
+  }
+  if (contract.kind === "const-string-array") {
+    const declaration = findVariableDeclaration(source, contract.name);
+    if (!declaration || !declaration.initializer) return { node: null, actual: null };
+    const initializer = unwrapExpression(declaration.initializer);
+    if (!ts.isArrayLiteralExpression(initializer)) return { node: declaration, actual: ["<non-array initializer>"] };
+    return {
+      node: declaration,
+      actual: uniqueStrings(initializer.elements.map((element) => (ts.isStringLiteral(element) ? element.text : `<${ts.SyntaxKind[element.kind] ?? "non-literal"}>`))),
+    };
+  }
+  throw new Error(`Unknown prohibited-mechanics API contract kind '${contract.kind}'`);
+}
+
+function apiContractViolation(context, contract) {
+  const rule = "no-prohibited-mechanics";
+  if (!context.files.includes(contract.file)) return null;
+  const source = readTsSource(context, contract.file);
+  const text = readRepoFile(context, contract.file);
+  if (!source || text === null) return null;
+  const evaluated = evaluateApiContract(source, contract);
+  if (evaluated.actual === null) {
+    const node = evaluated.node ?? source;
+    return astFinding(
+      rule,
+      contract.file,
+      source,
+      text,
+      node,
+      contract.name,
+      `[api-contract:${contract.id}] Required protected API declaration '${contract.name}' is missing or incomplete. ${contract.reason}`,
+      contract.remediation,
+    );
+  }
+  const expected = uniqueStrings(contract.expected);
+  const missing = expected.filter((value) => !evaluated.actual.includes(value));
+  const unexpected = evaluated.actual.filter((value) => !expected.includes(value));
+  if (missing.length === 0 && unexpected.length === 0) return null;
+  const drift = [
+    unexpected.length ? `unexpected [${unexpected.join(", ")}]` : null,
+    missing.length ? `missing [${missing.join(", ")}]` : null,
+  ].filter(Boolean).join("; ");
+  return astFinding(
+    rule,
+    contract.file,
+    source,
+    text,
+    evaluated.node,
+    `${contract.name}: ${drift}`,
+    `[api-contract:${contract.id}] Protected API surface drifted from the exact legitimate contract: ${drift}. ${contract.reason}`,
+    contract.remediation,
+  );
+}
+
+function checkProhibitedMechanics(context) {
+  const rule = "no-prohibited-mechanics";
+  const spec = context.config.prohibitedMechanics;
+  const findings = [];
+  const trackedFiles = new Set(context.files);
+
+  for (const entry of spec.forbiddenFiles) {
+    if (!trackedFiles.has(entry.path)) continue;
+    findings.push(rawFinding(
+      rule,
+      entry.path,
+      null,
+      entry.path,
+      `[file:${entry.mechanic}] ${entry.reason}`,
+      entry.remediation,
+      entry.path,
+    ));
+  }
+
+  const runtimeFiles = context.files.filter((file) => isTsLikeFile(file) && spec.runtimeSurfaceRegexes.some((regex) => regex.test(file)));
+  for (const file of runtimeFiles) {
+    const text = readRepoFile(context, file);
+    const source = readTsSource(context, file);
+    if (text === null || !source) continue;
+    const applicableSignatures = spec.signatures.filter((signature) => signature.surfaceRegexes.some((regex) => regex.test(file)));
+    const seenSignatureHits = new Set();
+    visitAstNodes(source, (node) => {
+      const specifier = moduleSpecifierText(node);
+      if (specifier) {
+        const normalizedSpecifier = specifier.text.replace(/\\/g, "/").toLowerCase();
+        for (const entry of spec.forbiddenImports) {
+          if (!normalizedSpecifier.includes(entry.fragment)) continue;
+          findings.push(astFinding(
+            rule,
+            file,
+            source,
+            text,
+            specifier.node,
+            specifier.text,
+            `[import:${entry.mechanic}] ${entry.reason}`,
+            entry.remediation,
+          ));
+        }
+      }
+
+      for (const signature of applicableSignatures) {
+        const token = signatureTokenForNode(node, signature);
+        if (token === null) continue;
+        const key = `${signature.id}:${node.pos}`;
+        if (seenSignatureHits.has(key)) continue;
+        seenSignatureHits.add(key);
+        findings.push(astFinding(
+          rule,
+          file,
+          source,
+          text,
+          node,
+          token,
+          `[signature:${signature.id}] ${signature.reason}`,
+          signature.remediation,
+        ));
+      }
+    });
+  }
+
+  for (const contract of spec.apiContracts) {
+    const finding = apiContractViolation(context, contract);
+    if (finding) findings.push(finding);
+  }
+
+  return applyExceptionLedger(rule, findings, []);
+}
+
 function checkMarkdownScripts(context) {
   const violations = [];
   const packagePath = path.join(context.root, "package.json");
@@ -756,6 +1068,7 @@ const RULE_CHECKS = {
   "no-local-motion-constants": checkLocalMotionConstants,
   "no-inappropriate-rounded-full": checkInappropriateRoundedFull,
   "no-decorative-looping-motion": checkDecorativeLoopingMotion,
+  "no-prohibited-mechanics": checkProhibitedMechanics,
   "markdown-script-names": checkMarkdownScripts,
 };
 
@@ -888,6 +1201,164 @@ function validateExceptionLedger(entries, name, { categoryPattern = null } = {})
   });
 }
 
+function validateStringArray(value, label, { required = false } = {}) {
+  if (value === undefined) {
+    if (required) throw new Error(`scripts/agent-rules.config.json: ${label} is required`);
+    return [];
+  }
+  if (!Array.isArray(value)) throw new Error(`scripts/agent-rules.config.json: ${label} must be an array`);
+  return value.map((item, index) => {
+    if (typeof item !== "string" || !item.trim()) {
+      throw new Error(`scripts/agent-rules.config.json: ${label}[${index}] must be a non-empty string`);
+    }
+    return item.trim();
+  });
+}
+
+function validateReasonedMechanicEntry(entry, index, label) {
+  if (!entry || typeof entry !== "object") throw new Error(`scripts/agent-rules.config.json: ${label}[${index}] must be an object`);
+  for (const key of ["mechanic", "reason", "remediation"]) {
+    const minimum = key === "mechanic" ? 3 : 8;
+    if (typeof entry[key] !== "string" || entry[key].trim().length < minimum) {
+      throw new Error(`scripts/agent-rules.config.json: ${label}[${index}].${key} must be an actionable string`);
+    }
+  }
+  return {
+    ...entry,
+    mechanic: entry.mechanic.trim(),
+    reason: entry.reason.trim(),
+    remediation: entry.remediation.trim(),
+  };
+}
+
+function validateProhibitedMechanics(raw) {
+  const label = "prohibitedMechanics";
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error(`scripts/agent-rules.config.json: ${label} must be an object`);
+  }
+  if (!raw.surfaces || typeof raw.surfaces !== "object" || Array.isArray(raw.surfaces)) {
+    throw new Error(`scripts/agent-rules.config.json: ${label}.surfaces must be an object`);
+  }
+  const surfaces = {};
+  for (const [name, patterns] of Object.entries(raw.surfaces)) {
+    const list = validateStringArray(patterns, `${label}.surfaces.${name}`, { required: true });
+    if (list.length === 0) throw new Error(`scripts/agent-rules.config.json: ${label}.surfaces.${name} must not be empty`);
+    surfaces[name] = list.map((pattern, index) => {
+      const normalized = normalizeRepoPath(pattern, `${label}.surfaces.${name}[${index}]`);
+      return { pattern: normalized, regex: globToRegExp(normalized) };
+    });
+  }
+  if (!surfaces.runtime) throw new Error(`scripts/agent-rules.config.json: ${label}.surfaces.runtime is required`);
+
+  const forbiddenFiles = (raw.forbiddenFiles ?? []).map((entry, index) => {
+    const validated = validateReasonedMechanicEntry(entry, index, `${label}.forbiddenFiles`);
+    if (typeof entry.path !== "string" || !entry.path.trim()) {
+      throw new Error(`scripts/agent-rules.config.json: ${label}.forbiddenFiles[${index}].path is required`);
+    }
+    const file = normalizeRepoPath(entry.path, `${label}.forbiddenFiles[${index}].path`);
+    if (file.includes("*")) throw new Error(`scripts/agent-rules.config.json: ${label}.forbiddenFiles[${index}].path must be exact`);
+    return { ...validated, path: file };
+  });
+
+  const forbiddenImports = (raw.forbiddenImports ?? []).map((entry, index) => {
+    const validated = validateReasonedMechanicEntry(entry, index, `${label}.forbiddenImports`);
+    if (typeof entry.fragment !== "string" || entry.fragment.trim().length < 3) {
+      throw new Error(`scripts/agent-rules.config.json: ${label}.forbiddenImports[${index}].fragment must be a precise module fragment`);
+    }
+    return { ...validated, fragment: entry.fragment.trim().toLowerCase() };
+  });
+
+  const signatureIds = new Set();
+  const signatures = (raw.signatures ?? []).map((entry, index) => {
+    const entryLabel = `${label}.signatures[${index}]`;
+    const validated = validateReasonedMechanicEntry(entry, index, `${label}.signatures`);
+    if (typeof entry.id !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(entry.id)) {
+      throw new Error(`scripts/agent-rules.config.json: ${entryLabel}.id must be a stable kebab-case id`);
+    }
+    if (signatureIds.has(entry.id)) throw new Error(`scripts/agent-rules.config.json: duplicate prohibited-mechanics signature id '${entry.id}'`);
+    signatureIds.add(entry.id);
+    if (typeof entry.surface !== "string" || !surfaces[entry.surface]) {
+      throw new Error(`scripts/agent-rules.config.json: ${entryLabel}.surface must name a configured surface`);
+    }
+    const identifiers = validateStringArray(entry.identifiers, `${entryLabel}.identifiers`);
+    const identifierSubstrings = validateStringArray(entry.identifierSubstrings, `${entryLabel}.identifierSubstrings`).map((part) => part.toLowerCase());
+    const literals = validateStringArray(entry.literals, `${entryLabel}.literals`);
+    const literalPrefixes = validateStringArray(entry.literalPrefixes, `${entryLabel}.literalPrefixes`);
+    if (identifiers.length + identifierSubstrings.length + literals.length + literalPrefixes.length === 0) {
+      throw new Error(`scripts/agent-rules.config.json: ${entryLabel} must define at least one semantic signature`);
+    }
+    return {
+      ...validated,
+      id: entry.id,
+      surface: entry.surface,
+      surfaceRegexes: surfaces[entry.surface].map((surface) => surface.regex),
+      identifiers,
+      identifierSet: new Set(identifiers),
+      identifierSubstrings,
+      literals,
+      literalSet: new Set(literals),
+      literalPrefixes,
+    };
+  });
+
+  const contractKinds = new Set([
+    "type-string-literals",
+    "union-object-type-literals",
+    "interface-members",
+    "interface-property-string-literals",
+    "const-string-array",
+  ]);
+  const contractIds = new Set();
+  const apiContracts = (raw.apiContracts ?? []).map((entry, index) => {
+    const entryLabel = `${label}.apiContracts[${index}]`;
+    if (!entry || typeof entry !== "object") throw new Error(`scripts/agent-rules.config.json: ${entryLabel} must be an object`);
+    if (typeof entry.id !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(entry.id)) {
+      throw new Error(`scripts/agent-rules.config.json: ${entryLabel}.id must be a stable kebab-case id`);
+    }
+    if (contractIds.has(entry.id)) throw new Error(`scripts/agent-rules.config.json: duplicate prohibited-mechanics API contract id '${entry.id}'`);
+    contractIds.add(entry.id);
+    if (typeof entry.file !== "string" || !entry.file.trim()) {
+      throw new Error(`scripts/agent-rules.config.json: ${entryLabel}.file is required`);
+    }
+    if (!contractKinds.has(entry.kind)) {
+      throw new Error(`scripts/agent-rules.config.json: ${entryLabel}.kind must be one of ${[...contractKinds].join(", ")}`);
+    }
+    if (typeof entry.name !== "string" || !entry.name.trim()) {
+      throw new Error(`scripts/agent-rules.config.json: ${entryLabel}.name is required`);
+    }
+    if (entry.kind === "interface-property-string-literals" && (typeof entry.property !== "string" || !entry.property.trim())) {
+      throw new Error(`scripts/agent-rules.config.json: ${entryLabel}.property is required for ${entry.kind}`);
+    }
+    const expected = validateStringArray(entry.expected, `${entryLabel}.expected`, { required: true });
+    if (expected.length === 0) throw new Error(`scripts/agent-rules.config.json: ${entryLabel}.expected must not be empty`);
+    for (const key of ["reason", "remediation"]) {
+      if (typeof entry[key] !== "string" || entry[key].trim().length < 12) {
+        throw new Error(`scripts/agent-rules.config.json: ${entryLabel}.${key} must be actionable`);
+      }
+    }
+    return {
+      id: entry.id,
+      file: normalizeRepoPath(entry.file, `${entryLabel}.file`),
+      kind: entry.kind,
+      name: entry.name.trim(),
+      property: typeof entry.property === "string" ? entry.property.trim() : undefined,
+      expected,
+      reason: entry.reason.trim(),
+      remediation: entry.remediation.trim(),
+    };
+  });
+  if (apiContracts.length === 0) throw new Error(`scripts/agent-rules.config.json: ${label}.apiContracts must not be empty`);
+
+  return {
+    surfaces,
+    runtimeSurfaceRegexes: surfaces.runtime.map((surface) => surface.regex),
+    forbiddenFiles,
+    forbiddenImports,
+    signatures,
+    apiContracts,
+  };
+}
+
 function loadConfig() {
   let parsed;
   try {
@@ -898,6 +1369,7 @@ function loadConfig() {
   const roundedCategory = /^(?:radial|progress|badge|legacy)-[a-z0-9-]+$/;
   const loopingCategory = /^(?:loading|progress|boot|decorative)-[a-z0-9-]+$/;
   return {
+    prohibitedMechanics: validateProhibitedMechanics(parsed.prohibitedMechanics),
     allowlists: {
       rawColors: validateAllowlist(parsed.allowlists?.rawColors, "rawColors"),
       rawButtons: validateAllowlist(parsed.allowlists?.rawButtons, "rawButtons"),
@@ -934,6 +1406,27 @@ function loadFiles(options) {
 function explainRule(id, config) {
   const help = RULE_HELP[id];
   if (!help) throw new Error(`Unknown rule '${id}'. Available rules: ${RULE_ORDER.join(", ")}`);
+  if (id === "no-prohibited-mechanics") {
+    const spec = config.prohibitedMechanics;
+    const surfaceText = Object.entries(spec.surfaces)
+      .map(([name, entries]) => `  ${name}:\n${entries.map((entry) => `    - ${entry.pattern}`).join("\n")}`)
+      .join("\n");
+    const forbiddenFileText = spec.forbiddenFiles.map((entry) => `  - ${entry.path}: ${entry.reason}`).join("\n") || "  none";
+    const importText = spec.forbiddenImports.map((entry) => `  - module fragment ${JSON.stringify(entry.fragment)}: ${entry.reason}`).join("\n") || "  none";
+    const signatureText = spec.signatures
+      .map((entry) => {
+        const identifiers = entry.identifiers.length ? ` identifiers=${entry.identifiers.join(", ")}` : "";
+        const substrings = entry.identifierSubstrings.length ? ` identifier-substrings=${entry.identifierSubstrings.join(", ")}` : "";
+        const literals = entry.literals.length ? ` literals=${entry.literals.map((value) => JSON.stringify(value)).join(", ")}` : "";
+        const prefixes = entry.literalPrefixes.length ? ` literal-prefixes=${entry.literalPrefixes.map((value) => JSON.stringify(value)).join(", ")}` : "";
+        return `  - ${entry.id} [${entry.surface}]:${identifiers}${substrings}${literals}${prefixes}`;
+      })
+      .join("\n") || "  none";
+    const contractText = spec.apiContracts
+      .map((entry) => `  - ${entry.id}: ${entry.file} ${entry.name}${entry.property ? `.${entry.property}` : ""} (${entry.kind}) exactly [${entry.expected.join(", ")}]`)
+      .join("\n") || "  none";
+    return `${id}\n\n${help.summary}\n\nScope:\n  ${help.scope}\n\nProtected surfaces:\n${surfaceText}\n\nForbidden runtime files:\n${forbiddenFileText}\n\nForbidden runtime imports:\n${importText}\n\nSemantic signatures (no exceptions, zero inventory):\n${signatureText}\n\nExact API contracts (no exceptions, zero inventory):\n${contractText}\n\nRemediation:\n  ${help.remediation}\n\nExamples:\n  node scripts/check-agent-rules.mjs --rule ${id}\n  node scripts/check-agent-rules.mjs --rule ${id} --json\n`;
+  }
   const entries = id === "no-raw-colors" ? config.allowlists.rawColors : id === "no-unauthorized-raw-buttons" ? config.allowlists.rawButtons : [];
   const allowlistText = entries.length
     ? entries.map((entry) => `  - ${entry.file}${entry.match && entry.match !== "*" ? ` when context contains ${JSON.stringify(entry.match)}` : ""}: ${entry.reason}`).join("\n")
@@ -993,7 +1486,7 @@ function run(argv) {
   const root = path.resolve(options.root);
   const files = loadFiles({ ...options, root });
   const selectedRules = options.rules.length ? [...new Set(options.rules)] : RULE_ORDER;
-  const context = { root, files, config, fileText: new Map() };
+  const context = { root, files, config, fileText: new Map(), tsSources: new Map() };
   const inventory = {};
   const violations = selectedRules
     .flatMap((rule) => {

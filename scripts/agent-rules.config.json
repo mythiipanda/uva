@@ -46,6 +46,428 @@
       }
     ]
   },
+  "prohibitedMechanics": {
+    "surfaces": {
+      "runtime": [
+        "src/game/core/**",
+        "src/game/events/**",
+        "src/game/input/**",
+        "src/game/net/**",
+        "src/game/npc/**",
+        "src/game/persistence/**",
+        "src/game/player/**",
+        "src/game/quests/**",
+        "src/types/game.ts",
+        "src/types/realtime.ts",
+        "src/lib/persistence.ts",
+        "src/lib/store.ts",
+        "src/ui/**",
+        "src/App.tsx",
+        "src/main.tsx"
+      ],
+      "traversal": [
+        "src/game/player/**",
+        "src/game/input/**",
+        "src/game/core/**",
+        "src/types/game.ts",
+        "src/types/realtime.ts",
+        "src/game/net/**",
+        "src/ui/**"
+      ],
+      "progression": [
+        "src/game/quests/**",
+        "src/game/persistence/**",
+        "src/game/events/**",
+        "src/game/core/**",
+        "src/types/game.ts",
+        "src/types/realtime.ts",
+        "src/game/net/**",
+        "src/lib/persistence.ts",
+        "src/lib/store.ts",
+        "src/ui/**"
+      ],
+      "npcGameplay": [
+        "src/game/npc/**",
+        "src/game/quests/**",
+        "src/game/core/**",
+        "src/types/game.ts",
+        "src/types/realtime.ts",
+        "src/game/net/**",
+        "src/ui/**"
+      ],
+      "gameplayComposition": [
+        "src/game/quests/**",
+        "src/game/persistence/**",
+        "src/game/core/gameplay.ts"
+      ]
+    },
+    "forbiddenFiles": [
+      {
+        "path": "src/game/player/skyline.ts",
+        "mechanic": "skyline hitching/grappling",
+        "reason": "The retired skyline hitch module exists again inside the runtime player surface.",
+        "remediation": "Delete the module and keep traversal limited to walking, sprinting, and jumping; do not recreate roof hitch or grapple anchors."
+      },
+      {
+        "path": "src/game/quests/secret-society.ts",
+        "mechanic": "Seven Society/secret progression/awakening/sigils",
+        "reason": "The retired secret-society progression module exists again inside the runtime quest surface.",
+        "remediation": "Delete the module and keep progression limited to landmark discovery, Beta Bridge paint, events, traditions, and emotes."
+      },
+      {
+        "path": "src/game/quests/timed-runs.ts",
+        "mechanic": "timed runs/medals/best times",
+        "reason": "The retired timed-run tracker module exists again inside the runtime quest surface.",
+        "remediation": "Delete the module; timed runs, medals, and best-time persistence are prohibited product mechanics."
+      }
+    ],
+    "forbiddenImports": [
+      {
+        "fragment": "skyline",
+        "mechanic": "skyline hitching/grappling",
+        "reason": "Runtime code imports or re-exports a skyline/grappling module.",
+        "remediation": "Remove the import and the module it references; traversal must remain walking, sprinting, and jumping only."
+      },
+      {
+        "fragment": "secret-society",
+        "mechanic": "Seven Society/secret progression/awakening/sigils",
+        "reason": "Runtime code imports or re-exports a secret-society progression module.",
+        "remediation": "Remove the import and the module it references; hidden Society progression is prohibited."
+      },
+      {
+        "fragment": "timed-runs",
+        "mechanic": "timed runs/medals/best times",
+        "reason": "Runtime code imports or re-exports a timed-run module.",
+        "remediation": "Remove the import and the module it references; timed challenges and best-time tracking are prohibited."
+      }
+    ],
+    "signatures": [
+      {
+        "id": "skyline-hitching-grappling",
+        "surface": "traversal",
+        "mechanic": "skyline hitching/grappling",
+        "identifiers": ["SkylineHitch", "GrapplePoint", "buildSkylineHitches", "skylineInteractId", "setGrapplePoints", "beginGrapple", "endGrapple", "grapplePoints", "activeGrapple"],
+        "identifierSubstrings": ["grappl", "skylinehitch"],
+        "literals": ["grappling"],
+        "literalPrefixes": ["skyline:"],
+        "reason": "A skyline hitch, grapple anchor, or grappling traversal state appears in the protected runtime API.",
+        "remediation": "Remove the grapple/hitch API, state, interaction id, and import. Legitimate traversal is walking, sprinting, and jumping only."
+      },
+      {
+        "id": "seven-society-secret-progression",
+        "surface": "progression",
+        "mechanic": "Seven Society/secret progression/awakening/sigils",
+        "identifiers": ["SecretStage", "SecretTrigger", "SecretSocietyTracker", "createSecretSocietyTracker", "containsSecretPhrase", "normalizeChat", "SECRET_PHRASE", "SEVEN_MARKS", "foundSevenMarks", "foundMarks", "secretStage", "awakenedHow", "sevenAwakened", "collectMark"],
+        "identifierSubstrings": ["sevensociety", "sevenmark", "sigil"],
+        "literals": ["seven-awakened", "seven-mark-found", "seven-complete", "dormant", "awakened", "sealed", "secret"],
+        "literalPrefixes": [],
+        "reason": "A Seven Society, secret-stage, awakening, mark, or sigil progression signal appears in the protected runtime API.",
+        "remediation": "Remove the secret progression state, event, persistence field, or interaction. Chat must remain chat and cannot awaken hidden progression."
+      },
+      {
+        "id": "grounds-echoes-stride-unlock",
+        "surface": "progression",
+        "mechanic": "Grounds echoes/stride unlock",
+        "identifiers": ["echoesFound", "unlockedStride", "setStrideUnlocked", "strideUnlocked", "unlockStride", "strideLevel", "echoId", "GroundsEcho"],
+        "identifierSubstrings": ["groundsecho"],
+        "literals": ["echo-collected", "echoes-complete"],
+        "literalPrefixes": ["echo-"],
+        "reason": "A Grounds echo collectible or stride-unlock signal appears in the protected runtime API.",
+        "remediation": "Remove echo collection and stride unlocking. Ambient event audio and legitimate traditions may remain, but they must not become collectible progression."
+      },
+      {
+        "id": "timed-runs-medals-best-times",
+        "surface": "progression",
+        "mechanic": "timed runs/medals/best times",
+        "identifiers": ["TimedRunDef", "ResolvedRun", "RunTracker", "RunMedal", "createRunTracker", "resolveRuns", "medalFor", "bestTimesMs", "bestTimes", "activeRunId", "runsCompleted", "cancelRun", "startRun", "finishRun", "abandonRun"],
+        "identifierSubstrings": ["timedrun", "besttime", "runmedal"],
+        "literals": ["run-started", "run-finished", "run-abandoned"],
+        "literalPrefixes": ["run-start:"],
+        "reason": "A timed-run, medal, leaderboard, or best-time signal appears in the protected runtime API.",
+        "remediation": "Remove the timed challenge API, event, interaction id, and persistence field. Do not track medals or best times."
+      },
+      {
+        "id": "glide",
+        "surface": "traversal",
+        "mechanic": "glide",
+        "identifiers": ["unlockedGlide", "glideUnlocked", "setGlideUnlocked", "glideHeld", "glideInput"],
+        "identifierSubstrings": ["glide"],
+        "literals": ["glide", "gliding"],
+        "literalPrefixes": [],
+        "reason": "A glide unlock, input, animation, or movement state appears in the protected traversal API.",
+        "remediation": "Remove gliding entirely. Airborne locomotion is limited to ordinary jumping and falling."
+      },
+      {
+        "id": "foam-saber-combat",
+        "surface": "progression",
+        "mechanic": "foam-saber combat/unlocks/combos",
+        "identifiers": ["unlockedFoamSaber", "foamSaberUnlocked", "saberTags", "saberCombo", "saberComboBest", "recordSaberTag", "swing", "swingFoamSaber"],
+        "identifierSubstrings": ["saber"],
+        "literals": ["foam-saber", "saber-tag"],
+        "literalPrefixes": [],
+        "reason": "A foam-saber unlock, swing, tag, combo, or combat-progression signal appears in the protected runtime API.",
+        "remediation": "Remove foam-saber combat and all unlock/combo counters. Emotes and ambient NPCs remain legitimate; combat does not."
+      },
+      {
+        "id": "mascot-tagging-riding-combat",
+        "surface": "npcGameplay",
+        "mechanic": "mascot tagging/riding/combat",
+        "identifiers": ["tagNearestMascot", "mascotCap", "mascotTags", "ridingMascot"],
+        "identifierSubstrings": ["mascot"],
+        "literals": ["mascot", "tagged", "riding", "ride"],
+        "literalPrefixes": [],
+        "reason": "A mascot actor, tag, riding state, or mascot-combat API appears in the protected runtime API.",
+        "remediation": "Remove mascot gameplay. Ambient pedestrians, sitters, singers, joggers, frisbee players, and the shuttle are the legitimate NPC surface."
+      },
+      {
+        "id": "hokie-heckler-gameplay",
+        "surface": "npcGameplay",
+        "mechanic": "Hokie heckler gameplay/taunts",
+        "identifiers": ["bonkNearestHeckler", "recordHecklerRepel", "hecklersRepelled", "hokieFeather", "gobblerFeathers", "drainEvents"],
+        "identifierSubstrings": ["heckler", "heckle"],
+        "literals": ["heckler", "heckler-taunt", "heckler-repelled", "heckle-back", "taunting", "surrendering", "fleeing", "bonk", "heckle"],
+        "literalPrefixes": [],
+        "reason": "A heckler actor, taunt, repel counter, feather reward, or heckling interaction appears in the protected runtime API.",
+        "remediation": "Remove heckler gameplay and taunts. NPCs may remain ambient only and must not expose combat or taunt interactions."
+      },
+      {
+        "id": "wahoo-flow-speed-chaining",
+        "surface": "traversal",
+        "mechanic": "Wahoo-flow speed chaining",
+        "identifiers": ["flow", "flowStreak", "flowWindow", "flowCap", "flowHopGain", "flowHopWindow", "flowLandFactor", "flowDecaySprint", "flowDecayIdle", "flowSpeed", "speedChain", "wahooFlow"],
+        "identifierSubstrings": ["wahooflow", "speedchain"],
+        "literals": ["flow-streak"],
+        "literalPrefixes": [],
+        "reason": "A flow-state speed chain, streak, tuning field, or event appears in the protected traversal API.",
+        "remediation": "Remove speed chaining. Sprint speed must remain a fixed legitimate input rather than an unlockable or chained traversal state."
+      },
+      {
+        "id": "roll",
+        "surface": "traversal",
+        "mechanic": "roll",
+        "identifiers": ["roll", "rollTime", "rollDirX", "rollDirZ", "rollSpeed", "rollThreshold", "rollDuration", "rollBoost", "rollMaxSpeed", "rollSteer", "startRoll"],
+        "identifierSubstrings": [],
+        "literals": ["roll", "rolled"],
+        "literalPrefixes": [],
+        "reason": "A roll animation, event, tuning field, or movement state appears in the protected traversal API.",
+        "remediation": "Remove rolling. Landing recovery may affect ordinary walking input, but no roll state or animation may return."
+      },
+      {
+        "id": "auto-mantle-flow-traversal",
+        "surface": "traversal",
+        "mechanic": "auto-mantle/flow traversal states",
+        "identifiers": ["autoMantle", "beginMantle", "mantleT", "mantleFromX", "mantleFromY", "mantleFromZ", "mantleToX", "mantleToY", "mantleToZ", "mantleCooldown", "mantleReach", "mantleProbe", "mantleDuration", "mantleExitSpeed", "mantleMaxRise"],
+        "identifierSubstrings": ["mantle"],
+        "literals": ["mantle", "mantling"],
+        "literalPrefixes": [],
+        "reason": "An auto-mantle or assisted-traversal state appears in the protected traversal API.",
+        "remediation": "Remove automatic mantling and flow traversal states. Players walk, sprint, and jump; they do not automatically climb or chain movement states."
+      },
+      {
+        "id": "chat-as-gameplay-input",
+        "surface": "gameplayComposition",
+        "mechanic": "chat as gameplay input",
+        "identifiers": ["handleChatMessage", "submitChat", "submitRemoteChat", "processChat", "chatInput"],
+        "identifierSubstrings": ["chat"],
+        "literals": [],
+        "literalPrefixes": [],
+        "reason": "Quest, persistence, or gameplay-composition code references chat, which couples chat text to progression.",
+        "remediation": "Keep chat inside the realtime/UI chat path only. Do not pass chat text into quests, progression, persistence, secrets, or gameplay runtime methods."
+      }
+    ],
+    "apiContracts": [
+      {
+        "id": "movement-mode-union",
+        "file": "src/types/game.ts",
+        "kind": "type-string-literals",
+        "name": "MovementMode",
+        "expected": ["grounded", "jumping"],
+        "reason": "MovementMode is the traversal contract and must contain only grounded walking/sprinting and jumping.",
+        "remediation": "Remove gliding, grappling, riding, mantling, roll, or any other retired traversal mode from the union."
+      },
+      {
+        "id": "player-transform-members",
+        "file": "src/types/game.ts",
+        "kind": "interface-members",
+        "name": "PlayerTransform",
+        "expected": ["x", "y", "z", "yaw", "pitch", "movementMode", "animation"],
+        "reason": "PlayerTransform is replicated traversal state and must not carry grapple targets, combat state, flow chains, or retired traversal fields.",
+        "remediation": "Remove retired traversal/combat fields. Replicated player state is position, orientation, grounded/jumping mode, and ordinary animation only."
+      },
+      {
+        "id": "player-animation-union",
+        "file": "src/types/game.ts",
+        "kind": "interface-property-string-literals",
+        "name": "PlayerTransform",
+        "property": "animation",
+        "expected": ["idle", "walk", "run", "jump", "wave"],
+        "reason": "PlayerTransform.animation is replicated product truth and must not expose glide, ride, or roll animations.",
+        "remediation": "Remove retired traversal/combat animation values and keep only ordinary idle/walk/run/jump plus the wave emote pose."
+      },
+      {
+        "id": "quest-progress-members",
+        "file": "src/types/game.ts",
+        "kind": "interface-members",
+        "name": "QuestProgress",
+        "expected": ["discoveredLandmarks", "betaBridgePaintIndex"],
+        "reason": "QuestProgress is the durable progression schema; hidden marks, unlocks, echoes, and best times must not be persisted.",
+        "remediation": "Remove prohibited persistence fields. Durable progress is landmark discovery plus Beta Bridge paint only."
+      },
+      {
+        "id": "input-frame-members",
+        "file": "src/game/core/systems.ts",
+        "kind": "interface-members",
+        "name": "InputFrame",
+        "expected": ["moveX", "moveZ", "sprint", "jumpPressed", "jumpHeld", "interactPressed", "primaryActionPressed", "cameraDeltaX", "cameraDeltaY"],
+        "reason": "InputFrame is the player-input contract; roll, glide, grapple, mantle, or combat inputs must not return.",
+        "remediation": "Remove retired mechanics inputs. Legitimate inputs are movement, sprint, jump, interact, primary action, and camera deltas."
+      },
+      {
+        "id": "player-controller-members",
+        "file": "src/game/player/PlayerController.ts",
+        "kind": "interface-members",
+        "name": "PlayerController",
+        "expected": ["transform", "mode", "state", "activeInteraction", "update", "teleport", "playEmote", "dispose"],
+        "reason": "PlayerController is the runtime traversal API and must not regain grapple, glide, roll, mantle, or swing methods.",
+        "remediation": "Remove retired control methods and states from the public controller interface."
+      },
+      {
+        "id": "gameplay-runtime-members",
+        "file": "src/game/core/gameplay.ts",
+        "kind": "interface-members",
+        "name": "GameplayRuntime",
+        "expected": ["load", "update", "updateNpcs", "offers", "interact", "playEmote", "applyRemotePaint", "questView", "npcStates", "discStates", "flush", "reset", "dispose"],
+        "reason": "GameplayRuntime is the composition boundary and must not regain chat, combat, timed-run, or mascot/heckler methods.",
+        "remediation": "Remove retired runtime controls. The composition root exposes legitimate progression, ambient NPC state, paint, emotes, and persistence only."
+      },
+      {
+        "id": "persisted-gameplay-members",
+        "file": "src/game/persistence/types.ts",
+        "kind": "interface-members",
+        "name": "PersistedGameplay",
+        "expected": ["bucketCompleted", "paintsApplied", "emotesUsed", "eventsAttended", "traditionsHonored"],
+        "reason": "PersistedGameplay is the durable non-landmark progress schema and must not store secret, echo, run, saber, or heckler counters.",
+        "remediation": "Remove prohibited counters. Persist only bucket completion, personal paint count, emotes, attended events, and honored traditions."
+      },
+      {
+        "id": "persisted-save-members",
+        "file": "src/game/persistence/types.ts",
+        "kind": "interface-members",
+        "name": "PersistedSave",
+        "expected": ["version", "savedAt", "progress", "gameplay"],
+        "reason": "PersistedSave is the durable save envelope and must not gain hidden progression, combat, timed-run, or traversal unlock sections.",
+        "remediation": "Remove prohibited save sections. The save envelope contains only version, timestamp, legitimate quest progress, and legitimate gameplay stats."
+      },
+      {
+        "id": "persistence-system-members",
+        "file": "src/game/persistence/types.ts",
+        "kind": "interface-members",
+        "name": "PersistenceSystem",
+        "expected": ["load", "save", "reset", "storage"],
+        "reason": "PersistenceSystem must not expose retired progression/combat migration or unlock APIs.",
+        "remediation": "Remove retired persistence methods. The boundary exposes load, save, reset, and storage only."
+      },
+      {
+        "id": "quest-system-members",
+        "file": "src/game/quests/types.ts",
+        "kind": "interface-members",
+        "name": "QuestSystem",
+        "expected": ["update", "interact", "interactions", "playEmote", "applyRemotePaint", "snapshot", "capture", "restore"],
+        "reason": "QuestSystem is the progression API boundary and must not regain chat input, saber combat, heckler, or timed-run methods.",
+        "remediation": "Remove retired methods. Keep the API limited to legitimate interactions, emotes, Beta paint, snapshots, and persistence capture/restore."
+      },
+      {
+        "id": "gameplay-event-types",
+        "file": "src/game/quests/types.ts",
+        "kind": "union-object-type-literals",
+        "name": "GameplayEvent",
+        "expected": ["landmark-discovered", "bucket-item-completed", "paint-started", "paint-applied", "emote", "event-entered", "event-exited", "crowd-moment", "tradition-honored", "landmark-nearby", "toast"],
+        "reason": "GameplayEvent is the runtime event contract; retired secret, echo, run, combat, and heckler events cannot be emitted.",
+        "remediation": "Remove retired event variants. Legitimate events cover discovery, bucket completion, painting, emotes, real events, traditions, nearby hints, and informational toasts."
+      },
+      {
+        "id": "npc-kind-union",
+        "file": "src/game/npc/types.ts",
+        "kind": "type-string-literals",
+        "name": "NpcKind",
+        "expected": ["walker", "sitter", "frisbee", "singer", "shuttle", "jogger"],
+        "reason": "NpcKind is the ambient NPC contract and must not include mascots, hecklers, or combat actors.",
+        "remediation": "Remove mascot and heckler kinds. Preserve only ambient walkers, sitters, frisbee players, singers, the shuttle, and joggers."
+      },
+      {
+        "id": "npc-activity-union",
+        "file": "src/game/npc/types.ts",
+        "kind": "type-string-literals",
+        "name": "NpcActivity",
+        "expected": ["walking", "jogging", "sitting", "playing", "singing", "driving", "parked", "wandering"],
+        "reason": "NpcActivity must not include taunting, surrendering, tagged, fleeing, or other combat states.",
+        "remediation": "Remove combat and mascot/heckler activities. NPC behavior remains ambient and non-interactive."
+      },
+      {
+        "id": "npc-state-members",
+        "file": "src/game/npc/types.ts",
+        "kind": "interface-members",
+        "name": "NpcState",
+        "expected": ["id", "kind", "activity", "x", "z", "heading", "speed", "phase"],
+        "reason": "NpcState is the replicated ambient NPC state and must not carry tagging, taunting, health, combat, or mascot/heckler interaction fields.",
+        "remediation": "Remove combat fields. NPC state is identity, ambient kind/activity, position, heading, speed, and animation phase only."
+      },
+      {
+        "id": "npc-system-members",
+        "file": "src/game/npc/types.ts",
+        "kind": "interface-members",
+        "name": "NpcSystem",
+        "expected": ["npcs", "discs", "update"],
+        "reason": "NpcSystem must not expose tag, bonk, taunt, combat, or event-drain methods.",
+        "remediation": "Remove combat methods. The NPC boundary exposes ambient state and update only."
+      },
+      {
+        "id": "client-realtime-message-types",
+        "file": "src/types/realtime.ts",
+        "kind": "union-object-type-literals",
+        "name": "ClientRealtimeMessage",
+        "expected": ["hello", "state", "chat", "emote", "beta-paint"],
+        "reason": "Client realtime protocol must not carry gameplay combat, secret, run, mascot, or heckler inputs; chat remains ordinary chat.",
+        "remediation": "Remove prohibited protocol messages. Client messages are hello, state, chat, emote, and Beta paint only."
+      },
+      {
+        "id": "server-realtime-message-types",
+        "file": "src/types/realtime.ts",
+        "kind": "union-object-type-literals",
+        "name": "ServerRealtimeMessage",
+        "expected": ["welcome", "presence", "player-joined", "player-left", "player-state", "chat", "emote", "beta-paint", "error"],
+        "reason": "Server realtime protocol must not rebroadcast gameplay combat, secret, run, mascot, or heckler events; chat remains ordinary chat.",
+        "remediation": "Remove prohibited protocol messages. Server messages are presence, transforms, ordinary chat, emotes, Beta paint, and errors only."
+      },
+      {
+        "id": "protocol-movement-modes",
+        "file": "src/game/net/protocol.ts",
+        "kind": "const-string-array",
+        "name": "MOVEMENT_MODES",
+        "expected": ["grounded", "jumping"],
+        "reason": "Realtime movement validation must reject glide, grapple, ride, mantle, and roll states.",
+        "remediation": "Remove retired movement modes from realtime validation."
+      },
+      {
+        "id": "protocol-animations",
+        "file": "src/game/net/protocol.ts",
+        "kind": "const-string-array",
+        "name": "ANIMATIONS",
+        "expected": ["idle", "walk", "run", "jump", "wave"],
+        "reason": "Realtime animation validation must reject glide, ride, roll, and combat animation values.",
+        "remediation": "Remove retired animation values from realtime validation."
+      },
+      {
+        "id": "protocol-emotes",
+        "file": "src/game/net/protocol.ts",
+        "kind": "const-string-array",
+        "name": "EMOTES",
+        "expected": ["wave", "cheer", "dance", "point"],
+        "reason": "Realtime emote validation must reject combat, taunt, tag, or retired traversal actions disguised as emotes.",
+        "remediation": "Remove prohibited emote values. Networked emotes remain wave, cheer, dance, and point only."
+      }
+    ]
+  },
   "exceptions": {
     "arbitraryTypography": [],
     "pureWhiteUi": [],
