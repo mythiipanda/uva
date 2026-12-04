@@ -12,6 +12,13 @@ const RULE_ORDER = [
   "no-emoji-in-source",
   "no-raw-colors",
   "no-unauthorized-raw-buttons",
+  "no-arbitrary-typography",
+  "no-pure-white-ui",
+  "no-one-off-gradients",
+  "no-duplicate-dialog-frames",
+  "no-local-motion-constants",
+  "no-inappropriate-rounded-full",
+  "no-decorative-looping-motion",
   "markdown-script-names",
 ];
 
@@ -36,6 +43,41 @@ const RULE_HELP = {
     scope: "TSX files under src/ui and src/components. Primitive, control, map, minimap, touch, and canvas-like layers listed in scripts/agent-rules.config.json are exempt only within their stated scope.",
     remediation: "Use Button/ButtonLink or the smallest suitable shared control. If the interaction is genuinely a primitive or canvas-like layer, add a narrow allowlist entry with a reason.",
   },
+  "no-arbitrary-typography": {
+    summary: "UI TSX must not use arbitrary-value typography utilities such as text-[...], tracking-[...], or leading-[...].",
+    scope: "TSX files under src/ui and src/components plus src/App.tsx and src/main.tsx. Variant-prefixed utilities are treated as the same utility.",
+    remediation: "Use the type scale and tokenized typography utilities. If a truly one-off editorial value is unavoidable, add an exact file/line/count-bounded exception with an owner and reason.",
+  },
+  "no-pure-white-ui": {
+    summary: "UI/screen components must not use pure-white text-white, bg-white, or border-white utilities.",
+    scope: "TSX files under src/ui and src/components plus src/App.tsx and src/main.tsx, including opacity-modified and variant-prefixed forms of those utilities.",
+    remediation: "Use token-backed foreground, surface, border, or primary-foreground utilities instead of hard white.",
+  },
+  "no-one-off-gradients": {
+    summary: "UI styling must not introduce one-off CSS or Tailwind gradients outside central CSS or approved shared styling primitives.",
+    scope: "TS/TSX/CSS files under src/ui, src/components, and src/lib plus src/App.tsx and src/main.tsx. src/styles.css is the central-CSS owner and is outside this scan. Existing metallic effects are exact count-bounded exceptions.",
+    remediation: "Move reusable treatment into central CSS or a shared styling primitive. Document any special material effect as an exact exception instead of copying gradient syntax into screens.",
+  },
+  "no-duplicate-dialog-frames": {
+    summary: "Dialog frames and focus traps must use centralized panel/focus primitives rather than duplicate raw implementations.",
+    scope: "TS/TSX files under src/ui, src/components, and src/lib plus src/App.tsx and src/main.tsx. src/ui/PanelChrome.tsx and src/components/motion/command-palette.tsx own dialog frames; src/lib/hooks/use-focus-trap.ts and src/lib/focusable.ts own trap mechanics.",
+    remediation: "Render modal content through PanelChrome or the owning primitive, and call useFocusTrap instead of adding focusin listeners, manual Tab cycling, or a new role=dialog frame.",
+  },
+  "no-local-motion-constants": {
+    summary: "UI motion must use shared motion tokens rather than new local spring objects or cubic-bezier arrays.",
+    scope: "TS/TSX files under src/ui, src/components, and src/lib plus src/App.tsx and src/main.tsx. src/lib/ease.ts is the shared motion owner. Existing local uses are exact file/line/owner/reason exceptions with regression-count bounds.",
+    remediation: "Use a token from src/lib/ease.ts or add a genuinely shared token there. Only legacy local physics may be exceptioned, with exact count bounds.",
+  },
+  "no-inappropriate-rounded-full": {
+    summary: "rounded-full is reserved for deliberately radial, progress, badge, or explicitly documented legacy cases.",
+    scope: "TSX files under src/ui and src/components plus src/App.tsx and src/main.tsx. Every existing use is categorized and count-bounded in scripts/agent-rules.config.json.",
+    remediation: "Use rounded-control, rounded-panel, rounded-hud, or another shape token for non-radial rectangles and pills. Add no new rounded-full use unless it is deliberately radial/progress/badge and documented.",
+  },
+  "no-decorative-looping-motion": {
+    summary: "Decorative infinite motion is prohibited outside loading, progress, boot, or explicitly documented exceptions.",
+    scope: "TS/TSX/CSS files under src/ui, src/components, and src/lib plus src/App.tsx, src/main.tsx, and src/styles.css. Detects repeat: Infinity, infinite CSS animation declarations, and looping Tailwind animate utilities.",
+    remediation: "Remove the loop or tie it to a real loading/progress/boot state. Special material loops require an exact owner/reason/count-bounded exception.",
+  },
   "markdown-script-names": {
     summary: "Markdown instructions must not reference npm run script names missing from package.json.",
     scope: "Tracked Markdown files. This is a command-name consistency check, not prose linting.",
@@ -54,6 +96,30 @@ const RAW_BUTTON_RE = /<button(?=[\s>/])/g;
 const MARKDOWN_SCRIPT_RE = /\bnpm\s+run\s+([A-Za-z0-9:_-]+)/g;
 const EMOJI_RE = /[\p{Extended_Pictographic}\uFE0F]/gu;
 const LEGAL_TEXT_SYMBOLS = new Set(["©", "®", "™"]);
+const ARBITRARY_TYPOGRAPHY_RE = /(^|[\s"'`{:])(!?(?:text|tracking|leading)-\[[^\]\s]+\]!?)/g;
+const PURE_WHITE_UTILITY_RE = /(^|[\s"'`{:])(!?(?:text|bg|border)-white(?:\/(?:\d{1,3}|\[[^\]\s]+\]))?!?)(?=$|[\s"'`}\\])/g;
+const ROUNDED_FULL_RE = /(^|[\s"'`{:])(!?rounded-full!?)(?=$|[\s"'`}\\])/g;
+const CSS_GRADIENT_RE = /\b(?:linear|radial|conic)-gradient\s*\(/g;
+const SVG_GRADIENT_ELEMENT_RE = /<(?:linear|radial)Gradient\b/g;
+const TAILWIND_GRADIENT_RE = /(^|[\s"'`{:])(!?bg-gradient-to-(?:t|tr|r|br|b|bl|l|tl)!?)(?=$|[\s"'`}\\])/g;
+const RAW_DIALOG_ROLE_RE = /\brole\s*=\s*(?:\{\s*)?["'](?:dialog|alertdialog)["']\s*\}?/g;
+const RAW_FOCUSIN_LISTENER_RE = /\bdocument\.addEventListener\(\s*["']focusin["']/g;
+const RAW_CYCLE_TAB_RE = /\bcycleTab\s*\(/g;
+const MOTION_CONFIG_OBJECT_RE = /\{[^{}]*(?:\btype\s*:\s*["']spring["']|\bstiffness\s*:|\bdamping\s*:|\bmass\s*:)[^{}]*\}/g;
+const MOTION_CONTEXT_RE = /(?:\bmotion\/react\b|\buseSpring\s*\(|<motion\.)/;
+const MOTION_TRIGGER_RE = /\btype\s*:\s*["']spring["']|\bstiffness\s*:|\bdamping\s*:|\bmass\s*:/;
+const LOCAL_CUBIC_BEZIER_ARRAY_RE = /\bease\s*:\s*\[\s*(?:-?\d|\.)/g;
+const REPEAT_INFINITY_RE = /\brepeat\s*:\s*Infinity\b/g;
+const INFINITE_CSS_ANIMATION_RE = /\banimation\s*:[^;}\n]*\binfinite\b|\banimation-iteration-count\s*:\s*infinite\b/gi;
+const LOOPING_ANIMATE_UTILITY_RE = /(^|[\s"'`{:])(!?animate-(?:spin|ping|pulse|bounce)!?)(?=$|[\s"'`}\\])/g;
+const DIALOG_FRAME_OWNER_FILES = new Set([
+  "src/ui/PanelChrome.tsx",
+  "src/components/motion/command-palette.tsx",
+]);
+const FOCUS_TRAP_OWNER_FILES = new Set([
+  "src/lib/hooks/use-focus-trap.ts",
+  "src/lib/focusable.ts",
+]);
 
 function usage() {
   return `Usage: node scripts/check-agent-rules.mjs [options]
@@ -192,8 +258,24 @@ function isComponentColorFile(file) {
   return /^src\/(?:ui|components)\/.*\.(?:ts|tsx)$/.test(file) || /^src\/(?:App|main)\.tsx$/.test(file);
 }
 
-function isComponentButtonFile(file) {
+function isScreenComponentTsxFile(file) {
   return /^src\/(?:ui|components)\/.*\.tsx$/.test(file) || /^src\/(?:App|main)\.tsx$/.test(file);
+}
+
+function isInterfaceTsFile(file) {
+  return /^src\/(?:ui|components|lib)\/.*\.(?:ts|tsx)$/.test(file) || /^src\/(?:App|main)\.tsx$/.test(file);
+}
+
+function isInterfaceStyleFile(file) {
+  return /^src\/(?:ui|components|lib)\/.*\.(?:ts|tsx|css)$/.test(file) || /^src\/(?:App|main)\.tsx$/.test(file);
+}
+
+function isInterfaceMotionFile(file) {
+  return isInterfaceTsFile(file) && file !== "src/lib/ease.ts";
+}
+
+function isLoopingMotionFile(file) {
+  return isInterfaceTsFile(file) || /^src\/(?:ui|components|lib)\/.*\.css$/.test(file) || file === "src/styles.css";
 }
 
 function readRepoFile(context, file) {
@@ -209,6 +291,73 @@ function allowlisted(entries, file, contextText) {
     if (!entry.regex.test(file)) return false;
     return !entry.match || entry.match === "*" || contextText.includes(entry.match);
   });
+}
+
+function contextAround(text, index, matchLength, radius = 320) {
+  const start = Math.max(0, index - radius);
+  const end = Math.min(text.length, index + matchLength + radius);
+  return text.slice(start, end).replace(/\s+/g, " ");
+}
+
+function rawFinding(rule, file, line, match, reason, remediation, contextText) {
+  return { ...violation(rule, file, line, match, reason, remediation), context: contextText };
+}
+
+function publicFinding(item) {
+  return {
+    rule: item.rule,
+    file: item.file,
+    line: item.line,
+    match: item.match,
+    reason: item.reason,
+    remediation: item.remediation,
+  };
+}
+
+function exceptionMatches(entry, finding) {
+  if (entry.file !== finding.file) return false;
+  const haystack = `${finding.match} ${finding.context}`;
+  return haystack.includes(entry.match);
+}
+
+function applyExceptionLedger(rule, findings, entries) {
+  const usedByIndex = entries.map(() => 0);
+  const violations = [];
+  for (const finding of findings) {
+    const candidates = entries
+      .map((entry, index) => ({ entry, index }))
+      .filter(({ entry, index }) => usedByIndex[index] < entry.count && exceptionMatches(entry, finding))
+      .sort((a, b) => b.entry.match.length - a.entry.match.length || a.index - b.index);
+    if (candidates.length === 0) {
+      violations.push(publicFinding(finding));
+    } else {
+      usedByIndex[candidates[0].index] += 1;
+    }
+  }
+  const exceptionUses = usedByIndex.reduce((sum, used) => sum + used, 0);
+  const exceptionSlots = entries.reduce((sum, entry) => sum + entry.count, 0);
+  return {
+    violations,
+    inventory: {
+      mode: entries.length === 0 ? "enforcing-zero-exceptions" : "enforcing-with-count-bounded-exceptions",
+      findings: findings.length,
+      excepted: exceptionUses,
+      violations: violations.length,
+      exceptionsConfigured: entries.length,
+      exceptionSlots,
+      exceptionUses,
+      unusedExceptionSlots: exceptionSlots - exceptionUses,
+      exceptions: entries.map((entry, index) => ({
+        file: entry.file,
+        line: entry.line,
+        match: entry.match,
+        count: entry.count,
+        used: usedByIndex[index],
+        owner: entry.owner,
+        category: entry.category,
+      })),
+    },
+  };
 }
 
 function checkTrackedArtifacts(context) {
@@ -289,7 +438,7 @@ function checkRawColors(context) {
 function checkRawButtons(context) {
   const violations = [];
   for (const file of context.files) {
-    if (!isComponentButtonFile(file)) continue;
+    if (!isScreenComponentTsxFile(file)) continue;
     const original = readRepoFile(context, file);
     if (original === null) continue;
     const text = blankComments(original);
@@ -308,6 +457,255 @@ function checkRawButtons(context) {
     }
   }
   return violations;
+}
+
+function collectPattern(findings, text, file, rule, regex, reason, remediation, tokenGroup = 0) {
+  for (const match of text.matchAll(regex)) {
+    const token = match[tokenGroup] ?? match[0];
+    const leadingLength = tokenGroup > 0 ? match[1]?.length ?? 0 : 0;
+    const index = (match.index ?? 0) + leadingLength;
+    findings.push(rawFinding(
+      rule,
+      file,
+      lineNumberAt(text, index),
+      token,
+      reason,
+      remediation,
+      contextAround(text, index, token.length),
+    ));
+  }
+}
+
+function collectMotionConfigObjects(findings, text, file, rule) {
+  const motionContext = MOTION_CONTEXT_RE.test(text);
+  for (const match of text.matchAll(MOTION_CONFIG_OBJECT_RE)) {
+    const objectText = match[0];
+    const trigger = objectText.match(MOTION_TRIGGER_RE)?.[0];
+    if (!trigger) continue;
+    const hasSpringType = /\btype\s*:\s*["']spring["']/.test(objectText);
+    const hasCoreSpringProperty = /\b(?:stiffness|mass)\s*:/.test(objectText);
+    const hasDamping = /\bdamping\s*:/.test(objectText);
+    if (!hasSpringType && !hasCoreSpringProperty && !(motionContext && hasDamping)) continue;
+    const triggerOffset = objectText.indexOf(trigger);
+    const index = (match.index ?? 0) + triggerOffset;
+    findings.push(rawFinding(
+      rule,
+      file,
+      lineNumberAt(text, index),
+      trigger,
+      "Local spring configuration appears outside shared motion ownership.",
+      "Use or add a shared spring token in src/lib/ease.ts. Legacy local physics require an exact file/line/owner/reason count-bounded exception.",
+      contextAround(text, index, trigger.length),
+    ));
+  }
+}
+
+function checkArbitraryTypography(context) {
+  const rule = "no-arbitrary-typography";
+  const findings = [];
+  for (const file of context.files) {
+    if (!isScreenComponentTsxFile(file)) continue;
+    const original = readRepoFile(context, file);
+    if (original === null) continue;
+    collectPattern(
+      findings,
+      blankComments(original),
+      file,
+      rule,
+      ARBITRARY_TYPOGRAPHY_RE,
+      "Arbitrary-value typography utility appears in UI TSX instead of the type scale.",
+      "Use tokenized typography utilities. If this is a deliberate editorial exception, document the exact occurrence in scripts/agent-rules.config.json.",
+      2,
+    );
+  }
+  return applyExceptionLedger(rule, findings, context.config.exceptions.arbitraryTypography);
+}
+
+function checkPureWhiteUi(context) {
+  const rule = "no-pure-white-ui";
+  const findings = [];
+  for (const file of context.files) {
+    if (!isScreenComponentTsxFile(file)) continue;
+    const original = readRepoFile(context, file);
+    if (original === null) continue;
+    collectPattern(
+      findings,
+      blankComments(original),
+      file,
+      rule,
+      PURE_WHITE_UTILITY_RE,
+      "Pure-white UI utility appears in a screen/UI component instead of a semantic token.",
+      "Use token-backed foreground, surface, border, or primary-foreground utilities rather than hard white.",
+      2,
+    );
+  }
+  return applyExceptionLedger(rule, findings, context.config.exceptions.pureWhiteUi);
+}
+
+function checkOneOffGradients(context) {
+  const rule = "no-one-off-gradients";
+  const findings = [];
+  for (const file of context.files) {
+    if (!isInterfaceStyleFile(file) || file === "src/styles.css") continue;
+    const original = readRepoFile(context, file);
+    if (original === null) continue;
+    const text = blankComments(original);
+    collectPattern(
+      findings,
+      text,
+      file,
+      rule,
+      CSS_GRADIENT_RE,
+      "Raw CSS gradient appears outside central CSS or an approved styling primitive exception.",
+      "Move reusable treatment into central CSS/shared styling ownership, or document a special material effect as an exact count-bounded exception.",
+    );
+    collectPattern(
+      findings,
+      text,
+      file,
+      rule,
+      SVG_GRADIENT_ELEMENT_RE,
+      "SVG gradient element appears outside central visual ownership or an approved special-case exception.",
+      "Move reusable treatment into central CSS/shared visual ownership, or document a special cartographic/material effect as an exact count-bounded exception.",
+    );
+    collectPattern(
+      findings,
+      text,
+      file,
+      rule,
+      TAILWIND_GRADIENT_RE,
+      "Tailwind gradient utility appears outside central CSS or an approved styling primitive exception.",
+      "Move reusable treatment into central CSS/shared styling ownership, or document a special material effect as an exact count-bounded exception.",
+      2,
+    );
+  }
+  return applyExceptionLedger(rule, findings, context.config.exceptions.oneOffGradients);
+}
+
+function checkDuplicateDialogFrames(context) {
+  const rule = "no-duplicate-dialog-frames";
+  const findings = [];
+  for (const file of context.files) {
+    if (!isInterfaceTsFile(file)) continue;
+    const original = readRepoFile(context, file);
+    if (original === null) continue;
+    const text = blankComments(original);
+    if (!DIALOG_FRAME_OWNER_FILES.has(file)) {
+      collectPattern(
+        findings,
+        text,
+        file,
+        rule,
+        RAW_DIALOG_ROLE_RE,
+        "Raw role=dialog frame appears outside centralized panel/primitive ownership.",
+        "Render through PanelChrome or the owning dialog primitive instead of creating another dialog frame.",
+      );
+    }
+    if (!FOCUS_TRAP_OWNER_FILES.has(file)) {
+      collectPattern(
+        findings,
+        text,
+        file,
+        rule,
+        RAW_FOCUSIN_LISTENER_RE,
+        "Raw focusin listener appears outside the centralized focus-trap implementation.",
+        "Use useFocusTrap; do not duplicate focus containment listeners in feature code.",
+      );
+      collectPattern(
+        findings,
+        text,
+        file,
+        rule,
+        RAW_CYCLE_TAB_RE,
+        "Direct Tab-cycling logic appears outside the centralized focus-trap implementation.",
+        "Use useFocusTrap; do not duplicate manual focus cycling in feature code.",
+      );
+    }
+  }
+  return applyExceptionLedger(rule, findings, context.config.exceptions.dialogFrames);
+}
+
+function checkLocalMotionConstants(context) {
+  const rule = "no-local-motion-constants";
+  const findings = [];
+  for (const file of context.files) {
+    if (!isInterfaceMotionFile(file)) continue;
+    const original = readRepoFile(context, file);
+    if (original === null) continue;
+    const text = blankComments(original);
+    collectMotionConfigObjects(findings, text, file, rule);
+    collectPattern(
+      findings,
+      text,
+      file,
+      rule,
+      LOCAL_CUBIC_BEZIER_ARRAY_RE,
+      "Local cubic-bezier motion array appears outside shared motion ownership.",
+      "Use or add a shared easing token in src/lib/ease.ts. Legacy one-off curves require an exact file/line/owner/reason count-bounded exception.",
+    );
+  }
+  return applyExceptionLedger(rule, findings, context.config.exceptions.localMotionConstants);
+}
+
+function checkInappropriateRoundedFull(context) {
+  const rule = "no-inappropriate-rounded-full";
+  const findings = [];
+  for (const file of context.files) {
+    if (!isScreenComponentTsxFile(file)) continue;
+    const original = readRepoFile(context, file);
+    if (original === null) continue;
+    collectPattern(
+      findings,
+      blankComments(original),
+      file,
+      rule,
+      ROUNDED_FULL_RE,
+      "rounded-full appears without a categorized radial/progress/badge or explicit legacy exception.",
+      "Use a shape token for non-radial rectangles and pills. New rounded-full use must be deliberately radial/progress/badge and documented with an exact count-bounded exception.",
+      2,
+    );
+  }
+  return applyExceptionLedger(rule, findings, context.config.exceptions.roundedFull);
+}
+
+function checkDecorativeLoopingMotion(context) {
+  const rule = "no-decorative-looping-motion";
+  const findings = [];
+  for (const file of context.files) {
+    if (!isLoopingMotionFile(file)) continue;
+    const original = readRepoFile(context, file);
+    if (original === null) continue;
+    const text = blankComments(original);
+    collectPattern(
+      findings,
+      text,
+      file,
+      rule,
+      REPEAT_INFINITY_RE,
+      "Infinite motion repeat appears outside loading/progress/boot or a documented exception.",
+      "Remove the decorative loop or tie it to a real loading/progress/boot state; special cases need exact count-bounded exceptions.",
+    );
+    collectPattern(
+      findings,
+      text,
+      file,
+      rule,
+      INFINITE_CSS_ANIMATION_RE,
+      "Infinite CSS animation appears outside loading/progress/boot or a documented exception.",
+      "Remove the decorative loop or tie it to a real loading/progress/boot state; special cases need exact count-bounded exceptions.",
+    );
+    collectPattern(
+      findings,
+      text,
+      file,
+      rule,
+      LOOPING_ANIMATE_UTILITY_RE,
+      "Looping Tailwind animation utility appears outside loading/progress/boot or a documented exception.",
+      "Remove the decorative loop or tie it to a real loading/progress/boot state; special cases need exact count-bounded exceptions.",
+      2,
+    );
+  }
+  return applyExceptionLedger(rule, findings, context.config.exceptions.decorativeLoopingMotion);
 }
 
 function checkMarkdownScripts(context) {
@@ -351,6 +749,13 @@ const RULE_CHECKS = {
   "no-emoji-in-source": checkEmoji,
   "no-raw-colors": checkRawColors,
   "no-unauthorized-raw-buttons": checkRawButtons,
+  "no-arbitrary-typography": checkArbitraryTypography,
+  "no-pure-white-ui": checkPureWhiteUi,
+  "no-one-off-gradients": checkOneOffGradients,
+  "no-duplicate-dialog-frames": checkDuplicateDialogFrames,
+  "no-local-motion-constants": checkLocalMotionConstants,
+  "no-inappropriate-rounded-full": checkInappropriateRoundedFull,
+  "no-decorative-looping-motion": checkDecorativeLoopingMotion,
   "markdown-script-names": checkMarkdownScripts,
 };
 
@@ -437,6 +842,52 @@ function validateAllowlist(entries, name) {
   });
 }
 
+function validateExceptionLedger(entries, name, { categoryPattern = null } = {}) {
+  if (entries === undefined) return [];
+  if (!Array.isArray(entries)) throw new Error(`scripts/agent-rules.config.json: exceptions.${name} must be an array`);
+  return entries.map((entry, index) => {
+    const label = `exceptions.${name}[${index}]`;
+    if (!entry || typeof entry.file !== "string" || !entry.file.trim()) {
+      throw new Error(`scripts/agent-rules.config.json: ${label}.file is required`);
+    }
+    const file = normalizeRepoPath(entry.file, `${label}.file`);
+    if (file.includes("*")) {
+      throw new Error(`scripts/agent-rules.config.json: ${label}.file must be an exact file, not a glob`);
+    }
+    if (typeof entry.match !== "string" || entry.match.trim().length < 4) {
+      throw new Error(`scripts/agent-rules.config.json: ${label}.match must be a precise context string`);
+    }
+    if (!Number.isInteger(entry.line) || entry.line < 1) {
+      throw new Error(`scripts/agent-rules.config.json: ${label}.line must be a positive integer documenting the current occurrence`);
+    }
+    if (!Number.isInteger(entry.count) || entry.count < 1) {
+      throw new Error(`scripts/agent-rules.config.json: ${label}.count must be a positive integer regression bound`);
+    }
+    if (typeof entry.owner !== "string" || entry.owner.trim().length < 3) {
+      throw new Error(`scripts/agent-rules.config.json: ${label}.owner must name the owning area`);
+    }
+    if (!entry.reason || typeof entry.reason !== "string" || entry.reason.trim().length < 12) {
+      throw new Error(`scripts/agent-rules.config.json: ${label}.reason must explain the exception`);
+    }
+    if (typeof entry.category !== "string" || entry.category.trim().length < 3) {
+      throw new Error(`scripts/agent-rules.config.json: ${label}.category must deliberately categorize the exception`);
+    }
+    const category = entry.category.trim();
+    if (categoryPattern && !categoryPattern.test(category)) {
+      throw new Error(`scripts/agent-rules.config.json: ${label}.category '${category}' is not an approved category form`);
+    }
+    return {
+      file,
+      line: entry.line,
+      match: entry.match.replace(/\s+/g, " ").trim(),
+      count: entry.count,
+      owner: entry.owner.trim(),
+      reason: entry.reason.trim(),
+      category,
+    };
+  });
+}
+
 function loadConfig() {
   let parsed;
   try {
@@ -444,10 +895,21 @@ function loadConfig() {
   } catch (error) {
     throw new Error(`Unable to load scripts/agent-rules.config.json: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
+  const roundedCategory = /^(?:radial|progress|badge|legacy)-[a-z0-9-]+$/;
+  const loopingCategory = /^(?:loading|progress|boot|decorative)-[a-z0-9-]+$/;
   return {
     allowlists: {
       rawColors: validateAllowlist(parsed.allowlists?.rawColors, "rawColors"),
       rawButtons: validateAllowlist(parsed.allowlists?.rawButtons, "rawButtons"),
+    },
+    exceptions: {
+      arbitraryTypography: validateExceptionLedger(parsed.exceptions?.arbitraryTypography, "arbitraryTypography"),
+      pureWhiteUi: validateExceptionLedger(parsed.exceptions?.pureWhiteUi, "pureWhiteUi"),
+      oneOffGradients: validateExceptionLedger(parsed.exceptions?.oneOffGradients, "oneOffGradients"),
+      dialogFrames: validateExceptionLedger(parsed.exceptions?.dialogFrames, "dialogFrames"),
+      localMotionConstants: validateExceptionLedger(parsed.exceptions?.localMotionConstants, "localMotionConstants"),
+      roundedFull: validateExceptionLedger(parsed.exceptions?.roundedFull, "roundedFull", { categoryPattern: roundedCategory }),
+      decorativeLoopingMotion: validateExceptionLedger(parsed.exceptions?.decorativeLoopingMotion, "decorativeLoopingMotion", { categoryPattern: loopingCategory }),
     },
   };
 }
@@ -476,7 +938,20 @@ function explainRule(id, config) {
   const allowlistText = entries.length
     ? entries.map((entry) => `  - ${entry.file}${entry.match && entry.match !== "*" ? ` when context contains ${JSON.stringify(entry.match)}` : ""}: ${entry.reason}`).join("\n")
     : "  none";
-  return `${id}\n\n${help.summary}\n\nScope:\n  ${help.scope}\n\nRemediation:\n  ${help.remediation}\n\nExecutable allowlists:\n${allowlistText}\n\nExamples:\n  node scripts/check-agent-rules.mjs --rule ${id}\n  node scripts/check-agent-rules.mjs --rule ${id} --json\n`;
+  const exceptionKey = {
+    "no-arbitrary-typography": "arbitraryTypography",
+    "no-pure-white-ui": "pureWhiteUi",
+    "no-one-off-gradients": "oneOffGradients",
+    "no-duplicate-dialog-frames": "dialogFrames",
+    "no-local-motion-constants": "localMotionConstants",
+    "no-inappropriate-rounded-full": "roundedFull",
+    "no-decorative-looping-motion": "decorativeLoopingMotion",
+  }[id];
+  const exceptions = exceptionKey ? config.exceptions[exceptionKey] : [];
+  const exceptionText = exceptions.length
+    ? exceptions.map((entry) => `  - ${entry.file}:${entry.line} (${entry.category}, owner: ${entry.owner}, count <= ${entry.count}) when context contains ${JSON.stringify(entry.match)}: ${entry.reason}`).join("\n")
+    : "  none";
+  return `${id}\n\n${help.summary}\n\nScope:\n  ${help.scope}\n\nRemediation:\n  ${help.remediation}\n\nExecutable allowlists:\n${allowlistText}\n\nCount-bounded exceptions:\n${exceptionText}\n\nExamples:\n  node scripts/check-agent-rules.mjs --rule ${id}\n  node scripts/check-agent-rules.mjs --rule ${id} --json\n`;
 }
 
 function humanOutput(payload) {
@@ -519,8 +994,14 @@ function run(argv) {
   const files = loadFiles({ ...options, root });
   const selectedRules = options.rules.length ? [...new Set(options.rules)] : RULE_ORDER;
   const context = { root, files, config, fileText: new Map() };
+  const inventory = {};
   const violations = selectedRules
-    .flatMap((rule) => RULE_CHECKS[rule](context))
+    .flatMap((rule) => {
+      const result = RULE_CHECKS[rule](context);
+      if (Array.isArray(result)) return result;
+      inventory[rule] = result.inventory;
+      return result.violations;
+    })
     .sort((a, b) => a.rule.localeCompare(b.rule) || a.file.localeCompare(b.file) || (a.line ?? 0) - (b.line ?? 0));
   const payload = {
     ok: violations.length === 0,
@@ -528,6 +1009,7 @@ function run(argv) {
     rules: selectedRules,
     violationCount: violations.length,
     violations,
+    inventory,
   };
   if (options.json) process.stdout.write(`${JSON.stringify(payload)}\n`);
   else if (payload.ok) process.stdout.write(`${humanOutput(payload)}\n`);

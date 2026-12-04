@@ -45,5 +45,342 @@
         "reason": "Touch action surfaces are canvas-like pointer-hold controls rather than ordinary click buttons."
       }
     ]
+  },
+  "exceptions": {
+    "arbitraryTypography": [],
+    "pureWhiteUi": [],
+    "oneOffGradients": [
+      {
+        "file": "src/components/motion/button/metallic.tsx",
+        "line": 76,
+        "match": "bg-[linear-gradient(105deg,#111_0%",
+        "count": 1,
+        "owner": "motion-button-primitive",
+        "category": "special-metallic-material",
+        "reason": "The broad chrome band is intrinsic to the shared metallic-button material and is not a screen-level decoration."
+      },
+      {
+        "file": "src/components/motion/button/metallic.tsx",
+        "line": 83,
+        "match": "bg-[linear-gradient(90deg,transparent,rgba(255,255,255,0.5)_48%",
+        "count": 1,
+        "owner": "motion-button-primitive",
+        "category": "special-metallic-material",
+        "reason": "The narrow traveling highlight is intrinsic to the shared metallic-button material and is bounded to this single primitive."
+      },
+      {
+        "file": "src/ui/Minimap.tsx",
+        "line": 194,
+        "match": "<radialGradient id=\"minimap-vignette\"",
+        "count": 1,
+        "owner": "ui-map-instrument",
+        "category": "special-cartographic-vignette",
+        "reason": "The minimap vignette is cartographic instrument shading tied to the circular map canvas rather than screen decoration."
+      }
+    ],
+    "dialogFrames": [],
+    "localMotionConstants": [
+      {
+        "file": "src/components/motion/animated-toast-stack.tsx",
+        "line": 101,
+        "match": "ISLAND_SPRING",
+        "count": 1,
+        "owner": "motion-toast-primitive",
+        "category": "legacy-local-spring",
+        "reason": "The toast island has a documented size-morph spring whose tuning is specific to frequent height changes."
+      },
+      {
+        "file": "src/components/motion/bloom-menu.tsx",
+        "line": 75,
+        "match": "SPRING_FOLDER",
+        "count": 1,
+        "owner": "motion-menu-primitive",
+        "category": "legacy-local-spring",
+        "reason": "The folder bloom uses a documented overshoot tuned only for this shared menu primitive."
+      },
+      {
+        "file": "src/components/motion/dynamic-island.tsx",
+        "line": 28,
+        "match": "SHELL_SPRING",
+        "count": 1,
+        "owner": "motion-island-primitive",
+        "category": "legacy-local-spring",
+        "reason": "The island shell uses duration/bounce spring physics tuned for width and height morphing."
+      },
+      {
+        "file": "src/components/motion/dynamic-island.tsx",
+        "line": 35,
+        "match": "CONTENT_SPRING",
+        "count": 1,
+        "owner": "motion-island-primitive",
+        "category": "legacy-local-spring",
+        "reason": "The island content intentionally uses slightly livelier physics than its shell during view changes."
+      },
+      {
+        "file": "src/ui/ChatDock.tsx",
+        "line": 99,
+        "match": "stiffness: 380, damping: 32",
+        "count": 1,
+        "owner": "ui-chat-shell",
+        "category": "legacy-local-spring",
+        "reason": "The chat panel entrance has legacy tuning that is preserved until panel motion is migrated to shared tokens."
+      },
+      {
+        "file": "src/ui/controls.tsx",
+        "line": 117,
+        "match": "stiffness: 500, damping: 32",
+        "count": 1,
+        "owner": "ui-control-primitives",
+        "category": "legacy-local-spring",
+        "reason": "The toggle thumb retains legacy press physics until the control primitive is migrated to the shared layout spring."
+      },
+      {
+        "file": "src/ui/StartMenu.tsx",
+        "line": 37,
+        "match": "ease: [0.16, 1, 0.3, 1]",
+        "count": 1,
+        "owner": "ui-start-menu",
+        "category": "legacy-local-easing",
+        "reason": "The start-menu entrance repeats the canonical ease locally and is bounded until screen motion is migrated."
+      }
+    ],
+    "roundedFull": [
+      {
+        "file": "src/components/motion/bloom-menu.tsx",
+        "line": 217,
+        "match": "rounded-full text-muted-foreground outline-none",
+        "count": 1,
+        "owner": "motion-menu-primitive",
+        "category": "radial-icon-button",
+        "reason": "The menu close control is an icon-only radial hit target inside the shared primitive."
+      },
+      {
+        "file": "src/components/motion/button/base.tsx",
+        "line": 153,
+        "match": "absolute rounded-full bg-current",
+        "count": 1,
+        "owner": "motion-button-primitive",
+        "category": "radial-ripple",
+        "reason": "Button ripples expand as circles from the pointer and are inherently radial."
+      },
+      {
+        "file": "src/components/motion/button/metallic.tsx",
+        "line": 69,
+        "match": "size === \"icon\"",
+        "count": 1,
+        "owner": "motion-button-primitive",
+        "category": "radial-icon-button",
+        "reason": "The icon-size button variant is deliberately circular rather than a rectangular pill."
+      },
+      {
+        "file": "src/components/motion/color-selector.tsx",
+        "line": 113,
+        "match": "relative inline-flex shrink-0 rounded-full",
+        "count": 1,
+        "owner": "motion-color-primitive",
+        "category": "radial-color-control",
+        "reason": "The color selector item wraps a circular swatch control and uses the matching radial outline."
+      },
+      {
+        "file": "src/components/motion/color-selector.tsx",
+        "line": 134,
+        "match": "relative flex size-11 items-center justify-center rounded-full",
+        "count": 1,
+        "owner": "motion-color-primitive",
+        "category": "radial-color-swatch",
+        "reason": "The fixed equal-size color well is a circular swatch."
+      },
+      {
+        "file": "src/components/motion/color-selector.tsx",
+        "line": 144,
+        "match": "pointer-events-none absolute -inset-1 rounded-full border-2",
+        "count": 1,
+        "owner": "motion-color-primitive",
+        "category": "radial-selection-halo",
+        "reason": "The selected color halo traces the circular swatch it surrounds."
+      },
+      {
+        "file": "src/components/motion/color-selector.tsx",
+        "line": 148,
+        "match": "size-5 rounded-full border border-black/5",
+        "count": 1,
+        "owner": "motion-color-primitive",
+        "category": "radial-color-swatch",
+        "reason": "The inner fixed equal-size color sample is a circular swatch."
+      },
+      {
+        "file": "src/components/motion/command-palette.tsx",
+        "line": 471,
+        "match": "flex size-10 items-center justify-center rounded-full border",
+        "count": 1,
+        "owner": "motion-command-primitive",
+        "category": "radial-icon-container",
+        "reason": "The empty-state search icon sits in a fixed equal-size circular container."
+      },
+      {
+        "file": "src/components/motion/command-palette.tsx",
+        "line": 584,
+        "match": "-mx-2 rounded-full px-2 py-1",
+        "count": 1,
+        "owner": "motion-command-primitive",
+        "category": "legacy-pill-control",
+        "reason": "The clear-recent text control is a known legacy pill shape retained pending primitive shape migration."
+      },
+      {
+        "file": "src/ui/BootVeil.tsx",
+        "line": 65,
+        "match": "mt-7 h-1 w-full overflow-hidden rounded-full",
+        "count": 1,
+        "owner": "ui-boot-flow",
+        "category": "progress-meter",
+        "reason": "The boot progress track uses fully rounded ends as part of the progress meter idiom."
+      },
+      {
+        "file": "src/ui/BootVeil.tsx",
+        "line": 73,
+        "match": "h-full w-full rounded-full bg-primary",
+        "count": 1,
+        "owner": "ui-boot-flow",
+        "category": "progress-meter",
+        "reason": "The boot progress fill follows the fully rounded meter track."
+      },
+      {
+        "file": "src/ui/ChatDock.tsx",
+        "line": 192,
+        "match": "grid h-5 min-w-5 shrink-0 place-items-center rounded-full",
+        "count": 1,
+        "owner": "ui-chat-shell",
+        "category": "badge-count",
+        "reason": "The unread-count indicator is a badge whose circular geometry expands symmetrically with its count."
+      },
+      {
+        "file": "src/ui/controls.tsx",
+        "line": 111,
+        "match": "press relative h-7 w-12 shrink-0 rounded-full",
+        "count": 1,
+        "owner": "ui-control-primitives",
+        "category": "radial-toggle-track",
+        "reason": "The toggle track is part of a radial switch control whose ends match the circular thumb."
+      },
+      {
+        "file": "src/ui/controls.tsx",
+        "line": 119,
+        "match": "absolute top-1/2 h-5 w-5 -translate-y-1/2 rounded-full",
+        "count": 1,
+        "owner": "ui-control-primitives",
+        "category": "radial-toggle-thumb",
+        "reason": "The fixed equal-size toggle thumb is circular."
+      },
+      {
+        "file": "src/ui/Hud.tsx",
+        "line": 15,
+        "match": "inline-block h-1.5 w-1.5 rounded-full",
+        "count": 1,
+        "owner": "ui-hud",
+        "category": "radial-status-dot",
+        "reason": "The fixed equal-size network status glyph is a radial dot."
+      },
+      {
+        "file": "src/ui/Hud.tsx",
+        "line": 174,
+        "match": "mt-2.5 h-1.5 rounded-full bg-muted-foreground/15",
+        "count": 1,
+        "owner": "ui-hud",
+        "category": "progress-meter",
+        "reason": "The landmark progress track uses fully rounded ends as part of the progress meter idiom."
+      },
+      {
+        "file": "src/ui/Hud.tsx",
+        "line": 175,
+        "match": "h-full rounded-full bg-primary",
+        "count": 1,
+        "owner": "ui-hud",
+        "category": "progress-meter",
+        "reason": "The landmark progress fill follows the fully rounded meter track."
+      },
+      {
+        "file": "src/ui/Minimap.tsx",
+        "line": 186,
+        "match": "press relative block h-32 w-32 overflow-hidden rounded-full",
+        "count": 1,
+        "owner": "ui-map-instrument",
+        "category": "radial-map-instrument",
+        "reason": "The minimap is a circular instrument with a round canvas and clipping boundary."
+      },
+      {
+        "file": "src/ui/TouchControls.tsx",
+        "line": 83,
+        "match": "z-30 h-28 w-28 rounded-full border",
+        "count": 1,
+        "owner": "ui-touch-controls",
+        "category": "radial-touch-joystick",
+        "reason": "The equal-size joystick base is a circular touch instrument."
+      },
+      {
+        "file": "src/ui/TouchControls.tsx",
+        "line": 97,
+        "match": "h-12 w-12 rounded-full border",
+        "count": 1,
+        "owner": "ui-touch-controls",
+        "category": "radial-touch-knob",
+        "reason": "The equal-size joystick knob is circular."
+      },
+      {
+        "file": "src/ui/TouchControls.tsx",
+        "line": 109,
+        "match": "grid h-14 w-14 place-items-center rounded-full border-primary/60",
+        "count": 1,
+        "owner": "ui-touch-controls",
+        "category": "radial-touch-action",
+        "reason": "The equal-size touch interaction action is a circular thumb target."
+      },
+      {
+        "file": "src/ui/TouchControls.tsx",
+        "line": 119,
+        "match": "grid h-14 w-14 place-items-center rounded-full text-foreground",
+        "count": 1,
+        "owner": "ui-touch-controls",
+        "category": "radial-touch-action",
+        "reason": "The equal-size sprint touch action is a circular thumb target."
+      },
+      {
+        "file": "src/ui/TouchControls.tsx",
+        "line": 128,
+        "match": "grid h-16 w-16 place-items-center rounded-full text-foreground",
+        "count": 1,
+        "owner": "ui-touch-controls",
+        "category": "radial-touch-action",
+        "reason": "The equal-size jump touch action is a circular thumb target."
+      }
+    ],
+    "decorativeLoopingMotion": [
+      {
+        "file": "src/components/motion/animated-toast-stack/toast-body.tsx",
+        "line": 114,
+        "match": "status === \"loading\" && \"animate-spin\"",
+        "count": 1,
+        "owner": "motion-toast-primitive",
+        "category": "loading-state-indicator",
+        "reason": "The spinner is rendered only while the toast status is loading."
+      },
+      {
+        "file": "src/components/motion/button/metallic.tsx",
+        "line": 21,
+        "match": "SILVER_DRIFT",
+        "count": 1,
+        "owner": "motion-button-primitive",
+        "category": "decorative-metallic-material",
+        "reason": "The slow silver drift is a documented material property of the special metallic button primitive."
+      },
+      {
+        "file": "src/components/motion/button/stateful.tsx",
+        "line": 236,
+        "match": "Loader2 className=\"h-4 w-4 animate-spin\"",
+        "count": 1,
+        "owner": "motion-button-primitive",
+        "category": "loading-state-indicator",
+        "reason": "The spinner is rendered only in the shared button loading state."
+      }
+    ]
   }
 }

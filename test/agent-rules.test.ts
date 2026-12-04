@@ -49,6 +49,37 @@ function violationFixture(): { root: string; filesFile: string } {
   return { root, filesFile: "files.txt" };
 }
 
+function fixtureFromFiles(fileText: Record<string, string>): { root: string; filesFile: string } {
+  const root = mkdtempSync(path.join(tmpdir(), "uva-agent-rules-"));
+  temporaryRoots.push(root);
+  writeFixture(root, "package.json", JSON.stringify({ scripts: { typecheck: "tsc" } }));
+  for (const [file, text] of Object.entries(fileText)) writeFixture(root, file, text);
+  const files = ["package.json", ...Object.keys(fileText)];
+  writeFixture(root, "files.txt", `${files.join("\n")}\n`);
+  return { root, filesFile: "files.txt" };
+}
+
+const staticGateRules = [
+  "no-arbitrary-typography",
+  "no-pure-white-ui",
+  "no-one-off-gradients",
+  "no-duplicate-dialog-frames",
+  "no-local-motion-constants",
+  "no-inappropriate-rounded-full",
+  "no-decorative-looping-motion",
+];
+
+function staticGateArgs(fixture: { root: string; filesFile: string }): string[] {
+  return [
+    "--root",
+    fixture.root,
+    "--files-file",
+    fixture.filesFile,
+    "--json",
+    ...staticGateRules.flatMap((rule) => ["--rule", rule]),
+  ];
+}
+
 describe("agent rule checker", () => {
   it("passes the current repository in compact JSON mode", () => {
     const result = runChecker(["--json"]);
@@ -114,5 +145,82 @@ describe("agent rule checker", () => {
     expect(explain.stdout).toContain("Executable allowlists:");
     expect(explain.stdout).toContain("src/ui/controls.tsx");
     expect(explain.stdout).toContain("src/components/motion/**");
+  });
+
+  it("detects positive violations for each static design gate", () => {
+    const fixture = fixtureFromFiles({
+      "src/ui/TypographyBad.tsx": "export function TypographyBad() { return <div className=\"sm:text-[13px] tracking-[0.2em] leading-[1.1] !text-[10px]\" />; }\n",
+      "src/ui/WhiteBad.tsx": "export function WhiteBad() { return <div className=\"text-white bg-white/90 border-white sm:text-white text-white/[.4] !bg-white\" />; }\n",
+      "src/ui/GradientBad.tsx": "export function GradientBad() { return <div className=\"bg-[linear-gradient(90deg,red,blue)] !bg-gradient-to-r\" />; }\n",
+      "src/ui/DialogBad.tsx": "export function DialogBad() { return <div role=\"dialog\" aria-modal=\"true\" />; }\n",
+      "src/lib/trap.ts": "export function trap(panel: HTMLElement) { document.addEventListener(\"focusin\", () => undefined); cycleTab(new KeyboardEvent(\"keydown\"), panel); }\n",
+      "src/ui/MotionBad.tsx": "export function MotionBad() { return <div transition={{ type: \"spring\", stiffness: 500 }} data-spring={{ stiffness: 420, damping: 28 }} data-ease={{ ease: [0.16, 1, 0.3, 1] }} />; }\n",
+      "src/ui/RoundedBad.tsx": "export function RoundedBad() { return <div className=\"rounded-full\" />; }\n",
+      "src/ui/LoopBad.tsx": "const loop = { repeat: Infinity }; export function LoopBad() { return <div className=\"animate-spin\" data-loop={loop} />; }\n",
+      "src/ui/loop.css": ".decorative { animation: spin 1s infinite; }\n",
+    });
+    const result = runChecker(staticGateArgs(fixture));
+    expect(result.status).toBe(1);
+    const payload = JSON.parse(result.stdout) as {
+      violations: Array<{ rule: string }>;
+      inventory: Record<string, { findings: number; violations: number }>;
+    };
+    expect(new Set(payload.violations.map((item) => item.rule))).toEqual(new Set(staticGateRules));
+    const expectedFindings: Record<string, number> = {
+      "no-arbitrary-typography": 4,
+      "no-pure-white-ui": 6,
+      "no-one-off-gradients": 2,
+      "no-duplicate-dialog-frames": 3,
+      "no-local-motion-constants": 3,
+      "no-inappropriate-rounded-full": 1,
+      "no-decorative-looping-motion": 3,
+    };
+    for (const [rule, findings] of Object.entries(expectedFindings)) {
+      expect(payload.inventory[rule]?.findings).toBe(findings);
+      expect(payload.inventory[rule]?.violations).toBe(findings);
+    }
+  });
+
+  it("passes negative fixtures for ownership, comments, tokens, and documented exceptions", () => {
+    const fixture = fixtureFromFiles({
+      "src/ui/Good.tsx": "// text-[99px] text-white rounded-full repeat: Infinity linear-gradient( animate-spin\n/* tracking-[9em] type: \"spring\" role=\"dialog\" */\nexport function Good() { return <div className=\"text-sm tracking-tight leading-5 text-foreground bg-background border-border rounded-control\" />; }\n",
+      "src/ui/PanelChrome.tsx": "export function PanelChrome() { return <div role=\"dialog\" aria-modal=\"true\" />; }\n",
+      "src/lib/hooks/use-focus-trap.ts": "export function useFocusTrap(panel: HTMLElement) { document.addEventListener(\"focusin\", () => undefined); cycleTab(new KeyboardEvent(\"keydown\"), panel); }\n",
+      "src/lib/ease.ts": "export const SPRING = { type: \"spring\", stiffness: 500 }; export const TRANSITION = { ease: [0.16, 1, 0.3, 1] };\n",
+      "src/ui/StartMenu.tsx": "export function StartMenu() { return <div transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }} />; }\n",
+      "src/ui/BootVeil.tsx": "export function BootVeil() { return <div className=\"mt-7 h-1 w-full overflow-hidden rounded-full bg-foreground/10\"><div className=\"h-full w-full rounded-full bg-primary\" /></div>; }\n",
+      "src/components/motion/button/stateful.tsx": "export function Stateful() { return <Loader2 className=\"h-4 w-4 animate-spin\" />; }\n",
+      "src/components/motion/button/metallic.tsx": "const SILVER_DRIFT = { duration: 8, repeat: Infinity };\nexport function Metallic() { const size = \"icon\"; return <div data-shape={size === \"icon\" && \"rounded-full\"} data-loop={SILVER_DRIFT} className=\"bg-[linear-gradient(105deg,#111_0%,#737373_14%)] bg-[linear-gradient(90deg,transparent,rgba(255,255,255,0.5)_48%,transparent)]\" />; }\n",
+    });
+    const result = runChecker(staticGateArgs(fixture));
+    expect(result.status).toBe(0);
+    const payload = JSON.parse(result.stdout) as {
+      ok: boolean;
+      violations: unknown[];
+      inventory: Record<string, { findings: number; excepted: number; violations: number }>;
+    };
+    expect(payload.ok).toBe(true);
+    expect(payload.violations).toEqual([]);
+    expect(payload.inventory["no-one-off-gradients"]?.excepted).toBe(2);
+    expect(payload.inventory["no-local-motion-constants"]?.excepted).toBe(1);
+    expect(payload.inventory["no-inappropriate-rounded-full"]?.excepted).toBe(3);
+    expect(payload.inventory["no-decorative-looping-motion"]?.excepted).toBe(2);
+  });
+
+  it("enforces count bounds when a new rounded-full occurrence appears", () => {
+    const fixture = fixtureFromFiles({
+      "src/ui/BootVeil.tsx": "export function BootVeil() { return <><div className=\"mt-7 h-1 w-full overflow-hidden rounded-full bg-foreground/10\"><div className=\"h-full w-full rounded-full bg-primary\" /></div><span className=\"rounded-full\" /></>; }\n",
+    });
+    const result = runChecker(staticGateArgs(fixture));
+    expect(result.status).toBe(1);
+    const payload = JSON.parse(result.stdout) as {
+      violations: Array<{ rule: string; file: string; line: number }>;
+      inventory: Record<string, { findings: number; excepted: number; violations: number }>;
+    };
+    expect(payload.violations).toHaveLength(1);
+    expect(payload.violations[0]?.rule).toBe("no-inappropriate-rounded-full");
+    expect(payload.inventory["no-inappropriate-rounded-full"]?.findings).toBe(3);
+    expect(payload.inventory["no-inappropriate-rounded-full"]?.excepted).toBe(2);
+    expect(payload.inventory["no-inappropriate-rounded-full"]?.violations).toBe(1);
   });
 });
