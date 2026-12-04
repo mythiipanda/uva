@@ -239,7 +239,7 @@ function shannonOnlyWorld(): WorldSnapshot {
 describe("Shannon Library landmark reconstruction", () => {
   it("uses brick courtyard massing with cream detail, pale glass, dark roofs, and a bounded triangle cost", () => {
     const materials = createWorldMaterials();
-    const result = buildLandmarks(world, materials);
+    const result = buildLandmarks(shannonOnlyWorld(), materials);
     const shannon = result.group.getObjectByName("landmark-shannon-library");
     expect(shannon).toBeTruthy();
     expect(result.consumedBuildingIds.has(shannonBuilding.id)).toBe(true);
@@ -263,6 +263,11 @@ describe("Shannon Library landmark reconstruction", () => {
       northEntrancePortals: 2,
       northStairRails: 3,
       southDoorPairs: 3,
+      southTerrainRegistered: true,
+      southRetainingPlinths: 3,
+      southEntranceStairSteps: 6,
+      southEntablatureShadowGaps: 3,
+      facadeReliefDepthMeters: 0.18,
       sideProjectingPavilions: 4,
       sideEngagedOrders: 16,
       sideSevenBayColonnades: 2,
@@ -721,10 +726,191 @@ describe("Shannon Library landmark reconstruction", () => {
     materials.dispose();
   });
 
+  it("registers the south entrance, sills, stairs, and retaining plinth against the measured uphill grade", () => {
+    const materials = createWorldMaterials();
+    const shannon = buildShannonOnlyOnMeasuredTerrain(materials);
+    const triangles = triangleInfos(shannon, materials);
+    const bounds = uvBounds(shannonBuilding.footprint);
+    const south = (shannon.userData.terrainFit as {
+      northStepBottom: number;
+      south: {
+        centerGradeY: number;
+        centerToeGradeY: number;
+        leftEndGradeY: number;
+        rightEndGradeY: number;
+        centerFloorY: number;
+        leftEndSillY: number;
+        rightEndSillY: number;
+        stepOuterY: number;
+        plinthBottomY: number;
+        sampleCount: number;
+      };
+    }).south;
+    const northStepBottom = (shannon.userData.terrainFit as { northStepBottom: number }).northStepBottom;
+
+    expect(south.sampleCount).toBe(20);
+    expect(south.centerGradeY).toBeGreaterThan(4);
+    expect(south.centerToeGradeY).toBeGreaterThan(south.centerGradeY + 1);
+    expect(south.leftEndGradeY).toBeGreaterThan(south.centerGradeY);
+    expect(south.rightEndGradeY).toBeGreaterThan(south.centerGradeY);
+    expect(south.centerFloorY).toBeGreaterThanOrEqual(south.centerToeGradeY);
+    expect(south.centerFloorY).toBeLessThan(south.centerToeGradeY + 0.35);
+    expect(south.centerFloorY).toBeGreaterThan(south.centerGradeY + 1.5);
+    expect(south.stepOuterY).toBeLessThanOrEqual(south.centerFloorY);
+    expect(south.leftEndSillY).toBeGreaterThanOrEqual(south.leftEndGradeY + 0.15);
+    expect(south.leftEndSillY).toBeLessThan(south.leftEndGradeY + 0.5);
+    expect(south.rightEndSillY).toBeGreaterThanOrEqual(south.rightEndGradeY + 0.15);
+    expect(south.rightEndSillY).toBeLessThan(south.rightEndGradeY + 0.5);
+    expect(northStepBottom).toBeGreaterThan(-0.8);
+    expect(northStepBottom).toBeLessThan(0.2);
+
+    const centerV = bounds.minV + 3.05;
+    const doorGlass = triangles.filter((triangle) => (
+      triangle.glass
+      && triangle.nv < -0.45
+      && Math.abs(triangle.nv) > Math.abs(triangle.nu)
+      && triangle.v > centerV - 0.65
+      && triangle.v < centerV + 0.15
+      && Math.abs(triangle.u - 1.2) < 7.2
+      && triangle.y > south.centerFloorY + 0.1
+      && triangle.y < south.centerFloorY + 2.45
+    ));
+    expect(doorGlass.length).toBeGreaterThanOrEqual(12);
+    expect(Math.min(...doorGlass.map((triangle) => triangle.minY))).toBeGreaterThan(south.centerFloorY - 0.02);
+
+    const stepTreads = triangles.filter((triangle) => (
+      triangle.ny > 0.65
+      && Math.abs(triangle.u - 1.2) < 11.6
+      && triangle.v > centerV - 4.35
+      && triangle.v < centerV - 0.25
+      && triangle.y > south.centerFloorY - 0.25
+      && triangle.y < south.stepOuterY + 0.25
+    ));
+    expect(stepTreads.length).toBeGreaterThanOrEqual(12);
+    expect(Math.max(...stepTreads.map((triangle) => triangle.maxY))).toBeGreaterThan(south.stepOuterY - 0.12);
+    expect(Math.min(...stepTreads.map((triangle) => triangle.maxY))).toBeLessThan(south.centerFloorY + 0.05);
+
+    const plinthFrontV = centerV - 0.465;
+    const centerPlinth = triangles.filter((triangle) => (
+      !triangle.glass
+      && triangle.brick
+      && triangle.nv < -0.45
+      && Math.abs(triangle.nv) > Math.abs(triangle.nu)
+      && Math.abs(triangle.v - plinthFrontV) < 0.08
+      && Math.abs(triangle.u - 1.2) < 15.6
+    ));
+    expect(Math.min(...centerPlinth.map((triangle) => triangle.minY))).toBeLessThan(south.plinthBottomY + 0.2);
+    expect(Math.max(...centerPlinth.map((triangle) => triangle.maxY))).toBeGreaterThan(south.centerFloorY - 0.12);
+
+    const endWidth = 12.2;
+    for (const side of [-1, 1]) {
+      const endU = side < 0 ? bounds.minU + endWidth / 2 + 0.25 : bounds.maxU - endWidth / 2 - 0.25;
+      const sillY = side < 0 ? south.leftEndSillY : south.rightEndSillY;
+      const endGlass = triangles.filter((triangle) => (
+        triangle.glass
+        && triangle.nv < -0.45
+        && Math.abs(triangle.nv) > Math.abs(triangle.nu)
+        && Math.abs(triangle.u - endU) < 5.6
+        && triangle.v > bounds.minV - 0.25
+        && triangle.v < bounds.minV + 0.35
+        && triangle.y > sillY - 0.2
+        && triangle.y < 9.25
+      ));
+      expect(endGlass.length).toBeGreaterThanOrEqual(6);
+      expect(Math.min(...endGlass.map((triangle) => triangle.minY))).toBeGreaterThan(sillY - 0.02);
+    }
+    materials.dispose();
+  });
+
+  it("projects deep south arch jambs and dark entablature shadow gaps beyond the glass plane", () => {
+    const materials = createWorldMaterials();
+    const shannon = buildShannonOnlyOnMeasuredTerrain(materials);
+    const triangles = triangleInfos(shannon, materials);
+    const bounds = uvBounds(shannonBuilding.footprint);
+    const south = (shannon.userData.terrainFit as { south: { centerFloorY: number } }).south;
+    const centerV = bounds.minV + 3.05;
+
+    for (const archAlong of [-11, -6.6, -2.2, 2.2, 6.6, 11]) {
+      const archU = 1.2 + archAlong;
+      const glassVs = triangles
+        .filter((triangle) => (
+          triangle.glass
+          && triangle.nv < -0.45
+          && Math.abs(triangle.nv) > Math.abs(triangle.nu)
+          && Math.abs(triangle.u - archU) < 1.05
+          && triangle.y > south.centerFloorY
+          && triangle.y < 9.3
+        ))
+        .map((triangle) => triangle.v);
+      expect(glassVs.length).toBeGreaterThan(0);
+      const glassOutermostV = Math.min(...glassVs);
+      for (const side of [-1, 1]) {
+        const jambU = archU + side * 1.385;
+        const jambFronts = triangles.filter((triangle) => (
+          !triangle.glass
+          && triangle.white
+          && triangle.nv < -0.45
+          && Math.abs(triangle.nv) > Math.abs(triangle.nu)
+          && Math.abs(triangle.u - jambU) < 0.2
+          && triangle.y > south.centerFloorY - 0.2
+          && triangle.y < 9.2
+        ));
+        expect(jambFronts.length).toBeGreaterThanOrEqual(2);
+        expect(Math.min(...jambFronts.map((triangle) => triangle.v))).toBeLessThan(glassOutermostV - 0.12);
+      }
+    }
+
+    for (const section of [
+      { u: 1.2, v: centerV },
+      { u: bounds.minU + 6.35, v: bounds.minV },
+      { u: bounds.maxU - 6.35, v: bounds.minV },
+    ]) {
+      const shadowGap = triangles.filter((triangle) => (
+        !triangle.glass
+        && triangle.dark
+        && triangle.nv < -0.45
+        && Math.abs(triangle.nv) > Math.abs(triangle.nu)
+        && Math.abs(triangle.u - section.u) < 5.8
+        && triangle.v > section.v - 0.35
+        && triangle.v < section.v + 0.15
+        && triangle.y > 9.39
+        && triangle.y < 9.61
+      ));
+      expect(shadowGap.length).toBeGreaterThanOrEqual(2);
+    }
+    materials.dispose();
+  });
+
+  it("keeps brick dominant and cream bounded on each walking-scale elevation", () => {
+    const materials = createWorldMaterials();
+    const shannon = buildShannonOnly(materials);
+    const triangles = triangleInfos(shannon, materials);
+    const facing = (triangle: ShannonTriangleInfo, orientation: "north" | "south" | "east" | "west") => {
+      if (orientation === "north") return triangle.nv > 0.45 && Math.abs(triangle.nv) > Math.abs(triangle.nu);
+      if (orientation === "south") return triangle.nv < -0.45 && Math.abs(triangle.nv) > Math.abs(triangle.nu);
+      if (orientation === "east") return triangle.nu > 0.45 && Math.abs(triangle.nu) > Math.abs(triangle.nv);
+      return triangle.nu < -0.45 && Math.abs(triangle.nu) > Math.abs(triangle.nv);
+    };
+
+    for (const orientation of ["north", "south", "east", "west"] as const) {
+      const areas = { brick: 0, white: 0, dark: 0, glass: 0 };
+      for (const triangle of triangles.filter((candidate) => facing(candidate, orientation))) {
+        if (triangle.glass) areas.glass += triangle.area;
+        else if (triangle.brick) areas.brick += triangle.area;
+        else if (triangle.white) areas.white += triangle.area;
+        else if (triangle.dark) areas.dark += triangle.area;
+      }
+      expect(areas.brick).toBeGreaterThan(areas.white);
+      expect(areas.brick).toBeGreaterThan(areas.dark);
+      expect(areas.brick).toBeGreaterThan(areas.glass);
+      expect(areas.white / Math.max(1, areas.brick + areas.white + areas.dark + areas.glass)).toBeLessThan(0.42);
+    }
+    materials.dispose();
+  });
+
   it("keeps the University Avenue mass taller than the lower Grounds facade", () => {
     const materials = createWorldMaterials();
-    const result = buildLandmarks(world, materials);
-    const shannon = result.group.getObjectByName("landmark-shannon-library")!;
+    const shannon = buildShannonOnly(materials);
     const frame = shannonFrame();
     let northMax = -Infinity;
     let southMax = -Infinity;
