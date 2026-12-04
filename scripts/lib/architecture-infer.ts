@@ -122,13 +122,28 @@ const MANUAL_OVERRIDES: readonly ArchitectureOverride[] = [
   },
   {
     id: /^r330904(?::\d+)?$/,
-    values: { typology: "postwar-modern", opening: "ribbon", groundFloor: "punched", trim: "concrete", roofline: "modern-band", entrance: "canopy" },
-    note: "Thornton Hall engineering modernism",
+    values: { typology: "georgian-revival", opening: "punched", groundFloor: "punched", trim: "painted-white", roofline: "eave", entrance: "recessed", floorPitch: 3.35, bayPitch: 3.05, windowWidth: 0.92, windowHeight: 1.48 },
+    note: "Thornton Hall brick revival engineering mass; custom courtyard overlay supplies arched Darden Court bays and stringcourses",
   },
   {
     id: /^w44528325(?::\d+)?$/,
-    values: { typology: "postwar-modern", opening: "ribbon", groundFloor: "punched", trim: "concrete", roofline: "modern-band", entrance: "canopy" },
-    note: "Olsson Hall engineering modernism",
+    values: { typology: "georgian-revival", opening: "punched", groundFloor: "punched", trim: "painted-white", roofline: "eave", entrance: "portico", floorPitch: 3.35, bayPitch: 3.1, windowWidth: 0.95, windowHeight: 1.55 },
+    note: "Olsson Hall red-brick revival facade with a raised Engineer's Way entrance; custom overlay supplies the pedimented portico and stair",
+  },
+  {
+    id: /^w44528451(?::\d+)?$/,
+    values: { typology: "contemporary", opening: "punched", groundFloor: "curtain", trim: "concrete", roofline: "modern-band", entrance: "canopy", floorPitch: 3.55, bayPitch: 3.65, windowWidth: 1.25, windowHeight: 1.55 },
+    note: "Wilsdorf Hall brick and architectural-precast laboratory mass with a two-floor atrium and courtyard entrance",
+  },
+  {
+    id: /^w44528309(?::\d+)?$/,
+    values: { typology: "athletic", opening: "blank", groundFloor: "blank", trim: "brick", roofline: "none", entrance: "athletic-gate" },
+    note: "Davenport Field baseball stadium shell is replaced by curated grandstand, concourse, field, and entry geometry",
+  },
+  {
+    id: /^w44528462(?::\d+)?$/,
+    values: { typology: "athletic", opening: "storefront", groundFloor: "storefront", trim: "concrete", roofline: "modern-band", entrance: "canopy" },
+    note: "Aquatic and Fitness Center brick, precast, aluminum storefront, and metal-roof recreation complex replaced by curated geometry",
   },
   {
     id: /^w44528406(?::\d+)?$/,
@@ -144,6 +159,11 @@ const MANUAL_OVERRIDES: readonly ArchitectureOverride[] = [
     id: /^w44528590(?::\d+)?$/,
     values: { typology: "generic", opening: "blank", groundFloor: "blank", trim: "metal", roofline: "parapet", entrance: "none", floorPitch: 3.1, bayPitch: 5.8, windowWidth: 0.7, windowHeight: 0.8 },
     note: "Runk Dining Hall glass-and-steel shell; custom district geometry supplies north curtain wall and canopy",
+  },
+  {
+    id: /^w(?:44528364|44528664|121836436|210899372|210899373|339417458|339417460|339417462|497020255)(?::\d+)?$/,
+    values: { typology: "residential-college", opening: "punched", groundFloor: "punched", trim: "painted-white", roofline: "eave", entrance: "none", floorPitch: 3.15, bayPitch: 3.1, windowWidth: 0.9, windowHeight: 1.38 },
+    note: "Alderman Road replacement residence halls are five/six-level brick residential colleges; custom district geometry supplies brick-pier entry canopies, glazed corner bays, pale upper-floor bands, and ground-floor commons storefronts",
   },
   {
     id: /^w44528(?:238|276|260|550|594|599|647|700)(?::\d+)?$/,

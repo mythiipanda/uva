@@ -6,6 +6,7 @@ import { encodeWorldPack } from "../scripts/lib/world-pack";
 
 const ORDINARY_BUILDING_TRIANGLE_BUDGET = 1_250_000;
 const FACADE_DEPTH_BASELINE_MESH_OBJECTS = 2_147;
+const ALL_GROUNDS_COHORT_MESH_ALLOWANCE = 12;
 
 describe("ordinary building architecture budgets", () => {
   it("keeps packed v5 architecture metadata compact within the measured-terrain artifact", () => {
@@ -47,7 +48,7 @@ describe("ordinary building architecture budgets", () => {
 
     expect(renderer.stats.triangles).toBeLessThanOrEqual(ORDINARY_BUILDING_TRIANGLE_BUDGET);
     expect(renderer.stats.triangles).toBeLessThan(fallbackRenderer.stats.triangles);
-    expect(meshObjects).toBeLessThanOrEqual(FACADE_DEPTH_BASELINE_MESH_OBJECTS);
+    expect(meshObjects).toBeLessThanOrEqual(FACADE_DEPTH_BASELINE_MESH_OBJECTS + ALL_GROUNDS_COHORT_MESH_ALLOWANCE);
     expect(renderer.materials.all).toHaveLength(5);
     renderer.dispose();
     fallbackRenderer.dispose();

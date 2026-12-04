@@ -26,6 +26,9 @@ import { buildNewcombLandmark } from "./landmarks/newcomb";
 import { buildScottStadiumLandmark } from "./landmarks/scott-stadium";
 import { buildJPJArenaLandmark } from "./landmarks/jpj-arena";
 import { buildFralinMuseumLandmark, buildMcIntireAmphitheatreLandmark, buildMemorialGymnasiumLandmark, buildNewCabellLandmark } from "./landmarks/central-academic";
+import { buildAldermanRoadDistrictLandmark } from "./landmarks/alderman-road";
+import { buildAquaticFitnessCenterLandmark, buildDavenportFieldLandmark } from "./landmarks/athletics-edge";
+import { buildEngineeringWayLandmarks } from "./landmarks/engineering-way";
 import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
 
 export interface LandmarkKit {
@@ -142,6 +145,8 @@ const LANDMARK_BUILDERS: Record<string, LandmarkBuilder> = {
   "beta-bridge": (g, _kit, _pos, _building, _world, materials, terrain) => buildBetaBridgeLandmark(g, materials, terrain),
   "scott-stadium": (g, _kit, pos, _building, _world, materials, terrain) => buildScottStadiumLandmark(g, pos, materials, terrain),
   "john-paul-jones-arena": (g, _kit, pos, building, _world, materials, terrain) => buildJPJArenaLandmark(g, pos, building, materials, terrain),
+  "davenport-field": (g, _kit, pos, building, world, materials) => buildDavenportFieldLandmark(g, pos, building, world, materials),
+  "aquatic-fitness-center": (g, _kit, pos, building, world, materials) => buildAquaticFitnessCenterLandmark(g, pos, building, world, materials),
 };
 
 export const LANDMARK_OVERRIDE_IDS = Object.keys(LANDMARK_BUILDERS);
@@ -277,6 +282,9 @@ export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials, 
     const statue = group.children[group.children.length - 1];
     if (terrain && statue instanceof THREE.Group) statue.position.y = terrain.sampleHeight(homer.position[0], homer.position[1]);
   }
+
+  buildEngineeringWayLandmarks(group, world, materials, terrain);
+  buildAldermanRoadDistrictLandmark(group, world, materials, terrain);
 
   for (const child of group.children) {
     // Beta Bridge paint slabs are recolored live and must stay separate meshes.

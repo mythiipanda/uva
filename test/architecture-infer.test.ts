@@ -199,6 +199,35 @@ describe("ordinary building architecture inference", () => {
     expect(nearButOutsideCampbellArts.typology).not.toBe("postwar-modern");
   });
 
+  it("curates all-Grounds engineering, residential, and athletic target fabric", () => {
+    const cases = [
+      ["r330904", "georgian-revival", "punched", "recessed", "eave"],
+      ["w44528325", "georgian-revival", "punched", "portico", "eave"],
+      ["w44528451", "contemporary", "punched", "canopy", "modern-band"],
+      ["w210899372", "residential-college", "punched", "none", "eave"],
+      ["w339417462", "residential-college", "punched", "none", "eave"],
+      ["w44528309", "athletic", "blank", "athletic-gate", "none"],
+      ["w44528462", "athletic", "storefront", "canopy", "modern-band"],
+    ] as const;
+    for (const [id, typology, opening, entrance, roofline] of cases) {
+      const result = inferBuildingArchitecture(input({
+        id,
+        tags: { building: "yes" },
+        kind: id === "w210899372" || id === "w339417462" ? "residential" : id === "w44528309" || id === "w44528462" ? "athletics" : "academic",
+        roof: "hipped",
+        material: "brick",
+        footprint: rect(-600, 300, 42, 28),
+        height: 12,
+      }));
+      expect(result.typology).toBe(typology);
+      expect(result.opening).toBe(opening);
+      expect(result.entrance).toBe(entrance);
+      expect(result.roofline).toBe(roofline);
+      expect(result.confidence).toBe("manual");
+      expect(result.sourceFlags & ARCHITECTURE_SOURCE_MANUAL).not.toBe(0);
+    }
+  });
+
   it("falls back conservatively for weakly tagged ordinary buildings", () => {
     const result = inferBuildingArchitecture(input({
       tags: { building: "yes" },
