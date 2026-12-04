@@ -4,7 +4,7 @@ import worldJson from "../public/data/world.json";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 import { createWorldMaterials, type WorldMaterials } from "../src/game/render/materials";
 import { buildLandmarks } from "../src/game/world/landmarks";
-import type { TerrainSampler } from "../src/game/world/terrain-sampler";
+import { createTerrainSampler, type TerrainSampler } from "../src/game/world/terrain-sampler";
 import type { Vec2, WorldSnapshot } from "../src/types/world";
 
 const world = worldJson as unknown as WorldSnapshot;
@@ -85,11 +85,14 @@ interface ShannonTriangleInfo {
   u: number;
   v: number;
   y: number;
+  minY: number;
+  maxY: number;
   nu: number;
   nv: number;
   ny: number;
   area: number;
   glass: boolean;
+  brick: boolean;
   white: boolean;
   dark: boolean;
 }
@@ -134,11 +137,14 @@ function triangleInfos(object: THREE.Object3D, materials: WorldMaterials): Shann
         u: x * frame.ux + z * frame.uz,
         v: x * frame.vx + z * frame.vz,
         y,
+        minY: Math.min(ay, by, cy),
+        maxY: Math.max(ay, by, cy),
         nu: nx * frame.ux + nz * frame.uz,
         nv: nx * frame.vx + nz * frame.vz,
         ny,
         area: Math.hypot(crossX, crossY, crossZ) / 2,
         glass: child.material === materials.window,
+        brick: r > g * 2.2 && g > bl * 1.2,
         white: Math.min(r, g, bl) > 0.6 && Math.max(r, g, bl) - Math.min(r, g, bl) < 0.22,
         dark: r + g + bl < 0.45,
       });
@@ -201,6 +207,26 @@ function buildShannonOnly(materials: WorldMaterials): THREE.Object3D {
   return shannon!;
 }
 
+function buildShannonOnlyOnMeasuredTerrain(materials: WorldMaterials): THREE.Object3D {
+  const result = buildLandmarks(shannonOnlyWorld(), materials, createTerrainSampler(world.terrain));
+  const shannon = result.group.getObjectByName("landmark-shannon-library");
+  expect(shannon).toBeTruthy();
+  return shannon!;
+}
+
+function clusterCount(values: readonly number[], tolerance: number): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  let count = 1;
+  let previous = sorted[0]!;
+  for (const value of sorted.slice(1)) {
+    if (value - previous <= tolerance) continue;
+    count += 1;
+    previous = value;
+  }
+  return count;
+}
+
 function shannonOnlyWorld(): WorldSnapshot {
   const snapshot = emptyWorldSnapshot();
   const building = structuredClone(shannonBuilding);
@@ -237,10 +263,187 @@ describe("Shannon Library landmark reconstruction", () => {
       northEntrancePortals: 2,
       northStairRails: 3,
       southDoorPairs: 3,
+      sideProjectingPavilions: 4,
+      sideEngagedOrders: 16,
+      sideSevenBayColonnades: 2,
+      sideLowerWindowRows: 3,
+      sideParapetBalustrades: 4,
       roofMonitor: true,
       dome: false,
       pediment: false,
     });
+    materials.dispose();
+  });
+
+  it("records public evidence for the side elevations and hillside plinth treatment", () => {
+    const materials = createWorldMaterials();
+    const shannon = buildShannonOnly(materials);
+    const evidence = shannon.userData.evidence as {
+      historicSideElevations: { url: string; note: string };
+      hillsidePlinth: { url: string; note: string };
+      northFrontage: { url: string; note: string };
+    };
+
+    expect(evidence.historicSideElevations.url).toBe("https://officearchitect.virginia.edu/sites/officearchitect/files/2020-12/AldermanHSF.pdf");
+    expect(evidence.historicSideElevations.note).toContain("seven bays of engaged two-story columns");
+    expect(evidence.historicSideElevations.note).toContain("brick jack arches");
+    expect(evidence.historicSideElevations.note).toContain("parapet balustrades");
+    expect(evidence.hillsidePlinth.url).toBe("https://www.traditionalbuilding.com/the-edgar-shannon-library-at-the-university-of-virginia-hbra-architects-inc");
+    expect(evidence.hillsidePlinth.note).toContain("plinth levels emerging from the hillside");
+    expect(evidence.northFrontage.url).toBe("https://library.virginia.edu/news/2024/depth-look-new-library");
+    materials.dispose();
+  });
+
+  it("renders the surveyed seven-bay engaged order and two projecting pavilions on each side", () => {
+    const materials = createWorldMaterials();
+    const shannon = buildShannonOnly(materials);
+    const triangles = triangleInfos(shannon, materials);
+    const bounds = uvBounds(shannonBuilding.footprint);
+    const start = bounds.minV + 2.1;
+    const end = 22.8;
+    const projectionWidth = 4.7;
+    const projectionCenters = [start + 4.4, end - 4.4];
+    const inner0 = projectionCenters[0]! + projectionWidth / 2 + 0.45;
+    const inner1 = projectionCenters[1]! - projectionWidth / 2 - 0.45;
+    const bayStep = (inner1 - inner0) / 7;
+    const columnAlongs = Array.from({ length: 8 }, (_, index) => inner0 + index * bayStep);
+
+    for (const side of [-1, 1]) {
+      const sideU = side < 0 ? bounds.minU : bounds.maxU;
+      const sideFacing = triangles.filter((triangle) => (
+        triangle.nu * side > 0.45
+        && Math.abs(triangle.nu) > Math.abs(triangle.nv)
+        && Math.abs(triangle.u - sideU) < 0.8
+      ));
+
+      for (const [centerY, height] of [[5.28, 1.72], [8.12, 1.34]] as const) {
+        const rowGlass = sideFacing.filter((triangle) => (
+          triangle.glass
+          && triangle.v > start - 0.4
+          && triangle.v < end + 0.4
+          && Math.abs(triangle.y - centerY) < height * 0.48
+        ));
+        expect(clusterCount(rowGlass.map((triangle) => triangle.v), 0.7)).toBe(9);
+      }
+
+      for (const columnAlong of columnAlongs) {
+        const shaft = sideFacing.filter((triangle) => (
+          !triangle.glass
+          && triangle.white
+          && Math.abs(triangle.v - columnAlong) < 0.34
+          && triangle.y > 3.9
+          && triangle.y < 9.58
+        ));
+        expect(shaft.length).toBeGreaterThanOrEqual(2);
+        expect(shaft.reduce((sum, triangle) => sum + triangle.area, 0)).toBeGreaterThan(1.2);
+      }
+
+      const dentils = sideFacing.filter((triangle) => (
+        !triangle.glass
+        && triangle.white
+        && triangle.y > 10.22
+        && triangle.y < 10.56
+        && triangle.area < 0.12
+      ));
+      expect(dentils.length).toBeGreaterThanOrEqual(70);
+
+      for (const projectionAlong of projectionCenters) {
+        const proudBrick = triangles.filter((triangle) => (
+          !triangle.glass
+          && triangle.brick
+          && triangle.nu * side > 0.45
+          && Math.abs(triangle.nu) > Math.abs(triangle.nv)
+          && Math.abs(triangle.v - projectionAlong) < projectionWidth / 2 + 0.2
+          && triangle.y > 0.45
+          && triangle.y < 9.55
+        ));
+        const maximumProjection = Math.max(...proudBrick.map((triangle) => (triangle.u - sideU) * side));
+        expect(maximumProjection).toBeGreaterThan(0.2);
+
+        const parapetBalustrade = sideFacing.filter((triangle) => (
+          !triangle.glass
+          && triangle.white
+          && Math.abs(triangle.v - projectionAlong) < projectionWidth / 2 + 0.15
+          && triangle.y > 11.55
+          && triangle.y < 12.32
+        ));
+        expect(parapetBalustrade.length).toBeGreaterThanOrEqual(8);
+
+        const panelBelow = sideFacing.filter((triangle) => (
+          !triangle.glass
+          && triangle.white
+          && Math.abs(triangle.v - projectionAlong) < 0.82
+          && Math.abs(triangle.y - 4.08) < 0.22
+        ));
+        expect(panelBelow.length).toBeGreaterThanOrEqual(4);
+
+        const crossettes = sideFacing.filter((triangle) => (
+          !triangle.glass
+          && triangle.white
+          && Math.abs(triangle.v - projectionAlong) < 0.82
+          && (Math.abs(triangle.y - 7.664) < 0.06 || Math.abs(triangle.y - 8.576) < 0.06)
+        ));
+        expect(crossettes.length).toBeGreaterThanOrEqual(4);
+      }
+    }
+    materials.dispose();
+  });
+
+  it("steps three punched lower-window rows into the measured hillside plinth with jack arches", () => {
+    const materials = createWorldMaterials();
+    const shannon = buildShannonOnlyOnMeasuredTerrain(materials);
+    const triangles = triangleInfos(shannon, materials);
+    const bounds = uvBounds(shannonBuilding.footprint);
+    const start = bounds.minV + 2.1;
+    const end = 22.8;
+    const projectionWidth = 4.7;
+    const projectionCenters = [start + 4.4, end - 4.4];
+    const inner0 = projectionCenters[0]! + projectionWidth / 2 + 0.45;
+    const inner1 = projectionCenters[1]! - projectionWidth / 2 - 0.45;
+    const bayStep = (inner1 - inner0) / 7;
+    const bayCenters = Array.from({ length: 7 }, (_, index) => inner0 + bayStep * (index + 0.5));
+
+    for (const side of [-1, 1]) {
+      const sideU = side < 0 ? bounds.minU : bounds.maxU;
+      const sideFacing = triangles.filter((triangle) => (
+        triangle.nu * side > 0.45
+        && Math.abs(triangle.nu) > Math.abs(triangle.nv)
+        && Math.abs(triangle.u - sideU) < 0.8
+      ));
+
+      for (const centerY of [-6.85, -3.9, -0.95]) {
+        const rowGlass = sideFacing.filter((triangle) => (
+          triangle.glass
+          && triangle.v > start - 0.4
+          && triangle.v < end + 0.4
+          && Math.abs(triangle.y - centerY) < 0.52
+        ));
+        expect(clusterCount(rowGlass.map((triangle) => triangle.v), 0.68)).toBe(13);
+
+        for (const bayCenter of bayCenters) {
+          const jackArch = sideFacing.filter((triangle) => (
+            !triangle.glass
+            && triangle.brick
+            && Math.abs(triangle.v - bayCenter) < 0.72
+            && Math.abs(triangle.y - (centerY + 0.72)) < 0.13
+          ));
+          expect(jackArch.length).toBeGreaterThanOrEqual(2);
+        }
+      }
+
+      for (const projectionAlong of projectionCenters) {
+        const proudProjectionBrick = triangles.filter((triangle) => (
+          !triangle.glass
+          && triangle.brick
+          && triangle.nu * side > 0.45
+          && Math.abs(triangle.nu) > Math.abs(triangle.nv)
+          && (triangle.u - sideU) * side > 0.12
+          && triangle.maxY - triangle.minY > 4
+          && Math.abs(triangle.v - projectionAlong) < projectionWidth / 2 + 0.2
+        ));
+        expect(Math.min(...proudProjectionBrick.map((triangle) => triangle.minY))).toBeLessThan(-6.5);
+      }
+    }
     materials.dispose();
   });
 

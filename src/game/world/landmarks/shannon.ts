@@ -17,7 +17,7 @@ import { pushHipRoof, pushPolygonCap } from "../extrude";
 import { ensureCCW } from "../geo";
 import { measureTerrainPad, type TerrainSampler } from "../terrain-sampler";
 import { shannonFrameFromFootprint, type ShannonFrame } from "../shannon-orientation";
-import { pushBeamBetween, pushClassicalColumn, pushOrientedBox } from "./classical";
+import { pushBeamBetween, pushClassicalColumn, pushOrientedBox, pushOrientedVerticalPanel } from "./classical";
 
 const HISTORIC_HEIGHT = 11.7;
 const NORTH_HEIGHT = 18.35;
@@ -327,6 +327,109 @@ function pushSimpleArchedWindow(
   pushPanel(solid, frame, facade, along, baseY - 0.16, width + 0.38, 0.1, outward + 0.055, STONE);
 }
 
+interface SashWindowDetail {
+  verticals: readonly number[];
+  horizontals: readonly number[];
+  jackArch?: boolean;
+  panelBelow?: boolean;
+  crossettes?: boolean;
+}
+
+function pushCasedSashWindow(
+  solid: Sink,
+  glazing: Sink,
+  frame: ShannonFrame,
+  facade: UvFacade,
+  along: number,
+  centerY: number,
+  width: number,
+  height: number,
+  outward: number,
+  detail: SashWindowDetail,
+): void {
+  pushPanel(solid, frame, facade, along, centerY, width + 0.16, height + 0.16, outward, TRIM_WHITE);
+  pushPanel(glazing, frame, facade, along, centerY, width, height, outward + 0.032, PALE_GLASS);
+  for (const fraction of detail.verticals) {
+    pushPanel(solid, frame, facade, along + fraction * width, centerY, 0.045, height - 0.08, outward + 0.06, TRIM_WHITE);
+  }
+  for (const fraction of detail.horizontals) {
+    pushPanel(solid, frame, facade, along, centerY + fraction * height, width - 0.06, 0.045, outward + 0.06, TRIM_WHITE);
+  }
+  pushPanel(solid, frame, facade, along, centerY - height / 2 - 0.12, width + 0.32, 0.1, outward + 0.055, STONE);
+  if (detail.jackArch) {
+    pushPanel(solid, frame, facade, along, centerY + height / 2 + 0.13, width + 0.38, 0.13, outward + 0.05, BRICK_DARK);
+  }
+  if (detail.panelBelow) {
+    pushPanel(solid, frame, facade, along, centerY - height / 2 - 0.34, width + 0.44, 0.34, outward + 0.045, COLUMN_WHITE);
+    pushPanel(solid, frame, facade, along, centerY - height / 2 - 0.34, width + 0.22, 0.16, outward + 0.07, TRIM_WHITE);
+  }
+  if (detail.crossettes) {
+    for (const fraction of [-0.34, 0.34]) {
+      pushPanel(solid, frame, facade, along, centerY + fraction * height, width + 0.34, 0.055, outward + 0.065, TRIM_WHITE);
+    }
+  }
+}
+
+function pushEngagedSideOrder(
+  solid: Sink,
+  frame: ShannonFrame,
+  facade: UvFacade,
+  along: number,
+  y0: number,
+  y1: number,
+  outward: number,
+): void {
+  pushFacadeBox(solid, frame, facade, along, 0.38, 0.22, y0 + 0.18, y1 - 0.24, outward, COLUMN_WHITE);
+  pushPanel(solid, frame, facade, along, y0 + 0.1, 0.64, 0.2, outward + 0.24, STONE);
+  pushPanel(solid, frame, facade, along, y1 - 0.12, 0.68, 0.24, outward + 0.24, STONE);
+}
+
+function pushDentilCourse(
+  sink: Sink,
+  frame: ShannonFrame,
+  facade: UvFacade,
+  start: number,
+  end: number,
+  y0: number,
+  y1: number,
+  outward: number,
+): void {
+  const spacing = 1.38;
+  const count = Math.max(1, Math.floor((end - start - 0.45) / spacing));
+  for (let i = 0; i < count; i += 1) {
+    const along = start + 0.35 + i * spacing;
+    pushPanel(sink, frame, facade, along, (y0 + y1) / 2, 0.3, y1 - y0, outward, COLUMN_WHITE);
+  }
+}
+
+function sideLowerWindowRows(skirtDepth: number): readonly [number, number, number] {
+  if (skirtDepth >= 6.2) return [-6.85, -3.9, -0.95];
+  const bottom = -skirtDepth + 0.82;
+  const top = 0.95;
+  return [bottom, (bottom + top) / 2, top];
+}
+
+function pushSimpleBalustrade(
+  sink: Sink,
+  frame: ShannonFrame,
+  facade: UvFacade,
+  start: number,
+  end: number,
+  y0: number,
+  outward: number,
+): void {
+  const length = end - start;
+  if (length < 0.55) return;
+  const center = (start + end) / 2;
+  pushFacadeBox(sink, frame, facade, center, length, 0.18, y0 + 0.52, y0 + 0.68, outward, COLUMN_WHITE);
+  pushFacadeBox(sink, frame, facade, center, length, 0.15, y0 + 0.04, y0 + 0.16, outward, TRIM_WHITE);
+  const posts = Math.max(2, Math.round(length / 0.95));
+  for (let i = 0; i <= posts; i += 1) {
+    const along = start + (i / posts) * length;
+    pushPanel(sink, frame, facade, along, y0 + 0.34, 0.12, 0.38, outward + 0.15, COLUMN_WHITE);
+  }
+}
+
 function pushDoubleDoor(
   solid: Sink,
   glazing: Sink,
@@ -456,9 +559,11 @@ function pushBalustrade(
     pushFacadeBox(sink, frame, facade, center, length, 0.18, y0 + 0.52, y0 + 0.68, outward, COLUMN_WHITE);
     pushFacadeBox(sink, frame, facade, center, length, 0.15, y0 + 0.04, y0 + 0.16, outward, TRIM_WHITE);
     const posts = Math.max(2, Math.round(length / 0.95));
+    const [tx, tz] = uvDir(frame, facade.tu, facade.tv);
     for (let i = 0; i <= posts; i += 1) {
       const along = a + (i / posts) * length;
-      pushFacadeBox(sink, frame, facade, along, 0.12, 0.14, y0 + 0.14, y0 + 0.54, outward, COLUMN_WHITE);
+      const [postX, postZ] = facadePoint(frame, facade, along, outward + 0.07);
+      pushOrientedVerticalPanel(sink, postX, postZ, tx, tz, 0.12, y0 + 0.14, y0 + 0.54, COLUMN_WHITE);
     }
   };
   if (!intermittent) {
@@ -768,32 +873,79 @@ function addSideFacades(
   minU: number,
   maxU: number,
   minV: number,
+  skirtDepth: number,
 ): void {
+  const start = minV + 2.1;
+  const end = 22.8;
+  const length = end - start;
+  const centerAlong = (start + end) / 2;
+  const projectionWidth = 4.7;
+  const projectionCenters = [start + 4.4, end - 4.4];
+  const inner0 = projectionCenters[0]! + projectionWidth / 2 + 0.45;
+  const inner1 = projectionCenters[1]! - projectionWidth / 2 - 0.45;
+  const bayStep = (inner1 - inner0) / 7;
+  const columnAlongs = Array.from({ length: 8 }, (_, index) => inner0 + index * bayStep);
+  const bayCenters = Array.from({ length: 7 }, (_, index) => columnAlongs[index]! + bayStep / 2);
+  const lowerRows = sideLowerWindowRows(skirtDepth);
+  const projectionBottom = -skirtDepth + 0.18;
+  const fourthFloorWindow = { verticals: [-0.22, 0.22], horizontals: [-0.22, 0.08] } as const;
+  const fifthFloorWindow = { verticals: [0], horizontals: [0] } as const;
+  const lowerWindow = { verticals: [], horizontals: [0], jackArch: true } as const;
+  const projectionLowerWindow = { verticals: [], horizontals: [], jackArch: true } as const;
+
   for (const side of [-1, 1]) {
     const facade: UvFacade = {
       u: side < 0 ? minU : maxU,
-      v: -1.5,
+      v: 0,
       tu: 0,
       tv: 1,
       nu: side,
       nv: 0,
     };
-    const start = minV + 4.2;
-    const end = 23.2;
-    pushFacadeBox(solid, frame, facade, (start + end) / 2 - facade.v, end - start, 0.26, 0.72, 0.95, 0.02, STONE);
-    pushFacadeBox(solid, frame, facade, (start + end) / 2 - facade.v, end - start, 0.2, 3.72, 3.9, 0.02, TRIM_WHITE);
-    pushFacadeBox(solid, frame, facade, (start + end) / 2 - facade.v, end - start, 0.22, 9.72, 9.94, 0.02, TRIM_WHITE);
-    for (const v of [-21.5, -12.5, -3.5, 5.5, 14.5, 22.0]) {
-      const along = v - facade.v;
-      pushArchedWindow(solid, glazing, frame, facade, along, 4.82, 2.35, 4.85, 0.05);
-      for (const pairSide of [-1, 1]) {
-        pushRectWindow(solid, glazing, frame, facade, along + pairSide * 0.58, 2.18, 0.82, 1.38, 0.05);
+
+    pushFacadeBox(solid, frame, facade, centerAlong, length, 0.26, 0.68, 0.95, 0.02, STONE);
+    pushFacadeBox(solid, frame, facade, centerAlong, length, 0.2, 3.72, 3.94, 0.02, TRIM_WHITE);
+    pushFacadeBox(solid, frame, facade, centerAlong, length, 0.24, 9.52, 9.82, 0.03, COLUMN_WHITE);
+    pushFacadeBox(solid, frame, facade, centerAlong, length, 0.3, 9.82, 10.28, 0.04, TRIM_WHITE);
+    pushDentilCourse(solid, frame, facade, start + 0.45, end - 0.45, 10.28, 10.52, 0.36);
+    pushFacadeBox(solid, frame, facade, centerAlong, length + 0.18, 0.42, 10.5, 10.9, 0.04, COLUMN_WHITE);
+
+    for (const along of columnAlongs) {
+      pushEngagedSideOrder(solid, frame, facade, along, 3.9, 9.58, 0.04);
+    }
+    for (const along of bayCenters) {
+      pushCasedSashWindow(solid, glazing, frame, facade, along, 5.28, 1.06, 1.72, 0.05, fourthFloorWindow);
+      pushCasedSashWindow(solid, glazing, frame, facade, along, 8.12, 1.02, 1.34, 0.05, fifthFloorWindow);
+      for (const centerY of lowerRows) {
+        pushCasedSashWindow(solid, glazing, frame, facade, along, centerY, 0.82, 1.18, 0.05, lowerWindow);
       }
     }
-    for (const v of [minV + 1.7, 24.0]) {
-      const along = v - facade.v;
-      pushFacadeBox(solid, frame, facade, along, 0.34, 0.22, 0.9, 9.55, 0.04, TRIM_WHITE);
-      pushRectWindow(solid, glazing, frame, facade, along, 5.9, 0.42, 2.3, 0.05);
+
+    for (const projectionAlong of projectionCenters) {
+      pushFacadeBox(solid, frame, facade, projectionAlong, projectionWidth, 0.24, projectionBottom, 9.55, 0.02, BRICK);
+      for (const pilasterSide of [-1, 1]) {
+        const pilasterAlong = projectionAlong + pilasterSide * (projectionWidth / 2 - 0.24);
+        pushFacadeBox(solid, frame, facade, pilasterAlong, 0.42, 0.28, projectionBottom + 0.17, 9.5, 0.22, BRICK_DARK);
+        pushPanel(solid, frame, facade, pilasterAlong, 9.5, 0.58, 0.18, 0.53, STONE);
+      }
+      pushCasedSashWindow(solid, glazing, frame, facade, projectionAlong, 5.28, 1.08, 1.72, 0.29, {
+        ...fourthFloorWindow,
+        panelBelow: true,
+      });
+      pushCasedSashWindow(solid, glazing, frame, facade, projectionAlong, 8.12, 1.02, 1.34, 0.29, {
+        ...fifthFloorWindow,
+        crossettes: true,
+      });
+      for (const centerY of lowerRows) {
+        for (const offset of [-1.22, 0, 1.22]) {
+          pushCasedSashWindow(solid, glazing, frame, facade, projectionAlong + offset, centerY, 0.42, 1.08, 0.29, projectionLowerWindow);
+        }
+      }
+      pushSimpleBalustrade(solid, frame, facade, projectionAlong - projectionWidth / 2 + 0.18, projectionAlong + projectionWidth / 2 - 0.18, 11.58, 0.18);
+    }
+
+    for (const along of [start + 0.32, end - 0.32]) {
+      pushFacadeBox(solid, frame, facade, along, 0.36, 0.22, projectionBottom + 0.28, 9.55, 0.04, BRICK_DARK);
     }
   }
 }
@@ -1139,7 +1291,7 @@ export function buildShannonLandmark(
 
   addNorthFacade(solid, glazing, frame, north, skirtDepth, northStepBottom);
   addSouthFacades(solid, glazing, frame, bounds.minU, bounds.maxU, bounds.minV, southStepBottom);
-  addSideFacades(solid, glazing, frame, bounds.minU, bounds.maxU, bounds.minV);
+  addSideFacades(solid, glazing, frame, bounds.minU, bounds.maxU, bounds.minV, skirtDepth);
   addUpperNorthMassFacades(solid, glazing, frame, north);
   addNorthWingEndFacades(solid, glazing, frame, localOuter, north);
   addCourtyardFacades(solid, glazing, frame, localHoles);
@@ -1164,9 +1316,28 @@ export function buildShannonLandmark(
     northEntrancePortals: 2,
     northStairRails: 3,
     southDoorPairs: 3,
+    sideProjectingPavilions: 4,
+    sideEngagedOrders: 16,
+    sideSevenBayColonnades: 2,
+    sideLowerWindowRows: 3,
+    sideParapetBalustrades: 4,
     roofMonitor: true,
     dome: false,
     pediment: false,
+  };
+  shannon.userData.evidence = {
+    historicSideElevations: {
+      url: "https://officearchitect.virginia.edu/sites/officearchitect/files/2020-12/AldermanHSF.pdf",
+      note: "UVA Historic Features Survey (2015), pp. 4-7 to 4-10: east and west elevations use two slightly projecting pavilions, seven bays of engaged two-story columns, upper double-hung sash windows, less-ornamented punched lower windows with brick jack arches, a dentilled entablature, and parapet balustrades at the projections.",
+    },
+    hillsidePlinth: {
+      url: "https://www.traditionalbuilding.com/the-edgar-shannon-library-at-the-university-of-virginia-hbra-architects-inc",
+      note: "HBRA account: the renovation extends the existing plinth levels emerging from the hillside; the historic building uses Flemish-bond brick, cast stone, painted wood trim, and engaged colonnades on the south, west, and east facades.",
+    },
+    northFrontage: {
+      url: "https://library.virginia.edu/news/2024/depth-look-new-library",
+      note: "UVA Library renovation account and photography: University Avenue entrance, opposing doors, terrace, clerestory, enlarged windows, and skylit study courts.",
+    },
   };
   shannon.add(body, glass);
   shannon.position.set(cx, 0, cz);
