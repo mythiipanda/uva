@@ -22,6 +22,7 @@ export const ATMOSPHERE_UNIFORMS = {
   fogDensity: { value: 0.00042 },
   fogMax: { value: 0.8 },
   fogDesat: { value: 0.16 },
+  fogHeightFalloff: { value: 0.014 },
   surfaceDetail: { value: 1 },
   goldenAmount: { value: 0 },
   nightAmount: { value: 0 },
@@ -415,22 +416,35 @@ if (uvaFacadeLane > 0.5) {
 
 const ATMOSPHERIC_FOG = /* glsl */ `
 #ifdef USE_FOG
-  vec3 uvaRay = vUvaWorldPosition - cameraPosition;
-  float uvaDistance = length(uvaRay);
-  if (uvaDistance > 0.001) {
-    vec3 uvaDir = uvaRay / uvaDistance;
-    float uvaFlatLength = max(length(uvaDir.xz), 0.0001);
-    vec2 uvaFlatDir = uvaDir.xz / uvaFlatLength;
-    float uvaToSun = max(dot(uvaFlatDir, uvaSunAzimuth), 0.0);
-    uvaToSun = uvaToSun * uvaToSun * uvaToSun;
-    vec3 uvaHorizon = mix(uvaHorizonAway, uvaHorizonSun, uvaToSun);
-    float uvaDistanceFog = 1.0 - exp(-uvaFogDensity * uvaFogDensity * uvaDistance * uvaDistance);
-    float uvaHeightLift = clamp(1.0 - max(vUvaWorldPosition.y - cameraPosition.y, 0.0) * 0.004, 0.78, 1.0);
-    float uvaFogFactor = min(uvaDistanceFog * uvaHeightLift, uvaFogMax);
-    vec3 uvaGrey = vec3(dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114)));
-    gl_FragColor.rgb = mix(gl_FragColor.rgb, uvaGrey, uvaFogDesat * uvaFogFactor);
-    gl_FragColor.rgb = mix(gl_FragColor.rgb, uvaHorizon, uvaFogFactor);
+vec3 uvaRay = vUvaWorldPosition - cameraPosition;
+float uvaDistance = length(uvaRay);
+if (uvaDistance > 0.001) {
+  vec3 uvaDir = uvaRay / uvaDistance;
+  float uvaFlatLength = max(length(uvaDir.xz), 0.0001);
+  vec2 uvaFlatDir = uvaDir.xz / uvaFlatLength;
+  float uvaToSun = max(dot(uvaFlatDir, uvaSunAzimuth), 0.0);
+  uvaToSun = uvaToSun * uvaToSun * uvaToSun;
+  vec3 uvaHorizon = mix(uvaHorizonAway, uvaHorizonSun, uvaToSun);
+  float uvaRayRise = vUvaWorldPosition.y - cameraPosition.y;
+  float uvaFalloff = max(uvaFogHeightFalloff, 0.0001);
+  float uvaHeightDensity;
+  if (abs(uvaRayRise) < 0.001) {
+    uvaHeightDensity = exp(-uvaFalloff * cameraPosition.y);
+  } else {
+    uvaHeightDensity = (exp(-uvaFalloff * cameraPosition.y) - exp(-uvaFalloff * vUvaWorldPosition.y)) / (uvaFalloff * uvaRayRise);
   }
+  uvaHeightDensity = clamp(uvaHeightDensity, 0.55, 1.35);
+  float uvaDistanceFog = 1.0 - exp(-uvaFogDensity * uvaFogDensity * uvaDistance * uvaDistance * uvaHeightDensity);
+  float uvaFogFactor = min(uvaDistanceFog, uvaFogMax);
+  vec3 uvaHorizonOutput = uvaHorizon;
+#if defined( TONE_MAPPING )
+  uvaHorizonOutput = toneMapping(uvaHorizonOutput);
+#endif
+  uvaHorizonOutput = linearToOutputTexel(vec4(uvaHorizonOutput, 1.0)).rgb;
+  vec3 uvaGrey = vec3(dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114)));
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, uvaGrey, uvaFogDesat * uvaFogFactor);
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, uvaHorizonOutput, uvaFogFactor);
+}
 #endif
 `;
 
@@ -445,6 +459,7 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial): void
     shader.uniforms.uvaFogDensity = ATMOSPHERE_UNIFORMS.fogDensity;
     shader.uniforms.uvaFogMax = ATMOSPHERE_UNIFORMS.fogMax;
     shader.uniforms.uvaFogDesat = ATMOSPHERE_UNIFORMS.fogDesat;
+    shader.uniforms.uvaFogHeightFalloff = ATMOSPHERE_UNIFORMS.fogHeightFalloff;
     shader.uniforms.uvaSurfaceDetail = ATMOSPHERE_UNIFORMS.surfaceDetail;
     shader.uniforms.uvaGoldenAmount = ATMOSPHERE_UNIFORMS.goldenAmount;
     shader.uniforms.uvaNightAmount = ATMOSPHERE_UNIFORMS.nightAmount;
@@ -494,6 +509,7 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial): void
         uniform float uvaFogDensity;
         uniform float uvaFogMax;
         uniform float uvaFogDesat;
+        uniform float uvaFogHeightFalloff;
         uniform float uvaSurfaceDetail;
         uniform float uvaGoldenAmount;
         uniform float uvaNightAmount;`,
@@ -503,7 +519,22 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial): void
       .replace(LAMBERT_OUTGOING, STYLIZED_OUTGOING)
       .replace(FOG_INCLUDE, ATMOSPHERIC_FOG);
   };
-  material.customProgramCacheKey = () => "uva-stylized-lambert-v7";
+  material.customProgramCacheKey = () => "uva-stylized-lambert-v8";
+  material.userData.uvaStylizedLightingVersion = 8;
+}
+
+export function hasStylizedLighting(material: THREE.MeshLambertMaterial): boolean {
+  return material.userData.uvaStylizedLightingVersion === 8 && Object.prototype.hasOwnProperty.call(material, "onBeforeCompile");
+}
+
+export function applyStylizedLightingToObject(root: THREE.Object3D): void {
+  root.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    for (const material of materials) {
+      if (material instanceof THREE.MeshLambertMaterial && !hasStylizedLighting(material)) applyStylizedLighting(material);
+    }
+  });
 }
 
 function applyGlassReflection(material: THREE.MeshLambertMaterial): void {
@@ -536,7 +567,7 @@ function applyGlassReflection(material: THREE.MeshLambertMaterial): void {
       vec3 outgoingLight = uvaStylized * (1.0 - uvaMuntin * 0.08) + uvaGlassReflection + totalEmissiveRadiance * uvaWindowLit;`,
     );
   };
-  material.customProgramCacheKey = () => "uva-stylized-glass-v7";
+  material.customProgramCacheKey = () => "uva-stylized-glass-v8";
 }
 
 function applyWaterShimmer(material: THREE.MeshLambertMaterial, waterTime: { value: number }): void {
@@ -565,7 +596,7 @@ function applyWaterShimmer(material: THREE.MeshLambertMaterial, waterTime: { val
         #include <envmap_fragment>`,
       );
   };
-  material.customProgramCacheKey = () => "uva-stylized-water-v5";
+  material.customProgramCacheKey = () => "uva-stylized-water-v6";
 }
 
 export function createWorldMaterials(): WorldMaterials {

@@ -601,9 +601,13 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
       trunks.name = `tree-trunks-${key}`;
       farCanopies.name = `tree-far-canopies-${key}`;
       trunks.castShadow = true;
+      trunks.receiveShadow = true;
+      farCanopies.castShadow = true;
+      farCanopies.receiveShadow = true;
       for (const archetype of CANOPY_ARCHETYPE_IDS) {
         canopies[archetype].name = `tree-canopies-${key}-${archetype}`;
         canopies[archetype].castShadow = true;
+        canopies[archetype].receiveShadow = true;
         canopies[archetype].count = fullCanopyCounts[archetype];
       }
 
@@ -728,6 +732,8 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
     const bulbs = new THREE.InstancedMesh(bulbGeometry, bulbMaterial, lamps.length);
     poles.name = "lamp-poles";
     bulbs.name = "lamp-glow";
+    poles.castShadow = true;
+    poles.receiveShadow = true;
     for (let i = 0; i < lamps.length; i += 1) {
       const lamp = lamps[i]!;
       scratchMatrix.makeTranslation(lamp.position[0], terrain?.sampleHeight(lamp.position[0], lamp.position[1]) ?? 0, lamp.position[1]);
@@ -762,6 +768,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
     const mesh = new THREE.InstancedMesh(geometry, material, benches.length);
     mesh.name = "benches";
     mesh.castShadow = true;
+    mesh.receiveShadow = true;
     for (let i = 0; i < benches.length; i += 1) {
       const bench = benches[i]!;
       const rng = mulberry32(hashString(bench.id));

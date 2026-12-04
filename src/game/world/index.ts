@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { WorldRenderSystem, WorldViewContext } from "@/game/core/systems";
 import type { QualityLevel, Season } from "@/types/game";
 import type { WorldSnapshot } from "@/types/world";
-import { ATMOSPHERE_UNIFORMS, createWorldMaterials, type WorldMaterials } from "../render/materials";
+import { applyStylizedLightingToObject, ATMOSPHERE_UNIFORMS, createWorldMaterials, type WorldMaterials } from "../render/materials";
 import { QUALITY_PROFILES } from "../render/quality";
 import { pushBuilding } from "./buildings";
 import { ChunkBuilder } from "./chunks";
@@ -98,6 +98,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
 
   const vegetation = buildVegetation(world, terrainSampler, { measuredCanopyPilot: options.measuredCanopyPilot ?? false });
   group.add(vegetation.group);
+  applyStylizedLightingToObject(group);
 
   if (options.timeOfDay !== undefined) sky.setTimeOfDay(options.timeOfDay);
   ATMOSPHERE_UNIFORMS.surfaceDetail.value = QUALITY_PROFILES[initialQuality].surfaceDetail;

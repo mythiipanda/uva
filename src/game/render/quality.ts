@@ -7,6 +7,18 @@ export interface DeviceQualityInfo {
   devicePixelRatio: number;
 }
 
+export interface ShadowQualityProfile {
+  enabled: boolean;
+  mapSize: 512 | 1024 | 2048;
+  extent: number;
+  focusStepTexels: number;
+}
+
+export interface OutputToneProfile {
+  mapping: "none" | "neutral";
+  exposure: number;
+}
+
 export interface QualityProfile {
   level: QualityLevel;
   pixelRatioCap: number;
@@ -17,7 +29,8 @@ export interface QualityProfile {
   vegetationMidDistance: number;
   vegetationFarDistance: number;
   groundCoverDistance: number;
-  shadows: { mapSize: 512 | 1024 | 2048; extent: number };
+  shadows: ShadowQualityProfile;
+  outputTone: OutputToneProfile;
   surfaceDetail: number;
   terrainDistanceScale: number;
   clouds: boolean;
@@ -36,7 +49,8 @@ export const QUALITY_PROFILES: Record<QualityLevel, QualityProfile> = {
     vegetationMidDistance: 400,
     vegetationFarDistance: 680,
     groundCoverDistance: 520,
-    shadows: { mapSize: 512, extent: 150 },
+    shadows: { enabled: false, mapSize: 512, extent: 150, focusStepTexels: 16 },
+    outputTone: { mapping: "none", exposure: 1 },
     surfaceDetail: 0,
     terrainDistanceScale: 0.78,
     clouds: false,
@@ -53,7 +67,8 @@ export const QUALITY_PROFILES: Record<QualityLevel, QualityProfile> = {
     vegetationMidDistance: 520,
     vegetationFarDistance: 880,
     groundCoverDistance: 660,
-    shadows: { mapSize: 1024, extent: 170 },
+    shadows: { enabled: true, mapSize: 1024, extent: 170, focusStepTexels: 12 },
+    outputTone: { mapping: "neutral", exposure: 1 },
     surfaceDetail: 0.65,
     terrainDistanceScale: 0.88,
     clouds: true,
@@ -70,7 +85,8 @@ export const QUALITY_PROFILES: Record<QualityLevel, QualityProfile> = {
     vegetationMidDistance: 640,
     vegetationFarDistance: 1100,
     groundCoverDistance: 820,
-    shadows: { mapSize: 2048, extent: 190 },
+    shadows: { enabled: true, mapSize: 2048, extent: 190, focusStepTexels: 8 },
+    outputTone: { mapping: "neutral", exposure: 1 },
     surfaceDetail: 1,
     terrainDistanceScale: 1,
     clouds: true,
@@ -78,6 +94,25 @@ export const QUALITY_PROFILES: Record<QualityLevel, QualityProfile> = {
     fireflies: true,
   },
 };
+
+export interface RendererLightingSettings {
+  shadowsEnabled: boolean;
+  shadowMapSize: number;
+  shadowExtent: number;
+  toneMapping: "none" | "neutral";
+  toneMappingExposure: number;
+}
+
+export function rendererLightingSettings(level: QualityLevel): RendererLightingSettings {
+  const profile = QUALITY_PROFILES[level];
+  return {
+    shadowsEnabled: profile.shadows.enabled,
+    shadowMapSize: profile.shadows.mapSize,
+    shadowExtent: profile.shadows.extent,
+    toneMapping: profile.outputTone.mapping,
+    toneMappingExposure: profile.outputTone.exposure,
+  };
+}
 
 const LEVEL_ORDER: Record<QualityLevel, number> = { low: 0, medium: 1, high: 2 };
 const LEVELS: QualityLevel[] = ["low", "medium", "high"];

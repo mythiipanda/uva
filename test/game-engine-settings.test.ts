@@ -1,3 +1,4 @@
+import * as THREE from "three";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 
@@ -29,7 +30,13 @@ vi.mock("@/game/core/gameplay", () => ({
 import { GameEngine } from "../src/game/core/GameEngine";
 
 interface EngineInternals {
-  scene: { add(object: unknown): void } | null;
+  scene: { add(object: unknown): void; traverse?(callback: (object: unknown) => void): void } | null;
+  renderer: {
+    setPixelRatio(value: number): void;
+    toneMapping: THREE.ToneMapping;
+    toneMappingExposure: number;
+    shadowMap: { enabled: boolean; needsUpdate: boolean };
+  } | null;
   frameCount: number;
   controller: {
     setGrapplePoints(points: unknown): void;
@@ -113,5 +120,42 @@ describe("GameEngine persisted settings lifecycle", () => {
     expect(rig.setFirstPerson).toHaveBeenCalledWith(true);
     expect(rig.setReducedMotion).toHaveBeenCalledWith(true);
     expect(avatar.setFirstPerson).toHaveBeenCalledWith(true);
+  });
+
+  it("bounds renderer shadow and tone state to the active quality fallback", () => {
+    vi.stubGlobal("window", { devicePixelRatio: 2 });
+    const engine = new GameEngine({} as HTMLElement, vi.fn());
+    const internals = engine as unknown as EngineInternals;
+    const renderer = {
+      setPixelRatio: vi.fn(),
+      toneMapping: THREE.NoToneMapping as THREE.ToneMapping,
+      toneMappingExposure: 1,
+      shadowMap: { enabled: true, needsUpdate: false },
+    };
+    internals.renderer = renderer;
+    const applyQuality = () => (engine as unknown as { applyQualityToRenderer(): void }).applyQualityToRenderer();
+
+    engine.updateSettings({ qualityPreference: "low" });
+    applyQuality();
+    expect(renderer.toneMapping).toBe(THREE.NoToneMapping);
+    expect(renderer.toneMappingExposure).toBe(1);
+    expect(renderer.shadowMap.enabled).toBe(false);
+    expect(renderer.shadowMap.needsUpdate).toBe(false);
+    expect(renderer.setPixelRatio).toHaveBeenLastCalledWith(1);
+
+    engine.updateSettings({ qualityPreference: "medium" });
+    applyQuality();
+    expect(renderer.toneMapping).toBe(THREE.NeutralToneMapping);
+    expect(renderer.toneMappingExposure).toBe(1);
+    expect(renderer.shadowMap.enabled).toBe(true);
+    expect(renderer.shadowMap.needsUpdate).toBe(true);
+    expect(renderer.setPixelRatio).toHaveBeenLastCalledWith(1.5);
+
+    engine.updateSettings({ qualityPreference: "high" });
+    applyQuality();
+    expect(renderer.toneMapping).toBe(THREE.NeutralToneMapping);
+    expect(renderer.shadowMap.enabled).toBe(true);
+    expect(renderer.setPixelRatio).toHaveBeenLastCalledWith(2);
+    vi.unstubAllGlobals();
   });
 });

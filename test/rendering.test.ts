@@ -5,7 +5,7 @@ import { createCollisionSystem } from "../src/game/world/collision";
 import { createWorldRenderer, LANDMARK_OVERRIDE_IDS } from "../src/game/world";
 import { simplifyPolyline, simplifyRing } from "../src/game/world/geo";
 import { createBlobShadows } from "../src/game/render/blobShadow";
-import { ATMOSPHERE_UNIFORMS } from "../src/game/render/materials";
+import { ATMOSPHERE_UNIFORMS, hasStylizedLighting } from "../src/game/render/materials";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 
 function testWorld(): WorldSnapshot {
@@ -80,6 +80,49 @@ describe("createWorldRenderer", () => {
     renderer.dispose();
   });
 
+  it("covers world Lambert materials with stylized lighting and wires static shadow participants", () => {
+    const renderer = createWorldRenderer(testWorld(), { timeOfDay: 13 });
+    let lambertCount = 0;
+    let stylizedCount = 0;
+    renderer.group.traverse((object) => {
+      if (!(object instanceof THREE.Mesh) && !(object instanceof THREE.InstancedMesh)) return;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      for (const material of materials) {
+        if (!(material instanceof THREE.MeshLambertMaterial)) continue;
+        lambertCount += 1;
+        if (hasStylizedLighting(material)) stylizedCount += 1;
+      }
+    });
+    expect(lambertCount).toBeGreaterThan(0);
+    expect(stylizedCount).toBe(lambertCount);
+
+    const ground = renderer.group.getObjectByName("ground-base") as THREE.Mesh;
+    expect(ground.receiveShadow).toBe(true);
+    let solidChunk: THREE.Mesh | undefined;
+    let trunk: THREE.InstancedMesh | undefined;
+    let canopy: THREE.InstancedMesh | undefined;
+    renderer.group.traverse((object) => {
+      if (!solidChunk && object instanceof THREE.Mesh && object.name.endsWith("-solid")) solidChunk = object;
+      if (!trunk && object instanceof THREE.InstancedMesh && object.name.startsWith("tree-trunks")) trunk = object;
+      if (!canopy && object instanceof THREE.InstancedMesh && object.name.startsWith("tree-canopies")) canopy = object;
+    });
+    for (const mesh of [solidChunk, trunk, canopy]) {
+      expect(mesh).toBeTruthy();
+      expect(mesh!.castShadow).toBe(true);
+      expect(mesh!.receiveShadow).toBe(true);
+    }
+    const lamps = renderer.group.getObjectByName("lamp-poles") as THREE.InstancedMesh;
+    const benches = renderer.group.getObjectByName("benches") as THREE.InstancedMesh;
+    expect(lamps.castShadow).toBe(true);
+    expect(lamps.receiveShadow).toBe(true);
+    expect(benches.castShadow).toBe(true);
+    expect(benches.receiveShadow).toBe(true);
+    const ridge = renderer.group.getObjectByName("blue-ridge-edge") as THREE.Mesh;
+    expect(ridge.castShadow).toBe(false);
+    expect(ridge.receiveShadow).toBe(false);
+    renderer.dispose();
+  });
+
   it("creates landmark overrides once and skips generic extrusion for them", () => {
     const renderer = createWorldRenderer(testWorld());
     const found: THREE.Object3D[] = [];
@@ -148,7 +191,8 @@ describe("createWorldRenderer", () => {
     renderer.update(2, "medium", "winter");
     expect(sun!.shadow.needsUpdate).toBe(true);
     renderer.update(3, "low", "winter");
-    expect(sun!.castShadow).toBe(true);
+    expect(sun!.castShadow).toBe(false);
+    expect(sun!.shadow.needsUpdate).toBe(false);
     expect(sun!.shadow.mapSize.x).toBe(512);
     expect(sun!.shadow.camera.right).toBe(150);
     expect(ATMOSPHERE_UNIFORMS.surfaceDetail.value).toBe(0);

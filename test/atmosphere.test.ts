@@ -210,9 +210,14 @@ describe("designed atmosphere", () => {
     expect(shader.fragmentShader).toContain("uvaStylized, 0.986");
     expect(shader.uniforms.uvaSurfaceDetail).toBe(ATMOSPHERE_UNIFORMS.surfaceDetail);
     expect(shader.fragmentShader).toContain("uvaHorizonAway");
-    expect(shader.fragmentShader).toContain("1.0 - exp(-uvaFogDensity * uvaFogDensity * uvaDistance * uvaDistance)");
+    expect(shader.fragmentShader).toContain("1.0 - exp(-uvaFogDensity * uvaFogDensity * uvaDistance * uvaDistance * uvaHeightDensity)");
+    expect(shader.fragmentShader).toContain("uvaFogHeightFalloff");
+    expect(shader.fragmentShader).toContain("#ifdef USE_FOG");
     expect(shader.fragmentShader).toContain("uvaFogDesat * uvaFogFactor");
+    expect(shader.fragmentShader).toContain("toneMapping(uvaHorizonOutput)");
+    expect(shader.fragmentShader).toContain("linearToOutputTexel(vec4(uvaHorizonOutput, 1.0))");
     expect(shader.uniforms.uvaHorizonAway).toBe(ATMOSPHERE_UNIFORMS.horizonAway);
+    expect(shader.uniforms.uvaFogHeightFalloff).toBe(ATMOSPHERE_UNIFORMS.fogHeightFalloff);
     material.dispose();
   });
 
@@ -242,29 +247,50 @@ describe("designed atmosphere", () => {
     materials.dispose();
   });
 
-  it("keeps low-quality contact shadows baked around a thresholded camera focus", () => {
+  it("disables low-quality sun shadows and snaps medium-quality focus in texel steps", () => {
     const rig = new SkyRig({ center: { x: 0, z: 0 } });
     const sun = findSun(rig);
     rig.setQuality("low");
     expect(sun.shadow.mapSize.x).toBe(512);
     expect(sun.shadow.camera.right).toBe(150);
     expect(sun.shadow.camera.projectionMatrix.elements[0]).toBeCloseTo(1 / 150, 5);
-    expect(sun.castShadow).toBe(true);
+    expect(sun.castShadow).toBe(false);
+    expect(sun.shadow.needsUpdate).toBe(false);
 
+    rig.setQuality("medium");
     rig.setTimeOfDay(13);
+    expect(sun.castShadow).toBe(true);
     const offsetX = sun.position.x - sun.target.position.x;
+    const startTarget = sun.target.position.clone();
     const dome = rig.group.getObjectByName("sky-dome") as THREE.Mesh;
     const domeSun = (dome.material as THREE.ShaderMaterial).uniforms.sunDir!.value as THREE.Vector3;
     const domeSunBefore = domeSun.clone();
     sun.shadow.needsUpdate = false;
-    expect(rig.setShadowFocus(20, 0)).toBe(false);
-    expect(sun.target.position.x).toBe(0);
-    expect(sun.shadow.needsUpdate).toBe(false);
-    expect(rig.setShadowFocus(60, 0)).toBe(true);
-    expect(sun.target.position.x).toBe(60);
+
+    let firstStep: THREE.Vector3 | null = null;
+    for (let x = 1; x <= 8 && !firstStep; x += 1) {
+      if (rig.setShadowFocus(x, 0)) firstStep = sun.target.position.clone();
+    }
+    expect(firstStep).not.toBeNull();
+    const quantum = ((170 * 2) / 1024) * 12;
+    expect(firstStep!.distanceTo(startTarget)).toBeCloseTo(quantum, 4);
     expect(sun.position.x - sun.target.position.x).toBeCloseTo(offsetX, 5);
     expect(domeSun.distanceTo(domeSunBefore)).toBeLessThan(0.0001);
     expect(sun.shadow.needsUpdate).toBe(true);
+    expect(rig.consumeShadowRefresh()).toBe(true);
+    expect(rig.consumeShadowRefresh()).toBe(false);
+    rig.dispose();
+  });
+
+  it("routes custom sky and cloud shaders through renderer tone mapping and color space", () => {
+    const rig = new SkyRig({ center: { x: 0, z: 0 } });
+    const dome = rig.group.getObjectByName("sky-dome") as THREE.Mesh;
+    const clouds = rig.group.getObjectByName("clouds") as THREE.InstancedMesh;
+    for (const material of [dome.material, clouds.material] as THREE.ShaderMaterial[]) {
+      expect(material.fragmentShader).toContain("#include <tonemapping_fragment>");
+      expect(material.fragmentShader).toContain("#include <colorspace_fragment>");
+      expect(material.fragmentShader.indexOf("#include <tonemapping_fragment>")).toBeLessThan(material.fragmentShader.indexOf("#include <colorspace_fragment>"));
+    }
     rig.dispose();
   });
 

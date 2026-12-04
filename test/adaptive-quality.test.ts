@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { AdaptiveQualityGovernor, initialAutoQuality, QUALITY_PROFILES } from "../src/game/render/quality";
+import { AdaptiveQualityGovernor, initialAutoQuality, QUALITY_PROFILES, rendererLightingSettings } from "../src/game/render/quality";
 import { ATMOSPHERE_UNIFORMS } from "../src/game/render/materials";
 import { migratePersistedSlice } from "../src/lib/persistence";
 import { SkyRig } from "../src/game/world/sky";
@@ -62,9 +62,25 @@ describe("quality profiles", () => {
       expect(QUALITY_PROFILES.low[key]).toBeLessThan(QUALITY_PROFILES.medium[key]);
       expect(QUALITY_PROFILES.medium[key]).toBeLessThan(QUALITY_PROFILES.high[key]);
     }
-    expect(QUALITY_PROFILES.low.shadows).toEqual({ mapSize: 512, extent: 150 });
-    expect(QUALITY_PROFILES.medium.shadows).toEqual({ mapSize: 1024, extent: 170 });
-    expect(QUALITY_PROFILES.high.shadows).toEqual({ mapSize: 2048, extent: 190 });
+    expect(QUALITY_PROFILES.low.shadows).toEqual({ enabled: false, mapSize: 512, extent: 150, focusStepTexels: 16 });
+    expect(QUALITY_PROFILES.medium.shadows).toEqual({ enabled: true, mapSize: 1024, extent: 170, focusStepTexels: 12 });
+    expect(QUALITY_PROFILES.high.shadows).toEqual({ enabled: true, mapSize: 2048, extent: 190, focusStepTexels: 8 });
+    expect(rendererLightingSettings("low")).toEqual({
+      shadowsEnabled: false,
+      shadowMapSize: 512,
+      shadowExtent: 150,
+      toneMapping: "none",
+      toneMappingExposure: 1,
+    });
+    expect(rendererLightingSettings("medium")).toEqual({
+      shadowsEnabled: true,
+      shadowMapSize: 1024,
+      shadowExtent: 170,
+      toneMapping: "neutral",
+      toneMappingExposure: 1,
+    });
+    expect(rendererLightingSettings("high").shadowMapSize).toBe(2048);
+    expect(rendererLightingSettings("high").toneMapping).toBe("neutral");
     expect(QUALITY_PROFILES.low.surfaceDetail).toBe(0);
     expect(QUALITY_PROFILES.low.surfaceDetail).toBeLessThan(QUALITY_PROFILES.medium.surfaceDetail);
     expect(QUALITY_PROFILES.medium.surfaceDetail).toBeLessThan(QUALITY_PROFILES.high.surfaceDetail);

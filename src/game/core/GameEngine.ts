@@ -17,7 +17,7 @@ import {
   type RealtimeConnectionStatus,
 } from "@/game/net";
 import { createBlobShadows, type BlobShadows } from "@/game/render/blobShadow";
-import { createAdaptiveQualityGovernor, QUALITY_PROFILES, type AdaptiveQualityGovernor } from "@/game/render/quality";
+import { createAdaptiveQualityGovernor, QUALITY_PROFILES, rendererLightingSettings, type AdaptiveQualityGovernor } from "@/game/render/quality";
 import { createGameplayRuntime, type GameplayRuntime } from "./gameplay";
 import { createRemotePlayerManager, type RemotePlayerManager } from "./remote-players";
 import type { InputFrame } from "@/game/core/systems";
@@ -173,6 +173,7 @@ export class GameEngine {
   private netStatus: RealtimeConnectionStatus = "offline";
   private remotePlayers: RemotePlayerManager | null = null;
   private readonly qualityGovernor: AdaptiveQualityGovernor = createAdaptiveQualityGovernor();
+  private lightingPipelineKey = "";
 
   private settings: GameSettings = {
     qualityPreference: "auto",
@@ -200,10 +201,10 @@ export class GameEngine {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(this.container.clientWidth, this.container.clientHeight);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.enabled = false;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.shadowMap.autoUpdate = false;
-    renderer.shadowMap.needsUpdate = true;
+    renderer.shadowMap.needsUpdate = false;
     this.container.appendChild(renderer.domElement);
     this.renderer = renderer;
     this.applyQualityToRenderer();
@@ -631,10 +632,27 @@ export class GameEngine {
     if (!this.renderer) return;
     const status = this.qualityGovernor.status;
     const profile = QUALITY_PROFILES[status.activeLevel];
+    const lighting = rendererLightingSettings(status.activeLevel);
     const ratio = Math.min(window.devicePixelRatio, profile.pixelRatioCap) * status.resolutionScale;
     this.renderer.setPixelRatio(Math.max(0.55, ratio));
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.needsUpdate = true;
+    this.renderer.toneMapping = lighting.toneMapping === "neutral" ? THREE.NeutralToneMapping : THREE.NoToneMapping;
+    this.renderer.toneMappingExposure = lighting.toneMappingExposure;
+    this.renderer.shadowMap.enabled = lighting.shadowsEnabled;
+    this.renderer.shadowMap.needsUpdate = lighting.shadowsEnabled;
+
+    const pipelineKey = `${lighting.toneMapping}:${lighting.toneMappingExposure}:${lighting.shadowsEnabled}`;
+    if (pipelineKey !== this.lightingPipelineKey) {
+      this.lightingPipelineKey = pipelineKey;
+      if (this.scene) {
+        const materials = new Set<THREE.Material>();
+        this.scene.traverse((object) => {
+          const material = (object as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+          if (!material) return;
+          for (const item of Array.isArray(material) ? material : [material]) materials.add(item);
+        });
+        for (const material of materials) material.needsUpdate = true;
+      }
+    }
   }
 
   private timeOfDayHours(): number {
