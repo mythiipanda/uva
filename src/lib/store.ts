@@ -13,6 +13,13 @@ import {
   SKIN_TONES,
 } from "./interface";
 import {
+  OVERLAY_MACHINE_IDLE,
+  reduceOverlayMachine,
+  type OpenOverlayKind,
+  type OverlayKind,
+  type PauseOverlaySession,
+} from "./overlay-state";
+import {
   INTERFACE_STORAGE_KEY,
   INTERFACE_STORAGE_VERSION,
   migratePersistedSlice,
@@ -20,8 +27,8 @@ import {
   type PersistedSlice,
 } from "./persistence";
 
+export type { OverlayKind, PauseOverlaySession } from "./overlay-state";
 export type ShellPhase = "boot" | "menu" | "game";
-export type OverlayKind = "settings" | "customize" | "map" | "pause" | null;
 export type NetworkStatus = "offline" | "connecting" | "online" | "degraded";
 
 export interface ChatEntry {
@@ -54,6 +61,7 @@ const EMPTY_PROGRESS: QuestProgress = {
 export interface InterfaceState extends PersistedSlice {
   phase: ShellPhase;
   overlay: OverlayKind;
+  pauseOverlaySession: PauseOverlaySession;
   engineMode: GameSnapshot["mode"] | null;
   world: WorldSnapshot | null;
   worldError: boolean;
@@ -72,7 +80,7 @@ export interface InterfaceState extends PersistedSlice {
   bootDone(): void;
   enterGrounds(): void;
   quitToMenu(): void;
-  openOverlay(overlay: Exclude<OverlayKind, null>): void;
+  openOverlay(overlay: OpenOverlayKind): void;
   closeOverlay(): void;
   updateSettings(patch: Partial<GameSettingsLike>): void;
   updateCustomization(patch: Partial<PlayerCustomization>): void;
@@ -106,7 +114,7 @@ export const useInterfaceStore = create<InterfaceState>()(
       foundMarks: [],
 
       phase: "boot",
-      overlay: null,
+      ...OVERLAY_MACHINE_IDLE,
       engineMode: null,
       world: null,
       worldError: false,
@@ -123,10 +131,12 @@ export const useInterfaceStore = create<InterfaceState>()(
       chatUnread: 0,
 
       bootDone: () => set({ phase: "menu" }),
-      enterGrounds: () => set({ phase: "game", overlay: null }),
-      quitToMenu: () => set({ phase: "menu", overlay: null, prompt: null }),
-      openOverlay: (overlay) => set({ overlay }),
-      closeOverlay: () => set({ overlay: null }),
+      enterGrounds: () => set({ phase: "game", ...OVERLAY_MACHINE_IDLE }),
+      quitToMenu: () => set({ phase: "menu", ...OVERLAY_MACHINE_IDLE, prompt: null }),
+      openOverlay: (overlay) =>
+        set((state) => reduceOverlayMachine(state, { type: "open", overlay })),
+      closeOverlay: () =>
+        set((state) => reduceOverlayMachine(state, { type: "close-current" })),
 
       updateSettings: (patch) => set({ settings: { ...get().settings, ...patch } }),
       updateCustomization: (patch) =>

@@ -4,6 +4,7 @@ import { AnimatedToastStack, useAnimatedToastStack } from "@/components/motion/a
 import { confetti } from "@/components/motion/confetti";
 import { InterfaceProvider } from "@/lib/context";
 import { UVA, type AppInterface } from "@/lib/interface";
+import { overlayCloseResumesGame } from "@/lib/overlay-state";
 import { SoundProvider } from "@/lib/sound";
 import { useInterfaceStore, type EventEffects } from "@/lib/store";
 import { loadWorldData } from "@/lib/world-data";
@@ -225,14 +226,15 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
       const el = e.target as HTMLElement;
       const typing =
         el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable;
-      const { phase: p, overlay: o, openOverlay, closeOverlay, setChatOpen } =
-        useInterfaceStore.getState();
+      const shell = useInterfaceStore.getState();
+      const { phase: p, overlay: o, openOverlay, closeOverlay, setChatOpen } = shell;
 
       if (e.key === "Escape") {
         if (typing) return;
         if (o) {
+          const resumesGame = overlayCloseResumesGame(shell);
           closeOverlay();
-          if (o === "pause") driver.send({ type: "resume" });
+          if (resumesGame) driver.send({ type: "resume" });
         } else if (p === "game") {
           openOverlay("pause");
           driver.send({ type: "pause" });

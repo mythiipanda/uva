@@ -15,7 +15,7 @@ export function PausePanel() {
   };
 
   return (
-    <PanelChrome title="Paused" onClose={resume}>
+    <PanelChrome title="Paused" onClose={resume} closeLabel="Close pause and return to the Grounds">
       <div className="flex flex-col gap-2">
         <Button type="button" size="lg" onClick={resume} className="w-full">
           <Play className="h-4 w-4" aria-hidden="true" />
