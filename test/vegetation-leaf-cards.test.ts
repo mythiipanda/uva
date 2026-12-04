@@ -142,6 +142,18 @@ function projectedCanopyCoverage(geometry: THREE.BufferGeometry, texture: THREE.
   return { coverage: covered / inside, emptyRowFraction: sparseRows / resolution };
 }
 
+function cardDepthSpread(geometry: THREE.BufferGeometry, card: number): number {
+  const positions = geometry.getAttribute("position") as THREE.BufferAttribute;
+  const cornerVertices = [0, 1, 2, 5];
+  const corners = cornerVertices.map((offset) => {
+    const vertex = card * 6 + offset;
+    return new THREE.Vector3(positions.getX(vertex), positions.getY(vertex), positions.getZ(vertex));
+  });
+  const cardNormal = corners[1]!.clone().sub(corners[0]!).cross(corners[3]!.clone().sub(corners[0]!)).normalize();
+  const depths = corners.map((corner) => corner.clone().sub(corners[0]!).dot(cardNormal));
+  return Math.max(...depths) - Math.min(...depths);
+}
+
 function trunkCapacityPositions(group: THREE.Group): Array<[number, number, number]> {
   const matrix = new THREE.Matrix4();
   const positions: Array<[number, number, number]> = [];
@@ -192,7 +204,7 @@ describe("instanced leaf-card vegetation", () => {
       }
     }
     expect(upperAlpha).toBeGreaterThan(lowerAlpha * 1.2);
-    expect(cutout / (LEAF_CLUSTER_TEXTURE_SIZE * LEAF_CLUSTER_TEXTURE_SIZE)).toBeGreaterThan(0.32);
+    expect(cutout / (LEAF_CLUSTER_TEXTURE_SIZE * LEAF_CLUSTER_TEXTURE_SIZE)).toBeGreaterThan(0.38);
     expect(cutout / (LEAF_CLUSTER_TEXTURE_SIZE * LEAF_CLUSTER_TEXTURE_SIZE)).toBeLessThan(0.52);
     expect(opaque).toBeGreaterThan(1150);
     expect(opaque).toBeLessThan(2100);
@@ -216,6 +228,7 @@ describe("instanced leaf-card vegetation", () => {
       expect((geometry.getAttribute("color") as THREE.BufferAttribute).count).toBe(positions.count);
       expect((geometry.getAttribute("uv") as THREE.BufferAttribute).count).toBe(positions.count);
       expect((geometry.getAttribute("aLeaf") as THREE.BufferAttribute).count).toBe(positions.count);
+      expect((geometry.getAttribute("aLeafCenter") as THREE.BufferAttribute).count).toBe(positions.count);
     }
 
     const positions = high.getAttribute("position") as THREE.BufferAttribute;
@@ -249,15 +262,42 @@ describe("instanced leaf-card vegetation", () => {
     expect(horizontalFacing.filter((dot) => dot < 0.35).length / CANOPY_CARD_COUNTS.high).toBeLessThan(0.25);
 
     let coreVertices = 0;
+    let minCoreU = Infinity;
+    let maxCoreU = -Infinity;
+    let minCoreV = Infinity;
+    let maxCoreV = -Infinity;
+    let minCoreY = Infinity;
+    const uvs = high.getAttribute("uv") as THREE.BufferAttribute;
     for (let vertex = CANOPY_CARD_COUNTS.high * 6; vertex < positions.count; vertex += 1) {
       if (leafMeta.getX(vertex) < 0) {
         coreVertices += 1;
         expect(leafMeta.getW(vertex)).toBeLessThan(0);
+        minCoreU = Math.min(minCoreU, uvs.getX(vertex));
+        maxCoreU = Math.max(maxCoreU, uvs.getX(vertex));
+        minCoreV = Math.min(minCoreV, uvs.getY(vertex));
+        maxCoreV = Math.max(maxCoreV, uvs.getY(vertex));
+        minCoreY = Math.min(minCoreY, positions.getY(vertex));
       }
     }
     expect(coreVertices).toBe(CANOPY_CORE_TRIANGLE_COUNTS.high * 3);
+    expect(minCoreY - high.boundingBox!.min.y).toBeLessThan(0.24);
+    expect(maxCoreU - minCoreU).toBeGreaterThan(0.35);
+    expect(maxCoreV - minCoreV).toBeGreaterThan(0.35);
     high.dispose();
     medium.dispose();
+  });
+
+  it("folds leaf cards enough to avoid edge-on strips without adding triangles", () => {
+    for (const archetype of CANOPY_ARCHETYPE_IDS) {
+      const geometry = buildCanopyGeometry(archetype, "high");
+      const spreads: number[] = [];
+      for (let card = 0; card < CANOPY_CARD_COUNTS.high; card += 1) spreads.push(cardDepthSpread(geometry, card));
+      const mean = spreads.reduce((sum, spread) => sum + spread, 0) / spreads.length;
+      expect(Math.min(...spreads), `${archetype} minimum card depth`).toBeGreaterThan(0.025);
+      expect(mean, `${archetype} mean card depth`).toBeGreaterThan(0.055);
+      expect(geometryTriangles(geometry)).toBe(80);
+      geometry.dispose();
+    }
   });
 
   it("projects as continuous crown volume instead of sparse skeletal fragments", () => {
@@ -298,6 +338,13 @@ describe("instanced leaf-card vegetation", () => {
     expect(shader.fragmentShader).toContain("uvaCloseFade");
     expect(shader.fragmentShader).toContain("gl_FragCoord");
     expect(shader.fragmentShader).toContain("discard");
+
+    const closeFadeIndex = shader.fragmentShader.indexOf("uvaCloseFade");
+    const closeFadeBlock = shader.fragmentShader.slice(closeFadeIndex, closeFadeIndex + 520);
+    expect(shader.fragmentShader).toContain("vUvaLeafCenter");
+    expect(closeFadeBlock).not.toContain("gl_FragCoord");
+    expect(closeFadeBlock).not.toContain("uvaLeafDither");
+    expect(closeFadeBlock).not.toContain("uvaCloseDither");
 
     vegetation.updateTime(12.5);
     expect(LEAF_CANOPY_UNIFORMS.time.value).toBe(12.5);

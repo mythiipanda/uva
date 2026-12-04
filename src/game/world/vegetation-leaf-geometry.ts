@@ -43,9 +43,9 @@ interface CardSpec {
 }
 
 const SILHOUETTE_SHAPES = {
-  spreading: { verticalRadius: 0.34, centerYRatio: 0.49, horizontalAspect: 0.78, cardWidthRatio: 0.46 },
-  rounded: { verticalRadius: 0.43, centerYRatio: 0.52, horizontalAspect: 0.82, cardWidthRatio: 0.47 },
-  upright: { verticalRadius: 0.5, centerYRatio: 0.55, horizontalAspect: 0.68, cardWidthRatio: 0.5 },
+  spreading: { verticalRadius: 0.34, centerYRatio: 0.49, horizontalAspect: 0.78, cardWidthRatio: 0.46, verticalCardAlignment: 0.7, coreLowerSag: 0.28 },
+  rounded: { verticalRadius: 0.43, centerYRatio: 0.52, horizontalAspect: 0.82, cardWidthRatio: 0.47, verticalCardAlignment: 0.58, coreLowerSag: 0.2 },
+  upright: { verticalRadius: 0.5, centerYRatio: 0.55, horizontalAspect: 0.68, cardWidthRatio: 0.5, verticalCardAlignment: 0.82, coreLowerSag: 0.06 },
 } as const;
 
 function clamp(value: number, min: number, max: number): number {
@@ -110,7 +110,7 @@ function makeCardSpec(options: LeafCanopyGeometryOptions, rng: () => number): Ca
   const random = randomUnitVector(rng);
   const planeNormal = normalize3({
     x: crownNormal.x * 1.08 + random.x * 0.3,
-    y: crownNormal.y * 0.52 + random.y * 0.2,
+    y: crownNormal.y * shape.verticalCardAlignment + random.y * 0.2,
     z: crownNormal.z * 1.08 + random.z * 0.3,
   });
   const reference = Math.abs(planeNormal.y) < 0.86 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
@@ -183,6 +183,7 @@ function appendCoreLobes(
   colors: number[],
   uvs: number[],
   leafMeta: number[],
+  leafCenters: number[],
 ): void {
   const crownBaseY = options.referenceHeightMeters * options.crownBaseRatio;
   const crownDepth = options.referenceHeightMeters - crownBaseY;
@@ -208,23 +209,26 @@ function appendCoreLobes(
     for (const face of faces) {
       for (const local of face) {
         const rotated = rotateY(local, lobe.yaw);
+        const lowerScale = rotated.y < 0 ? 1 + SILHOUETTE_SHAPES[options.silhouette].coreLowerSag : 1;
+        const effectiveRadiusY = lobe.radius.y * lowerScale;
         const point = {
           x: lobe.center.x + rotated.x * lobe.radius.x,
-          y: lobe.center.y + rotated.y * lobe.radius.y,
+          y: lobe.center.y + rotated.y * effectiveRadiusY,
           z: lobe.center.z + rotated.z * lobe.radius.z,
         };
         const normal = normalize3({
           x: rotated.x / Math.max(0.0001, lobe.radius.x),
-          y: rotated.y / Math.max(0.0001, lobe.radius.y),
+          y: rotated.y / Math.max(0.0001, effectiveRadiusY),
           z: rotated.z / Math.max(0.0001, lobe.radius.z),
         });
         const heightT = clamp((point.y - crownBaseY) / Math.max(0.001, crownDepth), 0, 1);
-        const tone = clamp(0.52 + heightT * 0.18 + (valueNoiseish(point.x + lobe.seed) - 0.5) * 0.055, 0.48, 0.76);
+        const tone = clamp(0.55 + heightT * 0.2 + (valueNoiseish(point.x + lobe.seed) - 0.5) * 0.045, 0.52, 0.8);
         pushVec(positions, point);
         pushVec(normals, normal);
         colors.push(tone * 0.94, tone, tone * 0.88);
-        uvs.push(0.5, 0.54);
+        uvs.push(0.5 + rotated.x * 0.3, 0.54 + rotated.y * 0.3);
         leafMeta.push(-1, 0, 0, -0.25);
+        leafCenters.push(lobe.center.x, lobe.center.y, lobe.center.z, Math.max(lobe.radius.x, effectiveRadiusY, lobe.radius.z));
       }
     }
   }
@@ -253,17 +257,25 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
   const colors: number[] = [];
   const uvs: number[] = [];
   const leafMeta: number[] = [];
+  const leafCenters: number[] = [];
   const crownBaseY = options.referenceHeightMeters * options.crownBaseRatio;
   const crownDepth = options.referenceHeightMeters - crownBaseY;
   const rankDenominator = Math.max(1, cards.length - 1);
 
   cards.forEach((card, cardIndex) => {
     const rank = cardIndex / rankDenominator;
+    const foldNormal = normalize3(cross3(card.u, card.v), card.crownNormal);
+    const foldDepth = card.halfWidth * (0.12 + card.seed * 0.05) * (card.seed < 0.5 ? -1 : 1);
+    const cornerPoint = (uSign: number, vSign: number) => addScaled(
+      addScaled(addScaled(card.center, card.u, uSign * card.halfWidth), card.v, vSign * card.halfHeight),
+      foldNormal,
+      uSign * vSign * foldDepth,
+    );
     const corners = [
-      { point: addScaled(addScaled(card.center, card.u, -card.halfWidth), card.v, -card.halfHeight), u: 0, v: 0 },
-      { point: addScaled(addScaled(card.center, card.u, card.halfWidth), card.v, -card.halfHeight), u: 1, v: 0 },
-      { point: addScaled(addScaled(card.center, card.u, card.halfWidth), card.v, card.halfHeight), u: 1, v: 1 },
-      { point: addScaled(addScaled(card.center, card.u, -card.halfWidth), card.v, card.halfHeight), u: 0, v: 1 },
+      { point: cornerPoint(-1, -1), u: 0, v: 0 },
+      { point: cornerPoint(1, -1), u: 1, v: 0 },
+      { point: cornerPoint(1, 1), u: 1, v: 1 },
+      { point: cornerPoint(-1, 1), u: 0, v: 1 },
     ];
     const order = [0, 1, 2, 0, 2, 3];
     const heightT = clamp((card.center.y - crownBaseY) / Math.max(0.001, crownDepth), 0, 1);
@@ -281,9 +293,15 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
       );
       uvs.push(corner.u, corner.v);
       leafMeta.push(card.seed, card.flutter, card.radial, rank);
+      leafCenters.push(
+        card.center.x,
+        card.center.y,
+        card.center.z,
+        Math.hypot(card.halfWidth, card.halfHeight, foldDepth),
+      );
     }
   });
-  appendCoreLobes(options, positions, normals, colors, uvs, leafMeta);
+  appendCoreLobes(options, positions, normals, colors, uvs, leafMeta, leafCenters);
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
@@ -291,6 +309,7 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
   geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setAttribute("aLeaf", new THREE.Float32BufferAttribute(leafMeta, 4));
+  geometry.setAttribute("aLeafCenter", new THREE.Float32BufferAttribute(leafCenters, 4));
 
   geometry.computeBoundingBox();
   const horizontalBox = geometry.boundingBox!;
@@ -298,20 +317,28 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
   const horizontalScale = horizontalRadius > 0.001 ? options.referenceCrownRadiusMeters / horizontalRadius : 1;
   const horizontalZScale = horizontalScale * SILHOUETTE_SHAPES[options.silhouette].horizontalAspect;
   const position = geometry.getAttribute("position") as THREE.BufferAttribute;
+  const center = geometry.getAttribute("aLeafCenter") as THREE.BufferAttribute;
   for (let i = 0; i < position.count; i += 1) {
     position.setX(i, position.getX(i) * horizontalScale);
     position.setZ(i, position.getZ(i) * horizontalZScale);
+    center.setX(i, center.getX(i) * horizontalScale);
+    center.setZ(i, center.getZ(i) * horizontalZScale);
   }
   position.needsUpdate = true;
+  center.needsUpdate = true;
   geometry.computeBoundingBox();
   const verticalBox = geometry.boundingBox!;
   const minY = verticalBox.min.y;
   const maxY = verticalBox.max.y;
   const verticalScale = (options.referenceHeightMeters - crownBaseY) / Math.max(0.001, maxY - minY);
+  const radiusScale = Math.max(horizontalScale, horizontalZScale, verticalScale);
   for (let i = 0; i < position.count; i += 1) {
     position.setY(i, crownBaseY + (position.getY(i) - minY) * verticalScale);
+    center.setY(i, crownBaseY + (center.getY(i) - minY) * verticalScale);
+    center.setW(i, center.getW(i) * radiusScale);
   }
   position.needsUpdate = true;
+  center.needsUpdate = true;
 
   const normal = geometry.getAttribute("normal") as THREE.BufferAttribute;
   for (let i = 0; i < normal.count; i += 1) {

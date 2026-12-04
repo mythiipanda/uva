@@ -63,10 +63,11 @@ const LEAF_FRAGMENT_LOD = /* glsl */ `
   float uvaLodRank = vUvaLeaf.w * 0.92;
   float uvaLodDither = (uvaLeafDither - 0.5) * 0.18;
   if (uvaLodRank > uvaLodDensity + uvaLodDither) discard;
-  float uvaCloseFade = smoothstep(uvaLeafCloseStart, uvaLeafCloseEnd, uvaLeafDistance);
-  if (uvaCloseFade < 0.999) {
-    float uvaCloseDither = fract(uvaLeafDither + vUvaLeaf.x * 0.617);
-    if (uvaCloseDither > uvaCloseFade) discard;
+  float uvaLeafCenterDistance = max(0.0, length(vUvaLeafCenter.xyz - cameraPosition) - vUvaLeafCenter.w);
+  float uvaCloseFade = smoothstep(uvaLeafCloseStart, uvaLeafCloseEnd, uvaLeafCenterDistance);
+  if (vUvaLeaf.x >= 0.0 && uvaCloseFade < 0.999) {
+    float uvaCloseCard = fract(vUvaLeaf.x * 19.19 + 0.271);
+    if (uvaCloseCard > uvaCloseFade) discard;
   }
 }
 `;
@@ -92,7 +93,9 @@ export function applyLeafCanopyMaterial(material: THREE.MeshLambertMaterial): vo
         "#define LAMBERT",
         `#define LAMBERT
         attribute vec4 aLeaf;
+        attribute vec4 aLeafCenter;
         varying vec4 vUvaLeaf;
+        varying vec4 vUvaLeafCenter;
         uniform float uvaVegetationTime;
         uniform float uvaWindStrength;
         uniform float uvaFlutterStrength;
@@ -108,6 +111,14 @@ export function applyLeafCanopyMaterial(material: THREE.MeshLambertMaterial): vo
         "#include <begin_vertex>",
         `#include <begin_vertex>
         vUvaLeaf = aLeaf;
+        vec4 uvaLeafCenterWorld = vec4(aLeafCenter.xyz, 1.0);
+        float uvaLeafCenterRadius = aLeafCenter.w;
+        #ifdef USE_INSTANCING
+        uvaLeafCenterWorld = instanceMatrix * uvaLeafCenterWorld;
+        uvaLeafCenterRadius *= max(length(instanceMatrix[0].xyz), max(length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz)));
+        #endif
+        uvaLeafCenterWorld = modelMatrix * uvaLeafCenterWorld;
+        vUvaLeafCenter = vec4(uvaLeafCenterWorld.xyz, uvaLeafCenterRadius);
         #ifdef USE_INSTANCING
         {
           vec2 uvaTreePosition = instanceMatrix[3].xz;
@@ -148,6 +159,7 @@ export function applyLeafCanopyMaterial(material: THREE.MeshLambertMaterial): vo
       "#define LAMBERT",
       `#define LAMBERT
       varying vec4 vUvaLeaf;
+      varying vec4 vUvaLeafCenter;
       uniform float uvaLeafThinStart;
       uniform float uvaLeafThinEnd;
       uniform float uvaLeafCloseStart;
@@ -159,5 +171,5 @@ export function applyLeafCanopyMaterial(material: THREE.MeshLambertMaterial): vo
       shader.fragmentShader = shader.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>${LEAF_FRAGMENT_LOD}`);
     }
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-leaf-canopy-instanced-v1`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-leaf-canopy-instanced-v2`;
 }

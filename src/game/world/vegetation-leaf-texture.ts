@@ -24,8 +24,8 @@ function leafShapes(seed: number): LeafShape[] {
   const branches = 7;
   for (let branch = 0; branch < branches; branch += 1) {
     const branchT = branch / (branches - 1);
-    const centerY = 0.18 + branchT * 0.58;
-    const spread = 0.16 + branchT * 0.18;
+    const centerY = 0.19 + branchT * 0.55;
+    const spread = 0.2 + branchT * 0.15;
     for (const side of [-1, 1]) {
       const angle = side * (0.64 + branchT * 0.24) + (rng() - 0.5) * 0.22;
       const reach = spread * (0.72 + rng() * 0.34);
@@ -33,8 +33,8 @@ function leafShapes(seed: number): LeafShape[] {
         x: 0.5 + Math.sin(angle) * reach,
         y: centerY + Math.cos(angle) * reach * 0.34,
         angle: -angle + (rng() - 0.5) * 0.28,
-        length: 0.215 + rng() * 0.075,
-        width: 0.095 + rng() * 0.035,
+        length: 0.205 + rng() * 0.065,
+        width: 0.112 + rng() * 0.038,
         tone: 0.42 + rng() * 0.5,
         vein: rng(),
       });
@@ -45,24 +45,36 @@ function leafShapes(seed: number): LeafShape[] {
     const radius = terminal === 0 ? 0 : 0.055 + rng() * 0.07;
     shapes.push({
       x: 0.5 + Math.cos(angle) * radius,
-      y: 0.78 + Math.sin(angle) * radius * 0.7,
+      y: 0.73 + Math.sin(angle) * radius * 0.7,
       angle: angle - Math.PI / 2 + (rng() - 0.5) * 0.3,
-      length: 0.225 + rng() * 0.065,
-      width: 0.098 + rng() * 0.03,
+      length: 0.215 + rng() * 0.06,
+      width: 0.11 + rng() * 0.032,
       tone: 0.58 + rng() * 0.38,
       vein: rng(),
     });
   }
-  for (let inner = 0; inner < 24; inner += 1) {
+  for (let inner = 0; inner < 34; inner += 1) {
     const angle = rng() * Math.PI * 2;
-    const radius = Math.sqrt(rng()) * 0.36;
+    const radius = Math.sqrt(rng()) * 0.34;
     shapes.push({
       x: 0.5 + Math.cos(angle) * radius * 0.9,
-      y: 0.5 + Math.sin(angle) * radius * 0.98,
+      y: 0.53 + Math.sin(angle) * radius * 0.88,
       angle: rng() * Math.PI * 2,
-      length: 0.205 + rng() * 0.075,
-      width: 0.105 + rng() * 0.038,
+      length: 0.2 + rng() * 0.065,
+      width: 0.115 + rng() * 0.04,
       tone: 0.46 + rng() * 0.46,
+      vein: rng(),
+    });
+  }
+  for (let skirt = 0; skirt < 6; skirt += 1) {
+    const skirtT = skirt / 5;
+    shapes.push({
+      x: 0.36 + skirtT * 0.28 + (rng() - 0.5) * 0.035,
+      y: 0.17 + rng() * 0.055,
+      angle: (skirtT - 0.5) * 1.1 + (rng() - 0.5) * 0.36,
+      length: 0.19 + rng() * 0.055,
+      width: 0.112 + rng() * 0.034,
+      tone: 0.48 + rng() * 0.36,
       vein: rng(),
     });
   }
@@ -103,7 +115,7 @@ export function createLeafClusterTexture(seed = 0x5eed1eaf): THREE.DataTexture {
     for (let px = 0; px < size; px += 1) {
       const x = (px + 0.5) / size;
       const y = (py + 0.5) / size;
-      let alpha = stemCoverage(x, y) * 0.38;
+      let alpha = stemCoverage(x, y) * 0.16;
       let tone = 0.34;
       let vein = 0;
       for (const shape of shapes) {
