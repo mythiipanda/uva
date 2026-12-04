@@ -58,8 +58,8 @@ describe("hardscape scene cost", () => {
     console.info(`hardscape-scene-cost ${JSON.stringify({ baseline: withoutPaving, treatment: withPaving, delta })}`);
 
     expect(delta.triangles).toBeGreaterThan(0);
-    expect(delta.triangles).toBeLessThanOrEqual(800);
-    expect(delta.bytes).toBeLessThanOrEqual(45000);
+    expect(delta.triangles).toBeLessThanOrEqual(1600);
+    expect(delta.bytes).toBeLessThanOrEqual(70000);
     expect(delta.objects).toBe(0);
     expect(delta.materials).toBe(0);
   }, 20_000);

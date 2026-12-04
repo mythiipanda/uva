@@ -1,6 +1,7 @@
 import type { Vec2 } from "@/types/world";
 import { colorRGB, pushQuad, type GeometrySink, type SinkResolver } from "../render/merge";
 import { valueNoise2 } from "./geo";
+import { pushTerrainConformingHorizontalTriangle, type TerrainConformance } from "./terrain-conformance";
 
 interface SegmentFrame {
   dx: number;
@@ -119,8 +120,17 @@ function pushHorizontalTri(
   at = 1,
   bt = 1,
   ct = 1,
+  terrainConformance?: TerrainConformance,
 ): void {
   const crossY = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+  if (terrainConformance) {
+    const av = { x: ax, z: az, r: r * at, g: g * at, b: b * at };
+    const bv = { x: bx, z: bz, r: r * bt, g: g * bt, b: b * bt };
+    const cv = { x: cx, z: cz, r: r * ct, g: g * ct, b: b * ct };
+    if (crossY >= 0) pushTerrainConformingHorizontalTriangle(sink, av, bv, cv, y, terrainConformance);
+    else pushTerrainConformingHorizontalTriangle(sink, av, cv, bv, y, terrainConformance);
+    return;
+  }
   sink.normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
   if (crossY >= 0) {
     sink.positions.push(ax, y, az, bx, y, bz, cx, y, cz);
@@ -150,9 +160,10 @@ function pushHorizontalQuad(
   bt = 1,
   ct = 1,
   dt = 1,
+  terrainConformance?: TerrainConformance,
 ): void {
-  pushHorizontalTri(sink, ax, az, bx, bz, cx, cz, y, r, g, b, at, bt, ct);
-  pushHorizontalTri(sink, ax, az, cx, cz, dx, dz, y, r, g, b, at, ct, dt);
+  pushHorizontalTri(sink, ax, az, bx, bz, cx, cz, y, r, g, b, at, bt, ct, terrainConformance);
+  pushHorizontalTri(sink, ax, az, cx, cz, dx, dz, y, r, g, b, at, ct, dt, terrainConformance);
 }
 
 export function pushFlatRibbon(
@@ -173,6 +184,7 @@ export function pushFlatRibbonTo(
   sinkFor: SinkResolver,
   tintSeed = 0,
   tintScale = 1,
+  terrainConformance?: TerrainConformance,
 ): void {
   const line = cleanPolyline(points);
   if (line.length < 2 || width <= 0) return;
@@ -216,6 +228,7 @@ export function pushFlatRibbonTo(
       leftTints[i + 1]!,
       rightTints[i + 1]!,
       rightTints[i]!,
+      terrainConformance,
     );
   }
 }
@@ -230,6 +243,7 @@ export function pushDashedRibbonTo(
   gapLength: number,
   lateralOffset = 0,
   endMargin = 0,
+  terrainConformance?: TerrainConformance,
 ): void {
   const line = cleanPolyline(points);
   if (line.length < 2 || width <= 0 || dashLength <= 0 || gapLength < 0) return;
@@ -275,6 +289,8 @@ export function pushDashedRibbonTo(
           cx0 - frame.nx * half, cz0 - frame.nz * half,
           y,
           r, g, b,
+          1, 1, 1, 1,
+          terrainConformance,
         );
       }
       position += take;

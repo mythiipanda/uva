@@ -127,7 +127,7 @@ describe("environment detail systems", () => {
         circulation: { feature: "road", surface: "asphalt" },
       },
     ]);
-    for (const expected of [0.048, 0.063, 0.078, 0.082, 0.093]) {
+    for (const expected of [0.048, 0.063, 0.078, 0.09, 0.093]) {
       expect(constructed.has(expected)).toBe(true);
     }
     for (const unexpected of [0.031, 0.041]) {

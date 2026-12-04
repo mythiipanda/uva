@@ -17,11 +17,12 @@ import {
 import type { SinkResolver } from "../render/merge";
 import { appendRingCrossings, majorAxis, pointInPolygon } from "./geo";
 import { pushDashedRibbonTo, pushFlatRibbonTo } from "./ribbons";
+import type { TerrainConformance } from "./terrain-conformance";
 
 export const CROSSWALK_PAINT = 0xd9d4c7;
 export const CROSSING_PLATE_Y = 0.1;
 export const CROSSING_STRIPE_Y = 0.116;
-export const PATH_SURFACE_JOINT_Y = 0.082;
+export const PATH_SURFACE_JOINT_Y = 0.09;
 
 const ASPHALT_PATH = 0x555b61;
 const CONCRETE_ROAD = 0x70736e;
@@ -30,7 +31,7 @@ const UNPAVED_PATH = 0x807359;
 const CONTROL_JOINT = 0x716e66;
 
 export const PLAZA_PAVING_JOINT = CONTROL_JOINT;
-export const PLAZA_PAVING_JOINT_LIFT = 0.022;
+export const PLAZA_PAVING_JOINT_LIFT = 0.025;
 const PLAZA_PAVING_SPACING = 1.8;
 const PLAZA_PAVING_WIDTH = 0.032;
 const PLAZA_PAVING_INSET = 0.3;
@@ -118,6 +119,7 @@ export function pushPathSurfaceJointsTo(
   width: number,
   spec: PathJointSpec,
   sinkFor: SinkResolver,
+  terrainConformance?: TerrainConformance,
 ): number {
   if (points.length < 2 || width < 1.1 || spec.spacing <= 0) return 0;
   const cumulative = [0];
@@ -153,6 +155,9 @@ export function pushPathSurfaceJointsTo(
       PATH_SURFACE_JOINT_Y,
       spec.hex,
       sinkFor,
+      0,
+      1,
+      terrainConformance,
     );
     count += 1;
   }
@@ -211,6 +216,7 @@ export function pushPlazaPavingJointsTo(
   holes: readonly Vec2[][],
   y: number,
   sinkFor: SinkResolver,
+  terrainConformance?: TerrainConformance,
 ): number {
   if (outline.length < 3) return 0;
   const axis = majorAxis(outline);
@@ -252,7 +258,7 @@ export function pushPlazaPavingJointsTo(
         const p1 = s0 + (runLength * (piece + 1)) / pieces;
         const q0 = direction === "u" ? uvToWorld(p0, fixed) : uvToWorld(fixed, p0);
         const q1 = direction === "u" ? uvToWorld(p1, fixed) : uvToWorld(fixed, p1);
-        pushFlatRibbonTo([q0, q1], PLAZA_PAVING_WIDTH, y, PLAZA_PAVING_JOINT, sinkFor);
+        pushFlatRibbonTo([q0, q1], PLAZA_PAVING_WIDTH, y, PLAZA_PAVING_JOINT, sinkFor, 0, 1, terrainConformance);
         triangles += 2;
       }
     }
@@ -342,9 +348,10 @@ export function pushPedestrianCrossingTo(
   detailed: boolean,
   sinkFor: SinkResolver,
   tintSeed = 0,
+  terrainConformance?: TerrainConformance,
 ): void {
   if (points.length < 2 || width <= 0) return;
-  pushFlatRibbonTo(points, width, CROSSING_PLATE_Y, crossingPlateColor(surface), sinkFor, tintSeed);
+  pushFlatRibbonTo(points, width, CROSSING_PLATE_Y, crossingPlateColor(surface), sinkFor, tintSeed, 1, terrainConformance);
   if (!detailed) return;
   const length = polylineLength(points);
   if (length < 2.4) return;
@@ -354,12 +361,12 @@ export function pushPedestrianCrossingTo(
   const lateralOffset = width / 2 - inset - stripeWidth / 2;
   const endMargin = Math.min(0.16, length * 0.08);
   for (const side of [-1, 1] as const) {
-    pushDashedRibbonTo(points, stripeWidth, CROSSING_STRIPE_Y, CROSSWALK_PAINT, sinkFor, length, 0, lateralOffset * side, endMargin);
+    pushDashedRibbonTo(points, stripeWidth, CROSSING_STRIPE_Y, CROSSWALK_PAINT, sinkFor, length, 0, lateralOffset * side, endMargin, terrainConformance);
   }
 
   const barDepth = Math.min(0.22, Math.max(0.14, length * 0.035));
   for (const end of ["start", "end"] as const) {
     const bar = endBarPoints(points, width, barDepth, end);
-    if (bar) pushFlatRibbonTo(bar, barDepth, CROSSING_STRIPE_Y, CROSSWALK_PAINT, sinkFor);
+    if (bar) pushFlatRibbonTo(bar, barDepth, CROSSING_STRIPE_Y, CROSSWALK_PAINT, sinkFor, 0, 1, terrainConformance);
   }
 }

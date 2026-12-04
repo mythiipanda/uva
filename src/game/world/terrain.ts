@@ -46,6 +46,7 @@ import { collectMeasuredStairRuns, pushMeasuredStairRun } from "./steps";
 import { collectStructuredCrossings, pushStructuredCrossing } from "./structured-crossings";
 import { createBlendedInnerGrid, createTerrainSampler, type TerrainSampler } from "./terrain-sampler";
 import { createTerrainHeightReader } from "./terrain-height-storage";
+import { createTerrainConformance, pushTerrainConformingHorizontalTriangle, type TerrainConformance } from "./terrain-conformance";
 
 const AREA_COLORS: Record<WorldArea["kind"], number> = {
   grass: GRASS,
@@ -138,6 +139,7 @@ function pushCapTriangle(
   g: number,
   bl: number,
   tint: ((x: number, z: number) => CapTint) | undefined,
+  terrainConformance?: TerrainConformance,
 ): void {
   const abx = b[0] - a[0];
   const abz = b[1] - a[1];
@@ -150,6 +152,17 @@ function pushCapTriangle(
   const ta = tint ? tint(a[0], a[1]) : UNIT_TINT;
   const t1 = tint ? tint(p1[0], p1[1]) : UNIT_TINT;
   const t2 = tint ? tint(p2[0], p2[1]) : UNIT_TINT;
+  if (terrainConformance) {
+    pushTerrainConformingHorizontalTriangle(
+      sink,
+      { x: a[0], z: a[1], r: r * ta[0], g: g * ta[1], b: bl * ta[2] },
+      { x: p1[0], z: p1[1], r: r * t1[0], g: g * t1[1], b: bl * t1[2] },
+      { x: p2[0], z: p2[1], r: r * t2[0], g: g * t2[1], b: bl * t2[2] },
+      y,
+      terrainConformance,
+    );
+    return;
+  }
   sink.positions.push(a[0], y, a[1], p1[0], y, p1[1], p2[0], y, p2[1]);
   sink.normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
   sink.colors.push(
@@ -173,27 +186,28 @@ function subdivideCapTriangle(
   maxEdge: number,
   maxDepth: number,
   depth: number,
+  terrainConformance?: TerrainConformance,
 ): void {
   const ab = Math.hypot(b[0] - a[0], b[1] - a[1]);
   const bc = Math.hypot(c[0] - b[0], c[1] - b[1]);
   const ca = Math.hypot(a[0] - c[0], a[1] - c[1]);
   const longest = Math.max(ab, bc, ca);
   if (longest <= maxEdge || depth >= maxDepth) {
-    pushCapTriangle(sink, a, b, c, y, r, g, bl, tint);
+    pushCapTriangle(sink, a, b, c, y, r, g, bl, tint, terrainConformance);
     return;
   }
   if (ab >= bc && ab >= ca) {
     const mid: CapVertex = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    subdivideCapTriangle(sink, a, mid, c, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1);
-    subdivideCapTriangle(sink, mid, b, c, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1);
+    subdivideCapTriangle(sink, a, mid, c, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1, terrainConformance);
+    subdivideCapTriangle(sink, mid, b, c, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1, terrainConformance);
   } else if (bc >= ca) {
     const mid: CapVertex = [(b[0] + c[0]) / 2, (b[1] + c[1]) / 2];
-    subdivideCapTriangle(sink, a, b, mid, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1);
-    subdivideCapTriangle(sink, a, mid, c, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1);
+    subdivideCapTriangle(sink, a, b, mid, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1, terrainConformance);
+    subdivideCapTriangle(sink, a, mid, c, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1, terrainConformance);
   } else {
     const mid: CapVertex = [(c[0] + a[0]) / 2, (c[1] + a[1]) / 2];
-    subdivideCapTriangle(sink, a, b, mid, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1);
-    subdivideCapTriangle(sink, mid, b, c, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1);
+    subdivideCapTriangle(sink, a, b, mid, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1, terrainConformance);
+    subdivideCapTriangle(sink, mid, b, c, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1, terrainConformance);
   }
 }
 
@@ -227,6 +241,7 @@ function pushShadedPolygonCapTo(
   tint?: (cx: number, cz: number) => CapTint,
   maxEdge = 24,
   maxDepth = 7,
+  terrainConformance?: TerrainConformance,
 ): void {
   const outer = ensureCCW(outline);
   const flat: number[] = [];
@@ -250,7 +265,7 @@ function pushShadedPolygonCapTo(
     const c: CapVertex = [flat[ic]!, flat[ic + 1]!];
     const cx = (a[0] + b[0] + c[0]) / 3;
     const cz = (a[1] + b[1] + c[1]) / 3;
-    subdivideCapTriangle(sinkFor(cx, cz), a, b, c, y, r, g, bl, tint, maxEdge, maxDepth, 0);
+    subdivideCapTriangle(sinkFor(cx, cz), a, b, c, y, r, g, bl, tint, maxEdge, maxDepth, 0, terrainConformance);
   }
 }
 
@@ -363,6 +378,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   const group = new THREE.Group();
   group.name = "terrain";
   const terrain = sampler ?? createTerrainSampler(world.terrain);
+  const terrainConformance = createTerrainConformance(terrain);
 
   buildBaseGround(world, group, materials, terrain);
   const heightfield = buildHeightfieldTerrain(world, group, materials, terrain, options.initialDistanceScale ?? 1);
@@ -465,6 +481,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     const outline = simplifyRing(area.outline, 0.4);
     const holes = area.holes?.map((hole) => simplifyRing(hole, 0.4));
     const designedLawn = lawnPanels?.areaId === area.id;
+    const centralArea = centralGroundsArea(area);
     if (!usesHeightfieldCoverColor(area, heightfield !== null, lawnPanels?.areaId ?? null)) {
       pushShadedPolygonCapTo(
         outline,
@@ -475,6 +492,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
         areaTint(area, designedLawn ? lawnPanels : null, outline, holes),
         designedLawn ? 3.8 : capDetailSize(area.kind),
         designedLawn ? 9 : 7,
+        (area.kind === "plaza" || area.kind === "parking" || area.kind === "construction") && centralArea ? terrainConformance : undefined,
       );
     }
     if (area.kind === "water") {
@@ -482,9 +500,9 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
       pushFlatRibbonTo(shoreline, 0.34, SURFACE_Y.shore, WATER_SHORE, solidSink, (hashString(area.id) % 389) + 1);
     } else if (area.kind === "plaza") {
       const perimeter = densifyPolyline([...outline, outline[0]!], terrain);
-      pushFlatRibbonTo(perimeter, 0.24, y + 0.018, PATH_EDGE, solidSink, (hashString(area.id) % 457) + 1);
-      if (options.plazaPaving !== false && centralGroundsArea(area) && ringArea(outline) >= 24) {
-        pushPlazaPavingJointsTo(outline, holes ?? [], y + PLAZA_PAVING_JOINT_LIFT, solidSink);
+      pushFlatRibbonTo(perimeter, 0.24, y + 0.018, PATH_EDGE, solidSink, (hashString(area.id) % 457) + 1, 1, centralArea ? terrainConformance : undefined);
+      if (options.plazaPaving !== false && centralArea && ringArea(outline) >= 24) {
+        pushPlazaPavingJointsTo(outline, holes ?? [], y + PLAZA_PAVING_JOINT_LIFT, solidSink, terrainConformance);
       }
     }
   }
@@ -531,9 +549,9 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
       } else if (curb && constructedEdge) {
         pushFlatRibbonTo(points, line.width + 0.56, SURFACE_Y.roadBed, CONCRETE, solidSink, tintSeed + 11);
       }
-      pushFlatRibbonTo(points, line.width, SURFACE_Y.road, roadSurfaceColor(line), solidSink, tintSeed);
+      pushFlatRibbonTo(points, line.width, SURFACE_Y.road, roadSurfaceColor(line), solidSink, tintSeed, 1, centralEdge ? terrainConformance : undefined);
       if (named && line.width >= 8) {
-        pushDashedRibbonTo(points, 0.14, SURFACE_Y.roadPaint, ROAD_MARKING, solidSink, 3, 9, 0, 2.2);
+        pushDashedRibbonTo(points, 0.14, SURFACE_Y.roadPaint, ROAD_MARKING, solidSink, 3, 9, 0, 2.2, centralEdge ? terrainConformance : undefined);
       }
       continue;
     }
@@ -543,7 +561,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     const centralLawn = axis && isCentralLawnPath(line, axis);
     if (line.circulation?.feature === "crossing") {
       for (const run of runs) {
-        pushPedestrianCrossingTo(run, line.width, line.circulation.surface, centralEdge, solidSink, tintSeed);
+        pushPedestrianCrossingTo(run, line.width, line.circulation.surface, centralEdge, solidSink, tintSeed, centralEdge ? terrainConformance : undefined);
       }
       continue;
     }
@@ -560,9 +578,9 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
       if (line.width >= 1.8) {
         pushFlatRibbonTo(run, line.width + (centralLawn ? 0.3 : 0.34), SURFACE_Y.pathBed, edgeColor, solidSink, tintSeed + 17);
       }
-      pushFlatRibbonTo(run, line.width, SURFACE_Y.path, surfaceColor, solidSink, tintSeed);
+      pushFlatRibbonTo(run, line.width, SURFACE_Y.path, surfaceColor, solidSink, tintSeed, 1, centralEdge ? terrainConformance : undefined);
       if (jointSpec) {
-        pushPathSurfaceJointsTo(run, line.width, jointSpec, solidSink);
+        pushPathSurfaceJointsTo(run, line.width, jointSpec, solidSink, terrainConformance);
       }
     }
   }
