@@ -90,7 +90,7 @@ function shapeCoverage(shape: LeafShape, x: number, y: number): { coverage: numb
   const ly = dx * sa + dy * ca;
   const halfLength = shape.length * 0.5;
   const halfWidth = shape.width * 0.5;
-  const taperedWidth = halfWidth * (0.7 + 0.3 * Math.max(0, 1 - Math.abs(lx) / Math.max(halfLength, 0.0001)));
+  const taperedWidth = halfWidth * 1.08 * (0.7 + 0.3 * Math.max(0, 1 - Math.abs(lx) / Math.max(halfLength, 0.0001)));
   const ellipse = (lx / halfLength) ** 2 + (ly / Math.max(0.0001, taperedWidth)) ** 2;
   const coverage = 1 - smoothstep(0.72, 1, ellipse);
   const vein = coverage * (1 - smoothstep(0.018, 0.055, Math.abs(ly))) * smoothstep(-halfLength * 0.82, -halfLength * 0.2, lx);

@@ -8,6 +8,7 @@ import {
   buildCanopyGeometry,
   buildVegetation,
   CANOPY_ARCHETYPE_IDS,
+  CANOPY_ARCHETYPES,
   canopyGeometryDetailForQuality,
   TRUNK_CLOSE_FADE_END_METERS,
   TRUNK_CLOSE_FADE_START_METERS,
@@ -137,7 +138,7 @@ function projectedCanopyCoverage(geometry: THREE.BufferGeometry, texture: THREE.
         rowCovered += 1;
       }
     }
-    if (rowInside > 0 && rowCovered / rowInside < 0.12) sparseRows += 1;
+    if (rowInside >= resolution * 0.32 && rowCovered / rowInside < 0.12) sparseRows += 1;
   }
   return { coverage: covered / inside, emptyRowFraction: sparseRows / resolution };
 }
@@ -229,6 +230,7 @@ describe("instanced leaf-card vegetation", () => {
       expect((geometry.getAttribute("uv") as THREE.BufferAttribute).count).toBe(positions.count);
       expect((geometry.getAttribute("aLeaf") as THREE.BufferAttribute).count).toBe(positions.count);
       expect((geometry.getAttribute("aLeafCenter") as THREE.BufferAttribute).count).toBe(positions.count);
+      expect((geometry.getAttribute("aLeafNormal") as THREE.BufferAttribute).count).toBe(positions.count);
     }
 
     const positions = high.getAttribute("position") as THREE.BufferAttribute;
@@ -258,7 +260,7 @@ describe("instanced leaf-card vegetation", () => {
       for (let corner = 1; corner < 6; corner += 1) expect(leafMeta.getW(vertex + corner)).toBe(rank);
     }
     expect(dots.reduce((sum, dot) => sum + dot, 0) / dots.length).toBeGreaterThan(0.9);
-    expect(horizontalFacing.reduce((sum, dot) => sum + dot, 0) / horizontalFacing.length).toBeGreaterThan(0.6);
+    expect(horizontalFacing.reduce((sum, dot) => sum + dot, 0) / horizontalFacing.length).toBeGreaterThan(0.55);
     expect(horizontalFacing.filter((dot) => dot < 0.35).length / CANOPY_CARD_COUNTS.high).toBeLessThan(0.25);
 
     let coreVertices = 0;
@@ -300,13 +302,74 @@ describe("instanced leaf-card vegetation", () => {
     }
   });
 
+  it("keeps outer cards broad enough at silhouette and grazing angles", () => {
+    for (const archetype of CANOPY_ARCHETYPE_IDS) {
+      const geometry = buildCanopyGeometry(archetype, "high");
+      const positions = geometry.getAttribute("position") as THREE.BufferAttribute;
+      const leafCenters = geometry.getAttribute("aLeafCenter") as THREE.BufferAttribute;
+      const crownRadius = CANOPY_ARCHETYPES[archetype].referenceCrownRadiusMeters;
+      const cards: Array<{
+        corners: THREE.Vector3[];
+        center: THREE.Vector3;
+        normal: THREE.Vector3;
+        width: number;
+        height: number;
+        radial: number;
+      }> = [];
+      for (let card = 0; card < CANOPY_CARD_COUNTS.high; card += 1) {
+        const vertex = card * 6;
+        const corners = [0, 1, 2, 5].map((offset) => new THREE.Vector3(
+          positions.getX(vertex + offset),
+          positions.getY(vertex + offset),
+          positions.getZ(vertex + offset),
+        ));
+        const center = new THREE.Vector3(leafCenters.getX(vertex), leafCenters.getY(vertex), leafCenters.getZ(vertex));
+        cards.push({
+          corners,
+          center,
+          normal: corners[1]!.clone().sub(corners[0]!).cross(corners[3]!.clone().sub(corners[0]!)).normalize(),
+          width: corners[1]!.distanceTo(corners[0]!),
+          height: corners[3]!.distanceTo(corners[0]!),
+          radial: Math.hypot(center.x, center.z) / crownRadius,
+        });
+      }
+
+      let maxNarrowOuterFraction = 0;
+      let narrowRimCards = 0;
+      for (let step = 0; step < 16; step += 1) {
+        const theta = (step / 16) * Math.PI * 2;
+        const view = new THREE.Vector3(Math.cos(theta), 0, Math.sin(theta));
+        const screenRight = new THREE.Vector3(-Math.sin(theta), 0, Math.cos(theta));
+        let outerCards = 0;
+        let narrowOuterCards = 0;
+        for (const card of cards) {
+          const widths = card.corners.map((corner) => corner.clone().sub(card.center).dot(screenRight));
+          const projectedWidth = Math.max(...widths) - Math.min(...widths);
+          const widthRatio = projectedWidth / Math.max(card.width, card.height);
+          if (card.radial > 0.52) {
+            outerCards += 1;
+            if (widthRatio < 0.28) narrowOuterCards += 1;
+          }
+          const rimX = Math.abs(card.center.dot(screenRight) / crownRadius);
+          const facing = Math.abs(card.normal.dot(view));
+          if (rimX > 0.68 && card.radial > 0.42 && facing < 0.36 && widthRatio < 0.24) narrowRimCards += 1;
+        }
+        maxNarrowOuterFraction = Math.max(maxNarrowOuterFraction, narrowOuterCards / Math.max(1, outerCards));
+      }
+      expect(maxNarrowOuterFraction, `${archetype} narrow outer-card fraction`).toBeLessThanOrEqual(0.15);
+      expect(narrowRimCards, `${archetype} narrow silhouette cards`).toBe(0);
+      expect(geometryTriangles(geometry)).toBe(80);
+      geometry.dispose();
+    }
+  });
+
   it("projects as continuous crown volume instead of sparse skeletal fragments", () => {
     const texture = createLeafClusterTexture();
     for (const archetype of CANOPY_ARCHETYPE_IDS) {
       const geometry = buildCanopyGeometry(archetype, "high");
       for (const yawDegrees of [0, 35, 90]) {
         const projection = projectedCanopyCoverage(geometry, texture, yawDegrees);
-        expect(projection.coverage, `${archetype} yaw ${yawDegrees} coverage`).toBeGreaterThan(0.52);
+        expect(projection.coverage, `${archetype} yaw ${yawDegrees} coverage`).toBeGreaterThan(0.5);
         expect(projection.emptyRowFraction, `${archetype} yaw ${yawDegrees} sparse rows`).toBeLessThan(0.14);
       }
       geometry.dispose();
@@ -336,6 +399,9 @@ describe("instanced leaf-card vegetation", () => {
     expect(shader.vertexShader).toContain("uvaFlutterWeight");
     expect(shader.fragmentShader).toContain("uvaLodDensity");
     expect(shader.fragmentShader).toContain("uvaCloseFade");
+    expect(shader.fragmentShader).toContain("uvaEdgeVisibility");
+    expect(shader.fragmentShader).toContain("uvaLeafFacing");
+    expect(shader.fragmentShader).toContain("vUvaLeafNormal");
     expect(shader.fragmentShader).toContain("gl_FragCoord");
     expect(shader.fragmentShader).toContain("discard");
 

@@ -69,6 +69,15 @@ const LEAF_FRAGMENT_LOD = /* glsl */ `
     float uvaCloseCard = fract(vUvaLeaf.x * 19.19 + 0.271);
     if (uvaCloseCard > uvaCloseFade) discard;
   }
+  if (vUvaLeaf.x >= 0.0 && vUvaLeaf.z > 0.46) {
+    float uvaLeafFacing = abs(dot(normalize(vUvaLeafNormal), normalize(vViewPosition)));
+    float uvaOuterLeaf = smoothstep(0.46, 0.72, vUvaLeaf.z);
+    float uvaEdgeVisibility = mix(1.0, smoothstep(0.09, 0.24, uvaLeafFacing), uvaOuterLeaf);
+    if (uvaEdgeVisibility < 0.999) {
+      float uvaEdgeCard = fract(vUvaLeaf.x * 13.73 + 0.419);
+      if (uvaEdgeCard > uvaEdgeVisibility) discard;
+    }
+  }
 }
 `;
 
@@ -94,8 +103,10 @@ export function applyLeafCanopyMaterial(material: THREE.MeshLambertMaterial): vo
         `#define LAMBERT
         attribute vec4 aLeaf;
         attribute vec4 aLeafCenter;
+        attribute vec3 aLeafNormal;
         varying vec4 vUvaLeaf;
         varying vec4 vUvaLeafCenter;
+        varying vec3 vUvaLeafNormal;
         uniform float uvaVegetationTime;
         uniform float uvaWindStrength;
         uniform float uvaFlutterStrength;
@@ -111,6 +122,19 @@ export function applyLeafCanopyMaterial(material: THREE.MeshLambertMaterial): vo
         "#include <begin_vertex>",
         `#include <begin_vertex>
         vUvaLeaf = aLeaf;
+        vec3 uvaLeafNormal = aLeafNormal;
+        #ifdef USE_INSTANCING
+        {
+          mat3 uvaLeafInstanceNormalMatrix = mat3(instanceMatrix);
+          uvaLeafNormal /= vec3(
+            dot(uvaLeafInstanceNormalMatrix[0], uvaLeafInstanceNormalMatrix[0]),
+            dot(uvaLeafInstanceNormalMatrix[1], uvaLeafInstanceNormalMatrix[1]),
+            dot(uvaLeafInstanceNormalMatrix[2], uvaLeafInstanceNormalMatrix[2])
+          );
+          uvaLeafNormal = uvaLeafInstanceNormalMatrix * uvaLeafNormal;
+        }
+        #endif
+        vUvaLeafNormal = normalize(normalMatrix * uvaLeafNormal);
         vec4 uvaLeafCenterWorld = vec4(aLeafCenter.xyz, 1.0);
         float uvaLeafCenterRadius = aLeafCenter.w;
         #ifdef USE_INSTANCING
@@ -160,6 +184,7 @@ export function applyLeafCanopyMaterial(material: THREE.MeshLambertMaterial): vo
       `#define LAMBERT
       varying vec4 vUvaLeaf;
       varying vec4 vUvaLeafCenter;
+      varying vec3 vUvaLeafNormal;
       uniform float uvaLeafThinStart;
       uniform float uvaLeafThinEnd;
       uniform float uvaLeafCloseStart;
