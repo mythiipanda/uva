@@ -36,7 +36,24 @@ const DEFAULT_PROBES = Object.freeze([
     yaw: 2.8,
     pitch: -0.16,
   },
+  {
+    id: "vegetation-close",
+    label: "Vegetation close",
+    position: { x: -38.4, y: 7, z: 235.5 },
+    target: { x: -41.9, y: 5, z: 237.9 },
+    yaw: Math.PI / 2,
+    pitch: -0.08,
+  },
 ]);
+
+const MOVING_PROBE = Object.freeze({
+  id: "moving-lawn-sprint",
+  label: "Moving Lawn sprint",
+  position: { x: 0, y: 7, z: -48 },
+  target: { x: 0, y: 4, z: -110 },
+  yaw: 0,
+  pitch: -0.06,
+});
 
 function usage() {
   return [
@@ -45,6 +62,8 @@ function usage() {
     "  --warmup-ms=<ms>       Scene warmup duration, default 2500",
     "  --sample-ms=<ms>       Frame sampling duration per probe, default 1800",
     "  --settle-ms=<ms>       Settle duration after each viewpoint, default 350",
+    "  --movement-ms=<ms>     Moving-camera frame sampling duration, default 6000",
+    "  --quality=<auto|high>  Quality preference seeded before app boot, default auto",
     "  --viewport=<WxH>       Browser viewport, default 1280x720",
     "  --headless=<boolean>   Launch Chromium headless, default true",
     "  --timeout-ms=<ms>      Navigation and selector timeout, default 15000",
@@ -75,6 +94,8 @@ function parseArgs(argv) {
     warmupMs: 2500,
     sampleMs: 1800,
     settleMs: 350,
+    movementMs: 6000,
+    quality: "auto",
     width: 1280,
     height: 720,
     headless: true,
@@ -97,8 +118,12 @@ function parseArgs(argv) {
     else if (name === "warmup-ms") options.warmupMs = positiveInteger(value, name);
     else if (name === "sample-ms") options.sampleMs = positiveInteger(value, name);
     else if (name === "settle-ms") options.settleMs = positiveInteger(value, name);
+    else if (name === "movement-ms") options.movementMs = positiveInteger(value, name);
     else if (name === "timeout-ms") options.timeoutMs = positiveInteger(value, name);
-    else if (name === "headless") {
+    else if (name === "quality") {
+      if (value !== "auto" && value !== "high") throw new Error(`quality must be auto or high, got ${value}`);
+      options.quality = value;
+    } else if (name === "headless") {
       if (value !== "true" && value !== "false") throw new Error(`headless must be true or false, got ${value}`);
       options.headless = value === "true";
     } else if (name === "viewport") {
@@ -162,8 +187,58 @@ function summarizeLongTasks(tasks) {
   };
 }
 
-async function installProbeState(context) {
-  await context.addInitScript(() => {
+async function installProbeState(context, qualityPreference) {
+  await context.addInitScript((quality) => {
+    try {
+      globalThis.localStorage?.setItem("uva-simulator:interface", JSON.stringify({
+        version: 2,
+        state: {
+          settings: {
+            qualityPreference: quality,
+            season: "autumn",
+            timeOfDay: "day",
+            sound: false,
+            reducedMotion: true,
+            firstPerson: true,
+          },
+          customization: {
+            displayName: "Perf",
+            skinTone: "#C68642",
+            shirtColor: "#E57200",
+            pantsColor: "#232D4B",
+            hat: "cap",
+          },
+          discoveredLandmarks: [],
+          foundMarks: [],
+        },
+      }));
+      globalThis.localStorage?.setItem("uva-simulator:save", JSON.stringify({
+        version: 4,
+        savedAt: new Date(0).toISOString(),
+        progress: {
+          discoveredLandmarks: [],
+          foundSevenMarks: [],
+          unlockedGlide: false,
+          unlockedFoamSaber: false,
+          bestTimesMs: {},
+          betaBridgePaintIndex: 0,
+        },
+        gameplay: {
+          sevenAwakened: false,
+          bucketCompleted: [],
+          paintsApplied: 0,
+          saberTags: 0,
+          saberComboBest: 0,
+          emotesUsed: [],
+          runsCompleted: [],
+          eventsAttended: [],
+          echoesFound: [],
+          traditionsHonored: [],
+          hecklersRepelled: 0,
+        },
+      }));
+    } catch {
+    }
     const state = {
       longTasks: [],
       observerError: null,
@@ -298,7 +373,7 @@ async function installProbeState(context) {
     } catch (error) {
       state.render.instrumentationError = error instanceof Error ? error.message : String(error);
     }
-  });
+  }, qualityPreference);
 }
 
 async function sampleFrames(page, durationMs) {
@@ -345,7 +420,7 @@ async function sampleFrames(page, durationMs) {
   };
 }
 
-async function readLongTasks(page) {
+async function readLongTasks(page, windowStartMs = null, windowEndMs = null) {
   const result = await page.evaluate(() => {
     const state = globalThis.__UVA_PERF_PROBE_STATE__;
     if (!state || !Array.isArray(state.longTasks)) return { tasks: [], observerError: "probe state is unavailable" };
@@ -358,10 +433,20 @@ async function readLongTasks(page) {
       observerError: state.observerError ?? null,
     };
   });
+  const tasks = result.tasks.filter((task) => {
+    if (!Number.isFinite(task.durationMs) || task.durationMs < 0) return false;
+    if (windowStartMs !== null && task.startTimeMs < windowStartMs) return false;
+    if (windowEndMs !== null && task.startTimeMs >= windowEndMs) return false;
+    return true;
+  });
   return {
-    ...summarizeLongTasks(result.tasks.filter((task) => Number.isFinite(task.durationMs) && task.durationMs >= 0)),
+    ...summarizeLongTasks(tasks),
     observerError: result.observerError,
   };
+}
+
+async function performanceNow(page) {
+  return await page.evaluate(() => globalThis.performance?.now() ?? 0);
 }
 
 async function applyViewpoint(page, probe) {
@@ -427,6 +512,8 @@ async function readRenderInfo(page) {
       geometries: null,
       textures: null,
       programs: null,
+      textureBytes: null,
+      shadowBytes: null,
     });
     const median = (values) => {
       if (values.length === 0) return null;
@@ -456,6 +543,8 @@ async function readRenderInfo(page) {
         geometries: null,
         textures: null,
         programs: null,
+        textureBytes: null,
+        shadowBytes: null,
       };
     };
     const instrumented = readInstrumentation();
@@ -474,11 +563,15 @@ async function readRenderInfo(page) {
           : empty("hook-missing-renderer-info", "renderer info hook missing");
       }
       const numberOrNull = (value) => (Number.isFinite(Number(value)) ? Number(value) : null);
-      const drawCalls = numberOrNull(info.drawCalls);
-      const triangles = numberOrNull(info.triangles);
-      const geometries = numberOrNull(info.geometries);
-      const textures = numberOrNull(info.textures);
-      const programs = numberOrNull(info.programs);
+      const renderSection = info.render && typeof info.render === "object" ? info.render : {};
+      const memorySection = info.memory && typeof info.memory === "object" ? info.memory : {};
+      const drawCalls = numberOrNull(info.drawCalls ?? info.calls ?? renderSection.drawCalls ?? renderSection.calls);
+      const triangles = numberOrNull(info.triangles ?? renderSection.triangles);
+      const geometries = numberOrNull(info.geometries ?? memorySection.geometries);
+      const textures = numberOrNull(info.textures ?? memorySection.textures);
+      const programs = numberOrNull(Array.isArray(info.programs) ? info.programs.length : info.programs);
+      const textureBytes = numberOrNull(info.textureBytes ?? info.textureMemoryBytes);
+      const shadowBytes = numberOrNull(info.shadowBytes ?? info.shadowMemoryBytes);
       if (drawCalls === null || triangles === null) {
         if (instrumented.available) return { ...instrumented, reason: "renderer info hook invalid; using WebGL instrumentation" };
         return {
@@ -490,6 +583,8 @@ async function readRenderInfo(page) {
           geometries,
           textures,
           programs,
+          textureBytes,
+          shadowBytes,
         };
       }
       return {
@@ -501,6 +596,8 @@ async function readRenderInfo(page) {
         geometries,
         textures,
         programs,
+        textureBytes,
+        shadowBytes,
       };
     } catch (error) {
       return instrumented.available
@@ -549,6 +646,246 @@ async function readWorldInfo(page) {
   });
 }
 
+async function readQualityStatus(page) {
+  return await page.evaluate(async () => {
+    const hook = globalThis.__UVA_PERF__ ?? globalThis.__UVA_PERF_HOOKS__;
+    if (!hook || typeof hook !== "object" || typeof hook.getQualityStatus !== "function") {
+      return { available: false, reason: "quality status hook unavailable", status: null };
+    }
+    try {
+      const status = await hook.getQualityStatus();
+      if (!status || typeof status !== "object") {
+        return { available: false, reason: "quality status hook did not return an object", status: null };
+      }
+      return { available: true, reason: null, status: { ...status } };
+    } catch (error) {
+      return {
+        available: false,
+        reason: error instanceof Error ? error.message : String(error),
+        status: null,
+      };
+    }
+  });
+}
+
+async function readPlayer(page) {
+  return await page.evaluate(async () => {
+    const hook = globalThis.__UVA_PERF__ ?? globalThis.__UVA_PERF_HOOKS__;
+    if (!hook || typeof hook !== "object" || typeof hook.getPlayer !== "function") return null;
+    try {
+      const player = await hook.getPlayer();
+      if (!player || typeof player !== "object") return null;
+      const numeric = (value) => (Number.isFinite(Number(value)) ? Number(value) : null);
+      const x = numeric(player.x);
+      const y = numeric(player.y);
+      const z = numeric(player.z);
+      const yaw = numeric(player.yaw);
+      if (x === null || y === null || z === null) return null;
+      return { x, y, z, yaw };
+    } catch {
+      return null;
+    }
+  });
+}
+
+async function readMemoryLight(page) {
+  return await page.evaluate(() => {
+    const memory = globalThis.performance ? globalThis.performance.memory : null;
+    if (!memory) {
+      return {
+        usedJSHeapSizeBytes: 0,
+        totalJSHeapSizeBytes: 0,
+        jsHeapSizeLimitBytes: null,
+        source: "unavailable",
+      };
+    }
+    return {
+      usedJSHeapSizeBytes: Number(memory.usedJSHeapSize) || 0,
+      totalJSHeapSizeBytes: Number(memory.totalJSHeapSize) || 0,
+      jsHeapSizeLimitBytes: Number(memory.jsHeapSizeLimit) || null,
+      source: "performance.memory",
+    };
+  });
+}
+
+function memoryWindow(before, after) {
+  return {
+    before,
+    after,
+    growthBytes: after.usedJSHeapSizeBytes - before.usedJSHeapSizeBytes,
+  };
+}
+
+function networkSnapshot(network) {
+  return {
+    requestCount: network.requestCount,
+    finishedCount: network.finishedCount,
+    failedCount: network.failedCount,
+    totalEncodedBytes: network.totalEncodedBytes,
+  };
+}
+
+function networkDelta(before, after) {
+  return {
+    requestCount: Math.max(0, after.requestCount - before.requestCount),
+    finishedCount: Math.max(0, after.finishedCount - before.finishedCount),
+    failedCount: Math.max(0, after.failedCount - before.failedCount),
+    totalEncodedBytes: Math.max(0, after.totalEncodedBytes - before.totalEncodedBytes),
+  };
+}
+
+function phaseConsoleSummary(consoleMessages, pageErrors, startWallMs, endWallMs) {
+  const inWindow = (entry) => entry.atWallMs >= startWallMs && entry.atWallMs <= endWallMs;
+  const consoleErrors = consoleMessages.filter((message) => message.type === "error" && inWindow(message)).map((message) => message.text);
+  const consoleWarnings = consoleMessages.filter((message) => message.type === "warning" && inWindow(message)).map((message) => message.text);
+  const phasePageErrors = pageErrors.filter((entry) => inWindow(entry)).map((entry) => entry.text);
+  return {
+    errorCount: consoleErrors.length + phasePageErrors.length,
+    warningCount: consoleWarnings.length,
+    consoleErrorCount: consoleErrors.length,
+    pageErrorCount: phasePageErrors.length,
+    errors: [...consoleErrors, ...phasePageErrors].slice(0, 20),
+    consoleErrors: consoleErrors.slice(0, 20),
+    pageErrors: phasePageErrors.slice(0, 20),
+    warnings: consoleWarnings.slice(0, 20),
+  };
+}
+
+function shadowBytesForQuality(status) {
+  const level = status && typeof status === "object" ? status.activeLevel : null;
+  if (level === "high") return 2048 * 2048 * 4;
+  if (level === "medium") return 1024 * 1024 * 4;
+  return 0;
+}
+
+function estimateRenderMemory(render, qualityStatus) {
+  const finiteOrNull = (value) => (Number.isFinite(Number(value)) ? Number(value) : null);
+  const textureCount = Math.max(0, finiteOrNull(render.textures) ?? 0);
+  const profileShadowBytes = shadowBytesForQuality(qualityStatus);
+  const shadowBytes = finiteOrNull(render.shadowBytes) ?? profileShadowBytes;
+  const shadowTextureCount = shadowBytes > 0 ? 1 : 0;
+  const auxiliaryTextureCount = Math.max(0, textureCount - shadowTextureCount);
+  const textureBytes = finiteOrNull(render.textureBytes) ?? auxiliaryTextureCount * 1024 * 1024;
+  const source = finiteOrNull(render.textureBytes) !== null && finiteOrNull(render.shadowBytes) !== null
+    ? "hook"
+    : finiteOrNull(render.textureBytes) !== null || finiteOrNull(render.shadowBytes) !== null
+      ? "mixed-hook-profile"
+      : "quality-profile-proxy";
+  return {
+    textureBytes,
+    shadowBytes,
+    totalBytes: textureBytes + shadowBytes,
+    source,
+    auxiliaryTextureCount,
+    bytesPerAuxiliaryTexture: finiteOrNull(render.textureBytes) === null ? 1024 * 1024 : null,
+  };
+}
+
+function withMemoryEstimate(render, qualityStatus) {
+  return {
+    ...render,
+    memoryEstimate: estimateRenderMemory(render, qualityStatus),
+  };
+}
+
+async function sampleQualitySeries(page, durationMs, intervalMs = 250) {
+  return await page.evaluate(async ({ sampleDurationMs, sampleIntervalMs }) => {
+    const readStatus = async () => {
+      const hook = globalThis.__UVA_PERF__ ?? globalThis.__UVA_PERF_HOOKS__;
+      if (!hook || typeof hook !== "object" || typeof hook.getQualityStatus !== "function") return null;
+      const status = await hook.getQualityStatus();
+      return status && typeof status === "object" ? { ...status } : null;
+    };
+    const startedAt = globalThis.performance.now();
+    const series = [];
+    while (globalThis.performance.now() - startedAt < sampleDurationMs) {
+      const now = globalThis.performance.now();
+      series.push({
+        atMs: Math.max(0, now - startedAt),
+        timeMs: now,
+        status: await readStatus(),
+      });
+      await new Promise((resolve) => globalThis.setTimeout(resolve, sampleIntervalMs));
+    }
+    return series;
+  }, { sampleDurationMs: durationMs, sampleIntervalMs: intervalMs });
+}
+
+const QUALITY_LEVEL_ORDER = Object.freeze({ low: 0, medium: 1, high: 2 });
+
+function qualityTransitionKey(status) {
+  if (!status || typeof status !== "object") return null;
+  return {
+    activeLevel: status.activeLevel ?? null,
+    resolutionScale: Number.isFinite(Number(status.resolutionScale)) ? Number(status.resolutionScale) : null,
+  };
+}
+
+function sameQualityTransitionKey(a, b) {
+  if (a === null || b === null) return false;
+  return a.activeLevel === b.activeLevel && Math.abs((a.resolutionScale ?? 0) - (b.resolutionScale ?? 0)) < 0.001;
+}
+
+function computeQualityTransitions(series) {
+  const transitions = [];
+  let previous = null;
+  series.forEach((entry, index) => {
+    const current = qualityTransitionKey(entry.status);
+    if (current === null) return;
+    if (previous !== null && !sameQualityTransitionKey(previous.key, current)) {
+      transitions.push({
+        index,
+        atMs: Number(entry.atMs) || 0,
+        before: previous.key,
+        after: current,
+      });
+    }
+    previous = { key: current };
+  });
+  return transitions;
+}
+
+function transitionIsDowngrade(transition) {
+  const beforeLevel = QUALITY_LEVEL_ORDER[transition.before.activeLevel] ?? -1;
+  const afterLevel = QUALITY_LEVEL_ORDER[transition.after.activeLevel] ?? -1;
+  return afterLevel < beforeLevel || (transition.after.resolutionScale ?? 1) < (transition.before.resolutionScale ?? 1) - 0.001;
+}
+
+function qualityAdaptationObserved(initialStatus, finalStatus, transitions) {
+  if (transitions.some(transitionIsDowngrade)) return true;
+  if (!initialStatus || !finalStatus) return false;
+  const initialLevel = QUALITY_LEVEL_ORDER[initialStatus.activeLevel] ?? -1;
+  const finalLevel = QUALITY_LEVEL_ORDER[finalStatus.activeLevel] ?? -1;
+  const levelDropped = finalLevel >= 0 && initialLevel >= 0 && finalLevel < initialLevel;
+  const scaleDropped = Number(finalStatus.resolutionScale) < Number(initialStatus.resolutionScale) - 0.001;
+  return finalStatus.reason === "performance-pressure" && (levelDropped || scaleDropped);
+}
+
+async function readShadowLatticeStatus(page) {
+  return await page.evaluate(async () => {
+    const hook = globalThis.__UVA_PERF__ ?? globalThis.__UVA_PERF_HOOKS__;
+    if (!hook || typeof hook !== "object") return { available: false, reason: "perf hook unavailable", info: null };
+    try {
+      const value =
+        typeof hook.getShadowLatticeInfo === "function"
+          ? await hook.getShadowLatticeInfo()
+          : typeof hook.getShadowInfo === "function"
+            ? await hook.getShadowInfo()
+            : (hook.shadowLatticeInfo ?? hook.shadowInfo ?? null);
+      if (!value || typeof value !== "object") {
+        return { available: false, reason: "shadow/lattice diagnostic hook unavailable", info: null };
+      }
+      return { available: true, reason: null, info: { ...value } };
+    } catch (error) {
+      return {
+        available: false,
+        reason: error instanceof Error ? error.message : String(error),
+        info: null,
+      };
+    }
+  });
+}
+
 async function readStartupTiming(page, appReadyMs) {
   const timing = await page.evaluate(() => {
     const entries = globalThis.performance && typeof globalThis.performance.getEntriesByType === "function"
@@ -588,9 +925,17 @@ async function measureStartupAttempt(options) {
       deviceScaleFactor: 1,
     });
     try {
-      await installProbeState(context);
+      await installProbeState(context, options.quality);
       const page = await context.newPage();
       page.setDefaultTimeout(options.timeoutMs);
+      const consoleErrors = [];
+      const startupPageErrors = [];
+      page.on("console", (message) => {
+        if (message.type() === "error") consoleErrors.push(message.text().slice(0, 500));
+      });
+      page.on("pageerror", (error) => {
+        startupPageErrors.push(error instanceof Error ? error.message : String(error));
+      });
       const startedWallMs = Date.now();
       await page.goto(options.url, { waitUntil: "domcontentloaded", timeout: options.timeoutMs });
       await page.locator("canvas").first().waitFor({ state: "attached", timeout: options.timeoutMs });
@@ -600,7 +945,11 @@ async function measureStartupAttempt(options) {
         });
       });
       const canvasReadyMs = await page.evaluate(() => globalThis.__UVA_PERF_PROBE_STATE__?.appReadyMs ?? null);
-      return canvasReadyMs ?? Date.now() - startedWallMs;
+      return {
+        startupMs: canvasReadyMs ?? Date.now() - startedWallMs,
+        consoleErrors,
+        pageErrors: startupPageErrors,
+      };
     } finally {
       await context.close();
     }
@@ -654,11 +1003,12 @@ async function runProbe(options) {
   const startedAt = new Date().toISOString();
   try {
     browser = await chromium.launch({ headless: options.headless });
+    const browserVersion = browser.version();
     const context = await browser.newContext({
       viewport: { width: options.width, height: options.height },
       deviceScaleFactor: 1,
     });
-    await installProbeState(context);
+    await installProbeState(context, options.quality);
     const page = await context.newPage();
     page.setDefaultTimeout(options.timeoutMs);
 
@@ -670,10 +1020,14 @@ async function runProbe(options) {
         type: message.type(),
         text: message.text().slice(0, 500),
         url: message.location().url,
+        atWallMs: Date.now(),
       });
     });
     page.on("pageerror", (error) => {
-      pageErrors.push(error instanceof Error ? error.message : String(error));
+      pageErrors.push({
+        text: error instanceof Error ? error.message : String(error),
+        atWallMs: Date.now(),
+      });
     });
 
     const cdp = await context.newCDPSession(page);
@@ -696,6 +1050,7 @@ async function runProbe(options) {
       if (!params.canceled) network.failedCount += 1;
     });
 
+    const initialNetwork = networkSnapshot(network);
     const navigationStartedWallMs = Date.now();
     await page.goto(options.url, { waitUntil: "domcontentloaded", timeout: options.timeoutMs });
     await page.locator("canvas").first().waitFor({ state: "attached", timeout: options.timeoutMs });
@@ -706,72 +1061,323 @@ async function runProbe(options) {
     });
     const appReadyMs = Date.now() - navigationStartedWallMs;
 
-    const enterButton = page.getByRole("button", { name: /enter grounds/i });
+    const enterGrounds = { buttonFound: false, clicked: false, method: null, error: null };
+    const enterButton = page.getByRole("button", { name: /enter (?:the )?grounds/i });
     if ((await enterButton.count()) > 0) {
+      enterGrounds.buttonFound = true;
       try {
-        await enterButton.first().click({ timeout: 2000 });
+        await enterButton.first().click({ timeout: 15000 });
+        enterGrounds.clicked = true;
+        enterGrounds.method = "locator";
       } catch (error) {
-        pageErrors.push(`Enter Grounds click failed: ${error instanceof Error ? error.message : String(error)}`);
+        // Under heavy renderer load Playwright's actionability checks can time out
+        // even though the button is present and enabled. A DOM-level click still
+        // dispatches a real click event, so use it as a fallback and record the path.
+        try {
+          const domClicked = await enterButton.first().evaluate((element) => {
+            if (!(element instanceof HTMLButtonElement) || element.disabled) return false;
+            element.click();
+            return true;
+          });
+          if (domClicked) {
+            enterGrounds.clicked = true;
+            enterGrounds.method = "dom-evaluate";
+          } else {
+            throw error;
+          }
+        } catch (fallbackError) {
+          const text = `Enter Grounds click failed: ${fallbackError instanceof Error ? fallbackError.message : String(fallbackError)}`;
+          enterGrounds.error = text;
+          pageErrors.push({ text, atWallMs: Date.now() });
+        }
+      }
+    } else {
+      enterGrounds.error = "Enter the Grounds button was not found";
+    }
+    if (enterGrounds.clicked) {
+      const menuGone = await enterButton
+        .first()
+        .waitFor({ state: "detached", timeout: Math.max(options.warmupMs, 4000) })
+        .then(() => true)
+        .catch(() => false);
+      enterGrounds.menuDismissed = menuGone;
+      if (!menuGone) {
+        const text = "Enter Grounds menu did not dismiss after click";
+        enterGrounds.error = text;
+        pageErrors.push({ text, atWallMs: Date.now() });
       }
     }
     await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
     await page.waitForTimeout(options.warmupMs);
 
+    const startupEndWallMs = Date.now();
+    const startupEndPerfMs = await performanceNow(page);
+    const initialStartup = await readStartupTiming(page, appReadyMs);
+    const startupMemory = await readMemoryLight(page);
+    const initialQuality = await readQualityStatus(page);
+    const startupLongTasks = await readLongTasks(page, 0, startupEndPerfMs);
+    const startupPhase = {
+      id: "startup",
+      kind: "startup",
+      label: "Startup and warmup",
+      startedAtWallMs: navigationStartedWallMs,
+      endedAtWallMs: startupEndWallMs,
+      startedAtMs: 0,
+      endedAtMs: startupEndPerfMs,
+      durationMs: startupEndWallMs - navigationStartedWallMs,
+      timing: {
+        startedAtWallMs: navigationStartedWallMs,
+        endedAtWallMs: startupEndWallMs,
+        startedAtMs: 0,
+        endedAtMs: startupEndPerfMs,
+        durationMs: startupEndWallMs - navigationStartedWallMs,
+      },
+      frame: null,
+      render: null,
+      memory: {
+        before: startupMemory,
+        after: startupMemory,
+        growthBytes: 0,
+      },
+      quality: {
+        before: initialQuality,
+        after: initialQuality,
+      },
+      longTasks: startupLongTasks,
+      network: networkDelta(initialNetwork, networkSnapshot(network)),
+      console: phaseConsoleSummary(consoleMessages, pageErrors, navigationStartedWallMs, startupEndWallMs),
+    };
+
     const probeResults = [];
     const frameSamplesForAggregate = [];
-    let previousLongTaskCount = 0;
     for (const probe of DEFAULT_PROBES) {
       const camera = await applyViewpoint(page, probe);
       await page.waitForTimeout(options.settleMs);
       await resetRenderMeasurements(page);
+      const sampleStartWallMs = Date.now();
+      const sampleStartPerfMs = await performanceNow(page);
+      const sampleStartNetwork = networkSnapshot(network);
+      const memoryBefore = await readMemoryLight(page);
+      const qualityBefore = await readQualityStatus(page);
       const frame = await sampleFrames(page, options.sampleMs);
-      const longTasksNow = await readLongTasks(page);
-      const render = await readRenderInfo(page);
-      const probeLongTaskCount = Math.max(0, longTasksNow.count - previousLongTaskCount);
-      previousLongTaskCount = longTasksNow.count;
-      const { rawSamples, ...frameSummary } = frame;
-      frameSamplesForAggregate.push(...rawSamples);
+      const sampleEndWallMs = Date.now();
+      const sampleEndPerfMs = await performanceNow(page);
+      const memoryAfter = await readMemoryLight(page);
+      const qualityAfter = await readQualityStatus(page);
+      const longTasks = await readLongTasks(page, sampleStartPerfMs, sampleEndPerfMs);
+      const qualityForEstimate = qualityAfter.status ?? qualityBefore.status ?? { activeLevel: "high" };
+      const render = withMemoryEstimate(await readRenderInfo(page), qualityForEstimate);
+      const sampleEndNetwork = networkSnapshot(network);
+      frameSamplesForAggregate.push(...frame.rawSamples);
       probeResults.push({
         id: probe.id,
         label: probe.label,
+        kind: "static",
         viewpoint: probe,
         camera,
-        frame: frameSummary,
-        longTaskCount: probeLongTaskCount,
+        frame,
+        longTaskCount: longTasks.count,
+        longTasks,
+        memory: memoryWindow(memoryBefore, memoryAfter),
+        quality: {
+          before: qualityBefore,
+          after: qualityAfter,
+        },
+        network: networkDelta(sampleStartNetwork, sampleEndNetwork),
+        console: phaseConsoleSummary(consoleMessages, pageErrors, sampleStartWallMs, sampleEndWallMs),
         render,
+        timing: {
+          startedAtWallMs: sampleStartWallMs,
+          endedAtWallMs: sampleEndWallMs,
+          startedAtMs: sampleStartPerfMs,
+          endedAtMs: sampleEndPerfMs,
+          durationMs: sampleEndWallMs - sampleStartWallMs,
+        },
       });
     }
 
+    const movementCamera = await applyViewpoint(page, MOVING_PROBE);
+    await page.waitForTimeout(options.settleMs);
+    await resetRenderMeasurements(page);
+    const movementMemoryBefore = await readMemory(page, cdp);
+    const movementQualityBefore = await readQualityStatus(page);
+    const movementPlayerBefore = await readPlayer(page);
+    const shadowLatticeBefore = await readShadowLatticeStatus(page);
+    const movementStartWallMs = Date.now();
+    const movementStartPerfMs = await performanceNow(page);
+    const movementStartNetwork = networkSnapshot(network);
+    let movementFrame;
+    let movementQualitySeries;
+    let movementInputError = null;
+    try {
+      await page.keyboard.down("Shift");
+      await page.keyboard.down("w");
+      try {
+        const framePromise = sampleFrames(page, options.movementMs);
+        const qualitySeriesPromise = sampleQualitySeries(page, options.movementMs);
+        [movementFrame, movementQualitySeries] = await Promise.all([framePromise, qualitySeriesPromise]);
+      } finally {
+        await page.keyboard.up("w");
+        await page.keyboard.up("Shift");
+      }
+    } catch (error) {
+      movementInputError = error instanceof Error ? error.message : String(error);
+      movementFrame = {
+        ...summarizeFrames([]),
+        rawSamples: [],
+        elapsedMs: 0,
+        unsupported: true,
+      };
+      movementQualitySeries = [];
+    }
+    const movementEndWallMs = Date.now();
+    const movementEndPerfMs = await performanceNow(page);
+    const movementQualityAfter = await readQualityStatus(page);
+    const movementPlayerAfter = await readPlayer(page);
+    const movementMemoryAfter = await readMemory(page, cdp);
+    const shadowLatticeAfter = await readShadowLatticeStatus(page);
+    const movementLongTasks = await readLongTasks(page, movementStartPerfMs, movementEndPerfMs);
+    const movementQualityForEstimate = movementQualityAfter.status ?? movementQualityBefore.status ?? { activeLevel: "high" };
+    const movementRender = withMemoryEstimate(await readRenderInfo(page), movementQualityForEstimate);
+    const movementEndNetwork = networkSnapshot(network);
+    const movementTransitions = computeQualityTransitions(movementQualitySeries);
+    const finalFiveSecondStartMs = Math.max(0, options.movementMs - 5000);
+    const finalFiveSecondTransitionCount = movementTransitions.filter((transition) => transition.atMs >= finalFiveSecondStartMs).length;
+    const displacementMeters = movementPlayerBefore && movementPlayerAfter
+      ? Math.hypot(movementPlayerAfter.x - movementPlayerBefore.x, movementPlayerAfter.z - movementPlayerBefore.z)
+      : 0;
+    const displacement3DMeters = movementPlayerBefore && movementPlayerAfter
+      ? Math.hypot(
+        movementPlayerAfter.x - movementPlayerBefore.x,
+        movementPlayerAfter.y - movementPlayerBefore.y,
+        movementPlayerAfter.z - movementPlayerBefore.z,
+      )
+      : 0;
+    const movement = {
+      id: MOVING_PROBE.id,
+      label: MOVING_PROBE.label,
+      kind: "movement",
+      viewpoint: MOVING_PROBE,
+      camera: movementCamera,
+      input: {
+        method: "playwright-keyboard",
+        keys: ["ShiftLeft", "KeyW"],
+        error: movementInputError,
+      },
+      movementMs: options.movementMs,
+      postWarmup: true,
+      frame: movementFrame,
+      displacementMeters,
+      displacement3DMeters,
+      player: {
+        before: movementPlayerBefore,
+        after: movementPlayerAfter,
+      },
+      memory: memoryWindow(movementMemoryBefore, movementMemoryAfter),
+      quality: {
+        before: movementQualityBefore,
+        after: movementQualityAfter,
+        series: movementQualitySeries,
+        transitions: movementTransitions,
+        adaptationObserved: qualityAdaptationObserved(initialQuality.status, movementQualityAfter.status, movementTransitions),
+        finalFiveSecondTransitionCount,
+      },
+      shadowLattice: {
+        available: shadowLatticeBefore.available || shadowLatticeAfter.available,
+        reason: shadowLatticeBefore.reason ?? shadowLatticeAfter.reason,
+        before: shadowLatticeBefore,
+        after: shadowLatticeAfter,
+        qualityTransitionCount: movementTransitions.length,
+      },
+      longTaskCount: movementLongTasks.count,
+      longTasks: movementLongTasks,
+      network: networkDelta(movementStartNetwork, movementEndNetwork),
+      console: phaseConsoleSummary(consoleMessages, pageErrors, movementStartWallMs, movementEndWallMs),
+      render: movementRender,
+      timing: {
+        startedAtWallMs: movementStartWallMs,
+        endedAtWallMs: movementEndWallMs,
+        startedAtMs: movementStartPerfMs,
+        endedAtMs: movementEndPerfMs,
+        durationMs: movementEndWallMs - movementStartWallMs,
+      },
+    };
+
     const longTasks = await readLongTasks(page);
-    const memory = await readMemory(page, cdp);
-    const initialStartup = await readStartupTiming(page, appReadyMs);
-    const consoleErrorCount = consoleMessages.filter((message) => message.type === "error").length + pageErrors.length;
-    const consoleWarningCount = consoleMessages.filter((message) => message.type === "warning").length;
-    const errors = [
-      ...consoleMessages.filter((message) => message.type === "error").map((message) => message.text),
-      ...pageErrors,
-    ].slice(0, 20);
-    const warnings = consoleMessages.filter((message) => message.type === "warning").map((message) => message.text).slice(0, 20);
-    const lastRender = probeResults.length > 0 ? probeResults[probeResults.length - 1].render : await readRenderInfo(page);
-    const anyCameraApplied = probeResults.some((probeResult) => probeResult.camera.applied);
+    const memory = movementMemoryAfter;
+    const finalQuality = movementQualityAfter;
+    const world = await readWorldInfo(page);
     const perfHookAvailable = await page.evaluate(() => {
       const hook = globalThis.__UVA_PERF__ ?? globalThis.__UVA_PERF_HOOKS__;
       return Boolean(hook && typeof hook === "object");
     });
-    const world = await readWorldInfo(page);
+    const browserNetwork = networkSnapshot(network);
+    const phases = [
+      startupPhase,
+      ...probeResults.map((probeResult) => ({
+        id: `probe:${probeResult.id}`,
+        kind: "static",
+        probeId: probeResult.id,
+        label: probeResult.label,
+        timing: probeResult.timing,
+        durationMs: probeResult.timing.durationMs,
+        frame: probeResult.frame,
+        render: probeResult.render,
+        memory: probeResult.memory,
+        quality: probeResult.quality,
+        longTasks: probeResult.longTasks,
+        network: probeResult.network,
+        console: probeResult.console,
+      })),
+      {
+        id: `movement:${movement.id}`,
+        kind: "movement",
+        probeId: movement.id,
+        label: movement.label,
+        timing: movement.timing,
+        durationMs: movement.timing.durationMs,
+        frame: movement.frame,
+        render: movement.render,
+        memory: movement.memory,
+        quality: movement.quality,
+        longTasks: movement.longTasks,
+        network: movement.network,
+        console: movement.console,
+      },
+    ];
 
     await context.close();
 
-    const startupSamplesMs = [initialStartup.startupMs];
+    const startupAttempts = [{ startupMs: initialStartup.startupMs, consoleErrors: [], pageErrors: [] }];
     for (let index = 0; index < 4; index += 1) {
-      startupSamplesMs.push(await measureStartupAttempt(options));
+      startupAttempts.push(await measureStartupAttempt(options));
     }
+    const startupSamplesMs = startupAttempts.map((attempt) => attempt.startupMs);
+    const startupAttemptConsoleErrors = startupAttempts.flatMap((attempt) => attempt.consoleErrors);
+    const startupAttemptPageErrors = startupAttempts.flatMap((attempt) => attempt.pageErrors);
+    startupPhase.console.errorCount += startupAttemptConsoleErrors.length + startupAttemptPageErrors.length;
+    startupPhase.console.consoleErrorCount += startupAttemptConsoleErrors.length;
+    startupPhase.console.pageErrorCount += startupAttemptPageErrors.length;
+    startupPhase.console.consoleErrors.push(...startupAttemptConsoleErrors);
+    startupPhase.console.pageErrors.push(...startupAttemptPageErrors);
+    startupPhase.console.errors.push(...startupAttemptConsoleErrors, ...startupAttemptPageErrors);
+    startupPhase.console.consoleErrors = startupPhase.console.consoleErrors.slice(0, 20);
+    startupPhase.console.pageErrors = startupPhase.console.pageErrors.slice(0, 20);
+    startupPhase.console.errors = startupPhase.console.errors.slice(0, 20);
     const startup = {
       ...initialStartup,
       startupMs: medianNumber(startupSamplesMs),
       samplesMs: startupSamplesMs,
       measurementCount: startupSamplesMs.length,
     };
+
+    const mainConsoleErrors = consoleMessages.filter((message) => message.type === "error").map((message) => message.text);
+    const mainPageErrors = pageErrors.map((entry) => entry.text);
+    const consoleErrorCount = mainConsoleErrors.length + mainPageErrors.length + startupAttemptConsoleErrors.length + startupAttemptPageErrors.length;
+    const consoleWarningCount = consoleMessages.filter((message) => message.type === "warning").length;
+    const errors = [...mainConsoleErrors, ...mainPageErrors, ...startupAttemptConsoleErrors, ...startupAttemptPageErrors].slice(0, 20);
+    const warnings = consoleMessages.filter((message) => message.type === "warning").map((message) => message.text).slice(0, 20);
+    const anyCameraApplied = probeResults.some((probeResult) => probeResult.camera.applied) || movement.camera.applied;
 
     return {
       schemaVersion: 1,
@@ -782,7 +1388,7 @@ async function runProbe(options) {
       targetUrl: options.url,
       browser: {
         name: "chromium",
-        version: browser.version(),
+        version: browserVersion,
         headless: options.headless,
       },
       viewport: {
@@ -790,26 +1396,42 @@ async function runProbe(options) {
         height: options.height,
         deviceScaleFactor: 1,
       },
+      quality: {
+        requested: options.quality,
+        seededBeforeBoot: true,
+        storageKey: "uva-simulator:interface",
+        initial: initialQuality,
+        final: finalQuality,
+      },
       startup,
       frame: summarizeFrames(frameSamplesForAggregate),
       longTasks,
       memory,
-      network,
+      network: browserNetwork,
       console: {
         errorCount: consoleErrorCount,
         warningCount: consoleWarningCount,
+        consoleErrorCount: mainConsoleErrors.length + startupAttemptConsoleErrors.length,
+        pageErrorCount: mainPageErrors.length + startupAttemptPageErrors.length,
         errors,
+        consoleErrors: [...mainConsoleErrors, ...startupAttemptConsoleErrors].slice(0, 20),
+        pageErrors: [...mainPageErrors, ...startupAttemptPageErrors].slice(0, 20),
         warnings,
       },
       hooks: {
         perfHookAvailable,
         cameraControlAvailable: anyCameraApplied,
-        rendererInfoAvailable: lastRender.available,
+        rendererInfoAvailable: movementRender.available,
       },
-      render: lastRender,
+      render: movementRender,
       world,
       probes: probeResults,
       probeCount: probeResults.length,
+      movement,
+      phases,
+      environment: {
+        enterGrounds,
+      },
     };
   } finally {
     if (browser) await browser.close();

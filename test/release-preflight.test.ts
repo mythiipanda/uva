@@ -89,12 +89,14 @@ const noIgnoredFiles: IgnoredEvaluator = () => ({ ignored: new Set<string>(), er
 function preflightOptions(overrides: {
   expectedSha?: string;
   proof?: string | null;
+  perf?: string | null;
   requirePrebuilt?: boolean;
   errors?: string[];
 } = {}): ReleasePreflightOptions {
   return {
     expectedSha: overrides.expectedSha ?? expectedSha,
     proof: overrides.proof === undefined ? null : overrides.proof,
+    perf: overrides.perf === undefined ? null : overrides.perf,
     requirePrebuilt: overrides.requirePrebuilt ?? false,
     errors: overrides.errors ?? [],
   };
@@ -110,6 +112,178 @@ async function writeProof(dir: string, manifest: unknown): Promise<string> {
   const proofPath = path.join(dir, "visual-proof-matrix.json");
   await writeFile(proofPath, `${JSON.stringify(manifest)}\n`);
   return proofPath;
+}
+
+const STATIC_PROBE_IDS = ["rotunda-overview", "lawn-center", "west-grounds", "south-grounds", "vegetation-close"];
+
+function passingConsoleSummary() {
+  return { errorCount: 0, consoleErrorCount: 0, pageErrorCount: 0, consoleErrors: [], pageErrors: [], errors: [] };
+}
+
+function passingRenderSummary() {
+  return {
+    available: true,
+    source: "hook",
+    reason: null,
+    drawCalls: 120,
+    triangles: 250000,
+    geometries: 40,
+    textures: 4,
+    programs: 6,
+    textureBytes: 4 * 1024 * 1024,
+    shadowBytes: 2 * 1024 * 1024,
+    memoryEstimate: { textureBytes: 4 * 1024 * 1024, shadowBytes: 2 * 1024 * 1024, totalBytes: 6 * 1024 * 1024 },
+  };
+}
+
+function passingLongTasks() {
+  return { count: 0, totalMs: 0, maxMs: 0, tasks: [], observerError: null };
+}
+
+function passingQualityStatus(preference: string) {
+  return {
+    available: true,
+    reason: null,
+    status: {
+      preference,
+      activeLevel: preference === "high" ? "high" : "medium",
+      deviceCeiling: "high",
+      resolutionScale: 1,
+      averageFrameMs: 15,
+      reason: "initial",
+    },
+  };
+}
+
+function passingMemoryWindow() {
+  const before = { usedJSHeapSizeBytes: 60 * 1024 * 1024, totalJSHeapSizeBytes: 80 * 1024 * 1024, jsHeapSizeLimitBytes: null, source: "performance.memory" };
+  const after = { ...before, usedJSHeapSizeBytes: 62 * 1024 * 1024 };
+  return { before, after, growthBytes: 2 * 1024 * 1024 };
+}
+
+function passingProbe(id: string) {
+  return {
+    id,
+    label: id,
+    kind: "static",
+    viewpoint: { position: { x: 0, y: 5, z: 0 }, target: { x: 0, y: 4, z: -10 }, yaw: 0, pitch: 0 },
+    camera: { applied: true, method: "setViewpoint", reason: null },
+    frame: {
+      samples: 60, medianFrameMs: 16, p95FrameMs: 25, maxFrameMs: 30, medianFps: 60, unsupported: false,
+      rawSamples: Array.from({ length: 60 }, () => 16),
+    },
+    longTaskCount: 0,
+    longTasks: passingLongTasks(),
+    memory: passingMemoryWindow(),
+    quality: { before: passingQualityStatus("auto"), after: passingQualityStatus("auto") },
+    network: { requestCount: 0, finishedCount: 0, failedCount: 0, totalEncodedBytes: 0 },
+    console: passingConsoleSummary(),
+    render: passingRenderSummary(),
+    timing: { startedAtWallMs: 0, endedAtWallMs: 1, startedAtMs: 0, endedAtMs: 1, durationMs: 1 },
+  };
+}
+
+function passingMovement() {
+  return {
+    id: "moving-lawn-sprint",
+    label: "moving",
+    kind: "movement",
+    viewpoint: { position: { x: 0, y: 7, z: -48 }, target: { x: 0, y: 4, z: -110 }, yaw: 0, pitch: -0.06 },
+    camera: { applied: true, method: "setViewpoint", reason: null },
+    input: { method: "keyboard", keys: ["ShiftLeft", "KeyW"], error: null },
+    movementMs: 6000,
+    postWarmup: true,
+    frame: {
+      samples: 300, medianFrameMs: 16, p95FrameMs: 20, maxFrameMs: 40, medianFps: 60, unsupported: false,
+      rawSamples: Array.from({ length: 300 }, () => 16),
+    },
+    displacementMeters: 35,
+    displacement3DMeters: 36,
+    player: {
+      before: { x: 0, y: 5, z: -48, yaw: 0 },
+      after: { x: 0, y: 5, z: -83, yaw: 0 },
+    },
+    memory: passingMemoryWindow(),
+    quality: {
+      before: passingQualityStatus("auto"),
+      after: passingQualityStatus("auto"),
+      series: [
+        { atMs: 0, timeMs: 0, status: passingQualityStatus("auto").status },
+        { atMs: 3000, timeMs: 3000, status: passingQualityStatus("auto").status },
+      ],
+      transitions: [],
+      adaptationObserved: false,
+      finalFiveSecondTransitionCount: 0,
+    },
+    shadowLattice: {
+      available: false,
+      reason: "unavailable",
+      before: { available: false, reason: "unavailable", info: null },
+      after: { available: false, reason: "unavailable", info: null },
+      qualityTransitionCount: 0,
+    },
+    longTaskCount: 0,
+    longTasks: passingLongTasks(),
+    network: { requestCount: 2, finishedCount: 2, failedCount: 0, totalEncodedBytes: 4096 },
+    console: passingConsoleSummary(),
+    render: passingRenderSummary(),
+    timing: { startedAtWallMs: 0, endedAtWallMs: 6000, startedAtMs: 0, endedAtMs: 6000, durationMs: 6000 },
+  };
+}
+
+function passingPerfReport() {
+  return {
+    schemaVersion: 1,
+    kind: "uva-perf-report",
+    status: "ok",
+    mode: "compare",
+    generatedAt: "2026-01-01T00:00:00.000Z",
+    run: {
+      id: "run",
+      command: "npm run perf",
+      targetUrl: "http://127.0.0.1:4173",
+      attached: false,
+      build: { production: true, preview: true, skipBuild: false },
+      git: { branch: "main", sha: expectedSha, dirty: false },
+      node: "v22.0.0",
+      platform: "win32",
+      arch: "x64",
+    },
+    workload: {
+      warmupMs: 1000, sampleMs: 1000, settleMs: 250, movementMs: 6000,
+      qualityPreference: "auto", headless: true, viewpointCount: STATIC_PROBE_IDS.length,
+      deterministicProbes: [], movingProbe: { id: "moving-lawn-sprint" },
+    },
+    metrics: {
+      browser: { name: "chromium", version: "120.0.0.0", headless: true },
+      viewport: { width: 1280, height: 720, deviceScaleFactor: 1 },
+      quality: {
+        requested: "auto", seededBeforeBoot: true, storageKey: "uva-simulator:interface",
+        initial: passingQualityStatus("auto"), final: passingQualityStatus("auto"),
+      },
+      startup: { startupMs: 900, samplesMs: [880, 900, 920], measurementCount: 3, firstContentfulPaintMs: 500 },
+      frame: { samples: 60, medianFrameMs: 16, p95FrameMs: 25, medianFps: 60, unsupported: false },
+      longTasks: passingLongTasks(),
+      memory: { usedJSHeapSizeBytes: 62 * 1024 * 1024, totalJSHeapSizeBytes: 80 * 1024 * 1024, jsHeapSizeLimitBytes: null, source: "performance.memory" },
+      network: { requestCount: 20, finishedCount: 20, failedCount: 0, totalEncodedBytes: 1024 * 1024 },
+      console: passingConsoleSummary(),
+      hooks: { perfHookAvailable: true, cameraControlAvailable: true, rendererInfoAvailable: true },
+      render: passingRenderSummary(),
+      world: { available: true, reason: null, parseMs: 80 },
+      probes: STATIC_PROBE_IDS.map((id) => passingProbe(id)),
+      probeCount: STATIC_PROBE_IDS.length,
+      movement: passingMovement(),
+      phases: [],
+    },
+    validation: { complete: true, problems: [] },
+    artifacts: { json: "perf.json", markdown: "perf.md", latestJson: "latest.json", latestMarkdown: "latest.md" },
+  };
+}
+
+async function writePerfReport(dir: string, report: unknown): Promise<string> {
+  const perfPath = path.join(dir, "perf-report.json");
+  await writeFile(perfPath, `${JSON.stringify(report)}\n`);
+  return perfPath;
 }
 
 describe("release preflight", () => {
@@ -280,5 +454,178 @@ describe("release preflight", () => {
     expect(output.ok).toBe(false);
     expect(output.failures).toEqual(["arguments"]);
     expect(check(output, "arguments").errors).toContain("missing required --expected-sha <sha>");
+  });
+
+  async function runWithPerf(report: unknown): Promise<{ result: ReleasePreflightResult; perf: ReturnType<typeof check> }> {
+    const root = await writeFixture();
+    const perfDir = await makeTempDir();
+    const perfPath = await writePerfReport(perfDir, report);
+    const git = makeGitRunner();
+    const result = await runPreflight(root, preflightOptions({ perf: perfPath }), {
+      runGit: git.runGit,
+      evaluateIgnored: noIgnoredFiles,
+    });
+    return { result, perf: check(result, "performance-evidence") };
+  }
+
+  it("skips performance evidence when --perf is not supplied", async () => {
+    const root = await writeFixture();
+    const git = makeGitRunner();
+
+    const result = await runPreflight(root, preflightOptions(), {
+      runGit: git.runGit,
+      evaluateIgnored: noIgnoredFiles,
+    });
+
+    expect(check(result, "performance-evidence").ok).toBe(true);
+    expect(check(result, "performance-evidence").skipped).toBe(true);
+  });
+
+  it("passes a well-formed passing auto-mode performance report", async () => {
+    const { result, perf } = await runWithPerf(passingPerfReport());
+
+    expect(perf.ok).toBe(true);
+    expect(perf.qualityMode).toBe("auto");
+    expect(result.ok).toBe(true);
+  });
+
+  it("rejects a performance report from the wrong SHA or a dirty worktree", async () => {
+    const report = passingPerfReport();
+    report.run.git.sha = "3".repeat(40);
+    const { perf } = await runWithPerf(report);
+
+    expect(perf.ok).toBe(false);
+    expect(perf.failures).toEqual(expect.arrayContaining([expect.stringContaining("does not match expected")]));
+
+    const dirtyReport = passingPerfReport();
+    dirtyReport.run.git.dirty = true;
+    const { perf: dirtyPerf } = await runWithPerf(dirtyReport);
+    expect(dirtyPerf.ok).toBe(false);
+    expect(dirtyPerf.failures).toEqual(expect.arrayContaining([expect.stringContaining("dirty worktree")]));
+  });
+
+  it("rejects attached or non-production performance evidence", async () => {
+    const report = passingPerfReport();
+    report.run.attached = true;
+    report.run.build.production = false;
+    const { perf } = await runWithPerf(report);
+
+    expect(perf.ok).toBe(false);
+    expect(perf.failures).toEqual(expect.arrayContaining([expect.stringContaining("--attach"), expect.stringContaining("production build")]));
+  });
+
+  it("rejects a report missing the vegetation-close probe", async () => {
+    const report = passingPerfReport();
+    report.metrics.probes = report.metrics.probes.filter((probe) => probe.id !== "vegetation-close");
+    const { perf } = await runWithPerf(report);
+
+    expect(perf.ok).toBe(false);
+    expect(perf.failures).toEqual(expect.arrayContaining([expect.stringContaining("vegetation-close")]));
+  });
+
+  it("rejects render, startup, network, memory, and long-task threshold violations", async () => {
+    const report = passingPerfReport();
+    report.metrics.render.drawCalls = 450;
+    report.metrics.startup.startupMs = 3200;
+    report.metrics.network.totalEncodedBytes = 4 * 1024 * 1024;
+    report.metrics.memory.usedJSHeapSizeBytes = 200 * 1024 * 1024;
+    report.metrics.world.parseMs = 400;
+    report.metrics.movement.longTaskCount = 2;
+    const { perf } = await runWithPerf(report);
+
+    expect(perf.ok).toBe(false);
+    const failures = (perf.failures as string[]).join("\n");
+    expect(failures).toContain("drawCalls");
+    expect(failures).toContain("startup");
+    expect(failures).toContain("network");
+    expect(failures).toContain("heap");
+    expect(failures).toContain("world parse");
+    expect(failures).toContain("long task");
+  });
+
+  it("rejects moving-probe displacement, ratio, and max-frame violations", async () => {
+    const report = passingPerfReport();
+    report.metrics.movement.displacementMeters = 8;
+    report.metrics.movement.frame.medianFrameMs = 16;
+    report.metrics.movement.frame.p95FrameMs = 40;
+    report.metrics.movement.frame.maxFrameMs = 150;
+    const { perf } = await runWithPerf(report);
+
+    expect(perf.ok).toBe(false);
+    const failures = (perf.failures as string[]).join("\n");
+    expect(failures).toContain("displacement");
+    expect(failures).toContain("p95/median ratio");
+    expect(failures).toContain("max frame");
+  });
+
+  it("requires adaptation in auto mode when frames stay slow", async () => {
+    const report = passingPerfReport();
+    report.metrics.movement.frame.rawSamples = Array.from({ length: 300 }, () => 28);
+    report.metrics.movement.frame.medianFrameMs = 28;
+    report.metrics.movement.frame.p95FrameMs = 30;
+    report.metrics.movement.quality.adaptationObserved = false;
+    const { perf } = await runWithPerf(report);
+
+    expect(perf.ok).toBe(false);
+    expect((perf.failures as string[]).join("\n")).toContain("adaptation");
+  });
+
+  it("passes auto mode when slow frames trigger observed adaptation within limits", async () => {
+    const report = passingPerfReport();
+    const samples = [...Array.from({ length: 150 }, () => 30), ...Array.from({ length: 150 }, () => 15)];
+    report.metrics.movement.frame.rawSamples = samples;
+    report.metrics.movement.frame.medianFrameMs = 15;
+    report.metrics.movement.frame.p95FrameMs = 18;
+    report.metrics.movement.quality.adaptationObserved = true;
+    const { perf } = await runWithPerf(report);
+
+    expect(perf.ok).toBe(true);
+  });
+
+  it("enforces stricter frame thresholds in manual high mode", async () => {
+    const report = passingPerfReport();
+    report.metrics.quality.requested = "high";
+    report.metrics.quality.initial = passingQualityStatus("high");
+    report.metrics.quality.final = passingQualityStatus("high");
+    const vegetation = report.metrics.probes.find((probe) => probe.id === "vegetation-close");
+    if (!vegetation) throw new Error("missing vegetation probe fixture");
+    vegetation.frame.medianFrameMs = 40;
+    vegetation.quality.before = passingQualityStatus("high");
+    vegetation.quality.after = passingQualityStatus("high");
+    const { perf } = await runWithPerf(report);
+
+    expect(perf.ok).toBe(false);
+    expect((perf.failures as string[]).join("\n")).toContain("manual high");
+  });
+
+  it("rejects malformed reports and console errors", async () => {
+    const { perf: unreadable } = await (async () => {
+      const root = await writeFixture();
+      const perfDir = await makeTempDir();
+      const badPath = path.join(perfDir, "bad.json");
+      await writeFile(badPath, "not json\n");
+      const git = makeGitRunner();
+      const result = await runPreflight(root, preflightOptions({ perf: badPath }), {
+        runGit: git.runGit,
+        evaluateIgnored: noIgnoredFiles,
+      });
+      return { perf: check(result, "performance-evidence") };
+    })();
+    expect(unreadable.ok).toBe(false);
+
+    const report = passingPerfReport();
+    report.metrics.console.pageErrorCount = 1;
+    const { perf } = await runWithPerf(report);
+    expect(perf.ok).toBe(false);
+    expect((perf.failures as string[]).join("\n")).toContain("pageErrorCount");
+  });
+
+  it("rejects oscillating adaptive quality in the final five seconds", async () => {
+    const report = passingPerfReport();
+    report.metrics.movement.quality.finalFiveSecondTransitionCount = 3;
+    const { perf } = await runWithPerf(report);
+
+    expect(perf.ok).toBe(false);
+    expect((perf.failures as string[]).join("\n")).toContain("final five seconds");
   });
 });

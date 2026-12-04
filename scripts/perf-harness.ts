@@ -17,6 +17,16 @@ interface FrameSummary {
 interface ProbeFrameSummary extends FrameSummary {
   elapsedMs: number;
   unsupported: boolean;
+  rawSamples: number[];
+}
+
+interface RenderMemoryEstimate {
+  textureBytes: number;
+  shadowBytes: number;
+  totalBytes: number;
+  source: string;
+  auxiliaryTextureCount: number;
+  bytesPerAuxiliaryTexture: number | null;
 }
 
 interface RenderSummary {
@@ -28,6 +38,9 @@ interface RenderSummary {
   geometries: number | null;
   textures: number | null;
   programs: number | null;
+  textureBytes: number | null;
+  shadowBytes: number | null;
+  memoryEstimate: RenderMemoryEstimate;
 }
 
 interface WorldSummary {
@@ -58,14 +71,140 @@ interface Viewpoint {
   pitch?: number;
 }
 
+interface PhaseTiming {
+  startedAtWallMs: number;
+  endedAtWallMs: number;
+  startedAtMs: number;
+  endedAtMs: number;
+  durationMs: number;
+}
+
+interface MemoryWindow {
+  before: MemorySummary;
+  after: MemorySummary;
+  growthBytes: number;
+}
+
+interface QualityStatusSnapshot {
+  preference: string;
+  activeLevel: string;
+  deviceCeiling: string;
+  resolutionScale: number;
+  averageFrameMs: number;
+  reason: string;
+}
+
+interface QualityStatusResult {
+  available: boolean;
+  reason: string | null;
+  status: QualityStatusSnapshot | null;
+}
+
+interface ProbeQualitySummary {
+  before: QualityStatusResult;
+  after: QualityStatusResult;
+}
+
 interface ProbeMeasurement {
   id: string;
   label: string;
+  kind: string;
   viewpoint: Viewpoint;
   camera: CameraProbeResult;
   frame: ProbeFrameSummary;
   longTaskCount: number;
+  longTasks: LongTaskSummary;
+  memory: MemoryWindow;
+  quality: ProbeQualitySummary;
+  network: NetworkSummary;
+  console: ConsoleSummary;
   render: RenderSummary;
+  timing: PhaseTiming;
+}
+
+interface PlayerPosition {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number | null;
+}
+
+interface QualitySeriesEntry {
+  atMs: number;
+  timeMs: number;
+  status: QualityStatusSnapshot | null;
+}
+
+interface QualityTransitionKey {
+  activeLevel: string | null;
+  resolutionScale: number | null;
+}
+
+interface QualityTransition {
+  index: number;
+  atMs: number;
+  before: QualityTransitionKey;
+  after: QualityTransitionKey;
+}
+
+interface MovementQualitySummary extends ProbeQualitySummary {
+  series: QualitySeriesEntry[];
+  transitions: QualityTransition[];
+  adaptationObserved: boolean;
+  finalFiveSecondTransitionCount: number;
+}
+
+interface ShadowLatticeStatus {
+  available: boolean;
+  reason: string | null;
+  info: unknown;
+}
+
+interface ShadowLatticeSummary {
+  available: boolean;
+  reason: string | null;
+  before: ShadowLatticeStatus;
+  after: ShadowLatticeStatus;
+  qualityTransitionCount: number;
+}
+
+interface MovementMeasurement {
+  id: string;
+  label: string;
+  kind: string;
+  viewpoint: Viewpoint;
+  camera: CameraProbeResult;
+  input: {
+    method: string;
+    keys: string[];
+    error: string | null;
+  };
+  movementMs: number;
+  postWarmup: boolean;
+  frame: ProbeFrameSummary;
+  displacementMeters: number;
+  displacement3DMeters: number;
+  player: {
+    before: PlayerPosition | null;
+    after: PlayerPosition | null;
+  };
+  memory: MemoryWindow;
+  quality: MovementQualitySummary;
+  shadowLattice: ShadowLatticeSummary;
+  longTaskCount: number;
+  longTasks: LongTaskSummary;
+  network: NetworkSummary;
+  console: ConsoleSummary;
+  render: RenderSummary;
+  timing: PhaseTiming;
+}
+
+interface QualityRunSummary {
+  requested: string;
+  seededBeforeBoot: boolean;
+  storageKey: string;
+  initial: QualityStatusResult;
+  final: QualityStatusResult;
 }
 
 interface StartupSummary {
@@ -114,7 +253,11 @@ interface NetworkSummary {
 interface ConsoleSummary {
   errorCount: number;
   warningCount: number;
+  consoleErrorCount: number;
+  pageErrorCount: number;
   errors: string[];
+  consoleErrors: string[];
+  pageErrors: string[];
   warnings: string[];
 }
 
@@ -136,9 +279,18 @@ interface ViewportInfo {
   deviceScaleFactor: number;
 }
 
+interface EnterGroundsEvidence {
+  buttonFound: boolean;
+  clicked: boolean;
+  method: string | null;
+  menuDismissed?: boolean;
+  error: string | null;
+}
+
 interface PerfMeasurement {
   browser: BrowserInfo;
   viewport: ViewportInfo;
+  quality: QualityRunSummary;
   startup: StartupSummary;
   frame: FrameSummary;
   longTasks: LongTaskSummary;
@@ -150,6 +302,9 @@ interface PerfMeasurement {
   world: WorldSummary;
   probes: ProbeMeasurement[];
   probeCount: number;
+  movement: MovementMeasurement;
+  phases: unknown[];
+  environment: { enterGrounds: EnterGroundsEvidence };
 }
 
 interface HarnessOptions {
@@ -160,6 +315,9 @@ interface HarnessOptions {
   warmupMs: number;
   sampleMs: number;
   settleMs: number;
+  movementMs: number;
+  quality: "auto" | "high";
+  headless: boolean;
   baselinePath: string;
   failOnRegression: boolean;
 }
@@ -181,6 +339,9 @@ function usage(): string {
     "  --warmup-ms=<ms>                Scene warmup duration, default 2500.",
     "  --sample-ms=<ms>                Frame sampling duration per viewpoint, default 1800.",
     "  --settle-ms=<ms>                Settle duration after each viewpoint, default 350.",
+    "  --movement-ms=<ms>              Moving-camera frame sampling duration, default 6000.",
+    "  --quality=<auto|high>           Quality preference seeded before app boot, default auto.",
+    "  --headless=<boolean>            Launch Chromium headless, default true.",
     "  --baseline=<path>               Baseline report path, default .artifacts/perf/baseline.json.",
     "  --fail-on-regression            Exit nonzero when compare mode reports a significant regression.",
   ].join("\n");
@@ -210,6 +371,9 @@ function parseArgs(argv: string[]): HarnessOptions {
     warmupMs: 2500,
     sampleMs: 1800,
     settleMs: 350,
+    movementMs: 6000,
+    quality: "auto",
+    headless: true,
     baselinePath: path.join(process.cwd(), ".artifacts", "perf", "baseline.json"),
     failOnRegression: false,
   };
@@ -242,7 +406,14 @@ function parseArgs(argv: string[]): HarnessOptions {
     else if (name === "warmup-ms") options.warmupMs = positiveInteger(value, name);
     else if (name === "sample-ms") options.sampleMs = positiveInteger(value, name);
     else if (name === "settle-ms") options.settleMs = positiveInteger(value, name);
-    else if (name === "baseline") options.baselinePath = path.resolve(process.cwd(), value);
+    else if (name === "movement-ms") options.movementMs = positiveInteger(value, name);
+    else if (name === "quality") {
+      if (value !== "auto" && value !== "high") throw new Error(`quality must be auto or high, got ${value}`);
+      options.quality = value;
+    } else if (name === "headless") {
+      if (value !== "true" && value !== "false") throw new Error(`headless must be true or false, got ${value}`);
+      options.headless = value === "true";
+    } else if (name === "baseline") options.baselinePath = path.resolve(process.cwd(), value);
     else throw new Error(`Unknown option --${name}\n${usage()}`);
   }
 
@@ -366,6 +537,19 @@ function parseProbeFrame(value: unknown, pathName: string): ProbeFrameSummary {
     ...frame,
     elapsedMs: numberField(record, "elapsedMs", pathName),
     unsupported: booleanField(record, "unsupported", pathName),
+    rawSamples: numberArrayField(record, "rawSamples", pathName),
+  };
+}
+
+function parseRenderMemoryEstimate(value: unknown, pathName: string): RenderMemoryEstimate {
+  const record = recordField(value, pathName);
+  return {
+    textureBytes: numberField(record, "textureBytes", pathName),
+    shadowBytes: numberField(record, "shadowBytes", pathName),
+    totalBytes: numberField(record, "totalBytes", pathName),
+    source: stringField(record, "source", pathName),
+    auxiliaryTextureCount: integerField(record, "auxiliaryTextureCount", pathName),
+    bytesPerAuxiliaryTexture: nullableNumberField(record, "bytesPerAuxiliaryTexture", pathName),
   };
 }
 
@@ -380,6 +564,9 @@ function parseRender(value: unknown, pathName: string): RenderSummary {
     geometries: nullableNumberField(record, "geometries", pathName),
     textures: nullableNumberField(record, "textures", pathName),
     programs: nullableNumberField(record, "programs", pathName),
+    textureBytes: nullableNumberField(record, "textureBytes", pathName),
+    shadowBytes: nullableNumberField(record, "shadowBytes", pathName),
+    memoryEstimate: parseRenderMemoryEstimate(record.memoryEstimate, `${pathName}.memoryEstimate`),
   };
 }
 
@@ -452,54 +639,67 @@ function parseStartup(value: unknown): StartupSummary {
   };
 }
 
-function parseLongTasks(value: unknown): LongTaskSummary {
-  const record = recordField(value, "longTasks");
+function parseLongTasks(value: unknown, pathName = "longTasks"): LongTaskSummary {
+  const record = recordField(value, pathName);
   const rawTasks = record.tasks;
-  if (!Array.isArray(rawTasks)) throw new Error("browser probe report invalid array longTasks.tasks");
+  if (!Array.isArray(rawTasks)) throw new Error(`browser probe report invalid array ${pathName}.tasks`);
   const tasks = rawTasks.map((task, index): LongTaskEntry => {
-    const taskRecord = recordField(task, `longTasks.tasks[${index}]`);
+    const taskRecord = recordField(task, `${pathName}.tasks[${index}]`);
     return {
-      name: stringField(taskRecord, "name", `longTasks.tasks[${index}]`),
-      startTimeMs: numberField(taskRecord, "startTimeMs", `longTasks.tasks[${index}]`),
-      durationMs: numberField(taskRecord, "durationMs", `longTasks.tasks[${index}]`),
+      name: stringField(taskRecord, "name", `${pathName}.tasks[${index}]`),
+      startTimeMs: numberField(taskRecord, "startTimeMs", `${pathName}.tasks[${index}]`),
+      durationMs: numberField(taskRecord, "durationMs", `${pathName}.tasks[${index}]`),
     };
   });
   return {
-    count: integerField(record, "count", "longTasks"),
-    totalMs: numberField(record, "totalMs", "longTasks"),
-    maxMs: numberField(record, "maxMs", "longTasks"),
+    count: integerField(record, "count", pathName),
+    totalMs: numberField(record, "totalMs", pathName),
+    maxMs: numberField(record, "maxMs", pathName),
     tasks,
-    observerError: nullableStringField(record, "observerError", "longTasks"),
+    observerError: nullableStringField(record, "observerError", pathName),
   };
 }
 
-function parseMemory(value: unknown): MemorySummary {
-  const record = recordField(value, "memory");
+function parseMemory(value: unknown, pathName = "memory"): MemorySummary {
+  const record = recordField(value, pathName);
   return {
-    usedJSHeapSizeBytes: numberField(record, "usedJSHeapSizeBytes", "memory"),
-    totalJSHeapSizeBytes: numberField(record, "totalJSHeapSizeBytes", "memory"),
-    jsHeapSizeLimitBytes: nullableNumberField(record, "jsHeapSizeLimitBytes", "memory"),
-    source: stringField(record, "source", "memory"),
+    usedJSHeapSizeBytes: numberField(record, "usedJSHeapSizeBytes", pathName),
+    totalJSHeapSizeBytes: numberField(record, "totalJSHeapSizeBytes", pathName),
+    jsHeapSizeLimitBytes: nullableNumberField(record, "jsHeapSizeLimitBytes", pathName),
+    source: stringField(record, "source", pathName),
   };
 }
 
-function parseNetwork(value: unknown): NetworkSummary {
-  const record = recordField(value, "network");
+function parseMemoryWindow(value: unknown, pathName: string): MemoryWindow {
+  const record = recordField(value, pathName);
   return {
-    requestCount: integerField(record, "requestCount", "network"),
-    finishedCount: integerField(record, "finishedCount", "network"),
-    failedCount: integerField(record, "failedCount", "network"),
-    totalEncodedBytes: numberField(record, "totalEncodedBytes", "network"),
+    before: parseMemory(record.before, `${pathName}.before`),
+    after: parseMemory(record.after, `${pathName}.after`),
+    growthBytes: numberField(record, "growthBytes", pathName),
   };
 }
 
-function parseConsole(value: unknown): ConsoleSummary {
-  const record = recordField(value, "console");
+function parseNetwork(value: unknown, pathName = "network"): NetworkSummary {
+  const record = recordField(value, pathName);
   return {
-    errorCount: integerField(record, "errorCount", "console"),
-    warningCount: integerField(record, "warningCount", "console"),
-    errors: stringArrayField(record, "errors", "console"),
-    warnings: stringArrayField(record, "warnings", "console"),
+    requestCount: integerField(record, "requestCount", pathName),
+    finishedCount: integerField(record, "finishedCount", pathName),
+    failedCount: integerField(record, "failedCount", pathName),
+    totalEncodedBytes: numberField(record, "totalEncodedBytes", pathName),
+  };
+}
+
+function parseConsole(value: unknown, pathName = "console"): ConsoleSummary {
+  const record = recordField(value, pathName);
+  return {
+    errorCount: integerField(record, "errorCount", pathName),
+    warningCount: integerField(record, "warningCount", pathName),
+    consoleErrorCount: integerField(record, "consoleErrorCount", pathName),
+    pageErrorCount: integerField(record, "pageErrorCount", pathName),
+    errors: stringArrayField(record, "errors", pathName),
+    consoleErrors: stringArrayField(record, "consoleErrors", pathName),
+    pageErrors: stringArrayField(record, "pageErrors", pathName),
+    warnings: stringArrayField(record, "warnings", pathName),
   };
 }
 
@@ -530,17 +730,189 @@ function parseViewport(value: unknown): ViewportInfo {
   };
 }
 
+function parseTiming(value: unknown, pathName: string): PhaseTiming {
+  const record = recordField(value, pathName);
+  return {
+    startedAtWallMs: numberField(record, "startedAtWallMs", pathName),
+    endedAtWallMs: numberField(record, "endedAtWallMs", pathName),
+    startedAtMs: numberField(record, "startedAtMs", pathName),
+    endedAtMs: numberField(record, "endedAtMs", pathName),
+    durationMs: numberField(record, "durationMs", pathName),
+  };
+}
+
+function parseQualityStatusSnapshot(value: unknown, pathName: string): QualityStatusSnapshot {
+  const record = recordField(value, pathName);
+  return {
+    preference: stringField(record, "preference", pathName),
+    activeLevel: stringField(record, "activeLevel", pathName),
+    deviceCeiling: stringField(record, "deviceCeiling", pathName),
+    resolutionScale: numberField(record, "resolutionScale", pathName),
+    averageFrameMs: numberField(record, "averageFrameMs", pathName),
+    reason: stringField(record, "reason", pathName),
+  };
+}
+
+function parseQualityStatusResult(value: unknown, pathName: string): QualityStatusResult {
+  const record = recordField(value, pathName);
+  const status = record.status;
+  return {
+    available: booleanField(record, "available", pathName),
+    reason: nullableStringField(record, "reason", pathName),
+    status: status === null ? null : parseQualityStatusSnapshot(status, `${pathName}.status`),
+  };
+}
+
+function parseProbeQuality(value: unknown, pathName: string): ProbeQualitySummary {
+  const record = recordField(value, pathName);
+  return {
+    before: parseQualityStatusResult(record.before, `${pathName}.before`),
+    after: parseQualityStatusResult(record.after, `${pathName}.after`),
+  };
+}
+
+function parsePlayerPosition(value: unknown, pathName: string): PlayerPosition | null {
+  if (value === null) return null;
+  const record = recordField(value, pathName);
+  return {
+    x: numberField(record, "x", pathName),
+    y: numberField(record, "y", pathName),
+    z: numberField(record, "z", pathName),
+    yaw: nullableNumberField(record, "yaw", pathName),
+  };
+}
+
+function parseQualitySeriesEntry(value: unknown, pathName: string): QualitySeriesEntry {
+  const record = recordField(value, pathName);
+  const status = record.status;
+  return {
+    atMs: numberField(record, "atMs", pathName),
+    timeMs: numberField(record, "timeMs", pathName),
+    status: status === null ? null : parseQualityStatusSnapshot(status, `${pathName}.status`),
+  };
+}
+
+function parseQualityTransitionKey(value: unknown, pathName: string): QualityTransitionKey {
+  const record = recordField(value, pathName);
+  return {
+    activeLevel: nullableStringField(record, "activeLevel", pathName),
+    resolutionScale: nullableNumberField(record, "resolutionScale", pathName),
+  };
+}
+
+function parseQualityTransition(value: unknown, pathName: string): QualityTransition {
+  const record = recordField(value, pathName);
+  return {
+    index: integerField(record, "index", pathName),
+    atMs: numberField(record, "atMs", pathName),
+    before: parseQualityTransitionKey(record.before, `${pathName}.before`),
+    after: parseQualityTransitionKey(record.after, `${pathName}.after`),
+  };
+}
+
+function parseMovementQuality(value: unknown, pathName: string): MovementQualitySummary {
+  const record = recordField(value, pathName);
+  const seriesValue = record.series;
+  if (!Array.isArray(seriesValue)) throw new Error(`browser probe report missing array ${pathName}.series`);
+  const transitionsValue = record.transitions;
+  if (!Array.isArray(transitionsValue)) throw new Error(`browser probe report missing array ${pathName}.transitions`);
+  return {
+    before: parseQualityStatusResult(record.before, `${pathName}.before`),
+    after: parseQualityStatusResult(record.after, `${pathName}.after`),
+    series: seriesValue.map((entry, index) => parseQualitySeriesEntry(entry, `${pathName}.series[${index}]`)),
+    transitions: transitionsValue.map((entry, index) => parseQualityTransition(entry, `${pathName}.transitions[${index}]`)),
+    adaptationObserved: booleanField(record, "adaptationObserved", pathName),
+    finalFiveSecondTransitionCount: integerField(record, "finalFiveSecondTransitionCount", pathName),
+  };
+}
+
+function parseShadowLatticeStatus(value: unknown, pathName: string): ShadowLatticeStatus {
+  const record = recordField(value, pathName);
+  return {
+    available: booleanField(record, "available", pathName),
+    reason: nullableStringField(record, "reason", pathName),
+    info: record.info ?? null,
+  };
+}
+
+function parseShadowLattice(value: unknown, pathName: string): ShadowLatticeSummary {
+  const record = recordField(value, pathName);
+  return {
+    available: booleanField(record, "available", pathName),
+    reason: nullableStringField(record, "reason", pathName),
+    before: parseShadowLatticeStatus(record.before, `${pathName}.before`),
+    after: parseShadowLatticeStatus(record.after, `${pathName}.after`),
+    qualityTransitionCount: integerField(record, "qualityTransitionCount", pathName),
+  };
+}
+
 function parseProbe(value: unknown, index: number): ProbeMeasurement {
   const pathName = `probes[${index}]`;
   const record = recordField(value, pathName);
   return {
     id: stringField(record, "id", pathName),
     label: stringField(record, "label", pathName),
+    kind: stringField(record, "kind", pathName),
     viewpoint: parseViewpoint(record.viewpoint, `${pathName}.viewpoint`),
     camera: parseCamera(record.camera, `${pathName}.camera`),
     frame: parseProbeFrame(record.frame, `${pathName}.frame`),
     longTaskCount: integerField(record, "longTaskCount", pathName),
+    longTasks: parseLongTasks(record.longTasks, `${pathName}.longTasks`),
+    memory: parseMemoryWindow(record.memory, `${pathName}.memory`),
+    quality: parseProbeQuality(record.quality, `${pathName}.quality`),
+    network: parseNetwork(record.network, `${pathName}.network`),
+    console: parseConsole(record.console, `${pathName}.console`),
     render: parseRender(record.render, `${pathName}.render`),
+    timing: parseTiming(record.timing, `${pathName}.timing`),
+  };
+}
+
+function parseMovement(value: unknown): MovementMeasurement {
+  const pathName = "movement";
+  const record = recordField(value, pathName);
+  const input = recordField(record.input, `${pathName}.input`);
+  const player = recordField(record.player, `${pathName}.player`);
+  return {
+    id: stringField(record, "id", pathName),
+    label: stringField(record, "label", pathName),
+    kind: stringField(record, "kind", pathName),
+    viewpoint: parseViewpoint(record.viewpoint, `${pathName}.viewpoint`),
+    camera: parseCamera(record.camera, `${pathName}.camera`),
+    input: {
+      method: stringField(input, "method", `${pathName}.input`),
+      keys: stringArrayField(input, "keys", `${pathName}.input`),
+      error: nullableStringField(input, "error", `${pathName}.input`),
+    },
+    movementMs: numberField(record, "movementMs", pathName),
+    postWarmup: booleanField(record, "postWarmup", pathName),
+    frame: parseProbeFrame(record.frame, `${pathName}.frame`),
+    displacementMeters: numberField(record, "displacementMeters", pathName),
+    displacement3DMeters: numberField(record, "displacement3DMeters", pathName),
+    player: {
+      before: parsePlayerPosition(player.before, `${pathName}.player.before`),
+      after: parsePlayerPosition(player.after, `${pathName}.player.after`),
+    },
+    memory: parseMemoryWindow(record.memory, `${pathName}.memory`),
+    quality: parseMovementQuality(record.quality, `${pathName}.quality`),
+    shadowLattice: parseShadowLattice(record.shadowLattice, `${pathName}.shadowLattice`),
+    longTaskCount: integerField(record, "longTaskCount", pathName),
+    longTasks: parseLongTasks(record.longTasks, `${pathName}.longTasks`),
+    network: parseNetwork(record.network, `${pathName}.network`),
+    console: parseConsole(record.console, `${pathName}.console`),
+    render: parseRender(record.render, `${pathName}.render`),
+    timing: parseTiming(record.timing, `${pathName}.timing`),
+  };
+}
+
+function parseQualityRun(value: unknown): QualityRunSummary {
+  const pathName = "quality";
+  const record = recordField(value, pathName);
+  return {
+    requested: stringField(record, "requested", pathName),
+    seededBeforeBoot: booleanField(record, "seededBeforeBoot", pathName),
+    storageKey: stringField(record, "storageKey", pathName),
+    initial: parseQualityStatusResult(record.initial, `${pathName}.initial`),
+    final: parseQualityStatusResult(record.final, `${pathName}.final`),
   };
 }
 
@@ -552,9 +924,12 @@ function parseMeasurement(raw: unknown): PerfMeasurement {
   }
   const probesValue = record.probes;
   if (!Array.isArray(probesValue)) throw new Error("browser probe report missing array probes");
+  const phasesValue = record.phases;
+  if (!Array.isArray(phasesValue)) throw new Error("browser probe report missing array phases");
   return {
     browser: parseBrowser(record.browser),
     viewport: parseViewport(record.viewport),
+    quality: parseQualityRun(record.quality),
     startup: parseStartup(record.startup),
     frame: parseFrame(record.frame, "frame"),
     longTasks: parseLongTasks(record.longTasks),
@@ -566,6 +941,23 @@ function parseMeasurement(raw: unknown): PerfMeasurement {
     world: parseWorld(record.world),
     probes: probesValue.map((probe, index) => parseProbe(probe, index)),
     probeCount: integerField(record, "probeCount", "browser probe report"),
+    movement: parseMovement(record.movement),
+    phases: phasesValue,
+    environment: parseEnvironment(record.environment),
+  };
+}
+
+function parseEnvironment(value: unknown): { enterGrounds: EnterGroundsEvidence } {
+  const record = recordField(value, "environment");
+  const enter = recordField(record.enterGrounds, "environment.enterGrounds");
+  return {
+    enterGrounds: {
+      buttonFound: booleanField(enter, "buttonFound", "environment.enterGrounds"),
+      clicked: booleanField(enter, "clicked", "environment.enterGrounds"),
+      method: nullableStringField(enter, "method", "environment.enterGrounds"),
+      menuDismissed: typeof enter.menuDismissed === "boolean" ? enter.menuDismissed : undefined,
+      error: nullableStringField(enter, "error", "environment.enterGrounds"),
+    },
   };
 }
 
@@ -585,7 +977,22 @@ function validateMeasurement(measurement: PerfMeasurement): string[] {
   measurement.probes.forEach((probe, index) => {
     if (probe.frame.unsupported) problems.push(`probes[${index}].frame is unsupported in this browser`);
     if (probe.frame.samples < 10) problems.push(`probes[${index}].frame.samples must be at least 10, got ${probe.frame.samples}`);
+    if (probe.frame.samples !== probe.frame.rawSamples.length) problems.push(`probes[${index}].frame.samples does not match rawSamples length`);
   });
+  for (const requiredProbeId of ["rotunda-overview", "lawn-center", "west-grounds", "south-grounds", "vegetation-close"]) {
+    if (!measurement.probes.some((probe) => probe.id === requiredProbeId)) problems.push(`missing required static probe ${requiredProbeId}`);
+  }
+  if (measurement.movement.frame.unsupported) problems.push("movement.frame is unsupported in this browser");
+  if (measurement.movement.frame.samples < 20) problems.push(`movement.frame.samples must be at least 20, got ${measurement.movement.frame.samples}`);
+  if (measurement.movement.frame.samples !== measurement.movement.frame.rawSamples.length) problems.push("movement.frame.samples does not match rawSamples length");
+  if (measurement.movement.input.error !== null) problems.push(`movement keyboard input failed: ${measurement.movement.input.error}`);
+  if (measurement.movement.quality.series.length < 2) problems.push("movement.quality.series requires at least two samples");
+  if (measurement.quality.requested !== "auto" && measurement.quality.requested !== "high") problems.push(`quality.requested must be auto or high, got ${measurement.quality.requested}`);
+  if (!measurement.quality.seededBeforeBoot) problems.push("quality preference was not seeded before app boot");
+  if (!measurement.quality.initial.available || !measurement.quality.final.available) problems.push("quality status must be available before and after measurement");
+  const enterGrounds = measurement.environment.enterGrounds;
+  if (!enterGrounds.clicked || enterGrounds.menuDismissed === false) problems.push("Enter the Grounds menu flow did not complete; gameplay measurements are invalid");
+  if (measurement.phases.length !== measurement.probes.length + 2) problems.push("phases must include startup, every static probe, and the moving probe");
   if (measurement.render.source === "hook" && (!measurement.render.available || measurement.render.drawCalls === null || measurement.render.triangles === null)) {
     problems.push("renderer hook is present but drawCalls or triangles are missing");
   }
@@ -749,8 +1156,10 @@ async function main(): Promise<void> {
         `--warmup-ms=${options.warmupMs}`,
         `--sample-ms=${options.sampleMs}`,
         `--settle-ms=${options.settleMs}`,
+        `--movement-ms=${options.movementMs}`,
+        `--quality=${options.quality}`,
         "--viewport=1280x720",
-        "--headless=true",
+        `--headless=${options.headless}`,
       ],
       root,
     );
@@ -776,6 +1185,11 @@ async function main(): Promise<void> {
         command: `npm run perf${process.argv.length > 2 ? ` -- ${process.argv.slice(2).join(" ")}` : ""}`,
         targetUrl,
         attached: options.attach !== null,
+        build: {
+          production: options.attach === null,
+          preview: options.attach === null,
+          skipBuild: options.skipBuild,
+        },
         git,
         node: process.version,
         platform: process.platform,
@@ -785,8 +1199,12 @@ async function main(): Promise<void> {
         warmupMs: options.warmupMs,
         sampleMs: options.sampleMs,
         settleMs: options.settleMs,
+        movementMs: options.movementMs,
+        qualityPreference: options.quality,
+        headless: options.headless,
         viewpointCount: measurement.probeCount,
         deterministicProbes: measurement.probes.map((probe) => ({ id: probe.id, label: probe.label, viewpoint: probe.viewpoint })),
+        movingProbe: { id: measurement.movement.id, label: measurement.movement.label, viewpoint: measurement.movement.viewpoint },
       },
       metrics: measurement,
       validation,

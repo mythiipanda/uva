@@ -127,20 +127,29 @@ function renderMarkdown(report) {
     metricRow("Encoded network bytes", formatMetric(get(metrics, "network.totalEncodedBytes"), "bytes")),
     metricRow("Network requests", formatNumber(get(metrics, "network.requestCount"), 0)),
     metricRow("Console errors", formatNumber(get(metrics, "console.errorCount"), 0)),
+    metricRow("Page errors", formatNumber(get(metrics, "console.pageErrorCount"), 0)),
+    metricRow("Quality preference", metrics.quality?.requested ?? "unknown"),
+    metricRow("Active quality", get(metrics, "quality.final.status.activeLevel") ?? "unknown"),
     "",
     "## Viewpoint probes",
     "",
-    "| Probe | Camera hook | Median frame | P95 frame | Samples | Long tasks |",
-    "| --- | --- | ---: | ---: | ---: | ---: |",
+    "| Probe | Camera hook | Median frame | P95 frame | Samples | Draw calls | Triangles | Long tasks |",
+    "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
   ];
 
   for (const probe of probes) {
     lines.push(
-      `| ${probe.label ?? probe.id ?? "unknown"} | ${probe.camera?.applied ? probe.camera.method : `not applied${probe.camera?.reason ? `: ${probe.camera.reason}` : ""}`} | ${formatMetric(probe.frame?.medianFrameMs, "ms")} | ${formatMetric(probe.frame?.p95FrameMs, "ms")} | ${formatNumber(probe.frame?.samples, 0)} | ${formatNumber(probe.longTaskCount, 0)} |`,
+      `| ${probe.label ?? probe.id ?? "unknown"} | ${probe.camera?.applied ? probe.camera.method : `not applied${probe.camera?.reason ? `: ${probe.camera.reason}` : ""}`} | ${formatMetric(probe.frame?.medianFrameMs, "ms")} | ${formatMetric(probe.frame?.p95FrameMs, "ms")} | ${formatNumber(probe.frame?.samples, 0)} | ${formatNumber(probe.render?.drawCalls, 0)} | ${formatNumber(probe.render?.triangles, 0)} | ${formatNumber(probe.longTaskCount, 0)} |`,
     );
   }
 
   lines.push(
+    "",
+    "## Moving probe",
+    "",
+    "| Probe | Displacement | Median frame | P95 frame | Max frame | Heap growth | Quality transitions | Long tasks |",
+    "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    `| ${metrics.movement?.label ?? metrics.movement?.id ?? "moving"} | ${formatNumber(metrics.movement?.displacementMeters)} m | ${formatMetric(metrics.movement?.frame?.medianFrameMs, "ms")} | ${formatMetric(metrics.movement?.frame?.p95FrameMs, "ms")} | ${formatMetric(metrics.movement?.frame?.maxFrameMs, "ms")} | ${formatMetric(metrics.movement?.memory?.growthBytes, "bytes")} | ${formatNumber(metrics.movement?.quality?.transitions?.length, 0)} | ${formatNumber(metrics.movement?.longTaskCount, 0)} |`,
     "",
     "## Renderer and hooks",
     "",
@@ -148,6 +157,10 @@ function renderMarkdown(report) {
     `- Renderer source: ${metrics.render?.source ?? "unknown"}`,
     `- Draw calls: ${formatNumber(metrics.render?.drawCalls, 0)}`,
     `- Triangles: ${formatNumber(metrics.render?.triangles, 0)}`,
+    `- Geometries: ${formatNumber(metrics.render?.geometries, 0)}`,
+    `- Textures: ${formatNumber(metrics.render?.textures, 0)}`,
+    `- Programs: ${formatNumber(metrics.render?.programs, 0)}`,
+    `- Estimated texture/shadow memory: ${formatMetric(metrics.render?.memoryEstimate?.totalBytes, "bytes")}`,
     `- Camera control: ${metrics.hooks?.cameraControlAvailable ? "available" : "unavailable"}`,
     `- Perf hook: ${metrics.hooks?.perfHookAvailable ? "available" : "unavailable"}`,
     `- World info: ${metrics.world?.available ? "available" : `unavailable${metrics.world?.reason ? ` (${metrics.world.reason})` : ""}`}`,
