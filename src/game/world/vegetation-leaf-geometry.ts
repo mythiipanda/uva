@@ -4,8 +4,13 @@ import { mulberry32 } from "./geo";
 export type CanopyGeometryDetail = "high" | "medium";
 
 export const CANOPY_CARD_COUNTS: Record<CanopyGeometryDetail, number> = {
-  high: 40,
-  medium: 24,
+  high: 32,
+  medium: 20,
+};
+
+export const CANOPY_CORE_TRIANGLE_COUNTS: Record<CanopyGeometryDetail, number> = {
+  high: 16,
+  medium: 8,
 };
 
 export interface LeafCanopyGeometryOptions {
@@ -15,6 +20,7 @@ export interface LeafCanopyGeometryOptions {
   crownBaseRatio: number;
   silhouette: "spreading" | "rounded" | "upright";
   cardCount: number;
+  coreLobes: 1 | 2;
 }
 
 interface Vec3Tuple {
@@ -37,9 +43,9 @@ interface CardSpec {
 }
 
 const SILHOUETTE_SHAPES = {
-  spreading: { verticalRadius: 0.34, centerYRatio: 0.49, horizontalAspect: 0.78, cardWidthRatio: 0.29 },
-  rounded: { verticalRadius: 0.43, centerYRatio: 0.52, horizontalAspect: 0.82, cardWidthRatio: 0.31 },
-  upright: { verticalRadius: 0.5, centerYRatio: 0.55, horizontalAspect: 0.68, cardWidthRatio: 0.34 },
+  spreading: { verticalRadius: 0.34, centerYRatio: 0.49, horizontalAspect: 0.78, cardWidthRatio: 0.46 },
+  rounded: { verticalRadius: 0.43, centerYRatio: 0.52, horizontalAspect: 0.82, cardWidthRatio: 0.47 },
+  upright: { verticalRadius: 0.5, centerYRatio: 0.55, horizontalAspect: 0.68, cardWidthRatio: 0.5 },
 } as const;
 
 function clamp(value: number, min: number, max: number): number {
@@ -103,15 +109,15 @@ function makeCardSpec(options: LeafCanopyGeometryOptions, rng: () => number): Ca
   });
   const random = randomUnitVector(rng);
   const planeNormal = normalize3({
-    x: crownNormal.x * 0.88 + random.x * 0.48,
-    y: crownNormal.y * 0.88 + random.y * 0.48,
-    z: crownNormal.z * 0.88 + random.z * 0.48,
+    x: crownNormal.x * 1.08 + random.x * 0.3,
+    y: crownNormal.y * 0.52 + random.y * 0.2,
+    z: crownNormal.z * 1.08 + random.z * 0.3,
   });
   const reference = Math.abs(planeNormal.y) < 0.86 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
   const u = normalize3(cross3(planeNormal, reference), { x: 1, y: 0, z: 0 });
   const v = normalize3(cross3(planeNormal, u), { x: 0, y: 0, z: 1 });
-  const width = options.referenceCrownRadiusMeters * shape.cardWidthRatio * (0.82 + rng() * 0.34);
-  const height = width * (0.66 + rng() * 0.24);
+  const width = options.referenceCrownRadiusMeters * shape.cardWidthRatio * (0.88 + rng() * 0.24);
+  const height = width * (0.8 + rng() * 0.18);
   const seed = rng();
   const heightT = clamp((center.y - crownBaseY) / Math.max(0.001, crownDepth), 0, 1);
   const widthT = clamp(width / Math.max(0.001, options.referenceCrownRadiusMeters * shape.cardWidthRatio * 1.16), 0, 1);
@@ -129,11 +135,113 @@ function makeCardSpec(options: LeafCanopyGeometryOptions, rng: () => number): Ca
   };
 }
 
-/** Builds a non-indexed clustered-card crown. Positions are canonical reference
- * meters: measured tree instances continue to scale this geometry exactly as
- * the prior solid canopy did. Normals deliberately point through the crown
- * volume instead of perpendicular to each card, so flat quads shade as one
- * volumetric crown. */
+interface CoreLobeSpec {
+  center: Vec3Tuple;
+  radius: Vec3Tuple;
+  yaw: number;
+  seed: number;
+}
+
+function coreLobeSpecs(options: LeafCanopyGeometryOptions): CoreLobeSpec[] {
+  const shape = SILHOUETTE_SHAPES[options.silhouette];
+  const crownBaseY = options.referenceHeightMeters * options.crownBaseRatio;
+  const crownDepth = options.referenceHeightMeters - crownBaseY;
+  const centerY = crownBaseY + crownDepth * shape.centerYRatio;
+  const rx = options.referenceCrownRadiusMeters * 0.74;
+  const rz = options.referenceCrownRadiusMeters * 0.74 * shape.horizontalAspect;
+  const ry = crownDepth * shape.verticalRadius;
+  const horizontalShift = options.silhouette === "spreading" ? 0.22 : options.silhouette === "rounded" ? 0.15 : 0.08;
+  const verticalShift = options.silhouette === "upright" ? 0.28 : 0.14;
+  const main: CoreLobeSpec = {
+    center: { x: -rx * horizontalShift * 0.55, y: centerY - ry * 0.04, z: rz * 0.02 },
+    radius: { x: rx * 0.72, y: ry * 0.78, z: rz * 0.72 },
+    yaw: -0.22,
+    seed: options.seed * 0.00001 + 3.1,
+  };
+  if (options.coreLobes === 1) return [main];
+  return [
+    main,
+    {
+      center: { x: rx * horizontalShift, y: centerY + ry * verticalShift, z: -rz * 0.12 },
+      radius: { x: rx * 0.62, y: ry * 0.66, z: rz * 0.6 },
+      yaw: 0.34,
+      seed: options.seed * 0.00001 + 8.7,
+    },
+  ];
+}
+
+function rotateY(point: Vec3Tuple, yaw: number): Vec3Tuple {
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  return { x: point.x * c + point.z * s, y: point.y, z: -point.x * s + point.z * c };
+}
+
+function appendCoreLobes(
+  options: LeafCanopyGeometryOptions,
+  positions: number[],
+  normals: number[],
+  colors: number[],
+  uvs: number[],
+  leafMeta: number[],
+): void {
+  const crownBaseY = options.referenceHeightMeters * options.crownBaseRatio;
+  const crownDepth = options.referenceHeightMeters - crownBaseY;
+  for (const lobe of coreLobeSpecs(options)) {
+    const equator: Vec3Tuple[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      const angle = (i / 4) * Math.PI * 2;
+      const wobble = 1 + (valueNoiseish(lobe.seed + i * 1.73) - 0.5) * 0.16;
+      equator.push({
+        x: Math.cos(angle) * wobble,
+        y: (valueNoiseish(lobe.seed + i * 2.19) - 0.5) * 0.1,
+        z: Math.sin(angle) * wobble,
+      });
+    }
+    const top = { x: 0, y: 1 + (valueNoiseish(lobe.seed + 4.1) - 0.5) * 0.12, z: 0 };
+    const bottom = { x: 0, y: -1 + (valueNoiseish(lobe.seed + 5.2) - 0.5) * 0.1, z: 0 };
+    const faces: Array<[Vec3Tuple, Vec3Tuple, Vec3Tuple]> = [];
+    for (let i = 0; i < 4; i += 1) {
+      const next = (i + 1) % 4;
+      faces.push([top, equator[i]!, equator[next]!]);
+      faces.push([bottom, equator[next]!, equator[i]!]);
+    }
+    for (const face of faces) {
+      for (const local of face) {
+        const rotated = rotateY(local, lobe.yaw);
+        const point = {
+          x: lobe.center.x + rotated.x * lobe.radius.x,
+          y: lobe.center.y + rotated.y * lobe.radius.y,
+          z: lobe.center.z + rotated.z * lobe.radius.z,
+        };
+        const normal = normalize3({
+          x: rotated.x / Math.max(0.0001, lobe.radius.x),
+          y: rotated.y / Math.max(0.0001, lobe.radius.y),
+          z: rotated.z / Math.max(0.0001, lobe.radius.z),
+        });
+        const heightT = clamp((point.y - crownBaseY) / Math.max(0.001, crownDepth), 0, 1);
+        const tone = clamp(0.52 + heightT * 0.18 + (valueNoiseish(point.x + lobe.seed) - 0.5) * 0.055, 0.48, 0.76);
+        pushVec(positions, point);
+        pushVec(normals, normal);
+        colors.push(tone * 0.94, tone, tone * 0.88);
+        uvs.push(0.5, 0.54);
+        leafMeta.push(-1, 0, 0, -0.25);
+      }
+    }
+  }
+}
+
+function valueNoiseish(value: number): number {
+  const x = Math.sin(value * 12.9898) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+/** Builds a non-indexed clustered-card crown with a small solid interior mass.
+ * Positions are canonical reference meters: measured tree instances continue
+ * to scale this geometry exactly as the prior solid canopy did. Normals
+ * deliberately point through the crown volume instead of perpendicular to
+ * each card, so flat quads shade as one volumetric crown. The octahedral core
+ * lobes cost the same triangles that the removed edge-on cards cost, filling
+ * alpha gaps without adding objects or exceeding the established budget. */
 export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions): THREE.BufferGeometry {
   const rng = mulberry32(options.seed);
   const cards: CardSpec[] = [];
@@ -175,6 +283,7 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
       leafMeta.push(card.seed, card.flutter, card.radial, rank);
     }
   });
+  appendCoreLobes(options, positions, normals, colors, uvs, leafMeta);
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));

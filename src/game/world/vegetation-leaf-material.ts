@@ -5,8 +5,8 @@ export const LEAF_CANOPY_UNIFORMS = {
   time: { value: 0 },
   windStrength: { value: 1 },
   flutterStrength: { value: 1 },
-  thinStart: { value: 220 },
-  thinEnd: { value: 388 },
+  thinStart: { value: 296 },
+  thinEnd: { value: 441 },
   closeStart: { value: 0.55 },
   closeEnd: { value: 2.25 },
 };
@@ -23,23 +23,23 @@ export function leafCanopyQualitySettings(quality: QualityLevel, vegetationNearD
     return {
       windStrength: 0.68,
       flutterStrength: 0.38,
-      thinStart: vegetationNearDistance * 0.48,
-      thinEnd: vegetationNearDistance * 0.95,
+      thinStart: vegetationNearDistance * 0.72,
+      thinEnd: vegetationNearDistance * 1.08,
     };
   }
   if (quality === "low") {
     return {
       windStrength: 0,
       flutterStrength: 0,
-      thinStart: vegetationNearDistance * 0.4,
-      thinEnd: vegetationNearDistance * 0.82,
+      thinStart: vegetationNearDistance * 0.55,
+      thinEnd: vegetationNearDistance * 0.9,
     };
   }
   return {
     windStrength: 1,
     flutterStrength: 1,
-    thinStart: vegetationNearDistance * 0.58,
-    thinEnd: vegetationNearDistance * 1.02,
+    thinStart: vegetationNearDistance * 0.78,
+    thinEnd: vegetationNearDistance * 1.16,
   };
 }
 

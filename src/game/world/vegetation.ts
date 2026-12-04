@@ -250,6 +250,7 @@ export function buildCanopyGeometry(archetype: CanopyArchetype = "rounded", deta
     crownBaseRatio: CANOPY_CROWN_BASE_RATIOS[archetype],
     silhouette: archetype,
     cardCount: CANOPY_CARD_COUNTS[detail],
+    coreLobes: detail === "high" ? 2 : 1,
   });
 }
 
@@ -313,18 +314,58 @@ function cylinderBetween(
 }
 
 function buildTrunkGeometry(): THREE.BufferGeometry {
-  const trunk = new THREE.CylinderGeometry(0.15, 0.32, 3.25, 5, 1, true);
+  const trunk = new THREE.CylinderGeometry(0.095, 0.34, 3.25, 5, 1, true);
   trunk.translate(0, 1.625, 0);
   const pieces = [
     trunk,
-    cylinderBetween(0, 1.85, 0, -0.68, 2.86, 0.18, 0.13, 0.068),
-    cylinderBetween(-0.68, 2.86, 0.18, -1.48, 3.76, -0.34, 0.068, 0.03),
-    cylinderBetween(0, 2.05, 0, 1.42, 3.88, 0.48, 0.12, 0.032),
-    cylinderBetween(0, 2.28, 0.02, 0.08, 4.34, -0.1, 0.1, 0.038),
+    cylinderBetween(0, 1.85, 0, -0.68, 2.86, 0.18, 0.105, 0.052),
+    cylinderBetween(-0.68, 2.86, 0.18, -1.48, 3.76, -0.34, 0.052, 0.022),
+    cylinderBetween(0, 2.05, 0, 1.42, 3.88, 0.48, 0.095, 0.024),
+    cylinderBetween(0, 2.28, 0.02, 0.08, 4.34, -0.1, 0.082, 0.028),
   ];
   const merged = mergeStaticGeometries(pieces);
   for (const piece of pieces) piece.dispose();
+  const positions = merged.getAttribute("position");
+  const colors = new Float32Array(positions.count * 3);
+  for (let i = 0; i < positions.count; i += 1) {
+    const x = positions.getX(i);
+    const y = positions.getY(i);
+    const z = positions.getZ(i);
+    const heightT = clamp(y / 4.34, 0, 1);
+    const barkNoise = valueNoise2(x * 8.1 + y * 1.7, z * 8.3 - y * 0.9) - 0.5;
+    const tone = clamp(0.84 + heightT * 0.2 + barkNoise * 0.07, 0.78, 1.06);
+    colors[i * 3] = tone * 1.03;
+    colors[i * 3 + 1] = tone;
+    colors[i * 3 + 2] = tone * 0.93;
+  }
+  merged.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   return merged;
+}
+
+export const TRUNK_CLOSE_FADE_START_METERS = 1.2;
+export const TRUNK_CLOSE_FADE_END_METERS = 5.2;
+
+/** Dither-fades trunks only in the camera-adjacent range where a mature trunk
+ * otherwise becomes an opaque wall. The floor keeps a sparse ghost of bark
+ * structure visible instead of making collision-safe trunks vanish outright. */
+function applyTrunkCloseFadeMaterial(material: THREE.MeshLambertMaterial): void {
+  const baseOnBeforeCompile = material.onBeforeCompile;
+  const baseCacheKey = material.customProgramCacheKey;
+  material.onBeforeCompile = (shader, renderer) => {
+    baseOnBeforeCompile(shader, renderer);
+    const closeFade = /* glsl */ `
+{
+  float uvaTrunkDistance = length(vUvaWorldPosition - cameraPosition);
+  float uvaTrunkFade = max(smoothstep(${TRUNK_CLOSE_FADE_START_METERS.toFixed(2)}, ${TRUNK_CLOSE_FADE_END_METERS.toFixed(2)}, uvaTrunkDistance), 0.18);
+  if (uvaTrunkFade < 0.999) {
+    float uvaTrunkDither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+    if (uvaTrunkDither > uvaTrunkFade) discard;
+  }
+}
+`;
+    shader.fragmentShader = shader.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>${closeFade}`);
+  };
+  material.customProgramCacheKey = () => `${baseCacheKey()}-trunk-close-fade-v1`;
 }
 
 function offsetHsl(color: THREE.Color, h: number, s: number, l: number): void {
@@ -559,7 +600,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
     );
 
     const leafClusterTexture = createLeafClusterTexture();
-    const trunkMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const trunkMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
     const canopyMaterial = new THREE.MeshLambertMaterial({
       vertexColors: true,
       map: leafClusterTexture,
@@ -568,6 +609,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
     });
     const farCanopyMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
     applyStylizedLighting(trunkMaterial);
+    applyTrunkCloseFadeMaterial(trunkMaterial);
     applyStylizedLighting(canopyMaterial);
     applyLeafCanopyMaterial(canopyMaterial);
     applyStylizedLighting(farCanopyMaterial);

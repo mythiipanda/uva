@@ -33,8 +33,8 @@ function leafShapes(seed: number): LeafShape[] {
         x: 0.5 + Math.sin(angle) * reach,
         y: centerY + Math.cos(angle) * reach * 0.34,
         angle: -angle + (rng() - 0.5) * 0.28,
-        length: 0.18 + rng() * 0.075,
-        width: 0.072 + rng() * 0.026,
+        length: 0.215 + rng() * 0.075,
+        width: 0.095 + rng() * 0.035,
         tone: 0.42 + rng() * 0.5,
         vein: rng(),
       });
@@ -47,9 +47,22 @@ function leafShapes(seed: number): LeafShape[] {
       x: 0.5 + Math.cos(angle) * radius,
       y: 0.78 + Math.sin(angle) * radius * 0.7,
       angle: angle - Math.PI / 2 + (rng() - 0.5) * 0.3,
-      length: 0.2 + rng() * 0.065,
-      width: 0.078 + rng() * 0.025,
+      length: 0.225 + rng() * 0.065,
+      width: 0.098 + rng() * 0.03,
       tone: 0.58 + rng() * 0.38,
+      vein: rng(),
+    });
+  }
+  for (let inner = 0; inner < 24; inner += 1) {
+    const angle = rng() * Math.PI * 2;
+    const radius = Math.sqrt(rng()) * 0.36;
+    shapes.push({
+      x: 0.5 + Math.cos(angle) * radius * 0.9,
+      y: 0.5 + Math.sin(angle) * radius * 0.98,
+      angle: rng() * Math.PI * 2,
+      length: 0.205 + rng() * 0.075,
+      width: 0.105 + rng() * 0.038,
+      tone: 0.46 + rng() * 0.46,
       vein: rng(),
     });
   }
@@ -75,7 +88,7 @@ function shapeCoverage(shape: LeafShape, x: number, y: number): { coverage: numb
 function stemCoverage(x: number, y: number): number {
   if (y < 0.06 || y > 0.82) return 0;
   const center = 0.5 + Math.sin(y * 9.2) * 0.018;
-  const width = 0.012 + (0.82 - y) * 0.012;
+  const width = 0.009 + (0.82 - y) * 0.009;
   return 1 - smoothstep(width * 0.55, width, Math.abs(x - center));
 }
 
@@ -90,7 +103,7 @@ export function createLeafClusterTexture(seed = 0x5eed1eaf): THREE.DataTexture {
     for (let px = 0; px < size; px += 1) {
       const x = (px + 0.5) / size;
       const y = (py + 0.5) / size;
-      let alpha = stemCoverage(x, y) * 0.62;
+      let alpha = stemCoverage(x, y) * 0.38;
       let tone = 0.34;
       let vein = 0;
       for (const shape of shapes) {
