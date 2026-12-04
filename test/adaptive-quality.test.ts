@@ -62,9 +62,9 @@ describe("quality profiles", () => {
       expect(QUALITY_PROFILES.low[key]).toBeLessThan(QUALITY_PROFILES.medium[key]);
       expect(QUALITY_PROFILES.medium[key]).toBeLessThan(QUALITY_PROFILES.high[key]);
     }
-    expect(QUALITY_PROFILES.low.shadows).toEqual({ enabled: false, mapSize: 512, extent: 150, focusStepTexels: 16 });
-    expect(QUALITY_PROFILES.medium.shadows).toEqual({ enabled: true, mapSize: 1024, extent: 170, focusStepTexels: 12 });
-    expect(QUALITY_PROFILES.high.shadows).toEqual({ enabled: true, mapSize: 2048, extent: 190, focusStepTexels: 8 });
+    expect(QUALITY_PROFILES.low.shadows).toEqual({ enabled: false, mapSize: 512, extent: 150, focusStepTexels: 16, focusHysteresisTexels: 4 });
+    expect(QUALITY_PROFILES.medium.shadows).toEqual({ enabled: true, mapSize: 1024, extent: 170, focusStepTexels: 24, focusHysteresisTexels: 3 });
+    expect(QUALITY_PROFILES.high.shadows).toEqual({ enabled: true, mapSize: 2048, extent: 190, focusStepTexels: 32, focusHysteresisTexels: 4 });
     expect(rendererLightingSettings("low")).toEqual({
       shadowsEnabled: false,
       shadowMapSize: 512,

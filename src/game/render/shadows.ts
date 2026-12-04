@@ -25,6 +25,7 @@ export interface DirectionalShadowFocusSnap {
   y: number;
   z: number;
   quantum: number;
+  texelSize: number;
   basis: DirectionalShadowBasis;
 }
 
@@ -60,6 +61,16 @@ export function projectOntoShadowBasis(point: ShadowVector3, basis: DirectionalS
   return { u: dot(point, basis.right), v: dot(point, basis.up) };
 }
 
+export function nearestShadowLatticeIndex(coordinate: number, quantum: number): number {
+  return Math.round(coordinate / Math.max(1e-8, quantum));
+}
+
+export function shadowLatticeCellExited(coordinate: number, quantum: number, currentIndex: number, hysteresis: number): boolean {
+  const center = currentIndex * quantum;
+  const margin = quantum * 0.5 + Math.max(0, hysteresis);
+  return coordinate > center + margin || coordinate < center - margin;
+}
+
 export function snapDirectionalShadowFocus(options: DirectionalShadowFocusOptions): DirectionalShadowFocusSnap {
   const basis = directionalShadowBasis(options.lightOffset);
   const focusY = options.focusY ?? 0;
@@ -72,18 +83,16 @@ export function snapDirectionalShadowFocus(options: DirectionalShadowFocusOption
   const texelSize = (options.extent * 2) / Math.max(1, options.mapSize);
   const quantum = texelSize * Math.max(1, options.stepTexels ?? 1);
   const projectedEye = projectOntoShadowBasis(eye, basis);
-  const projectedW = dot(eye, basis.forward);
   const snappedU = Math.round(projectedEye.u / quantum) * quantum;
   const snappedV = Math.round(projectedEye.v / quantum) * quantum;
-  const snappedW = Math.round(projectedW / quantum) * quantum;
   const deltaU = snappedU - projectedEye.u;
   const deltaV = snappedV - projectedEye.v;
-  const deltaW = snappedW - projectedW;
   return {
-    x: focus.x + basis.right.x * deltaU + basis.up.x * deltaV + basis.forward.x * deltaW,
-    y: focus.y + basis.right.y * deltaU + basis.up.y * deltaV + basis.forward.y * deltaW,
-    z: focus.z + basis.right.z * deltaU + basis.up.z * deltaV + basis.forward.z * deltaW,
+    x: focus.x + basis.right.x * deltaU + basis.up.x * deltaV,
+    y: focus.y + basis.right.y * deltaU + basis.up.y * deltaV,
+    z: focus.z + basis.right.z * deltaU + basis.up.z * deltaV,
     quantum,
+    texelSize,
     basis,
   };
 }

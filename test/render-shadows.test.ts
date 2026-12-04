@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { directionalShadowBasis, projectOntoShadowBasis, snapDirectionalShadowFocus } from "../src/game/render/shadows";
+import { directionalShadowBasis, nearestShadowLatticeIndex, projectOntoShadowBasis, shadowLatticeCellExited, snapDirectionalShadowFocus } from "../src/game/render/shadows";
 
 function length(v: { x: number; y: number; z: number }): number {
   return Math.hypot(v.x, v.y, v.z);
@@ -60,5 +60,46 @@ describe("directional shadow focus snapping", () => {
     const projectedEye = projectOntoShadowBasis(eye, basis);
     expect(projectedEye.u).toBeCloseTo(projectedFocus.u, 8);
     expect(projectedEye.v).toBeCloseTo(projectedFocus.v, 8);
+  });
+
+  it("snaps only lateral image-plane coordinates and preserves depth offsets", () => {
+    const lightOffset = { x: -120, y: 260, z: 90 };
+    const basis = directionalShadowBasis(lightOffset);
+    const options = {
+      focusX: 20,
+      focusZ: -14,
+      lightOffset,
+      mapSize: 100,
+      extent: 100,
+      stepTexels: 2,
+    };
+    const a = snapDirectionalShadowFocus(options);
+    const lateralCorrection = { x: a.x - options.focusX, y: a.y, z: a.z - options.focusZ };
+    expect(dot(lateralCorrection, basis.forward)).toBeCloseTo(0, 8);
+
+    const depthShift = 1;
+    const b = snapDirectionalShadowFocus({
+      ...options,
+      focusX: options.focusX + basis.forward.x * depthShift,
+      focusY: basis.forward.y * depthShift,
+      focusZ: options.focusZ + basis.forward.z * depthShift,
+    });
+    expect(b.x - a.x).toBeCloseTo(basis.forward.x * depthShift, 8);
+    expect(b.y - a.y).toBeCloseTo(basis.forward.y * depthShift, 8);
+    expect(b.z - a.z).toBeCloseTo(basis.forward.z * depthShift, 8);
+  });
+
+  it("gates lattice cell exits with hysteresis in each shadow-map axis", () => {
+    const quantum = 8;
+    const hysteresis = 2;
+    expect(nearestShadowLatticeIndex(11.9, quantum)).toBe(1);
+    expect(nearestShadowLatticeIndex(12.1, quantum)).toBe(2);
+    expect(shadowLatticeCellExited(5.9, quantum, 0, hysteresis)).toBe(false);
+    expect(shadowLatticeCellExited(6.1, quantum, 0, hysteresis)).toBe(true);
+
+    const acceptedIndex = nearestShadowLatticeIndex(6.1, quantum);
+    expect(shadowLatticeCellExited(4, quantum, acceptedIndex, hysteresis)).toBe(false);
+    expect(shadowLatticeCellExited(1.9, quantum, acceptedIndex, hysteresis)).toBe(true);
+    expect(shadowLatticeCellExited(30, quantum, acceptedIndex, hysteresis)).toBe(true);
   });
 });

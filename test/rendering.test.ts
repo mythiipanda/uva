@@ -167,6 +167,23 @@ describe("createWorldRenderer", () => {
     renderer.dispose();
   });
 
+  it("gates player-follow shadow rebakes in the world update path", () => {
+    const renderer = createWorldRenderer(emptyWorldSnapshot(), { timeOfDay: 13 });
+    const sun = findSun(renderer.group);
+    renderer.update(0, "high", "summer", { cameraX: 0, cameraZ: 0 });
+    renderer.consumeShadowRefresh();
+    sun!.shadow.needsUpdate = false;
+
+    renderer.update(1, "high", "summer", { cameraX: 0.08, cameraZ: 0 });
+    expect(renderer.consumeShadowRefresh()).toBe(false);
+    expect(sun!.shadow.needsUpdate).toBe(false);
+
+    renderer.update(2, "high", "summer", { cameraX: 20, cameraZ: 0 });
+    expect(renderer.consumeShadowRefresh()).toBe(true);
+    expect(sun!.shadow.needsUpdate).toBe(true);
+    renderer.dispose();
+  });
+
   it("skips the sun shadow pass when the sun contributes nothing at night", () => {
     const renderer = createWorldRenderer(testWorld(), { timeOfDay: 13 });
     const sun = findSun(renderer.group);

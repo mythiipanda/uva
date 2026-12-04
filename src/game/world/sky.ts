@@ -2,8 +2,8 @@ import * as THREE from "three";
 import type { QualityLevel, Season } from "@/types/game";
 import { SKY_PRESETS, type SkyPresetName } from "../materials/palette";
 import { ATMOSPHERE_UNIFORMS } from "../render/materials";
-import { QUALITY_PROFILES } from "../render/quality";
-import { snapDirectionalShadowFocus } from "../render/shadows";
+import { QUALITY_PROFILES, shadowNormalBias } from "../render/quality";
+import { nearestShadowLatticeIndex, projectOntoShadowBasis, shadowLatticeCellExited, snapDirectionalShadowFocus } from "../render/shadows";
 import { mulberry32 } from "./geo";
 
 export interface SkyRigOptions {
@@ -57,6 +57,7 @@ const SEASON_SUN_TILT: Record<Season, number> = {
 
 const SUN_DISTANCE = 420;
 const SHADOW_FOCUS_EPSILON_SQ = 1e-8;
+const SHADOW_DEPTH_BIAS = -0.00025;
 
 export class SkyRig {
   readonly group = new THREE.Group();
@@ -94,7 +95,9 @@ export class SkyRig {
   private readonly center: { x: number; z: number };
   private readonly desiredShadowFocus = { x: 0, z: 0 };
   private readonly shadowFocus = new THREE.Vector3();
+  private readonly shadowFocusCell = { u: 0, v: 0 };
   private readonly sunOffset = new THREE.Vector3();
+  private readonly moonOffset = new THREE.Vector3();
   private fog: THREE.FogExp2 | null = null;
   private timeHours = 15;
   private cloudUpdateElapsed = Number.NEGATIVE_INFINITY;
@@ -221,7 +224,8 @@ export class SkyRig {
     this.sun.shadow.camera.near = 10;
     this.sun.shadow.camera.far = 900;
     this.sun.shadow.camera.updateProjectionMatrix();
-    this.sun.shadow.bias = -0.0006;
+    this.sun.shadow.bias = SHADOW_DEPTH_BIAS;
+    this.sun.shadow.normalBias = shadowNormalBias(QUALITY_PROFILES[this.quality].shadows);
     this.sun.target.position.set(this.center.x, 0, this.center.z);
     this.group.add(this.sun, this.sun.target);
 
@@ -346,6 +350,7 @@ export class SkyRig {
     if (quality === this.quality) return;
     this.quality = quality;
     const profile = QUALITY_PROFILES[quality];
+    this.sun.shadow.normalBias = shadowNormalBias(profile.shadows);
     const mapSize = profile.shadows.mapSize;
     if (this.sun.shadow.mapSize.x !== mapSize) {
       this.sun.shadow.mapSize.set(mapSize, mapSize);
@@ -395,8 +400,9 @@ export class SkyRig {
     this.stars.position.set(x, 0, z);
     this.desiredShadowFocus.x = x;
     this.desiredShadowFocus.z = z;
-    if (!this.updateSnappedShadowFocus()) return false;
-    this.applyTimeOfDay();
+    if (!this.updateSnappedShadowFocus(false)) return false;
+    this.applyCelestialPositions();
+    this.refreshShadows();
     return true;
   }
 
@@ -424,7 +430,22 @@ export class SkyRig {
     for (const item of this.disposables) item.dispose();
   }
 
-  private updateSnappedShadowFocus(): boolean {
+  private applyCelestialPositions(): void {
+    this.sun.position.set(
+      this.shadowFocus.x + this.sunOffset.x,
+      this.shadowFocus.y + this.sunOffset.y,
+      this.shadowFocus.z + this.sunOffset.z,
+    );
+    this.sun.target.position.copy(this.shadowFocus);
+    this.moon.position.set(
+      this.shadowFocus.x + this.moonOffset.x,
+      this.moonOffset.y,
+      this.shadowFocus.z + this.moonOffset.z,
+    );
+    this.moon.target.position.copy(this.shadowFocus);
+  }
+
+  private updateSnappedShadowFocus(force: boolean): boolean {
     const shadowProfile = QUALITY_PROFILES[this.quality].shadows;
     const snapped = snapDirectionalShadowFocus({
       focusX: this.desiredShadowFocus.x,
@@ -434,9 +455,22 @@ export class SkyRig {
       extent: shadowProfile.extent,
       stepTexels: shadowProfile.focusStepTexels,
     });
+    const projectedFocus = projectOntoShadowBasis(
+      { x: this.desiredShadowFocus.x, y: 0, z: this.desiredShadowFocus.z },
+      snapped.basis,
+    );
+    const nearestIndexU = nearestShadowLatticeIndex(projectedFocus.u, snapped.quantum);
+    const nearestIndexV = nearestShadowLatticeIndex(projectedFocus.v, snapped.quantum);
+    const hysteresis = snapped.texelSize * shadowProfile.focusHysteresisTexels;
+    const exitedU = shadowLatticeCellExited(projectedFocus.u, snapped.quantum, this.shadowFocusCell.u, hysteresis);
+    const exitedV = shadowLatticeCellExited(projectedFocus.v, snapped.quantum, this.shadowFocusCell.v, hysteresis);
+    if (!force && !exitedU && !exitedV) return false;
+
     const dx = snapped.x - this.shadowFocus.x;
     const dy = snapped.y - this.shadowFocus.y;
     const dz = snapped.z - this.shadowFocus.z;
+    this.shadowFocusCell.u = nearestIndexU;
+    this.shadowFocusCell.v = nearestIndexV;
     if (dx * dx + dy * dy + dz * dz < SHADOW_FOCUS_EPSILON_SQ) return false;
     this.shadowFocus.set(snapped.x, snapped.y, snapped.z);
     return true;
@@ -472,28 +506,17 @@ export class SkyRig {
     const dist = SUN_DISTANCE;
     const sunY = Math.max(6, Math.sin(elevation) * dist);
     this.sunOffset.set(sunEast * dist, sunY, sunSouth * dist);
-    this.updateSnappedShadowFocus();
-    this.sun.position.set(
-      this.shadowFocus.x + this.sunOffset.x,
-      this.shadowFocus.y + this.sunOffset.y,
-      this.shadowFocus.z + this.sunOffset.z,
-    );
-    this.sun.target.position.copy(this.shadowFocus);
-    this.moon.target.position.copy(this.shadowFocus);
+    const moonAngle = sunAngle + Math.PI;
+    const moonElevation = Math.max(0.12, Math.sin(moonAngle) * 0.8);
+    this.moonOffset.set(-sunEast * dist * 0.6, moonElevation * dist * 0.6, -sunSouth * dist * 0.6);
+    this.updateSnappedShadowFocus(true);
+    this.applyCelestialPositions();
     this.sun.intensity = s.sunIntensity * (0.15 + daylight * 0.85);
     this.sun.color.copy(s.sunColor);
     this.sun.visible = daylight > 0.003;
     this.sun.castShadow = this.shadows && QUALITY_PROFILES[this.quality].shadows.enabled && daylight > 0.05;
-    this.sun.shadow.needsUpdate = this.sun.castShadow;
-    this.shadowRefreshPending = this.sun.castShadow;
+    this.refreshShadows();
 
-    const moonAngle = sunAngle + Math.PI;
-    const moonElevation = Math.max(0.12, Math.sin(moonAngle) * 0.8);
-    this.moon.position.set(
-      this.shadowFocus.x - sunEast * dist * 0.6,
-      moonElevation * dist * 0.6,
-      this.shadowFocus.z - sunSouth * dist * 0.6,
-    );
     this.moon.intensity = s.night * 0.42;
     this.moon.visible = this.moon.intensity > 0.005;
 

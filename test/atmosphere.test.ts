@@ -1,7 +1,9 @@
 import * as THREE from "three";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AUTUMN_FOLIAGE, BRICK, COLUMN_WHITE, CONCRETE, GLASS, GRASS, GRASS_DARK, PARKING, PATH, PATH_BLEND, PATH_EDGE, ROAD, ROOF_DARK, ROOF_SLATE, SKY_PRESETS, TRIM_WHITE } from "../src/game/materials/palette";
 import { applyStylizedLighting, ATMOSPHERE_UNIFORMS, createWorldMaterials } from "../src/game/render/materials";
+import { QUALITY_PROFILES, shadowNormalBias } from "../src/game/render/quality";
+import { directionalShadowBasis, projectOntoShadowBasis } from "../src/game/render/shadows";
 import { atmosphereFogDistances, SkyRig } from "../src/game/world/sky";
 import { buildCanopyGeometry, buildVegetation, canopyColor, planTreeRender } from "../src/game/world/vegetation";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
@@ -272,13 +274,93 @@ describe("designed atmosphere", () => {
       if (rig.setShadowFocus(x, 0)) firstStep = sun.target.position.clone();
     }
     expect(firstStep).not.toBeNull();
-    const quantum = ((170 * 2) / 1024) * 12;
-    expect(firstStep!.distanceTo(startTarget)).toBeCloseTo(quantum, 4);
+    const quantum = ((170 * 2) / 1024) * 24;
+    const lightOffset = sun.position.clone().sub(sun.target.position);
+    const basis = directionalShadowBasis(lightOffset);
+    const startProjection = projectOntoShadowBasis(startTarget, basis);
+    const stepProjection = projectOntoShadowBasis(firstStep!, basis);
+    const lateralStep = Math.hypot(stepProjection.u - startProjection.u, stepProjection.v - startProjection.v);
+    expect(lateralStep).toBeCloseTo(quantum, 4);
     expect(sun.position.x - sun.target.position.x).toBeCloseTo(offsetX, 5);
     expect(domeSun.distanceTo(domeSunBefore)).toBeLessThan(0.0001);
     expect(sun.shadow.needsUpdate).toBe(true);
     expect(rig.consumeShadowRefresh()).toBe(true);
     expect(rig.consumeShadowRefresh()).toBe(false);
+    rig.dispose();
+  });
+
+  it("spaces quality focus rebakes with bounded center error", () => {
+    const high = QUALITY_PROFILES.high.shadows;
+    const highTexel = (high.extent * 2) / high.mapSize;
+    const highQuantum = highTexel * high.focusStepTexels;
+    const highThreshold = highTexel * (high.focusStepTexels * 0.5 + high.focusHysteresisTexels);
+    expect(highQuantum).toBeCloseTo(5.9375, 8);
+    expect(highThreshold).toBeCloseTo(3.7109375, 8);
+    expect(highThreshold / high.extent).toBeLessThan(0.02);
+
+    const medium = QUALITY_PROFILES.medium.shadows;
+    const mediumTexel = (medium.extent * 2) / medium.mapSize;
+    const mediumQuantum = mediumTexel * medium.focusStepTexels;
+    const mediumThreshold = mediumTexel * (medium.focusStepTexels * 0.5 + medium.focusHysteresisTexels);
+    expect(mediumQuantum).toBeCloseTo(7.96875, 8);
+    expect(mediumThreshold).toBeCloseTo(4.98046875, 8);
+    expect(mediumThreshold / medium.extent).toBeLessThan(0.03);
+    expect(QUALITY_PROFILES.low.shadows.enabled).toBe(false);
+  });
+
+  it("holds the baked sun focus through tiny oscillating movement", () => {
+    const rig = new SkyRig({ center: { x: 0, z: 0 } });
+    const sun = findSun(rig);
+    rig.setQuality("medium");
+    rig.setTimeOfDay(13);
+    rig.consumeShadowRefresh();
+    sun.shadow.needsUpdate = false;
+    const startTarget = sun.target.position.clone();
+
+    for (let i = 0; i < 16; i += 1) {
+      expect(rig.setShadowFocus(i % 2 === 0 ? 0.08 : -0.08, 0)).toBe(false);
+    }
+    expect(sun.target.position.distanceTo(startTarget)).toBeLessThan(0.000001);
+    expect(sun.shadow.needsUpdate).toBe(false);
+    expect(rig.consumeShadowRefresh()).toBe(false);
+    rig.dispose();
+  });
+
+  it("rebakes an accepted focus move without reapplying time-of-day atmosphere", () => {
+    const rig = new SkyRig({ center: { x: 0, z: 0 } });
+    const sun = findSun(rig);
+    rig.setQuality("medium");
+    rig.setTimeOfDay(13);
+    const applyTimeOfDay = vi.spyOn(rig as unknown as { applyTimeOfDay(): void }, "applyTimeOfDay");
+    rig.consumeShadowRefresh();
+    sun.shadow.needsUpdate = false;
+
+    expect(rig.setShadowFocus(40, 0)).toBe(true);
+    expect(applyTimeOfDay).not.toHaveBeenCalled();
+    expect(sun.shadow.needsUpdate).toBe(true);
+    expect(rig.consumeShadowRefresh()).toBe(true);
+    rig.dispose();
+  });
+
+  it("uses conservative texel-scaled bias while preserving the low-quality fallback", () => {
+    const rig = new SkyRig({ center: { x: 0, z: 0 } });
+    const sun = findSun(rig);
+    expect(sun.shadow.bias).toBeCloseTo(-0.00025, 8);
+    const depthBiasMeters = -sun.shadow.bias * (sun.shadow.camera.far - sun.shadow.camera.near);
+    expect(depthBiasMeters).toBeGreaterThan(0.1);
+    expect(depthBiasMeters).toBeLessThan(0.25);
+
+    for (const quality of ["high", "medium"] as const) {
+      rig.setQuality(quality);
+      const profile = QUALITY_PROFILES[quality].shadows;
+      const texel = (profile.extent * 2) / profile.mapSize;
+      expect(sun.shadow.normalBias).toBeCloseTo(shadowNormalBias(profile), 8);
+      expect(sun.shadow.normalBias).toBeGreaterThan(texel * 0.25);
+      expect(sun.shadow.normalBias).toBeLessThan(texel * 0.5);
+    }
+    rig.setQuality("low");
+    expect(sun.castShadow).toBe(false);
+    expect(sun.shadow.needsUpdate).toBe(false);
     rig.dispose();
   });
 
