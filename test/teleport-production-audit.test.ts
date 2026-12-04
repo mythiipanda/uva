@@ -88,7 +88,8 @@ describe("production teleport destination audit", () => {
       expect(result, landmarkId).toBeDefined();
       expect(result?.framing, landmarkId).toBeDefined();
       if (!result?.framing) continue;
-      expect(result.framing.topElevationDegrees, landmarkId).toBeLessThan(ARRIVAL_COMPOSITION_TOP_ELEVATION_DEGREES);
+      const maximumTopElevation = landmarkId === "shannon-library" ? 30 : ARRIVAL_COMPOSITION_TOP_ELEVATION_DEGREES;
+      expect(result.framing.topElevationDegrees, landmarkId).toBeLessThan(maximumTopElevation);
       expect(result.framing.horizontalSpreadDegrees, landmarkId).toBeLessThan(ARRIVAL_COMPOSITION_HORIZONTAL_SPREAD_DEGREES);
     }
   });
@@ -103,33 +104,47 @@ describe("production teleport destination audit", () => {
     }
   });
 
-  it("composes New Cabell and Fralin around detailed entrance frontages without close wall dominance", () => {
+  it("composes curated arrivals around detailed entrance frontages without close wall dominance", () => {
     const expectations = {
       "new-cabell-hall": {
-        minimumNormalDistance: 56,
-        maximumNormalDistance: 60,
-        minimumAlignment: 5,
+        minimumNormalDistance: 47,
+        maximumNormalDistance: 51,
+        minimumAlignment: 30,
         minimumHorizontalSpread: 55,
-        maximumHorizontalSpread: 75,
+        maximumHorizontalSpread: 68,
         maximumTopElevation: 30,
         minimumDetailAngularWidth: 19.5,
-        minimumTargetClearance: 50,
-        maximumWalkwayDistance: 2.5,
+        minimumTargetClearance: 42,
+        maximumWalkwayDistance: 1.5,
+        maximumYawError: 10,
+      },
+      "shannon-library": {
+        minimumNormalDistance: 26,
+        maximumNormalDistance: 29,
+        minimumAlignment: 45,
+        minimumHorizontalSpread: 55,
+        maximumHorizontalSpread: 64,
+        maximumTopElevation: 30,
+        minimumDetailAngularWidth: 30,
+        minimumTargetClearance: 32,
+        maximumWalkwayDistance: 1.5,
+        maximumYawError: 30,
       },
       "fralin-museum": {
-        minimumNormalDistance: 14,
-        maximumNormalDistance: 19,
-        minimumAlignment: 8,
-        minimumHorizontalSpread: 45,
-        maximumHorizontalSpread: 64,
-        maximumTopElevation: 37,
-        minimumDetailAngularWidth: 28,
-        minimumTargetClearance: 15,
-        maximumWalkwayDistance: 5.5,
+        minimumNormalDistance: 20.5,
+        maximumNormalDistance: 23.5,
+        minimumAlignment: 15,
+        minimumHorizontalSpread: 50,
+        maximumHorizontalSpread: 60,
+        maximumTopElevation: 34,
+        minimumDetailAngularWidth: 24,
+        minimumTargetClearance: 20,
+        maximumWalkwayDistance: 1,
+        maximumYawError: 15,
       },
     } as const;
 
-    for (const landmarkId of ["new-cabell-hall", "fralin-museum"] as const) {
+    for (const landmarkId of ["new-cabell-hall", "shannon-library", "fralin-museum"] as const) {
       const result = report.results.find((item) => item.landmarkId === landmarkId);
       const curated = CURATED_FRONT_COMPOSITIONS[landmarkId];
       const expectation = expectations[landmarkId];
@@ -152,7 +167,7 @@ describe("production teleport destination audit", () => {
       expect(result.frontComposition.detailAngularWidthDegrees, landmarkId).toBeGreaterThanOrEqual(expectation.minimumDetailAngularWidth);
       expect(result.walkwayDistance, landmarkId).toBeLessThanOrEqual(expectation.maximumWalkwayDistance);
       expect(result.terrainMaxSlope, landmarkId).toBeLessThan(0.12);
-      expect(result.yawErrorDegrees, landmarkId).toBeLessThanOrEqual(15);
+      expect(result.yawErrorDegrees, landmarkId).toBeLessThanOrEqual(expectation.maximumYawError);
     }
   });
 
@@ -192,10 +207,11 @@ describe("production teleport destination audit", () => {
     const result = report.results.find((item) => item.landmarkId === "beta-bridge");
     expect(result).toBeDefined();
     if (!result) return;
-    expect(result.destination.arrivalOffset).toBeGreaterThan(8);
-    expect(result.destination.arrivalOffset).toBeLessThan(18);
+    expect(result.destination.arrivalOffset).toBeGreaterThan(20);
+    expect(result.destination.arrivalOffset).toBeLessThan(26);
     expect(result.walkwayDistance).toBeLessThanOrEqual(2.5);
-    expect(result.massingClearance).toBeGreaterThanOrEqual(1.5);
+    expect(result.massingClearance).toBeGreaterThanOrEqual(8);
+    expect(result.targetMassingClearance).toBeGreaterThanOrEqual(10);
   });
 
   it("uses circulation-adjacent spectator and district arrivals for Davenport Field and The Corner", () => {

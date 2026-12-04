@@ -9,6 +9,7 @@ export interface CuratedFrontComposition {
   minimumLateralOffset: number;
   maximumLateralOffset: number;
   maximumNormalAlignmentDegrees: number;
+  visualClearance?: number;
 }
 
 export interface FrontCompositionMetrics {
@@ -28,22 +29,33 @@ export const CURATED_FRONT_COMPOSITIONS: Record<string, CuratedFrontComposition>
   "new-cabell-hall": {
     anchorOffset: [-23.838241931501827, 4.281010993204603],
     normal: [-0.38659889169119954, 0.922247958492257],
-    standoff: 58,
+    standoff: 49,
     width: 21.46928037918364,
-    preferredLateralOffset: 9,
-    minimumLateralOffset: 7,
-    maximumLateralOffset: 11,
-    maximumNormalAlignmentDegrees: 28,
+    preferredLateralOffset: 36,
+    minimumLateralOffset: 33,
+    maximumLateralOffset: 39,
+    maximumNormalAlignmentDegrees: 42,
+  },
+  "shannon-library": {
+    anchorOffset: [16.49738017625637, -39.058968838328894],
+    normal: [0.3936127928592533, -0.919276329129353],
+    standoff: 27.5,
+    width: 28,
+    preferredLateralOffset: 40,
+    minimumLateralOffset: 37,
+    maximumLateralOffset: 43,
+    maximumNormalAlignmentDegrees: 58,
   },
   "fralin-museum": {
     anchorOffset: [3.633510064901124, 12.632204864051857],
     normal: [0.901666581518659, 0.4324319319528285],
-    standoff: 16,
+    standoff: 22,
     width: 10.86876257906111,
     preferredLateralOffset: 8,
-    minimumLateralOffset: 6,
-    maximumLateralOffset: 10,
+    minimumLateralOffset: 5,
+    maximumLateralOffset: 11,
     maximumNormalAlignmentDegrees: 28,
+    visualClearance: 16,
   },
 };
 

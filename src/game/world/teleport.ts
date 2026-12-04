@@ -149,7 +149,7 @@ const FOREGROUND_ARTICULATED_MASSING_SCALE = 0.65;
 const CLOSE_FOREGROUND_DOMINANCE_RANGE = 10;
 const CLOSE_FOREGROUND_DOMINANCE_BOOST = 1.4;
 const CURATED_FRONT_ALIGNMENT_SCORE_PENALTY = 24;
-const CURATED_FRONT_STANDOFF_SCORE_PENALTY = 18;
+const CURATED_FRONT_STANDOFF_SCORE_PENALTY = 30;
 const CURATED_FRONT_LATERAL_SCORE_PENALTY = 34;
 const CURATED_FRONT_BACKSIDE_SCORE_PENALTY = 28;
 const NON_VISUAL_FOREGROUND_OCCLUSION_SCORE_PENALTY = 30;
@@ -175,6 +175,10 @@ const SCENIC_VISTA_OPENNESS_SCORE_REWARD = 16;
 const SCENIC_VISTA_CENTER_ANCHOR_RADIUS_FRACTION = 0.25;
 const SCENIC_VISTA_DISTANCE_COST_SCALE = 0.55;
 const NON_VISUAL_MASSING = new Set(["beta-bridge"]);
+const CURATED_ARRIVAL_POSITIONS: Record<string, readonly Vec2[]> = {
+  "beta-bridge": [[126, -461]],
+};
+const CURATED_ARRIVAL_POSITION_PREFERENCE_BONUS = 22;
 const SUPPLEMENTAL_FRONTAGE_HINTS: Record<string, readonly AthleticFrontageHint[]> = {
   "davenport-field": [
     {
@@ -1293,7 +1297,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     const targetMassing = authoredTargetMassing && scenicVista
       ? { ...authoredTargetMassing, visualStandoff: 0, minimumClearance: scenicMinimumClearance, visual: false }
       : authoredTargetMassing && curatedFront
-        ? { ...authoredTargetMassing, visualStandoff: curatedFront.standoff * 0.85 }
+        ? { ...authoredTargetMassing, visualStandoff: curatedFront.visualClearance ?? curatedFront.standoff * 0.85 }
         : authoredTargetMassing;
     const direct = assess(targetX, targetZ);
     const hasCuratedPrimaryApproach = athleticFrontageFor(landmarkId).some((hint) => hint.kind === "primary-entrance");
@@ -1366,10 +1370,22 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
               if (assess(x, z)) {
                 const lateralFit = 1 - clamp(Math.abs(lateralOffset - curatedFront.preferredLateralOffset) / lateralTolerance, 0, 1);
                 const distanceFit = 1 - clamp(Math.abs(distanceScale - 1) / 0.22, 0, 1);
-                candidates.push({ x, z, preferenceBonus: 5 + lateralFit * 3 + distanceFit * 3 });
+                candidates.push({ x, z, preferenceBonus: 14 + lateralFit * 4 + distanceFit * 4 });
               }
             }
           }
+        }
+      }
+    }
+
+    for (const [curatedX, curatedZ] of CURATED_ARRIVAL_POSITIONS[landmarkId] ?? []) {
+      for (const radius of [0, 1.5, 3]) {
+        const steps = radius === 0 ? 1 : 8;
+        for (let step = 0; step < steps; step += 1) {
+          const angle = (step / steps) * Math.PI * 2;
+          const x = curatedX + Math.cos(angle) * radius;
+          const z = curatedZ + Math.sin(angle) * radius;
+          if (assess(x, z)) candidates.push({ x, z, preferenceBonus: CURATED_ARRIVAL_POSITION_PREFERENCE_BONUS - radius });
         }
       }
     }
