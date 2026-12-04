@@ -3,17 +3,18 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { createTeleportPlanner } from "../src/game/world/teleport.ts";
-import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
 import {
   evaluateVisualProofGate,
   expectedMetadataForGate,
   failedChecksSummary,
   parseVisualProofCliArgs,
+  VEGETATION_CLOSE_VIEW_TARGET,
   VISUAL_PROOF_ASSERTIONS,
   VISUAL_PROOF_GATES,
   VISUAL_PROOF_SCHEMA_VERSION,
   visualProofUsage,
 } from "./lib/visual-proof-gates.ts";
+import { selectVegetationCloseViewpoint } from "./lib/visual-proof-vegetation-view.ts";
 
 let cli;
 try {
@@ -63,10 +64,12 @@ function expectedMetadataFor(gate) {
         z: metadata.landmark.position[1],
       }
       : {
-        kind: "densest-measured-tree-cluster",
-        searchBounds: { minX: -170, maxX: 70, minZ: -20, maxZ: 270 },
+        kind: "curated-measured-tree-close-view",
+        targetTreeId: VEGETATION_CLOSE_VIEW_TARGET.treeId,
+        viewConcept: VEGETATION_CLOSE_VIEW_TARGET.viewConcept,
+        standoffMeters: VEGETATION_CLOSE_VIEW_TARGET.standoffMeters,
+        standoffAngleRadians: VEGETATION_CLOSE_VIEW_TARGET.standoffAngleRadians,
         clusterRadiusMeters: 28,
-        standoffDistancesMeters: [18, 23, 28],
       },
     aim: metadata.aimLandmark
       ? {
@@ -77,53 +80,6 @@ function expectedMetadataFor(gate) {
       }
       : { kind: "planner-computed-aim" },
   };
-}
-
-function vegetationViewpoint(collision) {
-  const terrain = createTerrainSampler(world.terrain);
-  const trees = world.points.filter((point) =>
-    point.kind === "tree" &&
-    point.position[0] > -170 &&
-    point.position[0] < 70 &&
-    point.position[1] > -20 &&
-    point.position[1] < 270
-  );
-  let best = null;
-  for (const tree of trees) {
-    const [x, z] = tree.position;
-    let score = 0;
-    for (const neighbor of trees) {
-      const dx = neighbor.position[0] - x;
-      const dz = neighbor.position[1] - z;
-      if (dx * dx + dz * dz < 28 * 28) score += 1;
-    }
-    if (!best || score > best.score) best = { x, z, score };
-  }
-  if (!best) return null;
-
-  for (const distance of [18, 23, 28]) {
-    for (let step = 0; step < 16; step += 1) {
-      const angle = (step / 16) * Math.PI * 2;
-      const x = best.x + Math.cos(angle) * distance;
-      const z = best.z + Math.sin(angle) * distance;
-      const terrainY = terrain.sampleHeight(x, z);
-      if (collision.resolveCircle(x, z, 0.62, terrainY).length > 0) continue;
-      if (collision.resolveCapsule(x, z, 0.62, terrainY + 0.03, terrainY + 1.95).length > 0) continue;
-      return {
-        x,
-        z,
-        yaw: yawToward(x, z, best.x, best.z),
-        targetX: best.x,
-        targetZ: best.z,
-        aimX: best.x,
-        aimZ: best.z,
-        arrivalOffset: distance,
-        groundY: terrainY,
-        clusterTreeCount: best.score,
-      };
-    }
-  }
-  return null;
 }
 
 await mkdir(outDir, { recursive: true });
@@ -196,7 +152,7 @@ await page.screenshot({ path: path.join(outDir, "00-menu.png") });
 await menuButton.click({ timeout: 60000 });
 await page.waitForTimeout(2500);
 
-const vegetationDestination = vegetationViewpoint(collision);
+const vegetationDestination = selectVegetationCloseViewpoint(world, collision);
 const views = VISUAL_PROOF_GATES.map((gate) => ({
   gate,
   destination: gate.landmarkId ? planner.destinationFor(gate.landmarkId, 0) : vegetationDestination,
@@ -263,6 +219,7 @@ for (const [index, { gate, destination }] of views.entries()) {
     renderer: window.__UVA_PERF__?.getRendererInfo() ?? null,
   }));
   const destinationState = {
+    ...destination,
     x: destination.x,
     z: destination.z,
     yaw,
@@ -303,7 +260,18 @@ for (const [index, { gate, destination }] of views.entries()) {
     },
     destination: destinationState,
     target: gate.kind === "vegetation-close"
-      ? { kind: "measured-tree-cluster", x: destination.targetX, z: destination.targetZ, treeCountWithin28m: destination.clusterTreeCount }
+      ? {
+        kind: "measured-tree-close-view",
+        treeId: destination.targetTreeId,
+        x: destination.targetX,
+        z: destination.targetZ,
+        heightMeters: destination.targetTreeHeightMeters,
+        crownRadiusMeters: destination.targetTreeCrownRadiusMeters,
+        confidence: destination.targetTreeConfidence,
+        treeCountWithin28m: destination.clusterTreeCount,
+        measuredTreeCountWithin28m: destination.measuredClusterTreeCount,
+        viewConcept: destination.viewConcept,
+      }
       : { kind: "landmark-position", x: destination.targetX, z: destination.targetZ },
     player: state.player,
     renderer: state.renderer,

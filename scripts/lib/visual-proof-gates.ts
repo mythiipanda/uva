@@ -23,6 +23,12 @@ export interface VisualProofDestinationState {
   aimZ: number;
   arrivalOffset: number;
   groundY: number;
+  targetTreeId?: string;
+  targetTreeHeightMeters?: number;
+  targetTreeCrownRadiusMeters?: number;
+  clusterTreeCount?: number;
+  measuredClusterTreeCount?: number;
+  viewConcept?: string;
 }
 
 export interface VisualProofLandmarkMetadata {
@@ -43,6 +49,17 @@ export interface VisualProofAssertionProfile {
   rendererMinimums: VisualProofRendererState;
 }
 
+export interface VisualProofVegetationGateTarget {
+  treeId: string;
+  standoffMeters: number;
+  standoffAngleRadians: number;
+  viewConcept: string;
+  minimumMeasuredTreesWithin28m: number;
+  minimumTreesWithin28m: number;
+  maximumTerrainSlope: number;
+  maximumTerrainReliefMeters: number;
+}
+
 export interface VisualProofGateDefinition {
   id: string;
   kind: "landmark-arrival" | "vegetation-close";
@@ -50,6 +67,7 @@ export interface VisualProofGateDefinition {
   landmarkId: string | null;
   aimLandmarkId: string | null;
   humanReview: string;
+  vegetationTarget?: VisualProofVegetationGateTarget;
 }
 
 export interface VisualProofMachineCheck {
@@ -92,6 +110,17 @@ export const VISUAL_PROOF_ASSERTIONS: VisualProofAssertionProfile = {
     textures: 1,
     programs: 1,
   },
+};
+
+export const VEGETATION_CLOSE_VIEW_TARGET: VisualProofVegetationGateTarget = {
+  treeId: "n3465746670",
+  standoffMeters: 28,
+  standoffAngleRadians: Math.PI * 1.5,
+  viewConcept: "open-lawn-panel-measured-tree-row",
+  minimumMeasuredTreesWithin28m: 2,
+  minimumTreesWithin28m: 5,
+  maximumTerrainSlope: 0.35,
+  maximumTerrainReliefMeters: 0.4,
 };
 
 export const VISUAL_PROOF_GATES: readonly VisualProofGateDefinition[] = [
@@ -212,8 +241,9 @@ export const VISUAL_PROOF_GATES: readonly VisualProofGateDefinition[] = [
     kind: "vegetation-close",
     landmarkId: null,
     aimLandmarkId: null,
-    note: "Dense measured-tree canopy silhouettes and trunk/crown coherence",
-    humanReview: "Confirm close vegetation preserves measured scale while reading as coherent trunk and canopy volume.",
+    note: "Open close-range measured-tree row with trunk/crown coherence",
+    humanReview: "Confirm the unobstructed walking-scale view is vegetation-led and evaluates measured trunk/crown coherence rather than architecture or retaining walls.",
+    vegetationTarget: VEGETATION_CLOSE_VIEW_TARGET,
   },
 ];
 
@@ -337,8 +367,27 @@ export function evaluateVisualProofGate(
       `${roundMeasurement(destination.targetX)},${roundMeasurement(destination.targetZ)}`,
       "finite measured-tree-cluster target",
     ));
+    const target = gate.vegetationTarget;
+    const metadataPass = !target || (
+      destination.targetTreeId === target.treeId &&
+      finiteNumbers([destination.targetTreeHeightMeters, destination.targetTreeCrownRadiusMeters]) &&
+      destination.measuredClusterTreeCount !== undefined &&
+      destination.measuredClusterTreeCount >= target.minimumMeasuredTreesWithin28m &&
+      destination.clusterTreeCount !== undefined &&
+      destination.clusterTreeCount >= target.minimumTreesWithin28m &&
+      destination.viewConcept === target.viewConcept
+    );
+    checks.push(check(
+      "vegetation-target-metadata",
+      metadataPass,
+      destination.targetTreeId ?? null,
+      target
+        ? `${target.treeId};measured>=${target.minimumMeasuredTreesWithin28m};trees>=${target.minimumTreesWithin28m};${target.viewConcept}`
+        : "not-required",
+    ));
   } else {
     checks.push(check("destination-target", false, null, "available"));
+    if (gate.kind === "vegetation-close") checks.push(check("vegetation-target-metadata", false, null, "available"));
   }
 
   const collisionHits = observation.collisionCircleHits !== null && observation.collisionCapsuleHits !== null

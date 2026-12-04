@@ -5,12 +5,18 @@ import {
   expectedMetadataForGate,
   failedChecksSummary,
   parseVisualProofCliArgs,
+  VEGETATION_CLOSE_VIEW_TARGET,
   VISUAL_PROOF_ASSERTIONS,
   VISUAL_PROOF_GATES,
   visualProofUsage,
   type VisualProofDestinationState,
   type VisualProofGateObservation,
 } from "../scripts/lib/visual-proof-gates";
+import {
+  evaluateVegetationCloseDestination,
+  selectVegetationCloseViewpoint,
+} from "../scripts/lib/visual-proof-vegetation-view";
+import { createCollisionSystem } from "../src/game/world/collision";
 
 const world = JSON.parse(readFileSync("public/data/world.json", "utf8"));
 
@@ -196,7 +202,34 @@ describe("visual proof machine checks", () => {
     expect(targetCheck?.actual).toBeCloseTo(0.1, 4);
   });
 
-  it("requires the vegetation target to be finite but does not require landmark metadata", () => {
+  it("requires finite vegetation coordinates plus curated measured-tree metadata", () => {
+    const item = gate("vegetation-close");
+    const destination = {
+      x: 10,
+      z: 20,
+      yaw: 1,
+      targetX: 0,
+      targetZ: 0,
+      aimX: 0,
+      aimZ: 0,
+      arrivalOffset: 18,
+      groundY: 50,
+      targetTreeId: VEGETATION_CLOSE_VIEW_TARGET.treeId,
+      targetTreeHeightMeters: 20.35,
+      targetTreeCrownRadiusMeters: 7.57,
+      clusterTreeCount: 9,
+      measuredClusterTreeCount: 3,
+      viewConcept: VEGETATION_CLOSE_VIEW_TARGET.viewConcept,
+    };
+    const evaluation = evaluateVisualProofGate(item, world, passingObservation(destination));
+
+    expect(evaluation.checks.find((check) => check.id === "expected-metadata")?.pass).toBe(true);
+    expect(evaluation.checks.find((check) => check.id === "destination-target")?.pass).toBe(true);
+    expect(evaluation.checks.find((check) => check.id === "vegetation-target-metadata")?.pass).toBe(true);
+    expect(evaluation.pass).toBe(true);
+  });
+
+  it("fails vegetation observations without the curated measured-tree metadata", () => {
     const item = gate("vegetation-close");
     const destination = {
       x: 10,
@@ -211,8 +244,50 @@ describe("visual proof machine checks", () => {
     };
     const evaluation = evaluateVisualProofGate(item, world, passingObservation(destination));
 
-    expect(evaluation.checks.find((check) => check.id === "expected-metadata")?.pass).toBe(true);
-    expect(evaluation.checks.find((check) => check.id === "destination-target")?.pass).toBe(true);
-    expect(evaluation.pass).toBe(true);
+    expect(evaluation.pass).toBe(false);
+    expect(evaluation.checks.find((check) => check.id === "vegetation-target-metadata")?.pass).toBe(false);
+  });
+});
+
+describe("vegetation close proof view", () => {
+  it("selects the curated open measured-tree row at walking scale", () => {
+    const collision = createCollisionSystem(world);
+    const destination = selectVegetationCloseViewpoint(world, collision);
+
+    expect(destination).not.toBeNull();
+    expect(destination?.targetTreeId).toBe("n3465746670");
+    expect(destination?.x).toBeCloseTo(-66.71, 2);
+    expect(destination?.z).toBeCloseTo(88.93, 2);
+    expect(destination?.targetX).toBeCloseTo(-66.71, 2);
+    expect(destination?.targetZ).toBeCloseTo(116.93, 2);
+    expect(destination?.arrivalOffset).toBe(28);
+    expect(destination?.targetTreeHeightMeters).toBeCloseTo(20.35, 2);
+    expect(destination?.targetTreeCrownRadiusMeters).toBeCloseTo(7.57, 2);
+    expect(destination?.clusterTreeCount).toBe(9);
+    expect(destination?.measuredClusterTreeCount).toBe(3);
+    expect(destination?.viewConcept).toBe(VEGETATION_CLOSE_VIEW_TARGET.viewConcept);
+  });
+
+  it("passes collision, terrain, sightline, and canopy-composition proof constraints", () => {
+    const collision = createCollisionSystem(world);
+    const destination = selectVegetationCloseViewpoint(world, collision);
+    expect(destination).not.toBeNull();
+    if (!destination) return;
+    const evaluation = evaluateVegetationCloseDestination(world, collision, destination);
+
+    expect(evaluation).toMatchObject({
+      pass: true,
+      reasons: [],
+      collisionHits: 0,
+      crossesBuilding: false,
+      crossesWall: false,
+      crossesLawnTerrace: false,
+    });
+    expect(evaluation.terrainMaxSlope).toBeLessThan(VEGETATION_CLOSE_VIEW_TARGET.maximumTerrainSlope);
+    expect(evaluation.terrainRelief).toBeLessThan(VEGETATION_CLOSE_VIEW_TARGET.maximumTerrainReliefMeters);
+    expect(evaluation.canopyTotalSeverity).toBeGreaterThanOrEqual(0.75);
+    expect(evaluation.canopyMaxSeverity).toBeGreaterThanOrEqual(0.5);
+    expect(evaluation.closeBlockingTrunkSeverity).toBeLessThan(0.65);
+    expect(evaluation.viewpointAreaKinds).toContain("grass");
   });
 });
