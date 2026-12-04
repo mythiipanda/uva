@@ -1,0 +1,34 @@
+import { configDefaults, defineConfig, mergeConfig } from "vitest/config";
+import viteConfig from "./vite.config.ts";
+
+const heavySceneTestFiles = [
+  "test/architecture-performance.test.ts",
+  "test/hardscape-scene-cost.test.ts",
+  "test/ohill-district.test.ts",
+  "test/vegetation-scene-cost.test.ts",
+];
+
+export default mergeConfig(
+  viteConfig,
+  defineConfig({
+    test: {
+      projects: [
+        {
+          test: {
+            name: "heavy-scene-serial",
+            include: heavySceneTestFiles,
+            fileParallelism: false,
+            sequence: { groupOrder: 1 },
+          },
+        },
+        {
+          test: {
+            name: "parallel",
+            exclude: [...configDefaults.exclude, ...heavySceneTestFiles],
+            sequence: { groupOrder: 2 },
+          },
+        },
+      ],
+    },
+  }),
+);

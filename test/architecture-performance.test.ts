@@ -40,18 +40,22 @@ describe("ordinary building architecture budgets", () => {
       }),
     };
     const renderer = createWorldRenderer(world);
-    const fallbackRenderer = createWorldRenderer(withoutArchitecture);
+    const triangles = renderer.stats.triangles;
+    const materialCount = renderer.materials.all.length;
     let meshObjects = 0;
     renderer.group.traverse((object) => {
       if ((object as { isMesh?: boolean }).isMesh) meshObjects += 1;
     });
-
-    expect(renderer.stats.triangles).toBeLessThanOrEqual(ORDINARY_BUILDING_TRIANGLE_BUDGET);
-    expect(renderer.stats.triangles).toBeLessThan(fallbackRenderer.stats.triangles);
-    expect(meshObjects).toBeLessThanOrEqual(FACADE_DEPTH_BASELINE_MESH_OBJECTS + ALL_GROUNDS_COHORT_MESH_ALLOWANCE);
-    expect(renderer.materials.all).toHaveLength(5);
     renderer.dispose();
+
+    const fallbackRenderer = createWorldRenderer(withoutArchitecture);
+    const fallbackTriangles = fallbackRenderer.stats.triangles;
     fallbackRenderer.dispose();
+
+    expect(triangles).toBeLessThanOrEqual(ORDINARY_BUILDING_TRIANGLE_BUDGET);
+    expect(triangles).toBeLessThan(fallbackTriangles);
+    expect(meshObjects).toBeLessThanOrEqual(FACADE_DEPTH_BASELINE_MESH_OBJECTS + ALL_GROUNDS_COHORT_MESH_ALLOWANCE);
+    expect(materialCount).toBe(5);
   }, 30_000);
 });
 

@@ -62,5 +62,5 @@ describe("hardscape scene cost", () => {
     expect(delta.bytes).toBeLessThanOrEqual(70000);
     expect(delta.objects).toBe(0);
     expect(delta.materials).toBe(0);
-  }, 20_000);
+  }, 30_000);
 });
