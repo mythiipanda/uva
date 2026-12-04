@@ -6,6 +6,12 @@ import { applyStylizedLighting } from "../render/materials";
 import { QUALITY_PROFILES } from "../render/quality";
 import { mergeStaticGeometries } from "../render/merge";
 import { buildGroundCover } from "./groundCover";
+import {
+  generateOHillWoodland,
+  isOHillWoodlandTreeId,
+  OHILL_WOODLAND_CELL_KEY,
+  type OHillWoodlandInteriorCanopy,
+} from "./districts/ohill-woodland";
 import { hashString, mulberry32, valueNoise2 } from "./geo";
 import { axisCoords, lawnAxis } from "./lawn";
 import { MEASURED_CANOPY_PILOT_EVIDENCE } from "./measured-canopy-pilot";
@@ -251,6 +257,19 @@ export function buildCanopyGeometry(archetype: CanopyArchetype = "rounded", deta
     silhouette: archetype,
     cardCount: CANOPY_CARD_COUNTS[detail],
     coreLobes: detail === "high" ? 2 : 1,
+  });
+}
+
+function buildWoodlandInteriorCanopyGeometry(archetype: CanopyArchetype): THREE.BufferGeometry {
+  const spec = CANOPY_ARCHETYPES[archetype];
+  return buildLeafCardCanopyGeometry({
+    seed: hashString(`ohill-woodland-interior-canopy:${archetype}`),
+    referenceHeightMeters: spec.referenceHeightMeters,
+    referenceCrownRadiusMeters: spec.referenceCrownRadiusMeters,
+    crownBaseRatio: CANOPY_CROWN_BASE_RATIOS[archetype],
+    silhouette: archetype,
+    cardCount: 16,
+    coreLobes: 1,
   });
 }
 
@@ -543,7 +562,13 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
   const pilotTrees: TreePoint[] = options.measuredCanopyPilot
     ? MEASURED_CANOPY_PILOT_EVIDENCE.map((entry) => ({ id: entry.treeId, position: entry.position, kind: "tree" }))
     : [];
-  const sourceTrees = [...osmTrees, ...pilotTrees];
+  const ohillWoodland = generateOHillWoodland(world);
+  const woodlandTrees: TreePoint[] = ohillWoodland.detailedTrees.map((tree) => ({
+    id: tree.id,
+    position: tree.position,
+    kind: "tree",
+  }));
+  const sourceTrees = [...osmTrees, ...pilotTrees, ...woodlandTrees];
   const axis = lawnAxis(world);
   const placements = new Map(sourceTrees.map((tree) => [tree.id, treePlacement(tree)]));
   const trees = sourceTrees.filter((tree) => {
@@ -556,6 +581,10 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
   const benches = world.points.filter((p) => p.kind === "bench");
 
   const treeCells: TreeCell[] = [];
+  let woodlandInterior: Record<CanopyArchetype, {
+    mesh: THREE.InstancedMesh;
+    canopies: OHillWoodlandInteriorCanopy[];
+  }> | null = null;
   let canopiesAllowed = true;
   let canopyGeometrySets: Record<CanopyGeometryDetail, Record<CanopyArchetype, THREE.BufferGeometry>> | null = null;
 
@@ -563,7 +592,9 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
     const byCell = new Map<string, TreePoint[]>();
     for (const tree of trees) {
       const placement = placements.get(tree.id)!;
-      const key = `${Math.floor(placement.x / TREE_CELL_SIZE)},${Math.floor(placement.z / TREE_CELL_SIZE)}`;
+      const key = isOHillWoodlandTreeId(tree.id)
+        ? OHILL_WOODLAND_CELL_KEY
+        : `${Math.floor(placement.x / TREE_CELL_SIZE)},${Math.floor(placement.z / TREE_CELL_SIZE)}`;
       let list = byCell.get(key);
       if (!list) {
         list = [];
@@ -755,6 +786,82 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
         farCanopies,
       });
     }
+
+    if (ohillWoodland.interiorCanopies.length > 0) {
+      const interiorCanopies = ohillWoodland.interiorCanopies;
+      const canopiesByArchetype = {} as Record<CanopyArchetype, OHillWoodlandInteriorCanopy[]>;
+      for (const archetype of CANOPY_ARCHETYPE_IDS) canopiesByArchetype[archetype] = [];
+      let centerX = 0;
+      let centerZ = 0;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const canopy of interiorCanopies) {
+        const [x, z] = canopy.position;
+        const groundY = terrain?.sampleHeight(x, z) ?? 0;
+        canopiesByArchetype[canopy.archetype].push(canopy);
+        centerX += x;
+        centerZ += z;
+        minY = Math.min(minY, groundY + canopy.crownBaseHeightMeters);
+        maxY = Math.max(maxY, groundY + canopy.crownTopHeightMeters);
+      }
+      centerX /= interiorCanopies.length;
+      centerZ /= interiorCanopies.length;
+      let horizontalRadius = 12;
+      for (const canopy of interiorCanopies) {
+        horizontalRadius = Math.max(
+          horizontalRadius,
+          Math.hypot(canopy.position[0] - centerX, canopy.position[1] - centerZ) + canopy.crownRadiusMeters + 2,
+        );
+      }
+      const centerY = (minY + maxY) / 2;
+      const boundsRadius = Math.max(horizontalRadius, (maxY - minY) / 2 + 2);
+      woodlandInterior = {} as Record<CanopyArchetype, { mesh: THREE.InstancedMesh; canopies: OHillWoodlandInteriorCanopy[] }>;
+      const interiorCanopyGeometries: Record<CanopyArchetype, THREE.BufferGeometry> = {
+        spreading: buildWoodlandInteriorCanopyGeometry("spreading"),
+        rounded: buildWoodlandInteriorCanopyGeometry("rounded"),
+        upright: buildWoodlandInteriorCanopyGeometry("upright"),
+      };
+      disposables.push(...Object.values(interiorCanopyGeometries));
+      for (const archetype of CANOPY_ARCHETYPE_IDS) {
+        const batch = canopiesByArchetype[archetype];
+        const geometry = interiorCanopyGeometries[archetype];
+        const verticalExtent = verticalExtentOf(geometry);
+        const mesh = new THREE.InstancedMesh(geometry, canopyMaterial, Math.max(1, batch.length));
+        mesh.name = `ohill-woodland-interior-canopies-${archetype}`;
+        mesh.count = batch.length;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        const verticalHeight = Math.max(0.001, verticalExtent.max - verticalExtent.min);
+        for (let i = 0; i < batch.length; i += 1) {
+          const canopy = batch[i]!;
+          const [x, z] = canopy.position;
+          const groundY = terrain?.sampleHeight(x, z) ?? 0;
+          const poseRng = mulberry32(hashString(`${canopy.id}:pose`));
+          scratchEuler.set((poseRng() - 0.5) * 0.035, poseRng() * Math.PI * 2, (poseRng() - 0.5) * 0.035);
+          scratchQuat.setFromEuler(scratchEuler);
+          const horizontalScale = canopy.crownRadiusMeters / CANOPY_ARCHETYPES[archetype].referenceCrownRadiusMeters;
+          const verticalScale = (canopy.crownTopHeightMeters - canopy.crownBaseHeightMeters) / verticalHeight;
+          const verticalOffset = canopy.crownBaseHeightMeters - verticalScale * verticalExtent.min;
+          scratchPos.set(x, groundY + verticalOffset, z);
+          scratchScale.set(horizontalScale, verticalScale, horizontalScale);
+          scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+          mesh.setMatrixAt(i, scratchMatrix);
+          canopyColor(
+            { id: canopy.id, position: canopy.position, kind: "tree" },
+            "summer",
+            scratchColor,
+            { archetype: canopy.archetype, measured: null },
+          );
+          mesh.setColorAt(i, scratchColor);
+        }
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+        mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(centerX, centerY, centerZ), boundsRadius);
+        mesh.frustumCulled = true;
+        group.add(mesh);
+        woodlandInterior[archetype] = { mesh, canopies: batch };
+      }
+    }
   }
 
   let lampGlow: THREE.InstancedMesh | null = null;
@@ -851,6 +958,33 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
     }
   }
 
+  function writeWoodlandInteriorColors(nextSeason: Season): void {
+    if (!woodlandInterior) return;
+    for (const batch of Object.values(woodlandInterior)) {
+      for (let i = 0; i < batch.canopies.length; i += 1) {
+        const canopy = batch.canopies[i]!;
+        canopyColor(
+          { id: canopy.id, position: canopy.position, kind: "tree" },
+          nextSeason,
+          scratchColor,
+          { archetype: canopy.archetype, measured: null },
+        );
+        batch.mesh.setColorAt(i, scratchColor);
+      }
+      if (batch.mesh.instanceColor) batch.mesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  function applyWoodlandInterior(): void {
+    if (!woodlandInterior) return;
+    const density = distances().vegetationDensity;
+    for (const batch of Object.values(woodlandInterior)) {
+      batch.mesh.count = density >= 1 || batch.canopies.length === 0
+        ? batch.canopies.length
+        : Math.max(1, Math.ceil(batch.canopies.length * density));
+    }
+  }
+
   function applyTreeCell(cell: TreeCell): void {
     const density = distances().vegetationDensity;
     const visibleCount = density >= 1 ? cell.trees.length : Math.max(1, Math.ceil(cell.trees.length * density));
@@ -888,6 +1022,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
   }
 
   for (const cell of treeCells) applyTreeCell(cell);
+  applyWoodlandInterior();
 
   let season: Season = "summer";
   return {
@@ -930,6 +1065,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
         }
       }
       updateAllTreeCells();
+      applyWoodlandInterior();
       groundCover.setQuality(next);
     },
     setSeason(next: Season) {
@@ -939,6 +1075,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
       }
       season = next;
       for (const cell of treeCells) writeCanopyColors(cell, season);
+      writeWoodlandInteriorColors(season);
       canopiesAllowed = next !== "winter";
       updateAllTreeCells();
       groundCover.setSeason(next);

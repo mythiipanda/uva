@@ -14,6 +14,7 @@ interface VisibleSceneCost extends CostBucket {
   treeTrunks: CostBucket;
   detailedCanopies: CostBucket;
   farCanopies: CostBucket;
+  woodland: CostBucket;
   other: CostBucket;
 }
 
@@ -51,6 +52,7 @@ function collectVisibleCost(root: THREE.Object3D): VisibleSceneCost {
   const treeTrunks = emptyBucket();
   const detailedCanopies = emptyBucket();
   const farCanopies = emptyBucket();
+  const woodland = emptyBucket();
   const other = emptyBucket();
 
   function visit(object: THREE.Object3D, ancestorsVisible: boolean): void {
@@ -61,15 +63,16 @@ function collectVisibleCost(root: THREE.Object3D): VisibleSceneCost {
       add(total, triangles);
       if (inVegetation(object)) add(vegetation, triangles);
       else add(other, triangles);
+      if (object.name.includes("ohill-woodland")) add(woodland, triangles);
       if (object.name.startsWith("tree-trunks-")) add(treeTrunks, triangles);
       else if (object.name.startsWith("tree-canopies-")) add(detailedCanopies, triangles);
-      else if (object.name.startsWith("tree-far-canopies-")) add(farCanopies, triangles);
+      else if (object.name.startsWith("tree-far-canopies-") || object.name.startsWith("ohill-woodland-interior-canopies-")) add(farCanopies, triangles);
     }
     for (const child of object.children) visit(child, visible);
   }
 
   visit(root, true);
-  return { ...total, vegetation, treeTrunks, detailedCanopies, farCanopies, other };
+  return { ...total, vegetation, treeTrunks, detailedCanopies, farCanopies, woodland, other };
 }
 
 function collectLoadedCost(root: THREE.Object3D): CostBucket {
@@ -100,6 +103,8 @@ describe("vegetation scene cost", () => {
     expect(report.visible.objects).toBeLessThanOrEqual(VISIBLE_OBJECT_BUDGET);
     expect(report.visible.vegetation.objects).toBeLessThanOrEqual(VEGETATION_OBJECT_BUDGET);
     expect(report.visible.vegetation.triangles).toBeLessThanOrEqual(VEGETATION_VISIBLE_TRIANGLE_BUDGET);
+    expect(report.visible.woodland.objects).toBeLessThanOrEqual(20);
+    expect(report.visible.woodland.triangles).toBeLessThanOrEqual(30_000);
     expect(report.visible.triangles).toBeLessThanOrEqual(VISIBLE_TRIANGLE_BUDGET);
     expect(report.loaded.triangles).toBeLessThanOrEqual(LOADED_TRIANGLE_BUDGET);
     renderer.dispose();
