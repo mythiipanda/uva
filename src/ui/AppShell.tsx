@@ -3,7 +3,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { AnimatedToastStack, useAnimatedToastStack } from "@/components/motion/animated-toast-stack";
 import { confetti } from "@/components/motion/confetti";
 import { InterfaceProvider } from "@/lib/context";
-import type { AppInterface } from "@/lib/interface";
+import { UVA, type AppInterface } from "@/lib/interface";
 import { SoundProvider } from "@/lib/sound";
 import { useInterfaceStore, type EventEffects } from "@/lib/store";
 import { loadWorldData } from "@/lib/world-data";
@@ -49,7 +49,7 @@ interface IdleWindow {
 
 const SNAPSHOT_MS = 250;
 const BOOT_PROGRESS_TICK_MS = 50;
-const CONFETTI_COLORS = ["#E57200", "#FF8A12", "#F2EAD6", "#009FDF", "#FDDA24"];
+const CONFETTI_COLORS = [UVA.orange, UVA.orangeBright, UVA.parchment, UVA.cyan, UVA.yellow];
 
 export interface AppShellProps {
   /** Command surface over the mounted engine. */

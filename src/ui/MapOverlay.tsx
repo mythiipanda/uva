@@ -483,7 +483,7 @@ export function MapOverlay() {
                 const point = projectMapPoint(playerPos.x, playerPos.z, current, viewport);
                 return (
                   <g transform={`translate(${point.x} ${point.y}) rotate(${playerArrowRotation(playerPos.yaw)})`}>
-                    <circle r={9} fill="rgb(0 159 223 / 0.2)" />
+                    <circle r={9} fill={ATLAS_COLORS.player} fillOpacity={0.2} />
                     <path
                       d="M0 -7 L4.8 5.2 L0 2.8 L-4.8 5.2 Z"
                       fill={ATLAS_COLORS.player}

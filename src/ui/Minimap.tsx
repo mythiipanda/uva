@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
+import { UVA } from "@/lib/interface";
 import type { WorldSnapshot } from "@/types/world";
 import {
   boundsAround,
@@ -191,8 +192,8 @@ export function Minimap({ world, player, discovered, tile, onOpenMap }: MinimapP
             <circle cx={SIZE / 2} cy={SIZE / 2} r={SIZE / 2 - 2} />
           </clipPath>
           <radialGradient id="minimap-vignette" cx="50%" cy="50%" r="50%">
-            <stop offset="72%" stopColor="rgb(11 15 22 / 0)" />
-            <stop offset="100%" stopColor="rgb(11 15 22 / 0.24)" />
+            <stop offset="72%" stopColor={UVA.ink} stopOpacity={0} />
+            <stop offset="100%" stopColor={UVA.ink} stopOpacity={0.24} />
           </radialGradient>
         </defs>
         <g clipPath="url(#minimap-clip)">
@@ -268,8 +269,8 @@ export function Minimap({ world, player, discovered, tile, onOpenMap }: MinimapP
           ) : null}
           <circle cx={SIZE / 2} cy={SIZE / 2} r={SIZE / 2 - 2} fill="url(#minimap-vignette)" pointerEvents="none" />
         </g>
-        <circle cx={SIZE / 2} cy={SIZE / 2} r={SIZE / 2 - 1.5} fill="none" stroke="rgb(11 15 22 / 0.82)" strokeWidth={3} />
-        <circle cx={SIZE / 2} cy={SIZE / 2} r={SIZE / 2 - 3.5} fill="none" stroke="rgb(242 234 214 / 0.2)" strokeWidth={1} />
+        <circle cx={SIZE / 2} cy={SIZE / 2} r={SIZE / 2 - 1.5} fill="none" stroke={UVA.ink} strokeOpacity={0.82} strokeWidth={3} />
+        <circle cx={SIZE / 2} cy={SIZE / 2} r={SIZE / 2 - 3.5} fill="none" stroke={UVA.parchment} strokeOpacity={0.2} strokeWidth={1} />
         {[
           ["N", SIZE / 2, 15, 1],
           ["E", SIZE - 11, SIZE / 2 + 3, 0.62],

@@ -8,7 +8,7 @@ import {
 } from "@/components/motion/color-selector";
 import type { PlayerCustomization } from "@/types/game";
 import { useInterface } from "@/lib/context";
-import { HAT_OPTIONS, PANTS_COLORS, SHIRT_COLORS, SKIN_TONES } from "@/lib/interface";
+import { HAT_OPTIONS, PANTS_COLORS, SHIRT_COLORS, SKIN_TONES, UVA } from "@/lib/interface";
 import { useInterfaceStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { PanelChrome } from "./PanelChrome";
@@ -18,7 +18,7 @@ function CavalierFigure({ customization }: { customization: PlayerCustomization 
   const { skinTone, shirtColor, pantsColor, hat } = customization;
   return (
     <svg viewBox="0 0 120 168" className="h-56 w-auto" role="img" aria-label="Your Cavalier preview">
-      <ellipse cx="60" cy="160" rx="34" ry="5" fill="rgb(11 15 34 / 0.6)" />
+      <ellipse cx="60" cy="160" rx="34" ry="5" fill={UVA.ink} fillOpacity={0.6} />
       <rect x="46" y="118" width="11" height="38" rx="4" fill={pantsColor} />
       <rect x="63" y="118" width="11" height="38" rx="4" fill={pantsColor} />
       <rect x="40" y="66" width="40" height="56" rx="10" fill={shirtColor} />
@@ -133,9 +133,10 @@ export function CustomizePanel() {
               {HAT_OPTIONS.map((hat, index) => {
                 const active = customization.hat === hat.id;
                 return (
-                  <button
+                  <Button
                     key={hat.id}
                     type="button"
+                    variant="ghost"
                     role="radio"
                     aria-checked={active}
                     tabIndex={active ? 0 : -1}
@@ -156,14 +157,14 @@ export function CustomizePanel() {
                         ?.querySelectorAll('[role="radio"]')[next] as HTMLElement | undefined)?.focus();
                     }}
                     className={cn(
-                      "press hover-lift rounded-control border px-3 py-2.5 text-left text-sm font-semibold transition-colors",
+                      "hover-lift h-auto justify-start rounded-control border px-3 py-2.5 text-left text-sm font-semibold transition-colors hover:bg-transparent",
                       active
                         ? "border-primary/70 bg-primary/15 text-foreground"
                         : "border-border text-muted-foreground hover:text-foreground",
                     )}
                   >
                     {hat.label}
-                  </button>
+                  </Button>
                 );
               })}
             </div>

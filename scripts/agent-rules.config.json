@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "allowlists": {
+    "rawColors": [
+      {
+        "file": "src/ui/map-atlas.ts",
+        "match": "*",
+        "reason": "Canvas and SVG cartography colors are intentionally centralized in this domain module rather than screen UI tokens."
+      },
+      {
+        "file": "src/components/motion/confetti.tsx",
+        "match": "*",
+        "reason": "Confetti is a shared visual-effect primitive whose fallback accent palette is part of the primitive implementation."
+      },
+      {
+        "file": "src/components/motion/button/metallic.tsx",
+        "match": "*",
+        "reason": "MetallicButton is a shared visual-effect primitive; its highlight sweep uses effect-specific alpha colors."
+      }
+    ],
+    "rawButtons": [
+      {
+        "file": "src/components/motion/**",
+        "match": "*",
+        "reason": "Primitive library components may implement native controls directly because they are the shared primitives."
+      },
+      {
+        "file": "src/ui/controls.tsx",
+        "match": "*",
+        "reason": "Segmented, Toggle, and TextInput are the shared control primitives and must implement native control behavior somewhere."
+      },
+      {
+        "file": "src/ui/MapOverlay.tsx",
+        "match": "*",
+        "reason": "The full-screen cartographic instrument has map-native zoom and landmark-row interaction layers."
+      },
+      {
+        "file": "src/ui/Minimap.tsx",
+        "match": "*",
+        "reason": "The circular minimap is a canvas-backed instrument whose whole surface is the interactive control."
+      },
+      {
+        "file": "src/ui/TouchControls.tsx",
+        "match": "*",
+        "reason": "Touch action surfaces are canvas-like pointer-hold controls rather than ordinary click buttons."
+      }
+    ]
+  }
+}
