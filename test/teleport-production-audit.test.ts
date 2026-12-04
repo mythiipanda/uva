@@ -102,6 +102,44 @@ describe("production teleport destination audit", () => {
     }
   });
 
+  it("keeps New Cabell and Fralin centered in front of their curated entrance facades", () => {
+    for (const landmarkId of ["new-cabell-hall", "fralin-museum"]) {
+      const result = report.results.find((item) => item.landmarkId === landmarkId);
+      expect(result, landmarkId).toBeDefined();
+      expect(result?.frontComposition, landmarkId).toBeDefined();
+      expect(result?.framing, landmarkId).toBeDefined();
+      if (!result?.frontComposition || !result.framing) continue;
+      expect(result.frontComposition.inFront, landmarkId).toBe(true);
+      expect(result.frontComposition.normalAlignmentDegrees, landmarkId).toBeLessThanOrEqual(15);
+      expect(result.frontComposition.normalDistance, landmarkId).toBeGreaterThanOrEqual(18);
+      expect(result.frontComposition.normalDistance, landmarkId).toBeLessThanOrEqual(35);
+      expect(Math.abs(result.frontComposition.lateralOffset), landmarkId).toBeLessThanOrEqual(8);
+      expect(result.frontComposition.centeringRatio, landmarkId).toBeLessThanOrEqual(0.75);
+      expect(result.targetMassingClearance, landmarkId).toBeGreaterThanOrEqual(18);
+      expect(result.framing.horizontalSpreadDegrees, landmarkId).toBeGreaterThanOrEqual(45);
+      expect(result.walkwayDistance, landmarkId).toBeLessThanOrEqual(2.5);
+      expect(result.terrainMaxSlope, landmarkId).toBeLessThan(0.12);
+      expect(result.yawErrorDegrees, landmarkId).toBeLessThanOrEqual(15);
+    }
+  });
+
+  it("preserves Memorial Gymnasium's broad detailed east-facade control composition", () => {
+    const result = report.results.find((item) => item.landmarkId === "memorial-gymnasium");
+    expect(result).toBeDefined();
+    expect(result?.framing).toBeDefined();
+    if (!result?.framing) return;
+    const arrivalAngle = Math.atan2(
+      result.destination.z - result.destination.targetZ,
+      result.destination.x - result.destination.targetX,
+    );
+    expect(angularDifferenceDegrees(arrivalAngle, 0)).toBeLessThanOrEqual(10);
+    expect(result.destination.arrivalOffset).toBeGreaterThanOrEqual(58);
+    expect(result.destination.arrivalOffset).toBeLessThanOrEqual(72);
+    expect(result.targetMassingClearance).toBeGreaterThanOrEqual(38);
+    expect(result.framing.horizontalSpreadDegrees).toBeGreaterThanOrEqual(75);
+    expect(result.framing.topElevationDegrees).toBeLessThan(ARRIVAL_COMPOSITION_TOP_ELEVATION_DEGREES);
+  });
+
   it("uses the authored primary athletic frontages", () => {
     for (const landmarkId of ["scott-stadium", "john-paul-jones-arena"] as const) {
       const result = report.results.find((item) => item.landmarkId === landmarkId);

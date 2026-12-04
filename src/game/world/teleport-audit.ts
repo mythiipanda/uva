@@ -8,6 +8,11 @@ import { createTeleportMassingVolumes, teleportMassingVolumesForLandmark } from 
 import { createViewOccluderIndex, MATERIAL_CENTRAL_VIEW_SEVERITY, type CentralViewOccluder } from "./teleport-sightlines";
 import { createTerrainSampler } from "./terrain-sampler";
 import { measureArrivalTerrainStability, MAXIMUM_SAFE_ARRIVAL_TERRAIN_SLOPE } from "./teleport-terrain";
+import {
+  CURATED_FRONT_COMPOSITIONS,
+  measureCuratedFrontComposition,
+  type FrontCompositionMetrics,
+} from "./teleport-front-composition";
 
 export interface TeleportAuditResult {
   landmarkId: string;
@@ -28,6 +33,7 @@ export interface TeleportAuditResult {
   targetMassingClearance: number;
   targetMassingIds: string[];
   framing: ArrivalFramingMetrics | null;
+  frontComposition: FrontCompositionMetrics | null;
   centralViewOccluders: CentralViewOccluder[];
   centralViewMaxSeverity: number;
 }
@@ -206,6 +212,10 @@ export function auditTeleportDestinations(world: WorldSnapshot): TeleportAuditRe
       destination.aimZ,
       targetMassing,
     );
+    const curatedFront = CURATED_FRONT_COMPOSITIONS[landmark.id];
+    const frontComposition = curatedFront
+      ? measureCuratedFrontComposition(destination.x, destination.z, destination.targetX, destination.targetZ, curatedFront)
+      : null;
     if (sightline.maxSeverity >= MATERIAL_CENTRAL_VIEW_SEVERITY) {
       violations.push({
         landmarkId: landmark.id,
@@ -236,6 +246,7 @@ export function auditTeleportDestinations(world: WorldSnapshot): TeleportAuditRe
       targetMassingClearance,
       targetMassingIds: targetMassing.map((volume) => volume.id),
       framing,
+      frontComposition,
       centralViewOccluders: sightline.occluders,
       centralViewMaxSeverity: sightline.maxSeverity,
     });
