@@ -171,6 +171,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
       }
       sky.update(elapsedSeconds);
       materials.waterTime.value = elapsedSeconds;
+      vegetation.updateTime(elapsedSeconds);
       const night = sky.nightAmount > 0.55;
       vegetation.setNight(night);
       materials.window.emissiveIntensity = sky.nightAmount * 0.95;
