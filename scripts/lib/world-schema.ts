@@ -32,6 +32,7 @@ export interface ValidateOptions {
   minTrees?: number;
   /** Production artifacts must carry the measured nested core; synthetic test worlds may omit it. */
   requireMeasuredInnerTerrain?: boolean;
+  requireProductionD24Terrain?: boolean;
   requireCirculationSemantics?: boolean;
 }
 
@@ -101,6 +102,22 @@ function finiteRing(ring: readonly Vec2[]): boolean {
   return ring.every(([x, z]) => Number.isFinite(x) && Number.isFinite(z));
 }
 
+function isOpenRing(ring: readonly Vec2[]): boolean {
+  if (ring.length < 2) return true;
+  const first = ring[0]!;
+  const last = ring[ring.length - 1]!;
+  return first[0] !== last[0] || first[1] !== last[1];
+}
+
+function isDecimeterQuantized([x, z]: Vec2): boolean {
+  return Math.abs(x * 10 - Math.round(x * 10)) <= 1e-6 && Math.abs(z * 10 - Math.round(z * 10)) <= 1e-6;
+}
+
+function validateOpenDecimeterRing(ring: readonly Vec2[], label: string, errors: string[]): void {
+  if (!isOpenRing(ring)) errors.push(`${label} repeats its closing vertex; contracted rings are stored open`);
+  if (!ring.every(isDecimeterQuantized)) errors.push(`${label} has coordinates that are not quantized to decimeters`);
+}
+
 function validateTerrain(world: WorldSnapshot, errors: string[], options: ValidateOptions): void {
   const terrain = world.terrain;
   if (!terrain) {
@@ -113,6 +130,9 @@ function validateTerrain(world: WorldSnapshot, errors: string[], options: Valida
 
   if (!world.attribution.includes("USGS") || !world.attribution.includes("3DEP")) {
     errors.push("terrain present without USGS National Geospatial Program / 3DEP attribution");
+  }
+  if (terrain.provenance && terrain.provenance.generatedAt !== world.generatedAt) {
+    errors.push("terrain provenance generatedAt does not match the world artifact generatedAt");
   }
   if (!Number.isFinite(terrain.cellSize) || terrain.cellSize <= 0) errors.push("terrain cell size must be positive and finite");
   if (!Number.isInteger(terrain.cols) || terrain.cols <= 0) errors.push("terrain column count must be a positive integer");
@@ -254,6 +274,52 @@ function validateTerrain(world: WorldSnapshot, errors: string[], options: Valida
     }
 
     const provenance = terrain.provenance;
+    if (provenance?.innerGrid) {
+      const grid = provenance.innerGrid;
+      if (grid.cellSizeMeters !== inner.cellSize) errors.push("inner terrain provenance cell size does not match the nested grid");
+      if (grid.blendMeters !== inner.blendMeters) errors.push("inner terrain provenance blend width does not match the nested grid");
+      const [minX, minZ, maxX, maxZ] = grid.extent;
+      if (minX !== inner.originX || minZ !== inner.originZ || maxX !== innerEastX || maxZ !== innerSouthZ) {
+        errors.push("inner terrain provenance extent does not match the nested grid");
+      }
+    }
+    if (provenance?.validation) {
+      const validation = provenance.validation;
+      if (validation.innerNodataSamples !== 0 || validation.innerNodataPercent !== 0) errors.push("measured inner terrain must have no nodata samples");
+      if (validation.innerCoveragePercent !== 100) errors.push("measured inner terrain coverage must be exactly 100%");
+    }
+    if (options.requireProductionD24Terrain) {
+      if (inner.cellSize !== 2 || inner.originX !== -1000 || inner.originZ !== -1000 || inner.cols !== 1001 || inner.rows !== 1001 || inner.blendMeters !== 40) {
+        errors.push("production inner terrain must be the 2m, 1001×1001, [-1000,1000]m Rotunda-centered grid with a 40m blend");
+      }
+      if (terrain.cellSize !== 10) errors.push("production outer terrain must use a 10m cell size");
+      if (provenance?.innerGrid?.quantizationMeters !== 0.01) errors.push("production inner terrain provenance must record centimeter quantization");
+      if (provenance?.inner) {
+        const source = provenance.inner;
+        if (source.project !== "VA_Central_D24" || source.workUnit !== "301145" || source.qualityLevel !== "QL1") {
+          errors.push("production inner terrain provenance has unexpected D24 project, work unit, or quality level");
+        }
+        if (source.acquisitionStart !== "2025-03-04" || source.acquisitionEnd !== "2025-05-11" || source.publicationDate !== "2026-08-12") {
+          errors.push("production inner terrain provenance has unexpected D24 acquisition or publication dates");
+        }
+        if (source.sourceCellSizeMeters !== 0.5) errors.push("production inner terrain must derive from the 0.5m OPR DEM");
+        if (!source.processing.includes("pixel-center") || !source.processing.includes("tile boundaries")) {
+          errors.push("production inner terrain provenance must record seamless pixel-center tile-boundary resampling");
+        }
+        const tiles = new Set(source.tiles.map((tile) => tile.tile));
+        for (const col of [180, 190, 200]) {
+          for (const row of [110, 120, 130]) {
+            const tile = `USGS_OPR_VA_Central_D24_17SQC${col}${row}.tif`;
+            if (!tiles.has(tile)) errors.push(`production inner terrain provenance is missing central D24 tile ${tile}`);
+          }
+        }
+      }
+      const hashes = [provenance?.validation?.innerHeightSha256, provenance?.validation?.outerHeightSha256];
+      if (hashes.some((hash) => typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash))) {
+        errors.push("production terrain validation must record lowercase SHA-256 inner and outer height hashes");
+      }
+    }
+
     if (!provenance?.inner) {
       errors.push("inner terrain present without inner source provenance");
     } else {
@@ -276,6 +342,10 @@ function validateTerrain(world: WorldSnapshot, errors: string[], options: Valida
 export function validateWorldSnapshot(world: WorldSnapshot, options: ValidateOptions = {}): string[] {
   const errors: string[] = [];
   if (world.schemaVersion !== 2) errors.push("schemaVersion must be 2");
+  if (options.requireMeasuredInnerTerrain && world.source !== "openstreetmap") errors.push(`production world source must be openstreetmap, got ${world.source}`);
+  if (world.origin.lat !== ROTUNDA_LAT || world.origin.lon !== ROTUNDA_LON || world.origin.label !== "rotunda") {
+    errors.push("world origin must be the fixed Rotunda control coordinate 38.03564,-78.50339 labeled rotunda");
+  }
   if (!world.attribution.includes("OpenStreetMap")) errors.push("missing OpenStreetMap attribution");
   if (world.bounds.minX >= world.bounds.maxX || world.bounds.minZ >= world.bounds.maxZ) {
     errors.push("invalid bounds");
@@ -291,12 +361,14 @@ export function validateWorldSnapshot(world: WorldSnapshot, options: ValidateOpt
   for (const building of world.buildings) {
     if (building.footprint.length < 3) errors.push(`building ${building.id} has fewer than three footprint points`);
     if (!finiteRing(building.footprint)) errors.push(`building ${building.id} footprint has non-finite coordinates`);
+    validateOpenDecimeterRing(building.footprint, `building ${building.id} footprint`, errors);
     if (building.footprint.length >= 3 && Math.abs(signedRingArea(building.footprint)) < 1) {
       errors.push(`building ${building.id} footprint is degenerate (area < 1 m²)`);
     }
     for (const [holeIndex, hole] of (building.holes ?? []).entries()) {
       if (hole.length < 3) errors.push(`building ${building.id} hole ${holeIndex} has fewer than three points`);
       if (!finiteRing(hole)) errors.push(`building ${building.id} hole ${holeIndex} has non-finite coordinates`);
+      validateOpenDecimeterRing(hole, `building ${building.id} hole ${holeIndex}`, errors);
     }
     if (!(building.height > 0)) errors.push(`building ${building.id} has non-positive height`);
     nameIndexBad(`building ${building.id}`, building.nameIndex);
@@ -305,6 +377,7 @@ export function validateWorldSnapshot(world: WorldSnapshot, options: ValidateOpt
   for (const line of world.lines) {
     if (line.points.length < 2) errors.push(`line ${line.id} has fewer than two points`);
     if (!finiteRing(line.points)) errors.push(`line ${line.id} has non-finite coordinates`);
+    if (!line.points.every(isDecimeterQuantized)) errors.push(`line ${line.id} has coordinates that are not quantized to decimeters`);
     if (!(line.width > 0)) errors.push(`line ${line.id} has non-positive width`);
     nameIndexBad(`line ${line.id}`, line.nameIndex);
     const circulation = line.circulation;
@@ -343,11 +416,14 @@ export function validateWorldSnapshot(world: WorldSnapshot, options: ValidateOpt
   for (const area of world.areas) {
     if (area.outline.length < 3) errors.push(`area ${area.id} has fewer than three outline points`);
     if (!finiteRing(area.outline)) errors.push(`area ${area.id} has non-finite coordinates`);
+    validateOpenDecimeterRing(area.outline, `area ${area.id} outline`, errors);
     if (area.outline.length >= 3 && Math.abs(signedRingArea(area.outline)) < 1) {
       errors.push(`area ${area.id} outline is degenerate (area < 1 m²)`);
     }
     for (const [holeIndex, hole] of (area.holes ?? []).entries()) {
       if (hole.length < 3) errors.push(`area ${area.id} hole ${holeIndex} has fewer than three points`);
+      if (!finiteRing(hole)) errors.push(`area ${area.id} hole ${holeIndex} has non-finite coordinates`);
+      validateOpenDecimeterRing(hole, `area ${area.id} hole ${holeIndex}`, errors);
     }
     nameIndexBad(`area ${area.id}`, area.nameIndex);
   }
@@ -355,6 +431,8 @@ export function validateWorldSnapshot(world: WorldSnapshot, options: ValidateOpt
   for (const point of world.points) {
     if (!Number.isFinite(point.position[0]) || !Number.isFinite(point.position[1])) {
       errors.push(`point ${point.id} has non-finite position`);
+    } else if (!isDecimeterQuantized(point.position)) {
+      errors.push(`point ${point.id} position is not quantized to decimeters`);
     }
     nameIndexBad(`point ${point.id}`, point.nameIndex);
   }

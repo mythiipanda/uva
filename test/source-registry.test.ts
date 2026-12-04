@@ -1,6 +1,9 @@
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { WorldSnapshot } from "../src/types/world";
+import { MEASURED_BUILDING_EVIDENCE_PROVENANCE } from "../src/game/world/measured-building-evidence";
+import { MEASURED_CANOPY_EVIDENCE_PROVENANCE } from "../src/game/world/measured-canopy-evidence";
 import { USGS_3DEP_ATTRIBUTION, USGS_3DEP_EXPORT_IMAGE } from "../scripts/lib/elevation";
 import { D24_ATTRIBUTION } from "../scripts/lib/inner-terrain";
 import { CENTRAL_LIDAR_TILES, lazProductDescriptors, lidarProductDescriptors, requireLidarTileId } from "../scripts/lib/lidar-cache";
@@ -140,6 +143,12 @@ describe("machine-readable source registry", () => {
     const registry = await loadSourceRegistry();
     const world = JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
     expect(validateWorldSourceRegistryLinkage(world, registry)).toEqual([]);
+    const driftedWorld = JSON.parse(JSON.stringify(world)) as WorldSnapshot;
+    driftedWorld.terrain!.provenance!.inner!.acquisitionEnd = "2025-05-12";
+    driftedWorld.terrain!.provenance!.inner!.tiles[0]!.downloadUrl = "https://example.test/unregistered.tif";
+    const linkageErrors = validateWorldSourceRegistryLinkage(driftedWorld, registry);
+    expect(linkageErrors.some((error) => error.includes("acquisition end does not match"))).toBe(true);
+    expect(linkageErrors.some((error) => error.includes("download URL is not registered"))).toBe(true);
     expect(world.attribution).toBe(
       [OSM_SOURCE_ID, USGS_OUTER_TERRAIN_SOURCE_ID, USGS_D24_OPR_SOURCE_ID]
         .map((id) => requireSourceRegistryEntry(registry, id).attributionText)
@@ -162,5 +171,42 @@ describe("machine-readable source registry", () => {
     expect(artifactPaths).toContain("data/roof-form-validation-v1.md");
     expect(artifactPaths).toContain(".artifacts/cache/usgs-va-central-d24-laz/manifest.v1.json");
     expect(artifactPaths).toContain("data/evidence/facade-entrance/corner-storefront-row.v1.json");
+  });
+
+  it("pins committed artifact existence, freshness hashes, and evidence-module provenance linkage", async () => {
+    const registry = await loadSourceRegistry();
+    for (const entry of registry.entries) {
+      for (const artifact of entry.generatedArtifacts) {
+        if (artifact.committed) expect(existsSync(artifact.path), `${entry.id} committed artifact ${artifact.path}`).toBe(true);
+      }
+    }
+
+    const canopy = requireSourceRegistryEntry(registry, MEASURED_CANOPY_EVIDENCE_SOURCE_ID);
+    expect(canopy.acquisition.version).toContain(`sourceArtifactSha256 ${MEASURED_CANOPY_EVIDENCE_PROVENANCE.sourceArtifactSha256}`);
+    expect(canopy.acquisition.version).toContain(`artifactInputWorldSha256 ${MEASURED_CANOPY_EVIDENCE_PROVENANCE.artifactInputWorldSha256}`);
+
+    const buildings = requireSourceRegistryEntry(registry, MEASURED_BUILDING_EVIDENCE_SOURCE_ID);
+    expect(buildings.acquisition.version).toContain(`sourceArtifactSha256 ${MEASURED_BUILDING_EVIDENCE_PROVENANCE.sourceArtifactSha256}`);
+    expect(buildings.acquisition.version).toContain(`artifactInputWorldSha256 ${MEASURED_BUILDING_EVIDENCE_PROVENANCE.artifactInputWorldSha256}`);
+    expect(buildings.acquisition.version).toContain(`evidenceVersion ${MEASURED_BUILDING_EVIDENCE_PROVENANCE.evidenceVersion}`);
+
+    const expansion = requireSourceRegistryEntry(registry, MEASURED_CANOPY_EXPANSION_SOURCE_ID);
+    const expansionBytes = readFileSync("data/evidence/tree-canopy-measurements.v1.json");
+    const expansionHash = createHash("sha256").update(expansionBytes).digest("hex");
+    expect(expansion.acquisition.version).toContain(`evidence SHA-256 ${expansionHash}`);
+
+    interface ExpansionInputs {
+      inputs: {
+        measurementArtifact: {
+          sha256: string;
+          inputWorld: { sha256: string };
+        };
+      };
+    }
+    const expansionArtifact = JSON.parse(expansionBytes.toString("utf8")) as ExpansionInputs;
+    expect(expansionArtifact.inputs.measurementArtifact.sha256).toBe(MEASURED_CANOPY_EVIDENCE_PROVENANCE.sourceArtifactSha256);
+    expect(expansionArtifact.inputs.measurementArtifact.inputWorld.sha256).toBe(MEASURED_CANOPY_EVIDENCE_PROVENANCE.artifactInputWorldSha256);
+    expect(MEASURED_BUILDING_EVIDENCE_PROVENANCE.sourceArtifactSha256).toBe(MEASURED_CANOPY_EVIDENCE_PROVENANCE.sourceArtifactSha256);
+    expect(MEASURED_BUILDING_EVIDENCE_PROVENANCE.artifactInputWorldSha256).toBe(MEASURED_CANOPY_EVIDENCE_PROVENANCE.artifactInputWorldSha256);
   });
 });

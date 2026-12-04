@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { WorldSnapshot } from "../src/types/world";
 import { sha256Hex } from "./lib/lidar-cache";
+import { parseLidarObjectMeasurementArtifact } from "./lib/lidar-object-artifact";
 import {
   buildMeasuredCanopyExpansionArtifact,
   CANOPY_EVIDENCE_SIZE_BUDGET_BYTES,
@@ -74,7 +75,7 @@ async function main(): Promise<void> {
   const artifactBytes = await readFile(options.artifactPath);
   const worldBytes = await readFile(options.worldPath);
   const world = parseWorld(worldBytes.toString("utf8"));
-  const { artifact } = buildMeasuredCanopyExpansionArtifact(JSON.parse(artifactBytes.toString("utf8")), world, {
+  const { artifact } = buildMeasuredCanopyExpansionArtifact(parseLidarObjectMeasurementArtifact(JSON.parse(artifactBytes.toString("utf8"))), world, {
     sourceArtifactSha256: sha256Hex(artifactBytes),
     worldSha256: sha256Hex(worldBytes),
   });

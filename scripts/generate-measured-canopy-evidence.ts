@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { WorldSnapshot } from "../src/types/world";
 import { sha256Hex } from "./lib/lidar-cache";
+import { parseLidarObjectMeasurementArtifact } from "./lib/lidar-object-artifact";
 import { renderMeasuredCanopyEvidenceModule, selectMeasuredCanopyEvidence } from "./lib/measured-canopy-evidence";
 
 interface CliOptions {
@@ -60,7 +61,7 @@ async function atomicWrite(outPath: string, contents: string): Promise<void> {
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
   const artifactBytes = await readFile(options.artifactPath);
-  const artifact = JSON.parse(artifactBytes.toString("utf8")) as { inputWorld?: { sha256?: unknown } };
+  const artifact = parseLidarObjectMeasurementArtifact(JSON.parse(artifactBytes.toString("utf8")));
   const world = parseWorld(await readFile(options.worldPath, "utf8"));
   const treeIds = new Set(world.points.filter((point) => point.kind === "tree").map((point) => point.id));
   const selection = selectMeasuredCanopyEvidence(artifact, treeIds);

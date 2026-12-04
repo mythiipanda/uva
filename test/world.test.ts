@@ -385,6 +385,50 @@ describe("snapshot validation", () => {
     expect(errors.some((error) => error.includes("nameIndex"))).toBe(true);
     expect(errors.some((error) => error.includes("outside world bounds"))).toBe(true);
   });
+
+  it("enforces open rings and decimeter-quantized vector coordinates", () => {
+    const world = emptyWorldSnapshot();
+    world.buildings.push({
+      id: "b1",
+      footprint: [
+        [0, 0],
+        [4, 0],
+        [4, 4],
+        [0, 4],
+        [0, 0],
+      ],
+      holes: [
+        [
+          [1, 1],
+          [2, 1],
+          [2, 2],
+          [1, 2],
+          [1, 1],
+        ],
+      ],
+      height: 10,
+      kind: "other",
+      roof: "flat",
+      material: "unknown",
+    });
+    world.lines.push({ id: "l1", kind: "path", points: [[0.04, 0], [1, 0]], width: 2 });
+    world.areas.push({ id: "a1", kind: "grass", outline: [[0, 0], [3, 0], [3, 3], [0, 3]] });
+    world.points.push({ id: "p1", position: [0, 0.04], kind: "tree" });
+    world.stats = { buildingCount: 1, lineCount: 1, areaCount: 1, pointCount: 1, treeCount: 1 };
+
+    const errors = validateWorldSnapshot(world);
+    expect(errors.some((error) => error.includes("building b1 footprint repeats its closing vertex"))).toBe(true);
+    expect(errors.some((error) => error.includes("building b1 hole 0 repeats its closing vertex"))).toBe(true);
+    expect(errors.some((error) => error.includes("line l1 has coordinates that are not quantized to decimeters"))).toBe(true);
+    expect(errors.some((error) => error.includes("point p1 position is not quantized to decimeters"))).toBe(true);
+    expect(errors.some((error) => error.includes("area a1 outline"))).toBe(false);
+  });
+
+  it("pins the fixed Rotunda world origin contract", () => {
+    const world = emptyWorldSnapshot();
+    world.origin = { lat: 38.03565, lon: -78.50339, label: "rotunda" };
+    expect(validateWorldSnapshot(world).some((error) => error.includes("fixed Rotunda control coordinate"))).toBe(true);
+  });
 });
 
 describe("world build", () => {

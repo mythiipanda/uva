@@ -428,6 +428,32 @@ export function validateWorldSourceRegistryLinkage(world: WorldSnapshot, registr
       if (world.terrain.provenance?.inner?.license !== inner.license.name) {
         errors.push(`inner terrain provenance license does not match registry source ${inner.id}`);
       }
+      const source = world.terrain.provenance?.inner;
+      if (source) {
+        if (inner.acquisition.start && source.acquisitionStart !== inner.acquisition.start) {
+          errors.push(`inner terrain acquisition start does not match registry source ${inner.id}`);
+        }
+        if (inner.acquisition.end && source.acquisitionEnd !== inner.acquisition.end) {
+          errors.push(`inner terrain acquisition end does not match registry source ${inner.id}`);
+        }
+        if (inner.acquisition.publicationDate && source.publicationDate !== inner.acquisition.publicationDate) {
+          errors.push(`inner terrain publication date does not match registry source ${inner.id}`);
+        }
+        if (inner.acquisition.version) {
+          for (const token of [source.workUnit, source.qualityLevel]) {
+            if (token && !inner.acquisition.version.includes(token)) {
+              errors.push(`inner terrain provenance token ${token} is not recorded in registry source ${inner.id}`);
+            }
+          }
+        }
+        const endpointUrls = new Set(inner.endpoints.map((endpoint) => endpoint.url));
+        if (source.project && ![...endpointUrls].some((url) => url.includes(`/Projects/${source.project}/`))) {
+          errors.push(`inner terrain project ${source.project} is not represented in registry endpoints for ${inner.id}`);
+        }
+        for (const tile of source.tiles) {
+          if (!endpointUrls.has(tile.downloadUrl)) errors.push(`inner terrain tile ${tile.tile} download URL is not registered for ${inner.id}`);
+        }
+      }
     }
   }
   return errors;

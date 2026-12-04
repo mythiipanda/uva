@@ -5,17 +5,21 @@ import { sampleTerrainHeight } from "./lib/elevation";
 import { REQUIRED_LANDMARK_IDS } from "./lib/landmarks";
 import { countCirculationFeatures, validateWorldSnapshot } from "./lib/world-schema";
 import { loadSourceRegistry, validateWorldSourceRegistryLinkage } from "./lib/source-registry";
+import { validateWorldArtifactConsistency } from "./lib/world-artifacts";
 
 async function main(): Promise<void> {
   const file = path.join(process.cwd(), "public", "data", "world.bin");
+  const diagnosticFile = path.join(process.cwd(), "public", "data", "world.json");
   const world = decodeWorldPack(await readFile(file));
   const errors = validateWorldSnapshot(world, {
     requiredLandmarks: REQUIRED_LANDMARK_IDS,
     minBuildings: 1500,
     minTrees: 1000,
     requireMeasuredInnerTerrain: true,
+    requireProductionD24Terrain: true,
     requireCirculationSemantics: true,
   });
+  errors.push(...validateWorldArtifactConsistency(JSON.parse(await readFile(diagnosticFile, "utf8")), world));
   errors.push(...validateWorldSourceRegistryLinkage(world, await loadSourceRegistry()));
   if (errors.length) {
     console.error(errors.join("\n"));

@@ -19,6 +19,7 @@ import {
   type LocalBuildingInput,
 } from "./lib/lidar-objects";
 import { decodeGeoTiffRaster } from "./lib/lidar-raster";
+import { parseLidarObjectMeasurementArtifact, type LidarObjectMeasurementArtifact } from "./lib/lidar-object-artifact";
 
 interface CliOptions {
   cacheDir: string;
@@ -203,7 +204,7 @@ async function main(): Promise<void> {
     expectedProductCount: options.tiles.length * 2,
   });
 
-  const artifact = {
+  const artifact: LidarObjectMeasurementArtifact = {
     artifactVersion: 1,
     generator: LIDAR_EXTRACTOR_VERSION,
     deterministic: true,
@@ -268,6 +269,7 @@ async function main(): Promise<void> {
     validation,
   };
 
+  parseLidarObjectMeasurementArtifact(artifact);
   await atomicWriteJson(options.outPath, artifact);
 
   console.log(`cache: total=${acquisition.totalBytes}B downloaded=${acquisition.downloadedBytes}B reused=${acquisition.reusedBytes}B manifest=${acquisition.manifestPath}`);
