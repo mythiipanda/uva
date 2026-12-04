@@ -1,6 +1,6 @@
-import type { GameClock } from "@/game/events/types";
+import type { GameClock } from "../events/types";
 
-export type NpcKind = "walker" | "sitter" | "frisbee" | "singer" | "shuttle" | "mascot" | "jogger" | "heckler";
+export type NpcKind = "walker" | "sitter" | "frisbee" | "singer" | "shuttle" | "jogger";
 
 export type NpcActivity =
   | "walking"
@@ -10,26 +10,20 @@ export type NpcActivity =
   | "singing"
   | "driving"
   | "parked"
-  | "wandering"
-  | "taunting"
-  | "surrendering"
-  | "tagged"
-  | "fleeing";
+  | "wandering";
 
 export interface NpcState {
   id: string;
   kind: NpcKind;
+  activity: NpcActivity;
   x: number;
   z: number;
-  /** Facing in radians, world yaw convention. */
   heading: number;
   speed: number;
-  activity: NpcActivity;
-  /** Per-npc phase offset for animation. */
   phase: number;
-  groupId?: string;
 }
 
+/** A frisbee in flight above a Lawn game. */
 export interface DiscState {
   id: string;
   x: number;
@@ -42,29 +36,16 @@ export interface NpcContext {
   playerX: number;
   playerZ: number;
   clock: GameClock;
-  /** Mascots only roam once the Society has armed the player. */
-  foamSaberUnlocked: boolean;
 }
 
 export interface NpcSystemOptions {
-  /** Deterministic random source for tests; defaults to a seeded LCG. */
   rng?: () => number;
   spawnRadius?: number;
   cullRadius?: number;
-  mascotCap?: number;
 }
-
-/** Happenings the NPC sim queues for the gameplay runtime to surface. */
-export type NpcEvent = { type: "heckler-taunt"; npcId: string; line: string };
 
 export interface NpcSystem {
   readonly npcs: readonly NpcState[];
   readonly discs: readonly DiscState[];
   update(dtSeconds: number, ctx: NpcContext): void;
-  /** Nonviolent tag: nearest mascot within reach takes a foam hit and flees. */
-  tagNearestMascot(x: number, z: number, maxDistance: number): NpcState | null;
-  /** Foam-bonk or out-heckle the heckler: it spins into a comic surrender. */
-  bonkNearestHeckler(x: number, z: number, maxDistance: number): NpcState | null;
-  /** Events queued since the last drain (heckler taunts). */
-  drainEvents(): NpcEvent[];
 }

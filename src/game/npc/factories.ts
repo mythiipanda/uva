@@ -4,8 +4,6 @@ import type { NpcState } from "./types";
 
 const UVA_ORANGE = 0xe57200;
 const UVA_BLUE = 0x232d4b;
-const HOKIE_MAROON = 0x861f41;
-const HOKIE_ORANGE = 0xe87722;
 
 const NPC_DETAIL_DISTANCE = 45;
 const NPC_DETAIL_LOD_HYSTERESIS = 2;
@@ -47,7 +45,6 @@ const HUMAN_VARIANTS: readonly HumanPalette[] = [
 ];
 
 type HumanPose = "standing" | "walking" | "jogging" | "sitting";
-type HumanAccessory = "none" | "mascot" | "heckler";
 
 interface HumanBuildOptions {
   detail: boolean;
@@ -168,14 +165,8 @@ function taperedBox(
 function humanPose(npc: NpcState): HumanPose {
   if (npc.activity === "sitting") return "sitting";
   if (npc.kind === "jogger") return "jogging";
-  if (npc.kind === "walker" || npc.kind === "mascot") return "walking";
+  if (npc.kind === "walker") return "walking";
   return "standing";
-}
-
-function humanAccessory(npc: NpcState): HumanAccessory {
-  if (npc.kind === "mascot") return "mascot";
-  if (npc.kind === "heckler") return "heckler";
-  return "none";
 }
 
 function poseIndex(pose: HumanPose): number {
@@ -185,16 +176,10 @@ function poseIndex(pose: HumanPose): number {
   return 0;
 }
 
-function accessoryIndex(accessory: HumanAccessory): number {
-  if (accessory === "mascot") return 1;
-  if (accessory === "heckler") return 2;
-  return 0;
-}
-
 function strideActive(npc: NpcState): boolean {
   const pose = humanPose(npc);
   if (pose !== "walking" && pose !== "jogging") return false;
-  return npc.activity === "walking" || npc.activity === "jogging" || npc.activity === "wandering" || npc.activity === "fleeing";
+  return npc.activity === "walking" || npc.activity === "jogging" || npc.activity === "wandering";
 }
 
 function gaitRateScale(npc: NpcState): number {
@@ -225,20 +210,6 @@ function shortestAngleDelta(from: number, to: number): number {
 function humanPalette(npc: NpcState): HumanPalette & { variant: number } {
   const variant = hashForId(npc.id) % HUMAN_VARIANTS.length;
   const base = HUMAN_VARIANTS[variant] ?? HUMAN_VARIANTS[0]!;
-  if (npc.kind === "mascot") {
-    return {
-      variant,
-      shirt: HOKIE_MAROON,
-      pants: HOKIE_MAROON,
-      skin: HOKIE_MAROON,
-      hair: HOKIE_ORANGE,
-      accent: HOKIE_ORANGE,
-      shoes: HOKIE_MAROON,
-    };
-  }
-  if (npc.kind === "heckler") {
-    return { ...base, variant, shirt: HOKIE_MAROON, pants: 0x2f2430, accent: HOKIE_ORANGE };
-  }
   return { ...base, variant };
 }
 
@@ -345,17 +316,10 @@ function addSittingParts(
   add(new THREE.PlaneGeometry(0.04, 0.05), 0x1c1712, 0.07, 1.35, 0.157);
 }
 
-function buildHumanGeometry(pose: HumanPose, palette: HumanPalette, accessory: HumanAccessory, options: HumanBuildOptions): THREE.BufferGeometry {
+function buildHumanGeometry(pose: HumanPose, palette: HumanPalette, options: HumanBuildOptions): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   if (pose === "sitting") addSittingParts(parts, palette, options);
   else addStandingParts(parts, palette, pose, options);
-
-  if (options.detail && accessory === "mascot") {
-    parts.push(part(new THREE.ConeGeometry(0.11, 0.28, 8), HOKIE_ORANGE, 0, 1.7, 0.28, Math.PI / 2));
-  } else if (options.detail && accessory === "heckler") {
-    parts.push(part(box(0.15, 0.5, 0.09), HOKIE_ORANGE, 0.42, 1.32, 0.02, 0, 0, -0.22));
-    parts.push(part(new THREE.CylinderGeometry(0.23, 0.23, 0.1, 8), HOKIE_ORANGE, 0, 1.89, 0));
-  }
 
   const merged = mergeStaticGeometries(parts, true);
   for (const piece of parts) piece.dispose();
@@ -364,17 +328,16 @@ function buildHumanGeometry(pose: HumanPose, palette: HumanPalette, accessory: H
 
 function detailGeometry(npc: NpcState, frame: number): THREE.BufferGeometry {
   const pose = humanPose(npc);
-  const accessory = humanAccessory(npc);
   const variant = hashForId(npc.id) % HUMAN_VARIANTS.length;
   const moving = pose === "walking" || pose === "jogging";
   const resolvedFrame = moving ? frame : 0;
   const key =
-    ((poseIndex(pose) * 3 + accessoryIndex(accessory)) * HUMAN_VARIANTS.length + variant) * GAIT_FRAME_COUNT +
+    (poseIndex(pose) * HUMAN_VARIANTS.length + variant) * GAIT_FRAME_COUNT +
     resolvedFrame;
   const existing = npcDetailGeometryCache.get(key);
   if (existing) return existing;
   const palette = humanPalette(npc);
-  const geometry = buildHumanGeometry(pose, palette, accessory, { detail: true, gaitFrame: resolvedFrame });
+  const geometry = buildHumanGeometry(pose, palette, { detail: true, gaitFrame: resolvedFrame });
   geometry.userData.sharedNpcAsset = true;
   npcDetailGeometryCache.set(key, geometry);
   return geometry;
@@ -385,7 +348,7 @@ function silhouetteGeometry(npc: NpcState): THREE.BufferGeometry {
   const pose = humanPose(npc);
   const color = mutedSilhouetteColor(palette.shirt);
   return cachedGeometry(`human-silhouette:${pose}:${color}`, () =>
-    buildHumanGeometry(pose, palette, "none", { detail: false, gaitFrame: 0, overrideColor: color }),
+    buildHumanGeometry(pose, palette, { detail: false, gaitFrame: 0, overrideColor: color }),
   );
 }
 
@@ -499,7 +462,7 @@ export function syncNpcObject(group: THREE.Group, npc: NpcState, elapsedSeconds:
   const dt = clamp(rawDt, 0, 0.08);
   visual.lastElapsed = elapsedSeconds;
   let turnResidual = 0;
-  if (npc.kind === "shuttle" || npc.activity === "surrendering") {
+  if (npc.kind === "shuttle") {
     visual.visualHeading = npc.heading;
   } else if (!Number.isFinite(visual.visualHeading)) {
     visual.visualHeading = npc.heading;
@@ -538,16 +501,7 @@ export function syncNpcObject(group: THREE.Group, npc: NpcState, elapsedSeconds:
   group.position.y = groundY + bob;
   group.rotation.y = visual.visualHeading;
 
-  if (npc.activity === "tagged") {
-    group.rotation.x = 0;
-    group.rotation.z = 0.55;
-  } else if (npc.activity === "surrendering") {
-    group.rotation.x = 0;
-    group.rotation.y = npc.heading + npc.phase;
-    group.rotation.z = Math.sin(npc.phase * 1.5) * 0.18;
-  } else {
-    group.scale.y = 1;
-    group.rotation.x = lean;
-    group.rotation.z = clamp(turnResidual * 0.08, -0.04, 0.04) + sway;
-  }
+  group.scale.y = 1;
+  group.rotation.x = lean;
+  group.rotation.z = clamp(turnResidual * 0.08, -0.04, 0.04) + sway;
 }

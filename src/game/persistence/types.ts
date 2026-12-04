@@ -1,75 +1,61 @@
-import type { QuestProgress } from "../../types/game.js";
+import type { QuestProgress } from "@/types/game";
 
-export const SAVE_VERSION = 4;
+/** Save schema version. v5 is the first product-truth schema: it stores only
+ * legitimate walking-simulator progress and ignores retired hidden/collectible
+ * fields when reading v1-v4 saves. */
+export const SAVE_VERSION = 5;
 export const DEFAULT_SAVE_KEY = "uva-simulator:save";
 
-/** Gameplay progress beyond the shared QuestProgress contract. */
+/** Non-transform gameplay stats and completion state persisted between sessions. */
 export interface PersistedGameplay {
-  sevenAwakened: boolean;
   bucketCompleted: string[];
+  /** Count of paint jobs the local player personally applied. */
   paintsApplied: number;
-  saberTags: number;
-  saberComboBest: number;
   emotesUsed: string[];
-  runsCompleted: string[];
   eventsAttended: string[];
-  echoesFound: string[];
   traditionsHonored: string[];
-  hecklersRepelled: number;
 }
 
-/** Current on-disk save shape. */
 export interface PersistedSave {
-  version: typeof SAVE_VERSION;
+  version: number;
   savedAt: string;
   progress: QuestProgress;
   gameplay: PersistedGameplay;
 }
 
-/** Minimal storage contract so tests and SSR can inject a stand-in. */
 export interface StorageLike {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
 }
 
-export type LoadSource = "default" | "loaded" | "migrated" | "recovered";
+export type LoadSource = "none" | "loaded" | "migrated" | "corrupt";
 
 export interface LoadResult {
-  save: PersistedSave;
+  save: PersistedSave | null;
   source: LoadSource;
 }
 
 export interface PersistenceSystem {
   load(): LoadResult;
-  save(save: PersistedSave): boolean;
-  reset(): PersistedSave;
-  hasSave(): boolean;
+  save(progress: QuestProgress, gameplay: PersistedGameplay): void;
+  reset(): void;
+  readonly storage: StorageLike;
 }
 
 export function defaultGameplay(): PersistedGameplay {
   return {
-    sevenAwakened: false,
     bucketCompleted: [],
     paintsApplied: 0,
-    saberTags: 0,
-    saberComboBest: 0,
     emotesUsed: [],
-    runsCompleted: [],
     eventsAttended: [],
-    echoesFound: [],
     traditionsHonored: [],
-    hecklersRepelled: 0,
   };
 }
 
 export function defaultProgress(): QuestProgress {
   return {
     discoveredLandmarks: [],
-    foundSevenMarks: [],
-    unlockedGlide: false,
-    unlockedFoamSaber: false,
-    bestTimesMs: {},
     betaBridgePaintIndex: 0,
   };
 }

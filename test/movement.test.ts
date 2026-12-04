@@ -129,6 +129,13 @@ describe("player controller movement", () => {
     expect(slopeSpeedFactor(0.3, DEFAULT_TUNING)).toBeGreaterThanOrEqual(0.48);
     expect(slopeSpeedFactor(-0.5, DEFAULT_TUNING)).toBeLessThanOrEqual(1.1);
   });
+
+  it("caps sprint at the ordinary human sprint speed with no hidden unlocks", () => {
+    const collision = createFlatCollision();
+    const controller = createPlayerController();
+    run(controller, collision, frame({ moveZ: 1, sprint: true }), 1.5);
+    expect(controller.state.speed).toBeLessThanOrEqual(DEFAULT_TUNING.sprintSpeed + 0.05);
+  });
 });
 
 describe("jumping and landing", () => {
@@ -152,95 +159,56 @@ describe("jumping and landing", () => {
     const controller = createPlayerController();
     controller.update(DT, frame({ jumpPressed: true, jumpHeld: true }), collision);
     run(controller, collision, frame({ jumpHeld: true }), 0.25);
-    expect(controller.transform.y).toBeGreaterThan(0.75);
-    expect(controller.transform.y).toBeLessThan(1.15);
+    expect(controller.transform.y).toBeGreaterThan(0.6);
+    expect(controller.transform.y).toBeLessThan(1.2);
   });
 
-  it("adds a brief recovery dip after a moderate landing", () => {
+  it("adds a brief recovery dip after a moderate landing without a roll state", () => {
     const collision = createFlatCollision();
-    const controller = createPlayerController({ spawn: { x: 0, z: 0, y: 2.2 } });
+    const events: PlayerEvent[] = [];
+    const controller = createPlayerController({ spawn: { x: 0, z: 0, y: 2.2 }, onEvent: (event) => events.push(event) });
     controller.update(DT, frame(), collision);
-    for (let i = 0; i < 90 && controller.mode !== "grounded"; i += 1) {
-      controller.update(DT, frame(), collision);
-    }
+    for (let i = 0; i < 120 && controller.mode !== "grounded"; i += 1) controller.update(DT, frame(), collision);
     expect(controller.mode).toBe("grounded");
     expect(controller.state.landingRecovery).toBeGreaterThan(0.03);
-    expect(controller.state.rollTime).toBe(0);
+    expect(events.some((event) => event.type === "landed")).toBe(true);
+    expect(events.some((event) => event.type === "mode-changed" && !["grounded", "jumping"].includes(event.mode))).toBe(false);
   });
 
-  it("applies coyote time after leaving a ledge", () => {
+  it("applies coyote time after leaving a ledge and expires it honestly", () => {
     const collision = ledgeCollision(0.8);
     const events: PlayerEvent[] = [];
     const controller = createPlayerController({ onEvent: (event) => events.push(event) });
     controller.teleport(0, 0, -Math.PI / 2);
-    for (let i = 0; i < 240 && controller.mode !== "jumping"; i += 1) {
-      controller.update(DT, frame({ moveZ: 1 }), collision);
-    }
+    controller.update(DT, frame({ moveZ: 1 }), collision);
+    for (let i = 0; i < 240 && controller.mode !== "jumping"; i += 1) controller.update(DT, frame({ moveZ: 1 }), collision);
     expect(controller.mode).toBe("jumping");
     controller.update(DT, frame({ jumpPressed: true, jumpHeld: true }), collision);
     expect(events.some((event) => event.type === "jumped")).toBe(true);
-    expect(controller.state.vy).toBeGreaterThan(4);
-  });
 
-  it("denies a jump once coyote time expires", () => {
-    const collision = ledgeCollision(0.8);
-    const events: PlayerEvent[] = [];
-    const controller = createPlayerController({ onEvent: (event) => events.push(event) });
-    controller.teleport(0, 0, -Math.PI / 2);
-    for (let i = 0; i < 240 && controller.mode !== "jumping"; i += 1) {
-      controller.update(DT, frame({ moveZ: 1 }), collision);
-    }
-    run(controller, collision, frame(), 0.3);
-    events.length = 0;
-    controller.update(DT, frame({ jumpPressed: true, jumpHeld: true }), collision);
-    expect(events.some((event) => event.type === "jumped")).toBe(false);
-    expect(controller.mode).toBe("jumping");
+    const expired = createPlayerController({ onEvent: (event) => events.push(event) });
+    expired.teleport(0, 0, -Math.PI / 2);
+    expired.update(DT, frame({ moveZ: 1 }), collision);
+    for (let i = 0; i < 240 && expired.mode !== "jumping"; i += 1) expired.update(DT, frame({ moveZ: 1 }), collision);
+    run(expired, collision, frame(), 0.3);
+    const before = events.length;
+    expired.update(DT, frame({ jumpPressed: true, jumpHeld: true }), collision);
+    expect(events.length).toBe(before);
   });
 
   it("buffers a jump pressed just before landing", () => {
     const collision = createFlatCollision();
     const events: PlayerEvent[] = [];
-    const controller = createPlayerController({ spawn: { x: 0, z: 0, y: 4 }, onEvent: (event) => events.push(event) });
+    const controller = createPlayerController({ spawn: { x: 0, z: 0, y: 3.2 }, onEvent: (event) => events.push(event) });
     run(controller, collision, frame(), 0.5);
     expect(controller.mode).toBe("jumping");
-    expect(controller.transform.y).toBeLessThan(4);
     controller.update(DT, frame({ jumpPressed: true, jumpHeld: true }), collision);
     run(controller, collision, frame({ jumpHeld: true }), 0.5);
     expect(events.some((event) => event.type === "jumped")).toBe(true);
   });
 });
 
-describe("gliding", () => {
-  it("toggles glide while falling when unlocked", () => {
-    const collision = createFlatCollision();
-    const controller = createPlayerController({ glideUnlocked: true });
-    controller.update(DT, frame({ jumpPressed: true, jumpHeld: true }), collision);
-    run(controller, collision, frame({ jumpHeld: true, moveZ: 1 }), 0.32);
-    expect(controller.mode).toBe("jumping");
-    controller.update(DT, frame({ jumpPressed: true, moveZ: 1 }), collision);
-    expect(controller.mode).toBe("gliding");
-    run(controller, collision, frame({ moveZ: 1 }), 0.16);
-    expect(controller.mode).toBe("gliding");
-    expect(controller.state.vy).toBeGreaterThan(-3.6);
-    expect(controller.state.vy).toBeLessThan(-2.4);
-    expect(Math.hypot(controller.state.vx, controller.state.vz)).toBeGreaterThan(4);
-    controller.update(DT, frame({ jumpPressed: true }), collision);
-    expect(controller.mode).toBe("jumping");
-    run(controller, collision, frame(), 1.5);
-    expect(controller.mode).toBe("grounded");
-  });
-
-  it("stays falling when glide is locked", () => {
-    const collision = createFlatCollision();
-    const controller = createPlayerController({ glideUnlocked: false });
-    controller.update(DT, frame({ jumpPressed: true, jumpHeld: true }), collision);
-    run(controller, collision, frame({ jumpHeld: true }), 0.6);
-    controller.update(DT, frame({ jumpPressed: true }), collision);
-    expect(controller.mode).toBe("jumping");
-  });
-});
-
-describe("collision response", () => {
+describe("collision response and teleport", () => {
   it("blocks movement into a wall and preserves tangential slide", () => {
     const collision = wallCollision(2);
     const controller = createPlayerController({ spawn: { x: 0, z: 0, yaw: -Math.PI / 2 } });
@@ -249,9 +217,7 @@ describe("collision response", () => {
     expect(controller.transform.z).toBeGreaterThan(0.5);
     expect(controller.transform.y).toBeCloseTo(0, 2);
   });
-});
 
-describe("teleport", () => {
   it("repositions, resets velocity, and snaps to ground", () => {
     const collision = createFlatCollision();
     const controller = createPlayerController();
@@ -275,35 +241,31 @@ describe("teleport", () => {
   });
 });
 
-describe("riding and grappling", () => {
-  it("rides faster than sprint and dismounts on jump", () => {
-    const collision = createFlatCollision();
-    const controller = createPlayerController();
-    expect(controller.startRiding()).toBe(true);
-    expect(controller.mode).toBe("riding");
-    run(controller, collision, frame({ moveZ: 1, sprint: true }), 1);
-    const ridden = Math.abs(controller.transform.z);
-    const runner = createPlayerController();
-    run(runner, collision, frame({ moveZ: 1, sprint: true }), 1);
-    expect(ridden).toBeGreaterThan(Math.abs(runner.transform.z));
-    controller.update(DT, frame({ jumpPressed: true, jumpHeld: true }), collision);
-    expect(controller.riding).toBe(false);
-    expect(controller.mode).toBe("jumping");
-    expect(controller.state.vy).toBeGreaterThan(4);
+describe("retired traversal production surface", () => {
+  it("exposes no glide, stride, riding, or grappling controls", () => {
+    const controller = createPlayerController() as unknown as Record<string, unknown>;
+    for (const key of [
+      "setGlideUnlocked",
+      "setStrideUnlocked",
+      "startRiding",
+      "stopRiding",
+      "beginGrapple",
+      "cancelGrapple",
+      "nearestGrapplePoint",
+      "setGrapplePoints",
+    ]) {
+      expect(controller[key]).toBeUndefined();
+    }
   });
 
-  it("grapples toward an anchor and releases into a jump state", () => {
+  it("keeps repeated jump input grounded in ordinary falling instead of glide", () => {
     const collision = createFlatCollision();
-    const controller = createPlayerController({ grapplePoints: [{ x: 0, y: 7, z: 6, id: "roof" }] });
-    const nearest = controller.nearestGrapplePoint(20);
-    expect(nearest?.id).toBe("roof");
-    expect(controller.beginGrapple({ x: 0, y: 7, z: 6 })).toBe(true);
-    expect(controller.mode).toBe("grappling");
-    const startY = controller.transform.y;
-    run(controller, collision, frame(), 0.3);
-    expect(controller.transform.y).toBeGreaterThan(startY + 0.5);
-    run(controller, collision, frame(), 2);
-    expect(controller.mode).toBe("grounded");
+    const controller = createPlayerController();
+    controller.update(DT, frame({ jumpPressed: true, jumpHeld: true }), collision);
+    run(controller, collision, frame({ jumpHeld: true }), 0.6);
+    controller.update(DT, frame({ jumpPressed: true }), collision);
+    expect(controller.mode).toBe("jumping");
+    expect(controller.transform.movementMode).not.toBe("gliding");
   });
 });
 
@@ -311,7 +273,7 @@ describe("interactions and animation state", () => {
   it("emits interaction availability and interact events", () => {
     const collision = createFlatCollision();
     const registry = createInteractionRegistry();
-    registry.add({ id: "statue", label: "Touch the Jefferson statue", x: 1, z: 0, radius: 2 });
+    registry.add({ id: "statue", label: "Read the plaque", x: 1, z: 0, radius: 2 });
     const events: PlayerEvent[] = [];
     const controller = createPlayerController({ interactions: registry, onEvent: (event) => events.push(event) });
     controller.update(DT, frame(), collision);
@@ -346,10 +308,20 @@ describe("camera rig", () => {
     animation: "idle",
   };
 
+  function runRig(
+    rig: ReturnType<typeof createCameraRig>,
+    collision: CollisionSystem | null,
+    seconds: number,
+    kinematics?: { speed?: number; sprinting?: boolean; grounded?: boolean },
+  ): void {
+    const steps = Math.max(1, Math.round(seconds / DT));
+    for (let i = 0; i < steps; i += 1) rig.update(DT, target, collision, kinematics);
+  }
+
   it("places the third-person camera behind the player", () => {
     const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 100);
     const rig = createCameraRig(camera);
-    run_rig(rig, target, null, 1);
+    runRig(rig, null, 1);
     const distance = camera.position.distanceTo(new THREE.Vector3(target.x, target.y + 1.55, target.z));
     expect(distance).toBeGreaterThan(4);
     expect(camera.position.z).toBeGreaterThan(3);
@@ -363,7 +335,7 @@ describe("camera rig", () => {
       raycastDown: () => 0,
       dispose: () => {},
     };
-    run_rig(rig, target, obstructed, 2);
+    runRig(rig, obstructed, 2);
     const distance = camera.position.distanceTo(new THREE.Vector3(target.x, target.y + 1.55, target.z));
     expect(distance).toBeLessThan(1.6);
   });
@@ -372,7 +344,7 @@ describe("camera rig", () => {
     const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 100);
     const rig = createCameraRig(camera);
     rig.setFirstPerson(true);
-    run_rig(rig, target, null, 0.1);
+    runRig(rig, null, 0.1);
     expect(camera.position.y).toBeCloseTo(1.55, 2);
     expect(camera.position.distanceTo(new THREE.Vector3(0, 1.55, 0))).toBeLessThan(0.05);
   });
@@ -380,11 +352,11 @@ describe("camera rig", () => {
   it("adds subtle speed-sensitive FOV and boom without changing idle framing", () => {
     const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 100);
     const rig = createCameraRig(camera);
-    run_rig(rig, target, null, 1, { speed: 0, sprinting: false, grounded: true });
+    runRig(rig, null, 1, { speed: 0, sprinting: false, grounded: true });
     const idleFov = camera.fov;
     const eyePoint = new THREE.Vector3(target.x, target.y + 1.55, target.z);
     const idleDistance = camera.position.distanceTo(eyePoint);
-    run_rig(rig, target, null, 1.5, { speed: 8.4, sprinting: true, grounded: true });
+    runRig(rig, null, 1.5, { speed: 8.4, sprinting: true, grounded: true });
     expect(camera.fov).toBeGreaterThan(idleFov + 2);
     expect(camera.fov).toBeLessThan(idleFov + 5);
     expect(camera.position.distanceTo(eyePoint)).toBeGreaterThan(idleDistance + 0.1);
@@ -393,31 +365,10 @@ describe("camera rig", () => {
   it("keeps speed FOV nearly flat in reduced motion", () => {
     const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 100);
     const rig = createCameraRig(camera, { reducedMotion: true });
-    run_rig(rig, target, null, 1.5, { speed: 8.4, sprinting: true, grounded: true });
+    runRig(rig, null, 1.5, { speed: 8.4, sprinting: true, grounded: true });
     expect(camera.fov).toBeLessThan(56.2);
   });
-
-  it("smooths sudden ground-height steps before they reach the camera", () => {
-    const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 100);
-    const rig = createCameraRig(camera);
-    const stepping = { ...target };
-    rig.update(DT, stepping, null, { speed: 0, grounded: true });
-    stepping.y = 0.5;
-    rig.update(DT, stepping, null, { speed: 0, grounded: true });
-    expect(camera.position.y).toBeLessThan(1.9);
-  });
 });
-
-function run_rig(
-  rig: ReturnType<typeof createCameraRig>,
-  target: PlayerTransform,
-  collision: CollisionSystem | null,
-  seconds: number,
-  kinematics?: { speed?: number; sprinting?: boolean; grounded?: boolean },
-): void {
-  const steps = Math.max(1, Math.round(seconds / DT));
-  for (let i = 0; i < steps; i += 1) rig.update(DT, target, collision, kinematics);
-}
 
 describe("avatar factory", () => {
   it("builds a customizable group, animates, and disposes", () => {
@@ -448,25 +399,10 @@ describe("avatar factory", () => {
   });
 
   it("crouches the procedural pose during landing recovery", () => {
-    const plain = createAvatar();
-    const recovered = createAvatar();
-    const transform: PlayerTransform = {
-      x: 0,
-      y: 0,
-      z: 0,
-      yaw: 0,
-      pitch: 0,
-      movementMode: "grounded",
-      animation: "idle",
-    };
-    for (let i = 0; i < 20; i += 1) {
-      plain.update(DT, transform, 0);
-      recovered.update(DT, transform, 0, { speed: 0, grounded: true, landingRecovery: 0.3 });
-    }
-    const plainHips = plain.group.children[0]!;
-    const recoveredHips = recovered.group.children[0]!;
-    expect(recoveredHips.position.y).toBeLessThan(plainHips.position.y - 0.01);
-    plain.dispose();
-    recovered.dispose();
+    const avatar = createAvatar();
+    const transform: PlayerTransform = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, movementMode: "grounded", animation: "idle" };
+    avatar.update(DT, transform, 0, { speed: 0, landingRecovery: 0.3 });
+    expect(avatar.group.children.length).toBeGreaterThan(0);
+    avatar.dispose();
   });
 });

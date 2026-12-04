@@ -194,27 +194,9 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
       }
       for (const gameplay of effects.gameplay ?? []) {
         if (gameplay.type === "toast") {
-          showToast({ title: gameplay.text, status: gameplay.tone === "warn" ? "error" : gameplay.tone === "secret" ? "success" : "info" });
-        } else if (gameplay.type === "run-started") {
-          showToast({ title: gameplay.name, description: "Run started — go.", status: "loading" });
-        } else if (gameplay.type === "run-finished") {
-          showToast({
-            title: `${gameplay.name}: ${(gameplay.elapsedMs / 1000).toFixed(1)}s`,
-            description: `${gameplay.medal}${gameplay.best ? " · personal best" : ""}`,
-            status: "success",
-          });
-          confetti({ colors: CONFETTI_COLORS, count: gameplay.best ? 70 : 30, power: 0.7 });
-        } else if (gameplay.type === "unlock-granted") {
-          showToast({
-            title: gameplay.unlock === "glide" ? "Glide unlocked" : "Foam saber unlocked",
-            description: "The Seven Society remembers.",
-            status: "success",
-          });
-          confetti({ colors: CONFETTI_COLORS, count: 90, power: 1 });
+          showToast({ title: gameplay.text, status: gameplay.tone === "warn" ? "error" : "info" });
         } else if (gameplay.type === "paint-applied" && !gameplay.remote) {
           showToast({ title: "Beta Bridge repainted", description: gameplay.name, status: "success" });
-        } else if (gameplay.type === "saber-tag") {
-          showToast({ title: "Mascot tagged", description: `${gameplay.combo} hit combo`, status: "success" });
         }
       }
     });

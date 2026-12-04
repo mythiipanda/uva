@@ -10,8 +10,8 @@ export const REALTIME_MAX_CLIENTS_PER_INSTANCE = 100;
 export const REALTIME_MAX_PAINT_INDEX = 63;
 
 const HATS = ["none", "cap", "beanie", "cavalier"] as const;
-const MOVEMENT_MODES = ["grounded", "jumping", "gliding", "grappling", "riding", "mantling"] as const;
-const ANIMATIONS = ["idle", "walk", "run", "jump", "glide", "wave", "ride", "roll"] as const;
+const MOVEMENT_MODES = ["grounded", "jumping"] as const;
+const ANIMATIONS = ["idle", "walk", "run", "jump", "wave"] as const;
 const EMOTES = ["wave", "cheer", "dance", "point"] as const;
 const ERROR_CODES = ["rate-limited", "bad-message"] as const;
 

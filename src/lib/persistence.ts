@@ -13,7 +13,6 @@ export interface PersistedSlice {
   settings: GameSettings;
   customization: PlayerCustomization;
   discoveredLandmarks: string[];
-  foundMarks: string[];
 }
 
 const QUALITY_PREFERENCES: QualityPreference[] = ["auto", "low", "medium", "high"];
@@ -74,7 +73,6 @@ export function parsePersistedSlice(raw: unknown): Partial<PersistedSlice> {
   const customization = parseCustomization(raw.customization);
   if (customization) out.customization = customization;
   if (Array.isArray(raw.discoveredLandmarks)) out.discoveredLandmarks = stringList(raw.discoveredLandmarks);
-  if (Array.isArray(raw.foundMarks)) out.foundMarks = stringList(raw.foundMarks);
   return out;
 }
 
@@ -93,7 +91,6 @@ export function migratePersistedSlice(raw: unknown, version: number): PersistedS
     settings: parsed.settings ?? defaultSettings(),
     customization: parsed.customization ?? DEFAULT_CUSTOMIZATION,
     discoveredLandmarks: parsed.discoveredLandmarks ?? [],
-    foundMarks: parsed.foundMarks ?? [],
   };
 }
 

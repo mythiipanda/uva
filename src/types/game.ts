@@ -1,7 +1,7 @@
 import type { GameplayEvent } from "../game/quests/types.js";
 
 export type AppMode = "boot" | "menu" | "playing" | "paused" | "customizing" | "map";
-export type MovementMode = "grounded" | "jumping" | "gliding" | "grappling" | "riding" | "mantling";
+export type MovementMode = "grounded" | "jumping";
 export type Season = "spring" | "summer" | "autumn" | "winter";
 export type QualityLevel = "low" | "medium" | "high";
 export type QualityPreference = QualityLevel | "auto";
@@ -32,7 +32,7 @@ export interface PlayerTransform {
   yaw: number;
   pitch: number;
   movementMode: MovementMode;
-  animation: "idle" | "walk" | "run" | "jump" | "glide" | "wave" | "ride" | "roll";
+  animation: "idle" | "walk" | "run" | "jump" | "wave";
 }
 
 export interface PlaceSnapshot {
@@ -48,10 +48,6 @@ export interface PlaceSnapshot {
 
 export interface QuestProgress {
   discoveredLandmarks: string[];
-  foundSevenMarks: string[];
-  unlockedGlide: boolean;
-  unlockedFoamSaber: boolean;
-  bestTimesMs: Record<string, number>;
   betaBridgePaintIndex: number;
 }
 

@@ -51,10 +51,6 @@ export interface EventEffects {
 const CHAT_LIMIT = 60;
 const EMPTY_PROGRESS: QuestProgress = {
   discoveredLandmarks: [],
-  foundSevenMarks: [],
-  unlockedGlide: false,
-  unlockedFoamSaber: false,
-  bestTimesMs: {},
   betaBridgePaintIndex: 0,
 };
 
@@ -111,7 +107,6 @@ export const useInterfaceStore = create<InterfaceState>()(
       settings: defaultSettings(),
       customization: DEFAULT_CUSTOMIZATION,
       discoveredLandmarks: [],
-      foundMarks: [],
 
       phase: "boot",
       ...OVERLAY_MACHINE_IDLE,
@@ -227,7 +222,6 @@ export const useInterfaceStore = create<InterfaceState>()(
             ...state.discoveredLandmarks,
             ...snapshot.progress.discoveredLandmarks,
           ]);
-          patch.foundMarks = uniq([...state.foundMarks, ...snapshot.progress.foundSevenMarks]);
         }
         if (state.engineMode !== snapshot.mode) patch.engineMode = snapshot.mode;
         const p = snapshot.player;
@@ -303,7 +297,6 @@ export const useInterfaceStore = create<InterfaceState>()(
         settings: state.settings,
         customization: state.customization,
         discoveredLandmarks: state.discoveredLandmarks,
-        foundMarks: state.foundMarks,
       }),
       migrate: migratePersistedSlice,
       merge: (persisted, current) => ({

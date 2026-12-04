@@ -12,7 +12,7 @@ import { createTerrainSampler } from "../src/game/world/terrain-sampler";
 import type { WorldArea, WorldLine, WorldSnapshot } from "../src/types/world";
 
 function npcCtx(x: number, z: number, hour = 12.5): NpcContext {
-  return { playerX: x, playerZ: z, clock: { hourOfDay: hour, season: "autumn" }, foamSaberUnlocked: false };
+  return { playerX: x, playerZ: z, clock: { hourOfDay: hour, season: "autumn" } };
 }
 
 function surfacedWorld(lines: WorldLine[] = [], areas: WorldArea[] = []): GameplayWorld {

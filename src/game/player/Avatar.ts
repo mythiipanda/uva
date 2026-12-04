@@ -46,15 +46,8 @@ const POSE_TARGETS: Record<AvatarAnimation, PoseChannels> = {
   walk: { legSwing: 0.62, armSwing: 0.42, legLift: 0, armRaise: 0, armSpread: 0.06, lean: 0.06, bob: 1, sit: 0, breathe: 0 },
   run: { legSwing: 0.95, armSwing: 0.68, legLift: 0.12, armRaise: 0, armSpread: 0.1, lean: 0.18, bob: 1.35, sit: 0, breathe: 0 },
   jump: { legSwing: 0, armSwing: 0, legLift: 0.75, armRaise: 0.85, armSpread: 0.3, lean: 0.12, bob: 0, sit: 0, breathe: 0 },
-  glide: { legSwing: 0.08, armSwing: 0, legLift: 0.35, armRaise: 0.15, armSpread: 1.35, lean: 0.62, bob: 0, sit: 0, breathe: 0 },
   wave: { legSwing: 0, armSwing: 0.08, legLift: 0, armRaise: 0, armSpread: 0.1, lean: 0, bob: 0, sit: 0, breathe: 1 },
-  ride: { legSwing: 0, armSwing: 0, legLift: -1.05, armRaise: 0.5, armSpread: 0.12, lean: 0.24, bob: 0.4, sit: 1, breathe: 0 },
-  roll: { legSwing: 0.25, armSwing: 0.1, legLift: 1.0, armRaise: 0.55, armSpread: 0.2, lean: 0.9, bob: 0, sit: 0.6, breathe: 0 },
 };
-
-/** Matches MovementTuning.rollDuration: the tuck swings forward and back
- * once per roll so the rig reads as a somersault without clipping ground. */
-const ROLL_SECONDS = 0.55;
 
 const HIP_HEIGHT = 0.86;
 const BLEND_RATE = 11;
@@ -199,7 +192,6 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
   const current: PoseChannels = { ...POSE_TARGETS.idle };
   let stridePhase = 0;
   let clockSeconds = 0;
-  let rollPhase = 0;
   let firstPerson = false;
   let measuredSpeed = 0;
   let lastX: number | null = null;
@@ -231,8 +223,6 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
       const animation = transform.animation;
       const bodyYaw = facingYaw ?? transform.yaw;
       applyChannels(animation);
-      if (animation === "roll") rollPhase = Math.min(1, rollPhase + dt / ROLL_SECONDS);
-      else rollPhase = 0;
 
       if (dt > 0) {
         if (lastX !== null && lastZ !== null) {
@@ -255,7 +245,7 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
       }
 
       const speed = Math.max(0, locomotion?.speed ?? measuredSpeed);
-      const grounded = locomotion?.grounded ?? (animation !== "jump" && animation !== "glide");
+      const grounded = locomotion?.grounded ?? animation !== "jump";
       if ((animation === "walk" || animation === "run") && locomotion) {
         const speedScale = 0.62 + 0.38 * Math.min(1, speed / 4.6);
         goal.legSwing *= speedScale;
@@ -325,7 +315,7 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
       armR.rotation.x = stride * current.armSwing - (animation === "wave" ? 2.5 : current.armRaise * 2.4);
       armR.rotation.z = animation === "wave" ? -0.5 + wave * 0.45 : current.armSpread;
 
-      hips.rotation.x = Math.sin(rollPhase * Math.PI) * 1.05;
+      hips.rotation.x = 0;
       hips.rotation.z = turnLean * 0.45;
       torso.rotation.x = current.lean;
       torso.rotation.z = turnLean;

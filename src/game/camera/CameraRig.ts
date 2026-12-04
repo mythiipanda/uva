@@ -87,7 +87,7 @@ export function createCameraRig(camera: THREE.PerspectiveCamera, options: Camera
       if (smoothedEyeY === null || Math.abs(rawEyeY - smoothedEyeY) > 2.5) {
         smoothedEyeY = rawEyeY;
       } else {
-        const grounded = kinematics?.grounded ?? (target.movementMode === "grounded" || target.movementMode === "riding");
+        const grounded = kinematics?.grounded ?? target.movementMode === "grounded";
         const verticalRate = grounded ? 16 : 30;
         smoothedEyeY += (rawEyeY - smoothedEyeY) * Math.min(1, dt * verticalRate);
       }

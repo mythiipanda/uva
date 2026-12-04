@@ -1,6 +1,6 @@
 export { createEventRegistry } from "./registry";
 export { WORLD_EVENT_DEFS } from "./catalog";
-export { inHourRange, isAfterDusk, isNight } from "./clock";
+export { inHourRange, isNight } from "./clock";
 export {
   anchorRadius,
   distance2D,

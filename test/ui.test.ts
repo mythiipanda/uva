@@ -27,10 +27,6 @@ function snapshot(patch: Partial<GameSnapshot> = {}): GameSnapshot {
     },
     progress: {
       discoveredLandmarks: [],
-      foundSevenMarks: [],
-      unlockedGlide: false,
-      unlockedFoamSaber: false,
-      bestTimesMs: {},
       betaBridgePaintIndex: 0,
     },
     onlineCount: 0,
@@ -79,7 +75,6 @@ describe("interface store", () => {
       phase: "boot",
       overlay: null,
       discoveredLandmarks: [],
-      foundMarks: [],
       progress: snapshot().progress,
       prompt: null,
       placeName: null,
@@ -135,10 +130,6 @@ describe("interface store", () => {
         },
         progress: {
           discoveredLandmarks: ["rotunda"],
-          foundSevenMarks: ["mark-1"],
-          unlockedGlide: false,
-          unlockedFoamSaber: false,
-          bestTimesMs: {},
           betaBridgePaintIndex: 0,
         },
       }),
@@ -147,7 +138,7 @@ describe("interface store", () => {
     expect(state.placeName).toBe("The Lawn");
     expect(state.playerPos).toEqual({ x: 10, z: -40, yaw: Math.PI / 2 });
     expect(state.discoveredLandmarks).toEqual(["rotunda"]);
-    expect(state.foundMarks).toEqual(["mark-1"]);
+    expect(((state as unknown) as Record<string, unknown>).foundMarks).toBeUndefined();
   });
 
   it("counts unread chat only while the dock is closed", () => {

@@ -1,5 +1,6 @@
 import { isRecord } from "@/types/realtime";
 import type { QuestProgress } from "@/types/game";
+import { BUCKET_LIST } from "../quests/catalog";
 import {
   DEFAULT_SAVE_KEY,
   SAVE_VERSION,
@@ -37,186 +38,161 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
-function isQuestProgress(value: unknown): value is QuestProgress {
-  if (!isRecord(value)) return false;
-  const bestTimes = value.bestTimesMs;
-  const bestTimesOk =
-    isRecord(bestTimes) && Object.values(bestTimes).every((n) => typeof n === "number" && n > 0);
-  return (
-    isStringArray(value.discoveredLandmarks) &&
-    isStringArray(value.foundSevenMarks) &&
-    typeof value.unlockedGlide === "boolean" &&
-    typeof value.unlockedFoamSaber === "boolean" &&
-    bestTimesOk &&
-    typeof value.betaBridgePaintIndex === "number" &&
-    Number.isInteger(value.betaBridgePaintIndex) &&
-    value.betaBridgePaintIndex >= 0
-  );
+function stringArrayOrDefault(record: Record<string, unknown>, key: keyof PersistedGameplay & string): string[] | null {
+  const value = record[key];
+  if (value === undefined) return [];
+  return isStringArray(value) ? [...value] : null;
 }
 
-/** Version-2 gameplay shape: everything but the traditions layer. */
-interface PersistedGameplayV2 {
-  sevenAwakened: boolean;
-  bucketCompleted: string[];
-  paintsApplied: number;
-  saberTags: number;
-  saberComboBest: number;
-  emotesUsed: string[];
-  runsCompleted: string[];
-  eventsAttended: string[];
+function nonNegativeNumberOrDefault(record: Record<string, unknown>, key: "paintsApplied"): number | null {
+  const value = record[key];
+  if (value === undefined) return 0;
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
-function isGameplayV2(value: unknown): value is PersistedGameplayV2 {
-  if (!isRecord(value)) return false;
-  return (
-    typeof value.sevenAwakened === "boolean" &&
-    isStringArray(value.bucketCompleted) &&
-    typeof value.paintsApplied === "number" &&
-    value.paintsApplied >= 0 &&
-    typeof value.saberTags === "number" &&
-    value.saberTags >= 0 &&
-    typeof value.saberComboBest === "number" &&
-    value.saberComboBest >= 0 &&
-    isStringArray(value.emotesUsed) &&
-    isStringArray(value.runsCompleted) &&
-    isStringArray(value.eventsAttended)
-  );
-}
-
-/** Version-3 gameplay shape: everything but the heckler tally. */
-interface PersistedGameplayV3 extends PersistedGameplayV2 {
-  echoesFound: string[];
-  traditionsHonored: string[];
-}
-
-function isGameplayV3(value: unknown): value is PersistedGameplayV3 {
-  if (!isRecord(value)) return false;
-  return (
-    isGameplayV2(value) &&
-    isStringArray(value.echoesFound) &&
-    isStringArray(value.traditionsHonored)
-  );
-}
-
-function isGameplay(value: unknown): value is PersistedGameplay {
-  if (!isRecord(value)) return false;
-  return (
-    isGameplayV3(value) &&
-    typeof value.hecklersRepelled === "number" &&
-    value.hecklersRepelled >= 0
-  );
-}
-
-/** Version 1 shipped with only progress; gameplay fields fill from defaults. */
-function migrateFromV1(raw: Record<string, unknown>): PersistedSave | null {
-  if (!isQuestProgress(raw.progress)) return null;
-  return {
-    version: SAVE_VERSION,
-    savedAt: typeof raw.savedAt === "string" ? raw.savedAt : new Date(0).toISOString(),
-    progress: raw.progress,
-    gameplay: defaultGameplay(),
-  };
-}
-
-/** Version 2 predates echoes and traditions; the new lists start empty. */
-function migrateFromV2(raw: Record<string, unknown>): PersistedSave | null {
-  if (!isQuestProgress(raw.progress) || !isGameplayV2(raw.gameplay)) return null;
-  return {
-    version: SAVE_VERSION,
-    savedAt: typeof raw.savedAt === "string" ? raw.savedAt : new Date(0).toISOString(),
-    progress: raw.progress,
-    gameplay: { ...raw.gameplay, echoesFound: [], traditionsHonored: [], hecklersRepelled: 0 },
-  };
-}
-
-/** Version 3 predates the Hokie heckler; the repel tally starts at zero. */
-function migrateFromV3(raw: Record<string, unknown>): PersistedSave | null {
-  if (!isQuestProgress(raw.progress) || !isGameplayV3(raw.gameplay)) return null;
-  return {
-    version: SAVE_VERSION,
-    savedAt: typeof raw.savedAt === "string" ? raw.savedAt : new Date(0).toISOString(),
-    progress: raw.progress,
-    gameplay: { ...raw.gameplay, hecklersRepelled: 0 },
-  };
-}
-
-function parseSave(raw: unknown): PersistedSave | null {
-  if (!isRecord(raw)) return null;
-  if (raw.version === 1) return migrateFromV1(raw);
-  if (raw.version === 2) return migrateFromV2(raw);
-  if (raw.version === 3) return migrateFromV3(raw);
-  if (raw.version !== SAVE_VERSION) return null;
-  if (typeof raw.savedAt !== "string" || !isQuestProgress(raw.progress) || !isGameplay(raw.gameplay)) {
+/** Read the durable portion of progress while deliberately discarding every
+ * retired hidden/collectible field from v1-v4 saves. Presence of those legacy
+ * fields is tolerated for backward compatibility; they are not copied into the
+ * new object identity or exposed downstream. */
+function sanitizeProgress(value: unknown): QuestProgress | null {
+  if (!isRecord(value)) return null;
+  if (!isStringArray(value.discoveredLandmarks)) return null;
+  if (
+    typeof value.betaBridgePaintIndex !== "number" ||
+    !Number.isInteger(value.betaBridgePaintIndex) ||
+    value.betaBridgePaintIndex < 0
+  ) {
     return null;
   }
   return {
-    version: SAVE_VERSION,
-    savedAt: raw.savedAt,
-    progress: raw.progress,
-    gameplay: raw.gameplay,
+    discoveredLandmarks: [...value.discoveredLandmarks],
+    betaBridgePaintIndex: value.betaBridgePaintIndex,
   };
 }
 
+/** Read legitimate gameplay counters from any supported save generation.
+ * Missing arrays are filled with defaults because v1 had no gameplay object
+ * and intermediate versions added surfaces incrementally. Malformed fields
+ * invalidate the save rather than guessing at data loss. */
+function sanitizeGameplay(value: unknown): PersistedGameplay | null {
+  if (value === undefined) return defaultGameplay();
+  if (!isRecord(value)) return null;
+  const bucketCompleted = stringArrayOrDefault(value, "bucketCompleted");
+  const emotesUsed = stringArrayOrDefault(value, "emotesUsed");
+  const eventsAttended = stringArrayOrDefault(value, "eventsAttended");
+  const traditionsHonored = stringArrayOrDefault(value, "traditionsHonored");
+  const paintsApplied = nonNegativeNumberOrDefault(value, "paintsApplied");
+  if (
+    bucketCompleted === null ||
+    emotesUsed === null ||
+    eventsAttended === null ||
+    traditionsHonored === null ||
+    paintsApplied === null
+  ) {
+    return null;
+  }
+  const legitimateBucketIds = new Set(BUCKET_LIST.map((entry) => entry.id));
+  return {
+    bucketCompleted: bucketCompleted.filter((id) => legitimateBucketIds.has(id)),
+    paintsApplied,
+    emotesUsed,
+    eventsAttended,
+    traditionsHonored,
+  };
+}
+
+function sanitizeSave(raw: Record<string, unknown>): PersistedSave | null {
+  const progress = sanitizeProgress(raw.progress);
+  const gameplay = sanitizeGameplay(raw.gameplay);
+  if (progress === null || gameplay === null) return null;
+  return {
+    version: SAVE_VERSION,
+    savedAt: typeof raw.savedAt === "string" ? raw.savedAt : new Date(0).toISOString(),
+    progress,
+    gameplay,
+  };
+}
+
+function parseSave(rawText: string): { save: PersistedSave; migrated: boolean } | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed) || typeof parsed.version !== "number") return null;
+  if (parsed.version < 1 || parsed.version > SAVE_VERSION) return null;
+  const save = sanitizeSave(parsed);
+  if (save === null) return null;
+  return { save, migrated: parsed.version < SAVE_VERSION };
+}
+
 export interface PersistenceOptions {
-  storage?: StorageLike;
   key?: string;
-  /** Injectable clock for deterministic tests. */
+  storage?: StorageLike;
   now?: () => string;
 }
 
 export function createPersistenceSystem(options: PersistenceOptions = {}): PersistenceSystem {
-  const storage = resolveStorage(options.storage);
   const key = options.key ?? DEFAULT_SAVE_KEY;
+  const storage = resolveStorage(options.storage);
   const now = options.now ?? (() => new Date().toISOString());
 
   function load(): LoadResult {
-    let rawText: string | null;
+    let raw: string | null;
     try {
-      rawText = storage.getItem(key);
+      raw = storage.getItem(key);
     } catch {
-      return { save: defaultSave(now()), source: "recovered" };
+      return { save: null, source: "corrupt" };
     }
-    if (rawText === null) return { save: defaultSave(now()), source: "default" };
-
-    let parsedJson: unknown;
-    try {
-      parsedJson = JSON.parse(rawText);
-    } catch {
-      return { save: defaultSave(now()), source: "recovered" };
+    if (raw === null) return { save: null, source: "none" };
+    const parsed = parseSave(raw);
+    if (parsed === null) {
+      return { save: null, source: "corrupt" };
     }
-    if (!isRecord(parsedJson)) return { save: defaultSave(now()), source: "recovered" };
-
-    const parsed = parseSave(parsedJson);
-    if (!parsed) return { save: defaultSave(now()), source: "recovered" };
-    return { save: parsed, source: parsedJson.version === SAVE_VERSION ? "loaded" : "migrated" };
+    if (parsed.migrated) {
+      try {
+        storage.setItem(key, JSON.stringify(parsed.save));
+      } catch {
+        // A read-only or full backend still receives the sanitized in-memory save.
+      }
+    }
+    return { save: parsed.save, source: parsed.migrated ? "migrated" : "loaded" };
   }
 
-  function save(save: PersistedSave): boolean {
-    const stamped: PersistedSave = { ...save, savedAt: now() };
+  function save(progress: QuestProgress, gameplay: PersistedGameplay): void {
+    const payload: PersistedSave = {
+      version: SAVE_VERSION,
+      savedAt: now(),
+      progress: {
+        discoveredLandmarks: [...progress.discoveredLandmarks],
+        betaBridgePaintIndex: progress.betaBridgePaintIndex,
+      },
+      gameplay: {
+        bucketCompleted: [...gameplay.bucketCompleted],
+        paintsApplied: gameplay.paintsApplied,
+        emotesUsed: [...gameplay.emotesUsed],
+        eventsAttended: [...gameplay.eventsAttended],
+        traditionsHonored: [...gameplay.traditionsHonored],
+      },
+    };
     try {
-      storage.setItem(key, JSON.stringify(stamped));
-      return true;
+      storage.setItem(key, JSON.stringify(payload));
     } catch {
-      return false;
+      // Quota or serialization failure: progression stays in memory, which is
+      // the accepted degradation for local saves.
     }
   }
 
-  function reset(): PersistedSave {
+  function reset(): void {
     try {
       storage.removeItem(key);
     } catch {
-      // A failed remove still yields a clean in-memory save.
-    }
-    return defaultSave(now());
-  }
-
-  function hasSave(): boolean {
-    try {
-      return storage.getItem(key) !== null;
-    } catch {
-      return false;
+      // Ignore storage backend failures on reset.
     }
   }
 
-  return { load, save, reset, hasSave };
+  return { load, save, reset, storage };
 }
+
+export { DEFAULT_SAVE_KEY, SAVE_VERSION, defaultGameplay, defaultSave };

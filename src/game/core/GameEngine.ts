@@ -3,7 +3,7 @@ import { createCameraRig, type CameraRig } from "@/game/camera";
 import type { GameClock } from "@/game/events";
 import { createKeyboardMouseInput, createInputFrame, createVirtualJoystick, type KeyboardMouseInput, type VirtualJoystick } from "@/game/input";
 import { createDiscObject, createNpcObject, npcVisualLod, sampleNpcGround, sampleVehicleGround, syncNpcObject, type NpcContext, type NpcState } from "@/game/npc";
-import { buildSkylineHitches, createAvatar, createFlatCollision, createInteractionRegistry, createPlayerController, type AvatarHandle, type PlayerController, type SkylineHitch } from "@/game/player";
+import { createAvatar, createFlatCollision, createInteractionRegistry, createPlayerController, type AvatarHandle, type PlayerController } from "@/game/player";
 import { BETA_BRIDGE_PAINTS, type GameplayEvent, type QuestContext, type QuestStateView } from "@/game/quests";
 import { createWorldRuntime, type WorldRuntime, type WorldRuntimeMount } from "@/game/world/runtime";
 import { createTeleportPlanner, type TeleportPlanner } from "@/game/world/teleport";
@@ -25,38 +25,6 @@ import type { InterfaceCommand } from "@/lib/interface";
 import type { AppMode, GameEvent, GameSettings, GameSnapshot, PlayerCustomization, QualityStatus } from "@/types/game";
 
 export type GameEventListener = (event: GameEvent) => void;
-
-const REMOVED_GAMEPLAY_EVENTS = new Set<GameplayEvent["type"]>([
-  "run-started",
-  "run-finished",
-  "run-abandoned",
-  "seven-awakened",
-  "seven-mark-found",
-  "seven-complete",
-  "unlock-granted",
-  "saber-tag",
-  "echo-collected",
-  "echoes-complete",
-  "heckler-taunt",
-  "heckler-repelled",
-]);
-
-const REMOVED_BUCKET_ITEMS = new Set([
-  "homer-dash",
-  "seven-awakened",
-  "all-marks",
-  "glider",
-  "saber-debut",
-  "first-echo",
-  "echo-hunter",
-  "ground-strider",
-  "defend-the-grounds",
-]);
-
-function isRetiredGameplayEvent(event: GameplayEvent): boolean {
-  if (REMOVED_GAMEPLAY_EVENTS.has(event.type)) return true;
-  return event.type === "bucket-item-completed" && REMOVED_BUCKET_ITEMS.has(event.id);
-}
 
 export interface GameEngineOptions {
   /** Enter online mode once the world finishes loading. Default true. */
@@ -146,15 +114,12 @@ export class GameEngine {
   private readonly discObjects = new Map<string, THREE.Mesh>();
   private readonly liveIds = new Set<string>();
   private bridgeObject: THREE.Object3D | null = null;
-  private foamSaberUnlocked = false;
   private readonly interactions = createInteractionRegistry();
   private offerSignature = "";
   private offerTimer = 0;
-  private skylineHitches: SkylineHitch[] = [];
-  private readonly mechanicToasts = new Set<string>();
   private readonly gameClock: GameClock = { hourOfDay: 12, season: "autumn" };
   private readonly gameplayCtx: QuestContext = { playerX: 0, playerZ: 0, clock: this.gameClock };
-  private readonly npcCtx: NpcContext = { playerX: 0, playerZ: 0, clock: this.gameClock, foamSaberUnlocked: false };
+  private readonly npcCtx: NpcContext = { playerX: 0, playerZ: 0, clock: this.gameClock };
   private mode: AppMode = "menu";
   private touchMoveX = 0;
   private touchMoveZ = 0;
@@ -220,17 +185,12 @@ export class GameEngine {
 
     this.controller = createPlayerController({
       spawn: INITIAL_SPAWN,
-      glideUnlocked: false,
       interactions: this.interactions,
       onEvent: (event) => {
         if (event.type === "interaction-available") this.emit({ type: "interaction-available", id: event.id, label: event.label });
         else if (event.type === "interaction-cleared") this.emit({ type: "interaction-cleared" });
         else if (event.type === "interact") this.handleInteract(event.id);
-        else if (event.type === "primary-action") this.handlePrimaryAction();
         else if (event.type === "landed") this.onLandedEffect(event.fallSpeed);
-        else if (event.type === "rolled") {
-          this.rig?.impulse(this.settings.reducedMotion ? 0.1 : 0.35);
-        }
       },
     });
     this.avatar = createAvatar(this.customization);
@@ -290,18 +250,10 @@ export class GameEngine {
       progress: view
         ? {
             discoveredLandmarks: [...view.discoveredLandmarks],
-            foundSevenMarks: [...view.foundMarks],
-            unlockedGlide: view.unlockedGlide,
-            unlockedFoamSaber: view.unlockedFoamSaber,
-            bestTimesMs: { ...view.bestTimesMs },
             betaBridgePaintIndex: view.paintIndex,
           }
         : {
             discoveredLandmarks: [],
-            foundSevenMarks: [],
-            unlockedGlide: false,
-            unlockedFoamSaber: false,
-            bestTimesMs: {},
             betaBridgePaintIndex: 0,
           },
       onlineCount: this.netStatus === "online" ? (this.net?.snapshot().onlineCount ?? 0) : 0,
@@ -319,10 +271,6 @@ export class GameEngine {
     this.settings = { ...this.settings, ...patch };
     if (patch.qualityPreference !== undefined) this.qualityGovernor.setPreference(patch.qualityPreference);
     this.applySettings();
-  }
-
-  setGlideUnlocked(unlocked: boolean): void {
-    this.controller?.setGlideUnlocked(unlocked);
   }
 
   teleport(x: number, z: number, yaw?: number): void {
@@ -424,9 +372,8 @@ export class GameEngine {
     }
   }
 
-  /** Chat path: feeds the secret-phrase tracker and, when online, the wire. */
+  /** Chat path: chat is only chat, locally and on the wire. */
   submitChat(text: string): void {
-    if (this.gameplay) this.dispatchGameplay(this.gameplay.submitChat(text));
     this.net?.sendChat(text);
   }
 
@@ -442,10 +389,6 @@ export class GameEngine {
   /** Net seam: a Beta Bridge repaint that arrived over the wire. */
   applyRemotePaint(index: number): void {
     if (this.gameplay) this.dispatchGameplay(this.gameplay.applyRemotePaint(index));
-  }
-
-  cancelRun(): void {
-    if (this.gameplay) this.dispatchGameplay(this.gameplay.cancelRun());
   }
 
   /** Same path as the primary-action input binding, for touch buttons. */
@@ -469,7 +412,6 @@ export class GameEngine {
     const gameplay = this.gameplay;
     if (!gameplay) return;
     const view = gameplay.reset();
-    this.applyUnlocks();
     this.applyBridgePaint(view.paintIndex);
     this.offerTimer = OFFER_REFRESH_SECONDS;
     this.emit({ type: "quest-updated" });
@@ -507,8 +449,6 @@ export class GameEngine {
     this.bridgeObject = null;
     this.interactions.clear();
     this.offerSignature = "";
-    this.skylineHitches = [];
-    this.mechanicToasts.clear();
     this.worldRuntime?.dispose();
     this.worldRuntime = null;
     if (this.renderer) {
@@ -601,14 +541,11 @@ export class GameEngine {
       this.systems = { world, render, collision, teleport: createTeleportPlanner(world, collision) };
       this.applySettings();
       this.placeIndex = createPlaceIndex(world);
-      this.skylineHitches = buildSkylineHitches(world);
-      this.controller?.setGrapplePoints(this.skylineHitches);
       this.controller?.teleport(INITIAL_SPAWN.x, INITIAL_SPAWN.z, INITIAL_SPAWN.yaw);
 
       const gameplay = createGameplayRuntime(world);
       const { view } = gameplay.load();
       this.gameplay = gameplay;
-      this.applyUnlocks();
       this.bridgeObject = render.group.getObjectByName("landmark-beta-bridge") ?? null;
       this.applyBridgePaint(view.paintIndex);
       this.emit({ type: "quest-updated" });
@@ -675,7 +612,6 @@ export class GameEngine {
   private dispatchGameplay(events: GameplayEvent[]): void {
     if (events.length === 0) return;
     for (const event of events) {
-      if (isRetiredGameplayEvent(event)) continue;
       switch (event.type) {
         case "emote":
           this.controller?.playEmote("wave");
@@ -697,14 +633,6 @@ export class GameEngine {
   private handleInteract(id: string): void {
     const gameplay = this.gameplay;
     if (!gameplay || !this.controller) return;
-    if (id.startsWith("skyline:")) {
-      const hitch = this.skylineHitches.find((h) => h.id === id);
-      if (hitch && this.controller.beginGrapple(hitch)) {
-        this.rig?.impulse(this.settings.reducedMotion ? 0.1 : 0.4);
-        this.cheerOnce(`hitch:${hitch.landmarkId}`, `Skyline ride to ${hitch.name}`);
-      }
-      return;
-    }
     const ctx = this.gameplayCtx;
     ctx.playerX = this.controller.transform.x;
     ctx.playerZ = this.controller.transform.z;
@@ -718,22 +646,9 @@ export class GameEngine {
     this.rig?.impulse(this.settings.reducedMotion ? strength * 0.25 : strength);
   }
 
-  private cheerOnce(key: string, text: string): void {
-    if (this.mechanicToasts.has(key)) return;
-    this.mechanicToasts.add(key);
-    this.dispatchGameplay([{ type: "toast", text, tone: "info" }]);
-  }
-
   private handlePrimaryAction(): void {
-    const gameplay = this.gameplay;
-    if (!gameplay || !this.controller || !this.foamSaberUnlocked) return;
-    this.dispatchGameplay(gameplay.swing(this.controller.transform.x, this.controller.transform.z));
-  }
-
-  private applyUnlocks(): void {
-    this.foamSaberUnlocked = false;
-    this.controller?.setGlideUnlocked(false);
-    this.controller?.setStrideUnlocked(false);
+    // Primary action currently has no combat or traversal binding. Keeping the
+    // method as a harmless seam preserves the touch-input command contract.
   }
 
   /** Connects only while online mode is wanted, the world is loaded, and the
@@ -773,9 +688,6 @@ export class GameEngine {
       client.on("chat", (message) => {
         // Own messages already ran through submitChat locally.
         if (message.id === client.snapshot().id) return;
-        // Remote text echoes through the secret-phrase tracker: a remote
-        // "wahoowa" wakes the local Seven Society like a local one does.
-        if (this.gameplay) this.dispatchGameplay(this.gameplay.submitChat(message.text));
         this.emit({ type: "chat", id: message.id, displayName: message.displayName, text: message.text });
       }),
       client.on("beta-paint", (message) => {
@@ -809,19 +721,13 @@ export class GameEngine {
     if (!gameplay || !this.controller) return;
     const px = this.controller.transform.x;
     const pz = this.controller.transform.z;
-    const offers = gameplay.offers(px, pz, this.gameClock).filter((offer) =>
-      !offer.id.startsWith("run-start:") && offer.id !== "jefferson-statue" && offer.id !== "heckle-back",
-    );
-    const hitches = this.skylineHitches.filter((h) => Math.hypot(h.x - px, h.z - pz) <= h.radius);
-    const signature = offers.map((offer) => offer.id).concat(hitches.map((h) => h.id)).join("|");
+    const offers = gameplay.offers(px, pz, this.gameClock);
+    const signature = offers.map((offer) => offer.id).join("|");
     if (signature === this.offerSignature) return;
     this.offerSignature = signature;
     this.interactions.clear();
     for (const offer of offers) {
       this.interactions.add({ id: offer.id, label: offer.label, x: offer.x, z: offer.z, radius: offer.radius });
-    }
-    for (const hitch of hitches) {
-      this.interactions.add({ id: hitch.id, label: hitch.label, x: hitch.x, z: hitch.z, radius: hitch.radius });
     }
   }
 
@@ -835,7 +741,6 @@ export class GameEngine {
     const cameraZ = this.camera?.position.z ?? this.npcCtx.playerZ;
     const collision = this.systems?.collision ?? this.fallbackCollision;
     for (const npc of gameplay.npcStates()) {
-      if (npc.kind === "mascot" || npc.kind === "heckler") continue;
       live.add(npc.id);
       let object = this.npcObjects.get(npc.id);
       if (!object) {
@@ -969,7 +874,6 @@ export class GameEngine {
       const npcCtx = this.npcCtx;
       npcCtx.playerX = transform.x;
       npcCtx.playerZ = transform.z;
-      npcCtx.foamSaberUnlocked = this.foamSaberUnlocked;
       this.dispatchGameplay(gameplay.updateNpcs(simulationDt, npcCtx));
       this.syncNpcObjects(elapsed);
 

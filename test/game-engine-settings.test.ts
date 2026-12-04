@@ -39,11 +39,9 @@ interface EngineInternals {
   } | null;
   frameCount: number;
   controller: {
-    setGrapplePoints(points: unknown): void;
     teleport(x: number, z: number, yaw?: number): void;
-    setGlideUnlocked(unlocked: boolean): void;
-    setStrideUnlocked(unlocked: boolean): void;
   } | null;
+  gameplay: Record<string, unknown> | null;
   rig: {
     setFirstPerson(value: boolean): void;
     setReducedMotion(value: boolean): void;
@@ -83,10 +81,7 @@ describe("GameEngine persisted settings lifecycle", () => {
     const engine = new GameEngine({} as HTMLElement, vi.fn());
     const internals = engine as unknown as EngineInternals;
     const controller = {
-      setGrapplePoints: vi.fn(),
       teleport: vi.fn(),
-      setGlideUnlocked: vi.fn(),
-      setStrideUnlocked: vi.fn(),
     };
     const rig = {
       setFirstPerson: vi.fn(),
@@ -120,6 +115,17 @@ describe("GameEngine persisted settings lifecycle", () => {
     expect(rig.setFirstPerson).toHaveBeenCalledWith(true);
     expect(rig.setReducedMotion).toHaveBeenCalledWith(true);
     expect(avatar.setFirstPerson).toHaveBeenCalledWith(true);
+  });
+
+  it("does not route chat into gameplay progression", () => {
+    const engine = new GameEngine({} as HTMLElement, vi.fn());
+    const internals = engine as unknown as EngineInternals;
+    const submitChat = vi.fn(() => []);
+    internals.gameplay = { submitChat };
+
+    engine.submitChat("wahoowa");
+
+    expect(submitChat).not.toHaveBeenCalled();
   });
 
   it("bounds renderer shadow and tone state to the active quality fallback", () => {

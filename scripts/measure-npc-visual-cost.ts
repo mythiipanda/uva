@@ -22,9 +22,7 @@ const ACTIVITIES: Record<NpcKind, NpcActivity> = {
   frisbee: "playing",
   singer: "singing",
   shuttle: "driving",
-  mascot: "wandering",
   jogger: "jogging",
-  heckler: "taunting",
 };
 
 function measure(root: THREE.Object3D, visibleOnly: boolean): Cost {
@@ -56,8 +54,6 @@ function measure(root: THREE.Object3D, visibleOnly: boolean): Cost {
 
 function speedForKind(kind: NpcKind): number {
   if (kind === "jogger") return 3.1;
-  if (kind === "mascot") return 1.8;
-  if (kind === "heckler") return 1.6;
   if (kind === "shuttle") return 7.5;
   return 1.5;
 }
@@ -83,7 +79,7 @@ function objectAtLod(kind: NpcKind, serial: number, cameraDistance: number): { o
 }
 
 function usesStrideVariants(kind: NpcKind): boolean {
-  return kind === "walker" || kind === "jogger" || kind === "mascot";
+  return kind === "walker" || kind === "jogger";
 }
 
 function warmStrideVariants(object: THREE.Group, npc: NpcState, serial: number, cameraDistance: number): void {
@@ -156,13 +152,9 @@ const ambientCore: Partial<Record<NpcKind, number>> = {
   shuttle: 1,
 };
 
-const gameplayPeak: Partial<Record<NpcKind, number>> = {
-  ...ambientCore,
-  mascot: 3,
-  heckler: 1,
-};
+const gameplayPeak: Partial<Record<NpcKind, number>> = ambientCore;
 
-const kinds: NpcKind[] = ["walker", "sitter", "frisbee", "singer", "jogger", "mascot", "heckler", "shuttle"];
+const kinds: NpcKind[] = ["walker", "sitter", "frisbee", "singer", "jogger", "shuttle"];
 const report = {
   units: {
     objects: "Object3D nodes",

@@ -70,10 +70,6 @@ const EMPTY_ENGINE_SNAPSHOT: GameSnapshot = {
   settings: defaultSettings(),
   progress: {
     discoveredLandmarks: [],
-    foundSevenMarks: [],
-    unlockedGlide: false,
-    unlockedFoamSaber: false,
-    bestTimesMs: {},
     betaBridgePaintIndex: 0,
   },
   onlineCount: 0,

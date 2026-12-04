@@ -2,33 +2,17 @@ import { distance2D } from "@/game/events/world";
 import type { GameplayWorld } from "@/game/events/types";
 import type { Vec2 } from "@/types/world";
 import {
-  HECKLER_APPROACH_RADIUS,
-  HECKLER_CHECK_SECONDS,
-  HECKLER_COOLDOWN_SECONDS,
-  HECKLER_FLEE_SECONDS,
-  HECKLER_FLEE_SPEED,
-  HECKLER_LINES,
-  HECKLER_LINGER_SECONDS,
-  HECKLER_SPAWN_CHANCE,
-  HECKLER_SPEED,
-  HECKLER_SURRENDER_SECONDS,
-  HECKLER_TAUNT_RADIUS,
-  HECKLER_TAUNT_SECONDS,
   JOGGER_COUNT,
   JOGGER_SPEED,
-  MASCOT_SPEED,
-  MASCOT_TAG_COOLDOWN_SECONDS,
   RUSH_SPEED_FACTOR,
   RUSH_WALKER_BONUS,
   SHUTTLE_DWELL_SECONDS,
   SHUTTLE_SPEED,
-  TAGGED_SECONDS,
   WALKER_SPEED_MAX,
   WALKER_SPEED_MIN,
   classRush,
   createSeededRng,
   frisbeeEnabled,
-  hecklerHours,
   joggersEnabled,
   shuttleRunning,
   singersEnabled,
@@ -36,19 +20,14 @@ import {
   targetWalkers,
 } from "./schedule";
 import { createPedestrianNetwork } from "./pedestrian-network";
-import type { DiscState, NpcContext, NpcEvent, NpcKind, NpcState, NpcSystem, NpcSystemOptions } from "./types";
+import type { DiscState, NpcContext, NpcKind, NpcState, NpcSystem, NpcSystemOptions } from "./types";
 
 interface InternalNpc extends NpcState {
   targetX?: number;
   targetZ?: number;
   dwell?: number;
-  tagTimer?: number;
+  groupId?: string;
   waypointIndex?: number;
-  tauntTimer?: number;
-  lingerTimer?: number;
-  anchorX?: number;
-  anchorZ?: number;
-  anchorRadius?: number;
   pathId?: string;
   pathDistance?: number;
   pathDirection?: 1 | -1;
@@ -77,43 +56,23 @@ function anchor(world: GameplayWorld, id: string, fallback: { position: Vec2; ra
 
 /**
  * Ambient student life: walkers, Lawn sitters, a frisbee pair, an a cappella
- * cluster, a shuttle loop, maroon mascot wanderers once the foam saber is
- * unlocked, and a rare Hokie heckler holding court near the busiest
- * landmarks. Spawns and culls around the player; all movement is pure
- * simulation with no rendering dependency.
+ * cluster, a shuttle loop, and other ordinary Grounds routines. Spawns and
+ * culls around the player; all movement is pure simulation with no rendering
+ * dependency.
  */
 export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions = {}): NpcSystem {
   const rng = options.rng ?? createSeededRng(1819);
   const spawnRadius = options.spawnRadius ?? 130;
   const cullRadius = options.cullRadius ?? 190;
-  const mascotCap = options.mascotCap ?? 3;
 
   const npcs: InternalNpc[] = [];
   const discs: DiscState[] = [];
   const frisbeeGroups: FrisbeeGroup[] = [];
-  const pendingEvents: NpcEvent[] = [];
-  let mascotRespawnTimer = 0;
-  let hecklerCooldown = 0;
-  let hecklerCheckTimer = 0;
   let nextId = 0;
 
   const lawn = anchor(world, "the-lawn", LAWN_FALLBACK);
   const cabell = anchor(world, "old-cabell-hall", CABELL_FALLBACK);
   const pedestrianNetwork = createPedestrianNetwork(world);
-
-  /**
-   * High-traffic corners of Grounds a maroon-and-orange heckler would pick
-   * for maximum audience. Landmarks resolve from the world; fallbacks keep
-   * sparse test worlds lively.
-   */
-  const hecklerSpots = [
-    lawn,
-    anchor(world, "the-corner", { position: [310, 67] as Vec2, radius: 90 }),
-    anchor(world, "rotunda", { position: [0, 0] as Vec2, radius: 45 }),
-    cabell,
-    anchor(world, "newcomb-hall", { position: [-286, -22] as Vec2, radius: 45 }),
-    anchor(world, "madison-bowl", { position: [103, -235] as Vec2, radius: 80 }),
-  ];
 
   const walkTargets: Vec2[] = [
     ...world.landmarks.map((l) => l.position),
@@ -266,58 +225,6 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
     }
   }
 
-  function spawnMascot(ctx: NpcContext): void {
-    const angle = rng() * Math.PI * 2;
-    const dist = 40 + rng() * 50;
-    makeNpc(
-      "mascot",
-      ctx.playerX + Math.cos(angle) * dist,
-      ctx.playerZ + Math.sin(angle) * dist,
-      rng() * Math.PI * 2,
-      MASCOT_SPEED,
-      "wandering",
-    );
-  }
-
-  /** Nearest heckler spot whose crowd radius currently covers the player. */
-  function hecklerSpotNear(ctx: NpcContext): { position: Vec2; radius: number } | null {
-    let best: { position: Vec2; radius: number } | null = null;
-    let bestDistance = Infinity;
-    for (const spot of hecklerSpots) {
-      const distance = distance2D(ctx.playerX, ctx.playerZ, spot.position[0], spot.position[1]);
-      if (distance <= spot.radius && distance < bestDistance) {
-        best = spot;
-        bestDistance = distance;
-      }
-    }
-    return best;
-  }
-
-  /** The heckler materializes between the player and the landmark it came
-   * to chirp at — close enough to be noticed, far enough to be smug. */
-  function spawnHeckler(ctx: NpcContext, spot: { position: Vec2; radius: number }): void {
-    const dx = spot.position[0] - ctx.playerX;
-    const dz = spot.position[1] - ctx.playerZ;
-    const dist = Math.hypot(dx, dz);
-    let x: number;
-    let z: number;
-    if (dist < 1) {
-      const angle = rng() * Math.PI * 2;
-      x = ctx.playerX + Math.cos(angle) * 10;
-      z = ctx.playerZ + Math.sin(angle) * 10;
-    } else {
-      const t = Math.min(1, Math.max(0.25, 14 / dist));
-      x = ctx.playerX + dx * t + (rng() - 0.5) * 6;
-      z = ctx.playerZ + dz * t + (rng() - 0.5) * 6;
-    }
-    const npc = makeNpc("heckler", x, z, rng() * Math.PI * 2, HECKLER_SPEED, "taunting");
-    npc.anchorX = spot.position[0];
-    npc.anchorZ = spot.position[1];
-    npc.anchorRadius = spot.radius;
-    npc.lingerTimer = HECKLER_LINGER_SECONDS;
-    npc.tauntTimer = 0;
-  }
-
   function moveToward(npc: InternalNpc, tx: number, tz: number, dt: number, speedScale = 1): boolean {
     const dx = tx - npc.x;
     const dz = tz - npc.z;
@@ -400,87 +307,6 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
     }
   }
 
-  function updateMascot(npc: InternalNpc, dt: number, ctx: NpcContext): void {
-    if (npc.activity === "tagged") {
-      npc.tagTimer = (npc.tagTimer ?? TAGGED_SECONDS) - dt;
-      if (npc.tagTimer <= 0) {
-        npc.activity = "fleeing";
-        npc.speed = 3.4;
-        npc.tagTimer = 4;
-        npc.heading = Math.atan2(npc.x - ctx.playerX, npc.z - ctx.playerZ);
-      }
-      return;
-    }
-    if (npc.activity === "fleeing") {
-      npc.x += Math.sin(npc.heading) * npc.speed * dt;
-      npc.z += Math.cos(npc.heading) * npc.speed * dt;
-      npc.tagTimer = (npc.tagTimer ?? 0) - dt;
-      return;
-    }
-    if (npc.targetX === undefined || moveToward(npc, npc.targetX, npc.targetZ ?? npc.z, dt)) {
-      const angle = rng() * Math.PI * 2;
-      npc.targetX = npc.x + Math.cos(angle) * 30;
-      npc.targetZ = npc.z + Math.sin(angle) * 30;
-    }
-  }
-
-  /**
-   * The heckler holds court near its spot: faces the player and chirps on a
-   * beat while in taunt range, waddles closer to a distant audience, and
-   * wanders home-turf otherwise. A bonk or a better heckle spins it into a
-   * dramatic surrender before it flees for Blacksburg. All timers are
-   * dt-driven, so a paused sim freezes the heckler mid-chirp.
-   */
-  function updateHeckler(npc: InternalNpc, dt: number, ctx: NpcContext): void {
-    if (npc.activity === "surrendering") {
-      npc.phase += dt * 9;
-      npc.tagTimer = (npc.tagTimer ?? HECKLER_SURRENDER_SECONDS) - dt;
-      if (npc.tagTimer <= 0) {
-        npc.activity = "fleeing";
-        npc.speed = HECKLER_FLEE_SPEED;
-        npc.tagTimer = HECKLER_FLEE_SECONDS;
-        npc.heading = Math.atan2(npc.x - ctx.playerX, npc.z - ctx.playerZ);
-      }
-      return;
-    }
-    if (npc.activity === "fleeing") {
-      npc.x += Math.sin(npc.heading) * npc.speed * dt;
-      npc.z += Math.cos(npc.heading) * npc.speed * dt;
-      npc.tagTimer = (npc.tagTimer ?? 0) - dt;
-      return;
-    }
-    npc.lingerTimer = (npc.lingerTimer ?? HECKLER_LINGER_SECONDS) - dt;
-    if (npc.lingerTimer <= 0) {
-      npc.activity = "fleeing";
-      npc.speed = HECKLER_FLEE_SPEED;
-      npc.tagTimer = HECKLER_FLEE_SECONDS;
-      npc.heading = Math.atan2(npc.x - ctx.playerX, npc.z - ctx.playerZ);
-      return;
-    }
-    const distance = distance2D(npc.x, npc.z, ctx.playerX, ctx.playerZ);
-    if (distance <= HECKLER_TAUNT_RADIUS) {
-      npc.heading = Math.atan2(ctx.playerX - npc.x, ctx.playerZ - npc.z);
-      npc.phase += dt;
-      npc.tauntTimer = (npc.tauntTimer ?? 0) - dt;
-      if (dt > 0 && npc.tauntTimer <= 0) {
-        npc.tauntTimer = HECKLER_TAUNT_SECONDS;
-        const line = HECKLER_LINES[Math.floor(rng() * HECKLER_LINES.length)] ?? "Gobble gobble!";
-        pendingEvents.push({ type: "heckler-taunt", npcId: npc.id, line });
-      }
-      return;
-    }
-    if (distance <= HECKLER_APPROACH_RADIUS) {
-      moveToward(npc, ctx.playerX, ctx.playerZ, dt);
-      return;
-    }
-    if (npc.targetX === undefined || npc.targetZ === undefined || moveToward(npc, npc.targetX, npc.targetZ, dt)) {
-      const angle = rng() * Math.PI * 2;
-      const radius = (npc.anchorRadius ?? 40) * 0.4 * Math.sqrt(rng());
-      npc.targetX = (npc.anchorX ?? npc.x) + Math.cos(angle) * radius;
-      npc.targetZ = (npc.anchorZ ?? npc.z) + Math.sin(angle) * radius;
-    }
-  }
-
   function updateFrisbee(dt: number): void {
     for (const group of frisbeeGroups) {
       group.t += dt / DISC_FLIGHT_SECONDS;
@@ -518,9 +344,7 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
         (npc.kind === "singer" && !singersOn) ||
         (npc.kind === "jogger" && !joggersOn);
       const far = distance2D(npc.x, npc.z, ctx.playerX, ctx.playerZ) > cullRadius;
-      const doneFleeing = npc.activity === "fleeing" && (npc.tagTimer ?? 0) <= 0;
-      if (far || offShift || doneFleeing) {
-        if (npc.kind === "heckler") hecklerCooldown = HECKLER_COOLDOWN_SECONDS;
+      if (far || offShift) {
         if (npc.groupId) {
           const gi = frisbeeGroups.findIndex((g) => g.groupId === npc.groupId);
           if (gi >= 0) {
@@ -552,10 +376,7 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
   }
 
   function update(dt: number, ctx: NpcContext): void {
-    mascotRespawnTimer = Math.max(0, mascotRespawnTimer - dt);
-    hecklerCooldown = Math.max(0, hecklerCooldown - dt);
-    if (dt > 0) hecklerCheckTimer -= dt;
-
+    const walkerSpeed = classRush(ctx.clock) ? RUSH_SPEED_FACTOR : 1;
     const desiredWalkers = desiredWalkerCount(ctx.clock);
     let walkers = npcs.filter((n) => n.kind === "walker").length;
     while (walkers < desiredWalkers && spawnWalker(ctx)) {
@@ -567,70 +388,14 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
     if (joggersEnabled(ctx.clock)) spawnJoggers(ctx);
     spawnShuttle();
 
-    const mascots = npcs.filter((n) => n.kind === "mascot" && n.activity !== "fleeing").length;
-    if (ctx.foamSaberUnlocked && mascots < mascotCap && mascotRespawnTimer === 0) {
-      spawnMascot(ctx);
-    }
-
-    if (!npcs.some((n) => n.kind === "heckler") && hecklerCooldown === 0 && hecklerCheckTimer <= 0) {
-      hecklerCheckTimer = HECKLER_CHECK_SECONDS;
-      if (hecklerHours(ctx.clock)) {
-        const spot = hecklerSpotNear(ctx);
-        if (spot && rng() < HECKLER_SPAWN_CHANCE) spawnHeckler(ctx, spot);
-      }
-    }
-
-    const walkerSpeed = classRush(ctx.clock) ? RUSH_SPEED_FACTOR : 1;
     for (const npc of npcs) {
       if (npc.kind === "walker") updateWalker(npc, dt, walkerSpeed);
       else if (npc.kind === "jogger") updateJogger(npc, dt);
       else if (npc.kind === "shuttle") updateShuttle(npc, dt, ctx);
-      else if (npc.kind === "mascot") updateMascot(npc, dt, ctx);
-      else if (npc.kind === "heckler") updateHeckler(npc, dt, ctx);
       else npc.phase += dt;
     }
     updateFrisbee(dt);
     cullAndCap(ctx);
-  }
-
-  function tagNearestMascot(x: number, z: number, maxDistance: number): NpcState | null {
-    let best: InternalNpc | null = null;
-    let bestDistance = maxDistance;
-    for (const npc of npcs) {
-      if (npc.kind !== "mascot" || npc.activity === "tagged" || npc.activity === "fleeing") continue;
-      const distance = distance2D(npc.x, npc.z, x, z);
-      if (distance <= bestDistance) {
-        best = npc;
-        bestDistance = distance;
-      }
-    }
-    if (!best) return null;
-    best.activity = "tagged";
-    best.tagTimer = TAGGED_SECONDS;
-    mascotRespawnTimer = MASCOT_TAG_COOLDOWN_SECONDS;
-    return best;
-  }
-
-  function bonkNearestHeckler(x: number, z: number, maxDistance: number): NpcState | null {
-    let best: InternalNpc | null = null;
-    let bestDistance = maxDistance;
-    for (const npc of npcs) {
-      if (npc.kind !== "heckler" || npc.activity !== "taunting") continue;
-      const distance = distance2D(npc.x, npc.z, x, z);
-      if (distance <= bestDistance) {
-        best = npc;
-        bestDistance = distance;
-      }
-    }
-    if (!best) return null;
-    best.activity = "surrendering";
-    best.tagTimer = HECKLER_SURRENDER_SECONDS;
-    hecklerCooldown = HECKLER_COOLDOWN_SECONDS;
-    return best;
-  }
-
-  function drainEvents(): NpcEvent[] {
-    return pendingEvents.splice(0, pendingEvents.length);
   }
 
   return {
@@ -641,8 +406,5 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
       return discs;
     },
     update,
-    tagNearestMascot,
-    bonkNearestHeckler,
-    drainEvents,
   };
 }
