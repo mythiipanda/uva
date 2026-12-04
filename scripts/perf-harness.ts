@@ -2,6 +2,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { access, copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 import { once } from "node:events";
 
 interface FrameSummary {
@@ -66,9 +67,9 @@ interface ViewpointPosition {
 
 interface Viewpoint {
   position: ViewpointPosition;
-  target?: ViewpointPosition;
-  yaw?: number;
-  pitch?: number;
+  target?: ViewpointPosition | undefined;
+  yaw?: number | undefined;
+  pitch?: number | undefined;
 }
 
 interface PhaseTiming {
@@ -267,10 +268,48 @@ interface HookSummary {
   rendererInfoAvailable: boolean;
 }
 
+export type GpuBackend = "default" | "d3d11";
+
+interface BrowserLaunchInfo {
+  headless: boolean;
+  gpuBackend: GpuBackend;
+  args: string[];
+  ignoreDefaultArgs: string[];
+}
+
+interface WebGLProvenance {
+  available: boolean;
+  vendor: string | null;
+  renderer: string | null;
+  version: string | null;
+  backend: string;
+  softwareRenderer: boolean | null;
+  error: string | null;
+}
+
+interface HostProvenance {
+  os: {
+    platform: string;
+    release: string;
+    arch: string;
+    version: string | null;
+  };
+  cpu: {
+    model: string | null;
+    logicalProcessors: number;
+  };
+  memory: {
+    totalBytes: number;
+  };
+  machineLabel: string | null;
+}
+
 interface BrowserInfo {
   name: string;
   version: string;
   headless: boolean;
+  launch: BrowserLaunchInfo;
+  webgl: WebGLProvenance;
 }
 
 interface ViewportInfo {
@@ -283,12 +322,13 @@ interface EnterGroundsEvidence {
   buttonFound: boolean;
   clicked: boolean;
   method: string | null;
-  menuDismissed?: boolean;
+  menuDismissed?: boolean | undefined;
   error: string | null;
 }
 
 interface PerfMeasurement {
   browser: BrowserInfo;
+  host: HostProvenance;
   viewport: ViewportInfo;
   quality: QualityRunSummary;
   startup: StartupSummary;
@@ -318,6 +358,7 @@ interface HarnessOptions {
   movementMs: number;
   quality: "auto" | "high";
   headless: boolean;
+  gpuBackend: GpuBackend;
   baselinePath: string;
   failOnRegression: boolean;
 }
@@ -342,13 +383,17 @@ function usage(): string {
     "  --movement-ms=<ms>              Moving-camera frame sampling duration, default 6000.",
     "  --quality=<auto|high>           Quality preference seeded before app boot, default auto.",
     "  --headless=<boolean>            Launch Chromium headless, default true.",
+    "  --gpu-backend=<default|d3d11>   Chromium GPU backend preference, default default.",
     "  --baseline=<path>               Baseline report path, default .artifacts/perf/baseline.json.",
     "  --fail-on-regression            Exit nonzero when compare mode reports a significant regression.",
+    "Environment:",
+    "  UVA_PERF_MACHINE_LABEL            Optional non-sensitive machine label recorded in provenance.",
   ].join("\n");
 }
 
 function readValue(argv: string[], index: number): { value: string; nextIndex: number } {
   const current = argv[index];
+  if (current === undefined) throw new Error(`Missing argument at index ${index}\n${usage()}`);
   const equalsAt = current.indexOf("=");
   if (equalsAt !== -1) return { value: current.slice(equalsAt + 1), nextIndex: index };
   const value = argv[index + 1];
@@ -374,12 +419,14 @@ function parseArgs(argv: string[]): HarnessOptions {
     movementMs: 6000,
     quality: "auto",
     headless: true,
+    gpuBackend: "default",
     baselinePath: path.join(process.cwd(), ".artifacts", "perf", "baseline.json"),
     failOnRegression: false,
   };
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
+    if (arg === undefined) throw new Error(`Missing argument at index ${index}\n${usage()}`);
     if (arg === "--help") {
       console.log(usage());
       process.exit(0);
@@ -413,6 +460,9 @@ function parseArgs(argv: string[]): HarnessOptions {
     } else if (name === "headless") {
       if (value !== "true" && value !== "false") throw new Error(`headless must be true or false, got ${value}`);
       options.headless = value === "true";
+    } else if (name === "gpu-backend") {
+      if (value !== "default" && value !== "d3d11") throw new Error(`gpu-backend must be default or d3d11, got ${value}`);
+      options.gpuBackend = value;
     } else if (name === "baseline") options.baselinePath = path.resolve(process.cwd(), value);
     else throw new Error(`Unknown option --${name}\n${usage()}`);
   }
@@ -712,12 +762,69 @@ function parseHooks(value: unknown): HookSummary {
   };
 }
 
+function gpuBackendField(record: Record<string, unknown>, key: string, pathName: string): GpuBackend {
+  const value = stringField(record, key, pathName);
+  if (value !== "default" && value !== "d3d11") throw new Error(`browser probe report invalid GPU backend ${pathName}.${key}`);
+  return value;
+}
+
+function parseBrowserLaunch(value: unknown): BrowserLaunchInfo {
+  const pathName = "browser.launch";
+  const record = recordField(value, pathName);
+  return {
+    headless: booleanField(record, "headless", pathName),
+    gpuBackend: gpuBackendField(record, "gpuBackend", pathName),
+    args: stringArrayField(record, "args", pathName),
+    ignoreDefaultArgs: stringArrayField(record, "ignoreDefaultArgs", pathName),
+  };
+}
+
+function parseWebGLProvenance(value: unknown): WebGLProvenance {
+  const pathName = "browser.webgl";
+  const record = recordField(value, pathName);
+  return {
+    available: booleanField(record, "available", pathName),
+    vendor: nullableStringField(record, "vendor", pathName),
+    renderer: nullableStringField(record, "renderer", pathName),
+    version: nullableStringField(record, "version", pathName),
+    backend: stringField(record, "backend", pathName),
+    softwareRenderer: record.softwareRenderer === null ? null : booleanField(record, "softwareRenderer", pathName),
+    error: nullableStringField(record, "error", pathName),
+  };
+}
+
+function parseHostProvenance(value: unknown): HostProvenance {
+  const pathName = "host";
+  const record = recordField(value, pathName);
+  const osRecord = recordField(record.os, `${pathName}.os`);
+  const cpuRecord = recordField(record.cpu, `${pathName}.cpu`);
+  const memoryRecord = recordField(record.memory, `${pathName}.memory`);
+  return {
+    os: {
+      platform: stringField(osRecord, "platform", `${pathName}.os`),
+      release: stringField(osRecord, "release", `${pathName}.os`),
+      arch: stringField(osRecord, "arch", `${pathName}.os`),
+      version: nullableStringField(osRecord, "version", `${pathName}.os`),
+    },
+    cpu: {
+      model: nullableStringField(cpuRecord, "model", `${pathName}.cpu`),
+      logicalProcessors: integerField(cpuRecord, "logicalProcessors", `${pathName}.cpu`),
+    },
+    memory: {
+      totalBytes: numberField(memoryRecord, "totalBytes", `${pathName}.memory`),
+    },
+    machineLabel: nullableStringField(record, "machineLabel", pathName),
+  };
+}
+
 function parseBrowser(value: unknown): BrowserInfo {
   const record = recordField(value, "browser");
   return {
     name: stringField(record, "name", "browser"),
     version: stringField(record, "version", "browser"),
     headless: booleanField(record, "headless", "browser"),
+    launch: parseBrowserLaunch(record.launch),
+    webgl: parseWebGLProvenance(record.webgl),
   };
 }
 
@@ -928,6 +1035,7 @@ function parseMeasurement(raw: unknown): PerfMeasurement {
   if (!Array.isArray(phasesValue)) throw new Error("browser probe report missing array phases");
   return {
     browser: parseBrowser(record.browser),
+    host: parseHostProvenance(record.host),
     viewport: parseViewport(record.viewport),
     quality: parseQualityRun(record.quality),
     startup: parseStartup(record.startup),
@@ -963,6 +1071,15 @@ function parseEnvironment(value: unknown): { enterGrounds: EnterGroundsEvidence 
 
 function validateMeasurement(measurement: PerfMeasurement): string[] {
   const problems: string[] = [];
+  if (measurement.browser.launch.headless !== measurement.browser.headless) problems.push("browser launch headless provenance does not match browser headless state");
+  if (!measurement.browser.webgl.available) problems.push("browser WebGL provenance is unavailable");
+  if (!measurement.browser.webgl.vendor) problems.push("browser WebGL vendor provenance is missing");
+  if (!measurement.browser.webgl.renderer) problems.push("browser WebGL renderer provenance is missing");
+  if (!measurement.browser.webgl.version) problems.push("browser WebGL version provenance is missing");
+  if (!measurement.host.os.platform || !measurement.host.os.release || !measurement.host.os.arch) problems.push("host OS provenance is incomplete");
+  if (!measurement.host.cpu.model) problems.push("host CPU model provenance is missing");
+  if (measurement.host.cpu.logicalProcessors < 1) problems.push("host logical processor count must be positive");
+  if (measurement.host.memory.totalBytes <= 0) problems.push("host total memory must be positive");
   if (measurement.frame.samples < 20) problems.push(`frame.samples must be at least 20, got ${measurement.frame.samples}`);
   if (measurement.frame.medianFrameMs <= 0) problems.push("frame.medianFrameMs must be positive");
   if (measurement.frame.p95FrameMs <= 0) problems.push("frame.p95FrameMs must be positive");
@@ -1116,6 +1233,32 @@ async function writeComparisonReport(root: string, baselinePath: string, candida
   );
 }
 
+export interface BrowserProbeCommandOptions {
+  warmupMs: number;
+  sampleMs: number;
+  settleMs: number;
+  movementMs: number;
+  quality: "auto" | "high";
+  headless: boolean;
+  gpuBackend: GpuBackend;
+}
+
+export function browserProbeArguments(root: string, targetUrl: string, probeOutputPath: string, options: BrowserProbeCommandOptions): string[] {
+  return [
+    path.join(root, "scripts", "browser-perf-probe.mjs"),
+    `--url=${targetUrl}`,
+    `--out=${probeOutputPath}`,
+    `--warmup-ms=${options.warmupMs}`,
+    `--sample-ms=${options.sampleMs}`,
+    `--settle-ms=${options.settleMs}`,
+    `--movement-ms=${options.movementMs}`,
+    `--quality=${options.quality}`,
+    "--viewport=1280x720",
+    `--headless=${options.headless}`,
+    `--gpu-backend=${options.gpuBackend}`,
+  ];
+}
+
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
   const root = process.cwd();
@@ -1149,18 +1292,7 @@ async function main(): Promise<void> {
 
     const browserProbe = await runProcess(
       process.execPath,
-      [
-        path.join(root, "scripts", "browser-perf-probe.mjs"),
-        `--url=${targetUrl}`,
-        `--out=${probeOutputPath}`,
-        `--warmup-ms=${options.warmupMs}`,
-        `--sample-ms=${options.sampleMs}`,
-        `--settle-ms=${options.settleMs}`,
-        `--movement-ms=${options.movementMs}`,
-        `--quality=${options.quality}`,
-        "--viewport=1280x720",
-        `--headless=${options.headless}`,
-      ],
+      browserProbeArguments(root, targetUrl, probeOutputPath, options),
       root,
     );
     if (browserProbe.code !== 0) {
@@ -1202,6 +1334,7 @@ async function main(): Promise<void> {
         movementMs: options.movementMs,
         qualityPreference: options.quality,
         headless: options.headless,
+        gpuBackend: options.gpuBackend,
         viewpointCount: measurement.probeCount,
         deterministicProbes: measurement.probes.map((probe) => ({ id: probe.id, label: probe.label, viewpoint: probe.viewpoint })),
         movingProbe: { id: measurement.movement.id, label: measurement.movement.label, viewpoint: measurement.movement.viewpoint },
@@ -1259,7 +1392,10 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exitCode = 1;
-});
+const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : null;
+if (invokedPath === path.resolve(fileURLToPath(import.meta.url))) {
+  main().catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  });
+}

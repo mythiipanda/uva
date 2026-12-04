@@ -54,6 +54,29 @@ if (runningUnderVitest) {
       expect(result.stderr).toContain("headless must be true or false");
     }, 30000);
 
+    it("rejects an invalid --gpu-backend value before building", async () => {
+      const result = await runCli([tsxCliPath(), "scripts/perf-harness.ts", "--gpu-backend=vulkan"]);
+
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain("gpu-backend must be default or d3d11");
+    }, 30000);
+
+    it("propagates the GPU backend into the browser probe invocation", async () => {
+      const { browserProbeArguments } = await import("../../scripts/perf-harness");
+      const args = browserProbeArguments(process.cwd(), "http://127.0.0.1:4173", ".artifacts/perf/.probe-test.tmp", {
+        warmupMs: 2500,
+        sampleMs: 1800,
+        settleMs: 350,
+        movementMs: 6000,
+        quality: "auto",
+        headless: true,
+        gpuBackend: "d3d11",
+      });
+
+      expect(args).toContain("--gpu-backend=d3d11");
+      expect(args).toContain("--headless=true");
+    });
+
     it("rejects a nonpositive --movement-ms value before building", async () => {
       const result = await runCli([tsxCliPath(), "scripts/perf-harness.ts", "--movement-ms=0"]);
 
@@ -66,6 +89,13 @@ if (runningUnderVitest) {
 
       expect(result.code).not.toBe(0);
       expect(result.stderr).toContain("quality");
+    }, 30000);
+
+    it("browser probe rejects an invalid --gpu-backend value", async () => {
+      const result = await runCli(["scripts/browser-perf-probe.mjs", "--url=http://127.0.0.1:1", "--out=.artifacts/perf/unused.json", "--gpu-backend=opengl"]);
+
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain("gpu-backend must be default or d3d11");
     }, 30000);
   });
 } else {

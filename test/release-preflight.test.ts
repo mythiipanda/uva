@@ -251,11 +251,36 @@ function passingPerfReport() {
     },
     workload: {
       warmupMs: 1000, sampleMs: 1000, settleMs: 250, movementMs: 6000,
-      qualityPreference: "auto", headless: true, viewpointCount: STATIC_PROBE_IDS.length,
+      qualityPreference: "auto", headless: true, gpuBackend: "default", viewpointCount: STATIC_PROBE_IDS.length,
       deterministicProbes: [], movingProbe: { id: "moving-lawn-sprint" },
     },
     metrics: {
-      browser: { name: "chromium", version: "120.0.0.0", headless: true },
+      browser: {
+        name: "chromium",
+        version: "120.0.0.0",
+        headless: true,
+        launch: {
+          headless: true,
+          gpuBackend: "default",
+          args: [] as string[],
+          ignoreDefaultArgs: [] as string[],
+        },
+        webgl: {
+          available: true,
+          vendor: "Google Inc. (NVIDIA)",
+          renderer: "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Direct3D11 vs_5_0 ps_5_0, D3D11)",
+          version: "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+          backend: "d3d11",
+          softwareRenderer: false,
+          error: null,
+        },
+      },
+      host: {
+        os: { platform: "win32", release: "10.0.26100", arch: "x64", version: "Windows 11 Pro" },
+        cpu: { model: "13th Gen Intel(R) Core(TM) i7-13700K", logicalProcessors: 24 },
+        memory: { totalBytes: 32 * 1024 * 1024 * 1024 },
+        machineLabel: "perf-test-machine",
+      },
       viewport: { width: 1280, height: 720, deviceScaleFactor: 1 },
       quality: {
         requested: "auto", seededBeforeBoot: true, storageKey: "uva-simulator:interface",
@@ -481,12 +506,63 @@ describe("release preflight", () => {
     expect(check(result, "performance-evidence").skipped).toBe(true);
   });
 
-  it("passes a well-formed passing auto-mode performance report", async () => {
+  it("passes a well-formed passing auto-mode performance report with real-GPU provenance", async () => {
     const { result, perf } = await runWithPerf(passingPerfReport());
 
     expect(perf.ok).toBe(true);
     expect(perf.qualityMode).toBe("auto");
+    expect(perf.gpuBackend).toBe("default");
+    expect(perf.webglBackend).toBe("d3d11");
+    expect(perf.softwareRenderer).toBe(false);
     expect(result.ok).toBe(true);
+  });
+
+  it("rejects SwiftShader frame-time evidence as a software renderer", async () => {
+    const report = passingPerfReport();
+    report.metrics.browser.webgl.renderer = "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)";
+    report.metrics.browser.webgl.backend = "swiftshader";
+    report.metrics.browser.webgl.softwareRenderer = true;
+    const { perf } = await runWithPerf(report);
+
+    expect(perf.ok).toBe(false);
+    expect((perf.failures as string[]).join("\n")).toContain("software renderer");
+  });
+
+  it("rejects performance evidence missing GPU, launch, or host provenance", async () => {
+    const report = passingPerfReport();
+    delete (report.metrics.browser as { launch?: unknown }).launch;
+    delete (report.metrics.browser as { webgl?: unknown }).webgl;
+    delete (report.metrics as { host?: unknown }).host;
+    const { perf } = await runWithPerf(report);
+
+    expect(perf.ok).toBe(false);
+    const malformed = (perf.malformed as string[]).join("\n");
+    expect(malformed).toContain("metrics.browser.launch");
+    expect(malformed).toContain("metrics.browser.webgl");
+    expect(malformed).toContain("metrics.host");
+  });
+
+  it("rejects incorrect d3d11 headless Windows launch provenance", async () => {
+    const report = passingPerfReport();
+    report.workload.gpuBackend = "d3d11";
+    report.metrics.browser.launch.gpuBackend = "d3d11";
+    report.metrics.browser.launch.args = ["--use-angle=d3d11"];
+    const { perf } = await runWithPerf(report);
+
+    expect(perf.ok).toBe(false);
+    expect((perf.failures as string[]).join("\n")).toContain("required d3d11 headless Windows Chromium arguments");
+  });
+
+  it("passes correct d3d11 headless Windows launch provenance", async () => {
+    const report = passingPerfReport();
+    report.workload.gpuBackend = "d3d11";
+    report.metrics.browser.launch.gpuBackend = "d3d11";
+    report.metrics.browser.launch.args = ["--use-angle=d3d11", "--ignore-gpu-blocklist"];
+    report.metrics.browser.launch.ignoreDefaultArgs = ["--disable-gpu"];
+    const { perf } = await runWithPerf(report);
+
+    expect(perf.ok).toBe(true);
+    expect(perf.gpuBackend).toBe("d3d11");
   });
 
   it("rejects a performance report from the wrong SHA or a dirty worktree", async () => {

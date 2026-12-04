@@ -55,6 +55,8 @@ export function parseArgs(argv: string[]): ParsedReleasePreflightArgs;
 
 export function evaluateIgnoredWithGit(candidates: string[], contents: string): Promise<IgnoredEvaluation>;
 
+export function isKnownSoftwareRenderer(renderer: string | null | undefined): boolean;
+
 export function runPreflight(
   root: string,
   options: ReleasePreflightOptions,

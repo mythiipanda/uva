@@ -352,6 +352,12 @@ export const PERF_REQUIRED_STATIC_PROBE_IDS = Object.freeze([
   "vegetation-close",
 ]);
 
+const KNOWN_SOFTWARE_RENDERER_PATTERN = /swiftshader|llvmpipe|software rasteri[sz]er|software render(?:er|ing)?|basic rasteri[sz]er|basic render driver/i;
+
+export function isKnownSoftwareRenderer(renderer) {
+  return typeof renderer === "string" && KNOWN_SOFTWARE_RENDERER_PATTERN.test(renderer);
+}
+
 function perfIsRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -383,6 +389,22 @@ function perfInteger(value, path, malformed) {
 function perfBoolean(value, path, malformed) {
   if (typeof value !== "boolean") {
     malformed.push(`${path} must be a boolean`);
+    return null;
+  }
+  return value;
+}
+
+function perfString(value, path, malformed, { nonempty = false } = {}) {
+  if (typeof value !== "string" || (nonempty && value.length === 0)) {
+    malformed.push(`${path} must be a${nonempty ? " nonempty" : ""} string`);
+    return null;
+  }
+  return value;
+}
+
+function perfStringArray(value, path, malformed) {
+  if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string")) {
+    malformed.push(`${path} must be a string array`);
     return null;
   }
   return value;
@@ -465,6 +487,96 @@ function validateConsoleSummary(consoleValue, path, malformed, failures) {
   }
 }
 
+function sameStringList(left, right) {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+function validateHostProvenance(hostValue, path, malformed) {
+  const host = perfObject(hostValue, path, malformed);
+  if (!host) return { platform: null };
+
+  let platform = null;
+  const osInfo = perfObject(host.os, `${path}.os`, malformed);
+  if (osInfo) {
+    platform = perfString(osInfo.platform, `${path}.os.platform`, malformed, { nonempty: true });
+    perfString(osInfo.release, `${path}.os.release`, malformed, { nonempty: true });
+    perfString(osInfo.arch, `${path}.os.arch`, malformed, { nonempty: true });
+    if (osInfo.version !== null && typeof osInfo.version !== "string") malformed.push(`${path}.os.version must be a string or null`);
+  }
+
+  const cpu = perfObject(host.cpu, `${path}.cpu`, malformed);
+  if (cpu) {
+    perfString(cpu.model, `${path}.cpu.model`, malformed, { nonempty: true });
+    const logicalProcessors = perfInteger(cpu.logicalProcessors, `${path}.cpu.logicalProcessors`, malformed);
+    if (logicalProcessors !== null && logicalProcessors < 1) malformed.push(`${path}.cpu.logicalProcessors must be positive`);
+  }
+
+  const memory = perfObject(host.memory, `${path}.memory`, malformed);
+  if (memory) {
+    const totalBytes = perfNumber(memory.totalBytes, `${path}.memory.totalBytes`, malformed);
+    if (totalBytes !== null && totalBytes <= 0) malformed.push(`${path}.memory.totalBytes must be positive`);
+  }
+
+  if (host.machineLabel !== null && typeof host.machineLabel !== "string") malformed.push(`${path}.machineLabel must be a string or null`);
+  return { platform };
+}
+
+function validateBrowserExecutionProvenance(browser, path, hostPlatform, malformed, failures) {
+  const provenance = { gpuBackend: null, webglBackend: null, softwareRenderer: null };
+  const launch = perfObject(browser.launch, `${path}.launch`, malformed);
+  if (launch) {
+    const headless = perfBoolean(launch.headless, `${path}.launch.headless`, malformed);
+    const gpuBackend = perfString(launch.gpuBackend, `${path}.launch.gpuBackend`, malformed, { nonempty: true });
+    if (gpuBackend !== null) {
+      if (gpuBackend !== "default" && gpuBackend !== "d3d11") malformed.push(`${path}.launch.gpuBackend must be default or d3d11`);
+      else provenance.gpuBackend = gpuBackend;
+    }
+    const args = perfStringArray(launch.args, `${path}.launch.args`, malformed);
+    const ignoreDefaultArgs = perfStringArray(launch.ignoreDefaultArgs, `${path}.launch.ignoreDefaultArgs`, malformed);
+    if (headless !== null && typeof browser.headless === "boolean" && headless !== browser.headless) {
+      failures.push(`${path}.launch.headless does not match metrics.browser.headless`);
+    }
+    if (
+      gpuBackend === "d3d11" &&
+      headless === true &&
+      hostPlatform === "win32" &&
+      args !== null &&
+      ignoreDefaultArgs !== null
+    ) {
+      const expectedArgs = ["--use-angle=d3d11", "--ignore-gpu-blocklist"];
+      const expectedIgnoredDefaults = ["--disable-gpu"];
+      if (!sameStringList(args, expectedArgs) || !sameStringList(ignoreDefaultArgs, expectedIgnoredDefaults)) {
+        failures.push(`${path}.launch does not record the required d3d11 headless Windows Chromium arguments`);
+      }
+    }
+  }
+
+  const webgl = perfObject(browser.webgl, `${path}.webgl`, malformed);
+  if (webgl) {
+    const available = perfBoolean(webgl.available, `${path}.webgl.available`, malformed);
+    const vendor = perfString(webgl.vendor, `${path}.webgl.vendor`, malformed, { nonempty: true });
+    const renderer = perfString(webgl.renderer, `${path}.webgl.renderer`, malformed, { nonempty: true });
+    perfString(webgl.version, `${path}.webgl.version`, malformed, { nonempty: true });
+    const backend = perfString(webgl.backend, `${path}.webgl.backend`, malformed, { nonempty: true });
+    const softwareRenderer = perfBoolean(webgl.softwareRenderer, `${path}.webgl.softwareRenderer`, malformed);
+    if (webgl.error !== null && typeof webgl.error !== "string") malformed.push(`${path}.webgl.error must be a string or null`);
+    if (backend !== null) provenance.webglBackend = backend;
+    if (softwareRenderer !== null) provenance.softwareRenderer = softwareRenderer;
+    if (available !== true) {
+      failures.push(`${path}.webgl provenance is unavailable${webgl.error ? ` (${String(webgl.error)})` : ""}`);
+    }
+    if (vendor !== null && renderer !== null) {
+      const knownSoftwareRenderer = isKnownSoftwareRenderer(renderer);
+      if (knownSoftwareRenderer || softwareRenderer === true) {
+        failures.push(`frame-time evidence used a software renderer (${renderer})`);
+      }
+    } else if (softwareRenderer === true) {
+      failures.push("frame-time evidence used a software renderer");
+    }
+  }
+  return provenance;
+}
+
 async function checkPerformanceEvidence(root, perfPath, expectedSha) {
   if (perfPath === null) return { ok: true, skipped: true };
   const resolvedPath = path.resolve(root, perfPath);
@@ -507,15 +619,36 @@ async function checkPerformanceEvidence(root, perfPath, expectedSha) {
     if (build && build.production !== true) failures.push("performance evidence must come from a production build");
   }
 
+  let gpuBackend = null;
+  let webglBackend = null;
+  let softwareRenderer = null;
+  let workloadGpuBackend = null;
+  const workload = perfObject(top.workload, "report.workload", malformed);
+  if (workload) {
+    const requestedBackend = perfString(workload.gpuBackend, "report.workload.gpuBackend", malformed, { nonempty: true });
+    if (requestedBackend !== null) {
+      if (requestedBackend !== "default" && requestedBackend !== "d3d11") malformed.push("report.workload.gpuBackend must be default or d3d11");
+      else workloadGpuBackend = requestedBackend;
+    }
+  }
+
   const metrics = perfObject(top.metrics, "report.metrics", malformed);
   let qualityMode = null;
   if (metrics) {
+    const host = validateHostProvenance(metrics.host, "metrics.host", malformed);
     const browser = perfObject(metrics.browser, "metrics.browser", malformed);
     if (browser) {
       if (typeof browser.name !== "string" || browser.name.length === 0) malformed.push("metrics.browser.name must be a nonempty string");
       else if (!/chrom/i.test(browser.name)) failures.push(`browser ${browser.name} is not Chromium-based`);
       if (typeof browser.version !== "string" || browser.version.length === 0) malformed.push("metrics.browser.version must be a nonempty string");
       perfBoolean(browser.headless, "metrics.browser.headless", malformed);
+      const executionProvenance = validateBrowserExecutionProvenance(browser, "metrics.browser", host.platform, malformed, failures);
+      gpuBackend = executionProvenance.gpuBackend;
+      webglBackend = executionProvenance.webglBackend;
+      softwareRenderer = executionProvenance.softwareRenderer;
+    }
+    if (workloadGpuBackend !== null && gpuBackend !== null && workloadGpuBackend !== gpuBackend) {
+      failures.push(`workload GPU backend ${workloadGpuBackend} does not match browser launch GPU backend ${gpuBackend}`);
     }
 
     const quality = perfObject(metrics.quality, "metrics.quality", malformed);
@@ -610,13 +743,10 @@ async function checkPerformanceEvidence(root, perfPath, expectedSha) {
       }
       if (movement.postWarmup !== true) failures.push("moving probe must run after warmup");
       const frame = perfObject(movement.frame, "metrics.movement.frame", malformed);
-      let movementMedian = null;
-      let movementP95 = null;
-      let movementMax = null;
       if (frame) {
-        movementMedian = perfNumber(frame.medianFrameMs, "metrics.movement.frame.medianFrameMs", malformed);
-        movementP95 = perfNumber(frame.p95FrameMs, "metrics.movement.frame.p95FrameMs", malformed);
-        movementMax = perfNumber(frame.maxFrameMs, "metrics.movement.frame.maxFrameMs", malformed);
+        const movementMedian = perfNumber(frame.medianFrameMs, "metrics.movement.frame.medianFrameMs", malformed);
+        const movementP95 = perfNumber(frame.p95FrameMs, "metrics.movement.frame.p95FrameMs", malformed);
+        const movementMax = perfNumber(frame.maxFrameMs, "metrics.movement.frame.maxFrameMs", malformed);
         if (!Array.isArray(frame.rawSamples) || frame.rawSamples.length === 0) {
           malformed.push("metrics.movement.frame.rawSamples must be a nonempty array");
         }
@@ -693,6 +823,9 @@ async function checkPerformanceEvidence(root, perfPath, expectedSha) {
     ok,
     path: perfPath,
     qualityMode,
+    gpuBackend,
+    webglBackend,
+    softwareRenderer,
     failureCount: failures.length,
     malformedCount: malformed.length,
     ...(failures.length > 0 ? { failures: failures.slice(0, MAX_REPORTED_PATHS), failuresTruncated: failures.length > MAX_REPORTED_PATHS } : {}),

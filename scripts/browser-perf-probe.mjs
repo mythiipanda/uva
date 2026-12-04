@@ -1,7 +1,9 @@
 import { mkdir, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { chromium } from "@playwright/test";
+import { isKnownSoftwareRenderer } from "./lib/release-preflight-core.mjs";
 
 const DEFAULT_PROBES = Object.freeze([
   {
@@ -66,7 +68,11 @@ function usage() {
     "  --quality=<auto|high>  Quality preference seeded before app boot, default auto",
     "  --viewport=<WxH>       Browser viewport, default 1280x720",
     "  --headless=<boolean>   Launch Chromium headless, default true",
+    "  --gpu-backend=<default|d3d11>",
+    "                         Chromium GPU backend preference, default default",
     "  --timeout-ms=<ms>      Navigation and selector timeout, default 15000",
+    "Environment:",
+    "  UVA_PERF_MACHINE_LABEL Optional non-sensitive machine label recorded in provenance",
   ].join("\n");
 }
 
@@ -99,6 +105,7 @@ function parseArgs(argv) {
     width: 1280,
     height: 720,
     headless: true,
+    gpuBackend: "default",
     timeoutMs: 15000,
   };
 
@@ -126,6 +133,9 @@ function parseArgs(argv) {
     } else if (name === "headless") {
       if (value !== "true" && value !== "false") throw new Error(`headless must be true or false, got ${value}`);
       options.headless = value === "true";
+    } else if (name === "gpu-backend") {
+      if (value !== "default" && value !== "d3d11") throw new Error(`gpu-backend must be default or d3d11, got ${value}`);
+      options.gpuBackend = value;
     } else if (name === "viewport") {
       const match = /^(\d+)x(\d+)$/.exec(value);
       if (!match) throw new Error(`viewport must use WxH, got ${value}`);
@@ -237,7 +247,8 @@ async function installProbeState(context, qualityPreference) {
           hecklersRepelled: 0,
         },
       }));
-    } catch {
+    } catch (error) {
+      void error;
     }
     const state = {
       longTasks: [],
@@ -917,8 +928,139 @@ async function readStartupTiming(page, appReadyMs) {
   };
 }
 
-async function measureStartupAttempt(options) {
-  const startupBrowser = await chromium.launch({ headless: options.headless });
+function chromiumLaunchSettings(options) {
+  const args = [];
+  const ignoreDefaultArgs = [];
+  if (options.gpuBackend === "d3d11" && process.platform === "win32") {
+    args.push("--use-angle=d3d11", "--ignore-gpu-blocklist");
+    if (options.headless) ignoreDefaultArgs.push("--disable-gpu");
+  }
+  return Object.freeze({
+    headless: options.headless,
+    gpuBackend: options.gpuBackend,
+    args: Object.freeze(args),
+    ignoreDefaultArgs: Object.freeze(ignoreDefaultArgs),
+  });
+}
+
+function playwrightLaunchOptions(settings) {
+  const launchOptions = { headless: settings.headless };
+  if (settings.args.length > 0) launchOptions.args = [...settings.args];
+  if (settings.ignoreDefaultArgs.length > 0) launchOptions.ignoreDefaultArgs = [...settings.ignoreDefaultArgs];
+  return launchOptions;
+}
+
+function launchChromium(settings) {
+  return chromium.launch(playwrightLaunchOptions(settings));
+}
+
+function hostProvenance() {
+  const cpus = os.cpus();
+  const machineLabel = process.env.UVA_PERF_MACHINE_LABEL?.trim() ?? "";
+  let osVersion;
+  try {
+    osVersion = typeof os.version === "function" ? os.version() : null;
+  } catch {
+    osVersion = null;
+  }
+  return {
+    os: {
+      platform: os.platform(),
+      release: os.release(),
+      arch: os.arch(),
+      version: osVersion,
+    },
+    cpu: {
+      model: cpus.length > 0 ? cpus[0].model : null,
+      logicalProcessors: cpus.length,
+    },
+    memory: {
+      totalBytes: os.totalmem(),
+    },
+    machineLabel: machineLabel.length > 0 ? machineLabel.slice(0, 120) : null,
+  };
+}
+
+function inferWebGLBackend(renderer) {
+  if (typeof renderer !== "string" || renderer.length === 0) return "unavailable";
+  const normalized = renderer.toLowerCase();
+  if (normalized.includes("swiftshader")) return "swiftshader";
+  if (normalized.includes("llvmpipe")) return "llvmpipe";
+  if (isKnownSoftwareRenderer(renderer)) return "software";
+  if (/direct3d\s*11|\bd3d11\b/i.test(renderer)) return "d3d11";
+  if (/direct3d\s*9|\bd3d9\b/i.test(renderer)) return "d3d9";
+  if (/\bmetal\b/i.test(renderer)) return "metal";
+  if (/\bvulkan\b/i.test(renderer)) return "vulkan";
+  if (/opengl(?:\s+es)?/i.test(renderer)) return "opengl";
+  return "unknown";
+}
+
+async function readWebGLProvenance(page) {
+  const raw = await page.evaluate(() => {
+    const result = {
+      available: false,
+      vendor: null,
+      renderer: null,
+      version: null,
+      error: null,
+    };
+    try {
+      const canvas = globalThis.document?.createElement("canvas");
+      if (!canvas) {
+        result.error = "document canvas creation is unavailable";
+        return result;
+      }
+      const contextOptions = { failIfMajorPerformanceCaveat: false };
+      const gl =
+        canvas.getContext("webgl2", contextOptions) ??
+        canvas.getContext("webgl", contextOptions) ??
+        canvas.getContext("experimental-webgl", contextOptions);
+      if (!gl) {
+        result.error = "WebGL context creation failed";
+        return result;
+      }
+      const parameter = (key) => {
+        try {
+          const value = gl.getParameter(key);
+          return typeof value === "string" && value.trim().length > 0 ? value : null;
+        } catch {
+          return null;
+        }
+      };
+      const debugRendererInfo = gl.getExtension("WEBGL_debug_renderer_info");
+      if (debugRendererInfo) {
+        result.vendor = parameter(debugRendererInfo.UNMASKED_VENDOR_WEBGL);
+        result.renderer = parameter(debugRendererInfo.UNMASKED_RENDERER_WEBGL);
+      }
+      result.vendor ??= parameter(gl.VENDOR);
+      result.renderer ??= parameter(gl.RENDERER);
+      result.version = parameter(gl.VERSION);
+      result.available = result.renderer !== null && result.version !== null;
+      if (!result.available) result.error = "WebGL renderer or version parameter is unavailable";
+      try {
+        gl.getExtension("WEBGL_lose_context")?.loseContext();
+      } catch (error) {
+        void error;
+      }
+    } catch (error) {
+      result.error = error instanceof Error ? error.message : String(error);
+    }
+    return result;
+  });
+  const renderer = typeof raw.renderer === "string" ? raw.renderer : null;
+  return {
+    available: raw.available === true,
+    vendor: typeof raw.vendor === "string" ? raw.vendor : null,
+    renderer,
+    version: typeof raw.version === "string" ? raw.version : null,
+    backend: raw.available === true ? inferWebGLBackend(renderer) : "unavailable",
+    softwareRenderer: renderer === null ? null : isKnownSoftwareRenderer(renderer),
+    error: typeof raw.error === "string" ? raw.error : null,
+  };
+}
+
+async function measureStartupAttempt(options, launchSettings) {
+  const startupBrowser = await launchChromium(launchSettings);
   try {
     const context = await startupBrowser.newContext({
       viewport: { width: options.width, height: options.height },
@@ -1001,8 +1143,10 @@ async function readMemory(page, cdp) {
 async function runProbe(options) {
   let browser;
   const startedAt = new Date().toISOString();
+  const launchSettings = chromiumLaunchSettings(options);
+  const host = hostProvenance();
   try {
-    browser = await chromium.launch({ headless: options.headless });
+    browser = await launchChromium(launchSettings);
     const browserVersion = browser.version();
     const context = await browser.newContext({
       viewport: { width: options.width, height: options.height },
@@ -1075,7 +1219,7 @@ async function runProbe(options) {
         // dispatches a real click event, so use it as a fallback and record the path.
         try {
           const domClicked = await enterButton.first().evaluate((element) => {
-            if (!(element instanceof HTMLButtonElement) || element.disabled) return false;
+            if (!(element instanceof globalThis.HTMLButtonElement) || element.disabled) return false;
             element.click();
             return true;
           });
@@ -1312,6 +1456,7 @@ async function runProbe(options) {
       return Boolean(hook && typeof hook === "object");
     });
     const browserNetwork = networkSnapshot(network);
+    const webgl = await readWebGLProvenance(page);
     const phases = [
       startupPhase,
       ...probeResults.map((probeResult) => ({
@@ -1350,7 +1495,7 @@ async function runProbe(options) {
 
     const startupAttempts = [{ startupMs: initialStartup.startupMs, consoleErrors: [], pageErrors: [] }];
     for (let index = 0; index < 4; index += 1) {
-      startupAttempts.push(await measureStartupAttempt(options));
+      startupAttempts.push(await measureStartupAttempt(options, launchSettings));
     }
     const startupSamplesMs = startupAttempts.map((attempt) => attempt.startupMs);
     const startupAttemptConsoleErrors = startupAttempts.flatMap((attempt) => attempt.consoleErrors);
@@ -1390,7 +1535,15 @@ async function runProbe(options) {
         name: "chromium",
         version: browserVersion,
         headless: options.headless,
+        launch: {
+          headless: launchSettings.headless,
+          gpuBackend: launchSettings.gpuBackend,
+          args: [...launchSettings.args],
+          ignoreDefaultArgs: [...launchSettings.ignoreDefaultArgs],
+        },
+        webgl,
       },
+      host,
       viewport: {
         width: options.width,
         height: options.height,
