@@ -1,0 +1,218 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import {
+  evaluateVisualProofGate,
+  expectedMetadataForGate,
+  failedChecksSummary,
+  parseVisualProofCliArgs,
+  VISUAL_PROOF_ASSERTIONS,
+  VISUAL_PROOF_GATES,
+  visualProofUsage,
+  type VisualProofDestinationState,
+  type VisualProofGateObservation,
+} from "../scripts/lib/visual-proof-gates";
+
+const world = JSON.parse(readFileSync("public/data/world.json", "utf8"));
+
+function gate(id: string) {
+  const found = VISUAL_PROOF_GATES.find((item) => item.id === id);
+  expect(found, id).toBeDefined();
+  if (!found) throw new Error(`missing gate ${id}`);
+  return found;
+}
+
+function destinationFor(id: string): VisualProofDestinationState {
+  const landmark = world.landmarks.find((item: { id: string }) => item.id === gate(id).landmarkId);
+  expect(landmark, id).toBeDefined();
+  const [targetX, targetZ] = landmark.position as [number, number];
+  return {
+    x: targetX + 20,
+    z: targetZ + 5,
+    yaw: 0.4,
+    targetX,
+    targetZ,
+    aimX: targetX,
+    aimZ: targetZ,
+    arrivalOffset: Math.hypot(20, 5),
+    groundY: 100,
+  };
+}
+
+function passingObservation(destination: VisualProofDestinationState): VisualProofGateObservation {
+  return {
+    destination,
+    player: { x: destination.x, y: destination.groundY, z: destination.z, yaw: destination.yaw },
+    renderer: { calls: 40, triangles: 200000, geometries: 100, textures: 20, programs: 12 },
+    screenshotBytes: 20000,
+    collisionCircleHits: 0,
+    collisionCapsuleHits: 0,
+    consoleErrorCount: 0,
+    pageErrorCount: 0,
+  };
+}
+
+describe("visual proof gate definitions", () => {
+  it("exposes stable unique IDs for every release-gated proof view", () => {
+    const ids = VISUAL_PROOF_GATES.map((item) => item.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toEqual([
+      "rotunda-arrival",
+      "lawn-axis",
+      "pavilion-v-colonnade",
+      "old-cabell-arrival",
+      "new-cabell-arrival",
+      "mcintire-arrival",
+      "fralin-arrival",
+      "memorial-gym-arrival",
+      "shannon-frontage",
+      "newcomb-plaza",
+      "beta-bridge-approach",
+      "scott-stadium-arrival",
+      "jpj-arrival",
+      "ohill-skyline",
+      "vegetation-close",
+    ]);
+    for (const required of [
+      "new-cabell-arrival",
+      "fralin-arrival",
+      "memorial-gym-arrival",
+      "lawn-axis",
+      "vegetation-close",
+      "shannon-frontage",
+    ]) {
+      expect(ids).toContain(required);
+    }
+  });
+
+  it("resolves every landmark reference against the production world metadata", () => {
+    for (const item of VISUAL_PROOF_GATES) {
+      const metadata = expectedMetadataForGate(item, world);
+      expect(metadata.missing, item.id).toEqual([]);
+      if (item.landmarkId) expect(metadata.landmark?.position[0], item.id).toEqual(expect.any(Number));
+      if (item.aimLandmarkId) expect(metadata.aimLandmark?.position[0], item.id).toEqual(expect.any(Number));
+    }
+  });
+
+  it("keeps the positional CLI contract and adds non-interactive discovery", () => {
+    expect(parseVisualProofCliArgs([])).toEqual({
+      url: "http://localhost:4444",
+      outDir: ".artifacts/verify-uva/visual-proof-matrix",
+      listGates: false,
+      help: false,
+    });
+    expect(parseVisualProofCliArgs(["http://example.test", "out/custom"])).toMatchObject({
+      url: "http://example.test",
+      outDir: "out/custom",
+      listGates: false,
+    });
+    expect(parseVisualProofCliArgs(["--list-gates"])).toMatchObject({ listGates: true });
+    expect(visualProofUsage()).toContain("npm run visual:proof -- http://localhost:4444");
+    expect(() => parseVisualProofCliArgs(["--unknown"])).toThrow("Unknown visual proof option");
+  });
+});
+
+describe("visual proof machine checks", () => {
+  it("passes a complete matching observation", () => {
+    const item = gate("new-cabell-arrival");
+    const evaluation = evaluateVisualProofGate(item, world, passingObservation(destinationFor(item.id)));
+
+    expect(evaluation.pass).toBe(true);
+    expect(evaluation.checks.map((check) => check.id)).toEqual([
+      "expected-metadata",
+      "destination-planned",
+      "destination-finite",
+      "destination-target",
+      "collision-free",
+      "screenshot-captured",
+      "player-present-finite",
+      "player-position",
+      "player-ground",
+      "player-yaw",
+      "renderer-present-finite",
+      "renderer-minimums",
+      "console-errors",
+      "page-errors",
+    ]);
+  });
+
+  it("fails player position, ground, and yaw drift with numeric machine evidence", () => {
+    const item = gate("fralin-arrival");
+    const destination = destinationFor(item.id);
+    const observation = passingObservation(destination);
+    observation.player = {
+      x: destination.x + VISUAL_PROOF_ASSERTIONS.playerHorizontalToleranceMeters * 2,
+      y: destination.groundY + VISUAL_PROOF_ASSERTIONS.playerGroundToleranceMeters * 2,
+      z: destination.z,
+      yaw: destination.yaw + 0.1,
+    };
+
+    const evaluation = evaluateVisualProofGate(item, world, observation);
+    const byId = new Map(evaluation.checks.map((check) => [check.id, check]));
+    expect(evaluation.pass).toBe(false);
+    expect(byId.get("player-position")?.pass).toBe(false);
+    expect(byId.get("player-ground")?.pass).toBe(false);
+    expect(byId.get("player-yaw")?.pass).toBe(false);
+    expect(byId.get("player-position")?.actual).toBeCloseTo(VISUAL_PROOF_ASSERTIONS.playerHorizontalToleranceMeters * 2, 4);
+  });
+
+  it("fails missing destination, collision hits, absent telemetry, and error counts", () => {
+    const item = gate("memorial-gym-arrival");
+    const evaluation = evaluateVisualProofGate(item, world, {
+      destination: null,
+      player: null,
+      renderer: null,
+      screenshotBytes: null,
+      collisionCircleHits: 1,
+      collisionCapsuleHits: 0,
+      consoleErrorCount: 2,
+      pageErrorCount: 1,
+    });
+    const failed = failedChecksSummary(evaluation.checks).map((check) => check.id);
+
+    expect(evaluation.pass).toBe(false);
+    expect(failed).toEqual(expect.arrayContaining([
+      "destination-planned",
+      "destination-finite",
+      "destination-target",
+      "collision-free",
+      "screenshot-captured",
+      "player-present-finite",
+      "renderer-present-finite",
+      "renderer-minimums",
+      "console-errors",
+      "page-errors",
+    ]));
+  });
+
+  it("fails a landmark destination retargeted away from expected world metadata", () => {
+    const item = gate("shannon-frontage");
+    const destination = destinationFor(item.id);
+    destination.targetX += 0.1;
+    const evaluation = evaluateVisualProofGate(item, world, passingObservation(destination));
+    const targetCheck = evaluation.checks.find((check) => check.id === "destination-target");
+
+    expect(evaluation.pass).toBe(false);
+    expect(targetCheck?.pass).toBe(false);
+    expect(targetCheck?.actual).toBeCloseTo(0.1, 4);
+  });
+
+  it("requires the vegetation target to be finite but does not require landmark metadata", () => {
+    const item = gate("vegetation-close");
+    const destination = {
+      x: 10,
+      z: 20,
+      yaw: 1,
+      targetX: 0,
+      targetZ: 0,
+      aimX: 0,
+      aimZ: 0,
+      arrivalOffset: 18,
+      groundY: 50,
+    };
+    const evaluation = evaluateVisualProofGate(item, world, passingObservation(destination));
+
+    expect(evaluation.checks.find((check) => check.id === "expected-metadata")?.pass).toBe(true);
+    expect(evaluation.checks.find((check) => check.id === "destination-target")?.pass).toBe(true);
+    expect(evaluation.pass).toBe(true);
+  });
+});

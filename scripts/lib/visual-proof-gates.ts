@@ -1,0 +1,434 @@
+export interface VisualProofRendererState {
+  calls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+  programs: number;
+}
+
+export interface VisualProofPlayerState {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+export interface VisualProofDestinationState {
+  x: number;
+  z: number;
+  yaw: number;
+  targetX: number;
+  targetZ: number;
+  aimX: number;
+  aimZ: number;
+  arrivalOffset: number;
+  groundY: number;
+}
+
+export interface VisualProofLandmarkMetadata {
+  id: string;
+  name: string;
+  position: [number, number];
+}
+
+export interface VisualProofWorldMetadata {
+  landmarks: readonly VisualProofLandmarkMetadata[];
+}
+
+export interface VisualProofAssertionProfile {
+  playerHorizontalToleranceMeters: number;
+  playerGroundToleranceMeters: number;
+  playerYawToleranceDegrees: number;
+  screenshotMinimumBytes: number;
+  rendererMinimums: VisualProofRendererState;
+}
+
+export interface VisualProofGateDefinition {
+  id: string;
+  kind: "landmark-arrival" | "vegetation-close";
+  note: string;
+  landmarkId: string | null;
+  aimLandmarkId: string | null;
+  humanReview: string;
+}
+
+export interface VisualProofMachineCheck {
+  id: string;
+  pass: boolean;
+  actual: number | string | boolean | null;
+  expected: number | string | boolean;
+  detail?: string;
+}
+
+export interface VisualProofGateObservation {
+  destination: VisualProofDestinationState | null;
+  player: VisualProofPlayerState | null;
+  renderer: VisualProofRendererState | null;
+  screenshotBytes: number | null;
+  collisionCircleHits: number | null;
+  collisionCapsuleHits: number | null;
+  consoleErrorCount: number;
+  pageErrorCount: number;
+}
+
+export interface VisualProofCliArgs {
+  url: string;
+  outDir: string;
+  listGates: boolean;
+  help: boolean;
+}
+
+export const VISUAL_PROOF_SCHEMA_VERSION = 1;
+
+export const VISUAL_PROOF_ASSERTIONS: VisualProofAssertionProfile = {
+  playerHorizontalToleranceMeters: 0.05,
+  playerGroundToleranceMeters: 0.05,
+  playerYawToleranceDegrees: 0.25,
+  screenshotMinimumBytes: 1024,
+  rendererMinimums: {
+    calls: 1,
+    triangles: 1,
+    geometries: 1,
+    textures: 1,
+    programs: 1,
+  },
+};
+
+export const VISUAL_PROOF_GATES: readonly VisualProofGateDefinition[] = [
+  {
+    id: "rotunda-arrival",
+    kind: "landmark-arrival",
+    landmarkId: "rotunda",
+    aimLandmarkId: null,
+    note: "Rotunda frontage and south stair approach",
+    humanReview: "Confirm the Rotunda reads as an outdoor walking-scale frontage rather than a blank close wall.",
+  },
+  {
+    id: "lawn-axis",
+    kind: "landmark-arrival",
+    landmarkId: "the-lawn",
+    aimLandmarkId: "rotunda",
+    note: "Lawn axis, terraces, colonnades, vegetation",
+    humanReview: "Confirm the Lawn axis composition preserves colonnade depth, terrace structure, and coherent vegetation volume.",
+  },
+  {
+    id: "pavilion-v-colonnade",
+    kind: "landmark-arrival",
+    landmarkId: "pavilion-v",
+    aimLandmarkId: null,
+    note: "Pavilion/colonnade walking-scale detail",
+    humanReview: "Confirm pavilion and colonnade detail remains legible at walking scale.",
+  },
+  {
+    id: "old-cabell-arrival",
+    kind: "landmark-arrival",
+    landmarkId: "old-cabell-hall",
+    aimLandmarkId: null,
+    note: "South end of the Academical Village",
+    humanReview: "Confirm Old Cabell terminates the Academical Village without excessive empty foreground.",
+  },
+  {
+    id: "new-cabell-arrival",
+    kind: "landmark-arrival",
+    landmarkId: "new-cabell-hall",
+    aimLandmarkId: null,
+    note: "New Cabell massing, central glass stair, terraces, and south entry",
+    humanReview: "Confirm New Cabell's detailed entrance composition, terraces, and massing remain visually balanced.",
+  },
+  {
+    id: "mcintire-arrival",
+    kind: "landmark-arrival",
+    landmarkId: "mcintire-amphitheatre",
+    aimLandmarkId: null,
+    note: "McIntire Amphitheatre skene wall, stage panels, and open-air scale",
+    humanReview: "Confirm the amphitheatre reads as an open-air performance space with visible stage and skene structure.",
+  },
+  {
+    id: "fralin-arrival",
+    kind: "landmark-arrival",
+    landmarkId: "fralin-museum",
+    aimLandmarkId: null,
+    note: "Fralin Museum neoclassical front and roofline",
+    humanReview: "Confirm the Fralin entrance frontage and roofline are visible without close wall dominance.",
+  },
+  {
+    id: "memorial-gym-arrival",
+    kind: "landmark-arrival",
+    landmarkId: "memorial-gymnasium",
+    aimLandmarkId: null,
+    note: "Memorial Gymnasium giant bays, arches, and slate roofscape",
+    humanReview: "Confirm Memorial Gymnasium's broad bay rhythm, arches, and roofscape fit the first-person composition.",
+  },
+  {
+    id: "shannon-frontage",
+    kind: "landmark-arrival",
+    landmarkId: "shannon-library",
+    aimLandmarkId: null,
+    note: "Shannon architectural envelope and entrance frontage",
+    humanReview: "Confirm Shannon's architectural envelope and entry frontage are legible at walking scale.",
+  },
+  {
+    id: "newcomb-plaza",
+    kind: "landmark-arrival",
+    landmarkId: "newcomb-hall",
+    aimLandmarkId: null,
+    note: "Newcomb approach, plaza, and Central Grounds elevation",
+    humanReview: "Confirm the Newcomb approach preserves plaza space and the Central Grounds elevation relationship.",
+  },
+  {
+    id: "beta-bridge-approach",
+    kind: "landmark-arrival",
+    landmarkId: "beta-bridge",
+    aimLandmarkId: null,
+    note: "Bridge deck, underpass relationship, walls, and paint surface",
+    humanReview: "Confirm Beta Bridge reads as a bridge/underpass approach rather than a flat wall or roadway fragment.",
+  },
+  {
+    id: "scott-stadium-arrival",
+    kind: "landmark-arrival",
+    landmarkId: "scott-stadium",
+    aimLandmarkId: null,
+    note: "Stadium bowl, concourse, gates, hill/plinth relationship",
+    humanReview: "Confirm Scott Stadium's arrival exposes the bowl/concourse scale and terrain relationship.",
+  },
+  {
+    id: "jpj-arrival",
+    kind: "landmark-arrival",
+    landmarkId: "john-paul-jones-arena",
+    aimLandmarkId: null,
+    note: "Arena massing, entrance asymmetry, apron/plinth",
+    humanReview: "Confirm the arena entrance asymmetry and apron/plinth relationship remain legible.",
+  },
+  {
+    id: "ohill-skyline",
+    kind: "landmark-arrival",
+    landmarkId: "observatory-hill",
+    aimLandmarkId: "rotunda",
+    note: "O'Hill elevation and distant Grounds skyline",
+    humanReview: "Confirm the elevated view produces a readable distant Grounds skyline rather than obstruction or empty terrain.",
+  },
+  {
+    id: "vegetation-close",
+    kind: "vegetation-close",
+    landmarkId: null,
+    aimLandmarkId: null,
+    note: "Dense measured-tree canopy silhouettes and trunk/crown coherence",
+    humanReview: "Confirm close vegetation preserves measured scale while reading as coherent trunk and canopy volume.",
+  },
+];
+
+export function parseVisualProofCliArgs(argv: readonly string[]): VisualProofCliArgs {
+  const positional: string[] = [];
+  let listGates = false;
+  let help = false;
+  for (const arg of argv) {
+    if (arg === "--list-gates") listGates = true;
+    else if (arg === "--help" || arg === "-h") help = true;
+    else if (arg.startsWith("--")) throw new Error(`Unknown visual proof option: ${arg}`);
+    else positional.push(arg);
+  }
+  return {
+    url: positional[0] ?? "http://localhost:4444",
+    outDir: positional[1] ?? ".artifacts/verify-uva/visual-proof-matrix",
+    listGates,
+    help,
+  };
+}
+
+export function visualProofUsage(): string {
+  return [
+    "Usage: npm run visual:proof -- [--list-gates] [url] [outdir]",
+    "",
+    "Captures the visual proof matrix and writes visual-proof-matrix.json plus visual-proof-exceptions.json.",
+    "The positional url/outdir form remains supported for existing automation.",
+    "",
+    "Examples:",
+    "  npm run visual:proof -- http://localhost:4444 .artifacts/verify-uva/visual-proof-matrix",
+    "  npm run visual:proof -- --list-gates",
+  ].join("\n");
+}
+
+export function gateDefinitionFor(id: string): VisualProofGateDefinition | null {
+  return VISUAL_PROOF_GATES.find((gate) => gate.id === id) ?? null;
+}
+
+export function expectedMetadataForGate(
+  gate: VisualProofGateDefinition,
+  world: VisualProofWorldMetadata,
+): {
+  landmark: VisualProofLandmarkMetadata | null;
+  aimLandmark: VisualProofLandmarkMetadata | null;
+  missing: string[];
+} {
+  const landmark = gate.landmarkId ? world.landmarks.find((item) => item.id === gate.landmarkId) ?? null : null;
+  const aimLandmark = gate.aimLandmarkId ? world.landmarks.find((item) => item.id === gate.aimLandmarkId) ?? null : null;
+  const missing: string[] = [];
+  if (gate.landmarkId && !landmark) missing.push(`landmark:${gate.landmarkId}`);
+  if (gate.aimLandmarkId && !aimLandmark) missing.push(`aimLandmark:${gate.aimLandmarkId}`);
+  return { landmark, aimLandmark, missing };
+}
+
+function finiteNumbers(values: readonly (number | undefined)[]): boolean {
+  return values.every((value) => typeof value === "number" && Number.isFinite(value));
+}
+
+function check(
+  id: string,
+  pass: boolean,
+  actual: number | string | boolean | null,
+  expected: number | string | boolean,
+  detail?: string,
+): VisualProofMachineCheck {
+  return detail === undefined ? { id, pass, actual, expected } : { id, pass, actual, expected, detail };
+}
+
+function angularDifferenceDegrees(a: number, b: number): number {
+  return Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) * 180 / Math.PI;
+}
+
+function roundMeasurement(value: number): number {
+  return Math.round(value * 10000) / 10000;
+}
+
+export function evaluateVisualProofGate(
+  gate: VisualProofGateDefinition,
+  world: VisualProofWorldMetadata,
+  observation: VisualProofGateObservation,
+  assertions: VisualProofAssertionProfile = VISUAL_PROOF_ASSERTIONS,
+): { pass: boolean; checks: VisualProofMachineCheck[] } {
+  const metadata = expectedMetadataForGate(gate, world);
+  const checks: VisualProofMachineCheck[] = [];
+  const destination = observation.destination;
+
+  checks.push(check(
+    "expected-metadata",
+    metadata.missing.length === 0,
+    metadata.missing.length === 0 ? "complete" : metadata.missing.join(","),
+    "complete",
+  ));
+  checks.push(check("destination-planned", destination !== null, destination !== null, true));
+
+  const destinationFinite = destination !== null && finiteNumbers([
+    destination.x,
+    destination.z,
+    destination.yaw,
+    destination.targetX,
+    destination.targetZ,
+    destination.aimX,
+    destination.aimZ,
+    destination.arrivalOffset,
+    destination.groundY,
+  ]);
+  checks.push(check("destination-finite", destinationFinite, destinationFinite, true));
+
+  if (metadata.landmark && destination) {
+    const targetError = Math.hypot(destination.targetX - metadata.landmark.position[0], destination.targetZ - metadata.landmark.position[1]);
+    checks.push(check(
+      "destination-target",
+      targetError <= 1e-6,
+      roundMeasurement(targetError),
+      0,
+      "distance from planned target to expected landmark position in meters",
+    ));
+  } else if (gate.kind === "vegetation-close" && destination) {
+    checks.push(check(
+      "destination-target",
+      finiteNumbers([destination.targetX, destination.targetZ]),
+      `${roundMeasurement(destination.targetX)},${roundMeasurement(destination.targetZ)}`,
+      "finite measured-tree-cluster target",
+    ));
+  } else {
+    checks.push(check("destination-target", false, null, "available"));
+  }
+
+  const collisionHits = observation.collisionCircleHits !== null && observation.collisionCapsuleHits !== null
+    ? observation.collisionCircleHits + observation.collisionCapsuleHits
+    : null;
+  checks.push(check(
+    "collision-free",
+    collisionHits === 0,
+    collisionHits,
+    0,
+    "circle plus capsule collision resolutions at the planned destination",
+  ));
+
+  checks.push(check(
+    "screenshot-captured",
+    observation.screenshotBytes !== null && observation.screenshotBytes >= assertions.screenshotMinimumBytes,
+    observation.screenshotBytes,
+    `>=${assertions.screenshotMinimumBytes}`,
+    "bytes",
+  ));
+
+  const playerFinite = observation.player !== null && finiteNumbers([
+    observation.player.x,
+    observation.player.y,
+    observation.player.z,
+    observation.player.yaw,
+  ]);
+  checks.push(check("player-present-finite", playerFinite, playerFinite, true));
+
+  if (destination && observation.player && playerFinite) {
+    const horizontalError = Math.hypot(observation.player.x - destination.x, observation.player.z - destination.z);
+    const groundError = Math.abs(observation.player.y - destination.groundY);
+    const yawError = angularDifferenceDegrees(observation.player.yaw, destination.yaw);
+    checks.push(check(
+      "player-position",
+      horizontalError <= assertions.playerHorizontalToleranceMeters,
+      roundMeasurement(horizontalError),
+      `<=${assertions.playerHorizontalToleranceMeters}`,
+      "horizontal meters from planned destination",
+    ));
+    checks.push(check(
+      "player-ground",
+      groundError <= assertions.playerGroundToleranceMeters,
+      roundMeasurement(groundError),
+      `<=${assertions.playerGroundToleranceMeters}`,
+      "vertical meters from planned collision ground",
+    ));
+    checks.push(check(
+      "player-yaw",
+      yawError <= assertions.playerYawToleranceDegrees,
+      roundMeasurement(yawError),
+      `<=${assertions.playerYawToleranceDegrees}`,
+      "degrees from planned view yaw",
+    ));
+  } else {
+    checks.push(check("player-position", false, null, `<=${assertions.playerHorizontalToleranceMeters}`));
+    checks.push(check("player-ground", false, null, `<=${assertions.playerGroundToleranceMeters}`));
+    checks.push(check("player-yaw", false, null, `<=${assertions.playerYawToleranceDegrees}`));
+  }
+
+  const renderer = observation.renderer;
+  const rendererFinite = renderer !== null && finiteNumbers([
+    renderer.calls,
+    renderer.triangles,
+    renderer.geometries,
+    renderer.textures,
+    renderer.programs,
+  ]);
+  checks.push(check("renderer-present-finite", rendererFinite, rendererFinite, true));
+  const rendererPasses = renderer !== null &&
+    renderer.calls >= assertions.rendererMinimums.calls &&
+    renderer.triangles >= assertions.rendererMinimums.triangles &&
+    renderer.geometries >= assertions.rendererMinimums.geometries &&
+    renderer.textures >= assertions.rendererMinimums.textures &&
+    renderer.programs >= assertions.rendererMinimums.programs;
+  checks.push(check(
+    "renderer-minimums",
+    rendererPasses,
+    renderer === null
+      ? null
+      : `calls=${renderer.calls},triangles=${renderer.triangles},geometries=${renderer.geometries},textures=${renderer.textures},programs=${renderer.programs}`,
+    `calls>=${assertions.rendererMinimums.calls},triangles>=${assertions.rendererMinimums.triangles},geometries>=${assertions.rendererMinimums.geometries},textures>=${assertions.rendererMinimums.textures},programs>=${assertions.rendererMinimums.programs}`,
+  ));
+
+  checks.push(check("console-errors", observation.consoleErrorCount === 0, observation.consoleErrorCount, 0));
+  checks.push(check("page-errors", observation.pageErrorCount === 0, observation.pageErrorCount, 0));
+
+  return { pass: checks.every((item) => item.pass), checks };
+}
+
+export function failedChecksSummary(checks: readonly VisualProofMachineCheck[]): Array<Pick<VisualProofMachineCheck, "id" | "actual" | "expected">> {
+  return checks.filter((item) => !item.pass).map((item) => ({ id: item.id, actual: item.actual, expected: item.expected }));
+}

@@ -1,33 +1,82 @@
 import { chromium } from "@playwright/test";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { createTeleportPlanner } from "../src/game/world/teleport.ts";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
+import {
+  evaluateVisualProofGate,
+  expectedMetadataForGate,
+  failedChecksSummary,
+  parseVisualProofCliArgs,
+  VISUAL_PROOF_ASSERTIONS,
+  VISUAL_PROOF_GATES,
+  VISUAL_PROOF_SCHEMA_VERSION,
+  visualProofUsage,
+} from "./lib/visual-proof-gates.ts";
 
-const url = process.argv[2] ?? "http://localhost:4444";
-const outDir = process.argv[3] ?? ".artifacts/verify-uva/visual-proof-matrix";
+let cli;
+try {
+  cli = parseVisualProofCliArgs(process.argv.slice(2));
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  console.error(visualProofUsage());
+  process.exit(2);
+}
+
+if (cli.help) {
+  console.log(visualProofUsage());
+  process.exit(0);
+}
+
+if (cli.listGates) {
+  console.log(JSON.stringify({
+    schemaVersion: VISUAL_PROOF_SCHEMA_VERSION,
+    assertions: VISUAL_PROOF_ASSERTIONS,
+    gates: VISUAL_PROOF_GATES,
+  }, null, 2));
+  process.exit(0);
+}
+
+const url = cli.url;
+const outDir = cli.outDir;
 const world = JSON.parse(await readFile(path.join(process.cwd(), "public/data/world.json"), "utf8"));
-
-const MATRIX_VIEWS = [
-  { id: "rotunda-arrival", landmarkId: "rotunda", note: "Rotunda frontage and south stair approach" },
-  { id: "lawn-axis", landmarkId: "the-lawn", aimLandmarkId: "rotunda", note: "Lawn axis, terraces, colonnades, vegetation" },
-  { id: "pavilion-v-colonnade", landmarkId: "pavilion-v", note: "Pavilion/colonnade walking-scale detail" },
-  { id: "old-cabell-arrival", landmarkId: "old-cabell-hall", note: "South end of the Academical Village" },
-  { id: "new-cabell-arrival", landmarkId: "new-cabell-hall", note: "New Cabell massing, central glass stair, terraces, and south entry" },
-  { id: "mcintire-arrival", landmarkId: "mcintire-amphitheatre", note: "McIntire Amphitheatre skene wall, stage panels, and open-air scale" },
-  { id: "fralin-arrival", landmarkId: "fralin-museum", note: "Fralin Museum neoclassical front and roofline" },
-  { id: "memorial-gym-arrival", landmarkId: "memorial-gymnasium", note: "Memorial Gymnasium giant bays, arches, and slate roofscape" },
-  { id: "shannon-frontage", landmarkId: "shannon-library", note: "Shannon architectural envelope and entrance frontage" },
-  { id: "newcomb-plaza", landmarkId: "newcomb-hall", note: "Newcomb approach, plaza, and Central Grounds elevation" },
-  { id: "beta-bridge-approach", landmarkId: "beta-bridge", note: "Bridge deck, underpass relationship, walls, and paint surface" },
-  { id: "scott-stadium-arrival", landmarkId: "scott-stadium", note: "Stadium bowl, concourse, gates, hill/plinth relationship" },
-  { id: "jpj-arrival", landmarkId: "john-paul-jones-arena", note: "Arena massing, entrance asymmetry, apron/plinth" },
-  { id: "ohill-skyline", landmarkId: "observatory-hill", aimLandmarkId: "rotunda", note: "O'Hill elevation and distant Grounds skyline" },
-];
 
 function yawToward(fromX, fromZ, toX, toZ) {
   return Math.atan2(-(toX - fromX), -(toZ - fromZ));
+}
+
+function serializeLandmark(landmark) {
+  return landmark ? { id: landmark.id, name: landmark.name, position: [...landmark.position] } : null;
+}
+
+function expectedMetadataFor(gate) {
+  const metadata = expectedMetadataForGate(gate, world);
+  return {
+    landmark: serializeLandmark(metadata.landmark),
+    aimLandmark: serializeLandmark(metadata.aimLandmark),
+    target: metadata.landmark
+      ? {
+        kind: "landmark-position",
+        landmarkId: metadata.landmark.id,
+        x: metadata.landmark.position[0],
+        z: metadata.landmark.position[1],
+      }
+      : {
+        kind: "densest-measured-tree-cluster",
+        searchBounds: { minX: -170, maxX: 70, minZ: -20, maxZ: 270 },
+        clusterRadiusMeters: 28,
+        standoffDistancesMeters: [18, 23, 28],
+      },
+    aim: metadata.aimLandmark
+      ? {
+        kind: "landmark-position",
+        landmarkId: metadata.aimLandmark.id,
+        x: metadata.aimLandmark.position[0],
+        z: metadata.aimLandmark.position[1],
+      }
+      : { kind: "planner-computed-aim" },
+  };
 }
 
 function vegetationViewpoint(collision) {
@@ -70,6 +119,7 @@ function vegetationViewpoint(collision) {
         aimZ: best.z,
         arrivalOffset: distance,
         groundY: terrainY,
+        clusterTreeCount: best.score,
       };
     }
   }
@@ -143,29 +193,60 @@ await page.goto(url, { waitUntil: "domcontentloaded" });
 const menuButton = page.getByRole("button", { name: /enter the grounds/i }).first();
 await menuButton.waitFor({ state: "visible", timeout: 20000 });
 await page.screenshot({ path: path.join(outDir, "00-menu.png") });
-await menuButton.click();
+await menuButton.click({ timeout: 60000 });
 await page.waitForTimeout(2500);
 
-const results = [];
-const views = MATRIX_VIEWS.map((view) => ({
-  view,
-  destination: view.landmarkId ? planner.destinationFor(view.landmarkId, 0) : null,
+const vegetationDestination = vegetationViewpoint(collision);
+const views = VISUAL_PROOF_GATES.map((gate) => ({
+  gate,
+  destination: gate.landmarkId ? planner.destinationFor(gate.landmarkId, 0) : vegetationDestination,
 }));
-views.push({
-  view: { id: "vegetation-close", note: "Dense measured-tree canopy silhouettes and trunk/crown coherence" },
-  destination: vegetationViewpoint(collision),
-});
 
-for (const [index, { view, destination }] of views.entries()) {
+const results = [];
+for (const [index, { gate, destination }] of views.entries()) {
+  const consoleErrorStart = consoleErrors.length;
+  const pageErrorStart = pageErrors.length;
+  const expected = expectedMetadataFor(gate);
+
   if (!destination) {
-    results.push({ id: view.id, ok: false, error: "no collision-safe destination" });
+    const consoleDelta = consoleErrors.slice(consoleErrorStart);
+    const pageDelta = pageErrors.slice(pageErrorStart);
+    const evaluation = evaluateVisualProofGate(gate, world, {
+      destination: null,
+      player: null,
+      renderer: null,
+      screenshotBytes: null,
+      collisionCircleHits: null,
+      collisionCapsuleHits: null,
+      consoleErrorCount: consoleDelta.length,
+      pageErrorCount: pageDelta.length,
+    });
+    results.push({
+      id: gate.id,
+      ok: evaluation.pass,
+      pass: evaluation.pass,
+      kind: gate.kind,
+      note: gate.note,
+      humanReview: gate.humanReview,
+      error: "no collision-safe destination",
+      expected,
+      screenshot: null,
+      destination: null,
+      player: null,
+      renderer: null,
+      errors: {
+        console: { count: consoleDelta.length, messages: consoleDelta },
+        page: { count: pageDelta.length, messages: pageDelta },
+      },
+      checks: evaluation.checks,
+    });
     continue;
   }
 
   let aimX = destination.aimX;
   let aimZ = destination.aimZ;
-  if (view.aimLandmarkId) {
-    const aim = world.landmarks.find((landmark) => landmark.id === view.aimLandmarkId);
+  if (gate.aimLandmarkId) {
+    const aim = world.landmarks.find((landmark) => landmark.id === gate.aimLandmarkId);
     if (aim) [aimX, aimZ] = aim.position;
   }
   const yaw = yawToward(destination.x, destination.z, aimX, aimZ);
@@ -173,36 +254,116 @@ for (const [index, { view, destination }] of views.entries()) {
     window.__UVA_PERF__?.teleport(x, z, nextYaw);
   }, { x: destination.x, z: destination.z, yaw });
   await page.waitForTimeout(1300);
-  const filename = `${String(index + 1).padStart(2, "0")}-${view.id}.png`;
-  await page.screenshot({ path: path.join(outDir, filename) });
+  const filename = `${String(index + 1).padStart(2, "0")}-${gate.id}.png`;
+  const screenshotPath = path.join(outDir, filename);
+  await page.screenshot({ path: screenshotPath, timeout: 60000 });
+  const screenshotStats = await stat(screenshotPath);
   const state = await page.evaluate(() => ({
     player: window.__UVA_PERF__?.getPlayer() ?? null,
     renderer: window.__UVA_PERF__?.getRendererInfo() ?? null,
   }));
+  const destinationState = {
+    x: destination.x,
+    z: destination.z,
+    yaw,
+    targetX: destination.targetX,
+    targetZ: destination.targetZ,
+    aimX,
+    aimZ,
+    arrivalOffset: destination.arrivalOffset,
+    groundY: destination.groundY,
+  };
+  const collisionCircleHits = collision.resolveCircle(destination.x, destination.z, 0.62, destination.groundY).length;
+  const collisionCapsuleHits = collision.resolveCapsule(destination.x, destination.z, 0.62, destination.groundY + 0.03, destination.groundY + 1.95).length;
+  const consoleDelta = consoleErrors.slice(consoleErrorStart);
+  const pageDelta = pageErrors.slice(pageErrorStart);
+  const evaluation = evaluateVisualProofGate(gate, world, {
+    destination: destinationState,
+    player: state.player,
+    renderer: state.renderer,
+    screenshotBytes: screenshotStats.size,
+    collisionCircleHits,
+    collisionCapsuleHits,
+    consoleErrorCount: consoleDelta.length,
+    pageErrorCount: pageDelta.length,
+  });
+
   results.push({
-    id: view.id,
-    ok: true,
-    note: view.note,
+    id: gate.id,
+    ok: evaluation.pass,
+    pass: evaluation.pass,
+    kind: gate.kind,
+    note: gate.note,
+    humanReview: gate.humanReview,
+    expected,
     file: filename,
-    destination: {
-      x: destination.x,
-      z: destination.z,
-      yaw,
-      groundY: destination.groundY,
-      arrivalOffset: destination.arrivalOffset,
+    screenshot: {
+      file: filename,
+      bytes: screenshotStats.size,
     },
-    ...state,
+    destination: destinationState,
+    target: gate.kind === "vegetation-close"
+      ? { kind: "measured-tree-cluster", x: destination.targetX, z: destination.targetZ, treeCountWithin28m: destination.clusterTreeCount }
+      : { kind: "landmark-position", x: destination.targetX, z: destination.targetZ },
+    player: state.player,
+    renderer: state.renderer,
+    errors: {
+      console: { count: consoleDelta.length, messages: consoleDelta },
+      page: { count: pageDelta.length, messages: pageDelta },
+    },
+    checks: evaluation.checks,
   });
 }
 
+const generatedAt = new Date().toISOString();
+const passedViews = results.filter((result) => result.pass).length;
+const totals = {
+  views: results.length,
+  passedViews,
+  failedViews: results.length - passedViews,
+  consoleErrors: consoleErrors.length,
+  pageErrors: pageErrors.length,
+};
 const summary = {
+  schemaVersion: VISUAL_PROOF_SCHEMA_VERSION,
+  generatedAt,
   url,
+  ok: consoleErrors.length === 0 && pageErrors.length === 0 && results.every((result) => result.pass === true),
+  environment: {
+    viewport: { width: 1280, height: 800 },
+    qualityPreference: "high",
+    season: "autumn",
+    timeOfDay: "day",
+    firstPerson: true,
+  },
+  assertions: VISUAL_PROOF_ASSERTIONS,
+  totals,
+  artifacts: {
+    matrix: "visual-proof-matrix.json",
+    exceptions: "visual-proof-exceptions.json",
+  },
   views: results,
   consoleErrors,
   pageErrors,
-  ok: consoleErrors.length === 0 && pageErrors.length === 0 && results.every((result) => result.ok === true),
 };
+const exceptions = {
+  schemaVersion: VISUAL_PROOF_SCHEMA_VERSION,
+  generatedAt,
+  url,
+  ok: summary.ok,
+  totals,
+  views: results.filter((result) => !result.pass).map((result) => ({
+    id: result.id,
+    screenshot: result.screenshot?.file ?? null,
+    failedChecks: failedChecksSummary(result.checks),
+    errors: result.errors,
+  })),
+  consoleErrors,
+  pageErrors,
+};
+await writeFile(path.join(outDir, "visual-proof-exceptions.json"), `${JSON.stringify(exceptions, null, 2)}\n`);
 await writeFile(path.join(outDir, "visual-proof-matrix.json"), `${JSON.stringify(summary, null, 2)}\n`);
-console.log(JSON.stringify(summary, null, 2));
 await browser.close();
-if (!summary.ok) process.exitCode = 1;
+process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`, () => {
+  process.exit(summary.ok ? 0 : 1);
+});
