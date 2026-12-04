@@ -5,6 +5,11 @@ import { createPlayerController } from "../src/game/player/PlayerController";
 import { createCollisionSystem } from "../src/game/world/collision";
 import { createTerrainSampler, measureTerrainPad } from "../src/game/world/terrain-sampler";
 import { createWorldRenderer } from "../src/game/world";
+import { createWorldMaterials } from "../src/game/render/materials";
+import { colorRGB } from "../src/game/render/merge";
+import { ChunkBuilder } from "../src/game/world/chunks";
+import { PLAZA_PAVING_JOINT, PLAZA_PAVING_JOINT_LIFT } from "../src/game/world/hardscape";
+import { buildTerrain } from "../src/game/world/terrain";
 import { markQuantizedHeightStorage } from "../src/game/world/terrain-height-storage";
 import { buildVegetation } from "../src/game/world/vegetation";
 import type { WorldSnapshot } from "../src/types/world";
@@ -124,6 +129,65 @@ describe("runtime terrain integration", () => {
     }
     expect(farthest).toBeLessThan(900);
     renderer.dispose();
+  });
+
+  it("seats Central plaza paving joints on measured terrain relief", () => {
+    const world = emptyWorldSnapshot();
+    world.bounds = { minX: -60, minZ: -60, maxX: 60, maxZ: 60 };
+    const cols = 13;
+    const rows = 13;
+    const heights: number[] = [];
+    for (let gz = 0; gz < rows; gz += 1) {
+      for (let gx = 0; gx < cols; gx += 1) {
+        const x = -60 + gx * 10;
+        const z = -60 + gz * 10;
+        heights.push(x * 0.08 + z * 0.03 + Math.sin(x * 0.11) * 0.4);
+      }
+    }
+    world.terrain = { cellSize: 10, originX: -60, originZ: -60, cols, rows, heights };
+    world.landmarks.push(
+      { id: "rotunda", name: "Rotunda", position: [0, 0], radius: 30, category: "core", description: "test" },
+      { id: "old-cabell-hall", name: "Old Cabell Hall", position: [0, -50], radius: 30, category: "core", description: "test" },
+    );
+    world.areas.push({
+      id: "sloped-central-plaza",
+      outline: [[-6, -28], [6, -28], [6, -16], [-6, -16]],
+      kind: "plaza",
+    });
+
+    const sampler = createTerrainSampler(world.terrain);
+    const materials = createWorldMaterials();
+    const chunks = new ChunkBuilder(128);
+    const terrain = buildTerrain(world, chunks, materials, sampler);
+    const built = chunks.build({ solid: materials.solid, water: materials.water, window: materials.window });
+    const [jr, jg, jb] = colorRGB(PLAZA_PAVING_JOINT);
+    const joints: { x: number; y: number; z: number }[] = [];
+    built.group.traverse((object) => {
+      if (!(object instanceof THREE.Mesh) || !object.name.endsWith("-solid")) return;
+      const position = object.geometry.getAttribute("position");
+      const color = object.geometry.getAttribute("color");
+      for (let i = 0; i < position.count; i += 1) {
+        if (
+          Math.abs(color.getX(i) - jr) < 0.002 &&
+          Math.abs(color.getY(i) - jg) < 0.002 &&
+          Math.abs(color.getZ(i) - jb) < 0.002
+        ) {
+          joints.push({ x: position.getX(i), y: position.getY(i), z: position.getZ(i) });
+        }
+      }
+    });
+
+    expect(joints.length).toBeGreaterThan(30);
+    for (const vertex of joints) {
+      expect(vertex.y - sampler.sampleHeight(vertex.x, vertex.z)).toBeCloseTo(0.042 + PLAZA_PAVING_JOINT_LIFT, 4);
+    }
+    built.group.traverse((object) => {
+      if (object instanceof THREE.Mesh) object.geometry.dispose();
+    });
+    terrain.group.traverse((object) => {
+      if (object instanceof THREE.Mesh || object instanceof THREE.InstancedMesh) object.geometry.dispose();
+    });
+    materials.dispose();
   });
 
   it("preserves v1 no-terrain worlds as flat plane-zero worlds", () => {

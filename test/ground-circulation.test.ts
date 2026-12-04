@@ -9,9 +9,12 @@ import {
   CROSSING_STRIPE_Y,
   CROSSWALK_PAINT,
   PATH_SURFACE_JOINT_Y,
+  PLAZA_PAVING_JOINT,
+  PLAZA_PAVING_JOINT_LIFT,
   pathEdgeColor,
   pathSurfaceColor,
   pathSurfaceJointSpec,
+  pushPlazaPavingJointsTo,
   usesConstructedPathEdge,
 } from "../src/game/world/hardscape";
 import { pushDashedRibbonTo, pushFlatRibbonTo } from "../src/game/world/ribbons";
@@ -288,6 +291,72 @@ describe("ground circulation hierarchy", () => {
     expect(verticesAtY(vertices, 0.078).length).toBeGreaterThan(0);
     expect(verticesAtY(vertices, PATH_SURFACE_JOINT_Y).length).toBeGreaterThan(0);
     expect(verticesAtY(vertices, 0.041)).toHaveLength(0);
+    ground.dispose();
+  });
+
+  it("clips plaza paving joints around holes and holds them inside the perimeter band", () => {
+    const sink = createSink();
+    const triangles = pushPlazaPavingJointsTo(
+      [[-8, -8], [8, -8], [8, 8], [-8, 8]],
+      [[[-2, -2], [2, -2], [2, 2], [-2, 2]]],
+      0.064,
+      () => sink,
+    );
+
+    expect(triangles).toBeGreaterThan(40);
+    expect(triangles).toBe(sink.triangleCount);
+    expect(sink.positions.every(Number.isFinite)).toBe(true);
+    forEachTriangle(sink.positions, (normalY) => expect(normalY).toBeGreaterThan(0));
+    const xs = sink.positions.filter((_, index) => index % 3 === 0);
+    const zs = sink.positions.filter((_, index) => index % 3 === 2);
+    expect(Math.max(...xs)).toBeLessThanOrEqual(7.701);
+    expect(Math.max(...zs)).toBeLessThanOrEqual(7.701);
+    expect(Math.min(...xs)).toBeGreaterThanOrEqual(-7.701);
+    expect(Math.min(...zs)).toBeGreaterThanOrEqual(-7.701);
+    for (let i = 0; i + 8 < sink.positions.length; i += 9) {
+      const cx = (sink.positions[i]! + sink.positions[i + 3]! + sink.positions[i + 6]!) / 3;
+      const cz = (sink.positions[i + 2]! + sink.positions[i + 5]! + sink.positions[i + 8]!) / 3;
+      expect(Math.abs(cx) < 1.9 && Math.abs(cz) < 1.9).toBe(false);
+    }
+  });
+
+  it("scores Central Grounds plaza areas with systemic paving rhythms", () => {
+    const world = baseWorld();
+    world.landmarks.push(
+      { id: "rotunda", name: "Rotunda", position: [0, 0], radius: 30, category: "core", description: "test" },
+      { id: "old-cabell-hall", name: "Old Cabell Hall", position: [0, -300], radius: 30, category: "core", description: "test" },
+    );
+    world.areas.push({
+      id: "central-plaza",
+      outline: [[-8, -90], [8, -90], [8, -74], [-8, -74]],
+      kind: "plaza",
+    });
+    const ground = buildGround(world);
+    const vertices = solidVertices(ground.built.group);
+    const jointY = 0.042 + PLAZA_PAVING_JOINT_LIFT;
+    const joints = verticesAtY(vertices, jointY);
+
+    expect(joints.length).toBeGreaterThan(0);
+    expect(joints.some((vertex) => colorClose(vertex, PLAZA_PAVING_JOINT))).toBe(true);
+    expect(joints.every((vertex) => Math.abs(vertex.x) < 7.71 && vertex.z < -74.2 && vertex.z > -89.8)).toBe(true);
+    ground.dispose();
+  });
+
+  it("keeps the plaza paving pilot out of non-Central plazas", () => {
+    const world = baseWorld();
+    world.landmarks.push(
+      { id: "rotunda", name: "Rotunda", position: [0, 0], radius: 30, category: "core", description: "test" },
+      { id: "old-cabell-hall", name: "Old Cabell Hall", position: [0, -300], radius: 30, category: "core", description: "test" },
+    );
+    world.areas.push({
+      id: "outer-plaza",
+      outline: [[142, -90], [154, -90], [154, -78], [142, -78]],
+      kind: "plaza",
+    });
+    const ground = buildGround(world);
+    const jointY = 0.042 + PLAZA_PAVING_JOINT_LIFT;
+
+    expect(verticesAtY(solidVertices(ground.built.group), jointY)).toHaveLength(0);
     ground.dispose();
   });
 });

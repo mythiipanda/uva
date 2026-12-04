@@ -15,6 +15,7 @@ import {
   WOOD_AREA,
 } from "../materials/palette";
 import type { SinkResolver } from "../render/merge";
+import { appendRingCrossings, majorAxis, pointInPolygon } from "./geo";
 import { pushDashedRibbonTo, pushFlatRibbonTo } from "./ribbons";
 
 export const CROSSWALK_PAINT = 0xd9d4c7;
@@ -27,6 +28,14 @@ const CONCRETE_ROAD = 0x70736e;
 const GRAVEL_PATH = 0x8a8069;
 const UNPAVED_PATH = 0x807359;
 const CONTROL_JOINT = 0x716e66;
+
+export const PLAZA_PAVING_JOINT = CONTROL_JOINT;
+export const PLAZA_PAVING_JOINT_LIFT = 0.022;
+const PLAZA_PAVING_SPACING = 1.8;
+const PLAZA_PAVING_WIDTH = 0.032;
+const PLAZA_PAVING_INSET = 0.3;
+const PLAZA_PAVING_MIN_RUN = 0.72;
+const PLAZA_PAVING_MAX_SEGMENT = 5.5;
 
 function isHardSurface(surface: WorldLineSurface | undefined): boolean {
   return surface === "asphalt" || surface === "concrete" || surface === "paving-stones" || surface === "brick" || surface === "paved" || surface === "wood" || surface === "synthetic" || surface === "metal";
@@ -148,6 +157,114 @@ export function pushPathSurfaceJointsTo(
     count += 1;
   }
   return count;
+}
+
+function latticePositions(min: number, max: number, spacing: number): number[] {
+  const span = max - min;
+  if (!(span >= spacing * 1.15)) return [];
+  const gaps = Math.max(1, Math.floor(span / spacing));
+  const center = (min + max) / 2;
+  const first = center - (gaps * spacing) / 2;
+  const out: number[] = [];
+  for (let i = 0; i <= gaps; i += 1) out.push(first + i * spacing);
+  return out;
+}
+
+function clipScanlineInsideRings(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  outline: readonly Vec2[],
+  holes: readonly Vec2[][],
+): [number, number][] {
+  const crossings = [0, 1];
+  appendRingCrossings(ax, az, bx, bz, outline, crossings);
+  for (const hole of holes) appendRingCrossings(ax, az, bx, bz, hole, crossings);
+  crossings.sort((a, b) => a - b);
+  const unique: number[] = [];
+  for (const t of crossings) {
+    if (unique.length === 0 || t - unique[unique.length - 1]! > 1e-5) unique.push(t);
+  }
+  const runs: [number, number][] = [];
+  for (let i = 0; i < unique.length - 1; i += 1) {
+    const t0 = unique[i]!;
+    const t1 = unique[i + 1]!;
+    const tm = (t0 + t1) / 2;
+    const mx = ax + (bx - ax) * tm;
+    const mz = az + (bz - az) * tm;
+    if (!pointInPolygon(mx, mz, outline)) continue;
+    let inHole = false;
+    for (const hole of holes) {
+      if (pointInPolygon(mx, mz, hole)) {
+        inHole = true;
+        break;
+      }
+    }
+    if (!inHole) runs.push([t0, t1]);
+  }
+  return runs;
+}
+
+export function pushPlazaPavingJointsTo(
+  outline: readonly Vec2[],
+  holes: readonly Vec2[][],
+  y: number,
+  sinkFor: SinkResolver,
+): number {
+  if (outline.length < 3) return 0;
+  const axis = majorAxis(outline);
+  const ux = axis.dirX;
+  const uz = axis.dirZ;
+  const vx = -uz;
+  const vz = ux;
+  let minU = Infinity;
+  let maxU = -Infinity;
+  let minV = Infinity;
+  let maxV = -Infinity;
+  for (const point of outline) {
+    const u = point[0] * ux + point[1] * uz;
+    const v = point[0] * vx + point[1] * vz;
+    minU = Math.min(minU, u);
+    maxU = Math.max(maxU, u);
+    minV = Math.min(minV, v);
+    maxV = Math.max(maxV, v);
+  }
+  if (!(maxU - minU > PLAZA_PAVING_MIN_RUN) || !(maxV - minV > PLAZA_PAVING_MIN_RUN)) return 0;
+
+  const uvToWorld = (u: number, v: number): Vec2 => [u * ux + v * vx, u * uz + v * vz];
+  let triangles = 0;
+  const emitScanline = (fixed: number, direction: "u" | "v"): void => {
+    const pad = 0.75;
+    const start = (direction === "u" ? minU : minV) - pad;
+    const end = (direction === "u" ? maxU : maxV) + pad;
+    const a = direction === "u" ? uvToWorld(start, fixed) : uvToWorld(fixed, start);
+    const b = direction === "u" ? uvToWorld(end, fixed) : uvToWorld(fixed, end);
+    const scanLength = end - start;
+    for (const [t0, t1] of clipScanlineInsideRings(a[0], a[1], b[0], b[1], outline, holes)) {
+      const s0 = start + scanLength * t0 + PLAZA_PAVING_INSET;
+      const s1 = start + scanLength * t1 - PLAZA_PAVING_INSET;
+      const runLength = s1 - s0;
+      if (runLength < PLAZA_PAVING_MIN_RUN) continue;
+      const pieces = Math.max(1, Math.ceil(runLength / PLAZA_PAVING_MAX_SEGMENT));
+      for (let piece = 0; piece < pieces; piece += 1) {
+        const p0 = s0 + (runLength * piece) / pieces;
+        const p1 = s0 + (runLength * (piece + 1)) / pieces;
+        const q0 = direction === "u" ? uvToWorld(p0, fixed) : uvToWorld(fixed, p0);
+        const q1 = direction === "u" ? uvToWorld(p1, fixed) : uvToWorld(fixed, p1);
+        pushFlatRibbonTo([q0, q1], PLAZA_PAVING_WIDTH, y, PLAZA_PAVING_JOINT, sinkFor);
+        triangles += 2;
+      }
+    }
+  };
+
+  for (const fixed of latticePositions(minV + PLAZA_PAVING_INSET, maxV - PLAZA_PAVING_INSET, PLAZA_PAVING_SPACING)) {
+    emitScanline(fixed, "u");
+  }
+  for (const fixed of latticePositions(minU + PLAZA_PAVING_INSET, maxU - PLAZA_PAVING_INSET, PLAZA_PAVING_SPACING)) {
+    emitScanline(fixed, "v");
+  }
+  return triangles;
 }
 
 export function roadSurfaceColor(line: WorldLine): number {

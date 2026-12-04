@@ -218,6 +218,31 @@ export function pointInPolygon(x: number, z: number, points: readonly Vec2[]): b
   return inside;
 }
 
+export function appendRingCrossings(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  ring: readonly Vec2[],
+  out: number[],
+): void {
+  const sx = bx - ax;
+  const sz = bz - az;
+  for (let i = 0; i < ring.length; i += 1) {
+    const c = ring[i]!;
+    const d = ring[(i + 1) % ring.length]!;
+    const ex = d[0] - c[0];
+    const ez = d[1] - c[1];
+    const denominator = sx * ez - sz * ex;
+    if (Math.abs(denominator) < 1e-9) continue;
+    const qx = c[0] - ax;
+    const qz = c[1] - az;
+    const t = (qx * ez - qz * ex) / denominator;
+    const u = (qx * sz - qz * sx) / denominator;
+    if (t > 1e-6 && t < 1 - 1e-6 && u >= -1e-6 && u <= 1 + 1e-6) out.push(t);
+  }
+}
+
 export function closestPointOnSegment(
   px: number,
   pz: number,

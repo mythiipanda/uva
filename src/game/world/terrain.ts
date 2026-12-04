@@ -26,13 +26,15 @@ import {
 import type { WorldMaterials } from "../render/materials";
 import { colorRGB, type GeometrySink, type SinkResolver } from "../render/merge";
 import type { ChunkBuilder } from "./chunks";
-import { ensureCCW, hashString, pointInPolygon, simplifyPolyline, simplifyRing, valueNoise2 } from "./geo";
+import { appendRingCrossings, ensureCCW, hashString, pointInPolygon, polygonCentroid, simplifyPolyline, simplifyRing, valueNoise2 } from "./geo";
 import {
+  PLAZA_PAVING_JOINT_LIFT,
   pathEdgeColor,
   pathSurfaceColor,
   pathSurfaceJointSpec,
   pushPathSurfaceJointsTo,
   pushPedestrianCrossingTo,
+  pushPlazaPavingJointsTo,
   roadSurfaceColor,
   usesConstructedPathEdge,
   usesConstructedRoadEdge,
@@ -105,6 +107,7 @@ export interface TerrainResult {
 
 export interface TerrainBuildOptions {
   initialDistanceScale?: number;
+  plazaPaving?: boolean;
 }
 
 type CapTint = readonly [red: number, green: number, blue: number];
@@ -440,6 +443,12 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
       return c.t > -85 && c.t < axis.length + 145 && Math.abs(c.l) < 142;
     });
   };
+  const centralGroundsArea = (area: WorldArea): boolean => {
+    if (!axis) return false;
+    const [cx, cz] = polygonCentroid(area.outline);
+    const c = axisCoords(axis, cx, cz);
+    return c.t > -85 && c.t < axis.length + 145 && Math.abs(c.l) < 142;
+  };
   const lawnPanels = axis ? findLawnPanelLayout(world, axis) : null;
   const plazaMasks = collectSurfaceMasks(world.areas, "plaza");
   const colonnadeSpots: [number, number][] = [];
@@ -474,6 +483,9 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     } else if (area.kind === "plaza") {
       const perimeter = densifyPolyline([...outline, outline[0]!], terrain);
       pushFlatRibbonTo(perimeter, 0.24, y + 0.018, PATH_EDGE, solidSink, (hashString(area.id) % 457) + 1);
+      if (options.plazaPaving !== false && centralGroundsArea(area) && ringArea(outline) >= 24) {
+        pushPlazaPavingJointsTo(outline, holes ?? [], y + PLAZA_PAVING_JOINT_LIFT, solidSink);
+      }
     }
   }
 
@@ -619,31 +631,6 @@ function masksContainPoint(masks: readonly SurfaceMask[], x: number, z: number):
     if (maskContainsPoint(mask, x, z)) return true;
   }
   return false;
-}
-
-function appendRingCrossings(
-  ax: number,
-  az: number,
-  bx: number,
-  bz: number,
-  ring: readonly Vec2[],
-  out: number[],
-): void {
-  const sx = bx - ax;
-  const sz = bz - az;
-  for (let i = 0; i < ring.length; i += 1) {
-    const c = ring[i]!;
-    const d = ring[(i + 1) % ring.length]!;
-    const ex = d[0] - c[0];
-    const ez = d[1] - c[1];
-    const denominator = sx * ez - sz * ex;
-    if (Math.abs(denominator) < 1e-9) continue;
-    const qx = c[0] - ax;
-    const qz = c[1] - az;
-    const t = (qx * ez - qz * ex) / denominator;
-    const u = (qx * sz - qz * sx) / denominator;
-    if (t > 1e-6 && t < 1 - 1e-6 && u >= -1e-6 && u <= 1 + 1e-6) out.push(t);
-  }
 }
 
 function clipPolylineOutsideMasks(points: readonly Vec2[], masks: readonly SurfaceMask[]): Vec2[][] {
