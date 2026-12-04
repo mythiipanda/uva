@@ -11,10 +11,17 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { BloomMenu } from "@/components/motion/bloom-menu";
 import { Button } from "@/components/motion/button";
+import { usePrefersReducedMotion } from "@/hooks/use-media";
 import { useInterface } from "@/lib/context";
 import type { EmoteKind } from "@/lib/interface";
 import { useInterfaceStore } from "@/lib/store";
-import { cn } from "@/lib/utils";
+import {
+  chatOpenLabel,
+  chatScrollBehavior,
+  formatChatUnreadCount,
+  scrollChatLogToEnd,
+} from "./chat-utils";
+import { ChatMessageRow } from "./ChatMessageRow";
 import { TextInput } from "./controls";
 
 const EMOTE_ITEMS = [
@@ -23,10 +30,6 @@ const EMOTE_ITEMS = [
   { label: "Dance", icon: Music2 },
   { label: "Point", icon: CornerUpRight },
 ];
-
-function timeLabel(at: number) {
-  return new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-}
 
 /** Bottom-left chat surface: collapsed pill, open log, emotes, input. */
 export function ChatDock() {
@@ -39,6 +42,9 @@ export function ChatDock() {
   const appendChat = useInterfaceStore((s) => s.appendChat);
   const displayName = useInterfaceStore((s) => s.customization.displayName);
   const overlay = useInterfaceStore((s) => s.overlay);
+  const appReducedMotion = useInterfaceStore((s) => s.settings.reducedMotion);
+  const osReducedMotion = usePrefersReducedMotion();
+  const scrollBehavior = chatScrollBehavior(appReducedMotion, osReducedMotion);
 
   const [draft, setDraft] = useState("");
   const logRef = useRef<HTMLDivElement>(null);
@@ -47,15 +53,15 @@ export function ChatDock() {
   useEffect(() => {
     if (chatOpen) {
       inputRef.current?.focus({ preventScroll: true });
-      logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
+      if (logRef.current) scrollChatLogToEnd(logRef.current, "auto");
     }
   }, [chatOpen]);
 
   useEffect(() => {
     if (chatOpen && logRef.current) {
-      logRef.current.scrollTo({ top: logRef.current.scrollHeight, behavior: "smooth" });
+      scrollChatLogToEnd(logRef.current, scrollBehavior);
     }
-  }, [chatLog.length, chatOpen]);
+  }, [chatLog.length, chatOpen, scrollBehavior]);
 
   if (phase !== "game" || overlay === "pause") return null;
 
@@ -117,7 +123,7 @@ export function ChatDock() {
 
             <div
               ref={logRef}
-              className="scroll-gutter max-h-44 min-h-20 space-y-1.5 px-3.5 py-3"
+              className="scroll-gutter max-h-44 min-h-20 space-y-1.5 overflow-x-hidden px-3.5 py-3"
               aria-live="polite"
               aria-label="Chat messages"
             >
@@ -126,26 +132,7 @@ export function ChatDock() {
                   Quiet on the Lawn. Say hello.
                 </p>
               ) : (
-                chatLog.map((entry) => (
-                  <p key={entry.id} className={cn("text-sm leading-5", entry.system && "italic text-muted-foreground/70")}>
-                    {!entry.system ? (
-                      <span
-                        className={cn(
-                          "mr-1.5 font-semibold",
-                          entry.self ? "text-primary" : "text-accent",
-                        )}
-                      >
-                        {entry.name}
-                      </span>
-                    ) : null}
-                    <span className={entry.self ? "text-foreground" : "text-foreground/90"}>
-                      {entry.text}
-                    </span>
-                    <span className="ml-1.5 text-xs text-muted-foreground/70">
-                      {timeLabel(entry.at)}
-                    </span>
-                  </p>
-                ))
+                chatLog.map((entry) => <ChatMessageRow key={entry.id} entry={entry} />)
               )}
             </div>
 
@@ -194,7 +181,7 @@ export function ChatDock() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 6 }}
             onClick={() => setChatOpen(true)}
-            aria-label={chatUnread > 0 ? `Open chat, ${chatUnread} unread` : "Open chat"}
+            aria-label={chatOpenLabel(chatUnread)}
             className="plaque hover-lift h-11 max-w-[16rem] justify-start gap-2.5 rounded-hud px-4"
           >
             <MessageCircle className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
@@ -203,7 +190,7 @@ export function ChatDock() {
             </span>
             {chatUnread > 0 ? (
               <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-primary px-1 text-xs font-black text-primary-foreground">
-                {chatUnread}
+                {formatChatUnreadCount(chatUnread)}
               </span>
             ) : null}
           </Button>
