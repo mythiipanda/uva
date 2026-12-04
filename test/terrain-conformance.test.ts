@@ -74,6 +74,48 @@ function planeY(triangle: TestTriangle, x: number, z: number): number | null {
   return weights[0] * triangle.ay + weights[1] * triangle.by + weights[2] * triangle.cy;
 }
 
+function covers(triangle: TestTriangle, x: number, z: number): boolean {
+  const weights = barycentric(triangle, x, z);
+  return weights !== null && weights.every((weight) => weight >= -1e-7);
+}
+
+function trianglesAtLift(triangles: readonly TestTriangle[], sampler: TerrainSampler, lift: number): TestTriangle[] {
+  return triangles.filter((triangle) => {
+    const vertices: Array<[number, number, number]> = [
+      [triangle.ax, triangle.ay, triangle.az],
+      [triangle.bx, triangle.by, triangle.bz],
+      [triangle.cx, triangle.cy, triangle.cz],
+    ];
+    return vertices.every(([x, y, z]) => Math.abs(y - sampler.sampleHeight(x, z) - lift) < 0.0004);
+  });
+}
+
+function overlapSamples(
+  lower: readonly TestTriangle[],
+  upper: readonly TestTriangle[],
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+  stepX: number,
+  stepZ: number,
+  skip: (x: number, z: number) => boolean = () => false,
+): { samples: number; lower: number; upper: number; overlap: number } {
+  const result = { samples: 0, lower: 0, upper: 0, overlap: 0 };
+  for (let x = minX; x <= maxX + 1e-9; x += stepX) {
+    for (let z = minZ; z <= maxZ + 1e-9; z += stepZ) {
+      if (skip(x, z)) continue;
+      result.samples += 1;
+      const inLower = lower.some((triangle) => covers(triangle, x, z));
+      const inUpper = upper.some((triangle) => covers(triangle, x, z));
+      if (inLower) result.lower += 1;
+      if (inUpper) result.upper += 1;
+      if (inLower && inUpper) result.overlap += 1;
+    }
+  }
+  return result;
+}
+
 function probePoints(triangle: TestTriangle, sampler: TerrainSampler): Array<[number, number]> {
   const points: Array<[number, number]> = [
     [(triangle.ax + triangle.bx + triangle.cx) / 3, (triangle.az + triangle.bz + triangle.cz) / 3],
@@ -225,6 +267,180 @@ describe("terrain-conforming hardscape geometry", () => {
 
     expect(pathTriangles.length).toBeGreaterThan(4);
     expectTerrainClearance(pathTriangles, sampler);
+
+    built.group.traverse((object) => {
+      if (object instanceof THREE.Mesh) object.geometry.dispose();
+    });
+    terrain.group.traverse((object) => {
+      if (object instanceof THREE.Mesh || object instanceof THREE.InstancedMesh) object.geometry.dispose();
+    });
+    materials.dispose();
+  });
+
+  it("uses the measured heightfield instead of coplanar small grass caps", () => {
+    const world = emptyWorldSnapshot();
+    world.bounds = { minX: -30, minZ: -30, maxX: 30, maxZ: 30 };
+    world.terrain = measuredTerrain();
+    world.areas.push({
+      id: "small-grass-panel",
+      kind: "grass",
+      outline: [[-6, -4], [6, -4], [6, 4], [-6, 4]],
+    });
+
+    const materials = createWorldMaterials();
+    const chunks = new ChunkBuilder(128);
+    const terrain = buildTerrain(world, chunks, materials);
+    const built = chunks.build({ solid: materials.solid, water: materials.water, window: materials.window });
+    const sampler = createTerrainSampler(world.terrain);
+    const zeroLiftTriangles = trianglesAtLift(geometryTriangles(built.group), sampler, 0);
+
+    expect(zeroLiftTriangles).toHaveLength(0);
+    expect(terrain.group.children.length).toBeGreaterThan(0);
+
+    built.group.traverse((object) => {
+      if (object instanceof THREE.Mesh) object.geometry.dispose();
+    });
+    terrain.group.traverse((object) => {
+      if (object instanceof THREE.Mesh || object instanceof THREE.InstancedMesh) object.geometry.dispose();
+    });
+    materials.dispose();
+  });
+
+  it("keeps Central path edge bands clear of terrain and outside top-surface interiors", () => {
+    const world = emptyWorldSnapshot();
+    world.bounds = { minX: -30, minZ: -30, maxX: 30, maxZ: 30 };
+    world.terrain = measuredTerrain();
+    world.landmarks.push(
+      { id: "rotunda", name: "Rotunda", position: [0, -100], radius: 20, category: "core", description: "" },
+      { id: "old-cabell-hall", name: "Old Cabell Hall", position: [0, 100], radius: 20, category: "core", description: "" },
+    );
+    world.lines.push({ id: "central-path", points: [[-7, 0], [7, 0]], kind: "path", width: 2.4 });
+
+    const materials = createWorldMaterials();
+    const chunks = new ChunkBuilder(128);
+    const terrain = buildTerrain(world, chunks, materials);
+    const built = chunks.build({ solid: materials.solid, water: materials.water, window: materials.window });
+    const sampler = createTerrainSampler(world.terrain);
+    const triangles = geometryTriangles(built.group);
+    const bedTriangles = trianglesAtLift(triangles, sampler, 0.063);
+    const topTriangles = trianglesAtLift(triangles, sampler, 0.078);
+    const overlap = overlapSamples(
+      bedTriangles,
+      topTriangles,
+      -6.5,
+      6.5,
+      -1.34,
+      1.34,
+      0.1,
+      0.025,
+      (_x, z) => Math.abs(Math.abs(z) - 1.2) < 0.03,
+    );
+
+    expect(bedTriangles.length).toBeGreaterThan(0);
+    expect(topTriangles.length).toBeGreaterThan(0);
+    expect(overlap.samples).toBeGreaterThan(1000);
+    expect(overlap.lower).toBeGreaterThan(100);
+    expect(overlap.upper).toBeGreaterThan(500);
+    expect(overlap.overlap).toBe(0);
+    expectTerrainClearance(bedTriangles, sampler);
+
+    built.group.traverse((object) => {
+      if (object instanceof THREE.Mesh) object.geometry.dispose();
+    });
+    terrain.group.traverse((object) => {
+      if (object instanceof THREE.Mesh || object instanceof THREE.InstancedMesh) object.geometry.dispose();
+    });
+    materials.dispose();
+  });
+
+  it("keeps measured path edge bands disjoint outside the Lawn axis", () => {
+    const world = emptyWorldSnapshot();
+    world.bounds = { minX: -30, minZ: -30, maxX: 30, maxZ: 30 };
+    world.terrain = measuredTerrain();
+    world.lines.push({ id: "newcomb-style-path", points: [[-7, 0], [7, 0]], kind: "path", width: 2.4 });
+
+    const materials = createWorldMaterials();
+    const chunks = new ChunkBuilder(128);
+    const terrain = buildTerrain(world, chunks, materials);
+    const built = chunks.build({ solid: materials.solid, water: materials.water, window: materials.window });
+    const sampler = createTerrainSampler(world.terrain);
+    const triangles = geometryTriangles(built.group);
+    const bedTriangles = trianglesAtLift(triangles, sampler, 0.063);
+    const topTriangles = trianglesAtLift(triangles, sampler, 0.078);
+    const overlap = overlapSamples(
+      bedTriangles,
+      topTriangles,
+      -6.5,
+      6.5,
+      -1.34,
+      1.34,
+      0.1,
+      0.025,
+      (_x, z) => Math.abs(Math.abs(z) - 1.2) < 0.03,
+    );
+
+    expect(bedTriangles.length).toBeGreaterThan(0);
+    expect(topTriangles.length).toBeGreaterThan(0);
+    expect(overlap.overlap).toBe(0);
+    expectTerrainClearance(bedTriangles, sampler);
+    expectTerrainClearance(topTriangles, sampler);
+
+    built.group.traverse((object) => {
+      if (object instanceof THREE.Mesh) object.geometry.dispose();
+    });
+    terrain.group.traverse((object) => {
+      if (object instanceof THREE.Mesh || object instanceof THREE.InstancedMesh) object.geometry.dispose();
+    });
+    materials.dispose();
+  });
+
+  it("keeps plaza caps and perimeter bands horizontally disjoint at sampled edges", () => {
+    const world = emptyWorldSnapshot();
+    world.bounds = { minX: -30, minZ: -30, maxX: 30, maxZ: 30 };
+    world.terrain = measuredTerrain();
+    world.landmarks.push(
+      { id: "rotunda", name: "Rotunda", position: [0, -100], radius: 20, category: "core", description: "" },
+      { id: "old-cabell-hall", name: "Old Cabell Hall", position: [0, 100], radius: 20, category: "core", description: "" },
+    );
+    world.areas.push({
+      id: "edged-plaza",
+      kind: "plaza",
+      outline: [[-8, -8], [8, -8], [8, 8], [-8, 8]],
+    });
+
+    const materials = createWorldMaterials();
+    const chunks = new ChunkBuilder(128);
+    const terrain = buildTerrain(world, chunks, materials, undefined, { plazaPaving: false });
+    const built = chunks.build({ solid: materials.solid, water: materials.water, window: materials.window });
+    const sampler = createTerrainSampler(world.terrain);
+    const triangles = geometryTriangles(built.group);
+    const capTriangles = trianglesAtLift(triangles, sampler, 0.042);
+    const bandTriangles = trianglesAtLift(triangles, sampler, 0.06);
+    const overlap = overlapSamples(
+      capTriangles,
+      bandTriangles,
+      -8.24,
+      8.24,
+      -8.24,
+      8.24,
+      0.08,
+      0.08,
+      (x, z) => {
+        const inside = Math.abs(x) <= 8 && Math.abs(z) <= 8;
+        const distance = inside
+          ? Math.min(8 - Math.abs(x), 8 - Math.abs(z))
+          : Math.hypot(Math.max(Math.abs(x) - 8, 0), Math.max(Math.abs(z) - 8, 0));
+        return distance < 0.025 || distance > 0.18;
+      },
+    );
+
+    expect(capTriangles.length).toBeGreaterThan(0);
+    expect(bandTriangles.length).toBeGreaterThan(0);
+    expect(overlap.samples).toBeGreaterThan(1000);
+    expect(overlap.lower).toBeGreaterThan(100);
+    expect(overlap.upper).toBeGreaterThan(100);
+    expect(overlap.overlap).toBe(0);
+    expectTerrainClearance(bandTriangles, sampler);
 
     built.group.traverse((object) => {
       if (object instanceof THREE.Mesh) object.geometry.dispose();

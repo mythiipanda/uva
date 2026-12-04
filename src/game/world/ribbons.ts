@@ -1,6 +1,6 @@
 import type { Vec2 } from "@/types/world";
 import { colorRGB, pushQuad, type GeometrySink, type SinkResolver } from "../render/merge";
-import { valueNoise2 } from "./geo";
+import { signedArea, valueNoise2 } from "./geo";
 import { pushTerrainConformingHorizontalTriangle, type TerrainConformance } from "./terrain-conformance";
 
 interface SegmentFrame {
@@ -176,6 +176,15 @@ export function pushFlatRibbon(
   pushFlatRibbonTo(points, width, y, hex, () => sink);
 }
 
+function createRibbonTint(tintSeed: number, tintScale: number): ((x: number, z: number) => number) | undefined {
+  if (tintSeed === 0) return undefined;
+  return (x: number, z: number) => {
+    const broad = valueNoise2(x * 0.018 + tintSeed * 0.013, z * 0.018 - tintSeed * 0.007);
+    const close = valueNoise2(x * 0.065 - tintSeed * 0.017, z * 0.065 + tintSeed * 0.011);
+    return tintScale * (1 + (broad - 0.5) * 0.052 + (close - 0.5) * 0.022);
+  };
+}
+
 export function pushFlatRibbonTo(
   points: readonly Vec2[],
   width: number,
@@ -193,13 +202,7 @@ export function pushFlatRibbonTo(
   const frames = segmentFrames(line);
   if (frames.length !== line.length - 1) return;
   const vertices = ribbonVertices(line, half, frames);
-  const tint = tintSeed === 0
-    ? undefined
-    : (x: number, z: number) => {
-      const broad = valueNoise2(x * 0.018 + tintSeed * 0.013, z * 0.018 - tintSeed * 0.007);
-      const close = valueNoise2(x * 0.065 - tintSeed * 0.017, z * 0.065 + tintSeed * 0.011);
-      return tintScale * (1 + (broad - 0.5) * 0.052 + (close - 0.5) * 0.022);
-    };
+  const tint = createRibbonTint(tintSeed, tintScale);
   const leftTints = new Array<number>(vertices.length).fill(1);
   const rightTints = new Array<number>(vertices.length).fill(1);
   if (tint) {
@@ -228,6 +231,135 @@ export function pushFlatRibbonTo(
       leftTints[i + 1]!,
       rightTints[i + 1]!,
       rightTints[i]!,
+      terrainConformance,
+    );
+  }
+}
+
+export function pushFlatRibbonSideBandsTo(
+  points: readonly Vec2[],
+  innerHalfWidth: number,
+  outerHalfWidth: number,
+  y: number,
+  hex: number,
+  sinkFor: SinkResolver,
+  tintSeed = 0,
+  tintScale = 1,
+  terrainConformance?: TerrainConformance,
+): void {
+  const line = cleanPolyline(points);
+  if (line.length < 2 || innerHalfWidth < 0 || outerHalfWidth <= innerHalfWidth) return;
+  const [r, g, b] = colorRGB(hex);
+  const frames = segmentFrames(line);
+  if (frames.length !== line.length - 1) return;
+  const inner = ribbonVertices(line, innerHalfWidth, frames);
+  const outer = ribbonVertices(line, outerHalfWidth, frames);
+  const tint = createRibbonTint(tintSeed, tintScale);
+  const tintAt = (x: number, z: number): number => tint?.(x, z) ?? 1;
+
+  for (let i = 0; i < line.length - 1; i += 1) {
+    const next = i + 1;
+    const ia = inner[i]!;
+    const ic = inner[next]!;
+    const oa = outer[i]!;
+    const oc = outer[next]!;
+    const sink = sinkFor((line[i]![0] + line[next]![0]) / 2, (line[i]![1] + line[next]![1]) / 2);
+    pushHorizontalQuad(
+      sink,
+      ia.leftX, ia.leftZ,
+      ic.leftX, ic.leftZ,
+      oc.leftX, oc.leftZ,
+      oa.leftX, oa.leftZ,
+      y,
+      r, g, b,
+      tintAt(ia.leftX, ia.leftZ),
+      tintAt(ic.leftX, ic.leftZ),
+      tintAt(oc.leftX, oc.leftZ),
+      tintAt(oa.leftX, oa.leftZ),
+      terrainConformance,
+    );
+    pushHorizontalQuad(
+      sink,
+      oa.rightX, oa.rightZ,
+      oc.rightX, oc.rightZ,
+      ic.rightX, ic.rightZ,
+      ia.rightX, ia.rightZ,
+      y,
+      r, g, b,
+      tintAt(oa.rightX, oa.rightZ),
+      tintAt(oc.rightX, oc.rightZ),
+      tintAt(ic.rightX, ic.rightZ),
+      tintAt(ia.rightX, ia.rightZ),
+      terrainConformance,
+    );
+  }
+}
+
+export function pushClosedPerimeterBandTo(
+  points: readonly Vec2[],
+  width: number,
+  y: number,
+  hex: number,
+  sinkFor: SinkResolver,
+  tintSeed = 0,
+  tintScale = 1,
+  terrainConformance?: TerrainConformance,
+): void {
+  const line = cleanPolyline(points);
+  if (line.length >= 2) {
+    const first = line[0]!;
+    const last = line[line.length - 1]!;
+    if (Math.hypot(first[0] - last[0], first[1] - last[1]) <= 1e-7) line.pop();
+  }
+  if (line.length < 3 || width <= 0) return;
+
+  const frames: SegmentFrame[] = [];
+  for (let i = 0; i < line.length; i += 1) {
+    const a = line[i]!;
+    const b = line[(i + 1) % line.length]!;
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const length = Math.hypot(dx, dz);
+    if (length < 1e-7) return;
+    frames.push({ dx: dx / length, dz: dz / length, nx: dz / length, nz: -dx / length, length });
+  }
+
+  const outsideSide = signedArea(line) >= 0 ? 1 : -1;
+  const [r, g, b] = colorRGB(hex);
+  const tint = createRibbonTint(tintSeed, tintScale);
+  const outer: Array<[number, number]> = [];
+  const innerTints = new Array<number>(line.length).fill(1);
+  const outerTints = new Array<number>(line.length).fill(1);
+  for (let i = 0; i < line.length; i += 1) {
+    const point = line[i]!;
+    const before = frames[(i + line.length - 1) % line.length]!;
+    const after = frames[i]!;
+    const [outerX, outerZ] = joinedOffset(point[0], point[1], before, after, outsideSide, width);
+    outer.push([outerX, outerZ]);
+    if (tint) {
+      innerTints[i] = tint(point[0], point[1]);
+      outerTints[i] = tint(outerX, outerZ);
+    }
+  }
+
+  for (let i = 0; i < line.length; i += 1) {
+    const next = (i + 1) % line.length;
+    const a = line[i]!;
+    const c = line[next]!;
+    const ao = outer[i]!;
+    const co = outer[next]!;
+    pushHorizontalQuad(
+      sinkFor((a[0] + c[0] + ao[0] + co[0]) / 4, (a[1] + c[1] + ao[1] + co[1]) / 4),
+      a[0], a[1],
+      c[0], c[1],
+      co[0], co[1],
+      ao[0], ao[1],
+      y,
+      r, g, b,
+      innerTints[i]!,
+      innerTints[next]!,
+      outerTints[next]!,
+      outerTints[i]!,
       terrainConformance,
     );
   }

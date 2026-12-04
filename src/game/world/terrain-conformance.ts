@@ -51,7 +51,7 @@ interface SplitLine {
 const DEFAULT_MINIMUM_CLEARANCE = 0.018;
 const DEFAULT_MINIMUM_TOLERANCE = 0.012;
 const DEFAULT_MAXIMUM_TOLERANCE = 0.072;
-const DEFAULT_MAX_DEPTH = 32;
+const DEFAULT_MAX_DEPTH = 256;
 const POINT_EPSILON = 1e-7;
 
 export function createTerrainConformance(
@@ -196,19 +196,29 @@ function triangleLatticeCandidates(
   c: ConformanceVertex,
   lattice: LatticeSpec,
 ): Array<[number, number]> {
-  const minX = Math.min(a.x, b.x, c.x);
   const minZ = Math.min(a.z, b.z, c.z);
-  const maxX = Math.max(a.x, b.x, c.x);
   const maxZ = Math.max(a.z, b.z, c.z);
   const candidates: Array<[number, number]> = [];
-  const firstX = Math.floor((minX - lattice.originX) / lattice.cellSize) - 1;
-  const lastX = Math.ceil((maxX - lattice.originX) / lattice.cellSize) + 1;
   const firstZ = Math.floor((minZ - lattice.originZ) / lattice.cellSize) - 1;
   const lastZ = Math.ceil((maxZ - lattice.originZ) / lattice.cellSize) + 1;
+  const edges: Array<[ConformanceVertex, ConformanceVertex]> = [[a, b], [b, c], [c, a]];
   for (let gz = firstZ; gz <= lastZ; gz += 1) {
+    const z = lattice.originZ + gz * lattice.cellSize;
+    if (z < minZ - POINT_EPSILON || z > maxZ + POINT_EPSILON) continue;
+    const rowXs: number[] = [];
+    for (const [p, q] of edges) {
+      const dz = q.z - p.z;
+      if (Math.abs(dz) < 1e-10) continue;
+      const t = (z - p.z) / dz;
+      if (t >= -POINT_EPSILON && t <= 1 + POINT_EPSILON) rowXs.push(p.x + (q.x - p.x) * t);
+    }
+    if (rowXs.length === 0) continue;
+    const rowMinX = Math.min(...rowXs);
+    const rowMaxX = Math.max(...rowXs);
+    const firstX = Math.ceil((rowMinX - lattice.originX) / lattice.cellSize - POINT_EPSILON);
+    const lastX = Math.floor((rowMaxX - lattice.originX) / lattice.cellSize + POINT_EPSILON);
     for (let gx = firstX; gx <= lastX; gx += 1) {
       const x = lattice.originX + gx * lattice.cellSize;
-      const z = lattice.originZ + gz * lattice.cellSize;
       if (pointInsideTriangle(x, z, a, b, c)) candidates.push([x, z]);
     }
   }

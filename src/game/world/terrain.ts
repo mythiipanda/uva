@@ -41,7 +41,7 @@ import {
 } from "./hardscape";
 import { axisCoords, axisPoint, lawnAxis, type LawnAxis } from "./lawn";
 import { buildLawnSection, sampleLongitudinalCenterline } from "./lawn-section";
-import { pushDashedRibbonTo, pushFlatRibbonTo, pushWallStripTo } from "./ribbons";
+import { pushClosedPerimeterBandTo, pushDashedRibbonTo, pushFlatRibbonSideBandsTo, pushFlatRibbonTo, pushWallStripTo } from "./ribbons";
 import { collectMeasuredStairRuns, pushMeasuredStairRun } from "./steps";
 import { collectStructuredCrossings, pushStructuredCrossing } from "./structured-crossings";
 import { createBlendedInnerGrid, createTerrainSampler, type TerrainSampler } from "./terrain-sampler";
@@ -228,8 +228,17 @@ function ringArea(ring: readonly Vec2[]): number {
   return Math.abs(area) / 2;
 }
 
-function usesHeightfieldCoverColor(area: WorldArea, enabled: boolean, designedAreaId: string | null): boolean {
-  return enabled && area.id !== designedAreaId && (area.kind === "grass" || area.kind === "wood") && ringArea(area.outline) >= 500;
+function insideHighResolutionTerrain(area: WorldArea, terrain: TerrainSampler): boolean {
+  const inner = terrain.terrain?.inner;
+  if (!inner || inner.cellSize <= 0) return false;
+  const maximumCell = inner.cellSize * 1.01;
+  const rings = [area.outline, ...(area.holes ?? [])];
+  return rings.every((ring) => ring.every((point) => terrain.cellSizeAt(point[0], point[1]) <= maximumCell));
+}
+
+function usesHeightfieldCoverColor(area: WorldArea, enabled: boolean, designedAreaId: string | null, terrain: TerrainSampler): boolean {
+  if (!enabled || area.id === designedAreaId || (area.kind !== "grass" && area.kind !== "wood")) return false;
+  return ringArea(area.outline) >= 500 || insideHighResolutionTerrain(area, terrain);
 }
 
 function pushShadedPolygonCapTo(
@@ -465,6 +474,15 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     const c = axisCoords(axis, cx, cz);
     return c.t > -85 && c.t < axis.length + 145 && Math.abs(c.l) < 142;
   };
+  const highResolutionCell = terrain.terrain?.inner?.cellSize ?? 0;
+  const measuredCellCutoff = highResolutionCell > 0 ? highResolutionCell * 1.01 : 0;
+  const measuredHardscapeArea = (area: WorldArea): boolean => {
+    if (measuredCellCutoff <= 0) return false;
+    const [cx, cz] = polygonCentroid(area.outline);
+    return terrain.cellSizeAt(cx, cz) <= measuredCellCutoff;
+  };
+  const measuredHardscapeLine = (line: WorldLine): boolean =>
+    measuredCellCutoff > 0 && line.points.some((point) => terrain.cellSizeAt(point[0], point[1]) <= measuredCellCutoff);
   const lawnPanels = axis ? findLawnPanelLayout(world, axis) : null;
   const plazaMasks = collectSurfaceMasks(world.areas, "plaza");
   const colonnadeSpots: [number, number][] = [];
@@ -482,7 +500,8 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     const holes = area.holes?.map((hole) => simplifyRing(hole, 0.4));
     const designedLawn = lawnPanels?.areaId === area.id;
     const centralArea = centralGroundsArea(area);
-    if (!usesHeightfieldCoverColor(area, heightfield !== null, lawnPanels?.areaId ?? null)) {
+    const measuredArea = measuredHardscapeArea(area);
+    if (!usesHeightfieldCoverColor(area, heightfield !== null, lawnPanels?.areaId ?? null, terrain)) {
       pushShadedPolygonCapTo(
         outline,
         holes,
@@ -492,15 +511,17 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
         areaTint(area, designedLawn ? lawnPanels : null, outline, holes),
         designedLawn ? 3.8 : capDetailSize(area.kind),
         designedLawn ? 9 : 7,
-        (area.kind === "plaza" || area.kind === "parking" || area.kind === "construction") && centralArea ? terrainConformance : undefined,
+        (area.kind === "plaza" ? measuredArea : (area.kind === "parking" || area.kind === "construction") && centralArea) ? terrainConformance : undefined,
       );
     }
     if (area.kind === "water") {
       const shoreline = densifyPolyline([...outline, outline[0]!], terrain);
       pushFlatRibbonTo(shoreline, 0.34, SURFACE_Y.shore, WATER_SHORE, solidSink, (hashString(area.id) % 389) + 1);
     } else if (area.kind === "plaza") {
-      const perimeter = densifyPolyline([...outline, outline[0]!], terrain);
-      pushFlatRibbonTo(perimeter, 0.24, y + 0.018, PATH_EDGE, solidSink, (hashString(area.id) % 457) + 1, 1, centralArea ? terrainConformance : undefined);
+      const perimeter = measuredArea
+        ? [...outline, outline[0]!].map((point) => [point[0], point[1]] as [number, number])
+        : densifyPolyline([...outline, outline[0]!], terrain);
+      pushClosedPerimeterBandTo(perimeter, 0.24, y + 0.018, PATH_EDGE, solidSink, (hashString(area.id) % 457) + 1, 1, measuredArea ? terrainConformance : undefined);
       if (options.plazaPaving !== false && centralArea && ringArea(outline) >= 24) {
         pushPlazaPavingJointsTo(outline, holes ?? [], y + PLAZA_PAVING_JOINT_LIFT, solidSink, terrainConformance);
       }
@@ -535,7 +556,8 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
       continue;
     }
     const centralEdge = centralGroundsLine(line);
-    const edgePoints = centralEdge ? densifyPolyline(simplified, terrain, 20, 0.14) : [];
+    const measuredLine = measuredHardscapeLine(line);
+    const edgePoints = measuredLine ? simplified.map((point) => [point[0], point[1]] as [number, number]) : [];
     if (line.kind === "road") {
       const named = line.nameIndex !== undefined;
       const curb = named && line.width >= 8;
@@ -569,16 +591,24 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     const edgeColor = pathEdgeColor(line, centralLawn === true);
     const constructedPath = usesConstructedPathEdge(line);
     const jointSpec = centralEdge ? pathSurfaceJointSpec(line) : null;
+    const bedWidth = line.width + (centralLawn ? 0.3 : 0.34);
+    const edgeConformance = measuredLine ? terrainConformance : undefined;
     if (centralEdge && !constructedPath) {
       for (const run of edgeRuns) {
-        pushFlatRibbonTo(run, line.width + 0.56, SURFACE_Y.pathBlend, PATH_BLEND, solidSink, tintSeed + 13, 0.85);
+        const innerHalfWidth = line.width >= 1.8 ? bedWidth / 2 : line.width / 2;
+        pushFlatRibbonSideBandsTo(run, innerHalfWidth, (line.width + 0.56) / 2, SURFACE_Y.pathBlend, PATH_BLEND, solidSink, tintSeed + 13, 0.85, edgeConformance);
       }
     }
-    for (const run of runs) {
+    const surfaceRuns = measuredLine ? edgeRuns : runs;
+    for (const run of surfaceRuns) {
       if (line.width >= 1.8) {
-        pushFlatRibbonTo(run, line.width + (centralLawn ? 0.3 : 0.34), SURFACE_Y.pathBed, edgeColor, solidSink, tintSeed + 17);
+        if (measuredLine) {
+          pushFlatRibbonSideBandsTo(run, line.width / 2, bedWidth / 2, SURFACE_Y.pathBed, edgeColor, solidSink, tintSeed + 17, 1, edgeConformance);
+        } else {
+          pushFlatRibbonTo(run, bedWidth, SURFACE_Y.pathBed, edgeColor, solidSink, tintSeed + 17);
+        }
       }
-      pushFlatRibbonTo(run, line.width, SURFACE_Y.path, surfaceColor, solidSink, tintSeed, 1, centralEdge ? terrainConformance : undefined);
+      pushFlatRibbonTo(run, line.width, SURFACE_Y.path, surfaceColor, solidSink, tintSeed, 1, edgeConformance);
       if (jointSpec) {
         pushPathSurfaceJointsTo(run, line.width, jointSpec, solidSink, terrainConformance);
       }
