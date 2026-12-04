@@ -3,12 +3,13 @@ import worldJson from "../public/data/world.json";
 import { createCollisionSystem } from "../src/game/world/collision";
 import { createTeleportPlanner } from "../src/game/world/teleport";
 import { createViewOccluderIndex, MATERIAL_CENTRAL_VIEW_SEVERITY } from "../src/game/world/teleport-sightlines";
-import { pointInPolygon, polygonDistance } from "../src/game/world/geo";
+import { closestPointOnSegment, pointInPolygon, polygonDistance } from "../src/game/world/geo";
 import { lawnAxis, pavilionSpecs } from "../src/game/world/lawn";
 import { ATHLETIC_FRONTAGE_HINTS } from "../src/game/world/landmarks/athletic";
 import { BETA_BRIDGE_ROAD_CENTER_OFFSET, betaBridgeWorldToLocal, createBetaBridgeLayout } from "../src/game/world/landmarks/beta-bridge-layout";
 import { shannonFrontDirection } from "../src/game/world/shannon-orientation";
 import { createTerrainSampler, measureTerrainPad } from "../src/game/world/terrain-sampler";
+import { measureArrivalTerrainStability, STEEPEST_REASONABLE_ARRIVAL_SLOPE } from "../src/game/world/teleport-terrain";
 import { entranceCirculationScore } from "../src/game/world/entrance-evidence";
 import { DEFAULT_TUNING } from "../src/game/player/movement";
 import type { Vec2, WorldSnapshot } from "../src/types/world";
@@ -220,7 +221,7 @@ describe("teleport planner", () => {
     }
   });
 
-  it("keeps Newcomb's facade approach out of central trunk sightlines", () => {
+  it("keeps Newcomb's facade approach on circulation and out of central trunk sightlines", () => {
     const collision = createCollisionSystem(world);
     const planner = createTeleportPlanner(world, collision);
     const destination = planner.destinationFor("newcomb-hall", 0);
@@ -236,7 +237,7 @@ describe("teleport planner", () => {
     const facadeClearance = polygonDistance(destination.x, destination.z, building.footprint, building.holes ?? []);
     expect(facadeClearance).toBeGreaterThanOrEqual(20);
     expect(facadeClearance).toBeLessThanOrEqual(45);
-    expect(world.areas.some((area) => area.kind === "plaza" && pointInPolygon(destination.x, destination.z, area.outline))).toBe(true);
+    expect(nearestWalkwayDistance(destination.x, destination.z), "circulation distance").toBeLessThanOrEqual(1);
   });
 
   it("faces the arrival back toward the destination", () => {
@@ -423,6 +424,28 @@ describe("teleport planner", () => {
     expect(polygonDistance(destination.x, destination.z, videoBoard.footprint, videoBoard.holes ?? [])).toBeGreaterThan(40);
   });
 
+  it("does not accept a steep open-space center as a direct arrival", () => {
+    const synthetic = slopedTeleportWorld((x, z) => Math.max(0, 10 - Math.hypot(x, z)) * 0.18);
+    synthetic.landmarks.push({
+      id: "cone-green",
+      name: "Cone Green",
+      position: [0, 0],
+      radius: 20,
+      category: "memorial",
+      description: "Synthetic steep center test",
+    });
+    const collision = createCollisionSystem(synthetic);
+    const planner = createTeleportPlanner(synthetic, collision);
+    const terrain = createTerrainSampler(synthetic.terrain);
+    const destination = planner.destinationFor("cone-green", 0);
+
+    expect(destination).not.toBeNull();
+    if (!destination) return;
+    expect(measureArrivalTerrainStability(terrain, 0, 0).maxSlope).toBeGreaterThan(STEEPEST_REASONABLE_ARRIVAL_SLOPE);
+    expect(Math.hypot(destination.x, destination.z)).toBeGreaterThan(0.5);
+    expect(measureArrivalTerrainStability(terrain, destination.x, destination.z).maxSlope).toBeLessThan(STEEPEST_REASONABLE_ARRIVAL_SLOPE);
+  });
+
   it("resolves arrivals on sloped terrain around elevated building pads and skirts", () => {
     const synthetic = slopedTeleportWorld();
     synthetic.buildings.push({
@@ -558,6 +581,20 @@ function nearestForwardMassingAngleDegrees(x: number, z: number, aimX: number, a
 
 function angularDifferenceDegrees(a: number, b: number): number {
   return Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) * 180 / Math.PI;
+}
+
+function nearestWalkwayDistance(x: number, z: number): number {
+  let distance = Infinity;
+  for (const line of world.lines) {
+    if (line.kind !== "road" && line.kind !== "path") continue;
+    for (let index = 0; index < line.points.length - 1; index += 1) {
+      const a = line.points[index]!;
+      const b = line.points[index + 1]!;
+      const closest = closestPointOnSegment(x, z, a[0], a[1], b[0], b[1]);
+      distance = Math.min(distance, Math.max(0, Math.sqrt(closest.d2) - line.width / 2));
+    }
+  }
+  return distance;
 }
 
 function isWater(snapshot: WorldSnapshot, x: number, z: number): boolean {

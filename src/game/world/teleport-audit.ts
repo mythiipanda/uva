@@ -7,6 +7,7 @@ import { measureArrivalFraming, type ArrivalFramingMetrics } from "./teleport-fr
 import { createTeleportMassingVolumes, teleportMassingVolumesForLandmark } from "./teleport-massing";
 import { createViewOccluderIndex, MATERIAL_CENTRAL_VIEW_SEVERITY, type CentralViewOccluder } from "./teleport-sightlines";
 import { createTerrainSampler } from "./terrain-sampler";
+import { measureArrivalTerrainStability, MAXIMUM_SAFE_ARRIVAL_TERRAIN_SLOPE } from "./teleport-terrain";
 
 export interface TeleportAuditResult {
   landmarkId: string;
@@ -19,6 +20,13 @@ export interface TeleportAuditResult {
   walkwayKind: "road" | "path" | null;
   areaKinds: string[];
   yawErrorDegrees: number;
+  yawAimErrorDegrees: number;
+  aimDistance: number;
+  terrainMaxSlope: number;
+  terrainMeanSlope: number;
+  terrainRelief: number;
+  targetMassingClearance: number;
+  targetMassingIds: string[];
   framing: ArrivalFramingMetrics | null;
   centralViewOccluders: CentralViewOccluder[];
   centralViewMaxSeverity: number;
@@ -35,6 +43,7 @@ export interface TeleportAuditViolation {
     | "water"
     | "massing-intrusion"
     | "excessive-offset"
+    | "steep-terrain"
     | "central-view-occluder";
   detail: string;
 }
@@ -173,7 +182,21 @@ export function auditTeleportDestinations(world: WorldSnapshot): TeleportAuditRe
       .filter((area) => !(area.holes ?? []).some((hole) => pointInPolygon(destination.x, destination.z, hole)))
       .map((area) => area.kind);
     const centroidAngle = Math.atan2(destination.targetZ - destination.z, destination.targetX - destination.x);
+    const aimAngle = Math.atan2(destination.aimZ - destination.z, destination.aimX - destination.x);
     const lookAngle = Math.atan2(-Math.cos(destination.yaw), -Math.sin(destination.yaw));
+    const aimDistance = Math.hypot(destination.aimX - destination.x, destination.aimZ - destination.z);
+    const terrainStability = measureArrivalTerrainStability(terrain, destination.x, destination.z);
+    if (terrainStability.maxSlope > MAXIMUM_SAFE_ARRIVAL_TERRAIN_SLOPE) {
+      violations.push({
+        landmarkId: landmark.id,
+        code: "steep-terrain",
+        detail: `local terrain slope ${(terrainStability.maxSlope * 100).toFixed(1)}% exceeds ${(MAXIMUM_SAFE_ARRIVAL_TERRAIN_SLOPE * 100).toFixed(0)}%`,
+      });
+    }
+    const targetMassing = teleportMassingVolumesForLandmark(massingVolumes, landmark.id);
+    const targetMassingClearance = targetMassing.length === 0
+      ? Infinity
+      : Math.min(...targetMassing.map((volume) => polygonDistance(destination.x, destination.z, volume.points, volume.holes)));
     const sightline = viewOccluders.assessSightline(destination.x, destination.z, destination.aimX, destination.aimZ);
     const framing = measureArrivalFraming(
       destination.x,
@@ -181,7 +204,7 @@ export function auditTeleportDestinations(world: WorldSnapshot): TeleportAuditRe
       destination.groundY,
       destination.aimX,
       destination.aimZ,
-      teleportMassingVolumesForLandmark(massingVolumes, landmark.id),
+      targetMassing,
     );
     if (sightline.maxSeverity >= MATERIAL_CENTRAL_VIEW_SEVERITY) {
       violations.push({
@@ -205,6 +228,13 @@ export function auditTeleportDestinations(world: WorldSnapshot): TeleportAuditRe
       walkwayKind: walkway.kind,
       areaKinds,
       yawErrorDegrees: angularDifferenceDegrees(lookAngle, centroidAngle),
+      yawAimErrorDegrees: aimDistance < 1 ? 0 : angularDifferenceDegrees(lookAngle, aimAngle),
+      aimDistance,
+      terrainMaxSlope: terrainStability.maxSlope,
+      terrainMeanSlope: terrainStability.meanSlope,
+      terrainRelief: terrainStability.relief,
+      targetMassingClearance,
+      targetMassingIds: targetMassing.map((volume) => volume.id),
       framing,
       centralViewOccluders: sightline.occluders,
       centralViewMaxSeverity: sightline.maxSeverity,

@@ -8,6 +8,11 @@ import {
   ARRIVAL_COMPOSITION_TOP_ELEVATION_DEGREES,
 } from "../src/game/world/teleport-framing";
 import { MATERIAL_CENTRAL_VIEW_SEVERITY } from "../src/game/world/teleport-sightlines";
+import {
+  MAXIMUM_SAFE_ARRIVAL_TERRAIN_SLOPE,
+  STEEPEST_REASONABLE_ARRIVAL_RELIEF,
+  STEEPEST_REASONABLE_ARRIVAL_SLOPE,
+} from "../src/game/world/teleport-terrain";
 
 function angularDifferenceDegrees(a: number, b: number): number {
   return Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) * 180 / Math.PI;
@@ -31,6 +36,42 @@ describe("production teleport destination audit", () => {
     }
   });
 
+  it("keeps every arrival off steep or implausibly discontinuous terrain", () => {
+    const steepest = report.results.reduce((maximum, result) => Math.max(maximum, result.terrainMaxSlope), 0);
+    const steepCount = report.results.filter((result) => result.terrainMaxSlope >= STEEPEST_REASONABLE_ARRIVAL_SLOPE).length;
+    expect(steepest).toBeLessThanOrEqual(MAXIMUM_SAFE_ARRIVAL_TERRAIN_SLOPE);
+    expect(steepCount).toBe(0);
+    expect(steepest).toBeLessThan(STEEPEST_REASONABLE_ARRIVAL_SLOPE);
+    for (const result of report.results) {
+      expect(result.terrainMaxSlope, `${result.landmarkId}: ${(result.terrainMaxSlope * 100).toFixed(1)}%`).toBeLessThan(STEEPEST_REASONABLE_ARRIVAL_SLOPE);
+      expect(result.terrainRelief, result.landmarkId).toBeLessThan(STEEPEST_REASONABLE_ARRIVAL_RELIEF);
+    }
+  });
+
+  it("keeps massed-landmark arrivals outside close facade overlap and aims yaw at the computed aim point", () => {
+    for (const result of report.results) {
+      if (result.targetMassingIds.length > 0) {
+        expect(
+          result.targetMassingClearance,
+          `${result.landmarkId}: ${result.targetMassingIds.join("|")}@${result.targetMassingClearance.toFixed(2)}`,
+        ).toBeGreaterThanOrEqual(5);
+      }
+      if (result.aimDistance >= 1) {
+        expect(result.yawAimErrorDegrees, result.landmarkId).toBeLessThanOrEqual(0.5);
+      }
+    }
+  });
+
+  it("keeps terrain-refined Lawn facade arrivals both stable and circulation-adjacent", () => {
+    const result = report.results.find((item) => item.landmarkId === "pavilion-viii");
+    expect(result).toBeDefined();
+    if (!result) return;
+    expect(result.terrainMaxSlope).toBeLessThan(STEEPEST_REASONABLE_ARRIVAL_SLOPE);
+    expect(result.walkwayDistance).toBeLessThanOrEqual(1);
+    expect(result.massingClearance).toBeGreaterThanOrEqual(0.75);
+    expect(result.targetMassingClearance).toBeGreaterThanOrEqual(25);
+  });
+
   it("measures central-view occluders instead of accepting them in first arrival compositions", () => {
     for (const result of report.results) {
       expect(
@@ -48,6 +89,16 @@ describe("production teleport destination audit", () => {
       if (!result?.framing) continue;
       expect(result.framing.topElevationDegrees, landmarkId).toBeLessThan(ARRIVAL_COMPOSITION_TOP_ELEVATION_DEGREES);
       expect(result.framing.horizontalSpreadDegrees, landmarkId).toBeLessThan(ARRIVAL_COMPOSITION_HORIZONTAL_SPREAD_DEGREES);
+    }
+  });
+
+  it("keeps every massed-landmark arrival inside the reference horizontal composition", () => {
+    for (const result of report.results) {
+      if (!result.framing) continue;
+      expect(
+        result.framing.horizontalSpreadDegrees,
+        `${result.landmarkId}: ${result.framing.horizontalSpreadDegrees.toFixed(1)}deg via ${result.framing.widthShapeId}`,
+      ).toBeLessThan(ARRIVAL_COMPOSITION_HORIZONTAL_SPREAD_DEGREES);
     }
   });
 
