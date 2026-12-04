@@ -557,7 +557,11 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     }
     const centralEdge = centralGroundsLine(line);
     const measuredLine = measuredHardscapeLine(line);
-    const edgePoints = measuredLine ? simplified.map((point) => [point[0], point[1]] as [number, number]) : [];
+    const edgePoints = measuredLine
+      ? simplified.map((point) => [point[0], point[1]] as [number, number])
+      : centralEdge
+        ? densifyPolyline(simplified, terrain, 20, 0.14)
+        : [];
     if (line.kind === "road") {
       const named = line.nameIndex !== undefined;
       const curb = named && line.width >= 8;
