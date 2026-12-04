@@ -1,9 +1,15 @@
-import { ChevronsUp, Hand } from "lucide-react";
+import { ChevronsUp, Hand, Zap } from "lucide-react";
 import { useCallback, useRef } from "react";
 import { computeJoystickVector } from "@/game/input";
 import { useCoarsePointer } from "@/hooks/use-media";
 import { useInterface } from "@/lib/context";
 import { useInterfaceStore } from "@/lib/store";
+import {
+  createTouchHoldHandlers,
+  createTouchInteractHandler,
+  createTouchJoystickOwner,
+  type TouchJoystickOwner,
+} from "@/ui/touch-control-utils";
 
 const RADIUS = 40;
 
@@ -22,7 +28,11 @@ export function TouchControls() {
 
   const baseRef = useRef<HTMLDivElement>(null);
   const knobRef = useRef<HTMLDivElement>(null);
-  const stickId = useRef<number | null>(null);
+  const stickOwnerRef = useRef<TouchJoystickOwner | null>(null);
+  if (stickOwnerRef.current === null) {
+    stickOwnerRef.current = createTouchJoystickOwner();
+  }
+  const stickOwner = stickOwnerRef.current;
   const stickVector = useRef({ x: 0, y: 0 });
 
   const moveKnob = useCallback((dx: number, dy: number) => {
@@ -33,7 +43,7 @@ export function TouchControls() {
 
   const onStickMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (stickId.current !== e.pointerId || !baseRef.current) return;
+      if (!stickOwner.owns(e.pointerId) || !baseRef.current) return;
       const rect = baseRef.current.getBoundingClientRect();
       let dx = e.clientX - (rect.left + rect.width / 2);
       let dy = e.clientY - (rect.top + rect.height / 2);
@@ -46,23 +56,22 @@ export function TouchControls() {
       computeJoystickVector(dx, dy, RADIUS, 0.12, stickVector.current);
       send({ type: "touch-move", x: stickVector.current.x, z: stickVector.current.y });
     },
-    [send, moveKnob],
+    [send, moveKnob, stickOwner],
   );
 
   const releaseStick = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (stickId.current !== e.pointerId) return;
-      stickId.current = null;
+      if (!stickOwner.release(e.pointerId)) return;
       moveKnob(0, 0);
       send({ type: "touch-move", x: 0, z: 0 });
     },
-    [send, moveKnob],
+    [send, moveKnob, stickOwner],
   );
 
   if (!coarse || phase !== "game" || overlay !== null) return null;
 
-  const hold = (button: "jump" | "interact" | "sprint", pressed: boolean) =>
-    send({ type: "touch-button", button, pressed });
+  const jumpHandlers = createTouchHoldHandlers(send, "jump");
+  const sprintHandlers = createTouchHoldHandlers(send, "sprint");
 
   return (
     <>
@@ -74,7 +83,7 @@ export function TouchControls() {
         className="pointer-events-auto absolute bottom-[calc(2rem+env(safe-area-inset-bottom,0px))] left-[calc(1.5rem+env(safe-area-inset-left,0px))] z-30 h-28 w-28 rounded-full border border-border bg-surface-hud backdrop-blur-sm"
         style={{ touchAction: "none" }}
         onPointerDown={(e) => {
-          stickId.current = e.pointerId;
+          if (!stickOwner.claim(e.pointerId)) return;
           e.currentTarget.setPointerCapture(e.pointerId);
           onStickMove(e);
         }}
@@ -96,24 +105,32 @@ export function TouchControls() {
           <button
             type="button"
             aria-label={prompt.label}
-            onPointerDown={() => send({ type: "interact" })}
+            onPointerDown={createTouchInteractHandler(send)}
             className="touch-ctl chip grid h-14 w-14 place-items-center rounded-full border-primary/60 text-primary"
           >
             <Hand className="h-5 w-5" aria-hidden="true" />
           </button>
         ) : null}
-        <button
-          type="button"
-          aria-label="Jump"
-          onPointerDown={() => hold("jump", true)}
-          onPointerUp={() => hold("jump", false)}
-          onPointerCancel={() => hold("jump", false)}
-          onPointerLeave={() => hold("jump", false)}
-          className="touch-ctl chip grid h-16 w-16 place-items-center rounded-full text-foreground"
-          style={{ touchAction: "none" }}
-        >
-          <ChevronsUp className="h-6 w-6" aria-hidden="true" />
-        </button>
+        <div className="flex flex-col items-center gap-3">
+          <button
+            type="button"
+            aria-label="Sprint"
+            {...sprintHandlers}
+            className="touch-ctl chip grid h-14 w-14 place-items-center rounded-full text-foreground"
+            style={{ touchAction: "none" }}
+          >
+            <Zap className="h-5 w-5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label="Jump"
+            {...jumpHandlers}
+            className="touch-ctl chip grid h-16 w-16 place-items-center rounded-full text-foreground"
+            style={{ touchAction: "none" }}
+          >
+            <ChevronsUp className="h-6 w-6" aria-hidden="true" />
+          </button>
+        </div>
       </div>
     </>
   );
