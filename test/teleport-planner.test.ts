@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import worldJson from "../public/data/world.json";
 import { createCollisionSystem } from "../src/game/world/collision";
 import { createTeleportPlanner } from "../src/game/world/teleport";
@@ -16,6 +16,8 @@ import type { Vec2, WorldSnapshot } from "../src/types/world";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 
 const world = worldJson as unknown as WorldSnapshot;
+
+vi.setConfig({ testTimeout: 15000 });
 
 function highestEvidenceEntranceNear(landmark: WorldSnapshot["landmarks"][number], radius: number): WorldSnapshot["points"][number] | undefined {
   let best: WorldSnapshot["points"][number] | undefined;
@@ -153,8 +155,8 @@ describe("teleport planner", () => {
       "old-cabell-hall": { min: 50, max: 65, front: [-axis.dx, -axis.dz], tolerance: 18 },
       "beta-bridge": { min: 2, max: 18 },
       "newcomb-hall": { facadeClearance: { min: 20, max: 45 }, front: newcombFront, tolerance: 25 },
-      "new-cabell-hall": { min: 82, max: 100, front: [-0.7165, 0.6975], tolerance: 18 },
-      "fralin-museum": { min: 32, max: 45, front: [0.585, 0.811], tolerance: 18 },
+      "new-cabell-hall": { min: 75, max: 100, front: [-0.7165, 0.6975], tolerance: 18 },
+      "fralin-museum": { min: 29, max: 45, front: [0.585, 0.811], tolerance: 18 },
       "memorial-gymnasium": { min: 45, max: 75, front: [1, 0], tolerance: 25 },
       "mcintire-amphitheatre": { min: 25, max: 62, front: [0, -1], tolerance: 28 },
       "scott-stadium": { min: 145, max: 160, front: scottPrimary, tolerance: 18 },

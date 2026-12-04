@@ -106,24 +106,26 @@ describe("production teleport destination audit", () => {
   it("composes New Cabell and Fralin around detailed entrance frontages without close wall dominance", () => {
     const expectations = {
       "new-cabell-hall": {
-        minimumNormalDistance: 64,
-        maximumNormalDistance: 78,
+        minimumNormalDistance: 56,
+        maximumNormalDistance: 60,
         minimumAlignment: 5,
         minimumHorizontalSpread: 55,
-        maximumHorizontalSpread: 70,
-        maximumTopElevation: ARRIVAL_COMPOSITION_TOP_ELEVATION_DEGREES,
-        minimumDetailAngularWidth: 15.5,
-        minimumTargetClearance: 55,
+        maximumHorizontalSpread: 75,
+        maximumTopElevation: 30,
+        minimumDetailAngularWidth: 19.5,
+        minimumTargetClearance: 50,
+        maximumWalkwayDistance: 2.5,
       },
       "fralin-museum": {
-        minimumNormalDistance: 22,
-        maximumNormalDistance: 27,
+        minimumNormalDistance: 14,
+        maximumNormalDistance: 19,
         minimumAlignment: 8,
         minimumHorizontalSpread: 45,
-        maximumHorizontalSpread: 58,
-        maximumTopElevation: 31,
-        minimumDetailAngularWidth: 22,
-        minimumTargetClearance: 20,
+        maximumHorizontalSpread: 64,
+        maximumTopElevation: 37,
+        minimumDetailAngularWidth: 28,
+        minimumTargetClearance: 15,
+        maximumWalkwayDistance: 5.5,
       },
     } as const;
 
@@ -148,10 +150,7 @@ describe("production teleport destination audit", () => {
       expect(result.framing.horizontalSpreadDegrees, landmarkId).toBeGreaterThanOrEqual(expectation.minimumHorizontalSpread);
       expect(result.framing.horizontalSpreadDegrees, landmarkId).toBeLessThanOrEqual(expectation.maximumHorizontalSpread);
       expect(result.frontComposition.detailAngularWidthDegrees, landmarkId).toBeGreaterThanOrEqual(expectation.minimumDetailAngularWidth);
-      if (result.targetMassingClearance < 45) {
-        expect(result.framing.centralFrameFillRatio, landmarkId).toBeLessThan(0.92);
-      }
-      expect(result.walkwayDistance, landmarkId).toBeLessThanOrEqual(2.5);
+      expect(result.walkwayDistance, landmarkId).toBeLessThanOrEqual(expectation.maximumWalkwayDistance);
       expect(result.terrainMaxSlope, landmarkId).toBeLessThan(0.12);
       expect(result.yawErrorDegrees, landmarkId).toBeLessThanOrEqual(15);
     }

@@ -1293,7 +1293,7 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
     const targetMassing = authoredTargetMassing && scenicVista
       ? { ...authoredTargetMassing, visualStandoff: 0, minimumClearance: scenicMinimumClearance, visual: false }
       : authoredTargetMassing && curatedFront
-        ? { ...authoredTargetMassing, visualStandoff: Math.max(authoredTargetMassing.visualStandoff, curatedFront.standoff * 0.85) }
+        ? { ...authoredTargetMassing, visualStandoff: curatedFront.standoff * 0.85 }
         : authoredTargetMassing;
     const direct = assess(targetX, targetZ);
     const hasCuratedPrimaryApproach = athleticFrontageFor(landmarkId).some((hint) => hint.kind === "primary-entrance");
