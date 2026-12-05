@@ -9,6 +9,7 @@ import {
   failedChecksSummary,
   parseVisualProofCliArgs,
   resolveCuratedViewDestination,
+  resolveObjectFixedViewDestination,
   VEGETATION_CLOSE_VIEW_TARGET,
   VISUAL_PROOF_ASSERTIONS,
   VISUAL_PROOF_FIRST_FRAME_PROBE_TIMEOUT_MS,
@@ -272,10 +273,20 @@ await menuButton.click({ timeout: 60000 });
 await page.waitForTimeout(2500);
 
 const vegetationDestination = selectVegetationCloseViewpoint(world, collision);
-const views = VISUAL_PROOF_GATES.map((gate) => ({
+const selectedGates = cli.gateIds === null
+  ? VISUAL_PROOF_GATES
+  : cli.gateIds.map((id) => {
+    const gate = VISUAL_PROOF_GATES.find((candidate) => candidate.id === id);
+    if (!gate) throw new Error(`unknown visual proof gate: ${id}`);
+    return gate;
+  });
+
+const views = selectedGates.map((gate) => ({
   gate,
   destination: gate.kind === "curated-view"
     ? resolveCuratedViewDestination(gate, world, collision)
+    : gate.kind === "object-fixed-view"
+    ? resolveObjectFixedViewDestination(gate, world, collision)
     : gate.landmarkId
     ? planner.destinationFor(gate.landmarkId, 0)
     : vegetationDestination,

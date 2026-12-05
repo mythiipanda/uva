@@ -14,6 +14,7 @@ import { createFrontageIndex } from "./frontage";
 import { buildTerrain } from "./terrain";
 import { createTerrainSampler } from "./terrain-sampler";
 import { buildVegetation } from "./vegetation";
+import { buildGroundObjects, type GroundObjectsStats } from "./ground-objects";
 import { buildLotlInstallationLayout } from "./lotl-installation-layout";
 import { createLotlInstallation, type LotlQualityStats } from "./lotl-installation";
 import { applyOHillMassingOverride, pushOHillDistrictDetail } from "./districts/ohill";
@@ -38,6 +39,7 @@ export interface WorldRendererStats {
   chunks: number;
   triangles: number;
   landmarkGroups: number;
+  groundObjects: GroundObjectsStats;
   lotl?: {
     active: LotlQualityStats;
     byTier: Record<QualityLevel, LotlQualityStats>;
@@ -113,6 +115,8 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
 
   const vegetation = buildVegetation(world, terrainSampler, { measuredCanopyPilot: options.measuredCanopyPilot ?? false });
   group.add(vegetation.group);
+  const groundObjects = buildGroundObjects(world, terrainSampler);
+  group.add(groundObjects.group);
   applyStylizedLightingToObject(group);
 
   if (options.timeOfDay !== undefined) sky.setTimeOfDay(options.timeOfDay);
@@ -138,7 +142,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
   // thousands of never-moving objects. The sky rig stays live: the sun moves
   // with time-of-day and clouds animate.
   group.updateMatrixWorld(true);
-  for (const root of [built.group, terrain.group, edge, landmarks.group, vegetation.group, ...(lotl ? [lotl.group] : [])]) {
+  for (const root of [built.group, terrain.group, edge, landmarks.group, vegetation.group, groundObjects.group, ...(lotl ? [lotl.group] : [])]) {
     root.traverse((object) => {
       object.matrixAutoUpdate = false;
     });
@@ -152,6 +156,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
     chunks: chunks.chunkCount,
     triangles: built.triangles,
     landmarkGroups: landmarks.group.children.length,
+    groundObjects: groundObjects.stats,
     ...(lotl
       ? {
         lotl: {
@@ -233,6 +238,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
       disposed = true;
       sky.dispose();
       vegetation.dispose();
+      groundObjects.dispose();
       lotl?.dispose();
       materials.dispose();
       group.traverse((object) => {

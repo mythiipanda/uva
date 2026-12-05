@@ -6,6 +6,7 @@ import {
   failedChecksSummary,
   parseVisualProofCliArgs,
   resolveCuratedViewDestination,
+  resolveObjectFixedViewDestination,
   SCOTT_BOWL_INTERIOR_VIEW,
   SHANNON_ENTRANCE_CLOSE_VIEW,
   SHANNON_PROOF_FRAME,
@@ -105,6 +106,15 @@ describe("visual proof gate definitions", () => {
     const ids = VISUAL_PROOF_GATES.map((item) => item.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids).toEqual([
+      "objects-rotunda-terrace-bench-water",
+      "objects-lawn-colonnade-bench-garden",
+      "objects-lawn-south-waste-threshold",
+      "objects-old-cabell-racks-steps",
+      "objects-newcomb-bollard-line",
+      "objects-newcomb-racks-benches",
+      "objects-shannon-kerb-tactile-context",
+      "objects-beta-bridge-negative-control",
+      "objects-wide-newcomb-context",
       "rotunda-arrival",
       "lawn-axis",
       "pavilion-v-colonnade",
@@ -136,6 +146,22 @@ describe("visual proof gate definitions", () => {
     }
   });
 
+  it("resolves the Old Cabell object view to a disclosed collision-free outdoor adjustment", () => {
+    const item = gate("objects-old-cabell-racks-steps");
+    const collision = createCollisionSystem(world);
+    const destination = resolveObjectFixedViewDestination(item, world, collision);
+    expect(destination).toBeTruthy();
+    const adjustment = Math.hypot(destination!.x - item.objectFixedView!.playerX, destination!.z - item.objectFixedView!.playerZ);
+    expect(adjustment).toBeGreaterThan(0);
+    expect(adjustment).toBeLessThanOrEqual(6);
+    expect(collision.resolveCircle(destination!.x, destination!.z, 0.62, destination!.groundY)).toEqual([]);
+    expect(collision.resolveCapsule(destination!.x, destination!.z, 0.62, destination!.groundY + 0.03, destination!.groundY + 1.95)).toEqual([]);
+
+    const evaluation = evaluateVisualProofGate(item, world, passingObservation(destination!));
+    expect(evaluation.pass).toBe(true);
+    expect(evaluation.checks.some((check) => check.id === "object-evidence-presence" && check.pass)).toBe(true);
+  });
+
   it("resolves every landmark reference against the production world metadata", () => {
     for (const item of VISUAL_PROOF_GATES) {
       const metadata = expectedMetadataForGate(item, world);
@@ -152,6 +178,7 @@ describe("visual proof gate definitions", () => {
       listGates: false,
       help: false,
       menuTimeoutMs: 60000,
+      gateIds: null,
     });
     expect(parseVisualProofCliArgs(["http://example.test", "out/custom"])).toMatchObject({
       url: "http://example.test",
@@ -161,6 +188,9 @@ describe("visual proof gate definitions", () => {
     });
     expect(parseVisualProofCliArgs(["--list-gates"])).toMatchObject({ listGates: true });
     expect(parseVisualProofCliArgs(["--menu-timeout-ms=45000"])).toMatchObject({ menuTimeoutMs: 45000 });
+    expect(parseVisualProofCliArgs(["--gates=objects-newcomb-bollard-line,objects-old-cabell-racks-steps"])).toMatchObject({
+      gateIds: ["objects-newcomb-bollard-line", "objects-old-cabell-racks-steps"],
+    });
     expect(visualProofUsage()).toContain("npm run visual:proof -- http://localhost:4444");
     expect(visualProofUsage()).toContain("missing menu controls still fail");
     expect(() => parseVisualProofCliArgs(["--menu-timeout-ms=20"])).toThrow("--menu-timeout-ms");

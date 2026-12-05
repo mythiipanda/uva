@@ -2,6 +2,7 @@ import type { Vec2, WorldSnapshot } from "../../src/types/world";
 import { STAIR_INCLINES, STAIR_RAMPS, WORLD_LINE_FEATURES, WORLD_LINE_STRUCTURES, WORLD_LINE_SURFACES } from "../../src/types/world";
 import { createTerrainHeightReader } from "../../src/game/world/terrain-height-storage";
 import { sampleTerrainHeight } from "./elevation";
+import { validateGroundObjectPoint } from "./ground-objects";
 import { signedRingArea } from "./geo";
 import { validateWorldCirculation } from "./circulation-schema";
 
@@ -444,6 +445,7 @@ export function validateWorldSnapshot(world: WorldSnapshot, options: ValidateOpt
       errors.push(`point ${point.id} position is not quantized to decimeters`);
     }
     nameIndexBad(`point ${point.id}`, point.nameIndex);
+    errors.push(...validateGroundObjectPoint(point));
   }
 
   for (const landmark of world.landmarks) {

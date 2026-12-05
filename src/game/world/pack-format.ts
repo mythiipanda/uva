@@ -36,10 +36,10 @@ export const WORLD_PACK_MAGIC = [0x55, 0x56, 0x41, 0x57] as const;
  * typed line circulation metadata, and the sparse confidence-gated CIRC-SC circulation payload
  * encoded in east-up-south coordinates. Version 4 combined architecture and nested terrain;
  * version 5 changed the horizontal coordinate meaning; version 6 added compact circulation tags;
- * version 7 appends structured world circulation data. Regenerate `public/data/world.bin`; older
+ * version 8 adds first-class central ground-object point kinds. Regenerate `public/data/world.bin`; older
  * packs are deliberately rejected rather than migration-decoded.
  */
-export const WORLD_PACK_VERSION = 7;
+export const WORLD_PACK_VERSION = 8;
 
 export const BUILDING_KINDS = [
   "academic",
@@ -127,7 +127,7 @@ export const STAIR_RAMPS = ["yes", "no", "separate"] as const satisfies readonly
 
 export const AREA_KINDS = ["grass", "plaza", "water", "wood", "parking", "sports", "construction"] as const satisfies readonly WorldArea["kind"][];
 
-export const POINT_KINDS = ["tree", "lamp", "bench", "poi", "transit", "artwork", "entrance"] as const satisfies readonly WorldPoint["kind"][];
+export const POINT_KINDS = ["tree", "lamp", "bench", "poi", "transit", "artwork", "entrance", "bicycle-rack", "bollard", "waste-bin", "drinking-water"] as const satisfies readonly WorldPoint["kind"][];
 
 export const LANDMARK_CATEGORIES = ["core", "academic", "athletics", "student-life", "memorial", "nature"] as const satisfies readonly LandmarkCategory[];
 

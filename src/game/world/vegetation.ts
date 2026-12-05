@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { QualityLevel, Season } from "@/types/game";
 import type { WorldSnapshot } from "@/types/world";
-import { AUTUMN_FOLIAGE, BENCH_WOOD, LAMP_DARK, SEASON_TINTS, TREE_TRUNK } from "../materials/palette";
+import { AUTUMN_FOLIAGE, LAMP_DARK, SEASON_TINTS, TREE_TRUNK } from "../materials/palette";
 import { applyStylizedLighting } from "../render/materials";
 import { QUALITY_PROFILES } from "../render/quality";
 import { mergeStaticGeometries } from "../render/merge";
@@ -584,7 +584,6 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
   const osmTreeIds = new Set(osmTrees.map((tree) => tree.id));
   const treeDensity = buildTreeDensity(trees.filter((tree) => osmTreeIds.has(tree.id)));
   const lamps = world.points.filter((p) => p.kind === "lamp");
-  const benches = world.points.filter((p) => p.kind === "bench");
 
   const treeCells: TreeCell[] = [];
   let woodlandInterior: Record<CanopyArchetype, {
@@ -909,42 +908,6 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
     bulbs.visible = false;
     group.add(poles, bulbs);
     lampGlow = bulbs;
-  }
-
-  if (benches.length > 0) {
-    const seat = new THREE.BoxGeometry(1.8, 0.09, 0.5);
-    seat.translate(0, 0.45, 0);
-    const back = new THREE.BoxGeometry(1.8, 0.5, 0.08);
-    back.translate(0, 0.72, -0.24);
-    const legA = new THREE.BoxGeometry(0.08, 0.45, 0.45);
-    legA.translate(-0.7, 0.22, 0);
-    const legB = new THREE.BoxGeometry(0.08, 0.45, 0.45);
-    legB.translate(0.7, 0.22, 0);
-    const geometry = mergeStaticGeometries([seat, back, legA, legB]);
-    seat.dispose();
-    back.dispose();
-    legA.dispose();
-    legB.dispose();
-    disposables.push(geometry);
-    const material = new THREE.MeshLambertMaterial({ color: BENCH_WOOD });
-    applyStylizedLighting(material);
-    disposables.push(material);
-    const mesh = new THREE.InstancedMesh(geometry, material, benches.length);
-    mesh.name = "benches";
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    for (let i = 0; i < benches.length; i += 1) {
-      const bench = benches[i]!;
-      const rng = mulberry32(hashString(bench.id));
-      scratchEuler.set(0, rng() * Math.PI * 2, 0);
-      scratchQuat.setFromEuler(scratchEuler);
-      scratchPos.set(bench.position[0], terrain?.sampleHeight(bench.position[0], bench.position[1]) ?? 0, bench.position[1]);
-      scratchScale.set(1, 1, 1);
-      scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
-      mesh.setMatrixAt(i, scratchMatrix);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-    group.add(mesh);
   }
 
   const groundCover = buildGroundCover(world, terrain);

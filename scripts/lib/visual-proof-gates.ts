@@ -1,3 +1,6 @@
+import type { Vec2, WorldTerrain } from "../../src/types/world";
+import { createTerrainSampler, type TerrainSampler } from "../../src/game/world/terrain-sampler";
+
 export interface VisualProofRendererState {
   calls: number;
   triangles: number;
@@ -53,8 +56,23 @@ export interface VisualProofLandmarkMetadata {
   position: [number, number];
 }
 
+export interface VisualProofWorldPointMetadata {
+  id: string;
+  kind: string;
+  position: readonly [number, number];
+  tags?: Record<string, string> | undefined;
+}
+
+export interface VisualProofWorldBuildingMetadata {
+  id: string;
+  footprint: readonly Vec2[];
+}
+
 export interface VisualProofWorldMetadata {
   landmarks: readonly VisualProofLandmarkMetadata[];
+  points?: readonly VisualProofWorldPointMetadata[] | undefined;
+  buildings?: readonly VisualProofWorldBuildingMetadata[] | undefined;
+  terrain?: WorldTerrain | undefined;
 }
 
 export interface VisualProofAssertionProfile {
@@ -107,19 +125,32 @@ export interface VisualProofCuratedViewTarget {
   pixelExpectations?: VisualProofScreenshotPixelExpectations;
 }
 
+export interface VisualProofObjectFixedViewTarget {
+  playerX: number;
+  playerZ: number;
+  targetX: number;
+  targetZ: number;
+  viewConcept: string;
+  expectedObjects: readonly { id: string; kind: string }[];
+  negativeControlRadiusMeters?: number | undefined;
+}
+
 export interface VisualProofCollisionProbe {
   raycastDown(x: number, z: number, fromY: number): number | null;
+  resolveCircle?(x: number, z: number, radius: number, feetY?: number): readonly unknown[];
+  resolveCapsule?(x: number, z: number, radius: number, bottomY: number, topY: number): readonly unknown[];
 }
 
 export interface VisualProofGateDefinition {
   id: string;
-  kind: "landmark-arrival" | "vegetation-close" | "curated-view";
+  kind: "landmark-arrival" | "vegetation-close" | "curated-view" | "object-fixed-view";
   note: string;
   landmarkId: string | null;
   aimLandmarkId: string | null;
   humanReview: string;
   vegetationTarget?: VisualProofVegetationGateTarget;
   curatedView?: VisualProofCuratedViewTarget;
+  objectFixedView?: VisualProofObjectFixedViewTarget;
 }
 
 export interface VisualProofMachineCheck {
@@ -149,6 +180,7 @@ export interface VisualProofCliArgs {
   listGates: boolean;
   help: boolean;
   menuTimeoutMs: number;
+  gateIds: readonly string[] | null;
 }
 
 export const VISUAL_PROOF_SCHEMA_VERSION = 1;
@@ -245,7 +277,82 @@ export const SHANNON_SOUTH_ROOFLINE_VIEW: VisualProofCuratedViewTarget = {
   },
 };
 
+
+export const CENTRAL_OBJECT_FIXED_VIEWS: readonly VisualProofObjectFixedViewTarget[] = [
+  {
+    playerX: -55, playerZ: -16, targetX: -48, targetZ: -7.5,
+    viewConcept: "objects-rotunda-terrace-bench-water",
+    expectedObjects: [
+      { id: "n3455073470", kind: "drinking-water" },
+      { id: "n3455073469", kind: "bench" },
+      { id: "n3455073471", kind: "bench" },
+    ],
+  },
+  {
+    playerX: -96, playerZ: 28, targetX: -85, targetZ: 15,
+    viewConcept: "objects-lawn-colonnade-bench-garden",
+    expectedObjects: [{ id: "n12115708656", kind: "bench" }],
+  },
+  {
+    playerX: -42, playerZ: 248, targetX: -38, targetZ: 256,
+    viewConcept: "objects-lawn-south-waste-threshold",
+    expectedObjects: [{ id: "n3169796688", kind: "waste-bin" }],
+  },
+  {
+    playerX: -172, playerZ: 266, targetX: -168, targetZ: 274,
+    viewConcept: "objects-old-cabell-racks-steps",
+    expectedObjects: [{ id: "n2783934610", kind: "bicycle-rack" }],
+  },
+  {
+    playerX: -176, playerZ: 17, targetX: -168, targetZ: 8,
+    viewConcept: "objects-newcomb-bollard-line",
+    expectedObjects: [
+      { id: "n3455064363", kind: "bollard" },
+      { id: "n3455064364", kind: "bollard" },
+      { id: "n3455064365", kind: "bollard" },
+      { id: "n3455064366", kind: "bollard" },
+      { id: "n3455064367", kind: "bollard" },
+      { id: "n3455064368", kind: "bollard" },
+    ],
+  },
+  {
+    playerX: -286, playerZ: 45, targetX: -292, targetZ: 56,
+    viewConcept: "objects-newcomb-racks-benches",
+    expectedObjects: [
+      { id: "n3455073552", kind: "bicycle-rack" },
+      { id: "n3455078047", kind: "bicycle-rack" },
+      { id: "n3455073550", kind: "bench" },
+      { id: "n3455073553", kind: "bench" },
+    ],
+  },
+  {
+    playerX: -132, playerZ: -184, targetX: -135, targetZ: -187,
+    viewConcept: "objects-shannon-kerb-tactile-context",
+    expectedObjects: [],
+  },
+  {
+    playerX: 126.7, playerZ: -435.3, targetX: 130.3, targetZ: -438.8,
+    viewConcept: "objects-beta-bridge-negative-control",
+    expectedObjects: [],
+    negativeControlRadiusMeters: 40,
+  },
+  {
+    playerX: -230.7, playerZ: -16.5, targetX: -286.5, targetZ: -22,
+    viewConcept: "objects-wide-newcomb-context",
+    expectedObjects: [],
+  },
+];
+
 export const VISUAL_PROOF_GATES: readonly VisualProofGateDefinition[] = [
+  ...CENTRAL_OBJECT_FIXED_VIEWS.map((objectFixedView) => ({
+    id: objectFixedView.viewConcept,
+    kind: "object-fixed-view" as const,
+    landmarkId: null,
+    aimLandmarkId: null,
+    note: `Central ground-object acceptance view: ${objectFixedView.viewConcept}`,
+    humanReview: "Confirm the evidence-backed object is legible at walking scale without blocking the path or appearing as invented clutter.",
+    objectFixedView,
+  })),
   {
     id: "rotunda-arrival",
     kind: "landmark-arrival",
@@ -401,9 +508,14 @@ export function parseVisualProofCliArgs(argv: readonly string[]): VisualProofCli
   let listGates = false;
   let help = false;
   let menuTimeoutMs = 60000;
+  let gateIds: readonly string[] | null = null;
   for (const arg of argv) {
     if (arg === "--list-gates") listGates = true;
     else if (arg === "--help" || arg === "-h") help = true;
+    else if (arg.startsWith("--gates=")) {
+      gateIds = arg.slice("--gates=".length).split(",").map((id) => id.trim()).filter(Boolean);
+      if (gateIds.length === 0) throw new Error("--gates must name at least one gate id");
+    }
     else if (arg.startsWith("--menu-timeout-ms=")) {
       const parsed = Number(arg.slice("--menu-timeout-ms=".length));
       if (!Number.isInteger(parsed) || parsed < 1000 || parsed > 120000) {
@@ -420,12 +532,13 @@ export function parseVisualProofCliArgs(argv: readonly string[]): VisualProofCli
     listGates,
     help,
     menuTimeoutMs,
+    gateIds,
   };
 }
 
 export function visualProofUsage(): string {
   return [
-    "Usage: npm run visual:proof -- [--list-gates] [--menu-timeout-ms=60000] [url] [outdir]",
+    "Usage: npm run visual:proof -- [--list-gates] [--gates=id,id] [--menu-timeout-ms=60000] [url] [outdir]",
     "",
     "Captures the visual proof matrix and writes visual-proof-matrix.json plus visual-proof-exceptions.json.",
     "The positional url/outdir form remains supported for existing automation.",
@@ -497,6 +610,113 @@ export function resolveCuratedViewDestination(
   };
 }
 
+function pointInFootprint(footprint: readonly Vec2[], x: number, z: number): boolean {
+  let inside = false;
+  for (let index = 0, previous = footprint.length - 1; index < footprint.length; index += 1) {
+    const a = footprint[index]!;
+    const b = footprint[previous]!;
+    if ((a[1] > z) !== (b[1] > z) && x < (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
+    previous = index;
+  }
+  return inside;
+}
+
+function buildingsNearFixedView(
+  world: VisualProofWorldMetadata,
+  view: VisualProofObjectFixedViewTarget,
+  padding: number,
+): readonly VisualProofWorldBuildingMetadata[] {
+  const minX = Math.min(view.playerX, view.targetX) - padding;
+  const maxX = Math.max(view.playerX, view.targetX) + padding;
+  const minZ = Math.min(view.playerZ, view.targetZ) - padding;
+  const maxZ = Math.max(view.playerZ, view.targetZ) + padding;
+  return (world.buildings ?? []).filter((building) => building.footprint.some(([x, z]) => x >= minX && x <= maxX && z >= minZ && z <= maxZ));
+}
+
+function lineEntersBuilding(
+  buildings: readonly VisualProofWorldBuildingMetadata[],
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+): boolean {
+  if (buildings.length === 0) return false;
+  const steps = Math.max(4, Math.ceil(Math.hypot(bx - ax, bz - az) * 2));
+  for (let step = 1; step < steps; step += 1) {
+    const x = ax + (bx - ax) * step / steps;
+    const z = az + (bz - az) * step / steps;
+    if (buildings.some((building) => pointInFootprint(building.footprint, x, z))) return true;
+  }
+  return false;
+}
+
+const objectViewTerrainSamplers = new WeakMap<WorldTerrain, TerrainSampler>();
+const fallbackObjectViewTerrainSampler = createTerrainSampler(undefined);
+
+function objectViewTerrainSampler(terrain: WorldTerrain | undefined): TerrainSampler {
+  if (!terrain) return fallbackObjectViewTerrainSampler;
+  let sampler = objectViewTerrainSamplers.get(terrain);
+  if (!sampler) {
+    sampler = createTerrainSampler(terrain);
+    objectViewTerrainSamplers.set(terrain, sampler);
+  }
+  return sampler;
+}
+
+export function resolveObjectFixedViewDestination(
+  gate: VisualProofGateDefinition,
+  world: VisualProofWorldMetadata,
+  collision: VisualProofCollisionProbe,
+): VisualProofDestinationState | null {
+  const view = gate.objectFixedView;
+  if (!view) return null;
+  const terrain = objectViewTerrainSampler(world.terrain);
+  const sightlineBuildings = buildingsNearFixedView(world, view, 8);
+  const evaluatePoint = (x: number, z: number): { x: number; z: number; groundY: number; adjustment: number; roofDelta: number; collisionHits: number; sightlineBlocked: boolean } | null => {
+    const groundY = collision.raycastDown(x, z, 80);
+    if (groundY === null) return null;
+    const roofDelta = groundY - terrain.sampleHeight(x, z);
+    const collisionHits = (collision.resolveCircle?.(x, z, 0.62, groundY).length ?? 0) + (collision.resolveCapsule?.(x, z, 0.62, groundY + 0.03, groundY + 1.95).length ?? 0);
+    return {
+      x,
+      z,
+      groundY,
+      adjustment: Math.hypot(x - view.playerX, z - view.playerZ),
+      roofDelta,
+      collisionHits,
+      sightlineBlocked: lineEntersBuilding(sightlineBuildings, x, z, view.targetX, view.targetZ),
+    };
+  };
+  const requested = evaluatePoint(view.playerX, view.playerZ);
+  if (!requested) return null;
+  let chosen = requested;
+  const requestedUsable = requested.collisionHits === 0 && requested.roofDelta <= 3 && !requested.sightlineBlocked;
+  if (!requestedUsable) {
+    const candidates: NonNullable<ReturnType<typeof evaluatePoint>>[] = [];
+    for (let dx = -6; dx <= 6.001; dx += 0.5) {
+      for (let dz = -6; dz <= 6.001; dz += 0.5) {
+        if (dx === 0 && dz === 0) continue;
+        const candidate = evaluatePoint(view.playerX + dx, view.playerZ + dz);
+        if (candidate && candidate.collisionHits === 0 && candidate.roofDelta <= 1 && !candidate.sightlineBlocked) candidates.push(candidate);
+      }
+    }
+    candidates.sort((a, b) => a.adjustment - b.adjustment);
+    if (candidates.length > 0) chosen = candidates[0]!;
+  }
+  return {
+    x: chosen.x,
+    z: chosen.z,
+    yaw: Math.atan2(-(view.targetX - chosen.x), -(view.targetZ - chosen.z)),
+    targetX: view.targetX,
+    targetZ: view.targetZ,
+    aimX: view.targetX,
+    aimZ: view.targetZ,
+    arrivalOffset: Math.hypot(view.targetX - chosen.x, view.targetZ - chosen.z),
+    groundY: chosen.groundY,
+    viewConcept: view.viewConcept,
+  };
+}
+
 function finiteNumbers(values: readonly (number | undefined)[]): boolean {
   return values.every((value) => typeof value === "number" && Number.isFinite(value));
 }
@@ -550,7 +770,48 @@ export function evaluateVisualProofGate(
   ]);
   checks.push(check("destination-finite", destinationFinite, destinationFinite, true));
 
-  if (gate.kind === "curated-view") {
+  if (gate.kind === "object-fixed-view") {
+    const view = gate.objectFixedView;
+    if (destination && view) {
+      const originError = Math.hypot(destination.x - view.playerX, destination.z - view.playerZ);
+      const targetError = Math.hypot(destination.targetX - view.targetX, destination.targetZ - view.targetZ);
+      checks.push(check(
+        "object-fixed-view-origin",
+        originError <= 6,
+        roundMeasurement(originError),
+        "<=6 collision-safe outdoor adjustment",
+        "zero means the requested fixed viewpoint itself was outdoor and usable; nonzero adjustment is disclosed rather than hidden",
+      ));
+      checks.push(check("destination-target", targetError <= 1e-6, roundMeasurement(targetError), 0));
+      const points = world.points ?? [];
+      const missing: string[] = [];
+      const invalid: string[] = [];
+      for (const expected of view.expectedObjects) {
+        const point = points.find((candidate) => candidate.id === expected.id);
+        if (!point) {
+          missing.push(expected.id);
+        } else if (point.kind !== expected.kind || !point.tags?.["evidence:position"]) {
+          invalid.push(`${expected.id}:${point.kind}`);
+        }
+      }
+      checks.push(check(
+        "object-evidence-presence",
+        missing.length === 0 && invalid.length === 0,
+        missing.length + invalid.length === 0 ? `${view.expectedObjects.length} expected objects` : [...missing, ...invalid].join(","),
+        `${view.expectedObjects.length} expected objects with first-class kinds and evidence metadata`,
+      ));
+      if (view.negativeControlRadiusMeters !== undefined) {
+        const objectKinds = new Set(["bench", "bicycle-rack", "bollard", "waste-bin", "drinking-water"]);
+        const radius = view.negativeControlRadiusMeters;
+        const intrusions = points.filter((point) => objectKinds.has(point.kind) && Math.hypot(point.position[0] - view.targetX, point.position[1] - view.targetZ) <= radius);
+        checks.push(check("object-negative-control", intrusions.length === 0, intrusions.map((point) => point.id).join(","), "no central ground objects within negative-control radius"));
+      }
+    } else {
+      checks.push(check("object-fixed-view-origin", false, null, "available"));
+      checks.push(check("destination-target", false, null, "available"));
+      checks.push(check("object-evidence-presence", false, null, "available"));
+    }
+  } else if (gate.kind === "curated-view") {
     const view = gate.curatedView;
     if (metadata.landmark && destination && view) {
       const expected = curatedViewPositions(view, metadata.landmark.position);

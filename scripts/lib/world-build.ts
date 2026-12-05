@@ -39,6 +39,7 @@ import {
   type OsmElement,
   type OsmGeoPoint,
 } from "./osm";
+import { compileGroundObject, classifyGroundObjectKind } from "./ground-objects";
 import { emptyWorldSnapshot, ROTUNDA_LAT, ROTUNDA_LON } from "./world-schema";
 
 export const WORLD_ORIGIN = { lat: ROTUNDA_LAT, lon: ROTUNDA_LON } as const;
@@ -687,11 +688,6 @@ export function buildWorldSnapshot(elements: OsmElement[], options: BuildWorldOp
     const key = elementKey(element);
     if (emitted.has(key)) continue;
     const tags = element.tags ?? {};
-    const kind = classifyPointKind(tags);
-    if (!kind) {
-      if (element.type === "node" && (tags["amenity"] || tags["tourism"] || tags["historic"])) report.unclassifiedPoints += 1;
-      continue;
-    }
     let position: Vec2 | undefined;
     if (element.type === "node" && element.lat !== undefined && element.lon !== undefined) {
       position = project(element.lat, element.lon);
@@ -700,14 +696,40 @@ export function buildWorldSnapshot(elements: OsmElement[], options: BuildWorldOp
       if (centroid) position = project(centroid.lat, centroid.lon);
     }
     if (!position) continue;
+    const quantizedPosition: Vec2 = [quantize(position[0]), quantize(position[1])];
+    const objectKind = classifyGroundObjectKind(tags);
+    const objectWayPoints = element.type === "way"
+      ? wayGeoPoints(element, nodeIndex).map((point): Vec2 => {
+        const [x, z] = project(point.lat, point.lon);
+        return [quantize(x), quantize(z)];
+      })
+      : undefined;
+    const groundObject = objectKind
+      ? compileGroundObject({
+        kind: objectKind,
+        elementType: element.type,
+        position: quantizedPosition,
+        wayPoints: objectWayPoints,
+        tags,
+        lines: world.lines,
+      })
+      : null;
+    const kind = groundObject?.kind ?? classifyPointKind(tags);
+    if (!kind) {
+      if (element.type === "node" && (tags["amenity"] || tags["tourism"] || tags["historic"] || tags["barrier"])) report.unclassifiedPoints += 1;
+      continue;
+    }
     const nameIdx = indexOfName(tags["name"]);
     const entranceTags = kind === "entrance" ? normalizeEntranceTags(tags) : undefined;
+    const pointTags = groundObject?.kind === kind
+      ? groundObject.tags
+      : entranceTags;
     world.points.push({
       id: key,
-      position: [quantize(position[0]), quantize(position[1])],
+      position: quantizedPosition,
       kind,
       ...(nameIdx !== undefined ? { nameIndex: nameIdx } : {}),
-      ...(entranceTags !== undefined && Object.keys(entranceTags).length > 0 ? { tags: entranceTags } : {}),
+      ...(pointTags !== undefined && Object.keys(pointTags).length > 0 ? { tags: pointTags } : {}),
     });
     emitted.add(key);
   }

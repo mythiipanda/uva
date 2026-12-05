@@ -179,7 +179,7 @@ export interface WorldArea {
 export interface WorldPoint {
   id: string;
   position: Vec2;
-  kind: "tree" | "lamp" | "bench" | "poi" | "transit" | "artwork" | "entrance";
+  kind: "tree" | "lamp" | "bench" | "poi" | "transit" | "artwork" | "entrance" | "bicycle-rack" | "bollard" | "waste-bin" | "drinking-water";
   nameIndex?: number;
   tags?: Record<string, string>;
 }

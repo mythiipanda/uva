@@ -11,6 +11,7 @@ import { createBetaBridgeCollisionVolumes, createBetaBridgeLayout } from "./land
 import { collectMeasuredStairRuns, sampleMeasuredStairRampHeight } from "./steps";
 import { collectStructuredCrossings, sampleStructuredCrossingPieceHeight } from "./structured-crossings";
 import { circulationCurbCollisionRuns, circulationSurfaceHeightOffset, circulationSurfacePatches, collectCirculationCrossSections } from "./circulation-cross-section";
+import { bicycleRackHoopOffsets, groundObjectYaw } from "./ground-object-layout";
 
 const CELL_SIZE = 32;
 const WALL_HEIGHT = 1.05;
@@ -476,6 +477,30 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
         height: ground + wallHeight,
         bottomY: Math.min(groundA, groundB),
       });
+    }
+  }
+
+  for (const point of world.points) {
+    const x = point.position[0];
+    const z = point.position[1];
+    const ground = terrain.sampleHeight(x, z);
+    if (point.kind === "bench") {
+      const yaw = groundObjectYaw(point, world.lines);
+      insertSimplePoly(`ground-object:${point.id}`, boxRing(x, z, 1.8, 0.62, yaw), ground + 0.82, ground - 0.08);
+    } else if (point.kind === "bicycle-rack") {
+      const yaw = groundObjectYaw(point, world.lines);
+      for (const [index, offset] of bicycleRackHoopOffsets(point).entries()) {
+        const hoopX = x + Math.cos(yaw) * offset;
+        const hoopZ = z - Math.sin(yaw) * offset;
+        insertSimplePoly(`ground-object:${point.id}:hoop-${index + 1}`, boxRing(hoopX, hoopZ, 0.14, 0.76, yaw), ground + 0.78, ground - 0.05);
+      }
+    } else if (point.kind === "bollard") {
+      insertSimplePoly(`ground-object:${point.id}`, regularRing(x, z, 0.14, 8), ground + 0.9, ground - 0.05);
+    } else if (point.kind === "waste-bin") {
+      insertSimplePoly(`ground-object:${point.id}`, regularRing(x, z, 0.3, 12), ground + 0.9, ground - 0.05);
+    } else if (point.kind === "drinking-water") {
+      const yaw = groundObjectYaw(point, world.lines);
+      insertSimplePoly(`ground-object:${point.id}`, boxRing(x, z, 0.38, 0.38, yaw), ground + 0.95, ground - 0.05);
     }
   }
 
