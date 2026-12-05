@@ -2,8 +2,8 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { WorldSnapshot } from "../src/types/world";
 import { sha256Hex } from "./lib/lidar-cache";
-import { parseLidarObjectMeasurementArtifact } from "./lib/lidar-object-artifact";
 import {
+  parseLidarBuildingMeasurementArtifact,
   renderMeasuredBuildingEvidenceModule,
   selectMeasuredBuildingEvidence,
 } from "./lib/measured-building-evidence";
@@ -63,7 +63,7 @@ async function atomicWrite(outPath: string, contents: string): Promise<void> {
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
   const artifactBytes = await readFile(options.artifactPath);
-  const artifact = parseLidarObjectMeasurementArtifact(JSON.parse(artifactBytes.toString("utf8")));
+  const artifact = parseLidarBuildingMeasurementArtifact(JSON.parse(artifactBytes.toString("utf8")));
   const worldBytes = await readFile(options.worldPath);
   const world = JSON.parse(worldBytes.toString("utf8")) as WorldSnapshot;
   const selection = selectMeasuredBuildingEvidence(artifact, world);
@@ -75,7 +75,7 @@ async function main(): Promise<void> {
     selectionInputWorldSha256: inputWorldSha256,
     inputWorldHashMatchesArtifact: inputWorldSha256 === artifactInputWorldSha256,
     integrationRule:
-      "bounded Engineering academic/service cohort plus explicit Rouss/Cobb/Shumway Commerce measured-height IDs and Bice House Brandon measured-height ID; use-measured confidence-100 records only; Robertson and terrace/roofplate-ambiguous Brandon complex massing excluded; compactness, sample, flat-roofplate, duplicate-footprint, and landmark gates",
+      "bounded Engineering academic/service cohort plus explicit Rouss/Cobb/Shumway Commerce measured-height IDs, Bice House Brandon measured-height ID, and Kent/Dabney/Hancock McCormick Georgian dormitory measured-height IDs; use-measured confidence-100 records only; Robertson and terrace/roofplate-ambiguous Brandon complex massing excluded; compactness, sample, flat-roofplate, duplicate-footprint, and landmark gates",
   };
   await atomicWrite(options.outPath, renderMeasuredBuildingEvidenceModule(selection, provenance));
   const report = {

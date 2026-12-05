@@ -56,6 +56,11 @@ const MANUAL_OVERRIDES: readonly ArchitectureOverride[] = [
     note: "Newcomb Hall restrained revival student-life mass",
   },
   {
+    id: /^w(?:338429403|44528132|44528094)(?::\d+)?$/,
+    values: { typology: "georgian-revival", opening: "punched", groundFloor: "punched", trim: "painted-white", roofline: "eave", entrance: "recessed", floorPitch: 3.1, bayPitch: 2.75, windowWidth: 0.84, windowHeight: 1.46 },
+    note: "Bounded McCormick Road Georgian dormitory cohort: Kent, Dabney, and Hancock measured/evidence-backed ordinary dormitories",
+  },
+  {
     id: /^w44528258(?::\d+)?$/,
     values: { typology: "corner-storefront", opening: "storefront", groundFloor: "storefront", trim: "painted-white", roofline: "cornice", entrance: "storefront", featureFlags: ARCHITECTURE_FEATURE_AWNING },
     note: "Corner Building three-part storefront row",

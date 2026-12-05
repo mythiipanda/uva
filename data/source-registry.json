@@ -627,13 +627,21 @@
           "kind": "offline-artifact",
           "committed": true,
           "role": "Committed active Corner storefront-row curation artifact citing this source; the artifact stores citations and observations, not copied imagery."
+        },
+        {
+          "path": "data/evidence/facade-entrance/mccormick-georgian-dorm.v1.json",
+          "kind": "offline-artifact",
+          "committed": true,
+          "role": "Committed active McCormick Road Georgian dormitory curation artifact for Kent, Dabney, and Hancock exact entrance anchors and restrained facade classifications."
         }
       ],
       "derivedFromSourceIds": [
         "OPENSTREETMAP_OVERPASS_API",
         "VIRGINIA_DHR_RUGBY_CORNER_NR_NOMINATION",
         "CHARLOTTESVILLE_BAR_1517_UNIVERSITY_AVE",
-        "UVA_TODAY_RESEARCH_CORNER_2019"
+        "UVA_TODAY_RESEARCH_CORNER_2019",
+        "UVA_HOUSING_MCCORMICK_ROAD_HALL_STYLE",
+        "UVA_LIBRARY_MCCORMICK_ROAD_DORMITORIES"
       ],
       "confidence": {
         "level": "medium",
@@ -1224,6 +1232,93 @@
       "The supplement exists only because the existing west extraction bbox edge omits way/673015937 by approximately 20-50 m.",
       "This source does not include surrounding Observatory Hill roads, paths, landcover, or additional buildings."
     ]
-  }
+    },
+    {
+      "id": "UVA_HOUSING_MCCORMICK_ROAD_HALL_STYLE",
+      "kind": "upstream",
+      "publisher": "University of Virginia Housing & Residence Life",
+      "product": "McCormick Road Hall-Style housing page and current exterior photographs",
+      "endpoints": [
+        {
+          "label": "McCormick Road Hall-Style",
+          "url": "https://housing.virginia.edu/mccormick"
+        }
+      ],
+      "license": {
+        "name": "All rights reserved; evidence citation only",
+        "terms": "Page text and imagery may be consulted as evidence but are not copied into derived artifacts. No open license or endorsement is implied."
+      },
+      "attributionText": "University of Virginia Housing & Residence Life, cited as evidence only",
+      "redistributionConstraints": [
+        "Do not copy source imagery or text into the simulator or redistributed evidence packs.",
+        "Preserve citations as evidence provenance rather than asset provenance."
+      ],
+      "acquisition": {
+        "version": "page observed 2026-12-05",
+        "method": "Manual evidence inspection; citations and qualitative observations only, no copied imagery."
+      },
+      "coveredDataLayers": [
+        "mccormick-dormitory-names",
+        "current-exterior-photo-evidence"
+      ],
+      "generatedArtifacts": [
+        {
+          "path": "data/evidence/facade-entrance/mccormick-georgian-dorm.v1.json",
+          "kind": "offline-artifact",
+          "committed": true,
+          "role": "Bounded McCormick dormitory curation artifact using this page for official current names and qualitative exterior corroboration; no imagery is copied."
+        }
+      ],
+      "confidence": {
+        "level": "medium",
+        "notes": "Official current source for names and qualitative exterior character, but photographs are oblique and do not provide measured bay or trim dimensions."
+      }
+    },
+    {
+      "id": "UVA_LIBRARY_MCCORMICK_ROAD_DORMITORIES",
+      "kind": "upstream",
+      "publisher": "University of Virginia Library",
+      "product": "Architecture After Jefferson exhibit records for McCormick Road Dormitories and Munford Hall",
+      "endpoints": [
+        {
+          "label": "McCormick Road Dormitories and Munford Hall, 1946-1951",
+          "url": "https://explore.lib.virginia.edu/exhibits/show/architecture-after-jefferson/modern-suburban-university/1-"
+        },
+        {
+          "label": "The McCormick Road Dormitories Quadrangle, 1949",
+          "url": "https://explore.lib.virginia.edu/items/show/83"
+        }
+      ],
+      "license": {
+        "name": "All rights reserved; evidence citation only",
+        "terms": "Exhibit text and historical imagery may be consulted as evidence but are not copied into derived artifacts. No open license or endorsement is implied."
+      },
+      "attributionText": "University of Virginia Library, cited as evidence only",
+      "redistributionConstraints": [
+        "Do not copy source imagery or text into the simulator or redistributed evidence packs.",
+        "Preserve citations as evidence provenance rather than asset provenance."
+      ],
+      "acquisition": {
+        "version": "exhibit records observed 2026-12-05",
+        "method": "Manual evidence inspection; citations and qualitative observations only, no copied imagery."
+      },
+      "coveredDataLayers": [
+        "mccormick-dormitory-history",
+        "restrained-georgian-revival-character",
+        "paired-courtyard-organization"
+      ],
+      "generatedArtifacts": [
+        {
+          "path": "data/evidence/facade-entrance/mccormick-georgian-dorm.v1.json",
+          "kind": "offline-artifact",
+          "committed": true,
+          "role": "Bounded McCormick dormitory curation artifact using these exhibit records for historical Georgian Revival and paired-courtyard character; no imagery is copied."
+        }
+      ],
+      "confidence": {
+        "level": "high",
+        "notes": "Institutional historical evidence for architects, dates, paired courtyard organization, and restrained Georgian Revival character; it does not measure individual facade dimensions."
+      }
+    }
   ]
 }

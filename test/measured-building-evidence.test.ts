@@ -12,6 +12,7 @@ import {
   COMMERCE_MEASURED_HEIGHT_BUILDING_IDS,
   COMMERCE_MEASURED_HEIGHT_COMPACTNESS_LIMIT_M,
   ENGINEERING_COHORT_BOUNDS,
+  MCCORMICK_MEASURED_HEIGHT_BUILDING_IDS,
   MEASURED_HEIGHT_COMPACTNESS_LIMIT_M,
   proceduralRoofRise,
   selectMeasuredBuildingEvidence,
@@ -90,8 +91,8 @@ describe("measured building evidence selection", () => {
   });
 
   it("uses the committed bounded cohort registry with deterministic unique heights", () => {
-    expect(MEASURED_BUILDING_HEIGHT_EVIDENCE.length).toBe(24);
-    expect(new Set(MEASURED_BUILDING_HEIGHT_EVIDENCE.map((entry) => entry.buildingId)).size).toBe(24);
+    expect(MEASURED_BUILDING_HEIGHT_EVIDENCE.length).toBe(27);
+    expect(new Set(MEASURED_BUILDING_HEIGHT_EVIDENCE.map((entry) => entry.buildingId)).size).toBe(27);
     for (const entry of MEASURED_BUILDING_HEIGHT_EVIDENCE) {
       expect(MEASURED_BUILDING_HEIGHT_IDS.has(entry.buildingId)).toBe(true);
       expect(MEASURED_BUILDING_HEIGHT_BY_ID.get(entry.buildingId)).toEqual(entry);
@@ -106,6 +107,7 @@ describe("measured building evidence selection", () => {
     expect(COMMERCE_COMPLEX_MASSING_BUILDING_IDS).toEqual(["w341343965"]);
     expect(BRANDON_MEASURED_HEIGHT_BUILDING_IDS).toEqual(["w44528357"]);
     expect(BRANDON_COMPLEX_MASSING_BUILDING_IDS).toEqual(["w1316238491", "w1316238492", "w856078339"]);
+    expect(MCCORMICK_MEASURED_HEIGHT_BUILDING_IDS).toEqual(["w338429403", "w44528132", "w44528094"]);
 
     expect(MEASURED_BUILDING_HEIGHT_BY_ID.get("w44528563")).toMatchObject({
       heightMeters: 9.7,
@@ -133,6 +135,24 @@ describe("measured building evidence selection", () => {
       measuredPeakMeters: 28.41,
       proceduralRiseMeters: 0,
       compactnessMeters: 6.75,
+    });
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.get("w338429403")).toMatchObject({
+      heightMeters: 10.8,
+      target: "peak",
+      measuredRoofMeters: 13.6,
+      measuredPeakMeters: 15.61,
+    });
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.get("w44528132")).toMatchObject({
+      heightMeters: 11.2,
+      target: "peak",
+      measuredRoofMeters: 13.96,
+      measuredPeakMeters: 16.22,
+    });
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.get("w44528094")).toMatchObject({
+      heightMeters: 14.1,
+      target: "peak",
+      measuredRoofMeters: 14.08,
+      measuredPeakMeters: 19.62,
     });
     expect(MEASURED_BUILDING_HEIGHT_BY_ID.has("w341343965")).toBe(false);
     expect(MEASURED_BUILDING_HEIGHT_BY_ID.has("w1316238491")).toBe(false);

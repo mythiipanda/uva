@@ -520,7 +520,7 @@ describe("world build", () => {
     const measured = world.buildings.find((building) => building.id === "w44528325");
     expect(measured?.height).toBeCloseTo(11.1, 6);
     expect((measured?.architecture?.sourceFlags ?? 0) & ARCHITECTURE_SOURCE_HEIGHT).not.toBe(0);
-    expect(report.measuredHeights).toEqual({ evidenceCount: 24, applied: 1 });
+    expect(report.measuredHeights).toEqual({ evidenceCount: 27, applied: 1 });
     expect(report.partInformedBuildings).toBe(0);
   });
 

@@ -102,15 +102,16 @@ function clone<T>(value: T): T {
 }
 
 describe("facade/entrance evidence schema", () => {
-  it("loads the committed bootstrap fixture and active Corner row, validates them, and links them to the source registry", async () => {
+  it("loads the committed bootstrap fixture, active Corner row, and McCormick dormitory pack, validates them, and links them to the source registry", async () => {
     const artifacts = await loadFacadeEntranceEvidencePacks();
     expect(artifacts.map((artifact) => artifact.artifactPath)).toEqual([
       "data/evidence/facade-entrance/corner-bootstrap.v1.json",
       "data/evidence/facade-entrance/corner-storefront-row.v1.json",
+      "data/evidence/facade-entrance/mccormick-georgian-dorm.v1.json",
     ]);
-    expect(artifacts).toHaveLength(2);
-    expect(artifacts.map((artifact) => artifact.pack.status)).toEqual(["fixture", "active"]);
-    expect(artifacts.map((artifact) => artifact.pack.records.length)).toEqual([1, 3]);
+    expect(artifacts).toHaveLength(3);
+    expect(artifacts.map((artifact) => artifact.pack.status)).toEqual(["fixture", "active", "active"]);
+    expect(artifacts.map((artifact) => artifact.pack.records.length)).toEqual([1, 3, 3]);
 
     const world = JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
     const registry = await loadSourceRegistry();
@@ -296,17 +297,17 @@ describe("primary-facade evidence compilation", () => {
     const world = clone(sourceWorld);
     const report = compileFacadeEntranceEvidence(world, artifacts.map((artifact) => artifact.pack));
     expect(report).toMatchObject({
-      packCount: 2,
-      activePackCount: 1,
+      packCount: 3,
+      activePackCount: 2,
       fixturePackCount: 1,
       archivedPackCount: 0,
-      recordCount: 4,
-      validatedRecordCount: 4,
+      recordCount: 7,
+      validatedRecordCount: 7,
       missingTargetCount: 0,
       facadeJoinFailureCount: 0,
       entranceJoinFailureCount: 0,
-      compiledRecordCount: 3,
-      compiledFieldCount: 11,
+      compiledRecordCount: 6,
+      compiledFieldCount: 26,
       skippedFixtureRecordCount: 1,
       skippedArchivedRecordCount: 0,
       skippedLowConfidenceRecordCount: 0,

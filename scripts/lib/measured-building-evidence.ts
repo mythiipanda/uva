@@ -23,6 +23,11 @@ export const BRANDON_COMPLEX_MASSING_BUILDING_IDS = [
   "w1316238492",
   "w856078339",
 ] as const;
+export const MCCORMICK_MEASURED_HEIGHT_BUILDING_IDS = [
+  "w338429403",
+  "w44528132",
+  "w44528094",
+] as const;
 export const MEASURED_HEIGHT_COMPACTNESS_LIMIT_M = 8;
 export const COMMERCE_MEASURED_HEIGHT_COMPACTNESS_LIMIT_M = 12;
 export const FLAT_ROOFPLATE_MEDIAN_GAP_LIMIT_M = 2.5;
@@ -73,6 +78,20 @@ export interface LidarObjectMeasurementArtifact {
   deterministic?: boolean;
   inputWorld?: { sha256?: string };
   buildings?: ArtifactBuildingRecord[];
+}
+
+export function parseLidarBuildingMeasurementArtifact(input: unknown): LidarObjectMeasurementArtifact {
+  if (typeof input !== "object" || input === null) throw new Error("lidar object measurement artifact must be an object");
+  const artifact = input as LidarObjectMeasurementArtifact;
+  if (artifact.artifactVersion !== 1) throw new Error(`lidar object measurement artifactVersion must be 1, got ${String(artifact.artifactVersion)}`);
+  if (artifact.deterministic !== true) throw new Error("lidar object measurement artifact must be deterministic");
+  if (!Array.isArray(artifact.buildings)) throw new Error("lidar object measurement artifact is missing buildings");
+  for (const [index, record] of artifact.buildings.entries()) {
+    if (typeof record.id !== "string" || record.id.length === 0) throw new Error(`buildings[${index}] is missing id`);
+    if (typeof record.status !== "string") throw new Error(`buildings[${index}] is missing status`);
+    if (typeof record.confidence !== "number") throw new Error(`buildings[${index}] is missing numeric confidence`);
+  }
+  return artifact;
 }
 
 export interface EvidenceRejectionSummary {
@@ -169,7 +188,8 @@ function inMeasuredCohort(building: WorldBuilding, center: { cx: number; cz: num
     (COMMERCE_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(building.id) ||
     (COMMERCE_COMPLEX_MASSING_BUILDING_IDS as readonly string[]).includes(building.id) ||
     (BRANDON_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(building.id) ||
-    (BRANDON_COMPLEX_MASSING_BUILDING_IDS as readonly string[]).includes(building.id)
+    (BRANDON_COMPLEX_MASSING_BUILDING_IDS as readonly string[]).includes(building.id) ||
+    (MCCORMICK_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(building.id)
   );
 }
 
@@ -179,6 +199,10 @@ function commerceMeasuredHeightRecord(record: ArtifactBuildingRecord): boolean {
 
 function brandonMeasuredHeightRecord(record: ArtifactBuildingRecord): boolean {
   return (BRANDON_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(record.id);
+}
+
+function mccormickMeasuredHeightRecord(record: ArtifactBuildingRecord): boolean {
+  return (MCCORMICK_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(record.id);
 }
 
 function brandonCohortRecord(record: ArtifactBuildingRecord): boolean {
@@ -346,7 +370,7 @@ export function selectMeasuredBuildingEvidence(artifact: LidarObjectMeasurementA
       rejectionSummary.landmark += 1;
       continue;
     }
-    const supportedKind = record.kind === "academic" || record.kind === "service" || (brandonCohortRecord(record) && record.kind === "residential");
+    const supportedKind = record.kind === "academic" || record.kind === "service" || ((brandonCohortRecord(record) || mccormickMeasuredHeightRecord(record)) && record.kind === "residential");
     if (!supportedKind) {
       rejectionSummary.unsupportedKind += 1;
       continue;
@@ -454,10 +478,15 @@ export function renderMeasuredBuildingEvidenceModule(
       complexMassingExcludedBuildingIds: [...BRANDON_COMPLEX_MASSING_BUILDING_IDS],
       roofFormRule: "Bice House uses a flat/parapet roofplate override because public renovation evidence documents a nine-story contemporary dormitory and the packed small-house gabled roof form is demonstrably false",
     },
+    mccormickGeorgianDormCohort: {
+      measuredBuildingIds: [...MCCORMICK_MEASURED_HEIGHT_BUILDING_IDS],
+      lane: "mccormick-georgian-dorm-cohort-v1-20261205a",
+      roofFormRule: "Kent, Dabney, and Hancock keep their ordinary OSM gabled roof forms; measured q98 peaks solve only wall heights and no connected-roof replacement is introduced",
+    },
     qualityGates: {
       recommendation: "use-measured",
       confidence: 100,
-      kinds: ["academic", "service", "residential (explicit Brandon cohort only)"],
+      kinds: ["academic", "service", "residential (explicit Brandon and McCormick cohorts only)"],
       compactnessQ98MinusQ10MaxMeters: MEASURED_HEIGHT_COMPACTNESS_LIMIT_M,
       flatRoofMinusQ50MaxMeters: FLAT_ROOFPLATE_MEDIAN_GAP_LIMIT_M,
       minimumSampleCount: 30,

@@ -4,6 +4,7 @@ import { BRICK, BRICK_DARK, COLUMN_WHITE, CONCRETE, GLASS, ROOF_DARK, ROOF_SLATE
 import { colorRGB, pushQuad, pushTri, type GeometrySink } from "../render/merge";
 import { resolveFacade, type ResolvedFacade } from "./architecture/profiles";
 import { ensureCCW, hashString, majorAxis, mulberry32, pointInPolygon, signedArea } from "./geo";
+import { isMccormickGeorgianDorm, MCCORMICK_GEORGIAN_DORM_ENTRANCES } from "./mccormick-georgian-dorm";
 
 export type ArchitectureDetailStyle = "classical" | "residential" | "ribbon" | "sparse";
 
@@ -91,6 +92,57 @@ export const ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS = Object.freeze([
 ] as const);
 
 const ORDINARY_FABRIC_DEPTH_COHORT = new Set<string>(ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS);
+
+export interface MccormickEntrancePlacement {
+  osmNodeId: string;
+  edgeIndex: number;
+  along: number;
+  width: number;
+  distanceMeters: number;
+  anchorOffsetMeters: number;
+}
+
+function resolveMccormickEntrancePlacements(building: WorldBuilding, edges: readonly FacadeEdge[]): MccormickEntrancePlacement[] {
+  const anchors = MCCORMICK_GEORGIAN_DORM_ENTRANCES[building.id.split(":")[0] ?? building.id];
+  if (!anchors) return [];
+  const placements: MccormickEntrancePlacement[] = [];
+  for (const anchor of anchors) {
+    let best: { edge: FacadeEdge; along: number; distance: number } | undefined;
+    for (const edge of edges) {
+      const rawAlong = (anchor.position[0] - edge.mx) * edge.ux + (anchor.position[1] - edge.mz) * edge.uz;
+      const along = Math.max(-edge.length / 2, Math.min(edge.length / 2, rawAlong));
+      const px = edge.mx + edge.ux * along;
+      const pz = edge.mz + edge.uz * along;
+      const distance = Math.hypot(anchor.position[0] - px, anchor.position[1] - pz);
+      if (
+        !best ||
+        distance < best.distance - 1e-9 ||
+        (Math.abs(distance - best.distance) <= 1e-9 && (edge.length > best.edge.length + 1e-9 || (Math.abs(edge.length - best.edge.length) <= 1e-9 && edge.index < best.edge.index)))
+      ) {
+        best = { edge, along, distance };
+      }
+    }
+    if (best && best.distance <= 1.2 && best.edge.length >= 1.7) {
+      const minimumClearance = 0.66;
+      const halfLength = best.edge.length / 2;
+      const clearance = halfLength - Math.abs(best.along);
+      let along = best.along;
+      if (clearance < minimumClearance) {
+        const direction = best.along < 0 ? -1 : 1;
+        along = direction * Math.max(0, halfLength - minimumClearance);
+      }
+      placements.push({
+        osmNodeId: anchor.osmNodeId,
+        edgeIndex: best.edge.index,
+        along,
+        width: 1.08,
+        distanceMeters: Number(best.distance.toFixed(4)),
+        anchorOffsetMeters: Number(Math.abs(along - best.along).toFixed(4)),
+      });
+    }
+  }
+  return placements.sort((a, b) => a.edgeIndex - b.edgeIndex || a.along - b.along || a.osmNodeId.localeCompare(b.osmNodeId));
+}
 
 export function computeSelectiveDepthWallRectangles(
   edgeLength: number,
@@ -656,6 +708,7 @@ function trimColor(facade: ResolvedFacade, building: WorldBuilding, style: Archi
 function chooseStyle(building: WorldBuilding, area: number, facade?: ResolvedFacade): ArchitectureDetailStyle | null {
   if (building.kind === "athletics" && building.roof === "custom") return null;
   if (facade && building.architecture) {
+    if (facade.typology === "georgian-revival" && isMccormickGeorgianDorm(building.id)) return "residential";
     switch (facade.typology) {
       case "jeffersonian":
       case "classical-academic":
@@ -694,7 +747,7 @@ function chooseStyle(building: WorldBuilding, area: number, facade?: ResolvedFac
   return null;
 }
 
-function windowSpec(style: ArchitectureDetailStyle, facade?: ResolvedFacade): {
+function windowSpec(style: ArchitectureDetailStyle, facade?: ResolvedFacade, mccormickDormitory = false): {
   spacing: number;
   width: number;
   height: number;
@@ -723,9 +776,9 @@ function windowSpec(style: ArchitectureDetailStyle, facade?: ResolvedFacade): {
     width: clamp(facade.windowWidth * (opening === "punched-large" ? 1.22 : 1), 0.55, opening === "curtain" || opening === "ribbon" ? 3.4 : 1.45),
     height: clamp(facade.windowHeight, 0.72, opening === "curtain" ? 2.7 : 1.95),
     minEdge: sparse ? 5.0 : base.minEdge,
-    edgeLimit: sparse ? Math.min(base.edgeLimit, 2) : base.edgeLimit,
-    maxPerEdge: sparse ? Math.min(base.maxPerEdge, 3) : base.maxPerEdge,
-    skipChance: opening === "blank" ? 0.9 : sparse ? Math.max(base.skipChance, 0.2) : base.skipChance,
+    edgeLimit: sparse ? Math.min(base.edgeLimit, 2) : mccormickDormitory && style === "residential" ? 4 : base.edgeLimit,
+    maxPerEdge: sparse ? Math.min(base.maxPerEdge, 3) : mccormickDormitory && style === "residential" ? 7 : base.maxPerEdge,
+    skipChance: opening === "blank" ? 0.9 : sparse ? Math.max(base.skipChance, 0.2) : mccormickDormitory && style === "residential" ? 0 : base.skipChance,
   };
 }
 
@@ -816,7 +869,7 @@ function pushDetailBand(
   }
 }
 
-function windowBudget(style: ArchitectureDetailStyle, area: number, facade?: ResolvedFacade): number {
+function windowBudget(style: ArchitectureDetailStyle, area: number, facade?: ResolvedFacade, mccormickDormitory = false): number {
   const base = (() => {
     switch (style) {
       case "classical":
@@ -830,6 +883,7 @@ function windowBudget(style: ArchitectureDetailStyle, area: number, facade?: Res
     }
   })();
   if (!facade) return base;
+  if (mccormickDormitory && facade.typology === "georgian-revival") return clamp(Math.round(area / 28), 14, 28);
   if (facade.opening === "blank") return 0;
   if (facade.opening === "sparse") return clamp(Math.round(area / 105), 1, 4);
   if (facade.typology === "corner-storefront") return clamp(Math.round(area / 48), 4, 18);
@@ -1189,9 +1243,11 @@ function pushEntrance(
   rng: () => number,
   facade?: ResolvedFacade,
   building?: WorldBuilding,
+  alongOverride?: number,
+  restrained = false,
 ): { along: number; width: number } {
   const spec = entranceSpec(style, facade);
-  const along = style === "classical" || style === "ribbon" ? 0 : (rng() - 0.5) * Math.min(1.8, edge.length * 0.2);
+  const along = alongOverride ?? (style === "classical" || style === "ribbon" ? 0 : (rng() - 0.5) * Math.min(1.8, edge.length * 0.2));
   const centerY = spec.height / 2 + 0.03;
   const trim = facade && building ? trimColor(facade, building, style) : style === "sparse" ? CONCRETE : style === "residential" ? JEFFERSON_TRIM : COLUMN_WHITE;
   const doorHex = facade?.entrance === "storefront" || facade?.entrance === "canopy" ? GLASS : style === "residential" ? WOOD_AREA : DOOR_DARK;
@@ -1229,7 +1285,7 @@ function pushEntrance(
       const pa = facadePoint3(edge, along, pedimentOut, pedimentBase + 0.42);
       pushTriFacing(solid, pl[0], pl[1], pl[2], pr[0], pr[1], pr[2], pa[0], pa[1], pa[2], edge.nx, 0, edge.nz, trim, 0.99);
     }
-  } else if (style === "residential") {
+  } else if (style === "residential" && !restrained) {
     const hoodDepth = rich ? 0.46 : 0.3;
     const hoodWidth = spec.width + 0.5;
     const [hx, hz] = facadePoint(edge, along, 0.018 + hoodDepth / 2);
@@ -1474,8 +1530,9 @@ function pushParkingDeckOpenings(
 
 function floorCountFor(building: WorldBuilding, height: number, style: ArchitectureDetailStyle, facade?: ResolvedFacade): number {
   const pitch = facade?.floorPitch ?? 3.3;
-  const inferred = building.levels ?? Math.round((height - 0.8) / pitch);
-  const cap = style === "ribbon" ? 8 : style === "classical" ? 5 : facade?.typology === "parking" ? 7 : 3;
+  const mccormickDormitory = facade?.typology === "georgian-revival" && isMccormickGeorgianDorm(building.id);
+  const inferred = mccormickDormitory ? Math.round((height - 0.8) / pitch) : building.levels ?? Math.round((height - 0.8) / pitch);
+  const cap = style === "ribbon" ? 8 : style === "classical" ? 5 : facade?.typology === "parking" ? 7 : mccormickDormitory ? 4 : 3;
   return clamp(inferred, 1, cap);
 }
 
@@ -1512,8 +1569,10 @@ function pushWindows(
   facade?: ResolvedFacade,
   secondaryEntrance?: { edgeIndex: number; along: number; width: number } | null,
   skipEdgeIndex?: number,
+  exactEntrances?: readonly MccormickEntrancePlacement[],
 ): number {
-  const spec = windowSpec(style, facade);
+  const mccormickDormitory = facade?.typology === "georgian-revival" && isMccormickGeorgianDorm(building.id);
+  const spec = windowSpec(style, facade, mccormickDormitory);
   const floors = floorCountFor(building, height, style, facade);
   const floorPitch = floorPitchFor(building, height, style, facade);
   const tier = detailTier(facade);
@@ -1539,7 +1598,7 @@ function pushWindows(
     });
   if (orderedEdges.length === 0) return 0;
 
-  let remaining = budgetOverride ?? windowBudget(style, area, facade);
+  let remaining = budgetOverride ?? windowBudget(style, area, facade, mccormickDormitory);
   let count = 0;
   for (let edgePos = 0; edgePos < orderedEdges.length && remaining > 0; edgePos += 1) {
     const edge = orderedEdges[edgePos]!;
@@ -1569,6 +1628,12 @@ function pushWindows(
           secondaryEntrance &&
           edge.index === secondaryEntrance.edgeIndex &&
           Math.abs(along - secondaryEntrance.along) < secondaryEntrance.width / 2 + spec.width / 2 + 0.42
+        ) {
+          continue;
+        }
+        if (
+          floor === 0 &&
+          exactEntrances?.some((placed) => placed.edgeIndex === edge.index && Math.abs(along - placed.along) < placed.width / 2 + spec.width / 2 + 0.42)
         ) {
           continue;
         }
@@ -1934,6 +1999,16 @@ export function pushBuildingArchitecture(
   }
 
   let entrance: { along: number; width: number } | null = null;
+  const mccormickDormitory = detailFacade?.typology === "georgian-revival" && isMccormickGeorgianDorm(building.id);
+  const mccormickEntrances = mccormickDormitory && !options.skipEntrance ? resolveMccormickEntrancePlacements(building, edges) : [];
+  if (mccormickEntrances.length > 0) {
+    for (const placed of mccormickEntrances) {
+      const edge = edges.find((candidate) => candidate.index === placed.edgeIndex);
+      if (!edge) continue;
+      pushEntrance(solid, glazing, edge, style, rng, detailFacade, building, placed.along, true);
+    }
+    summary.entrances = mccormickEntrances.length;
+  }
   const isStorefront = detailFacade?.typology === "corner-storefront";
   const isParking = detailFacade?.typology === "parking";
   if (!options.skipEntrance && primary && primary.length > 5.2 && isStorefront && selectiveDepthPlan?.edgeIndex === primary.index) {
@@ -1945,7 +2020,7 @@ export function pushBuildingArchitecture(
   } else if (!options.skipEntrance && primary && primary.length > 5.2 && isStorefront) {
     entrance = pushStorefrontGroundFloor(solid, glazing, primary, facade, building, height, rng);
     summary.entrances = 1;
-  } else if (!options.skipEntrance && primary && primary.length > 5.2 && !isParking && building.kind !== "parking") {
+  } else if (!options.skipEntrance && primary && primary.length > 5.2 && !isParking && building.kind !== "parking" && mccormickEntrances.length === 0) {
     const serviceDoor = detailFacade?.entrance === "service";
     const entranceAllowed = detailFacade === undefined || detailFacade.confidence !== "fallback" || serviceDoor;
     if ((style !== "sparse" || serviceDoor) && detailFacade?.entrance !== "none" && entranceAllowed) {
@@ -1955,7 +2030,7 @@ export function pushBuildingArchitecture(
   }
 
   let secondaryEntrance: { edgeIndex: number; along: number; width: number } | null = null;
-  if (!options.skipEntrance && primary && allowsSecondaryEntrance(detailFacade, building, area, height)) {
+  if (!options.skipEntrance && primary && mccormickEntrances.length === 0 && allowsSecondaryEntrance(detailFacade, building, area, height)) {
     const rear = chooseRearFacadeEdge(edges, primary);
     if (rear) {
       const placed = pushSecondaryEntrance(solid, rear, facade, building);
@@ -1980,7 +2055,7 @@ export function pushBuildingArchitecture(
     ? selectiveDepthPlan.openings.filter((opening) => opening.kind === "punched").length
     : 0;
   const remainingWindowBudget = selectiveDepthPlan && detailFacade
-    ? Math.max(0, windowBudget(style, area, detailFacade) - selectiveUpperWindows)
+    ? Math.max(0, windowBudget(style, area, detailFacade, detailFacade.typology === "georgian-revival" && isMccormickGeorgianDorm(building.id)) - selectiveUpperWindows)
     : undefined;
   summary.windows = isParking
     ? pushParkingDeckOpenings(solid, building, edges, height, style, facade, primary)
@@ -1999,6 +2074,7 @@ export function pushBuildingArchitecture(
       detailFacade,
       secondaryEntrance,
       selectiveDepthPlan?.edgeIndex,
+      mccormickEntrances,
     );
   if (!isParking && options.holes && options.holes.length > 0) {
     const courtyard = pushCourtyardArchitecture(solid, glazing, building, options.holes, height, style, options.skipRoofline ?? false, rng, detailFacade);
