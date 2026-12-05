@@ -110,7 +110,7 @@ For feature-specific browser driving, write the probe under the run directory an
 - `getByRole("button", { name: "Send message" })`
 - `canvas` for the Three.js surface and `.engraved-veil` for the menu veil
 
-The browser debug hook `window.__UVA_PERF__` exposes `teleport(x, z, yaw)`, `setViewpoint`, `getWorldInfo()`, and `getRendererInfo()`. Use it for positioning and renderer state, not as a substitute for the user action being proven.
+The browser debug hook `window.__UVA_PERF__` exposes `teleport(x, z, yaw?, groundY?)`, `setViewpoint`, `getWorldInfo()`, and `getRendererInfo()`. Use it for positioning and renderer state, not as a substitute for the user action being proven. Pass planner `groundY` whenever the probe is intended to reproduce production landmark teleport grounding; omit it only when intentionally exercising legacy arbitrary-position behavior.
 
 ## Evidence
 
