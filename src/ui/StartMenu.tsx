@@ -4,6 +4,7 @@ import { primeAudioUserGesture } from "@/lib/audio-user-gesture";
 import { EASE_OUT } from "@/lib/ease";
 import { useInterfaceStore } from "@/lib/store";
 import { useInterface } from "@/lib/context";
+import { enterButtonLabel, entryWorldNotice } from "./boot";
 
 const CONTROL_GROUPS = [
   { label: "Move", keys: ["WASD", "Shift", "Space"] },
@@ -18,7 +19,9 @@ export function StartMenu() {
   const enterGrounds = useInterfaceStore((s) => s.enterGrounds);
   const openOverlay = useInterfaceStore((s) => s.openOverlay);
   const discovered = useInterfaceStore((s) => s.discoveredLandmarks.length);
+  const worldLoading = useInterfaceStore((s) => s.worldLoading);
   const reduceMotion = useReducedMotion();
+  const entryNotice = entryWorldNotice(worldLoading);
 
   return (
     <motion.section
@@ -28,6 +31,7 @@ export function StartMenu() {
       exit={{ opacity: 0, transition: { duration: 0.18, ease: EASE_OUT } }}
       transition={{ duration: 0.22, ease: EASE_OUT }}
       aria-label="Start menu"
+      data-world-loading-phase={worldLoading.phase}
     >
       <div className="safe-pt safe-pb safe-pl safe-pr flex min-h-full items-end pb-2 sm:items-center sm:pb-0">
         <motion.div
@@ -57,7 +61,7 @@ export function StartMenu() {
                 enterGrounds();
               }}
             >
-              Enter the Grounds
+              {enterButtonLabel(worldLoading)}
             </Button>
             <div className="grid grid-cols-2 gap-2 sm:contents">
               <Button
@@ -78,6 +82,16 @@ export function StartMenu() {
               </Button>
             </div>
           </div>
+
+          {entryNotice ? (
+            <p className="mt-3 flex items-start gap-2.5 text-xs leading-5 text-muted-foreground" role="status">
+              <span
+                className={`mt-1.5 h-1.5 w-1.5 shrink-0 rotate-45 ${worldLoading.phase === "error" ? "bg-warning" : "bg-primary"}`}
+                aria-hidden="true"
+              />
+              <span>{entryNotice}</span>
+            </p>
+          ) : null}
 
           {discovered > 0 ? (
             <p className="mt-4 flex items-center gap-2.5 text-sm text-muted-foreground">

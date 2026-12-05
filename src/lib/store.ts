@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type { GameplayEvent } from "@/game/quests/types";
-import type { GameEvent, GameSnapshot, PlaceSnapshot, PlayerCustomization, QuestProgress } from "@/types/game";
+import type { GameEvent, GameSnapshot, PlaceSnapshot, PlayerCustomization, QuestProgress, WorldLoadingState } from "@/types/game";
 import type { ServerRealtimeMessage } from "@/types/realtime";
 import type { WorldSnapshot } from "@/types/world";
 import {
@@ -54,13 +54,26 @@ const EMPTY_PROGRESS: QuestProgress = {
   betaBridgePaintIndex: 0,
 };
 
+function sameWorldLoading(a: WorldLoadingState, b: WorldLoadingState): boolean {
+  return (
+    a.phase === b.phase &&
+    a.bytesReceived === b.bytesReceived &&
+    a.parseMs === b.parseMs &&
+    a.loadMs === b.loadMs &&
+    a.buildings === b.buildings &&
+    a.landmarks === b.landmarks &&
+    a.errorSource === b.errorSource &&
+    a.errorMessage === b.errorMessage
+  );
+}
+
 export interface InterfaceState extends PersistedSlice {
   phase: ShellPhase;
   overlay: OverlayKind;
   pauseOverlaySession: PauseOverlaySession;
   engineMode: GameSnapshot["mode"] | null;
   world: WorldSnapshot | null;
-  worldError: boolean;
+  worldLoading: WorldLoadingState;
   placeName: string | null;
   place: PlaceSnapshot | null;
   playerPos: { x: number; z: number; yaw: number } | null;
@@ -81,7 +94,8 @@ export interface InterfaceState extends PersistedSlice {
   updateSettings(patch: Partial<GameSettingsLike>): void;
   updateCustomization(patch: Partial<PlayerCustomization>): void;
   surpriseMe(): void;
-  setWorld(world: WorldSnapshot | null, failed?: boolean): void;
+  setWorld(world: WorldSnapshot | null): void;
+  setWorldLoading(loading: WorldLoadingState): void;
   applyEvent(event: GameEvent): EventEffects;
   applySnapshot(snapshot: GameSnapshot): void;
   setChatOpen(open: boolean): void;
@@ -112,7 +126,7 @@ export const useInterfaceStore = create<InterfaceState>()(
       ...OVERLAY_MACHINE_IDLE,
       engineMode: null,
       world: null,
-      worldError: false,
+      worldLoading: { phase: "idle" },
       placeName: null,
       place: null,
       playerPos: null,
@@ -153,7 +167,9 @@ export const useInterfaceStore = create<InterfaceState>()(
         });
       },
 
-      setWorld: (world, failed = false) => set({ world, worldError: failed }),
+      setWorld: (world) => set({ world }),
+      setWorldLoading: (loading) =>
+        set((state) => (sameWorldLoading(state.worldLoading, loading) ? state : { worldLoading: loading })),
 
       applyEvent: (event) => {
         const effects: EventEffects = {};

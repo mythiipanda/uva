@@ -24,8 +24,13 @@ import { createGameplayRuntime, type GameplayRuntime } from "./gameplay";
 import { createRemotePlayerManager, type RemotePlayerManager } from "./remote-players";
 import type { InputFrame } from "@/game/core/systems";
 import type { InterfaceCommand } from "@/lib/interface";
+import {
+  getWorldLoadingState,
+  reportWorldRuntimeError,
+  reportWorldRuntimeReady,
+} from "@/lib/world-loading";
 import { DEFAULT_GAME_SETTINGS, NAVIGATION_EXACT_ARRIVAL_OFFSET_METERS } from "@/types/game";
-import type { AppMode, GameEvent, GameSettings, GameSnapshot, NavigationTeleportResult, PlayerCustomization, QualityStatus } from "@/types/game";
+import type { AppMode, GameEvent, GameSettings, GameSnapshot, NavigationTeleportResult, PlayerCustomization, QualityStatus, WorldLoadingState } from "@/types/game";
 
 export type GameEventListener = (event: GameEvent) => void;
 
@@ -110,6 +115,8 @@ export class GameEngine {
   private readonly placeResolution = createPlaceResolutionTarget();
   private readonly fallbackCollision = createFlatCollision();
   private worldInfo = { parseMs: 0, loadMs: 0, bytes: 0, buildings: 0, landmarks: 0 };
+  private worldLoadInFlight = false;
+  private worldLoadFailed = false;
 
   private gameplay: GameplayRuntime | null = null;
   private npcGroup: THREE.Group | null = null;
@@ -312,6 +319,9 @@ export class GameEngine {
       case "return-to-menu":
         this.setMode("menu");
         this.input?.exitPointerLock();
+        break;
+      case "retry-world":
+        this.retryWorldLoad();
         break;
       case "teleport": {
         const landmarkName = this.navigationLandmarkName(command.landmarkId);
@@ -518,6 +528,7 @@ export class GameEngine {
         teleport: (x: number, z: number, yaw?: number, groundY?: number) => boolean;
         setViewpoint: (viewpoint: { position: { x: number; z: number }; yaw?: number }) => boolean;
         getWorldInfo: () => { parseMs: number; loadMs: number; bytes: number; buildings: number; landmarks: number };
+        getWorldLoading: () => WorldLoadingState;
         getRendererInfo: () => { calls: number; triangles: number; geometries: number; textures: number; programs: number };
         getQualityStatus: () => Readonly<QualityStatus>;
         getPlayer: () => { x: number; y: number; z: number; yaw: number } | null;
@@ -535,6 +546,7 @@ export class GameEngine {
         return true;
       },
       getWorldInfo: () => ({ ...this.worldInfo }),
+      getWorldLoading: () => ({ ...getWorldLoadingState() }),
       getRendererInfo: () => ({
         calls: this.renderer?.info.render.calls ?? 0,
         triangles: this.renderer?.info.render.triangles ?? 0,
@@ -572,9 +584,16 @@ export class GameEngine {
     });
   }
 
+  private retryWorldLoad(): void {
+    if (!this.worldLoadFailed || this.worldLoadInFlight || this.systems || this.disposed) return;
+    void this.loadWorld();
+  }
+
   private async loadWorld(): Promise<void> {
     const scene = this.scene;
-    if (!scene) return;
+    if (!scene || this.worldLoadInFlight || this.systems) return;
+    this.worldLoadInFlight = true;
+    this.worldLoadFailed = false;
     try {
       const runtime = createWorldRuntime();
       this.worldRuntime = runtime;
@@ -605,8 +624,17 @@ export class GameEngine {
       this.applyBridgePaint(view.paintIndex);
       this.emit({ type: "quest-updated" });
       this.syncRealtime();
+      reportWorldRuntimeReady();
     } catch (error) {
-      console.error("Unable to load UVA world", error);
+      this.worldLoadFailed = true;
+      const loading = getWorldLoadingState();
+      const dataError = loading.phase === "error" && loading.errorSource === "data";
+      if (!dataError) {
+        reportWorldRuntimeError(error);
+        console.error("Unable to load UVA world", error);
+      }
+    } finally {
+      this.worldLoadInFlight = false;
     }
   }
 

@@ -8,6 +8,7 @@ import { EASE_OUT } from "@/lib/ease";
 import { SEASON_LABEL, TIME_LABEL } from "@/lib/interface";
 import { useInterfaceStore, type NetworkStatus } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { hudWorldNotice } from "./boot";
 import { Minimap } from "./Minimap";
 
 function StatusDot({ status }: { status: NetworkStatus }) {
@@ -108,6 +109,7 @@ export function Hud() {
   const coarse = useCoarsePointer();
   const phase = useInterfaceStore((s) => s.phase);
   const world = useInterfaceStore((s) => s.world);
+  const worldLoading = useInterfaceStore((s) => s.worldLoading);
   const placeName = useInterfaceStore((s) => s.placeName);
   const currentPlace = useInterfaceStore((s) => s.place);
   const playerPos = useInterfaceStore((s) => s.playerPos);
@@ -129,6 +131,7 @@ export function Hud() {
   const progressPct = total > 0 ? Math.min(100, (foundCount / total) * 100) : 0;
   const progressMarkerPct = Math.min(97, Math.max(3, progressPct));
   const networkLabel = networkStatusLabel(network, onlineCount);
+  const worldNotice = hudWorldNotice(worldLoading);
   const pauseGame = () => {
     openOverlay("pause");
     send({ type: "pause" });
@@ -152,6 +155,22 @@ export function Hud() {
                   · {SEASON_LABEL[settings.season]} · {TIME_LABEL[settings.timeOfDay]}
                 </span>
               </p>
+              {worldNotice ? (
+                <p
+                  className="mt-1 flex items-center gap-1.5 text-xs leading-4 text-muted-foreground"
+                  role="status"
+                  data-world-loading-phase={worldLoading.phase}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "h-1.5 w-1.5 shrink-0 rotate-45",
+                      worldLoading.phase === "error" ? "bg-warning" : "bg-primary",
+                    )}
+                  />
+                  <span>{worldNotice}</span>
+                </p>
+              ) : null}
             </div>
             <div className="shrink-0 text-right">
               <p className="text-sm font-semibold leading-5 tabular-nums text-foreground">

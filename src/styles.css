@@ -292,21 +292,6 @@ canvas {
     background: var(--primary);
   }
 
-  .boot-progress-track {
-    height: 0.1875rem;
-    overflow: hidden;
-    border-radius: 999px;
-    background: rgb(var(--foreground-rgb) / 0.11);
-  }
-
-  .boot-progress-fill {
-    height: 100%;
-    width: 100%;
-    border-radius: inherit;
-    background: var(--primary);
-    transform-origin: left center;
-  }
-
   .button-ripple {
     border-radius: 999px;
   }

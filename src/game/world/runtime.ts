@@ -3,6 +3,7 @@ import type { WorldSystems } from "@/game/core/systems";
 import { createCollisionSystem, createWorldRenderer, type WorldCollisionSystem, type WorldRenderer } from "@/game/world";
 import { measuredCanopyPilotEnabled } from "@/game/world/measured-canopy-pilot-toggle";
 import { loadWorldData } from "@/lib/world-data";
+import { reportWorldRuntimeBuilding } from "@/lib/world-loading";
 import type { QualityLevel, Season } from "@/types/game";
 
 export interface WorldRuntimeLoadInfo {
@@ -58,6 +59,7 @@ export function createWorldRuntime(): WorldRuntime {
         landmarks: world.landmarks.length,
       };
       options.onDataLoaded?.(info);
+      reportWorldRuntimeBuilding();
 
       // The build is a multi-hundred-ms monolith. Wait for the first frames
       // to present so the canvas paints promptly, then build behind the boot

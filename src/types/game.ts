@@ -17,6 +17,26 @@ export interface QualityStatus {
 }
 export type NetworkStatus = "offline" | "connecting" | "online" | "degraded";
 
+export type WorldLoadingPhase =
+  | "idle"
+  | "fetching"
+  | "parsing"
+  | "data-ready"
+  | "building"
+  | "ready"
+  | "error";
+
+export interface WorldLoadingState {
+  phase: WorldLoadingPhase;
+  bytesReceived?: number;
+  parseMs?: number;
+  loadMs?: number;
+  buildings?: number;
+  landmarks?: number;
+  errorSource?: "data" | "runtime";
+  errorMessage?: string;
+}
+
 export interface PlayerCustomization {
   displayName: string;
   skinTone: string;

@@ -21,6 +21,7 @@ export type InterfaceCommand =
   | { type: "pause" }
   | { type: "resume" }
   | { type: "return-to-menu" }
+  | { type: "retry-world" }
   | { type: "teleport"; landmarkId: string }
   | { type: "apply-settings"; settings: Partial<GameSettings> }
   | { type: "apply-customization"; customization: PlayerCustomization }

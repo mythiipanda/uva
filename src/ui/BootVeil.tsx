@@ -1,24 +1,23 @@
 import { useEffect } from "react";
 import { Button } from "@/components/motion/button";
 import { EASE_OUT_CSS } from "@/lib/ease";
-import { bootStageFor } from "./boot";
+import { cn } from "@/lib/utils";
+import type { WorldLoadingState } from "@/types/game";
+import { bootLoadingSteps, worldLoadingCopy } from "./boot";
 import { BOOT_VEIL_FADE_MS } from "./boot-veil-lifecycle";
 
 /**
- * The loading veil. Its bar is a real measure — world-data bytes fill the
- * first stretch and the reveal beat the rest — held under a short brand
- * minimum, then lifted to show the menu over the live scene. A failed
- * world fetch names itself instead of stalling silently, with a retry.
+ * The loading veil. It reports measured phases and facts only — never a
+ * smoothed percentage — then lifts to show the menu over the live scene. A
+ * failed load names itself instead of stalling silently, with a retry.
  */
 export function BootVeil({
-  progress,
-  failed = false,
+  loading,
   exiting = false,
   onRetry,
   onSkip,
 }: {
-  progress: number;
-  failed?: boolean;
+  loading: WorldLoadingState;
   exiting?: boolean;
   onRetry?: () => void;
   onSkip?: () => void;
@@ -29,20 +28,24 @@ export function BootVeil({
     document.getElementById("uva-splash")?.remove();
   }, []);
 
-  const percent = Math.round(Math.min(Math.max(progress, 0), 1) * 100);
+  const failed = loading.phase === "error";
+  const copy = worldLoadingCopy(loading);
+  const steps = bootLoadingSteps(loading.phase);
+
   return (
     <div
       data-boot-veil
       data-state={exiting ? "exiting" : "active"}
+      data-world-loading-phase={loading.phase}
       className={`${exiting ? "pointer-events-none" : "pointer-events-auto"} absolute inset-0 z-50 grid place-items-center bg-background/95 px-6`}
       style={{
         opacity: exiting ? 0 : 1,
         transition: `opacity ${BOOT_VEIL_FADE_MS}ms ${EASE_OUT_CSS}`,
       }}
-      role="status"
+      role={failed ? "alert" : "status"}
       aria-hidden={exiting || undefined}
       inert={exiting || undefined}
-      aria-label={failed ? "UVA Simulator failed to load" : "Loading UVA Simulator"}
+      aria-label={failed ? "UVA Simulator world loading failed" : "Loading UVA Simulator"}
     >
       <div className="flex w-full max-w-xs flex-col items-center text-center">
         <h1 className="font-display text-4xl font-semibold tracking-tight text-foreground sm:text-5xl">
@@ -52,8 +55,8 @@ export function BootVeil({
         {failed ? (
           <div className="mt-8 flex flex-col items-center gap-4">
             <p className="text-sm leading-6 text-foreground">
-              The Grounds would not load.
-              <span className="block text-muted-foreground">Check your connection and try again.</span>
+              {copy.label}.
+              <span className="block text-muted-foreground">{copy.detail}</span>
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2">
               {onRetry ? (
@@ -63,32 +66,36 @@ export function BootVeil({
               ) : null}
               {onSkip ? (
                 <Button type="button" size="lg" variant="ghost" onClick={onSkip}>
-                  Enter anyway
+                  Enter the Grounds without the world
                 </Button>
               ) : null}
             </div>
           </div>
         ) : (
           <>
-            <div
-              className="boot-progress-track mt-8 w-full"
-              role="progressbar"
-              aria-valuenow={percent}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-label="Loading progress"
-            >
-              <div
-                className="boot-progress-fill"
-                style={{
-                  transform: `scaleX(${percent / 100})`,
-                  transition: `transform 200ms ${EASE_OUT_CSS}`,
-                }}
-              />
-            </div>
-            <p className="mt-3 flex w-full items-baseline justify-between gap-4 text-sm text-muted-foreground">
-              <span className="text-left">{bootStageFor(progress)}</span>
-              <span className="text-xs tabular-nums text-muted-foreground/80">{percent}%</span>
+            <ol className="mt-8 grid w-full grid-cols-4 gap-2" aria-label="World loading phases">
+              {steps.map((step) => (
+                <li
+                  key={step.id}
+                  aria-current={step.state === "active" ? "step" : undefined}
+                  className="flex flex-col items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "h-1.5 w-1.5 rotate-45",
+                      step.state === "complete" && "bg-primary",
+                      step.state === "active" && "bg-foreground",
+                      step.state === "pending" && "bg-muted-foreground/25",
+                    )}
+                  />
+                  <span className={cn(step.state === "pending" && "text-muted-foreground/55")}>{step.label}</span>
+                </li>
+              ))}
+            </ol>
+            <p className="mt-4 text-sm text-foreground">{copy.label}</p>
+            <p className="mt-1 min-h-4 text-xs leading-4 text-muted-foreground/80" aria-hidden="true">
+              {copy.detail}
             </p>
           </>
         )}

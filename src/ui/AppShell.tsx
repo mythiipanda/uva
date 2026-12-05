@@ -8,8 +8,9 @@ import { overlayCloseResumesGame } from "@/lib/overlay-state";
 import { SoundProvider } from "@/lib/sound";
 import { useInterfaceStore, type EventEffects } from "@/lib/store";
 import { loadWorldData } from "@/lib/world-data";
+import { resetWorldLoadingForRetry, subscribeWorldLoading } from "@/lib/world-loading";
 import type { GameEvent } from "@/types/game";
-import { bootCanComplete, bootProgressAt } from "./boot-progress";
+import { bootCanComplete } from "./boot-progress";
 import { navigationTeleportFeedback } from "./navigation-feedback";
 import {
   BOOT_VEIL_REMOVAL_MS,
@@ -76,11 +77,10 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
   const overlay = useInterfaceStore((s) => s.overlay);
   const soundOn = useInterfaceStore((s) => s.settings.sound);
   const reducedMotion = useInterfaceStore((s) => s.settings.reducedMotion);
-  const worldError = useInterfaceStore((s) => s.worldError);
+  const worldLoading = useInterfaceStore((s) => s.worldLoading);
   const { toasts, showToast, dismissToast, pause, resume } = useAnimatedToastStack({
     limit: 4,
   });
-  const [bootProgress, setBootProgress] = useState(0);
   const [bootVeilState, setBootVeilState] = useState<BootVeilLifecycleState>(() =>
     phase === "boot" ? "active" : "detached",
   );
@@ -90,9 +90,12 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
     reducedMotion,
   });
   if (nextBootVeilState !== bootVeilState) setBootVeilState(nextBootVeilState);
-  const bootProgressStartedAt = useRef<number | null>(null);
-  const fetchFraction = useRef(0);
   const networkToastSeen = useRef(new Set<string>());
+
+  useEffect(
+    () => subscribeWorldLoading((loading) => useInterfaceStore.getState().setWorldLoading(loading)),
+    [],
+  );
 
   useLayoutEffect(() => {
     if (bootVeilState !== "exiting") return;
@@ -103,18 +106,15 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
   }, [bootVeilState]);
 
   // World data: the shell owns the fetch so the engine sees a ready world.
-  // The stream reports real byte fractions for the veil's progress bar.
+  // The shared loading state reports measured phases and decoded-byte facts.
   const loadWorld = useCallback(() => {
     let cancelled = false;
-    fetchFraction.current = 0;
-    loadWorldData((fraction) => {
-      fetchFraction.current = fraction;
-    })
+    loadWorldData()
       .then(({ world }) => {
         if (!cancelled) useInterfaceStore.getState().setWorld(world);
       })
       .catch(() => {
-        if (!cancelled) useInterfaceStore.getState().setWorld(null, true);
+        if (!cancelled) useInterfaceStore.getState().setWorld(null);
       });
     return () => {
       cancelled = true;
@@ -123,47 +123,33 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
   useEffect(() => loadWorld(), [loadWorld]);
 
   const retryWorld = useCallback(() => {
-    useInterfaceStore.getState().setWorld(null, false);
-    setBootProgress(0);
-    bootProgressStartedAt.current = performance.now();
+    resetWorldLoadingForRetry();
+    useInterfaceStore.getState().setWorld(null);
+    driver.send({ type: "retry-world" });
     loadWorld();
-  }, [loadWorld]);
+  }, [driver, loadWorld]);
 
-  // Boot veil: real fetch bytes fill most of the bar, the reveal beat the
-  // rest. State moves only per whole percent — the bar itself smooths on
-  // the compositor, so boot never renders per frame.
+  // Boot veil: measured world-data readiness plus a short brand minimum.
+  // The veil may lift while the runtime is still building; degraded entry is
+  // labelled in the menu and HUD instead of being hidden behind the boot.
   useEffect(() => {
     if (phase !== "boot") return;
     let interval = 0;
     let completed = false;
-    let lastPct = -1;
     const bootStartedAt = performance.now();
-    bootProgressStartedAt.current = bootStartedAt;
     const tick = () => {
-      const { world, worldError, bootDone } = useInterfaceStore.getState();
-      if (worldError || completed) {
-        // Bar frozen behind the veil's error state; retry restarts the attempt clock.
-        return;
-      }
-      const now = performance.now();
-      const bootElapsedMs = now - bootStartedAt;
-      const progressElapsedMs = now - (bootProgressStartedAt.current ?? bootStartedAt);
-      const ready = world !== null;
-      const shown = bootProgressAt({
-        elapsedMs: progressElapsedMs,
-        fetchFraction: fetchFraction.current,
-        worldReady: ready,
-      });
-      const pct = Math.round(shown * 100);
-      if (pct !== lastPct) {
-        lastPct = pct;
-        setBootProgress(pct / 100);
-      }
-      if (bootCanComplete({ elapsedMs: bootElapsedMs, worldReady: ready, worldError })) {
+      const { world, worldLoading: loading, bootDone } = useInterfaceStore.getState();
+      const errored = loading.phase === "error";
+      if (errored || completed) return;
+      if (
+        bootCanComplete({
+          elapsedMs: performance.now() - bootStartedAt,
+          worldDataReady: world !== null,
+          worldError: errored,
+        })
+      ) {
         completed = true;
         window.clearInterval(interval);
-        lastPct = 100;
-        setBootProgress(1);
         bootDone();
       }
     };
@@ -313,8 +299,7 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
 
           {bootVeilState !== "detached" ? (
             <BootVeil
-              progress={bootProgress}
-              failed={worldError}
+              loading={worldLoading}
               exiting={bootVeilState === "exiting"}
               onRetry={retryWorld}
               onSkip={() => useInterfaceStore.getState().bootDone()}

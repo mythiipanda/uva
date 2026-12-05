@@ -19,6 +19,7 @@ const shellState = vi.hoisted(() => ({
       { id: "hidden-garden", name: "Hidden Garden", position: [-20, -20], radius: 40, category: "hidden", hidden: true },
     ],
   },
+  worldLoading: { phase: "ready" },
   placeName: "The Lawn",
   place: null,
   playerPos: null,
@@ -70,6 +71,7 @@ describe("Hud", () => {
     shellState.chatOpen = false;
     shellState.network = "offline";
     shellState.onlineCount = 0;
+    shellState.worldLoading = { phase: "ready" };
     shellState.discoveredLandmarks = ["rotunda"];
   });
 
@@ -110,5 +112,13 @@ describe("Hud", () => {
     expect(markup).toContain("Degraded");
     expect(markup).toContain("Complete");
     expect(markup).toContain("The Grounds are yours");
+  });
+
+  it("keeps world loading and world failure visible while in play", () => {
+    shellState.worldLoading = { phase: "building" };
+    expect(renderHud().markup).toContain("World loading — navigation may not be ready");
+
+    shellState.worldLoading = { phase: "error" };
+    expect(renderHud().markup).toContain("World unavailable — navigation limited");
   });
 });
