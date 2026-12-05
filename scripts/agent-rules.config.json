@@ -668,8 +668,8 @@
       },
       {
         "file": "src/ui/ChatDock.tsx",
-        "line": 192,
-        "match": "grid h-5 min-w-5 shrink-0 place-items-center rounded-full",
+        "line": 212,
+        "match": "grid h-4 min-w-4 place-items-center rounded-full",
         "count": 1,
         "owner": "ui-chat-shell",
         "category": "badge-count",
@@ -695,8 +695,8 @@
       },
       {
         "file": "src/ui/Hud.tsx",
-        "line": 15,
-        "match": "inline-block h-1.5 w-1.5 rounded-full",
+        "line": 18,
+        "match": "inline-block h-1.5 w-1.5 shrink-0 rounded-full",
         "count": 1,
         "owner": "ui-hud",
         "category": "radial-status-dot",
@@ -704,8 +704,8 @@
       },
       {
         "file": "src/ui/Hud.tsx",
-        "line": 174,
-        "match": "mt-2.5 h-1.5 rounded-full bg-muted-foreground/15",
+        "line": 167,
+        "match": "relative mt-2 h-1 rounded-full bg-muted-foreground/15",
         "count": 1,
         "owner": "ui-hud",
         "category": "progress-meter",
@@ -713,8 +713,8 @@
       },
       {
         "file": "src/ui/Hud.tsx",
-        "line": 175,
-        "match": "h-full rounded-full bg-primary",
+        "line": 168,
+        "match": "h-full rounded-full bg-primary/85",
         "count": 1,
         "owner": "ui-hud",
         "category": "progress-meter",
@@ -722,8 +722,8 @@
       },
       {
         "file": "src/ui/Minimap.tsx",
-        "line": 186,
-        "match": "press relative block h-32 w-32 overflow-hidden rounded-full",
+        "line": 193,
+        "match": "press relative block h-24 w-24 overflow-hidden rounded-full",
         "count": 1,
         "owner": "ui-map-instrument",
         "category": "radial-map-instrument",
@@ -731,8 +731,8 @@
       },
       {
         "file": "src/ui/TouchControls.tsx",
-        "line": 83,
-        "match": "z-30 h-28 w-28 rounded-full border",
+        "line": 123,
+        "match": "z-30 h-28 w-28 rounded-full",
         "count": 1,
         "owner": "ui-touch-controls",
         "category": "radial-touch-joystick",
@@ -740,8 +740,8 @@
       },
       {
         "file": "src/ui/TouchControls.tsx",
-        "line": 97,
-        "match": "h-12 w-12 rounded-full border",
+        "line": 138,
+        "match": "h-12 w-12 place-items-center rounded-full",
         "count": 1,
         "owner": "ui-touch-controls",
         "category": "radial-touch-knob",
@@ -749,30 +749,21 @@
       },
       {
         "file": "src/ui/TouchControls.tsx",
-        "line": 109,
-        "match": "grid h-14 w-14 place-items-center rounded-full border-primary/60",
+        "line": 41,
+        "match": "touch-ctl chip grid place-items-center rounded-full text-foreground",
         "count": 1,
         "owner": "ui-touch-controls",
         "category": "radial-touch-action",
-        "reason": "The equal-size touch interaction action is a circular thumb target."
+        "reason": "The shared equal-size touch action control class renders circular thumb targets."
       },
       {
         "file": "src/ui/TouchControls.tsx",
-        "line": 119,
-        "match": "grid h-14 w-14 place-items-center rounded-full text-foreground",
+        "line": 134,
+        "match": "pointer-events-none absolute inset-2 rounded-full border",
         "count": 1,
         "owner": "ui-touch-controls",
-        "category": "radial-touch-action",
-        "reason": "The equal-size sprint touch action is a circular thumb target."
-      },
-      {
-        "file": "src/ui/TouchControls.tsx",
-        "line": 128,
-        "match": "grid h-16 w-16 place-items-center rounded-full text-foreground",
-        "count": 1,
-        "owner": "ui-touch-controls",
-        "category": "radial-touch-action",
-        "reason": "The equal-size jump touch action is a circular thumb target."
+        "category": "radial-touch-joystick-ring",
+        "reason": "The joystick inner ring traces the circular touch instrument boundary."
       }
     ],
     "decorativeLoopingMotion": [
