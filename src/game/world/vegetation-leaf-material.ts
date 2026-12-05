@@ -1,4 +1,4 @@
-import type * as THREE from "three";
+import * as THREE from "three";
 import type { QualityLevel } from "@/types/game";
 
 export const LEAF_CANOPY_UNIFORMS = {
@@ -9,6 +9,7 @@ export const LEAF_CANOPY_UNIFORMS = {
   thinEnd: { value: 441 },
   closeStart: { value: 0.55 },
   closeEnd: { value: 2.25 },
+  viewPosition: { value: new THREE.Vector3(0, 1.55, 0) },
 };
 
 export interface LeafCanopyQualitySettings {
@@ -55,6 +56,14 @@ export function setLeafCanopyTime(elapsedSeconds: number): void {
   LEAF_CANOPY_UNIFORMS.time.value = elapsedSeconds;
 }
 
+/** Copies the main camera position into the shared canopy uniforms immediately
+ * before a baked shadow pass. Shadow cameras replace the built-in
+ * cameraPosition uniform, so depth shaders need this explicit main-view copy
+ * when matching camera-dependent card visibility. */
+export function syncLeafCanopyShadowView(camera: THREE.Camera): void {
+  LEAF_CANOPY_UNIFORMS.viewPosition.value.setFromMatrixPosition(camera.matrixWorld);
+}
+
 const LEAF_FRAGMENT_LOD = /* glsl */ `
 {
   float uvaLeafDistance = length(vUvaWorldPosition - cameraPosition);
@@ -81,6 +90,92 @@ const LEAF_FRAGMENT_LOD = /* glsl */ `
 }
 `;
 
+const LEAF_VERTEX_ATTRIBUTES = /* glsl */ `
+attribute vec4 aLeaf;
+attribute vec4 aLeafCenter;
+attribute vec3 aLeafNormal;
+varying vec4 vUvaLeaf;
+varying vec4 vUvaLeafCenter;
+varying vec3 vUvaLeafNormal;
+#ifdef USE_INSTANCING
+float uvaCanopyHash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+#endif
+`;
+
+const LEAF_CANOPY_STATIC_DEFORMATION = /* glsl */ `
+vec2 uvaTreePosition = instanceMatrix[3].xz;
+float uvaTreeSeedA = uvaCanopyHash12(uvaTreePosition * 0.173 + vec2(4.7, 9.1));
+float uvaTreeSeedB = uvaCanopyHash12(uvaTreePosition * 0.311 + vec2(1.3, 6.8));
+float uvaTreeSeedC = uvaCanopyHash12(uvaTreePosition * 0.227 + vec2(8.4, 2.6));
+vec2 uvaCrownOffset = transformed.xz;
+float uvaCrownRadius = max(length(uvaCrownOffset), 0.001);
+vec2 uvaCrownDir = uvaCrownOffset / uvaCrownRadius;
+vec2 uvaLeanDir = normalize(vec2(uvaTreeSeedA - 0.5, uvaTreeSeedB - 0.5) + vec2(0.31, 0.17));
+float uvaSide = dot(uvaCrownDir, uvaLeanDir);
+float uvaCrownMask = smoothstep(1.65, 2.35, transformed.y) * (1.0 - smoothstep(5.75, 6.3, transformed.y));
+float uvaOuterMask = smoothstep(0.18, 0.86, uvaCrownRadius);
+float uvaAngle = atan(uvaCrownDir.y, uvaCrownDir.x);
+float uvaScallop = sin(uvaAngle * (3.0 + floor(uvaTreeSeedC * 3.0)) + uvaTreeSeedA * 6.2831853);
+float uvaShape = (uvaTreeSeedB - 0.5) * 0.05 + uvaSide * (0.03 + uvaTreeSeedC * 0.035) + uvaScallop * (0.015 + uvaTreeSeedA * 0.022);
+transformed.xz *= 1.0 + uvaOuterMask * uvaCrownMask * uvaShape;
+transformed.xz += uvaLeanDir * (uvaTreeSeedC - 0.5) * 0.11 * uvaCrownMask * smoothstep(3.4, 4.6, transformed.y);
+transformed.y += uvaOuterMask * uvaCrownMask * uvaSide * (uvaTreeSeedA - 0.5) * 0.14;
+`;
+
+const LEAF_CANOPY_DYNAMIC_DEFORMATION = /* glsl */ `
+vec2 uvaWindDirection = normalize(vec2(0.84, 0.54));
+float uvaGustPhase = uvaVegetationTime * 0.72 + dot(uvaTreePosition, vec2(0.021, 0.014));
+float uvaGustWave = sin(uvaGustPhase) + 0.45 * sin(uvaGustPhase * 2.31 + uvaTreeSeedC * 6.2831853);
+float uvaHeightLever = smoothstep(1.4, 4.8, transformed.y);
+float uvaCardExposure = 0.45 + 0.55 * aLeaf.y;
+transformed.xz += uvaWindDirection * uvaGustWave * 0.043 * uvaHeightLever * uvaCardExposure * uvaWindStrength;
+
+float uvaFlutterPhase = uvaVegetationTime * (5.8 + uvaTreeSeedB * 2.4 + aLeaf.x * 3.1)
+  + aLeaf.x * 6.2831853 + transformed.x * 2.7 + transformed.y * 1.3;
+float uvaFlutter = sin(uvaFlutterPhase) + 0.45 * sin(uvaFlutterPhase * 1.73 + uvaTreeSeedA * 6.2831853);
+float uvaFlutterWeight = uvaFlutterStrength * aLeaf.y * (0.28 + 0.72 * uv.y);
+transformed += objectNormal * uvaFlutter * 0.018 * uvaFlutterWeight;
+transformed.xz += vec2(-uvaWindDirection.y, uvaWindDirection.x) * sin(uvaFlutterPhase * 0.61) * 0.011 * uvaFlutterWeight;
+`;
+
+function leafCanopyVertexShared(normalTransform: string, includeDynamicDeformation: boolean): string {
+  return /* glsl */ `
+vUvaLeaf = aLeaf;
+vec3 uvaLeafNormal = aLeafNormal;
+#ifdef USE_INSTANCING
+{
+  mat3 uvaLeafInstanceNormalMatrix = mat3(instanceMatrix);
+  uvaLeafNormal /= vec3(
+    dot(uvaLeafInstanceNormalMatrix[0], uvaLeafInstanceNormalMatrix[0]),
+    dot(uvaLeafInstanceNormalMatrix[1], uvaLeafInstanceNormalMatrix[1]),
+    dot(uvaLeafInstanceNormalMatrix[2], uvaLeafInstanceNormalMatrix[2])
+  );
+  uvaLeafNormal = uvaLeafInstanceNormalMatrix * uvaLeafNormal;
+}
+#endif
+vUvaLeafNormal = normalize(${normalTransform});
+vec4 uvaLeafCenterWorld = vec4(aLeafCenter.xyz, 1.0);
+float uvaLeafCenterRadius = aLeafCenter.w;
+#ifdef USE_INSTANCING
+uvaLeafCenterWorld = instanceMatrix * uvaLeafCenterWorld;
+uvaLeafCenterRadius *= max(length(instanceMatrix[0].xyz), max(length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz)));
+#endif
+uvaLeafCenterWorld = modelMatrix * uvaLeafCenterWorld;
+vUvaLeafCenter = vec4(uvaLeafCenterWorld.xyz, uvaLeafCenterRadius);
+#ifdef USE_INSTANCING
+{
+${LEAF_CANOPY_STATIC_DEFORMATION}${includeDynamicDeformation ? LEAF_CANOPY_DYNAMIC_DEFORMATION : ""}
+}
+#endif`;
+}
+
+const LEAF_COLOR_VERTEX_SHARED = leafCanopyVertexShared("normalMatrix * uvaLeafNormal", true);
+const LEAF_DEPTH_VERTEX_SHARED = leafCanopyVertexShared("mat3(modelMatrix) * uvaLeafNormal", false);
+
 /** Adds crown-space deformation, wind gusts, per-card flutter, distance
  * interleaving, and close-range dissolve to the shared instanced leaf-card
  * material. The deformation hook keeps the measured-tree instance matrices
@@ -101,83 +196,15 @@ export function applyLeafCanopyMaterial(material: THREE.MeshLambertMaterial): vo
       .replace(
         "#define LAMBERT",
         `#define LAMBERT
-        attribute vec4 aLeaf;
-        attribute vec4 aLeafCenter;
-        attribute vec3 aLeafNormal;
-        varying vec4 vUvaLeaf;
-        varying vec4 vUvaLeafCenter;
-        varying vec3 vUvaLeafNormal;
+        ${LEAF_VERTEX_ATTRIBUTES}
         uniform float uvaVegetationTime;
         uniform float uvaWindStrength;
-        uniform float uvaFlutterStrength;
-        #ifdef USE_INSTANCING
-        float uvaCanopyHash12(vec2 p) {
-          vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-          p3 += dot(p3, p3.yzx + 33.33);
-          return fract((p3.x + p3.y) * p3.z);
-        }
-        #endif`,
+        uniform float uvaFlutterStrength;`,
       )
       .replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
-        vUvaLeaf = aLeaf;
-        vec3 uvaLeafNormal = aLeafNormal;
-        #ifdef USE_INSTANCING
-        {
-          mat3 uvaLeafInstanceNormalMatrix = mat3(instanceMatrix);
-          uvaLeafNormal /= vec3(
-            dot(uvaLeafInstanceNormalMatrix[0], uvaLeafInstanceNormalMatrix[0]),
-            dot(uvaLeafInstanceNormalMatrix[1], uvaLeafInstanceNormalMatrix[1]),
-            dot(uvaLeafInstanceNormalMatrix[2], uvaLeafInstanceNormalMatrix[2])
-          );
-          uvaLeafNormal = uvaLeafInstanceNormalMatrix * uvaLeafNormal;
-        }
-        #endif
-        vUvaLeafNormal = normalize(normalMatrix * uvaLeafNormal);
-        vec4 uvaLeafCenterWorld = vec4(aLeafCenter.xyz, 1.0);
-        float uvaLeafCenterRadius = aLeafCenter.w;
-        #ifdef USE_INSTANCING
-        uvaLeafCenterWorld = instanceMatrix * uvaLeafCenterWorld;
-        uvaLeafCenterRadius *= max(length(instanceMatrix[0].xyz), max(length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz)));
-        #endif
-        uvaLeafCenterWorld = modelMatrix * uvaLeafCenterWorld;
-        vUvaLeafCenter = vec4(uvaLeafCenterWorld.xyz, uvaLeafCenterRadius);
-        #ifdef USE_INSTANCING
-        {
-          vec2 uvaTreePosition = instanceMatrix[3].xz;
-          float uvaTreeSeedA = uvaCanopyHash12(uvaTreePosition * 0.173 + vec2(4.7, 9.1));
-          float uvaTreeSeedB = uvaCanopyHash12(uvaTreePosition * 0.311 + vec2(1.3, 6.8));
-          float uvaTreeSeedC = uvaCanopyHash12(uvaTreePosition * 0.227 + vec2(8.4, 2.6));
-          vec2 uvaCrownOffset = transformed.xz;
-          float uvaCrownRadius = max(length(uvaCrownOffset), 0.001);
-          vec2 uvaCrownDir = uvaCrownOffset / uvaCrownRadius;
-          vec2 uvaLeanDir = normalize(vec2(uvaTreeSeedA - 0.5, uvaTreeSeedB - 0.5) + vec2(0.31, 0.17));
-          float uvaSide = dot(uvaCrownDir, uvaLeanDir);
-          float uvaCrownMask = smoothstep(1.65, 2.35, transformed.y) * (1.0 - smoothstep(5.75, 6.3, transformed.y));
-          float uvaOuterMask = smoothstep(0.18, 0.86, uvaCrownRadius);
-          float uvaAngle = atan(uvaCrownDir.y, uvaCrownDir.x);
-          float uvaScallop = sin(uvaAngle * (3.0 + floor(uvaTreeSeedC * 3.0)) + uvaTreeSeedA * 6.2831853);
-          float uvaShape = (uvaTreeSeedB - 0.5) * 0.05 + uvaSide * (0.03 + uvaTreeSeedC * 0.035) + uvaScallop * (0.015 + uvaTreeSeedA * 0.022);
-          transformed.xz *= 1.0 + uvaOuterMask * uvaCrownMask * uvaShape;
-          transformed.xz += uvaLeanDir * (uvaTreeSeedC - 0.5) * 0.11 * uvaCrownMask * smoothstep(3.4, 4.6, transformed.y);
-          transformed.y += uvaOuterMask * uvaCrownMask * uvaSide * (uvaTreeSeedA - 0.5) * 0.14;
-
-          vec2 uvaWindDirection = normalize(vec2(0.84, 0.54));
-          float uvaGustPhase = uvaVegetationTime * 0.72 + dot(uvaTreePosition, vec2(0.021, 0.014));
-          float uvaGustWave = sin(uvaGustPhase) + 0.45 * sin(uvaGustPhase * 2.31 + uvaTreeSeedC * 6.2831853);
-          float uvaHeightLever = smoothstep(1.4, 4.8, transformed.y);
-          float uvaCardExposure = 0.45 + 0.55 * aLeaf.y;
-          transformed.xz += uvaWindDirection * uvaGustWave * 0.043 * uvaHeightLever * uvaCardExposure * uvaWindStrength;
-
-          float uvaFlutterPhase = uvaVegetationTime * (5.8 + uvaTreeSeedB * 2.4 + aLeaf.x * 3.1)
-            + aLeaf.x * 6.2831853 + transformed.x * 2.7 + transformed.y * 1.3;
-          float uvaFlutter = sin(uvaFlutterPhase) + 0.45 * sin(uvaFlutterPhase * 1.73 + uvaTreeSeedA * 6.2831853);
-          float uvaFlutterWeight = uvaFlutterStrength * aLeaf.y * (0.28 + 0.72 * uv.y);
-          transformed += objectNormal * uvaFlutter * 0.018 * uvaFlutterWeight;
-          transformed.xz += vec2(-uvaWindDirection.y, uvaWindDirection.x) * sin(uvaFlutterPhase * 0.61) * 0.011 * uvaFlutterWeight;
-        }
-        #endif`,
+        ${LEAF_COLOR_VERTEX_SHARED}`,
       );
     shader.fragmentShader = shader.fragmentShader.replace(
       "#define LAMBERT",
@@ -197,4 +224,81 @@ export function applyLeafCanopyMaterial(material: THREE.MeshLambertMaterial): vo
     }
   };
   material.customProgramCacheKey = () => `${baseCacheKey()}-leaf-canopy-instanced-v2`;
+}
+
+const LEAF_DEPTH_FRAGMENT_CONSISTENCY = /* glsl */ `
+{
+  float uvaLeafDistance = length(vUvaLeafCenter.xyz - uvaLeafViewPosition);
+  float uvaLodDensity = 1.0 - smoothstep(uvaLeafThinStart, uvaLeafThinEnd, uvaLeafDistance);
+  float uvaLodRank = vUvaLeaf.w * 0.92;
+  float uvaLodDither = (fract(vUvaLeaf.x * 17.17 + 0.373) - 0.5) * 0.18;
+  if (uvaLodRank > uvaLodDensity + uvaLodDither) discard;
+  float uvaLeafCenterDistance = max(0.0, length(vUvaLeafCenter.xyz - uvaLeafViewPosition) - vUvaLeafCenter.w);
+  float uvaCloseFade = smoothstep(uvaLeafCloseStart, uvaLeafCloseEnd, uvaLeafCenterDistance);
+  if (vUvaLeaf.x >= 0.0 && uvaCloseFade < 0.999) {
+    float uvaCloseCard = fract(vUvaLeaf.x * 19.19 + 0.271);
+    if (uvaCloseCard > uvaCloseFade) discard;
+  }
+  if (vUvaLeaf.x >= 0.0 && vUvaLeaf.z > 0.46) {
+    vec3 uvaLeafViewDirection = normalize(uvaLeafViewPosition - vUvaLeafCenter.xyz);
+    float uvaLeafFacing = abs(dot(normalize(vUvaLeafNormal), uvaLeafViewDirection));
+    float uvaOuterLeaf = smoothstep(0.46, 0.72, vUvaLeaf.z);
+    float uvaEdgeVisibility = mix(1.0, smoothstep(0.09, 0.24, uvaLeafFacing), uvaOuterLeaf);
+    if (uvaEdgeVisibility < 0.999) {
+      float uvaEdgeCard = fract(vUvaLeaf.x * 13.73 + 0.419);
+      if (uvaEdgeCard > uvaEdgeVisibility) discard;
+    }
+  }
+}
+`;
+
+/** Builds the shadow-depth counterpart for detailed instanced leaf cards.
+ * Three.js otherwise substitutes a plain MeshDepthMaterial, which honors the
+ * leaf alpha map but not the canopy shader's crown deformation or card
+ * visibility rules. This depth path keeps the static crown deformation and the
+ * same close/edge discard equations. It deliberately uses card-stable LOD
+ * thinning instead of gl_FragCoord dithering and omits small gust/flutter
+ * offsets because the sun shadow map is baked rather than continuously
+ * refreshed; both choices avoid shadow shimmer without changing geometry or
+ * adding a shadow pass. */
+export function createLeafCanopyDepthMaterial(map: THREE.Texture, alphaTest: number): THREE.MeshDepthMaterial {
+  const material = new THREE.MeshDepthMaterial({
+    depthPacking: THREE.RGBADepthPacking,
+    map,
+    alphaTest,
+    side: THREE.DoubleSide,
+  });
+  const baseOnBeforeCompile = material.onBeforeCompile.bind(material);
+  const baseCacheKey = material.customProgramCacheKey.bind(material);
+  material.onBeforeCompile = (shader, renderer) => {
+    baseOnBeforeCompile(shader, renderer);
+    shader.uniforms.uvaLeafThinStart = LEAF_CANOPY_UNIFORMS.thinStart;
+    shader.uniforms.uvaLeafThinEnd = LEAF_CANOPY_UNIFORMS.thinEnd;
+    shader.uniforms.uvaLeafCloseStart = LEAF_CANOPY_UNIFORMS.closeStart;
+    shader.uniforms.uvaLeafCloseEnd = LEAF_CANOPY_UNIFORMS.closeEnd;
+    shader.uniforms.uvaLeafViewPosition = LEAF_CANOPY_UNIFORMS.viewPosition;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", `#include <common>\n${LEAF_VERTEX_ATTRIBUTES}`)
+      .replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>
+        ${LEAF_DEPTH_VERTEX_SHARED}`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        varying vec4 vUvaLeaf;
+        varying vec4 vUvaLeafCenter;
+        varying vec3 vUvaLeafNormal;
+        uniform float uvaLeafThinStart;
+        uniform float uvaLeafThinEnd;
+        uniform float uvaLeafCloseStart;
+        uniform float uvaLeafCloseEnd;
+        uniform vec3 uvaLeafViewPosition;`,
+      )
+      .replace("#include <alphatest_fragment>", `#include <alphatest_fragment>${LEAF_DEPTH_FRAGMENT_CONSISTENCY}`);
+  };
+  material.customProgramCacheKey = () => `${baseCacheKey()}-leaf-canopy-depth-v1`;
+  return material;
 }

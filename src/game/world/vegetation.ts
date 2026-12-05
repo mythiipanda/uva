@@ -16,7 +16,13 @@ import { hashString, mulberry32, valueNoise2 } from "./geo";
 import { axisCoords, lawnAxis } from "./lawn";
 import { MEASURED_CANOPY_PILOT_EVIDENCE } from "./measured-canopy-pilot";
 import { buildLeafCardCanopyGeometry, CANOPY_CARD_COUNTS, type CanopyGeometryDetail } from "./vegetation-leaf-geometry";
-import { applyLeafCanopyMaterial, configureLeafCanopyQuality, setLeafCanopyTime } from "./vegetation-leaf-material";
+import {
+  applyLeafCanopyMaterial,
+  configureLeafCanopyQuality,
+  createLeafCanopyDepthMaterial,
+  setLeafCanopyTime,
+  syncLeafCanopyShadowView,
+} from "./vegetation-leaf-material";
 import { createLeafClusterTexture } from "./vegetation-leaf-texture";
 import type { TerrainSampler } from "./terrain-sampler";
 import {
@@ -644,8 +650,15 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
     applyStylizedLighting(canopyMaterial);
     applyLeafCanopyMaterial(canopyMaterial);
     applyStylizedLighting(farCanopyMaterial);
+    const canopyDepthMaterial = createLeafCanopyDepthMaterial(leafClusterTexture, canopyMaterial.alphaTest);
+    const applyLeafShadowConsistency = (mesh: THREE.InstancedMesh): void => {
+      mesh.customDepthMaterial = canopyDepthMaterial;
+      mesh.onBeforeShadow = (_renderer, _object, camera) => {
+        syncLeafCanopyShadowView(camera);
+      };
+    };
     configureLeafCanopyQuality("high", QUALITY_PROFILES.high.vegetationNearDistance);
-    disposables.push(trunkMaterial, canopyMaterial, farCanopyMaterial, leafClusterTexture);
+    disposables.push(trunkMaterial, canopyMaterial, canopyDepthMaterial, farCanopyMaterial, leafClusterTexture);
 
     for (const [key, unorderedTrees] of byCell) {
       // Stable priority order: Central Grounds trees first, deterministic
@@ -682,6 +695,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
         canopies[archetype].castShadow = true;
         canopies[archetype].receiveShadow = true;
         canopies[archetype].count = fullCanopyCounts[archetype];
+        applyLeafShadowConsistency(canopies[archetype]);
       }
 
       let cx = 0;
@@ -831,6 +845,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
         mesh.count = batch.length;
         mesh.castShadow = true;
         mesh.receiveShadow = true;
+        applyLeafShadowConsistency(mesh);
         const verticalHeight = Math.max(0.001, verticalExtent.max - verticalExtent.min);
         for (let i = 0; i < batch.length; i += 1) {
           const canopy = batch[i]!;

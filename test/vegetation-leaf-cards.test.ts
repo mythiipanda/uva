@@ -14,7 +14,7 @@ import {
   TRUNK_CLOSE_FADE_START_METERS,
 } from "../src/game/world/vegetation";
 import { CANOPY_CARD_COUNTS, CANOPY_CORE_TRIANGLE_COUNTS } from "../src/game/world/vegetation-leaf-geometry";
-import { LEAF_CANOPY_UNIFORMS, leafCanopyQualitySettings } from "../src/game/world/vegetation-leaf-material";
+import { LEAF_CANOPY_UNIFORMS, leafCanopyQualitySettings, syncLeafCanopyShadowView } from "../src/game/world/vegetation-leaf-material";
 import { createLeafClusterTexture, LEAF_CLUSTER_TEXTURE_SIZE } from "../src/game/world/vegetation-leaf-texture";
 import { isUpperLawnClearZone } from "../src/game/world/tree-evidence";
 import { MEASURED_CANOPY_PILOT_EVIDENCE } from "../src/game/world/measured-canopy-pilot";
@@ -428,6 +428,74 @@ describe("instanced leaf-card vegetation", () => {
     renderer.update(4.25, "high", "summer");
     expect(LEAF_CANOPY_UNIFORMS.time.value).toBe(4.25);
     renderer.dispose();
+  });
+
+  it("uses one stable leaf-card depth path with camera-consistent edge and fade discards", () => {
+    const vegetation = buildVegetation(treeTestWorld(1));
+    const detailed = instancedMeshes(vegetation.group, "tree-canopies-");
+    const far = instancedMeshes(vegetation.group, "tree-far-canopies-");
+    expect(detailed.length).toBeGreaterThan(0);
+    expect(far.length).toBeGreaterThan(0);
+    expect(far.every((mesh) => mesh.customDepthMaterial === undefined)).toBe(true);
+
+    const depthMaterials = new Set(detailed.map((mesh) => mesh.customDepthMaterial));
+    expect(depthMaterials.size).toBe(1);
+    const depthMaterial = detailed[0]!.customDepthMaterial;
+    expect(depthMaterial).toBeInstanceOf(THREE.MeshDepthMaterial);
+    for (const mesh of detailed) expect(mesh.customDepthMaterial).toBe(depthMaterial);
+    const depth = depthMaterial as THREE.MeshDepthMaterial;
+    const color = detailed[0]!.material as THREE.MeshLambertMaterial;
+    expect(depth.map).toBe(color.map);
+    expect(depth.alphaTest).toBeCloseTo(color.alphaTest, 5);
+    expect(depth.side).toBe(THREE.DoubleSide);
+    expect(depth.customProgramCacheKey()).toContain("leaf-canopy-depth-v1");
+
+    const shader = {
+      uniforms: {} as Record<string, unknown>,
+      vertexShader: "#include <common>\n#include <uv_vertex>\n#include <begin_vertex>\n#include <project_vertex>",
+      fragmentShader: "#include <common>\n#include <map_fragment>\n#include <alphatest_fragment>\n#include <alphahash_fragment>",
+    };
+    (depth.onBeforeCompile as unknown as (target: typeof shader, renderer: null) => void)(shader, null);
+    expect(shader.uniforms.uvaLeafThinStart).toBe(LEAF_CANOPY_UNIFORMS.thinStart);
+    expect(shader.uniforms.uvaLeafThinEnd).toBe(LEAF_CANOPY_UNIFORMS.thinEnd);
+    expect(shader.uniforms.uvaLeafCloseStart).toBe(LEAF_CANOPY_UNIFORMS.closeStart);
+    expect(shader.uniforms.uvaLeafCloseEnd).toBe(LEAF_CANOPY_UNIFORMS.closeEnd);
+    expect(shader.uniforms.uvaLeafViewPosition).toBe(LEAF_CANOPY_UNIFORMS.viewPosition);
+
+    expect(shader.vertexShader).toContain("attribute vec3 aLeafNormal");
+    expect(shader.vertexShader).toContain("uvaScallop");
+    expect(shader.vertexShader).toContain("mat3(modelMatrix) * uvaLeafNormal");
+    expect(shader.vertexShader).not.toContain("uvaGustWave");
+    expect(shader.vertexShader).not.toContain("uvaFlutterWeight");
+
+    expect(shader.fragmentShader).toContain("uvaLodDensity");
+    expect(shader.fragmentShader).toContain("uvaCloseFade");
+    expect(shader.fragmentShader).toContain("uvaEdgeVisibility");
+    expect(shader.fragmentShader).toContain("uvaLeafFacing");
+    expect(shader.fragmentShader).toContain("vUvaLeafNormal");
+    expect(shader.fragmentShader).toContain("uvaLeafViewPosition");
+    expect(shader.fragmentShader).toContain("fract(vUvaLeaf.x * 17.17 + 0.373)");
+    expect(shader.fragmentShader).toContain("discard");
+    expect(shader.fragmentShader).not.toContain("sin(dot(gl_FragCoord");
+    expect(shader.fragmentShader.indexOf("#include <alphatest_fragment>")).toBeLessThan(shader.fragmentShader.indexOf("uvaEdgeVisibility"));
+
+    const camera = new THREE.PerspectiveCamera();
+    camera.position.set(12.5, 4.25, -8.75);
+    camera.updateMatrixWorld(true);
+    LEAF_CANOPY_UNIFORMS.viewPosition.value.set(0, 0, 0);
+    syncLeafCanopyShadowView(camera);
+    expect(LEAF_CANOPY_UNIFORMS.viewPosition.value.x).toBeCloseTo(12.5, 5);
+    expect(LEAF_CANOPY_UNIFORMS.viewPosition.value.y).toBeCloseTo(4.25, 5);
+    expect(LEAF_CANOPY_UNIFORMS.viewPosition.value.z).toBeCloseTo(-8.75, 5);
+
+    LEAF_CANOPY_UNIFORMS.viewPosition.value.set(0, 0, 0);
+    camera.position.set(-3.5, 2.5, 9.25);
+    camera.updateMatrixWorld(true);
+    (detailed[0]!.onBeforeShadow as unknown as (...args: unknown[]) => void)(null, detailed[0], camera);
+    expect(LEAF_CANOPY_UNIFORMS.viewPosition.value.x).toBeCloseTo(-3.5, 5);
+    expect(LEAF_CANOPY_UNIFORMS.viewPosition.value.y).toBeCloseTo(2.5, 5);
+    expect(LEAF_CANOPY_UNIFORMS.viewPosition.value.z).toBeCloseTo(9.25, 5);
+    vegetation.dispose();
   });
 
   it("tapers mature trunks and dither-fades only camera-adjacent bark", () => {
