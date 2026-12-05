@@ -15,6 +15,14 @@ export const COMMERCE_MEASURED_HEIGHT_BUILDING_IDS = [
 export const COMMERCE_COMPLEX_MASSING_BUILDING_IDS = [
   "w341343965",
 ] as const;
+export const BRANDON_MEASURED_HEIGHT_BUILDING_IDS = [
+  "w44528357",
+] as const;
+export const BRANDON_COMPLEX_MASSING_BUILDING_IDS = [
+  "w1316238491",
+  "w1316238492",
+  "w856078339",
+] as const;
 export const MEASURED_HEIGHT_COMPACTNESS_LIMIT_M = 8;
 export const COMMERCE_MEASURED_HEIGHT_COMPACTNESS_LIMIT_M = 12;
 export const FLAT_ROOFPLATE_MEDIAN_GAP_LIMIT_M = 2.5;
@@ -159,12 +167,36 @@ function inMeasuredCohort(building: WorldBuilding, center: { cx: number; cz: num
   return (
     inEngineeringCohort(center) ||
     (COMMERCE_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(building.id) ||
-    (COMMERCE_COMPLEX_MASSING_BUILDING_IDS as readonly string[]).includes(building.id)
+    (COMMERCE_COMPLEX_MASSING_BUILDING_IDS as readonly string[]).includes(building.id) ||
+    (BRANDON_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(building.id) ||
+    (BRANDON_COMPLEX_MASSING_BUILDING_IDS as readonly string[]).includes(building.id)
   );
 }
 
 function commerceMeasuredHeightRecord(record: ArtifactBuildingRecord): boolean {
   return (COMMERCE_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(record.id);
+}
+
+function brandonMeasuredHeightRecord(record: ArtifactBuildingRecord): boolean {
+  return (BRANDON_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(record.id);
+}
+
+function brandonCohortRecord(record: ArtifactBuildingRecord): boolean {
+  return (
+    brandonMeasuredHeightRecord(record) ||
+    (BRANDON_COMPLEX_MASSING_BUILDING_IDS as readonly string[]).includes(record.id)
+  );
+}
+
+function complexMassingRecord(record: ArtifactBuildingRecord): boolean {
+  return (
+    (COMMERCE_COMPLEX_MASSING_BUILDING_IDS as readonly string[]).includes(record.id) ||
+    (BRANDON_COMPLEX_MASSING_BUILDING_IDS as readonly string[]).includes(record.id)
+  );
+}
+
+function measurementRoofKind(record: ArtifactBuildingRecord): string {
+  return brandonMeasuredHeightRecord(record) ? "flat" : record.roof;
 }
 
 function pitchedRoofKind(roof: WorldBuilding["roof"] | string): boolean {
@@ -302,7 +334,7 @@ export function selectMeasuredBuildingEvidence(artifact: LidarObjectMeasurementA
       continue;
     }
     boundedCandidateCount += 1;
-    if ((COMMERCE_COMPLEX_MASSING_BUILDING_IDS as readonly string[]).includes(record.id)) {
+    if (complexMassingRecord(record)) {
       rejectionSummary.complexMassing += 1;
       continue;
     }
@@ -314,11 +346,13 @@ export function selectMeasuredBuildingEvidence(artifact: LidarObjectMeasurementA
       rejectionSummary.landmark += 1;
       continue;
     }
-    if (record.kind !== "academic" && record.kind !== "service") {
+    const supportedKind = record.kind === "academic" || record.kind === "service" || (brandonCohortRecord(record) && record.kind === "residential");
+    if (!supportedKind) {
       rejectionSummary.unsupportedKind += 1;
       continue;
     }
-    if (record.roof !== "flat" && !pitchedRoofKind(record.roof)) {
+    const measurementRoof = measurementRoofKind(record);
+    if (measurementRoof !== "flat" && !pitchedRoofKind(measurementRoof)) {
       rejectionSummary.unsupportedRoof += 1;
       continue;
     }
@@ -340,20 +374,21 @@ export function selectMeasuredBuildingEvidence(artifact: LidarObjectMeasurementA
       rejectionSummary.compactness += 1;
       continue;
     }
-    if (record.roof === "flat" && estimated.roofMeters - quantiles.q50 > FLAT_ROOFPLATE_MEDIAN_GAP_LIMIT_M) {
+    if (measurementRoof === "flat" && estimated.roofMeters - quantiles.q50 > FLAT_ROOFPLATE_MEDIAN_GAP_LIMIT_M) {
       rejectionSummary.flatRoofplateGap += 1;
       continue;
     }
 
+    const halfWidth = approximateHalfWidth(building.footprint);
     const solved = solveMeasuredWallHeight({
-      roof: record.roof,
+      roof: measurementRoof,
       roofMeters: estimated.roofMeters,
       peakMeters: estimated.peakMeters,
-      halfWidthMeters: approximateHalfWidth(building.footprint),
+      halfWidthMeters: halfWidth,
     });
-    const beforeRepresentative = representativeMeasuredHeight(record.packedHeightMeters, record.roof, approximateHalfWidth(building.footprint));
-    const afterRepresentative = representativeMeasuredHeight(solved.heightMeters, record.roof, approximateHalfWidth(building.footprint));
-    const measuredTarget = record.roof === "flat" ? estimated.roofMeters : estimated.peakMeters;
+    const beforeRepresentative = representativeMeasuredHeight(record.packedHeightMeters, measurementRoof, halfWidth);
+    const afterRepresentative = representativeMeasuredHeight(solved.heightMeters, measurementRoof, halfWidth);
+    const measuredTarget = measurementRoof === "flat" ? estimated.roofMeters : estimated.peakMeters;
     errors.push({
       beforeAbsMeters: Math.abs(beforeRepresentative - measuredTarget),
       afterAbsMeters: Math.abs(afterRepresentative - measuredTarget),
@@ -414,10 +449,15 @@ export function renderMeasuredBuildingEvidenceModule(
       complexMassingExcludedBuildingIds: [...COMMERCE_COMPLEX_MASSING_BUILDING_IDS],
       compactnessQ98MinusQ10MaxMeters: COMMERCE_MEASURED_HEIGHT_COMPACTNESS_LIMIT_M,
     },
+    brandonCohort: {
+      measuredBuildingIds: [...BRANDON_MEASURED_HEIGHT_BUILDING_IDS],
+      complexMassingExcludedBuildingIds: [...BRANDON_COMPLEX_MASSING_BUILDING_IDS],
+      roofFormRule: "Bice House uses a flat/parapet roofplate override because public renovation evidence documents a nine-story contemporary dormitory and the packed small-house gabled roof form is demonstrably false",
+    },
     qualityGates: {
       recommendation: "use-measured",
       confidence: 100,
-      kinds: ["academic", "service"],
+      kinds: ["academic", "service", "residential (explicit Brandon cohort only)"],
       compactnessQ98MinusQ10MaxMeters: MEASURED_HEIGHT_COMPACTNESS_LIMIT_M,
       flatRoofMinusQ50MaxMeters: FLAT_ROOFPLATE_MEDIAN_GAP_LIMIT_M,
       minimumSampleCount: 30,

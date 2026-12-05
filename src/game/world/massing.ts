@@ -2,6 +2,12 @@ import type { WorldBuilding } from "@/types/world";
 import { hashString, mulberry32, signedArea } from "./geo";
 import { MEASURED_BUILDING_HEIGHT_BY_ID, MEASURED_BUILDING_HEIGHT_IDS } from "./measured-building-evidence";
 
+export const BRANDON_BOUNDED_INFERRED_HEIGHT_BY_ID: ReadonlyMap<string, number> = new Map([
+  ["w1316238491", 19.3],
+  ["w1316238492", 23.2],
+  ["w856078339", 22.7],
+]);
+
 const KIND_DEFAULT_HEIGHT: Record<WorldBuilding["kind"], number> = {
   academic: 11,
   residential: 9,
@@ -35,6 +41,8 @@ function clamp(value: number, min: number, max: number): number {
 export function resolveBuildingHeight(building: WorldBuilding): number {
   const measured = MEASURED_BUILDING_HEIGHT_BY_ID.get(building.id);
   if (measured) return Math.max(1.5, measured.heightMeters);
+  const boundedInferred = BRANDON_BOUNDED_INFERRED_HEIGHT_BY_ID.get(building.id);
+  if (boundedInferred !== undefined) return Math.max(1.5, boundedInferred);
   const base = Math.max(1.5, building.height);
   if (MEASURED_BUILDING_HEIGHT_IDS.has(building.id) || building.levels !== undefined || building.kind === "landmark") return base;
   const canonical = KIND_DEFAULT_HEIGHT[building.kind];

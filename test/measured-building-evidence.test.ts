@@ -6,6 +6,8 @@ import {
   MEASURED_BUILDING_HEIGHT_IDS,
 } from "../src/game/world/measured-building-evidence";
 import {
+  BRANDON_COMPLEX_MASSING_BUILDING_IDS,
+  BRANDON_MEASURED_HEIGHT_BUILDING_IDS,
   COMMERCE_COMPLEX_MASSING_BUILDING_IDS,
   COMMERCE_MEASURED_HEIGHT_BUILDING_IDS,
   COMMERCE_MEASURED_HEIGHT_COMPACTNESS_LIMIT_M,
@@ -88,8 +90,8 @@ describe("measured building evidence selection", () => {
   });
 
   it("uses the committed bounded cohort registry with deterministic unique heights", () => {
-    expect(MEASURED_BUILDING_HEIGHT_EVIDENCE.length).toBe(23);
-    expect(new Set(MEASURED_BUILDING_HEIGHT_EVIDENCE.map((entry) => entry.buildingId)).size).toBe(23);
+    expect(MEASURED_BUILDING_HEIGHT_EVIDENCE.length).toBe(24);
+    expect(new Set(MEASURED_BUILDING_HEIGHT_EVIDENCE.map((entry) => entry.buildingId)).size).toBe(24);
     for (const entry of MEASURED_BUILDING_HEIGHT_EVIDENCE) {
       expect(MEASURED_BUILDING_HEIGHT_IDS.has(entry.buildingId)).toBe(true);
       expect(MEASURED_BUILDING_HEIGHT_BY_ID.get(entry.buildingId)).toEqual(entry);
@@ -102,6 +104,8 @@ describe("measured building evidence selection", () => {
     expect(ENGINEERING_COHORT_BOUNDS).toEqual({ minX: -780, maxX: -330, minZ: 230, maxZ: 445 });
     expect(COMMERCE_MEASURED_HEIGHT_BUILDING_IDS).toEqual(["w44528563", "w1290085119", "w1290085120"]);
     expect(COMMERCE_COMPLEX_MASSING_BUILDING_IDS).toEqual(["w341343965"]);
+    expect(BRANDON_MEASURED_HEIGHT_BUILDING_IDS).toEqual(["w44528357"]);
+    expect(BRANDON_COMPLEX_MASSING_BUILDING_IDS).toEqual(["w1316238491", "w1316238492", "w856078339"]);
 
     expect(MEASURED_BUILDING_HEIGHT_BY_ID.get("w44528563")).toMatchObject({
       heightMeters: 9.7,
@@ -121,7 +125,19 @@ describe("measured building evidence selection", () => {
       measuredRoofMeters: 19.47,
       measuredPeakMeters: 23.13,
     });
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.get("w44528357")).toMatchObject({
+      heightMeters: 24.3,
+      target: "roofplate",
+      confidence: 100,
+      measuredRoofMeters: 24.34,
+      measuredPeakMeters: 28.41,
+      proceduralRiseMeters: 0,
+      compactnessMeters: 6.75,
+    });
     expect(MEASURED_BUILDING_HEIGHT_BY_ID.has("w341343965")).toBe(false);
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.has("w1316238491")).toBe(false);
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.has("w1316238492")).toBe(false);
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.has("w856078339")).toBe(false);
   });
 
   it("admits explicit Commerce measured IDs while excluding Robertson complex massing", () => {
@@ -141,6 +157,44 @@ describe("measured building evidence selection", () => {
 
     expect(selection.entries.map((entry) => entry.buildingId)).toEqual(["w44528563"]);
     expect(selection.rejectionSummary.complexMassing).toBe(1);
+    expect(selection.rejectionSummary.outsideCohort).toBe(0);
+    expect(selection.boundedCandidateCount).toBe(2);
+  });
+
+  it("admits Bice as a measured residential roofplate while excluding dispersed Brandon complex massing", () => {
+    const world: WorldSnapshot = emptyWorldSnapshot();
+    world.buildings.push(
+      building("w44528357", -150, 670, { kind: "residential", roof: "gabled" }),
+      building("w1316238491", -130, 580, { kind: "residential", roof: "gabled" }),
+    );
+    const selection = selectMeasuredBuildingEvidence({
+      artifactVersion: 1,
+      deterministic: true,
+      buildings: [
+        record("w44528357", {
+          kind: "residential",
+          roof: "gabled",
+          quantiles: { q10: 21.5, q50: 23.9, q98: 28.2 },
+          estimatedHeights: { roofMeters: 24.34, peakMeters: 28.41 },
+        }),
+        record("w1316238491", {
+          kind: "residential",
+          roof: "gabled",
+          quantiles: { q10: 18.5, q50: 20.1, q98: 31.4 },
+          estimatedHeights: { roofMeters: 22.4, peakMeters: 31.4 },
+        }),
+      ],
+    } as never, world);
+
+    expect(selection.entries).toHaveLength(1);
+    expect(selection.entries[0]).toMatchObject({
+      buildingId: "w44528357",
+      target: "roofplate",
+      heightMeters: 24.3,
+      proceduralRiseMeters: 0,
+    });
+    expect(selection.rejectionSummary.complexMassing).toBe(1);
+    expect(selection.rejectionSummary.unsupportedKind).toBe(0);
     expect(selection.rejectionSummary.outsideCohort).toBe(0);
     expect(selection.boundedCandidateCount).toBe(2);
   });

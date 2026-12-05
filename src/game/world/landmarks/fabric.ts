@@ -175,6 +175,21 @@ export function pushSashWindow(
   pushFacadeBox(solid, edge, along, 0.01, width + 0.32, 0.13, centerY - height / 2 - 0.16, centerY - height / 2 - 0.055, trimHex);
 }
 
+export function pushPunchedWindow(
+  solid: GeometrySink,
+  glazing: GeometrySink,
+  edge: FacadeEdge,
+  along: number,
+  centerY: number,
+  width: number,
+  height: number,
+  frameHex: number,
+  glassHex: number,
+): void {
+  pushPanel(solid, edge, along, centerY, width + 0.22, height + 0.22, 0.038, frameHex, 0.76);
+  pushPanel(glazing, edge, along, centerY, width, height, 0.078, glassHex, 0.93);
+}
+
 export function pushArchedWindow(
   solid: GeometrySink,
   glazing: GeometrySink,
@@ -347,6 +362,7 @@ export function finishFabricLandmark(
   materials: WorldMaterials,
   features: Record<string, number | boolean | string>,
   evidenceSources: readonly string[],
+  evidenceQuality = "curated-public-evidence-inferred-dimensions",
 ): void {
   const landmark = new THREE.Group();
   landmark.name = name;
@@ -365,7 +381,7 @@ export function finishFabricLandmark(
     landmark.add(glass);
   }
   landmark.userData.features = features;
-  landmark.userData.evidenceQuality = "curated-public-evidence-inferred-dimensions";
+  landmark.userData.evidenceQuality = evidenceQuality;
   landmark.userData.evidenceSources = [...evidenceSources];
   landmark.userData.triangleBudget = {
     solid: solid.triangleCount,

@@ -14,7 +14,7 @@ export const MEASURED_BUILDING_EVIDENCE_PROVENANCE = {
   "artifactInputWorldSha256": "2dc94b1103c9a15b7a6b4311b15109abc3a26d102de1a411aa838fa19af66a93",
   "selectionInputWorldSha256": "290918b61e81b8bb0f17c84ca8ffcf8dd691c1af2fafc652825da44d986f1f7f",
   "inputWorldHashMatchesArtifact": false,
-  "integrationRule": "bounded Engineering academic/service cohort plus explicit Rouss/Cobb/Shumway Commerce measured-height IDs; use-measured confidence-100 records only; Robertson complex massing excluded; compactness, sample, flat-roofplate, duplicate-footprint, and landmark gates",
+  "integrationRule": "bounded Engineering academic/service cohort plus explicit Rouss/Cobb/Shumway Commerce measured-height IDs and Bice House Brandon measured-height ID; use-measured confidence-100 records only; Robertson and terrace/roofplate-ambiguous Brandon complex massing excluded; compactness, sample, flat-roofplate, duplicate-footprint, and landmark gates",
   "evidenceVersion": 2,
   "cohortBounds": {
     "minX": -780,
@@ -40,12 +40,31 @@ export const MEASURED_BUILDING_EVIDENCE_PROVENANCE = {
     ],
     "provenanceNote": "canonical hash retains the original central measurement artifact used for the Engineering cohort; the two-tile local validation artifact reproduced the parent-supplied Commerce roof/peak leads exactly because the canonical offline artifact is not committed"
   },
+  "brandonCohort": {
+    "measuredBuildingIds": [
+      "w44528357"
+    ],
+    "complexMassingExcludedBuildingIds": [
+      "w1316238491",
+      "w1316238492",
+      "w856078339"
+    ],
+    "roofFormRule": "Bice House uses a flat/parapet roofplate override because public renovation evidence documents a nine-story contemporary dormitory and the packed small-house gabled roof form is demonstrably false",
+    "localValidationArtifactSha256": "b1577069feb217f8a5b00929322aca10210f1d7728a19e00ec1523827dc219b8",
+    "localValidationArtifactInputWorldSha256": "290918b61e81b8bb0f17c84ca8ffcf8dd691c1af2fafc652825da44d986f1f7f",
+    "localValidationTileIds": [
+      "17SQC180120",
+      "17SQC190120"
+    ],
+    "provenanceNote": "the Brandon two-tile local validation artifact reproduces the committed Engineering and Commerce measurements while adding Bice; canonical artifact identity remains pinned to the original central measurement artifact because that canonical offline artifact is not committed"
+  },
   "qualityGates": {
     "recommendation": "use-measured",
     "confidence": 100,
     "kinds": [
       "academic",
-      "service"
+      "service",
+      "residential (explicit Brandon cohort only)"
     ],
     "compactnessQ98MinusQ10MaxMeters": 8,
     "flatRoofMinusQ50MaxMeters": 2.5,
@@ -58,10 +77,10 @@ export const MEASURED_BUILDING_EVIDENCE_PROVENANCE = {
   },
   "measuredInputCount": 1027,
   "useMeasuredInputCount": 793,
-  "boundedCandidateCount": 32,
-  "integratedBuildingCount": 23,
+  "boundedCandidateCount": 34,
+  "integratedBuildingCount": 24,
   "rejectionSummary": {
-    "outsideCohort": 761,
+    "outsideCohort": 759,
     "notUseMeasured": 0,
     "confidenceBelow100": 3,
     "landmark": 1,
@@ -73,16 +92,16 @@ export const MEASURED_BUILDING_EVIDENCE_PROVENANCE = {
     "compactness": 1,
     "flatRoofplateGap": 0,
     "duplicateFootprint": 2,
-    "complexMassing": 0
+    "complexMassing": 1
   },
   "errorMetrics": {
-    "count": 23,
+    "count": 24,
     "beforeMedianAbsMeters": 0.04,
-    "beforeP90AbsMeters": 1.33,
+    "beforeP90AbsMeters": 1.78,
     "afterMedianAbsMeters": 0.03,
     "afterP90AbsMeters": 0.06,
     "medianDeltaMeters": 0,
-    "p90DeltaMeters": 1.28,
+    "p90DeltaMeters": 1.72,
     "maxAfterAbsMeters": 0.07
   }
 } as const;
@@ -108,6 +127,7 @@ export const MEASURED_BUILDING_HEIGHT_EVIDENCE: readonly MeasuredBuildingHeightE
   {"buildingId":"w341699384","heightMeters":8.5,"target":"peak","confidence":100,"measuredRoofMeters":11.38,"measuredPeakMeters":12.39,"proceduralRiseMeters":3.83,"compactnessMeters":4.04},
   {"buildingId":"w44528119","heightMeters":12.3,"target":"peak","confidence":100,"measuredRoofMeters":15,"measuredPeakMeters":17.76,"proceduralRiseMeters":5.5,"compactnessMeters":6.78},
   {"buildingId":"w44528325","heightMeters":11.1,"target":"peak","confidence":100,"measuredRoofMeters":13.8,"measuredPeakMeters":16.04,"proceduralRiseMeters":5,"compactnessMeters":6.21},
+  {"buildingId":"w44528357","heightMeters":24.3,"target":"roofplate","confidence":100,"measuredRoofMeters":24.34,"measuredPeakMeters":28.41,"proceduralRiseMeters":0,"compactnessMeters":6.75},
   {"buildingId":"w44528421","heightMeters":10.1,"target":"peak","confidence":100,"measuredRoofMeters":12.97,"measuredPeakMeters":14.68,"proceduralRiseMeters":4.55,"compactnessMeters":4.37},
   {"buildingId":"w44528542","heightMeters":10.6,"target":"peak","confidence":100,"measuredRoofMeters":15.21,"measuredPeakMeters":15.36,"proceduralRiseMeters":4.77,"compactnessMeters":3.78},
   {"buildingId":"w44528563","heightMeters":9.7,"target":"peak","confidence":100,"measuredRoofMeters":13.23,"measuredPeakMeters":14.11,"proceduralRiseMeters":4.37,"compactnessMeters":2.98},

@@ -36,6 +36,10 @@ describe("deterministic building massing", () => {
     expect(resolveBuildingHeight(building("w44528563", { height: 15.1, kind: "academic" }))).toBe(9.7);
     expect(resolveBuildingHeight(building("w1290085119", { height: 11, kind: "academic" }))).toBe(12.1);
     expect(resolveBuildingHeight(building("w1290085120", { height: 15.8, kind: "academic" }))).toBe(17.6);
+    expect(resolveBuildingHeight(building("w44528357", { height: 12.6 }))).toBe(24.3);
+    expect(resolveBuildingHeight(building("w1316238491", { height: 16.5, levels: 5 }))).toBe(19.3);
+    expect(resolveBuildingHeight(building("w1316238492", { height: 19.5, levels: 6 }))).toBe(23.2);
+    expect(resolveBuildingHeight(building("w856078339", { height: 19.5, levels: 6 }))).toBe(22.7);
   });
 
   it("keeps collision crowns aligned with the rendered height resolver", () => {

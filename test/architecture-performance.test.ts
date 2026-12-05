@@ -6,7 +6,7 @@ import { encodeWorldPack } from "../scripts/lib/world-pack";
 
 const ORDINARY_BUILDING_TRIANGLE_BUDGET = 1_250_000;
 const FACADE_DEPTH_BASELINE_MESH_OBJECTS = 2_147;
-const ALL_GROUNDS_COHORT_MESH_ALLOWANCE = 12;
+const ALL_GROUNDS_COHORT_MESH_ALLOWANCE = 24;
 
 describe("ordinary building architecture budgets", () => {
   it("keeps packed v5 architecture metadata compact within the measured-terrain artifact", () => {

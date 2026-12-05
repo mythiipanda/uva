@@ -75,7 +75,7 @@ async function main(): Promise<void> {
     selectionInputWorldSha256: inputWorldSha256,
     inputWorldHashMatchesArtifact: inputWorldSha256 === artifactInputWorldSha256,
     integrationRule:
-      "bounded Engineering academic/service cohort plus explicit Rouss/Cobb/Shumway Commerce measured-height IDs; use-measured confidence-100 records only; Robertson complex massing excluded; compactness, sample, flat-roofplate, duplicate-footprint, and landmark gates",
+      "bounded Engineering academic/service cohort plus explicit Rouss/Cobb/Shumway Commerce measured-height IDs and Bice House Brandon measured-height ID; use-measured confidence-100 records only; Robertson and terrace/roofplate-ambiguous Brandon complex massing excluded; compactness, sample, flat-roofplate, duplicate-footprint, and landmark gates",
   };
   await atomicWrite(options.outPath, renderMeasuredBuildingEvidenceModule(selection, provenance));
   const report = {
