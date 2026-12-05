@@ -1,4 +1,4 @@
-import type { WorldBuilding } from "@/types/world";
+import type { WorldBuilding, WorldSnapshot } from "@/types/world";
 import { ARCHITECTURE_SOURCE_MANUAL, ARCHITECTURE_SOURCE_TYPOLOGY } from "@/types/world";
 import { BRICK, BRICK_DARK, CONCRETE, GLASS, ROOF_SLATE, STONE, TRIM_WHITE } from "../../materials/palette";
 import { colorRGB, pushQuad, pushTri, type GeometrySink } from "../../render/merge";
@@ -287,7 +287,8 @@ function pushEntrance(solid: GeometrySink, glazing: GeometrySink, base: number):
 export function applyOHillObservatoryMassingOverride(building: WorldBuilding): WorldBuilding {
   const baseId = building.id.split(":")[0] ?? building.id;
   if (baseId !== OHILL_FALSE_OBSERVATORY_CANDIDATE_ID) return building;
-  const { landmarkId: _landmarkId, ...withoutLandmark } = building;
+  const withoutLandmark = { ...building };
+  delete withoutLandmark.landmarkId;
   const corrected: WorldBuilding = {
     ...withoutLandmark,
     footprint: building.footprint,
@@ -313,6 +314,12 @@ export function applyOHillObservatoryMassingOverride(building: WorldBuilding): W
   };
   if (building.holes !== undefined) corrected.holes = building.holes;
   return corrected;
+}
+
+export function worldContainsOHillObservatorySite(bounds: WorldSnapshot["bounds"]): boolean {
+  return MCCORMICK_OBSERVATORY_OSM_FOOTPRINT.every(
+    ([x, z]) => x >= bounds.minX && x <= bounds.maxX && z >= bounds.minZ && z <= bounds.maxZ,
+  );
 }
 
 export function pushOHillObservatory(chunks: ChunkBuilder, terrain: TerrainSampler): OHillObservatorySummary {

@@ -6,6 +6,7 @@ import { ChunkBuilder } from "../src/game/world/chunks";
 import {
   applyOHillObservatoryMassingOverride,
   pushOHillObservatory,
+  worldContainsOHillObservatorySite,
 } from "../src/game/world/districts/ohill-observatory";
 import {
   MCCORMICK_OBSERVATORY_EVIDENCE,
@@ -107,6 +108,11 @@ describe("McCormick Observatory massing override", () => {
 });
 
 describe("McCormick Observatory geometry", () => {
+  it("scopes the fixed reconstruction to snapshots that contain its measured site", () => {
+    expect(worldContainsOHillObservatorySite(loadWorld().bounds)).toBe(true);
+    expect(worldContainsOHillObservatorySite({ minX: -600, minZ: -600, maxX: 600, maxZ: 600 })).toBe(false);
+  });
+
   it("emits evidence-classified dome, drum, slits, buttresses, arched windows, entrance, and restrained additions", () => {
     const { summary, built, materials } = buildObservatoryOnly();
     expect(summary.triangles).toBeGreaterThan(500);
@@ -187,5 +193,5 @@ describe("McCormick Observatory geometry", () => {
     const renderer = createWorldRenderer(world);
     expect(renderer.stats.triangles).toBeLessThan(1_160_000);
     renderer.dispose();
-  }, 15_000);
+  }, 30_000);
 });

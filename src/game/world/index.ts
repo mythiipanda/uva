@@ -17,7 +17,11 @@ import { buildVegetation } from "./vegetation";
 import { buildLotlInstallationLayout } from "./lotl-installation-layout";
 import { createLotlInstallation, type LotlQualityStats } from "./lotl-installation";
 import { applyOHillMassingOverride, pushOHillDistrictDetail } from "./districts/ohill";
-import { applyOHillObservatoryMassingOverride, pushOHillObservatory } from "./districts/ohill-observatory";
+import {
+  applyOHillObservatoryMassingOverride,
+  pushOHillObservatory,
+  worldContainsOHillObservatorySite,
+} from "./districts/ohill-observatory";
 
 export interface WorldRendererOptions extends CollisionOptions {
   scene?: THREE.Scene;
@@ -90,7 +94,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
     pushBuilding(chunks, applyOHillObservatoryMassingOverride(applyOHillMassingOverride(building)), frontage, terrainSampler);
   }
   pushOHillDistrictDetail(chunks, world, terrainSampler);
-  pushOHillObservatory(chunks, terrainSampler);
+  if (worldContainsOHillObservatorySite(world.bounds)) pushOHillObservatory(chunks, terrainSampler);
 
   const built = chunks.build({ solid: materials.solid, water: materials.water, window: materials.window });
   group.add(built.group);

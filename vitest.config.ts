@@ -5,6 +5,7 @@ const heavySceneTestFiles = [
   "test/architecture-performance.test.ts",
   "test/hardscape-scene-cost.test.ts",
   "test/ohill-district.test.ts",
+  "test/ohill-observatory.test.ts",
   "test/vegetation-scene-cost.test.ts",
 ];
 
