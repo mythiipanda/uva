@@ -11,7 +11,7 @@ import { colorRGB, pushQuad, type SinkResolver } from "../render/merge";
 import { polygonCentroid } from "./geo";
 import { axisCoords, lawnAxis } from "./lawn";
 import { buildLawnSection, ROTUNDA_STAIR } from "./lawn-section";
-import type { TerrainSampler } from "./terrain-sampler";
+import { createTerrainSampler, type TerrainSampler } from "./terrain-sampler";
 
 export const MEASURED_STAIR_TARGET_RISER = 0.17;
 export const MEASURED_STAIR_MAX_RISER = 0.48;
@@ -558,6 +558,105 @@ function pushStringers(run: MeasuredStairRun, centerline: Centerline, hex: numbe
       );
     }
   }
+}
+
+
+function smoothstepUnit(value: number): number {
+  const t = Math.max(0, Math.min(1, value));
+  return t * t * (3 - 2 * t);
+}
+
+function projectPointToCenterline(centerline: Centerline, x: number, z: number): { station: number; lateral: number } | null {
+  let best: { station: number; lateral: number } | null = null;
+  for (let i = 0; i < centerline.points.length - 1; i += 1) {
+    const a = centerline.points[i]!;
+    const b = centerline.points[i + 1]!;
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const lengthSq = dx * dx + dz * dz;
+    if (lengthSq < 1e-8) continue;
+    const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / lengthSq));
+    const px = a[0] + dx * t;
+    const pz = a[1] + dz * t;
+    const lateral = Math.hypot(x - px, z - pz);
+    if (!best || lateral < best.lateral) {
+      best = { station: centerline.cumulative[i]! + Math.sqrt(lengthSq) * t, lateral };
+    }
+  }
+  return best;
+}
+
+/**
+ * Returns a copy of the terrain with the fine inner lattice locally cut down
+ * where measured stair structures replace bare earth. The lidar grid records
+ * the pre-construction ground surface; rendering it unchanged lets triangular
+ * soil wedges pass through the straight structural stair chord. Only excess
+ * terrain is lowered, endpoints and the surrounding lattice feather back to
+ * the measured surface, and collision consumes the same adjusted snapshot so
+ * the visible grading and walkable ground remain one authoritative surface.
+ */
+export function gradeTerrainForMeasuredStairs(world: WorldSnapshot): WorldSnapshot {
+  const terrainData = world.terrain;
+  const inner = terrainData?.inner;
+  if (!terrainData || !inner) return world;
+  const baseTerrain: WorldSnapshot = { ...world, terrain: { ...terrainData, inner: { ...inner } } };
+  const baseSampler = createTerrainSampler(terrainData);
+  const runs = collectMeasuredStairRuns(baseTerrain, baseSampler).runs;
+  if (runs.length === 0) return world;
+
+  const featherMeters = 0.9;
+  const endFeatherMeters = 0.55;
+  const clearanceMeters = 0.14;
+  const runInfos = runs.flatMap((run) => {
+    const centerline = createCenterline(run.centerline);
+    if (!centerline) return [];
+    const xs = run.centerline.map((point) => point[0]);
+    const zs = run.centerline.map((point) => point[1]);
+    const pad = run.width / 2 + featherMeters + endFeatherMeters + 0.3;
+    return [{ run, centerline, minX: Math.min(...xs) - pad, maxX: Math.max(...xs) + pad, minZ: Math.min(...zs) - pad, maxZ: Math.max(...zs) + pad }];
+  });
+  const heights = inner.heights.slice();
+  let changed = false;
+  for (const { run, centerline, minX, maxX, minZ, maxZ } of runInfos) {
+    const gx0 = Math.max(0, Math.floor((minX - inner.originX) / inner.cellSize));
+    const gx1 = Math.min(inner.cols - 1, Math.ceil((maxX - inner.originX) / inner.cellSize));
+    const gz0 = Math.max(0, Math.floor((minZ - inner.originZ) / inner.cellSize));
+    const gz1 = Math.min(inner.rows - 1, Math.ceil((maxZ - inner.originZ) / inner.cellSize));
+    for (let gz = gz0; gz <= gz1; gz += 1) {
+      for (let gx = gx0; gx <= gx1; gx += 1) {
+        const x = inner.originX + gx * inner.cellSize;
+        const z = inner.originZ + gz * inner.cellSize;
+        const projection = projectPointToCenterline(centerline, x, z);
+        if (!projection || projection.station < -endFeatherMeters || projection.station > centerline.length + endFeatherMeters) continue;
+        const halfWidth = run.width / 2 + 0.18;
+        const lateralWeight = 1 - smoothstepUnit((projection.lateral - halfWidth) / featherMeters);
+        if (lateralWeight <= 0) continue;
+        const endDistance = Math.min(projection.station, centerline.length - projection.station);
+        const endWeight = smoothstepUnit(endDistance / endFeatherMeters);
+        if (endWeight <= 0) continue;
+        const station = Math.max(0, Math.min(centerline.length, projection.station));
+        const structuralChordY = run.startY + run.signedRise * (station / centerline.length);
+        const targetY = structuralChordY - clearanceMeters;
+        const index = gz * inner.cols + gx;
+        const drop = ((heights[index] ?? 0) - targetY) * lateralWeight * endWeight;
+        if (drop > 0.002) {
+          heights[index] = (heights[index] ?? 0) - drop;
+          changed = true;
+        }
+      }
+    }
+  }
+  if (!changed) return world;
+  return {
+    ...world,
+    terrain: {
+      ...terrainData,
+      inner: {
+        ...inner,
+        heights,
+      },
+    },
+  };
 }
 
 /** Emits absolute-elevation stair geometry. Callers must not terrain-displace these vertices again. */

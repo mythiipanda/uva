@@ -2,6 +2,7 @@ import type * as THREE from "three";
 import type { WorldSystems } from "@/game/core/systems";
 import { createCollisionSystem, createWorldRenderer, type WorldCollisionSystem, type WorldRenderer } from "@/game/world";
 import { measuredCanopyPilotEnabled } from "@/game/world/measured-canopy-pilot-toggle";
+import { gradeTerrainForMeasuredStairs } from "@/game/world/steps";
 import { loadWorldData } from "@/lib/world-data";
 import { reportWorldRuntimeBuilding } from "@/lib/world-loading";
 import type { QualityLevel, Season } from "@/types/game";
@@ -50,7 +51,7 @@ export function createWorldRuntime(): WorldRuntime {
       const loadStart = performance.now();
       const data = await loadWorldData();
       if (disposed) return null;
-      const world = data.world;
+      const world = gradeTerrainForMeasuredStairs(data.world);
       const info: WorldRuntimeLoadInfo = {
         parseMs: data.parseMs,
         loadMs: performance.now() - loadStart,

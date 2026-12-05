@@ -6,7 +6,7 @@ import { createPlayerController } from "../src/game/player/PlayerController";
 import { createWorldMaterials } from "../src/game/render/materials";
 import { ChunkBuilder } from "../src/game/world/chunks";
 import { createCollisionSystem } from "../src/game/world/collision";
-import { collectMeasuredStairRuns, measureStairLine, type MeasuredStairRun } from "../src/game/world/steps";
+import { collectMeasuredStairRuns, gradeTerrainForMeasuredStairs, measureStairLine, type MeasuredStairRun } from "../src/game/world/steps";
 import { buildTerrain } from "../src/game/world/terrain";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
@@ -234,6 +234,27 @@ describe("real UVA measured stair ways", () => {
     }
 
     expect(collection.rejections.some((rejection) => rejection.lineId === "w339385988" && rejection.reason === "authored-lawn-stair")).toBe(true);
+  });
+
+  it("grades excess bare-earth terrain below the Newcomb stair chord", () => {
+    const world = loadWorld();
+    const graded = gradeTerrainForMeasuredStairs(world);
+    expect(graded).not.toBe(world);
+    const originalTerrain = createTerrainSampler(world.terrain);
+    const gradedTerrain = createTerrainSampler(graded.terrain);
+    const line = world.lines.find((candidate) => candidate.id === "w338430115")!;
+    const a = line.points[0]!;
+    const b = line.points[line.points.length - 1]!;
+    const startY = originalTerrain.sampleHeight(a[0], a[1]);
+    const endY = originalTerrain.sampleHeight(b[0], b[1]);
+    for (const t of [0.3, 0.5, 0.7]) {
+      const x = a[0] + (b[0] - a[0]) * t;
+      const z = a[1] + (b[1] - a[1]) * t;
+      const chordY = startY + (endY - startY) * t;
+      expect(gradedTerrain.sampleHeight(x, z)).toBeLessThan(chordY - 0.05);
+    }
+    expect(Math.abs(gradedTerrain.sampleHeight(a[0], a[1]) - startY)).toBeLessThan(0.14);
+    expect(Math.abs(gradedTerrain.sampleHeight(b[0], b[1]) - endY)).toBeLessThan(0.14);
   });
 
   it("lets the player ascend a real Central Grounds stairway to the measured upper endpoint", () => {
