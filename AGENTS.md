@@ -19,6 +19,7 @@
 - Browser evidence belongs in machine-readable artifacts. Do not inline full screenshot matrices unless inspecting a failure; prefer JSON, contact sheets, and exception images.
 - Deploy only an exact clean verified commit. Release-blocking visual gates must be named explicitly; unrelated nonblocking polish issues do not freeze deployment.
 - After integration, update the lane ledger/status notes and prune closed worker state where the host supports it.
+- Treat recurring automation prompts as mutable snapshots. At the end of each orchestration run, update the scheduled automation prompt with current lane state, blockers, and priorities so future triggers do not follow stale instructions.
 - Do not start new implementation lanes when completed lanes are awaiting integration, when the integration checkout is dirty, or when active lane count is already at cap.
 
 ## Visual acceptance gates
