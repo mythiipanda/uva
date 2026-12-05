@@ -50,11 +50,11 @@ export function StartMenu() {
             Walk the Lawn and the paths around it — from the Rotunda to Beta Bridge — in a quiet model of Grounds.
           </p>
 
-          <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="mt-6 grid grid-cols-2 gap-2">
             <Button
               size="lg"
               autoFocus
-              className="w-full sm:w-auto"
+              className="col-span-2 w-full"
               onClick={() => {
                 primeAudioUserGesture();
                 send({ type: "enter-grounds" });
@@ -63,24 +63,22 @@ export function StartMenu() {
             >
               {enterButtonLabel(worldLoading)}
             </Button>
-            <div className="grid grid-cols-2 gap-2 sm:contents">
-              <Button
-                size="lg"
-                variant="secondary"
-                className="w-full sm:w-auto"
-                onClick={() => openOverlay("customize")}
-              >
-                Customize
-              </Button>
-              <Button
-                size="lg"
-                variant="ghost"
-                className="w-full sm:w-auto"
-                onClick={() => openOverlay("settings")}
-              >
-                Settings
-              </Button>
-            </div>
+            <Button
+              size="lg"
+              variant="secondary"
+              className="w-full"
+              onClick={() => openOverlay("customize")}
+            >
+              Customize
+            </Button>
+            <Button
+              size="lg"
+              variant="outline"
+              className="w-full text-muted-foreground hover:text-foreground"
+              onClick={() => openOverlay("settings")}
+            >
+              Settings
+            </Button>
           </div>
 
           {entryNotice ? (
