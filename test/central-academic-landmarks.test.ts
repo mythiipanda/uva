@@ -60,7 +60,7 @@ describe("Central Grounds academic landmark reconstruction", () => {
     expect(meshCount(memorialGym)).toBe(2);
     expect(meshCount(mcintire)).toBe(1);
     expect(triangleCount(newCabell)).toBeGreaterThan(1200);
-    expect(triangleCount(newCabell)).toBeLessThan(2200);
+    expect(triangleCount(newCabell)).toBeLessThanOrEqual(2600);
     expect(triangleCount(fralin)).toBeGreaterThan(500);
     expect(triangleCount(fralin)).toBeLessThan(1200);
 
@@ -110,6 +110,13 @@ describe("Central Grounds academic landmark reconstruction", () => {
       southTopFloorTerraces: 2,
       westCourtyardExteriorStair: true,
       measuredFacade: false,
+      measuredMassing: true,
+      measuredLowerWallEaveBand: true,
+      uniformUpperWallPlate: false,
+      lidarEaveMeters: 18.52,
+      lidarRoofQ80Meters: 23.79,
+      lidarPeakMeters: 27.1,
+      inferredFenestrationRegularized: true,
     });
     expect(fralin.userData.features).toMatchObject({
       neoclassicalEastFront: true,
@@ -140,8 +147,11 @@ describe("Central Grounds academic landmark reconstruction", () => {
       inventedFenestration: false,
       measuredFacade: false,
     });
-    for (const object of [newCabell, fralin, memorialGym, mcintire]) {
+    expect(newCabell.userData.evidenceQuality).toBe("lidar-measured-massing-curated-public-evidence-inferred-details");
+    for (const object of [fralin, memorialGym, mcintire]) {
       expect(object.userData.evidenceQuality).toBe("curated-public-evidence-inferred-dimensions");
+    }
+    for (const object of [newCabell, fralin, memorialGym, mcintire]) {
       expect(object.userData.evidenceSources.length).toBeGreaterThan(0);
     }
     materials.dispose();

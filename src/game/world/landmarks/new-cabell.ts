@@ -1,0 +1,542 @@
+import type * as THREE from "three";
+import type { Vec2, WorldBuilding } from "@/types/world";
+import {
+  BRICK_DARK,
+  COLUMN_WHITE,
+  GLASS,
+  ROOF_DARK,
+  ROOF_SLATE,
+  STONE,
+  TRIM_WHITE,
+} from "../../materials/palette";
+import type { WorldMaterials } from "../../render/materials";
+import { createSink } from "../../render/merge";
+import { pushExtrudedWalls, pushHipRoof, pushPolygonCap } from "../extrude";
+import { majorAxis } from "../geo";
+import { measureTerrainPad, type TerrainSampler } from "../terrain-sampler";
+import { pushBeamBetween } from "./classical";
+import {
+  MEMGYM_GLASS,
+  ROOF_MEMBRANE,
+  WINDOW_DARK,
+  clamp,
+  collectFacadeEdges,
+  facadePoint3,
+  finishLandmark,
+  localRing,
+  pushBaseShell,
+  pushBoxFrame,
+  pushGlassStairBay,
+  pushOrientedSteps,
+  pushPanel,
+  type FacadeFrame,
+} from "./central-academic";
+
+const LIDAR_EAVE_HEIGHT = 18.52;
+const LIDAR_ROOF_Q80_HEIGHT = 23.79;
+const LIDAR_PEAK_HEIGHT = 27.1;
+const FLOOR_COUNT = 6;
+const FLOOR_PITCH = 2.86;
+const FIRST_WINDOW_CENTER = 2.05;
+const BAY_PITCH = 3.2;
+const WINDOW_WIDTH = 1.08;
+const WINDOW_HEIGHT = 1.52;
+
+interface PlanFrame {
+  ux: number;
+  uz: number;
+  vx: number;
+  vz: number;
+  centerX: number;
+  centerZ: number;
+  minU: number;
+  maxU: number;
+  minV: number;
+  maxV: number;
+}
+
+interface UvSegment {
+  index: number;
+  orientation: "horizontal" | "vertical";
+  u: number;
+  v: number;
+  plane: number;
+  start: number;
+  end: number;
+  length: number;
+  outward: number;
+}
+
+interface RhythmSummary {
+  orientation: "horizontal" | "vertical";
+  outward: number;
+  plane: number;
+  start: number;
+  end: number;
+  bays: number;
+  floors: number;
+  windows: number;
+}
+
+function derivePlanFrame(ring: readonly Vec2[]): PlanFrame {
+  const axis = majorAxis(ring);
+  let ux = axis.dirX;
+  let uz = axis.dirZ;
+  if (ux < 0 || (Math.abs(ux) < 1e-7 && uz < 0)) {
+    ux = -ux;
+    uz = -uz;
+  }
+  const vx = -uz;
+  const vz = ux;
+  let minU = Infinity;
+  let maxU = -Infinity;
+  let minV = Infinity;
+  let maxV = -Infinity;
+  for (const [x, z] of ring) {
+    const rx = x - axis.center[0];
+    const rz = z - axis.center[1];
+    const u = rx * ux + rz * uz;
+    const v = rx * vx + rz * vz;
+    minU = Math.min(minU, u);
+    maxU = Math.max(maxU, u);
+    minV = Math.min(minV, v);
+    maxV = Math.max(maxV, v);
+  }
+  return { ux, uz, vx, vz, centerX: axis.center[0], centerZ: axis.center[1], minU, maxU, minV, maxV };
+}
+
+function uvPoint(plan: PlanFrame, x: number, z: number): [number, number] {
+  const rx = x - plan.centerX;
+  const rz = z - plan.centerZ;
+  return [rx * plan.ux + rz * plan.uz, rx * plan.vx + rz * plan.vz];
+}
+
+function xzPoint(plan: PlanFrame, u: number, v: number): Vec2 {
+  return [
+    plan.centerX + u * plan.ux + v * plan.vx,
+    plan.centerZ + u * plan.uz + v * plan.vz,
+  ];
+}
+
+function uvRect(plan: PlanFrame, u0: number, v0: number, u1: number, v1: number): Vec2[] {
+  return [
+    xzPoint(plan, u0, v0),
+    xzPoint(plan, u1, v0),
+    xzPoint(plan, u1, v1),
+    xzPoint(plan, u0, v1),
+  ];
+}
+
+function centeredUvRect(plan: PlanFrame, u: number, v: number, width: number, depth: number): Vec2[] {
+  return uvRect(plan, u - width / 2, v - depth / 2, u + width / 2, v + depth / 2);
+}
+
+function classifySegments(ring: readonly Vec2[], plan: PlanFrame): UvSegment[] {
+  const segments: UvSegment[] = [];
+  for (const edge of collectFacadeEdges(ring)) {
+    const [u, v] = uvPoint(plan, edge.x, edge.z);
+    const tu = edge.tx * plan.ux + edge.tz * plan.uz;
+    const tv = edge.tx * plan.vx + edge.tz * plan.vz;
+    const nu = edge.nx * plan.ux + edge.nz * plan.uz;
+    const nv = edge.nx * plan.vx + edge.nz * plan.vz;
+    if (Math.abs(tu) >= Math.abs(tv) && Math.abs(nv) > 0.72) {
+      const outward = nv >= 0 ? 1 : -1;
+      segments.push({
+        index: edge.index,
+        orientation: "horizontal",
+        u,
+        v,
+        plane: v,
+        start: u - edge.length / 2,
+        end: u + edge.length / 2,
+        length: edge.length,
+        outward,
+      });
+    } else if (Math.abs(tv) > Math.abs(tu) && Math.abs(nu) > 0.72) {
+      const outward = nu >= 0 ? 1 : -1;
+      segments.push({
+        index: edge.index,
+        orientation: "vertical",
+        u,
+        v,
+        plane: u,
+        start: v - edge.length / 2,
+        end: v + edge.length / 2,
+        length: edge.length,
+        outward,
+      });
+    }
+  }
+  return segments;
+}
+
+function mergeCoplanarSegments(segments: readonly UvSegment[]): UvSegment[] {
+  const sorted = [...segments].sort((a, b) => a.orientation.localeCompare(b.orientation) || a.outward - b.outward || a.start - b.start || a.plane - b.plane);
+  const merged: UvSegment[] = [];
+  for (const segment of sorted) {
+    const last = merged[merged.length - 1];
+    if (
+      last &&
+      last.orientation === segment.orientation &&
+      last.outward === segment.outward &&
+      Math.abs(last.plane - segment.plane) < 0.34 &&
+      segment.start <= last.end + 1.2
+    ) {
+      const end = Math.max(last.end, segment.end);
+      const start = Math.min(last.start, segment.start);
+      const length = end - start;
+      const total = last.length + segment.length;
+      last.plane = (last.plane * last.length + segment.plane * segment.length) / total;
+      last.start = start;
+      last.end = end;
+      last.length = length;
+      last.u = (start + end) / 2;
+      last.v = last.orientation === "horizontal" ? last.plane : (last.v * last.length + segment.v * segment.length) / total;
+    } else {
+      merged.push({ ...segment });
+    }
+  }
+  return merged;
+}
+
+function frameForSegment(plan: PlanFrame, segment: UvSegment): FacadeFrame {
+  const center = (segment.start + segment.end) / 2;
+  const length = segment.end - segment.start;
+  if (segment.orientation === "horizontal") {
+    const [x, z] = xzPoint(plan, center, segment.plane);
+    return {
+      index: segment.index,
+      x,
+      z,
+      tx: plan.ux,
+      tz: plan.uz,
+      nx: plan.vx * segment.outward,
+      nz: plan.vz * segment.outward,
+      length,
+    };
+  }
+  const [x, z] = xzPoint(plan, segment.plane, center);
+  return {
+    index: segment.index,
+    x,
+    z,
+    tx: plan.vx,
+    tz: plan.vz,
+    nx: plan.ux * segment.outward,
+    nz: plan.uz * segment.outward,
+    length,
+  };
+}
+
+function horizontalFrame(plan: PlanFrame, u: number, v: number, length: number, outward: number, index = 0): FacadeFrame {
+  const [x, z] = xzPoint(plan, u, v);
+  return {
+    index,
+    x,
+    z,
+    tx: plan.ux,
+    tz: plan.uz,
+    nx: plan.vx * outward,
+    nz: plan.vz * outward,
+    length,
+  };
+}
+
+function pushPunchedWindow(
+  solid: ReturnType<typeof createSink>,
+  glazing: ReturnType<typeof createSink>,
+  frame: FacadeFrame,
+  along: number,
+  centerY: number,
+): void {
+  pushPanel(solid, frame, along, centerY, WINDOW_WIDTH + 0.22, WINDOW_HEIGHT + 0.22, 0.041, TRIM_WHITE, 0.96);
+  pushPanel(glazing, frame, along, centerY, WINDOW_WIDTH, WINDOW_HEIGHT, 0.072, MEMGYM_GLASS, 0.95);
+}
+
+function pushContinuousBayRhythm(
+  solid: ReturnType<typeof createSink>,
+  glazing: ReturnType<typeof createSink>,
+  plan: PlanFrame,
+  segments: readonly UvSegment[],
+  alignOrigin: number,
+  skip?: (segment: UvSegment, coordinate: number, floor: number) => boolean,
+): RhythmSummary[] {
+  const floorCenters = Array.from({ length: FLOOR_COUNT }, (_, floor) => FIRST_WINDOW_CENTER + floor * FLOOR_PITCH);
+  const summaries: RhythmSummary[] = [];
+  for (const segment of segments) {
+    const length = segment.end - segment.start;
+    const inset = Math.min(1.12, Math.max(0.48, length * 0.055));
+    const usableStart = segment.start + inset;
+    const usableEnd = segment.end - inset;
+    if (usableEnd - usableStart < WINDOW_WIDTH + 0.4) continue;
+    const frame = frameForSegment(plan, segment);
+    const centerCoordinate = (segment.start + segment.end) / 2;
+    const first = Math.ceil((usableStart - alignOrigin) / BAY_PITCH) * BAY_PITCH + alignOrigin;
+    let bays = 0;
+    let windows = 0;
+    for (let coordinate = first; coordinate <= usableEnd + 1e-6; coordinate += BAY_PITCH) {
+      bays += 1;
+      for (let floor = 0; floor < floorCenters.length; floor += 1) {
+        if (skip?.(segment, coordinate, floor)) continue;
+        pushPunchedWindow(solid, glazing, frame, coordinate - centerCoordinate, floorCenters[floor]!);
+        windows += 1;
+      }
+    }
+    if (bays > 0 && windows > 0) {
+      summaries.push({
+        orientation: segment.orientation,
+        outward: segment.outward,
+        plane: segment.plane,
+        start: segment.start,
+        end: segment.end,
+        bays,
+        floors: floorCenters.length,
+        windows,
+      });
+    }
+  }
+  return summaries;
+}
+
+function pushBaseAndEaveBands(
+  solid: ReturnType<typeof createSink>,
+  plan: PlanFrame,
+  segments: readonly UvSegment[],
+): void {
+  for (const segment of segments) {
+    const frame = frameForSegment(plan, segment);
+    const width = Math.max(1, frame.length - 1.35);
+    pushPanel(solid, frame, 0, 0.48, width, 0.82, 0.027, BRICK_DARK, 0.86);
+    pushPanel(solid, frame, 0, LIDAR_EAVE_HEIGHT - 0.23, width, 0.16, 0.04, TRIM_WHITE, 0.96);
+  }
+}
+
+function roofMassRects(plan: PlanFrame): { name: string; ring: Vec2[]; width: number; depth: number }[] {
+  const spanU = plan.maxU - plan.minU;
+  const spanV = plan.maxV - plan.minV;
+  const atU = (fraction: number) => plan.minU + spanU * fraction;
+  const atV = (fraction: number) => plan.minV + spanV * fraction;
+  const courtyardV = atV(0.596);
+  const frontV = atV(0.885);
+  const specs = [
+    { name: "west-rear-wing", u0: atU(0.008), u1: atU(0.142), v0: atV(0.025), v1: courtyardV },
+    { name: "west-front-pavilion", u0: atU(0.012), u1: atU(0.182), v0: courtyardV, v1: atV(0.985) },
+    { name: "central-front-range", u0: atU(0.182), u1: atU(0.805), v0: courtyardV, v1: frontV },
+    { name: "east-front-pavilion", u0: atU(0.805), u1: atU(0.988), v0: courtyardV, v1: atV(0.995) },
+    { name: "east-rear-wing", u0: atU(0.867), u1: atU(0.99), v0: atV(0.012), v1: courtyardV },
+  ];
+  const inset = 0.32;
+  return specs.map((spec) => ({
+    name: spec.name,
+    ring: uvRect(plan, spec.u0 + inset, spec.v0 + inset, spec.u1 - inset, spec.v1 - inset),
+    width: spec.u1 - spec.u0 - inset * 2,
+    depth: spec.v1 - spec.v0 - inset * 2,
+  })).filter((spec) => spec.width > 2 && spec.depth > 2);
+}
+
+function pushMeasuredRoofscape(solid: ReturnType<typeof createSink>, plan: PlanFrame): { count: number; q80Masses: number } {
+  const masses = roofMassRects(plan);
+  let q80Masses = 0;
+  for (const mass of masses) {
+    const rise = Math.min(LIDAR_ROOF_Q80_HEIGHT - LIDAR_EAVE_HEIGHT, Math.min(mass.width, mass.depth) * 0.36);
+    if (Math.abs(LIDAR_EAVE_HEIGHT + rise - LIDAR_ROOF_Q80_HEIGHT) < 0.08) q80Masses += 1;
+    pushHipRoof(solid, mass.ring, LIDAR_EAVE_HEIGHT + 0.025, rise, ROOF_SLATE, ROOF_DARK);
+  }
+  return { count: masses.length, q80Masses };
+}
+
+function pushSouthEntrance(
+  solid: ReturnType<typeof createSink>,
+  glazing: ReturnType<typeof createSink>,
+  frame: FacadeFrame,
+): void {
+  pushPanel(solid, frame, 0, 1.76, 5.35, 3.2, 0.038, WINDOW_DARK, 0.68);
+  pushPanel(glazing, frame, -0.86, 1.46, 1.55, 2.5, 0.074, GLASS, 0.72);
+  pushPanel(glazing, frame, 0.86, 1.46, 1.55, 2.5, 0.074, GLASS, 0.72);
+  pushPanel(glazing, frame, 0, 2.88, 3.55, 0.52, 0.074, GLASS, 0.62);
+  for (const along of [-1.72, 0, 1.72]) {
+    pushPanel(solid, frame, along, 1.64, 0.09, 2.9, 0.1, TRIM_WHITE, 0.98);
+  }
+  pushPanel(solid, frame, 0, 3.25, 5.45, 0.16, 0.104, TRIM_WHITE, 0.98);
+  for (const along of [-3.05, -1.05, 1.05, 3.05]) {
+    pushBoxFrame(solid, frame, along, 0.76, 0.24, 0.24, 0.18, 3.4, COLUMN_WHITE, false);
+  }
+  pushBoxFrame(solid, frame, 0, 0.05, 8.15, 1.86, 3.34, 3.62, TRIM_WHITE);
+  pushBoxFrame(solid, frame, 0, 0.02, 8.45, 2.0, 3.6, 3.78, ROOF_SLATE);
+  pushOrientedSteps(solid, frame, 0, 7.2, 2.05, 4, 0.42, STONE);
+}
+
+function pushSouthTerrace(
+  solid: ReturnType<typeof createSink>,
+  glazing: ReturnType<typeof createSink>,
+  frame: FacadeFrame,
+): void {
+  pushPanel(solid, frame, 0, 16.42, 5.15, 2.08, 0.038, WINDOW_DARK, 0.68);
+  pushPanel(glazing, frame, 0, 16.33, 4.35, 1.76, 0.073, GLASS, 0.66);
+  for (const along of [-1.45, 0, 1.45]) {
+    pushPanel(solid, frame, along, 16.34, 0.065, 1.82, 0.096, TRIM_WHITE, 0.96);
+  }
+  pushPanel(solid, frame, 0, 17.18, 5.45, 0.075, 0.56, TRIM_WHITE, 0.96);
+  pushPanel(solid, frame, 0, 16.74, 5.45, 0.055, 0.55, TRIM_WHITE, 0.9);
+  for (const along of [-2.55, -1.25, 0, 1.25, 2.55]) {
+    pushPanel(solid, frame, along, 16.78, 0.06, 0.84, 0.57, TRIM_WHITE, 0.94);
+  }
+}
+
+function pushCourtyardExteriorStair(
+  solid: ReturnType<typeof createSink>,
+  glazing: ReturnType<typeof createSink>,
+  frame: FacadeFrame,
+): void {
+  const start = -Math.min(11, frame.length * 0.32);
+  const end = Math.min(7.4, frame.length * 0.28);
+  const startPoint = facadePoint3(frame, start, 0.62, 0.35);
+  const endPoint = facadePoint3(frame, end, 0.62, 12.2);
+  pushBeamBetween(solid, startPoint, endPoint, 0.2, TRIM_WHITE);
+  const steps = 13;
+  for (let step = 0; step < steps; step += 1) {
+    const t = (step + 0.5) / steps;
+    const along = start + (end - start) * t;
+    const y = 0.35 + (12.2 - 0.35) * t;
+    pushBoxFrame(solid, frame, along, 0.46, 1.05, 0.34, y - 0.055, y + 0.055, STONE, false);
+  }
+  pushBoxFrame(solid, frame, end + 0.6, 0.18, 2.2, 1.05, 12.05, 12.32, STONE);
+  pushPanel(solid, frame, end + 0.6, 12.05, 1.52, 2.24, 0.04, WINDOW_DARK, 0.68);
+  pushPanel(glazing, frame, end + 0.6, 11.98, 1.08, 1.82, 0.073, GLASS, 0.66);
+}
+
+export function buildNewCabellLandmark(
+  group: THREE.Group,
+  position: readonly [number, number],
+  building: WorldBuilding | undefined,
+  materials: WorldMaterials,
+  terrain?: TerrainSampler,
+): void {
+  const [cx, cz] = position;
+  const ring = localRing(building, cx, cz, 88, 62, 0.5);
+  const plan = derivePlanFrame(ring);
+  const pad = terrain && building ? measureTerrainPad(terrain, building.footprint) : { skirtDepth: 1.8 };
+  const solid = createSink();
+  const glazing = createSink();
+
+  pushBaseShell(solid, ring, LIDAR_EAVE_HEIGHT, Math.max(1.8, pad.skirtDepth));
+  pushExtrudedWalls(solid, ring, LIDAR_EAVE_HEIGHT - 0.46, LIDAR_EAVE_HEIGHT - 0.18, BRICK_DARK, -0.018);
+  pushExtrudedWalls(solid, ring, LIDAR_EAVE_HEIGHT - 0.18, LIDAR_EAVE_HEIGHT, TRIM_WHITE, -0.032);
+
+  const allSegments = classifySegments(ring, plan);
+  const frontThreshold = plan.minV + (plan.maxV - plan.minV) * 0.72;
+  const frontSegments = mergeCoplanarSegments(allSegments.filter((segment) =>
+    segment.orientation === "horizontal" && segment.outward > 0 && segment.length > 6 && segment.plane > frontThreshold
+  ));
+  const westOuterSegments = allSegments.filter((segment) =>
+    segment.orientation === "vertical" && segment.outward < 0 && segment.length > 6 && segment.plane < plan.minU + 2.6
+  );
+  const eastOuterSegments = allSegments.filter((segment) =>
+    segment.orientation === "vertical" && segment.outward > 0 && segment.length > 6 && segment.plane > plan.maxU - 2.6
+  );
+  const rhythmSegments = [...frontSegments, ...westOuterSegments, ...eastOuterSegments];
+  const entranceSegment = [...frontSegments].sort((a, b) => Math.abs(a.u) - Math.abs(b.u))[0];
+  const entranceU = entranceSegment?.u ?? 0;
+  const terraceWestU = entranceU - 18.2;
+  const terraceEastU = entranceU + 18.2;
+
+  pushBaseAndEaveBands(solid, plan, rhythmSegments);
+  const rhythm = pushContinuousBayRhythm(solid, glazing, plan, rhythmSegments, entranceU, (segment, coordinate, floor) => {
+    if (segment.orientation !== "horizontal" || segment.outward <= 0) return false;
+    if (floor === 0 && Math.abs(coordinate - entranceU) < 4.2) return true;
+    if (floor === FLOOR_COUNT - 1 && (Math.abs(coordinate - terraceWestU) < 2.85 || Math.abs(coordinate - terraceEastU) < 2.85)) return true;
+    return false;
+  });
+
+  const roofscape = pushMeasuredRoofscape(solid, plan);
+
+  if (entranceSegment) {
+    pushSouthEntrance(solid, glazing, frameForSegment(plan, entranceSegment));
+  }
+
+  const frontBasePlane = Math.min(...frontSegments.map((segment) => segment.plane));
+  if (Number.isFinite(frontBasePlane)) {
+    pushSouthTerrace(solid, glazing, horizontalFrame(plan, terraceWestU, frontBasePlane, 5.8, 1));
+    pushSouthTerrace(solid, glazing, horizontalFrame(plan, terraceEastU, frontBasePlane, 5.8, 1));
+  }
+
+  const courtyardHorizontal = allSegments.filter((segment) =>
+    segment.orientation === "horizontal" && segment.outward < 0 && segment.length > 8 && segment.start < entranceU && segment.end > entranceU
+  );
+  const northStairSegment = [...courtyardHorizontal].sort((a, b) => a.plane - b.plane)[0];
+  if (northStairSegment) {
+    const stairFrame = frameForSegment(plan, northStairSegment);
+    pushGlassStairBay(solid, glazing, stairFrame, clamp(stairFrame.length * 0.46, 4.8, 6.2), 1.0, LIDAR_ROOF_Q80_HEIGHT - 0.34, FLOOR_PITCH);
+
+    const penthouseWidth = 6.4;
+    const penthouseDepth = 4.4;
+    const penthouseCenterV = northStairSegment.plane + 3.0;
+    const penthouseRing = centeredUvRect(plan, entranceU, penthouseCenterV, penthouseWidth, penthouseDepth);
+    pushExtrudedWalls(solid, penthouseRing, LIDAR_ROOF_Q80_HEIGHT - 0.22, LIDAR_PEAK_HEIGHT, BRICK_DARK);
+    pushPolygonCap(solid, penthouseRing, undefined, LIDAR_PEAK_HEIGHT, ROOF_MEMBRANE);
+    const penthouseFace = horizontalFrame(plan, entranceU, penthouseCenterV - penthouseDepth / 2 - 0.012, penthouseWidth, -1);
+    pushPanel(glazing, penthouseFace, 0, 25.35, 2.75, 2.35, 0.065, GLASS, 0.66);
+    for (const along of [-1.42, 0, 1.42]) {
+      pushPanel(solid, penthouseFace, along, 25.35, 0.07, 2.42, 0.09, TRIM_WHITE, 0.95);
+    }
+  }
+
+  const westCourtyard = allSegments
+    .filter((segment) => segment.orientation === "vertical" && segment.outward > 0 && segment.length > 12 && segment.plane < entranceU)
+    .sort((a, b) => a.plane - b.plane)[0];
+  if (westCourtyard) {
+    pushCourtyardExteriorStair(solid, glazing, frameForSegment(plan, westCourtyard));
+  }
+
+  const punchedWindows = rhythm.reduce((sum, item) => sum + item.windows, 0);
+  finishLandmark(group, "landmark-new-cabell-hall", cx, cz, solid, glazing, materials, {
+    sixStoryBrickClassroomMass: true,
+    northGlassCentralStair: true,
+    southEntryPorch: true,
+    southTopFloorTerraces: 2,
+    westCourtyardExteriorStair: true,
+    measuredFacade: false,
+    measuredMassing: true,
+    measuredLowerWallEaveBand: true,
+    uniformUpperWallPlate: false,
+    localizedUpperRoofMasses: roofscape.count,
+    roofQ80HeightMasses: roofscape.q80Masses,
+    localizedStairPenthousePeakMass: true,
+    lidarEaveMeters: LIDAR_EAVE_HEIGHT,
+    lidarRoofQ80Meters: LIDAR_ROOF_Q80_HEIGHT,
+    lidarPeakMeters: LIDAR_PEAK_HEIGHT,
+    continuousBayFacades: rhythm.length,
+    continuousPunchedWindows: punchedWindows,
+    dominantFacadeBayPitchMeters: BAY_PITCH,
+    dominantFacadeFloorCount: FLOOR_COUNT,
+    inferredFenestrationRegularized: true,
+  }, [
+    "lane-supplied-lidar-extraction:w339366929:eave=18.52m;roof-q80=23.79m;peak=27.10m",
+    "https://as.virginia.edu/news/after-four-years-facelift-complete-new-cabell-hall",
+    "https://www.goodyclancy.com/project/new-cabell-hall/",
+    "https://facilities.virginia.edu/centennial/projects/new-cabell-hall-renovation",
+  ], {
+    evidenceQuality: "lidar-measured-massing-curated-public-evidence-inferred-details",
+    includeTriangleBudget: true,
+    provenance: {
+      lidar: {
+        buildingId: "w339366929",
+        eaveMeters: LIDAR_EAVE_HEIGHT,
+        roofQ80Meters: LIDAR_ROOF_Q80_HEIGHT,
+        peakMeters: LIDAR_PEAK_HEIGHT,
+        note: "Lane-brief LiDAR extraction used as the measured height control; tile was not re-derived in this lane.",
+      },
+      measured: [
+        "full footprint wall plate terminates at the 18.52 m eave band",
+        "localized slate hip roof masses rise toward the 23.79 m q80 control",
+        "only the central stair penthouse reaches the 27.10 m peak control",
+      ],
+      inferred: [
+        "roof partition lines are inferred from the concave OSM footprint rather than a surveyed roof plan",
+        "punched-window rhythm is a regularized six-tier inferred bay system, not a window-by-window survey",
+        "terrace rail and porch profiles are restrained representations of documented renovation elements",
+      ],
+      facadeRhythm: rhythm,
+    },
+  });
+}
