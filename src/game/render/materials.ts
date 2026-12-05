@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { WATER } from "../materials/palette";
+import { FACADE_SHADER_OPENING_GRIDS } from "../world/architecture/profiles";
 
 export interface WorldMaterials {
   solid: THREE.MeshLambertMaterial;
@@ -33,6 +34,17 @@ const LAMBERT_OUTGOING = "vec3 outgoingLight = reflectedLight.directDiffuse + re
 const LAMBERT_PARS_INCLUDE = "#include <lights_lambert_pars_fragment>";
 const FOG_INCLUDE = "#include <fog_fragment>";
 
+function glslFloat(value: number): string {
+  return Number.isInteger(value) ? `${value}.0` : String(value);
+}
+
+const FACADE_OPENING_GRID_GLSL = /* glsl */ `
+vec4 uvaFacadeOpeningGrid(float index) {
+${FACADE_SHADER_OPENING_GRIDS.map((grid, index) => `  if (index < ${glslFloat(index + 0.5)}) return vec4(${glslFloat(grid.floorPitch)}, ${glslFloat(grid.bayPitch)}, ${glslFloat(grid.windowWidth)}, ${glslFloat(grid.windowHeight)});`).join("\n")}
+  return vec4(${glslFloat(FACADE_SHADER_OPENING_GRIDS[FACADE_SHADER_OPENING_GRIDS.length - 1]!.floorPitch)}, ${glslFloat(FACADE_SHADER_OPENING_GRIDS[FACADE_SHADER_OPENING_GRIDS.length - 1]!.bayPitch)}, ${glslFloat(FACADE_SHADER_OPENING_GRIDS[FACADE_SHADER_OPENING_GRIDS.length - 1]!.windowWidth)}, ${glslFloat(FACADE_SHADER_OPENING_GRIDS[FACADE_SHADER_OPENING_GRIDS.length - 1]!.windowHeight)});
+}
+`;
+
 const TWO_TONE_LAMBERT_PARS = /* glsl */ `
 float uvaHash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -57,6 +69,33 @@ float uvaMetaField(inout float value, float radix) {
   return field;
 }
 
+float uvaIntervalOverlap(float intervalStart, float intervalEnd, float center, float halfWidth) {
+  return max(0.0, min(intervalEnd, center + halfWidth) - max(intervalStart, center - halfWidth));
+}
+
+float uvaPixelBoxCoverage(float distanceFromCenter, float halfWidth, float pixelPitch) {
+  float footprint = max(pixelPitch, 0.0001);
+  float halfPixel = footprint * 0.5;
+  float distanceAbs = abs(distanceFromCenter);
+  float covered = uvaIntervalOverlap(distanceAbs - halfPixel, distanceAbs + halfPixel, 0.0, halfWidth);
+  return clamp(covered / footprint, 0.0, 1.0);
+}
+
+float uvaPeriodicBoxCoverage(float centeredCoordinate, float period, float halfWidth, float pixelPitch) {
+  float safePeriod = max(period, 0.0001);
+  float footprint = max(pixelPitch, 0.0001);
+  float width = min(halfWidth * 2.0, safePeriod);
+  float fullPeriods = floor(footprint / safePeriod);
+  float remainder = footprint - fullPeriods * safePeriod;
+  float intervalStart = mod(centeredCoordinate - footprint * 0.5, safePeriod);
+  float intervalEnd = intervalStart + remainder;
+  float covered = fullPeriods * width;
+  covered += clamp(uvaIntervalOverlap(intervalStart, intervalEnd, 0.0, halfWidth), 0.0, width);
+  covered += clamp(uvaIntervalOverlap(intervalStart, intervalEnd, safePeriod, halfWidth), 0.0, width);
+  covered += clamp(uvaIntervalOverlap(intervalStart, intervalEnd, safePeriod * 2.0, halfWidth), 0.0, width);
+  return clamp(covered / footprint, 0.0, 1.0);
+}
+
 vec3 uvaFacadeAlbedo(float materialIndex, float seedUnit) {
   vec3 base = vec3(0.36131, 0.34191, 0.28744);
   if (materialIndex < 0.5) {
@@ -77,12 +116,7 @@ vec3 uvaFacadeAlbedo(float materialIndex, float seedUnit) {
   );
 }
 
-float uvaFacadeFloorPitch(float index) {
-  if (index < 0.5) return 2.85;
-  if (index < 1.5) return 3.2;
-  if (index < 2.5) return 3.55;
-  return 3.9;
-}
+${FACADE_OPENING_GRID_GLSL}
 
 varying vec3 vViewPosition;
 
@@ -147,6 +181,7 @@ vec3 uvaInputColor = vec3(1.0);
 float uvaFacadeLane = 0.0;
 vec2 uvaFacadeUv = vec2(0.0);
 float uvaGeometricOpeningOwner = 0.0;
+float uvaSuppressProceduralOpenings = 0.0;
 float uvaSurfaceMicroRelief = 0.0;
 float uvaSurfaceGrazingSheen = 0.0;
 float uvaOpeningIndex = 0.0;
@@ -154,22 +189,22 @@ float uvaMaterialIndex = 2.0;
 float uvaConfidenceIndex = 3.0;
 float uvaRooflineIndex = 5.0;
 float uvaHeightQ = 0.0;
-float uvaFloorQ = 0.0;
-float uvaBayQ = 0.0;
+float uvaOpeningGridIndex = 0.0;
 float uvaSeedUnit = 0.5;
 if (uvaInputColor.r < -0.5) {
   uvaFacadeLane = 1.0;
   uvaFacadeUv = uvaInputColor.gb;
-  uvaGeometricOpeningOwner = step(512.0, uvaFacadeUv.y);
-  uvaFacadeUv.y -= uvaGeometricOpeningOwner * 1024.0;
+  float uvaWallMode = floor((uvaFacadeUv.y + 512.0) / 1024.0);
+  uvaGeometricOpeningOwner = mod(uvaWallMode, 2.0);
+  uvaSuppressProceduralOpenings = step(2.0, uvaWallMode);
+  uvaFacadeUv.y -= uvaWallMode * 1024.0;
   float uvaMeta = -uvaInputColor.r - 1.0;
   uvaOpeningIndex = uvaMetaField(uvaMeta, 8.0);
   uvaMaterialIndex = uvaMetaField(uvaMeta, 8.0);
   uvaConfidenceIndex = uvaMetaField(uvaMeta, 4.0);
   uvaRooflineIndex = uvaMetaField(uvaMeta, 8.0);
   uvaHeightQ = uvaMetaField(uvaMeta, 64.0);
-  uvaFloorQ = uvaMetaField(uvaMeta, 4.0);
-  uvaBayQ = uvaMetaField(uvaMeta, 8.0);
+  uvaOpeningGridIndex = uvaMetaField(uvaMeta, 32.0);
   uvaSeedUnit = clamp(uvaMeta, 0.0, 3.0) / 3.0;
   float uvaWallHeight = max(uvaHeightQ * 0.5, 2.0);
   float uvaWallLift = clamp((uvaFacadeUv.y + 1.6) / (uvaWallHeight + 1.6), 0.0, 1.0);
@@ -294,11 +329,14 @@ if (uvaSurfaceDetail > 0.001) {
   uvaSurfaceGrazingSheen = (uvaMineralMask * 0.018 + uvaAsphaltMask * 0.013 + uvaClayMask * 0.012 + uvaBrickMask * 0.006) * uvaMicroDetailFade;
 
   if (uvaFacadeLane > 0.5) {
-    float uvaFloorPitch = uvaFacadeFloorPitch(uvaFloorQ);
-    float uvaBayPitch = 2.45 + uvaBayQ * 0.42;
+    vec4 uvaOpeningGrid = uvaFacadeOpeningGrid(uvaOpeningGridIndex);
+    float uvaFloorPitch = uvaOpeningGrid.x;
+    float uvaBayPitch = uvaOpeningGrid.y;
+    float uvaAlignedPunched = (uvaOpeningIndex > 0.5 && uvaOpeningIndex < 1.5 && uvaConfidenceIndex < 1.5) ? 1.0 : 0.0;
     float uvaHeightTop = max(uvaHeightQ * 0.5, 2.0);
     float uvaEvidenceScale = uvaConfidenceIndex < 1.5 ? 1.0 : (uvaConfidenceIndex < 2.5 ? 0.62 : 0.18);
-    float uvaShaderOpeningScale = uvaEvidenceScale * (1.0 - uvaGeometricOpeningOwner);
+    float uvaShaderOpeningScale = uvaEvidenceScale * (1.0 - uvaGeometricOpeningOwner) * (1.0 - uvaSuppressProceduralOpenings);
+    
     float uvaVerticalMask = smoothstep(0.72, 1.05, uvaFacadeUv.y) * (1.0 - smoothstep(uvaHeightTop - 0.52, uvaHeightTop - 0.08, uvaFacadeUv.y));
     float uvaFacadeY = max(uvaFacadeUv.y, 0.0);
     float uvaFloorDistance = abs(fract(uvaFacadeY / uvaFloorPitch + 0.5) - 0.5) * uvaFloorPitch;
@@ -310,8 +348,8 @@ if (uvaSurfaceDetail > 0.001) {
     float uvaOpeningHeight = 0.0;
     if (uvaOpeningIndex > 0.5 && uvaOpeningIndex < 1.5) {
       uvaFloorStrength = 0.105;
-      uvaOpeningWidth = min(1.02, uvaBayPitch * 0.38);
-      uvaOpeningHeight = min(1.58, uvaFloorPitch * 0.48);
+      uvaOpeningWidth = uvaOpeningGrid.z;
+      uvaOpeningHeight = uvaOpeningGrid.w;
       uvaOpeningFill = 0.3;
       uvaOpeningFrame = 0.15;
     } else if (uvaOpeningIndex > 1.5 && uvaOpeningIndex < 2.5) {
@@ -356,38 +394,56 @@ if (uvaSurfaceDetail > 0.001) {
     float uvaYInFloor = uvaFacadeY - uvaFloorIndex * uvaFloorPitch;
     float uvaCenterY = 1.76;
     float uvaYFromCenter = uvaYInFloor - uvaCenterY;
-    float uvaXOuter = 1.0 - smoothstep(uvaOpeningWidth * 0.5, uvaOpeningWidth * 0.5 + 0.09, abs(uvaXInBay));
-    float uvaYOuter = 1.0 - smoothstep(uvaOpeningHeight * 0.5, uvaOpeningHeight * 0.5 + 0.09, abs(uvaYFromCenter));
-    float uvaXCore = 1.0 - smoothstep(max(0.04, uvaOpeningWidth * 0.5 - 0.055), uvaOpeningWidth * 0.5 + 0.018, abs(uvaXInBay));
-    float uvaYCore = 1.0 - smoothstep(max(0.04, uvaOpeningHeight * 0.5 - 0.055), uvaOpeningHeight * 0.5 + 0.018, abs(uvaYFromCenter));
+    float uvaOpeningPixelPitchX = max(fwidth(uvaFacadeUv.x), 0.0001);
+    float uvaOpeningPixelPitchY = max(fwidth(uvaFacadeUv.y), 0.0001);
+    float uvaOpeningLineFadeX = 1.0 - smoothstep(0.028, 0.085, uvaOpeningPixelPitchX);
+    float uvaOpeningLineFadeY = 1.0 - smoothstep(0.028, 0.085, uvaOpeningPixelPitchY);
+    float uvaOpeningFrameFade = min(uvaOpeningLineFadeX, uvaOpeningLineFadeY);
+    float uvaWindowCoordinateX = uvaFacadeUv.x;
+    float uvaWindowCoordinateY = uvaFacadeY - uvaCenterY;
+    float uvaXOuter = uvaPeriodicBoxCoverage(uvaWindowCoordinateX, uvaBayPitch, uvaOpeningWidth * 0.5 + 0.045, uvaOpeningPixelPitchX);
+    float uvaYOuter = uvaPeriodicBoxCoverage(uvaWindowCoordinateY, uvaFloorPitch, uvaOpeningHeight * 0.5 + 0.045, uvaOpeningPixelPitchY);
+    float uvaXCore = uvaPeriodicBoxCoverage(uvaWindowCoordinateX, uvaBayPitch, max(0.04, uvaOpeningWidth * 0.5 - 0.0185), uvaOpeningPixelPitchX);
+    float uvaYCore = uvaPeriodicBoxCoverage(uvaWindowCoordinateY, uvaFloorPitch, max(0.04, uvaOpeningHeight * 0.5 - 0.0185), uvaOpeningPixelPitchY);
+    float uvaBayPixels = uvaBayPitch / max(uvaOpeningPixelPitchX, 0.0001);
+    float uvaAperturePixelsX = uvaOpeningWidth / max(uvaOpeningPixelPitchX, 0.0001);
+    float uvaApertureContrast = mix(0.08, 1.0, smoothstep(6.0, 14.0, uvaAperturePixelsX));
+    float uvaCompressionConverge = 1.0 - smoothstep(4.0, 11.0, uvaAperturePixelsX);
+    float uvaXOuterDuty = min((uvaOpeningWidth + 0.09) / uvaBayPitch, 1.0);
+    float uvaXCoreDuty = min(max(0.08, uvaOpeningWidth - 0.037) / uvaBayPitch, 1.0);
+    uvaXOuter = mix(uvaXOuter, uvaXOuterDuty, uvaCompressionConverge);
+    uvaXCore = mix(uvaXCore, uvaXCoreDuty, uvaCompressionConverge);
     float uvaWindowOuter = uvaXOuter * uvaYOuter * uvaVerticalMask;
     float uvaWindowCore = uvaXCore * uvaYCore * uvaVerticalMask;
     float uvaWindowFrame = clamp(uvaWindowOuter - uvaWindowCore, 0.0, 1.0);
     float uvaOpeningActive = step(0.001, uvaOpeningFill);
     float uvaWindowFill = uvaWindowCore * uvaOpeningFill * uvaShaderOpeningScale * uvaMidDetailFade;
-    uvaDetailColor = mix(uvaDetailColor, vec3(0.018, 0.05, 0.072), clamp(uvaWindowFill, 0.0, 0.48));
+    float uvaWindowOccupancyX = 1.0 - smoothstep(uvaOpeningWidth * 0.5, uvaOpeningWidth * 0.5 + 0.025, abs(uvaXInBay));
+    float uvaWindowOccupancyY = 1.0 - smoothstep(uvaOpeningHeight * 0.5, uvaOpeningHeight * 0.5 + 0.025, abs(uvaYFromCenter));
+    float uvaWindowOpeningCoverage = clamp(uvaWindowOccupancyX * uvaWindowOccupancyY * uvaVerticalMask * uvaOpeningActive * uvaShaderOpeningScale, 0.0, 1.0);
+    float uvaAppliedOpeningDetail = 1.0 - uvaAlignedPunched;
+    uvaDetailColor = mix(uvaDetailColor, vec3(0.018, 0.05, 0.072), clamp(uvaWindowFill * uvaApertureContrast, 0.0, 0.48));
     float uvaBayIndex = floor(uvaFacadeUv.x / uvaBayPitch + 0.5);
     float uvaFacadeLitRandom = uvaHash12(vec2(uvaBayIndex + uvaSeedUnit * 19.0, uvaFloorIndex * 7.0 + uvaSeedUnit * 31.0));
     float uvaFacadeLitBrightness = uvaHash12(vec2(uvaFloorIndex * 11.0 + uvaSeedUnit * 13.0, uvaBayIndex * 3.0 + uvaSeedUnit * 23.0));
-    float uvaFacadeLitWindow = step(0.74, uvaFacadeLitRandom) * uvaWindowCore * uvaOpeningActive * uvaShaderOpeningScale * uvaMidDetailFade * uvaWarmLightAmount * uvaSurfaceDetail;
+    float uvaFacadeLitWindow = step(0.74, uvaFacadeLitRandom) * uvaWindowCore * uvaOpeningActive * uvaShaderOpeningScale * uvaMidDetailFade * uvaWarmLightAmount * uvaSurfaceDetail * uvaApertureContrast;
     totalEmissiveRadiance += vec3(0.62, 0.22, 0.035) * (0.45 + uvaFacadeLitBrightness * 0.55) * uvaFacadeLitWindow * 0.55;
-    uvaDetailColor *= 1.0 - uvaWindowFrame * uvaOpeningFrame * uvaShaderOpeningScale * uvaMidDetailFade;
+    uvaDetailColor *= 1.0 - uvaWindowFrame * uvaOpeningFrame * uvaShaderOpeningScale * uvaMidDetailFade * uvaOpeningFrameFade * uvaAppliedOpeningDetail * uvaApertureContrast;
 
-    float uvaLintelHorizontal = 1.0 - smoothstep(uvaOpeningWidth * 0.5 + 0.02, uvaOpeningWidth * 0.5 + 0.16, abs(uvaXInBay));
-    float uvaLintel = (1.0 - smoothstep(0.025, 0.085, abs(uvaYFromCenter - uvaOpeningHeight * 0.5 - 0.1))) * uvaLintelHorizontal;
-    float uvaSill = (1.0 - smoothstep(0.025, 0.085, abs(uvaYFromCenter + uvaOpeningHeight * 0.5 + 0.1))) * uvaLintelHorizontal;
-    uvaDetailColor *= 1.0 - uvaLintel * 0.1 * uvaOpeningActive * uvaShaderOpeningScale * uvaNearDetailFade;
-    uvaDetailColor *= 1.0 + uvaSill * 0.035 * uvaOpeningActive * uvaShaderOpeningScale * uvaNearDetailFade;
+    float uvaLintelHorizontal = uvaPeriodicBoxCoverage(uvaWindowCoordinateX, uvaBayPitch, uvaOpeningWidth * 0.5 + 0.09, uvaOpeningPixelPitchX);
+    float uvaLintel = uvaPixelBoxCoverage(uvaYFromCenter - uvaOpeningHeight * 0.5 - 0.1, 0.055, uvaOpeningPixelPitchY) * uvaLintelHorizontal;
+    float uvaSill = uvaPixelBoxCoverage(uvaYFromCenter + uvaOpeningHeight * 0.5 + 0.1, 0.055, uvaOpeningPixelPitchY) * uvaLintelHorizontal;
+    uvaDetailColor *= 1.0 - uvaLintel * 0.1 * uvaOpeningActive * uvaShaderOpeningScale * uvaNearDetailFade * uvaOpeningLineFadeY * uvaAppliedOpeningDetail * uvaApertureContrast;
+    uvaDetailColor *= 1.0 + uvaSill * 0.035 * uvaOpeningActive * uvaShaderOpeningScale * uvaNearDetailFade * uvaOpeningLineFadeY * uvaAppliedOpeningDetail * uvaApertureContrast;
 
-    float uvaMullion = 1.0 - smoothstep(0.018, 0.05, abs(uvaXInBay));
+    float uvaMullion = uvaPeriodicBoxCoverage(uvaWindowCoordinateX, uvaBayPitch, 0.034, uvaOpeningPixelPitchX);
     if (uvaOpeningIndex > 1.5 && uvaOpeningIndex < 3.5) {
       float uvaMullionPitch = uvaOpeningIndex < 2.5 ? 0.95 : 1.15;
-      float uvaMX = (fract(uvaXInBay / uvaMullionPitch + 0.5) - 0.5) * uvaMullionPitch;
-      uvaMullion = 1.0 - smoothstep(0.018, 0.045, abs(uvaMX));
+      uvaMullion = uvaPeriodicBoxCoverage(uvaXInBay, uvaMullionPitch, 0.0315, uvaOpeningPixelPitchX);
     }
-    float uvaTransom = 1.0 - smoothstep(0.018, 0.045, abs(uvaYFromCenter - uvaOpeningHeight * 0.18));
-    float uvaWindowLines = max(uvaMullion, uvaTransom * 0.7) * uvaWindowCore;
-    uvaDetailColor *= 1.0 - uvaWindowLines * 0.13 * uvaOpeningActive * uvaShaderOpeningScale * uvaNearDetailFade;
+    float uvaTransom = uvaPixelBoxCoverage(uvaYFromCenter - uvaOpeningHeight * 0.18, 0.0315, uvaOpeningPixelPitchY);
+    float uvaWindowLines = max(uvaMullion * uvaOpeningLineFadeX, uvaTransom * 0.7 * uvaOpeningLineFadeY) * uvaWindowCore;
+    uvaDetailColor *= 1.0 - uvaWindowLines * 0.13 * uvaOpeningActive * uvaShaderOpeningScale * uvaNearDetailFade * uvaAppliedOpeningDetail * uvaApertureContrast;
 
     float uvaContact = (1.0 - smoothstep(0.02, 0.72, uvaFacadeUv.y)) * step(-0.25, uvaFacadeUv.y);
     float uvaPlinthCap = 1.0 - smoothstep(0.025, 0.07, abs(uvaFacadeUv.y - 0.72));
@@ -407,9 +463,9 @@ if (uvaSurfaceDetail > 0.001) {
     if (uvaMaterialIndex < 0.5) {
       float uvaBrickCourse = floor(uvaFacadeUv.y * 12.0);
       float uvaBrickOffset = mod(uvaBrickCourse, 2.0) * 0.12;
-      float uvaJointDistance = abs(fract((uvaFacadeUv.x + uvaBrickOffset) / 0.24 + 0.5) - 0.5) * 0.24;
-      float uvaVerticalJoint = 1.0 - smoothstep(0.006, 0.018, uvaJointDistance);
-      uvaDetailColor *= 1.0 - uvaVerticalJoint * 0.045 * uvaMicroDetailFade;
+      float uvaBrickJointFade = (1.0 - smoothstep(0.006, 0.026, uvaOpeningPixelPitchX)) * (1.0 - uvaAlignedPunched);
+      float uvaVerticalJoint = uvaPeriodicBoxCoverage(uvaFacadeUv.x + uvaBrickOffset, 0.24, 0.012, uvaOpeningPixelPitchX) * uvaBrickJointFade;
+      uvaDetailColor *= 1.0 - uvaVerticalJoint * 0.045 * uvaMicroDetailFade * (1.0 - uvaWindowOpeningCoverage);
     }
   }
 
@@ -439,6 +495,7 @@ if (uvaSurfaceDetail > 0.001) {
   }
 
   diffuseColor.rgb = mix(uvaBase, uvaDetailColor, uvaSurfaceDetail);
+
 }
 `;
 

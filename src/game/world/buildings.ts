@@ -6,7 +6,10 @@ import { pushGableRoof, pushHipRoof, pushPolygonCap } from "./extrude";
 import { ensureCCW, hashString, outsetRing, polygonCentroid, simplifyRing } from "./geo";
 import {
   computeSelectiveDepthWallRectangles,
+  geometricOpeningGridPhase,
+  proceduralOpeningEdgeEligible,
   planSelectiveDepthFacade,
+  usesEvidenceBackedGeometricOpenings,
   pushBuildingArchitecture,
   type SelectiveDepthPlan,
 } from "./architecture-details";
@@ -71,14 +74,32 @@ export function pushBuilding(
     hashString(`${building.id}:facade-shader`) & 3,
   );
 
+  const architectureBuilding = { ...building, height: h };
   const frontEdgeIndex = frontage?.chooseEdgeIndex(simple);
   const selectiveDepthPlan = frontEdgeIndex === undefined
     ? null
-    : planSelectiveDepthFacade({ ...building, height: h }, simple, h, frontEdgeIndex);
-  pushExtrudedWallsEncoded(solid, simple, -pad.skirtDepth, h, facadeMeta, 0, 1, selectiveDepthPlan);
+    : planSelectiveDepthFacade(architectureBuilding, simple, h, frontEdgeIndex);
+  const openingGridPhases = simple.map((a, index) => {
+    const b = simple[(index + 1) % simple.length]!;
+    return geometricOpeningGridPhase(architectureBuilding, simple, Math.hypot(b[0] - a[0], b[1] - a[1]));
+  });
+  const proceduralOpeningEdgeEligibility = simple.map((a, index) => {
+    const b = simple[(index + 1) % simple.length]!;
+    return proceduralOpeningEdgeEligible(architectureBuilding, simple, Math.hypot(b[0] - a[0], b[1] - a[1]));
+  });
+  const wallOutsetJitter = (hashString(`${building.id}:wall-outset`) % 9) * 0.0011;
+  pushExtrudedWallsEncoded(solid, simple, -pad.skirtDepth, h, facadeMeta, wallOutsetJitter, 1, selectiveDepthPlan, openingGridPhases, proceduralOpeningEdgeEligibility);
   if (holes) {
     for (const hole of holes) {
-      pushExtrudedWallsEncoded(solid, hole, -pad.skirtDepth, h, facadeMeta, 0, -1);
+      const holeOpeningGridPhases = hole.map((a, index) => {
+        const b = hole[(index + 1) % hole.length]!;
+        return geometricOpeningGridPhase(architectureBuilding, hole, Math.hypot(b[0] - a[0], b[1] - a[1]));
+      });
+      const holeProceduralOpeningEdgeEligibility = hole.map((a, index) => {
+        const b = hole[(index + 1) % hole.length]!;
+        return proceduralOpeningEdgeEligible(architectureBuilding, hole, Math.hypot(b[0] - a[0], b[1] - a[1]));
+      });
+      pushExtrudedWallsEncoded(solid, hole, -pad.skirtDepth, h, facadeMeta, 0, -1, null, holeOpeningGridPhases, holeProceduralOpeningEdgeEligibility);
     }
   }
   if (terrain && building.kind !== "landmark" && !building.landmarkId) {
@@ -230,6 +251,8 @@ function pushExtrudedWallsEncoded(
   outset = 0,
   normalSign = 1,
   selectiveDepth?: SelectiveDepthPlan | null,
+  openingGridPhases: readonly number[] = [],
+  proceduralOpeningEdgeEligibility: readonly boolean[] = [],
 ): void {
   const metaR = encodeFacadeShaderColorR(meta);
   for (let i = 0; i < ring.length; i += 1) {
@@ -249,13 +272,19 @@ function pushExtrudedWallsEncoded(
     const uz = ez / len;
     const centerX = (ax + cx) / 2;
     const centerZ = (az + cz) / 2;
-    const pointAt = (u: number, y: number, suppressShader: boolean) => ({
-      x: centerX + ux * u,
-      y,
-      z: centerZ + uz * u,
-      u,
-      v: suppressShader ? y + SELECTIVE_DEPTH_SHADER_V_OFFSET : y,
-    });
+    const gridPhase = (openingGridPhases[i] ?? 0) * normalSign;
+    const pointAt = (u: number, y: number, suppressShader: boolean) => {
+      const alongT = (u + len / 2) / len;
+      const px = alongT <= 0 ? ax : alongT >= 1 ? cx : ax + (cx - ax) * alongT;
+      const pz = alongT <= 0 ? az : alongT >= 1 ? cz : az + (cz - az) * alongT;
+      return {
+        x: px,
+        y,
+        z: pz,
+        u: u + gridPhase,
+        v: y + (suppressShader ? SELECTIVE_DEPTH_SHADER_V_OFFSET : 0) + (proceduralOpeningEdgeEligibility[i] === false ? 2048 : 0),
+      };
+    };
     const pushRect = (u0: number, u1: number, rectY0: number, rectY1: number, suppressShader: boolean) => {
       const startBottom = pointAt(u0, rectY0, suppressShader);
       const startTop = pointAt(u0, rectY1, suppressShader);

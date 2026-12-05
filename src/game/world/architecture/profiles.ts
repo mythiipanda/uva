@@ -309,6 +309,64 @@ export const BUILDING_MATERIAL_INDEX: Record<WorldBuilding["material"], number> 
   unknown: 4,
 };
 
+export interface FacadeShaderOpeningGrid {
+  floorPitch: number;
+  bayPitch: number;
+  windowWidth: number;
+  windowHeight: number;
+}
+
+export const FACADE_SHADER_OPENING_GRIDS: readonly FacadeShaderOpeningGrid[] = Object.freeze([
+  { floorPitch: 3.35, bayPitch: 2.75, windowWidth: 0.92, windowHeight: 1.68 },
+  { floorPitch: 3.45, bayPitch: 2.9, windowWidth: 0.98, windowHeight: 1.72 },
+  { floorPitch: 2.9, bayPitch: 2.45, windowWidth: 0.78, windowHeight: 1.34 },
+  { floorPitch: 3.1, bayPitch: 2.75, windowWidth: 0.84, windowHeight: 1.46 },
+  { floorPitch: 3.45, bayPitch: 3.8, windowWidth: 2.25, windowHeight: 1.42 },
+  { floorPitch: 3.7, bayPitch: 3.35, windowWidth: 2.45, windowHeight: 2.35 },
+  { floorPitch: 3.0, bayPitch: 2.65, windowWidth: 0.82, windowHeight: 1.36 },
+  { floorPitch: 2.9, bayPitch: 2.8, windowWidth: 0.78, windowHeight: 1.28 },
+  { floorPitch: 3.2, bayPitch: 3.35, windowWidth: 0.95, windowHeight: 1.55 },
+  { floorPitch: 3.15, bayPitch: 4.8, windowWidth: 3.3, windowHeight: 1.72 },
+  { floorPitch: 4.2, bayPitch: 5.2, windowWidth: 0.9, windowHeight: 1.1 },
+  { floorPitch: 3.65, bayPitch: 3.5, windowWidth: 2.35, windowHeight: 1.45 },
+  { floorPitch: 3.1, bayPitch: 4.2, windowWidth: 0.72, windowHeight: 0.92 },
+  { floorPitch: 3.1, bayPitch: 3.2, windowWidth: 0.82, windowHeight: 1.18 },
+  { floorPitch: 3.0, bayPitch: 2.8, windowWidth: 0.78, windowHeight: 1.28 },
+  { floorPitch: 2.8, bayPitch: 4.2, windowWidth: 0.72, windowHeight: 0.92 },
+  { floorPitch: 3.4, bayPitch: 2.9, windowWidth: 0.98, windowHeight: 1.72 },
+  { floorPitch: 3.4, bayPitch: 2.75, windowWidth: 0.84, windowHeight: 1.46 },
+  { floorPitch: 3.7, bayPitch: 3.5, windowWidth: 2.35, windowHeight: 1.45 },
+  { floorPitch: 3.4, bayPitch: 3.8, windowWidth: 2.25, windowHeight: 1.42 },
+  { floorPitch: 3.2, bayPitch: 4.8, windowWidth: 3.3, windowHeight: 1.72 },
+  { floorPitch: 3.15, bayPitch: 3.1, windowWidth: 0.82, windowHeight: 1.36 },
+  { floorPitch: 3.1, bayPitch: 3.55, windowWidth: 0.82, windowHeight: 1.36 },
+  { floorPitch: 3.4, bayPitch: 3.2, windowWidth: 0.82, windowHeight: 1.18 },
+  { floorPitch: 3.1, bayPitch: 5.8, windowWidth: 0.82, windowHeight: 1.18 },
+  { floorPitch: 2.8, bayPitch: 2.9, windowWidth: 0.98, windowHeight: 1.72 },
+  { floorPitch: 3.0, bayPitch: 2.9, windowWidth: 0.98, windowHeight: 1.72 },
+  { floorPitch: 3.35, bayPitch: 3.05, windowWidth: 0.84, windowHeight: 1.46 },
+  { floorPitch: 3.35, bayPitch: 3.1, windowWidth: 0.84, windowHeight: 1.46 },
+  { floorPitch: 3.65, bayPitch: 3.4, windowWidth: 0.98, windowHeight: 1.72 },
+  { floorPitch: 3.4, bayPitch: 3.35, windowWidth: 2.45, windowHeight: 2.35 },
+  { floorPitch: 3.55, bayPitch: 3.65, windowWidth: 2.45, windowHeight: 2.35 },
+] as const);
+
+export function facadeShaderOpeningGridIndex(floorPitch: number, bayPitch: number): number {
+  let bestIndex = 0;
+  let bestScore = Infinity;
+  for (let index = 0; index < FACADE_SHADER_OPENING_GRIDS.length; index += 1) {
+    const grid = FACADE_SHADER_OPENING_GRIDS[index]!;
+    const floorError = grid.floorPitch - floorPitch;
+    const bayError = grid.bayPitch - bayPitch;
+    const score = floorError * floorError + bayError * bayError;
+    if (score < bestScore - 1e-12) {
+      bestIndex = index;
+      bestScore = score;
+    }
+  }
+  return bestIndex;
+}
+
 function boundedIndex(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(value)));
 }
@@ -320,8 +378,7 @@ export function encodeFacadeShaderMeta(
   seed: number,
 ): number {
   const heightQ = boundedIndex(height * 2, 1, 63);
-  const floorQ = boundedIndex((facade.floorPitch - 2.85) / 0.35, 0, 3);
-  const bayQ = boundedIndex((facade.bayPitch - 2.45) / 0.42, 0, 7);
+  const gridQ = facadeShaderOpeningGridIndex(facade.floorPitch, facade.bayPitch);
   const seedQ = boundedIndex(seed, 0, 3);
   return (
     FACADE_OPENING_INDEX[facade.opening] +
@@ -329,8 +386,7 @@ export function encodeFacadeShaderMeta(
     CONFIDENCE_INDEX[facade.confidence] * 64 +
     ROOFLINE_INDEX[facade.roofline] * 256 +
     heightQ * 2048 +
-    floorQ * 131072 +
-    bayQ * 524288 +
+    gridQ * 131072 +
     seedQ * 4194304
   );
 }

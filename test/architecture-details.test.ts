@@ -344,7 +344,7 @@ describe("procedural architecture details", () => {
     expect(porticoSolid.triangleCount).toBeGreaterThan(recessedSolid.triangleCount);
   });
 
-  it("uses real facade-normal depth for high-confidence punched and ribbon windows", () => {
+  it("uses shallow real facade-normal depth for high-confidence punched and ribbon windows", () => {
     const punchedInput = building({
       id: "deep-punched-test",
       footprint: [[0, 0], [14, 0], [14, 10], [0, 10]],
@@ -371,7 +371,7 @@ describe("procedural architecture details", () => {
     const punchedMinZ = Math.min(...punchedSolid.positions.filter((_, index) => index % 3 === 2));
 
     expect(punched.windows).toBeGreaterThan(0);
-    expect(punchedMinZ).toBeLessThan(-0.17);
+    expect(punchedMinZ).toBeLessThan(-0.1);
     expect(punchedSolid.normals.some((value, index) => index % 3 === 0 && Math.abs(value) > 0.9)).toBe(true);
     expect(punchedGlazing.triangleCount).toBe(punched.windows * 2);
 
@@ -403,7 +403,7 @@ describe("procedural architecture details", () => {
     const ribbonMinZ = Math.min(...ribbonSolid.positions.filter((_, index) => index % 3 === 2));
 
     expect(ribbon.windows).toBeGreaterThan(8);
-    expect(ribbonMinZ).toBeLessThan(-0.15);
+    expect(ribbonMinZ).toBeLessThan(-0.1);
     expect(ribbonGlazing.triangleCount).toBe(ribbon.windows * 2);
   });
 

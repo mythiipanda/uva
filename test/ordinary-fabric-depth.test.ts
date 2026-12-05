@@ -247,7 +247,7 @@ describe("ordinary fabric selective-depth contract", () => {
     };
     (material.onBeforeCompile as unknown as (parameters: typeof shader, renderer: null) => void)(shader, null);
     expect(shader.fragmentShader).toContain("uvaGeometricOpeningOwner");
-    expect(shader.fragmentShader).toContain("uvaFacadeUv.y -= uvaGeometricOpeningOwner * 1024.0");
+    expect(shader.fragmentShader).toContain("uvaFacadeUv.y -= uvaWallMode * 1024.0");
     expect(shader.fragmentShader).toContain("uvaShaderOpeningScale");
     expect(shader.fragmentShader).toContain("uvaOpeningFill * uvaShaderOpeningScale");
     expect(shader.fragmentShader).toContain("uvaWindowLines * 0.13 * uvaOpeningActive * uvaShaderOpeningScale");

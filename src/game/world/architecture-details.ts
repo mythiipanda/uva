@@ -93,6 +93,14 @@ export const ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS = Object.freeze([
 
 const ORDINARY_FABRIC_DEPTH_COHORT = new Set<string>(ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS);
 
+export function usesEvidenceBackedGeometricOpenings(building: WorldBuilding): boolean {
+  if (!building.architecture || !isMccormickGeorgianDorm(building.id)) return false;
+  const facade = resolveFacade(building);
+  return facade.typology === "georgian-revival" &&
+    facade.opening === "punched" &&
+    (facade.confidence === "explicit" || facade.confidence === "manual");
+}
+
 export interface MccormickEntrancePlacement {
   osmNodeId: string;
   edgeIndex: number;
@@ -220,6 +228,10 @@ const JEFFERSON_TRIM = TRIM_WHITE;
 const JEFFERSON_SLATE = ROOF_SLATE;
 const MASONRY_SHADOW = 0x593026;
 const WINDOW_REVEAL = 0x20282c;
+const APPLIED_WINDOW_REVEAL_DEPTH_RICH = 0.042;
+const APPLIED_WINDOW_REVEAL_DEPTH_MEDIUM = 0.03;
+const APPLIED_ENTRANCE_REVEAL_DEPTH_RICH = 0.054;
+const APPLIED_ENTRANCE_REVEAL_DEPTH_MEDIUM = 0.038;
 const FLUE_DARK = 0x171b1f;
 const STOREFRONT_BULKHEAD = 0x553126;
 const STOREFRONT_SIGN = 0x2c3335;
@@ -782,6 +794,40 @@ function windowSpec(style: ArchitectureDetailStyle, facade?: ResolvedFacade, mcc
   };
 }
 
+export function geometricOpeningGridPhase(
+  building: WorldBuilding,
+  ring: readonly Vec2[],
+  edgeLength: number,
+): number {
+  const facade = resolveFacade(building);
+  const style = chooseStyle(building, Math.abs(signedArea(ring)), facade);
+  if (!style) return 0;
+  const mccormickDormitory = facade.typology === "georgian-revival" && isMccormickGeorgianDorm(building.id);
+  const spec = windowSpec(style, facade, mccormickDormitory);
+  if (edgeLength < spec.minEdge) return 0;
+  const endInset = Math.min(style === "classical" ? 1.25 : 0.9, edgeLength * 0.17);
+  const usable = edgeLength - endInset * 2;
+  if (usable < spec.width + 0.35) return 0;
+  const bays = clamp(Math.floor((usable - spec.width) / spec.spacing) + 1, 1, spec.maxPerEdge);
+  return bays % 2 === 0 ? spec.spacing / 2 : 0;
+}
+
+export function proceduralOpeningEdgeEligible(
+  building: WorldBuilding,
+  ring: readonly Vec2[],
+  edgeLength: number,
+): boolean {
+  if (!usesEvidenceBackedGeometricOpenings(building)) return true;
+  const facade = resolveFacade(building);
+  const style = chooseStyle(building, Math.abs(signedArea(ring)), facade);
+  if (!style) return false;
+  const spec = windowSpec(style, facade, true);
+  if (edgeLength < spec.minEdge) return false;
+  const endInset = Math.min(style === "classical" ? 1.25 : 0.9, edgeLength * 0.17);
+  const usable = edgeLength - endInset * 2;
+  return usable >= spec.width + 0.35;
+}
+
 function orderedDetailEdges(
   edges: readonly FacadeEdge[],
   style: ArchitectureDetailStyle,
@@ -1173,11 +1219,12 @@ function pushWindow(
   const ribbonTrim = facade && building ? trimColor(facade, building, style) : CONCRETE;
   const tier = detailTier(facade);
   const rich = richDetail(tier);
+  const evidenceAlignedPunched = building !== undefined && usesEvidenceBackedGeometricOpenings(building);
   if (style === "sparse" || style === "ribbon") {
     if (style === "ribbon") {
       const glassOutward = 0.026;
-      const outer = rich ? 0.18 : 0.112;
-      pushWindowReveals(solid, edge, along, centerY, width, height, glassOutward, outer, WINDOW_REVEAL, rich ? 0.68 : 0.74);
+      const outer = glassOutward + (rich ? APPLIED_WINDOW_REVEAL_DEPTH_RICH * 0.9 : APPLIED_WINDOW_REVEAL_DEPTH_MEDIUM * 0.9);
+      pushWindowReveals(solid, edge, along, centerY, width, height, glassOutward, outer, ribbonTrim, rich ? 0.84 : 0.88);
       pushFacadePanel(glazing, edge, along, centerY, width, height, glassOutward, glass.hex, glass.tint);
       pushFacadePanel(solid, edge, along, centerY + height / 2 + 0.08, width + 0.2, 0.08, outer + 0.012, ribbonTrim, 0.86);
       return;
@@ -1197,8 +1244,8 @@ function pushWindow(
   const trim = facade && building ? trimColor(facade, building, style) : style === "classical" ? COLUMN_WHITE : JEFFERSON_TRIM;
   if (!detailed) {
     const glassOutward = 0.026;
-    const outer = glassOutward + (rich ? 0.108 : 0.072);
-    pushWindowReveals(solid, edge, along, centerY, width, height, glassOutward, outer, WINDOW_REVEAL, style === "classical" ? 0.76 : 0.7);
+    const outer = glassOutward + (evidenceAlignedPunched ? 0.012 : rich ? APPLIED_WINDOW_REVEAL_DEPTH_RICH * 0.75 : APPLIED_WINDOW_REVEAL_DEPTH_MEDIUM * 0.75);
+    if (!evidenceAlignedPunched) pushWindowReveals(solid, edge, along, centerY, width, height, glassOutward, outer, trim, style === "classical" ? 0.86 : 0.88);
     pushFacadePanel(glazing, edge, along, centerY, width, height, glassOutward, glass.hex, glass.tint);
     pushFacadePanel(solid, edge, along, centerY + height / 2 + 0.07, width + 0.2, 0.09, outer + 0.008, trim, trimTint);
     if (style === "classical") {
@@ -1211,11 +1258,13 @@ function pushWindow(
 
   const trimWidth = style === "classical" ? 0.105 : 0.082;
   const glassOutward = 0.026;
-  const outer = glassOutward + (rich ? 0.185 : 0.128);
+  const outer = glassOutward + (evidenceAlignedPunched ? 0.012 : rich ? APPLIED_WINDOW_REVEAL_DEPTH_RICH : APPLIED_WINDOW_REVEAL_DEPTH_MEDIUM);
 
-  pushWindowReveals(solid, edge, along, centerY, width, height, glassOutward, outer, WINDOW_REVEAL, style === "classical" ? 0.78 : 0.7);
+  if (!evidenceAlignedPunched) pushWindowReveals(solid, edge, along, centerY, width, height, glassOutward, outer, trim, style === "classical" ? 0.86 : 0.88);
+  if (!evidenceAlignedPunched) {
   pushFacadePanel(solid, edge, along - width / 2 - trimWidth / 2, centerY, trimWidth, height + trimWidth * 1.3, outer + 0.012, trim, trimTint);
   pushFacadePanel(solid, edge, along + width / 2 + trimWidth / 2, centerY, trimWidth, height + trimWidth * 1.3, outer + 0.012, trim, trimTint);
+  }
   pushFacadePanel(solid, edge, along, centerY + height / 2 + trimWidth / 2, width + trimWidth * 2, trimWidth, outer + 0.012, trim, trimTint);
   pushFacadePanel(glazing, edge, along, centerY, width, height, glassOutward, glass.hex, glass.tint);
 
@@ -1258,9 +1307,9 @@ function pushEntrance(
     pushFacadePanel(solid, edge, along, centerY, spec.width + 0.16, spec.height + 0.12, 0.028, WINDOW_REVEAL, 0.72);
     pushFacadePanel(solid, edge, along, centerY, spec.width, spec.height, 0.046, doorHex, 0.88);
   } else {
-    const outer = rich ? 0.19 : 0.142;
+    const outer = 0.028 + (rich ? APPLIED_ENTRANCE_REVEAL_DEPTH_RICH : APPLIED_ENTRANCE_REVEAL_DEPTH_MEDIUM);
     const trimWidth = style === "classical" ? 0.13 : 0.095;
-    pushWindowReveals(solid, edge, along, centerY, spec.width, spec.height, 0.028, outer, WINDOW_REVEAL, 0.72);
+    pushWindowReveals(solid, edge, along, centerY, spec.width, spec.height, 0.028, outer, trim, 0.86);
     pushFacadePanel(solid, edge, along - spec.width / 2 - trimWidth / 2, centerY, trimWidth, spec.height + trimWidth, outer + 0.012, trim, 0.98);
     pushFacadePanel(solid, edge, along + spec.width / 2 + trimWidth / 2, centerY, trimWidth, spec.height + trimWidth, outer + 0.012, trim, 0.98);
     pushFacadePanel(solid, edge, along, spec.height + trimWidth / 2 + 0.03, spec.width + trimWidth * 2, trimWidth, outer + 0.012, trim, 0.98);
@@ -1347,9 +1396,10 @@ function pushSecondaryEntrance(
   const height = facade.typology === "utilitarian" ? 2.12 : 2.02;
   const centerY = height / 2 + 0.025;
   const trim = trimColor(facade, building, facade.typology === "utilitarian" ? "sparse" : "classical");
-  pushWindowReveals(solid, edge, 0, centerY, width, height, 0.026, 0.118, WINDOW_REVEAL, 0.7);
+  const revealOuter = 0.026 + APPLIED_ENTRANCE_REVEAL_DEPTH_MEDIUM;
+  pushWindowReveals(solid, edge, 0, centerY, width, height, 0.026, revealOuter, trim, 0.86);
   pushFacadePanel(solid, edge, 0, centerY, width, height, 0.03, facade.typology === "utilitarian" ? DOOR_DARK : WOOD_AREA, 0.86);
-  pushFacadePanel(solid, edge, 0, height + 0.07, width + 0.24, 0.11, 0.126, trim, 0.9);
+  pushFacadePanel(solid, edge, 0, height + 0.07, width + 0.24, 0.11, revealOuter + 0.008, trim, 0.9);
   pushFacadeSteps(solid, edge, 0, width + 0.46, 1, STONE);
   return { along: 0, width };
 }
@@ -1468,7 +1518,7 @@ function pushStorefrontGroundFloor(
 
     if (bay === entryBay) {
       const doorWidth = Math.min(1.08, bayWidth * 0.46);
-      pushWindowReveals(solid, edge, along, y(1.14), doorWidth, y(2.08), 0.028, richDetail(detailTier(facade)) ? 0.27 : 0.16, WINDOW_REVEAL, 0.72);
+      pushWindowReveals(solid, edge, along, y(1.14), doorWidth, y(2.08), 0.028, 0.028 + (richDetail(detailTier(facade)) ? APPLIED_ENTRANCE_REVEAL_DEPTH_RICH : APPLIED_ENTRANCE_REVEAL_DEPTH_MEDIUM), trim, 0.86);
       pushFacadePanel(glazing, edge, along, y(1.14), doorWidth * 0.86, y(1.94), 0.038, GLASS, 0.5);
       pushFacadePanel(solid, edge, along, y(1.14), 0.04, y(1.86), 0.052, DOOR_DARK, 0.7);
     }
@@ -1539,6 +1589,7 @@ function floorCountFor(building: WorldBuilding, height: number, style: Architect
 function floorPitchFor(building: WorldBuilding, height: number, style: ArchitectureDetailStyle, facade?: ResolvedFacade): number {
   const floors = floorCountFor(building, height, style, facade);
   const preferred = facade?.floorPitch ?? 3.3;
+  if (facade && usesEvidenceBackedGeometricOpenings(building)) return preferred;
   const derived = (height - 1.1) / floors;
   const tolerance = facade?.typology === "parking" ? 0.85 : 0.55;
   return clamp(derived, preferred - tolerance, preferred + tolerance);
@@ -1552,6 +1603,21 @@ function centeredBayOrder(count: number): number[] {
     if (da !== db) return da - db;
     return a - b;
   });
+}
+
+function evenlyDistributedBayIndices(count: number, selected: number): number[] {
+  if (selected >= count) return Array.from({ length: count }, (_, index) => index);
+  const center = (count - 1) / 2;
+  const step = count / selected;
+  const indices: number[] = [];
+  for (let index = 0; index < selected; index += 1) {
+    const candidate = clamp(Math.round(center + (index - (selected - 1) / 2) * step), 0, count - 1);
+    if (!indices.includes(candidate)) indices.push(candidate);
+  }
+  for (let index = 0; indices.length < selected && index < count; index += 1) {
+    if (!indices.includes(index)) indices.push(index);
+  }
+  return indices;
 }
 
 function pushWindows(
@@ -1603,11 +1669,17 @@ function pushWindows(
   for (let edgePos = 0; edgePos < orderedEdges.length && remaining > 0; edgePos += 1) {
     const edge = orderedEdges[edgePos]!;
     const layout = layouts.get(edge.index)!;
-    const edgeShare = primary && edgePos === 0
+    const edgeShare = !mccormickDormitory && primary && edgePos === 0
       ? Math.max(1, Math.ceil(remaining * 0.55))
       : Math.ceil(remaining / (orderedEdges.length - edgePos));
+    const distributedBays = mccormickDormitory
+      ? evenlyDistributedBayIndices(layout.bays, clamp(Math.ceil(edgeShare / floors), 1, layout.bays))
+      : [];
+    const bayOrder = mccormickDormitory
+      ? [...distributedBays, ...layout.bayOrder.filter((bay) => !distributedBays.includes(bay))]
+      : layout.bayOrder;
     let placedOnEdge = 0;
-    for (const bay of layout.bayOrder) {
+    for (const bay of bayOrder) {
       for (let floor = 0; floor < floors && placedOnEdge < edgeShare; floor += 1) {
         let centerY = 1.76 + floor * floorPitch + (style === "classical" ? 0.16 : 0);
         centerY = Math.min(centerY, height - 0.76 - spec.height / 2);

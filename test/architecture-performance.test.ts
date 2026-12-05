@@ -8,6 +8,7 @@ const ORDINARY_BUILDING_TRIANGLE_BUDGET = 1_250_000;
 const WORLD_PACK_TOTAL_BYTE_BUDGET = 1_750_000 + 32 * 1024;
 const FACADE_DEPTH_BASELINE_MESH_OBJECTS = 2_147;
 const ALL_GROUNDS_COHORT_MESH_ALLOWANCE = 24;
+const CUSTOM_LANDMARK_MESH_ALLOWANCE = 2;
 
 describe("ordinary building architecture budgets", () => {
   it("keeps packed architecture metadata compact within the measured-terrain artifact", () => {
@@ -58,7 +59,7 @@ describe("ordinary building architecture budgets", () => {
 
     expect(triangles).toBeLessThanOrEqual(ORDINARY_BUILDING_TRIANGLE_BUDGET);
     expect(triangles).toBeLessThan(fallbackTriangles);
-    expect(meshObjects).toBeLessThanOrEqual(FACADE_DEPTH_BASELINE_MESH_OBJECTS + ALL_GROUNDS_COHORT_MESH_ALLOWANCE);
+    expect(meshObjects).toBeLessThanOrEqual(FACADE_DEPTH_BASELINE_MESH_OBJECTS + ALL_GROUNDS_COHORT_MESH_ALLOWANCE + CUSTOM_LANDMARK_MESH_ALLOWANCE);
     expect(groundObjectStats.drawCalls).toBeLessThanOrEqual(5);
     expect(groundObjectStats.triangles).toBeLessThanOrEqual(20_000);
     expect(materialCount).toBe(5);
