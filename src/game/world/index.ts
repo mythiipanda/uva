@@ -15,6 +15,7 @@ import { buildTerrain } from "./terrain";
 import { createTerrainSampler } from "./terrain-sampler";
 import { buildVegetation } from "./vegetation";
 import { applyOHillMassingOverride, pushOHillDistrictDetail } from "./districts/ohill";
+import { applyOHillObservatoryMassingOverride, pushOHillObservatory } from "./districts/ohill-observatory";
 
 export interface WorldRendererOptions extends CollisionOptions {
   scene?: THREE.Scene;
@@ -80,9 +81,10 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
   const frontage = createFrontageIndex(world);
   for (const building of world.buildings) {
     if (landmarks.consumedBuildingIds.has(building.id)) continue;
-    pushBuilding(chunks, applyOHillMassingOverride(building), frontage, terrainSampler);
+    pushBuilding(chunks, applyOHillObservatoryMassingOverride(applyOHillMassingOverride(building)), frontage, terrainSampler);
   }
   pushOHillDistrictDetail(chunks, world, terrainSampler);
+  pushOHillObservatory(chunks, terrainSampler);
 
   const built = chunks.build({ solid: materials.solid, water: materials.water, window: materials.window });
   group.add(built.group);
