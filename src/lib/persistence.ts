@@ -1,3 +1,4 @@
+import { DEFAULT_GAME_SETTINGS } from "@/types/game";
 import type {
   GameSettings,
   PlayerCustomization,
@@ -38,14 +39,14 @@ function parseSettings(raw: unknown): GameSettings | undefined {
   return {
     qualityPreference: QUALITY_PREFERENCES.includes(raw.qualityPreference as QualityPreference)
       ? (raw.qualityPreference as QualityPreference)
-      : "auto",
-    season: SEASONS.includes(raw.season as Season) ? (raw.season as Season) : "autumn",
+      : DEFAULT_GAME_SETTINGS.qualityPreference,
+    season: SEASONS.includes(raw.season as Season) ? (raw.season as Season) : DEFAULT_GAME_SETTINGS.season,
     timeOfDay: TIMES.includes(raw.timeOfDay as GameSettings["timeOfDay"])
       ? (raw.timeOfDay as GameSettings["timeOfDay"])
-      : "day",
-    sound: typeof raw.sound === "boolean" ? raw.sound : true,
-    reducedMotion: typeof raw.reducedMotion === "boolean" ? raw.reducedMotion : false,
-    firstPerson: typeof raw.firstPerson === "boolean" ? raw.firstPerson : false,
+      : DEFAULT_GAME_SETTINGS.timeOfDay,
+    sound: typeof raw.sound === "boolean" ? raw.sound : DEFAULT_GAME_SETTINGS.sound,
+    reducedMotion: typeof raw.reducedMotion === "boolean" ? raw.reducedMotion : DEFAULT_GAME_SETTINGS.reducedMotion,
+    firstPerson: typeof raw.firstPerson === "boolean" ? raw.firstPerson : DEFAULT_GAME_SETTINGS.firstPerson,
   };
 }
 

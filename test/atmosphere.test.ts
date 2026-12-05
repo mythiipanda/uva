@@ -146,7 +146,7 @@ describe("designed atmosphere", () => {
 
   it("injects hue-preserving two-tone lighting and directional aerial perspective", () => {
     const material = new THREE.MeshLambertMaterial();
-    applyStylizedLighting(material);
+    applyStylizedLighting(material, "full");
     const shader: FakeShader = {
       uniforms: {},
       vertexShader: "#define LAMBERT\n#include <project_vertex>",
@@ -209,9 +209,16 @@ describe("designed atmosphere", () => {
     expect(shader.fragmentShader).toContain("uvaMembraneSeam");
     expect(shader.fragmentShader).toContain("uvaFacadeLitWindow");
     expect(shader.fragmentShader).toContain("uvaFacadeLitRandom");
+    expect(shader.fragmentShader).toContain("uvaMidDetailFade * uvaWarmLightAmount * uvaSurfaceDetail");
+    expect(shader.fragmentShader).toContain("uvaSurfaceMicroRelief");
+    expect(shader.fragmentShader).toContain("uvaSurfaceGrazingSheen");
+    expect(shader.fragmentShader).toContain("uvaReliefSignal");
+    expect(shader.fragmentShader).toContain("smoothstep(0.18, 0.55, uvaSurfaceDetail)");
+    expect(shader.fragmentShader).toContain("uvaRakingLight");
     expect(shader.fragmentShader).toContain("mix(uvaLit, uvaHueLit, 0.14)");
     expect(shader.fragmentShader).toContain("uvaStylized, 0.986");
     expect(shader.uniforms.uvaSurfaceDetail).toBe(ATMOSPHERE_UNIFORMS.surfaceDetail);
+    expect(shader.uniforms.uvaWarmLightAmount).toBe(ATMOSPHERE_UNIFORMS.warmLightAmount);
     expect(shader.fragmentShader).toContain("uvaHorizonAway");
     expect(shader.fragmentShader).toContain("1.0 - exp(-uvaFogDensity * uvaFogDensity * uvaDistance * uvaDistance * uvaHeightDensity)");
     expect(shader.fragmentShader).toContain("uvaFogHeightFalloff");
@@ -238,6 +245,10 @@ describe("designed atmosphere", () => {
     };
     compileForTest(materials.window, shader);
     expect(materials.all).toHaveLength(5);
+    expect(materials.solid.customProgramCacheKey()).toContain("full");
+    expect(materials.window.customProgramCacheKey()).toContain("none");
+    expect(materials.water.customProgramCacheKey()).toContain("none");
+    expect(shader.fragmentShader).not.toContain("uvaBrickMask");
     expect(shader.fragmentShader).toContain("uvaGlassReflection");
     expect(shader.fragmentShader).toContain("uvaGlassGrazing");
     expect(shader.fragmentShader).toContain("uvaMuntinDetail");
@@ -246,6 +257,9 @@ describe("designed atmosphere", () => {
     expect(shader.fragmentShader).toContain("uvaNightAmount * 0.58");
     expect(shader.fragmentShader).toContain("uvaWindowLit");
     expect(shader.fragmentShader).toContain("uvaWindowRandom");
+    expect(shader.fragmentShader).toContain("uvaWindowCell");
+    expect(shader.fragmentShader).toContain("uvaWindowGlow");
+    expect(shader.fragmentShader).toContain("uvaWarmLightAmount * uvaGlassVertical");
     expect(shader.fragmentShader).toContain("70.0, 220.0");
     materials.dispose();
   });
@@ -454,8 +468,8 @@ describe("designed atmosphere", () => {
     expect(SKY_PRESETS.morning.fog).toBe(0xc4d2d7);
     expect(SKY_PRESETS.day.fog).toBe(0xc0cfd7);
     expect(SKY_PRESETS.afternoon.fog).toBe(0xc1cacc);
-    expect(SKY_PRESETS.sunset.fog).toBe(0xb5a095);
-    expect(SKY_PRESETS.sunset.horizonSun).toBe(0xff9e4f);
+    expect(SKY_PRESETS.sunset.fog).toBe(0xb99b8d);
+    expect(SKY_PRESETS.sunset.horizonSun).toBe(0xff8f42);
     expect(SKY_PRESETS.morning.sunIntensity).toBeCloseTo(1.88, 5);
     expect(SKY_PRESETS.morning.hemi).toBeCloseTo(0.96, 5);
     expect(SKY_PRESETS.morning.ambient).toBeCloseTo(0.17, 5);
@@ -471,7 +485,7 @@ describe("designed atmosphere", () => {
       expect(sunToFill).toBeGreaterThan(1.35);
       expect(sunToFill).toBeLessThan(1.75);
     }
-    expect(SKY_PRESETS.sunset.sun).toBe(0xff9845);
+    expect(SKY_PRESETS.sunset.sun).toBe(0xff9240);
     expect(SKY_PRESETS.sunset.sunIntensity).toBeCloseTo(1.48, 5);
     expect(SKY_PRESETS.sunset.hemi).toBeCloseTo(0.64, 5);
     expect(SKY_PRESETS.sunset.ambient).toBeCloseTo(0.12, 5);
@@ -510,6 +524,8 @@ describe("designed atmosphere", () => {
     const sunsetFog = scene.fog as THREE.FogExp2;
     expect(rig.nightAmount).toBe(0);
     expect(ATMOSPHERE_UNIFORMS.goldenAmount.value).toBeGreaterThan(0.8);
+    expect(ATMOSPHERE_UNIFORMS.warmLightAmount.value).toBeGreaterThan(0.45);
+    expect(ATMOSPHERE_UNIFORMS.warmLightAmount.value).toBeLessThan(0.7);
     expect(sun.visible).toBe(true);
     expect(sun.castShadow).toBe(true);
     expect(sunsetFog.density).toBeGreaterThan(dayDensity);
@@ -517,6 +533,7 @@ describe("designed atmosphere", () => {
 
     rig.setTimeOfDay(0);
     expect(rig.nightAmount).toBeGreaterThan(0.9);
+    expect(ATMOSPHERE_UNIFORMS.warmLightAmount.value).toBeGreaterThan(0.9);
     expect(ATMOSPHERE_UNIFORMS.fogDesat.value).toBeCloseTo(0.11, 5);
 
     rig.setSeason("winter");

@@ -52,6 +52,7 @@ export class SkyRig {
     sunDir: { value: THREE.Vector3 };
     glowColor: { value: THREE.Color };
     glowStrength: { value: number };
+    warmth: { value: number };
   };
   private readonly sun: THREE.DirectionalLight;
   private readonly moon: THREE.DirectionalLight;
@@ -134,6 +135,7 @@ export class SkyRig {
       sunDir: { value: new THREE.Vector3(0, 1, 0) },
       glowColor: { value: new THREE.Color(0xffcf9e) },
       glowStrength: { value: 0 },
+      warmth: { value: 0 },
     };
     this.domeMaterial = new THREE.ShaderMaterial({
       uniforms: this.domeUniforms,
@@ -155,6 +157,7 @@ export class SkyRig {
         uniform vec3 sunDir;
         uniform vec3 glowColor;
         uniform float glowStrength;
+        uniform float warmth;
         varying vec3 vDir;
         void main() {
           vec3 d = normalize(vDir);
@@ -174,11 +177,15 @@ export class SkyRig {
           }
           float away = 0.5 - 0.5 * lateral;
           col *= 1.0 - 0.09 * away * smoothstep(0.02, 0.52, h);
+          float lowWarmth = exp(-max(h, 0.0) * 6.5);
+          col = mix(col, horizonSunColor, lowWarmth * pow(toSun, 1.35) * warmth * 0.3);
+          float coolRim = smoothstep(0.12, 0.62, h) * (1.0 - smoothstep(0.72, 1.0, h)) * warmth * away;
+          col = mix(col, col * vec3(0.9, 0.96, 1.08), coolRim * 0.24);
           float sunAmount = max(dot(d, sunDir), 0.0);
           float halo = pow(sunAmount, 9.0) * 0.18 + pow(sunAmount, 64.0) * 0.52;
           float disc = smoothstep(0.99925, 0.99965, sunAmount) * 2.4;
           col += glowColor * (halo + disc) * glowStrength;
-          col += horizon * pow(1.0 - clamp(abs(d.y) * 4.2, 0.0, 1.0), 2.0) * 0.055;
+          col += horizon * pow(1.0 - clamp(abs(d.y) * 4.2, 0.0, 1.0), 2.0) * (0.055 + warmth * 0.035);
           gl_FragColor = vec4(col, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -316,7 +323,7 @@ export class SkyRig {
           float sunSide = dot(radial, vSunward) * 0.5 + 0.5;
           float sunwardEdge = smoothstep(0.48, 0.96, sunSide) * (1.0 - underside * 0.58) * smoothstep(0.2, 0.75, shape);
           vec3 warmLight = lightColor * vec3(1.11, 1.01, 0.86);
-          col = mix(col, warmLight, sunwardEdge * sunWarmth * 0.38);
+          col = mix(col, warmLight, sunwardEdge * sunWarmth * 0.52);
           gl_FragColor = vec4(col, alpha);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -575,6 +582,8 @@ export class SkyRig {
     const sunPresence = smoothstep(clamp01((solar.elevationDeg + 0.5) / 4));
     const goldenAmount = sunPresence * lowSunAmount;
     ATMOSPHERE_UNIFORMS.goldenAmount.value = goldenAmount;
+    ATMOSPHERE_UNIFORMS.warmLightAmount.value = Math.max(s.night, Math.pow(goldenAmount, 1.35) * 0.68);
+    this.domeUniforms.warmth.value = goldenAmount;
     this.cloudUniforms.sunWarmth.value = goldenAmount;
     ATMOSPHERE_UNIFORMS.nightAmount.value = s.night;
     ATMOSPHERE_UNIFORMS.fogMax.value = s.fogMax;

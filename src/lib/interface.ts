@@ -1,3 +1,4 @@
+import { DEFAULT_GAME_SETTINGS } from "@/types/game";
 import type {
   GameEvent,
   GameSettings,
@@ -185,11 +186,7 @@ export function defaultSettings(): GameSettings {
     typeof window.matchMedia === "function" &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   return {
-    qualityPreference: "auto",
-    season: "autumn",
-    timeOfDay: "day",
-    sound: true,
+    ...DEFAULT_GAME_SETTINGS,
     reducedMotion: reduced,
-    firstPerson: false,
   };
 }

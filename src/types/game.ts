@@ -60,6 +60,15 @@ export interface GameSettings {
   firstPerson: boolean;
 }
 
+export const DEFAULT_GAME_SETTINGS: GameSettings = {
+  qualityPreference: "auto",
+  season: "autumn",
+  timeOfDay: "sunset",
+  sound: true,
+  reducedMotion: false,
+  firstPerson: false,
+};
+
 export type GameEvent =
   | { type: "mode-changed"; mode: AppMode }
   | { type: "landmark-discovered"; landmarkId: string; name: string }

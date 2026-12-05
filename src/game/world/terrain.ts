@@ -930,12 +930,12 @@ function areaTint(
       const phase = lane - laneIndex;
       const centerWeight = smoothstep(0.04, 0.2, phase) * (1 - smoothstep(0.8, 0.96, phase));
       const lightPass = ((laneIndex % 2) + 2) % 2 === 0;
-      const stripeTone = 1 + (lightPass ? 0.046 : -0.036) * centerWeight;
+      const stripeTone = 1 + (lightPass ? 0.082 : -0.064) * centerWeight;
       const macro = valueNoise2(cx * 0.012 + 4.7, cz * 0.012 - 2.1);
       const clump = valueNoise2(cx * 0.041 - 3.2, cz * 0.041 + 6.8);
       const fine = valueNoise2(cx * 0.118 - 1.3, cz * 0.118 + 8.4);
-      const dry = Math.max(0, valueNoise2(cx * 0.016 + 19.1, cz * 0.016 - 7.3) - 0.58) * 1.1;
-      const shared = (macro - 0.5) * 0.058 + (clump - 0.5) * 0.026 + (fine - 0.5) * 0.01;
+      const dry = Math.max(0, valueNoise2(cx * 0.016 + 19.1, cz * 0.016 - 7.3) - 0.56) * 1.25;
+      const shared = (macro - 0.5) * 0.092 + (clump - 0.5) * 0.04 + (fine - 0.5) * 0.015;
       const detailTint = groundDetail
         ? composeTurfDetailTint(groundDetail.sampleTurf(cx, cz), GRASS_RGB, { mowing: false, edge: false })
         : UNIT_TINT;

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { defaultSettings } from "../src/lib/interface";
 import { parsePersistedSlice } from "../src/lib/persistence";
 import { useInterfaceStore } from "../src/lib/store";
 import { BOOT_STAGES, bootStageFor } from "../src/ui/boot";
@@ -51,6 +52,15 @@ describe("parsePersistedSlice", () => {
     expect(parsePersistedSlice(null)).toEqual({});
     expect(parsePersistedSlice("junk")).toEqual({});
     expect(parsePersistedSlice(42)).toEqual({});
+  });
+
+  it("uses the sunset first-run atmosphere when persisted time is absent or invalid", () => {
+    expect(defaultSettings().season).toBe("autumn");
+    expect(defaultSettings().timeOfDay).toBe("sunset");
+    const missing = parsePersistedSlice({ settings: {} });
+    const invalid = parsePersistedSlice({ settings: { timeOfDay: "blue-hour" } });
+    expect(missing.settings?.timeOfDay).toBe("sunset");
+    expect(invalid.settings?.timeOfDay).toBe("sunset");
   });
 
   it("keeps valid fields and normalises invalid ones", () => {

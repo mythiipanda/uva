@@ -23,6 +23,7 @@ import { createGameplayRuntime, type GameplayRuntime } from "./gameplay";
 import { createRemotePlayerManager, type RemotePlayerManager } from "./remote-players";
 import type { InputFrame } from "@/game/core/systems";
 import type { InterfaceCommand } from "@/lib/interface";
+import { DEFAULT_GAME_SETTINGS } from "@/types/game";
 import type { AppMode, GameEvent, GameSettings, GameSnapshot, PlayerCustomization, QualityStatus } from "@/types/game";
 
 export type GameEventListener = (event: GameEvent) => void;
@@ -141,14 +142,7 @@ export class GameEngine {
   private readonly qualityGovernor: AdaptiveQualityGovernor = createAdaptiveQualityGovernor();
   private lightingPipelineKey = "";
 
-  private settings: GameSettings = {
-    qualityPreference: "auto",
-    season: "autumn",
-    timeOfDay: "sunset",
-    sound: true,
-    reducedMotion: false,
-    firstPerson: false,
-  };
+  private settings: GameSettings = { ...DEFAULT_GAME_SETTINGS };
 
   private readonly engineOptions: GameEngineOptions;
 

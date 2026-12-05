@@ -1,7 +1,7 @@
 export const UVA_BLUE = 0x232d4b;
 export const UVA_ORANGE = 0xe57200;
 
-export const BRICK = 0x8f4936;
+export const BRICK = 0x9c4a36;
 export const BRICK_DARK = 0x673229;
 export const TRIM_WHITE = 0xe4dccf;
 export const COLUMN_WHITE = 0xebe3d4;
@@ -12,7 +12,7 @@ export const ROOF_DARK = 0x272e36;
 export const STONE = 0x8d887d;
 export const BRONZE = 0x463d33;
 
-export const GRASS = 0x6c7d51;
+export const GRASS = 0x718552;
 export const GRASS_DARK = 0x516440;
 export const GRASS_DRY = 0x808552;
 export const PLAZA = 0xaea593;
@@ -112,11 +112,11 @@ export const SKY_PRESETS = {
     night: 0,
   },
   sunset: {
-    sky: 0x4e6f9f,
-    mid: 0x9a918e,
-    fog: 0xb5a095,
-    horizonSun: 0xff9e4f,
-    sun: 0xff9845,
+    sky: 0x46639a,
+    mid: 0x918d9d,
+    fog: 0xb99b8d,
+    horizonSun: 0xff8f42,
+    sun: 0xff9240,
     sunIntensity: 1.48,
     hemi: 0.64,
     ambient: 0.12,
