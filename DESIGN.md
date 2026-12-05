@@ -15,12 +15,17 @@ The user's bar, quoted verbatim:
 - "more detail should feel real"
 - "make sure github is clean like the reference ones"
 - "focus on quality taste design feel"
+- "think of all the sidewalk paths that people walk, everything around it and in it should feel 1:1"
+- "unslop clean up the UI needs a redesign"
+- "the environment (grass, buildings, sky, etc) should have real texture or shaders or whatever it should be"
+- "i want lotl (lighting of the lawn on by default) maybe evening is best"
+- "terrain and textures of world feel very low res/low qual"
 
-Reading: the game should feel like a believable, place-specific, 1:1 Grounds explorer rather than a feature checklist. Real geography, architecture, circulation, landscape, atmosphere, and ambient student life come first.
+Reading: the game should feel like a believable, place-specific, close-to-1:1 Grounds explorer rather than a feature checklist. Real geography, architecture, circulation, landscape, material light response, atmosphere, and ambient student life come first. The pedestrian network is the organizing truth: paths, sidewalks, curbs, crossings, edges, and everything visible around them must cohere at walking eye level. The interface must be cleaned of generic AI/dashboard slop and redesigned as one intentional system.
 
 ## World character
 
-Stylised realism at walking scale: clean low-poly forms grounded in measured footprints, real paths, real sightlines, Jeffersonian red brick, white trim, slate roofs, green lawns, mature trees, soft Blue Ridge atmosphere, warm daylight, and hue-preserving shade. It should feel calm, collegiate, walkable, and recognisably like UVA within the first seconds.
+Stylised realism at walking scale: clean low-poly forms grounded in measured footprints, real paths, real sightlines, Jeffersonian red brick, white trim, slate roofs, living grass, mature trees, soft Blue Ridge atmosphere, warm evening light, and hue-preserving shade. It should feel calm, collegiate, walkable, and recognisably like UVA within the first seconds. Low-poly does not mean flat plastic: grass, brick, slate, concrete, asphalt, glass, sky, and tree canopies need deliberate procedural texture, shader breakup, edge treatment, or light response at the scale the player actually sees. Lighting of the Lawn / evening atmosphere is the desired default emotional register unless performance, legibility, or evidence requires otherwise.
 
 World palette starting points:
 
@@ -48,11 +53,13 @@ Signature places requiring photo-informed landmark treatment:
 
 Realism priorities, in order:
 
-1. Circulation: roads, sidewalks, paths, plazas, curbs, and desire lines are visible and hierarchical.
-2. Architecture: buildings need solid exteriors, correct height/massing, front entrances, base courses, floor rhythms, windows with depth, cornices/eaves, rooflines, chimneys/vents where appropriate, and courtyard interiors.
-3. Landscape: mature clustered trees, varied lawns, terrain/elevation where data supports it, gardens, walls, steps, and specific planting rather than evenly scattered decoration.
-4. Atmosphere: one designed sun, hue-preserving shade, horizon-matched fog, aerial perspective, seasonal foliage, warm windows at night.
-5. Detail density: model what reads at walking distance; do not paste noisy microdetail everywhere.
+1. Pedestrian corridors: sidewalks, paths, roads, plazas, curbs, gutters, crossings, ramps, stairs, rails, edges, and desire lines are visible, continuous, correctly scaled, and coherent from the player's eye height.
+2. Corridor surroundings: the first 5–30 meters around each path must feel finished: terrain contact, grass margins, building bases, entrances, steps, walls, planting, trees, shadows, and sightlines.
+3. Architecture: buildings need solid exteriors, correct height/massing, front entrances, base courses, floor rhythms, windows with depth, cornices/eaves, rooflines, chimneys/vents where appropriate, and courtyard interiors.
+4. Material light response: grass, brick, trim, slate, concrete, asphalt, glass, sky, and vegetation must not read as single flat colors at walking distance. Use procedural texture, shader breakup, measured color variation, normals/roughness where appropriate, and LOD-aware detail within the performance budget.
+5. Landscape: mature clustered trees, varied lawns, terrain/elevation where data supports it, gardens, walls, steps, and specific planting rather than evenly scattered decoration.
+6. Atmosphere: one designed sun or evening Lighting-of-the-Lawn register, hue-preserving shade, horizon-matched fog, aerial perspective, seasonal foliage, warm windows at night.
+7. Detail density: model what reads at walking distance; do not paste noisy microdetail everywhere.
 
 ## Interface character
 
