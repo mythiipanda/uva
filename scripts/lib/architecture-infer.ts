@@ -112,8 +112,23 @@ const MANUAL_OVERRIDES: readonly ArchitectureOverride[] = [
   },
   {
     id: /^w44528563(?::\d+)?$/,
-    values: { typology: "classical-academic", opening: "punched", groundFloor: "punched", trim: "painted-white", roofline: "cornice", entrance: "recessed" },
-    note: "Rouss Hall classical academic edge",
+    values: { typology: "classical-academic", opening: "punched", groundFloor: "punched", trim: "painted-white", roofline: "cornice", entrance: "portico", floorPitch: 3.45, bayPitch: 3.35, windowWidth: 1.05, windowHeight: 1.8 },
+    note: "Rouss Hall Stanford White brick classical mass with a white temple-front Lawn edge; custom precinct geometry supplies the portico and entablature",
+  },
+  {
+    id: /^w341343965(?::\d+)?$/,
+    values: { typology: "classical-academic", opening: "punched", groundFloor: "arcade", trim: "painted-white", roofline: "cornice", entrance: "recessed", floorPitch: 3.55, bayPitch: 3.5, windowWidth: 1.15, windowHeight: 2.0 },
+    note: "Robertson Hall stepped brick addition with arched lower bays, white upper loggia, and downhill Hospital Drive massing; custom precinct geometry supplies the arcade and cornice",
+  },
+  {
+    id: /^w1290085119(?::\d+)?$/,
+    values: { typology: "classical-academic", opening: "punched", groundFloor: "punched", trim: "painted-white", roofline: "cornice", entrance: "portico", floorPitch: 3.55, bayPitch: 3.25, windowWidth: 1.05, windowHeight: 1.8 },
+    note: "Cobb Hall preserved historic front bar with restrained classical brick bays; custom precinct geometry supplies the portico and solarium roof evidence",
+  },
+  {
+    id: /^w1290085120(?::\d+)?$/,
+    values: { typology: "classical-academic", opening: "punched-large", groundFloor: "punched", trim: "painted-white", roofline: "cornice", entrance: "recessed", floorPitch: 4.1, bayPitch: 5.2, windowWidth: 1.55, windowHeight: 2.7 },
+    note: "Shumway Hall tall contextual brick facade with generous rectangular Jefferson Park Avenue windows and a glazed atrium; custom precinct geometry supplies those large-scale systems",
   },
   {
     id: /^w44528589(?::\d+)?$/,

@@ -29,6 +29,7 @@ import { buildFralinMuseumLandmark, buildMcIntireAmphitheatreLandmark, buildMemo
 import { buildAldermanRoadDistrictLandmark } from "./landmarks/alderman-road";
 import { buildAquaticFitnessCenterLandmark, buildDavenportFieldLandmark } from "./landmarks/athletics-edge";
 import { buildEngineeringWayLandmarks } from "./landmarks/engineering-way";
+import { buildCommercePrecinctLandmark } from "./landmarks/commerce";
 import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
 
 export interface LandmarkKit {
@@ -285,6 +286,7 @@ export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials, 
 
   buildEngineeringWayLandmarks(group, world, materials, terrain);
   buildAldermanRoadDistrictLandmark(group, world, materials, terrain);
+  buildCommercePrecinctLandmark(group, world, materials, terrain);
 
   for (const child of group.children) {
     // Beta Bridge paint slabs are recolored live and must stay separate meshes.

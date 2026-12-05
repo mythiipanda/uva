@@ -6,7 +6,11 @@ import {
   MEASURED_BUILDING_HEIGHT_IDS,
 } from "../src/game/world/measured-building-evidence";
 import {
+  COMMERCE_COMPLEX_MASSING_BUILDING_IDS,
+  COMMERCE_MEASURED_HEIGHT_BUILDING_IDS,
+  COMMERCE_MEASURED_HEIGHT_COMPACTNESS_LIMIT_M,
   ENGINEERING_COHORT_BOUNDS,
+  MEASURED_HEIGHT_COMPACTNESS_LIMIT_M,
   proceduralRoofRise,
   selectMeasuredBuildingEvidence,
   solveMeasuredWallHeight,
@@ -84,14 +88,60 @@ describe("measured building evidence selection", () => {
   });
 
   it("uses the committed bounded cohort registry with deterministic unique heights", () => {
-    expect(MEASURED_BUILDING_HEIGHT_EVIDENCE.length).toBe(20);
-    expect(new Set(MEASURED_BUILDING_HEIGHT_EVIDENCE.map((entry) => entry.buildingId)).size).toBe(20);
+    expect(MEASURED_BUILDING_HEIGHT_EVIDENCE.length).toBe(23);
+    expect(new Set(MEASURED_BUILDING_HEIGHT_EVIDENCE.map((entry) => entry.buildingId)).size).toBe(23);
     for (const entry of MEASURED_BUILDING_HEIGHT_EVIDENCE) {
       expect(MEASURED_BUILDING_HEIGHT_IDS.has(entry.buildingId)).toBe(true);
       expect(MEASURED_BUILDING_HEIGHT_BY_ID.get(entry.buildingId)).toEqual(entry);
       expect(entry.confidence).toBe(100);
-      expect(entry.compactnessMeters).toBeLessThanOrEqual(8);
+      const compactnessLimit = (COMMERCE_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(entry.buildingId)
+        ? COMMERCE_MEASURED_HEIGHT_COMPACTNESS_LIMIT_M
+        : MEASURED_HEIGHT_COMPACTNESS_LIMIT_M;
+      expect(entry.compactnessMeters).toBeLessThanOrEqual(compactnessLimit);
     }
     expect(ENGINEERING_COHORT_BOUNDS).toEqual({ minX: -780, maxX: -330, minZ: 230, maxZ: 445 });
+    expect(COMMERCE_MEASURED_HEIGHT_BUILDING_IDS).toEqual(["w44528563", "w1290085119", "w1290085120"]);
+    expect(COMMERCE_COMPLEX_MASSING_BUILDING_IDS).toEqual(["w341343965"]);
+
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.get("w44528563")).toMatchObject({
+      heightMeters: 9.7,
+      target: "peak",
+      measuredRoofMeters: 13.23,
+      measuredPeakMeters: 14.11,
+    });
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.get("w1290085119")).toMatchObject({
+      heightMeters: 12.1,
+      target: "peak",
+      measuredRoofMeters: 16.48,
+      measuredPeakMeters: 17.6,
+    });
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.get("w1290085120")).toMatchObject({
+      heightMeters: 17.6,
+      target: "peak",
+      measuredRoofMeters: 19.47,
+      measuredPeakMeters: 23.13,
+    });
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.has("w341343965")).toBe(false);
+  });
+
+  it("admits explicit Commerce measured IDs while excluding Robertson complex massing", () => {
+    const world: WorldSnapshot = emptyWorldSnapshot();
+    world.buildings.push(
+      building("w44528563", 0, 0),
+      building("w341343965", 40, 0),
+    );
+    const selection = selectMeasuredBuildingEvidence({
+      artifactVersion: 1,
+      deterministic: true,
+      buildings: [
+        record("w44528563"),
+        record("w341343965"),
+      ],
+    } as never, world);
+
+    expect(selection.entries.map((entry) => entry.buildingId)).toEqual(["w44528563"]);
+    expect(selection.rejectionSummary.complexMassing).toBe(1);
+    expect(selection.rejectionSummary.outsideCohort).toBe(0);
+    expect(selection.boundedCandidateCount).toBe(2);
   });
 });

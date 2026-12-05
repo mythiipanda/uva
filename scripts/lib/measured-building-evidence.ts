@@ -1,13 +1,22 @@
 import type { Vec2, WorldBuilding, WorldSnapshot } from "../../src/types/world";
 
-export const MEASURED_BUILDING_EVIDENCE_VERSION = 1;
+export const MEASURED_BUILDING_EVIDENCE_VERSION = 2;
 export const ENGINEERING_COHORT_BOUNDS = {
   minX: -780,
   maxX: -330,
   minZ: 230,
   maxZ: 445,
 } as const;
+export const COMMERCE_MEASURED_HEIGHT_BUILDING_IDS = [
+  "w44528563",
+  "w1290085119",
+  "w1290085120",
+] as const;
+export const COMMERCE_COMPLEX_MASSING_BUILDING_IDS = [
+  "w341343965",
+] as const;
 export const MEASURED_HEIGHT_COMPACTNESS_LIMIT_M = 8;
+export const COMMERCE_MEASURED_HEIGHT_COMPACTNESS_LIMIT_M = 12;
 export const FLAT_ROOFPLATE_MEDIAN_GAP_LIMIT_M = 2.5;
 
 export type MeasuredHeightTarget = "roofplate" | "peak";
@@ -71,6 +80,7 @@ export interface EvidenceRejectionSummary {
   compactness: number;
   flatRoofplateGap: number;
   duplicateFootprint: number;
+  complexMassing: number;
 }
 
 export interface HeightErrorMetrics {
@@ -143,6 +153,18 @@ function inEngineeringCohort(center: { cx: number; cz: number }): boolean {
     center.cz >= ENGINEERING_COHORT_BOUNDS.minZ &&
     center.cz <= ENGINEERING_COHORT_BOUNDS.maxZ
   );
+}
+
+function inMeasuredCohort(building: WorldBuilding, center: { cx: number; cz: number }): boolean {
+  return (
+    inEngineeringCohort(center) ||
+    (COMMERCE_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(building.id) ||
+    (COMMERCE_COMPLEX_MASSING_BUILDING_IDS as readonly string[]).includes(building.id)
+  );
+}
+
+function commerceMeasuredHeightRecord(record: ArtifactBuildingRecord): boolean {
+  return (COMMERCE_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(record.id);
 }
 
 function pitchedRoofKind(roof: WorldBuilding["roof"] | string): boolean {
@@ -228,6 +250,7 @@ function emptyRejections(): EvidenceRejectionSummary {
     compactness: 0,
     flatRoofplateGap: 0,
     duplicateFootprint: 0,
+    complexMassing: 0,
   };
 }
 
@@ -274,11 +297,15 @@ export function selectMeasuredBuildingEvidence(artifact: LidarObjectMeasurementA
       continue;
     }
     const center = ringCenter(building.footprint);
-    if (!inEngineeringCohort(center)) {
+    if (!inMeasuredCohort(building, center)) {
       rejectionSummary.outsideCohort += 1;
       continue;
     }
     boundedCandidateCount += 1;
+    if ((COMMERCE_COMPLEX_MASSING_BUILDING_IDS as readonly string[]).includes(record.id)) {
+      rejectionSummary.complexMassing += 1;
+      continue;
+    }
     if (record.confidence !== 100) {
       rejectionSummary.confidenceBelow100 += 1;
       continue;
@@ -306,7 +333,10 @@ export function selectMeasuredBuildingEvidence(artifact: LidarObjectMeasurementA
       continue;
     }
     const compactness = quantiles.q98 - quantiles.q10;
-    if (compactness > MEASURED_HEIGHT_COMPACTNESS_LIMIT_M) {
+    const compactnessLimit = commerceMeasuredHeightRecord(record)
+      ? COMMERCE_MEASURED_HEIGHT_COMPACTNESS_LIMIT_M
+      : MEASURED_HEIGHT_COMPACTNESS_LIMIT_M;
+    if (compactness > compactnessLimit) {
       rejectionSummary.compactness += 1;
       continue;
     }
@@ -379,6 +409,11 @@ export function renderMeasuredBuildingEvidenceModule(
     ...provenance,
     evidenceVersion: MEASURED_BUILDING_EVIDENCE_VERSION,
     cohortBounds: ENGINEERING_COHORT_BOUNDS,
+    commerceCohort: {
+      measuredBuildingIds: [...COMMERCE_MEASURED_HEIGHT_BUILDING_IDS],
+      complexMassingExcludedBuildingIds: [...COMMERCE_COMPLEX_MASSING_BUILDING_IDS],
+      compactnessQ98MinusQ10MaxMeters: COMMERCE_MEASURED_HEIGHT_COMPACTNESS_LIMIT_M,
+    },
     qualityGates: {
       recommendation: "use-measured",
       confidence: 100,
@@ -390,6 +425,7 @@ export function renderMeasuredBuildingEvidenceModule(
       maximumNegativeFractionExclusive: 0.02,
       duplicateFootprintsExcluded: true,
       landmarksExcluded: true,
+      complexMassingExcluded: true,
     },
     measuredInputCount: selection.measuredInputCount,
     useMeasuredInputCount: selection.useMeasuredInputCount,

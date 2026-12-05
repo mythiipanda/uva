@@ -415,7 +415,7 @@
       "id": "UVA_MEASURED_BUILDING_EVIDENCE_V1",
       "kind": "derived",
       "publisher": "UVA Simulator offline data pipeline",
-      "product": "Bounded Engineering measured-building massing evidence module joined to shipped OSM building identifiers",
+      "product": "Bounded Engineering plus explicit Commerce measured-building massing evidence module joined to shipped OSM building identifiers",
       "endpoints": [],
       "license": {
         "name": "Composite derived evidence; no independent upstream license grant",
@@ -428,11 +428,11 @@
         "Do not alter landmark custom geometry or infer rejection of unmeasured buildings from the absence of evidence."
       ],
       "acquisition": {
-        "version": "sourceArtifactSha256 9bf233ed6926d3d227703f2270930df9597cfe441bd2a47f94510d8e76f3b075; artifactInputWorldSha256 2dc94b1103c9a15b7a6b4311b15109abc3a26d102de1a411aa838fa19af66a93; evidenceVersion 1",
-        "method": "Select confidence-100 use-measured academic/service buildings in the bounded Engineering cohort; require compactness q98-q10 <= 8m, flat roofplate-median gap <= 2.5m, strong samples, non-landmark status, and no near-duplicate footprints; solve flat roofplate heights from roofMeters and pitched wall heights so wall+procedural-rise matches peakMeters."
+        "version": "sourceArtifactSha256 9bf233ed6926d3d227703f2270930df9597cfe441bd2a47f94510d8e76f3b075; artifactInputWorldSha256 2dc94b1103c9a15b7a6b4311b15109abc3a26d102de1a411aa838fa19af66a93; evidenceVersion 2",
+        "method": "Select confidence-100 use-measured academic/service buildings in the bounded Engineering cohort plus explicit Rouss/Cobb/Shumway Commerce IDs; Robertson remains excluded as complex massing. Require compactness q98-q10 <= 8m for Engineering and <= 12m for the explicit Commerce IDs, flat roofplate-median gap <= 2.5m, strong samples, non-landmark status, and no near-duplicate footprints; solve flat roofplate heights from roofMeters and pitched wall heights so wall+procedural-rise matches peakMeters."
       },
       "coveredDataLayers": [
-        "measured terrain-pad-relative wall/roofplate heights for 20 bounded Engineering buildings",
+        "measured terrain-pad-relative wall/roofplate heights for 20 bounded Engineering buildings plus Rouss, Cobb, and Shumway in the Commerce precinct",
         "pitched-roof procedural-rise target measurements",
         "cohort rejection counts and before/after mismatch diagnostics"
       ],
@@ -456,7 +456,7 @@
       ],
       "confidence": {
         "level": "high",
-        "notes": "The integrated records pass conservative high-confidence and compactness gates and cover only the bounded Engineering cohort. Nearby complex or duplicate-footprint buildings are intentionally excluded."
+        "notes": "The integrated records pass conservative high-confidence and compactness gates and cover the bounded Engineering cohort plus explicit Rouss/Cobb/Shumway Commerce measurements reproduced against tiles 17SQC180120 and 17SQC190120. Robertson and nearby complex or duplicate-footprint buildings are intentionally excluded."
       }
     },
     {

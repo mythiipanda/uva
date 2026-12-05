@@ -225,6 +225,64 @@ export function pushArchedWindow(
   pushFacadeBox(solid, edge, along, 0.012, width + 0.36, 0.15, baseY - 0.15, baseY - 0.045, trimHex);
 }
 
+export function pushCorniceBand(
+  sink: GeometrySink,
+  edge: FacadeEdge,
+  along: number,
+  width: number,
+  baseY: number,
+  hex: number,
+  outward = 0.02,
+): void {
+  pushFacadeBox(sink, edge, along, outward, width, 0.22, baseY, baseY + 0.2, hex);
+  pushFacadeBox(sink, edge, along, outward + 0.02, width + 0.34, 0.36, baseY + 0.18, baseY + 0.36, hex);
+}
+
+export function pushBalustrade(
+  sink: GeometrySink,
+  edge: FacadeEdge,
+  along: number,
+  width: number,
+  baseY: number,
+  height: number,
+  hex: number,
+  outward = 0.04,
+): void {
+  pushFacadeBox(sink, edge, along, outward, width, 0.16, baseY, baseY + 0.12, hex);
+  pushFacadeBox(sink, edge, along, outward, width + 0.1, 0.18, baseY + height - 0.12, baseY + height, hex);
+  const posts = Math.max(2, Math.floor(width / 1.15) + 1);
+  for (let index = 0; index < posts; index += 1) {
+    const postAlong = along - width / 2 + (width / Math.max(1, posts - 1)) * index;
+    pushFacadeBox(sink, edge, postAlong, outward, 0.13, 0.15, baseY + 0.1, baseY + height - 0.1, hex, false);
+  }
+}
+
+export function pushGlassGrid(
+  solid: GeometrySink,
+  glazing: GeometrySink,
+  edge: FacadeEdge,
+  along: number,
+  baseY: number,
+  width: number,
+  height: number,
+  columns: number,
+  rows: number,
+  frameHex: number,
+  glassHex: number,
+  outward = 0.06,
+): void {
+  pushPanel(glazing, edge, along, baseY + height / 2, width, height, outward, glassHex, 0.9);
+  pushPanel(solid, edge, along, baseY + 0.04, width + 0.22, 0.14, outward + 0.035, frameHex, 0.98);
+  pushPanel(solid, edge, along, baseY + height - 0.04, width + 0.22, 0.14, outward + 0.035, frameHex, 0.98);
+  for (let column = 0; column <= columns; column += 1) {
+    const mullionAlong = along - width / 2 + (width / Math.max(1, columns)) * column;
+    pushPanel(solid, edge, mullionAlong, baseY + height / 2, 0.075, height + 0.1, outward + 0.05, frameHex, 1);
+  }
+  for (let row = 1; row < rows; row += 1) {
+    pushPanel(solid, edge, along, baseY + (height / rows) * row, width + 0.08, 0.075, outward + 0.05, frameHex, 1);
+  }
+}
+
 export function pushOrientedPedimentFace(
   sink: GeometrySink,
   edge: FacadeEdge,

@@ -12,15 +12,33 @@ export interface MeasuredBuildingHeightEvidence {
 export const MEASURED_BUILDING_EVIDENCE_PROVENANCE = {
   "sourceArtifactSha256": "9bf233ed6926d3d227703f2270930df9597cfe441bd2a47f94510d8e76f3b075",
   "artifactInputWorldSha256": "2dc94b1103c9a15b7a6b4311b15109abc3a26d102de1a411aa838fa19af66a93",
-  "selectionInputWorldSha256": "fd0a40f4a31a11c07ef87ce57baaae02459e082cac5ce9fcff39b8e3b7929357",
+  "selectionInputWorldSha256": "290918b61e81b8bb0f17c84ca8ffcf8dd691c1af2fafc652825da44d986f1f7f",
   "inputWorldHashMatchesArtifact": false,
-  "integrationRule": "bounded Engineering academic/service cohort; use-measured confidence-100 records only; compactness, sample, flat-roofplate, duplicate-footprint, and landmark gates",
-  "evidenceVersion": 1,
+  "integrationRule": "bounded Engineering academic/service cohort plus explicit Rouss/Cobb/Shumway Commerce measured-height IDs; use-measured confidence-100 records only; Robertson complex massing excluded; compactness, sample, flat-roofplate, duplicate-footprint, and landmark gates",
+  "evidenceVersion": 2,
   "cohortBounds": {
     "minX": -780,
     "maxX": -330,
     "minZ": 230,
     "maxZ": 445
+  },
+  "commerceCohort": {
+    "measuredBuildingIds": [
+      "w44528563",
+      "w1290085119",
+      "w1290085120"
+    ],
+    "complexMassingExcludedBuildingIds": [
+      "w341343965"
+    ],
+    "compactnessQ98MinusQ10MaxMeters": 12,
+    "localValidationArtifactSha256": "7c4b4041bc4b7940b0a896d5e1e994c24571a2448caa124e1356baa48e8e895d",
+    "localValidationArtifactInputWorldSha256": "290918b61e81b8bb0f17c84ca8ffcf8dd691c1af2fafc652825da44d986f1f7f",
+    "localValidationTileIds": [
+      "17SQC180120",
+      "17SQC190120"
+    ],
+    "provenanceNote": "canonical hash retains the original central measurement artifact used for the Engineering cohort; the two-tile local validation artifact reproduced the parent-supplied Commerce roof/peak leads exactly because the canonical offline artifact is not committed"
   },
   "qualityGates": {
     "recommendation": "use-measured",
@@ -35,14 +53,15 @@ export const MEASURED_BUILDING_EVIDENCE_PROVENANCE = {
     "minimumValidFraction": 0.9,
     "maximumNegativeFractionExclusive": 0.02,
     "duplicateFootprintsExcluded": true,
-    "landmarksExcluded": true
+    "landmarksExcluded": true,
+    "complexMassingExcluded": true
   },
-  "measuredInputCount": 3925,
-  "useMeasuredInputCount": 3284,
-  "boundedCandidateCount": 29,
-  "integratedBuildingCount": 20,
+  "measuredInputCount": 1027,
+  "useMeasuredInputCount": 793,
+  "boundedCandidateCount": 32,
+  "integratedBuildingCount": 23,
   "rejectionSummary": {
-    "outsideCohort": 3255,
+    "outsideCohort": 761,
     "notUseMeasured": 0,
     "confidenceBelow100": 3,
     "landmark": 1,
@@ -53,21 +72,24 @@ export const MEASURED_BUILDING_EVIDENCE_PROVENANCE = {
     "weakSamples": 0,
     "compactness": 1,
     "flatRoofplateGap": 0,
-    "duplicateFootprint": 2
+    "duplicateFootprint": 2,
+    "complexMassing": 0
   },
   "errorMetrics": {
-    "count": 20,
-    "beforeMedianAbsMeters": 3.06,
-    "beforeP90AbsMeters": 6,
+    "count": 23,
+    "beforeMedianAbsMeters": 0.04,
+    "beforeP90AbsMeters": 1.33,
     "afterMedianAbsMeters": 0.03,
     "afterP90AbsMeters": 0.06,
-    "medianDeltaMeters": 3.03,
-    "p90DeltaMeters": 5.95,
+    "medianDeltaMeters": 0,
+    "p90DeltaMeters": 1.28,
     "maxAfterAbsMeters": 0.07
   }
 } as const;
 
 export const MEASURED_BUILDING_HEIGHT_EVIDENCE: readonly MeasuredBuildingHeightEvidence[] = [
+  {"buildingId":"w1290085119","heightMeters":12.1,"target":"peak","confidence":100,"measuredRoofMeters":16.48,"measuredPeakMeters":17.6,"proceduralRiseMeters":5.45,"compactnessMeters":5.4},
+  {"buildingId":"w1290085120","heightMeters":17.6,"target":"peak","confidence":100,"measuredRoofMeters":19.47,"measuredPeakMeters":23.13,"proceduralRiseMeters":5.5,"compactnessMeters":10.76},
   {"buildingId":"w273581534","heightMeters":19.3,"target":"peak","confidence":100,"measuredRoofMeters":23.39,"measuredPeakMeters":24.82,"proceduralRiseMeters":5.5,"compactnessMeters":5.25},
   {"buildingId":"w341563346","heightMeters":12.9,"target":"peak","confidence":100,"measuredRoofMeters":15.93,"measuredPeakMeters":18.4,"proceduralRiseMeters":5.5,"compactnessMeters":6.12},
   {"buildingId":"w341563351","heightMeters":4,"target":"peak","confidence":100,"measuredRoofMeters":5.66,"measuredPeakMeters":5.74,"proceduralRiseMeters":1.8,"compactnessMeters":0.84},
@@ -88,6 +110,7 @@ export const MEASURED_BUILDING_HEIGHT_EVIDENCE: readonly MeasuredBuildingHeightE
   {"buildingId":"w44528325","heightMeters":11.1,"target":"peak","confidence":100,"measuredRoofMeters":13.8,"measuredPeakMeters":16.04,"proceduralRiseMeters":5,"compactnessMeters":6.21},
   {"buildingId":"w44528421","heightMeters":10.1,"target":"peak","confidence":100,"measuredRoofMeters":12.97,"measuredPeakMeters":14.68,"proceduralRiseMeters":4.55,"compactnessMeters":4.37},
   {"buildingId":"w44528542","heightMeters":10.6,"target":"peak","confidence":100,"measuredRoofMeters":15.21,"measuredPeakMeters":15.36,"proceduralRiseMeters":4.77,"compactnessMeters":3.78},
+  {"buildingId":"w44528563","heightMeters":9.7,"target":"peak","confidence":100,"measuredRoofMeters":13.23,"measuredPeakMeters":14.11,"proceduralRiseMeters":4.37,"compactnessMeters":2.98},
 ];
 
 export const MEASURED_BUILDING_HEIGHT_IDS: ReadonlySet<string> = new Set(

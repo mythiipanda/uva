@@ -228,6 +228,34 @@ describe("ordinary building architecture inference", () => {
     }
   });
 
+  it("curates Commerce precinct facade grammar while leaving custom massing to the landmark overlay", () => {
+    const cases = [
+      ["w44528563", "classical-academic", "punched", "punched", "portico", "cornice", 3.45],
+      ["w341343965", "classical-academic", "punched", "arcade", "recessed", "cornice", 3.55],
+      ["w1290085119", "classical-academic", "punched", "punched", "portico", "cornice", 3.55],
+      ["w1290085120", "classical-academic", "punched-large", "punched", "recessed", "cornice", 4.1],
+    ] as const;
+    for (const [id, typology, opening, groundFloor, entrance, roofline, floorPitch] of cases) {
+      const result = inferBuildingArchitecture(input({
+        id,
+        tags: { building: "university" },
+        kind: "academic",
+        roof: "hipped",
+        material: "brick",
+        footprint: rect(-30, 320, 42, 30),
+        height: 12,
+      }));
+      expect(result.typology).toBe(typology);
+      expect(result.opening).toBe(opening);
+      expect(result.groundFloor).toBe(groundFloor);
+      expect(result.entrance).toBe(entrance);
+      expect(result.roofline).toBe(roofline);
+      expect(result.floorPitch).toBeCloseTo(floorPitch);
+      expect(result.confidence).toBe("manual");
+      expect(result.sourceFlags & ARCHITECTURE_SOURCE_MANUAL).not.toBe(0);
+    }
+  });
+
   it("falls back conservatively for weakly tagged ordinary buildings", () => {
     const result = inferBuildingArchitecture(input({
       tags: { building: "yes" },
