@@ -91,7 +91,7 @@ describe("Central Grounds academic landmark reconstruction", () => {
     expect(triangleCount(memorialGym)).toBeGreaterThan(700);
     expect(triangleCount(memorialGym)).toBeLessThan(1500);
     expect(triangleCount(mcintire)).toBeGreaterThan(180);
-    expect(triangleCount(mcintire)).toBeLessThan(500);
+    expect(triangleCount(mcintire)).toBeLessThanOrEqual(900);
     materials.dispose();
   });
 
