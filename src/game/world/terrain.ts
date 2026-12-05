@@ -107,6 +107,7 @@ export interface TerrainResult {
   group: THREE.Group;
   updateView(cameraX: number, cameraZ: number, options?: TerrainViewOptions): void;
   heightfield: TerrainHeightfieldSummary | null;
+  groundDetail: GroundDetailLookup | null;
 }
 
 export interface TerrainBuildOptions {
@@ -711,6 +712,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     group,
     updateView: heightfield?.updateView ?? (() => {}),
     heightfield: heightfield?.summary ?? null,
+    groundDetail,
   };
 }
 

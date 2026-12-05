@@ -113,7 +113,10 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
     if (mesh) windowCells.push({ x: cell.x, z: cell.z, mesh, near: true });
   }
 
-  const vegetation = buildVegetation(world, terrainSampler, { measuredCanopyPilot: options.measuredCanopyPilot ?? false });
+  const vegetation = buildVegetation(world, terrainSampler, {
+    measuredCanopyPilot: options.measuredCanopyPilot ?? false,
+    groundDetail: terrain.groundDetail,
+  });
   group.add(vegetation.group);
   const groundObjects = buildGroundObjects(world, terrainSampler);
   group.add(groundObjects.group);

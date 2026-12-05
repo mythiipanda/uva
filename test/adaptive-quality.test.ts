@@ -220,16 +220,22 @@ describe("quality-scaled atmosphere and vegetation", () => {
   it("scales ground-cover counts without emptying populated cover", () => {
     const vegetation = buildVegetation(coverWorld());
     vegetation.setSeason("autumn");
+    vegetation.updateView(0, 0);
     const grass = instancedByName(vegetation.group, "grass-tufts")[0]!;
+    const near = instancedByName(vegetation.group, "near-turf-clumps")[0]!;
     const leaves = instancedByName(vegetation.group, "fallen-leaves")[0]!;
     expect(grass.count).toBeGreaterThan(0);
+    expect(near.count).toBeGreaterThan(0);
     expect(leaves.count).toBeGreaterThan(0);
     const highGrass = grass.count;
+    const highNear = near.count;
     const highLeaves = leaves.count;
     vegetation.setQuality("low");
     expect(grass.count).toBeLessThan(highGrass);
+    expect(near.count).toBeLessThan(highNear);
     expect(leaves.count).toBeLessThan(highLeaves);
     expect(grass.count).toBeGreaterThan(0);
+    expect(near.count).toBeGreaterThan(0);
     expect(leaves.count).toBeGreaterThan(0);
     vegetation.dispose();
   });

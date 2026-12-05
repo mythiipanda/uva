@@ -6,6 +6,7 @@ import { applyStylizedLighting } from "../render/materials";
 import { QUALITY_PROFILES } from "../render/quality";
 import { mergeStaticGeometries } from "../render/merge";
 import { buildGroundCover } from "./groundCover";
+import type { GroundDetailLookup } from "./ground-detail";
 import {
   generateOHillWoodland,
   isOHillWoodlandTreeId,
@@ -557,6 +558,7 @@ export function planTreeRender(tree: TreePoint, density: number, placement: Tree
 
 export interface VegetationOptions {
   measuredCanopyPilot?: boolean;
+  groundDetail?: GroundDetailLookup | null;
 }
 
 export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, options: VegetationOptions = {}): VegetationSystem {
@@ -910,7 +912,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
     lampGlow = bulbs;
   }
 
-  const groundCover = buildGroundCover(world, terrain);
+  const groundCover = buildGroundCover(world, terrain, { groundDetail: options.groundDetail ?? null });
   group.add(groundCover.group);
 
   let viewX: number | null = null;

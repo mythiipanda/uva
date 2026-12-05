@@ -35,8 +35,18 @@ export interface GroundDetailStats {
   estimatedBytes: number;
 }
 
+export interface TurfPlacementSample {
+  regionId: string | null;
+  regionKind: "grass" | "sports" | null;
+  edge: number;
+  wear: number;
+  corridor: number;
+  hardscape: boolean;
+}
+
 export interface GroundDetailLookup {
   sampleTurf(x: number, z: number): TurfDetailSample;
+  samplePlacement(x: number, z: number): TurfPlacementSample;
   readonly stats: GroundDetailStats;
 }
 
@@ -63,7 +73,17 @@ interface TurfRegion {
   seed: number;
 }
 
-const TRAFFIC_STRIDE = 6;
+interface HardscapeRegion {
+  kind: "plaza" | "water" | "parking" | "construction";
+  outline: readonly Vec2[];
+  holes: readonly Vec2[][];
+  minX: number;
+  minZ: number;
+  maxX: number;
+  maxZ: number;
+}
+
+const TRAFFIC_STRIDE = 7;
 const ENTRANCE_STRIDE = 4;
 const TRAFFIC_BIN_SIZE = 24;
 const ENTRANCE_BIN_SIZE = 16;
@@ -127,6 +147,7 @@ function appendToBin(bins: Map<number, number[]>, key: number, index: number): v
 }
 
 function trafficWeight(line: WorldLine): number {
+  if (line.kind === "road") return 0;
   const feature = line.circulation?.feature;
   let weight = 0.72;
   if (feature === "sidewalk" || feature === "pedestrian" || feature === "footway" || feature === "corridor" || feature === "crossing") weight = 1;
@@ -140,20 +161,29 @@ function trafficWeight(line: WorldLine): number {
   return weight;
 }
 
+function corridorWeight(line: WorldLine): number {
+  if (line.kind === "road") return 1;
+  if (line.kind !== "path") return 0;
+  return line.circulation?.feature === "construction" ? 0.65 : 1;
+}
+
 interface SegmentIndex {
   data: Float32Array;
   bins: Map<number, Uint32Array>;
   segmentCount: number;
+  wearSegmentCount?: number;
   estimatedBytes: number;
 }
 
 function buildTrafficIndex(lines: readonly WorldLine[], interest: GroundDetailBounds | null): SegmentIndex {
   const values: number[] = [];
   const bins = new Map<number, number[]>();
+  let wearSegmentCount = 0;
   for (const line of lines) {
-    if (line.kind !== "path" || line.points.length < 2) continue;
+    if ((line.kind !== "path" && line.kind !== "road") || line.points.length < 2) continue;
     const weight = trafficWeight(line);
-    if (weight <= 0) continue;
+    const corridor = corridorWeight(line);
+    if (weight <= 0 && corridor <= 0) continue;
     const simplified = simplifyPolyline(line.points, 0.18);
     const halfWidth = Math.max(0.2, line.width / 2);
     const influence = halfWidth + 1.8;
@@ -168,7 +198,8 @@ function buildTrafficIndex(lines: readonly WorldLine[], interest: GroundDetailBo
       if (interest && !intersects(expanded(segmentBounds, influence), interest)) continue;
       if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.05) continue;
       const index = values.length / TRAFFIC_STRIDE;
-      values.push(a[0], a[1], b[0], b[1], halfWidth, weight);
+      values.push(a[0], a[1], b[0], b[1], halfWidth, weight, corridor);
+      if (weight > 0) wearSegmentCount += 1;
       const firstBinX = Math.floor((minX - influence) / TRAFFIC_BIN_SIZE);
       const lastBinX = Math.floor((maxX + influence) / TRAFFIC_BIN_SIZE);
       const firstBinZ = Math.floor((minZ - influence) / TRAFFIC_BIN_SIZE);
@@ -192,6 +223,7 @@ function buildTrafficIndex(lines: readonly WorldLine[], interest: GroundDetailBo
     data,
     bins: compactBins,
     segmentCount,
+    wearSegmentCount,
     estimatedBytes: data.byteLength + binIndexBytes + compactBins.size * 72 + segmentCount * 4,
   };
 }
@@ -257,6 +289,17 @@ function createTurfRegion(area: WorldArea): TurfRegion | null {
     bandPhase: ((seed >>> 5) % 101) / 101,
     bandStrength: 0.024 + ((seed >>> 11) % 13) / 12 * 0.012,
     seed,
+  };
+}
+
+function createHardscapeRegion(area: WorldArea): HardscapeRegion | null {
+  if (area.kind !== "plaza" && area.kind !== "water" && area.kind !== "parking" && area.kind !== "construction") return null;
+  if (area.outline.length < 3) return null;
+  return {
+    kind: area.kind,
+    outline: area.outline,
+    holes: area.holes ?? [],
+    ...regionBounds(area.outline),
   };
 }
 
@@ -329,24 +372,58 @@ export function createGroundDetailLookup(
 ): GroundDetailLookup {
   const interest = interestBounds ? expanded(interestBounds, 48) : null;
   const regions: TurfRegion[] = [];
+  const hardscapes: HardscapeRegion[] = [];
   const regionBins = new Map<string, TurfRegion[]>();
+  const hardscapeBins = new Map<string, HardscapeRegion[]>();
   const regionBinSize = 96;
   for (const area of areas) {
     const region = createTurfRegion(area);
-    if (!region) continue;
-    regions.push(region);
-    for (let bx = Math.floor(region.minX / regionBinSize); bx <= Math.floor(region.maxX / regionBinSize); bx += 1) {
-      for (let bz = Math.floor(region.minZ / regionBinSize); bz <= Math.floor(region.maxZ / regionBinSize); bz += 1) {
-        const key = `${bx},${bz}`;
-        const bin = regionBins.get(key);
-        if (bin) bin.push(region);
-        else regionBins.set(key, [region]);
+    if (region) {
+      regions.push(region);
+      for (let bx = Math.floor(region.minX / regionBinSize); bx <= Math.floor(region.maxX / regionBinSize); bx += 1) {
+        for (let bz = Math.floor(region.minZ / regionBinSize); bz <= Math.floor(region.maxZ / regionBinSize); bz += 1) {
+          const key = `${bx},${bz}`;
+          const bin = regionBins.get(key);
+          if (bin) bin.push(region);
+          else regionBins.set(key, [region]);
+        }
+      }
+    }
+    const hardscape = createHardscapeRegion(area);
+    if (hardscape) {
+      hardscapes.push(hardscape);
+      for (let bx = Math.floor(hardscape.minX / regionBinSize); bx <= Math.floor(hardscape.maxX / regionBinSize); bx += 1) {
+        for (let bz = Math.floor(hardscape.minZ / regionBinSize); bz <= Math.floor(hardscape.maxZ / regionBinSize); bz += 1) {
+          const key = `${bx},${bz}`;
+          const bin = hardscapeBins.get(key);
+          if (bin) bin.push(hardscape);
+          else hardscapeBins.set(key, [hardscape]);
+        }
       }
     }
   }
   for (const bin of regionBins.values()) bin.sort((a, b) => a.area - b.area);
 
-  const traffic = buildTrafficIndex(lines, interest);
+  const circulationLines = lines.filter((line) => {
+    if ((line.kind !== "path" && line.kind !== "road") || line.points.length < 2) return false;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const point of line.points) {
+      minX = Math.min(minX, point[0]);
+      maxX = Math.max(maxX, point[0]);
+      minZ = Math.min(minZ, point[1]);
+      maxZ = Math.max(maxZ, point[1]);
+    }
+    const margin = (line.width ?? 2) / 2 + 12;
+    minX -= margin;
+    maxX += margin;
+    minZ -= margin;
+    maxZ += margin;
+    return regions.some((region) => minX <= region.maxX && maxX >= region.minX && minZ <= region.maxZ && maxZ >= region.minZ);
+  });
+  const traffic = buildTrafficIndex(circulationLines, interest);
   const entrances = buildEntranceIndex(points, interest);
   const trafficSeen = new Uint32Array(traffic.segmentCount);
   const entranceSeen = new Uint32Array(entrances.segmentCount);
@@ -371,12 +448,16 @@ export function createGroundDetailLookup(
     return null;
   };
 
-  const trafficAt = (x: number, z: number): number => {
+  const circulationScratch = { wear: 0, corridor: 0 };
+  const circulationAt = (x: number, z: number): { wear: number; corridor: number } => {
+    circulationScratch.wear = 0;
+    circulationScratch.corridor = 0;
     const bin = traffic.bins.get(binKey(Math.floor(x / TRAFFIC_BIN_SIZE), Math.floor(z / TRAFFIC_BIN_SIZE)));
-    if (!bin) return 0;
+    if (!bin) return circulationScratch;
     trafficStamp += 1;
     let influence = 0;
     let convergence = 0;
+    let corridor = 0;
     for (const compactIndex of bin) {
       if (trafficSeen[compactIndex] === trafficStamp) continue;
       trafficSeen[compactIndex] = trafficStamp;
@@ -389,14 +470,37 @@ export function createGroundDetailLookup(
         traffic.data[offset + 2]!,
         traffic.data[offset + 3]!,
       );
-      const edgeDistance = Math.max(0, Math.sqrt(closest.d2) - traffic.data[offset + 4]!);
+      const distance = Math.sqrt(closest.d2);
+      const halfWidth = traffic.data[offset + 4]!;
+      if (distance <= halfWidth + 0.06) corridor = Math.max(corridor, traffic.data[offset + 6]!);
+      const edgeDistance = Math.max(0, distance - halfWidth);
       const local = 1 - smoothstep(0.12, 1.55, edgeDistance);
       if (local <= 0) continue;
       convergence += 1;
       influence = combineInfluence(influence, local * traffic.data[offset + 5]!);
     }
     if (convergence > 1) influence = Math.min(1, influence * (1 + Math.min(0.22, (convergence - 1) * 0.055)));
-    return influence;
+    circulationScratch.wear = influence;
+    circulationScratch.corridor = corridor;
+    return circulationScratch;
+  };
+
+  const hardscapeAt = (x: number, z: number): boolean => {
+    const bin = hardscapeBins.get(`${Math.floor(x / regionBinSize)},${Math.floor(z / regionBinSize)}`);
+    if (!bin) return false;
+    for (const region of bin) {
+      if (x < region.minX || x > region.maxX || z < region.minZ || z > region.maxZ) continue;
+      if (!pointInPolygon(x, z, region.outline)) continue;
+      let inHole = false;
+      for (const hole of region.holes) {
+        if (pointInPolygon(x, z, hole)) {
+          inHole = true;
+          break;
+        }
+      }
+      if (!inHole) return true;
+    }
+    return false;
   };
 
   const entranceAt = (x: number, z: number): number => {
@@ -437,7 +541,7 @@ export function createGroundDetailLookup(
     }
 
     const trafficNoise = 0.78 + valueNoise2(x * 0.23 - 3.8, z * 0.23 + 9.4) * 0.44;
-    const pathWear = trafficAt(x, z) * trafficNoise;
+    const pathWear = circulationAt(x, z).wear * trafficNoise;
     const entranceWear = entranceAt(x, z);
     const wear = clamp01(combineInfluence(pathWear, entranceWear));
     return {
@@ -450,19 +554,44 @@ export function createGroundDetailLookup(
     };
   };
 
+  const samplePlacement = (x: number, z: number): TurfPlacementSample => {
+    const region = regionAt(x, z);
+    let edge = 0;
+    if (region) {
+      const edgeNoise = valueNoise2(x * 0.047 + 8.5, z * 0.047 - 1.6);
+      const width = (region.kind === "sports" ? 2.1 : 1.75) + edgeNoise * 1.05;
+      edge = 1 - smoothstep(0.16, width, edgeDistance(region, x, z));
+    }
+    const trafficNoise = 0.78 + valueNoise2(x * 0.23 - 3.8, z * 0.23 + 9.4) * 0.44;
+    const circulation = circulationAt(x, z);
+    const pathWear = circulation.wear * trafficNoise;
+    const entranceWear = entranceAt(x, z);
+    return {
+      regionId: region?.id ?? null,
+      regionKind: region?.kind ?? null,
+      edge,
+      wear: clamp01(combineInfluence(pathWear, entranceWear)),
+      corridor: circulation.corridor,
+      hardscape: hardscapeAt(x, z),
+    };
+  };
+
   const estimatedBytes =
     traffic.estimatedBytes +
     entrances.estimatedBytes +
     trafficSeen.byteLength +
     entranceSeen.byteLength +
     regions.length * 192 +
-    regionBins.size * 96;
+    regionBins.size * 96 +
+    hardscapes.length * 128 +
+    hardscapeBins.size * 96;
 
   return {
     sampleTurf,
+    samplePlacement,
     stats: {
       turfRegions: regions.length,
-      trafficSegments: traffic.segmentCount,
+      trafficSegments: traffic.wearSegmentCount ?? traffic.segmentCount,
       entrancePoints: entrances.segmentCount,
       estimatedBytes,
     },
