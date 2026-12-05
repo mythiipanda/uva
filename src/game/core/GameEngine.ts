@@ -18,6 +18,7 @@ import {
 } from "@/game/net";
 import { createBlobShadows, type BlobShadows } from "@/game/render/blobShadow";
 import { createAdaptiveQualityGovernor, QUALITY_PROFILES, rendererLightingSettings, type AdaptiveQualityGovernor } from "@/game/render/quality";
+import { semanticSolarHour } from "@/game/world/solar";
 import { createGameplayRuntime, type GameplayRuntime } from "./gameplay";
 import { createRemotePlayerManager, type RemotePlayerManager } from "./remote-players";
 import type { InputFrame } from "@/game/core/systems";
@@ -593,11 +594,9 @@ export class GameEngine {
   }
 
   private timeOfDayHours(): number {
-    if (this.settings.timeOfDay === "live") return new Date().getHours() + new Date().getMinutes() / 60;
-    if (this.settings.timeOfDay === "dawn") return 6.5;
-    if (this.settings.timeOfDay === "day") return 13;
-    if (this.settings.timeOfDay === "night") return 22;
-    return 18.2;
+    const timeOfDay = this.settings.timeOfDay;
+    if (timeOfDay === "live") return new Date().getHours() + new Date().getMinutes() / 60;
+    return semanticSolarHour(timeOfDay, this.settings.season);
   }
 
   private resize(): void {

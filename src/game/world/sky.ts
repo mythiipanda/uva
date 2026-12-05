@@ -5,6 +5,7 @@ import { ATMOSPHERE_UNIFORMS } from "../render/materials";
 import { QUALITY_PROFILES, shadowNormalBias } from "../render/quality";
 import { nearestShadowLatticeIndex, projectOntoShadowBasis, shadowLatticeCellExited, snapDirectionalShadowFocus } from "../render/shadows";
 import { mulberry32 } from "./geo";
+import { solarPosition } from "./solar";
 
 export interface SkyRigOptions {
   scene?: THREE.Scene;
@@ -35,26 +36,6 @@ export function atmosphereFogDistances(span: number): { fogNear: number; fogFar:
   };
 }
 
-const SKY_KEYFRAMES: { hour: number; name: SkyPresetName }[] = [
-  { hour: 0, name: "night" },
-  { hour: 4.7, name: "night" },
-  { hour: 6.2, name: "dawn" },
-  { hour: 8, name: "morning" },
-  { hour: 11, name: "day" },
-  { hour: 15.5, name: "afternoon" },
-  { hour: 17.8, name: "sunset" },
-  { hour: 19.4, name: "dusk" },
-  { hour: 21.2, name: "night" },
-  { hour: 24, name: "night" },
-];
-
-const SEASON_SUN_TILT: Record<Season, number> = {
-  spring: 0.85,
-  summer: 1.0,
-  autumn: 0.8,
-  winter: 0.62,
-};
-
 const SUN_DISTANCE = 420;
 const SHADOW_FOCUS_EPSILON_SQ = 1e-8;
 const SHADOW_DEPTH_BIAS = -0.00025;
@@ -80,13 +61,15 @@ export class SkyRig {
   private readonly cloudUniforms: {
     lightColor: { value: THREE.Color };
     shadeColor: { value: THREE.Color };
+    sunDirection: { value: THREE.Vector3 };
+    sunWarmth: { value: number };
     opacity: { value: number };
   };
   private readonly stars: THREE.Points;
   private readonly starsMaterial: THREE.PointsMaterial;
   private readonly fireflies: THREE.Points;
   private readonly firefliesMaterial: THREE.PointsMaterial;
-  private readonly cloudSeeds: { x: number; y: number; z: number; s: number; speed: number }[] = [];
+  private readonly cloudSeeds: { x: number; y: number; z: number; s: number; aspect: number; speed: number }[] = [];
   private readonly disposables: { dispose(): void }[] = [];
   private readonly boundScene: THREE.Scene | null;
   private readonly previousFog: THREE.Fog | THREE.FogExp2 | null = null;
@@ -226,6 +209,7 @@ export class SkyRig {
     this.sun.shadow.camera.updateProjectionMatrix();
     this.sun.shadow.bias = SHADOW_DEPTH_BIAS;
     this.sun.shadow.normalBias = shadowNormalBias(QUALITY_PROFILES[this.quality].shadows);
+    this.sun.shadow.radius = QUALITY_PROFILES[this.quality].shadows.radius;
     this.sun.target.position.set(this.center.x, 0, this.center.z);
     this.group.add(this.sun, this.sun.target);
 
@@ -252,6 +236,8 @@ export class SkyRig {
     this.cloudUniforms = {
       lightColor: { value: new THREE.Color(0xfff7eb) },
       shadeColor: { value: new THREE.Color(0x91a6bd) },
+      sunDirection: { value: new THREE.Vector3(0, 1, 0) },
+      sunWarmth: { value: 0 },
       opacity: { value: 0.72 },
     };
     const cloudMaterial = new THREE.ShaderMaterial({
@@ -260,37 +246,77 @@ export class SkyRig {
       depthWrite: false,
       fog: false,
       vertexShader: /* glsl */ `
+        uniform vec3 sunDirection;
         varying vec2 vUv;
         varying float vSeed;
+        varying vec2 vSunward;
         void main() {
           vUv = uv;
           vec4 center = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
           vec2 cloudScale = vec2(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz));
           center.xy += position.xy * cloudScale;
-          vSeed = fract(instanceMatrix[3].x * 0.173 + instanceMatrix[3].z * 0.311);
+          vSeed = fract(instanceMatrix[3].z * 0.311 + instanceMatrix[3].y * 0.173 + cloudScale.x * 0.071);
+          vec3 sunView = normalize((viewMatrix * vec4(sunDirection, 0.0)).xyz);
+          vSunward = length(sunView.xy) > 0.001 ? normalize(sunView.xy) : vec2(0.0, 1.0);
           gl_Position = projectionMatrix * center;
         }
       `,
       fragmentShader: /* glsl */ `
         uniform vec3 lightColor;
         uniform vec3 shadeColor;
+        uniform float sunWarmth;
         uniform float opacity;
         varying vec2 vUv;
         varying float vSeed;
+        varying vec2 vSunward;
+        float cloudHash(vec2 p) {
+          vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+          p3 += dot(p3, p3.yzx + 33.33);
+          return fract((p3.x + p3.y) * p3.z);
+        }
+        float cloudNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          float a = cloudHash(i);
+          float b = cloudHash(i + vec2(1.0, 0.0));
+          float c = cloudHash(i + vec2(0.0, 1.0));
+          float d = cloudHash(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        }
         float puff(vec2 uv, vec2 center, vec2 radius) {
           vec2 q = (uv - center) / radius;
-          return 1.0 - smoothstep(0.62, 1.0, dot(q, q));
+          return 1.0 - smoothstep(0.48, 1.0, dot(q, q));
         }
         void main() {
-          float wobble = (vSeed - 0.5) * 0.08;
-          float a = puff(vUv, vec2(0.28 + wobble, 0.46), vec2(0.26, 0.28));
-          a = max(a, puff(vUv, vec2(0.48, 0.56 - wobble), vec2(0.31, 0.34)));
-          a = max(a, puff(vUv, vec2(0.68 - wobble, 0.45), vec2(0.27, 0.27)));
-          a = max(a, puff(vUv, vec2(0.52 + wobble, 0.36), vec2(0.42, 0.2)) * 0.86);
-          float edge = smoothstep(0.0, 0.1, vUv.x) * (1.0 - smoothstep(0.9, 1.0, vUv.x)) * smoothstep(0.0, 0.12, vUv.y) * (1.0 - smoothstep(0.86, 1.0, vUv.y));
-          float alpha = clamp(a * edge, 0.0, 1.0) * opacity;
+          float seed = vSeed * 41.0;
+          vec2 lowWarp = vec2(
+            cloudNoise(vUv * 2.7 + vec2(seed, seed * 0.37)),
+            cloudNoise(vUv * 2.7 + vec2(seed + 17.1, seed * 0.53))
+          ) - 0.5;
+          vec2 uv = vUv + lowWarp * 0.105;
+          float wobble = (vSeed - 0.5) * 0.11;
+          float shape = puff(uv, vec2(0.25 + wobble, 0.43), vec2(0.25, 0.25));
+          shape = max(shape, puff(uv, vec2(0.43, 0.57 - wobble * 0.5), vec2(0.29, 0.31)));
+          shape = max(shape, puff(uv, vec2(0.62 - wobble, 0.5), vec2(0.28, 0.25)));
+          shape = max(shape, puff(uv, vec2(0.78 + wobble * 0.4, 0.4), vec2(0.2, 0.19)));
+          shape = max(shape, puff(uv, vec2(0.5 + wobble, 0.34), vec2(0.43, 0.18)) * 0.9);
+          float edgeNoise = (cloudNoise(vUv * 5.8 + vec2(seed * 0.71, seed)) - 0.5) * 0.18;
+          edgeNoise += (cloudNoise(vUv * 13.0 + vec2(seed + 5.3, seed * 1.7)) - 0.5) * 0.055;
+          float silhouette = smoothstep(0.12, 0.58, shape + edgeNoise * clamp(shape + 0.25, 0.0, 1.0));
+          float bounds = smoothstep(0.0, 0.075, vUv.x) * (1.0 - smoothstep(0.925, 1.0, vUv.x)) * smoothstep(0.0, 0.09, vUv.y) * (1.0 - smoothstep(0.9, 1.0, vUv.y));
+          float alpha = clamp(silhouette * bounds, 0.0, 1.0) * opacity;
           if (alpha < 0.012) discard;
-          vec3 col = mix(shadeColor, lightColor, clamp(vUv.y * 1.18 - 0.04 + a * 0.18, 0.0, 1.0));
+          float underside = (1.0 - smoothstep(0.2, 0.64, vUv.y)) * smoothstep(0.18, 0.72, shape);
+          float litGradient = clamp(vUv.y * 0.86 + shape * 0.22 - 0.02, 0.0, 1.0);
+          vec3 col = mix(shadeColor, lightColor, litGradient);
+          col = mix(col, shadeColor * 0.86, underside * 0.48);
+          vec2 radial = vUv - vec2(0.5, 0.46);
+          radial /= max(length(radial), 0.001);
+          float sunSide = dot(radial, vSunward) * 0.5 + 0.5;
+          float sunwardEdge = smoothstep(0.48, 0.96, sunSide) * (1.0 - underside * 0.58) * smoothstep(0.2, 0.75, shape);
+          vec3 warmLight = lightColor * vec3(1.11, 1.01, 0.86);
+          col = mix(col, warmLight, sunwardEdge * sunWarmth * 0.38);
           gl_FragColor = vec4(col, alpha);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -306,6 +332,7 @@ export class SkyRig {
         y: 150 + rng() * 90,
         z: (rng() - 0.5) * 1500,
         s: 0.6 + rng() * 1.5,
+        aspect: 0.82 + rng() * 0.58,
         speed: 1.5 + rng() * 2.5,
       });
     }
@@ -351,6 +378,7 @@ export class SkyRig {
     this.quality = quality;
     const profile = QUALITY_PROFILES[quality];
     this.sun.shadow.normalBias = shadowNormalBias(profile.shadows);
+    this.sun.shadow.radius = profile.shadows.radius;
     const mapSize = profile.shadows.mapSize;
     if (this.sun.shadow.mapSize.x !== mapSize) {
       this.sun.shadow.mapSize.set(mapSize, mapSize);
@@ -478,7 +506,8 @@ export class SkyRig {
 
   private applyTimeOfDay(): void {
     const h = this.timeHours;
-    const { presetA, presetB, t } = this.lerpPresets(h);
+    const solar = solarPosition(h, this.season);
+    const { presetA, presetB, t } = this.samplePresets(h, solar.elevationDeg);
     const a = SKY_PRESETS[presetA];
     const b = SKY_PRESETS[presetB];
     const s = this.sample;
@@ -494,27 +523,20 @@ export class SkyRig {
     s.fogMax = a.fogMax + (b.fogMax - a.fogMax) * t;
     s.night = a.night + (b.night - a.night) * t;
 
-    const daylight = smoothstep(clamp01(Math.sin(((h - 6) / 12) * Math.PI)));
-
-    const tilt = SEASON_SUN_TILT[this.season];
-    const sunAngle = ((h - 6) / 12) * Math.PI;
-    const elevation = Math.sin(sunAngle) * tilt;
-    const hourAngle = (h - 12) * (Math.PI / 12);
-    const horizontal = Math.cos(elevation);
-    const sunEast = -Math.sin(hourAngle) * horizontal;
-    const sunSouth = Math.cos(hourAngle) * horizontal;
+    const daylight = smoothstep(clamp01((solar.elevationDeg + 1) / 7));
     const dist = SUN_DISTANCE;
-    const sunY = Math.max(6, Math.sin(elevation) * dist);
+    const sunEast = solar.east;
+    const sunSouth = solar.south;
+    const sunY = solar.up * dist;
     this.sunOffset.set(sunEast * dist, sunY, sunSouth * dist);
-    const moonAngle = sunAngle + Math.PI;
-    const moonElevation = Math.max(0.12, Math.sin(moonAngle) * 0.8);
+    const moonElevation = Math.max(0.12, 0.12 - solar.up * 0.8);
     this.moonOffset.set(-sunEast * dist * 0.6, moonElevation * dist * 0.6, -sunSouth * dist * 0.6);
     this.updateSnappedShadowFocus(true);
     this.applyCelestialPositions();
     this.sun.intensity = s.sunIntensity * (0.15 + daylight * 0.85);
     this.sun.color.copy(s.sunColor);
-    this.sun.visible = daylight > 0.003;
-    this.sun.castShadow = this.shadows && QUALITY_PROFILES[this.quality].shadows.enabled && daylight > 0.05;
+    this.sun.visible = solar.elevationDeg > -0.75;
+    this.sun.castShadow = this.shadows && QUALITY_PROFILES[this.quality].shadows.enabled && solar.elevationDeg > 1.25;
     this.refreshShadows();
 
     this.moon.intensity = s.night * 0.42;
@@ -537,9 +559,10 @@ export class SkyRig {
     this.domeUniforms.sunDir.value.copy(this.tmpVec.normalize());
     this.domeUniforms.glowColor.value.copy(s.sunColor).lerp(this.tmpColorA.setHex(0xfff4e0), 0.32);
     this.domeUniforms.glowStrength.value = daylight * 0.48;
-    this.cloudUniforms.lightColor.value.setHex(0xfff8ee).lerp(s.sunColor, 0.24).multiplyScalar(0.52 + daylight * 0.48);
+    this.cloudUniforms.lightColor.value.setHex(0xfff8ee).lerp(s.sunColor, 0.3).multiplyScalar(0.52 + daylight * 0.48);
     this.cloudUniforms.shadeColor.value.copy(s.mid).lerp(s.fog, 0.58).multiplyScalar(0.48 + daylight * 0.52);
-    this.cloudUniforms.opacity.value = 0.64 * (1 - s.night * 0.62);
+    this.cloudUniforms.sunDirection.value.copy(this.domeUniforms.sunDir.value);
+    this.cloudUniforms.opacity.value = 0.62 * (1 - s.night * 0.82);
 
     const flatSunLength = Math.max(0.001, Math.hypot(sunEast, sunSouth));
     ATMOSPHERE_UNIFORMS.sunAzimuth.value.set(sunEast / flatSunLength, sunSouth / flatSunLength);
@@ -548,16 +571,19 @@ export class SkyRig {
     ATMOSPHERE_UNIFORMS.sunTint.value.copy(s.sunColor).lerp(this.tmpColorA.setHex(0xfff2dc), 0.18);
     ATMOSPHERE_UNIFORMS.shadeTint.value.setHex(0x9fb8cf).lerp(s.mid, 0.28).lerp(s.fog, s.night * 0.22);
     ATMOSPHERE_UNIFORMS.bounceTint.value.setHex(0xb98a5e).lerp(s.horizonSun, 0.24 + daylight * 0.12);
-    const lowSunAmount = clamp01(1 - Math.max(0, elevation) / 0.52);
-    const sunPresence = smoothstep(clamp01(Math.max(0, elevation) / 0.06));
+    const lowSunAmount = 1 - smoothstep(clamp01((solar.elevationDeg - 4) / 24));
+    const sunPresence = smoothstep(clamp01((solar.elevationDeg + 0.5) / 4));
     const goldenAmount = sunPresence * lowSunAmount;
     ATMOSPHERE_UNIFORMS.goldenAmount.value = goldenAmount;
+    this.cloudUniforms.sunWarmth.value = goldenAmount;
     ATMOSPHERE_UNIFORMS.nightAmount.value = s.night;
     ATMOSPHERE_UNIFORMS.fogMax.value = s.fogMax;
     ATMOSPHERE_UNIFORMS.fogDesat.value = 0.21 - s.night * 0.1;
     ATMOSPHERE_UNIFORMS.fogHeightFalloff.value = 0.011 + s.night * 0.004 + Math.max(0, s.haze - 1) * 0.006;
     const visibilityDistance = Math.max(1050, this.fogFar * 1.05 + this.fogNear * 0.2);
-    const fogDensity = (Math.sqrt(-Math.log(1 - s.fogMax)) / visibilityDistance) * s.haze;
+    const longRangeAnchor = visibilityDistance * 0.601;
+    const hazeScale = s.haze / SKY_PRESETS.day.haze;
+    const fogDensity = (Math.sqrt(-Math.log(1 - 0.41)) / longRangeAnchor) * hazeScale;
     ATMOSPHERE_UNIFORMS.fogDensity.value = fogDensity;
 
     if (this.boundScene) {
@@ -570,14 +596,26 @@ export class SkyRig {
     }
   }
 
-  private lerpPresets(h: number): { presetA: SkyPresetName; presetB: SkyPresetName; t: number } {
-    for (let i = 0; i < SKY_KEYFRAMES.length - 1; i += 1) {
-      const current = SKY_KEYFRAMES[i]!;
-      const next = SKY_KEYFRAMES[i + 1]!;
-      if (h >= current.hour && h < next.hour) {
-        const t = smoothstep(clamp01((h - current.hour) / (next.hour - current.hour)));
-        return { presetA: current.name, presetB: next.name, t };
-      }
+  private samplePresets(hour: number, elevationDeg: number): { presetA: SkyPresetName; presetB: SkyPresetName; t: number } {
+    const rising = hour < 12;
+    const warm = rising ? "dawn" : "sunset";
+    const mid = rising ? "morning" : "afternoon";
+    const twilight = rising ? "dawn" : "dusk";
+    if (elevationDeg >= 28) return { presetA: "day", presetB: "day", t: 0 };
+    if (elevationDeg >= 16) {
+      return { presetA: mid, presetB: "day", t: smoothstep(clamp01((elevationDeg - 16) / 12)) };
+    }
+    if (elevationDeg >= 9) {
+      return { presetA: warm, presetB: mid, t: smoothstep(clamp01((elevationDeg - 9) / 7)) };
+    }
+    if (elevationDeg >= 0) {
+      return { presetA: warm, presetB: warm, t: 0 };
+    }
+    if (elevationDeg >= -5) {
+      return { presetA: twilight, presetB: warm, t: smoothstep(clamp01((elevationDeg + 5) / 5)) };
+    }
+    if (elevationDeg >= -11) {
+      return { presetA: "night", presetB: twilight, t: smoothstep(clamp01((elevationDeg + 11) / 6)) };
     }
     return { presetA: "night", presetB: "night", t: 0 };
   }
@@ -589,7 +627,7 @@ export class SkyRig {
       const x = this.center.x + ((((c.x + elapsed * c.speed) % (wrap * 2)) + wrap * 2) % (wrap * 2)) - wrap;
       this.tmpVec.set(x, c.y, this.center.z + c.z);
       this.tmpQuat.identity();
-      this.tmpScale.set(c.s, c.s, c.s);
+      this.tmpScale.set(c.s * c.aspect, c.s, c.s);
       this.tmpMatrix.compose(this.tmpVec, this.tmpQuat, this.tmpScale);
       this.clouds.setMatrixAt(i, this.tmpMatrix);
     }

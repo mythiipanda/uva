@@ -1,0 +1,302 @@
+import { chromium } from "@playwright/test";
+import console from "node:console";
+import { createServer } from "node:http";
+import { performance } from "node:perf_hooks";
+import process from "node:process";
+import { URL } from "node:url";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
+
+const MIME_TYPES = new Map([
+  [".html", "text/html; charset=utf-8"],
+  [".js", "text/javascript; charset=utf-8"],
+  [".mjs", "text/javascript; charset=utf-8"],
+  [".css", "text/css; charset=utf-8"],
+  [".json", "application/json; charset=utf-8"],
+  [".svg", "image/svg+xml"],
+  [".png", "image/png"],
+  [".jpg", "image/jpeg"],
+  [".jpeg", "image/jpeg"],
+  [".webp", "image/webp"],
+  [".woff", "font/woff"],
+  [".woff2", "font/woff2"],
+  [".map", "application/json; charset=utf-8"],
+]);
+
+const SCENARIOS = [
+  { id: "autumn-day-high", season: "autumn", timeOfDay: "day", compareBaseline: true },
+  { id: "autumn-sunset-high", season: "autumn", timeOfDay: "sunset", compareBaseline: false },
+  { id: "winter-sunset-high", season: "winter", timeOfDay: "sunset", compareBaseline: true, compareCost: false },
+  { id: "winter-sunset-sunward-high", season: "winter", timeOfDay: "sunset", compareBaseline: false, viewpoint: { x: -25, z: 90, yaw: 2.11897 } },
+  { id: "summer-dawn-high", season: "summer", timeOfDay: "dawn", compareBaseline: false },
+];
+
+const VIEWPOINT = { x: -61.56, z: 144.46, yaw: -0.35009 };
+const ENTER_TIMEOUT_MS = 90000;
+const WORLD_TIMEOUT_MS = 90000;
+
+function usage() {
+  return "Usage: node scripts/atmosphere-proof-matrix.mjs <production-url-or-dist-dir> <artifact-dir> [baseline-url-or-dist-dir]";
+}
+
+function isUrl(value) {
+  return /^https?:\/\//i.test(value);
+}
+
+function contentType(filePath) {
+  return MIME_TYPES.get(path.extname(filePath).toLowerCase()) ?? "application/octet-stream";
+}
+
+async function serveStatic(root) {
+  const resolved = path.resolve(root);
+  const server = createServer(async (request, response) => {
+    try {
+      const url = new URL(request.url ?? "/", "http://localhost");
+      const pathname = decodeURIComponent(url.pathname);
+      const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+      let filePath = path.resolve(resolved, relative);
+      if (!filePath.startsWith(resolved)) {
+        response.writeHead(403).end("forbidden");
+        return;
+      }
+      if (!existsSync(filePath) || (await stat(filePath)).isDirectory()) filePath = path.join(resolved, "index.html");
+      const body = await readFile(filePath);
+      response.writeHead(200, { "content-type": contentType(filePath), "cache-control": "no-cache" });
+      response.end(body);
+    } catch (error) {
+      response.writeHead(500).end(error instanceof Error ? error.message : String(error));
+    }
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("static server did not expose a port");
+  return { url: `http://127.0.0.1:${address.port}/`, close: () => new Promise((resolve) => server.close(resolve)) };
+}
+
+async function resolveTarget(value) {
+  if (isUrl(value)) return { url: value, close: null, served: false };
+  if (!existsSync(value)) throw new Error(`target is neither a URL nor an existing directory: ${value}`);
+  const server = await serveStatic(value);
+  return { url: server.url, close: server.close, served: true };
+}
+
+function persistedState(scenario) {
+  return {
+    version: 2,
+    state: {
+      settings: {
+        qualityPreference: "high",
+        season: scenario.season,
+        timeOfDay: scenario.timeOfDay,
+        sound: false,
+        reducedMotion: true,
+        firstPerson: true,
+      },
+      customization: {
+        displayName: "Proof",
+        skinTone: "#C68642",
+        shirtColor: "#E57200",
+        pantsColor: "#232D4B",
+        hat: "cap",
+      },
+      discoveredLandmarks: [],
+      foundMarks: [],
+    },
+  };
+}
+
+async function analyzeScreenshot(page, screenshot) {
+  const base64 = screenshot.toString("base64");
+  return page.evaluate(async (pngBase64) => {
+    const image = new globalThis.Image();
+    image.src = `data:image/png;base64,${pngBase64}`;
+    await image.decode();
+    const canvas = globalThis.document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) throw new Error("no 2d canvas context");
+    context.drawImage(image, 0, 0);
+    const measure = (x0, y0, x1, y1) => {
+      const data = context.getImageData(Math.floor(x0), Math.floor(y0), Math.ceil(x1 - x0), Math.ceil(y1 - y0)).data;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let count = 0;
+      for (let i = 0; i < data.length; i += 16) {
+        r += data[i] ?? 0;
+        g += data[i + 1] ?? 0;
+        b += data[i + 2] ?? 0;
+        count += 1;
+      }
+      r /= count;
+      g /= count;
+      b /= count;
+      const luminance = (r * 0.2126 + g * 0.7152 + b * 0.0722) / 255;
+      return {
+        rgb: [Number(r.toFixed(2)), Number(g.toFixed(2)), Number(b.toFixed(2))],
+        luminance: Number(luminance.toFixed(4)),
+        warmth: Number(((r - b) / 255).toFixed(4)),
+      };
+    };
+    const w = image.width;
+    const h = image.height;
+    return {
+      width: w,
+      height: h,
+      sky: measure(w * 0.18, h * 0.04, w * 0.82, h * 0.28),
+      horizon: measure(w * 0.12, h * 0.3, w * 0.88, h * 0.58),
+      nearField: measure(w * 0.2, h * 0.66, w * 0.8, h * 0.94),
+    };
+  }, base64);
+}
+
+async function captureScenario(browser, targetUrl, targetLabel, scenario, outDir) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const consoleErrors = [];
+  const pageErrors = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.addInitScript((state) => {
+    globalThis.localStorage.setItem("uva-simulator:interface", JSON.stringify(state));
+  }, persistedState(scenario));
+
+  const startedAt = performance.now();
+  await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: ENTER_TIMEOUT_MS });
+  const enter = page.getByRole("button", { name: /enter the grounds/i }).first();
+  await enter.waitFor({ state: "visible", timeout: ENTER_TIMEOUT_MS });
+  await enter.click({ timeout: ENTER_TIMEOUT_MS });
+  await page.waitForFunction(() => {
+    const info = globalThis.__UVA_PERF__?.getRendererInfo?.();
+    return info && info.triangles > 100000 && info.calls > 0;
+  }, undefined, { timeout: WORLD_TIMEOUT_MS });
+  const viewpoint = scenario.viewpoint ?? VIEWPOINT;
+  await page.evaluate((targetViewpoint) => {
+    globalThis.__UVA_PERF__?.teleport(targetViewpoint.x, targetViewpoint.z, targetViewpoint.yaw);
+  }, viewpoint);
+  await page.waitForTimeout(1800);
+
+  const filename = `${targetLabel}-${scenario.id}.png`;
+  const screenshotPath = path.join(outDir, filename);
+  const screenshot = await page.screenshot({ path: screenshotPath, timeout: 60000 });
+  const renderer = await page.evaluate(() => globalThis.__UVA_PERF__?.getRendererInfo?.() ?? null);
+  const quality = await page.evaluate(() => globalThis.__UVA_PERF__?.getQualityStatus?.() ?? null);
+  const player = await page.evaluate(() => globalThis.__UVA_PERF__?.getPlayer?.() ?? null);
+  const screenshotStats = await stat(screenshotPath);
+  const pixels = await analyzeScreenshot(page, screenshot);
+  await page.close();
+  return {
+    id: scenario.id,
+    season: scenario.season,
+    timeOfDay: scenario.timeOfDay,
+    target: targetLabel,
+    loadMs: Number((performance.now() - startedAt).toFixed(1)),
+    screenshot: { file: filename, bytes: screenshotStats.size },
+    renderer,
+    quality,
+    player,
+    viewpoint,
+    pixels,
+    errors: {
+      console: { count: consoleErrors.length, messages: consoleErrors },
+      page: { count: pageErrors.length, messages: pageErrors },
+    },
+  };
+}
+
+function rendererDelta(candidate, baseline) {
+  if (!candidate?.renderer || !baseline?.renderer) return null;
+  const delta = {};
+  for (const key of ["calls", "triangles", "geometries", "textures", "programs"]) {
+    delta[key] = (candidate.renderer[key] ?? 0) - (baseline.renderer[key] ?? 0);
+  }
+  return delta;
+}
+
+const [targetArgument, outDirArgument, baselineArgument] = process.argv.slice(2);
+if (!targetArgument || !outDirArgument) {
+  console.error(usage());
+  process.exit(2);
+}
+
+const outDir = path.resolve(outDirArgument);
+await mkdir(outDir, { recursive: true });
+const target = await resolveTarget(targetArgument);
+const baseline = baselineArgument ? await resolveTarget(baselineArgument) : null;
+const browser = await chromium.launch({ headless: true });
+const generatedAt = new Date().toISOString();
+const candidateResults = [];
+const baselineResults = [];
+const failures = [];
+
+try {
+  for (const scenario of SCENARIOS) {
+    const result = await captureScenario(browser, target.url, "candidate", scenario, outDir);
+    candidateResults.push(result);
+    if (scenario.compareBaseline && baseline) {
+      baselineResults.push(await captureScenario(browser, baseline.url, "baseline", scenario, outDir));
+    }
+  }
+} finally {
+  await browser.close();
+  if (target.close) await target.close();
+  if (baseline?.close) await baseline.close();
+}
+
+for (const result of [...candidateResults, ...baselineResults]) {
+  if (result.errors.console.count > 0) failures.push(`${result.target}/${result.id}: ${result.errors.console.count} console errors`);
+  if (result.errors.page.count > 0) failures.push(`${result.target}/${result.id}: ${result.errors.page.count} page errors`);
+}
+
+const comparisons = [];
+for (const baselineResult of baselineResults) {
+  const candidate = candidateResults.find((result) => result.id === baselineResult.id);
+  if (!candidate) continue;
+  const delta = rendererDelta(candidate, baselineResult);
+  const scenario = SCENARIOS.find((entry) => entry.id === candidate.id);
+  const compareCost = scenario?.compareCost !== false;
+  const costPass = compareCost ? delta !== null && delta.calls <= 2 && delta.programs <= 1 && delta.textures <= 0 : null;
+  if (costPass === false) failures.push(`${candidate.id}: renderer delta exceeds atmosphere budget ${JSON.stringify(delta)}`);
+  comparisons.push({
+    id: candidate.id,
+    candidate: candidate.renderer,
+    baseline: baselineResult.renderer,
+    delta,
+    costComparison: compareCost,
+    costPass,
+  });
+}
+
+const summary = {
+  schemaVersion: 1,
+  generatedAt,
+  target: target.url,
+  baseline: baseline?.url ?? null,
+  environment: {
+    viewport: { width: 1280, height: 800 },
+    qualityPreference: "high",
+    firstPerson: true,
+    viewpoint: VIEWPOINT,
+  },
+  scenarios: candidateResults,
+  baselineScenarios: baselineResults,
+  comparisons,
+  totals: {
+    scenarios: candidateResults.length,
+    baselineScenarios: baselineResults.length,
+    consoleErrors: [...candidateResults, ...baselineResults].reduce((sum, result) => sum + result.errors.console.count, 0),
+    pageErrors: [...candidateResults, ...baselineResults].reduce((sum, result) => sum + result.errors.page.count, 0),
+  },
+  ok: failures.length === 0,
+  failures,
+};
+
+await writeFile(path.join(outDir, "atmosphere-proof-summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
+console.log(JSON.stringify({ ok: summary.ok, outDir, scenarios: candidateResults.length, comparisons: comparisons.length, failures }, null, 2));
+if (!summary.ok) process.exit(1);

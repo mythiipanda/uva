@@ -5,6 +5,7 @@ import { applyStylizedLighting, ATMOSPHERE_UNIFORMS, createWorldMaterials } from
 import { QUALITY_PROFILES, shadowNormalBias } from "../src/game/render/quality";
 import { directionalShadowBasis, projectOntoShadowBasis } from "../src/game/render/shadows";
 import { atmosphereFogDistances, SkyRig } from "../src/game/world/sky";
+import { semanticSolarHour, solarPosition } from "../src/game/world/solar";
 import { buildCanopyGeometry, buildVegetation, canopyColor, planTreeRender } from "../src/game/world/vegetation";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 
@@ -433,23 +434,28 @@ describe("designed atmosphere", () => {
     const fog = scene.fog as THREE.FogExp2;
     const density = fog.density;
     const maximum = ATMOSPHERE_UNIFORMS.fogMax.value;
-    expect(density).toBeGreaterThan(0.0005);
-    expect(density).toBeLessThan(0.00056);
-    expect(fogFactorAtDistance(120, density, maximum)).toBeLessThan(0.006);
+    expect(density).toBeGreaterThan(0.00056);
+    expect(density).toBeLessThan(0.00065);
+    expect(fogFactorAtDistance(120, density, maximum)).toBeLessThan(0.008);
     expect(fogFactorAtDistance(400, density, maximum)).toBeGreaterThan(0.035);
-    expect(fogFactorAtDistance(400, density, maximum)).toBeLessThan(0.055);
-    expect(fogFactorAtDistance(800, density, maximum)).toBeGreaterThan(0.14);
-    expect(fogFactorAtDistance(800, density, maximum)).toBeLessThan(0.2);
-    expect(fogFactorAtDistance(1200, density, maximum)).toBeLessThan(0.38);
+    expect(fogFactorAtDistance(400, density, maximum)).toBeLessThan(0.065);
+    expect(fogFactorAtDistance(800, density, maximum)).toBeGreaterThan(0.15);
+    expect(fogFactorAtDistance(800, density, maximum)).toBeLessThan(0.23);
+    expect(fogFactorAtDistance(1200, density, maximum)).toBeGreaterThan(0.36);
+    expect(fogFactorAtDistance(1200, density, maximum)).toBeLessThan(0.46);
+    expect(maximum).toBeGreaterThanOrEqual(0.7);
+    expect(maximum).toBeLessThanOrEqual(0.75);
     expect(ATMOSPHERE_UNIFORMS.fogDesat.value).toBeCloseTo(0.21, 5);
     rig.dispose();
   });
 
   it("keeps daylight fill restrained and the sunset sun warm", () => {
-    expect(SKY_PRESETS.dawn.fog).toBe(0xc0bac5);
+    expect(SKY_PRESETS.dawn.fog).toBe(0xc6baae);
     expect(SKY_PRESETS.morning.fog).toBe(0xc4d2d7);
     expect(SKY_PRESETS.day.fog).toBe(0xc0cfd7);
     expect(SKY_PRESETS.afternoon.fog).toBe(0xc1cacc);
+    expect(SKY_PRESETS.sunset.fog).toBe(0xb5a095);
+    expect(SKY_PRESETS.sunset.horizonSun).toBe(0xff9e4f);
     expect(SKY_PRESETS.morning.sunIntensity).toBeCloseTo(1.88, 5);
     expect(SKY_PRESETS.morning.hemi).toBeCloseTo(0.96, 5);
     expect(SKY_PRESETS.morning.ambient).toBeCloseTo(0.17, 5);
@@ -465,8 +471,8 @@ describe("designed atmosphere", () => {
       expect(sunToFill).toBeGreaterThan(1.35);
       expect(sunToFill).toBeLessThan(1.75);
     }
-    expect(SKY_PRESETS.sunset.sun).toBe(0xff9f4e);
-    expect(SKY_PRESETS.sunset.sunIntensity).toBeCloseTo(1.43, 5);
+    expect(SKY_PRESETS.sunset.sun).toBe(0xff9845);
+    expect(SKY_PRESETS.sunset.sunIntensity).toBeCloseTo(1.48, 5);
     expect(SKY_PRESETS.sunset.hemi).toBeCloseTo(0.64, 5);
     expect(SKY_PRESETS.sunset.ambient).toBeCloseTo(0.12, 5);
     expect(SKY_PRESETS.night.haze).toBeCloseTo(0.96, 5);
@@ -500,11 +506,12 @@ describe("designed atmosphere", () => {
     expect(rig.nightAmount).toBe(0);
     expect(ATMOSPHERE_UNIFORMS.goldenAmount.value).toBe(0);
 
-    rig.setTimeOfDay(17.8);
+    rig.setTimeOfDay(semanticSolarHour("sunset", "summer"));
     const sunsetFog = scene.fog as THREE.FogExp2;
-    expect(rig.nightAmount).toBeGreaterThan(0.1);
-    expect(rig.nightAmount).toBeLessThan(0.25);
-    expect(ATMOSPHERE_UNIFORMS.goldenAmount.value).toBeGreaterThan(0.7);
+    expect(rig.nightAmount).toBe(0);
+    expect(ATMOSPHERE_UNIFORMS.goldenAmount.value).toBeGreaterThan(0.8);
+    expect(sun.visible).toBe(true);
+    expect(sun.castShadow).toBe(true);
     expect(sunsetFog.density).toBeGreaterThan(dayDensity);
     expect(sunsetFog.color.getHex()).not.toBe(dayFogHex);
 
@@ -516,6 +523,95 @@ describe("designed atmosphere", () => {
     rig.setTimeOfDay(12);
     expect(rig.nightAmount).toBe(0);
     expect(sun.position.y).toBeLessThan(summerNoonY - 80);
+    rig.dispose();
+  });
+
+  it("keeps semantic sunset sunlit and shadow-casting in every season", () => {
+    const rig = new SkyRig({ center: { x: 0, z: 0 } });
+    const sun = findSun(rig);
+    expect(sun.shadow.autoUpdate).toBe(false);
+    for (const season of ["spring", "summer", "autumn", "winter"] as const) {
+      rig.setSeason(season);
+      const hour = semanticSolarHour("sunset", season);
+      rig.setTimeOfDay(hour);
+      const elevation = solarPosition(hour, season).elevationDeg;
+      expect(elevation).toBeGreaterThanOrEqual(6);
+      expect(elevation).toBeLessThanOrEqual(15);
+      expect(sun.visible).toBe(true);
+      expect(sun.castShadow).toBe(true);
+      expect(sun.intensity).toBeGreaterThan(1.1);
+      expect(rig.nightAmount).toBe(0);
+      expect(ATMOSPHERE_UNIFORMS.horizonSun.value.r).toBeGreaterThan(ATMOSPHERE_UNIFORMS.horizonSun.value.b * 1.5);
+    }
+    rig.dispose();
+  });
+
+  it("applies quality-dependent shadow softening without changing texel size or bake cadence", () => {
+    const rig = new SkyRig({ center: { x: 0, z: 0 } });
+    const sun = findSun(rig);
+    expect(sun.shadow.radius).toBeCloseTo(2.2, 5);
+    expect(sun.shadow.mapSize.x).toBe(2048);
+    rig.setQuality("medium");
+    expect(sun.shadow.radius).toBeCloseTo(1.65, 5);
+    expect(sun.shadow.mapSize.x).toBe(1024);
+    expect((sun.shadow.camera.right * 2) / sun.shadow.mapSize.x).toBeCloseTo(0.33203125, 8);
+    rig.setQuality("high");
+    expect(sun.shadow.radius).toBeCloseTo(2.2, 5);
+    expect(sun.shadow.mapSize.x).toBe(2048);
+    expect((sun.shadow.camera.right * 2) / sun.shadow.mapSize.x).toBeCloseTo(0.185546875, 8);
+    expect(sun.shadow.autoUpdate).toBe(false);
+    rig.dispose();
+  });
+
+  it("gives clouds irregular seeded silhouettes, shaded undersides, warm sunward edges, and quieter nights", () => {
+    const rig = new SkyRig();
+    const clouds = rig.group.getObjectByName("clouds") as THREE.InstancedMesh;
+    const material = clouds.material as THREE.ShaderMaterial;
+    expect(clouds.count).toBeGreaterThanOrEqual(14);
+    expect(clouds.count).toBeLessThanOrEqual(16);
+    expect(material.fragmentShader).toContain("cloudNoise");
+    expect(material.fragmentShader).toContain("lowWarp");
+    expect(material.fragmentShader).toContain("edgeNoise");
+    expect(material.fragmentShader).toContain("underside");
+    expect(material.fragmentShader).toContain("sunwardEdge");
+    expect(material.fragmentShader).toContain("warmLight");
+    expect(material.vertexShader).toContain("vSeed");
+    expect(material.vertexShader).toContain("vSunward");
+
+    const matrix = new THREE.Matrix4();
+    const position = new THREE.Vector3();
+    const quaternion = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    const aspects: number[] = [];
+    for (let i = 0; i < clouds.count; i += 1) {
+      clouds.getMatrixAt(i, matrix);
+      matrix.decompose(position, quaternion, scale);
+      aspects.push(scale.x / scale.y);
+    }
+    expect(Math.min(...aspects)).toBeLessThan(0.95);
+    expect(Math.max(...aspects)).toBeGreaterThan(1.15);
+
+    rig.setTimeOfDay(12);
+    const dayOpacity = material.uniforms.opacity!.value as number;
+    rig.setTimeOfDay(0);
+    const nightOpacity = material.uniforms.opacity!.value as number;
+    expect(nightOpacity).toBeLessThan(dayOpacity * 0.35);
+    rig.dispose();
+  });
+
+  it("keeps cloud matrix uploads on the existing quarter-second cadence", () => {
+    const rig = new SkyRig();
+    const clouds = rig.group.getObjectByName("clouds") as THREE.InstancedMesh;
+    const matrix = new THREE.Matrix4();
+    rig.update(0);
+    clouds.getMatrixAt(0, matrix);
+    const initialX = matrix.elements[12]!;
+    rig.update(0.1);
+    clouds.getMatrixAt(0, matrix);
+    expect(matrix.elements[12]).toBeCloseTo(initialX, 8);
+    rig.update(0.25);
+    clouds.getMatrixAt(0, matrix);
+    expect(matrix.elements[12]).not.toBeCloseTo(initialX, 8);
     rig.dispose();
   });
 
