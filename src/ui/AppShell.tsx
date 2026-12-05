@@ -10,6 +10,7 @@ import { useInterfaceStore, type EventEffects } from "@/lib/store";
 import { loadWorldData } from "@/lib/world-data";
 import type { GameEvent } from "@/types/game";
 import { bootCanComplete, bootProgressAt } from "./boot-progress";
+import { navigationTeleportFeedback } from "./navigation-feedback";
 import {
   BOOT_VEIL_REMOVAL_MS,
   reduceBootVeilLifecycle,
@@ -193,7 +194,13 @@ export function AppShell({ driver, subscribeEvents }: AppShellProps) {
 
   // Engine events → toasts and confetti.
   useEffect(() => {
-    subscribeEvents((_event, effects) => {
+    subscribeEvents((event, effects) => {
+      if (event.type === "navigation-teleport-result") {
+        const landmarkName = useInterfaceStore.getState().world?.landmarks.find(
+          (landmark) => landmark.id === event.landmarkId,
+        )?.name;
+        showToast(navigationTeleportFeedback(event, landmarkName));
+      }
       if (effects.newDiscovery) {
         showToast({
           title: effects.newDiscovery.name,

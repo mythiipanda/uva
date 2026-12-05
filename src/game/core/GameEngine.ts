@@ -24,8 +24,8 @@ import { createGameplayRuntime, type GameplayRuntime } from "./gameplay";
 import { createRemotePlayerManager, type RemotePlayerManager } from "./remote-players";
 import type { InputFrame } from "@/game/core/systems";
 import type { InterfaceCommand } from "@/lib/interface";
-import { DEFAULT_GAME_SETTINGS } from "@/types/game";
-import type { AppMode, GameEvent, GameSettings, GameSnapshot, PlayerCustomization, QualityStatus } from "@/types/game";
+import { DEFAULT_GAME_SETTINGS, NAVIGATION_EXACT_ARRIVAL_OFFSET_METERS } from "@/types/game";
+import type { AppMode, GameEvent, GameSettings, GameSnapshot, NavigationTeleportResult, PlayerCustomization, QualityStatus } from "@/types/game";
 
 export type GameEventListener = (event: GameEvent) => void;
 
@@ -106,6 +106,7 @@ export class GameEngine {
   private systems: RuntimeSystems | null = null;
   private worldRuntime: WorldRuntime | null = null;
   private placeIndex: PlaceIndex | null = null;
+  private readonly navigationTeleportOutcomes: NavigationTeleportResult[] = [];
   private readonly placeResolution = createPlaceResolutionTarget();
   private readonly fallbackCollision = createFlatCollision();
   private worldInfo = { parseMs: 0, loadMs: 0, bytes: 0, buildings: 0, landmarks: 0 };
@@ -284,6 +285,16 @@ export class GameEngine {
     else this.controller?.teleport(x, z, yaw, groundY);
   }
 
+  private navigationLandmarkName(landmarkId: string): string | undefined {
+    return this.systems?.world.landmarks.find((landmark) => landmark.id === landmarkId)?.name;
+  }
+
+  private emitNavigationTeleportOutcome(outcome: NavigationTeleportResult): void {
+    this.navigationTeleportOutcomes.push(outcome);
+    if (this.navigationTeleportOutcomes.length > 50) this.navigationTeleportOutcomes.shift();
+    this.emit(outcome);
+  }
+
   /** Command boundary used by the React shell. Commands are deliberately
    * small semantic intents; the shell never reaches into mutable internals. */
   dispatch(command: InterfaceCommand): void {
@@ -303,11 +314,40 @@ export class GameEngine {
         this.input?.exitPointerLock();
         break;
       case "teleport": {
-        if (!this.systems || !this.controller) return;
+        const landmarkName = this.navigationLandmarkName(command.landmarkId);
+        const namedOutcome = landmarkName ? { landmarkName } : {};
+        if (!this.systems || !this.controller) {
+          this.emitNavigationTeleportOutcome({
+            type: "navigation-teleport-result",
+            status: "world-not-ready",
+            landmarkId: command.landmarkId,
+            ...namedOutcome,
+          });
+          break;
+        }
         const destination = this.systems.teleport.destinationFor(command.landmarkId, this.controller.transform.yaw);
-        if (!destination) return;
+        if (!destination) {
+          this.emitNavigationTeleportOutcome({
+            type: "navigation-teleport-result",
+            status: "no-safe-destination",
+            landmarkId: command.landmarkId,
+            ...namedOutcome,
+          });
+          break;
+        }
         this.controller.teleport(destination.x, destination.z, destination.yaw, destination.groundY);
         this.setMode("playing");
+        this.emitNavigationTeleportOutcome({
+          type: "navigation-teleport-result",
+          status: "arrived",
+          landmarkId: command.landmarkId,
+          ...namedOutcome,
+          arrival: destination.arrivalOffset <= NAVIGATION_EXACT_ARRIVAL_OFFSET_METERS ? "exact" : "outdoor-approach",
+          arrivalOffset: destination.arrivalOffset,
+          x: destination.x,
+          z: destination.z,
+          groundY: destination.groundY,
+        });
         break;
       }
       case "apply-settings":
@@ -481,6 +521,8 @@ export class GameEngine {
         getRendererInfo: () => { calls: number; triangles: number; geometries: number; textures: number; programs: number };
         getQualityStatus: () => Readonly<QualityStatus>;
         getPlayer: () => { x: number; y: number; z: number; yaw: number } | null;
+        getNavigationStatus: () => { ready: boolean };
+        getNavigationTeleportOutcomes: () => NavigationTeleportResult[];
       };
     };
     target.__UVA_PERF__ = {
@@ -506,6 +548,8 @@ export class GameEngine {
         const { x, y, z, yaw } = this.controller.transform;
         return { x, y, z, yaw };
       },
+      getNavigationStatus: () => ({ ready: Boolean(this.systems && this.controller) }),
+      getNavigationTeleportOutcomes: () => this.navigationTeleportOutcomes.map((outcome) => ({ ...outcome })),
     };
   }
 

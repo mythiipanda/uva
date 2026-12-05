@@ -69,6 +69,29 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   firstPerson: false,
 };
 
+export const NAVIGATION_EXACT_ARRIVAL_OFFSET_METERS = 2;
+
+export type NavigationTeleportArrival = "exact" | "outdoor-approach";
+
+export type NavigationTeleportResult =
+  | {
+      type: "navigation-teleport-result";
+      status: "arrived";
+      landmarkId: string;
+      landmarkName?: string;
+      arrival: NavigationTeleportArrival;
+      arrivalOffset: number;
+      x: number;
+      z: number;
+      groundY: number;
+    }
+  | {
+      type: "navigation-teleport-result";
+      status: "world-not-ready" | "no-safe-destination";
+      landmarkId: string;
+      landmarkName?: string;
+    };
+
 export type GameEvent =
   | { type: "mode-changed"; mode: AppMode }
   | { type: "landmark-discovered"; landmarkId: string; name: string }
@@ -78,6 +101,7 @@ export type GameEvent =
   | { type: "interaction-cleared" }
   | { type: "network-status"; status: NetworkStatus }
   | { type: "chat"; id: string; displayName: string; text: string }
+  | NavigationTeleportResult
   | { type: "fps-sample"; fps: number; frameMs: number };
 
 export interface GameSnapshot {

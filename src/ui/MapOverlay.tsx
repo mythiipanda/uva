@@ -569,7 +569,7 @@ export function MapOverlay() {
             <div className="flex items-end justify-between gap-3 border-b border-border pb-3">
               <div>
                 <h3 className="text-sm font-semibold text-foreground">Grounds register</h3>
-                <p className="mt-1 text-xs text-muted-foreground">Choose a place to center the map.</p>
+                <p className="mt-1 text-xs text-muted-foreground">Choose a place to center the map. The Grounds keep moving while you browse.</p>
               </div>
               <p className="shrink-0 text-xs tabular-nums text-muted-foreground">
                 <span className="font-semibold text-foreground">{discovered.length}</span>/{total} registered
@@ -653,6 +653,9 @@ export function MapOverlay() {
                 </div>
                 <p className="mt-2 line-clamp-4 text-sm leading-6 text-muted-foreground">
                   {selectedLandmark.description}
+                </p>
+                <p className="mt-2 text-xs leading-5 text-muted-foreground/90">
+                  Walk there may choose a safe outdoor approach.
                 </p>
                 <Button
                   type="button"
