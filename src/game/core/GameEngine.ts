@@ -18,6 +18,7 @@ import {
 } from "@/game/net";
 import { createBlobShadows, type BlobShadows } from "@/game/render/blobShadow";
 import { createAdaptiveQualityGovernor, QUALITY_PROFILES, rendererLightingSettings, type AdaptiveQualityGovernor } from "@/game/render/quality";
+import { createEnvironmentalAmbience } from "@/game/audio/environmental-ambience";
 import { semanticSolarHour } from "@/game/world/solar";
 import { createGameplayRuntime, type GameplayRuntime } from "./gameplay";
 import { createRemotePlayerManager, type RemotePlayerManager } from "./remote-players";
@@ -129,8 +130,13 @@ export class GameEngine {
   private touchJumpQueued = false;
   private touchSprintHeld = false;
   private queuedInteract = false;
+  private readonly ambience = createEnvironmentalAmbience();
   private readonly handlePageHide = (): void => {
     this.gameplay?.flush();
+    this.ambience.setHidden(true);
+  };
+  private readonly handleVisibilityChange = (): void => {
+    if (typeof document !== "undefined") this.ambience.setHidden(document.visibilityState === "hidden");
   };
 
   private customization: PlayerCustomization;
@@ -218,6 +224,10 @@ export class GameEngine {
     }
 
     window.addEventListener("pagehide", this.handlePageHide);
+    if (typeof document !== "undefined") {
+      this.ambience.setHidden(document.visibilityState === "hidden");
+      document.addEventListener("visibilitychange", this.handleVisibilityChange);
+    }
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(this.container);
     this.clock.start();
@@ -265,6 +275,7 @@ export class GameEngine {
   updateSettings(patch: Partial<GameSettings>): void {
     this.settings = { ...this.settings, ...patch };
     if (patch.qualityPreference !== undefined) this.qualityGovernor.setPreference(patch.qualityPreference);
+    if (patch.sound !== undefined) this.ambience.setSoundEnabled(this.settings.sound);
     this.applySettings();
   }
 
@@ -334,6 +345,7 @@ export class GameEngine {
   private setMode(mode: AppMode): void {
     if (this.mode === mode) return;
     this.mode = mode;
+    this.ambience.setPlaying(mode === "playing");
     this.emit({ type: "mode-changed", mode });
   }
 
@@ -423,6 +435,8 @@ export class GameEngine {
     this.disposed = true;
     cancelAnimationFrame(this.frameHandle);
     window.removeEventListener("pagehide", this.handlePageHide);
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.handleVisibilityChange);
+    this.ambience.dispose();
     this.resizeObserver?.disconnect();
     this.input?.dispose();
     this.joystick?.dispose();
@@ -535,6 +549,7 @@ export class GameEngine {
       if (!mounted || this.disposed || !this.scene) return;
       const { world, render, collision } = mounted;
       this.systems = { world, render, collision, teleport: createTeleportPlanner(world, collision) };
+      this.ambience.setWorld(world);
       this.applySettings();
       this.placeIndex = createPlaceIndex(world);
       this.controller?.teleport(INITIAL_SPAWN.x, INITIAL_SPAWN.z, INITIAL_SPAWN.yaw);
@@ -889,6 +904,15 @@ export class GameEngine {
     });
     if (this.rig && this.controller) {
       this.rig.update(dt, this.controller.transform, collision, this.controller.state);
+    }
+    if (this.controller) {
+      this.ambience.update(dt, {
+        hourOfDay: this.timeOfDayHours(),
+        season: this.settings.season,
+        x: this.controller.transform.x,
+        z: this.controller.transform.z,
+        playerSpeed: this.controller.state.speed,
+      });
     }
     if (this.mode === "playing" && this.systems && rawDt > 0 && this.qualityGovernor.update(rawDt * 1000, rawDt * 1000)) {
       this.applyQualityToRenderer();

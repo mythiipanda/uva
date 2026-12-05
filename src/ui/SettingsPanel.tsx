@@ -123,7 +123,7 @@ export function SettingsPanel() {
           />
         </SwitchRow>
 
-        <SwitchRow label="Sound" hint="Interface sounds only">
+        <SwitchRow label="Sound" hint="Interface cues and quiet Grounds ambience">
           <Toggle label="Sound" checked={settings.sound} onChange={(sound) => patch({ sound })} />
         </SwitchRow>
       </SettingSection>

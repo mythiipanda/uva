@@ -1,5 +1,6 @@
 import { motion, useReducedMotion } from "motion/react";
 import { Button } from "@/components/motion/button";
+import { primeAudioUserGesture } from "@/lib/audio-user-gesture";
 import { EASE_OUT } from "@/lib/ease";
 import { useInterfaceStore } from "@/lib/store";
 import { useInterface } from "@/lib/context";
@@ -51,6 +52,7 @@ export function StartMenu() {
               autoFocus
               className="w-full sm:w-auto"
               onClick={() => {
+                primeAudioUserGesture();
                 send({ type: "enter-grounds" });
                 enterGrounds();
               }}

@@ -9,6 +9,15 @@ const mocks = vi.hoisted(() => ({
   createCollisionSystem: vi.fn(),
   createTeleportPlanner: vi.fn(),
   createGameplayRuntime: vi.fn(),
+  createEnvironmentalAmbience: vi.fn(),
+  ambience: {
+    setWorld: vi.fn(),
+    setPlaying: vi.fn(),
+    setSoundEnabled: vi.fn(),
+    setHidden: vi.fn(),
+    update: vi.fn(),
+    dispose: vi.fn(),
+  },
 }));
 
 vi.mock("@/lib/world-data", () => ({
@@ -26,6 +35,10 @@ vi.mock("@/game/world/teleport", () => ({
 
 vi.mock("@/game/core/gameplay", () => ({
   createGameplayRuntime: mocks.createGameplayRuntime,
+}));
+
+vi.mock("@/game/audio/environmental-ambience", () => ({
+  createEnvironmentalAmbience: mocks.createEnvironmentalAmbience,
 }));
 
 import { GameEngine } from "../src/game/core/GameEngine";
@@ -74,6 +87,7 @@ describe("GameEngine persisted settings lifecycle", () => {
     mocks.createGameplayRuntime.mockReturnValue({
       load: () => ({ source: "default", view: { paintIndex: 0 } }),
     });
+    mocks.createEnvironmentalAmbience.mockReturnValue(mocks.ambience);
   });
 
   it("reapplies the complete settings object when world systems finish creating", async () => {
@@ -134,6 +148,24 @@ describe("GameEngine persisted settings lifecycle", () => {
     engine.submitChat("wahoowa");
 
     expect(submitChat).not.toHaveBeenCalled();
+  });
+
+  it("routes playing state, sound settings, and disposal to environmental ambience", () => {
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.stubGlobal("window", { removeEventListener: vi.fn() });
+    const engine = new GameEngine({} as HTMLElement, vi.fn());
+
+    expect(mocks.createEnvironmentalAmbience).toHaveBeenCalledTimes(1);
+    engine.dispatch({ type: "enter-grounds" });
+    expect(mocks.ambience.setPlaying).toHaveBeenLastCalledWith(true);
+    engine.updateSettings({ sound: false });
+    expect(mocks.ambience.setSoundEnabled).toHaveBeenLastCalledWith(false);
+    engine.dispatch({ type: "pause" });
+    expect(mocks.ambience.setPlaying).toHaveBeenLastCalledWith(false);
+
+    engine.dispose();
+    expect(mocks.ambience.dispose).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
   });
 
   it("bounds renderer shadow and tone state to the active quality fallback", () => {
