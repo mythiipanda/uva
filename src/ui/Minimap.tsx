@@ -44,6 +44,12 @@ const LINE_STYLE: Record<string, { stroke: string; width: number; opacity?: numb
   water: { stroke: ATLAS_COLORS.waterLine, width: 1.9, opacity: 0.9 },
 };
 
+const COMPASS_TICKS = [
+  { id: "east", x1: SIZE - 6, y1: SIZE / 2, x2: SIZE - 12, y2: SIZE / 2 },
+  { id: "south", x1: SIZE / 2, y1: SIZE - 6, x2: SIZE / 2, y2: SIZE - 12 },
+  { id: "west", x1: 6, y1: SIZE / 2, x2: 12, y2: SIZE / 2 },
+] as const;
+
 const detailPathCache = new WeakMap<MapFeature, Path2D>();
 
 function detailPath(feature: MapFeature): Path2D | null {
@@ -183,7 +189,8 @@ export function Minimap({ world, player, discovered, tile, onOpenMap }: MinimapP
       type="button"
       onClick={onOpenMap}
       aria-label="Open Grounds map"
-      className="press relative block h-32 w-32 overflow-hidden rounded-full border border-border bg-map-paper shadow-hud outline-none transition-colors hover:border-border-strong focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-ring sm:h-[148px] sm:w-[148px]"
+      title="Open Grounds map"
+      className="press relative block h-24 w-24 overflow-hidden rounded-full border border-border bg-map-paper shadow-hud outline-none transition-colors hover:border-border-strong focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-ring sm:h-32 sm:w-32"
     >
       <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" aria-hidden="true" />
       <svg width="100%" height="100%" viewBox={`0 0 ${SIZE} ${SIZE}`} className="absolute inset-0 block" role="img" aria-hidden="true">
@@ -264,36 +271,37 @@ export function Minimap({ world, player, discovered, tile, onOpenMap }: MinimapP
           })}
           {player ? (
             <g transform={`translate(${SIZE / 2} ${SIZE / 2}) rotate(${playerArrowRotation(player.yaw)})`}>
-              <path d="M0 -7.2 L5 5.4 L0 2.8 L-5 5.4 Z" fill={ATLAS_COLORS.orange} stroke={ATLAS_COLORS.ink} strokeWidth={1.25} />
+              <path d="M0 -7.2 L5 5.4 L0 2.8 L-5 5.4 Z" fill={ATLAS_COLORS.player} stroke={ATLAS_COLORS.ink} strokeWidth={1.25} />
             </g>
           ) : null}
           <circle cx={SIZE / 2} cy={SIZE / 2} r={SIZE / 2 - 2} fill="url(#minimap-vignette)" pointerEvents="none" />
         </g>
-        <circle cx={SIZE / 2} cy={SIZE / 2} r={SIZE / 2 - 1.5} fill="none" stroke={UVA.ink} strokeOpacity={0.82} strokeWidth={3} />
-        <circle cx={SIZE / 2} cy={SIZE / 2} r={SIZE / 2 - 3.5} fill="none" stroke={UVA.parchment} strokeOpacity={0.2} strokeWidth={1} />
-        {[
-          ["N", SIZE / 2, 15, 1],
-          ["E", SIZE - 11, SIZE / 2 + 3, 0.62],
-          ["S", SIZE / 2, SIZE - 7, 0.62],
-          ["W", 11, SIZE / 2 + 3, 0.62],
-        ].map(([label, x, y, opacity]) => (
-          <text
-            key={label as string}
-            x={x as number}
-            y={y as number}
-            textAnchor="middle"
-            fontSize={label === "N" ? 9 : 7.5}
-            fontWeight={700}
-            fill={ATLAS_COLORS.ink}
-            stroke={ATLAS_COLORS.parchment}
-            strokeWidth={2.3}
-            paintOrder="stroke"
-            opacity={opacity as number}
-            style={{ fontFamily: "var(--font-sans)" }}
-          >
-            {label}
-          </text>
+        <circle cx={SIZE / 2} cy={SIZE / 2} r={SIZE / 2 - 1.5} fill="none" stroke={UVA.ink} strokeOpacity={0.78} strokeWidth={2.4} />
+        <circle cx={SIZE / 2} cy={SIZE / 2} r={SIZE / 2 - 4} fill="none" stroke={UVA.parchment} strokeOpacity={0.18} strokeWidth={1} />
+        {COMPASS_TICKS.map((tick) => (
+          <line
+            key={tick.id}
+            x1={tick.x1}
+            y1={tick.y1}
+            x2={tick.x2}
+            y2={tick.y2}
+            stroke={ATLAS_COLORS.ink}
+            strokeWidth={1.6}
+            strokeLinecap="round"
+            opacity={0.66}
+          />
         ))}
+        <text
+          x={SIZE / 2}
+          y={15}
+          textAnchor="middle"
+          fontSize={9}
+          fontWeight={700}
+          fill={ATLAS_COLORS.ink}
+          style={{ fontFamily: "var(--font-sans)" }}
+        >
+          N
+        </text>
       </svg>
     </button>
   );

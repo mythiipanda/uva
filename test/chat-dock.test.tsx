@@ -1,16 +1,58 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   REALTIME_MAX_CHAT_LENGTH,
   REALTIME_MAX_DISPLAY_NAME_LENGTH,
 } from "../src/game/net/protocol";
+import { InterfaceProvider } from "../src/lib/context";
+import type { InterfaceCommand } from "../src/lib/interface";
 import {
   chatOpenLabel,
   chatScrollBehavior,
   formatChatUnreadCount,
   scrollChatLogToEnd,
 } from "../src/ui/chat-utils";
+import { ChatDock } from "../src/ui/ChatDock";
 import { ChatMessageRow } from "../src/ui/ChatMessageRow";
+
+const shellState = vi.hoisted(() => ({
+  phase: "game",
+  chatOpen: false,
+  chatUnread: 2,
+  chatLog: [
+    { id: "remote-1", name: "Hoo", text: "meet at the Rotunda", at: 1_700_000_000_000 },
+  ],
+  setChatOpen: vi.fn(),
+  appendChat: vi.fn(),
+  customization: { displayName: "Wahoo" },
+  overlay: null,
+  settings: { reducedMotion: false },
+}));
+
+vi.mock("@/hooks/use-media", () => ({
+  usePrefersReducedMotion: () => false,
+}));
+
+vi.mock("@/lib/store", () => ({
+  useInterfaceStore: <T,>(selector: (state: typeof shellState) => T) => selector(shellState),
+}));
+
+function renderChatDock() {
+  const commands: InterfaceCommand[] = [];
+  const markup = renderToStaticMarkup(
+    <InterfaceProvider
+      value={{
+        send: (command) => commands.push(command),
+        snapshot: () => {
+          throw new Error("snapshot is not used by ChatDock");
+        },
+      }}
+    >
+      <ChatDock />
+    </InterfaceProvider>,
+  );
+  return { commands, markup };
+}
 
 describe("chat message containment", () => {
   it("wraps schema-maximum unbroken remote names and messages inside the row", () => {
@@ -38,6 +80,35 @@ describe("chat message containment", () => {
 
     expect(markup).toContain(text);
     expect(markup).toContain("wrap-anywhere");
+  });
+});
+
+describe("chat dock presentation", () => {
+  beforeEach(() => {
+    shellState.phase = "game";
+    shellState.chatOpen = false;
+    shellState.chatUnread = 2;
+    shellState.overlay = null;
+  });
+
+  it("keeps the collapsed state compact while preserving preview and unread hierarchy", () => {
+    const { markup } = renderChatDock();
+    expect(markup).toContain('aria-label="Open chat, 2 unread"');
+    expect(markup).toContain("Grounds chat");
+    expect(markup).toContain("Hoo: meet at the Rotunda");
+    expect(markup).toContain(">2</span>");
+  });
+
+  it("opens into a quiet log with inline emotes and a place-aware input affordance", () => {
+    shellState.chatOpen = true;
+    const { markup } = renderChatDock();
+    expect(markup).toContain('aria-label="Chat messages"');
+    expect(markup).toContain('aria-label="Emotes"');
+    expect(markup).toContain('aria-label="Wave emote"');
+    expect(markup).toContain('aria-label="Cheer emote"');
+    expect(markup).toContain('placeholder="Message the Grounds…"');
+    expect(markup).toContain('aria-label="Send message"');
+    expect(markup).toContain('aria-label="Close chat"');
   });
 });
 

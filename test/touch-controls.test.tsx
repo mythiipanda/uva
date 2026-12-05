@@ -52,12 +52,15 @@ describe("touch controls", () => {
     expect(markup).toContain('aria-label="Movement joystick"');
     expect(markup).toContain('aria-label="Sprint"');
     expect(markup).toContain('aria-label="Jump"');
+    expect(markup).toContain(">Sprint</span>");
+    expect(markup).toContain(">Jump</span>");
   });
 
   it("keeps the contextual interact affordance alongside sprint and jump", () => {
     shellState.prompt = { id: "beta-bridge", label: "Repaint Beta Bridge" };
     const { markup } = renderTouchControls();
     expect(markup).toContain('aria-label="Repaint Beta Bridge"');
+    expect(markup).toContain(">Use</span>");
     expect(markup).toContain('aria-label="Sprint"');
     expect(markup).toContain('aria-label="Jump"');
   });

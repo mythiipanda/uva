@@ -1,17 +1,56 @@
 import { ChevronsUp, Hand, Zap } from "lucide-react";
-import { useCallback, useRef } from "react";
+import { useCallback, useRef, type ComponentType } from "react";
 import { computeJoystickVector } from "@/game/input";
 import { useCoarsePointer } from "@/hooks/use-media";
 import { useInterface } from "@/lib/context";
 import { useInterfaceStore } from "@/lib/store";
+import { cn } from "@/lib/utils";
 import {
   createTouchHoldHandlers,
   createTouchInteractHandler,
   createTouchJoystickOwner,
+  type TouchHoldHandlers,
   type TouchJoystickOwner,
 } from "@/ui/touch-control-utils";
 
 const RADIUS = 40;
+
+type TouchActionInteractions = Partial<TouchHoldHandlers> & { onPointerDown(): void };
+
+function TouchActionButton({
+  label,
+  caption,
+  icon: Icon,
+  interactions,
+  accent = false,
+  large = false,
+}: {
+  label: string;
+  caption: string;
+  icon: ComponentType<{ className?: string }>;
+  interactions: TouchActionInteractions;
+  accent?: boolean;
+  large?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      {...interactions}
+      className={cn(
+        "touch-ctl chip grid place-items-center rounded-full text-foreground",
+        large ? "h-16 w-16" : "h-14 w-14",
+        accent && "border-primary/60 text-primary",
+      )}
+      style={{ touchAction: "none" }}
+    >
+      <span className="flex flex-col items-center gap-0.5 leading-none">
+        <Icon className="h-4 w-4" aria-hidden="true" />
+        <span className="text-xs font-semibold leading-none">{caption}</span>
+      </span>
+    </button>
+  );
+}
 
 /**
  * On-screen controls for coarse pointers. The joystick emits `touch-move`
@@ -35,8 +74,9 @@ export function TouchControls() {
   const stickOwner = stickOwnerRef.current;
   const stickVector = useRef({ x: 0, y: 0 });
 
-  const moveKnob = useCallback((dx: number, dy: number) => {
+  const moveKnob = useCallback((dx: number, dy: number, animate = false) => {
     if (knobRef.current) {
+      knobRef.current.style.transition = animate ? "transform 160ms var(--ease-out)" : "none";
       knobRef.current.style.transform = `translate(${dx}px, ${dy}px)`;
     }
   }, []);
@@ -62,7 +102,7 @@ export function TouchControls() {
   const releaseStick = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (!stickOwner.release(e.pointerId)) return;
-      moveKnob(0, 0);
+      moveKnob(0, 0, true);
       send({ type: "touch-move", x: 0, z: 0 });
     },
     [send, moveKnob, stickOwner],
@@ -80,7 +120,7 @@ export function TouchControls() {
         ref={baseRef}
         role="application"
         aria-label="Movement joystick"
-        className="pointer-events-auto absolute bottom-[calc(2rem+env(safe-area-inset-bottom,0px))] left-[calc(1.5rem+env(safe-area-inset-left,0px))] z-30 h-28 w-28 rounded-full border border-border bg-surface-hud backdrop-blur-sm"
+        className="hud-panel pointer-events-auto absolute bottom-[calc(1.25rem+env(safe-area-inset-bottom,0px))] left-[calc(1rem+env(safe-area-inset-left,0px))] z-30 h-28 w-28 rounded-full"
         style={{ touchAction: "none" }}
         onPointerDown={(e) => {
           if (!stickOwner.claim(e.pointerId)) return;
@@ -91,45 +131,42 @@ export function TouchControls() {
         onPointerUp={releaseStick}
         onPointerCancel={releaseStick}
       >
+        <div className="pointer-events-none absolute inset-2 rounded-full border border-border/60" aria-hidden="true" />
         <div className="absolute inset-0 grid place-items-center">
           <div
             ref={knobRef}
-            className="h-12 w-12 rounded-full border border-border-strong bg-foreground/15 shadow-hud"
-          />
+            className="chip grid h-12 w-12 place-items-center rounded-full border-border-strong bg-foreground/10 shadow-hud will-change-transform"
+          >
+            <span className="h-1.5 w-1.5 rotate-45 bg-primary/80" aria-hidden="true" />
+          </div>
         </div>
       </div>
 
       {/* Action cluster, bottom-right */}
-      <div className="safe-pb safe-pr pointer-events-auto absolute bottom-8 right-5 z-30 flex items-end gap-3">
+      <div className="pointer-events-auto absolute bottom-[calc(1.25rem+env(safe-area-inset-bottom,0px))] right-[calc(1rem+env(safe-area-inset-right,0px))] z-30 flex items-end gap-3">
         {prompt ? (
-          <button
-            type="button"
-            aria-label={prompt.label}
-            onPointerDown={createTouchInteractHandler(send)}
-            className="touch-ctl chip grid h-14 w-14 place-items-center rounded-full border-primary/60 text-primary"
-          >
-            <Hand className="h-5 w-5" aria-hidden="true" />
-          </button>
+          <TouchActionButton
+            label={prompt.label}
+            caption="Use"
+            icon={Hand}
+            interactions={{ onPointerDown: createTouchInteractHandler(send) }}
+            accent
+          />
         ) : null}
         <div className="flex flex-col items-center gap-3">
-          <button
-            type="button"
-            aria-label="Sprint"
-            {...sprintHandlers}
-            className="touch-ctl chip grid h-14 w-14 place-items-center rounded-full text-foreground"
-            style={{ touchAction: "none" }}
-          >
-            <Zap className="h-5 w-5" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            aria-label="Jump"
-            {...jumpHandlers}
-            className="touch-ctl chip grid h-16 w-16 place-items-center rounded-full text-foreground"
-            style={{ touchAction: "none" }}
-          >
-            <ChevronsUp className="h-6 w-6" aria-hidden="true" />
-          </button>
+          <TouchActionButton
+            label="Sprint"
+            caption="Sprint"
+            icon={Zap}
+            interactions={sprintHandlers}
+          />
+          <TouchActionButton
+            label="Jump"
+            caption="Jump"
+            icon={ChevronsUp}
+            interactions={jumpHandlers}
+            large
+          />
         </div>
       </div>
     </>

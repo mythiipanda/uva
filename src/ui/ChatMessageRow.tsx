@@ -6,6 +6,7 @@ function timeLabel(at: number) {
 }
 
 export function ChatMessageRow({ entry }: { entry: ChatEntry }) {
+  const at = new Date(entry.at);
   return (
     <p
       className={cn(
@@ -26,9 +27,12 @@ export function ChatMessageRow({ entry }: { entry: ChatEntry }) {
       <span className={entry.self ? "text-foreground" : "text-foreground/90"}>
         {entry.text}
       </span>
-      <span className="ml-1.5 text-xs text-muted-foreground/70">
+      <time
+        dateTime={at.toISOString()}
+        className="ml-1.5 whitespace-nowrap text-xs tabular-nums text-muted-foreground/65"
+      >
         {timeLabel(entry.at)}
-      </span>
+      </time>
     </p>
   );
 }

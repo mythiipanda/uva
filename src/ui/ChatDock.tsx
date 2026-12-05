@@ -8,11 +8,11 @@ import {
   X,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useRef, useState } from "react";
-import { BloomMenu } from "@/components/motion/bloom-menu";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/motion/button";
 import { usePrefersReducedMotion } from "@/hooks/use-media";
 import { useInterface } from "@/lib/context";
+import { SPRING_PANEL } from "@/lib/ease";
 import type { EmoteKind } from "@/lib/interface";
 import { useInterfaceStore } from "@/lib/store";
 import {
@@ -31,7 +31,7 @@ const EMOTE_ITEMS = [
   { label: "Point", icon: CornerUpRight },
 ];
 
-/** Bottom-left chat surface: collapsed pill, open log, emotes, input. */
+/** Bottom-left chat surface: collapsed preview, open log, emotes, input. */
 export function ChatDock() {
   const { send } = useInterface();
   const phase = useInterfaceStore((s) => s.phase);
@@ -63,72 +63,72 @@ export function ChatDock() {
     }
   }, [chatLog.length, chatOpen, scrollBehavior]);
 
-  if (phase !== "game" || overlay === "pause") return null;
-
   const last = chatLog[chatLog.length - 1];
+  const preview = last ? `${last.system ? "" : `${last.name}: `}${last.text}` : "Quiet on the Lawn";
 
-  const submit = () => {
+  const submit = useCallback(() => {
     const text = draft.trim();
     if (!text) return;
+    const at = Date.now();
     send({ type: "chat", text });
-    appendChat({ id: `self-${Date.now()}`, name: displayName || "You", text, at: Date.now(), self: true });
+    appendChat({ id: `self-${at}`, name: displayName || "You", text, at, self: true });
     setDraft("");
-  };
+  }, [appendChat, displayName, draft, send]);
 
-  const emote = (label: string) => {
-    const kind = label.toLowerCase() as EmoteKind;
-    send({ type: "emote", emote: kind });
-    appendChat({
-      id: `emote-${Date.now()}`,
-      name: displayName || "You",
-      text: `*${label.toLowerCase()}s*`,
-      at: Date.now(),
-      self: true,
-    });
-  };
+  const emote = useCallback(
+    (label: string) => {
+      const kind = label.toLowerCase() as EmoteKind;
+      const at = Date.now();
+      send({ type: "emote", emote: kind });
+      appendChat({
+        id: `emote-${at}`,
+        name: displayName || "You",
+        text: `*${label.toLowerCase()}s*`,
+        at,
+        self: true,
+      });
+    },
+    [appendChat, displayName, send],
+  );
+
+  if (phase !== "game" || overlay === "pause") return null;
 
   return (
-    <div className="safe-pl safe-pb pointer-events-auto absolute bottom-36 left-3 z-20 sm:bottom-4 sm:left-4">
+    <div className="pointer-events-auto absolute bottom-[calc(9rem+env(safe-area-inset-bottom,0px))] left-[calc(0.75rem+env(safe-area-inset-left,0px))] z-20 sm:bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] sm:left-[calc(1rem+env(safe-area-inset-left,0px))]">
       <AnimatePresence mode="wait">
         {chatOpen ? (
-          <motion.div
+          <motion.section
             key="open"
-            initial={{ opacity: 0, y: 14, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 8, scale: 0.98 }}
-            transition={{ type: "spring", stiffness: 380, damping: 32 }}
-            className="plaque flex w-[min(21rem,calc(100vw-6rem))] flex-col rounded-panel"
+            aria-label="Grounds chat"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 6 }}
+            transition={SPRING_PANEL}
+            className="plaque flex w-[min(20rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-panel"
           >
-            <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-3 px-3 pb-1 pt-2.5">
               <p className="text-sm font-semibold text-foreground">Grounds chat</p>
-              <div className="flex items-center gap-1.5">
-                <BloomMenu
-                  items={EMOTE_ITEMS}
-                  onSelect={emote}
-                  labels={{ create: "Emotes" }}
-                  className="[&_button]:h-8 [&_button]:px-3 [&_button]:text-xs"
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setChatOpen(false)}
-                  aria-label="Close chat"
-                  className="h-10 w-10"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                </Button>
-              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() => setChatOpen(false)}
+                aria-label="Close chat"
+                className="h-10 w-10"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
             </div>
 
             <div
               ref={logRef}
-              className="scroll-gutter max-h-44 min-h-20 space-y-1.5 overflow-x-hidden px-3.5 py-3"
+              className="scroll-gutter max-h-48 min-h-24 space-y-2 overflow-x-hidden px-3 py-2"
               aria-live="polite"
               aria-label="Chat messages"
             >
               {chatLog.length === 0 ? (
-                <p className="text-xs italic text-muted-foreground/60">
+                <p className="flex items-center gap-2 py-2 text-xs italic text-muted-foreground/75">
+                  <span className="h-1.5 w-1.5 rotate-45 bg-primary/70" aria-hidden="true" />
                   Quiet on the Lawn. Say hello.
                 </p>
               ) : (
@@ -136,8 +136,25 @@ export function ChatDock() {
               )}
             </div>
 
+            <div className="grid grid-cols-4 border-t border-border/60" role="group" aria-label="Emotes">
+              {EMOTE_ITEMS.map(({ label, icon: Icon }) => (
+                <Button
+                  key={label}
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => emote(label)}
+                  aria-label={`${label} emote`}
+                  className="h-9 rounded-none px-1 text-xs font-medium"
+                >
+                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                  {label}
+                </Button>
+              ))}
+            </div>
+
             <form
-              className="flex items-center gap-2 border-t border-border/60 p-2.5"
+              className="flex items-center gap-2 p-2.5"
               onSubmit={(e) => {
                 e.preventDefault();
                 submit();
@@ -157,10 +174,14 @@ export function ChatDock() {
                 enterKeyHint="send"
                 autoCapitalize="sentences"
                 autoComplete="off"
-                placeholder="Say something…"
+                placeholder="Message the Grounds…"
                 aria-label="Chat message"
+                aria-describedby="chat-input-hint"
                 className="min-w-0 flex-1"
               />
+              <span id="chat-input-hint" className="sr-only">
+                Enter sends the message. Escape closes chat.
+              </span>
               <Button
                 type="submit"
                 size="icon"
@@ -171,7 +192,7 @@ export function ChatDock() {
                 <Send className="h-4 w-4" aria-hidden="true" />
               </Button>
             </form>
-          </motion.div>
+          </motion.section>
         ) : (
           <Button
             key="closed"
@@ -180,19 +201,23 @@ export function ChatDock() {
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 6 }}
+            transition={SPRING_PANEL}
             onClick={() => setChatOpen(true)}
             aria-label={chatOpenLabel(chatUnread)}
-            className="plaque hover-lift h-11 max-w-[16rem] justify-start gap-2.5 rounded-hud px-4"
+            className="plaque hover-lift h-11 w-11 rounded-hud p-0 text-left sm:h-12 sm:w-auto sm:max-w-64 sm:justify-start sm:gap-3 sm:px-3"
           >
-            <MessageCircle className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-            <span className="truncate text-xs text-muted-foreground">
-              {last ? `${last.system ? "" : `${last.name}: `}${last.text}` : "Chat"}
+            <span className="relative grid h-8 w-8 shrink-0 place-items-center rounded-hud text-primary">
+              <MessageCircle className="h-4 w-4" aria-hidden="true" />
+              {chatUnread > 0 ? (
+                <span className="absolute -right-1.5 -top-1.5 grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-xs font-bold leading-none text-primary-foreground">
+                  {formatChatUnreadCount(chatUnread)}
+                </span>
+              ) : null}
             </span>
-            {chatUnread > 0 ? (
-              <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-primary px-1 text-xs font-black text-primary-foreground">
-                {formatChatUnreadCount(chatUnread)}
-              </span>
-            ) : null}
+            <span className="hidden min-w-0 sm:block">
+              <span className="block text-xs font-semibold leading-4 text-foreground">Grounds chat</span>
+              <span className="block max-w-40 truncate text-xs leading-4 text-muted-foreground">{preview}</span>
+            </span>
           </Button>
         )}
       </AnimatePresence>
