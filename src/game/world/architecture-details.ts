@@ -29,6 +29,121 @@ export interface ArchitectureDetailSummary {
   floorCourses: number;
   courtyardWindows: number;
   wallPilasters: number;
+  selectiveDepth?: SelectiveDepthPlan;
+}
+
+export type SelectiveDepthOpeningKind = "punched" | "storefront" | "entrance";
+
+export interface SelectiveDepthOpeningMetadata {
+  buildingId: string;
+  edgeIndex: number;
+  key: string;
+  kind: SelectiveDepthOpeningKind;
+  confidence: ResolvedFacade["confidence"];
+  alongMeters: number;
+  widthMeters: number;
+  y0Meters: number;
+  y1Meters: number;
+  exteriorFinishPlaneMeters: 0;
+  glassPlaneMeters: number;
+  signedRevealDepthMeters: number;
+  jambTriangles: number;
+  headTriangles: number;
+  sillTriangles: number;
+  returnTriangles: number;
+  glassTriangles: number;
+  wallSubdivisionMode: "scanline-rectangular-subtraction";
+  finishFrameMode: "none-wall-subdivided";
+  shaderReconciliationMode: "edge-v-channel-procedural-opening-suppression";
+}
+
+export interface SelectiveDepthPlan {
+  contractVersion: "ordinary-fabric-selective-depth-v1";
+  buildingId: string;
+  edgeIndex: number;
+  edgeEndpoints: readonly [Vec2, Vec2];
+  edgeLengthMeters: number;
+  confidence: ResolvedFacade["confidence"];
+  wallSubdivisionMode: "scanline-rectangular-subtraction";
+  finishFrameMode: "none-wall-subdivided";
+  shaderReconciliationMode: "edge-v-channel-procedural-opening-suppression";
+  openings: SelectiveDepthOpeningMetadata[];
+  baselineWallTriangles: number;
+  wallTriangles: number;
+  wallTriangleDelta: number;
+  openingSolidTriangles: number;
+  openingGlazingTriangles: number;
+  entranceKey: string | null;
+}
+
+export interface SelectiveDepthWallRectangle {
+  u0: number;
+  u1: number;
+  y0: number;
+  y1: number;
+}
+
+export const ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS = Object.freeze([
+  "w254297284",
+  "w254297282",
+  "w254297283",
+  "w254297285",
+] as const);
+
+const ORDINARY_FABRIC_DEPTH_COHORT = new Set<string>(ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS);
+
+export function computeSelectiveDepthWallRectangles(
+  edgeLength: number,
+  wallY0: number,
+  wallY1: number,
+  openings: readonly Pick<SelectiveDepthOpeningMetadata, "alongMeters" | "widthMeters" | "y0Meters" | "y1Meters">[],
+): SelectiveDepthWallRectangle[] {
+  const half = edgeLength / 2;
+  const bounded = openings
+    .map((opening) => ({
+      x0: Math.max(-half, opening.alongMeters - opening.widthMeters / 2),
+      x1: Math.min(half, opening.alongMeters + opening.widthMeters / 2),
+      y0: Math.max(wallY0, opening.y0Meters),
+      y1: Math.min(wallY1, opening.y1Meters),
+    }))
+    .filter((opening) => opening.x1 - opening.x0 > 1e-5 && opening.y1 - opening.y0 > 1e-5)
+    .sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0 || a.y1 - b.y1 || a.x1 - b.x1);
+  const yCuts = [...new Set([wallY0, wallY1, ...bounded.flatMap((opening) => [opening.y0, opening.y1])])]
+    .filter((y) => y >= wallY0 - 1e-6 && y <= wallY1 + 1e-6)
+    .sort((a, b) => a - b);
+  const rectangles: SelectiveDepthWallRectangle[] = [];
+
+  for (let bandIndex = 0; bandIndex + 1 < yCuts.length; bandIndex += 1) {
+    const bandY0 = yCuts[bandIndex]!;
+    const bandY1 = yCuts[bandIndex + 1]!;
+    if (bandY1 - bandY0 < 1e-5) continue;
+    const midY = (bandY0 + bandY1) / 2;
+    const active = bounded
+      .filter((opening) => opening.y0 < midY && opening.y1 > midY)
+      .map((opening) => ({ x0: opening.x0, x1: opening.x1 }))
+      .sort((a, b) => a.x0 - b.x0 || a.x1 - b.x1);
+    const merged: Array<{ x0: number; x1: number }> = [];
+    for (const interval of active) {
+      const last = merged[merged.length - 1];
+      if (last && interval.x0 <= last.x1 + 1e-5) {
+        last.x1 = Math.max(last.x1, interval.x1);
+      } else {
+        merged.push({ ...interval });
+      }
+    }
+
+    let cursor = -half;
+    for (const interval of merged) {
+      if (interval.x0 - cursor > 1e-5) {
+        rectangles.push({ u0: cursor, u1: interval.x0, y0: bandY0, y1: bandY1 });
+      }
+      cursor = Math.max(cursor, interval.x1);
+    }
+    if (half - cursor > 1e-5) {
+      rectangles.push({ u0: cursor, u1: half, y0: bandY0, y1: bandY1 });
+    }
+  }
+  return rectangles;
 }
 
 interface FacadeEdge {
@@ -640,8 +755,9 @@ function pushBaseAndFloorCourses(
   style: ArchitectureDetailStyle,
   primary: FacadeEdge | undefined,
   facade?: ResolvedFacade,
+  omitEdgeIndex?: number,
 ): { baseCourses: number; floorCourses: number } {
-  const detailEdges = orderedDetailEdges(edges, style, primary);
+  const detailEdges = orderedDetailEdges(edges, style, primary).filter((edge) => edge.index !== omitEdgeIndex);
   if (detailEdges.length === 0) return { baseCourses: 0, floorCourses: 0 };
 
   const masonry = building.material === "brick" || building.kind === "landmark";
@@ -726,6 +842,263 @@ function windowBudget(style: ArchitectureDetailStyle, area: number, facade?: Res
 function glassHex(rng: () => number): { hex: number; tint: number } {
   const hex = GLASS_PALETTE[Math.floor(rng() * GLASS_PALETTE.length)]!;
   return { hex, tint: 0.9 + rng() * 0.22 };
+}
+
+function selectiveDepthTargets(facade: ResolvedFacade): { punched: number; storefront: number; entrance: number } {
+  if (facade.confidence === "explicit" || facade.confidence === "manual") {
+    return { punched: 0.16, storefront: 0.3, entrance: 0.48 };
+  }
+  if (facade.confidence === "inferred") {
+    return { punched: 0.12, storefront: 0.22, entrance: 0.34 };
+  }
+  return { punched: 0.12, storefront: 0.2, entrance: 0.25 };
+}
+
+function selectiveOpeningMetadata(
+  building: WorldBuilding,
+  edge: FacadeEdge,
+  facade: ResolvedFacade,
+  key: string,
+  kind: SelectiveDepthOpeningKind,
+  along: number,
+  width: number,
+  y0: number,
+  y1: number,
+  depth: number,
+): SelectiveDepthOpeningMetadata {
+  return {
+    buildingId: building.id,
+    edgeIndex: edge.index,
+    key,
+    kind,
+    confidence: facade.confidence,
+    alongMeters: Number(along.toFixed(5)),
+    widthMeters: Number(width.toFixed(5)),
+    y0Meters: Number(y0.toFixed(5)),
+    y1Meters: Number(y1.toFixed(5)),
+    exteriorFinishPlaneMeters: 0,
+    glassPlaneMeters: Number((-depth).toFixed(5)),
+    signedRevealDepthMeters: Number(depth.toFixed(5)),
+    jambTriangles: 4,
+    headTriangles: 2,
+    sillTriangles: 2,
+    returnTriangles: 8,
+    glassTriangles: 2,
+    wallSubdivisionMode: "scanline-rectangular-subtraction",
+    finishFrameMode: "none-wall-subdivided",
+    shaderReconciliationMode: "edge-v-channel-procedural-opening-suppression",
+  };
+}
+
+export function planSelectiveDepthFacade(
+  building: WorldBuilding,
+  ring: readonly Vec2[],
+  height: number,
+  frontEdgeIndex?: number,
+): SelectiveDepthPlan | null {
+  if (!ORDINARY_FABRIC_DEPTH_COHORT.has(building.id) || !building.architecture || frontEdgeIndex === undefined) return null;
+  const facade = resolveFacade(building);
+  if (facade.typology !== "corner-storefront" || facade.opening !== "storefront" || facade.confidence === "fallback") return null;
+  if (height < 5.4) return null;
+  const edges = collectFacadeEdges(ring);
+  const edge = edges.find((candidate) => candidate.index === frontEdgeIndex);
+  if (!edge || edge.length < 8) return null;
+
+  const style: ArchitectureDetailStyle = "classical";
+  const depths = selectiveDepthTargets(facade);
+  const openings: SelectiveDepthOpeningMetadata[] = [];
+  const keyPrefix = `${building.id}:e${edge.index}`;
+
+  const groundInset = Math.min(0.62, edge.length * 0.08);
+  const groundUsable = edge.length - groundInset * 2;
+  const groundBays = clamp(Math.floor(groundUsable / Math.max(2.7, facade.bayPitch)), 1, 8);
+  const groundSpacing = groundUsable / groundBays;
+  const groundFirst = -((groundBays - 1) * groundSpacing) / 2;
+  const groundTop = clamp(Math.min(3.28, facade.floorPitch, height * 0.54), 2.65, 3.35);
+  const scaleY = groundTop / 3.28;
+  const entryBay = Math.floor(groundBays / 2);
+  const entranceSupported = facade.entrance === "storefront" || facade.entrance === "recessed";
+  let entranceKey: string | null = null;
+
+  for (let bay = 0; bay < groundBays; bay += 1) {
+    const along = groundFirst + bay * groundSpacing;
+    const bayWidth = clamp(groundSpacing * 0.78, 1.85, 3.05);
+    const width = bayWidth * 0.9;
+    const isEntry = entranceSupported && bay === entryBay;
+    const key = `${keyPrefix}:${isEntry ? "entrance" : "storefront"}-bay-${bay}`;
+    openings.push(selectiveOpeningMetadata(
+      building,
+      edge,
+      facade,
+      key,
+      isEntry ? "entrance" : "storefront",
+      along,
+      width,
+      isEntry ? 0.08 * scaleY : 0.66 * scaleY,
+      2.7 * scaleY,
+      isEntry ? depths.entrance : depths.storefront,
+    ));
+    if (isEntry) entranceKey = key;
+  }
+
+  const spec = windowSpec(style, facade);
+  const floors = floorCountFor(building, height, style, facade);
+  const floorPitch = floorPitchFor(building, height, style, facade);
+  const upperInset = Math.min(1.25, edge.length * 0.17);
+  const upperUsable = edge.length - upperInset * 2;
+  const upperBays = clamp(Math.floor((upperUsable - spec.width) / spec.spacing) + 1, 1, spec.maxPerEdge);
+  const upperFirst = -((upperBays - 1) * spec.spacing) / 2;
+  const area = Math.abs(signedArea(ring));
+  const upperAllowance = Math.max(1, Math.ceil(windowBudget(style, area, facade) * 0.55));
+  let upperPlaced = 0;
+  for (const bay of centeredBayOrder(upperBays)) {
+    for (let floor = 1; floor < floors && upperPlaced < upperAllowance; floor += 1) {
+      let centerY = 1.76 + floor * floorPitch + 0.16;
+      centerY = Math.min(centerY, height - 0.76 - spec.height / 2);
+      if (centerY - spec.height / 2 < 0.82) continue;
+      const along = upperFirst + bay * spec.spacing;
+      openings.push(selectiveOpeningMetadata(
+        building,
+        edge,
+        facade,
+        `${keyPrefix}:punched-f${floor}-bay-${bay}`,
+        "punched",
+        along,
+        spec.width,
+        centerY - spec.height / 2,
+        centerY + spec.height / 2,
+        depths.punched,
+      ));
+      upperPlaced += 1;
+    }
+    if (upperPlaced >= upperAllowance) break;
+  }
+
+  openings.sort((a, b) => a.y0Meters - b.y0Meters || a.alongMeters - b.alongMeters || a.key.localeCompare(b.key));
+  const rectangles = computeSelectiveDepthWallRectangles(edge.length, 0, height, openings);
+  const wallTriangles = rectangles.length * 2;
+  return {
+    contractVersion: "ordinary-fabric-selective-depth-v1",
+    buildingId: building.id,
+    edgeIndex: edge.index,
+    edgeEndpoints: [[edge.ax, edge.az], [edge.bx, edge.bz]],
+    edgeLengthMeters: Number(edge.length.toFixed(5)),
+    confidence: facade.confidence,
+    wallSubdivisionMode: "scanline-rectangular-subtraction",
+    finishFrameMode: "none-wall-subdivided",
+    shaderReconciliationMode: "edge-v-channel-procedural-opening-suppression",
+    openings,
+    baselineWallTriangles: 2,
+    wallTriangles,
+    wallTriangleDelta: wallTriangles - 2,
+    openingSolidTriangles: openings.length * 8,
+    openingGlazingTriangles: openings.length * 2,
+    entranceKey,
+  };
+}
+
+function pushSelectiveDepthOpening(
+  solid: GeometrySink,
+  glazing: GeometrySink,
+  edge: FacadeEdge,
+  opening: SelectiveDepthOpeningMetadata,
+): void {
+  const width = opening.widthMeters;
+  const left = opening.alongMeters - width / 2;
+  const right = opening.alongMeters + width / 2;
+  const y0 = opening.y0Meters;
+  const y1 = opening.y1Meters;
+  const outer = opening.exteriorFinishPlaneMeters;
+  const inner = opening.glassPlaneMeters;
+  const depthTint = opening.kind === "punched" ? 0.78 : opening.kind === "entrance" ? 0.68 : 0.72;
+  const returnHex = opening.kind === "punched" ? WINDOW_REVEAL : 0x252d31;
+
+  const li0 = facadePoint3(edge, left, inner, y0);
+  const lo0 = facadePoint3(edge, left, outer, y0);
+  const lo1 = facadePoint3(edge, left, outer, y1);
+  const li1 = facadePoint3(edge, left, inner, y1);
+  pushQuadFacing(
+    solid,
+    li0[0], li0[1], li0[2],
+    lo0[0], lo0[1], lo0[2],
+    lo1[0], lo1[1], lo1[2],
+    li1[0], li1[1], li1[2],
+    edge.ux, 0, edge.uz,
+    returnHex,
+    depthTint,
+  );
+
+  const ri0 = facadePoint3(edge, right, inner, y0);
+  const ro0 = facadePoint3(edge, right, outer, y0);
+  const ro1 = facadePoint3(edge, right, outer, y1);
+  const ri1 = facadePoint3(edge, right, inner, y1);
+  pushQuadFacing(
+    solid,
+    ri0[0], ri0[1], ri0[2],
+    ri1[0], ri1[1], ri1[2],
+    ro1[0], ro1[1], ro1[2],
+    ro0[0], ro0[1], ro0[2],
+    -edge.ux, 0, -edge.uz,
+    returnHex,
+    depthTint * 0.94,
+  );
+
+  const hli = facadePoint3(edge, left, inner, y1);
+  const hri = facadePoint3(edge, right, inner, y1);
+  const hro = facadePoint3(edge, right, outer, y1);
+  const hlo = facadePoint3(edge, left, outer, y1);
+  pushQuadFacing(
+    solid,
+    hli[0], hli[1], hli[2],
+    hri[0], hri[1], hri[2],
+    hro[0], hro[1], hro[2],
+    hlo[0], hlo[1], hlo[2],
+    0, -1, 0,
+    returnHex,
+    depthTint * 0.82,
+  );
+
+  const sli = facadePoint3(edge, left, inner, y0);
+  const slo = facadePoint3(edge, left, outer, y0);
+  const sro = facadePoint3(edge, right, outer, y0);
+  const sri = facadePoint3(edge, right, inner, y0);
+  pushQuadFacing(
+    solid,
+    sli[0], sli[1], sli[2],
+    slo[0], slo[1], slo[2],
+    sro[0], sro[1], sro[2],
+    sri[0], sri[1], sri[2],
+    0, 1, 0,
+    returnHex,
+    depthTint * 0.9,
+  );
+
+  const rng = mulberry32(hashString(`${opening.key}:glass`));
+  const glass = glassHex(rng);
+  pushFacadePanel(
+    glazing,
+    edge,
+    opening.alongMeters,
+    (y0 + y1) / 2,
+    width,
+    y1 - y0,
+    inner,
+    glass.hex,
+    glass.tint * (opening.kind === "punched" ? 0.92 : opening.kind === "entrance" ? 0.58 : 0.68),
+  );
+}
+
+function pushSelectiveDepthOpenings(
+  solid: GeometrySink,
+  glazing: GeometrySink,
+  edges: readonly FacadeEdge[],
+  plan: SelectiveDepthPlan,
+): void {
+  const edge = edges.find((candidate) => candidate.index === plan.edgeIndex);
+  if (!edge) return;
+  for (const opening of plan.openings) {
+    pushSelectiveDepthOpening(solid, glazing, edge, opening);
+  }
 }
 
 function pushWindow(
@@ -1138,6 +1511,7 @@ function pushWindows(
   budgetOverride?: number,
   facade?: ResolvedFacade,
   secondaryEntrance?: { edgeIndex: number; along: number; width: number } | null,
+  skipEdgeIndex?: number,
 ): number {
   const spec = windowSpec(style, facade);
   const floors = floorCountFor(building, height, style, facade);
@@ -1156,7 +1530,7 @@ function pushWindows(
   }
 
   const orderedEdges = edges
-    .filter((edge) => layouts.has(edge.index))
+    .filter((edge) => layouts.has(edge.index) && edge.index !== skipEdgeIndex)
     .sort((a, b) => {
       const aPrimary = primary && a.index === primary.index ? 0 : 1;
       const bPrimary = primary && b.index === primary.index ? 0 : 1;
@@ -1546,14 +1920,29 @@ export function pushBuildingArchitecture(
   const primary = preferred ?? longest;
   summary.frontEdgeIndex = primary?.index ?? null;
 
-  const courses = pushBaseAndFloorCourses(solid, building, edges, height, style, primary, detailFacade);
+  const selectiveDepthPlan = options.frontEdgeIndex === undefined
+    ? null
+    : planSelectiveDepthFacade(building, ring, height, options.frontEdgeIndex);
+  if (selectiveDepthPlan) summary.selectiveDepth = selectiveDepthPlan;
+  const selectiveEdgeIndex = selectiveDepthPlan?.edgeIndex;
+
+  const courses = pushBaseAndFloorCourses(solid, building, edges, height, style, primary, detailFacade, selectiveEdgeIndex);
   summary.baseCourses += courses.baseCourses;
   summary.floorCourses += courses.floorCourses;
+  if (selectiveDepthPlan && selectiveDepthPlan.edgeIndex === primary?.index) {
+    pushSelectiveDepthOpenings(solid, glazing, edges, selectiveDepthPlan);
+  }
 
   let entrance: { along: number; width: number } | null = null;
   const isStorefront = detailFacade?.typology === "corner-storefront";
   const isParking = detailFacade?.typology === "parking";
-  if (!options.skipEntrance && primary && primary.length > 5.2 && isStorefront) {
+  if (!options.skipEntrance && primary && primary.length > 5.2 && isStorefront && selectiveDepthPlan?.edgeIndex === primary.index) {
+    const entryOpening = selectiveDepthPlan.openings.find((opening) => opening.kind === "entrance");
+    entrance = entryOpening
+      ? { along: entryOpening.alongMeters, width: entryOpening.widthMeters }
+      : { along: 0, width: 1.2 };
+    summary.entrances = entryOpening ? 1 : 0;
+  } else if (!options.skipEntrance && primary && primary.length > 5.2 && isStorefront) {
     entrance = pushStorefrontGroundFloor(solid, glazing, primary, facade, building, height, rng);
     summary.entrances = 1;
   } else if (!options.skipEntrance && primary && primary.length > 5.2 && !isParking && building.kind !== "parking") {
@@ -1587,9 +1976,30 @@ export function pushBuildingArchitecture(
     secondaryEntrance,
   );
 
+  const selectiveUpperWindows = selectiveDepthPlan && selectiveDepthPlan.edgeIndex === primary?.index
+    ? selectiveDepthPlan.openings.filter((opening) => opening.kind === "punched").length
+    : 0;
+  const remainingWindowBudget = selectiveDepthPlan && detailFacade
+    ? Math.max(0, windowBudget(style, area, detailFacade) - selectiveUpperWindows)
+    : undefined;
   summary.windows = isParking
     ? pushParkingDeckOpenings(solid, building, edges, height, style, facade, primary)
-    : pushWindows(solid, glazing, building, edges, height, style, area, primary, entrance, rng, undefined, detailFacade, secondaryEntrance);
+    : selectiveUpperWindows + pushWindows(
+      solid,
+      glazing,
+      building,
+      edges,
+      height,
+      style,
+      area,
+      primary,
+      entrance,
+      rng,
+      remainingWindowBudget,
+      detailFacade,
+      secondaryEntrance,
+      selectiveDepthPlan?.edgeIndex,
+    );
   if (!isParking && options.holes && options.holes.length > 0) {
     const courtyard = pushCourtyardArchitecture(solid, glazing, building, options.holes, height, style, options.skipRoofline ?? false, rng, detailFacade);
     summary.courtyardWindows = courtyard.windows;

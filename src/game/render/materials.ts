@@ -146,6 +146,7 @@ vec3 uvaInputColor = vec3(1.0);
 #endif
 float uvaFacadeLane = 0.0;
 vec2 uvaFacadeUv = vec2(0.0);
+float uvaGeometricOpeningOwner = 0.0;
 float uvaSurfaceMicroRelief = 0.0;
 float uvaSurfaceGrazingSheen = 0.0;
 float uvaOpeningIndex = 0.0;
@@ -159,6 +160,8 @@ float uvaSeedUnit = 0.5;
 if (uvaInputColor.r < -0.5) {
   uvaFacadeLane = 1.0;
   uvaFacadeUv = uvaInputColor.gb;
+  uvaGeometricOpeningOwner = step(512.0, uvaFacadeUv.y);
+  uvaFacadeUv.y -= uvaGeometricOpeningOwner * 1024.0;
   float uvaMeta = -uvaInputColor.r - 1.0;
   uvaOpeningIndex = uvaMetaField(uvaMeta, 8.0);
   uvaMaterialIndex = uvaMetaField(uvaMeta, 8.0);
@@ -295,6 +298,7 @@ if (uvaSurfaceDetail > 0.001) {
     float uvaBayPitch = 2.45 + uvaBayQ * 0.42;
     float uvaHeightTop = max(uvaHeightQ * 0.5, 2.0);
     float uvaEvidenceScale = uvaConfidenceIndex < 1.5 ? 1.0 : (uvaConfidenceIndex < 2.5 ? 0.62 : 0.18);
+    float uvaShaderOpeningScale = uvaEvidenceScale * (1.0 - uvaGeometricOpeningOwner);
     float uvaVerticalMask = smoothstep(0.72, 1.05, uvaFacadeUv.y) * (1.0 - smoothstep(uvaHeightTop - 0.52, uvaHeightTop - 0.08, uvaFacadeUv.y));
     float uvaFacadeY = max(uvaFacadeUv.y, 0.0);
     float uvaFloorDistance = abs(fract(uvaFacadeY / uvaFloorPitch + 0.5) - 0.5) * uvaFloorPitch;
@@ -360,20 +364,20 @@ if (uvaSurfaceDetail > 0.001) {
     float uvaWindowCore = uvaXCore * uvaYCore * uvaVerticalMask;
     float uvaWindowFrame = clamp(uvaWindowOuter - uvaWindowCore, 0.0, 1.0);
     float uvaOpeningActive = step(0.001, uvaOpeningFill);
-    float uvaWindowFill = uvaWindowCore * uvaOpeningFill * uvaEvidenceScale * uvaMidDetailFade;
+    float uvaWindowFill = uvaWindowCore * uvaOpeningFill * uvaShaderOpeningScale * uvaMidDetailFade;
     uvaDetailColor = mix(uvaDetailColor, vec3(0.018, 0.05, 0.072), clamp(uvaWindowFill, 0.0, 0.48));
     float uvaBayIndex = floor(uvaFacadeUv.x / uvaBayPitch + 0.5);
     float uvaFacadeLitRandom = uvaHash12(vec2(uvaBayIndex + uvaSeedUnit * 19.0, uvaFloorIndex * 7.0 + uvaSeedUnit * 31.0));
     float uvaFacadeLitBrightness = uvaHash12(vec2(uvaFloorIndex * 11.0 + uvaSeedUnit * 13.0, uvaBayIndex * 3.0 + uvaSeedUnit * 23.0));
-    float uvaFacadeLitWindow = step(0.74, uvaFacadeLitRandom) * uvaWindowCore * uvaOpeningActive * uvaEvidenceScale * uvaMidDetailFade * uvaWarmLightAmount * uvaSurfaceDetail;
+    float uvaFacadeLitWindow = step(0.74, uvaFacadeLitRandom) * uvaWindowCore * uvaOpeningActive * uvaShaderOpeningScale * uvaMidDetailFade * uvaWarmLightAmount * uvaSurfaceDetail;
     totalEmissiveRadiance += vec3(0.62, 0.22, 0.035) * (0.45 + uvaFacadeLitBrightness * 0.55) * uvaFacadeLitWindow * 0.55;
-    uvaDetailColor *= 1.0 - uvaWindowFrame * uvaOpeningFrame * uvaEvidenceScale * uvaMidDetailFade;
+    uvaDetailColor *= 1.0 - uvaWindowFrame * uvaOpeningFrame * uvaShaderOpeningScale * uvaMidDetailFade;
 
     float uvaLintelHorizontal = 1.0 - smoothstep(uvaOpeningWidth * 0.5 + 0.02, uvaOpeningWidth * 0.5 + 0.16, abs(uvaXInBay));
     float uvaLintel = (1.0 - smoothstep(0.025, 0.085, abs(uvaYFromCenter - uvaOpeningHeight * 0.5 - 0.1))) * uvaLintelHorizontal;
     float uvaSill = (1.0 - smoothstep(0.025, 0.085, abs(uvaYFromCenter + uvaOpeningHeight * 0.5 + 0.1))) * uvaLintelHorizontal;
-    uvaDetailColor *= 1.0 - uvaLintel * 0.1 * uvaOpeningActive * uvaEvidenceScale * uvaNearDetailFade;
-    uvaDetailColor *= 1.0 + uvaSill * 0.035 * uvaOpeningActive * uvaEvidenceScale * uvaNearDetailFade;
+    uvaDetailColor *= 1.0 - uvaLintel * 0.1 * uvaOpeningActive * uvaShaderOpeningScale * uvaNearDetailFade;
+    uvaDetailColor *= 1.0 + uvaSill * 0.035 * uvaOpeningActive * uvaShaderOpeningScale * uvaNearDetailFade;
 
     float uvaMullion = 1.0 - smoothstep(0.018, 0.05, abs(uvaXInBay));
     if (uvaOpeningIndex > 1.5 && uvaOpeningIndex < 3.5) {
@@ -383,7 +387,7 @@ if (uvaSurfaceDetail > 0.001) {
     }
     float uvaTransom = 1.0 - smoothstep(0.018, 0.045, abs(uvaYFromCenter - uvaOpeningHeight * 0.18));
     float uvaWindowLines = max(uvaMullion, uvaTransom * 0.7) * uvaWindowCore;
-    uvaDetailColor *= 1.0 - uvaWindowLines * 0.13 * uvaOpeningActive * uvaEvidenceScale * uvaNearDetailFade;
+    uvaDetailColor *= 1.0 - uvaWindowLines * 0.13 * uvaOpeningActive * uvaShaderOpeningScale * uvaNearDetailFade;
 
     float uvaContact = (1.0 - smoothstep(0.02, 0.72, uvaFacadeUv.y)) * step(-0.25, uvaFacadeUv.y);
     float uvaPlinthCap = 1.0 - smoothstep(0.025, 0.07, abs(uvaFacadeUv.y - 0.72));

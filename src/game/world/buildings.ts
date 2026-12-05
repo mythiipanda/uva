@@ -4,7 +4,12 @@ import type { GeometrySink } from "../render/merge";
 import type { ChunkBuilder } from "./chunks";
 import { pushGableRoof, pushHipRoof, pushPolygonCap } from "./extrude";
 import { ensureCCW, hashString, outsetRing, polygonCentroid, simplifyRing } from "./geo";
-import { pushBuildingArchitecture } from "./architecture-details";
+import {
+  computeSelectiveDepthWallRectangles,
+  planSelectiveDepthFacade,
+  pushBuildingArchitecture,
+  type SelectiveDepthPlan,
+} from "./architecture-details";
 import { encodeFacadeShaderColorR, encodeFacadeShaderMeta, resolveFacade } from "./architecture/profiles";
 import type { FrontageIndex } from "./frontage";
 import { resolveBuildingHeight } from "./massing";
@@ -66,7 +71,11 @@ export function pushBuilding(
     hashString(`${building.id}:facade-shader`) & 3,
   );
 
-  pushExtrudedWallsEncoded(solid, simple, -pad.skirtDepth, h, facadeMeta);
+  const frontEdgeIndex = frontage?.chooseEdgeIndex(simple);
+  const selectiveDepthPlan = frontEdgeIndex === undefined
+    ? null
+    : planSelectiveDepthFacade({ ...building, height: h }, simple, h, frontEdgeIndex);
+  pushExtrudedWallsEncoded(solid, simple, -pad.skirtDepth, h, facadeMeta, 0, 1, selectiveDepthPlan);
   if (holes) {
     for (const hole of holes) {
       pushExtrudedWallsEncoded(solid, hole, -pad.skirtDepth, h, facadeMeta, 0, -1);
@@ -80,7 +89,6 @@ export function pushBuilding(
     pushPolygonCap(solid, simple, holes, h, building.roof === "flat" ? ROOF_SLATE : 0x2e3238);
   }
 
-  const frontEdgeIndex = frontage?.chooseEdgeIndex(simple);
   pushBuildingArchitecture(
     solid,
     glazing,
@@ -211,6 +219,8 @@ function pushEncodedWallTriangle(
   sink.triangleCount += 1;
 }
 
+const SELECTIVE_DEPTH_SHADER_V_OFFSET = 1024;
+
 function pushExtrudedWallsEncoded(
   sink: GeometrySink,
   ring: readonly (readonly number[])[],
@@ -219,6 +229,7 @@ function pushExtrudedWallsEncoded(
   meta: number,
   outset = 0,
   normalSign = 1,
+  selectiveDepth?: SelectiveDepthPlan | null,
 ): void {
   const metaR = encodeFacadeShaderColorR(meta);
   for (let i = 0; i < ring.length; i += 1) {
@@ -234,18 +245,37 @@ function pushExtrudedWallsEncoded(
     const az = a[1]! + nz * outset;
     const cx = c[0]! + nx * outset;
     const cz = c[1]! + nz * outset;
-    const u0 = -len / 2;
-    const u1 = len / 2;
-    const startBottom = { x: ax, y: y0, z: az, u: u0, v: y0 };
-    const startTop = { x: ax, y: y1, z: az, u: u0, v: y1 };
-    const endBottom = { x: cx, y: y0, z: cz, u: u1, v: y0 };
-    const endTop = { x: cx, y: y1, z: cz, u: u1, v: y1 };
-    if (normalSign === 1) {
-      pushEncodedWallTriangle(sink, metaR, nx, nz, startBottom, startTop, endTop);
-      pushEncodedWallTriangle(sink, metaR, nx, nz, startBottom, endTop, endBottom);
+    const ux = ex / len;
+    const uz = ez / len;
+    const centerX = (ax + cx) / 2;
+    const centerZ = (az + cz) / 2;
+    const pointAt = (u: number, y: number, suppressShader: boolean) => ({
+      x: centerX + ux * u,
+      y,
+      z: centerZ + uz * u,
+      u,
+      v: suppressShader ? y + SELECTIVE_DEPTH_SHADER_V_OFFSET : y,
+    });
+    const pushRect = (u0: number, u1: number, rectY0: number, rectY1: number, suppressShader: boolean) => {
+      const startBottom = pointAt(u0, rectY0, suppressShader);
+      const startTop = pointAt(u0, rectY1, suppressShader);
+      const endBottom = pointAt(u1, rectY0, suppressShader);
+      const endTop = pointAt(u1, rectY1, suppressShader);
+      if (normalSign === 1) {
+        pushEncodedWallTriangle(sink, metaR, nx, nz, startBottom, startTop, endTop);
+        pushEncodedWallTriangle(sink, metaR, nx, nz, startBottom, endTop, endBottom);
+      } else {
+        pushEncodedWallTriangle(sink, metaR, nx, nz, startBottom, endBottom, endTop);
+        pushEncodedWallTriangle(sink, metaR, nx, nz, startBottom, endTop, startTop);
+      }
+    };
+
+    if (normalSign === 1 && selectiveDepth?.edgeIndex === i) {
+      for (const rect of computeSelectiveDepthWallRectangles(len, y0, y1, selectiveDepth.openings)) {
+        pushRect(rect.u0, rect.u1, rect.y0, rect.y1, true);
+      }
     } else {
-      pushEncodedWallTriangle(sink, metaR, nx, nz, startBottom, endBottom, endTop);
-      pushEncodedWallTriangle(sink, metaR, nx, nz, startBottom, endTop, startTop);
+      pushRect(-len / 2, len / 2, y0, y1, false);
     }
   }
 }
