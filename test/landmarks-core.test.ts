@@ -6,7 +6,8 @@ import { createWorldMaterials } from "../src/game/render/materials";
 import { colorRGB } from "../src/game/render/merge";
 import { buildLandmarks } from "../src/game/world/landmarks";
 import { wallIsCentralSerpentine } from "../src/game/world/landmarks/lawn";
-import { axisCoords, lawnAxis, type LawnAxis } from "../src/game/world/lawn";
+import { buildPavilionLandmark, PAVILION_FRONT_CONFIGS } from "../src/game/world/landmarks/pavilion";
+import { axisCoords, lawnAxis, pavilionSpecs, type LawnAxis, type PavilionSpec } from "../src/game/world/lawn";
 import type { WorldSnapshot } from "../src/types/world";
 
 const world = worldJson as unknown as WorldSnapshot;
@@ -28,6 +29,30 @@ function meshCount(object: THREE.Object3D): number {
     if (child instanceof THREE.Mesh) count += 1;
   });
   return count;
+}
+
+// Triangle cost of commit 84bde1c's ten-pavilion group, measured with the same
+// non-indexed merged geometry accounting used below.
+const PAVILION_BASELINE_TRIANGLES = 11592;
+const PAVILION_TRIANGLE_INCREASE_BUDGET = 1200;
+
+function buildSinglePavilion(spec: PavilionSpec, axis: LawnAxis, materials: ReturnType<typeof createWorldMaterials>): THREE.Group {
+  const group = new THREE.Group();
+  buildPavilionLandmark(group, spec, materials, axis);
+  return group;
+}
+
+function geometryFingerprint(object: THREE.Object3D): string {
+  let hash = 2166136261;
+  object.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    const positions = child.geometry.getAttribute("position");
+    for (let index = 0; index < positions.count * 3; index += 1) {
+      const quantized = Math.round(positions.array[index]! * 100);
+      hash = Math.imul(hash ^ quantized, 16777619) >>> 0;
+    }
+  });
+  return hash.toString(16);
 }
 
 function colonnadeTiePanelTriangles(object: THREE.Object3D, axis: LawnAxis): number {
@@ -103,6 +128,60 @@ describe("photo-informed core landmarks", () => {
     expect(counts.lawn).toBeLessThan(15000);
     expect(counts.pavilions).toBeGreaterThan(5000);
     expect(counts.pavilions).toBeLessThan(18000);
+    materials.dispose();
+  });
+
+  it("documents and builds at least five materially distinct pavilion fronts within the triangle budget", () => {
+    const axis = lawnAxis(world);
+    expect(axis).toBeTruthy();
+    const specs = pavilionSpecs(world, axis!);
+    expect(specs).toHaveLength(10);
+
+    const configSignatures = specs.map((spec) => {
+      const config = PAVILION_FRONT_CONFIGS[spec.id];
+      expect(config, `${spec.id} front configuration`).toBeTruthy();
+      expect(config!.evidence.sources.length).toBeGreaterThan(0);
+      expect(config!.evidence.documented.length).toBeGreaterThanOrEqual(3);
+      expect(config!.evidence.inferred.length).toBeGreaterThanOrEqual(2);
+      return [
+        config!.composition,
+        config!.classicalOrder,
+        config!.columns,
+        config!.porticoDepth,
+        config!.columnSpacing,
+        config!.pediment,
+        config!.railing,
+        config!.roof,
+        config!.firstWindows,
+        config!.secondWindows,
+      ].join("|");
+    });
+    expect(new Set(configSignatures).size).toBeGreaterThanOrEqual(5);
+    expect(new Set(specs.map((spec) => PAVILION_FRONT_CONFIGS[spec.id]!.porticoDepth)).size).toBeGreaterThanOrEqual(4);
+    expect(new Set(specs.map((spec) => PAVILION_FRONT_CONFIGS[spec.id]!.columns))).toEqual(new Set([2, 4, 6]));
+
+    expect(PAVILION_FRONT_CONFIGS["pavilion-v"]).toMatchObject({ composition: "hexastyle", columns: 6, pediment: false, columnSpacing: "eustyle" });
+    expect(PAVILION_FRONT_CONFIGS["pavilion-vi"]).toMatchObject({ composition: "porch-pediment", columns: 6, pediment: true });
+    expect(PAVILION_FRONT_CONFIGS["pavilion-vii"]).toMatchObject({ composition: "arcade", columns: 6, pediment: true });
+    expect(PAVILION_FRONT_CONFIGS["pavilion-viii"]).toMatchObject({ composition: "in-antis", firstWindows: "compass", pediment: false });
+    expect(PAVILION_FRONT_CONFIGS["pavilion-ix"]).toMatchObject({ composition: "exedra", columns: 2, pediment: false });
+    expect(PAVILION_FRONT_CONFIGS["pavilion-x"]).toMatchObject({ roof: "attic-parapet", railing: "hanging-balcony" });
+
+    const materials = createWorldMaterials();
+    let totalTriangles = 0;
+    const fingerprints = new Set<string>();
+    const perPavilion: Record<string, number> = {};
+    for (const spec of specs) {
+      const pavilion = buildSinglePavilion(spec, axis!, materials);
+      const triangles = triangleCount(pavilion);
+      perPavilion[spec.id] = triangles;
+      totalTriangles += triangles;
+      fingerprints.add(geometryFingerprint(pavilion));
+    }
+
+    expect(fingerprints.size).toBe(specs.length);
+    expect(Math.max(...Object.values(perPavilion))).toBeLessThanOrEqual(1600);
+    expect(totalTriangles).toBeLessThanOrEqual(PAVILION_BASELINE_TRIANGLES + PAVILION_TRIANGLE_INCREASE_BUDGET);
     materials.dispose();
   });
 
