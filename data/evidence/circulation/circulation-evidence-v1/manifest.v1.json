@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "packId": "central-grounds-circulation-evidence-v1",
+  "generatedAt": "2026-12-05T00:39:26.449Z",
+  "bbox": {
+    "south": 38.027,
+    "west": -78.516,
+    "north": 38.043,
+    "east": -78.493
+  },
+  "upstream": {
+    "overpassEndpoints": [
+      "https://overpass.private.coffee/api/interpreter",
+      "https://overpass-api.de/api/interpreter",
+      "https://overpass.kumi.systems/api/interpreter",
+      "https://overpass.openstreetmap.fr/api/interpreter"
+    ],
+    "overpassQuery": "[out:json][timeout:90][bbox:38.027,-78.516,38.043,-78.493];\n(\n  way[\"highway\"];\n  node[\"barrier\"=\"kerb\"];\n  node[\"kerb\"];\n  node[\"highway\"=\"crossing\"];\n  node[\"crossing\"];\n  node[\"tactile_paving\"];\n  way[\"barrier\"=\"kerb\"];\n);\nout geom;\n",
+    "arcgisFeatureServer": "https://gisweb.charlottesville.org/arcgis/rest/services/Public/OpenData_1_UpdateAll/FeatureServer",
+    "cityLayers": {
+      "road-areas": 131,
+      "sidewalk-areas": 132,
+      "walkway-areas": 133,
+      "ada-crosswalks": 160,
+      "ada-curb-ramps": 161,
+      "ada-sidewalk-lines": 165
+    },
+    "osmTimestamp": "2026-12-04T23:40:56Z"
+  },
+  "inputSha256": {
+    "osm-circulation.json": "931507df870b57041322bb1ce4d6f81659d724057ca532a815f40574c89b6f0c",
+    "road-areas.geojson": "e2d0d2598723894fb2e598bb78494e975094fdb78c54279fea8ddc28281cb0b6",
+    "sidewalk-areas.geojson": "897bde4a7d9a408c1a5a500036014968da317d5267a3c80c974b96e1e6583c90",
+    "walkway-areas.geojson": "b54d19ea5eafac2e44d1898d31cd739d458dc06f35d8701fcc8edf804cff9f93",
+    "ada-crosswalks.geojson": "746323628eced8e9ca87a5788a3140f9fffd26d5a79b16d69c0a9aa2d7a2f843",
+    "ada-curb-ramps.geojson": "74b7707074cfa49f33af12f35506dfcba5e7228db745074130f3fe15cd176db8",
+    "ada-sidewalk-lines.geojson": "e1c6065d4f274c3d1e0a4bcd11ff60a324e677a9ac1ae8710aa25256dc7a60b3"
+  },
+  "artifactSha256": {
+    "circulation-evidence.v1.json": "f950d30da12a1bd4cf78eded9689dcad7690889598c692374f3f14a8d4511d6b",
+    "validation-report.v1.json": "264d259bee3a535c60643a78097d04b874d64fc46f24d3b4634e63d640ca3e63"
+  },
+  "generator": "scripts/acquire-circulation-evidence.ts",
+  "validation": {
+    "errors": [],
+    "acceptance": {
+      "roadWidthCoverageAtLeast95Percent": true,
+      "sidewalkCoverageAtLeast90Percent": true,
+      "allKerbNodesAccounted": true,
+      "sampleSpacingWithinTargets": true
+    }
+  }
+}

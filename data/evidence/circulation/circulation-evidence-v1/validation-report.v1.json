@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-05T00:39:26.449Z",
+  "packId": "central-grounds-circulation-evidence-v1",
+  "validationErrors": [],
+  "coverage": {
+    "centralRoadLengthMeters": 54831.334,
+    "centralRoadMeasuredOrDerivedLengthMeters": 54831.341,
+    "centralRoadMeasuredLengthMeters": 33484.428,
+    "centralRoadWidthCoverageFraction": 1,
+    "centralSidewalkLengthMeters": 62519.698,
+    "centralSidewalkMeasuredOrDerivedLengthMeters": 62519.698,
+    "centralSidewalkCoverageFraction": 1,
+    "kerbNodeAccountedFraction": 1,
+    "spacing": {
+      "maxRoadSampleSpacingMeters": 10,
+      "maxIntersectionSampleSpacingMeters": 10,
+      "roadTargetMeters": 25,
+      "intersectionTargetMeters": 10
+    },
+    "checkpointStatus": {
+      "carriageway": "fail",
+      "sidewalk": "insufficient-evidence",
+      "curb": "fail"
+    },
+    "acceptance": {
+      "roadWidthCoverageAtLeast95Percent": true,
+      "sidewalkCoverageAtLeast90Percent": true,
+      "allKerbNodesAccounted": true,
+      "sampleSpacingWithinTargets": true
+    }
+  },
+  "checkpoints": {
+    "carriageway": {
+      "status": "fail",
+      "targetMaeMeters": 0.25,
+      "candidateCount": 103,
+      "heldOutCount": 21,
+      "maeMeters": 4.03,
+      "medianAbsoluteErrorMeters": 2.517,
+      "p90AbsoluteErrorMeters": 7.71
+    },
+    "sidewalk": {
+      "status": "insufficient-evidence",
+      "targetMaeMeters": 0.15,
+      "candidateCount": 1,
+      "heldOutCount": 1,
+      "maeMeters": 0.4619,
+      "medianAbsoluteErrorMeters": 0.4619,
+      "p90AbsoluteErrorMeters": 0.4619
+    },
+    "curb": {
+      "status": "fail",
+      "targetMaeMeters": 0.2,
+      "candidateCount": 301,
+      "heldOutCount": 61,
+      "maeMeters": 1.2734,
+      "medianAbsoluteErrorMeters": 1.007,
+      "p90AbsoluteErrorMeters": 2.41
+    }
+  },
+  "circScBlockers": [
+    "carriageway checkpoint status is fail (target MAE 0.25 m; held-out 21/103; MAE 4.03)",
+    "sidewalk checkpoint status is insufficient-evidence (target MAE 0.15 m; held-out 1/1; MAE 0.4619)",
+    "curb checkpoint status is fail (target MAE 0.2 m; held-out 61/301; MAE 1.2734)",
+    "18086.4 m of central road centerline still uses low-confidence lane/class fallback width evidence rather than authoritative polygon measurement",
+    "540/540 central intersection nodes have insufficient corner-radius evidence"
+  ],
+  "limitations": [
+    "OSM centerlines and kerb nodes are community-sourced; their positional accuracy is not survey-grade even when individual tags are treated as direct observations.",
+    "Charlottesville road-area polygons represent contiguous pavement. At intersections, perpendicular transects can include intersection or side-street pavement and therefore describe pavement extent rather than lane-level carriageway width.",
+    "Road-area, sidewalk, walkway, and ADA layers are authoritative City of Charlottesville maintenance data, but coverage and update cadence may differ on University-controlled roads and paths.",
+    "Low-confidence derived fallback widths are retained only to make coverage explicit; they must not be treated as dimensional measurements by CIRC-SC.",
+    "Corner-radius fits are emitted only where contiguous polygon-boundary arcs pass curvature and radial-RMS gates; many complex intersections remain insufficiently supported.",
+    "No curb vertical-profile measurement is present in either source. OSM kerb type and City ADA ramp attributes support ramp/tactile classification, not curb height modeling."
+  ]
+}

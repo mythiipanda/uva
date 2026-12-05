@@ -1024,6 +1024,146 @@
         "This is intentionally a Beta Bridge-only curated corridor and must not be treated as global railway ingestion or as authorization to refresh the full world build.",
         "The centerline is not laterally shifted; only tangent directions are averaged for rendered rail miters after the measured clipped centerline is resampled."
       ]
-    }
+    },
+  {
+    "id": "CHARLOTTESVILLE_OPEN_DATA_TRANSPORTATION",
+    "kind": "upstream",
+    "publisher": "City of Charlottesville, Virginia",
+    "product": "Public OpenData_1_UpdateAll ArcGIS FeatureServer transportation and accessibility layers",
+    "endpoints": [
+      {
+        "label": "City of Charlottesville public open-data FeatureServer used for circulation polygon, line, and point queries",
+        "url": "https://gisweb.charlottesville.org/arcgis/rest/services/Public/OpenData_1_UpdateAll/FeatureServer"
+      },
+      {
+        "label": "Road Areas polygon layer 131",
+        "url": "https://gisweb.charlottesville.org/arcgis/rest/services/Public/OpenData_1_UpdateAll/FeatureServer/131"
+      },
+      {
+        "label": "Sidewalks polygon layer 132",
+        "url": "https://gisweb.charlottesville.org/arcgis/rest/services/Public/OpenData_1_UpdateAll/FeatureServer/132"
+      },
+      {
+        "label": "Walkways polygon layer 133",
+        "url": "https://gisweb.charlottesville.org/arcgis/rest/services/Public/OpenData_1_UpdateAll/FeatureServer/133"
+      },
+      {
+        "label": "ADA Crosswalks point layer 160",
+        "url": "https://gisweb.charlottesville.org/arcgis/rest/services/Public/OpenData_1_UpdateAll/FeatureServer/160"
+      },
+      {
+        "label": "ADA Curb Ramps point layer 161",
+        "url": "https://gisweb.charlottesville.org/arcgis/rest/services/Public/OpenData_1_UpdateAll/FeatureServer/161"
+      },
+      {
+        "label": "ADA Sidewalks polyline layer 165",
+        "url": "https://gisweb.charlottesville.org/arcgis/rest/services/Public/OpenData_1_UpdateAll/FeatureServer/165"
+      }
+    ],
+    "license": {
+      "name": "No explicit machine-readable license declared by the queried service",
+      "terms": "The public ArcGIS FeatureServer exposes Query and Extract capabilities but declares no serviceDescription, description, copyrightText, licenseInfo, or fixed data-version identifier in its service or target-layer metadata. This registry therefore records only the observed public access terms: use requires conservative City of Charlottesville attribution, must not imply endorsement, and redistribution rights beyond local analysis or produced-work use must be confirmed with the City before external database redistribution."
+    },
+    "attributionText": "Transportation and accessibility geometry: City of Charlottesville public GIS open-data service",
+    "redistributionConstraints": [
+      "Preserve City of Charlottesville attribution, target layer ids, acquisition timestamps, and input hashes in downstream copies or derivatives.",
+      "Do not represent the geometry as a legal description, survey control, or authoritative current field condition; the service metadata provides no positional-accuracy statement.",
+      "Confirm redistribution and derivative-database permissions with the City before externally redistributing adapted vector databases because no explicit open license was present in the inspected service metadata.",
+      "Do not imply City of Charlottesville endorsement of derived measurements, validation conclusions, or simulator behavior."
+    ],
+    "acquisition": {
+      "retrievedAt": "2026-12-04T23:54:26Z",
+      "version": "Unversioned live public FeatureServer response; service currentVersion 10.91; no fixed layer data version declared",
+      "method": "GeoJSON pagination queries with 1=1, all fields, EPSG:4326 input/output, central-Grounds bbox 38.027,-78.516,38.043,-78.493, OBJECTID ordering, and 500-record pages for layers 131, 132, 133, 160, 161, and 165. Exact response SHA-256 values are embedded in the circulation evidence manifest."
+    },
+    "coveredDataLayers": [
+      "road-area pavement polygons with holes",
+      "sidewalk polygons",
+      "walkway polygons",
+      "ADA crosswalk point observations",
+      "ADA curb-ramp point observations and accessibility attributes",
+      "ADA sidewalk centerline observations"
+    ],
+    "generatedArtifacts": [
+      {
+        "path": "data/evidence/circulation/circulation-evidence-v1/circulation-evidence.v1.json",
+        "kind": "diagnostic-json",
+        "committed": true,
+        "role": "Derived circulation evidence records whose measured polygon and ADA observations cite this municipal source."
+      }
+    ],
+    "confidence": {
+      "level": "medium",
+      "notes": "The municipal polygons and ADA observations are valuable maintained public-infrastructure evidence, but the service provides no positional-accuracy, capture-date, update-cadence, or explicit license metadata for the queried layers. University-controlled facilities may also be incomplete or maintained under different stewardship."
+    },
+    "notes": [
+      "Road-area polygons are contiguous pavement networks rather than lane-level carriageways; intersection transects require downstream interpretation.",
+      "The layer metadata inspected during acquisition had empty description and copyright fields; conservative treatment is required."
+    ]
+  },
+  {
+    "id": "UVA_CIRCULATION_EVIDENCE_V1",
+    "kind": "derived",
+    "publisher": "UVA Simulator offline data pipeline",
+    "product": "central-grounds-circulation-evidence-v1 generated by scripts/acquire-circulation-evidence.ts",
+    "endpoints": [],
+    "license": {
+      "name": "Composite derived evidence; no independent upstream license grant",
+      "url": "https://opendatacommons.org/licenses/odbl/1-0/index.html",
+      "terms": "This artifact is generated from OpenStreetMap/Overpass vector data plus City of Charlottesville public GIS transportation and accessibility layers. It has no independent upstream license. Downstream use must preserve OpenStreetMap contributor and ODbL attribution, conservative City attribution, embedded hashes, and the measured-versus-derived confidence separation."
+    },
+    "attributionText": "Circulation evidence derived from OpenStreetMap data © OpenStreetMap contributors under ODbL and City of Charlottesville public GIS transportation/accessibility layers; generated without endorsement by either source.",
+    "redistributionConstraints": [
+      "Preserve OSM way/node join keys, source references, confidence labels, method strings, generated artifact hashes, checkpoint diagnostics, and stated limitations in downstream copies or derivatives.",
+      "Do not treat low-confidence lane/class fallback widths, crossing interpolation, or pedestrian default widths as dimensional measurements.",
+      "Do not treat municipal polygon boundaries as survey control or curb vertical-profile evidence.",
+      "Assess ODbL database obligations and confirm City redistribution permissions before externally redistributing adapted vector data as a database rather than as part of a produced work."
+    ],
+    "acquisition": {
+      "retrievedAt": "2026-12-04T23:54:26Z",
+      "version": "schemaVersion 1; generatedAt 2026-12-05T00:39:26.449Z; OSM timestamp 2026-12-04T23:40:56Z; evidence SHA-256 f950d30da12a1bd4cf78eded9689dcad7690889598c692374f3f14a8d4511d6b",
+      "method": "Deterministic offline synthesis: project OSM ways/nodes in the Rotunda local frame, join crossing kerbs to roadway centerlines, measure perpendicular transects through municipal road/sidewalk polygon networks, classify every central OSM kerb node, associate ADA observations, extract corner candidates only when geometric gates pass, and deterministically hold out checkpoint candidates for independent consistency evaluation."
+    },
+    "coveredDataLayers": [
+      "central carriageway width and edge samples at no more than 10m generation spacing",
+      "sidewalk left/right presence, width, centerline offset, and carriageway-edge offset evidence",
+      "crossing endpoints, segmentation, kerb spans, tactile-paving support, and corridor associations",
+      "central OSM kerb-node import, classification, curb-ramp support, tactile observations, and explicit rejection reasons",
+      "intersection corner-radius support and insufficiency reasons",
+      "held-out carriageway, sidewalk-width, and curb-position checkpoint diagnostics"
+    ],
+    "generatedArtifacts": [
+      {
+        "path": "data/evidence/circulation/circulation-evidence-v1/circulation-evidence.v1.json",
+        "kind": "diagnostic-json",
+        "committed": true,
+        "role": "Versioned provenance-backed circulation evidence pack used as prerequisite evidence for a future circulation-schema implementation lane."
+      },
+      {
+        "path": "data/evidence/circulation/circulation-evidence-v1/validation-report.v1.json",
+        "kind": "validation-report",
+        "committed": true,
+        "role": "Quantitative coverage, acceptance, checkpoint, limitation, and CIRC-SC blocker report for the evidence pack."
+      },
+      {
+        "path": "data/evidence/circulation/circulation-evidence-v1/manifest.v1.json",
+        "kind": "offline-artifact",
+        "committed": true,
+        "role": "Acquisition manifest containing bbox, exact query/layer identifiers, input SHA-256 values, artifact SHA-256 values, generator identity, and validation summary."
+      }
+    ],
+    "derivedFromSourceIds": [
+      "OPENSTREETMAP_OVERPASS_API",
+      "CHARLOTTESVILLE_OPEN_DATA_TRANSPORTATION"
+    ],
+    "confidence": {
+      "level": "medium",
+      "notes": "Coverage and provenance are strong for central circulation inventory, and measured priority-corridor widths are predominantly polygon-backed. However, checkpoint MAEs currently fail all three target gates, no corner-radius fit passed conservative geometric gates, and some outer central roads remain dependent on low-confidence fallback widths."
+    },
+    "notes": [
+      "This is evidence acquisition and validation only; it intentionally has no runtime renderer, collision, player, world-schema, or visual-proof integration.",
+      "The checkpoint failures are evidence limitations rather than pass/fail validation errors because they expose source disagreement and positional uncertainty that currently block schema construction."
+    ]
+  }
   ]
 }

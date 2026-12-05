@@ -1,3 +1,1 @@
-*.bin binary 
-data/evidence/*.json text eol=lf
-data/reports/*.md text eol=lf
+data/evidence/**/*.json text eol=lf
