@@ -26,7 +26,7 @@ describe("ordinary building architecture budgets", () => {
 
     expect(bytes).toBeLessThanOrEqual(WORLD_PACK_TOTAL_BYTE_BUDGET);
     expect(architectureBytes).toBeLessThanOrEqual(26_000);
-    expect(world.buildings).toHaveLength(5_002);
+    expect(world.buildings).toHaveLength(5_003);
     expect(world.buildings.every((building) => building.architecture !== undefined)).toBe(true);
   });
 
