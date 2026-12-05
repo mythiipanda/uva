@@ -56,12 +56,13 @@ export interface ButtonLinkProps extends Omit<
 type Ripple = { id: number; x: number; y: number; size: number };
 
 const VARIANT_CLASS: Record<ButtonVariant, string> = {
-  primary: "bg-primary text-primary-foreground hover:bg-primary-strong",
+  primary: "bg-primary text-primary-foreground hover:bg-primary-strong active:bg-primary-strong",
   secondary:
-    "border border-border bg-secondary/80 text-secondary-foreground hover:border-border-strong hover:bg-secondary",
-  ghost: "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+    "border border-border bg-secondary/80 text-secondary-foreground hover:border-border-strong hover:bg-secondary active:border-border-strong active:bg-secondary",
+  ghost:
+    "text-muted-foreground hover:bg-muted/70 hover:text-foreground active:bg-muted/90 active:text-foreground",
   outline:
-    "border border-border bg-transparent text-foreground hover:border-border-strong hover:bg-muted/50",
+    "border border-border bg-transparent text-foreground hover:border-border-strong hover:bg-muted/50 active:border-border-strong active:bg-muted/70",
 };
 
 const SIZE_CLASS: Record<ButtonSize, string> = {
@@ -134,8 +135,9 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         onPointerDown={handlePointerDown}
         onClick={handleClick}
         className={cn(
-          "inline-flex items-center justify-center font-semibold select-none",
-          "transition-colors",
+          "inline-flex items-center justify-center whitespace-nowrap font-semibold select-none",
+          "transition-colors duration-150 ease-out",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
           "disabled:pointer-events-none disabled:opacity-50",
           ripple && "relative overflow-hidden",
           VARIANT_CLASS[variant],
@@ -150,7 +152,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
               {ripples.map((r) => (
                 <motion.span
                   key={r.id}
-                  className="absolute rounded-full bg-current"
+                  className="button-ripple absolute bg-current"
                   style={{
                     left: r.x,
                     top: r.y,
@@ -197,8 +199,9 @@ export const ButtonLink = forwardRef<HTMLAnchorElement, ButtonLinkProps>(
         whileTap={reduce ? {} : { scale: pressScale }}
         transition={SPRING_PRESS}
         className={cn(
-          "inline-flex items-center justify-center font-semibold select-none",
-          "transition-colors",
+          "inline-flex items-center justify-center whitespace-nowrap font-semibold select-none",
+          "transition-colors duration-150 ease-out",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
           VARIANT_CLASS[variant],
           SIZE_CLASS[size],
           className,

@@ -77,6 +77,9 @@
   --primary: #e57200;
   --primary-strong: #ff8a12;
   --primary-foreground: #141a33;
+  --primary-rgb: 229 114 0;
+  --foreground-rgb: 242 234 214;
+  --veil-ink-rgb: 5 9 17;
   --secondary: #182338;
   --secondary-foreground: #f2ead6;
   --muted: #162033;
@@ -132,7 +135,7 @@ body {
 }
 
 ::selection {
-  background: rgb(229 114 0 / 0.34);
+  background: rgb(var(--primary-rgb) / 0.34);
   color: var(--foreground);
 }
 
@@ -143,6 +146,7 @@ select {
   touch-action: manipulation;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 input,
@@ -201,8 +205,8 @@ canvas {
   }
   .touch-ctl:active {
     transform: scale(0.9);
-    background: rgb(229 114 0 / 0.18);
-    border-color: rgb(229 114 0 / 0.55);
+    background: rgb(var(--primary-rgb) / 0.18);
+    border-color: rgb(var(--primary-rgb) / 0.55);
   }
 
   /* Quiet translucent materials shared by the HUD and overlays. The hairline
@@ -242,27 +246,112 @@ canvas {
   .menu-veil {
     background: linear-gradient(
       90deg,
-      rgb(5 9 17 / 0.92),
-      rgb(5 9 17 / 0.64) 52%,
-      rgb(5 9 17 / 0.22)
+      rgb(var(--veil-ink-rgb) / 0.9),
+      rgb(var(--veil-ink-rgb) / 0.7) 36%,
+      rgb(var(--veil-ink-rgb) / 0.34) 66%,
+      rgb(var(--veil-ink-rgb) / 0.1)
     );
+  }
+
+  @media (max-width: 639px) {
+    .menu-veil {
+      background: linear-gradient(
+        180deg,
+        rgb(var(--veil-ink-rgb) / 0.24),
+        rgb(var(--veil-ink-rgb) / 0.68) 44%,
+        rgb(var(--veil-ink-rgb) / 0.92)
+      );
+    }
   }
 
   .keycap {
     display: inline-flex;
-    min-width: 1.25rem;
-    height: 1.25rem;
+    min-width: 1.375rem;
+    height: 1.375rem;
     align-items: center;
     justify-content: center;
     border: 1px solid var(--border);
     border-radius: 0.375rem;
-    background: rgb(242 234 214 / 0.07);
-    padding-inline: 0.25rem;
+    background: rgb(var(--foreground-rgb) / 0.055);
+    box-shadow: inset 0 -1px 0 rgb(var(--foreground-rgb) / 0.08);
+    padding-inline: 0.35rem;
     color: var(--foreground);
     font-family: var(--font-sans);
-    font-size: 0.75rem;
+    font-size: 0.6875rem;
     font-weight: 600;
+    letter-spacing: 0.01em;
     line-height: 1;
+  }
+
+  .waymark {
+    display: inline-block;
+    width: 0.5rem;
+    height: 0.5rem;
+    flex: none;
+    transform: rotate(45deg);
+    background: var(--primary);
+  }
+
+  .boot-progress-track {
+    height: 0.1875rem;
+    overflow: hidden;
+    border-radius: 999px;
+    background: rgb(var(--foreground-rgb) / 0.11);
+  }
+
+  .boot-progress-fill {
+    height: 100%;
+    width: 100%;
+    border-radius: inherit;
+    background: var(--primary);
+    transform-origin: left center;
+  }
+
+  .button-ripple {
+    border-radius: 999px;
+  }
+
+  .metallic-button {
+    background:
+      linear-gradient(
+        180deg,
+        rgb(var(--foreground-rgb) / 0.14),
+        rgb(var(--foreground-rgb) / 0.045) 44%,
+        rgb(var(--foreground-rgb) / 0.08)
+      ),
+      var(--surface-panel);
+    box-shadow:
+      inset 0 1px 0 rgb(var(--foreground-rgb) / 0.16),
+      var(--shadow-hud);
+  }
+
+  .metallic-button[data-shape="icon"] {
+    border-radius: 999px;
+  }
+
+  .metallic-button-sheen {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(
+      115deg,
+      rgb(var(--foreground-rgb) / 0.16),
+      transparent 34%,
+      rgb(var(--foreground-rgb) / 0.05) 62%,
+      transparent
+    );
+    opacity: 0.68;
+    transition: opacity 160ms var(--ease-out);
+  }
+
+  .metallic-button[data-paused="true"] .metallic-button-sheen {
+    opacity: 0.38;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .metallic-button:hover .metallic-button-sheen {
+      opacity: 0.95;
+    }
   }
 
   .safe-pt { padding-top: env(safe-area-inset-top, 0px); }

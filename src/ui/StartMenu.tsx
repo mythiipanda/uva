@@ -1,18 +1,14 @@
-import { motion } from "motion/react";
+import { motion, useReducedMotion } from "motion/react";
 import { Button } from "@/components/motion/button";
+import { EASE_OUT } from "@/lib/ease";
 import { useInterfaceStore } from "@/lib/store";
 import { useInterface } from "@/lib/context";
 
-const HINTS = [
-  ["WASD", "walk"],
-  ["Shift", "sprint"],
-  ["Space", "jump"],
-  ["Drag", "look"],
-  ["E", "interact"],
-  ["M", "map"],
-  ["Enter", "chat"],
-  ["Ctrl/⌘ K", "places"],
-  ["Esc", "pause"],
+const CONTROL_GROUPS = [
+  { label: "Move", keys: ["WASD", "Shift", "Space"] },
+  { label: "Look", keys: ["Drag"] },
+  { label: "Explore", keys: ["E", "M", "Ctrl/⌘ K"] },
+  { label: "Pause / chat", keys: ["Esc", "Enter"] },
 ] as const;
 
 /** Title menu over the live scene: one clear invitation, controls, and legal attribution. */
@@ -21,33 +17,39 @@ export function StartMenu() {
   const enterGrounds = useInterfaceStore((s) => s.enterGrounds);
   const openOverlay = useInterfaceStore((s) => s.openOverlay);
   const discovered = useInterfaceStore((s) => s.discoveredLandmarks.length);
+  const reduceMotion = useReducedMotion();
 
   return (
     <motion.section
-      className="menu-veil pointer-events-auto absolute inset-0 z-30 overflow-y-auto p-5 sm:p-8"
+      className="menu-veil pointer-events-auto absolute inset-0 z-30 overflow-y-auto p-4 sm:p-8"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      exit={{ opacity: 0, transition: { duration: 0.3 } }}
+      exit={{ opacity: 0, transition: { duration: 0.18, ease: EASE_OUT } }}
+      transition={{ duration: 0.22, ease: EASE_OUT }}
       aria-label="Start menu"
     >
-      <div className="safe-pt safe-pb flex min-h-full items-center">
+      <div className="safe-pt safe-pb safe-pl safe-pr flex min-h-full items-end pb-2 sm:items-center sm:pb-0">
         <motion.div
-          initial={{ opacity: 0, y: 14 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-          className="w-full max-w-xl py-10 text-left"
+          initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 10 }}
+          animate={reduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+          transition={{ duration: 0.26, ease: EASE_OUT }}
+          className="plaque mx-auto w-full max-w-md rounded-panel p-5 sm:mx-0 sm:p-7"
         >
-          <h1 className="font-display text-6xl font-bold leading-none tracking-tight sm:text-7xl text-foreground">
+          <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
+            Central Grounds · Charlottesville
+          </p>
+          <h1 className="mt-3 font-display text-4xl font-semibold leading-none tracking-tight text-foreground sm:text-5xl">
             UVA <span className="font-light text-foreground/80">Simulator</span>
           </h1>
-          <p className="mt-5 max-w-md text-pretty text-base leading-7 text-muted-foreground">
-            Walk the Lawn, visit the Rotunda, repaint Beta Bridge, and explore the real places and traditions of Grounds.
+          <p className="mt-4 max-w-sm text-pretty text-sm leading-6 text-muted-foreground sm:text-base sm:leading-7">
+            Walk the Lawn and the paths around it — from the Rotunda to Beta Bridge — in a quiet model of Grounds.
           </p>
 
-          <div className="mt-8 flex flex-wrap items-center gap-3">
+          <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:items-center">
             <Button
               size="lg"
               autoFocus
+              className="w-full sm:w-auto"
               onClick={() => {
                 send({ type: "enter-grounds" });
                 enterGrounds();
@@ -55,33 +57,61 @@ export function StartMenu() {
             >
               Enter the Grounds
             </Button>
-            <Button variant="secondary" onClick={() => openOverlay("customize")}>
-              Customize
-            </Button>
-            <Button variant="ghost" onClick={() => openOverlay("settings")}>
-              Settings
-            </Button>
+            <div className="grid grid-cols-2 gap-2 sm:contents">
+              <Button
+                size="lg"
+                variant="secondary"
+                className="w-full sm:w-auto"
+                onClick={() => openOverlay("customize")}
+              >
+                Customize
+              </Button>
+              <Button
+                size="lg"
+                variant="ghost"
+                className="w-full sm:w-auto"
+                onClick={() => openOverlay("settings")}
+              >
+                Settings
+              </Button>
+            </div>
           </div>
 
           {discovered > 0 ? (
-            <p className="mt-4 text-sm font-medium text-primary">
-              {discovered} landmark{discovered === 1 ? "" : "s"} on your register
+            <p className="mt-4 flex items-center gap-2.5 text-sm text-muted-foreground">
+              <span className="waymark" aria-hidden="true" />
+              <span>
+                <span className="font-semibold tabular-nums text-primary">{discovered}</span>{" "}
+                landmark{discovered === 1 ? "" : "s"} on your register
+              </span>
             </p>
           ) : null}
 
-          <div className="mt-10 grid max-w-lg grid-cols-2 gap-x-6 gap-y-2 text-xs text-muted-foreground sm:grid-cols-4">
-            {HINTS.map(([key, action]) => (
-              <span key={key} className="flex items-center gap-1.5 whitespace-nowrap">
-                <kbd className="keycap">{key}</kbd>
-                {action}
-              </span>
-            ))}
-          </div>
+          <div className="mt-6 border-t border-border pt-4">
+            <h2 className="sr-only">Controls</h2>
+            <dl className="hidden gap-2 text-xs text-muted-foreground pointer-fine:grid">
+              {CONTROL_GROUPS.map(({ label, keys }) => (
+                <div key={label} className="flex items-center justify-between gap-4">
+                  <dt className="shrink-0">{label}</dt>
+                  <dd className="flex flex-wrap justify-end gap-1.5">
+                    {keys.map((key) => (
+                      <kbd key={key} className="keycap whitespace-nowrap">
+                        {key}
+                      </kbd>
+                    ))}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <p className="hidden text-xs leading-5 text-muted-foreground pointer-coarse:block">
+              Drag to look. Use the on-screen controls to walk, sprint, jump, and interact.
+            </p>
 
-          <p className="mt-9 max-w-md text-xs leading-5 text-muted-foreground/80">
-            An unofficial fan-made Grounds explorer built from OpenStreetMap data © OpenStreetMap contributors, ODbL.
-            Not affiliated with, endorsed by, or sponsored by the University of Virginia.
-          </p>
+            <p className="mt-4 text-xs leading-5 text-muted-foreground/80">
+              Unofficial and fan-made. Map data © OpenStreetMap contributors, ODbL. Not affiliated with,
+              endorsed by, or sponsored by the University of Virginia.
+            </p>
+          </div>
         </motion.div>
       </div>
     </motion.section>

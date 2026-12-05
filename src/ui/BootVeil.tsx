@@ -34,7 +34,7 @@ export function BootVeil({
     <div
       data-boot-veil
       data-state={exiting ? "exiting" : "active"}
-      className={`${exiting ? "pointer-events-none" : "pointer-events-auto"} absolute inset-0 z-50 grid place-items-center bg-background/90`}
+      className={`${exiting ? "pointer-events-none" : "pointer-events-auto"} absolute inset-0 z-50 grid place-items-center bg-background/95 px-6`}
       style={{
         opacity: exiting ? 0 : 1,
         transition: `opacity ${BOOT_VEIL_FADE_MS}ms ${EASE_OUT_CSS}`,
@@ -44,25 +44,25 @@ export function BootVeil({
       inert={exiting || undefined}
       aria-label={failed ? "UVA Simulator failed to load" : "Loading UVA Simulator"}
     >
-      <div className="flex w-[min(80vw,24rem)] flex-col items-start">
-        <h1 className="font-display text-4xl font-bold tracking-tight text-foreground sm:text-5xl">
-          UVA <span className="font-light text-foreground/75">Simulator</span>
+      <div className="flex w-full max-w-xs flex-col items-center text-center">
+        <h1 className="font-display text-4xl font-semibold tracking-tight text-foreground sm:text-5xl">
+          UVA <span className="font-light text-foreground/80">Simulator</span>
         </h1>
 
         {failed ? (
-          <div className="mt-7 flex flex-col items-start gap-4">
+          <div className="mt-8 flex flex-col items-center gap-4">
             <p className="text-sm leading-6 text-foreground">
               The Grounds would not load.
               <span className="block text-muted-foreground">Check your connection and try again.</span>
             </p>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center justify-center gap-2">
               {onRetry ? (
-                <Button type="button" onClick={onRetry}>
+                <Button type="button" size="lg" onClick={onRetry}>
                   Try again
                 </Button>
               ) : null}
               {onSkip ? (
-                <Button type="button" variant="ghost" onClick={onSkip}>
+                <Button type="button" size="lg" variant="ghost" onClick={onSkip}>
                   Enter anyway
                 </Button>
               ) : null}
@@ -71,7 +71,7 @@ export function BootVeil({
         ) : (
           <>
             <div
-              className="mt-7 h-1 w-full overflow-hidden rounded-full bg-foreground/10"
+              className="boot-progress-track mt-8 w-full"
               role="progressbar"
               aria-valuenow={percent}
               aria-valuemin={0}
@@ -79,23 +79,23 @@ export function BootVeil({
               aria-label="Loading progress"
             >
               <div
-                className="h-full w-full rounded-full bg-primary"
+                className="boot-progress-fill"
                 style={{
                   transform: `scaleX(${percent / 100})`,
-                  transformOrigin: "left center",
-                  transition: `transform 240ms ${EASE_OUT_CSS}`,
+                  transition: `transform 200ms ${EASE_OUT_CSS}`,
                 }}
               />
             </div>
-            <p className="mt-3 flex w-full items-baseline justify-between text-sm text-muted-foreground">
-              <span>{bootStageFor(progress)}</span>
+            <p className="mt-3 flex w-full items-baseline justify-between gap-4 text-sm text-muted-foreground">
+              <span className="text-left">{bootStageFor(progress)}</span>
               <span className="text-xs tabular-nums text-muted-foreground/80">{percent}%</span>
             </p>
           </>
         )}
 
         <p className="mt-10 max-w-xs text-xs leading-5 text-muted-foreground/80">
-          OpenStreetMap contributors · ODbL. Not affiliated with or endorsed by the University of Virginia.
+          Map data © OpenStreetMap contributors, ODbL.
+          <span className="block">Unofficial fan-made project; not affiliated with or endorsed by the University of Virginia.</span>
         </p>
       </div>
     </div>

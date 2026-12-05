@@ -1,7 +1,6 @@
 export const BOOT_MIN_MS = 1400;
 
-const BOOT_START = 0.08;
-const BOOT_FETCH_RANGE = 0.86;
+const BOOT_FETCH_RANGE = 0.94;
 const BOOT_FETCH_CAP = 0.94;
 
 export interface BootProgressInput {
@@ -29,7 +28,7 @@ function bootTimeCap(elapsedMs: number): number {
 export function bootProgressAt({ elapsedMs, fetchFraction, worldReady }: BootProgressInput): number {
   const fetchTarget = Math.min(
     BOOT_FETCH_CAP,
-    BOOT_START + clamp01(fetchFraction) * BOOT_FETCH_RANGE,
+    clamp01(fetchFraction) * BOOT_FETCH_RANGE,
   );
   return Math.min(worldReady ? 1 : fetchTarget, bootTimeCap(Math.max(0, elapsedMs)));
 }
