@@ -1,5 +1,6 @@
 import { motion } from "motion/react";
 import { forwardRef, type InputHTMLAttributes, type ReactNode } from "react";
+import { SPRING_LAYOUT } from "@/lib/ease";
 import { cn } from "@/lib/utils";
 
 /** Shared text field material. Behavior stays native; the primitive only owns
@@ -11,8 +12,10 @@ export const TextInput = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLIn
         ref={ref}
         {...props}
         className={cn(
-          "chip h-10 w-full rounded-control px-3 text-base font-medium text-foreground outline-none transition-colors",
-          "placeholder:font-normal placeholder:text-muted-foreground/70 focus:border-primary/70",
+          "chip h-11 w-full rounded-control px-3 text-base font-medium text-foreground outline-none transition-colors sm:h-10",
+          "placeholder:font-normal placeholder:text-muted-foreground/75",
+          "focus:border-primary/70 focus:ring-2 focus:ring-ring/30",
+          "aria-invalid:border-destructive/70 aria-invalid:ring-2 aria-invalid:ring-destructive/20",
           "disabled:cursor-not-allowed disabled:opacity-50",
           className,
         )}
@@ -39,7 +42,11 @@ export function Segmented<T extends string>({
     onChange(options[next]!.value);
   };
   return (
-    <div role="radiogroup" aria-label={ariaLabel} className="flex flex-wrap gap-1.5">
+    <div
+      role="radiogroup"
+      aria-label={ariaLabel}
+      className="chip flex w-full flex-wrap items-stretch gap-0.5 rounded-control p-0.5"
+    >
       {options.map((option, index) => {
         const active = option.value === value;
         return (
@@ -73,15 +80,12 @@ export function Segmented<T extends string>({
               }
             }}
             className={cn(
-              "press relative inline-flex h-9 items-center gap-1.5 rounded-control border px-3.5 text-xs font-semibold transition-colors",
+              "press inline-flex h-9 min-w-16 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-control px-3 text-xs font-semibold transition-colors",
               active
-                ? "border-primary/70 bg-primary/15 text-primary-strong"
-                : "border-border text-muted-foreground hover:border-border-strong hover:text-foreground",
+                ? "bg-primary/15 text-primary-strong"
+                : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
             )}
           >
-            {active ? (
-              <motion.span className="h-1.5 w-1.5 rotate-45 bg-primary" aria-hidden="true" />
-            ) : null}
             {option.label}
           </button>
         );
@@ -107,20 +111,25 @@ export function Toggle({
       aria-checked={checked}
       aria-label={label}
       onClick={() => onChange(!checked)}
-      className={cn(
-        "press relative h-7 w-12 shrink-0 rounded-full border transition-colors",
-        checked ? "border-primary/70 bg-primary/25" : "border-border bg-muted",
-      )}
+      className="press inline-flex h-10 w-14 shrink-0 items-center justify-center rounded-control transition-colors hover:bg-foreground/5"
     >
-      <motion.span
-        layout
-        transition={{ type: "spring", stiffness: 500, damping: 32 }}
+      <span
         className={cn(
-          "absolute top-1/2 h-5 w-5 -translate-y-1/2 rounded-full",
-          checked ? "left-6 bg-primary" : "left-1 bg-muted-foreground",
+          "press relative h-7 w-12 shrink-0 rounded-full border transition-colors",
+          checked ? "border-primary/70 bg-primary/25" : "border-border bg-muted",
         )}
         aria-hidden="true"
-      />
+      >
+        <motion.span
+          layout
+          transition={SPRING_LAYOUT}
+          className={cn(
+            "absolute top-1/2 h-5 w-5 -translate-y-1/2 rounded-full",
+            checked ? "left-6 bg-primary" : "left-1 bg-muted-foreground",
+          )}
+          aria-hidden="true"
+        />
+      </span>
     </button>
   );
 }

@@ -2,9 +2,18 @@ import { X } from "lucide-react";
 import { motion } from "motion/react";
 import { useRef, type ReactNode } from "react";
 import { Button } from "@/components/motion/button";
-import { SPRING_PANEL } from "@/lib/ease";
+import { EASE_OUT, SPRING_PANEL } from "@/lib/ease";
 import { useFocusTrap } from "@/lib/hooks/use-focus-trap";
 import { cn } from "@/lib/utils";
+
+type PanelSize = "sm" | "md" | "lg" | "xl";
+
+const PANEL_SIZE_CLASS: Record<PanelSize, string> = {
+  sm: "max-w-md",
+  md: "max-w-xl",
+  lg: "max-w-3xl",
+  xl: "max-w-6xl",
+};
 
 /**
  * The shared overlay frame: dim veil, engraved plaque, serif title, close.
@@ -18,6 +27,7 @@ export function PanelChrome({
   className,
   panelClassName,
   closeLabel = "Close",
+  size = "md",
 }: {
   title: string;
   onClose: () => void;
@@ -25,6 +35,7 @@ export function PanelChrome({
   className?: string;
   panelClassName?: string;
   closeLabel?: string;
+  size?: PanelSize;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   // A modal surface: focus moves in on open, Tab cycles inside, and focus
@@ -40,12 +51,15 @@ export function PanelChrome({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.2 }}
+      transition={{ duration: 0.18, ease: EASE_OUT }}
       className={cn(
-        "pointer-events-auto absolute inset-0 z-40 flex items-stretch justify-center bg-background/60 p-3 sm:items-center sm:p-6",
-        "safe-pt safe-pb safe-pl safe-pr",
+        "pointer-events-auto absolute inset-0 z-40 flex items-end justify-center bg-background/70 sm:items-center",
         className,
       )}
+      style={{
+        padding:
+          "max(0.75rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right)) max(0.75rem, env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left))",
+      }}
       onPointerDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -53,17 +67,18 @@ export function PanelChrome({
       <motion.div
         ref={panelRef}
         tabIndex={-1}
-        initial={{ opacity: 0, y: 18, scale: 0.985 }}
+        initial={{ opacity: 0, y: 14, scale: 0.992 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
-        exit={{ opacity: 0, y: 10, scale: 0.99 }}
+        exit={{ opacity: 0, y: 8, scale: 0.996 }}
         transition={SPRING_PANEL}
         className={cn(
-          "plaque-solid relative flex max-h-full w-full max-w-xl flex-col overflow-hidden rounded-panel",
+          "plaque-solid relative flex max-h-full w-full flex-col overflow-hidden rounded-panel",
+          PANEL_SIZE_CLASS[size],
           panelClassName,
         )}
       >
-        <header className="flex items-center justify-between gap-4 border-b border-border px-5 py-4 sm:px-6">
-          <h2 className="min-w-0 truncate font-display text-xl font-semibold leading-tight tracking-tight text-foreground">
+        <header className="flex shrink-0 items-center justify-between gap-4 border-b border-border px-5 py-4 sm:px-6">
+          <h2 className="min-w-0 truncate font-display text-xl font-semibold leading-tight tracking-tight text-foreground sm:text-2xl">
             {title}
           </h2>
           <Button
@@ -71,12 +86,12 @@ export function PanelChrome({
             size="icon"
             onClick={onClose}
             aria-label={closeLabel}
-            className="-mr-1 shrink-0"
+            className="-mr-2 shrink-0 text-muted-foreground hover:text-foreground"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </Button>
         </header>
-        <div className="scroll-gutter min-h-0 flex-1 px-5 py-5 sm:px-7">{children}</div>
+        <div className="scroll-gutter min-h-0 flex-1 px-5 py-5 sm:px-6">{children}</div>
       </motion.div>
     </motion.div>
   );

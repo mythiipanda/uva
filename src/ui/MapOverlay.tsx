@@ -1,4 +1,4 @@
-import { Crosshair, MapPin, Minus, Plus } from "lucide-react";
+import { Crosshair, MapPin, Minus, Plus, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/motion/button";
 import { useInterface } from "@/lib/context";
@@ -54,6 +54,16 @@ function niceScaleMeters(metersPerPixel: number): number {
   const target = metersPerPixel * 88;
   const options = [25, 50, 100, 200, 500, 1000, 2000];
   return options.reduce((best, next) => (Math.abs(next - target) < Math.abs(best - target) ? next : best), options[0]!);
+}
+
+function collectGraticule(view: MapView, viewHeight: number): { verticals: number[]; horizontals: number[] } {
+  const steps = [25, 50, 100, 250, 500, 1000, 2000];
+  const step = steps.find((candidate) => view.w / candidate <= 8) ?? 2000;
+  const verticals: number[] = [];
+  const horizontals: number[] = [];
+  for (let x = Math.ceil(view.x / step) * step; x <= view.x + view.w; x += step) verticals.push(x);
+  for (let y = Math.ceil(view.y / step) * step; y <= view.y + viewHeight; y += step) horizontals.push(y);
+  return { verticals, horizontals };
 }
 
 function cartographicLabelFill(tier: MapLabel["tier"]): string {
@@ -259,6 +269,7 @@ export function MapOverlay() {
   const scaleMeters = niceScaleMeters(metersPerPixel);
   const total = (model?.landmarks ?? []).filter((l) => !l.hidden).length;
   const geographyTransform = `matrix(${scale} 0 0 ${scale} ${-current.x * scale} ${-current.y * scale})`;
+  const graticule = useMemo(() => collectGraticule(current, viewH), [current, viewH]);
 
   const renderLine = (line: MapFeature) => {
     const bucket = atlasLineBucket(line);
@@ -300,14 +311,23 @@ export function MapOverlay() {
     <PanelChrome
       title="Grounds map"
       onClose={closeOverlay}
-      panelClassName="max-w-6xl h-[min(45rem,100%)]"
+      size="xl"
+      panelClassName="h-[min(45rem,100%)]"
     >
       {!model ? (
         <p className="py-16 text-center text-sm text-muted-foreground">Map data is still loading.</p>
       ) : (
-        <div className="grid h-full min-h-0 gap-4 md:grid-cols-[minmax(0,1fr)_17rem]">
-          <div ref={frameRef} className="relative min-h-72 overflow-hidden rounded-hud border border-border bg-map-paper md:min-h-0">
+        <div className="flex h-full min-h-0 flex-col gap-4 md:grid md:grid-cols-[minmax(0,1fr)_18rem]">
+          <div ref={frameRef} className="relative min-h-64 flex-1 overflow-hidden rounded-hud border border-uva-ink/25 bg-map-paper md:min-h-0">
             <canvas ref={rasterRef} className="absolute inset-0 h-full w-full" aria-hidden="true" />
+            {atlasStatus === "rendering" ? (
+              <div className="absolute inset-x-0 top-0 h-0.5 bg-uva-ink/10" aria-hidden="true">
+                <div
+                  className="h-full origin-left bg-primary transition-transform"
+                  style={{ transform: `scaleX(${Math.max(0.04, atlasProgress)})` }}
+                />
+              </div>
+            ) : null}
             <svg
               className="absolute inset-0 h-full w-full cursor-grab select-none active:cursor-grabbing"
               viewBox={`0 0 ${viewport.width} ${viewport.height}`}
@@ -321,6 +341,27 @@ export function MapOverlay() {
               style={{ touchAction: "none" }}
             >
               <rect x={0} y={0} width={viewport.width} height={viewport.height} fill="transparent" />
+
+              <g transform={geographyTransform} opacity={0.34} pointerEvents="none">
+                {graticule.verticals.map((x) => (
+                  <path
+                    key={`graticule-x-${x}`}
+                    d={`M${x} ${current.y}L${x} ${current.y + viewH}`}
+                    stroke={ATLAS_COLORS.graticule}
+                    strokeWidth={0.7}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ))}
+                {graticule.horizontals.map((y) => (
+                  <path
+                    key={`graticule-y-${y}`}
+                    d={`M${current.x} ${y}L${current.x + current.w} ${y}`}
+                    stroke={ATLAS_COLORS.graticule}
+                    strokeWidth={0.7}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ))}
+              </g>
 
               <g transform={geographyTransform}>
                 {detailed ? (
@@ -495,17 +536,17 @@ export function MapOverlay() {
               })() : null}
             </svg>
 
-            <div className="absolute left-3 top-3 flex items-center gap-1.5 text-xs font-semibold text-foreground" aria-hidden="true">
-              <span className="grid h-7 w-7 place-items-center rounded-control border border-border bg-uva-ink/70">N</span>
-              <span className="h-3 w-px rotate-0 bg-primary" />
+            <div className="absolute left-3 top-3 grid h-10 w-10 place-items-center rounded-control border border-uva-ink/20 bg-map-paper-light/85 text-uva-ink backdrop-blur-sm" aria-hidden="true">
+              <span className="text-xs font-bold leading-none">N</span>
+              <span className="-mt-1 h-2.5 w-px bg-primary" />
             </div>
 
-            <div className="absolute bottom-3 left-3 rounded-control border border-uva-ink/10 bg-map-paper-light/80 px-2 py-1 text-xs font-semibold text-uva-ink backdrop-blur-sm" aria-hidden="true">
+            <div className="absolute bottom-3 left-3 rounded-control border border-uva-ink/15 bg-map-paper-light/85 px-2 py-1 text-xs font-semibold tabular-nums text-uva-ink backdrop-blur-sm" aria-hidden="true">
               <div className="mb-1 h-px bg-uva-ink/75" style={{ width: `${scaleMeters / metersPerPixel}px` }} />
               {scaleMeters} m
             </div>
 
-            <div className="absolute bottom-3 right-3 flex overflow-hidden rounded-control border border-border bg-uva-ink/78 backdrop-blur-md">
+            <div className="absolute bottom-3 right-3 flex overflow-hidden rounded-control border border-border bg-uva-ink/80 backdrop-blur-md">
               {[
                 { icon: Plus, label: "Zoom in", onClick: () => zoom(1.4) },
                 { icon: Minus, label: "Zoom out", onClick: () => zoom(1 / 1.4) },
@@ -516,7 +557,7 @@ export function MapOverlay() {
                   type="button"
                   onClick={onClick}
                   aria-label={label}
-                  className="press inline-flex h-9 w-9 items-center justify-center border-r border-border text-foreground last:border-r-0 hover:bg-foreground/8"
+                  className="press inline-flex h-10 w-10 items-center justify-center border-r border-border text-foreground transition-colors last:border-r-0 hover:bg-foreground/10"
                 >
                   <Icon className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -524,20 +565,39 @@ export function MapOverlay() {
             </div>
           </div>
 
-          <aside className="relative z-10 flex min-h-0 flex-col">
-            <div className="flex items-baseline justify-between gap-3 border-b border-border pb-2">
-              <p className="text-sm font-semibold text-foreground">Landmarks</p>
-              <p className="text-xs tabular-nums text-muted-foreground">{discovered.length}/{total} registered</p>
+          <aside className="relative z-10 flex max-h-72 min-h-0 flex-col md:max-h-none">
+            <div className="flex items-end justify-between gap-3 border-b border-border pb-3">
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">Grounds register</h3>
+                <p className="mt-1 text-xs text-muted-foreground">Choose a place to center the map.</p>
+              </div>
+              <p className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                <span className="font-semibold text-foreground">{discovered.length}</span>/{total} registered
+              </p>
             </div>
-            <TextInput
-              type="search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Find a landmark"
-              aria-label="Find a landmark"
-              className="mt-3"
-            />
-            <ul className="scroll-gutter mt-1 min-h-0 flex-1">
+
+            <div className="relative mt-3">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+              <TextInput
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search the register"
+                aria-label="Search the Grounds register"
+                className="pl-9"
+              />
+            </div>
+
+            <ul className="scroll-gutter mt-1 min-h-0 flex-1" aria-label="Landmark results">
+              {filteredLandmarks.length === 0 ? (
+                <li className="flex h-32 flex-col items-center justify-center gap-2 border-b border-border/60 px-4 text-center">
+                  <Search className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                  <div>
+                    <p className="text-sm font-medium text-foreground">No places by that name.</p>
+                    <p className="mt-1 text-xs text-muted-foreground">Try Rotunda or Beta Bridge.</p>
+                  </div>
+                </li>
+              ) : null}
               {filteredLandmarks.map((landmark) => {
                 const found = discovered.includes(landmark.id);
                 const isSelected = landmark.id === selected;
@@ -547,21 +607,25 @@ export function MapOverlay() {
                       type="button"
                       onClick={() => flyTo(landmark)}
                       className={cn(
-                        "flex w-full items-start gap-3 border-b border-border px-1 py-2 text-left transition-colors hover:bg-foreground/5",
+                        "flex min-h-14 w-full items-center gap-3 border-b border-border/60 px-2 py-2 text-left transition-colors hover:bg-foreground/5",
                         isSelected && "bg-primary/10",
                       )}
                     >
                       <span
                         className={cn(
-                          "mt-1.5 h-2 w-2 shrink-0 rotate-45",
-                          found ? "bg-primary" : "bg-muted-foreground/35",
+                          "h-2.5 w-2.5 shrink-0 rotate-45 border",
+                          found
+                            ? "border-primary bg-primary"
+                            : isSelected
+                              ? "border-primary bg-transparent"
+                              : "border-muted-foreground/45 bg-transparent",
                         )}
                         aria-hidden="true"
                       />
-                      <span className="min-w-0">
+                      <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-medium text-foreground">{landmark.name}</span>
-                        <span className="mt-0.5 block text-xs text-muted-foreground/80">
-                          {CATEGORY_LABEL[landmark.category]}{found ? " · Registered" : ""}
+                        <span className="mt-0.5 block text-xs text-muted-foreground">
+                          {CATEGORY_LABEL[landmark.category]} · {found ? "Registered" : "Unregistered"}
                         </span>
                       </span>
                     </button>
@@ -571,9 +635,23 @@ export function MapOverlay() {
             </ul>
 
             {selectedLandmark ? (
-              <div className="mt-3 border-t border-border pt-3">
-                <p className="text-base font-semibold text-foreground">{selectedLandmark.name}</p>
-                <p className="mt-1.5 line-clamp-4 text-sm leading-6 text-muted-foreground">
+              <div className="mt-3 shrink-0 border-t border-border pt-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-base font-semibold text-foreground">{selectedLandmark.name}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {CATEGORY_LABEL[selectedLandmark.category]} · {discovered.includes(selectedLandmark.id) ? "Registered" : "Unregistered"}
+                    </p>
+                  </div>
+                  <span
+                    className={cn(
+                      "mt-1 h-2.5 w-2.5 shrink-0 rotate-45 border",
+                      discovered.includes(selectedLandmark.id) ? "border-primary bg-primary" : "border-primary bg-transparent",
+                    )}
+                    aria-hidden="true"
+                  />
+                </div>
+                <p className="mt-2 line-clamp-4 text-sm leading-6 text-muted-foreground">
                   {selectedLandmark.description}
                 </p>
                 <Button

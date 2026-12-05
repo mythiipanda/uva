@@ -10,14 +10,13 @@ import type { PlayerCustomization } from "@/types/game";
 import { useInterface } from "@/lib/context";
 import { HAT_OPTIONS, PANTS_COLORS, SHIRT_COLORS, SKIN_TONES, UVA } from "@/lib/interface";
 import { useInterfaceStore } from "@/lib/store";
-import { cn } from "@/lib/utils";
 import { PanelChrome } from "./PanelChrome";
-import { TextInput } from "./controls";
+import { Segmented, TextInput } from "./controls";
 
 function CavalierFigure({ customization }: { customization: PlayerCustomization }) {
   const { skinTone, shirtColor, pantsColor, hat } = customization;
   return (
-    <svg viewBox="0 0 120 168" className="h-56 w-auto" role="img" aria-label="Your Cavalier preview">
+    <svg viewBox="0 0 120 168" className="h-48 w-auto sm:h-56" role="img" aria-label="Your Cavalier preview">
       <ellipse cx="60" cy="160" rx="34" ry="5" fill={UVA.ink} fillOpacity={0.6} />
       <rect x="46" y="118" width="11" height="38" rx="4" fill={pantsColor} />
       <rect x="63" y="118" width="11" height="38" rx="4" fill={pantsColor} />
@@ -67,13 +66,9 @@ export function CustomizePanel() {
   };
 
   return (
-    <PanelChrome
-      title="Your Cavalier"
-      onClose={closeOverlay}
-      panelClassName="max-w-3xl"
-    >
-      <div className="grid gap-8 sm:grid-cols-[1fr_auto]">
-        <div className="min-w-0 space-y-6">
+    <PanelChrome title="Your Cavalier" onClose={closeOverlay} size="lg">
+      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_13rem]">
+        <div className="order-2 min-w-0 space-y-6 lg:order-1">
           <div>
             <label htmlFor="display-name" className="block text-sm font-semibold text-foreground">
               Name over your head
@@ -89,113 +84,93 @@ export function CustomizePanel() {
               className="mt-2"
               placeholder="Wahoo"
             />
+            <p className="mt-2 text-xs leading-5 text-muted-foreground">
+              Other walkers see this name when the Grounds are online.
+            </p>
           </div>
 
-          <ColorSelector
-            value={customization.shirtColor}
-            onValueChange={(shirtColor) => patch({ shirtColor })}
-          >
-            <ColorSelectorLabel className="text-sm font-semibold text-foreground">Jersey</ColorSelectorLabel>
-            <ColorSelectorList>
-              {SHIRT_COLORS.map((color) => (
-                <ColorSelectorItem key={color} value={color} color={color} label={`Jersey ${color}`} />
-              ))}
-            </ColorSelectorList>
-          </ColorSelector>
+          <div className="border-t border-border/70 pt-5">
+            <ColorSelector
+              value={customization.shirtColor}
+              onValueChange={(shirtColor) => patch({ shirtColor })}
+            >
+              <ColorSelectorLabel className="text-sm font-semibold text-foreground">Jersey</ColorSelectorLabel>
+              <ColorSelectorList>
+                {SHIRT_COLORS.map((color) => (
+                  <ColorSelectorItem key={color} value={color} color={color} label={`Jersey ${color}`} />
+                ))}
+              </ColorSelectorList>
+            </ColorSelector>
+          </div>
 
-          <ColorSelector
-            value={customization.pantsColor}
-            onValueChange={(pantsColor) => patch({ pantsColor })}
-          >
-            <ColorSelectorLabel className="text-sm font-semibold text-foreground">Trousers</ColorSelectorLabel>
-            <ColorSelectorList>
-              {PANTS_COLORS.map((color) => (
-                <ColorSelectorItem key={color} value={color} color={color} label={`Trousers ${color}`} />
-              ))}
-            </ColorSelectorList>
-          </ColorSelector>
+          <div className="border-t border-border/70 pt-5">
+            <ColorSelector
+              value={customization.pantsColor}
+              onValueChange={(pantsColor) => patch({ pantsColor })}
+            >
+              <ColorSelectorLabel className="text-sm font-semibold text-foreground">Trousers</ColorSelectorLabel>
+              <ColorSelectorList>
+                {PANTS_COLORS.map((color) => (
+                  <ColorSelectorItem key={color} value={color} color={color} label={`Trousers ${color}`} />
+                ))}
+              </ColorSelectorList>
+            </ColorSelector>
+          </div>
 
-          <ColorSelector
-            value={customization.skinTone}
-            onValueChange={(skinTone) => patch({ skinTone })}
-          >
-            <ColorSelectorLabel className="text-sm font-semibold text-foreground">Complexion</ColorSelectorLabel>
-            <ColorSelectorList>
-              {SKIN_TONES.map((color) => (
-                <ColorSelectorItem key={color} value={color} color={color} label={`Complexion ${color}`} />
-              ))}
-            </ColorSelectorList>
-          </ColorSelector>
+          <div className="border-t border-border/70 pt-5">
+            <ColorSelector
+              value={customization.skinTone}
+              onValueChange={(skinTone) => patch({ skinTone })}
+            >
+              <ColorSelectorLabel className="text-sm font-semibold text-foreground">Complexion</ColorSelectorLabel>
+              <ColorSelectorList>
+                {SKIN_TONES.map((color) => (
+                  <ColorSelectorItem key={color} value={color} color={color} label={`Complexion ${color}`} />
+                ))}
+              </ColorSelectorList>
+            </ColorSelector>
+          </div>
 
-          <div>
+          <div className="border-t border-border/70 pt-5">
             <p className="mb-3 text-sm font-semibold text-foreground">Hat</p>
-            <div role="radiogroup" aria-label="Hat" className="grid grid-cols-2 gap-2">
-              {HAT_OPTIONS.map((hat, index) => {
-                const active = customization.hat === hat.id;
-                return (
-                  <Button
-                    key={hat.id}
-                    type="button"
-                    variant="ghost"
-                    role="radio"
-                    aria-checked={active}
-                    tabIndex={active ? 0 : -1}
-                    onClick={() => patch({ hat: hat.id })}
-                    onKeyDown={(event) => {
-                      const steps: Record<string, number> = {
-                        ArrowRight: 1,
-                        ArrowDown: 2,
-                        ArrowLeft: -1,
-                        ArrowUp: -2,
-                      };
-                      const step = steps[event.key];
-                      if (step === undefined) return;
-                      event.preventDefault();
-                      const next = (index + step + HAT_OPTIONS.length) % HAT_OPTIONS.length;
-                      patch({ hat: HAT_OPTIONS[next]!.id });
-                      (event.currentTarget.parentElement
-                        ?.querySelectorAll('[role="radio"]')[next] as HTMLElement | undefined)?.focus();
-                    }}
-                    className={cn(
-                      "hover-lift h-auto justify-start rounded-control border px-3 py-2.5 text-left text-sm font-semibold transition-colors hover:bg-transparent",
-                      active
-                        ? "border-primary/70 bg-primary/15 text-foreground"
-                        : "border-border text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {hat.label}
-                  </Button>
-                );
-              })}
-            </div>
+            <Segmented<PlayerCustomization["hat"]>
+              ariaLabel="Hat"
+              value={customization.hat}
+              onChange={(hat) => patch({ hat })}
+              options={HAT_OPTIONS.map((hat) => ({ value: hat.id, label: hat.label }))}
+            />
           </div>
 
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              surpriseMe();
-              send({
-                type: "apply-customization",
-                customization: useInterfaceStore.getState().customization,
-              });
-            }}
-            className="uppercase tracking-widest"
-          >
-            <Dices className="h-4 w-4 text-primary" aria-hidden="true" />
-            Surprise me
-          </Button>
+          <div className="flex items-center justify-between gap-4 border-t border-border/70 pt-5">
+            <p className="text-xs leading-5 text-muted-foreground">
+              Walk the Lawn in a kit of your own.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                surpriseMe();
+                send({
+                  type: "apply-customization",
+                  customization: useInterfaceStore.getState().customization,
+                });
+              }}
+              className="shrink-0"
+            >
+              <Dices className="h-4 w-4 text-primary" aria-hidden="true" />
+              Surprise me
+            </Button>
+          </div>
         </div>
 
-        <div className="flex flex-col items-center gap-3">
-          <div className="rounded-panel border border-border bg-muted/60 px-6 py-4">
-            <CavalierFigure customization={customization} />
+        <aside className="order-1 flex flex-col items-center justify-center border-b border-border/70 pb-6 lg:order-2 lg:border-b-0 lg:border-l lg:pb-0 lg:pl-8">
+          <CavalierFigure customization={customization} />
+          <div className="mt-2 text-center">
+            <p className="text-sm font-semibold text-foreground">{customization.displayName || "Wahoo"}</p>
+            <p className="mt-1 text-xs text-muted-foreground">Ready for the Lawn</p>
           </div>
-          <p className="text-sm text-muted-foreground">
-            {customization.displayName || "Wahoo"} of the Lawn
-          </p>
-        </div>
+        </aside>
       </div>
     </PanelChrome>
   );

@@ -9,6 +9,7 @@ import {
   Sunset,
   Timer,
 } from "lucide-react";
+import type { ReactNode } from "react";
 import type { QualityPreference, Season } from "@/types/game";
 import { useInterface } from "@/lib/context";
 import { QUALITY_LABEL, SEASON_LABEL, TIME_LABEL } from "@/lib/interface";
@@ -16,12 +17,33 @@ import { useInterfaceStore } from "@/lib/store";
 import { PanelChrome } from "./PanelChrome";
 import { Segmented, Toggle } from "./controls";
 
-function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+function SettingSection({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-2.5 border-b border-border/60 py-4 last:border-0">
-      <div className="flex items-baseline justify-between gap-4">
+    <section className="pt-6 first:pt-0">
+      <h3 className="text-sm font-semibold text-foreground">{title}</h3>
+      <div className="mt-3 border-t border-border/70">{children}</div>
+    </section>
+  );
+}
+
+function ChoiceRow({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
+  return (
+    <div className="border-b border-border/70 py-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <p className="text-sm font-semibold text-foreground">{label}</p>
-        {hint ? <p className="text-xs text-muted-foreground/80">{hint}</p> : null}
+        <p className="text-xs text-muted-foreground">{hint}</p>
+      </div>
+      <div className="mt-3">{children}</div>
+    </div>
+  );
+}
+
+function SwitchRow({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
+  return (
+    <div className="flex min-h-16 items-center justify-between gap-4 border-b border-border/70 py-3">
+      <div className="min-w-0">
+        <p className="text-sm font-semibold text-foreground">{label}</p>
+        <p className="mt-1 text-xs leading-5 text-muted-foreground">{hint}</p>
       </div>
       {children}
     </div>
@@ -41,70 +63,74 @@ export function SettingsPanel() {
 
   return (
     <PanelChrome title="Settings" onClose={closeOverlay}>
-      <Row label="Quality" hint="Auto adapts detail for smooth motion">
-        <Segmented<QualityPreference>
-          ariaLabel="Render quality"
-          value={settings.qualityPreference}
-          onChange={(qualityPreference) => patch({ qualityPreference })}
-          options={(["auto", "low", "medium", "high"] as const).map((q) => ({
-            value: q,
-            label: QUALITY_LABEL[q],
-          }))}
-        />
-      </Row>
+      <SettingSection title="Grounds atmosphere">
+        <ChoiceRow label="Season" hint="Grounds palette">
+          <Segmented<Season>
+            ariaLabel="Season"
+            value={settings.season}
+            onChange={(season) => patch({ season })}
+            options={[
+              { value: "spring", label: <><Flower2 className="h-3.5 w-3.5" />{SEASON_LABEL.spring}</> },
+              { value: "summer", label: <><Sun className="h-3.5 w-3.5" />{SEASON_LABEL.summer}</> },
+              { value: "autumn", label: <><Leaf className="h-3.5 w-3.5" />{SEASON_LABEL.autumn}</> },
+              { value: "winter", label: <><Snowflake className="h-3.5 w-3.5" />{SEASON_LABEL.winter}</> },
+            ]}
+          />
+        </ChoiceRow>
 
-      <Row label="Season" hint="Grounds palette">
-        <Segmented<Season>
-          ariaLabel="Season"
-          value={settings.season}
-          onChange={(season) => patch({ season })}
-          options={[
-            { value: "spring", label: <><Flower2 className="h-3.5 w-3.5" />{SEASON_LABEL.spring}</> },
-            { value: "summer", label: <><Sun className="h-3.5 w-3.5" />{SEASON_LABEL.summer}</> },
-            { value: "autumn", label: <><Leaf className="h-3.5 w-3.5" />{SEASON_LABEL.autumn}</> },
-            { value: "winter", label: <><Snowflake className="h-3.5 w-3.5" />{SEASON_LABEL.winter}</> },
-          ]}
-        />
-      </Row>
+        <ChoiceRow label="Time of day" hint="Live follows your clock">
+          <Segmented
+            ariaLabel="Time of day"
+            value={settings.timeOfDay}
+            onChange={(timeOfDay) => patch({ timeOfDay })}
+            options={[
+              { value: "live", label: <><Timer className="h-3.5 w-3.5" />{TIME_LABEL.live}</> },
+              { value: "dawn", label: <><Sunrise className="h-3.5 w-3.5" />{TIME_LABEL.dawn}</> },
+              { value: "day", label: <><Sun className="h-3.5 w-3.5" />{TIME_LABEL.day}</> },
+              { value: "sunset", label: <><Sunset className="h-3.5 w-3.5" />{TIME_LABEL.sunset}</> },
+              { value: "night", label: <><Moon className="h-3.5 w-3.5" />{TIME_LABEL.night}</> },
+            ]}
+          />
+        </ChoiceRow>
+      </SettingSection>
 
-      <Row label="Time of day" hint="Live follows your clock">
-        <Segmented
-          ariaLabel="Time of day"
-          value={settings.timeOfDay}
-          onChange={(timeOfDay) => patch({ timeOfDay })}
-          options={[
-            { value: "live", label: <><Timer className="h-3.5 w-3.5" />{TIME_LABEL.live}</> },
-            { value: "dawn", label: <><Sunrise className="h-3.5 w-3.5" />{TIME_LABEL.dawn}</> },
-            { value: "day", label: <><Sun className="h-3.5 w-3.5" />{TIME_LABEL.day}</> },
-            { value: "sunset", label: <><Sunset className="h-3.5 w-3.5" />{TIME_LABEL.sunset}</> },
-            { value: "night", label: <><Moon className="h-3.5 w-3.5" />{TIME_LABEL.night}</> },
-          ]}
-        />
-      </Row>
+      <SettingSection title="Play and access">
+        <ChoiceRow label="Quality" hint="Auto adapts detail for smooth motion">
+          <Segmented<QualityPreference>
+            ariaLabel="Render quality"
+            value={settings.qualityPreference}
+            onChange={(qualityPreference) => patch({ qualityPreference })}
+            options={(["auto", "low", "medium", "high"] as const).map((q) => ({
+              value: q,
+              label: QUALITY_LABEL[q],
+            }))}
+          />
+        </ChoiceRow>
 
-      <Row label="Sound" hint="Interface sounds">
-        <Toggle label="Sound" checked={settings.sound} onChange={(sound) => patch({ sound })} />
-      </Row>
+        <SwitchRow label="First person" hint="Camera at walking eye level">
+          <Toggle
+            label="First person"
+            checked={settings.firstPerson}
+            onChange={(firstPerson) => patch({ firstPerson })}
+          />
+        </SwitchRow>
 
-      <Row label="Reduced motion" hint="Calms springs and reveals">
-        <Toggle
-          label="Reduced motion"
-          checked={settings.reducedMotion}
-          onChange={(reducedMotion) => patch({ reducedMotion })}
-        />
-      </Row>
+        <SwitchRow label="Reduced motion" hint="Calms springs, reveals, and nonessential movement">
+          <Toggle
+            label="Reduced motion"
+            checked={settings.reducedMotion}
+            onChange={(reducedMotion) => patch({ reducedMotion })}
+          />
+        </SwitchRow>
 
-      <Row label="First person" hint="Camera at eye level">
-        <Toggle
-          label="First person"
-          checked={settings.firstPerson}
-          onChange={(firstPerson) => patch({ firstPerson })}
-        />
-      </Row>
+        <SwitchRow label="Sound" hint="Interface sounds only">
+          <Toggle label="Sound" checked={settings.sound} onChange={(sound) => patch({ sound })} />
+        </SwitchRow>
+      </SettingSection>
 
-      <div className="mt-4 flex items-center gap-2 text-xs text-muted-foreground/80">
+      <div className="mt-5 flex items-center gap-2 text-xs text-muted-foreground">
         <CloudSun className="h-3.5 w-3.5" aria-hidden="true" />
-        Settings are saved on this device.
+        Saved on this device and applied immediately.
       </div>
     </PanelChrome>
   );

@@ -15,33 +15,53 @@ export function PausePanel() {
   };
 
   return (
-    <PanelChrome title="Paused" onClose={resume} closeLabel="Close pause and return to the Grounds">
-      <div className="flex flex-col gap-2">
+    <PanelChrome
+      title="Paused"
+      onClose={resume}
+      closeLabel="Close pause and return to the Grounds"
+      size="sm"
+    >
+      <div className="flex flex-col">
         <Button type="button" size="lg" onClick={resume} className="w-full">
           <Play className="h-4 w-4" aria-hidden="true" />
           Back to the Grounds
         </Button>
-        <Button type="button" variant="secondary" onClick={() => openOverlay("customize")} className="w-full">
-          <Shirt className="h-4 w-4" aria-hidden="true" />
-          Change your look
-        </Button>
-        <Button type="button" variant="secondary" onClick={() => openOverlay("settings")} className="w-full">
-          <Settings2 className="h-4 w-4" aria-hidden="true" />
-          Settings
-        </Button>
-        <div className="my-2 h-px bg-border" aria-hidden="true" />
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={() => {
-            send({ type: "return-to-menu" });
-            quitToMenu();
-          }}
-          className="w-full"
-        >
-          <LogOut className="h-4 w-4" aria-hidden="true" />
-          Leave the Grounds
-        </Button>
+
+        <div className="mt-2 space-y-1.5">
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => openOverlay("customize")}
+            className="h-11 w-full justify-start px-3"
+          >
+            <Shirt className="h-4 w-4" aria-hidden="true" />
+            Change your look
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => openOverlay("settings")}
+            className="h-11 w-full justify-start px-3"
+          >
+            <Settings2 className="h-4 w-4" aria-hidden="true" />
+            Settings
+          </Button>
+        </div>
+
+        <div className="mt-5 border-t border-border/70 pt-2">
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              send({ type: "return-to-menu" });
+              quitToMenu();
+            }}
+            className="h-11 w-full justify-start px-3"
+          >
+            <LogOut className="h-4 w-4" aria-hidden="true" />
+            Leave the Grounds
+          </Button>
+        </div>
       </div>
     </PanelChrome>
   );

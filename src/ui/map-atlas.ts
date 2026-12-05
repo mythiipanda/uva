@@ -22,6 +22,7 @@ export const ATLAS_COLORS = {
   roadMinor: "#ddd4be",
   roadCasing: "#73766f",
   path: "#eee5cf",
+  graticule: "#a79e88",
   wall: "#827d70",
   waterLine: "#668f9e",
   buildingStroke: "#5d4038",
