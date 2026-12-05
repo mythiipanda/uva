@@ -8,6 +8,7 @@ import {
   expectedMetadataForGate,
   failedChecksSummary,
   parseVisualProofCliArgs,
+  resolveCuratedViewDestination,
   VEGETATION_CLOSE_VIEW_TARGET,
   VISUAL_PROOF_ASSERTIONS,
   VISUAL_PROOF_GATES,
@@ -56,7 +57,16 @@ function expectedMetadataFor(gate) {
   return {
     landmark: serializeLandmark(metadata.landmark),
     aimLandmark: serializeLandmark(metadata.aimLandmark),
-    target: metadata.landmark
+    target: gate.kind === "curated-view" && gate.curatedView
+      ? {
+        kind: "curated-fixed-view",
+        landmarkId: gate.landmarkId,
+        viewConcept: gate.curatedView.viewConcept,
+        requiredCues: [...gate.curatedView.requiredCues],
+        playerPlan: [gate.curatedView.playerPlanU, gate.curatedView.playerPlanV],
+        targetPlan: [gate.curatedView.targetPlanU, gate.curatedView.targetPlanV],
+      }
+      : metadata.landmark
       ? {
         kind: "landmark-position",
         landmarkId: metadata.landmark.id,
@@ -155,7 +165,11 @@ await page.waitForTimeout(2500);
 const vegetationDestination = selectVegetationCloseViewpoint(world, collision);
 const views = VISUAL_PROOF_GATES.map((gate) => ({
   gate,
-  destination: gate.landmarkId ? planner.destinationFor(gate.landmarkId, 0) : vegetationDestination,
+  destination: gate.kind === "curated-view"
+    ? resolveCuratedViewDestination(gate, world, collision)
+    : gate.landmarkId
+    ? planner.destinationFor(gate.landmarkId, 0)
+    : vegetationDestination,
 }));
 
 const results = [];
@@ -209,6 +223,12 @@ for (const [index, { gate, destination }] of views.entries()) {
   await page.evaluate(({ x, z, yaw: nextYaw }) => {
     window.__UVA_PERF__?.teleport(x, z, nextYaw);
   }, { x: destination.x, z: destination.z, yaw });
+  if (gate.kind === "curated-view") {
+    await page.waitForFunction((expectedGroundY) => {
+      const player = window.__UVA_PERF__?.getPlayer?.();
+      return player != null && Math.abs(player.y - expectedGroundY) <= 0.05;
+    }, destination.groundY, { timeout: 45000 }).catch(() => {});
+  }
   await page.waitForTimeout(1300);
   const filename = `${String(index + 1).padStart(2, "0")}-${gate.id}.png`;
   const screenshotPath = path.join(outDir, filename);

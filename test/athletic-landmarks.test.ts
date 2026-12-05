@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
-import { BRICK, COLUMN_WHITE, CONCRETE, PLAZA, ROOF_DARK, STONE, TRIM_WHITE } from "../src/game/materials/palette";
+import { BRICK, COLUMN_WHITE, CONCRETE, PLAZA, ROOF_DARK, TRIM_WHITE } from "../src/game/materials/palette";
 import { createWorldMaterials, type WorldMaterials } from "../src/game/render/materials";
 import { buildLandmarks } from "../src/game/world/landmarks";
 import { ATHLETIC_FRONTAGE_HINTS, JPJ_ARENA_FRAME, SCOTT_STADIUM_FRAME } from "../src/game/world/landmarks/athletic";
@@ -404,11 +404,11 @@ describe("athletic landmark reconstruction", () => {
       const { u, v } = scottFrameUv(x, z);
       return v > 103.7 && Math.abs(u) < 20.5 && y > 9.8;
     });
-    const rearFrameTriangles = coloredTriangleCount(stadium, 0x7c858e, (x, y, z) => {
+    const rearFrameTriangles = coloredTriangleCount(stadium, 0x9eabb5, (x, y, z) => {
       const { u, v } = scottFrameUv(x, z);
       return v > 103.7 && v < 106.8 && Math.abs(u) < 20.5 && y > 9.8 && y < 27.2;
     });
-    const rearBraceTriangles = coloredDiagonalTriangleCount(stadium, 0x7c858e, (x, y, z) => {
+    const rearBraceTriangles = coloredDiagonalTriangleCount(stadium, 0x9eabb5, (x, y, z) => {
       const { u, v } = scottFrameUv(x, z);
       return v > 103.7 && v < 106.8 && Math.abs(u) < 20.5 && y > 9.8 && y < 27.2;
     });
@@ -417,14 +417,14 @@ describe("athletic landmark reconstruction", () => {
     expect(rearFrameTriangles).toBeGreaterThan(150);
     expect(rearBraceTriangles).toBeGreaterThan(20);
 
-    const rearCladdingPanelTriangles = [0x3c4751, 0x34404a].reduce(
+    const rearCladdingPanelTriangles = [0x818b94, 0x737e88].reduce(
       (sum, hex) => sum + coloredTriangleCount(stadium, hex, (x, y, z) => {
         const { u, v } = scottFrameUv(x, z);
         return v > 103.7 && v < 104.4 && Math.abs(u) < 19.2 && y > 9.8 && y < 26.8;
       }),
       0,
     );
-    const deepRearRibVertices = coloredVertexCount(stadium, 0x7c858e, (x, y, z) => {
+    const deepRearRibVertices = coloredVertexCount(stadium, 0x9eabb5, (x, y, z) => {
       const { v } = scottFrameUv(x, z);
       return v > 104.8 && y > 9.8 && y < 27.0;
     });
@@ -442,11 +442,62 @@ describe("athletic landmark reconstruction", () => {
     expect(undercroftRailTriangles).toBeGreaterThan(100);
     expect(thresholdConcreteTriangles).toBeGreaterThan(20);
 
-    const wallPanelShadowTriangles = coloredTriangleCount(stadium, STONE, (x, y, z) => {
+    const wallPanelShadowTriangles = coloredTriangleCount(stadium, 0x999487, (x, y, z) => {
       const { v } = scottFrameUv(x, z);
       return y > 5 && y < 18 && v > -125 && v < 45;
     });
     expect(wallPanelShadowTriangles).toBeGreaterThan(50);
+    materials.dispose();
+  });
+
+  it("articulates Scott Stadium's exterior concourse with brick arcades, gates, and readable material bands", () => {
+    const materials = createWorldMaterials();
+    const result = buildLandmarks(world, materials);
+    const stadium = result.group.getObjectByName("landmark-scott-stadium")!;
+
+    expect(stadium.userData.features).toMatchObject({
+      exteriorArcadeBays: 16,
+      exteriorConcourseBands: 3,
+      rearVideoBoardOrangeTrim: true,
+      widenedGatePortals: true,
+    });
+    expect(stadium.userData.heightEvidenceNote).toContain("Open-bowl stadium");
+    expect(stadium.userData.heightEvidenceNote).toContain("without a continuous roof plane");
+
+    const archShadowTriangles = coloredTriangleCount(stadium, 0x17242e, (x, y, z) => {
+      const { v } = scottFrameUv(x, z);
+      return y > 0.7 && y < 7.5 && v > -125 && v < 48;
+    });
+    expect(archShadowTriangles).toBeGreaterThan(80);
+
+    const lowerBrickTriangles = [0xa8523c, 0x76382c].reduce(
+      (sum, hex) => sum + coloredTriangleCount(stadium, hex, (x, y, z) => {
+        const { v } = scottFrameUv(x, z);
+        return y > -3 && y < 4.3 && v > -125 && v < 48;
+      }),
+      0,
+    );
+    const upperConcreteTriangles = [0xb5b0a3, 0x999487].reduce(
+      (sum, hex) => sum + coloredTriangleCount(stadium, hex, (x, y, z) => {
+        const { v } = scottFrameUv(x, z);
+        return y > 4.3 && y < 18 && v > -125 && v < 48;
+      }),
+      0,
+    );
+    expect(lowerBrickTriangles).toBeGreaterThan(100);
+    expect(upperConcreteTriangles).toBeGreaterThan(60);
+
+    const concourseBandTriangles = coloredTriangleCount(stadium, TRIM_WHITE, (x, y, z) => {
+      const { u, v } = scottFrameUv(x, z);
+      return y > 4.1 && y < 4.9 && v > -125 && v < 48 && Math.abs(u) > 30;
+    });
+    expect(concourseBandTriangles).toBeGreaterThan(60);
+
+    const rearOrangeTrimTriangles = coloredTriangleCount(stadium, 0xe57200, (x, y, z) => {
+      const { v } = scottFrameUv(x, z);
+      return v > 104.8 && y > 9.8;
+    });
+    expect(rearOrangeTrimTriangles).toBeGreaterThan(10);
     materials.dispose();
   });
 

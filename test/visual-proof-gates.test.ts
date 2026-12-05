@@ -5,6 +5,8 @@ import {
   expectedMetadataForGate,
   failedChecksSummary,
   parseVisualProofCliArgs,
+  resolveCuratedViewDestination,
+  SCOTT_BOWL_INTERIOR_VIEW,
   VEGETATION_CLOSE_VIEW_TARGET,
   VISUAL_PROOF_ASSERTIONS,
   VISUAL_PROOF_GATES,
@@ -17,6 +19,7 @@ import {
   selectVegetationCloseViewpoint,
 } from "../scripts/lib/visual-proof-vegetation-view";
 import { createCollisionSystem } from "../src/game/world/collision";
+import { SCOTT_STADIUM_FRAME } from "../src/game/world/landmarks/athletic";
 
 const world = JSON.parse(readFileSync("public/data/world.json", "utf8"));
 
@@ -74,6 +77,7 @@ describe("visual proof gate definitions", () => {
       "newcomb-plaza",
       "beta-bridge-approach",
       "scott-stadium-arrival",
+      "scott-bowl-interior",
       "jpj-arrival",
       "ohill-skyline",
       "vegetation-close",
@@ -246,6 +250,96 @@ describe("visual proof machine checks", () => {
 
     expect(evaluation.pass).toBe(false);
     expect(evaluation.checks.find((check) => check.id === "vegetation-target-metadata")?.pass).toBe(false);
+  });
+});
+
+describe("scott bowl interior curated proof view", () => {
+  it("pins the curated frame to the canonical Scott Stadium plan frame", () => {
+    expect(SCOTT_BOWL_INTERIOR_VIEW.frame).toEqual({
+      ux: SCOTT_STADIUM_FRAME.ux,
+      uz: SCOTT_STADIUM_FRAME.uz,
+      vx: SCOTT_STADIUM_FRAME.vx,
+      vz: SCOTT_STADIUM_FRAME.vz,
+    });
+    expect(SCOTT_BOWL_INTERIOR_VIEW.requiredCues).toEqual([
+      "natural-grass-field",
+      "seating-rows-east-west",
+      "open-north-end-hill",
+      "video-board",
+    ]);
+  });
+
+  it("resolves a collision-free field-level destination inside the bowl", () => {
+    const collision = createCollisionSystem(world);
+    const item = gate("scott-bowl-interior");
+    const destination = resolveCuratedViewDestination(item, world, collision);
+
+    expect(destination).not.toBeNull();
+    if (!destination) return;
+    expect(destination.x).toBeCloseTo(-881.286, 2);
+    expect(destination.z).toBeCloseTo(557.727, 2);
+    expect(destination.targetX).toBeCloseTo(-924.7, 1);
+    expect(destination.targetZ).toBeCloseTo(419.38, 1);
+    expect(destination.arrivalOffset).toBeGreaterThan(100);
+    expect(destination.viewConcept).toBe(SCOTT_BOWL_INTERIOR_VIEW.viewConcept);
+    expect(Number.isFinite(destination.groundY)).toBe(true);
+    expect(collision.resolveCircle(destination.x, destination.z, 0.62, destination.groundY)).toEqual([]);
+    expect(collision.resolveCapsule(destination.x, destination.z, 0.62, destination.groundY + 0.03, destination.groundY + 1.95)).toEqual([]);
+    collision.dispose();
+  });
+
+  it("passes machine evaluation for the resolved curated observation", () => {
+    const collision = createCollisionSystem(world);
+    const item = gate("scott-bowl-interior");
+    const destination = resolveCuratedViewDestination(item, world, collision);
+    expect(destination).not.toBeNull();
+    if (!destination) return;
+    const evaluation = evaluateVisualProofGate(item, world, passingObservation(destination));
+    const checkIds = evaluation.checks.map((check) => check.id);
+
+    expect(evaluation.pass).toBe(true);
+    expect(checkIds).toEqual([
+      "expected-metadata",
+      "destination-planned",
+      "destination-finite",
+      "destination-target",
+      "curated-view-origin",
+      "curated-view-metadata",
+      "collision-free",
+      "screenshot-captured",
+      "player-present-finite",
+      "player-position",
+      "player-ground",
+      "player-yaw",
+      "renderer-present-finite",
+      "renderer-minimums",
+      "console-errors",
+      "page-errors",
+    ]);
+    collision.dispose();
+  });
+
+  it("fails curated observations drifted from the pinned origin, target, or concept", () => {
+    const collision = createCollisionSystem(world);
+    const item = gate("scott-bowl-interior");
+    const destination = resolveCuratedViewDestination(item, world, collision);
+    expect(destination).not.toBeNull();
+    if (!destination) return;
+
+    const drifted = { ...destination, x: destination.x + 0.5 };
+    const driftedEvaluation = evaluateVisualProofGate(item, world, passingObservation(drifted));
+    expect(driftedEvaluation.pass).toBe(false);
+    expect(driftedEvaluation.checks.find((check) => check.id === "curated-view-origin")?.pass).toBe(false);
+
+    const retargeted = { ...destination, targetX: destination.targetX + 2 };
+    const retargetedEvaluation = evaluateVisualProofGate(item, world, passingObservation(retargeted));
+    expect(retargetedEvaluation.checks.find((check) => check.id === "destination-target")?.pass).toBe(false);
+
+    const conceptless: VisualProofDestinationState = { ...destination };
+    delete conceptless.viewConcept;
+    const conceptlessEvaluation = evaluateVisualProofGate(item, world, passingObservation(conceptless));
+    expect(conceptlessEvaluation.checks.find((check) => check.id === "curated-view-metadata")?.pass).toBe(false);
+    collision.dispose();
   });
 });
 

@@ -52,10 +52,14 @@ const STEEL = 0x646b73;
 const SCREEN_BLACK = 0x070a0f;
 const FIELD_GREEN = 0x4f873d;
 const VOMITORY_DARK = 0x101720;
+const ARCH_SHADOW = 0x17242e;
+const EXTERIOR_BRICK = 0xa8523c;
+const EXTERIOR_BRICK_DARK = 0x76382c;
+const EXTERIOR_CONCRETE = 0xb5b0a3;
 const VIDEOBOARD_BACK = ROOF_DARK;
-const VIDEOBOARD_STEEL = 0x7c858e;
-const CONCRETE_PANEL_SHADOW = STONE;
-const BRICKYARD_PAVER = 0xa66a4d;
+const VIDEOBOARD_STEEL = 0x9eabb5;
+const CONCRETE_PANEL_SHADOW = 0x999487;
+const BRICKYARD_PAVER = 0x9e5941;
 const VIDEOBOARD_WIDTH = 38.1;
 const VIDEOBOARD_HEIGHT = 16.5;
 const VIDEOBOARD_REAR_FRAME = {
@@ -83,8 +87,8 @@ const VIDEOBOARD_REAR_CLADDING = {
     [18.08, 22.32],
     [22.78, 26.48],
   ],
-  panel: 0x3c4751,
-  panelAlternate: 0x34404a,
+  panel: 0x818b94,
+  panelAlternate: 0x737e88,
 } as const;
 const VIDEOBOARD_UNDERCROFT_RAIL = {
   centerU: 10.7,
@@ -108,6 +112,19 @@ const HILL_ACCESS = {
 } as const;
 const VOMITORY_DEGREES = [180, 208, 236, 264, 276, 304, 332, 360] as const;
 const GATE_DEGREES = [150, 178, 206, 234, 270, 306, 334, 362, 390] as const;
+const ARCADE_BAY_DEGREES = [162, 172, 192, 212, 222, 242, 252, 262, 282, 292, 312, 322, 342, 352, 372, 382] as const;
+
+/**
+ * Scott Stadium is an open terraced bowl around a void, not a roofed building.
+ * Normal roof-form LiDAR building extraction is invalid here: its enclosing-footprint
+ * horizontal-roof and ground-annulus assumptions conflate seating treads, Bryant Hall,
+ * press boxes, light towers, the Hill, and the 2024 video-board support structure while
+ * missing any continuous roof plane. The renderer therefore uses documented dimensions
+ * and public architectural references for the board/pergola/gates rather than pretending
+ * the stadium has one measured building height.
+ */
+export const SCOTT_STADIUM_HEIGHT_EVIDENCE_NOTE =
+  "Open-bowl stadium: roof-form LiDAR extraction is invalid because seating, the Hill, Bryant Hall, press structures, light towers, and the video-board frame occupy one open footprint without a continuous roof plane; documented architectural references are used instead of a single measured building height.";
 
 export const SCOTT_STADIUM_BUDGET = {
   maxTriangles: 22_000,
@@ -176,6 +193,31 @@ function pushPlanVerticalPanel(
 ): void {
   const [x, z] = planPoint(FRAME, u, v);
   pushOrientedVerticalPanel(sink, x, z, FRAME.ux, FRAME.uz, width, y0, y1, hex);
+}
+
+function pushRadialVerticalPanel(
+  sink: GeometrySink,
+  theta: number,
+  radialOffset: number,
+  width: number,
+  y0: number,
+  y1: number,
+  hex: number,
+): void {
+  const base = ellipsePoint(FRAME, 0, CENTER_V, OUTER_U, OUTER_V, theta);
+  const [radialX, radialZ] = planDirection(FRAME, Math.cos(theta), Math.sin(theta));
+  const [tangentX, tangentZ] = planDirection(FRAME, -Math.sin(theta), Math.cos(theta));
+  pushOrientedVerticalPanel(
+    sink,
+    base[0] + radialX * radialOffset,
+    base[1] + radialZ * radialOffset,
+    tangentX,
+    tangentZ,
+    width,
+    y0,
+    y1,
+    hex,
+  );
 }
 
 function addField(solid: GeometrySink): void {
@@ -250,10 +292,10 @@ function addHillAndBrickyard(solid: GeometrySink): void {
   pushPlanBox(solid, FRAME, 0, 105, 82, 18, 5.92, 6.18, BRICKYARD_PAVER);
   pushPlanBox(solid, FRAME, 0, 105, 84, 19, 5.82, 5.94, PLAZA);
   for (const u of [-37.5, -30, -22.5, -15, -7.5, 0, 7.5, 15, 22.5, 30, 37.5]) {
-    pushPlanBox(solid, FRAME, u, 105, 0.14, 17.4, 6.19, 6.235, BRICK_DARK);
+    pushPlanBox(solid, FRAME, u, 105, 0.22, 17.4, 6.19, 6.24, BRICK_DARK);
   }
   for (const v of [99, 102, 105, 108, 111]) {
-    pushPlanBox(solid, FRAME, 0, v, 81.5, 0.14, 6.19, 6.235, BRICK_DARK);
+    pushPlanBox(solid, FRAME, 0, v, 81.5, 0.22, 6.19, 6.24, BRICK_DARK);
   }
 }
 
@@ -398,22 +440,59 @@ function addSeatingBowl(solid: GeometrySink): void {
   );
 }
 
+function addExteriorArcadeBay(solid: GeometrySink, degrees: number): void {
+  const theta = (degrees * Math.PI) / 180;
+  pushRadialVerticalPanel(solid, theta, 0.12, 2.72, 0.78, 3.4, ARCH_SHADOW);
+  pushRadialVerticalPanel(solid, theta, 0.13, 1.92, 3.4, 5.6, ARCH_SHADOW);
+  pushRadialVerticalPanel(solid, theta, 0.14, 1.08, 5.6, 7.4, ARCH_SHADOW);
+  for (const offsetDegrees of [-1.05, 1.05]) {
+    const pierTheta = ((degrees + offsetDegrees) * Math.PI) / 180;
+    pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U, OUTER_V, pierTheta, 0.24, 0.34, 0.38, 0.66, 7.9, EXTERIOR_BRICK_DARK);
+  }
+  pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U, OUTER_V, theta, 0.26, 3.82, 0.42, 7.5, 8.1, TRIM_WHITE);
+}
+
+function addExteriorConcourseReadability(solid: GeometrySink): void {
+  for (const [y0, y1, radiusOffset, hex] of [
+    [0.54, 0.9, 0.22, EXTERIOR_BRICK_DARK],
+    [4.18, 4.86, 0.42, TRIM_WHITE],
+    [8.86, 9.24, 0.34, EXTERIOR_CONCRETE],
+  ] as const) {
+    pushEllipseWall(
+      solid,
+      FRAME,
+      0,
+      CENTER_V,
+      OUTER_U + radiusOffset,
+      OUTER_V + radiusOffset,
+      ARC_START,
+      ARC_END,
+      ARC_SEGMENTS,
+      () => y0,
+      () => y1,
+      hex,
+    );
+  }
+  for (const degrees of ARCADE_BAY_DEGREES) addExteriorArcadeBay(solid, degrees);
+}
+
 function addGate(
   solid: GeometrySink,
   glazing: GeometrySink,
   localHeightAt: (x: number, z: number) => number,
   degrees: number,
-  width = 4.8,
+  width = 5.8,
 ): void {
   const theta = (degrees * Math.PI) / 180;
   const groundY = radialGroundY(localHeightAt, theta, 0.65, OUTER_U + 0.12, OUTER_V + 0.12);
   const plinthBottom = Math.min(groundY - 0.8, -0.8);
   const plinthTop = Math.max(groundY + 0.18, 0.28);
-  const gateTop = Math.max(groundY + 5.35, 5.35);
-  pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U + 0.12, OUTER_V + 0.12, theta, 0.2, width + 4.6, 4.1, plinthBottom, plinthTop, BRICK_DARK);
-  pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U + 0.12, OUTER_V + 0.12, theta, 0.22, width + 1.0, 0.52, plinthTop - 0.08, gateTop, TRIM_WHITE);
-  pushRadialBox(glazing, FRAME, 0, CENTER_V, OUTER_U + 0.12, OUTER_V + 0.12, theta, 0.5, width, 0.28, plinthTop + 0.32, gateTop - 0.85, 0x18222c);
-  pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U + 0.12, OUTER_V + 0.12, theta, 0.68, width + 0.8, 0.38, gateTop - 0.5, gateTop, BRICK_DARK);
+  const gateTop = Math.max(groundY + 6.05, 6.05);
+  pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U + 0.12, OUTER_V + 0.12, theta, 0.2, width + 5.4, 4.3, plinthBottom, plinthTop, BRICK_DARK);
+  pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U + 0.12, OUTER_V + 0.12, theta, 0.24, width + 1.35, 0.62, plinthTop - 0.08, gateTop, TRIM_WHITE);
+  pushRadialBox(glazing, FRAME, 0, CENTER_V, OUTER_U + 0.12, OUTER_V + 0.12, theta, 0.58, width, 0.3, plinthTop + 0.34, gateTop - 1.05, 0x18222c);
+  pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U + 0.12, OUTER_V + 0.12, theta, 0.7, width + 1.1, 0.44, gateTop - 0.52, gateTop, BRICK_DARK);
+  pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U + 0.12, OUTER_V + 0.12, theta, 0.73, width + 2.1, 0.52, gateTop, gateTop + 0.42, TRIM_WHITE);
 }
 
 function addOuterArchitecture(
@@ -434,9 +513,9 @@ function addOuterArchitecture(
     ARC_SEGMENTS,
     () => -Math.max(2.2, skirtDepth),
     () => 4.3,
-    BRICK,
+    EXTERIOR_BRICK,
     true,
-    (theta) => (isSouthExteriorTheta(theta) ? CONCRETE : BRICK),
+    (theta) => (isSouthExteriorTheta(theta) ? EXTERIOR_BRICK_DARK : EXTERIOR_BRICK),
   );
   pushEllipseWall(
     solid,
@@ -450,9 +529,9 @@ function addOuterArchitecture(
     ARC_SEGMENTS,
     () => 4.3,
     (theta) => rimHeight(theta) - 0.15,
-    CONCRETE,
+    EXTERIOR_CONCRETE,
     true,
-    (theta) => (Math.floor(((theta - ARC_START) / (ARC_END - ARC_START)) * 24) % 2 === 0 ? CONCRETE : CONCRETE_PANEL_SHADOW),
+    (theta) => (Math.floor(((theta - ARC_START) / (ARC_END - ARC_START)) * 24) % 2 === 0 ? EXTERIOR_CONCRETE : CONCRETE_PANEL_SHADOW),
   );
   pushEllipseWall(
     solid,
@@ -511,6 +590,7 @@ function addOuterArchitecture(
     pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U, OUTER_V, theta, 0.53, 1.7, 1.28, capTopY - 0.65, capTopY, TRIM_WHITE);
   }
   for (const degrees of GATE_DEGREES) addGate(solid, glazing, localHeightAt, degrees);
+  addExteriorConcourseReadability(solid);
 
   for (const degrees of [142, 398]) {
     const theta = (degrees * Math.PI) / 180;
@@ -734,6 +814,12 @@ function addVideoBoard(solid: GeometrySink, glazing: GeometrySink): void {
       pushBeam(FRAME, solid, u0, frame.braceV, y0 + 0.18, u1, frame.braceV, y1 - 0.18, 0.17, VIDEOBOARD_STEEL);
     }
   }
+  const rearAccentV = 105.04;
+  pushPlanBox(solid, FRAME, 0, rearAccentV, 38.8, 0.14, displayTop - 0.08, displayTop + 0.22, UVA_ORANGE);
+  pushPlanBox(solid, FRAME, 0, rearAccentV, 38.8, 0.14, displayBottom - 0.22, displayBottom + 0.08, UVA_ORANGE);
+  for (const side of [-1, 1]) {
+    pushPlanBox(solid, FRAME, side * 19.15, rearAccentV, 0.2, 0.14, displayBottom, displayTop, UVA_ORANGE);
+  }
   addVideoBoardNorthConstruction(solid);
   addVideoBoardSupportFrame(solid);
   addVideoBoardCrownTruss(solid);
@@ -850,7 +936,12 @@ export function buildScottStadiumLandmark(
     naturalGrassField: true,
     runningTrack: false,
     closedCylinder: false,
+    exteriorArcadeBays: ARCADE_BAY_DEGREES.length,
+    exteriorConcourseBands: 3,
+    rearVideoBoardOrangeTrim: true,
+    widenedGatePortals: true,
   };
+  stadium.userData.heightEvidenceNote = SCOTT_STADIUM_HEIGHT_EVIDENCE_NOTE;
   stadium.userData.frontageHints = ATHLETIC_FRONTAGE_HINTS["scott-stadium"];
   stadium.userData.terrainFit = {
     padBase: pad.base,

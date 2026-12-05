@@ -60,14 +60,29 @@ export interface VisualProofVegetationGateTarget {
   maximumTerrainReliefMeters: number;
 }
 
+export interface VisualProofCuratedViewTarget {
+  frame: { ux: number; uz: number; vx: number; vz: number };
+  playerPlanU: number;
+  playerPlanV: number;
+  targetPlanU: number;
+  targetPlanV: number;
+  viewConcept: string;
+  requiredCues: readonly string[];
+}
+
+export interface VisualProofCollisionProbe {
+  raycastDown(x: number, z: number, fromY: number): number | null;
+}
+
 export interface VisualProofGateDefinition {
   id: string;
-  kind: "landmark-arrival" | "vegetation-close";
+  kind: "landmark-arrival" | "vegetation-close" | "curated-view";
   note: string;
   landmarkId: string | null;
   aimLandmarkId: string | null;
   humanReview: string;
   vegetationTarget?: VisualProofVegetationGateTarget;
+  curatedView?: VisualProofCuratedViewTarget;
 }
 
 export interface VisualProofMachineCheck {
@@ -121,6 +136,19 @@ export const VEGETATION_CLOSE_VIEW_TARGET: VisualProofVegetationGateTarget = {
   minimumTreesWithin28m: 5,
   maximumTerrainSlope: 0.35,
   maximumTerrainReliefMeters: 0.4,
+};
+
+// The frame mirrors SCOTT_STADIUM_FRAME in src/game/world/landmarks/athletic.ts
+// (positive v points from the field toward the open north end and video board);
+// test/visual-proof-gates.test.ts pins the two definitions to the same values.
+export const SCOTT_BOWL_INTERIOR_VIEW: VisualProofCuratedViewTarget = {
+  frame: { ux: 0.9541, uz: -0.2994, vx: -0.2994, vz: -0.9541 },
+  playerPlanU: 0,
+  playerPlanV: -45,
+  targetPlanU: 0,
+  targetPlanV: 100,
+  viewConcept: "field-level-south-to-open-north-bowl",
+  requiredCues: ["natural-grass-field", "seating-rows-east-west", "open-north-end-hill", "video-board"],
 };
 
 export const VISUAL_PROOF_GATES: readonly VisualProofGateDefinition[] = [
@@ -221,6 +249,15 @@ export const VISUAL_PROOF_GATES: readonly VisualProofGateDefinition[] = [
     humanReview: "Confirm Scott Stadium's arrival exposes the bowl/concourse scale and terrain relationship.",
   },
   {
+    id: "scott-bowl-interior",
+    kind: "curated-view",
+    landmarkId: "scott-stadium",
+    aimLandmarkId: null,
+    note: "Field-level bowl interior: field, seating rows, open north end, video board",
+    humanReview: "Confirm the field-level interior composition shows the grass field, east/west seating rows, the open north end hill, and the video board in one walking-scale view.",
+    curatedView: SCOTT_BOWL_INTERIOR_VIEW,
+  },
+  {
     id: "jpj-arrival",
     kind: "landmark-arrival",
     landmarkId: "john-paul-jones-arena",
@@ -298,6 +335,46 @@ export function expectedMetadataForGate(
   return { landmark, aimLandmark, missing };
 }
 
+function curatedViewPositions(
+  view: VisualProofCuratedViewTarget,
+  origin: readonly [number, number],
+): { x: number; z: number; targetX: number; targetZ: number } {
+  const [cx, cz] = origin;
+  const { frame } = view;
+  return {
+    x: cx + view.playerPlanU * frame.ux + view.playerPlanV * frame.vx,
+    z: cz + view.playerPlanU * frame.uz + view.playerPlanV * frame.vz,
+    targetX: cx + view.targetPlanU * frame.ux + view.targetPlanV * frame.vx,
+    targetZ: cz + view.targetPlanU * frame.uz + view.targetPlanV * frame.vz,
+  };
+}
+
+export function resolveCuratedViewDestination(
+  gate: VisualProofGateDefinition,
+  world: VisualProofWorldMetadata,
+  collision: VisualProofCollisionProbe,
+): VisualProofDestinationState | null {
+  const view = gate.curatedView;
+  if (!view || !gate.landmarkId) return null;
+  const landmark = world.landmarks.find((item) => item.id === gate.landmarkId);
+  if (!landmark) return null;
+  const { x, z, targetX, targetZ } = curatedViewPositions(view, landmark.position);
+  const groundY = collision.raycastDown(x, z, 80);
+  if (groundY === null) return null;
+  return {
+    x,
+    z,
+    yaw: Math.atan2(-(targetX - x), -(targetZ - z)),
+    targetX,
+    targetZ,
+    aimX: targetX,
+    aimZ: targetZ,
+    arrivalOffset: Math.hypot(targetX - x, targetZ - z),
+    groundY,
+    viewConcept: view.viewConcept,
+  };
+}
+
 function finiteNumbers(values: readonly (number | undefined)[]): boolean {
   return values.every((value) => typeof value === "number" && Number.isFinite(value));
 }
@@ -351,7 +428,38 @@ export function evaluateVisualProofGate(
   ]);
   checks.push(check("destination-finite", destinationFinite, destinationFinite, true));
 
-  if (metadata.landmark && destination) {
+  if (gate.kind === "curated-view") {
+    const view = gate.curatedView;
+    if (metadata.landmark && destination && view) {
+      const expected = curatedViewPositions(view, metadata.landmark.position);
+      const targetError = Math.hypot(destination.targetX - expected.targetX, destination.targetZ - expected.targetZ);
+      const originError = Math.hypot(destination.x - expected.x, destination.z - expected.z);
+      checks.push(check(
+        "destination-target",
+        targetError <= 1e-6,
+        roundMeasurement(targetError),
+        0,
+        "distance from observed target to curated view target in meters",
+      ));
+      checks.push(check(
+        "curated-view-origin",
+        originError <= 1e-6,
+        roundMeasurement(originError),
+        0,
+        "distance from observed origin to curated view origin in meters",
+      ));
+      checks.push(check(
+        "curated-view-metadata",
+        destination.viewConcept === view.viewConcept && view.requiredCues.length > 0,
+        destination.viewConcept ?? null,
+        `${view.viewConcept};cues=${view.requiredCues.join("+")}`,
+      ));
+    } else {
+      checks.push(check("destination-target", false, null, "available"));
+      checks.push(check("curated-view-origin", false, null, "available"));
+      checks.push(check("curated-view-metadata", false, null, "available"));
+    }
+  } else if (metadata.landmark && destination) {
     const targetError = Math.hypot(destination.targetX - metadata.landmark.position[0], destination.targetZ - metadata.landmark.position[1]);
     checks.push(check(
       "destination-target",
