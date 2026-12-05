@@ -1,3 +1,4 @@
+import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
 import { axisCoords, lawnAxis } from "../src/game/world/lawn";
@@ -32,6 +33,22 @@ function lawnIntegrationWorld(): WorldSnapshot {
 
 function axisPositionOf(point: readonly [number, number, number]) {
   return axisCoords(axis, point[0], point[2]);
+}
+
+function residentMeshCost(group: THREE.Group): { objects: number; triangles: number } {
+  const cost = { objects: 0, triangles: 0 };
+  group.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    const baseTriangles = Math.floor((object.geometry.index ? object.geometry.index.count : object.geometry.getAttribute("position").count) / 3);
+    const instances = object.geometry instanceof THREE.InstancedBufferGeometry
+      ? object.geometry.instanceCount
+      : object instanceof THREE.InstancedMesh
+        ? object.count
+        : 1;
+    cost.objects += 1;
+    cost.triangles += baseTriangles * instances;
+  });
+  return cost;
 }
 
 describe("Lighting of the Lawn evidence-backed layout", () => {
@@ -118,27 +135,35 @@ describe("Lighting of the Lawn season and night response", () => {
     expect(lotlIllumination("summer", 1)).toBe(0);
   });
 
-  it("drives installation visibility and illumination without rebuilding geometry", () => {
+  it("drives installation visibility and illumination through a bounded seasonal geometry lifecycle", () => {
     const installation = createLotlInstallation(layout, { quality: "high", season: "winter", nightAmount: 1 });
     expect(installation.group.visible).toBe(true);
     expect(installation.illumination).toBe(1);
     expect(installation.group.children.filter((child) => child.visible)).toHaveLength(3);
+    expect(residentMeshCost(installation.group)).toEqual({ objects: 3, triangles: installation.statsByTier.high.totalTriangles });
 
     installation.setNightAmount(0);
     expect(installation.group.visible).toBe(true);
     expect(installation.illumination).toBe(0);
     installation.setNightAmount(0.35);
     expect(installation.illumination).toBeGreaterThan(0.35);
+    expect(residentMeshCost(installation.group).objects).toBe(3);
 
     installation.setSeason("autumn");
     installation.setNightAmount(1);
     expect(installation.group.visible).toBe(true);
     expect(installation.seasonalPresence).toBe(0.45);
     expect(installation.illumination).toBeCloseTo(0.45, 5);
+    expect(residentMeshCost(installation.group).objects).toBe(3);
 
     installation.setSeason("summer");
     expect(installation.group.visible).toBe(false);
     expect(installation.illumination).toBe(0);
+    expect(residentMeshCost(installation.group)).toEqual({ objects: 0, triangles: 0 });
+
+    installation.setSeason("winter");
+    expect(installation.group.visible).toBe(true);
+    expect(residentMeshCost(installation.group)).toEqual({ objects: 3, triangles: installation.statsByTier.high.totalTriangles });
     installation.dispose();
   });
 
@@ -157,13 +182,18 @@ describe("Lighting of the Lawn season and night response", () => {
     expect(high.estimatedGeometryBytes).toBeLessThan(800_000);
     expect(medium.estimatedGeometryBytes).toBeLessThan(high.estimatedGeometryBytes);
     expect(low.estimatedGeometryBytes).toBeLessThan(medium.estimatedGeometryBytes);
+    expect(residentMeshCost(installation.group)).toEqual({ objects: 3, triangles: high.totalTriangles });
 
     installation.setQuality("medium");
     expect(installation.activeStats.quality).toBe("medium");
     expect(installation.group.children.filter((child) => child.visible)).toHaveLength(3);
+    expect(residentMeshCost(installation.group)).toEqual({ objects: 3, triangles: medium.totalTriangles });
+    expect(installation.group.children.every((child) => child.name.endsWith("-medium"))).toBe(true);
     installation.setQuality("low");
     expect(installation.activeStats.quality).toBe("low");
     expect(installation.group.children.filter((child) => child.visible)).toHaveLength(3);
+    expect(residentMeshCost(installation.group)).toEqual({ objects: 3, triangles: low.totalTriangles });
+    expect(installation.group.children.every((child) => child.name.endsWith("-low"))).toBe(true);
     installation.dispose();
   });
 

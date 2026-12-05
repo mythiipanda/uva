@@ -37,6 +37,12 @@ function geometryTriangles(geometry: THREE.BufferGeometry): number {
   return Math.floor((geometry.index ? geometry.index.count : geometry.getAttribute("position").count) / 3);
 }
 
+function meshInstanceCount(object: THREE.Mesh): number {
+  if (object instanceof THREE.InstancedMesh) return Math.max(0, object.count);
+  if (object.geometry instanceof THREE.InstancedBufferGeometry) return Math.max(0, object.geometry.instanceCount);
+  return 1;
+}
+
 function inVegetation(object: THREE.Object3D): boolean {
   let current: THREE.Object3D | null = object;
   while (current) {
@@ -58,8 +64,7 @@ function collectVisibleCost(root: THREE.Object3D): VisibleSceneCost {
   function visit(object: THREE.Object3D, ancestorsVisible: boolean): void {
     const visible = ancestorsVisible && object.visible;
     if (visible && object instanceof THREE.Mesh) {
-      const instances = object instanceof THREE.InstancedMesh ? Math.max(0, object.count) : 1;
-      const triangles = geometryTriangles(object.geometry) * instances;
+      const triangles = geometryTriangles(object.geometry) * meshInstanceCount(object);
       add(total, triangles);
       if (inVegetation(object)) add(vegetation, triangles);
       else add(other, triangles);
@@ -79,8 +84,7 @@ function collectLoadedCost(root: THREE.Object3D): CostBucket {
   const total = emptyBucket();
   root.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
-    const instances = object instanceof THREE.InstancedMesh ? Math.max(0, object.count) : 1;
-    add(total, geometryTriangles(object.geometry) * instances);
+    add(total, geometryTriangles(object.geometry) * meshInstanceCount(object));
   });
   return total;
 }

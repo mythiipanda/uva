@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { QualityLevel, Season } from "@/types/game";
-import { resamplePolyline3, type LotlInstallationLayout, type LotlMiniRun, type LotlPoint, type LotlRopeRun, type LotlZone } from "./lotl-installation-layout";
+import { distance3, polylineLength3, resamplePolyline3, type LotlInstallationLayout, type LotlMiniRun, type LotlPoint, type LotlRopeRun, type LotlZone } from "./lotl-installation-layout";
 
 export interface LotlQualityStats {
   quality: QualityLevel;
@@ -94,6 +94,72 @@ function collectBulbSamples(miniRuns: readonly LotlMiniRun[], policy: QualityPol
     }
   }
   return samples;
+}
+
+function countResampledPolylinePoints(points: readonly LotlPoint[], spacing: number): number {
+  if (points.length < 2 || spacing <= 0) return points.length;
+  const totalLength = polylineLength3(points);
+  if (totalLength <= 0) return 1;
+
+  let count = 1;
+  let target = spacing;
+  let traversed = 0;
+  let lastSampleX = points[0]![0];
+  let lastSampleY = points[0]![1];
+  let lastSampleZ = points[0]![2];
+  for (let index = 1; index < points.length; index += 1) {
+    const start = points[index - 1]!;
+    const end = points[index]!;
+    const segmentLength = distance3(start, end);
+    if (segmentLength <= 0) continue;
+    const segmentEnd = traversed + segmentLength;
+    while (target <= segmentEnd + 1e-7) {
+      const t = (target - traversed) / segmentLength;
+      lastSampleX = start[0] + (end[0] - start[0]) * t;
+      lastSampleY = start[1] + (end[1] - start[1]) * t;
+      lastSampleZ = start[2] + (end[2] - start[2]) * t;
+      count += 1;
+      target += spacing;
+    }
+    traversed = segmentEnd;
+  }
+
+  const last = points[points.length - 1]!;
+  const tailGap = Math.hypot(last[0] - lastSampleX, last[1] - lastSampleY, last[2] - lastSampleZ);
+  if (tailGap > spacing * 0.28) count += 1;
+  return count;
+}
+
+function countTubeTriangles(runs: readonly (LotlMiniRun | LotlRopeRun)[], spacing: number, sides: number): number {
+  let triangles = 0;
+  for (const run of runs) {
+    const pointCount = countResampledPolylinePoints(run.centerline, spacing);
+    if (pointCount >= 2) triangles += (pointCount - 1) * sides * 2;
+  }
+  return triangles;
+}
+
+function computeQualityStats(layout: LotlInstallationLayout, quality: QualityLevel): LotlQualityStats {
+  const policy = QUALITY_POLICIES[quality];
+  const bulbCount = layout.miniRuns.reduce(
+    (total, run) => total + countResampledPolylinePoints(run.centerline, run.bulbSpacingMeters * policy.stride),
+    0,
+  );
+  const bulbTriangles = bulbCount * 2;
+  const wireTriangles = countTubeTriangles(layout.miniRuns, policy.wireSpacing, 4);
+  const ropeTriangles = countTubeTriangles(layout.ropeRuns, policy.ropeSpacing, policy.tubeSides);
+  const bulbBytes = (bulbCount * 7 + 20) * 4;
+  const tubeBytes = (wireTriangles + ropeTriangles) * 9 * 4;
+  return {
+    quality,
+    bulbCount,
+    bulbTriangles,
+    wireTriangles,
+    ropeTriangles,
+    totalTriangles: bulbTriangles + wireTriangles + ropeTriangles,
+    drawCalls: 3,
+    estimatedGeometryBytes: bulbBytes + tubeBytes,
+  };
 }
 
 function createBulbGeometry(samples: readonly BulbSample[]): { geometry: THREE.InstancedBufferGeometry; bytes: number } {
@@ -312,47 +378,40 @@ export function createLotlInstallation(
   const bulbMaterial = createBulbMaterial();
   const wireMaterial = createWireMaterial();
   const ropeMaterial = createRopeMaterial();
-  const variants = new Map<QualityLevel, { bulbs: THREE.Mesh; wire: THREE.Mesh; rope: THREE.Mesh }>();
   const statsByTier = {} as Record<QualityLevel, LotlQualityStats>;
+  for (const tier of ["low", "medium", "high"] as const) statsByTier[tier] = computeQualityStats(layout, tier);
 
-  for (const quality of ["low", "medium", "high"] as const) {
-    const policy = QUALITY_POLICIES[quality];
+  type Variant = { quality: QualityLevel; bulbs: THREE.Mesh; wire: THREE.Mesh; rope: THREE.Mesh };
+
+  const buildVariant = (level: QualityLevel): Variant => {
+    const policy = QUALITY_POLICIES[level];
     const bulbSamples = collectBulbSamples(layout.miniRuns, policy);
     const bulbGeometry = createBulbGeometry(bulbSamples);
     const bulbs = new THREE.Mesh(bulbGeometry.geometry, bulbMaterial);
-    bulbs.name = `lotl-mini-bulbs-${quality}`;
+    bulbs.name = `lotl-mini-bulbs-${level}`;
     bulbs.frustumCulled = false;
     bulbs.renderOrder = 42;
 
-    const wireGeometry = createTubeGeometry(layout.miniRuns, 0.009, policy.wireSpacing, 4, `lotl-wire-${quality}`);
+    const wireGeometry = createTubeGeometry(layout.miniRuns, 0.009, policy.wireSpacing, 4, `lotl-wire-${level}`);
     const wire = new THREE.Mesh(wireGeometry.geometry, wireMaterial);
-    wire.name = `lotl-wire-${quality}`;
+    wire.name = `lotl-wire-${level}`;
     wire.renderOrder = 40;
 
-    const ropeGeometry = createTubeGeometry(layout.ropeRuns, 0.031, policy.ropeSpacing, policy.tubeSides, `lotl-rope-${quality}`);
+    const ropeGeometry = createTubeGeometry(layout.ropeRuns, 0.031, policy.ropeSpacing, policy.tubeSides, `lotl-rope-${level}`);
     const rope = new THREE.Mesh(ropeGeometry.geometry, ropeMaterial);
-    rope.name = `lotl-rope-light-${quality}`;
+    rope.name = `lotl-rope-light-${level}`;
     rope.renderOrder = 41;
 
-    bulbs.visible = false;
-    wire.visible = false;
-    rope.visible = false;
-    group.add(wire, rope, bulbs);
-    variants.set(quality, { bulbs, wire, rope });
+    for (const mesh of [bulbs, wire, rope]) mesh.matrixAutoUpdate = false;
+    return { quality: level, bulbs, wire, rope };
+  };
 
-    const bulbTriangles = bulbSamples.length * 2;
-    const totalTriangles = bulbTriangles + wireGeometry.triangles + ropeGeometry.triangles;
-    statsByTier[quality] = {
-      quality,
-      bulbCount: bulbSamples.length,
-      bulbTriangles,
-      wireTriangles: wireGeometry.triangles,
-      ropeTriangles: ropeGeometry.triangles,
-      totalTriangles,
-      drawCalls: 3,
-      estimatedGeometryBytes: bulbGeometry.bytes + wireGeometry.bytes + ropeGeometry.bytes,
-    };
-  }
+  const disposeVariant = (variant: Variant) => {
+    group.remove(variant.wire, variant.rope, variant.bulbs);
+    variant.bulbs.geometry.dispose();
+    variant.wire.geometry.dispose();
+    variant.rope.geometry.dispose();
+  };
 
   let quality: QualityLevel = options.quality ?? "high";
   let season: Season = options.season ?? "winter";
@@ -360,17 +419,27 @@ export function createLotlInstallation(
   let activeStats = statsByTier[quality];
   let seasonalPresence = 0;
   let illumination = 0;
+  let variant: Variant | null = null;
+
+  const syncGeometry = () => {
+    if (seasonalPresence <= 0.001) {
+      if (variant) {
+        disposeVariant(variant);
+        variant = null;
+      }
+      return;
+    }
+    if (variant?.quality === quality) return;
+    if (variant) disposeVariant(variant);
+    variant = buildVariant(quality);
+    group.add(variant.wire, variant.rope, variant.bulbs);
+  };
 
   const sync = () => {
-    for (const [level, meshes] of variants) {
-      const active = level === quality;
-      meshes.bulbs.visible = active;
-      meshes.wire.visible = active;
-      meshes.rope.visible = active;
-    }
     activeStats = statsByTier[quality];
     seasonalPresence = lotlSeasonalPresence(season);
     illumination = lotlIllumination(season, nightAmount);
+    syncGeometry();
     group.visible = seasonalPresence > 0.001;
     bulbMaterial.uniforms.uIntensity!.value = illumination;
     wireMaterial.opacity = seasonalPresence * 0.62;
@@ -406,10 +475,9 @@ export function createLotlInstallation(
       sync();
     },
     dispose() {
-      for (const meshes of variants.values()) {
-        meshes.bulbs.geometry.dispose();
-        meshes.wire.geometry.dispose();
-        meshes.rope.geometry.dispose();
+      if (variant) {
+        disposeVariant(variant);
+        variant = null;
       }
       bulbMaterial.dispose();
       wireMaterial.dispose();
