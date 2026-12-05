@@ -274,8 +274,9 @@ export class GameEngine {
     this.applySettings();
   }
 
-  teleport(x: number, z: number, yaw?: number): void {
-    this.controller?.teleport(x, z, yaw);
+  teleport(x: number, z: number, yaw?: number, groundY?: number): void {
+    if (groundY === undefined) this.controller?.teleport(x, z, yaw);
+    else this.controller?.teleport(x, z, yaw, groundY);
   }
 
   /** Command boundary used by the React shell. Commands are deliberately
@@ -466,7 +467,7 @@ export class GameEngine {
   private installPerfHooks(): void {
     const target = window as typeof window & {
       __UVA_PERF__?: {
-        teleport: (x: number, z: number, yaw?: number) => boolean;
+        teleport: (x: number, z: number, yaw?: number, groundY?: number) => boolean;
         setViewpoint: (viewpoint: { position: { x: number; z: number }; yaw?: number }) => boolean;
         getWorldInfo: () => { parseMs: number; loadMs: number; bytes: number; buildings: number; landmarks: number };
         getRendererInfo: () => { calls: number; triangles: number; geometries: number; textures: number; programs: number };
@@ -475,8 +476,8 @@ export class GameEngine {
       };
     };
     target.__UVA_PERF__ = {
-      teleport: (x, z, yaw) => {
-        this.teleport(x, z, yaw);
+      teleport: (x, z, yaw, groundY) => {
+        this.teleport(x, z, yaw, groundY);
         return true;
       },
       setViewpoint: (viewpoint) => {

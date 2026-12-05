@@ -9,7 +9,9 @@ import {
   SCOTT_BOWL_INTERIOR_VIEW,
   VEGETATION_CLOSE_VIEW_TARGET,
   VISUAL_PROOF_ASSERTIONS,
+  VISUAL_PROOF_FIRST_FRAME_PROBE_TIMEOUT_MS,
   VISUAL_PROOF_GATES,
+  VISUAL_PROOF_RENDER_COMPOSITION_SETTLE_MS,
   visualProofUsage,
   type VisualProofDestinationState,
   type VisualProofGateObservation,
@@ -55,6 +57,21 @@ function passingObservation(destination: VisualProofDestinationState): VisualPro
     screenshotBytes: 20000,
     collisionCircleHits: 0,
     collisionCapsuleHits: 0,
+    grounding: {
+      method: "explicit-groundY",
+      hookAvailable: true,
+      requestedGroundY: destination.groundY,
+      naturalFallWaitMs: 0,
+      renderCompositionSettleMs: VISUAL_PROOF_RENDER_COMPOSITION_SETTLE_MS,
+      immediatePlayerY: destination.groundY,
+      immediateGroundErrorMeters: 0,
+      firstFramePlayerY: destination.groundY,
+      firstFrameGroundErrorMeters: 0,
+      firstFrameProbeTimedOut: false,
+      firstFrameProbeTimeoutMs: VISUAL_PROOF_FIRST_FRAME_PROBE_TIMEOUT_MS,
+      settledPlayerY: destination.groundY,
+      settledGroundErrorMeters: 0,
+    },
     consoleErrorCount: 0,
     pageErrorCount: 0,
   };
@@ -133,6 +150,7 @@ describe("visual proof machine checks", () => {
       "destination-finite",
       "destination-target",
       "collision-free",
+      "teleport-grounding",
       "screenshot-captured",
       "player-present-finite",
       "player-position",
@@ -165,6 +183,46 @@ describe("visual proof machine checks", () => {
     expect(byId.get("player-position")?.actual).toBeCloseTo(VISUAL_PROOF_ASSERTIONS.playerHorizontalToleranceMeters * 2, 4);
   });
 
+  it("requires explicit synchronous grounding evidence rather than a natural-fall wait", () => {
+    const item = gate("scott-bowl-interior");
+    const collision = createCollisionSystem(world);
+    const destination = resolveCuratedViewDestination(item, world, collision);
+    expect(destination).not.toBeNull();
+    if (!destination) return;
+
+    const missingEvidence = evaluateVisualProofGate(item, world, {
+      ...passingObservation(destination),
+      grounding: null,
+    });
+    expect(missingEvidence.checks.find((check) => check.id === "teleport-grounding")?.pass).toBe(false);
+
+    const naturalFall = passingObservation(destination);
+    naturalFall.grounding = { ...naturalFall.grounding!, naturalFallWaitMs: 45000 };
+    const naturalFallEvaluation = evaluateVisualProofGate(item, world, naturalFall);
+    expect(naturalFallEvaluation.checks.find((check) => check.id === "teleport-grounding")?.pass).toBe(false);
+
+    const immediateDrift = passingObservation(destination);
+    immediateDrift.grounding = {
+      ...immediateDrift.grounding!,
+      immediateGroundErrorMeters: VISUAL_PROOF_ASSERTIONS.playerGroundToleranceMeters * 2,
+    };
+    const immediateDriftEvaluation = evaluateVisualProofGate(item, world, immediateDrift);
+    expect(immediateDriftEvaluation.checks.find((check) => check.id === "teleport-grounding")?.pass).toBe(false);
+    expect(immediateDriftEvaluation.checks.find((check) => check.id === "player-ground")?.pass).toBe(true);
+
+    const firstFrameDrift = passingObservation(destination);
+    firstFrameDrift.grounding = {
+      ...firstFrameDrift.grounding!,
+      firstFrameGroundErrorMeters: VISUAL_PROOF_ASSERTIONS.playerGroundToleranceMeters * 2,
+    };
+    expect(evaluateVisualProofGate(item, world, firstFrameDrift).checks.find((check) => check.id === "teleport-grounding")?.pass).toBe(false);
+
+    const firstFrameTimeout = passingObservation(destination);
+    firstFrameTimeout.grounding = { ...firstFrameTimeout.grounding!, firstFrameProbeTimedOut: true };
+    expect(evaluateVisualProofGate(item, world, firstFrameTimeout).checks.find((check) => check.id === "teleport-grounding")?.pass).toBe(false);
+    collision.dispose();
+  });
+
   it("fails missing destination, collision hits, absent telemetry, and error counts", () => {
     const item = gate("memorial-gym-arrival");
     const evaluation = evaluateVisualProofGate(item, world, {
@@ -174,6 +232,7 @@ describe("visual proof machine checks", () => {
       screenshotBytes: null,
       collisionCircleHits: 1,
       collisionCapsuleHits: 0,
+      grounding: null,
       consoleErrorCount: 2,
       pageErrorCount: 1,
     });
@@ -185,6 +244,7 @@ describe("visual proof machine checks", () => {
       "destination-finite",
       "destination-target",
       "collision-free",
+      "teleport-grounding",
       "screenshot-captured",
       "player-present-finite",
       "renderer-present-finite",
@@ -306,6 +366,7 @@ describe("scott bowl interior curated proof view", () => {
       "curated-view-origin",
       "curated-view-metadata",
       "collision-free",
+      "teleport-grounding",
       "screenshot-captured",
       "player-present-finite",
       "player-position",

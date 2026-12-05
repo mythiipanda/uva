@@ -31,6 +31,22 @@ export interface VisualProofDestinationState {
   viewConcept?: string;
 }
 
+export interface VisualProofTeleportGroundingEvidence {
+  method: "explicit-groundY";
+  hookAvailable: boolean;
+  requestedGroundY: number | null;
+  naturalFallWaitMs: number;
+  renderCompositionSettleMs: number;
+  immediatePlayerY: number | null;
+  immediateGroundErrorMeters: number | null;
+  firstFramePlayerY: number | null;
+  firstFrameGroundErrorMeters: number | null;
+  firstFrameProbeTimedOut: boolean;
+  firstFrameProbeTimeoutMs: number;
+  settledPlayerY: number | null;
+  settledGroundErrorMeters: number | null;
+}
+
 export interface VisualProofLandmarkMetadata {
   id: string;
   name: string;
@@ -100,6 +116,7 @@ export interface VisualProofGateObservation {
   screenshotBytes: number | null;
   collisionCircleHits: number | null;
   collisionCapsuleHits: number | null;
+  grounding: VisualProofTeleportGroundingEvidence | null;
   consoleErrorCount: number;
   pageErrorCount: number;
 }
@@ -112,6 +129,8 @@ export interface VisualProofCliArgs {
 }
 
 export const VISUAL_PROOF_SCHEMA_VERSION = 1;
+export const VISUAL_PROOF_FIRST_FRAME_PROBE_TIMEOUT_MS = 500;
+export const VISUAL_PROOF_RENDER_COMPOSITION_SETTLE_MS = 1300;
 
 export const VISUAL_PROOF_ASSERTIONS: VisualProofAssertionProfile = {
   playerHorizontalToleranceMeters: 0.05,
@@ -507,6 +526,35 @@ export function evaluateVisualProofGate(
     collisionHits,
     0,
     "circle plus capsule collision resolutions at the planned destination",
+  ));
+
+  const grounding = observation.grounding;
+  let teleportGroundingPass = false;
+  if (destination && grounding) {
+    const requestedGroundMatches = grounding.requestedGroundY !== null && Math.abs(grounding.requestedGroundY - destination.groundY) <= 1e-9;
+    const immediateGrounded = grounding.immediateGroundErrorMeters !== null && grounding.immediateGroundErrorMeters <= assertions.playerGroundToleranceMeters;
+    const firstFrameGrounded = grounding.firstFrameGroundErrorMeters !== null && grounding.firstFrameGroundErrorMeters <= assertions.playerGroundToleranceMeters;
+    const settledGrounded = grounding.settledGroundErrorMeters !== null && grounding.settledGroundErrorMeters <= assertions.playerGroundToleranceMeters;
+    teleportGroundingPass = grounding.method === "explicit-groundY" &&
+      grounding.hookAvailable &&
+      requestedGroundMatches &&
+      grounding.naturalFallWaitMs === 0 &&
+      grounding.renderCompositionSettleMs === VISUAL_PROOF_RENDER_COMPOSITION_SETTLE_MS &&
+      grounding.firstFrameProbeTimedOut === false &&
+      grounding.firstFrameProbeTimeoutMs === VISUAL_PROOF_FIRST_FRAME_PROBE_TIMEOUT_MS &&
+      immediateGrounded &&
+      firstFrameGrounded &&
+      settledGrounded;
+  }
+  const groundingActual = grounding === null
+    ? null
+    : `method=${grounding.method};hook=${grounding.hookAvailable};requested=${grounding.requestedGroundY};immediate=${grounding.immediateGroundErrorMeters};firstFrame=${grounding.firstFrameGroundErrorMeters};firstFrameTimedOut=${grounding.firstFrameProbeTimedOut};settled=${grounding.settledGroundErrorMeters};naturalFallWaitMs=${grounding.naturalFallWaitMs};renderSettleMs=${grounding.renderCompositionSettleMs}`;
+  checks.push(check(
+    "teleport-grounding",
+    teleportGroundingPass,
+    groundingActual,
+    `method=explicit-groundY;hook=true;requested=destination.groundY;immediate<=${assertions.playerGroundToleranceMeters};firstFrame<=${assertions.playerGroundToleranceMeters};firstFrameTimedOut=false;settled<=${assertions.playerGroundToleranceMeters};naturalFallWaitMs=0;renderSettleMs=${VISUAL_PROOF_RENDER_COMPOSITION_SETTLE_MS}`,
+    "explicit planner groundY applied synchronously; bounded first-frame probe is diagnostic and fixed settle is render/composition only, never a physics-fall wait",
   ));
 
   checks.push(check(

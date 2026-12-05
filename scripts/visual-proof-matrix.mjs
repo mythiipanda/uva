@@ -11,7 +11,9 @@ import {
   resolveCuratedViewDestination,
   VEGETATION_CLOSE_VIEW_TARGET,
   VISUAL_PROOF_ASSERTIONS,
+  VISUAL_PROOF_FIRST_FRAME_PROBE_TIMEOUT_MS,
   VISUAL_PROOF_GATES,
+  VISUAL_PROOF_RENDER_COMPOSITION_SETTLE_MS,
   VISUAL_PROOF_SCHEMA_VERSION,
   visualProofUsage,
 } from "./lib/visual-proof-gates.ts";
@@ -188,6 +190,7 @@ for (const [index, { gate, destination }] of views.entries()) {
       screenshotBytes: null,
       collisionCircleHits: null,
       collisionCapsuleHits: null,
+      grounding: null,
       consoleErrorCount: consoleDelta.length,
       pageErrorCount: pageDelta.length,
     });
@@ -202,6 +205,7 @@ for (const [index, { gate, destination }] of views.entries()) {
       expected,
       screenshot: null,
       destination: null,
+      grounding: null,
       player: null,
       renderer: null,
       errors: {
@@ -220,16 +224,44 @@ for (const [index, { gate, destination }] of views.entries()) {
     if (aim) [aimX, aimZ] = aim.position;
   }
   const yaw = yawToward(destination.x, destination.z, aimX, aimZ);
-  await page.evaluate(({ x, z, yaw: nextYaw }) => {
-    window.__UVA_PERF__?.teleport(x, z, nextYaw);
-  }, { x: destination.x, z: destination.z, yaw });
-  if (gate.kind === "curated-view") {
-    await page.waitForFunction((expectedGroundY) => {
-      const player = window.__UVA_PERF__?.getPlayer?.();
-      return player != null && Math.abs(player.y - expectedGroundY) <= 0.05;
-    }, destination.groundY, { timeout: 45000 }).catch(() => {});
-  }
-  await page.waitForTimeout(1300);
+  const immediateGrounding = await page.evaluate(async ({ x, z, yaw: nextYaw, groundY, probeTimeoutMs }) => {
+    const perf = window.__UVA_PERF__;
+    if (!perf || typeof perf.teleport !== "function") {
+      return {
+        hookAvailable: false,
+        playerY: null,
+        groundErrorMeters: null,
+        firstFramePlayerY: null,
+        firstFrameGroundErrorMeters: null,
+        firstFrameProbeTimedOut: false,
+      };
+    }
+    const readPlayer = () => typeof perf.getPlayer === "function" ? perf.getPlayer() : null;
+    perf.teleport(x, z, nextYaw, groundY);
+    const player = readPlayer();
+    const firstFrame = await new Promise((resolve) => {
+      const timeout = window.setTimeout(() => resolve({ player: null, timedOut: true }), probeTimeoutMs);
+      window.requestAnimationFrame(() => {
+        window.clearTimeout(timeout);
+        resolve({ player: readPlayer(), timedOut: false });
+      });
+    });
+    return {
+      hookAvailable: true,
+      playerY: player?.y ?? null,
+      groundErrorMeters: player ? Math.abs(player.y - groundY) : null,
+      firstFramePlayerY: firstFrame.player?.y ?? null,
+      firstFrameGroundErrorMeters: firstFrame.player ? Math.abs(firstFrame.player.y - groundY) : null,
+      firstFrameProbeTimedOut: firstFrame.timedOut,
+    };
+  }, {
+    x: destination.x,
+    z: destination.z,
+    yaw,
+    groundY: destination.groundY,
+    probeTimeoutMs: VISUAL_PROOF_FIRST_FRAME_PROBE_TIMEOUT_MS,
+  });
+  await page.waitForTimeout(VISUAL_PROOF_RENDER_COMPOSITION_SETTLE_MS);
   const filename = `${String(index + 1).padStart(2, "0")}-${gate.id}.png`;
   const screenshotPath = path.join(outDir, filename);
   await page.screenshot({ path: screenshotPath, timeout: 60000 });
@@ -252,6 +284,21 @@ for (const [index, { gate, destination }] of views.entries()) {
   };
   const collisionCircleHits = collision.resolveCircle(destination.x, destination.z, 0.62, destination.groundY).length;
   const collisionCapsuleHits = collision.resolveCapsule(destination.x, destination.z, 0.62, destination.groundY + 0.03, destination.groundY + 1.95).length;
+  const grounding = {
+    method: "explicit-groundY",
+    hookAvailable: immediateGrounding.hookAvailable,
+    requestedGroundY: destination.groundY,
+    naturalFallWaitMs: 0,
+    renderCompositionSettleMs: VISUAL_PROOF_RENDER_COMPOSITION_SETTLE_MS,
+    immediatePlayerY: immediateGrounding.playerY,
+    immediateGroundErrorMeters: immediateGrounding.groundErrorMeters,
+    firstFramePlayerY: immediateGrounding.firstFramePlayerY,
+    firstFrameGroundErrorMeters: immediateGrounding.firstFrameGroundErrorMeters,
+    firstFrameProbeTimedOut: immediateGrounding.firstFrameProbeTimedOut,
+    firstFrameProbeTimeoutMs: VISUAL_PROOF_FIRST_FRAME_PROBE_TIMEOUT_MS,
+    settledPlayerY: state.player?.y ?? null,
+    settledGroundErrorMeters: state.player ? Math.abs(state.player.y - destination.groundY) : null,
+  };
   const consoleDelta = consoleErrors.slice(consoleErrorStart);
   const pageDelta = pageErrors.slice(pageErrorStart);
   const evaluation = evaluateVisualProofGate(gate, world, {
@@ -261,6 +308,7 @@ for (const [index, { gate, destination }] of views.entries()) {
     screenshotBytes: screenshotStats.size,
     collisionCircleHits,
     collisionCapsuleHits,
+    grounding,
     consoleErrorCount: consoleDelta.length,
     pageErrorCount: pageDelta.length,
   });
@@ -279,6 +327,7 @@ for (const [index, { gate, destination }] of views.entries()) {
       bytes: screenshotStats.size,
     },
     destination: destinationState,
+    grounding,
     target: gate.kind === "vegetation-close"
       ? {
         kind: "measured-tree-close-view",
