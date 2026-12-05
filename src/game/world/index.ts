@@ -14,6 +14,8 @@ import { createFrontageIndex } from "./frontage";
 import { buildTerrain } from "./terrain";
 import { createTerrainSampler } from "./terrain-sampler";
 import { buildVegetation } from "./vegetation";
+import { buildLotlInstallationLayout } from "./lotl-installation-layout";
+import { createLotlInstallation, type LotlQualityStats } from "./lotl-installation";
 import { applyOHillMassingOverride, pushOHillDistrictDetail } from "./districts/ohill";
 import { applyOHillObservatoryMassingOverride, pushOHillObservatory } from "./districts/ohill-observatory";
 
@@ -31,6 +33,10 @@ export interface WorldRendererStats {
   chunks: number;
   triangles: number;
   landmarkGroups: number;
+  lotl?: {
+    active: LotlQualityStats;
+    byTier: Record<QualityLevel, LotlQualityStats>;
+  };
 }
 
 const WINDOW_CULL_DISTANCE = 520;
@@ -114,12 +120,18 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
   vegetation.setNight(sky.nightAmount > 0.5);
   materials.window.emissiveIntensity = sky.nightAmount;
 
+  const lotlLayout = buildLotlInstallationLayout(world, terrainSampler);
+  const lotl = lotlLayout
+    ? createLotlInstallation(lotlLayout, { quality: initialQuality, season: initialSeason, nightAmount: sky.nightAmount })
+    : null;
+  if (lotl) group.add(lotl.group);
+
   // Bake matrices once, then freeze the static subtrees (chunks, terrain,
-  // landmarks, vegetation) so per-frame matrix updates skip thousands of
-  // never-moving objects. The sky rig stays live: the sun moves with
-  // time-of-day and clouds animate.
+  // landmarks, vegetation, installation) so per-frame matrix updates skip
+  // thousands of never-moving objects. The sky rig stays live: the sun moves
+  // with time-of-day and clouds animate.
   group.updateMatrixWorld(true);
-  for (const root of [built.group, terrain.group, edge, landmarks.group, vegetation.group]) {
+  for (const root of [built.group, terrain.group, edge, landmarks.group, vegetation.group, ...(lotl ? [lotl.group] : [])]) {
     root.traverse((object) => {
       object.matrixAutoUpdate = false;
     });
@@ -133,6 +145,14 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
     chunks: chunks.chunkCount,
     triangles: built.triangles,
     landmarkGroups: landmarks.group.children.length,
+    ...(lotl
+      ? {
+        lotl: {
+          active: lotl.activeStats,
+          byTier: lotl.statsByTier,
+        },
+      }
+      : {}),
   };
 
   return {
@@ -163,6 +183,8 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
         quality = nextQuality;
         sky.setQuality(quality);
         vegetation.setQuality(quality);
+        lotl?.setQuality(quality);
+        if (stats.lotl && lotl) stats.lotl.active = lotl.activeStats;
         ATMOSPHERE_UNIFORMS.surfaceDetail.value = QUALITY_PROFILES[quality].surfaceDetail;
         sky.refreshShadows();
       }
@@ -170,6 +192,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
         season = nextSeason;
         sky.setSeason(season);
         vegetation.setSeason(season);
+        lotl?.setSeason(season);
         sky.refreshShadows();
       }
       sky.update(elapsedSeconds);
@@ -177,6 +200,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
       vegetation.updateTime(elapsedSeconds);
       const night = sky.nightAmount > 0.55;
       vegetation.setNight(night);
+      lotl?.setNightAmount(sky.nightAmount);
       materials.window.emissiveIntensity = sky.nightAmount * 0.95;
       materials.water.opacity = 0.82 - sky.nightAmount * 0.12;
     },
@@ -193,6 +217,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
       season = next;
       sky.setSeason(next);
       vegetation.setSeason(next);
+      lotl?.setSeason(next);
       sky.refreshShadows();
     },
 
@@ -201,6 +226,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
       disposed = true;
       sky.dispose();
       vegetation.dispose();
+      lotl?.dispose();
       materials.dispose();
       group.traverse((object) => {
         if (object instanceof THREE.Mesh || object instanceof THREE.Points || object instanceof THREE.InstancedMesh) {

@@ -1,0 +1,419 @@
+import * as THREE from "three";
+import type { QualityLevel, Season } from "@/types/game";
+import { resamplePolyline3, type LotlInstallationLayout, type LotlMiniRun, type LotlPoint, type LotlRopeRun, type LotlZone } from "./lotl-installation-layout";
+
+export interface LotlQualityStats {
+  quality: QualityLevel;
+  bulbCount: number;
+  bulbTriangles: number;
+  wireTriangles: number;
+  ropeTriangles: number;
+  totalTriangles: number;
+  drawCalls: number;
+  estimatedGeometryBytes: number;
+}
+
+export interface LotlInstallation {
+  group: THREE.Group;
+  readonly statsByTier: Record<QualityLevel, LotlQualityStats>;
+  readonly activeStats: LotlQualityStats;
+  readonly seasonalPresence: number;
+  readonly illumination: number;
+  setQuality(level: QualityLevel): void;
+  setSeason(season: Season): void;
+  setNightAmount(nightAmount: number): void;
+  dispose(): void;
+}
+
+interface QualityPolicy {
+  stride: number;
+  bulbScale: number;
+  wireSpacing: number;
+  ropeSpacing: number;
+  tubeSides: number;
+}
+
+const QUALITY_POLICIES: Record<QualityLevel, QualityPolicy> = {
+  low: { stride: 4, bulbScale: 0.165, wireSpacing: 1.25, ropeSpacing: 0.9, tubeSides: 4 },
+  medium: { stride: 2, bulbScale: 0.145, wireSpacing: 0.9, ropeSpacing: 0.65, tubeSides: 4 },
+  high: { stride: 1, bulbScale: 0.125, wireSpacing: 0.62, ropeSpacing: 0.45, tubeSides: 5 },
+};
+
+const ZONE_NUMBERS: Record<LotlZone, number> = {
+  "east-railing": 1,
+  "west-railing": 2,
+  "rotunda-south": 3,
+  "rotunda-dome": 4,
+};
+
+export function lotlSeasonalPresence(season: Season): number {
+  if (season === "winter") return 1;
+  if (season === "autumn") return 0.45;
+  return 0;
+}
+
+export function lotlNightRamp(nightAmount: number): number {
+  const t = Math.min(1, Math.max(0, (nightAmount - 0.12) / (0.65 - 0.12)));
+  return t * t * (3 - 2 * t);
+}
+
+export function lotlIllumination(season: Season, nightAmount: number): number {
+  return lotlSeasonalPresence(season) * lotlNightRamp(nightAmount);
+}
+
+function hash01(seed: number): number {
+  let value = Math.imul(seed + 0x9e3779b9, 0x85ebca6b);
+  value ^= value >>> 13;
+  value = Math.imul(value, 0xc2b2ae35);
+  value ^= value >>> 16;
+  return (value >>> 0) / 4294967296;
+}
+
+interface BulbSample {
+  position: LotlPoint;
+  scale: number;
+  zone: number;
+  phase: number;
+  warmth: number;
+}
+
+function collectBulbSamples(miniRuns: readonly LotlMiniRun[], policy: QualityPolicy): BulbSample[] {
+  const samples: BulbSample[] = [];
+  let sequence = 0;
+  for (const run of miniRuns) {
+    const positions = resamplePolyline3(run.centerline, run.bulbSpacingMeters * policy.stride);
+    for (const position of positions) {
+      samples.push({
+        position,
+        scale: policy.bulbScale * (0.94 + hash01(sequence) * 0.12),
+        zone: ZONE_NUMBERS[run.zone],
+        phase: hash01(sequence + 7919),
+        warmth: hash01(sequence + 104729),
+      });
+      sequence += 1;
+    }
+  }
+  return samples;
+}
+
+function createBulbGeometry(samples: readonly BulbSample[]): { geometry: THREE.InstancedBufferGeometry; bytes: number } {
+  const geometry = new THREE.InstancedBufferGeometry();
+  geometry.name = "lotl-bulb-quad";
+  geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array([
+    -0.5, -0.5, 0,
+    0.5, -0.5, 0,
+    0.5, 0.5, 0,
+    -0.5, 0.5, 0,
+  ]), 3));
+  geometry.setAttribute("uv", new THREE.BufferAttribute(new Float32Array([
+    0, 0,
+    1, 0,
+    1, 1,
+    0, 1,
+  ]), 2));
+  geometry.setIndex([0, 1, 2, 0, 2, 3]);
+
+  const positions = new Float32Array(samples.length * 3);
+  const scales = new Float32Array(samples.length);
+  const zones = new Float32Array(samples.length);
+  const phases = new Float32Array(samples.length);
+  const warmth = new Float32Array(samples.length);
+  samples.forEach((sample, index) => {
+    positions[index * 3] = sample.position[0];
+    positions[index * 3 + 1] = sample.position[1];
+    positions[index * 3 + 2] = sample.position[2];
+    scales[index] = sample.scale;
+    zones[index] = sample.zone;
+    phases[index] = sample.phase;
+    warmth[index] = sample.warmth;
+  });
+  geometry.setAttribute("instancePosition", new THREE.InstancedBufferAttribute(positions, 3));
+  geometry.setAttribute("instanceScale", new THREE.InstancedBufferAttribute(scales, 1));
+  geometry.setAttribute("instanceZone", new THREE.InstancedBufferAttribute(zones, 1));
+  geometry.setAttribute("instancePhase", new THREE.InstancedBufferAttribute(phases, 1));
+  geometry.setAttribute("instanceWarmth", new THREE.InstancedBufferAttribute(warmth, 1));
+  geometry.instanceCount = samples.length;
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 900);
+  const bytes = (positions.length + scales.length + zones.length + phases.length + warmth.length + 12 + 8) * 4;
+  return { geometry, bytes };
+}
+
+const BULB_VERTEX_SHADER = `
+attribute vec3 instancePosition;
+attribute float instanceScale;
+attribute float instanceZone;
+attribute float instancePhase;
+attribute float instanceWarmth;
+varying vec2 vUv;
+varying float vWarmth;
+varying float vPhase;
+varying float vZone;
+#include <fog_pars_vertex>
+void main() {
+  vUv = uv;
+  vWarmth = instanceWarmth;
+  vPhase = instancePhase;
+  vZone = instanceZone;
+  vec3 cameraRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+  vec3 cameraUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  vec3 worldPosition = instancePosition + (cameraRight * position.x + cameraUp * position.y) * instanceScale;
+  vec4 mvPosition = modelViewMatrix * vec4(worldPosition, 1.0);
+  gl_Position = projectionMatrix * mvPosition;
+  #include <fog_vertex>
+}
+`;
+
+const BULB_FRAGMENT_SHADER = `
+uniform float uIntensity;
+varying vec2 vUv;
+varying float vWarmth;
+varying float vPhase;
+varying float vZone;
+#include <fog_pars_fragment>
+void main() {
+  vec2 centered = vUv * 2.0 - 1.0;
+  float radius2 = dot(centered, centered);
+  float core = 1.0 - smoothstep(0.018, 0.16, radius2);
+  float halo = 1.0 - smoothstep(0.03, 1.0, radius2);
+  float alpha = (core * 0.88 + halo * 0.34) * uIntensity;
+  if (alpha < 0.005) discard;
+  vec3 haloColor = vec3(1.0, 0.46, 0.09);
+  vec3 coreColor = vec3(1.0, 0.80, 0.42);
+  vec3 color = mix(haloColor, coreColor, clamp(core * 1.7, 0.0, 1.0));
+  color *= 0.93 + vWarmth * 0.14;
+  gl_FragColor = vec4(color, alpha);
+  #include <fog_fragment>
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+function createBulbMaterial(): THREE.ShaderMaterial {
+  const uniforms = {
+    uIntensity: { value: 0 },
+    ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
+  };
+  return new THREE.ShaderMaterial({
+    name: "lotl-instanced-warm-bulbs",
+    uniforms,
+    vertexShader: BULB_VERTEX_SHADER,
+    fragmentShader: BULB_FRAGMENT_SHADER,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    fog: true,
+  });
+}
+
+function normalize3(vector: [number, number, number]): [number, number, number] {
+  const length = Math.hypot(vector[0], vector[1], vector[2]) || 1;
+  return [vector[0] / length, vector[1] / length, vector[2] / length];
+}
+
+function cross3(a: readonly [number, number, number], b: readonly [number, number, number]): [number, number, number] {
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+}
+
+function tangentAt(points: readonly LotlPoint[], index: number): [number, number, number] {
+  const previous = points[Math.max(0, index - 1)]!;
+  const next = points[Math.min(points.length - 1, index + 1)]!;
+  return normalize3([next[0] - previous[0], next[1] - previous[1], next[2] - previous[2]]);
+}
+
+function appendTubeRun(positions: number[], centerline: readonly LotlPoint[], radius: number, sides: number): void {
+  if (centerline.length < 2) return;
+  const rings = centerline.map((point, index) => {
+    const tangent = tangentAt(centerline, index);
+    const reference: [number, number, number] = Math.abs(tangent[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const first = normalize3(cross3(tangent, reference));
+    const second = normalize3(cross3(first, tangent));
+    const ring: LotlPoint[] = [];
+    for (let side = 0; side < sides; side += 1) {
+      const angle = (side / sides) * Math.PI * 2;
+      const offsetA = Math.cos(angle) * radius;
+      const offsetB = Math.sin(angle) * radius;
+      ring.push([
+        point[0] + first[0] * offsetA + second[0] * offsetB,
+        point[1] + first[1] * offsetA + second[1] * offsetB,
+        point[2] + first[2] * offsetA + second[2] * offsetB,
+      ]);
+    }
+    return ring;
+  });
+
+  const pushVertex = (point: LotlPoint) => positions.push(point[0], point[1], point[2]);
+  for (let segment = 1; segment < rings.length; segment += 1) {
+    const before = rings[segment - 1]!;
+    const after = rings[segment]!;
+    for (let side = 0; side < sides; side += 1) {
+      const nextSide = (side + 1) % sides;
+      pushVertex(before[side]!);
+      pushVertex(after[side]!);
+      pushVertex(after[nextSide]!);
+      pushVertex(before[side]!);
+      pushVertex(after[nextSide]!);
+      pushVertex(before[nextSide]!);
+    }
+  }
+}
+
+function createTubeGeometry(
+  runs: readonly (LotlMiniRun | LotlRopeRun)[],
+  radius: number,
+  spacing: number,
+  sides: number,
+  name: string,
+): { geometry: THREE.BufferGeometry; triangles: number; bytes: number } {
+  const positions: number[] = [];
+  for (const run of runs) appendTubeRun(positions, resamplePolyline3(run.centerline, spacing), radius, sides);
+  const geometry = new THREE.BufferGeometry();
+  geometry.name = name;
+  geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(positions), 3));
+  geometry.computeBoundingSphere();
+  return { geometry, triangles: positions.length / 9, bytes: positions.length * 4 };
+}
+
+function createWireMaterial(): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({
+    name: "lotl-dark-cord",
+    color: 0x171009,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    fog: true,
+  });
+}
+
+function createRopeMaterial(): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({
+    name: "lotl-warm-rope-light",
+    color: 0xffad4d,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    depthTest: true,
+    fog: true,
+  });
+}
+
+export function createLotlInstallation(
+  layout: LotlInstallationLayout,
+  options: { quality?: QualityLevel; season?: Season; nightAmount?: number } = {},
+): LotlInstallation {
+  const group = new THREE.Group();
+  group.name = "lighting-of-the-lawn-installation";
+
+  const bulbMaterial = createBulbMaterial();
+  const wireMaterial = createWireMaterial();
+  const ropeMaterial = createRopeMaterial();
+  const variants = new Map<QualityLevel, { bulbs: THREE.Mesh; wire: THREE.Mesh; rope: THREE.Mesh }>();
+  const statsByTier = {} as Record<QualityLevel, LotlQualityStats>;
+
+  for (const quality of ["low", "medium", "high"] as const) {
+    const policy = QUALITY_POLICIES[quality];
+    const bulbSamples = collectBulbSamples(layout.miniRuns, policy);
+    const bulbGeometry = createBulbGeometry(bulbSamples);
+    const bulbs = new THREE.Mesh(bulbGeometry.geometry, bulbMaterial);
+    bulbs.name = `lotl-mini-bulbs-${quality}`;
+    bulbs.frustumCulled = false;
+    bulbs.renderOrder = 42;
+
+    const wireGeometry = createTubeGeometry(layout.miniRuns, 0.009, policy.wireSpacing, 4, `lotl-wire-${quality}`);
+    const wire = new THREE.Mesh(wireGeometry.geometry, wireMaterial);
+    wire.name = `lotl-wire-${quality}`;
+    wire.renderOrder = 40;
+
+    const ropeGeometry = createTubeGeometry(layout.ropeRuns, 0.031, policy.ropeSpacing, policy.tubeSides, `lotl-rope-${quality}`);
+    const rope = new THREE.Mesh(ropeGeometry.geometry, ropeMaterial);
+    rope.name = `lotl-rope-light-${quality}`;
+    rope.renderOrder = 41;
+
+    bulbs.visible = false;
+    wire.visible = false;
+    rope.visible = false;
+    group.add(wire, rope, bulbs);
+    variants.set(quality, { bulbs, wire, rope });
+
+    const bulbTriangles = bulbSamples.length * 2;
+    const totalTriangles = bulbTriangles + wireGeometry.triangles + ropeGeometry.triangles;
+    statsByTier[quality] = {
+      quality,
+      bulbCount: bulbSamples.length,
+      bulbTriangles,
+      wireTriangles: wireGeometry.triangles,
+      ropeTriangles: ropeGeometry.triangles,
+      totalTriangles,
+      drawCalls: 3,
+      estimatedGeometryBytes: bulbGeometry.bytes + wireGeometry.bytes + ropeGeometry.bytes,
+    };
+  }
+
+  let quality: QualityLevel = options.quality ?? "high";
+  let season: Season = options.season ?? "winter";
+  let nightAmount = Math.min(1, Math.max(0, options.nightAmount ?? 1));
+  let activeStats = statsByTier[quality];
+  let seasonalPresence = 0;
+  let illumination = 0;
+
+  const sync = () => {
+    for (const [level, meshes] of variants) {
+      const active = level === quality;
+      meshes.bulbs.visible = active;
+      meshes.wire.visible = active;
+      meshes.rope.visible = active;
+    }
+    activeStats = statsByTier[quality];
+    seasonalPresence = lotlSeasonalPresence(season);
+    illumination = lotlIllumination(season, nightAmount);
+    group.visible = seasonalPresence > 0.001;
+    bulbMaterial.uniforms.uIntensity!.value = illumination;
+    wireMaterial.opacity = seasonalPresence * 0.62;
+    ropeMaterial.opacity = seasonalPresence * (0.14 + illumination * 0.86);
+  };
+
+  sync();
+
+  return {
+    group,
+    get statsByTier() {
+      return statsByTier;
+    },
+    get activeStats() {
+      return activeStats;
+    },
+    get seasonalPresence() {
+      return seasonalPresence;
+    },
+    get illumination() {
+      return illumination;
+    },
+    setQuality(level: QualityLevel) {
+      quality = level;
+      sync();
+    },
+    setSeason(nextSeason: Season) {
+      season = nextSeason;
+      sync();
+    },
+    setNightAmount(nextNightAmount: number) {
+      nightAmount = Math.min(1, Math.max(0, nextNightAmount));
+      sync();
+    },
+    dispose() {
+      for (const meshes of variants.values()) {
+        meshes.bulbs.geometry.dispose();
+        meshes.wire.geometry.dispose();
+        meshes.rope.geometry.dispose();
+      }
+      bulbMaterial.dispose();
+      wireMaterial.dispose();
+      ropeMaterial.dispose();
+    },
+  };
+}

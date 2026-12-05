@@ -1,0 +1,184 @@
+import { describe, expect, it } from "vitest";
+import worldJson from "../public/data/world.json";
+import { axisCoords, lawnAxis } from "../src/game/world/lawn";
+import {
+  buildLotlInstallationLayout,
+  polylineLength3,
+  resamplePolyline3,
+} from "../src/game/world/lotl-installation-layout";
+import {
+  createLotlInstallation,
+  lotlIllumination,
+  lotlNightRamp,
+  lotlSeasonalPresence,
+} from "../src/game/world/lotl-installation";
+import { createTerrainSampler } from "../src/game/world/terrain-sampler";
+import { createWorldRenderer } from "../src/game/world/index";
+import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
+import type { WorldSnapshot } from "../src/types/world";
+
+const world = worldJson as unknown as WorldSnapshot;
+const terrain = createTerrainSampler(world.terrain);
+const axis = lawnAxis(world)!;
+const layout = buildLotlInstallationLayout(world, terrain)!;
+
+function lawnIntegrationWorld(): WorldSnapshot {
+  const mini = emptyWorldSnapshot();
+  mini.bounds = { minX: -160, minZ: -30, maxX: 60, maxZ: 340 };
+  mini.landmarks = world.landmarks.filter((landmark) => ["rotunda", "the-lawn", "old-cabell-hall"].includes(landmark.id));
+  mini.lines = world.lines.filter((line) => ["w267801594", "w267801599"].includes(line.id));
+  return mini;
+}
+
+function axisPositionOf(point: readonly [number, number, number]) {
+  return axisCoords(axis, point[0], point[2]);
+}
+
+describe("Lighting of the Lawn evidence-backed layout", () => {
+  it("attaches continuous mini-light runs to both Chinese-railing edges without crossing the central grass panel", () => {
+    const railRuns = layout.miniRuns.filter((run) => run.family === "railing-mini-lights");
+    expect(railRuns.map((run) => run.zone).sort()).toEqual(["east-railing", "west-railing"]);
+    expect(layout.totals.railingLengthMeters).toBeGreaterThan(360);
+    expect(layout.totals.railingLengthMeters).toBeLessThan(385);
+
+    for (const run of railRuns) {
+      expect(polylineLength3(run.centerline)).toBeGreaterThan(178);
+      expect(polylineLength3(run.centerline)).toBeLessThan(196);
+      expect(run.evidence.placement).toBe("measured");
+      expect(run.evidence.routing).toBe("measured");
+      expect(run.evidence.density).toBe("derived");
+      for (const point of resamplePolyline3(run.centerline, 8)) {
+        const coords = axisPositionOf(point);
+        expect(coords.t).toBeGreaterThanOrEqual(11.9);
+        expect(coords.t).toBeLessThanOrEqual(198.1);
+        expect(Math.abs(coords.l)).toBeGreaterThan(28);
+        expect(Math.abs(coords.l)).toBeLessThan(33);
+        expect(point[1] - terrain.sampleHeight(point[0], point[2])).toBeGreaterThan(4.42);
+        expect(point[1] - terrain.sampleHeight(point[0], point[2])).toBeLessThan(4.54);
+      }
+    }
+
+    for (const run of layout.miniRuns) {
+      for (const point of run.centerline) {
+        const coords = axisPositionOf(point);
+        if (coords.t > 30 && coords.t < 190) expect(Math.abs(coords.l)).toBeGreaterThan(20);
+      }
+    }
+  });
+
+  it("places the bounded Rotunda slice on south columns, the portico silhouette, and dome rope routes within documented scale", () => {
+    const columnRuns = layout.miniRuns.filter((run) => run.family === "column-mini-lights");
+    expect(columnRuns).toHaveLength(8);
+    for (const run of columnRuns) {
+      expect(run.zone).toBe("rotunda-south");
+      expect(run.evidence.placement).toBe("measured");
+      expect(run.evidence.routing).toBe("inferred");
+      expect(polylineLength3(run.centerline)).toBeGreaterThan(11.5);
+      expect(polylineLength3(run.centerline)).toBeLessThan(14.5);
+    }
+    expect(layout.totals.columnWrapLengthMeters).toBeGreaterThan(95);
+    expect(layout.totals.columnWrapLengthMeters).toBeLessThan(115);
+
+    const domeRuns = layout.ropeRuns.filter((run) => run.family === "dome-rope-light");
+    expect(domeRuns.filter((run) => run.id.includes("meridian"))).toHaveLength(4);
+    const ring = domeRuns.find((run) => run.id === "rotunda-dome-springing-ring")!;
+    expect(polylineLength3(ring.centerline)).toBeGreaterThan(62);
+    expect(polylineLength3(ring.centerline)).toBeLessThan(72);
+    expect(layout.totals.domeRopeLengthMeters).toBeGreaterThan(165);
+    expect(layout.totals.domeRopeLengthMeters).toBeLessThan(185);
+    expect(layout.totals.porticoRopeLengthMeters).toBeGreaterThan(30);
+    expect(layout.totals.porticoRopeLengthMeters).toBeLessThan(42);
+    expect(layout.totals.ropeLengthMeters).toBeLessThan(341);
+    for (const run of domeRuns) expect(run.evidence.routing).toBe("inferred");
+  });
+
+  it("uses dense mini-light spacing derived from the documented installation scale and excludes unsupported installation families", () => {
+    expect(layout.miniRuns.every((run) => run.bulbSpacingMeters >= 0.095 && run.bulbSpacingMeters <= 0.115)).toBe(true);
+    expect(layout.totals.highDensityBulbCount).toBeGreaterThan(4500);
+    expect(layout.totals.highDensityBulbCount).toBeLessThan(5100);
+    const serialized = JSON.stringify(layout);
+    expect(serialized).not.toMatch(/luminaria|tree-wrap|catenary|open-lawn/i);
+  });
+});
+
+describe("Lighting of the Lawn season and night response", () => {
+  it("follows the documented seasonal presence and night ramp", () => {
+    expect(lotlSeasonalPresence("winter")).toBe(1);
+    expect(lotlSeasonalPresence("autumn")).toBe(0.45);
+    expect(lotlSeasonalPresence("spring")).toBe(0);
+    expect(lotlSeasonalPresence("summer")).toBe(0);
+    expect(lotlNightRamp(0)).toBe(0);
+    expect(lotlNightRamp(0.12)).toBe(0);
+    expect(lotlNightRamp(0.35)).toBeGreaterThan(0.35);
+    expect(lotlNightRamp(0.65)).toBe(1);
+    expect(lotlNightRamp(1)).toBe(1);
+    expect(lotlIllumination("winter", 0)).toBe(0);
+    expect(lotlIllumination("winter", 0.65)).toBe(1);
+    expect(lotlIllumination("autumn", 1)).toBeCloseTo(0.45, 5);
+    expect(lotlIllumination("summer", 1)).toBe(0);
+  });
+
+  it("drives installation visibility and illumination without rebuilding geometry", () => {
+    const installation = createLotlInstallation(layout, { quality: "high", season: "winter", nightAmount: 1 });
+    expect(installation.group.visible).toBe(true);
+    expect(installation.illumination).toBe(1);
+    expect(installation.group.children.filter((child) => child.visible)).toHaveLength(3);
+
+    installation.setNightAmount(0);
+    expect(installation.group.visible).toBe(true);
+    expect(installation.illumination).toBe(0);
+    installation.setNightAmount(0.35);
+    expect(installation.illumination).toBeGreaterThan(0.35);
+
+    installation.setSeason("autumn");
+    installation.setNightAmount(1);
+    expect(installation.group.visible).toBe(true);
+    expect(installation.seasonalPresence).toBe(0.45);
+    expect(installation.illumination).toBeCloseTo(0.45, 5);
+
+    installation.setSeason("summer");
+    expect(installation.group.visible).toBe(false);
+    expect(installation.illumination).toBe(0);
+    installation.dispose();
+  });
+
+  it("keeps all quality tiers inside the installation triangle, draw-call, and memory budgets", () => {
+    const installation = createLotlInstallation(layout, { quality: "high", season: "winter", nightAmount: 1 });
+    const high = installation.statsByTier.high;
+    const medium = installation.statsByTier.medium;
+    const low = installation.statsByTier.low;
+
+    expect(high.drawCalls).toBe(3);
+    expect(medium.drawCalls).toBe(3);
+    expect(low.drawCalls).toBe(3);
+    expect(high.totalTriangles).toBeLessThan(45_000);
+    expect(medium.totalTriangles).toBeLessThan(high.totalTriangles * 0.65);
+    expect(low.totalTriangles).toBeLessThan(medium.totalTriangles * 0.7);
+    expect(high.estimatedGeometryBytes).toBeLessThan(800_000);
+    expect(medium.estimatedGeometryBytes).toBeLessThan(high.estimatedGeometryBytes);
+    expect(low.estimatedGeometryBytes).toBeLessThan(medium.estimatedGeometryBytes);
+
+    installation.setQuality("medium");
+    expect(installation.activeStats.quality).toBe("medium");
+    expect(installation.group.children.filter((child) => child.visible)).toHaveLength(3);
+    installation.setQuality("low");
+    expect(installation.activeStats.quality).toBe("low");
+    expect(installation.group.children.filter((child) => child.visible)).toHaveLength(3);
+    installation.dispose();
+  });
+
+  it("is wired into the world renderer while preserving the caller-selected season and quality", () => {
+    const renderer = createWorldRenderer(lawnIntegrationWorld(), { quality: "low", season: "autumn", timeOfDay: 19, shadows: false });
+    const installation = renderer.group.children.find((child) => child.name === "lighting-of-the-lawn-installation");
+    expect(installation).toBeDefined();
+    expect(installation?.visible).toBe(true);
+    expect(renderer.stats.lotl?.active.quality).toBe("low");
+    expect(renderer.stats.lotl?.byTier.high.totalTriangles).toBeLessThan(45_000);
+
+    renderer.update(0, "low", "spring", { cameraX: 0, cameraZ: 0, resolutionScale: 1 });
+    expect(installation?.visible).toBe(false);
+    renderer.update(0, "low", "winter", { cameraX: 0, cameraZ: 0, resolutionScale: 1 });
+    expect(installation?.visible).toBe(true);
+    renderer.dispose();
+  }, 15_000);
+});

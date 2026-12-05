@@ -47,6 +47,16 @@ export const ROTUNDA_ARCHITECTURAL_HEIGHT_EVIDENCE = {
 
 const podiumTerraceY = 2.1;
 const porticoColumnHeight = 8.7;
+
+export const ROTUNDA_SOUTH_PORTICO_MODEL = {
+  z: 12.55,
+  columnXs: [-6.55, -3.93, -1.31, 1.31, 3.93, 6.55],
+  frontColumnZOffset: 1,
+  returnColumnZOffset: -1.55,
+  frontColumnRadius: 0.43,
+  returnColumnRadius: 0.4,
+} as const;
+
 const entablatureBaseY = podiumTerraceY + porticoColumnHeight;
 const entablatureTopY = 13.05;
 const domeSpringingY = ROTUNDA_ARCHITECTURAL_HEIGHT_EVIDENCE.wallBeforeDomeMeters;
@@ -305,15 +315,15 @@ export function buildRotundaLandmark(
 
   // Deep hexastyle south portico. Side return columns and a continuous ceiling
   // make the portico read as a room-depth shadow rather than a flat colonnade decal.
-  const porticoZ = 12.55;
+  const porticoZ = ROTUNDA_SOUTH_PORTICO_MODEL.z;
   pushBox(sink, 0, porticoZ + 0.25, 17.1, 6.2, terraceY - 0.18, terraceY + 0.02, STONE);
-  const columnXs = [-6.55, -3.93, -1.31, 1.31, 3.93, 6.55];
+  const columnXs = ROTUNDA_SOUTH_PORTICO_MODEL.columnXs;
   const columnHeight = proportions.portico.columnHeight;
   for (const x of columnXs) {
-    pushClassicalColumn(sink, x, porticoZ + 1.0, terraceY, columnHeight, 0.43, COLUMN_WHITE, { sides: 16 });
+    pushClassicalColumn(sink, x, porticoZ + ROTUNDA_SOUTH_PORTICO_MODEL.frontColumnZOffset, terraceY, columnHeight, ROTUNDA_SOUTH_PORTICO_MODEL.frontColumnRadius, COLUMN_WHITE, { sides: 16 });
   }
   for (const x of [-6.55, 6.55]) {
-    pushClassicalColumn(sink, x, porticoZ - 1.55, terraceY, columnHeight, 0.4, COLUMN_WHITE, { sides: 14 });
+    pushClassicalColumn(sink, x, porticoZ + ROTUNDA_SOUTH_PORTICO_MODEL.returnColumnZOffset, terraceY, columnHeight, ROTUNDA_SOUTH_PORTICO_MODEL.returnColumnRadius, COLUMN_WHITE, { sides: 14 });
   }
   const entablatureBaseY = proportions.portico.entablatureBaseY;
   const entablatureTopY = proportions.portico.entablatureTopY;
