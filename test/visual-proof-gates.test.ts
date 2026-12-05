@@ -162,6 +162,34 @@ describe("visual proof gate definitions", () => {
     expect(evaluation.checks.some((check) => check.id === "object-evidence-presence" && check.pass)).toBe(true);
   });
 
+  it("resolves the wide Newcomb context view from the open plaza without adjustment", () => {
+    const item = gate("objects-wide-newcomb-context");
+    expect(item.objectFixedView).toMatchObject({
+      playerX: -280,
+      playerZ: 38,
+      targetX: -292,
+      targetZ: 52,
+    });
+    const collision = createCollisionSystem(world);
+    const destination = resolveObjectFixedViewDestination(item, world, collision);
+
+    expect(destination).toBeTruthy();
+    if (!destination) throw new Error("missing wide Newcomb context destination");
+    expect(destination.x).toBeCloseTo(-280, 6);
+    expect(destination.z).toBeCloseTo(38, 6);
+    expect(destination.targetX).toBeCloseTo(-292, 6);
+    expect(destination.targetZ).toBeCloseTo(52, 6);
+    expect(destination.arrivalOffset).toBeCloseTo(18.439, 3);
+    expect(destination.groundY).toBeCloseTo(0.06, 5);
+    expect(collision.resolveCircle(destination.x, destination.z, 0.62, destination.groundY)).toEqual([]);
+    expect(collision.resolveCapsule(destination.x, destination.z, 0.62, destination.groundY + 0.03, destination.groundY + 1.95)).toEqual([]);
+
+    const evaluation = evaluateVisualProofGate(item, world, passingObservation(destination));
+    expect(evaluation.pass).toBe(true);
+    expect(evaluation.checks.find((check) => check.id === "object-fixed-view-origin")?.actual).toBe(0);
+    collision.dispose();
+  });
+
   it("resolves every landmark reference against the production world metadata", () => {
     for (const item of VISUAL_PROOF_GATES) {
       const metadata = expectedMetadataForGate(item, world);

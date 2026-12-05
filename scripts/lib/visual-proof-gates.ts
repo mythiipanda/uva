@@ -337,7 +337,7 @@ export const CENTRAL_OBJECT_FIXED_VIEWS: readonly VisualProofObjectFixedViewTarg
     negativeControlRadiusMeters: 40,
   },
   {
-    playerX: -230.7, playerZ: -16.5, targetX: -286.5, targetZ: -22,
+    playerX: -280, playerZ: 38, targetX: -292, targetZ: 52,
     viewConcept: "objects-wide-newcomb-context",
     expectedObjects: [],
   },
