@@ -48,6 +48,8 @@ import { collectStructuredCrossings, pushStructuredCrossing } from "./structured
 import { createBlendedInnerGrid, createTerrainSampler, type TerrainSampler } from "./terrain-sampler";
 import { createTerrainHeightReader } from "./terrain-height-storage";
 import { createTerrainConformance, pushTerrainConformingHorizontalTriangle, type TerrainConformance } from "./terrain-conformance";
+import { clipPolylineOutsideChainage, collectCirculationCrossSections, type CirculationSliceModel } from "./circulation-cross-section";
+import { pushCirculationCrossSectionTo } from "./circulation-cross-section-render";
 
 const AREA_COLORS: Record<WorldArea["kind"], number> = {
   grass: GRASS,
@@ -505,6 +507,11 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   const waterSink = (x: number, z: number) => trackSink(x, z, "water");
   const measuredStairs = collectMeasuredStairRuns(world, terrain);
   const structuredCrossings = collectStructuredCrossings(world, terrain);
+  const circulationSlices = collectCirculationCrossSections(world);
+  const circulationSliceByRoadId = new Map(circulationSlices.map((slice) => [slice.line.id, slice]));
+  const circulationReplacedCrossingIds = new Set(
+    circulationSlices.flatMap((slice) => slice.assembly.replacement.crossings.map((crossing) => crossing.lineId)),
+  );
 
   for (const area of world.areas) {
     if (area.outline.length < 3) continue;
@@ -546,6 +553,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   let explicitColonnades = false;
   for (const line of world.lines) {
     if (line.points.length < 2) continue;
+    if (circulationSliceByRoadId.has(line.id) || circulationReplacedCrossingIds.has(line.id)) continue;
     if (line.id.startsWith("colonnade")) {
       explicitColonnades = true;
       const colonnadePoints = densifyPolyline(line.points, terrain);
@@ -633,6 +641,56 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
       }
     }
   }
+
+  const emitLegacyCirculationRoadRun = (slice: CirculationSliceModel, sourcePoints: readonly Vec2[]): void => {
+    const line = slice.line;
+    const epsilon = Math.min(0.75, Math.max(0.3, line.width * 0.12));
+    const simplified = simplifyPolyline(sourcePoints, epsilon);
+    const points = densifyPolyline(simplified, terrain);
+    if (points.length < 2) return;
+    const tintSeed = (hashString(line.id) % 977) + 1;
+    const centralEdge = centralGroundsLine(line);
+    const measuredLine = measuredHardscapeLine(line);
+    const edgePoints = measuredLine
+      ? simplified.map((point) => [point[0], point[1]] as [number, number])
+      : centralEdge
+        ? densifyPolyline(simplified, terrain, 20, 0.14)
+        : [];
+    const named = line.nameIndex !== undefined;
+    const curb = named && line.width >= 8;
+    const constructedEdge = usesConstructedRoadEdge(line);
+    if (centralEdge) {
+      if (constructedEdge) {
+        pushFlatRibbonTo(edgePoints, line.width + 0.56, SURFACE_Y.roadBed, CONCRETE, solidSink, tintSeed + 7, 0.9);
+      } else {
+        pushFlatRibbonTo(edgePoints, line.width + 0.92, SURFACE_Y.roadShoulder, ROAD_EDGE, solidSink, tintSeed + 7, 0.9);
+      }
+    } else if (curb && constructedEdge) {
+      pushFlatRibbonTo(points, line.width + 0.56, SURFACE_Y.roadBed, CONCRETE, solidSink, tintSeed + 11);
+    }
+    pushFlatRibbonTo(points, line.width, SURFACE_Y.road, roadSurfaceColor(line), solidSink, tintSeed, 1, centralEdge ? terrainConformance : undefined);
+    if (named && line.width >= 8) {
+      pushDashedRibbonTo(points, 0.14, SURFACE_Y.roadPaint, ROAD_MARKING, solidSink, 3, 9, 0, 2.2, centralEdge ? terrainConformance : undefined);
+    }
+  };
+
+  const circulationRenderDiagnostics: Array<Record<string, unknown>> = [];
+  for (const slice of circulationSlices) {
+    for (const run of clipPolylineOutsideChainage(slice.line.points, slice.startChainage, slice.endChainage)) {
+      emitLegacyCirculationRoadRun(slice, run);
+    }
+    const cost = pushCirculationCrossSectionTo(slice, solidSink);
+    circulationRenderDiagnostics.push({
+      id: slice.assembly.id,
+      status: slice.assembly.status,
+      insufficientReasons: slice.assembly.insufficientReasons ?? [],
+      crossingWidthChecks: slice.assembly.diagnostics.crossingWidthChecks,
+      sidewalkOverlapOrGapDiagnostics: slice.assembly.diagnostics.sidewalkOverlapOrGapDiagnostics,
+      triangles: cost.triangles,
+      drawCalls: cost.drawCalls,
+    });
+  }
+  if (circulationRenderDiagnostics.length > 0) group.userData.circulationCrossSections = circulationRenderDiagnostics;
 
   if (!explicitColonnades && axis) {
     emitLawnColonnades(world, axis, solidSink, colonnadeSpots);

@@ -10,6 +10,7 @@ import { isOHillRetainingLine, OHILL_RETAINING_WALL_HEIGHT } from "./districts/o
 import { createBetaBridgeCollisionVolumes, createBetaBridgeLayout } from "./landmarks/beta-bridge-layout";
 import { collectMeasuredStairRuns, sampleMeasuredStairRampHeight } from "./steps";
 import { collectStructuredCrossings, sampleStructuredCrossingPieceHeight } from "./structured-crossings";
+import { circulationCurbCollisionRuns, circulationSurfaceHeightOffset, circulationSurfacePatches, collectCirculationCrossSections } from "./circulation-cross-section";
 
 const CELL_SIZE = 32;
 const WALL_HEIGHT = 1.05;
@@ -525,6 +526,44 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
         buriedBelowTerrain: crossing.kind === "underpass",
         heightAt: (x, z) => sampleStructuredCrossingPieceHeight(piece, x, z),
       });
+    }
+  }
+
+  for (const slice of collectCirculationCrossSections(world)) {
+    for (const patch of circulationSurfacePatches(slice)) {
+      const points = ensureCCW(patch.points);
+      const [cx, cz] = polygonCentroid(points);
+      let radius = 0;
+      for (const point of points) radius = Math.max(radius, Math.hypot(point[0] - cx, point[1] - cz));
+      insertSurface({
+        id: patch.id,
+        points,
+        cx,
+        cz,
+        radius,
+        heightAt: (x, z) => {
+          const terrainHeight = terrain.sampleHeight(x, z);
+          return terrainHeight + (circulationSurfaceHeightOffset(slice, x, z) ?? 0);
+        },
+      });
+    }
+    for (const [runIndex, run] of circulationCurbCollisionRuns(slice).entries()) {
+      for (let index = 0; index < run.points.length - 1; index += 1) {
+        const a = run.points[index]!;
+        const b = run.points[index + 1]!;
+        const groundA = terrain.sampleHeight(a.x, a.z);
+        const groundB = terrain.sampleHeight(b.x, b.z);
+        insertSeg({
+          id: `${slice.assembly.id}:${run.side}-curb-${runIndex}-${index}`,
+          ax: a.x,
+          az: a.z,
+          bx: b.x,
+          bz: b.z,
+          halfWidth: Math.max(a.halfWidth, b.halfWidth),
+          height: (groundA + a.topOffset + groundB + b.topOffset) / 2,
+          bottomY: Math.min(groundA + a.bottomOffset, groundB + b.bottomOffset),
+        });
+      }
     }
   }
 
