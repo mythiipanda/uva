@@ -61,6 +61,20 @@ describe("measured OSM stair geometry", () => {
     expect(run.treads[0]!.downhillX).toBeLessThan(0);
   });
 
+  it("measures continuous side-construction profiles along the full stair length", () => {
+    const world = slopedWorld();
+    const run = measured(world);
+    for (const profile of [run.sideProfiles.negative, run.sideProfiles.positive]) {
+      expect(profile.length).toBeGreaterThanOrEqual(6);
+      expect(profile[0]!.station).toBeCloseTo(0, 6);
+      expect(profile[profile.length - 1]!.station).toBeCloseTo(run.length, 6);
+      for (let index = 1; index < profile.length; index += 1) {
+        expect(profile[index]!.station - profile[index - 1]!.station).toBeLessThanOrEqual(2 + 1e-6);
+        expect(Number.isFinite(profile[index]!.terrainY)).toBe(true);
+      }
+    }
+  });
+
   it("reverses tread ordering correctly when the OSM way descends forward", () => {
     const world = slopedWorld({
       id: "descending-stair",
@@ -188,9 +202,10 @@ describe("measured OSM stair geometry", () => {
     buildTerrain(world, chunks, materials, terrain);
     const built = chunks.build({ solid: materials.solid, water: materials.water, window: materials.window });
 
-    // Ten treads cost four triangles each (top plus riser); the two continuous
-    // side stringers cost four total. A surviving flat ribbon would add at least twenty more.
-    expect(built.triangles).toBe(44);
+    // Ten treads cost four triangles each (top plus riser). On this straight uniform slope,
+    // adaptive continuous side skirts simplify to one segment per side, costing eight triangles total.
+    // A surviving flat ribbon would add at least twenty more.
+    expect(built.triangles).toBe(48);
     built.group.traverse((object) => {
       if ("geometry" in object) (object as { geometry: { dispose(): void } }).geometry.dispose();
     });
@@ -247,7 +262,7 @@ describe("real UVA measured stair ways", () => {
     const b = line.points[line.points.length - 1]!;
     const startY = originalTerrain.sampleHeight(a[0], a[1]);
     const endY = originalTerrain.sampleHeight(b[0], b[1]);
-    for (const t of [0.3, 0.5, 0.7]) {
+    for (const t of [0.35, 0.5, 0.65]) {
       const x = a[0] + (b[0] - a[0]) * t;
       const z = a[1] + (b[1] - a[1]) * t;
       const chordY = startY + (endY - startY) * t;
@@ -255,6 +270,79 @@ describe("real UVA measured stair ways", () => {
     }
     expect(Math.abs(gradedTerrain.sampleHeight(a[0], a[1]) - startY)).toBeLessThan(0.14);
     expect(Math.abs(gradedTerrain.sampleHeight(b[0], b[1]) - endY)).toBeLessThan(0.14);
+  });
+
+  it("keeps stair grading immutable, monotonic, locally bounded, and pinned at endpoints", () => {
+    const world = loadWorld();
+    const inner = world.terrain!.inner!;
+    const originalHeights = inner.heights;
+    const probes: Array<[number, number]> = [];
+    for (let index = 0; index < originalHeights.length; index += 9973) probes.push([index, originalHeights[index] ?? 0]);
+
+    const graded = gradeTerrainForMeasuredStairs(world);
+    const gradedHeights = graded.terrain!.inner!.heights;
+    expect(gradedHeights).not.toBe(originalHeights);
+    expect(world.terrain!.inner!.heights).toBe(originalHeights);
+    for (const [index, height] of probes) expect(originalHeights[index]).toBe(height);
+
+    let changed = 0;
+    let raises = 0;
+    let maxCut = 0;
+    const changedNodes: Array<{ x: number; z: number }> = [];
+    for (let index = 0; index < originalHeights.length; index += 1) {
+      const original = originalHeights[index] ?? 0;
+      const adjusted = gradedHeights[index] ?? 0;
+      if (adjusted > original + 1e-9) raises += 1;
+      const cut = original - adjusted;
+      if (cut > 1e-9) {
+        changed += 1;
+        maxCut = Math.max(maxCut, cut);
+        changedNodes.push({
+          x: inner.originX + (index % inner.cols) * inner.cellSize,
+          z: inner.originZ + Math.floor(index / inner.cols) * inner.cellSize,
+        });
+      }
+    }
+    expect(raises).toBe(0);
+    expect(changed).toBeGreaterThan(0);
+    expect(maxCut).toBeLessThanOrEqual(1.25 + 1e-9);
+
+    const originalTerrain = createTerrainSampler(world.terrain);
+    const collection = collectMeasuredStairRuns(world, originalTerrain);
+    const distanceToSegment = (x: number, z: number, a: readonly [number, number], b: readonly [number, number]): number => {
+      const dx = b[0] - a[0];
+      const dz = b[1] - a[1];
+      const lengthSq = Math.max(1e-9, dx * dx + dz * dz);
+      const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / lengthSq));
+      return Math.hypot(x - (a[0] + dx * t), z - (a[1] + dz * t));
+    };
+    const runBounds = collection.runs.map((run) => ({
+      run,
+      minX: Math.min(...run.centerline.map((point) => point[0])) - 5,
+      maxX: Math.max(...run.centerline.map((point) => point[0])) + 5,
+      minZ: Math.min(...run.centerline.map((point) => point[1])) - 5,
+      maxZ: Math.max(...run.centerline.map((point) => point[1])) + 5,
+    }));
+    let furthestLocalEffect = 0;
+    for (const node of changedNodes) {
+      let nearest = Infinity;
+      for (const { run, minX, maxX, minZ, maxZ } of runBounds) {
+        if (node.x < minX || node.x > maxX || node.z < minZ || node.z > maxZ) continue;
+        for (let index = 0; index < run.centerline.length - 1; index += 1) {
+          nearest = Math.min(nearest, distanceToSegment(node.x, node.z, run.centerline[index]!, run.centerline[index + 1]!));
+        }
+      }
+      furthestLocalEffect = Math.max(furthestLocalEffect, nearest);
+    }
+    expect(furthestLocalEffect).toBeLessThan(5);
+
+    const gradedTerrain = createTerrainSampler(graded.terrain);
+    for (const id of ["w338430115", "w1204007341"]) {
+      const line = world.lines.find((candidate) => candidate.id === id)!;
+      for (const point of [line.points[0]!, line.points[line.points.length - 1]!]) {
+        expect(Math.abs(gradedTerrain.sampleHeight(point[0], point[1]) - originalTerrain.sampleHeight(point[0], point[1]))).toBeLessThan(1e-9);
+      }
+    }
   });
 
   it("lets the player ascend a real Central Grounds stairway to the measured upper endpoint", () => {

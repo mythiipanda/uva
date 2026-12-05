@@ -1,4 +1,4 @@
-import type { Vec2, WorldLine, WorldLineSurface, WorldSnapshot } from "@/types/world";
+import type { Vec2, WorldInnerTerrain, WorldLine, WorldLineSurface, WorldSnapshot } from "@/types/world";
 import {
   BRICK,
   CONCRETE,
@@ -23,7 +23,13 @@ const MAX_RUN_LENGTH = 65;
 const MAX_GENTLE_TURN_RADIANS = 1.25;
 const INTEGRATED_RAMP_WIDTH = 0.62;
 const RAMP_PIECE_LENGTH = 1.6;
-const STRINGER_DEPTH = 0.18;
+const SIDE_PROFILE_MAX_SPACING = 2;
+const SIDE_SKIRT_THICKNESS = 0.14;
+const SIDE_SKIRT_TIE_WIDTH = 0.14;
+const SIDE_SKIRT_TIE_LIFT = 0.025;
+const SIDE_SKIRT_TOP_LIFT = 0.018;
+const SIDE_SKIRT_EMBED_DEPTH = 0.16;
+const SIDE_SKIRT_MIN_DEPTH = 0.42;
 
 interface CenterlineFrame {
   x: number;
@@ -76,6 +82,16 @@ export interface MeasuredStairRampPiece {
   endY: number;
 }
 
+export interface MeasuredStairSideProfileSample {
+  station: number;
+  terrainY: number;
+}
+
+export interface MeasuredStairSideProfiles {
+  negative: MeasuredStairSideProfileSample[];
+  positive: MeasuredStairSideProfileSample[];
+}
+
 export interface MeasuredStairRun {
   lineId: string;
   centerline: Vec2[];
@@ -108,6 +124,7 @@ export interface MeasuredStairRun {
   rampSideConfidence?: "unencoded-side-assumed" | undefined;
   treads: MeasuredStairTread[];
   rampPieces: MeasuredStairRampPiece[];
+  sideProfiles: MeasuredStairSideProfiles;
 }
 
 export type MeasuredStairRejectionReason =
@@ -290,6 +307,26 @@ function inclineDiagnostics(
   return { terrainIncline, inclineAgreement: "not-provided", inclineConfidence: confidence };
 }
 
+function measureSideProfiles(centerline: Centerline, width: number, terrain: TerrainSampler): MeasuredStairSideProfiles {
+  const divisions = Math.max(1, Math.ceil(centerline.length / SIDE_PROFILE_MAX_SPACING));
+  const negative: MeasuredStairSideProfileSample[] = [];
+  const positive: MeasuredStairSideProfileSample[] = [];
+  for (let index = 0; index <= divisions; index += 1) {
+    const station = (centerline.length * index) / divisions;
+    const frame = frameAt(centerline, station);
+    for (const side of [-1, 1] as const) {
+      const faceOffset = side * (width / 2 + SIDE_SKIRT_THICKNESS);
+      const tieOffset = side * (width / 2 + SIDE_SKIRT_THICKNESS + SIDE_SKIRT_TIE_WIDTH);
+      const faceY = terrain.sampleHeight(frame.x + frame.nx * faceOffset, frame.z + frame.nz * faceOffset);
+      const tieY = terrain.sampleHeight(frame.x + frame.nx * tieOffset, frame.z + frame.nz * tieOffset);
+      const sample = { station, terrainY: Math.max(faceY, tieY) };
+      if (side < 0) negative.push(sample);
+      else positive.push(sample);
+    }
+  }
+  return { negative, positive };
+}
+
 export function measureStairLine(line: WorldLine, terrain: TerrainSampler): MeasuredStairRun | MeasuredStairRejection | null {
   const circulation = line.circulation;
   if (circulation?.feature !== "steps") return null;
@@ -423,6 +460,7 @@ export function measureStairLine(line: WorldLine, terrain: TerrainSampler): Meas
     rampSideConfidence: integratedRamp ? "unencoded-side-assumed" : undefined,
     treads,
     rampPieces,
+    sideProfiles: measureSideProfiles(centerline, line.width, terrain),
   };
 }
 
@@ -526,35 +564,120 @@ function pushColoredQuad(
   );
 }
 
+interface SkirtProfilePoint {
+  station: number;
+  x: number;
+  z: number;
+  topY: number;
+  bottomY: number;
+}
+
+function buildSkirtProfilePoints(run: MeasuredStairRun, centerline: Centerline, profile: MeasuredStairSideProfileSample[]): SkirtProfilePoint[] {
+  const structuralDepth = Math.max(SIDE_SKIRT_MIN_DEPTH, run.riserHeight * 1.5);
+  return profile.map((sample) => {
+    const frame = frameAt(centerline, sample.station);
+    const chord = run.startY + run.signedRise * (sample.station / centerline.length);
+    const closedTop = chord + run.riserHeight * 0.5 + SIDE_SKIRT_TOP_LIFT;
+    return {
+      station: sample.station,
+      x: frame.x,
+      z: frame.z,
+      topY: Math.max(closedTop, sample.terrainY + SIDE_SKIRT_TIE_LIFT),
+      bottomY: Math.min(chord - structuralDepth, sample.terrainY - SIDE_SKIRT_EMBED_DEPTH),
+    };
+  });
+}
+
+function canMergeSkirtRange(points: SkirtProfilePoint[], startIndex: number, endIndex: number): boolean {
+  const start = points[startIndex]!;
+  const end = points[endIndex]!;
+  const span = end.station - start.station;
+  if (span < 1e-7) return false;
+  for (let index = startIndex + 1; index < endIndex; index += 1) {
+    const point = points[index]!;
+    const t = (point.station - start.station) / span;
+    const x = start.x + (end.x - start.x) * t;
+    const z = start.z + (end.z - start.z) * t;
+    const topY = start.topY + (end.topY - start.topY) * t;
+    const bottomY = start.bottomY + (end.bottomY - start.bottomY) * t;
+    if (Math.hypot(point.x - x, point.z - z) > 0.025) return false;
+    if (Math.abs(point.topY - topY) > 0.012) return false;
+    if (Math.abs(point.bottomY - bottomY) > 0.05) return false;
+  }
+  return true;
+}
+
+function simplifySkirtProfile(points: SkirtProfilePoint[]): SkirtProfilePoint[] {
+  if (points.length <= 2) return points;
+  const simplified: SkirtProfilePoint[] = [points[0]!];
+  let anchorIndex = 0;
+  for (let candidateIndex = 2; candidateIndex < points.length; candidateIndex += 1) {
+    if (canMergeSkirtRange(points, anchorIndex, candidateIndex)) continue;
+    simplified.push(points[candidateIndex - 1]!);
+    anchorIndex = candidateIndex - 1;
+  }
+  if (simplified[simplified.length - 1] !== points[points.length - 1]) simplified.push(points[points.length - 1]!);
+  return simplified;
+}
+
 function pushStringers(run: MeasuredStairRun, centerline: Centerline, hex: number, sinkFor: SinkResolver): void {
-  const halfWidth = run.width / 2 + 0.035;
-  const halfRiser = Math.min(0.09, run.riserHeight * 0.5);
-  for (let segment = 0; segment < centerline.points.length - 1; segment += 1) {
-    const s0 = centerline.cumulative[segment]!;
-    const s1 = centerline.cumulative[segment + 1]!;
-    const f0 = frameAt(centerline, s0);
-    const f1 = frameAt(centerline, s1);
-    const y0 = run.startY + run.signedRise * (s0 / centerline.length) - halfRiser;
-    const y1 = run.startY + run.signedRise * (s1 / centerline.length) - halfRiser;
-    for (const side of [-1, 1] as const) {
-      const offset = halfWidth * side;
-      const ax = f0.x + f0.nx * offset;
-      const az = f0.z + f0.nz * offset;
-      const bx = f1.x + f1.nx * offset;
-      const bz = f1.z + f1.nz * offset;
-      const outwardX = ((f0.nx + f1.nx) * 0.5) * side;
-      const outwardZ = ((f0.nz + f1.nz) * 0.5) * side;
+  const halfWidth = run.width / 2;
+  for (const [side, profile] of [[-1, run.sideProfiles.negative], [1, run.sideProfiles.positive]] as const) {
+    const skirtPoints = simplifySkirtProfile(buildSkirtProfilePoints(run, centerline, profile));
+    for (let index = 0; index < skirtPoints.length - 1; index += 1) {
+      const sample0 = skirtPoints[index]!;
+      const sample1 = skirtPoints[index + 1]!;
+      const f0 = frameAt(centerline, sample0.station);
+      const f1 = frameAt(centerline, sample1.station);
+      const top0 = sample0.topY;
+      const top1 = sample1.topY;
+      const bottom0 = sample0.bottomY;
+      const bottom1 = sample1.bottomY;
+      const innerOffset = side * (halfWidth + 0.004);
+      const outerOffset = side * (halfWidth + SIDE_SKIRT_THICKNESS);
+      const inner0x = f0.x + f0.nx * innerOffset;
+      const inner0z = f0.z + f0.nz * innerOffset;
+      const inner1x = f1.x + f1.nx * innerOffset;
+      const inner1z = f1.z + f1.nz * innerOffset;
+      const outer0x = f0.x + f0.nx * outerOffset;
+      const outer0z = f0.z + f0.nz * outerOffset;
+      const outer1x = f1.x + f1.nx * outerOffset;
+      const outer1z = f1.z + f1.nz * outerOffset;
+      let outwardX = ((f0.nx + f1.nx) * 0.5) * side;
+      let outwardZ = ((f0.nz + f1.nz) * 0.5) * side;
+      const outwardLength = Math.hypot(outwardX, outwardZ);
+      if (outwardLength > 1e-7) {
+        outwardX /= outwardLength;
+        outwardZ /= outwardLength;
+      } else {
+        outwardX = f0.nx * side;
+        outwardZ = f0.nz * side;
+      }
+      const centerX = (inner0x + inner1x + outer0x + outer1x) / 4;
+      const centerZ = (inner0z + inner1z + outer0z + outer1z) / 4;
       pushColoredQuad(
         sinkFor,
-        (ax + bx) / 2,
-        (az + bz) / 2,
-        [ax, y0 - STRINGER_DEPTH, az],
-        [bx, y1 - STRINGER_DEPTH, bz],
-        [bx, y1, bz],
-        [ax, y0, az],
+        centerX,
+        centerZ,
+        [inner0x, top0, inner0z],
+        [inner1x, top1, inner1z],
+        [outer1x, top1, outer1z],
+        [outer0x, top0, outer0z],
+        [0, 1, 0],
+        hex,
+        0.96,
+      );
+      pushColoredQuad(
+        sinkFor,
+        centerX,
+        centerZ,
+        [outer0x, bottom0, outer0z],
+        [outer1x, bottom1, outer1z],
+        [outer1x, top1, outer1z],
+        [outer0x, top0, outer0z],
         [outwardX, 0, outwardZ],
         hex,
-        0.64,
+        0.82,
       );
     }
   }
@@ -586,6 +709,46 @@ function projectPointToCenterline(centerline: Centerline, x: number, z: number):
   return best;
 }
 
+interface MutableGridInfluence {
+  index: number;
+  weight: number;
+}
+
+function mutableGridCellInfluences(grid: WorldInnerTerrain, x: number, z: number): MutableGridInfluence[] {
+  const fx = (x - grid.originX) / grid.cellSize;
+  const fz = (z - grid.originZ) / grid.cellSize;
+  const gx = Math.min(Math.max(fx, 0), grid.cols - 1);
+  const gz = Math.min(Math.max(fz, 0), grid.rows - 1);
+  const x0 = grid.cols === 1 ? 0 : Math.min(Math.floor(gx), grid.cols - 2);
+  const z0 = grid.rows === 1 ? 0 : Math.min(Math.floor(gz), grid.rows - 2);
+  const x1 = Math.min(x0 + 1, grid.cols - 1);
+  const z1 = Math.min(z0 + 1, grid.rows - 1);
+  const tx = grid.cols === 1 ? 0 : gx - x0;
+  const tz = grid.rows === 1 ? 0 : gz - z0;
+  const row0 = z0 * grid.cols;
+  const row1 = z1 * grid.cols;
+  if (tx + tz <= 1) {
+    return [
+      { index: row0 + x0, weight: 1 - tx - tz },
+      { index: row0 + x1, weight: tx },
+      { index: row1 + x0, weight: tz },
+    ];
+  }
+  return [
+    { index: row1 + x1, weight: tx + tz - 1 },
+    { index: row1 + x0, weight: 1 - tx },
+    { index: row0 + x1, weight: 1 - tz },
+  ];
+}
+
+function sampleMutableGridHeight(grid: WorldInnerTerrain, heights: ArrayLike<number>, x: number, z: number): number {
+  let height = 0;
+  for (const influence of mutableGridCellInfluences(grid, x, z)) {
+    height += (heights[influence.index] ?? 0) * influence.weight;
+  }
+  return height;
+}
+
 /**
  * Returns a copy of the terrain with the fine inner lattice locally cut down
  * where measured stair structures replace bare earth. The lidar grid records
@@ -606,7 +769,8 @@ export function gradeTerrainForMeasuredStairs(world: WorldSnapshot): WorldSnapsh
 
   const featherMeters = 0.9;
   const endFeatherMeters = 0.55;
-  const clearanceMeters = 0.14;
+  const clearanceMeters = 0.32;
+  const maxCutMeters = 1.25;
   const runInfos = runs.flatMap((run) => {
     const centerline = createCenterline(run.centerline);
     if (!centerline) return [];
@@ -615,6 +779,15 @@ export function gradeTerrainForMeasuredStairs(world: WorldSnapshot): WorldSnapsh
     const pad = run.width / 2 + featherMeters + endFeatherMeters + 0.3;
     return [{ run, centerline, minX: Math.min(...xs) - pad, maxX: Math.max(...xs) + pad, minZ: Math.min(...zs) - pad, maxZ: Math.max(...zs) + pad }];
   });
+  const protectedEndpointIndices = new Set<number>();
+  for (const { centerline } of runInfos) {
+    for (const endpointStation of [0, centerline.length]) {
+      const endpointFrame = frameAt(centerline, endpointStation);
+      for (const influence of mutableGridCellInfluences(inner, endpointFrame.x, endpointFrame.z)) {
+        protectedEndpointIndices.add(influence.index);
+      }
+    }
+  }
   const heights = inner.heights.slice();
   let changed = false;
   for (const { run, centerline, minX, maxX, minZ, maxZ } of runInfos) {
@@ -628,7 +801,7 @@ export function gradeTerrainForMeasuredStairs(world: WorldSnapshot): WorldSnapsh
         const z = inner.originZ + gz * inner.cellSize;
         const projection = projectPointToCenterline(centerline, x, z);
         if (!projection || projection.station < -endFeatherMeters || projection.station > centerline.length + endFeatherMeters) continue;
-        const halfWidth = run.width / 2 + 0.18;
+        const halfWidth = run.width / 2 + 0.45;
         const lateralWeight = 1 - smoothstepUnit((projection.lateral - halfWidth) / featherMeters);
         if (lateralWeight <= 0) continue;
         const endDistance = Math.min(projection.station, centerline.length - projection.station);
@@ -638,10 +811,58 @@ export function gradeTerrainForMeasuredStairs(world: WorldSnapshot): WorldSnapsh
         const structuralChordY = run.startY + run.signedRise * (station / centerline.length);
         const targetY = structuralChordY - clearanceMeters;
         const index = gz * inner.cols + gx;
-        const drop = ((heights[index] ?? 0) - targetY) * lateralWeight * endWeight;
+        if (protectedEndpointIndices.has(index)) continue;
+        const unconstrainedDrop = ((heights[index] ?? 0) - targetY) * lateralWeight * endWeight;
+        const existingCut = (inner.heights[index] ?? 0) - (heights[index] ?? 0);
+        const drop = Math.min(unconstrainedDrop, Math.max(0, maxCutMeters - existingCut));
         if (drop > 0.002) {
           heights[index] = (heights[index] ?? 0) - drop;
           changed = true;
+        }
+      }
+    }
+  }
+
+  for (const { run, centerline } of runInfos) {
+    const sampleSpacing = Math.max(0.35, inner.cellSize * 0.3);
+    const divisions = Math.max(2, Math.ceil(centerline.length / sampleSpacing));
+    const lateralOffsets = [0, run.width / 2 + SIDE_SKIRT_THICKNESS, -(run.width / 2 + SIDE_SKIRT_THICKNESS)];
+    for (let division = 0; division <= divisions; division += 1) {
+      const station = (centerline.length * division) / divisions;
+      const endDistance = Math.min(station, centerline.length - station);
+      const endWeight = smoothstepUnit(endDistance / endFeatherMeters);
+      if (endWeight <= 0) continue;
+      const frame = frameAt(centerline, station);
+      const structuralChordY = run.startY + run.signedRise * (station / centerline.length);
+      const targetY = structuralChordY - clearanceMeters;
+      for (const lateral of lateralOffsets) {
+        const x = frame.x + frame.nx * lateral;
+        const z = frame.z + frame.nz * lateral;
+        if (
+          x < inner.originX + 1e-7 ||
+          x > inner.originX + (inner.cols - 1) * inner.cellSize - 1e-7 ||
+          z < inner.originZ + 1e-7 ||
+          z > inner.originZ + (inner.rows - 1) * inner.cellSize - 1e-7
+        ) {
+          continue;
+        }
+        const excess = (sampleMutableGridHeight(inner, heights, x, z) - targetY) * endWeight;
+        if (excess <= 0.002) continue;
+        const allInfluences = mutableGridCellInfluences(inner, x, z);
+        const influences = allInfluences.filter((influence) => !protectedEndpointIndices.has(influence.index));
+        const adjustableWeight = influences.reduce((sum, influence) => sum + influence.weight, 0);
+        if (adjustableWeight < 0.45) continue;
+        const weightSquared = influences.reduce((sum, influence) => sum + influence.weight * influence.weight, 0);
+        if (weightSquared < 1e-7) continue;
+        for (const influence of influences) {
+          if (influence.weight <= 0) continue;
+          const unconstrainedDrop = (excess * influence.weight) / weightSquared;
+          const existingCut = (inner.heights[influence.index] ?? 0) - (heights[influence.index] ?? 0);
+          const drop = Math.min(unconstrainedDrop, Math.max(0, maxCutMeters - existingCut));
+          if (drop > 0.002) {
+            heights[influence.index] = (heights[influence.index] ?? 0) - drop;
+            changed = true;
+          }
         }
       }
     }
@@ -700,7 +921,7 @@ export function pushMeasuredStairRun(run: MeasuredStairRun, sinkFor: SinkResolve
         [ax, tread.topY, az],
         [tread.downhillX, 0, tread.downhillZ],
         color,
-        0.72,
+        0.9,
       );
     }
   }
