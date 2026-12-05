@@ -26,6 +26,7 @@ import {
   enumIndex,
   quantizedDecimeters,
   PackWriter,
+  writeWorldCirculationSection,
 } from "../../src/game/world/pack-format";
 import { FACADE_PROFILES } from "../../src/game/world/architecture/profiles";
 
@@ -59,6 +60,20 @@ function numericId(id: string): { prefix: number; value: number } | null {
   return { prefix, value };
 }
 
+function internCirculationStrings(table: StringTable, value: unknown): void {
+  if (typeof value === "string") {
+    intern(table, value);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const child of value) internCirculationStrings(table, child);
+    return;
+  }
+  if (typeof value === "object" && value !== null) {
+    for (const child of Object.values(value)) internCirculationStrings(table, child);
+  }
+}
+
 function internEntityStrings(table: StringTable, world: WorldSnapshot): void {
   intern(table, world.generatedAt);
   intern(table, world.attribution);
@@ -82,6 +97,7 @@ function internEntityStrings(table: StringTable, world: WorldSnapshot): void {
     intern(table, landmark.description);
   }
   if (world.terrain?.provenance) intern(table, JSON.stringify(world.terrain.provenance));
+  if (world.circulation) internCirculationStrings(table, world.circulation);
 }
 
 function writeStringTable(writer: PackWriter, table: StringTable): void {
@@ -431,5 +447,6 @@ export function encodeWorldPack(world: WorldSnapshot): Uint8Array {
   writePoints(writer, table, world);
   writeLandmarks(writer, table, world);
   writeTerrain(writer, table, world.terrain);
+  writeWorldCirculationSection(writer, world.circulation, (value) => stringRef(table, value));
   return writer.finish();
 }

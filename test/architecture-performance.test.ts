@@ -5,11 +5,12 @@ import { decodeWorldPack } from "../src/game/world/pack";
 import { encodeWorldPack } from "../scripts/lib/world-pack";
 
 const ORDINARY_BUILDING_TRIANGLE_BUDGET = 1_250_000;
+const WORLD_PACK_TOTAL_BYTE_BUDGET = 1_750_000 + 32 * 1024;
 const FACADE_DEPTH_BASELINE_MESH_OBJECTS = 2_147;
 const ALL_GROUNDS_COHORT_MESH_ALLOWANCE = 24;
 
 describe("ordinary building architecture budgets", () => {
-  it("keeps packed v5 architecture metadata compact within the measured-terrain artifact", () => {
+  it("keeps packed architecture metadata compact within the measured-terrain artifact", () => {
     const bytes = statSync("public/data/world.bin").size;
     const world = decodeWorldPack(readFileSync("public/data/world.bin"));
     const plainWorld = JSON.parse(readFileSync("public/data/world.json", "utf8")) as ReturnType<typeof decodeWorldPack>;
@@ -23,7 +24,7 @@ describe("ordinary building architecture budgets", () => {
     };
     const architectureBytes = encodeWorldPack(plainWorld).byteLength - encodeWorldPack(withoutArchitecture).byteLength;
 
-    expect(bytes).toBeLessThanOrEqual(1_750_000);
+    expect(bytes).toBeLessThanOrEqual(WORLD_PACK_TOTAL_BYTE_BUDGET);
     expect(architectureBytes).toBeLessThanOrEqual(26_000);
     expect(world.buildings).toHaveLength(5_002);
     expect(world.buildings.every((building) => building.architecture !== undefined)).toBe(true);

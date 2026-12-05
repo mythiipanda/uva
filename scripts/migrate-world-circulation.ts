@@ -5,8 +5,16 @@ import { REQUIRED_LANDMARK_IDS } from "./lib/landmarks";
 import type { OsmElement } from "./lib/osm";
 import { DATASETS } from "./lib/overpass";
 import { buildWorldSnapshot } from "./lib/world-build";
+import { compilePinnedCirculation } from "./lib/circulation-construction";
+import { semanticCirculationHash } from "./lib/circulation-schema";
 import { encodeWorldPack } from "./lib/world-pack";
 import { countCirculationFeatures, validateWorldSnapshot } from "./lib/world-schema";
+import {
+  CHARLOTTESVILLE_TRANSPORTATION_SOURCE_ID,
+  loadSourceRegistry,
+  requireSourceRegistryEntry,
+  validateWorldSourceRegistryLinkage,
+} from "./lib/source-registry";
 
 interface MigrationArgs {
   cacheDir: string;
@@ -112,13 +120,23 @@ async function main(): Promise<void> {
     line.circulation = semantic.circulation;
   }
 
+  world.schemaVersion = 3;
+  world.circulation = await compilePinnedCirculation();
+  const sourceRegistry = await loadSourceRegistry();
+  const transportationSource = requireSourceRegistryEntry(sourceRegistry, CHARLOTTESVILLE_TRANSPORTATION_SOURCE_ID);
+  if (!world.attribution.includes(transportationSource.attributionText)) {
+    world.attribution = `${world.attribution}; ${transportationSource.attributionText}`;
+  }
+
   const errors = validateWorldSnapshot(world, {
     requiredLandmarks: REQUIRED_LANDMARK_IDS,
     minBuildings: 1500,
     minTrees: 1000,
     requireMeasuredInnerTerrain: true,
     requireCirculationSemantics: true,
+    requireCirculationSchema: true,
   });
+  errors.push(...validateWorldSourceRegistryLinkage(world, sourceRegistry));
   if (errors.length) {
     console.error(errors.join("\n"));
     throw new Error(`circulation-migrated world failed validation with ${errors.length} error(s)`);
@@ -137,6 +155,7 @@ async function main(): Promise<void> {
     `${args.write ? "wrote" : "checked"} ${args.outPath} and ${args.packPath} ` +
       `packBytes=${pack.byteLength} priorPackBytes=${priorPackBytes} delta=${pack.byteLength - priorPackBytes}\n` +
       `migration: widthUpdates=${widthUpdates} addedMetadata=${addedMetadata} refreshedMetadata=${refreshedMetadata}\n` +
+      `circulation-schema: assemblies=${world.circulation.assemblies.length} semanticHash=${semanticCirculationHash(world.circulation).slice(0, 16)}\n` +
       `circulation: ${circulationSummary(world)}`,
   );
 }

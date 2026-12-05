@@ -3,6 +3,7 @@ import { STAIR_INCLINES, STAIR_RAMPS, WORLD_LINE_FEATURES, WORLD_LINE_STRUCTURES
 import { createTerrainHeightReader } from "../../src/game/world/terrain-height-storage";
 import { sampleTerrainHeight } from "./elevation";
 import { signedRingArea } from "./geo";
+import { validateWorldCirculation } from "./circulation-schema";
 
 export const ROTUNDA_LAT = 38.03564;
 export const ROTUNDA_LON = -78.50339;
@@ -34,6 +35,8 @@ export interface ValidateOptions {
   requireMeasuredInnerTerrain?: boolean;
   requireProductionD24Terrain?: boolean;
   requireCirculationSemantics?: boolean;
+  /** Production schema-v3 artifacts must carry the pinned CIRC-SC circulation slice. */
+  requireCirculationSchema?: boolean;
 }
 
 export interface WorldCirculationCounts {
@@ -341,7 +344,13 @@ function validateTerrain(world: WorldSnapshot, errors: string[], options: Valida
 
 export function validateWorldSnapshot(world: WorldSnapshot, options: ValidateOptions = {}): string[] {
   const errors: string[] = [];
-  if (world.schemaVersion !== 2) errors.push("schemaVersion must be 2");
+  if (world.schemaVersion !== 2 && world.schemaVersion !== 3) errors.push("schemaVersion must be 2 or 3");
+  const requireStructuredCirculation = options.requireCirculationSchema === true || (options.requireCirculationSemantics === true && world.schemaVersion === 3);
+  if (world.circulation !== undefined) {
+    errors.push(...validateWorldCirculation(world.circulation, { requireFirstSlice: requireStructuredCirculation }));
+  } else if (requireStructuredCirculation) {
+    errors.push("production world is missing the structured circulation payload");
+  }
   if (options.requireMeasuredInnerTerrain && world.source !== "openstreetmap") errors.push(`production world source must be openstreetmap, got ${world.source}`);
   if (world.origin.lat !== ROTUNDA_LAT || world.origin.lon !== ROTUNDA_LON || world.origin.label !== "rotunda") {
     errors.push("world origin must be the fixed Rotunda control coordinate 38.03564,-78.50339 labeled rotunda");

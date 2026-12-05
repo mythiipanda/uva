@@ -25,6 +25,7 @@ import {
   WORLD_PACK_VERSION,
   enumValue,
   PackReader,
+  readWorldCirculationSection,
 } from "./pack-format";
 import { FACADE_PROFILES } from "./architecture/profiles";
 import { markQuantizedHeightStorage } from "./terrain-height-storage";
@@ -565,9 +566,10 @@ export function decodeWorldPack(input: ArrayBuffer | Uint8Array): WorldSnapshot 
   }
 
   const terrain = readTerrain(reader, strings);
+  const circulation = readWorldCirculationSection(reader, strings);
   reader.expectEnd();
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     generatedAt,
     source: sourceToken === 1 ? "openstreetmap" : "placeholder",
     attribution,
@@ -580,6 +582,7 @@ export function decodeWorldPack(input: ArrayBuffer | Uint8Array): WorldSnapshot 
     points,
     landmarks,
     ...(terrain === undefined ? {} : { terrain }),
+    ...(circulation === undefined ? {} : { circulation }),
     stats,
   };
 }

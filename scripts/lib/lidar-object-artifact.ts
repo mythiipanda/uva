@@ -21,7 +21,7 @@ export interface LidarObjectArtifactSourceDataset {
 }
 
 export interface LidarObjectArtifactInputWorld {
-  schemaVersion: 1 | 2;
+  schemaVersion: 1 | 2 | 3;
   sha256: string;
   buildingCount: number;
   osmTreeCount: number;

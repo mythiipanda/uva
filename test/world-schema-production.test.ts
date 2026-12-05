@@ -15,10 +15,11 @@ const productionOptions = {
   requireMeasuredInnerTerrain: true,
   requireProductionD24Terrain: true,
   requireCirculationSemantics: true,
+  requireCirculationSchema: true,
 } as const;
 
 describe("production world schema contract", () => {
-  it("validates the shipped schema-v2 world and exact D24 measured-inner terrain contract", () => {
+  it("validates the shipped schema-v3 world and exact D24 measured-inner terrain contract", () => {
     expect(validateWorldSnapshot(productionWorld(), productionOptions)).toEqual([]);
   });
 

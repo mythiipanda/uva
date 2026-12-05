@@ -291,7 +291,7 @@ function mutateByteAt(bytes: Uint8Array, offset: number, value: number): Uint8Ar
 }
 
 function terrainControlOffsets(bytes: Uint8Array, payloadByteLength: number) {
-  const trailingControlBytes = 2;
+  const trailingControlBytes = 3;
   const payloadStart = bytes.byteLength - payloadByteLength - trailingControlBytes;
   return { cols: payloadStart - 3, rows: payloadStart - 2, byteLength: payloadStart - 1 };
 }
@@ -303,8 +303,8 @@ describe("world binary pack", () => {
     const decoded = decodeWorldPack(encoded);
 
     expect(encoded.byteLength).toBeLessThan(JSON.stringify(source).length);
-    expect(encoded[4]).toBe(6);
-    expect(decoded.schemaVersion).toBe(2);
+    expect(encoded[4]).toBe(7);
+    expect(decoded.schemaVersion).toBe(3);
     expect(decoded.source).toBe("openstreetmap");
     expect(decoded.generatedAt).toBe(source.generatedAt);
     expect(decoded.attribution).toBe(source.attribution);
@@ -351,16 +351,17 @@ describe("world binary pack", () => {
     const encoded = encodeWorldPack(fixtureWorld());
     const decoded = decodeWorldPack(encoded);
 
-    expect(encoded[4]).toBe(6);
+    expect(encoded[4]).toBe(7);
+    expect(encoded[encoded.byteLength - 2]).toBe(0);
     expect(encoded[encoded.byteLength - 1]).toBe(0);
-    expect(decoded.schemaVersion).toBe(2);
+    expect(decoded.schemaVersion).toBe(3);
     expect(decoded.terrain).toBeUndefined();
     expect(decoded.names).toEqual(["Test Hall", "Test Path"]);
   });
 
   it("rejects legacy or unknown pack versions instead of maintaining migration shims", () => {
     const encoded = encodeWorldPack(fixtureWorld());
-    for (const version of [1, 2, 3, 4, 5, 7]) {
+    for (const version of [1, 2, 3, 4, 5, 6, 8]) {
       const foreign = mutateByteAt(encoded, 4, version);
       expect(() => decodeWorldPack(foreign)).toThrow(/unsupported world pack version/);
     }
@@ -371,8 +372,8 @@ describe("world binary pack", () => {
     const encoded = encodeWorldPack(source);
     const decoded = decodeWorldPack(encoded);
 
-    expect(encoded[4]).toBe(6);
-    expect(decoded.schemaVersion).toBe(2);
+    expect(encoded[4]).toBe(7);
+    expect(decoded.schemaVersion).toBe(3);
     expectTerrainRoundTrip(decoded.terrain, source.terrain!);
     expect(validateWorldSnapshot(decoded)).toEqual([]);
   });
@@ -419,8 +420,8 @@ describe("world binary pack", () => {
     const encoded = encodeWorldPack(source);
     const decoded = decodeWorldPack(encoded);
 
-    expect(encoded[4]).toBe(6);
-    expect(decoded.schemaVersion).toBe(2);
+    expect(encoded[4]).toBe(7);
+    expect(decoded.schemaVersion).toBe(3);
     expect(decoded.buildings[0]?.architecture).toEqual(source.buildings[0]?.architecture);
     expectTerrainRoundTrip(decoded.terrain, source.terrain!);
     expect(validateWorldSnapshot(decoded)).toEqual([]);
@@ -478,7 +479,7 @@ describe("world binary pack", () => {
 
   it("rejects an invalid terrain presence flag", () => {
     const encoded = encodeWorldPack(fixtureWorld());
-    expect(() => decodeWorldPack(mutateByte(encoded, 1, 2))).toThrow(/presence flag/);
+    expect(() => decodeWorldPack(mutateByte(encoded, 2, 2))).toThrow(/presence flag/);
   });
 
   it("requires the measured inner core for production artifacts while allowing synthetic terrain fixtures", () => {

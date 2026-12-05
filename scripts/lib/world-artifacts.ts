@@ -100,6 +100,7 @@ export function materializeWorldSnapshot(world: WorldSnapshot): WorldSnapshot {
           },
         }
       : {}),
+    ...(world.circulation !== undefined ? { circulation: world.circulation } : {}),
     stats: { ...world.stats },
   };
 }

@@ -15,6 +15,7 @@ export const FACADE_ENTRANCE_EVIDENCE_SOURCE_ID = "UVA_FACADE_ENTRANCE_EVIDENCE_
 export const MEASURED_CANOPY_EXPANSION_SOURCE_ID = "UVA_MEASURED_CANOPY_EXPANSION_V1";
 export const NAIP_ORTHO_SOURCE_ID = "USDA_NAIP_2023_VA_TILE_M_3807860_SE";
 export const NAIP_ORTHO_EVIDENCE_SOURCE_ID = "UVA_NAIP_ROTUNDA_ORTHO_EVIDENCE_V1";
+export const CHARLOTTESVILLE_TRANSPORTATION_SOURCE_ID = "CHARLOTTESVILLE_OPEN_DATA_TRANSPORTATION";
 
 export type SourceRegistryEntryKind = "upstream" | "derived";
 export type SourceConfidenceLevel = "high" | "medium" | "low";
@@ -408,6 +409,31 @@ export function validateWorldSourceRegistryLinkage(world: WorldSnapshot, registr
       if (world.terrain.provenance?.outer.license !== outer.license.name) {
         errors.push(`outer terrain provenance license does not match registry source ${outer.id}`);
       }
+    }
+  }
+
+  if (world.circulation) {
+    const transportation = entries.get(CHARLOTTESVILLE_TRANSPORTATION_SOURCE_ID);
+    if (!transportation) {
+      errors.push(`source registry is missing required circulation source ${CHARLOTTESVILLE_TRANSPORTATION_SOURCE_ID}`);
+    } else if (!world.attribution.includes(transportation.attributionText)) {
+      errors.push(`world attribution does not include the registry attribution for ${CHARLOTTESVILLE_TRANSPORTATION_SOURCE_ID}`);
+    }
+
+    const sourceRefs = new Set<string>();
+    for (const assembly of world.circulation.assemblies) {
+      for (const provenance of assembly.provenance) {
+        for (const sourceRef of provenance.sourceRefs) sourceRefs.add(sourceRef.split("#", 1)[0]!);
+      }
+    }
+    for (const corridor of world.circulation.rejectedCorridors) {
+      for (const sourceRef of corridor.sourceRefs) sourceRefs.add(sourceRef.split("#", 1)[0]!);
+    }
+    for (const sourceId of sourceRefs) {
+      if (!entries.has(sourceId)) errors.push(`circulation provenance references unregistered source ${sourceId}`);
+    }
+    if (!sourceRefs.has(CHARLOTTESVILLE_TRANSPORTATION_SOURCE_ID)) {
+      errors.push(`circulation provenance does not reference ${CHARLOTTESVILLE_TRANSPORTATION_SOURCE_ID}`);
     }
   }
 

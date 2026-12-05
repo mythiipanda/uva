@@ -18,6 +18,7 @@ import {
 import { ROOF_FORM_ATTRIBUTION } from "../scripts/lib/roof-form";
 import { OVERPASS_ENDPOINTS } from "../scripts/lib/overpass";
 import {
+  CHARLOTTESVILLE_TRANSPORTATION_SOURCE_ID,
   FACADE_ENTRANCE_EVIDENCE_SOURCE_ID,
   LIDAR_OBJECT_MEASUREMENTS_SOURCE_ID,
   loadSourceRegistry,
@@ -150,7 +151,7 @@ describe("machine-readable source registry", () => {
     expect(linkageErrors.some((error) => error.includes("acquisition end does not match"))).toBe(true);
     expect(linkageErrors.some((error) => error.includes("download URL is not registered"))).toBe(true);
     expect(world.attribution).toBe(
-      [OSM_SOURCE_ID, USGS_OUTER_TERRAIN_SOURCE_ID, USGS_D24_OPR_SOURCE_ID]
+      [OSM_SOURCE_ID, USGS_OUTER_TERRAIN_SOURCE_ID, USGS_D24_OPR_SOURCE_ID, CHARLOTTESVILLE_TRANSPORTATION_SOURCE_ID]
         .map((id) => requireSourceRegistryEntry(registry, id).attributionText)
         .join("; "),
     );

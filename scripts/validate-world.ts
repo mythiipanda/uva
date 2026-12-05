@@ -4,6 +4,8 @@ import { decodeWorldPack } from "../src/game/world/pack";
 import { sampleTerrainHeight } from "./lib/elevation";
 import { REQUIRED_LANDMARK_IDS } from "./lib/landmarks";
 import { countCirculationFeatures, validateWorldSnapshot } from "./lib/world-schema";
+import { semanticCirculationHash } from "./lib/circulation-schema";
+import { loadPinnedCirculationEvidence } from "./lib/circulation-construction";
 import { loadSourceRegistry, validateWorldSourceRegistryLinkage } from "./lib/source-registry";
 import { validateWorldArtifactConsistency } from "./lib/world-artifacts";
 
@@ -18,7 +20,19 @@ async function main(): Promise<void> {
     requireMeasuredInnerTerrain: true,
     requireProductionD24Terrain: true,
     requireCirculationSemantics: true,
+    requireCirculationSchema: true,
   });
+  try {
+    const pinnedCirculation = await loadPinnedCirculationEvidence();
+    if (world.circulation?.evidencePackSha256 !== pinnedCirculation.evidencePackSha256) {
+      errors.push("world circulation evidence pack hash does not match the pinned evidence artifact bytes");
+    }
+    if (world.circulation?.validationReportSha256 !== pinnedCirculation.validationReportSha256) {
+      errors.push("world circulation validation report hash does not match the pinned validation artifact bytes");
+    }
+  } catch (error) {
+    errors.push(`pinned circulation evidence failed byte-level validation: ${error instanceof Error ? error.message : String(error)}`);
+  }
   errors.push(...validateWorldArtifactConsistency(JSON.parse(await readFile(diagnosticFile, "utf8")), world));
   errors.push(...validateWorldSourceRegistryLinkage(world, await loadSourceRegistry()));
   if (errors.length) {
@@ -68,11 +82,18 @@ async function main(): Promise<void> {
     `bridges=${circulation.bridges} tunnels=${circulation.tunnels} layers=${circulation.layered} retainingWalls=${circulation.retainingWalls} ` +
     `surfaces=${circulation.surfaced} pathSurfaces=${circulation.surfacedPaths} explicitWidths=${circulation.explicitWidths} ` +
     `corridors=${circulation.corridors} buildingPassages=${circulation.buildingPassages} covered=${circulation.covered}`;
+  const structuredCirculation = world.circulation;
+  const assembly = structuredCirculation?.assemblies[0];
+  const circulationSchemaSummary = structuredCirculation && assembly
+    ? `circulation-schema: schema=${structuredCirculation.schemaVersion} assemblies=${structuredCirculation.assemblies.length} ` +
+      `assembly=${assembly.id} stations=${assembly.stations.length} crossings=${assembly.crossings.length} ` +
+      `intersectionReturns=${assembly.intersectionReturns.length} semanticHash=${semanticCirculationHash(structuredCirculation).slice(0, 16)}`
+    : "circulation-schema: absent";
   console.log(
-    `world valid: source=${world.source} bytes=${size} ` +
+    `world valid: source=${world.source} schema=${world.schemaVersion} bytes=${size} ` +
       `buildings=${world.buildings.length} lines=${world.lines.length} areas=${world.areas.length} ` +
       `points=${world.points.length} trees=${world.stats.treeCount} landmarks=${world.landmarks.length}/${REQUIRED_LANDMARK_IDS.length}\n` +
-      `${terrainSummary}\n${circulationSummary}`,
+      `${terrainSummary}\n${circulationSummary}\n${circulationSchemaSummary}`,
   );
 }
 

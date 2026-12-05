@@ -274,8 +274,198 @@ export interface WorldTerrain extends WorldHeightGrid {
   provenance?: WorldTerrainProvenance;
 }
 
+export const CIRCULATION_SCHEMA_VERSION = 1;
+
+export type CirculationConfidence = "measured" | "derived" | "authored";
+export type CirculationLevel = "high" | "medium" | "low";
+
+export type CirculationValueBasis =
+  | "measured-evidence"
+  | "derived-evidence"
+  | "authored-template"
+  | "solver-constraint";
+
+export type CirculationUse =
+  | "geometry"
+  | "styling"
+  | "validation-only"
+  | "diagnostic-only";
+
+export interface CirculationProvenanceEntry {
+  confidence: CirculationConfidence;
+  level: CirculationLevel;
+  method: string;
+  sourceRefs: string[];
+  assumptions?: string[];
+}
+
+export interface CirculationQuantity {
+  valueMeters: number;
+  basis: CirculationValueBasis;
+  use: CirculationUse;
+  provenanceRef?: number;
+}
+
+export type CirculationInsufficientReason =
+  | "carriageway-checkpoint-fail"
+  | "sidewalk-checkpoint-insufficient-evidence"
+  | "curb-checkpoint-fail"
+  | "fallback-width-only"
+  | "intersection-context"
+  | "noncontinuous-evidence"
+  | "conflicting-or-overlapping-evidence"
+  | "vertical-profile-unmeasured"
+  | "corner-radius-unmeasured"
+  | "sidewalk-position-unvalidated";
+
+export interface CirculationConstructionTemplate {
+  id: "curb-gutter-authored-v1";
+  provenanceRef: number;
+  carriagewayEdgeReference: "curb-face";
+  gutterWidthMeters: number;
+  gutterDepressionMeters: number;
+  curbRevealMeters: number;
+  curbTopWidthMeters: number;
+  rampWidthMeters: number;
+  rampRunMeters: number;
+  tactileStripDepthMeters: number;
+  legacyBlendLengthMeters: number;
+}
+
+export type CirculationCarriagewayProfile =
+  | { kind: "flat"; basis: "solver-constraint"; evidenceStatus: "insufficient-evidence" }
+  | { kind: "crown"; centerlineRiseMeters: CirculationQuantity }
+  | { kind: "crossfall"; ratio: CirculationQuantity; positiveFallsToward: "left" | "right" };
+
+export interface CirculationSideStation {
+  sidewalk?: {
+    presence: "present" | "separate" | "none" | "unknown";
+    widthMeters?: CirculationQuantity;
+    observedNearEdgeOffsetMeters?: CirculationQuantity;
+    solvedNearEdgeOffsetMeters?: CirculationQuantity;
+    regularization:
+      | "none"
+      | "curb-aligned-solver-constraint"
+      | "omitted-insufficient-evidence";
+    crossfallRatio?: CirculationQuantity;
+  };
+  verge?: {
+    widthMeters: CirculationQuantity;
+    surface: "grass" | "paved" | "unknown";
+  };
+  curb: {
+    construction: "authored-template" | "omitted-insufficient-evidence";
+    templateRef?: number;
+  };
+}
+
+export interface CirculationStation {
+  chainageMeters: number;
+  center: [number, number];
+  tangent: [number, number];
+  stationKind: "evidence" | "assembly-endpoint" | "crossing-feature" | "interpolated";
+  carriageway: {
+    leftEdgeOffsetMeters: CirculationQuantity;
+    rightEdgeOffsetMeters: CirculationQuantity;
+    widthMeters: CirculationQuantity;
+    widthStatus: "authoritative-polygon" | "osm-width-tag" | "crossing-observation" | "derived-fallback" | "unsupported";
+    intersectionContext: boolean;
+    profile: CirculationCarriagewayProfile;
+  };
+  sides: {
+    left?: CirculationSideStation;
+    right?: CirculationSideStation;
+  };
+}
+
+export interface CirculationCrossing {
+  lineId: string;
+  centerline: [number, number][];
+  roadChainageMeters: number;
+  crossingMarking?: string;
+  surface?: string;
+  visualWidthMeters: CirculationQuantity;
+  endpoints: Array<{
+    nodeKey: string;
+    position: [number, number];
+    side: "left" | "right";
+    kerbType?: string;
+    tactilePaving?: string;
+    curbRampObservation: "supported" | "not-indicated" | "unknown" | "not-assessed";
+    provenanceRef: number;
+    treatment:
+      | "geometric-lowered-or-flush-ramp"
+      | "paint-only-unknown"
+      | "no-ramp-raised-or-not-indicated";
+  }>;
+}
+
+export interface CirculationIntersectionReturn {
+  intersectionKey: string;
+  cornerKey: string;
+  roadLineIds: [string, string];
+  arc: {
+    center: [number, number];
+    radiusMeters: CirculationQuantity;
+    startPoint: [number, number];
+    endPoint: [number, number];
+    orientation: "cw" | "ccw";
+  };
+  provenanceRef: number;
+}
+
+export interface CirculationAssembly {
+  id: string;
+  roadLineId: string;
+  chainageStartMeters: number;
+  chainageEndMeters: number;
+  direction: "osm-way";
+  status: "constructible" | "insufficient-evidence";
+  insufficientReasons?: CirculationInsufficientReason[];
+  provenance: CirculationProvenanceEntry[];
+  stations: CirculationStation[];
+  crossings: CirculationCrossing[];
+  intersectionReturns: CirculationIntersectionReturn[];
+  replacement: {
+    road: { lineId: string; chainageStartMeters: number; chainageEndMeters: number };
+    crossings: Array<{ lineId: string; mode: "full-line" }>;
+    sidewalks: Array<{ lineId: string; mode: "clip-to-assembly-footprint" }>;
+  };
+  diagnostics: {
+    crossingWidthChecks: Array<{
+      crossingLineId: string;
+      roadChainageMeters: number;
+      polygonWidthMeters: number;
+      observedSpanMeters: number;
+      signedErrorMeters: number;
+    }>;
+    sidewalkOverlapOrGapDiagnostics: string[];
+  };
+}
+
+export interface CirculationRejectedCorridor {
+  id: string;
+  scope: "corridor" | "intersection" | "network";
+  reasons: CirculationInsufficientReason[];
+  detail: string;
+  sourceRefs: string[];
+}
+
+export interface WorldCirculation {
+  schemaVersion: typeof CIRCULATION_SCHEMA_VERSION;
+  generatorVersion: "circ-sc-compiler-v1";
+  evidencePackId: "central-grounds-circulation-evidence-v1";
+  evidencePackSha256: string;
+  validationReportSha256: string;
+  evidenceGeneratedAt: string;
+  coordinateSystem: "east-up-south-local-meters";
+  templates: CirculationConstructionTemplate[];
+  assemblies: CirculationAssembly[];
+  rejectedCorridors: CirculationRejectedCorridor[];
+}
+
 export interface WorldSnapshot {
-  schemaVersion: 2;
+  schemaVersion: 2 | 3;
   generatedAt: string;
   source: "openstreetmap" | "placeholder";
   attribution: string;
@@ -288,6 +478,7 @@ export interface WorldSnapshot {
   points: WorldPoint[];
   landmarks: WorldLandmark[];
   terrain?: WorldTerrain;
+  circulation?: WorldCirculation;
   stats: {
     buildingCount: number;
     lineCount: number;

@@ -7,9 +7,12 @@ import type { OsmElement } from "./lib/osm";
 import { DATASETS, loadDataset } from "./lib/overpass";
 import { loadFacadeEntranceEvidencePacks, validateFacadeEntranceEvidenceSourceLinkage } from "./lib/facade-entrance-evidence";
 import { buildWorldSnapshot } from "./lib/world-build";
+import { compilePinnedCirculation } from "./lib/circulation-construction";
+import { semanticCirculationHash } from "./lib/circulation-schema";
 import { encodeWorldPack } from "./lib/world-pack";
 import { countCirculationFeatures, validateWorldSnapshot } from "./lib/world-schema";
 import {
+  CHARLOTTESVILLE_TRANSPORTATION_SOURCE_ID,
   FACADE_ENTRANCE_EVIDENCE_SOURCE_ID,
   loadSourceRegistry,
   OSM_SOURCE_ID,
@@ -85,7 +88,9 @@ async function main(): Promise<void> {
   const osmSource = requireSourceRegistryEntry(sourceRegistry, OSM_SOURCE_ID);
   const outerTerrainSource = requireSourceRegistryEntry(sourceRegistry, USGS_OUTER_TERRAIN_SOURCE_ID);
   const innerTerrainSource = requireSourceRegistryEntry(sourceRegistry, USGS_D24_OPR_SOURCE_ID);
-  world.schemaVersion = 2;
+  const transportationSource = requireSourceRegistryEntry(sourceRegistry, CHARLOTTESVILLE_TRANSPORTATION_SOURCE_ID);
+  world.schemaVersion = 3;
+  world.circulation = await compilePinnedCirculation();
   world.terrain = {
     ...terrainResult.terrain,
     inner: innerTerrainResult.inner,
@@ -140,7 +145,7 @@ async function main(): Promise<void> {
       },
     },
   };
-  world.attribution = [osmSource, outerTerrainSource, innerTerrainSource].map((source) => source.attributionText).join("; ");
+  world.attribution = [osmSource, outerTerrainSource, innerTerrainSource, transportationSource].map((source) => source.attributionText).join("; ");
 
   const errors = validateWorldSnapshot(world, {
     requiredLandmarks: REQUIRED_LANDMARK_IDS,
@@ -148,6 +153,7 @@ async function main(): Promise<void> {
     minTrees: 1000,
     requireMeasuredInnerTerrain: true,
     requireCirculationSemantics: true,
+    requireCirculationSchema: true,
   });
   errors.push(...validateWorldSourceRegistryLinkage(world, sourceRegistry));
   errors.push(...report.facadeEntranceEvidence.errors);
@@ -183,6 +189,12 @@ async function main(): Promise<void> {
       `building parts: matched=${report.matchedBuildingParts} emitted=${report.emittedBuildingParts} informed=${report.partInformedBuildings}`,
   );
   const circulation = countCirculationFeatures(world);
+  const structuredCirculation = world.circulation;
+  console.log(
+    `circulation-schema: assemblies=${structuredCirculation?.assemblies.length ?? 0} ` +
+      `constructible=${structuredCirculation?.assemblies.filter((assembly) => assembly.status === "constructible").length ?? 0} ` +
+      `semanticHash=${structuredCirculation ? semanticCirculationHash(structuredCirculation).slice(0, 16) : "absent"}`,
+  );
   console.log(
     `circulation: lines=${circulation.linesWithMetadata} steps=${circulation.steps} stepCounts=${circulation.stepsWithStepCount} ` +
       `bridges=${circulation.bridges} tunnels=${circulation.tunnels} layers=${circulation.layered} retainingWalls=${circulation.retainingWalls} ` +
