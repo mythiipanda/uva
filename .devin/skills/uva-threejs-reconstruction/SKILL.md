@@ -16,6 +16,8 @@ Use this router before substantial UVA worldbuilding or renderer work. The UVA S
 
 - Use `threejs-reference-reading` when converting photographs, historic drawings, architectural references, or screenshots into physical building elements, counts, proportions, construction logic, and light direction. Do not copy noise or invent false measured detail.
 - Use `threejs-procedural-architecture` when designing building massing grammars, exposed-edge logic, facade bays, full-thickness openings, classical orders, roofs, stairs, trim, and material-slot geometry compilation. Its large example assets are intentionally not vendored; use the retained references and code examples.
+- Use `threejs-object-sculptor` when reconstructing a specific existing object/building from one or more reference views and hidden surfaces or dimensions must be labeled as assumptions.
+- Use `threejs-procedural-buildings-and-cities` for the renderer-independent architecture-compiler discipline: serializable plans, stable IDs, exposed-surface ownership, validated operators, material slots, batching/instancing choices, and budgeted deterministic variants. Ignore its WebGPU/TSL implementation instructions here.
 - Use `threejs-visual-validation` when defining proof claims, visual gates, fixed views, quantitative measurements, temporal checks, and acceptance evidence.
 - Use `threejs-geometry` for WebGL-compatible custom `BufferGeometry`, merging, instancing, batching, attributes, and geometry memory tradeoffs.
 - Use `threejs-lighting` for WebGL directional shadows, light types, shadow-map tuning, lighting performance, and renderer-specific behavior.
