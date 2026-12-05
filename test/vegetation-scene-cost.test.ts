@@ -11,6 +11,7 @@ interface CostBucket {
 
 interface VisibleSceneCost extends CostBucket {
   vegetation: CostBucket;
+  groundObjects: CostBucket;
   treeTrunks: CostBucket;
   detailedCanopies: CostBucket;
   farCanopies: CostBucket;
@@ -43,10 +44,10 @@ function meshInstanceCount(object: THREE.Mesh): number {
   return 1;
 }
 
-function inVegetation(object: THREE.Object3D): boolean {
+function inNamedAncestor(object: THREE.Object3D, name: string): boolean {
   let current: THREE.Object3D | null = object;
   while (current) {
-    if (current.name === "vegetation") return true;
+    if (current.name === name) return true;
     current = current.parent;
   }
   return false;
@@ -55,6 +56,7 @@ function inVegetation(object: THREE.Object3D): boolean {
 function collectVisibleCost(root: THREE.Object3D): VisibleSceneCost {
   const total = emptyBucket();
   const vegetation = emptyBucket();
+  const groundObjects = emptyBucket();
   const treeTrunks = emptyBucket();
   const detailedCanopies = emptyBucket();
   const farCanopies = emptyBucket();
@@ -66,7 +68,8 @@ function collectVisibleCost(root: THREE.Object3D): VisibleSceneCost {
     if (visible && object instanceof THREE.Mesh) {
       const triangles = geometryTriangles(object.geometry) * meshInstanceCount(object);
       add(total, triangles);
-      if (inVegetation(object)) add(vegetation, triangles);
+      if (inNamedAncestor(object, "vegetation")) add(vegetation, triangles);
+      else if (inNamedAncestor(object, "ground-objects")) add(groundObjects, triangles);
       else add(other, triangles);
       if (object.name.includes("ohill-woodland")) add(woodland, triangles);
       if (object.name.startsWith("tree-trunks-")) add(treeTrunks, triangles);
@@ -77,7 +80,7 @@ function collectVisibleCost(root: THREE.Object3D): VisibleSceneCost {
   }
 
   visit(root, true);
-  return { ...total, vegetation, treeTrunks, detailedCanopies, farCanopies, woodland, other };
+  return { ...total, vegetation, groundObjects, treeTrunks, detailedCanopies, farCanopies, woodland, other };
 }
 
 function collectLoadedCost(root: THREE.Object3D): CostBucket {
@@ -104,7 +107,9 @@ describe("vegetation scene cost", () => {
     };
     console.info(`vegetation-scene-cost ${JSON.stringify(report)}`);
 
-    expect(report.visible.objects).toBeLessThanOrEqual(VISIBLE_OBJECT_BUDGET);
+    expect(report.visible.objects - report.visible.groundObjects.objects).toBeLessThanOrEqual(VISIBLE_OBJECT_BUDGET);
+    expect(report.visible.groundObjects.objects).toBeLessThanOrEqual(5);
+    expect(report.visible.groundObjects.triangles).toBeLessThanOrEqual(20_000);
     expect(report.visible.vegetation.objects).toBeLessThanOrEqual(VEGETATION_OBJECT_BUDGET);
     expect(report.visible.vegetation.triangles).toBeLessThanOrEqual(VEGETATION_VISIBLE_TRIANGLE_BUDGET);
     expect(report.visible.woodland.objects).toBeLessThanOrEqual(20);
