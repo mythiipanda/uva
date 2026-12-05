@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { WorldBuilding, WorldSnapshot } from "../src/types/world";
 import {
+  MEASURED_BUILDING_EVIDENCE_PROVENANCE,
   MEASURED_BUILDING_HEIGHT_BY_ID,
   MEASURED_BUILDING_HEIGHT_EVIDENCE,
   MEASURED_BUILDING_HEIGHT_IDS,
@@ -158,6 +159,17 @@ describe("measured building evidence selection", () => {
     expect(MEASURED_BUILDING_HEIGHT_BY_ID.has("w1316238491")).toBe(false);
     expect(MEASURED_BUILDING_HEIGHT_BY_ID.has("w1316238492")).toBe(false);
     expect(MEASURED_BUILDING_HEIGHT_BY_ID.has("w856078339")).toBe(false);
+    expect(MEASURED_BUILDING_EVIDENCE_PROVENANCE.commerceCohort).toMatchObject({
+      localValidationArtifactSha256: "7c4b4041bc4b7940b0a896d5e1e994c24571a2448caa124e1356baa48e8e895d",
+      localValidationArtifactInputWorldSha256: "290918b61e81b8bb0f17c84ca8ffcf8dd691c1af2fafc652825da44d986f1f7f",
+      localValidationTileIds: ["17SQC180120", "17SQC190120"],
+    });
+    expect(MEASURED_BUILDING_EVIDENCE_PROVENANCE.brandonCohort).toMatchObject({
+      localValidationArtifactSha256: "b1577069feb217f8a5b00929322aca10210f1d7728a19e00ec1523827dc219b8",
+      localValidationArtifactInputWorldSha256: "290918b61e81b8bb0f17c84ca8ffcf8dd691c1af2fafc652825da44d986f1f7f",
+      localValidationTileIds: ["17SQC180120", "17SQC190120"],
+    });
+    expect(MEASURED_BUILDING_EVIDENCE_PROVENANCE.mccormickGeorgianDormCohort.artifactConsumptionNote).toContain("narrow building-row parser");
   });
 
   it("admits explicit Commerce measured IDs while excluding Robertson complex massing", () => {
