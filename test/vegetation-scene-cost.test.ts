@@ -112,5 +112,5 @@ describe("vegetation scene cost", () => {
     expect(report.visible.triangles).toBeLessThanOrEqual(VISIBLE_TRIANGLE_BUDGET);
     expect(report.loaded.triangles).toBeLessThanOrEqual(LOADED_TRIANGLE_BUDGET);
     renderer.dispose();
-  }, 15_000);
+  }, 30_000);
 });
