@@ -14,6 +14,7 @@ import {
 } from "./facade-entrance-evidence";
 import { dropClosingDuplicate, pointInRing, projectPoint, quantize, quantizeRing, ringCentroid, signedRingArea, unprojectPoint } from "./geo";
 import { LANDMARKS, resolveLandmarks, type LandmarkResolution } from "./landmarks";
+import { oHillBuildingTruthOverride, tagsForOHillBuildingTruth } from "./ohill-observatory-truth";
 import {
   classifyAreaKind,
   classifyBuildingKind,
@@ -372,17 +373,20 @@ export function buildWorldSnapshot(elements: OsmElement[], options: BuildWorldOp
   const isOHillFlatBrick = (id: string): boolean => ohillFlatBrickIds.has(id.split(":")[0] ?? id);
 
   const emitBuilding = (id: string, tags: Tags, outline: Vec2[], holes: Vec2[][]): void => {
-    const landmarkId = landmarkIdOf.get(id.split(":")[0] ?? id) ?? landmarkIdOf.get(id);
-    const kind = landmarkId ? "landmark" : classifyBuildingKind(tags);
-    const classifiedRoof = landmarkId ? (landmarkRoof.get(landmarkId) ?? classifyRoof(tags, kind)) : classifyRoof(tags, kind);
-    const roof = isOHillFlatBrick(id) ? "flat" : classifiedRoof;
+    const baseKey = id.split(":")[0] ?? id;
+    const truth = oHillBuildingTruthOverride(baseKey.replace(/^w/, "way/").replace(/^r/, "relation/"), tags);
+    const inferenceTags = tagsForOHillBuildingTruth(tags, truth);
+    const landmarkId = landmarkIdOf.get(baseKey) ?? landmarkIdOf.get(id);
+    const kind: WorldBuilding["kind"] = landmarkId ? "landmark" : (truth?.kind ?? classifyBuildingKind(tags));
+    const classifiedRoof = landmarkId ? (landmarkRoof.get(landmarkId) ?? classifyRoof(tags, kind)) : (truth?.roof ?? classifyRoof(tags, kind));
+    const roof: WorldBuilding["roof"] = isOHillFlatBrick(id) ? "flat" : classifiedRoof;
     const footprintArea = Math.abs(signedRingArea(outline));
-    const inferred = inferHeight(tags, kind, classifiedRoof, { id, area: footprintArea });
+    const inferred = inferHeight(inferenceTags, kind, classifiedRoof, { id, area: footprintArea });
     const displayName = landmarkId ? (landmarkName.get(landmarkId) ?? tags["name"]) : tags["name"];
     const nameIdx = indexOfName(displayName);
-    const material = isOHillFlatBrick(id) ? "brick" : classifyMaterial(tags, kind);
+    const material: WorldBuilding["material"] = isOHillFlatBrick(id) ? "brick" : (truth?.material ?? classifyMaterial(tags, kind));
     const measured = landmarkId ? undefined : MEASURED_BUILDING_HEIGHT_BY_ID.get(id);
-    const height = quantize(measured?.heightMeters ?? inferred.height, 0.1);
+    const height = quantize(measured?.heightMeters ?? truth?.heightMeters ?? inferred.height, 0.1);
     if (measured) report.measuredHeights.applied += 1;
     const building: WorldBuilding = {
       id,

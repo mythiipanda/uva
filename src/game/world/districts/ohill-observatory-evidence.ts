@@ -6,9 +6,9 @@ export const MCCORMICK_OBSERVATORY_OSM_WAY_ID = "w673015937";
 /**
  * OpenStreetMap way 673015937 (Leander McCormick Observatory), projected into
  * the production world's Rotunda-centered meter frame and quantized to the
- * same decimeter grid as imported world geometry. The production snapshot at
- * the lane base predates/omits this way; it is evidence here, not an edit to
- * public/data/world.json.
+ * same decimeter grid as imported world geometry. The lane-base production snapshot
+ * omitted this way; the pinned compiler input now imports it. This constant remains
+ * reconstruction evidence and bounds scoping for the authored visual treatment.
  */
 export const MCCORMICK_OBSERVATORY_OSM_FOOTPRINT: readonly Vec2[] = [
   [-1662.5, 320.8],
@@ -64,7 +64,7 @@ export const MCCORMICK_OBSERVATORY_EVIDENCE: readonly OHillObservatoryEvidenceIt
     id: "false-candidate-is-omerf",
     classification: "derived",
     statement:
-      "OpenStreetMap way w44528715, the production snapshot's current observatory-hill building candidate, is tagged 'Observatory Mountain Engineering Research Facility' at 675 Old Reservoir Road. Its 60.5 m by 44.2 m complex footprint is evidence for that later research facility or an aggregation of its wings, not for the 1884 McCormick Observatory massing.",
+      "OpenStreetMap way w44528715, mismatched as the observatory-hill building candidate at the lane base, is tagged 'Observatory Mountain Engineering Research Facility' at 675 Old Reservoir Road. Its 60.5 m by 44.2 m complex footprint is evidence for that later research facility or an aggregation of its wings, not for the 1884 McCormick Observatory massing.",
     source: {
       label: "OpenStreetMap way 44528715 tags and geometry, cross-checked against the production snapshot",
       objectId: OHILL_FALSE_OBSERVATORY_CANDIDATE_ID,
@@ -102,7 +102,7 @@ export const MCCORMICK_OBSERVATORY_EVIDENCE: readonly OHillObservatoryEvidenceIt
     },
     limitations: [
       "The way is a roof/building outline rather than a measured facade elevation.",
-      "The production world snapshot omits this way, so the runtime reconstruction carries the transformed outline as lane evidence.",
+      "The pinned compiler input now imports this way; the runtime reconstruction still carries the transformed outline for authored visual ownership and regression-lane bounds scoping.",
     ],
   },
   {

@@ -20,6 +20,7 @@ import { applyOHillMassingOverride, pushOHillDistrictDetail } from "./districts/
 import {
   applyOHillObservatoryMassingOverride,
   pushOHillObservatory,
+  shouldUseAuthoredOHillObservatory,
   worldContainsOHillObservatorySite,
 } from "./districts/ohill-observatory";
 
@@ -89,12 +90,14 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
   group.add(landmarks.group);
 
   const frontage = createFrontageIndex(world);
+  const useAuthoredOHillObservatory = worldContainsOHillObservatorySite(world.bounds);
   for (const building of world.buildings) {
     if (landmarks.consumedBuildingIds.has(building.id)) continue;
+    if (useAuthoredOHillObservatory && shouldUseAuthoredOHillObservatory(building, world.bounds)) continue;
     pushBuilding(chunks, applyOHillObservatoryMassingOverride(applyOHillMassingOverride(building)), frontage, terrainSampler);
   }
   pushOHillDistrictDetail(chunks, world, terrainSampler);
-  if (worldContainsOHillObservatorySite(world.bounds)) pushOHillObservatory(chunks, terrainSampler);
+  if (useAuthoredOHillObservatory) pushOHillObservatory(chunks, terrainSampler);
 
   const built = chunks.build({ solid: materials.solid, water: materials.water, window: materials.window });
   group.add(built.group);

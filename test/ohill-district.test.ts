@@ -32,7 +32,7 @@ function forEachGeometryCorner(geometry: THREE.BufferGeometry, callback: (vertex
 }
 
 describe("O'Hill district massing overrides", () => {
-  it("flattens the documented brick dining and residential masses without touching the observatory landmark", () => {
+  it("flattens the documented brick dining and residential masses without touching the corrected OMERF service building", () => {
     const world = loadWorld();
     const dining = applyOHillMassingOverride(world.buildings.find((building) => building.id === "w44528179")!);
     expect(dining.roof).toBe("flat");
@@ -49,8 +49,8 @@ describe("O'Hill district massing overrides", () => {
       expect(overridden.architecture?.typology, id).toBe("residential-college");
     }
 
-    const observatory = world.buildings.find((building) => building.id === "w44528715")!;
-    expect(applyOHillMassingOverride(observatory)).toBe(observatory);
+    const omerf = world.buildings.find((building) => building.id === "w44528715")!;
+    expect(applyOHillMassingOverride(omerf)).toBe(omerf);
   });
 
   it("preserves lazily decoded packed footprints and holes through massing overrides", () => {

@@ -7,6 +7,7 @@ import { closestPointOnSegment, pointInPolygon, polygonDistance } from "../src/g
 import { lawnAxis, pavilionSpecs } from "../src/game/world/lawn";
 import { ATHLETIC_FRONTAGE_HINTS } from "../src/game/world/landmarks/athletic";
 import { BETA_BRIDGE_ROAD_CENTER_OFFSET, betaBridgeWorldToLocal, createBetaBridgeLayout } from "../src/game/world/landmarks/beta-bridge-layout";
+import { MCCORMICK_OBSERVATORY_OSM_WAY_ID } from "../src/game/world/districts/ohill-observatory-evidence";
 import { shannonFrontDirection } from "../src/game/world/shannon-orientation";
 import { createTerrainSampler, measureTerrainPad } from "../src/game/world/terrain-sampler";
 import { measureArrivalTerrainStability, STEEPEST_REASONABLE_ARRIVAL_SLOPE } from "../src/game/world/teleport-terrain";
@@ -352,7 +353,7 @@ describe("teleport planner", () => {
     const collision = createCollisionSystem(world);
     const planner = createTeleportPlanner(world, collision);
     const destination = planner.destinationFor("observatory-hill", 0);
-    const building = world.buildings.find((item) => item.landmarkId === "observatory-hill");
+    const building = world.buildings.find((item) => item.id === MCCORMICK_OBSERVATORY_OSM_WAY_ID);
 
     expect(destination).not.toBeNull();
     expect(building).toBeDefined();
@@ -560,6 +561,25 @@ describe("teleport planner", () => {
     expect(destination).not.toBeNull();
     expect(destination!.x).toBeLessThan(-12.55);
     expect(Math.abs(destination!.z)).toBeLessThan(4);
+  });
+
+  it("constrains the Observatory Hill vista arrival toward the Grounds and Rotunda skyline", () => {
+    const collision = createCollisionSystem(world);
+    const planner = createTeleportPlanner(world, collision);
+    const landmark = world.landmarks.find((item) => item.id === "observatory-hill");
+    const rotunda = world.landmarks.find((item) => item.id === "rotunda");
+    const destination = planner.destinationFor("observatory-hill", 0);
+    expect(landmark).toBeDefined();
+    expect(rotunda).toBeDefined();
+    expect(destination).not.toBeNull();
+    if (!landmark || !rotunda || !destination) return;
+
+    expect(destination.x).toBeLessThan(landmark.position[0]);
+    expect(destination.z).toBeGreaterThan(landmark.position[1]);
+    const aimAngle = Math.atan2(destination.aimZ - destination.z, destination.aimX - destination.x);
+    const rotundaAngle = Math.atan2(rotunda.position[1] - destination.z, rotunda.position[0] - destination.x);
+    expect(angularDifferenceDegrees(aimAngle, rotundaAngle)).toBeLessThan(10);
+    collision.dispose();
   });
 });
 

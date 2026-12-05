@@ -174,9 +174,15 @@ const SCENIC_VISTA_CANOPY_SCORE_PENALTY = 14;
 const SCENIC_VISTA_OPENNESS_SCORE_REWARD = 16;
 const SCENIC_VISTA_CENTER_ANCHOR_RADIUS_FRACTION = 0.25;
 const SCENIC_VISTA_DISTANCE_COST_SCALE = 0.55;
+const AUTHORED_SCENIC_VISTA_SKYLINE_TARGETS: Record<string, string> = {
+  "observatory-hill": "rotunda",
+};
+const AUTHORED_SCENIC_VISTA_SKYLINE_ARC = 72 * Math.PI / 180;
+const AUTHORED_SCENIC_VISTA_ALIGNMENT_SCORE_PENALTY = 30;
 const NON_VISUAL_MASSING = new Set(["beta-bridge"]);
 const CURATED_ARRIVAL_POSITIONS: Record<string, readonly Vec2[]> = {
   "beta-bridge": [[126, -461]],
+  "observatory-hill": [[-1671.54, 338.48]],
 };
 const CURATED_ARRIVAL_POSITION_PREFERENCE_BONUS = 22;
 const SUPPLEMENTAL_FRONTAGE_HINTS: Record<string, readonly AthleticFrontageHint[]> = {
@@ -1020,11 +1026,18 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
   };
 
   const scenicVistaCompositionFor = (x: number, z: number, groundY: number, landmarkId: string): VistaComposition => {
+    const skylineTargetId = AUTHORED_SCENIC_VISTA_SKYLINE_TARGETS[landmarkId];
+    const skylineTarget = skylineTargetId ? world.landmarks.find((landmark) => landmark.id === skylineTargetId) : undefined;
+    const skylineAngle = skylineTarget ? Math.atan2(skylineTarget.position[1] - z, skylineTarget.position[0] - x) : null;
     let bestScore = Infinity;
     let bestAimX = x;
     let bestAimZ = z;
-    for (let step = 0; step < SCENIC_VISTA_DIRECTION_STEPS; step += 1) {
-      const angle = (step / SCENIC_VISTA_DIRECTION_STEPS) * Math.PI * 2;
+    const directionAngles: number[] = [];
+    for (let step = 0; step < SCENIC_VISTA_DIRECTION_STEPS; step += 1) directionAngles.push((step / SCENIC_VISTA_DIRECTION_STEPS) * Math.PI * 2);
+    if (skylineAngle !== null) directionAngles.push(skylineAngle);
+    for (const angle of directionAngles) {
+      const skylineError = skylineAngle === null ? 0 : angularDifference(angle, skylineAngle);
+      if (skylineAngle !== null && skylineError > AUTHORED_SCENIC_VISTA_SKYLINE_ARC) continue;
       const openness = vistaTerrainOpenness(x, z, groundY, angle);
       const aimX = x + Math.cos(angle) * SCENIC_VISTA_VIEW_DISTANCE;
       const aimZ = z + Math.sin(angle) * SCENIC_VISTA_VIEW_DISTANCE;
@@ -1033,7 +1046,8 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
       const score =
         massingSeverity * SCENIC_VISTA_MASSING_SCORE_PENALTY +
         canopySeverity * SCENIC_VISTA_CANOPY_SCORE_PENALTY -
-        openness * SCENIC_VISTA_OPENNESS_SCORE_REWARD;
+        openness * SCENIC_VISTA_OPENNESS_SCORE_REWARD +
+        (skylineError / AUTHORED_SCENIC_VISTA_SKYLINE_ARC) * AUTHORED_SCENIC_VISTA_ALIGNMENT_SCORE_PENALTY;
       if (score < bestScore - 1e-6) {
         bestScore = score;
         bestAimX = aimX;

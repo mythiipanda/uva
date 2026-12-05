@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "id": "ohill-mccormick-observatory-pinned-osm-v1",
+  "createdAt": "2026-12-05T11:35:48Z",
+  "artifact": {
+    "path": "data/evidence/ohill-observatory/osm-way-673015937.osm.json",
+    "sha256": "4186c9ca54df331c444032e2fdbce7b009417117d32523d469817c265bbfa6ad",
+    "bytes": 7053,
+    "format": "OpenStreetMap API way/full JSON response; element records are compatible with the compiler OsmElement contract"
+  },
+  "retrieval": {
+    "retrievedAt": "2026-12-05T11:35:48Z",
+    "url": "https://api.openstreetmap.org/api/0.6/way/673015937/full.json",
+    "method": "Pinned single-way OSM API acquisition for the observatory way omitted by the current Overpass extraction bbox; no bbox expansion and no broad refetch",
+    "upstreamElement": "way/673015937",
+    "upstreamVersion": 5,
+    "upstreamTimestamp": "2024-06-21T22:12:17Z"
+  },
+  "license": {
+    "name": "Open Database License (ODbL) 1.0",
+    "url": "https://opendatacommons.org/licenses/odbl/1-0/index.html",
+    "attribution": "© OpenStreetMap contributors"
+  },
+  "transformation": {
+    "coordinateFrame": "none at acquisition; the world compiler performs the standard Rotunda-origin projection and decimeter quantization",
+    "edits": "none; the pinned response is byte-for-byte the research lane's fetched OSM API response",
+    "compilerUse": "merge node and way elements into the ordinary OSM element stream, deduplicated by element type/id"
+  },
+  "expectations": {
+    "nodeCount": 30,
+    "wayCount": 1,
+    "wayId": 673015937,
+    "requiredTags": {
+      "building": "yes",
+      "man_made": "observatory",
+      "name": "Leander McCormick Observatory",
+      "wikidata": "Q947962"
+    }
+  },
+  "limitations": [
+    "This pins the observatory building and its nodes only; it does not acquire the surrounding local path or service-road network.",
+    "OSM uses plain level=2 rather than building:levels=2; any height/level use in the compiler is an explicitly narrow normalization decision, not a surveyed height measurement.",
+    "The artifact is a roof/building outline and tags, not facade elevation or interior evidence."
+  ]
+}

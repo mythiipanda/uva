@@ -6,6 +6,7 @@ import { REQUIRED_LANDMARK_IDS } from "./lib/landmarks";
 import type { OsmElement } from "./lib/osm";
 import { DATASETS, loadDataset } from "./lib/overpass";
 import { loadFacadeEntranceEvidencePacks, validateFacadeEntranceEvidenceSourceLinkage } from "./lib/facade-entrance-evidence";
+import { loadOHillObservatoryPinnedInput, OHILL_OBSERVATORY_PINNED_SOURCE_ID } from "./lib/ohill-observatory-input";
 import { buildWorldSnapshot } from "./lib/world-build";
 import { compilePinnedCirculation } from "./lib/circulation-construction";
 import { semanticCirculationHash } from "./lib/circulation-schema";
@@ -39,16 +40,22 @@ function parseArgs(argv: string[]): { cacheDir: string; outPath: string; packPat
   return { cacheDir, outPath, packPath, forceFetch };
 }
 
-async function gatherElements(cacheDir: string, forceFetch: boolean): Promise<{ elements: OsmElement[]; sources: Record<string, "cache" | "fetch"> }> {
+async function gatherElements(cacheDir: string, forceFetch: boolean): Promise<{ elements: OsmElement[]; sources: Record<string, "cache" | "fetch" | "pinned"> }> {
   const merged = new Map<string, OsmElement>();
-  const sources: Record<string, "cache" | "fetch"> = {};
-  for (const dataset of DATASETS) {
-    const { result, source } = await loadDataset(cacheDir, dataset, { forceFetch });
-    sources[dataset.name] = source;
-    for (const element of result.elements ?? []) {
+  const sources: Record<string, "cache" | "fetch" | "pinned"> = {};
+  const mergeElements = (elements: readonly OsmElement[]): void => {
+    for (const element of elements) {
       const key = `${element.type}/${element.id}`;
       if (!merged.has(key)) merged.set(key, element);
     }
+  };
+  const pinnedObservatory = await loadOHillObservatoryPinnedInput();
+  mergeElements(pinnedObservatory.elements);
+  sources["ohill-observatory-pinned"] = "pinned";
+  for (const dataset of DATASETS) {
+    const { result, source } = await loadDataset(cacheDir, dataset, { forceFetch });
+    sources[dataset.name] = source;
+    mergeElements(result.elements ?? []);
   }
   return { elements: [...merged.values()], sources };
 }
@@ -68,6 +75,7 @@ async function main(): Promise<void> {
     throw new Error(`facade/entrance evidence failed source-registry linkage with ${evidenceLinkageErrors.length} error(s)`);
   }
   requireSourceRegistryEntry(sourceRegistry, FACADE_ENTRANCE_EVIDENCE_SOURCE_ID);
+  requireSourceRegistryEntry(sourceRegistry, OHILL_OBSERVATORY_PINNED_SOURCE_ID);
 
   const { world, report, resolutions } = buildWorldSnapshot(elements, {
     facadeEntranceEvidence: facadeEntranceEvidence.map((artifact) => artifact.pack),

@@ -2,15 +2,18 @@ import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { createWorldRenderer } from "../src/game/world";
+import { createCollisionSystem } from "../src/game/world/collision";
 import { ChunkBuilder } from "../src/game/world/chunks";
 import {
   applyOHillObservatoryMassingOverride,
   pushOHillObservatory,
+  shouldUseAuthoredOHillObservatory,
   worldContainsOHillObservatorySite,
 } from "../src/game/world/districts/ohill-observatory";
 import {
   MCCORMICK_OBSERVATORY_EVIDENCE,
   MCCORMICK_OBSERVATORY_OSM_FOOTPRINT,
+  MCCORMICK_OBSERVATORY_OSM_WAY_ID,
   OHILL_FALSE_OBSERVATORY_CANDIDATE_ID,
 } from "../src/game/world/districts/ohill-observatory-evidence";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler";
@@ -76,20 +79,58 @@ describe("McCormick Observatory evidence audit", () => {
 });
 
 describe("McCormick Observatory massing override", () => {
-  it("removes the false candidate's inherited landmark role without claiming measured replacement detail", () => {
+  it("compiles the false candidate as OMERF service massing without observatory identity", () => {
     const world = loadWorld();
     const source = world.buildings.find((building) => building.id === OHILL_FALSE_OBSERVATORY_CANDIDATE_ID);
     expect(source).toBeDefined();
-    expect(source?.landmarkId).toBe("observatory-hill");
+    expect(source?.landmarkId).toBeUndefined();
+    expect(source?.kind).toBe("service");
+    expect(source?.height).toBeLessThan(6);
+    expect(source?.material).toBe("concrete");
+    expect(source?.roof).toBe("flat");
+    expect(source?.nameIndex).toBeDefined();
+    expect(world.names[source!.nameIndex!]).toBe("Observatory Mountain Engineering Research Facility");
 
-    const corrected = applyOHillObservatoryMassingOverride(source!);
-    expect(corrected).not.toBe(source);
+    expect(applyOHillObservatoryMassingOverride(source!)).toBe(source);
+
+    const staleLinked = {
+      ...source!,
+      kind: "landmark" as const,
+      height: 12,
+      material: "unknown" as const,
+      landmarkId: "observatory-hill",
+    };
+    const corrected = applyOHillObservatoryMassingOverride(staleLinked);
+    expect(corrected).not.toBe(staleLinked);
     expect(corrected.landmarkId).toBeUndefined();
     expect(corrected.kind).toBe("service");
     expect(corrected.height).toBeLessThan(6);
     expect(corrected.material).toBe("concrete");
-    expect(corrected.architecture?.confidence).toBe("inferred");
     expect(corrected.footprint).toEqual(source?.footprint);
+  });
+
+  it("compiles the pinned McCormick Observatory way as a colliding, unlinked named building", () => {
+    const world = loadWorld();
+    const source = world.buildings.find((building) => building.id === MCCORMICK_OBSERVATORY_OSM_WAY_ID);
+    expect(source).toBeDefined();
+    expect(source?.landmarkId).toBeUndefined();
+    expect(source?.kind).toBe("academic");
+    expect(source?.roof).toBe("dome");
+    expect(source?.material).toBe("brick");
+    expect(source?.levels).toBe(2);
+    expect(source?.height).toBeGreaterThan(7);
+    expect(source?.height).toBeLessThan(10);
+    expect(world.names[source!.nameIndex!]).toBe("Leander McCormick Observatory");
+    expect(world.landmarks.find((landmark) => landmark.id === "observatory-hill")?.position).toEqual([
+      expect.closeTo(-1662.65, 2),
+      expect.closeTo(314.05, 2),
+    ]);
+
+    const collision = createCollisionSystem(world);
+    const terrain = createTerrainSampler(world.terrain);
+    const terrainY = terrain.sampleHeight(-1662.65, 314.05);
+    expect(collision.raycastDown(-1662.65, 314.05, terrainY + 80)).toBeGreaterThan(terrainY + 6);
+    collision.dispose();
   });
 
   it("does not touch unrelated buildings", () => {
@@ -109,8 +150,12 @@ describe("McCormick Observatory massing override", () => {
 
 describe("McCormick Observatory geometry", () => {
   it("scopes the fixed reconstruction to snapshots that contain its measured site", () => {
-    expect(worldContainsOHillObservatorySite(loadWorld().bounds)).toBe(true);
+    const world = loadWorld();
+    const observatory = world.buildings.find((building) => building.id === MCCORMICK_OBSERVATORY_OSM_WAY_ID)!;
+    expect(worldContainsOHillObservatorySite(world.bounds)).toBe(true);
     expect(worldContainsOHillObservatorySite({ minX: -600, minZ: -600, maxX: 600, maxZ: 600 })).toBe(false);
+    expect(shouldUseAuthoredOHillObservatory(observatory, world.bounds)).toBe(true);
+    expect(shouldUseAuthoredOHillObservatory(observatory, { minX: -600, minZ: -600, maxX: 600, maxZ: 600 })).toBe(false);
   });
 
   it("emits evidence-classified dome, drum, slits, buttresses, arched windows, entrance, and restrained additions", () => {
@@ -188,10 +233,16 @@ describe("McCormick Observatory geometry", () => {
     materials.window.dispose();
   });
 
-  it("keeps the full renderer within the existing O'Hill triangle budget", () => {
+  it("keeps the full renderer within budget without a duplicate generic observatory extrusion", () => {
     const world = loadWorld();
     const renderer = createWorldRenderer(world);
+    const withoutImportedWay = createWorldRenderer({
+      ...world,
+      buildings: world.buildings.filter((building) => building.id !== MCCORMICK_OBSERVATORY_OSM_WAY_ID),
+    });
     expect(renderer.stats.triangles).toBeLessThan(1_160_000);
+    expect(renderer.stats.triangles).toBe(withoutImportedWay.stats.triangles);
     renderer.dispose();
+    withoutImportedWay.dispose();
   }, 30_000);
 });

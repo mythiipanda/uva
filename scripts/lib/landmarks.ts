@@ -17,8 +17,10 @@ export interface LandmarkSpec {
   hidden?: boolean;
   match: LandmarkMatch[];
   fallback?: { lat: number; lon: number };
+  preferFallback?: boolean;
   roofOverride?: RoofKind;
   dropDuplicates?: boolean;
+  linkBuildings?: boolean;
 }
 
 function romanMatcher(roman: string): RegExp {
@@ -286,8 +288,10 @@ export const LANDMARKS: LandmarkSpec[] = [
     category: "nature",
     radius: 130,
     description: "O-Hill, crowned by McCormick Observatory west of central Grounds.",
-    match: [{ type: "way", id: 44528715 }, { name: /observatory hill|observatory mountain/i }],
-    fallback: { lat: 38.0356, lon: -78.5212 },
+    match: [{ type: "way", id: 673015937 }],
+    fallback: { lat: 38.03281885375494, lon: -78.5223529845764 },
+    preferFallback: true,
+    linkBuildings: false,
   },
 ];
 
@@ -348,7 +352,12 @@ export function resolveLandmarks(
     let source: LandmarkResolution["source"] = "missing";
     let detail = "no OSM match and no fallback";
 
-    if (withCentroid.length > 0) {
+    if (spec.preferFallback && spec.fallback) {
+      position = project(spec.fallback.lat, spec.fallback.lon);
+      source = "fallback";
+      detail = `curated coordinate ${spec.fallback.lat},${spec.fallback.lon}`;
+    }
+    if (position === undefined && withCentroid.length > 0) {
       const best = withCentroid[0];
       if (best) {
         position = project(best.centroid.lat, best.centroid.lon);
@@ -377,7 +386,7 @@ export function resolveLandmarks(
         keep = candidate;
       }
     }
-    if (keep) {
+    if (keep && spec.linkBuildings !== false) {
       buildingLinks.set(elementKey(keep), spec.id);
       if (spec.dropDuplicates) {
         for (const candidate of buildingCandidates) {

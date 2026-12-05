@@ -8,6 +8,7 @@ import {
   MCCORMICK_DRUM_CENTER,
   MCCORMICK_OBSERVATORY_EVIDENCE,
   MCCORMICK_OBSERVATORY_OSM_FOOTPRINT,
+  MCCORMICK_OBSERVATORY_OSM_WAY_ID,
   OHILL_FALSE_OBSERVATORY_CANDIDATE_ID,
 } from "./ohill-observatory-evidence";
 
@@ -280,13 +281,20 @@ function pushEntrance(solid: GeometrySink, glazing: GeometrySink, base: number):
 }
 
 /**
- * Corrects only the visual massing role of the false candidate. The way is a
- * real research facility, but the production snapshot's landmark linkage and
- * 12 m landmark/default height are artifacts of the mis-match, not evidence.
+ * Corrects only the visual massing role of the false candidate when stale world
+ * data still carries the lane-base mis-match. The way is a real research facility;
+ * its former landmark linkage and 12 m landmark/default height were not evidence.
  */
 export function applyOHillObservatoryMassingOverride(building: WorldBuilding): WorldBuilding {
   const baseId = building.id.split(":")[0] ?? building.id;
   if (baseId !== OHILL_FALSE_OBSERVATORY_CANDIDATE_ID) return building;
+  if (
+    building.landmarkId === undefined &&
+    building.kind === "service" &&
+    building.roof === "flat" &&
+    building.material === "concrete" &&
+    building.height <= 5.3
+  ) return building;
   const withoutLandmark = { ...building };
   delete withoutLandmark.landmarkId;
   const corrected: WorldBuilding = {
@@ -320,6 +328,14 @@ export function worldContainsOHillObservatorySite(bounds: WorldSnapshot["bounds"
   return MCCORMICK_OBSERVATORY_OSM_FOOTPRINT.every(
     ([x, z]) => x >= bounds.minX && x <= bounds.maxX && z >= bounds.minZ && z <= bounds.maxZ,
   );
+}
+
+export function isMcCormickObservatoryBuildingId(id: string): boolean {
+  return (id.split(":")[0] ?? id) === MCCORMICK_OBSERVATORY_OSM_WAY_ID;
+}
+
+export function shouldUseAuthoredOHillObservatory(building: WorldBuilding, bounds: WorldSnapshot["bounds"]): boolean {
+  return isMcCormickObservatoryBuildingId(building.id) && worldContainsOHillObservatorySite(bounds);
 }
 
 export function pushOHillObservatory(chunks: ChunkBuilder, terrain: TerrainSampler): OHillObservatorySummary {

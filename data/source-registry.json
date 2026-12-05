@@ -1164,6 +1164,66 @@
       "This is evidence acquisition and validation only; it intentionally has no runtime renderer, collision, player, world-schema, or visual-proof integration.",
       "The checkpoint failures are evidence limitations rather than pass/fail validation errors because they expose source disagreement and positional uncertainty that currently block schema construction."
     ]
+  },
+  {
+    "id": "UVA_OHILL_MCCORMICK_OBSERVATORY_PINNED_OSM_V1",
+    "kind": "upstream",
+    "publisher": "OpenStreetMap contributors",
+    "product": "Pinned OpenStreetMap API full-element response for Leander McCormick Observatory way 673015937",
+    "endpoints": [
+      {
+        "label": "Pinned OpenStreetMap way full response",
+        "url": "https://api.openstreetmap.org/api/0.6/way/673015937/full.json"
+      },
+      {
+        "label": "OpenStreetMap copyright and attribution guidance",
+        "url": "https://www.openstreetmap.org/copyright"
+      }
+    ],
+    "license": {
+      "name": "Open Database License (ODbL) 1.0",
+      "url": "https://opendatacommons.org/licenses/odbl/1-0/index.html",
+      "terms": "The pinned response is raw OpenStreetMap data. Public use requires OpenStreetMap contributor and ODbL attribution; assess ODbL obligations before externally redistributing adapted database forms."
+    },
+    "attributionText": "© OpenStreetMap contributors, available under the Open Database License",
+    "redistributionConstraints": [
+      "Preserve OpenStreetMap contributor and ODbL attribution wherever derived map data or produced works are publicly used.",
+      "Keep the pinned manifest, checksum, retrieval timestamp, upstream element version, and upstream element timestamp with the artifact.",
+      "Do not treat the pinned single-way supplement as authorization for broad extraction expansion or a replacement OSM bbox snapshot."
+    ],
+    "acquisition": {
+      "snapshotAt": "2024-06-21T22:12:17Z",
+      "retrievedAt": "2026-12-05T11:35:48Z",
+      "version": "way/673015937 version 5",
+      "method": "Pinned single-way OpenStreetMap API acquisition merged by element type/id into the ordinary compiler input because the existing extraction bbox omits the observatory footprint; no bbox expansion or broad refetch."
+    },
+    "coveredDataLayers": [
+      "pinned-osm-building-way",
+      "pinned-osm-way-nodes",
+      "mccormick-observatory"
+    ],
+    "generatedArtifacts": [
+      {
+        "path": "data/evidence/ohill-observatory/manifest.v1.json",
+        "kind": "offline-artifact",
+        "committed": true,
+        "role": "Pinned-input manifest with checksum, acquisition provenance, expectations, transformation notes, and limitations."
+      },
+      {
+        "path": "data/evidence/ohill-observatory/osm-way-673015937.osm.json",
+        "kind": "offline-artifact",
+        "committed": true,
+        "role": "Byte-pinned raw OSM API response containing way/673015937 and its referenced nodes."
+      }
+    ],
+    "confidence": {
+      "level": "high",
+      "notes": "Direct upstream element response with stable element id, version, checksum, and byte count; semantic interpretation remains bounded by the compiler narrow normalization documented in the manifest."
+    },
+    "notes": [
+      "The supplement exists only because the existing west extraction bbox edge omits way/673015937 by approximately 20-50 m.",
+      "This source does not include surrounding Observatory Hill roads, paths, landcover, or additional buildings."
+    ]
   }
   ]
 }
