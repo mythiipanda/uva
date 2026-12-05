@@ -21,60 +21,40 @@ function smoothstep(edge0: number, edge1: number, value: number): number {
 function leafShapes(seed: number): LeafShape[] {
   const rng = mulberry32(seed);
   const shapes: LeafShape[] = [];
-  const branches = 7;
-  for (let branch = 0; branch < branches; branch += 1) {
-    const branchT = branch / (branches - 1);
-    const centerY = 0.19 + branchT * 0.55;
-    const spread = 0.2 + branchT * 0.15;
-    for (const side of [-1, 1]) {
-      const angle = side * (0.64 + branchT * 0.24) + (rng() - 0.5) * 0.22;
-      const reach = spread * (0.72 + rng() * 0.34);
+  const branchlets = 7;
+  for (let branchlet = 0; branchlet < branchlets; branchlet += 1) {
+    const branchAngle = (branchlet / branchlets) * Math.PI * 2 + (rng() - 0.5) * 0.32;
+    const centerRadius = 0.18 + rng() * 0.09;
+    const centerX = 0.5 + Math.cos(branchAngle) * centerRadius;
+    const centerY = 0.53 + Math.sin(branchAngle) * centerRadius * 0.86;
+    const leaves = 5 + Math.floor(rng() * 2);
+    for (let leaf = 0; leaf < leaves; leaf += 1) {
+      const leafT = leaves === 1 ? 0 : leaf / (leaves - 1) - 0.5;
+      const along = leafT * (0.28 + rng() * 0.045);
+      const side = leaf % 2 === 0 ? -1 : 1;
+      const lateral = side * (0.034 + rng() * 0.028);
+      const lateralAngle = branchAngle + Math.PI / 2;
       shapes.push({
-        x: 0.5 + Math.sin(angle) * reach,
-        y: centerY + Math.cos(angle) * reach * 0.34,
-        angle: -angle + (rng() - 0.5) * 0.28,
-        length: 0.205 + rng() * 0.065,
-        width: 0.112 + rng() * 0.038,
+        x: centerX + Math.cos(branchAngle) * along + Math.cos(lateralAngle) * lateral,
+        y: centerY + Math.sin(branchAngle) * along * 0.82 + Math.sin(lateralAngle) * lateral * 0.82,
+        angle: branchAngle + side * (0.58 + rng() * 0.24) + (rng() - 0.5) * 0.3,
+        length: 0.15 + rng() * 0.045,
+        width: 0.078 + rng() * 0.024,
         tone: 0.42 + rng() * 0.5,
         vein: rng(),
       });
     }
   }
-  for (let terminal = 0; terminal < 5; terminal += 1) {
-    const angle = (terminal / 5) * Math.PI * 2 + 0.35;
-    const radius = terminal === 0 ? 0 : 0.055 + rng() * 0.07;
+  for (let inner = 0; inner < 14; inner += 1) {
+    const angle = rng() * Math.PI * 2;
+    const radius = Math.sqrt(rng()) * 0.25;
     shapes.push({
       x: 0.5 + Math.cos(angle) * radius,
-      y: 0.73 + Math.sin(angle) * radius * 0.7,
-      angle: angle - Math.PI / 2 + (rng() - 0.5) * 0.3,
-      length: 0.215 + rng() * 0.06,
-      width: 0.11 + rng() * 0.032,
-      tone: 0.58 + rng() * 0.38,
-      vein: rng(),
-    });
-  }
-  for (let inner = 0; inner < 34; inner += 1) {
-    const angle = rng() * Math.PI * 2;
-    const radius = Math.sqrt(rng()) * 0.34;
-    shapes.push({
-      x: 0.5 + Math.cos(angle) * radius * 0.9,
       y: 0.53 + Math.sin(angle) * radius * 0.88,
       angle: rng() * Math.PI * 2,
-      length: 0.2 + rng() * 0.065,
-      width: 0.115 + rng() * 0.04,
+      length: 0.14 + rng() * 0.045,
+      width: 0.072 + rng() * 0.024,
       tone: 0.46 + rng() * 0.46,
-      vein: rng(),
-    });
-  }
-  for (let skirt = 0; skirt < 6; skirt += 1) {
-    const skirtT = skirt / 5;
-    shapes.push({
-      x: 0.36 + skirtT * 0.28 + (rng() - 0.5) * 0.035,
-      y: 0.17 + rng() * 0.055,
-      angle: (skirtT - 0.5) * 1.1 + (rng() - 0.5) * 0.36,
-      length: 0.19 + rng() * 0.055,
-      width: 0.112 + rng() * 0.034,
-      tone: 0.48 + rng() * 0.36,
       vein: rng(),
     });
   }
@@ -118,15 +98,19 @@ export function createLeafClusterTexture(seed = 0x5eed1eaf): THREE.DataTexture {
       let alpha = stemCoverage(x, y) * 0.16;
       let tone = 0.34;
       let vein = 0;
+      let bestCoverage = 0;
       for (const shape of shapes) {
         const sample = shapeCoverage(shape, x, y);
         if (sample.coverage <= 0) continue;
         alpha = 1 - (1 - alpha) * (1 - sample.coverage);
-        tone = Math.max(tone, shape.tone * sample.coverage);
-        vein = Math.max(vein, sample.vein * (0.45 + shape.vein * 0.35));
+        if (sample.coverage > bestCoverage) {
+          bestCoverage = sample.coverage;
+          tone = shape.tone * (0.76 + sample.coverage * 0.24);
+          vein = sample.vein * (0.45 + shape.vein * 0.35);
+        }
       }
       const index = (py * size + px) * 4;
-      const luminance = Math.max(0, Math.min(1, 0.72 + tone * 0.28 + vein * 0.12));
+      const luminance = Math.max(0, Math.min(1, 0.62 + tone * 0.42 + vein * 0.12));
       data[index] = Math.round(214 * luminance);
       data[index + 1] = Math.round(232 * luminance);
       data[index + 2] = Math.round(190 * luminance);

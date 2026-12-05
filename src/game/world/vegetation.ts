@@ -263,7 +263,6 @@ export function buildCanopyGeometry(archetype: CanopyArchetype = "rounded", deta
     crownBaseRatio: CANOPY_CROWN_BASE_RATIOS[archetype],
     silhouette: archetype,
     cardCount: CANOPY_CARD_COUNTS[detail],
-    coreLobes: detail === "high" ? 2 : 1,
   });
 }
 
@@ -275,8 +274,7 @@ function buildWoodlandInteriorCanopyGeometry(archetype: CanopyArchetype): THREE.
     referenceCrownRadiusMeters: spec.referenceCrownRadiusMeters,
     crownBaseRatio: CANOPY_CROWN_BASE_RATIOS[archetype],
     silhouette: archetype,
-    cardCount: 16,
-    coreLobes: 1,
+    cardCount: 20,
   });
 }
 
