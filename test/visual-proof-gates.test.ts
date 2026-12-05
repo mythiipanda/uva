@@ -7,6 +7,9 @@ import {
   parseVisualProofCliArgs,
   resolveCuratedViewDestination,
   SCOTT_BOWL_INTERIOR_VIEW,
+  SHANNON_ENTRANCE_CLOSE_VIEW,
+  SHANNON_PROOF_FRAME,
+  SHANNON_SOUTH_ROOFLINE_VIEW,
   VEGETATION_CLOSE_VIEW_TARGET,
   VISUAL_PROOF_ASSERTIONS,
   VISUAL_PROOF_FIRST_FRAME_PROBE_TIMEOUT_MS,
@@ -15,6 +18,7 @@ import {
   visualProofUsage,
   type VisualProofDestinationState,
   type VisualProofGateObservation,
+  type VisualProofScreenshotPixelMetrics,
 } from "../scripts/lib/visual-proof-gates";
 import {
   evaluateVegetationCloseDestination,
@@ -49,12 +53,31 @@ function destinationFor(id: string): VisualProofDestinationState {
   };
 }
 
-function passingObservation(destination: VisualProofDestinationState): VisualProofGateObservation {
+function detailedArchitecturalPixels(overrides: Partial<VisualProofScreenshotPixelMetrics> = {}): VisualProofScreenshotPixelMetrics {
+  return {
+    width: 1280,
+    height: 800,
+    sampleCount: 485440,
+    warmBrickShare: 0.24,
+    coolGlassShare: 0.08,
+    paleLowChromaShare: 0.14,
+    localContrastMean: 0.08,
+    edgeDensity: 0.05,
+    orangeShare: 0,
+    ...overrides,
+  };
+}
+
+function passingObservation(
+  destination: VisualProofDestinationState,
+  screenshotPixels: VisualProofScreenshotPixelMetrics | null = null,
+): VisualProofGateObservation {
   return {
     destination,
     player: { x: destination.x, y: destination.groundY, z: destination.z, yaw: destination.yaw },
     renderer: { calls: 40, triangles: 200000, geometries: 100, textures: 20, programs: 12 },
     screenshotBytes: 20000,
+    screenshotPixels,
     collisionCircleHits: 0,
     collisionCapsuleHits: 0,
     grounding: {
@@ -91,6 +114,8 @@ describe("visual proof gate definitions", () => {
       "fralin-arrival",
       "memorial-gym-arrival",
       "shannon-frontage",
+      "shannon-entrance-close",
+      "shannon-south-roofline",
       "newcomb-plaza",
       "beta-bridge-approach",
       "scott-stadium-arrival",
@@ -126,14 +151,19 @@ describe("visual proof gate definitions", () => {
       outDir: ".artifacts/verify-uva/visual-proof-matrix",
       listGates: false,
       help: false,
+      menuTimeoutMs: 60000,
     });
     expect(parseVisualProofCliArgs(["http://example.test", "out/custom"])).toMatchObject({
       url: "http://example.test",
       outDir: "out/custom",
       listGates: false,
+      menuTimeoutMs: 60000,
     });
     expect(parseVisualProofCliArgs(["--list-gates"])).toMatchObject({ listGates: true });
+    expect(parseVisualProofCliArgs(["--menu-timeout-ms=45000"])).toMatchObject({ menuTimeoutMs: 45000 });
     expect(visualProofUsage()).toContain("npm run visual:proof -- http://localhost:4444");
+    expect(visualProofUsage()).toContain("missing menu controls still fail");
+    expect(() => parseVisualProofCliArgs(["--menu-timeout-ms=20"])).toThrow("--menu-timeout-ms");
     expect(() => parseVisualProofCliArgs(["--unknown"])).toThrow("Unknown visual proof option");
   });
 });
@@ -230,6 +260,7 @@ describe("visual proof machine checks", () => {
       player: null,
       renderer: null,
       screenshotBytes: null,
+      screenshotPixels: null,
       collisionCircleHits: 1,
       collisionCapsuleHits: 0,
       grounding: null,
@@ -400,6 +431,179 @@ describe("scott bowl interior curated proof view", () => {
     delete conceptless.viewConcept;
     const conceptlessEvaluation = evaluateVisualProofGate(item, world, passingObservation(conceptless));
     expect(conceptlessEvaluation.checks.find((check) => check.id === "curated-view-metadata")?.pass).toBe(false);
+    collision.dispose();
+  });
+});
+
+describe("shannon curated close proof views", () => {
+  it("pins the additive fixed views, cues, and measured-content thresholds", () => {
+    expect(SHANNON_PROOF_FRAME).toEqual({
+      ux: 0.919276329129353,
+      uz: 0.3936127928592533,
+      vx: 0.3936127928592533,
+      vz: -0.9192763291293533,
+    });
+    expect(SHANNON_ENTRANCE_CLOSE_VIEW).toMatchObject({
+      frame: SHANNON_PROOF_FRAME,
+      playerPlanU: 8,
+      playerPlanV: 65,
+      targetPlanU: 0,
+      targetPlanV: 42.5,
+      viewConcept: "north-entry-portal-stairs-reading-room-glass",
+      requiredCues: [
+        "north-entry-portal",
+        "stairs-treads-rails",
+        "lower-windows",
+        "arched-reading-room-glass",
+        "brick-cream-relief",
+      ],
+      pixelExpectations: {
+        minimumWarmBrickShare: 0.22,
+        minimumCoolGlassShare: 0.045,
+        minimumPaleLowChromaShare: 0.024,
+        minimumLocalContrastMean: 0.025,
+        minimumEdgeDensity: 0.019,
+      },
+    });
+    expect(SHANNON_SOUTH_ROOFLINE_VIEW).toMatchObject({
+      frame: SHANNON_PROOF_FRAME,
+      playerPlanU: 0,
+      playerPlanV: -58,
+      targetPlanU: 0,
+      targetPlanV: -32,
+      viewConcept: "south-entrance-plinth-hillside-roofline",
+      requiredCues: [
+        "south-entrance-plinth",
+        "hillside-stairs-rails",
+        "rear-upper-windows",
+        "roofline-monitor",
+      ],
+      pixelExpectations: {
+        minimumWarmBrickShare: 0.115,
+        minimumCoolGlassShare: 0.021,
+        minimumPaleLowChromaShare: 0.13,
+        minimumLocalContrastMean: 0.063,
+        minimumEdgeDensity: 0.044,
+      },
+    });
+  });
+
+  it("resolves collision-free fixed destinations at the pinned Shannon plan positions", () => {
+    const collision = createCollisionSystem(world);
+    const cases = [
+      {
+        id: "shannon-entrance-close",
+        x: -127.343,
+        z: -166.074,
+        targetX: -143.554,
+        targetZ: -148.539,
+      },
+      {
+        id: "shannon-south-roofline",
+        x: -183.112,
+        z: -56.152,
+        targetX: -172.878,
+        targetZ: -80.053,
+      },
+    ];
+
+    for (const expected of cases) {
+      const item = gate(expected.id);
+      const destination = resolveCuratedViewDestination(item, world, collision);
+      expect(destination, expected.id).not.toBeNull();
+      if (!destination) continue;
+      expect(destination.x).toBeCloseTo(expected.x, 3);
+      expect(destination.z).toBeCloseTo(expected.z, 3);
+      expect(destination.targetX).toBeCloseTo(expected.targetX, 3);
+      expect(destination.targetZ).toBeCloseTo(expected.targetZ, 3);
+      expect(destination.viewConcept).toBe(item.curatedView?.viewConcept);
+      expect(Number.isFinite(destination.groundY)).toBe(true);
+      expect(collision.resolveCircle(destination.x, destination.z, 0.62, destination.groundY)).toEqual([]);
+      expect(collision.resolveCapsule(destination.x, destination.z, 0.62, destination.groundY + 0.03, destination.groundY + 1.95)).toEqual([]);
+    }
+    collision.dispose();
+  });
+
+  it("passes machine evaluation for detailed architectural pixel evidence", () => {
+    const collision = createCollisionSystem(world);
+    const item = gate("shannon-entrance-close");
+    const destination = resolveCuratedViewDestination(item, world, collision);
+    expect(destination).not.toBeNull();
+    if (!destination) return;
+    const evaluation = evaluateVisualProofGate(item, world, passingObservation(destination, detailedArchitecturalPixels()));
+
+    expect(evaluation.pass).toBe(true);
+    expect(evaluation.checks.map((check) => check.id)).toEqual([
+      "expected-metadata",
+      "destination-planned",
+      "destination-finite",
+      "destination-target",
+      "curated-view-origin",
+      "curated-view-metadata",
+      "collision-free",
+      "teleport-grounding",
+      "screenshot-captured",
+      "pixel-metrics-present-finite",
+      "pixel-warm-brick-share",
+      "pixel-cool-glass-share",
+      "pixel-pale-low-chroma-share",
+      "pixel-local-contrast",
+      "pixel-edge-density",
+      "player-present-finite",
+      "player-position",
+      "player-ground",
+      "player-yaw",
+      "renderer-present-finite",
+      "renderer-minimums",
+      "console-errors",
+      "page-errors",
+    ]);
+    collision.dispose();
+  });
+
+  it("fails a synthetic blank pale-wall fixture despite abundant pale pixels", () => {
+    const collision = createCollisionSystem(world);
+    const blankPaleWall = detailedArchitecturalPixels({
+      warmBrickShare: 0,
+      coolGlassShare: 0,
+      paleLowChromaShare: 0.84,
+      localContrastMean: 0.002,
+      edgeDensity: 0.001,
+      orangeShare: 0,
+    });
+
+    for (const id of ["shannon-entrance-close", "shannon-south-roofline"]) {
+      const item = gate(id);
+      const destination = resolveCuratedViewDestination(item, world, collision);
+      expect(destination, id).not.toBeNull();
+      if (!destination) continue;
+      const evaluation = evaluateVisualProofGate(item, world, passingObservation(destination, blankPaleWall));
+      const byId = new Map(evaluation.checks.map((check) => [check.id, check]));
+
+      expect(evaluation.pass, id).toBe(false);
+      expect(byId.get("pixel-pale-low-chroma-share")?.pass, id).toBe(true);
+      expect(byId.get("pixel-warm-brick-share")?.pass, id).toBe(false);
+      expect(byId.get("pixel-cool-glass-share")?.pass, id).toBe(false);
+      expect(byId.get("pixel-local-contrast")?.pass, id).toBe(false);
+      expect(byId.get("pixel-edge-density")?.pass, id).toBe(false);
+    }
+    collision.dispose();
+  });
+
+  it("fails missing or non-unit-interval pixel metrics rather than treating them as neutral", () => {
+    const collision = createCollisionSystem(world);
+    const item = gate("shannon-south-roofline");
+    const destination = resolveCuratedViewDestination(item, world, collision);
+    expect(destination).not.toBeNull();
+    if (!destination) return;
+
+    const missing = evaluateVisualProofGate(item, world, passingObservation(destination, null));
+    expect(missing.pass).toBe(false);
+    expect(missing.checks.find((check) => check.id === "pixel-metrics-present-finite")?.pass).toBe(false);
+
+    const invalid = evaluateVisualProofGate(item, world, passingObservation(destination, detailedArchitecturalPixels({ edgeDensity: 1.2 })));
+    expect(invalid.pass).toBe(false);
+    expect(invalid.checks.find((check) => check.id === "pixel-metrics-present-finite")?.pass).toBe(false);
     collision.dispose();
   });
 });

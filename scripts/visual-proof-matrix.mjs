@@ -67,6 +67,7 @@ function expectedMetadataFor(gate) {
         requiredCues: [...gate.curatedView.requiredCues],
         playerPlan: [gate.curatedView.playerPlanU, gate.curatedView.playerPlanV],
         targetPlan: [gate.curatedView.targetPlanU, gate.curatedView.targetPlanV],
+        pixelExpectations: gate.curatedView.pixelExpectations ?? null,
       }
       : metadata.landmark
       ? {
@@ -92,6 +93,110 @@ function expectedMetadataFor(gate) {
       }
       : { kind: "planner-computed-aim" },
   };
+}
+
+async function analyzeScreenshotPixels(page, screenshot) {
+  const base64 = screenshot.toString("base64");
+  return page.evaluate(async (pngBase64) => {
+    const image = new globalThis.Image();
+    image.src = `data:image/png;base64,${pngBase64}`;
+    await image.decode();
+    const canvas = globalThis.document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) throw new Error("no 2d canvas context");
+    context.drawImage(image, 0, 0);
+
+    const sourceWidth = image.width;
+    const sourceHeight = image.height;
+    const x0 = Math.floor(sourceWidth * 0.18);
+    const x1 = Math.ceil(sourceWidth * 0.82);
+    const y0 = Math.floor(sourceHeight * 0.14);
+    const y1 = Math.ceil(sourceHeight * 0.88);
+    const width = x1 - x0;
+    const height = y1 - y0;
+    const data = context.getImageData(x0, y0, width, height).data;
+    const luminance = new Float32Array(width * height);
+    let warmBrick = 0;
+    let coolGlass = 0;
+    let paleLowChroma = 0;
+    let orange = 0;
+
+    for (let pixel = 0; pixel < width * height; pixel += 1) {
+      const offset = pixel * 4;
+      const r = (data[offset] ?? 0) / 255;
+      const g = (data[offset + 1] ?? 0) / 255;
+      const b = (data[offset + 2] ?? 0) / 255;
+      const maximum = Math.max(r, g, b);
+      const minimum = Math.min(r, g, b);
+      const chroma = maximum - minimum;
+      const lum = (r * 0.2126 + g * 0.7152 + b * 0.0722);
+      luminance[pixel] = lum;
+      if (r > 0.15 && r > g * 1.14 && g > b * 0.98 && r - b > 0.055 && lum < 0.78) warmBrick += 1;
+      if (b > 0.14 && b > r + 0.025 && g > r + 0.005 && chroma > 0.025 && lum < 0.58) coolGlass += 1;
+      if (minimum > 0.16 && lum > 0.27 && chroma < 0.18) paleLowChroma += 1;
+    }
+
+    const blockSize = 8;
+    let localContrastSum = 0;
+    let localContrastBlocks = 0;
+    for (let blockY = 0; blockY + blockSize <= height; blockY += blockSize) {
+      for (let blockX = 0; blockX + blockSize <= width; blockX += blockSize) {
+        let minimum = 1;
+        let maximum = 0;
+        for (let y = 0; y < blockSize; y += 1) {
+          for (let x = 0; x < blockSize; x += 1) {
+            const value = luminance[(blockY + y) * width + blockX + x] ?? 0;
+            minimum = Math.min(minimum, value);
+            maximum = Math.max(maximum, value);
+          }
+        }
+        localContrastSum += maximum - minimum;
+        localContrastBlocks += 1;
+      }
+    }
+
+    let edgeCount = 0;
+    let edgeSamples = 0;
+    for (let y = 0; y < height - 1; y += 1) {
+      for (let x = 0; x < width - 1; x += 1) {
+        const index = y * width + x;
+        const horizontal = Math.abs((luminance[index + 1] ?? 0) - (luminance[index] ?? 0));
+        const vertical = Math.abs((luminance[index + width] ?? 0) - (luminance[index] ?? 0));
+        if (Math.max(horizontal, vertical) >= 0.075) edgeCount += 1;
+        edgeSamples += 1;
+      }
+    }
+
+    const fullData = context.getImageData(0, 0, sourceWidth, sourceHeight).data;
+    const foregroundY0 = Math.floor(sourceHeight * 0.55);
+    let foregroundSamples = 0;
+    for (let y = foregroundY0; y < sourceHeight; y += 1) {
+      for (let x = 0; x < sourceWidth; x += 1) {
+        const offset = (y * sourceWidth + x) * 4;
+        const r = (fullData[offset] ?? 0) / 255;
+        const g = (fullData[offset + 1] ?? 0) / 255;
+        const b = (fullData[offset + 2] ?? 0) / 255;
+        if (r > 0.65 && g > 0.2 && g < 0.62 && b < 0.12 && r > g * 1.45) orange += 1;
+        foregroundSamples += 1;
+      }
+    }
+
+    const sampleCount = width * height;
+    const round = (value) => Number(value.toFixed(5));
+    return {
+      width: sourceWidth,
+      height: sourceHeight,
+      sampleCount,
+      warmBrickShare: round(warmBrick / sampleCount),
+      coolGlassShare: round(coolGlass / sampleCount),
+      paleLowChromaShare: round(paleLowChroma / sampleCount),
+      localContrastMean: round(localContrastBlocks === 0 ? 0 : localContrastSum / localContrastBlocks),
+      edgeDensity: round(edgeSamples === 0 ? 0 : edgeCount / edgeSamples),
+      orangeShare: round(foregroundSamples === 0 ? 0 : orange / foregroundSamples),
+    };
+  }, base64);
 }
 
 await mkdir(outDir, { recursive: true });
@@ -159,7 +264,9 @@ await page.addInitScript((landmarkIds) => {
 
 await page.goto(url, { waitUntil: "domcontentloaded" });
 const menuButton = page.getByRole("button", { name: /enter the grounds/i }).first();
-await menuButton.waitFor({ state: "visible", timeout: 20000 });
+const menuWaitStartedAt = Date.now();
+await menuButton.waitFor({ state: "visible", timeout: cli.menuTimeoutMs });
+const menuButtonWaitMs = Date.now() - menuWaitStartedAt;
 await page.screenshot({ path: path.join(outDir, "00-menu.png") });
 await menuButton.click({ timeout: 60000 });
 await page.waitForTimeout(2500);
@@ -188,6 +295,7 @@ for (const [index, { gate, destination }] of views.entries()) {
       player: null,
       renderer: null,
       screenshotBytes: null,
+      screenshotPixels: null,
       collisionCircleHits: null,
       collisionCapsuleHits: null,
       grounding: null,
@@ -264,8 +372,9 @@ for (const [index, { gate, destination }] of views.entries()) {
   await page.waitForTimeout(VISUAL_PROOF_RENDER_COMPOSITION_SETTLE_MS);
   const filename = `${String(index + 1).padStart(2, "0")}-${gate.id}.png`;
   const screenshotPath = path.join(outDir, filename);
-  await page.screenshot({ path: screenshotPath, timeout: 60000 });
+  const screenshot = await page.screenshot({ path: screenshotPath, timeout: 60000 });
   const screenshotStats = await stat(screenshotPath);
+  const screenshotPixels = await analyzeScreenshotPixels(page, screenshot);
   const state = await page.evaluate(() => ({
     player: window.__UVA_PERF__?.getPlayer() ?? null,
     renderer: window.__UVA_PERF__?.getRendererInfo() ?? null,
@@ -306,6 +415,7 @@ for (const [index, { gate, destination }] of views.entries()) {
     player: state.player,
     renderer: state.renderer,
     screenshotBytes: screenshotStats.size,
+    screenshotPixels,
     collisionCircleHits,
     collisionCapsuleHits,
     grounding,
@@ -326,6 +436,7 @@ for (const [index, { gate, destination }] of views.entries()) {
       file: filename,
       bytes: screenshotStats.size,
     },
+    pixels: screenshotPixels,
     destination: destinationState,
     grounding,
     target: gate.kind === "vegetation-close"
@@ -373,7 +484,20 @@ const summary = {
     timeOfDay: "day",
     firstPerson: true,
   },
+  boot: {
+    menuTimeoutMs: cli.menuTimeoutMs,
+    menuButtonWaitMs,
+  },
   assertions: VISUAL_PROOF_ASSERTIONS,
+  pixelMetricDefinitions: {
+    analysisRegion: { x0: 0.18, y0: 0.14, x1: 0.82, y1: 0.88 },
+    warmBrickShare: "share of analyzed pixels with red-dominant warm brick/red color",
+    coolGlassShare: "share of analyzed pixels with cool blue-grey glass color",
+    paleLowChromaShare: "share of analyzed pixels that are bright, pale, and low chroma",
+    localContrastMean: "mean luminance range within non-overlapping 8x8 pixel blocks",
+    edgeDensity: "share of analyzed pixels whose horizontal or vertical 1px luminance gradient is at least 0.075",
+    orangeShare: "diagnostic share of vivid orange pixels in the lower foreground band; not a pass/fail gate",
+  },
   totals,
   artifacts: {
     matrix: "visual-proof-matrix.json",

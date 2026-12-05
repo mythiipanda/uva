@@ -76,6 +76,26 @@ export interface VisualProofVegetationGateTarget {
   maximumTerrainReliefMeters: number;
 }
 
+export interface VisualProofScreenshotPixelMetrics {
+  width: number;
+  height: number;
+  sampleCount: number;
+  warmBrickShare: number;
+  coolGlassShare: number;
+  paleLowChromaShare: number;
+  localContrastMean: number;
+  edgeDensity: number;
+  orangeShare: number;
+}
+
+export interface VisualProofScreenshotPixelExpectations {
+  minimumWarmBrickShare: number;
+  minimumCoolGlassShare: number;
+  minimumPaleLowChromaShare: number;
+  minimumLocalContrastMean: number;
+  minimumEdgeDensity: number;
+}
+
 export interface VisualProofCuratedViewTarget {
   frame: { ux: number; uz: number; vx: number; vz: number };
   playerPlanU: number;
@@ -84,6 +104,7 @@ export interface VisualProofCuratedViewTarget {
   targetPlanV: number;
   viewConcept: string;
   requiredCues: readonly string[];
+  pixelExpectations?: VisualProofScreenshotPixelExpectations;
 }
 
 export interface VisualProofCollisionProbe {
@@ -114,6 +135,7 @@ export interface VisualProofGateObservation {
   player: VisualProofPlayerState | null;
   renderer: VisualProofRendererState | null;
   screenshotBytes: number | null;
+  screenshotPixels: VisualProofScreenshotPixelMetrics | null;
   collisionCircleHits: number | null;
   collisionCapsuleHits: number | null;
   grounding: VisualProofTeleportGroundingEvidence | null;
@@ -126,6 +148,7 @@ export interface VisualProofCliArgs {
   outDir: string;
   listGates: boolean;
   help: boolean;
+  menuTimeoutMs: number;
 }
 
 export const VISUAL_PROOF_SCHEMA_VERSION = 1;
@@ -168,6 +191,58 @@ export const SCOTT_BOWL_INTERIOR_VIEW: VisualProofCuratedViewTarget = {
   targetPlanV: 100,
   viewConcept: "field-level-south-to-open-north-bowl",
   requiredCues: ["natural-grass-field", "seating-rows-east-west", "open-north-end-hill", "video-board"],
+};
+
+export const SHANNON_PROOF_FRAME = {
+  ux: 0.919276329129353,
+  uz: 0.3936127928592533,
+  vx: 0.3936127928592533,
+  vz: -0.9192763291293533,
+} as const;
+
+export const SHANNON_ENTRANCE_CLOSE_VIEW: VisualProofCuratedViewTarget = {
+  frame: SHANNON_PROOF_FRAME,
+  playerPlanU: 8,
+  playerPlanV: 65,
+  targetPlanU: 0,
+  targetPlanV: 42.5,
+  viewConcept: "north-entry-portal-stairs-reading-room-glass",
+  requiredCues: [
+    "north-entry-portal",
+    "stairs-treads-rails",
+    "lower-windows",
+    "arched-reading-room-glass",
+    "brick-cream-relief",
+  ],
+  pixelExpectations: {
+    minimumWarmBrickShare: 0.22,
+    minimumCoolGlassShare: 0.045,
+    minimumPaleLowChromaShare: 0.024,
+    minimumLocalContrastMean: 0.025,
+    minimumEdgeDensity: 0.019,
+  },
+};
+
+export const SHANNON_SOUTH_ROOFLINE_VIEW: VisualProofCuratedViewTarget = {
+  frame: SHANNON_PROOF_FRAME,
+  playerPlanU: 0,
+  playerPlanV: -58,
+  targetPlanU: 0,
+  targetPlanV: -32,
+  viewConcept: "south-entrance-plinth-hillside-roofline",
+  requiredCues: [
+    "south-entrance-plinth",
+    "hillside-stairs-rails",
+    "rear-upper-windows",
+    "roofline-monitor",
+  ],
+  pixelExpectations: {
+    minimumWarmBrickShare: 0.115,
+    minimumCoolGlassShare: 0.021,
+    minimumPaleLowChromaShare: 0.13,
+    minimumLocalContrastMean: 0.063,
+    minimumEdgeDensity: 0.044,
+  },
 };
 
 export const VISUAL_PROOF_GATES: readonly VisualProofGateDefinition[] = [
@@ -244,6 +319,24 @@ export const VISUAL_PROOF_GATES: readonly VisualProofGateDefinition[] = [
     humanReview: "Confirm Shannon's architectural envelope and entry frontage are legible at walking scale.",
   },
   {
+    id: "shannon-entrance-close",
+    kind: "curated-view",
+    landmarkId: "shannon-library",
+    aimLandmarkId: null,
+    note: "Close north entry portal, stairs/treads/rails, lower windows, arched reading-room glass, brick/cream relief",
+    humanReview: "Confirm the close north-side composition visibly resolves the entry portal, stair treads and rails, lower windows, arched reading-room glass, and brick/cream relief.",
+    curatedView: SHANNON_ENTRANCE_CLOSE_VIEW,
+  },
+  {
+    id: "shannon-south-roofline",
+    kind: "curated-view",
+    landmarkId: "shannon-library",
+    aimLandmarkId: null,
+    note: "South entrance/plinth, hillside stairs/rails, rear upper windows, roofline/monitor",
+    humanReview: "Confirm the south-side composition visibly resolves the entrance and plinth, hillside stairs and rails, rear upper windows, and roofline monitor.",
+    curatedView: SHANNON_SOUTH_ROOFLINE_VIEW,
+  },
+  {
     id: "newcomb-plaza",
     kind: "landmark-arrival",
     landmarkId: "newcomb-hall",
@@ -307,9 +400,17 @@ export function parseVisualProofCliArgs(argv: readonly string[]): VisualProofCli
   const positional: string[] = [];
   let listGates = false;
   let help = false;
+  let menuTimeoutMs = 60000;
   for (const arg of argv) {
     if (arg === "--list-gates") listGates = true;
     else if (arg === "--help" || arg === "-h") help = true;
+    else if (arg.startsWith("--menu-timeout-ms=")) {
+      const parsed = Number(arg.slice("--menu-timeout-ms=".length));
+      if (!Number.isInteger(parsed) || parsed < 1000 || parsed > 120000) {
+        throw new Error("--menu-timeout-ms must be an integer between 1000 and 120000");
+      }
+      menuTimeoutMs = parsed;
+    }
     else if (arg.startsWith("--")) throw new Error(`Unknown visual proof option: ${arg}`);
     else positional.push(arg);
   }
@@ -318,15 +419,17 @@ export function parseVisualProofCliArgs(argv: readonly string[]): VisualProofCli
     outDir: positional[1] ?? ".artifacts/verify-uva/visual-proof-matrix",
     listGates,
     help,
+    menuTimeoutMs,
   };
 }
 
 export function visualProofUsage(): string {
   return [
-    "Usage: npm run visual:proof -- [--list-gates] [url] [outdir]",
+    "Usage: npm run visual:proof -- [--list-gates] [--menu-timeout-ms=60000] [url] [outdir]",
     "",
     "Captures the visual proof matrix and writes visual-proof-matrix.json plus visual-proof-exceptions.json.",
     "The positional url/outdir form remains supported for existing automation.",
+    "The finite menu timeout only bounds proof harness startup; missing menu controls still fail the run.",
     "",
     "Examples:",
     "  npm run visual:proof -- http://localhost:4444 .artifacts/verify-uva/visual-proof-matrix",
@@ -564,6 +667,74 @@ export function evaluateVisualProofGate(
     `>=${assertions.screenshotMinimumBytes}`,
     "bytes",
   ));
+
+  const pixelExpectations = gate.curatedView?.pixelExpectations;
+  if (pixelExpectations) {
+    const pixels = observation.screenshotPixels;
+    const pixelValues = pixels === null
+      ? []
+      : [
+        pixels.width,
+        pixels.height,
+        pixels.sampleCount,
+        pixels.warmBrickShare,
+        pixels.coolGlassShare,
+        pixels.paleLowChromaShare,
+        pixels.localContrastMean,
+        pixels.edgeDensity,
+        pixels.orangeShare,
+      ];
+    const unitIntervalValues = pixels === null
+      ? []
+      : [
+        pixels.warmBrickShare,
+        pixels.coolGlassShare,
+        pixels.paleLowChromaShare,
+        pixels.localContrastMean,
+        pixels.edgeDensity,
+        pixels.orangeShare,
+      ];
+    const pixelsUsable = pixels !== null &&
+      finiteNumbers(pixelValues) &&
+      Number.isInteger(pixels.width) &&
+      Number.isInteger(pixels.height) &&
+      Number.isInteger(pixels.sampleCount) &&
+      pixels.width > 0 &&
+      pixels.height > 0 &&
+      pixels.sampleCount > 0 &&
+      unitIntervalValues.every((value) => value >= 0 && value <= 1);
+    checks.push(check(
+      "pixel-metrics-present-finite",
+      pixelsUsable,
+      pixels === null
+        ? null
+        : `warm=${pixels.warmBrickShare};glass=${pixels.coolGlassShare};pale=${pixels.paleLowChromaShare};contrast=${pixels.localContrastMean};edges=${pixels.edgeDensity};orange=${pixels.orangeShare}`,
+      "finite unit-interval screenshot metrics",
+    ));
+
+    const metricChecks: Array<[
+      string,
+      keyof Pick<VisualProofScreenshotPixelMetrics, "warmBrickShare" | "coolGlassShare" | "paleLowChromaShare" | "localContrastMean" | "edgeDensity">,
+      number,
+      string,
+    ]> = [
+      ["pixel-warm-brick-share", "warmBrickShare", pixelExpectations.minimumWarmBrickShare, "share of warm brick/red pixels"],
+      ["pixel-cool-glass-share", "coolGlassShare", pixelExpectations.minimumCoolGlassShare, "share of cool glass pixels"],
+      ["pixel-pale-low-chroma-share", "paleLowChromaShare", pixelExpectations.minimumPaleLowChromaShare, "share of pale low-chroma/near-white pixels"],
+      ["pixel-local-contrast", "localContrastMean", pixelExpectations.minimumLocalContrastMean, "mean 8x8 block luminance range"],
+      ["pixel-edge-density", "edgeDensity", pixelExpectations.minimumEdgeDensity, "share of pixels with a strong local luminance gradient"],
+    ];
+    for (const [id, key, minimum, detail] of metricChecks) {
+      const actual = pixelsUsable ? pixels[key] : null;
+      checks.push(check(
+        id,
+        actual !== null && actual >= minimum,
+        actual === null ? null : roundMeasurement(actual),
+        `>=${minimum}`,
+        detail,
+      ));
+    }
+  }
 
   const playerFinite = observation.player !== null && finiteNumbers([
     observation.player.x,
