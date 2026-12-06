@@ -221,7 +221,7 @@ if (uvaInputColor.r < -0.5) {
   uvaGeometricOpeningOwner = mod(uvaWallMode, 2.0);
   uvaSuppressProceduralOpenings = step(2.0, uvaWallMode);
   uvaFacadeUv.y -= uvaWallMode * 1024.0;
-  float uvaMeta = -uvaInputColor.r - 1.0;
+  float uvaMeta = floor(-uvaInputColor.r - 0.5);
   uvaOpeningIndex = uvaMetaField(uvaMeta, 8.0);
   uvaMaterialIndex = uvaMetaField(uvaMeta, 8.0);
   uvaConfidenceIndex = uvaMetaField(uvaMeta, 4.0);
