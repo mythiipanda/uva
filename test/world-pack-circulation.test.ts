@@ -21,7 +21,7 @@ describe("world pack v7 circulation section", () => {
     expect(decoded.schemaVersion).toBe(3);
     expect(decoded.circulation).toEqual(source.circulation);
     expect(semanticCirculationHash(decoded.circulation!)).toBe(semanticCirculationHash(source.circulation!));
-    expect(semanticCirculationHash(decoded.circulation!)).toBe("f2e346e92f621397e5e54840d571b11ff9374765fdba68644b5bf4285cd34623");
+    expect(semanticCirculationHash(decoded.circulation!)).toBe("1cabb3e81daf9aa006d6de8ca0b112d44c83d19bfb2815970f70106fcdd4b264");
     expect(validateWorldCirculation(decoded.circulation!)).toEqual([]);
     expect(validateWorldSnapshot(decoded)).toEqual([]);
   });

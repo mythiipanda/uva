@@ -50,6 +50,7 @@ describe("circulation schema/compiler v2 Phase A foundation", () => {
       ["w19779492", 45, 195],
       ["w135994164", 45, 165],
       ["w259324940", 35, 75],
+      ["w341713427", 35, 105],
     ]);
     expect(new Set(circulation.assemblies.map((assembly) => assembly.roadLineId)).size).toBeLessThanOrEqual(CIRCULATION_PHASE_A_SOURCE_WAY_ALLOWLIST.length);
     for (const assembly of circulation.assemblies) {
@@ -61,6 +62,46 @@ describe("circulation schema/compiler v2 Phase A foundation", () => {
         expect(station.carriageway.intersectionContext).toBe(false);
       }
     }
+  });
+
+  it("admits the measured McCormick dormitory-edge midblock with exact residual rejections", async () => {
+    const circulation = (await fixture()).circulation!;
+    const assembly = circulation.assemblies.find((candidate) => candidate.id === "circ/w341713427/000035-000105")!;
+    expect(assembly).toBeDefined();
+    expect(assembly.status).toBe("constructible");
+    expect(assembly.admission?.sampleKeys).toEqual([
+      "w341713427/c00040000",
+      "w341713427/c00050000",
+      "w341713427/c00060000",
+      "w341713427/c00070000",
+      "w341713427/c00080000",
+      "w341713427/c00090000",
+      "w341713427/c00100000",
+    ]);
+    expect(assembly.crossings.map((crossing) => crossing.lineId)).toEqual(["w311357283"]);
+    expect(assembly.crossings[0]?.endpoints.map((endpoint) => [endpoint.curbRampObservation, endpoint.treatment])).toEqual([
+      ["supported", "geometric-lowered-or-flush-ramp"],
+      ["supported", "geometric-lowered-or-flush-ramp"],
+    ]);
+    expect(assembly.intersectionReturns).toEqual([]);
+    expect(assembly.insufficientReasons).toEqual(expect.arrayContaining([
+      "carriageway-checkpoint-fail",
+      "sidewalk-checkpoint-insufficient-evidence",
+      "curb-checkpoint-fail",
+      "vertical-profile-unmeasured",
+      "corner-radius-unmeasured",
+      "sidewalk-position-unvalidated",
+    ]));
+    expect(circulation.assemblies.some((candidate) => candidate.roadLineId === "w341713428")).toBe(false);
+    expect(circulation.rejectedCorridors.filter((corridor) => corridor.roadLineId === "w341713427").map((corridor) => [
+      corridor.id,
+      corridor.chainageStartMeters,
+      corridor.chainageEndMeters,
+      corridor.reasons,
+    ])).toEqual([
+      ["reject/w341713427/000000-000035", 0, 35, ["intersection-context"]],
+      ["reject/w341713427/000105-000185.019", 105, 185.019, ["intersection-context"]],
+    ]);
   });
 
   it("is deterministic across repeated compilation", async () => {
