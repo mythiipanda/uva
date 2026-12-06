@@ -2,15 +2,21 @@ import * as THREE from "three";
 import type { QualityLevel, Season } from "@/types/game";
 import type { Vec2, WorldSnapshot } from "@/types/world";
 import type { TerrainSampler } from "./terrain-sampler";
-import { AUTUMN_FOLIAGE, GRASS, GRASS_DARK, GRASS_DRY } from "../materials/palette";
+import { GRASS, GRASS_DARK, GRASS_DRY } from "../materials/palette";
 import { applyStylizedLighting } from "../render/materials";
 import { QUALITY_PROFILES } from "../render/quality";
 import { hashString, mulberry32, pointInPolygon, ringDistance, simplifyRing, valueNoise2 } from "./geo";
 import { axisCoords, lawnAxis, type LawnAxis } from "./lawn";
 import { polygonArea, samplePolygonUniform } from "./scatter";
 import { findLawnPanelLayout } from "./terrain";
-import { createGroundDetailLookup, type GroundDetailLookup } from "./ground-detail";
-import { treePlacement } from "./tree-evidence";
+import {
+  buildLeafLitterGeometry,
+  collectLeafLitterEntries,
+  createGroundDetailLookup,
+  fillLeafLitterInstances,
+  leafLitterColor,
+  type GroundDetailLookup,
+} from "./ground-detail";
 
 export interface GroundCoverStats {
   nearRegenerations: number;
@@ -52,7 +58,6 @@ export const NEAR_TURF_QUALITY_CONFIG: Record<QualityLevel, { radius: number; sp
   high: { radius: 10.2, spacing: 0.24, budget: 5200 },
 };
 
-const LEAF_TARGET = 720;
 const TURF_SURFACE_LIFT = 0.026;
 const COVER_DISTANCE_HYSTERESIS = 64;
 
@@ -111,26 +116,6 @@ export function buildTurfClumpGeometry(): THREE.BufferGeometry {
   return geometry;
 }
 
-function buildLeafGeometry(): THREE.BufferGeometry {
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute(
-    "position",
-    new THREE.Float32BufferAttribute(
-      [
-        0, 0, -0.105,
-        0.075, 0.012, 0,
-        0, 0.004, 0.12,
-        0, 0, -0.105,
-        0, 0.004, 0.12,
-        -0.075, 0.01, 0,
-      ],
-      3,
-    ),
-  );
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
 function isCoreGrassPosition(axis: ReturnType<typeof lawnAxis>, x: number, z: number): boolean {
   if (!axis) return Math.hypot(x, z) < 520;
   const c = axisCoords(axis, x, z);
@@ -158,26 +143,6 @@ function grassColor(season: Season, a: number, b: number, kind: TurfKind, out: T
   else out.setHSL(0.105 + a * 0.03, 0.15 + b * 0.06, 0.21 + a * 0.055);
 }
 
-function leafColor(season: Season, a: number, b: number, out: THREE.Color): void {
-  if (season === "winter") {
-    out.setHex(0x594330);
-    out.offsetHSL((b - 0.5) * 0.012, (a - 0.5) * 0.05, (a - 0.5) * 0.04);
-    return;
-  }
-  const base =
-    a < 0.1
-      ? AUTUMN_FOLIAGE.redMaple
-      : a < 0.3
-        ? AUTUMN_FOLIAGE.scarletOak
-        : a < 0.65
-          ? AUTUMN_FOLIAGE.russetOak
-          : a < 0.87
-            ? AUTUMN_FOLIAGE.amberMaple
-            : AUTUMN_FOLIAGE.goldHickory;
-  out.setHex(base);
-  out.offsetHSL((b - 0.5) * 0.018, (a - 0.5) * 0.08, (b - 0.5) * 0.05);
-}
-
 function writeInstanceColors(mesh: THREE.InstancedMesh, entries: readonly CoverEntry[], season: Season, leaf: boolean): void {
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i]!;
@@ -185,7 +150,7 @@ function writeInstanceColors(mesh: THREE.InstancedMesh, entries: readonly CoverE
     const a = rng();
     const b = rng();
     if (leaf) {
-      leafColor(season, a, b, scratchColor);
+      leafLitterColor(season, a, b, scratchColor);
     } else {
       grassColor(season, a, b, entry.kind, scratchColor);
       const wear = clamp01(entry.wear);
@@ -312,37 +277,6 @@ function collectGrassEntries(
         });
         if (entries.length >= STATIC_TURF_TARGET) return entries;
       }
-    }
-  }
-  return entries;
-}
-
-function collectLeafEntries(world: WorldSnapshot): CoverEntry[] {
-  const axis = lawnAxis(world);
-  const entries: CoverEntry[] = [];
-  for (const tree of world.points) {
-    if (tree.kind !== "tree") continue;
-    const placement = treePlacement(tree);
-    if (!isCoreGrassPosition(axis, placement.x, placement.z)) continue;
-    const rng = mulberry32(hashString(tree.id) ^ 0x51ab34f1);
-    const drops = 1 + Math.floor(rng() * 3);
-    for (let i = 0; i < drops; i += 1) {
-      const angle = rng() * Math.PI * 2;
-      const radius = 0.45 + Math.pow(rng(), 0.72) * 4.4;
-      entries.push({
-        x: placement.x + Math.cos(angle) * radius,
-        z: placement.z + Math.sin(angle) * radius,
-        seed: Math.floor(rng() * 0xffffffff),
-        scaleXZ: 0.7 + rng() * 0.85,
-        scaleY: 0.7 + rng() * 0.85,
-        yaw: rng() * Math.PI * 2,
-        kind: "grass",
-        edge: 0,
-        wear: 0,
-        mowing: 0,
-        ringScale: 1,
-      });
-      if (entries.length >= LEAF_TARGET) return entries;
     }
   }
   return entries;
@@ -507,7 +441,14 @@ export function buildGroundCover(world: WorldSnapshot, terrain?: TerrainSampler,
   const lawnAreaId = lawnLayout?.areaId ?? null;
 
   const grassEntries = prepareEntries(collectGrassEntries(world, detail, lawnAreaId, axis, lawnLayout));
-  const leafEntries = prepareEntries(collectLeafEntries(world));
+  const leafEntries = prepareEntries(collectLeafLitterEntries(world, detail).map((entry) => ({
+    ...entry,
+    kind: "grass" as const,
+    edge: 0,
+    wear: 0,
+    mowing: 0,
+    ringScale: 1,
+  })));
   const coverBounds = measureEntries([...grassEntries, ...leafEntries]);
 
   const turfGeometry = buildTurfClumpGeometry();
@@ -535,14 +476,14 @@ export function buildGroundCover(world: WorldSnapshot, terrain?: TerrainSampler,
   group.add(near);
   disposables.push(turfGeometry, turfMaterial);
 
-  const leafGeometry = buildLeafGeometry();
-  const leafMaterial = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
+  const leafGeometry = buildLeafLitterGeometry();
+  const leafMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   applyStylizedLighting(leafMaterial);
   const leaves = new THREE.InstancedMesh(leafGeometry, leafMaterial, Math.max(1, leafEntries.length));
   leaves.name = "fallen-leaves";
   leaves.count = leafEntries.length;
   leaves.receiveShadow = true;
-  fillInstances(leaves, leafEntries, 0.105, terrain);
+  fillLeafLitterInstances(leaves, leafEntries, terrain);
   writeInstanceColors(leaves, leafEntries, "summer", true);
   leaves.visible = false;
   group.add(leaves);

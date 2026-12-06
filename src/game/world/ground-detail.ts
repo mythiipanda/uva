@@ -1,16 +1,22 @@
-import type { Vec2, WorldArea, WorldLine, WorldPoint } from "@/types/world";
-import { GRASS_DRY, PATH_BLEND } from "../materials/palette";
+import * as THREE from "three";
+import type { Season } from "@/types/game";
+import type { Vec2, WorldArea, WorldLine, WorldPoint, WorldSnapshot } from "@/types/world";
+import { AUTUMN_FOLIAGE, GRASS_DRY, PATH_BLEND } from "../materials/palette";
 import { colorRGB } from "../render/merge";
 import {
   closestPointOnSegment,
   hashString,
   majorAxis,
+  mulberry32,
   pointInPolygon,
   ringDistance,
   simplifyPolyline,
   valueNoise2,
   type MajorAxis,
 } from "./geo";
+import { axisCoords, lawnAxis } from "./lawn";
+import type { TerrainSampler } from "./terrain-sampler";
+import { treePlacement } from "./tree-evidence";
 
 export interface GroundDetailBounds {
   minX: number;
@@ -596,4 +602,166 @@ export function createGroundDetailLookup(
       estimatedBytes,
     },
   };
+}
+
+export interface LeafLitterEntry {
+  x: number;
+  z: number;
+  seed: number;
+  scaleXZ: number;
+  scaleY: number;
+  yaw: number;
+}
+
+export const LEAF_LITTER_TARGET = 720;
+export const LEAF_LITTER_TRIANGLE_COUNT = 6;
+export const LEAF_LITTER_SURFACE_LIFT = 0.012;
+
+const LEAF_LITTER_SLOPE_SAMPLE_SPAN = 0.12;
+const leafLitterBrown = new THREE.Color(0x6a5132);
+const leafUp = new THREE.Vector3(0, 1, 0);
+const leafNormal = new THREE.Vector3();
+const leafPosition = new THREE.Vector3();
+const leafScale = new THREE.Vector3();
+const leafYawQuaternion = new THREE.Quaternion();
+const leafAlignQuaternion = new THREE.Quaternion();
+const leafQuaternion = new THREE.Quaternion();
+const leafMatrix = new THREE.Matrix4();
+
+function isCoreLeafPosition(axis: ReturnType<typeof lawnAxis>, x: number, z: number): boolean {
+  if (!axis) return Math.hypot(x, z) < 520;
+  const c = axisCoords(axis, x, z);
+  return c.t > -85 && c.t < axis.length + 145 && Math.abs(c.l) < 142;
+}
+
+export function buildLeafLitterGeometry(): THREE.BufferGeometry {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute(
+      [
+        0, 0.013, 0.003,
+        0, 0.003, -0.064,
+        -0.027, 0.004, -0.038,
+        -0.041, 0.006, 0.004,
+        0, 0.011, 0.072,
+        0.04, 0.005, 0.001,
+        0.027, 0.003, -0.036,
+      ],
+      3,
+    ),
+  );
+  geometry.setAttribute(
+    "color",
+    new THREE.Float32BufferAttribute(
+      [
+        1, 0.97, 0.9,
+        0.9, 0.86, 0.78,
+        0.86, 0.82, 0.75,
+        0.93, 0.88, 0.8,
+        0.97, 0.92, 0.83,
+        0.88, 0.84, 0.76,
+        0.84, 0.8, 0.73,
+      ],
+      3,
+    ),
+  );
+  geometry.setIndex([
+    0, 1, 2,
+    0, 2, 3,
+    0, 3, 4,
+    0, 4, 5,
+    0, 5, 6,
+    0, 6, 1,
+  ]);
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+export function leafLitterColor(season: Season, a: number, b: number, out: THREE.Color): void {
+  if (season === "winter") {
+    out.setHex(0x514031);
+    out.offsetHSL((b - 0.5) * 0.008, -0.04 + (a - 0.5) * 0.025, (a - 0.5) * 0.028);
+    return;
+  }
+  const base =
+    a < 0.1
+      ? AUTUMN_FOLIAGE.redMaple
+      : a < 0.3
+        ? AUTUMN_FOLIAGE.scarletOak
+        : a < 0.65
+          ? AUTUMN_FOLIAGE.russetOak
+          : a < 0.87
+            ? AUTUMN_FOLIAGE.amberMaple
+            : AUTUMN_FOLIAGE.goldHickory;
+  out.setHex(base);
+  out.lerp(leafLitterBrown, 0.42 + (b - 0.5) * 0.08);
+  out.offsetHSL((b - 0.5) * 0.008, -0.12, (a - 0.5) * 0.028 - 0.01);
+}
+
+export function collectLeafLitterEntries(world: WorldSnapshot, detail: GroundDetailLookup): LeafLitterEntry[] {
+  const axis = lawnAxis(world);
+  const entries: LeafLitterEntry[] = [];
+  for (const tree of world.points) {
+    if (tree.kind !== "tree") continue;
+    const placement = treePlacement(tree);
+    if (!isCoreLeafPosition(axis, placement.x, placement.z)) continue;
+    const rng = mulberry32(hashString(tree.id) ^ 0x51ab34f1);
+    const drops = 2 + Math.floor(rng() * 4);
+    for (let i = 0; i < drops; i += 1) {
+      const angle = rng() * Math.PI * 2;
+      const radius = 0.45 + Math.pow(rng(), 0.72) * 4.4;
+      const x = placement.x + Math.cos(angle) * radius;
+      const z = placement.z + Math.sin(angle) * radius;
+      const seed = Math.floor(rng() * 0xffffffff);
+      const scaleNoise = rng();
+      const heightNoise = rng();
+      const yaw = rng() * Math.PI * 2;
+      const ground = detail.samplePlacement(x, z);
+      if (ground.hardscape || ground.corridor > 0) continue;
+      const wearNoise = mulberry32(seed ^ 0x6d2b79f5)();
+      if (ground.wear > 0 && wearNoise < ground.wear * 0.55) continue;
+      entries.push({
+        x,
+        z,
+        seed,
+        scaleXZ: 0.54 + scaleNoise * 0.36,
+        scaleY: 0.75 + heightNoise * 0.5,
+        yaw,
+      });
+      if (entries.length >= LEAF_LITTER_TARGET) return entries;
+    }
+  }
+  return entries;
+}
+
+function sampleLeafSurfaceNormal(terrain: TerrainSampler | undefined, x: number, z: number, out: THREE.Vector3): void {
+  if (!terrain) {
+    out.copy(leafUp);
+    return;
+  }
+  const span = LEAF_LITTER_SLOPE_SAMPLE_SPAN;
+  const dx = (terrain.sampleHeight(x + span, z) - terrain.sampleHeight(x - span, z)) / (span * 2);
+  const dz = (terrain.sampleHeight(x, z + span) - terrain.sampleHeight(x, z - span)) / (span * 2);
+  out.set(-dx, 1, -dz).normalize();
+}
+
+export function fillLeafLitterInstances(mesh: THREE.InstancedMesh, entries: readonly LeafLitterEntry[], terrain?: TerrainSampler): void {
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    const groundY = terrain?.sampleHeight(entry.x, entry.z) ?? 0;
+    sampleLeafSurfaceNormal(terrain, entry.x, entry.z, leafNormal);
+    leafYawQuaternion.setFromAxisAngle(leafUp, entry.yaw);
+    leafAlignQuaternion.setFromUnitVectors(leafUp, leafNormal);
+    leafQuaternion.copy(leafAlignQuaternion).multiply(leafYawQuaternion);
+    leafPosition.set(entry.x, groundY + LEAF_LITTER_SURFACE_LIFT, entry.z);
+    const shape = mulberry32(entry.seed ^ 0x27d4eb2f);
+    const spreadX = 1.04 + shape() * 0.22;
+    const spreadZ = 1.02 + shape() * 0.26;
+    leafScale.set(entry.scaleXZ * spreadX, entry.scaleY, entry.scaleXZ * spreadZ);
+    leafMatrix.compose(leafPosition, leafQuaternion, leafScale);
+    mesh.setMatrixAt(i, leafMatrix);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
 }

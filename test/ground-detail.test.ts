@@ -1,8 +1,18 @@
 import { readFileSync } from "node:fs";
+import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { GRASS } from "../src/game/materials/palette";
 import { colorRGB } from "../src/game/render/merge";
-import { composeTurfDetailTint, createGroundDetailLookup } from "../src/game/world/ground-detail";
+import {
+  buildLeafLitterGeometry,
+  collectLeafLitterEntries,
+  composeTurfDetailTint,
+  createGroundDetailLookup,
+  fillLeafLitterInstances,
+  LEAF_LITTER_SURFACE_LIFT,
+  LEAF_LITTER_TRIANGLE_COUNT,
+  leafLitterColor,
+} from "../src/game/world/ground-detail";
 import type { WorldArea, WorldLine, WorldPoint, WorldSnapshot } from "../src/types/world";
 
 function syntheticTurfFixture(): { areas: WorldArea[]; lines: WorldLine[]; points: WorldPoint[] } {
@@ -111,5 +121,92 @@ describe("systemic ground detail", () => {
     expect(second).toEqual(first);
     expect(first.regionId).toBe("w339379987");
     expect(first.fine.every((channel) => channel > 0.88 && channel < 1.12)).toBe(true);
+  });
+});
+
+describe("autumn leaf litter detail", () => {
+  it("uses small curled multi-facet geometry instead of large flat paper cards", () => {
+    const geometry = buildLeafLitterGeometry();
+    const positions = geometry.getAttribute("position");
+    const colors = geometry.getAttribute("color");
+    const normals = geometry.getAttribute("normal");
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < positions.count; i += 1) {
+      minX = Math.min(minX, positions.getX(i));
+      maxX = Math.max(maxX, positions.getX(i));
+      minZ = Math.min(minZ, positions.getZ(i));
+      maxZ = Math.max(maxZ, positions.getZ(i));
+      minY = Math.min(minY, positions.getY(i));
+      maxY = Math.max(maxY, positions.getY(i));
+      expect(normals.getY(i)).toBeGreaterThan(0.45);
+    }
+    expect(geometry.getIndex()!.count / 3).toBe(LEAF_LITTER_TRIANGLE_COUNT);
+    expect(maxX - minX).toBeLessThan(0.09);
+    expect(maxZ - minZ).toBeLessThan(0.15);
+    expect(maxY - minY).toBeGreaterThan(0.006);
+    expect(maxY).toBeLessThan(0.02);
+    expect(colors.count).toBe(positions.count);
+    geometry.dispose();
+  });
+
+  it("keeps litter colors close to turf value while preserving muted autumn warmth", () => {
+    const color = new THREE.Color();
+    const hsl = { h: 0, s: 0, l: 0 };
+    const luminance: number[] = [];
+    for (const a of [0.05, 0.2, 0.45, 0.75, 0.95]) {
+      leafLitterColor("autumn", a, 0.5, color);
+      color.getHSL(hsl);
+      expect(hsl.h).toBeGreaterThan(0.015);
+      expect(hsl.h).toBeLessThan(0.1);
+      luminance.push(color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722);
+    }
+    expect(Math.max(...luminance)).toBeLessThan(0.24);
+    expect(Math.min(...luminance)).toBeGreaterThan(0.07);
+  });
+
+  it("excludes paths and hardscape deterministically in the production distribution", () => {
+    const world = JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
+    const detail = createGroundDetailLookup(world.areas, world.lines, world.points);
+    const entries = collectLeafLitterEntries(world, detail);
+    const repeat = collectLeafLitterEntries(world, detail);
+    expect(entries.length).toBeGreaterThan(250);
+    expect(repeat).toEqual(entries);
+    expect(entries.every((entry) => {
+      const placement = detail.samplePlacement(entry.x, entry.z);
+      return placement.corridor === 0 && !placement.hardscape;
+    })).toBe(true);
+    expect(Math.max(...entries.map((entry) => entry.scaleXZ))).toBeLessThanOrEqual(0.91);
+    expect(Math.min(...entries.map((entry) => entry.scaleXZ))).toBeGreaterThanOrEqual(0.54);
+  });
+
+  it("aligns instances parallel to sloped terrain rather than hovering as horizontal sheets", () => {
+    const gradient = { x: 0.22, z: -0.14 };
+    const sampler = {
+      terrain: undefined,
+      hasTerrain: true,
+      sampleHeight: (x: number, z: number) => gradient.x * x + gradient.z * z,
+      cellSizeAt: () => 1,
+    };
+    const geometry = buildLeafLitterGeometry();
+    const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshBasicMaterial(), 1);
+    const entry = { x: 4, z: -2, seed: 1234, scaleXZ: 0.8, scaleY: 1, yaw: 0.7 };
+    fillLeafLitterInstances(mesh, [entry], sampler);
+    const matrix = new THREE.Matrix4();
+    mesh.getMatrixAt(0, matrix);
+    const normal = new THREE.Vector3(-gradient.x, 1, -gradient.z).normalize();
+    const vertex = new THREE.Vector3();
+    const positions = geometry.getAttribute("position");
+    for (let i = 0; i < positions.count; i += 1) {
+      vertex.fromBufferAttribute(positions, i).applyMatrix4(matrix);
+      const centerPlane = vertex.clone().sub(new THREE.Vector3(entry.x, sampler.sampleHeight(entry.x, entry.z), entry.z)).dot(normal);
+      expect(Math.abs(centerPlane - LEAF_LITTER_SURFACE_LIFT)).toBeLessThan(0.018);
+    }
+    geometry.dispose();
+    mesh.dispose();
   });
 });
