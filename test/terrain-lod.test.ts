@@ -443,6 +443,31 @@ describe("terrain heightfield LOD", () => {
     materials.dispose();
   });
 
+  it("refines curved inner coarse seams at walking-scale tolerance", () => {
+    const world = innerSeamWorld();
+    const inner = world.terrain!.inner!;
+    inner.heights.fill(0);
+    const seamHeight = (gz: number): number => {
+      if (gz < 16 || gz > 32) return 0;
+      return Math.sin(((gz - 16) / 16) * Math.PI) * 0.24;
+    };
+    for (let gz = 0; gz < inner.rows; gz += 1) inner.heights[gz * inner.cols + 64] = seamHeight(gz);
+    const { materials, terrain } = buildFlatTerrain(world);
+    terrain.updateView(1000, 164);
+
+    const left = innerHeightfieldMeshes(terrain).find((mesh) => mesh.name === "terrain-inner-heightfield-0-0-lod8");
+    const right = innerHeightfieldMeshes(terrain).find((mesh) => mesh.name === "terrain-inner-heightfield-64-0-lod8");
+    expect(left).toBeDefined();
+    expect(right).toBeDefined();
+    expect(verticalEdgeProfile(left!, 168)).toEqual(verticalEdgeProfile(right!, 168));
+    expect(indexedVerticalEdgeSpans(left!, 168)).toEqual(indexedVerticalEdgeSpans(right!, 168));
+    for (let gz = 0; gz <= 64; gz += 1) {
+      const z = 100 + gz * 2;
+      expect(Math.abs(interpolatedVerticalEdgeHeight(left!, 168, z) - seamHeight(gz)), `inner edge error at ${z}`).toBeLessThanOrEqual(0.080001);
+    }
+    materials.dispose();
+  });
+
   it("uses coarse shared edges when adjacent tiles hold the same coarse LOD", () => {
     const world = flatWorld(65, 33);
     const { materials, terrain } = buildFlatTerrain(world);

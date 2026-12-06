@@ -231,6 +231,67 @@ describe("terrain-conforming hardscape geometry", () => {
     expectTerrainClearance(sinkTriangles(sink, sampler, lift), sampler);
   });
 
+  it("shades measured hardscape with inner-grid terrain normals instead of coarse outer relief", () => {
+    const world = emptyWorldSnapshot();
+    world.bounds = { minX: -30, minZ: -30, maxX: 30, maxZ: 30 };
+    const outerHeights = new Array<number>(25).fill(0);
+    const innerHeights: number[] = [];
+    for (let gz = 0; gz < 11; gz += 1) {
+      for (let gx = 0; gx < 11; gx += 1) {
+        innerHeights.push(0.24 * (-10 + gx * 2));
+      }
+    }
+    world.terrain = {
+      cellSize: 10,
+      originX: -10,
+      originZ: -10,
+      cols: 5,
+      rows: 5,
+      heights: outerHeights,
+      inner: {
+        cellSize: 2,
+        originX: -10,
+        originZ: -10,
+        cols: 11,
+        rows: 11,
+        heights: innerHeights,
+        blendMeters: 0,
+      },
+    };
+    world.lines.push({ id: "slope-path", points: [[0, -5], [0, 5]], kind: "path", width: 2.4 });
+
+    const materials = createWorldMaterials();
+    const chunks = new ChunkBuilder(128);
+    const terrain = buildTerrain(world, chunks, materials);
+    const built = chunks.build({ solid: materials.solid, water: materials.water, window: materials.window });
+    const sampler = createTerrainSampler(world.terrain);
+    const slopeNormals: number[] = [];
+    built.group.traverse((object) => {
+      if (!(object instanceof THREE.Mesh) || !object.name.endsWith("-solid")) return;
+      const position = object.geometry.getAttribute("position");
+      const normal = object.geometry.getAttribute("normal");
+      for (let i = 0; i < position.count; i += 1) {
+        const x = position.getX(i);
+        const z = position.getZ(i);
+        if (Math.abs(position.getY(i) - sampler.sampleHeight(x, z) - 0.078) < 0.0002) {
+          slopeNormals.push(normal.getX(i));
+        }
+      }
+    });
+
+    expect(slopeNormals.length).toBeGreaterThan(0);
+    expect(Math.min(...slopeNormals)).toBeLessThan(-0.18);
+    expect(Math.max(...slopeNormals)).toBeLessThan(0);
+
+    built.group.traverse((object) => {
+      if (object instanceof THREE.Mesh) object.geometry.dispose();
+    });
+    terrain.group.traverse((object) => {
+      if (object instanceof THREE.Mesh || object instanceof THREE.InstancedMesh) object.geometry.dispose();
+    });
+    materials.dispose();
+  });
+
   it("keeps terrain-conforming ribbon interiors above the measured surface", () => {
     const sampler = createTerrainSampler(measuredTerrain());
     const conformance = createTerrainConformance(sampler);

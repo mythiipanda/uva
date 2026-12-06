@@ -328,64 +328,124 @@ function createSmoothTerrainNormalSampler(terrain: TerrainSampler): (x: number, 
     };
   }
 
-  const { cellSize, originX, originZ, cols, rows, heights } = grid;
-  const stride = cols;
-  const nodeNormals = new Float32Array(cols * rows * 3);
-  const readHeight = createTerrainHeightReader(heights);
-  const heightAt = (gx: number, gz: number): number => readHeight(gz * stride + gx) ?? 0;
-  for (let gz = 0; gz < rows; gz += 1) {
-    for (let gx = 0; gx < cols; gx += 1) {
-      const west = heightAt(Math.max(0, gx - 1), gz);
-      const east = heightAt(Math.min(cols - 1, gx + 1), gz);
-      const north = heightAt(gx, Math.max(0, gz - 1));
-      const south = heightAt(gx, Math.min(rows - 1, gz + 1));
+  interface NormalLattice {
+    cellSize: number;
+    originX: number;
+    originZ: number;
+    cols: number;
+    rows: number;
+    heightAt(gx: number, gz: number): number;
+  }
+
+  const createLatticeSampler = (lattice: NormalLattice, precomputeNormals = false): ((x: number, z: number, out: [number, number, number]) => void) => {
+    const { cellSize, originX, originZ, cols, rows } = lattice;
+    const stride = cols;
+    const normalCache = new Map<number, readonly [number, number, number]>();
+    const precomputed = precomputeNormals ? new Float32Array(cols * rows * 3) : null;
+    const computeNormalAt = (gx: number, gz: number): readonly [number, number, number] => {
+      const west = lattice.heightAt(Math.max(0, gx - 1), gz);
+      const east = lattice.heightAt(Math.min(cols - 1, gx + 1), gz);
+      const north = lattice.heightAt(gx, Math.max(0, gz - 1));
+      const south = lattice.heightAt(gx, Math.min(rows - 1, gz + 1));
       const dhdx = (east - west) / (cellSize * (gx === 0 || gx === cols - 1 ? 1 : 2));
       const dhdz = (south - north) / (cellSize * (gz === 0 || gz === rows - 1 ? 1 : 2));
       const invLength = 1 / Math.hypot(dhdx, 1, dhdz);
-      const offset = (gz * stride + gx) * 3;
-      nodeNormals[offset] = -dhdx * invLength;
-      nodeNormals[offset + 1] = invLength;
-      nodeNormals[offset + 2] = -dhdz * invLength;
+      return [-dhdx * invLength, invLength, -dhdz * invLength] as const;
+    };
+    if (precomputed) {
+      for (let gz = 0; gz < rows; gz += 1) {
+        for (let gx = 0; gx < cols; gx += 1) {
+          const normal = computeNormalAt(gx, gz);
+          const offset = (gz * stride + gx) * 3;
+          precomputed[offset] = normal[0];
+          precomputed[offset + 1] = normal[1];
+          precomputed[offset + 2] = normal[2];
+        }
+      }
     }
-  }
+    const normalAt = (gx: number, gz: number): readonly [number, number, number] => {
+      const key = gz * stride + gx;
+      if (precomputed) {
+        const offset = key * 3;
+        return [precomputed[offset]!, precomputed[offset + 1]!, precomputed[offset + 2]!];
+      }
+      const cached = normalCache.get(key);
+      if (cached) return cached;
+      const normal = computeNormalAt(gx, gz);
+      normalCache.set(key, normal);
+      return normal;
+    };
 
+    const sampleCache = new Map<string, readonly [number, number, number]>();
+    return (x, z, out) => {
+      const sampleKey = `${Math.round(x * 10000)},${Math.round(z * 10000)}`;
+      const cachedSample = sampleCache.get(sampleKey);
+      if (cachedSample) {
+        out[0] = cachedSample[0];
+        out[1] = cachedSample[1];
+        out[2] = cachedSample[2];
+        return;
+      }
+      const fx = Math.min(Math.max((x - originX) / cellSize, 0), cols - 1);
+      const fz = Math.min(Math.max((z - originZ) / cellSize, 0), rows - 1);
+      const x0 = Math.min(Math.floor(fx), cols - 2);
+      const z0 = Math.min(Math.floor(fz), rows - 2);
+      const x1 = x0 + 1;
+      const z1 = z0 + 1;
+      const tx = fx - x0;
+      const tz = fz - z0;
+
+      let w00 = 0;
+      let w10: number;
+      let w01: number;
+      let w11 = 0;
+      if (tx + tz <= 1) {
+        w00 = 1 - tx - tz;
+        w10 = tx;
+        w01 = tz;
+      } else {
+        const u = 1 - tx;
+        const v = 1 - tz;
+        w11 = 1 - u - v;
+        w01 = u;
+        w10 = v;
+      }
+
+      const n00 = normalAt(x0, z0);
+      const n10 = normalAt(x1, z0);
+      const n01 = normalAt(x0, z1);
+      const n11 = normalAt(x1, z1);
+      const nx = n00[0] * w00 + n10[0] * w10 + n01[0] * w01 + n11[0] * w11;
+      const ny = n00[1] * w00 + n10[1] * w10 + n01[1] * w01 + n11[1] * w11;
+      const nz = n00[2] * w00 + n10[2] * w10 + n01[2] * w01 + n11[2] * w11;
+      const invLength = 1 / Math.max(1e-8, Math.hypot(nx, ny, nz));
+      const sampled = [nx * invLength, ny * invLength, nz * invLength] as const;
+      sampleCache.set(sampleKey, sampled);
+      out[0] = sampled[0];
+      out[1] = sampled[1];
+      out[2] = sampled[2];
+    };
+  };
+
+  const readOuterHeight = createTerrainHeightReader(grid.heights);
+  const sampleOuter = createLatticeSampler({
+    cellSize: grid.cellSize,
+    originX: grid.originX,
+    originZ: grid.originZ,
+    cols: grid.cols,
+    rows: grid.rows,
+    heightAt: (gx, gz) => readOuterHeight(gz * grid.cols + gx) ?? 0,
+  }, true);
+  const blendedInner = createBlendedInnerGrid(grid, grid.inner);
+  if (!blendedInner) return sampleOuter;
+  const sampleInner = createLatticeSampler(blendedInner);
+  const minX = blendedInner.originX;
+  const minZ = blendedInner.originZ;
+  const maxX = blendedInner.originX + (blendedInner.cols - 1) * blendedInner.cellSize;
+  const maxZ = blendedInner.originZ + (blendedInner.rows - 1) * blendedInner.cellSize;
   return (x, z, out) => {
-    const fx = Math.min(Math.max((x - originX) / cellSize, 0), cols - 1);
-    const fz = Math.min(Math.max((z - originZ) / cellSize, 0), rows - 1);
-    const x0 = Math.min(Math.floor(fx), cols - 2);
-    const z0 = Math.min(Math.floor(fz), rows - 2);
-    const x1 = x0 + 1;
-    const z1 = z0 + 1;
-    const tx = fx - x0;
-    const tz = fz - z0;
-    const i00 = (z0 * stride + x0) * 3;
-    const i10 = (z0 * stride + x1) * 3;
-    const i01 = (z1 * stride + x0) * 3;
-    const i11 = (z1 * stride + x1) * 3;
-
-    let w00 = 0;
-    let w10: number;
-    let w01: number;
-    let w11 = 0;
-    if (tx + tz <= 1) {
-      w00 = 1 - tx - tz;
-      w10 = tx;
-      w01 = tz;
-    } else {
-      const u = 1 - tx;
-      const v = 1 - tz;
-      w11 = 1 - u - v;
-      w01 = u;
-      w10 = v;
-    }
-
-    const nx = nodeNormals[i00]! * w00 + nodeNormals[i10]! * w10 + nodeNormals[i01]! * w01 + nodeNormals[i11]! * w11;
-    const ny = nodeNormals[i00 + 1]! * w00 + nodeNormals[i10 + 1]! * w10 + nodeNormals[i01 + 1]! * w01 + nodeNormals[i11 + 1]! * w11;
-    const nz = nodeNormals[i00 + 2]! * w00 + nodeNormals[i10 + 2]! * w10 + nodeNormals[i01 + 2]! * w01 + nodeNormals[i11 + 2]! * w11;
-    const invLength = 1 / Math.max(1e-8, Math.hypot(nx, ny, nz));
-    out[0] = nx * invLength;
-    out[1] = ny * invLength;
-    out[2] = nz * invLength;
+    if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) sampleInner(x, z, out);
+    else sampleOuter(x, z, out);
   };
 }
 
@@ -1581,7 +1641,11 @@ function axisValuesBetween(values: readonly number[], start: number, end: number
 
 const HEIGHTFIELD_SEAM_HEIGHT_TOLERANCE = 0.4;
 
-function adaptiveEdgePositions(basePositions: readonly number[], heightAtPosition: (position: number) => number): number[] {
+function heightfieldSeamHeightTolerance(cellSize: number): number {
+  return Math.min(HEIGHTFIELD_SEAM_HEIGHT_TOLERANCE, Math.max(0.08, cellSize * 0.04));
+}
+
+function adaptiveEdgePositions(basePositions: readonly number[], heightAtPosition: (position: number) => number, tolerance: number): number[] {
   if (basePositions.length <= 2) return [...basePositions];
   const heightCache = new Map<number, number>();
   const heightAt = (position: number): number => {
@@ -1610,7 +1674,7 @@ function adaptiveEdgePositions(basePositions: readonly number[], heightAtPositio
         worstPosition = position;
       }
     }
-    if (worstPosition < 0 || worstError <= HEIGHTFIELD_SEAM_HEIGHT_TOLERANCE) {
+    if (worstPosition < 0 || worstError <= tolerance) {
       out.push(end);
       return;
     }
@@ -1788,10 +1852,11 @@ function buildSampledGridTileGeometry(
   } else {
     const coarseXs = axisSamplePositions(widthCells, step);
     const coarseZs = axisSamplePositions(depthCells, step);
-    const northXs = adaptiveEdgePositions(axisSamplePositions(widthCells, Math.min(step, edgeSteps[0])), (gx) => heightAt(tx + gx, tz));
-    const eastZs = adaptiveEdgePositions(axisSamplePositions(depthCells, Math.min(step, edgeSteps[1])), (gz) => heightAt(tx + widthCells, tz + gz));
-    const southXs = adaptiveEdgePositions(axisSamplePositions(widthCells, Math.min(step, edgeSteps[2])), (gx) => heightAt(tx + gx, tz + depthCells));
-    const westZs = adaptiveEdgePositions(axisSamplePositions(depthCells, Math.min(step, edgeSteps[3])), (gz) => heightAt(tx, tz + gz));
+    const seamTolerance = heightfieldSeamHeightTolerance(grid.cellSize);
+    const northXs = adaptiveEdgePositions(axisSamplePositions(widthCells, Math.min(step, edgeSteps[0])), (gx) => heightAt(tx + gx, tz), seamTolerance);
+    const eastZs = adaptiveEdgePositions(axisSamplePositions(depthCells, Math.min(step, edgeSteps[1])), (gz) => heightAt(tx + widthCells, tz + gz), seamTolerance);
+    const southXs = adaptiveEdgePositions(axisSamplePositions(widthCells, Math.min(step, edgeSteps[2])), (gx) => heightAt(tx + gx, tz + depthCells), seamTolerance);
+    const westZs = adaptiveEdgePositions(axisSamplePositions(depthCells, Math.min(step, edgeSteps[3])), (gz) => heightAt(tx, tz + gz), seamTolerance);
     const lastCellX = coarseXs.length - 2;
     const lastCellZ = coarseZs.length - 2;
     for (let rz = 0; rz <= lastCellZ; rz += 1) {
