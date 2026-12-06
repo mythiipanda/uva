@@ -4,14 +4,19 @@ import path from "node:path";
 import { axisPoint, lawnAxis } from "../src/game/world/lawn.ts";
 import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
+import { createSink } from "../src/game/render/merge.ts";
 import {
+  circulationCurbCollisionRuns,
   circulationPointAtLateral,
+  circulationSurfacePatches,
   collectCirculationCrossSections,
+  projectToCirculationSlice,
   sampleCirculationProfile,
   sampleCirculationSurface,
 } from "../src/game/world/circulation-cross-section.ts";
+import { pushCirculationCrossSectionTo } from "../src/game/world/circulation-cross-section-render.ts";
 
-const [url, outDir, label = "after"] = process.argv.slice(2);
+const [url, outDir, label = "after", viewFilter = ""] = process.argv.slice(2);
 if (!url || !outDir) {
   console.error("usage: tsx scripts/proof-circulation-runtime-expansion.mjs <url> <out-dir> [label]");
   process.exit(2);
@@ -27,7 +32,7 @@ function yawToward(fromX, fromZ, toX, toZ) {
   return Math.atan2(-(toX - fromX), -(toZ - fromZ));
 }
 
-function lineFrameAt(lineId, fraction, lateralOffset = 0) {
+function lineChainageFrameAt(lineId, chainage, lateralOffset = 0) {
   const line = world.lines.find((candidate) => candidate.id === lineId);
   if (!line) throw new Error(`missing proof line ${lineId}`);
   const cumulative = [0];
@@ -38,7 +43,7 @@ function lineFrameAt(lineId, fraction, lateralOffset = 0) {
     length += Math.hypot(b[0] - a[0], b[1] - a[1]);
     cumulative.push(length);
   }
-  const station = Math.max(0, Math.min(length, fraction * length));
+  const station = Math.max(0, Math.min(length, chainage));
   let index = 0;
   while (index < cumulative.length - 2 && cumulative[index + 1] < station) index += 1;
   const a = line.points[index];
@@ -52,7 +57,69 @@ function lineFrameAt(lineId, fraction, lateralOffset = 0) {
   return {
     x: a[0] + (b[0] - a[0]) * t + nx * lateralOffset,
     z: a[1] + (b[1] - a[1]) * t + nz * lateralOffset,
+    tangent: [dx, dz],
+    leftNormal: [nx, nz],
+    length,
   };
+}
+
+function lineFrameAt(lineId, fraction, lateralOffset = 0) {
+  const line = world.lines.find((candidate) => candidate.id === lineId);
+  if (!line) throw new Error(`missing proof line ${lineId}`);
+  let length = 0;
+  for (let index = 0; index < line.points.length - 1; index += 1) {
+    length += Math.hypot(line.points[index + 1][0] - line.points[index][0], line.points[index + 1][1] - line.points[index][1]);
+  }
+  return lineChainageFrameAt(lineId, fraction * length, lateralOffset);
+}
+
+function createChainagePolyline(points) {
+  const clean = [];
+  for (const point of points) {
+    const last = clean[clean.length - 1];
+    if (!last || Math.hypot(point[0] - last[0], point[1] - last[1]) > 1e-7) clean.push([point[0], point[1]]);
+  }
+  const cumulative = [0];
+  let length = 0;
+  for (let index = 0; index < clean.length - 1; index += 1) {
+    const a = clean[index];
+    const b = clean[index + 1];
+    length += Math.hypot(b[0] - a[0], b[1] - a[1]);
+    cumulative.push(length);
+  }
+  return { points: clean, cumulative, length };
+}
+
+function fullAssemblyProofModel(roadLineId) {
+  const assembly = world.circulation?.assemblies.find((candidate) => candidate.roadLineId === roadLineId);
+  const line = world.lines.find((candidate) => candidate.id === roadLineId && candidate.kind === "road");
+  if (!assembly || !line) throw new Error(`missing compiled proof assembly ${roadLineId}`);
+  const template = world.circulation.templates.find((candidate) => candidate.id === "curb-gutter-authored-v1") ?? world.circulation.templates[0];
+  if (!template) throw new Error("missing circulation construction template");
+  return {
+    assembly,
+    activation: null,
+    activationId: `proof-full/${roadLineId}`,
+    template,
+    line,
+    startChainage: assembly.chainageStartMeters,
+    endChainage: assembly.chainageEndMeters,
+    centerline: createChainagePolyline(line.points),
+    stations: assembly.stations,
+    crossings: assembly.crossings,
+    ramps: [],
+  };
+}
+
+function sideLateral(profile, side, outward) {
+  return side === "left" ? profile.leftEdgeOffset + outward : -profile.rightEdgeOffset - outward;
+}
+
+function proofModelSidePoint(model, chainage, side, outward) {
+  const profile = sampleCirculationProfile(model, chainage);
+  const lateral = sideLateral(profile, side, outward);
+  const [x, z] = circulationPointAtLateral(profile, lateral);
+  return { x, z, chainage: profile.chainage, lateral, profile };
 }
 
 function lineViewDefinition(id, note, lineId, playerFraction, playerOffset, targetFraction, targetOffset, pitch, stabilityPair = false) {
@@ -87,13 +154,88 @@ function axisViewDefinition(id, note, playerT, playerL, targetT, targetL, pitch,
 }
 
 const exactView = (id, x, z, targetX, targetZ, pitch, note, stabilityPair = false) => ({ id, x, z, targetX, targetZ, pitch, note, stabilityPair });
-const views = [
+
+const newcombProofModel = fullAssemblyProofModel("w19779492");
+const newcombCrossing = newcombProofModel.assembly.crossings.find((crossing) => crossing.lineId === "w932009532");
+if (!newcombCrossing) throw new Error("missing Newcomb crossing w932009532");
+const newcombCrossingProfile = sampleCirculationProfile(newcombProofModel, newcombCrossing.roadChainageMeters);
+const newcombCrossingOutward = newcombCrossingProfile.curbTopWidth + Math.max(0.62, newcombCrossingProfile.rightSidewalkWidth * 0.58);
+const newcombCrossingPlayer = proofModelSidePoint(newcombProofModel, newcombCrossing.roadChainageMeters, "right", newcombCrossingOutward);
+const newcombCrossingLeftEndpoint = newcombCrossing.endpoints.find((endpoint) => endpoint.side === "left")?.position;
+if (!newcombCrossingLeftEndpoint) throw new Error("missing Newcomb crossing left endpoint");
+const newcombWideProfile = sampleCirculationProfile(newcombProofModel, 157.5);
+const newcombWidePlayer = proofModelSidePoint(newcombProofModel, 157.5, "left", newcombWideProfile.curbTopWidth + 0.95);
+const newcombEndSeamPlayer = lineChainageFrameAt("w19779492", 202, 4.45);
+
+const allViews = [
   exactView("mccormick-west-glancing", -391.5, 224.1, -428.3, 222.6, -0.10, "glancing-angle north/right sidewalk and measured carriageway shimmer check", true),
   exactView("mccormick-crossing-throat", -354.7, 216.7, -391.5, 224.1, -0.18, "w609634824 lowered-curb/crossing continuity"),
   exactView("mccormick-east-midblock", -304.5, 188.6, -331.7, 205.3, -0.16, "eastern midblock two-sided section"),
   exactView("mccormick-west-seam", -444.7, 221.9, -428.3, 222.6, -0.12, "chainage-45 legacy/measured seam", true),
   exactView("mccormick-east-seam", -275.0, 173.0, -304.5, 188.6, -0.14, "chainage-165 legacy/measured seam"),
+  exactView("newcomb-existing-slice-control", -262.132, -111.633, -230.5, -134.946, -0.22, "existing Newcomb 45-115 m regression control", true),
+  {
+    ...exactView(
+      "newcomb-crossing-ramp-control",
+      newcombCrossingPlayer.x,
+      newcombCrossingPlayer.z,
+      newcombCrossingLeftEndpoint[0],
+      newcombCrossingLeftEndpoint[1],
+      -0.20,
+      "w932009532 supported right ramp foreground and unsupported raised left endpoint",
+    ),
+    derived: {
+      method: "compiled-full-assembly-right-sidewalk-center",
+      chainageMeters: newcombCrossingPlayer.chainage,
+      lateralOffsetMeters: newcombCrossingPlayer.lateral,
+      outwardFromCarriagewayEdgeMeters: newcombCrossingOutward,
+      crossingLineId: "w932009532",
+      supportedEndpoint: "right",
+      unsupportedEndpoint: "left",
+    },
+  },
+  {
+    ...exactView(
+      "newcomb-expanded-wide-section",
+      newcombWidePlayer.x,
+      newcombWidePlayer.z,
+      -166.362,
+      -161.822,
+      -0.16,
+      "newly activated Newcomb 115-195 m widened measured section",
+      true,
+    ),
+    derived: {
+      method: "compiled-full-assembly-left-side-clearance",
+      chainageMeters: newcombWidePlayer.chainage,
+      centerlineReference: [-182.621, -154.1],
+      lateralOffsetMeters: newcombWidePlayer.lateral,
+      outwardFromCarriagewayEdgeMeters: newcombWideProfile.curbTopWidth + 0.95,
+      note: "right-side walking-scale position derived from the widened measured edge rather than spawning on the carriageway centerline",
+    },
+  },
+  {
+    ...exactView(
+      "newcomb-east-end-seam",
+      newcombEndSeamPlayer.x,
+      newcombEndSeamPlayer.z,
+      -166.362,
+      -161.822,
+      -0.14,
+      "chainage-195 measured/legacy end seam with no invented intersection continuation",
+      true,
+    ),
+    derived: {
+      method: "source-road-centerline-beyond-end-then-side-offset",
+      playerChainageMeters: 202,
+      seamChainageMeters: 195,
+      lateralOffsetMeters: 4.45,
+      endpointCenterlineReference: [-148.77, -170.15],
+    },
+  },
 ];
+const views = viewFilter ? allViews.filter((view) => view.id.includes(viewFilter)) : allViews;
+if (views.length === 0) throw new Error(`no proof views match ${viewFilter}`);
 
 async function analyzeScreenshotPixels(page, screenshot) {
   const base64 = screenshot.toString("base64");
@@ -270,7 +412,8 @@ page.on("console", (msg) => {
 });
 page.on("pageerror", (error) => pageErrors.push(error.message));
 
-await page.addInitScript(() => {
+const proofDiscoveredLandmarkIds = (world.landmarks ?? []).map((landmark) => landmark.id);
+await page.addInitScript((landmarkIds) => {
   window.localStorage.setItem("uva-simulator:interface", JSON.stringify({
     version: 2,
     state: {
@@ -289,11 +432,11 @@ await page.addInitScript(() => {
         pantsColor: "#232D4B",
         hat: "cap",
       },
-      discoveredLandmarks: [],
+      discoveredLandmarks: landmarkIds,
       foundMarks: [],
     },
   }));
-});
+}, proofDiscoveredLandmarkIds);
 
 const proofUrl = `${url}${url.includes("?") ? "&" : "?"}uvaProofHideLocalAvatar=1`;
 await page.goto(proofUrl, { waitUntil: "domcontentloaded" });
@@ -344,6 +487,50 @@ async function setPitch(targetPitch) {
   currentPitch = targetPitch;
 }
 
+const runtimeCirculationSlices = collectCirculationCrossSections(world);
+function circulationSurfaceAtPosition(x, z) {
+  for (const slice of runtimeCirculationSlices) {
+    const projected = projectToCirculationSlice(slice, x, z);
+    if (!projected) continue;
+    const sample = sampleCirculationSurface(slice, projected.chainage, projected.lateral);
+    if (sample) return sample;
+  }
+  return null;
+}
+
+function yawErrorDegrees(expected, actual) {
+  const degrees = Math.abs((expected - actual) * 180 / Math.PI) % 360;
+  return Math.min(degrees, 360 - degrees);
+}
+
+function circulationConstructionCosts() {
+  return runtimeCirculationSlices.map((slice) => {
+    const sink = createSink();
+    const renderCost = pushCirculationCrossSectionTo(slice, () => sink);
+    return {
+      activationId: slice.activationId,
+      assemblyId: slice.assembly.id,
+      chainageStartMeters: slice.startChainage,
+      chainageEndMeters: slice.endChainage,
+      measuredTriangles: renderCost.triangles,
+      constructionDrawCalls: renderCost.drawCalls,
+      constructionMeshObjects: 0,
+      collisionSurfacePatches: circulationSurfacePatches(slice).length,
+      collisionCurbSegments: circulationCurbCollisionRuns(slice).reduce((sum, run) => sum + Math.max(0, run.points.length - 1), 0),
+    };
+  });
+}
+
+function totalConstructionCost(costs) {
+  return {
+    measuredTriangles: costs.reduce((sum, cost) => sum + cost.measuredTriangles, 0),
+    constructionDrawCalls: costs.reduce((sum, cost) => sum + cost.constructionDrawCalls, 0),
+    constructionMeshObjects: costs.reduce((sum, cost) => sum + cost.constructionMeshObjects, 0),
+    collisionSurfacePatches: costs.reduce((sum, cost) => sum + cost.collisionSurfacePatches, 0),
+    collisionCurbSegments: costs.reduce((sum, cost) => sum + cost.collisionCurbSegments, 0),
+  };
+}
+
 const results = [];
 for (const [index, view] of views.entries()) {
   const terrainY = terrain.sampleHeight(view.x, view.z);
@@ -353,7 +540,7 @@ for (const [index, view] of views.entries()) {
     window.__UVA_PERF__?.teleport(x, z, nextYaw, nextGroundY);
   }, { x: view.x, z: view.z, yaw, groundY });
   await setPitch(view.pitch);
-  await page.waitForTimeout(900);
+  await page.waitForTimeout(4600);
   const filename = `${String(index + 1).padStart(2, "0")}-${label}-${view.id}.png`;
   const screenshot = await page.screenshot({ path: path.join(outDir, filename), timeout: 60000 });
   const screenshotStats = await stat(path.join(outDir, filename));
@@ -378,6 +565,24 @@ for (const [index, view] of views.entries()) {
   }));
   const circleHits = collision.resolveCircle(view.x, view.z, 0.62, groundY).map((hit) => hit.id);
   const capsuleHits = collision.resolveCapsule(view.x, view.z, 0.62, groundY + 0.03, groundY + 1.95).map((hit) => hit.id);
+  const circulationSurface = circulationSurfaceAtPosition(view.x, view.z);
+  const horizontalError = state.player ? Math.hypot(state.player.x - view.x, state.player.z - view.z) : Infinity;
+  const groundError = state.player ? Math.abs(state.player.y - groundY) : Infinity;
+  const viewYawErrorDegrees = state.player ? yawErrorDegrees(yaw, state.player.yaw) : Infinity;
+  const terrainGroundDelta = groundY - terrainY;
+  const measuredSurfaceExplainsDelta = circulationSurface !== null && Math.abs(terrainGroundDelta - circulationSurface.heightOffset) <= 0.05;
+  const hardscapeMinimum = view.id.includes("seam") ? 0.06 : 0.10;
+  const checks = {
+    teleportHorizontalOk: horizontalError <= 0.05,
+    groundingOk: groundError <= 0.05,
+    yawOk: viewYawErrorDegrees <= 0.25,
+    collisionOk: circleHits.length === 0 && capsuleHits.length === 0,
+    screenshotBytesOk: screenshotStats.size > 20 * 1024,
+    rendererOk: Boolean(state.renderer && state.renderer.calls > 0 && state.renderer.triangles > 0),
+    hardscapeShareOk: pixels.hardscapeShare >= hardscapeMinimum,
+    greenShareOk: pixels.greenShare <= 0.80,
+    terrainGroundDeltaOk: Math.abs(terrainGroundDelta) <= 0.10 || measuredSurfaceExplainsDelta,
+  };
   results.push({
     id: view.id,
     note: view.note,
@@ -393,6 +598,25 @@ for (const [index, view] of views.entries()) {
     pitch: view.pitch,
     targetX: view.targetX,
     targetZ: view.targetZ,
+    derived: view.derived,
+    horizontalError,
+    groundError,
+    yawErrorDegrees: viewYawErrorDegrees,
+    terrainGroundDelta,
+    circulationSurface: circulationSurface ? {
+      assemblyId: circulationSurface.assemblyId,
+      activationId: circulationSurface.activationId,
+      chainage: circulationSurface.chainage,
+      lateralOffset: circulationSurface.lateralOffset,
+      surfaceKind: circulationSurface.surfaceKind,
+      heightOffset: circulationSurface.heightOffset,
+      collisionClass: circulationSurface.collisionClass,
+      provenance: circulationSurface.provenance,
+    } : null,
+    measuredSurfaceExplainsDelta,
+    hardscapeMinimum,
+    checks,
+    viewOk: Object.values(checks).every(Boolean),
     collisionCircleHits: circleHits,
     collisionCapsuleHits: capsuleHits,
     collisionViolation: circleHits.length > 0 || capsuleHits.length > 0,
@@ -456,23 +680,211 @@ if (mccormickSlice) {
       Math.abs((heightSamples.leftCurbTop?.heightOffset ?? 0) - 0.243) < 0.002,
   });
 }
+
+const newcombSlice = collectCirculationCrossSections(world).find((slice) => slice.line.id === "w19779492");
+function newcombCurbProbe(slice, crossingLineId, chainage, side, expectOpen) {
+  const profile = sampleCirculationProfile(slice, chainage);
+  const lateral = side === "left"
+    ? profile.leftEdgeOffset + profile.curbTopWidth * 0.5
+    : -profile.rightEdgeOffset - profile.curbTopWidth * 0.5;
+  const [x, z] = circulationPointAtLateral(profile, lateral);
+  const baseY = terrain.sampleHeight(x, z);
+  const approachGroundY = baseY + 0.093;
+  const circleCurbHits = collision.resolveCircle(x, z, 0.42, approachGroundY).map((hit) => hit.id).filter((id) => id.includes("curb"));
+  const capsuleCurbHits = collision.resolveCapsule(x, z, 0.42, approachGroundY + 0.03, approachGroundY + 1.95).map((hit) => hit.id).filter((id) => id.includes("curb"));
+  const curbHits = [...new Set([...circleCurbHits, ...capsuleCurbHits])];
+  return {
+    id: `newcomb-${crossingLineId}-${side}-${expectOpen ? "supported-ramp" : "raised-or-unknown"}`,
+    crossingLineId,
+    side,
+    chainage,
+    x,
+    z,
+    expected: expectOpen ? "geometric-opening" : "full-height-curb-blocker",
+    approachGroundY,
+    walkableRaycastY: collision.raycastDown(x, z, baseY + 3),
+    circleCurbHits,
+    capsuleCurbHits,
+    curbHits,
+    pass: expectOpen ? curbHits.length === 0 : curbHits.length > 0,
+  };
+}
+
+if (newcombSlice) {
+  for (const args of [
+    ["w932009535", 54.656, "right", false],
+    ["w932009535", 54.656, "left", false],
+    ["w932009532", 109.254, "right", true],
+    ["w932009532", 109.254, "left", false],
+  ]) {
+    collisionProbes.push(newcombCurbProbe(newcombSlice, ...args));
+  }
+
+  const rampProfile = sampleCirculationProfile(newcombSlice, 109.254);
+  const paintProfile = sampleCirculationProfile(newcombSlice, 54.656);
+  const rightRampCurb = sampleCirculationSurface(newcombSlice, 109.254, -rampProfile.rightEdgeOffset - rampProfile.curbTopWidth * 0.5);
+  const leftRaisedCurb = sampleCirculationSurface(newcombSlice, 109.254, rampProfile.leftEdgeOffset + rampProfile.curbTopWidth * 0.5);
+  const paintRightCurb = sampleCirculationSurface(newcombSlice, 54.656, -paintProfile.rightEdgeOffset - paintProfile.curbTopWidth * 0.5);
+  const paintLeftCurb = sampleCirculationSurface(newcombSlice, 54.656, paintProfile.leftEdgeOffset + paintProfile.curbTopWidth * 0.5);
+  collisionProbes.push({
+    id: "newcomb-crossing-endpoint-height-treatment",
+    heights: {
+      w932009532RightSupportedRampCurb: rightRampCurb?.heightOffset ?? null,
+      w932009532LeftRaisedCurb: leftRaisedCurb?.heightOffset ?? null,
+      w932009535RightPaintOnlyCurb: paintRightCurb?.heightOffset ?? null,
+      w932009535LeftPaintOnlyCurb: paintLeftCurb?.heightOffset ?? null,
+    },
+    pass: (rightRampCurb?.heightOffset ?? 1) < 0.19 &&
+      Math.abs((leftRaisedCurb?.heightOffset ?? 0) - 0.243) < 0.002 &&
+      Math.abs((paintRightCurb?.heightOffset ?? 0) - 0.243) < 0.002 &&
+      Math.abs((paintLeftCurb?.heightOffset ?? 0) - 0.243) < 0.002,
+  });
+
+  const expandedProfile = sampleCirculationProfile(newcombSlice, 150);
+  const expandedCenter = sampleCirculationSurface(newcombSlice, 150, 0);
+  const endProfile = sampleCirculationProfile(newcombSlice, 195);
+  const beyondEnd = lineChainageFrameAt("w19779492", 196.6, 0);
+  const beyondProjection = projectToCirculationSlice(newcombSlice, beyondEnd.x, beyondEnd.z);
+  collisionProbes.push({
+    id: "newcomb-expanded-115-195-runtime-coverage",
+    chainage150: {
+      sampledChainage: expandedProfile.chainage,
+      carriagewayWidthMeters: expandedProfile.leftEdgeOffset + expandedProfile.rightEdgeOffset,
+      detailFactor: expandedProfile.detailFactor,
+      centerSurface: expandedCenter ? {
+        surfaceKind: expandedCenter.surfaceKind,
+        heightOffset: expandedCenter.heightOffset,
+        provenance: expandedCenter.provenance,
+      } : null,
+    },
+    chainage195: {
+      sampledChainage: endProfile.chainage,
+      detailFactor: endProfile.detailFactor,
+      leftEdgeOffset: endProfile.leftEdgeOffset,
+      rightEdgeOffset: endProfile.rightEdgeOffset,
+    },
+    beyondEnd: {
+      chainageMeters: 196.6,
+      x: beyondEnd.x,
+      z: beyondEnd.z,
+      measuredProjection: beyondProjection,
+    },
+    pass: Math.abs(newcombSlice.endChainage - 195) < 1e-6 &&
+      Math.abs(expandedProfile.chainage - 150) < 1e-6 &&
+      expandedProfile.detailFactor === 1 &&
+      expandedProfile.leftEdgeOffset + expandedProfile.rightEdgeOffset > 12 &&
+      expandedCenter?.surfaceKind === "carriageway" &&
+      Math.abs(expandedCenter.heightOffset - 0.093) < 0.002 &&
+      Math.abs(endProfile.chainage - 195) < 1e-6 &&
+      endProfile.detailFactor === 0 &&
+      beyondProjection === null,
+  });
+} else {
+  collisionProbes.push({
+    id: "newcomb-runtime-active",
+    pass: false,
+    reason: "Newcomb measured runtime slice unavailable",
+  });
+}
+
+const activeAssemblyIds = collectCirculationCrossSections(world).map((slice) => slice.activationId);
 collisionProbes.push({
   id: "rejection-interval-zero-curb-blockers",
-  pass: collectCirculationCrossSections(world).every((slice) => slice.activationId === "circ/w19779492/000045-000115" || slice.activationId === "circ/w135994164/000045-000165"),
-  activeAssemblies: collectCirculationCrossSections(world).map((slice) => slice.activationId),
+  pass: activeAssemblyIds.length === 2 &&
+    activeAssemblyIds.includes("circ/w19779492/000045-000195") &&
+    activeAssemblyIds.includes("circ/w135994164/000045-000165"),
+  activeAssemblies: activeAssemblyIds,
+  preservedInactiveAssemblies: (world.circulation?.assemblies ?? [])
+    .filter((assembly) => !collectCirculationCrossSections(world).some((slice) => slice.assembly.id === assembly.id))
+    .map((assembly) => assembly.id),
 });
 const proofStateOk = results.every((result) => result.proofCapture?.proofHideLocalAvatar === true && result.proofCapture?.localAvatarGroupVisible === false);
 const stabilityOk = results.every((result) => !result.stability || (result.stability.comparison.changedPixelShare <= 0.001 && result.stability.comparison.meanAbsChannelDifference <= 0.0005));
 const collisionProbesOk = collisionProbes.every((probe) => probe.pass);
+const viewGatesOk = results.every((result) => result.viewOk);
+const constructionCosts = circulationConstructionCosts();
+const constructionTotals = totalConstructionCost(constructionCosts);
+
+let beforeComparison = null;
+let comparisonGatesOk = true;
+if (label !== "before") {
+  try {
+    const beforeSummary = JSON.parse(await readFile(path.join(outDir, "before-circulation-runtime-expansion-proof.json"), "utf8"));
+    const beforeViews = new Map(beforeSummary.views.map((view) => [view.id, view]));
+    const viewComparisons = results.map((afterView) => {
+      const beforeView = beforeViews.get(afterView.id);
+      if (!beforeView) return { id: afterView.id, comparable: false, reason: "missing-before-view" };
+      const rendererTrianglesDelta = (afterView.renderer?.triangles ?? 0) - (beforeView.renderer?.triangles ?? 0);
+      const rendererCallsDelta = (afterView.renderer?.calls ?? 0) - (beforeView.renderer?.calls ?? 0);
+      const rendererGeometriesDelta = (afterView.renderer?.geometries ?? 0) - (beforeView.renderer?.geometries ?? 0);
+      const hardscapeShareDelta = afterView.pixels.hardscapeShare - beforeView.pixels.hardscapeShare;
+      const hardscapeRelativeDrop = beforeView.pixels.hardscapeShare > 0 ? Math.max(0, -hardscapeShareDelta) / beforeView.pixels.hardscapeShare : 0;
+      const localContrastRatio = beforeView.pixels.localContrastMean > 0 ? afterView.pixels.localContrastMean / beforeView.pixels.localContrastMean : null;
+      return {
+        id: afterView.id,
+        comparable: true,
+        beforeFile: beforeView.file,
+        afterFile: afterView.file,
+        rendererCallsBefore: beforeView.renderer?.calls ?? null,
+        rendererCallsAfter: afterView.renderer?.calls ?? null,
+        rendererCallsDelta,
+        rendererTrianglesBefore: beforeView.renderer?.triangles ?? null,
+        rendererTrianglesAfter: afterView.renderer?.triangles ?? null,
+        rendererTrianglesDelta,
+        rendererGeometriesBefore: beforeView.renderer?.geometries ?? null,
+        rendererGeometriesAfter: afterView.renderer?.geometries ?? null,
+        rendererGeometriesDelta,
+        screenshotBytesBefore: beforeView.bytes,
+        screenshotBytesAfter: afterView.bytes,
+        hardscapeShareBefore: beforeView.pixels.hardscapeShare,
+        hardscapeShareAfter: afterView.pixels.hardscapeShare,
+        hardscapeShareDelta,
+        hardscapeRelativeDrop,
+        localContrastBefore: beforeView.pixels.localContrastMean,
+        localContrastAfter: afterView.pixels.localContrastMean,
+        localContrastRatio,
+        greenShareBefore: beforeView.pixels.greenShare,
+        greenShareAfter: afterView.pixels.greenShare,
+      };
+    });
+    const beforeTotals = beforeSummary.constructionTotals ?? null;
+    beforeComparison = {
+      beforeLabel: beforeSummary.label,
+      beforeGeneratedAt: beforeSummary.generatedAt,
+      views: viewComparisons,
+      constructionTotalsBefore: beforeTotals,
+      constructionTotalsAfter: constructionTotals,
+      constructionTotalsDelta: beforeTotals ? {
+        measuredTriangles: constructionTotals.measuredTriangles - beforeTotals.measuredTriangles,
+        constructionDrawCalls: constructionTotals.constructionDrawCalls - beforeTotals.constructionDrawCalls,
+        constructionMeshObjects: (constructionTotals.constructionMeshObjects ?? 0) - (beforeTotals.constructionMeshObjects ?? 0),
+        collisionSurfacePatches: constructionTotals.collisionSurfacePatches - beforeTotals.collisionSurfacePatches,
+        collisionCurbSegments: constructionTotals.collisionCurbSegments - beforeTotals.collisionCurbSegments,
+      } : null,
+    };
+    comparisonGatesOk = viewComparisons.every((comparison) =>
+      comparison.comparable &&
+      comparison.hardscapeRelativeDrop <= 0.20 &&
+      (!comparison.id.includes("seam") || comparison.localContrastRatio === null || comparison.localContrastRatio <= 2),
+    );
+    beforeComparison.gates = {
+      hardscapeRetentionOk: viewComparisons.every((comparison) => comparison.comparable && comparison.hardscapeRelativeDrop <= 0.20),
+      seamLocalContrastOk: viewComparisons.every((comparison) => comparison.comparable && (!comparison.id.includes("seam") || comparison.localContrastRatio === null || comparison.localContrastRatio <= 2)),
+    };
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+}
 
 const summary = {
   schemaVersion: 1,
   label,
   generatedAt: new Date().toISOString(),
   url,
-  ok: consoleErrors.length === 0 && pageErrors.length === 0 && results.every((result) => !result.collisionViolation) && proofStateOk && stabilityOk && collisionProbesOk,
+  ok: consoleErrors.length === 0 && pageErrors.length === 0 && viewGatesOk && proofStateOk && stabilityOk && collisionProbesOk && comparisonGatesOk,
   totals: {
     views: results.length,
+    viewGateFailures: results.filter((result) => !result.viewOk).length,
     collisionViolations: results.filter((result) => result.collisionViolation).length,
     consoleErrors: consoleErrors.length,
     pageErrors: pageErrors.length,
@@ -480,7 +892,10 @@ const summary = {
     stabilityFailures: stabilityOk ? 0 : 1,
     collisionProbeFailures: collisionProbes.filter((probe) => !probe.pass).length,
   },
-  gates: { proofStateOk, stabilityOk, collisionProbesOk },
+  gates: { viewGatesOk, proofStateOk, stabilityOk, collisionProbesOk, comparisonGatesOk },
+  constructionCosts,
+  constructionTotals,
+  beforeComparison,
   collisionProbes,
   views: results,
   consoleErrors,

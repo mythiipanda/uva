@@ -5,7 +5,7 @@ export interface CirculationRuntimeActivation {
   roadLineId: string;
   chainageStartMeters: number;
   chainageEndMeters: number;
-  role: "legacy-v1-regression-control" | "first-measured-expansion";
+  role: "legacy-v1-regression-control" | "first-measured-expansion" | "measured-runtime-expansion";
   note: string;
 }
 
@@ -13,16 +13,17 @@ export interface CirculationRuntimeActivation {
  * Runtime activation is deliberately narrower than the compiled Phase A evidence payload.
  * Schema v2 carries admitted evidence intervals; this table is the production truth for
  * which of those intervals may become rendered/collidable construction. In particular,
- * Newcomb remains capped at the proven 45-115 m control and University Avenue is inactive.
+ * Newcomb now activates its complete admitted 45-195 m assembly, while University Avenue
+ * and w341713427 remain inactive compiled evidence.
  */
 export const CIRCULATION_RUNTIME_ACTIVATIONS: readonly CirculationRuntimeActivation[] = Object.freeze([
   {
-    id: "circ/w19779492/000045-000115",
+    id: "circ/w19779492/000045-000195",
     roadLineId: "w19779492",
     chainageStartMeters: 45,
-    chainageEndMeters: 115,
-    role: "legacy-v1-regression-control",
-    note: "Preserves the proven production v1 Newcomb activation interval inside the wider schema-v2 admitted assembly; 115-195 m remains compiled but inactive.",
+    chainageEndMeters: 195,
+    role: "measured-runtime-expansion",
+    note: "Activates the complete schema-v2 Newcomb assembly; the proven 45-115 m control remains covered by the same measured construction while 115-195 m uses only admitted evidence stations.",
   },
   {
     id: "circ/w135994164/000045-000165",

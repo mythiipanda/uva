@@ -1,12 +1,14 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { compilePinnedCirculationV2 } from "../scripts/lib/circulation-construction";
+import { compilePinnedCirculation, compilePinnedCirculationV2 } from "../scripts/lib/circulation-construction";
 import { createSink } from "../src/game/render/merge";
 import {
+  chainagePointAt,
   circulationCurbCollisionRuns,
   circulationPointAtLateral,
   circulationSurfacePatches,
   collectCirculationCrossSections,
+  projectToCirculationSlice,
   sampleCirculationProfile,
   sampleCirculationSurface,
 } from "../src/game/world/circulation-cross-section";
@@ -25,19 +27,80 @@ function mccormick(world: WorldSnapshot) {
   return slice!;
 }
 
+function newcomb(world: WorldSnapshot) {
+  const slice = collectCirculationCrossSections(world).find((candidate) => candidate.line.id === "w19779492");
+  expect(slice).toBeDefined();
+  return slice!;
+}
+
 describe("circulation runtime expansion activation", () => {
-  it("activates only Newcomb 45-115 as the regression control plus McCormick 45-165", async () => {
+  it("activates the full Newcomb 45-195 regression/expansion assembly plus McCormick 45-165 only", async () => {
     const world = await v2ProductionFixture();
     const slices = collectCirculationCrossSections(world);
     expect(slices.map((slice) => [slice.activationId, slice.assembly.id, slice.startChainage, slice.endChainage])).toEqual([
-      ["circ/w19779492/000045-000115", "circ/w19779492/000045-000195", 45, 115],
+      ["circ/w19779492/000045-000195", "circ/w19779492/000045-000195", 45, 195],
       ["circ/w135994164/000045-000165", "circ/w135994164/000045-000165", 45, 165],
     ]);
     expect(slices.some((slice) => slice.line.id === "w259324940")).toBe(false);
+    expect(slices.some((slice) => slice.line.id === "w341713427")).toBe(false);
     const newcomb = slices.find((slice) => slice.line.id === "w19779492")!;
-    expect(newcomb.stations.every((station) => station.chainageMeters <= 115)).toBe(true);
-    expect(newcomb.stations.some((station) => station.chainageMeters > 115)).toBe(false);
+    expect(newcomb.stations.some((station) => station.chainageMeters > 115)).toBe(true);
+    expect(newcomb.stations.at(-1)?.chainageMeters).toBe(195);
     expect(mccormick(world).crossings.map((crossing) => crossing.lineId)).toEqual(["w609634824"]);
+  });
+
+  it("preserves legacy v1 Newcomb evidence-station semantics inside the 45-115 m control", async () => {
+    const world = await v2ProductionFixture();
+    const slice = newcomb(world);
+    const legacy = await compilePinnedCirculation(process.cwd());
+    const legacyAssembly = legacy.assemblies[0]!;
+    for (const legacyStation of legacyAssembly.stations.filter((station) => station.stationKind === "evidence")) {
+      const profile = sampleCirculationProfile(slice, legacyStation.chainageMeters);
+      expect(profile.leftEdgeOffset, `left edge at ${legacyStation.chainageMeters}`).toBeCloseTo(legacyStation.carriageway.leftEdgeOffsetMeters.valueMeters, 5);
+      expect(profile.rightEdgeOffset, `right edge at ${legacyStation.chainageMeters}`).toBeCloseTo(legacyStation.carriageway.rightEdgeOffsetMeters.valueMeters, 5);
+      expect(Math.abs(profile.leftEdgeOffset + profile.rightEdgeOffset - legacyStation.carriageway.widthMeters.valueMeters)).toBeLessThanOrEqual(0.011);
+      expect(profile.rightSidewalkWidth).toBeCloseTo(legacyStation.sides.right?.sidewalk?.widthMeters?.valueMeters ?? 0, 5);
+      expect(profile.detailFactor).toBe(1);
+    }
+    expect(slice.crossings.map((crossing) => [crossing.lineId, crossing.roadChainageMeters])).toEqual(
+      legacyAssembly.crossings.map((crossing) => [crossing.lineId, crossing.roadChainageMeters]),
+    );
+  });
+
+  it("keeps Newcomb crossing curb openings evidence-asymmetric", async () => {
+    const slice = newcomb(await v2ProductionFixture());
+    expect(slice.ramps.filter((ramp) => ramp.crossingLineId === "w932009535")).toEqual([]);
+    expect(slice.ramps.filter((ramp) => ramp.crossingLineId === "w932009532").map((ramp) => ramp.side)).toEqual(["right"]);
+
+    const rampProfile = sampleCirculationProfile(slice, 109.254);
+    const rightRamp = sampleCirculationSurface(slice, 109.254, -rampProfile.rightEdgeOffset - rampProfile.curbTopWidth * 0.5)!;
+    const leftRaised = sampleCirculationSurface(slice, 109.254, rampProfile.leftEdgeOffset + rampProfile.curbTopWidth * 0.5)!;
+    expect(rightRamp.heightOffset).toBeLessThan(0.19);
+    expect(leftRaised.heightOffset).toBeCloseTo(0.243, 5);
+
+    const paintProfile = sampleCirculationProfile(slice, 54.656);
+    for (const lateral of [
+      -paintProfile.rightEdgeOffset - paintProfile.curbTopWidth * 0.5,
+      paintProfile.leftEdgeOffset + paintProfile.curbTopWidth * 0.5,
+    ]) {
+      expect(sampleCirculationSurface(slice, 54.656, lateral)?.heightOffset).toBeCloseTo(0.243, 5);
+    }
+  });
+
+  it("covers the wide 115-195 m section and stops measured construction at chainage 195", async () => {
+    const slice = newcomb(await v2ProductionFixture());
+    const wide = sampleCirculationProfile(slice, 150);
+    expect(wide.chainage).toBe(150);
+    expect(wide.detailFactor).toBe(1);
+    expect(wide.leftEdgeOffset + wide.rightEdgeOffset).toBeGreaterThan(12);
+    const center = sampleCirculationSurface(slice, 150, 0)!;
+    expect(center.surfaceKind).toBe("carriageway");
+    expect(center.heightOffset).toBeCloseTo(0.093, 5);
+
+    const end = sampleCirculationProfile(slice, 195);
+    expect(end.detailFactor).toBe(0);
+    const beyond = chainagePointAt(slice.centerline, 196.6).center;
+    expect(projectToCirculationSlice(slice, beyond[0], beyond[1])).toBeNull();
   });
 
   it("uses independent measured left/right widths and one typed surface sampler", async () => {
@@ -97,17 +160,31 @@ describe("circulation runtime expansion activation", () => {
     }
   });
 
-  it("stays inside first-activation geometry and collision cost budgets", async () => {
-    const slice = mccormick(await v2ProductionFixture());
-    const sink = createSink();
-    const renderCost = pushCirculationCrossSectionTo(slice, () => sink);
-    const patchCount = circulationSurfacePatches(slice).length;
-    const curbSegments = circulationCurbCollisionRuns(slice).reduce((sum, run) => sum + Math.max(0, run.points.length - 1), 0);
-    expect(renderCost.triangles).toBeGreaterThan(300);
-    expect(renderCost.triangles).toBeLessThanOrEqual(3000);
-    expect(renderCost.drawCalls).toBe(0);
-    expect(patchCount).toBeLessThanOrEqual(180);
-    expect(curbSegments).toBeLessThanOrEqual(260);
+  it("stays inside activation geometry and collision cost budgets", async () => {
+    const world = await v2ProductionFixture();
+    const measured = [newcomb(world), mccormick(world)].map((slice) => {
+      const sink = createSink();
+      const renderCost = pushCirculationCrossSectionTo(slice, () => sink);
+      return {
+        slice,
+        triangles: renderCost.triangles,
+        drawCalls: renderCost.drawCalls,
+        patches: circulationSurfacePatches(slice).length,
+        curbSegments: circulationCurbCollisionRuns(slice).reduce((sum, run) => sum + Math.max(0, run.points.length - 1), 0),
+      };
+    });
+    const mccormickCost = measured.find((cost) => cost.slice.line.id === "w135994164")!;
+    expect(mccormickCost.triangles).toBeGreaterThan(300);
+    expect(mccormickCost.triangles).toBeLessThanOrEqual(3000);
+    expect(mccormickCost.patches).toBeLessThanOrEqual(180);
+    expect(mccormickCost.curbSegments).toBeLessThanOrEqual(260);
+
+    const newcombCost = measured.find((cost) => cost.slice.line.id === "w19779492")!;
+    expect(newcombCost.triangles).toBeGreaterThan(800);
+    for (const cost of measured) expect(cost.drawCalls).toBe(0);
+    expect(measured.reduce((sum, cost) => sum + cost.triangles, 0)).toBeLessThanOrEqual(8000);
+    expect(measured.reduce((sum, cost) => sum + cost.patches, 0)).toBeLessThanOrEqual(450);
+    expect(measured.reduce((sum, cost) => sum + cost.curbSegments, 0)).toBeLessThanOrEqual(650);
   });
 
   it("opens both sides at the supported crossing while raised curbs remain away from it", async () => {

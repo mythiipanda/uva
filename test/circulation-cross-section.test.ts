@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { beforeAll, describe, expect, it } from "vitest";
-import { compilePinnedCirculation } from "../scripts/lib/circulation-construction";
+import { compilePinnedCirculationV2 } from "../scripts/lib/circulation-construction";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 import { createWorldMaterials } from "../src/game/render/materials";
 import { colorRGB, createSink } from "../src/game/render/merge";
@@ -36,7 +36,7 @@ async function circulationFixtureWorld(): Promise<WorldSnapshot> {
   const world = emptyWorldSnapshot();
   world.bounds = { minX: -340, minZ: -210, maxX: -100, maxZ: -50 };
   world.lines.push(...sourceLines());
-  world.circulation = await compilePinnedCirculation(process.cwd());
+  world.circulation = await compilePinnedCirculationV2(process.cwd());
   world.stats.lineCount = world.lines.length;
   return world;
 }
@@ -62,7 +62,7 @@ describe("circulation cross-section model", () => {
     world = await circulationFixtureWorld();
   });
 
-  it("uses the measured right-side cross-section while omitting the unsupported left sidewalk", () => {
+  it("uses measured sidewalks only where supported and omits unsupported left evidence honestly", () => {
     const slice = onlySlice(world);
     const profile = sampleCirculationProfile(slice, 60);
 
@@ -73,9 +73,15 @@ describe("circulation cross-section model", () => {
     expect(profile.outerLeftOffset - profile.leftEdgeOffset).toBeCloseTo(profile.curbTopWidth, 5);
     expect(profile.outerRightOffset).toBeCloseTo(profile.rightEdgeOffset + profile.curbTopWidth + profile.rightSidewalkWidth, 5);
 
-    for (const station of slice.assembly.stations) {
+    const geometricLeftStations = slice.assembly.stations.filter((station) => station.sides.left?.sidewalk?.widthMeters?.use === "geometry");
+    expect(geometricLeftStations.map((station) => station.chainageMeters)).toEqual([190, 195]);
+    for (const station of slice.assembly.stations.filter((station) => station.chainageMeters < 190)) {
       expect(station.sides.left?.sidewalk?.regularization).toBe("omitted-insufficient-evidence");
-      expect(station.sides.left?.sidewalk?.widthMeters).toBeUndefined();
+      expect(station.sides.left?.sidewalk?.widthMeters?.use).not.toBe("geometry");
+    }
+    for (const station of geometricLeftStations) {
+      expect(station.sides.left?.sidewalk?.regularization).toBe("curb-aligned-solver-constraint");
+      expect(station.sides.left?.sidewalk?.widthMeters?.valueMeters).toBeCloseTo(2.07, 2);
     }
   });
 
@@ -95,7 +101,7 @@ describe("circulation cross-section model", () => {
     expect(end.detailFactor).toBe(0);
   });
 
-  it("clips only the pinned replacement chainage out of the legacy road ribbon", () => {
+  it("clips only the active measured replacement chainage out of the legacy road ribbon", () => {
     const slice = onlySlice(world);
     const runs = clipPolylineOutsideChainage(slice.line.points, slice.startChainage, slice.endChainage);
     const lengthOf = (points: readonly (readonly [number, number])[]): number => {
@@ -108,7 +114,7 @@ describe("circulation cross-section model", () => {
 
     expect(runs).toHaveLength(2);
     expect(lengthOf(runs[0]!)).toBeCloseTo(45, 5);
-    expect(lengthOf(runs[1]!)).toBeCloseTo(107.711, 2);
+    expect(lengthOf(runs[1]!)).toBeCloseTo(27.711, 2);
   });
 
   it("keeps crossing widths diagnostic-or-styling-only and preserves mismatch diagnostics", () => {
@@ -131,7 +137,7 @@ describe("circulation cross-section model", () => {
         signedErrorMeters: 0.576,
       },
     ]);
-    expect(slice.assembly.diagnostics.sidewalkOverlapOrGapDiagnostics.join(" ")).toContain("Detailed left sidewalk construction is omitted");
+    expect(slice.assembly.diagnostics.sidewalkOverlapOrGapDiagnostics.join(" ")).toContain("not positionally validated");
     expect(circulationSurfacePatches(slice).every((patch) => !patch.id.includes("w932009"))).toBe(true);
   });
 });
@@ -152,8 +158,8 @@ describe("circulation cross-section rendering", () => {
 
     expect(firstCost).toEqual(secondCost);
     expect(first).toEqual(second);
-    expect(firstCost.triangles).toBeGreaterThan(250);
-    expect(firstCost.triangles).toBeLessThan(1100);
+    expect(firstCost.triangles).toBeGreaterThan(1200);
+    expect(firstCost.triangles).toBeLessThan(2600);
     expect(firstCost.drawCalls).toBe(0);
     expect(first.positions.every(Number.isFinite)).toBe(true);
     expect(colorPresent(first.colors, ROAD_EDGE)).toBe(true);
@@ -175,7 +181,7 @@ describe("circulation cross-section rendering", () => {
     const diagnostics = terrain.group.userData.circulationCrossSections as Array<Record<string, unknown>>;
 
     expect(diagnostics).toHaveLength(1);
-    expect(diagnostics[0]?.id).toBe("circ/w19779492/000045-000115");
+    expect(diagnostics[0]?.id).toBe("circ/w19779492/000045-000195");
     expect(diagnostics[0]?.crossingWidthChecks).toEqual(world.circulation?.assemblies[0]?.diagnostics.crossingWidthChecks);
     expect(diagnostics[0]?.sidewalkOverlapOrGapDiagnostics).toEqual(world.circulation?.assemblies[0]?.diagnostics.sidewalkOverlapOrGapDiagnostics);
     expect(diagnostics[0]?.insufficientReasons).toEqual(expect.arrayContaining(["vertical-profile-unmeasured", "sidewalk-position-unvalidated"]));
