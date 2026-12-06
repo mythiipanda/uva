@@ -29,7 +29,7 @@ import type { ChunkBuilder } from "./chunks";
 import { appendRingCrossings, ensureCCW, hashString, pointInPolygon, polygonCentroid, simplifyPolyline, simplifyRing, valueNoise2 } from "./geo";
 import {
   PLAZA_PAVING_JOINT_LIFT,
-  lineInCampusRouteContinuityBounds,
+  lineInCampusRouteContinuityCorridor,
   pathEdgeColor,
   pathSurfaceColor,
   pathSurfaceJointSpec,
@@ -567,7 +567,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   const measuredHardscapeLine = (line: WorldLine): boolean =>
     measuredCellCutoff > 0 && line.points.some((point) => terrain.cellSizeAt(point[0], point[1]) <= measuredCellCutoff);
   const campusRouteContinuityEnabled = options.campusRouteContinuity !== false;
-  const campusRouteLine = (line: WorldLine): boolean => campusRouteContinuityEnabled && lineInCampusRouteContinuityBounds(line);
+  const campusRouteLine = (line: WorldLine): boolean => campusRouteContinuityEnabled && lineInCampusRouteContinuityCorridor(line);
   const campusRouteArea = (area: WorldArea): boolean => campusRouteContinuityEnabled && ringInCampusRouteContinuityBounds(area.outline);
   const lawnPanels = axis ? findLawnPanelLayout(world, axis) : null;
   const plazaMasks = collectSurfaceMasks(world.areas, "plaza");

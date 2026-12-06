@@ -81,6 +81,81 @@ export function ringInCampusRouteContinuityBounds(outline: readonly Vec2[]): boo
   return outline.some((point) => pointInCampusRouteContinuityBounds(point[0], point[1]));
 }
 
+export interface CentralCornerHardscapeEvidenceSpec {
+  readonly id: string;
+  readonly role: "university-avenue-road" | "institutional-sidewalk" | "corner-sidewalk" | "corner-crossing" | "wertland-sidewalk" | "east-range-connector" | "intersection-fragment";
+  readonly admission: "admit" | "reject";
+  readonly reason: string;
+}
+
+export const CENTRAL_CORNER_HARDSCAPE_EVIDENCE: readonly CentralCornerHardscapeEvidenceSpec[] = Object.freeze([
+  { id: "w259324940", role: "university-avenue-road", admission: "admit", reason: "measured 9 m asphalt University Avenue chain segment anchoring the lower slope" },
+  { id: "w339389078", role: "university-avenue-road", admission: "admit", reason: "measured 6 m asphalt University Avenue chain segment through the commercial climb" },
+  { id: "w339392148", role: "university-avenue-road", admission: "admit", reason: "short measured University Avenue chain connector; admitted as continuity rather than intersection invention" },
+  { id: "w483689968", role: "university-avenue-road", admission: "admit", reason: "measured 9 m asphalt University Avenue segment at the Corner approach" },
+  { id: "w931894987", role: "institutional-sidewalk", admission: "admit", reason: "measured concrete Hospital/University edge sidewalk on the downhill walking corridor" },
+  { id: "w316170736", role: "institutional-sidewalk", admission: "admit", reason: "measured institutional sidewalk connecting the Hospital edge to the Corner forecourt" },
+  { id: "w911087681", role: "institutional-sidewalk", admission: "reject", reason: "measured concrete institutional sidewalk, but the 201 m line branches well beyond the bounded Central-to-Corner walk and whole-line admission would overextend detail" },
+  { id: "w910890015", role: "corner-sidewalk", admission: "admit", reason: "measured Corner sidewalk chain around the University Avenue threshold" },
+  { id: "w934340960", role: "corner-sidewalk", admission: "admit", reason: "measured University Avenue commercial-climb sidewalk" },
+  { id: "w934340961", role: "corner-crossing", admission: "admit", reason: "measured crossing line at the University Avenue/Elliewood branch; striping is limited to this existing crossing centerline" },
+  { id: "w910901590", role: "corner-sidewalk", admission: "admit", reason: "measured lower University Avenue sidewalk toward Elliewood" },
+  { id: "w934975384", role: "wertland-sidewalk", admission: "admit", reason: "measured Wertland side-street sidewalk anchoring the urban-threshold proof" },
+  { id: "w934979914", role: "wertland-sidewalk", admission: "admit", reason: "measured opposite Wertland sidewalk preserving side-street edge continuity" },
+  { id: "w344866075", role: "east-range-connector", admission: "admit", reason: "measured East Range footway connector closing the scholastic-to-institutional hardscape handoff" },
+  { id: "w934338499", role: "intersection-fragment", admission: "reject", reason: "2.968 m intersection fragment; admitting it would create patchwork detail without measured corner-radius or intersection evidence" },
+]);
+
+const CENTRAL_CORNER_ADMITTED_LINE_IDS = new Set(
+  CENTRAL_CORNER_HARDSCAPE_EVIDENCE.filter((spec) => spec.admission === "admit").map((spec) => spec.id),
+);
+
+export function lineInCentralCornerHardscapeCorridor(line: WorldLine): boolean {
+  return CENTRAL_CORNER_ADMITTED_LINE_IDS.has(line.id);
+}
+
+export function lineInCampusRouteContinuityCorridor(line: WorldLine): boolean {
+  return lineInCampusRouteContinuityBounds(line) || lineInCentralCornerHardscapeCorridor(line);
+}
+
+export function describeCentralCornerHardscapeAdmission(lines: readonly WorldLine[]): Record<string, unknown> {
+  const byId = new Map(lines.map((line) => [line.id, line]));
+  const decisions = CENTRAL_CORNER_HARDSCAPE_EVIDENCE.map((spec) => {
+    const line = byId.get(spec.id);
+    return {
+      id: spec.id,
+      role: spec.role,
+      admission: line && spec.admission === "admit" ? "admit" : "reject",
+      requestedAdmission: spec.admission,
+      present: line !== undefined,
+      kind: line?.kind ?? null,
+      feature: line?.circulation?.feature ?? null,
+      surface: line?.circulation?.surface ?? null,
+      widthMeters: line?.width ?? null,
+      reason: line ? spec.reason : `${spec.reason}; source line is absent from the runtime world snapshot`,
+    };
+  });
+  const explicitAdmittedLineIds = decisions.filter((decision) => decision.admission === "admit").map((decision) => decision.id).sort();
+  const outOfBoundsAdmittedLineIds = lines
+    .filter((line) => lineInCentralCornerHardscapeCorridor(line) && !lineInCampusRouteContinuityBounds(line))
+    .map((line) => line.id)
+    .sort();
+  return {
+    schemaVersion: 1,
+    strategy: "legacy-central-campus-bounds-plus-explicit-central-corner-line-evidence",
+    legacyBounds: CAMPUS_ROUTE_CONTINUITY_BOUNDS,
+    admittedLineIds: explicitAdmittedLineIds,
+    rejected: decisions.filter((decision) => decision.admission === "reject").map(({ id, role, requestedAdmission, present, reason }) => ({ id, role, requestedAdmission, present, reason })),
+    decisions,
+    expansionControl: {
+      outOfBoundsAdmittedLineIds,
+      everyOutOfBoundsAdmissionIsExplicit: outOfBoundsAdmittedLineIds.every((id) => CENTRAL_CORNER_ADMITTED_LINE_IDS.has(id)),
+      areaAdmission: "unchanged: campus-route area detail remains limited to the pre-existing central-campus bounds",
+      intersectionPolicy: "no invented corner radii, curb ramps, crossings, road narrowing, or intersection geometry",
+    },
+  };
+}
+
 export function pathSurfaceColor(line: WorldLine): number {
   switch (line.circulation?.surface) {
     case "asphalt":

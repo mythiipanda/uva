@@ -126,8 +126,8 @@ describe("hardscape scene cost", () => {
     console.info(`campus-route-continuity-scene-cost ${JSON.stringify({ baseline: withoutRoute, treatment: withRoute, delta })}`);
 
     expect(delta.triangles).toBeGreaterThan(0);
-    expect(delta.triangles).toBeLessThanOrEqual(52000);
-    expect(delta.bytes).toBeLessThanOrEqual(3650000);
+    expect(delta.triangles).toBeLessThanOrEqual(54000);
+    expect(delta.bytes).toBeLessThanOrEqual(3820000);
     expect(delta.objects).toBe(0);
     expect(delta.materials).toBe(0);
   }, 30_000);
