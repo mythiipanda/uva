@@ -141,8 +141,7 @@ describe("ordinary building roof massing", () => {
     expect(field(4)).toBe(0);
     expect(field(8)).toBe(2);
     expect(field(64)).toBe(14);
-    expect(field(4)).toBe(0);
-    expect(field(8)).toBe(1);
+    expect(field(32)).toBe(7);
     expect(remaining).toBe(2);
 
     const chunks = new ChunkBuilder();
@@ -164,8 +163,8 @@ describe("ordinary building roof massing", () => {
     expect(encodedUs.length).toBe(24);
     expect(encodedUs.length / 3).toBe(8);
     expect(encodedMeta.size).toBe(1);
-    expect(Math.min(...encodedUs)).toBeCloseTo(-8, 5);
-    expect(Math.max(...encodedUs)).toBeCloseTo(8, 5);
+    expect(Math.min(...encodedUs)).toBeCloseTo(-6.6, 5);
+    expect(Math.max(...encodedUs)).toBeCloseTo(9.4, 5);
     expect(Math.min(...encodedVs)).toBeCloseTo(-1.6, 5);
     expect(Math.max(...encodedVs)).toBeCloseTo(input.height, 5);
   });

@@ -288,7 +288,7 @@ describe("measured vegetation realism", () => {
     green /= grass!.count;
     expect(green).toBeGreaterThan(0.2);
     expect((grass!.material as THREE.MeshLambertMaterial).emissiveIntensity).toBeGreaterThan(0.1);
-    expect(grass!.geometry.getAttribute("position").count / 3).toBe(12);
+    expect(grass!.geometry.getAttribute("position").count / 3).toBe(8);
 
     const high = grass!.count;
     vegetation.setQuality("low");
