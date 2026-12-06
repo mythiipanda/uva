@@ -64,22 +64,50 @@ function nearEntries(world: WorldSnapshot, quality: "low" | "medium" | "high" = 
 }
 
 describe("procedural turf clump geometry", () => {
-  it("uses a reduced one-triangle tapered blade fan with dark bases and light tips", () => {
+  it("uses curved distributed blades with carpet-integrated normals and restrained cost", () => {
     const geometry = buildTurfClumpGeometry();
     const positions = geometry.getAttribute("position");
     const colors = geometry.getAttribute("color");
-    expect(positions.count / 3).toBe(TURF_CLUMP_TRIANGLE_COUNT);
-    expect(TURF_CLUMP_TRIANGLE_COUNT).toBeLessThan(12);
+    const normals = geometry.getAttribute("normal");
+    const index = geometry.getIndex();
+    expect(index).not.toBeNull();
+    expect(index!.count / 3).toBe(TURF_CLUMP_TRIANGLE_COUNT);
+    expect(TURF_CLUMP_TRIANGLE_COUNT).toBe(12);
+    expect(positions.count).toBe(20);
     let maxY = 0;
     let narrowestBase = Infinity;
-    for (let blade = 0; blade < TURF_CLUMP_TRIANGLE_COUNT; blade += 1) {
-      const offset = blade * 3;
+    let minRootX = Infinity;
+    let maxRootX = -Infinity;
+    let minRootZ = Infinity;
+    let maxRootZ = -Infinity;
+    for (let blade = 0; blade < 4; blade += 1) {
+      const offset = blade * 5;
       const baseWidth = Math.hypot(positions.getX(offset) - positions.getX(offset + 1), positions.getZ(offset) - positions.getZ(offset + 1));
       narrowestBase = Math.min(narrowestBase, baseWidth);
-      maxY = Math.max(maxY, positions.getY(offset + 2));
-      expect(colors.getY(offset)).toBeLessThan(colors.getY(offset + 2));
+      const rootX = (positions.getX(offset) + positions.getX(offset + 1)) / 2;
+      const rootZ = (positions.getZ(offset) + positions.getZ(offset + 1)) / 2;
+      const midX = (positions.getX(offset + 2) + positions.getX(offset + 3)) / 2;
+      const midZ = (positions.getZ(offset + 2) + positions.getZ(offset + 3)) / 2;
+      const tipX = positions.getX(offset + 4);
+      const tipZ = positions.getZ(offset + 4);
+      minRootX = Math.min(minRootX, rootX);
+      maxRootX = Math.max(maxRootX, rootX);
+      minRootZ = Math.min(minRootZ, rootZ);
+      maxRootZ = Math.max(maxRootZ, rootZ);
+      const midOffset = Math.hypot(midX - rootX, midZ - rootZ);
+      const tipOffset = Math.hypot(tipX - rootX, tipZ - rootZ);
+      expect(tipOffset).toBeGreaterThan(midOffset);
+      expect(colors.getY(offset)).toBeLessThan(colors.getY(offset + 4));
+    }
+    for (let vertex = 0; vertex < positions.count; vertex += 1) {
+      maxY = Math.max(maxY, positions.getY(vertex));
+      expect(normals.getX(vertex)).toBeCloseTo(0, 5);
+      expect(normals.getY(vertex)).toBeCloseTo(1, 5);
+      expect(normals.getZ(vertex)).toBeCloseTo(0, 5);
     }
     expect(narrowestBase).toBeLessThan(0.04);
+    expect(maxRootX - minRootX).toBeGreaterThan(0.08);
+    expect(maxRootZ - minRootZ).toBeGreaterThan(0.08);
     expect(maxY).toBeCloseTo(1, 5);
     geometry.dispose();
   });
@@ -89,15 +117,15 @@ describe("near-field turf generation", () => {
   it("meets the high-quality density, spacing, radius, and instance budget contract", () => {
     const entries = nearEntries(turfWorld());
     const config = NEAR_TURF_QUALITY_CONFIG.high;
-    expect(config.radius).toBeGreaterThanOrEqual(22);
-    expect(config.radius).toBeLessThanOrEqual(26);
-    expect(config.spacing).toBeGreaterThanOrEqual(0.8);
-    expect(config.spacing).toBeLessThanOrEqual(1.2);
-    expect(entries.length).toBeGreaterThan(1000);
+    expect(config.radius).toBeGreaterThanOrEqual(10);
+    expect(config.radius).toBeLessThanOrEqual(14);
+    expect(config.spacing).toBeGreaterThanOrEqual(0.32);
+    expect(config.spacing).toBeLessThanOrEqual(0.45);
+    expect(entries.length).toBeGreaterThan(1800);
     expect(entries.length).toBeLessThanOrEqual(config.budget);
     const area = Math.PI * config.radius * config.radius;
-    expect(entries.length / area).toBeGreaterThan(0.55);
-    expect(entries.length / area).toBeLessThan(1.15);
+    expect(entries.length / area).toBeGreaterThan(4.5);
+    expect(entries.length / area).toBeLessThan(8);
     expect(Math.max(...entries.map((entry) => Math.hypot(entry.x - 21, entry.z - 21)))).toBeLessThanOrEqual(config.radius + 0.01);
     const outer = entries.filter((entry) => Math.hypot(entry.x - 21, entry.z - 21) > config.radius * 0.9);
     expect(outer.length).toBeGreaterThan(0);
@@ -126,7 +154,7 @@ describe("near-field turf generation", () => {
 
   it("exacts excludes path corridors and overlapping hardscape while retaining edge density", () => {
     const world = turfWorld({ path: true, plaza: true });
-    const entries = nearEntries(world);
+    const entries = nearEntries(world, "high", 7, 21);
     expect(entries.length).toBeGreaterThan(500);
     expect(entries.some((entry) => Math.abs(entry.x) <= 2.01)).toBe(false);
     expect(entries.some((entry) => entry.x >= 10 && entry.x <= 24 && entry.z >= -10 && entry.z <= 10)).toBe(false);
@@ -183,7 +211,7 @@ describe("ground cover system regeneration and budget", () => {
     const triangles = (productionNear.count + productionStatic.count) * TURF_CLUMP_TRIANGLE_COUNT;
     expect(productionStatic.count).toBeLessThanOrEqual(STATIC_TURF_TARGET);
     expect(productionNear.count).toBeLessThanOrEqual(NEAR_TURF_QUALITY_CONFIG.high.budget);
-    expect(triangles).toBeLessThanOrEqual(30_000);
+    expect(triangles).toBeLessThanOrEqual(45_000);
     cover.dispose();
     productionCover.dispose();
   }, 20_000);

@@ -42,12 +42,12 @@ export interface CoverEntry {
 }
 
 export const STATIC_TURF_TARGET = 900;
-export const TURF_CLUMP_TRIANGLE_COUNT = 8;
+export const TURF_CLUMP_TRIANGLE_COUNT = 12;
 export const NEAR_TURF_CELL_SIZE = 2;
 export const NEAR_TURF_QUALITY_CONFIG: Record<QualityLevel, { radius: number; spacing: number; budget: number }> = {
-  low: { radius: 16, spacing: 1.15, budget: 650 },
-  medium: { radius: 20, spacing: 1.1, budget: 1050 },
-  high: { radius: 24, spacing: 1.05, budget: 1650 },
+  low: { radius: 9, spacing: 0.62, budget: 700 },
+  medium: { radius: 11, spacing: 0.48, budget: 1650 },
+  high: { radius: 12, spacing: 0.38, budget: 3000 },
 };
 
 const LEAF_TARGET = 720;
@@ -78,30 +78,45 @@ function gridRandom(ix: number, iz: number, salt: number): number {
 export function buildTurfClumpGeometry(): THREE.BufferGeometry {
   const positions: number[] = [];
   const colors: number[] = [];
-  for (let blade = 0; blade < TURF_CLUMP_TRIANGLE_COUNT; blade += 1) {
-    const angle = blade * 2.399963229728653 + (blade % 2 === 0 ? -0.08 : 0.13);
-    const rootRadius = 0.012 + (blade % 4) * 0.018;
-    const baseX = Math.cos(angle) * rootRadius;
-    const baseZ = Math.sin(angle) * rootRadius;
-    const leanAngle = angle + Math.sin(blade * 2.17) * 0.58;
-    const dx = Math.cos(leanAngle);
-    const dz = Math.sin(leanAngle);
+  const indices: number[] = [];
+  const blades = [
+    { rootX: 0, rootZ: 0, angle: 0.18, halfWidth: 0.016, midHalfWidth: 0.0115, height: 0.98, lean: 0.09, bend: 0.012 },
+    { rootX: 0.058, rootZ: -0.035, angle: 0.78, halfWidth: 0.0145, midHalfWidth: 0.0105, height: 0.88, lean: 0.125, bend: -0.014 },
+    { rootX: -0.066, rootZ: -0.042, angle: -0.52, halfWidth: 0.016, midHalfWidth: 0.011, height: 0.8, lean: 0.145, bend: 0.012 },
+    { rootX: 0.038, rootZ: 0.066, angle: 1.48, halfWidth: 0.018, midHalfWidth: 0.0125, height: 0.7, lean: 0.16, bend: -0.01 },
+  ];
+  for (let blade = 0; blade < blades.length; blade += 1) {
+    const spec = blades[blade]!;
+    const dx = Math.cos(spec.angle);
+    const dz = Math.sin(spec.angle);
     const px = -dz;
     const pz = dx;
-    const halfWidth = 0.011 + (blade % 3) * 0.0035;
-    const height = 0.78 + ((blade * 37) % 11) * 0.018;
-    const lean = 0.075 + ((blade * 19) % 7) * 0.018;
-    const tipX = baseX + dx * lean;
-    const tipZ = baseZ + dz * lean;
+    const midCenterX = spec.rootX + dx * spec.lean * 0.38 + px * spec.bend;
+    const midCenterZ = spec.rootZ + dz * spec.lean * 0.38 + pz * spec.bend;
+    const tipX = spec.rootX + dx * spec.lean + px * spec.bend * 1.7;
+    const tipZ = spec.rootZ + dz * spec.lean + pz * spec.bend * 1.7;
+    const midY = spec.height * 0.52;
+    const vertex = positions.length / 3;
     positions.push(
-      baseX - px * halfWidth, 0, baseZ - pz * halfWidth,
-      baseX + px * halfWidth, 0, baseZ + pz * halfWidth,
-      tipX, height, tipZ,
+      spec.rootX - px * spec.halfWidth, 0, spec.rootZ - pz * spec.halfWidth,
+      spec.rootX + px * spec.halfWidth, 0, spec.rootZ + pz * spec.halfWidth,
+      midCenterX - px * spec.midHalfWidth, midY, midCenterZ - pz * spec.midHalfWidth,
+      midCenterX + px * spec.midHalfWidth, midY, midCenterZ + pz * spec.midHalfWidth,
+      tipX, spec.height, tipZ,
     );
+    indices.push(
+      vertex, vertex + 1, vertex + 2,
+      vertex + 1, vertex + 3, vertex + 2,
+      vertex + 2, vertex + 3, vertex + 4,
+    );
+    const baseShade = 0.95 + (blade % 4) * 0.015;
+    const tipShade = 0.96 + ((blade * 7) % 5) * 0.014;
     colors.push(
-      0.42, 0.54, 0.34,
-      0.46, 0.58, 0.36,
-      1.04, 1.12, 0.82,
+      0.74 * baseShade, 0.82 * baseShade, 0.54 * baseShade,
+      0.77 * baseShade, 0.85 * baseShade, 0.56 * baseShade,
+      0.81 * tipShade, 0.91 * tipShade, 0.61 * tipShade,
+      0.83 * tipShade, 0.93 * tipShade, 0.62 * tipShade,
+      0.88 * tipShade, 0.99 * tipShade, 0.68 * tipShade,
     );
   }
   let maxHeight = 0;
@@ -110,9 +125,12 @@ export function buildTurfClumpGeometry(): THREE.BufferGeometry {
     for (let i = 1; i < positions.length; i += 3) positions[i] = positions[i]! / maxHeight;
   }
   const geometry = new THREE.BufferGeometry();
+  const normals: number[] = [];
+  for (let i = 0; i < positions.length / 3; i += 1) normals.push(0, 1, 0);
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
   geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-  geometry.computeVertexNormals();
+  geometry.setIndex(indices);
   geometry.computeBoundingSphere();
   return geometry;
 }
@@ -150,12 +168,16 @@ function turfKindFor(regionKind: "grass" | "sports" | null, regionId: string | n
 }
 
 function grassColor(season: Season, a: number, b: number, kind: TurfKind, out: THREE.Color): void {
+  if (kind === "lawn") {
+    if (season === "spring") out.setHSL(0.232 + a * 0.014, 0.3 + b * 0.045, 0.31 + a * 0.026);
+    else if (season === "summer") out.setHSL(0.238 + a * 0.012, 0.31 + b * 0.045, 0.3 + a * 0.024);
+    else if (season === "autumn") out.setHSL(0.228 + a * 0.012, 0.3 + b * 0.045, 0.285 + a * 0.022);
+    else out.setHSL(0.18 + a * 0.01, 0.22 + b * 0.035, 0.25 + a * 0.02);
+    return;
+  }
   if (season === "spring") out.setHSL(0.238 + a * 0.038, 0.4 + b * 0.1, 0.255 + a * 0.07);
   else if (season === "summer") out.setHSL(0.265 + a * 0.032, 0.36 + b * 0.1, 0.225 + a * 0.065);
-  else if (season === "autumn") {
-    if (kind === "lawn") out.setHSL(0.198 + a * 0.024, 0.28 + b * 0.075, 0.245 + a * 0.052);
-    else out.setHSL(0.172 + a * 0.034 - b * 0.018, 0.27 + b * 0.1, 0.24 + a * 0.06);
-  } else if (kind === "lawn") out.setHSL(0.15 + a * 0.024, 0.17 + b * 0.055, 0.215 + a * 0.045);
+  else if (season === "autumn") out.setHSL(0.172 + a * 0.034 - b * 0.018, 0.27 + b * 0.1, 0.24 + a * 0.06);
   else out.setHSL(0.105 + a * 0.03, 0.15 + b * 0.06, 0.21 + a * 0.055);
 }
 
@@ -267,7 +289,7 @@ function collectGrassEntries(world: WorldSnapshot, detail: GroundDetailLookup, l
           x,
           z,
           seed,
-          scaleXZ: (kind === "lawn" ? 0.92 : 1.0) + local() * (kind === "lawn" ? 0.32 : 0.44),
+          scaleXZ: (kind === "lawn" ? 0.78 : 0.88) + local() * (kind === "lawn" ? 0.2 : 0.3),
           scaleY: heightForKind(kind, local()),
           yaw: kind === "lawn" && axis ? axisYaw(axis) + (local() - 0.5) * 0.36 : local() * Math.PI * 2,
           kind,
@@ -344,27 +366,25 @@ export function generateNearTurfEntries(options: NearTurfGenerationOptions): Cov
       const rng = mulberry32(seed);
       const selectNoise = rng();
       const clumpNoise = valueNoise2(x * 0.19 + 4.8, z * 0.19 - 2.1);
-      const baseKeep = kind === "lawn" ? 0.94 : kind === "sports" ? 0.88 : 0.84;
-      const edgeBoost = placement.edge * (kind === "lawn" ? 0.05 : 0.12);
-      const clumpAdjustment = kind === "lawn" ? (clumpNoise - 0.5) * 0.035 : (clumpNoise - 0.5) * 0.14;
-      const wearPenalty = placement.wear * (kind === "lawn" ? 0.3 : 0.42);
+      const baseKeep = kind === "lawn" ? 0.97 : kind === "sports" ? 0.9 : 0.86;
+      const edgeBoost = placement.edge * (kind === "lawn" ? 0.04 : 0.1);
+      const clumpAdjustment = kind === "lawn" ? (clumpNoise - 0.5) * 0.025 : (clumpNoise - 0.5) * 0.12;
+      const wearPenalty = placement.wear * (kind === "lawn" ? 0.34 : 0.42);
       if (selectNoise > clamp01(baseKeep + edgeBoost + clumpAdjustment - wearPenalty)) continue;
       const scaleNoise = rng();
       const heightNoise = rng();
       const yawNoise = rng();
-      const yaw = kind === "lawn" && options.axis
-        ? axisYaw(options.axis) + (yawNoise - 0.5) * 0.3
-        : yawNoise * Math.PI * 2;
+      const yaw = kind === "lawn" && options.axis ? axisYaw(options.axis) + (yawNoise - 0.5) * 0.36 : yawNoise * Math.PI * 2;
       entries.push({
         x,
         z,
         seed,
-        scaleXZ: (kind === "lawn" ? 0.9 : 1.0) + scaleNoise * (kind === "lawn" ? 0.34 : 0.48),
+        scaleXZ: (kind === "lawn" ? 0.78 : 0.88) + scaleNoise * (kind === "lawn" ? 0.2 : 0.3),
         scaleY: heightForKind(kind, heightNoise),
         yaw,
         kind,
         edge: placement.edge,
-        ringScale: 1 - smoothstep(config.radius * 0.76, config.radius, distance) * 0.78,
+        ringScale: 1 - smoothstep(config.radius * 0.76, config.radius, distance) * 0.55,
       });
     }
   }
@@ -382,7 +402,10 @@ function fillInstances(mesh: THREE.InstancedMesh, entries: readonly CoverEntry[]
     scratchQuat.setFromEuler(scratchEuler);
     scratchPos.set(entry.x, y + (terrain?.sampleHeight(entry.x, entry.z) ?? 0), entry.z);
     const widthScale = entry.scaleXZ * entry.ringScale;
-    scratchScale.set(widthScale, entry.scaleY * entry.ringScale, widthScale);
+    const shape = mulberry32(entry.seed ^ 0x27d4eb2f);
+    const spreadX = 0.94 + shape() * 0.14;
+    const spreadZ = 0.98 + shape() * 0.18;
+    scratchScale.set(widthScale * spreadX, entry.scaleY * entry.ringScale, widthScale * spreadZ);
     scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
     mesh.setMatrixAt(i, scratchMatrix);
   }
@@ -429,7 +452,7 @@ export function buildGroundCover(world: WorldSnapshot, terrain?: TerrainSampler,
 
   const turfGeometry = buildTurfClumpGeometry();
   const turfMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, emissive: 0x101a08, emissiveIntensity: 0.13 });
-  applyStylizedLighting(turfMaterial);
+  applyStylizedLighting(turfMaterial, "none");
   const grass = new THREE.InstancedMesh(turfGeometry, turfMaterial, Math.max(1, grassEntries.length));
   grass.name = "grass-tufts";
   grass.count = grassEntries.length;
