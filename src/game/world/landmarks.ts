@@ -38,6 +38,7 @@ import { buildKerchofHallLandmark } from "./landmarks/kerchof-hall";
 import { buildNauHallLandmark } from "./landmarks/nau-hall";
 import { buildGilmerHallLandmark } from "./landmarks/gilmer-hall";
 import { buildMcCormickGeorgianDormCohortLandmark } from "./landmarks/mccormick-georgian-dorms";
+import { buildSouthlawnSequenceLandmark } from "./landmarks/southlawn-sequence";
 import { MCCORMICK_GEORGIAN_DORM_BUILDING_IDS } from "./mccormick-georgian-dorm";
 import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
 
@@ -373,6 +374,7 @@ export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials, 
     buildMcCormickGeorgianDormCohortLandmark(group, mccormickCohort, materials, terrain);
   }
 
+  buildSouthlawnSequenceLandmark(group, world, materials, terrain);
   buildEngineeringWayLandmarks(group, world, materials, terrain);
   buildAldermanRoadDistrictLandmark(group, world, materials, terrain);
   buildCommercePrecinctLandmark(group, world, materials, terrain);
