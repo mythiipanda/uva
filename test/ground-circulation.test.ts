@@ -5,10 +5,12 @@ import { CONCRETE, CONSTRUCTION, GRASS_DARK, PATH_BLEND, PATH_EDGE, SPORTS } fro
 import { colorRGB, createSink } from "../src/game/render/merge";
 import { ChunkBuilder } from "../src/game/world/chunks";
 import {
+  CONCRETE_EDGE_Y,
   CROSSING_PLATE_Y,
   CROSSING_STRIPE_Y,
   CROSSWALK_PAINT,
   PATH_SURFACE_JOINT_Y,
+  ROAD_GUTTER_DROP,
   PAVER_LAWN_TRANSITION,
   PAVER_SURFACE,
   PLAZA_PAVING_JOINT,
@@ -477,6 +479,44 @@ describe("ground cover realism", () => {
     const vertices = solidVertices(ground.built.group);
     expect(verticesAtY(vertices, 0.024)).toHaveLength(0);
     expect(vertices.filter((vertex) => Math.abs(vertex.y) < 0.0002 && Math.abs(vertex.x) < 29 && vertex.z < -21 && vertex.z > -279).length).toBeGreaterThan(300);
+    ground.dispose();
+  });
+
+  it("extends conservative concrete, asphalt, crossing, and plaza continuity inside the measured campus-route envelope", () => {
+    const world = baseWorld();
+    world.lines.push(
+      { id: "route-sidewalk", points: [[-210, 400], [-170, 400]], kind: "path", width: 2.2, circulation: { feature: "sidewalk", surface: "concrete" } },
+      { id: "route-road", points: [[-140, 402], [-100, 402]], kind: "road", width: 9, circulation: { feature: "road", surface: "asphalt" } },
+      { id: "route-crossing", points: [[-218, 120], [-207, 130]], kind: "path", width: 3, circulation: { feature: "crossing", surface: "asphalt" } },
+    );
+    world.areas.push({ id: "route-plaza", outline: [[-90, 380], [-70, 380], [-70, 400], [-90, 400]], kind: "plaza" });
+    const ground = buildGround(world);
+    const vertices = solidVertices(ground.built.group);
+
+    expect(verticesAtY(vertices, CONCRETE_EDGE_Y).length).toBeGreaterThan(0);
+    expect(verticesAtY(vertices, PATH_SURFACE_JOINT_Y).length).toBeGreaterThan(0);
+    expect(verticesAtY(vertices, 0.093 - ROAD_GUTTER_DROP).length).toBeGreaterThan(0);
+    expect(verticesAtY(vertices, CROSSING_STRIPE_Y).length).toBeGreaterThan(0);
+    expect(vertices.some((vertex) => colorClose(vertex, PLAZA_PAVING_JOINT))).toBe(true);
+    ground.dispose();
+  });
+
+  it("keeps route continuity detail bounded outside the measured campus-route envelope", () => {
+    const world = baseWorld();
+    world.lines.push(
+      { id: "outer-sidewalk", points: [[60, 400], [100, 400]], kind: "path", width: 2.2, circulation: { feature: "sidewalk", surface: "concrete" } },
+      { id: "outer-road", points: [[60, 402], [100, 402]], kind: "road", width: 9, circulation: { feature: "road", surface: "asphalt" } },
+      { id: "outer-crossing", points: [[60, 120], [70, 130]], kind: "path", width: 3, circulation: { feature: "crossing", surface: "asphalt" } },
+    );
+    world.areas.push({ id: "outer-plaza", outline: [[60, 380], [80, 380], [80, 400], [60, 400]], kind: "plaza" });
+    const ground = buildGround(world);
+    const vertices = solidVertices(ground.built.group);
+
+    expect(verticesAtY(vertices, CONCRETE_EDGE_Y)).toHaveLength(0);
+    expect(verticesAtY(vertices, PATH_SURFACE_JOINT_Y)).toHaveLength(0);
+    expect(verticesAtY(vertices, 0.093 - ROAD_GUTTER_DROP)).toHaveLength(0);
+    expect(verticesAtY(vertices, CROSSING_STRIPE_Y)).toHaveLength(0);
+    expect(vertices.some((vertex) => colorClose(vertex, PLAZA_PAVING_JOINT))).toBe(false);
     ground.dispose();
   });
 

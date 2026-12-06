@@ -158,6 +158,7 @@ describe("circulation cross-section rendering", () => {
     expect(first.positions.every(Number.isFinite)).toBe(true);
     expect(colorPresent(first.colors, ROAD_EDGE)).toBe(true);
     expect(colorPresent(first.colors, CONCRETE)).toBe(true);
+    expect(colorPresent(first.colors, 0x716e66)).toBe(true);
     expect(colorPresent(first.colors, CROSSWALK_PAINT)).toBe(true);
 
     const ys = first.positions.filter((_, index) => index % 3 === 1);

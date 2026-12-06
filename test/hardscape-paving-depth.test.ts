@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { createSink, type GeometrySink } from "../src/game/render/merge";
 import {
+  CONCRETE_EDGE_Y,
   PAVER_EDGE_Y,
   PAVER_JOINT_Y,
   PAVER_SURFACE,
   PAVER_TRANSVERSE_JOINT_Y,
+  PATH_SURFACE_JOINT_Y,
+  ROAD_GUTTER_DROP,
   pathEdgeColor,
   pathSurfaceColor,
   pathSurfaceJointSpec,
   pushPathSurfaceJointsTo,
+  pushRoadSurfaceConstructionTo,
 } from "../src/game/world/hardscape";
 import type { WorldLine, WorldLineFeature, WorldLineSurface } from "../src/types/world";
 
@@ -96,5 +100,38 @@ describe("hardscape paver material depth", () => {
     expect(pathEdgeColor(line("brick-edge", "footway", "brick", 32), true)).toBe(0x777a57);
     expect(pathEdgeColor(line("paved-edge", "footway", "paving-stones", 32), true)).toBe(0x777a57);
     expect(pathEdgeColor(line("brick-edge-outside", "footway", "brick", 32), false)).toBe(0x6f4238);
+  });
+
+  it("layers concrete sidewalk edge bands, shallow edge reveals, and control joints deterministically", () => {
+    const concrete = line("concrete-sidewalk", "sidewalk", "concrete", 20);
+    const spec = pathSurfaceJointSpec(concrete);
+    expect(spec?.construction).toBe("control-joints");
+    const a = createSink();
+    const b = createSink();
+    pushPathSurfaceJointsTo([[0, 0], [20, 0]], 2.2, spec!, () => a);
+    pushPathSurfaceJointsTo([[0, 0], [20, 0]], 2.2, spec!, () => b);
+    expect(Array.from(a.positions)).toEqual(Array.from(b.positions));
+    const ys = Array.from({ length: a.positions.length / 3 }, (_, i) => a.positions[i * 3 + 1]!);
+    expect(ys.some((y) => Math.abs(y - CONCRETE_EDGE_Y) < 1e-6)).toBe(true);
+    expect(ys.some((y) => Math.abs(y - PATH_SURFACE_JOINT_Y) < 1e-6)).toBe(true);
+    expect(ys.some((y) => y < 0.07)).toBe(true);
+    expect(a.positions.length / 3).toBeGreaterThan(40);
+    expect(a.positions.length / 3).toBeLessThan(150);
+  });
+
+  it("emits a bounded two-level asphalt carriageway with gutter and edge faces", () => {
+    const a = createSink();
+    const b = createSink();
+    pushRoadSurfaceConstructionTo([[0, 0], [20, 0]], 9, "asphalt", 0.093, 0x464c54, () => a, 1);
+    pushRoadSurfaceConstructionTo([[0, 0], [20, 0]], 9, "asphalt", 0.093, 0x464c54, () => b, 1);
+    expect(Array.from(a.positions)).toEqual(Array.from(b.positions));
+    const ys = Array.from({ length: a.positions.length / 3 }, (_, i) => a.positions[i * 3 + 1]!);
+    const zs = Array.from({ length: a.positions.length / 3 }, (_, i) => a.positions[i * 3 + 2]!);
+    expect(ys.some((y) => Math.abs(y - 0.093) < 1e-6)).toBe(true);
+    expect(ys.some((y) => Math.abs(y - (0.093 - ROAD_GUTTER_DROP)) < 1e-6)).toBe(true);
+    expect(ys.some((y) => y < 0.06)).toBe(true);
+    expect(Math.max(...zs.map(Math.abs))).toBeLessThanOrEqual(4.501);
+    expect(a.positions.length / 3).toBeGreaterThan(40);
+    expect(a.positions.length / 3).toBeLessThan(120);
   });
 });

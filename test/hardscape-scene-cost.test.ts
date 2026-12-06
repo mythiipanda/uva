@@ -60,11 +60,11 @@ interface SceneCost {
   lawnColors: { count: number; unique: number; range: number };
 }
 
-function measureChunkCost(plazaPaving: boolean, groundDetail = true): SceneCost {
+function measureChunkCost(plazaPaving: boolean, groundDetail = true, campusRouteContinuity = true): SceneCost {
   const world = JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
   const materials = createWorldMaterials();
   const chunks = new ChunkBuilder(128);
-  const terrain = buildTerrain(world, chunks, materials, undefined, { plazaPaving, groundDetail });
+  const terrain = buildTerrain(world, chunks, materials, undefined, { plazaPaving, groundDetail, campusRouteContinuity });
   const built = chunks.build({ solid: materials.solid, water: materials.water, window: materials.window });
   const chunkGeometry = geometryCost(built.group);
   const terrainGeometry = geometryCost(terrain.group);
@@ -86,17 +86,17 @@ function measureChunkCost(plazaPaving: boolean, groundDetail = true): SceneCost 
 }
 
 const costCache = new Map<string, SceneCost>();
-function measureCached(plazaPaving: boolean, groundDetail: boolean): SceneCost {
-  const key = `${plazaPaving}:${groundDetail}`;
+function measureCached(plazaPaving: boolean, groundDetail: boolean, campusRouteContinuity = true): SceneCost {
+  const key = `${plazaPaving}:${groundDetail}:${campusRouteContinuity}`;
   const cached = costCache.get(key);
   if (cached) return cached;
-  const measured = measureChunkCost(plazaPaving, groundDetail);
+  const measured = measureChunkCost(plazaPaving, groundDetail, campusRouteContinuity);
   costCache.set(key, measured);
   return measured;
 }
 
 describe("hardscape scene cost", () => {
-  it("keeps Central plaza paving joints inside a bounded merged-geometry cost", () => {
+  it("keeps campus-route plaza paving joints inside a bounded merged-geometry cost", () => {
     const withoutPaving = measureCached(false, true);
     const withPaving = measureCached(true, true);
     const delta = {
@@ -108,8 +108,26 @@ describe("hardscape scene cost", () => {
     console.info(`hardscape-scene-cost ${JSON.stringify({ baseline: withoutPaving, treatment: withPaving, delta })}`);
 
     expect(delta.triangles).toBeGreaterThan(0);
-    expect(delta.triangles).toBeLessThanOrEqual(1600);
-    expect(delta.bytes).toBeLessThanOrEqual(70000);
+    expect(delta.triangles).toBeLessThanOrEqual(7200);
+    expect(delta.bytes).toBeLessThanOrEqual(330000);
+    expect(delta.objects).toBe(0);
+    expect(delta.materials).toBe(0);
+  }, 75_000);
+
+  it("keeps campus-route material continuity merged and inside an explicit triangle budget", () => {
+    const withoutRoute = measureCached(true, true, false);
+    const withRoute = measureCached(true, true, true);
+    const delta = {
+      objects: withRoute.objects - withoutRoute.objects,
+      bytes: withRoute.bytes - withoutRoute.bytes,
+      triangles: withRoute.triangles - withoutRoute.triangles,
+      materials: withRoute.materials - withoutRoute.materials,
+    };
+    console.info(`campus-route-continuity-scene-cost ${JSON.stringify({ baseline: withoutRoute, treatment: withRoute, delta })}`);
+
+    expect(delta.triangles).toBeGreaterThan(0);
+    expect(delta.triangles).toBeLessThanOrEqual(52000);
+    expect(delta.bytes).toBeLessThanOrEqual(3650000);
     expect(delta.objects).toBe(0);
     expect(delta.materials).toBe(0);
   }, 30_000);

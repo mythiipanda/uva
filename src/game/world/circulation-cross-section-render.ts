@@ -13,6 +13,10 @@ import {
 } from "./circulation-cross-section";
 
 const CURB_FACE = 0x8f918a;
+const SIDEWALK_CONTROL_JOINT = 0x716e66;
+const SIDEWALK_CONTROL_JOINT_SPACING = 3.6;
+const SIDEWALK_CONTROL_JOINT_DEPTH = 0.034;
+const SIDEWALK_CONTROL_JOINT_LIFT = 0.008;
 
 function clampToBand(lateral: number, start: number, end: number): number {
   const epsilon = Math.min(0.002, Math.max(0.0001, Math.abs(end - start) * 0.02));
@@ -30,6 +34,7 @@ function emitSurfaceStrip(
   lateralEnd: (profile: CirculationProfile) => number,
   hex: number,
   sinkFor: SinkResolver,
+  yLift = 0,
 ): number {
   const [r, g, b] = colorRGB(hex);
   let triangles = 0;
@@ -53,10 +58,10 @@ function emitSurfaceStrip(
       const a1 = circulationPointAtLateral(a, a1l);
       const c0 = circulationPointAtLateral(c, c0l);
       const c1 = circulationPointAtLateral(c, c1l);
-      const a0y = heightInBand(model, a, a0l, Math.min(a0l, a1l), Math.max(a0l, a1l));
-      const a1y = heightInBand(model, a, a1l, Math.min(a0l, a1l), Math.max(a0l, a1l));
-      const c0y = heightInBand(model, c, c0l, Math.min(c0l, c1l), Math.max(c0l, c1l));
-      const c1y = heightInBand(model, c, c1l, Math.min(c0l, c1l), Math.max(c0l, c1l));
+      const a0y = heightInBand(model, a, a0l, Math.min(a0l, a1l), Math.max(a0l, a1l)) + yLift;
+      const a1y = heightInBand(model, a, a1l, Math.min(a0l, a1l), Math.max(a0l, a1l)) + yLift;
+      const c0y = heightInBand(model, c, c0l, Math.min(c0l, c1l), Math.max(c0l, c1l)) + yLift;
+      const c1y = heightInBand(model, c, c1l, Math.min(c0l, c1l), Math.max(c0l, c1l)) + yLift;
       const mx = (a0[0] + a1[0] + c0[0] + c1[0]) / 4;
       const mz = (a0[1] + a1[1] + c0[1] + c1[1]) / 4;
       pushQuad(
@@ -117,6 +122,27 @@ function emitCurbFace(
   return triangles;
 }
 
+function emitSidewalkControlJoints(model: CirculationSliceModel, sinkFor: SinkResolver): number {
+  const rightCurbOuter = (profile: CirculationProfile): number => -profile.rightEdgeOffset - (profile.rightCurb ? profile.curbTopWidth : 0);
+  const rightSidewalkOuter = (profile: CirculationProfile): number => rightCurbOuter(profile) - profile.rightSidewalkWidth;
+  let triangles = 0;
+  for (let chainage = model.startChainage + SIDEWALK_CONTROL_JOINT_SPACING; chainage < model.endChainage - 0.35; chainage += SIDEWALK_CONTROL_JOINT_SPACING) {
+    const before = sampleCirculationProfile(model, chainage - SIDEWALK_CONTROL_JOINT_DEPTH / 2);
+    const after = sampleCirculationProfile(model, chainage + SIDEWALK_CONTROL_JOINT_DEPTH / 2);
+    if (before.rightSidewalkWidth < 0.35 || after.rightSidewalkWidth < 0.35) continue;
+    triangles += emitSurfaceStrip(
+      model,
+      [before, after],
+      (profile) => rightSidewalkOuter(profile) + 0.025,
+      (profile) => rightCurbOuter(profile) - 0.012,
+      SIDEWALK_CONTROL_JOINT,
+      sinkFor,
+      SIDEWALK_CONTROL_JOINT_LIFT,
+    );
+  }
+  return triangles;
+}
+
 function crossingSurface(surface: string | undefined): WorldLineSurface | undefined {
   switch (surface) {
     case "asphalt":
@@ -163,6 +189,7 @@ export function pushCirculationCrossSectionTo(model: CirculationSliceModel, sink
   triangles += emitSurfaceStrip(model, profiles, rightCurbOuter, rightFace, CONCRETE, trackingSinkFor);
   triangles += emitSurfaceStrip(model, profiles, leftFace, leftCurbOuter, CONCRETE, trackingSinkFor);
   triangles += emitSurfaceStrip(model, profiles, rightSidewalkOuter, rightCurbOuter, CONCRETE, trackingSinkFor);
+  triangles += emitSidewalkControlJoints(model, trackingSinkFor);
   triangles += emitCurbFace(model, profiles, "left", trackingSinkFor);
   triangles += emitCurbFace(model, profiles, "right", trackingSinkFor);
 

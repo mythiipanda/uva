@@ -29,6 +29,11 @@ const CONCRETE_ROAD = 0x70736e;
 const GRAVEL_PATH = 0x8a8069;
 const UNPAVED_PATH = 0x807359;
 const CONTROL_JOINT = 0x716e66;
+export const CONCRETE_EDGE = 0x8f8b80;
+const CONCRETE_EDGE_FACE = 0x77746c;
+export const CONCRETE_EDGE_Y = 0.086;
+export const ROAD_GUTTER_DROP = 0.011;
+const ROAD_STEP_FACE = 0x343a41;
 export const PAVER_SURFACE = 0x835147;
 const PAVER_EDGE = 0x6f4238;
 const PAVER_EDGE_FACE = 0x51342e;
@@ -55,6 +60,25 @@ function isHardSurface(surface: WorldLineSurface | undefined): boolean {
 
 function isSoftSurface(surface: WorldLineSurface | undefined): boolean {
   return surface === "gravel" || surface === "unpaved" || surface === "grass";
+}
+
+export const CAMPUS_ROUTE_CONTINUITY_BOUNDS = Object.freeze({
+  minX: -500,
+  maxX: 30,
+  minZ: -180,
+  maxZ: 520,
+});
+
+export function pointInCampusRouteContinuityBounds(x: number, z: number): boolean {
+  return x >= CAMPUS_ROUTE_CONTINUITY_BOUNDS.minX && x <= CAMPUS_ROUTE_CONTINUITY_BOUNDS.maxX && z >= CAMPUS_ROUTE_CONTINUITY_BOUNDS.minZ && z <= CAMPUS_ROUTE_CONTINUITY_BOUNDS.maxZ;
+}
+
+export function lineInCampusRouteContinuityBounds(line: WorldLine): boolean {
+  return line.points.some((point) => pointInCampusRouteContinuityBounds(point[0], point[1]));
+}
+
+export function ringInCampusRouteContinuityBounds(outline: readonly Vec2[]): boolean {
+  return outline.some((point) => pointInCampusRouteContinuityBounds(point[0], point[1]));
 }
 
 export function pathSurfaceColor(line: WorldLine): number {
@@ -183,11 +207,18 @@ function offsetPathPoints(points: readonly Vec2[], lateral: number): Vec2[] {
   return out;
 }
 
-function pushPaverEdgeRevealTo(points: readonly Vec2[], width: number, sinkFor: SinkResolver): number {
-  const [r, g, b] = colorRGB(PAVER_EDGE_FACE);
+function pushEdgeRevealTo(
+  points: readonly Vec2[],
+  lateralHalfWidth: number,
+  baseY: number,
+  topY: number,
+  hex: number,
+  sinkFor: SinkResolver,
+): number {
+  const [r, g, b] = colorRGB(hex);
   let count = 0;
   for (const side of [-1, 1]) {
-    const edge = offsetPathPoints(points, side * (width / 2 - 0.006));
+    const edge = offsetPathPoints(points, side * lateralHalfWidth);
     for (let i = 0; i < edge.length - 1; i += 1) {
       const a = edge[i]!;
       const c = edge[i + 1]!;
@@ -198,10 +229,10 @@ function pushPaverEdgeRevealTo(points: readonly Vec2[], width: number, sinkFor: 
       const sink = sinkFor((a[0] + c[0]) / 2, (a[1] + c[1]) / 2);
       pushQuad(
         sink,
-        a[0], PAVER_EDGE_BASE_Y, a[1],
-        c[0], PAVER_EDGE_BASE_Y, c[1],
-        c[0], PAVER_EDGE_Y - 0.001, c[1],
-        a[0], PAVER_EDGE_Y - 0.001, a[1],
+        a[0], baseY, a[1],
+        c[0], baseY, c[1],
+        c[0], topY, c[1],
+        a[0], topY, a[1],
         uz * side, 0, -ux * side,
         r, g, b,
       );
@@ -209,6 +240,10 @@ function pushPaverEdgeRevealTo(points: readonly Vec2[], width: number, sinkFor: 
     }
   }
   return count;
+}
+
+function pushPaverEdgeRevealTo(points: readonly Vec2[], width: number, sinkFor: SinkResolver): number {
+  return pushEdgeRevealTo(points, width / 2 - 0.006, PAVER_EDGE_BASE_Y, PAVER_EDGE_Y - 0.001, PAVER_EDGE_FACE, sinkFor);
 }
 
 function pushPaverTransverseJointsTo(
@@ -241,6 +276,28 @@ function pushPaverTransverseJointsTo(
     );
     count += 1;
   }
+  return count;
+}
+
+function pushConcreteWalkConstructionTo(
+  points: readonly Vec2[],
+  width: number,
+  spec: PathJointSpec,
+  sinkFor: SinkResolver,
+  terrainConformance: TerrainConformance | undefined,
+  cumulative: readonly number[],
+  length: number,
+): number {
+  const edgeBandWidth = Math.min(0.13, Math.max(0.08, width * 0.055));
+  const innerHalf = width / 2 - edgeBandWidth;
+  const outerHalf = width / 2 - 0.014;
+  const fieldHalf = Math.max(0.2, innerHalf - 0.018);
+  if (!(fieldHalf > 0.2) || !(outerHalf > innerHalf)) return 0;
+  let count = 0;
+  pushFlatRibbonSideBandsTo(points, innerHalf, outerHalf, CONCRETE_EDGE_Y, CONCRETE_EDGE, sinkFor, 37, 0.985, terrainConformance);
+  count += 2;
+  count += pushEdgeRevealTo(points, width / 2 - 0.006, 0.058, CONCRETE_EDGE_Y - 0.001, CONCRETE_EDGE_FACE, sinkFor);
+  count += pushPaverTransverseJointsTo(points, cumulative, length, fieldHalf, spec.spacing, spec.depth, PATH_SURFACE_JOINT_Y, spec.hex, sinkFor, terrainConformance);
   return count;
 }
 
@@ -318,6 +375,9 @@ export function pushPathSurfaceJointsTo(
 
   if (spec.construction === "brick-pavers") {
     return pushBrickPaverConstructionTo(points, width, spec, sinkFor, terrainConformance, cumulative, length);
+  }
+  if (spec.construction === "control-joints" && spec.spacing >= 3) {
+    return pushConcreteWalkConstructionTo(points, width, spec, sinkFor, terrainConformance, cumulative, length);
   }
 
   const inset = Math.min(0.08, width * 0.08);
@@ -432,6 +492,44 @@ export function pushPlazaPavingJointsTo(
     emitScanline(fixed, "v");
   }
   return triangles;
+}
+
+function roadGutterDetailColor(surface: WorldLineSurface | undefined): number {
+  if (surface === "concrete") return CONTROL_JOINT;
+  if (surface === "brick" || surface === "paving-stones" || surface === "paved") return PAVER_EDGE;
+  return ROAD_EDGE;
+}
+
+export function usesConstructedRoadSurface(line: WorldLine): boolean {
+  const surface = line.circulation?.surface;
+  return surface === "asphalt" || surface === "concrete" || surface === "paved" || surface === "paving-stones" || surface === "brick";
+}
+
+export function pushRoadSurfaceConstructionTo(
+  points: readonly Vec2[],
+  width: number,
+  surface: WorldLineSurface | undefined,
+  surfaceY: number,
+  surfaceHex: number,
+  sinkFor: SinkResolver,
+  tintSeed = 0,
+  terrainConformance?: TerrainConformance,
+): number {
+  if (points.length < 2 || width < 5.2) return 0;
+  const gutterWidth = Math.min(0.38, Math.max(0.26, width * 0.052));
+  const centerHalf = width / 2 - gutterWidth;
+  if (!(centerHalf > 1.2)) return 0;
+  const gutterY = surfaceY - ROAD_GUTTER_DROP;
+  const edgeHex = roadGutterDetailColor(surface);
+  let count = 0;
+
+  pushFlatRibbonTo(points, centerHalf * 2, surfaceY, surfaceHex, sinkFor, tintSeed, 1, terrainConformance);
+  count += 1;
+  pushFlatRibbonSideBandsTo(points, centerHalf, width / 2, gutterY, edgeHex, sinkFor, tintSeed + 5, 0.985, terrainConformance);
+  count += 2;
+  count += pushEdgeRevealTo(points, centerHalf, gutterY, surfaceY - 0.001, ROAD_STEP_FACE, sinkFor);
+  count += pushEdgeRevealTo(points, width / 2 - 0.006, surfaceY - 0.045, gutterY - 0.001, edgeHex, sinkFor);
+  return count;
 }
 
 export function roadSurfaceColor(line: WorldLine): number {
