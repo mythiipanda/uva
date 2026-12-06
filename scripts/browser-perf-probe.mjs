@@ -427,8 +427,13 @@ async function installProbeState(context, qualityPreference) {
           return originalRequestAnimationFrame.call(globalThis, (now) => {
             if (state.render.frameTimestamp !== now) {
               if (state.render.frameTimestamp !== null && state.render.current.drawCalls > 0) {
-                state.render.frames.push({ ...state.render.current });
-                if (state.render.frames.length > 240) state.render.frames.shift();
+                state.render.frames.push({
+                  startTimestampMs: state.render.frameTimestamp,
+                  endTimestampMs: now,
+                  drawCalls: state.render.current.drawCalls,
+                  triangles: state.render.current.triangles,
+                });
+                if (state.render.frames.length > 8192) state.render.frames.shift();
               }
               state.render.current.drawCalls = 0;
               state.render.current.triangles = 0;
@@ -456,6 +461,7 @@ async function sampleFrames(page, durationMs) {
 
     return await new Promise((resolve) => {
       const samples = [];
+      const callbackTimestampsMs = [];
       const startedAt = globalThis.performance.now();
       let previous = 0;
       let finished = false;
@@ -464,12 +470,14 @@ async function sampleFrames(page, durationMs) {
         finished = true;
         resolve({
           samples,
+          callbackTimestampsMs,
           elapsedMs: Math.max(0, globalThis.performance.now() - startedAt),
           unsupported: false,
         });
       };
       const tick = (now) => {
         if (finished) return;
+        callbackTimestampsMs.push(now);
         if (previous > 0) samples.push(now - previous);
         previous = now;
         if (now - startedAt >= sampleDurationMs) finish();
@@ -480,11 +488,75 @@ async function sampleFrames(page, durationMs) {
     });
   }, durationMs);
 
+  const renderFrames = await readRenderFrameSeries(
+    page,
+    result.callbackTimestampsMs[0] ?? 0,
+    result.callbackTimestampsMs[result.callbackTimestampsMs.length - 1] ?? 0,
+  );
+  const renderWorkload = alignRenderWorkload(result, renderFrames);
   return {
     ...summarizeFrames(result.samples),
     rawSamples: result.samples,
+    renderWorkload,
     elapsedMs: result.elapsedMs,
     unsupported: result.unsupported,
+  };
+}
+
+async function readRenderFrameSeries(page, startTimestampMs, endTimestampMs) {
+  return await page.evaluate(({ start, end }) => {
+    const state = globalThis.__UVA_PERF_PROBE_STATE__;
+    const frames = state?.render?.frames;
+    if (!Array.isArray(frames)) return [];
+    return frames
+      .filter((frame) => (
+        Number.isFinite(frame.endTimestampMs) &&
+        frame.endTimestampMs >= start - 1 &&
+        frame.endTimestampMs <= end + 100
+      ))
+      .map((frame) => ({
+        startTimestampMs: Number(frame.startTimestampMs),
+        endTimestampMs: Number(frame.endTimestampMs),
+        drawCalls: Number(frame.drawCalls),
+        triangles: Number(frame.triangles),
+      }));
+  }, { start: startTimestampMs, end: endTimestampMs });
+}
+
+function alignRenderWorkload(result, renderFrames) {
+  const byEndTimestamp = new Map();
+  for (const frame of renderFrames) {
+    if (!Number.isFinite(frame.endTimestampMs)) continue;
+    byEndTimestamp.set(frame.endTimestampMs, frame);
+  }
+  const timestamps = Array.isArray(result.callbackTimestampsMs) ? result.callbackTimestampsMs : [];
+  const startTimestampMs = [];
+  const endTimestampMs = [];
+  const drawCalls = [];
+  const triangles = [];
+  let missingCount = 0;
+  for (let index = 0; index < result.samples.length; index += 1) {
+    const start = timestamps[index] ?? null;
+    const end = timestamps[index + 1] ?? null;
+    startTimestampMs.push(start);
+    endTimestampMs.push(end);
+    const frame = end === null ? undefined : byEndTimestamp.get(end);
+    if (!frame) {
+      missingCount += 1;
+      drawCalls.push(null);
+      triangles.push(null);
+    } else {
+      drawCalls.push(frame.drawCalls);
+      triangles.push(frame.triangles);
+    }
+  }
+  return {
+    alignment: "webgl-instrumented-draw-workload-by-raf-end-timestamp",
+    startTimestampMs,
+    endTimestampMs,
+    drawCalls,
+    triangles,
+    missingCount,
   };
 }
 
@@ -1291,40 +1363,79 @@ function traversalStartViewpoint(route) {
 
 async function driveKinematicTraversal(page, route) {
   const pathLengthMeters = polylineLength(route.waypoints);
-  const startedAtMs = Date.now();
-  let teleportCount = 0;
-  let failedTeleportCount = 0;
-  let error = null;
-  let commandedDistanceMeters = 0;
-  while (true) {
-    const iterationStartedAtMs = Date.now();
-    const elapsedMs = iterationStartedAtMs - startedAtMs;
-    const fraction = Math.max(0, Math.min(1, elapsedMs / route.durationMs));
-    commandedDistanceMeters = pathLengthMeters * fraction;
-    const point = interpolatePolyline(route.waypoints, commandedDistanceMeters);
-    try {
-      const result = await applyViewpoint(page, { position: { x: point.x, z: point.z }, yaw: point.yaw });
-      teleportCount += 1;
-      if (!result.applied) {
-        failedTeleportCount += 1;
-        error ??= result.reason ?? "setViewpoint did not apply";
+  return await page.evaluate(async ({ waypoints, durationMs, pathLength, method }) => {
+    const updateCadenceMs = 50;
+    const yawTowards = (dx, dz) => Math.atan2(-dx, -dz);
+    const interpolate = (distanceMeters) => {
+      let traveled = 0;
+      for (let index = 1; index < waypoints.length; index += 1) {
+        const start = waypoints[index - 1];
+        const end = waypoints[index];
+        const dx = end[0] - start[0];
+        const dz = end[1] - start[1];
+        const segmentLength = Math.hypot(dx, dz);
+        if (segmentLength > 0 && distanceMeters <= traveled + segmentLength) {
+          const fraction = Math.max(0, Math.min(1, (distanceMeters - traveled) / segmentLength));
+          return {
+            x: start[0] + dx * fraction,
+            z: start[1] + dz * fraction,
+            yaw: yawTowards(dx, dz),
+          };
+        }
+        traveled += segmentLength;
       }
-    } catch (caught) {
-      failedTeleportCount += 1;
-      error ??= caught instanceof Error ? caught.message : String(caught);
+      const last = waypoints[waypoints.length - 1];
+      const previous = waypoints[Math.max(0, waypoints.length - 2)];
+      return {
+        x: last[0],
+        z: last[1],
+        yaw: yawTowards(last[0] - previous[0], last[1] - previous[1]),
+      };
+    };
+
+    const hook = globalThis.__UVA_PERF__ ?? globalThis.__UVA_PERF_HOOKS__;
+    const startedAtMs = globalThis.performance.now();
+    let teleportCount = 0;
+    let failedTeleportCount = 0;
+    let error = null;
+    let commandedDistanceMeters = 0;
+    while (true) {
+      const iterationStartedAtMs = globalThis.performance.now();
+      const elapsedMs = iterationStartedAtMs - startedAtMs;
+      const fraction = Math.max(0, Math.min(1, elapsedMs / durationMs));
+      commandedDistanceMeters = pathLength * fraction;
+      const point = interpolate(commandedDistanceMeters);
+      teleportCount += 1;
+      try {
+        if (!hook || typeof hook.setViewpoint !== "function") throw new Error("hook does not expose setViewpoint");
+        const applied = await hook.setViewpoint({ position: { x: point.x, y: 7, z: point.z }, yaw: point.yaw });
+        if (applied === false) {
+          failedTeleportCount += 1;
+          error ??= "setViewpoint did not apply";
+        }
+      } catch (caught) {
+        failedTeleportCount += 1;
+        error ??= caught instanceof Error ? caught.message : String(caught);
+      }
+      if (fraction >= 1) break;
+      const elapsedInIteration = globalThis.performance.now() - iterationStartedAtMs;
+      await new Promise((resolve) => globalThis.setTimeout(resolve, Math.max(0, updateCadenceMs - elapsedInIteration)));
     }
-    if (fraction >= 1) break;
-    const elapsedInIteration = Date.now() - iterationStartedAtMs;
-    await delay(Math.max(0, 50 - elapsedInIteration));
-  }
-  return {
+    return {
+      method,
+      updateCadenceMs,
+      driver: "in-page-timer",
+      commandedDistanceMeters,
+      teleportCount,
+      failedTeleportCount,
+      error,
+    };
+  }, {
+    waypoints: route.waypoints,
+    durationMs: route.durationMs,
+    pathLength: pathLengthMeters,
     method: route.method,
-    updateCadenceMs: 50,
-    commandedDistanceMeters,
-    teleportCount,
-    failedTeleportCount,
-    error,
-  };
+  });
 }
 
 async function measureMovement({ page, cdp, network, consoleMessages, pageErrors, options, definition }) {
@@ -1333,6 +1444,19 @@ async function measureMovement({ page, cdp, network, consoleMessages, pageErrors
   const movementMs = inputSprint ? options.movementMs : definition.durationMs;
   const camera = await applyViewpoint(page, viewpoint);
   await page.waitForTimeout(options.settleMs);
+  let traversalPrewarm = null;
+  if (!inputSprint) {
+    const warmupExecution = await driveKinematicTraversal(page, definition);
+    const warmupReset = await applyViewpoint(page, viewpoint);
+    traversalPrewarm = {
+      ...warmupExecution,
+      measured: false,
+      resetApplied: warmupReset.applied,
+      resetMethod: warmupReset.method,
+      resetReason: warmupReset.reason,
+    };
+    await page.waitForTimeout(options.settleMs);
+  }
   await resetRenderMeasurements(page);
   const memoryBefore = await readMemory(page, cdp);
   const qualityBefore = await readQualityStatus(page);
@@ -1429,6 +1553,7 @@ async function measureMovement({ page, cdp, network, consoleMessages, pageErrors
       }
       : null,
     traversal: inputSprint ? null : traversalExecution,
+    traversalPrewarm,
     movementMs,
     postWarmup: true,
     frame,

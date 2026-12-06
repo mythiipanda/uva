@@ -20,10 +20,20 @@ interface FrameSummary {
   framesOver50ms: number;
 }
 
+interface RenderWorkloadSeries {
+  alignment: string;
+  startTimestampMs: (number | null)[];
+  endTimestampMs: (number | null)[];
+  drawCalls: (number | null)[];
+  triangles: (number | null)[];
+  missingCount: number;
+}
+
 interface ProbeFrameSummary extends FrameSummary {
   elapsedMs: number;
   unsupported: boolean;
   rawSamples: number[];
+  renderWorkload?: RenderWorkloadSeries | undefined;
 }
 
 interface RenderMemoryEstimate {
@@ -595,6 +605,14 @@ function numberArrayField(record: Record<string, unknown>, key: string, pathName
   return value;
 }
 
+function nullableNumberArrayField(record: Record<string, unknown>, key: string, pathName: string): (number | null)[] {
+  const value = record[key];
+  if (!Array.isArray(value) || value.some((item) => item !== null && (typeof item !== "number" || !Number.isFinite(item)))) {
+    throw new Error(`browser probe report invalid nullable number array ${pathName}.${key}`);
+  }
+  return value;
+}
+
 function parseFrame(value: unknown, pathName: string): FrameSummary {
   const record = recordField(value, pathName);
   return {
@@ -613,6 +631,28 @@ function parseFrame(value: unknown, pathName: string): FrameSummary {
   };
 }
 
+function parseRenderWorkload(value: unknown, pathName: string): RenderWorkloadSeries | undefined {
+  if (value === undefined) return undefined;
+  const record = recordField(value, pathName);
+  const parsed = {
+    alignment: stringField(record, "alignment", pathName),
+    startTimestampMs: nullableNumberArrayField(record, "startTimestampMs", pathName),
+    endTimestampMs: nullableNumberArrayField(record, "endTimestampMs", pathName),
+    drawCalls: nullableNumberArrayField(record, "drawCalls", pathName),
+    triangles: nullableNumberArrayField(record, "triangles", pathName),
+    missingCount: integerField(record, "missingCount", pathName),
+  };
+  const length = parsed.drawCalls.length;
+  if (
+    parsed.startTimestampMs.length !== length ||
+    parsed.endTimestampMs.length !== length ||
+    parsed.triangles.length !== length
+  ) {
+    throw new Error(`browser probe report inconsistent array lengths in ${pathName}`);
+  }
+  return parsed;
+}
+
 function parseProbeFrame(value: unknown, pathName: string): ProbeFrameSummary {
   const frame = parseFrame(value, pathName);
   const record = recordField(value, pathName);
@@ -621,6 +661,7 @@ function parseProbeFrame(value: unknown, pathName: string): ProbeFrameSummary {
     elapsedMs: numberField(record, "elapsedMs", pathName),
     unsupported: booleanField(record, "unsupported", pathName),
     rawSamples: numberArrayField(record, "rawSamples", pathName),
+    renderWorkload: parseRenderWorkload(record.renderWorkload, `${pathName}.renderWorkload`),
   };
 }
 
