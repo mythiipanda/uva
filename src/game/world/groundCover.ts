@@ -50,22 +50,22 @@ export interface CoverEntry {
 }
 
 export const STATIC_TURF_TARGET = 900;
-export const TURF_CLUMP_TRIANGLE_COUNT = 4;
+export const TURF_CLUMP_TRIANGLE_COUNT = 2;
 export const NEAR_TURF_CELL_SIZE = 2;
 export const NEAR_TURF_QUALITY_CONFIG: Record<QualityLevel, { radius: number; spacing: number; budget: number }> = {
-  low: { radius: 8.2, spacing: 0.42, budget: 1000 },
-  medium: { radius: 9.2, spacing: 0.3, budget: 2700 },
-  high: { radius: 10.2, spacing: 0.24, budget: 5200 },
+  low: { radius: 9.2, spacing: 0.5, budget: 1000 },
+  medium: { radius: 10.2, spacing: 0.35, budget: 2700 },
+  high: { radius: 12, spacing: 0.3, budget: 5200 },
 };
 
-const TURF_SURFACE_LIFT = 0.026;
+const TURF_SURFACE_LIFT = 0.0095;
+const STATIC_TURF_SURFACE_LIFT = 0.0065;
 const COVER_DISTANCE_HYSTERESIS = 64;
 
 const scratchMatrix = new THREE.Matrix4();
 const scratchPos = new THREE.Vector3();
 const scratchQuat = new THREE.Quaternion();
 const scratchScale = new THREE.Vector3();
-const scratchEuler = new THREE.Euler();
 const scratchColor = new THREE.Color();
 const turfShadowColor = new THREE.Color(GRASS_DARK);
 const turfWornColor = new THREE.Color(GRASS_DRY);
@@ -84,33 +84,45 @@ function gridRandom(ix: number, iz: number, salt: number): number {
   return mulberry32(seed)();
 }
 
-export function buildTurfClumpGeometry(): THREE.BufferGeometry {
+export function buildTurfClumpGeometry(instanceCapacity = 1): THREE.BufferGeometry {
   const positions = [
-    0, 1, 0,
-    -0.132, 0.22, -0.07,
-    0.106, 0.18, -0.126,
-    0.134, 0.26, 0.096,
-    -0.116, 0.2, 0.118,
+    -0.5, 0, -0.5,
+    0.5, 0, -0.5,
+    0.5, 0, 0.5,
+    -0.5, 0, 0.5,
+  ];
+  const uvs = [
+    0, 0,
+    1, 0,
+    1, 1,
+    0, 1,
   ];
   const colors = [
-    0.995, 1.02, 0.95,
-    0.965, 0.99, 0.925,
-    0.975, 1, 0.935,
-    0.985, 1.01, 0.945,
-    0.97, 0.995, 0.93,
+    1, 1, 1,
+    1, 1, 1,
+    1, 1, 1,
+    1, 1, 1,
   ];
   const indices = [
     0, 2, 1,
     0, 3, 2,
-    0, 4, 3,
-    0, 1, 4,
   ];
   const geometry = new THREE.BufferGeometry();
   const normals: number[] = [];
   for (let i = 0; i < positions.length / 3; i += 1) normals.push(0, 1, 0);
+  const capacity = Math.max(1, Math.floor(instanceCapacity));
+  const cornerHeights = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
+  const cornerNormalX = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
+  const cornerNormalY = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
+  const cornerNormalZ = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setAttribute("uvaTurfCornerHeights", cornerHeights);
+  geometry.setAttribute("uvaTurfCornerNormalX", cornerNormalX);
+  geometry.setAttribute("uvaTurfCornerNormalY", cornerNormalY);
+  geometry.setAttribute("uvaTurfCornerNormalZ", cornerNormalZ);
   geometry.setIndex(indices);
   geometry.computeBoundingSphere();
   return geometry;
@@ -134,7 +146,6 @@ function grassColor(season: Season, a: number, b: number, kind: TurfKind, out: T
     if (season === "winter") out.lerp(turfWornColor, 0.26);
     else if (season === "autumn") out.lerp(turfShadowColor, 0.035);
     else if (season === "spring") out.offsetHSL(-0.003, 0.012, 0.006);
-    out.offsetHSL((a - 0.5) * 0.006, (b - 0.5) * 0.014, (a - 0.5) * 0.009);
     return;
   }
   if (season === "spring") out.setHSL(0.238 + a * 0.038, 0.4 + b * 0.1, 0.255 + a * 0.07);
@@ -152,7 +163,7 @@ function writeInstanceColors(mesh: THREE.InstancedMesh, entries: readonly CoverE
     if (leaf) {
       leafLitterColor(season, a, b, scratchColor);
     } else {
-      grassColor(season, a, b, entry.kind, scratchColor);
+      grassColor(season, 0.5, 0.5, entry.kind, scratchColor);
       const wear = clamp01(entry.wear);
       const edge = clamp01(entry.edge);
       if (wear > 0) scratchColor.lerp(turfWornColor, Math.min(0.16, wear * 0.14));
@@ -266,9 +277,9 @@ function collectGrassEntries(
           x,
           z,
           seed,
-          scaleXZ: (kind === "lawn" ? 1.0 : 0.88) + local() * (kind === "lawn" ? 0.22 : 0.3),
+          scaleXZ: (kind === "lawn" ? 0.3 : 0.27) + local() * 0.04,
           scaleY: heightForKind(kind, local()),
-          yaw: local() * Math.PI * 2,
+          yaw: 0,
           kind,
           edge: placement.edge,
           wear: placement.wear,
@@ -303,10 +314,8 @@ export function generateNearTurfEntries(options: NearTurfGenerationOptions): Cov
   const maxZ = Math.ceil((cellZ + config.radius) / config.spacing);
   for (let ix = minX; ix <= maxX; ix += 1) {
     for (let iz = minZ; iz <= maxZ; iz += 1) {
-      const jx = gridRandom(ix, iz, 11);
-      const jz = gridRandom(ix, iz, 23);
-      const x = (ix + 0.26 + jx * 0.48) * config.spacing;
-      const z = (iz + 0.26 + jz * 0.48) * config.spacing;
+      const x = (ix + 0.5) * config.spacing;
+      const z = (iz + 0.5) * config.spacing;
       const distance = Math.hypot(x - cellX, z - cellZ);
       if (distance > config.radius) continue;
       const placement = options.detail.samplePlacement(x, z);
@@ -316,29 +325,23 @@ export function generateNearTurfEntries(options: NearTurfGenerationOptions): Cov
       const seed = Math.floor(gridRandom(ix, iz, 91) * 0xffffffff) >>> 0;
       const rng = mulberry32(seed);
       const selectNoise = rng();
-      const clumpNoise = valueNoise2(x * 0.19 + 4.8, z * 0.19 - 2.1);
-      const baseKeep = kind === "lawn" ? 0.97 : kind === "sports" ? 0.9 : 0.86;
-      const clumpAdjustment = kind === "lawn" ? (clumpNoise - 0.5) * 0.025 : (clumpNoise - 0.5) * 0.12;
       const wearPenalty = placement.wear * (kind === "lawn" ? 0.18 : 0.3);
-      if (selectNoise > clamp01(baseKeep + clumpAdjustment - wearPenalty)) continue;
-      const radialKeep = 1 - smoothstep(config.radius * 0.68, config.radius * 0.98, distance) * 0.92;
+      if (selectNoise > clamp01(1 - wearPenalty)) continue;
+      const radialKeep = 1 - smoothstep(config.radius * 0.86, config.radius * 0.985, distance) * 0.78;
       if (rng() > radialKeep) continue;
-      const scaleNoise = rng();
       const heightNoise = rng();
-      const yawNoise = rng();
-      const yaw = yawNoise * Math.PI * 2;
       entries.push({
         x,
         z,
         seed,
-        scaleXZ: (kind === "lawn" ? 1.22 : 1.02) + scaleNoise * (kind === "lawn" ? 0.28 : 0.3),
+        scaleXZ: config.spacing,
         scaleY: heightForKind(kind, heightNoise),
-        yaw,
+        yaw: 0,
         kind,
         edge: placement.edge,
         wear: placement.wear,
         mowing: kind === "lawn" ? lawnMowingTone(options.lawnLayout ?? null, x, z) : 0,
-        ringScale: 1 - smoothstep(config.radius * 0.76, config.radius, distance) * 0.2,
+        ringScale: 1 - smoothstep(config.radius * 0.9, config.radius, distance) * 0.12,
       });
     }
   }
@@ -349,21 +352,62 @@ export function generateNearTurfEntries(options: NearTurfGenerationOptions): Cov
   return entries;
 }
 
-function fillInstances(mesh: THREE.InstancedMesh, entries: readonly CoverEntry[], y: number, terrain?: TerrainSampler): void {
+function fillInstances(
+  mesh: THREE.InstancedMesh,
+  entries: readonly CoverEntry[],
+  y: number,
+  terrain?: TerrainSampler,
+  liftJitter = 0,
+): void {
+  const cornerHeights = mesh.geometry.getAttribute("uvaTurfCornerHeights") as THREE.InstancedBufferAttribute | undefined;
+  const cornerNormalX = mesh.geometry.getAttribute("uvaTurfCornerNormalX") as THREE.InstancedBufferAttribute | undefined;
+  const cornerNormalY = mesh.geometry.getAttribute("uvaTurfCornerNormalY") as THREE.InstancedBufferAttribute | undefined;
+  const cornerNormalZ = mesh.geometry.getAttribute("uvaTurfCornerNormalZ") as THREE.InstancedBufferAttribute | undefined;
+  const cornerSignX = [-1, 1, 1, -1];
+  const cornerSignZ = [-1, -1, 1, 1];
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i]!;
-    scratchEuler.set(0, entry.yaw, 0);
-    scratchQuat.setFromEuler(scratchEuler);
-    scratchPos.set(entry.x, y + (terrain?.sampleHeight(entry.x, entry.z) ?? 0), entry.z);
     const widthScale = entry.scaleXZ * entry.ringScale;
-    const shape = mulberry32(entry.seed ^ 0x27d4eb2f);
-    const spreadX = 1.04 + shape() * 0.22;
-    const spreadZ = 1.02 + shape() * 0.26;
-    scratchScale.set(widthScale * spreadX, entry.scaleY * entry.ringScale, widthScale * spreadZ);
+    const halfWidth = widthScale / 2;
+    const centerGround = terrain?.sampleHeight(entry.x, entry.z) ?? 0;
+    const liftNoise = liftJitter > 0 ? mulberry32(entry.seed ^ 0x62f1a9d3)() * liftJitter : 0;
+    scratchQuat.identity();
+    scratchPos.set(entry.x, centerGround + y + liftNoise, entry.z);
+    scratchScale.set(widthScale, 1, widthScale);
     scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
     mesh.setMatrixAt(i, scratchMatrix);
+    const heights: [number, number, number, number] = [0, 0, 0, 0];
+    for (let corner = 0; corner < 4; corner += 1) {
+      heights[corner] = (terrain?.sampleHeight(entry.x + cornerSignX[corner]! * halfWidth, entry.z + cornerSignZ[corner]! * halfWidth) ?? 0) - centerGround;
+    }
+    if (cornerHeights) cornerHeights.setXYZW(i, heights[0], heights[1], heights[2], heights[3]);
+    if (cornerNormalX && cornerNormalY && cornerNormalZ) {
+      const objectNormalX: [number, number, number, number] = [0, 0, 0, 0];
+      const objectNormalY: [number, number, number, number] = [1, 1, 1, 1];
+      const objectNormalZ: [number, number, number, number] = [0, 0, 0, 0];
+      if (terrain) {
+        for (let corner = 0; corner < 4; corner += 1) {
+          const x = entry.x + cornerSignX[corner]! * halfWidth;
+          const z = entry.z + cornerSignZ[corner]! * halfWidth;
+          const span = Math.max(terrain.cellSizeAt(x, z), 0.001);
+          const dhdx = (terrain.sampleHeight(x + span, z) - terrain.sampleHeight(x - span, z)) / (span * 2);
+          const dhdz = (terrain.sampleHeight(x, z + span) - terrain.sampleHeight(x, z - span)) / (span * 2);
+          const invLength = 1 / Math.hypot(dhdx, 1, dhdz);
+          objectNormalX[corner] = -dhdx * invLength * widthScale;
+          objectNormalY[corner] = invLength;
+          objectNormalZ[corner] = -dhdz * invLength * widthScale;
+        }
+      }
+      cornerNormalX.setXYZW(i, objectNormalX[0], objectNormalX[1], objectNormalX[2], objectNormalX[3]);
+      cornerNormalY.setXYZW(i, objectNormalY[0], objectNormalY[1], objectNormalY[2], objectNormalY[3]);
+      cornerNormalZ.setXYZW(i, objectNormalZ[0], objectNormalZ[1], objectNormalZ[2], objectNormalZ[3]);
+    }
   }
   mesh.instanceMatrix.needsUpdate = true;
+  if (cornerHeights) cornerHeights.needsUpdate = true;
+  if (cornerNormalX) cornerNormalX.needsUpdate = true;
+  if (cornerNormalY) cornerNormalY.needsUpdate = true;
+  if (cornerNormalZ) cornerNormalZ.needsUpdate = true;
 }
 
 function prepareEntries(entries: CoverEntry[]): CoverEntry[] {
@@ -387,12 +431,8 @@ function measureEntries(entries: readonly CoverEntry[]): { x: number; z: number;
   return { x, z, radius: Math.max(8, Math.hypot(maxX - x, maxZ - z)) };
 }
 
-function writeTurfCarpetColor(season: Season, out: THREE.Color): void {
+function writeTurfCarpetColor(out: THREE.Color): void {
   out.setHex(GRASS);
-  out.lerp(turfShadowColor, season === "winter" ? 0.02 : 0.028);
-  if (season === "winter") out.lerp(turfWornColor, 0.2);
-  else if (season === "autumn") out.offsetHSL(-0.002, -0.01, -0.004);
-  else if (season === "spring") out.offsetHSL(-0.002, 0.008, 0.004);
 }
 
 function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor: { value: THREE.Color }): void {
@@ -401,6 +441,34 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
   material.onBeforeCompile = (shader, renderer) => {
     baseOnBeforeCompile(shader, renderer);
     shader.uniforms.uvaTurfCarpetColor = carpetColor;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#define LAMBERT",
+        `#define LAMBERT
+        attribute vec4 uvaTurfCornerHeights;
+        attribute vec4 uvaTurfCornerNormalX;
+        attribute vec4 uvaTurfCornerNormalY;
+        attribute vec4 uvaTurfCornerNormalZ;`,
+      )
+      .replace(
+        "#include <beginnormal_vertex>",
+        `#include <beginnormal_vertex>
+        {
+          float uvaTurfNormalX = mix(mix(uvaTurfCornerNormalX.x, uvaTurfCornerNormalX.y, uv.x), mix(uvaTurfCornerNormalX.w, uvaTurfCornerNormalX.z, uv.x), uv.y);
+          float uvaTurfNormalY = mix(mix(uvaTurfCornerNormalY.x, uvaTurfCornerNormalY.y, uv.x), mix(uvaTurfCornerNormalY.w, uvaTurfCornerNormalY.z, uv.x), uv.y);
+          float uvaTurfNormalZ = mix(mix(uvaTurfCornerNormalZ.x, uvaTurfCornerNormalZ.y, uv.x), mix(uvaTurfCornerNormalZ.w, uvaTurfCornerNormalZ.z, uv.x), uv.y);
+          objectNormal = vec3(uvaTurfNormalX, uvaTurfNormalY, uvaTurfNormalZ);
+        }`,
+      )
+      .replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>
+        {
+          float uvaTurfBack = mix(uvaTurfCornerHeights.x, uvaTurfCornerHeights.y, uv.x);
+          float uvaTurfFront = mix(uvaTurfCornerHeights.w, uvaTurfCornerHeights.z, uv.x);
+          transformed.y += mix(uvaTurfBack, uvaTurfFront, uv.y);
+        }`,
+      );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#define LAMBERT",
@@ -410,21 +478,23 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
       .replace(
         "float uvaSurfaceMicroRelief = 0.0;",
         `float uvaTurfDistance = length(vUvaWorldPosition - cameraPosition);
-        float uvaTurfDetailFade = 1.0 - smoothstep(5.5, 16.0, uvaTurfDistance);
         vec2 uvaTurfP = vUvaWorldPosition.xz;
         float uvaTurfFine = uvaValueNoise(uvaTurfP * 17.0 + vec2(3.7, 8.1));
         float uvaTurfFiber = uvaValueNoise(uvaTurfP * 33.0 + vec2(9.4, 1.6));
         float uvaTurfMiddle = uvaValueNoise(uvaTurfP * 4.6 + vec2(6.2, 2.8));
         float uvaTurfGrain = uvaTurfFine * 0.58 + uvaTurfFiber * 0.42;
-        float uvaTurfThreshold = mix(1.18, -0.05, uvaTurfDetailFade);
-        if (uvaTurfGrain < uvaTurfThreshold) discard;
+        float uvaTurfPixelPitch = max(fwidth(uvaTurfP.x), fwidth(uvaTurfP.y));
+        float uvaTurfFineFade = 1.0 - smoothstep(0.018, 0.07, uvaTurfPixelPitch);
+        float uvaTurfDetailFade = (1.0 - smoothstep(5.5, 16.0, uvaTurfDistance)) * uvaTurfFineFade;
+        float uvaTurfGrainCentered = (uvaTurfGrain - 0.5) * uvaTurfDetailFade;
+        float uvaTurfMiddleCentered = (uvaTurfMiddle - 0.5) * (1.0 - smoothstep(8.0, 24.0, uvaTurfDistance));
         float uvaTurfDistanceFade = smoothstep(5.5, 16.0, uvaTurfDistance);
-        diffuseColor.rgb = mix(diffuseColor.rgb, uvaTurfCarpetColor, uvaTurfDistanceFade * 0.55);
-        diffuseColor.rgb *= 1.0 + (uvaTurfGrain - 0.5) * 0.07 * uvaTurfDetailFade + (uvaTurfMiddle - 0.5) * 0.045 * uvaTurfDetailFade;
-        float uvaSurfaceMicroRelief = 0.0;`,
+        diffuseColor.rgb = mix(diffuseColor.rgb, uvaTurfCarpetColor, uvaTurfDistanceFade * 0.78);
+        diffuseColor.rgb *= 1.0 + uvaTurfGrainCentered * 0.11 + uvaTurfMiddleCentered * 0.035;
+        float uvaSurfaceMicroRelief = clamp(uvaTurfGrainCentered * 0.12 + uvaTurfMiddleCentered * 0.025, -0.08, 0.08);`,
       );
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-turf-distance-fade-v1`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-turf-distance-fade-v2`;
 }
 
 export interface GroundCoverOptions {
@@ -451,30 +521,34 @@ export function buildGroundCover(world: WorldSnapshot, terrain?: TerrainSampler,
   })));
   const coverBounds = measureEntries([...grassEntries, ...leafEntries]);
 
-  const turfGeometry = buildTurfClumpGeometry();
+  const staticTurfGeometry = buildTurfClumpGeometry(Math.max(1, grassEntries.length));
   const turfCarpetColor = { value: new THREE.Color() };
-  writeTurfCarpetColor("summer", turfCarpetColor.value);
-  const turfMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  writeTurfCarpetColor(turfCarpetColor.value);
+  const turfMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.FrontSide });
   applyStylizedLighting(turfMaterial, "none");
   applyTurfDistanceFade(turfMaterial, turfCarpetColor);
-  const grass = new THREE.InstancedMesh(turfGeometry, turfMaterial, Math.max(1, grassEntries.length));
+  const grass = new THREE.InstancedMesh(staticTurfGeometry, turfMaterial, Math.max(1, grassEntries.length));
   grass.name = "grass-tufts";
   grass.count = grassEntries.length;
   grass.receiveShadow = true;
   grass.frustumCulled = false;
-  fillInstances(grass, grassEntries, TURF_SURFACE_LIFT, terrain);
+  fillInstances(grass, grassEntries, STATIC_TURF_SURFACE_LIFT, terrain, 0.0015);
   writeInstanceColors(grass, grassEntries, "summer", false);
   group.add(grass);
 
   const nearCapacity = Math.max(...Object.values(NEAR_TURF_QUALITY_CONFIG).map((config) => config.budget));
-  const near = new THREE.InstancedMesh(turfGeometry, turfMaterial, nearCapacity);
+  const nearTurfGeometry = buildTurfClumpGeometry(nearCapacity);
+  for (const attributeName of ["uvaTurfCornerHeights", "uvaTurfCornerNormalX", "uvaTurfCornerNormalY", "uvaTurfCornerNormalZ"]) {
+    (nearTurfGeometry.getAttribute(attributeName) as THREE.InstancedBufferAttribute).setUsage(THREE.DynamicDrawUsage);
+  }
+  const near = new THREE.InstancedMesh(nearTurfGeometry, turfMaterial, nearCapacity);
   near.name = "near-turf-clumps";
   near.count = 0;
   near.receiveShadow = true;
   near.frustumCulled = false;
   near.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   group.add(near);
-  disposables.push(turfGeometry, turfMaterial);
+  disposables.push(staticTurfGeometry, nearTurfGeometry, turfMaterial);
 
   const leafGeometry = buildLeafLitterGeometry();
   const leafMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
@@ -565,7 +639,7 @@ export function buildGroundCover(world: WorldSnapshot, terrain?: TerrainSampler,
     setSeason(next: Season) {
       if (season === next) return;
       season = next;
-      writeTurfCarpetColor(next, turfCarpetColor.value);
+      writeTurfCarpetColor(turfCarpetColor.value);
       writeInstanceColors(grass, grassEntries, next, false);
       writeInstanceColors(near, nearEntries, next, false);
       writeInstanceColors(leaves, leafEntries, next, true);

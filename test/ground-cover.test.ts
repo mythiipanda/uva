@@ -11,6 +11,7 @@ import {
   TURF_CLUMP_TRIANGLE_COUNT,
 } from "../src/game/world/groundCover";
 import { createGroundDetailLookup } from "../src/game/world/ground-detail";
+import type { TerrainSampler } from "../src/game/world/terrain-sampler";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 import type { WorldSnapshot } from "../src/types/world";
 
@@ -65,42 +66,42 @@ function nearEntries(world: WorldSnapshot, quality: "low" | "medium" | "high" = 
   });
 }
 
-describe("procedural turf clump geometry", () => {
-  it("uses a low irregular surface carrier with compressed carpet values", () => {
-    const geometry = buildTurfClumpGeometry();
+describe("procedural turf surface carrier geometry", () => {
+  it("uses a flat unit surface carrier with terrain-conformance and fade attributes", () => {
+    const geometry = buildTurfClumpGeometry(7);
     const positions = geometry.getAttribute("position");
     const colors = geometry.getAttribute("color");
     const normals = geometry.getAttribute("normal");
+    const uvs = geometry.getAttribute("uv");
+    const cornerHeights = geometry.getAttribute("uvaTurfCornerHeights");
+    const cornerNormalX = geometry.getAttribute("uvaTurfCornerNormalX");
+    const cornerNormalY = geometry.getAttribute("uvaTurfCornerNormalY");
+    const cornerNormalZ = geometry.getAttribute("uvaTurfCornerNormalZ");
     const index = geometry.getIndex();
     expect(index).not.toBeNull();
     expect(index!.count / 3).toBe(TURF_CLUMP_TRIANGLE_COUNT);
-    expect(TURF_CLUMP_TRIANGLE_COUNT).toBe(4);
-    expect(positions.count).toBe(5);
-    expect(positions.getY(0)).toBeCloseTo(1, 5);
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minZ = Infinity;
-    let maxZ = -Infinity;
-    let minGreen = Infinity;
-    let maxGreen = 0;
+    expect(TURF_CLUMP_TRIANGLE_COUNT).toBe(2);
+    expect(positions.count).toBe(4);
+    expect(uvs.count).toBe(4);
+    expect(cornerHeights.count).toBe(7);
+    expect(cornerHeights.itemSize).toBe(4);
+    for (const attribute of [cornerNormalX, cornerNormalY, cornerNormalZ]) {
+      expect(attribute.count).toBe(7);
+      expect(attribute.itemSize).toBe(4);
+    }
     for (let vertex = 0; vertex < positions.count; vertex += 1) {
-      minX = Math.min(minX, positions.getX(vertex));
-      maxX = Math.max(maxX, positions.getX(vertex));
-      minZ = Math.min(minZ, positions.getZ(vertex));
-      maxZ = Math.max(maxZ, positions.getZ(vertex));
-      minGreen = Math.min(minGreen, colors.getY(vertex));
-      maxGreen = Math.max(maxGreen, colors.getY(vertex));
+      expect(positions.getY(vertex)).toBe(0);
       expect(normals.getX(vertex)).toBeCloseTo(0, 5);
       expect(normals.getY(vertex)).toBeCloseTo(1, 5);
       expect(normals.getZ(vertex)).toBeCloseTo(0, 5);
+      expect(colors.getX(vertex)).toBe(1);
+      expect(colors.getY(vertex)).toBe(1);
+      expect(colors.getZ(vertex)).toBe(1);
     }
-    for (let vertex = 1; vertex < positions.count; vertex += 1) {
-      expect(positions.getY(vertex)).toBeLessThan(0.3);
-    }
-    expect(maxX - minX).toBeGreaterThan(0.24);
-    expect(maxZ - minZ).toBeGreaterThan(0.22);
-    expect(maxGreen).toBeLessThan(1.04);
-    expect(maxGreen / minGreen).toBeLessThan(1.04);
+    expect(positions.getX(0)).toBe(-0.5);
+    expect(positions.getZ(0)).toBe(-0.5);
+    expect(positions.getX(2)).toBe(0.5);
+    expect(positions.getZ(2)).toBe(0.5);
     for (let triangle = 0; triangle < index!.count; triangle += 3) {
       const ia = index!.getX(triangle);
       const ib = index!.getX(triangle + 1);
@@ -122,17 +123,42 @@ describe("near-field turf generation", () => {
     expect(config.radius).toBeGreaterThanOrEqual(10);
     expect(config.radius).toBeLessThanOrEqual(12);
     expect(config.spacing).toBeGreaterThanOrEqual(0.2);
-    expect(config.spacing).toBeLessThanOrEqual(0.26);
+    expect(config.spacing).toBeLessThanOrEqual(0.3);
     expect(entries.length).toBeGreaterThan(3400);
     expect(entries.length).toBeLessThanOrEqual(config.budget);
     const area = Math.PI * config.radius * config.radius;
     expect(entries.length / area).toBeGreaterThan(8);
     expect(entries.length / area).toBeLessThan(16);
     expect(Math.max(...entries.map((entry) => Math.hypot(entry.x - 21, entry.z - 21)))).toBeLessThanOrEqual(config.radius + 0.01);
-    const outer = entries.filter((entry) => Math.hypot(entry.x - 21, entry.z - 21) > config.radius * 0.9);
+    const inner = entries.filter((entry) => Math.hypot(entry.x - 21, entry.z - 21) < config.radius * 0.8);
+    const outer = entries.filter((entry) => Math.hypot(entry.x - 21, entry.z - 21) > config.radius * 0.96);
+    expect(inner.length).toBeGreaterThan(0);
+    expect(inner.every((entry) => entry.ringScale === 1)).toBe(true);
     expect(outer.length).toBeGreaterThan(0);
-    expect(Math.max(...outer.map((entry) => entry.ringScale))).toBeLessThan(0.9);
-    expect(Math.min(...outer.map((entry) => entry.ringScale))).toBeGreaterThan(0.78);
+    expect(Math.max(...outer.map((entry) => entry.ringScale))).toBeLessThan(0.95);
+    expect(Math.min(...outer.map((entry) => entry.ringScale))).toBeGreaterThan(0.86);
+  });
+
+  it("keeps pristine Lawn coverage continuous through the inner near-field carpet", () => {
+    const entries = nearEntries(turfWorld());
+    const config = NEAR_TURF_QUALITY_CONFIG.high;
+    const cellX = 21;
+    const cellZ = 21;
+    const occupied = new Set(entries.map((entry) => `${Math.round(entry.x / config.spacing - 0.5)},${Math.round(entry.z / config.spacing - 0.5)}`));
+    let expected = 0;
+    let missing = 0;
+    const innerRadius = config.radius * 0.75;
+    for (let ix = Math.floor((cellX - innerRadius) / config.spacing); ix <= Math.ceil((cellX + innerRadius) / config.spacing); ix += 1) {
+      for (let iz = Math.floor((cellZ - innerRadius) / config.spacing); iz <= Math.ceil((cellZ + innerRadius) / config.spacing); iz += 1) {
+        const x = (ix + 0.5) * config.spacing;
+        const z = (iz + 0.5) * config.spacing;
+        if (Math.hypot(x - cellX, z - cellZ) > innerRadius) continue;
+        expected += 1;
+        if (!occupied.has(`${ix},${iz}`)) missing += 1;
+      }
+    }
+    expect(expected).toBeGreaterThan(500);
+    expect(missing).toBe(0);
   });
 
   it("classifies Lawn separately from ordinary grass and keeps height ranges scale-correct", () => {
@@ -150,10 +176,10 @@ describe("near-field turf generation", () => {
     expect(Math.max(...lawn.map((entry) => entry.scaleY))).toBeLessThanOrEqual(0.036);
     expect(Math.min(...ordinary.map((entry) => entry.scaleY))).toBeGreaterThanOrEqual(0.027);
     expect(Math.max(...ordinary.map((entry) => entry.scaleY))).toBeLessThanOrEqual(0.056);
-    const lawnYawSpread = Math.max(...lawn.map((entry) => entry.yaw)) - Math.min(...lawn.map((entry) => entry.yaw));
-    const ordinaryYawSpread = Math.max(...ordinary.map((entry) => entry.yaw)) - Math.min(...ordinary.map((entry) => entry.yaw));
-    expect(lawnYawSpread).toBeGreaterThan(2.5);
-    expect(ordinaryYawSpread).toBeGreaterThan(2.5);
+    expect(lawn.every((entry) => entry.yaw === 0)).toBe(true);
+    expect(ordinary.every((entry) => entry.yaw === 0)).toBe(true);
+    expect(lawn.every((entry) => entry.scaleXZ === NEAR_TURF_QUALITY_CONFIG.high.spacing)).toBe(true);
+    expect(ordinary.every((entry) => entry.scaleXZ === NEAR_TURF_QUALITY_CONFIG.high.spacing)).toBe(true);
     expect(lawn.some((entry) => entry.mowing > 0.45)).toBe(true);
     expect(lawn.some((entry) => entry.mowing < -0.35)).toBe(true);
     expect(lawn.every((entry) => Math.abs(entry.mowing) <= 1)).toBe(true);
@@ -202,6 +228,43 @@ describe("ground cover system regeneration and budget", () => {
     cover.dispose();
   });
 
+  it("writes terrain-conforming corner heights for continuous near surface carriers", () => {
+    const world = turfWorld();
+    const terrain: TerrainSampler = {
+      terrain: undefined,
+      hasTerrain: true,
+      sampleHeight: (x, z) => x * 0.2 + z * 0.1,
+      cellSizeAt: () => 2,
+    };
+    const cover = buildGroundCover(world, terrain, { groundDetail: detailFor(world) });
+    cover.updateView(21, 21);
+    const near = cover.group.getObjectByName("near-turf-clumps") as THREE.InstancedMesh;
+    const cornerHeights = near.geometry.getAttribute("uvaTurfCornerHeights") as THREE.InstancedBufferAttribute;
+    const cornerNormalX = near.geometry.getAttribute("uvaTurfCornerNormalX") as THREE.InstancedBufferAttribute;
+    const cornerNormalY = near.geometry.getAttribute("uvaTurfCornerNormalY") as THREE.InstancedBufferAttribute;
+    const cornerNormalZ = near.geometry.getAttribute("uvaTurfCornerNormalZ") as THREE.InstancedBufferAttribute;
+    expect(near.count).toBeGreaterThan(0);
+    const matrix = new THREE.Matrix4();
+    near.getMatrixAt(0, matrix);
+    const e = matrix.elements;
+    const centerX = e[12]!;
+    const centerZ = e[14]!;
+    const width = e[0]!;
+    const halfWidth = width / 2;
+    const centerGround = terrain.sampleHeight(centerX, centerZ);
+    expect(e[5]).toBeCloseTo(1, 6);
+    expect(e[13]! - centerGround).toBeCloseTo(0.0095, 5);
+    expect(cornerHeights.getX(0)).toBeCloseTo(terrain.sampleHeight(centerX - halfWidth, centerZ - halfWidth) - centerGround, 5);
+    expect(cornerHeights.getY(0)).toBeCloseTo(terrain.sampleHeight(centerX + halfWidth, centerZ - halfWidth) - centerGround, 5);
+    expect(cornerHeights.getZ(0)).toBeCloseTo(terrain.sampleHeight(centerX + halfWidth, centerZ + halfWidth) - centerGround, 5);
+    expect(cornerHeights.getW(0)).toBeCloseTo(terrain.sampleHeight(centerX - halfWidth, centerZ + halfWidth) - centerGround, 5);
+    const normalLength = Math.hypot(0.2, 1, 0.1);
+    expect(cornerNormalX.getX(0) / width).toBeCloseTo(-0.2 / normalLength, 5);
+    expect(cornerNormalY.getX(0)).toBeCloseTo(1 / normalLength, 5);
+    expect(cornerNormalZ.getX(0) / width).toBeCloseTo(-0.1 / normalLength, 5);
+    cover.dispose();
+  });
+
   it("keeps high-quality converted grass within the instanced triangle budget and uses dynamic near instances", () => {
     const world = turfWorld();
     const cover = buildGroundCover(world, undefined, { groundDetail: detailFor(world) });
@@ -220,7 +283,7 @@ describe("ground cover system regeneration and budget", () => {
     const triangles = (productionNear.count + productionStatic.count) * TURF_CLUMP_TRIANGLE_COUNT;
     expect(productionStatic.count).toBeLessThanOrEqual(STATIC_TURF_TARGET);
     expect(productionNear.count).toBeLessThanOrEqual(NEAR_TURF_QUALITY_CONFIG.high.budget);
-    expect(triangles).toBeLessThanOrEqual(30_000);
+    expect(triangles).toBeLessThanOrEqual(12_000);
     expect((productionNear.material as THREE.MeshLambertMaterial).customProgramCacheKey()).toContain("turf-distance-fade");
     const colors = productionNear.instanceColor;
     expect(colors).not.toBeNull();
