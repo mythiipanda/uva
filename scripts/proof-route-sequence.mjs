@@ -7,6 +7,7 @@ import {
   createRouteSequenceDefinitions,
   groundRouteSequenceFrames,
   planRouteSequence,
+  ROUTE_SEQUENCE_EXPECTED_COUNT,
   ROUTE_SEQUENCE_PROOF_SCHEMA_VERSION,
 } from "./lib/route-sequence-proof.ts";
 
@@ -149,6 +150,7 @@ async function captureMode(browser, mode, hidden, sequences) {
         },
         pose: { x: frame.x, z: frame.z, yaw: frame.yaw, targetX: frame.targetX, targetZ: frame.targetZ, groundY: frame.groundY },
         pedestrianLine: { id: frame.nearestLineId, feature: frame.nearestLineFeature, distanceMeters: frame.nearestLineDistanceMeters },
+        classification: frame.classification,
         validity: {
           terrainY: frame.terrainY,
           terrainToGroundDeltaMeters: frame.terrainToGroundDeltaMeters,
@@ -192,6 +194,7 @@ async function captureMode(browser, mode, hidden, sequences) {
 }
 
 await mkdir(outDir, { recursive: true });
+const proofStartedAt = Date.now();
 const browser = await chromium.launch({ headless: true });
 let hiddenCapture;
 let normalCapture;
@@ -228,6 +231,14 @@ const evidence = {
   pass: normalMax >= 0.005 && hiddenMax <= normalMax * 0.2,
 };
 const collisionFailures = hiddenFrames.filter((frame) => frame.validity.collisionViolation);
+const lineAssociationFailures = hiddenFrames.filter((frame) => {
+  const distanceMeters = frame.pedestrianLine.distanceMeters;
+  if (distanceMeters === null || distanceMeters === undefined) return true;
+  if (frame.classification?.kind === "intentional-open-space-origin") {
+    return distanceMeters > (frame.classification.maxNearestLineDistanceMeters ?? 30);
+  }
+  return distanceMeters > 5;
+});
 const proofStateFailures = [
   ...hiddenFrames.filter((frame) => frame.proofCapture?.proofHideLocalAvatar !== true || frame.proofCapture?.localAvatarGroupVisible !== false),
   ...normalFrames.filter((frame) => frame.proofCapture?.proofHideLocalAvatar !== false || frame.proofCapture?.localAvatarGroupVisible !== true),
@@ -240,11 +251,28 @@ const totals = {
   consoleErrors: hiddenCapture.consoleErrors.length + normalCapture.consoleErrors.length,
   pageErrors: hiddenCapture.pageErrors.length + normalCapture.pageErrors.length,
   collisionViolationFrames: collisionFailures.length,
+  lineAssociationFailureFrames: lineAssociationFailures.length,
   incorrectProofStateFrames: proofStateFailures.length,
   rendererFailureFrames: rendererFailures.length,
 };
-const sequenceShapePass = hiddenCapture.sequences.length === 3 && hiddenCapture.sequences.every((sequence) => sequence.frames.length >= 4 && sequence.frames.every((frame, index) => frame.order.frameIndex === index));
-const ok = sequenceShapePass && totals.consoleErrors === 0 && totals.pageErrors === 0 && totals.collisionViolationFrames === 0 && totals.incorrectProofStateFrames === 0 && totals.rendererFailureFrames === 0 && evidence.pass;
+const registrySequenceIds = plannedSequences.map((sequence) => sequence.plan.id);
+const sequenceShapePass = plannedSequences.length === ROUTE_SEQUENCE_EXPECTED_COUNT
+  && hiddenCapture.sequences.length === ROUTE_SEQUENCE_EXPECTED_COUNT
+  && hiddenCapture.sequences.every((sequence, sequenceIndex) => sequence.id === registrySequenceIds[sequenceIndex]
+    && sequence.frames.length >= 4
+    && sequence.frames.every((frame, index) => frame.order.frameIndex === index));
+const captureTimings = [...hiddenFrames, ...normalFrames].map((frame) => frame.captureTimingMs.total);
+const screenshotBytes = [...hiddenFrames, ...normalFrames].reduce((sum, frame) => sum + frame.screenshot.bytes, 0);
+const proofCost = {
+  wallClockMs: Date.now() - proofStartedAt,
+  hiddenFrames: hiddenFrames.length,
+  normalControlFrames: normalFrames.length,
+  screenshotCount: hiddenFrames.length + normalFrames.length,
+  screenshotBytes,
+  meanFrameCaptureMs: round(mean(captureTimings), 1),
+  maxFrameCaptureMs: max(captureTimings),
+};
+const ok = sequenceShapePass && totals.consoleErrors === 0 && totals.pageErrors === 0 && totals.collisionViolationFrames === 0 && totals.lineAssociationFailureFrames === 0 && totals.incorrectProofStateFrames === 0 && totals.rendererFailureFrames === 0 && evidence.pass;
 const summary = {
   schemaVersion: ROUTE_SEQUENCE_PROOF_SCHEMA_VERSION,
   generatedAt: new Date().toISOString(),
@@ -265,8 +293,9 @@ const summary = {
   },
   totals,
   sequenceShapePass,
+  proofCost,
   avatarEvidence: evidence,
-  failures: { collisionFailures, proofStateFailures, rendererFailures },
+  failures: { collisionFailures, lineAssociationFailures, proofStateFailures, rendererFailures },
   captures: [hiddenCapture, normalCapture],
 };
 await writeFile(path.join(outDir, "route-sequence-proof.json"), `${JSON.stringify(summary, null, 2)}\n`);
@@ -276,10 +305,11 @@ const exceptions = {
   url,
   ok,
   totals,
+  proofCost,
   avatarEvidence: evidence,
   consoleErrors: [...hiddenCapture.consoleErrors, ...normalCapture.consoleErrors],
   pageErrors: [...hiddenCapture.pageErrors, ...normalCapture.pageErrors],
 };
 await writeFile(path.join(outDir, "route-sequence-exceptions.json"), `${JSON.stringify(exceptions, null, 2)}\n`);
-process.stdout.write(`${JSON.stringify({ ok, totals, avatarEvidence: evidence, outDir }, null, 2)}\n`);
+process.stdout.write(`${JSON.stringify({ ok, totals, proofCost, avatarEvidence: evidence, outDir }, null, 2)}\n`);
 if (!ok) process.exitCode = 1;

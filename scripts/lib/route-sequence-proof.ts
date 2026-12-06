@@ -1,17 +1,38 @@
 import type { Vec2, WorldLine, WorldSnapshot } from "../../src/types/world";
 import type { WorldCollisionSystem } from "../../src/game/world/collision";
 import { createTerrainSampler } from "../../src/game/world/terrain-sampler";
+import {
+  CENTRAL_TO_MCCORMICK_RESIDENTIAL_EDGE_POSITIONS,
+  MCCORMICK_RESIDENTIAL_COURT_LOOP_POSITIONS,
+} from "./central-mccormick-route-evidence";
 
 export const ROUTE_SEQUENCE_PROOF_SCHEMA_VERSION = 1;
 export const ROUTE_SEQUENCE_MIN_FRAMES = 4;
+export const ROUTE_SEQUENCE_EXPECTED_COUNT = 5;
+
+export type RouteSequenceProofRole =
+  | "lawn-southward"
+  | "corner-threshold"
+  | "control"
+  | "mccormick-residential-edge"
+  | "mccormick-court-loop";
+
+export type RouteSequenceFrameClassificationKind = "surface-pedestrian-line" | "intentional-open-space-origin";
+
+export interface RouteSequenceFrameClassification {
+  kind: RouteSequenceFrameClassificationKind;
+  rationale: string | null;
+  maxNearestLineDistanceMeters: number | null;
+}
 
 export interface RouteSequenceDefinition {
   id: string;
   label: string;
-  proofRole: "lawn-southward" | "corner-threshold" | "control";
+  proofRole: RouteSequenceProofRole;
   originLabel: string;
   destinationLabel: string;
   positions: Vec2[];
+  frameClassifications?: Partial<Record<number, RouteSequenceFrameClassification>>;
 }
 
 export interface RouteSequenceFramePlan {
@@ -27,6 +48,7 @@ export interface RouteSequenceFramePlan {
   nearestLineId: string | null;
   nearestLineFeature: string | null;
   nearestLineDistanceMeters: number | null;
+  classification: RouteSequenceFrameClassification;
 }
 
 export interface GroundedRouteSequenceFramePlan extends RouteSequenceFramePlan {
@@ -107,6 +129,18 @@ export function nearestSurfacePedestrianLine(world: WorldSnapshot, x: number, z:
   return best ? { ...best, distanceMeters: roundMeters(best.distanceMeters) } : null;
 }
 
+const SURFACE_PEDESTRIAN_LINE_CLASSIFICATION: RouteSequenceFrameClassification = {
+  kind: "surface-pedestrian-line",
+  rationale: null,
+  maxNearestLineDistanceMeters: null,
+};
+
+const CENTRAL_LAWN_OPEN_SPACE_CLASSIFICATION: RouteSequenceFrameClassification = {
+  kind: "intentional-open-space-origin",
+  rationale: "central Lawn axis composition origin; intentional open-space evidence rather than path-center proof",
+  maxNearestLineDistanceMeters: 30,
+};
+
 const LAWN_POSITIONS: Vec2[] = [
   [-56.826, 133.862], [-62.985, 163.01], [-43.796, 180.917], [-55.787, 214.036],
   [-69.375, 246.287], [-82.335, 278.795], [-85.987, 310.88], [-56.997, 327.971],
@@ -134,6 +168,7 @@ export function createRouteSequenceDefinitions(_world: WorldSnapshot): RouteSequ
       originLabel: "central Lawn axis",
       destinationLabel: "South Lawn/Monroe-Nau outdoor approach",
       positions: LAWN_POSITIONS,
+      frameClassifications: { 0: CENTRAL_LAWN_OPEN_SPACE_CLASSIFICATION },
     },
     {
       id: "central-to-corner-threshold",
@@ -142,6 +177,7 @@ export function createRouteSequenceDefinitions(_world: WorldSnapshot): RouteSequ
       originLabel: "central Lawn axis",
       destinationLabel: "Wertland/Corner urban threshold outdoor approach",
       positions: CORNER_POSITIONS,
+      frameClassifications: { 0: CENTRAL_LAWN_OPEN_SPACE_CLASSIFICATION },
     },
     {
       id: "control-south-walk",
@@ -150,6 +186,23 @@ export function createRouteSequenceDefinitions(_world: WorldSnapshot): RouteSequ
       originLabel: "South Walk west control",
       destinationLabel: "South Walk east control",
       positions: CONTROL_POSITIONS,
+    },
+    {
+      id: "central-to-mccormick-residential-edge-v1",
+      label: "Central Lawn toward the McCormick Road and Bonnycastle residential edge",
+      proofRole: "mccormick-residential-edge",
+      originLabel: "central Lawn axis intentional open-space frame",
+      destinationLabel: "Bonnycastle Drive crossing at McCormick residential edge",
+      positions: CENTRAL_TO_MCCORMICK_RESIDENTIAL_EDGE_POSITIONS,
+      frameClassifications: { 0: CENTRAL_LAWN_OPEN_SPACE_CLASSIFICATION },
+    },
+    {
+      id: "mccormick-residential-court-loop-v1",
+      label: "McCormick/Bonnycastle residential edge through lower court, Dabney/Kent courtyard, and northern residential edge",
+      proofRole: "mccormick-court-loop",
+      originLabel: "Bonnycastle Drive crossing end",
+      destinationLabel: "northern residential edge near Humphreys/Page",
+      positions: MCCORMICK_RESIDENTIAL_COURT_LOOP_POSITIONS,
     },
   ];
 }
@@ -179,6 +232,7 @@ export function planRouteSequence(world: WorldSnapshot, definition: RouteSequenc
     const targetX = next ? next[0] : point[0] - Math.sin(yaw) * finalExtrapolation;
     const targetZ = next ? next[1] : point[1] - Math.cos(yaw) * finalExtrapolation;
     const nearest = nearestSurfacePedestrianLine(world, point[0], point[1]);
+    const classification = definition.frameClassifications?.[index] ?? SURFACE_PEDESTRIAN_LINE_CLASSIFICATION;
     if (nearest) {
       lineIds.add(nearest.lineId);
       maxNearestLineDistanceMeters = Math.max(maxNearestLineDistanceMeters, nearest.distanceMeters);
@@ -197,6 +251,7 @@ export function planRouteSequence(world: WorldSnapshot, definition: RouteSequenc
       nearestLineId: nearest?.lineId ?? null,
       nearestLineFeature: nearest?.feature ?? null,
       nearestLineDistanceMeters: nearest?.distanceMeters ?? null,
+      classification: { ...classification },
     });
   }
   return {
