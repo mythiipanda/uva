@@ -1,12 +1,18 @@
 import type {
   CirculationAssembly,
   CirculationConstructionTemplate,
+  CirculationCrossing,
+  CirculationQuantity,
   CirculationStation,
   Vec2,
   WorldLine,
   WorldSnapshot,
 } from "@/types/world";
 import { closestPointOnSegment } from "./geo";
+import {
+  circulationRuntimeActivationForAssembly,
+  type CirculationRuntimeActivation,
+} from "./circulation-runtime-activation";
 
 export const FLAT_ROAD_RIBBON_Y = 0.093;
 
@@ -18,11 +24,15 @@ export interface CirculationRampEvent {
 
 export interface CirculationSliceModel {
   assembly: CirculationAssembly;
+  activation: CirculationRuntimeActivation;
+  activationId: string;
   template: CirculationConstructionTemplate;
   line: WorldLine;
   startChainage: number;
   endChainage: number;
   centerline: ChainagePolyline;
+  stations: readonly CirculationStation[];
+  crossings: readonly CirculationCrossing[];
   ramps: CirculationRampEvent[];
 }
 
@@ -40,6 +50,7 @@ export interface CirculationProfile {
   curbTopWidth: number;
   leftCurb: boolean;
   rightCurb: boolean;
+  leftSidewalkWidth: number;
   rightSidewalkWidth: number;
   outerLeftOffset: number;
   outerRightOffset: number;
@@ -128,8 +139,10 @@ export function clipPolylineOutsideChainage(points: readonly Vec2[], start: numb
   return runs;
 }
 
-function quantityUsableForGeometry(quantity: { use: string } | undefined): boolean {
-  return quantity?.use === "geometry";
+function quantityUsableForGeometry(assembly: CirculationAssembly, quantity: CirculationQuantity | undefined): boolean {
+  if (quantity?.use !== "geometry") return false;
+  const provenance = quantity.provenanceRef === undefined ? undefined : assembly.provenance[quantity.provenanceRef];
+  return provenance?.level !== "low";
 }
 
 function interpolateStationQuantity(
@@ -172,33 +185,61 @@ function interpolatedOptionalStationValue(
   return interpolateStationQuantity(before, after, chainage, (station) => select(station) ?? 0);
 }
 
+function cloneStationAtChainage(station: CirculationStation, chainage: number): CirculationStation {
+  const clone = structuredClone(station) as CirculationStation;
+  clone.chainageMeters = chainage;
+  clone.stationKind = "assembly-endpoint";
+  return clone;
+}
+
+function activationStations(assembly: CirculationAssembly, startChainage: number, endChainage: number): readonly CirculationStation[] {
+  const sorted = [...assembly.stations].sort((a, b) => a.chainageMeters - b.chainageMeters);
+  const inside = sorted.filter((station) => station.chainageMeters > startChainage + 1e-6 && station.chainageMeters < endChainage - 1e-6);
+  const exactStart = sorted.find((station) => Math.abs(station.chainageMeters - startChainage) <= 1e-6);
+  const exactEnd = sorted.find((station) => Math.abs(station.chainageMeters - endChainage) <= 1e-6);
+  const firstInterior = sorted.find((station) => station.chainageMeters >= startChainage - 1e-6 && station.chainageMeters <= endChainage + 1e-6 && station.stationKind === "evidence");
+  const reverseInterior = [...sorted].reverse().find((station) => station.chainageMeters >= startChainage - 1e-6 && station.chainageMeters <= endChainage + 1e-6 && station.stationKind === "evidence");
+  const start = exactStart ?? (firstInterior ? cloneStationAtChainage(firstInterior, startChainage) : undefined);
+  const end = exactEnd ?? (reverseInterior ? cloneStationAtChainage(reverseInterior, endChainage) : undefined);
+  const stations = [...(start ? [start] : []), ...inside, ...(end ? [end] : [])]
+    .sort((a, b) => a.chainageMeters - b.chainageMeters)
+    .filter((station, index, all) => index === 0 || station.chainageMeters - all[index - 1]!.chainageMeters > 1e-6);
+  return stations.length >= 2 ? stations : sorted;
+}
+
 export function collectCirculationCrossSections(world: WorldSnapshot): CirculationSliceModel[] {
   const circulation = world.circulation;
   if (!circulation) return [];
   const models: CirculationSliceModel[] = [];
   for (const assembly of circulation.assemblies) {
     if (assembly.status !== "constructible" || assembly.stations.length < 2) continue;
+    const activation = circulationRuntimeActivationForAssembly(assembly);
+    if (!activation) continue;
     const line = world.lines.find((candidate) => candidate.id === assembly.roadLineId && candidate.kind === "road");
     if (!line || line.points.length < 2) continue;
     const centerline = createChainagePolyline(line.points);
-    const startChainage = Math.max(0, assembly.chainageStartMeters);
-    const endChainage = Math.min(centerline.length, assembly.chainageEndMeters);
+    const startChainage = Math.max(0, activation.chainageStartMeters);
+    const endChainage = Math.min(centerline.length, activation.chainageEndMeters);
     if (!(endChainage - startChainage > 1)) continue;
-    const templateRef = assembly.stations.find((station) => station.sides.left?.curb.templateRef !== undefined || station.sides.right?.curb.templateRef !== undefined)
-      ?.sides.left?.curb.templateRef ?? assembly.stations.find((station) => station.sides.right?.curb.templateRef !== undefined)?.sides.right?.curb.templateRef;
+    const stations = activationStations(assembly, startChainage, endChainage);
+    const templateRef = stations.find((station) => station.sides.left?.curb.templateRef !== undefined || station.sides.right?.curb.templateRef !== undefined)
+      ?.sides.left?.curb.templateRef ?? stations.find((station) => station.sides.right?.curb.templateRef !== undefined)?.sides.right?.curb.templateRef;
     const template = templateRef !== undefined
       ? circulation.templates[templateRef]
       : circulation.templates.find((candidate) => candidate.id === "curb-gutter-authored-v1");
     if (!template) continue;
-    const widthsValid = assembly.stations.every((station) =>
-      quantityUsableForGeometry(station.carriageway.leftEdgeOffsetMeters) &&
-      quantityUsableForGeometry(station.carriageway.rightEdgeOffsetMeters) &&
-      quantityUsableForGeometry(station.carriageway.widthMeters),
+    const widthsValid = stations.every((station) =>
+      quantityUsableForGeometry(assembly, station.carriageway.leftEdgeOffsetMeters) &&
+      quantityUsableForGeometry(assembly, station.carriageway.rightEdgeOffsetMeters) &&
+      quantityUsableForGeometry(assembly, station.carriageway.widthMeters),
     );
     if (!widthsValid) continue;
 
+    const crossings = assembly.crossings.filter((crossing) =>
+      crossing.roadChainageMeters >= startChainage - 1e-6 && crossing.roadChainageMeters <= endChainage + 1e-6,
+    );
     const ramps: CirculationRampEvent[] = [];
-    for (const crossing of assembly.crossings) {
+    for (const crossing of crossings) {
       for (const endpoint of crossing.endpoints) {
         if (endpoint.treatment === "geometric-lowered-or-flush-ramp") {
           ramps.push({ crossingLineId: crossing.lineId, chainageMeters: crossing.roadChainageMeters, side: endpoint.side });
@@ -207,15 +248,26 @@ export function collectCirculationCrossSections(world: WorldSnapshot): Circulati
     }
     models.push({
       assembly,
+      activation,
+      activationId: activation.id,
       template,
       line,
       startChainage,
       endChainage,
       centerline,
+      stations,
+      crossings,
       ramps,
     });
   }
   return models;
+}
+
+function measuredSidewalkWidthAtStation(model: CirculationSliceModel, station: CirculationStation, side: "left" | "right"): number | undefined {
+  const sidewalk = station.sides[side]?.sidewalk;
+  if (!sidewalk || sidewalk.regularization === "omitted-insufficient-evidence") return undefined;
+  if (sidewalk.presence !== "present" && sidewalk.presence !== "separate") return undefined;
+  return quantityUsableForGeometry(model.assembly, sidewalk.widthMeters) ? sidewalk.widthMeters?.valueMeters : undefined;
 }
 
 export function sampleCirculationProfile(model: CirculationSliceModel, chainage: number): CirculationProfile {
@@ -224,15 +276,11 @@ export function sampleCirculationProfile(model: CirculationSliceModel, chainage:
   const tangentLength = Math.max(1e-7, Math.hypot(frame.tangent[0], frame.tangent[1]));
   const tangent: Vec2 = [frame.tangent[0] / tangentLength, frame.tangent[1] / tangentLength];
   const leftNormal: Vec2 = [tangent[1], -tangent[0]];
-  const stations = model.assembly.stations;
+  const stations = model.stations;
   const rawLeft = interpolatedStationValue(stations, clamped, (station) => station.carriageway.leftEdgeOffsetMeters.valueMeters);
   const rawRight = interpolatedStationValue(stations, clamped, (station) => station.carriageway.rightEdgeOffsetMeters.valueMeters);
-  const rawSidewalkWidth = interpolatedOptionalStationValue(stations, clamped, (station) => {
-    const sidewalk = station.sides.right?.sidewalk;
-    if (!sidewalk || sidewalk.regularization === "omitted-insufficient-evidence") return undefined;
-    if (sidewalk.presence !== "present" && sidewalk.presence !== "separate") return undefined;
-    return quantityUsableForGeometry(sidewalk.widthMeters) ? sidewalk.widthMeters?.valueMeters : undefined;
-  });
+  const rawLeftSidewalkWidth = interpolatedOptionalStationValue(stations, clamped, (station) => measuredSidewalkWidthAtStation(model, station, "left"));
+  const rawRightSidewalkWidth = interpolatedOptionalStationValue(stations, clamped, (station) => measuredSidewalkWidthAtStation(model, station, "right"));
   const blend = Math.max(0, model.template.legacyBlendLengthMeters);
   const distanceInward = Math.min(clamped - model.startChainage, model.endChainage - clamped);
   const detailFactor = blend <= 0 ? 1 : clamp01(distanceInward / blend);
@@ -243,11 +291,13 @@ export function sampleCirculationProfile(model: CirculationSliceModel, chainage:
   const gutterDepression = model.template.gutterDepressionMeters * detailFactor;
   const curbReveal = model.template.curbRevealMeters * detailFactor;
   const curbTopWidth = model.template.curbTopWidthMeters * detailFactor;
-  const rightSidewalkWidth = (rawSidewalkWidth ?? 0) * detailFactor;
-  const station = stationWindow(stations, clamped)[0];
+  const leftSidewalkWidth = (rawLeftSidewalkWidth ?? 0) * detailFactor;
+  const rightSidewalkWidth = (rawRightSidewalkWidth ?? 0) * detailFactor;
+  const [beforeStation, afterStation] = stationWindow(stations, clamped);
+  const station = Math.abs(clamped - beforeStation.chainageMeters) <= Math.abs(afterStation.chainageMeters - clamped) ? beforeStation : afterStation;
   const leftCurb = station.sides.left?.curb.construction === "authored-template";
   const rightCurb = station.sides.right?.curb.construction === "authored-template";
-  const outerLeftOffset = leftEdgeOffset + (leftCurb ? curbTopWidth : 0);
+  const outerLeftOffset = leftEdgeOffset + (leftCurb ? curbTopWidth : 0) + leftSidewalkWidth;
   const outerRightOffset = rightEdgeOffset + (rightCurb ? curbTopWidth : 0) + rightSidewalkWidth;
   return {
     chainage: clamped,
@@ -263,6 +313,7 @@ export function sampleCirculationProfile(model: CirculationSliceModel, chainage:
     curbTopWidth,
     leftCurb,
     rightCurb,
+    leftSidewalkWidth,
     rightSidewalkWidth,
     outerLeftOffset,
     outerRightOffset,
@@ -287,43 +338,136 @@ function rampWeightAt(model: CirculationSliceModel, chainage: number, side: "lef
   return weight;
 }
 
-export function circulationHeightOffsetAt(model: CirculationSliceModel, chainage: number, lateral: number): number | null {
+export type CirculationSurfaceKind = "carriageway" | "gutter" | "curb-top" | "sidewalk";
+export type CirculationCollisionClass = "walkable-carriageway" | "walkable-gutter" | "walkable-curb-top" | "walkable-sidewalk";
+
+export interface CirculationSurfaceSample {
+  assemblyId: string;
+  activationId: string;
+  chainage: number;
+  lateralOffset: number;
+  side: "left" | "right" | null;
+  surfaceKind: CirculationSurfaceKind;
+  heightOffset: number;
+  collisionClass: CirculationCollisionClass;
+  provenance: {
+    horizontalBasis?: CirculationQuantity["basis"];
+    horizontalUse?: CirculationQuantity["use"];
+    horizontalConfidence?: string;
+    horizontalLevel?: string;
+    construction: "flat-carriageway-solver-constraint" | "authored-curb-gutter-template" | "curb-aligned-sidewalk-solver-constraint";
+    verticalStatus: "vertical-profile-unmeasured";
+    positionStatus?: "sidewalk-position-unvalidated";
+  };
+}
+
+function nearestStation(stations: readonly CirculationStation[], chainage: number): CirculationStation {
+  const [before, after] = stationWindow(stations, chainage);
+  return Math.abs(chainage - before.chainageMeters) <= Math.abs(after.chainageMeters - chainage) ? before : after;
+}
+
+/**
+ * Shared measured-cross-section sampler used by both rendering and collision.
+ * It is the single runtime authority for surface classification, height offset,
+ * evidence/provenance status, and walkable collision class inside an active footprint.
+ */
+export function sampleCirculationSurface(model: CirculationSliceModel, chainage: number, lateral: number): CirculationSurfaceSample | null {
   const profile = sampleCirculationProfile(model, chainage);
   const roadY = FLAT_ROAD_RIBBON_Y;
   const rightFace = -profile.rightEdgeOffset;
   const leftFace = profile.leftEdgeOffset;
+  const station = nearestStation(model.stations, profile.chainage);
+  const quantityFor = (surfaceKind: CirculationSurfaceKind, side: "left" | "right" | null): CirculationQuantity | undefined => {
+    if (surfaceKind === "sidewalk" && side) return station.sides[side]?.sidewalk?.widthMeters;
+    if (side === "left") return station.carriageway.leftEdgeOffsetMeters;
+    if (side === "right") return station.carriageway.rightEdgeOffsetMeters;
+    return station.carriageway.widthMeters;
+  };
+  const finish = (
+    surfaceKind: CirculationSurfaceKind,
+    collisionClass: CirculationCollisionClass,
+    heightOffset: number,
+    side: "left" | "right" | null,
+    construction: CirculationSurfaceSample["provenance"]["construction"],
+  ): CirculationSurfaceSample => {
+    const quantity = quantityFor(surfaceKind, side);
+    const provenanceEntry = quantity?.provenanceRef === undefined ? undefined : model.assembly.provenance[quantity.provenanceRef];
+    return {
+      assemblyId: model.assembly.id,
+      activationId: model.activationId,
+      chainage: profile.chainage,
+      lateralOffset: lateral,
+      side,
+      surfaceKind,
+      heightOffset,
+      collisionClass,
+      provenance: {
+        ...(quantity?.basis !== undefined ? { horizontalBasis: quantity.basis } : {}),
+        ...(quantity?.use !== undefined ? { horizontalUse: quantity.use } : {}),
+        ...(provenanceEntry?.confidence !== undefined ? { horizontalConfidence: provenanceEntry.confidence } : {}),
+        ...(provenanceEntry?.level !== undefined ? { horizontalLevel: provenanceEntry.level } : {}),
+        construction,
+        verticalStatus: "vertical-profile-unmeasured",
+        ...(surfaceKind === "sidewalk" && side ? { positionStatus: "sidewalk-position-unvalidated" as const } : {}),
+      },
+    };
+  };
+
   if (lateral >= rightFace && lateral <= leftFace) {
     let depression = 0;
+    let gutterSide: "left" | "right" | null = null;
     if (profile.gutterWidth > 1e-6) {
       const rightInward = lateral - rightFace;
       if (rightInward >= 0 && rightInward <= profile.gutterWidth) {
         depression = Math.max(depression, profile.gutterDepression * (1 - rightInward / profile.gutterWidth));
+        gutterSide = "right";
       }
       const leftInward = leftFace - lateral;
       if (leftInward >= 0 && leftInward <= profile.gutterWidth) {
-        depression = Math.max(depression, profile.gutterDepression * (1 - leftInward / profile.gutterWidth));
+        const leftDepression = profile.gutterDepression * (1 - leftInward / profile.gutterWidth);
+        if (leftDepression >= depression) {
+          depression = leftDepression;
+          gutterSide = "left";
+        }
       }
     }
-    return roadY - depression;
+    if (depression > 1e-7 && gutterSide) {
+      return finish("gutter", "walkable-gutter", roadY - depression, gutterSide, "authored-curb-gutter-template");
+    }
+    return finish("carriageway", "walkable-carriageway", roadY - depression, null, "flat-carriageway-solver-constraint");
   }
 
   const side: "left" | "right" | null = lateral > leftFace ? "left" : lateral < rightFace ? "right" : null;
-  if (!side) return roadY;
+  if (!side) return null;
   const curbEnabled = side === "left" ? profile.leftCurb : profile.rightCurb;
   const edgeOffset = side === "left" ? profile.leftEdgeOffset : profile.rightEdgeOffset;
   const outward = side === "left" ? lateral - edgeOffset : -lateral - edgeOffset;
   if (outward < -1e-7) return null;
   const curbWidth = curbEnabled ? profile.curbTopWidth : 0;
-  const sidewalkWidth = side === "right" ? profile.rightSidewalkWidth : 0;
+  const sidewalkWidth = side === "left" ? profile.leftSidewalkWidth : profile.rightSidewalkWidth;
   if (outward > curbWidth + sidewalkWidth + 1e-7) return null;
 
   const normalY = roadY + profile.curbReveal;
   const rampWeight = curbEnabled ? rampWeightAt(model, profile.chainage, side) : 0;
-  if (rampWeight <= 0) return normalY;
-  const rampRun = curbWidth + model.template.rampRunMeters * profile.detailFactor;
-  const gutterY = roadY - profile.gutterDepression;
-  const rampedY = rampRun <= 1e-6 ? normalY : gutterY + (normalY - gutterY) * clamp01(outward / rampRun);
-  return lerp(normalY, rampedY, rampWeight);
+  let heightOffset = normalY;
+  if (rampWeight > 0) {
+    const rampRun = curbWidth + model.template.rampRunMeters * profile.detailFactor;
+    const gutterY = roadY - profile.gutterDepression;
+    const rampedY = rampRun <= 1e-6 ? normalY : gutterY + (normalY - gutterY) * clamp01(outward / rampRun);
+    heightOffset = lerp(normalY, rampedY, rampWeight);
+  }
+  const surfaceKind: CirculationSurfaceKind = outward <= curbWidth + 1e-7 ? "curb-top" : "sidewalk";
+  return finish(
+    surfaceKind,
+    surfaceKind === "curb-top" ? "walkable-curb-top" : "walkable-sidewalk",
+    heightOffset,
+    side,
+    surfaceKind === "curb-top" ? "authored-curb-gutter-template" : "curb-aligned-sidewalk-solver-constraint",
+  );
+}
+
+export function circulationHeightOffsetAt(model: CirculationSliceModel, chainage: number, lateral: number): number | null {
+  return sampleCirculationSurface(model, chainage, lateral)?.heightOffset ?? null;
 }
 
 export function circulationGeometryChainages(model: CirculationSliceModel, maximumStep = 2.5): number[] {
@@ -335,7 +479,7 @@ export function circulationGeometryChainages(model: CirculationSliceModel, maxim
   };
   add(model.startChainage);
   add(model.endChainage);
-  for (const station of model.assembly.stations) add(station.chainageMeters);
+  for (const station of model.stations) add(station.chainageMeters);
   add(model.startChainage + model.template.legacyBlendLengthMeters);
   add(model.endChainage - model.template.legacyBlendLengthMeters);
   for (const ramp of model.ramps) {
@@ -397,7 +541,7 @@ export function circulationSurfacePatches(model: CirculationSliceModel, maximumS
     const bLeft = circulationPointAtLateral(b, b.outerLeftOffset);
     const bRight = circulationPointAtLateral(b, -b.outerRightOffset);
     patches.push({
-      id: `${model.assembly.id}:surface-${index}`,
+      id: `${model.activationId}:surface-${index}`,
       points: [aRight, aLeft, bLeft, bRight],
     });
   }

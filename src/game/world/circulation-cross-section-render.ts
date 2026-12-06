@@ -125,20 +125,34 @@ function emitCurbFace(
 function emitSidewalkControlJoints(model: CirculationSliceModel, sinkFor: SinkResolver): number {
   const rightCurbOuter = (profile: CirculationProfile): number => -profile.rightEdgeOffset - (profile.rightCurb ? profile.curbTopWidth : 0);
   const rightSidewalkOuter = (profile: CirculationProfile): number => rightCurbOuter(profile) - profile.rightSidewalkWidth;
+  const leftCurbOuter = (profile: CirculationProfile): number => profile.leftEdgeOffset + (profile.leftCurb ? profile.curbTopWidth : 0);
+  const leftSidewalkOuter = (profile: CirculationProfile): number => leftCurbOuter(profile) + profile.leftSidewalkWidth;
   let triangles = 0;
   for (let chainage = model.startChainage + SIDEWALK_CONTROL_JOINT_SPACING; chainage < model.endChainage - 0.35; chainage += SIDEWALK_CONTROL_JOINT_SPACING) {
     const before = sampleCirculationProfile(model, chainage - SIDEWALK_CONTROL_JOINT_DEPTH / 2);
     const after = sampleCirculationProfile(model, chainage + SIDEWALK_CONTROL_JOINT_DEPTH / 2);
-    if (before.rightSidewalkWidth < 0.35 || after.rightSidewalkWidth < 0.35) continue;
-    triangles += emitSurfaceStrip(
-      model,
-      [before, after],
-      (profile) => rightSidewalkOuter(profile) + 0.025,
-      (profile) => rightCurbOuter(profile) - 0.012,
-      SIDEWALK_CONTROL_JOINT,
-      sinkFor,
-      SIDEWALK_CONTROL_JOINT_LIFT,
-    );
+    if (before.rightSidewalkWidth >= 0.35 && after.rightSidewalkWidth >= 0.35) {
+      triangles += emitSurfaceStrip(
+        model,
+        [before, after],
+        (profile) => rightSidewalkOuter(profile) + 0.025,
+        (profile) => rightCurbOuter(profile) - 0.012,
+        SIDEWALK_CONTROL_JOINT,
+        sinkFor,
+        SIDEWALK_CONTROL_JOINT_LIFT,
+      );
+    }
+    if (before.leftSidewalkWidth >= 0.35 && after.leftSidewalkWidth >= 0.35) {
+      triangles += emitSurfaceStrip(
+        model,
+        [before, after],
+        (profile) => leftCurbOuter(profile) + 0.012,
+        (profile) => leftSidewalkOuter(profile) - 0.025,
+        SIDEWALK_CONTROL_JOINT,
+        sinkFor,
+        SIDEWALK_CONTROL_JOINT_LIFT,
+      );
+    }
   }
   return triangles;
 }
@@ -182,6 +196,8 @@ export function pushCirculationCrossSectionTo(model: CirculationSliceModel, sink
   const leftCurbOuter = (profile: CirculationProfile): number => profile.leftEdgeOffset + (profile.leftCurb ? profile.curbTopWidth : 0);
   const rightSidewalkOuter = (profile: CirculationProfile): number =>
     -profile.rightEdgeOffset - (profile.rightCurb ? profile.curbTopWidth : 0) - profile.rightSidewalkWidth;
+  const leftSidewalkOuter = (profile: CirculationProfile): number =>
+    profile.leftEdgeOffset + (profile.leftCurb ? profile.curbTopWidth : 0) + profile.leftSidewalkWidth;
 
   triangles += emitSurfaceStrip(model, profiles, rightGutterInner, leftGutterInner, ROAD, trackingSinkFor);
   triangles += emitSurfaceStrip(model, profiles, rightFace, rightGutterInner, ROAD_EDGE, trackingSinkFor);
@@ -189,11 +205,12 @@ export function pushCirculationCrossSectionTo(model: CirculationSliceModel, sink
   triangles += emitSurfaceStrip(model, profiles, rightCurbOuter, rightFace, CONCRETE, trackingSinkFor);
   triangles += emitSurfaceStrip(model, profiles, leftFace, leftCurbOuter, CONCRETE, trackingSinkFor);
   triangles += emitSurfaceStrip(model, profiles, rightSidewalkOuter, rightCurbOuter, CONCRETE, trackingSinkFor);
+  triangles += emitSurfaceStrip(model, profiles, leftCurbOuter, leftSidewalkOuter, CONCRETE, trackingSinkFor);
   triangles += emitSidewalkControlJoints(model, trackingSinkFor);
   triangles += emitCurbFace(model, profiles, "left", trackingSinkFor);
   triangles += emitCurbFace(model, profiles, "right", trackingSinkFor);
 
-  for (const crossing of model.assembly.crossings) {
+  for (const crossing of model.crossings) {
     if (crossing.visualWidthMeters.use !== "styling" || crossing.centerline.length < 2) continue;
     pushPedestrianCrossingTo(
       crossing.centerline,

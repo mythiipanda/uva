@@ -5,7 +5,7 @@ import { REQUIRED_LANDMARK_IDS } from "./lib/landmarks";
 import type { OsmElement } from "./lib/osm";
 import { DATASETS } from "./lib/overpass";
 import { buildWorldSnapshot } from "./lib/world-build";
-import { compilePinnedCirculation } from "./lib/circulation-construction";
+import { compilePinnedCirculationV2 } from "./lib/circulation-construction";
 import { semanticCirculationHash } from "./lib/circulation-schema";
 import { encodeWorldPack } from "./lib/world-pack";
 import { countCirculationFeatures, validateWorldSnapshot } from "./lib/world-schema";
@@ -121,7 +121,7 @@ async function main(): Promise<void> {
   }
 
   world.schemaVersion = 3;
-  world.circulation = await compilePinnedCirculation();
+  world.circulation = await compilePinnedCirculationV2();
   const sourceRegistry = await loadSourceRegistry();
   const transportationSource = requireSourceRegistryEntry(sourceRegistry, CHARLOTTESVILLE_TRANSPORTATION_SOURCE_ID);
   if (!world.attribution.includes(transportationSource.attributionText)) {

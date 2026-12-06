@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compilePinnedCirculation } from "../scripts/lib/circulation-construction";
+import { compilePinnedCirculationV2 } from "../scripts/lib/circulation-construction";
 import { semanticCirculationHash, validateWorldCirculation } from "../scripts/lib/circulation-schema";
 import { encodeWorldPack } from "../scripts/lib/world-pack";
 import { emptyWorldSnapshot, validateWorldSnapshot } from "../scripts/lib/world-schema";
@@ -10,7 +10,7 @@ import type { WorldSnapshot } from "../src/types/world";
 async function circulationFixtureWorld(): Promise<WorldSnapshot> {
   const world = emptyWorldSnapshot();
   world.schemaVersion = 3;
-  world.circulation = await compilePinnedCirculation(process.cwd());
+  world.circulation = await compilePinnedCirculationV2(process.cwd());
   return world;
 }
 
@@ -21,7 +21,8 @@ describe("world pack v7 circulation section", () => {
     expect(decoded.schemaVersion).toBe(3);
     expect(decoded.circulation).toEqual(source.circulation);
     expect(semanticCirculationHash(decoded.circulation!)).toBe(semanticCirculationHash(source.circulation!));
-    expect(validateWorldCirculation(decoded.circulation!, { requireFirstSlice: true })).toEqual([]);
+    expect(semanticCirculationHash(decoded.circulation!)).toBe("f2e346e92f621397e5e54840d571b11ff9374765fdba68644b5bf4285cd34623");
+    expect(validateWorldCirculation(decoded.circulation!)).toEqual([]);
     expect(validateWorldSnapshot(decoded)).toEqual([]);
   });
 

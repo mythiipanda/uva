@@ -54,6 +54,7 @@ import { createTerrainHeightReader } from "./terrain-height-storage";
 import { createTerrainConformance, pushTerrainConformingHorizontalTriangle, type TerrainConformance } from "./terrain-conformance";
 import { clipPolylineOutsideChainage, collectCirculationCrossSections, type CirculationSliceModel } from "./circulation-cross-section";
 import { pushCirculationCrossSectionTo } from "./circulation-cross-section-render";
+import { circulationRejectedCorridorDiagnostics, inactiveCirculationAssemblyDiagnostics } from "./circulation-runtime-activation";
 
 const AREA_COLORS: Record<WorldArea["kind"], number> = {
   grass: GRASS,
@@ -579,7 +580,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   const circulationSlices = collectCirculationCrossSections(world);
   const circulationSliceByRoadId = new Map(circulationSlices.map((slice) => [slice.line.id, slice]));
   const circulationReplacedCrossingIds = new Set(
-    circulationSlices.flatMap((slice) => slice.assembly.replacement.crossings.map((crossing) => crossing.lineId)),
+    circulationSlices.flatMap((slice) => slice.crossings.map((crossing) => crossing.lineId)),
   );
 
   for (const area of world.areas) {
@@ -761,7 +762,17 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     }
     const cost = pushCirculationCrossSectionTo(slice, solidSink);
     circulationRenderDiagnostics.push({
-      id: slice.assembly.id,
+      id: slice.activationId,
+      assemblyId: slice.assembly.id,
+      activationRole: slice.activation.role,
+      activationNote: slice.activation.note,
+      chainageStartMeters: slice.startChainage,
+      chainageEndMeters: slice.endChainage,
+      compiledChainageStartMeters: slice.assembly.chainageStartMeters,
+      compiledChainageEndMeters: slice.assembly.chainageEndMeters,
+      curbConstruction: "authored-template",
+      positionConflictStatus: "sidewalk-position-unvalidated",
+      verticalStatus: "vertical-profile-unmeasured",
       status: slice.assembly.status,
       insufficientReasons: slice.assembly.insufficientReasons ?? [],
       crossingWidthChecks: slice.assembly.diagnostics.crossingWidthChecks,
@@ -771,6 +782,11 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     });
   }
   if (circulationRenderDiagnostics.length > 0) group.userData.circulationCrossSections = circulationRenderDiagnostics;
+  group.userData.circulationRejectedCorridors = circulationRejectedCorridorDiagnostics(world.circulation);
+  group.userData.circulationInactiveAssemblies = inactiveCirculationAssemblyDiagnostics(
+    world.circulation,
+    circulationSlices.map((slice) => slice.assembly.id),
+  );
 
   if (!explicitColonnades && axis) {
     emitLawnColonnades(world, axis, solidSink, colonnadeSpots);

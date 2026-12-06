@@ -579,7 +579,7 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
         const groundA = terrain.sampleHeight(a.x, a.z);
         const groundB = terrain.sampleHeight(b.x, b.z);
         insertSeg({
-          id: `${slice.assembly.id}:${run.side}-curb-${runIndex}-${index}`,
+          id: `${slice.activationId}:${run.side}-curb-${runIndex}-${index}`,
           ax: a.x,
           az: a.z,
           bx: b.x,

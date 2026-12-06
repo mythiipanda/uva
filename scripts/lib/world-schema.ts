@@ -36,7 +36,7 @@ export interface ValidateOptions {
   requireMeasuredInnerTerrain?: boolean;
   requireProductionD24Terrain?: boolean;
   requireCirculationSemantics?: boolean;
-  /** Production schema-v3 artifacts must carry the pinned CIRC-SC circulation slice. */
+  /** Production schema-v3 artifacts must carry a structured circulation payload. */
   requireCirculationSchema?: boolean;
 }
 
@@ -348,7 +348,7 @@ export function validateWorldSnapshot(world: WorldSnapshot, options: ValidateOpt
   if (world.schemaVersion !== 2 && world.schemaVersion !== 3) errors.push("schemaVersion must be 2 or 3");
   const requireStructuredCirculation = options.requireCirculationSchema === true || (options.requireCirculationSemantics === true && world.schemaVersion === 3);
   if (world.circulation !== undefined) {
-    errors.push(...validateWorldCirculation(world.circulation, { requireFirstSlice: requireStructuredCirculation }));
+    errors.push(...validateWorldCirculation(world.circulation));
   } else if (requireStructuredCirculation) {
     errors.push("production world is missing the structured circulation payload");
   }
