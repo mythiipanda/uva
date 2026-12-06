@@ -12,9 +12,13 @@ import {
   COMMERCE_COMPLEX_MASSING_BUILDING_IDS,
   COMMERCE_MEASURED_HEIGHT_BUILDING_IDS,
   COMMERCE_MEASURED_HEIGHT_COMPACTNESS_LIMIT_M,
+  CENTRAL_ACADEMIC_COHORT_BOUNDS,
+  CENTRAL_MEASURED_HEIGHT_COMPACTNESS_LIMIT_M,
+  CORNER_ORDINARY_FABRIC_COHORT_BOUNDS,
   ENGINEERING_COHORT_BOUNDS,
   MCCORMICK_MEASURED_HEIGHT_BUILDING_IDS,
   MEASURED_HEIGHT_COMPACTNESS_LIMIT_M,
+  MONROE_HILL_COHORT_BOUNDS,
   proceduralRoofRise,
   selectMeasuredBuildingEvidence,
   solveMeasuredWallHeight,
@@ -73,7 +77,7 @@ describe("measured building evidence selection", () => {
     world.buildings.push(
       building("accepted", -650, 250),
       building("wide-dispersion", -650, 300),
-      building("outside", 0, 0),
+      building("outside", 850, 650),
     );
     const selection = selectMeasuredBuildingEvidence({
       artifactVersion: 1,
@@ -92,18 +96,24 @@ describe("measured building evidence selection", () => {
   });
 
   it("uses the committed bounded cohort registry with deterministic unique heights", () => {
-    expect(MEASURED_BUILDING_HEIGHT_EVIDENCE.length).toBe(27);
-    expect(new Set(MEASURED_BUILDING_HEIGHT_EVIDENCE.map((entry) => entry.buildingId)).size).toBe(27);
+    expect(MEASURED_BUILDING_HEIGHT_EVIDENCE.length).toBe(111);
+    expect(new Set(MEASURED_BUILDING_HEIGHT_EVIDENCE.map((entry) => entry.buildingId)).size).toBe(111);
+    const centralIds = new Set<string>(MEASURED_BUILDING_EVIDENCE_PROVENANCE.centralCampusCohort.integratedBuildingIds);
     for (const entry of MEASURED_BUILDING_HEIGHT_EVIDENCE) {
       expect(MEASURED_BUILDING_HEIGHT_IDS.has(entry.buildingId)).toBe(true);
       expect(MEASURED_BUILDING_HEIGHT_BY_ID.get(entry.buildingId)).toEqual(entry);
       expect(entry.confidence).toBe(100);
       const compactnessLimit = (COMMERCE_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(entry.buildingId)
         ? COMMERCE_MEASURED_HEIGHT_COMPACTNESS_LIMIT_M
+        : centralIds.has(entry.buildingId)
+        ? CENTRAL_MEASURED_HEIGHT_COMPACTNESS_LIMIT_M
         : MEASURED_HEIGHT_COMPACTNESS_LIMIT_M;
       expect(entry.compactnessMeters).toBeLessThanOrEqual(compactnessLimit);
     }
     expect(ENGINEERING_COHORT_BOUNDS).toEqual({ minX: -780, maxX: -330, minZ: 230, maxZ: 445 });
+    expect(CENTRAL_ACADEMIC_COHORT_BOUNDS).toEqual({ minX: -285, maxX: 145, minZ: -410, maxZ: 475 });
+    expect(MONROE_HILL_COHORT_BOUNDS).toEqual({ minX: -406, maxX: -330, minZ: -20, maxZ: 225 });
+    expect(CORNER_ORDINARY_FABRIC_COHORT_BOUNDS).toEqual({ minX: 210, maxX: 470, minZ: -225, maxZ: 210 });
     expect(COMMERCE_MEASURED_HEIGHT_BUILDING_IDS).toEqual(["w44528563", "w1290085119", "w1290085120"]);
     expect(COMMERCE_COMPLEX_MASSING_BUILDING_IDS).toEqual(["w341343965"]);
     expect(BRANDON_MEASURED_HEIGHT_BUILDING_IDS).toEqual(["w44528357"]);
@@ -155,6 +165,42 @@ describe("measured building evidence selection", () => {
       measuredRoofMeters: 14.08,
       measuredPeakMeters: 19.62,
     });
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.get("w153041025")).toMatchObject({
+      heightMeters: 15.5,
+      target: "peak",
+      measuredRoofMeters: 20.16,
+      measuredPeakMeters: 20.98,
+    });
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.get("w339366927")).toMatchObject({
+      heightMeters: 10.3,
+      target: "peak",
+      measuredRoofMeters: 13.8,
+      measuredPeakMeters: 14.87,
+    });
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.get("w338430120")).toMatchObject({
+      heightMeters: 10.9,
+      target: "peak",
+      measuredRoofMeters: 12.75,
+      measuredPeakMeters: 14.22,
+    });
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.get("w396641010")).toMatchObject({
+      heightMeters: 11.6,
+      target: "peak",
+      measuredRoofMeters: 15.34,
+      measuredPeakMeters: 16.37,
+    });
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.get("w253736694")).toMatchObject({
+      heightMeters: 5.3,
+      target: "roofplate",
+      measuredRoofMeters: 5.35,
+      measuredPeakMeters: 7.04,
+      proceduralRiseMeters: 0,
+    });
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.has("w44528211")).toBe(false);
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.has("w44528653")).toBe(false);
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.has("w44528735")).toBe(false);
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.has("w153041027")).toBe(false);
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.has("w44528133")).toBe(false);
     expect(MEASURED_BUILDING_HEIGHT_BY_ID.has("w341343965")).toBe(false);
     expect(MEASURED_BUILDING_HEIGHT_BY_ID.has("w1316238491")).toBe(false);
     expect(MEASURED_BUILDING_HEIGHT_BY_ID.has("w1316238492")).toBe(false);
@@ -170,6 +216,36 @@ describe("measured building evidence selection", () => {
       localValidationTileIds: ["17SQC180120", "17SQC190120"],
     });
     expect(MEASURED_BUILDING_EVIDENCE_PROVENANCE.mccormickGeorgianDormCohort.artifactConsumptionNote).toContain("narrow building-row parser");
+    expect(MEASURED_BUILDING_EVIDENCE_PROVENANCE.centralCampusCohort).toMatchObject({
+      lane: "central-measured-building-massing-expansion-v1-20261206a",
+      boundedCandidateCount: 170,
+      integratedBuildingCount: 84,
+      rejectionSummary: {
+        confidenceBelow100: 11,
+        landmark: 12,
+        unsupportedKind: 21,
+        compactness: 42,
+        complexMassing: 0,
+      },
+      errorMetrics: {
+        count: 84,
+        beforeMedianAbsMeters: 1.82,
+        beforeP90AbsMeters: 5.11,
+        afterMedianAbsMeters: 0.03,
+        afterP90AbsMeters: 0.05,
+        maxAfterAbsMeters: 0.07,
+      },
+    });
+    expect(MEASURED_BUILDING_EVIDENCE_PROVENANCE.centralCampusCohort.integratedBuildingIds).toContain("w153041025");
+    expect(MEASURED_BUILDING_EVIDENCE_PROVENANCE.centralCampusCohort.integratedBuildingIds).toContain("w339366927");
+    expect(MEASURED_BUILDING_EVIDENCE_PROVENANCE.centralCampusCohort.integratedBuildingIds).toContain("w396641010");
+    expect(Object.fromEntries(Object.entries(MEASURED_BUILDING_EVIDENCE_PROVENANCE.centralCampusCohort.integratedCohorts).map(([key, ids]) => [key, ids.length]))).toEqual({
+      "central-academic": 22,
+      "monroe-hill": 11,
+      "corner-ordinary-fabric": 51,
+    });
+    expect(MEASURED_BUILDING_EVIDENCE_PROVENANCE.qualityGates.kinds).toContain("residential/commercial/other (bounded Corner ordinary-fabric cohort only)");
+    expect(MEASURED_BUILDING_EVIDENCE_PROVENANCE.qualityGates.centralCohortCompactnessQ98MinusQ10MaxMeters).toBe(6);
   });
 
   it("admits explicit Commerce measured IDs while excluding Robertson complex massing", () => {
@@ -229,5 +305,78 @@ describe("measured building evidence selection", () => {
     expect(selection.rejectionSummary.unsupportedKind).toBe(0);
     expect(selection.rejectionSummary.outsideCohort).toBe(0);
     expect(selection.boundedCandidateCount).toBe(2);
+  });
+
+  it("admits Corner ordinary residential fabric while keeping central non-academic kinds conservative", () => {
+    const world: WorldSnapshot = emptyWorldSnapshot();
+    world.buildings.push(
+      building("corner-residential", 300, 0, { kind: "residential", roof: "gabled" }),
+      building("central-other", 0, 0, { kind: "other", roof: "flat" }),
+    );
+    const measurement = {
+      quantiles: { q10: 10, q50: 12, q98: 15 },
+      estimatedHeights: { roofMeters: 13.5, peakMeters: 15 },
+    };
+    const selection = selectMeasuredBuildingEvidence({
+      artifactVersion: 1,
+      deterministic: true,
+      buildings: [
+        record("corner-residential", { kind: "residential", roof: "gabled", ...measurement }),
+        record("central-other", { kind: "other", roof: "flat", ...measurement }),
+      ],
+    } as never, world);
+
+    expect(selection.entries.map((entry) => entry.buildingId)).toEqual(["corner-residential"]);
+    expect(selection.centralExpansion.integratedBuildingCount).toBe(1);
+    expect(selection.centralExpansion.rejectionSummary.unsupportedKind).toBe(1);
+    expect(selection.centralExpansion.integratedCohorts["corner-ordinary-fabric"]).toEqual(["corner-residential"]);
+  });
+
+  it("tightens central compactness while preserving the existing general cohort limit", () => {
+    const world: WorldSnapshot = emptyWorldSnapshot();
+    world.buildings.push(
+      building("central-compact", 0, 0),
+      building("engineering-compact", -650, 300),
+    );
+    const measurement = {
+      quantiles: { q10: 10, q50: 12, q98: 16.5 },
+      estimatedHeights: { roofMeters: 13.2, peakMeters: 16.5 },
+    };
+    const selection = selectMeasuredBuildingEvidence({
+      artifactVersion: 1,
+      deterministic: true,
+      buildings: [
+        record("central-compact", measurement),
+        record("engineering-compact", measurement),
+      ],
+    } as never, world);
+
+    expect(selection.entries.map((entry) => entry.buildingId)).toEqual(["engineering-compact"]);
+    expect(selection.centralExpansion.rejectionSummary.compactness).toBe(1);
+    expect(selection.rejectionSummary.compactness).toBe(1);
+  });
+
+  it("rejects central courtyard holes and large-or-merged footprints as complex massing", () => {
+    const world: WorldSnapshot = emptyWorldSnapshot();
+    const courtyard = building("central-courtyard", 0, 0);
+    courtyard.holes = [[
+      [-2, -2],
+      [2, -2],
+      [2, 2],
+      [-2, 2],
+    ]];
+    world.buildings.push(courtyard, building("central-merged", 20, 0));
+    const selection = selectMeasuredBuildingEvidence({
+      artifactVersion: 1,
+      deterministic: true,
+      buildings: [
+        record("central-courtyard"),
+        record("central-merged", { flags: ["large-or-merged-footprint"] }),
+      ],
+    } as never, world);
+
+    expect(selection.entries).toHaveLength(0);
+    expect(selection.centralExpansion.rejectionSummary.complexMassing).toBe(2);
+    expect(selection.rejectionSummary.complexMassing).toBe(2);
   });
 });

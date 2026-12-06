@@ -1,11 +1,29 @@
 import type { Vec2, WorldBuilding, WorldSnapshot } from "../../src/types/world";
 
-export const MEASURED_BUILDING_EVIDENCE_VERSION = 2;
+export const MEASURED_BUILDING_EVIDENCE_VERSION = 3;
 export const ENGINEERING_COHORT_BOUNDS = {
   minX: -780,
   maxX: -330,
   minZ: 230,
   maxZ: 445,
+} as const;
+export const CENTRAL_ACADEMIC_COHORT_BOUNDS = {
+  minX: -285,
+  maxX: 145,
+  minZ: -410,
+  maxZ: 475,
+} as const;
+export const MONROE_HILL_COHORT_BOUNDS = {
+  minX: -406,
+  maxX: -330,
+  minZ: -20,
+  maxZ: 225,
+} as const;
+export const CORNER_ORDINARY_FABRIC_COHORT_BOUNDS = {
+  minX: 210,
+  maxX: 470,
+  minZ: -225,
+  maxZ: 210,
 } as const;
 export const COMMERCE_MEASURED_HEIGHT_BUILDING_IDS = [
   "w44528563",
@@ -29,10 +47,12 @@ export const MCCORMICK_MEASURED_HEIGHT_BUILDING_IDS = [
   "w44528094",
 ] as const;
 export const MEASURED_HEIGHT_COMPACTNESS_LIMIT_M = 8;
+export const CENTRAL_MEASURED_HEIGHT_COMPACTNESS_LIMIT_M = 6;
 export const COMMERCE_MEASURED_HEIGHT_COMPACTNESS_LIMIT_M = 12;
 export const FLAT_ROOFPLATE_MEDIAN_GAP_LIMIT_M = 2.5;
 
 export type MeasuredHeightTarget = "roofplate" | "peak";
+export type CentralMeasuredCohort = "central-academic" | "monroe-hill" | "corner-ordinary-fabric";
 
 export interface MeasuredBuildingHeightEvidence {
   buildingId: string;
@@ -121,6 +141,15 @@ export interface HeightErrorMetrics {
   maxAfterAbsMeters: number;
 }
 
+export interface CentralMeasuredEvidenceCohortSelection {
+  boundedCandidateCount: number;
+  integratedBuildingCount: number;
+  integratedBuildingIds: string[];
+  integratedCohorts: Record<CentralMeasuredCohort, string[]>;
+  rejectionSummary: EvidenceRejectionSummary;
+  errorMetrics: HeightErrorMetrics;
+}
+
 export interface MeasuredBuildingEvidenceSelection {
   entries: MeasuredBuildingHeightEvidence[];
   measuredInputCount: number;
@@ -128,6 +157,7 @@ export interface MeasuredBuildingEvidenceSelection {
   boundedCandidateCount: number;
   rejectionSummary: EvidenceRejectionSummary;
   errorMetrics: HeightErrorMetrics;
+  centralExpansion: CentralMeasuredEvidenceCohortSelection;
 }
 
 function quantize(value: number, quantum = 0.1): number {
@@ -182,7 +212,18 @@ function inEngineeringCohort(center: { cx: number; cz: number }): boolean {
   );
 }
 
-function inMeasuredCohort(building: WorldBuilding, center: { cx: number; cz: number }): boolean {
+function inBounds(center: { cx: number; cz: number }, bounds: { minX: number; maxX: number; minZ: number; maxZ: number }): boolean {
+  return center.cx >= bounds.minX && center.cx <= bounds.maxX && center.cz >= bounds.minZ && center.cz <= bounds.maxZ;
+}
+
+function centralSpatialCohort(center: { cx: number; cz: number }): CentralMeasuredCohort | null {
+  if (inBounds(center, CENTRAL_ACADEMIC_COHORT_BOUNDS)) return "central-academic";
+  if (inBounds(center, MONROE_HILL_COHORT_BOUNDS)) return "monroe-hill";
+  if (inBounds(center, CORNER_ORDINARY_FABRIC_COHORT_BOUNDS)) return "corner-ordinary-fabric";
+  return null;
+}
+
+function priorMeasuredCohort(building: WorldBuilding, center: { cx: number; cz: number }): boolean {
   return (
     inEngineeringCohort(center) ||
     (COMMERCE_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(building.id) ||
@@ -191,6 +232,15 @@ function inMeasuredCohort(building: WorldBuilding, center: { cx: number; cz: num
     (BRANDON_COMPLEX_MASSING_BUILDING_IDS as readonly string[]).includes(building.id) ||
     (MCCORMICK_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(building.id)
   );
+}
+
+function centralExpansionCohort(building: WorldBuilding, center: { cx: number; cz: number }): CentralMeasuredCohort | null {
+  if (priorMeasuredCohort(building, center)) return null;
+  return centralSpatialCohort(center);
+}
+
+function inMeasuredCohort(building: WorldBuilding, center: { cx: number; cz: number }): boolean {
+  return priorMeasuredCohort(building, center) || centralSpatialCohort(center) !== null;
 }
 
 function commerceMeasuredHeightRecord(record: ArtifactBuildingRecord): boolean {
@@ -212,10 +262,14 @@ function brandonCohortRecord(record: ArtifactBuildingRecord): boolean {
   );
 }
 
-function complexMassingRecord(record: ArtifactBuildingRecord): boolean {
+function complexMassingRecord(record: ArtifactBuildingRecord, building?: WorldBuilding): boolean {
+  const flags = new Set(record.flags ?? []);
   return (
     (COMMERCE_COMPLEX_MASSING_BUILDING_IDS as readonly string[]).includes(record.id) ||
-    (BRANDON_COMPLEX_MASSING_BUILDING_IDS as readonly string[]).includes(record.id)
+    (BRANDON_COMPLEX_MASSING_BUILDING_IDS as readonly string[]).includes(record.id) ||
+    flags.has("holes-or-courtyard") ||
+    flags.has("large-or-merged-footprint") ||
+    (building?.holes?.length ?? 0) > 0
   );
 }
 
@@ -334,13 +388,21 @@ export function selectMeasuredBuildingEvidence(artifact: LidarObjectMeasurementA
   if (!Array.isArray(artifact.buildings)) throw new Error("lidar object measurement artifact is missing buildings");
 
   const rejectionSummary = emptyRejections();
+  const centralRejectionSummary = emptyRejections();
   const buildingsById = new Map(world.buildings.map((building) => [building.id, building]));
   const entries: MeasuredBuildingHeightEvidence[] = [];
-  const errors: Array<{ beforeAbsMeters: number; afterAbsMeters: number }> = [];
+  const errors: Array<{ beforeAbsMeters: number; afterAbsMeters: number; centralExpansion: boolean }> = [];
   const acceptedBuildings: WorldBuilding[] = [];
+  const centralCohortByBuildingId = new Map<string, CentralMeasuredCohort>();
   let measuredInputCount = 0;
   let useMeasuredInputCount = 0;
   let boundedCandidateCount = 0;
+  let centralBoundedCandidateCount = 0;
+
+  const reject = (key: keyof EvidenceRejectionSummary, centralCohort: CentralMeasuredCohort | null): void => {
+    rejectionSummary[key] += 1;
+    if (centralCohort !== null) centralRejectionSummary[key] += 1;
+  };
 
   for (const record of artifact.buildings) {
     if (record.status !== "measured") continue;
@@ -353,53 +415,61 @@ export function selectMeasuredBuildingEvidence(artifact: LidarObjectMeasurementA
       continue;
     }
     const center = ringCenter(building.footprint);
+    const centralCohort = centralExpansionCohort(building, center);
     if (!inMeasuredCohort(building, center)) {
-      rejectionSummary.outsideCohort += 1;
+      reject("outsideCohort", centralCohort);
       continue;
     }
     boundedCandidateCount += 1;
-    if (complexMassingRecord(record)) {
-      rejectionSummary.complexMassing += 1;
+    if (centralCohort !== null) centralBoundedCandidateCount += 1;
+    if (complexMassingRecord(record, building)) {
+      reject("complexMassing", centralCohort);
       continue;
     }
     if (record.confidence !== 100) {
-      rejectionSummary.confidenceBelow100 += 1;
+      reject("confidenceBelow100", centralCohort);
       continue;
     }
     if (record.landmarkId !== undefined || building.landmarkId !== undefined) {
-      rejectionSummary.landmark += 1;
+      reject("landmark", centralCohort);
       continue;
     }
-    const supportedKind = record.kind === "academic" || record.kind === "service" || ((brandonCohortRecord(record) || mccormickMeasuredHeightRecord(record)) && record.kind === "residential");
+    const supportedKind =
+      record.kind === "academic" ||
+      record.kind === "service" ||
+      ((brandonCohortRecord(record) || mccormickMeasuredHeightRecord(record)) && record.kind === "residential") ||
+      (centralCohort === "corner-ordinary-fabric" && (record.kind === "residential" || record.kind === "commercial" || record.kind === "other"));
     if (!supportedKind) {
-      rejectionSummary.unsupportedKind += 1;
+      reject("unsupportedKind", centralCohort);
       continue;
     }
     const measurementRoof = measurementRoofKind(record);
     if (measurementRoof !== "flat" && !pitchedRoofKind(measurementRoof)) {
-      rejectionSummary.unsupportedRoof += 1;
+      reject("unsupportedRoof", centralCohort);
       continue;
     }
     const quantiles = record.quantiles;
     const estimated = record.estimatedHeights;
     if (!quantiles || !estimated) {
-      rejectionSummary.missingMeasurement += 1;
+      reject("missingMeasurement", centralCohort);
       continue;
     }
     if ((record.sampleCount ?? 0) < 30 || (record.validFraction ?? 0) < 0.9 || (record.negativeFraction ?? 1) >= 0.02) {
-      rejectionSummary.weakSamples += 1;
+      reject("weakSamples", centralCohort);
       continue;
     }
     const compactness = quantiles.q98 - quantiles.q10;
     const compactnessLimit = commerceMeasuredHeightRecord(record)
       ? COMMERCE_MEASURED_HEIGHT_COMPACTNESS_LIMIT_M
+      : centralCohort !== null
+      ? CENTRAL_MEASURED_HEIGHT_COMPACTNESS_LIMIT_M
       : MEASURED_HEIGHT_COMPACTNESS_LIMIT_M;
     if (compactness > compactnessLimit) {
-      rejectionSummary.compactness += 1;
+      reject("compactness", centralCohort);
       continue;
     }
     if (measurementRoof === "flat" && estimated.roofMeters - quantiles.q50 > FLAT_ROOFPLATE_MEDIAN_GAP_LIMIT_M) {
-      rejectionSummary.flatRoofplateGap += 1;
+      reject("flatRoofplateGap", centralCohort);
       continue;
     }
 
@@ -416,6 +486,7 @@ export function selectMeasuredBuildingEvidence(artifact: LidarObjectMeasurementA
     errors.push({
       beforeAbsMeters: Math.abs(beforeRepresentative - measuredTarget),
       afterAbsMeters: Math.abs(afterRepresentative - measuredTarget),
+      centralExpansion: centralCohort !== null,
     });
     entries.push({
       buildingId: record.id,
@@ -427,6 +498,7 @@ export function selectMeasuredBuildingEvidence(artifact: LidarObjectMeasurementA
       proceduralRiseMeters: quantize(solved.proceduralRiseMeters, 0.01),
       compactnessMeters: quantize(compactness, 0.01),
     });
+    if (centralCohort !== null) centralCohortByBuildingId.set(record.id, centralCohort);
     acceptedBuildings.push(building);
   }
 
@@ -442,8 +514,19 @@ export function selectMeasuredBuildingEvidence(artifact: LidarObjectMeasurementA
   }
   const filtered = entries.filter((entry) => !duplicateIds.has(entry.buildingId));
   rejectionSummary.duplicateFootprint = entries.length - filtered.length;
+  centralRejectionSummary.duplicateFootprint = [...duplicateIds].filter((id) => centralCohortByBuildingId.has(id)).length;
   const filteredErrors = errors.filter((_, index) => !duplicateIds.has(entries[index]!.buildingId));
   filtered.sort((a, b) => a.buildingId.localeCompare(b.buildingId));
+  const centralIntegratedBuildingIds = filtered
+    .filter((entry) => centralCohortByBuildingId.has(entry.buildingId))
+    .map((entry) => entry.buildingId);
+  const centralIntegratedCohorts: Record<CentralMeasuredCohort, string[]> = {
+    "central-academic": [],
+    "monroe-hill": [],
+    "corner-ordinary-fabric": [],
+  };
+  for (const id of centralIntegratedBuildingIds) centralIntegratedCohorts[centralCohortByBuildingId.get(id)!].push(id);
+  const centralErrors = filteredErrors.filter((error) => error.centralExpansion);
 
   return {
     entries: filtered,
@@ -452,6 +535,14 @@ export function selectMeasuredBuildingEvidence(artifact: LidarObjectMeasurementA
     boundedCandidateCount,
     rejectionSummary,
     errorMetrics: errorMetrics(filteredErrors),
+    centralExpansion: {
+      boundedCandidateCount: centralBoundedCandidateCount,
+      integratedBuildingCount: centralIntegratedBuildingIds.length,
+      integratedBuildingIds: centralIntegratedBuildingIds,
+      integratedCohorts: centralIntegratedCohorts,
+      rejectionSummary: centralRejectionSummary,
+      errorMetrics: errorMetrics(centralErrors),
+    },
   };
 }
 
@@ -492,11 +583,33 @@ export function renderMeasuredBuildingEvidenceModule(
       roofFormRule: "Kent, Dabney, and Hancock keep their ordinary OSM gabled roof forms; measured q98 peaks solve only wall heights and no connected-roof replacement is introduced",
       artifactConsumptionNote: "production consumption uses a narrow building-row parser because the canonical artifact has unrelated tree-canopy candidate transforms that fail the strict whole-artifact parser; building measurements are raster-derived rows and do not consume canopy positions",
     },
+    centralCampusCohort: {
+      lane: "central-measured-building-massing-expansion-v1-20261206a",
+      selectionRule: "bounded Central Grounds/South Lawn academic-service rectangle, bounded Monroe Hill portal-slope academic-service rectangle, and bounded Corner ordinary-fabric rectangle; prior Engineering/Commerce/Brandon/McCormick cohorts are not counted as new central expansion rows; use-measured confidence-100 records only; landmark, courtyard/hole, merged-footprint, duplicate-footprint, weak-sample, unsupported-kind/roof, and compactness rejections retained",
+      bounds: {
+        centralAcademic: CENTRAL_ACADEMIC_COHORT_BOUNDS,
+        monroeHill: MONROE_HILL_COHORT_BOUNDS,
+        cornerOrdinaryFabric: CORNER_ORDINARY_FABRIC_COHORT_BOUNDS,
+      },
+      supportedKinds: {
+        centralAcademic: ["academic", "service"],
+        monroeHill: ["academic", "service"],
+        cornerOrdinaryFabric: ["academic", "service", "residential", "commercial", "other"],
+      },
+      compactnessQ98MinusQ10MaxMeters: CENTRAL_MEASURED_HEIGHT_COMPACTNESS_LIMIT_M,
+      boundedCandidateCount: selection.centralExpansion.boundedCandidateCount,
+      integratedBuildingCount: selection.centralExpansion.integratedBuildingCount,
+      integratedBuildingIds: selection.centralExpansion.integratedBuildingIds,
+      integratedCohorts: selection.centralExpansion.integratedCohorts,
+      rejectionSummary: selection.centralExpansion.rejectionSummary,
+      errorMetrics: selection.centralExpansion.errorMetrics,
+    },
     qualityGates: {
       recommendation: "use-measured",
       confidence: 100,
-      kinds: ["academic", "service", "residential (explicit Brandon and McCormick cohorts only)"],
+      kinds: ["academic", "service", "residential/commercial/other (bounded Corner ordinary-fabric cohort only)", "residential (explicit Brandon and McCormick cohorts only)"],
       compactnessQ98MinusQ10MaxMeters: MEASURED_HEIGHT_COMPACTNESS_LIMIT_M,
+      centralCohortCompactnessQ98MinusQ10MaxMeters: CENTRAL_MEASURED_HEIGHT_COMPACTNESS_LIMIT_M,
       flatRoofMinusQ50MaxMeters: FLAT_ROOFPLATE_MEDIAN_GAP_LIMIT_M,
       minimumSampleCount: 30,
       minimumValidFraction: 0.9,
