@@ -98,8 +98,8 @@ export const CANOPY_ARCHETYPES: Record<CanopyArchetype, CanopyArchetypeSpec> = {
     referenceCrownRadiusMeters: 2.38,
     autumnCenter: 0.28,
     autumnSpread: 0.16,
-    lightnessBias: -0.012,
-    growingSeasonHueBias: 0.008,
+    lightnessBias: -0.006,
+    growingSeasonHueBias: 0.018,
   },
   rounded: {
     referenceHeightMeters: 5.57,
@@ -114,8 +114,8 @@ export const CANOPY_ARCHETYPES: Record<CanopyArchetype, CanopyArchetypeSpec> = {
     referenceCrownRadiusMeters: 1.05,
     autumnCenter: 0.68,
     autumnSpread: 0.16,
-    lightnessBias: 0.018,
-    growingSeasonHueBias: -0.007,
+    lightnessBias: 0.022,
+    growingSeasonHueBias: -0.014,
   },
 };
 
@@ -168,28 +168,25 @@ function sameCanopyCounts(a: Record<CanopyArchetype, number>, b: Record<CanopyAr
   return CANOPY_ARCHETYPE_IDS.every((archetype) => a[archetype] === b[archetype]);
 }
 
-function weldCanopyGeometry(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
-  const positions = geometry.getAttribute("position");
-  const vertices: number[] = [];
+function buildFarCanopyPrimitive(): THREE.BufferGeometry {
+  const segments = 6;
+  const positions: number[] = [0, 1, 0, 0, -0.86, 0];
   const indices: number[] = [];
-  const lookup = new Map<string, number>();
-  for (let i = 0; i < positions.count; i += 1) {
-    const x = positions.getX(i);
-    const y = positions.getY(i);
-    const z = positions.getZ(i);
-    const key = `${x.toFixed(5)},${y.toFixed(5)},${z.toFixed(5)}`;
-    let index = lookup.get(key);
-    if (index === undefined) {
-      index = vertices.length / 3;
-      lookup.set(key, index);
-      vertices.push(x, y, z);
-    }
-    indices.push(index);
+  for (let segment = 0; segment < segments; segment += 1) {
+    const angle = (segment / segments) * Math.PI * 2;
+    positions.push(Math.cos(angle), 0, Math.sin(angle));
   }
-  const welded = new THREE.BufferGeometry();
-  welded.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
-  welded.setIndex(indices);
-  return welded;
+  for (let segment = 0; segment < segments; segment += 1) {
+    const next = (segment + 1) % segments;
+    const ring = segment + 2;
+    const nextRing = next + 2;
+    indices.push(0, ring, nextRing);
+    indices.push(1, nextRing, ring);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  return geometry;
 }
 
 function jitterCanopy(geometry: THREE.BufferGeometry, seed: number, amount: number): THREE.BufferGeometry {
@@ -284,10 +281,8 @@ function buildWoodlandInteriorCanopyGeometry(archetype: CanopyArchetype): THREE.
  * preserves the autumn palette and light direction instead of turning into
  * billboard noise. */
 export function buildFarCanopyGeometry(): THREE.BufferGeometry {
-  const primitive = new THREE.OctahedronGeometry(1, 0);
-  const welded = weldCanopyGeometry(primitive);
-  primitive.dispose();
-  const geometry = jitterCanopy(welded, 17.3, 0.16);
+  const primitive = buildFarCanopyPrimitive();
+  const geometry = jitterCanopy(primitive, 17.3, 0.16);
   geometry.scale(1.66, 0.94, 1.22);
   geometry.rotateZ(-0.08);
   geometry.translate(0.04, 4.26, -0.04);
@@ -436,7 +431,7 @@ export function canopyColor(tree: TreePoint, season: Season, out: THREE.Color, c
     const upperStop = AUTUMN_RAMP[upper]!;
     const blend = (species - lowerStop[0]) / Math.max(0.0001, upperStop[0] - lowerStop[0]);
     out.setHex(lowerStop[1]).lerp(scratchAutumnColor.setHex(upperStop[1]), Math.max(0, Math.min(1, blend)));
-    offsetHsl(out, (a - 0.5) * 0.012, (b - 0.5) * 0.09, (c - 0.5) * 0.07 + spec.lightnessBias);
+    offsetHsl(out, (a - 0.5) * 0.014, 0.035 + (b - 0.5) * 0.1, 0.012 + (c - 0.5) * 0.075 + spec.lightnessBias);
     return;
   }
   out.setHex(SEASON_TINTS[season]);

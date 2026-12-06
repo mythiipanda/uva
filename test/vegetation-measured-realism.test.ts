@@ -12,6 +12,7 @@ import {
   planTreeRender,
   type CanopyArchetype,
 } from "../src/game/world/vegetation";
+import { TURF_CLUMP_TRIANGLE_COUNT } from "../src/game/world/groundCover";
 import { isUpperLawnClearZone, treePlacement, treeTrunkWidthScale } from "../src/game/world/tree-evidence";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 
@@ -149,7 +150,7 @@ describe("measured vegetation realism", () => {
     expect(detailed.length).toBe(far.length * 3);
     expect(detailed.reduce((sum, mesh) => sum + mesh.count, 0)).toBe(trunks.reduce((sum, mesh) => sum + mesh.count, 0));
     expect(triangleCount(detailed[0]!)).toBe(72);
-    expect(triangleCount(far[0]!)).toBe(8);
+    expect(triangleCount(far[0]!)).toBe(12);
     expect(triangleCount(trunks[0]!)).toBe(16);
 
     const highCount = detailed.reduce((sum, mesh) => sum + mesh.count, 0);
@@ -288,7 +289,7 @@ describe("measured vegetation realism", () => {
     green /= grass!.count;
     expect(green).toBeGreaterThan(0.2);
     expect((grass!.material as THREE.MeshLambertMaterial).emissiveIntensity).toBeGreaterThan(0.1);
-    expect(triangleCount(grass!)).toBe(12);
+    expect(triangleCount(grass!)).toBe(TURF_CLUMP_TRIANGLE_COUNT);
 
     const high = grass!.count;
     vegetation.setQuality("low");

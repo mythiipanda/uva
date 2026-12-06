@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { mulberry32 } from "./geo";
+import { mulberry32, valueNoise2 } from "./geo";
 
 export const LEAF_CLUSTER_TEXTURE_SIZE = 64;
 
@@ -11,6 +11,7 @@ interface LeafShape {
   width: number;
   tone: number;
   vein: number;
+  opacity: number;
 }
 
 function smoothstep(edge0: number, edge1: number, value: number): number {
@@ -42,6 +43,7 @@ function leafShapes(seed: number): LeafShape[] {
         width: 0.078 + rng() * 0.024,
         tone: 0.42 + rng() * 0.5,
         vein: rng(),
+        opacity: 1,
       });
     }
   }
@@ -56,9 +58,44 @@ function leafShapes(seed: number): LeafShape[] {
       width: 0.072 + rng() * 0.024,
       tone: 0.46 + rng() * 0.46,
       vein: rng(),
+      opacity: 1,
+    });
+  }
+  for (let pad = 0; pad < 44; pad += 1) {
+    const angle = rng() * Math.PI * 2;
+    const radius = Math.sqrt(rng()) * 0.235;
+    shapes.push({
+      x: 0.5 + Math.cos(angle) * radius,
+      y: 0.53 + Math.sin(angle) * radius * 0.86,
+      angle: rng() * Math.PI * 2,
+      length: 0.265 + rng() * 0.08,
+      width: 0.175 + rng() * 0.06,
+      tone: 0.4 + rng() * 0.44,
+      vein: rng(),
+      opacity: 0.55 + rng() * 0.3,
     });
   }
   return shapes;
+}
+
+function canopyGapShapes(seed: number): LeafShape[] {
+  const rng = mulberry32(seed ^ 0x9e3779b9);
+  const gaps: LeafShape[] = [];
+  for (let gap = 0; gap < 18; gap += 1) {
+    const angle = rng() * Math.PI * 2;
+    const radius = Math.sqrt(rng()) * 0.27;
+    gaps.push({
+      x: 0.5 + Math.cos(angle) * radius,
+      y: 0.53 + Math.sin(angle) * radius * 0.84,
+      angle: rng() * Math.PI * 2,
+      length: 0.055 + rng() * 0.055,
+      width: 0.022 + rng() * 0.024,
+      tone: 0,
+      vein: 0,
+      opacity: 1,
+    });
+  }
+  return gaps;
 }
 
 function shapeCoverage(shape: LeafShape, x: number, y: number): { coverage: number; vein: number } {
@@ -72,7 +109,7 @@ function shapeCoverage(shape: LeafShape, x: number, y: number): { coverage: numb
   const halfWidth = shape.width * 0.5;
   const taperedWidth = halfWidth * 1.08 * (0.7 + 0.3 * Math.max(0, 1 - Math.abs(lx) / Math.max(halfLength, 0.0001)));
   const ellipse = (lx / halfLength) ** 2 + (ly / Math.max(0.0001, taperedWidth)) ** 2;
-  const coverage = 1 - smoothstep(0.72, 1, ellipse);
+  const coverage = (1 - smoothstep(0.72, 1, ellipse)) * shape.opacity;
   const vein = coverage * (1 - smoothstep(0.018, 0.055, Math.abs(ly))) * smoothstep(-halfLength * 0.82, -halfLength * 0.2, lx);
   return { coverage, vein };
 }
@@ -91,12 +128,20 @@ export function createLeafClusterTexture(seed = 0x5eed1eaf): THREE.DataTexture {
   const size = LEAF_CLUSTER_TEXTURE_SIZE;
   const data = new Uint8Array(size * size * 4);
   const shapes = leafShapes(seed);
+  const gaps = canopyGapShapes(seed);
   for (let py = 0; py < size; py += 1) {
     for (let px = 0; px < size; px += 1) {
       const x = (px + 0.5) / size;
       const y = (py + 0.5) / size;
-      let alpha = stemCoverage(x, y) * 0.16;
-      let tone = 0.34;
+      const nx = (x - 0.5) / 0.49;
+      const ny = (y - 0.53) / 0.438;
+      const radial = Math.hypot(nx, ny);
+      const angle = Math.atan2(ny, nx);
+      const boundary = 0.978 + Math.sin(angle * 3.0 + 0.7) * 0.052 + Math.sin(angle * 5.0 - 1.1) * 0.038;
+      const backingCoverage = 1 - smoothstep(boundary - 0.13, boundary, radial);
+      const backingNoise = valueNoise2(x * 7.3 + 11.1, y * 7.9 - 4.7);
+      let alpha = Math.max(stemCoverage(x, y) * 0.16, backingCoverage * (0.58 + backingNoise * 0.24));
+      let tone = 0.43 + backingNoise * 0.28;
       let vein = 0;
       let bestCoverage = 0;
       for (const shape of shapes) {
@@ -109,11 +154,17 @@ export function createLeafClusterTexture(seed = 0x5eed1eaf): THREE.DataTexture {
           vein = sample.vein * (0.45 + shape.vein * 0.35);
         }
       }
+      let gapCoverage = 0;
+      for (const gap of gaps) {
+        const sample = shapeCoverage(gap, x, y).coverage;
+        gapCoverage = 1 - (1 - gapCoverage) * (1 - sample);
+      }
+      alpha *= 1 - gapCoverage * smoothstep(0.2, 0.62, backingCoverage) * 0.76;
       const index = (py * size + px) * 4;
       const luminance = Math.max(0, Math.min(1, 0.62 + tone * 0.42 + vein * 0.12));
-      data[index] = Math.round(236 * luminance);
-      data[index + 1] = Math.round(228 * luminance);
-      data[index + 2] = Math.round(206 * luminance);
+      data[index] = Math.round(224 * luminance);
+      data[index + 1] = Math.round(232 * luminance);
+      data[index + 2] = Math.round(218 * luminance);
       data[index + 3] = Math.round(Math.max(0, Math.min(1, alpha)) * 255);
     }
   }

@@ -71,19 +71,19 @@ const LEAF_FRAGMENT_LOD = /* glsl */ `
   float uvaLodDensity = 1.0 - smoothstep(uvaLeafThinStart, uvaLeafThinEnd, uvaLeafDistance);
   float uvaLodRank = vUvaLeaf.w * 0.92;
   float uvaLodDither = (uvaLeafDither - 0.5) * 0.18;
-  if (uvaLodRank > uvaLodDensity + uvaLodDither) discard;
+  if (vUvaLeaf.x >= 0.0 && uvaLodRank > uvaLodDensity + uvaLodDither) discard;
   float uvaLeafCenterDistance = max(0.0, length(vUvaLeafCenter.xyz - cameraPosition) - vUvaLeafCenter.w);
   float uvaCloseFade = smoothstep(uvaLeafCloseStart, uvaLeafCloseEnd, uvaLeafCenterDistance);
-  if (vUvaLeaf.x >= 0.0 && uvaCloseFade < 0.999) {
-    float uvaCloseCard = fract(vUvaLeaf.x * 19.19 + 0.271);
+  if (uvaCloseFade < 0.999) {
+    float uvaCloseCard = fract(abs(vUvaLeaf.x) * 19.19 + 0.271);
     if (uvaCloseCard > uvaCloseFade) discard;
   }
-  if (vUvaLeaf.x >= 0.0 && vUvaLeaf.z > 0.46) {
+  if (vUvaLeaf.z > 0.46) {
     float uvaLeafFacing = abs(dot(normalize(vUvaLeafNormal), normalize(vViewPosition)));
     float uvaOuterLeaf = smoothstep(0.46, 0.72, vUvaLeaf.z);
     float uvaEdgeVisibility = mix(1.0, smoothstep(0.09, 0.24, uvaLeafFacing), uvaOuterLeaf);
     if (uvaEdgeVisibility < 0.999) {
-      float uvaEdgeCard = fract(vUvaLeaf.x * 13.73 + 0.419);
+      float uvaEdgeCard = fract(abs(vUvaLeaf.x) * 13.73 + 0.419);
       if (uvaEdgeCard > uvaEdgeVisibility) discard;
     }
   }
@@ -224,7 +224,7 @@ export function applyLeafCanopyMaterial(material: THREE.MeshLambertMaterial): vo
       shader.fragmentShader = shader.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>${LEAF_FRAGMENT_LOD}`);
     }
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-leaf-canopy-instanced-v2`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-leaf-canopy-instanced-v3`;
 }
 
 const LEAF_DEPTH_FRAGMENT_CONSISTENCY = /* glsl */ `
@@ -233,20 +233,20 @@ const LEAF_DEPTH_FRAGMENT_CONSISTENCY = /* glsl */ `
   float uvaLodDensity = 1.0 - smoothstep(uvaLeafThinStart, uvaLeafThinEnd, uvaLeafDistance);
   float uvaLodRank = vUvaLeaf.w * 0.92;
   float uvaLodDither = (fract(vUvaLeaf.x * 17.17 + 0.373) - 0.5) * 0.18;
-  if (uvaLodRank > uvaLodDensity + uvaLodDither) discard;
+  if (vUvaLeaf.x >= 0.0 && uvaLodRank > uvaLodDensity + uvaLodDither) discard;
   float uvaLeafCenterDistance = max(0.0, length(vUvaLeafCenter.xyz - uvaLeafViewPosition) - vUvaLeafCenter.w);
   float uvaCloseFade = smoothstep(uvaLeafCloseStart, uvaLeafCloseEnd, uvaLeafCenterDistance);
-  if (vUvaLeaf.x >= 0.0 && uvaCloseFade < 0.999) {
-    float uvaCloseCard = fract(vUvaLeaf.x * 19.19 + 0.271);
+  if (uvaCloseFade < 0.999) {
+    float uvaCloseCard = fract(abs(vUvaLeaf.x) * 19.19 + 0.271);
     if (uvaCloseCard > uvaCloseFade) discard;
   }
-  if (vUvaLeaf.x >= 0.0 && vUvaLeaf.z > 0.46) {
+  if (vUvaLeaf.z > 0.46) {
     vec3 uvaLeafViewDirection = normalize(uvaLeafViewPosition - vUvaLeafCenter.xyz);
     float uvaLeafFacing = abs(dot(normalize(vUvaLeafNormal), uvaLeafViewDirection));
     float uvaOuterLeaf = smoothstep(0.46, 0.72, vUvaLeaf.z);
     float uvaEdgeVisibility = mix(1.0, smoothstep(0.09, 0.24, uvaLeafFacing), uvaOuterLeaf);
     if (uvaEdgeVisibility < 0.999) {
-      float uvaEdgeCard = fract(vUvaLeaf.x * 13.73 + 0.419);
+      float uvaEdgeCard = fract(abs(vUvaLeaf.x) * 13.73 + 0.419);
       if (uvaEdgeCard > uvaEdgeVisibility) discard;
     }
   }
@@ -300,6 +300,6 @@ export function createLeafCanopyDepthMaterial(map: THREE.Texture, alphaTest: num
       )
       .replace("#include <alphatest_fragment>", `#include <alphatest_fragment>${LEAF_DEPTH_FRAGMENT_CONSISTENCY}`);
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-leaf-canopy-depth-v1`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-leaf-canopy-depth-v2`;
   return material;
 }
