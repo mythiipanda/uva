@@ -11,8 +11,10 @@ import {
   computeSelectiveDepthWallRectangles,
   ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS,
   planSelectiveDepthFacade,
+  pushBuildingArchitecture,
   type SelectiveDepthPlan,
 } from "../src/game/world/architecture-details";
+import { createSink } from "../src/game/render/merge";
 import { applyStylizedLighting } from "../src/game/render/materials";
 
 const world = worldJson as unknown as WorldSnapshot;
@@ -229,6 +231,27 @@ describe("ordinary fabric selective-depth contract", () => {
     expect(suppressedWallVertices).toBeGreaterThan(0);
     expect(wallVerticesInsideOpenings).toBe(0);
     expect(coplanarGlassInsideOpenings).toBe(0);
+  });
+
+  it("adds bounded sign-band, pier, threshold, and parapet rhythm around selective storefront openings", () => {
+    const id = "w254297284";
+    const building = targetBuilding(id);
+    const ring = productionSimpleRing(building);
+    const height = resolveBuildingHeight(building);
+    const edgeIndex = frontage.chooseEdgeIndex(ring);
+    if (edgeIndex === undefined) throw new Error("missing front edge");
+    const solid = createSink();
+    const glazing = createSink();
+    const summary = pushBuildingArchitecture(solid, glazing, { ...building, height }, ring, height, { frontEdgeIndex: edgeIndex });
+
+    expect(summary.selectiveDepth?.buildingId).toBe(id);
+    expect(summary.cornerStorefrontPiers).toBeGreaterThan(0);
+    expect(summary.cornerRoofAccents).toBe(3);
+    expect(summary.entrances).toBe(1);
+    expect(summary.windows).toBeGreaterThan(0);
+    expect(solid.triangleCount).toBeLessThan(430);
+    const groundOpenings = summary.selectiveDepth?.openings.filter((opening) => opening.kind !== "punched").length ?? 0;
+    expect(glazing.triangleCount).toBe((summary.windows + groundOpenings) * 2);
   });
 
   it("injects shader suppression keyed by the encoded facade v channel", () => {

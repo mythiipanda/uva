@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { WorldBuilding } from "../src/types/world";
 import { ARCHITECTURE_FEATURE_AWNING, ARCHITECTURE_SOURCE_MANUAL } from "../src/types/world";
 import { buildGeometry, createSink } from "../src/game/render/merge";
-import { pushBuildingArchitecture } from "../src/game/world/architecture-details";
+import { isCornerUrbanFabricRing, pushBuildingArchitecture } from "../src/game/world/architecture-details";
 
 function building(overrides: Partial<WorldBuilding>): WorldBuilding {
   return {
@@ -181,6 +181,135 @@ describe("procedural architecture details", () => {
     expect(glassYs.some((y) => y < 3.2)).toBe(true);
     expect(glassYs.some((y) => y > 4.2)).toBe(true);
     expect(solid.triangleCount).toBeLessThan(280);
+  });
+
+  it("deepens bounded Corner storefronts without leaking the treatment outside the district", () => {
+    const storefrontArchitecture = architecture({
+      typology: "corner-storefront",
+      opening: "storefront",
+      groundFloor: "storefront",
+      trim: "painted-white",
+      roofline: "cornice",
+      entrance: "storefront",
+      floorPitch: 3.2,
+      bayPitch: 3.35,
+      windowWidth: 0.95,
+      windowHeight: 1.55,
+      confidence: "manual",
+      sourceFlags: ARCHITECTURE_SOURCE_MANUAL,
+      featureFlags: ARCHITECTURE_FEATURE_AWNING,
+    });
+    const makeInput = (x: number, id: string) => building({
+      id,
+      footprint: [[x, 150], [x + 24, 150], [x + 24, 162], [x, 162]],
+      height: 9.2,
+      levels: 3,
+      kind: "commercial",
+      roof: "flat",
+      material: "brick",
+      architecture: storefrontArchitecture,
+    });
+    const inside = makeInput(300, "corner-bounded-storefront");
+    const outside = makeInput(0, "outside-corner-storefront-control");
+    const insideSolid = createSink();
+    const insideGlass = createSink();
+    const outsideSolid = createSink();
+    const outsideGlass = createSink();
+    const insideResult = pushBuildingArchitecture(insideSolid, insideGlass, inside, inside.footprint, 9.2);
+    const outsideResult = pushBuildingArchitecture(outsideSolid, outsideGlass, outside, outside.footprint, 9.2);
+
+    expect(isCornerUrbanFabricRing(inside.footprint)).toBe(true);
+    expect(isCornerUrbanFabricRing(outside.footprint)).toBe(false);
+    expect(insideResult.cornerStorefrontPiers).toBeGreaterThan(0);
+    expect(insideResult.cornerStorefrontAwningBays).toBeGreaterThan(0);
+    expect(insideResult.cornerRoofAccents).toBe(3);
+    expect(insideResult.windows).toBeGreaterThan(0);
+    expect(outsideResult.cornerStorefrontPiers).toBe(0);
+    expect(outsideResult.cornerStorefrontAwningBays).toBe(0);
+    expect(outsideResult.cornerRoofAccents).toBe(0);
+    expect(insideSolid.triangleCount - outsideSolid.triangleCount).toBeLessThan(220);
+    expect(insideGlass.triangleCount).toBe(outsideGlass.triangleCount);
+
+    const repeatSolid = createSink();
+    const repeatGlass = createSink();
+    const repeatResult = pushBuildingArchitecture(repeatSolid, repeatGlass, inside, inside.footprint, 9.2);
+    expect(repeatResult).toEqual(insideResult);
+    expect(repeatSolid.triangleCount).toBe(insideSolid.triangleCount);
+    expect(repeatGlass.triangleCount).toBe(insideGlass.triangleCount);
+  });
+
+  it("keeps Corner small houses domestic with punched glass and a stoop rather than storefront glazing", () => {
+    const smallHouseArchitecture = architecture({
+      typology: "small-house",
+      opening: "punched",
+      groundFloor: "punched",
+      trim: "painted-white",
+      roofline: "eave",
+      entrance: "recessed",
+      floorPitch: 3,
+      bayPitch: 3,
+      windowWidth: 0.9,
+      windowHeight: 1.5,
+      confidence: "explicit",
+    });
+    const input = building({
+      id: "corner-small-house-control",
+      footprint: [[350, 80], [362, 80], [362, 91], [350, 91]],
+      height: 7.5,
+      kind: "residential",
+      roof: "gabled",
+      material: "brick",
+      architecture: smallHouseArchitecture,
+    });
+    const solid = createSink();
+    const glazing = createSink();
+    const result = pushBuildingArchitecture(solid, glazing, input, input.footprint, 7.5);
+    const glassYs = glazing.positions.filter((_, index) => index % 3 === 1);
+
+    expect(result.style).toBe("residential");
+    expect(result.cornerStoops).toBe(1);
+    expect(result.cornerStorefrontPiers).toBe(0);
+    expect(result.cornerStorefrontAwningBays).toBe(0);
+    expect(result.windows).toBeGreaterThanOrEqual(4);
+    expect(result.windows).toBeLessThanOrEqual(9);
+    expect(Math.min(...glassYs)).toBeGreaterThan(0.85);
+    expect(glazing.triangleCount).toBe(result.windows * 2);
+  });
+
+  it("does not add Corner small-house stoops or denser windows outside the bounded district", () => {
+    const smallHouseArchitecture = architecture({
+      typology: "small-house",
+      opening: "punched",
+      groundFloor: "punched",
+      trim: "painted-white",
+      roofline: "eave",
+      entrance: "recessed",
+      floorPitch: 3,
+      bayPitch: 3,
+      windowWidth: 0.9,
+      windowHeight: 1.5,
+      confidence: "explicit",
+    });
+    const inside = building({
+      id: "inside-corner-small-house",
+      footprint: [[350, 80], [362, 80], [362, 91], [350, 91]],
+      height: 7.5,
+      kind: "residential",
+      roof: "gabled",
+      material: "brick",
+      architecture: smallHouseArchitecture,
+    });
+    const outside = building({
+      ...inside,
+      id: "outside-corner-small-house",
+      footprint: [[0, 80], [12, 80], [12, 91], [0, 91]],
+    });
+    const insideResult = pushBuildingArchitecture(createSink(), createSink(), inside, inside.footprint, 7.5);
+    const outsideResult = pushBuildingArchitecture(createSink(), createSink(), outside, outside.footprint, 7.5);
+
+    expect(insideResult.cornerStoops).toBe(1);
+    expect(outsideResult.cornerStoops).toBe(0);
+    expect(insideResult.windows).toBeGreaterThan(outsideResult.windows);
   });
 
   it("renders parking decks as open slab-and-fin edges rather than ordinary windows", () => {

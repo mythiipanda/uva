@@ -30,6 +30,10 @@ export interface ArchitectureDetailSummary {
   floorCourses: number;
   courtyardWindows: number;
   wallPilasters: number;
+  cornerStorefrontPiers: number;
+  cornerStorefrontAwningBays: number;
+  cornerRoofAccents: number;
+  cornerStoops: number;
   selectiveDepth?: SelectiveDepthPlan;
 }
 
@@ -92,6 +96,33 @@ export const ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS = Object.freeze([
 ] as const);
 
 const ORDINARY_FABRIC_DEPTH_COHORT = new Set<string>(ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS);
+
+export const CORNER_URBAN_FABRIC_BOUNDS = Object.freeze({
+  minX: 210,
+  maxX: 470,
+  minZ: -225,
+  maxZ: 210,
+} as const);
+
+export function isCornerUrbanFabricRing(ring: readonly Vec2[]): boolean {
+  if (ring.length === 0) return false;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const [x, z] of ring) {
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minZ = Math.min(minZ, z);
+    maxZ = Math.max(maxZ, z);
+  }
+  const cx = (minX + maxX) / 2;
+  const cz = (minZ + maxZ) / 2;
+  return cx >= CORNER_URBAN_FABRIC_BOUNDS.minX &&
+    cx <= CORNER_URBAN_FABRIC_BOUNDS.maxX &&
+    cz >= CORNER_URBAN_FABRIC_BOUNDS.minZ &&
+    cz <= CORNER_URBAN_FABRIC_BOUNDS.maxZ;
+}
 
 export function usesEvidenceBackedGeometricOpenings(building: WorldBuilding): boolean {
   if (!building.architecture || !isMccormickGeorgianDorm(building.id)) return false;
@@ -235,6 +266,8 @@ const APPLIED_ENTRANCE_REVEAL_DEPTH_MEDIUM = 0.038;
 const FLUE_DARK = 0x171b1f;
 const STOREFRONT_BULKHEAD = 0x553126;
 const STOREFRONT_SIGN = 0x2c3335;
+const STOREFRONT_METAL = 0x1d2528;
+const STOREFRONT_SIGN_PALETTE = [0x2c3335, 0x29463a, 0x50332d, 0x273944] as const;
 const AWNING_GREEN = 0x29463a;
 const AWNING_RUST = 0x743f32;
 
@@ -488,6 +521,44 @@ function pushFacadeBox(
 ): void {
   const [cx, cz] = facadePoint(edge, along, outward + depth / 2);
   pushOrientedBox(sink, cx, cz, edge.ux, edge.uz, edge.nx, edge.nz, width, depth, y0, y1, hex, tint);
+}
+
+function pushFacadeSlopedAwning(
+  sink: GeometrySink,
+  edge: FacadeEdge,
+  along: number,
+  width: number,
+  yHigh: number,
+  yLow: number,
+  depth: number,
+  hex: number,
+  tint = 1,
+): void {
+  const wallOutward = 0.055;
+  const outerOutward = wallOutward + depth;
+  const left = along - width / 2;
+  const right = along + width / 2;
+  const il = facadePoint3(edge, left, wallOutward, yHigh);
+  const ir = facadePoint3(edge, right, wallOutward, yHigh);
+  const outerRight = facadePoint3(edge, right, outerOutward, yLow);
+  const outerLeft = facadePoint3(edge, left, outerOutward, yLow);
+  const drop = Math.max(0.01, yHigh - yLow);
+  const normalLength = Math.hypot(depth, drop);
+  const normalOut = drop / normalLength;
+  const normalY = depth / normalLength;
+  pushQuadFacing(
+    sink,
+    il[0], il[1], il[2],
+    ir[0], ir[1], ir[2],
+    outerRight[0], outerRight[1], outerRight[2],
+    outerLeft[0], outerLeft[1], outerLeft[2],
+    edge.nx * normalOut,
+    normalY,
+    edge.nz * normalOut,
+    hex,
+    tint,
+  );
+  pushFacadeBox(sink, edge, along, yLow - 0.11, yLow + 0.015, width, 0.095, outerOutward - 0.02, hex, tint * 0.82);
 }
 
 function pushFacadePilaster(
@@ -1477,6 +1548,95 @@ function pushLargeBlankWallPilasters(
   return placed;
 }
 
+function facadeWallIntervalsAtY(
+  edgeLength: number,
+  openings: readonly Pick<SelectiveDepthOpeningMetadata, "alongMeters" | "widthMeters" | "y0Meters" | "y1Meters">[],
+  y: number,
+  clearance = 0.035,
+): Array<{ u0: number; u1: number }> {
+  const half = edgeLength / 2;
+  const active = openings
+    .filter((opening) => opening.y0Meters < y && opening.y1Meters > y)
+    .map((opening) => ({
+      x0: Math.max(-half, opening.alongMeters - opening.widthMeters / 2 - clearance),
+      x1: Math.min(half, opening.alongMeters + opening.widthMeters / 2 + clearance),
+    }))
+    .filter((opening) => opening.x1 - opening.x0 > 1e-5)
+    .sort((a, b) => a.x0 - b.x0 || a.x1 - b.x1);
+  const merged: Array<{ x0: number; x1: number }> = [];
+  for (const interval of active) {
+    const last = merged[merged.length - 1];
+    if (last && interval.x0 <= last.x1 + 1e-5) last.x1 = Math.max(last.x1, interval.x1);
+    else merged.push({ ...interval });
+  }
+  const free: Array<{ u0: number; u1: number }> = [];
+  let cursor = -half;
+  for (const interval of merged) {
+    if (interval.x0 - cursor > 1e-5) free.push({ u0: cursor, u1: interval.x0 });
+    cursor = Math.max(cursor, interval.x1);
+  }
+  if (half - cursor > 1e-5) free.push({ u0: cursor, u1: half });
+  return free;
+}
+
+function pushSelectiveStorefrontStreetwall(
+  solid: GeometrySink,
+  edge: FacadeEdge,
+  plan: SelectiveDepthPlan,
+  facade: ResolvedFacade,
+  building: WorldBuilding,
+  height: number,
+  rng: () => number,
+): { piers: number; awningBays: number } {
+  const groundTop = clamp(Math.min(3.28, facade.floorPitch, height * 0.54), 2.65, 3.35);
+  const scaleY = groundTop / 3.28;
+  const y = (value: number) => value * scaleY;
+  const trim = trimColor(facade, building, "classical");
+  const masonry = building.material === "brick" ? BRICK_DARK : STOREFRONT_BULKHEAD;
+  const groundOpenings = plan.openings
+    .filter((opening) => opening.kind !== "punched")
+    .sort((a, b) => a.alongMeters - b.alongMeters || a.key.localeCompare(b.key));
+  const endInset = Math.min(0.62, edge.length * 0.08);
+  const usable = edge.length - endInset * 2;
+  let piers = 0;
+  let awningBays = 0;
+
+  for (const interval of facadeWallIntervalsAtY(edge.length, groundOpenings, y(0.34))) {
+    const width = interval.u1 - interval.u0;
+    if (width < 0.28) continue;
+    pushFacadePanel(solid, edge, (interval.u0 + interval.u1) / 2, y(0.33), width, y(0.62), 0.035, masonry, 0.82);
+  }
+  pushFacadePanel(solid, edge, 0, y(2.86), usable + 0.08, y(0.1), 0.06, trim, 0.92);
+  pushFacadePanel(solid, edge, 0, y(2.94), usable + 0.12, y(0.38), 0.052, STOREFRONT_SIGN, 0.86);
+  pushFacadePanel(solid, edge, 0, y(3.18), usable + 0.18, y(0.12), 0.078, trim, 0.94);
+
+  for (const opening of groundOpenings) {
+    const frameOutward = opening.glassPlaneMeters + 0.018;
+    pushFacadePanel(solid, edge, opening.alongMeters, y(2.08), opening.widthMeters * 0.94, y(0.075), frameOutward, STOREFRONT_METAL, 0.82);
+    pushFacadePanel(solid, edge, opening.alongMeters, y(opening.kind === "entrance" ? 1.34 : 1.48), y(0.052), y(opening.kind === "entrance" ? 1.95 : 1.72), frameOutward, STOREFRONT_METAL, 0.78);
+    const signHex = STOREFRONT_SIGN_PALETTE[hashString(`${opening.key}:sign`) % STOREFRONT_SIGN_PALETTE.length]!;
+    pushFacadePanel(solid, edge, opening.alongMeters, y(2.94), opening.widthMeters * 0.82, y(0.26), 0.074, signHex, 0.9);
+    if ((facade.featureFlags & ARCHITECTURE_FEATURE_AWNING) !== 0 && opening.kind === "storefront") {
+      const awningHex = rng() < 0.5 ? AWNING_GREEN : AWNING_RUST;
+      pushFacadeSlopedAwning(solid, edge, opening.alongMeters, opening.widthMeters * 0.94, y(2.48), y(2.28), 0.52, awningHex, 0.9);
+      awningBays += 1;
+    }
+  }
+
+  for (const interval of facadeWallIntervalsAtY(edge.length, groundOpenings, y(1.56), 0.055)) {
+    const width = interval.u1 - interval.u0;
+    if (width < 0.22) continue;
+    const pierWidth = Math.min(0.14, width - 0.07);
+    if (pierWidth < 0.08) continue;
+    pushFacadePilaster(solid, edge, (interval.u0 + interval.u1) / 2, y(0.66), y(2.72), pierWidth, 0.052, masonry, 0.9);
+    piers += 1;
+  }
+
+  const entrance = plan.openings.find((opening) => opening.kind === "entrance");
+  if (entrance) pushFacadeSteps(solid, edge, entrance.alongMeters, entrance.widthMeters + 0.48, 1, STONE);
+  return { piers, awningBays };
+}
+
 function pushStorefrontGroundFloor(
   solid: GeometrySink,
   glazing: GeometrySink,
@@ -1485,7 +1645,8 @@ function pushStorefrontGroundFloor(
   building: WorldBuilding,
   height: number,
   rng: () => number,
-): { along: number; width: number } {
+  cornerStreetwall = false,
+): { along: number; width: number; piers: number; awningBays: number } {
   const endInset = Math.min(0.62, edge.length * 0.08);
   const usable = edge.length - endInset * 2;
   const bays = clamp(Math.floor(usable / Math.max(2.7, facade.bayPitch)), 1, 8);
@@ -1505,7 +1666,8 @@ function pushStorefrontGroundFloor(
   pushFacadePanel(solid, edge, 0, y(2.24), usable + 0.1, y(0.1), 0.06, trim, 0.92);
   pushFacadePanel(solid, edge, 0, y(2.92), usable + 0.12, y(0.42), 0.052, STOREFRONT_SIGN, 0.86);
   pushFacadePanel(solid, edge, 0, y(3.18), usable + 0.18, y(0.12), 0.078, trim, 0.94);
-  if ((facade.featureFlags & ARCHITECTURE_FEATURE_AWNING) !== 0) {
+  let awningBays = 0;
+  if ((facade.featureFlags & ARCHITECTURE_FEATURE_AWNING) !== 0 && !cornerStreetwall) {
     pushFacadeBox(solid, edge, 0, y(2.42), y(2.68), usable * 0.94, 0.52, 0.02, awningHex, 0.9);
   }
 
@@ -1516,19 +1678,67 @@ function pushStorefrontGroundFloor(
     pushFacadePanel(glazing, edge, along, y(2.5), bayWidth * 0.88, y(0.46), 0.044, GLASS, 0.56);
     pushFacadePanel(solid, edge, along, y(1.52), 0.055, y(1.92), 0.064, trim, 0.9);
 
+    if (cornerStreetwall) {
+      const signHex = STOREFRONT_SIGN_PALETTE[hashString(`${building.id}:sign-bay-${bay}`) % STOREFRONT_SIGN_PALETTE.length]!;
+      pushFacadePanel(solid, edge, along, y(2.92), bayWidth * 0.82, y(0.28), 0.074, signHex, 0.9);
+      pushFacadePanel(solid, edge, along, y(0.94), bayWidth * 0.88, y(0.07), 0.066, STOREFRONT_METAL, 0.82);
+      pushFacadePanel(solid, edge, along, y(2.08), bayWidth * 0.88, y(0.075), 0.066, STOREFRONT_METAL, 0.82);
+      if ((facade.featureFlags & ARCHITECTURE_FEATURE_AWNING) !== 0) {
+        const bayAwningHex = rng() < 0.5 ? AWNING_GREEN : AWNING_RUST;
+        pushFacadeSlopedAwning(solid, edge, along, bayWidth * 0.94, y(2.48), y(2.27), 0.52, bayAwningHex, 0.9);
+        awningBays += 1;
+      }
+    }
+
     if (bay === entryBay) {
       const doorWidth = Math.min(1.08, bayWidth * 0.46);
       pushWindowReveals(solid, edge, along, y(1.14), doorWidth, y(2.08), 0.028, 0.028 + (richDetail(detailTier(facade)) ? APPLIED_ENTRANCE_REVEAL_DEPTH_RICH : APPLIED_ENTRANCE_REVEAL_DEPTH_MEDIUM), trim, 0.86);
       pushFacadePanel(glazing, edge, along, y(1.14), doorWidth * 0.86, y(1.94), 0.038, GLASS, 0.5);
       pushFacadePanel(solid, edge, along, y(1.14), 0.04, y(1.86), 0.052, DOOR_DARK, 0.7);
+      if (cornerStreetwall) {
+        pushFacadePanel(solid, edge, along - doorWidth * 0.66, y(1.13), 0.052, y(1.96), 0.07, trim, 0.92);
+        pushFacadePanel(solid, edge, along + doorWidth * 0.66, y(1.13), 0.052, y(1.96), 0.07, trim, 0.92);
+        pushFacadeSteps(solid, edge, along, doorWidth + 0.48, 1, STONE);
+      }
     }
   }
 
   for (let pier = 0; pier <= bays; pier += 1) {
     const along = -usable / 2 + pier * spacing;
-    pushFacadePanel(solid, edge, along, y(1.55), 0.12, y(2.1), 0.068, masonry, 0.9);
+    if (cornerStreetwall) pushFacadePilaster(solid, edge, along, y(0.64), y(2.74), 0.13, 0.052, masonry, 0.9);
+    else pushFacadePanel(solid, edge, along, y(1.55), 0.12, y(2.1), 0.068, masonry, 0.9);
   }
-  return { along: entryAlong, width: 1.35 };
+  return { along: entryAlong, width: 1.35, piers: cornerStreetwall ? bays + 1 : 0, awningBays };
+}
+
+function pushCornerStorefrontRoofAccents(
+  solid: GeometrySink,
+  edge: FacadeEdge,
+  building: WorldBuilding,
+  height: number,
+): number {
+  if (building.roof !== "flat" || edge.length < 8) return 0;
+  const masonry = building.material === "brick" ? BRICK_DARK : CONCRETE;
+  const tabletWidth = clamp(edge.length * 0.24, 2.3, 4.8);
+  pushFacadeBox(solid, edge, 0, height + 0.02, height + 0.58, tabletWidth, 0.14, 0.018, masonry, 0.9);
+  const endInset = Math.min(0.82, edge.length * 0.09);
+  for (const side of [-1, 1]) {
+    pushFacadeBox(solid, edge, side * (edge.length / 2 - endInset), height - 0.04, height + 0.48, 0.2, 0.13, 0.018, masonry, 0.88);
+  }
+  return 3;
+}
+
+function pushCornerSmallHouseStoop(
+  solid: GeometrySink,
+  edge: FacadeEdge,
+  entrance: { along: number; width: number },
+): number {
+  const slabWidth = entrance.width + 0.78;
+  pushFacadeBox(solid, edge, entrance.along, 0.025, 0.3, slabWidth, 0.62, 0.43, STONE, 0.94);
+  for (const side of [-1, 1]) {
+    pushFacadeBox(solid, edge, entrance.along + side * (slabWidth / 2 + 0.1), 0.025, 0.44, 0.18, 0.62, 0.43, STONE, 0.9);
+  }
+  return 1;
 }
 
 function pushParkingDeckOpenings(
@@ -2037,6 +2247,10 @@ export function pushBuildingArchitecture(
     floorCourses: 0,
     courtyardWindows: 0,
     wallPilasters: 0,
+    cornerStorefrontPiers: 0,
+    cornerStorefrontAwningBays: 0,
+    cornerRoofAccents: 0,
+    cornerStoops: 0,
   };
   if (ring.length < 3 || height < 2.7) return summary;
   const area = Math.abs(signedArea(ring));
@@ -2045,6 +2259,7 @@ export function pushBuildingArchitecture(
 
   const facade = resolveFacade(building);
   const detailFacade = building.architecture ? facade : undefined;
+  const cornerUrbanFabric = isCornerUrbanFabricRing(ring);
   const style = options.forceStyle ?? chooseStyle(building, area, facade);
   if (!style) return summary;
   summary.style = style;
@@ -2068,6 +2283,11 @@ export function pushBuildingArchitecture(
   summary.floorCourses += courses.floorCourses;
   if (selectiveDepthPlan && selectiveDepthPlan.edgeIndex === primary?.index) {
     pushSelectiveDepthOpenings(solid, glazing, edges, selectiveDepthPlan);
+    if (cornerUrbanFabric) {
+      const selectiveStreetwall = pushSelectiveStorefrontStreetwall(solid, primary, selectiveDepthPlan, facade, building, height, rng);
+      summary.cornerStorefrontPiers += selectiveStreetwall.piers;
+      summary.cornerStorefrontAwningBays += selectiveStreetwall.awningBays;
+    }
   }
 
   let entrance: { along: number; width: number } | null = null;
@@ -2090,7 +2310,10 @@ export function pushBuildingArchitecture(
       : { along: 0, width: 1.2 };
     summary.entrances = entryOpening ? 1 : 0;
   } else if (!options.skipEntrance && primary && primary.length > 5.2 && isStorefront) {
-    entrance = pushStorefrontGroundFloor(solid, glazing, primary, facade, building, height, rng);
+    const storefront = pushStorefrontGroundFloor(solid, glazing, primary, facade, building, height, rng, cornerUrbanFabric);
+    entrance = { along: storefront.along, width: storefront.width };
+    summary.cornerStorefrontPiers += storefront.piers;
+    summary.cornerStorefrontAwningBays += storefront.awningBays;
     summary.entrances = 1;
   } else if (!options.skipEntrance && primary && primary.length > 5.2 && !isParking && building.kind !== "parking" && mccormickEntrances.length === 0) {
     const serviceDoor = detailFacade?.entrance === "service";
@@ -2099,6 +2322,16 @@ export function pushBuildingArchitecture(
       entrance = pushEntrance(solid, glazing, primary, style, rng, detailFacade, building);
       summary.entrances = 1;
     }
+  }
+
+  if (
+    cornerUrbanFabric &&
+    primary &&
+    entrance &&
+    detailFacade?.typology === "small-house" &&
+    detailFacade.confidence !== "fallback"
+  ) {
+    summary.cornerStoops += pushCornerSmallHouseStoop(solid, primary, entrance);
   }
 
   let secondaryEntrance: { edgeIndex: number; along: number; width: number } | null = null;
@@ -2126,9 +2359,15 @@ export function pushBuildingArchitecture(
   const selectiveUpperWindows = selectiveDepthPlan && selectiveDepthPlan.edgeIndex === primary?.index
     ? selectiveDepthPlan.openings.filter((opening) => opening.kind === "punched").length
     : 0;
-  const remainingWindowBudget = selectiveDepthPlan && detailFacade
-    ? Math.max(0, windowBudget(style, area, detailFacade, detailFacade.typology === "georgian-revival" && isMccormickGeorgianDorm(building.id)) - selectiveUpperWindows)
+  const standardWindowBudget = detailFacade
+    ? windowBudget(style, area, detailFacade, detailFacade.typology === "georgian-revival" && isMccormickGeorgianDorm(building.id))
     : undefined;
+  const cornerWindowBudget = cornerUrbanFabric && detailFacade?.typology === "small-house" && standardWindowBudget !== undefined
+    ? Math.max(standardWindowBudget, clamp(Math.round(area / 24), 4, 9))
+    : standardWindowBudget;
+  const remainingWindowBudget = selectiveDepthPlan && cornerWindowBudget !== undefined
+    ? Math.max(0, cornerWindowBudget - selectiveUpperWindows)
+    : cornerWindowBudget;
   summary.windows = isParking
     ? pushParkingDeckOpenings(solid, building, edges, height, style, facade, primary)
     : selectiveUpperWindows + pushWindows(
@@ -2156,6 +2395,9 @@ export function pushBuildingArchitecture(
   }
   if (!options.skipRoofline) {
     pushRoofline(solid, ring, building, height, style, 1, primary, detailFacade);
+    if (cornerUrbanFabric && primary && detailFacade?.typology === "corner-storefront") {
+      summary.cornerRoofAccents += pushCornerStorefrontRoofAccents(solid, primary, building, height);
+    }
     const roofEvidence = detailFacade === undefined || detailFacade.confidence !== "fallback";
     const massingTypology = detailFacade === undefined || ["postwar-modern", "contemporary", "medical-campus"].includes(facade.typology);
     summary.rooftopMassing = roofEvidence && massingTypology ? pushRooftopMassing(solid, ring, building, height, area, rng) : 0;
