@@ -415,7 +415,7 @@
       "id": "UVA_MEASURED_BUILDING_EVIDENCE_V1",
       "kind": "derived",
       "publisher": "UVA Simulator offline data pipeline",
-      "product": "Bounded Engineering plus explicit Commerce measured-building massing evidence module joined to shipped OSM building identifiers",
+      "product": "Bounded measured-building massing evidence module joined to shipped OSM building identifiers across Engineering, Commerce, Brandon, McCormick, Central Grounds/South Lawn, Monroe Hill, and the Corner",
       "endpoints": [],
       "license": {
         "name": "Composite derived evidence; no independent upstream license grant",
@@ -424,15 +424,15 @@
       "attributionText": "Measured building massing evidence derived from U.S. Geological Survey 3DEP VA_Central_D24 lidar products and OpenStreetMap building identities; OpenStreetMap data © OpenStreetMap contributors under ODbL. Not endorsed by USGS or OpenStreetMap contributors.",
       "redistributionConstraints": [
         "Preserve both USGS lidar-product credit and OpenStreetMap/ODbL attribution when redistributing the joined measurements.",
-        "Preserve the integration rule and quality gates; the module is a bounded Engineering cohort, not global building-height integration.",
+        "Preserve the integration rule and quality gates; the module is a bounded multi-district cohort, not global building-height integration.",
         "Do not alter landmark custom geometry or infer rejection of unmeasured buildings from the absence of evidence."
       ],
       "acquisition": {
-        "version": "sourceArtifactSha256 9bf233ed6926d3d227703f2270930df9597cfe441bd2a47f94510d8e76f3b075; artifactInputWorldSha256 2dc94b1103c9a15b7a6b4311b15109abc3a26d102de1a411aa838fa19af66a93; evidenceVersion 2",
-        "method": "Select confidence-100 use-measured academic/service buildings in the bounded Engineering cohort plus explicit Rouss/Cobb/Shumway Commerce IDs; Robertson remains excluded as complex massing. Require compactness q98-q10 <= 8m for Engineering and <= 12m for the explicit Commerce IDs, flat roofplate-median gap <= 2.5m, strong samples, non-landmark status, and no near-duplicate footprints; solve flat roofplate heights from roofMeters and pitched wall heights so wall+procedural-rise matches peakMeters."
+        "version": "sourceArtifactSha256 9bf233ed6926d3d227703f2270930df9597cfe441bd2a47f94510d8e76f3b075; artifactInputWorldSha256 2dc94b1103c9a15b7a6b4311b15109abc3a26d102de1a411aa838fa19af66a93; evidenceVersion 3",
+        "method": "Select confidence-100 use-measured buildings in the bounded Engineering academic/service cohort, explicit Rouss/Cobb/Shumway Commerce IDs, Bice House Brandon, Kent/Dabney/Hancock McCormick Georgian dormitories, and bounded Central Grounds/South Lawn, Monroe Hill portal-slope, and Corner ordinary-fabric cohorts. Reject landmarks, courtyard/hole and merged-footprint records, weak samples, unsupported kinds/roofs, duplicates, and compactness failures; use measured roofplate heights for flat roofs and solve pitched wall heights so wall+procedural-rise matches measured peaks."
       },
       "coveredDataLayers": [
-        "measured terrain-pad-relative wall/roofplate heights for 20 bounded Engineering buildings plus Rouss, Cobb, and Shumway in the Commerce precinct",
+        "measured terrain-pad-relative wall/roofplate heights for 111 bounded buildings across Engineering, Commerce, Brandon, McCormick, Central Grounds/South Lawn, Monroe Hill, and the Corner",
         "pitched-roof procedural-rise target measurements",
         "cohort rejection counts and before/after mismatch diagnostics"
       ],
@@ -456,7 +456,7 @@
       ],
       "confidence": {
         "level": "high",
-        "notes": "The integrated records pass conservative high-confidence and compactness gates and cover the bounded Engineering cohort plus explicit Rouss/Cobb/Shumway Commerce measurements reproduced against tiles 17SQC180120 and 17SQC190120. Robertson and nearby complex or duplicate-footprint buildings are intentionally excluded."
+        "notes": "The integrated records pass conservative high-confidence and compactness gates across the bounded multi-district cohorts. Robertson and nearby complex or duplicate-footprint buildings remain intentionally excluded; the canonical artifact input-world hash mismatch is preserved explicitly in module provenance."
       }
     },
     {

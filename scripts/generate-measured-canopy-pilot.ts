@@ -50,7 +50,7 @@ function parseArgs(argv: string[]): CliOptions {
 
 function parseWorld(raw: string): WorldSnapshot {
   const world = JSON.parse(raw) as WorldSnapshot;
-  if (world.schemaVersion !== 2) throw new Error(`world input schemaVersion must be 2, got ${String(world.schemaVersion)}`);
+  if (world.schemaVersion !== 2 && world.schemaVersion !== 3) throw new Error(`world input schemaVersion must be 2 or 3, got ${String(world.schemaVersion)}`);
   if (!Array.isArray(world.buildings) || !Array.isArray(world.lines) || !Array.isArray(world.areas) || !Array.isArray(world.points)) {
     throw new Error("world input is missing buildings, lines, areas, or points");
   }

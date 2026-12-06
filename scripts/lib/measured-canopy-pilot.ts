@@ -12,9 +12,9 @@ export const MEASURED_CANOPY_PILOT_GENERATOR = "uva-measured-canopy-pilot/1.1.0"
 export const MEASURED_CANOPY_PILOT_QUERY_PARAM = "measuredCanopyPilot";
 export const MEASURED_CANOPY_PILOT_MIN_SELECTED = 10;
 export const MEASURED_CANOPY_PILOT_MAX_SELECTED = 25;
-export const MEASURED_CANOPY_VISIBLE_TRIANGLES_PER_TREE = 114;
-export const MEASURED_CANOPY_LOADED_TRIANGLES_PER_TREE = 122;
-export const MEASURED_CANOPY_MESH_OBJECTS_PER_NEW_CELL = 5;
+export const MEASURED_CANOPY_VISIBLE_TRIANGLES_PER_TREE = 118;
+export const MEASURED_CANOPY_LOADED_TRIANGLES_PER_TREE = 130;
+export const MEASURED_CANOPY_MESH_OBJECTS_PER_NEW_CELL = 6;
 export const MEASURED_CANOPY_TREE_CELL_SIZE_METERS = 512;
 
 export const MEASURED_CANOPY_PILOT_AREAS = [
@@ -56,10 +56,10 @@ export type MeasuredCanopyPilotArea = (typeof MEASURED_CANOPY_PILOT_AREAS)[numbe
 export type MeasuredCanopyPilotAreaId = MeasuredCanopyPilotArea["id"];
 
 export const MEASURED_CANOPY_PILOT_COST_HARNESS = [
-  { areaId: "central-grounds-southeast-fringe", x: 380, z: 255, visibleObjects: 1, visibleMeshObjects: 1, visibleTriangles: 1986 },
-  { areaId: "northeast-woodland-edge", x: 80, z: -825, visibleObjects: 8, visibleMeshObjects: 8, visibleTriangles: 1042 },
-  { areaId: "east-residential-green-edge", x: 820, z: 520, visibleObjects: 3, visibleMeshObjects: 3, visibleTriangles: 2680 },
-  { areaId: "fifeville-carter-harrison-corridor", x: 245, z: 765, visibleObjects: 3, visibleMeshObjects: 3, visibleTriangles: 3634 },
+  { areaId: "central-grounds-southeast-fringe", x: 380, z: 255, visibleObjects: 3, visibleMeshObjects: 3, visibleTriangles: 2078 },
+  { areaId: "northeast-woodland-edge", x: 80, z: -825, visibleObjects: 8, visibleMeshObjects: 8, visibleTriangles: 1086 },
+  { areaId: "east-residential-green-edge", x: 820, z: 520, visibleObjects: 5, visibleMeshObjects: 5, visibleTriangles: 2748 },
+  { areaId: "fifeville-carter-harrison-corridor", x: 245, z: 765, visibleObjects: 4, visibleMeshObjects: 4, visibleTriangles: 3702 },
 ] as const;
 
 export const MEASURED_CANOPY_PILOT_GATES = {
@@ -647,7 +647,7 @@ ${warnings}
 
 The generated module contains only the ${selection.entries.length} reviewed unmatched candidates. Runtime integration synthesizes temporary tree points only when the comparison parameter is enabled; it never mutates \`public/data/world.json\`, OSM tree positions, the existing 126 OSM-matched measured records, clear-zone masks, collision, teleport destinations, terrain, landmarks, hardscape, or broad scatter vegetation. Rendering reuses the existing trunk/canopy archetypes, per-cell instancing, color variation, quality scaling, and detailed/far LOD path.
 
-The cohort spans ${selection.cellSummary.pilotCellCount} 512 m tree cells: ${selection.cellSummary.preExistingOsmCellCount} already contain OSM trees and ${selection.cellSummary.newCellCount} are newly populated. Each newly populated cell allocates five tree meshes (one trunk batch, three detailed canopy archetype batches, and one far canopy batch), so the exact loaded mesh/scene-object delta is **+${selection.cellSummary.loadedMeshObjectDelta}**; visible object delta is viewpoint-dependent and bounded by 0..+${selection.cellSummary.loadedMeshObjectDelta}. At high quality in the detailed band, the exact analytical visible addition is ${selection.entries.length} × (34 trunk + 80 detailed canopy) = **${visibleDetailedTriangleDelta.toLocaleString("en-US")} triangles**. The persistent loaded LOD allocation adds ${selection.entries.length} × (34 + 80 + 8 far canopy) = **${loadedLodTriangleDelta.toLocaleString("en-US")} triangles**. Detailed and far canopy LODs are never visible for the same tree at the same time.
+The cohort spans ${selection.cellSummary.pilotCellCount} 512 m tree cells: ${selection.cellSummary.preExistingOsmCellCount} already contain OSM trees and ${selection.cellSummary.newCellCount} are newly populated. Each newly populated cell allocates six tree meshes (one trunk batch, one branch-scaffold batch, three detailed canopy archetype batches, and one far canopy batch), so the exact loaded mesh/scene-object delta is **+${selection.cellSummary.loadedMeshObjectDelta}**; visible object delta is viewpoint-dependent and bounded by 0..+${selection.cellSummary.loadedMeshObjectDelta}. At high quality in the detailed band, the exact analytical visible addition is ${selection.entries.length} × (16 trunk + 30 branch scaffold + 72 detailed canopy) = **${visibleDetailedTriangleDelta.toLocaleString("en-US")} triangles**. The persistent loaded LOD allocation adds ${selection.entries.length} × (16 + 30 + 72 + 12 far canopy) = **${loadedLodTriangleDelta.toLocaleString("en-US")} triangles**. Detailed and far canopy LODs are never visible for the same tree at the same time.
 
 The focused vitest harness recomputes vegetation-only off/on scene graphs, asserts the same loaded triangle and object deltas analytically, and emits these deterministic visible deltas at high quality after view/quality stabilization. Visible totals are viewpoint-dependent because adding trees can change cell LOD/visibility bands for nearby pre-existing vegetation; they are exact harness outputs, not scene-wide budgets.
 

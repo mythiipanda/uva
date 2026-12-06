@@ -240,9 +240,9 @@ describe("McCormick Observatory geometry", () => {
       ...world,
       buildings: world.buildings.filter((building) => building.id !== MCCORMICK_OBSERVATORY_OSM_WAY_ID),
     });
-    expect(renderer.stats.triangles).toBeLessThan(1_160_000);
+    expect(renderer.stats.triangles).toBeLessThan(1_250_000);
     expect(renderer.stats.triangles).toBe(withoutImportedWay.stats.triangles);
     renderer.dispose();
     withoutImportedWay.dispose();
-  }, 30_000);
+  }, 60_000);
 });

@@ -49,7 +49,15 @@ describe("chunked vegetation LOD", () => {
 
     vegetation.updateView(0, 0);
     expect(trunks.filter((m) => m.visible)).toHaveLength(2);
-    expect(canopies.filter((m) => m.visible)).toHaveLength(6);
+    const canopyCellKey = (mesh: THREE.InstancedMesh) => {
+      const match = /^tree-canopies-(-?\d+,-?\d+)-(?:spreading|rounded|upright)$/.exec(mesh.name);
+      return match?.[1] ?? null;
+    };
+    const detailedCells = new Set(["0,0", "1,0"]);
+    const visiblePositiveCanopies = canopies.filter((mesh) => mesh.count > 0 && detailedCells.has(canopyCellKey(mesh) ?? ""));
+    expect(canopies.filter((mesh) => mesh.visible)).toEqual(visiblePositiveCanopies);
+    expect(visiblePositiveCanopies.length).toBeGreaterThan(0);
+    expect(canopies.some((mesh) => canopyCellKey(mesh) === "2,0" && mesh.visible)).toBe(false);
 
     vegetation.updateView(2000, 0);
     expect(trunks.filter((m) => m.visible)).toHaveLength(0);
@@ -67,11 +75,11 @@ describe("chunked vegetation LOD", () => {
       (child): child is THREE.InstancedMesh => child instanceof THREE.InstancedMesh,
     );
     const trunks = instanced.find((mesh) => mesh.name.startsWith("tree-trunks-"));
-    const canopies = instanced.find((mesh) => mesh.name.startsWith("tree-canopies-"));
+    const canopies = instanced.filter((mesh) => mesh.name.startsWith("tree-canopies-"));
     expect(trunks?.visible).toBe(true);
-    expect(canopies?.visible).toBe(false);
+    expect(canopies.some((mesh) => mesh.count > 0 && mesh.visible)).toBe(false);
     vegetation.setSeason("summer");
-    expect(canopies?.visible).toBe(true);
+    expect(canopies.some((mesh) => mesh.count > 0 && mesh.visible)).toBe(true);
     vegetation.dispose();
   });
 });

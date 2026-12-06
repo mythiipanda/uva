@@ -21,6 +21,7 @@ import {
 import { LANDMARKS, REQUIRED_LANDMARK_IDS, matchElements, resolveLandmarks } from "../scripts/lib/landmarks";
 import { buildWorldSnapshot, latLonCentroid } from "../scripts/lib/world-build";
 import { countCirculationFeatures, emptyWorldSnapshot, validateWorldSnapshot } from "../scripts/lib/world-schema";
+import { MEASURED_BUILDING_HEIGHT_EVIDENCE } from "../src/game/world/measured-building-evidence";
 
 const origin = { lat: 38.03564, lon: -78.50339 };
 
@@ -520,7 +521,7 @@ describe("world build", () => {
     const measured = world.buildings.find((building) => building.id === "w44528325");
     expect(measured?.height).toBeCloseTo(11.1, 6);
     expect((measured?.architecture?.sourceFlags ?? 0) & ARCHITECTURE_SOURCE_HEIGHT).not.toBe(0);
-    expect(report.measuredHeights).toEqual({ evidenceCount: 27, applied: 1 });
+    expect(report.measuredHeights).toEqual({ evidenceCount: MEASURED_BUILDING_HEIGHT_EVIDENCE.length, applied: 1 });
     expect(report.partInformedBuildings).toBe(0);
   });
 

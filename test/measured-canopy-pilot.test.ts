@@ -118,7 +118,7 @@ describe("measured canopy visual integration pilot", () => {
     expect(MEASURED_CANOPY_PILOT_PROVENANCE.sourceEvidenceArtifactSha256).toBe(
       "c71f81e700f5e0ba39e20297e8f72ad37b2bad3e5337cbf8d98d5504c6f7a1bf",
     );
-    expect(MEASURED_CANOPY_PILOT_PROVENANCE.worldSha256).toBe("93f44d7012428485daa2b5c2cea68debbabc4cfbf054046ae0c317751d277610");
+    expect(MEASURED_CANOPY_PILOT_PROVENANCE.worldSha256).toBe("6cb38b95633e151cad1b72e07010a2976a705abba460bcb82151de0805c5262f");
     expect(MEASURED_CANOPY_PILOT_PROVENANCE.sourceEvidenceValidationStatus).toBe("pass-with-warnings");
     expect(MEASURED_CANOPY_PILOT_PROVENANCE.selectionAreas).toHaveLength(4);
     expect(MEASURED_CANOPY_PILOT_PROVENANCE.areaCounts).toEqual([
@@ -128,12 +128,12 @@ describe("measured canopy visual integration pilot", () => {
       { areaId: "fifeville-carter-harrison-corridor", candidateCount: 14, selectedCount: 11, rejectedCount: 3 },
     ]);
     expect(MEASURED_CANOPY_PILOT_PROVENANCE.rendererCost).toEqual({
-      visibleDetailedTriangleDelta: 2736,
-      loadedLodTriangleDelta: 2928,
+      visibleDetailedTriangleDelta: 2832,
+      loadedLodTriangleDelta: 3120,
       pilotCellCount: 6,
       preExistingOsmCellCount: 4,
       newCellCount: 2,
-      loadedMeshObjectDelta: 10,
+      loadedMeshObjectDelta: 12,
     });
 
     const ids = new Set<string>();
@@ -167,7 +167,7 @@ describe("measured canopy visual integration pilot", () => {
     expect(report).toContain("minimum crown-edge gap is **8.33 m**");
     expect(report).toContain("minimum crown-edge gap is **0.64 m** to buildings");
     expect(report).toContain("evidence artifact recorded mask/join world hash");
-    expect(report).toContain("93f44d7012428485daa2b5c2cea68debbabc4cfbf054046ae0c317751d277610");
+    expect(report).toContain("6cb38b95633e151cad1b72e07010a2976a705abba460bcb82151de0805c5262f");
     expect(report).toContain("?measuredCanopyPilot=1");
     expect(report).toContain("central-grounds-southeast-fringe");
     expect(report).toContain("`building-edge-below-pilot-margin` | 5");
@@ -247,12 +247,12 @@ describe("measured canopy visual integration pilot", () => {
     expect(totalInstances(on.group, "tree-trunks-") - totalInstances(off.group, "tree-trunks-")).toBe(24);
     expect(totalInstances(on.group, "tree-canopies-") - totalInstances(off.group, "tree-canopies-")).toBe(24);
     expect(totalInstances(on.group, "tree-far-canopies-") - totalInstances(off.group, "tree-far-canopies-")).toBe(24);
-    expect(instancedMeshes(on.group, "tree-")).toHaveLength(instancedMeshes(off.group, "tree-").length + 10);
+    expect(instancedMeshes(on.group, "tree-")).toHaveLength(instancedMeshes(off.group, "tree-").length + 12);
 
     const offMeshNames = new Set(instancedMeshes(off.group, "tree-").map((mesh) => mesh.name));
     const onMeshNames = new Set(instancedMeshes(on.group, "tree-").map((mesh) => mesh.name));
     for (const name of offMeshNames) expect(onMeshNames.has(name)).toBe(true);
-    expect([...onMeshNames].filter((name) => !offMeshNames.has(name))).toHaveLength(10);
+    expect([...onMeshNames].filter((name) => !offMeshNames.has(name))).toHaveLength(12);
 
     const positions = instancePositions(on.group, "tree-trunks-");
     for (const entry of MEASURED_CANOPY_PILOT_EVIDENCE) {
@@ -273,7 +273,7 @@ describe("measured canopy visual integration pilot", () => {
       console.info(
         `measured-canopy-cost ${JSON.stringify({ areaId: viewpoint.areaId, viewpoint: { x: viewpoint.x, z: viewpoint.z }, visibleDelta: measured.visible, loadedDelta: measured.loaded })}`,
       );
-      expect(measured.loaded, `${viewpoint.areaId} loaded cost`).toEqual({ objects: 10, meshObjects: 10, triangles: 2928 });
+      expect(measured.loaded, `${viewpoint.areaId} loaded cost`).toEqual({ objects: 12, meshObjects: 12, triangles: 3120 });
       expect(measured.visible, `${viewpoint.areaId} visible cost`).toEqual({
         objects: viewpoint.visibleObjects,
         meshObjects: viewpoint.visibleMeshObjects,

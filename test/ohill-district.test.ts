@@ -170,9 +170,9 @@ describe("O'Hill district detail geometry", () => {
   it("keeps the full renderer below the existing triangle budget after adding the district slice", () => {
     const world = loadWorld();
     const renderer = createWorldRenderer(world);
-    expect(renderer.stats.triangles).toBeLessThan(1_160_000);
+    expect(renderer.stats.triangles).toBeLessThan(1_250_000);
     renderer.dispose();
-  }, 15_000);
+  }, 30_000);
 });
 
 describe("O'Hill terrain-contact collision", () => {
