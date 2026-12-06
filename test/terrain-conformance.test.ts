@@ -149,7 +149,7 @@ function expectTerrainClearance(triangles: readonly TestTriangle[], sampler: Ter
   }
 }
 
-function measuredTerrain(): WorldTerrain {
+function measuredTerrain(reliefScale = 1): WorldTerrain {
   const outerHeights = new Array<number>(25).fill(0);
   const innerHeights: number[] = [];
   for (let gz = 0; gz < 11; gz += 1) {
@@ -157,7 +157,7 @@ function measuredTerrain(): WorldTerrain {
       const x = -10 + gx * 2;
       const z = -10 + gz * 2;
       const distance = Math.hypot(x, z);
-      innerHeights.push(0.045 * x + 0.028 * z + Math.max(0, 0.32 * (1 - distance / 7)));
+      innerHeights.push(0.045 * x + 0.028 * z + reliefScale * Math.max(0, 0.32 * (1 - distance / 7)));
     }
   }
   return {
@@ -229,6 +229,37 @@ describe("terrain-conforming hardscape geometry", () => {
       expect(abz * acx - abx * acz).toBeGreaterThan(0);
     }
     expectTerrainClearance(sinkTriangles(sink, sampler, lift), sampler);
+  });
+
+  it("keeps flush hardscape within a bidirectional lift band over depressed measured terrain", () => {
+    const sampler = createTerrainSampler(measuredTerrain(-1));
+    const conformance = createTerrainConformance(sampler, { maximumLiftDeviation: 0.012 });
+    const a: [number, number] = [-7.3, -5.1];
+    const b: [number, number] = [7.1, -4.3];
+    const c: [number, number] = [-5.7, 7.4];
+    const lift = 0.078;
+
+    expect(planarTriangleClearance(sampler, a, b, c, lift, 0, 0)).toBeGreaterThan(lift + 0.12);
+
+    const sink = createSink();
+    const white = { r: 1, g: 1, b: 1 };
+    pushTerrainConformingHorizontalTriangle(
+      sink,
+      { x: a[0], z: a[1], ...white },
+      { x: b[0], z: b[1], ...white },
+      { x: c[0], z: c[1], ...white },
+      lift,
+      conformance,
+    );
+
+    expect(sink.triangleCount).toBeGreaterThan(1);
+    for (const triangle of sinkTriangles(sink, sampler, lift)) {
+      for (const [x, z] of probePoints(triangle, sampler)) {
+        const surface = planeY(triangle, x, z);
+        if (surface === null) continue;
+        expect(Math.abs(surface - sampler.sampleHeight(x, z) - lift)).toBeLessThanOrEqual(0.0125);
+      }
+    }
   });
 
   it("shades measured hardscape with inner-grid terrain normals instead of coarse outer relief", () => {

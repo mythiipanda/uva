@@ -427,7 +427,10 @@ export function buildSouthlawnSequenceLandmark(
   world: WorldSnapshot,
   materials: WorldMaterials,
   terrain?: TerrainSampler,
-): THREE.Mesh {
+): THREE.Mesh | null {
+  const hasMeasuredSequence = world.lines.some((line) => line.id === "w341343967")
+    && world.lines.some((line) => line.id === "w339366956");
+  if (!hasMeasuredSequence) return null;
   const effectiveTerrain = terrain ?? createTerrainSampler(world.terrain);
   const model = createSouthlawnSequenceModel(world, effectiveTerrain);
   const { geometry, diagnostics } = createSouthlawnSequenceGeometry(model, effectiveTerrain, world);

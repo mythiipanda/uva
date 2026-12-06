@@ -77,7 +77,7 @@ const noteById = {
   "sloped-scholastic-walk": "sloped scholastic terrace walk: continuous flush edge/control inlays are retained only on the long coherent clipped portion; no intermediate stairs or uncollided edging are invented",
 };
 
-const views = SOUTHLAWN_SEQUENCE_PROOF_ANCHORS.slice(0, 4).map((anchor) => {
+const anchorViews = SOUTHLAWN_SEQUENCE_PROOF_ANCHORS.slice(0, 4).map((anchor) => {
   const evaluatedPlayer = lineFrameAt(anchor.lineId, anchor.playerFraction);
   const evaluatedTarget = lineFrameAt(anchor.lineId, anchor.targetFraction ?? 0);
   return {
@@ -91,6 +91,49 @@ const views = SOUTHLAWN_SEQUENCE_PROOF_ANCHORS.slice(0, 4).map((anchor) => {
     stabilityPair: anchor.id === "sloped-scholastic-walk",
   };
 });
+
+function scholasticDiagnosticView(id, playerFraction, targetFraction, lateralOffset, pitch, note) {
+  const lineId = "w339366956";
+  const evaluatedPlayer = lineFrameAt(lineId, playerFraction, lateralOffset);
+  const evaluatedTarget = lineFrameAt(lineId, targetFraction);
+  return {
+    id,
+    routeId: "central-southlawn-direct-descent",
+    lineId,
+    playerFraction,
+    targetFraction,
+    player: [evaluatedPlayer.x, evaluatedPlayer.z],
+    target: [evaluatedTarget.x, evaluatedTarget.z],
+    evaluatedPlayer,
+    evaluatedTarget,
+    designPlayerError: 0,
+    designTargetError: 0,
+    requiredCues: ["concrete host surface", "continuous edge inlays", "transverse control inlays"],
+    pitch,
+    note,
+    stabilityPair: true,
+  };
+}
+
+const views = [
+  ...anchorViews,
+  scholasticDiagnosticView(
+    "scholastic-walk-close-along",
+    0.34,
+    0.27,
+    0,
+    -0.34,
+    "close along-walk diagnostic: the measured concrete host must remain continuously visible beneath the flush edge/control inlays without terrain piercing or z shimmer",
+  ),
+  scholasticDiagnosticView(
+    "scholastic-walk-side-across",
+    0.38,
+    0.39,
+    3.2,
+    -0.26,
+    "side/across-walk diagnostic: both edge inlays and the concrete panel between them must align across the measured two-meter walk rather than edging a grass strip",
+  ),
+];
 
 async function analyzeScreenshotPixels(page, screenshot) {
   const base64 = screenshot.toString("base64");

@@ -4,6 +4,8 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { WorldSnapshot } from "../src/types/world";
 import { createWorldMaterials } from "../src/game/render/materials";
 import { createCollisionSystem, type WorldCollisionSystem } from "../src/game/world/collision";
+import { ChunkBuilder } from "../src/game/world/chunks";
+import { buildTerrain } from "../src/game/world/terrain";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler";
 import {
   SOUTHLAWN_SEQUENCE_BUILDING_EVIDENCE,
@@ -160,6 +162,7 @@ describe("South Lawn sequence flush connective geometry", () => {
     const mesh = buildSouthlawnSequenceLandmark(root, world, materials, terrain);
     expect(root.children).toHaveLength(1);
     expect(mesh).toBeInstanceOf(THREE.Mesh);
+    if (!mesh) throw new Error("South Lawn sequence mesh missing in production world");
     expect(mesh.name).toBe("landmark-southlawn-sequence");
     expect(mesh.userData.sourceId).toBe(SOUTHLAWN_SEQUENCE_SOURCE_ID);
     expect(mesh.userData.triangleCount).toBe(diagnostics.triangleCount);
@@ -174,6 +177,65 @@ describe("South Lawn sequence flush connective geometry", () => {
     expect(mesh.userData.features.fullWidthThresholdInlaysOmitted).toBe(true);
     materials.dispose();
   });
+});
+
+describe("South Lawn scholastic-walk host surface", () => {
+  it("keeps the measured concrete footway flush with terrain along the treated stations", () => {
+    const line = world.lines.find((candidate) => candidate.id === "w339366956");
+    expect(line).toBeDefined();
+    const cumulative = [0];
+    let length = 0;
+    for (let index = 0; index < line!.points.length - 1; index += 1) {
+      const a = line!.points[index]!;
+      const b = line!.points[index + 1]!;
+      length += Math.hypot(b[0] - a[0], b[1] - a[1]);
+      cumulative.push(length);
+    }
+    const frameAt = (station: number): { x: number; z: number } => {
+      let index = 0;
+      while (index < cumulative.length - 2 && cumulative[index + 1]! < station) index += 1;
+      const a = line!.points[index]!;
+      const b = line!.points[index + 1]!;
+      const segmentLength = Math.max(1e-7, cumulative[index + 1]! - cumulative[index]!);
+      const t = (station - cumulative[index]!) / segmentLength;
+      return { x: a[0] + (b[0] - a[0]) * t, z: a[1] + (b[1] - a[1]) * t };
+    };
+
+    const materials = createWorldMaterials();
+    const chunks = new ChunkBuilder(128);
+    const terrainGeometry = buildTerrain(world, chunks, materials, terrain);
+    terrainGeometry.updateView(-90, 350);
+    const built = chunks.build({ solid: materials.solid, water: materials.water, window: materials.window });
+    const root = new THREE.Group();
+    root.add(built.group, terrainGeometry.group);
+    root.updateMatrixWorld(true);
+
+    const raycaster = new THREE.Raycaster();
+    const down = new THREE.Vector3(0, -1, 0);
+    const samples: Array<{ station: number; mesh: string; lift: number }> = [];
+    for (const station of [8, 16, 24, 32, 40, 48, 56, 64]) {
+      const { x, z } = frameAt(station);
+      const terrainY = terrain.sampleHeight(x, z);
+      raycaster.set(new THREE.Vector3(x, terrainY + 3, z), down);
+      const hit = raycaster.intersectObject(root, true)[0];
+      expect(hit).toBeDefined();
+      samples.push({ station, mesh: hit!.object.name, lift: hit!.point.y - terrainY });
+    }
+
+    expect(samples.every((sample) => sample.mesh.endsWith("-solid"))).toBe(true);
+    for (const sample of samples) {
+      expect(sample.lift, `station ${sample.station}`).toBeGreaterThanOrEqual(0.064);
+      expect(sample.lift, `station ${sample.station}`).toBeLessThanOrEqual(0.092);
+    }
+
+    built.group.traverse((object) => {
+      if (object instanceof THREE.Mesh) object.geometry.dispose();
+    });
+    terrainGeometry.group.traverse((object) => {
+      if (object instanceof THREE.Mesh || object instanceof THREE.InstancedMesh) object.geometry.dispose();
+    });
+    materials.dispose();
+  }, 30_000);
 });
 
 describe("South Lawn sequence collision and grounding expectations", () => {

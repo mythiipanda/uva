@@ -6,6 +6,7 @@ export interface TerrainConformance {
   readonly minimumClearance: number;
   readonly minimumTolerance: number;
   readonly maximumTolerance: number;
+  readonly maximumLiftDeviation?: number | undefined;
   readonly maxDepth: number;
 }
 
@@ -16,6 +17,8 @@ export interface TerrainConformanceOptions {
   minimumTolerance?: number;
   /** Largest permitted terrain-conformance error, even for high-built surfaces. */
   maximumTolerance?: number;
+  /** Optional bidirectional vertical-error budget for flush walking surfaces. */
+  maximumLiftDeviation?: number;
   maxDepth?: number;
 }
 
@@ -63,6 +66,7 @@ export function createTerrainConformance(
     minimumClearance: options.minimumClearance ?? DEFAULT_MINIMUM_CLEARANCE,
     minimumTolerance: options.minimumTolerance ?? DEFAULT_MINIMUM_TOLERANCE,
     maximumTolerance: options.maximumTolerance ?? DEFAULT_MAXIMUM_TOLERANCE,
+    maximumLiftDeviation: options.maximumLiftDeviation,
     maxDepth: options.maxDepth ?? DEFAULT_MAX_DEPTH,
   };
 }
@@ -369,12 +373,13 @@ export function pushTerrainConformingHorizontalTriangle(
     sampleCache.set(key, height);
     return height;
   };
-  const tolerance = Math.min(
+  const clearanceTolerance = Math.min(
     conformance.maximumTolerance,
     Math.max(conformance.minimumTolerance, y - conformance.minimumClearance),
   );
+  const tolerance = Math.min(clearanceTolerance, conformance.maximumLiftDeviation ?? clearanceTolerance);
 
-  const positiveTerrainError = (ta: ConformanceVertex, tb: ConformanceVertex, tc: ConformanceVertex): { error: number; x: number; z: number } => {
+  const terrainError = (ta: ConformanceVertex, tb: ConformanceVertex, tc: ConformanceVertex): { error: number; x: number; z: number } => {
     const lattice = latticeForTriangle(
       conformance.sampler,
       Math.min(ta.x, tb.x, tc.x),
@@ -393,7 +398,8 @@ export function pushTerrainConformingHorizontalTriangle(
       const key = `${Math.round(x * 1000000)},${Math.round(z * 1000000)}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      const error = sampleCached(x, z) - planeHeight(ta, tb, tc, x, z);
+      const signedError = sampleCached(x, z) - planeHeight(ta, tb, tc, x, z);
+      const error = conformance.maximumLiftDeviation === undefined ? signedError : Math.abs(signedError);
       if (error > worst) {
         worst = error;
         worstX = x;
@@ -422,7 +428,7 @@ export function pushTerrainConformingHorizontalTriangle(
       Math.hypot(ta.x - tc.x, ta.z - tc.z),
     );
     if (longest < 1e-7) return;
-    const worst = positiveTerrainError(ta, tb, tc);
+    const worst = terrainError(ta, tb, tc);
     if (worst.error <= tolerance || depth >= conformance.maxDepth) {
       emit(ta, tb, tc);
       return;

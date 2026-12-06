@@ -460,6 +460,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   group.name = "terrain";
   const terrain = sampler ?? createTerrainSampler(world.terrain);
   const terrainConformance = createTerrainConformance(terrain);
+  const measuredPathConformance = createTerrainConformance(terrain, { maximumLiftDeviation: 0.012 });
 
   buildBaseGround(world, group, materials, terrain);
   const innerGrid = terrain.terrain?.inner;
@@ -652,8 +653,11 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     const measuredLine = measuredHardscapeLine(line);
     const campusRouteEdge = campusRouteLine(line);
     const detailedRouteEdge = centralEdge || campusRouteEdge;
+    const flushConcreteFootway = centralEdge && line.circulation?.feature === "footway" && line.circulation.surface === "concrete";
     const edgePoints = measuredLine
-      ? simplified.map((point) => [point[0], point[1]] as [number, number])
+      ? flushConcreteFootway
+        ? densifyPolyline(simplified, terrain)
+        : simplified.map((point) => [point[0], point[1]] as [number, number])
       : detailedRouteEdge
         ? densifyPolyline(simplified, terrain, 20, 0.14)
         : [];
@@ -695,7 +699,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     const constructedPath = usesConstructedPathEdge(line);
     const jointSpec = detailedRouteEdge ? pathSurfaceJointSpec(line) : null;
     const bedWidth = line.width + (centralLawn ? 0.3 : 0.34);
-    const edgeConformance = measuredLine ? terrainConformance : undefined;
+    const edgeConformance = measuredLine ? (flushConcreteFootway ? measuredPathConformance : terrainConformance) : undefined;
     if (centralEdge && !constructedPath) {
       for (const run of edgeRuns) {
         const innerHalfWidth = line.width >= 1.8 ? bedWidth / 2 : line.width / 2;
@@ -713,7 +717,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
       }
       pushFlatRibbonTo(run, line.width, SURFACE_Y.path, surfaceColor, solidSink, tintSeed, 1, edgeConformance);
       if (jointSpec) {
-        pushPathSurfaceJointsTo(run, line.width, jointSpec, solidSink, terrainConformance);
+        pushPathSurfaceJointsTo(run, line.width, jointSpec, solidSink, flushConcreteFootway ? measuredPathConformance : terrainConformance);
       }
     }
   }
