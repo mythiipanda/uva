@@ -6,6 +6,7 @@ import {
   planRouteSequence,
   ROUTE_SEQUENCE_EXPECTED_COUNT,
   ROUTE_SEQUENCE_MIN_FRAMES,
+  ROUTE_SEQUENCE_PROOF_SCHEMA_VERSION,
 } from "../scripts/lib/route-sequence-proof";
 import {
   CENTRAL_TO_MCCORMICK_RESIDENTIAL_EDGE_POSITIONS,
@@ -17,6 +18,12 @@ import type { WorldSnapshot } from "../src/types/world";
 const world = JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
 
 describe("route sequence proof planner", () => {
+  it("uses schema v2 for provenance, phase timing, and artifact retention evidence", () => {
+    expect(ROUTE_SEQUENCE_PROOF_SCHEMA_VERSION).toBe(2);
+    const definitions = createRouteSequenceDefinitions(world);
+    expect(definitions.reduce((sum, definition) => sum + definition.positions.length, 0)).toBe(89);
+  });
+
   it("defines the required Lawn, Corner, control, and McCormick sequences", () => {
     const definitions = createRouteSequenceDefinitions(world);
     expect(definitions).toHaveLength(ROUTE_SEQUENCE_EXPECTED_COUNT);

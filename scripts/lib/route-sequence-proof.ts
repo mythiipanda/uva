@@ -6,7 +6,7 @@ import {
   MCCORMICK_RESIDENTIAL_COURT_LOOP_POSITIONS,
 } from "./central-mccormick-route-evidence";
 
-export const ROUTE_SEQUENCE_PROOF_SCHEMA_VERSION = 1;
+export const ROUTE_SEQUENCE_PROOF_SCHEMA_VERSION = 2;
 export const ROUTE_SEQUENCE_MIN_FRAMES = 4;
 export const ROUTE_SEQUENCE_EXPECTED_COUNT = 5;
 
