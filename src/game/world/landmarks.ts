@@ -37,6 +37,8 @@ import { buildJamesMonroeHallLandmark } from "./landmarks/james-monroe-hall";
 import { buildKerchofHallLandmark } from "./landmarks/kerchof-hall";
 import { buildNauHallLandmark } from "./landmarks/nau-hall";
 import { buildGilmerHallLandmark } from "./landmarks/gilmer-hall";
+import { buildMcCormickGeorgianDormCohortLandmark } from "./landmarks/mccormick-georgian-dorms";
+import { MCCORMICK_GEORGIAN_DORM_BUILDING_IDS } from "./mccormick-georgian-dorm";
 import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
 
 export interface LandmarkKit {
@@ -361,6 +363,14 @@ export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials, 
     if (terrain && group.children.length > before && child instanceof THREE.Group) {
       child.position.y = measureTerrainPad(terrain, gilmer.footprint).base;
     }
+  }
+
+  const mccormickCohort = MCCORMICK_GEORGIAN_DORM_BUILDING_IDS
+    .map((id) => world.buildings.find((building) => building.id === id))
+    .filter((building): building is WorldBuilding => building !== undefined && !consumed.has(building.id));
+  if (mccormickCohort.length > 0) {
+    for (const building of mccormickCohort) consumed.add(building.id);
+    buildMcCormickGeorgianDormCohortLandmark(group, mccormickCohort, materials, terrain);
   }
 
   buildEngineeringWayLandmarks(group, world, materials, terrain);
