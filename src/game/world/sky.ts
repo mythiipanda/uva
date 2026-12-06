@@ -552,7 +552,7 @@ export class SkyRig {
     this.hemi.intensity = s.hemi;
     this.ambient.intensity = s.ambient;
     this.hemi.color.copy(s.mid).lerp(this.tmpColorA.setHex(0xfff0dc), daylight * 0.18);
-    this.hemi.groundColor.setHex(0x58633f).lerp(s.fog, 0.22).multiplyScalar(0.48 + daylight * 0.52);
+    this.hemi.groundColor.setHex(0x6b7253).lerp(s.fog, 0.22).multiplyScalar(0.48 + daylight * 0.52);
     this.ambient.color.copy(s.fog).lerp(this.tmpColorA.setHex(0xffffff), daylight * 0.22);
 
     // Gradient dome: zenith takes the preset sky color, the horizon eases
@@ -576,7 +576,7 @@ export class SkyRig {
     ATMOSPHERE_UNIFORMS.horizonAway.value.copy(s.fog);
     ATMOSPHERE_UNIFORMS.horizonSun.value.copy(s.horizonSun);
     ATMOSPHERE_UNIFORMS.sunTint.value.copy(s.sunColor).lerp(this.tmpColorA.setHex(0xfff2dc), 0.18);
-    ATMOSPHERE_UNIFORMS.shadeTint.value.setHex(0x9fb8cf).lerp(s.mid, 0.28).lerp(s.fog, s.night * 0.22);
+    ATMOSPHERE_UNIFORMS.shadeTint.value.setHex(0xa8b7c6).lerp(s.mid, 0.28).lerp(s.fog, s.night * 0.22);
     ATMOSPHERE_UNIFORMS.bounceTint.value.setHex(0xb98a5e).lerp(s.horizonSun, 0.24 + daylight * 0.12);
     const lowSunAmount = 1 - smoothstep(clamp01((solar.elevationDeg - 4) / 24));
     const sunPresence = smoothstep(clamp01((solar.elevationDeg + 0.5) / 4));
@@ -592,7 +592,7 @@ export class SkyRig {
     const visibilityDistance = Math.max(1050, this.fogFar * 1.05 + this.fogNear * 0.2);
     const longRangeAnchor = visibilityDistance * 0.601;
     const hazeScale = s.haze / SKY_PRESETS.day.haze;
-    const fogDensity = (Math.sqrt(-Math.log(1 - 0.41)) / longRangeAnchor) * hazeScale;
+    const fogDensity = (Math.sqrt(-Math.log(1 - 0.47)) / longRangeAnchor) * hazeScale;
     ATMOSPHERE_UNIFORMS.fogDensity.value = fogDensity;
 
     if (this.boundScene) {

@@ -1,18 +1,18 @@
 export const UVA_BLUE = 0x232d4b;
 export const UVA_ORANGE = 0xe57200;
 
-export const BRICK = 0x9c4a36;
-export const BRICK_DARK = 0x673229;
+export const BRICK = 0x955141;
+export const BRICK_DARK = 0x6a3c34;
 export const TRIM_WHITE = 0xe4dccf;
 export const COLUMN_WHITE = 0xebe3d4;
 export const CONCRETE = 0xa29e92;
-export const GLASS = 0x35596a;
-export const ROOF_SLATE = 0x38414b;
-export const ROOF_DARK = 0x272e36;
+export const GLASS = 0x415d66;
+export const ROOF_SLATE = 0x46515a;
+export const ROOF_DARK = 0x323a42;
 export const STONE = 0x8d887d;
 export const BRONZE = 0x463d33;
 
-export const GRASS = 0x718552;
+export const GRASS = 0x6f8055;
 export const GRASS_DARK = 0x516440;
 export const GRASS_DRY = 0x808552;
 export const PLAZA = 0xaea593;
@@ -32,17 +32,17 @@ export const SPORTS = 0x5d914f;
 export const CONSTRUCTION = 0xa08a5a;
 
 export const TREE_TRUNK = 0x584332;
-export const TREE_CANOPY = 0x5f8748;
+export const TREE_CANOPY = 0x688052;
 export const LAMP_DARK = 0x2c2f36;
 export const BENCH_WOOD = 0x8a6a45;
 
 export const AUTUMN_FOLIAGE = {
-  redMaple: 0xb64a32,
-  scarletOak: 0xbb5c2b,
-  russetOak: 0xaa6832,
-  amberMaple: 0xca812f,
-  goldHickory: 0xc99a42,
-  lingeringGreen: 0x6d7342,
+  redMaple: 0xae5038,
+  scarletOak: 0xb26135,
+  russetOak: 0xa56b38,
+  amberMaple: 0xc0863a,
+  goldHickory: 0xc29848,
+  lingeringGreen: 0x6d7448,
 } as const;
 
 export const SKY_PRESETS = {
@@ -73,53 +73,53 @@ export const SKY_PRESETS = {
     night: 0,
   },
   morning: {
-    sky: 0x6ca5d7,
-    mid: 0x9ec5dd,
+    sky: 0x76a5ca,
+    mid: 0xa5c5d6,
     fog: 0xc4d2d7,
     horizonSun: 0xe4c9a4,
     sun: 0xffe4ba,
-    sunIntensity: 1.88,
-    hemi: 0.96,
-    ambient: 0.17,
+    sunIntensity: 1.74,
+    hemi: 1.04,
+    ambient: 0.19,
     haze: 1.0,
     fogMax: 0.72,
     night: 0,
   },
   day: {
-    sky: 0x6fa9d8,
-    mid: 0x9cc5df,
-    fog: 0xc0cfd7,
+    sky: 0x7ca8c9,
+    mid: 0xa9c3d3,
+    fog: 0xc3cfd2,
     horizonSun: 0xd8c8aa,
     sun: 0xffedd0,
-    sunIntensity: 1.86,
-    hemi: 1.02,
-    ambient: 0.17,
+    sunIntensity: 1.72,
+    hemi: 1.08,
+    ambient: 0.19,
     haze: 0.95,
     fogMax: 0.72,
     night: 0,
   },
   afternoon: {
-    sky: 0x6b9ecf,
-    mid: 0x9bbdd4,
-    fog: 0xc1cacc,
+    sky: 0x789dbc,
+    mid: 0xa6bcc9,
+    fog: 0xc4c9c8,
     horizonSun: 0xe0bd91,
     sun: 0xffdfb0,
-    sunIntensity: 1.8,
-    hemi: 0.94,
-    ambient: 0.16,
+    sunIntensity: 1.68,
+    hemi: 1.0,
+    ambient: 0.18,
     haze: 1.02,
     fogMax: 0.73,
     night: 0,
   },
   sunset: {
-    sky: 0x46639a,
+    sky: 0x50668f,
     mid: 0x918d9d,
     fog: 0xb99b8d,
     horizonSun: 0xff8f42,
     sun: 0xff9240,
-    sunIntensity: 1.48,
-    hemi: 0.64,
-    ambient: 0.12,
+    sunIntensity: 1.42,
+    hemi: 0.7,
+    ambient: 0.14,
     haze: 1.02,
     fogMax: 0.74,
     night: 0,
@@ -143,7 +143,7 @@ export type SkyPresetName = keyof typeof SKY_PRESETS;
 
 export const SEASON_TINTS: Record<"spring" | "summer" | "autumn" | "winter", number> = {
   spring: 0x83ad5c,
-  summer: 0x5f8748,
+  summer: 0x688052,
   autumn: 0xa65d2c,
   winter: 0x6f604d,
 };

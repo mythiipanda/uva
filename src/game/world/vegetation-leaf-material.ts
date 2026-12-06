@@ -209,6 +209,7 @@ export function applyLeafCanopyMaterial(material: THREE.MeshLambertMaterial): vo
     shader.fragmentShader = shader.fragmentShader.replace(
       "#define LAMBERT",
       `#define LAMBERT
+      #define UVA_CANOPY_BOUNCE 1
       varying vec4 vUvaLeaf;
       varying vec4 vUvaLeafCenter;
       varying vec3 vUvaLeafNormal;

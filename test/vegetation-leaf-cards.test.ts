@@ -464,6 +464,7 @@ describe("instanced leaf-card vegetation", () => {
     expect(shader.fragmentShader).toContain("uvaEdgeVisibility");
     expect(shader.fragmentShader).toContain("uvaLeafFacing");
     expect(shader.fragmentShader).toContain("vUvaLeafNormal");
+    expect(shader.fragmentShader).toContain("#define UVA_CANOPY_BOUNCE 1");
     expect(shader.fragmentShader).toContain("gl_FragCoord");
     expect(shader.fragmentShader).toContain("discard");
 

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { WATER } from "../materials/palette";
+import { BRICK, CONCRETE, GLASS, TRIM_WHITE, WATER } from "../materials/palette";
 import { FACADE_SHADER_OPENING_GRIDS } from "../world/architecture/profiles";
 
 export interface WorldMaterials {
@@ -18,7 +18,7 @@ export const ATMOSPHERE_UNIFORMS = {
   horizonSun: { value: new THREE.Color(0xd8c8aa) },
   sunAzimuth: { value: new THREE.Vector2(0, 1) },
   sunTint: { value: new THREE.Color(0xffedd0) },
-  shadeTint: { value: new THREE.Color(0x9fb8cf) },
+  shadeTint: { value: new THREE.Color(0xa8b7c6) },
   bounceTint: { value: new THREE.Color(0xb98a5e) },
   fogDensity: { value: 0.00042 },
   fogMax: { value: 0.8 },
@@ -29,6 +29,17 @@ export const ATMOSPHERE_UNIFORMS = {
   warmLightAmount: { value: 0 },
   nightAmount: { value: 0 },
 };
+
+
+function linearColorGlsl(hex: number): string {
+  const color = new THREE.Color(hex);
+  return `vec3(${color.r.toFixed(5)}, ${color.g.toFixed(5)}, ${color.b.toFixed(5)})`;
+}
+
+const FACADE_BRICK_ALBEDO = linearColorGlsl(BRICK);
+const FACADE_TRIM_ALBEDO = linearColorGlsl(TRIM_WHITE);
+const FACADE_STONE_ALBEDO = linearColorGlsl(CONCRETE);
+const FACADE_GLASS_ALBEDO = linearColorGlsl(GLASS);
 
 const LAMBERT_OUTGOING = "vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;";
 const LAMBERT_PARS_INCLUDE = "#include <lights_lambert_pars_fragment>";
@@ -102,15 +113,15 @@ float uvaPeriodicBoxCoverage(float centeredCoordinate, float period, float halfW
 }
 
 vec3 uvaFacadeAlbedo(float materialIndex, float seedUnit) {
-  vec3 base = vec3(0.36131, 0.34191, 0.28744);
+  vec3 base = ${FACADE_STONE_ALBEDO};
   if (materialIndex < 0.5) {
-    base = vec3(0.33245, 0.06848, 0.03689);
+    base = ${FACADE_BRICK_ALBEDO};
   } else if (materialIndex < 1.5) {
-    base = vec3(0.77582, 0.71569, 0.62396);
+    base = ${FACADE_TRIM_ALBEDO};
   } else if (materialIndex < 2.5) {
-    base = vec3(0.36131, 0.34191, 0.28744);
+    base = ${FACADE_STONE_ALBEDO};
   } else if (materialIndex < 3.5) {
-    base = vec3(0.03560, 0.09990, 0.14413);
+    base = ${FACADE_GLASS_ALBEDO};
   }
   float brightness = 0.955 + seedUnit * 0.085;
   float warmth = (seedUnit - 0.5) * 0.045;
@@ -139,6 +150,13 @@ void RE_Direct_Lambert( const in IncidentLight directLight, const in vec3 geomet
 
 void RE_IndirectDiffuse_Lambert( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
   vec3 skyFill = irradiance * vec3( 0.94, 0.99, 1.05 );
+  float uvaLeafGreenRatio = material.diffuseColor.g / max(max(material.diffuseColor.r, material.diffuseColor.b), 0.0001) - 1.0;
+  float uvaCanopyFill = smoothstep(0.04, 0.16, uvaLeafGreenRatio);
+  #ifdef UVA_CANOPY_BOUNCE
+  uvaCanopyFill = max(uvaCanopyFill, 0.85);
+  #endif
+  skyFill *= 1.0 + uvaCanopyFill * 0.18;
+  skyFill = mix(skyFill, skyFill * vec3(0.93, 1.04, 0.9), uvaCanopyFill * 0.32);
   reflectedLight.indirectDiffuse += skyFill * BRDF_Lambert( material.diffuseColor );
 }
 
@@ -293,8 +311,8 @@ if (uvaSurfaceDetail > 0.001) {
     * (1.0 - uvaAsphaltMask) * (1.0 - uvaSoilMask * 0.55);
   vec3 uvaGray = vec3(uvaLuma);
   vec3 uvaDetailColor = uvaBase;
-  vec3 uvaBrickColor = uvaGray + (uvaBase - uvaGray) * (0.85 + uvaDetailNoise * 0.18);
-  uvaBrickColor *= 0.925 + uvaDetailNoise * 0.13;
+  vec3 uvaBrickColor = uvaGray + (uvaBase - uvaGray) * (0.78 + uvaDetailNoise * 0.14);
+  uvaBrickColor *= 0.94 + uvaDetailNoise * 0.1;
   uvaBrickColor *= mix(1.0, uvaCourseRelief, uvaBrickMask * uvaCourseFade);
   uvaDetailColor = mix(uvaDetailColor, uvaBrickColor, uvaBrickMask);
   float uvaVegetationTone = uvaMacroCentered * 0.72 + uvaMiddleCentered * 0.42 + uvaFineCentered * 0.14;
@@ -655,12 +673,12 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
       .replace(LAMBERT_OUTGOING, STYLIZED_OUTGOING)
       .replace(FOG_INCLUDE, ATMOSPHERIC_FOG);
   };
-  material.customProgramCacheKey = () => `uva-stylized-lambert-v10-${surfaceDetailMode}`;
-  material.userData.uvaStylizedLightingVersion = 10;
+  material.customProgramCacheKey = () => `uva-stylized-lambert-v11-${surfaceDetailMode}`;
+  material.userData.uvaStylizedLightingVersion = 11;
 }
 
 export function hasStylizedLighting(material: THREE.MeshLambertMaterial): boolean {
-  return material.userData.uvaStylizedLightingVersion === 10 && Object.prototype.hasOwnProperty.call(material, "onBeforeCompile");
+  return material.userData.uvaStylizedLightingVersion === 11 && Object.prototype.hasOwnProperty.call(material, "onBeforeCompile");
 }
 
 export function applyStylizedLightingToObject(root: THREE.Object3D): void {

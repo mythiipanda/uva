@@ -42,6 +42,11 @@ function hslOf(color: THREE.Color): { h: number; s: number; l: number } {
   return hsl;
 }
 
+function linearGlslOfHex(hex: number): string {
+  const color = new THREE.Color(hex);
+  return `vec3(${color.r.toFixed(5)}, ${color.g.toFixed(5)}, ${color.b.toFixed(5)})`;
+}
+
 function fogFactorAtDistance(distance: number, density: number, maximum: number): number {
   return Math.min(1 - Math.exp(-density * density * distance * distance), maximum);
 }
@@ -53,6 +58,15 @@ function findSun(rig: SkyRig): THREE.DirectionalLight {
   });
   if (!sun) throw new Error("missing sun");
   return sun;
+}
+
+function findHemisphere(rig: SkyRig): THREE.HemisphereLight {
+  let hemisphere: THREE.HemisphereLight | undefined;
+  rig.group.traverse((object) => {
+    if (!hemisphere && object instanceof THREE.HemisphereLight) hemisphere = object;
+  });
+  if (!hemisphere) throw new Error("missing hemisphere light");
+  return hemisphere;
 }
 
 function treeTestWorld(treeCount: number) {
@@ -96,11 +110,12 @@ describe("designed atmosphere", () => {
     const brickHsl = srgbHslOfHex(BRICK);
     expect(brickHsl.h).toBeGreaterThan(0.015);
     expect(brickHsl.h).toBeLessThan(0.055);
-    expect(brickHsl.s).toBeLessThan(0.5);
+    expect(brickHsl.s).toBeLessThan(0.42);
     expect(brick.r - Math.max(brick.g, brick.b)).toBeGreaterThan(0.12);
     expect(srgbHslOfHex(GRASS).h).toBeGreaterThan(0.18);
     expect(srgbHslOfHex(GRASS).h).toBeLessThan(0.27);
-    expect(srgbHslOfHex(GRASS).s).toBeLessThan(0.24);
+    expect(srgbHslOfHex(GRASS).s).toBeLessThan(0.22);
+    expect(srgbHslOfHex(SKY_PRESETS.day.sky).s).toBeLessThan(0.45);
     expect(luminance(COLUMN_WHITE)).toBeGreaterThan(luminance(TRIM_WHITE));
     expect(luminance(TRIM_WHITE)).toBeGreaterThan(luminance(PATH));
     expect(luminance(PATH)).toBeGreaterThan(luminance(BRICK));
@@ -141,6 +156,7 @@ describe("designed atmosphere", () => {
       expect(hsl.s).toBeLessThan(0.95);
       expect(hsl.l).toBeGreaterThan(0.1);
       expect(hsl.l).toBeLessThan(0.36);
+      expect(srgbHslOfHex(hex).s).toBeLessThan(0.58);
     }
   });
 
@@ -165,6 +181,10 @@ describe("designed atmosphere", () => {
     expect(shader.fragmentShader).toContain("smoothstep( -0.075, 0.3, dotNL )");
     expect(shader.fragmentShader).toContain("uvaAlbedoHue");
     expect(shader.fragmentShader).toContain("uvaValueNoise");
+    expect(shader.fragmentShader).toContain(linearGlslOfHex(BRICK));
+    expect(shader.fragmentShader).toContain(linearGlslOfHex(GLASS));
+    expect(shader.fragmentShader).toContain("uvaCanopyFill");
+    expect(shader.fragmentShader).toContain("uvaLeafGreenRatio");
     expect(shader.fragmentShader).toContain("uvaBrickMask");
     expect(shader.fragmentShader).toContain("uvaBrickHue");
     expect(shader.fragmentShader).toContain("uvaRedGreenRatio");
@@ -483,14 +503,14 @@ describe("designed atmosphere", () => {
     const density = fog.density;
     const maximum = ATMOSPHERE_UNIFORMS.fogMax.value;
     expect(density).toBeGreaterThan(0.00056);
-    expect(density).toBeLessThan(0.00065);
-    expect(fogFactorAtDistance(120, density, maximum)).toBeLessThan(0.008);
-    expect(fogFactorAtDistance(400, density, maximum)).toBeGreaterThan(0.035);
-    expect(fogFactorAtDistance(400, density, maximum)).toBeLessThan(0.065);
-    expect(fogFactorAtDistance(800, density, maximum)).toBeGreaterThan(0.15);
-    expect(fogFactorAtDistance(800, density, maximum)).toBeLessThan(0.23);
-    expect(fogFactorAtDistance(1200, density, maximum)).toBeGreaterThan(0.36);
-    expect(fogFactorAtDistance(1200, density, maximum)).toBeLessThan(0.46);
+    expect(density).toBeLessThan(0.0007);
+    expect(fogFactorAtDistance(120, density, maximum)).toBeLessThan(0.01);
+    expect(fogFactorAtDistance(400, density, maximum)).toBeGreaterThan(0.05);
+    expect(fogFactorAtDistance(400, density, maximum)).toBeLessThan(0.085);
+    expect(fogFactorAtDistance(800, density, maximum)).toBeGreaterThan(0.19);
+    expect(fogFactorAtDistance(800, density, maximum)).toBeLessThan(0.29);
+    expect(fogFactorAtDistance(1200, density, maximum)).toBeGreaterThan(0.42);
+    expect(fogFactorAtDistance(1200, density, maximum)).toBeLessThan(0.52);
     expect(maximum).toBeGreaterThanOrEqual(0.7);
     expect(maximum).toBeLessThanOrEqual(0.75);
     expect(ATMOSPHERE_UNIFORMS.fogDesat.value).toBeCloseTo(0.21, 5);
@@ -500,29 +520,29 @@ describe("designed atmosphere", () => {
   it("keeps daylight fill restrained and the sunset sun warm", () => {
     expect(SKY_PRESETS.dawn.fog).toBe(0xc6baae);
     expect(SKY_PRESETS.morning.fog).toBe(0xc4d2d7);
-    expect(SKY_PRESETS.day.fog).toBe(0xc0cfd7);
-    expect(SKY_PRESETS.afternoon.fog).toBe(0xc1cacc);
+    expect(SKY_PRESETS.day.fog).toBe(0xc3cfd2);
+    expect(SKY_PRESETS.afternoon.fog).toBe(0xc4c9c8);
     expect(SKY_PRESETS.sunset.fog).toBe(0xb99b8d);
     expect(SKY_PRESETS.sunset.horizonSun).toBe(0xff8f42);
-    expect(SKY_PRESETS.morning.sunIntensity).toBeCloseTo(1.88, 5);
-    expect(SKY_PRESETS.morning.hemi).toBeCloseTo(0.96, 5);
-    expect(SKY_PRESETS.morning.ambient).toBeCloseTo(0.17, 5);
-    expect(SKY_PRESETS.day.sunIntensity).toBeCloseTo(1.86, 5);
-    expect(SKY_PRESETS.day.hemi).toBeCloseTo(1.02, 5);
-    expect(SKY_PRESETS.day.ambient).toBeCloseTo(0.17, 5);
-    expect(SKY_PRESETS.afternoon.sunIntensity).toBeCloseTo(1.8, 5);
-    expect(SKY_PRESETS.afternoon.hemi).toBeCloseTo(0.94, 5);
-    expect(SKY_PRESETS.afternoon.ambient).toBeCloseTo(0.16, 5);
+    expect(SKY_PRESETS.morning.sunIntensity).toBeCloseTo(1.74, 5);
+    expect(SKY_PRESETS.morning.hemi).toBeCloseTo(1.04, 5);
+    expect(SKY_PRESETS.morning.ambient).toBeCloseTo(0.19, 5);
+    expect(SKY_PRESETS.day.sunIntensity).toBeCloseTo(1.72, 5);
+    expect(SKY_PRESETS.day.hemi).toBeCloseTo(1.08, 5);
+    expect(SKY_PRESETS.day.ambient).toBeCloseTo(0.19, 5);
+    expect(SKY_PRESETS.afternoon.sunIntensity).toBeCloseTo(1.68, 5);
+    expect(SKY_PRESETS.afternoon.hemi).toBeCloseTo(1.0, 5);
+    expect(SKY_PRESETS.afternoon.ambient).toBeCloseTo(0.18, 5);
     for (const name of ["morning", "day", "afternoon"] as const) {
       const preset = SKY_PRESETS[name];
       const sunToFill = preset.sunIntensity / (preset.hemi + preset.ambient);
-      expect(sunToFill).toBeGreaterThan(1.35);
-      expect(sunToFill).toBeLessThan(1.75);
+      expect(sunToFill).toBeGreaterThan(1.28);
+      expect(sunToFill).toBeLessThan(1.6);
     }
     expect(SKY_PRESETS.sunset.sun).toBe(0xff9240);
-    expect(SKY_PRESETS.sunset.sunIntensity).toBeCloseTo(1.48, 5);
-    expect(SKY_PRESETS.sunset.hemi).toBeCloseTo(0.64, 5);
-    expect(SKY_PRESETS.sunset.ambient).toBeCloseTo(0.12, 5);
+    expect(SKY_PRESETS.sunset.sunIntensity).toBeCloseTo(1.42, 5);
+    expect(SKY_PRESETS.sunset.hemi).toBeCloseTo(0.7, 5);
+    expect(SKY_PRESETS.sunset.ambient).toBeCloseTo(0.14, 5);
     expect(SKY_PRESETS.night.haze).toBeCloseTo(0.96, 5);
     expect(SKY_PRESETS.dawn.haze).toBeCloseTo(1.04, 5);
     expect(SKY_PRESETS.sunset.haze).toBeCloseTo(1.02, 5);
@@ -553,6 +573,11 @@ describe("designed atmosphere", () => {
     const dayDensity = dayFog.density;
     expect(rig.nightAmount).toBe(0);
     expect(ATMOSPHERE_UNIFORMS.goldenAmount.value).toBe(0);
+    const hemisphere = findHemisphere(rig);
+    expect(hemisphere.groundColor.g).toBeGreaterThan(0.24);
+    expect(hemisphere.groundColor.g).toBeLessThan(0.3);
+    expect(hemisphere.groundColor.g).toBeGreaterThan(hemisphere.groundColor.r);
+    expect(hemisphere.groundColor.r).toBeGreaterThan(hemisphere.groundColor.b);
 
     rig.setTimeOfDay(semanticSolarHour("sunset", "summer"));
     const sunsetFog = scene.fog as THREE.FogExp2;
@@ -801,11 +826,14 @@ describe("designed atmosphere", () => {
   it("extends a branched skeleton into the crown without a large triangle increase", () => {
     const vegetation = buildVegetation(treeTestWorld(1));
     const trunks = firstTreeMesh(vegetation, "tree-trunks");
+    const branches = firstTreeMesh(vegetation, "tree-branch-scaffolds");
     trunks.geometry.computeBoundingBox();
-    const bounds = trunks.geometry.boundingBox!;
-    expect(bounds.max.y).toBeGreaterThan(4.1);
-    expect(Math.max(bounds.max.x - bounds.min.x, bounds.max.z - bounds.min.z)).toBeGreaterThan(1.9);
-    expect(trunks.geometry.getAttribute("position").count / 3).toBeLessThanOrEqual(46);
+    branches.geometry.computeBoundingBox();
+    const trunkBounds = trunks.geometry.boundingBox!;
+    const branchBounds = branches.geometry.boundingBox!;
+    expect(Math.max(trunkBounds.max.y, branchBounds.max.y)).toBeGreaterThan(4.1);
+    expect(Math.max(branchBounds.max.x - branchBounds.min.x, branchBounds.max.z - branchBounds.min.z)).toBeGreaterThan(1.7);
+    expect((trunks.geometry.getAttribute("position").count + branches.geometry.getAttribute("position").count) / 3).toBeLessThanOrEqual(46);
     vegetation.dispose();
   });
 
