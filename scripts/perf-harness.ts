@@ -26,6 +26,7 @@ interface RenderWorkloadSeries {
   endTimestampMs: (number | null)[];
   drawCalls: (number | null)[];
   triangles: (number | null)[];
+  resource?: (Record<string, unknown> | null)[] | undefined;
   missingCount: number;
 }
 
@@ -34,6 +35,7 @@ interface ProbeFrameSummary extends FrameSummary {
   unsupported: boolean;
   rawSamples: number[];
   renderWorkload?: RenderWorkloadSeries | undefined;
+  frameAttribution?: Record<string, unknown> | undefined;
 }
 
 interface RenderMemoryEstimate {
@@ -167,6 +169,7 @@ interface QualityTransition {
 interface MovementQualitySummary extends ProbeQualitySummary {
   series: QualitySeriesEntry[];
   transitions: QualityTransition[];
+  resolutionEvents?: QualityTransition[] | undefined;
   adaptationObserved: boolean;
   finalFiveSecondTransitionCount: number;
 }
@@ -200,6 +203,16 @@ interface TraversalExecutionSummary {
   error: string | null;
 }
 
+interface TraversalPrewarmSummary extends TraversalExecutionSummary {
+  enabled?: boolean | undefined;
+  status?: string | undefined;
+  settleMs?: number | undefined;
+  measured: boolean;
+  resetApplied: boolean;
+  resetMethod: string | null;
+  resetReason: string | null;
+}
+
 interface MovementMeasurement {
   id: string;
   label: string;
@@ -211,6 +224,7 @@ interface MovementMeasurement {
   camera: CameraProbeResult;
   input: MovementInputSummary | null;
   traversal: TraversalExecutionSummary | null;
+  traversalPrewarm: TraversalPrewarmSummary | null;
   movementMs: number;
   postWarmup: boolean;
   frame: ProbeFrameSummary;
@@ -227,6 +241,13 @@ interface MovementMeasurement {
   shadowLattice: ShadowLatticeSummary;
   longTaskCount: number;
   longTasks: LongTaskSummary;
+  longAnimationFrames: unknown[];
+  eventTiming: unknown[];
+  measureEntries: unknown[];
+  paintEntries: unknown[];
+  automation: Record<string, unknown> | null;
+  trace: Record<string, unknown> | null;
+  dropouts: unknown[];
   network: NetworkSummary;
   console: ConsoleSummary;
   render: RenderSummary;
@@ -260,6 +281,9 @@ interface LongTaskEntry {
   name: string;
   startTimeMs: number;
   durationMs: number;
+  entryType?: string | undefined;
+  attribution?: unknown;
+  availableFields?: unknown;
 }
 
 interface LongTaskSummary {
@@ -360,6 +384,7 @@ interface EnterGroundsEvidence {
 }
 
 interface PerfMeasurement {
+  schemaVersion: 2 | 3;
   browser: BrowserInfo;
   host: HostProvenance;
   viewport: ViewportInfo;
@@ -373,6 +398,7 @@ interface PerfMeasurement {
   hooks: HookSummary;
   render: RenderSummary;
   world: WorldSummary;
+  metrics: { attribution: Record<string, unknown> } | null;
   probes: ProbeMeasurement[];
   probeCount: number;
   movements: MovementMeasurement[];
@@ -393,6 +419,8 @@ interface HarnessOptions {
   quality: "auto" | "high";
   headless: boolean;
   gpuBackend: GpuBackend;
+  trace: "off" | "attrib-light" | "attrib-deep";
+  traversalPrewarm: boolean;
   baselinePath: string;
   runOutputPath: string | null;
   failOnRegression: boolean;
@@ -419,6 +447,8 @@ function usage(): string {
     "  --quality=<auto|high>           Quality preference seeded before app boot, default auto.",
     "  --headless=<boolean>            Launch Chromium headless, default true.",
     "  --gpu-backend=<default|d3d11>   Chromium GPU backend preference, default default.",
+    "  --trace=<off|attrib-light|attrib-deep>  Chromium tracing attribution profile, default off.",
+    "  --traversal-prewarm=<on|off>   Run unmeasured traversal warmup before measured traversal, default on.",
     "  --baseline=<path>               Baseline report path, default .artifacts/perf/baseline.json.",
     "  --run-output=<path>             Copy the canonical raw JSON report byte-for-byte after validation.",
     "  --fail-on-regression            Exit nonzero when compare mode reports a significant regression.",
@@ -456,6 +486,8 @@ function parseArgs(argv: string[]): HarnessOptions {
     quality: "auto",
     headless: true,
     gpuBackend: "default",
+    trace: "off",
+    traversalPrewarm: true,
     baselinePath: path.join(process.cwd(), ".artifacts", "perf", "baseline.json"),
     runOutputPath: null,
     failOnRegression: false,
@@ -500,6 +532,12 @@ function parseArgs(argv: string[]): HarnessOptions {
     } else if (name === "gpu-backend") {
       if (value !== "default" && value !== "d3d11") throw new Error(`gpu-backend must be default or d3d11, got ${value}`);
       options.gpuBackend = value;
+    } else if (name === "trace") {
+      if (value !== "off" && value !== "attrib-light" && value !== "attrib-deep") throw new Error(`trace must be off, attrib-light, or attrib-deep, got ${value}`);
+      options.trace = value;
+    } else if (name === "traversal-prewarm") {
+      if (value !== "on" && value !== "off") throw new Error(`traversal-prewarm must be on or off, got ${value}`);
+      options.traversalPrewarm = value === "on";
     } else if (name === "baseline") options.baselinePath = path.resolve(process.cwd(), value);
     else if (name === "run-output") options.runOutputPath = path.resolve(process.cwd(), value);
     else throw new Error(`Unknown option --${name}\n${usage()}`);
@@ -589,6 +627,27 @@ function nullableStringField(record: Record<string, unknown>, key: string, pathN
   return value;
 }
 
+function unknownArrayField(record: Record<string, unknown>, key: string, pathName: string): unknown[] {
+  const value = record[key];
+  if (!Array.isArray(value)) throw new Error(`browser probe report missing array ${pathName}.${key}`);
+  return value;
+}
+
+function nullableRecordField(record: Record<string, unknown>, key: string, pathName: string): Record<string, unknown> | null {
+  const value = record[key];
+  if (value === null) return null;
+  if (!isRecord(value)) throw new Error(`browser probe report invalid nullable object ${pathName}.${key}`);
+  return value;
+}
+
+function nullableRecordArrayField(record: Record<string, unknown>, key: string, pathName: string): (Record<string, unknown> | null)[] {
+  const value = record[key];
+  if (!Array.isArray(value) || value.some((item) => item !== null && !isRecord(item))) {
+    throw new Error(`browser probe report invalid nullable object array ${pathName}.${key}`);
+  }
+  return value;
+}
+
 function stringArrayField(record: Record<string, unknown>, key: string, pathName: string): string[] {
   const value = record[key];
   if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
@@ -640,13 +699,15 @@ function parseRenderWorkload(value: unknown, pathName: string): RenderWorkloadSe
     endTimestampMs: nullableNumberArrayField(record, "endTimestampMs", pathName),
     drawCalls: nullableNumberArrayField(record, "drawCalls", pathName),
     triangles: nullableNumberArrayField(record, "triangles", pathName),
+    resource: record.resource === undefined ? undefined : nullableRecordArrayField(record, "resource", pathName),
     missingCount: integerField(record, "missingCount", pathName),
   };
   const length = parsed.drawCalls.length;
   if (
     parsed.startTimestampMs.length !== length ||
     parsed.endTimestampMs.length !== length ||
-    parsed.triangles.length !== length
+    parsed.triangles.length !== length ||
+    (parsed.resource !== undefined && parsed.resource.length !== length)
   ) {
     throw new Error(`browser probe report inconsistent array lengths in ${pathName}`);
   }
@@ -656,12 +717,16 @@ function parseRenderWorkload(value: unknown, pathName: string): RenderWorkloadSe
 function parseProbeFrame(value: unknown, pathName: string): ProbeFrameSummary {
   const frame = parseFrame(value, pathName);
   const record = recordField(value, pathName);
+  if (record.frameAttribution !== undefined && !isRecord(record.frameAttribution)) {
+    throw new Error(`browser probe report invalid object ${pathName}.frameAttribution`);
+  }
   return {
     ...frame,
     elapsedMs: numberField(record, "elapsedMs", pathName),
     unsupported: booleanField(record, "unsupported", pathName),
     rawSamples: numberArrayField(record, "rawSamples", pathName),
     renderWorkload: parseRenderWorkload(record.renderWorkload, `${pathName}.renderWorkload`),
+    frameAttribution: record.frameAttribution as Record<string, unknown> | undefined,
   };
 }
 
@@ -770,6 +835,7 @@ function parseLongTasks(value: unknown, pathName = "longTasks"): LongTaskSummary
   const tasks = rawTasks.map((task, index): LongTaskEntry => {
     const taskRecord = recordField(task, `${pathName}.tasks[${index}]`);
     return {
+      ...taskRecord,
       name: stringField(taskRecord, "name", `${pathName}.tasks[${index}]`),
       startTimeMs: numberField(taskRecord, "startTimeMs", `${pathName}.tasks[${index}]`),
       durationMs: numberField(taskRecord, "durationMs", `${pathName}.tasks[${index}]`),
@@ -1010,6 +1076,7 @@ function parseMovementQuality(value: unknown, pathName: string): MovementQuality
     after: parseQualityStatusResult(record.after, `${pathName}.after`),
     series: seriesValue.map((entry, index) => parseQualitySeriesEntry(entry, `${pathName}.series[${index}]`)),
     transitions: transitionsValue.map((entry, index) => parseQualityTransition(entry, `${pathName}.transitions[${index}]`)),
+    resolutionEvents: record.resolutionEvents === undefined ? undefined : unknownArrayField(record, "resolutionEvents", pathName).map((entry, index) => parseQualityTransition(entry, `${pathName}.resolutionEvents[${index}]`)),
     adaptationObserved: booleanField(record, "adaptationObserved", pathName),
     finalFiveSecondTransitionCount: integerField(record, "finalFiveSecondTransitionCount", pathName),
   };
@@ -1079,6 +1146,23 @@ function parseTraversalExecution(value: unknown, pathName: string): TraversalExe
   };
 }
 
+function parseTraversalPrewarm(value: unknown, pathName: string): TraversalPrewarmSummary | null {
+  if (value === null || value === undefined) return null;
+  const record = recordField(value, pathName);
+  const execution = parseTraversalExecution(record, pathName);
+  if (execution === null) throw new Error(`browser probe report invalid ${pathName}`);
+  return {
+    ...execution,
+    enabled: record.enabled === undefined ? undefined : booleanField(record, "enabled", pathName),
+    status: record.status === undefined ? undefined : stringField(record, "status", pathName),
+    settleMs: record.settleMs === undefined ? undefined : numberField(record, "settleMs", pathName),
+    measured: booleanField(record, "measured", pathName),
+    resetApplied: booleanField(record, "resetApplied", pathName),
+    resetMethod: nullableStringField(record, "resetMethod", pathName),
+    resetReason: nullableStringField(record, "resetReason", pathName),
+  };
+}
+
 function movementKind(value: unknown, pathName: string): "input-sprint" | "kinematic-traversal" {
   if (value !== "input-sprint" && value !== "kinematic-traversal") {
     throw new Error(`browser probe report invalid movement kind ${pathName}.kind`);
@@ -1102,6 +1186,7 @@ function parseMovement(value: unknown, index: number): MovementMeasurement {
     camera: parseCamera(record.camera, `${pathName}.camera`),
     input: parseMovementInput(record.input, `${pathName}.input`),
     traversal: parseTraversalExecution(record.traversal, `${pathName}.traversal`),
+    traversalPrewarm: parseTraversalPrewarm(record.traversalPrewarm, `${pathName}.traversalPrewarm`),
     movementMs: numberField(record, "movementMs", pathName),
     postWarmup: booleanField(record, "postWarmup", pathName),
     frame: parseProbeFrame(record.frame, `${pathName}.frame`),
@@ -1118,6 +1203,13 @@ function parseMovement(value: unknown, index: number): MovementMeasurement {
     shadowLattice: parseShadowLattice(record.shadowLattice, `${pathName}.shadowLattice`),
     longTaskCount: integerField(record, "longTaskCount", pathName),
     longTasks: parseLongTasks(record.longTasks, `${pathName}.longTasks`),
+    longAnimationFrames: record.longAnimationFrames === undefined ? [] : unknownArrayField(record, "longAnimationFrames", pathName),
+    eventTiming: record.eventTiming === undefined ? [] : unknownArrayField(record, "eventTiming", pathName),
+    measureEntries: record.measureEntries === undefined ? [] : unknownArrayField(record, "measureEntries", pathName),
+    paintEntries: record.paintEntries === undefined ? [] : unknownArrayField(record, "paintEntries", pathName),
+    automation: record.automation === undefined ? null : nullableRecordField(record, "automation", pathName),
+    trace: record.trace === undefined ? null : nullableRecordField(record, "trace", pathName),
+    dropouts: record.dropouts === undefined ? [] : unknownArrayField(record, "dropouts", pathName),
     network: parseNetwork(record.network, `${pathName}.network`),
     console: parseConsole(record.console, `${pathName}.console`),
     render: parseRender(record.render, `${pathName}.render`),
@@ -1137,9 +1229,24 @@ function parseQualityRun(value: unknown): QualityRunSummary {
   };
 }
 
-function parseMeasurement(raw: unknown): PerfMeasurement {
+function parseMetrics(value: unknown, schemaVersion: 2 | 3): { attribution: Record<string, unknown> } | null {
+  if (schemaVersion === 2) {
+    if (value === undefined) return null;
+    throw new Error("browser probe report schemaVersion 2 must not define schema-v3 metrics evidence");
+  }
+  const metrics = recordField(value, "metrics");
+  const attribution = recordField(metrics.attribution, "metrics.attribution");
+  for (const key of ["observerHealth", "phaseAlignment", "trace", "automationTimeline"]) {
+    recordField(attribution[key], `metrics.attribution.${key}`);
+  }
+  stringField(attribution, "instrumentationVersion", "metrics.attribution");
+  return { attribution };
+}
+
+export function parseMeasurement(raw: unknown): PerfMeasurement {
   const record = recordField(raw, "browser probe report");
-  if (record.schemaVersion !== 2) throw new Error(`browser probe report schemaVersion must be 2, got ${String(record.schemaVersion)}`);
+  if (record.schemaVersion !== 2 && record.schemaVersion !== 3) throw new Error(`browser probe report schemaVersion must be 2 or 3, got ${String(record.schemaVersion)}`);
+  const schemaVersion = record.schemaVersion;
   if (record.status !== "ok") {
     const error = typeof record.error === "string" ? record.error : "browser probe did not complete";
     throw new Error(error);
@@ -1151,6 +1258,7 @@ function parseMeasurement(raw: unknown): PerfMeasurement {
   const phasesValue = record.phases;
   if (!Array.isArray(phasesValue)) throw new Error("browser probe report missing array phases");
   return {
+    schemaVersion,
     browser: parseBrowser(record.browser),
     host: parseHostProvenance(record.host),
     viewport: parseViewport(record.viewport),
@@ -1164,6 +1272,7 @@ function parseMeasurement(raw: unknown): PerfMeasurement {
     hooks: parseHooks(record.hooks),
     render: parseRender(record.render, "render"),
     world: parseWorld(record.world),
+    metrics: parseMetrics(record.metrics, schemaVersion),
     probes: probesValue.map((probe, index) => parseProbe(probe, index)),
     probeCount: integerField(record, "probeCount", "browser probe report"),
     movements: movementsValue.map((movement, index) => parseMovement(movement, index)),
@@ -1214,8 +1323,111 @@ function fixedHighStatusValid(result: QualityStatusResult): boolean {
     Math.abs(result.status.resolutionScale - 1) <= 0.0005;
 }
 
-function validateMeasurement(measurement: PerfMeasurement): string[] {
+function observerHealthEntryValid(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const observing = value.observing === true;
+  const explicitError = typeof value.error === "string" && value.error.length > 0;
+  return observing || explicitError;
+}
+
+function dropoutClassificationValid(value: unknown): boolean {
+  if (!isRecord(value) || !isRecord(value.classification)) return false;
+  const classification = value.classification;
+  return typeof classification.category === "string" &&
+    classification.category !== "host-noise" &&
+    typeof classification.confidence === "string" &&
+    typeof classification.releaseMeaning === "string" &&
+    Array.isArray(classification.reasons) &&
+    classification.reasons.every((reason) => typeof reason === "string");
+}
+
+function validateSchemaV3Attribution(measurement: PerfMeasurement): string[] {
   const problems: string[] = [];
+  const attribution = measurement.metrics?.attribution;
+  if (!attribution) {
+    problems.push("schema-v3 metrics.attribution is missing");
+    return problems;
+  }
+  const observerHealth = attribution.observerHealth;
+  if (!isRecord(observerHealth)) {
+    problems.push("schema-v3 observerHealth is missing");
+  } else {
+    if (observerHealth.performanceObserverAvailable !== true) problems.push("schema-v3 PerformanceObserver is unavailable");
+    if (!Array.isArray(observerHealth.supportedEntryTypes)) problems.push("schema-v3 observerHealth.supportedEntryTypes must be an array");
+    if (!observerHealthEntryValid(observerHealth.longtask)) problems.push("schema-v3 longtask observer is neither observing nor explicitly unavailable");
+    if (!observerHealthEntryValid(observerHealth.longAnimationFrame)) problems.push("schema-v3 long-animation-frame observer is neither observing nor explicitly unavailable");
+    if (!observerHealthEntryValid(observerHealth.event)) problems.push("schema-v3 event-timing observer is neither observing nor explicitly unavailable");
+  }
+  const automationTimeline = attribution.automationTimeline;
+  if (!isRecord(automationTimeline) || typeof automationTimeline.entryCount !== "number") {
+    problems.push("schema-v3 automationTimeline health is incomplete");
+  }
+  const trace = attribution.trace;
+  if (!isRecord(trace) || typeof trace.enabled !== "boolean" || typeof trace.profile !== "string" || !Array.isArray(trace.categories) || !isRecord(trace.clockSync)) {
+    problems.push("schema-v3 trace provenance is incomplete");
+  }
+  const hostMonitor = attribution.hostMonitor;
+  if (!isRecord(hostMonitor) || typeof hostMonitor.available !== "boolean" || (hostMonitor.available === false && typeof hostMonitor.reason !== "string")) {
+    problems.push("schema-v3 hostMonitor availability must be explicit");
+  }
+
+  measurement.movements.forEach((movement, index) => {
+    if (!Array.isArray(movement.longAnimationFrames)) problems.push(`movements[${index}].longAnimationFrames must be an array`);
+    if (!Array.isArray(movement.eventTiming)) problems.push(`movements[${index}].eventTiming must be an array`);
+    if (!Array.isArray(movement.dropouts)) problems.push(`movements[${index}].dropouts must be an array`);
+    if (movement.dropouts.length !== movement.frame.framesOver33ms) {
+      problems.push(`movements[${index}] must classify every frame over 33 ms (dropouts ${movement.dropouts.length}, frames ${movement.frame.framesOver33ms})`);
+    }
+    movement.dropouts.forEach((dropout, dropoutIndex) => {
+      if (!dropoutClassificationValid(dropout)) problems.push(`movements[${index}].dropouts[${dropoutIndex}] lacks a valid non-host-noise classification`);
+    });
+    if (!isRecord(movement.automation) || !Array.isArray(movement.automation.entries)) problems.push(`movements[${index}].automation entries are missing`);
+    if (!isRecord(movement.trace) || typeof movement.trace.enabled !== "boolean" || typeof movement.trace.profile !== "string" || !Array.isArray(movement.trace.categories) || !isRecord(movement.trace.clockSync)) {
+      problems.push(`movements[${index}].trace provenance is incomplete`);
+    } else if (movement.trace.enabled === true) {
+      const health = isRecord(movement.trace.health) ? movement.trace.health : {};
+      const explicitTraceFailure = typeof movement.trace.error === "string" ||
+        typeof health.streamReadError === "string" ||
+        typeof health.parseError === "string" ||
+        health.tracingCompleteTimedOut === true;
+      if (typeof movement.trace.artifactPath !== "string" && !explicitTraceFailure) {
+        problems.push(`movements[${index}] tracing is enabled but neither artifact nor explicit failure is present`);
+      }
+      const fit = isRecord(movement.trace.clockSync) && isRecord(movement.trace.clockSync.fit) ? movement.trace.clockSync.fit : null;
+      if (typeof movement.trace.error !== "string" && (fit === null || typeof fit.status !== "string" || (fit.status !== "fitted-cdp-performance-metric" && typeof fit.reason !== "string"))) {
+        problems.push(`movements[${index}] trace clock-sync health is missing a fit status or explicit reason`);
+      }
+    }
+    if (!isRecord(movement.frame.frameAttribution) || !isRecord(movement.frame.frameAttribution.memory)) {
+      problems.push(`movements[${index}].frameAttribution memory evidence is missing`);
+    }
+    if (!movement.frame.renderWorkload || !Array.isArray(movement.frame.renderWorkload.resource)) {
+      problems.push(`movements[${index}].renderWorkload.resource series is missing`);
+    }
+    if (movement.kind === "kinematic-traversal") {
+      if (movement.traversalPrewarm === null) {
+        problems.push(`movements[${index}].traversalPrewarm is missing`);
+      } else {
+        const prewarm = movement.traversalPrewarm;
+        if (prewarm.measured !== false) problems.push(`movements[${index}].traversalPrewarm must remain unmeasured warmup evidence`);
+        if (typeof prewarm.enabled !== "boolean") problems.push(`movements[${index}].traversalPrewarm.enabled evidence is missing`);
+        if (typeof prewarm.status !== "string") problems.push(`movements[${index}].traversalPrewarm.status evidence is missing`);
+        if (!Number.isFinite(prewarm.settleMs)) problems.push(`movements[${index}].traversalPrewarm.settleMs evidence is missing`);
+        if (prewarm.enabled === true && (!prewarm.resetApplied || prewarm.error !== null || prewarm.failedTeleportCount !== 0)) {
+          problems.push(`movements[${index}].traversalPrewarm did not complete and reset cleanly`);
+        }
+        if (prewarm.enabled === false && prewarm.status !== "skipped-by-option") {
+          problems.push(`movements[${index}].traversalPrewarm disabled state must be explicitly marked skipped-by-option`);
+        }
+      }
+    }
+  });
+  return problems;
+}
+
+export function validateMeasurement(measurement: PerfMeasurement): string[] {
+  const problems: string[] = [];
+  if (measurement.schemaVersion === 3) problems.push(...validateSchemaV3Attribution(measurement));
   if (measurement.browser.name !== "chromium") problems.push(`browser must be chromium, got ${measurement.browser.name}`);
   if (measurement.browser.launch.headless !== measurement.browser.headless) problems.push("browser launch headless provenance does not match browser headless state");
   if (!measurement.browser.webgl.available) problems.push("browser WebGL provenance is unavailable");
@@ -1344,6 +1556,7 @@ function classifyEvidence(
 ): EvidenceClass {
   if (!validation.complete) return "invalid-release-evidence";
   if (provenance.attached || !provenance.production || !provenance.preview || provenance.skipBuild || provenance.dirty) return "development-diagnostic";
+  if (measurement.schemaVersion === 3 && measurement.movements.some((movement) => movement.kind === "kinematic-traversal" && movement.traversalPrewarm?.enabled === false)) return "development-diagnostic";
   if (!measurement.browser.webgl.available || measurement.browser.webgl.error !== null) return "invalid-release-evidence";
   if (measurement.browser.webgl.softwareRenderer !== false) return "production-preview-software-renderer-diagnostic";
   if (!measurement.browser.webgl.vendor || !measurement.browser.webgl.renderer || !measurement.browser.webgl.version) return "invalid-release-evidence";
@@ -1477,6 +1690,8 @@ export interface BrowserProbeCommandOptions {
   quality: "auto" | "high";
   headless: boolean;
   gpuBackend: GpuBackend;
+  trace?: "off" | "attrib-light" | "attrib-deep" | undefined;
+  traversalPrewarm?: boolean | undefined;
 }
 
 export function browserProbeArguments(root: string, targetUrl: string, probeOutputPath: string, options: BrowserProbeCommandOptions): string[] {
@@ -1492,6 +1707,8 @@ export function browserProbeArguments(root: string, targetUrl: string, probeOutp
     "--viewport=1280x720",
     `--headless=${options.headless}`,
     `--gpu-backend=${options.gpuBackend}`,
+    `--trace=${options.trace ?? "off"}`,
+    `--traversal-prewarm=${options.traversalPrewarm === false ? "off" : "on"}`,
   ];
 }
 
@@ -1551,7 +1768,7 @@ async function main(): Promise<void> {
     };
     const evidenceClass = classifyEvidence(measurement, validation, runProvenance);
     const report = {
-      schemaVersion: 2,
+      schemaVersion: measurement.schemaVersion,
       kind: "uva-perf-report",
       status: validation.complete ? "ok" : "invalid",
       mode,
@@ -1579,6 +1796,8 @@ async function main(): Promise<void> {
         qualityPreference: options.quality,
         headless: options.headless,
         gpuBackend: options.gpuBackend,
+        trace: options.trace,
+        traversalPrewarm: options.traversalPrewarm,
         staticProbeCount: measurement.probeCount,
         movementCount: measurement.movementCount,
         deterministicProbes: measurement.probes.map((probe) => ({ id: probe.id, label: probe.label, viewpoint: probe.viewpoint })),

@@ -338,6 +338,43 @@ function passingPerfReport() {
   };
 }
 
+function schemaV3PerfReport() {
+  const report = passingPerfReport() as Record<string, any>;
+  report.schemaVersion = 3;
+  report.metrics.metrics = {
+    attribution: {
+      instrumentationVersion: "schema-v3-phase-a-observer-cdp-v1",
+      observerHealth: {
+        performanceObserverAvailable: true,
+        supportedEntryTypes: ["longtask", "long-animation-frame", "event"],
+        longtask: { available: true, observing: true, error: null, droppedEntries: 0 },
+        longAnimationFrame: { available: true, observing: true, error: null, droppedEntries: 0 },
+        event: { available: true, observing: true, error: null, droppedEntries: 0 },
+        serializationErrors: [],
+      },
+      phaseAlignment: { status: "harness-owned-partial" },
+      trace: { enabled: false, profile: "off", categories: [], artifactPaths: [], runs: [], clockSync: { status: "not-required-trace-off" } },
+      automationTimeline: { entryCount: 1, cdpSendWrapped: true, pageEvaluateWrapped: true, inputWrapped: true },
+      hostMonitor: { available: false, reason: "host monitoring unavailable in Phase A" },
+    },
+  };
+  for (const movement of report.metrics.movements) {
+    movement.longAnimationFrames = [];
+    movement.eventTiming = [];
+    movement.measureEntries = [];
+    movement.paintEntries = [];
+    movement.automation = { entries: [], clockMapping: "test" };
+    movement.trace = { enabled: false, profile: "off", categories: [], artifactPath: null, clockSync: { before: null, after: null, fit: null }, health: {} };
+    movement.dropouts = [];
+    movement.frame.frameAttribution = { memory: { samples: [], missingCount: 0, source: "performance.memory" }, phases: [], fixedSubsteps: [], collisionQueries: [] };
+    movement.frame.renderWorkload = { resource: [] };
+    if (movement.kind === "kinematic-traversal") {
+      movement.traversalPrewarm = { ...(movement.traversal as object), enabled: true, status: "executed", settleMs: 1000, measured: false, resetApplied: true, resetMethod: "teleport", resetReason: null };
+    }
+  }
+  return report;
+}
+
 async function writePerfReport(dir: string, report: unknown): Promise<string> {
   const perfPath = path.join(dir, "perf-report.json");
   await writeFile(perfPath, `${JSON.stringify(report)}\n`);
@@ -562,6 +599,49 @@ describe("release preflight", () => {
     expect(perf.webglBackend).toBe("d3d11");
     expect(perf.softwareRenderer).toBe(false);
     expect(result.ok).toBe(true);
+  });
+
+  it("passes schema-v3 performance evidence with complete attribution health", async () => {
+    const { result, perf } = await runWithPerf(schemaV3PerfReport());
+
+    expect(perf.ok).toBe(true);
+    expect(result.ok).toBe(true);
+  });
+
+  it("rejects schema-v3 evidence when traversalPrewarm or observer health is incomplete", async () => {
+    const report = schemaV3PerfReport();
+    delete report.metrics.movements[1].traversalPrewarm;
+    report.metrics.metrics.attribution.observerHealth.longAnimationFrame = { available: false, observing: false, error: null, droppedEntries: 0 };
+    const { perf } = await runWithPerf(report);
+
+    expect(perf.ok).toBe(false);
+    const failures = (perf.failures as string[]).join("\n");
+    expect(failures).toContain("traversalPrewarm");
+    expect(failures).toContain("longAnimationFrame observer");
+  });
+
+  it("rejects prewarm-off schema-v3 artifacts as release evidence", async () => {
+    const report = schemaV3PerfReport();
+    report.metrics.movements[1].traversalPrewarm = {
+      ...report.metrics.movements[1].traversalPrewarm,
+      enabled: false,
+      status: "skipped-by-option",
+      resetApplied: false,
+    };
+    const { perf } = await runWithPerf(report);
+
+    expect(perf.ok).toBe(false);
+    expect((perf.failures as string[]).join("\n")).toContain("traversalPrewarm must be enabled for release evidence");
+  });
+
+  it("rejects schema-v3 dropout classifications that use host noise", async () => {
+    const report = schemaV3PerfReport();
+    report.metrics.movements[0].frame.framesOver33ms = 1;
+    report.metrics.movements[0].dropouts = [{ frameIndex: 0, classification: { category: "host-noise", confidence: "low", releaseMeaning: "invalid", reasons: ["incorrect"] } }];
+    const { perf } = await runWithPerf(report);
+
+    expect(perf.ok).toBe(false);
+    expect((perf.malformed as string[]).join("\n")).toContain("non-host-noise classification");
   });
 
   it("rejects SwiftShader frame-time evidence as a software renderer", async () => {

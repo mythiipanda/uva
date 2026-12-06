@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { chromium } from "@playwright/test";
+import { gunzipSync } from "node:zlib";
 import { isKnownSoftwareRenderer } from "./lib/release-preflight-core.mjs";
 
 const DEFAULT_PROBES = Object.freeze([
@@ -75,6 +76,43 @@ const MOVING_PROBE = Object.freeze({
 
 const KINEMATIC_EVIDENCE_LABEL = "kinematic-render-cost-not-collision-or-asset-streaming-proof";
 
+const ATTRIB_LIGHT_TRACE_CATEGORIES = Object.freeze([
+  "-*",
+  "devtools.timeline",
+  "disabled-by-default-devtools.timeline",
+  "disabled-by-default-devtools.timeline.frame",
+  "disabled-by-default-v8.cpu_profiler",
+  "disabled-by-default-v8.cpu_profiler.hires",
+  "disabled-by-default-v8.gc",
+  "v8",
+  "v8.execute",
+  "disabled-by-default-v8.inspector",
+  "blink.user_timing",
+  "latencyInfo",
+  "cc",
+  "viz",
+  "gpu",
+  "gpu.angle",
+  "compositor",
+]);
+
+const ATTRIB_DEEP_TRACE_CATEGORIES = Object.freeze([
+  ...ATTRIB_LIGHT_TRACE_CATEGORIES,
+  "toplevel",
+  "blink",
+  "renderer",
+  "renderer.scheduler",
+  "disabled-by-default-renderer.scheduler",
+  "scheduler",
+  "scheduler.long_tasks",
+]);
+
+function traceCategoriesForProfile(profile) {
+  if (profile === "attrib-light") return [...ATTRIB_LIGHT_TRACE_CATEGORIES];
+  if (profile === "attrib-deep") return [...ATTRIB_DEEP_TRACE_CATEGORIES];
+  return [];
+}
+
 const SCRIPTED_TRAVERSALS = Object.freeze([
   {
     id: "traversal-corner-streetwall",
@@ -118,6 +156,10 @@ function usage() {
     "  --headless=<boolean>   Launch Chromium headless, default true",
     "  --gpu-backend=<default|d3d11>",
     "                         Chromium GPU backend preference, default default",
+    "  --trace=<off|attrib-light|attrib-deep>",
+    "                         Chrome tracing profile for attribution, default off",
+    "  --traversal-prewarm=<on|off>",
+    "                         Run an unmeasured traversal warmup before measured traversal, default on",
     "  --timeout-ms=<ms>      Navigation and selector timeout, default 15000",
     "Environment:",
     "  UVA_PERF_MACHINE_LABEL Optional non-sensitive machine label recorded in provenance",
@@ -154,6 +196,8 @@ function parseArgs(argv) {
     height: 720,
     headless: true,
     gpuBackend: "default",
+    trace: "off",
+    traversalPrewarm: true,
     timeoutMs: 45000,
   };
 
@@ -184,6 +228,12 @@ function parseArgs(argv) {
     } else if (name === "gpu-backend") {
       if (value !== "default" && value !== "d3d11") throw new Error(`gpu-backend must be default or d3d11, got ${value}`);
       options.gpuBackend = value;
+    } else if (name === "trace") {
+      if (value !== "off" && value !== "attrib-light" && value !== "attrib-deep") throw new Error(`trace must be off, attrib-light, or attrib-deep, got ${value}`);
+      options.trace = value;
+    } else if (name === "traversal-prewarm") {
+      if (value !== "on" && value !== "off") throw new Error(`traversal-prewarm must be on or off, got ${value}`);
+      options.traversalPrewarm = value === "on";
     } else if (name === "viewport") {
       const match = /^(\d+)x(\d+)$/.exec(value);
       if (!match) throw new Error(`viewport must use WxH, got ${value}`);
@@ -307,14 +357,74 @@ async function installProbeState(context, qualityPreference) {
     } catch (error) {
       void error;
     }
+    const resourceMethodNames = [
+      "compileShader",
+      "linkProgram",
+      "useProgram",
+      "texImage2D",
+      "texSubImage2D",
+      "texImage3D",
+      "texSubImage3D",
+      "compressedTexImage2D",
+      "compressedTexSubImage2D",
+      "compressedTexImage3D",
+      "compressedTexSubImage3D",
+      "generateMipmap",
+      "bufferData",
+      "bufferSubData",
+      "readPixels",
+      "framebufferTexture2D",
+      "framebufferRenderbuffer",
+      "renderbufferStorage",
+      "renderbufferStorageMultisample",
+    ];
+    const createResourceCounters = () => {
+      const counters = {
+        total: { count: 0, cpuEnqueueMs: 0, byteEstimateBytes: 0, byteEstimateComplete: true },
+      };
+      for (const name of resourceMethodNames) {
+        counters[name] = { count: 0, cpuEnqueueMs: 0, byteEstimateBytes: 0, byteEstimateComplete: true };
+      }
+      return counters;
+    };
+    const cloneResourceCounters = (resource) => {
+      const clone = {};
+      for (const [key, value] of Object.entries(resource ?? {})) {
+        clone[key] = {
+          count: Number(value.count) || 0,
+          cpuEnqueueMs: Number(value.cpuEnqueueMs) || 0,
+          byteEstimateBytes: Number(value.byteEstimateBytes) || 0,
+          byteEstimateComplete: value.byteEstimateComplete !== false,
+        };
+      }
+      return clone;
+    };
+    const observerHealth = {
+      performanceObserverAvailable: typeof globalThis.PerformanceObserver === "function",
+      supportedEntryTypes: typeof globalThis.PerformanceObserver === "function" && Array.isArray(globalThis.PerformanceObserver.supportedEntryTypes)
+        ? [...globalThis.PerformanceObserver.supportedEntryTypes]
+        : [],
+      longtask: { available: false, observing: false, error: null, droppedEntries: 0 },
+      longAnimationFrame: { available: false, observing: false, error: null, droppedEntries: 0 },
+      event: { available: false, observing: false, error: null, droppedEntries: 0 },
+      measure: { available: false, observing: false, error: null, droppedEntries: 0 },
+      paint: { available: false, observing: false, error: null, droppedEntries: 0 },
+      serializationErrors: [],
+    };
     const state = {
       longTasks: [],
+      longAnimationFrames: [],
+      eventTiming: [],
+      measures: [],
+      paintEntries: [],
       observerError: null,
+      observerHealth,
       appReadyMs: null,
       render: {
-        current: { drawCalls: 0, triangles: 0 },
+        current: { drawCalls: 0, triangles: 0, resource: createResourceCounters() },
         frameTimestamp: null,
         frames: [],
+        memoryFrames: [],
         contexts: 0,
         instrumentationError: null,
       },
@@ -337,23 +447,173 @@ async function installProbeState(context, qualityPreference) {
       startupObserver.observe(globalThis.document, { childList: true, subtree: true });
       markCanvasReady();
     }
-    if (typeof globalThis.PerformanceObserver === "function") {
-      try {
-        const observer = new globalThis.PerformanceObserver((list) => {
-          for (const entry of list.getEntries()) {
-            state.longTasks.push({
-              name: String(entry.name),
-              startTimeMs: entry.startTime,
-              durationMs: entry.duration,
-            });
-          }
-        });
-        observer.observe({ type: "longtask", buffered: true });
-      } catch (error) {
-        state.observerError = error instanceof Error ? error.message : String(error);
+    const capPush = (target, entry, healthKey, cap = 4096) => {
+      if (target.length < cap) target.push(entry);
+      else if (observerHealth[healthKey]) observerHealth[healthKey].droppedEntries += 1;
+    };
+    const finiteField = (target, source, key, outputKey = key) => {
+      if (Number.isFinite(source[key])) {
+        target[outputKey] = source[key];
+        return true;
       }
+      return false;
+    };
+    const serializeScriptAttribution = (script) => {
+      if (!script || typeof script !== "object") return null;
+      const serialized = {};
+      const availableFields = [];
+      for (const key of ["sourceURL", "sourceFunctionName", "invoker", "invokerType", "windowAttribution"]) {
+        if (typeof script[key] === "string") {
+          serialized[key] = script[key].slice(0, 1000);
+          availableFields.push(key);
+        }
+      }
+      for (const key of ["sourceCharPosition", "startTime", "duration", "executionStart", "forcedStyleAndLayoutDuration", "pauseDuration"]) {
+        if (finiteField(serialized, script, key)) availableFields.push(key);
+      }
+      serialized.availableFields = availableFields;
+      return serialized;
+    };
+    const serializeLongAnimationFrame = (entry) => {
+      const serialized = {
+        name: String(entry.name),
+        entryType: String(entry.entryType),
+        startTimeMs: entry.startTime,
+        durationMs: entry.duration,
+        availableFields: ["name", "entryType", "startTime", "duration"],
+      };
+      for (const key of ["renderStart", "styleAndLayoutStart", "firstUIEventTimestamp", "blockingDuration"]) {
+        const outputKey = key === "blockingDuration" ? "blockingDurationMs" : `${key}Ms`;
+        if (finiteField(serialized, entry, key, outputKey)) serialized.availableFields.push(key);
+      }
+      const scripts = typeof entry.scripts?.[Symbol.iterator] === "function" ? Array.from(entry.scripts) : [];
+      serialized.scripts = scripts.map(serializeScriptAttribution).filter((script) => script !== null).slice(0, 100);
+      if (scripts.length > 0) serialized.availableFields.push("scripts");
+      return serialized;
+    };
+    const serializeTaskAttribution = (attribution) => {
+      if (!attribution || typeof attribution !== "object") return null;
+      const serialized = {};
+      const availableFields = [];
+      for (const key of ["name", "entryType", "containerType", "containerSrc", "containerId", "containerName"]) {
+        if (typeof attribution[key] === "string") {
+          serialized[key] = attribution[key].slice(0, 1000);
+          availableFields.push(key);
+        }
+      }
+      for (const key of ["startTime", "duration"]) {
+        const outputKey = key === "startTime" ? "startTimeMs" : "durationMs";
+        if (finiteField(serialized, attribution, key, outputKey)) availableFields.push(key);
+      }
+      serialized.availableFields = availableFields;
+      return serialized;
+    };
+    const serializeLongTask = (entry) => {
+      const serialized = {
+        name: String(entry.name),
+        entryType: String(entry.entryType),
+        startTimeMs: entry.startTime,
+        durationMs: entry.duration,
+        attribution: [],
+        availableFields: ["name", "entryType", "startTime", "duration"],
+      };
+      const attribution = typeof entry.attribution?.[Symbol.iterator] === "function" ? Array.from(entry.attribution) : [];
+      serialized.attribution = attribution.map(serializeTaskAttribution).filter((entryAttribution) => entryAttribution !== null).slice(0, 50);
+      if (attribution.length > 0) serialized.availableFields.push("attribution");
+      return serialized;
+    };
+    const serializeEventTiming = (entry) => {
+      const serialized = {
+        name: String(entry.name),
+        entryType: String(entry.entryType),
+        startTimeMs: entry.startTime,
+        durationMs: entry.duration,
+        availableFields: ["name", "entryType", "startTime", "duration"],
+      };
+      for (const key of ["processingStart", "processingEnd"]) {
+        if (finiteField(serialized, entry, key, `${key}Ms`)) serialized.availableFields.push(key);
+      }
+      if (Number.isFinite(entry.interactionId)) {
+        serialized.interactionId = entry.interactionId;
+        serialized.availableFields.push("interactionId");
+      }
+      if (typeof entry.cancelable === "boolean") {
+        serialized.cancelable = entry.cancelable;
+        serialized.availableFields.push("cancelable");
+      }
+      const target = entry.target;
+      if (target && typeof target === "object") {
+        serialized.targetSummary = {
+          tagName: typeof target.tagName === "string" ? target.tagName.slice(0, 80) : null,
+          nodeName: typeof target.nodeName === "string" ? target.nodeName.slice(0, 80) : null,
+        };
+        serialized.availableFields.push("targetSummary");
+      }
+      return serialized;
+    };
+    const serializeMeasure = (entry) => ({
+      name: String(entry.name).slice(0, 200),
+      entryType: String(entry.entryType),
+      startTimeMs: entry.startTime,
+      durationMs: entry.duration,
+    });
+    const serializePaint = (entry) => ({
+      name: String(entry.name),
+      entryType: String(entry.entryType),
+      startTimeMs: entry.startTime,
+      durationMs: entry.duration,
+    });
+
+    if (typeof globalThis.PerformanceObserver === "function") {
+      const observeType = (healthKey, type, serialize, extraOptions = {}) => {
+        const health = observerHealth[healthKey];
+        const supported = observerHealth.supportedEntryTypes.length === 0 || observerHealth.supportedEntryTypes.includes(type);
+        health.available = supported;
+        if (!supported) {
+          health.error = `${type} is not listed in PerformanceObserver.supportedEntryTypes`;
+          return;
+        }
+        try {
+          const target = healthKey === "longtask"
+            ? state.longTasks
+            : healthKey === "longAnimationFrame"
+              ? state.longAnimationFrames
+              : healthKey === "event"
+                ? state.eventTiming
+                : healthKey === "measure"
+                  ? state.measures
+                  : state.paintEntries;
+          const observer = new globalThis.PerformanceObserver((list) => {
+            for (const entry of list.getEntries()) {
+              try {
+                capPush(target, serialize(entry), healthKey);
+              } catch (error) {
+                if (observerHealth.serializationErrors.length < 20) {
+                  observerHealth.serializationErrors.push({
+                    entryType: type,
+                    error: error instanceof Error ? error.message : String(error),
+                  });
+                }
+              }
+            }
+          });
+          observer.observe({ type, buffered: true, ...extraOptions });
+          health.observing = true;
+        } catch (error) {
+          health.error = error instanceof Error ? error.message : String(error);
+        }
+      };
+      observeType("longtask", "longtask", serializeLongTask);
+      observeType("longAnimationFrame", "long-animation-frame", serializeLongAnimationFrame);
+      observeType("event", "event", serializeEventTiming, { durationThreshold: 16 });
+      observeType("measure", "measure", serializeMeasure);
+      observeType("paint", "paint", serializePaint);
+      if (!observerHealth.longtask.observing && !observerHealth.longtask.error) state.observerError = "longtask observer did not start";
     } else {
       state.observerError = "PerformanceObserver is unavailable";
+      for (const health of Object.values(observerHealth)) {
+        if (health && typeof health === "object" && "available" in health) health.error = state.observerError;
+      }
     }
 
     const trianglesForPrimitive = (mode, count) => {
@@ -366,6 +626,36 @@ async function installProbeState(context, qualityPreference) {
       const instanceCount = Number.isFinite(instances) && instances > 0 ? instances : 1;
       state.render.current.drawCalls += 1;
       state.render.current.triangles += trianglesForPrimitive(mode, count) * instanceCount;
+    };
+    const byteEstimateForCall = (name, args) => {
+      if (name === "bufferData") {
+        const source = args[1];
+        if (typeof source === "number") return source;
+        if (source && Number.isFinite(source.byteLength)) return source.byteLength;
+        return null;
+      }
+      if (name === "bufferSubData") {
+        const source = args[2];
+        if (source && Number.isFinite(source.byteLength)) return source.byteLength;
+        return null;
+      }
+      if (name === "readPixels") {
+        const width = Number(args[2]);
+        const height = Number(args[3]);
+        return Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0 ? width * height * 4 : null;
+      }
+      return undefined;
+    };
+    const recordResource = (name, cpuEnqueueMs, byteEstimate) => {
+      const resource = state.render.current.resource;
+      for (const key of [name, "total"]) {
+        const bucket = resource[key];
+        if (!bucket) continue;
+        bucket.count += 1;
+        bucket.cpuEnqueueMs += cpuEnqueueMs;
+        if (byteEstimate === null) bucket.byteEstimateComplete = false;
+        else if (byteEstimate !== undefined) bucket.byteEstimateBytes += byteEstimate;
+      }
     };
     const drawSpecs = [
       ["drawArrays", 2, -1],
@@ -393,16 +683,40 @@ async function installProbeState(context, qualityPreference) {
         }
       }
     };
+    const patchResourceMethods = (target) => {
+      if (!target || typeof target !== "object") return;
+      for (const name of resourceMethodNames) {
+        try {
+          const original = target[name];
+          if (typeof original !== "function" || original.__uvaPerfResourceWrapped === true) continue;
+          const wrapped = function wrappedResourceCall(...args) {
+            const startedAt = globalThis.performance ? globalThis.performance.now() : 0;
+            try {
+              return original.apply(this, args);
+            } finally {
+              const endedAt = globalThis.performance ? globalThis.performance.now() : startedAt;
+              recordResource(name, Math.max(0, endedAt - startedAt), byteEstimateForCall(name, args));
+            }
+          };
+          Object.defineProperty(wrapped, "__uvaPerfResourceWrapped", { value: true });
+          target[name] = wrapped;
+        } catch (error) {
+          state.render.instrumentationError = error instanceof Error ? error.message : String(error);
+        }
+      }
+    };
     const instrumentContext = (context) => {
       if (!context || typeof context !== "object" || context.__uvaPerfInstrumented === true) return;
       try {
         Object.defineProperty(context, "__uvaPerfInstrumented", { value: true, configurable: true });
         patchDrawMethods(context);
+        patchResourceMethods(context);
         const originalGetExtension = context.getExtension;
         if (typeof originalGetExtension === "function") {
           context.getExtension = function getInstrumentedExtension(name) {
             const extension = originalGetExtension.call(this, name);
             patchDrawMethods(extension);
+            patchResourceMethods(extension);
             return extension;
           };
         }
@@ -432,14 +746,29 @@ async function installProbeState(context, qualityPreference) {
                   endTimestampMs: now,
                   drawCalls: state.render.current.drawCalls,
                   triangles: state.render.current.triangles,
+                  resource: cloneResourceCounters(state.render.current.resource),
                 });
                 if (state.render.frames.length > 8192) state.render.frames.shift();
               }
               state.render.current.drawCalls = 0;
               state.render.current.triangles = 0;
+              state.render.current.resource = createResourceCounters();
               state.render.frameTimestamp = now;
             }
-            callback(now);
+            try {
+              callback(now);
+            } finally {
+              const memory = globalThis.performance ? globalThis.performance.memory : null;
+              if (memory) {
+                state.render.memoryFrames.push({
+                  endTimestampMs: now,
+                  usedJSHeapSizeBytes: Number(memory.usedJSHeapSize) || 0,
+                  totalJSHeapSizeBytes: Number(memory.totalJSHeapSize) || 0,
+                  jsHeapSizeLimitBytes: Number(memory.jsHeapSizeLimit) || null,
+                });
+                if (state.render.memoryFrames.length > 16384) state.render.memoryFrames.shift();
+              }
+            }
           });
         };
       }
@@ -494,10 +823,28 @@ async function sampleFrames(page, durationMs) {
     result.callbackTimestampsMs[result.callbackTimestampsMs.length - 1] ?? 0,
   );
   const renderWorkload = alignRenderWorkload(result, renderFrames);
+  const memoryFrames = await readMemoryFrameSeries(
+    page,
+    result.callbackTimestampsMs[0] ?? 0,
+    result.callbackTimestampsMs[result.callbackTimestampsMs.length - 1] ?? 0,
+  );
+  const memory = alignMemoryFrames(result, memoryFrames);
   return {
     ...summarizeFrames(result.samples),
     rawSamples: result.samples,
     renderWorkload,
+    frameAttribution: {
+      phases: [],
+      webglResource: renderWorkload.resource,
+      memory,
+      fixedSubsteps: [],
+      collisionQueries: [],
+      unavailableReasons: {
+        phases: "production application phase instrumentation is Phase B scope and is not installed by the harness-only Phase A probe",
+        fixedSubsteps: "production fixed-substep counters are Phase B scope and are unavailable in Phase A",
+        collisionQueries: "production collision-query counters are Phase B scope and are unavailable in Phase A",
+      },
+    },
     elapsedMs: result.elapsedMs,
     unsupported: result.unsupported,
   };
@@ -519,6 +866,7 @@ async function readRenderFrameSeries(page, startTimestampMs, endTimestampMs) {
         endTimestampMs: Number(frame.endTimestampMs),
         drawCalls: Number(frame.drawCalls),
         triangles: Number(frame.triangles),
+        resource: frame.resource && typeof frame.resource === "object" ? frame.resource : null,
       }));
   }, { start: startTimestampMs, end: endTimestampMs });
 }
@@ -534,6 +882,7 @@ function alignRenderWorkload(result, renderFrames) {
   const endTimestampMs = [];
   const drawCalls = [];
   const triangles = [];
+  const resource = [];
   let missingCount = 0;
   for (let index = 0; index < result.samples.length; index += 1) {
     const start = timestamps[index] ?? null;
@@ -545,9 +894,11 @@ function alignRenderWorkload(result, renderFrames) {
       missingCount += 1;
       drawCalls.push(null);
       triangles.push(null);
+      resource.push(null);
     } else {
       drawCalls.push(frame.drawCalls);
       triangles.push(frame.triangles);
+      resource.push(frame.resource);
     }
   }
   return {
@@ -556,7 +907,59 @@ function alignRenderWorkload(result, renderFrames) {
     endTimestampMs,
     drawCalls,
     triangles,
+    resource,
     missingCount,
+  };
+}
+
+async function readMemoryFrameSeries(page, startTimestampMs, endTimestampMs) {
+  return await page.evaluate(({ start, end }) => {
+    const state = globalThis.__UVA_PERF_PROBE_STATE__;
+    const frames = state?.render?.memoryFrames;
+    if (!Array.isArray(frames)) return [];
+    return frames
+      .filter((frame) => (
+        Number.isFinite(frame.endTimestampMs) &&
+        frame.endTimestampMs >= start - 1 &&
+        frame.endTimestampMs <= end + 100
+      ))
+      .map((frame) => ({
+        endTimestampMs: Number(frame.endTimestampMs),
+        usedJSHeapSizeBytes: Number(frame.usedJSHeapSizeBytes) || 0,
+        totalJSHeapSizeBytes: Number(frame.totalJSHeapSizeBytes) || 0,
+        jsHeapSizeLimitBytes: Number.isFinite(frame.jsHeapSizeLimitBytes) ? Number(frame.jsHeapSizeLimitBytes) : null,
+      }));
+  }, { start: startTimestampMs, end: endTimestampMs });
+}
+
+function alignMemoryFrames(result, memoryFrames) {
+  const byEndTimestamp = new Map();
+  for (const frame of memoryFrames) {
+    if (Number.isFinite(frame.endTimestampMs)) byEndTimestamp.set(frame.endTimestampMs, frame);
+  }
+  const timestamps = Array.isArray(result.callbackTimestampsMs) ? result.callbackTimestampsMs : [];
+  const aligned = [];
+  let missingCount = 0;
+  for (let index = 0; index < result.samples.length; index += 1) {
+    const end = timestamps[index + 1] ?? null;
+    const frame = end === null ? undefined : byEndTimestamp.get(end);
+    if (!frame) {
+      missingCount += 1;
+      aligned.push(null);
+    } else {
+      aligned.push({
+        timestampMs: end,
+        usedJSHeapSizeBytes: frame.usedJSHeapSizeBytes,
+        totalJSHeapSizeBytes: frame.totalJSHeapSizeBytes,
+        jsHeapSizeLimitBytes: frame.jsHeapSizeLimitBytes,
+      });
+    }
+  }
+  return {
+    alignment: "performance-memory-by-raf-end-timestamp",
+    samples: aligned,
+    missingCount,
+    source: memoryFrames.length > 0 ? "performance.memory" : "unavailable",
   };
 }
 
@@ -566,6 +969,7 @@ async function readLongTasks(page, windowStartMs = null, windowEndMs = null) {
     if (!state || !Array.isArray(state.longTasks)) return { tasks: [], observerError: "probe state is unavailable" };
     return {
       tasks: state.longTasks.map((task) => ({
+        ...task,
         name: String(task.name),
         startTimeMs: Number(task.startTimeMs),
         durationMs: Number(task.durationMs),
@@ -583,6 +987,35 @@ async function readLongTasks(page, windowStartMs = null, windowEndMs = null) {
     ...summarizeLongTasks(tasks),
     observerError: result.observerError,
   };
+}
+
+
+async function readPerformanceEntries(page, key, windowStartMs = null, windowEndMs = null) {
+  const entries = await page.evaluate(({ stateKey, start, end }) => {
+    const state = globalThis.__UVA_PERF_PROBE_STATE__;
+    const entries = Array.isArray(state?.[stateKey]) ? state[stateKey] : [];
+    return entries.filter((entry) => (
+      Number.isFinite(entry.startTimeMs) &&
+      (start === null || entry.startTimeMs >= start) &&
+      (end === null || entry.startTimeMs < end)
+    ));
+  }, { stateKey: key, start: windowStartMs, end: windowEndMs });
+  return Array.isArray(entries) ? entries : [];
+}
+
+async function readObserverHealth(page) {
+  return await page.evaluate(() => {
+    const state = globalThis.__UVA_PERF_PROBE_STATE__;
+    if (!state?.observerHealth || typeof state.observerHealth !== "object") {
+      return {
+        performanceObserverAvailable: false,
+        supportedEntryTypes: [],
+        serializationErrors: [],
+        error: "observer health is unavailable because probe state is missing",
+      };
+    }
+    return JSON.parse(JSON.stringify(state.observerHealth));
+  });
 }
 
 async function performanceNow(page) {
@@ -636,6 +1069,7 @@ async function resetRenderMeasurements(page) {
     const state = globalThis.__UVA_PERF_PROBE_STATE__;
     if (!state || !state.render) return;
     state.render.frames.length = 0;
+    state.render.memoryFrames.length = 0;
     state.render.current.drawCalls = 0;
     state.render.current.triangles = 0;
   });
@@ -1250,8 +1684,6 @@ function medianNumber(values) {
 }
 
 async function readMemory(page, cdp) {
-  await cdp.send("HeapProfiler.enable");
-  await cdp.send("HeapProfiler.collectGarbage");
   const browserMemory = await page.evaluate(() => {
     const memory = globalThis.performance ? globalThis.performance.memory : null;
     if (!memory) return null;
@@ -1438,7 +1870,352 @@ async function driveKinematicTraversal(page, route) {
   });
 }
 
-async function measureMovement({ page, cdp, network, consoleMessages, pageErrors, options, definition }) {
+function createAutomationTimeline() {
+  return {
+    entries: [], activeMovementId: null, nextIndex: 0,
+    cdpSendWrapped: false, cdpSendWrapError: null, pageEvaluateWrapped: false, inputWrapped: false,
+  };
+}
+
+async function runAutomation(automation, method, fn, details = {}) {
+  const entry = {
+    index: automation.nextIndex,
+    method,
+    movementId: automation.activeMovementId,
+    startWallMs: Date.now(),
+    endWallMs: null,
+    durationMs: null,
+    pagePerformanceNowMs: null,
+    pageTimeSource: "not-captured-to-avoid-recursive-automation",
+    continuous: details.continuous !== false,
+    action: details.action ?? null,
+    keys: details.keys ?? null,
+    error: null,
+  };
+  automation.nextIndex += 1;
+  automation.entries.push(entry);
+  try {
+    return await fn();
+  } catch (error) {
+    entry.error = error instanceof Error ? error.message : String(error);
+    throw error;
+  } finally {
+    entry.endWallMs = Date.now();
+    entry.durationMs = entry.endWallMs - entry.startWallMs;
+  }
+}
+
+function instrumentAutomation(page, cdp, automation) {
+  try {
+    const originalEvaluate = page.evaluate.bind(page);
+    page.evaluate = (pageFunction, arg) => runAutomation(automation, "Page.evaluate", () => originalEvaluate(pageFunction, arg), { continuous: false, action: "evaluate" });
+    automation.pageEvaluateWrapped = true;
+  } catch (error) {
+    automation.pageEvaluateWrapError = error instanceof Error ? error.message : String(error);
+  }
+  try {
+    for (const method of ["down", "up", "press"]) {
+      const original = page.keyboard[method].bind(page.keyboard);
+      page.keyboard[method] = (...args) => runAutomation(automation, `Playwright.keyboard.${method}`, () => original(...args), { action: "keyboard", keys: args.map((key) => String(key)) });
+    }
+    automation.inputWrapped = true;
+  } catch (error) {
+    automation.inputWrapError = error instanceof Error ? error.message : String(error);
+  }
+  try {
+    const originalSend = cdp.send.bind(cdp);
+    cdp.send = (method, params) => runAutomation(automation, `CDP.${method}`, () => originalSend(method, params), { action: "cdp" });
+    automation.cdpSendWrapped = true;
+  } catch (error) {
+    automation.cdpSendWrapError = error instanceof Error ? error.message : String(error);
+  }
+}
+
+function automationHealth(automation) {
+  return {
+    entryCount: automation.entries.length,
+    cdpSendWrapped: automation.cdpSendWrapped,
+    cdpSendWrapError: automation.cdpSendWrapError ?? null,
+    pageEvaluateWrapped: automation.pageEvaluateWrapped,
+    inputWrapped: automation.inputWrapped,
+    clockMapping: "automation wall-clock entries are correlated to page-time frames through each movement's recorded wall/page start pair; sub-millisecond clock sync is unavailable in Phase A",
+  };
+}
+
+function automationSlice(automation, movementId) {
+  return automation.entries.filter((entry) => entry.movementId === movementId).map((entry) => ({ ...entry }));
+}
+
+async function captureClockSync(cdp, page, label) {
+  const [pagePerformanceNowMs, metricsResponse] = await Promise.all([
+    performanceNow(page),
+    cdp.send("Performance.getMetrics").catch((error) => ({ error: error instanceof Error ? error.message : String(error) })),
+  ]);
+  const metrics = Array.isArray(metricsResponse?.metrics) ? metricsResponse.metrics : [];
+  const timestamp = metrics.find((metric) => String(metric.name).toLowerCase() === "timestamp");
+  return {
+    label,
+    capturedWallMs: Date.now(),
+    pagePerformanceNowMs,
+    cdpTimestampMs: timestamp && Number.isFinite(timestamp.value) ? timestamp.value * 1000 : null,
+    cdpMetricsError: metricsResponse?.error ?? null,
+    missingMetricsTimestamp: !timestamp,
+  };
+}
+
+function fitClockSync(before, after) {
+  if (!before || !after || !Number.isFinite(before.cdpTimestampMs) || !Number.isFinite(after.cdpTimestampMs)) {
+    return { status: "unavailable", reason: "CDP Performance timestamp metric is unavailable; trace/page overlap remains explicitly unmapped", offsetMs: null, skew: null };
+  }
+  const pageDelta = after.pagePerformanceNowMs - before.pagePerformanceNowMs;
+  const cdpDelta = after.cdpTimestampMs - before.cdpTimestampMs;
+  const skew = pageDelta > 1 ? cdpDelta / pageDelta : null;
+  const offsetMs = ((before.cdpTimestampMs - before.pagePerformanceNowMs) + (after.cdpTimestampMs - after.pagePerformanceNowMs)) / 2;
+  const plausible = skew !== null && skew > 0.95 && skew < 1.05;
+  return {
+    status: plausible ? "fitted-cdp-performance-metric" : "suspect-unusable",
+    reason: plausible ? "offset fitted from before/after performance.now and CDP Performance timestamp pairs" : "CDP timestamp/page clock skew is implausible; overlap mapping is not trusted",
+    offsetMs: plausible ? offsetMs : null,
+    skew,
+    beforeOffsetMs: before.cdpTimestampMs - before.pagePerformanceNowMs,
+    afterOffsetMs: after.cdpTimestampMs - after.pagePerformanceNowMs,
+  };
+}
+
+function traceOutputPath(options, movementId) {
+  const parsed = path.parse(options.out);
+  const stem = parsed.name.replace(/^\.probe-/, "").replace(/\.tmp$/, "") || "manual-probe";
+  return path.join(parsed.dir, "dropout-attribution", "traces", stem, `${movementId}.json.gz`);
+}
+
+function tracingCompleteWaiter(cdp) {
+  return new Promise((resolve) => {
+    const timeout = setTimeout(() => {
+      cleanup();
+      resolve({ complete: false, stream: null, timedOut: true });
+    }, 45000);
+    const listener = (params) => {
+      cleanup();
+      resolve({ complete: true, stream: typeof params?.stream === "string" ? params.stream : null, timedOut: false });
+    };
+    const cleanup = () => {
+      clearTimeout(timeout);
+      cdp.off("Tracing.tracingComplete", listener);
+    };
+    cdp.on("Tracing.tracingComplete", listener);
+  });
+}
+
+async function startTracing(cdp, page, options, movementId) {
+  const categories = traceCategoriesForProfile(options.trace);
+  const result = {
+    enabled: options.trace !== "off",
+    profile: options.trace,
+    categories,
+    movementId,
+    artifactPath: null,
+    started: false,
+    stopped: false,
+    error: null,
+    compression: null,
+    clockSync: { before: null, after: null, fit: null },
+    health: { eventsParsed: 0, parseError: null, streamReadError: null, unknownCategories: [], gcEvents: [], compositorEvents: [], inspectorEventCount: 0 },
+  };
+  if (!result.enabled) return { result, stop: async () => result };
+  result.clockSync.before = await captureClockSync(cdp, page, "before");
+  const complete = tracingCompleteWaiter(cdp);
+  try {
+    try {
+      await cdp.send("Tracing.start", { categories: categories.join(","), transferMode: "ReturnAsStream", streamFormat: "json", streamCompression: "gzip" });
+      result.compression = "gzip";
+    } catch (error) {
+      await cdp.send("Tracing.start", { categories: categories.join(","), transferMode: "ReturnAsStream", streamFormat: "json" });
+      result.compression = "none";
+      result.health.compressionFallback = error instanceof Error ? error.message : String(error);
+    }
+    result.started = true;
+  } catch (error) {
+    result.error = error instanceof Error ? error.message : String(error);
+    return { result, stop: async () => result };
+  }
+  const stop = async () => {
+    try {
+      await cdp.send("Tracing.end");
+      result.stopped = true;
+      const completion = await complete;
+      result.health.tracingComplete = completion.complete;
+      result.health.tracingCompleteTimedOut = completion.timedOut;
+      if (completion.stream) {
+        const chunks = [];
+        try {
+          while (true) {
+            const chunk = await cdp.send("IO.read", { handle: completion.stream });
+            chunks.push(Buffer.from(String(chunk.data ?? ""), chunk.base64Encoded === true ? "base64" : "utf8"));
+            if (chunk.eof === true) break;
+          }
+          await cdp.send("IO.close", { handle: completion.stream }).catch(() => undefined);
+        } catch (error) {
+          result.health.streamReadError = error instanceof Error ? error.message : String(error);
+        }
+        const data = Buffer.concat(chunks);
+        if (data.length > 0) {
+          const artifactPath = traceOutputPath(options, movementId);
+          await mkdir(path.dirname(artifactPath), { recursive: true });
+          await writeFile(artifactPath, data);
+          result.artifactPath = artifactPath;
+          result.byteLength = data.length;
+          Object.assign(result.health, analyzeTraceData(data, result.compression === "gzip"));
+        }
+      }
+    } catch (error) {
+      result.error = error instanceof Error ? error.message : String(error);
+    }
+    result.clockSync.after = await captureClockSync(cdp, page, "after");
+    result.clockSync.fit = fitClockSync(result.clockSync.before, result.clockSync.after);
+    return result;
+  };
+  return { result, stop };
+}
+
+function analyzeTraceData(data, compressed) {
+  const health = { eventsParsed: 0, parseError: null, gcEvents: [], compositorEvents: [], inspectorEventCount: 0, categoriesSeen: [] };
+  try {
+    const text = compressed ? gunzipSync(data).toString("utf8") : data.toString("utf8");
+    const parsed = JSON.parse(text);
+    const events = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.traceEvents) ? parsed.traceEvents : [];
+    health.eventsParsed = events.length;
+    health.categoriesSeen = [...new Set(events.flatMap((event) => String(event.cat ?? "").split(",")).filter(Boolean))].slice(0, 100);
+    health.gcEvents = events.filter((event) => /gc/i.test(String(event.cat ?? "")) || /^(MajorGC|MinorGC|V8\.GC)/i.test(String(event.name ?? ""))).slice(0, 200).map((event) => ({ name: event.name ?? null, cat: event.cat ?? null, tsUs: event.ts ?? null, durUs: event.dur ?? null }));
+    health.compositorEvents = events.filter((event) => /BeginFrame|CompositorFrame|DrawAndSwap|SwapBuffers|Presentation/i.test(String(event.name ?? ""))).slice(0, 200).map((event) => ({ name: event.name ?? null, cat: event.cat ?? null, tsUs: event.ts ?? null, durUs: event.dur ?? null }));
+    health.inspectorEventCount = events.filter((event) => /inspector/i.test(String(event.cat ?? ""))).length;
+  } catch (error) {
+    health.parseError = error instanceof Error ? error.message : String(error);
+  }
+  return health;
+}
+
+function overlaps(startA, endA, startB, endB) {
+  return startA < endB && startB < endA;
+}
+
+function windowOverlapMs(startA, endA, startB, endB) {
+  return Math.max(0, Math.min(endA, endB) - Math.max(startA, startB));
+}
+
+function resourceActivity(resource) {
+  if (!resource || typeof resource !== "object") return { count: 0, cpuEnqueueMs: 0, methods: [] };
+  const interesting = ["compileShader", "linkProgram", "texImage2D", "texSubImage2D", "texImage3D", "texSubImage3D", "compressedTexImage2D", "compressedTexSubImage2D", "compressedTexImage3D", "compressedTexSubImage3D", "generateMipmap", "bufferData", "bufferSubData", "framebufferTexture2D", "framebufferRenderbuffer", "renderbufferStorage", "renderbufferStorageMultisample"];
+  const methods = interesting.filter((name) => (resource[name]?.count ?? 0) > 0);
+  return {
+    count: methods.reduce((sum, name) => sum + resource[name].count, 0),
+    cpuEnqueueMs: methods.reduce((sum, name) => sum + resource[name].cpuEnqueueMs, 0),
+    methods,
+  };
+}
+
+function classifyDropouts({ frame, movementMs, inputSprint, startPerfMs, startWallMs, longTasks, longAnimationFrames, eventTiming, automationEntries, trace, qualityTransitions }) {
+  const samples = Array.isArray(frame.rawSamples) ? frame.rawSamples : [];
+  const starts = frame.renderWorkload?.startTimestampMs ?? [];
+  const ends = frame.renderWorkload?.endTimestampMs ?? [];
+  const resources = frame.renderWorkload?.resource ?? [];
+  const memorySamples = frame.frameAttribution?.memory?.samples ?? [];
+  let fallbackTime = startPerfMs;
+  return samples.flatMap((durationMs, frameIndex) => {
+    if (!(durationMs > 33)) return [];
+    let startMs = starts[frameIndex];
+    let endMs = ends[frameIndex];
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+      startMs = fallbackTime;
+      endMs = startMs + durationMs;
+    }
+    fallbackTime = endMs;
+    const overlappingLongTasks = longTasks.tasks.filter((task) => overlaps(startMs, endMs, task.startTimeMs, task.startTimeMs + task.durationMs));
+    const overlappingLoaf = longAnimationFrames.filter((entry) => overlaps(startMs, endMs, entry.startTimeMs, entry.startTimeMs + entry.durationMs));
+    const overlappingEvents = eventTiming.filter((entry) => overlaps(startMs, endMs, entry.startTimeMs, entry.startTimeMs + entry.durationMs));
+    const wallStart = startWallMs + (startMs - startPerfMs);
+    const wallEnd = startWallMs + (endMs - startPerfMs);
+    const overlappingAutomation = automationEntries.filter((entry) => {
+      if (!Number.isFinite(entry.startWallMs) || !Number.isFinite(entry.endWallMs)) return false;
+      if (entry.continuous !== false) return overlaps(wallStart, wallEnd, entry.startWallMs, entry.endWallMs);
+      return Math.abs(entry.startWallMs - wallStart) <= 25 || Math.abs(entry.endWallMs - wallEnd) <= 25;
+    }).map((entry) => ({ index: entry.index, method: entry.method, action: entry.action, keys: entry.keys, overlapMs: windowOverlapMs(wallStart, wallEnd, entry.startWallMs, entry.endWallMs) }));
+    const resource = resourceActivity(resources[frameIndex]);
+    const memoryNow = memorySamples[frameIndex];
+    const memoryNext = memorySamples[frameIndex + 1] ?? null;
+    const heapDropBytes = memoryNow && memoryNext ? memoryNow.usedJSHeapSizeBytes - memoryNext.usedJSHeapSizeBytes : 0;
+    const qualityOverlap = qualityTransitions.filter((transition) => transition.atMs >= (startMs - startPerfMs) - 100 && transition.atMs <= (endMs - startPerfMs) + 100);
+    const traceOffsetMs = trace.clockSync?.fit?.status === "fitted-cdp-performance-metric" && Number.isFinite(trace.clockSync.fit.offsetMs) ? trace.clockSync.fit.offsetMs : null;
+    const mapTraceEvent = (event) => {
+      if (traceOffsetMs === null || !Number.isFinite(event?.tsUs)) return null;
+      const eventStartMs = event.tsUs / 1000 - traceOffsetMs;
+      const eventEndMs = eventStartMs + (Number.isFinite(event.durUs) ? event.durUs / 1000 : 0);
+      return overlaps(startMs, endMs, eventStartMs, eventEndMs) ? { ...event, pageStartMs: eventStartMs, pageEndMs: eventEndMs } : null;
+    };
+    const overlappingTraceGcEvents = (trace.health?.gcEvents ?? []).map(mapTraceEvent).filter(Boolean);
+    const overlappingTraceCompositorEvents = (trace.health?.compositorEvents ?? []).map(mapTraceEvent).filter(Boolean);
+    const scriptExcessMs = overlappingLoaf.flatMap((entry) => entry.scripts ?? []).reduce((sum, script) => sum + (Number.isFinite(script.duration) ? script.duration : 0), 0);
+    const excessMs = Math.max(0, durationMs - 16.7);
+    const reasons = [];
+    let category = "unexplained";
+    let confidence = "low";
+    let releaseMeaning = "counts-against-unexplained-budget";
+    if (overlappingAutomation.length > 0) {
+      category = "automation-interference";
+      confidence = "medium";
+      releaseMeaning = "invalidates-artifact-environment";
+      reasons.push("automation/CDP/input activity overlaps the dropout window");
+    } else if (scriptExcessMs >= excessMs * 0.7 && overlappingLoaf.length > 0) {
+      category = "app-main-thread";
+      confidence = "medium";
+      releaseMeaning = "product-failure-if-release-evidence";
+      reasons.push("LoAF script durations cover at least 70 percent of excess frame time; exact production phase ownership is unavailable in Phase A");
+    } else if (resource.count > 0) {
+      category = "resource-upload-or-compile";
+      confidence = "medium";
+      releaseMeaning = "product-or-warmup-policy-failure-if-release-evidence";
+      reasons.push(`WebGL compile/upload/allocation methods overlap: ${resource.methods.join(",")}`);
+    } else if ((heapDropBytes >= 1024 * 1024 || overlappingTraceGcEvents.length > 0) && overlappingLongTasks.length > 0) {
+      category = "gc-main-thread";
+      confidence = "low";
+      releaseMeaning = "product-failure-unless-externally-induced";
+      reasons.push(overlappingTraceGcEvents.length > 0 ? "mapped V8/GC trace events overlap a long-task-overlapped dropout" : "heap drops by at least 1 MiB adjacent to a long-task-overlapped dropout; V8 trace attribution is unavailable or inconclusive");
+    } else {
+      reasons.push("no overlapping automation, sufficient LoAF script attribution, resource upload/compile counters, quality transition, or corroborating heap/GC evidence was measured");
+      if (overlappingLongTasks.length > 0) reasons.push("a long task overlaps, but available attribution does not identify its owner");
+      if (!trace.enabled) reasons.push("tracing was off for this run");
+      else if (trace.error || trace.health?.parseError) reasons.push("trace evidence is unavailable or unparsable");
+      else reasons.push("available trace/observer evidence is insufficient for attribution");
+    }
+    return [{
+      frameIndex,
+      startMs,
+      endMs,
+      durationMs,
+      routeProgressRatio: inputSprint ? null : Math.max(0, Math.min(1, (endMs - startPerfMs) / movementMs)),
+      workloadDelta: {
+        drawCalls: frame.renderWorkload?.drawCalls?.[frameIndex] ?? null,
+        triangles: frame.renderWorkload?.triangles?.[frameIndex] ?? null,
+        drawCallDeltaFromPrevious: frameIndex > 0 && Number.isFinite(frame.renderWorkload?.drawCalls?.[frameIndex]) && Number.isFinite(frame.renderWorkload?.drawCalls?.[frameIndex - 1]) ? frame.renderWorkload.drawCalls[frameIndex] - frame.renderWorkload.drawCalls[frameIndex - 1] : null,
+        triangleDeltaFromPrevious: frameIndex > 0 && Number.isFinite(frame.renderWorkload?.triangles?.[frameIndex]) && Number.isFinite(frame.renderWorkload?.triangles?.[frameIndex - 1]) ? frame.renderWorkload.triangles[frameIndex] - frame.renderWorkload.triangles[frameIndex - 1] : null,
+      },
+      overlaps: {
+        longTasks: overlappingLongTasks,
+        longAnimationFrames: overlappingLoaf,
+        eventTiming: overlappingEvents,
+        automation: overlappingAutomation,
+        qualityTransitions: qualityOverlap,
+        resource,
+        heapDropBytes,
+        traceGcEvents: overlappingTraceGcEvents,
+        traceCompositorEvents: overlappingTraceCompositorEvents,
+      },
+      classification: { category, confidence, releaseMeaning, reasons },
+    }];
+  });
+}
+
+async function measureMovement({ page, cdp, network, consoleMessages, pageErrors, options, definition, automation }) {
+  automation.activeMovementId = definition.id;
   const inputSprint = definition.kind === "input-sprint";
   const viewpoint = inputSprint ? MOVING_PROBE : traversalStartViewpoint(definition);
   const movementMs = inputSprint ? options.movementMs : definition.durationMs;
@@ -1446,22 +2223,44 @@ async function measureMovement({ page, cdp, network, consoleMessages, pageErrors
   await page.waitForTimeout(options.settleMs);
   let traversalPrewarm = null;
   if (!inputSprint) {
-    const warmupExecution = await driveKinematicTraversal(page, definition);
-    const warmupReset = await applyViewpoint(page, viewpoint);
-    traversalPrewarm = {
-      ...warmupExecution,
-      measured: false,
-      resetApplied: warmupReset.applied,
-      resetMethod: warmupReset.method,
-      resetReason: warmupReset.reason,
-    };
-    await page.waitForTimeout(options.settleMs);
+    if (options.traversalPrewarm) {
+      const warmupExecution = await driveKinematicTraversal(page, definition);
+      const warmupReset = await applyViewpoint(page, viewpoint);
+      traversalPrewarm = {
+        ...warmupExecution,
+        enabled: true,
+        status: warmupExecution.error === null && warmupExecution.failedTeleportCount === 0 ? "executed" : "executed-with-errors",
+        measured: false,
+        resetApplied: warmupReset.applied,
+        resetMethod: warmupReset.method,
+        resetReason: warmupReset.reason,
+        settleMs: options.settleMs,
+      };
+      await page.waitForTimeout(options.settleMs);
+    } else {
+      traversalPrewarm = {
+        method: definition.method,
+        updateCadenceMs: 50,
+        commandedDistanceMeters: 0,
+        teleportCount: 0,
+        failedTeleportCount: 0,
+        error: null,
+        enabled: false,
+        status: "skipped-by-option",
+        measured: false,
+        resetApplied: false,
+        resetMethod: null,
+        resetReason: "traversal prewarm disabled by probe option; diagnostic cold-route evidence only",
+        settleMs: options.settleMs,
+      };
+    }
   }
   await resetRenderMeasurements(page);
   const memoryBefore = await readMemory(page, cdp);
   const qualityBefore = await readQualityStatus(page);
   const playerBefore = await readPlayer(page);
   const shadowLatticeBefore = await readShadowLatticeStatus(page);
+  const tracing = await startTracing(cdp, page, options, definition.id);
   const startWallMs = Date.now();
   const startPerfMs = await performanceNow(page);
   const startNetwork = networkSnapshot(network);
@@ -1500,6 +2299,7 @@ async function measureMovement({ page, cdp, network, consoleMessages, pageErrors
     };
     qualitySeries = [];
   }
+  const trace = await tracing.stop();
   const endWallMs = Date.now();
   const endPerfMs = await performanceNow(page);
   const qualityAfter = await readQualityStatus(page);
@@ -1507,10 +2307,15 @@ async function measureMovement({ page, cdp, network, consoleMessages, pageErrors
   const memoryAfter = await readMemory(page, cdp);
   const shadowLatticeAfter = await readShadowLatticeStatus(page);
   const longTasks = await readLongTasks(page, startPerfMs, endPerfMs);
+  const longAnimationFrames = await readPerformanceEntries(page, "longAnimationFrames", startPerfMs, endPerfMs);
+  const eventTiming = await readPerformanceEntries(page, "eventTiming", startPerfMs, endPerfMs);
+  const measureEntries = await readPerformanceEntries(page, "measures", startPerfMs, endPerfMs);
+  const paintEntries = await readPerformanceEntries(page, "paints", startPerfMs, endPerfMs);
   const qualityForEstimate = qualityAfter.status ?? qualityBefore.status ?? { activeLevel: "high" };
   const render = withMemoryEstimate(await readRenderInfo(page), qualityForEstimate);
   const endNetwork = networkSnapshot(network);
   const transitions = computeQualityTransitions(qualitySeries);
+  const resolutionEvents = transitions.filter((transition) => transition.before.resolutionScale !== transition.after.resolutionScale);
   const finalFiveSecondStartMs = Math.max(0, movementMs - 5000);
   const finalFiveSecondTransitionCount = transitions.filter((transition) => transition.atMs >= finalFiveSecondStartMs).length;
   const displacementMeters = playerBefore && playerAfter
@@ -1534,6 +2339,21 @@ async function measureMovement({ page, cdp, network, consoleMessages, pageErrors
   const waypointPath = inputSprint
     ? null
     : definition.waypoints.map(([x, z]) => ({ x, z }));
+  const automationEntries = automationSlice(automation, definition.id);
+  const dropouts = classifyDropouts({
+    frame,
+    movementMs,
+    inputSprint,
+    startPerfMs,
+    startWallMs,
+    longTasks,
+    longAnimationFrames,
+    eventTiming,
+    automationEntries,
+    trace,
+    qualityTransitions: transitions,
+  });
+  automation.activeMovementId = null;
   return {
     id: definition.id,
     label: definition.label,
@@ -1571,6 +2391,7 @@ async function measureMovement({ page, cdp, network, consoleMessages, pageErrors
       after: qualityAfter,
       series: qualitySeries,
       transitions,
+      resolutionEvents,
       adaptationObserved: qualityAdaptationObserved(qualityBefore.status, qualityAfter.status, transitions),
       finalFiveSecondTransitionCount,
     },
@@ -1583,6 +2404,16 @@ async function measureMovement({ page, cdp, network, consoleMessages, pageErrors
     },
     longTaskCount: longTasks.count,
     longTasks,
+    longAnimationFrames,
+    eventTiming,
+    measureEntries,
+    paintEntries,
+    automation: {
+      entries: automationEntries,
+      clockMapping: "wall-clock automation entries use the movement's measured wall/page start pair; continuous overlaps are exact only within wall-clock capture granularity",
+    },
+    trace,
+    dropouts,
     network: networkDelta(startNetwork, endNetwork),
     console: phaseConsoleSummary(consoleMessages, pageErrors, startWallMs, endWallMs),
     render,
@@ -1631,6 +2462,8 @@ async function runProbe(options) {
     });
 
     const cdp = await context.newCDPSession(page);
+    const automation = createAutomationTimeline();
+    instrumentAutomation(page, cdp, automation);
     await cdp.send("Network.enable");
     await cdp.send("Performance.enable");
     const network = {
@@ -1816,6 +2649,7 @@ async function runProbe(options) {
         pageErrors,
         options,
         definition,
+        automation,
       }));
     }
 
@@ -1864,6 +2698,49 @@ async function runProbe(options) {
       })),
     ];
 
+    const observerHealth = await readObserverHealth(page);
+    const traceRuns = movementResults.map((movement) => ({
+      movementId: movement.id,
+      enabled: movement.trace?.enabled === true,
+      artifactPath: movement.trace?.artifactPath ?? null,
+      started: movement.trace?.started === true,
+      stopped: movement.trace?.stopped === true,
+      error: movement.trace?.error ?? null,
+      clockSyncFit: movement.trace?.clockSync?.fit ?? null,
+      eventsParsed: movement.trace?.health?.eventsParsed ?? 0,
+      parseError: movement.trace?.health?.parseError ?? null,
+    }));
+    const attribution = {
+      instrumentationVersion: "schema-v3-phase-a-observer-cdp-v1",
+      observerHealth,
+      phaseAlignment: {
+        status: "harness-owned-partial",
+        frameClock: "performance.now requestAnimationFrame timestamps",
+        automationClock: "wall-clock Date.now mapped through measured movement start pairs",
+        traceClock: "CDP tracing timestamps fitted against paired performance.now/Performance.getMetrics timestamps",
+        limitations: [
+          "production application phase markers are unavailable in Phase A because production runtime edits are out of scope",
+          "automation wall-clock mapping is millisecond-granularity and is used only as interference evidence, not proof of causation",
+        ],
+      },
+      trace: {
+        enabled: options.trace !== "off",
+        profile: options.trace,
+        categories: traceCategoriesForProfile(options.trace),
+        artifactPaths: traceRuns.map((run) => run.artifactPath).filter(Boolean),
+        runs: traceRuns,
+        clockSync: {
+          status: traceRuns.length > 0 && traceRuns.every((run) => run.clockSyncFit?.status === "fitted-cdp-performance-metric") ? "fitted-cdp-performance-metric" : (options.trace === "off" ? "not-required-trace-off" : "partial-or-unavailable"),
+          method: "paired page performance.now and CDP Performance.getMetrics timestamp samples before and after tracing; wall-clock is never used for trace-event correlation",
+        },
+      },
+      automationTimeline: automationHealth(automation),
+      hostMonitor: {
+        available: false,
+        reason: "host CPU/GPU/process monitoring is not implemented in Phase A; host noise is therefore never inferred or used as an explanatory classification",
+      },
+    };
+
     await context.close();
 
     const startupAttempts = [{ startupMs: initialStartup.startupMs, consoleErrors: [], pageErrors: [] }];
@@ -1898,7 +2775,7 @@ async function runProbe(options) {
     const anyCameraApplied = probeResults.some((probeResult) => probeResult.camera.applied) || movementResults.some((movement) => movement.camera.applied);
 
     return {
-      schemaVersion: 2,
+      schemaVersion: 3,
       kind: "uva-browser-perf-probe",
       status: "ok",
       startedAt,
@@ -1951,6 +2828,9 @@ async function runProbe(options) {
       },
       render: finalMovement.render,
       world,
+      metrics: {
+        attribution,
+      },
       probes: probeResults,
       probeCount: probeResults.length,
       movements: movementResults,
@@ -1982,7 +2862,7 @@ async function main() {
       ? " Playwright Chromium is unavailable; run `npx playwright install chromium` in this worktree."
       : "";
     const failure = {
-      schemaVersion: 2,
+      schemaVersion: 3,
       kind: "uva-browser-perf-probe",
       status: "error",
       startedAt: new Date().toISOString(),

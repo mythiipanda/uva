@@ -183,6 +183,38 @@ function renderMarkdown(report) {
     lines.push(`| ${movement.label ?? movement.id ?? "movement"} | ${movement.kind ?? "unknown"} | ${completion} | ${formatMetric(movement.frame?.p95FrameMs, "ms")} | ${formatNumber(movement.frame?.framesOver33ms, 0)} | ${formatNumber(movement.frame?.samples, 0)} | ${formatNumber(movement.quality?.transitions?.length, 0)} | ${formatNumber(movement.longTaskCount, 0)} | ${movement.evidenceLabel ?? "unknown"} |`);
   }
 
+  if (report.schemaVersion === 3) {
+    const attribution = metrics.metrics?.attribution ?? metrics.attribution ?? {};
+    const observerHealth = attribution.observerHealth ?? {};
+    const trace = attribution.trace ?? {};
+    const dropoutRows = movements.map((movement) => {
+      const categories = {};
+      for (const dropout of Array.isArray(movement.dropouts) ? movement.dropouts : []) {
+        const category = dropout?.classification?.category ?? "missing";
+        categories[category] = (categories[category] ?? 0) + 1;
+      }
+      const categoryText = Object.entries(categories).map(([category, count]) => `${category}:${count}`).join(", ") || "none";
+      const prewarm = movement.traversalPrewarm ? `present (enabled=${movement.traversalPrewarm.enabled}, status=${movement.traversalPrewarm.status}, measured=${movement.traversalPrewarm.measured}, reset=${movement.traversalPrewarm.resetApplied})` : "absent";
+      return `| ${movement.label ?? movement.id ?? "movement"} | ${formatNumber(movement.dropouts?.length, 0)} | ${categoryText} | ${prewarm} | ${movement.trace?.clockSync?.fit?.status ?? "n/a"} |`;
+    });
+    lines.push(
+      "",
+      "## Schema-v3 dropout attribution health",
+      "",
+      `- Instrumentation: ${attribution.instrumentationVersion ?? "unknown"}`,
+      `- PerformanceObserver: ${observerHealth.performanceObserverAvailable === true ? "available" : "unavailable or unknown"}`,
+      `- Long-task observer: ${observerHealth.longtask?.observing === true ? "observing" : observerHealth.longtask?.error ?? "unknown"}`,
+      `- LoAF observer: ${observerHealth.longAnimationFrame?.observing === true ? "observing" : observerHealth.longAnimationFrame?.error ?? "unknown"}`,
+      `- Event-timing observer: ${observerHealth.event?.observing === true ? "observing" : observerHealth.event?.error ?? "unknown"}`,
+      `- Trace profile: ${trace.profile ?? "unknown"}; clock sync: ${trace.clockSync?.status ?? "unknown"}`,
+      `- Host monitor: ${attribution.hostMonitor?.available === true ? "available" : attribution.hostMonitor?.reason ?? "unavailable"}`,
+      "",
+      "| Route | Dropouts | Classification counts | traversalPrewarm | Trace clock fit |",
+      "| --- | ---: | --- | --- | --- |",
+      ...dropoutRows,
+    );
+  }
+
   lines.push(
     "",
     "## Renderer and hooks",
@@ -214,9 +246,9 @@ function parseArtifactList(value, optionName) {
   return entries;
 }
 
-function assertSchemaV2(report, filePath) {
-  if (report?.schemaVersion !== 2) {
-    throw new Error(`${filePath} is schemaVersion ${report?.schemaVersion ?? "missing"}; schema v1 artifacts are legacy diagnostics and are rejected for v2 comparison/preflight`);
+function assertSupportedSchema(report, filePath) {
+  if (report?.schemaVersion !== 2 && report?.schemaVersion !== 3) {
+    throw new Error(`${filePath} is schemaVersion ${report?.schemaVersion ?? "missing"}; only schema v2/v3 artifacts are supported and schema v1 artifacts remain explicitly rejected`);
   }
   if (report.kind !== "uva-perf-report") throw new Error(`${filePath} is not a uva-perf-report artifact`);
   if (report.validation?.complete !== true || report.status !== "ok") {
@@ -245,6 +277,7 @@ function validateCompatibility(baselineReports, candidateReports) {
   };
   for (const side of [baselineReports, candidateReports]) {
     for (const { report, filePath } of side) {
+      if (report.schemaVersion !== first.schemaVersion) compatibilityError(`schema version mismatch in ${filePath}`);
       if (report.workload?.qualityPreference !== first.workload?.qualityPreference) compatibilityError(`quality mode mismatch in ${filePath}`);
       if (report.metrics?.browser?.webgl?.backend !== first.metrics?.browser?.webgl?.backend) compatibilityError(`WebGL backend mismatch in ${filePath}`);
       const viewport = report.metrics?.viewport ?? {};
@@ -281,6 +314,7 @@ function compareSeries(baselineReports, candidateReports, definition, scope) {
   return {
     key: definition.key,
     label: definition.label,
+    scope,
     unit: definition.unit,
     direction: definition.direction,
     baseline,
@@ -340,7 +374,7 @@ function compareMarkdown(comparison) {
 async function writeSingleReport(options) {
   if (!options.input || !options.output) throw new Error(`report requires --input and --output\n${usage()}`);
   const report = await readJson(options.input);
-  if (report.schemaVersion !== 2) throw new Error(`${options.input} is schemaVersion ${report.schemaVersion ?? "missing"}; schema v1 artifacts are legacy diagnostics only`);
+  if (report.schemaVersion !== 2 && report.schemaVersion !== 3) throw new Error(`${options.input} is schemaVersion ${report.schemaVersion ?? "missing"}; only schema v2/v3 artifacts are supported`);
   await writeText(options.output, renderMarkdown(report));
   globalThis.console.log(`performance markdown written to ${displayPath(options.output)}`);
 }
@@ -355,7 +389,7 @@ async function writeComparison(options) {
   if (overlap.length > 0) throw new Error(`baseline and candidate artifact lists overlap: ${overlap.join(", ")}`);
   const loadSide = async (paths) => Promise.all(paths.map(async (filePath) => {
     const report = await readJson(filePath);
-    assertSchemaV2(report, filePath);
+    assertSupportedSchema(report, filePath);
     return { filePath, report };
   }));
   const baselineReports = await loadSide(baselinePaths);
@@ -386,7 +420,7 @@ async function writeComparison(options) {
   const p95 = median(baselineReports.map(({ report }) => report.metrics.frame.p95FrameMs));
   const vsyncLimited = p95 !== null && p95 <= 17.5;
   const comparison = {
-    schemaVersion: 2,
+    schemaVersion: first.schemaVersion,
     kind: "uva-perf-comparison",
     generatedAt: new Date().toISOString(),
     status,

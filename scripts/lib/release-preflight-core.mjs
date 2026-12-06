@@ -636,6 +636,80 @@ function validateFinalQualityBehavior(movement, movementPath, qualityMode, malfo
   if (finalTwo.some((transition) => transition.direction !== "neutral")) failures.push(`${movementPath} has a non-neutral quality transition during the final two seconds`);
 }
 
+function perfObserverEntryHealthy(value) {
+  return perfIsRecord(value) && (value.observing === true || (typeof value.error === "string" && value.error.length > 0));
+}
+
+function validatePerfSchemaV3Attribution(metrics, malformed, failures) {
+  const attribution = perfObject(metrics.metrics?.attribution, "metrics.metrics.attribution", malformed);
+  if (!attribution) return;
+  if (typeof attribution.instrumentationVersion !== "string" || attribution.instrumentationVersion.length === 0) malformed.push("metrics.metrics.attribution.instrumentationVersion must be a nonempty string");
+  const observerHealth = perfObject(attribution.observerHealth, "metrics.metrics.attribution.observerHealth", malformed);
+  if (observerHealth) {
+    if (observerHealth.performanceObserverAvailable !== true) failures.push("schema-v3 PerformanceObserver is unavailable");
+    if (!Array.isArray(observerHealth.supportedEntryTypes)) malformed.push("schema-v3 observerHealth.supportedEntryTypes must be an array");
+    for (const key of ["longtask", "longAnimationFrame", "event"]) {
+      if (!perfObserverEntryHealthy(observerHealth[key])) failures.push(`schema-v3 ${key} observer is neither observing nor explicitly unavailable`);
+    }
+  }
+  const trace = perfObject(attribution.trace, "metrics.metrics.attribution.trace", malformed);
+  if (trace) {
+    if (typeof trace.enabled !== "boolean" || typeof trace.profile !== "string" || !Array.isArray(trace.categories)) malformed.push("schema-v3 trace provenance must include enabled/profile/categories");
+    if (!perfIsRecord(trace.clockSync)) malformed.push("schema-v3 trace clockSync health is missing");
+  }
+  if (!perfIsRecord(attribution.automationTimeline) || typeof attribution.automationTimeline.entryCount !== "number") malformed.push("schema-v3 automationTimeline health is incomplete");
+  const hostMonitor = attribution.hostMonitor;
+  if (!perfIsRecord(hostMonitor) || typeof hostMonitor.available !== "boolean" || (hostMonitor.available === false && typeof hostMonitor.reason !== "string")) {
+    malformed.push("schema-v3 hostMonitor availability must be explicit");
+  }
+
+  const movements = Array.isArray(metrics.movements) ? metrics.movements : [];
+  movements.forEach((movement, index) => {
+    const movementPath = `metrics.movements[${index}]`;
+    if (!perfIsRecord(movement)) return;
+    if (!Array.isArray(movement.longAnimationFrames)) malformed.push(`${movementPath}.longAnimationFrames must be an array`);
+    if (!Array.isArray(movement.eventTiming)) malformed.push(`${movementPath}.eventTiming must be an array`);
+    if (!Array.isArray(movement.dropouts)) malformed.push(`${movementPath}.dropouts must be an array`);
+    else {
+      const over33 = movement.frame?.framesOver33ms;
+      if (typeof over33 === "number" && movement.dropouts.length !== over33) failures.push(`${movementPath} must classify every frame over 33 ms`);
+      movement.dropouts.forEach((dropout, dropoutIndex) => {
+        const category = dropout?.classification?.category;
+        if (typeof category !== "string" || category === "host-noise" || typeof dropout?.classification?.confidence !== "string" || typeof dropout?.classification?.releaseMeaning !== "string" || !Array.isArray(dropout?.classification?.reasons)) {
+          malformed.push(`${movementPath}.dropouts[${dropoutIndex}] lacks a valid non-host-noise classification`);
+        }
+      });
+    }
+    if (!perfIsRecord(movement.automation) || !Array.isArray(movement.automation.entries)) malformed.push(`${movementPath}.automation.entries must be an array`);
+    if (!perfIsRecord(movement.trace) || typeof movement.trace.enabled !== "boolean" || typeof movement.trace.profile !== "string" || !Array.isArray(movement.trace.categories) || !perfIsRecord(movement.trace.clockSync)) {
+      malformed.push(`${movementPath}.trace provenance is incomplete`);
+    } else if (movement.trace.enabled === true) {
+      const health = perfIsRecord(movement.trace.health) ? movement.trace.health : {};
+      const explicitFailure = typeof movement.trace.error === "string" || typeof health.streamReadError === "string" || typeof health.parseError === "string" || health.tracingCompleteTimedOut === true;
+      if (typeof movement.trace.artifactPath !== "string" && !explicitFailure) failures.push(`${movementPath} tracing is enabled but neither artifact nor explicit failure is present`);
+      const fit = movement.trace.clockSync.fit;
+      if (typeof movement.trace.error !== "string" && (!perfIsRecord(fit) || typeof fit.status !== "string" || (fit.status !== "fitted-cdp-performance-metric" && typeof fit.reason !== "string"))) {
+        malformed.push(`${movementPath}.trace clock-sync fit lacks a status or explicit unavailable reason`);
+      }
+    }
+    if (!perfIsRecord(movement.frame?.frameAttribution) || !perfIsRecord(movement.frame.frameAttribution.memory)) malformed.push(`${movementPath}.frameAttribution.memory evidence is missing`);
+    if (!Array.isArray(movement.frame?.renderWorkload?.resource)) malformed.push(`${movementPath}.frame.renderWorkload.resource series is missing`);
+    if (movement.kind === "kinematic-traversal") {
+      if (!perfIsRecord(movement.traversalPrewarm)) {
+        failures.push(`${movementPath}.traversalPrewarm is missing`);
+      } else {
+        const prewarm = movement.traversalPrewarm;
+        if (prewarm.measured !== false) failures.push(`${movementPath}.traversalPrewarm must remain unmeasured warmup evidence`);
+        if (prewarm.enabled !== true) failures.push(`${movementPath}.traversalPrewarm must be enabled for release evidence`);
+        if (prewarm.status !== "executed") failures.push(`${movementPath}.traversalPrewarm must have executed cleanly`);
+        if (prewarm.resetApplied !== true) failures.push(`${movementPath}.traversalPrewarm reset evidence is missing or false`);
+        if (!Number.isFinite(prewarm.settleMs)) failures.push(`${movementPath}.traversalPrewarm settle evidence is missing`);
+        if (prewarm.error !== null || prewarm.failedTeleportCount !== 0) failures.push(`${movementPath}.traversalPrewarm contains warmup execution errors`);
+      }
+    }
+  });
+}
+
 async function validatePerformanceArtifact(root, perfPath, expectedSha) {
   const resolvedPath = path.resolve(root, perfPath);
   let report;
@@ -649,7 +723,7 @@ async function validatePerformanceArtifact(root, perfPath, expectedSha) {
   const top = perfObject(report, "report", malformed);
   if (!top) return { ok: false, path: perfPath, malformed, failures, failureCount: 0, malformedCount: malformed.length };
   if (top.kind !== "uva-perf-report") malformed.push("report.kind must be uva-perf-report");
-  if (top.schemaVersion !== 2) malformed.push(`report.schemaVersion must be 2; schema v1 artifacts are legacy diagnostics and are explicitly rejected (got ${String(top.schemaVersion)})`);
+  if (top.schemaVersion !== 2 && top.schemaVersion !== 3) malformed.push(`report.schemaVersion must be 2 or 3; schema v1 artifacts are legacy diagnostics and are explicitly rejected (got ${String(top.schemaVersion)})`);
   if (top.status !== "ok") failures.push(`report.status is ${String(top.status)}, expected ok`);
   if (top.validation?.complete !== true) failures.push("report.validation.complete is false; invalid runs must be rerun, not averaged away");
   if (top.evidence?.class !== "production-preview-real-gpu") failures.push(`evidence class ${String(top.evidence?.class)} is not production-preview-real-gpu release evidence`);
@@ -686,6 +760,7 @@ async function validatePerformanceArtifact(root, perfPath, expectedSha) {
 
   const metrics = perfObject(top.metrics, "report.metrics", malformed);
   if (metrics) {
+    if (top.schemaVersion === 3) validatePerfSchemaV3Attribution(metrics, malformed, failures);
     const host = validateHostProvenance(metrics.host, "metrics.host", malformed);
     if (host.platform !== "win32") failures.push("release evidence scope is desktop Windows; host platform must be win32");
     const browser = perfObject(metrics.browser, "metrics.browser", malformed);
