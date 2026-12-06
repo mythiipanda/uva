@@ -53,18 +53,20 @@ function detailFor(world: WorldSnapshot) {
 }
 
 function nearEntries(world: WorldSnapshot, quality: "low" | "medium" | "high" = "high", centerX = 21, centerZ = 21) {
+  const axis = { ox: 0, oz: -70, dx: 0, dz: 1, length: 140 };
   return generateNearTurfEntries({
     centerX,
     centerZ,
     quality,
     detail: detailFor(world),
     lawnAreaId: "test-lawn",
-    axis: { ox: 0, oz: -70, dx: 0, dz: 1, length: 140 },
+    axis,
+    lawnLayout: { axis, areaId: "test-lawn", breaks: [], minT: 0, maxT: 140, minL: -60, maxL: 60 },
   });
 }
 
 describe("procedural turf clump geometry", () => {
-  it("uses curved distributed blades with carpet-integrated normals and restrained cost", () => {
+  it("uses a low irregular surface carrier with compressed carpet values", () => {
     const geometry = buildTurfClumpGeometry();
     const positions = geometry.getAttribute("position");
     const colors = geometry.getAttribute("color");
@@ -72,43 +74,43 @@ describe("procedural turf clump geometry", () => {
     const index = geometry.getIndex();
     expect(index).not.toBeNull();
     expect(index!.count / 3).toBe(TURF_CLUMP_TRIANGLE_COUNT);
-    expect(TURF_CLUMP_TRIANGLE_COUNT).toBe(12);
-    expect(positions.count).toBe(20);
-    let maxY = 0;
-    let narrowestBase = Infinity;
-    let minRootX = Infinity;
-    let maxRootX = -Infinity;
-    let minRootZ = Infinity;
-    let maxRootZ = -Infinity;
-    for (let blade = 0; blade < 4; blade += 1) {
-      const offset = blade * 5;
-      const baseWidth = Math.hypot(positions.getX(offset) - positions.getX(offset + 1), positions.getZ(offset) - positions.getZ(offset + 1));
-      narrowestBase = Math.min(narrowestBase, baseWidth);
-      const rootX = (positions.getX(offset) + positions.getX(offset + 1)) / 2;
-      const rootZ = (positions.getZ(offset) + positions.getZ(offset + 1)) / 2;
-      const midX = (positions.getX(offset + 2) + positions.getX(offset + 3)) / 2;
-      const midZ = (positions.getZ(offset + 2) + positions.getZ(offset + 3)) / 2;
-      const tipX = positions.getX(offset + 4);
-      const tipZ = positions.getZ(offset + 4);
-      minRootX = Math.min(minRootX, rootX);
-      maxRootX = Math.max(maxRootX, rootX);
-      minRootZ = Math.min(minRootZ, rootZ);
-      maxRootZ = Math.max(maxRootZ, rootZ);
-      const midOffset = Math.hypot(midX - rootX, midZ - rootZ);
-      const tipOffset = Math.hypot(tipX - rootX, tipZ - rootZ);
-      expect(tipOffset).toBeGreaterThan(midOffset);
-      expect(colors.getY(offset)).toBeLessThan(colors.getY(offset + 4));
-    }
+    expect(TURF_CLUMP_TRIANGLE_COUNT).toBe(4);
+    expect(positions.count).toBe(5);
+    expect(positions.getY(0)).toBeCloseTo(1, 5);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    let minGreen = Infinity;
+    let maxGreen = 0;
     for (let vertex = 0; vertex < positions.count; vertex += 1) {
-      maxY = Math.max(maxY, positions.getY(vertex));
+      minX = Math.min(minX, positions.getX(vertex));
+      maxX = Math.max(maxX, positions.getX(vertex));
+      minZ = Math.min(minZ, positions.getZ(vertex));
+      maxZ = Math.max(maxZ, positions.getZ(vertex));
+      minGreen = Math.min(minGreen, colors.getY(vertex));
+      maxGreen = Math.max(maxGreen, colors.getY(vertex));
       expect(normals.getX(vertex)).toBeCloseTo(0, 5);
       expect(normals.getY(vertex)).toBeCloseTo(1, 5);
       expect(normals.getZ(vertex)).toBeCloseTo(0, 5);
     }
-    expect(narrowestBase).toBeLessThan(0.04);
-    expect(maxRootX - minRootX).toBeGreaterThan(0.08);
-    expect(maxRootZ - minRootZ).toBeGreaterThan(0.08);
-    expect(maxY).toBeCloseTo(1, 5);
+    for (let vertex = 1; vertex < positions.count; vertex += 1) {
+      expect(positions.getY(vertex)).toBeLessThan(0.3);
+    }
+    expect(maxX - minX).toBeGreaterThan(0.24);
+    expect(maxZ - minZ).toBeGreaterThan(0.22);
+    expect(maxGreen).toBeLessThan(1.04);
+    expect(maxGreen / minGreen).toBeLessThan(1.04);
+    for (let triangle = 0; triangle < index!.count; triangle += 3) {
+      const ia = index!.getX(triangle);
+      const ib = index!.getX(triangle + 1);
+      const ic = index!.getX(triangle + 2);
+      const ax = positions.getX(ib) - positions.getX(ia);
+      const az = positions.getZ(ib) - positions.getZ(ia);
+      const bx = positions.getX(ic) - positions.getX(ia);
+      const bz = positions.getZ(ic) - positions.getZ(ia);
+      expect(az * bx - ax * bz).toBeGreaterThan(0);
+    }
     geometry.dispose();
   });
 });
@@ -118,38 +120,44 @@ describe("near-field turf generation", () => {
     const entries = nearEntries(turfWorld());
     const config = NEAR_TURF_QUALITY_CONFIG.high;
     expect(config.radius).toBeGreaterThanOrEqual(10);
-    expect(config.radius).toBeLessThanOrEqual(14);
-    expect(config.spacing).toBeGreaterThanOrEqual(0.32);
-    expect(config.spacing).toBeLessThanOrEqual(0.45);
-    expect(entries.length).toBeGreaterThan(1800);
+    expect(config.radius).toBeLessThanOrEqual(12);
+    expect(config.spacing).toBeGreaterThanOrEqual(0.2);
+    expect(config.spacing).toBeLessThanOrEqual(0.26);
+    expect(entries.length).toBeGreaterThan(3400);
     expect(entries.length).toBeLessThanOrEqual(config.budget);
     const area = Math.PI * config.radius * config.radius;
-    expect(entries.length / area).toBeGreaterThan(4.5);
-    expect(entries.length / area).toBeLessThan(8);
+    expect(entries.length / area).toBeGreaterThan(8);
+    expect(entries.length / area).toBeLessThan(16);
     expect(Math.max(...entries.map((entry) => Math.hypot(entry.x - 21, entry.z - 21)))).toBeLessThanOrEqual(config.radius + 0.01);
     const outer = entries.filter((entry) => Math.hypot(entry.x - 21, entry.z - 21) > config.radius * 0.9);
     expect(outer.length).toBeGreaterThan(0);
-    expect(Math.max(...outer.map((entry) => entry.ringScale))).toBeLessThan(0.7);
+    expect(Math.max(...outer.map((entry) => entry.ringScale))).toBeLessThan(0.9);
+    expect(Math.min(...outer.map((entry) => entry.ringScale))).toBeGreaterThan(0.78);
   });
 
   it("classifies Lawn separately from ordinary grass and keeps height ranges scale-correct", () => {
     const world = turfWorld({ sports: true });
     const detail = detailFor(world);
     const axis = { ox: 0, oz: -70, dx: 0, dz: 1, length: 140 };
-    const lawn = generateNearTurfEntries({ centerX: 21, centerZ: 21, quality: "high", detail, lawnAreaId: "test-lawn", axis });
-    const ordinary = generateNearTurfEntries({ centerX: 90, centerZ: 21, quality: "high", detail, lawnAreaId: "test-lawn", axis });
+    const lawnLayout = { axis, areaId: "test-lawn", breaks: [], minT: 0, maxT: 140, minL: -60, maxL: 60 };
+    const lawn = generateNearTurfEntries({ centerX: 21, centerZ: 21, quality: "high", detail, lawnAreaId: "test-lawn", axis, lawnLayout });
+    const ordinary = generateNearTurfEntries({ centerX: 90, centerZ: 21, quality: "high", detail, lawnAreaId: "test-lawn", axis, lawnLayout });
     expect(lawn.length).toBeGreaterThan(500);
     expect(ordinary.length).toBeGreaterThan(300);
     expect(lawn.every((entry) => entry.kind === "lawn")).toBe(true);
     expect(ordinary.every((entry) => entry.kind === "sports")).toBe(true);
-    expect(Math.min(...lawn.map((entry) => entry.scaleY))).toBeGreaterThanOrEqual(0.069);
-    expect(Math.max(...lawn.map((entry) => entry.scaleY))).toBeLessThanOrEqual(0.161);
-    expect(Math.min(...ordinary.map((entry) => entry.scaleY))).toBeGreaterThanOrEqual(0.119);
-    expect(Math.max(...ordinary.map((entry) => entry.scaleY))).toBeLessThanOrEqual(0.281);
+    expect(Math.min(...lawn.map((entry) => entry.scaleY))).toBeGreaterThanOrEqual(0.017);
+    expect(Math.max(...lawn.map((entry) => entry.scaleY))).toBeLessThanOrEqual(0.036);
+    expect(Math.min(...ordinary.map((entry) => entry.scaleY))).toBeGreaterThanOrEqual(0.027);
+    expect(Math.max(...ordinary.map((entry) => entry.scaleY))).toBeLessThanOrEqual(0.056);
     const lawnYawSpread = Math.max(...lawn.map((entry) => entry.yaw)) - Math.min(...lawn.map((entry) => entry.yaw));
     const ordinaryYawSpread = Math.max(...ordinary.map((entry) => entry.yaw)) - Math.min(...ordinary.map((entry) => entry.yaw));
-    expect(lawnYawSpread).toBeLessThan(0.45);
+    expect(lawnYawSpread).toBeGreaterThan(2.5);
     expect(ordinaryYawSpread).toBeGreaterThan(2.5);
+    expect(lawn.some((entry) => entry.mowing > 0.45)).toBe(true);
+    expect(lawn.some((entry) => entry.mowing < -0.35)).toBe(true);
+    expect(lawn.every((entry) => Math.abs(entry.mowing) <= 1)).toBe(true);
+    expect(ordinary.every((entry) => entry.mowing === 0)).toBe(true);
   });
 
   it("exacts excludes path corridors and overlapping hardscape while retaining edge density", () => {
@@ -208,10 +216,35 @@ describe("ground cover system regeneration and budget", () => {
     productionCover.updateView(-66, 150);
     const productionNear = productionCover.group.getObjectByName("near-turf-clumps") as THREE.InstancedMesh;
     const productionStatic = productionCover.group.getObjectByName("grass-tufts") as THREE.InstancedMesh;
+    productionCover.setSeason("autumn");
     const triangles = (productionNear.count + productionStatic.count) * TURF_CLUMP_TRIANGLE_COUNT;
     expect(productionStatic.count).toBeLessThanOrEqual(STATIC_TURF_TARGET);
     expect(productionNear.count).toBeLessThanOrEqual(NEAR_TURF_QUALITY_CONFIG.high.budget);
-    expect(triangles).toBeLessThanOrEqual(45_000);
+    expect(triangles).toBeLessThanOrEqual(30_000);
+    expect((productionNear.material as THREE.MeshLambertMaterial).customProgramCacheKey()).toContain("turf-distance-fade");
+    const colors = productionNear.instanceColor;
+    expect(colors).not.toBeNull();
+    let red = 0;
+    let green = 0;
+    let blue = 0;
+    let minLuminance = Infinity;
+    let maxLuminance = 0;
+    for (let i = 0; i < productionNear.count; i += 1) {
+      const r = colors!.getX(i);
+      const g = colors!.getY(i);
+      const b = colors!.getZ(i);
+      const luminance = r * 0.2126 + g * 0.7152 + b * 0.0722;
+      red += r;
+      green += g;
+      blue += b;
+      minLuminance = Math.min(minLuminance, luminance);
+      maxLuminance = Math.max(maxLuminance, luminance);
+    }
+    expect(green / productionNear.count).toBeGreaterThan(0.16);
+    expect(green / productionNear.count).toBeLessThan(0.25);
+    expect(red / productionNear.count).toBeLessThan(0.18);
+    expect(blue / productionNear.count).toBeLessThan(0.1);
+    expect(maxLuminance - minLuminance).toBeLessThan(0.065);
     cover.dispose();
     productionCover.dispose();
   }, 20_000);

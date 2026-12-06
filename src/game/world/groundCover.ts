@@ -2,11 +2,11 @@ import * as THREE from "three";
 import type { QualityLevel, Season } from "@/types/game";
 import type { Vec2, WorldSnapshot } from "@/types/world";
 import type { TerrainSampler } from "./terrain-sampler";
-import { AUTUMN_FOLIAGE } from "../materials/palette";
+import { AUTUMN_FOLIAGE, GRASS, GRASS_DARK, GRASS_DRY } from "../materials/palette";
 import { applyStylizedLighting } from "../render/materials";
 import { QUALITY_PROFILES } from "../render/quality";
 import { hashString, mulberry32, pointInPolygon, ringDistance, simplifyRing, valueNoise2 } from "./geo";
-import { axisCoords, axisYaw, lawnAxis, type LawnAxis } from "./lawn";
+import { axisCoords, lawnAxis, type LawnAxis } from "./lawn";
 import { polygonArea, samplePolygonUniform } from "./scatter";
 import { findLawnPanelLayout } from "./terrain";
 import { createGroundDetailLookup, type GroundDetailLookup } from "./ground-detail";
@@ -38,20 +38,22 @@ export interface CoverEntry {
   yaw: number;
   kind: TurfKind;
   edge: number;
+  wear: number;
+  mowing: number;
   ringScale: number;
 }
 
 export const STATIC_TURF_TARGET = 900;
-export const TURF_CLUMP_TRIANGLE_COUNT = 12;
+export const TURF_CLUMP_TRIANGLE_COUNT = 4;
 export const NEAR_TURF_CELL_SIZE = 2;
 export const NEAR_TURF_QUALITY_CONFIG: Record<QualityLevel, { radius: number; spacing: number; budget: number }> = {
-  low: { radius: 9, spacing: 0.62, budget: 700 },
-  medium: { radius: 11, spacing: 0.48, budget: 1650 },
-  high: { radius: 12, spacing: 0.38, budget: 3000 },
+  low: { radius: 8.2, spacing: 0.42, budget: 1000 },
+  medium: { radius: 9.2, spacing: 0.3, budget: 2700 },
+  high: { radius: 10.2, spacing: 0.24, budget: 5200 },
 };
 
 const LEAF_TARGET = 720;
-const TURF_SURFACE_LIFT = 0.052;
+const TURF_SURFACE_LIFT = 0.026;
 const COVER_DISTANCE_HYSTERESIS = 64;
 
 const scratchMatrix = new THREE.Matrix4();
@@ -60,6 +62,8 @@ const scratchQuat = new THREE.Quaternion();
 const scratchScale = new THREE.Vector3();
 const scratchEuler = new THREE.Euler();
 const scratchColor = new THREE.Color();
+const turfShadowColor = new THREE.Color(GRASS_DARK);
+const turfWornColor = new THREE.Color(GRASS_DRY);
 
 function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value));
@@ -76,54 +80,26 @@ function gridRandom(ix: number, iz: number, salt: number): number {
 }
 
 export function buildTurfClumpGeometry(): THREE.BufferGeometry {
-  const positions: number[] = [];
-  const colors: number[] = [];
-  const indices: number[] = [];
-  const blades = [
-    { rootX: 0, rootZ: 0, angle: 0.18, halfWidth: 0.016, midHalfWidth: 0.0115, height: 0.98, lean: 0.09, bend: 0.012 },
-    { rootX: 0.058, rootZ: -0.035, angle: 0.78, halfWidth: 0.0145, midHalfWidth: 0.0105, height: 0.88, lean: 0.125, bend: -0.014 },
-    { rootX: -0.066, rootZ: -0.042, angle: -0.52, halfWidth: 0.016, midHalfWidth: 0.011, height: 0.8, lean: 0.145, bend: 0.012 },
-    { rootX: 0.038, rootZ: 0.066, angle: 1.48, halfWidth: 0.018, midHalfWidth: 0.0125, height: 0.7, lean: 0.16, bend: -0.01 },
+  const positions = [
+    0, 1, 0,
+    -0.132, 0.22, -0.07,
+    0.106, 0.18, -0.126,
+    0.134, 0.26, 0.096,
+    -0.116, 0.2, 0.118,
   ];
-  for (let blade = 0; blade < blades.length; blade += 1) {
-    const spec = blades[blade]!;
-    const dx = Math.cos(spec.angle);
-    const dz = Math.sin(spec.angle);
-    const px = -dz;
-    const pz = dx;
-    const midCenterX = spec.rootX + dx * spec.lean * 0.38 + px * spec.bend;
-    const midCenterZ = spec.rootZ + dz * spec.lean * 0.38 + pz * spec.bend;
-    const tipX = spec.rootX + dx * spec.lean + px * spec.bend * 1.7;
-    const tipZ = spec.rootZ + dz * spec.lean + pz * spec.bend * 1.7;
-    const midY = spec.height * 0.52;
-    const vertex = positions.length / 3;
-    positions.push(
-      spec.rootX - px * spec.halfWidth, 0, spec.rootZ - pz * spec.halfWidth,
-      spec.rootX + px * spec.halfWidth, 0, spec.rootZ + pz * spec.halfWidth,
-      midCenterX - px * spec.midHalfWidth, midY, midCenterZ - pz * spec.midHalfWidth,
-      midCenterX + px * spec.midHalfWidth, midY, midCenterZ + pz * spec.midHalfWidth,
-      tipX, spec.height, tipZ,
-    );
-    indices.push(
-      vertex, vertex + 1, vertex + 2,
-      vertex + 1, vertex + 3, vertex + 2,
-      vertex + 2, vertex + 3, vertex + 4,
-    );
-    const baseShade = 0.95 + (blade % 4) * 0.015;
-    const tipShade = 0.96 + ((blade * 7) % 5) * 0.014;
-    colors.push(
-      0.74 * baseShade, 0.82 * baseShade, 0.54 * baseShade,
-      0.77 * baseShade, 0.85 * baseShade, 0.56 * baseShade,
-      0.81 * tipShade, 0.91 * tipShade, 0.61 * tipShade,
-      0.83 * tipShade, 0.93 * tipShade, 0.62 * tipShade,
-      0.88 * tipShade, 0.99 * tipShade, 0.68 * tipShade,
-    );
-  }
-  let maxHeight = 0;
-  for (let i = 1; i < positions.length; i += 3) maxHeight = Math.max(maxHeight, positions[i]!);
-  if (maxHeight > 0) {
-    for (let i = 1; i < positions.length; i += 3) positions[i] = positions[i]! / maxHeight;
-  }
+  const colors = [
+    0.995, 1.02, 0.95,
+    0.965, 0.99, 0.925,
+    0.975, 1, 0.935,
+    0.985, 1.01, 0.945,
+    0.97, 0.995, 0.93,
+  ];
+  const indices = [
+    0, 2, 1,
+    0, 3, 2,
+    0, 4, 3,
+    0, 1, 4,
+  ];
   const geometry = new THREE.BufferGeometry();
   const normals: number[] = [];
   for (let i = 0; i < positions.length / 3; i += 1) normals.push(0, 1, 0);
@@ -169,10 +145,11 @@ function turfKindFor(regionKind: "grass" | "sports" | null, regionId: string | n
 
 function grassColor(season: Season, a: number, b: number, kind: TurfKind, out: THREE.Color): void {
   if (kind === "lawn") {
-    if (season === "spring") out.setHSL(0.232 + a * 0.014, 0.3 + b * 0.045, 0.31 + a * 0.026);
-    else if (season === "summer") out.setHSL(0.238 + a * 0.012, 0.31 + b * 0.045, 0.3 + a * 0.024);
-    else if (season === "autumn") out.setHSL(0.228 + a * 0.012, 0.3 + b * 0.045, 0.285 + a * 0.022);
-    else out.setHSL(0.18 + a * 0.01, 0.22 + b * 0.035, 0.25 + a * 0.02);
+    out.setHex(GRASS);
+    if (season === "winter") out.lerp(turfWornColor, 0.26);
+    else if (season === "autumn") out.lerp(turfShadowColor, 0.035);
+    else if (season === "spring") out.offsetHSL(-0.003, 0.012, 0.006);
+    out.offsetHSL((a - 0.5) * 0.006, (b - 0.5) * 0.014, (a - 0.5) * 0.009);
     return;
   }
   if (season === "spring") out.setHSL(0.238 + a * 0.038, 0.4 + b * 0.1, 0.255 + a * 0.07);
@@ -207,8 +184,16 @@ function writeInstanceColors(mesh: THREE.InstancedMesh, entries: readonly CoverE
     const rng = mulberry32(entry.seed);
     const a = rng();
     const b = rng();
-    if (leaf) leafColor(season, a, b, scratchColor);
-    else grassColor(season, a, b, entry.kind, scratchColor);
+    if (leaf) {
+      leafColor(season, a, b, scratchColor);
+    } else {
+      grassColor(season, a, b, entry.kind, scratchColor);
+      const wear = clamp01(entry.wear);
+      const edge = clamp01(entry.edge);
+      if (wear > 0) scratchColor.lerp(turfWornColor, Math.min(0.16, wear * 0.14));
+      const tonalCompression = (1 + entry.mowing * 0.008) * (1 - edge * 0.008) * (1 - wear * 0.015);
+      scratchColor.multiplyScalar(Math.max(0.97, tonalCompression));
+    }
     mesh.setColorAt(i, scratchColor);
   }
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -235,16 +220,43 @@ function sampleCoverCenters(outline: readonly Vec2[], count: number, seed: numbe
 }
 
 function heightForKind(kind: TurfKind, random: number): number {
-  if (kind === "lawn") return 0.07 + random * 0.09;
-  if (kind === "sports") return 0.14 + random * 0.13;
-  return 0.12 + random * 0.16;
+  if (kind === "lawn") return 0.018 + random * 0.017;
+  if (kind === "sports") return 0.028 + random * 0.027;
+  return 0.032 + random * 0.038;
+}
+
+type LawnPanelLayout = NonNullable<ReturnType<typeof findLawnPanelLayout>>;
+
+function lawnPanelIndex(layout: LawnPanelLayout, t: number): number {
+  let index = 0;
+  while (index < layout.breaks.length && t > layout.breaks[index]!) index += 1;
+  return index;
+}
+
+function lawnMowingTone(layout: LawnPanelLayout | null, x: number, z: number): number {
+  if (!layout) return 0;
+  const c = axisCoords(layout.axis, x, z);
+  const panel = lawnPanelIndex(layout, c.t);
+  const laneWidth = 5.4;
+  const lane = (c.l - layout.minL) / laneWidth + (panel % 2) * 0.5;
+  const laneIndex = Math.floor(lane);
+  const phase = lane - laneIndex;
+  const centerWeight = smoothstep(0.04, 0.2, phase) * (1 - smoothstep(0.8, 0.96, phase));
+  const lightPass = ((laneIndex % 2) + 2) % 2 === 0;
+  return (lightPass ? 1 : -0.78) * centerWeight;
 }
 
 function plantablePlacement(placement: ReturnType<GroundDetailLookup["samplePlacement"]>): boolean {
   return placement.regionKind !== null && !placement.hardscape && placement.corridor <= 0;
 }
 
-function collectGrassEntries(world: WorldSnapshot, detail: GroundDetailLookup, lawnAreaId: string | null, axis: LawnAxis | null): CoverEntry[] {
+function collectGrassEntries(
+  world: WorldSnapshot,
+  detail: GroundDetailLookup,
+  lawnAreaId: string | null,
+  axis: LawnAxis | null,
+  lawnLayout: LawnPanelLayout | null,
+): CoverEntry[] {
   const candidates = world.areas
     .filter((area) => (area.kind === "grass" || area.kind === "sports") && area.outline.length >= 3)
     .map((area) => {
@@ -289,11 +301,13 @@ function collectGrassEntries(world: WorldSnapshot, detail: GroundDetailLookup, l
           x,
           z,
           seed,
-          scaleXZ: (kind === "lawn" ? 0.78 : 0.88) + local() * (kind === "lawn" ? 0.2 : 0.3),
+          scaleXZ: (kind === "lawn" ? 1.0 : 0.88) + local() * (kind === "lawn" ? 0.22 : 0.3),
           scaleY: heightForKind(kind, local()),
-          yaw: kind === "lawn" && axis ? axisYaw(axis) + (local() - 0.5) * 0.36 : local() * Math.PI * 2,
+          yaw: local() * Math.PI * 2,
           kind,
           edge: placement.edge,
+          wear: placement.wear,
+          mowing: kind === "lawn" ? lawnMowingTone(lawnLayout, x, z) : 0,
           ringScale: 1,
         });
         if (entries.length >= STATIC_TURF_TARGET) return entries;
@@ -324,6 +338,8 @@ function collectLeafEntries(world: WorldSnapshot): CoverEntry[] {
         yaw: rng() * Math.PI * 2,
         kind: "grass",
         edge: 0,
+        wear: 0,
+        mowing: 0,
         ringScale: 1,
       });
       if (entries.length >= LEAF_TARGET) return entries;
@@ -339,6 +355,7 @@ export interface NearTurfGenerationOptions {
   detail: GroundDetailLookup;
   lawnAreaId?: string | null;
   axis?: LawnAxis | null;
+  lawnLayout?: LawnPanelLayout | null;
 }
 
 export function generateNearTurfEntries(options: NearTurfGenerationOptions): CoverEntry[] {
@@ -354,37 +371,40 @@ export function generateNearTurfEntries(options: NearTurfGenerationOptions): Cov
     for (let iz = minZ; iz <= maxZ; iz += 1) {
       const jx = gridRandom(ix, iz, 11);
       const jz = gridRandom(ix, iz, 23);
-      const x = (ix + 0.18 + jx * 0.64) * config.spacing;
-      const z = (iz + 0.18 + jz * 0.64) * config.spacing;
+      const x = (ix + 0.26 + jx * 0.48) * config.spacing;
+      const z = (iz + 0.26 + jz * 0.48) * config.spacing;
       const distance = Math.hypot(x - cellX, z - cellZ);
       if (distance > config.radius) continue;
       const placement = options.detail.samplePlacement(x, z);
       if (!plantablePlacement(placement)) continue;
       const kind = turfKindFor(placement.regionKind, placement.regionId, options.lawnAreaId ?? null);
       if (!kind) continue;
-      const seed = (Math.imul(ix, 73856093) ^ Math.imul(iz, 19349663) ^ 0x4f1bbcdd) >>> 0;
+      const seed = Math.floor(gridRandom(ix, iz, 91) * 0xffffffff) >>> 0;
       const rng = mulberry32(seed);
       const selectNoise = rng();
       const clumpNoise = valueNoise2(x * 0.19 + 4.8, z * 0.19 - 2.1);
       const baseKeep = kind === "lawn" ? 0.97 : kind === "sports" ? 0.9 : 0.86;
-      const edgeBoost = placement.edge * (kind === "lawn" ? 0.04 : 0.1);
       const clumpAdjustment = kind === "lawn" ? (clumpNoise - 0.5) * 0.025 : (clumpNoise - 0.5) * 0.12;
-      const wearPenalty = placement.wear * (kind === "lawn" ? 0.34 : 0.42);
-      if (selectNoise > clamp01(baseKeep + edgeBoost + clumpAdjustment - wearPenalty)) continue;
+      const wearPenalty = placement.wear * (kind === "lawn" ? 0.18 : 0.3);
+      if (selectNoise > clamp01(baseKeep + clumpAdjustment - wearPenalty)) continue;
+      const radialKeep = 1 - smoothstep(config.radius * 0.68, config.radius * 0.98, distance) * 0.92;
+      if (rng() > radialKeep) continue;
       const scaleNoise = rng();
       const heightNoise = rng();
       const yawNoise = rng();
-      const yaw = kind === "lawn" && options.axis ? axisYaw(options.axis) + (yawNoise - 0.5) * 0.36 : yawNoise * Math.PI * 2;
+      const yaw = yawNoise * Math.PI * 2;
       entries.push({
         x,
         z,
         seed,
-        scaleXZ: (kind === "lawn" ? 0.78 : 0.88) + scaleNoise * (kind === "lawn" ? 0.2 : 0.3),
+        scaleXZ: (kind === "lawn" ? 1.22 : 1.02) + scaleNoise * (kind === "lawn" ? 0.28 : 0.3),
         scaleY: heightForKind(kind, heightNoise),
         yaw,
         kind,
         edge: placement.edge,
-        ringScale: 1 - smoothstep(config.radius * 0.76, config.radius, distance) * 0.55,
+        wear: placement.wear,
+        mowing: kind === "lawn" ? lawnMowingTone(options.lawnLayout ?? null, x, z) : 0,
+        ringScale: 1 - smoothstep(config.radius * 0.76, config.radius, distance) * 0.2,
       });
     }
   }
@@ -403,8 +423,8 @@ function fillInstances(mesh: THREE.InstancedMesh, entries: readonly CoverEntry[]
     scratchPos.set(entry.x, y + (terrain?.sampleHeight(entry.x, entry.z) ?? 0), entry.z);
     const widthScale = entry.scaleXZ * entry.ringScale;
     const shape = mulberry32(entry.seed ^ 0x27d4eb2f);
-    const spreadX = 0.94 + shape() * 0.14;
-    const spreadZ = 0.98 + shape() * 0.18;
+    const spreadX = 1.04 + shape() * 0.22;
+    const spreadZ = 1.02 + shape() * 0.26;
     scratchScale.set(widthScale * spreadX, entry.scaleY * entry.ringScale, widthScale * spreadZ);
     scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
     mesh.setMatrixAt(i, scratchMatrix);
@@ -433,6 +453,46 @@ function measureEntries(entries: readonly CoverEntry[]): { x: number; z: number;
   return { x, z, radius: Math.max(8, Math.hypot(maxX - x, maxZ - z)) };
 }
 
+function writeTurfCarpetColor(season: Season, out: THREE.Color): void {
+  out.setHex(GRASS);
+  out.lerp(turfShadowColor, season === "winter" ? 0.02 : 0.028);
+  if (season === "winter") out.lerp(turfWornColor, 0.2);
+  else if (season === "autumn") out.offsetHSL(-0.002, -0.01, -0.004);
+  else if (season === "spring") out.offsetHSL(-0.002, 0.008, 0.004);
+}
+
+function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor: { value: THREE.Color }): void {
+  const baseOnBeforeCompile = material.onBeforeCompile;
+  const baseCacheKey = material.customProgramCacheKey;
+  material.onBeforeCompile = (shader, renderer) => {
+    baseOnBeforeCompile(shader, renderer);
+    shader.uniforms.uvaTurfCarpetColor = carpetColor;
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#define LAMBERT",
+        `#define LAMBERT
+        uniform vec3 uvaTurfCarpetColor;`,
+      )
+      .replace(
+        "float uvaSurfaceMicroRelief = 0.0;",
+        `float uvaTurfDistance = length(vUvaWorldPosition - cameraPosition);
+        float uvaTurfDetailFade = 1.0 - smoothstep(5.5, 16.0, uvaTurfDistance);
+        vec2 uvaTurfP = vUvaWorldPosition.xz;
+        float uvaTurfFine = uvaValueNoise(uvaTurfP * 17.0 + vec2(3.7, 8.1));
+        float uvaTurfFiber = uvaValueNoise(uvaTurfP * 33.0 + vec2(9.4, 1.6));
+        float uvaTurfMiddle = uvaValueNoise(uvaTurfP * 4.6 + vec2(6.2, 2.8));
+        float uvaTurfGrain = uvaTurfFine * 0.58 + uvaTurfFiber * 0.42;
+        float uvaTurfThreshold = mix(1.18, -0.05, uvaTurfDetailFade);
+        if (uvaTurfGrain < uvaTurfThreshold) discard;
+        float uvaTurfDistanceFade = smoothstep(5.5, 16.0, uvaTurfDistance);
+        diffuseColor.rgb = mix(diffuseColor.rgb, uvaTurfCarpetColor, uvaTurfDistanceFade * 0.55);
+        diffuseColor.rgb *= 1.0 + (uvaTurfGrain - 0.5) * 0.07 * uvaTurfDetailFade + (uvaTurfMiddle - 0.5) * 0.045 * uvaTurfDetailFade;
+        float uvaSurfaceMicroRelief = 0.0;`,
+      );
+  };
+  material.customProgramCacheKey = () => `${baseCacheKey()}-turf-distance-fade-v1`;
+}
+
 export interface GroundCoverOptions {
   groundDetail?: GroundDetailLookup | null;
 }
@@ -446,13 +506,16 @@ export function buildGroundCover(world: WorldSnapshot, terrain?: TerrainSampler,
   const lawnLayout = axis ? findLawnPanelLayout(world, axis) : null;
   const lawnAreaId = lawnLayout?.areaId ?? null;
 
-  const grassEntries = prepareEntries(collectGrassEntries(world, detail, lawnAreaId, axis));
+  const grassEntries = prepareEntries(collectGrassEntries(world, detail, lawnAreaId, axis, lawnLayout));
   const leafEntries = prepareEntries(collectLeafEntries(world));
   const coverBounds = measureEntries([...grassEntries, ...leafEntries]);
 
   const turfGeometry = buildTurfClumpGeometry();
-  const turfMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, emissive: 0x101a08, emissiveIntensity: 0.13 });
+  const turfCarpetColor = { value: new THREE.Color() };
+  writeTurfCarpetColor("summer", turfCarpetColor.value);
+  const turfMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   applyStylizedLighting(turfMaterial, "none");
+  applyTurfDistanceFade(turfMaterial, turfCarpetColor);
   const grass = new THREE.InstancedMesh(turfGeometry, turfMaterial, Math.max(1, grassEntries.length));
   grass.name = "grass-tufts";
   grass.count = grassEntries.length;
@@ -523,6 +586,7 @@ export function buildGroundCover(world: WorldSnapshot, terrain?: TerrainSampler,
       detail,
       lawnAreaId,
       axis,
+      lawnLayout,
     });
     fillInstances(near, nearEntries, TURF_SURFACE_LIFT, terrain);
     writeInstanceColors(near, nearEntries, season, false);
@@ -560,6 +624,7 @@ export function buildGroundCover(world: WorldSnapshot, terrain?: TerrainSampler,
     setSeason(next: Season) {
       if (season === next) return;
       season = next;
+      writeTurfCarpetColor(next, turfCarpetColor.value);
       writeInstanceColors(grass, grassEntries, next, false);
       writeInstanceColors(near, nearEntries, next, false);
       writeInstanceColors(leaves, leafEntries, next, true);
