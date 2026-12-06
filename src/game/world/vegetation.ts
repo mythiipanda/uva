@@ -149,6 +149,7 @@ interface TreeCell {
   plans: TreeRenderPlan[];
   canopyIndexes: number[];
   trunks: THREE.InstancedMesh;
+  branchScaffolds: THREE.InstancedMesh;
   canopies: Record<CanopyArchetype, THREE.InstancedMesh>;
   farCanopies: THREE.InstancedMesh;
 }
@@ -320,12 +321,13 @@ function cylinderBetween(
   bz: number,
   radiusBottom: number,
   radiusTop: number,
+  radialSegments = 3,
 ): THREE.CylinderGeometry {
   const dx = bx - ax;
   const dy = by - ay;
   const dz = bz - az;
   const length = Math.hypot(dx, dy, dz);
-  const geometry = new THREE.CylinderGeometry(radiusTop, radiusBottom, length, 3, 1, true);
+  const geometry = new THREE.CylinderGeometry(radiusTop, radiusBottom, length, radialSegments, 1, true);
   const direction = new THREE.Vector3(dx / length, dy / length, dz / length);
   const quaternion = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
   const matrix = new THREE.Matrix4().compose(
@@ -337,42 +339,53 @@ function cylinderBetween(
   return geometry;
 }
 
-function buildTrunkGeometry(): THREE.BufferGeometry {
-  const trunk = new THREE.CylinderGeometry(0.095, 0.34, 3.25, 5, 1, true);
-  trunk.translate(0, 1.625, 0);
-  const pieces = [
-    trunk,
-    cylinderBetween(0, 1.85, 0, -0.68, 2.86, 0.18, 0.105, 0.052),
-    cylinderBetween(-0.68, 2.86, 0.18, -1.48, 3.76, -0.34, 0.052, 0.022),
-    cylinderBetween(0, 2.05, 0, 1.42, 3.88, 0.48, 0.095, 0.024),
-    cylinderBetween(0, 2.28, 0.02, 0.08, 4.34, -0.1, 0.082, 0.028),
-  ];
-  const merged = mergeStaticGeometries(pieces);
-  for (const piece of pieces) piece.dispose();
-  const positions = merged.getAttribute("position");
+function paintWoodGeometry(geometry: THREE.BufferGeometry, maxY: number): THREE.BufferGeometry {
+  const positions = geometry.getAttribute("position");
   const colors = new Float32Array(positions.count * 3);
   for (let i = 0; i < positions.count; i += 1) {
     const x = positions.getX(i);
     const y = positions.getY(i);
     const z = positions.getZ(i);
-    const heightT = clamp(y / 4.34, 0, 1);
+    const heightT = clamp(y / maxY, 0, 1);
     const barkNoise = valueNoise2(x * 8.1 + y * 1.7, z * 8.3 - y * 0.9) - 0.5;
-    const tone = clamp(0.84 + heightT * 0.2 + barkNoise * 0.07, 0.78, 1.06);
-    colors[i * 3] = tone * 1.03;
+    const tone = clamp(0.93 + heightT * 0.17 + barkNoise * 0.055, 0.86, 1.12);
+    colors[i * 3] = tone * 1.06;
     colors[i * 3 + 1] = tone;
-    colors[i * 3 + 2] = tone * 0.93;
+    colors[i * 3 + 2] = tone * 0.91;
   }
-  merged.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  return merged;
+  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  return geometry;
+}
+
+function buildTrunkGeometry(): THREE.BufferGeometry {
+  const pieces = [
+    cylinderBetween(0, 0, 0, 0.07, 1.2, -0.045, 0.34, 0.24, 4),
+    cylinderBetween(0.07, 1.2, -0.045, 0, 2.3, 0, 0.24, 0.15, 4),
+  ];
+  const merged = mergeStaticGeometries(pieces);
+  for (const piece of pieces) piece.dispose();
+  return paintWoodGeometry(merged, 2.3);
+}
+
+function buildBranchScaffoldGeometry(): THREE.BufferGeometry {
+  const pieces = [
+    cylinderBetween(0, 1.9, 0, 0.9, 3.52, -0.34, 0.035, 0.012),
+    cylinderBetween(0, 2.02, 0, -0.9, 3.48, 0.36, 0.035, 0.012),
+    cylinderBetween(0.02, 2.18, 0, 0.48, 3.22, 0.72, 0.031, 0.011),
+    cylinderBetween(-0.02, 2.3, 0, -0.46, 3.26, -0.72, 0.031, 0.011),
+    cylinderBetween(0, 2.41, 0, 0.12, 4.35, 0.08, 0.03, 0.01),
+  ];
+  const merged = mergeStaticGeometries(pieces);
+  for (const piece of pieces) piece.dispose();
+  return paintWoodGeometry(merged, 4.35);
 }
 
 export const TRUNK_CLOSE_FADE_START_METERS = 1.2;
 export const TRUNK_CLOSE_FADE_END_METERS = 5.2;
 
-/** Dither-fades trunks only in the camera-adjacent range where a mature trunk
- * otherwise becomes an opaque wall. The floor keeps a sparse ghost of bark
- * structure visible instead of making collision-safe trunks vanish outright. */
 function applyTrunkCloseFadeMaterial(material: THREE.MeshLambertMaterial): void {
+  material.transparent = true;
+  material.depthWrite = false;
   const baseOnBeforeCompile = material.onBeforeCompile;
   const baseCacheKey = material.customProgramCacheKey;
   material.onBeforeCompile = (shader, renderer) => {
@@ -380,16 +393,13 @@ function applyTrunkCloseFadeMaterial(material: THREE.MeshLambertMaterial): void 
     const closeFade = /* glsl */ `
 {
   float uvaTrunkDistance = length(vUvaWorldPosition - cameraPosition);
-  float uvaTrunkFade = max(smoothstep(${TRUNK_CLOSE_FADE_START_METERS.toFixed(2)}, ${TRUNK_CLOSE_FADE_END_METERS.toFixed(2)}, uvaTrunkDistance), 0.18);
-  if (uvaTrunkFade < 0.999) {
-    float uvaTrunkDither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
-    if (uvaTrunkDither > uvaTrunkFade) discard;
-  }
+  float uvaTrunkFade = smoothstep(${TRUNK_CLOSE_FADE_START_METERS.toFixed(2)}, ${TRUNK_CLOSE_FADE_END_METERS.toFixed(2)}, uvaTrunkDistance);
+  diffuseColor.a *= uvaTrunkFade;
 }
 `;
     shader.fragmentShader = shader.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>${closeFade}`);
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-trunk-close-fade-v1`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-trunk-close-alpha-fade-v1`;
 }
 
 function offsetHsl(color: THREE.Color, h: number, s: number, l: number): void {
@@ -609,6 +619,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
     }
 
     const trunkGeometry = buildTrunkGeometry();
+    const branchScaffoldGeometry = buildBranchScaffoldGeometry();
     const canopyGeometries: Record<CanopyGeometryDetail, Record<CanopyArchetype, THREE.BufferGeometry>> = {
       high: {
         spreading: buildCanopyGeometry("spreading", "high"),
@@ -630,6 +641,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
     const farVerticalExtent = verticalExtentOf(farCanopyGeometry);
     disposables.push(
       trunkGeometry,
+      branchScaffoldGeometry,
       ...Object.values(canopyGeometries.high),
       ...Object.values(canopyGeometries.medium),
       farCanopyGeometry,
@@ -637,15 +649,19 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
 
     const leafClusterTexture = createLeafClusterTexture();
     const trunkMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
+    const branchMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
     const canopyMaterial = new THREE.MeshLambertMaterial({
       vertexColors: true,
       map: leafClusterTexture,
       alphaTest: 0.34,
+      emissive: 0x1c1008,
+      emissiveIntensity: 0.24,
       side: THREE.DoubleSide,
     });
     const farCanopyMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
     applyStylizedLighting(trunkMaterial);
     applyTrunkCloseFadeMaterial(trunkMaterial);
+    applyStylizedLighting(branchMaterial);
     applyStylizedLighting(canopyMaterial);
     applyLeafCanopyMaterial(canopyMaterial);
     applyStylizedLighting(farCanopyMaterial);
@@ -657,7 +673,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
       };
     };
     configureLeafCanopyQuality("high", QUALITY_PROFILES.high.vegetationNearDistance);
-    disposables.push(trunkMaterial, canopyMaterial, canopyDepthMaterial, farCanopyMaterial, leafClusterTexture);
+    disposables.push(trunkMaterial, branchMaterial, canopyMaterial, canopyDepthMaterial, farCanopyMaterial, leafClusterTexture);
 
     for (const [key, unorderedTrees] of byCell) {
       // Stable priority order: Central Grounds trees first, deterministic
@@ -677,6 +693,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
       const cellPlans = cellTrees.map((tree) => planTreeRender(tree, treeDensity.get(tree.id) ?? 0, placements.get(tree.id)!));
       const fullCanopyCounts = countPlansByArchetype(cellPlans, cellPlans.length);
       const trunks = new THREE.InstancedMesh(trunkGeometry, trunkMaterial, cellTrees.length);
+      const branchScaffolds = new THREE.InstancedMesh(branchScaffoldGeometry, branchMaterial, cellTrees.length);
       const canopies = {
         spreading: new THREE.InstancedMesh(canopyGeometries.high.spreading, canopyMaterial, Math.max(1, fullCanopyCounts.spreading)),
         rounded: new THREE.InstancedMesh(canopyGeometries.high.rounded, canopyMaterial, Math.max(1, fullCanopyCounts.rounded)),
@@ -684,9 +701,12 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
       };
       const farCanopies = new THREE.InstancedMesh(farCanopyGeometry, farCanopyMaterial, cellTrees.length);
       trunks.name = `tree-trunks-${key}`;
+      branchScaffolds.name = `tree-branch-scaffolds-${key}`;
       farCanopies.name = `tree-far-canopies-${key}`;
       trunks.castShadow = true;
       trunks.receiveShadow = true;
+      branchScaffolds.castShadow = true;
+      branchScaffolds.receiveShadow = true;
       farCanopies.castShadow = true;
       farCanopies.receiveShadow = true;
       for (const archetype of CANOPY_ARCHETYPE_IDS) {
@@ -741,6 +761,15 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
         canopyIndexes.push(canopyIndex);
         canopies[plan.archetype].setMatrixAt(canopyIndex, scratchMatrix);
         const archetypeSpec = CANOPY_ARCHETYPES[plan.archetype];
+        const crownScaleBase = plan.targetCrownRadiusMeters / archetypeSpec.referenceCrownRadiusMeters;
+        scratchScale.set(
+          (plan.targetCrownRadiusMeters / 2) * (plan.canopyXScale / crownScaleBase),
+          plan.targetHeightMeters / 5.6,
+          (plan.targetCrownRadiusMeters / 2) * (plan.canopyZScale / crownScaleBase),
+        );
+        scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+        branchScaffolds.setMatrixAt(i, scratchMatrix);
+        branchScaffolds.setColorAt(i, scratchColor);
         const detailedVerticalExtent = canopyVerticalExtents[plan.archetype];
         const farHorizontalCorrection = archetypeSpec.referenceCrownRadiusMeters / FAR_CANOPY_REFERENCE_CROWN_RADIUS_METERS;
         const farYScale =
@@ -763,8 +792,10 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
         radius = Math.max(radius, Math.hypot(plan.x - cx, plan.z - cz) + 8);
       }
       trunks.instanceMatrix.needsUpdate = true;
+      branchScaffolds.instanceMatrix.needsUpdate = true;
       farCanopies.instanceMatrix.needsUpdate = true;
       if (trunks.instanceColor) trunks.instanceColor.needsUpdate = true;
+      if (branchScaffolds.instanceColor) branchScaffolds.instanceColor.needsUpdate = true;
       if (farCanopies.instanceColor) farCanopies.instanceColor.needsUpdate = true;
       for (const mesh of Object.values(canopies)) {
         mesh.instanceMatrix.needsUpdate = true;
@@ -776,14 +807,16 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
       const boundsRadius = Math.max(radius + 13, (maxCanopyY - minBaseY) / 2 + 13);
       const bounds = new THREE.Sphere(new THREE.Vector3(cx, boundsCenterY, cz), boundsRadius);
       trunks.boundingSphere = bounds.clone();
+      branchScaffolds.boundingSphere = bounds.clone();
       farCanopies.boundingSphere = bounds;
       trunks.frustumCulled = true;
+      branchScaffolds.frustumCulled = true;
       farCanopies.frustumCulled = true;
       for (const mesh of Object.values(canopies)) {
         mesh.boundingSphere = bounds.clone();
         mesh.frustumCulled = true;
       }
-      group.add(trunks, ...Object.values(canopies), farCanopies);
+      group.add(trunks, branchScaffolds, ...Object.values(canopies), farCanopies);
       treeCells.push({
         x: cx,
         z: cz,
@@ -795,6 +828,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
         plans: cellPlans,
         canopyIndexes,
         trunks,
+        branchScaffolds,
         canopies,
         farCanopies,
       });
@@ -971,14 +1005,16 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
       cell.visibleCount = visibleCount;
       cell.visibleCanopyCounts = canopyCounts;
       cell.trunks.count = visibleCount;
+      cell.branchScaffolds.count = visibleCount;
       cell.farCanopies.count = visibleCount;
       for (const archetype of CANOPY_ARCHETYPE_IDS) {
         cell.canopies[archetype].count = canopyCounts[archetype];
       }
     }
     cell.trunks.visible = cell.band < 2;
+    cell.branchScaffolds.visible = cell.band < 2 && quality !== "low";
     const detailedVisible = canopiesAllowed && quality !== "low" && cell.band < 2;
-    for (const mesh of Object.values(cell.canopies)) mesh.visible = detailedVisible;
+    for (const mesh of Object.values(cell.canopies)) mesh.visible = detailedVisible && mesh.count > 0;
     // Winter strips leaves from the mid tier, but a sparse distant winter mass
     // still gives the eye terrain-scale cover without imitating green foliage.
     // Low quality uses that same cheap mass in the near and mid bands instead

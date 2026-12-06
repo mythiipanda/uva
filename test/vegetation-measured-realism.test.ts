@@ -144,13 +144,13 @@ describe("measured vegetation realism", () => {
       if (object instanceof THREE.InstancedMesh) allInstanced.push(object);
     });
 
-    expect(allInstanced.length).toBeLessThanOrEqual(180);
+    expect(allInstanced.length).toBeLessThanOrEqual(186);
     expect(trunks.length).toBe(far.length);
     expect(detailed.length).toBe(far.length * 3);
     expect(detailed.reduce((sum, mesh) => sum + mesh.count, 0)).toBe(trunks.reduce((sum, mesh) => sum + mesh.count, 0));
-    expect(triangleCount(detailed[0]!)).toBe(80);
+    expect(triangleCount(detailed[0]!)).toBe(72);
     expect(triangleCount(far[0]!)).toBe(8);
-    expect(triangleCount(trunks[0]!)).toBe(34);
+    expect(triangleCount(trunks[0]!)).toBe(16);
 
     const highCount = detailed.reduce((sum, mesh) => sum + mesh.count, 0);
     vegetation.setQuality("low");
@@ -176,7 +176,7 @@ describe("measured vegetation realism", () => {
     }
     expect(measurements.get("spreading")!.ratio).toBeGreaterThan(measurements.get("upright")!.ratio * 1.8);
     expect(measurements.get("rounded")!.ratio).toBeGreaterThan(measurements.get("upright")!.ratio * 1.25);
-    for (const measurement of measurements.values()) expect(measurement.triangles).toBe(80);
+    for (const measurement of measurements.values()) expect(measurement.triangles).toBe(72);
   });
 
   it("preserves crown dimensions across the detailed-to-far LOD handoff", () => {
@@ -288,7 +288,7 @@ describe("measured vegetation realism", () => {
     green /= grass!.count;
     expect(green).toBeGreaterThan(0.2);
     expect((grass!.material as THREE.MeshLambertMaterial).emissiveIntensity).toBeGreaterThan(0.1);
-    expect(grass!.geometry.getAttribute("position").count / 3).toBe(8);
+    expect(triangleCount(grass!)).toBe(12);
 
     const high = grass!.count;
     vegetation.setQuality("low");

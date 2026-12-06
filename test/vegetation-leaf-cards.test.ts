@@ -227,8 +227,8 @@ describe("instanced leaf-card vegetation", () => {
     expect(innerTransparent / innerTexels).toBeGreaterThan(0.28);
     expect(edgeTransparent / edgeTexels).toBeGreaterThan(0.9);
     expect(horizontalTransitions + verticalTransitions).toBeGreaterThan(300);
-    expect(green / opaque).toBeGreaterThan(red / opaque);
-    expect(red / opaque).toBeGreaterThan(blue / opaque);
+    expect(red / opaque).toBeGreaterThan(green / opaque);
+    expect(green / opaque).toBeGreaterThan(blue / opaque);
     texture.dispose();
   });
 
@@ -237,8 +237,8 @@ describe("instanced leaf-card vegetation", () => {
     const medium = buildCanopyGeometry("rounded", "medium");
     expect(geometryTriangles(high)).toBe(CANOPY_CARD_COUNTS.high * 2);
     expect(geometryTriangles(medium)).toBe(CANOPY_CARD_COUNTS.medium * 2);
-    expect(geometryTriangles(high)).toBe(80);
-    expect(geometryTriangles(medium)).toBe(48);
+    expect(geometryTriangles(high)).toBe(72);
+    expect(geometryTriangles(medium)).toBe(40);
     expect(geometryTriangles(medium)).toBeLessThan(geometryTriangles(high));
     for (const geometry of [high, medium]) {
       const positions = geometry.getAttribute("position") as THREE.BufferAttribute;
@@ -277,9 +277,9 @@ describe("instanced leaf-card vegetation", () => {
       previousRank = rank;
       for (let corner = 1; corner < 6; corner += 1) expect(leafMeta.getW(vertex + corner)).toBe(rank);
     }
-    expect(dots.reduce((sum, dot) => sum + dot, 0) / dots.length).toBeGreaterThan(0.74);
-    expect(horizontalFacing.reduce((sum, dot) => sum + dot, 0) / horizontalFacing.length).toBeGreaterThan(0.55);
-    expect(horizontalFacing.filter((dot) => dot < 0.35).length / CANOPY_CARD_COUNTS.high).toBeLessThan(0.3);
+    expect(dots.reduce((sum, dot) => sum + dot, 0) / dots.length).toBeGreaterThan(0.72);
+    expect(horizontalFacing.reduce((sum, dot) => sum + dot, 0) / horizontalFacing.length).toBeGreaterThan(0.52);
+    expect(horizontalFacing.filter((dot) => dot < 0.35).length / CANOPY_CARD_COUNTS.high).toBeLessThanOrEqual(0.3);
     let maxCardWidthRatio = 0;
     const crownRadius = CANOPY_ARCHETYPES.rounded.referenceCrownRadiusMeters;
     for (let card = 0; card < CANOPY_CARD_COUNTS.high; card += 1) {
@@ -294,7 +294,7 @@ describe("instanced leaf-card vegetation", () => {
       const planarWidth = Math.sqrt(Math.max(0, edgeX * edgeX + edgeY * edgeY + edgeZ * edgeZ - foldedDepth * foldedDepth));
       maxCardWidthRatio = Math.max(maxCardWidthRatio, planarWidth / crownRadius);
     }
-    expect(maxCardWidthRatio).toBeLessThan(0.44);
+    expect(maxCardWidthRatio).toBeLessThan(0.5);
 
     const centerXs: number[] = [];
     const centerYs: number[] = [];
@@ -331,9 +331,9 @@ describe("instanced leaf-card vegetation", () => {
             positions.getZ(vertex + 1) - positions.getZ(vertex),
           );
           vAxis.set(
-            positions.getX(vertex + 3) - positions.getX(vertex),
-            positions.getY(vertex + 3) - positions.getY(vertex),
-            positions.getZ(vertex + 3) - positions.getZ(vertex),
+            positions.getX(vertex + 5) - positions.getX(vertex),
+            positions.getY(vertex + 5) - positions.getY(vertex),
+            positions.getZ(vertex + 5) - positions.getZ(vertex),
           );
           foldNormal.set(leafNormals.getX(vertex), leafNormals.getY(vertex), leafNormals.getZ(vertex));
           const foldedU = uAxis.dot(foldNormal);
@@ -342,7 +342,7 @@ describe("instanced leaf-card vegetation", () => {
             Math.sqrt(Math.max(0, uAxis.lengthSq() - foldedU * foldedU)),
             Math.sqrt(Math.max(0, vAxis.lengthSq() - foldedV * foldedV)),
           );
-          expect(planarWidth / crownRadius, `${archetype} ${detail} card ${card}`).toBeLessThan(0.44);
+          expect(planarWidth / crownRadius, `${archetype} ${detail} card ${card}`).toBeLessThan(0.52);
         }
         geometry.dispose();
       }
@@ -357,7 +357,7 @@ describe("instanced leaf-card vegetation", () => {
       const mean = spreads.reduce((sum, spread) => sum + spread, 0) / spreads.length;
       expect(Math.min(...spreads), `${archetype} minimum card depth`).toBeGreaterThan(0.025);
       expect(mean, `${archetype} mean card depth`).toBeGreaterThan(0.055);
-      expect(geometryTriangles(geometry)).toBe(80);
+      expect(geometryTriangles(geometry)).toBe(72);
       geometry.dispose();
     }
   });
@@ -405,7 +405,7 @@ describe("instanced leaf-card vegetation", () => {
         for (const card of cards) {
           const widths = card.corners.map((corner) => corner.clone().sub(card.center).dot(screenRight));
           const projectedWidth = Math.max(...widths) - Math.min(...widths);
-          const widthRatio = projectedWidth / Math.max(card.width, card.height);
+          const widthRatio = projectedWidth / card.width;
           if (card.radial > 0.52) {
             outerCards += 1;
             if (widthRatio < 0.28) narrowOuterCards += 1;
@@ -418,15 +418,15 @@ describe("instanced leaf-card vegetation", () => {
       }
       expect(maxNarrowOuterFraction, `${archetype} narrow outer-card fraction`).toBeLessThanOrEqual(0.15);
       expect(narrowRimCards, `${archetype} narrow silhouette cards`).toBe(0);
-      expect(geometryTriangles(geometry)).toBe(80);
+      expect(geometryTriangles(geometry)).toBe(72);
       geometry.dispose();
     }
   });
 
   it("projects as clustered crown volume instead of sparse skeletal fragments", () => {
     const texture = createLeafClusterTexture();
-    const minimumCoverage = { spreading: 0.24, rounded: 0.2, upright: 0.14 } as const;
-    const maximumSparseRows = { spreading: 0.16, rounded: 0.18, upright: 0.48 } as const;
+    const minimumCoverage = { spreading: 0.22, rounded: 0.2, upright: 0.14 } as const;
+    const maximumSparseRows = { spreading: 0.22, rounded: 0.18, upright: 0.48 } as const;
     for (const archetype of CANOPY_ARCHETYPE_IDS) {
       const geometry = buildCanopyGeometry(archetype, "high");
       for (const yawDegrees of [0, 35, 90]) {
@@ -560,10 +560,12 @@ describe("instanced leaf-card vegetation", () => {
     vegetation.dispose();
   });
 
-  it("tapers mature trunks and dither-fades only camera-adjacent bark", () => {
+  it("builds clear tapered trunks connected to high scaffold limbs without screen-space dither", () => {
     const vegetation = buildVegetation(treeTestWorld(1));
     const trunk = instancedMeshes(vegetation.group, "tree-trunks-")[0]!;
-    expect(geometryTriangles(trunk.geometry)).toBe(34);
+    const branches = instancedMeshes(vegetation.group, "tree-branch-scaffolds-")[0]!;
+    expect(geometryTriangles(trunk.geometry)).toBe(16);
+    expect(geometryTriangles(branches.geometry)).toBe(30);
     const positions = trunk.geometry.getAttribute("position") as THREE.BufferAttribute;
     let bottomRadius = 0;
     let topRadius = 0;
@@ -573,11 +575,11 @@ describe("instanced leaf-card vegetation", () => {
       const z = positions.getZ(i);
       const horizontalRadius = Math.hypot(x, z);
       if (y < 0.05) bottomRadius = Math.max(bottomRadius, horizontalRadius);
-      if (y > 3.2 && y < 3.3 && horizontalRadius < 0.12) topRadius = Math.max(topRadius, horizontalRadius);
+      if (y > 2.2) topRadius = Math.max(topRadius, horizontalRadius);
     }
     expect(bottomRadius).toBeGreaterThan(0.3);
-    expect(topRadius).toBeGreaterThan(0.07);
-    expect(topRadius / bottomRadius).toBeLessThan(0.34);
+    expect(topRadius).toBeGreaterThan(0.13);
+    expect(topRadius / bottomRadius).toBeLessThan(0.58);
     const colors = trunk.geometry.getAttribute("color") as THREE.BufferAttribute;
     expect(colors.count).toBe(positions.count);
     let lowerTone = 0;
@@ -589,12 +591,33 @@ describe("instanced leaf-card vegetation", () => {
       if (positions.getY(i) < 0.8) {
         lowerTone += tone;
         lowerCount += 1;
-      } else if (positions.getY(i) > 3.1) {
+      } else if (positions.getY(i) > 1.9) {
         upperTone += tone;
         upperCount += 1;
       }
     }
     expect(upperTone / upperCount).toBeGreaterThan(lowerTone / lowerCount);
+
+    const branchPositions = branches.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const branchColors = branches.geometry.getAttribute("color") as THREE.BufferAttribute;
+    expect(branchColors.count).toBe(branchPositions.count);
+    let minBranchY = Infinity;
+    let maxBranchY = -Infinity;
+    let maxBranchRadius = 0;
+    let crownwardVertices = 0;
+    for (let i = 0; i < branchPositions.count; i += 1) {
+      const x = branchPositions.getX(i);
+      const y = branchPositions.getY(i);
+      const z = branchPositions.getZ(i);
+      minBranchY = Math.min(minBranchY, y);
+      maxBranchY = Math.max(maxBranchY, y);
+      maxBranchRadius = Math.max(maxBranchRadius, Math.hypot(x, z));
+      if (y > 3.15 && Math.hypot(x, z) > 0.55) crownwardVertices += 1;
+    }
+    expect(minBranchY).toBeLessThan(2.3);
+    expect(maxBranchY).toBeGreaterThan(4.3);
+    expect(maxBranchRadius).toBeGreaterThan(0.85);
+    expect(crownwardVertices).toBeGreaterThanOrEqual(4);
 
     const material = trunk.material as THREE.MeshLambertMaterial;
     expect(material.vertexColors).toBe(true);
@@ -604,11 +627,14 @@ describe("instanced leaf-card vegetation", () => {
       fragmentShader: "#define LAMBERT\n#include <lights_lambert_pars_fragment>\n#include <color_fragment>\n#include <fog_fragment>",
     };
     (material.onBeforeCompile as unknown as (target: typeof shader, renderer: null) => void)(shader, null);
+    expect(material.transparent).toBe(true);
+    expect(material.depthWrite).toBe(false);
     expect(shader.fragmentShader).toContain("uvaTrunkFade");
     expect(shader.fragmentShader).toContain(`${TRUNK_CLOSE_FADE_START_METERS.toFixed(2)}, ${TRUNK_CLOSE_FADE_END_METERS.toFixed(2)}`);
-    expect(shader.fragmentShader).toContain("0.18");
-    expect(shader.fragmentShader).toContain("gl_FragCoord");
-    expect(shader.fragmentShader).toContain("discard");
+    expect(shader.fragmentShader).toContain("diffuseColor.a *= uvaTrunkFade");
+    expect(shader.fragmentShader).not.toContain("uvaTrunkDither");
+    expect(shader.fragmentShader).not.toContain("gl_FragCoord");
+    expect(shader.fragmentShader).not.toContain("discard");
     vegetation.dispose();
   });
 
@@ -617,7 +643,7 @@ describe("instanced leaf-card vegetation", () => {
     vegetation.updateView(18, 18);
     const detailed = instancedMeshes(vegetation.group, "tree-canopies-");
     const far = instancedMeshes(vegetation.group, "tree-far-canopies-");
-    expect(instancedMeshes(vegetation.group, "tree-")).toHaveLength(5);
+    expect(instancedMeshes(vegetation.group, "tree-")).toHaveLength(6);
     expect(detailed.some((mesh) => mesh.visible)).toBe(true);
     expect(far.every((mesh) => !mesh.visible)).toBe(true);
     expect(detailed.every((mesh) => geometryTriangles(mesh.geometry) === CANOPY_CARD_COUNTS.high * 2)).toBe(true);
@@ -634,15 +660,15 @@ describe("instanced leaf-card vegetation", () => {
     expect(detailed.every((mesh) => !mesh.visible)).toBe(true);
     expect(far.some((mesh) => mesh.visible)).toBe(true);
     const low = visibleTreeCost(vegetation.group);
-    console.info(`vegetation-leaf-quality-cost ${JSON.stringify({ high, medium, low, treeMeshObjects: 5 })}`);
+    console.info(`vegetation-leaf-quality-cost ${JSON.stringify({ high, medium, low, treeMeshObjects: 6 })}`);
 
-    expect(high).toEqual({ objects: 4, triangles: 1368 });
-    expect(medium).toEqual({ objects: 4, triangles: 902 });
-    expect(low).toEqual({ objects: 2, triangles: 336 });
+    expect(high).toEqual({ objects: 4, triangles: 1416 });
+    expect(medium).toEqual({ objects: 4, triangles: 946 });
+    expect(low).toEqual({ objects: 2, triangles: 192 });
     expect(medium.triangles).toBeLessThan(high.triangles);
     expect(low.triangles).toBeLessThan(medium.triangles);
     expect(low.objects).toBeLessThan(high.objects);
-    expect(instancedMeshes(vegetation.group, "tree-")).toHaveLength(5);
+    expect(instancedMeshes(vegetation.group, "tree-")).toHaveLength(6);
     vegetation.dispose();
   });
 

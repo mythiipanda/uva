@@ -21,9 +21,9 @@ interface VisibleSceneCost extends CostBucket {
 
 const VEGETATION_VISIBLE_TRIANGLE_BUDGET = 172000;
 const VISIBLE_TRIANGLE_BUDGET = 1535000;
-const LOADED_TRIANGLE_BUDGET = 1651000;
-const VISIBLE_OBJECT_BUDGET = 1566;
-const VEGETATION_OBJECT_BUDGET = 51;
+const LOADED_TRIANGLE_BUDGET = 1675000;
+const VISIBLE_OBJECT_BUDGET = 1574;
+const VEGETATION_OBJECT_BUDGET = 57;
 
 function emptyBucket(): CostBucket {
   return { objects: 0, triangles: 0 };

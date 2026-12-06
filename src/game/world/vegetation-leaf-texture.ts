@@ -21,7 +21,7 @@ function smoothstep(edge0: number, edge1: number, value: number): number {
 function leafShapes(seed: number): LeafShape[] {
   const rng = mulberry32(seed);
   const shapes: LeafShape[] = [];
-  const branchlets = 7;
+  const branchlets = 10;
   for (let branchlet = 0; branchlet < branchlets; branchlet += 1) {
     const branchAngle = (branchlet / branchlets) * Math.PI * 2 + (rng() - 0.5) * 0.32;
     const centerRadius = 0.18 + rng() * 0.09;
@@ -45,7 +45,7 @@ function leafShapes(seed: number): LeafShape[] {
       });
     }
   }
-  for (let inner = 0; inner < 14; inner += 1) {
+  for (let inner = 0; inner < 24; inner += 1) {
     const angle = rng() * Math.PI * 2;
     const radius = Math.sqrt(rng()) * 0.25;
     shapes.push({
@@ -111,9 +111,9 @@ export function createLeafClusterTexture(seed = 0x5eed1eaf): THREE.DataTexture {
       }
       const index = (py * size + px) * 4;
       const luminance = Math.max(0, Math.min(1, 0.62 + tone * 0.42 + vein * 0.12));
-      data[index] = Math.round(214 * luminance);
-      data[index + 1] = Math.round(232 * luminance);
-      data[index + 2] = Math.round(190 * luminance);
+      data[index] = Math.round(236 * luminance);
+      data[index + 1] = Math.round(228 * luminance);
+      data[index + 2] = Math.round(206 * luminance);
       data[index + 3] = Math.round(Math.max(0, Math.min(1, alpha)) * 255);
     }
   }

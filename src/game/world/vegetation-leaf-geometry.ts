@@ -4,8 +4,8 @@ import { mulberry32 } from "./geo";
 export type CanopyGeometryDetail = "high" | "medium";
 
 export const CANOPY_CARD_COUNTS: Record<CanopyGeometryDetail, number> = {
-  high: 40,
-  medium: 24,
+  high: 36,
+  medium: 20,
 };
 
 export interface LeafCanopyGeometryOptions {
@@ -37,20 +37,19 @@ interface CardSpec {
 }
 
 const SILHOUETTE_SHAPES = {
-  spreading: { verticalRadius: 0.34, centerYRatio: 0.49, horizontalAspect: 0.78, cardWidthRatio: 0.19, verticalCardAlignment: 0.7, cardHeightRatio: 1 },
-  rounded: { verticalRadius: 0.43, centerYRatio: 0.52, horizontalAspect: 0.82, cardWidthRatio: 0.2, verticalCardAlignment: 0.58, cardHeightRatio: 1 },
-  upright: { verticalRadius: 0.5, centerYRatio: 0.55, horizontalAspect: 0.68, cardWidthRatio: 0.18, verticalCardAlignment: 0.82, cardHeightRatio: 1.35 },
+  spreading: { verticalRadius: 0.34, centerYRatio: 0.49, horizontalAspect: 0.82, cardWidthRatio: 0.285, verticalCardAlignment: 0.7, cardHeightRatio: 1 },
+  rounded: { verticalRadius: 0.43, centerYRatio: 0.52, horizontalAspect: 0.86, cardWidthRatio: 0.3, verticalCardAlignment: 0.58, cardHeightRatio: 1 },
+  upright: { verticalRadius: 0.5, centerYRatio: 0.55, horizontalAspect: 0.72, cardWidthRatio: 0.27, verticalCardAlignment: 0.82, cardHeightRatio: 1.35 },
 } as const;
 
-const CANOPY_CLUSTER_TEMPLATES = [
-  { x: 0, y: -0.05, z: 0, spread: 0.28 },
-  { x: 0.48, y: 0.22, z: -0.25, spread: 0.23 },
-  { x: -0.48, y: 0.16, z: 0.24, spread: 0.23 },
-  { x: 0.34, y: -0.28, z: 0.28, spread: 0.24 },
-  { x: -0.32, y: -0.24, z: -0.27, spread: 0.23 },
-  { x: 0.08, y: 0.46, z: 0.05, spread: 0.22 },
-  { x: -0.05, y: -0.46, z: -0.02, spread: 0.22 },
-  { x: 0.02, y: 0.02, z: 0.5, spread: 0.22 },
+const CANOPY_LOBE_TEMPLATES = [
+  { x: 0, y: 0.64, z: 0, horizontalSpread: 0.2, verticalSpread: 0.055, weight: 1.45 },
+  { x: 0.48, y: 0.72, z: -0.2, horizontalSpread: 0.22, verticalSpread: 0.06, weight: 1.18 },
+  { x: -0.48, y: 0.7, z: 0.22, horizontalSpread: 0.22, verticalSpread: 0.06, weight: 1.18 },
+  { x: 0.28, y: 0.57, z: 0.42, horizontalSpread: 0.2, verticalSpread: 0.055, weight: 1.08 },
+  { x: -0.27, y: 0.58, z: -0.42, horizontalSpread: 0.2, verticalSpread: 0.055, weight: 1.08 },
+  { x: 0.06, y: 0.84, z: 0.04, horizontalSpread: 0.21, verticalSpread: 0.05, weight: 1.12 },
+  { x: 0, y: 0.5, z: 0, horizontalSpread: 0.18, verticalSpread: 0.045, weight: 1.28 },
 ] as const;
 
 function clamp(value: number, min: number, max: number): number {
@@ -95,19 +94,32 @@ function makeCardSpec(options: LeafCanopyGeometryOptions, rng: () => number, car
   const crownBaseY = options.referenceHeightMeters * options.crownBaseRatio;
   const crownDepth = options.referenceHeightMeters - crownBaseY;
   const centerY = crownBaseY + crownDepth * shape.centerYRatio;
-  const rx = options.referenceCrownRadiusMeters * 0.74;
-  const rz = options.referenceCrownRadiusMeters * 0.74 * shape.horizontalAspect;
+  const rx = options.referenceCrownRadiusMeters;
+  const rz = options.referenceCrownRadiusMeters * shape.horizontalAspect;
   const ry = crownDepth * shape.verticalRadius;
-  const clusterCount = options.cardCount >= 32 ? CANOPY_CLUSTER_TEMPLATES.length : options.cardCount >= 20 ? 6 : 5;
-  const cluster = CANOPY_CLUSTER_TEMPLATES[cardIndex % clusterCount]!;
+  const lobeCount = options.cardCount >= 24 ? CANOPY_LOBE_TEMPLATES.length : options.cardCount >= 16 ? 6 : 5;
+  let totalLobeWeight = 0;
+  for (let i = 0; i < lobeCount; i += 1) totalLobeWeight += CANOPY_LOBE_TEMPLATES[i]!.weight;
+  let lobeSelector = ((cardIndex + 0.5) / options.cardCount) * totalLobeWeight;
+  let lobeIndex = 0;
+  while (lobeIndex < lobeCount - 1 && lobeSelector > CANOPY_LOBE_TEMPLATES[lobeIndex]!.weight) {
+    lobeSelector -= CANOPY_LOBE_TEMPLATES[lobeIndex]!.weight;
+    lobeIndex += 1;
+  }
+  const lobe = CANOPY_LOBE_TEMPLATES[lobeIndex]!;
   const localDirection = randomUnitVector(rng);
-  const localMagnitude = Math.pow(rng(), 0.55);
+  const localMagnitude = Math.pow(rng(), 0.62);
   const center = {
-    x: (cluster.x + localDirection.x * cluster.spread * localMagnitude) * rx,
-    y: centerY + (cluster.y + localDirection.y * cluster.spread * localMagnitude * 0.82) * ry,
-    z: (cluster.z + localDirection.z * cluster.spread * localMagnitude) * rz,
+    x: (lobe.x + localDirection.x * lobe.horizontalSpread * localMagnitude) * rx,
+    y: 0,
+    z: (lobe.z + localDirection.z * lobe.horizontalSpread * localMagnitude) * rz,
   };
-  const shell = clamp(Math.hypot(cluster.x, cluster.y, cluster.z) + cluster.spread * localMagnitude, 0, 1);
+  center.y = clamp(
+    (lobe.y + localDirection.y * lobe.verticalSpread * localMagnitude) * options.referenceHeightMeters,
+    crownBaseY + crownDepth * 0.06,
+    options.referenceHeightMeters - crownDepth * 0.035,
+  );
+  const shell = clamp(Math.hypot(center.x / Math.max(0.001, rx), (center.y - centerY) / Math.max(0.001, crownDepth), center.z / Math.max(0.001, rz)), 0, 1);
   const radial = clamp(Math.hypot(center.x, center.z) / Math.max(0.001, options.referenceCrownRadiusMeters), 0, 1);
   const crownNormal = normalize3({
     x: center.x / Math.max(0.0001, rx * rx),
@@ -115,15 +127,15 @@ function makeCardSpec(options: LeafCanopyGeometryOptions, rng: () => number, car
     z: center.z / Math.max(0.0001, rz * rz),
   });
   const random = randomUnitVector(rng);
-  const rimT = clamp((radial - 0.36) / 0.46, 0, 1);
+  const rimT = clamp((radial - 0.3) / 0.52, 0, 1);
   const rimWeight = rimT * rimT * (3 - 2 * rimT);
-  const orientationRandomness = 0.3 + (1 - rimWeight) * 0.32;
+  const orientationRandomness = 0.26 + (1 - rimWeight) * 0.3;
   const radialPlaneNormal = normalize3({
     x: crownNormal.x * 1.08 + random.x * orientationRandomness,
     y: crownNormal.y * shape.verticalCardAlignment + random.y * orientationRandomness * 0.72,
     z: crownNormal.z * 1.08 + random.z * orientationRandomness,
   });
-  const jitterMagnitude = 0.07 + rimWeight * (0.35 + 0.22 * Math.abs(random.x * 0.6 + random.z * 0.4));
+  const jitterMagnitude = 0.06 + rimWeight * (0.3 + 0.2 * Math.abs(random.x * 0.6 + random.z * 0.4));
   const azimuthJitter = (random.y >= 0 ? 1 : -1) * jitterMagnitude;
   const planeNormal = normalize3(rotateY(radialPlaneNormal, azimuthJitter), radialPlaneNormal);
   const reference = Math.abs(planeNormal.y) < 0.86 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
@@ -142,8 +154,8 @@ function makeCardSpec(options: LeafCanopyGeometryOptions, rng: () => number, car
     y: flatV.y * rollCos - flatU.y * rollSin,
     z: flatV.z * rollCos - flatU.z * rollSin,
   }, flatV);
-  const width = options.referenceCrownRadiusMeters * shape.cardWidthRatio * (0.88 + rng() * 0.24);
-  const height = width * shape.cardHeightRatio * (0.8 + rng() * 0.18);
+  const width = options.referenceCrownRadiusMeters * shape.cardWidthRatio * (options.cardCount <= 20 ? 0.93 : 1) * (0.9 + rng() * 0.22);
+  const height = width * shape.cardHeightRatio * (0.82 + rng() * 0.16);
   const seed = rng();
   const heightT = clamp((center.y - crownBaseY) / Math.max(0.001, crownDepth), 0, 1);
   const widthT = clamp(width / Math.max(0.001, options.referenceCrownRadiusMeters * shape.cardWidthRatio * 1.16), 0, 1);
@@ -155,9 +167,9 @@ function makeCardSpec(options: LeafCanopyGeometryOptions, rng: () => number, car
     halfWidth: width * 0.5,
     halfHeight: height * 0.5,
     seed,
-    flutter: clamp(0.26 + radial * 0.48 + rng() * 0.28, 0, 1),
+    flutter: clamp(0.24 + radial * 0.46 + rng() * 0.26, 0, 1),
     radial,
-    importance: (1 - shell) * 0.5 + heightT * 0.22 + widthT * 0.28,
+    importance: (1 - shell) * 0.42 + heightT * 0.22 + widthT * 0.22 + (lobe.weight - 1) * 0.35,
   };
 }
 
@@ -208,8 +220,8 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
     ];
     const order = [0, 1, 2, 0, 2, 3];
     const heightT = clamp((card.center.y - crownBaseY) / Math.max(0.001, crownDepth), 0, 1);
-    const cardTone = clamp(0.58 + heightT * 0.23 + card.radial * 0.07 + (card.seed - 0.5) * 0.11, 0.5, 0.93);
-    const warm = (card.seed - 0.5) * 0.032;
+    const cardTone = clamp(0.66 + heightT * 0.2 + card.radial * 0.06 + (card.seed - 0.5) * 0.09, 0.56, 0.96);
+    const warm = (card.seed - 0.5) * 0.026;
     for (const cornerIndex of order) {
       const corner = corners[cornerIndex]!;
       pushVec(positions, corner.point);
