@@ -36,6 +36,7 @@ import { buildCampbellHallLandmark } from "./landmarks/campbell-hall";
 import { buildJamesMonroeHallLandmark } from "./landmarks/james-monroe-hall";
 import { buildKerchofHallLandmark } from "./landmarks/kerchof-hall";
 import { buildNauHallLandmark } from "./landmarks/nau-hall";
+import { buildGilmerHallLandmark } from "./landmarks/gilmer-hall";
 import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
 
 export interface LandmarkKit {
@@ -347,6 +348,18 @@ export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials, 
     const child = group.children[group.children.length - 1];
     if (terrain && group.children.length > before && child instanceof THREE.Group) {
       child.position.y = measureTerrainPad(terrain, nau.footprint).base;
+    }
+  }
+
+  const gilmer = world.buildings.find((building) => building.id === "w44528558");
+  if (gilmer && !consumed.has(gilmer.id)) {
+    consumed.add(gilmer.id);
+    const position = polygonCentroid(gilmer.footprint);
+    const before = group.children.length;
+    buildGilmerHallLandmark(group, position, gilmer, materials, terrain);
+    const child = group.children[group.children.length - 1];
+    if (terrain && group.children.length > before && child instanceof THREE.Group) {
+      child.position.y = measureTerrainPad(terrain, gilmer.footprint).base;
     }
   }
 
