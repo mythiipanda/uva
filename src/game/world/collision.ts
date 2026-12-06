@@ -1,4 +1,5 @@
 import type { CollisionHit, CollisionSystem } from "@/game/core/systems";
+import { perfAttribution } from "@/game/perf/attribution";
 import type { Vec2, WorldSnapshot } from "@/types/world";
 import { closestPointOnSegment, ensureCCW, pointInPolygon, polygonCentroid, simplifyRing } from "./geo";
 import { axisPoint, axisYaw, lawnAxis, pavilionSpecs } from "./lawn";
@@ -696,51 +697,82 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
     colliderCount,
 
     resolveCircle(x: number, z: number, radius: number, feetY = 0): CollisionHit[] {
-      const hits: CollisionHit[] = [];
-      scratchIds.clear();
-      gather(x, z, radius, (cell) => {
-        for (const poly of cell.polys) {
-          if (poly.passUnder && feetY + PASS_UNDER_BODY_HEIGHT < poly.bottomY) continue;
-          if (feetY + SURFACE_CLEARANCE >= poly.height) continue;
-          if (scratchIds.has(poly.id)) continue;
-          scratchIds.add(poly.id);
-          const hit = polyCircleHit(poly, x, z, radius);
-          if (hit) hits.push(hit);
-        }
-        for (const seg of cell.segs) {
-          if (feetY + SURFACE_CLEARANCE >= seg.height) continue;
-          if (scratchIds.has(seg.id)) continue;
-          scratchIds.add(seg.id);
-          const hit = segCircleHit(seg, x, z, radius);
-          if (hit) hits.push(hit);
-        }
-      });
-      return hits;
+      const instrumented = perfAttribution.enabled;
+      if (instrumented) {
+        perfAttribution.count("collisionResolveCircleCalls");
+        perfAttribution.beginPhase("collision-query");
+      }
+      try {
+        const hits: CollisionHit[] = [];
+        scratchIds.clear();
+        gather(x, z, radius, (cell) => {
+          for (const poly of cell.polys) {
+            if (instrumented) perfAttribution.count("collisionCandidateIterations");
+            if (poly.passUnder && feetY + PASS_UNDER_BODY_HEIGHT < poly.bottomY) continue;
+            if (feetY + SURFACE_CLEARANCE >= poly.height) continue;
+            if (scratchIds.has(poly.id)) continue;
+            scratchIds.add(poly.id);
+            const hit = polyCircleHit(poly, x, z, radius);
+            if (hit) hits.push(hit);
+          }
+          for (const seg of cell.segs) {
+            if (instrumented) perfAttribution.count("collisionCandidateIterations");
+            if (feetY + SURFACE_CLEARANCE >= seg.height) continue;
+            if (scratchIds.has(seg.id)) continue;
+            scratchIds.add(seg.id);
+            const hit = segCircleHit(seg, x, z, radius);
+            if (hit) hits.push(hit);
+          }
+        });
+        if (instrumented) perfAttribution.count("collisionHits", hits.length);
+        return hits;
+      } finally {
+        if (instrumented) perfAttribution.endPhase("collision-query");
+      }
     },
 
     resolveCapsule(x: number, z: number, radius: number, bottomY: number, topY: number): CollisionHit[] {
-      const hits: CollisionHit[] = [];
-      scratchIds.clear();
-      gather(x, z, radius, (cell) => {
-        for (const poly of cell.polys) {
-          if (!overlapsVertical(bottomY, topY, poly.bottomY, poly.height)) continue;
-          if (scratchIds.has(poly.id)) continue;
-          scratchIds.add(poly.id);
-          const hit = polyCircleHit(poly, x, z, radius);
-          if (hit) hits.push(hit);
-        }
-        for (const seg of cell.segs) {
-          if (!overlapsVertical(bottomY, topY, seg.bottomY, seg.height)) continue;
-          if (scratchIds.has(seg.id)) continue;
-          scratchIds.add(seg.id);
-          const hit = segCircleHit(seg, x, z, radius);
-          if (hit) hits.push(hit);
-        }
-      });
-      return hits;
+      const instrumented = perfAttribution.enabled;
+      if (instrumented) {
+        perfAttribution.count("collisionResolveCapsuleCalls");
+        perfAttribution.beginPhase("collision-query");
+      }
+      try {
+        const hits: CollisionHit[] = [];
+        scratchIds.clear();
+        gather(x, z, radius, (cell) => {
+          for (const poly of cell.polys) {
+            if (instrumented) perfAttribution.count("collisionCandidateIterations");
+            if (!overlapsVertical(bottomY, topY, poly.bottomY, poly.height)) continue;
+            if (scratchIds.has(poly.id)) continue;
+            scratchIds.add(poly.id);
+            const hit = polyCircleHit(poly, x, z, radius);
+            if (hit) hits.push(hit);
+          }
+          for (const seg of cell.segs) {
+            if (instrumented) perfAttribution.count("collisionCandidateIterations");
+            if (!overlapsVertical(bottomY, topY, seg.bottomY, seg.height)) continue;
+            if (scratchIds.has(seg.id)) continue;
+            scratchIds.add(seg.id);
+            const hit = segCircleHit(seg, x, z, radius);
+            if (hit) hits.push(hit);
+          }
+        });
+        if (instrumented) perfAttribution.count("collisionHits", hits.length);
+        return hits;
+      } finally {
+        if (instrumented) perfAttribution.endPhase("collision-query");
+      }
     },
 
     raycastDown(x: number, z: number, fromY: number): number | null {
+      const instrumented = perfAttribution.enabled;
+      if (instrumented) {
+        perfAttribution.count("collisionRaycastDownCalls");
+        perfAttribution.count("terrainHeightSampleQueries");
+        perfAttribution.beginPhase("collision-query");
+      }
+      try {
       const terrainHeight = terrain.sampleHeight(x, z);
       let ground = terrainHeight;
       let solidGround: number | null = null;
@@ -748,6 +780,7 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
       let buriedSurfaceGround: number | null = null;
       gather(x, z, 0, (cell) => {
         for (const poly of cell.polys) {
+          if (instrumented) perfAttribution.count("collisionCandidateIterations");
           if (!pointInPolygon(x, z, poly.points)) continue;
           let insideHole = false;
           for (const hole of poly.holes) {
@@ -762,6 +795,7 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
           }
         }
         for (const seg of cell.segs) {
+          if (instrumented) perfAttribution.count("collisionCandidateIterations");
           const close = closestPointOnSegment(x, z, seg.ax, seg.az, seg.bx, seg.bz);
           if (close.d2 <= seg.halfWidth * seg.halfWidth && seg.height <= fromY + 0.6 && seg.height > ground) {
             ground = seg.height;
@@ -769,6 +803,7 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
           }
         }
         for (const surface of cell.surfaces) {
+          if (instrumented) perfAttribution.count("collisionCandidateIterations");
           if (Math.hypot(x - surface.cx, z - surface.cz) > surface.radius + 1e-6) continue;
           if (!pointInPolygon(x, z, surface.points)) continue;
           const height = surface.heightAt(x, z);
@@ -785,6 +820,9 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
         return Math.max(buriedSurfaceGround, solidGround ?? -Infinity);
       }
       return ground;
+      } finally {
+        if (instrumented) perfAttribution.endPhase("collision-query");
+      }
     },
 
     dispose(): void {

@@ -55,6 +55,7 @@ import { createTerrainConformance, pushTerrainConformingHorizontalTriangle, type
 import { clipPolylineOutsideChainage, collectCirculationCrossSections, type CirculationSliceModel } from "./circulation-cross-section";
 import { pushCirculationCrossSectionTo } from "./circulation-cross-section-render";
 import { circulationRejectedCorridorDiagnostics, inactiveCirculationAssemblyDiagnostics } from "./circulation-runtime-activation";
+import { perfAttribution } from "@/game/perf/attribution";
 
 const AREA_COLORS: Record<WorldArea["kind"], number> = {
   grass: GRASS,
@@ -1961,7 +1962,11 @@ function updateLazyHeightfieldTiles(
   group: THREE.Group,
   trianglesByStep: number[],
 ): void {
+  const instrumented = perfAttribution.enabled;
+  if (instrumented) perfAttribution.beginPhase("terrain-lod-update");
+  try {
   const states = tiles.map((tile) => {
+    if (instrumented) perfAttribution.count("terrainLodTilesEvaluated");
     const dx = Math.max(tile.minX - cameraX, 0, cameraX - tile.maxX);
     const dz = Math.max(tile.minZ - cameraZ, 0, cameraZ - tile.maxZ);
     const distance = Math.hypot(dx, dz) / distanceScale;
@@ -2004,9 +2009,21 @@ function updateLazyHeightfieldTiles(
       tile.mesh = null;
     }
     tile.edgeSteps = edgeSteps;
-    tile.mesh = buildMesh(tile, desired);
+    if (instrumented) {
+      perfAttribution.count("terrainTileRebuilds");
+      perfAttribution.beginPhase("terrain-tile-rebuild");
+    }
+    try {
+      tile.mesh = buildMesh(tile, desired);
+    } finally {
+      if (instrumented) perfAttribution.endPhase("terrain-tile-rebuild");
+    }
+    if (instrumented) perfAttribution.count("terrainTrianglesRebuilt", (tile.mesh.geometry.getIndex()?.count ?? 0) / 3);
     tile.level = desired;
     tile.edgeStepKey = edgeStepKey;
+  }
+  } finally {
+    if (instrumented) perfAttribution.endPhase("terrain-lod-update");
   }
 }
 

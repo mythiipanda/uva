@@ -20,6 +20,7 @@ import { createBlobShadows, type BlobShadows } from "@/game/render/blobShadow";
 import { createAdaptiveQualityGovernor, QUALITY_PROFILES, rendererLightingSettings, type AdaptiveQualityGovernor } from "@/game/render/quality";
 import { createEnvironmentalAmbience } from "@/game/audio/environmental-ambience";
 import { semanticSolarHour } from "@/game/world/solar";
+import { perfAttribution } from "@/game/perf/attribution";
 import { createGameplayRuntime, type GameplayRuntime } from "./gameplay";
 import { createRemotePlayerManager, type RemotePlayerManager } from "./remote-players";
 import type { InputFrame } from "@/game/core/systems";
@@ -541,6 +542,11 @@ export class GameEngine {
           proofHideLocalAvatar: boolean;
           localAvatarGroupVisible: boolean | null;
         };
+        getPerfAttribution: () => ReturnType<typeof perfAttribution.snapshot>;
+        drainPerfAttributionSamples: () => ReturnType<typeof perfAttribution.drainSamples>;
+        configurePerfAttribution: (config: Parameters<typeof perfAttribution.configure>[0]) => void;
+        setPerfAttributionEnabled: (enabled: boolean) => void;
+        resetPerfAttribution: () => void;
       };
     };
     target.__UVA_PERF__ = {
@@ -573,6 +579,11 @@ export class GameEngine {
         proofHideLocalAvatar: this.engineOptions.proofHideLocalAvatar === true,
         localAvatarGroupVisible: this.avatar?.group.visible ?? null,
       }),
+      getPerfAttribution: () => perfAttribution.snapshot(),
+      drainPerfAttributionSamples: () => perfAttribution.drainSamples(),
+      configurePerfAttribution: (config) => perfAttribution.configure(config),
+      setPerfAttributionEnabled: (enabled) => perfAttribution.setEnabled(enabled),
+      resetPerfAttribution: () => perfAttribution.reset(),
     };
   }
 
@@ -920,8 +931,11 @@ export class GameEngine {
     }
   }
 
-  private loop = (): void => {
+  private loop = (rafTimestampMs?: number): void => {
     if (this.disposed || !this.renderer || !this.scene || !this.camera) return;
+    perfAttribution.beginFrame(typeof rafTimestampMs === "number" ? rafTimestampMs : performance.now());
+    const perfOn = perfAttribution.enabled;
+    try {
     const rawDt = this.clock.getDelta();
     const dt = Math.min(rawDt, 0.05);
     const simulationDt = this.mode === "paused" ? 0 : dt;
@@ -936,6 +950,7 @@ export class GameEngine {
         this.joystickFrame.active = this.joystick.active;
         joystickInput = this.joystickFrame;
       }
+      if (perfOn) perfAttribution.beginPhase("input-read");
       this.input.readFrame(this.inputFrame, joystickInput);
       this.mergeTouchInput();
       if (this.mode !== "playing") {
@@ -947,7 +962,10 @@ export class GameEngine {
         this.inputFrame.interactPressed = false;
         this.inputFrame.primaryActionPressed = false;
       }
+      if (perfOn) perfAttribution.endPhase("input-read");
+      if (perfOn) perfAttribution.beginPhase("player-update");
       this.controller.update(simulationDt, this.inputFrame, collision);
+      if (perfOn) perfAttribution.endPhase("player-update");
       // Throttled inside the client; gated on status so degraded sockets cost nothing per frame.
       if (this.netStatus === "online") this.net?.sendTransform(this.controller.transform);
     }
@@ -961,13 +979,17 @@ export class GameEngine {
       const ctx = this.gameplayCtx;
       ctx.playerX = transform.x;
       ctx.playerZ = transform.z;
+      if (perfOn) perfAttribution.beginPhase("gameplay-update");
       this.dispatchGameplay(gameplay.update(simulationDt, ctx));
 
       const npcCtx = this.npcCtx;
       npcCtx.playerX = transform.x;
       npcCtx.playerZ = transform.z;
       this.dispatchGameplay(gameplay.updateNpcs(simulationDt, npcCtx));
+      if (perfOn) perfAttribution.endPhase("gameplay-update");
+      if (perfOn) perfAttribution.beginPhase("npc-sync");
       this.syncNpcObjects(elapsed);
+      if (perfOn) perfAttribution.endPhase("npc-sync");
 
       this.offerTimer += simulationDt;
       if (this.offerTimer >= OFFER_REFRESH_SECONDS) {
@@ -975,6 +997,7 @@ export class GameEngine {
         this.syncInteractionOffers();
       }
     }
+    if (perfOn) perfAttribution.beginPhase("avatar-remote-update");
     if (this.avatar && this.controller) {
       this.avatar.update(simulationDt, this.controller.transform, this.controller.state.facingYaw, this.controller.state);
       const playerGround = collision.raycastDown(this.controller.transform.x, this.controller.transform.z, this.controller.transform.y + 0.5) ?? 0;
@@ -985,10 +1008,14 @@ export class GameEngine {
       const remoteGround = collision.raycastDown(t.x, t.z, t.y + 0.5) ?? 0;
       this.blobShadows?.add(t.x, t.z, 0.6, remoteGround);
     });
+    if (perfOn) perfAttribution.endPhase("avatar-remote-update");
     if (this.rig && this.controller) {
+      if (perfOn) perfAttribution.beginPhase("camera-update");
       this.rig.update(dt, this.controller.transform, collision, this.controller.state);
+      if (perfOn) perfAttribution.endPhase("camera-update");
     }
     if (this.controller) {
+      if (perfOn) perfAttribution.beginPhase("ambience-update");
       this.ambience.update(dt, {
         hourOfDay: this.timeOfDayHours(),
         season: this.settings.season,
@@ -996,24 +1023,43 @@ export class GameEngine {
         z: this.controller.transform.z,
         playerSpeed: this.controller.state.speed,
       });
+      if (perfOn) perfAttribution.endPhase("ambience-update");
     }
-    if (this.mode === "playing" && this.systems && rawDt > 0 && this.qualityGovernor.update(rawDt * 1000, rawDt * 1000)) {
-      this.applyQualityToRenderer();
+    if (this.mode === "playing" && this.systems && rawDt > 0) {
+      if (perfOn) perfAttribution.beginPhase("quality-update");
+      const qualityChanged = this.qualityGovernor.update(rawDt * 1000, rawDt * 1000);
+      if (perfOn) perfAttribution.endPhase("quality-update");
+      if (qualityChanged) this.applyQualityToRenderer();
     }
     if (this.systems) {
+      if (perfOn) perfAttribution.beginPhase("world-render-update");
       this.systems.render.update(elapsed, this.qualityGovernor.activeLevel, this.settings.season, {
         cameraX: this.camera.position.x,
         cameraZ: this.camera.position.z,
         resolutionScale: this.qualityGovernor.status.resolutionScale,
       });
-      if (this.systems.render.consumeShadowRefresh()) this.renderer.shadowMap.needsUpdate = true;
+      if (perfOn) perfAttribution.endPhase("world-render-update");
+      if (this.systems.render.consumeShadowRefresh()) {
+        if (perfOn) {
+          perfAttribution.count("shadowMapRefreshApplied");
+          perfAttribution.markShadowRenderIncluded();
+        }
+        this.renderer.shadowMap.needsUpdate = true;
+      }
     }
 
+    if (perfOn) perfAttribution.beginPhase("blob-shadow-commit");
     this.blobShadows?.commit();
+    if (perfOn) perfAttribution.endPhase("blob-shadow-commit");
+    if (perfOn) perfAttribution.beginPhase("webgl-render");
     this.renderer.render(this.scene, this.camera);
+    if (perfOn) perfAttribution.endPhase("webgl-render");
     this.frameCount += 1;
     if (this.frameCount % 30 === 0 && dt > 0) {
       this.emit({ type: "fps-sample", fps: 1 / dt, frameMs: dt * 1000 });
+    }
+    } finally {
+      perfAttribution.endFrame();
     }
     this.frameHandle = requestAnimationFrame(this.loop);
   };

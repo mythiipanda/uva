@@ -2,6 +2,7 @@ import type { CollisionSystem, InputFrame, PlayerControllerSystem } from "../cor
 import type { MovementMode, PlayerTransform } from "@/types/game";
 import { DEFAULT_TUNING, stepMovement, type Kinematics, type MovementState, type MovementTuning } from "./movement";
 import type { Interactable, InteractionRegistry } from "./interactions";
+import { perfAttribution } from "@/game/perf/attribution";
 
 const FIXED_STEP = 1 / 120;
 const CAMERA_SENSITIVITY = 0.0024;
@@ -127,8 +128,18 @@ export function createPlayerController(options: PlayerControllerOptions = {}): P
 
     accumulator = Math.min(accumulator + dt, 0.25);
     const interactPressed = input.interactPressed;
+    const instrumented = perfAttribution.enabled;
     while (accumulator >= FIXED_STEP) {
-      const result = stepMovement(FIXED_STEP, input, collision, kin, mode, state, tuning);
+      if (instrumented) {
+        perfAttribution.count("fixedSubsteps");
+        perfAttribution.beginPhase("movement-fixed-substeps");
+      }
+      let result: ReturnType<typeof stepMovement>;
+      try {
+        result = stepMovement(FIXED_STEP, input, collision, kin, mode, state, tuning);
+      } finally {
+        if (instrumented) perfAttribution.endPhase("movement-fixed-substeps");
+      }
       if (result.mode !== mode) setMode(result.mode);
       for (const emission of result.emissions) {
         if (emission.type === "jumped") emit({ type: "jumped" });

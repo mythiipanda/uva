@@ -6,6 +6,7 @@ import { QUALITY_PROFILES, shadowNormalBias } from "../render/quality";
 import { nearestShadowLatticeIndex, projectOntoShadowBasis, shadowLatticeCellExited, snapDirectionalShadowFocus } from "../render/shadows";
 import { mulberry32 } from "./geo";
 import { solarPosition } from "./solar";
+import { perfAttribution } from "@/game/perf/attribution";
 
 export interface SkyRigOptions {
   scene?: THREE.Scene;
@@ -422,11 +423,13 @@ export class SkyRig {
     }
     this.sun.shadow.needsUpdate = true;
     this.shadowRefreshPending = true;
+    if (perfAttribution.enabled) perfAttribution.count("shadowRefreshRequests");
   }
 
   consumeShadowRefresh(): boolean {
     const pending = this.shadowRefreshPending;
     this.shadowRefreshPending = false;
+    if (pending && perfAttribution.enabled) perfAttribution.count("shadowRefreshConsumes");
     return pending;
   }
 
@@ -442,6 +445,9 @@ export class SkyRig {
   }
 
   update(elapsedSeconds: number): void {
+    const instrumented = perfAttribution.enabled;
+    if (instrumented) perfAttribution.beginPhase("sky-update");
+    try {
     // Cloud drift is slow enough that a quarter-second cadence is visually
     // identical while avoiding a full instance-buffer upload every frame.
     if (this.clouds.visible && elapsedSeconds - this.cloudUpdateElapsed >= 0.24) {
@@ -455,6 +461,9 @@ export class SkyRig {
     const profile = QUALITY_PROFILES[this.quality];
     this.stars.visible = profile.stars && this.sample.night > 0.02;
     this.fireflies.visible = profile.fireflies && this.firefliesMaterial.opacity > 0.03;
+    } finally {
+      if (instrumented) perfAttribution.endPhase("sky-update");
+    }
   }
 
   dispose(): void {
