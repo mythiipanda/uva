@@ -33,6 +33,11 @@ export const ATMOSPHERE_UNIFORMS = {
 const LAMBERT_OUTGOING = "vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;";
 const LAMBERT_PARS_INCLUDE = "#include <lights_lambert_pars_fragment>";
 const FOG_INCLUDE = "#include <fog_fragment>";
+const SHADOWMAP_PARS_INCLUDE = "#include <shadowmap_pars_fragment>";
+const STABLE_PCF_SHADOWMAP_PARS = THREE.ShaderChunk.shadowmap_pars_fragment.replaceAll(
+  "float phi = interleavedGradientNoise( gl_FragCoord.xy ) * PI2;",
+  "float phi = 0.0;",
+);
 
 function glslFloat(value: number): string {
   return Number.isInteger(value) ? `${value}.0` : String(value);
@@ -614,6 +619,9 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
           vUvaWorldPosition = uvaWorldPosition.xyz;
         }`,
       );
+    if (surfaceDetailMode !== "none") {
+      shader.fragmentShader = shader.fragmentShader.replace(SHADOWMAP_PARS_INCLUDE, STABLE_PCF_SHADOWMAP_PARS);
+    }
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#define LAMBERT",
@@ -647,12 +655,12 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
       .replace(LAMBERT_OUTGOING, STYLIZED_OUTGOING)
       .replace(FOG_INCLUDE, ATMOSPHERIC_FOG);
   };
-  material.customProgramCacheKey = () => `uva-stylized-lambert-v9-${surfaceDetailMode}`;
-  material.userData.uvaStylizedLightingVersion = 9;
+  material.customProgramCacheKey = () => `uva-stylized-lambert-v10-${surfaceDetailMode}`;
+  material.userData.uvaStylizedLightingVersion = 10;
 }
 
 export function hasStylizedLighting(material: THREE.MeshLambertMaterial): boolean {
-  return material.userData.uvaStylizedLightingVersion === 9 && Object.prototype.hasOwnProperty.call(material, "onBeforeCompile");
+  return material.userData.uvaStylizedLightingVersion === 10 && Object.prototype.hasOwnProperty.call(material, "onBeforeCompile");
 }
 
 export function applyStylizedLightingToObject(root: THREE.Object3D): void {

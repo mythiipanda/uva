@@ -231,6 +231,40 @@ describe("designed atmosphere", () => {
     material.dispose();
   });
 
+  it("uses stable shadow filtering while preserving compression-adaptive aperture guards", () => {
+    const makeShader = (): FakeShader => ({
+      uniforms: {},
+      vertexShader: "#define LAMBERT\n#include <project_vertex>",
+      fragmentShader: [
+        "#define LAMBERT",
+        "#include <shadowmap_pars_fragment>",
+        "#include <lights_lambert_pars_fragment>",
+        "#include <color_fragment>",
+        "vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;",
+        "#include <fog_fragment>",
+      ].join("\n"),
+    });
+    const material = new THREE.MeshLambertMaterial();
+    applyStylizedLighting(material, "full");
+    const shader = makeShader();
+
+    compileForTest(material, shader);
+
+    expect(shader.fragmentShader).toContain("float phi = 0.0;");
+    expect(shader.fragmentShader).not.toContain("float phi = interleavedGradientNoise( gl_FragCoord.xy ) * PI2;");
+    expect(shader.fragmentShader).toContain("uvaCompressionConverge");
+    expect(shader.fragmentShader).toContain("uvaAppliedOpeningDetail");
+    material.dispose();
+
+    const simpleMaterial = new THREE.MeshLambertMaterial();
+    applyStylizedLighting(simpleMaterial, "simple");
+    const simpleShader = makeShader();
+    compileForTest(simpleMaterial, simpleShader);
+    expect(simpleShader.fragmentShader).toContain("float phi = 0.0;");
+    expect(simpleShader.fragmentShader).not.toContain("float phi = interleavedGradientNoise( gl_FragCoord.xy ) * PI2;");
+    simpleMaterial.dispose();
+  });
+
   it("adds view-dependent glass separation without a specular material chain", () => {
     const materials = createWorldMaterials();
     const shader: FakeShader = {
