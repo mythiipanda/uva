@@ -14,9 +14,9 @@ import {
   STONE,
   WOOD_AREA,
 } from "../materials/palette";
-import type { SinkResolver } from "../render/merge";
+import { colorRGB, pushQuad, type SinkResolver } from "../render/merge";
 import { appendRingCrossings, majorAxis, pointInPolygon } from "./geo";
-import { pushDashedRibbonTo, pushFlatRibbonTo } from "./ribbons";
+import { pushDashedRibbonTo, pushFlatRibbonSideBandsTo, pushFlatRibbonTo } from "./ribbons";
 import type { TerrainConformance } from "./terrain-conformance";
 
 export const CROSSWALK_PAINT = 0xd9d4c7;
@@ -29,6 +29,17 @@ const CONCRETE_ROAD = 0x70736e;
 const GRAVEL_PATH = 0x8a8069;
 const UNPAVED_PATH = 0x807359;
 const CONTROL_JOINT = 0x716e66;
+export const PAVER_SURFACE = 0x835147;
+const PAVER_EDGE = 0x6f4238;
+const PAVER_EDGE_FACE = 0x51342e;
+const PAVER_MORTAR = 0x6c4d43;
+export const PAVER_LAWN_TRANSITION = 0x777a57;
+const PAVER_EDGE_BAND_WIDTH = 0.17;
+const PAVER_EDGE_INSET = 0.018;
+const PAVER_EDGE_BASE_Y = 0.062;
+export const PAVER_EDGE_Y = 0.097;
+export const PAVER_JOINT_Y = 0.112;
+export const PAVER_TRANSVERSE_JOINT_Y = 0.14;
 
 export const PLAZA_PAVING_JOINT = CONTROL_JOINT;
 export const PLAZA_PAVING_JOINT_LIFT = 0.025;
@@ -53,10 +64,11 @@ export function pathSurfaceColor(line: WorldLine): number {
     case "concrete":
       return CONCRETE;
     case "paving-stones":
+      return line.circulation?.feature === "footway" ? PAVER_SURFACE : PLAZA;
     case "paved":
       return PLAZA;
     case "brick":
-      return BRICK;
+      return PAVER_SURFACE;
     case "gravel":
       return GRAVEL_PATH;
     case "unpaved":
@@ -80,12 +92,12 @@ export function pathSurfaceColor(line: WorldLine): number {
 
 export function pathEdgeColor(line: WorldLine, centralLawn: boolean): number {
   const surface = line.circulation?.surface;
-  if (surface === "brick") return BRICK_DARK;
+  if (surface === "brick") return centralLawn ? PAVER_LAWN_TRANSITION : PAVER_EDGE;
   if (surface === "asphalt") return ROAD_EDGE;
   if (surface === "gravel" || surface === "unpaved" || surface === "grass") return PATH_BLEND;
   if (surface === "wood") return WOOD_AREA;
   if (surface === "metal") return STONE;
-  if (centralLawn && (surface === undefined || surface === "paving-stones" || surface === "paved")) return BRICK_DARK;
+  if (centralLawn && (surface === undefined || surface === "paving-stones" || surface === "paved")) return PAVER_LAWN_TRANSITION;
   return PATH_EDGE;
 }
 
@@ -101,17 +113,196 @@ interface PathJointSpec {
   spacing: number;
   depth: number;
   hex: number;
+  construction?: "control-joints" | "brick-pavers";
+  rhythmic?: boolean;
+}
+
+interface PathFrame {
+  cx: number;
+  cz: number;
+  ux: number;
+  uz: number;
+  nx: number;
+  nz: number;
 }
 
 export function pathSurfaceJointSpec(line: WorldLine): PathJointSpec | null {
   const surface = line.circulation?.surface;
-  if (surface === "concrete") return { spacing: 4.2, depth: 0.038, hex: CONTROL_JOINT };
-  if (surface === "paving-stones" || surface === "paved") return { spacing: 1.38, depth: 0.026, hex: CONTROL_JOINT };
-  if (surface === "brick") return { spacing: 0.64, depth: 0.022, hex: BRICK_DARK };
+  if (surface === "concrete") return { spacing: 4.2, depth: 0.038, hex: CONTROL_JOINT, construction: "control-joints" };
+  if (surface === "brick" || (surface === "paving-stones" && line.circulation?.feature === "footway")) {
+    const length = polylineLength(line.points);
+    const rhythmic = surface === "brick" || (length >= 24 && length <= 130);
+    return { spacing: 0.64, depth: 0.034, hex: PAVER_MORTAR, construction: "brick-pavers", rhythmic };
+  }
+  if (surface === "paving-stones" || surface === "paved") return { spacing: 1.38, depth: 0.026, hex: CONTROL_JOINT, construction: "control-joints" };
   if (surface !== undefined) return null;
   const feature = line.circulation?.feature;
-  if (feature === "sidewalk" || feature === "pedestrian" || feature === "corridor") return { spacing: 4.2, depth: 0.038, hex: CONTROL_JOINT };
+  if (feature === "sidewalk" || feature === "pedestrian" || feature === "corridor") return { spacing: 4.2, depth: 0.038, hex: CONTROL_JOINT, construction: "control-joints" };
   return null;
+}
+
+function createPathChainage(points: readonly Vec2[]): { cumulative: number[]; length: number } {
+  const cumulative = [0];
+  let length = 0;
+  for (let i = 0; i < points.length - 1; i += 1) {
+    length += Math.hypot(points[i + 1]![0] - points[i]![0], points[i + 1]![1] - points[i]![1]);
+    cumulative.push(length);
+  }
+  return { cumulative, length };
+}
+
+function pathFrameAt(points: readonly Vec2[], cumulative: readonly number[], station: number): PathFrame {
+  let index = 0;
+  while (index < cumulative.length - 2 && cumulative[index + 1]! < station) index += 1;
+  const a = points[index]!;
+  const b = points[index + 1]!;
+  const segmentLength = Math.max(1e-7, cumulative[index + 1]! - cumulative[index]!);
+  const t = (station - cumulative[index]!) / segmentLength;
+  const ux = (b[0] - a[0]) / segmentLength;
+  const uz = (b[1] - a[1]) / segmentLength;
+  return {
+    cx: a[0] + (b[0] - a[0]) * t,
+    cz: a[1] + (b[1] - a[1]) * t,
+    ux,
+    uz,
+    nx: uz,
+    nz: -ux,
+  };
+}
+
+function offsetPathPoints(points: readonly Vec2[], lateral: number): Vec2[] {
+  const out: Vec2[] = [];
+  for (let i = 0; i < points.length; i += 1) {
+    const a = points[Math.max(0, i - 1)]!;
+    const b = points[Math.min(points.length - 1, i + 1)]!;
+    const segmentLength = Math.max(1e-7, Math.hypot(b[0] - a[0], b[1] - a[1]));
+    const ux = (b[0] - a[0]) / segmentLength;
+    const uz = (b[1] - a[1]) / segmentLength;
+    out.push([points[i]![0] + uz * lateral, points[i]![1] - ux * lateral]);
+  }
+  return out;
+}
+
+function pushPaverEdgeRevealTo(points: readonly Vec2[], width: number, sinkFor: SinkResolver): number {
+  const [r, g, b] = colorRGB(PAVER_EDGE_FACE);
+  let count = 0;
+  for (const side of [-1, 1]) {
+    const edge = offsetPathPoints(points, side * (width / 2 - 0.006));
+    for (let i = 0; i < edge.length - 1; i += 1) {
+      const a = edge[i]!;
+      const c = edge[i + 1]!;
+      const segmentLength = Math.hypot(c[0] - a[0], c[1] - a[1]);
+      if (segmentLength < 1e-6) continue;
+      const ux = (c[0] - a[0]) / segmentLength;
+      const uz = (c[1] - a[1]) / segmentLength;
+      const sink = sinkFor((a[0] + c[0]) / 2, (a[1] + c[1]) / 2);
+      pushQuad(
+        sink,
+        a[0], PAVER_EDGE_BASE_Y, a[1],
+        c[0], PAVER_EDGE_BASE_Y, c[1],
+        c[0], PAVER_EDGE_Y - 0.001, c[1],
+        a[0], PAVER_EDGE_Y - 0.001, a[1],
+        uz * side, 0, -ux * side,
+        r, g, b,
+      );
+      count += 2;
+    }
+  }
+  return count;
+}
+
+function pushPaverTransverseJointsTo(
+  points: readonly Vec2[],
+  cumulative: readonly number[],
+  length: number,
+  half: number,
+  spacing: number,
+  depth: number,
+  y: number,
+  hex: number,
+  sinkFor: SinkResolver,
+  terrainConformance?: TerrainConformance,
+): number {
+  let count = 0;
+  for (let station = spacing; station < length - 0.42; station += spacing) {
+    const frame = pathFrameAt(points, cumulative, station);
+    pushFlatRibbonTo(
+      [
+        [frame.cx + frame.nx * half, frame.cz + frame.nz * half],
+        [frame.cx - frame.nx * half, frame.cz - frame.nz * half],
+      ],
+      depth,
+      y,
+      hex,
+      sinkFor,
+      0,
+      1,
+      terrainConformance,
+    );
+    count += 1;
+  }
+  return count;
+}
+
+function pushBrickPaverConstructionTo(
+  points: readonly Vec2[],
+  width: number,
+  spec: PathJointSpec,
+  sinkFor: SinkResolver,
+  terrainConformance: TerrainConformance | undefined,
+  cumulative: readonly number[],
+  length: number,
+): number {
+  const edgeBandWidth = Math.min(PAVER_EDGE_BAND_WIDTH, Math.max(0.11, width * 0.085));
+  const innerHalf = width / 2 - edgeBandWidth;
+  const outerHalf = width / 2 - PAVER_EDGE_INSET;
+  const fieldHalf = Math.max(0.2, innerHalf - 0.026);
+  if (!(fieldHalf > 0.2) || !(outerHalf > innerHalf)) return 0;
+  let count = 0;
+
+  pushFlatRibbonSideBandsTo(points, innerHalf, outerHalf, PAVER_EDGE_Y, PAVER_EDGE, sinkFor, 91, 0.96, terrainConformance);
+  count += 2;
+  count += pushPaverEdgeRevealTo(points, width, sinkFor);
+
+  if (!spec.rhythmic) {
+    count += pushPaverTransverseJointsTo(points, cumulative, length, fieldHalf - 0.018, 1.38, spec.depth, PAVER_JOINT_Y, spec.hex, sinkFor, terrainConformance);
+    return count;
+  }
+
+  const rowCount = Math.max(4, Math.min(6, Math.round((fieldHalf * 2) / 0.34)));
+  const rowWidth = (fieldHalf * 2) / rowCount;
+  const brickLength = Math.max(0.56, rowWidth * 2);
+  const longitudinalJointWidth = Math.min(spec.depth, 0.012);
+  const transverseJointWidth = spec.depth;
+  for (let boundary = 1; boundary < rowCount; boundary += 1) {
+    const lateral = -fieldHalf + rowWidth * boundary;
+    pushFlatRibbonTo(offsetPathPoints(points, lateral), longitudinalJointWidth, PAVER_JOINT_Y, spec.hex, sinkFor, 0, 1, terrainConformance);
+    count += 1;
+  }
+
+  for (let rowIndex = 0; rowIndex < rowCount; rowIndex += 1) {
+    const inner = -fieldHalf + rowWidth * rowIndex + longitudinalJointWidth * 0.5;
+    const outer = inner + rowWidth - longitudinalJointWidth;
+    const firstStation = rowIndex % 2 === 0 ? brickLength : brickLength * 0.5;
+    for (let station = firstStation; station < length - 0.18; station += brickLength) {
+      const frame = pathFrameAt(points, cumulative, station);
+      pushFlatRibbonTo(
+        [
+          [frame.cx + frame.nx * inner, frame.cz + frame.nz * inner],
+          [frame.cx + frame.nx * outer, frame.cz + frame.nz * outer],
+        ],
+        transverseJointWidth,
+        PAVER_TRANSVERSE_JOINT_Y,
+        spec.hex,
+        sinkFor,
+        0,
+        1,
+        terrainConformance,
+      );
+      count += 1;
+    }
+  }
+  return count;
 }
 
 export function pushPathSurfaceJointsTo(
@@ -122,46 +313,16 @@ export function pushPathSurfaceJointsTo(
   terrainConformance?: TerrainConformance,
 ): number {
   if (points.length < 2 || width < 1.1 || spec.spacing <= 0) return 0;
-  const cumulative = [0];
-  let length = 0;
-  for (let i = 0; i < points.length - 1; i += 1) {
-    length += Math.hypot(points[i + 1]![0] - points[i]![0], points[i + 1]![1] - points[i]![1]);
-    cumulative.push(length);
-  }
+  const { cumulative, length } = createPathChainage(points);
   if (length < spec.spacing * 1.35) return 0;
+
+  if (spec.construction === "brick-pavers") {
+    return pushBrickPaverConstructionTo(points, width, spec, sinkFor, terrainConformance, cumulative, length);
+  }
 
   const inset = Math.min(0.08, width * 0.08);
   const half = Math.max(0.2, width / 2 - inset);
-  let count = 0;
-  for (let station = spec.spacing; station < length - 0.42; station += spec.spacing) {
-    let index = 0;
-    while (index < cumulative.length - 2 && cumulative[index + 1]! < station) index += 1;
-    const a = points[index]!;
-    const b = points[index + 1]!;
-    const segmentLength = Math.max(1e-7, cumulative[index + 1]! - cumulative[index]!);
-    const t = (station - cumulative[index]!) / segmentLength;
-    const cx = a[0] + (b[0] - a[0]) * t;
-    const cz = a[1] + (b[1] - a[1]) * t;
-    const ux = (b[0] - a[0]) / segmentLength;
-    const uz = (b[1] - a[1]) / segmentLength;
-    const nx = uz;
-    const nz = -ux;
-    pushFlatRibbonTo(
-      [
-        [cx + nx * half, cz + nz * half],
-        [cx - nx * half, cz - nz * half],
-      ],
-      spec.depth,
-      PATH_SURFACE_JOINT_Y,
-      spec.hex,
-      sinkFor,
-      0,
-      1,
-      terrainConformance,
-    );
-    count += 1;
-  }
-  return count;
+  return pushPaverTransverseJointsTo(points, cumulative, length, half, spec.spacing, spec.depth, PATH_SURFACE_JOINT_Y, spec.hex, sinkFor, terrainConformance);
 }
 
 function latticePositions(min: number, max: number, spacing: number): number[] {

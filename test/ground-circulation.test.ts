@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { createWorldMaterials } from "../src/game/render/materials";
-import { BRICK, BRICK_DARK, CONCRETE, CONSTRUCTION, GRASS_DARK, PATH_BLEND, PATH_EDGE, SPORTS } from "../src/game/materials/palette";
+import { CONCRETE, CONSTRUCTION, GRASS_DARK, PATH_BLEND, PATH_EDGE, SPORTS } from "../src/game/materials/palette";
 import { colorRGB, createSink } from "../src/game/render/merge";
 import { ChunkBuilder } from "../src/game/world/chunks";
 import {
@@ -9,6 +9,8 @@ import {
   CROSSING_STRIPE_Y,
   CROSSWALK_PAINT,
   PATH_SURFACE_JOINT_Y,
+  PAVER_LAWN_TRANSITION,
+  PAVER_SURFACE,
   PLAZA_PAVING_JOINT,
   PLAZA_PAVING_JOINT_LIFT,
   pathEdgeColor,
@@ -240,8 +242,8 @@ describe("ground circulation hierarchy", () => {
     expect(pathEdgeColor(sidewalk, false)).toBe(PATH_EDGE);
     expect(usesConstructedPathEdge(sidewalk)).toBe(true);
     expect(pathSurfaceJointSpec(sidewalk)?.spacing).toBe(4.2);
-    expect(pathSurfaceColor(brickFootway)).toBe(BRICK);
-    expect(pathEdgeColor(brickFootway, true)).toBe(BRICK_DARK);
+    expect(pathSurfaceColor(brickFootway)).toBe(PAVER_SURFACE);
+    expect(pathEdgeColor(brickFootway, true)).toBe(PAVER_LAWN_TRANSITION);
     expect(usesConstructedPathEdge(brickFootway)).toBe(true);
     expect(pathSurfaceJointSpec(brickFootway)?.spacing).toBe(0.64);
     expect(usesConstructedPathEdge(gravelFootway)).toBe(false);
