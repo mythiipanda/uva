@@ -38,6 +38,14 @@ export interface ArchitectureDetailSummary {
 }
 
 export type SelectiveDepthOpeningKind = "punched" | "storefront" | "entrance";
+export type SelectiveDepthMode = "storefront" | "punched-masonry";
+export type SelectiveDepthWallSubdivisionMode = "conforming-scanline-pier-spandrel-triangulation";
+export type SelectiveDepthFinishFrameMode = "restrained-projecting-trim";
+export type SelectiveDepthShaderReconciliationMode = "edge-v-channel-procedural-opening-suppression";
+
+const SELECTIVE_DEPTH_WALL_SUBDIVISION_MODE: SelectiveDepthWallSubdivisionMode = "conforming-scanline-pier-spandrel-triangulation";
+const SELECTIVE_DEPTH_FINISH_FRAME_MODE: SelectiveDepthFinishFrameMode = "restrained-projecting-trim";
+const SELECTIVE_DEPTH_SHADER_RECONCILIATION_MODE: SelectiveDepthShaderReconciliationMode = "edge-v-channel-procedural-opening-suppression";
 
 export interface SelectiveDepthOpeningMetadata {
   buildingId: string;
@@ -55,45 +63,83 @@ export interface SelectiveDepthOpeningMetadata {
   jambTriangles: number;
   headTriangles: number;
   sillTriangles: number;
-  returnTriangles: number;
+  frameTriangles: number;
+  solidTriangles: number;
   glassTriangles: number;
-  wallSubdivisionMode: "scanline-rectangular-subtraction";
-  finishFrameMode: "none-wall-subdivided";
-  shaderReconciliationMode: "edge-v-channel-procedural-opening-suppression";
+  wallSubdivisionMode: SelectiveDepthWallSubdivisionMode;
+  finishFrameMode: SelectiveDepthFinishFrameMode;
+  shaderReconciliationMode: SelectiveDepthShaderReconciliationMode;
 }
 
 export interface SelectiveDepthPlan {
-  contractVersion: "ordinary-fabric-selective-depth-v1";
+  contractVersion: "ordinary-fabric-selective-depth-v2";
   buildingId: string;
   edgeIndex: number;
   edgeEndpoints: readonly [Vec2, Vec2];
   edgeLengthMeters: number;
   confidence: ResolvedFacade["confidence"];
-  wallSubdivisionMode: "scanline-rectangular-subtraction";
-  finishFrameMode: "none-wall-subdivided";
-  shaderReconciliationMode: "edge-v-channel-procedural-opening-suppression";
+  mode: SelectiveDepthMode;
+  wallSubdivisionMode: SelectiveDepthWallSubdivisionMode;
+  finishFrameMode: SelectiveDepthFinishFrameMode;
+  shaderReconciliationMode: SelectiveDepthShaderReconciliationMode;
   openings: SelectiveDepthOpeningMetadata[];
   baselineWallTriangles: number;
   wallTriangles: number;
   wallTriangleDelta: number;
   openingSolidTriangles: number;
   openingGlazingTriangles: number;
+  frameTriangles: number;
+  addedTriangles: number;
   entranceKey: string | null;
 }
 
-export interface SelectiveDepthWallRectangle {
-  u0: number;
-  u1: number;
-  y0: number;
-  y1: number;
+export interface SelectiveDepthWallTriangulation {
+  vertices: Array<{ u: number; y: number }>;
+  indices: number[];
+  triangleCount: number;
+  holeCount: number;
 }
 
-export const ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS = Object.freeze([
-  "w254297284",
-  "w254297282",
-  "w254297283",
-  "w254297285",
-] as const);
+export type OrdinaryFabricDepthCohortRole = "existing-control" | "storefront-expansion" | "manual-storefront-anchor" | "punched-masonry-control";
+
+export interface OrdinaryFabricDepthCohortEntry {
+  buildingId: string;
+  role: OrdinaryFabricDepthCohortRole;
+  evidenceBasis: string;
+}
+
+export const ORDINARY_FABRIC_DEPTH_COHORT_ENTRIES: readonly OrdinaryFabricDepthCohortEntry[] = Object.freeze([
+  { buildingId: "w254297284", role: "existing-control", evidenceBasis: "existing selective-depth control; active Corner row evidence pack and historic-district storefront documentation" },
+  { buildingId: "w254297282", role: "existing-control", evidenceBasis: "existing selective-depth control; active Corner row evidence pack and historic-district storefront documentation" },
+  { buildingId: "w254297283", role: "existing-control", evidenceBasis: "existing selective-depth control in the contiguous University Avenue storefront row" },
+  { buildingId: "w254297285", role: "existing-control", evidenceBasis: "existing selective-depth control in the contiguous University Avenue storefront row" },
+  { buildingId: "w676432332", role: "storefront-expansion", evidenceBasis: "inferred storefront classification in the same bounded University Avenue row, with a simple straight measured-height frontage" },
+  { buildingId: "w264230384", role: "storefront-expansion", evidenceBasis: "inferred storefront classification in the same bounded University Avenue row, with a simple straight measured-height frontage" },
+  { buildingId: "w396640876", role: "manual-storefront-anchor", evidenceBasis: "manual brick corner-storefront classification and measured massing; restrained visual anchor outside the uniform row" },
+  { buildingId: "w396641010", role: "manual-storefront-anchor", evidenceBasis: "manual brick corner-storefront classification and measured massing; restrained visual anchor outside the uniform row" },
+  { buildingId: "w44528648", role: "punched-masonry-control", evidenceBasis: "manual Central terrace-range punched masonry classification, measured massing, and documented bay rhythm fields" },
+  { buildingId: "w44528089", role: "punched-masonry-control", evidenceBasis: "manual Central terrace-range punched masonry classification, measured massing, and documented bay rhythm fields" },
+]);
+
+export const ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS: readonly string[] = Object.freeze(
+  ORDINARY_FABRIC_DEPTH_COHORT_ENTRIES.map((entry) => entry.buildingId),
+);
+
+export interface OrdinaryFabricDepthRejectedCandidate {
+  buildingId: string;
+  reasonCode: "complex-merged-row" | "unsupported-primary-entrance-evidence" | "front-edge-too-short" | "insufficient-height" | "insufficient-independent-evidence";
+  rationale: string;
+}
+
+export const ORDINARY_FABRIC_DEPTH_REJECTED_CANDIDATES: readonly OrdinaryFabricDepthRejectedCandidate[] = Object.freeze([
+  { buildingId: "w264230379", reasonCode: "complex-merged-row", rationale: "merged irregular storefront-row footprint; deferred because v2 is limited to one straight front edge per building" },
+  { buildingId: "w264230380", reasonCode: "complex-merged-row", rationale: "large merged irregular storefront-row footprint; deferred because v2 is limited to one straight front edge per building" },
+  { buildingId: "w44528258", reasonCode: "unsupported-primary-entrance-evidence", rationale: "manual punched/arcade/portico evidence does not align with the exact preserved OSM entrance facade; deferred rather than inventing a portico recess" },
+  { buildingId: "w396641003", reasonCode: "front-edge-too-short", rationale: "explicit punched small-house candidate, but the selected front edge is only about 5.3m and the footprint is too irregular for the bounded straight-edge control" },
+  { buildingId: "w44528358", reasonCode: "insufficient-height", rationale: "manual terrace-range candidate below the selective-depth height floor" },
+  { buildingId: "w44528592", reasonCode: "insufficient-independent-evidence", rationale: "inferred Central punched-masonry candidate without independently curated bay or entrance evidence in the active evidence pack" },
+  { buildingId: "w44528691", reasonCode: "insufficient-independent-evidence", rationale: "inferred Central punched-masonry candidate without independently curated bay or entrance evidence in the active evidence pack" },
+]);
 
 const ORDINARY_FABRIC_DEPTH_COHORT = new Set<string>(ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS);
 
@@ -183,58 +229,144 @@ function resolveMccormickEntrancePlacements(building: WorldBuilding, edges: read
   return placements.sort((a, b) => a.edgeIndex - b.edgeIndex || a.along - b.along || a.osmNodeId.localeCompare(b.osmNodeId));
 }
 
-export function computeSelectiveDepthWallRectangles(
+function selectiveDepthWallHole(
+  edgeLength: number,
+  wallY0: number,
+  wallY1: number,
+  opening: Pick<SelectiveDepthOpeningMetadata, "alongMeters" | "widthMeters" | "y0Meters" | "y1Meters">,
+): { x0: number; x1: number; y0: number; y1: number } | null {
+  const half = edgeLength / 2;
+  const hole = {
+    x0: Math.max(-half, opening.alongMeters - opening.widthMeters / 2),
+    x1: Math.min(half, opening.alongMeters + opening.widthMeters / 2),
+    y0: Math.max(wallY0, opening.y0Meters),
+    y1: Math.min(wallY1, opening.y1Meters),
+  };
+  return hole.x1 - hole.x0 > 1e-5 && hole.y1 - hole.y0 > 1e-5 ? hole : null;
+}
+
+export function selectiveDepthOpeningsOverlap(
   edgeLength: number,
   wallY0: number,
   wallY1: number,
   openings: readonly Pick<SelectiveDepthOpeningMetadata, "alongMeters" | "widthMeters" | "y0Meters" | "y1Meters">[],
+): boolean {
+  const holes = openings
+    .map((opening) => selectiveDepthWallHole(edgeLength, wallY0, wallY1, opening))
+    .filter((hole): hole is NonNullable<typeof hole> => hole !== null)
+    .sort((a, b) => a.x0 - b.x0 || a.y0 - b.y0 || a.x1 - b.x1 || a.y1 - b.y1);
+  for (let a = 0; a < holes.length; a += 1) {
+    for (let b = a + 1; b < holes.length; b += 1) {
+      const first = holes[a]!;
+      const second = holes[b]!;
+      const overlapX = Math.min(first.x1, second.x1) - Math.max(first.x0, second.x0);
+      const overlapY = Math.min(first.y1, second.y1) - Math.max(first.y0, second.y0);
+      if (overlapX > 1e-5 && overlapY > 1e-5) return true;
+    }
+  }
+  return false;
+}
+
+interface SelectiveDepthWallRectangle {
+  u0: number;
+  u1: number;
+  y0: number;
+  y1: number;
+}
+
+function scanlineSelectiveDepthWallRectangles(
+  edgeLength: number,
+  wallY0: number,
+  wallY1: number,
+  holes: readonly { x0: number; x1: number; y0: number; y1: number }[],
 ): SelectiveDepthWallRectangle[] {
   const half = edgeLength / 2;
-  const bounded = openings
-    .map((opening) => ({
-      x0: Math.max(-half, opening.alongMeters - opening.widthMeters / 2),
-      x1: Math.min(half, opening.alongMeters + opening.widthMeters / 2),
-      y0: Math.max(wallY0, opening.y0Meters),
-      y1: Math.min(wallY1, opening.y1Meters),
-    }))
-    .filter((opening) => opening.x1 - opening.x0 > 1e-5 && opening.y1 - opening.y0 > 1e-5)
-    .sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0 || a.y1 - b.y1 || a.x1 - b.x1);
-  const yCuts = [...new Set([wallY0, wallY1, ...bounded.flatMap((opening) => [opening.y0, opening.y1])])]
+  const yCuts = [...new Set([wallY0, wallY1, ...holes.flatMap((hole) => [hole.y0, hole.y1])])]
     .filter((y) => y >= wallY0 - 1e-6 && y <= wallY1 + 1e-6)
     .sort((a, b) => a - b);
   const rectangles: SelectiveDepthWallRectangle[] = [];
-
   for (let bandIndex = 0; bandIndex + 1 < yCuts.length; bandIndex += 1) {
     const bandY0 = yCuts[bandIndex]!;
     const bandY1 = yCuts[bandIndex + 1]!;
     if (bandY1 - bandY0 < 1e-5) continue;
     const midY = (bandY0 + bandY1) / 2;
-    const active = bounded
-      .filter((opening) => opening.y0 < midY && opening.y1 > midY)
-      .map((opening) => ({ x0: opening.x0, x1: opening.x1 }))
+    const active = holes
+      .filter((hole) => hole.y0 < midY && hole.y1 > midY)
+      .map((hole) => ({ x0: hole.x0, x1: hole.x1 }))
       .sort((a, b) => a.x0 - b.x0 || a.x1 - b.x1);
-    const merged: Array<{ x0: number; x1: number }> = [];
-    for (const interval of active) {
-      const last = merged[merged.length - 1];
-      if (last && interval.x0 <= last.x1 + 1e-5) {
-        last.x1 = Math.max(last.x1, interval.x1);
-      } else {
-        merged.push({ ...interval });
-      }
-    }
-
     let cursor = -half;
-    for (const interval of merged) {
-      if (interval.x0 - cursor > 1e-5) {
-        rectangles.push({ u0: cursor, u1: interval.x0, y0: bandY0, y1: bandY1 });
-      }
+    for (const interval of active) {
+      if (interval.x0 - cursor > 1e-5) rectangles.push({ u0: cursor, u1: interval.x0, y0: bandY0, y1: bandY1 });
       cursor = Math.max(cursor, interval.x1);
     }
-    if (half - cursor > 1e-5) {
-      rectangles.push({ u0: cursor, u1: half, y0: bandY0, y1: bandY1 });
-    }
+    if (half - cursor > 1e-5) rectangles.push({ u0: cursor, u1: half, y0: bandY0, y1: bandY1 });
   }
   return rectangles;
+}
+
+export function computeSelectiveDepthWallTriangulation(
+  edgeLength: number,
+  wallY0: number,
+  wallY1: number,
+  openings: readonly Pick<SelectiveDepthOpeningMetadata, "alongMeters" | "widthMeters" | "y0Meters" | "y1Meters">[],
+): SelectiveDepthWallTriangulation {
+  const holes = openings
+    .map((opening) => selectiveDepthWallHole(edgeLength, wallY0, wallY1, opening))
+    .filter((hole): hole is NonNullable<typeof hole> => hole !== null)
+    .sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0 || a.y1 - b.y1 || a.x1 - b.x1);
+  if (selectiveDepthOpeningsOverlap(edgeLength, wallY0, wallY1, openings)) {
+    throw new Error("selective-depth openings overlap; conforming wall triangulation requires disjoint rectangular holes");
+  }
+
+  const vertices: Array<{ u: number; y: number }> = [];
+  const vertexIndices = new Map<string, number>();
+  const vertexIndex = (u: number, y: number) => {
+    const key = `${u.toFixed(8)}:${y.toFixed(8)}`;
+    let index = vertexIndices.get(key);
+    if (index === undefined) {
+      index = vertices.length;
+      vertices.push({ u, y });
+      vertexIndices.set(key, index);
+    }
+    return index;
+  };
+  const indices: number[] = [];
+  const pushTriangle = (
+    a: { u: number; y: number },
+    b: { u: number; y: number },
+    c: { u: number; y: number },
+  ) => {
+    indices.push(vertexIndex(a.u, a.y), vertexIndex(b.u, b.y), vertexIndex(c.u, c.y));
+  };
+  const boundaryXs = (rect: SelectiveDepthWallRectangle) => {
+    const xs = [rect.u0, rect.u1];
+    for (const hole of holes) {
+      if (hole.x0 > rect.u0 + 1e-7 && hole.x0 < rect.u1 - 1e-7) xs.push(hole.x0);
+      if (hole.x1 > rect.u0 + 1e-7 && hole.x1 < rect.u1 - 1e-7) xs.push(hole.x1);
+    }
+    return [...new Set(xs.map((x) => Number(x.toFixed(9))))].sort((a, b) => a - b);
+  };
+
+  for (const rect of scanlineSelectiveDepthWallRectangles(edgeLength, wallY0, wallY1, holes)) {
+    const xs = boundaryXs(rect);
+    for (let xIndex = 0; xIndex + 1 < xs.length; xIndex += 1) {
+      const x0 = xs[xIndex]!;
+      const x1 = xs[xIndex + 1]!;
+      if (x1 - x0 < 1e-7) continue;
+      const bottomLeft = { u: x0, y: rect.y0 };
+      const bottomRight = { u: x1, y: rect.y0 };
+      const topLeft = { u: x0, y: rect.y1 };
+      const topRight = { u: x1, y: rect.y1 };
+      pushTriangle(bottomLeft, topLeft, bottomRight);
+      pushTriangle(bottomRight, topLeft, topRight);
+    }
+  }
+  return {
+    vertices,
+    indices,
+    triangleCount: indices.length / 3,
+    holeCount: holes.length,
+  };
 }
 
 interface FacadeEdge {
@@ -1036,7 +1168,9 @@ function selectiveOpeningMetadata(
   y0: number,
   y1: number,
   depth: number,
+  framed = false,
 ): SelectiveDepthOpeningMetadata {
+  const frameTriangles = kind === "punched" ? 8 : framed ? 6 : 0;
   return {
     buildingId: building.id,
     edgeIndex: edge.index,
@@ -1053,12 +1187,99 @@ function selectiveOpeningMetadata(
     jambTriangles: 4,
     headTriangles: 2,
     sillTriangles: 2,
-    returnTriangles: 8,
+    frameTriangles,
+    solidTriangles: 8 + frameTriangles,
     glassTriangles: 2,
-    wallSubdivisionMode: "scanline-rectangular-subtraction",
-    finishFrameMode: "none-wall-subdivided",
-    shaderReconciliationMode: "edge-v-channel-procedural-opening-suppression",
+    wallSubdivisionMode: SELECTIVE_DEPTH_WALL_SUBDIVISION_MODE,
+    finishFrameMode: SELECTIVE_DEPTH_FINISH_FRAME_MODE,
+    shaderReconciliationMode: SELECTIVE_DEPTH_SHADER_RECONCILIATION_MODE,
   };
+}
+
+export type SelectiveDepthEligibilityCode =
+  | "active"
+  | "not-in-cohort"
+  | "missing-architecture"
+  | "courtyard-or-holed-footprint"
+  | "missing-front-edge"
+  | "fallback-evidence"
+  | "unsupported-typology-opening"
+  | "unsupported-entrance-treatment"
+  | "insufficient-height"
+  | "front-edge-too-short";
+
+export interface SelectiveDepthEligibility {
+  code: SelectiveDepthEligibilityCode;
+  active: boolean;
+  mode: SelectiveDepthMode | null;
+  reason: string | null;
+}
+
+const SELECTIVE_DEPTH_MIN_HEIGHT = 5;
+const SELECTIVE_DEPTH_MIN_EDGE_LENGTH = 8;
+const SELECTIVE_DEPTH_PUNCHED_TYPOLOGIES = new Set<ResolvedFacade["typology"]>([
+  "jeffersonian",
+  "classical-academic",
+  "terrace-range",
+  "georgian-revival",
+  "residential-college",
+  "small-house",
+]);
+
+function selectiveDepthModeFor(facade: ResolvedFacade): SelectiveDepthMode | null {
+  if (facade.typology === "corner-storefront" && facade.opening === "storefront" && facade.groundFloor === "storefront") return "storefront";
+  if (SELECTIVE_DEPTH_PUNCHED_TYPOLOGIES.has(facade.typology) && facade.opening === "punched" && facade.groundFloor === "punched") return "punched-masonry";
+  return null;
+}
+
+function selectiveDepthEligibility(code: SelectiveDepthEligibilityCode, mode: SelectiveDepthMode | null, reason: string | null): SelectiveDepthEligibility {
+  return { code, active: code === "active", mode, reason };
+}
+
+export function evaluateSelectiveDepthEligibility(
+  building: WorldBuilding,
+  ring: readonly Vec2[],
+  height: number,
+  frontEdgeIndex?: number,
+): SelectiveDepthEligibility {
+  if (!ORDINARY_FABRIC_DEPTH_COHORT.has(building.id)) {
+    return selectiveDepthEligibility("not-in-cohort", null, "building is outside the explicit v2 selective-depth cohort");
+  }
+  if (!building.architecture) {
+    return selectiveDepthEligibility("missing-architecture", null, "building has no non-fallback architecture classification");
+  }
+  if ((building.holes?.length ?? 0) > 0) {
+    return selectiveDepthEligibility("courtyard-or-holed-footprint", null, "courtyard and holed footprints are out of scope for v2");
+  }
+  if (frontEdgeIndex === undefined) {
+    return selectiveDepthEligibility("missing-front-edge", null, "no deterministic street-front edge was selected");
+  }
+  const facade = resolveFacade(building);
+  const mode = selectiveDepthModeFor(facade);
+  if (facade.confidence === "fallback") {
+    return selectiveDepthEligibility("fallback-evidence", null, "fallback architecture evidence is never deepened");
+  }
+  if (!mode) {
+    return selectiveDepthEligibility("unsupported-typology-opening", null, `unsupported ${facade.typology}/${facade.opening}/${facade.groundFloor} opening contract`);
+  }
+  if (mode === "punched-masonry" && facade.entrance !== "recessed" && facade.entrance !== "none") {
+    return selectiveDepthEligibility("unsupported-entrance-treatment", mode, `unsupported punched-masonry entrance treatment ${facade.entrance}`);
+  }
+  if (mode === "storefront" && facade.entrance !== "storefront" && facade.entrance !== "recessed" && facade.entrance !== "none") {
+    return selectiveDepthEligibility("unsupported-entrance-treatment", mode, `unsupported storefront entrance treatment ${facade.entrance}`);
+  }
+  if (height < SELECTIVE_DEPTH_MIN_HEIGHT) {
+    return selectiveDepthEligibility("insufficient-height", mode, `height ${height.toFixed(2)}m is below ${SELECTIVE_DEPTH_MIN_HEIGHT}m`);
+  }
+  const edges = collectFacadeEdges(ring);
+  const edge = edges.find((candidate) => candidate.index === frontEdgeIndex);
+  if (!edge) {
+    return selectiveDepthEligibility("missing-front-edge", mode, `front edge index ${frontEdgeIndex} is absent from the simplified ring`);
+  }
+  if (edge.length < SELECTIVE_DEPTH_MIN_EDGE_LENGTH) {
+    return selectiveDepthEligibility("front-edge-too-short", mode, `front edge ${edge.length.toFixed(2)}m is below ${SELECTIVE_DEPTH_MIN_EDGE_LENGTH}m`);
+  }
+  return selectiveDepthEligibility("active", mode, null);
 }
 
 export function planSelectiveDepthFacade(
@@ -1067,103 +1288,186 @@ export function planSelectiveDepthFacade(
   height: number,
   frontEdgeIndex?: number,
 ): SelectiveDepthPlan | null {
-  if (!ORDINARY_FABRIC_DEPTH_COHORT.has(building.id) || !building.architecture || frontEdgeIndex === undefined) return null;
+  const eligibility = evaluateSelectiveDepthEligibility(building, ring, height, frontEdgeIndex);
+  if (!eligibility.active || !eligibility.mode || frontEdgeIndex === undefined) return null;
   const facade = resolveFacade(building);
-  if (facade.typology !== "corner-storefront" || facade.opening !== "storefront" || facade.confidence === "fallback") return null;
-  if (height < 5.4) return null;
   const edges = collectFacadeEdges(ring);
   const edge = edges.find((candidate) => candidate.index === frontEdgeIndex);
-  if (!edge || edge.length < 8) return null;
+  if (!edge) return null;
 
-  const style: ArchitectureDetailStyle = "classical";
+  const style = chooseStyle(building, Math.abs(signedArea(ring)), facade) ?? "classical";
   const depths = selectiveDepthTargets(facade);
   const openings: SelectiveDepthOpeningMetadata[] = [];
   const keyPrefix = `${building.id}:e${edge.index}`;
-
-  const groundInset = Math.min(0.62, edge.length * 0.08);
-  const groundUsable = edge.length - groundInset * 2;
-  const groundBays = clamp(Math.floor(groundUsable / Math.max(2.7, facade.bayPitch)), 1, 8);
-  const groundSpacing = groundUsable / groundBays;
-  const groundFirst = -((groundBays - 1) * groundSpacing) / 2;
-  const groundTop = clamp(Math.min(3.28, facade.floorPitch, height * 0.54), 2.65, 3.35);
-  const scaleY = groundTop / 3.28;
-  const entryBay = Math.floor(groundBays / 2);
-  const entranceSupported = facade.entrance === "storefront" || facade.entrance === "recessed";
+  const cohortRole = ORDINARY_FABRIC_DEPTH_COHORT_ENTRIES.find((entry) => entry.buildingId === building.id)?.role ?? "existing-control";
   let entranceKey: string | null = null;
 
-  for (let bay = 0; bay < groundBays; bay += 1) {
-    const along = groundFirst + bay * groundSpacing;
-    const bayWidth = clamp(groundSpacing * 0.78, 1.85, 3.05);
-    const width = bayWidth * 0.9;
-    const isEntry = entranceSupported && bay === entryBay;
-    const key = `${keyPrefix}:${isEntry ? "entrance" : "storefront"}-bay-${bay}`;
-    openings.push(selectiveOpeningMetadata(
-      building,
-      edge,
-      facade,
-      key,
-      isEntry ? "entrance" : "storefront",
-      along,
-      width,
-      isEntry ? 0.08 * scaleY : 0.66 * scaleY,
-      2.7 * scaleY,
-      isEntry ? depths.entrance : depths.storefront,
-    ));
-    if (isEntry) entranceKey = key;
-  }
+  if (eligibility.mode === "storefront") {
+    const groundInset = Math.min(0.62, edge.length * 0.08);
+    const groundUsable = edge.length - groundInset * 2;
+    const groundBays = clamp(Math.floor(groundUsable / Math.max(2.7, facade.bayPitch)), 1, 8);
+    const groundSpacing = groundUsable / groundBays;
+    const groundFirst = -((groundBays - 1) * groundSpacing) / 2;
+    const groundTop = clamp(Math.min(3.28, facade.floorPitch, height * 0.54), 2.65, 3.35);
+    const scaleY = groundTop / 3.28;
+    const entryBay = Math.floor(groundBays / 2);
+    const entranceSupported = facade.entrance === "storefront" || facade.entrance === "recessed";
 
-  const spec = windowSpec(style, facade);
-  const floors = floorCountFor(building, height, style, facade);
-  const floorPitch = floorPitchFor(building, height, style, facade);
-  const upperInset = Math.min(1.25, edge.length * 0.17);
-  const upperUsable = edge.length - upperInset * 2;
-  const upperBays = clamp(Math.floor((upperUsable - spec.width) / spec.spacing) + 1, 1, spec.maxPerEdge);
-  const upperFirst = -((upperBays - 1) * spec.spacing) / 2;
-  const area = Math.abs(signedArea(ring));
-  const upperAllowance = Math.max(1, Math.ceil(windowBudget(style, area, facade) * 0.55));
-  let upperPlaced = 0;
-  for (const bay of centeredBayOrder(upperBays)) {
-    for (let floor = 1; floor < floors && upperPlaced < upperAllowance; floor += 1) {
-      let centerY = 1.76 + floor * floorPitch + 0.16;
-      centerY = Math.min(centerY, height - 0.76 - spec.height / 2);
-      if (centerY - spec.height / 2 < 0.82) continue;
-      const along = upperFirst + bay * spec.spacing;
+    for (let bay = 0; bay < groundBays; bay += 1) {
+      const along = groundFirst + bay * groundSpacing;
+      const bayWidth = clamp(groundSpacing * 0.78, 1.85, 3.05);
+      const width = bayWidth * 0.9;
+      const isEntry = entranceSupported && bay === entryBay;
+      const key = `${keyPrefix}:${isEntry ? "entrance" : "storefront"}-bay-${bay}`;
       openings.push(selectiveOpeningMetadata(
         building,
         edge,
         facade,
-        `${keyPrefix}:punched-f${floor}-bay-${bay}`,
-        "punched",
+        key,
+        isEntry ? "entrance" : "storefront",
         along,
-        spec.width,
-        centerY - spec.height / 2,
-        centerY + spec.height / 2,
-        depths.punched,
+        width,
+        isEntry ? 0 : 0.66 * scaleY,
+        2.7 * scaleY,
+        isEntry ? depths.entrance : depths.storefront,
       ));
-      upperPlaced += 1;
+      if (isEntry) entranceKey = key;
     }
-    if (upperPlaced >= upperAllowance) break;
+
+    const spec = windowSpec(style, facade);
+    const floors = floorCountFor(building, height, style, facade);
+    const floorPitch = floorPitchFor(building, height, style, facade);
+    const upperInset = Math.min(1.25, edge.length * 0.17);
+    const upperUsable = edge.length - upperInset * 2;
+    const upperBays = clamp(Math.floor((upperUsable - spec.width) / spec.spacing) + 1, 1, spec.maxPerEdge);
+    const upperFirst = -((upperBays - 1) * spec.spacing) / 2;
+    const area = Math.abs(signedArea(ring));
+    const upperCostCap = cohortRole === "manual-storefront-anchor" ? 6 : 4;
+    const upperAllowanceFactor = cohortRole === "manual-storefront-anchor" ? 0.55 : 0.35;
+    const upperAllowance = clamp(Math.ceil(windowBudget(style, area, facade) * upperAllowanceFactor), 2, upperCostCap);
+    const upperFloorCount = Math.max(1, floors - 1);
+    const upperColumnCount = clamp(Math.ceil(upperAllowance / upperFloorCount), 1, upperBays);
+    const upperColumns = evenlyDistributedBayIndices(upperBays, upperColumnCount);
+    let upperPlaced = 0;
+    for (let floor = 1; floor < floors && upperPlaced < upperAllowance; floor += 1) {
+      for (const bay of upperColumns) {
+        if (upperPlaced >= upperAllowance) break;
+        let centerY = 1.76 + floor * floorPitch + 0.16;
+        centerY = Math.min(centerY, height - 0.76 - spec.height / 2);
+        if (centerY - spec.height / 2 < 0.82) continue;
+        const along = upperFirst + bay * spec.spacing;
+        openings.push(selectiveOpeningMetadata(
+          building,
+          edge,
+          facade,
+          `${keyPrefix}:punched-f${floor}-bay-${bay}`,
+          "punched",
+          along,
+          spec.width,
+          centerY - spec.height / 2,
+          centerY + spec.height / 2,
+          depths.punched,
+        ));
+        upperPlaced += 1;
+      }
+    }
+  } else {
+    const spec = windowSpec(style, facade);
+    const floors = floorCountFor(building, height, style, facade);
+    const floorPitch = floorPitchFor(building, height, style, facade);
+    const endInset = Math.min(1.25, edge.length * 0.17);
+    const usable = edge.length - endInset * 2;
+    const bays = clamp(Math.floor((usable - spec.width) / spec.spacing) + 1, 1, spec.maxPerEdge);
+    const first = -((bays - 1) * spec.spacing) / 2;
+    const area = Math.abs(signedArea(ring));
+    const windowAllowance = clamp(Math.ceil(windowBudget(style, area, facade) * 0.62), 4, 6);
+    const includeEntrance = facade.entrance === "recessed";
+    const entryBay = Math.floor(bays / 2);
+    const entryAlong = first + entryBay * spec.spacing;
+    let entryWidth = 0;
+
+    if (includeEntrance) {
+      const entrance = entranceSpec(style, facade);
+      entryWidth = Math.min(entrance.width, spec.spacing * 0.66);
+      const key = `${keyPrefix}:entrance-bay-${entryBay}`;
+      openings.push(selectiveOpeningMetadata(
+        building,
+        edge,
+        facade,
+        key,
+        "entrance",
+        entryAlong,
+        entryWidth,
+        0,
+        Math.min(entrance.height, height - 0.72),
+        depths.entrance,
+        true,
+      ));
+      entranceKey = key;
+    }
+
+    const distributionRows = Math.min(2, floors);
+    const columnCount = clamp(Math.ceil(windowAllowance / distributionRows), 1, bays);
+    const columns = evenlyDistributedBayIndices(bays, columnCount);
+    let windowsPlaced = 0;
+    for (let floor = 0; floor < floors && windowsPlaced < windowAllowance; floor += 1) {
+      for (const bay of columns) {
+        if (windowsPlaced >= windowAllowance) break;
+        let centerY = 1.76 + floor * floorPitch + 0.16;
+        centerY = Math.min(centerY, height - 0.76 - spec.height / 2);
+        if (centerY - spec.height / 2 < 0.82) continue;
+        const along = first + bay * spec.spacing;
+        if (
+          floor === 0 &&
+          includeEntrance &&
+          Math.abs(along - entryAlong) < entryWidth / 2 + spec.width / 2 + 0.34
+        ) {
+          continue;
+        }
+        openings.push(selectiveOpeningMetadata(
+          building,
+          edge,
+          facade,
+          `${keyPrefix}:punched-f${floor}-bay-${bay}`,
+          "punched",
+          along,
+          spec.width,
+          centerY - spec.height / 2,
+          centerY + spec.height / 2,
+          depths.punched,
+        ));
+        windowsPlaced += 1;
+      }
+    }
   }
 
   openings.sort((a, b) => a.y0Meters - b.y0Meters || a.alongMeters - b.alongMeters || a.key.localeCompare(b.key));
-  const rectangles = computeSelectiveDepthWallRectangles(edge.length, 0, height, openings);
-  const wallTriangles = rectangles.length * 2;
+  if (selectiveDepthOpeningsOverlap(edge.length, 0, height, openings)) return null;
+  const triangulation = computeSelectiveDepthWallTriangulation(edge.length, 0, height, openings);
+  const wallTriangles = triangulation.triangleCount;
+  const wallTriangleDelta = wallTriangles - 2;
+  const openingSolidTriangles = openings.reduce((sum, opening) => sum + opening.solidTriangles, 0);
+  const openingGlazingTriangles = openings.reduce((sum, opening) => sum + opening.glassTriangles, 0);
+  const frameTriangles = openings.reduce((sum, opening) => sum + opening.frameTriangles, 0);
   return {
-    contractVersion: "ordinary-fabric-selective-depth-v1",
+    contractVersion: "ordinary-fabric-selective-depth-v2",
     buildingId: building.id,
     edgeIndex: edge.index,
     edgeEndpoints: [[edge.ax, edge.az], [edge.bx, edge.bz]],
     edgeLengthMeters: Number(edge.length.toFixed(5)),
     confidence: facade.confidence,
-    wallSubdivisionMode: "scanline-rectangular-subtraction",
-    finishFrameMode: "none-wall-subdivided",
-    shaderReconciliationMode: "edge-v-channel-procedural-opening-suppression",
+    mode: eligibility.mode,
+    wallSubdivisionMode: SELECTIVE_DEPTH_WALL_SUBDIVISION_MODE,
+    finishFrameMode: SELECTIVE_DEPTH_FINISH_FRAME_MODE,
+    shaderReconciliationMode: SELECTIVE_DEPTH_SHADER_RECONCILIATION_MODE,
     openings,
     baselineWallTriangles: 2,
     wallTriangles,
-    wallTriangleDelta: wallTriangles - 2,
-    openingSolidTriangles: openings.length * 8,
-    openingGlazingTriangles: openings.length * 2,
+    wallTriangleDelta,
+    openingSolidTriangles,
+    openingGlazingTriangles,
+    frameTriangles,
+    addedTriangles: wallTriangleDelta + openingSolidTriangles + openingGlazingTriangles,
     entranceKey,
   };
 }
@@ -1173,6 +1477,7 @@ function pushSelectiveDepthOpening(
   glazing: GeometrySink,
   edge: FacadeEdge,
   opening: SelectiveDepthOpeningMetadata,
+  trimHex: number,
 ): void {
   const width = opening.widthMeters;
   const left = opening.alongMeters - width / 2;
@@ -1244,6 +1549,18 @@ function pushSelectiveDepthOpening(
     depthTint * 0.9,
   );
 
+  if (opening.frameTriangles > 0) {
+    const trimWidth = opening.kind === "entrance" ? 0.11 : 0.085;
+    const trimOutward = outer + 0.018;
+    const centerY = (y0 + y1) / 2;
+    pushFacadePanel(solid, edge, left - trimWidth / 2, centerY, trimWidth, y1 - y0, trimOutward, trimHex, 0.96);
+    pushFacadePanel(solid, edge, right + trimWidth / 2, centerY, trimWidth, y1 - y0, trimOutward, trimHex, 0.96);
+    pushFacadePanel(solid, edge, opening.alongMeters, y1 + trimWidth / 2, width + trimWidth * 2, trimWidth, trimOutward, trimHex, 0.98);
+    if (opening.kind === "punched") {
+      pushFacadePanel(solid, edge, opening.alongMeters, y0 - trimWidth / 2, width + trimWidth * 2.35, trimWidth * 1.05, trimOutward + 0.004, STONE, 0.98);
+    }
+  }
+
   const rng = mulberry32(hashString(`${opening.key}:glass`));
   const glass = glassHex(rng);
   pushFacadePanel(
@@ -1264,11 +1581,12 @@ function pushSelectiveDepthOpenings(
   glazing: GeometrySink,
   edges: readonly FacadeEdge[],
   plan: SelectiveDepthPlan,
+  trimHex: number,
 ): void {
   const edge = edges.find((candidate) => candidate.index === plan.edgeIndex);
   if (!edge) return;
   for (const opening of plan.openings) {
-    pushSelectiveDepthOpening(solid, glazing, edge, opening);
+    pushSelectiveDepthOpening(solid, glazing, edge, opening, trimHex);
   }
 }
 
@@ -1844,7 +2162,7 @@ function pushWindows(
   budgetOverride?: number,
   facade?: ResolvedFacade,
   secondaryEntrance?: { edgeIndex: number; along: number; width: number } | null,
-  skipEdgeIndex?: number,
+  selectiveDepthPlan?: SelectiveDepthPlan | null,
   exactEntrances?: readonly MccormickEntrancePlacement[],
 ): number {
   const mccormickDormitory = facade?.typology === "georgian-revival" && isMccormickGeorgianDorm(building.id);
@@ -1865,7 +2183,7 @@ function pushWindows(
   }
 
   const orderedEdges = edges
-    .filter((edge) => layouts.has(edge.index) && edge.index !== skipEdgeIndex)
+    .filter((edge) => layouts.has(edge.index))
     .sort((a, b) => {
       const aPrimary = primary && a.index === primary.index ? 0 : 1;
       const bPrimary = primary && b.index === primary.index ? 0 : 1;
@@ -1895,6 +2213,15 @@ function pushWindows(
         centerY = Math.min(centerY, height - 0.76 - spec.height / 2);
         if (centerY - spec.height / 2 < 0.82) continue;
         const along = layout.first + bay * spec.spacing;
+        if (selectiveDepthPlan?.edgeIndex === edge.index) {
+          const overlapsSelectiveOpening = selectiveDepthPlan.openings.some((opening) => {
+            const openingCenterY = (opening.y0Meters + opening.y1Meters) / 2;
+            const overlapX = Math.abs(along - opening.alongMeters) < (spec.width + opening.widthMeters) / 2 + 0.04;
+            const overlapY = Math.abs(centerY - openingCenterY) < (spec.height + opening.y1Meters - opening.y0Meters) / 2 + 0.04;
+            return overlapX && overlapY;
+          });
+          if (overlapsSelectiveOpening) continue;
+        }
         if (rng() < spec.skipChance) continue;
         if (
           floor === 0 &&
@@ -2282,8 +2609,8 @@ export function pushBuildingArchitecture(
   summary.baseCourses += courses.baseCourses;
   summary.floorCourses += courses.floorCourses;
   if (selectiveDepthPlan && selectiveDepthPlan.edgeIndex === primary?.index) {
-    pushSelectiveDepthOpenings(solid, glazing, edges, selectiveDepthPlan);
-    if (cornerUrbanFabric) {
+    pushSelectiveDepthOpenings(solid, glazing, edges, selectiveDepthPlan, trimColor(facade, building, style));
+    if (cornerUrbanFabric && selectiveDepthPlan.mode === "storefront") {
       const selectiveStreetwall = pushSelectiveStorefrontStreetwall(solid, primary, selectiveDepthPlan, facade, building, height, rng);
       summary.cornerStorefrontPiers += selectiveStreetwall.piers;
       summary.cornerStorefrontAwningBays += selectiveStreetwall.awningBays;
@@ -2303,11 +2630,9 @@ export function pushBuildingArchitecture(
   }
   const isStorefront = detailFacade?.typology === "corner-storefront";
   const isParking = detailFacade?.typology === "parking";
-  if (!options.skipEntrance && primary && primary.length > 5.2 && isStorefront && selectiveDepthPlan?.edgeIndex === primary.index) {
+  if (!options.skipEntrance && primary && selectiveDepthPlan?.edgeIndex === primary.index) {
     const entryOpening = selectiveDepthPlan.openings.find((opening) => opening.kind === "entrance");
-    entrance = entryOpening
-      ? { along: entryOpening.alongMeters, width: entryOpening.widthMeters }
-      : { along: 0, width: 1.2 };
+    entrance = entryOpening ? { along: entryOpening.alongMeters, width: entryOpening.widthMeters } : null;
     summary.entrances = entryOpening ? 1 : 0;
   } else if (!options.skipEntrance && primary && primary.length > 5.2 && isStorefront) {
     const storefront = pushStorefrontGroundFloor(solid, glazing, primary, facade, building, height, rng, cornerUrbanFabric);
@@ -2384,7 +2709,7 @@ export function pushBuildingArchitecture(
       remainingWindowBudget,
       detailFacade,
       secondaryEntrance,
-      selectiveDepthPlan?.edgeIndex,
+      selectiveDepthPlan,
       mccormickEntrances,
     );
   if (!isParking && options.holes && options.holes.length > 0) {

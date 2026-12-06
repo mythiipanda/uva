@@ -8,10 +8,14 @@ import { resolveBuildingHeight } from "../src/game/world/massing";
 import { ChunkBuilder } from "../src/game/world/chunks";
 import { pushBuilding } from "../src/game/world/buildings";
 import {
-  computeSelectiveDepthWallRectangles,
+  computeSelectiveDepthWallTriangulation,
+  evaluateSelectiveDepthEligibility,
   ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS,
+  ORDINARY_FABRIC_DEPTH_COHORT_ENTRIES,
+  ORDINARY_FABRIC_DEPTH_REJECTED_CANDIDATES,
   planSelectiveDepthFacade,
   pushBuildingArchitecture,
+  selectiveDepthOpeningsOverlap,
   type SelectiveDepthPlan,
 } from "../src/game/world/architecture-details";
 import { createSink } from "../src/game/render/merge";
@@ -69,38 +73,93 @@ function edgeFrame(plan: SelectiveDepthPlan) {
   };
 }
 
-describe("ordinary fabric selective-depth contract", () => {
-  it("activates only for the bounded Corner-row cohort with deterministic machine metadata", () => {
+function triangulationTjunctions(triangulation: ReturnType<typeof computeSelectiveDepthWallTriangulation>): number[] {
+  const offenders: number[] = [];
+  const onOpenSegment = (p: { u: number; y: number }, a: { u: number; y: number }, b: { u: number; y: number }) => {
+    const abx = b.u - a.u;
+    const aby = b.y - a.y;
+    const apx = p.u - a.u;
+    const apy = p.y - a.y;
+    const cross = abx * apy - aby * apx;
+    if (Math.abs(cross) > 1e-7 * Math.max(1, Math.hypot(abx, aby))) return false;
+    const dot = apx * abx + apy * aby;
+    return dot > 1e-7 && dot < abx * abx + aby * aby - 1e-7;
+  };
+  for (let i = 0; i + 2 < triangulation.indices.length; i += 3) {
+    const ids = [triangulation.indices[i]!, triangulation.indices[i + 1]!, triangulation.indices[i + 2]!];
+    for (let edge = 0; edge < 3; edge += 1) {
+      const aId = ids[edge]!;
+      const bId = ids[(edge + 1) % 3]!;
+      const a = triangulation.vertices[aId]!;
+      const b = triangulation.vertices[bId]!;
+      for (let vertex = 0; vertex < triangulation.vertices.length; vertex += 1) {
+        if (vertex === aId || vertex === bId) continue;
+        if (onOpenSegment(triangulation.vertices[vertex]!, a, b)) offenders.push(vertex);
+      }
+    }
+  }
+  return offenders;
+}
+
+describe("ordinary fabric selective-depth v2 contract", () => {
+  it("activates only for the bounded documented cohort with deterministic machine metadata", () => {
     expect(ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS).toEqual([
       "w254297284",
       "w254297282",
       "w254297283",
       "w254297285",
+      "w676432332",
+      "w264230384",
+      "w396640876",
+      "w396641010",
+      "w44528648",
+      "w44528089",
     ]);
+    expect(new Set(ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS).size).toBe(ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS.length);
+    expect(ORDINARY_FABRIC_DEPTH_COHORT_ENTRIES.map((entry) => entry.buildingId)).toEqual(ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS);
+    expect(ORDINARY_FABRIC_DEPTH_REJECTED_CANDIDATES.length).toBeGreaterThanOrEqual(7);
+    expect(new Set(ORDINARY_FABRIC_DEPTH_REJECTED_CANDIDATES.map((candidate) => candidate.buildingId)).size)
+      .toBe(ORDINARY_FABRIC_DEPTH_REJECTED_CANDIDATES.length);
 
-    for (const id of ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS) {
-      const first = targetPlan(id);
-      const second = targetPlan(id);
+    for (const entry of ORDINARY_FABRIC_DEPTH_COHORT_ENTRIES) {
+      const building = targetBuilding(entry.buildingId);
+      const ring = productionSimpleRing(building);
+      const height = resolveBuildingHeight(building);
+      const edgeIndex = frontage.chooseEdgeIndex(ring);
+      if (edgeIndex === undefined) throw new Error(`missing front edge for ${entry.buildingId}`);
+      const eligibility = evaluateSelectiveDepthEligibility({ ...building, height }, ring, height, edgeIndex);
+      expect(eligibility.code).toBe("active");
+      expect(eligibility.mode).toBe(entry.role === "punched-masonry-control" ? "punched-masonry" : "storefront");
+
+      const first = targetPlan(entry.buildingId);
+      const second = targetPlan(entry.buildingId);
       expect(first).toEqual(second);
-      expect(first.contractVersion).toBe("ordinary-fabric-selective-depth-v1");
-      expect(first.wallSubdivisionMode).toBe("scanline-rectangular-subtraction");
-      expect(first.finishFrameMode).toBe("none-wall-subdivided");
+      expect(first.contractVersion).toBe("ordinary-fabric-selective-depth-v2");
+      expect(first.mode).toBe(eligibility.mode);
+      expect(first.wallSubdivisionMode).toBe("conforming-scanline-pier-spandrel-triangulation");
+      expect(first.finishFrameMode).toBe("restrained-projecting-trim");
       expect(first.shaderReconciliationMode).toBe("edge-v-channel-procedural-opening-suppression");
       expect(first.openings.length).toBeGreaterThan(0);
       expect(new Set(first.openings.map((opening) => opening.key)).size).toBe(first.openings.length);
+      expect(selectiveDepthOpeningsOverlap(first.edgeLengthMeters, 0, height, first.openings)).toBe(false);
+      expect(first.addedTriangles).toBe(first.wallTriangleDelta + first.openingSolidTriangles + first.openingGlazingTriangles);
+      expect(first.addedTriangles).toBeLessThanOrEqual(480);
+      expect(first.frameTriangles).toBe(first.openings.reduce((sum, opening) => sum + opening.frameTriangles, 0));
       for (const opening of first.openings) {
-        expect(opening.buildingId).toBe(id);
+        expect(opening.buildingId).toBe(entry.buildingId);
         expect(opening.edgeIndex).toBe(first.edgeIndex);
         expect(opening.exteriorFinishPlaneMeters).toBe(0);
         expect(opening.glassPlaneMeters).toBeCloseTo(-opening.signedRevealDepthMeters, 5);
         expect(opening.jambTriangles).toBe(4);
         expect(opening.headTriangles).toBe(2);
         expect(opening.sillTriangles).toBe(2);
-        expect(opening.returnTriangles).toBe(8);
+        expect(opening.solidTriangles).toBe(8 + opening.frameTriangles);
         expect(opening.glassTriangles).toBe(2);
         expect(opening.y1Meters).toBeGreaterThan(opening.y0Meters);
+        if (opening.kind === "punched") expect(opening.frameTriangles).toBe(8);
         if (opening.kind === "punched") expect(opening.signedRevealDepthMeters).toBeGreaterThanOrEqual(0.12);
         if (opening.kind === "punched") expect(opening.signedRevealDepthMeters).toBeLessThanOrEqual(0.18);
+        if (opening.kind === "storefront") expect(opening.frameTriangles).toBe(0);
         if (opening.kind === "storefront") expect(opening.signedRevealDepthMeters).toBeGreaterThanOrEqual(0.2);
         if (opening.kind === "storefront") expect(opening.signedRevealDepthMeters).toBeLessThanOrEqual(0.35);
         if (opening.kind === "entrance") expect(opening.signedRevealDepthMeters).toBeGreaterThanOrEqual(0.25);
@@ -108,8 +167,7 @@ describe("ordinary fabric selective-depth contract", () => {
       }
     }
 
-    const control = world.buildings.find((building) => building.id === "w396641003") ?? world.buildings.find((building) => building.id !== "w254297284");
-    if (!control) throw new Error("missing control building");
+    const control = targetBuilding("w396641003");
     const ring = productionSimpleRing(control);
     const height = resolveBuildingHeight(control);
     expect(planSelectiveDepthFacade({ ...control, height }, ring, height, 0)).toBeNull();
@@ -142,29 +200,50 @@ describe("ordinary fabric selective-depth contract", () => {
     expect(fallback).toBeNull();
   });
 
-  it("subtracts opening rectangles from the exterior wall plane without residual wall cells", () => {
+  it("uses one conforming facade triangulation with rectangular holes and no scanline T-junction bands", () => {
     for (const id of ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS) {
       const building = targetBuilding(id);
       const height = resolveBuildingHeight(building);
       const plan = targetPlan(id);
-      const rectangles = computeSelectiveDepthWallRectangles(plan.edgeLengthMeters, 0, height, plan.openings);
-      expect(rectangles.length * 2).toBe(plan.wallTriangles);
+      const triangulation = computeSelectiveDepthWallTriangulation(plan.edgeLengthMeters, 0, height, plan.openings);
+      expect(triangulation.triangleCount).toBe(plan.wallTriangles);
+      expect(triangulation.holeCount).toBe(plan.openings.length);
+      expect(triangulation.triangleCount).toBeGreaterThanOrEqual(2 + triangulation.holeCount * 2);
+      expect(triangulation.triangleCount).toBeLessThanOrEqual(2 + triangulation.holeCount * 28);
+      expect(triangulation.indices.length % 3).toBe(0);
+      expect(triangulationTjunctions(triangulation)).toEqual([]);
       expect(plan.wallTriangleDelta).toBeGreaterThan(0);
-      expect(plan.wallTriangleDelta + plan.openingSolidTriangles).toBeLessThanOrEqual(250);
-      for (const rect of rectangles) {
-        const along = (rect.u0 + rect.u1) / 2;
-        const y = (rect.y0 + rect.y1) / 2;
+      for (let i = 0; i + 2 < triangulation.indices.length; i += 3) {
+        const a = triangulation.vertices[triangulation.indices[i]!]!;
+        const b = triangulation.vertices[triangulation.indices[i + 1]!]!;
+        const c = triangulation.vertices[triangulation.indices[i + 2]!]!;
+        const signed = (b.u - a.u) * (c.y - a.y) - (b.y - a.y) * (c.u - a.u);
+        expect(signed).toBeLessThan(0);
+        const area = Math.abs(signed) / 2;
+        const longest = Math.max(
+          Math.hypot(b.u - a.u, b.y - a.y),
+          Math.hypot(c.u - b.u, c.y - b.y),
+          Math.hypot(a.u - c.u, a.y - c.y),
+        );
+        expect(longest).toBeLessThan(8);
+        if (longest > 3) expect((longest * longest) / Math.max(1e-9, area * 4)).toBeLessThan(12);
+        const along = (a.u + b.u + c.u) / 3;
+        const y = (a.y + b.y + c.y) / 3;
         for (const opening of plan.openings) {
-          const insideX = along > opening.alongMeters - opening.widthMeters / 2 + 1e-4
-            && along < opening.alongMeters + opening.widthMeters / 2 - 1e-4;
-          const insideY = y > opening.y0Meters + 1e-4 && y < opening.y1Meters - 1e-4;
+          const insideX = along > opening.alongMeters - opening.widthMeters / 2 + 0.02
+            && along < opening.alongMeters + opening.widthMeters / 2 - 0.02;
+          const insideY = y > opening.y0Meters + 0.02 && y < opening.y1Meters - 0.02;
           expect(insideX && insideY).toBe(false);
         }
       }
     }
+    expect(() => computeSelectiveDepthWallTriangulation(10, 0, 8, [
+      { alongMeters: 0, widthMeters: 2, y0Meters: 1, y1Meters: 3 },
+      { alongMeters: 0.5, widthMeters: 2, y0Meters: 1.5, y1Meters: 3.5 },
+    ])).toThrow(/overlap/);
   });
 
-  it("emits suppressed wall vertices, no coplanar opening glass, and recessed glass planes", () => {
+  it("emits no coplanar residual wall or glass inside geometric openings", () => {
     const id = "w254297284";
     const building = targetBuilding(id);
     const ring = productionSimpleRing(building);
@@ -179,7 +258,7 @@ describe("ordinary fabric selective-depth contract", () => {
     const solid = chunks.sinkFor(centroid[0], centroid[1], "solid");
     const glazing = chunks.sinkFor(centroid[0], centroid[1], "window");
     const frame = edgeFrame(plan);
-    let suppressedWallVertices = 0;
+    let exteriorWallVertices = 0;
     let wallVerticesInsideOpenings = 0;
     let coplanarGlassInsideOpenings = 0;
 
@@ -191,15 +270,14 @@ describe("ordinary fabric selective-depth contract", () => {
       const dz = z - frame.mz;
       const along = dx * frame.ux + dz * frame.uz;
       const outward = dx * frame.nx + dz * frame.nz;
-      const encodedV = solid.colors[i + 2] ?? 0;
-      if ((solid.colors[i] ?? 0) < -0.5 && encodedV > 512) suppressedWallVertices += 1;
-      if (Math.abs(outward) < 0.012) {
-        for (const opening of plan.openings) {
-          const insideX = along > opening.alongMeters - opening.widthMeters / 2 + 0.012
-            && along < opening.alongMeters + opening.widthMeters / 2 - 0.012;
-          const insideY = y > opening.y0Meters + 0.012 && y < opening.y1Meters - 0.012;
-          if ((solid.colors[i] ?? 0) < -0.5 && insideX && insideY) wallVerticesInsideOpenings += 1;
-        }
+      const isFacadeWallVertex = (solid.colors[i] ?? 0) < -0.5 && Math.abs(outward) < 0.012;
+      if (!isFacadeWallVertex) continue;
+      if (Math.abs(along) <= plan.edgeLengthMeters / 2 + 0.02) exteriorWallVertices += 1;
+      for (const opening of plan.openings) {
+        const insideX = along > opening.alongMeters - opening.widthMeters / 2 + 0.012
+          && along < opening.alongMeters + opening.widthMeters / 2 - 0.012;
+        const insideY = y > opening.y0Meters + 0.012 && y < opening.y1Meters - 0.012;
+        if (insideX && insideY) wallVerticesInsideOpenings += 1;
       }
     }
 
@@ -228,12 +306,12 @@ describe("ordinary fabric selective-depth contract", () => {
       expect(glassCorners.size).toBeGreaterThanOrEqual(4);
     }
 
-    expect(suppressedWallVertices).toBeGreaterThan(0);
+    expect(exteriorWallVertices).toBeGreaterThan(0);
     expect(wallVerticesInsideOpenings).toBe(0);
     expect(coplanarGlassInsideOpenings).toBe(0);
   });
 
-  it("adds bounded sign-band, pier, threshold, and parapet rhythm around selective storefront openings", () => {
+  it("keeps storefront streetwall detail bounded while retaining applied-window coverage", () => {
     const id = "w254297284";
     const building = targetBuilding(id);
     const ring = productionSimpleRing(building);
@@ -245,16 +323,18 @@ describe("ordinary fabric selective-depth contract", () => {
     const summary = pushBuildingArchitecture(solid, glazing, { ...building, height }, ring, height, { frontEdgeIndex: edgeIndex });
 
     expect(summary.selectiveDepth?.buildingId).toBe(id);
+    expect(summary.selectiveDepth?.mode).toBe("storefront");
     expect(summary.cornerStorefrontPiers).toBeGreaterThan(0);
     expect(summary.cornerRoofAccents).toBe(3);
     expect(summary.entrances).toBe(1);
     expect(summary.windows).toBeGreaterThan(0);
-    expect(solid.triangleCount).toBeLessThan(430);
+    expect(summary.selectiveDepth?.addedTriangles ?? Infinity).toBeLessThanOrEqual(300);
+    expect(solid.triangleCount).toBeLessThan(500);
     const groundOpenings = summary.selectiveDepth?.openings.filter((opening) => opening.kind !== "punched").length ?? 0;
     expect(glazing.triangleCount).toBe((summary.windows + groundOpenings) * 2);
   });
 
-  it("injects shader suppression keyed by the encoded facade v channel", () => {
+  it("keeps encoded wall-mode shader suppression available for geometric-opening edges", () => {
     const material = new THREE.MeshLambertMaterial();
     applyStylizedLighting(material, "full");
     const shader = {

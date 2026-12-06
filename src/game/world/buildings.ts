@@ -5,7 +5,7 @@ import type { ChunkBuilder } from "./chunks";
 import { pushGableRoof, pushHipRoof, pushPolygonCap } from "./extrude";
 import { ensureCCW, hashString, outsetRing, polygonCentroid, simplifyRing } from "./geo";
 import {
-  computeSelectiveDepthWallRectangles,
+  computeSelectiveDepthWallTriangulation,
   geometricOpeningGridPhase,
   proceduralOpeningEdgeEligible,
   planSelectiveDepthFacade,
@@ -300,8 +300,18 @@ function pushExtrudedWallsEncoded(
     };
 
     if (normalSign === 1 && selectiveDepth?.edgeIndex === i) {
-      for (const rect of computeSelectiveDepthWallRectangles(len, y0, y1, selectiveDepth.openings)) {
-        pushRect(rect.u0, rect.u1, rect.y0, rect.y1, true);
+      const triangulation = computeSelectiveDepthWallTriangulation(len, y0, y1, selectiveDepth.openings);
+      const vertices = triangulation.vertices.map((vertex) => pointAt(vertex.u, vertex.y, true));
+      for (let triangle = 0; triangle + 2 < triangulation.indices.length; triangle += 3) {
+        pushEncodedWallTriangle(
+          sink,
+          metaR,
+          nx,
+          nz,
+          vertices[triangulation.indices[triangle]!]!,
+          vertices[triangulation.indices[triangle + 1]!]!,
+          vertices[triangulation.indices[triangle + 2]!]!,
+        );
       }
     } else {
       pushRect(-len / 2, len / 2, y0, y1, false);
