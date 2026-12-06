@@ -106,7 +106,7 @@ function parseArgs(argv) {
     height: 720,
     headless: true,
     gpuBackend: "default",
-    timeoutMs: 15000,
+    timeoutMs: 45000,
   };
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -1080,6 +1080,9 @@ async function measureStartupAttempt(options, launchSettings) {
       });
       const startedWallMs = Date.now();
       await page.goto(options.url, { waitUntil: "domcontentloaded", timeout: options.timeoutMs });
+      const enterButton = page.getByRole("button", { name: /enter (?:the )?grounds/i });
+      const enterVisible = await enterButton.first().waitFor({ state: "visible", timeout: options.timeoutMs }).then(() => true).catch(() => false);
+      if (enterVisible) await enterButton.first().click({ timeout: options.timeoutMs });
       await page.locator("canvas").first().waitFor({ state: "attached", timeout: options.timeoutMs });
       await page.evaluate(async () => {
         await new Promise((resolve) => {
@@ -1197,17 +1200,11 @@ async function runProbe(options) {
     const initialNetwork = networkSnapshot(network);
     const navigationStartedWallMs = Date.now();
     await page.goto(options.url, { waitUntil: "domcontentloaded", timeout: options.timeoutMs });
-    await page.locator("canvas").first().waitFor({ state: "attached", timeout: options.timeoutMs });
-    await page.evaluate(async () => {
-      await new Promise((resolve) => {
-        globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve));
-      });
-    });
-    const appReadyMs = Date.now() - navigationStartedWallMs;
 
     const enterGrounds = { buttonFound: false, clicked: false, method: null, error: null };
     const enterButton = page.getByRole("button", { name: /enter (?:the )?grounds/i });
-    if ((await enterButton.count()) > 0) {
+    const enterVisible = await enterButton.first().waitFor({ state: "visible", timeout: options.timeoutMs }).then(() => true).catch(() => false);
+    if (enterVisible) {
       enterGrounds.buttonFound = true;
       try {
         await enterButton.first().click({ timeout: 15000 });
@@ -1251,6 +1248,14 @@ async function runProbe(options) {
         pageErrors.push({ text, atWallMs: Date.now() });
       }
     }
+
+    await page.locator("canvas").first().waitFor({ state: "attached", timeout: options.timeoutMs });
+    await page.evaluate(async () => {
+      await new Promise((resolve) => {
+        globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve));
+      });
+    });
+    const appReadyMs = Date.now() - navigationStartedWallMs;
     await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
     await page.waitForTimeout(options.warmupMs);
 
