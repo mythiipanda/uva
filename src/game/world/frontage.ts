@@ -576,6 +576,89 @@ export function createFrontageIndex(
     return points;
   }
 
+  function nearestScoringAccess(
+    ax: number,
+    az: number,
+    ux: number,
+    uz: number,
+    nx: number,
+    nz: number,
+    length: number,
+  ): { edgeClearanceMeters: number; road: boolean } | null {
+    let hasScoring = false;
+    let bestEdgeClearanceMeters = Infinity;
+    let bestRoad = false;
+    const sx = ax + ux * length * 0.5;
+    const sz = az + uz * length * 0.5;
+    scanSegments(sx, sz, ACCESS_RADIUS, (segment) => {
+      const nearestPoint = nearestOnSegment(sx, sz, segment);
+      const centerlineDistanceMeters = Math.sqrt(nearestPoint.distance2);
+      const edgeClearanceMeters = Math.max(0, centerlineDistanceMeters - segment.width * 0.5);
+      const outwardMeters = (nearestPoint.x - sx) * nx + (nearestPoint.z - sz) * nz;
+      if (outwardMeters >= -0.2 && (!hasScoring || edgeClearanceMeters < bestEdgeClearanceMeters)) {
+        hasScoring = true;
+        bestEdgeClearanceMeters = edgeClearanceMeters;
+        bestRoad = segment.road;
+      }
+    });
+    return hasScoring ? { edgeClearanceMeters: bestEdgeClearanceMeters, road: bestRoad } : null;
+  }
+
+  function edgeHasMappedEntrance(
+    entrances: readonly EntrancePoint[],
+    a: Vec2,
+    ux: number,
+    uz: number,
+    nx: number,
+    nz: number,
+    length: number,
+  ): boolean {
+    for (const point of entrances) {
+      const rx = point.x - a[0];
+      const rz = point.z - a[1];
+      const rawAlongMeters = rx * ux + rz * uz;
+      const alongMeters = Math.max(0, Math.min(length, rawAlongMeters));
+      const closestX = a[0] + ux * alongMeters;
+      const closestZ = a[1] + uz * alongMeters;
+      const outwardMeters = (point.x - closestX) * nx + (point.z - closestZ) * nz;
+      if (!(rawAlongMeters < -0.5 || rawAlongMeters > length + 0.5 || Math.abs(outwardMeters) > 1.8)) return true;
+    }
+    return false;
+  }
+
+  function chooseEdgeIndexFast(ring: readonly Vec2[]): number | undefined {
+    const ccw = ensureCCW(ring);
+    const entrances = entrancesNear(ccw);
+    let bestIndex: number | undefined;
+    let bestScore: number | null = null;
+    for (let edgeIndex = 0; edgeIndex < ccw.length; edgeIndex += 1) {
+      const a = ccw[edgeIndex]!;
+      const b = ccw[(edgeIndex + 1) % ccw.length]!;
+      const dx = b[0] - a[0];
+      const dz = b[1] - a[1];
+      const length = Math.hypot(dx, dz);
+      if (length < MIN_FRONTAGE_LENGTH) continue;
+      const ux = dx / length;
+      const uz = dz / length;
+      const nx = uz;
+      const nz = -ux;
+      const mappedEntrance = edgeHasMappedEntrance(entrances, a, ux, uz, nx, nz, length);
+      const access = nearestScoringAccess(a[0], a[1], ux, uz, nx, nz, length);
+      if (!mappedEntrance && (!access || access.edgeClearanceMeters > ACCESS_RADIUS - 1)) continue;
+      const accessDistanceComponent = access?.edgeClearanceMeters ?? 8;
+      const lengthRewardComponent = -Math.min(length, 24) * 0.22;
+      const roadBiasComponent = access?.road ? -0.35 : 0;
+      const entranceComponent = mappedEntrance ? -20 : 0;
+      const curatedPrimaryComponent = 0;
+      const total = accessDistanceComponent + lengthRewardComponent + roadBiasComponent + entranceComponent + curatedPrimaryComponent;
+      if (bestScore === null || total < bestScore) {
+        bestScore = total;
+        bestIndex = edgeIndex;
+      }
+    }
+    return bestIndex;
+  }
+
   function nearestAccess(
     ax: number,
     az: number,
@@ -1072,7 +1155,7 @@ export function createFrontageIndex(
       return analyze(input);
     },
     chooseEdgeIndex(ring: readonly Vec2[]): number | undefined {
-      return analyze({ ring }).chosenEdgeIndex ?? undefined;
+      return chooseEdgeIndexFast(ring);
     },
   };
 }
