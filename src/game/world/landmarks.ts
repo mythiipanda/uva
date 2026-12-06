@@ -33,6 +33,7 @@ import { buildCommercePrecinctLandmark } from "./landmarks/commerce";
 import { buildBrandonResidentialLandmark } from "./landmarks/brandon-residential";
 import { buildClemonsLibraryLandmark } from "./landmarks/clemons-library";
 import { buildCampbellHallLandmark } from "./landmarks/campbell-hall";
+import { buildJamesMonroeHallLandmark } from "./landmarks/james-monroe-hall";
 import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
 
 export interface LandmarkKit {
@@ -308,6 +309,18 @@ export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials, 
     const child = group.children[group.children.length - 1];
     if (terrain && group.children.length > before && child instanceof THREE.Group) {
       child.position.y = measureTerrainPad(terrain, campbell.footprint).base;
+    }
+  }
+
+  const jamesMonroe = world.buildings.find((building) => building.id === "r4167951");
+  if (jamesMonroe && !consumed.has(jamesMonroe.id)) {
+    consumed.add(jamesMonroe.id);
+    const position = polygonCentroid(jamesMonroe.footprint);
+    const before = group.children.length;
+    buildJamesMonroeHallLandmark(group, position, jamesMonroe, materials, terrain);
+    const child = group.children[group.children.length - 1];
+    if (terrain && group.children.length > before && child instanceof THREE.Group) {
+      child.position.y = measureTerrainPad(terrain, jamesMonroe.footprint).base;
     }
   }
 
