@@ -1,9 +1,11 @@
 import { chromium } from "@playwright/test";
+import { createHash } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { axisPoint, lawnAxis } from "../src/game/world/lawn.ts";
 import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
+import { gradeTerrainForMeasuredStairs } from "../src/game/world/steps.ts";
 import { createSink } from "../src/game/render/merge.ts";
 import {
   circulationCurbCollisionRuns,
@@ -22,7 +24,7 @@ if (!url || !outDir) {
   process.exit(2);
 }
 
-const world = JSON.parse(await readFile(path.join(process.cwd(), "public/data/world.json"), "utf8"));
+const world = gradeTerrainForMeasuredStairs(JSON.parse(await readFile(path.join(process.cwd(), "public/data/world.json"), "utf8")));
 const axis = lawnAxis(world);
 if (!axis) throw new Error("Lawn axis unavailable");
 const collision = createCollisionSystem(world);
@@ -111,6 +113,157 @@ function fullAssemblyProofModel(roadLineId) {
   };
 }
 
+function projectToLineChainage(line, x, z) {
+  const cumulative = [0];
+  for (let index = 0; index < line.points.length - 1; index += 1) {
+    const a = line.points[index];
+    const b = line.points[index + 1];
+    cumulative.push(cumulative[index] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+  }
+  let best = null;
+  for (let index = 0; index < line.points.length - 1; index += 1) {
+    const a = line.points[index];
+    const b = line.points[index + 1];
+    const vx = b[0] - a[0];
+    const vz = b[1] - a[1];
+    const lengthSquared = vx * vx + vz * vz;
+    if (lengthSquared < 1e-12) continue;
+    const t = Math.max(0, Math.min(1, ((x - a[0]) * vx + (z - a[1]) * vz) / lengthSquared));
+    const px = a[0] + vx * t;
+    const pz = a[1] + vz * t;
+    const length = Math.sqrt(lengthSquared);
+    const dx = vx / length;
+    const dz = vz / length;
+    const chainage = cumulative[index] + Math.hypot(px - a[0], pz - a[1]);
+    const lateral = (x - px) * dz + (z - pz) * -dx;
+    const d2 = (x - px) ** 2 + (z - pz) ** 2;
+    if (!best || d2 < best.d2) best = { chainage, lateral, d2 };
+  }
+  return best;
+}
+
+function overlapWidth(aMin, aMax, bMin, bMax) {
+  return Math.max(0, Math.min(aMax, bMax) - Math.max(aMin, bMin));
+}
+
+function compressUniversityRanges(samples, predicate) {
+  const selected = samples.filter(predicate).sort((a, b) => a.chainage - b.chainage);
+  const ranges = [];
+  for (const sample of selected) {
+    const prior = ranges[ranges.length - 1];
+    if (!prior || sample.chainage - prior.end > 1.1) {
+      ranges.push({
+        start: sample.chainage,
+        end: sample.chainage,
+        samples: 1,
+        lateralMinMeters: sample.lateral,
+        lateralMaxMeters: sample.lateral,
+      });
+    } else {
+      prior.end = sample.chainage;
+      prior.samples += 1;
+      prior.lateralMinMeters = Math.min(prior.lateralMinMeters, sample.lateral);
+      prior.lateralMaxMeters = Math.max(prior.lateralMaxMeters, sample.lateral);
+    }
+  }
+  return ranges.map((range) => ({
+    ...range,
+    start: Number(range.start.toFixed(2)),
+    end: Number(range.end.toFixed(2)),
+    lateralMinMeters: Number(range.lateralMinMeters.toFixed(3)),
+    lateralMaxMeters: Number(range.lateralMaxMeters.toFixed(3)),
+  }));
+}
+
+function universityOverlapLineDiagnostic(line, model) {
+  const lengthFrame = lineChainageFrameAt(line.id, Number.POSITIVE_INFINITY, 0);
+  const samples = [];
+  for (let distance = 0; distance <= lengthFrame.length + 1e-6; distance += 0.5) {
+    const point = lineChainageFrameAt(line.id, distance, 0);
+    const projected = projectToLineChainage(model.line, point.x, point.z);
+    if (!projected || projected.chainage < model.startChainage - 1.5 || projected.chainage > model.endChainage + 1.5) continue;
+    const profile = sampleCirculationProfile(model, projected.chainage);
+    const halfWidth = line.width / 2;
+    const ribbonMin = projected.lateral - halfWidth;
+    const ribbonMax = projected.lateral + halfWidth;
+    const leftCurbOuter = profile.leftEdgeOffset + (profile.leftCurb ? profile.curbTopWidth : 0);
+    const rightCurbOuter = -profile.rightEdgeOffset - (profile.rightCurb ? profile.curbTopWidth : 0);
+    const leftConstructionOverlap = overlapWidth(ribbonMin, ribbonMax, profile.leftEdgeOffset, profile.outerLeftOffset);
+    const rightConstructionOverlap = overlapWidth(ribbonMin, ribbonMax, -profile.outerRightOffset, -profile.rightEdgeOffset);
+    const leftSidewalkOverlap = overlapWidth(ribbonMin, ribbonMax, leftCurbOuter, profile.outerLeftOffset);
+    const rightSidewalkOverlap = overlapWidth(ribbonMin, ribbonMax, -profile.outerRightOffset, rightCurbOuter);
+    const carriagewayOverlap = overlapWidth(ribbonMin, ribbonMax, -profile.rightEdgeOffset, profile.leftEdgeOffset);
+    const constructionOverlap = Math.max(leftConstructionOverlap, rightConstructionOverlap);
+    const sidewalkOverlap = Math.max(leftSidewalkOverlap, rightSidewalkOverlap);
+    const insideConstruction = projected.lateral >= -profile.outerRightOffset && projected.lateral <= profile.outerLeftOffset;
+    const distanceToConstruction = insideConstruction
+      ? 0
+      : Math.min(Math.abs(projected.lateral - profile.outerLeftOffset), Math.abs(projected.lateral + profile.outerRightOffset));
+    let classification = "outside";
+    if (constructionOverlap / line.width > 0.025) classification = "constructed-side-band-overlap";
+    else if (carriagewayOverlap / line.width > 0.025) classification = "carriageway-overlap";
+    else if (distanceToConstruction <= 1) classification = "within-one-meter-seam";
+    samples.push({
+      chainage: projected.chainage,
+      lateral: projected.lateral,
+      classification,
+      constructedOverlapShare: constructionOverlap / line.width,
+      sidewalkOverlapShare: sidewalkOverlap / line.width,
+      carriagewayOverlapShare: carriagewayOverlap / line.width,
+      centerlineInsideConstructed: insideConstruction,
+      distanceToConstruction,
+    });
+  }
+  const activeSamples = samples.filter((sample) => sample.chainage >= model.startChainage && sample.chainage <= model.endChainage);
+  const overlapping = activeSamples.filter((sample) => sample.constructedOverlapShare > 0.025);
+  const sidewalkOverlapping = activeSamples.filter((sample) => sample.sidewalkOverlapShare > 0.025);
+  const mean = (values) => values.length === 0 ? 0 : values.reduce((sum, value) => sum + value, 0) / values.length;
+  const meanConstructedOverlapShare = mean(overlapping.map((sample) => sample.constructedOverlapShare));
+  const meanSidewalkOverlapShare = mean(sidewalkOverlapping.map((sample) => sample.sidewalkOverlapShare));
+  const lateralValues = activeSamples.map((sample) => sample.lateral);
+  return {
+    lineId: line.id,
+    kind: line.kind,
+    feature: line.circulation?.feature ?? null,
+    surface: line.circulation?.surface ?? null,
+    widthMeters: line.width,
+    sampleStepMeters: 0.5,
+    strictCenterlineInsideConstructedFootprintRanges: compressUniversityRanges(activeSamples, (sample) => sample.centerlineInsideConstructed),
+    ribbonOverlapConstructedSideBandRanges: compressUniversityRanges(activeSamples, (sample) => sample.constructedOverlapShare > 0.025),
+    ribbonOverlapMeasuredSidewalkRanges: compressUniversityRanges(activeSamples, (sample) => sample.sidewalkOverlapShare > 0.025),
+    carriagewayOverlapRanges: compressUniversityRanges(activeSamples, (sample) => sample.carriagewayOverlapShare > 0.025),
+    withinOneMeterSeamRanges: compressUniversityRanges(samples, (sample) => sample.classification === "within-one-meter-seam"),
+    lateralMinMeters: lateralValues.length ? Number(Math.min(...lateralValues).toFixed(3)) : null,
+    lateralMaxMeters: lateralValues.length ? Number(Math.max(...lateralValues).toFixed(3)) : null,
+    meanConstructedOverlapShare: Number(meanConstructedOverlapShare.toFixed(3)),
+    maxConstructedOverlapShare: overlapping.length ? Number(Math.max(...overlapping.map((sample) => sample.constructedOverlapShare)).toFixed(3)) : 0,
+    meanMeasuredSidewalkOverlapShare: Number(meanSidewalkOverlapShare.toFixed(3)),
+    maxMeasuredSidewalkOverlapShare: sidewalkOverlapping.length ? Number(Math.max(...sidewalkOverlapping.map((sample) => sample.sidewalkOverlapShare)).toFixed(3)) : 0,
+    centerlineInsideConstructedShare: activeSamples.length ? Number((activeSamples.filter((sample) => sample.centerlineInsideConstructed).length / activeSamples.length).toFixed(3)) : 0,
+    runtimeSuppression: "none; generic independent path/sidewalk lineage remains in the normal terrain emitter",
+    diagnosis: overlapping.length === 0
+      ? "no material constructed-footprint overlap in the admitted interval"
+      : "substantial horizontal overlap with curb-aligned measured construction, but the independent centerline is offset rather than exactly coincident; treat as a seam diagnostic, not automatic whole-line duplication",
+  };
+}
+
+function universityOverlapSeamDiagnosis(model) {
+  const lineIds = ["w934350872", "w1355515644", "w878379219", "w339388197", "w878379225"];
+  return {
+    mechanism: {
+      sourceRoadReplacement: "activation skips the generic whole-line emitter for w259324940, re-emits only chainage outside 35-75 m, and emits measured construction inside 35-75 m; no crossings or lane markings are added by the measured slice",
+      independentSidewalks: "independent sidewalk/path lineage is not suppressed by activation; those ribbons remain in the ordinary path emitter unless a future exact-range clip is justified",
+      endpointBlend: "the authored construction template fades detailFactor over the first and final 3 m, so exact endpoints return to the legacy 9 m road width with zero curb/sidewalk detail rather than inventing intersection continuity",
+      verticalRelationship: "legacy independent path ribbons remain approximately terrain+0.078 m while measured curb-top/sidewalk construction is terrain+0.243 m where fully active; overlap is therefore primarily horizontal duplication risk, not coplanar z-fighting by design",
+      hardscapeContinuity: "w259324940 is explicit Central-to-Corner hardscape evidence, so the pre-activation legacy road already receives detailed road construction across the activation interval",
+    },
+    lines: lineIds
+      .map((lineId) => world.lines.find((candidate) => candidate.id === lineId))
+      .filter(Boolean)
+      .map((line) => universityOverlapLineDiagnostic(line, model)),
+  };
+}
+
 function sideLateral(profile, side, outward) {
   return side === "left" ? profile.leftEdgeOffset + outward : -profile.rightEdgeOffset - outward;
 }
@@ -166,6 +319,8 @@ if (!newcombCrossingLeftEndpoint) throw new Error("missing Newcomb crossing left
 const newcombWideProfile = sampleCirculationProfile(newcombProofModel, 157.5);
 const newcombWidePlayer = proofModelSidePoint(newcombProofModel, 157.5, "left", newcombWideProfile.curbTopWidth + 0.95);
 const newcombEndSeamPlayer = lineChainageFrameAt("w19779492", 202, 4.45);
+const universityWestEndPlayer = lineChainageFrameAt("w259324940", 29.5, -7.2);
+const universityWestEndTarget = lineChainageFrameAt("w259324940", 40, 0);
 
 const allViews = [
   exactView("mccormick-west-glancing", -391.5, 224.1, -428.3, 222.6, -0.10, "glancing-angle north/right sidewalk and measured carriageway shimmer check", true),
@@ -233,6 +388,30 @@ const allViews = [
       endpointCenterlineReference: [-148.77, -170.15],
     },
   },
+  exactView("university-west-southside-glancing", 20.0, -106.0, 39.0, -97.4, -0.10, "chainage 35-53 right-side seam and glancing shimmer check", true),
+  {
+    ...exactView(
+      "university-west-end-seam",
+      universityWestEndPlayer.x,
+      universityWestEndPlayer.z,
+      universityWestEndTarget.x,
+      universityWestEndTarget.z,
+      -0.12,
+      "chainage-35 measured/legacy start seam with no continuation invention",
+      true,
+    ),
+    derived: {
+      method: "source-road-centerline-before-start-then-side-offset",
+      playerChainageMeters: 29.5,
+      seamChainageMeters: 35,
+      targetChainageMeters: 40,
+      lateralOffsetMeters: -7.2,
+      startCenterlineReference: [25.1, -110.7],
+    },
+  },
+  exactView("university-mid-southside", 43.0, -112.0, 62.02, -95.31, -0.16, "positive/left-side sidewalk chain and wide measured carriageway"),
+  exactView("university-mid-northside", 41.16, -97.094, 25.1, -110.7, -0.16, "negative/right-side sidewalk chain looking back through midblock"),
+  exactView("university-east-end-seam", 50.0, -108.0, 62.02, -95.31, -0.12, "chainage-75 transition to explicit rejection interval", true),
 ];
 const views = viewFilter ? allViews.filter((view) => view.id.includes(viewFilter)) : allViews;
 if (views.length === 0) throw new Error(`no proof views match ${viewFilter}`);
@@ -787,15 +966,93 @@ if (newcombSlice) {
   });
 }
 
-const activeAssemblyIds = collectCirculationCrossSections(world).map((slice) => slice.activationId);
+const universitySlice = collectCirculationCrossSections(world).find((slice) => slice.line.id === "w259324940");
+function universityCurbProbe(slice, chainage, side) {
+  const profile = sampleCirculationProfile(slice, chainage);
+  const lateral = side === "left"
+    ? profile.leftEdgeOffset + profile.curbTopWidth * 0.5
+    : -profile.rightEdgeOffset - profile.curbTopWidth * 0.5;
+  const [x, z] = circulationPointAtLateral(profile, lateral);
+  const baseY = terrain.sampleHeight(x, z);
+  const approachGroundY = baseY + 0.093;
+  const circleCurbHits = collision.resolveCircle(x, z, 0.42, approachGroundY).map((hit) => hit.id).filter((id) => id.includes("curb"));
+  const capsuleCurbHits = collision.resolveCapsule(x, z, 0.42, approachGroundY + 0.03, approachGroundY + 1.95).map((hit) => hit.id).filter((id) => id.includes("curb"));
+  const curbHits = [...new Set([...circleCurbHits, ...capsuleCurbHits])];
+  return {
+    id: `university-${side}-chainage-${chainage}-full-height-curb`,
+    side,
+    chainage,
+    x,
+    z,
+    expected: "full-height-curb-blocker-no-crossings-in-admitted-interval",
+    approachGroundY,
+    walkableRaycastY: collision.raycastDown(x, z, baseY + 3),
+    circleCurbHits,
+    capsuleCurbHits,
+    curbHits,
+    pass: curbHits.length > 0,
+  };
+}
+
+if (universitySlice) {
+  for (const side of ["left", "right"]) collisionProbes.push(universityCurbProbe(universitySlice, 55, side));
+
+  const center = sampleCirculationSurface(universitySlice, 55, 0);
+  const profile = sampleCirculationProfile(universitySlice, 55);
+  const rightCurb = sampleCirculationSurface(universitySlice, 55, -profile.rightEdgeOffset - profile.curbTopWidth * 0.5);
+  const leftCurb = sampleCirculationSurface(universitySlice, 55, profile.leftEdgeOffset + profile.curbTopWidth * 0.5);
+  const beforeStart = lineChainageFrameAt("w259324940", 34.4, 0);
+  const afterEnd = lineChainageFrameAt("w259324940", 75.6, 0);
+  const inside = lineChainageFrameAt("w259324940", 40, 0);
+  collisionProbes.push({
+    id: "university-35-75-runtime-coverage-no-crossings",
+    crossings: universitySlice.crossings.map((crossing) => crossing.lineId),
+    chainage55: {
+      detailFactor: profile.detailFactor,
+      carriagewayWidthMeters: profile.leftEdgeOffset + profile.rightEdgeOffset,
+      centerSurface: center ? {
+        surfaceKind: center.surfaceKind,
+        heightOffset: center.heightOffset,
+        provenance: center.provenance,
+      } : null,
+      rightCurbHeightOffset: rightCurb?.heightOffset ?? null,
+      leftCurbHeightOffset: leftCurb?.heightOffset ?? null,
+    },
+    endpoints: {
+      beforeStartProjection: projectToCirculationSlice(universitySlice, beforeStart.x, beforeStart.z),
+      insideProjection: projectToCirculationSlice(universitySlice, inside.x, inside.z),
+      afterEndProjection: projectToCirculationSlice(universitySlice, afterEnd.x, afterEnd.z),
+    },
+    pass: Math.abs(universitySlice.startChainage - 35) < 1e-6 &&
+      Math.abs(universitySlice.endChainage - 75) < 1e-6 &&
+      universitySlice.crossings.length === 0 &&
+      profile.detailFactor === 1 &&
+      center?.surfaceKind === "carriageway" &&
+      Math.abs(center.heightOffset - 0.093) < 0.002 &&
+      Math.abs((rightCurb?.heightOffset ?? 0) - 0.243) < 0.002 &&
+      Math.abs((leftCurb?.heightOffset ?? 0) - 0.243) < 0.002 &&
+      projectToCirculationSlice(universitySlice, beforeStart.x, beforeStart.z) === null &&
+      projectToCirculationSlice(universitySlice, inside.x, inside.z) !== null &&
+      projectToCirculationSlice(universitySlice, afterEnd.x, afterEnd.z) === null,
+  });
+} else {
+  collisionProbes.push({
+    id: "university-runtime-active",
+    pass: false,
+    reason: "University Avenue measured runtime slice unavailable",
+  });
+}
+
+const activeAssemblyIds = runtimeCirculationSlices.map((slice) => slice.activationId);
 collisionProbes.push({
   id: "rejection-interval-zero-curb-blockers",
-  pass: activeAssemblyIds.length === 2 &&
+  pass: activeAssemblyIds.length === 3 &&
     activeAssemblyIds.includes("circ/w19779492/000045-000195") &&
-    activeAssemblyIds.includes("circ/w135994164/000045-000165"),
+    activeAssemblyIds.includes("circ/w135994164/000045-000165") &&
+    activeAssemblyIds.includes("circ/w259324940/000035-000075"),
   activeAssemblies: activeAssemblyIds,
   preservedInactiveAssemblies: (world.circulation?.assemblies ?? [])
-    .filter((assembly) => !collectCirculationCrossSections(world).some((slice) => slice.assembly.id === assembly.id))
+    .filter((assembly) => !runtimeCirculationSlices.some((slice) => slice.assembly.id === assembly.id))
     .map((assembly) => assembly.id),
 });
 const proofStateOk = results.every((result) => result.proofCapture?.proofHideLocalAvatar === true && result.proofCapture?.localAvatarGroupVisible === false);
@@ -804,6 +1061,35 @@ const collisionProbesOk = collisionProbes.every((probe) => probe.pass);
 const viewGatesOk = results.every((result) => result.viewOk);
 const constructionCosts = circulationConstructionCosts();
 const constructionTotals = totalConstructionCost(constructionCosts);
+const universityDiagnosticModel = universitySlice ?? fullAssemblyProofModel("w259324940");
+const overlapSeamDiagnosis = universityOverlapSeamDiagnosis(universityDiagnosticModel);
+const activationInventory = (world.circulation?.assemblies ?? []).map((assembly) => {
+  const slice = runtimeCirculationSlices.find((candidate) => candidate.assembly.id === assembly.id);
+  return {
+    id: assembly.id,
+    roadLineId: assembly.roadLineId,
+    chainageStartMeters: assembly.chainageStartMeters,
+    chainageEndMeters: assembly.chainageEndMeters,
+    status: assembly.status,
+    runtimeActivation: slice?.activationId ?? "inactive-compiled-evidence-only",
+    runtimeGeometry: slice ? "measured-cross-section-active" : "none",
+    runtimeCollision: slice ? "measured-cross-section-active" : "none",
+    activationRole: slice?.activation.role ?? null,
+    crossingLineIds: assembly.crossings.map((crossing) => crossing.lineId),
+    insufficientReasons: assembly.insufficientReasons ?? [],
+  };
+});
+async function fileDigest(relativePath) {
+  const data = await readFile(path.join(process.cwd(), relativePath));
+  return {
+    bytes: data.length,
+    sha256: createHash("sha256").update(data).digest("hex"),
+  };
+}
+const worldData = {
+  "public/data/world.json": await fileDigest("public/data/world.json"),
+  "public/data/world.bin": await fileDigest("public/data/world.bin"),
+};
 
 let beforeComparison = null;
 let comparisonGatesOk = true;
@@ -848,6 +1134,17 @@ if (label !== "before") {
       };
     });
     const beforeTotals = beforeSummary.constructionTotals ?? null;
+    const worldDataInvariance = Object.fromEntries(Object.entries(worldData).map(([file, after]) => {
+      const before = beforeSummary.worldData?.[file] ?? null;
+      return [file, {
+        before,
+        after,
+        sameBytes: before?.bytes === after.bytes,
+        sameSha256: before?.sha256 === after.sha256,
+        invariant: before?.bytes === after.bytes && before?.sha256 === after.sha256,
+      }];
+    }));
+    const worldDataInvariantOk = Object.values(worldDataInvariance).every((entry) => entry.invariant);
     beforeComparison = {
       beforeLabel: beforeSummary.label,
       beforeGeneratedAt: beforeSummary.generatedAt,
@@ -861,15 +1158,17 @@ if (label !== "before") {
         collisionSurfacePatches: constructionTotals.collisionSurfacePatches - beforeTotals.collisionSurfacePatches,
         collisionCurbSegments: constructionTotals.collisionCurbSegments - beforeTotals.collisionCurbSegments,
       } : null,
+      worldDataInvariance,
     };
     comparisonGatesOk = viewComparisons.every((comparison) =>
       comparison.comparable &&
       comparison.hardscapeRelativeDrop <= 0.20 &&
       (!comparison.id.includes("seam") || comparison.localContrastRatio === null || comparison.localContrastRatio <= 2),
-    );
+    ) && worldDataInvariantOk;
     beforeComparison.gates = {
       hardscapeRetentionOk: viewComparisons.every((comparison) => comparison.comparable && comparison.hardscapeRelativeDrop <= 0.20),
       seamLocalContrastOk: viewComparisons.every((comparison) => comparison.comparable && (!comparison.id.includes("seam") || comparison.localContrastRatio === null || comparison.localContrastRatio <= 2)),
+      worldDataInvariantOk,
     };
   } catch (error) {
     if (error?.code !== "ENOENT") throw error;
@@ -895,6 +1194,17 @@ const summary = {
   gates: { viewGatesOk, proofStateOk, stabilityOk, collisionProbesOk, comparisonGatesOk },
   constructionCosts,
   constructionTotals,
+  activationInventory,
+  universityRejectedIntervals: (world.circulation?.rejectedCorridors ?? [])
+    .filter((corridor) => corridor.roadLineId === "w259324940")
+    .map((corridor) => ({
+      id: corridor.id,
+      chainageStartMeters: corridor.chainageStartMeters,
+      chainageEndMeters: corridor.chainageEndMeters,
+      reasons: corridor.reasons,
+    })),
+  worldData,
+  overlapSeamDiagnosis,
   beforeComparison,
   collisionProbes,
   views: results,

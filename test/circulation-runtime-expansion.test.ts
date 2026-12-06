@@ -33,15 +33,21 @@ function newcomb(world: WorldSnapshot) {
   return slice!;
 }
 
+function university(world: WorldSnapshot) {
+  const slice = collectCirculationCrossSections(world).find((candidate) => candidate.line.id === "w259324940");
+  expect(slice).toBeDefined();
+  return slice!;
+}
+
 describe("circulation runtime expansion activation", () => {
-  it("activates the full Newcomb 45-195 regression/expansion assembly plus McCormick 45-165 only", async () => {
+  it("activates Newcomb, McCormick, and the narrow University midblock while w341713427 stays inactive", async () => {
     const world = await v2ProductionFixture();
     const slices = collectCirculationCrossSections(world);
     expect(slices.map((slice) => [slice.activationId, slice.assembly.id, slice.startChainage, slice.endChainage])).toEqual([
       ["circ/w19779492/000045-000195", "circ/w19779492/000045-000195", 45, 195],
       ["circ/w135994164/000045-000165", "circ/w135994164/000045-000165", 45, 165],
+      ["circ/w259324940/000035-000075", "circ/w259324940/000035-000075", 35, 75],
     ]);
-    expect(slices.some((slice) => slice.line.id === "w259324940")).toBe(false);
     expect(slices.some((slice) => slice.line.id === "w341713427")).toBe(false);
     const newcomb = slices.find((slice) => slice.line.id === "w19779492")!;
     expect(newcomb.stations.some((station) => station.chainageMeters > 115)).toBe(true);
@@ -103,6 +109,30 @@ describe("circulation runtime expansion activation", () => {
     expect(projectToCirculationSlice(slice, beyond[0], beyond[1])).toBeNull();
   });
 
+  it("activates University only inside the admitted 35-75 m midblock without crossings or invented continuation", async () => {
+    const slice = university(await v2ProductionFixture());
+    expect(slice.crossings).toEqual([]);
+    expect(slice.ramps).toEqual([]);
+    expect(slice.startChainage).toBe(35);
+    expect(slice.endChainage).toBe(75);
+
+    const mid = sampleCirculationProfile(slice, 55);
+    expect(mid.detailFactor).toBe(1);
+    expect(mid.leftEdgeOffset + mid.rightEdgeOffset).toBeGreaterThan(11.5);
+    expect(mid.leftSidewalkWidth).toBeGreaterThan(1.5);
+    expect(mid.rightSidewalkWidth).toBeGreaterThan(1.5);
+    const center = sampleCirculationSurface(slice, 55, 0)!;
+    expect(center.surfaceKind).toBe("carriageway");
+    expect(center.heightOffset).toBeCloseTo(0.093, 5);
+    expect(center.provenance.verticalStatus).toBe("vertical-profile-unmeasured");
+
+    for (const chainage of [35, 75]) expect(sampleCirculationProfile(slice, chainage).detailFactor).toBe(0);
+    const beforeStart = chainagePointAt(slice.centerline, 34.4).center;
+    const afterEnd = chainagePointAt(slice.centerline, 75.6).center;
+    expect(projectToCirculationSlice(slice, beforeStart[0], beforeStart[1])).toBeNull();
+    expect(projectToCirculationSlice(slice, afterEnd[0], afterEnd[1])).toBeNull();
+  });
+
   it("uses independent measured left/right widths and one typed surface sampler", async () => {
     const slice = mccormick(await v2ProductionFixture());
     const profile = sampleCirculationProfile(slice, 105);
@@ -147,7 +177,7 @@ describe("circulation runtime expansion activation", () => {
   it("keeps compiled rejection intervals and low-confidence fallback out of runtime geometry", async () => {
     const world = await v2ProductionFixture();
     const slices = collectCirculationCrossSections(world);
-    expect(slices).toHaveLength(2);
+    expect(slices).toHaveLength(3);
     expect(world.circulation!.rejectedCorridors.length).toBeGreaterThanOrEqual(13);
     for (const assembly of world.circulation!.assemblies) {
       for (const station of assembly.stations) {
@@ -162,7 +192,7 @@ describe("circulation runtime expansion activation", () => {
 
   it("stays inside activation geometry and collision cost budgets", async () => {
     const world = await v2ProductionFixture();
-    const measured = [newcomb(world), mccormick(world)].map((slice) => {
+    const measured = [newcomb(world), mccormick(world), university(world)].map((slice) => {
       const sink = createSink();
       const renderCost = pushCirculationCrossSectionTo(slice, () => sink);
       return {
@@ -181,6 +211,11 @@ describe("circulation runtime expansion activation", () => {
 
     const newcombCost = measured.find((cost) => cost.slice.line.id === "w19779492")!;
     expect(newcombCost.triangles).toBeGreaterThan(800);
+    const universityCost = measured.find((cost) => cost.slice.line.id === "w259324940")!;
+    expect(universityCost.triangles).toBeGreaterThan(250);
+    expect(universityCost.triangles).toBeLessThanOrEqual(1600);
+    expect(universityCost.patches).toBeLessThanOrEqual(100);
+    expect(universityCost.curbSegments).toBeLessThanOrEqual(140);
     for (const cost of measured) expect(cost.drawCalls).toBe(0);
     expect(measured.reduce((sum, cost) => sum + cost.triangles, 0)).toBeLessThanOrEqual(8000);
     expect(measured.reduce((sum, cost) => sum + cost.patches, 0)).toBeLessThanOrEqual(450);

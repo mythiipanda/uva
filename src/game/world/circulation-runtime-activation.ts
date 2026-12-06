@@ -13,8 +13,8 @@ export interface CirculationRuntimeActivation {
  * Runtime activation is deliberately narrower than the compiled Phase A evidence payload.
  * Schema v2 carries admitted evidence intervals; this table is the production truth for
  * which of those intervals may become rendered/collidable construction. In particular,
- * Newcomb now activates its complete admitted 45-195 m assembly, while University Avenue
- * and w341713427 remain inactive compiled evidence.
+ * Newcomb now activates its complete admitted 45-195 m assembly and University Avenue
+ * activates its narrow 35-75 m midblock assembly; w341713427 remains inactive compiled evidence.
  */
 export const CIRCULATION_RUNTIME_ACTIVATIONS: readonly CirculationRuntimeActivation[] = Object.freeze([
   {
@@ -32,6 +32,14 @@ export const CIRCULATION_RUNTIME_ACTIVATIONS: readonly CirculationRuntimeActivat
     chainageEndMeters: 165,
     role: "first-measured-expansion",
     note: "First symmetric measured-runtime expansion: McCormick Road chainage 45-165 m with schema-supported crossing w609634824.",
+  },
+  {
+    id: "circ/w259324940/000035-000075",
+    roadLineId: "w259324940",
+    chainageStartMeters: 35,
+    chainageEndMeters: 75,
+    role: "measured-runtime-expansion",
+    note: "Deliberately narrow University Avenue midblock activation after Central-to-Corner hardscape integration; no crossings, intersection returns, lane markings, vertical profiles, or continuity beyond the admitted stations are invented.",
   },
 ]);
 

@@ -508,6 +508,8 @@ export function projectToCirculationSlice(model: CirculationSliceModel, x: numbe
     const dx = (b[0] - a[0]) / length;
     const dz = (b[1] - a[1]) / length;
     const lateral = (x - close.x) * dz + (z - close.z) * -dx;
+    const longitudinalD2 = Math.max(0, close.d2 - lateral * lateral);
+    if (longitudinalD2 > 0.35 * 0.35) continue;
     if (!best || close.d2 < best.d2) best = { chainage, lateral, d2: close.d2 };
   }
   if (!best) return null;
