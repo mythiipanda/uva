@@ -36,7 +36,9 @@ export const WORLD_PACK_MAGIC = [0x55, 0x56, 0x41, 0x57] as const;
  * typed line circulation metadata, and the sparse confidence-gated CIRC-SC circulation payload
  * encoded in east-up-south coordinates. Version 4 combined architecture and nested terrain;
  * version 5 changed the horizontal coordinate meaning; version 6 added compact circulation tags;
- * version 8 adds first-class central ground-object point kinds. Regenerate `public/data/world.bin`; older
+ * version 8 adds first-class central ground-object point kinds. Circulation schema v2 records carry
+ * additional admission and exact rejection-interval metadata inside the circulation section while
+ * schema v1 keeps the original v8 byte layout. Regenerate `public/data/world.bin`; older
  * packs are deliberately rejected rather than migration-decoded.
  */
 export const WORLD_PACK_VERSION = 8;
@@ -146,6 +148,13 @@ export const CIRCULATION_INSUFFICIENT_REASONS = [
   "vertical-profile-unmeasured",
   "corner-radius-unmeasured",
   "sidewalk-position-unvalidated",
+  "insufficient-carriageway-width",
+  "insufficient-left-sidewalk-width",
+  "insufficient-right-sidewalk-width",
+  "insufficient-corner-radius",
+  "insufficient-vertical-profile",
+  "unsupported-structure",
+  "layer-without-structure",
 ] as const satisfies readonly CirculationInsufficientReason[];
 export const CIRCULATION_ASSEMBLY_DIRECTIONS = ["osm-way"] as const satisfies readonly CirculationAssembly["direction"][];
 export const CIRCULATION_ASSEMBLY_STATUSES = ["constructible", "insufficient-evidence"] as const satisfies readonly CirculationAssembly["status"][];
@@ -617,7 +626,7 @@ function readCirculationCrossing(reader: PackReader, strings: readonly string[])
   };
 }
 
-function writeCirculationAssembly(writer: PackWriter, stringRef: PackStringRefWriter, assembly: CirculationAssembly): void {
+function writeCirculationAssembly(writer: PackWriter, stringRef: PackStringRefWriter, assembly: CirculationAssembly, schemaVersion: number): void {
   writePackString(writer, stringRef, assembly.id);
   writePackString(writer, stringRef, assembly.roadLineId);
   writeUnits(writer, assembly.chainageStartMeters, 1000, "circulation assembly start chainage");
@@ -628,6 +637,18 @@ function writeCirculationAssembly(writer: PackWriter, stringRef: PackStringRefWr
   if (assembly.insufficientReasons !== undefined) {
     writer.writeVarint(assembly.insufficientReasons.length);
     for (const reason of assembly.insufficientReasons) writer.writeU8(enumIndex(CIRCULATION_INSUFFICIENT_REASONS, reason, "circulation insufficient reason"));
+  }
+  if (schemaVersion === 2) {
+    writePresence(writer, assembly.admission !== undefined);
+    if (assembly.admission !== undefined) {
+      writePackString(writer, stringRef, assembly.admission.sourceLineId);
+      writePackString(writer, stringRef, assembly.admission.evidenceStatus);
+      writePackString(writer, stringRef, assembly.admission.selectionRule);
+      writer.writeVarint(assembly.admission.sampleKeys.length);
+      for (const sampleKey of assembly.admission.sampleKeys) writePackString(writer, stringRef, sampleKey);
+      writeUnits(writer, assembly.admission.minimumRunLengthMeters, 1000, "circulation admission minimum run length");
+      writeUnits(writer, assembly.admission.endpointPaddingMeters, 1000, "circulation admission endpoint padding");
+    }
   }
 
   writer.writeVarint(assembly.provenance.length);
@@ -694,7 +715,7 @@ function writeCirculationAssembly(writer: PackWriter, stringRef: PackStringRefWr
   for (const diagnostic of assembly.diagnostics.sidewalkOverlapOrGapDiagnostics) writePackString(writer, stringRef, diagnostic);
 }
 
-function readCirculationAssembly(reader: PackReader, strings: readonly string[]): CirculationAssembly {
+function readCirculationAssembly(reader: PackReader, strings: readonly string[], schemaVersion: number): CirculationAssembly {
   const id = readPackString(reader, strings);
   const roadLineId = readPackString(reader, strings);
   const chainageStartMeters = reader.readSignedVarint() / 1000;
@@ -707,6 +728,23 @@ function readCirculationAssembly(reader: PackReader, strings: readonly string[])
     const reasons: CirculationInsufficientReason[] = new Array(count);
     for (let index = 0; index < count; index += 1) reasons[index] = enumValue(CIRCULATION_INSUFFICIENT_REASONS, reader.readU8(), "circulation insufficient reason");
     insufficientReasons = reasons;
+  }
+  let admission: CirculationAssembly["admission"];
+  if (schemaVersion === 2 && readPresence(reader, "circulation admission metadata")) {
+    const sourceLineId = readPackString(reader, strings);
+    const evidenceStatus = readPackString(reader, strings) as "measured-high-authoritative-polygon";
+    const selectionRule = readPackString(reader, strings) as "contiguous-non-intersection-midblock-run-v1";
+    const sampleCount = reader.readVarint();
+    const sampleKeys: string[] = new Array(sampleCount);
+    for (let index = 0; index < sampleCount; index += 1) sampleKeys[index] = readPackString(reader, strings);
+    admission = {
+      sourceLineId,
+      evidenceStatus,
+      selectionRule,
+      sampleKeys,
+      minimumRunLengthMeters: reader.readSignedVarint() / 1000,
+      endpointPaddingMeters: reader.readSignedVarint() / 1000,
+    };
   }
 
   const provenanceCount = reader.readVarint();
@@ -806,6 +844,7 @@ function readCirculationAssembly(reader: PackReader, strings: readonly string[])
     direction,
     status,
     ...(insufficientReasons === undefined ? {} : { insufficientReasons }),
+    ...(admission === undefined ? {} : { admission }),
     provenance,
     stations,
     crossings,
@@ -819,7 +858,7 @@ function readCirculationAssembly(reader: PackReader, strings: readonly string[])
   };
 }
 
-function writeRejectedCorridor(writer: PackWriter, stringRef: PackStringRefWriter, corridor: CirculationRejectedCorridor): void {
+function writeRejectedCorridor(writer: PackWriter, stringRef: PackStringRefWriter, corridor: CirculationRejectedCorridor, schemaVersion: number): void {
   writePackString(writer, stringRef, corridor.id);
   writer.writeU8(enumIndex(CIRCULATION_REJECTED_SCOPES, corridor.scope, "circulation rejected corridor scope"));
   writer.writeVarint(corridor.reasons.length);
@@ -827,9 +866,23 @@ function writeRejectedCorridor(writer: PackWriter, stringRef: PackStringRefWrite
   writePackString(writer, stringRef, corridor.detail);
   writer.writeVarint(corridor.sourceRefs.length);
   for (const sourceRef of corridor.sourceRefs) writePackString(writer, stringRef, sourceRef);
+  if (schemaVersion === 2) {
+    writeOptionalPackString(writer, stringRef, corridor.roadLineId);
+    const hasInterval = corridor.chainageStartMeters !== undefined && corridor.chainageEndMeters !== undefined;
+    writePresence(writer, hasInterval);
+    if (hasInterval) {
+      writeUnits(writer, corridor.chainageStartMeters!, 1000, "circulation rejected corridor start chainage");
+      writeUnits(writer, corridor.chainageEndMeters!, 1000, "circulation rejected corridor end chainage");
+    }
+    writePresence(writer, corridor.sampleKeys !== undefined);
+    if (corridor.sampleKeys !== undefined) {
+      writer.writeVarint(corridor.sampleKeys.length);
+      for (const sampleKey of corridor.sampleKeys) writePackString(writer, stringRef, sampleKey);
+    }
+  }
 }
 
-function readRejectedCorridor(reader: PackReader, strings: readonly string[]): CirculationRejectedCorridor {
+function readRejectedCorridor(reader: PackReader, strings: readonly string[], schemaVersion: number): CirculationRejectedCorridor {
   const id = readPackString(reader, strings);
   const scope = enumValue(CIRCULATION_REJECTED_SCOPES, reader.readU8(), "circulation rejected corridor scope");
   const reasonCount = reader.readVarint();
@@ -839,7 +892,33 @@ function readRejectedCorridor(reader: PackReader, strings: readonly string[]): C
   const sourceRefCount = reader.readVarint();
   const sourceRefs: string[] = new Array(sourceRefCount);
   for (let index = 0; index < sourceRefCount; index += 1) sourceRefs[index] = readPackString(reader, strings);
-  return { id, scope, reasons, detail, sourceRefs };
+  let roadLineId: string | undefined;
+  let chainageStartMeters: number | undefined;
+  let chainageEndMeters: number | undefined;
+  let sampleKeys: string[] | undefined;
+  if (schemaVersion === 2) {
+    roadLineId = readOptionalPackString(reader, strings);
+    if (readPresence(reader, "circulation rejected corridor interval")) {
+      chainageStartMeters = reader.readSignedVarint() / 1000;
+      chainageEndMeters = reader.readSignedVarint() / 1000;
+    }
+    if (readPresence(reader, "circulation rejected corridor sample keys")) {
+      const sampleCount = reader.readVarint();
+      sampleKeys = new Array(sampleCount);
+      for (let index = 0; index < sampleCount; index += 1) sampleKeys[index] = readPackString(reader, strings);
+    }
+  }
+  return {
+    id,
+    scope,
+    reasons,
+    detail,
+    sourceRefs,
+    ...(roadLineId === undefined ? {} : { roadLineId }),
+    ...(chainageStartMeters === undefined ? {} : { chainageStartMeters }),
+    ...(chainageEndMeters === undefined ? {} : { chainageEndMeters }),
+    ...(sampleKeys === undefined ? {} : { sampleKeys }),
+  };
 }
 
 export function writeWorldCirculationSection(writer: PackWriter, circulation: WorldCirculation | undefined, stringRef: PackStringRefWriter): void {
@@ -872,9 +951,9 @@ export function writeWorldCirculationSection(writer: PackWriter, circulation: Wo
   }
 
   writer.writeVarint(circulation.assemblies.length);
-  for (const assembly of circulation.assemblies) writeCirculationAssembly(writer, stringRef, assembly);
+  for (const assembly of circulation.assemblies) writeCirculationAssembly(writer, stringRef, assembly, circulation.schemaVersion);
   writer.writeVarint(circulation.rejectedCorridors.length);
-  for (const corridor of circulation.rejectedCorridors) writeRejectedCorridor(writer, stringRef, corridor);
+  for (const corridor of circulation.rejectedCorridors) writeRejectedCorridor(writer, stringRef, corridor, circulation.schemaVersion);
 }
 
 export function readWorldCirculationSection(reader: PackReader, strings: readonly string[]): WorldCirculation | undefined {
@@ -912,18 +991,18 @@ export function readWorldCirculationSection(reader: PackReader, strings: readonl
 
   const assemblyCount = reader.readVarint();
   const assemblies: CirculationAssembly[] = new Array(assemblyCount);
-  for (let index = 0; index < assemblyCount; index += 1) assemblies[index] = readCirculationAssembly(reader, strings);
+  for (let index = 0; index < assemblyCount; index += 1) assemblies[index] = readCirculationAssembly(reader, strings, schemaVersion);
   const rejectedCorridorCount = reader.readVarint();
   const rejectedCorridors: CirculationRejectedCorridor[] = new Array(rejectedCorridorCount);
-  for (let index = 0; index < rejectedCorridorCount; index += 1) rejectedCorridors[index] = readRejectedCorridor(reader, strings);
+  for (let index = 0; index < rejectedCorridorCount; index += 1) rejectedCorridors[index] = readRejectedCorridor(reader, strings, schemaVersion);
 
-  if (schemaVersion !== 1) throw new Error(`unsupported circulation schema version ${schemaVersion}`);
-  if (generatorVersion !== "circ-sc-compiler-v1") throw new Error(`unsupported circulation generator ${generatorVersion}`);
+  if (schemaVersion !== 1 && schemaVersion !== 2) throw new Error(`unsupported circulation schema version ${schemaVersion}`);
+  if (generatorVersion !== "circ-sc-compiler-v1" && generatorVersion !== "circ-sc-compiler-v2") throw new Error(`unsupported circulation generator ${generatorVersion}`);
   if (evidencePackId !== "central-grounds-circulation-evidence-v1") throw new Error(`unsupported circulation evidence pack ${evidencePackId}`);
   if (coordinateSystem !== "east-up-south-local-meters") throw new Error(`unsupported circulation coordinate system ${coordinateSystem}`);
   return {
-    schemaVersion: 1,
-    generatorVersion,
+    schemaVersion: schemaVersion as 1 | 2,
+    generatorVersion: generatorVersion as "circ-sc-compiler-v1" | "circ-sc-compiler-v2",
     evidencePackId,
     evidencePackSha256,
     validationReportSha256,

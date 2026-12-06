@@ -10,17 +10,21 @@ import type {
   CirculationStation,
   WorldCirculation,
 } from "../../src/types/world";
-import { CIRCULATION_SCHEMA_VERSION } from "../../src/types/world";
+import { CIRCULATION_SCHEMA_VERSION, CIRCULATION_SCHEMA_VERSION_V2 } from "../../src/types/world";
 import type { CarriagewaySample, CirculationEvidencePack, CrossingEvidence, KerbNodeEvidence } from "./circulation-evidence";
 import { validateCirculationEvidencePack } from "./circulation-evidence";
 import {
   CIRCULATION_COMPILER_VERSION,
+  CIRCULATION_COMPILER_VERSION_V2,
   CIRCULATION_EVIDENCE_PACK_ID,
   CIRCULATION_EVIDENCE_SHA256,
   CIRCULATION_FIRST_ASSEMBLY_ID,
   CIRCULATION_FIRST_CHAINAGE_END_METERS,
   CIRCULATION_FIRST_CHAINAGE_START_METERS,
   CIRCULATION_FIRST_ROAD_LINE_ID,
+  CIRCULATION_PHASE_A_ENDPOINT_PADDING_METERS,
+  CIRCULATION_PHASE_A_MIN_RUN_LENGTH_METERS,
+  CIRCULATION_PHASE_A_SOURCE_WAY_ALLOWLIST,
   CIRCULATION_VALIDATION_REPORT_SHA256,
   roundCentimeters,
   roundMeters,
@@ -281,10 +285,11 @@ function compileCrossing(
   samples: readonly CarriagewaySample[],
   provenance: ProvenanceBuilder,
   fallbackWidthProvenance: number,
+  roadLineId = CIRCULATION_FIRST_ROAD_LINE_ID,
 ): { crossing: CirculationCrossing; diagnostic: CirculationAssembly["diagnostics"]["crossingWidthChecks"][number] } {
   const observation = crossingEvidence.carriagewayObservation;
-  if (!observation || observation.roadWayKey !== CIRCULATION_FIRST_ROAD_LINE_ID) {
-    throw new Error(`${crossingEvidence.crossingWayKey} has no carriageway observation on ${CIRCULATION_FIRST_ROAD_LINE_ID}`);
+  if (!observation || observation.roadWayKey !== roadLineId) {
+    throw new Error(`${crossingEvidence.crossingWayKey} has no carriageway observation on ${roadLineId}`);
   }
   const chainage = observation.roadChainageMeters;
   const rawRoad = interpolateCrossSection(samples, chainage);
@@ -545,6 +550,390 @@ export function compileCirculationEvidence(
   const errors = validateWorldCirculation(circulation, { requireFirstSlice: true });
   if (errors.length) throw new Error(`compiled circulation payload failed schema validation: ${errors.join("; ")}`);
   return circulation;
+}
+
+function compileStationV2(
+  raw: RawCrossSection,
+  chainage: number,
+  stationKind: CirculationStation["stationKind"],
+  direct: boolean,
+  provenance: {
+    roadWidth: number;
+    sidewalkWidth: number;
+    interpolation: number;
+    solver: number;
+    sidewalkPosition: number;
+  },
+  sideAdmission: { left: boolean; right: boolean } = { left: true, right: true },
+): CirculationStation {
+  const dimensionalProvenance = direct ? provenance.roadWidth : provenance.interpolation;
+  const basis = direct ? "measured-evidence" : "derived-evidence";
+  const leftOffset = quantity(raw.leftEdgeOffset, basis, "geometry", dimensionalProvenance);
+  const rightOffset = quantity(raw.rightEdgeOffset, basis, "geometry", dimensionalProvenance);
+  const width = quantity(raw.width, basis, "geometry", dimensionalProvenance);
+
+  const makeSide = (sideName: "left" | "right"): NonNullable<CirculationStation["sides"]["left"]> => {
+    const evidence = sideName === "right" ? raw.rightSidewalk : raw.leftSidewalk;
+    const edgeOffset = sideName === "right" ? raw.rightEdgeOffset : raw.leftEdgeOffset;
+    const widthEvidence = evidence?.widthProvenance;
+    const useMeasuredSidewalk = sideAdmission[sideName] && widthEvidence?.confidence === "measured" && widthEvidence.level === "high" && evidence?.widthMeters !== undefined;
+    const observedNearEdge =
+      evidence?.centerlineOffsetMeters !== undefined && evidence.widthMeters !== undefined
+        ? evidence.centerlineOffsetMeters - evidence.widthMeters / 2 - edgeOffset
+        : undefined;
+    if (!useMeasuredSidewalk) {
+      return {
+        sidewalk: {
+          presence: evidence?.presence ?? "unknown",
+          ...(observedNearEdge !== undefined
+            ? { observedNearEdgeOffsetMeters: quantity(observedNearEdge, "derived-evidence", "diagnostic-only", provenance.sidewalkPosition) }
+            : {}),
+          regularization: "omitted-insufficient-evidence",
+        },
+        curb: { construction: "authored-template", templateRef: 0 },
+      };
+    }
+    return {
+      sidewalk: {
+        presence: evidence?.presence ?? "unknown",
+        widthMeters: quantity(evidence!.widthMeters!, direct ? "measured-evidence" : "derived-evidence", "geometry", direct ? provenance.sidewalkWidth : provenance.interpolation),
+        ...(observedNearEdge !== undefined
+          ? { observedNearEdgeOffsetMeters: quantity(observedNearEdge, "derived-evidence", "diagnostic-only", provenance.sidewalkPosition) }
+          : {}),
+        solvedNearEdgeOffsetMeters: quantity(edgeOffset + 0.15, "solver-constraint", "geometry", provenance.solver),
+        regularization: "curb-aligned-solver-constraint",
+      },
+      curb: { construction: "authored-template", templateRef: 0 },
+    };
+  };
+
+  return {
+    chainageMeters: roundMillimeters(chainage),
+    center: [roundCentimeters(raw.center[0]), roundCentimeters(raw.center[1])],
+    tangent: [roundMeters(raw.tangent[0], 6), roundMeters(raw.tangent[1], 6)],
+    stationKind,
+    carriageway: {
+      leftEdgeOffsetMeters: leftOffset,
+      rightEdgeOffsetMeters: rightOffset,
+      widthMeters: width,
+      widthStatus: raw.widthStatus,
+      intersectionContext: direct ? raw.intersectionContext : false,
+      profile: { kind: "flat", basis: "solver-constraint", evidenceStatus: "insufficient-evidence" },
+    },
+    sides: { left: makeSide("left"), right: makeSide("right") },
+  };
+}
+
+function measuredHighPolygonSample(sample: CarriagewaySample): boolean {
+  return (
+    sample.widthMeters !== undefined &&
+    sample.widthStatus === "authoritative-polygon" &&
+    sample.widthProvenance.confidence === "measured" &&
+    sample.widthProvenance.level === "high"
+  );
+}
+
+function phaseASampleReason(sample: CarriagewaySample): CirculationInsufficientReason | undefined {
+  if (sample.intersectionContext) return "intersection-context";
+  if (!measuredHighPolygonSample(sample)) return "insufficient-carriageway-width";
+  return undefined;
+}
+
+function formatChainageId(value: number): string {
+  const rounded = roundMillimeters(value);
+  if (Number.isInteger(rounded)) return String(rounded).padStart(6, "0");
+  const [integer, fraction] = rounded.toFixed(3).split(".");
+  return `${integer!.padStart(6, "0")}.${fraction}`;
+}
+
+interface PhaseASampleGroup {
+  startIndex: number;
+  endIndex: number;
+  reason: CirculationInsufficientReason | undefined;
+}
+
+function groupPhaseASamples(samples: readonly CarriagewaySample[]): PhaseASampleGroup[] {
+  const groups: PhaseASampleGroup[] = [];
+  let start = 0;
+  let reason = phaseASampleReason(samples[0]!);
+  for (let index = 1; index < samples.length; index += 1) {
+    const nextReason = phaseASampleReason(samples[index]!);
+    const evidenceGap = samples[index]!.chainageMeters - samples[index - 1]!.chainageMeters;
+    const breakGroup = nextReason !== reason || (reason === undefined && evidenceGap > 11);
+    if (!breakGroup) continue;
+    groups.push({ startIndex: start, endIndex: index - 1, reason });
+    start = index;
+    reason = nextReason;
+  }
+  groups.push({ startIndex: start, endIndex: samples.length - 1, reason });
+  return groups;
+}
+
+function phaseAIntervalForGroup(samples: readonly CarriagewaySample[], roadLengthMeters: number, group: PhaseASampleGroup): { start: number; end: number } {
+  const first = samples[group.startIndex]!;
+  const last = samples[group.endIndex]!;
+  const previous = group.startIndex > 0 ? samples[group.startIndex - 1] : undefined;
+  const next = group.endIndex + 1 < samples.length ? samples[group.endIndex + 1] : undefined;
+  const start = previous ? (previous.chainageMeters + first.chainageMeters) / 2 : Math.max(0, first.chainageMeters - CIRCULATION_PHASE_A_ENDPOINT_PADDING_METERS);
+  const end = next ? (last.chainageMeters + next.chainageMeters) / 2 : Math.min(roadLengthMeters, last.chainageMeters + CIRCULATION_PHASE_A_ENDPOINT_PADDING_METERS);
+  return { start: roundMillimeters(start), end: roundMillimeters(end) };
+}
+
+function compilePhaseAAssembly(
+  pack: CirculationEvidencePack,
+  road: CirculationEvidencePack["roads"][number],
+  samples: readonly CarriagewaySample[],
+  group: PhaseASampleGroup,
+  interval: { start: number; end: number },
+): CirculationAssembly {
+  const runSamples = samples.slice(group.startIndex, group.endIndex + 1);
+  const firstSample = runSamples[0]!;
+  const lastSample = runSamples[runSamples.length - 1]!;
+  const provenance = new ProvenanceBuilder();
+  const templateProvenance = provenance.add({
+    confidence: "authored",
+    level: "low",
+    method: "circ-sc-authored-curb-gutter-construction-template-v1",
+    sourceRefs: [],
+    assumptions: [
+      "Curb, gutter, ramp, tactile-strip, and legacy-blend dimensions are authored product construction constants, not measurements.",
+      "Measured pavement edges are treated as curb faces only for this explicitly labeled schematic construction template.",
+    ],
+  });
+  provenance.add(road.centerlineProvenance);
+  const roadWidthProvenance = provenance.add(firstSample.widthProvenance);
+  const firstMeasuredSidewalk = runSamples.flatMap((sample) => [sample.sidewalk.left, sample.sidewalk.right]).find((side) => side?.widthProvenance?.confidence === "measured" && side.widthProvenance.level === "high");
+  const sidewalkWidthProvenance = provenance.add(firstMeasuredSidewalk?.widthProvenance ?? firstSample.widthProvenance);
+  const interpolationProvenance = provenance.add({
+    confidence: "derived",
+    level: "high",
+    method: "piecewise-linear-interpolation-of-adjacent-measured-high-authoritative-polygon-stations",
+    sourceRefs: firstSample.widthProvenance.sourceRefs,
+    assumptions: [
+      "Crossing-feature and endpoint stations interpolate only within the admitted contiguous non-intersection run; evidence stations themselves are not moved or smoothed.",
+      "Assembly endpoint cross-sections reuse the nearest interior midblock cross-section for widths so intersection-influenced transects outside the admitted interval do not enter construction.",
+    ],
+  });
+  const solverProvenance = provenance.add({
+    confidence: "authored",
+    level: "medium",
+    method: "curb-aligned-solver-constraint-v1",
+    sourceRefs: [],
+    assumptions: [
+      "Raw sidewalk centerline and edge offsets are not positionally validated and therefore do not move the constructed curb line.",
+      "The detailed sidewalk near edge is solved flush outside the authored curb top rather than copied from conflicting raw offsets.",
+    ],
+  });
+  const sidewalkPositionProvenance = provenance.add({
+    confidence: "derived",
+    level: "medium",
+    method: "sidewalk-near-edge-offset-derived-from-unvalidated-polygon-centerline-and-width",
+    sourceRefs: firstMeasuredSidewalk?.widthProvenance?.sourceRefs ?? [],
+    assumptions: ["This diagnostic exposes overlap/gap conflict in the evidence pack; it is not a construction position."],
+  });
+
+  const crossingEvidence = pack.crossings
+    .filter((crossing) => crossing.carriagewayObservation?.roadWayKey === road.osmWayKey)
+    .filter((crossing) => {
+      const chainage = crossing.carriagewayObservation?.roadChainageMeters;
+      return chainage !== undefined && chainage > interval.start && chainage < interval.end;
+    })
+    .sort((a, b) => (a.carriagewayObservation?.roadChainageMeters ?? 0) - (b.carriagewayObservation?.roadChainageMeters ?? 0));
+  const fallbackWidthProvenance = provenance.add({
+    confidence: "derived",
+    level: "low",
+    method: "osm-pedestrian-default-width",
+    sourceRefs: crossingEvidence.map((crossing) => `OPENSTREETMAP_OVERPASS_API#way/${crossing.crossingWayKey.slice(1)}`),
+    assumptions: ["The 2.0m crossing width is legacy styling fallback only and never constrains physical pavement or collision geometry."],
+  });
+
+  const polygonSamples = samples.filter(measuredHighPolygonSample);
+  const nearestInterior = (chainage: number): RawCrossSection => {
+    const sample = chainage <= firstSample.chainageMeters ? firstSample : lastSample;
+    return interpolateCrossSection(runSamples, sample.chainageMeters);
+  };
+  const endpointRaw = (chainage: number): RawCrossSection => {
+    const raw = interpolateCrossSection(polygonSamples, chainage);
+    return copyInteriorCrossSection(raw, nearestInterior(chainage));
+  };
+  const chainages = new Map<number, { kind: CirculationStation["stationKind"]; direct: boolean; raw: RawCrossSection }>();
+  chainages.set(roundMillimeters(interval.start), { kind: "assembly-endpoint", direct: false, raw: endpointRaw(interval.start) });
+  for (const sample of runSamples) chainages.set(roundMillimeters(sample.chainageMeters), { kind: "evidence", direct: true, raw: interpolateCrossSection(runSamples, sample.chainageMeters) });
+  for (const crossing of crossingEvidence) {
+    const chainage = roundMillimeters(crossing.carriagewayObservation!.roadChainageMeters);
+    if (!chainages.has(chainage)) chainages.set(chainage, { kind: "crossing-feature", direct: false, raw: interpolateCrossSection(runSamples, chainage) });
+  }
+  chainages.set(roundMillimeters(interval.end), { kind: "assembly-endpoint", direct: false, raw: endpointRaw(interval.end) });
+  const measuredSide = (sample: CarriagewaySample, side: "left" | "right"): boolean => {
+    const evidence = sample.sidewalk[side];
+    return evidence?.widthMeters !== undefined && evidence.widthProvenance?.confidence === "measured" && evidence.widthProvenance.level === "high";
+  };
+  const sideAdmissionFor = (chainage: number, kind: CirculationStation["stationKind"]): { left: boolean; right: boolean } => {
+    if (kind === "assembly-endpoint") {
+      const sample = chainage <= firstSample.chainageMeters ? firstSample : lastSample;
+      return { left: measuredSide(sample, "left"), right: measuredSide(sample, "right") };
+    }
+    if (kind === "evidence") {
+      const sample = runSamples.find((candidate) => roundMillimeters(candidate.chainageMeters) === roundMillimeters(chainage)) ?? firstSample;
+      return { left: measuredSide(sample, "left"), right: measuredSide(sample, "right") };
+    }
+    const [before, after] = bracketingSamples(runSamples, chainage);
+    return {
+      left: measuredSide(before, "left") && measuredSide(after, "left"),
+      right: measuredSide(before, "right") && measuredSide(after, "right"),
+    };
+  };
+  const stations = [...chainages.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([chainage, spec]) => compileStationV2(spec.raw, chainage, spec.kind, spec.direct, {
+      roadWidth: roadWidthProvenance,
+      sidewalkWidth: sidewalkWidthProvenance,
+      interpolation: interpolationProvenance,
+      solver: solverProvenance,
+      sidewalkPosition: sidewalkPositionProvenance,
+    }, sideAdmissionFor(chainage, spec.kind)));
+
+  const kerbNodes = new Map(pack.kerbNodes.map((kerb) => [kerb.osmNodeKey, kerb]));
+  const compiledCrossings = crossingEvidence.map((crossing) => compileCrossing(crossing, kerbNodes, runSamples, provenance, fallbackWidthProvenance, road.osmWayKey));
+  const leftConstructed = stations.some((station) => station.sides.left?.sidewalk?.widthMeters !== undefined);
+  const rightConstructed = stations.some((station) => station.sides.right?.sidewalk?.widthMeters !== undefined);
+  const insufficientReasons: CirculationInsufficientReason[] = [
+    "carriageway-checkpoint-fail",
+    "sidewalk-checkpoint-insufficient-evidence",
+    "curb-checkpoint-fail",
+    "vertical-profile-unmeasured",
+    "corner-radius-unmeasured",
+    "sidewalk-position-unvalidated",
+    ...(leftConstructed ? [] : ["insufficient-left-sidewalk-width" as const]),
+    ...(rightConstructed ? [] : ["insufficient-right-sidewalk-width" as const]),
+  ];
+  const id = `circ/${road.osmWayKey}/${formatChainageId(interval.start)}-${formatChainageId(interval.end)}`;
+  return {
+    id,
+    roadLineId: road.osmWayKey,
+    chainageStartMeters: interval.start,
+    chainageEndMeters: interval.end,
+    direction: "osm-way",
+    status: "constructible",
+    insufficientReasons,
+    admission: {
+      sourceLineId: road.osmWayKey,
+      evidenceStatus: "measured-high-authoritative-polygon",
+      selectionRule: "contiguous-non-intersection-midblock-run-v1",
+      sampleKeys: runSamples.map((sample) => sample.sampleKey),
+      minimumRunLengthMeters: CIRCULATION_PHASE_A_MIN_RUN_LENGTH_METERS,
+      endpointPaddingMeters: CIRCULATION_PHASE_A_ENDPOINT_PADDING_METERS,
+    },
+    provenance: provenance.entries,
+    stations,
+    crossings: compiledCrossings.map((entry) => entry.crossing),
+    intersectionReturns: [],
+    replacement: {
+      road: { lineId: road.osmWayKey, chainageStartMeters: interval.start, chainageEndMeters: interval.end },
+      crossings: compiledCrossings.map((entry) => ({ lineId: entry.crossing.lineId, mode: "full-line" })),
+      sidewalks: [],
+    },
+    diagnostics: {
+      crossingWidthChecks: compiledCrossings.map((entry) => entry.diagnostic),
+      sidewalkOverlapOrGapDiagnostics: [
+        ...(leftConstructed ? [] : ["Detailed left sidewalk construction is omitted in this assembly because continuous measured/high polygon width evidence is unavailable."]),
+        ...(rightConstructed ? [] : ["Detailed right sidewalk construction is omitted in this assembly because continuous measured/high polygon width evidence is unavailable."]),
+        "Sidewalk raw centerline/edge offsets are diagnostic-only because they are not positionally validated; construction uses the explicit curb-aligned solver constraint.",
+      ],
+    },
+  };
+}
+
+export function compileCirculationEvidenceV2(
+  pack: CirculationEvidencePack,
+  validationReport: CirculationValidationReportArtifact,
+  hashes: { evidencePackSha256: string; validationReportSha256: string },
+): WorldCirculation {
+  const evidenceErrors = validateCirculationEvidencePack(pack);
+  if (evidenceErrors.length) throw new Error(`pinned circulation evidence failed validation: ${evidenceErrors.join("; ")}`);
+  if (hashes.evidencePackSha256 !== CIRCULATION_EVIDENCE_SHA256 || hashes.validationReportSha256 !== CIRCULATION_VALIDATION_REPORT_SHA256) {
+    throw new Error("circulation evidence artifacts do not match the pinned CIRC-SC SHA-256 contract");
+  }
+  const assemblies: CirculationAssembly[] = [];
+  const rejectedCorridors: WorldCirculation["rejectedCorridors"] = [];
+  let templateProvenance = 0;
+  for (const roadLineId of CIRCULATION_PHASE_A_SOURCE_WAY_ALLOWLIST) {
+    const road = pack.roads.find((candidate) => candidate.osmWayKey === roadLineId);
+    if (!road) throw new Error(`${roadLineId} is missing from the pinned circulation evidence pack`);
+    const samples = [...road.samples].sort((a, b) => a.chainageMeters - b.chainageMeters);
+    if (samples.length === 0) continue;
+    for (const group of groupPhaseASamples(samples)) {
+      const interval = phaseAIntervalForGroup(samples, road.lengthMeters, group);
+      if (!(interval.end > interval.start)) continue;
+      if (group.reason === undefined && interval.end - interval.start >= CIRCULATION_PHASE_A_MIN_RUN_LENGTH_METERS) {
+        const assembly = compilePhaseAAssembly(pack, road, samples, group, interval);
+        templateProvenance = assembly.provenance.findIndex((entry) => entry.method === "circ-sc-authored-curb-gutter-construction-template-v1");
+        assemblies.push(assembly);
+      } else {
+        const reason = group.reason ?? "noncontinuous-evidence";
+        const groupSamples = samples.slice(group.startIndex, group.endIndex + 1);
+        rejectedCorridors.push({
+          id: `reject/${road.osmWayKey}/${formatChainageId(interval.start)}-${formatChainageId(interval.end)}`,
+          scope: "corridor",
+          reasons: group.reason === undefined ? ["noncontinuous-evidence"] : [reason],
+          detail:
+            group.reason === undefined
+              ? `Contiguous measured/high non-intersection evidence covers only ${roundMeters(interval.end - interval.start, 3)}m, below the ${CIRCULATION_PHASE_A_MIN_RUN_LENGTH_METERS}m Phase A minimum useful run.`
+              : `Evidence samples in this exact interval are excluded by deterministic Phase A admission: ${reason}.`,
+          sourceRefs: [...new Set(groupSamples.flatMap((sample) => sample.widthProvenance.sourceRefs))].sort(),
+          roadLineId: road.osmWayKey,
+          chainageStartMeters: interval.start,
+          chainageEndMeters: interval.end,
+          sampleKeys: groupSamples.map((sample) => sample.sampleKey),
+        });
+      }
+    }
+  }
+  rejectedCorridors.push({
+    id: "central-grounds-network-circ-sc-v2",
+    scope: "network",
+    reasons: ["carriageway-checkpoint-fail", "sidewalk-checkpoint-insufficient-evidence", "curb-checkpoint-fail", "fallback-width-only", "corner-radius-unmeasured", "vertical-profile-unmeasured"],
+    detail: `Network-wide detailed circulation construction remains rejected; Phase A admits only deterministic measured/high non-intersection runs from the closed source-way allowlist. ${(validationReport.circScBlockers ?? []).join(" ")}`.trim(),
+    sourceRefs: pack.source.sourceRefs,
+  });
+
+  const circulation: WorldCirculation = {
+    schemaVersion: CIRCULATION_SCHEMA_VERSION_V2,
+    generatorVersion: CIRCULATION_COMPILER_VERSION_V2,
+    evidencePackId: CIRCULATION_EVIDENCE_PACK_ID,
+    evidencePackSha256: hashes.evidencePackSha256,
+    validationReportSha256: hashes.validationReportSha256,
+    evidenceGeneratedAt: pack.generatedAt,
+    coordinateSystem: "east-up-south-local-meters",
+    templates: [
+      {
+        id: "curb-gutter-authored-v1",
+        provenanceRef: templateProvenance,
+        carriagewayEdgeReference: "curb-face",
+        gutterWidthMeters: 0.45,
+        gutterDepressionMeters: 0.03,
+        curbRevealMeters: 0.15,
+        curbTopWidthMeters: 0.15,
+        rampWidthMeters: 1.5,
+        rampRunMeters: 1.2,
+        tactileStripDepthMeters: 0.6,
+        legacyBlendLengthMeters: 3,
+      },
+    ],
+    assemblies,
+    rejectedCorridors,
+  };
+  const errors = validateWorldCirculation(circulation);
+  if (errors.length) throw new Error(`compiled schema v2 circulation payload failed validation: ${errors.join("; ")}`);
+  return circulation;
+}
+
+export async function compilePinnedCirculationV2(rootDirectory = process.cwd()): Promise<WorldCirculation> {
+  const pinned = await loadPinnedCirculationEvidence(rootDirectory);
+  return compileCirculationEvidenceV2(pinned.pack, pinned.validationReport, {
+    evidencePackSha256: pinned.evidencePackSha256,
+    validationReportSha256: pinned.validationReportSha256,
+  });
 }
 
 export async function loadPinnedCirculationEvidence(rootDirectory = process.cwd()): Promise<PinnedCirculationEvidence> {

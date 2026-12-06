@@ -275,6 +275,7 @@ export interface WorldTerrain extends WorldHeightGrid {
 }
 
 export const CIRCULATION_SCHEMA_VERSION = 1;
+export const CIRCULATION_SCHEMA_VERSION_V2 = 2;
 
 export type CirculationConfidence = "measured" | "derived" | "authored";
 export type CirculationLevel = "high" | "medium" | "low";
@@ -311,12 +312,19 @@ export type CirculationInsufficientReason =
   | "sidewalk-checkpoint-insufficient-evidence"
   | "curb-checkpoint-fail"
   | "fallback-width-only"
+  | "insufficient-carriageway-width"
+  | "insufficient-left-sidewalk-width"
+  | "insufficient-right-sidewalk-width"
   | "intersection-context"
   | "noncontinuous-evidence"
   | "conflicting-or-overlapping-evidence"
   | "vertical-profile-unmeasured"
   | "corner-radius-unmeasured"
-  | "sidewalk-position-unvalidated";
+  | "insufficient-corner-radius"
+  | "insufficient-vertical-profile"
+  | "sidewalk-position-unvalidated"
+  | "unsupported-structure"
+  | "layer-without-structure";
 
 export interface CirculationConstructionTemplate {
   id: "curb-gutter-authored-v1";
@@ -414,6 +422,15 @@ export interface CirculationIntersectionReturn {
   provenanceRef: number;
 }
 
+export interface CirculationAssemblyAdmission {
+  sourceLineId: string;
+  evidenceStatus: "measured-high-authoritative-polygon";
+  selectionRule: "contiguous-non-intersection-midblock-run-v1";
+  sampleKeys: string[];
+  minimumRunLengthMeters: number;
+  endpointPaddingMeters: number;
+}
+
 export interface CirculationAssembly {
   id: string;
   roadLineId: string;
@@ -422,6 +439,7 @@ export interface CirculationAssembly {
   direction: "osm-way";
   status: "constructible" | "insufficient-evidence";
   insufficientReasons?: CirculationInsufficientReason[];
+  admission?: CirculationAssemblyAdmission;
   provenance: CirculationProvenanceEntry[];
   stations: CirculationStation[];
   crossings: CirculationCrossing[];
@@ -449,11 +467,15 @@ export interface CirculationRejectedCorridor {
   reasons: CirculationInsufficientReason[];
   detail: string;
   sourceRefs: string[];
+  roadLineId?: string;
+  chainageStartMeters?: number;
+  chainageEndMeters?: number;
+  sampleKeys?: string[];
 }
 
 export interface WorldCirculation {
-  schemaVersion: typeof CIRCULATION_SCHEMA_VERSION;
-  generatorVersion: "circ-sc-compiler-v1";
+  schemaVersion: typeof CIRCULATION_SCHEMA_VERSION | typeof CIRCULATION_SCHEMA_VERSION_V2;
+  generatorVersion: "circ-sc-compiler-v1" | "circ-sc-compiler-v2";
   evidencePackId: "central-grounds-circulation-evidence-v1";
   evidencePackSha256: string;
   validationReportSha256: string;

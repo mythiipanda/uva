@@ -6,9 +6,22 @@ import type {
   CirculationStation,
   WorldCirculation,
 } from "../../src/types/world";
-import { CIRCULATION_SCHEMA_VERSION } from "../../src/types/world";
+import { CIRCULATION_SCHEMA_VERSION, CIRCULATION_SCHEMA_VERSION_V2 } from "../../src/types/world";
 
 export const CIRCULATION_COMPILER_VERSION = "circ-sc-compiler-v1";
+export const CIRCULATION_COMPILER_VERSION_V2 = "circ-sc-compiler-v2";
+export const CIRCULATION_PHASE_A_SOURCE_WAY_ALLOWLIST = [
+  "w19779492",
+  "w656867826",
+  "w656867827",
+  "w135994164",
+  "w259324940",
+  "w339389078",
+] as const;
+export const CIRCULATION_PHASE_A_MAX_SOURCE_WAYS = 7;
+export const CIRCULATION_PHASE_A_MIN_RUN_LENGTH_METERS = 35;
+export const CIRCULATION_PHASE_A_ENDPOINT_PADDING_METERS = 5;
+export const CIRCULATION_PHASE_A_PAYLOAD_BUDGET_BYTES = 256 * 1024;
 export const CIRCULATION_EVIDENCE_PACK_ID = "central-grounds-circulation-evidence-v1";
 export const CIRCULATION_EVIDENCE_SHA256 = "f950d30da12a1bd4cf78eded9689dcad7690889598c692374f3f14a8d4511d6b";
 export const CIRCULATION_VALIDATION_REPORT_SHA256 = "264d259bee3a535c60643a78097d04b874d64fc46f24d3b4634e63d640ca3e63";
@@ -215,8 +228,11 @@ function validateAssembly(assembly: CirculationAssembly, circulation: WorldCircu
 
 export function validateWorldCirculation(circulation: WorldCirculation, options: { requireFirstSlice?: boolean } = {}): string[] {
   const errors: string[] = [];
-  if (circulation.schemaVersion !== CIRCULATION_SCHEMA_VERSION) errors.push(`circulation schemaVersion must be ${CIRCULATION_SCHEMA_VERSION}`);
-  if (circulation.generatorVersion !== CIRCULATION_COMPILER_VERSION) errors.push(`circulation generatorVersion must be ${CIRCULATION_COMPILER_VERSION}`);
+  const isV1 = circulation.schemaVersion === CIRCULATION_SCHEMA_VERSION;
+  const isV2 = circulation.schemaVersion === CIRCULATION_SCHEMA_VERSION_V2;
+  if (!isV1 && !isV2) errors.push(`circulation schemaVersion must be ${CIRCULATION_SCHEMA_VERSION} or ${CIRCULATION_SCHEMA_VERSION_V2}`);
+  const expectedGenerator = isV2 ? CIRCULATION_COMPILER_VERSION_V2 : CIRCULATION_COMPILER_VERSION;
+  if (circulation.generatorVersion !== expectedGenerator) errors.push(`circulation generatorVersion must be ${expectedGenerator}`);
   if (circulation.evidencePackId !== CIRCULATION_EVIDENCE_PACK_ID) errors.push(`circulation evidencePackId must be ${CIRCULATION_EVIDENCE_PACK_ID}`);
   if (!SHA256_PATTERN.test(circulation.evidencePackSha256)) errors.push("circulation evidence pack hash is not lowercase SHA-256");
   if (!SHA256_PATTERN.test(circulation.validationReportSha256)) errors.push("circulation validation report hash is not lowercase SHA-256");
@@ -244,8 +260,59 @@ export function validateWorldCirculation(circulation: WorldCirculation, options:
 
   for (const assembly of circulation.assemblies) validateAssembly(assembly, circulation, errors);
 
+  if (isV2) {
+    const allowlist = new Set<string>(CIRCULATION_PHASE_A_SOURCE_WAY_ALLOWLIST);
+    const sourceIds = new Set<string>();
+    if (circulation.assemblies.length > CIRCULATION_PHASE_A_MAX_SOURCE_WAYS) {
+      errors.push(`schema v2 must not admit more than ${CIRCULATION_PHASE_A_MAX_SOURCE_WAYS} assemblies`);
+    }
+    for (const assembly of circulation.assemblies) {
+      sourceIds.add(assembly.roadLineId);
+      if (!allowlist.has(assembly.roadLineId)) errors.push(`${assembly.id} uses non-allowlisted source way ${assembly.roadLineId}`);
+      const admission = assembly.admission;
+      if (!admission) {
+        errors.push(`${assembly.id} is missing schema v2 admission metadata`);
+      } else {
+        if (admission.sourceLineId !== assembly.roadLineId) errors.push(`${assembly.id} admission sourceLineId does not match roadLineId`);
+        if (admission.evidenceStatus !== "measured-high-authoritative-polygon") errors.push(`${assembly.id} has unsupported admission evidence status`);
+        if (admission.selectionRule !== "contiguous-non-intersection-midblock-run-v1") errors.push(`${assembly.id} has unsupported admission selection rule`);
+        if (admission.sampleKeys.length === 0) errors.push(`${assembly.id} admission has no evidence sample keys`);
+        if (admission.minimumRunLengthMeters !== CIRCULATION_PHASE_A_MIN_RUN_LENGTH_METERS) errors.push(`${assembly.id} admission minimum run length mismatch`);
+        if (admission.endpointPaddingMeters !== CIRCULATION_PHASE_A_ENDPOINT_PADDING_METERS) errors.push(`${assembly.id} admission endpoint padding mismatch`);
+      }
+      if (!(assembly.chainageEndMeters - assembly.chainageStartMeters >= CIRCULATION_PHASE_A_MIN_RUN_LENGTH_METERS)) {
+        errors.push(`${assembly.id} is shorter than the Phase A minimum useful run`);
+      }
+      for (const station of assembly.stations) {
+        for (const quantity of [station.carriageway.leftEdgeOffsetMeters, station.carriageway.rightEdgeOffsetMeters, station.carriageway.widthMeters]) {
+          const entry = quantity.provenanceRef === undefined ? undefined : assembly.provenance[quantity.provenanceRef];
+          if (quantity.use === "geometry" && entry?.level === "low") errors.push(`${assembly.id} station ${station.chainageMeters} uses low-confidence fallback width`);
+        }
+      }
+    }
+    if (sourceIds.size > CIRCULATION_PHASE_A_MAX_SOURCE_WAYS) errors.push(`schema v2 uses more than ${CIRCULATION_PHASE_A_MAX_SOURCE_WAYS} source ways`);
+    const byRoad = new Map<string, CirculationAssembly[]>();
+    for (const assembly of circulation.assemblies) byRoad.set(assembly.roadLineId, [...(byRoad.get(assembly.roadLineId) ?? []), assembly]);
+    for (const assemblies of byRoad.values()) {
+      assemblies.sort((a, b) => a.chainageStartMeters - b.chainageStartMeters);
+      for (let index = 1; index < assemblies.length; index += 1) {
+        if (assemblies[index]!.chainageStartMeters < assemblies[index - 1]!.chainageEndMeters) errors.push(`${assemblies[index]!.id} overlaps a prior admitted interval`);
+      }
+    }
+    for (const corridor of circulation.rejectedCorridors) {
+      if (corridor.scope !== "corridor") continue;
+      if (!corridor.roadLineId || corridor.chainageStartMeters === undefined || corridor.chainageEndMeters === undefined) {
+        errors.push(`${corridor.id} corridor rejection is missing its exact road interval`);
+      }
+      if (!(corridor.chainageEndMeters! > corridor.chainageStartMeters!)) errors.push(`${corridor.id} corridor rejection has an invalid interval`);
+      if (corridor.reasons.length === 0) errors.push(`${corridor.id} corridor rejection has no reason`);
+    }
+  }
+
   if (options.requireFirstSlice) {
-    if (circulation.assemblies.length !== 1) {
+    if (!isV1) {
+      errors.push("requireFirstSlice legacy validation applies only to circulation schema v1");
+    } else if (circulation.assemblies.length !== 1) {
       errors.push(`production circulation payload must contain exactly one assembly, got ${circulation.assemblies.length}`);
     } else {
       const assembly = circulation.assemblies[0]!;
