@@ -48,6 +48,21 @@ export type EngineFactory = (
   emit: (event: GameEvent) => void,
 ) => EngineRuntime;
 
+export const UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM = "uvaProofHideLocalAvatar";
+
+export function proofEmbedOptionsFromSearch(search: string): { proofHideLocalAvatar?: boolean } {
+  const raw = new URLSearchParams(search).get(UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM);
+  if (raw === null) return {};
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "" || normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on") {
+    return { proofHideLocalAvatar: true };
+  }
+  if (normalized === "0" || normalized === "false" || normalized === "no" || normalized === "off") {
+    return { proofHideLocalAvatar: false };
+  }
+  return {};
+}
+
 /**
  * What parent code wires: the interface's command surface plus on-demand
  * snapshots. `send` is a no-op for commands the mounted engine cannot take.
@@ -93,7 +108,8 @@ export const defaultEngineFactory: EngineFactory = (container, emit) => {
   const mount = import("@/game/core/GameEngine")
     .then(({ GameEngine }) => {
       if (disposed) return;
-      const engine = new GameEngine(container, emit, { virtualJoystick: false });
+      const proofOptions = proofEmbedOptionsFromSearch(typeof window === "undefined" ? "" : window.location.search);
+      const engine = new GameEngine(container, emit, { virtualJoystick: false, ...proofOptions });
       runtime = {
         start: () => engine.start(),
         dispose: () => engine.dispose(),

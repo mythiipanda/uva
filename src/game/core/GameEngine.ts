@@ -46,6 +46,7 @@ export interface GameEngineOptions {
   /** Built-in DOM joystick for bare engine embeds. React shells should disable
    * this when they provide their own touch controls. Default true. */
   virtualJoystick?: boolean;
+  proofHideLocalAvatar?: boolean;
 }
 
 const UVA_BLUE = 0x232d4b;
@@ -203,6 +204,7 @@ export class GameEngine {
       },
     });
     this.avatar = createAvatar(this.customization);
+    this.avatar.setProofHidden(this.engineOptions.proofHideLocalAvatar === true);
     // The sun shadow map is baked on demand; movers keep out of it and use blob shadows.
     this.avatar.group.traverse((object) => {
       if (object instanceof THREE.Mesh) object.castShadow = false;
@@ -421,6 +423,7 @@ export class GameEngine {
     if (this.scene && this.avatar) {
       const next = createAvatar(merged);
       next.setFirstPerson(this.settings.firstPerson);
+      next.setProofHidden(this.engineOptions.proofHideLocalAvatar === true);
       next.group.traverse((object) => {
         if (object instanceof THREE.Mesh) object.castShadow = false;
       });
@@ -534,6 +537,10 @@ export class GameEngine {
         getPlayer: () => { x: number; y: number; z: number; yaw: number } | null;
         getNavigationStatus: () => { ready: boolean };
         getNavigationTeleportOutcomes: () => NavigationTeleportResult[];
+        getProofCaptureState: () => {
+          proofHideLocalAvatar: boolean;
+          localAvatarGroupVisible: boolean | null;
+        };
       };
     };
     target.__UVA_PERF__ = {
@@ -562,6 +569,10 @@ export class GameEngine {
       },
       getNavigationStatus: () => ({ ready: Boolean(this.systems && this.controller) }),
       getNavigationTeleportOutcomes: () => this.navigationTeleportOutcomes.map((outcome) => ({ ...outcome })),
+      getProofCaptureState: () => ({
+        proofHideLocalAvatar: this.engineOptions.proofHideLocalAvatar === true,
+        localAvatarGroupVisible: this.avatar?.group.visible ?? null,
+      }),
     };
   }
 

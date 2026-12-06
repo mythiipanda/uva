@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GameEvent, GameSnapshot } from "../src/types/game";
 
 interface FakeEngine {
@@ -73,6 +73,10 @@ async function waitForEngine(marker: { before: number }): Promise<FakeEngine> {
 }
 
 describe("defaultEngineFactory lazy engine mount", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("serves a placeholder snapshot while the engine chunk loads", () => {
     const runtime = defaultEngineFactory(container, emit);
     const snapshot = runtime.snapshot();
@@ -117,5 +121,23 @@ describe("defaultEngineFactory lazy engine mount", () => {
     runtime.dispose();
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(instances.list.length).toBe(marker.before);
+  });
+
+  it("passes the explicit proof avatar query parameter into the mounted engine", async () => {
+    vi.stubGlobal("window", { location: { search: "?uvaProofHideLocalAvatar=1" } });
+    const marker = nextEngine();
+    const runtime = defaultEngineFactory(container, emit);
+    const engine = await waitForEngine(marker);
+    expect(engine.options).toEqual({ virtualJoystick: false, proofHideLocalAvatar: true });
+    runtime.dispose();
+  });
+
+  it("leaves proof avatar hiding absent in normal mode", async () => {
+    vi.stubGlobal("window", { location: { search: "" } });
+    const marker = nextEngine();
+    const runtime = defaultEngineFactory(container, emit);
+    const engine = await waitForEngine(marker);
+    expect(engine.options).toEqual({ virtualJoystick: false });
+    runtime.dispose();
   });
 });

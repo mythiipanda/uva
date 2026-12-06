@@ -26,6 +26,7 @@ export interface AvatarHandle {
   readonly group: THREE.Group;
   update(dt: number, transform: PlayerTransform, facingYaw?: number, locomotion?: AvatarLocomotion): void;
   setFirstPerson(firstPerson: boolean): void;
+  setProofHidden(hidden: boolean): void;
   dispose(): void;
 }
 
@@ -334,6 +335,10 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
     setFirstPerson(value: boolean): void {
       firstPerson = value;
       head.visible = !value;
+    },
+
+    setProofHidden(hidden: boolean): void {
+      group.visible = !hidden;
     },
 
     dispose(): void {
