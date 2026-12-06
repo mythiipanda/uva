@@ -8,11 +8,16 @@ import { once } from "node:events";
 interface FrameSummary {
   samples: number;
   medianFps: number;
+  p50FrameMs: number;
   medianFrameMs: number;
+  p90FrameMs: number;
   p95FrameMs: number;
+  p99FrameMs: number;
   meanFrameMs: number;
   minFrameMs: number;
   maxFrameMs: number;
+  framesOver33ms: number;
+  framesOver50ms: number;
 }
 
 interface ProbeFrameSummary extends FrameSummary {
@@ -146,6 +151,7 @@ interface QualityTransition {
   atMs: number;
   before: QualityTransitionKey;
   after: QualityTransitionKey;
+  direction: "upgrade" | "downgrade" | "neutral";
 }
 
 interface MovementQualitySummary extends ProbeQualitySummary {
@@ -169,22 +175,39 @@ interface ShadowLatticeSummary {
   qualityTransitionCount: number;
 }
 
+interface MovementInputSummary {
+  method: string;
+  keys: string[];
+  error: string | null;
+}
+
+interface TraversalExecutionSummary {
+  method: string;
+  updateCadenceMs: number;
+  commandedDistanceMeters: number;
+  teleportCount: number;
+  failedTeleportCount: number;
+  error: string | null;
+}
+
 interface MovementMeasurement {
   id: string;
   label: string;
-  kind: string;
+  kind: "input-sprint" | "kinematic-traversal";
+  method: string;
+  keysOrPath: unknown;
+  evidenceLabel: string;
   viewpoint: Viewpoint;
   camera: CameraProbeResult;
-  input: {
-    method: string;
-    keys: string[];
-    error: string | null;
-  };
+  input: MovementInputSummary | null;
+  traversal: TraversalExecutionSummary | null;
   movementMs: number;
   postWarmup: boolean;
   frame: ProbeFrameSummary;
   displacementMeters: number;
   displacement3DMeters: number;
+  pathLengthMeters: number | null;
+  pathCompletionRatio: number | null;
   player: {
     before: PlayerPosition | null;
     after: PlayerPosition | null;
@@ -342,7 +365,8 @@ interface PerfMeasurement {
   world: WorldSummary;
   probes: ProbeMeasurement[];
   probeCount: number;
-  movement: MovementMeasurement;
+  movements: MovementMeasurement[];
+  movementCount: number;
   phases: unknown[];
   environment: { enterGrounds: EnterGroundsEvidence };
 }
@@ -360,6 +384,7 @@ interface HarnessOptions {
   headless: boolean;
   gpuBackend: GpuBackend;
   baselinePath: string;
+  runOutputPath: string | null;
   failOnRegression: boolean;
 }
 
@@ -377,14 +402,15 @@ function usage(): string {
     "  --attach=<url>                  Attach to an already running local app instead of building and starting preview.",
     "  --skip-build                    Start vite preview without rebuilding first.",
     "  --port=<port>                   Preview port, default 4173.",
-    "  --warmup-ms=<ms>                Scene warmup duration, default 2500.",
-    "  --sample-ms=<ms>                Frame sampling duration per viewpoint, default 1800.",
-    "  --settle-ms=<ms>                Settle duration after each viewpoint, default 350.",
-    "  --movement-ms=<ms>              Moving-camera frame sampling duration, default 6000.",
+    "  --warmup-ms=<ms>                Scene warmup duration, default 4000.",
+    "  --sample-ms=<ms>                Frame sampling duration per viewpoint, default 4000.",
+    "  --settle-ms=<ms>                Settle duration after each viewpoint, default 1000.",
+    "  --movement-ms=<ms>              Moving-camera frame sampling duration, default 9000.",
     "  --quality=<auto|high>           Quality preference seeded before app boot, default auto.",
     "  --headless=<boolean>            Launch Chromium headless, default true.",
     "  --gpu-backend=<default|d3d11>   Chromium GPU backend preference, default default.",
     "  --baseline=<path>               Baseline report path, default .artifacts/perf/baseline.json.",
+    "  --run-output=<path>             Copy the canonical raw JSON report byte-for-byte after validation.",
     "  --fail-on-regression            Exit nonzero when compare mode reports a significant regression.",
     "Environment:",
     "  UVA_PERF_MACHINE_LABEL            Optional non-sensitive machine label recorded in provenance.",
@@ -413,14 +439,15 @@ function parseArgs(argv: string[]): HarnessOptions {
     attach: null,
     skipBuild: false,
     port: 4173,
-    warmupMs: 2500,
-    sampleMs: 1800,
-    settleMs: 350,
-    movementMs: 6000,
+    warmupMs: 4000,
+    sampleMs: 4000,
+    settleMs: 1000,
+    movementMs: 9000,
     quality: "auto",
     headless: true,
     gpuBackend: "default",
     baselinePath: path.join(process.cwd(), ".artifacts", "perf", "baseline.json"),
+    runOutputPath: null,
     failOnRegression: false,
   };
 
@@ -464,6 +491,7 @@ function parseArgs(argv: string[]): HarnessOptions {
       if (value !== "default" && value !== "d3d11") throw new Error(`gpu-backend must be default or d3d11, got ${value}`);
       options.gpuBackend = value;
     } else if (name === "baseline") options.baselinePath = path.resolve(process.cwd(), value);
+    else if (name === "run-output") options.runOutputPath = path.resolve(process.cwd(), value);
     else throw new Error(`Unknown option --${name}\n${usage()}`);
   }
 
@@ -572,11 +600,16 @@ function parseFrame(value: unknown, pathName: string): FrameSummary {
   return {
     samples: integerField(record, "samples", pathName),
     medianFps: numberField(record, "medianFps", pathName),
+    p50FrameMs: numberField(record, "p50FrameMs", pathName),
     medianFrameMs: numberField(record, "medianFrameMs", pathName),
+    p90FrameMs: numberField(record, "p90FrameMs", pathName),
     p95FrameMs: numberField(record, "p95FrameMs", pathName),
+    p99FrameMs: numberField(record, "p99FrameMs", pathName),
     meanFrameMs: numberField(record, "meanFrameMs", pathName),
     minFrameMs: numberField(record, "minFrameMs", pathName),
     maxFrameMs: numberField(record, "maxFrameMs", pathName),
+    framesOver33ms: integerField(record, "framesOver33ms", pathName),
+    framesOver50ms: integerField(record, "framesOver50ms", pathName),
   };
 }
 
@@ -914,7 +947,15 @@ function parseQualityTransition(value: unknown, pathName: string): QualityTransi
     atMs: numberField(record, "atMs", pathName),
     before: parseQualityTransitionKey(record.before, `${pathName}.before`),
     after: parseQualityTransitionKey(record.after, `${pathName}.after`),
+    direction: parseQualityTransitionDirection(record.direction, pathName),
   };
+}
+
+function parseQualityTransitionDirection(value: unknown, pathName: string): "upgrade" | "downgrade" | "neutral" {
+  if (value !== "upgrade" && value !== "downgrade" && value !== "neutral") {
+    throw new Error(`browser probe report invalid transition direction ${pathName}.direction`);
+  }
+  return value;
 }
 
 function parseMovementQuality(value: unknown, pathName: string): MovementQualitySummary {
@@ -974,27 +1015,59 @@ function parseProbe(value: unknown, index: number): ProbeMeasurement {
   };
 }
 
-function parseMovement(value: unknown): MovementMeasurement {
-  const pathName = "movement";
+function parseMovementInput(value: unknown, pathName: string): MovementInputSummary | null {
+  if (value === null) return null;
   const record = recordField(value, pathName);
-  const input = recordField(record.input, `${pathName}.input`);
+  return {
+    method: stringField(record, "method", pathName),
+    keys: stringArrayField(record, "keys", pathName),
+    error: nullableStringField(record, "error", pathName),
+  };
+}
+
+function parseTraversalExecution(value: unknown, pathName: string): TraversalExecutionSummary | null {
+  if (value === null) return null;
+  const record = recordField(value, pathName);
+  return {
+    method: stringField(record, "method", pathName),
+    updateCadenceMs: numberField(record, "updateCadenceMs", pathName),
+    commandedDistanceMeters: numberField(record, "commandedDistanceMeters", pathName),
+    teleportCount: integerField(record, "teleportCount", pathName),
+    failedTeleportCount: integerField(record, "failedTeleportCount", pathName),
+    error: nullableStringField(record, "error", pathName),
+  };
+}
+
+function movementKind(value: unknown, pathName: string): "input-sprint" | "kinematic-traversal" {
+  if (value !== "input-sprint" && value !== "kinematic-traversal") {
+    throw new Error(`browser probe report invalid movement kind ${pathName}.kind`);
+  }
+  return value;
+}
+
+function parseMovement(value: unknown, index: number): MovementMeasurement {
+  const pathName = `movements[${index}]`;
+  const record = recordField(value, pathName);
   const player = recordField(record.player, `${pathName}.player`);
+  if (!("keysOrPath" in record)) throw new Error(`browser probe report missing ${pathName}.keysOrPath`);
   return {
     id: stringField(record, "id", pathName),
     label: stringField(record, "label", pathName),
-    kind: stringField(record, "kind", pathName),
+    kind: movementKind(record.kind, pathName),
+    method: stringField(record, "method", pathName),
+    keysOrPath: record.keysOrPath,
+    evidenceLabel: stringField(record, "evidenceLabel", pathName),
     viewpoint: parseViewpoint(record.viewpoint, `${pathName}.viewpoint`),
     camera: parseCamera(record.camera, `${pathName}.camera`),
-    input: {
-      method: stringField(input, "method", `${pathName}.input`),
-      keys: stringArrayField(input, "keys", `${pathName}.input`),
-      error: nullableStringField(input, "error", `${pathName}.input`),
-    },
+    input: parseMovementInput(record.input, `${pathName}.input`),
+    traversal: parseTraversalExecution(record.traversal, `${pathName}.traversal`),
     movementMs: numberField(record, "movementMs", pathName),
     postWarmup: booleanField(record, "postWarmup", pathName),
     frame: parseProbeFrame(record.frame, `${pathName}.frame`),
     displacementMeters: numberField(record, "displacementMeters", pathName),
     displacement3DMeters: numberField(record, "displacement3DMeters", pathName),
+    pathLengthMeters: nullableNumberField(record, "pathLengthMeters", pathName),
+    pathCompletionRatio: nullableNumberField(record, "pathCompletionRatio", pathName),
     player: {
       before: parsePlayerPosition(player.before, `${pathName}.player.before`),
       after: parsePlayerPosition(player.after, `${pathName}.player.after`),
@@ -1025,12 +1098,15 @@ function parseQualityRun(value: unknown): QualityRunSummary {
 
 function parseMeasurement(raw: unknown): PerfMeasurement {
   const record = recordField(raw, "browser probe report");
+  if (record.schemaVersion !== 2) throw new Error(`browser probe report schemaVersion must be 2, got ${String(record.schemaVersion)}`);
   if (record.status !== "ok") {
     const error = typeof record.error === "string" ? record.error : "browser probe did not complete";
     throw new Error(error);
   }
   const probesValue = record.probes;
   if (!Array.isArray(probesValue)) throw new Error("browser probe report missing array probes");
+  const movementsValue = record.movements;
+  if (!Array.isArray(movementsValue)) throw new Error("browser probe report missing array movements");
   const phasesValue = record.phases;
   if (!Array.isArray(phasesValue)) throw new Error("browser probe report missing array phases");
   return {
@@ -1049,7 +1125,8 @@ function parseMeasurement(raw: unknown): PerfMeasurement {
     world: parseWorld(record.world),
     probes: probesValue.map((probe, index) => parseProbe(probe, index)),
     probeCount: integerField(record, "probeCount", "browser probe report"),
-    movement: parseMovement(record.movement),
+    movements: movementsValue.map((movement, index) => parseMovement(movement, index)),
+    movementCount: integerField(record, "movementCount", "browser probe report"),
     phases: phasesValue,
     environment: parseEnvironment(record.environment),
   };
@@ -1069,51 +1146,169 @@ function parseEnvironment(value: unknown): { enterGrounds: EnterGroundsEvidence 
   };
 }
 
+const REQUIRED_STATIC_PROBE_IDS = Object.freeze([
+  "rotunda-overview",
+  "lawn-center",
+  "west-grounds",
+  "south-grounds",
+  "vegetation-close",
+  "corner-university-streetwall",
+  "mccormick-dorm-court",
+]);
+
+const REQUIRED_MOVEMENT_IDS = Object.freeze([
+  "moving-lawn-sprint",
+  "traversal-corner-streetwall",
+  "traversal-mccormick-court",
+]);
+
+function renderEvidenceIncomplete(render: RenderSummary): boolean {
+  return !render.available || render.drawCalls === null || render.triangles === null;
+}
+
+function fixedHighStatusValid(result: QualityStatusResult): boolean {
+  return result.available === true &&
+    result.status !== null &&
+    result.status.activeLevel === "high" &&
+    Math.abs(result.status.resolutionScale - 1) <= 0.0005;
+}
+
 function validateMeasurement(measurement: PerfMeasurement): string[] {
   const problems: string[] = [];
+  if (measurement.browser.name !== "chromium") problems.push(`browser must be chromium, got ${measurement.browser.name}`);
   if (measurement.browser.launch.headless !== measurement.browser.headless) problems.push("browser launch headless provenance does not match browser headless state");
   if (!measurement.browser.webgl.available) problems.push("browser WebGL provenance is unavailable");
   if (!measurement.browser.webgl.vendor) problems.push("browser WebGL vendor provenance is missing");
   if (!measurement.browser.webgl.renderer) problems.push("browser WebGL renderer provenance is missing");
   if (!measurement.browser.webgl.version) problems.push("browser WebGL version provenance is missing");
+  if (measurement.viewport.width !== 1280 || measurement.viewport.height !== 720 || measurement.viewport.deviceScaleFactor !== 1) {
+    problems.push("viewport must be exactly 1280x720 with deviceScaleFactor 1");
+  }
   if (!measurement.host.os.platform || !measurement.host.os.release || !measurement.host.os.arch) problems.push("host OS provenance is incomplete");
   if (!measurement.host.cpu.model) problems.push("host CPU model provenance is missing");
   if (measurement.host.cpu.logicalProcessors < 1) problems.push("host logical processor count must be positive");
   if (measurement.host.memory.totalBytes <= 0) problems.push("host total memory must be positive");
-  if (measurement.frame.samples < 20) problems.push(`frame.samples must be at least 20, got ${measurement.frame.samples}`);
-  if (measurement.frame.medianFrameMs <= 0) problems.push("frame.medianFrameMs must be positive");
-  if (measurement.frame.p95FrameMs <= 0) problems.push("frame.p95FrameMs must be positive");
+  if (measurement.frame.samples < 120) problems.push(`aggregate frame.samples must be at least 120, got ${measurement.frame.samples}`);
+  if (measurement.frame.medianFrameMs <= 0 || measurement.frame.p95FrameMs <= 0 || measurement.frame.p99FrameMs <= 0) problems.push("frame percentiles must be positive");
   if (measurement.frame.medianFps <= 0) problems.push("frame.medianFps must be positive");
   if (measurement.startup.startupMs <= 0) problems.push("startup.startupMs must be positive");
   if (measurement.startup.measurementCount !== measurement.startup.samplesMs.length) problems.push("startup.measurementCount does not match samplesMs length");
-  if (measurement.startup.measurementCount < 3) problems.push("startup requires at least three measurements");
+  if (measurement.startup.measurementCount !== 5) problems.push(`startup requires exactly five measurements, got ${measurement.startup.measurementCount}`);
   if (measurement.memory.usedJSHeapSizeBytes <= 0) problems.push("memory.usedJSHeapSizeBytes must be positive");
   if (measurement.network.totalEncodedBytes < 0) problems.push("network.totalEncodedBytes cannot be negative");
-  if (measurement.probes.length === 0) problems.push("at least one viewpoint probe is required");
+  if (measurement.network.failedCount !== 0) problems.push(`network.failedCount must be zero, got ${measurement.network.failedCount}`);
+  if (measurement.console.errorCount !== 0 || measurement.console.consoleErrorCount !== 0 || measurement.console.pageErrorCount !== 0) {
+    problems.push("whole-run console and page error counts must be zero");
+  }
   if (measurement.probeCount !== measurement.probes.length) problems.push("probeCount does not match probes length");
-  measurement.probes.forEach((probe, index) => {
-    if (probe.frame.unsupported) problems.push(`probes[${index}].frame is unsupported in this browser`);
-    if (probe.frame.samples < 10) problems.push(`probes[${index}].frame.samples must be at least 10, got ${probe.frame.samples}`);
-    if (probe.frame.samples !== probe.frame.rawSamples.length) problems.push(`probes[${index}].frame.samples does not match rawSamples length`);
-  });
-  for (const requiredProbeId of ["rotunda-overview", "lawn-center", "west-grounds", "south-grounds", "vegetation-close"]) {
+  if (measurement.movementCount !== measurement.movements.length) problems.push("movementCount does not match movements length");
+  for (const requiredProbeId of REQUIRED_STATIC_PROBE_IDS) {
     if (!measurement.probes.some((probe) => probe.id === requiredProbeId)) problems.push(`missing required static probe ${requiredProbeId}`);
   }
-  if (measurement.movement.frame.unsupported) problems.push("movement.frame is unsupported in this browser");
-  if (measurement.movement.frame.samples < 20) problems.push(`movement.frame.samples must be at least 20, got ${measurement.movement.frame.samples}`);
-  if (measurement.movement.frame.samples !== measurement.movement.frame.rawSamples.length) problems.push("movement.frame.samples does not match rawSamples length");
-  if (measurement.movement.input.error !== null) problems.push(`movement keyboard input failed: ${measurement.movement.input.error}`);
-  if (measurement.movement.quality.series.length < 2) problems.push("movement.quality.series requires at least two samples");
+  for (const requiredMovementId of REQUIRED_MOVEMENT_IDS) {
+    if (!measurement.movements.some((movement) => movement.id === requiredMovementId)) problems.push(`missing required movement route ${requiredMovementId}`);
+  }
+
+  measurement.probes.forEach((probe, index) => {
+    if (probe.camera.applied !== true) problems.push(`probes[${index}] viewpoint was not applied${probe.camera.reason ? `: ${probe.camera.reason}` : ""}`);
+    if (probe.frame.unsupported) problems.push(`probes[${index}].frame is unsupported in this browser`);
+    if (probe.frame.samples < 120) problems.push(`probes[${index}].frame.samples must be at least 120, got ${probe.frame.samples}`);
+    if (probe.frame.samples !== probe.frame.rawSamples.length) problems.push(`probes[${index}].frame.samples does not match rawSamples length`);
+    if (probe.network.failedCount !== 0) problems.push(`probes[${index}].network.failedCount must be zero`);
+    if (probe.console.errorCount !== 0 || probe.console.consoleErrorCount !== 0 || probe.console.pageErrorCount !== 0) problems.push(`probes[${index}] console/page error counts must be zero`);
+    if (renderEvidenceIncomplete(probe.render)) problems.push(`probes[${index}].render does not expose numeric drawCalls and triangles`);
+    if (!probe.quality.before.available || !probe.quality.after.available) problems.push(`probes[${index}].quality must be available before and after`);
+    if (measurement.quality.requested === "high" && (!fixedHighStatusValid(probe.quality.before) || !fixedHighStatusValid(probe.quality.after))) {
+      problems.push(`probes[${index}] fixed-high quality did not remain high at resolution scale 1`);
+    }
+  });
+
+  measurement.movements.forEach((movement, index) => {
+    if (movement.camera.applied !== true) problems.push(`movements[${index}] start viewpoint was not applied${movement.camera.reason ? `: ${movement.camera.reason}` : ""}`);
+    if (movement.frame.unsupported) problems.push(`movements[${index}].frame is unsupported in this browser`);
+    if (movement.frame.samples < 180) problems.push(`movements[${index}].frame.samples must be at least 180, got ${movement.frame.samples}`);
+    if (movement.frame.samples !== movement.frame.rawSamples.length) problems.push(`movements[${index}].frame.samples does not match rawSamples length`);
+    if (movement.postWarmup !== true) problems.push(`movements[${index}] must run after warmup`);
+    if (movement.network.failedCount !== 0) problems.push(`movements[${index}].network.failedCount must be zero`);
+    if (movement.console.errorCount !== 0 || movement.console.consoleErrorCount !== 0 || movement.console.pageErrorCount !== 0) problems.push(`movements[${index}] console/page error counts must be zero`);
+    if (renderEvidenceIncomplete(movement.render)) problems.push(`movements[${index}].render does not expose numeric drawCalls and triangles`);
+    if (movement.quality.series.length < 2) problems.push(`movements[${index}].quality.series requires at least two samples`);
+    for (let seriesIndex = 1; seriesIndex < movement.quality.series.length; seriesIndex += 1) {
+      if (movement.quality.series[seriesIndex]!.atMs < movement.quality.series[seriesIndex - 1]!.atMs) {
+        problems.push(`movements[${index}].quality.series atMs values must be monotonic`);
+        break;
+      }
+    }
+    if (!movement.quality.before.available || !movement.quality.after.available) problems.push(`movements[${index}].quality must be available before and after`);
+    if (movement.kind === "input-sprint") {
+      if (movement.method !== "playwright-keyboard-input") problems.push(`movements[${index}] input sprint method is invalid`);
+      if (movement.input?.error) problems.push(`movement keyboard input failed: ${movement.input.error}`);
+      if (movement.displacementMeters < 35) problems.push(`moving-lawn-sprint displacement ${movement.displacementMeters.toFixed(2)} m is below 35 m`);
+    } else {
+      if (movement.method !== "teleport-interpolated-polyline") problems.push(`movements[${index}] traversal method is invalid`);
+      if (movement.evidenceLabel !== "kinematic-render-cost-not-collision-or-asset-streaming-proof") problems.push(`movements[${index}] traversal evidence label is invalid`);
+      if (movement.traversal === null) problems.push(`movements[${index}] traversal execution evidence is missing`);
+      if (movement.traversal?.error) problems.push(`movements[${index}] traversal execution failed: ${movement.traversal.error}`);
+      if (movement.traversal !== null && movement.traversal.failedTeleportCount !== 0) problems.push(`movements[${index}] traversal has failed teleports`);
+      if (movement.pathCompletionRatio === null || movement.pathCompletionRatio < 0.98) {
+        problems.push(`movements[${index}] pathCompletionRatio must be at least 0.98, got ${movement.pathCompletionRatio ?? "missing"}`);
+      }
+    }
+    if (measurement.quality.requested === "high") {
+      if (!fixedHighStatusValid(movement.quality.before) || !fixedHighStatusValid(movement.quality.after)) {
+        problems.push(`movements[${index}] fixed-high quality did not remain high at resolution scale 1`);
+      }
+      if (movement.quality.transitions.length !== 0) problems.push(`movements[${index}] fixed-high quality had ${movement.quality.transitions.length} transition(s)`);
+    }
+  });
+
   if (measurement.quality.requested !== "auto" && measurement.quality.requested !== "high") problems.push(`quality.requested must be auto or high, got ${measurement.quality.requested}`);
   if (!measurement.quality.seededBeforeBoot) problems.push("quality preference was not seeded before app boot");
   if (!measurement.quality.initial.available || !measurement.quality.final.available) problems.push("quality status must be available before and after measurement");
+  if (measurement.quality.requested === "high" && (!fixedHighStatusValid(measurement.quality.initial) || !fixedHighStatusValid(measurement.quality.final))) {
+    problems.push("fixed-high run did not remain active level high at resolution scale 1");
+  }
   const enterGrounds = measurement.environment.enterGrounds;
   if (!enterGrounds.clicked || enterGrounds.menuDismissed === false) problems.push("Enter the Grounds menu flow did not complete; gameplay measurements are invalid");
-  if (measurement.phases.length !== measurement.probes.length + 2) problems.push("phases must include startup, every static probe, and the moving probe");
-  if (measurement.render.source === "hook" && (!measurement.render.available || measurement.render.drawCalls === null || measurement.render.triangles === null)) {
-    problems.push("renderer hook is present but drawCalls or triangles are missing");
+  if (measurement.phases.length !== measurement.probes.length + measurement.movements.length + 1) {
+    problems.push("phases must include exactly one startup phase, one per static probe, and one per movement/traversal");
   }
+  const expectedPhaseIds = new Set([
+    "startup",
+    ...measurement.probes.map((probe) => `probe:${probe.id}`),
+    ...measurement.movements.map((movement) => `movement:${movement.id}`),
+  ]);
+  const actualPhaseIds = new Set<string>();
+  for (const phaseValue of measurement.phases) {
+    if (!isRecord(phaseValue) || typeof phaseValue.id !== "string") {
+      problems.push("every phase must expose a string id");
+      continue;
+    }
+    if (actualPhaseIds.has(phaseValue.id)) problems.push(`duplicate phase id ${phaseValue.id}`);
+    actualPhaseIds.add(phaseValue.id);
+  }
+  for (const expected of expectedPhaseIds) {
+    if (!actualPhaseIds.has(expected)) problems.push(`missing phase ${expected}`);
+  }
+  if (renderEvidenceIncomplete(measurement.render)) problems.push("top-level renderer evidence does not expose numeric drawCalls and triangles");
   return problems;
+}
+
+type EvidenceClass = "production-preview-real-gpu" | "production-preview-software-renderer-diagnostic" | "development-diagnostic" | "invalid-release-evidence";
+
+function classifyEvidence(
+  measurement: PerfMeasurement,
+  validation: { complete: boolean },
+  provenance: { attached: boolean; production: boolean; preview: boolean; skipBuild: boolean; dirty: boolean },
+): EvidenceClass {
+  if (!validation.complete) return "invalid-release-evidence";
+  if (provenance.attached || !provenance.production || !provenance.preview || provenance.skipBuild || provenance.dirty) return "development-diagnostic";
+  if (!measurement.browser.webgl.available || measurement.browser.webgl.error !== null) return "invalid-release-evidence";
+  if (measurement.browser.webgl.softwareRenderer !== false) return "production-preview-software-renderer-diagnostic";
+  if (!measurement.browser.webgl.vendor || !measurement.browser.webgl.renderer || !measurement.browser.webgl.version) return "invalid-release-evidence";
+  if (measurement.browser.webgl.backend === "unavailable" || measurement.browser.webgl.backend === "unknown") return "invalid-release-evidence";
+  if (measurement.viewport.width !== 1280 || measurement.viewport.height !== 720 || measurement.viewport.deviceScaleFactor !== 1) return "invalid-release-evidence";
+  return "production-preview-real-gpu";
 }
 
 async function buildApp(root: string): Promise<void> {
@@ -1306,8 +1501,16 @@ async function main(): Promise<void> {
     const problems = validateMeasurement(measurement);
     const validation = { complete: problems.length === 0, problems };
     const git = await gitInfo(root);
+    const runProvenance = {
+      attached: options.attach !== null,
+      production: options.attach === null,
+      preview: options.attach === null,
+      skipBuild: options.skipBuild,
+      dirty: git.dirty,
+    };
+    const evidenceClass = classifyEvidence(measurement, validation, runProvenance);
     const report = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       kind: "uva-perf-report",
       status: validation.complete ? "ok" : "invalid",
       mode,
@@ -1335,12 +1538,39 @@ async function main(): Promise<void> {
         qualityPreference: options.quality,
         headless: options.headless,
         gpuBackend: options.gpuBackend,
-        viewpointCount: measurement.probeCount,
+        staticProbeCount: measurement.probeCount,
+        movementCount: measurement.movementCount,
         deterministicProbes: measurement.probes.map((probe) => ({ id: probe.id, label: probe.label, viewpoint: probe.viewpoint })),
-        movingProbe: { id: measurement.movement.id, label: measurement.movement.label, viewpoint: measurement.movement.viewpoint },
+        movementRoutes: measurement.movements.map((movement) => ({
+          id: movement.id,
+          label: movement.label,
+          kind: movement.kind,
+          method: movement.method,
+          keysOrPath: movement.keysOrPath,
+          evidenceLabel: movement.evidenceLabel,
+          durationMs: movement.movementMs,
+        })),
+        probeSchema: {
+          startupMeasurementCount: 5,
+          minimumStaticFrameSamples: 120,
+          minimumMovementFrameSamples: 180,
+        },
       },
       metrics: measurement,
       validation,
+      evidence: {
+        class: evidenceClass,
+        releaseScope: "desktop-windows-chromium-production-preview-real-gpu-d3d11",
+        basis: {
+          validationComplete: validation.complete,
+          harnessManagedProductionPreview: runProvenance.production && runProvenance.preview && !runProvenance.attached && !runProvenance.skipBuild,
+          cleanGitTree: !git.dirty,
+          chromiumWebglAvailable: measurement.browser.webgl.available,
+          softwareRenderer: measurement.browser.webgl.softwareRenderer,
+          backend: measurement.browser.webgl.backend,
+          viewport: measurement.viewport,
+        },
+      },
       artifacts: {
         json: relativePath(root, runJsonPath),
         markdown: relativePath(root, runMarkdownPath),
@@ -1351,6 +1581,10 @@ async function main(): Promise<void> {
 
     await writeJson(runJsonPath, report);
     await writeJson(latestJsonPath, report);
+    if (options.runOutputPath) {
+      await mkdir(path.dirname(options.runOutputPath), { recursive: true });
+      await copyFile(runJsonPath, options.runOutputPath);
+    }
     await writeMarkdownReport(root, runJsonPath, runMarkdownPath);
     await copyFile(runMarkdownPath, latestMarkdownPath);
 
@@ -1360,6 +1594,7 @@ async function main(): Promise<void> {
 
     if (mode === "baseline") {
       const baselineMarkdownPath = path.join(outDir, "baseline.md");
+      await mkdir(path.dirname(options.baselinePath), { recursive: true });
       await copyFile(runJsonPath, options.baselinePath);
       await copyFile(runMarkdownPath, baselineMarkdownPath);
       console.log(`performance baseline written to ${relativePath(root, options.baselinePath)}`);

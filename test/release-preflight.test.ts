@@ -89,14 +89,14 @@ const noIgnoredFiles: IgnoredEvaluator = () => ({ ignored: new Set<string>(), er
 function preflightOptions(overrides: {
   expectedSha?: string;
   proof?: string | null;
-  perf?: string | null;
+  perf?: string[] | null;
   requirePrebuilt?: boolean;
   errors?: string[];
 } = {}): ReleasePreflightOptions {
   return {
     expectedSha: overrides.expectedSha ?? expectedSha,
     proof: overrides.proof === undefined ? null : overrides.proof,
-    perf: overrides.perf === undefined ? null : overrides.perf,
+    perf: overrides.perf === undefined ? [] : (overrides.perf ?? []),
     requirePrebuilt: overrides.requirePrebuilt ?? false,
     errors: overrides.errors ?? [],
   };
@@ -114,7 +114,16 @@ async function writeProof(dir: string, manifest: unknown): Promise<string> {
   return proofPath;
 }
 
-const STATIC_PROBE_IDS = ["rotunda-overview", "lawn-center", "west-grounds", "south-grounds", "vegetation-close"];
+const STATIC_PROBE_IDS = [
+  "rotunda-overview",
+  "lawn-center",
+  "west-grounds",
+  "south-grounds",
+  "vegetation-close",
+  "corner-university-streetwall",
+  "mccormick-dorm-court",
+];
+const MOVEMENT_IDS = ["moving-lawn-sprint", "traversal-corner-streetwall", "traversal-mccormick-court"];
 
 function passingConsoleSummary() {
   return { errorCount: 0, consoleErrorCount: 0, pageErrorCount: 0, consoleErrors: [], pageErrors: [], errors: [] };
@@ -161,6 +170,25 @@ function passingMemoryWindow() {
   return { before, after, growthBytes: 2 * 1024 * 1024 };
 }
 
+function passingFrame(sampleCount: number) {
+  return {
+    samples: sampleCount,
+    medianFps: 60,
+    p50FrameMs: 16,
+    medianFrameMs: 16,
+    p90FrameMs: 16.5,
+    p95FrameMs: 16.7,
+    p99FrameMs: 17,
+    meanFrameMs: 16,
+    minFrameMs: 15.8,
+    maxFrameMs: 17,
+    framesOver33ms: 0,
+    framesOver50ms: 0,
+    unsupported: false,
+    rawSamples: Array.from({ length: sampleCount }, () => 16),
+  };
+}
+
 function passingProbe(id: string) {
   return {
     id,
@@ -168,10 +196,7 @@ function passingProbe(id: string) {
     kind: "static",
     viewpoint: { position: { x: 0, y: 5, z: 0 }, target: { x: 0, y: 4, z: -10 }, yaw: 0, pitch: 0 },
     camera: { applied: true, method: "setViewpoint", reason: null },
-    frame: {
-      samples: 60, medianFrameMs: 16, p95FrameMs: 25, maxFrameMs: 30, medianFps: 60, unsupported: false,
-      rawSamples: Array.from({ length: 60 }, () => 16),
-    },
+    frame: passingFrame(120),
     longTaskCount: 0,
     longTasks: passingLongTasks(),
     memory: passingMemoryWindow(),
@@ -183,25 +208,29 @@ function passingProbe(id: string) {
   };
 }
 
-function passingMovement() {
+function passingMovement(id: string) {
+  const traversal = id !== "moving-lawn-sprint";
   return {
-    id: "moving-lawn-sprint",
-    label: "moving",
-    kind: "movement",
+    id,
+    label: id,
+    kind: traversal ? "kinematic-traversal" : "input-sprint",
+    method: traversal ? "teleport-interpolated-polyline" : "playwright-keyboard-input",
+    keysOrPath: traversal ? [{ x: 0, z: 0 }, { x: 1, z: 1 }] : ["KeyW", "ShiftLeft"],
+    evidenceLabel: traversal ? "kinematic-render-cost-not-collision-or-asset-streaming-proof" : "real-input-player-controller-proof",
     viewpoint: { position: { x: 0, y: 7, z: -48 }, target: { x: 0, y: 4, z: -110 }, yaw: 0, pitch: -0.06 },
     camera: { applied: true, method: "setViewpoint", reason: null },
-    input: { method: "keyboard", keys: ["ShiftLeft", "KeyW"], error: null },
-    movementMs: 6000,
+    input: traversal ? null : { method: "playwright-keyboard-input", keys: ["ShiftLeft", "KeyW"], error: null },
+    traversal: traversal ? { method: "teleport-interpolated-polyline", updateCadenceMs: 50, commandedDistanceMeters: 100, teleportCount: 200, failedTeleportCount: 0, error: null } : null,
+    movementMs: traversal ? 15000 : 9000,
     postWarmup: true,
-    frame: {
-      samples: 300, medianFrameMs: 16, p95FrameMs: 20, maxFrameMs: 40, medianFps: 60, unsupported: false,
-      rawSamples: Array.from({ length: 300 }, () => 16),
-    },
-    displacementMeters: 35,
-    displacement3DMeters: 36,
+    frame: passingFrame(traversal ? 300 : 180),
+    displacementMeters: traversal ? 100 : 42,
+    displacement3DMeters: traversal ? 100 : 43,
+    pathLengthMeters: traversal ? 100 : null,
+    pathCompletionRatio: traversal ? 1 : null,
     player: {
       before: { x: 0, y: 5, z: -48, yaw: 0 },
-      after: { x: 0, y: 5, z: -83, yaw: 0 },
+      after: { x: 0, y: 5, z: -90, yaw: 0 },
     },
     memory: passingMemoryWindow(),
     quality: {
@@ -211,7 +240,7 @@ function passingMovement() {
         { atMs: 0, timeMs: 0, status: passingQualityStatus("auto").status },
         { atMs: 3000, timeMs: 3000, status: passingQualityStatus("auto").status },
       ],
-      transitions: [],
+      transitions: [] as unknown[],
       adaptationObserved: false,
       finalFiveSecondTransitionCount: 0,
     },
@@ -227,13 +256,15 @@ function passingMovement() {
     network: { requestCount: 2, finishedCount: 2, failedCount: 0, totalEncodedBytes: 4096 },
     console: passingConsoleSummary(),
     render: passingRenderSummary(),
-    timing: { startedAtWallMs: 0, endedAtWallMs: 6000, startedAtMs: 0, endedAtMs: 6000, durationMs: 6000 },
+    timing: { startedAtWallMs: 0, endedAtWallMs: 9000, startedAtMs: 0, endedAtMs: 9000, durationMs: 9000 },
   };
 }
 
 function passingPerfReport() {
+  const probes = STATIC_PROBE_IDS.map((id) => passingProbe(id));
+  const movements = MOVEMENT_IDS.map((id) => passingMovement(id));
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     kind: "uva-perf-report",
     status: "ok",
     mode: "compare",
@@ -250,9 +281,9 @@ function passingPerfReport() {
       arch: "x64",
     },
     workload: {
-      warmupMs: 1000, sampleMs: 1000, settleMs: 250, movementMs: 6000,
-      qualityPreference: "auto", headless: true, gpuBackend: "default", viewpointCount: STATIC_PROBE_IDS.length,
-      deterministicProbes: [], movingProbe: { id: "moving-lawn-sprint" },
+      warmupMs: 4000, sampleMs: 4000, settleMs: 1000, movementMs: 9000,
+      qualityPreference: "auto", headless: true, gpuBackend: "d3d11", staticProbeCount: STATIC_PROBE_IDS.length, movementCount: MOVEMENT_IDS.length,
+      deterministicProbes: [], movementRoutes: [],
     },
     metrics: {
       browser: {
@@ -261,9 +292,9 @@ function passingPerfReport() {
         headless: true,
         launch: {
           headless: true,
-          gpuBackend: "default",
-          args: [] as string[],
-          ignoreDefaultArgs: [] as string[],
+          gpuBackend: "d3d11",
+          args: ["--use-angle=d3d11", "--ignore-gpu-blocklist"],
+          ignoreDefaultArgs: ["--disable-gpu"],
         },
         webgl: {
           available: true,
@@ -286,8 +317,8 @@ function passingPerfReport() {
         requested: "auto", seededBeforeBoot: true, storageKey: "uva-simulator:interface",
         initial: passingQualityStatus("auto"), final: passingQualityStatus("auto"),
       },
-      startup: { startupMs: 900, samplesMs: [880, 900, 920], measurementCount: 3, firstContentfulPaintMs: 500 },
-      frame: { samples: 60, medianFrameMs: 16, p95FrameMs: 25, medianFps: 60, unsupported: false },
+      startup: { startupMs: 900, samplesMs: [880, 900, 920, 890, 910], measurementCount: 5, firstContentfulPaintMs: 500 },
+      frame: passingFrame(120),
       longTasks: passingLongTasks(),
       memory: { usedJSHeapSizeBytes: 62 * 1024 * 1024, totalJSHeapSizeBytes: 80 * 1024 * 1024, jsHeapSizeLimitBytes: null, source: "performance.memory" },
       network: { requestCount: 20, finishedCount: 20, failedCount: 0, totalEncodedBytes: 1024 * 1024 },
@@ -295,12 +326,14 @@ function passingPerfReport() {
       hooks: { perfHookAvailable: true, cameraControlAvailable: true, rendererInfoAvailable: true },
       render: passingRenderSummary(),
       world: { available: true, reason: null, parseMs: 80 },
-      probes: STATIC_PROBE_IDS.map((id) => passingProbe(id)),
-      probeCount: STATIC_PROBE_IDS.length,
-      movement: passingMovement(),
-      phases: [],
+      probes,
+      probeCount: probes.length,
+      movements,
+      movementCount: movements.length,
+      phases: Array.from({ length: probes.length + movements.length + 1 }, (_, index) => ({ id: index === 0 ? "startup" : `phase-${index}` })),
     },
     validation: { complete: true, problems: [] },
+    evidence: { class: "production-preview-real-gpu" },
     artifacts: { json: "perf.json", markdown: "perf.md", latestJson: "latest.json", latestMarkdown: "latest.md" },
   };
 }
@@ -485,8 +518,21 @@ describe("release preflight", () => {
     const root = await writeFixture();
     const perfDir = await makeTempDir();
     const perfPath = await writePerfReport(perfDir, report);
+    const highReport = passingPerfReport();
+    highReport.metrics.quality.requested = "high";
+    highReport.metrics.quality.initial = passingQualityStatus("high");
+    highReport.metrics.quality.final = passingQualityStatus("high");
+    highReport.workload.qualityPreference = "high";
+    for (const probe of highReport.metrics.probes) probe.quality = { before: passingQualityStatus("high"), after: passingQualityStatus("high") };
+    for (const movement of highReport.metrics.movements) {
+      movement.quality.before = passingQualityStatus("high");
+      movement.quality.after = passingQualityStatus("high");
+    }
+    const highPerfPath = path.join(perfDir, "perf-report-high.json");
+    await writeFile(highPerfPath, `${JSON.stringify(highReport)}
+`);
     const git = makeGitRunner();
-    const result = await runPreflight(root, preflightOptions({ perf: perfPath }), {
+    const result = await runPreflight(root, preflightOptions({ perf: [perfPath, highPerfPath] }), {
       runGit: git.runGit,
       evaluateIgnored: noIgnoredFiles,
     });
@@ -510,8 +556,9 @@ describe("release preflight", () => {
     const { result, perf } = await runWithPerf(passingPerfReport());
 
     expect(perf.ok).toBe(true);
-    expect(perf.qualityMode).toBe("auto");
-    expect(perf.gpuBackend).toBe("default");
+    expect(perf.autoCount).toBe(1);
+    expect(perf.fixedHighCount).toBe(1);
+    expect(perf.gpuBackend).toBe("d3d11");
     expect(perf.webglBackend).toBe("d3d11");
     expect(perf.softwareRenderer).toBe(false);
     expect(result.ok).toBe(true);
@@ -606,7 +653,7 @@ describe("release preflight", () => {
     report.metrics.network.totalEncodedBytes = 4 * 1024 * 1024;
     report.metrics.memory.usedJSHeapSizeBytes = 200 * 1024 * 1024;
     report.metrics.world.parseMs = 400;
-    report.metrics.movement.longTaskCount = 2;
+    report.metrics.movements[0]!.longTaskCount = 2;
     const { perf } = await runWithPerf(report);
 
     expect(perf.ok).toBe(false);
@@ -621,38 +668,37 @@ describe("release preflight", () => {
 
   it("rejects moving-probe displacement, ratio, and max-frame violations", async () => {
     const report = passingPerfReport();
-    report.metrics.movement.displacementMeters = 8;
-    report.metrics.movement.frame.medianFrameMs = 16;
-    report.metrics.movement.frame.p95FrameMs = 40;
-    report.metrics.movement.frame.maxFrameMs = 150;
+    report.metrics.movements[0]!.displacementMeters = 8;
+    report.metrics.movements[0]!.frame.medianFrameMs = 16;
+    report.metrics.movements[0]!.frame.p95FrameMs = 40;
+    report.metrics.movements[0]!.frame.maxFrameMs = 150;
     const { perf } = await runWithPerf(report);
 
     expect(perf.ok).toBe(false);
     const failures = (perf.failures as string[]).join("\n");
     expect(failures).toContain("displacement");
-    expect(failures).toContain("p95/median ratio");
-    expect(failures).toContain("max frame");
+    expect(failures).not.toContain("p95/median ratio");
   });
 
   it("requires adaptation in auto mode when frames stay slow", async () => {
     const report = passingPerfReport();
-    report.metrics.movement.frame.rawSamples = Array.from({ length: 300 }, () => 28);
-    report.metrics.movement.frame.medianFrameMs = 28;
-    report.metrics.movement.frame.p95FrameMs = 30;
-    report.metrics.movement.quality.adaptationObserved = false;
+    report.metrics.movements[0]!.frame.rawSamples = Array.from({ length: 300 }, () => 28);
+    report.metrics.movements[0]!.frame.medianFrameMs = 28;
+    report.metrics.movements[0]!.frame.p95FrameMs = 30;
+    report.metrics.movements[0]!.quality.adaptationObserved = false;
     const { perf } = await runWithPerf(report);
 
     expect(perf.ok).toBe(false);
-    expect((perf.failures as string[]).join("\n")).toContain("adaptation");
+    expect((perf.failures as string[]).join("\n")).toContain("final two-second p95");
   });
 
   it("passes auto mode when slow frames trigger observed adaptation within limits", async () => {
     const report = passingPerfReport();
     const samples = [...Array.from({ length: 150 }, () => 30), ...Array.from({ length: 150 }, () => 15)];
-    report.metrics.movement.frame.rawSamples = samples;
-    report.metrics.movement.frame.medianFrameMs = 15;
-    report.metrics.movement.frame.p95FrameMs = 18;
-    report.metrics.movement.quality.adaptationObserved = true;
+    report.metrics.movements[0]!.frame.rawSamples = samples;
+    report.metrics.movements[0]!.frame.medianFrameMs = 15;
+    report.metrics.movements[0]!.frame.p95FrameMs = 18;
+    report.metrics.movements[0]!.quality.adaptationObserved = true;
     const { perf } = await runWithPerf(report);
 
     expect(perf.ok).toBe(true);
@@ -671,7 +717,7 @@ describe("release preflight", () => {
     const { perf } = await runWithPerf(report);
 
     expect(perf.ok).toBe(false);
-    expect((perf.failures as string[]).join("\n")).toContain("manual high");
+    expect((perf.failures as string[]).join("\n")).toContain("fixed-high");
   });
 
   it("rejects malformed reports and console errors", async () => {
@@ -681,7 +727,7 @@ describe("release preflight", () => {
       const badPath = path.join(perfDir, "bad.json");
       await writeFile(badPath, "not json\n");
       const git = makeGitRunner();
-      const result = await runPreflight(root, preflightOptions({ perf: badPath }), {
+      const result = await runPreflight(root, preflightOptions({ perf: [badPath] }), {
         runGit: git.runGit,
         evaluateIgnored: noIgnoredFiles,
       });
@@ -698,7 +744,7 @@ describe("release preflight", () => {
 
   it("rejects oscillating adaptive quality in the final five seconds", async () => {
     const report = passingPerfReport();
-    report.metrics.movement.quality.finalFiveSecondTransitionCount = 3;
+    report.metrics.movements[0]!.quality.transitions = [{ index: 0, atMs: 7000, before: { activeLevel: "medium", resolutionScale: 1 }, after: { activeLevel: "low", resolutionScale: 0.75 }, direction: "downgrade" }, { index: 1, atMs: 8000, before: { activeLevel: "low", resolutionScale: 0.75 }, after: { activeLevel: "medium", resolutionScale: 1 }, direction: "upgrade" }];
     const { perf } = await runWithPerf(report);
 
     expect(perf.ok).toBe(false);

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import os from "node:os";
 import path from "node:path";
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const MAX_GIT_OUTPUT_BYTES = 64 * 1024 * 1024;
 const MAX_REPORTED_PATHS = 20;
 
@@ -64,7 +64,7 @@ export function parseArgs(argv) {
   const options = {
     expectedSha: null,
     proof: null,
-    perf: null,
+    perf: [],
     requirePrebuilt: false,
     help: false,
     errors: [],
@@ -108,9 +108,13 @@ export function parseArgs(argv) {
     if (flag === "--expected-sha" || flag === "--proof" || flag === "--perf") {
       const { value, nextIndex } = readValue(index, inlineValue, flag);
       index = nextIndex;
-      const key = flag === "--expected-sha" ? "expectedSha" : flag === "--proof" ? "proof" : "perf";
-      if (options[key] !== null) options.errors.push(`${flag} may only be supplied once`);
-      else if (value !== null) options[key] = value;
+      if (flag === "--perf") {
+        if (value !== null) options.perf.push(value);
+      } else {
+        const key = flag === "--expected-sha" ? "expectedSha" : "proof";
+        if (options[key] !== null) options.errors.push(`${flag} may only be supplied once`);
+        else if (value !== null) options[key] = value;
+      }
       continue;
     }
     options.errors.push(`unknown argument: ${raw}`);
@@ -330,11 +334,11 @@ export const PERF_GATE_THRESHOLDS = Object.freeze({
   networkEncodedBytes: Math.floor(2.2 * MIB),
   worldParseMs: 150,
   manualHighMedianFrameMs: 33.3,
-  manualHighP95FrameMs: 50,
+  manualHighP95FrameMs: 17,
   autoMedianFrameMs: 20,
-  autoP95FrameMs: 33.3,
+  autoP95FrameMs: 17,
   autoFinalWindowMs: 2000,
-  movementDisplacementMeters: 20,
+  movementDisplacementMeters: 35,
   movementP95MedianRatio: 1.5,
   movementMaxFrameMs: 100,
   finalHeapBytes: 150 * MIB,
@@ -350,7 +354,17 @@ export const PERF_REQUIRED_STATIC_PROBE_IDS = Object.freeze([
   "west-grounds",
   "south-grounds",
   "vegetation-close",
+  "corner-university-streetwall",
+  "mccormick-dorm-court",
 ]);
+
+export const PERF_REQUIRED_MOVEMENT_IDS = Object.freeze([
+  "moving-lawn-sprint",
+  "traversal-corner-streetwall",
+  "traversal-mccormick-court",
+]);
+
+export const PERF_GATE_CALIBRATION_STATUS = "uncalibrated-provisional-transitional-backstop-not-final-release-proof";
 
 const KNOWN_SOFTWARE_RENDERER_PATTERN = /swiftshader|llvmpipe|software rasteri[sz]er|software render(?:er|ing)?|basic rasteri[sz]er|basic render driver/i;
 
@@ -577,34 +591,68 @@ function validateBrowserExecutionProvenance(browser, path, hostPlatform, malform
   return provenance;
 }
 
-async function checkPerformanceEvidence(root, perfPath, expectedSha) {
-  if (perfPath === null) return { ok: true, skipped: true };
+function qualityIsHigh(result) {
+  return result?.available === true && result.status?.activeLevel === "high" && Math.abs((result.status?.resolutionScale ?? 0) - 1) <= 0.0005;
+}
+
+function qualityStateValid(result) {
+  return result?.available === true &&
+    typeof result.status?.activeLevel === "string" &&
+    ["low", "medium", "high"].includes(result.status.activeLevel) &&
+    typeof result.status?.resolutionScale === "number" &&
+    result.status.resolutionScale >= 0.58 &&
+    result.status.resolutionScale <= 1;
+}
+
+function validateFinalQualityBehavior(movement, movementPath, qualityMode, malformed, failures) {
+  const quality = perfObject(movement.quality, `${movementPath}.quality`, malformed);
+  if (!quality) return;
+  if (!qualityStateValid(quality.before) || !qualityStateValid(quality.after)) {
+    failures.push(`${movementPath}.quality does not expose valid active-level/resolution-scale states before and after`);
+  }
+  const transitions = Array.isArray(quality.transitions) ? quality.transitions : null;
+  if (!transitions) malformed.push(`${movementPath}.quality.transitions must be an array`);
+  const series = Array.isArray(quality.series) ? quality.series : null;
+  if (!series || series.length < 2) malformed.push(`${movementPath}.quality.series must contain at least two monotonic samples`);
+  else {
+    for (let index = 1; index < series.length; index += 1) {
+      if ((series[index]?.atMs ?? -1) < (series[index - 1]?.atMs ?? 0)) {
+        malformed.push(`${movementPath}.quality.series atMs values must be monotonic`);
+        break;
+      }
+    }
+  }
+  if (qualityMode === "high") {
+    if (!qualityIsHigh(quality.before) || !qualityIsHigh(quality.after)) failures.push(`${movementPath} fixed-high quality did not remain active high at resolution scale 1`);
+    if (transitions && transitions.length !== 0) failures.push(`${movementPath} fixed-high quality had ${transitions.length} transition(s)`);
+    return;
+  }
+  if (!transitions) return;
+  const duration = typeof movement.movementMs === "number" ? movement.movementMs : 0;
+  const finalFive = transitions.filter((transition) => typeof transition.atMs === "number" && transition.atMs >= duration - 5000);
+  const directions = new Set(finalFive.map((transition) => transition.direction).filter((direction) => direction === "upgrade" || direction === "downgrade"));
+  if (directions.size > 1) failures.push(`${movementPath} reverses effective quality direction during the final five seconds`);
+  const finalTwo = transitions.filter((transition) => typeof transition.atMs === "number" && transition.atMs >= duration - 2000);
+  if (finalTwo.some((transition) => transition.direction !== "neutral")) failures.push(`${movementPath} has a non-neutral quality transition during the final two seconds`);
+}
+
+async function validatePerformanceArtifact(root, perfPath, expectedSha) {
   const resolvedPath = path.resolve(root, perfPath);
   let report;
   try {
     report = JSON.parse(await readFile(resolvedPath, "utf8"));
   } catch (error) {
-    return {
-      ok: false,
-      path: perfPath,
-      error: `unable to read performance report as JSON: ${error instanceof Error ? error.message : String(error)}`,
-    };
+    return { ok: false, path: perfPath, error: `unable to read performance report as JSON: ${error instanceof Error ? error.message : String(error)}`, failures: [], malformed: [] };
   }
-
   const malformed = [];
   const failures = [];
   const top = perfObject(report, "report", malformed);
-  if (!top) {
-    return { ok: false, path: perfPath, malformed, failureCount: 0, malformedCount: malformed.length };
-  }
-
+  if (!top) return { ok: false, path: perfPath, malformed, failures, failureCount: 0, malformedCount: malformed.length };
   if (top.kind !== "uva-perf-report") malformed.push("report.kind must be uva-perf-report");
-  if (top.schemaVersion !== 1) malformed.push("report.schemaVersion must be 1");
+  if (top.schemaVersion !== 2) malformed.push(`report.schemaVersion must be 2; schema v1 artifacts are legacy diagnostics and are explicitly rejected (got ${String(top.schemaVersion)})`);
   if (top.status !== "ok") failures.push(`report.status is ${String(top.status)}, expected ok`);
-  const validation = perfObject(top.validation, "report.validation", malformed);
-  if (validation && validation.complete !== true) {
-    failures.push("report.validation.complete is false; the measurement itself is incomplete");
-  }
+  if (top.validation?.complete !== true) failures.push("report.validation.complete is false; invalid runs must be rerun, not averaged away");
+  if (top.evidence?.class !== "production-preview-real-gpu") failures.push(`evidence class ${String(top.evidence?.class)} is not production-preview-real-gpu release evidence`);
 
   const run = perfObject(top.run, "report.run", malformed);
   if (run) {
@@ -616,206 +664,147 @@ async function checkPerformanceEvidence(root, perfPath, expectedSha) {
     }
     if (run.attached !== false) failures.push("performance evidence must come from a harness-managed production preview, not --attach");
     const build = perfObject(run.build, "report.run.build", malformed);
-    if (build && build.production !== true) failures.push("performance evidence must come from a production build");
+    if (build) {
+      if (build.production !== true) failures.push("performance evidence must come from a production build");
+      if (build.preview !== true) failures.push("performance evidence must come from a harness-managed production preview");
+      if (build.skipBuild !== false) failures.push("performance evidence must be produced without --skip-build");
+    }
   }
 
   let gpuBackend = null;
   let webglBackend = null;
   let softwareRenderer = null;
-  let workloadGpuBackend = null;
+  let qualityMode = null;
   const workload = perfObject(top.workload, "report.workload", malformed);
   if (workload) {
-    const requestedBackend = perfString(workload.gpuBackend, "report.workload.gpuBackend", malformed, { nonempty: true });
-    if (requestedBackend !== null) {
-      if (requestedBackend !== "default" && requestedBackend !== "d3d11") malformed.push("report.workload.gpuBackend must be default or d3d11");
-      else workloadGpuBackend = requestedBackend;
+    if (workload.gpuBackend !== "d3d11") failures.push("release performance evidence must request Chromium GPU backend d3d11");
+    const expectedWorkload = { warmupMs: 4000, sampleMs: 4000, settleMs: 1000, movementMs: 9000 };
+    for (const [key, expected] of Object.entries(expectedWorkload)) {
+      if (workload[key] !== expected) failures.push(`report.workload.${key} must be ${expected}, got ${String(workload[key])}`);
     }
   }
 
   const metrics = perfObject(top.metrics, "report.metrics", malformed);
-  let qualityMode = null;
   if (metrics) {
     const host = validateHostProvenance(metrics.host, "metrics.host", malformed);
+    if (host.platform !== "win32") failures.push("release evidence scope is desktop Windows; host platform must be win32");
     const browser = perfObject(metrics.browser, "metrics.browser", malformed);
     if (browser) {
-      if (typeof browser.name !== "string" || browser.name.length === 0) malformed.push("metrics.browser.name must be a nonempty string");
-      else if (!/chrom/i.test(browser.name)) failures.push(`browser ${browser.name} is not Chromium-based`);
-      if (typeof browser.version !== "string" || browser.version.length === 0) malformed.push("metrics.browser.version must be a nonempty string");
-      perfBoolean(browser.headless, "metrics.browser.headless", malformed);
-      const executionProvenance = validateBrowserExecutionProvenance(browser, "metrics.browser", host.platform, malformed, failures);
-      gpuBackend = executionProvenance.gpuBackend;
-      webglBackend = executionProvenance.webglBackend;
-      softwareRenderer = executionProvenance.softwareRenderer;
+      if (!/chrom/i.test(String(browser.name ?? ""))) failures.push(`browser ${String(browser.name)} is not Chromium-based`);
+      const execution = validateBrowserExecutionProvenance(browser, "metrics.browser", host.platform, malformed, failures);
+      gpuBackend = execution.gpuBackend;
+      webglBackend = execution.webglBackend;
+      softwareRenderer = execution.softwareRenderer;
+      if (gpuBackend !== "d3d11" || webglBackend !== "d3d11") failures.push(`release evidence must use real-GPU D3D11 (launch ${String(gpuBackend)}, WebGL ${String(webglBackend)})`);
+      if (softwareRenderer !== false) failures.push("softwareRenderer must be explicitly false for real-GPU release evidence");
     }
-    if (workloadGpuBackend !== null && gpuBackend !== null && workloadGpuBackend !== gpuBackend) {
-      failures.push(`workload GPU backend ${workloadGpuBackend} does not match browser launch GPU backend ${gpuBackend}`);
-    }
-
+    const viewport = perfObject(metrics.viewport, "metrics.viewport", malformed);
+    if (viewport && (viewport.width !== 1280 || viewport.height !== 720 || viewport.deviceScaleFactor !== 1)) failures.push("release evidence viewport must be exactly 1280x720 at deviceScaleFactor 1");
     const quality = perfObject(metrics.quality, "metrics.quality", malformed);
     if (quality) {
-      if (quality.requested !== "auto" && quality.requested !== "high") {
-        malformed.push("metrics.quality.requested must be auto or high");
-      } else {
-        qualityMode = quality.requested;
-      }
+      if (quality.requested !== "auto" && quality.requested !== "high") malformed.push("metrics.quality.requested must be auto or high");
+      else qualityMode = quality.requested;
       if (quality.seededBeforeBoot !== true) failures.push("quality preference was not seeded before app boot");
+      if (qualityMode === "high" && (!qualityIsHigh(quality.initial) || !qualityIsHigh(quality.final))) failures.push("fixed-high run did not remain active high at resolution scale 1");
     }
-
     validateConsoleSummary(metrics.console, "metrics.console", malformed, failures);
+    validateRenderSection(metrics.render, "metrics.render", malformed, failures);
 
     const startup = perfObject(metrics.startup, "metrics.startup", malformed);
     if (startup) {
       const startupMs = perfNumber(startup.startupMs, "metrics.startup.startupMs", malformed);
-      if (startupMs !== null && startupMs > PERF_GATE_THRESHOLDS.startupMedianMs) {
-        failures.push(`median startup ${startupMs.toFixed(0)} ms exceeds ${PERF_GATE_THRESHOLDS.startupMedianMs} ms`);
-      }
+      if (startupMs !== null && startupMs > PERF_GATE_THRESHOLDS.startupMedianMs) failures.push(`median startup ${startupMs.toFixed(0)} ms exceeds provisional backstop ${PERF_GATE_THRESHOLDS.startupMedianMs} ms`);
+      if (startup.measurementCount !== 5) failures.push("startup.measurementCount must be exactly 5");
     }
-
     const network = perfObject(metrics.network, "metrics.network", malformed);
     if (network) {
       const encoded = perfNumber(network.totalEncodedBytes, "metrics.network.totalEncodedBytes", malformed);
-      if (encoded !== null && encoded > PERF_GATE_THRESHOLDS.networkEncodedBytes) {
-        failures.push(
-          `encoded network bytes ${(encoded / MIB).toFixed(2)} MiB exceeds ${(PERF_GATE_THRESHOLDS.networkEncodedBytes / MIB).toFixed(1)} MiB`,
-        );
-      }
+      if (encoded !== null && encoded > PERF_GATE_THRESHOLDS.networkEncodedBytes) failures.push(`encoded network bytes exceed provisional backstop ${PERF_GATE_THRESHOLDS.networkEncodedBytes}`);
     }
-
     const world = perfObject(metrics.world, "metrics.world", malformed);
     if (world) {
       const parseMs = perfNumber(world.parseMs, "metrics.world.parseMs", malformed);
-      if (parseMs !== null && parseMs > PERF_GATE_THRESHOLDS.worldParseMs) {
-        failures.push(`world parse ${parseMs.toFixed(1)} ms exceeds ${PERF_GATE_THRESHOLDS.worldParseMs} ms`);
-      }
+      if (parseMs !== null && parseMs > PERF_GATE_THRESHOLDS.worldParseMs) failures.push(`world parse exceeds provisional backstop ${PERF_GATE_THRESHOLDS.worldParseMs} ms`);
     }
-
     const memory = perfObject(metrics.memory, "metrics.memory", malformed);
     if (memory) {
       const heap = perfNumber(memory.usedJSHeapSizeBytes, "metrics.memory.usedJSHeapSizeBytes", malformed);
-      if (heap !== null && heap > PERF_GATE_THRESHOLDS.finalHeapBytes) {
-        failures.push(`final JS heap ${(heap / MIB).toFixed(1)} MiB exceeds ${PERF_GATE_THRESHOLDS.finalHeapBytes / MIB} MiB`);
-      }
+      if (heap !== null && heap > PERF_GATE_THRESHOLDS.finalHeapBytes) failures.push(`final JS heap exceeds provisional backstop ${PERF_GATE_THRESHOLDS.finalHeapBytes / MIB} MiB`);
     }
-
-    validateRenderSection(metrics.render, "metrics.render", malformed, failures);
-    const topLongTasks = perfObject(metrics.longTasks, "metrics.longTasks", malformed);
-    if (topLongTasks) perfInteger(topLongTasks.count, "metrics.longTasks.count", malformed);
 
     const probes = Array.isArray(metrics.probes) ? metrics.probes : null;
     if (!probes) malformed.push("metrics.probes must be an array");
-    const probeById = new Map();
+    const probeIds = [];
     if (probes) {
-      for (let index = 0; index < probes.length; index += 1) {
+      probes.forEach((probe, index) => {
         const probePath = `metrics.probes[${index}]`;
-        const probe = perfObject(probes[index], probePath, malformed);
-        if (!probe) continue;
-        if (typeof probe.id !== "string" || probe.id.length === 0) malformed.push(`${probePath}.id must be a nonempty string`);
-        else probeById.set(probe.id, probe);
+        if (!perfIsRecord(probe)) { malformed.push(`${probePath} must be an object`); return; }
+        if (typeof probe.id === "string") probeIds.push(probe.id);
         if (probe.camera?.applied !== true) failures.push(`${probePath}: viewpoint camera was not applied`);
         validateRenderSection(probe.render, `${probePath}.render`, malformed, failures);
         validateZeroLongTasks(probe.longTasks, probe.longTaskCount, `${probePath}.longTasks`, malformed, failures);
         validateConsoleSummary(probe.console, `${probePath}.console`, malformed, failures);
         const frame = perfObject(probe.frame, `${probePath}.frame`, malformed);
-        if (frame && qualityMode === "high") {
-          const median = perfNumber(frame.medianFrameMs, `${probePath}.frame.medianFrameMs`, malformed);
+        if (frame) {
+          if ((probe.frame.samples ?? 0) < 120) failures.push(`${probePath}.frame.samples must be at least 120`);
           const p95 = perfNumber(frame.p95FrameMs, `${probePath}.frame.p95FrameMs`, malformed);
-          if (median !== null && median > PERF_GATE_THRESHOLDS.manualHighMedianFrameMs) {
-            failures.push(`${probePath} median frame ${median.toFixed(2)} ms exceeds ${PERF_GATE_THRESHOLDS.manualHighMedianFrameMs} ms (manual high)`);
-          }
-          if (p95 !== null && p95 > PERF_GATE_THRESHOLDS.manualHighP95FrameMs) {
-            failures.push(`${probePath} p95 frame ${p95.toFixed(2)} ms exceeds ${PERF_GATE_THRESHOLDS.manualHighP95FrameMs} ms (manual high)`);
+          const over33 = perfInteger(frame.framesOver33ms, `${probePath}.frame.framesOver33ms`, malformed);
+          if (qualityMode === "high") {
+            if (p95 !== null && p95 > 17) failures.push(`${probePath} p95 frame ${p95.toFixed(2)} ms exceeds 17.0 ms fixed-high viability gate`);
+            if (over33 !== null && over33 !== 0) failures.push(`${probePath} records ${over33} frame(s) over 33 ms`);
           }
         }
-      }
-      for (const requiredId of PERF_REQUIRED_STATIC_PROBE_IDS) {
-        if (!probeById.has(requiredId)) failures.push(`missing required static probe ${requiredId}`);
-      }
+        if (qualityMode === "high" && (!qualityIsHigh(probe.quality?.before) || !qualityIsHigh(probe.quality?.after))) failures.push(`${probePath} fixed-high quality did not remain high at resolution scale 1`);
+      });
+      if (!sameStringList([...probeIds].sort(), [...PERF_REQUIRED_STATIC_PROBE_IDS].sort())) failures.push(`static probe set must be exactly ${PERF_REQUIRED_STATIC_PROBE_IDS.join(",")}`);
     }
 
-    const movement = perfObject(metrics.movement, "metrics.movement", malformed);
-    if (movement) {
-      const displacement = perfNumber(movement.displacementMeters, "metrics.movement.displacementMeters", malformed);
-      if (displacement !== null && displacement < PERF_GATE_THRESHOLDS.movementDisplacementMeters) {
-        failures.push(`moving probe displacement ${displacement.toFixed(1)} m below ${PERF_GATE_THRESHOLDS.movementDisplacementMeters} m`);
-      }
-      if (movement.input?.error !== null && movement.input?.error !== undefined) {
-        failures.push(`moving probe keyboard input failed: ${String(movement.input.error)}`);
-      }
-      if (movement.postWarmup !== true) failures.push("moving probe must run after warmup");
-      const frame = perfObject(movement.frame, "metrics.movement.frame", malformed);
-      if (frame) {
-        const movementMedian = perfNumber(frame.medianFrameMs, "metrics.movement.frame.medianFrameMs", malformed);
-        const movementP95 = perfNumber(frame.p95FrameMs, "metrics.movement.frame.p95FrameMs", malformed);
-        const movementMax = perfNumber(frame.maxFrameMs, "metrics.movement.frame.maxFrameMs", malformed);
-        if (!Array.isArray(frame.rawSamples) || frame.rawSamples.length === 0) {
-          malformed.push("metrics.movement.frame.rawSamples must be a nonempty array");
-        }
-        if (movementMedian !== null && movementP95 !== null && movementMedian > 0) {
-          const ratio = movementP95 / movementMedian;
-          if (ratio > PERF_GATE_THRESHOLDS.movementP95MedianRatio) {
-            failures.push(`moving probe p95/median ratio ${ratio.toFixed(2)} exceeds ${PERF_GATE_THRESHOLDS.movementP95MedianRatio}`);
+    const movements = Array.isArray(metrics.movements) ? metrics.movements : null;
+    if (!movements) malformed.push("metrics.movements must be an array");
+    const movementIds = [];
+    if (movements) {
+      movements.forEach((movement, index) => {
+        const movementPath = `metrics.movements[${index}]`;
+        if (!perfIsRecord(movement)) { malformed.push(`${movementPath} must be an object`); return; }
+        if (typeof movement.id === "string") movementIds.push(movement.id);
+        if (movement.camera?.applied !== true) failures.push(`${movementPath}: start viewpoint camera was not applied`);
+        if (movement.postWarmup !== true) failures.push(`${movementPath} must run after warmup`);
+        validateZeroLongTasks(movement.longTasks, movement.longTaskCount, `${movementPath}.longTasks`, malformed, failures);
+        validateConsoleSummary(movement.console, `${movementPath}.console`, malformed, failures);
+        validateRenderSection(movement.render, `${movementPath}.render`, malformed, failures);
+        const frame = perfObject(movement.frame, `${movementPath}.frame`, malformed);
+        if (frame) {
+          if ((frame.samples ?? 0) < 180) failures.push(`${movementPath}.frame.samples must be at least 180`);
+          if (!Array.isArray(frame.rawSamples) || frame.rawSamples.length < 60) malformed.push(`${movementPath}.frame.rawSamples must contain at least 60 samples`);
+          const p95 = perfNumber(frame.p95FrameMs, `${movementPath}.frame.p95FrameMs`, malformed);
+          const over33 = perfInteger(frame.framesOver33ms, `${movementPath}.frame.framesOver33ms`, malformed);
+          if (qualityMode === "high") {
+            if (p95 !== null && p95 > 17) failures.push(`${movementPath} p95 frame ${p95.toFixed(2)} ms exceeds 17.0 ms fixed-high viability gate`);
+            if (over33 !== null && over33 !== 0) failures.push(`${movementPath} records ${over33} frame(s) over 33 ms`);
+          } else if (qualityMode === "auto" && Array.isArray(frame.rawSamples)) {
+            const trailing = trailingWindowSamples(frame.rawSamples, 2000);
+            const stats = frameStatsFromSamples(trailing);
+            const coveredMs = trailing.reduce((sum, value) => sum + value, 0);
+            if (!stats || trailing.length < 60 || coveredMs < 2000) failures.push(`${movementPath} auto final two-second window lacks at least 60 samples covering 2000 ms`);
+            else if (stats.p95Ms !== null && stats.p95Ms > 17) failures.push(`${movementPath} auto final two-second p95 frame ${stats.p95Ms.toFixed(2)} ms exceeds 17.0 ms`);
           }
         }
-        if (movementMax !== null && movementMax > PERF_GATE_THRESHOLDS.movementMaxFrameMs) {
-          failures.push(`moving probe max frame ${movementMax.toFixed(1)} ms exceeds ${PERF_GATE_THRESHOLDS.movementMaxFrameMs} ms`);
+        if (movement.id === "moving-lawn-sprint") {
+          const displacement = perfNumber(movement.displacementMeters, `${movementPath}.displacementMeters`, malformed);
+          if (displacement !== null && displacement < 35) failures.push(`${movementPath} displacement ${displacement.toFixed(1)} m below 35 m`);
+          if (movement.input?.error) failures.push(`${movementPath} keyboard input failed: ${String(movement.input.error)}`);
+        } else {
+          const completion = perfNumber(movement.pathCompletionRatio, `${movementPath}.pathCompletionRatio`, malformed);
+          if (completion !== null && completion < 0.98) failures.push(`${movementPath} pathCompletionRatio ${completion.toFixed(3)} below 0.98`);
+          if (movement.evidenceLabel !== "kinematic-render-cost-not-collision-or-asset-streaming-proof") failures.push(`${movementPath} is missing the required kinematic evidence label`);
+          if (movement.traversal?.error) failures.push(`${movementPath} traversal execution failed: ${String(movement.traversal.error)}`);
         }
-      }
-      validateZeroLongTasks(movement.longTasks, movement.longTaskCount, "metrics.movement.longTasks", malformed, failures);
-      validateConsoleSummary(movement.console, "metrics.movement.console", malformed, failures);
-      const movementMemory = perfObject(movement.memory, "metrics.movement.memory", malformed);
-      if (movementMemory) {
-        const growth = perfNumber(movementMemory.growthBytes, "metrics.movement.memory.growthBytes", malformed);
-        if (growth !== null && growth > PERF_GATE_THRESHOLDS.postWarmupHeapGrowthBytes) {
-          failures.push(
-            `post-warmup heap growth ${(growth / MIB).toFixed(1)} MiB exceeds ${PERF_GATE_THRESHOLDS.postWarmupHeapGrowthBytes / MIB} MiB`,
-          );
-        }
-      }
-
-      const movementQuality = perfObject(movement.quality, "metrics.movement.quality", malformed);
-      if (movementQuality) {
-        const series = Array.isArray(movementQuality.series) ? movementQuality.series : null;
-        if (!series || series.length < 2) malformed.push("metrics.movement.quality.series must contain at least two samples");
-        else {
-          for (let index = 0; index < series.length; index += 1) {
-            const entry = series[index];
-            if (!perfIsRecord(entry) || typeof entry.atMs !== "number" || !perfIsRecord(entry.status)) {
-              malformed.push(`metrics.movement.quality.series[${index}] must include atMs and a status object`);
-              break;
-            }
-          }
-        }
-        const transitionCount = perfInteger(
-          movementQuality.finalFiveSecondTransitionCount,
-          "metrics.movement.quality.finalFiveSecondTransitionCount",
-          malformed,
-        );
-        if (transitionCount !== null && transitionCount > PERF_GATE_THRESHOLDS.finalFiveSecondTransitionCount) {
-          failures.push(
-            `quality transitioned ${transitionCount} times in the final five seconds, exceeding ${PERF_GATE_THRESHOLDS.finalFiveSecondTransitionCount}`,
-          );
-        }
-
-        if (qualityMode === "auto" && frame && Array.isArray(frame.rawSamples) && frame.rawSamples.length > 0) {
-          const finalStats = frameStatsFromSamples(trailingWindowSamples(frame.rawSamples, PERF_GATE_THRESHOLDS.autoFinalWindowMs));
-          if (finalStats) {
-            if (finalStats.medianMs !== null && finalStats.medianMs > PERF_GATE_THRESHOLDS.autoMedianFrameMs) {
-              failures.push(
-                `auto mode final-window median frame ${finalStats.medianMs.toFixed(2)} ms exceeds ${PERF_GATE_THRESHOLDS.autoMedianFrameMs} ms`,
-              );
-            }
-            if (finalStats.p95Ms !== null && finalStats.p95Ms > PERF_GATE_THRESHOLDS.autoP95FrameMs) {
-              failures.push(
-                `auto mode final-window p95 frame ${finalStats.p95Ms.toFixed(2)} ms exceeds ${PERF_GATE_THRESHOLDS.autoP95FrameMs} ms`,
-              );
-            }
-            if (finalStats.meanMs > PERF_GATE_THRESHOLDS.autoMedianFrameMs && movementQuality.adaptationObserved !== true) {
-              failures.push("average frame time stayed above 20 ms but adaptive quality adaptation was not observed");
-            }
-          }
-        }
-      }
+        validateFinalQualityBehavior(movement, movementPath, qualityMode, malformed, failures);
+      });
+      if (!sameStringList([...movementIds].sort(), [...PERF_REQUIRED_MOVEMENT_IDS].sort())) failures.push(`movement route set must be exactly ${PERF_REQUIRED_MOVEMENT_IDS.join(",")}`);
     }
+    const expectedPhaseCount = (probes?.length ?? 0) + (movements?.length ?? 0) + 1;
+    if (!Array.isArray(metrics.phases) || metrics.phases.length !== expectedPhaseCount) failures.push("metrics.phases must contain exactly one startup phase plus one per static probe and movement/traversal");
   }
 
   const ok = malformed.length === 0 && failures.length === 0;
@@ -828,6 +817,34 @@ async function checkPerformanceEvidence(root, perfPath, expectedSha) {
     softwareRenderer,
     failureCount: failures.length,
     malformedCount: malformed.length,
+    failures,
+    malformed,
+  };
+}
+
+async function checkPerformanceEvidence(root, perfPaths, expectedSha) {
+  if (!Array.isArray(perfPaths) || perfPaths.length === 0) return { ok: true, skipped: true };
+  const artifacts = [];
+  for (const perfPath of perfPaths) artifacts.push(await validatePerformanceArtifact(root, perfPath, expectedSha));
+  const failures = artifacts.flatMap((artifact, index) => (artifact.failures ?? []).map((failure) => `artifact ${index + 1}: ${failure}`));
+  const malformed = artifacts.flatMap((artifact, index) => (artifact.malformed ?? []).map((problem) => `artifact ${index + 1}: ${problem}`));
+  const modes = new Set(artifacts.filter((artifact) => artifact.ok).map((artifact) => artifact.qualityMode));
+  if (!modes.has("high")) failures.push("no passing fixed-high production-preview real-GPU artifact supplied");
+  if (!modes.has("auto")) failures.push("no passing auto production-preview real-GPU artifact supplied");
+  const first = artifacts[0] ?? {};
+  const ok = malformed.length === 0 && failures.length === 0 && artifacts.every((artifact) => artifact.ok);
+  return {
+    ok,
+    artifactCount: artifacts.length,
+    fixedHighCount: artifacts.filter((artifact) => artifact.ok && artifact.qualityMode === "high").length,
+    autoCount: artifacts.filter((artifact) => artifact.ok && artifact.qualityMode === "auto").length,
+    qualityMode: artifacts.length === 1 ? first.qualityMode : undefined,
+    gpuBackend: first.gpuBackend,
+    webglBackend: first.webglBackend,
+    softwareRenderer: first.softwareRenderer,
+    failureCount: failures.length,
+    malformedCount: malformed.length,
+    artifacts: artifacts.map((artifact) => ({ path: artifact.path, ok: artifact.ok, qualityMode: artifact.qualityMode, failureCount: artifact.failureCount, malformedCount: artifact.malformedCount })),
     ...(failures.length > 0 ? { failures: failures.slice(0, MAX_REPORTED_PATHS), failuresTruncated: failures.length > MAX_REPORTED_PATHS } : {}),
     ...(malformed.length > 0 ? { malformed: malformed.slice(0, MAX_REPORTED_PATHS), malformedTruncated: malformed.length > MAX_REPORTED_PATHS } : {}),
   };

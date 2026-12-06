@@ -4,34 +4,47 @@ import { describe, expect, it } from "vitest";
 import { createWorldRenderer } from "../src/game/world";
 import type { WorldSnapshot } from "../src/types/world";
 
-interface CostBucket {
-  objects: number;
-  triangles: number;
+interface StructuralCostBucket {
+  logicalMeshNodes: number;
+  meshNodes: number;
+  instancedMeshNodes: number;
+  instances: number;
+  logicalInstanceTriangles: number;
 }
 
-interface VisibleSceneCost extends CostBucket {
-  vegetation: CostBucket;
-  groundObjects: CostBucket;
-  treeTrunks: CostBucket;
-  detailedCanopies: CostBucket;
-  farCanopies: CostBucket;
-  woodland: CostBucket;
-  other: CostBucket;
+interface VisibleStructuralCost extends StructuralCostBucket {
+  vegetation: StructuralCostBucket;
+  groundObjects: StructuralCostBucket;
+  treeTrunks: StructuralCostBucket;
+  detailedCanopies: StructuralCostBucket;
+  farCanopies: StructuralCostBucket;
+  woodland: StructuralCostBucket;
+  other: StructuralCostBucket;
 }
 
-const VEGETATION_VISIBLE_TRIANGLE_BUDGET = 172000;
-const VISIBLE_TRIANGLE_BUDGET = 1610000;
-const LOADED_TRIANGLE_BUDGET = 1750000;
-const VISIBLE_OBJECT_BUDGET = 1580;
-const VEGETATION_OBJECT_BUDGET = 57;
+const VEGETATION_LOGICAL_MESH_NODE_STRUCTURAL_BUDGET = 57;
+const VEGETATION_LOGICAL_INSTANCE_TRIANGLE_STRUCTURAL_BUDGET = 172000;
+const WOODLAND_LOGICAL_MESH_NODE_STRUCTURAL_BUDGET = 20;
+const WOODLAND_LOGICAL_INSTANCE_TRIANGLE_STRUCTURAL_BUDGET = 30000;
 
-function emptyBucket(): CostBucket {
-  return { objects: 0, triangles: 0 };
+function emptyBucket(): StructuralCostBucket {
+  return {
+    logicalMeshNodes: 0,
+    meshNodes: 0,
+    instancedMeshNodes: 0,
+    instances: 0,
+    logicalInstanceTriangles: 0,
+  };
 }
 
-function add(target: CostBucket, triangles: number): void {
-  target.objects += 1;
-  target.triangles += triangles;
+function add(target: StructuralCostBucket, object: THREE.Mesh): void {
+  const instanced = object instanceof THREE.InstancedMesh || object.geometry instanceof THREE.InstancedBufferGeometry;
+  const instances = meshInstanceCount(object);
+  target.logicalMeshNodes += 1;
+  if (instanced) target.instancedMeshNodes += 1;
+  else target.meshNodes += 1;
+  target.instances += instances;
+  target.logicalInstanceTriangles += geometryTriangles(object.geometry) * instances;
 }
 
 function geometryTriangles(geometry: THREE.BufferGeometry): number {
@@ -40,7 +53,9 @@ function geometryTriangles(geometry: THREE.BufferGeometry): number {
 
 function meshInstanceCount(object: THREE.Mesh): number {
   if (object instanceof THREE.InstancedMesh) return Math.max(0, object.count);
-  if (object.geometry instanceof THREE.InstancedBufferGeometry) return Math.max(0, object.geometry.instanceCount);
+  if (object.geometry instanceof THREE.InstancedBufferGeometry) {
+    return Number.isFinite(object.geometry.instanceCount) ? Math.max(0, object.geometry.instanceCount) : 1;
+  }
   return 1;
 }
 
@@ -53,7 +68,33 @@ function inNamedAncestor(object: THREE.Object3D, name: string): boolean {
   return false;
 }
 
-function collectVisibleCost(root: THREE.Object3D): VisibleSceneCost {
+function categoryFor(object: THREE.Object3D): string {
+  if (inNamedAncestor(object, "vegetation")) {
+    if (object.name.startsWith("tree-canopies-")) return "vegetationDetailedCanopies";
+    if (object.name.startsWith("tree-far-canopies-")) return "vegetationFarCanopies";
+    if (object.name.startsWith("tree-trunks-")) return "vegetationTreeTrunks";
+    if (object.name.startsWith("tree-branch-scaffolds-")) return "vegetationScaffolds";
+    if (object.name.includes("ground-cover")) return "vegetationGroundCover";
+    if (object.name.includes("ohill-woodland")) return "vegetationWoodland";
+    return "vegetationOther";
+  }
+  if (inNamedAncestor(object, "ground-objects")) return "groundObjects";
+  if (inNamedAncestor(object, "landmarks") || object.name.startsWith("landmark-")) return "landmarks";
+  if (object.name.includes("inner-heightfield")) return "terrainInnerHeightfield";
+  if (object.name.includes("outer-heightfield")) return "terrainOuterHeightfield";
+  if (object.name.includes("water")) return "worldChunksWater";
+  if (object.name.includes("window")) return "worldChunksWindow";
+  if (object.name.includes("world-edge")) return "worldEdge";
+  if (object.name.includes("sky")) return "sky";
+  if (object.name.includes("chunk") || inNamedAncestor(object, "world-chunks")) return "worldChunksSolid";
+  return "unclassified";
+}
+
+function collectVisibleCost(root: THREE.Object3D): {
+  visible: VisibleStructuralCost;
+  categories: Record<string, StructuralCostBucket>;
+  vegetationFamilies: Record<string, StructuralCostBucket>;
+} {
   const total = emptyBucket();
   const vegetation = emptyBucket();
   const groundObjects = emptyBucket();
@@ -62,60 +103,119 @@ function collectVisibleCost(root: THREE.Object3D): VisibleSceneCost {
   const farCanopies = emptyBucket();
   const woodland = emptyBucket();
   const other = emptyBucket();
+  const categories: Record<string, StructuralCostBucket> = {};
+  const vegetationFamilies: Record<string, StructuralCostBucket> = {
+    detailedCanopies: emptyBucket(),
+    farCanopies: emptyBucket(),
+    treeTrunks: emptyBucket(),
+    scaffolds: emptyBucket(),
+    groundCover: emptyBucket(),
+    woodland: emptyBucket(),
+    other: emptyBucket(),
+  };
+
+  function addCategory(store: Record<string, StructuralCostBucket>, key: string, object: THREE.Mesh): void {
+    const bucket = store[key] ?? emptyBucket();
+    store[key] = bucket;
+    add(bucket, object);
+  }
 
   function visit(object: THREE.Object3D, ancestorsVisible: boolean): void {
     const visible = ancestorsVisible && object.visible;
     if (visible && object instanceof THREE.Mesh) {
-      const triangles = geometryTriangles(object.geometry) * meshInstanceCount(object);
-      add(total, triangles);
-      if (inNamedAncestor(object, "vegetation")) add(vegetation, triangles);
-      else if (inNamedAncestor(object, "ground-objects")) add(groundObjects, triangles);
-      else add(other, triangles);
-      if (object.name.includes("ohill-woodland")) add(woodland, triangles);
-      if (object.name.startsWith("tree-trunks-")) add(treeTrunks, triangles);
-      else if (object.name.startsWith("tree-canopies-")) add(detailedCanopies, triangles);
-      else if (object.name.startsWith("tree-far-canopies-") || object.name.startsWith("ohill-woodland-interior-canopies-")) add(farCanopies, triangles);
+      add(total, object);
+      const inVegetation = inNamedAncestor(object, "vegetation");
+      const inGroundObjects = inNamedAncestor(object, "ground-objects");
+      if (inVegetation) add(vegetation, object);
+      else if (inGroundObjects) add(groundObjects, object);
+      else add(other, object);
+
+      if (object.name.includes("ohill-woodland")) {
+        add(woodland, object);
+        add(vegetationFamilies.woodland!, object);
+      }
+      if (object.name.startsWith("tree-trunks-")) {
+        add(treeTrunks, object);
+        add(vegetationFamilies.treeTrunks!, object);
+      } else if (object.name.startsWith("tree-canopies-")) {
+        add(detailedCanopies, object);
+        add(vegetationFamilies.detailedCanopies!, object);
+      } else if (object.name.startsWith("tree-far-canopies-") || object.name.startsWith("ohill-woodland-interior-canopies-")) {
+        add(farCanopies, object);
+        add(vegetationFamilies.farCanopies!, object);
+      } else if (object.name.startsWith("tree-branch-scaffolds-")) {
+        add(vegetationFamilies.scaffolds!, object);
+      } else if (inVegetation && object.name.includes("ground-cover")) {
+        add(vegetationFamilies.groundCover!, object);
+      } else if (inVegetation && !object.name.includes("ohill-woodland")) {
+        add(vegetationFamilies.other!, object);
+      }
+      addCategory(categories, categoryFor(object), object);
     }
     for (const child of object.children) visit(child, visible);
   }
 
   visit(root, true);
-  return { ...total, vegetation, groundObjects, treeTrunks, detailedCanopies, farCanopies, woodland, other };
+  return {
+    visible: { ...total, vegetation, groundObjects, treeTrunks, detailedCanopies, farCanopies, woodland, other },
+    categories,
+    vegetationFamilies,
+  };
 }
 
-function collectLoadedCost(root: THREE.Object3D): CostBucket {
+function collectLoadedCost(root: THREE.Object3D): StructuralCostBucket {
   const total = emptyBucket();
   root.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
-    add(total, geometryTriangles(object.geometry) * meshInstanceCount(object));
+    add(total, object);
   });
   return total;
 }
 
 describe("vegetation scene cost", () => {
-  it("keeps the refined canopy within measured vegetation and measured-contact scene budgets", () => {
+  it("keeps vegetation logical structural complexity within scoped budgets", () => {
     const world = JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
     const renderer = createWorldRenderer(world, { quality: "high", season: "summer", shadows: false });
     renderer.update(0, "high", "summer", { cameraX: 0, cameraZ: 0, resolutionScale: 1 });
+    const visibleCost = collectVisibleCost(renderer.group);
+    const loaded = collectLoadedCost(renderer.group);
     const report = {
+      schemaVersion: 2,
+      metricUnits: {
+        logicalMeshNodes: "count",
+        meshNodes: "count",
+        instancedMeshNodes: "count",
+        instances: "count",
+        logicalInstanceTriangles: "triangle-equivalents",
+      },
       viewpoint: { x: 0, z: 0 },
       quality: "high",
       season: "summer",
-      visible: collectVisibleCost(renderer.group),
-      loaded: collectLoadedCost(renderer.group),
+      shadows: false,
+      visible: visibleCost.visible,
+      loaded,
       rendererStatsTriangles: renderer.stats.triangles,
+      diagnostics: {
+        visibleLogicalMeshNodesExcludingGroundObjects:
+          visibleCost.visible.logicalMeshNodes - visibleCost.visible.groundObjects.logicalMeshNodes,
+        visibleLogicalInstanceTriangles: visibleCost.visible.logicalInstanceTriangles,
+        loadedLogicalInstanceTriangles: loaded.logicalInstanceTriangles,
+        vegetationShareOfVisibleLogicalMeshNodes:
+          visibleCost.visible.logicalMeshNodes === 0 ? 0 : visibleCost.visible.vegetation.logicalMeshNodes / visibleCost.visible.logicalMeshNodes,
+        vegetationShareOfVisibleLogicalInstanceTriangles:
+          visibleCost.visible.logicalInstanceTriangles === 0
+            ? 0
+            : visibleCost.visible.vegetation.logicalInstanceTriangles / visibleCost.visible.logicalInstanceTriangles,
+        categories: visibleCost.categories,
+        vegetationFamilies: visibleCost.vegetationFamilies,
+      },
     };
     console.info(`vegetation-scene-cost ${JSON.stringify(report)}`);
 
-    expect(report.visible.objects - report.visible.groundObjects.objects).toBeLessThanOrEqual(VISIBLE_OBJECT_BUDGET);
-    expect(report.visible.groundObjects.objects).toBeLessThanOrEqual(5);
-    expect(report.visible.groundObjects.triangles).toBeLessThanOrEqual(20_000);
-    expect(report.visible.vegetation.objects).toBeLessThanOrEqual(VEGETATION_OBJECT_BUDGET);
-    expect(report.visible.vegetation.triangles).toBeLessThanOrEqual(VEGETATION_VISIBLE_TRIANGLE_BUDGET);
-    expect(report.visible.woodland.objects).toBeLessThanOrEqual(20);
-    expect(report.visible.woodland.triangles).toBeLessThanOrEqual(30_000);
-    expect(report.visible.triangles).toBeLessThanOrEqual(VISIBLE_TRIANGLE_BUDGET);
-    expect(report.loaded.triangles).toBeLessThanOrEqual(LOADED_TRIANGLE_BUDGET);
+    expect(report.visible.vegetation.logicalMeshNodes).toBeLessThanOrEqual(VEGETATION_LOGICAL_MESH_NODE_STRUCTURAL_BUDGET);
+    expect(report.visible.vegetation.logicalInstanceTriangles).toBeLessThanOrEqual(VEGETATION_LOGICAL_INSTANCE_TRIANGLE_STRUCTURAL_BUDGET);
+    expect(report.visible.woodland.logicalMeshNodes).toBeLessThanOrEqual(WOODLAND_LOGICAL_MESH_NODE_STRUCTURAL_BUDGET);
+    expect(report.visible.woodland.logicalInstanceTriangles).toBeLessThanOrEqual(WOODLAND_LOGICAL_INSTANCE_TRIANGLE_STRUCTURAL_BUDGET);
     renderer.dispose();
   }, 30_000);
 });

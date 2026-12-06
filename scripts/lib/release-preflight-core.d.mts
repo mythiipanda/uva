@@ -22,7 +22,7 @@ export interface ReleasePreflightDependencies {
 export interface ReleasePreflightOptions {
   expectedSha: string | null;
   proof: string | null;
-  perf: string | null;
+  perf: string[];
   requirePrebuilt: boolean;
   errors: string[];
 }
@@ -43,7 +43,7 @@ export interface ReleasePreflightResult {
   expectedSha: string | null;
   options: {
     proof: string | null;
-    perf: string | null;
+    perf: string[];
     requirePrebuilt: boolean;
   };
   checks: Record<string, PreflightCheckResult>;

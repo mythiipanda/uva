@@ -43,7 +43,23 @@ const DEFAULT_PROBES = Object.freeze([
     label: "Vegetation close",
     position: { x: -38.4, y: 7, z: 235.5 },
     target: { x: -41.9, y: 5, z: 237.9 },
-    yaw: Math.PI / 2,
+    yaw: 1.570796,
+    pitch: -0.08,
+  },
+  {
+    id: "corner-university-streetwall",
+    label: "Corner University streetwall",
+    position: { x: 306.24, y: 7, z: 151.284 },
+    target: { x: 250.9, y: 4, z: 80.2 },
+    yaw: 0.661503,
+    pitch: -0.08,
+  },
+  {
+    id: "mccormick-dorm-court",
+    label: "McCormick dormitory court",
+    position: { x: -649.6, y: 7, z: 135.3 },
+    target: { x: -650.5, y: 4, z: 87.5 },
+    yaw: 0.018826,
     pitch: -0.08,
   },
 ]);
@@ -57,14 +73,46 @@ const MOVING_PROBE = Object.freeze({
   pitch: -0.06,
 });
 
+const KINEMATIC_EVIDENCE_LABEL = "kinematic-render-cost-not-collision-or-asset-streaming-proof";
+
+const SCRIPTED_TRAVERSALS = Object.freeze([
+  {
+    id: "traversal-corner-streetwall",
+    label: "Corner streetwall kinematic traversal",
+    kind: "kinematic-traversal",
+    method: "teleport-interpolated-polyline",
+    evidenceLabel: KINEMATIC_EVIDENCE_LABEL,
+    waypoints: Object.freeze([
+      Object.freeze([306.24, 151.284]),
+      Object.freeze([284.499, 130.479]),
+      Object.freeze([240.916, 63.895]),
+    ]),
+    durationMs: 16000,
+  },
+  {
+    id: "traversal-mccormick-court",
+    label: "McCormick court kinematic traversal",
+    kind: "kinematic-traversal",
+    method: "teleport-interpolated-polyline",
+    evidenceLabel: KINEMATIC_EVIDENCE_LABEL,
+    waypoints: Object.freeze([
+      Object.freeze([-663.8, 169.9]),
+      Object.freeze([-649.6, 135.3]),
+      Object.freeze([-644.2, 101]),
+      Object.freeze([-633.1, 74.1]),
+    ]),
+    durationMs: 15000,
+  },
+]);
+
 function usage() {
   return [
     "Usage: node scripts/browser-perf-probe.mjs --url=<url> --out=<path> [options]",
     "Options:",
-    "  --warmup-ms=<ms>       Scene warmup duration, default 2500",
-    "  --sample-ms=<ms>       Frame sampling duration per probe, default 1800",
-    "  --settle-ms=<ms>       Settle duration after each viewpoint, default 350",
-    "  --movement-ms=<ms>     Moving-camera frame sampling duration, default 6000",
+    "  --warmup-ms=<ms>       Scene warmup duration, default 4000",
+    "  --sample-ms=<ms>       Frame sampling duration per probe, default 4000",
+    "  --settle-ms=<ms>       Settle duration after each viewpoint, default 1000",
+    "  --movement-ms=<ms>     Moving-camera frame sampling duration, default 9000",
     "  --quality=<auto|high>  Quality preference seeded before app boot, default auto",
     "  --viewport=<WxH>       Browser viewport, default 1280x720",
     "  --headless=<boolean>   Launch Chromium headless, default true",
@@ -97,10 +145,10 @@ function parseArgs(argv) {
   const options = {
     url: null,
     out: null,
-    warmupMs: 2500,
-    sampleMs: 1800,
-    settleMs: 350,
-    movementMs: 6000,
+    warmupMs: 4000,
+    sampleMs: 4000,
+    settleMs: 1000,
+    movementMs: 9000,
     quality: "auto",
     width: 1280,
     height: 720,
@@ -163,26 +211,35 @@ function summarizeFrames(samples) {
     return {
       samples: 0,
       medianFps: 0,
+      p50FrameMs: 0,
       medianFrameMs: 0,
+      p90FrameMs: 0,
       p95FrameMs: 0,
+      p99FrameMs: 0,
       meanFrameMs: 0,
       minFrameMs: 0,
       maxFrameMs: 0,
+      framesOver33ms: 0,
+      framesOver50ms: 0,
     };
   }
   const sorted = [...clean].sort((a, b) => a - b);
   const medianFrameMs = percentile(sorted, 50);
-  const p95FrameMs = percentile(sorted, 95);
   const total = clean.reduce((sum, sample) => sum + sample, 0);
   const fpsValues = clean.map((sample) => 1000 / sample).sort((a, b) => a - b);
   return {
     samples: clean.length,
     medianFps: percentile(fpsValues, 50),
+    p50FrameMs: medianFrameMs,
     medianFrameMs,
-    p95FrameMs,
+    p90FrameMs: percentile(sorted, 90),
+    p95FrameMs: percentile(sorted, 95),
+    p99FrameMs: percentile(sorted, 99),
     meanFrameMs: total / clean.length,
     minFrameMs: sorted[0],
     maxFrameMs: sorted[sorted.length - 1],
+    framesOver33ms: clean.filter((sample) => sample > 33).length,
+    framesOver50ms: clean.filter((sample) => sample > 50).length,
   };
 }
 
@@ -849,6 +906,7 @@ function computeQualityTransitions(series) {
         atMs: Number(entry.atMs) || 0,
         before: previous.key,
         after: current,
+        direction: qualityTransitionDirection({ before: previous.key, after: current }),
       });
     }
     previous = { key: current };
@@ -856,10 +914,20 @@ function computeQualityTransitions(series) {
   return transitions;
 }
 
-function transitionIsDowngrade(transition) {
+function qualityTransitionDirection(transition) {
   const beforeLevel = QUALITY_LEVEL_ORDER[transition.before.activeLevel] ?? -1;
   const afterLevel = QUALITY_LEVEL_ORDER[transition.after.activeLevel] ?? -1;
-  return afterLevel < beforeLevel || (transition.after.resolutionScale ?? 1) < (transition.before.resolutionScale ?? 1) - 0.001;
+  if (afterLevel > beforeLevel) return "upgrade";
+  if (afterLevel < beforeLevel) return "downgrade";
+  const beforeScale = transition.before.resolutionScale ?? 1;
+  const afterScale = transition.after.resolutionScale ?? 1;
+  if (afterScale > beforeScale + 0.001) return "upgrade";
+  if (afterScale < beforeScale - 0.001) return "downgrade";
+  return "neutral";
+}
+
+function transitionIsDowngrade(transition) {
+  return qualityTransitionDirection(transition) === "downgrade";
 }
 
 function qualityAdaptationObserved(initialStatus, finalStatus, transitions) {
@@ -1143,6 +1211,266 @@ async function readMemory(page, cdp) {
   };
 }
 
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function yawTowardsDelta(dx, dz) {
+  return Math.atan2(-dx, -dz);
+}
+
+function polylineLength(waypoints) {
+  let total = 0;
+  for (let index = 1; index < waypoints.length; index += 1) {
+    total += Math.hypot(waypoints[index][0] - waypoints[index - 1][0], waypoints[index][1] - waypoints[index - 1][1]);
+  }
+  return total;
+}
+
+function interpolatePolyline(waypoints, distanceMeters) {
+  let traveled = 0;
+  for (let index = 1; index < waypoints.length; index += 1) {
+    const start = waypoints[index - 1];
+    const end = waypoints[index];
+    const dx = end[0] - start[0];
+    const dz = end[1] - start[1];
+    const segmentLength = Math.hypot(dx, dz);
+    if (segmentLength > 0 && distanceMeters <= traveled + segmentLength) {
+      const fraction = Math.max(0, Math.min(1, (distanceMeters - traveled) / segmentLength));
+      return {
+        x: start[0] + dx * fraction,
+        z: start[1] + dz * fraction,
+        yaw: yawTowardsDelta(dx, dz),
+      };
+    }
+    traveled += segmentLength;
+  }
+  const last = waypoints[waypoints.length - 1];
+  const previous = waypoints[Math.max(0, waypoints.length - 2)];
+  return {
+    x: last[0],
+    z: last[1],
+    yaw: yawTowardsDelta(last[0] - previous[0], last[1] - previous[1]),
+  };
+}
+
+function projectedPolylineDistance(waypoints, point) {
+  if (!point) return null;
+  let bestDistance = 0;
+  let bestErrorSquared = Number.POSITIVE_INFINITY;
+  let traveled = 0;
+  for (let index = 1; index < waypoints.length; index += 1) {
+    const start = waypoints[index - 1];
+    const end = waypoints[index];
+    const dx = end[0] - start[0];
+    const dz = end[1] - start[1];
+    const lengthSquared = dx * dx + dz * dz;
+    const segmentLength = Math.sqrt(lengthSquared);
+    if (segmentLength === 0) continue;
+    const fraction = Math.max(0, Math.min(1, ((point.x - start[0]) * dx + (point.z - start[1]) * dz) / lengthSquared));
+    const projectedX = start[0] + dx * fraction;
+    const projectedZ = start[1] + dz * fraction;
+    const errorSquared = (point.x - projectedX) ** 2 + (point.z - projectedZ) ** 2;
+    if (errorSquared < bestErrorSquared) {
+      bestErrorSquared = errorSquared;
+      bestDistance = traveled + segmentLength * fraction;
+    }
+    traveled += segmentLength;
+  }
+  return bestDistance;
+}
+
+function traversalStartViewpoint(route) {
+  const first = route.waypoints[0];
+  const second = route.waypoints[1];
+  return {
+    position: { x: first[0], y: 7, z: first[1] },
+    yaw: yawTowardsDelta(second[0] - first[0], second[1] - first[1]),
+  };
+}
+
+async function driveKinematicTraversal(page, route) {
+  const pathLengthMeters = polylineLength(route.waypoints);
+  const startedAtMs = Date.now();
+  let teleportCount = 0;
+  let failedTeleportCount = 0;
+  let error = null;
+  let commandedDistanceMeters = 0;
+  while (true) {
+    const iterationStartedAtMs = Date.now();
+    const elapsedMs = iterationStartedAtMs - startedAtMs;
+    const fraction = Math.max(0, Math.min(1, elapsedMs / route.durationMs));
+    commandedDistanceMeters = pathLengthMeters * fraction;
+    const point = interpolatePolyline(route.waypoints, commandedDistanceMeters);
+    try {
+      const result = await applyViewpoint(page, { position: { x: point.x, z: point.z }, yaw: point.yaw });
+      teleportCount += 1;
+      if (!result.applied) {
+        failedTeleportCount += 1;
+        error ??= result.reason ?? "setViewpoint did not apply";
+      }
+    } catch (caught) {
+      failedTeleportCount += 1;
+      error ??= caught instanceof Error ? caught.message : String(caught);
+    }
+    if (fraction >= 1) break;
+    const elapsedInIteration = Date.now() - iterationStartedAtMs;
+    await delay(Math.max(0, 50 - elapsedInIteration));
+  }
+  return {
+    method: route.method,
+    updateCadenceMs: 50,
+    commandedDistanceMeters,
+    teleportCount,
+    failedTeleportCount,
+    error,
+  };
+}
+
+async function measureMovement({ page, cdp, network, consoleMessages, pageErrors, options, definition }) {
+  const inputSprint = definition.kind === "input-sprint";
+  const viewpoint = inputSprint ? MOVING_PROBE : traversalStartViewpoint(definition);
+  const movementMs = inputSprint ? options.movementMs : definition.durationMs;
+  const camera = await applyViewpoint(page, viewpoint);
+  await page.waitForTimeout(options.settleMs);
+  await resetRenderMeasurements(page);
+  const memoryBefore = await readMemory(page, cdp);
+  const qualityBefore = await readQualityStatus(page);
+  const playerBefore = await readPlayer(page);
+  const shadowLatticeBefore = await readShadowLatticeStatus(page);
+  const startWallMs = Date.now();
+  const startPerfMs = await performanceNow(page);
+  const startNetwork = networkSnapshot(network);
+  let frame;
+  let qualitySeries;
+  let executionError = null;
+  let traversalExecution = null;
+  try {
+    if (inputSprint) {
+      await page.keyboard.down("Shift");
+      await page.keyboard.down("w");
+      try {
+        [frame, qualitySeries] = await Promise.all([
+          sampleFrames(page, movementMs),
+          sampleQualitySeries(page, movementMs),
+        ]);
+      } finally {
+        await page.keyboard.up("w");
+        await page.keyboard.up("Shift");
+      }
+    } else {
+      [frame, qualitySeries, traversalExecution] = await Promise.all([
+        sampleFrames(page, movementMs),
+        sampleQualitySeries(page, movementMs),
+        driveKinematicTraversal(page, definition),
+      ]);
+      executionError = traversalExecution.error;
+    }
+  } catch (error) {
+    executionError = error instanceof Error ? error.message : String(error);
+    frame = {
+      ...summarizeFrames([]),
+      rawSamples: [],
+      elapsedMs: 0,
+      unsupported: true,
+    };
+    qualitySeries = [];
+  }
+  const endWallMs = Date.now();
+  const endPerfMs = await performanceNow(page);
+  const qualityAfter = await readQualityStatus(page);
+  const playerAfter = await readPlayer(page);
+  const memoryAfter = await readMemory(page, cdp);
+  const shadowLatticeAfter = await readShadowLatticeStatus(page);
+  const longTasks = await readLongTasks(page, startPerfMs, endPerfMs);
+  const qualityForEstimate = qualityAfter.status ?? qualityBefore.status ?? { activeLevel: "high" };
+  const render = withMemoryEstimate(await readRenderInfo(page), qualityForEstimate);
+  const endNetwork = networkSnapshot(network);
+  const transitions = computeQualityTransitions(qualitySeries);
+  const finalFiveSecondStartMs = Math.max(0, movementMs - 5000);
+  const finalFiveSecondTransitionCount = transitions.filter((transition) => transition.atMs >= finalFiveSecondStartMs).length;
+  const displacementMeters = playerBefore && playerAfter
+    ? Math.hypot(playerAfter.x - playerBefore.x, playerAfter.z - playerBefore.z)
+    : 0;
+  const displacement3DMeters = playerBefore && playerAfter
+    ? Math.hypot(
+      playerAfter.x - playerBefore.x,
+      playerAfter.y - playerBefore.y,
+      playerAfter.z - playerBefore.z,
+    )
+    : 0;
+  const pathLengthMeters = inputSprint ? null : polylineLength(definition.waypoints);
+  let pathCompletionRatio = null;
+  if (!inputSprint && pathLengthMeters !== null && pathLengthMeters > 0) {
+    const commandedRatio = traversalExecution === null ? 0 : traversalExecution.commandedDistanceMeters / pathLengthMeters;
+    const observedDistance = projectedPolylineDistance(definition.waypoints, playerAfter);
+    const observedRatio = observedDistance === null ? commandedRatio : observedDistance / pathLengthMeters;
+    pathCompletionRatio = Math.min(commandedRatio, observedRatio);
+  }
+  const waypointPath = inputSprint
+    ? null
+    : definition.waypoints.map(([x, z]) => ({ x, z }));
+  return {
+    id: definition.id,
+    label: definition.label,
+    kind: definition.kind,
+    method: inputSprint ? "playwright-keyboard-input" : definition.method,
+    keysOrPath: inputSprint
+      ? { type: "keys", keys: ["W", "Shift"] }
+      : { type: "polyline", waypoints: waypointPath },
+    evidenceLabel: inputSprint ? "real-input-player-controller-not-obstacle-contact-collision-proof" : definition.evidenceLabel,
+    viewpoint,
+    camera,
+    input: inputSprint
+      ? {
+        method: "playwright-keyboard-input",
+        keys: ["W", "Shift"],
+        error: executionError,
+      }
+      : null,
+    traversal: inputSprint ? null : traversalExecution,
+    movementMs,
+    postWarmup: true,
+    frame,
+    displacementMeters,
+    displacement3DMeters,
+    pathLengthMeters,
+    pathCompletionRatio,
+    player: {
+      before: playerBefore,
+      after: playerAfter,
+    },
+    memory: memoryWindow(memoryBefore, memoryAfter),
+    quality: {
+      before: qualityBefore,
+      after: qualityAfter,
+      series: qualitySeries,
+      transitions,
+      adaptationObserved: qualityAdaptationObserved(qualityBefore.status, qualityAfter.status, transitions),
+      finalFiveSecondTransitionCount,
+    },
+    shadowLattice: {
+      available: shadowLatticeBefore.available || shadowLatticeAfter.available,
+      reason: shadowLatticeBefore.reason ?? shadowLatticeAfter.reason,
+      before: shadowLatticeBefore,
+      after: shadowLatticeAfter,
+      qualityTransitionCount: transitions.length,
+    },
+    longTaskCount: longTasks.count,
+    longTasks,
+    network: networkDelta(startNetwork, endNetwork),
+    console: phaseConsoleSummary(consoleMessages, pageErrors, startWallMs, endWallMs),
+    render,
+    timing: {
+      startedAtWallMs: startWallMs,
+      endedAtWallMs: endWallMs,
+      startedAtMs: startPerfMs,
+      endedAtMs: endPerfMs,
+      durationMs: endWallMs - startWallMs,
+    },
+  };
+}
+
 async function runProbe(options) {
   let browser;
   const startedAt = new Date().toISOString();
@@ -1345,116 +1673,31 @@ async function runProbe(options) {
       });
     }
 
-    const movementCamera = await applyViewpoint(page, MOVING_PROBE);
-    await page.waitForTimeout(options.settleMs);
-    await resetRenderMeasurements(page);
-    const movementMemoryBefore = await readMemory(page, cdp);
-    const movementQualityBefore = await readQualityStatus(page);
-    const movementPlayerBefore = await readPlayer(page);
-    const shadowLatticeBefore = await readShadowLatticeStatus(page);
-    const movementStartWallMs = Date.now();
-    const movementStartPerfMs = await performanceNow(page);
-    const movementStartNetwork = networkSnapshot(network);
-    let movementFrame;
-    let movementQualitySeries;
-    let movementInputError = null;
-    try {
-      await page.keyboard.down("Shift");
-      await page.keyboard.down("w");
-      try {
-        const framePromise = sampleFrames(page, options.movementMs);
-        const qualitySeriesPromise = sampleQualitySeries(page, options.movementMs);
-        [movementFrame, movementQualitySeries] = await Promise.all([framePromise, qualitySeriesPromise]);
-      } finally {
-        await page.keyboard.up("w");
-        await page.keyboard.up("Shift");
-      }
-    } catch (error) {
-      movementInputError = error instanceof Error ? error.message : String(error);
-      movementFrame = {
-        ...summarizeFrames([]),
-        rawSamples: [],
-        elapsedMs: 0,
-        unsupported: true,
-      };
-      movementQualitySeries = [];
+    const movementDefinitions = [
+      {
+        id: MOVING_PROBE.id,
+        label: MOVING_PROBE.label,
+        kind: "input-sprint",
+      },
+      ...SCRIPTED_TRAVERSALS,
+    ];
+    const movementResults = [];
+    for (const definition of movementDefinitions) {
+      movementResults.push(await measureMovement({
+        page,
+        cdp,
+        network,
+        consoleMessages,
+        pageErrors,
+        options,
+        definition,
+      }));
     }
-    const movementEndWallMs = Date.now();
-    const movementEndPerfMs = await performanceNow(page);
-    const movementQualityAfter = await readQualityStatus(page);
-    const movementPlayerAfter = await readPlayer(page);
-    const movementMemoryAfter = await readMemory(page, cdp);
-    const shadowLatticeAfter = await readShadowLatticeStatus(page);
-    const movementLongTasks = await readLongTasks(page, movementStartPerfMs, movementEndPerfMs);
-    const movementQualityForEstimate = movementQualityAfter.status ?? movementQualityBefore.status ?? { activeLevel: "high" };
-    const movementRender = withMemoryEstimate(await readRenderInfo(page), movementQualityForEstimate);
-    const movementEndNetwork = networkSnapshot(network);
-    const movementTransitions = computeQualityTransitions(movementQualitySeries);
-    const finalFiveSecondStartMs = Math.max(0, options.movementMs - 5000);
-    const finalFiveSecondTransitionCount = movementTransitions.filter((transition) => transition.atMs >= finalFiveSecondStartMs).length;
-    const displacementMeters = movementPlayerBefore && movementPlayerAfter
-      ? Math.hypot(movementPlayerAfter.x - movementPlayerBefore.x, movementPlayerAfter.z - movementPlayerBefore.z)
-      : 0;
-    const displacement3DMeters = movementPlayerBefore && movementPlayerAfter
-      ? Math.hypot(
-        movementPlayerAfter.x - movementPlayerBefore.x,
-        movementPlayerAfter.y - movementPlayerBefore.y,
-        movementPlayerAfter.z - movementPlayerBefore.z,
-      )
-      : 0;
-    const movement = {
-      id: MOVING_PROBE.id,
-      label: MOVING_PROBE.label,
-      kind: "movement",
-      viewpoint: MOVING_PROBE,
-      camera: movementCamera,
-      input: {
-        method: "playwright-keyboard",
-        keys: ["ShiftLeft", "KeyW"],
-        error: movementInputError,
-      },
-      movementMs: options.movementMs,
-      postWarmup: true,
-      frame: movementFrame,
-      displacementMeters,
-      displacement3DMeters,
-      player: {
-        before: movementPlayerBefore,
-        after: movementPlayerAfter,
-      },
-      memory: memoryWindow(movementMemoryBefore, movementMemoryAfter),
-      quality: {
-        before: movementQualityBefore,
-        after: movementQualityAfter,
-        series: movementQualitySeries,
-        transitions: movementTransitions,
-        adaptationObserved: qualityAdaptationObserved(initialQuality.status, movementQualityAfter.status, movementTransitions),
-        finalFiveSecondTransitionCount,
-      },
-      shadowLattice: {
-        available: shadowLatticeBefore.available || shadowLatticeAfter.available,
-        reason: shadowLatticeBefore.reason ?? shadowLatticeAfter.reason,
-        before: shadowLatticeBefore,
-        after: shadowLatticeAfter,
-        qualityTransitionCount: movementTransitions.length,
-      },
-      longTaskCount: movementLongTasks.count,
-      longTasks: movementLongTasks,
-      network: networkDelta(movementStartNetwork, movementEndNetwork),
-      console: phaseConsoleSummary(consoleMessages, pageErrors, movementStartWallMs, movementEndWallMs),
-      render: movementRender,
-      timing: {
-        startedAtWallMs: movementStartWallMs,
-        endedAtWallMs: movementEndWallMs,
-        startedAtMs: movementStartPerfMs,
-        endedAtMs: movementEndPerfMs,
-        durationMs: movementEndWallMs - movementStartWallMs,
-      },
-    };
 
     const longTasks = await readLongTasks(page);
-    const memory = movementMemoryAfter;
-    const finalQuality = movementQualityAfter;
+    const finalMovement = movementResults[movementResults.length - 1];
+    const memory = finalMovement.memory.after;
+    const finalQuality = finalMovement.quality.after;
     const world = await readWorldInfo(page);
     const perfHookAvailable = await page.evaluate(() => {
       const hook = globalThis.__UVA_PERF__ ?? globalThis.__UVA_PERF_HOOKS__;
@@ -1479,9 +1722,9 @@ async function runProbe(options) {
         network: probeResult.network,
         console: probeResult.console,
       })),
-      {
+      ...movementResults.map((movement) => ({
         id: `movement:${movement.id}`,
-        kind: "movement",
+        kind: movement.kind,
         probeId: movement.id,
         label: movement.label,
         timing: movement.timing,
@@ -1493,7 +1736,7 @@ async function runProbe(options) {
         longTasks: movement.longTasks,
         network: movement.network,
         console: movement.console,
-      },
+      })),
     ];
 
     await context.close();
@@ -1527,10 +1770,10 @@ async function runProbe(options) {
     const consoleWarningCount = consoleMessages.filter((message) => message.type === "warning").length;
     const errors = [...mainConsoleErrors, ...mainPageErrors, ...startupAttemptConsoleErrors, ...startupAttemptPageErrors].slice(0, 20);
     const warnings = consoleMessages.filter((message) => message.type === "warning").map((message) => message.text).slice(0, 20);
-    const anyCameraApplied = probeResults.some((probeResult) => probeResult.camera.applied) || movement.camera.applied;
+    const anyCameraApplied = probeResults.some((probeResult) => probeResult.camera.applied) || movementResults.some((movement) => movement.camera.applied);
 
     return {
-      schemaVersion: 1,
+      schemaVersion: 2,
       kind: "uva-browser-perf-probe",
       status: "ok",
       startedAt,
@@ -1579,13 +1822,14 @@ async function runProbe(options) {
       hooks: {
         perfHookAvailable,
         cameraControlAvailable: anyCameraApplied,
-        rendererInfoAvailable: movementRender.available,
+        rendererInfoAvailable: finalMovement.render.available,
       },
-      render: movementRender,
+      render: finalMovement.render,
       world,
       probes: probeResults,
       probeCount: probeResults.length,
-      movement,
+      movements: movementResults,
+      movementCount: movementResults.length,
       phases,
       environment: {
         enterGrounds,
@@ -1613,7 +1857,7 @@ async function main() {
       ? " Playwright Chromium is unavailable; run `npx playwright install chromium` in this worktree."
       : "";
     const failure = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       kind: "uva-browser-perf-probe",
       status: "error",
       startedAt: new Date().toISOString(),

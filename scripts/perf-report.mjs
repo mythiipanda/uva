@@ -2,22 +2,25 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 
-const COMPARISONS = Object.freeze([
-  { key: "metrics.frame.medianFrameMs", label: "Median frame time", unit: "ms", direction: "lower", noiseFloor: 1 },
-  { key: "metrics.frame.p95FrameMs", label: "P95 frame time", unit: "ms", direction: "lower", noiseFloor: 2 },
-  { key: "metrics.frame.medianFps", label: "Median FPS", unit: "fps", direction: "higher", noiseFloor: 1 },
-  { key: "metrics.longTasks.count", label: "Long tasks", unit: "count", direction: "lower", noiseFloor: 1 },
-  { key: "metrics.memory.usedJSHeapSizeBytes", label: "Used JS heap", unit: "bytes", direction: "lower", noiseFloor: 512 * 1024 },
-  { key: "metrics.startup.startupMs", label: "Startup time", unit: "ms", direction: "lower", noiseFloor: 150 },
-  { key: "metrics.network.totalEncodedBytes", label: "Encoded network bytes", unit: "bytes", direction: "lower", noiseFloor: 1024 },
-  { key: "metrics.console.errorCount", label: "Console errors", unit: "count", direction: "lower", noiseFloor: 0 },
+const AGGREGATE_COMPARISONS = Object.freeze([
+  { key: "frame.medianFrameMs", label: "Median frame time", unit: "ms", direction: "lower", noiseFloor: 0.25 },
+  { key: "frame.p90FrameMs", label: "P90 frame time", unit: "ms", direction: "lower", noiseFloor: 0.5 },
+  { key: "frame.p95FrameMs", label: "P95 frame time", unit: "ms", direction: "lower", noiseFloor: 0.75 },
+  { key: "frame.p99FrameMs", label: "P99 frame time", unit: "ms", direction: "lower", noiseFloor: 1 },
+  { key: "frame.framesOver33ms", label: "Frames over 33 ms", unit: "count", direction: "lower", noiseFloor: 0 },
+  { key: "frame.framesOver50ms", label: "Frames over 50 ms", unit: "count", direction: "lower", noiseFloor: 0 },
+  { key: "longTasks.count", label: "Long tasks", unit: "count", direction: "lower", noiseFloor: 0 },
+  { key: "memory.usedJSHeapSizeBytes", label: "Used JS heap", unit: "bytes", direction: "lower", noiseFloor: 512 * 1024 },
+  { key: "startup.startupMs", label: "Startup time", unit: "ms", direction: "lower", noiseFloor: 150 },
+  { key: "network.totalEncodedBytes", label: "Encoded network bytes", unit: "bytes", direction: "lower", noiseFloor: 1024 },
+  { key: "console.errorCount", label: "Console errors", unit: "count", direction: "lower", noiseFloor: 0 },
 ]);
 
 function usage() {
   return [
     "Usage:",
     "  node scripts/perf-report.mjs report --input=<report.json> --output=<report.md>",
-    "  node scripts/perf-report.mjs compare --baseline=<baseline.json> --candidate=<candidate.json> --output=<compare.md> --json=<compare.json>",
+    "  node scripts/perf-report.mjs compare --baseline=<run1.json[,run2.json...]> --candidate=<run1.json[,run2.json...]> --output=<compare.md> --json=<compare.json>",
   ].join("\n");
 }
 
@@ -95,131 +98,210 @@ function metricRow(label, value) {
   return `| ${label} | ${value} |`;
 }
 
+function median(values) {
+  const sorted = values.filter((value) => Number.isFinite(value)).slice().sort((a, b) => a - b);
+  if (sorted.length === 0) return null;
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[middle - 1] + sorted[middle]) / 2 : sorted[middle];
+}
+
+function percentile(values, fraction) {
+  const sorted = values.filter((value) => Number.isFinite(value)).slice().sort((a, b) => a - b);
+  if (sorted.length === 0) return null;
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * fraction) - 1));
+  return sorted[index];
+}
+
+function spread(values) {
+  const valid = values.filter((value) => Number.isFinite(value));
+  if (valid.length === 0) return { min: null, max: null, spread: null };
+  const min = Math.min(...valid);
+  const max = Math.max(...valid);
+  return { min, max, spread: max - min };
+}
+
 function renderMarkdown(report) {
   const metrics = report.metrics ?? {};
   const validation = report.validation ?? {};
   const probes = Array.isArray(metrics.probes) ? metrics.probes : [];
+  const movements = Array.isArray(metrics.movements) ? metrics.movements : [];
   const lines = [
     "# UVA Simulator performance report",
     "",
+    `- Schema: ${report.schemaVersion ?? "unknown"}`,
     `- Status: ${report.status ?? "unknown"}`,
+    `- Evidence class: ${report.evidence?.class ?? "unknown"}`,
     `- Mode: ${report.mode ?? "unknown"}`,
     `- Generated: ${report.generatedAt ?? "unknown"}`,
     `- Target: ${report.run?.targetUrl ?? "unknown"}`,
     `- Git: ${report.run?.git?.sha ?? "unknown"}${report.run?.git?.dirty ? " (dirty)" : ""}`,
     `- Browser: ${metrics.browser?.name ?? "chromium"} ${metrics.browser?.version ?? "unknown"}`,
+    `- WebGL backend: ${metrics.browser?.webgl?.backend ?? "unknown"}`,
+    `- WebGL renderer: ${metrics.browser?.webgl?.renderer ?? "unknown"}`,
+    `- Software renderer: ${metrics.browser?.webgl?.softwareRenderer === false ? "false" : metrics.browser?.webgl?.softwareRenderer === true ? "true" : "unknown"}`,
     "",
     "## Headline metrics",
     "",
     "| Metric | Value |",
     "| --- | ---: |",
-    metricRow("Median FPS", formatMetric(get(metrics, "frame.medianFps"), "fps")),
     metricRow("Median frame time", formatMetric(get(metrics, "frame.medianFrameMs"), "ms")),
+    metricRow("P90 frame time", formatMetric(get(metrics, "frame.p90FrameMs"), "ms")),
     metricRow("P95 frame time", formatMetric(get(metrics, "frame.p95FrameMs"), "ms")),
+    metricRow("P99 frame time", formatMetric(get(metrics, "frame.p99FrameMs"), "ms")),
+    metricRow("Frames over 33 ms", formatNumber(get(metrics, "frame.framesOver33ms"), 0)),
+    metricRow("Frames over 50 ms", formatNumber(get(metrics, "frame.framesOver50ms"), 0)),
     metricRow("Frame samples", formatNumber(get(metrics, "frame.samples"), 0)),
     metricRow("Long tasks", formatNumber(get(metrics, "longTasks.count"), 0)),
-    metricRow("Long-task total", formatMetric(get(metrics, "longTasks.totalMs"), "ms")),
     metricRow("Used JS heap", formatMetric(get(metrics, "memory.usedJSHeapSizeBytes"), "bytes")),
     metricRow("Startup time", formatMetric(get(metrics, "startup.startupMs"), "ms")),
     metricRow("Startup measurements", formatNumber(get(metrics, "startup.measurementCount"), 0)),
-    metricRow("World parse time", formatMetric(get(metrics, "world.parseMs"), "ms")),
-    metricRow("First contentful paint", formatMetric(get(metrics, "startup.firstContentfulPaintMs"), "ms")),
     metricRow("Encoded network bytes", formatMetric(get(metrics, "network.totalEncodedBytes"), "bytes")),
-    metricRow("Network requests", formatNumber(get(metrics, "network.requestCount"), 0)),
     metricRow("Console errors", formatNumber(get(metrics, "console.errorCount"), 0)),
-    metricRow("Page errors", formatNumber(get(metrics, "console.pageErrorCount"), 0)),
     metricRow("Quality preference", metrics.quality?.requested ?? "unknown"),
     metricRow("Active quality", get(metrics, "quality.final.status.activeLevel") ?? "unknown"),
+    metricRow("Resolution scale", get(metrics, "quality.final.status.resolutionScale") ?? "unknown"),
     "",
-    "## Viewpoint probes",
+    "## Static viewpoint probes",
     "",
-    "| Probe | Camera hook | Median frame | P95 frame | Samples | Draw calls | Triangles | Long tasks |",
-    "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    "| Probe | P50 | P90 | P95 | P99 | >33 ms | Samples | Draw calls | Triangles | Long tasks |",
+    "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
   ];
 
   for (const probe of probes) {
-    lines.push(
-      `| ${probe.label ?? probe.id ?? "unknown"} | ${probe.camera?.applied ? probe.camera.method : `not applied${probe.camera?.reason ? `: ${probe.camera.reason}` : ""}`} | ${formatMetric(probe.frame?.medianFrameMs, "ms")} | ${formatMetric(probe.frame?.p95FrameMs, "ms")} | ${formatNumber(probe.frame?.samples, 0)} | ${formatNumber(probe.render?.drawCalls, 0)} | ${formatNumber(probe.render?.triangles, 0)} | ${formatNumber(probe.longTaskCount, 0)} |`,
-    );
+    lines.push(`| ${probe.label ?? probe.id ?? "unknown"} | ${formatMetric(probe.frame?.p50FrameMs, "ms")} | ${formatMetric(probe.frame?.p90FrameMs, "ms")} | ${formatMetric(probe.frame?.p95FrameMs, "ms")} | ${formatMetric(probe.frame?.p99FrameMs, "ms")} | ${formatNumber(probe.frame?.framesOver33ms, 0)} | ${formatNumber(probe.frame?.samples, 0)} | ${formatNumber(probe.render?.drawCalls, 0)} | ${formatNumber(probe.render?.triangles, 0)} | ${formatNumber(probe.longTaskCount, 0)} |`);
   }
 
   lines.push(
     "",
-    "## Moving probe",
+    "## Movement and traversal routes",
     "",
-    "| Probe | Displacement | Median frame | P95 frame | Max frame | Heap growth | Quality transitions | Long tasks |",
-    "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
-    `| ${metrics.movement?.label ?? metrics.movement?.id ?? "moving"} | ${formatNumber(metrics.movement?.displacementMeters)} m | ${formatMetric(metrics.movement?.frame?.medianFrameMs, "ms")} | ${formatMetric(metrics.movement?.frame?.p95FrameMs, "ms")} | ${formatMetric(metrics.movement?.frame?.maxFrameMs, "ms")} | ${formatMetric(metrics.movement?.memory?.growthBytes, "bytes")} | ${formatNumber(metrics.movement?.quality?.transitions?.length, 0)} | ${formatNumber(metrics.movement?.longTaskCount, 0)} |`,
+    "| Route | Kind | Displacement/path completion | P95 frame | >33 ms | Samples | Quality transitions | Long tasks | Evidence label |",
+    "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+  );
+  for (const movement of movements) {
+    const completion = movement.kind === "kinematic-traversal" ? `${formatNumber((movement.pathCompletionRatio ?? 0) * 100)}%` : `${formatNumber(movement.displacementMeters)} m`;
+    lines.push(`| ${movement.label ?? movement.id ?? "movement"} | ${movement.kind ?? "unknown"} | ${completion} | ${formatMetric(movement.frame?.p95FrameMs, "ms")} | ${formatNumber(movement.frame?.framesOver33ms, 0)} | ${formatNumber(movement.frame?.samples, 0)} | ${formatNumber(movement.quality?.transitions?.length, 0)} | ${formatNumber(movement.longTaskCount, 0)} | ${movement.evidenceLabel ?? "unknown"} |`);
+  }
+
+  lines.push(
     "",
     "## Renderer and hooks",
     "",
     `- Renderer info: ${metrics.render?.available ? "available" : "unavailable"}${metrics.render?.reason ? ` (${metrics.render.reason})` : ""}`,
-    `- Renderer source: ${metrics.render?.source ?? "unknown"}`,
     `- Draw calls: ${formatNumber(metrics.render?.drawCalls, 0)}`,
     `- Triangles: ${formatNumber(metrics.render?.triangles, 0)}`,
-    `- Geometries: ${formatNumber(metrics.render?.geometries, 0)}`,
-    `- Textures: ${formatNumber(metrics.render?.textures, 0)}`,
     `- Programs: ${formatNumber(metrics.render?.programs, 0)}`,
-    `- Estimated texture/shadow memory: ${formatMetric(metrics.render?.memoryEstimate?.totalBytes, "bytes")}`,
+    `- Textures: ${formatNumber(metrics.render?.textures, 0)}`,
     `- Camera control: ${metrics.hooks?.cameraControlAvailable ? "available" : "unavailable"}`,
-    `- Perf hook: ${metrics.hooks?.perfHookAvailable ? "available" : "unavailable"}`,
-    `- World info: ${metrics.world?.available ? "available" : `unavailable${metrics.world?.reason ? ` (${metrics.world.reason})` : ""}`}`,
     "",
     "## Validation",
     "",
     `- Required fields: ${validation.complete ? "complete" : "missing or invalid"}`,
   );
-
   if (Array.isArray(validation.problems) && validation.problems.length > 0) {
     for (const problem of validation.problems) lines.push(`- ${problem}`);
   }
-
-  if (Array.isArray(metrics.console?.errors) && metrics.console.errors.length > 0) {
-    lines.push("", "## Console errors", "");
-    for (const error of metrics.console.errors) lines.push(`- ${error}`);
-  }
-
   lines.push("");
   return lines.join("\n");
 }
 
-function compareMetric(baselineReport, candidateReport, definition) {
-  const baseline = finiteNumber(get(baselineReport, definition.key));
-  const candidate = finiteNumber(get(candidateReport, definition.key));
-  if (baseline === null || candidate === null) {
-    return {
-      label: definition.label,
-      key: definition.key,
-      unit: definition.unit,
-      direction: definition.direction,
-      noiseFloor: definition.noiseFloor,
-      baseline,
-      candidate,
-      delta: null,
-      percentDelta: null,
-      verdict: "missing",
-    };
+function parseArtifactList(value, optionName) {
+  if (typeof value !== "string") throw new Error(`compare requires --${optionName}\n${usage()}`);
+  const entries = value.split(",").map((entry) => entry.trim());
+  if (entries.some((entry) => entry.length === 0)) throw new Error(`--${optionName} contains an empty artifact path`);
+  const unique = new Set(entries);
+  if (unique.size !== entries.length) throw new Error(`--${optionName} contains duplicate artifact paths`);
+  return entries;
+}
+
+function assertSchemaV2(report, filePath) {
+  if (report?.schemaVersion !== 2) {
+    throw new Error(`${filePath} is schemaVersion ${report?.schemaVersion ?? "missing"}; schema v1 artifacts are legacy diagnostics and are rejected for v2 comparison/preflight`);
   }
+  if (report.kind !== "uva-perf-report") throw new Error(`${filePath} is not a uva-perf-report artifact`);
+  if (report.validation?.complete !== true || report.status !== "ok") {
+    throw new Error(`${filePath} is invalid release evidence; rerun it rather than averaging an invalid run`);
+  }
+}
+
+function sortedIds(items) {
+  return items.map((item) => item?.id).filter((id) => typeof id === "string").sort();
+}
+
+function sameArray(left, right) {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+function validateSide(reports, sideName) {
+  const gitShas = [...new Set(reports.map(({ report }) => report.run?.git?.sha).filter(Boolean))];
+  if (gitShas.length !== 1) throw new Error(`${sideName} artifacts must share exactly one git SHA, got ${gitShas.length}`);
+  return { gitSha: gitShas[0] };
+}
+
+function validateCompatibility(baselineReports, candidateReports) {
+  const first = baselineReports[0].report;
+  const compatibilityError = (message) => {
+    throw new Error(`incompatible comparison artifacts: ${message}`);
+  };
+  for (const side of [baselineReports, candidateReports]) {
+    for (const { report, filePath } of side) {
+      if (report.workload?.qualityPreference !== first.workload?.qualityPreference) compatibilityError(`quality mode mismatch in ${filePath}`);
+      if (report.metrics?.browser?.webgl?.backend !== first.metrics?.browser?.webgl?.backend) compatibilityError(`WebGL backend mismatch in ${filePath}`);
+      const viewport = report.metrics?.viewport ?? {};
+      const firstViewport = first.metrics?.viewport ?? {};
+      if (viewport.width !== firstViewport.width || viewport.height !== firstViewport.height || viewport.deviceScaleFactor !== firstViewport.deviceScaleFactor) compatibilityError(`viewport mismatch in ${filePath}`);
+      if (report.evidence?.class !== first.evidence?.class) compatibilityError(`evidence class mismatch in ${filePath}`);
+      if (!sameArray(sortedIds(report.metrics?.probes ?? []), sortedIds(first.metrics?.probes ?? []))) compatibilityError(`static probe ID set mismatch in ${filePath}`);
+      if (!sameArray(sortedIds(report.metrics?.movements ?? []), sortedIds(first.metrics?.movements ?? []))) compatibilityError(`movement route ID set mismatch in ${filePath}`);
+    }
+  }
+}
+
+function locateMetricValue(report, scope, key) {
+  const metrics = report.metrics ?? {};
+  if (scope.kind === "aggregate") return finiteNumber(get(metrics, key));
+  const collection = scope.kind === "probe" ? metrics.probes : metrics.movements;
+  const item = Array.isArray(collection) ? collection.find((entry) => entry?.id === scope.id) : null;
+  return finiteNumber(get(item, key));
+}
+
+function compareSeries(baselineReports, candidateReports, definition, scope) {
+  const baselineValues = baselineReports.map(({ report }) => locateMetricValue(report, scope, definition.key)).filter((value) => value !== null);
+  const candidateValues = candidateReports.map(({ report }) => locateMetricValue(report, scope, definition.key)).filter((value) => value !== null);
+  if (baselineValues.length !== baselineReports.length || candidateValues.length !== candidateReports.length) {
+    return { ...definition, scope, baseline: null, candidate: null, verdict: "missing", runs: { baseline: baselineValues, candidate: candidateValues } };
+  }
+  const baseline = median(baselineValues);
+  const candidate = median(candidateValues);
+  const baselineDeviationRadius = percentile(baselineValues.map((value) => Math.abs(value - baseline)), 0.8) ?? 0;
+  const noiseRadius = Math.max(definition.noiseFloor, baselineDeviationRadius);
   const delta = candidate - baseline;
-  const percentDelta = baseline === 0 ? (candidate === 0 ? 0 : null) : (delta / baseline) * 100;
-  const adverse = definition.direction === "lower" ? delta > 0 : delta < 0;
-  const favorable = definition.direction === "lower" ? delta < 0 : delta > 0;
-  const magnitude = baseline === 0 ? Math.abs(delta) : Math.abs(delta / baseline);
-  const beyondNoise = Math.abs(delta) > definition.noiseFloor;
-  const significant = baseline === 0 ? beyondNoise && delta !== 0 : magnitude >= 0.05 && beyondNoise;
-  const verdict = !significant ? "unchanged" : adverse ? "regression" : favorable ? "improvement" : "unchanged";
+  const adverse = definition.direction === "lower" ? delta > noiseRadius : delta < -noiseRadius;
+  const favorable = definition.direction === "lower" ? delta < -noiseRadius : delta > noiseRadius;
   return {
-    label: definition.label,
     key: definition.key,
+    label: definition.label,
     unit: definition.unit,
     direction: definition.direction,
-    noiseFloor: definition.noiseFloor,
     baseline,
     candidate,
     delta,
-    percentDelta,
-    verdict,
+    percentDelta: baseline === 0 ? null : (delta / baseline) * 100,
+    noiseRadius,
+    baselineP80AbsoluteDeviation: baselineDeviationRadius,
+    baselineSpread: spread(baselineValues),
+    candidateSpread: spread(candidateValues),
+    verdict: adverse ? "regression" : favorable ? "improvement" : "unchanged",
+    runs: { baseline: baselineValues, candidate: candidateValues },
   };
+}
+
+function frameDefinitions(prefix = "frame.") {
+  return [
+    { key: `${prefix}medianFrameMs`, label: "median frame time", unit: "ms", direction: "lower", noiseFloor: 0.25 },
+    { key: `${prefix}p95FrameMs`, label: "p95 frame time", unit: "ms", direction: "lower", noiseFloor: 0.75 },
+    { key: `${prefix}framesOver33ms`, label: "frames over 33 ms", unit: "count", direction: "lower", noiseFloor: 0 },
+  ];
 }
 
 function compareMarkdown(comparison) {
@@ -227,19 +309,28 @@ function compareMarkdown(comparison) {
     "# UVA Simulator performance comparison",
     "",
     `- Status: ${comparison.status}`,
+    `- Schema: ${comparison.schemaVersion}`,
+    `- Evidence class: ${comparison.evidenceClass}`,
+    `- Quality mode: ${comparison.qualityMode}`,
     `- Generated: ${comparison.generatedAt}`,
-    `- Baseline: ${comparison.baseline.path}`,
-    `- Candidate: ${comparison.candidate.path}`,
+    `- Baseline runs: ${comparison.baseline.runCount} (${comparison.baseline.gitSha})`,
+    `- Candidate runs: ${comparison.candidate.runCount} (${comparison.candidate.gitSha})`,
+    `- Interpretation: ${comparison.interpretation}`,
     "",
-    "| Metric | Baseline | Candidate | Delta | Noise floor | Verdict |",
+    "## Aggregate metrics",
+    "",
+    "| Metric | Baseline median | Candidate median | Delta | Noise radius | Verdict |",
     "| --- | ---: | ---: | ---: | ---: | --- |",
   ];
   for (const metric of comparison.metrics) {
-    const delta = metric.percentDelta === null ? formatMetric(metric.delta, metric.unit) : `${formatNumber(metric.percentDelta)}%`;
-    lines.push(`| ${metric.label} | ${formatMetric(metric.baseline, metric.unit)} | ${formatMetric(metric.candidate, metric.unit)} | ${delta} | ${formatMetric(metric.noiseFloor, metric.unit)} | ${metric.verdict} |`);
+    lines.push(`| ${metric.label} | ${formatMetric(metric.baseline, metric.unit)} | ${formatMetric(metric.candidate, metric.unit)} | ${formatMetric(metric.delta, metric.unit)} | ${formatMetric(metric.noiseRadius, metric.unit)} | ${metric.verdict} |`);
   }
+  lines.push("", "## Per-probe and per-route regressions", "");
+  const detailRegressions = comparison.details.filter((detail) => detail.verdict === "regression");
+  if (detailRegressions.length === 0) lines.push("- none");
+  for (const detail of detailRegressions) lines.push(`- ${detail.scope.kind} ${detail.scope.id}: ${detail.label} baseline ${formatMetric(detail.baseline, detail.unit)} candidate ${formatMetric(detail.candidate, detail.unit)}`);
   if (comparison.regressions.length > 0) {
-    lines.push("", "## Regressions", "");
+    lines.push("", "## Aggregate regressions", "");
     for (const regression of comparison.regressions) lines.push(`- ${regression}`);
   }
   lines.push("");
@@ -249,6 +340,7 @@ function compareMarkdown(comparison) {
 async function writeSingleReport(options) {
   if (!options.input || !options.output) throw new Error(`report requires --input and --output\n${usage()}`);
   const report = await readJson(options.input);
+  if (report.schemaVersion !== 2) throw new Error(`${options.input} is schemaVersion ${report.schemaVersion ?? "missing"}; schema v1 artifacts are legacy diagnostics only`);
   await writeText(options.output, renderMarkdown(report));
   globalThis.console.log(`performance markdown written to ${displayPath(options.output)}`);
 }
@@ -257,36 +349,62 @@ async function writeComparison(options) {
   if (!options.baseline || !options.candidate || !options.output || !options.json) {
     throw new Error(`compare requires --baseline, --candidate, --output, and --json\n${usage()}`);
   }
-  const baselineReport = await readJson(options.baseline);
-  const candidateReport = await readJson(options.candidate);
-  const metrics = COMPARISONS.map((definition) => compareMetric(baselineReport, candidateReport, definition));
+  const baselinePaths = parseArtifactList(options.baseline, "baseline");
+  const candidatePaths = parseArtifactList(options.candidate, "candidate");
+  const overlap = baselinePaths.filter((filePath) => candidatePaths.includes(filePath));
+  if (overlap.length > 0) throw new Error(`baseline and candidate artifact lists overlap: ${overlap.join(", ")}`);
+  const loadSide = async (paths) => Promise.all(paths.map(async (filePath) => {
+    const report = await readJson(filePath);
+    assertSchemaV2(report, filePath);
+    return { filePath, report };
+  }));
+  const baselineReports = await loadSide(baselinePaths);
+  const candidateReports = await loadSide(candidatePaths);
+  const baselineSide = validateSide(baselineReports, "baseline");
+  const candidateSide = validateSide(candidateReports, "candidate");
+  validateCompatibility(baselineReports, candidateReports);
+
+  const first = baselineReports[0].report;
+  const metrics = AGGREGATE_COMPARISONS.map((definition) => compareSeries(baselineReports, candidateReports, definition, { kind: "aggregate" }));
+  const details = [];
+  const probeDefinitions = [
+    ...frameDefinitions(),
+    { key: "render.drawCalls", label: "draw calls", unit: "count", direction: "lower", noiseFloor: 0 },
+    { key: "render.triangles", label: "triangles", unit: "count", direction: "lower", noiseFloor: 0 },
+    { key: "longTaskCount", label: "long tasks", unit: "count", direction: "lower", noiseFloor: 0 },
+  ];
+  for (const probe of first.metrics.probes) {
+    for (const definition of probeDefinitions) details.push(compareSeries(baselineReports, candidateReports, definition, { kind: "probe", id: probe.id }));
+  }
+  for (const movement of first.metrics.movements) {
+    for (const definition of frameDefinitions()) details.push(compareSeries(baselineReports, candidateReports, definition, { kind: "movement", id: movement.id }));
+  }
   const regressions = metrics.filter((metric) => metric.verdict === "regression").map((metric) => metric.label);
   const improvements = metrics.filter((metric) => metric.verdict === "improvement").map((metric) => metric.label);
-  const status = regressions.length > 0 && improvements.length > 0
-    ? "mixed"
-    : regressions.length > 0
-      ? "regressed"
-      : improvements.length > 0
-        ? "improved"
-        : "unchanged";
+  const detailRegressionCount = details.filter((detail) => detail.verdict === "regression").length;
+  const status = regressions.length > 0 || detailRegressionCount > 0 ? "regressed" : improvements.length > 0 ? "improved" : "unchanged";
+  const p95 = median(baselineReports.map(({ report }) => report.metrics.frame.p95FrameMs));
+  const vsyncLimited = p95 !== null && p95 <= 17.5;
   const comparison = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     kind: "uva-perf-comparison",
     generatedAt: new Date().toISOString(),
     status,
-    baseline: {
-      path: displayPath(options.baseline),
-      generatedAt: baselineReport.generatedAt ?? null,
-      gitSha: baselineReport.run?.git?.sha ?? null,
-    },
-    candidate: {
-      path: displayPath(options.candidate),
-      generatedAt: candidateReport.generatedAt ?? null,
-      gitSha: candidateReport.run?.git?.sha ?? null,
-    },
+    evidenceClass: first.evidence?.class ?? "unknown",
+    qualityMode: first.workload?.qualityPreference ?? "unknown",
+    interpretation: first.evidence?.class === "production-preview-real-gpu"
+      ? vsyncLimited
+        ? "production-preview real-GPU evidence; p95 at or below the 60 Hz vsync interval, so small differences are vsync-limited and must not be overinterpreted"
+        : "production-preview real-GPU evidence"
+      : "diagnostic evidence only; not release proof",
+    noiseMethod: "median comparison with noise radius max(metric floor, baseline percentile-80 absolute deviation); raw frame samples are never concatenated across runs",
+    baseline: { paths: baselinePaths.map(displayPath), runCount: baselineReports.length, gitSha: baselineSide.gitSha },
+    candidate: { paths: candidatePaths.map(displayPath), runCount: candidateReports.length, gitSha: candidateSide.gitSha },
     metrics,
+    details,
     regressions,
     improvements,
+    detailRegressionCount,
   };
   await writeText(options.json, `${JSON.stringify(comparison, null, 2)}\n`);
   await writeText(options.output, compareMarkdown(comparison));
