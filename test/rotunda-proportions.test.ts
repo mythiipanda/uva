@@ -140,7 +140,7 @@ describe("Rotunda measured vertical proportions", () => {
 
     expect(stats.meshCount).toBe(1);
     expect(stats.vertexColored).toBe(true);
-    expect(stats.triangles).toBe(7594);
-    expect(stats.triangles).toBeLessThanOrEqual(7600);
+    expect(stats.triangles).toBe(8164);
+    expect(stats.triangles).toBeLessThanOrEqual(8200);
   });
 });

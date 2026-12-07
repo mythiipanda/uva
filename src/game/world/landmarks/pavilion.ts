@@ -67,6 +67,14 @@ type PavilionCharacter = PavilionFrontConfig;
 const SCALE_INFERENCE = "Portico depth, spacing ratios, and radii are proportional low-poly readings of the elevation evidence, not measured reconstruction.";
 const SASH_INFERENCE = "Sash type is represented by opening size and rhythm; individual muntin counts are not modeled.";
 
+export const PAVILION_CLOSE_RANGE_DETAIL_MODEL = {
+  source: "Jefferson/Neilson pavilion elevations cited per pavilion in PAVILION_FRONT_CONFIGS",
+  modillionProjectionMeters: 0.24,
+  ionicVoluteCueHeightMeters: 0.3,
+  corniceLayering: "architrave-frieze-projecting-cornice",
+  inference: "Order-specific capital and modillion cues preserve silhouette and shadow hierarchy without claiming carved-ornament fidelity.",
+} as const;
+
 function frontEvidence(sources: string[], documented: string[], inferred: string[] = []): PavilionFrontEvidence {
   return {
     sources,
@@ -611,8 +619,22 @@ function pushEntablatureRelief(sink: GeometrySink, treatment: EntablatureTreatme
     const count = Math.max(6, Math.floor(width / 1.05));
     for (let i = 0; i <= count; i += 1) {
       const x = -width * 0.44 + (width * 0.88 * i) / count;
-      mark(x, 0.18, treatment === "diocletian-corinthian" ? 0.34 : 0.26);
+      if (treatment === "modillion-ionic") {
+        // Pavilion V's documented modillion course is a depth cue, not paint:
+        // small blocks project under the cornice and cast walking-scale shadows.
+        pushBox(sink, x, reliefZ + 0.08, 0.18, PAVILION_CLOSE_RANGE_DETAIL_MODEL.modillionProjectionMeters, centerY - 0.17, centerY + 0.17, COLUMN_WHITE);
+      } else {
+        mark(x, 0.18, treatment === "diocletian-corinthian" ? 0.34 : 0.26);
+      }
     }
+  }
+}
+
+/** Paired volute silhouettes for the built Ionic capitals. They are small
+ * orthogonal low-poly cues, intentionally subordinate to shaft proportion. */
+function pushIonicCapitalCue(sink: GeometrySink, x: number, z: number, topY: number, radius: number): void {
+  for (const side of [-1, 1]) {
+    pushBox(sink, x + side * radius * 0.88, z + radius * 0.58, radius * 0.44, radius * 0.42, topY - PAVILION_CLOSE_RANGE_DETAIL_MODEL.ionicVoluteCueHeightMeters - 0.08, topY - 0.08, COLUMN_WHITE);
   }
 }
 
@@ -649,6 +671,9 @@ function pushColossalPortico(
     } else {
       pushClassicalColumn(sink, x, columnZ, floorY, colH, character.columnRadius, COLUMN_WHITE, { sides: 12 });
     }
+    if (character.entablature === "fortuna-ionic" || character.entablature === "modillion-ionic") {
+      pushIonicCapitalCue(sink, x, columnZ, floorY + colH, character.columnRadius);
+    }
   }
   if (character.roof === "attic-parapet") {
     for (const x of [-porticoW * 0.38, porticoW * 0.38]) {
@@ -656,9 +681,12 @@ function pushColossalPortico(
     }
   }
 
-  pushBox(sink, 0, depthCenter, porticoW + 0.4, depth + 0.2, entablatureY0, entablatureY0 + 0.48, TRIM_WHITE, true);
-  pushBox(sink, 0, depthCenter + 0.03, porticoW + 0.65, depth + 0.45, entablatureY0 + 0.46, entablatureY1, COLUMN_WHITE);
-  pushEntablatureRelief(sink, character.entablature, porticoW, frontEdge + 0.06, entablatureY0 + 0.48);
+  // Architrave, frieze and projecting cornice are separate depth tiers. The
+  // cornice overhangs the frieze rather than collapsing into one flat white band.
+  pushBox(sink, 0, depthCenter, porticoW + 0.24, depth + 0.08, entablatureY0, entablatureY0 + 0.22, TRIM_WHITE, true);
+  pushBox(sink, 0, depthCenter + 0.02, porticoW + 0.46, depth + 0.24, entablatureY0 + 0.22, entablatureY0 + 0.52, COLUMN_WHITE);
+  pushBox(sink, 0, depthCenter + 0.04, porticoW + 0.72, depth + 0.5, entablatureY0 + 0.52, entablatureY1, TRIM_WHITE);
+  pushEntablatureRelief(sink, character.entablature, porticoW, frontEdge + 0.16, entablatureY0 + 0.48);
 
   const pedimentBase = entablatureY1;
   if (character.pediment) {

@@ -26,9 +26,19 @@ import {
 
 const BRICK_PAVER = 0x87503f;
 
+export const LAWN_COLONNADE_RHYTHM_MODEL = {
+  source: "OSM covered-footway centerlines w267801594/w267801599 plus the documented small-room bay rhythm of Jefferson's ranges",
+  structuralColumnSpacingMeters: 4.2,
+  frontageBaySpacingMeters: 4.15,
+  orderHeightMeters: 3.02,
+  fasciaProjectionMeters: 0.48,
+  inference: "Bay spacing is a low-poly quantization of the repetitive student-room/colonnade rhythm, not a claim of HABS-exact spacing.",
+} as const;
+
 interface ColonnadeRun {
   side: 1 | -1;
   path: Vec2[];
+  frontagePath: Vec2[];
   columns: ColonnadeColumnPosition[];
 }
 
@@ -41,7 +51,15 @@ function colonnadeRuns(section: LawnSection): ColonnadeRun[] {
     const line = section.colonnadePaths[side];
     if (!line) continue;
     const path = sampleLongitudinalCenterline(line, section.axis, 12, 198, 6);
-    if (path.length >= 2) runs.push({ side, path, columns: colonnadeColumnPositions(section, side) });
+    const frontagePath = sampleLongitudinalCenterline(line, section.axis, 12, 198, LAWN_COLONNADE_RHYTHM_MODEL.frontageBaySpacingMeters);
+    if (path.length >= 2 && frontagePath.length >= 2) {
+      runs.push({
+        side,
+        path,
+        frontagePath,
+        columns: colonnadeColumnPositions(section, side, 12, 198, LAWN_COLONNADE_RHYTHM_MODEL.structuralColumnSpacingMeters),
+      });
+    }
   }
   return runs;
 }
@@ -97,6 +115,32 @@ function pushRibbonUnderside(sink: GeometrySink, points: readonly Vec2[], width:
   }
 }
 
+/** Paper-thin projecting architrave pieces around a colonnade opening. Using
+ * separate side/head/sill pieces keeps the glass visibly recessed instead of
+ * hiding it behind a solid white backing box. */
+function pushOpeningFrame(
+  sink: GeometrySink,
+  x: number,
+  z: number,
+  tx: number,
+  tz: number,
+  nx: number,
+  nz: number,
+  width: number,
+  y0: number,
+  y1: number,
+): void {
+  const trim = 0.11;
+  const proud = 0.095;
+  for (const side of [-1, 1]) {
+    const cx = x + tx * side * (width / 2 + trim / 2) + nx * proud;
+    const cz = z + tz * side * (width / 2 + trim / 2) + nz * proud;
+    pushOrientedVerticalPanel(sink, cx, cz, tx, tz, trim, y0 - 0.04, y1 + 0.04, TRIM_WHITE);
+  }
+  pushOrientedVerticalPanel(sink, x + nx * proud, z + nz * proud, tx, tz, width + trim * 2, y1, y1 + trim, TRIM_WHITE);
+  pushOrientedVerticalPanel(sink, x + nx * proud, z + nz * proud, tx, tz, width + trim * 1.55, y0 - trim, y0, STONE);
+}
+
 function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun): void {
   const { side, path } = run;
   const tx = axis.dx;
@@ -106,16 +150,20 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
 
   pushFlatRibbon(sink, path, 2.72, 0.105, BRICK_PAVER);
   pushRibbonUnderside(sink, path, 3.02, 3.0, TRIM_WHITE);
-  pushWallStrip(sink, path, 3.02, 0.16, TRIM_WHITE, 3.0, false);
-  pushWallStrip(sink, path, 3.2, 0.22, COLUMN_WHITE, 3.16, false);
-  pushWallStrip(sink, path, 3.38, 0.12, TRIM_WHITE, 3.38, false);
-  pushWallStrip(sink, path, 3.5, 0.16, COLUMN_WHITE, 3.5);
+  // Three stepped fascia tiers preserve the cornice depth without paying for
+  // a fourth nearly coplanar strip in every 6 m segment.
+  pushWallStrip(sink, path, 3.02, 0.18, TRIM_WHITE, 3.0, false);
+  pushWallStrip(sink, path, 3.3, 0.22, COLUMN_WHITE, 3.18, false);
+  pushWallStrip(sink, path, 3.5, 0.26, TRIM_WHITE, 3.4);
   pushFlatRibbon(sink, path, 3.18, 3.67, ROOF_SLATE);
 
   const columnSpots = run.columns;
   for (const spot of columnSpots) {
-    // A round casing over the square terrain post, plus a restrained cap block.
-    pushPrism(sink, spot.x, spot.z, 0.255, 0.215, 0.1, 2.88, 12, COLUMN_WHITE, false, true);
+    // A round casing over the square terrain post, flared into a restrained
+    // base and finished with a square abacus. The profile keeps the covered
+    // walk reading as a classical order rather than a row of white pipes;
+    // ten sides are enough at this radius because silhouette and spacing carry the evidence.
+    pushPrism(sink, spot.x, spot.z, 0.295, 0.215, 0.02, 2.88, 10, COLUMN_WHITE, false, true);
     pushOrientedBox(sink, spot.x, spot.z, tx, tz, 0.46, 0.46, 2.86, 3.02, COLUMN_WHITE, false);
     const tieCenter = axisPoint(axis, spot.t, spot.l + side * 0.845);
     pushOrientedVerticalPanel(sink, tieCenter[0], tieCenter[1], lx, lz, 2.02, 2.74, 3.03, TRIM_WHITE);
@@ -135,11 +183,11 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
   const normalX = -side * lx;
   const normalZ = -side * lz;
   let bay = 0;
-  for (let i = 0; i < path.length - 1; i += 1) {
-    const a = path[i]!;
-    const b = path[i + 1]!;
+  for (let i = 0; i < run.frontagePath.length - 1; i += 1) {
+    const a = run.frontagePath[i]!;
+    const b = run.frontagePath[i + 1]!;
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const count = Math.max(1, Math.floor(len / 4.15));
+    const count = Math.max(1, Math.round(len / LAWN_COLONNADE_RHYTHM_MODEL.frontageBaySpacingMeters));
     for (let s = 0; s < count; s += 1) {
       const f = (s + 0.5) / count;
       const x0 = a[0] + (b[0] - a[0]) * f;
@@ -148,13 +196,13 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
       const p = axisPoint(axis, c.t, c.l + side * 0.64);
       bay += 1;
       if (bay % 3 === 0) {
-        pushOrientedBox(sink, p[0], p[1], tx, tz, 1.28, 0.13, 0.42, 2.55, TRIM_WHITE, false);
-        pushOrientedVerticalPanel(sink, p[0] + normalX * 0.097, p[1] + normalZ * 0.097, tx, tz, 0.98, 0.5, 2.38, WOOD_AREA);
-        pushOrientedVerticalPanel(sink, p[0] + normalX * 0.107, p[1] + normalZ * 0.107, tx, tz, 0.78, 2.2, 2.52, GLASS);
+        pushOpeningFrame(sink, p[0], p[1], tx, tz, normalX, normalZ, 1.08, 0.48, 2.5);
+        pushOrientedVerticalPanel(sink, p[0] + normalX * 0.038, p[1] + normalZ * 0.038, tx, tz, 0.98, 0.5, 2.38, WOOD_AREA);
+        pushOrientedVerticalPanel(sink, p[0] + normalX * 0.048, p[1] + normalZ * 0.048, tx, tz, 0.78, 2.2, 2.52, GLASS);
       } else {
-        pushOrientedBox(sink, p[0], p[1], tx, tz, 1.12, 0.13, 1.0, 2.34, TRIM_WHITE, false);
-        pushOrientedVerticalPanel(sink, p[0] + normalX * 0.097, p[1] + normalZ * 0.097, tx, tz, 0.86, 1.13, 2.2, GLASS);
-        pushOrientedVerticalPanel(sink, p[0] + normalX * 0.102, p[1] + normalZ * 0.102, tx, tz, 0.08, 1.13, 2.2, TRIM_WHITE);
+        pushOpeningFrame(sink, p[0], p[1], tx, tz, normalX, normalZ, 0.94, 1.02, 2.32);
+        pushOrientedVerticalPanel(sink, p[0] + normalX * 0.038, p[1] + normalZ * 0.038, tx, tz, 0.86, 1.13, 2.2, GLASS);
+        pushOrientedVerticalPanel(sink, p[0] + normalX * 0.048, p[1] + normalZ * 0.048, tx, tz, 0.08, 1.13, 2.2, TRIM_WHITE);
       }
     }
   }

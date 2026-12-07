@@ -22,6 +22,7 @@ import {
   pushClassicalColumn,
   pushDome,
   pushOrientedBox,
+  pushOrientedVerticalPanel,
   pushPediment,
   pushPrism,
   pushSteps,
@@ -45,6 +46,7 @@ export const ROTUNDA_ARCHITECTURAL_HEIGHT_EVIDENCE = {
   porticoColumnShaftMeters: 7.163,
 } as const;
 
+const SOFFIT_SHADOW = 0x6f6a60;
 const podiumTerraceY = 2.1;
 const porticoColumnHeight = 8.7;
 
@@ -55,6 +57,15 @@ export const ROTUNDA_SOUTH_PORTICO_MODEL = {
   returnColumnZOffset: -1.55,
   frontColumnRadius: 0.43,
   returnColumnRadius: 0.4,
+} as const;
+
+export const ROTUNDA_CLOSE_RANGE_DETAIL_MODEL = {
+  source: "UVA Rotunda Historic Structure Report Update, 2022; walking-depth interpretation of the documented portico order and sash openings",
+  drumWindowRevealMeters: 0.11,
+  porticoSoffitReliefMeters: 0.18,
+  soffitShadowHex: SOFFIT_SHADOW,
+  capitalCueHeightMeters: 0.4,
+  inference: "Soffit beams and paired capital cues are restrained low-poly depth cues, not claimed carving-level reconstruction.",
 } as const;
 
 const entablatureBaseY = podiumTerraceY + porticoColumnHeight;
@@ -167,6 +178,42 @@ function archPanel(
   }
 }
 
+function tangentialPanel(
+  sink: ReturnType<typeof createSink>,
+  angle: number,
+  radius: number,
+  width: number,
+  y0: number,
+  y1: number,
+  hex: number,
+  tangentOffset = 0,
+): void {
+  const radialX = Math.sin(angle);
+  const radialZ = Math.cos(angle);
+  const tangentX = Math.cos(angle);
+  const tangentZ = -Math.sin(angle);
+  pushOrientedVerticalPanel(
+    sink,
+    radialX * radius + tangentX * tangentOffset,
+    radialZ * radius + tangentZ * tangentOffset,
+    tangentX,
+    tangentZ,
+    width,
+    y0,
+    y1,
+    hex,
+  );
+}
+
+/** Small paired volute/echinus cues layered over the shared simplified capital.
+ * They are deliberately shallow silhouette geometry rather than invented carved ornament. */
+function pushPorticoCapitalCue(sink: ReturnType<typeof createSink>, x: number, z: number, topY: number, radius: number): void {
+  pushBox(sink, x, z, radius * 2.34, radius * 2.34, topY - 0.26, topY - 0.08, COLUMN_WHITE);
+  for (const side of [-1, 1]) {
+    pushBox(sink, x + side * radius * 0.92, z + radius * 0.62, radius * 0.46, radius * 0.5, topY - 0.48, topY - 0.12, COLUMN_WHITE);
+  }
+}
+
 function balustradeRing(sink: ReturnType<typeof createSink>, radius: number, y0: number): void {
   const segments = 44;
   for (let i = 0; i < segments; i += 1) {
@@ -253,9 +300,22 @@ export function buildRotundaLandmark(
       const angle = (i / 16) * Math.PI * 2;
       const wrapped = Math.atan2(Math.sin(angle), Math.cos(angle));
       if (Math.abs(wrapped) < 0.58) continue;
-      tangentialBox(sink, angle, drumR + 0.08, 1.34, 0.12, centerY - height / 2 - 0.14, centerY + height / 2 + 0.14, TRIM_WHITE);
-      tangentialBox(sink, angle, drumR + 0.14, 1.05, 0.12, centerY - height / 2, centerY + height / 2, GLASS);
-      tangentialBox(sink, angle, drumR + 0.18, 1.52, 0.16, centerY - height / 2 - 0.28, centerY - height / 2 - 0.12, TRIM_WHITE);
+      // The white architrave is the proud layer; glazing is a thin dark plane
+      // set back inside it, with planar muntins just proud of the glass. This
+      // ordering is the close-range depth cue that a uniformly extruded decal lacks.
+      const glassRadius = drumR + 0.24 - ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.drumWindowRevealMeters;
+      const frameRadius = drumR + 0.24;
+      const y0 = centerY - height / 2;
+      const y1 = centerY + height / 2;
+      for (const side of [-1, 1]) {
+        tangentialPanel(sink, angle, frameRadius, 0.12, y0 - 0.08, y1 + 0.08, TRIM_WHITE, side * 0.55);
+      }
+      tangentialPanel(sink, angle, frameRadius, 1.22, y1 + 0.01, y1 + 0.14, TRIM_WHITE);
+      tangentialPanel(sink, angle, frameRadius, 1.1, y0 - 0.08, y0 + 0.02, TRIM_WHITE);
+      tangentialPanel(sink, angle, glassRadius, 0.98, y0, y1, GLASS);
+      tangentialPanel(sink, angle, glassRadius + 0.017, 0.07, y0 + 0.06, y1 - 0.06, TRIM_WHITE);
+      tangentialPanel(sink, angle, glassRadius + 0.019, 0.96, centerY - 0.035, centerY + 0.035, TRIM_WHITE);
+      tangentialBox(sink, angle, drumR + 0.19, 1.52, 0.16, centerY - height / 2 - 0.28, centerY - height / 2 - 0.12, TRIM_WHITE);
     }
   }
 
@@ -320,14 +380,28 @@ export function buildRotundaLandmark(
   const columnXs = ROTUNDA_SOUTH_PORTICO_MODEL.columnXs;
   const columnHeight = proportions.portico.columnHeight;
   for (const x of columnXs) {
-    pushClassicalColumn(sink, x, porticoZ + ROTUNDA_SOUTH_PORTICO_MODEL.frontColumnZOffset, terraceY, columnHeight, ROTUNDA_SOUTH_PORTICO_MODEL.frontColumnRadius, COLUMN_WHITE, { sides: 16 });
+    const z = porticoZ + ROTUNDA_SOUTH_PORTICO_MODEL.frontColumnZOffset;
+    pushClassicalColumn(sink, x, z, terraceY, columnHeight, ROTUNDA_SOUTH_PORTICO_MODEL.frontColumnRadius, COLUMN_WHITE, { sides: 16 });
+    pushPorticoCapitalCue(sink, x, z, terraceY + columnHeight, ROTUNDA_SOUTH_PORTICO_MODEL.frontColumnRadius);
   }
   for (const x of [-6.55, 6.55]) {
-    pushClassicalColumn(sink, x, porticoZ + ROTUNDA_SOUTH_PORTICO_MODEL.returnColumnZOffset, terraceY, columnHeight, ROTUNDA_SOUTH_PORTICO_MODEL.returnColumnRadius, COLUMN_WHITE, { sides: 14 });
+    const z = porticoZ + ROTUNDA_SOUTH_PORTICO_MODEL.returnColumnZOffset;
+    pushClassicalColumn(sink, x, z, terraceY, columnHeight, ROTUNDA_SOUTH_PORTICO_MODEL.returnColumnRadius, COLUMN_WHITE, { sides: 14 });
+    pushPorticoCapitalCue(sink, x, z, terraceY + columnHeight, ROTUNDA_SOUTH_PORTICO_MODEL.returnColumnRadius);
   }
   const entablatureBaseY = proportions.portico.entablatureBaseY;
   const entablatureTopY = proportions.portico.entablatureTopY;
   pushBox(sink, 0, porticoZ - 0.05, 16.4, 5.7, entablatureBaseY - 0.3, entablatureBaseY, TRIM_WHITE, true);
+  // Coffered portico soffit: a shadowed recess plane with shallow beams below
+  // the ceiling. At standing eye height this supplies the deep covered-room
+  // reading documented in the south portico without modeling individual coffers.
+  pushBox(sink, 0, porticoZ - 0.02, 15.9, 5.2, entablatureBaseY - 0.38, entablatureBaseY - 0.32, SOFFIT_SHADOW, true);
+  for (const x of [-5.25, -2.62, 0, 2.62, 5.25]) {
+    pushBox(sink, x, porticoZ - 0.02, 0.18, 5.25, entablatureBaseY - 0.5, entablatureBaseY - 0.33, TRIM_WHITE);
+  }
+  for (const z of [porticoZ - 1.7, porticoZ + 0.05, porticoZ + 1.8]) {
+    pushBox(sink, 0, z, 15.9, 0.16, entablatureBaseY - 0.5, entablatureBaseY - 0.33, TRIM_WHITE);
+  }
   pushBox(sink, 0, porticoZ - 0.02, 17.0, 6.05, entablatureBaseY, entablatureBaseY + 0.52, COLUMN_WHITE);
   pushBox(sink, 0, porticoZ + 0.01, 17.18, 6.2, entablatureBaseY + 0.5, entablatureBaseY + 1.46, TRIM_WHITE);
   pushBox(sink, 0, porticoZ + 0.04, 17.35, 6.35, entablatureBaseY + 1.42, entablatureTopY, COLUMN_WHITE);
@@ -350,6 +424,9 @@ export function buildRotundaLandmark(
   pushBox(sink, 0, drumR + 0.16, 3.15, 0.12, terraceY + 0.12, terraceY + 3.95, BRONZE);
   pushBox(sink, 0, drumR + 0.22, 0.09, 0.1, terraceY + 0.2, terraceY + 3.82, TRIM_WHITE);
   pushBox(sink, 0, drumR + 0.24, 2.8, 0.1, terraceY + 3.85, terraceY + 4.38, GLASS);
+  for (const x of [-0.72, 0, 0.72]) {
+    pushBox(sink, x, drumR + 0.31, 0.065, 0.06, terraceY + 3.9, terraceY + 4.32, TRIM_WHITE);
+  }
   pushBox(sink, -2.28, drumR + 0.17, 0.32, 0.18, terraceY, terraceY + 4.75, TRIM_WHITE);
   pushBox(sink, 2.28, drumR + 0.17, 0.32, 0.18, terraceY, terraceY + 4.75, TRIM_WHITE);
   pushBox(sink, 0, drumR + 0.18, 4.9, 0.2, terraceY + 4.58, terraceY + 4.92, TRIM_WHITE);
