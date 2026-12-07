@@ -15,8 +15,14 @@ export interface LawnTerraceEdge {
   t: number;
   minL: number;
   maxL: number;
-  /** Modeled vertical masonry height; Jefferson's documented 42 inch drop. */
+  /** Panel-fall target used for the masonry section. The first two values are
+   * HABS measurements; later values are derived from the terrain heightfield. */
   wallHeight: number;
+  /** Exact HABS fall when the evidence explicitly names this as the first/second terrace. */
+  habsFallMeters?: number | undefined;
+  /** Broad terrain-panel drop measured across the validation window, when a sampler is available. */
+  terrainPanelDropMeters?: number | undefined;
+  evidenceClass: "measured-habs" | "derived-terrain";
   /** Longitudinal circulation gaps where stairs/ramps cross the edge. */
   gaps: Array<{ centerL: number; halfWidth: number; sourceId: string }>;
 }
@@ -60,12 +66,33 @@ export const ROTUNDA_WINGS = {
   centerT: 10.8,
 } as const;
 
-export const LAWN_TERRACE_WALL_HEIGHT = 1.067;
+export const HABS_LAWN_TERRACE_FALLS = {
+  /** HABS measured text: first fall 35 in. */
+  firstMeters: 0.889,
+  /** HABS measured text: second fall 46 in. */
+  secondMeters: 1.1684,
+} as const;
+
+interface LawnTerraceEdgeSpec {
+  t: number;
+  habsFallMeters?: number;
+  fallbackDerivedFallMeters?: number;
+  evidenceClass: "measured-habs" | "derived-terrain";
+  validationHalfSpanMeters: number;
+}
 
 /** Terrace transition centers in Lawn-axis meters, reconciled from measured
- * terrain breaks and the surviving path network. They are not assumptions
- * about the projection: axis coordinates are computed from world geometry. */
-export const LAWN_TERRACE_EDGE_TS = [103, 171, 213, 244] as const;
+ * terrain breaks and the surviving path network. The first two panel falls are
+ * measured HABS facts; the later breaks are retained as terrain-derived Lawn
+ * relief rather than being forced into the HABS first/second sequence. */
+export const LAWN_TERRACE_EDGE_SPECS: readonly LawnTerraceEdgeSpec[] = [
+  { t: 103, habsFallMeters: HABS_LAWN_TERRACE_FALLS.firstMeters, evidenceClass: "measured-habs", validationHalfSpanMeters: 5 },
+  { t: 171, habsFallMeters: HABS_LAWN_TERRACE_FALLS.secondMeters, evidenceClass: "measured-habs", validationHalfSpanMeters: 13 },
+  { t: 213, fallbackDerivedFallMeters: 1.17, evidenceClass: "derived-terrain", validationHalfSpanMeters: 4 },
+  { t: 244, fallbackDerivedFallMeters: 1.33, evidenceClass: "derived-terrain", validationHalfSpanMeters: 4 },
+] as const;
+
+export const LAWN_TERRACE_EDGE_TS = LAWN_TERRACE_EDGE_SPECS.map((spec) => spec.t) as readonly number[];
 
 function lineAxisStats(line: WorldLine, axis: LawnAxis): { minT: number; maxT: number; minL: number; maxL: number; medianL: number; spanT: number; spanL: number } {
   const coords = line.points.map((point) => axisCoords(axis, point[0], point[1]));
@@ -129,7 +156,14 @@ export function buildLawnSection(world: WorldSnapshot, terrain?: Pick<TerrainSam
       return stats.spanT > 4 && stats.spanL < 8 && Math.abs(stats.medianL) > 20 && Math.abs(stats.medianL) < 62;
     }),
   ];
-  const terraceEdges = LAWN_TERRACE_EDGE_TS.map((t, index) => {
+  const terracePanelDrop = (spec: LawnTerraceEdgeSpec): number | undefined => {
+    if (!terrain) return undefined;
+    const upperPoint = axisPoint(axis, spec.t - spec.validationHalfSpanMeters, 0);
+    const lowerPoint = axisPoint(axis, spec.t + spec.validationHalfSpanMeters, 0);
+    return terrain.sampleHeight(upperPoint[0], upperPoint[1]) - terrain.sampleHeight(lowerPoint[0], lowerPoint[1]);
+  };
+  const terraceEdges = LAWN_TERRACE_EDGE_SPECS.map((spec, index) => {
+    const t = spec.t;
     const gaps = circulationLongitudinal
       .filter((line) => {
         const stats = lineAxisStats(line, axis);
@@ -149,7 +183,10 @@ export function buildLawnSection(world: WorldSnapshot, terrain?: Pick<TerrainSam
       t,
       minL: extents.minL - 8.0,
       maxL: extents.maxL + 8.0,
-      wallHeight: LAWN_TERRACE_WALL_HEIGHT,
+      wallHeight: spec.habsFallMeters ?? terracePanelDrop(spec) ?? spec.fallbackDerivedFallMeters ?? HABS_LAWN_TERRACE_FALLS.firstMeters,
+      habsFallMeters: spec.habsFallMeters,
+      terrainPanelDropMeters: terracePanelDrop(spec),
+      evidenceClass: spec.evidenceClass,
       gaps,
     };
   });
@@ -234,8 +271,12 @@ export interface TerraceSegmentElevations {
 }
 
 /** Shared terrace-face elevations for rendering, gap steps, and collision.
- * The documented 42-inch drop is a section quantity; the exposed masonry crown
- * stays nearly flush with the upper panel rather than becoming a meter-high fence. */
+ * HABS first/second falls are exact section targets, but the exposed faces are
+ * still anchored to the sampled panels: the measured heightfield spreads those
+ * terrace breaks over several meters, so forcing the exact drop into the local
+ * stair throat would bury treads. Rendered wall bottoms therefore remain
+ * grade-anchored rather than inventing deep foundation geometry; walking
+ * surfaces stay terrain-derived and collision/render coherent. */
 export function terraceSegmentElevations(
   section: LawnSection,
   edge: LawnTerraceEdge,
@@ -249,10 +290,15 @@ export function terraceSegmentElevations(
   const lowerB = axisPoint(section.axis, edge.t + 1.3, l1);
   const upper = Math.max(terrain.sampleHeight(upperA[0], upperA[1]), terrain.sampleHeight(upperB[0], upperB[1]));
   const lower = Math.min(terrain.sampleHeight(lowerA[0], lowerA[1]), terrain.sampleHeight(lowerB[0], lowerB[1]));
+  const crown = upper + 0.14;
+  // HABS panel falls are validation targets for the broad Lawn section, not a
+  // license to extend visible masonry/steps through contradictory local
+  // terrain. Keep every rendered wall bottom grade-anchored; buried foundation
+  // invention would make collision/render evidence harder rather than clearer.
   return {
     upper,
     lower,
-    crown: upper + 0.14,
+    crown,
     bottom: lower - 0.18,
     drop: upper - lower,
   };

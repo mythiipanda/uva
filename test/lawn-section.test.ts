@@ -4,9 +4,10 @@ import { createCollisionSystem } from "../src/game/world/collision";
 import { axisPoint, lawnAxis } from "../src/game/world/lawn";
 import {
   buildLawnSection,
-  LAWN_TERRACE_WALL_HEIGHT,
+  HABS_LAWN_TERRACE_FALLS,
   isCentralLawnColonnadeRoofMass,
   ROTUNDA_STAIR,
+  terraceSegmentElevations,
 } from "../src/game/world/lawn-section";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler";
 import { isUpperLawnClearZone, treePlacement } from "../src/game/world/tree-evidence";
@@ -59,17 +60,45 @@ describe("Academical Village physical section model", () => {
     expect(middle - lower).toBeGreaterThan(1.5);
   });
 
-  it("encodes four restrained retaining edges with measured longitudinal circulation gaps", () => {
+  it("encodes evidence-separated retaining edges with measured longitudinal circulation gaps", () => {
     expect(section.terraceEdges.map((edge) => edge.t)).toEqual([103, 171, 213, 244]);
-    for (const edge of section.terraceEdges) {
-      expect(edge.wallHeight).toBeCloseTo(LAWN_TERRACE_WALL_HEIGHT, 5);
-      expect(edge.wallHeight).toBeCloseTo(1.067, 3);
-      expect(edge.gaps.length).toBeGreaterThanOrEqual(1);
-    }
+    expect(section.terraceEdges.map((edge) => edge.evidenceClass)).toEqual([
+      "measured-habs",
+      "measured-habs",
+      "derived-terrain",
+      "derived-terrain",
+    ]);
+    expect(section.terraceEdges[0]!.wallHeight).toBeCloseTo(HABS_LAWN_TERRACE_FALLS.firstMeters, 5);
+    expect(section.terraceEdges[1]!.wallHeight).toBeCloseTo(HABS_LAWN_TERRACE_FALLS.secondMeters, 5);
+    expect(section.terraceEdges[0]!.wallHeight).not.toBeCloseTo(section.terraceEdges[1]!.wallHeight, 3);
+    expect(section.terraceEdges[0]!.wallHeight).toBeCloseTo(0.889, 5);
+    expect(section.terraceEdges[1]!.wallHeight).toBeCloseTo(1.1684, 5);
+    expect(section.terraceEdges[2]!.habsFallMeters).toBeUndefined();
+    expect(section.terraceEdges[3]!.habsFallMeters).toBeUndefined();
+    expect(new Set(section.terraceEdges.map((edge) => edge.wallHeight.toFixed(4))).size).toBeGreaterThanOrEqual(3);
+    for (const edge of section.terraceEdges) expect(edge.gaps.length).toBeGreaterThanOrEqual(1);
     expect(section.terraceEdges[0]!.gaps.length).toBe(2);
     expect(section.terraceEdges[1]!.gaps.length).toBe(2);
     expect(section.terraceEdges[0]!.gaps.some((gap) => gap.centerL < -20)).toBe(true);
     expect(section.terraceEdges[0]!.gaps.some((gap) => gap.centerL > 20)).toBe(true);
+  });
+
+  it("validates HABS falls against broad terrain panels without forcing exact drops into local stair throats", () => {
+    const first = section.terraceEdges[0]!;
+    const second = section.terraceEdges[1]!;
+    expect(first.terrainPanelDropMeters).toBeCloseTo(first.habsFallMeters!, 1);
+    // The second break is present but spread by the measured heightfield; this
+    // is why the exact 46-inch HABS fall remains a section target while local
+    // walking surfaces are anchored to terrain instead of being buried.
+    expect(second.terrainPanelDropMeters!).toBeGreaterThan(0.95);
+    expect(second.terrainPanelDropMeters!).toBeLessThan(second.habsFallMeters!);
+
+    const firstElevations = terraceSegmentElevations(section, first, -1, 1, terrain);
+    const secondElevations = terraceSegmentElevations(section, second, -1, 1, terrain);
+    expect(firstElevations.bottom).toBeCloseTo(firstElevations.lower - 0.18, 5);
+    expect(secondElevations.drop).toBeLessThan(0.2);
+    expect(secondElevations.bottom).toBeCloseTo(secondElevations.lower - 0.18, 5);
+    expect(secondElevations.crown).toBeGreaterThan(secondElevations.upper);
   });
 
   it("keeps the immediate upper Rotunda vista clear without stripping the lower Lawn rows", () => {

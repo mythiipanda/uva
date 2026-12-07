@@ -226,6 +226,11 @@ interface PathFrame {
 }
 
 export function pathSurfaceJointSpec(line: WorldLine): PathJointSpec | null {
+  // The two measured central Lawn colonnade footways are covered by the
+  // evidence-specific herringbone replacement floor in landmarks/lawn.ts.
+  // Suppress the generic running-bond joint construction here rather than
+  // layering a contradictory bond over the bounded herringbone texture.
+  if (line.id === "w267801594" || line.id === "w267801599") return null;
   const surface = line.circulation?.surface;
   if (surface === "concrete") return { spacing: 4.2, depth: 0.038, hex: CONTROL_JOINT, construction: "control-joints" };
   if (surface === "brick" || (surface === "paving-stones" && line.circulation?.feature === "footway")) {

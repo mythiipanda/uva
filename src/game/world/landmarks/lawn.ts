@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Vec2, WorldLine, WorldSnapshot } from "@/types/world";
 import {
   BRICK,
@@ -10,7 +11,7 @@ import {
   TRIM_WHITE,
   WOOD_AREA,
 } from "../../materials/palette";
-import type { WorldMaterials } from "../../render/materials";
+import { applyStylizedLighting, type WorldMaterials } from "../../render/materials";
 import { buildGeometry, colorRGB, createSink, pushQuad, type GeometrySink } from "../../render/merge";
 import type { TerrainSampler } from "../terrain-sampler";
 import { pushFlatRibbon, pushWallStrip } from "../ribbons";
@@ -24,9 +25,199 @@ import {
   pushPrism,
 } from "./classical";
 
-const BRICK_PAVER = 0x87503f;
+const BRICK_PAVER = 0x965846;
+const HERRINGBONE_MORTAR = 0x3b2d28;
+const HERRINGBONE_BORDER = 0x7b483a;
 const SHUTTER_GREEN = 0x26362f;
 const SHUTTER_SHADOW = 0x1d2924;
+
+export const LAWN_COLONNADE_HERRINGBONE_MODEL = {
+  evidence: "Measured visual fact: evidence-pack CF-003 East Lawn colonnade photograph shows herringbone brick pavers; exact brick unit dimensions and wear are not measured.",
+  floorWidthMeters: 2.72,
+  tileLengthMeters: 1.44,
+  brickLengthMeters: 0.225,
+  brickWidthMeters: 0.095,
+  borderWidthMeters: 0.22,
+  mortarWidthMeters: 0.022,
+  construction: "single bounded procedural DataTexture on the replacement floor ribbon; no overlay polygons or coplanar joint geometry",
+} as const;
+
+function hexBytes(hex: number): [number, number, number] {
+  return [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
+}
+
+function fraction(value: number): number {
+  return value - Math.floor(value);
+}
+
+function patternHash(a: number, b: number): number {
+  let n = (a * 374761393 + b * 668265263) | 0;
+  n = (n ^ (n >>> 13)) * 1274126177;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+}
+
+/** Rasterizes a restrained herringbone-like mortar/bond pattern in physical
+ * meters. This is intentionally a bounded texture redesign rather than thousands
+ * of overlaid joint ribbons: the diagonal unit scale is visible at walking
+ * range while mipmapping, not stacked coplanar geometry, carries the detail.
+ * The 0.225 x 0.095 m unit is an inferred standard brick-paver scale, not a
+ * measurement: CF-003 proves the bond but not unit dimensions. */
+export function herringbonePaverPixel(xMeters: number, yMeters: number): [number, number, number] {
+  const model = LAWN_COLONNADE_HERRINGBONE_MODEL;
+  const width = model.floorWidthMeters;
+  const border = model.borderWidthMeters;
+  const mortar = model.mortarWidthMeters;
+  const brick = hexBytes(BRICK_PAVER);
+  const borderBrick = hexBytes(HERRINGBONE_BORDER);
+  const joint = hexBytes(HERRINGBONE_MORTAR);
+
+  if (xMeters < border || xMeters > width - border) {
+    const jointAcross = fraction(yMeters / model.brickLengthMeters) * model.brickLengthMeters < mortar;
+    const jointEdge = Math.min(xMeters, width - xMeters) < mortar * 0.7;
+    if (jointAcross || jointEdge) return joint;
+    const shade = 0.94 + patternHash(Math.floor(yMeters / model.brickLengthMeters), xMeters < border ? 0 : 1) * 0.1;
+    return [borderBrick[0] * shade, borderBrick[1] * shade, borderBrick[2] * shade];
+  }
+
+  // Alternating diagonal rectangular bonds. The coordinate swap makes the
+  // brick courses oppose one another in herringbone fashion while remaining
+  // periodic over the short texture tile.
+  const diagonalScale = Math.SQRT1_2;
+  const a = (xMeters + yMeters) * diagonalScale;
+  const b = (xMeters - yMeters) * diagonalScale;
+  const blockA = Math.floor(a / model.brickLengthMeters);
+  const blockB = Math.floor(b / model.brickLengthMeters);
+  const swap = ((blockA + blockB) % 2 + 2) % 2 === 1;
+  const u = swap ? b : a;
+  const v = swap ? a : b;
+  const fu = fraction(u / model.brickWidthMeters) * model.brickWidthMeters;
+  const fv = fraction(v / model.brickLengthMeters) * model.brickLengthMeters;
+  if (fu < mortar || fv < mortar) return joint;
+  const brickU = Math.floor(u / model.brickWidthMeters);
+  const brickV = Math.floor(v / model.brickLengthMeters);
+  const shade = 0.93 + patternHash(brickU, brickV) * 0.12;
+  return [brick[0] * shade, brick[1] * shade, brick[2] * shade];
+}
+
+let sharedHerringboneTexture: THREE.DataTexture | null = null;
+
+export function colonnadeHerringboneTexture(): THREE.DataTexture {
+  if (sharedHerringboneTexture) return sharedHerringboneTexture;
+  const size = 256;
+  const data = new Uint8Array(size * size * 4);
+  const model = LAWN_COLONNADE_HERRINGBONE_MODEL;
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const xm = ((x + 0.5) / size) * model.floorWidthMeters;
+      const ym = ((y + 0.5) / size) * model.tileLengthMeters;
+      const [r, g, b] = herringbonePaverPixel(xm, ym);
+      const offset = (y * size + x) * 4;
+      data[offset] = Math.max(0, Math.min(255, Math.round(r)));
+      data[offset + 1] = Math.max(0, Math.min(255, Math.round(g)));
+      data[offset + 2] = Math.max(0, Math.min(255, Math.round(b)));
+      data[offset + 3] = 255;
+    }
+  }
+  const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = 8;
+  texture.needsUpdate = true;
+  texture.name = "lawn-colonnade-herringbone-brick";
+  sharedHerringboneTexture = texture;
+  return texture;
+}
+
+interface RibbonUvVertex {
+  x: number;
+  z: number;
+  u: number;
+  chainage: number;
+}
+
+function pushUpTriangleIndices(indices: number[], positions: readonly number[], a: number, b: number, c: number): void {
+  const ax = positions[a * 3]!;
+  const az = positions[a * 3 + 2]!;
+  const bx = positions[b * 3]!;
+  const bz = positions[b * 3 + 2]!;
+  const cx = positions[c * 3]!;
+  const cz = positions[c * 3 + 2]!;
+  const crossY = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+  if (crossY >= 0) indices.push(a, b, c);
+  else indices.push(a, c, b);
+}
+
+/** Replacement floor ribbon with real metric UVs. It replaces rather than
+ * overlays the former flat brick ribbon, preserving the same coarse triangle
+ * count while the bounded texture carries close-range unit detail. */
+function buildColonnadePavingGeometry(path: readonly Vec2[], width: number, terrain: TerrainSampler | undefined): THREE.BufferGeometry {
+  const vertices: RibbonUvVertex[] = [];
+  let chainage = 0;
+  for (let i = 0; i < path.length; i += 1) {
+    if (i > 0) chainage += Math.hypot(path[i]![0] - path[i - 1]![0], path[i]![1] - path[i - 1]![1]);
+    const before = path[Math.max(0, i - 1)]!;
+    const after = path[Math.min(path.length - 1, i + 1)]!;
+    const length = Math.max(1e-7, Math.hypot(after[0] - before[0], after[1] - before[1]));
+    const ux = (after[0] - before[0]) / length;
+    const uz = (after[1] - before[1]) / length;
+    const nx = uz;
+    const nz = -ux;
+    const half = width / 2;
+    vertices.push(
+      { x: path[i]![0] + nx * half, z: path[i]![1] + nz * half, u: 0, chainage },
+      { x: path[i]![0] - nx * half, z: path[i]![1] - nz * half, u: 1, chainage },
+    );
+  }
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const colors: number[] = [];
+  const uvs: number[] = [];
+  for (const vertex of vertices) {
+    positions.push(vertex.x, 0.105 + (terrain?.sampleHeight(vertex.x, vertex.z) ?? 0), vertex.z);
+    normals.push(0, 1, 0);
+    // Keep the geometry schema compatible with the landmark merger's
+    // vertex-colored static buckets even though the material samples the map.
+    colors.push(1, 1, 1);
+    uvs.push(vertex.u, vertex.chainage / LAWN_COLONNADE_HERRINGBONE_MODEL.tileLengthMeters);
+  }
+  const indices: number[] = [];
+  for (let segment = 0; segment < path.length - 1; segment += 1) {
+    const a = segment * 2;
+    const b = a + 2;
+    const c = a + 3;
+    const d = a + 1;
+    pushUpTriangleIndices(indices, positions, a, b, c);
+    pushUpTriangleIndices(indices, positions, a, c, d);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+function buildColonnadePavingMesh(runs: readonly ColonnadeRun[], terrain: TerrainSampler | undefined): THREE.Mesh | null {
+  const geometries = runs.map((run) => buildColonnadePavingGeometry(run.path, LAWN_COLONNADE_HERRINGBONE_MODEL.floorWidthMeters, terrain));
+  if (geometries.length === 0) return null;
+  const geometry = geometries.length === 1 ? geometries[0]! : mergeGeometries(geometries, false);
+  if (geometries.length > 1) for (const part of geometries) part.dispose();
+  const material = new THREE.MeshLambertMaterial({ map: colonnadeHerringboneTexture() });
+  material.name = "lawn-colonnade-herringbone-material";
+  applyStylizedLighting(material, "none");
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = "lawn-colonnade-herringbone-floors";
+  mesh.receiveShadow = true;
+  mesh.castShadow = false;
+  return mesh;
+}
 
 export const LAWN_COLONNADE_RHYTHM_MODEL = {
   source: "OSM covered-footway centerlines w267801594/w267801599 plus the documented small-room bay rhythm of Jefferson's ranges",
@@ -205,7 +396,6 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
   const lx = axis.dz;
   const lz = -axis.dx;
 
-  pushFlatRibbon(sink, path, 2.72, 0.105, BRICK_PAVER);
   pushRibbonUnderside(sink, path, 3.02, 3.0, TRIM_WHITE);
   // Three stepped fascia tiers preserve the cornice depth without paying for
   // a fourth nearly coplanar strip in every 6 m segment.
@@ -347,7 +537,14 @@ export function buildLawnLandmark(
   }
 
   if (section) {
-    for (const run of colonnadeRuns(section)) emitColonnadeRun(sink, axis, run);
+    const runs = colonnadeRuns(section);
+    for (const run of runs) emitColonnadeRun(sink, axis, run);
+    const paving = buildColonnadePavingMesh(runs, terrain);
+    // The root landmark merger strips UVs, so the single textured floor mesh
+    // intentionally remains a direct root child rather than being absorbed
+    // into the vertex-colored Lawn body. This preserves the shared-material
+    // body merge while bounding the texture cost to one additional draw call.
+    if (paving) group.add(paving);
   }
 
   if (terrain) {
