@@ -7,6 +7,51 @@ const PATH_STATION_SPACING = 6;
 const MIN_PATH_LENGTH = 4;
 const PLAZA_CANDIDATE_WEIGHT = 10;
 
+/**
+ * Walking-surface subset of the outer-corridor admissions in
+ * src/game/world/hardscape.ts. Road ways and rejected parallel branches remain
+ * inert here; this list only reuses centerlines already admitted for the
+ * McCormick/Alderman/Scott and Emmet/JPJ pedestrian spines.
+ */
+const OUTER_CORRIDOR_PATH_IDS = new Set([
+  "w611883428",
+  "w953162577",
+  "w929314304",
+  "w929314302",
+  "w929314300",
+  "w929314306",
+  "w935852719",
+  "w935852720",
+  "w889297490",
+  "w933918203",
+  "w930404486",
+  "w1258392374",
+  "w1333094121",
+  "w1333094122",
+  "w335685408",
+]);
+
+/**
+ * Short existing centerlines that close the outer walking spines into the two
+ * bounded residential stops. These are not a blanket residential-network
+ * admission: each chain ends at the named stop/complex edge rather than opening
+ * the surrounding neighborhood lattice to ambient spawning.
+ */
+const BOUNDED_RESIDENTIAL_CONNECTOR_PATH_IDS = new Set([
+  // McCormick spine -> McCormick Rd @ Lile-Maupin House (OSM node 8216466615).
+  "w737079367",
+  "w737079368",
+  "w449779134",
+  "w737411424",
+  "w737411425",
+  // Alderman/Scott spine -> Alderman Rd @ Gooch/Dillard (OSM nodes 8217854018/8217887251).
+  "w925524210",
+  "w1215184610",
+  "w925524211",
+  "w925524213",
+  "w925524214",
+]);
+
 export interface PedestrianNetworkOptions {
   coreCenter?: Vec2;
   coreRadius?: number;
@@ -209,7 +254,10 @@ export function createPedestrianNetwork(world: GameplayWorld, options: Pedestria
   for (const line of authoredPaths) {
     const path = makePath(line.id, line.points, line.width);
     if (!path) continue;
-    if (polylineDistanceToPoint(path, coreCenter[0], coreCenter[1]) <= coreRadius) paths.push(path);
+    const corePath = polylineDistanceToPoint(path, coreCenter[0], coreCenter[1]) <= coreRadius;
+    if (corePath || OUTER_CORRIDOR_PATH_IDS.has(line.id) || BOUNDED_RESIDENTIAL_CONNECTOR_PATH_IDS.has(line.id)) {
+      paths.push(path);
+    }
   }
 
   const plazas: PlazaRecord[] = [];

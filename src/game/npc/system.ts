@@ -168,6 +168,8 @@ const CABELL_FALLBACK = { position: [-130, 306] as Vec2, radius: 34 };
 const DISC_FLIGHT_SECONDS = 1.6;
 const SITTER_COUNT = 6;
 const SINGER_COUNT = 5;
+const OUTER_WALKER_DENSITY_SCALE = 0.2;
+const OUTER_WALKER_CAP = 4;
 
 function anchor(world: GameplayWorld, id: string, fallback: { position: Vec2; radius: number }) {
   const landmark = world.landmarks.find((l) => l.id === id);
@@ -258,7 +260,6 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
 
   function spawnWalker(ctx: NpcContext): boolean {
     if (pedestrianNetwork.hasAuthoredData) {
-      if (!pedestrianNetwork.inCore(ctx.playerX, ctx.playerZ)) return false;
       const spawn = pedestrianNetwork.spawnNear(ctx.playerX, ctx.playerZ, spawnRadius, rng);
       if (!spawn) return false;
       const speed = WALKER_SPEED_MIN + rng() * (WALKER_SPEED_MAX - WALKER_SPEED_MIN);
@@ -475,8 +476,14 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
     return targetWalkers(clock) + (classRush(clock) ? RUSH_WALKER_BONUS : 0);
   }
 
+  function desiredWalkerCountForContext(ctx: NpcContext): number {
+    const desired = desiredWalkerCount(ctx.clock);
+    if (!pedestrianNetwork.hasAuthoredData || pedestrianNetwork.inCore(ctx.playerX, ctx.playerZ)) return desired;
+    return Math.max(1, Math.min(OUTER_WALKER_CAP, Math.round(desired * OUTER_WALKER_DENSITY_SCALE)));
+  }
+
   function cullAndCap(ctx: NpcContext): void {
-    const desiredWalkers = desiredWalkerCount(ctx.clock);
+    const desiredWalkers = desiredWalkerCountForContext(ctx);
     const sittersOn = sittersEnabled(ctx.clock);
     const frisbeeOn = frisbeeEnabled(ctx.clock);
     const singersOn = singersEnabled(ctx.clock);
@@ -523,7 +530,7 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
 
   function update(dt: number, ctx: NpcContext): void {
     const walkerSpeed = classRush(ctx.clock) ? RUSH_SPEED_FACTOR : 1;
-    const desiredWalkers = desiredWalkerCount(ctx.clock);
+    const desiredWalkers = desiredWalkerCountForContext(ctx);
     let walkers = npcs.filter((n) => n.kind === "walker").length;
     while (walkers < desiredWalkers && spawnWalker(ctx)) {
       walkers += 1;
