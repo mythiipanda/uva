@@ -197,9 +197,21 @@ export interface AnalyzeFrontageBuildingInput {
   landmarkOrCustomOverlayPresent?: boolean;
 }
 
+export interface FrontageEntranceAnchor {
+  pointId: string;
+  osmElementId: string | null;
+  kind: string | null;
+  access: string | null;
+  alongMeters: number;
+  centeredAlongMeters: number;
+  outwardMeters: number;
+  distanceMeters: number;
+}
+
 export interface FrontageEvidenceIndex {
   analyzeBuilding(input: AnalyzeFrontageBuildingInput): BuildingFrontageEvidence;
   chooseEdgeIndex(ring: readonly Vec2[]): number | undefined;
+  chooseEntranceAnchor(ring: readonly Vec2[], edgeIndex: number): FrontageEntranceAnchor | undefined;
 }
 
 export type FrontageIndex = FrontageEvidenceIndex;
@@ -1150,12 +1162,57 @@ export function createFrontageIndex(
     };
   }
 
+  function chooseEntranceAnchor(ring: readonly Vec2[], edgeIndex: number): FrontageEntranceAnchor | undefined {
+    const ccw = ensureCCW(ring);
+    if (edgeIndex < 0 || edgeIndex >= ccw.length) return undefined;
+    const a = ccw[edgeIndex]!;
+    const b = ccw[(edgeIndex + 1) % ccw.length]!;
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const length = Math.hypot(dx, dz);
+    if (length < 1e-9) return undefined;
+    const candidates: Array<FrontageEntranceAnchor & { rank: number }> = [];
+    for (const point of entrancesNear(ccw)) {
+      const projected = projectToEdge(point.x, point.z, a, b);
+      if (projected.rawAlongMeters < -0.5 || projected.rawAlongMeters > length + 0.5 || Math.abs(projected.outwardMeters) > 1.8) continue;
+      const kind = point.tags?.["entrance"] ?? null;
+      const access = point.tags?.["access"] ?? null;
+      const kindRank = kind === "main" ? 0 : kind === "yes" || kind === null ? 1 : kind === "secondary" ? 2 : 3;
+      const accessRank = access === "private" || access === "no" ? 2 : 0;
+      candidates.push({
+        pointId: point.id,
+        osmElementId: /^[nwr]\d+$/.test(point.id) ? point.id : null,
+        kind,
+        access,
+        alongMeters: projected.alongMeters,
+        centeredAlongMeters: projected.alongMeters - length / 2,
+        outwardMeters: projected.outwardMeters,
+        distanceMeters: projected.distanceMeters,
+        rank: kindRank * 4 + accessRank,
+      });
+    }
+    candidates.sort((left, right) =>
+      left.rank - right.rank ||
+      left.distanceMeters - right.distanceMeters ||
+      Math.abs(left.outwardMeters) - Math.abs(right.outwardMeters) ||
+      left.alongMeters - right.alongMeters ||
+      left.pointId.localeCompare(right.pointId),
+    );
+    const best = candidates[0];
+    if (!best) return undefined;
+    const { rank: _rank, ...anchor } = best;
+    return anchor;
+  }
+
   return {
     analyzeBuilding(input: AnalyzeFrontageBuildingInput): BuildingFrontageEvidence {
       return analyze(input);
     },
     chooseEdgeIndex(ring: readonly Vec2[]): number | undefined {
       return chooseEdgeIndexFast(ring);
+    },
+    chooseEntranceAnchor(ring: readonly Vec2[], edgeIndex: number): FrontageEntranceAnchor | undefined {
+      return chooseEntranceAnchor(ring, edgeIndex);
     },
   };
 }

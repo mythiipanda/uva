@@ -13,6 +13,7 @@ export interface ArchitectureDetailOptions {
   skipRoofline?: boolean;
   forceStyle?: ArchitectureDetailStyle;
   frontEdgeIndex?: number;
+  entranceAlongMeters?: number;
   holes?: readonly Vec2[][];
 }
 
@@ -26,10 +27,13 @@ export interface ArchitectureDetailSummary {
   rooftopMassing: number;
   roofEquipment: number;
   frontEdgeIndex: number | null;
+  primaryEntranceAlongMeters: number | null;
+  primaryEntranceEvidence: "mapped-osm" | "typology-inferred" | null;
   baseCourses: number;
   floorCourses: number;
   courtyardWindows: number;
   wallPilasters: number;
+  bayPilasters: number;
   cornerStorefrontPiers: number;
   cornerStorefrontAwningBays: number;
   cornerRoofAccents: number;
@@ -1287,6 +1291,7 @@ export function planSelectiveDepthFacade(
   ring: readonly Vec2[],
   height: number,
   frontEdgeIndex?: number,
+  entranceAlongMeters?: number,
 ): SelectiveDepthPlan | null {
   const eligibility = evaluateSelectiveDepthEligibility(building, ring, height, frontEdgeIndex);
   if (!eligibility.active || !eligibility.mode || frontEdgeIndex === undefined) return null;
@@ -1310,7 +1315,10 @@ export function planSelectiveDepthFacade(
     const groundFirst = -((groundBays - 1) * groundSpacing) / 2;
     const groundTop = clamp(Math.min(3.28, facade.floorPitch, height * 0.54), 2.65, 3.35);
     const scaleY = groundTop / 3.28;
-    const entryBay = Math.floor(groundBays / 2);
+    const anchoredEntryBay = entranceAlongMeters === undefined
+      ? Math.floor(groundBays / 2)
+      : clamp(Math.round((entranceAlongMeters - groundFirst) / groundSpacing), 0, groundBays - 1);
+    const entryBay = anchoredEntryBay;
     const entranceSupported = facade.entrance === "storefront" || facade.entrance === "recessed";
 
     for (let bay = 0; bay < groundBays; bay += 1) {
@@ -1382,7 +1390,9 @@ export function planSelectiveDepthFacade(
     const area = Math.abs(signedArea(ring));
     const windowAllowance = clamp(Math.ceil(windowBudget(style, area, facade) * 0.62), 4, 6);
     const includeEntrance = facade.entrance === "recessed";
-    const entryBay = Math.floor(bays / 2);
+    const entryBay = entranceAlongMeters === undefined
+      ? Math.floor(bays / 2)
+      : clamp(Math.round((entranceAlongMeters - first) / spec.spacing), 0, bays - 1);
     const entryAlong = first + entryBay * spec.spacing;
     let entryWidth = 0;
 
@@ -1603,6 +1613,7 @@ function pushWindow(
   detailed = true,
   facade?: ResolvedFacade,
   building?: WorldBuilding,
+  reallocateSideTrim = false,
 ): void {
   const glass = glassHex(rng);
   const ribbonTrim = facade && building ? trimColor(facade, building, style) : CONCRETE;
@@ -1650,7 +1661,7 @@ function pushWindow(
   const outer = glassOutward + (evidenceAlignedPunched ? 0.012 : rich ? APPLIED_WINDOW_REVEAL_DEPTH_RICH : APPLIED_WINDOW_REVEAL_DEPTH_MEDIUM);
 
   if (!evidenceAlignedPunched) pushWindowReveals(solid, edge, along, centerY, width, height, glassOutward, outer, trim, style === "classical" ? 0.86 : 0.88);
-  if (!evidenceAlignedPunched) {
+  if (!evidenceAlignedPunched && !reallocateSideTrim) {
   pushFacadePanel(solid, edge, along - width / 2 - trimWidth / 2, centerY, trimWidth, height + trimWidth * 1.3, outer + 0.012, trim, trimTint);
   pushFacadePanel(solid, edge, along + width / 2 + trimWidth / 2, centerY, trimWidth, height + trimWidth * 1.3, outer + 0.012, trim, trimTint);
   }
@@ -1685,7 +1696,9 @@ function pushEntrance(
   restrained = false,
 ): { along: number; width: number } {
   const spec = entranceSpec(style, facade);
-  const along = alongOverride ?? (style === "classical" || style === "ribbon" ? 0 : (rng() - 0.5) * Math.min(1.8, edge.length * 0.2));
+  const requestedAlong = alongOverride ?? (style === "classical" || style === "ribbon" ? 0 : (rng() - 0.5) * Math.min(1.8, edge.length * 0.2));
+  const alongLimit = Math.max(0, edge.length / 2 - spec.width / 2 - 0.72);
+  const along = clamp(requestedAlong, -alongLimit, alongLimit);
   const centerY = spec.height / 2 + 0.03;
   const trim = facade && building ? trimColor(facade, building, style) : style === "sparse" ? CONCRETE : style === "residential" ? JEFFERSON_TRIM : COLUMN_WHITE;
   const doorHex = facade?.entrance === "storefront" || facade?.entrance === "canopy" ? GLASS : style === "residential" ? WOOD_AREA : DOOR_DARK;
@@ -1964,6 +1977,7 @@ function pushStorefrontGroundFloor(
   height: number,
   rng: () => number,
   cornerStreetwall = false,
+  preferredEntryAlong?: number,
 ): { along: number; width: number; piers: number; awningBays: number } {
   const endInset = Math.min(0.62, edge.length * 0.08);
   const usable = edge.length - endInset * 2;
@@ -1972,7 +1986,9 @@ function pushStorefrontGroundFloor(
   const first = -((bays - 1) * spacing) / 2;
   const groundTop = clamp(Math.min(3.28, facade.floorPitch, height * 0.54), 2.65, 3.35);
   const scaleY = groundTop / 3.28;
-  const entryBay = Math.floor(bays / 2);
+  const entryBay = preferredEntryAlong === undefined
+    ? Math.floor(bays / 2)
+    : clamp(Math.round((preferredEntryAlong - first) / spacing), 0, bays - 1);
   const entryAlong = first + entryBay * spacing;
   const trim = trimColor(facade, building, "classical");
   const masonry = building.material === "brick" ? BRICK_DARK : STOREFRONT_BULKHEAD;
@@ -2148,6 +2164,60 @@ function evenlyDistributedBayIndices(count: number, selected: number): number[] 
   return indices;
 }
 
+
+const BAY_RHYTHM_TYPOLOGIES = new Set<ResolvedFacade["typology"]>([
+  "jeffersonian",
+  "classical-academic",
+  "georgian-revival",
+  "residential-college",
+  "terrace-range",
+  "small-house",
+]);
+
+function usesPunchedBayRhythm(facade: ResolvedFacade | undefined, style: ArchitectureDetailStyle): boolean {
+  return facade !== undefined &&
+    (style === "classical" || style === "residential") &&
+    facade.opening === "punched" &&
+    facade.groundFloor === "punched" &&
+    facade.confidence !== "fallback" &&
+    BAY_RHYTHM_TYPOLOGIES.has(facade.typology);
+}
+
+function pushPrimaryBayRhythmPilasters(
+  solid: GeometrySink,
+  building: WorldBuilding,
+  edge: FacadeEdge,
+  height: number,
+  style: ArchitectureDetailStyle,
+  facade: ResolvedFacade | undefined,
+  entrance: { along: number; width: number } | null,
+): number {
+  if (!usesPunchedBayRhythm(facade, style)) return 0;
+  const endInset = Math.min(style === "classical" ? 1.25 : 0.9, edge.length * 0.17);
+  const usable = edge.length - endInset * 2;
+  const spec = windowSpec(style, facade);
+  if (usable < spec.width + spec.spacing * 1.5) return 0;
+  const bays = clamp(Math.floor((usable - spec.width) / spec.spacing) + 1, 2, spec.maxPerEdge);
+  const first = -((bays - 1) * spec.spacing) / 2;
+  const tier = detailTier(facade);
+  const depth = tier === "high" ? 0.082 : 0.058;
+  const width = style === "classical" ? 0.16 : 0.125;
+  const y0 = 0.58;
+  const y1 = height - (facade?.roofline === "cornice" ? 0.72 : 0.34);
+  if (y1 - y0 < 2.4) return 0;
+  const hex = building.material === "brick" ? BRICK : trimColor(facade!, building, style);
+  const maxPilasters = style === "classical" ? 8 : 4;
+  let placed = 0;
+  for (let boundary = 1; boundary < bays && placed < maxPilasters; boundary += 1) {
+    const along = first + (boundary - 0.5) * spec.spacing;
+    if (Math.abs(along) > edge.length / 2 - endInset * 0.55) continue;
+    if (entrance && Math.abs(along - entrance.along) < entrance.width / 2 + width / 2 + 0.56) continue;
+    pushFacadePilaster(solid, edge, along, y0, y1, width, depth, hex, building.material === "brick" ? 0.96 : 0.92);
+    placed += 1;
+  }
+  return placed;
+}
+
 function pushWindows(
   solid: GeometrySink,
   glazing: GeometrySink,
@@ -2248,7 +2318,7 @@ function pushWindows(
         }
         if (floor === 0 && facade?.opening === "storefront" && primary?.index === edge.index) continue;
         const detailed = floor === 0 || (richDetail(tier) && style === "classical" && floor === 1 && primary?.index === edge.index);
-        pushWindow(solid, glazing, edge, along, centerY, spec.width, spec.height, style, rng, detailed, facade, building);
+        pushWindow(solid, glazing, edge, along, centerY, spec.width, spec.height, style, rng, detailed, facade, building, usesPunchedBayRhythm(facade, style));
         count += 1;
         placedOnEdge += 1;
         remaining -= 1;
@@ -2570,10 +2640,13 @@ export function pushBuildingArchitecture(
     rooftopMassing: 0,
     roofEquipment: 0,
     frontEdgeIndex: null,
+    primaryEntranceAlongMeters: null,
+    primaryEntranceEvidence: null,
     baseCourses: 0,
     floorCourses: 0,
     courtyardWindows: 0,
     wallPilasters: 0,
+    bayPilasters: 0,
     cornerStorefrontPiers: 0,
     cornerStorefrontAwningBays: 0,
     cornerRoofAccents: 0,
@@ -2601,7 +2674,7 @@ export function pushBuildingArchitecture(
 
   const selectiveDepthPlan = options.frontEdgeIndex === undefined
     ? null
-    : planSelectiveDepthFacade(building, ring, height, options.frontEdgeIndex);
+    : planSelectiveDepthFacade(building, ring, height, options.frontEdgeIndex, options.entranceAlongMeters);
   if (selectiveDepthPlan) summary.selectiveDepth = selectiveDepthPlan;
   const selectiveEdgeIndex = selectiveDepthPlan?.edgeIndex;
 
@@ -2627,6 +2700,8 @@ export function pushBuildingArchitecture(
       pushEntrance(solid, glazing, edge, style, rng, detailFacade, building, placed.along, true);
     }
     summary.entrances = mccormickEntrances.length;
+    summary.primaryEntranceEvidence = "mapped-osm";
+    summary.primaryEntranceAlongMeters = mccormickEntrances.find((placed) => placed.edgeIndex === primary?.index)?.along ?? mccormickEntrances[0]?.along ?? null;
   }
   const isStorefront = detailFacade?.typology === "corner-storefront";
   const isParking = detailFacade?.typology === "parking";
@@ -2634,20 +2709,25 @@ export function pushBuildingArchitecture(
     const entryOpening = selectiveDepthPlan.openings.find((opening) => opening.kind === "entrance");
     entrance = entryOpening ? { along: entryOpening.alongMeters, width: entryOpening.widthMeters } : null;
     summary.entrances = entryOpening ? 1 : 0;
+    if (entryOpening) summary.primaryEntranceEvidence = options.entranceAlongMeters === undefined ? "typology-inferred" : "mapped-osm";
   } else if (!options.skipEntrance && primary && primary.length > 5.2 && isStorefront) {
-    const storefront = pushStorefrontGroundFloor(solid, glazing, primary, facade, building, height, rng, cornerUrbanFabric);
+    const storefront = pushStorefrontGroundFloor(solid, glazing, primary, facade, building, height, rng, cornerUrbanFabric, options.entranceAlongMeters);
     entrance = { along: storefront.along, width: storefront.width };
     summary.cornerStorefrontPiers += storefront.piers;
     summary.cornerStorefrontAwningBays += storefront.awningBays;
     summary.entrances = 1;
+    summary.primaryEntranceEvidence = options.entranceAlongMeters === undefined ? "typology-inferred" : "mapped-osm";
   } else if (!options.skipEntrance && primary && primary.length > 5.2 && !isParking && building.kind !== "parking" && mccormickEntrances.length === 0) {
     const serviceDoor = detailFacade?.entrance === "service";
     const entranceAllowed = detailFacade === undefined || detailFacade.confidence !== "fallback" || serviceDoor;
     if ((style !== "sparse" || serviceDoor) && detailFacade?.entrance !== "none" && entranceAllowed) {
-      entrance = pushEntrance(solid, glazing, primary, style, rng, detailFacade, building);
+      entrance = pushEntrance(solid, glazing, primary, style, rng, detailFacade, building, options.entranceAlongMeters);
       summary.entrances = 1;
+      summary.primaryEntranceEvidence = options.entranceAlongMeters === undefined ? "typology-inferred" : "mapped-osm";
     }
   }
+
+  if (entrance) summary.primaryEntranceAlongMeters = entrance.along;
 
   if (
     cornerUrbanFabric &&
@@ -2680,6 +2760,13 @@ export function pushBuildingArchitecture(
     entrance,
     secondaryEntrance,
   );
+
+  const bayRhythmPrimary = primary !== undefined &&
+    selectiveDepthPlan?.edgeIndex !== primary.index &&
+    usesPunchedBayRhythm(detailFacade, style);
+  if (bayRhythmPrimary && primary) {
+    summary.bayPilasters = pushPrimaryBayRhythmPilasters(solid, building, primary, height, style, detailFacade, entrance);
+  }
 
   const selectiveUpperWindows = selectiveDepthPlan && selectiveDepthPlan.edgeIndex === primary?.index
     ? selectiveDepthPlan.openings.filter((opening) => opening.kind === "punched").length

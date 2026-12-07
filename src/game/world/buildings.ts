@@ -76,9 +76,10 @@ export function pushBuilding(
 
   const architectureBuilding = { ...building, height: h };
   const frontEdgeIndex = frontage?.chooseEdgeIndex(simple);
+  const entranceAnchor = frontEdgeIndex === undefined ? undefined : frontage?.chooseEntranceAnchor(simple, frontEdgeIndex);
   const selectiveDepthPlan = frontEdgeIndex === undefined
     ? null
-    : planSelectiveDepthFacade(architectureBuilding, simple, h, frontEdgeIndex);
+    : planSelectiveDepthFacade(architectureBuilding, simple, h, frontEdgeIndex, entranceAnchor?.centeredAlongMeters);
   const openingGridPhases = simple.map((a, index) => {
     const b = simple[(index + 1) % simple.length]!;
     return geometricOpeningGridPhase(architectureBuilding, simple, Math.hypot(b[0] - a[0], b[1] - a[1]));
@@ -118,6 +119,7 @@ export function pushBuilding(
     h,
     {
       ...(frontEdgeIndex === undefined ? {} : { frontEdgeIndex }),
+      ...(entranceAnchor === undefined ? {} : { entranceAlongMeters: entranceAnchor.centeredAlongMeters }),
       ...(holes && holes.length > 0 ? { holes } : {}),
     },
   );
