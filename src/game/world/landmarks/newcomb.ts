@@ -13,8 +13,9 @@ import { buildGeometry, colorRGB, createSink, pushQuad, pushTri, type GeometrySi
 import { entranceCirculationScore } from "../entrance-evidence";
 import { pushExtrudedWalls, pushPolygonCap } from "../extrude";
 import { ensureCCW, ringDistance } from "../geo";
+import { measureStairLine, type MeasuredStairRun } from "../steps";
 import { measureTerrainPad, type TerrainSampler } from "../terrain-sampler";
-import { pushOrientedBox, pushPrism } from "./classical";
+import { pushBeamBetween, pushOrientedBox, pushPrism } from "./classical";
 
 type Sink = GeometrySink;
 
@@ -28,6 +29,14 @@ const NEWCOMB_GLASS = 0x5f7f8f;
 const NEWCOMB_GLASS_DARK = 0x314c5a;
 const ROOF_MEMBRANE = 0x3c4148;
 const INSCRIPTION = 0x6c665f;
+const STEP_STONE = 0xbab4a8;
+const STEP_STONE_DARK = 0x77736b;
+const RAIL_METAL = 0x30363a;
+const PLAZA_STONE = 0x9d978b;
+const PLAZA_STONE_WARM = 0xa8a094;
+const PLAZA_STONE_COOL = 0x918f88;
+const PLAZA_MORTAR = 0x818079;
+const PORTICO_SHADOW = 0x2e3438;
 
 interface PlanFrame {
   ux: number;
@@ -266,6 +275,36 @@ function pushFacadeBox(
   pushOrientedBox(sink, cx, cz, frame.tx, frame.tz, width, depth, y0, y1, hex);
 }
 
+
+/** Visible faces of a shallow stone band projecting from a vertical facade.
+ * This deliberately omits hidden/back faces; unlike a full box it keeps repeated
+ * window lintels and sills affordable while preserving underside/top shadow. */
+function pushProjectingBand(
+  sink: Sink,
+  frame: FacadeFrame,
+  along: number,
+  width: number,
+  projection: number,
+  y0: number,
+  y1: number,
+  outward: number,
+  hex: number,
+  horizontal: "top" | "underside",
+): void {
+  const inner = outward;
+  const outer = outward + projection;
+  const [ilx, ilz] = facadePoint(frame, along - width / 2, inner);
+  const [irx, irz] = facadePoint(frame, along + width / 2, inner);
+  const [olx, olz] = facadePoint(frame, along - width / 2, outer);
+  const [orx, orz] = facadePoint(frame, along + width / 2, outer);
+  pushQuadFacing(sink, olx, y0, olz, orx, y0, orz, orx, y1, orz, olx, y1, olz, frame.nx, 0, frame.nz, hex, 0.92);
+  if (horizontal === "top") {
+    pushQuadFacing(sink, ilx, y1, ilz, irx, y1, irz, orx, y1, orz, olx, y1, olz, 0, 1, 0, hex, 1.02);
+  } else {
+    pushQuadFacing(sink, ilx, y0, ilz, irx, y0, irz, orx, y0, orz, olx, y0, olz, 0, -1, 0, hex, 0.72);
+  }
+}
+
 function pushRectWindow(
   solid: Sink,
   glazing: Sink,
@@ -275,11 +314,17 @@ function pushRectWindow(
   width: number,
   height: number,
   tall = false,
+  detailed = true,
 ): void {
-  pushPanel(solid, frame, along, centerY, width + 0.3, height + 0.3, 0.035, TRIM_WHITE, 0.97);
-  pushPanel(glazing, frame, along, centerY, width, height, 0.078, tall ? NEWCOMB_GLASS : NEWCOMB_GLASS_DARK, 0.96);
-  const verticalMuntins = tall ? Math.max(3, Math.round(width / 0.82)) : 2;
-  const horizontalMuntins = tall ? Math.max(4, Math.round(height / 0.86)) : 3;
+  // Measured evidence fixes the punched-opening rhythm; the exact masonry
+  // return depth is bounded construction inference. A dark shadow backer,
+  // projecting stone head/sill, and side beads keep the sash readable as a
+  // wall opening instead of a flat applied stripe.
+  pushPanel(solid, frame, along, centerY, width + 0.48, height + 0.42, 0.018, BRICK_DARK, 0.72);
+  pushPanel(solid, frame, along, centerY, width + 0.3, height + 0.3, 0.04, TRIM_WHITE, 0.97);
+  pushPanel(glazing, frame, along, centerY, width, height, 0.082, tall ? NEWCOMB_GLASS : NEWCOMB_GLASS_DARK, 0.96);
+  const verticalMuntins = tall ? Math.max(3, Math.round(width / 0.82)) : 1;
+  const horizontalMuntins = tall ? Math.max(4, Math.round(height / 0.86)) : 2;
   for (let i = 1; i <= verticalMuntins; i += 1) {
     const offset = -width / 2 + (i / (verticalMuntins + 1)) * width;
     pushPanel(solid, frame, along + offset, centerY, 0.062, height, 0.105, TRIM_WHITE, 1.02);
@@ -288,7 +333,13 @@ function pushRectWindow(
     const y = centerY - height / 2 + (i / (horizontalMuntins + 1)) * height;
     pushPanel(solid, frame, along, y, width, 0.058, 0.108, TRIM_WHITE, 1.0);
   }
-  pushFacadeBox(solid, frame, along, width + 0.44, 0.16, centerY - height / 2 - 0.18, centerY - height / 2 - 0.07, 0.025, PORTLAND_STONE);
+  pushProjectingBand(solid, frame, along, width + 0.48, 0.2, centerY - height / 2 - 0.2, centerY - height / 2 - 0.055, 0.018, PORTLAND_STONE, "top");
+  if (detailed) {
+    pushProjectingBand(solid, frame, along, width + 0.42, 0.15, centerY + height / 2 + 0.04, centerY + height / 2 + 0.16, 0.012, PORTLAND_STONE, "underside");
+    for (const side of [-1, 1]) {
+      pushPanel(solid, frame, along + side * (width / 2 + 0.18), centerY, 0.11, height, 0.128, PORTLAND_STONE, 0.95);
+    }
+  }
 }
 
 function pushArchShape(
@@ -363,9 +414,26 @@ function pushPixelText(sink: Sink, frame: FacadeFrame, text: string, centerAlong
     const glyph = PIXEL_FONT[char];
     if (!glyph) continue;
     for (let row = 0; row < glyph.length; row += 1) {
+      // Merge contiguous horizontal pixels into one incised stroke segment.
+      // This preserves the letter silhouette at walking scale while avoiding
+      // dozens of redundant coplanar micro-quads in the inscription.
       for (let col = 0; col < glyph[row]!.length; col += 1) {
         if (glyph[row]![col] !== "1") continue;
-        pushPanel(sink, frame, cursor + (col + 0.5) * scale, bottomY + (6 - row + 0.5) * scale, scale * 0.78, scale * 0.78, outward, hex, 1);
+        let end = col;
+        while (end + 1 < glyph[row]!.length && glyph[row]![end + 1] === "1") end += 1;
+        const runLength = end - col + 1;
+        pushPanel(
+          sink,
+          frame,
+          cursor + (col + runLength / 2) * scale,
+          bottomY + (6 - row + 0.5) * scale,
+          (runLength - 0.22) * scale,
+          scale * 0.78,
+          outward,
+          hex,
+          1,
+        );
+        col = end;
       }
     }
     cursor += (charWidth + gap) * scale;
@@ -414,7 +482,7 @@ function addPerimeterWindows(solid: Sink, glazing: Sink, localRing: readonly Vec
         const [x, z] = facadePoint(edge, along, 0);
         const uv = xzToUv(plan.frame, x, z);
         if (Math.abs(uv.u - plan.entrance.u) < 5.8 && Math.abs(uv.v - plan.entrance.v) < 3.4 && centerY < 6.4) continue;
-        pushRectWindow(solid, glazing, edge, along, centerY, width, height, tall);
+        pushRectWindow(solid, glazing, edge, along, centerY, width, height, tall, countAs !== "rear");
         if (countAs === "sash") stats.sashWindows += 1;
         else if (countAs === "tall") stats.tallWindows += 1;
         else stats.rearWindows += 1;
@@ -523,7 +591,9 @@ function addSteppedMassing(solid: Sink, plan: PlanModel): { coreU0: number; core
   const coreDepth = coreV1 - coreV0;
   const coreRing = uvRect(plan.frame, coreU0, coreV0, coreU1, coreV1);
   pushExtrudedWalls(solid, coreRing, LOWER_HEIGHT - 0.05, CORE_HEIGHT, BRICK);
-  pushUvBox(solid, plan.frame, coreCenterU, coreCenterV, coreWidth + 0.34, coreDepth + 0.34, CORE_HEIGHT - 0.26, CORE_HEIGHT, TRIM_WHITE);
+  pushUvBox(solid, plan.frame, coreCenterU, coreCenterV, coreWidth + 0.42, coreDepth + 0.42, CORE_HEIGHT - 0.31, CORE_HEIGHT - 0.13, PORTLAND_STONE);
+  pushUvBox(solid, plan.frame, coreCenterU, coreCenterV, coreWidth + 0.52, coreDepth + 0.52, CORE_HEIGHT - 0.14, CORE_HEIGHT, TRIM_WHITE);
+  pushUvBox(solid, plan.frame, coreCenterU, coreCenterV, coreWidth + 0.56, coreDepth + 0.56, CORE_HEIGHT - 0.035, CORE_HEIGHT + 0.025, ROOF_DARK);
   pushUvGableRoof(solid, plan.frame, coreU0, coreV0, coreU1, coreV1, CORE_HEIGHT, CORE_RISE);
 
   const endMasses: Array<[number, number]> = [
@@ -535,7 +605,9 @@ function addSteppedMassing(solid: Sink, plan: PlanModel): { coreU0: number; core
     const v1 = coreV1 + 0.7;
     const ring = uvRect(plan.frame, u0, coreV0 + 0.55, u1, v1);
     pushExtrudedWalls(solid, ring, LOWER_HEIGHT - 0.04, WING_HEIGHT, BRICK);
-    pushUvBox(solid, plan.frame, (u0 + u1) / 2, (coreV0 + 0.55 + v1) / 2, u1 - u0 + 0.28, v1 - coreV0 - 0.55 + 0.28, WING_HEIGHT - 0.22, WING_HEIGHT, TRIM_WHITE);
+    pushUvBox(solid, plan.frame, (u0 + u1) / 2, (coreV0 + 0.55 + v1) / 2, u1 - u0 + 0.34, v1 - coreV0 - 0.55 + 0.34, WING_HEIGHT - 0.27, WING_HEIGHT - 0.11, PORTLAND_STONE);
+    pushUvBox(solid, plan.frame, (u0 + u1) / 2, (coreV0 + 0.55 + v1) / 2, u1 - u0 + 0.43, v1 - coreV0 - 0.55 + 0.43, WING_HEIGHT - 0.12, WING_HEIGHT, TRIM_WHITE);
+    pushUvBox(solid, plan.frame, (u0 + u1) / 2, (coreV0 + 0.55 + v1) / 2, u1 - u0 + 0.47, v1 - coreV0 - 0.55 + 0.47, WING_HEIGHT - 0.03, WING_HEIGHT + 0.025, ROOF_DARK);
     pushUvGableRoof(solid, plan.frame, u0, coreV0 + 0.55, u1, v1, WING_HEIGHT, WING_RISE);
   }
 
@@ -548,7 +620,9 @@ function addSteppedMassing(solid: Sink, plan: PlanModel): { coreU0: number; core
   const crossHeight = CORE_HEIGHT - 0.45;
   const crossRing = uvRect(plan.frame, crossU0, crossV0, crossU1, crossV1);
   pushExtrudedWalls(solid, crossRing, LOWER_HEIGHT - 0.03, crossHeight, BRICK);
-  pushUvBox(solid, plan.frame, crossCenterU, (crossV0 + crossV1) / 2, crossWidth + 0.3, crossV1 - crossV0 + 0.3, crossHeight - 0.24, crossHeight, TRIM_WHITE);
+  pushUvBox(solid, plan.frame, crossCenterU, (crossV0 + crossV1) / 2, crossWidth + 0.36, crossV1 - crossV0 + 0.36, crossHeight - 0.29, crossHeight - 0.12, PORTLAND_STONE);
+  pushUvBox(solid, plan.frame, crossCenterU, (crossV0 + crossV1) / 2, crossWidth + 0.45, crossV1 - crossV0 + 0.45, crossHeight - 0.13, crossHeight, TRIM_WHITE);
+  pushUvBox(solid, plan.frame, crossCenterU, (crossV0 + crossV1) / 2, crossWidth + 0.49, crossV1 - crossV0 + 0.49, crossHeight - 0.032, crossHeight + 0.025, ROOF_DARK);
   pushUvCrossGableRoof(solid, plan.frame, crossU0, crossV0, crossU1, crossV1, crossHeight, 2.05);
 
   const chimneyUs = [crossCenterU + 0.8, coreU1 - coreWidth * 0.16];
@@ -582,29 +656,52 @@ function addRoofTerraceRails(solid: Sink, localRing: readonly Vec2[], plan: Plan
 
 function addEntrancePortal(solid: Sink, glazing: Sink, plan: PlanModel): void {
   const frame = uvFacade(plan.frame, plan.entrance.u, plan.entrance.v + 0.06, true);
-  pushFacadeBox(solid, frame, 0, 11.2, 1.72, -0.08, 0.22, 0.02, PORTLAND_STONE);
-  pushPanel(solid, frame, 0, 3.0, 6.5, 5.45, 0.025, BRICK_DARK, 0.82);
-  pushPanel(solid, frame, 0, 4.92, 6.05, 0.72, 0.09, NEWCOMB_GLASS_DARK, 0.94);
+
+  // The measured circulation evidence fixes the entrance center and OSM wall
+  // line. Within that constraint this is a bounded revival-portico assembly:
+  // a stone threshold, shadowed recess, paired door leaves, sidelights,
+  // slender columns with bases/capitals, and a layered entablature. The exact
+  // column diameter and fascia subdivision are construction inference rather
+  // than surveyed dimensions.
+  pushFacadeBox(solid, frame, 0, 7.2, 0.68, 0.02, 0.2, 0.04, PORTLAND_STONE);
+  pushPanel(solid, frame, 0, 3.0, 6.9, 5.68, 0.018, BRICK_DARK, 0.74);
+  pushPanel(solid, frame, 0, 3.0, 6.35, 5.35, 0.045, PORTICO_SHADOW, 0.82);
+
+  for (const side of [-3.58, 3.58]) {
+    pushFacadeBox(solid, frame, side, 0.54, 0.46, 0.12, 5.82, 0.025, PORTLAND_STONE);
+    pushProjectingBand(solid, frame, side, 0.72, 0.22, 5.56, 5.86, 0.03, TRIM_WHITE, "underside");
+  }
+
+  pushPanel(solid, frame, 0, 4.74, 5.85, 0.7, 0.1, NEWCOMB_GLASS_DARK, 0.94);
+  pushPanel(solid, frame, 0, 4.74, 5.98, 0.88, 0.07, TRIM_WHITE, 0.98);
+  for (const x of [-1.78, 0, 1.78]) {
+    pushPanel(solid, frame, x, 4.74, 0.07, 0.7, 0.14, TRIM_WHITE);
+  }
   for (const side of [-0.86, 0.86]) {
-    pushPanel(solid, frame, side, 2.24, 1.58, 3.92, 0.11, TRIM_WHITE);
+    pushPanel(solid, frame, side, 2.24, 1.58, 4.12, 0.11, TRIM_WHITE);
     pushPanel(glazing, frame, side, 2.92, 1.08, 1.72, 0.15, NEWCOMB_GLASS_DARK);
     for (const vertical of [-0.27, 0.27]) pushPanel(solid, frame, side + vertical, 2.92, 0.055, 1.72, 0.19, TRIM_WHITE);
     for (const y of [2.48, 3.02, 3.56]) pushPanel(solid, frame, side, y, 1.08, 0.055, 0.19, TRIM_WHITE);
     pushPanel(solid, frame, side, 1.22, 1.05, 1.06, 0.16, PORTLAND_STONE, 0.96);
   }
-  pushPanel(solid, frame, 0, 2.28, 0.12, 3.92, 0.2, TRIM_WHITE);
-  for (const side of [-4.65, 4.65]) {
-    pushFacadeBox(solid, frame, side, 0.68, 0.78, 0.18, 6.08, 0.02, PORTLAND_STONE);
+  pushPanel(solid, frame, 0, 2.28, 0.12, 4.12, 0.2, TRIM_WHITE);
+
+  // Column shafts sit clear of the doorway and carry a visible porch ceiling;
+  // faceted cylinders keep their cost bounded while reading round at walking scale.
+  for (const side of [-3.08, 3.08]) {
+    const [x, z] = facadePoint(frame, side, 1.02);
+    pushOrientedBox(solid, x, z, frame.tx, frame.tz, 0.92, 0.92, 0.18, 0.5, PORTLAND_STONE);
+    pushPrism(solid, x, z, 0.34, 0.29, 0.5, 5.62, 8, PORTLAND_STONE, true, true);
+    pushOrientedBox(solid, x, z, frame.tx, frame.tz, 0.86, 0.86, 5.58, 5.88, PORTLAND_STONE);
   }
-  for (const side of [-3.25, 3.25]) {
-    const [x, z] = facadePoint(frame, side, 0.86);
-    pushPrism(solid, x, z, 0.46, 0.4, 0.28, 5.85, 12, PORTLAND_STONE, true, true);
-    pushOrientedBox(solid, x, z, frame.tx, frame.tz, 1.08, 1.08, 5.82, 6.08, PORTLAND_STONE);
-    pushOrientedBox(solid, x, z, frame.tx, frame.tz, 1.02, 1.02, 0.22, 0.48, PORTLAND_STONE);
-  }
-  pushFacadeBox(solid, frame, 0, 10.55, 1.38, 6.02, 7.22, 0.03, PORTLAND_STONE);
-  pushFacadeBox(solid, frame, 0, 10.9, 1.52, 7.18, 7.38, 0.0, TRIM_WHITE);
-  pushPixelText(solid, frame, "NEWCOMB HALL", 0, 6.34, 0.79, 0.122, INSCRIPTION);
+
+  // Porch ceiling and stepped fascia give the portico thickness instead of a
+  // single grey graphic slab. The dark underside is the shaded soffit plane.
+  pushFacadeBox(solid, frame, 0, 9.75, 1.34, 5.82, 5.96, 0.02, PORTICO_SHADOW);
+  pushFacadeBox(solid, frame, 0, 10.15, 1.38, 5.94, 6.48, 0.02, PORTLAND_STONE);
+  pushFacadeBox(solid, frame, 0, 10.55, 1.5, 6.46, 6.72, 0.0, TRIM_WHITE);
+  pushFacadeBox(solid, frame, 0, 10.72, 1.58, 6.7, 6.86, -0.01, ROOF_DARK);
+  pushPixelText(solid, frame, "NEWCOMB HALL", 0, 6.08, 1.6, 0.104, INSCRIPTION);
 }
 
 function addUpperArchedWindows(solid: Sink, glazing: Sink, plan: PlanModel, core: { coreU0: number; coreU1: number; coreV0: number; crossCenterU: number; crossV1: number }, stats: FacadeStats): void {
@@ -618,6 +715,393 @@ function addUpperArchedWindows(solid: Sink, glazing: Sink, plan: PlanModel, core
     pushArchedWindow(solid, glazing, rear, along, 8.02, 3.35, 4.55);
     stats.archedWindows += 1;
   }
+}
+
+
+interface TerrainContact {
+  cx: number;
+  cz: number;
+  base: number;
+  sampler: TerrainSampler | undefined;
+}
+
+interface EntranceTerrainWorkStats {
+  paverCount: number;
+  mortarBeds: number;
+  edgeSegments: number;
+  stairTreads: number;
+  stairRails: number;
+  rampRails: number;
+  rampLength: number;
+  rampDrop: number;
+  contactLift: number;
+}
+
+function contactGradeY(contact: TerrainContact, x: number, z: number): number {
+  if (!contact.sampler) return -0.5;
+  return contact.sampler.sampleHeight(contact.cx + x, contact.cz + z) - contact.base;
+}
+
+function pushContactQuad(
+  sink: Sink,
+  contact: TerrainContact,
+  ring: readonly Vec2[],
+  lift: number,
+  hex: number,
+  tint = 1,
+): void {
+  if (ring.length !== 4) return;
+  const points = ring.map(([x, z]) => ({ x, z, y: contactGradeY(contact, x, z) + lift }));
+  pushQuadFacing(
+    sink,
+    points[0]!.x, points[0]!.y, points[0]!.z,
+    points[1]!.x, points[1]!.y, points[1]!.z,
+    points[2]!.x, points[2]!.y, points[2]!.z,
+    points[3]!.x, points[3]!.y, points[3]!.z,
+    0, 1, 0,
+    hex,
+    tint,
+  );
+}
+
+function pushOutwardRampAssembly(
+  sink: Sink,
+  frame: FacadeFrame,
+  centerAlong: number,
+  width: number,
+  outward0: number,
+  outward1: number,
+  y0: number,
+  y1: number,
+): void {
+  const left0 = facadePoint(frame, centerAlong - width / 2, outward0);
+  const right0 = facadePoint(frame, centerAlong + width / 2, outward0);
+  const left1 = facadePoint(frame, centerAlong - width / 2, outward1);
+  const right1 = facadePoint(frame, centerAlong + width / 2, outward1);
+  const thickness = 0.16;
+  pushQuadFacing(sink, left0[0], y0, left0[1], right0[0], y0, right0[1], right1[0], y1, right1[1], left1[0], y1, left1[1], 0, 1, 0, STEP_STONE, 0.98);
+  // Stone side cheeks continue well below the slab so the ramp reads as a
+  // retained built route across the falling plaza grade rather than a floating strip.
+  for (const side of [-1, 1]) {
+    const a = facadePoint(frame, centerAlong + side * width / 2, outward0);
+    const b = facadePoint(frame, centerAlong + side * width / 2, outward1);
+    const normalSign = side;
+    pushQuadFacing(
+      sink,
+      a[0], y0 - 1.6, a[1],
+      b[0], y1 - 1.6, b[1],
+      b[0], y1, b[1],
+      a[0], y0, a[1],
+      frame.tx * normalSign, 0, frame.tz * normalSign,
+      BRICK_DARK,
+      0.94,
+    );
+  }
+  pushQuadFacing(sink, left1[0], y1 - thickness, left1[1], right1[0], y1 - thickness, right1[1], right1[0], y1, right1[1], left1[0], y1, left1[1], frame.nx, 0, frame.nz, STEP_STONE_DARK, 0.86);
+  pushQuadFacing(sink, right0[0], y0 - thickness, right0[1], left0[0], y0 - thickness, left0[1], left0[0], y0, left0[1], right0[0], y0, right0[1], -frame.nx, 0, -frame.nz, STEP_STONE_DARK, 0.86);
+}
+
+function addEntranceTerrainWork(solid: Sink, plan: PlanModel, contact: TerrainContact): EntranceTerrainWorkStats {
+  const frame = uvFacade(plan.frame, plan.entrance.u, plan.entrance.v + 0.06, true);
+  const topY = 0.18;
+  const paverLift = 0.105;
+  const stairWidth = 10.4;
+  const stairStart = 1.42;
+  const treadDepth = 0.51;
+  const treadCount = 9;
+  const stairEnd = stairStart + treadDepth * treadCount;
+  const [stairEndX, stairEndZ] = facadePoint(frame, 0, stairEnd + 0.28);
+  const bottomY = Math.min(-0.58, Math.max(-1.38, contactGradeY(contact, stairEndX, stairEndZ) + paverLift));
+  const rise = (topY - bottomY) / treadCount;
+
+  // Broad stone landing, then nine measured-bounded treads. Their count is
+  // fixed while their total drop is clamped to the production terrain range,
+  // so the construction remains physical in both terrain and no-terrain tests.
+  pushFacadeBox(solid, frame, 0, stairWidth + 0.72, 1.55, -0.04, topY, 0.03, STEP_STONE);
+  for (let i = 0; i < treadCount; i += 1) {
+    const innerOutward = stairStart + i * treadDepth - 0.018;
+    const treadTop = topY - rise * (i + 1);
+    pushFacadeBox(solid, frame, 0, stairWidth, treadDepth + 0.035, treadTop - 0.17, treadTop, innerOutward, STEP_STONE);
+  }
+
+  // Slender continuous metal handrails: outside pair plus a center rail for
+  // the wide public stair. Posts are sparse, round-trip beams, not paint strips.
+  let railElements = 0;
+  for (const railAlong of [-stairWidth / 2 + 0.34, 0, stairWidth / 2 - 0.34]) {
+    const p0 = facadePoint(frame, railAlong, stairStart + 0.08);
+    const p1 = facadePoint(frame, railAlong, stairEnd - 0.08);
+    pushBeamBetween(solid, [p0[0], topY + 0.76, p0[1]], [p1[0], bottomY + 0.72, p1[1]], 0.047, RAIL_METAL);
+    railElements += 1;
+    for (const fraction of [0.12, 0.52, 0.92]) {
+      const outward = stairStart + (stairEnd - stairStart) * fraction;
+      const surfaceY = topY + (bottomY - topY) * fraction;
+      const post = facadePoint(frame, railAlong, outward);
+      pushBeamBetween(solid, [post[0], surfaceY + 0.02, post[1]], [post[0], surfaceY + 0.72, post[1]], 0.043, RAIL_METAL);
+      railElements += 1;
+    }
+  }
+
+  // Accessible side ramp on the downhill/outward side of the entrance stair.
+  // Unlike a lateral run, this alignment stays outside the measured irregular
+  // footprint and follows the measured footway fall. The 24 m run is bounded
+  // by the plaza slope at a 1:12 bounded incline and crosses the measured
+  // east-west footway at the lower forecourt edge before reaching its final
+  // lower landing. Exact placement beside the stair remains access-construction
+  // inference because OSM records the footway but not a separate ramp way.
+  const rampWidth = 1.42;
+  const rampCenterAlong = -stairWidth / 2 - 1.02;
+  const rampStart = stairStart + 0.08;
+  const rampLength = 24.0;
+  const rampEnd = rampStart + rampLength;
+  const rampEndPoint = facadePoint(frame, rampCenterAlong, rampEnd - 0.2);
+  const rampEndY = Math.min(-1.55, Math.max(-1.92, contactGradeY(contact, rampEndPoint[0], rampEndPoint[1]) + paverLift));
+  const rampStartY = topY - 0.015;
+  pushOutwardRampAssembly(solid, frame, rampCenterAlong, rampWidth, rampStart, rampEnd, rampStartY, rampEndY);
+
+  const railAlong = rampCenterAlong - rampWidth / 2 + 0.07;
+  const rail0 = facadePoint(frame, railAlong, rampStart + 0.16);
+  const rail1 = facadePoint(frame, railAlong, rampEnd - 0.16);
+  pushBeamBetween(solid, [rail0[0], rampStartY + 0.08, rail0[1]], [rail1[0], rampEndY + 0.08, rail1[1]], 0.1, PORTLAND_STONE);
+  pushBeamBetween(solid, [rail0[0], rampStartY + 0.78, rail0[1]], [rail1[0], rampEndY + 0.76, rail1[1]], 0.044, RAIL_METAL);
+  let rampRails = 2;
+  for (const fraction of [0.06, 0.24, 0.42, 0.6, 0.78, 0.94]) {
+    const outward = rampStart + (rampEnd - rampStart) * fraction;
+    const surfaceY = rampStartY + (rampEndY - rampStartY) * fraction;
+    const post = facadePoint(frame, railAlong, outward);
+    pushBeamBetween(solid, [post[0], surfaceY + 0.03, post[1]], [post[0], surfaceY + 0.73, post[1]], 0.04, RAIL_METAL);
+    rampRails += 1;
+  }
+
+  // Replace the close-range reading of the forecourt with individual large
+  // stone slabs over a recessed mortar bed. Slab size, bond offset, tonal
+  // variation and lift are authored construction inference bounded to the
+  // measured plaza/entrance geometry; each plate follows the terrain at its
+  // corners, avoiding both the sandy polygonal base read and graphic joint stripes.
+  const mortarLift = 0.086;
+  const fieldU0 = plan.entrance.u - 13.2;
+  const fieldU1 = plan.entrance.u + 13.2;
+  const fieldV0 = plan.entrance.v + stairEnd + 0.22;
+  const fieldV1 = fieldV0 + 11.2;
+  let mortarBeds = 0;
+  for (let v = fieldV0; v < fieldV1 - 0.1; v += 2.8) {
+    for (let u = fieldU0; u < fieldU1 - 0.1; u += 4.4) {
+      const u1 = Math.min(u + 4.4, fieldU1);
+      const v1 = Math.min(v + 2.8, fieldV1);
+      const rampCenterU = plan.entrance.u + rampCenterAlong;
+      const bedOutward0 = v - plan.entrance.v - 0.06;
+      const bedOutward1 = v1 - plan.entrance.v - 0.06;
+      const inRampClearance = bedOutward1 > rampStart - 0.08 && bedOutward0 < rampEnd + 0.12 && u1 > rampCenterU - rampWidth / 2 - 0.1 && u < rampCenterU + rampWidth / 2 + 0.1;
+      if (inRampClearance) continue;
+      pushContactQuad(solid, contact, uvRect(plan.frame, u, v, u1, v1), mortarLift, PLAZA_MORTAR, 0.9);
+      mortarBeds += 1;
+    }
+  }
+
+  const paverU = 1.86;
+  const paverV = 1.12;
+  const gapU = 0.03;
+  const gapV = 0.03;
+  let paverCount = 0;
+  let row = 0;
+  for (let v = fieldV0 + 0.08; v + paverV < fieldV1 - 0.04; v += paverV + gapV) {
+    const stagger = row % 2 === 0 ? 0 : (paverU + gapU) * 0.5;
+    let col = 0;
+    for (let u = fieldU0 + 0.08 - stagger; u + paverU < fieldU1 + paverU * 0.45; u += paverU + gapU) {
+      const u0 = Math.max(u, fieldU0 + 0.055);
+      const u1 = Math.min(u + paverU, fieldU1 - 0.055);
+      if (u1 - u0 < 0.55) {
+        col += 1;
+        continue;
+      }
+      const rampCenterU = plan.entrance.u + rampCenterAlong;
+      const slabV1 = Math.min(v + paverV, fieldV1 - 0.055);
+      const slabOutward0 = v - plan.entrance.v - 0.06;
+      const slabOutward1 = slabV1 - plan.entrance.v - 0.06;
+      if (slabOutward1 > rampStart - 0.08 && slabOutward0 < rampEnd + 0.12 && u1 > rampCenterU - rampWidth / 2 - 0.1 && u0 < rampCenterU + rampWidth / 2 + 0.1) {
+        col += 1;
+        continue;
+      }
+      const selector = (row * 17 + col * 11) % 12;
+      const hex = selector < 4 ? PLAZA_STONE_COOL : selector < 8 ? PLAZA_STONE : PLAZA_STONE_WARM;
+      const tint = 0.94 + ((row * 5 + col * 3) % 7) * 0.014;
+      pushContactQuad(solid, contact, uvRect(plan.frame, u0, v, u1, Math.min(v + paverV, fieldV1 - 0.055)), paverLift, hex, tint);
+      paverCount += 1;
+      col += 1;
+    }
+    row += 1;
+  }
+
+  // Physical exposed edges keep the raised stone field from reading as a
+  // paper-thin floating overlay where it meets the lower measured stair edge.
+  // Segments follow terrain; the upper edge is intentionally omitted because
+  // it is mechanically continuous with the entrance stair/landing assembly.
+  let edgeSegments = 0;
+  const rampEdgeCenterU = plan.entrance.u + rampCenterAlong;
+  const rampGapU0 = rampEdgeCenterU - rampWidth / 2 - 0.16;
+  const rampGapU1 = rampEdgeCenterU + rampWidth / 2 + 0.16;
+  if (rampGapU0 > fieldU0) {
+    edgeSegments += pushUvContactSkirt(solid, contact, plan.frame, fieldU0, fieldV1, Math.min(rampGapU0, fieldU1), fieldV1, [plan.frame.vx, 0, plan.frame.vz], paverLift, 0.012, STEP_STONE_DARK);
+  }
+  if (rampGapU1 < fieldU1) {
+    edgeSegments += pushUvContactSkirt(solid, contact, plan.frame, Math.max(rampGapU1, fieldU0), fieldV1, fieldU1, fieldV1, [plan.frame.vx, 0, plan.frame.vz], paverLift, 0.012, STEP_STONE_DARK);
+  }
+  edgeSegments += pushUvContactSkirt(solid, contact, plan.frame, fieldU0, fieldV0, fieldU0, fieldV1, [-plan.frame.ux, 0, -plan.frame.uz], paverLift, 0.012, STEP_STONE_DARK);
+  edgeSegments += pushUvContactSkirt(solid, contact, plan.frame, fieldU1, fieldV0, fieldU1, fieldV1, [plan.frame.ux, 0, plan.frame.uz], paverLift, 0.012, STEP_STONE_DARK);
+
+  return {
+    paverCount,
+    mortarBeds,
+    edgeSegments,
+    stairTreads: treadCount,
+    stairRails: railElements,
+    rampRails,
+    rampLength,
+    rampDrop: Number((rampStartY - rampEndY).toFixed(3)),
+    contactLift: paverLift,
+  };
+}
+
+function pushUvContactSkirt(
+  sink: Sink,
+  contact: TerrainContact,
+  frame: PlanFrame,
+  u0: number,
+  v0: number,
+  u1: number,
+  v1: number,
+  normal: readonly [number, number, number],
+  topLift: number,
+  bottomLift: number,
+  hex: number,
+): number {
+  const length = Math.hypot(u1 - u0, v1 - v0);
+  const segments = Math.max(1, Math.ceil(length / 3.8));
+  let pushed = 0;
+  for (let index = 0; index < segments; index += 1) {
+    const t0 = index / segments;
+    const t1 = (index + 1) / segments;
+    const auv = [u0 + (u1 - u0) * t0, v0 + (v1 - v0) * t0];
+    const buv = [u0 + (u1 - u0) * t1, v0 + (v1 - v0) * t1];
+    const a = uvToXz(frame, auv[0]!, auv[1]!);
+    const b = uvToXz(frame, buv[0]!, buv[1]!);
+    const ab = contactGradeY(contact, a[0], a[1]);
+    const bb = contactGradeY(contact, b[0], b[1]);
+    pushQuadFacing(
+      sink,
+      a[0], ab + bottomLift, a[1],
+      b[0], bb + bottomLift, b[1],
+      b[0], bb + topLift, b[1],
+      a[0], ab + topLift, a[1],
+      normal[0], normal[1], normal[2],
+      hex,
+      0.86,
+    );
+    pushed += 1;
+  }
+  return pushed;
+}
+
+interface CenterlineSample {
+  x: number;
+  z: number;
+  nx: number;
+  nz: number;
+}
+
+function sampleMeasuredCenterline(points: readonly Vec2[], station: number): CenterlineSample | undefined {
+  if (points.length < 2) return undefined;
+  const lengths: number[] = [];
+  let total = 0;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const length = Math.hypot(points[index + 1]![0] - points[index]![0], points[index + 1]![1] - points[index]![1]);
+    lengths.push(length);
+    total += length;
+  }
+  if (total < 1e-7) return undefined;
+  let remaining = Math.max(0, Math.min(total, station));
+  for (let index = 0; index < lengths.length; index += 1) {
+    const length = Math.max(1e-7, lengths[index]!);
+    if (remaining > length && index < lengths.length - 1) {
+      remaining -= length;
+      continue;
+    }
+    const a = points[index]!;
+    const b = points[index + 1]!;
+    const t = Math.max(0, Math.min(1, remaining / length));
+    const dx = (b[0] - a[0]) / length;
+    const dz = (b[1] - a[1]) / length;
+    return {
+      x: a[0] + (b[0] - a[0]) * t,
+      z: a[1] + (b[1] - a[1]) * t,
+      nx: dz,
+      nz: -dx,
+    };
+  }
+  const last = points[points.length - 1]!;
+  return { x: last[0], z: last[1], nx: 0, nz: 1 };
+}
+
+function measuredTreadTopAt(run: MeasuredStairRun, station: number): number {
+  const tread = run.treads.find((candidate) => station >= candidate.stationStart - 1e-6 && station <= candidate.stationEnd + 1e-6);
+  return tread?.topY ?? run.startY + run.signedRise * (station / Math.max(1e-7, run.length));
+}
+
+/** Adds handrails only to the short measured stair runs embedded in the
+ * Newcomb forecourt edge. OSM explicitly encodes handrail=true on these ways;
+ * both-side placement and the slim metal profile are bounded construction
+ * inference. Tread surfaces themselves remain owned by the shared measured
+ * stair renderer; this lane adds only the missing physical rail evidence. */
+function addMeasuredForecourtStairRails(
+  solid: Sink,
+  plan: PlanModel,
+  world: WorldSnapshot,
+  cx: number,
+  cz: number,
+  padBase: number,
+  terrain: TerrainSampler | undefined,
+): { runs: number; elements: number; lineIds: string[] } {
+  if (!terrain) return { runs: 0, elements: 0, lineIds: [] };
+  const entranceWorldX = cx + plan.entrance.x;
+  const entranceWorldZ = cz + plan.entrance.z;
+  let runs = 0;
+  let elements = 0;
+  const lineIds: string[] = [];
+  for (const line of world.lines) {
+    if (line.circulation?.feature !== "steps" || line.circulation.stairs?.handrail !== true) continue;
+    const nearestEntranceDistance = Math.min(...line.points.map(([x, z]) => Math.hypot(x - entranceWorldX, z - entranceWorldZ)));
+    if (nearestEntranceDistance > 30) continue;
+    const measured = measureStairLine(line, terrain);
+    if (!measured || "reason" in measured || measured.length > 12) continue;
+    const railOffset = measured.width / 2 - 0.13;
+    for (const side of [-1, 1]) {
+      const railPoint = (station: number, heightFn: (station: number) => number): [number, number, number] | undefined => {
+        const sample = sampleMeasuredCenterline(measured.centerline, station);
+        if (!sample) return undefined;
+        return [
+          sample.x + sample.nx * railOffset * side - cx,
+          heightFn(station) - padBase,
+          sample.z + sample.nz * railOffset * side - cz,
+        ];
+      };
+      const chordY = (station: number) => measured.startY + measured.signedRise * (station / Math.max(1e-7, measured.length)) + 0.78;
+      const start = railPoint(measured.length * 0.045, chordY);
+      const end = railPoint(measured.length * 0.955, chordY);
+      if (!start || !end) continue;
+      pushBeamBetween(solid, start, end, 0.044, RAIL_METAL);
+      elements += 1;
+      for (const fraction of [0.08, 0.5, 0.92]) {
+        const station = measured.length * fraction;
+        const bottom = railPoint(station, (at) => measuredTreadTopAt(measured, at) + 0.025);
+        const top = railPoint(station, chordY);
+        if (!bottom || !top) continue;
+        pushBeamBetween(solid, bottom, top, 0.04, RAIL_METAL);
+        elements += 1;
+      }
+    }
+    runs += 1;
+    lineIds.push(line.id);
+  }
+  return { runs, elements, lineIds };
 }
 
 export function buildNewcombLandmark(
@@ -647,6 +1131,8 @@ export function buildNewcombLandmark(
   const facadeStats = addPerimeterWindows(solid, glazing, ccwLocal, plan);
   const terraceRailRuns = addRoofTerraceRails(solid, ccwLocal, plan);
   addEntrancePortal(solid, glazing, plan);
+  const terrainWork = addEntranceTerrainWork(solid, plan, { cx, cz, base: pad.base, sampler: terrain });
+  const measuredForecourtRails = addMeasuredForecourtStairRails(solid, plan, world, cx, cz, pad.base, terrain);
   addUpperArchedWindows(solid, glazing, plan, core, facadeStats);
 
   const body = new THREE.Mesh(buildGeometry(solid), materials.solid);
@@ -677,7 +1163,20 @@ export function buildNewcombLandmark(
     roofTerraceRailRuns: terraceRailRuns,
     slatePitchedRoof: true,
     chimneys: 2,
-    portico: false,
+    forecourtStonePavers: terrainWork.paverCount,
+    forecourtMortarBeds: terrainWork.mortarBeds,
+    forecourtEdgeSegments: terrainWork.edgeSegments,
+    entranceStairTreads: terrainWork.stairTreads,
+    entranceStairRailElements: terrainWork.stairRails,
+    accessibleRampLength: terrainWork.rampLength,
+    accessibleRampDrop: terrainWork.rampDrop,
+    accessibleRampRailElements: terrainWork.rampRails,
+    terrainContactPaverLift: terrainWork.contactLift,
+    forecourtMeasuredStairRailRuns: measuredForecourtRails.runs,
+    forecourtMeasuredStairRailElements: measuredForecourtRails.elements,
+    forecourtMeasuredStairRailLineIds: measuredForecourtRails.lineIds,
+    entranceTerrainWorkEvidence: "measured: OSM footprint/entrance circulation/paving-stone footway, handrail=true step ways, and terrain heights; derived: terrain-contact elevations; inferred: exact paver bond, stair tread dimensions, side-ramp placement, rail side placement/profiles, and wear tinting",
+    portico: true,
     cupola: false,
     awnings: false,
     balconies: false,

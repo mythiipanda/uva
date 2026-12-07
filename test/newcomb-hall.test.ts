@@ -5,7 +5,7 @@ import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 import { createWorldMaterials, type WorldMaterials } from "../src/game/render/materials";
 import { polygonCentroid } from "../src/game/world/geo";
 import { buildLandmarks } from "../src/game/world/landmarks";
-import type { TerrainSampler } from "../src/game/world/terrain-sampler";
+import { createTerrainSampler, type TerrainSampler } from "../src/game/world/terrain-sampler";
 import type { WorldSnapshot } from "../src/types/world";
 
 const world = worldJson as unknown as WorldSnapshot;
@@ -107,7 +107,7 @@ describe("Newcomb Hall landmark reconstruction", () => {
     expect(meshCount(object)).toBe(2);
 
     const triangles = triangleCount(object);
-    expect(triangles).toBe(3372);
+    expect(triangles).toBe(3758);
 
     const areas = materialAreas(object, materials);
     expect(areas.brick).toBeGreaterThan(areas.lightTrim);
@@ -130,7 +130,14 @@ describe("Newcomb Hall landmark reconstruction", () => {
       steppedCoreAndWings: true,
       slatePitchedRoof: true,
       chimneys: 2,
-      portico: false,
+      forecourtStonePavers: 108,
+      forecourtMortarBeds: 20,
+      entranceStairTreads: 9,
+      entranceStairRailElements: 12,
+      accessibleRampLength: 24,
+      accessibleRampRailElements: 8,
+      terrainContactPaverLift: 0.105,
+      portico: true,
       cupola: false,
       awnings: false,
       balconies: false,
@@ -154,6 +161,78 @@ describe("Newcomb Hall landmark reconstruction", () => {
     expect(envelope.rightWing).toBeGreaterThan(11.4);
     expect(envelope.rightWing).toBeLessThan(11.8);
     expect(envelope.core).toBeGreaterThan(15.4);
+    materials.dispose();
+  });
+
+
+  it("builds the entrance terrain work as bounded physical stone, rails, ramp, and individual pavers", () => {
+    const { object, materials } = buildNewcomb();
+    expect(object.userData.features).toMatchObject({
+      forecourtStonePavers: 108,
+      forecourtMortarBeds: 20,
+      entranceStairTreads: 9,
+      entranceStairRailElements: 12,
+      accessibleRampLength: 24,
+      accessibleRampDrop: expect.any(Number),
+      accessibleRampRailElements: 8,
+      terrainContactPaverLift: 0.105,
+      portico: true,
+    });
+    expect(object.userData.features.accessibleRampDrop).toBeGreaterThan(0.45);
+    expect(object.userData.features.accessibleRampDrop).toBeLessThan(2.05);
+    expect(object.userData.features.entranceStairTreads).toBeLessThanOrEqual(9);
+    materials.dispose();
+  });
+
+
+
+  it("terrain-conforms individual forecourt pavers and mortar beds at their authored corners", () => {
+    const sampler = createTerrainSampler(world.terrain);
+    const materials = createWorldMaterials();
+    const result = buildLandmarks(newcombOnlyWorld(), materials, sampler);
+    const object = result.group.getObjectByName("landmark-newcomb-hall")!;
+    const frame = object.userData.evidenceFrame;
+    const deltas: number[] = [];
+    object.traverse((child) => {
+      if (!(child instanceof THREE.Mesh) || child.material !== materials.solid) return;
+      const positions = child.geometry.getAttribute("position");
+      const normals = child.geometry.getAttribute("normal");
+      const colors = child.geometry.getAttribute("color");
+      for (let i = 0; i < positions.count; i += 1) {
+        const x = positions.getX(i);
+        const z = positions.getZ(i);
+        const u = x * frame.ux + z * frame.uz;
+        const v = x * frame.vx + z * frame.vz;
+        if (u < frame.entranceU - 12.8 || u > frame.entranceU + 12.8) continue;
+        if (v < frame.entranceV + 5.8 || v > frame.entranceV + 16.7) continue;
+        if (normals.getY(i) < 0.985) continue;
+        const brightness = colors.getX(i) + colors.getY(i) + colors.getZ(i);
+        if (brightness < 0.2 || brightness > 2.0) continue;
+        const worldX = object.position.x + x;
+        const worldZ = object.position.z + z;
+        deltas.push(object.position.y + positions.getY(i) - sampler.sampleHeight(worldX, worldZ));
+      }
+    });
+    const mortarOrPaver = deltas.filter((delta) => Math.abs(delta - 0.105) < 0.004 || Math.abs(delta - 0.086) < 0.004);
+    expect(deltas.length).toBeGreaterThan(300);
+    expect(mortarOrPaver.length / deltas.length).toBeGreaterThan(0.9);
+    materials.dispose();
+  });
+
+  it("uses production terrain to bound the side ramp drop and preserve honest evidence classification", () => {
+    const sampler = createTerrainSampler(world.terrain);
+    const materials = createWorldMaterials();
+    const result = buildLandmarks(newcombOnlyWorld(), materials, sampler);
+    const object = result.group.getObjectByName("landmark-newcomb-hall")!;
+    expect(triangleCount(object)).toBe(3950);
+    expect(object.userData.features.forecourtMeasuredStairRailRuns).toBe(2);
+    expect(object.userData.features.forecourtMeasuredStairRailElements).toBe(16);
+    expect(object.userData.features.forecourtMeasuredStairRailLineIds).toEqual(["w338430115", "w1204007341"]);
+    expect(object.userData.features.accessibleRampLength).toBe(24);
+    expect(object.userData.features.accessibleRampDrop).toBeCloseTo(1.973, 3);
+    expect(object.userData.features.accessibleRampDrop / object.userData.features.accessibleRampLength).toBeLessThan(0.083);
+    expect(object.userData.features.entranceTerrainWorkEvidence).toContain("measured:");
+    expect(object.userData.features.entranceTerrainWorkEvidence).toContain("inferred:");
     materials.dispose();
   });
 
