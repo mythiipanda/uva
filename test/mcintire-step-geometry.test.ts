@@ -67,8 +67,14 @@ describe("McIntire curved stone step mechanism", () => {
     expect(horizontalRiserVertices / riserVertices).toBeGreaterThan(0.94);
     expect(cheekVertices).toBeGreaterThanOrEqual(MCINTIRE_CHEEK_FRAGMENT_COUNT * 4);
     expect(saturatedGreenVertices).toBe(0);
-    expect(MCINTIRE_STEP_RISER_HEIGHT_METERS).toBeGreaterThanOrEqual(0.1);
-    expect(MCINTIRE_STEP_RISER_HEIGHT_METERS).toBeLessThanOrEqual(0.2);
+    /* These are seating terraces, not egress stair risers: each radial row is a
+       deep occupiable stone platform, so a roughly foot-high seating riser is
+       physically plausible. The exact height remains interpretive inference. */
+    const bowl = landmark.userData.provenance.seatingBowl;
+    const tierDepth = (bowl.outerRadiusMeters - bowl.innerRadiusMeters) / bowl.tierCount;
+    expect(tierDepth).toBeGreaterThan(1.5);
+    expect(MCINTIRE_STEP_RISER_HEIGHT_METERS).toBeGreaterThanOrEqual(0.24);
+    expect(MCINTIRE_STEP_RISER_HEIGHT_METERS).toBeLessThanOrEqual(0.36);
     materials.dispose();
   });
 

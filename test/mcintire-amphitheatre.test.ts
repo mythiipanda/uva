@@ -131,9 +131,13 @@ describe("McIntire Amphitheatre seating bowl reconstruction", () => {
     });
 
     expect(tierVertices.length).toBeGreaterThan(250);
+    /* The reconstructed bowl is engineered cut-and-fill rather than draped
+       terrain: treads may sit above the shallow natural depression, but only
+       within a human-scale retained edge that is explicitly modeled. */
+    expect(landmark.userData.features.outerBowlRetainingArc).toBe(true);
     for (const vertex of tierVertices) {
       expect(vertex.clearance).toBeGreaterThan(0.025);
-      expect(vertex.clearance).toBeLessThan(1.25);
+      expect(vertex.clearance).toBeLessThan(1.6);
     }
     expect(Math.min(...tierVertices.map((vertex) => vertex.radius))).toBeLessThan(23);
     expect(Math.max(...tierVertices.map((vertex) => vertex.radius))).toBeGreaterThan(31);

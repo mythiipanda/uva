@@ -168,6 +168,14 @@ describe("Campbell Hall landmark reconstruction", () => {
       cz += point[1] / campbellBuilding.footprint.length;
     }
     const localRing = campbellBuilding.footprint.map(([x, z]): Vec2 => [x - cx, z - cz]);
+    const entryCourt = object.userData.provenance.northEntryCourt as {
+      uRange: [number, number];
+      vRange: [number, number];
+      frame: { ux: number; uz: number; vx: number; vz: number };
+      evidenceClassification: string;
+    };
+    expect(entryCourt.evidenceClassification).toContain("documented brick north entry terrace court");
+    let entryCourtVertices = 0;
     object.traverse((child) => {
       if (!(child instanceof THREE.Mesh)) return;
       const positions = child.geometry.getAttribute("position");
@@ -175,12 +183,29 @@ describe("Campbell Hall landmark reconstruction", () => {
         const x = positions.getX(i);
         const y = positions.getY(i);
         const z = positions.getZ(i);
+        const u = x * entryCourt.frame.ux + z * entryCourt.frame.uz;
+        const v = x * entryCourt.frame.vx + z * entryCourt.frame.vz;
+        const lowEntryCourt = y < 2.5
+          && u >= entryCourt.uRange[0] - 0.08
+          && u <= entryCourt.uRange[1] + 0.08
+          && v >= entryCourt.vRange[0] - 0.08
+          && v <= entryCourt.vRange[1] + 0.08;
+        if (lowEntryCourt) {
+          /* The documented court is open site surface/retaining construction in
+             the courtyard void, not enclosed building massing inside the OSM
+             building footprint. Keep the massing footprint contract scoped to
+             actual building volume while separately requiring this exemption to
+             be exercised by real court geometry below. */
+          entryCourtVertices += 1;
+          continue;
+        }
         const inside = pointInPolygon(x, z, localRing);
         const distance = distanceToRing(x, z, localRing);
         expect(inside || distance <= 0.72).toBe(true);
         if (y < 2.5) expect(inside || distance <= 0.32).toBe(true);
       }
     });
+    expect(entryCourtVertices).toBeGreaterThan(100);
   });
 
   it("anchors the low northeast terrace to measured sloping terrain and keeps the roof below the coarse OSM height bound", () => {

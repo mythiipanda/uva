@@ -399,6 +399,12 @@ export function buildCampbellHallLandmark(
           mainRoofY: 12.42,
           studioMonitorRoofY: 13.58,
         },
+        northEntryCourt: {
+          uRange: [-25.35, 24.35],
+          vRange: [5.38, 26.82],
+          frame: { ux: frame.ux, uz: frame.uz, vx: frame.vx, vz: frame.vz },
+          evidenceClassification: "NRHP/photograph-documented brick north entry terrace court; exact strip breaks, retaining-cheek dimensions, and terrain-keyed datum are interpretive inference",
+        },
       },
       includeTriangleBudget: true,
     },

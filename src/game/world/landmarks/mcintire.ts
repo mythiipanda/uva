@@ -40,7 +40,7 @@ export const MCINTIRE_STEP_RISER = 0x877f74;
 export const MCINTIRE_CHEEK_STONE = 0x948d7f;
 export const MCINTIRE_CHEEK_FRAGMENT_COUNT = 6;
 const SURFACE_LIFT = 0.085;
-const TREAD_STRUCTURE_CLEARANCE = 0.13;
+const TREAD_STRUCTURE_CLEARANCE = 0.1;
 export const MCINTIRE_STEP_RISER_HEIGHT_METERS = 0.31;
 
 type Point3 = [number, number, number];
