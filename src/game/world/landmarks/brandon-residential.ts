@@ -2,7 +2,7 @@ import type * as THREE from "three";
 import type { Vec2, WorldBuilding, WorldSnapshot } from "@/types/world";
 import { BRICK, BRICK_DARK, CONCRETE, GLASS, ROOF_DARK, STONE } from "../../materials/palette";
 import type { WorldMaterials } from "../../render/materials";
-import { createSink, type GeometrySink } from "../../render/merge";
+import { createSink, pushQuadHex, type GeometrySink } from "../../render/merge";
 import { ensureCCW, majorAxis, pointInPolygon, polygonCentroid } from "../geo";
 import { pushExtrudedWalls, pushPolygonCap } from "../extrude";
 import { pushTerrainConformingFoundation } from "../foundation";
@@ -159,6 +159,68 @@ function entranceFor(edges: readonly FacadeEdge[], spec: BrandonSpec): { edge: F
   return { edge, along: projectAlong(edge, spec.entranceTarget[0], spec.entranceTarget[1]) };
 }
 
+function pushFacadeDepthReturn(
+  solid: Sink,
+  edge: FacadeEdge,
+  along: number,
+  y0: number,
+  y1: number,
+  innerOutward: number,
+  outerOutward: number,
+  hex: number,
+  normalSign: number,
+  tint = 0.74,
+): void {
+  const [ix, iz] = facadePoint(edge, along, innerOutward);
+  const [ox, oz] = facadePoint(edge, along, outerOutward);
+  pushQuadHex(
+    solid,
+    [ix, y0, iz],
+    [ox, y0, oz],
+    [ox, y1, oz],
+    [ix, y1, iz],
+    [edge.tx * normalSign, 0, edge.tz * normalSign],
+    hex,
+    tint,
+  );
+}
+
+function pushFacadeHorizontalPanel(
+  solid: Sink,
+  edge: FacadeEdge,
+  along: number,
+  width: number,
+  y: number,
+  innerOutward: number,
+  outerOutward: number,
+  hex: number,
+  upward: boolean,
+  tint = 0.72,
+): void {
+  const [ilx, ilz] = facadePoint(edge, along - width / 2, innerOutward);
+  const [irx, irz] = facadePoint(edge, along + width / 2, innerOutward);
+  const [orx, orz] = facadePoint(edge, along + width / 2, outerOutward);
+  const [olx, olz] = facadePoint(edge, along - width / 2, outerOutward);
+  pushQuadHex(solid, [ilx, y, ilz], [irx, y, irz], [orx, y, orz], [olx, y, olz], [0, upward ? 1 : -1, 0], hex, tint);
+}
+
+function pushEntranceDepthReveals(
+  solid: Sink,
+  edge: FacadeEdge,
+  along: number,
+  width: number,
+  baseY: number,
+  height: number,
+  outerOutward: number,
+): void {
+  const innerOutward = 0.024;
+  const y0 = baseY + 0.08;
+  const y1 = baseY + height;
+  pushFacadeDepthReturn(solid, edge, along - width / 2, y0, y1, innerOutward, outerOutward, CONCRETE, 1, 0.78);
+  pushFacadeDepthReturn(solid, edge, along + width / 2, y0, y1, innerOutward, outerOutward, CONCRETE, -1, 0.78);
+  pushFacadeHorizontalPanel(solid, edge, along, width, y1, innerOutward, outerOutward, CONCRETE, false, 0.68);
+}
+
 function bondPortalWidth(edge: FacadeEdge): number {
   return Math.min(11.4, Math.max(8.8, edge.length * 0.32));
 }
@@ -282,15 +344,35 @@ function decorateEntrance(
     const upperGlassHeight = upperGlassY1 - upperGlassY0;
     // Bond's signature is a deep masonry opening: the lowest level is an open
     // passage, while the upper two levels are glazed behind the stone frame.
-    pushPanel(solid, edge, along, baseY + portalHeight / 2 - 0.18, glassWidth + 0.42, portalHeight - 0.48, 0.068, BRICK_DARK, 0.58);
-    pushPanel(solid, edge, along, baseY + 1.54, glassWidth, 3.08, 0.074, BRICK_DARK, 0.5);
-    pushPanel(glazing, edge, along, upperGlassY0 + upperGlassHeight / 2, glassWidth, upperGlassHeight, 0.126, GLASS, 0.88);
+    // The wall mass is not boolean-cut; instead the evidence-backed read is
+    // constructed as a shadowed recessed inner plane plus real side, floor,
+    // and soffit returns inside the projecting stone surround.
+    const cavityInner = 0.018;
+    const cavityOuter = 0.84;
+    pushPanel(solid, edge, along, baseY + portalHeight / 2 - 0.18, glassWidth + 0.32, portalHeight - 0.44, cavityInner, BRICK_DARK, 0.36);
+    pushPanel(glazing, edge, along, upperGlassY0 + upperGlassHeight / 2, glassWidth, upperGlassHeight, cavityInner + 0.02, GLASS, 0.88);
     for (const fraction of [-0.32, 0, 0.32]) {
-      pushPanel(solid, edge, along + glassWidth * fraction, upperGlassY0 + upperGlassHeight / 2, 0.11, upperGlassHeight + 0.08, 0.152, CONCRETE, 0.98);
+      pushPanel(solid, edge, along + glassWidth * fraction, upperGlassY0 + upperGlassHeight / 2, 0.11, upperGlassHeight + 0.08, cavityInner + 0.044, CONCRETE, 0.98);
     }
     for (const y of [upperGlassY0 + 0.02, upperGlassY0 + upperGlassHeight * 0.52, upperGlassY1 - 0.02]) {
-      pushPanel(solid, edge, along, y, glassWidth + 0.12, 0.13, 0.154, CONCRETE, 0.98);
+      pushPanel(solid, edge, along, y, glassWidth + 0.12, 0.13, cavityInner + 0.046, CONCRETE, 0.98);
     }
+    for (const side of [-1, 1]) {
+      pushFacadeDepthReturn(
+        solid,
+        edge,
+        along + side * glassWidth / 2,
+        baseY + 0.04,
+        baseY + portalHeight - 0.24,
+        cavityInner,
+        cavityOuter,
+        STONE,
+        -side,
+        0.7,
+      );
+    }
+    pushFacadeHorizontalPanel(solid, edge, along, glassWidth, upperGlassY0, cavityInner, cavityOuter, CONCRETE, false, 0.62);
+    pushFacadeHorizontalPanel(solid, edge, along, glassWidth, baseY + 0.035, cavityInner, cavityOuter, STONE, true, 0.78);
     for (const side of [-1, 1]) {
       pushFacadeBox(solid, edge, along + side * (portalWidth / 2 - 0.26), 0.08, 0.68, 0.96, baseY - 0.04, baseY + portalHeight + 0.12, CONCRETE);
     }
@@ -301,8 +383,9 @@ function decorateEntrance(
 
   const width = Math.min(spec.entranceWidth, Math.max(3.4, frontageWidth * 0.52));
   const height = Math.min(spec.entranceHeight, 3.2);
-  pushPanel(glazing, edge, along, baseY + height / 2, width * 0.66, height - 0.18, 0.128, GLASS, 0.9);
+  pushPanel(glazing, edge, along, baseY + height / 2, width * 0.66, height - 0.18, 0.034, GLASS, 0.9);
   pushPanel(solid, edge, along, baseY + height / 2, 0.075, height, 0.154, CONCRETE, 1);
+  pushEntranceDepthReveals(solid, edge, along, width * 0.66, baseY, height, 0.36);
   for (const side of [-1, 1]) {
     pushFacadeBox(solid, edge, along + side * (width / 2 + 0.12), 0.03, 0.3, 0.34, baseY - 0.02, baseY + height + 0.2, CONCRETE);
   }
@@ -460,6 +543,9 @@ export function buildBrandonResidentialLandmark(
       segmentedGroundFloorGlassFrontages: entrances,
       verticalRecessedStripWindows: verticalStrips,
       bondLargeEntryPortal: true,
+      bondPortalRecessedUpperGlazing: true,
+      bondPortalPassageDepthReturns: true,
+      recessedEntryDepthReveals: entrances,
       castStoneGroundFloorBasePanels: true,
       terrainConformingFoundationSegments: foundationSegments,
       contemporaryFlatParapets: consumed.length,

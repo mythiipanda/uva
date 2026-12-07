@@ -65,9 +65,9 @@ const views = [
   {
     id: "brandon-bond-portal-terminus",
     district: "brandon",
-    note: "Brandon Green Street terminus view toward Bond House checking the large warm entry portal, masonry base, punched upper windows, and flat parapet scale",
-    x: -69.4,
-    z: 627.7,
+    note: "collision-free outdoor walking view north of Bond House looking directly into the recessed masonry portal, upper glazing, passage floor/soffit depth, punched windows, and flat parapet scale",
+    x: -96.5,
+    z: 701,
     targetX: -93.5,
     targetZ: 687,
   },
@@ -193,17 +193,19 @@ for (const [index, view] of views.entries()) {
 
 const summary = {
   schemaVersion: 1,
-  lane: "residential-fidelity-v1",
+  lane: "residential-integration-fidelity-v2",
   label,
   generatedAt: new Date().toISOString(),
   url,
-  viewCompositionNote: "Brandon camera positions were corrected after the baseline batch because the initial straight-on views had excessive empty foreground; landmark cost deltas remain exact machine comparisons, while before/after image comparison is district-level rather than pixel-identical.",
+  viewCompositionNote: "v2 keeps the v1 Alderman and Brandon Green Street walking views fixed for comparison and replaces only the mistaken Bond outer-edge camera with a close collision-free portal-front camera at [-96.5,701]; all positions are outdoor and terrain/raycast checked.",
   evidenceClassification: {
     measured: "OSM footprints/heights already in world data; collision and terrain positions measured in the local world; USGS Brandon height provenance remains as recorded in landmark metadata",
-    inspectedPhotographs: "downloaded public architect photographs in .artifacts/verify-uva/residential-fidelity-v1/reference/; visual reading only, no copied assets",
-    inferred: "exact facade bay positions, storefront extents, vertical-strip placement, entry surround dimensions, and photo-view orientations are bounded inference where the sources do not publish measured drawings",
+    inspectedPhotographs: "public architect photographs inspected in the residential-fidelity-v1 reference cache; visual reading only, no copied implementation assets",
+    inferred: "exact facade bay positions, storefront extents, vertical-strip placement, Alderman perimeter thinning/mask depth, entry surround dimensions, Bond portal cavity depth, and photo-view orientations are bounded inference where the sources do not publish measured drawings",
   },
   ok: consoleErrors.length === 0 && pageErrors.length === 0 && results.every((result) => !result.collisionViolation),
+  ownershipBoundaryNote: "Alderman true fallback consumption still requires the shared landmarks.ts consumption registry outside this lane. v2 therefore proves a measured-depth opaque masonry masking tier and records the boundary explicitly instead of mutating shared registration or world data.",
+  costDisciplineNote: "Alderman upper/mid-facade punched windows use distance-banded trim omission: near-ground and walking-scale windows retain trim geometry, while small upper openings rely on the glass reflection/muntin material. This pays for perimeter rhythm expansion and fallback masking with only a small net triangle increase; draw-call mesh count remains unchanged.",
   landmarkCosts: costs,
   totals: {
     views: results.length,
