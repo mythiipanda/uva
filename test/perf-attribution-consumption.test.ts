@@ -150,6 +150,11 @@ describe("serialized attribution batch plan", () => {
     expect(plan.serialized).toBe(true);
     expect(plan.parallelBrowsers).toBe(false);
     expect(plan.entries[0]?.harnessArguments.join(" ")).toContain("--production-attribution=off");
+    expect(plan.entries[0]?.harnessArguments.join(" ")).toContain("--gpu-backend=default");
+    const gpuMatrix = buildPhaseCMatrix(sha, "nvidia-vulkan");
+    expect(validateBatchMatrix(gpuMatrix, sha)).toEqual([]);
+    const gpuPlan = buildBatchPlan({ matrix: gpuMatrix, outDir: "/tmp/uva-attribution-batch", port: 4173, execute: false });
+    expect(gpuPlan.entries[0]?.harnessArguments.join(" ")).toContain("--gpu-backend=nvidia-vulkan");
     expect(plan.entries[3]?.harnessArguments.join(" ")).toContain("--production-attribution=ring");
     expect(plan.entries[1]?.harnessArguments.join(" ")).toContain("--skip-build");
     expect(plan.entries[0]?.harnessArguments.join(" ")).not.toContain("--skip-build");

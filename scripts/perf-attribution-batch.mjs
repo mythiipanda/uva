@@ -21,6 +21,7 @@ function usage() {
     "  --expected-sha=<40-hex-sha>   Required with --execute; every matrix entry must target this exact commit.",
     "  --out-dir=<dir>               Batch evidence directory (required).",
     "  --port=<port>                 Serialized preview port, default 4173.",
+    "  --gpu-backend=<default|d3d11|nvidia-egl|nvidia-vulkan>  Browser GPU backend for built-in matrix entries, default default.",
     "  --execute                     Execute entries serially. Without this flag only print the plan.",
   ].join("\n");
 }
@@ -41,6 +42,7 @@ function parseArgs(argv) {
     expectedSha: null,
     outDir: null,
     port: 4173,
+    gpuBackend: "default",
     execute: false,
   };
   for (let index = 0; index < argv.length; index += 1) {
@@ -62,6 +64,10 @@ function parseArgs(argv) {
     else if (name === "matrix-file") options.matrixFile = path.resolve(process.cwd(), value);
     else if (name === "expected-sha") options.expectedSha = value.toLowerCase();
     else if (name === "out-dir") options.outDir = path.resolve(process.cwd(), value);
+    else if (name === "gpu-backend") {
+      if (!["default", "d3d11", "nvidia-egl", "nvidia-vulkan"].includes(value)) throw new Error(`gpu-backend must be default, d3d11, nvidia-egl, or nvidia-vulkan, got ${value}`);
+      options.gpuBackend = value;
+    }
     else if (name === "port") {
       const port = Number(value);
       if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error(`port must be an integer in 1..65535, got ${value}`);
@@ -74,7 +80,7 @@ function parseArgs(argv) {
   return options;
 }
 
-export function buildPhaseCMatrix(expectedSha = null) {
+export function buildPhaseCMatrix(expectedSha = null, gpuBackend = "default") {
   const entries = [];
   for (const quality of QUALITIES) {
     for (const productionAttribution of PRODUCTION_ATTRIBUTION_MODES) {
@@ -90,6 +96,7 @@ export function buildPhaseCMatrix(expectedSha = null) {
           sampleMs: 4000,
           settleMs: 1000,
           movementMs: 9000,
+          gpuBackend,
           expectedSha,
         });
       }
@@ -240,7 +247,7 @@ async function readJsonIfExists(filePath) {
 
 async function loadMatrix(options) {
   if (!options.matrixFile) {
-    const matrix = buildPhaseCMatrix(options.expectedSha);
+    const matrix = buildPhaseCMatrix(options.expectedSha, options.gpuBackend);
     return matrix;
   }
   const parsed = JSON.parse(await readFile(options.matrixFile, "utf8"));

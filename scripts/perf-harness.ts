@@ -1675,6 +1675,10 @@ export function validateMeasurement(measurement: PerfMeasurement): string[] {
 
 type EvidenceClass = "production-preview-real-gpu" | "production-preview-software-renderer-diagnostic" | "development-diagnostic" | "invalid-release-evidence";
 
+function releaseScope(measurement: PerfMeasurement): string {
+  return `desktop-${measurement.host.os.platform}-chromium-production-preview-real-gpu-${measurement.browser.webgl.backend ?? "unknown"}`;
+}
+
 function classifyEvidence(
   measurement: PerfMeasurement,
   validation: { complete: boolean },
@@ -1955,7 +1959,7 @@ async function main(): Promise<void> {
       validation,
       evidence: {
         class: evidenceClass,
-        releaseScope: "desktop-windows-chromium-production-preview-real-gpu-d3d11",
+        releaseScope: releaseScope(measurement),
         basis: {
           validationComplete: validation.complete,
           harnessManagedProductionPreview: runProvenance.production && runProvenance.preview && !runProvenance.attached && !runProvenance.skipBuild,
