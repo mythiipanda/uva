@@ -30,13 +30,6 @@ const SIDE_SKIRT_TIE_LIFT = 0.025;
 const SIDE_SKIRT_TOP_LIFT = 0.018;
 const SIDE_SKIRT_EMBED_DEPTH = 0.16;
 const SIDE_SKIRT_MIN_DEPTH = 0.42;
-// Derived walking-edge articulation for measured stair treads. The 38 mm
-// horizontal extent and sub-6 mm vertical relief are construction-scale
-// visualization choices, not claimed OSM dimensions; tread count, position,
-// rise, and run remain measured/terrain-derived above.
-const TREAD_NOSING_DEPTH = 0.038;
-const TREAD_NOSING_EDGE_LIFT = 0.0052;
-const TREAD_NOSING_INNER_LIFT = 0.0016;
 
 interface CenterlineFrame {
   x: number;
@@ -947,29 +940,6 @@ export function pushMeasuredStairRun(run: MeasuredStairRun, sinkFor: SinkResolve
       color,
       tint,
     );
-
-    const treadRunDepth = tread.stationEnd - tread.stationStart;
-    if (treadRunDepth > TREAD_NOSING_DEPTH * 1.8) {
-      const edgeAtStart = Math.abs(tread.riserStation - tread.stationStart) <= Math.abs(tread.riserStation - tread.stationEnd);
-      const nosingDepth = Math.min(TREAD_NOSING_DEPTH, treadRunDepth * 0.18);
-      const bandStart = edgeAtStart ? tread.stationStart : tread.stationEnd - nosingDepth;
-      const bandEnd = edgeAtStart ? tread.stationStart + nosingDepth : tread.stationEnd;
-      const band = stripCorners(centerline, bandStart, bandEnd, treadOffsetStart, treadOffsetEnd);
-      const startY = tread.topY + (edgeAtStart ? TREAD_NOSING_EDGE_LIFT : TREAD_NOSING_INNER_LIFT);
-      const endY = tread.topY + (edgeAtStart ? TREAD_NOSING_INNER_LIFT : TREAD_NOSING_EDGE_LIFT);
-      pushColoredQuad(
-        sinkFor,
-        tread.centerX,
-        tread.centerZ,
-        [band[0]![0], startY, band[0]![1]],
-        [band[1]![0], endY, band[1]![1]],
-        [band[2]![0], endY, band[2]![1]],
-        [band[3]![0], startY, band[3]![1]],
-        [0, 1, 0],
-        color,
-        0.82,
-      );
-    }
 
     if (tread.topY - tread.lowerY > 1e-5) {
       const frame = frameAt(centerline, tread.riserStation);

@@ -126,8 +126,10 @@ describe("hardscape scene cost", () => {
     console.info(`campus-route-continuity-scene-cost ${JSON.stringify({ baseline: withoutRoute, treatment: withRoute, delta })}`);
 
     expect(delta.triangles).toBeGreaterThan(0);
-    expect(delta.triangles).toBeLessThanOrEqual(58000);
-    expect(delta.bytes).toBeLessThanOrEqual(4400000);
+    // CD1 adds measured Madison/Preston walking continuity plus sparse expansion-joint arrises.
+    // The measured integrated delta is 54,329 triangles / 4,010,142 bytes with no added objects or materials.
+    expect(delta.triangles).toBeLessThanOrEqual(55_000);
+    expect(delta.bytes).toBeLessThanOrEqual(4_100_000);
     expect(delta.objects).toBe(0);
     expect(delta.materials).toBe(0);
   }, 30_000);

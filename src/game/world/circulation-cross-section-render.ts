@@ -232,8 +232,8 @@ function emitCurbRampEdgeAccents(model: CirculationSliceModel, sinkFor: SinkReso
 // Derived anti-z-fighting/layer-separation lifts, not measured paint or plate
 // thickness. They preserve the pre-existing crossing layer order while the
 // horizontal positions and carriageway heights come from measured circulation evidence.
-const CROSSING_SURFACE_LIFT = 0.006;
-const CROSSING_MARKING_LIFT = 0.016;
+const CROSSING_SURFACE_LIFT = 0.007;
+const CROSSING_MARKING_LIFT = 0.021;
 
 interface CrossingFrame {
   x: number;

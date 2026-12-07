@@ -29,7 +29,6 @@ const CONCRETE_ROAD = 0x70736e;
 const GRAVEL_PATH = 0x8a8069;
 const UNPAVED_PATH = 0x807359;
 const CONTROL_JOINT = 0x716e66;
-const CONTROL_JOINT_GROOVE = 0x5f5c55;
 export const CONCRETE_EDGE = 0x8f8b80;
 const CONCRETE_EDGE_FACE = 0x77746c;
 export const CONCRETE_EDGE_Y = 0.086;
@@ -503,7 +502,7 @@ function pushTransverseJointReliefTo(
   if (half <= 0.01 || depth <= 0.004 || drop <= 0.0005) return 0;
   const [r, g, b] = colorRGB(hex);
   let count = 0;
-  for (const side of [-1, 1] as const) {
+  for (const side of [1] as const) {
     const seamCenterX = frame.cx + frame.nx * centerOffset + frame.ux * side * depth * 0.5;
     const seamCenterZ = frame.cz + frame.nz * centerOffset + frame.uz * side * depth * 0.5;
     const ax = seamCenterX + frame.nx * half;
@@ -536,9 +535,12 @@ function pushPaverTransverseJointsTo(
   sinkFor: SinkResolver,
   terrainConformance?: TerrainConformance,
   reliefDrop = 0,
+  reliefEvery = 1,
 ): number {
   let count = 0;
+  let jointIndex = 0;
   for (let station = spacing; station < length - 0.42; station += spacing) {
+    jointIndex += 1;
     const frame = pathFrameAt(points, cumulative, station);
     pushFlatRibbonTo(
       [
@@ -554,50 +556,8 @@ function pushPaverTransverseJointsTo(
       terrainConformance,
     );
     count += 1;
-    count += pushTransverseJointReliefTo(frame, 0, half, depth, y, reliefDrop, hex, sinkFor);
-  }
-  return count;
-}
-
-function pushControlJointGroovesTo(
-  points: readonly Vec2[],
-  cumulative: readonly number[],
-  length: number,
-  half: number,
-  spacing: number,
-  depth: number,
-  sinkFor: SinkResolver,
-  terrainConformance?: TerrainConformance,
-): number {
-  let count = 0;
-  const grooveWidth = depth * 0.74;
-  // Narrow control-joint shadows need only shallow conformance refinement: the
-  // vertical arrises carry the walking-scale edge, while full lattice-depth
-  // refinement would multiply geometry far beyond the visual width of the seam.
-  const grooveConformance = terrainConformance ? { ...terrainConformance, maxDepth: 1 } : undefined;
-  let jointIndex = 0;
-  for (let station = spacing; station < length - 0.42; station += spacing) {
-    jointIndex += 1;
-    const frame = pathFrameAt(points, cumulative, station);
-    pushFlatRibbonTo(
-      [
-        [frame.cx + frame.nx * half, frame.cz + frame.nz * half],
-        [frame.cx - frame.nx * half, frame.cz - frame.nz * half],
-      ],
-      grooveWidth,
-      PATH_SURFACE_JOINT_Y,
-      CONTROL_JOINT_GROOVE,
-      sinkFor,
-      0,
-      1,
-      grooveConformance,
-    );
-    count += 1;
-    // Keep most sawcut control joints color-only. Every fifth regular joint
-    // receives a shallow arris as the sparse expansion-joint cue; this avoids
-    // turning the whole sidewalk network into high-frequency microgeometry.
-    if (jointIndex % 5 === 0) {
-      count += pushTransverseJointReliefTo(frame, 0, half, grooveWidth, PATH_SURFACE_JOINT_Y, CONTROL_JOINT_RELIEF_DROP, CONTROL_JOINT_GROOVE, sinkFor);
+    if (reliefEvery <= 1 || jointIndex % reliefEvery === 0) {
+      count += pushTransverseJointReliefTo(frame, 0, half, depth, y, reliefDrop, hex, sinkFor);
     }
   }
   return count;
@@ -621,7 +581,7 @@ function pushConcreteWalkConstructionTo(
   pushFlatRibbonSideBandsTo(points, innerHalf, outerHalf, CONCRETE_EDGE_Y, CONCRETE_EDGE, sinkFor, 37, 0.985, terrainConformance);
   count += 2;
   count += pushEdgeRevealTo(points, width / 2 - 0.006, 0.058, CONCRETE_EDGE_Y - 0.001, CONCRETE_EDGE_FACE, sinkFor);
-  count += pushControlJointGroovesTo(points, cumulative, length, fieldHalf, spec.spacing, spec.depth, sinkFor, terrainConformance);
+  count += pushPaverTransverseJointsTo(points, cumulative, length, fieldHalf, spec.spacing, spec.depth, PATH_SURFACE_JOINT_Y, spec.hex, sinkFor, terrainConformance, CONTROL_JOINT_RELIEF_DROP, 5);
   return count;
 }
 
@@ -706,7 +666,7 @@ export function pushPathSurfaceJointsTo(
 
   const inset = Math.min(0.08, width * 0.08);
   const half = Math.max(0.2, width / 2 - inset);
-  return pushPaverTransverseJointsTo(points, cumulative, length, half, spec.spacing, spec.depth, PATH_SURFACE_JOINT_Y, spec.hex, sinkFor, terrainConformance, CONTROL_JOINT_RELIEF_DROP);
+  return pushPaverTransverseJointsTo(points, cumulative, length, half, spec.spacing, spec.depth, PATH_SURFACE_JOINT_Y, spec.hex, sinkFor, terrainConformance, CONTROL_JOINT_RELIEF_DROP, 5);
 }
 
 function latticePositions(min: number, max: number, spacing: number): number[] {
