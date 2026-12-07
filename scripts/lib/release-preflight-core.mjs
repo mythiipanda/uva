@@ -536,6 +536,28 @@ function validateHostProvenance(hostValue, path, malformed) {
   return { platform };
 }
 
+
+const RELEASE_GPU_PROFILES = Object.freeze({
+  win32: Object.freeze({
+    gpuBackend: "d3d11",
+    webglBackend: "d3d11",
+    launchArgs: Object.freeze(["--use-angle=d3d11", "--ignore-gpu-blocklist"]),
+    ignoreDefaultArgs: Object.freeze(["--disable-gpu"]),
+    label: "real-GPU D3D11 on Windows",
+  }),
+  linux: Object.freeze({
+    gpuBackend: "nvidia-vulkan",
+    webglBackend: "vulkan",
+    launchArgs: Object.freeze(["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"]),
+    ignoreDefaultArgs: Object.freeze([]),
+    label: "real-GPU NVIDIA Vulkan on Linux",
+  }),
+});
+
+function releaseGpuProfileForPlatform(platform) {
+  return RELEASE_GPU_PROFILES[platform] ?? null;
+}
+
 function validateBrowserExecutionProvenance(browser, path, hostPlatform, malformed, failures) {
   const provenance = { gpuBackend: null, webglBackend: null, softwareRenderer: null };
   const launch = perfObject(browser.launch, `${path}.launch`, malformed);
@@ -543,7 +565,7 @@ function validateBrowserExecutionProvenance(browser, path, hostPlatform, malform
     const headless = perfBoolean(launch.headless, `${path}.launch.headless`, malformed);
     const gpuBackend = perfString(launch.gpuBackend, `${path}.launch.gpuBackend`, malformed, { nonempty: true });
     if (gpuBackend !== null) {
-      if (gpuBackend !== "default" && gpuBackend !== "d3d11") malformed.push(`${path}.launch.gpuBackend must be default or d3d11`);
+      if (!["default", "d3d11", "nvidia-egl", "nvidia-vulkan"].includes(gpuBackend)) malformed.push(`${path}.launch.gpuBackend must be a supported Chromium GPU backend`);
       else provenance.gpuBackend = gpuBackend;
     }
     const args = perfStringArray(launch.args, `${path}.launch.args`, malformed);
@@ -551,17 +573,16 @@ function validateBrowserExecutionProvenance(browser, path, hostPlatform, malform
     if (headless !== null && typeof browser.headless === "boolean" && headless !== browser.headless) {
       failures.push(`${path}.launch.headless does not match metrics.browser.headless`);
     }
+    const profile = releaseGpuProfileForPlatform(hostPlatform);
     if (
-      gpuBackend === "d3d11" &&
+      profile !== null &&
+      gpuBackend === profile.gpuBackend &&
       headless === true &&
-      hostPlatform === "win32" &&
       args !== null &&
       ignoreDefaultArgs !== null
     ) {
-      const expectedArgs = ["--use-angle=d3d11", "--ignore-gpu-blocklist"];
-      const expectedIgnoredDefaults = ["--disable-gpu"];
-      if (!sameStringList(args, expectedArgs) || !sameStringList(ignoreDefaultArgs, expectedIgnoredDefaults)) {
-        failures.push(`${path}.launch does not record the required d3d11 headless Windows Chromium arguments`);
+      if (!sameStringList(args, [...profile.launchArgs]) || !sameStringList(ignoreDefaultArgs, [...profile.ignoreDefaultArgs])) {
+        failures.push(`${path}.launch does not record the required ${profile.gpuBackend} headless Chromium arguments`);
       }
     }
   }
@@ -823,9 +844,11 @@ async function validatePerformanceArtifact(root, perfPath, expectedSha) {
   let webglBackend = null;
   let softwareRenderer = null;
   let qualityMode = null;
+  let requestedGpuBackend = null;
   const workload = perfObject(top.workload, "report.workload", malformed);
   if (workload) {
-    if (workload.gpuBackend !== "d3d11") failures.push("release performance evidence must request Chromium GPU backend d3d11");
+    if (typeof workload.gpuBackend === "string") requestedGpuBackend = workload.gpuBackend;
+    if (!["default", "d3d11", "nvidia-egl", "nvidia-vulkan"].includes(String(workload.gpuBackend))) malformed.push("report.workload.gpuBackend must be a supported Chromium GPU backend");
     const expectedWorkload = { warmupMs: 4000, sampleMs: 4000, settleMs: 1000, movementMs: 9000 };
     for (const [key, expected] of Object.entries(expectedWorkload)) {
       if (workload[key] !== expected) failures.push(`report.workload.${key} must be ${expected}, got ${String(workload[key])}`);
@@ -836,7 +859,8 @@ async function validatePerformanceArtifact(root, perfPath, expectedSha) {
   if (metrics) {
     if (top.schemaVersion === 3) validatePerfSchemaV3Attribution(metrics, malformed, failures);
     const host = validateHostProvenance(metrics.host, "metrics.host", malformed);
-    if (host.platform !== "win32") failures.push("release evidence scope is desktop Windows; host platform must be win32");
+    const gpuProfile = releaseGpuProfileForPlatform(host.platform);
+    if (gpuProfile === null) failures.push(`release evidence scope is desktop Windows or Linux; host platform must be win32 or linux, got ${String(host.platform)}`);
     const browser = perfObject(metrics.browser, "metrics.browser", malformed);
     if (browser) {
       if (!/chrom/i.test(String(browser.name ?? ""))) failures.push(`browser ${String(browser.name)} is not Chromium-based`);
@@ -844,7 +868,10 @@ async function validatePerformanceArtifact(root, perfPath, expectedSha) {
       gpuBackend = execution.gpuBackend;
       webglBackend = execution.webglBackend;
       softwareRenderer = execution.softwareRenderer;
-      if (gpuBackend !== "d3d11" || webglBackend !== "d3d11") failures.push(`release evidence must use real-GPU D3D11 (launch ${String(gpuBackend)}, WebGL ${String(webglBackend)})`);
+      if (gpuProfile !== null) {
+        if (requestedGpuBackend !== gpuProfile.gpuBackend) failures.push(`release performance evidence must request Chromium GPU backend ${gpuProfile.gpuBackend} for ${host.platform}`);
+        if (gpuBackend !== gpuProfile.gpuBackend || webglBackend !== gpuProfile.webglBackend) failures.push(`release evidence must use ${gpuProfile.label} (launch ${String(gpuBackend)}, WebGL ${String(webglBackend)})`);
+      }
       if (softwareRenderer !== false) failures.push("softwareRenderer must be explicitly false for real-GPU release evidence");
     }
     const viewport = perfObject(metrics.viewport, "metrics.viewport", malformed);

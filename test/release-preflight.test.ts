@@ -749,7 +749,7 @@ describe("release preflight", () => {
     const { perf } = await runWithPerf(report);
 
     expect(perf.ok).toBe(false);
-    expect((perf.failures as string[]).join("\n")).toContain("required d3d11 headless Windows Chromium arguments");
+    expect((perf.failures as string[]).join("\n")).toContain("required d3d11 headless Chromium arguments");
   });
 
   it("passes correct d3d11 headless Windows launch provenance", async () => {
@@ -762,6 +762,38 @@ describe("release preflight", () => {
 
     expect(perf.ok).toBe(true);
     expect(perf.gpuBackend).toBe("d3d11");
+  });
+
+  it("passes correct NVIDIA Vulkan headless Linux launch provenance", async () => {
+    const report = passingPerfReport() as Record<string, any>;
+    report.run.platform = "linux";
+    report.workload.gpuBackend = "nvidia-vulkan";
+    report.metrics.browser.launch.gpuBackend = "nvidia-vulkan";
+    report.metrics.browser.launch.args = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
+    report.metrics.browser.launch.ignoreDefaultArgs = [];
+    report.metrics.browser.webgl.renderer = "ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA Tesla T4 (0x00001EB8)), NVIDIA)";
+    report.metrics.browser.webgl.backend = "vulkan";
+    report.metrics.host.os = { platform: "linux", release: "6.8.0", arch: "x64", version: "#1 SMP" };
+    const { perf } = await runWithPerf(report);
+
+    expect(perf.ok).toBe(true);
+    expect(perf.gpuBackend).toBe("nvidia-vulkan");
+    expect(perf.webglBackend).toBe("vulkan");
+  });
+
+  it("rejects incorrect NVIDIA Vulkan headless Linux launch provenance", async () => {
+    const report = passingPerfReport() as Record<string, any>;
+    report.run.platform = "linux";
+    report.workload.gpuBackend = "nvidia-vulkan";
+    report.metrics.browser.launch.gpuBackend = "nvidia-vulkan";
+    report.metrics.browser.launch.args = ["--use-angle=vulkan"];
+    report.metrics.browser.launch.ignoreDefaultArgs = [];
+    report.metrics.browser.webgl.backend = "vulkan";
+    report.metrics.host.os.platform = "linux";
+    const { perf } = await runWithPerf(report);
+
+    expect(perf.ok).toBe(false);
+    expect((perf.failures as string[]).join("\n")).toContain("required nvidia-vulkan headless Chromium arguments");
   });
 
   it("rejects a performance report from the wrong SHA or a dirty worktree", async () => {
