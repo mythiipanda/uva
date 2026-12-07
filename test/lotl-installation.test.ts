@@ -101,10 +101,14 @@ describe("Lighting of the Lawn evidence-backed layout", () => {
     const domeRuns = layout.ropeRuns.filter((run) => run.family === "dome-rope-light");
     expect(domeRuns.filter((run) => run.id.includes("meridian"))).toHaveLength(4);
     const ring = domeRuns.find((run) => run.id === "rotunda-dome-springing-ring")!;
-    expect(polylineLength3(ring.centerline)).toBeGreaterThan(62);
-    expect(polylineLength3(ring.centerline)).toBeLessThan(72);
-    expect(layout.totals.domeRopeLengthMeters).toBeGreaterThan(165);
-    expect(layout.totals.domeRopeLengthMeters).toBeLessThan(185);
+    // The HABS-measured Rotunda radius is 11.7348 m, so even before the
+    // small proud offset the springing circumference is about 73.73 m.
+    // Keep these bounds tied to that measured architecture rather than the
+    // older pre-correction dome proxy.
+    expect(polylineLength3(ring.centerline)).toBeGreaterThan(73.5);
+    expect(polylineLength3(ring.centerline)).toBeLessThan(74.5);
+    expect(layout.totals.domeRopeLengthMeters).toBeGreaterThan(190);
+    expect(layout.totals.domeRopeLengthMeters).toBeLessThan(205);
     expect(layout.totals.porticoRopeLengthMeters).toBeGreaterThan(30);
     expect(layout.totals.porticoRopeLengthMeters).toBeLessThan(42);
     expect(layout.totals.ropeLengthMeters).toBeLessThan(341);
