@@ -474,13 +474,19 @@ if (uvaSurfaceDetail > 0.001) {
   // albedo, then reintroduce straight mowing bands and continuous fiber grain.
   float uvaTurfCompression = mix(0.38 * uvaVegetationMask * uvaGroundFacing, 0.88, uvaLawnMask);
   uvaVegetationColor = mix(uvaVegetationColor, ${TURF_REFERENCE_ALBEDO}, uvaTurfCompression);
-  uvaVegetationColor *= vec3(1.0 + uvaLawnMowing * 0.045, 1.0 + uvaLawnMowing * 0.04, 1.0 + uvaLawnMowing * 0.027);
-  uvaVegetationColor *= 1.0 + uvaVegetationTone * (0.1 + uvaGroundFacing * 0.02) + uvaBrushCentered * uvaGroundFacing * 0.012 + uvaTurfFiberCentered * 0.12;
+  uvaVegetationColor *= vec3(1.0 + uvaLawnMowing * 0.058, 1.0 + uvaLawnMowing * 0.05, 1.0 + uvaLawnMowing * 0.034);
+  // Walking-scale ground finish: maintained turf is never albedo-flat over
+  // 2-12 m because mowing care, moisture, and soil depth vary continuously.
+  // The continuous world-space macro/middle noise already computed above is
+  // non-periodic (no tiling/corduroy mechanism) and distance-faded; lifting
+  // its restrained amplitude only on ground-facing turf keeps tree canopy and
+  // the distant field unchanged while removing the flat-plastic mid-field.
+  uvaVegetationColor *= 1.0 + uvaVegetationTone * (0.1 + uvaGroundFacing * 0.07) + uvaBrushCentered * uvaGroundFacing * 0.012 + uvaTurfFiberCentered * 0.17;
   float uvaVegetationPatchNoise = (uvaMacroCentered * 0.68 + uvaMiddleCentered * 0.44) * uvaGroundFacing;
   float uvaVegetationHueNoise = (uvaFineCentered * 0.7 + uvaBrushCentered * 0.12) * uvaGroundFacing;
-  uvaVegetationColor.r *= 1.0 + uvaVegetationPatchNoise * 0.032 + uvaVegetationHueNoise * 0.03 + uvaTurfFiberCentered * 0.055;
-  uvaVegetationColor.g *= 1.0 + uvaVegetationPatchNoise * 0.022 + uvaTurfFiberCentered * 0.025;
-  uvaVegetationColor.b *= 1.0 - uvaVegetationPatchNoise * 0.032 - uvaVegetationHueNoise * 0.03 - uvaTurfFiberCentered * 0.045;
+  uvaVegetationColor.r *= 1.0 + uvaVegetationPatchNoise * 0.046 + uvaVegetationHueNoise * 0.038 + uvaTurfFiberCentered * 0.055;
+  uvaVegetationColor.g *= 1.0 + uvaVegetationPatchNoise * 0.03 + uvaTurfFiberCentered * 0.025;
+  uvaVegetationColor.b *= 1.0 - uvaVegetationPatchNoise * 0.046 - uvaVegetationHueNoise * 0.038 - uvaTurfFiberCentered * 0.045;
   float uvaDryPatch = smoothstep(0.12, 0.32, uvaMacroCentered + uvaMiddleCentered * 0.28) * uvaGroundFacing;
   uvaVegetationColor = mix(uvaVegetationColor, uvaVegetationColor * vec3(1.1, 1.015, 0.76), uvaDryPatch * mix(0.18, 0.055, uvaLawnMask));
   uvaDetailColor = mix(uvaDetailColor, uvaVegetationColor, uvaVegetationMask * (1.0 - uvaBrickMask));

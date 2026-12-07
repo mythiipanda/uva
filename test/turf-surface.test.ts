@@ -148,8 +148,8 @@ describe("walking-scale turf surface finish", () => {
     expect(source).toContain("uvaTurfLayer < 3");
     expect(source).toContain("uvaTurfBladeTaper");
     expect(source).toContain("smoothstep(0.004, 0.018, uvaTurfPixelPitch)");
-    expect(source).toContain("smoothstep(3.6, 9.6, uvaTurfDistance)");
-    expect(source).toContain("turf-distance-fade-v13");
+    expect(source).toContain("smoothstep(4.2, 11.0, uvaTurfDistance)");
+    expect(source).toContain("turf-distance-fade-v14");
     expect(source).not.toContain("uvaTurfFiberPhaseA");
     expect(source).not.toContain("uvaTurfFiberNoise = uvaValueNoise");
     const terrainMaterial = readFileSync("src/game/render/materials.ts", "utf8");

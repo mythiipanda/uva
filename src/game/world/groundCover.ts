@@ -174,8 +174,28 @@ function writeInstanceColors(mesh: THREE.InstancedMesh, entries: readonly CoverE
       const wear = clamp01(entry.wear);
       const edge = clamp01(entry.edge);
       if (wear > 0) scratchColor.lerp(turfWornColor, Math.min(0.16, wear * 0.14));
+      // Inferred maintenance-scale patchiness: coherent world-space noise at
+      // roughly 8-12 m (seasonal moisture/mowing care patches) and 1.5-2.5 m
+      // (clump-scale tone) so adjacent carriers co-vary instead of reading as
+      // per-tile confetti. The Lawn is irrigated and closely maintained, so
+      // its amplitude is compressed; ordinary grass keeps the full restrained
+      // signal. Amplitudes are authored calibration, not measured albedo.
+      const patchNoise = valueNoise2(entry.x * 0.085 + 3.1, entry.z * 0.085 - 6.8);
+      const clumpNoise = valueNoise2(entry.x * 0.52 + 9.2, entry.z * 0.52 + 1.4);
+      const patchCentered = patchNoise - 0.5;
+      const clumpCentered = clumpNoise - 0.5;
+      const maintenance = entry.kind === "lawn" ? 0.52 : 1;
+      const tonalNoise = (patchCentered * 0.058 + clumpCentered * 0.036) * maintenance;
       const tonalCompression = (1 + entry.mowing * 0.042) * (1 - edge * 0.008) * (1 - wear * 0.015);
-      scratchColor.multiplyScalar(Math.max(0.9, tonalCompression));
+      scratchColor.multiplyScalar(Math.max(0.86, tonalCompression * (1 + tonalNoise)));
+      // Seasonal moisture patchiness: in summer/autumn the same broad patches
+      // lean very slightly toward the dry turf palette on ordinary grass. The
+      // effect stays below the wear response so maintained greens do not read
+      // as scorched, and winter already carries a uniform dormant cast.
+      if (entry.kind !== "lawn" && (season === "summer" || season === "autumn")) {
+        const dryAmount = Math.max(0, patchCentered) * (season === "autumn" ? 0.09 : 0.06) * (1 - wear * 0.5);
+        if (dryAmount > 0.004) scratchColor.lerp(turfWornColor, dryAmount);
+      }
     }
     mesh.setColorAt(i, scratchColor);
   }
@@ -600,7 +620,7 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         // into the matched terrain carpet instead of drawing a hard circular
         // ring at the dynamic-grid boundary.
         float uvaTurfFineFade = 1.0 - smoothstep(0.004, 0.018, uvaTurfPixelPitch);
-        float uvaTurfDetailFade = (1.0 - smoothstep(3.6, 9.6, uvaTurfDistance)) * uvaTurfFineFade;
+        float uvaTurfDetailFade = (1.0 - smoothstep(4.2, 11.0, uvaTurfDistance)) * uvaTurfFineFade;
         float uvaTurfFiberContrast = uvaTurfFiberSigned * 1.5 + (uvaTurfFiberCoverage - 0.24) * 0.22;
         float uvaTurfFiberCentered = clamp(uvaTurfFiberContrast, -0.75, 0.75) * uvaTurfDetailFade;
         // Restrained broad tonal variation: low-frequency enough to read as
@@ -609,16 +629,23 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         float uvaTurfToneBroad = uvaValueNoise(uvaTurfP * 0.38 + vec2(6.2, 2.8));
         float uvaTurfToneClose = uvaValueNoise(uvaTurfP * 1.15 + vec2(2.4, 8.9));
         float uvaTurfToneCentered =
-          (uvaTurfToneBroad - 0.5) * (1.0 - smoothstep(10.0, 32.0, uvaTurfDistance)) * 0.55 +
-          (uvaTurfToneClose - 0.5) * (1.0 - smoothstep(4.0, 13.0, uvaTurfDistance)) * 0.25;
+          (uvaTurfToneBroad - 0.5) * (1.0 - smoothstep(10.0, 32.0, uvaTurfDistance)) * 0.62 +
+          (uvaTurfToneClose - 0.5) * (1.0 - smoothstep(4.0, 13.0, uvaTurfDistance)) * 0.3;
         float uvaTurfDistanceFade = smoothstep(5.5, 16.0, uvaTurfDistance);
         diffuseColor.rgb = mix(diffuseColor.rgb, uvaTurfCarpetColor, uvaTurfDistanceFade * 0.78);
-        diffuseColor.rgb *= 1.0 + uvaTurfFiberCentered * 0.35 + uvaTurfToneCentered * 0.042;
+        diffuseColor.rgb *= 1.0 + uvaTurfFiberCentered * 0.42 + uvaTurfToneCentered * 0.052;
+        // Living turf is never perfectly hue-flat at walking scale: brighter
+        // fibre/patch marks lean slightly warm-yellow (more leaf surface lit
+        // by the sun) while darker marks lean cool (shadowed soil-side
+        // blades). Kept far below the dry-patch response so the Lawn still
+        // reads as one maintained sward rather than patchwork.
+        diffuseColor.r *= 1.0 + uvaTurfToneCentered * 0.03 + uvaTurfFiberCentered * 0.024;
+        diffuseColor.b *= 1.0 - uvaTurfToneCentered * 0.034 - uvaTurfFiberCentered * 0.03;
         diffuseColor.rgb += vec3(0.0105, 0.0185, 0.0009) * uvaTurfFiberCentered;
         float uvaSurfaceMicroRelief = clamp(uvaTurfFiberCentered * 0.12 + uvaTurfToneCentered * 0.012, -0.08, 0.08);`,
       );
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-turf-distance-fade-v13`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-turf-distance-fade-v14`;
 }
 
 export interface GroundCoverOptions {
