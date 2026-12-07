@@ -272,7 +272,7 @@ describe("athletic landmark reconstruction", () => {
     expect(stadium!.userData.features).toMatchObject({
       horseshoeBowl: true,
       openNorthEnd: true,
-      seatRows: 24,
+      seatRows: 32,
       lightTowers: 4,
       pergolaColumns: 72,
       perimeterGates: 9,
@@ -333,12 +333,12 @@ describe("athletic landmark reconstruction", () => {
       centralBrickUndercroft: true,
       openVideoBoardRoofTruss: true,
       rearVideoBoardDiagonalBraces: 6,
-      rearVideoBoardCladdingPanels: 40,
-      rearVideoBoardReliefRibs: 11,
+      rearVideoBoardCladdingPanels: 24,
+      rearVideoBoardReliefRibs: 10,
       northVideoBoardUndercroftRailBays: 2,
       recessedVideoBoardThreshold: true,
       brickLinedVideoBoardUndercroft: true,
-      separatedBowlConcretePanels: true,
+      separatedBowlConcretePanels: false,
       videoBoardWidthMeters: 38.1,
       videoBoardHeightMeters: 16.5,
     });
@@ -380,7 +380,7 @@ describe("athletic landmark reconstruction", () => {
 
     const supportTriangles = coloredTriangleCount(stadium, BRICK, (x, y, z) => {
       const { u, v } = scottFrameUv(x, z);
-      return v > 99.5 && v < 106.5 && Math.abs(u) > 10 && Math.abs(u) < 23 && y > 6.1 && y < 11.3;
+      return v > 99.5 && v < 107.3 && Math.abs(u) > 10 && Math.abs(u) < 23 && y > 6.1 && y < 18.4;
     });
     const undercroftBrickTriangles = coloredTriangleCount(stadium, BRICK, (x, y, z) => {
       const { u, v } = scottFrameUv(x, z);
@@ -421,7 +421,7 @@ describe("athletic landmark reconstruction", () => {
     expect(rearFrameTriangles).toBeGreaterThan(150);
     expect(rearBraceTriangles).toBeGreaterThan(20);
 
-    const rearCladdingPanelTriangles = [0xbbc2c6, 0xaeb6bb].reduce(
+    const rearCladdingPanelTriangles = [0xd0d6d9, 0xc3cbd0].reduce(
       (sum, hex) => sum + coloredTriangleCount(stadium, hex, (x, y, z) => {
         const { u, v } = scottFrameUv(x, z);
         return v > 103.7 && v < 104.4 && Math.abs(u) < 19.2 && y > 9.8 && y < 26.8;
@@ -432,7 +432,7 @@ describe("athletic landmark reconstruction", () => {
       const { v } = scottFrameUv(x, z);
       return v > 104.8 && y > 9.8 && y < 27.0;
     });
-    expect(rearCladdingPanelTriangles).toBe(400);
+    expect(rearCladdingPanelTriangles).toBe(240);
     expect(deepRearRibVertices).toBeGreaterThan(30);
 
     const undercroftRailTriangles = coloredTriangleCount(stadium, 0x646b73, (x, y, z) => {
@@ -446,15 +446,17 @@ describe("athletic landmark reconstruction", () => {
     expect(undercroftRailTriangles).toBeGreaterThan(100);
     expect(thresholdConcreteTriangles).toBeGreaterThan(20);
 
-    // Mechanism redesign: 0xbbb5a7 no longer marks sparse vertical wall-panel
-    // shadow sectors; it is the alternating tone of the terraced sloped
-    // exterior shell, so it should appear across the upper bowl back as
-    // horizontal tier bands rather than a few vertical stripes.
-    const shellBandTriangles = coloredTriangleCount(stadium, 0xbbb5a7, (x, y, z) => {
+    // Mechanism redesign: the monolithic continuous shell is replaced by a
+    // discrete ring of structural upper-bowl rakers. The exact count is part
+    // of the authored evidence metadata; sparse concrete geometry must exist
+    // in the rear bowl volume without recreating the prior solid shell.
+    expect(stadium.userData.features.discreteUpperBowlRakers).toBe(13);
+    expect(stadium.userData.features.slopedExteriorSeatingShell).toBe(false);
+    const rakerConcreteTriangles = coloredTriangleCount(stadium, 0xd4d0c4, (x, y, z) => {
       const { v } = scottFrameUv(x, z);
       return y > 5 && y < 24 && v > -125 && v < 45;
     });
-    expect(shellBandTriangles).toBeGreaterThan(100);
+    expect(rakerConcreteTriangles).toBeGreaterThan(40);
     materials.dispose();
   });
 
@@ -518,13 +520,14 @@ describe("athletic landmark reconstruction", () => {
     const stadium = result.group.getObjectByName("landmark-scott-stadium")!;
 
     expect(stadium.userData.features).toMatchObject({
-      seatRows: 24,
+      seatRows: 32,
       aluminumSeatRows: true,
       upperDeckConcourseBreak: true,
       subduedRadialAisles: true,
       steppedTreadRiserRows: true,
       taperedOpenEndRim: true,
-      slopedExteriorSeatingShell: true,
+      slopedExteriorSeatingShell: false,
+      discreteUpperBowlRakers: 13,
       shallowExteriorPilasters: true,
       paleUpperBowlFascia: true,
     });
@@ -533,7 +536,7 @@ describe("athletic landmark reconstruction", () => {
       const { u, v } = scottFrameUv(x, z);
       return Math.abs(u) < 90 && v > -120 && v < 48 && y > 0.8 && y < 24;
     };
-    const lightRowTriangles = [0xb4bac0, 0xa4acb3].reduce(
+    const lightRowTriangles = [0xb4bac0, 0xacb2b9, 0xaeb5bb, 0xa2aab1].reduce(
       (sum, hex) => sum + coloredTriangleCount(stadium, hex, inBowl),
       0,
     );
@@ -560,6 +563,7 @@ describe("athletic landmark reconstruction", () => {
     expect(stadium.userData.features).toMatchObject({
       brickPressMassing: true,
       punchedPressWindowBays: true,
+      southArrivalGatePortals: 5,
       shellBelowSeatingSurface: true,
       lightTowerVAccents: 4,
       fieldOrientedLampBanks: true,
@@ -577,6 +581,19 @@ describe("athletic landmark reconstruction", () => {
     const pressConcreteTriangles = coloredTriangleCount(stadium, CONCRETE, pressZone);
     expect(pressBrickTriangles).toBeGreaterThan(30);
     expect(pressConcreteTriangles).toBe(0);
+
+    // South arrival mechanism: five dark recessed ground-level portals and
+    // projecting brick piers break up the former blank full-height brick wall.
+    const southPortalTriangles = coloredTriangleCount(stadium, 0x17232d, (x, y, z) => {
+      const { u, v } = scottFrameUv(x, z);
+      return Math.abs(u) < 43 && v < -128.8 && v > -131.2 && y > 0 && y < 4.3;
+    });
+    const southPierTriangles = coloredTriangleCount(stadium, 0x6a3c34, (x, y, z) => {
+      const { u, v } = scottFrameUv(x, z);
+      return Math.abs(u) < 48 && v < -128.8 && v > -131.0 && y > 5.0 && y < 15.6;
+    });
+    expect(southPortalTriangles).toBeGreaterThan(20);
+    expect(southPierTriangles).toBeGreaterThan(30);
 
     // Documented "V's built in" light-tower accents: pale diagonal beams cross
     // each headframe face, so trim-white diagonal geometry exists in the

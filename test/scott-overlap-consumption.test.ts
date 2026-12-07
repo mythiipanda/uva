@@ -33,18 +33,32 @@ describe("Scott Stadium ordinary-footprint consumption", () => {
     expect(match.intersectionAreaSquareMeters).toBeGreaterThan(18_000);
   });
 
-  it("does not consume small athletic or ancillary buildings merely because they lie inside the stadium envelope", () => {
-    const smallAthleticFootprint = [
+  it("does not consume small field or ancillary footprints merely because they lie inside the stadium envelope", () => {
+    const smallFieldFootprint = [
       scottPlanPoint(-11, -18),
       scottPlanPoint(11, -18),
       scottPlanPoint(11, 2),
       scottPlanPoint(-11, 2),
     ];
-    const match = measureScottStadiumFootprintConsumption({ footprint: smallAthleticFootprint }, scott.position);
+    const match = measureScottStadiumFootprintConsumption({ footprint: smallFieldFootprint }, scott.position);
 
     expect(match.candidateCoverage).toBeGreaterThan(0.9);
     expect(match.envelopeCoverage).toBeLessThan(0.03);
     expect(match.consume).toBe(false);
+  });
+
+  it("consumes compact measured grandstand fragments whose centroids lie in the rebuilt bowl annulus", () => {
+    const westBowlFragment = [
+      scottPlanPoint(-76, -8),
+      scottPlanPoint(-50, -8),
+      scottPlanPoint(-50, 12),
+      scottPlanPoint(-76, 12),
+    ];
+    const match = measureScottStadiumFootprintConsumption({ footprint: westBowlFragment }, scott.position);
+
+    expect(match.candidateCoverage).toBeGreaterThan(0.9);
+    expect(match.envelopeCoverage).toBeLessThan(0.03);
+    expect(match.consume).toBe(true);
   });
 
   it("rejects the same stadium-scale footprint when it is shifted away from the authored landmark", () => {
@@ -56,16 +70,16 @@ describe("Scott Stadium ordinary-footprint consumption", () => {
     expect(match.consume).toBe(false);
   });
 
-  it("feeds only the duplicate measured mass into the renderer consumption contract", () => {
+  it("feeds the duplicate measured mass and contained grandstand fragments into the renderer consumption contract", () => {
     const materials = createWorldMaterials();
     const result = buildLandmarks(world, materials);
     const stadium = result.group.getObjectByName("landmark-scott-stadium");
 
     expect(stadium).toBeTruthy();
     expect(result.consumedBuildingIds.has("w44528259")).toBe(true);
-    expect(stadium!.userData.consumedMeasuredFootprints).toEqual(["w44528259"]);
-    for (const id of ["r4811100", "r4811100:1", "w339403850", "w339403866", "w44528329"]) {
-      expect(result.consumedBuildingIds.has(id)).toBe(false);
+    expect(stadium!.userData.consumedMeasuredFootprints).toContain("w44528259");
+    for (const id of ["r4811100", "r4811100:1", "w339403866", "w44528329"]) {
+      expect(result.consumedBuildingIds.has(id)).toBe(true);
     }
     materials.dispose();
   });
