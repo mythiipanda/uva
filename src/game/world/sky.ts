@@ -3,7 +3,7 @@ import type { QualityLevel, Season } from "@/types/game";
 import { SKY_PRESETS, type SkyPresetName } from "../materials/palette";
 import { ATMOSPHERE_UNIFORMS } from "../render/materials";
 import { QUALITY_PROFILES, shadowNormalBias } from "../render/quality";
-import { nearestShadowLatticeIndex, projectOntoShadowBasis, shadowLatticeCellExited, snapDirectionalShadowFocus } from "../render/shadows";
+import { directionalShadowNormalBiasScale, directionalShadowSoftnessScale, nearestShadowLatticeIndex, projectOntoShadowBasis, shadowLatticeCellExited, snapDirectionalShadowFocus } from "../render/shadows";
 import { mulberry32 } from "./geo";
 import { lotlIllumination } from "./lotl-installation";
 import { solarPosition } from "./solar";
@@ -40,13 +40,78 @@ export function atmosphereFogDistances(span: number): { fogNear: number; fogFar:
 
 const SUN_DISTANCE = 420;
 const SHADOW_FOCUS_EPSILON_SQ = 1e-8;
-const SHADOW_DEPTH_BIAS = -0.00025;
+const SHADOW_DEPTH_BIAS = -0.00015;
 /**
  * Authored evening cue scale, not measured behavior: low evening sun makes
  * artificial/window/event lights perceptible before the sky model reaches
  * night, while morning low sun and full daytime remain unlit.
  */
 export const EVENING_ARTIFICIAL_LIGHT_GOLDEN_SCALE = 0.34;
+
+interface SeasonalAtmosphereCalibration {
+  zenith: number;
+  zenithMix: number;
+  mid: number;
+  midMix: number;
+  horizon: number;
+  horizonDayMix: number;
+  horizonGoldenExtraMix: number;
+  visibilityScale: number;
+  fogMaxScale: number;
+}
+
+/**
+ * Authored seasonal air-mass calibration for Charlottesville walking views.
+ * These are restrained color/visibility biases, not measured irradiance:
+ * winter reads cooler and clearer; summer reads slightly warmer and more
+ * humid while spring/autumn remain close to the shared preset evidence.
+ */
+export const SEASONAL_ATMOSPHERE_CALIBRATION: Record<Season, SeasonalAtmosphereCalibration> = {
+  spring: {
+    zenith: 0x5d93c4,
+    zenithMix: 0.3,
+    mid: 0x8cb1c8,
+    midMix: 0.16,
+    horizon: 0xc3cdd0,
+    horizonDayMix: 0.12,
+    horizonGoldenExtraMix: 0.34,
+    visibilityScale: 0.96,
+    fogMaxScale: 0.96,
+  },
+  summer: {
+    zenith: 0x629cca,
+    zenithMix: 0.28,
+    mid: 0x93b7c9,
+    midMix: 0.14,
+    horizon: 0xd0d1c5,
+    horizonDayMix: 0.1,
+    horizonGoldenExtraMix: 0.3,
+    visibilityScale: 1.08,
+    fogMaxScale: 0.97,
+  },
+  autumn: {
+    zenith: 0x5a90c1,
+    zenithMix: 0.32,
+    mid: 0x89afc7,
+    midMix: 0.17,
+    horizon: 0xc4cdd0,
+    horizonDayMix: 0.13,
+    horizonGoldenExtraMix: 0.36,
+    visibilityScale: 0.98,
+    fogMaxScale: 0.96,
+  },
+  winter: {
+    zenith: 0x4f86bc,
+    zenithMix: 0.4,
+    mid: 0x7fa8c8,
+    midMix: 0.22,
+    horizon: 0xbfccd5,
+    horizonDayMix: 0.18,
+    horizonGoldenExtraMix: 0.5,
+    visibilityScale: 0.86,
+    fogMaxScale: 0.93,
+  },
+};
 
 export class SkyRig {
   readonly group = new THREE.Group();
@@ -182,12 +247,12 @@ export class SkyRig {
           if (h < 0.18) {
             col = mix(horizon, midColor, smoothstep(-0.02, 0.18, h));
           } else {
-            col = mix(midColor, topColor, smoothstep(0.18, 0.82, h));
+            col = mix(midColor, topColor, pow(smoothstep(0.18, 0.82, h), 0.78));
           }
           float away = 0.5 - 0.5 * lateral;
-          col *= 1.0 - 0.09 * away * smoothstep(0.02, 0.52, h);
+          col *= 1.0 - 0.13 * away * smoothstep(0.02, 0.52, h);
           float lowWarmth = exp(-max(h, 0.0) * 6.5);
-          col = mix(col, horizonSunColor, lowWarmth * pow(toSun, 1.35) * warmth * 0.3);
+          col = mix(col, horizonSunColor, lowWarmth * pow(toSun, 1.8) * warmth * 0.24);
           float coolRim = smoothstep(0.12, 0.62, h) * (1.0 - smoothstep(0.72, 1.0, h)) * warmth * away;
           col = mix(col, col * vec3(0.9, 0.96, 1.08), coolRim * 0.24);
           float sunAmount = max(dot(d, sunDir), 0.0);
@@ -548,6 +613,29 @@ export class SkyRig {
     s.night = a.night + (b.night - a.night) * t;
 
     const daylight = smoothstep(clamp01((solar.elevationDeg + 1) / 7));
+    const lowSunAmount = 1 - smoothstep(clamp01((solar.elevationDeg - 4) / 24));
+    const sunPresence = smoothstep(clamp01((solar.elevationDeg + 0.5) / 4));
+    const goldenAmount = sunPresence * lowSunAmount;
+    const highSunAmount = smoothstep(clamp01((solar.elevationDeg - 8) / 28));
+
+    const seasonal = SEASONAL_ATMOSPHERE_CALIBRATION[this.season];
+    const seasonalDayStrength = daylight * (0.45 + highSunAmount * 0.55);
+    s.sky.lerp(this.tmpColorA.setHex(seasonal.zenith), seasonal.zenithMix * seasonalDayStrength);
+    s.mid.lerp(this.tmpColorA.setHex(seasonal.mid), seasonal.midMix * seasonalDayStrength);
+    // Golden-hour anti-sun air stays cool; only the sunward horizon carries
+    // the warm forward-scattered color. This prevents a monochrome orange sky.
+    s.sky.lerp(this.tmpColorA.setHex(0x405f8e), goldenAmount * daylight * 0.18);
+    s.mid.lerp(this.tmpColorA.setHex(0x687f99), goldenAmount * daylight * 0.16);
+    s.fog.lerp(
+      this.tmpColorA.setHex(seasonal.horizon),
+      daylight * (seasonal.horizonDayMix + goldenAmount * seasonal.horizonGoldenExtraMix),
+    );
+    s.horizonSun.lerp(this.tmpColorA.setHex(0xffb27a), goldenAmount * 0.14);
+    // High sun is closer to neutral white; low sun remains warm but is not
+    // pure orange, leaving room for blue skylight in shaded surfaces.
+    s.sunColor.lerp(this.tmpColorA.setHex(0xfff6e8), highSunAmount * (1 - goldenAmount) * 0.22);
+    s.sunColor.lerp(this.tmpColorA.setHex(0xffc27c), goldenAmount * 0.16);
+
     const dist = SUN_DISTANCE;
     const sunEast = solar.east;
     const sunSouth = solar.south;
@@ -561,24 +649,28 @@ export class SkyRig {
     this.sun.color.copy(s.sunColor);
     this.sun.visible = solar.elevationDeg > -0.75;
     this.sun.castShadow = this.shadows && QUALITY_PROFILES[this.quality].shadows.enabled && solar.elevationDeg > 1.25;
+    const shadowProfile = QUALITY_PROFILES[this.quality].shadows;
+    this.sun.shadow.radius = shadowProfile.radius * directionalShadowSoftnessScale(goldenAmount);
+    this.sun.shadow.normalBias = shadowNormalBias(shadowProfile) * directionalShadowNormalBiasScale(goldenAmount);
     this.refreshShadows();
 
     this.moon.intensity = s.night * 0.42;
     this.moon.visible = this.moon.intensity > 0.005;
 
-    const lowSunAmount = 1 - smoothstep(clamp01((solar.elevationDeg - 4) / 24));
-    const sunPresence = smoothstep(clamp01((solar.elevationDeg + 0.5) / 4));
-    const goldenAmount = sunPresence * lowSunAmount;
     // Product-direction inference: evening event lighting becomes visible before
     // full darkness. Keep the cue tied to the sun being low in the evening so
     // daytime remains unlit while winter sunset can read as Lighting of the Lawn.
     this.eveningArtificialLightAmount = this.timeHours >= 12 ? goldenAmount * EVENING_ARTIFICIAL_LIGHT_GOLDEN_SCALE : 0;
 
-    this.hemi.intensity = s.hemi;
-    this.ambient.intensity = s.ambient;
-    this.hemi.color.copy(s.mid).lerp(this.tmpColorA.setHex(0xfff0dc), daylight * (0.18 + goldenAmount * 0.12));
-    this.hemi.groundColor.setHex(0x6b7253).lerp(s.fog, 0.22).multiplyScalar(0.48 + daylight * 0.52);
-    this.ambient.color.copy(s.fog).lerp(this.tmpColorA.setHex(0xffffff), daylight * 0.22);
+    this.sun.intensity *= 1 + daylight * 0.07;
+    this.hemi.intensity = s.hemi * (0.9 + goldenAmount * 0.85 + s.night * 0.1);
+    this.ambient.intensity = s.ambient * (0.58 + s.night * 0.42);
+    this.hemi.color.copy(s.mid).lerp(s.sky, 0.42);
+    this.hemi.color.lerp(this.tmpColorA.setHex(0x9db9d6), daylight * 0.16);
+    this.hemi.color.lerp(this.tmpColorA.setHex(0x9fc4df), daylight * goldenAmount * 0.24);
+    this.hemi.color.lerp(this.tmpColorA.setHex(0xfff0dc), daylight * (1 - goldenAmount) * 0.08);
+    this.hemi.groundColor.setHex(0x6b7253).lerp(s.fog, 0.18).lerp(s.horizonSun, goldenAmount * 0.06).multiplyScalar(0.48 + daylight * 0.52);
+    this.ambient.color.copy(s.fog).lerp(s.sky, 0.28).lerp(this.tmpColorA.setHex(0xffffff), daylight * (1 - goldenAmount) * 0.14);
 
     // Gradient dome: zenith takes the preset sky color, the horizon eases
     // toward the fog color so the ground plane dissolves into haze.
@@ -600,9 +692,9 @@ export class SkyRig {
     ATMOSPHERE_UNIFORMS.sunAzimuth.value.set(sunEast / flatSunLength, sunSouth / flatSunLength);
     ATMOSPHERE_UNIFORMS.horizonAway.value.copy(s.fog);
     ATMOSPHERE_UNIFORMS.horizonSun.value.copy(s.horizonSun);
-    ATMOSPHERE_UNIFORMS.sunTint.value.copy(s.sunColor).lerp(this.tmpColorA.setHex(0xfff2dc), 0.18);
-    ATMOSPHERE_UNIFORMS.shadeTint.value.setHex(0xa8b7c6).lerp(s.mid, 0.28).lerp(s.fog, s.night * 0.22);
-    ATMOSPHERE_UNIFORMS.bounceTint.value.setHex(0xb98a5e).lerp(s.horizonSun, 0.24 + daylight * 0.12);
+    ATMOSPHERE_UNIFORMS.sunTint.value.copy(s.sunColor).lerp(this.tmpColorA.setHex(0xfff2dc), 0.18 + goldenAmount * 0.18);
+    ATMOSPHERE_UNIFORMS.shadeTint.value.setHex(0x9eb4c8).lerp(s.mid, 0.2).lerp(this.tmpColorA.setHex(0x8fa9c0), goldenAmount * 0.18).lerp(s.fog, s.night * 0.22);
+    ATMOSPHERE_UNIFORMS.bounceTint.value.setHex(0xad8b6d).lerp(s.horizonSun, 0.16 + daylight * 0.08);
     ATMOSPHERE_UNIFORMS.goldenAmount.value = goldenAmount;
     ATMOSPHERE_UNIFORMS.warmLightAmount.value = Math.max(s.night, Math.pow(goldenAmount, 1.35) * 0.68);
     // Reuse the installation's existing seasonal/night ramp rather than
@@ -612,12 +704,12 @@ export class SkyRig {
     this.domeUniforms.warmth.value = goldenAmount;
     this.cloudUniforms.sunWarmth.value = goldenAmount;
     ATMOSPHERE_UNIFORMS.nightAmount.value = s.night;
-    ATMOSPHERE_UNIFORMS.fogMax.value = s.fogMax;
-    ATMOSPHERE_UNIFORMS.fogDesat.value = 0.21 - s.night * 0.1;
-    ATMOSPHERE_UNIFORMS.fogHeightFalloff.value = 0.011 + s.night * 0.004 + Math.max(0, s.haze - 1) * 0.006;
+    ATMOSPHERE_UNIFORMS.fogMax.value = s.fogMax * seasonal.fogMaxScale;
+    ATMOSPHERE_UNIFORMS.fogDesat.value = 0.19 - s.night * 0.09;
+    const hazeScale = (s.haze / SKY_PRESETS.day.haze) * seasonal.visibilityScale;
+    ATMOSPHERE_UNIFORMS.fogHeightFalloff.value = 0.011 + s.night * 0.004 + Math.max(0, hazeScale - 1) * 0.006;
     const visibilityDistance = Math.max(1050, this.fogFar * 1.05 + this.fogNear * 0.2);
     const longRangeAnchor = visibilityDistance * 0.601;
-    const hazeScale = s.haze / SKY_PRESETS.day.haze;
     const fogDensity = (Math.sqrt(-Math.log(1 - 0.47)) / longRangeAnchor) * hazeScale;
     ATMOSPHERE_UNIFORMS.fogDensity.value = fogDensity;
 

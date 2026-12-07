@@ -96,3 +96,13 @@ export function snapDirectionalShadowFocus(options: DirectionalShadowFocusOption
     basis,
   };
 }
+
+export function directionalShadowSoftnessScale(goldenAmount: number): number {
+  const golden = Math.max(0, Math.min(1, goldenAmount));
+  return 0.9 + golden * 0.2;
+}
+
+export function directionalShadowNormalBiasScale(goldenAmount: number): number {
+  const golden = Math.max(0, Math.min(1, goldenAmount));
+  return 0.9 + golden * 0.28;
+}

@@ -62,13 +62,13 @@ describe("quality profiles", () => {
       expect(QUALITY_PROFILES.low[key]).toBeLessThan(QUALITY_PROFILES.medium[key]);
       expect(QUALITY_PROFILES.medium[key]).toBeLessThan(QUALITY_PROFILES.high[key]);
     }
-    expect(QUALITY_PROFILES.low.shadows).toEqual({ enabled: false, mapSize: 512, extent: 150, radius: 1.2, focusStepTexels: 16, focusHysteresisTexels: 4 });
-    expect(QUALITY_PROFILES.medium.shadows).toEqual({ enabled: true, mapSize: 1024, extent: 170, radius: 1.65, focusStepTexels: 24, focusHysteresisTexels: 3 });
-    expect(QUALITY_PROFILES.high.shadows).toEqual({ enabled: true, mapSize: 2048, extent: 190, radius: 2.2, focusStepTexels: 32, focusHysteresisTexels: 4 });
-    expect(QUALITY_PROFILES.high.shadows.radius).toBeGreaterThanOrEqual(2.0);
-    expect(QUALITY_PROFILES.high.shadows.radius).toBeLessThanOrEqual(2.5);
-    expect(QUALITY_PROFILES.medium.shadows.radius).toBeGreaterThanOrEqual(1.4);
-    expect(QUALITY_PROFILES.medium.shadows.radius).toBeLessThanOrEqual(1.9);
+    expect(QUALITY_PROFILES.low.shadows).toEqual({ enabled: false, mapSize: 512, extent: 150, radius: 1.0, focusStepTexels: 16, focusHysteresisTexels: 4 });
+    expect(QUALITY_PROFILES.medium.shadows).toEqual({ enabled: true, mapSize: 1024, extent: 170, radius: 1.3, focusStepTexels: 24, focusHysteresisTexels: 3 });
+    expect(QUALITY_PROFILES.high.shadows).toEqual({ enabled: true, mapSize: 2048, extent: 190, radius: 1.7, focusStepTexels: 32, focusHysteresisTexels: 4 });
+    expect(QUALITY_PROFILES.high.shadows.radius).toBeGreaterThanOrEqual(1.5);
+    expect(QUALITY_PROFILES.high.shadows.radius).toBeLessThanOrEqual(1.9);
+    expect(QUALITY_PROFILES.medium.shadows.radius).toBeGreaterThanOrEqual(1.1);
+    expect(QUALITY_PROFILES.medium.shadows.radius).toBeLessThanOrEqual(1.5);
     expect((QUALITY_PROFILES.high.shadows.extent * 2) / QUALITY_PROFILES.high.shadows.mapSize).toBeCloseTo(0.185546875, 8);
     expect((QUALITY_PROFILES.medium.shadows.extent * 2) / QUALITY_PROFILES.medium.shadows.mapSize).toBeCloseTo(0.33203125, 8);
     expect(rendererLightingSettings("low")).toEqual({

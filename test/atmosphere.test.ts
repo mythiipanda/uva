@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AUTUMN_FOLIAGE, BRICK, COLUMN_WHITE, CONCRETE, GLASS, GRASS, GRASS_DARK, PARKING, PATH, PATH_BLEND, PATH_EDGE, ROAD, ROOF_DARK, ROOF_SLATE, SKY_PRESETS, TRIM_WHITE } from "../src/game/materials/palette";
 import { applyStylizedLighting, ATMOSPHERE_UNIFORMS, createWorldMaterials } from "../src/game/render/materials";
 import { QUALITY_PROFILES, shadowNormalBias } from "../src/game/render/quality";
-import { directionalShadowBasis, projectOntoShadowBasis } from "../src/game/render/shadows";
+import { directionalShadowBasis, directionalShadowNormalBiasScale, directionalShadowSoftnessScale, projectOntoShadowBasis } from "../src/game/render/shadows";
 import { atmosphereFogDistances, EVENING_ARTIFICIAL_LIGHT_GOLDEN_SCALE, SkyRig } from "../src/game/world/sky";
 import { semanticSolarHour, solarPosition } from "../src/game/world/solar";
 import { buildCanopyGeometry, buildVegetation, canopyColor, planTreeRender } from "../src/game/world/vegetation";
@@ -416,16 +416,16 @@ describe("designed atmosphere", () => {
   it("uses conservative texel-scaled bias while preserving the low-quality fallback", () => {
     const rig = new SkyRig({ center: { x: 0, z: 0 } });
     const sun = findSun(rig);
-    expect(sun.shadow.bias).toBeCloseTo(-0.00025, 8);
+    expect(sun.shadow.bias).toBeCloseTo(-0.00015, 8);
     const depthBiasMeters = -sun.shadow.bias * (sun.shadow.camera.far - sun.shadow.camera.near);
-    expect(depthBiasMeters).toBeGreaterThan(0.1);
-    expect(depthBiasMeters).toBeLessThan(0.25);
+    expect(depthBiasMeters).toBeGreaterThan(0.08);
+    expect(depthBiasMeters).toBeLessThan(0.18);
 
     for (const quality of ["high", "medium"] as const) {
       rig.setQuality(quality);
       const profile = QUALITY_PROFILES[quality].shadows;
       const texel = (profile.extent * 2) / profile.mapSize;
-      expect(sun.shadow.normalBias).toBeCloseTo(shadowNormalBias(profile), 8);
+      expect(sun.shadow.normalBias).toBeCloseTo(shadowNormalBias(profile) * directionalShadowNormalBiasScale(ATMOSPHERE_UNIFORMS.goldenAmount.value), 8);
       expect(sun.shadow.normalBias).toBeGreaterThan(texel * 0.25);
       expect(sun.shadow.normalBias).toBeLessThan(texel * 0.5);
     }
@@ -513,9 +513,9 @@ describe("designed atmosphere", () => {
     expect(fogFactorAtDistance(800, density, maximum)).toBeLessThan(0.29);
     expect(fogFactorAtDistance(1200, density, maximum)).toBeGreaterThan(0.42);
     expect(fogFactorAtDistance(1200, density, maximum)).toBeLessThan(0.52);
-    expect(maximum).toBeGreaterThanOrEqual(0.7);
-    expect(maximum).toBeLessThanOrEqual(0.75);
-    expect(ATMOSPHERE_UNIFORMS.fogDesat.value).toBeCloseTo(0.21, 5);
+    expect(maximum).toBeGreaterThanOrEqual(0.66);
+    expect(maximum).toBeLessThanOrEqual(0.72);
+    expect(ATMOSPHERE_UNIFORMS.fogDesat.value).toBeCloseTo(0.19, 5);
     rig.dispose();
   });
 
@@ -595,8 +595,10 @@ describe("designed atmosphere", () => {
     expect(ATMOSPHERE_UNIFORMS.goldenAmount.value).toBeGreaterThan(0.8);
     expect(ATMOSPHERE_UNIFORMS.warmLightAmount.value).toBeGreaterThan(0.45);
     expect(ATMOSPHERE_UNIFORMS.warmLightAmount.value).toBeLessThan(0.7);
-    expect(hemisphere.intensity).toBeCloseTo(0.84, 5);
-    expect(hemisphere.color.r - hemisphere.color.b).toBeGreaterThan(dayHemisphereWarmth);
+    expect(hemisphere.intensity).toBeGreaterThan(0.94);
+    expect(hemisphere.intensity).toBeLessThan(1.44);
+    expect(dayHemisphereWarmth).toBeLessThan(0);
+    expect(hemisphere.color.r - hemisphere.color.b).toBeLessThan(0);
     expect(sun.visible).toBe(true);
     expect(sun.castShadow).toBe(true);
     expect(sunsetFog.density).toBeGreaterThan(dayDensity);
@@ -605,12 +607,14 @@ describe("designed atmosphere", () => {
     rig.setTimeOfDay(0);
     expect(rig.nightAmount).toBeGreaterThan(0.9);
     expect(ATMOSPHERE_UNIFORMS.warmLightAmount.value).toBeGreaterThan(0.9);
-    expect(ATMOSPHERE_UNIFORMS.fogDesat.value).toBeCloseTo(0.11, 5);
+    expect(ATMOSPHERE_UNIFORMS.fogDesat.value).toBeCloseTo(0.1, 5);
 
     rig.setSeason("winter");
     rig.setTimeOfDay(12);
     expect(rig.nightAmount).toBe(0);
     expect(sun.position.y).toBeLessThan(summerNoonY - 80);
+    expect((scene.fog as THREE.FogExp2).density).toBeLessThan(dayDensity * 0.85);
+    expect(ATMOSPHERE_UNIFORMS.fogMax.value).toBeLessThan(0.68);
     rig.dispose();
   });
 
@@ -637,14 +641,14 @@ describe("designed atmosphere", () => {
   it("applies quality-dependent shadow softening without changing texel size or bake cadence", () => {
     const rig = new SkyRig({ center: { x: 0, z: 0 } });
     const sun = findSun(rig);
-    expect(sun.shadow.radius).toBeCloseTo(2.2, 5);
+    expect(sun.shadow.radius).toBeCloseTo(QUALITY_PROFILES.high.shadows.radius * directionalShadowSoftnessScale(ATMOSPHERE_UNIFORMS.goldenAmount.value), 5);
     expect(sun.shadow.mapSize.x).toBe(2048);
     rig.setQuality("medium");
-    expect(sun.shadow.radius).toBeCloseTo(1.65, 5);
+    expect(sun.shadow.radius).toBeCloseTo(QUALITY_PROFILES.medium.shadows.radius * directionalShadowSoftnessScale(ATMOSPHERE_UNIFORMS.goldenAmount.value), 5);
     expect(sun.shadow.mapSize.x).toBe(1024);
     expect((sun.shadow.camera.right * 2) / sun.shadow.mapSize.x).toBeCloseTo(0.33203125, 8);
     rig.setQuality("high");
-    expect(sun.shadow.radius).toBeCloseTo(2.2, 5);
+    expect(sun.shadow.radius).toBeCloseTo(QUALITY_PROFILES.high.shadows.radius * directionalShadowSoftnessScale(ATMOSPHERE_UNIFORMS.goldenAmount.value), 5);
     expect(sun.shadow.mapSize.x).toBe(2048);
     expect((sun.shadow.camera.right * 2) / sun.shadow.mapSize.x).toBeCloseTo(0.185546875, 8);
     expect(sun.shadow.autoUpdate).toBe(false);

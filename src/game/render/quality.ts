@@ -51,7 +51,7 @@ export const QUALITY_PROFILES: Record<QualityLevel, QualityProfile> = {
     vegetationMidDistance: 400,
     vegetationFarDistance: 680,
     groundCoverDistance: 520,
-    shadows: { enabled: false, mapSize: 512, extent: 150, radius: 1.2, focusStepTexels: 16, focusHysteresisTexels: 4 },
+    shadows: { enabled: false, mapSize: 512, extent: 150, radius: 1.0, focusStepTexels: 16, focusHysteresisTexels: 4 },
     outputTone: { mapping: "none", exposure: 1 },
     surfaceDetail: 0,
     terrainDistanceScale: 0.78,
@@ -69,7 +69,7 @@ export const QUALITY_PROFILES: Record<QualityLevel, QualityProfile> = {
     vegetationMidDistance: 520,
     vegetationFarDistance: 880,
     groundCoverDistance: 660,
-    shadows: { enabled: true, mapSize: 1024, extent: 170, radius: 1.65, focusStepTexels: 24, focusHysteresisTexels: 3 },
+    shadows: { enabled: true, mapSize: 1024, extent: 170, radius: 1.3, focusStepTexels: 24, focusHysteresisTexels: 3 },
     outputTone: { mapping: "neutral", exposure: 1 },
     surfaceDetail: 0.65,
     terrainDistanceScale: 0.88,
@@ -87,7 +87,7 @@ export const QUALITY_PROFILES: Record<QualityLevel, QualityProfile> = {
     vegetationMidDistance: 640,
     vegetationFarDistance: 1100,
     groundCoverDistance: 820,
-    shadows: { enabled: true, mapSize: 2048, extent: 190, radius: 2.2, focusStepTexels: 32, focusHysteresisTexels: 4 },
+    shadows: { enabled: true, mapSize: 2048, extent: 190, radius: 1.7, focusStepTexels: 32, focusHysteresisTexels: 4 },
     outputTone: { mapping: "neutral", exposure: 1 },
     surfaceDetail: 1,
     terrainDistanceScale: 1,
@@ -97,7 +97,7 @@ export const QUALITY_PROFILES: Record<QualityLevel, QualityProfile> = {
   },
 };
 
-export const SHADOW_NORMAL_BIAS_TEXELS = 0.35;
+export const SHADOW_NORMAL_BIAS_TEXELS = 0.3;
 
 export function shadowNormalBias(profile: ShadowQualityProfile): number {
   return ((profile.extent * 2) / profile.mapSize) * SHADOW_NORMAL_BIAS_TEXELS;
