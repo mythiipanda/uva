@@ -47,7 +47,7 @@ const SCENARIOS = [
   { id: "winter-sunset-high", season: "winter", timeOfDay: "sunset", role: "seasonal-evening-control", compareBaseline: true, compareCost: false, inspectionViewpoints: [{ id: "rotunda-close", x: -15.7042, z: 37.2497, yaw: -0.40241 }] },
   { id: "winter-sunset-sunward-high", season: "winter", timeOfDay: "sunset", role: "raking-light-control", compareBaseline: false, viewpoint: { x: -25, z: 90, yaw: 2.11897 } },
   { id: "winter-night-lotl-high", season: "winter", timeOfDay: "night", role: "lotl-special-installation", compareBaseline: false, inspectionViewpoints: [{ id: "rotunda-close", x: -15.7042, z: 37.2497, yaw: -0.40241 }] },
-  { id: "summer-night-lotl-negative-high", season: "summer", timeOfDay: "night", role: "lotl-seasonal-negative-control", compareBaseline: false },
+  { id: "summer-night-lotl-negative-high", season: "summer", timeOfDay: "night", role: "lotl-seasonal-negative-control", compareBaseline: false, inspectionViewpoints: [{ id: "rotunda-close", x: -15.7042, z: 37.2497, yaw: -0.40241 }] },
   { id: "summer-dawn-high", season: "summer", timeOfDay: "dawn", role: "seasonal-dawn-control", compareBaseline: false },
 ];
 
@@ -62,6 +62,7 @@ const CANONICAL_CONTRACT = {
     sky: [0.18, 0.04, 0.82, 0.28],
     horizon: [0.12, 0.3, 0.88, 0.58],
     nearField: [0.2, 0.66, 0.8, 0.94],
+    architecture: [0.27, 0.08, 0.72, 0.62],
   },
   warmBrightPixel: {
     sampleStridePixels: 4,
@@ -76,6 +77,7 @@ const CANONICAL_CONTRACT = {
     "autumn sunset sky warmth exceeds autumn day sky warmth",
     "low-sun first-load/evening near-field mean luminance remains at or above 0.11",
     "winter night LOTL has a direct warm-bright pixel count in the horizon/colonnade band that exceeds the summer night seasonal negative control",
+    "winter night Rotunda-close architecture is warmer and brighter than the summer night negative control, evidencing broad material wash rather than isolated bulb pixels only",
     "fixed Rotunda-close inspection captures accompany daylight, winter evening, and winter night scenarios",
     "candidate-vs-baseline renderer deltas remain inside the default calls/programs/textures budget or an explicit per-scenario attributed cost ceiling where cost comparison is enabled",
   ],
@@ -216,6 +218,7 @@ async function analyzeScreenshot(page, screenshot) {
       sky: measure(w * 0.18, h * 0.04, w * 0.82, h * 0.28),
       horizon: measure(w * 0.12, h * 0.3, w * 0.88, h * 0.58),
       nearField: measure(w * 0.2, h * 0.66, w * 0.8, h * 0.94),
+      architecture: measure(w * 0.27, h * 0.08, w * 0.72, h * 0.62),
     };
   }, base64);
 }
@@ -351,6 +354,25 @@ function evaluateCanonicalAtmosphere(candidateResults) {
     const summerWarm = summerNight.pixels.horizon.warmBrightCount ?? 0;
     if (winterWarm < 12 || winterWarm < summerWarm + 8) {
       failures.push(`winter-vs-summer night LOTL warm-bright horizon pixel control failed: winter ${winterWarm}, summer ${summerWarm}`);
+    }
+
+    // Material-response invariant: the fixed Rotunda-close crop must show a
+    // broad architectural wash, not merely a few additional saturated bulb
+    // pixels. Warmth is mean red-minus-blue over the architecture region;
+    // luminance is relative because summer foliage/sky tone is not identical.
+    const winterClose = winterNight.inspectionCaptures?.find((capture) => capture.id === "rotunda-close");
+    const summerClose = summerNight.inspectionCaptures?.find((capture) => capture.id === "rotunda-close");
+    if (!winterClose || !summerClose) {
+      failures.push("missing winter/summer rotunda-close material-response comparison capture");
+    } else {
+      const winterArch = winterClose.pixels.architecture;
+      const summerArch = summerClose.pixels.architecture;
+      if (winterArch.warmth < summerArch.warmth + 0.01) {
+        failures.push(`winter-vs-summer rotunda-close architecture warmth control failed: winter ${winterArch.warmth}, summer ${summerArch.warmth}`);
+      }
+      if (winterArch.luminance < summerArch.luminance * 1.08) {
+        failures.push(`winter-vs-summer rotunda-close architecture luminance control failed: winter ${winterArch.luminance}, summer ${summerArch.luminance}`);
+      }
     }
   }
   for (const id of ["autumn-day-high", "winter-sunset-high", "winter-night-lotl-high"]) {

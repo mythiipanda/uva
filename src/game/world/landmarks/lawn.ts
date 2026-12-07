@@ -25,9 +25,13 @@ import {
   pushPrism,
 } from "./classical";
 
-const BRICK_PAVER = 0x965846;
-const HERRINGBONE_MORTAR = 0x3b2d28;
-const HERRINGBONE_BORDER = 0x7b483a;
+// CF-003 proves diagonal brick units and visible joints/wear, not exact paint
+// values. These restrained value shifts are authored material-response
+// calibration: keep the joint darker than the paver while preventing covered
+// shade from merging the whole bounded texture into one near-black red field.
+const BRICK_PAVER = 0x9f604c;
+const HERRINGBONE_MORTAR = 0x4a3931;
+const HERRINGBONE_BORDER = 0x83503f;
 const SHUTTER_GREEN = 0x26362f;
 const SHUTTER_SHADOW = 0x1d2924;
 

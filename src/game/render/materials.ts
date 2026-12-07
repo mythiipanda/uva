@@ -28,6 +28,7 @@ export const ATMOSPHERE_UNIFORMS = {
   goldenAmount: { value: 0 },
   warmLightAmount: { value: 0 },
   nightAmount: { value: 0 },
+  lotlWashAmount: { value: 0 },
 };
 
 
@@ -40,6 +41,24 @@ const FACADE_BRICK_ALBEDO = linearColorGlsl(BRICK);
 const FACADE_TRIM_ALBEDO = linearColorGlsl(TRIM_WHITE);
 const FACADE_STONE_ALBEDO = linearColorGlsl(CONCRETE);
 const FACADE_GLASS_ALBEDO = linearColorGlsl(GLASS);
+
+/**
+ * Calibration constants for the shared two-tone material response. The split is
+ * an authored design inference constrained by repo/photo observations, not a
+ * physical luminance measurement: CF-003 requires shaded herringbone/trim to
+ * remain legible under alternating sun/shadow, while the UVA Today LOTL header
+ * photograph shows a broad warm architectural wash rather than isolated dots.
+ */
+export const MATERIAL_RESPONSE_CALIBRATION = {
+  shadeIndirectBoost: 0.5,
+  shadeGoldenBoost: 0.05,
+  shadeFloor: 0.03,
+  shadeAlbedoSqrtMix: 0.32,
+  lotlWashStrength: 0.27,
+  lotlWashColorHex: 0xffad4d,
+} as const;
+
+const LOTL_WASH_COLOR = linearColorGlsl(MATERIAL_RESPONSE_CALIBRATION.lotlWashColorHex);
 
 const LAMBERT_OUTGOING = "vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;";
 const LAMBERT_PARS_INCLUDE = "#include <lights_lambert_pars_fragment>";
@@ -173,11 +192,61 @@ vec3 uvaDirectTint = mix(vec3(1.0), uvaSunTint, 0.18 + uvaGoldenAmount * 0.2);
 vec3 uvaDirect = reflectedLight.directDiffuse * uvaDirectTint * (1.02 + uvaGoldenAmount * 0.08);
 vec3 uvaIndirect = reflectedLight.indirectDiffuse * uvaIndirectTint;
 vec3 uvaAlbedo = max(diffuseColor.rgb, vec3(0.0));
+float uvaAlbedoLum = max(dot(uvaAlbedo, vec3(0.2126, 0.7152, 0.0722)), 0.045);
+
+// Hue-preserving shade fill: dark mineral, brick, turf, slate, and asphalt
+// keep their own albedo ratios while receiving a little more sky/ground fill.
+// The additive floor uses a square-root albedo mix so shadowed dark materials
+// stay legible without lifting already-bright white trim into a flat plastic
+// wash. It is suppressed at night, where the LOTL term below owns warmth.
+float uvaDirectInputLum = dot(reflectedLight.directDiffuse, vec3(0.2126, 0.7152, 0.0722));
+float uvaFullyShaded = 1.0 - smoothstep(0.012, 0.085, uvaDirectInputLum);
+float uvaRedEdgeResponse = uvaAlbedo.r - max(uvaAlbedo.g, uvaAlbedo.b);
+float uvaBlueEdgeResponse = uvaAlbedo.b - max(uvaAlbedo.r, uvaAlbedo.g);
+float uvaMaxResponse = max(uvaAlbedo.r, max(uvaAlbedo.g, uvaAlbedo.b));
+float uvaMinResponse = min(uvaAlbedo.r, min(uvaAlbedo.g, uvaAlbedo.b));
+float uvaChromaResponse = uvaMaxResponse - uvaMinResponse;
+float uvaGreenRatioResponse = uvaAlbedo.g / max(max(uvaAlbedo.r, uvaAlbedo.b), 0.0001) - 1.0;
+float uvaGroundFacingResponse = smoothstep(0.55, 0.86, uvaWorldNormal.y);
+float uvaBrickResponse = smoothstep(0.045, 0.11, uvaRedEdgeResponse) * (1.0 - smoothstep(0.22, 0.38, uvaChromaResponse));
+float uvaGrassResponse = smoothstep(0.04, 0.14, uvaGreenRatioResponse) * uvaGroundFacingResponse;
+float uvaSlateBlueResponse = smoothstep(0.006, 0.018, uvaBlueEdgeResponse) * (1.0 - smoothstep(0.035, 0.07, uvaChromaResponse));
+float uvaDarkValueResponse = smoothstep(0.025, 0.045, uvaAlbedoLum) * (1.0 - smoothstep(0.1, 0.16, uvaAlbedoLum));
+float uvaSlateResponse = uvaSlateBlueResponse * uvaDarkValueResponse;
+float uvaAsphaltResponse = uvaSlateBlueResponse * uvaDarkValueResponse * uvaGroundFacingResponse;
+float uvaMineralDarkResponse = (1.0 - smoothstep(0.045, 0.11, uvaChromaResponse)) * smoothstep(0.025, 0.05, uvaAlbedoLum) * (1.0 - smoothstep(0.18, 0.32, uvaAlbedoLum));
+float uvaShadeResponse = clamp(
+  uvaBrickResponse * 0.95 + uvaGrassResponse * 0.82 + uvaAsphaltResponse * 0.88 + uvaSlateResponse * 0.68 + uvaMineralDarkResponse * 0.42,
+  0.0,
+  1.0
+);
+float uvaShadeDaylight = 1.0 - uvaNightAmount * 0.82;
+float uvaDarkMaterialNeed = 1.0 - smoothstep(0.3, 0.62, uvaAlbedoLum);
+uvaIndirect *= 1.0 + uvaFullyShaded * uvaShadeResponse * (0.25 + uvaDarkMaterialNeed * 0.75) * (${glslFloat(MATERIAL_RESPONSE_CALIBRATION.shadeIndirectBoost)} + uvaGoldenAmount * ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.shadeGoldenBoost)}) * uvaShadeDaylight;
+vec3 uvaAlbedoLift = mix(uvaAlbedo, sqrt(uvaAlbedo), ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.shadeAlbedoSqrtMix)});
+uvaIndirect += uvaAlbedoLift * uvaIndirectTint * uvaFullyShaded * uvaDarkMaterialNeed * uvaShadeResponse * ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.shadeFloor)} * uvaShadeDaylight;
+
 float uvaIndirectLum = dot(uvaIndirect, vec3(0.2126, 0.7152, 0.0722));
 float uvaBounceMask = pow(clamp(1.0 - abs(uvaWorldNormal.y), 0.0, 1.0), 1.6);
 uvaIndirect += uvaAlbedo * uvaBounceTint * uvaIndirectLum * uvaBounceMask * (0.2 + uvaGoldenAmount * 0.22);
 vec3 uvaLit = uvaDirect + uvaIndirect;
-float uvaAlbedoLum = max(dot(uvaAlbedo, vec3(0.2126, 0.7152, 0.0722)), 0.045);
+
+// LOTL/event wash is deliberately an albedo-modulated indirect response in
+// this shared shader, not a parallel dynamic-light system. Brick carries the
+// strongest red response, warm white trim remains brighter but less saturated,
+// and ground/slate receive only a small spill so the night sky and Lawn retain
+// their dark event mood.
+float uvaVerticalResponse = 1.0 - smoothstep(0.35, 0.82, abs(uvaWorldNormal.y));
+float uvaTrimResponse = smoothstep(0.42, 0.66, uvaAlbedoLum) * (1.0 - smoothstep(0.14, 0.28, uvaChromaResponse));
+float uvaLotlMaterialResponse = clamp(
+  uvaBrickResponse * (0.5 + uvaVerticalResponse * 0.5) * 0.78 +
+    uvaTrimResponse * (0.45 + uvaVerticalResponse * 0.55) * 0.62 +
+    uvaSlateResponse * 0.22 + uvaGrassResponse * 0.08 + uvaAsphaltResponse * 0.12,
+  0.0,
+  1.0
+);
+uvaLit += uvaAlbedo * ${LOTL_WASH_COLOR} * uvaLotlWashAmount * uvaLotlMaterialResponse * ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.lotlWashStrength)};
+
 vec3 uvaAlbedoHue = uvaAlbedo / uvaAlbedoLum;
 float uvaLitLum = dot(uvaLit, vec3(0.2126, 0.7152, 0.0722));
 vec3 uvaHueLit = uvaAlbedoHue * uvaLitLum;
@@ -606,6 +675,7 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
     shader.uniforms.uvaGoldenAmount = ATMOSPHERE_UNIFORMS.goldenAmount;
     shader.uniforms.uvaWarmLightAmount = ATMOSPHERE_UNIFORMS.warmLightAmount;
     shader.uniforms.uvaNightAmount = ATMOSPHERE_UNIFORMS.nightAmount;
+    shader.uniforms.uvaLotlWashAmount = ATMOSPHERE_UNIFORMS.lotlWashAmount;
     shader.vertexShader = shader.vertexShader
       .replace("#define LAMBERT", "#define LAMBERT\nvarying vec3 vUvaWorldPosition;\nvarying vec3 vUvaWorldNormal;")
       .replace(
@@ -659,7 +729,8 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
         uniform float uvaSurfaceDetail;
         uniform float uvaGoldenAmount;
         uniform float uvaWarmLightAmount;
-        uniform float uvaNightAmount;`,
+        uniform float uvaNightAmount;
+        uniform float uvaLotlWashAmount;`,
       )
       .replace(LAMBERT_PARS_INCLUDE, TWO_TONE_LAMBERT_PARS)
       .replace(

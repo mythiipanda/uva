@@ -5,6 +5,7 @@ import { ATMOSPHERE_UNIFORMS } from "../render/materials";
 import { QUALITY_PROFILES, shadowNormalBias } from "../render/quality";
 import { nearestShadowLatticeIndex, projectOntoShadowBasis, shadowLatticeCellExited, snapDirectionalShadowFocus } from "../render/shadows";
 import { mulberry32 } from "./geo";
+import { lotlIllumination } from "./lotl-installation";
 import { solarPosition } from "./solar";
 import { perfAttribution } from "@/game/perf/attribution";
 
@@ -604,6 +605,10 @@ export class SkyRig {
     ATMOSPHERE_UNIFORMS.bounceTint.value.setHex(0xb98a5e).lerp(s.horizonSun, 0.24 + daylight * 0.12);
     ATMOSPHERE_UNIFORMS.goldenAmount.value = goldenAmount;
     ATMOSPHERE_UNIFORMS.warmLightAmount.value = Math.max(s.night, Math.pow(goldenAmount, 1.35) * 0.68);
+    // Reuse the installation's existing seasonal/night ramp rather than
+    // inventing a second event schedule. This scalar only carries the shared
+    // material wash; bulb/wire geometry remains owned by the LOTL installation.
+    ATMOSPHERE_UNIFORMS.lotlWashAmount.value = lotlIllumination(this.season, this.nightAmount);
     this.domeUniforms.warmth.value = goldenAmount;
     this.cloudUniforms.sunWarmth.value = goldenAmount;
     ATMOSPHERE_UNIFORMS.nightAmount.value = s.night;

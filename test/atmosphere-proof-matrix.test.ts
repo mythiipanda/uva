@@ -41,5 +41,8 @@ describe("canonical atmosphere proof matrix", () => {
     expect(script).toContain("delta.calls <= costBudget.calls");
     expect(script).toContain("delta.programs <= costBudget.programs");
     expect(script).toContain("delta.textures <= costBudget.textures");
+    expect(script).toContain("architecture: measure");
+    expect(script).toContain("winter-vs-summer rotunda-close architecture warmth control failed");
+    expect(script).toContain("winter-vs-summer rotunda-close architecture luminance control failed");
   });
 });
