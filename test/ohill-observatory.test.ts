@@ -160,14 +160,14 @@ describe("McCormick Observatory geometry", () => {
 
   it("emits evidence-classified dome, drum, slits, buttresses, arched windows, entrance, and restrained additions", () => {
     const { summary, built, materials } = buildObservatoryOnly();
-    expect(summary.triangles).toBeGreaterThan(500);
-    expect(summary.triangles).toBeLessThanOrEqual(1_200);
+    expect(summary.triangles).toBeGreaterThan(1_000);
+    expect(summary.triangles).toBeLessThanOrEqual(1_900);
     expect(summary.drumSegments).toBe(24);
-    expect(summary.domeTriangles).toBeGreaterThan(200);
+    expect(summary.domeTriangles).toBeGreaterThan(450);
     expect(summary.domeSlits).toBe(3);
-    expect(summary.buttresses).toBe(8);
-    expect(summary.drumWindows).toBe(5);
-    expect(summary.blindArches).toBe(3);
+    expect(summary.buttresses).toBe(16);
+    expect(summary.drumWindows).toBe(8);
+    expect(summary.blindArches).toBe(8);
     expect(summary.wingMasses).toBe(3);
     expect(summary.wingWindows).toBe(4);
     expect(summary.entranceArch).toBe(true);
@@ -223,7 +223,7 @@ describe("McCormick Observatory geometry", () => {
     expect(drumVertices).toBeGreaterThan(30);
     expect(upFacingDomeVertices).toBeGreaterThan(40);
     expect(falseCandidateVertices).toBe(0);
-    expect(summary.triangles).toBeLessThanOrEqual(1_200);
+    expect(summary.triangles).toBeLessThanOrEqual(1_900);
 
     built.group.traverse((object) => {
       if (object instanceof THREE.Mesh) object.geometry.dispose();

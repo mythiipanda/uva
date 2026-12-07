@@ -12,8 +12,8 @@ import {
   OHILL_FALSE_OBSERVATORY_CANDIDATE_ID,
 } from "./ohill-observatory-evidence";
 
-const METAL_DOME = 0xc0c7c4;
-const METAL_DOME_SHADE = 0x929c9a;
+const METAL_DOME = 0xd3d9d6;
+const METAL_DOME_SHADE = 0x9aa5a2;
 const SLIT_DARK = 0x20282d;
 const DOOR_DARK = 0x172224;
 
@@ -72,6 +72,7 @@ function pushBox(
   y1: number,
   hex: number,
   tint = 1,
+  includeNegativeFace = true,
 ): void {
   const [cr, cg, cb] = colorRGB(hex);
   const uxh = (frame.ux * width) / 2;
@@ -94,7 +95,7 @@ function pushBox(
     shade = 1,
   ) => pushQuad(sink, a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2], nx, ny, nz, cr * tint * shade, cg * tint * shade, cb * tint * shade);
   face(p(-1, 1, y0), p(1, 1, y0), p(1, 1, y1), p(-1, 1, y1), frame.nx, 0, frame.nz);
-  face(p(1, -1, y0), p(-1, -1, y0), p(-1, -1, y1), p(1, -1, y1), -frame.nx, 0, -frame.nz);
+  if (includeNegativeFace) face(p(1, -1, y0), p(-1, -1, y0), p(-1, -1, y1), p(1, -1, y1), -frame.nx, 0, -frame.nz);
   face(p(1, 1, y0), p(1, -1, y0), p(1, -1, y1), p(1, 1, y1), frame.ux, 0, frame.uz, 0.92);
   face(p(-1, -1, y0), p(-1, 1, y0), p(-1, 1, y1), p(-1, -1, y1), -frame.ux, 0, -frame.uz, 0.92);
   face(p(-1, -1, y1), p(1, -1, y1), p(1, 1, y1), p(-1, 1, y1), 0, 1, 0, 1.03);
@@ -144,6 +145,65 @@ function pushArchFan(
     const z1 = z + frame.uz * Math.cos(t1) * radius;
     pushTri(sink, x, springY, z, x0, springY + Math.sin(t0) * radius, z0, x1, springY + Math.sin(t1) * radius, z1, frame.nx, 0, frame.nz, r * tint, g * tint, b * tint);
   }
+}
+
+function pushArchRing(
+  sink: GeometrySink,
+  cx: number,
+  cz: number,
+  frame: Frame,
+  springY: number,
+  innerRadius: number,
+  outerRadius: number,
+  outward: number,
+  hex: number,
+  tint = 1,
+  steps = 4,
+): void {
+  const [r, g, b] = colorRGB(hex);
+  const x = cx + frame.nx * outward;
+  const z = cz + frame.nz * outward;
+  const point = (theta: number, radius: number): [number, number, number] => [
+    x + frame.ux * Math.cos(theta) * radius,
+    springY + Math.sin(theta) * radius,
+    z + frame.uz * Math.cos(theta) * radius,
+  ];
+  for (let i = 0; i < steps; i += 1) {
+    const t0 = Math.PI * (i / steps);
+    const t1 = Math.PI * ((i + 1) / steps);
+    const inner0 = point(t0, innerRadius);
+    const inner1 = point(t1, innerRadius);
+    const outer0 = point(t0, outerRadius);
+    const outer1 = point(t1, outerRadius);
+    pushQuad(sink, inner0[0], inner0[1], inner0[2], inner1[0], inner1[1], inner1[2], outer1[0], outer1[1], outer1[2], outer0[0], outer0[1], outer0[2], frame.nx, 0, frame.nz, r * tint, g * tint, b * tint);
+  }
+}
+
+function pushOffsetVerticalPanel(
+  sink: GeometrySink,
+  cx: number,
+  cz: number,
+  frame: Frame,
+  tangentOffset: number,
+  width: number,
+  y0: number,
+  y1: number,
+  outward: number,
+  hex: number,
+  tint = 1,
+): void {
+  pushVerticalPanel(
+    sink,
+    cx + frame.ux * tangentOffset,
+    cz + frame.uz * tangentOffset,
+    frame,
+    width,
+    y0,
+    y1,
+    outward,
+    hex,
+    tint,
+  );
 }
 
 function pushCylinderBand(
@@ -230,6 +290,40 @@ function pushDome(sink: GeometrySink, cx: number, cz: number, springY: number): 
       }
     }
   }
+
+  // Reference photographs show a fabricated metal skin: narrow radial panel
+  // seams and horizontal courses, not a smooth balloon. The raised strips are
+  // deliberately restrained so they read as seams at walking distance rather
+  // than ribs or invented ornament.
+  const panelSeam = colorRGB(METAL_DOME_SHADE);
+  const radialSeamWidth = (0.36 * Math.PI) / 180;
+  for (let seam = 0; seam < SEGMENTS; seam += 1) {
+    const azimuth = (seam / SEGMENTS) * Math.PI * 2;
+    for (let band = 0; band < elevations.length - 2; band += 1) {
+      const e0 = elevations[band]!;
+      const e1 = elevations[band + 1]!;
+      const a0 = azimuth - radialSeamWidth / 2;
+      const a1 = azimuth + radialSeamWidth / 2;
+      const p00 = point(a0, e0, -0.018);
+      const p01 = point(a1, e0, -0.018);
+      const p11 = point(a1, e1, -0.018);
+      const p10 = point(a0, e1, -0.018);
+      pushQuad(sink, p00[0], p00[1], p00[2], p01[0], p01[1], p01[2], p11[0], p11[1], p11[2], p10[0], p10[1], p10[2], Math.cos(azimuth) * 0.55, 0.72, Math.sin(azimuth) * 0.55, panelSeam[0] * 1.04, panelSeam[1] * 1.04, panelSeam[2] * 1.04);
+    }
+  }
+  const courseHalfWidth = (0.3 * Math.PI) / 180;
+  for (const courseDegrees of [33, 55]) {
+    const course = (courseDegrees * Math.PI) / 180;
+    for (let i = 0; i < SEGMENTS; i += 1) {
+      const a0 = (i / SEGMENTS) * Math.PI * 2;
+      const a1 = ((i + 1) / SEGMENTS) * Math.PI * 2;
+      const p00 = point(a0, course - courseHalfWidth, -0.021);
+      const p01 = point(a1, course - courseHalfWidth, -0.021);
+      const p11 = point(a1, course + courseHalfWidth, -0.021);
+      const p10 = point(a0, course + courseHalfWidth, -0.021);
+      pushQuad(sink, p00[0], p00[1], p00[2], p01[0], p01[1], p01[2], p11[0], p11[1], p11[2], p10[0], p10[1], p10[2], Math.cos((a0 + a1) / 2) * 0.55, 0.72, Math.sin((a0 + a1) / 2) * 0.55, panelSeam[0] * 0.98, panelSeam[1] * 0.98, panelSeam[2] * 0.98);
+    }
+  }
   return sink.triangleCount - start;
 }
 
@@ -237,22 +331,67 @@ function pushArchedWindow(solid: GeometrySink, glazing: GeometrySink, cx: number
   const frame = radialFrame(angle);
   const px = cx + Math.cos(angle) * (DRUM_RADIUS + 0.035);
   const pz = cz + Math.sin(angle) * (DRUM_RADIUS + 0.035);
-  const y0 = base + 1.18;
-  const spring = base + 3.22;
-  pushVerticalPanel(solid, px, pz, frame, 1.18, y0 - 0.12, spring + 0.48, 0.012, TRIM_WHITE, 0.94);
-  pushVerticalPanel(glazing, px, pz, frame, 0.76, y0, spring, 0.045, GLASS, 0.8);
-  pushArchFan(glazing, px, pz, frame, spring, 0.38, 0.048, GLASS, 0.8);
-  pushVerticalPanel(solid, px, pz, frame, 0.07, y0 + 0.05, spring + 0.28, 0.074, TRIM_WHITE, 1.02);
+  const y0 = base + 1.12;
+  const spring = base + 3.16;
+
+  // Recess first, then a projected brick arch ring and separate sash pieces.
+  // This keeps the Romanesque opening readable as masonry construction rather
+  // than a white sticker on the cylindrical drum.
+  pushVerticalPanel(solid, px, pz, frame, 0.94, y0, spring, 0.014, DOOR_DARK, 0.72);
+  pushArchFan(solid, px, pz, frame, spring, 0.47, 0.014, DOOR_DARK, 0.72);
+  pushArchRing(solid, px, pz, frame, spring, 0.47, 0.68, 0.052, BRICK, 1.04);
+  pushVerticalPanel(glazing, px, pz, frame, 0.72, y0 + 0.08, spring - 0.02, 0.04, GLASS, 0.78);
+  pushArchFan(glazing, px, pz, frame, spring - 0.02, 0.36, 0.041, GLASS, 0.78);
+  pushVerticalPanel(solid, px, pz, frame, 0.055, y0 + 0.06, spring + 0.27, 0.067, TRIM_WHITE, 1.0);
+  pushVerticalPanel(solid, px, pz, frame, 0.7, base + 2.05, base + 2.12, 0.067, TRIM_WHITE, 1.0);
+  pushVerticalPanel(solid, px, pz, frame, 1.08, y0 - 0.17, y0 - 0.03, 0.058, STONE, 0.96);
 }
 
 function pushBlindArch(solid: GeometrySink, cx: number, cz: number, angle: number, base: number): void {
   const frame = radialFrame(angle);
   const px = cx + Math.cos(angle) * (DRUM_RADIUS + 0.025);
   const pz = cz + Math.sin(angle) * (DRUM_RADIUS + 0.025);
-  const y0 = base + 1.28;
-  const spring = base + 3.18;
-  pushVerticalPanel(solid, px, pz, frame, 1.04, y0, spring, 0.018, BRICK_DARK, 0.88);
-  pushArchFan(solid, px, pz, frame, spring, 0.52, 0.018, BRICK_DARK, 0.88);
+  const y0 = base + 1.14;
+  const spring = base + 3.16;
+  pushVerticalPanel(solid, px, pz, frame, 0.94, y0, spring, 0.014, BRICK_DARK, 0.82);
+  pushArchFan(solid, px, pz, frame, spring, 0.47, 0.014, BRICK_DARK, 0.82);
+  pushArchRing(solid, px, pz, frame, spring, 0.47, 0.68, 0.046, BRICK, 1.02);
+  pushVerticalPanel(solid, px, pz, frame, 1.08, y0 - 0.17, y0 - 0.03, 0.052, STONE, 0.94);
+}
+
+function pushSteppedButtress(solid: GeometrySink, cx: number, cz: number, angle: number, base: number): void {
+  const frame = radialFrame(angle);
+  const pierOffset = DRUM_RADIUS + 0.02 + 0.24;
+  const bx = cx + Math.cos(angle) * pierOffset;
+  const bz = cz + Math.sin(angle) * pierOffset;
+  pushBox(solid, bx, bz, frame, 0.74, 0.48, base + 0.08, base + 3.9, BRICK, 0.95, false);
+
+  // The nomination and exterior photographs show stone-trimmed stepped cheek
+  // blocks. Each lower course projects farther down the slope of the pier;
+  // shallow rectangular slabs are the deliberate low-poly representation of
+  // those weathered stone caps.
+  const steps = [
+    { y0: 0.02, y1: 0.42, width: 1.08, depth: 1.12, tint: 0.9 },
+    { y0: 0.98, y1: 1.15, width: 1.0, depth: 0.92, tint: 0.94 },
+    { y0: 1.76, y1: 1.92, width: 0.9, depth: 0.74, tint: 0.97 },
+    { y0: 3.68, y1: 3.96, width: 0.86, depth: 0.64, tint: 1.0 },
+  ] as const;
+  for (const step of steps) {
+    const offset = DRUM_RADIUS + 0.02 + step.depth / 2;
+    pushBox(
+      solid,
+      cx + Math.cos(angle) * offset,
+      cz + Math.sin(angle) * offset,
+      frame,
+      step.width,
+      step.depth,
+      base + step.y0,
+      base + step.y1,
+      STONE,
+      step.tint,
+      false,
+    );
+  }
 }
 
 function pushRectangularMass(solid: GeometrySink, minX: number, maxX: number, minZ: number, maxZ: number, y0: number, y1: number): void {
@@ -273,11 +412,19 @@ function pushEntrance(solid: GeometrySink, glazing: GeometrySink, base: number):
   const frame: Frame = { ux: 0, uz: 1, nx: 1, nz: 0 };
   const cx = -1657.77;
   const cz = 297.9;
-  pushVerticalPanel(solid, cx, cz, frame, 2.05, base + 0.34, base + 3.1, 0.045, TRIM_WHITE, 1.0);
-  pushArchFan(solid, cx, cz, frame, base + 3.1, 1.02, 0.045, TRIM_WHITE, 1.0);
-  pushVerticalPanel(glazing, cx, cz, frame, 1.34, base + 0.42, base + 2.88, 0.08, DOOR_DARK, 0.72);
-  pushArchFan(glazing, cx, cz, frame, base + 2.88, 0.67, 0.082, DOOR_DARK, 0.72);
-  pushBox(solid, cx + 0.72, cz, frame, 2.5, 1.35, base - 0.02, base + 0.28, STONE, 0.9);
+  const spring = base + 3.08;
+
+  // The wing entrance has a pale stone surround around a dark arched door.
+  // Model the surround as jambs plus a ring instead of filling the whole arch
+  // with white, preserving the door recess visible in the reference view.
+  pushVerticalPanel(solid, cx, cz, frame, 1.38, base + 0.42, base + 2.88, 0.034, DOOR_DARK, 0.72);
+  pushArchFan(solid, cx, cz, frame, base + 2.88, 0.69, 0.034, DOOR_DARK, 0.72);
+  pushOffsetVerticalPanel(solid, cx, cz, frame, -0.9, 0.24, base + 0.34, spring, 0.064, TRIM_WHITE, 1.0);
+  pushOffsetVerticalPanel(solid, cx, cz, frame, 0.9, 0.24, base + 0.34, spring, 0.064, TRIM_WHITE, 1.0);
+  pushArchRing(solid, cx, cz, frame, base + 2.88, 0.69, 1.03, 0.064, TRIM_WHITE, 1.0, 5);
+  pushVerticalPanel(glazing, cx, cz, frame, 0.055, base + 0.52, base + 2.74, 0.071, 0x2b3c40, 0.8);
+  pushBox(solid, cx + 0.55, cz, frame, 2.08, 1.02, base + 0.1, base + 0.28, STONE, 0.94);
+  pushBox(solid, cx + 0.78, cz, frame, 2.42, 1.44, base - 0.02, base + 0.12, STONE, 0.88);
 }
 
 /**
@@ -364,26 +511,29 @@ export function pushOHillObservatory(chunks: ChunkBuilder, terrain: TerrainSampl
   pushCylinderBand(solid, cx, cz, DRUM_RADIUS + 0.16, base + 0.02, base + 0.34, STONE, SEGMENTS, 0.9);
   pushCylinderBand(solid, cx, cz, DRUM_RADIUS + 0.18, base + 4.66, base + 5.02, STONE, SEGMENTS, 0.92);
 
-  for (let i = 0; i < 8; i += 1) {
-    const angle = ((22.5 + i * 45) * Math.PI) / 180;
-    const bx = cx + Math.cos(angle) * (DRUM_RADIUS + 0.22);
-    const bz = cz + Math.sin(angle) * (DRUM_RADIUS + 0.22);
-    const frame = radialFrame(angle);
-    pushBox(solid, bx, bz, frame, 0.68, 0.58, base + 0.08, base + 3.92, BRICK, 0.94);
-    pushBox(solid, bx, bz, frame, 0.86, 0.68, base + 3.78, base + 4.04, STONE, 0.94);
+  for (let i = 0; i < 16; i += 1) {
+    const angle = ((11.25 + i * 22.5) * Math.PI) / 180;
+    pushSteppedButtress(solid, cx, cz, angle, base);
     buttresses += 1;
   }
 
-  for (const degrees of [0, 45, 90, 135, 180]) {
+  // Eight measured double-hung dome-room windows alternate with blind round
+  // arches at twice that angular frequency. Occluded rear bays are still
+  // emitted so the drum does not collapse into a facade that only works from
+  // the proof side.
+  for (let i = 0; i < 8; i += 1) {
+    const degrees = i * 45;
     pushArchedWindow(solid, glazing, cx, cz, (degrees * Math.PI) / 180, base);
     drumWindows += 1;
   }
-  for (const degrees of [225, 270, 315]) {
+  for (let i = 0; i < 8; i += 1) {
+    const degrees = 22.5 + i * 45;
     pushBlindArch(solid, cx, cz, (degrees * Math.PI) / 180, base);
     blindArches += 1;
   }
 
   const domeTriangles = pushDome(solid, cx, cz, base + DRUM_TOP);
+  pushCylinderBand(solid, cx, cz, DOME_RADIUS - 0.04, base + DRUM_TOP - 0.16, base + DRUM_TOP + 0.13, METAL_DOME_SHADE, SEGMENTS, 0.74);
   pushCylinderBand(solid, cx, cz, 0.28, base + DRUM_TOP + DOME_RISE - 0.02, base + DRUM_TOP + DOME_RISE + 0.5, METAL_DOME_SHADE, 8, 0.95);
 
   pushEntrance(solid, glazing, base);
