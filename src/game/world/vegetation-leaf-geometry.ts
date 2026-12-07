@@ -4,8 +4,8 @@ import { mulberry32 } from "./geo";
 export type CanopyGeometryDetail = "high" | "medium";
 
 export const CANOPY_CARD_COUNTS: Record<CanopyGeometryDetail, number> = {
-  high: 36,
-  medium: 20,
+  high: 45,
+  medium: 28,
 };
 
 export const CANOPY_STRUCTURAL_CARD_RATIO = 0.22;
@@ -45,7 +45,7 @@ const SILHOUETTE_SHAPES = {
     verticalRadius: 0.32,
     centerYRatio: 0.48,
     horizontalAspect: 0.88,
-    cardWidthRatio: 0.45,
+    cardWidthRatio: 0.36,
     verticalCardAlignment: 0.68,
     cardHeightRatio: 1.0,
     lobeAmplitude: 0.13,
@@ -54,7 +54,7 @@ const SILHOUETTE_SHAPES = {
     verticalRadius: 0.43,
     centerYRatio: 0.52,
     horizontalAspect: 0.86,
-    cardWidthRatio: 0.445,
+    cardWidthRatio: 0.36,
     verticalCardAlignment: 0.58,
     cardHeightRatio: 1.03,
     lobeAmplitude: 0.1,
@@ -63,7 +63,7 @@ const SILHOUETTE_SHAPES = {
     verticalRadius: 0.5,
     centerYRatio: 0.56,
     horizontalAspect: 0.7,
-    cardWidthRatio: 0.38,
+    cardWidthRatio: 0.32,
     verticalCardAlignment: 0.38,
     cardHeightRatio: 1.02,
     lobeAmplitude: 0.075,
@@ -127,43 +127,41 @@ function makeCardSpec(options: LeafCanopyGeometryOptions, rng: () => number, car
   const rx = options.referenceCrownRadiusMeters;
   const rz = options.referenceCrownRadiusMeters * shape.horizontalAspect;
   const ry = crownDepth * shape.verticalRadius;
-  // Five explicit layers keep the crown readable as a volume rather than a
-  // ring of unrelated cards: three shell tiers carry the silhouette while two
-  // inner/underside tiers bridge those shells back to the scaffold. Because
-  // card indices stride through the layers before advancing azimuth slots,
-  // every layer remains evenly distributed around the trunk.
-  const bandCount = 5;
-  const band = cardIndex % bandCount;
-  const slot = Math.floor(cardIndex / bandCount);
-  const slots = Math.ceil(options.cardCount / bandCount);
-  const angle = (slot / slots) * Math.PI * 2 + band * 0.13 + (rng() - 0.5) * 0.24;
+  // Small clustered surface lobes replace the earlier sparse ring of oversized
+  // paddles. Cards are assigned to persistent azimuthal lobes first and
+  // vertical layers second, so neighboring cards overlap into cauliflower-like
+  // masses instead of spreading evenly into isolated sheets. There is no
+  // monolithic inner solid: inner connector cards and overlapping shell lobes
+  // supply continuous occlusion, so every visible silhouette edge is leaf-card
+  // mass rather than a rectangular or barrel-shaped core.
+  const clusterCount = options.cardCount >= 36 ? 9 : 7;
+  const cluster = cardIndex % clusterCount;
+  const layer = Math.floor(cardIndex / clusterCount);
+  const layers = Math.ceil(options.cardCount / clusterCount);
+  const layerT = (layer + 0.5) / layers;
+  const clusterNoise = rng();
   const heightNoise = rng();
   const shellNoise = rng();
-  const heightT = band === 0
-    ? 0.72 + heightNoise * 0.21
-    : band === 1
-      ? 0.52 + heightNoise * 0.26
-      : band === 2
-        ? 0.28 + heightNoise * 0.3
-        : band === 3
-          ? 0.34 + heightNoise * 0.44
-          : 0.14 + heightNoise * 0.28;
-  const shell = band === 0
-    ? 0.7 + shellNoise * 0.2
-    : band === 1
-      ? 0.74 + shellNoise * 0.2
-      : band === 2
-        ? 0.66 + shellNoise * 0.26
-        : band === 3
-          ? 0.18 + shellNoise * 0.37
-          : 0.34 + shellNoise * 0.34;
-  const interior = band === 3 ? 0.9 : band === 4 ? 0.58 : band === 2 ? 0.32 : band === 1 ? 0.18 : 0.08;
   const phase = seedPhase(options.seed);
+  const baseAngle = (cluster / clusterCount) * Math.PI * 2 + phase * 0.07 + (cluster % 2) * 0.055;
+  const angle = baseAngle + (layer - (layers - 1) * 0.5) * 0.045 + (clusterNoise - 0.5) * 0.16;
+  const heightT = clamp(0.88 - layerT * 0.72 + (heightNoise - 0.5) * 0.075, 0.13, 0.92);
+  let shell = 0.79 + shellNoise * 0.15 + (cluster % 2 === 0 ? 0.025 : -0.025);
+  if (heightT < 0.3) shell = 0.62 + shellNoise * 0.18;
+  else if (heightT > 0.76) shell = 0.58 + shellNoise * 0.2;
+  if (layer % 3 === 2) shell -= 0.18 + clusterNoise * 0.1;
+  shell = clamp(shell, 0.38, 0.96);
+  const band = layer % 5;
+  const interior = shell < 0.58 ? 0.62 : heightT < 0.3 ? 0.34 : heightT > 0.76 ? 0.18 : 0.1;
   const y = crownBaseY + crownDepth * heightT;
   const verticalNormalized = clamp((y - centerY) / Math.max(0.001, ry), -0.95, 0.95);
   const envelope = Math.sqrt(Math.max(0.08, 1 - verticalNormalized * verticalNormalized));
   const lobe = crownLobe(angle, heightT, phase, shape.lobeAmplitude);
-  const lateral = envelope * shell * lobe;
+  // Real open-grown crowns are not centered ellipsoids. A small directional
+  // mass bias keeps the maximum measured radius exact while the opposite side
+  // recedes, producing the asymmetric silhouette expected at walking distance.
+  const directionalMass = 1 + Math.cos(angle - phase * 0.73) * 0.075;
+  const lateral = envelope * shell * lobe * directionalMass;
   const center = {
     x: Math.cos(angle) * rx * lateral,
     y,
@@ -179,19 +177,19 @@ function makeCardSpec(options: LeafCanopyGeometryOptions, rng: () => number, car
   const random = randomUnitVector(rng);
   const rimT = clamp((radial - 0.3) / 0.52, 0, 1);
   const rimWeight = rimT * rimT * (3 - 2 * rimT);
-  const orientationRandomness = 0.2 + (1 - rimWeight) * 0.24 + interior * 0.14;
+  const orientationRandomness = 0.13 + (1 - rimWeight) * 0.17 + interior * 0.13;
   const radialPlaneNormal = normalize3({
     x: crownNormal.x * 1.08 + random.x * orientationRandomness,
     y: crownNormal.y * shape.verticalCardAlignment + random.y * orientationRandomness * 0.72,
     z: crownNormal.z * 1.08 + random.z * orientationRandomness,
   });
-  const jitterMagnitude = 0.06 + rimWeight * (0.24 + 0.18 * Math.abs(random.x * 0.6 + random.z * 0.4));
+  const jitterMagnitude = 0.045 + rimWeight * (0.19 + 0.14 * Math.abs(random.x * 0.6 + random.z * 0.4)) + interior * 0.03;
   const azimuthJitter = (random.y >= 0 ? 1 : -1) * jitterMagnitude;
   const planeNormal = normalize3(rotateY(radialPlaneNormal, azimuthJitter), radialPlaneNormal);
   const reference = Math.abs(planeNormal.y) < 0.86 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
   const flatU = normalize3(cross3(planeNormal, reference), { x: 1, y: 0, z: 0 });
   const flatV = normalize3(cross3(planeNormal, flatU), { x: 0, y: 0, z: 1 });
-  const roll = random.z * (0.06 + rimWeight * 0.15);
+  const roll = random.z * (0.04 + rimWeight * 0.1 + interior * 0.04);
   const rollCos = Math.cos(roll);
   const rollSin = Math.sin(roll);
   const u = normalize3({
@@ -204,7 +202,7 @@ function makeCardSpec(options: LeafCanopyGeometryOptions, rng: () => number, car
     y: flatV.y * rollCos - flatU.y * rollSin,
     z: flatV.z * rollCos - flatU.z * rollSin,
   }, flatV);
-  const tierWidthScale = options.cardCount <= 20 ? 0.84 : 1;
+  const tierWidthScale = options.cardCount <= 28 ? 0.88 : 1;
   const width = options.referenceCrownRadiusMeters * shape.cardWidthRatio * tierWidthScale * (0.92 + rng() * 0.18);
   const height = width * shape.cardHeightRatio * (0.86 + rng() * 0.16);
   const seed = rng();
@@ -238,37 +236,52 @@ function rotateY(point: Vec3Tuple, yaw: number): Vec3Tuple {
 /** Builds a non-indexed crown from small clustered leaf-card impostors.
  * Positions are canonical reference meters: measured tree instances continue
  * to scale this geometry exactly as the prior solid canopy did. Cards are
- * stratified through the crown volume, with interior connector cards marked
- * as persistent structure, then folded and given crown-volume normals so no
- * single card has to carry the silhouette. The established triangle budget is
- * pairs those impostors with a small interior crown core. The core is not the
- * silhouette or a substitute for measured dimensions; it is a dark continuous
- * inner volume that prevents sky-through holes while the layered cards carry
- * the scalloped surface, foliage granularity, wind, and LOD thinning. */
+ * stratified through the crown volume, then folded and given crown-volume
+ * normals so no single card has to carry the silhouette. The established
+ * triangle budget is spent entirely on overlapping leaf lobes: interior
+ * connector cards supply close-range continuous occlusion while shell cards
+ * carry the scalloped surface, foliage granularity, wind, and persistent LOD
+ * structure. No rectangular or barrel-shaped solid
+ * is allowed to become the visible crown silhouette. */
 export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions): THREE.BufferGeometry {
   const rng = mulberry32(options.seed);
   const cards: CardSpec[] = [];
   for (let i = 0; i < options.cardCount; i += 1) cards.push(makeCardSpec(options, rng, i));
   const structuralCount = Math.max(3, Math.floor(cards.length * CANOPY_STRUCTURAL_CARD_RATIO));
-  // Reserve a small, evenly spaced set of outer-volume cards as persistent
-  // structure. Scanning from evenly spaced stratified positions avoids letting
-  // random size/importance cluster all persistent cards into one side or tier.
-  for (let k = 0; k < structuralCount; k += 1) {
-    const start = Math.floor((k * cards.length) / structuralCount);
-    const end = Math.max(start + 1, Math.floor(((k + 1) * cards.length) / structuralCount));
-    let selected = start;
-    let selectedScore = -Infinity;
-    for (let index = start; index < Math.min(end, cards.length); index += 1) {
-      const card = cards[index]!;
-      const preferredBand = k % 3 === 0 ? 1 : k % 3 === 1 ? 0 : 2;
-      const score = (card.band === preferredBand ? 1 : 0) + card.radial * 0.1;
-      if (score > selectedScore) {
-        selected = index;
-        selectedScore = score;
-      }
-    }
-    cards[selected]!.structural = true;
+  // Reserve persistent structure across the same azimuthal lobes that carry
+  // the close silhouette. First pick the outermost card in each lobe, then fill
+  // any remaining structural slots by radial importance. This keeps distance
+  // thinning from collapsing into one side of the crown, a failure mode of the
+  // older index-window selection once cards became lobe-clustered.
+  const clusterCount = cards.length >= 36 ? 9 : 7;
+  const byCluster = new Map<number, number[]>();
+  cards.forEach((card, index) => {
+    const cluster = index % clusterCount;
+    const list = byCluster.get(cluster) ?? [];
+    list.push(index);
+    byCluster.set(cluster, list);
+  });
+  const selected = new Set<number>();
+  let clusterOrdinal = 0;
+  for (const indexes of byCluster.values()) {
+    const vertical = indexes.slice().sort((a, b) => cards[a]!.center.y - cards[b]!.center.y || cards[a]!.seed - cards[b]!.seed);
+    // Rotate lower/middle/upper picks through the lobes. Persistent structure
+    // therefore keeps the crown's height and azimuth coherent during LOD
+    // thinning instead of surviving only as a ring of mid-shell cards.
+    const heightPick = clusterOrdinal % 3 === 0 ? 0.18 : clusterOrdinal % 3 === 1 ? 0.5 : 0.82;
+    const picked = vertical[Math.round(heightPick * (vertical.length - 1))]!;
+    if (selected.size < structuralCount) selected.add(picked);
+    clusterOrdinal += 1;
   }
+  const remainder = cards
+    .map((card, index) => ({ card, index }))
+    .filter((entry) => !selected.has(entry.index))
+    .sort((a, b) => b.card.radial - a.card.radial || a.card.seed - b.card.seed);
+  for (const entry of remainder) {
+    if (selected.size >= structuralCount) break;
+    selected.add(entry.index);
+  }
+  for (const index of selected) cards[index]!.structural = true;
   cards.sort((a, b) => Number(b.structural) - Number(a.structural) || b.importance - a.importance || a.seed - b.seed);
 
   const positions: number[] = [];
@@ -280,6 +293,16 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
   const leafNormals: number[] = [];
   const crownBaseY = options.referenceHeightMeters * options.crownBaseRatio;
   const crownDepth = options.referenceHeightMeters - crownBaseY;
+  const shapeForNormals = SILHOUETTE_SHAPES[options.silhouette];
+  const crownCenterY = crownBaseY + crownDepth * shapeForNormals.centerYRatio;
+  const crownRadiusX = Math.max(0.0001, options.referenceCrownRadiusMeters);
+  const crownRadiusZ = Math.max(0.0001, options.referenceCrownRadiusMeters * shapeForNormals.horizontalAspect);
+  const crownRadiusY = Math.max(0.0001, crownDepth * shapeForNormals.verticalRadius);
+  const crownSurfaceNormalAt = (point: Vec3Tuple): Vec3Tuple => normalize3({
+    x: point.x / (crownRadiusX * crownRadiusX),
+    y: (point.y - crownCenterY) / (crownRadiusY * crownRadiusY) + 0.055,
+    z: point.z / (crownRadiusZ * crownRadiusZ),
+  });
   const rankDenominator = Math.max(1, cards.length - 1);
 
   cards.forEach((card, cardIndex) => {
@@ -287,7 +310,7 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
     const rank = structural ? 0 : 0.08 + (cardIndex / rankDenominator) * 0.92;
     const leafSeed = structural ? -0.62 - card.seed * 0.3 : card.seed;
     const foldNormal = normalize3(cross3(card.u, card.v), card.crownNormal);
-    const foldDepth = card.halfWidth * (0.24 + card.seed * 0.09 + card.radial * 0.1) * (card.seed < 0.5 ? -1 : 1);
+    const foldDepth = card.halfWidth * (0.18 + card.seed * 0.055 + card.radial * 0.065) * (card.seed < 0.5 ? -1 : 1);
     const cornerPoint = (uSign: number, vSign: number) => addScaled(
       addScaled(addScaled(card.center, card.u, uSign * card.halfWidth), card.v, vSign * card.halfHeight),
       foldNormal,
@@ -301,12 +324,18 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
     ];
     const order = [0, 1, 2, 0, 2, 3];
     const heightT = clamp((card.center.y - crownBaseY) / Math.max(0.001, crownDepth), 0, 1);
-    const cardTone = clamp(0.68 + heightT * 0.19 + card.radial * 0.05 + (card.seed - 0.5) * 0.08, 0.58, 0.96);
+    const cardTone = clamp(0.67 + heightT * 0.22 + card.radial * 0.04 + (card.seed - 0.5) * 0.14, 0.56, 1);
     const warm = (card.seed - 0.5) * 0.018;
     for (const cornerIndex of order) {
       const corner = corners[cornerIndex]!;
       pushVec(positions, corner.point);
-      pushVec(normals, card.crownNormal);
+      // Shade each corner from the crown-volume surface rather than assigning
+      // one constant normal to the whole card. A constant normal is what made
+      // every large folded quad read as a separate piece of construction
+      // paper; the ellipsoid-normal field lets neighboring overlapping cards
+      // merge into one continuously lit leafy mass while alpha geometry supplies
+      // the granular edge.
+      pushVec(normals, crownSurfaceNormalAt(corner.point));
       const vertexTone = clamp(cardTone + (corner.v - 0.45) * 0.09 + (corner.u - 0.5) * 0.018, 0.49, 1);
       colors.push(
         clamp(vertexTone * (0.96 + warm), 0.45, 1),
@@ -324,55 +353,6 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
       pushVec(leafNormals, foldNormal);
     }
   });
-
-  // Interior crown core: a compact four-sided, vertically lobed volume inside
-  // the leaf-card shell. It is deliberately marked with aLeaf.x < -1.5 so the
-  // persistent-card and close-range dissolve rules never punch holes through
-  // it. Because these triangles live in the same geometry and instanced mesh,
-  // continuity costs no additional draw call or material/program.
-  const shape = SILHOUETTE_SHAPES[options.silhouette];
-  const coreSegments = 4;
-  const coreCenterY = crownBaseY + crownDepth * shape.centerYRatio;
-  const coreTop = { x: 0, y: crownBaseY + crownDepth * 0.9, z: 0 };
-  const coreBottom = { x: 0, y: crownBaseY + crownDepth * 0.1, z: 0 };
-  const coreRing: Vec3Tuple[] = [];
-  const corePhase = seedPhase(options.seed ^ 0x60e1eaf);
-  for (let segment = 0; segment < coreSegments; segment += 1) {
-    const angle = (segment / coreSegments) * Math.PI * 2;
-    const lobe = crownLobe(angle, shape.centerYRatio, corePhase, shape.lobeAmplitude * 0.58);
-    coreRing.push({
-      x: Math.cos(angle) * options.referenceCrownRadiusMeters * 0.68 * lobe,
-      y: coreCenterY + Math.sin(angle * 2 + corePhase) * crownDepth * 0.025,
-      z: Math.sin(angle) * options.referenceCrownRadiusMeters * shape.horizontalAspect * 0.68 * lobe,
-    });
-  }
-  const pushCoreVertex = (point: Vec3Tuple, tone: number) => {
-    const coreNormal = normalize3({
-      x: point.x / Math.max(0.0001, options.referenceCrownRadiusMeters * options.referenceCrownRadiusMeters),
-      y: (point.y - coreCenterY) / Math.max(0.0001, crownDepth * crownDepth * shape.verticalRadius * shape.verticalRadius) + 0.04,
-      z: point.z / Math.max(0.0001, options.referenceCrownRadiusMeters * options.referenceCrownRadiusMeters),
-    });
-    pushVec(positions, point);
-    pushVec(normals, coreNormal);
-    colors.push(tone * 0.96, tone, tone * 0.9);
-    uvs.push(0.5, 0.53);
-    leafMeta.push(-2.5, 0, 0, 0);
-    leafCenters.push(point.x, point.y, point.z, 0);
-    pushVec(leafNormals, coreNormal);
-  };
-  const pushCoreTriangle = (a: Vec3Tuple, b: Vec3Tuple, c: Vec3Tuple) => {
-    const yTone = (a.y + b.y + c.y) / 3;
-    const heightT = clamp((yTone - crownBaseY) / Math.max(0.001, crownDepth), 0, 1);
-    const tone = clamp(0.58 + heightT * 0.18, 0.56, 0.78);
-    pushCoreVertex(a, tone);
-    pushCoreVertex(b, tone);
-    pushCoreVertex(c, tone);
-  };
-  for (let segment = 0; segment < coreSegments; segment += 1) {
-    const next = (segment + 1) % coreSegments;
-    pushCoreTriangle(coreTop, coreRing[segment]!, coreRing[next]!);
-    pushCoreTriangle(coreBottom, coreRing[next]!, coreRing[segment]!);
-  }
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));

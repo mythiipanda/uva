@@ -111,16 +111,16 @@ Rejection reasons, counting each reason at most once per candidate:
 
 The generated module contains only the 24 reviewed unmatched candidates. Runtime integration synthesizes temporary tree points only when the comparison parameter is enabled; it never mutates `public/data/world.json`, OSM tree positions, the existing 126 OSM-matched measured records, clear-zone masks, collision, teleport destinations, terrain, landmarks, hardscape, or broad scatter vegetation. Rendering reuses the existing trunk/canopy archetypes, per-cell instancing, color variation, quality scaling, and detailed/far LOD path.
 
-The cohort spans 6 512 m tree cells: 4 already contain OSM trees and 2 are newly populated. Each newly populated cell allocates six tree meshes (one trunk batch, one branch-scaffold batch, three detailed canopy archetype batches, and one far canopy batch), so the exact loaded mesh/scene-object delta is **+12**; visible object delta is viewpoint-dependent and bounded by 0..+12. At high quality in the detailed band, the exact analytical visible addition is 24 × (16 trunk + 30 branch scaffold + 80 detailed canopy) = **3,024 triangles**. The persistent loaded LOD allocation adds 24 × (16 + 30 + 80 + 12 far canopy) = **3,312 triangles**. Detailed and far canopy LODs are never visible for the same tree at the same time.
+The cohort spans 6 512 m tree cells: 4 already contain OSM trees and 2 are newly populated. Each newly populated cell allocates six tree meshes (one trunk batch, one branch-scaffold batch, three detailed canopy archetype batches, and one far canopy batch), so the exact loaded mesh/scene-object delta is **+12**; visible object delta is viewpoint-dependent and bounded by 0..+12. At high quality in the detailed band, the exact analytical visible addition is 24 × (16 trunk + 18 branch scaffold + 90 detailed canopy) = **2,976 triangles**. The persistent loaded LOD allocation adds 24 × (16 + 18 + 90 + 12 far canopy) = **3,264 triangles**. Detailed and far canopy LODs are never visible for the same tree at the same time.
 
 The focused vitest harness recomputes vegetation-only off/on scene graphs, asserts the same loaded triangle and object deltas analytically, and emits these deterministic visible deltas at high quality after view/quality stabilization. Visible totals are viewpoint-dependent because adding trees can change cell LOD/visibility bands for nearby pre-existing vegetation; they are exact harness outputs, not scene-wide budgets.
 
 | Area ID | Viewpoint x, z (m) | Visible object delta | Visible mesh-object delta | Visible triangle delta |
 |---|---:|---:|---:|---:|
-| `central-grounds-southeast-fringe` | 380, 255 | +3 | +3 | +2,214 |
-| `northeast-woodland-edge` | 80, -825 | +8 | +8 | +1,158 |
-| `east-residential-green-edge` | 820, 520 | +5 | +5 | +2,940 |
-| `fifeville-carter-harrison-corridor` | 245, 765 | +4 | +4 | +3,966 |
+| `central-grounds-southeast-fringe` | 380, 255 | +3 | +3 | +2,180 |
+| `northeast-woodland-edge` | 80, -825 | +8 | +8 | +1,140 |
+| `east-residential-green-edge` | 820, 520 | +5 | +5 | +2,892 |
+| `fifeville-carter-harrison-corridor` | 245, 765 | +4 | +4 | +3,900 |
 
 No browser, dev server, production build, or deployment is required for that harness.
 

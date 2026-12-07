@@ -12,8 +12,8 @@ export const MEASURED_CANOPY_PILOT_GENERATOR = "uva-measured-canopy-pilot/1.1.0"
 export const MEASURED_CANOPY_PILOT_QUERY_PARAM = "measuredCanopyPilot";
 export const MEASURED_CANOPY_PILOT_MIN_SELECTED = 10;
 export const MEASURED_CANOPY_PILOT_MAX_SELECTED = 25;
-export const MEASURED_CANOPY_VISIBLE_TRIANGLES_PER_TREE = 126;
-export const MEASURED_CANOPY_LOADED_TRIANGLES_PER_TREE = 138;
+export const MEASURED_CANOPY_VISIBLE_TRIANGLES_PER_TREE = 124;
+export const MEASURED_CANOPY_LOADED_TRIANGLES_PER_TREE = 136;
 export const MEASURED_CANOPY_MESH_OBJECTS_PER_NEW_CELL = 6;
 export const MEASURED_CANOPY_TREE_CELL_SIZE_METERS = 512;
 
@@ -56,10 +56,10 @@ export type MeasuredCanopyPilotArea = (typeof MEASURED_CANOPY_PILOT_AREAS)[numbe
 export type MeasuredCanopyPilotAreaId = MeasuredCanopyPilotArea["id"];
 
 export const MEASURED_CANOPY_PILOT_COST_HARNESS = [
-  { areaId: "central-grounds-southeast-fringe", x: 380, z: 255, visibleObjects: 3, visibleMeshObjects: 3, visibleTriangles: 2214 },
-  { areaId: "northeast-woodland-edge", x: 80, z: -825, visibleObjects: 8, visibleMeshObjects: 8, visibleTriangles: 1158 },
-  { areaId: "east-residential-green-edge", x: 820, z: 520, visibleObjects: 5, visibleMeshObjects: 5, visibleTriangles: 2940 },
-  { areaId: "fifeville-carter-harrison-corridor", x: 245, z: 765, visibleObjects: 4, visibleMeshObjects: 4, visibleTriangles: 3966 },
+  { areaId: "central-grounds-southeast-fringe", x: 380, z: 255, visibleObjects: 3, visibleMeshObjects: 3, visibleTriangles: 2180 },
+  { areaId: "northeast-woodland-edge", x: 80, z: -825, visibleObjects: 8, visibleMeshObjects: 8, visibleTriangles: 1140 },
+  { areaId: "east-residential-green-edge", x: 820, z: 520, visibleObjects: 5, visibleMeshObjects: 5, visibleTriangles: 2892 },
+  { areaId: "fifeville-carter-harrison-corridor", x: 245, z: 765, visibleObjects: 4, visibleMeshObjects: 4, visibleTriangles: 3900 },
 ] as const;
 
 export const MEASURED_CANOPY_PILOT_GATES = {

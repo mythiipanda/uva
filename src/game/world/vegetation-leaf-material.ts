@@ -64,6 +64,32 @@ export function syncLeafCanopyShadowView(camera: THREE.Camera): void {
   LEAF_CANOPY_UNIFORMS.viewPosition.value.setFromMatrixPosition(camera.matrixWorld);
 }
 
+const LEAF_MAP_FRAGMENT = /* glsl */ `
+#ifdef USE_MAP
+  vec4 uvaMacroLeaf = texture2D( map, vMapUv );
+  // aLeafCenter.w is the world-scale card radius after instance scaling. Use
+  // it to repeat the procedural cluster detail at an approximately constant
+  // walking-scale leaf size instead of stretching one cluster across a 3–5 m
+  // measured-crown card.
+  float uvaLeafTileCount = clamp( floor( vUvaLeafCenter.w * 1.35 + 0.5 ), 1.0, 3.0 );
+  vec2 uvaLeafDetailUv = fract( vMapUv * uvaLeafTileCount + vec2( abs( vUvaLeaf.x ) * 0.373, abs( vUvaLeaf.x ) * 0.191 ) );
+  vec4 uvaDetailLeaf = texture2D( map, uvaLeafDetailUv );
+  float uvaCardEdge = max( abs( vMapUv.x - 0.5 ), abs( vMapUv.y - 0.5 ) ) * 2.0;
+  float uvaEdgeFeather = smoothstep( 0.48, 0.92, uvaCardEdge );
+  float uvaDetailCut = smoothstep( 0.34, 0.82, uvaDetailLeaf.a );
+  // Keep the macro backing continuous in the middle, then let repeated leaf
+  // shapes erode only the card rim. This replaces the hard rectangular/elliptic
+  // construction-paper edge with scalloped low-poly foliage while preserving
+  // the continuous inner mass.
+  float uvaDetailAlphaWeight = 0.48 + uvaEdgeFeather * 0.5;
+  float uvaLeafAlpha = uvaMacroLeaf.a * mix( 1.0, uvaDetailCut, uvaDetailAlphaWeight );
+  float uvaMacroLum = max( dot( uvaMacroLeaf.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.04 );
+  float uvaDetailLum = dot( uvaDetailLeaf.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
+  vec3 uvaLeafRgb = uvaMacroLeaf.rgb * mix( vec3( 1.0 ), vec3( clamp( uvaDetailLum / uvaMacroLum, 0.58, 1.42 ) ), 0.72 );
+  diffuseColor *= vec4( uvaLeafRgb, uvaLeafAlpha );
+#endif
+`;
+
 const LEAF_FRAGMENT_LOD = /* glsl */ `
 {
   float uvaLeafDistance = length(vUvaWorldPosition - cameraPosition);
@@ -76,17 +102,23 @@ const LEAF_FRAGMENT_LOD = /* glsl */ `
   if (vUvaLeaf.x >= 0.0 && uvaLodRank > uvaLodDensity + uvaLodDither) discard;
   float uvaLeafCenterDistance = max(0.0, length(vUvaLeafCenter.xyz - cameraPosition) - vUvaLeafCenter.w);
   float uvaCloseFade = smoothstep(uvaLeafCloseStart, uvaLeafCloseEnd, uvaLeafCenterDistance);
-  if (vUvaLeaf.x > -1.5 && uvaCloseFade < 0.999) {
+  // Close-range and grazing-angle removal now modulate alpha before the
+  // alpha-test/alpha-to-coverage step. Regular cards dissolve feather-soft
+  // instead of popping out as rectangular holes; negative-seeded structural
+  // cards remain continuous; the crown has no monolithic interior core.
+  if (vUvaLeaf.x >= 0.0 && uvaCloseFade < 0.999) {
     float uvaCloseCard = fract(abs(vUvaLeaf.x) * 19.19 + 0.271);
-    if (uvaCloseCard > uvaCloseFade) discard;
+    float uvaCloseAlpha = smoothstep(uvaCloseCard - 0.08, uvaCloseCard + 0.08, uvaCloseFade);
+    diffuseColor.a *= uvaCloseAlpha;
   }
-  if (vUvaLeaf.z > 0.46) {
+  if (vUvaLeaf.x >= 0.0 && vUvaLeaf.z > 0.46) {
     float uvaLeafFacing = abs(dot(normalize(vUvaLeafNormal), normalize(vViewPosition)));
     float uvaOuterLeaf = smoothstep(0.46, 0.72, vUvaLeaf.z);
-    float uvaEdgeVisibility = mix(1.0, smoothstep(0.09, 0.24, uvaLeafFacing), uvaOuterLeaf);
+    float uvaEdgeVisibility = mix(1.0, smoothstep(0.05, 0.18, uvaLeafFacing), uvaOuterLeaf);
     if (uvaEdgeVisibility < 0.999) {
       float uvaEdgeCard = fract(abs(vUvaLeaf.x) * 13.73 + 0.419);
-      if (uvaEdgeCard > uvaEdgeVisibility) discard;
+      float uvaEdgeAlpha = smoothstep(uvaEdgeCard - 0.08, uvaEdgeCard + 0.08, uvaEdgeVisibility);
+      diffuseColor.a *= uvaEdgeAlpha;
     }
   }
 }
@@ -220,8 +252,10 @@ export function applyLeafCanopyMaterial(material: THREE.MeshLambertMaterial): vo
       uniform float uvaLeafCloseStart;
       uniform float uvaLeafCloseEnd;`,
     );
+    shader.fragmentShader = shader.fragmentShader.replace("#include <map_fragment>", LEAF_MAP_FRAGMENT);
     if (shader.fragmentShader.includes("#include <alphatest_fragment>")) {
-      shader.fragmentShader = shader.fragmentShader.replace("#include <alphatest_fragment>", `#include <alphatest_fragment>${LEAF_FRAGMENT_LOD}`);
+      shader.fragmentShader = shader.fragmentShader.replace("#include <alphatest_fragment>", `${LEAF_FRAGMENT_LOD}
+      #include <alphatest_fragment>`);
     } else {
       shader.fragmentShader = shader.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>${LEAF_FRAGMENT_LOD}`);
     }
@@ -236,13 +270,13 @@ vec3 uvaCanopyHueLight = uvaCanopyAlbedoHue * uvaCanopyLightLum;
 // Lambert's warm sun and cool sky are still allowed to modulate value, but a
 // substantial hue-preserving component stops shaded summer foliage from
 // collapsing to brown and keeps autumn russet/gold separation legible.
-vec3 uvaCanopyLit = mix(uvaStylized, uvaCanopyHueLight, 0.48);
+vec3 uvaCanopyLit = mix(uvaStylized, uvaCanopyHueLight, 0.58);
 float uvaCanopyUpFill = clamp(normalize(vUvaWorldNormal).y * 0.5 + 0.5, 0.0, 1.0);
-uvaCanopyLit += uvaCanopyAlbedo * (0.018 + uvaCanopyUpFill * 0.018) * (1.0 - uvaNightAmount * 0.55);
+uvaCanopyLit += uvaCanopyAlbedo * (0.032 + uvaCanopyUpFill * 0.032) * (1.0 - uvaNightAmount * 0.55);
 vec3 outgoingLight = uvaCanopyLit + totalEmissiveRadiance;`,
     );
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-leaf-canopy-instanced-v4`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-leaf-canopy-instanced-v5`;
 }
 
 const LEAF_DEPTH_FRAGMENT_CONSISTENCY = /* glsl */ `
@@ -254,18 +288,20 @@ const LEAF_DEPTH_FRAGMENT_CONSISTENCY = /* glsl */ `
   if (vUvaLeaf.x >= 0.0 && uvaLodRank > uvaLodDensity + uvaLodDither) discard;
   float uvaLeafCenterDistance = max(0.0, length(vUvaLeafCenter.xyz - uvaLeafViewPosition) - vUvaLeafCenter.w);
   float uvaCloseFade = smoothstep(uvaLeafCloseStart, uvaLeafCloseEnd, uvaLeafCenterDistance);
-  if (vUvaLeaf.x > -1.5 && uvaCloseFade < 0.999) {
+  if (vUvaLeaf.x >= 0.0 && uvaCloseFade < 0.999) {
     float uvaCloseCard = fract(abs(vUvaLeaf.x) * 19.19 + 0.271);
-    if (uvaCloseCard > uvaCloseFade) discard;
+    float uvaCloseAlpha = smoothstep(uvaCloseCard - 0.08, uvaCloseCard + 0.08, uvaCloseFade);
+    diffuseColor.a *= uvaCloseAlpha;
   }
-  if (vUvaLeaf.z > 0.46) {
+  if (vUvaLeaf.x >= 0.0 && vUvaLeaf.z > 0.46) {
     vec3 uvaLeafViewDirection = normalize(uvaLeafViewPosition - vUvaLeafCenter.xyz);
     float uvaLeafFacing = abs(dot(normalize(vUvaLeafNormal), uvaLeafViewDirection));
     float uvaOuterLeaf = smoothstep(0.46, 0.72, vUvaLeaf.z);
-    float uvaEdgeVisibility = mix(1.0, smoothstep(0.09, 0.24, uvaLeafFacing), uvaOuterLeaf);
+    float uvaEdgeVisibility = mix(1.0, smoothstep(0.05, 0.18, uvaLeafFacing), uvaOuterLeaf);
     if (uvaEdgeVisibility < 0.999) {
       float uvaEdgeCard = fract(abs(vUvaLeaf.x) * 13.73 + 0.419);
-      if (uvaEdgeCard > uvaEdgeVisibility) discard;
+      float uvaEdgeAlpha = smoothstep(uvaEdgeCard - 0.08, uvaEdgeCard + 0.08, uvaEdgeVisibility);
+      diffuseColor.a *= uvaEdgeAlpha;
     }
   }
 }
@@ -316,8 +352,10 @@ export function createLeafCanopyDepthMaterial(map: THREE.Texture, alphaTest: num
         uniform float uvaLeafCloseEnd;
         uniform vec3 uvaLeafViewPosition;`,
       )
-      .replace("#include <alphatest_fragment>", `#include <alphatest_fragment>${LEAF_DEPTH_FRAGMENT_CONSISTENCY}`);
+      .replace("#include <map_fragment>", LEAF_MAP_FRAGMENT)
+      .replace("#include <alphatest_fragment>", `${LEAF_DEPTH_FRAGMENT_CONSISTENCY}
+      #include <alphatest_fragment>`);
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-leaf-canopy-depth-v2`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-leaf-canopy-depth-v3`;
   return material;
 }

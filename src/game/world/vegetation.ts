@@ -369,10 +369,13 @@ function buildBranchScaffoldGeometry(): THREE.BufferGeometry {
   // canonical scaffold is scaled as a proportion of that radius below rather
   // than stopping halfway out and leaving outer foliage visually detached.
   const pieces = [
+    // Three legible primary limbs are enough at walking distance once the
+    // crown is continuous. Removing the two outer diagonal sticks funds most
+    // of the additional close-range leaf lobes while still reducing total
+    // vegetation triangles; keeping the survivors thin prevents bare spokes
+    // from reading through the leaf mass.
     cylinderBetween(0, 1.9, 0, 1.22, 3.56, -0.48, 0.038, 0.011),
     cylinderBetween(0, 2.02, 0, -1.22, 3.5, 0.5, 0.038, 0.011),
-    cylinderBetween(0.02, 2.18, 0, 0.66, 3.32, 1.08, 0.033, 0.01),
-    cylinderBetween(-0.02, 2.3, 0, -0.64, 3.36, -1.08, 0.033, 0.01),
     cylinderBetween(0, 2.41, 0, 0.12, 4.35, 0.08, 0.03, 0.01),
   ];
   const merged = mergeStaticGeometries(pieces);
@@ -653,7 +656,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
     const canopyMaterial = new THREE.MeshLambertMaterial({
       vertexColors: true,
       map: leafClusterTexture,
-      alphaTest: 0.32,
+      alphaTest: 0.24,
       // Do not add a constant warm emissive floor: at UVA's measured crown
       // sizes that floor dominates the dark green/russet albedo and turns
       // shaded leaf masses brown. Canopy-specific indirect fill is supplied by
@@ -662,6 +665,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
       emissiveIntensity: 0,
       side: THREE.DoubleSide,
     });
+    canopyMaterial.alphaToCoverage = true;
     const farCanopyMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
     applyStylizedLighting(trunkMaterial);
     applyTrunkCloseFadeMaterial(trunkMaterial);

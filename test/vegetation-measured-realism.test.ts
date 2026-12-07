@@ -149,7 +149,7 @@ describe("measured vegetation realism", () => {
     expect(trunks.length).toBe(far.length);
     expect(detailed.length).toBe(far.length * 3);
     expect(detailed.reduce((sum, mesh) => sum + mesh.count, 0)).toBe(trunks.reduce((sum, mesh) => sum + mesh.count, 0));
-    expect(triangleCount(detailed[0]!)).toBe(80);
+    expect(triangleCount(detailed[0]!)).toBe(90);
     expect(triangleCount(far[0]!)).toBe(12);
     expect(triangleCount(trunks[0]!)).toBe(16);
 
@@ -177,7 +177,7 @@ describe("measured vegetation realism", () => {
     }
     expect(measurements.get("spreading")!.ratio).toBeGreaterThan(measurements.get("upright")!.ratio * 1.8);
     expect(measurements.get("rounded")!.ratio).toBeGreaterThan(measurements.get("upright")!.ratio * 1.25);
-    for (const measurement of measurements.values()) expect(measurement.triangles).toBe(80);
+    for (const measurement of measurements.values()) expect(measurement.triangles).toBe(90);
   });
 
   it("preserves crown dimensions across the detailed-to-far LOD handoff", () => {
