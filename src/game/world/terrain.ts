@@ -462,6 +462,12 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   const terrain = sampler ?? createTerrainSampler(world.terrain);
   const terrainConformance = createTerrainConformance(terrain);
   const measuredPathConformance = createTerrainConformance(terrain, { maximumLiftDeviation: 0.012 });
+  // Outer-grid hardscape still needs positive terrain contact (no poke-through
+  // shards at JPJ or along peripheral corridors), but unlike the measured central
+  // corridors its edge bands may sit closer to the ground plane: an 8 mm clearance
+  // floor keeps surfaces visibly above terrain while roughly halving refinement
+  // cost on rolling 10 m-cell terrain compared with the central 18 mm standard.
+  const outerHardscapeConformance = createTerrainConformance(terrain, { minimumClearance: 0.008, minimumTolerance: 0.02 });
 
   buildBaseGround(world, group, materials, terrain);
   const innerGrid = terrain.terrain?.inner;
@@ -569,6 +575,29 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   };
   const measuredHardscapeLine = (line: WorldLine): boolean =>
     measuredCellCutoff > 0 && line.points.some((point) => terrain.cellSizeAt(point[0], point[1]) <= measuredCellCutoff);
+  // Cost-bounded contact correctness: hardscape near the measured terrain grid
+  // (the walkable campus fabric, including the JPJ/Fry's Spring approach south of
+  // the grid edge) receives conforming surface refinement. Far-flung exurban
+  // network fragments keep cheaper centerline-densified ribbons, where remaining
+  // error is small because outer USGS relief is gentle away from the core hills.
+  // When no high-resolution grid exists at all, correctness wins by default.
+  const MEASURED_CONTACT_MARGIN = 320;
+  const measuredContactBounds = detailBounds
+    ? {
+        minX: detailBounds.minX - MEASURED_CONTACT_MARGIN,
+        minZ: detailBounds.minZ - MEASURED_CONTACT_MARGIN,
+        maxX: detailBounds.maxX + MEASURED_CONTACT_MARGIN,
+        maxZ: detailBounds.maxZ + MEASURED_CONTACT_MARGIN,
+      }
+    : undefined;
+  const pointInMeasuredContact = (x: number, z: number): boolean =>
+    measuredContactBounds === undefined ||
+    (x >= measuredContactBounds.minX && x <= measuredContactBounds.maxX && z >= measuredContactBounds.minZ && z <= measuredContactBounds.maxZ);
+  const measuredContactLine = (line: WorldLine): boolean => line.points.some((point) => pointInMeasuredContact(point[0], point[1]));
+  const measuredContactArea = (area: WorldArea): boolean => {
+    const [cx, cz] = polygonCentroid(area.outline);
+    return pointInMeasuredContact(cx, cz);
+  };
   const campusRouteContinuityEnabled = options.campusRouteContinuity !== false;
   const campusRouteLine = (line: WorldLine): boolean => campusRouteContinuityEnabled && lineInCampusRouteContinuityCorridor(line);
   const campusRouteArea = (area: WorldArea): boolean => campusRouteContinuityEnabled && ringInCampusRouteContinuityBounds(area.outline);
@@ -605,7 +634,15 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
         areaTint(area, designedLawn ? lawnPanels : null, outline, holes, groundDetail),
         designedLawn ? 3.8 : capDetailSize(area.kind),
         designedLawn ? 9 : 7,
-        (area.kind === "plaza" ? measuredArea : (area.kind === "parking" || area.kind === "construction") && centralArea) ? terrainConformance : undefined,
+        area.kind === "plaza"
+          ? centralArea || measuredArea
+            ? terrainConformance
+            : measuredContactArea(area)
+              ? outerHardscapeConformance
+              : undefined
+          : (area.kind === "parking" || area.kind === "construction") && centralArea
+            ? terrainConformance
+            : undefined,
       );
     }
     if (area.kind === "water") {
@@ -615,9 +652,9 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
       const perimeter = measuredArea
         ? [...outline, outline[0]!].map((point) => [point[0], point[1]] as [number, number])
         : densifyPolyline([...outline, outline[0]!], terrain);
-      pushClosedPerimeterBandTo(perimeter, 0.24, y + 0.018, PATH_EDGE, solidSink, (hashString(area.id) % 457) + 1, 1, measuredArea ? terrainConformance : undefined);
+      pushClosedPerimeterBandTo(perimeter, 0.24, y + 0.018, PATH_EDGE, solidSink, (hashString(area.id) % 457) + 1, 1, measuredArea || centralArea ? terrainConformance : measuredContactArea(area) ? outerHardscapeConformance : undefined);
       if (options.plazaPaving !== false && (centralArea || campusRouteArea(area)) && ringArea(outline) >= 24) {
-        pushPlazaPavingJointsTo(outline, holes ?? [], y + PLAZA_PAVING_JOINT_LIFT, solidSink, measuredArea || centralArea ? terrainConformance : undefined);
+        pushPlazaPavingJointsTo(outline, holes ?? [], y + PLAZA_PAVING_JOINT_LIFT, solidSink, measuredArea || centralArea ? terrainConformance : measuredContactArea(area) ? outerHardscapeConformance : undefined);
       }
     }
   }
@@ -673,15 +710,15 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
           pushFlatRibbonTo(edgePoints, line.width + 0.92, SURFACE_Y.roadShoulder, ROAD_EDGE, solidSink, tintSeed + 7, 0.9, terrainConformance);
         }
       } else if (curb && constructedEdge) {
-        pushFlatRibbonTo(points, line.width + 0.56, SURFACE_Y.roadBed, CONCRETE, solidSink, tintSeed + 11);
+        pushFlatRibbonTo(points, line.width + 0.56, SURFACE_Y.roadBed, CONCRETE, solidSink, tintSeed + 11, 1, measuredContactLine(line) ? outerHardscapeConformance : undefined);
       }
       if (detailedRouteEdge && usesConstructedRoadSurface(line)) {
         pushRoadSurfaceConstructionTo(points, line.width, line.circulation?.surface, SURFACE_Y.road, roadSurfaceColor(line), solidSink, tintSeed, terrainConformance);
       } else {
-        pushFlatRibbonTo(points, line.width, SURFACE_Y.road, roadSurfaceColor(line), solidSink, tintSeed, 1, centralEdge ? terrainConformance : undefined);
+        pushFlatRibbonTo(points, line.width, SURFACE_Y.road, roadSurfaceColor(line), solidSink, tintSeed, 1, usesConstructedRoadSurface(line) ? (centralEdge || measuredLine ? terrainConformance : measuredContactLine(line) ? outerHardscapeConformance : undefined) : centralEdge ? terrainConformance : undefined);
       }
       if (named && line.width >= 8) {
-        pushDashedRibbonTo(points, 0.14, SURFACE_Y.roadPaint, ROAD_MARKING, solidSink, 3, 9, 0, 2.2, detailedRouteEdge ? terrainConformance : undefined);
+        pushDashedRibbonTo(points, 0.14, SURFACE_Y.roadPaint, ROAD_MARKING, solidSink, 3, 9, 0, 2.2, usesConstructedRoadSurface(line) ? (detailedRouteEdge || measuredLine ? terrainConformance : measuredContactLine(line) ? outerHardscapeConformance : undefined) : detailedRouteEdge ? terrainConformance : undefined);
       }
       continue;
     }
@@ -691,7 +728,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     const centralLawn = axis && isCentralLawnPath(line, axis);
     if (line.circulation?.feature === "crossing") {
       for (const run of runs) {
-        pushPedestrianCrossingTo(run, line.width, line.circulation.surface, detailedRouteEdge, solidSink, tintSeed, detailedRouteEdge ? terrainConformance : undefined);
+        pushPedestrianCrossingTo(run, line.width, line.circulation.surface, detailedRouteEdge, solidSink, tintSeed, detailedRouteEdge ? terrainConformance : measuredContactLine(line) ? outerHardscapeConformance : undefined);
       }
       continue;
     }
@@ -700,7 +737,13 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     const constructedPath = usesConstructedPathEdge(line);
     const jointSpec = detailedRouteEdge ? pathSurfaceJointSpec(line) : null;
     const bedWidth = line.width + (centralLawn ? 0.3 : 0.34);
-    const edgeConformance = measuredLine ? (flushConcreteFootway ? measuredPathConformance : terrainConformance) : undefined;
+    const edgeConformance = measuredLine
+      ? flushConcreteFootway
+        ? measuredPathConformance
+        : terrainConformance
+      : usesConstructedPathEdge(line) && measuredContactLine(line)
+        ? outerHardscapeConformance
+        : undefined;
     if (centralEdge && !constructedPath) {
       for (const run of edgeRuns) {
         const innerHalfWidth = line.width >= 1.8 ? bedWidth / 2 : line.width / 2;
@@ -713,7 +756,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
         if (measuredLine) {
           pushFlatRibbonSideBandsTo(run, line.width / 2, bedWidth / 2, SURFACE_Y.pathBed, edgeColor, solidSink, tintSeed + 17, 1, edgeConformance);
         } else {
-          pushFlatRibbonTo(run, bedWidth, SURFACE_Y.pathBed, edgeColor, solidSink, tintSeed + 17);
+          pushFlatRibbonTo(run, bedWidth, SURFACE_Y.pathBed, edgeColor, solidSink, tintSeed + 17, 1, edgeConformance);
         }
       }
       pushFlatRibbonTo(run, line.width, SURFACE_Y.path, surfaceColor, solidSink, tintSeed, 1, edgeConformance);
@@ -748,15 +791,15 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
         pushFlatRibbonTo(edgePoints, line.width + 0.92, SURFACE_Y.roadShoulder, ROAD_EDGE, solidSink, tintSeed + 7, 0.9, terrainConformance);
       }
     } else if (curb && constructedEdge) {
-      pushFlatRibbonTo(points, line.width + 0.56, SURFACE_Y.roadBed, CONCRETE, solidSink, tintSeed + 11);
+      pushFlatRibbonTo(points, line.width + 0.56, SURFACE_Y.roadBed, CONCRETE, solidSink, tintSeed + 11, 1, measuredContactLine(line) ? outerHardscapeConformance : undefined);
     }
     if (detailedRouteEdge && usesConstructedRoadSurface(line)) {
       pushRoadSurfaceConstructionTo(points, line.width, line.circulation?.surface, SURFACE_Y.road, roadSurfaceColor(line), solidSink, tintSeed, terrainConformance);
     } else {
-      pushFlatRibbonTo(points, line.width, SURFACE_Y.road, roadSurfaceColor(line), solidSink, tintSeed, 1, centralEdge ? terrainConformance : undefined);
+      pushFlatRibbonTo(points, line.width, SURFACE_Y.road, roadSurfaceColor(line), solidSink, tintSeed, 1, usesConstructedRoadSurface(line) ? (centralEdge || measuredLine ? terrainConformance : measuredContactLine(line) ? outerHardscapeConformance : undefined) : centralEdge ? terrainConformance : undefined);
     }
     if (named && line.width >= 8) {
-      pushDashedRibbonTo(points, 0.14, SURFACE_Y.roadPaint, ROAD_MARKING, solidSink, 3, 9, 0, 2.2, detailedRouteEdge ? terrainConformance : undefined);
+      pushDashedRibbonTo(points, 0.14, SURFACE_Y.roadPaint, ROAD_MARKING, solidSink, 3, 9, 0, 2.2, usesConstructedRoadSurface(line) ? (detailedRouteEdge || measuredLine ? terrainConformance : measuredContactLine(line) ? outerHardscapeConformance : undefined) : detailedRouteEdge ? terrainConformance : undefined);
     }
   };
 

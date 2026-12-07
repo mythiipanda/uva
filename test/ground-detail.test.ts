@@ -77,6 +77,21 @@ describe("systemic ground detail", () => {
     expect(detail.stats.estimatedBytes).toBeLessThan(4096);
   });
 
+  it("keeps mowing stripe amplitude inside the measured-visibility band", () => {
+    const { areas, lines, points } = syntheticTurfFixture();
+    const detail = createGroundDetailLookup(areas, lines, points);
+    // Real mowing stripes are plainly visible in orthophotography and at walking
+    // angles; the pre-fix amplitude (<=3.6% luminance) was imperceptible, which is
+    // the flat-green read. The band must be strong enough to read yet bounded
+    // below arcade contrast.
+    const samples = Array.from({ length: 121 }, (_, index) => detail.sampleTurf(40, 2 + index * 0.25).mowing);
+    const peak = Math.max(...samples);
+    const trough = Math.min(...samples);
+    expect(peak).toBeGreaterThan(0.035);
+    expect(peak - trough).toBeGreaterThan(0.07);
+    expect(peak - trough).toBeLessThan(0.16);
+  });
+
   it("composes wear as restrained color ratios rather than geometry or material state", () => {
     const { areas, lines, points } = syntheticTurfFixture();
     const detail = createGroundDetailLookup(areas, lines, points);

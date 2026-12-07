@@ -293,7 +293,7 @@ function createTurfRegion(area: WorldArea): TurfRegion | null {
     axis,
     bandWidth: 4.8 + widthNoise * 1.7,
     bandPhase: ((seed >>> 5) % 101) / 101,
-    bandStrength: 0.024 + ((seed >>> 11) % 13) / 12 * 0.012,
+    bandStrength: 0.046 + ((seed >>> 11) % 13) / 12 * 0.02,
     seed,
   };
 }
@@ -338,9 +338,13 @@ export function composeTurfDetailTint(
   options: TurfDetailComposeOptions = {},
 ): readonly [number, number, number] {
   const mowing = options.mowing === false ? 1 : 1 + sample.mowing;
+  // Mowed-away passes read slightly warmer as well as brighter: the cut blades
+  // lying toward the sun return more long-wave light, so the blue channel
+  // responds less than red/green. Keeps the striping luminance-led but not grey.
+  const mowingBlue = options.mowing === false ? 1 : 1 + sample.mowing * 0.68;
   let red = baseRGB[0] * sample.fine[0] * mowing;
   let green = baseRGB[1] * sample.fine[1] * mowing;
-  let blue = baseRGB[2] * sample.fine[2] * mowing;
+  let blue = baseRGB[2] * sample.fine[2] * mowingBlue;
 
   if (options.edge !== false && sample.edge > 0) {
     const amount = Math.min(0.26, sample.edge * 0.24);

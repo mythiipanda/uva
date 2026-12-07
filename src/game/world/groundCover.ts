@@ -167,8 +167,8 @@ function writeInstanceColors(mesh: THREE.InstancedMesh, entries: readonly CoverE
       const wear = clamp01(entry.wear);
       const edge = clamp01(entry.edge);
       if (wear > 0) scratchColor.lerp(turfWornColor, Math.min(0.16, wear * 0.14));
-      const tonalCompression = (1 + entry.mowing * 0.008) * (1 - edge * 0.008) * (1 - wear * 0.015);
-      scratchColor.multiplyScalar(Math.max(0.97, tonalCompression));
+      const tonalCompression = (1 + entry.mowing * 0.042) * (1 - edge * 0.008) * (1 - wear * 0.015);
+      scratchColor.multiplyScalar(Math.max(0.9, tonalCompression));
     }
     mesh.setColorAt(i, scratchColor);
   }
