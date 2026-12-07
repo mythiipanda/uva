@@ -73,7 +73,7 @@ describe("circulation-core bounded colonnade herringbone", () => {
     expect(mesh.material).toBeInstanceOf(THREE.MeshLambertMaterial);
     const material = mesh.material as THREE.MeshLambertMaterial;
     expect(material.map).toBe(colonnadeHerringboneTexture());
-    expect(material.userData.uvaStylizedLightingVersion).toBe(11);
+    expect(material.userData.uvaStylizedLightingVersion).toBe(12);
     expect(mesh.castShadow).toBe(false);
     expect(mesh.receiveShadow).toBe(true);
 
