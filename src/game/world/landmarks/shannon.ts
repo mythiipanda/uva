@@ -27,6 +27,7 @@ const ROOF_MEMBRANE = 0x2d333a;
 const SHANNON_SHADOW = 0x18242b;
 const SHANNON_STONE = 0x7f786b;
 const SHANNON_CREAM = 0xb7ad9c;
+const SHANNON_STEP_STONE = 0xa79d8c;
 
 type Sink = GeometrySink;
 
@@ -182,10 +183,11 @@ function pushFacadeBox(
   y1: number,
   outward: number,
   hex: number,
+  cap = true,
 ): void {
   const [cx, cz] = facadePoint(frame, facade, along, outward + depth / 2);
   const [tx, tz] = uvDir(frame, facade.tu, facade.tv);
-  pushOrientedBox(sink, cx, cz, tx, tz, width, depth, y0, y1, hex);
+  pushOrientedBox(sink, cx, cz, tx, tz, width, depth, y0, y1, hex, cap);
 }
 
 function pushBoxUv(
@@ -260,6 +262,7 @@ function pushArchedWindow(
   height: number,
   outward: number,
   deepJambs = false,
+  solidJambs = false,
 ): void {
   pushArchShape(solid, frame, facade, along, baseY - 0.18, width + 0.5, height + 0.34, outward + 0.004, SHANNON_SHADOW);
   pushArchShape(solid, frame, facade, along, baseY - 0.14, width + 0.34, height + 0.24, outward + 0.014, COLUMN_WHITE);
@@ -267,8 +270,18 @@ function pushArchedWindow(
   const radius = width / 2;
   const springY = baseY + height - radius;
   if (deepJambs) {
+    // Low-cost reveal construction: a proud outer casing line plus a narrow
+    // shadow liner at the glass edge. Paired planes preserve the walking-scale
+    // depth cue without paying for mostly hidden solid box sides in merged
+    // masonry. This is derived construction depth, not a surveyed jamb size.
     for (const side of [-1, 1]) {
-      pushFacadeBox(solid, frame, facade, along + side * (width / 2 + 0.11), 0.22, 0.24, baseY - 0.1, springY + 0.04, outward + 0.02, COLUMN_WHITE);
+      const jambAlong = along + side * (width / 2 + 0.08);
+      if (solidJambs) {
+        pushFacadeBox(solid, frame, facade, jambAlong, 0.22, 0.24, baseY - 0.1, springY + 0.04, outward + 0.02, COLUMN_WHITE, false);
+      } else {
+        pushPanel(solid, frame, facade, jambAlong, (baseY + springY) / 2 - 0.03, 0.22, springY - baseY + 0.14, outward + 0.205, COLUMN_WHITE);
+      }
+      pushPanel(solid, frame, facade, along + side * (width / 2 - 0.045), (baseY + springY) / 2 - 0.02, 0.07, springY - baseY - 0.02, outward + 0.086, SHANNON_SHADOW);
     }
   }
   const mullionOutward = outward + 0.078;
@@ -546,7 +559,7 @@ function pushDentils(
   for (let i = 0; i < count; i += 1) {
     const along = -halfWidth + 0.45 + i * spacing;
     if (i % 4 === 0) {
-      pushFacadeBox(sink, frame, facade, along, 0.32, 0.28, y0, y1, outward, COLUMN_WHITE);
+      pushFacadeBox(sink, frame, facade, along, 0.32, 0.28, y0, y1, outward, COLUMN_WHITE, false);
     } else {
       pushPanel(sink, frame, facade, along, (y0 + y1) / 2, 0.32, y1 - y0, outward + 0.29, COLUMN_WHITE);
     }
@@ -781,7 +794,8 @@ function addNorthFacade(
   const railEnd = half + 3.0;
   pushBalustrade(solid, frame, facade, -railEnd, -stairWidth / 2 - 0.55, 0.96, 2.78, false);
   pushBalustrade(solid, frame, facade, stairWidth / 2 + 0.55, railEnd, 0.96, 2.78, false);
-  pushOrientedStairs(solid, frame, facade, 0, stairWidth, stairInnerOutward, stairDepth, 8, stairTopY, stairBottom, STONE);
+  pushOrientedStairs(solid, frame, facade, 0, stairWidth, stairInnerOutward, stairDepth, 8, stairTopY, stairBottom, SHANNON_STEP_STONE);
+  pushBoxUv(solid, frame, 0, north.v + stairInnerOutward + stairDepth + 0.42, stairWidth + 1.3, 1.05, stairBottom - 0.05, stairBottom + 0.08, SHANNON_STEP_STONE);
   pushFlaredNorthStairCheeks(solid, frame, facade, stairWidth, stairBottom);
   const railAlongs = [
     -stairWidth / 2 + 0.32,
@@ -814,7 +828,7 @@ function addNorthFacade(
   for (let i = 0; i < 5; i += 1) bayCenters.push((columnAlong[i]! + columnAlong[i + 1]!) / 2);
   const lowerWindowWidth = Math.min(1.72, colonnadeStep * 0.38);
   for (const along of bayCenters) {
-    pushArchedWindow(solid, glazing, frame, facade, along, archBase, Math.min(4.25, colonnadeStep * 0.66), archHeight, 0.05);
+    pushArchedWindow(solid, glazing, frame, facade, along, archBase, Math.min(4.25, colonnadeStep * 0.66), archHeight, 0.05, true, true);
     pushSimpleRectWindow(solid, glazing, frame, facade, along, 2.42, lowerWindowWidth, 1.48, 0.05);
     pushSimpleRectWindow(solid, glazing, frame, facade, along, 5.62, lowerWindowWidth, 1.72, 0.05);
   }
@@ -1490,6 +1504,7 @@ export function buildShannonLandmark(
     southEntranceStairSteps: 6,
     southEntablatureShadowGaps: 3,
     facadeReliefDepthMeters: 0.18,
+    deepArchedWindowRevealBays: 11,
     sideProjectingPavilions: 4,
     sideEngagedOrders: 16,
     sideSevenBayColonnades: 2,

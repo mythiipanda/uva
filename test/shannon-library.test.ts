@@ -269,6 +269,7 @@ describe("Shannon Library landmark reconstruction", () => {
       southEntranceStairSteps: 6,
       southEntablatureShadowGaps: 3,
       facadeReliefDepthMeters: 0.18,
+      deepArchedWindowRevealBays: 11,
       sideProjectingPavilions: 4,
       sideEngagedOrders: 16,
       sideSevenBayColonnades: 2,
@@ -392,6 +393,26 @@ describe("Shannon Library landmark reconstruction", () => {
         expect(crossettes.length).toBeGreaterThanOrEqual(4);
       }
     }
+    materials.dispose();
+  });
+
+  it("layers shadow liners inside the north monumental arched window jambs", () => {
+    const materials = createWorldMaterials();
+    const shannon = buildShannonOnly(materials);
+    const triangles = triangleInfos(shannon, materials);
+    const north = northSpec();
+    const liners = triangles.filter((triangle) => (
+      !triangle.glass
+      && triangle.dark
+      && triangle.nv > 0.72
+      && triangle.y > 10.0
+      && triangle.y < 15.35
+      && triangle.v > north.v + 0.12
+      && triangle.v < north.v + 0.155
+      && triangle.area < 0.35
+    ));
+    expect(liners.length).toBeGreaterThanOrEqual(16);
+    expect(clusterCount(liners.map((triangle) => triangle.u), 0.45)).toBeGreaterThanOrEqual(10);
     materials.dispose();
   });
 

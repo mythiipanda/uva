@@ -1,13 +1,13 @@
 import type * as THREE from "three";
 import type { Vec2, WorldBuilding } from "@/types/world";
-import { BRICK, COLUMN_WHITE, ROOF_DARK, ROOF_SLATE, STONE, TRIM_WHITE } from "../../materials/palette";
+import { BRICK, BRONZE, COLUMN_WHITE, ROOF_DARK, ROOF_SLATE, STONE, TRIM_WHITE } from "../../materials/palette";
 import type { WorldMaterials } from "../../render/materials";
 import { createSink } from "../../render/merge";
 import { pushBuildingArchitecture } from "../architecture-details";
 import { pushHipRoof } from "../extrude";
 import { measureTerrainPad, type TerrainSampler } from "../terrain-sampler";
 import {
-  WINDOW_DARK,
+  MEMGYM_GLASS,
   baseArchitecture,
   collectFacadeEdges,
   directionalEdge,
@@ -22,7 +22,52 @@ import {
   pushPanel,
   pushSashWindow,
   type FacadeFrame,
+  type Sink,
 } from "./central-academic";
+
+
+function pushLowerGymWindow(
+  solid: Sink,
+  glazing: Sink,
+  frame: FacadeFrame,
+  along: number,
+): void {
+  // The lower half of each non-entrance arch is a tall, subdivided gymnasium
+  // sash set into the masonry panel, not a single black plate. The drawing
+  // labels this zone as lattice/sash work; proportions here are derived from
+  // the five equal arch bays rather than surveyed individual windows.
+  pushPanel(solid, frame, along, 2.92, 1.16, 3.52, 0.142, TRIM_WHITE, 0.94);
+  pushPanel(glazing, frame, along, 2.92, 0.88, 3.22, 0.166, MEMGYM_GLASS, 0.92);
+  pushPanel(solid, frame, along, 2.92, 0.052, 3.12, 0.19, TRIM_WHITE, 0.98);
+  for (const fraction of [-0.24, 0.08, 0.38]) {
+    pushPanel(solid, frame, along, 2.92 + fraction * 3.22, 0.88, 0.048, 0.192, TRIM_WHITE, 0.98);
+  }
+  pushPanel(solid, frame, along, 1.04, 1.34, 0.16, 0.19, STONE, 0.96);
+}
+
+function pushCentralGymDoors(
+  solid: Sink,
+  glazing: Sink,
+  frame: FacadeFrame,
+  along: number,
+): void {
+  // Blair's east elevation puts the only principal grade entrance in the
+  // center arch: paired dark doors below a glazed transom, flanked by the
+  // same narrow sash rhythm as the other bays.
+  pushPanel(solid, frame, along, 2.02, 1.82, 2.72, 0.148, COLUMN_WHITE, 0.95);
+  pushPanel(solid, frame, along, 1.96, 1.48, 2.38, 0.172, BRONZE, 0.94);
+  for (const side of [-1, 1]) {
+    pushPanel(glazing, frame, along + side * 0.35, 2.18, 0.54, 1.42, 0.196, MEMGYM_GLASS, 0.9);
+    pushPanel(solid, frame, along + side * 0.35, 1.22, 0.54, 0.54, 0.2, BRONZE, 1.0);
+  }
+  pushPanel(solid, frame, along, 1.98, 0.07, 2.38, 0.215, COLUMN_WHITE, 1.0);
+  pushPanel(glazing, frame, along, 3.74, 1.5, 0.82, 0.188, MEMGYM_GLASS, 0.9);
+  for (const offset of [-0.5, 0, 0.5]) {
+    pushPanel(solid, frame, along + offset, 3.74, 0.052, 0.82, 0.212, COLUMN_WHITE, 1.0);
+  }
+  pushPanel(solid, frame, along, 3.32, 1.52, 0.075, 0.214, COLUMN_WHITE, 1.0);
+  pushPanel(solid, frame, along, 0.56, 2.16, 0.2, 0.18, STONE, 0.96);
+}
 
 export function buildMemorialGymnasiumLandmark(
   group: THREE.Group,
@@ -91,19 +136,27 @@ export function buildMemorialGymnasiumLandmark(
       // rising above a strong impost line. Cover only the lower glazing layer;
       // the upper multi-pane arch remains visible.
       pushPanel(solid, east, along, 4.58, 7.35, 2.54, 0.112, BRICK, 0.93);
-      pushPanel(solid, east, along, 4.52, 2.08, 1.78, 0.128, WINDOW_DARK, 0.68);
+      if (along === 0) {
+        pushCentralGymDoors(solid, glazing, east, along);
+        for (const offset of [-2.18, 2.18]) {
+          pushLowerGymWindow(solid, glazing, east, along + offset);
+        }
+      } else {
+        for (const offset of [-2.18, 0, 2.18]) {
+          pushLowerGymWindow(solid, glazing, east, along + offset);
+        }
+      }
       pushPanel(solid, east, along, 5.91, 7.72, 0.15, 0.142, STONE, 0.96);
       pushOrientedPediment(solid, east, along, 9.3, 12.35, 14.2, 0.18, TRIM_WHITE);
-      pushPanel(solid, east, along, 1.75, 2.0, 2.3, 0.12, WINDOW_DARK, 0.7);
       archedWindows += 1;
     }
-    pushPanel(solid, east, 0, 1.58, 2.15, 2.5, 0.14, WINDOW_DARK, 0.66);
-    pushOrientedSteps(solid, east, 0, 5.4, 1.7, 4, 0.38, STONE);
+    pushOrientedSteps(solid, east, 0, 6.55, 2.25, 5, 0.42, STONE);
+    pushBoxFrame(solid, east, 0, 0.04, 7.1, 0.28, 0.38, 0.62, STONE);
 
     for (const side of [-1, 1]) {
       for (const along of [32.5, 37.5, 42.5]) {
-        for (const centerY of [2.55, 6.25]) {
-          pushSashWindow(solid, glazing, east, side * along, centerY, 0.92, 1.38);
+        for (const centerY of [1.75, 4.35, 6.95]) {
+          pushSashWindow(solid, glazing, east, side * along, centerY, 0.82, 1.24);
           sashWindows += 1;
         }
       }
@@ -117,6 +170,8 @@ export function buildMemorialGymnasiumLandmark(
     pedimentedBays: 5,
     archedWindowLowerMasonryPanels: archedWindows,
     archedWindowImpostLines: archedWindows,
+    subdividedLowerGymSashBays: 4,
+    centralArchedEntrance: true,
     wingSashWindows: sashWindows,
     slateRoofscape: true,
     measuredFacade: false,

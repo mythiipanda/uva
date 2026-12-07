@@ -215,7 +215,7 @@ function pushBrickSpandrels(
   }
 }
 
-function pushCircularWindow(
+export function pushFralinCircularWindow(
   solid: Sink,
   glazing: Sink,
   frame: FralinFacadeFrame,
@@ -308,10 +308,10 @@ export function pushFralinEntranceComposition(
   pushBoxFrame(solid, frame, 0, bayFrontOutward + 0.035, 3.35, 0.18, 0.64, 0.78, STONE);
 
   let projectedCircularWindows = 0;
-  for (const along of [-5.15, -2.15, 2.15]) {
+  for (const along of [-2.15, 2.15]) {
     const onProjectedBay = Math.abs(along) < BAY_WIDTH / 2;
     if (onProjectedBay) projectedCircularWindows += 1;
-    pushCircularWindow(solid, glazing, frame, along, 5.65, 0.58, onProjectedBay ? bayFrontOutward + 0.018 : 0.046);
+    pushFralinCircularWindow(solid, glazing, frame, along, 5.65, 0.58, onProjectedBay ? bayFrontOutward + 0.018 : 0.046);
   }
 
   return {
