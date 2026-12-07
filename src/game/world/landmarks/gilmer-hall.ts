@@ -141,7 +141,13 @@ function addSolarCurtainWall(solid: Sink, glazing: Sink, edge: FacadeFrame, lowY
   }
 }
 
-function addSouthCommonsGlazing(solid: Sink, glazing: Sink, edge: FacadeFrame, sequenceOffset: number): void {
+function addSouthCommonsGlazing(
+  solid: Sink,
+  glazing: Sink,
+  edge: FacadeFrame,
+  sequenceOffset: number,
+  gradeAt?: (x: number, z: number) => number,
+): void {
   const bayPitch = 9.4;
   const count = Math.max(0, Math.floor((edge.length - 4.5) / bayPitch));
   if (count === 0) return;
@@ -150,17 +156,30 @@ function addSouthCommonsGlazing(solid: Sink, glazing: Sink, edge: FacadeFrame, s
     const along = first + index * bayPitch;
     const entrance = (index + sequenceOffset) % 3 === 1;
     const width = entrance ? 4.75 : 4.15;
-    const height = entrance ? 6.15 : 5.65;
-    const centerY = 0.78 + height / 2;
+    const [bayX, bayZ] = facadePoint(edge, along, 0.08);
+    const localGrade = gradeAt?.(bayX, bayZ) ?? 0;
+    /* The promenade falls several meters below the north laboratory datum.
+       Public entrances therefore have to meet the local downhill grade rather
+       than floating as small panels in the exposed brick plinth. Non-entrance
+       commons bays remain upper-level glazing; only entrance bays become the
+       documented multi-story downhill commons openings. */
+    const entranceFloorY = Math.min(0.78, localGrade + 0.1);
+    const height = entrance
+      ? Math.min(10.8, 5.95 + Math.max(0, 0.78 - entranceFloorY))
+      : 5.65;
+    const bottomY = entrance ? entranceFloorY : 0.78;
+    const centerY = bottomY + height / 2;
     pushPanel(solid, edge, along, centerY, width + 0.24, height + 0.22, 0.052, SOLAR_ALUMINUM, 0.92);
     pushPanel(glazing, edge, along, centerY, width, height, 0.082, RENOVATED_GLASS, 0.93);
     pushPanel(solid, edge, along, centerY, 0.065, height, 0.108, SOLAR_ALUMINUM, 0.98);
-    for (const y of [2.6, 4.9]) {
+    for (const y of [bottomY + height * 0.34, bottomY + height * 0.67]) {
       pushPanel(solid, edge, along, y, width, 0.06, 0.11, SOLAR_ALUMINUM, 0.96);
     }
     if (entrance) {
-      pushPanel(glazing, edge, along, 1.5, 2.15, 2.38, 0.12, ENTRY_DARK, 0.96);
-      pushBoxFrame(solid, edge, along, 0.02, width + 0.72, 0.72, 2.72, 2.94, ADDITION_LIMESTONE);
+      const doorHeight = Math.min(2.55, height - 0.5);
+      pushPanel(glazing, edge, along, entranceFloorY + doorHeight / 2, 2.15, doorHeight, 0.12, ENTRY_DARK, 0.96);
+      pushBoxFrame(solid, edge, along, 0.02, width + 0.72, 0.72, entranceFloorY + 2.58, entranceFloorY + 2.8, ADDITION_LIMESTONE);
+      pushBoxFrame(solid, edge, along, 0.04, width + 0.95, 0.86, entranceFloorY - 0.1, entranceFloorY + 0.045, STONE);
     }
   }
 }
@@ -293,11 +312,14 @@ export function buildGilmerHallLandmark(
   });
   for (const edge of northCurtainEdges) addSolarCurtainWall(solid, glazing, edge, lowY);
 
+  const gradeAt = terrain
+    ? (x: number, z: number): number => terrain.sampleHeight(cx + x, cz + z) - pad.base
+    : undefined;
   let southSequence = 0;
   for (const edge of edges) {
     const u = edgeU(frame, edge);
     if (edge.length > 8 && edge.nz > 0.58 && u > WEST_BOUNDARY_U - 30 && u < EAST_BOUNDARY_U + 15) {
-      addSouthCommonsGlazing(solid, glazing, edge, southSequence);
+      addSouthCommonsGlazing(solid, glazing, edge, southSequence, gradeAt);
       southSequence += 1;
     }
   }
@@ -328,6 +350,8 @@ export function buildGilmerHallLandmark(
       renovatedCurtainWallNorth: true,
       aluminumSolarShadingFins: true,
       southPromenadeCommonsGlazing: true,
+      terrainKeyedSouthEntrances: true,
+      downhillMultiStoryCommonsOpenings: true,
       westEntry: true,
       westEntryPilotis: true,
       curvedPostmodernAdditionMass: true,
@@ -349,7 +373,7 @@ export function buildGilmerHallLandmark(
       provenance: {
         measured: "OSM way footprint, building identity/name, two-level tag, levels-derived artifact height, collision-independent source massing, and terrain pad",
         derived: "dominant laboratory-bar facade frame, west/central/east decomposition of the irregular composite footprint, north versus south facade orientation, terrain skirt depth, and curved-ended addition reading",
-        inferred: "retention of the 8.3 m artifact height as the maximum parapet envelope; low-slope laboratory roofscape; broad north low-e curtain wall; brick end masses; west entrance; south promenade commons entrances; roof-service volumes",
+        inferred: "retention of the 8.3 m artifact height as the maximum parapet envelope; low-slope laboratory roofscape; broad north low-e curtain wall; brick end masses; west entrance; terrain-keyed south promenade commons entrances and their multi-story downhill glazing extent; roof-service volumes",
         authoredDesign: "low-poly solar-fin spacing, pale coping/stringcourse profiles, Palladian window abstraction, window mullions, canopy slabs, entrance steps, and simplified mechanical roof units",
         uncertainty: [
           "w44528558 is not present in the in-repo measured-height evidence, so its 8.3 m height is levels-derived; the renovation project's 220,000 sq ft size conflicts with a simple two-level reading of the measured footprint and is documented here as unresolved rather than silently converted into extra floors",

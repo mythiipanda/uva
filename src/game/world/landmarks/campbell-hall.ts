@@ -20,6 +20,7 @@ const SLATE_PANEL = 0x2f3840;
 const LOUVER_GLASS = 0x6f8990;
 const RECESSED_GLASS = 0x17252b;
 const METAL_DARK = 0x24292c;
+const COURT_BRICK = 0x704134;
 
 interface CampbellFrame {
   ux: number;
@@ -116,6 +117,48 @@ function addPilotisRow(
   for (const u of us) {
     pushUvBox(solid, frame, u - 0.34, v - 0.38, u + 0.34, v + 0.38, y0, y1, PALE_CONCRETE, PALE_CONCRETE, false);
   }
+}
+
+function addNorthEntryCourt(
+  solid: Sink,
+  frame: CampbellFrame,
+  gradeAt?: (x: number, z: number) => number,
+): void {
+  // The NRHP/nomination photographs describe and show a brick north entry
+  // terrace/court below the pilotis. The measured footprint leaves a broad open
+  // court between the main bar and library wing; without this structural
+  // terrace the entrance reads as a wall rising directly out of lawn. The court
+  // is split into plain terrain-keyed structural strips because the measured
+  // slope crosses the court diagonally; their exposed edges are retaining
+  // cheeks rather than invented hardscape ornament.
+  const uBreaks = [-25.2, -12.8, -0.4, 12.0, 24.2] as const;
+  const vBreaks = [5.48, 16.1, 26.72] as const;
+  for (let ui = 0; ui < uBreaks.length - 1; ui += 1) {
+    for (let vi = 0; vi < vBreaks.length - 1; vi += 1) {
+      const u0 = uBreaks[ui]!;
+      const u1 = uBreaks[ui + 1]!;
+      const v0 = vBreaks[vi]!;
+      const v1 = vBreaks[vi + 1]!;
+      let grade = -0.72;
+      if (gradeAt) {
+        grade = -Infinity;
+        for (const [u, v] of [
+          [u0, v0], [u1, v0], [u1, v1], [u0, v1],
+          [(u0 + u1) / 2, (v0 + v1) / 2],
+          [(u0 + u1) / 2, v0], [(u0 + u1) / 2, v1],
+        ] as const) {
+          const [x, z] = xzOf(frame, u, v);
+          grade = Math.max(grade, gradeAt(x, z));
+        }
+      }
+      const top = grade + 0.065;
+      pushUvBox(solid, frame, u0, v0, u1, v1, top - 0.58, top, BRICK_DARK, COURT_BRICK, true);
+    }
+  }
+  pushUvBox(solid, frame, -25.35, 5.38, 24.35, 5.62, 0.0, 0.18, PALE_CONCRETE, PALE_CONCRETE, false);
+  pushUvBox(solid, frame, -25.35, 26.52, 24.35, 26.82, -0.42, -0.02, BRICK_DARK, COURT_BRICK, true);
+  pushUvBox(solid, frame, -25.35, 5.48, -25.02, 26.72, -0.42, -0.02, BRICK_DARK, COURT_BRICK, true);
+  pushUvBox(solid, frame, 24.02, 5.48, 24.35, 26.72, -0.42, -0.02, BRICK_DARK, COURT_BRICK, true);
 }
 
 function addMainNortheastFacade(solid: Sink, glazing: Sink, frame: CampbellFrame): void {
@@ -267,6 +310,10 @@ export function buildCampbellHallLandmark(
   pushUvBox(solid, frame, 25.1, 49.28, 48.5, 49.62, 8.92, 9.28, PALE_CONCRETE, PALE_CONCRETE, false);
   pushUvBox(solid, frame, 48.32, 14.72, 48.72, 27.82, 12.48, 12.88, PALE_CONCRETE, PALE_CONCRETE, false);
 
+  const gradeAt = terrain
+    ? (x: number, z: number): number => terrain.sampleHeight(cx + x, cz + z) - pad.base
+    : undefined;
+  addNorthEntryCourt(solid, frame, gradeAt);
   addMainNortheastFacade(solid, glazing, frame);
   addLibraryAndEastAddition(solid, glazing, frame);
   addSouthAddition(solid, glazing, frame);
@@ -294,6 +341,9 @@ export function buildCampbellHallLandmark(
       cofferedEntranceSoffitSuggested: true,
       groundFloorPilotis: true,
       northTerraceEntrance: true,
+      brickNorthEntryCourt: true,
+      entryCourtRetainingCheeks: 3,
+      terrainKeyedEntryCourtSegments: 8,
       fiskeKimballLibraryWing: true,
       documentedLibraryBridge: true,
       eastAddition2008: true,
@@ -332,6 +382,7 @@ export function buildCampbellHallLandmark(
         ],
         authoredDesign: [
           "restrained coffered-soffit ribs rather than a full waffle-grid model",
+          "plain terrain-keyed brick entry-court strips and retaining cheeks without invented joint ornament",
           "simplified window mullions, louver blades, concrete blades, and roofscape detail",
         ],
         uncertainty: [

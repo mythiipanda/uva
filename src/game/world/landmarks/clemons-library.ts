@@ -267,6 +267,56 @@ function addTerraceEdgeDetails(
   }
 }
 
+function addTerraceInnerFaceAndSteps(
+  solid: Sink,
+  glazing: Sink,
+  layout: ClemonsLayout,
+  levels: readonly { v0: number; v1: number; y: number }[],
+): void {
+  const { frame, terraceU } = layout;
+  // The measured concave L exposes a long inner terrace cheek that is easy to
+  // flatten into a blank retaining wall. Public renovation/plaza views instead
+  // read as horizontal floor ribbons stepping downhill; keep them restrained
+  // and align each ribbon with the already-derived terrace level datum.
+  for (const level of levels) {
+    const face = facadeAtU(frame, terraceU + 0.018, level.v0 + 0.7, level.v1 - 0.7, -1);
+    if (face.length < 3.2) continue;
+    pushPanel(glazing, face, 0, level.y - 1.18, face.length - 1.1, 0.56, 0.058, GLASS, 0.7);
+    pushPanel(solid, face, 0, level.y - 0.55, face.length - 0.7, 0.12, 0.064, BRICK_DARK, 0.9);
+  }
+
+  // Terrace access is required by the documented multi-level plaza/terrace
+  // section. Exact stair locations are not dimensioned in the public evidence,
+  // so these are plain utilitarian concrete runs keyed to the measured terrace
+  // boundaries rather than ornamental objects.
+  for (let transition = 0; transition < levels.length - 1; transition += 1) {
+    const upper = levels[transition]!;
+    const lower = levels[transition + 1]!;
+    const highY = upper.y;
+    const lowY = lower.y;
+    const boundary = upper.v1;
+    const steps = 7;
+    const stepDepth = 0.62;
+    const width = 2.35;
+    const centerU = terraceU + 3.15;
+    for (let step = 0; step < steps; step += 1) {
+      const drop = (highY - lowY) * ((step + 1) / steps);
+      pushUvBox(
+        solid,
+        frame,
+        centerU,
+        boundary + stepDepth * (step + 0.5),
+        width,
+        stepDepth + 0.035,
+        lowY - 0.08,
+        highY - drop,
+        TERRACE_PAVING_DARK,
+      );
+    }
+    pushUvBox(solid, frame, centerU - width / 2 - 0.13, boundary + stepDepth * steps / 2, 0.22, stepDepth * steps, lowY - 0.04, highY + 0.28, BRICK_DARK);
+  }
+}
+
 function addRoofscape(
   solid: Sink,
   frame: ClemonsFrame,
@@ -359,6 +409,7 @@ export function buildClemonsLibraryLandmark(
     pushUvBox(solid, frame, maxU - 0.36, (level.v0 + level.v1) / 2, 0.28, level.v1 - level.v0, level.y - 0.02, level.y + 0.52, BRICK_DARK);
   }
   addTerraceEdgeDetails(solid, glazing, layout, levels);
+  addTerraceInnerFaceAndSteps(solid, glazing, layout, levels);
 
   for (const level of levels) {
     pushUvBox(solid, frame, (terraceU + maxU) / 2, level.v1 - 0.04, maxU - terraceU - 0.6, 0.08, level.y + 0.02, level.y + 0.12, TERRACE_PAVING_DARK);
@@ -384,6 +435,8 @@ export function buildClemonsLibraryLandmark(
       fourthFloorEntranceLevel: true,
       steppedNorthTerraces: 3,
       terraceRiserRibbonWindows: 3,
+      innerTerraceCheekRibbonWindows: 3,
+      terraceAccessStairRuns: 2,
       entranceClerestoryRibbon: true,
       recessedMainEntrance: true,
       brickScreenRelief: true,
@@ -420,6 +473,7 @@ export function buildClemonsLibraryLandmark(
           "ribbon-window placement and floor-to-floor pitch",
           "connector portal zone on the Shannon/mews face",
           "quiet roof mechanical curb count and placement",
+          "two utilitarian terrace-access stair run locations",
         ],
         authoredDesign: [
           "simplified brick-screen slits as shallow shadow panels",

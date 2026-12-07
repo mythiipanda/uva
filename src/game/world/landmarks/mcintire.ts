@@ -32,15 +32,16 @@ const SEATING_INNER_RADIUS = INNER_WALK_INNER_RADIUS + INNER_WALK_WIDTH_METERS;
 const SEATING_OUTER_RADIUS = 33.4;
 const SEATING_TIER_DEPTH = (SEATING_OUTER_RADIUS - SEATING_INNER_RADIUS) / MCINTIRE_SEATING_TIER_COUNT;
 const ARC_SEGMENTS = 17;
+const OUTER_RETAINING_SEGMENTS = 15;
 const INNER_WALK_SEGMENTS = 13;
 const ARC_HALF_ANGLE = (81 * Math.PI) / 180;
-export const MCINTIRE_STEP_TREAD = 0x9b9485;
-export const MCINTIRE_STEP_RISER = 0x7d766b;
+export const MCINTIRE_STEP_TREAD = 0x8f887b;
+export const MCINTIRE_STEP_RISER = 0x877f74;
 export const MCINTIRE_CHEEK_STONE = 0x948d7f;
 export const MCINTIRE_CHEEK_FRAGMENT_COUNT = 6;
 const SURFACE_LIFT = 0.085;
-const TIER_LIFT_STEP = 0.008;
-export const MCINTIRE_STEP_RISER_HEIGHT_METERS = 0.14;
+const TREAD_STRUCTURE_CLEARANCE = 0.13;
+export const MCINTIRE_STEP_RISER_HEIGHT_METERS = 0.31;
 
 type Point3 = [number, number, number];
 
@@ -191,6 +192,32 @@ function tangentWorld(frame: BowlFrame, theta: number): Vec2 {
   ];
 }
 
+function engineeredTierY(
+  frame: BowlFrame,
+  heightAt: (x: number, z: number) => number,
+  theta: number,
+  row: number,
+  innerRadius: number,
+  outerRadius: number,
+  lift: number,
+): number {
+  const baseUv = radialUV(frame, SEATING_INNER_RADIUS, theta);
+  const [baseX, baseZ] = framePoint(frame, baseUv[0], baseUv[1]);
+  const engineered = heightAt(baseX, baseZ) + lift + row * MCINTIRE_STEP_RISER_HEIGHT_METERS;
+  /* The natural bowl already rises outward at nearly the seating slope. If the
+     tread were keyed only to the inner datum, the coarse terrain surface would
+     intermittently cover the stone course. Keep the engineered row at least one
+     stone thickness proud of local grade across its radial depth; the riser and
+     retaining faces then key that constructed fill back into the depression. */
+  let localGrade = -Infinity;
+  for (const radius of [innerRadius, (innerRadius + outerRadius) / 2, outerRadius]) {
+    const uv = radialUV(frame, radius, theta);
+    const [x, z] = framePoint(frame, uv[0], uv[1]);
+    localGrade = Math.max(localGrade, heightAt(x, z));
+  }
+  return Math.max(engineered, localGrade + TREAD_STRUCTURE_CLEARANCE);
+}
+
 function pushSteppedTier(
   sink: GeometrySink,
   frame: BowlFrame,
@@ -212,19 +239,16 @@ function pushSteppedTier(
     const [xi1, zi1] = framePoint(frame, inner1[0], inner1[1]);
     const [xo0, zo0] = framePoint(frame, outer0[0], outer0[1]);
     const [xo1, zo1] = framePoint(frame, outer1[0], outer1[1]);
-    /* Stone treads are engineered surfaces, not draped grass: use the high
-       radial edge for each angular end so the tread is radially level and does
-       not sink into the natural depression. Tangential terrain relief remains. */
-    const y0 = Math.max(heightAt(xi0, zi0), heightAt(xo0, zo0)) + lift;
-    const y1 = Math.max(heightAt(xi1, zi1), heightAt(xo1, zo1)) + lift;
+    const y0 = engineeredTierY(frame, heightAt, theta0, row, innerRadius, outerRadius, lift);
+    const y1 = engineeredTierY(frame, heightAt, theta1, row, innerRadius, outerRadius, lift);
     const pi0: Point3 = [xi0, y0, zi0];
     const pi1: Point3 = [xi1, y1, zi1];
     const po1: Point3 = [xo1, y1, zo1];
     const po0: Point3 = [xo0, y0, zo0];
     pushSurfaceQuad(sink, pi0, pi1, po1, po0, MCINTIRE_STEP_TREAD, treadTint(row, segment));
 
-    const rib0: Point3 = [xi0, Math.min(y0 - MCINTIRE_STEP_RISER_HEIGHT_METERS, heightAt(xi0, zi0) - 0.025), zi0];
-    const rib1: Point3 = [xi1, Math.min(y1 - MCINTIRE_STEP_RISER_HEIGHT_METERS, heightAt(xi1, zi1) - 0.025), zi1];
+    const rib0: Point3 = [xi0, y0 - MCINTIRE_STEP_RISER_HEIGHT_METERS, zi0];
+    const rib1: Point3 = [xi1, y1 - MCINTIRE_STEP_RISER_HEIGHT_METERS, zi1];
     const radial = radialWorld(frame, (theta0 + theta1) / 2);
     pushQuadHex(
       sink,
@@ -274,13 +298,9 @@ function pushRadialCheekFragment(
   const thickness = 0.32;
   const halfLength = length / 2;
   const halfThickness = thickness / 2;
-  const tierInner = SEATING_INNER_RADIUS + row * SEATING_TIER_DEPTH;
-  const tierOuter = SEATING_INNER_RADIUS + (row + 1) * SEATING_TIER_DEPTH;
-  const [innerU, innerV] = radialUV(frame, tierInner, theta);
-  const [outerU, outerV] = radialUV(frame, tierOuter, theta);
-  const [innerX, innerZ] = framePoint(frame, innerU, innerV);
-  const [outerX, outerZ] = framePoint(frame, outerU, outerV);
-  const treadY = Math.max(heightAt(innerX, innerZ), heightAt(outerX, outerZ)) + SURFACE_LIFT + row * TIER_LIFT_STEP;
+  const rowInner = SEATING_INNER_RADIUS + row * SEATING_TIER_DEPTH;
+  const rowOuter = SEATING_INNER_RADIUS + (row + 1) * SEATING_TIER_DEPTH;
+  const treadY = engineeredTierY(frame, heightAt, theta, row, rowInner, rowOuter, SURFACE_LIFT);
   const y0 = treadY + 0.015;
   const y1 = y0 + 0.42;
   const point = (radialOffset: number, tangentOffset: number, y: number): Point3 => cheekPoint(
@@ -306,15 +326,51 @@ function pushRadialCheekFragment(
   pushQuadHex(sink, obnl, obpl, obp, obn, [radial[0], 0, radial[1]], MCINTIRE_CHEEK_STONE, 0.98);
 }
 
+/** Low curved retaining face at the outer rim of the engineered stepped bowl.
+ * Its top follows the final seating tier while its bottom keys into the sampled
+ * terrain, avoiding a floating unthicknessed edge where the constructed bowl
+ * rises above the shallow natural depression. */
+function pushOuterRetainingArc(
+  sink: GeometrySink,
+  frame: BowlFrame,
+  heightAt: (x: number, z: number) => number,
+): void {
+  const topRow = MCINTIRE_SEATING_TIER_COUNT - 1;
+  for (let segment = 0; segment < OUTER_RETAINING_SEGMENTS; segment += 1) {
+    const theta0 = -ARC_HALF_ANGLE + ((segment / OUTER_RETAINING_SEGMENTS) * ARC_HALF_ANGLE * 2);
+    const theta1 = -ARC_HALF_ANGLE + (((segment + 1) / OUTER_RETAINING_SEGMENTS) * ARC_HALF_ANGLE * 2);
+    const outer0 = radialUV(frame, SEATING_OUTER_RADIUS + 0.025, theta0);
+    const outer1 = radialUV(frame, SEATING_OUTER_RADIUS + 0.025, theta1);
+    const [x0, z0] = framePoint(frame, outer0[0], outer0[1]);
+    const [x1, z1] = framePoint(frame, outer1[0], outer1[1]);
+    const rowInner = SEATING_INNER_RADIUS + topRow * SEATING_TIER_DEPTH;
+    const top0 = engineeredTierY(frame, heightAt, theta0, topRow, rowInner, SEATING_OUTER_RADIUS, SURFACE_LIFT);
+    const top1 = engineeredTierY(frame, heightAt, theta1, topRow, rowInner, SEATING_OUTER_RADIUS, SURFACE_LIFT);
+    const bottom0 = Math.min(heightAt(x0, z0) - 0.09, top0 - 0.06);
+    const bottom1 = Math.min(heightAt(x1, z1) - 0.09, top1 - 0.06);
+    const radial = radialWorld(frame, (theta0 + theta1) / 2);
+    pushQuadHex(
+      sink,
+      [x0, bottom0, z0],
+      [x1, bottom1, z1],
+      [x1, top1, z1],
+      [x0, top0, z0],
+      [radial[0], 0, radial[1]],
+      MCINTIRE_STEP_RISER,
+      riserTint(topRow, segment) * 0.96,
+    );
+  }
+}
+
 const AISLE_SEGMENT_INDICES = new Set([2, 8, 14]);
 
 function treadTint(row: number, segment: number): number {
-  const weathering = 0.982 + Math.sin(row * 2.13 + segment * 1.71) * 0.007;
+  const weathering = 0.972 + Math.sin(row * 2.13 + segment * 1.71) * 0.024;
   return weathering + (AISLE_SEGMENT_INDICES.has(segment) ? 0.024 : 0);
 }
 
 function riserTint(row: number, segment: number): number {
-  return 0.91 + Math.sin(row * 1.47 + segment * 2.31) * 0.012 + (AISLE_SEGMENT_INDICES.has(segment) ? 0.018 : 0);
+  return 0.86 + Math.sin(row * 1.47 + segment * 2.31) * 0.018 + (AISLE_SEGMENT_INDICES.has(segment) ? 0.018 : 0);
 }
 
 function addBowl(
@@ -336,7 +392,7 @@ function addBowl(
   for (let row = 0; row < MCINTIRE_SEATING_TIER_COUNT; row += 1) {
     const inner = SEATING_INNER_RADIUS + row * SEATING_TIER_DEPTH - (row > 0 ? 0.045 : 0);
     const outer = SEATING_INNER_RADIUS + (row + 1) * SEATING_TIER_DEPTH;
-    const lift = SURFACE_LIFT + row * TIER_LIFT_STEP;
+    const lift = SURFACE_LIFT;
     pushSteppedTier(
       solid,
       frame,
@@ -348,6 +404,7 @@ function addBowl(
       row,
     );
   }
+  pushOuterRetainingArc(solid, frame, heightAt);
 
   for (const [theta, width, row] of [[0, 3.15, 3], [-0.98, 1.85, 4], [0.98, 1.85, 2]] as const) {
     const radius = SEATING_INNER_RADIUS + (row + 0.52) * SEATING_TIER_DEPTH;
@@ -478,6 +535,9 @@ export function buildMcIntireAmphitheatreLandmark(
     seatingTiers: MCINTIRE_SEATING_TIER_COUNT,
     seatingArcSegments: ARC_SEGMENTS,
     stoneStepRisers: MCINTIRE_SEATING_TIER_COUNT,
+    engineeredStepRiserHeightMeters: MCINTIRE_STEP_RISER_HEIGHT_METERS,
+    treadStructureClearanceMeters: TREAD_STRUCTURE_CLEARANCE,
+    outerBowlRetainingArc: true,
     stoneCheekBalustradeFragments: MCINTIRE_CHEEK_FRAGMENT_COUNT,
     radialAccessAisles: 3,
     outerLawnBeyondBowl: true,
@@ -530,7 +590,7 @@ export function buildMcIntireAmphitheatreLandmark(
           centerV: bowlFrame.centerV,
         },
         registration: terrain ? "USGS 3DEP terrain sampler heights relative to the skene pad" : "synthetic fallback depression",
-        construction: "continuous curved weathered concrete/stone treads with terrain-retained vertical riser faces, radial access aisles, and restrained stone cheek fragments",
+        construction: "continuous curved weathered concrete/stone treads with engineered seating-row risers keyed to an inner bowl datum, an outer terrain-retained curved rim, radial access aisles, and restrained stone cheek fragments",
         riserHeightMeters: MCINTIRE_STEP_RISER_HEIGHT_METERS,
         cheekFragmentCount: MCINTIRE_CHEEK_FRAGMENT_COUNT,
         evidenceClassification: "continuous stone-step material and gravel inner arc are reference evidence; exact tier radii, riser height, aisle widths, weathering tint, and fragment placement are interpretive inference",
