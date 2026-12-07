@@ -96,12 +96,18 @@ describe("Academical Village close-range fidelity model", () => {
     const rotunda = result.group.getObjectByName("landmark-rotunda")!;
     const lawn = result.group.getObjectByName("landmark-the-lawn")!;
     const pavilions = result.group.getObjectByName("landmark-pavilions")!;
+    const herringbone = result.group.getObjectByName("lawn-colonnade-herringbone-floors")!;
 
     expect(meshCount(rotunda)).toBe(1);
     expect(meshCount(lawn)).toBe(1);
     expect(meshCount(pavilions)).toBe(1);
     expect(triangleCount(rotunda)).toBe(8684);
-    expect(triangleCount(lawn)).toBe(18046);
+    // C1 replaced coplanar generic running-bond joints in the merged Lawn
+    // mesh with one bounded herringbone floor mesh. The split changes object
+    // placement, not total triangle cost: 17,922 + 124 remains exactly 18,046.
+    expect(triangleCount(lawn)).toBe(17922);
+    expect(triangleCount(herringbone)).toBe(124);
+    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(18046);
     expect(triangleCount(pavilions)).toBe(12410);
     materials.dispose();
   });
