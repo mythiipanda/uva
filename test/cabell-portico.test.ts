@@ -4,6 +4,7 @@ import worldJson from "../public/data/world.json";
 import { createWorldMaterials } from "../src/game/render/materials";
 import {
   buildCabellLandmark,
+  CABELL_FACADE_DEPTH_CONSTRUCTION,
   CABELL_FRONT_ELEVATION_EVIDENCE,
   CABELL_OPENING_HIERARCHY,
   CABELL_TEMPLE_FRONT,
@@ -83,6 +84,30 @@ describe("Old Cabell temple-front fidelity", () => {
     expect(hasVertex(stats.positions, 0, CABELL_TEMPLE_FRONT.pedimentApexY - CABELL_TEMPLE_FRONT.tympanumReveal * 1.18, 13.055)).toBe(true);
   });
 
+  it("constructs walking-scale portal and sash depth with true reveal planes", () => {
+    const depth = CABELL_FACADE_DEPTH_CONSTRUCTION;
+    const stats = measureCabell();
+
+    expect(depth.evidenceClassification).toBe("derived-walking-scale-construction-depth-not-surveyed");
+    expect(depth.windowOuterRevealPlaneMeters - depth.windowGlassPlaneMeters).toBeCloseTo(depth.windowRevealDepthMeters, 5);
+    expect(depth.windowRevealDepthMeters).toBeGreaterThan(0.15);
+    expect(depth.portalOuterRevealPlaneMeters - depth.portalDoorPlaneMeters).toBeGreaterThan(0.14);
+
+    // Lower center-left sash: side reveal corners connect the glass plane at
+    // z=9.038 to the outer brick-mold plane at z=9.22 in the local facade.
+    expect(hasVertex(stats.positions, -6.61, 2.06, 9.038)).toBe(true);
+    expect(hasVertex(stats.positions, -6.61, 2.06, 9.22)).toBe(true);
+    expect(hasVertex(stats.positions, -6.61, 4.78, 9.22)).toBe(true);
+    // Center portal jambs use the same construction logic at the deeper
+    // entrance trim plane, while the stair threshold remains outside them.
+    expect(hasVertex(stats.positions, -0.77, 1.2, 9.075)).toBe(true);
+    expect(hasVertex(stats.positions, -0.77, 1.2, 9.24)).toBe(true);
+    expect(hasVertex(stats.positions, -0.77, 4.36, 9.24)).toBe(true);
+    // Wing sash planes are anchored to the actual lower wing front at z=6.2,
+    // not floated forward onto the central block facade plane.
+    expect(hasVertex(stats.positions, -30.005, 2.69, 6.238)).toBe(true);
+  });
+
   it("coordinates pedimented portals, bay-aligned windows, the plinth, and the stair threshold", () => {
     const openings = CABELL_OPENING_HIERARCHY;
     const stats = measureCabell();
@@ -110,7 +135,7 @@ describe("Old Cabell temple-front fidelity", () => {
     expect(Math.max(...forwardPorticoXs)).toBeLessThan(9.5);
     expect(stats.meshCount).toBe(1);
     expect(stats.vertexColored).toBe(true);
-    expect(stats.triangles).toBe(3112);
+    expect(stats.triangles).toBe(3070);
     expect(stats.triangles).toBeLessThan(3400);
   });
 });

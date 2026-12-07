@@ -1,6 +1,7 @@
 import type * as THREE from "three";
 import type { Vec2, WorldBuilding } from "@/types/world";
 import {
+  BRICK,
   BRICK_DARK,
   COLUMN_WHITE,
   GLASS,
@@ -10,7 +11,7 @@ import {
   TRIM_WHITE,
 } from "../../materials/palette";
 import type { WorldMaterials } from "../../render/materials";
-import { createSink } from "../../render/merge";
+import { colorRGB, createSink, pushQuad } from "../../render/merge";
 import { pushExtrudedWalls, pushHipRoof, pushPolygonCap } from "../extrude";
 import { majorAxis } from "../geo";
 import { measureTerrainPad, type TerrainSampler } from "../terrain-sampler";
@@ -77,6 +78,7 @@ interface RhythmSummary {
   bays: number;
   floors: number;
   windows: number;
+  piers: number;
 }
 
 function derivePlanFrame(ring: readonly Vec2[]): PlanFrame {
@@ -243,19 +245,128 @@ function horizontalFrame(plan: PlanFrame, u: number, v: number, length: number, 
   };
 }
 
+function pushOrientedQuad(
+  solid: ReturnType<typeof createSink>,
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+  c: readonly [number, number, number],
+  d: readonly [number, number, number],
+  normal: readonly [number, number, number],
+  hex: number,
+  tint = 1,
+): void {
+  const [r, g, bhex] = colorRGB(hex);
+  pushQuad(
+    solid,
+    a[0], a[1], a[2],
+    b[0], b[1], b[2],
+    c[0], c[1], c[2],
+    d[0], d[1], d[2],
+    normal[0], normal[1], normal[2],
+    r * tint,
+    g * tint,
+    bhex * tint,
+  );
+}
+
+function pushFacadeDepthQuad(
+  solid: ReturnType<typeof createSink>,
+  frame: FacadeFrame,
+  along: number,
+  y0: number,
+  y1: number,
+  innerOutward: number,
+  outerOutward: number,
+  normalSign: number,
+  hex: number,
+  tint: number,
+): void {
+  pushOrientedQuad(
+    solid,
+    facadePoint3(frame, along, innerOutward, y0),
+    facadePoint3(frame, along, outerOutward, y0),
+    facadePoint3(frame, along, outerOutward, y1),
+    facadePoint3(frame, along, innerOutward, y1),
+    [frame.tx * normalSign, 0, frame.tz * normalSign],
+    hex,
+    tint,
+  );
+}
+
 function pushPunchedWindow(
   solid: ReturnType<typeof createSink>,
   glazing: ReturnType<typeof createSink>,
   frame: FacadeFrame,
   along: number,
   centerY: number,
+  walkingScaleReveal: boolean,
 ): void {
-  // A narrow dark shadow line outside the pale casing keeps the repetitive
-  // classroom bays reading as recessed punched openings rather than applied
-  // blue stickers. The casing itself remains a single merged quad per window.
-  pushPanel(solid, frame, along, centerY, WINDOW_WIDTH + 0.34, WINDOW_HEIGHT + 0.34, 0.024, WINDOW_DARK, 0.72);
-  pushPanel(solid, frame, along, centerY, WINDOW_WIDTH + 0.22, WINDOW_HEIGHT + 0.22, 0.041, TRIM_WHITE, 0.96);
-  pushPanel(glazing, frame, along, centerY, WINDOW_WIDTH, WINDOW_HEIGHT, 0.072, MEMGYM_GLASS, 0.95);
+  // Cost-aware depth redesign: each repetitive sash keeps only one pale casing
+  // backing quad and one glass plane. Projecting masonry piers supply the outer
+  // wall plane for the field as a whole; ground-floor windows additionally get
+  // true side and head reveal planes where walking viewers can inspect them.
+  pushPanel(solid, frame, along, centerY, WINDOW_WIDTH + 0.18, WINDOW_HEIGHT + 0.18, 0.018, TRIM_WHITE, 0.88);
+  pushPanel(glazing, frame, along, centerY, WINDOW_WIDTH, WINDOW_HEIGHT, 0.034, MEMGYM_GLASS, 0.95);
+  if (!walkingScaleReveal) return;
+  const y0 = centerY - WINDOW_HEIGHT / 2;
+  const y1 = centerY + WINDOW_HEIGHT / 2;
+  const glassOutward = 0.034;
+  const casingOutward = 0.15;
+  for (const side of [-1, 1]) {
+    pushFacadeDepthQuad(
+      solid,
+      frame,
+      along + side * WINDOW_WIDTH / 2,
+      y0,
+      y1,
+      glassOutward,
+      casingOutward,
+      -side,
+      TRIM_WHITE,
+      0.68,
+    );
+  }
+  pushOrientedQuad(
+    solid,
+    facadePoint3(frame, along - WINDOW_WIDTH / 2, glassOutward, y1),
+    facadePoint3(frame, along + WINDOW_WIDTH / 2, glassOutward, y1),
+    facadePoint3(frame, along + WINDOW_WIDTH / 2, casingOutward, y1),
+    facadePoint3(frame, along - WINDOW_WIDTH / 2, casingOutward, y1),
+    [0, -1, 0],
+    TRIM_WHITE,
+    0.62,
+  );
+}
+
+function pushProjectingBayPier(
+  solid: ReturnType<typeof createSink>,
+  frame: FacadeFrame,
+  along: number,
+): void {
+  // A shallow full-height brick pier is the outer masonry plane. Only its
+  // exposed front and two side faces are emitted; the back, top, and bottom are
+  // hidden in the wall/eave/base junctions. That keeps the depth redesign close
+  // to triangle-neutral while preserving oblique parallax and shadow.
+  const width = 0.28;
+  const innerOutward = 0.012;
+  const outerOutward = innerOutward + 0.22;
+  const y0 = 0.62;
+  const y1 = LIDAR_EAVE_HEIGHT - 0.42;
+  pushPanel(solid, frame, along, (y0 + y1) / 2, width, y1 - y0, outerOutward, BRICK, 0.96);
+  for (const side of [-1, 1]) {
+    pushFacadeDepthQuad(
+      solid,
+      frame,
+      along + side * width / 2,
+      y0,
+      y1,
+      innerOutward,
+      outerOutward,
+      side,
+      BRICK,
+      side < 0 ? 0.82 : 0.9,
+    );
+  }
 }
 
 function pushContinuousBayRhythm(
@@ -279,12 +390,25 @@ function pushContinuousBayRhythm(
     const first = Math.ceil((usableStart - alignOrigin) / BAY_PITCH) * BAY_PITCH + alignOrigin;
     let bays = 0;
     let windows = 0;
+    let lastCoordinate = first;
     for (let coordinate = first; coordinate <= usableEnd + 1e-6; coordinate += BAY_PITCH) {
       bays += 1;
+      lastCoordinate = coordinate;
       for (let floor = 0; floor < floorCenters.length; floor += 1) {
         if (skip?.(segment, coordinate, floor)) continue;
-        pushPunchedWindow(solid, glazing, frame, coordinate - centerCoordinate, floorCenters[floor]!);
+        pushPunchedWindow(solid, glazing, frame, coordinate - centerCoordinate, floorCenters[floor]!, floor === 0);
         windows += 1;
+      }
+    }
+    let piers = 0;
+    if (bays > 0) {
+      for (let boundary = first - BAY_PITCH / 2; boundary <= lastCoordinate + BAY_PITCH / 2 + 1e-6; boundary += BAY_PITCH) {
+        // Keep the entrance and short end returns clear; intermediate piers are
+        // enough to establish the measured bay rhythm and wall thickness.
+        if (boundary < usableStart + 0.34 || boundary > usableEnd - 0.34) continue;
+        if (segment.orientation === "horizontal" && segment.outward > 0 && Math.abs(boundary - alignOrigin) < 4.8) continue;
+        pushProjectingBayPier(solid, frame, boundary - centerCoordinate);
+        piers += 1;
       }
     }
     if (bays > 0 && windows > 0) {
@@ -297,6 +421,7 @@ function pushContinuousBayRhythm(
         bays,
         floors: floorCenters.length,
         windows,
+        piers,
       });
     }
   }
@@ -513,6 +638,7 @@ export function buildNewCabellLandmark(
   }
 
   const punchedWindows = rhythm.reduce((sum, item) => sum + item.windows, 0);
+  const projectingBayPiers = rhythm.reduce((sum, item) => sum + item.piers, 0);
   finishLandmark(group, "landmark-new-cabell-hall", cx, cz, solid, glazing, materials, {
     sixStoryBrickClassroomMass: true,
     northGlassCentralStair: true,
@@ -535,6 +661,8 @@ export function buildNewCabellLandmark(
     lidarPeakMeters: LIDAR_PEAK_HEIGHT,
     continuousBayFacades: rhythm.length,
     continuousPunchedWindows: punchedWindows,
+    projectingFacadeBayPiers: projectingBayPiers,
+    punchedWindowGlassRecessMeters: 0.19,
     dominantFacadeBayPitchMeters: BAY_PITCH,
     dominantFacadeFloorCount: FLOOR_COUNT,
     inferredFenestrationRegularized: true,
@@ -562,6 +690,7 @@ export function buildNewCabellLandmark(
       inferred: [
         "roof partition lines are inferred from the concave OSM footprint rather than a surveyed roof plan",
         "punched-window rhythm is a regularized six-tier inferred bay system, not a window-by-window survey",
+        "full-height shallow brick bay piers are inferred masonry depth structure; their 0.22 m projection is a walking-scale design derivation, not a surveyed dimension",
         "terrace rail and porch profiles are restrained representations of documented renovation elements",
       ],
       facadeRhythm: rhythm,

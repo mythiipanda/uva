@@ -17,6 +17,7 @@ interface RhythmSummary {
   bays: number;
   floors: number;
   windows: number;
+  piers: number;
 }
 
 function targetWorld(): WorldSnapshot {
@@ -113,6 +114,8 @@ describe("New Cabell Hall measured massing", () => {
     expect(frontRhythm.length).toBeGreaterThanOrEqual(5);
     expect(sideRhythm.length).toBeGreaterThanOrEqual(6);
     expect(landmark.userData.features.continuousPunchedWindows).toBeGreaterThan(280);
+    expect(landmark.userData.features.projectingFacadeBayPiers).toBeGreaterThan(35);
+    expect(landmark.userData.features.punchedWindowGlassRecessMeters).toBeCloseTo(0.19, 5);
     expect(landmark.userData.features.dominantFacadeBayPitchMeters).toBeCloseTo(3.2, 5);
     expect(landmark.userData.features.dominantFacadeFloorCount).toBe(6);
     for (const item of rhythm) {
@@ -121,6 +124,7 @@ describe("New Cabell Hall measured massing", () => {
       expect(item.bays * 3.2 / length).toBeGreaterThan(0.62);
       expect(item.windows / item.bays).toBeGreaterThan(4.2);
       expect(item.windows / item.bays).toBeLessThanOrEqual(6);
+      expect(item.piers).toBeGreaterThanOrEqual(Math.max(1, Math.floor(item.bays / 2)));
     }
     materials.dispose();
   });
@@ -129,7 +133,7 @@ describe("New Cabell Hall measured massing", () => {
     const { materials, landmark } = buildNewCabell();
     const triangles = triangleCount(landmark);
 
-    expect(triangles).toBeLessThanOrEqual(3000);
+    expect(triangles).toBeLessThanOrEqual(2866);
     expect(landmark.userData.triangleBudget.total).toBe(triangles);
     expect(landmark.userData.features.measuredFacade).toBe(false);
     expect(landmark.userData.features.inferredFenestrationRegularized).toBe(true);
@@ -137,6 +141,10 @@ describe("New Cabell Hall measured massing", () => {
     expect(landmark.userData.evidenceSources.join(" ")).toContain("lane-supplied-lidar-extraction:w339366929");
     expect(landmark.userData.provenance.inferred.join(" ")).toContain("not a window-by-window survey");
     expect(landmark.userData.provenance.inferred.join(" ")).toContain("restrained representations");
+    expect(landmark.userData.provenance.inferred.join(" ")).toContain("not a surveyed dimension");
+    expect(landmark.userData.features.projectingFacadeBayPiers).toBe(
+      (landmark.userData.provenance.facadeRhythm as RhythmSummary[]).reduce((sum, item) => sum + item.piers, 0),
+    );
     materials.dispose();
   });
 });
