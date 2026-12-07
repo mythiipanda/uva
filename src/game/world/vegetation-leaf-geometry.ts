@@ -325,13 +325,13 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
     }
   });
 
-  // Interior crown core: a compact six-sided, vertically lobed volume inside
+  // Interior crown core: a compact four-sided, vertically lobed volume inside
   // the leaf-card shell. It is deliberately marked with aLeaf.x < -1.5 so the
   // persistent-card and close-range dissolve rules never punch holes through
   // it. Because these triangles live in the same geometry and instanced mesh,
   // continuity costs no additional draw call or material/program.
   const shape = SILHOUETTE_SHAPES[options.silhouette];
-  const coreSegments = 6;
+  const coreSegments = 4;
   const coreCenterY = crownBaseY + crownDepth * shape.centerYRatio;
   const coreTop = { x: 0, y: crownBaseY + crownDepth * 0.9, z: 0 };
   const coreBottom = { x: 0, y: crownBaseY + crownDepth * 0.1, z: 0 };

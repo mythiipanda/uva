@@ -273,7 +273,7 @@ describe("measured canopy visual integration pilot", () => {
       console.info(
         `measured-canopy-cost ${JSON.stringify({ areaId: viewpoint.areaId, viewpoint: { x: viewpoint.x, z: viewpoint.z }, visibleDelta: measured.visible, loadedDelta: measured.loaded })}`,
       );
-      expect(measured.loaded, `${viewpoint.areaId} loaded cost`).toEqual({ objects: 12, meshObjects: 12, triangles: 3120 });
+      expect(measured.loaded, `${viewpoint.areaId} loaded cost`).toEqual({ objects: 12, meshObjects: 12, triangles: 3312 });
       expect(measured.visible, `${viewpoint.areaId} visible cost`).toEqual({
         objects: viewpoint.visibleObjects,
         meshObjects: viewpoint.visibleMeshObjects,

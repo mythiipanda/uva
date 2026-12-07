@@ -235,10 +235,10 @@ describe("instanced leaf-card vegetation", () => {
   it("uses ordered non-billboard leaf cards with volumetric crown normals and bounded detail tiers", () => {
     const high = buildCanopyGeometry("rounded", "high");
     const medium = buildCanopyGeometry("rounded", "medium");
-    expect(geometryTriangles(high)).toBe(CANOPY_CARD_COUNTS.high * 2 + 12);
-    expect(geometryTriangles(medium)).toBe(CANOPY_CARD_COUNTS.medium * 2 + 12);
-    expect(geometryTriangles(high)).toBe(84);
-    expect(geometryTriangles(medium)).toBe(52);
+    expect(geometryTriangles(high)).toBe(CANOPY_CARD_COUNTS.high * 2 + 8);
+    expect(geometryTriangles(medium)).toBe(CANOPY_CARD_COUNTS.medium * 2 + 8);
+    expect(geometryTriangles(high)).toBe(80);
+    expect(geometryTriangles(medium)).toBe(48);
     expect(geometryTriangles(medium)).toBeLessThan(geometryTriangles(high));
     for (const [detail, geometry] of [["high", high], ["medium", medium]] as const) {
       const positions = geometry.getAttribute("position") as THREE.BufferAttribute;
@@ -265,7 +265,7 @@ describe("instanced leaf-card vegetation", () => {
           expect(leafMeta.getY(i)).toBe(0);
         }
       }
-      expect(coreVertices).toBe(36);
+      expect(coreVertices).toBe(24);
     }
 
     const positions = high.getAttribute("position") as THREE.BufferAttribute;
@@ -376,7 +376,7 @@ describe("instanced leaf-card vegetation", () => {
       const mean = spreads.reduce((sum, spread) => sum + spread, 0) / spreads.length;
       expect(Math.min(...spreads), `${archetype} minimum card depth`).toBeGreaterThan(0.025);
       expect(mean, `${archetype} mean card depth`).toBeGreaterThan(0.055);
-      expect(geometryTriangles(geometry)).toBe(84);
+      expect(geometryTriangles(geometry)).toBe(80);
       geometry.dispose();
     }
   });
@@ -437,7 +437,7 @@ describe("instanced leaf-card vegetation", () => {
       }
       expect(maxNarrowOuterFraction, `${archetype} narrow outer-card fraction`).toBeLessThanOrEqual(0.15);
       expect(narrowRimCards, `${archetype} narrow silhouette cards`).toBe(0);
-      expect(geometryTriangles(geometry)).toBe(84);
+      expect(geometryTriangles(geometry)).toBe(80);
       geometry.dispose();
     }
   });
@@ -738,12 +738,12 @@ describe("instanced leaf-card vegetation", () => {
     expect(instancedMeshes(vegetation.group, "tree-")).toHaveLength(6);
     expect(detailed.some((mesh) => mesh.visible)).toBe(true);
     expect(far.every((mesh) => !mesh.visible)).toBe(true);
-    expect(detailed.every((mesh) => geometryTriangles(mesh.geometry) === CANOPY_CARD_COUNTS.high * 2 + 12)).toBe(true);
+    expect(detailed.every((mesh) => geometryTriangles(mesh.geometry) === CANOPY_CARD_COUNTS.high * 2 + 8)).toBe(true);
     const high = visibleTreeCost(vegetation.group);
 
     vegetation.setQuality("medium");
     expect(canopyGeometryDetailForQuality("medium")).toBe("medium");
-    expect(detailed.every((mesh) => geometryTriangles(mesh.geometry) === CANOPY_CARD_COUNTS.medium * 2 + 12)).toBe(true);
+    expect(detailed.every((mesh) => geometryTriangles(mesh.geometry) === CANOPY_CARD_COUNTS.medium * 2 + 8)).toBe(true);
     expect(detailed.some((mesh) => mesh.visible)).toBe(true);
     expect(far.every((mesh) => !mesh.visible)).toBe(true);
     const medium = visibleTreeCost(vegetation.group);
@@ -754,8 +754,8 @@ describe("instanced leaf-card vegetation", () => {
     const low = visibleTreeCost(vegetation.group);
     console.info(`vegetation-leaf-quality-cost ${JSON.stringify({ high, medium, low, treeMeshObjects: 6 })}`);
 
-    expect(high).toEqual({ objects: 4, triangles: 1560 });
-    expect(medium).toEqual({ objects: 4, triangles: 1078 });
+    expect(high).toEqual({ objects: 4, triangles: 1512 });
+    expect(medium).toEqual({ objects: 4, triangles: 1034 });
     expect(low).toEqual({ objects: 2, triangles: 224 });
     expect(medium.triangles).toBeLessThan(high.triangles);
     expect(low.triangles).toBeLessThan(medium.triangles);

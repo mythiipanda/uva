@@ -576,12 +576,12 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   const measuredHardscapeLine = (line: WorldLine): boolean =>
     measuredCellCutoff > 0 && line.points.some((point) => terrain.cellSizeAt(point[0], point[1]) <= measuredCellCutoff);
   // Cost-bounded contact correctness: hardscape near the measured terrain grid
-  // (the walkable campus fabric, including the JPJ/Fry's Spring approach south of
+  // (the walkable campus fabric, including the JPJ approach just south of
   // the grid edge) receives conforming surface refinement. Far-flung exurban
   // network fragments keep cheaper centerline-densified ribbons, where remaining
   // error is small because outer USGS relief is gentle away from the core hills.
   // When no high-resolution grid exists at all, correctness wins by default.
-  const MEASURED_CONTACT_MARGIN = 320;
+  const MEASURED_CONTACT_MARGIN = 180;
   const measuredContactBounds = detailBounds
     ? {
         minX: detailBounds.minX - MEASURED_CONTACT_MARGIN,
