@@ -1,0 +1,72 @@
+import { describe, expect, it } from "vitest";
+import worldJson from "../public/data/world.json";
+import { createWorldMaterials } from "../src/game/render/materials";
+import { buildLandmarks } from "../src/game/world/landmarks";
+import { SCOTT_STADIUM_FRAME } from "../src/game/world/landmarks/athletic";
+import { measureScottStadiumFootprintConsumption } from "../src/game/world/landmarks/scott-stadium";
+import type { Vec2, WorldSnapshot } from "../src/types/world";
+
+const world = worldJson as unknown as WorldSnapshot;
+const scott = world.landmarks.find((landmark) => landmark.id === "scott-stadium")!;
+const measuredDuplicate = world.buildings.find((building) => building.id === "w44528259")!;
+
+function scottPlanPoint(u: number, v: number): Vec2 {
+  const [cx, cz] = scott.position;
+  return [
+    cx + u * SCOTT_STADIUM_FRAME.ux + v * SCOTT_STADIUM_FRAME.vx,
+    cz + u * SCOTT_STADIUM_FRAME.uz + v * SCOTT_STADIUM_FRAME.vz,
+  ];
+}
+
+describe("Scott Stadium ordinary-footprint consumption", () => {
+  it("recognizes the untagged measured stadium footprint by two-way geometric overlap, not by kind or id", () => {
+    expect(measuredDuplicate.landmarkId).toBeUndefined();
+    expect(measuredDuplicate.kind).toBe("athletics");
+
+    const match = measureScottStadiumFootprintConsumption(measuredDuplicate, scott.position);
+    expect(match.consume).toBe(true);
+    expect(match.planWidthMeters).toBeGreaterThan(200);
+    expect(match.planDepthMeters).toBeGreaterThan(220);
+    expect(match.candidateCoverage).toBeGreaterThan(0.8);
+    expect(match.envelopeCoverage).toBeGreaterThan(0.55);
+    expect(match.overlapCoefficient).toBeGreaterThan(0.5);
+    expect(match.intersectionAreaSquareMeters).toBeGreaterThan(18_000);
+  });
+
+  it("does not consume small athletic or ancillary buildings merely because they lie inside the stadium envelope", () => {
+    const smallAthleticFootprint = [
+      scottPlanPoint(-11, -18),
+      scottPlanPoint(11, -18),
+      scottPlanPoint(11, 2),
+      scottPlanPoint(-11, 2),
+    ];
+    const match = measureScottStadiumFootprintConsumption({ footprint: smallAthleticFootprint }, scott.position);
+
+    expect(match.candidateCoverage).toBeGreaterThan(0.9);
+    expect(match.envelopeCoverage).toBeLessThan(0.03);
+    expect(match.consume).toBe(false);
+  });
+
+  it("rejects the same stadium-scale footprint when it is shifted away from the authored landmark", () => {
+    const shifted = measuredDuplicate.footprint.map(([x, z]): Vec2 => [x + 260, z]);
+    const match = measureScottStadiumFootprintConsumption({ footprint: shifted }, scott.position);
+
+    expect(match.planWidthMeters).toBeGreaterThan(200);
+    expect(match.candidateCoverage).toBe(0);
+    expect(match.consume).toBe(false);
+  });
+
+  it("feeds only the duplicate measured mass into the renderer consumption contract", () => {
+    const materials = createWorldMaterials();
+    const result = buildLandmarks(world, materials);
+    const stadium = result.group.getObjectByName("landmark-scott-stadium");
+
+    expect(stadium).toBeTruthy();
+    expect(result.consumedBuildingIds.has("w44528259")).toBe(true);
+    expect(stadium!.userData.consumedMeasuredFootprints).toEqual(["w44528259"]);
+    for (const id of ["r4811100", "r4811100:1", "w339403850", "w339403866", "w44528329"]) {
+      expect(result.consumedBuildingIds.has(id)).toBe(false);
+    }
+    materials.dispose();
+  });
+});

@@ -23,7 +23,7 @@ import { buildPavilionLandmark } from "./landmarks/pavilion";
 import { buildShannonLandmark } from "./landmarks/shannon";
 import { buildRiceLandmark } from "./landmarks/rice";
 import { buildNewcombLandmark } from "./landmarks/newcomb";
-import { buildScottStadiumLandmark } from "./landmarks/scott-stadium";
+import { buildScottStadiumLandmark, measureScottStadiumFootprintConsumption } from "./landmarks/scott-stadium";
 import { buildJPJArenaLandmark } from "./landmarks/jpj-arena";
 import { buildFralinMuseumLandmark, buildMcIntireAmphitheatreLandmark, buildMemorialGymnasiumLandmark, buildNewCabellLandmark } from "./landmarks/central-academic";
 import { buildAldermanRoadDistrictLandmark } from "./landmarks/alderman-road";
@@ -217,6 +217,25 @@ function mergeStaticLandmark(group: THREE.Group): void {
   for (const geometry of originals) geometry.dispose();
 }
 
+/**
+ * Consumes ordinary source footprints only when their measured two-dimensional
+ * extent is demonstrably the same object as a detailed authored landmark. This
+ * is runtime compatibility for baked world snapshots whose source entity was
+ * not linked during generation; it is not a kind- or id-based visibility rule.
+ */
+function consumeScottFootprintsRepresentedByDetailedLandmark(world: WorldSnapshot, consumed: Set<string>): string[] {
+  const landmark = world.landmarks.find((candidate) => candidate.id === "scott-stadium");
+  if (!landmark || LANDMARK_BUILDERS["scott-stadium"] === undefined) return [];
+  const consumedIds: string[] = [];
+  for (const building of world.buildings) {
+    if (building.landmarkId || consumed.has(building.id)) continue;
+    if (!measureScottStadiumFootprintConsumption(building, landmark.position).consume) continue;
+    consumed.add(building.id);
+    consumedIds.push(building.id);
+  }
+  return consumedIds;
+}
+
 export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials, terrain?: TerrainSampler): LandmarkBuildResult {
   const group = new THREE.Group();
   group.name = "landmarks";
@@ -238,6 +257,8 @@ export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials, 
     }
   }
 
+  const representedScottFootprintIds = consumeScottFootprintsRepresentedByDetailedLandmark(world, consumed);
+
   for (const landmark of world.landmarks) {
     const pavilion = pavilions.get(landmark.id);
     if (pavilion && axis) {
@@ -255,6 +276,9 @@ export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials, 
     const child = group.children[group.children.length - 1];
     if (terrain && landmark.id !== "the-lawn" && landmark.id !== "rotunda" && landmark.id !== "beta-bridge" && group.children.length > before && child instanceof THREE.Group) {
       child.position.y = building ? measureTerrainPad(terrain, building.footprint).base : terrain.sampleHeight(position[0], position[1]);
+    }
+    if (landmark.id === "scott-stadium" && child instanceof THREE.Group && representedScottFootprintIds.length > 0) {
+      child.userData.consumedMeasuredFootprints = [...representedScottFootprintIds];
     }
   }
 

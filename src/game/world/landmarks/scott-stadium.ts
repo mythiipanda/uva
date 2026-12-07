@@ -16,6 +16,8 @@ import {
 } from "../../materials/palette";
 import type { WorldMaterials } from "../../render/materials";
 import { buildGeometry, createSink, type GeometrySink } from "../../render/merge";
+import type { Vec2, WorldBuilding } from "@/types/world";
+import { pointInPolygon, polygonCentroid } from "../geo";
 import { createTerrainSampler, measureTerrainPad, type TerrainSampler } from "../terrain-sampler";
 import {
   ATHLETIC_FRONTAGE_HINTS,
@@ -139,6 +141,190 @@ export const SCOTT_STADIUM_BUDGET = {
   maxTriangles: 22_000,
   maxMeshes: 3,
 };
+
+/**
+ * Two-way geometric contract for consuming an ordinary OSM building footprint
+ * when the detailed Scott landmark is the authoritative representation of the
+ * same measured feature. The thresholds intentionally do not inspect building
+ * kind, name, or source id: a small athletic ancillary building inside the
+ * envelope survives because it cannot cover a substantial fraction of the
+ * landmark, while a large non-athletic duplicate of the stadium is consumed.
+ */
+export const SCOTT_STADIUM_FOOTPRINT_CONSUMPTION = {
+  sampleStepMeters: 4,
+  minimumPlanWidthMeters: 150,
+  minimumPlanDepthMeters: 190,
+  minimumCandidateCoverage: 0.7,
+  minimumEnvelopeCoverage: 0.42,
+  minimumOverlapCoefficient: 0.38,
+} as const;
+
+export interface ScottStadiumFootprintConsumption {
+  consume: boolean;
+  planWidthMeters: number;
+  planDepthMeters: number;
+  centroidPlanU: number;
+  centroidPlanV: number;
+  candidateAreaSquareMeters: number;
+  envelopeAreaSquareMeters: number;
+  intersectionAreaSquareMeters: number;
+  candidateCoverage: number;
+  envelopeCoverage: number;
+  overlapCoefficient: number;
+}
+
+/** Operational two-dimensional envelope of the authored stadium bowl/concourse mass. */
+export function scottStadiumConsumptionEnvelope(position: readonly [number, number]): Vec2[] {
+  return ellipseRingInWorld(position[0], position[1], FRAME, 0, CENTER_V, OUTER_U + 5, OUTER_V + 5, 64);
+}
+
+function scottPlanCoordinates(position: readonly [number, number], x: number, z: number): { u: number; v: number } {
+  const dx = x - position[0];
+  const dz = z - position[1];
+  return {
+    u: dx * FRAME.ux + dz * FRAME.uz,
+    v: dx * FRAME.vx + dz * FRAME.vz,
+  };
+}
+
+function ringWithHolesContains(ring: readonly Vec2[], holes: readonly Vec2[][] | undefined, x: number, z: number): boolean {
+  if (!pointInPolygon(x, z, ring)) return false;
+  return !(holes ?? []).some((hole) => pointInPolygon(x, z, hole));
+}
+
+function ringBounds(ring: readonly Vec2[]): { minX: number; maxX: number; minZ: number; maxZ: number } {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const point of ring) {
+    minX = Math.min(minX, point[0]);
+    maxX = Math.max(maxX, point[0]);
+    minZ = Math.min(minZ, point[1]);
+    maxZ = Math.max(maxZ, point[1]);
+  }
+  return { minX, maxX, minZ, maxZ };
+}
+
+function sampledRingOverlap(
+  candidate: readonly Vec2[],
+  candidateHoles: readonly Vec2[][] | undefined,
+  envelope: readonly Vec2[],
+): { candidateArea: number; envelopeArea: number; intersectionArea: number } {
+  const step = SCOTT_STADIUM_FOOTPRINT_CONSUMPTION.sampleStepMeters;
+  const half = step / 2;
+  const a = ringBounds(candidate);
+  const b = ringBounds(envelope);
+  const minX = Math.min(a.minX, b.minX);
+  const maxX = Math.max(a.maxX, b.maxX);
+  const minZ = Math.min(a.minZ, b.minZ);
+  const maxZ = Math.max(a.maxZ, b.maxZ);
+  let candidateSamples = 0;
+  let envelopeSamples = 0;
+  let intersectionSamples = 0;
+  for (let z = minZ + half; z < maxZ; z += step) {
+    for (let x = minX + half; x < maxX; x += step) {
+      const inCandidate = ringWithHolesContains(candidate, candidateHoles, x, z);
+      const inEnvelope = pointInPolygon(x, z, envelope);
+      if (inCandidate) candidateSamples += 1;
+      if (inEnvelope) envelopeSamples += 1;
+      if (inCandidate && inEnvelope) intersectionSamples += 1;
+    }
+  }
+  const sampleArea = step * step;
+  return {
+    candidateArea: candidateSamples * sampleArea,
+    envelopeArea: envelopeSamples * sampleArea,
+    intersectionArea: intersectionSamples * sampleArea,
+  };
+}
+
+/**
+ * Measures whether an untagged ordinary footprint is the same stadium-scale
+ * object as the authored Scott landmark. The test is deliberately two-way:
+ * containment alone would consume small ancillary buildings merely because
+ * they stand inside the stadium precinct, while coverage alone would consume a
+ * much larger surrounding athletic-campus polygon. Requiring both, plus a
+ * stadium-scale plan size, makes the detailed landmark the single renderer of
+ * the overlapping measured footprint without suppressing a class of buildings.
+ */
+export function measureScottStadiumFootprintConsumption(
+  building: Pick<WorldBuilding, "footprint" | "holes">,
+  landmarkPosition: readonly [number, number],
+): ScottStadiumFootprintConsumption {
+  const footprint = building.footprint;
+  const empty = {
+    consume: false,
+    planWidthMeters: 0,
+    planDepthMeters: 0,
+    centroidPlanU: 0,
+    centroidPlanV: 0,
+    candidateAreaSquareMeters: 0,
+    envelopeAreaSquareMeters: 0,
+    intersectionAreaSquareMeters: 0,
+    candidateCoverage: 0,
+    envelopeCoverage: 0,
+    overlapCoefficient: 0,
+  };
+  if (footprint.length < 3) return empty;
+
+  let minU = Infinity;
+  let maxU = -Infinity;
+  let minV = Infinity;
+  let maxV = -Infinity;
+  for (const [x, z] of footprint) {
+    const { u, v } = scottPlanCoordinates(landmarkPosition, x, z);
+    minU = Math.min(minU, u);
+    maxU = Math.max(maxU, u);
+    minV = Math.min(minV, v);
+    maxV = Math.max(maxV, v);
+  }
+  const [centroidX, centroidZ] = polygonCentroid(footprint);
+  const centroid = scottPlanCoordinates(landmarkPosition, centroidX, centroidZ);
+  const planWidthMeters = maxU - minU;
+  const planDepthMeters = maxV - minV;
+  const envelopeRadiusU = OUTER_U + 5;
+  const envelopeMinV = CENTER_V - (OUTER_V + 5);
+  const envelopeMaxV = CENTER_V + (OUTER_V + 5);
+  const planOverlapU = Math.min(maxU, envelopeRadiusU) - Math.max(minU, -envelopeRadiusU);
+  const planOverlapV = Math.min(maxV, envelopeMaxV) - Math.max(minV, envelopeMinV);
+  if (planOverlapU <= 0 || planOverlapV <= 0) {
+    return {
+      ...empty,
+      planWidthMeters,
+      planDepthMeters,
+      centroidPlanU: centroid.u,
+      centroidPlanV: centroid.v,
+    };
+  }
+
+  const envelope = scottStadiumConsumptionEnvelope(landmarkPosition);
+  const overlap = sampledRingOverlap(footprint, building.holes, envelope);
+  const candidateCoverage = overlap.candidateArea > 0 ? overlap.intersectionArea / overlap.candidateArea : 0;
+  const envelopeCoverage = overlap.envelopeArea > 0 ? overlap.intersectionArea / overlap.envelopeArea : 0;
+  const unionArea = overlap.candidateArea + overlap.envelopeArea - overlap.intersectionArea;
+  const overlapCoefficient = unionArea > 0 ? overlap.intersectionArea / unionArea : 0;
+  const consume =
+    planWidthMeters >= SCOTT_STADIUM_FOOTPRINT_CONSUMPTION.minimumPlanWidthMeters &&
+    planDepthMeters >= SCOTT_STADIUM_FOOTPRINT_CONSUMPTION.minimumPlanDepthMeters &&
+    candidateCoverage >= SCOTT_STADIUM_FOOTPRINT_CONSUMPTION.minimumCandidateCoverage &&
+    envelopeCoverage >= SCOTT_STADIUM_FOOTPRINT_CONSUMPTION.minimumEnvelopeCoverage &&
+    overlapCoefficient >= SCOTT_STADIUM_FOOTPRINT_CONSUMPTION.minimumOverlapCoefficient;
+
+  return {
+    consume,
+    planWidthMeters,
+    planDepthMeters,
+    centroidPlanU: centroid.u,
+    centroidPlanV: centroid.v,
+    candidateAreaSquareMeters: overlap.candidateArea,
+    envelopeAreaSquareMeters: overlap.envelopeArea,
+    intersectionAreaSquareMeters: overlap.intersectionArea,
+    candidateCoverage,
+    envelopeCoverage,
+    overlapCoefficient,
+  };
+}
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
