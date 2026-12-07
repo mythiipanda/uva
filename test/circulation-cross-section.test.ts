@@ -16,7 +16,7 @@ import {
   type CirculationSliceModel,
 } from "../src/game/world/circulation-cross-section";
 import { pushCirculationCrossSectionTo } from "../src/game/world/circulation-cross-section-render";
-import { CONCRETE, ROAD_EDGE } from "../src/game/materials/palette";
+import { CONCRETE, PARKING, ROAD_EDGE } from "../src/game/materials/palette";
 import { CROSSWALK_PAINT } from "../src/game/world/hardscape";
 import { buildTerrain } from "../src/game/world/terrain";
 import type { WorldLine, WorldSnapshot } from "../src/types/world";
@@ -53,6 +53,17 @@ function colorPresent(colors: number[], hex: number, tolerance = 0.002): boolean
     if (Math.abs(colors[index]! - r) < tolerance && Math.abs(colors[index + 1]! - g) < tolerance && Math.abs(colors[index + 2]! - b) < tolerance) return true;
   }
   return false;
+}
+
+function positionsForColor(positions: number[], colors: number[], hex: number, tolerance = 0.002): number[][] {
+  const [r, g, b] = colorRGB(hex);
+  const vertices: number[][] = [];
+  for (let index = 0; index < colors.length; index += 3) {
+    if (Math.abs(colors[index]! - r) < tolerance && Math.abs(colors[index + 1]! - g) < tolerance && Math.abs(colors[index + 2]! - b) < tolerance) {
+      vertices.push([positions[index]!, positions[index + 1]!, positions[index + 2]!]);
+    }
+  }
+  return vertices;
 }
 
 describe("circulation cross-section model", () => {
@@ -171,6 +182,23 @@ describe("circulation cross-section rendering", () => {
     expect(Math.min(...ys)).toBeLessThan(0.07);
     expect(Math.max(...ys)).toBeGreaterThan(0.23);
     expect(ys.some((y) => Math.abs(y - 0.1) < 0.0001)).toBe(true);
+  });
+
+  it("conforms crossing plates and paint to the measured gutter instead of floating a horizontal overlay", () => {
+    const slice = onlySlice(world);
+    const sink = createSink();
+    pushCirculationCrossSectionTo(slice, () => sink);
+    const plateVertices = positionsForColor(sink.positions, sink.colors, PARKING, 0.0005);
+    expect(plateVertices.length).toBeGreaterThan(8);
+    const plateYs = plateVertices.map((vertex) => vertex[1]!);
+    expect(Math.max(...plateYs) - Math.min(...plateYs)).toBeGreaterThan(0.012);
+
+    const paintVertices = positionsForColor(sink.positions, sink.colors, CROSSWALK_PAINT, 0.0005);
+    expect(paintVertices.length).toBeGreaterThan(12);
+    const ys = paintVertices.map((vertex) => vertex[1]!);
+    expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(0.012);
+    expect(Math.min(...ys)).toBeLessThan(0.105);
+    expect(ys.every((y) => Math.abs(y - 0.116) > 1e-7)).toBe(true);
   });
 
   it("exposes evidence diagnostics and bounded cost on the terrain build artifact", async () => {

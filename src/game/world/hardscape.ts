@@ -32,7 +32,12 @@ const CONTROL_JOINT = 0x716e66;
 export const CONCRETE_EDGE = 0x8f8b80;
 const CONCRETE_EDGE_FACE = 0x77746c;
 export const CONCRETE_EDGE_Y = 0.086;
-export const ROAD_GUTTER_DROP = 0.011;
+// Derived from the measured `curb-gutter-authored-v1` gutter depression
+// (0.03 m) already compiled into the circulation evidence pack. The runtime
+// uses 31 mm rather than exactly 30 mm so legacy detailed-road gutters remain
+// vertically separated from the pre-existing 63 mm path-bed construction layer
+// at overlaps; the physical edge hierarchy is unchanged at walking scale.
+export const ROAD_GUTTER_DROP = 0.031;
 const ROAD_STEP_FACE = 0x343a41;
 export const PAVER_SURFACE = 0x835147;
 const PAVER_EDGE = 0x6f4238;
@@ -635,7 +640,7 @@ export function usesConstructedRoadEdge(line: WorldLine): boolean {
   return surface !== "gravel" && surface !== "unpaved" && surface !== "grass";
 }
 
-function crossingPlateColor(surface: WorldLineSurface | undefined): number {
+export function crossingPlateColor(surface: WorldLineSurface | undefined): number {
   switch (surface) {
     case "concrete":
       return CONCRETE;

@@ -7,7 +7,7 @@ import {
   STONE,
   WOOD_AREA,
 } from "../materials/palette";
-import { colorRGB, pushQuad, type SinkResolver } from "../render/merge";
+import { colorRGB, pushQuad, pushTri, type SinkResolver } from "../render/merge";
 import { polygonCentroid } from "./geo";
 import { axisCoords, lawnAxis } from "./lawn";
 import { buildLawnSection, ROTUNDA_STAIR } from "./lawn-section";
@@ -564,6 +564,42 @@ function pushColoredQuad(
   );
 }
 
+function pushColoredTri(
+  sinkFor: SinkResolver,
+  cx: number,
+  cz: number,
+  a: readonly number[],
+  b: readonly number[],
+  c: readonly number[],
+  normal: readonly [number, number, number],
+  hex: number,
+  tint: number,
+): void {
+  const [r, g, bl] = colorRGB(hex);
+  const abx = b[0]! - a[0]!;
+  const aby = b[1]! - a[1]!;
+  const abz = b[2]! - a[2]!;
+  const acx = c[0]! - a[0]!;
+  const acy = c[1]! - a[1]!;
+  const acz = c[2]! - a[2]!;
+  const geometricX = aby * acz - abz * acy;
+  const geometricY = abz * acx - abx * acz;
+  const geometricZ = abx * acy - aby * acx;
+  const facesNormal = geometricX * normal[0] + geometricY * normal[1] + geometricZ * normal[2] >= 0;
+  const middle = facesNormal ? b : c;
+  const last = facesNormal ? c : b;
+  pushTri(
+    sinkFor(cx, cz),
+    a[0]!, a[1]!, a[2]!,
+    middle[0]!, middle[1]!, middle[2]!,
+    last[0]!, last[1]!, last[2]!,
+    normal[0], normal[1], normal[2],
+    r * tint,
+    g * tint,
+    bl * tint,
+  );
+}
+
 interface SkirtProfilePoint {
   station: number;
   x: number;
@@ -943,6 +979,67 @@ export function pushMeasuredStairRun(run: MeasuredStairRun, sinkFor: SinkResolve
       color,
       1.025,
     );
+  }
+
+  // Integrated ramps share the stair chord while the adjacent treads step.
+  // Close that exposed structural seam instead of leaving a sawtooth gap (or
+  // z-overlapping the two surfaces) along the unencoded-ramp-side boundary.
+  // The side assignment itself remains explicitly labelled as an assumption in
+  // MeasuredStairRun.rampSideConfidence; no extra ramp width or ornament is added.
+  if (run.rampWidth > 0) {
+    for (const tread of run.treads) {
+      const startFrame = frameAt(centerline, tread.stationStart);
+      const endFrame = frameAt(centerline, tread.stationEnd);
+      const x0 = startFrame.x + startFrame.nx * treadOffsetEnd;
+      const z0 = startFrame.z + startFrame.nz * treadOffsetEnd;
+      const x1 = endFrame.x + endFrame.nx * treadOffsetEnd;
+      const z1 = endFrame.z + endFrame.nz * treadOffsetEnd;
+      const rampY0 = run.startY + run.signedRise * (tread.stationStart / centerline.length);
+      const rampY1 = run.startY + run.signedRise * (tread.stationEnd / centerline.length);
+      if (Math.abs(tread.topY - rampY0) < 1e-5 && Math.abs(tread.topY - rampY1) < 1e-5) continue;
+      let outwardX = (startFrame.nx + endFrame.nx) * 0.5;
+      let outwardZ = (startFrame.nz + endFrame.nz) * 0.5;
+      const outwardLength = Math.hypot(outwardX, outwardZ);
+      if (outwardLength > 1e-7) {
+        outwardX /= outwardLength;
+        outwardZ /= outwardLength;
+      } else {
+        outwardX = startFrame.nx;
+        outwardZ = startFrame.nz;
+      }
+      const startGap = Math.abs(tread.topY - rampY0);
+      const endGap = Math.abs(tread.topY - rampY1);
+      if (startGap > 1e-5 && endGap > 1e-5) {
+        pushColoredQuad(
+          sinkFor,
+          (x0 + x1) / 2,
+          (z0 + z1) / 2,
+          [x0, rampY0, z0],
+          [x1, rampY1, z1],
+          [x1, tread.topY, z1],
+          [x0, tread.topY, z0],
+          [outwardX, 0, outwardZ],
+          color,
+          0.84,
+        );
+      } else {
+        // The ideal stair chord intersects each tread exactly at one end, so
+        // the exposed cheek is triangular. Emitting the triangle directly
+        // avoids spending a degenerate second triangle on every step.
+        const apexAtStart = startGap > endGap;
+        pushColoredTri(
+          sinkFor,
+          (x0 + x1) / 2,
+          (z0 + z1) / 2,
+          [x0, rampY0, z0],
+          [x1, rampY1, z1],
+          apexAtStart ? [x0, tread.topY, z0] : [x1, tread.topY, z1],
+          [outwardX, 0, outwardZ],
+          color,
+          0.84,
+        );
+      }
+    }
   }
 
   pushStringers(run, centerline, color, sinkFor);

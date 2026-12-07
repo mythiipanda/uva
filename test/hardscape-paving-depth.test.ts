@@ -119,7 +119,8 @@ describe("hardscape paver material depth", () => {
     expect(a.positions.length / 3).toBeLessThan(150);
   });
 
-  it("emits a bounded two-level asphalt carriageway with gutter and edge faces", () => {
+  it("emits a bounded two-level asphalt carriageway with the measured-depth gutter and edge faces", () => {
+    expect(ROAD_GUTTER_DROP).toBe(0.031);
     const a = createSink();
     const b = createSink();
     pushRoadSurfaceConstructionTo([[0, 0], [20, 0]], 9, "asphalt", 0.093, 0x464c54, () => a, 1);
@@ -129,6 +130,10 @@ describe("hardscape paver material depth", () => {
     const zs = Array.from({ length: a.positions.length / 3 }, (_, i) => a.positions[i * 3 + 2]!);
     expect(ys.some((y) => Math.abs(y - 0.093) < 1e-6)).toBe(true);
     expect(ys.some((y) => Math.abs(y - (0.093 - ROAD_GUTTER_DROP)) < 1e-6)).toBe(true);
+    // Preserve the physical walking-edge hierarchy without collapsing onto the
+    // road-bed face: gutter below the 78 mm walking surface, above the 48 mm bed.
+    expect(0.093 - ROAD_GUTTER_DROP).toBeLessThan(0.078);
+    expect(0.093 - ROAD_GUTTER_DROP).toBeGreaterThan(0.048);
     expect(ys.some((y) => y < 0.06)).toBe(true);
     expect(Math.max(...zs.map(Math.abs))).toBeLessThanOrEqual(4.501);
     expect(a.positions.length / 3).toBeGreaterThan(40);

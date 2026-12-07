@@ -3,10 +3,11 @@ import { describe, expect, it } from "vitest";
 import type { InputFrame } from "../src/game/core/systems";
 import { createInputFrame } from "../src/game/input/types";
 import { createPlayerController } from "../src/game/player/PlayerController";
+import { createSink } from "../src/game/render/merge";
 import { createWorldMaterials } from "../src/game/render/materials";
 import { ChunkBuilder } from "../src/game/world/chunks";
 import { createCollisionSystem } from "../src/game/world/collision";
-import { collectMeasuredStairRuns, gradeTerrainForMeasuredStairs, measureStairLine, type MeasuredStairRun } from "../src/game/world/steps";
+import { collectMeasuredStairRuns, gradeTerrainForMeasuredStairs, measureStairLine, pushMeasuredStairRun, type MeasuredStairRun } from "../src/game/world/steps";
 import { buildTerrain } from "../src/game/world/terrain";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
@@ -192,6 +193,42 @@ describe("measured OSM stair geometry", () => {
     expect(treadY).toBeCloseTo(1.2, 3);
     expect(collision.resolveCircle(5.2, -1.0, 0.36, 0.9)).toEqual([]);
     collision.dispose();
+  });
+
+  it("closes the exposed seam between integrated ramp chord and stepped treads within a bounded cost", () => {
+    const world = slopedWorld({
+      id: "ramp-stair-seam",
+      points: [[0, 0], [10, 0]],
+      kind: "path",
+      width: 2.5,
+      circulation: { feature: "steps", stairs: { incline: "up", stepCount: 10, ramp: "yes" } },
+    });
+    const run = measured(world);
+    const sink = createSink();
+    pushMeasuredStairRun(run, () => sink);
+
+    let seamTriangles = 0;
+    let outwardFacingSeamTriangles = 0;
+    for (let index = 0; index < sink.positions.length; index += 9) {
+      const xs = [sink.positions[index]!, sink.positions[index + 3]!, sink.positions[index + 6]!];
+      const ys = [sink.positions[index + 1]!, sink.positions[index + 4]!, sink.positions[index + 7]!];
+      const zs = [sink.positions[index + 2]!, sink.positions[index + 5]!, sink.positions[index + 8]!];
+      const xSpan = Math.max(...xs) - Math.min(...xs);
+      const ySpan = Math.max(...ys) - Math.min(...ys);
+      const zSpan = Math.max(...zs) - Math.min(...zs);
+      const seamZ = -(run.width / 2 - run.rampWidth);
+      if (xSpan > 0.2 && ySpan > 0.05 && zSpan < 0.02 && zs.every((z) => Math.abs(z - seamZ) < 0.002)) {
+        seamTriangles += 1;
+        // For this eastward test line the assumed integrated ramp occupies the
+        // negative-Z side; seam faces must present outward rather than being
+        // back-face-culled when viewed from the ramp.
+        if ((sink.normals[index + 2] ?? 0) < -0.9) outwardFacingSeamTriangles += 1;
+      }
+    }
+    expect(seamTriangles).toBeGreaterThanOrEqual(run.stepCount);
+    expect(outwardFacingSeamTriangles).toBe(seamTriangles);
+    expect(sink.triangleCount).toBeLessThan(120);
+    console.info(`stair-ramp-seam-cost ${JSON.stringify({ stepCount: run.stepCount, triangles: sink.triangleCount })}`);
   });
 
   it("emits only stepped chunk geometry for a stair line, without the duplicate flat ribbon", () => {

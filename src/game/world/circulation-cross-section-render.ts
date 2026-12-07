@@ -1,12 +1,13 @@
-import type { WorldLineSurface } from "@/types/world";
+import type { Vec2, WorldLineSurface } from "@/types/world";
 import { CONCRETE, ROAD, ROAD_EDGE } from "../materials/palette";
 import { colorRGB, pushQuad, type GeometrySink, type SinkResolver } from "../render/merge";
-import { pushPedestrianCrossingTo } from "./hardscape";
+import { CROSSWALK_PAINT, crossingPlateColor } from "./hardscape";
 import {
   circulationGeometryChainages,
   circulationHeightOffsetAt,
   circulationPointAtLateral,
   FLAT_ROAD_RIBBON_Y,
+  projectToCirculationSlice,
   sampleCirculationProfile,
   type CirculationProfile,
   type CirculationSliceModel,
@@ -157,6 +158,199 @@ function emitSidewalkControlJoints(model: CirculationSliceModel, sinkFor: SinkRe
   return triangles;
 }
 
+// Derived anti-z-fighting/layer-separation lifts, not measured paint or plate
+// thickness. They preserve the pre-existing crossing layer order while the
+// horizontal positions and carriageway heights come from measured circulation evidence.
+const CROSSING_SURFACE_LIFT = 0.007;
+const CROSSING_MARKING_LIFT = 0.021;
+
+interface CrossingFrame {
+  x: number;
+  z: number;
+  nx: number;
+  nz: number;
+}
+
+function crossingFrames(points: readonly Vec2[]): CrossingFrame[] {
+  const tangents: Vec2[] = [];
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const a = points[index]!;
+    const b = points[index + 1]!;
+    const length = Math.max(1e-7, Math.hypot(b[0] - a[0], b[1] - a[1]));
+    tangents.push([(b[0] - a[0]) / length, (b[1] - a[1]) / length]);
+  }
+  return points.map((point, index) => {
+    let tx: number;
+    let tz: number;
+    if (index === 0) {
+      [tx, tz] = tangents[0] ?? [1, 0];
+    } else if (index === points.length - 1) {
+      [tx, tz] = tangents[tangents.length - 1] ?? [1, 0];
+    } else {
+      const before = tangents[index - 1]!;
+      const after = tangents[index]!;
+      const sx = before[0] + after[0];
+      const sz = before[1] + after[1];
+      const length = Math.hypot(sx, sz);
+      if (length > 1e-7) {
+        tx = sx / length;
+        tz = sz / length;
+      } else {
+        [tx, tz] = before;
+      }
+    }
+    return { x: point[0], z: point[1], nx: tz, nz: -tx };
+  });
+}
+
+/**
+ * Height-samples crossing paint/plates against the same measured carriageway
+ * solver used for collision. The crossing ways end at kerb evidence nodes, but
+ * their visual plates must follow the depressed gutter rather than floating as
+ * one horizontal plane across the road. Lateral samples are clamped just inside
+ * the measured carriageway so kerb nodes do not make the plate climb the curb.
+ */
+function crossingCarriagewayHeight(model: CirculationSliceModel, x: number, z: number): number {
+  const projected = projectToCirculationSlice(model, x, z);
+  if (!projected) return FLAT_ROAD_RIBBON_Y;
+  const profile = sampleCirculationProfile(model, projected.chainage);
+  const inset = 0.004;
+  const minLateral = -profile.rightEdgeOffset + inset;
+  const maxLateral = profile.leftEdgeOffset - inset;
+  const lateral = Math.min(maxLateral, Math.max(minLateral, projected.lateral));
+  return circulationHeightOffsetAt(model, projected.chainage, lateral) ?? FLAT_ROAD_RIBBON_Y;
+}
+
+function emitCrossingRibbon(
+  model: CirculationSliceModel,
+  points: readonly Vec2[],
+  width: number,
+  lateralOffset: number,
+  lift: number,
+  hex: number,
+  sinkFor: SinkResolver,
+): number {
+  if (points.length < 2 || width <= 0) return 0;
+  const frames = crossingFrames(points);
+  const half = width / 2;
+  const [r, g, b] = colorRGB(hex);
+  let triangles = 0;
+  const vertex = (frame: CrossingFrame, side: -1 | 1): [number, number, number] => {
+    const lateral = lateralOffset + side * half;
+    const x = frame.x + frame.nx * lateral;
+    const z = frame.z + frame.nz * lateral;
+    return [x, crossingCarriagewayHeight(model, x, z) + lift, z];
+  };
+  for (let index = 0; index < frames.length - 1; index += 1) {
+    const a0 = vertex(frames[index]!, -1);
+    const a1 = vertex(frames[index]!, 1);
+    const c0 = vertex(frames[index + 1]!, -1);
+    const c1 = vertex(frames[index + 1]!, 1);
+    pushQuad(
+      sinkFor((a0[0] + a1[0] + c0[0] + c1[0]) / 4, (a0[2] + a1[2] + c0[2] + c1[2]) / 4),
+      a0[0], a0[1], a0[2],
+      c0[0], c0[1], c0[2],
+      c1[0], c1[1], c1[2],
+      a1[0], a1[1], a1[2],
+      0, 1, 0,
+      r, g, b,
+    );
+    triangles += 2;
+  }
+  return triangles;
+}
+
+function crossingEndBarPoints(points: readonly Vec2[], width: number, depth: number, end: "start" | "end"): Vec2[] | null {
+  if (points.length < 2) return null;
+  const a = end === "start" ? points[0]! : points[points.length - 1]!;
+  const b = end === "start" ? points[1]! : points[points.length - 2]!;
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (length < 1e-6) return null;
+  const ux = (b[0] - a[0]) / length;
+  const uz = (b[1] - a[1]) / length;
+  const nx = uz;
+  const nz = -ux;
+  const cx = a[0] + ux * depth * 0.55;
+  const cz = a[1] + uz * depth * 0.55;
+  const half = width / 2;
+  return [
+    [cx + nx * half, cz + nz * half],
+    [cx - nx * half, cz - nz * half],
+  ];
+}
+
+function polylineLength(points: readonly Vec2[]): number {
+  let length = 0;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    length += Math.hypot(points[index + 1]![0] - points[index]![0], points[index + 1]![1] - points[index]![1]);
+  }
+  return length;
+}
+
+function interpolatePolyline(points: readonly Vec2[], station: number): Vec2 {
+  let travelled = 0;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const a = points[index]!;
+    const b = points[index + 1]!;
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (station <= travelled + length || index === points.length - 2) {
+      const t = length < 1e-7 ? 0 : Math.max(0, Math.min(1, (station - travelled) / length));
+      return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    }
+    travelled += length;
+  }
+  return points[points.length - 1]!;
+}
+
+function trimPolylineEndpoints(points: readonly Vec2[], margin: number): Vec2[] {
+  const length = polylineLength(points);
+  if (length <= margin * 2 + 1e-6) return [];
+  const start = interpolatePolyline(points, margin);
+  const end = interpolatePolyline(points, length - margin);
+  const trimmed: Vec2[] = [start];
+  let travelled = 0;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const a = points[index]!;
+    const b = points[index + 1]!;
+    travelled += Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (travelled > margin && travelled < length - margin) trimmed.push(points[index + 1]!);
+  }
+  trimmed.push(end);
+  return trimmed;
+}
+
+function emitMeasuredCrossing(
+  model: CirculationSliceModel,
+  points: readonly Vec2[],
+  width: number,
+  surface: WorldLineSurface | undefined,
+  sinkFor: SinkResolver,
+): number {
+  let triangles = emitCrossingRibbon(model, points, width, 0, CROSSING_SURFACE_LIFT, crossingPlateColor(surface), sinkFor);
+  const length = polylineLength(points);
+  if (length < 2.4) return triangles;
+
+  // Preserve the pre-existing restrained parallel-edge marking language; only
+  // its vertical construction changes here. No zebra/continental pattern is
+  // invented because the compiled OSM crossing tag (`crossing=uncontrolled`)
+  // evidences a crossing, not a specific marking geometry.
+  const stripeWidth = Math.min(0.16, Math.max(0.1, width * 0.075));
+  const inset = Math.min(0.08, width * 0.04);
+  const lateralOffset = width / 2 - inset - stripeWidth / 2;
+  const endMargin = Math.min(0.16, length * 0.08);
+  const markingCenterline = trimPolylineEndpoints(points, endMargin);
+  for (const side of [-1, 1] as const) {
+    triangles += emitCrossingRibbon(model, markingCenterline, stripeWidth, lateralOffset * side, CROSSING_MARKING_LIFT, CROSSWALK_PAINT, sinkFor);
+  }
+
+  const barDepth = Math.min(0.22, Math.max(0.14, length * 0.035));
+  for (const end of ["start", "end"] as const) {
+    const bar = crossingEndBarPoints(points, width, barDepth, end);
+    if (bar) triangles += emitCrossingRibbon(model, bar, barDepth, 0, CROSSING_MARKING_LIFT, CROSSWALK_PAINT, sinkFor);
+  }
+  return triangles;
+}
+
 function crossingSurface(surface: string | undefined): WorldLineSurface | undefined {
   switch (surface) {
     case "asphalt":
@@ -212,13 +406,12 @@ export function pushCirculationCrossSectionTo(model: CirculationSliceModel, sink
 
   for (const crossing of model.crossings) {
     if (crossing.visualWidthMeters.use !== "styling" || crossing.centerline.length < 2) continue;
-    pushPedestrianCrossingTo(
+    triangles += emitMeasuredCrossing(
+      model,
       crossing.centerline,
       crossing.visualWidthMeters.valueMeters,
       crossingSurface(crossing.surface),
-      true,
       trackingSinkFor,
-      41,
     );
   }
 
