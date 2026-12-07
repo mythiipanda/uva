@@ -9,6 +9,7 @@ import type { Vec2, WorldSnapshot } from "../src/types/world";
 const world = worldJson as unknown as WorldSnapshot;
 const scott = world.landmarks.find((landmark) => landmark.id === "scott-stadium")!;
 const measuredDuplicate = world.buildings.find((building) => building.id === "w44528259")!;
+const measuredSouthernServiceCrescent = world.buildings.find((building) => building.id === "w339412259")!;
 
 function scottPlanPoint(u: number, v: number): Vec2 {
   const [cx, cz] = scott.position;
@@ -61,6 +62,22 @@ describe("Scott Stadium ordinary-footprint consumption", () => {
     expect(match.consume).toBe(true);
   });
 
+  it("recognizes the elongated measured south arrival service crescent by direct envelope contact without using its parking kind or name", () => {
+    expect(measuredSouthernServiceCrescent.kind).toBe("parking");
+    const match = measureScottStadiumFootprintConsumption(measuredSouthernServiceCrescent, scott.position);
+
+    expect(match.consume).toBe(true);
+    expect(match.planWidthMeters).toBeGreaterThan(80);
+    expect(match.planDepthMeters).toBeGreaterThan(45);
+    expect(match.centroidPlanU).toBeGreaterThan(15);
+    expect(match.centroidPlanU).toBeLessThan(85);
+    expect(match.centroidPlanV).toBeLessThan(-75);
+    expect(match.centroidPlanV).toBeGreaterThan(-135);
+    expect(match.candidateCoverage).toBeGreaterThan(0.1);
+    expect(match.candidateCoverage).toBeLessThan(0.45);
+    expect(match.intersectionAreaSquareMeters).toBeGreaterThan(550);
+  });
+
   it("rejects the same stadium-scale footprint when it is shifted away from the authored landmark", () => {
     const shifted = measuredDuplicate.footprint.map(([x, z]): Vec2 => [x + 260, z]);
     const match = measureScottStadiumFootprintConsumption({ footprint: shifted }, scott.position);
@@ -77,7 +94,9 @@ describe("Scott Stadium ordinary-footprint consumption", () => {
 
     expect(stadium).toBeTruthy();
     expect(result.consumedBuildingIds.has("w44528259")).toBe(true);
+    expect(result.consumedBuildingIds.has("w339412259")).toBe(true);
     expect(stadium!.userData.consumedMeasuredFootprints).toContain("w44528259");
+    expect(stadium!.userData.consumedMeasuredFootprints).toContain("w339412259");
     for (const id of ["r4811100", "r4811100:1", "w339403866", "w44528329"]) {
       expect(result.consumedBuildingIds.has(id)).toBe(true);
     }

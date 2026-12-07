@@ -8,7 +8,7 @@ import { buildLandmarks } from "../src/game/world/landmarks.ts";
 import { SCOTT_STADIUM_FRAME } from "../src/game/world/landmarks/athletic.ts";
 import { VISUAL_PROOF_RENDER_COMPOSITION_SETTLE_MS } from "./lib/visual-proof-gates.ts";
 
-const laneId = "scott-bowl-architecture-v2";
+const laneId = "scott-exterior-arrival-v1";
 const lockPath = "/tmp/uva-browser-proof.lock";
 const reportFile = "scott-bowl-v2-proof.json";
 

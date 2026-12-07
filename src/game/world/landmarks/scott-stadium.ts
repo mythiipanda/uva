@@ -130,7 +130,14 @@ const HILL_ACCESS = {
 } as const;
 const VOMITORY_DEGREES = [180, 208, 236, 264, 276, 304, 332, 360] as const;
 const GATE_DEGREES = [150, 178, 206, 234, 270, 306, 334, 362, 390] as const;
-const ARCADE_BAY_DEGREES = [162, 172, 192, 212, 222, 242, 252, 262, 282, 292, 312, 322, 342, 352, 372, 382] as const;
+// Exterior construction is planned as walking-scale structural bays rather
+// than one continuous curved extrusion. Ten-degree bay centers produce
+// roughly 13-18 m planed segments on the measured ellipse; bay spacing and
+// exact opening widths are inferred low-poly simplifications, while the
+// brick/concrete material hierarchy follows the documented expansion and the
+// exposed concrete-frame/brick-pier construction visible in aerial reference.
+const EXTERIOR_BAY_CENTERS = Array.from({ length: 27 }, (_, index) => 150 + index * 10);
+const EXTERIOR_SERVICE_BAY_CENTERS = [160, 200, 250, 300, 350] as const;
 const UPPER_BOWL_RAKER_DEGREES = [150, 170, 190, 210, 230, 250, 270, 290, 310, 330, 350, 370, 390] as const;
 
 /**
@@ -146,7 +153,7 @@ export const SCOTT_STADIUM_HEIGHT_EVIDENCE_NOTE =
   "Open-bowl stadium: roof-form LiDAR extraction is invalid because seating, the Hill, Bryant Hall, press structures, light towers, and the video-board frame occupy one open footprint without a continuous roof plane; documented architectural references are used instead of a single measured building height.";
 
 export const SCOTT_STADIUM_MATERIAL_EVIDENCE_NOTE =
-  "Virginia Athletics Scott Stadium timeline (https://virginiasports.com/scott-stadium) and Wikipedia Scott Stadium expansion history: 1974 new aluminum seating and restored brickwork; 1980 upper decks; 1998 north-end video board with hillside seating moved 30 feet closer; 2000 Carl Smith Center expansion filled in the upper deck and south end and installed the pergola plus lighting towers documented as having V's built in. The press/upper massing is brick-dominant with punched window bays following that documented brick expansion language rather than continuous glass ribbons; exact bay spacing, row count, concourse width/elevation, static empty-seat tones, upper-bowl raker spacing/depth, exterior punched-press bay rhythm, south portal spacing, and rear cladding tones are inferred low-poly simplifications rather than surveyed dimensions.";
+  "Virginia Athletics Scott Stadium timeline (https://virginiasports.com/scott-stadium) and Wikipedia Scott Stadium expansion history: 1974 new aluminum seating and restored brickwork; 1980 upper decks; 1998 north-end video board with hillside seating moved 30 feet closer; 2000 Carl Smith Center expansion filled in the upper deck and south end and installed the pergola plus lighting towers documented as having V's built in. The press/upper massing is brick-dominant with punched window bays following that documented brick expansion language rather than continuous glass ribbons; exact bay spacing, row count, concourse width/elevation, static empty-seat tones, upper-bowl raker spacing/depth, exterior punched-press bay rhythm, south portal spacing, retaining pier/band spacing, entrance tread count, and rear cladding tones are inferred low-poly simplifications rather than surveyed dimensions. The two south-arrival retaining centerlines and elongated service-crescent footprint are measured source geometry; their concrete-frame/brick-infill articulation is inferred from aerially visible stadium construction.";
 
 export const SCOTT_STADIUM_BUDGET = {
   maxTriangles: 22_000,
@@ -339,7 +346,26 @@ export function measureScottStadiumFootprintConsumption(
     planDepthMeters < 52 &&
     centroidBowlRadius >= 0.38 &&
     centroidBowlRadius <= 1.14;
-  const consume = consumeLargeMeasuredStadiumFootprint || consumeContainedBowlFragment;
+  // The measured south/east arrival service mass is a long curved parking/
+  // concourse strip wrapped around the outside of the stadium rather than a
+  // compact object contained in the bowl. Strict two-way whole-area overlap
+  // cannot represent that mechanism because much of the strip necessarily
+  // falls outside the seating envelope. Consume only elongated south-crescent
+  // footprints with substantial direct envelope contact; the authored
+  // concrete-frame/brick-pier service and concourse geometry in this landmark
+  // replaces them explicitly. The centroid/plan bounds are measured geometry,
+  // while the exact replacement bay rhythm remains inferred.
+  const consumeSouthernServiceCrescent =
+    overlap.intersectionArea >= 550 &&
+    candidateCoverage >= 0.1 &&
+    candidateCoverage < 0.45 &&
+    planWidthMeters >= 80 &&
+    planDepthMeters >= 45 &&
+    centroid.u >= 15 &&
+    centroid.u <= 85 &&
+    centroid.v <= -75 &&
+    centroid.v >= -135;
+  const consume = consumeLargeMeasuredStadiumFootprint || consumeContainedBowlFragment || consumeSouthernServiceCrescent;
 
   return {
     consume,
@@ -393,11 +419,6 @@ function angularDistance(a: number, b: number): number {
 function isVomitoryTheta(theta: number): boolean {
   const tolerance = (2.1 * Math.PI) / 180;
   return VOMITORY_DEGREES.some((degrees) => angularDistance(theta, (degrees * Math.PI) / 180) < tolerance);
-}
-
-function isSouthExteriorTheta(theta: number): boolean {
-  const degrees = (normalizedTheta(theta) * 180) / Math.PI;
-  return degrees >= 218 && degrees <= 322;
 }
 
 function radialGroundY(
@@ -694,100 +715,509 @@ function addSeatingBowl(solid: GeometrySink): void {
   );
 }
 
-function addExteriorArcadeBay(solid: GeometrySink, degrees: number): void {
-  const theta = (degrees * Math.PI) / 180;
-  pushRadialVerticalPanel(solid, theta, 0.12, 2.72, 0.78, 3.4, ARCH_SHADOW);
-  pushRadialVerticalPanel(solid, theta, 0.13, 1.92, 3.4, 5.6, ARCH_SHADOW);
-  pushRadialVerticalPanel(solid, theta, 0.14, 1.08, 5.6, 7.4, ARCH_SHADOW);
-  for (const offsetDegrees of [-1.05, 1.05]) {
-    const pierTheta = ((degrees + offsetDegrees) * Math.PI) / 180;
-    pushRadialBox(solid, FRAME, 0, CENTER_V, EXTERIOR_U, EXTERIOR_V, pierTheta, 0.24, 0.34, 0.38, 0.66, 7.9, EXTERIOR_BRICK_DARK);
+function nearestExteriorBayCenter(degrees: number): number {
+  let nearest = EXTERIOR_BAY_CENTERS[0]!;
+  let nearestDistance = Infinity;
+  for (const center of EXTERIOR_BAY_CENTERS) {
+    const distance = Math.abs(center - degrees);
+    if (distance < nearestDistance) {
+      nearest = center;
+      nearestDistance = distance;
+    }
   }
-  pushRadialBox(solid, FRAME, 0, CENTER_V, EXTERIOR_U, EXTERIOR_V, theta, 0.26, 3.82, 0.42, 7.5, 8.1, TRIM_WHITE);
+  return nearest;
 }
 
-function addExteriorConcourseReadability(solid: GeometrySink): void {
-  for (const [y0, y1, radiusOffset, hex] of [
-    [0.54, 0.9, 0.22, EXTERIOR_BRICK_DARK],
-    [4.18, 4.86, 0.42, TRIM_WHITE],
-    [8.86, 9.24, 0.34, EXTERIOR_CONCRETE],
-  ] as const) {
-    pushEllipseWall(
+/** One deliberately planed exterior wall chord, with independent endpoint heights. */
+function pushPlanedExteriorWall(
+  sink: GeometrySink,
+  theta0: number,
+  theta1: number,
+  radialOffset: number,
+  bottom0: number,
+  bottom1: number,
+  top0: number,
+  top1: number,
+  hex: number,
+): void {
+  if (Math.max(top0, top1) <= Math.min(bottom0, bottom1) + 0.05) return;
+  const radiusU = EXTERIOR_U + radialOffset;
+  const radiusV = EXTERIOR_V + radialOffset;
+  const p0 = ellipsePoint(FRAME, 0, CENTER_V, radiusU, radiusV, theta0);
+  const p1 = ellipsePoint(FRAME, 0, CENTER_V, radiusU, radiusV, theta1);
+  const mid = (theta0 + theta1) / 2;
+  const [nx, nz] = planDirection(FRAME, Math.cos(mid), Math.sin(mid));
+  const [r, g, b] = colorRGB(hex);
+  pushQuad(
+    sink,
+    p0[0], bottom0, p0[1],
+    p0[0], top0, p0[1],
+    p1[0], top1, p1[1],
+    p1[0], bottom1, p1[1],
+    nx, 0, nz,
+    r, g, b,
+  );
+}
+
+function openingHalfAngle(widthMeters: number): number {
+  // Average elliptic radius approximation. Exact opening widths are inferred;
+  // the small angular error does not alter the measured bowl envelope.
+  return widthMeters / ((EXTERIOR_U + EXTERIOR_V) * 0.5) / 2;
+}
+
+function pushWallWithRectangularOpening(
+  sink: GeometrySink,
+  theta0: number,
+  theta1: number,
+  openingTheta: number,
+  openingWidth: number,
+  radialOffset: number,
+  y0: number,
+  y1: number,
+  openingY0: number,
+  openingY1: number,
+  hex: number,
+): void {
+  const half = openingHalfAngle(openingWidth);
+  const left = Math.max(theta0, openingTheta - half);
+  const right = Math.min(theta1, openingTheta + half);
+  if (left <= theta0 + 0.002 || right >= theta1 - 0.002 || openingY1 <= y0 + 0.05 || openingY0 >= y1 - 0.05) {
+    pushPlanedExteriorWall(sink, theta0, theta1, radialOffset, y0, y0, y1, y1, hex);
+    return;
+  }
+  const clippedBottom = Math.max(y0, openingY0);
+  const clippedTop = Math.min(y1, openingY1);
+  if (left > theta0 + 0.002) pushPlanedExteriorWall(sink, theta0, left, radialOffset, y0, y0, y1, y1, hex);
+  if (right < theta1 - 0.002) pushPlanedExteriorWall(sink, right, theta1, radialOffset, y0, y0, y1, y1, hex);
+  if (clippedBottom > y0 + 0.05) pushPlanedExteriorWall(sink, left, right, radialOffset, y0, y0, clippedBottom, clippedBottom, hex);
+  if (clippedTop < y1 - 0.05) pushPlanedExteriorWall(sink, left, right, radialOffset, clippedTop, clippedTop, y1, y1, hex);
+}
+
+function addEntranceSteps(
+  solid: GeometrySink,
+  theta: number,
+  groundY: number,
+  localHeightAt: (x: number, z: number) => number,
+  width: number,
+): void {
+  // Inferred walking-scale threshold construction: shallow terraced treads
+  // mediate the sloping exterior grade without editing the circulation or
+  // terrain systems. They deliberately project only a few meters beyond the
+  // recessed portal so they read as stadium threshold steps, not plaza slop.
+  for (let step = 0; step < 2; step += 1) {
+    const radialOffset = 0.88 + step * 0.78;
+    const outsideGround = radialGroundY(localHeightAt, theta, radialOffset + 0.36, EXTERIOR_U, EXTERIOR_V);
+    const treadTop = Math.max(groundY + 0.18 - step * 0.11, outsideGround + 0.07);
+    pushRadialBox(
       solid,
       FRAME,
       0,
       CENTER_V,
-      EXTERIOR_U + radiusOffset,
-      EXTERIOR_V + radiusOffset,
-      ARC_START,
-      ARC_END,
-      ARC_SEGMENTS,
-      () => y0,
-      () => y1,
-      hex,
+      EXTERIOR_U,
+      EXTERIOR_V,
+      theta,
+      radialOffset,
+      width + 0.9,
+      0.72,
+      treadTop - 0.18,
+      treadTop,
+      step === 1 ? CONCRETE_PANEL_SHADOW : EXTERIOR_CONCRETE,
     );
   }
-  for (const degrees of ARCADE_BAY_DEGREES) addExteriorArcadeBay(solid, degrees);
 }
 
-function addGate(
+function addPortalConstruction(
   solid: GeometrySink,
-  glazing: GeometrySink,
+  theta: number,
+  baseY: number,
+  portalTop: number,
+  groundY: number,
   localHeightAt: (x: number, z: number) => number,
-  degrees: number,
-  width = 5.8,
 ): void {
-  const theta = (degrees * Math.PI) / 180;
-  const groundY = radialGroundY(localHeightAt, theta, 0.65, EXTERIOR_U + 0.12, EXTERIOR_V + 0.12);
-  const plinthBottom = Math.min(groundY - 0.8, -0.8);
-  const plinthTop = Math.max(groundY + 0.18, 0.28);
-  const gateTop = Math.max(groundY + 6.05, 6.05);
-  pushRadialBox(solid, FRAME, 0, CENTER_V, EXTERIOR_U + 0.12, EXTERIOR_V + 0.12, theta, 0.2, width + 5.4, 4.3, plinthBottom, plinthTop, BRICK_DARK);
-  pushRadialBox(solid, FRAME, 0, CENTER_V, EXTERIOR_U + 0.12, EXTERIOR_V + 0.12, theta, 0.24, width + 1.35, 0.62, plinthTop - 0.08, gateTop, TRIM_WHITE);
-  pushRadialBox(glazing, FRAME, 0, CENTER_V, EXTERIOR_U + 0.12, EXTERIOR_V + 0.12, theta, 0.58, width, 0.3, plinthTop + 0.34, gateTop - 1.05, 0x18222c);
-  pushRadialBox(solid, FRAME, 0, CENTER_V, EXTERIOR_U + 0.12, EXTERIOR_V + 0.12, theta, 0.7, width + 1.1, 0.44, gateTop - 0.52, gateTop, BRICK_DARK);
-  pushRadialBox(solid, FRAME, 0, CENTER_V, EXTERIOR_U + 0.12, EXTERIOR_V + 0.12, theta, 0.73, width + 2.1, 0.52, gateTop, gateTop + 0.42, TRIM_WHITE);
+  const width = 5.8;
+  const halfDegrees = (openingHalfAngle(width) * 180) / Math.PI;
+  const centerDegrees = (theta * 180) / Math.PI;
+  // A true shadowed recess set back behind the brick face. The wall panels
+  // around it are omitted by pushWallWithRectangularOpening; this dark panel
+  // is the inside end of the passage rather than a glass applique.
+  pushRadialVerticalPanel(solid, theta, -0.72, width - 0.55, baseY + 0.08, portalTop, VOMITORY_DARK);
+  for (const side of [-1, 1]) {
+    const jambTheta = ((centerDegrees + side * halfDegrees) * Math.PI) / 180;
+    pushRadialBox(solid, FRAME, 0, CENTER_V, EXTERIOR_U, EXTERIOR_V, jambTheta, 0.34, 0.62, 0.5, baseY - 0.1, portalTop + 0.32, TRIM_WHITE);
+  }
+  pushRadialBox(solid, FRAME, 0, CENTER_V, EXTERIOR_U, EXTERIOR_V, theta, 0.2, width + 0.95, 0.72, portalTop, portalTop + 0.48, TRIM_WHITE);
+  addEntranceSteps(solid, theta, groundY, localHeightAt, width);
+}
+
+function exteriorFacadeTop(theta: number): number {
+  return Math.min(9.2, rimHeight(theta) - 0.4);
+}
+
+function addSegmentedExteriorFacade(
+  solid: GeometrySink,
+  localHeightAt: (x: number, z: number) => number,
+): { portalBays: number; vomitoryRecesses: number } {
+  const portalCenterSet = new Set(GATE_DEGREES.map((degrees) => nearestExteriorBayCenter(degrees)));
+  const vomitoryCenterSet = new Set(
+    VOMITORY_DEGREES
+      .map((degrees) => nearestExteriorBayCenter(degrees))
+      .filter((degrees) => !portalCenterSet.has(degrees)),
+  );
+  const halfBay = (5 * Math.PI) / 180;
+
+  for (const [index, centerDegrees] of EXTERIOR_BAY_CENTERS.entries()) {
+    const theta = (centerDegrees * Math.PI) / 180;
+    const theta0 = theta - halfBay;
+    const theta1 = theta + halfBay;
+    const groundY = radialGroundY(localHeightAt, theta, 0.72, EXTERIOR_U, EXTERIOR_V);
+    const baseY = groundY + 0.18;
+    const facadeTop = exteriorFacadeTop(theta);
+    const wallPlane = index % 3 === 1 ? 0.18 : -0.1;
+    const lowerBrick = index % 4 === 2 ? EXTERIOR_BRICK_DARK : EXTERIOR_BRICK;
+    const upperBrick = index % 4 === 1 ? EXTERIOR_BRICK_DARK : EXTERIOR_BRICK;
+    const isPortal = portalCenterSet.has(centerDegrees);
+    const isService = (EXTERIOR_SERVICE_BAY_CENTERS as readonly number[]).includes(centerDegrees);
+    const isVomitory = vomitoryCenterSet.has(centerDegrees);
+
+    // Stepped retaining plinths follow the sampled grade bay-by-bay instead
+    // of the former constant-height curtain dropping through the slope.
+    pushPlanedExteriorWall(
+      solid,
+      theta0,
+      theta1,
+      0.11,
+      groundY - 0.72,
+      groundY - 0.72,
+      baseY + 0.08,
+      baseY + 0.08,
+      index % 2 === 0 ? CONCRETE_PANEL_SHADOW : EXTERIOR_CONCRETE,
+    );
+
+    const lowerTop = Math.min(4.3, facadeTop - 0.3);
+    const portalTop = Math.min(facadeTop - 0.32, baseY + 6.4);
+    if (isPortal && portalTop > baseY + 1.8) {
+      pushWallWithRectangularOpening(
+        solid,
+        theta0,
+        theta1,
+        theta,
+        5.8,
+        wallPlane,
+        baseY,
+        facadeTop - 0.2,
+        baseY,
+        portalTop,
+        lowerBrick,
+      );
+      addPortalConstruction(solid, theta, baseY, portalTop, groundY, localHeightAt);
+    } else {
+      if (baseY < lowerTop - 0.12) {
+        if (isService) {
+          const serviceTop = Math.min(baseY + 2.75, lowerTop - 0.22);
+          pushWallWithRectangularOpening(
+            solid,
+            theta0,
+            theta1,
+            theta,
+            2.55,
+            wallPlane,
+            baseY,
+            lowerTop,
+            baseY + 0.18,
+            serviceTop,
+            lowerBrick,
+          );
+          pushRadialVerticalPanel(solid, theta, -0.58, 2.15, baseY + 0.24, serviceTop - 0.08, ARCH_SHADOW);
+          pushRadialBox(solid, FRAME, 0, CENTER_V, EXTERIOR_U, EXTERIOR_V, theta, 0.16, 2.85, 0.42, serviceTop, serviceTop + 0.28, TRIM_WHITE);
+        } else {
+          pushPlanedExteriorWall(solid, theta0, theta1, wallPlane, baseY, baseY, lowerTop, lowerTop, lowerBrick);
+        }
+      }
+      const upperBottom = Math.max(4.68, baseY + 0.1);
+      const upperTop = facadeTop - 0.26;
+      if (upperTop > upperBottom + 0.35) {
+        if (isVomitory && upperBottom < 6.0) {
+          pushWallWithRectangularOpening(
+            solid,
+            theta0,
+            theta1,
+            theta,
+            3.05,
+            wallPlane - 0.03,
+            upperBottom,
+            upperTop,
+            5.62,
+            Math.min(7.34, upperTop - 0.25),
+            upperBrick,
+          );
+          pushRadialVerticalPanel(solid, theta, -0.62, 2.55, 5.72, Math.min(7.22, upperTop - 0.34), VOMITORY_DARK);
+        } else {
+          pushPlanedExteriorWall(solid, theta0, theta1, wallPlane - 0.03, upperBottom, upperBottom, upperTop, upperTop, upperBrick);
+        }
+      }
+    }
+
+    // Exposed horizontal concourse slab edges are broken into the same planed
+    // bay chords. They are structure, not decorative continuous stripes.
+    for (const [bandBottom, bandTop, hex] of [
+      [6.08, 6.52, EXTERIOR_CONCRETE],
+      [8.58, 8.96, TRIM_WHITE],
+    ] as const) {
+      if (facadeTop > bandTop + 0.18) {
+        pushPlanedExteriorWall(solid, theta0, theta1, 0.2, bandBottom, bandBottom, bandTop, bandTop, hex);
+      }
+    }
+  }
+
+  // Boundary pilasters make the load-bearing rhythm explicit. Pale concrete
+  // columns are the regular frame; every fourth boundary is a darker brick
+  // stair/service pier. On high exterior grades the piers continue upward to
+  // the level at which the hillside actually meets the concourse instead of
+  // disappearing below the terrain.
+  const boundaryDegrees = [
+    EXTERIOR_BAY_CENTERS[0]! - 5,
+    ...EXTERIOR_BAY_CENTERS.map((center) => center + 5),
+  ];
+  for (const [index, degrees] of boundaryDegrees.entries()) {
+    const theta = (degrees * Math.PI) / 180;
+    const groundY = radialGroundY(localHeightAt, theta, 0.66, EXTERIOR_U, EXTERIOR_V);
+    const rimLimitedTop = Math.min(rimHeight(theta) + 0.15, Math.max(exteriorFacadeTop(theta), groundY + 4.35));
+    if (rimLimitedTop <= groundY + 0.7) continue;
+    const brickPier = index % 4 === 0;
+    pushRadialBox(
+      solid,
+      FRAME,
+      0,
+      CENTER_V,
+      EXTERIOR_U,
+      EXTERIOR_V,
+      theta,
+      0.52,
+      brickPier ? 1.22 : 0.86,
+      brickPier ? 1.02 : 0.78,
+      groundY - 0.55,
+      rimLimitedTop,
+      brickPier ? EXTERIOR_BRICK_DARK : EXTERIOR_CONCRETE,
+    );
+    if (brickPier) {
+      pushRadialBox(solid, FRAME, 0, CENTER_V, EXTERIOR_U, EXTERIOR_V, theta, 0.38, 1.24, 0.92, rimLimitedTop, rimLimitedTop + 0.34, TRIM_WHITE);
+    }
+  }
+
+  return { portalBays: portalCenterSet.size, vomitoryRecesses: vomitoryCenterSet.size };
+}
+
+
+/**
+ * Measured south-approach retaining-wall centerlines, expressed in Scott plan
+ * coordinates. The runtime terrain renderer exposes the measured OSM walls as
+ * a tall blank brick-colored scarp because those lines are outside the
+ * landmark envelope. Rather than editing terrain/hardscape ownership, the
+ * stadium authoritatively clothes that arrival edge with articulated
+ * retaining construction: terraced wall planes, exposed piers, coping,
+ * recessed service openings, and walking-scale stair cheek walls. The exact
+ * pier spacing and opening sizes are inferred; the two centerlines are measured.
+ */
+const SOUTH_ARRIVAL_RETAINING_PATHS = [
+  [
+    [-78.8, -178.1],
+    [-59.9, -176.0],
+    [-39.8, -173.1],
+    [-1.9, -160.6],
+    [0.0, -159.9],
+  ],
+  [
+    [-7.7, -142.5],
+    [-24.8, -149.2],
+    [-37.8, -152.8],
+    [-52.4, -156.5],
+    [-70.1, -158.5],
+  ],
+] as const;
+
+function addSouthArrivalRetainingConstruction(
+  solid: GeometrySink,
+  localHeightAt: (x: number, z: number) => number,
+  coverTopY: number,
+): { wallSegments: number; retainingPiers: number; serviceRecesses: number } {
+  let wallSegments = 0;
+  let retainingPiers = 0;
+  let serviceRecesses = 0;
+  const cameraU = -82;
+  const cameraV = -181;
+
+  for (const path of SOUTH_ARRIVAL_RETAINING_PATHS) {
+    for (let index = 0; index < path.length - 1; index += 1) {
+      const [u0, v0] = path[index]!;
+      const [u1, v1] = path[index + 1]!;
+      const du = u1 - u0;
+      const dv = v1 - v0;
+      const length = Math.hypot(du, dv);
+      if (length < 1) continue;
+      const centerU = (u0 + u1) / 2;
+      const centerV = (v0 + v1) / 2;
+      let normalU = dv / length;
+      let normalV = -du / length;
+      if (normalU * (cameraU - centerU) + normalV * (cameraV - centerV) < 0) {
+        normalU = -normalU;
+        normalV = -normalV;
+      }
+      const faceU = centerU + normalU * 0.34;
+      const faceV = centerV + normalV * 0.34;
+      const [cx, cz] = planPoint(FRAME, faceU, faceV);
+      const [dirX, dirZ] = planDirection(FRAME, du / length, dv / length);
+      const [normalX, normalZ] = planDirection(FRAME, normalU, normalV);
+      const [aX, aZ] = planPoint(FRAME, u0, v0);
+      const [bX, bZ] = planPoint(FRAME, u1, v1);
+      const ground0 = localHeightAt(aX, aZ);
+      const ground1 = localHeightAt(bX, bZ);
+      const bottom = Math.min(ground0, ground1) - 0.42;
+      const top = coverTopY + 0.08;
+      if (top <= bottom + 1.2) continue;
+
+      // A low solid retaining base meets the terrain. Above it the measured
+      // brick scarp remains only as recessed masonry infill behind a projecting
+      // concrete/brick structural frame; this avoids replacing one monolithic
+      // slab with another while making the retained height read as construction.
+      const lowerTop = bottom + Math.min(3.1, (top - bottom) * 0.28);
+      pushOrientedVerticalPanel(
+        solid,
+        cx + normalX * 0.03,
+        cz + normalZ * 0.03,
+        dirX,
+        dirZ,
+        length + 0.34,
+        bottom,
+        lowerTop,
+        BRICK_DARK,
+      );
+
+      // Horizontal concourse/retaining bands are segmented chord-by-chord and
+      // step slightly outward as they rise. Their fixed vertical rhythm is an
+      // inferred low-poly simplification of the aerially visible frame.
+      const bandYs = [
+        lowerTop,
+        bottom + (top - bottom) * 0.34,
+        bottom + (top - bottom) * 0.5,
+        bottom + (top - bottom) * 0.66,
+        bottom + (top - bottom) * 0.82,
+        top - 0.38,
+      ];
+      for (const [bandIndex, bandY] of bandYs.entries()) {
+        const isCoping = bandIndex === bandYs.length - 1;
+        if (isCoping) {
+          pushOrientedBox(
+            solid,
+            cx + normalX * 0.54,
+            cz + normalZ * 0.54,
+            dirX,
+            dirZ,
+            length + 0.42,
+            0.58,
+            bandY,
+            bandY + 0.42,
+            TRIM_WHITE,
+          );
+        } else {
+          pushOrientedVerticalPanel(
+            solid,
+            cx + normalX * (0.46 + bandIndex * 0.04),
+            cz + normalZ * (0.46 + bandIndex * 0.04),
+            dirX,
+            dirZ,
+            length + 0.42,
+            bandY,
+            bandY + 0.34,
+            bandIndex % 2 === 0 ? EXTERIOR_CONCRETE : TRIM_WHITE,
+          );
+        }
+      }
+
+      // Exposed vertical structural rhythm at walking scale. Piers project
+      // toward the approach and continue through the retained height, turning
+      // the recessed red backing into a series of narrow masonry infill panels.
+      const pierCount = Math.max(2, Math.floor(length / 3.8) + 1);
+      for (let pierIndex = 0; pierIndex < pierCount; pierIndex += 1) {
+        const fraction = pierCount === 1 ? 0.5 : pierIndex / (pierCount - 1);
+        const pierX = cx + dirX * (fraction - 0.5) * length + normalX * 0.52;
+        const pierZ = cz + dirZ * (fraction - 0.5) * length + normalZ * 0.52;
+        const majorPier = pierIndex % 4 === 0;
+        // Thin projecting fin planes keep the close walking view articulated
+        // without introducing new monolithic full-height foreground prisms.
+        pushOrientedVerticalPanel(
+          solid,
+          pierX + normalX * 0.08,
+          pierZ + normalZ * 0.08,
+          dirX,
+          dirZ,
+          majorPier ? 0.78 : 0.56,
+          bottom - 0.08,
+          top + 0.04,
+          EXTERIOR_CONCRETE,
+        );
+        retainingPiers += 1;
+      }
+
+      // Dark recessed service/portal cavities are real depth layers set in
+      // front of the masonry plane. Their width is walking-scale and their
+      // pale lintels make the openings legible from the approach even where
+      // terrain hides the bottom of the retained edge.
+      if (length > 8) {
+        const recessWidth = Math.min(3.4, length * 0.24);
+        const recessBottom = bottom + 1.05;
+        const recessTop = Math.min(recessBottom + 3.15, top - 0.9);
+        pushOrientedVerticalPanel(
+          solid,
+          cx + normalX * 0.43,
+          cz + normalZ * 0.43,
+          dirX,
+          dirZ,
+          recessWidth,
+          recessBottom,
+          recessTop,
+          ARCH_SHADOW,
+        );
+        pushOrientedBox(
+          solid,
+          cx + normalX * 0.54,
+          cz + normalZ * 0.54,
+          dirX,
+          dirZ,
+          recessWidth + 0.65,
+          0.48,
+          recessTop,
+          recessTop + 0.34,
+          TRIM_WHITE,
+        );
+        serviceRecesses += 1;
+      }
+
+      wallSegments += 1;
+    }
+  }
+  return { wallSegments, retainingPiers, serviceRecesses };
 }
 
 function addOuterArchitecture(
   solid: GeometrySink,
   glazing: GeometrySink,
-  skirtDepth: number,
   localHeightAt: (x: number, z: number) => number,
-): void {
-  pushEllipseWall(
-    solid,
-    FRAME,
-    0,
-    CENTER_V,
-    EXTERIOR_U,
-    EXTERIOR_V,
-    ARC_START,
-    ARC_END,
-    ARC_SEGMENTS,
-    () => -Math.max(2.2, skirtDepth),
-    () => 4.3,
-    EXTERIOR_BRICK,
-    true,
-    (theta) => (isSouthExteriorTheta(theta) ? EXTERIOR_BRICK_DARK : EXTERIOR_BRICK),
-  );
-  pushEllipseWall(
-    solid,
-    FRAME,
-    0,
-    CENTER_V,
-    EXTERIOR_U,
-    EXTERIOR_V,
-    ARC_START,
-    ARC_END,
-    ARC_SEGMENTS,
-    () => 4.3,
-    // The facade steps down with the tapered rim toward the open north end
-    // instead of standing taller than the seating behind it.
-    (theta) => Math.min(9.2, rimHeight(theta) - 0.4),
-    EXTERIOR_CONCRETE,
-    true,
-  );
+  retainingCoverTopY: number,
+): {
+  portalBays: number;
+  vomitoryRecesses: number;
+  retainingWallSegments: number;
+  retainingPiers: number;
+  retainingServiceRecesses: number;
+} {
+  // Evidence-plausible mechanism replacement: the old continuous red brick
+  // extrusion is gone. The shell is now a series of planed masonry infill
+  // chords carried by exposed concrete/brick pilasters, with actual omitted
+  // wall area at gates, service openings, and upper vomitory recesses. This
+  // follows the aerially visible concrete-frame/brick-pier stadium perimeter
+  // without pretending bay spacing or opening sizes are surveyed.
+  const exteriorBays = addSegmentedExteriorFacade(solid, localHeightAt);
+  const retaining = addSouthArrivalRetainingConstruction(solid, localHeightAt, retainingCoverTopY);
   // Mechanism redesign: the previous vertical wall from the facade top to the
   // rim made the bowl read as a huge monolithic striped wall. The real
   // structure is the sloped back of the seating tiers themselves, so the upper
@@ -815,9 +1245,9 @@ function addOuterArchitecture(
   for (const degrees of UPPER_BOWL_RAKER_DEGREES) {
     const theta = (degrees * Math.PI) / 180;
     const radial = planDirection(FRAME, Math.cos(theta), Math.sin(theta));
-    for (let segment = 0; segment < 4; segment += 1) {
-      const t0 = 0.38 + segment * 0.145;
-      const t1 = t0 + 0.145;
+    for (let segment = 0; segment < 3; segment += 1) {
+      const t0 = 0.38 + segment * 0.19;
+      const t1 = t0 + 0.19;
       const r0 = lerp(INNER_U, OUTER_U, t0) + 1.45;
       const r1 = lerp(INNER_U, OUTER_U, t1) + 1.45;
       const rv0 = lerp(INNER_V, OUTER_V, t0) + 1.45;
@@ -849,61 +1279,6 @@ function addOuterArchitecture(
     TRIM_WHITE,
   );
 
-  const southArcStart = (222 * Math.PI) / 180;
-  const southArcEnd = (318 * Math.PI) / 180;
-  const southWindowVisible = (theta: number) => {
-    const degrees = (normalizedTheta(theta) * 180) / Math.PI;
-    const phase = (degrees - 222) % 6;
-    return phase >= 0 && phase < 3.35;
-  };
-  for (const bandY of [5.05, 8.55]) {
-    pushEllipseWall(
-      glazing,
-      FRAME,
-      0,
-      CENTER_V,
-      EXTERIOR_U + 0.16,
-      EXTERIOR_V + 0.16,
-      southArcStart,
-      southArcEnd,
-      48,
-      () => bandY,
-      () => bandY + 1.18,
-      0x26394a,
-      true,
-      undefined,
-      southWindowVisible,
-    );
-    pushEllipseWall(
-      solid,
-      FRAME,
-      0,
-      CENTER_V,
-      EXTERIOR_U + 0.24,
-      EXTERIOR_V + 0.24,
-      southArcStart,
-      southArcEnd,
-      48,
-      () => bandY - 0.2,
-      () => bandY,
-      TRIM_WHITE,
-      true,
-      undefined,
-      southWindowVisible,
-    );
-  }
-
-  for (const degrees of [150, 166, 182, 198, 214, 230, 246, 262, 278, 294, 310, 326, 342, 358, 374, 390]) {
-    const theta = (degrees * Math.PI) / 180;
-    const groundY = radialGroundY(localHeightAt, theta, 0.48);
-    const bottomY = Math.min(groundY - 0.7, -0.4);
-    const capTopY = Math.max(11.55, groundY + 2.4);
-    pushRadialBox(solid, FRAME, 0, CENTER_V, EXTERIOR_U, EXTERIOR_V, theta, 0.42, 1.12, 0.58, bottomY, capTopY - 0.65, isSouthExteriorTheta(theta) ? CONCRETE : BRICK_DARK);
-    pushRadialBox(solid, FRAME, 0, CENTER_V, EXTERIOR_U, EXTERIOR_V, theta, 0.47, 1.34, 0.72, capTopY - 0.65, capTopY, TRIM_WHITE);
-  }
-  for (const degrees of GATE_DEGREES) addGate(solid, glazing, localHeightAt, degrees);
-  addExteriorConcourseReadability(solid);
-
   // End-cap masses close the horseshoe ends. Their height follows the tapered
   // rim instead of standing as full-height monolithic towers.
   for (const degrees of [142, 398]) {
@@ -913,6 +1288,13 @@ function addOuterArchitecture(
     pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U - 1.5, OUTER_V - 1.5, theta, 0.9, 8.8, 7.8, capTop, capTop + 0.55, TRIM_WHITE);
     pushRadialBox(glazing, FRAME, 0, CENTER_V, OUTER_U - 1.5, OUTER_V - 1.5, theta, 4.55, 2.4, 0.2, 4.8, Math.max(5.4, capTop - 1.2), GLASS);
   }
+  return {
+    portalBays: exteriorBays.portalBays,
+    vomitoryRecesses: exteriorBays.vomitoryRecesses,
+    retainingWallSegments: retaining.wallSegments,
+    retainingPiers: retaining.retainingPiers,
+    retainingServiceRecesses: retaining.serviceRecesses,
+  };
 }
 
 // Material hierarchy redesign: the press/upper massing previously rendered as
@@ -972,6 +1354,8 @@ function addPressExteriorWindowRhythm(
   width: number,
   rows: readonly [number, number][],
   bayCount: number,
+  massBottom: number,
+  massTop: number,
   vx: number,
   vz: number,
 ): void {
@@ -980,6 +1364,27 @@ function addPressExteriorWindowRhythm(
   // these recesses the long exterior elevations read as featureless red slabs
   // from the southeast/south walking corridors.
   const bayStep = width / bayCount;
+  const outwardSign = Math.sign(outerU) || 1;
+  // Full-height exterior fins are structural bay markers, not surface
+  // striping. They project several decimeters beyond the window plane and
+  // alternate concrete frame with darker brick stair/service piers as seen in
+  // the aerial massing. Exact spacing is inferred from the low-poly bay plan.
+  for (let bay = 0; bay <= bayCount; bay += 1) {
+    const v = centerV - width / 2 + bay * bayStep;
+    const pier = planPoint(FRAME, outerU + outwardSign * 0.22, v);
+    pushOrientedBox(
+      solid,
+      pier[0],
+      pier[1],
+      vx,
+      vz,
+      bay % 4 === 0 ? 0.9 : 0.66,
+      bay % 4 === 0 ? 0.9 : 0.72,
+      massBottom,
+      massTop,
+      bay % 4 === 0 ? BRICK_DARK : EXTERIOR_CONCRETE,
+    );
+  }
   for (const [bottom, top] of rows) {
     for (let bay = 0; bay < bayCount; bay += 1) {
       const bayCenterV = centerV - width / 2 + (bay + 0.5) * bayStep;
@@ -993,13 +1398,49 @@ function addPressExteriorWindowRhythm(
   }
 }
 
+function addSegmentedPressMass(
+  solid: GeometrySink,
+  centerU: number,
+  centerV: number,
+  width: number,
+  depth: number,
+  y0: number,
+  y1: number,
+  segments: number,
+  vx: number,
+  vz: number,
+): void {
+  // Built masonry sections rather than one extruded brick bar. Adjacent
+  // sections overlap slightly in plan but step in/out by a few decimeters,
+  // producing real vertical reveals at walking scale without increasing the
+  // measured envelope.
+  const step = width / segments;
+  for (let index = 0; index < segments; index += 1) {
+    const sectionCenterV = centerV - width / 2 + (index + 0.5) * step;
+    const planeOffset = index % 2 === 0 ? 0.12 : -0.14;
+    const section = planPoint(FRAME, centerU + Math.sign(centerU) * planeOffset, sectionCenterV);
+    pushOrientedBox(
+      solid,
+      section[0],
+      section[1],
+      vx,
+      vz,
+      step - 0.16,
+      depth + (index % 2 === 0 ? 0.22 : -0.18),
+      y0,
+      y1,
+      index % 3 === 1 ? EXTERIOR_BRICK_DARK : BRICK,
+    );
+  }
+}
+
 function addPressAndSouthBuildings(solid: GeometrySink, glazing: GeometrySink): void {
   const west = planPoint(FRAME, -89.4, -14);
   const [vx, vz] = planDirection(FRAME, 0, 1);
   // The brick mass is extended down into the upper bowl shell instead of
   // starting above the rim, so the press mass reads as growing out of the
   // seating bowl structure rather than floating over it.
-  pushOrientedBox(solid, west[0], west[1], vx, vz, 73, 5.4, 14.6, 25.9, BRICK);
+  addSegmentedPressMass(solid, -89.4, -14, 73, 5.4, 14.6, 25.9, 5, vx, vz);
   pushOrientedBox(solid, west[0], west[1], vx, vz, 73.6, 5.8, 14.6, 15.15, TRIM_WHITE);
   addPressBayRhythm(solid, glazing, -89.4, -14, -86.3, 1, 62, 20.9, 23.6, 12, vx, vz);
   pushOrientedBox(solid, west[0], west[1], vx, vz, 74.2, 6.0, 25.9, 26.45, TRIM_WHITE);
@@ -1009,36 +1450,82 @@ function addPressAndSouthBuildings(solid: GeometrySink, glazing: GeometrySink): 
   }
 
   const east = planPoint(FRAME, 88.7, -10);
-  pushOrientedBox(solid, east[0], east[1], vx, vz, 62, 5.0, 14.2, 23.2, BRICK);
+  addSegmentedPressMass(solid, 88.7, -10, 62, 5.0, 14.2, 23.2, 4, vx, vz);
   pushOrientedBox(solid, east[0], east[1], vx, vz, 62.6, 5.4, 14.2, 14.75, TRIM_WHITE);
   addPressBayRhythm(solid, glazing, 88.7, -10, 86.15, -1, 52, 19.7, 21.9, 10, vx, vz);
   pushOrientedBox(solid, east[0], east[1], vx, vz, 63, 5.6, 23.2, 23.75, TRIM_WHITE);
-  addPressExteriorWindowRhythm(solid, glazing, -92.28, -14, 62, [[17.0, 18.45], [20.1, 21.55]], 10, vx, vz);
-  addPressExteriorWindowRhythm(solid, glazing, 91.38, -10, 52, [[16.7, 18.05], [19.35, 20.7]], 9, vx, vz);
+  addPressExteriorWindowRhythm(solid, glazing, -92.28, -14, 62, [[17.0, 18.45], [20.1, 21.55]], 10, 14.6, 25.9, vx, vz);
+  addPressExteriorWindowRhythm(solid, glazing, 91.38, -10, 52, [[16.7, 18.05], [19.35, 20.7]], 9, 14.2, 23.2, vx, vz);
 
   // South-end upper mass: the documented 2000 south-end fill-in is brick, not
-  // a concrete monolith. The rear face keeps its window rows but broken into
-  // punched bays with brick piers instead of continuous horizontal ribbons.
-  pushPlanBox(solid, FRAME, 0, -119, 91, 17, -0.6, 16.5, BRICK);
+  // a concrete monolith. The mass now begins above a structured arrival
+  // undercroft instead of continuing to grade as one featureless extrusion.
+  // Five stepped vertical planes preserve the same overall width/depth/height
+  // while making the long rear elevation read as built masonry sections.
+  for (const [index, centerU] of [-36.4, -18.2, 0, 18.2, 36.4].entries()) {
+    pushPlanBox(
+      solid,
+      FRAME,
+      centerU,
+      -119 + (index % 2 === 0 ? 0.1 : -0.16),
+      17.9,
+      index % 2 === 0 ? 17.1 : 16.75,
+      4.95,
+      16.5,
+      index % 2 === 0 ? BRICK : EXTERIOR_BRICK_DARK,
+    );
+  }
   pushPlanBox(solid, FRAME, 0, -119, 91.6, 17.6, 16.5, 17.05, TRIM_WHITE);
-  // The south arrival face is not a blank retaining-wall-height brick slab.
-  // A darker plinth, five recessed entry portals, projecting vertical piers,
-  // and broken white courses give it the same campus brick/trim hierarchy as
-  // the documented expansion. Portal dimensions/spacing are inferred from the
-  // massing evidence rather than surveyed Bryant Hall elevations.
-  pushPlanBox(solid, FRAME, 0, -128, 94, 3.2, -0.8, 4.72, BRICK_DARK);
-  pushPlanBox(solid, FRAME, 0, -128.08, 94.4, 3.4, 4.72, 5.08, TRIM_WHITE);
-  pushPlanBox(solid, FRAME, 0, -128.04, 93.4, 3.3, 11.72, 12.08, TRIM_WHITE);
-  for (const gateU of [-36, -18, 0, 18, 36]) {
-    pushPlanBox(glazing, FRAME, gateU, -129.82, 7.2, 0.26, 0.08, 4.08, 0x17232d);
-    pushPlanBox(solid, FRAME, gateU, -129.66, 8.05, 0.28, 4.08, 4.52, TRIM_WHITE);
-    for (const side of [-1, 1]) {
-      pushPlanBox(solid, FRAME, gateU + side * 3.95, -129.66, 0.42, 0.28, 0.02, 4.14, TRIM_WHITE);
+
+  // Arrival undercroft mechanism: the former continuous dark brick plinth is
+  // replaced by separated masonry infill segments and five real open bays.
+  // Portal widths/spacing remain inferred, but the physical mechanism is no
+  // longer applique: there is no wall geometry inside the openings, the dark
+  // panels are recessed passage backs, and a concrete concourse beam bears
+  // across the brick piers above them.
+  const gateUs = [-36, -18, 0, 18, 36] as const;
+  const infillSpans = [
+    [-47, -39.6],
+    [-32.4, -21.6],
+    [-14.4, -3.6],
+    [3.6, 14.4],
+    [21.6, 32.4],
+    [39.6, 47],
+  ] as const;
+  for (const [index, [u0, u1]] of infillSpans.entries()) {
+    const centerU = (u0 + u1) / 2;
+    const width = u1 - u0 - 0.18;
+    const planeV = -128.62 + (index % 2 === 0 ? 0 : 0.28);
+    pushPlanBox(solid, FRAME, centerU, planeV, width, 1.36, -0.62, 4.42, index % 3 === 1 ? EXTERIOR_BRICK_DARK : BRICK);
+    // Small service doors in two infill bays make the ground level read as
+    // working stadium construction rather than a landscape-retaining wall.
+    if (index === 1 || index === 4) {
+      const serviceU = centerU + (index === 1 ? 1.7 : -1.7);
+      pushPlanBox(solid, FRAME, serviceU, planeV - 0.78, 1.85, 0.16, 0.18, 2.42, ARCH_SHADOW);
+      pushPlanBox(solid, FRAME, serviceU, planeV - 0.83, 2.12, 0.18, 2.42, 2.68, TRIM_WHITE);
     }
   }
+  for (const gateU of gateUs) {
+    // Recessed open passage back. The surrounding wall is genuinely absent
+    // for 7.2 m; the shadow plane sits 0.8 m behind the exterior pier line.
+    pushPlanBox(solid, FRAME, gateU, -127.78, 7.05, 0.18, -0.48, 4.18, VOMITORY_DARK);
+    pushPlanBox(solid, FRAME, gateU, -129.24, 7.75, 0.5, 4.18, 4.58, TRIM_WHITE);
+    for (const side of [-1, 1]) {
+      pushPlanBox(solid, FRAME, gateU + side * 3.82, -128.92, 0.58, 1.34, -0.62, 4.5, BRICK_DARK);
+      pushPlanBox(solid, FRAME, gateU + side * 3.82, -129.48, 0.76, 0.28, 4.5, 4.82, TRIM_WHITE);
+    }
+  }
+  // Concourses read as horizontal structural slabs, broken into adjacent but
+  // not perfectly coplanar segments so they do not merge into a decorative
+  // ribbon at glancing angles.
+  for (const [index, centerU] of [-31.4, 0, 31.4].entries()) {
+    pushPlanBox(solid, FRAME, centerU, -128.86 - index * 0.02, 30.8, 1.5, 4.55, 5.08, EXTERIOR_CONCRETE);
+    pushPlanBox(solid, FRAME, centerU, -128.72, 30.8, 1.26, 8.18, 8.52, TRIM_WHITE);
+    pushPlanBox(solid, FRAME, centerU, -128.7, 30.8, 1.22, 11.72, 12.08, TRIM_WHITE);
+  }
   for (const pierU of [-45.5, -24, -8, 8, 24, 45.5]) {
-    pushPlanBox(solid, FRAME, pierU, -129.56, 1.34, 0.72, -0.55, 15.5, BRICK_DARK);
-    pushPlanBox(solid, FRAME, pierU, -129.86, 1.62, 0.24, 15.5, 15.94, TRIM_WHITE);
+    pushPlanBox(solid, FRAME, pierU, -129.02, 1.42, 1.48, -0.62, 15.5, BRICK_DARK);
+    pushPlanBox(solid, FRAME, pierU, -129.68, 1.68, 0.32, 15.5, 15.94, TRIM_WHITE);
   }
   for (const y of [4.0, 8.3, 12.6]) {
     for (const u of [-31, 0, 31]) {
@@ -1330,7 +1817,7 @@ export function buildScottStadiumLandmark(
   addHillAndBrickyard(solid);
   addHillAccessRails(solid);
   addSeatingBowl(solid);
-  addOuterArchitecture(solid, glazing, skirtDepth, localHeightAt);
+  const exteriorBays = addOuterArchitecture(solid, glazing, localHeightAt, 1.05 - centerTerrain);
   addPressAndSouthBuildings(solid, glazing);
   addPergola(solid);
   addVideoBoard(solid, glazing);
@@ -1394,8 +1881,20 @@ export function buildScottStadiumLandmark(
     naturalGrassField: true,
     runningTrack: false,
     closedCylinder: false,
-    exteriorArcadeBays: ARCADE_BAY_DEGREES.length,
-    exteriorConcourseBands: 3,
+    exteriorStructuralBays: EXTERIOR_BAY_CENTERS.length,
+    exteriorPortalBays: exteriorBays.portalBays,
+    exteriorServiceOpenings: EXTERIOR_SERVICE_BAY_CENTERS.length,
+    exteriorVomitoryRecesses: exteriorBays.vomitoryRecesses,
+    planedExteriorWallSegments: true,
+    terrainFollowingRetainingPlinths: true,
+    recessedExteriorPortalDepthMeters: 0.72,
+    exteriorEntranceStairTreads: exteriorBays.portalBays * 2,
+    exposedExteriorPilasterRhythm: true,
+    exteriorConcourseSlabBands: 2,
+    southArrivalRetainingWallSegments: exteriorBays.retainingWallSegments,
+    southArrivalRetainingPiers: exteriorBays.retainingPiers,
+    southArrivalServiceRecesses: exteriorBays.retainingServiceRecesses,
+    measuredSouthArrivalRetainingCenterlines: SOUTH_ARRIVAL_RETAINING_PATHS.length,
     rearVideoBoardOrangeTrim: true,
     widenedGatePortals: true,
     brickPressMassing: true,
