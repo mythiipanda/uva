@@ -262,6 +262,7 @@ describe("Shannon Library landmark reconstruction", () => {
       northEntranceDoorPairs: 2,
       northEntrancePortals: 2,
       northStairRails: 3,
+      northFlaredStairCheekRuns: 4,
       southDoorPairs: 3,
       southTerrainRegistered: true,
       southRetainingPlinths: 3,
@@ -621,6 +622,24 @@ describe("Shannon Library landmark reconstruction", () => {
       ));
       expect(railTriangles.length).toBeGreaterThanOrEqual(20);
     }
+
+    // The documented University Avenue cheek walls flare as they descend:
+    // their pale copings must remain outside the stair treads and reach a wider
+    // lateral stance near the sidewalk instead of forming two parallel blocks.
+    const cheekCopings = triangles.filter((triangle) => (
+      !triangle.glass
+      && triangle.white
+      && triangle.ny > 0.65
+      && Math.abs(triangle.u - north.centerU) > stairWidth / 2
+      && triangle.v > north.v + 2.2
+      && triangle.v < north.v + 9.0
+      && triangle.y < 1.4
+    ));
+    expect(cheekCopings.length).toBeGreaterThanOrEqual(4);
+    const outerCopings = cheekCopings.filter((triangle) => triangle.v > north.v + 7.2);
+    expect(outerCopings.length).toBeGreaterThanOrEqual(2);
+    expect(Math.max(...outerCopings.map((triangle) => Math.abs(triangle.u - north.centerU))))
+      .toBeGreaterThan(stairWidth / 2 + 0.85);
     materials.dispose();
   });
 

@@ -129,7 +129,7 @@ describe("New Cabell Hall measured massing", () => {
     const { materials, landmark } = buildNewCabell();
     const triangles = triangleCount(landmark);
 
-    expect(triangles).toBeLessThanOrEqual(2600);
+    expect(triangles).toBeLessThanOrEqual(3000);
     expect(landmark.userData.triangleBudget.total).toBe(triangles);
     expect(landmark.userData.features.measuredFacade).toBe(false);
     expect(landmark.userData.features.inferredFenestrationRegularized).toBe(true);

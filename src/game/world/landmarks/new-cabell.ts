@@ -27,6 +27,7 @@ import {
   pushBaseShell,
   pushBoxFrame,
   pushGlassStairBay,
+  pushOrientedPediment,
   pushOrientedSteps,
   pushPanel,
   type FacadeFrame,
@@ -249,6 +250,10 @@ function pushPunchedWindow(
   along: number,
   centerY: number,
 ): void {
+  // A narrow dark shadow line outside the pale casing keeps the repetitive
+  // classroom bays reading as recessed punched openings rather than applied
+  // blue stickers. The casing itself remains a single merged quad per window.
+  pushPanel(solid, frame, along, centerY, WINDOW_WIDTH + 0.34, WINDOW_HEIGHT + 0.34, 0.024, WINDOW_DARK, 0.72);
   pushPanel(solid, frame, along, centerY, WINDOW_WIDTH + 0.22, WINDOW_HEIGHT + 0.22, 0.041, TRIM_WHITE, 0.96);
   pushPanel(glazing, frame, along, centerY, WINDOW_WIDTH, WINDOW_HEIGHT, 0.072, MEMGYM_GLASS, 0.95);
 }
@@ -307,6 +312,13 @@ function pushBaseAndEaveBands(
     const frame = frameForSegment(plan, segment);
     const width = Math.max(1, frame.length - 1.35);
     pushPanel(solid, frame, 0, 0.48, width, 0.82, 0.027, BRICK_DARK, 0.86);
+    // New Cabell's long 1952 facades are ordered by continuous pale floor
+    // bands. These are restrained planar string courses, not applied ornament;
+    // they break up the otherwise prison-like repetitive window field seen in
+    // the baseline while preserving the measured six-story mass.
+    for (const centerY of [3.48, 6.34, 9.2, 12.06, 14.92]) {
+      pushPanel(solid, frame, 0, centerY, width, 0.105, 0.038, TRIM_WHITE, 0.9);
+    }
     pushPanel(solid, frame, 0, LIDAR_EAVE_HEIGHT - 0.23, width, 0.16, 0.04, TRIM_WHITE, 0.96);
   }
 }
@@ -350,6 +362,17 @@ function pushSouthEntrance(
   glazing: ReturnType<typeof createSink>,
   frame: FacadeFrame,
 ): void {
+  // Documented south-face hierarchy: a broad terrace stair, one-story columned
+  // porch, shallow projecting center bay, and a small pedimented upper center
+  // feature beneath the measured eave. The upper pediment is a facade-order
+  // marker, not an invented temple front across the whole modernist building.
+  for (const along of [-4.35, 4.35]) {
+    pushBoxFrame(solid, frame, along, 0.035, 0.42, 0.24, 0.52, 15.28, BRICK_DARK, false);
+    pushBoxFrame(solid, frame, along, 0.05, 0.58, 0.3, 15.08, 15.42, TRIM_WHITE);
+  }
+  pushPanel(solid, frame, 0, 14.98, 10.9, 0.24, 0.065, TRIM_WHITE, 0.96);
+  pushOrientedPediment(solid, frame, 0, 9.7, 15.18, 17.18, 0.11, TRIM_WHITE);
+  pushPanel(solid, frame, 0, 16.1, 7.9, 1.38, 0.045, BRICK_DARK, 0.82);
   pushPanel(solid, frame, 0, 1.76, 5.35, 3.2, 0.038, WINDOW_DARK, 0.68);
   pushPanel(glazing, frame, -0.86, 1.46, 1.55, 2.5, 0.074, GLASS, 0.72);
   pushPanel(glazing, frame, 0.86, 1.46, 1.55, 2.5, 0.074, GLASS, 0.72);
@@ -363,7 +386,7 @@ function pushSouthEntrance(
   }
   pushBoxFrame(solid, frame, 0, 0.05, 8.15, 1.86, 3.34, 3.62, TRIM_WHITE);
   pushBoxFrame(solid, frame, 0, 0.02, 8.45, 2.0, 3.6, 3.78, ROOF_SLATE);
-  pushOrientedSteps(solid, frame, 0, 7.2, 2.05, 4, 0.42, STONE);
+  pushOrientedSteps(solid, frame, 0, 10.8, 4.25, 6, 0.42, STONE);
 }
 
 function pushSouthTerrace(
@@ -444,6 +467,7 @@ export function buildNewCabellLandmark(
   const rhythm = pushContinuousBayRhythm(solid, glazing, plan, rhythmSegments, entranceU, (segment, coordinate, floor) => {
     if (segment.orientation !== "horizontal" || segment.outward <= 0) return false;
     if (floor === 0 && Math.abs(coordinate - entranceU) < 4.2) return true;
+    if (floor === FLOOR_COUNT - 1 && Math.abs(coordinate - entranceU) < 5.4) return true;
     if (floor === FLOOR_COUNT - 1 && (Math.abs(coordinate - terraceWestU) < 2.85 || Math.abs(coordinate - terraceEastU) < 2.85)) return true;
     return false;
   });
@@ -493,6 +517,10 @@ export function buildNewCabellLandmark(
     sixStoryBrickClassroomMass: true,
     northGlassCentralStair: true,
     southEntryPorch: true,
+    southMonumentalStairWidthMeters: 10.8,
+    southCenterPedimentedBay: true,
+    continuousFloorBands: 5,
+    punchedWindowShadowLiners: true,
     southTopFloorTerraces: 2,
     westCourtyardExteriorStair: true,
     measuredFacade: false,

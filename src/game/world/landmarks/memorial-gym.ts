@@ -86,6 +86,13 @@ export function buildMemorialGymnasiumLandmark(
 
     for (const along of [-22, -11, 0, 11, 22]) {
       pushArchedWindow(solid, glazing, east, along, 3.25, 8.15, 5.9);
+      // The 1922 east elevation is not five floor-to-ceiling glass walls: the
+      // lower arch zone is masonry/paneled work with the glazed gymnasium sash
+      // rising above a strong impost line. Cover only the lower glazing layer;
+      // the upper multi-pane arch remains visible.
+      pushPanel(solid, east, along, 4.58, 7.35, 2.54, 0.112, BRICK, 0.93);
+      pushPanel(solid, east, along, 4.52, 2.08, 1.78, 0.128, WINDOW_DARK, 0.68);
+      pushPanel(solid, east, along, 5.91, 7.72, 0.15, 0.142, STONE, 0.96);
       pushOrientedPediment(solid, east, along, 9.3, 12.35, 14.2, 0.18, TRIM_WHITE);
       pushPanel(solid, east, along, 1.75, 2.0, 2.3, 0.12, WINDOW_DARK, 0.7);
       archedWindows += 1;
@@ -108,6 +115,8 @@ export function buildMemorialGymnasiumLandmark(
     giantEngagedColumnBays: 5,
     archedWindows,
     pedimentedBays: 5,
+    archedWindowLowerMasonryPanels: archedWindows,
+    archedWindowImpostLines: archedWindows,
     wingSashWindows: sashWindows,
     slateRoofscape: true,
     measuredFacade: false,

@@ -60,7 +60,7 @@ describe("Central Grounds academic landmark reconstruction", () => {
     expect(meshCount(memorialGym)).toBe(2);
     expect(meshCount(mcintire)).toBe(1);
     expect(triangleCount(newCabell)).toBeGreaterThan(1200);
-    expect(triangleCount(newCabell)).toBeLessThanOrEqual(2600);
+    expect(triangleCount(newCabell)).toBeLessThanOrEqual(3000);
     expect(triangleCount(fralin)).toBeGreaterThan(500);
     expect(triangleCount(fralin)).toBeLessThan(1200);
 
@@ -107,6 +107,10 @@ describe("Central Grounds academic landmark reconstruction", () => {
       sixStoryBrickClassroomMass: true,
       northGlassCentralStair: true,
       southEntryPorch: true,
+      southMonumentalStairWidthMeters: 10.8,
+      southCenterPedimentedBay: true,
+      continuousFloorBands: 5,
+      punchedWindowShadowLiners: true,
       southTopFloorTerraces: 2,
       westCourtyardExteriorStair: true,
       measuredFacade: false,
@@ -125,6 +129,9 @@ describe("Central Grounds academic landmark reconstruction", () => {
       archedEntranceSurround: true,
       circularWindows: 3,
       entrancePilasters: 2,
+      facadeCornerPilasters: 2,
+      continuousBeltCourse: true,
+      continuousEntablature: true,
       projectedCircularWindows: 2,
       measuredFacade: false,
     });
@@ -135,6 +142,8 @@ describe("Central Grounds academic landmark reconstruction", () => {
       giantEngagedColumnBays: 5,
       archedWindows: 5,
       pedimentedBays: 5,
+      archedWindowLowerMasonryPanels: 5,
+      archedWindowImpostLines: 5,
       wingSashWindows: 12,
       slateRoofscape: true,
       measuredFacade: false,

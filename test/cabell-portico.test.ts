@@ -110,7 +110,7 @@ describe("Old Cabell temple-front fidelity", () => {
     expect(Math.max(...forwardPorticoXs)).toBeLessThan(9.5);
     expect(stats.meshCount).toBe(1);
     expect(stats.vertexColored).toBe(true);
-    expect(stats.triangles).toBe(3110);
+    expect(stats.triangles).toBe(3112);
     expect(stats.triangles).toBeLessThan(3400);
   });
 });

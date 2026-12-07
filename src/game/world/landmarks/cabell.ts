@@ -259,6 +259,10 @@ export function buildCabellLandmark(
 
   // Door, transom and the characteristic two-floor rhythm: tall lower sash
   // windows, smaller square upper windows, all recessed behind the column screen.
+  // The back wall inside the hexastyle portico is shaded one brick step darker
+  // than the outer facade so the deep column porch reads as construction depth
+  // rather than a flat red decal at the canonical Lawn arrival distance.
+  pushFrontRect(sink, 0, frontZ + 0.025, temple.porticoWidth - 1.05, 1.35, 9.02, BRICK_DARK, 0.78);
   pushFrontRect(sink, 0, frontZ + 0.035, coreW - 0.7, 0.58, CABELL_OPENING_HIERARCHY.plinthTopY, STONE, 0.92);
   for (const y of [0.78, 0.97]) {
     pushFrontRect(sink, 0, frontZ + 0.045, coreW - 0.86, y - 0.018, y + 0.018, PLINTH_SHADOW);

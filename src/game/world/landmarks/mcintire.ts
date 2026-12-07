@@ -310,9 +310,10 @@ export function buildMcIntireAmphitheatreLandmark(
     const count = Math.max(1, Math.floor(edge.length / 5.4));
     for (let index = 0; index < count; index += 1) {
       const along = (index - (count - 1) / 2) * Math.min(4.4, edge.length / Math.max(1, count));
-      pushPanel(solid, edge, along, 3.55, 1.58, 5.15, 0.045, MCINTIRE_STUCCO_DARK, 0.9);
-      pushPanel(solid, edge, along, 3.47, 1.18, 4.72, 0.078, STAGE_RECESS, 0.82);
-      pushPanel(solid, edge, along, 6.12, 1.7, 0.18, 0.096, TRIM_WHITE, 0.92);
+      pushPanel(solid, edge, along, 3.55, 3.05, 5.05, 0.045, MCINTIRE_STUCCO_DARK, 0.9);
+      pushPanel(solid, edge, along, 3.05, 0.9, 3.35, 0.078, STAGE_RECESS, 0.82);
+      pushPanel(solid, edge, along, 6.12, 3.12, 0.18, 0.096, TRIM_WHITE, 0.92);
+      pushPanel(solid, edge, along, 1.24, 2.86, 0.12, 0.096, TRIM_WHITE, 0.86);
       recessedPanels += 1;
     }
   }

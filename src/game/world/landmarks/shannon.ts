@@ -727,6 +727,40 @@ function boundsUv(points: readonly Vec2[], frame: ShannonFrame): { minU: number;
   return { minU, maxU, minV, maxV };
 }
 
+function pushFlaredNorthStairCheeks(
+  solid: Sink,
+  frame: ShannonFrame,
+  facade: UvFacade,
+  stairWidth: number,
+  stairBottom: number,
+): void {
+  // The University Avenue stair is carried by brick cheek walls whose white
+  // copings flare outward as they descend. Two straight runs per side are a
+  // low-poly contraction of that curved/scroll-like retaining wall; they replace
+  // the former parallel rectangular blocks that read as opaque red barriers.
+  for (const side of [-1, 1]) {
+    const stations = [
+      { along: side * (stairWidth / 2 + 0.52), outward: 2.55, topY: 1.18 },
+      { along: side * (stairWidth / 2 + 0.86), outward: 5.35, topY: 0.68 },
+      { along: side * (stairWidth / 2 + 1.58), outward: 8.55, topY: 0.34 },
+    ] as const;
+    for (let index = 0; index + 1 < stations.length; index += 1) {
+      const a = stations[index]!;
+      const b = stations[index + 1]!;
+      const [ax, az] = facadePoint(frame, facade, a.along, a.outward);
+      const [bx, bz] = facadePoint(frame, facade, b.along, b.outward);
+      const dx = bx - ax;
+      const dz = bz - az;
+      const length = Math.hypot(dx, dz);
+      if (length < 0.2) continue;
+      const topY = (a.topY + b.topY) / 2;
+      const bottomY = stairBottom - 0.44;
+      pushOrientedBox(solid, (ax + bx) / 2, (az + bz) / 2, dx, dz, length + 0.22, 0.62, bottomY, topY - 0.15, BRICK_DARK);
+      pushOrientedBox(solid, (ax + bx) / 2, (az + bz) / 2, dx, dz, length + 0.28, 0.78, topY - 0.18, topY, COLUMN_WHITE);
+    }
+  }
+}
+
 function addNorthFacade(
   solid: Sink,
   glazing: Sink,
@@ -748,11 +782,7 @@ function addNorthFacade(
   pushBalustrade(solid, frame, facade, -railEnd, -stairWidth / 2 - 0.55, 0.96, 2.78, false);
   pushBalustrade(solid, frame, facade, stairWidth / 2 + 0.55, railEnd, 0.96, 2.78, false);
   pushOrientedStairs(solid, frame, facade, 0, stairWidth, stairInnerOutward, stairDepth, 8, stairTopY, stairBottom, STONE);
-  const [nx, nz] = uvDir(frame, 0, 1);
-  for (const side of [-1, 1]) {
-    const [cheekX, cheekZ] = facadePoint(frame, facade, side * (stairWidth / 2 + 0.55), 5.65);
-    pushOrientedBox(solid, cheekX, cheekZ, nx, nz, 6.35, 0.62, stairBottom - 0.42, 1.18, BRICK_DARK);
-  }
+  pushFlaredNorthStairCheeks(solid, frame, facade, stairWidth, stairBottom);
   const railAlongs = [
     -stairWidth / 2 + 0.32,
     0,
@@ -1453,6 +1483,7 @@ export function buildShannonLandmark(
     northEntranceDoorPairs: 2,
     northEntrancePortals: 2,
     northStairRails: 3,
+    northFlaredStairCheekRuns: 4,
     southDoorPairs: 3,
     southTerrainRegistered: true,
     southRetainingPlinths: 3,
