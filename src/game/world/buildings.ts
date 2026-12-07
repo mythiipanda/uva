@@ -303,7 +303,12 @@ function pushExtrudedWallsEncoded(
 
     if (normalSign === 1 && selectiveDepth?.edgeIndex === i) {
       const triangulation = computeSelectiveDepthWallTriangulation(len, y0, y1, selectiveDepth.openings);
-      const vertices = triangulation.vertices.map((vertex) => pointAt(vertex.u, vertex.y, true));
+      // Keep the continuous procedural opening rhythm on the surviving wall
+      // surface. Geometric holes remove the wall only where true recessed
+      // openings exist, so there is no coplanar backing surface to suppress;
+      // disabling the rhythm here is what turned deepened facades into blank
+      // brick expanses in the rejected corrective lane.
+      const vertices = triangulation.vertices.map((vertex) => pointAt(vertex.u, vertex.y, false));
       for (let triangle = 0; triangle + 2 < triangulation.indices.length; triangle += 3) {
         pushEncodedWallTriangle(
           sink,

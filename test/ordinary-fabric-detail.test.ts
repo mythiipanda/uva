@@ -47,7 +47,9 @@ describe("ordinary punched-masonry fabric detail", () => {
     expect(result.entrances).toBe(1);
     expect(result.primaryEntranceAlongMeters).toBeCloseTo(-3.2, 5);
     expect(result.primaryEntranceEvidence).toBe("mapped-osm");
-    expect(result.bayPilasters).toBeGreaterThanOrEqual(2);
+    expect(result.bayPilasters).toBe(0);
+    expect(result.windows).toBeGreaterThanOrEqual(3);
+    expect(glazing.triangleCount).toBeGreaterThan(0);
   });
 
   it("clamps an off-corner mapped entrance inside the usable entrance bay instead of producing degenerate trim", () => {
@@ -69,17 +71,21 @@ describe("ordinary punched-masonry fabric detail", () => {
     }
   });
 
-  it("adds shallow bay-depth relief only for evidence-supported punched fabric and keeps it triangle bounded", () => {
+  it("uses selective recess geometry instead of shallow pilasters for evidence-supported punched fabric and keeps it triangle bounded", () => {
     const supported = building();
     const solid = createSink();
     const glazing = createSink();
     const result = pushBuildingArchitecture(solid, glazing, supported, supported.footprint, supported.height, { frontEdgeIndex: 0 });
-    expect(result.bayPilasters).toBeGreaterThan(0);
-    expect(solid.triangleCount).toBeLessThanOrEqual(140);
-    expect(glazing.triangleCount).toBe(result.windows * 2);
+    expect(result.bayPilasters).toBe(0);
+    expect(result.windows).toBeGreaterThanOrEqual(4);
+    expect(solid.triangleCount).toBeLessThanOrEqual(190);
+    const selectiveUpper = result.selectiveDepth?.openings.filter((opening) => opening.kind === "punched").length ?? 0;
+    expect(glazing.triangleCount).toBe((result.windows - selectiveUpper + (result.selectiveDepth?.openings.length ?? 0)) * 2);
 
+    // Recessed selective jambs/sills produce negative facade-local offsets,
+    // while their restrained headers and entry steps still project outward.
     const projected = solid.positions.filter((_, index) => index % 3 === 2 && solid.positions[index - 1]! > 1.5 && solid.positions[index - 1]! < 6.5);
-    expect(Math.min(...projected)).toBeLessThan(-0.035);
+    expect(Math.max(...projected) - Math.min(...projected)).toBeGreaterThan(0.12);
 
     const fallbackInput = building({ architecture: architecture("fallback") });
     const fallbackSolid = createSink();

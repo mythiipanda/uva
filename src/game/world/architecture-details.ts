@@ -1,3 +1,4 @@
+import earcut from "earcut";
 import type { Vec2, WorldBuilding } from "@/types/world";
 import { ARCHITECTURE_FEATURE_AWNING, ARCHITECTURE_FEATURE_CHIMNEY, ARCHITECTURE_FEATURE_ROOF_SCREEN } from "@/types/world";
 import { BRICK, BRICK_DARK, COLUMN_WHITE, CONCRETE, GLASS, ROOF_DARK, ROOF_SLATE, STONE, TRIM_WHITE, WOOD_AREA } from "../materials/palette";
@@ -43,13 +44,13 @@ export interface ArchitectureDetailSummary {
 
 export type SelectiveDepthOpeningKind = "punched" | "storefront" | "entrance";
 export type SelectiveDepthMode = "storefront" | "punched-masonry";
-export type SelectiveDepthWallSubdivisionMode = "conforming-scanline-pier-spandrel-triangulation";
+export type SelectiveDepthWallSubdivisionMode = "earcut-conforming-pier-spandrel-triangulation";
 export type SelectiveDepthFinishFrameMode = "restrained-projecting-trim";
-export type SelectiveDepthShaderReconciliationMode = "edge-v-channel-procedural-opening-suppression";
+export type SelectiveDepthShaderReconciliationMode = "geometric-holes-over-continuous-procedural-rhythm";
 
-const SELECTIVE_DEPTH_WALL_SUBDIVISION_MODE: SelectiveDepthWallSubdivisionMode = "conforming-scanline-pier-spandrel-triangulation";
+const SELECTIVE_DEPTH_WALL_SUBDIVISION_MODE: SelectiveDepthWallSubdivisionMode = "earcut-conforming-pier-spandrel-triangulation";
 const SELECTIVE_DEPTH_FINISH_FRAME_MODE: SelectiveDepthFinishFrameMode = "restrained-projecting-trim";
-const SELECTIVE_DEPTH_SHADER_RECONCILIATION_MODE: SelectiveDepthShaderReconciliationMode = "edge-v-channel-procedural-opening-suppression";
+const SELECTIVE_DEPTH_SHADER_RECONCILIATION_MODE: SelectiveDepthShaderReconciliationMode = "geometric-holes-over-continuous-procedural-rhythm";
 
 export interface SelectiveDepthOpeningMetadata {
   buildingId: string;
@@ -349,27 +350,72 @@ export function computeSelectiveDepthWallTriangulation(
   ) => {
     indices.push(vertexIndex(a.u, a.y), vertexIndex(b.u, b.y), vertexIndex(c.u, c.y));
   };
-  const boundaryXs = (rect: SelectiveDepthWallRectangle) => {
-    const xs = [rect.u0, rect.u1];
-    for (const hole of holes) {
-      if (hole.x0 > rect.u0 + 1e-7 && hole.x0 < rect.u1 - 1e-7) xs.push(hole.x0);
-      if (hole.x1 > rect.u0 + 1e-7 && hole.x1 < rect.u1 - 1e-7) xs.push(hole.x1);
-    }
-    return [...new Set(xs.map((x) => Number(x.toFixed(9))))].sort((a, b) => a - b);
-  };
+  // Generated openings are kept strictly inside the wall rectangle. Earcut
+  // then emits one conforming pier/spandrel mesh without the scanline splitter's
+  // seam-sensitive microstrips or quadratic triangle growth. Boundary-touching
+  // defensive inputs keep the older scanline fallback rather than producing
+  // invalid nested geometry.
+  const half = edgeLength / 2;
+  const strictlyInterior = holes.every((hole) =>
+    hole.x0 > -half + 1e-7 &&
+    hole.x1 < half - 1e-7 &&
+    hole.y0 > wallY0 + 1e-7 &&
+    hole.y1 < wallY1 - 1e-7
+  );
 
-  for (const rect of scanlineSelectiveDepthWallRectangles(edgeLength, wallY0, wallY1, holes)) {
-    const xs = boundaryXs(rect);
-    for (let xIndex = 0; xIndex + 1 < xs.length; xIndex += 1) {
-      const x0 = xs[xIndex]!;
-      const x1 = xs[xIndex + 1]!;
-      if (x1 - x0 < 1e-7) continue;
-      const bottomLeft = { u: x0, y: rect.y0 };
-      const bottomRight = { u: x1, y: rect.y0 };
-      const topLeft = { u: x0, y: rect.y1 };
-      const topRight = { u: x1, y: rect.y1 };
-      pushTriangle(bottomLeft, topLeft, bottomRight);
-      pushTriangle(bottomRight, topLeft, topRight);
+  if (strictlyInterior) {
+    const flat: number[] = [
+      -half, wallY0,
+      -half, wallY1,
+      half, wallY1,
+      half, wallY0,
+    ];
+    const holeIndices: number[] = [];
+    for (const hole of holes) {
+      holeIndices.push(flat.length / 2);
+      flat.push(
+        hole.x0, hole.y0,
+        hole.x1, hole.y0,
+        hole.x1, hole.y1,
+        hole.x0, hole.y1,
+      );
+    }
+    const triangles = earcut(flat, holeIndices.length > 0 ? holeIndices : undefined);
+    for (let triangle = 0; triangle + 2 < triangles.length; triangle += 3) {
+      const read = (index: number) => ({ u: flat[index * 2]!, y: flat[index * 2 + 1]! });
+      const a = read(triangles[triangle]!);
+      const b = read(triangles[triangle + 1]!);
+      const c = read(triangles[triangle + 2]!);
+      const signed = (b.u - a.u) * (c.y - a.y) - (b.y - a.y) * (c.u - a.u);
+      if (Math.abs(signed) < 1e-9) continue;
+      // The wall writer expects clockwise facade-local winding; earcut emits
+      // the opposite orientation for this coordinate order.
+      if (signed > 0) pushTriangle(a, c, b);
+      else pushTriangle(a, b, c);
+    }
+  } else {
+    const boundaryXs = (rect: SelectiveDepthWallRectangle) => {
+      const xs = [rect.u0, rect.u1];
+      for (const hole of holes) {
+        if (hole.x0 > rect.u0 + 1e-7 && hole.x0 < rect.u1 - 1e-7) xs.push(hole.x0);
+        if (hole.x1 > rect.u0 + 1e-7 && hole.x1 < rect.u1 - 1e-7) xs.push(hole.x1);
+      }
+      return [...new Set(xs.map((x) => Number(x.toFixed(9))))].sort((a, b) => a - b);
+    };
+
+    for (const rect of scanlineSelectiveDepthWallRectangles(edgeLength, wallY0, wallY1, holes)) {
+      const xs = boundaryXs(rect);
+      for (let xIndex = 0; xIndex + 1 < xs.length; xIndex += 1) {
+        const x0 = xs[xIndex]!;
+        const x1 = xs[xIndex + 1]!;
+        if (x1 - x0 < 1e-7) continue;
+        const bottomLeft = { u: x0, y: rect.y0 };
+        const bottomRight = { u: x1, y: rect.y0 };
+        const topLeft = { u: x0, y: rect.y1 };
+        const topRight = { u: x1, y: rect.y1 };
+        pushTriangle(bottomLeft, topLeft, bottomRight);
+        pushTriangle(bottomRight, topLeft, topRight);
+      }
     }
   }
   return {
@@ -402,10 +448,10 @@ const JEFFERSON_TRIM = TRIM_WHITE;
 const JEFFERSON_SLATE = ROOF_SLATE;
 const MASONRY_SHADOW = 0x593026;
 const WINDOW_REVEAL = 0x20282c;
-const APPLIED_WINDOW_REVEAL_DEPTH_RICH = 0.042;
-const APPLIED_WINDOW_REVEAL_DEPTH_MEDIUM = 0.03;
-const APPLIED_ENTRANCE_REVEAL_DEPTH_RICH = 0.054;
-const APPLIED_ENTRANCE_REVEAL_DEPTH_MEDIUM = 0.038;
+const APPLIED_WINDOW_REVEAL_DEPTH_RICH = 0.104;
+const APPLIED_WINDOW_REVEAL_DEPTH_MEDIUM = 0.072;
+const APPLIED_ENTRANCE_REVEAL_DEPTH_RICH = 0.136;
+const APPLIED_ENTRANCE_REVEAL_DEPTH_MEDIUM = 0.092;
 const FLUE_DARK = 0x171b1f;
 const STOREFRONT_BULKHEAD = 0x553126;
 const STOREFRONT_SIGN = 0x2c3335;
@@ -1205,6 +1251,28 @@ function selectiveDepthTargets(facade: ResolvedFacade): { punched: number; store
   return { punched: 0.12, storefront: 0.2, entrance: 0.25 };
 }
 
+function selectivePunchedFrameSpec(facade: ResolvedFacade, width: number): {
+  sideArchitrave: boolean;
+  meetingRail: boolean;
+  verticalMullion: boolean;
+  triangles: number;
+} {
+  // Ordinary houses and terrace ranges read as masonry jambs with a lintel,
+  // sill, and double-hung meeting rail. Reserve projecting side architraves for
+  // collegiate/classical fabric; wide apertures receive a slim center mullion.
+  const sideArchitrave = facade.typology === "jeffersonian" ||
+    facade.typology === "classical-academic" ||
+    facade.typology === "residential-college";
+  const meetingRail = true;
+  const verticalMullion = width >= 1.05;
+  return {
+    sideArchitrave,
+    meetingRail,
+    verticalMullion,
+    triangles: 4 + (sideArchitrave ? 4 : 0) + (meetingRail ? 2 : 0) + (verticalMullion ? 2 : 0),
+  };
+}
+
 function selectiveOpeningMetadata(
   building: WorldBuilding,
   edge: FacadeEdge,
@@ -1218,7 +1286,7 @@ function selectiveOpeningMetadata(
   depth: number,
   framed = false,
 ): SelectiveDepthOpeningMetadata {
-  const frameTriangles = kind === "punched" ? 8 : framed ? 6 : 0;
+  const frameTriangles = kind === "punched" ? selectivePunchedFrameSpec(facade, width).triangles : framed ? 6 : 0;
   return {
     buildingId: building.id,
     edgeIndex: edge.index,
@@ -1290,8 +1358,8 @@ export function evaluateSelectiveDepthEligibility(
   height: number,
   frontEdgeIndex?: number,
 ): SelectiveDepthEligibility {
-  if (!ORDINARY_FABRIC_DEPTH_COHORT.has(building.id)) {
-    return selectiveDepthEligibility("not-in-cohort", null, "building is outside the explicit v2 selective-depth cohort");
+  if (building.kind === "landmark" || building.landmarkId) {
+    return selectiveDepthEligibility("not-in-cohort", null, "custom landmark reconstruction owns its facade depth outside the ordinary-fabric system");
   }
   if (!building.architecture) {
     return selectiveDepthEligibility("missing-architecture", null, "building has no non-fallback architecture classification");
@@ -1376,7 +1444,7 @@ export function planSelectiveDepthFacade(
         isEntry ? "entrance" : "storefront",
         along,
         width,
-        isEntry ? 0 : 0.66 * scaleY,
+        isEntry ? 0.07 : 0.66 * scaleY,
         2.7 * scaleY,
         isEntry ? depths.entrance : depths.storefront,
       ));
@@ -1443,12 +1511,16 @@ export function planSelectiveDepthFacade(
     const entryBay = entranceAlongMeters === undefined
       ? Math.floor(bays / 2)
       : clamp(Math.round((entranceAlongMeters - first) / spec.spacing), 0, bays - 1);
-    const entryAlong = first + entryBay * spec.spacing;
+    let entryAlong = first + entryBay * spec.spacing;
     let entryWidth = 0;
 
     if (includeEntrance) {
       const entrance = entranceSpec(style, facade);
       entryWidth = Math.min(entrance.width, spec.spacing * 0.66);
+      if (entranceAlongMeters !== undefined) {
+        const entryLimit = Math.max(0, edge.length / 2 - entryWidth / 2 - 0.42);
+        entryAlong = clamp(entranceAlongMeters, -entryLimit, entryLimit);
+      }
       const key = `${keyPrefix}:entrance-bay-${entryBay}`;
       openings.push(selectiveOpeningMetadata(
         building,
@@ -1458,7 +1530,7 @@ export function planSelectiveDepthFacade(
         "entrance",
         entryAlong,
         entryWidth,
-        0,
+        0.07,
         Math.min(entrance.height, height - 0.72),
         depths.entrance,
         true,
@@ -1466,11 +1538,23 @@ export function planSelectiveDepthFacade(
       entranceKey = key;
     }
 
-    const distributionRows = Math.min(2, floors);
-    const columnCount = clamp(Math.ceil(windowAllowance / distributionRows), 1, bays);
-    const columns = evenlyDistributedBayIndices(bays, columnCount);
+    // Distribute the bounded geometric allowance across the measured height.
+    // The procedural/applied rhythm remains continuous behind it; these are
+    // depth exemplars, not a replacement census of every opening.
+    const baseRowAllowance = Math.floor(windowAllowance / floors);
+    const extraRowAllowance = windowAllowance % floors;
+    const maxRowAllowance = clamp(baseRowAllowance + (extraRowAllowance > 0 ? 1 : 0), 1, bays);
+    const masterColumns = evenlyDistributedBayIndices(bays, maxRowAllowance);
+    const selectMasterColumns = (count: number) => {
+      if (count >= masterColumns.length) return masterColumns;
+      if (count === 1) return [masterColumns[Math.floor((masterColumns.length - 1) / 2)]!];
+      return Array.from({ length: count }, (_, index) => masterColumns[Math.round(index * (masterColumns.length - 1) / Math.max(1, count - 1))]!)
+        .filter((bay, index, selected) => selected.indexOf(bay) === index);
+    };
     let windowsPlaced = 0;
     for (let floor = 0; floor < floors && windowsPlaced < windowAllowance; floor += 1) {
+      const rowAllowance = clamp(baseRowAllowance + (floor < extraRowAllowance ? 1 : 0), 1, maxRowAllowance);
+      const columns = selectMasterColumns(rowAllowance);
       for (const bay of columns) {
         if (windowsPlaced >= windowAllowance) break;
         let centerY = 1.76 + floor * floorPitch + 0.16;
@@ -1613,11 +1697,24 @@ function pushSelectiveDepthOpening(
     const trimWidth = opening.kind === "entrance" ? 0.11 : 0.085;
     const trimOutward = outer + 0.018;
     const centerY = (y0 + y1) / 2;
-    pushFacadePanel(solid, edge, left - trimWidth / 2, centerY, trimWidth, y1 - y0, trimOutward, trimHex, 0.96);
-    pushFacadePanel(solid, edge, right + trimWidth / 2, centerY, trimWidth, y1 - y0, trimOutward, trimHex, 0.96);
+    // Metadata owns the exact triangle contract. Six triangles on a punched
+    // opening means lintel+sill+meeting rail without side architraves; ten or
+    // more includes classical side architraves, and twelve adds a center
+    // mullion on wide apertures.
+    const sideArchitraves = opening.kind === "entrance" || opening.frameTriangles >= 10;
+    if (sideArchitraves) {
+      pushFacadePanel(solid, edge, left - trimWidth / 2, centerY, trimWidth, y1 - y0, trimOutward, trimHex, 0.96);
+      pushFacadePanel(solid, edge, right + trimWidth / 2, centerY, trimWidth, y1 - y0, trimOutward, trimHex, 0.96);
+    }
     pushFacadePanel(solid, edge, opening.alongMeters, y1 + trimWidth / 2, width + trimWidth * 2, trimWidth, trimOutward, trimHex, 0.98);
     if (opening.kind === "punched") {
       pushFacadePanel(solid, edge, opening.alongMeters, y0 - trimWidth / 2, width + trimWidth * 2.35, trimWidth * 1.05, trimOutward + 0.004, STONE, 0.98);
+      const railWidth = 0.042;
+      const railY = y0 + (y1 - y0) * 0.54;
+      pushFacadePanel(solid, edge, opening.alongMeters, railY, width, railWidth, inner + 0.012, trimHex, 0.9);
+      if (width >= 1.05) {
+        pushFacadePanel(solid, edge, opening.alongMeters, centerY, railWidth * 0.86, y1 - y0, inner + 0.012, trimHex, 0.88);
+      }
     }
   }
 
@@ -2787,6 +2884,12 @@ export function pushBuildingArchitecture(
   summary.floorCourses += courses.floorCourses;
   if (selectiveDepthPlan && selectiveDepthPlan.edgeIndex === primary?.index) {
     pushSelectiveDepthOpenings(solid, glazing, edges, selectiveDepthPlan, trimColor(facade, building, style));
+    const entrySpec = entranceSpec(style, facade);
+    for (const entryOpening of selectiveDepthPlan.openings.filter((opening) => opening.kind === "entrance")) {
+      // True entry reveals start at a raised masonry threshold; compact treads
+      // and risers make that constructed transition legible at walking scale.
+      pushFacadeSteps(solid, primary, entryOpening.alongMeters, entryOpening.widthMeters + (style === "classical" ? 0.92 : 0.58), entrySpec.steps, STONE);
+    }
     if (cornerUrbanFabric && selectiveDepthPlan.mode === "storefront") {
       const selectiveStreetwall = pushSelectiveStorefrontStreetwall(solid, primary, selectiveDepthPlan, facade, building, height, rng);
       summary.cornerStorefrontPiers += selectiveStreetwall.piers;
@@ -2881,9 +2984,12 @@ export function pushBuildingArchitecture(
   const cornerWindowBudget = cornerUrbanFabric && detailFacade?.typology === "small-house" && standardWindowBudget !== undefined
     ? Math.max(standardWindowBudget, clamp(Math.round(area / 24), 4, 9))
     : standardWindowBudget;
-  const remainingWindowBudget = selectiveDepthPlan && cornerWindowBudget !== undefined
-    ? Math.max(0, cornerWindowBudget - selectiveUpperWindows)
-    : cornerWindowBudget;
+  // Deep openings are depth exemplars layered over the continuing facade
+  // rhythm, not a one-for-one replacement census. Keep the applied-window
+  // budget intact and let overlap rejection remove only exact conflicts;
+  // subtracting every selective opening here is what collapsed strong punched
+  // rhythm in the rejected corrective lane.
+  const remainingWindowBudget = cornerWindowBudget;
   summary.windows = isParking
     ? pushParkingDeckOpenings(solid, building, edges, height, style, facade, primary)
     : selectiveUpperWindows + pushWindows(
