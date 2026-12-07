@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { BRICK, CONCRETE, GLASS, TRIM_WHITE, WATER } from "../materials/palette";
+import { BRICK, CONCRETE, GLASS, GRASS, TRIM_WHITE, WATER } from "../materials/palette";
 import { FACADE_SHADER_OPENING_GRIDS } from "../world/architecture/profiles";
 
 export interface WorldMaterials {
@@ -41,6 +41,7 @@ const FACADE_BRICK_ALBEDO = linearColorGlsl(BRICK);
 const FACADE_TRIM_ALBEDO = linearColorGlsl(TRIM_WHITE);
 const FACADE_STONE_ALBEDO = linearColorGlsl(CONCRETE);
 const FACADE_GLASS_ALBEDO = linearColorGlsl(GLASS);
+const TURF_REFERENCE_ALBEDO = linearColorGlsl(GRASS);
 
 /**
  * Calibration constants for the shared two-tone material response. The split is
@@ -385,15 +386,52 @@ if (uvaSurfaceDetail > 0.001) {
   uvaBrickColor *= mix(1.0, uvaCourseRelief, uvaBrickMask * uvaCourseFade);
   uvaDetailColor = mix(uvaDetailColor, uvaBrickColor, uvaBrickMask);
   float uvaVegetationTone = uvaMacroCentered * 0.72 + uvaMiddleCentered * 0.42 + uvaFineCentered * 0.14;
+  vec2 uvaTurfP = vUvaWorldPosition.xz;
+  float uvaTurfPixelPitch = length(vec2(fwidth(uvaTurfP.x), fwidth(uvaTurfP.y)));
+  float uvaTurfFiberFade = uvaGroundFacing
+    * (1.0 - smoothstep(9.0, 30.0, uvaDetailDistance))
+    * (1.0 - smoothstep(0.012, 0.042, uvaTurfPixelPitch));
+  vec2 uvaTurfFiberDirection = vec2(-0.391635, 0.920121);
+  float uvaTurfFiberNoise = uvaValueNoise(uvaTurfP * 0.67 + vec2(4.1, 9.3));
+  float uvaTurfFiberPhaseA = dot(uvaTurfP, uvaTurfFiberDirection) * 29.0 + uvaTurfFiberNoise * 7.2;
+  float uvaTurfFiberPhaseB = dot(uvaTurfP, vec2(-uvaTurfFiberDirection.y, uvaTurfFiberDirection.x)) * 21.0 + uvaTurfFiberNoise * 4.9;
+  float uvaTurfFiberA = smoothstep(0.22, 0.92, 1.0 - abs(fract(uvaTurfFiberPhaseA) * 2.0 - 1.0));
+  float uvaTurfFiberB = smoothstep(0.3, 0.94, 1.0 - abs(fract(uvaTurfFiberPhaseB) * 2.0 - 1.0));
+  float uvaTurfFiberCentered = (uvaTurfFiberA * 0.68 + uvaTurfFiberB * 0.1 - 0.54) * uvaTurfFiberFade;
+  // Derived from the measured OSM Lawn axis used by the world generator
+  // (origin [-0.0388, 0.4449], direction [-0.3916, 0.9201]). The 5.4 m mowing
+  // lane width is an authored maintenance-scale inference already used by the
+  // terrain vertex colors; here it is continuous rather than triangle-interpolated.
+  vec2 uvaLawnAxisOrigin = vec2(-0.03877, 0.44485);
+  vec2 uvaLawnAxisDirection = vec2(-0.391635, 0.920121);
+  vec2 uvaLawnRelative = uvaTurfP - uvaLawnAxisOrigin;
+  float uvaLawnT = dot(uvaLawnRelative, uvaLawnAxisDirection);
+  float uvaLawnL = dot(uvaLawnRelative, vec2(-uvaLawnAxisDirection.y, uvaLawnAxisDirection.x));
+  float uvaLawnLongitudinal = smoothstep(-18.0, -8.0, uvaLawnT) * (1.0 - smoothstep(334.0, 346.0, uvaLawnT));
+  float uvaLawnCorridorMask = uvaLawnLongitudinal * (1.0 - smoothstep(43.0, 52.0, abs(uvaLawnL)));
+  float uvaLawnMask = uvaLawnCorridorMask * uvaGroundFacing * uvaVegetationMask;
+  float uvaMowingLane = uvaLawnL / 5.4;
+  float uvaMowingLaneIndex = floor(uvaMowingLane);
+  float uvaMowingPhase = uvaMowingLane - uvaMowingLaneIndex;
+  float uvaMowingCenter = smoothstep(0.04, 0.2, uvaMowingPhase) * (1.0 - smoothstep(0.8, 0.96, uvaMowingPhase));
+  float uvaMowingLightPass = 1.0 - step(0.5, mod(uvaMowingLaneIndex + 1000.0, 2.0));
+  float uvaLawnMowing = mix(-0.78, 1.0, uvaMowingLightPass) * uvaMowingCenter * uvaLawnMask;
   vec3 uvaVegetationColor = uvaGray + (uvaBase - uvaGray) * (0.86 + uvaMacroNoise * 0.1 + uvaDetailMiddle * 0.055);
-  uvaVegetationColor *= 1.0 + uvaVegetationTone * (0.13 + uvaGroundFacing * 0.27) + uvaBrushCentered * uvaGroundFacing * 0.17;
+  // Vertex terrain colors carry the important broad mowing/wear signal, but on
+  // the triangulated Lawn their raw interpolation also reads as large angular
+  // paper patches. Compress that faceting toward the measured/design Lawn
+  // albedo, then reintroduce straight mowing bands and continuous fiber grain.
+  float uvaTurfCompression = mix(0.16 * uvaVegetationMask * uvaGroundFacing, 0.78, uvaLawnMask);
+  uvaVegetationColor = mix(uvaVegetationColor, ${TURF_REFERENCE_ALBEDO}, uvaTurfCompression);
+  uvaVegetationColor *= vec3(1.0 + uvaLawnMowing * 0.045, 1.0 + uvaLawnMowing * 0.04, 1.0 + uvaLawnMowing * 0.027);
+  uvaVegetationColor *= 1.0 + uvaVegetationTone * (0.11 + uvaGroundFacing * 0.18) + uvaBrushCentered * uvaGroundFacing * 0.025 + uvaTurfFiberCentered * 0.12;
   float uvaVegetationPatchNoise = (uvaMacroCentered * 0.68 + uvaMiddleCentered * 0.44) * uvaGroundFacing;
-  float uvaVegetationHueNoise = (uvaFineCentered * 0.7 + uvaBrushCentered * 0.5) * uvaGroundFacing;
-  uvaVegetationColor.r *= 1.0 + uvaVegetationPatchNoise * 0.1 + uvaVegetationHueNoise * 0.13;
-  uvaVegetationColor.g *= 1.0 + uvaVegetationPatchNoise * 0.045;
-  uvaVegetationColor.b *= 1.0 - uvaVegetationPatchNoise * 0.1 - uvaVegetationHueNoise * 0.1;
+  float uvaVegetationHueNoise = (uvaFineCentered * 0.7 + uvaBrushCentered * 0.12) * uvaGroundFacing;
+  uvaVegetationColor.r *= 1.0 + uvaVegetationPatchNoise * 0.07 + uvaVegetationHueNoise * 0.07 + uvaTurfFiberCentered * 0.055;
+  uvaVegetationColor.g *= 1.0 + uvaVegetationPatchNoise * 0.045 + uvaTurfFiberCentered * 0.025;
+  uvaVegetationColor.b *= 1.0 - uvaVegetationPatchNoise * 0.07 - uvaVegetationHueNoise * 0.07 - uvaTurfFiberCentered * 0.045;
   float uvaDryPatch = smoothstep(0.06, 0.22, uvaMacroCentered + uvaMiddleCentered * 0.35) * uvaGroundFacing;
-  uvaVegetationColor = mix(uvaVegetationColor, uvaVegetationColor * vec3(1.1, 1.015, 0.76), uvaDryPatch * 0.42);
+  uvaVegetationColor = mix(uvaVegetationColor, uvaVegetationColor * vec3(1.1, 1.015, 0.76), uvaDryPatch * mix(0.42, 0.14, uvaLawnMask));
   uvaDetailColor = mix(uvaDetailColor, uvaVegetationColor, uvaVegetationMask * (1.0 - uvaBrickMask));
   float uvaSoilTone = uvaMacroCentered * 0.45 + uvaMiddleCentered * 0.32 + uvaFineCentered * 0.18 + uvaBrushCentered * 0.12;
   vec3 uvaSoilColor = uvaGray + (uvaDetailColor - uvaGray) * (0.9 + uvaDetailMiddle * 0.08);
@@ -403,20 +441,20 @@ if (uvaSurfaceDetail > 0.001) {
   vec3 uvaMineralTint = mix(vec3(0.978, 0.995, 1.022), vec3(1.022, 1.0, 0.972), uvaMacroNoise);
   float uvaMineralAggregate = uvaMiddleCentered * 0.18 + uvaFineCentered * 0.52 + uvaBrushCentered * 0.48 + uvaGritCentered * 0.35;
   float uvaHardscapeAggregate = uvaFineCentered * 0.34 + uvaBrushCentered * 0.34 + uvaGritCentered * 0.22;
-  vec3 uvaMineralColor = uvaDetailColor * uvaMineralTint * (1.0 + uvaMacroCentered * 0.045 + uvaMineralAggregate * 0.082 + uvaHardscapeAggregate * uvaHardscapeUpFacing * 0.28);
+  vec3 uvaMineralColor = uvaDetailColor * uvaMineralTint * (1.0 + uvaMacroCentered * 0.045 + uvaMineralAggregate * 0.082 + uvaHardscapeAggregate * uvaHardscapeUpFacing * 0.42);
   uvaDetailColor = mix(uvaDetailColor, uvaMineralColor, uvaMineralMask * 0.8);
   float uvaClayMask = smoothstep(0.055, 0.1, uvaRedEdge) * uvaBrickHue
     * (1.0 - smoothstep(0.18, 0.3, uvaChroma)) * uvaHardscapeUpFacing * (1.0 - uvaGlassMask);
   vec3 uvaClayColor = uvaGray + (uvaDetailColor - uvaGray) * (0.92 + uvaDetailMiddle * 0.08);
-  uvaClayColor *= 1.0 + uvaMiddleCentered * 0.08 + uvaFineCentered * 0.13 + uvaBrushCentered * 0.11 + uvaGritCentered * 0.07;
+  uvaClayColor *= 1.0 + uvaMiddleCentered * 0.08 + uvaFineCentered * 0.14 + uvaBrushCentered * 0.12 + uvaGritCentered * 0.16;
   uvaDetailColor = mix(uvaDetailColor, uvaClayColor, uvaClayMask * 0.8);
   float uvaAsphaltGrain = uvaFineCentered * 0.38 + uvaBrushCentered * 0.72 + uvaGritCentered * 0.65;
   float uvaAsphaltWear = uvaMacroCentered * 0.42 + uvaMiddleCentered * 0.36;
   vec3 uvaAsphaltColor = uvaGray + (uvaDetailColor - uvaGray) * (0.9 + uvaDetailMiddle * 0.06);
-  uvaAsphaltColor *= 1.0 + uvaAsphaltWear * 0.055 + uvaAsphaltGrain * 0.095;
+  uvaAsphaltColor *= 1.0 + uvaAsphaltWear * 0.055 + uvaAsphaltGrain * 0.13;
   uvaDetailColor = mix(uvaDetailColor, uvaAsphaltColor, uvaAsphaltMask);
-  float uvaReliefSignal = uvaMiddleCentered * 0.32 + uvaFineCentered * 0.28 + uvaBrushCentered * 0.36 + uvaGritCentered * 0.3;
-  float uvaReliefMask = clamp(uvaMineralMask * 0.72 + uvaAsphaltMask * 0.86 + uvaBrickMask * 0.42 + uvaClayMask * 0.58 + uvaVegetationMask * uvaGroundFacing * 0.44 + uvaSoilMask * 0.38, 0.0, 1.0);
+  float uvaReliefSignal = uvaMiddleCentered * 0.32 + uvaFineCentered * 0.28 + uvaBrushCentered * 0.36 + uvaGritCentered * 0.3 + uvaTurfFiberCentered * 0.28;
+  float uvaReliefMask = clamp(uvaMineralMask * 0.72 + uvaAsphaltMask * 0.86 + uvaBrickMask * 0.42 + uvaClayMask * 0.58 + uvaVegetationMask * uvaGroundFacing * 0.45 + uvaSoilMask * 0.38, 0.0, 1.0);
   uvaSurfaceMicroRelief = clamp(uvaReliefSignal * uvaReliefMask * uvaNearDetailFade, -0.16, 0.16);
   uvaSurfaceGrazingSheen = (uvaMineralMask * 0.018 + uvaAsphaltMask * 0.013 + uvaClayMask * 0.012 + uvaBrickMask * 0.006) * uvaMicroDetailFade;
 

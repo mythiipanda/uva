@@ -40,7 +40,7 @@ function lawnGrassColorMetric(group: THREE.Group, world: WorldSnapshot): { count
       const red = colors.getX(i);
       const green = colors.getY(i);
       const blue = colors.getZ(i);
-      if (green / Math.max(red, 1e-6) < 1.2 || green / Math.max(red, 1e-6) > 1.7 || green / Math.max(blue, 1e-6) < 1.8) continue;
+      if (green / Math.max(red, 1e-6) < 1.2 || green / Math.max(red, 1e-6) > 2.2 || green / Math.max(blue, 1e-6) < 1.8) continue;
       values.push(green);
     }
   });

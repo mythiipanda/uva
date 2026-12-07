@@ -49,7 +49,7 @@ export interface CoverEntry {
   ringScale: number;
 }
 
-export const STATIC_TURF_TARGET = 900;
+export const STATIC_TURF_TARGET = 320;
 export const TURF_CLUMP_TRIANGLE_COUNT = 2;
 export const NEAR_TURF_CELL_SIZE = 2;
 export const NEAR_TURF_QUALITY_CONFIG: Record<QualityLevel, { radius: number; spacing: number; budget: number }> = {
@@ -377,8 +377,21 @@ function fillInstances(
     scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
     mesh.setMatrixAt(i, scratchMatrix);
     const heights: [number, number, number, number] = [0, 0, 0, 0];
+    let dhdx = 0;
+    let dhdz = 0;
+    if (terrain) {
+      const span = Math.max(terrain.cellSizeAt(entry.x, entry.z), 0.001);
+      dhdx = (terrain.sampleHeight(entry.x + span, entry.z) - terrain.sampleHeight(entry.x - span, entry.z)) / (span * 2);
+      dhdz = (terrain.sampleHeight(entry.x, entry.z + span) - terrain.sampleHeight(entry.x, entry.z - span)) / (span * 2);
+    }
     for (let corner = 0; corner < 4; corner += 1) {
-      heights[corner] = (terrain?.sampleHeight(entry.x + cornerSignX[corner]! * halfWidth, entry.z + cornerSignZ[corner]! * halfWidth) ?? 0) - centerGround;
+      // Use the local tangent plane rather than four independently sampled
+      // corner heights. Exact corner sampling makes each carrier fold along its
+      // triangulation diagonal on nonlinear terrain, which is the angular paper
+      // quilt visible at walking eye height. The tangent plane remains
+      // terrain-conforming within the small carrier while preserving a planar
+      // mown surface; finer grass texture is continuous shader detail instead.
+      heights[corner] = dhdx * cornerSignX[corner]! * halfWidth + dhdz * cornerSignZ[corner]! * halfWidth;
     }
     if (cornerHeights) cornerHeights.setXYZW(i, heights[0], heights[1], heights[2], heights[3]);
     if (cornerNormalX && cornerNormalY && cornerNormalZ) {
@@ -386,16 +399,17 @@ function fillInstances(
       const objectNormalY: [number, number, number, number] = [1, 1, 1, 1];
       const objectNormalZ: [number, number, number, number] = [0, 0, 0, 0];
       if (terrain) {
+        const invLength = 1 / Math.hypot(dhdx, 1, dhdz);
+        const normalX = -dhdx * widthScale * invLength;
+        const normalY = invLength;
+        const normalZ = -dhdz * widthScale * invLength;
         for (let corner = 0; corner < 4; corner += 1) {
-          const x = entry.x + cornerSignX[corner]! * halfWidth;
-          const z = entry.z + cornerSignZ[corner]! * halfWidth;
-          const span = Math.max(terrain.cellSizeAt(x, z), 0.001);
-          const dhdx = (terrain.sampleHeight(x + span, z) - terrain.sampleHeight(x - span, z)) / (span * 2);
-          const dhdz = (terrain.sampleHeight(x, z + span) - terrain.sampleHeight(x, z - span)) / (span * 2);
-          const invLength = 1 / Math.hypot(dhdx, 1, dhdz);
-          objectNormalX[corner] = -dhdx * invLength * widthScale;
-          objectNormalY[corner] = invLength;
-          objectNormalZ[corner] = -dhdz * invLength * widthScale;
+          // instanceMatrix scales X/Z but not Y. Scaling the horizontal object
+          // normal by width is exactly canceled by the inverse-transpose instance
+          // transform, leaving the world normal on the terrain tangent plane.
+          objectNormalX[corner] = normalX;
+          objectNormalY[corner] = normalY;
+          objectNormalZ[corner] = normalZ;
         }
       }
       cornerNormalX.setXYZW(i, objectNormalX[0], objectNormalX[1], objectNormalX[2], objectNormalX[3]);
@@ -431,8 +445,8 @@ function measureEntries(entries: readonly CoverEntry[]): { x: number; z: number;
   return { x, z, radius: Math.max(8, Math.hypot(maxX - x, maxZ - z)) };
 }
 
-function writeTurfCarpetColor(out: THREE.Color): void {
-  out.setHex(GRASS);
+function writeTurfCarpetColor(out: THREE.Color, season: Season): void {
+  grassColor(season, 0.5, 0.5, "lawn", out);
 }
 
 function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor: { value: THREE.Color }): void {
@@ -480,21 +494,28 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         `float uvaTurfDistance = length(vUvaWorldPosition - cameraPosition);
         vec2 uvaTurfP = vUvaWorldPosition.xz;
         float uvaTurfFine = uvaValueNoise(uvaTurfP * 17.0 + vec2(3.7, 8.1));
-        float uvaTurfFiber = uvaValueNoise(uvaTurfP * 33.0 + vec2(9.4, 1.6));
+        float uvaTurfFiberNoise = uvaValueNoise(uvaTurfP * 33.0 + vec2(9.4, 1.6));
         float uvaTurfMiddle = uvaValueNoise(uvaTurfP * 4.6 + vec2(6.2, 2.8));
-        float uvaTurfGrain = uvaTurfFine * 0.58 + uvaTurfFiber * 0.42;
-        float uvaTurfPixelPitch = max(fwidth(uvaTurfP.x), fwidth(uvaTurfP.y));
-        float uvaTurfFineFade = 1.0 - smoothstep(0.018, 0.07, uvaTurfPixelPitch);
+        vec2 uvaTurfFiberDirection = vec2(-0.391635, 0.920121);
+        float uvaTurfFiberPhaseA = dot(uvaTurfP, uvaTurfFiberDirection) * 31.0 + uvaTurfFiberNoise * 7.4;
+        float uvaTurfFiberPhaseB = dot(uvaTurfP, vec2(-uvaTurfFiberDirection.y, uvaTurfFiberDirection.x)) * 23.0 + uvaTurfFiberNoise * 5.1;
+        float uvaTurfFiberA = smoothstep(0.2, 0.92, 1.0 - abs(fract(uvaTurfFiberPhaseA) * 2.0 - 1.0));
+        float uvaTurfFiberB = smoothstep(0.28, 0.94, 1.0 - abs(fract(uvaTurfFiberPhaseB) * 2.0 - 1.0));
+        float uvaTurfFiber = uvaTurfFiberA * 0.68 + uvaTurfFiberB * 0.1;
+        float uvaTurfGrain = uvaTurfFine * 0.42 + uvaTurfFiber * 0.58;
+        float uvaTurfPixelPitch = length(vec2(fwidth(uvaTurfP.x), fwidth(uvaTurfP.y)));
+        float uvaTurfFineFade = 1.0 - smoothstep(0.012, 0.045, uvaTurfPixelPitch);
         float uvaTurfDetailFade = (1.0 - smoothstep(5.5, 16.0, uvaTurfDistance)) * uvaTurfFineFade;
         float uvaTurfGrainCentered = (uvaTurfGrain - 0.5) * uvaTurfDetailFade;
         float uvaTurfMiddleCentered = (uvaTurfMiddle - 0.5) * (1.0 - smoothstep(8.0, 24.0, uvaTurfDistance));
         float uvaTurfDistanceFade = smoothstep(5.5, 16.0, uvaTurfDistance);
         diffuseColor.rgb = mix(diffuseColor.rgb, uvaTurfCarpetColor, uvaTurfDistanceFade * 0.78);
-        diffuseColor.rgb *= 1.0 + uvaTurfGrainCentered * 0.11 + uvaTurfMiddleCentered * 0.035;
-        float uvaSurfaceMicroRelief = clamp(uvaTurfGrainCentered * 0.12 + uvaTurfMiddleCentered * 0.025, -0.08, 0.08);`,
+        diffuseColor.rgb *= 1.0 + uvaTurfGrainCentered * 0.11 + uvaTurfMiddleCentered * 0.02;
+        diffuseColor.rgb += vec3(0.009, 0.014, 0.001) * uvaTurfGrainCentered;
+        float uvaSurfaceMicroRelief = clamp(uvaTurfGrainCentered * 0.15 + uvaTurfMiddleCentered * 0.018, -0.08, 0.08);`,
       );
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-turf-distance-fade-v2`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-turf-distance-fade-v3`;
 }
 
 export interface GroundCoverOptions {
@@ -523,7 +544,7 @@ export function buildGroundCover(world: WorldSnapshot, terrain?: TerrainSampler,
 
   const staticTurfGeometry = buildTurfClumpGeometry(Math.max(1, grassEntries.length));
   const turfCarpetColor = { value: new THREE.Color() };
-  writeTurfCarpetColor(turfCarpetColor.value);
+  writeTurfCarpetColor(turfCarpetColor.value, "summer");
   const turfMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.FrontSide });
   applyStylizedLighting(turfMaterial, "none");
   applyTurfDistanceFade(turfMaterial, turfCarpetColor);
@@ -639,7 +660,7 @@ export function buildGroundCover(world: WorldSnapshot, terrain?: TerrainSampler,
     setSeason(next: Season) {
       if (season === next) return;
       season = next;
-      writeTurfCarpetColor(turfCarpetColor.value);
+      writeTurfCarpetColor(turfCarpetColor.value, season);
       writeInstanceColors(grass, grassEntries, next, false);
       writeInstanceColors(near, nearEntries, next, false);
       writeInstanceColors(leaves, leafEntries, next, true);

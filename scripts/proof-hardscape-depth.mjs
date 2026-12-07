@@ -140,6 +140,39 @@ const views = [
   ),
 ];
 
+// View-specific machine gates for walking-scale hardscape finish. They make the
+// prior flat-red-path regression fail while preserving a distant-control ceiling
+// against high-frequency shimmer; full-size image inspection remains required.
+const hardscapeVisualAcceptance = {
+  "close-path-surface": { minHardscapeShare: 0.42, minLocalContrastMean: 0.019, minEdgeDensity: 0.0038, maxStabilityMeanDifference: 0.006 },
+  "path-grass-edge-transition": { minHardscapeShare: 0.3, minGreenShare: 0.25, minLocalContrastMean: 0.018, minEdgeDensity: 0.0038 },
+  "oblique-glancing-long-path": { minHardscapeShare: 0.38, minLocalContrastMean: 0.019, minEdgeDensity: 0.0042, maxStabilityMeanDifference: 0.006 },
+  "lawn-axis-context": { maxLocalContrastMean: 0.018, maxEdgeDensity: 0.0025 },
+  "distant-control": { maxLocalContrastMean: 0.018, maxEdgeDensity: 0.0025 },
+};
+
+function evaluateHardscapeVisualAcceptance(result) {
+  const spec = hardscapeVisualAcceptance[result.id];
+  if (!spec) return [];
+  const failures = [];
+  const pixels = result.pixels;
+  if (spec.minHardscapeShare !== undefined && pixels.hardscapeShare < spec.minHardscapeShare) failures.push(`hardscapeShare ${pixels.hardscapeShare} < ${spec.minHardscapeShare}`);
+  if (spec.minGreenShare !== undefined && pixels.greenShare < spec.minGreenShare) failures.push(`greenShare ${pixels.greenShare} < ${spec.minGreenShare}`);
+  // Contrast/edge gates are meaningful only where the fixed view actually
+  // contains hardscape. The Lawn-axis distant control is intentionally almost
+  // entirely turf (hardscapeShare is zero), so applying a hardscape contrast
+  // ceiling there would incorrectly grade turf shader grain as path shimmer.
+  const hardscapeVisible = pixels.hardscapeShare >= 0.05;
+  if (spec.minLocalContrastMean !== undefined && pixels.localContrastMean < spec.minLocalContrastMean) failures.push(`localContrastMean ${pixels.localContrastMean} < ${spec.minLocalContrastMean}`);
+  if (spec.maxLocalContrastMean !== undefined && hardscapeVisible && pixels.localContrastMean > spec.maxLocalContrastMean) failures.push(`localContrastMean ${pixels.localContrastMean} > ${spec.maxLocalContrastMean}`);
+  if (spec.minEdgeDensity !== undefined && pixels.edgeDensity < spec.minEdgeDensity) failures.push(`edgeDensity ${pixels.edgeDensity} < ${spec.minEdgeDensity}`);
+  if (spec.maxEdgeDensity !== undefined && hardscapeVisible && pixels.edgeDensity > spec.maxEdgeDensity) failures.push(`edgeDensity ${pixels.edgeDensity} > ${spec.maxEdgeDensity}`);
+  if (spec.maxStabilityMeanDifference !== undefined && result.stability?.comparison?.comparable && result.stability.comparison.meanAbsChannelDifference > spec.maxStabilityMeanDifference) {
+    failures.push(`stabilityMeanDifference ${result.stability.comparison.meanAbsChannelDifference} > ${spec.maxStabilityMeanDifference}`);
+  }
+  return failures;
+}
+
 async function analyzeScreenshotPixels(page, screenshot) {
   const base64 = screenshot.toString("base64");
   return page.evaluate(async (pngBase64) => {
@@ -415,20 +448,23 @@ for (const [index, view] of views.entries()) {
     pixels,
     stability,
   });
+  results[results.length - 1].visualFailures = evaluateHardscapeVisualAcceptance(results[results.length - 1]);
 }
 
 const summary = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   label,
   generatedAt: new Date().toISOString(),
   url,
-  ok: consoleErrors.length === 0 && pageErrors.length === 0 && results.every((result) => !result.collisionViolation),
+  ok: consoleErrors.length === 0 && pageErrors.length === 0 && results.every((result) => !result.collisionViolation && result.visualFailures.length === 0),
   totals: {
     views: results.length,
     collisionViolations: results.filter((result) => result.collisionViolation).length,
+    visualFailures: results.reduce((sum, result) => sum + result.visualFailures.length, 0),
     consoleErrors: consoleErrors.length,
     pageErrors: pageErrors.length,
   },
+  visualAcceptance: hardscapeVisualAcceptance,
   views: results,
   consoleErrors,
   pageErrors,

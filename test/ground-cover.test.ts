@@ -304,7 +304,7 @@ describe("ground cover system regeneration and budget", () => {
       maxLuminance = Math.max(maxLuminance, luminance);
     }
     expect(green / productionNear.count).toBeGreaterThan(0.16);
-    expect(green / productionNear.count).toBeLessThan(0.25);
+    expect(green / productionNear.count).toBeLessThan(0.34);
     expect(red / productionNear.count).toBeLessThan(0.18);
     expect(blue / productionNear.count).toBeLessThan(0.1);
     expect(maxLuminance - minLuminance).toBeLessThan(0.065);

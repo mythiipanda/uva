@@ -182,7 +182,11 @@ function createRibbonTint(tintSeed: number, tintScale: number): ((x: number, z: 
     const broad = valueNoise2(x * 0.018 + tintSeed * 0.013, z * 0.018 - tintSeed * 0.007);
     const close = valueNoise2(x * 0.065 - tintSeed * 0.017, z * 0.065 + tintSeed * 0.011);
     const grain = valueNoise2(x * 0.31 + tintSeed * 0.019, z * 0.31 - tintSeed * 0.023);
-    return tintScale * (1 + (broad - 0.5) * 0.052 + (close - 0.5) * 0.022 + (grain - 0.5) * 0.026);
+    // Keep vertex tint as a low-amplitude stability layer only. Strong broad/
+    // close per-vertex noise becomes faceted diamond quilting once terrain
+    // conformance subdivides the ribbon; continuous mineral aggregate detail
+    // now comes from the shared world-space hardscape shader instead.
+    return tintScale * (1 + (broad - 0.5) * 0.007 + (close - 0.5) * 0.003 + (grain - 0.5) * 0.005);
   };
 }
 

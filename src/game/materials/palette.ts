@@ -12,9 +12,9 @@ export const ROOF_DARK = 0x323a42;
 export const STONE = 0x8d887d;
 export const BRONZE = 0x463d33;
 
-export const GRASS = 0x6f8055;
-export const GRASS_DARK = 0x516440;
-export const GRASS_DRY = 0x808552;
+export const GRASS = 0x6f9a4a;
+export const GRASS_DARK = 0x4f713f;
+export const GRASS_DRY = 0x858a55;
 export const PLAZA = 0xaea593;
 export const ROAD = 0x484e55;
 export const ROAD_EDGE = 0x3f464d;

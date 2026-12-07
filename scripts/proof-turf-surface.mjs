@@ -96,6 +96,36 @@ const views = [
   ),
 ];
 
+// Machine visual gates: local contrast/gradient are intentionally view-specific.
+// They fail the old flat green read, while the distant max-gradient guard fails
+// close-range noise that does not settle with distance. These are pixel-mechanism
+// gates only; they do not replace full-size human/parent inspection.
+const turfVisualAcceptance = {
+  "close-turf-walking": { minGreenShare: 0.75, minLocalContrastMean: 0.018, minGradientMean: 0.0030 },
+  "glancing-slope-turf": { minLocalContrastMean: 0.014, minGradientMean: 0.0021, maxStabilityMeanDifference: 0.012 },
+  "lawn-axis-context": { minGreenShare: 0.7, minLocalContrastMean: 0.011, minGradientMean: 0.0017 },
+  "path-edge-transition": { minGreenShare: 0.65, minLocalContrastMean: 0.018, minGradientMean: 0.0029 },
+  // The fixed distant-control composition still has walking-scale turf in the
+  // lower half, so its ceiling rejects contour-like noise while permitting
+  // fine near-field grain; the upper distant field is inspected full-size.
+  "distant-control": { minGreenShare: 0.7, minLocalContrastMean: 0.0095, maxGradientMean: 0.008 },
+};
+
+function evaluateTurfVisualAcceptance(result) {
+  const spec = turfVisualAcceptance[result.id];
+  if (!spec) return [];
+  const failures = [];
+  const pixels = result.pixels;
+  if (spec.minGreenShare !== undefined && pixels.lowerHalfGreenShare < spec.minGreenShare) failures.push(`greenShare ${pixels.lowerHalfGreenShare} < ${spec.minGreenShare}`);
+  if (spec.minLocalContrastMean !== undefined && pixels.lowerHalfLocalContrastMean < spec.minLocalContrastMean) failures.push(`localContrastMean ${pixels.lowerHalfLocalContrastMean} < ${spec.minLocalContrastMean}`);
+  if (spec.minGradientMean !== undefined && pixels.lowerHalfGradientMean < spec.minGradientMean) failures.push(`gradientMean ${pixels.lowerHalfGradientMean} < ${spec.minGradientMean}`);
+  if (spec.maxGradientMean !== undefined && pixels.lowerHalfGradientMean > spec.maxGradientMean) failures.push(`gradientMean ${pixels.lowerHalfGradientMean} > ${spec.maxGradientMean}`);
+  if (spec.maxStabilityMeanDifference !== undefined && result.stability?.comparison?.comparable && result.stability.comparison.meanAbsChannelDifference > spec.maxStabilityMeanDifference) {
+    failures.push(`stabilityMeanDifference ${result.stability.comparison.meanAbsChannelDifference} > ${spec.maxStabilityMeanDifference}`);
+  }
+  return failures;
+}
+
 async function analyzeScreenshotPixels(page, screenshot) {
   const base64 = screenshot.toString("base64");
   return page.evaluate(async (pngBase64) => {
@@ -381,20 +411,23 @@ for (const [index, view] of views.entries()) {
     pixels,
     stability,
   });
+  results[results.length - 1].visualFailures = evaluateTurfVisualAcceptance(results[results.length - 1]);
 }
 
 const summary = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   label,
   generatedAt: new Date().toISOString(),
   url,
-  ok: consoleErrors.length === 0 && pageErrors.length === 0 && results.every((result) => !result.collisionViolation),
+  ok: consoleErrors.length === 0 && pageErrors.length === 0 && results.every((result) => !result.collisionViolation && result.visualFailures.length === 0),
   totals: {
     views: results.length,
     collisionViolations: results.filter((result) => result.collisionViolation).length,
+    visualFailures: results.reduce((sum, result) => sum + result.visualFailures.length, 0),
     consoleErrors: consoleErrors.length,
     pageErrors: pageErrors.length,
   },
+  visualAcceptance: turfVisualAcceptance,
   views: results,
   consoleErrors,
   pageErrors,
