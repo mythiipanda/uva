@@ -434,14 +434,13 @@ function createSmoothTerrainNormalSampler(terrain: TerrainSampler): (x: number, 
     };
   };
 
-  const readOuterHeight = createTerrainHeightReader(grid.heights);
   const sampleOuter = createLatticeSampler({
     cellSize: grid.cellSize,
     originX: grid.originX,
     originZ: grid.originZ,
     cols: grid.cols,
     rows: grid.rows,
-    heightAt: (gx, gz) => readOuterHeight(gz * grid.cols + gx) ?? 0,
+    heightAt: (gx, gz) => terrain.sampleHeight(grid.originX + gx * grid.cellSize, grid.originZ + gz * grid.cellSize),
   }, true);
   const blendedInner = createBlendedInnerGrid(grid, grid.inner);
   if (!blendedInner) return sampleOuter;
@@ -2156,10 +2155,14 @@ function buildHeightfieldTerrain(
     const gz = Math.min(Math.max(Math.round((z - grid.originZ) / grid.cellSize), 0), grid.rows - 1);
     writeNaturalColor(gx, gz, x, z, offset, colors);
   };
+  const renderOuterGrid = {
+    ...grid,
+    heightAt: (gx: number, gz: number): number => terrain.sampleHeight(grid.originX + gx * grid.cellSize, grid.originZ + gz * grid.cellSize),
+  };
   const buildOuterMesh = (tile: LazyHeightfieldTile, level: number): THREE.Mesh => {
     const requestedStep = HEIGHTFIELD_LOD_STEPS[level]!;
     let geometry = buildSampledGridTileGeometry(
-      grid,
+      renderOuterGrid,
       tile.tx,
       tile.tz,
       tile.widthCells,

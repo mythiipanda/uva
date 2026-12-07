@@ -122,6 +122,210 @@ function smoothstep01(value: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/**
+ * Bounded construction grading for Scott Stadium.
+ *
+ * Evidence/contract classification:
+ * - measured: the stadium center and plan frame mirror the production landmark
+ *   metadata and SCOTT_STADIUM_FRAME; the raw heightfield is preserved outside
+ *   the transition footprint and below the cut cap where it is already low.
+ * - derived: the bowl interior is a cut/retained excavation at the playing-field
+ *   datum because the measured hillside otherwise passes through the authored
+ *   seating shell; the transition is applied at lattice nodes so rendering,
+ *   collision, terrain conformance, and normals all share one surface.
+ * - inferred: the north Hill/Brickyard pad follows the authored hill profile
+ *   and pergola/brickyard extents. Its exact cross-slope and edge width are not
+ *   surveyed, so the pad stays tightly bounded to the built north landscape.
+ *
+ * This is intentionally a grading operator, not a visual mesh hack: lattice node
+ * heights are changed before triangulation, so every consumer samples the same
+ * piecewise-linear terrain.
+ */
+export const SCOTT_TERRAIN_GRADING = {
+  centerX: -894.7587712428652,
+  centerZ: 514.7921566801053,
+  ux: 0.9541,
+  uz: -0.2994,
+  vx: -0.2994,
+  vz: -0.9541,
+  transitionMeters: 10,
+  bowlCenterV: -8,
+  bowlRadiusU: 85.5,
+  bowlRadiusV: 115.5,
+  southPadHalfU: 58,
+  southPadCenterV: -121,
+  southPadHalfV: 13,
+  angularFeatherDegrees: 5,
+  brickyardElevation: 6.1,
+  padEdgeClearance: 0.08,
+} as const;
+
+const SCOTT_NORTH_PAD_POLYGON: readonly (readonly [number, number])[] = [
+  [-23, 49],
+  [23, 49],
+  [36, 96],
+  [42, 98],
+  [42, 120],
+  [-42, 120],
+  [-42, 98],
+  [-36, 96],
+];
+
+export interface ScottTerrainGradingEvaluation {
+  readonly u: number;
+  readonly v: number;
+  readonly rawHeight: number;
+  readonly gradedHeight: number;
+  readonly capWeight: number;
+  readonly padWeight: number;
+  readonly cutDepth: number;
+  readonly fillDepth: number;
+}
+
+function scottPlanCoordinates(x: number, z: number): [u: number, v: number] {
+  const dx = x - SCOTT_TERRAIN_GRADING.centerX;
+  const dz = z - SCOTT_TERRAIN_GRADING.centerZ;
+  return [
+    dx * SCOTT_TERRAIN_GRADING.ux + dz * SCOTT_TERRAIN_GRADING.uz,
+    dx * SCOTT_TERRAIN_GRADING.vx + dz * SCOTT_TERRAIN_GRADING.vz,
+  ];
+}
+
+function pointInPlanPolygon(u: number, v: number, polygon: readonly (readonly [number, number])[]): boolean {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
+    const a = polygon[i]!;
+    const b = polygon[j]!;
+    if ((a[1] > v) !== (b[1] > v) && u < ((b[0] - a[0]) * (v - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
+  }
+  return inside;
+}
+
+function distanceToPlanPolygon(u: number, v: number, polygon: readonly (readonly [number, number])[]): number {
+  let minimum = Infinity;
+  for (let i = 0; i < polygon.length; i += 1) {
+    const a = polygon[i]!;
+    const b = polygon[(i + 1) % polygon.length]!;
+    const abu = b[0] - a[0];
+    const abv = b[1] - a[1];
+    const lengthSquared = abu * abu + abv * abv;
+    const t = lengthSquared <= 1e-10 ? 0 : Math.min(Math.max(((u - a[0]) * abu + (v - a[1]) * abv) / lengthSquared, 0), 1);
+    minimum = Math.min(minimum, Math.hypot(u - (a[0] + abu * t), v - (a[1] + abv * t)));
+  }
+  return minimum;
+}
+
+function transitionWeight(distanceOutside: number): number {
+  if (distanceOutside <= 0) return 1;
+  if (distanceOutside >= SCOTT_TERRAIN_GRADING.transitionMeters) return 0;
+  return 1 - smoothstep01(distanceOutside / SCOTT_TERRAIN_GRADING.transitionMeters);
+}
+
+function roundedRectangleDistance(u: number, v: number, centerU: number, centerV: number, halfU: number, halfV: number): number {
+  const du = Math.abs(u - centerU) - halfU;
+  const dv = Math.abs(v - centerV) - halfV;
+  const outside = Math.hypot(Math.max(du, 0), Math.max(dv, 0));
+  const inside = Math.min(Math.max(du, dv), 0);
+  return outside + inside;
+}
+
+function horseshoeAngularWeight(degrees: number): number {
+  // The authored seating arc is 142°..398°. A five-degree feather into the
+  // open north gap avoids a knife-edge terrain seam beside the tapered end caps.
+  const openBoundaryA = 46;
+  const openBoundaryB = 134;
+  if (degrees <= openBoundaryA || degrees >= openBoundaryB) return 1;
+  const distanceIntoOpening = Math.min(degrees - openBoundaryA, openBoundaryB - degrees);
+  if (distanceIntoOpening >= SCOTT_TERRAIN_GRADING.angularFeatherDegrees) return 0;
+  return 1 - smoothstep01(distanceIntoOpening / SCOTT_TERRAIN_GRADING.angularFeatherDegrees);
+}
+
+function northPadProfile(v: number): number {
+  const t = Math.min(Math.max((v - 49) / 47, 0), 1);
+  const hillSurface = 0.28 + (6.0 - 0.28) * Math.pow(t, 1.12);
+  const hillSupport = hillSurface - SCOTT_TERRAIN_GRADING.padEdgeClearance;
+  const terraceBlend = smoothstep01((v - 96) / 4);
+  return hillSupport + (SCOTT_TERRAIN_GRADING.brickyardElevation - hillSupport) * terraceBlend;
+}
+
+/** Evaluates the bounded Scott grading operation for one lattice-node/world position. */
+export function evaluateScottTerrainGrading(x: number, z: number, rawHeight: number, datum: number): ScottTerrainGradingEvaluation {
+  const [u, v] = scottPlanCoordinates(x, z);
+  if (Math.abs(u) > 104 || v < -145 || v > 132) {
+    return { u, v, rawHeight, gradedHeight: rawHeight, capWeight: 0, padWeight: 0, cutDepth: 0, fillDepth: 0 };
+  }
+
+  const normalizedBowlRadius = Math.hypot(
+    u / SCOTT_TERRAIN_GRADING.bowlRadiusU,
+    (v - SCOTT_TERRAIN_GRADING.bowlCenterV) / SCOTT_TERRAIN_GRADING.bowlRadiusV,
+  );
+  const bowlDistanceOutside = Math.max(0, normalizedBowlRadius - 1) * Math.min(SCOTT_TERRAIN_GRADING.bowlRadiusU, SCOTT_TERRAIN_GRADING.bowlRadiusV);
+  const thetaDegrees = ((Math.atan2((v - SCOTT_TERRAIN_GRADING.bowlCenterV) / SCOTT_TERRAIN_GRADING.bowlRadiusV, u / SCOTT_TERRAIN_GRADING.bowlRadiusU) * 180) / Math.PI + 360) % 360;
+  const bowlCapWeight = transitionWeight(bowlDistanceOutside) * horseshoeAngularWeight(thetaDegrees);
+  const southDistance = roundedRectangleDistance(u, v, 0, SCOTT_TERRAIN_GRADING.southPadCenterV, SCOTT_TERRAIN_GRADING.southPadHalfU, SCOTT_TERRAIN_GRADING.southPadHalfV);
+  const capWeight = Math.max(bowlCapWeight, transitionWeight(Math.max(0, southDistance)));
+
+  let graded = rawHeight;
+  if (capWeight > 0) {
+    // Cut-only inside the structural horseshoe: lower measured terrain is
+    // preserved, while hillside terrain that would pierce the excavated bowl is
+    // capped at the field datum. The weight produces the bounded cut transition.
+    const cutDesired = Math.min(rawHeight, datum);
+    graded = rawHeight + (cutDesired - rawHeight) * capWeight;
+  }
+
+  const padSignedDistance = pointInPlanPolygon(u, v, SCOTT_NORTH_PAD_POLYGON)
+    ? -distanceToPlanPolygon(u, v, SCOTT_NORTH_PAD_POLYGON)
+    : distanceToPlanPolygon(u, v, SCOTT_NORTH_PAD_POLYGON);
+  const padWeight = transitionWeight(Math.max(0, padSignedDistance));
+  if (padWeight > 0) {
+    // Cut-and-fill construction pad: the Hill and Brickyard are authored walking
+    // surfaces, so the terrain must support them rather than merely avoid them.
+    graded += (datum + northPadProfile(v) - graded) * padWeight;
+  }
+
+  return {
+    u,
+    v,
+    rawHeight,
+    gradedHeight: graded,
+    capWeight,
+    padWeight,
+    cutDepth: Math.max(0, rawHeight - graded),
+    fillDepth: Math.max(0, graded - rawHeight),
+  };
+}
+
+export function gradeScottTerrainHeight(x: number, z: number, rawHeight: number, datum: number): number {
+  const dx = x - SCOTT_TERRAIN_GRADING.centerX;
+  const dz = z - SCOTT_TERRAIN_GRADING.centerZ;
+  const u = dx * SCOTT_TERRAIN_GRADING.ux + dz * SCOTT_TERRAIN_GRADING.uz;
+  const v = dx * SCOTT_TERRAIN_GRADING.vx + dz * SCOTT_TERRAIN_GRADING.vz;
+  // Most heightfield lattice nodes are far from Scott; avoid allocating an
+  // evidence object for them in geometry construction hot paths.
+  if (Math.abs(u) > 104 || v < -145 || v > 132) return rawHeight;
+  return evaluateScottTerrainGrading(x, z, rawHeight, datum).gradedHeight;
+}
+
+/** Raw datum at the stadium center, before applying the bounded grading operator. */
+export function scottTerrainGradingDatum(terrain: WorldTerrain): number {
+  if (!validGrid(terrain)) return 0;
+  const inner = usableInnerGrid(terrain, terrain.inner) ? terrain.inner : undefined;
+  if (inner) {
+    const innerMaxX = inner.originX + (inner.cols - 1) * inner.cellSize;
+    const innerMaxZ = inner.originZ + (inner.rows - 1) * inner.cellSize;
+    if (
+      SCOTT_TERRAIN_GRADING.centerX >= inner.originX &&
+      SCOTT_TERRAIN_GRADING.centerX <= innerMaxX &&
+      SCOTT_TERRAIN_GRADING.centerZ >= inner.originZ &&
+      SCOTT_TERRAIN_GRADING.centerZ <= innerMaxZ
+    ) {
+      return sampleGridTriangulated(inner, SCOTT_TERRAIN_GRADING.centerX, SCOTT_TERRAIN_GRADING.centerZ, createTerrainHeightReader(inner.heights));
+    }
+  }
+  return sampleGridTriangulated(terrain, SCOTT_TERRAIN_GRADING.centerX, SCOTT_TERRAIN_GRADING.centerZ, createTerrainHeightReader(terrain.heights));
+}
+
 function usableInnerGrid(outer: WorldHeightGrid, inner: WorldInnerTerrain | undefined): inner is WorldInnerTerrain {
   if (!inner || !validGrid(inner) || inner.cols < 2 || inner.rows < 2) return false;
   if (!Number.isFinite(inner.blendMeters) || inner.blendMeters < 0) return false;
@@ -163,6 +367,18 @@ export function createBlendedInnerGrid(outer: WorldHeightGrid, inner: WorldInner
   }
   const readInnerHeight = createTerrainHeightReader(inner.heights);
   const readOuterHeight = createTerrainHeightReader(outer.heights);
+  // Use the raw fine-grid node at Scott's center when available. This is the
+  // same pre-grading datum used to vertically anchor the landmark; sampling the
+  // coarse outer fallback here would introduce a small cross-surface mismatch.
+  const innerMaxX = inner.originX + (inner.cols - 1) * inner.cellSize;
+  const innerMaxZ = inner.originZ + (inner.rows - 1) * inner.cellSize;
+  const gradingDatum =
+    SCOTT_TERRAIN_GRADING.centerX >= inner.originX &&
+    SCOTT_TERRAIN_GRADING.centerX <= innerMaxX &&
+    SCOTT_TERRAIN_GRADING.centerZ >= inner.originZ &&
+    SCOTT_TERRAIN_GRADING.centerZ <= innerMaxZ
+      ? sampleGridTriangulated(inner, SCOTT_TERRAIN_GRADING.centerX, SCOTT_TERRAIN_GRADING.centerZ, readInnerHeight)
+      : scottTerrainGradingDatum(outer);
   const blended: BlendedInnerGrid = {
     cellSize: inner.cellSize,
     originX: inner.originX,
@@ -176,9 +392,12 @@ export function createBlendedInnerGrid(outer: WorldHeightGrid, inner: WorldInner
         const distanceInside = Math.min(xDistances[gx]!, zDistances[gz]!);
         weight = smoothstep01(distanceInside / blend);
       }
-      if (weight >= 1) return innerHeight;
-      const outerHeight = sampleGridTriangulated(outer, xs[gx]!, zs[gz]!, readOuterHeight);
-      return weight <= 0 ? outerHeight : outerHeight + (innerHeight - outerHeight) * weight;
+      let ungradedHeight = innerHeight;
+      if (weight < 1) {
+        const outerHeight = sampleGridTriangulated(outer, xs[gx]!, zs[gz]!, readOuterHeight);
+        ungradedHeight = weight <= 0 ? outerHeight : outerHeight + (innerHeight - outerHeight) * weight;
+      }
+      return gradeScottTerrainHeight(xs[gx]!, zs[gz]!, ungradedHeight, gradingDatum);
     },
   };
   if (!outerCache) {
@@ -210,7 +429,20 @@ export function createTerrainSampler(terrain: WorldTerrain | undefined): Terrain
   }
 
   const readOuterHeight = createTerrainHeightReader(terrain.heights);
-  const sampleOuter = (x: number, z: number): number => sampleGridTriangulated(terrain, x, z, readOuterHeight);
+  const gradingDatum = scottTerrainGradingDatum(terrain);
+  const readGradedOuterHeight = (index: number): number | undefined => {
+    const rawHeight = readOuterHeight(index);
+    if (rawHeight === undefined) return undefined;
+    const gx = index % terrain.cols;
+    const gz = Math.floor(index / terrain.cols);
+    return gradeScottTerrainHeight(
+      terrain.originX + gx * terrain.cellSize,
+      terrain.originZ + gz * terrain.cellSize,
+      rawHeight,
+      gradingDatum,
+    );
+  };
+  const sampleOuter = (x: number, z: number): number => sampleGridTriangulated(terrain, x, z, readGradedOuterHeight);
   const inner = usableInnerGrid(terrain, terrain.inner) ? terrain.inner : undefined;
   if (!inner) {
     return {
