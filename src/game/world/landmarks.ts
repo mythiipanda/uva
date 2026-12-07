@@ -42,6 +42,7 @@ import { buildMcCormickGeorgianDormCohortLandmark } from "./landmarks/mccormick-
 import { buildSouthlawnSequenceLandmark } from "./landmarks/southlawn-sequence";
 import { buildMadisonBowlDistrictLandmark } from "./landmarks/madison-district";
 import { buildMcIntireAcademicCourtLandmark } from "./landmarks/mcintire-academic-court";
+import { buildGoochDillardDistrictLandmark } from "./landmarks/gooch-dillard-district";
 import { MCCORMICK_GEORGIAN_DORM_BUILDING_IDS } from "./mccormick-georgian-dorm";
 import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
 
@@ -398,6 +399,7 @@ export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials, 
   buildEngineeringWayLandmarks(group, world, materials, terrain);
   buildAldermanRoadDistrictLandmark(group, world, materials, terrain);
   buildCommercePrecinctLandmark(group, world, materials, terrain);
+  for (const id of buildGoochDillardDistrictLandmark(group, world, materials, terrain)) consumed.add(id);
   for (const id of buildBrandonResidentialLandmark(group, world, materials, terrain)) consumed.add(id);
 
   for (const child of group.children) {
