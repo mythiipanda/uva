@@ -40,6 +40,7 @@ import { buildNauHallLandmark } from "./landmarks/nau-hall";
 import { buildGilmerHallLandmark } from "./landmarks/gilmer-hall";
 import { buildMcCormickGeorgianDormCohortLandmark } from "./landmarks/mccormick-georgian-dorms";
 import { buildSouthlawnSequenceLandmark } from "./landmarks/southlawn-sequence";
+import { buildMadisonBowlDistrictLandmark } from "./landmarks/madison-district";
 import { MCCORMICK_GEORGIAN_DORM_BUILDING_IDS } from "./mccormick-georgian-dorm";
 import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
 
@@ -355,6 +356,18 @@ export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials, 
     const child = group.children[group.children.length - 1];
     if (terrain && group.children.length > before && child instanceof THREE.Group) {
       child.position.y = measureTerrainPad(terrain, nau.footprint).base;
+    }
+  }
+
+  const madison = world.buildings.find((building) => building.id === "w44528323");
+  if (madison && !consumed.has(madison.id)) {
+    consumed.add(madison.id);
+    const position = polygonCentroid(madison.footprint);
+    const before = group.children.length;
+    buildMadisonBowlDistrictLandmark(group, position, madison, world, materials, terrain);
+    const child = group.children[group.children.length - 1];
+    if (terrain && group.children.length > before && child instanceof THREE.Group) {
+      child.position.y = measureTerrainPad(terrain, madison.footprint).base;
     }
   }
 
