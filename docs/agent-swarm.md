@@ -31,6 +31,8 @@ npm run build
 
 Add lane-specific proof commands only when they are required acceptance gates, and name the artifact directory they must write. Browser evidence should be machine-readable JSON plus contact sheets or exception images, not a wall of inline screenshots.
 
+Browser visual proofs are serialized across the shared VM. Before starting one, acquire `/tmp/uva-browser-proof.lock` atomically with `mkdir`; if it exists, wait and retry. Write the lane id inside the lock directory, remove it immediately on success or failure, and never start another browser/chrome proof while one is active. Give each lane a hard browser-proof budget; iterate with deterministic tests instead of repeated one-off browser checks.
+
 ## Commit and report contract
 
 Workers must create exactly one commit and leave a clean tracked worktree.
@@ -55,6 +57,8 @@ Copy this JSON into the orchestration blackboard or worker prompt, then replace 
   "acceptance_criteria": [
     "binary criterion with required evidence or measurement"
   ],
+  "browser_proof_lock": "mkdir /tmp/uva-browser-proof.lock; remove on success or failure; never overlap browser proofs",
+  "browser_proof_budget": "maximum browser proof runs and exact gates/artifact directories",
   "validation": [
     "npm run check:agent-rules",
     "npx vitest run <focused-test-file>",

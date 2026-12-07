@@ -91,6 +91,8 @@
       "owns",
       "out_of_bounds",
       "acceptance_criteria",
+      "browser_proof_lock",
+      "browser_proof_budget",
       "validation",
       "commit",
       "report"

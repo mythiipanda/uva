@@ -146,6 +146,8 @@ function validBlackboard(): Record<string, unknown> {
     owns: ["exact file, module, or directory ownership"],
     out_of_bounds: ["explicit paths and lanes the worker must not touch"],
     acceptance_criteria: ["binary criterion with required evidence or measurement"],
+    browser_proof_lock: "mkdir /tmp/uva-browser-proof.lock; remove on success or failure",
+    browser_proof_budget: "maximum browser proof runs and exact gates",
     validation: ["npm run check:agent-rules", "npm run typecheck", "npm run build"],
     commit: "exactly one clean commit; no dirty, partial, or uncommitted integration input",
     report: "commit, files changed, validation summaries, evidence paths, risks, and remaining debt",
