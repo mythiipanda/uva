@@ -12,8 +12,8 @@ import {
   OHILL_FALSE_OBSERVATORY_CANDIDATE_ID,
 } from "./ohill-observatory-evidence";
 
-const METAL_DOME = 0xaeb5b3;
-const METAL_DOME_SHADE = 0x858e8e;
+const METAL_DOME = 0xc0c7c4;
+const METAL_DOME_SHADE = 0x929c9a;
 const SLIT_DARK = 0x20282d;
 const DOOR_DARK = 0x172224;
 

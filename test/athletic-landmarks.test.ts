@@ -272,7 +272,7 @@ describe("athletic landmark reconstruction", () => {
     expect(stadium!.userData.features).toMatchObject({
       horseshoeBowl: true,
       openNorthEnd: true,
-      seatRows: 16,
+      seatRows: 24,
       lightTowers: 4,
       pergolaColumns: 72,
       perimeterGates: 9,
@@ -417,7 +417,7 @@ describe("athletic landmark reconstruction", () => {
     expect(rearFrameTriangles).toBeGreaterThan(150);
     expect(rearBraceTriangles).toBeGreaterThan(20);
 
-    const rearCladdingPanelTriangles = [0x818b94, 0x737e88].reduce(
+    const rearCladdingPanelTriangles = [0xbbc2c6, 0xaeb6bb].reduce(
       (sum, hex) => sum + coloredTriangleCount(stadium, hex, (x, y, z) => {
         const { u, v } = scottFrameUv(x, z);
         return v > 103.7 && v < 104.4 && Math.abs(u) < 19.2 && y > 9.8 && y < 26.8;
@@ -442,11 +442,12 @@ describe("athletic landmark reconstruction", () => {
     expect(undercroftRailTriangles).toBeGreaterThan(100);
     expect(thresholdConcreteTriangles).toBeGreaterThan(20);
 
-    const wallPanelShadowTriangles = coloredTriangleCount(stadium, 0x999487, (x, y, z) => {
+    const wallPanelShadowTriangles = coloredTriangleCount(stadium, 0xbbb5a7, (x, y, z) => {
       const { v } = scottFrameUv(x, z);
-      return y > 5 && y < 18 && v > -125 && v < 45;
+      return y > 5 && y < 9.3 && v > -125 && v < 45;
     });
-    expect(wallPanelShadowTriangles).toBeGreaterThan(50);
+    expect(wallPanelShadowTriangles).toBeGreaterThan(0);
+    expect(wallPanelShadowTriangles).toBeLessThanOrEqual(32);
     materials.dispose();
   });
 
@@ -463,6 +464,9 @@ describe("athletic landmark reconstruction", () => {
     });
     expect(stadium.userData.heightEvidenceNote).toContain("Open-bowl stadium");
     expect(stadium.userData.heightEvidenceNote).toContain("without a continuous roof plane");
+    expect(stadium.userData.materialEvidenceNote).toContain("1974 new aluminum seating");
+    expect(stadium.userData.materialEvidenceNote).toContain("1980 upper decks");
+    expect(stadium.userData.materialEvidenceNote).toContain("inferred low-poly simplifications");
 
     const archShadowTriangles = coloredTriangleCount(stadium, 0x17242e, (x, y, z) => {
       const { v } = scottFrameUv(x, z);
@@ -470,14 +474,14 @@ describe("athletic landmark reconstruction", () => {
     });
     expect(archShadowTriangles).toBeGreaterThan(80);
 
-    const lowerBrickTriangles = [0xa8523c, 0x76382c].reduce(
+    const lowerBrickTriangles = [0xa8523c, 0x844134].reduce(
       (sum, hex) => sum + coloredTriangleCount(stadium, hex, (x, y, z) => {
         const { v } = scottFrameUv(x, z);
         return y > -3 && y < 4.3 && v > -125 && v < 48;
       }),
       0,
     );
-    const upperConcreteTriangles = [0xb5b0a3, 0x999487].reduce(
+    const upperConcreteTriangles = [0xcac5b8, 0xbbb5a7].reduce(
       (sum, hex) => sum + coloredTriangleCount(stadium, hex, (x, y, z) => {
         const { v } = scottFrameUv(x, z);
         return y > 4.3 && y < 18 && v > -125 && v < 48;
@@ -498,6 +502,44 @@ describe("athletic landmark reconstruction", () => {
       return v > 104.8 && y > 9.8;
     });
     expect(rearOrangeTrimTriangles).toBeGreaterThan(10);
+    materials.dispose();
+  });
+
+  it("keeps Scott Stadium seating coherent as aluminum horizontal rows rather than dark radial fins", () => {
+    const materials = createWorldMaterials();
+    const result = buildLandmarks(world, materials);
+    const stadium = result.group.getObjectByName("landmark-scott-stadium")!;
+
+    expect(stadium.userData.features).toMatchObject({
+      seatRows: 24,
+      aluminumSeatRows: true,
+      upperDeckConcourseBreak: true,
+      subduedRadialAisles: true,
+      continuousSlopedSeatStrips: true,
+      shallowExteriorPilasters: true,
+      paleUpperBowlFascia: true,
+    });
+
+    const inBowl = (x: number, y: number, z: number) => {
+      const { u, v } = scottFrameUv(x, z);
+      return Math.abs(u) < 90 && v > -120 && v < 48 && y > 0.8 && y < 24;
+    };
+    const lightRowTriangles = [0xb4bac0, 0xa4acb3].reduce(
+      (sum, hex) => sum + coloredTriangleCount(stadium, hex, inBowl),
+      0,
+    );
+    const riserTriangles = coloredTriangleCount(stadium, 0x757e87, inBowl);
+    const obsoleteSectorAisleTriangles = coloredTriangleCount(stadium, 0x424e67, inBowl);
+    expect(lightRowTriangles).toBeGreaterThan(1000);
+    expect(riserTriangles).toBeLessThanOrEqual(80);
+    expect(obsoleteSectorAisleTriangles).toBe(0);
+    expect(coloredTriangleCount(stadium, 0x929aa0, inBowl)).toBeGreaterThan(100);
+
+    const concourseTriangles = coloredTriangleCount(stadium, TRIM_WHITE, (x, y, z) => {
+      const { u, v } = scottFrameUv(x, z);
+      return Math.abs(u) < 82 && v > -112 && v < 40 && y > 6.5 && y < 18.5;
+    });
+    expect(concourseTriangles).toBeGreaterThan(80);
     materials.dispose();
   });
 

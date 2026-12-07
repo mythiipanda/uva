@@ -134,6 +134,7 @@ describe("visual proof gate definitions", () => {
       "scott-bowl-interior",
       "jpj-arrival",
       "ohill-skyline",
+      "mccormick-observatory-close",
       "vegetation-close",
     ]);
     for (const required of [
@@ -210,6 +211,27 @@ describe("visual proof gate definitions", () => {
       const evaluation = evaluateVisualProofGate(item, world, passingObservation(destination));
       expect(evaluation.pass, `${id}: ${JSON.stringify(failedChecksSummary(evaluation.checks))}`).toBe(true);
     }
+    collision.dispose();
+  });
+
+  it("resolves the McCormick Observatory close gate from outdoor high terrain", () => {
+    const item = gate("mccormick-observatory-close");
+    const collision = createCollisionSystem(world);
+    const destination = resolveCuratedViewDestination(item, world, collision);
+    expect(destination).toBeTruthy();
+    if (!destination) throw new Error("missing McCormick Observatory close destination");
+    expect(destination.x).toBeCloseTo(-1638.65, 5);
+    expect(destination.z).toBeCloseTo(344.05, 5);
+    expect(destination.targetX).toBeCloseTo(-1662.65, 5);
+    expect(destination.targetZ).toBeCloseTo(314.05, 5);
+    expect(destination.arrivalOffset).toBeGreaterThan(35);
+    expect(destination.arrivalOffset).toBeLessThan(42);
+    expect(Number.isFinite(destination.groundY)).toBe(true);
+    expect(destination.groundY).toBeGreaterThan(75);
+    expect(collision.resolveCircle(destination.x, destination.z, 0.62, destination.groundY)).toEqual([]);
+    expect(collision.resolveCapsule(destination.x, destination.z, 0.62, destination.groundY + 0.03, destination.groundY + 1.95)).toEqual([]);
+    const evaluation = evaluateVisualProofGate(item, world, passingObservation(destination));
+    expect(evaluation.pass, JSON.stringify(failedChecksSummary(evaluation.checks))).toBe(true);
     collision.dispose();
   });
 

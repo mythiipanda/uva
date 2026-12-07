@@ -43,22 +43,26 @@ const OUTER_V = 114;
 const ARC_START = (142 * Math.PI) / 180;
 const ARC_END = ((360 + 38) * Math.PI) / 180;
 const ARC_SEGMENTS = 64;
-const SEAT_ROWS = 16;
-const SEAT_LIGHT = 0xb8bdc3;
-const SEAT_MID = 0xaeb4bb;
-const SEAT_DARK = 0x828891;
-const AISLE_BLUE = 0x424e67;
+const SEAT_ROWS = 24;
+// Scott Stadium's documented 1974 aluminum seating reads as cool horizontal
+// metal rows when empty. Aisle/concrete movement joints are deliberately subtle:
+// coloring whole ellipse sectors navy made them read as monumental black fins.
+const SEAT_LIGHT = 0xb4bac0;
+const SEAT_MID = 0xa4acb3;
+const SEAT_DARK = 0x757e87;
 const STEEL = 0x646b73;
 const SCREEN_BLACK = 0x070a0f;
 const FIELD_GREEN = 0x4f873d;
 const VOMITORY_DARK = 0x101720;
 const ARCH_SHADOW = 0x17242e;
 const EXTERIOR_BRICK = 0xa8523c;
-const EXTERIOR_BRICK_DARK = 0x76382c;
-const EXTERIOR_CONCRETE = 0xb5b0a3;
+const EXTERIOR_BRICK_DARK = 0x844134;
+const EXTERIOR_CONCRETE = 0xcac5b8;
+const EXTERIOR_UPPER_CONCRETE = 0xd4d0c4;
 const VIDEOBOARD_BACK = ROOF_DARK;
 const VIDEOBOARD_STEEL = 0x9eabb5;
-const CONCRETE_PANEL_SHADOW = 0x999487;
+const CONCRETE_PANEL_SHADOW = 0xbbb5a7;
+const AISLE_CONCRETE = 0x929aa0;
 const BRICKYARD_PAVER = 0x9e5941;
 const VIDEOBOARD_WIDTH = 38.1;
 const VIDEOBOARD_HEIGHT = 16.5;
@@ -82,13 +86,13 @@ const VIDEOBOARD_REAR_CLADDING = {
   panelEdges: [-18.82, -16, -12, -8, -4, 0, 4, 8, 12, 16, 18.82],
   secondaryRibs: [-12, -4, 4, 12],
   rows: [
-    [10.08, 12.92],
-    [13.38, 17.62],
-    [18.08, 22.32],
-    [22.78, 26.48],
+    [10.08, 12.98],
+    [13.06, 17.68],
+    [17.76, 22.38],
+    [22.46, 26.48],
   ],
-  panel: 0x818b94,
-  panelAlternate: 0x737e88,
+  panel: 0xbbc2c6,
+  panelAlternate: 0xaeb6bb,
 } as const;
 const VIDEOBOARD_UNDERCROFT_RAIL = {
   centerU: 10.7,
@@ -125,6 +129,9 @@ const ARCADE_BAY_DEGREES = [162, 172, 192, 212, 222, 242, 252, 262, 282, 292, 31
  */
 export const SCOTT_STADIUM_HEIGHT_EVIDENCE_NOTE =
   "Open-bowl stadium: roof-form LiDAR extraction is invalid because seating, the Hill, Bryant Hall, press structures, light towers, and the video-board frame occupy one open footprint without a continuous roof plane; documented architectural references are used instead of a single measured building height.";
+
+export const SCOTT_STADIUM_MATERIAL_EVIDENCE_NOTE =
+  "Virginia Athletics Scott Stadium timeline (https://virginiasports.com/scott-stadium): 1974 new aluminum seating and restored brickwork; 1980 upper decks; 1998 north-end video board with hillside seating moved 30 feet closer. Exact row count, concourse width/elevation, static empty-seat tones, and rear cladding tones are inferred low-poly simplifications rather than surveyed dimensions.";
 
 export const SCOTT_STADIUM_BUDGET = {
   maxTriangles: 22_000,
@@ -338,10 +345,10 @@ function addHillAccessRails(solid: GeometrySink): void {
 }
 
 function addSeatingBowl(solid: GeometrySink): void {
-  const segmentWidth = (ARC_END - ARC_START) / ARC_SEGMENTS;
   for (let row = 0; row < SEAT_ROWS; row += 1) {
     const t0 = row / SEAT_ROWS;
     const t1 = (row + 1) / SEAT_ROWS;
+    const seatHex = row === 14 ? CONCRETE : row % 2 === 0 ? SEAT_LIGHT : SEAT_MID;
     const innerU = lerp(INNER_U, OUTER_U, t0);
     const innerV = lerp(INNER_V, OUTER_V, t0);
     const outerU = lerp(INNER_U, OUTER_U, t1);
@@ -358,40 +365,18 @@ function addSeatingBowl(solid: GeometrySink): void {
       ARC_START,
       ARC_END,
       ARC_SEGMENTS,
+      // Cost-by-redesign: each row is a continuous sloped aluminum strip rather
+      // than a nearly vertical riser wall. At field scale this preserves the
+      // measured bowl slope and horizontal seating rhythm without turning the
+      // east/west flanks into monolithic striped walls. Lower-bowl circulation
+      // strips use close-valued concrete rather than dark omitted sectors.
       (theta) => seatY(theta, t0),
-      (theta) => seatY(theta, t0),
-      row % 2 === 0 ? SEAT_LIGHT : SEAT_MID,
-      (theta) => {
-        const index = Math.floor((theta - ARC_START) / segmentWidth);
-        if (index % 4 === 2) return AISLE_BLUE;
-        return row % 2 === 0 ? SEAT_LIGHT : SEAT_MID;
-      },
-      row < 6 ? (theta) => !isVomitoryTheta(theta) : undefined,
+      (theta) => seatY(theta, t1),
+      seatHex,
+      row / SEAT_ROWS < 0.375
+        ? (theta) => (isVomitoryTheta(theta) ? AISLE_CONCRETE : seatHex)
+        : undefined,
     );
-    if (row > 0) {
-      const radiusU = lerp(INNER_U, OUTER_U, t0);
-      const radiusV = lerp(INNER_V, OUTER_V, t0);
-      pushEllipseWall(
-        solid,
-        FRAME,
-        0,
-        CENTER_V,
-        radiusU,
-        radiusV,
-        ARC_START,
-        ARC_END,
-        ARC_SEGMENTS,
-        (theta) => seatY(theta, t0) - 0.72,
-        (theta) => seatY(theta, t0) + 0.02,
-        SEAT_DARK,
-        false,
-        (theta) => {
-          const index = Math.floor((theta - ARC_START) / segmentWidth);
-          return index % 4 === 2 ? 0x343d52 : SEAT_DARK;
-        },
-        row < 6 ? (theta) => !isVomitoryTheta(theta) : undefined,
-      );
-    }
   }
 
   pushEllipseWall(
@@ -408,17 +393,15 @@ function addSeatingBowl(solid: GeometrySink): void {
     (theta) => seatY(theta, 0) + 0.04,
     SEAT_DARK,
     false,
-    undefined,
-    (theta) => !isVomitoryTheta(theta),
   );
 
-  const vomitoryT = 6 / SEAT_ROWS;
+  const vomitoryT = 0.375;
   const vomitoryU = lerp(INNER_U, OUTER_U, vomitoryT);
   const vomitoryV = lerp(INNER_V, OUTER_V, vomitoryT);
   for (const degrees of VOMITORY_DEGREES) {
     const theta = (degrees * Math.PI) / 180;
     const headY = seatY(theta, vomitoryT) + 0.32;
-    pushRadialBox(solid, FRAME, 0, CENTER_V, vomitoryU, vomitoryV, theta, -0.18, 4.9, 0.48, 0.28, headY, VOMITORY_DARK);
+    pushRadialBox(solid, FRAME, 0, CENTER_V, vomitoryU, vomitoryV, theta, -0.18, 4.9, 0.48, Math.max(0.28, headY - 1.65), headY, VOMITORY_DARK);
     pushRadialBox(solid, FRAME, 0, CENTER_V, vomitoryU, vomitoryV, theta, -0.22, 5.35, 0.62, headY, headY + 0.48, CONCRETE);
   }
 
@@ -437,6 +420,29 @@ function addSeatingBowl(solid: GeometrySink): void {
     (theta) => rimHeight(theta) + 0.06,
     (theta) => rimHeight(theta) + 0.18,
     CONCRETE,
+  );
+
+  // The official stadium history documents upper decks added in 1980. This
+  // restrained horizontal concourse/fascia break keeps the empty low-poly bowl
+  // from reading as one monolithic sloped wall while preserving the measured
+  // horseshoe envelope; exact concourse width/elevation are inferred.
+  const concourseT = 0.58;
+  const concourseU = lerp(INNER_U, OUTER_U, concourseT);
+  const concourseV = lerp(INNER_V, OUTER_V, concourseT);
+  pushEllipseWall(
+    solid,
+    FRAME,
+    0,
+    CENTER_V,
+    concourseU + 1.1,
+    concourseV + 1.1,
+    ARC_START,
+    ARC_END,
+    ARC_SEGMENTS,
+    (theta) => seatY(theta, concourseT) - 0.46,
+    (theta) => seatY(theta, concourseT) + 0.2,
+    TRIM_WHITE,
+    false,
   );
 }
 
@@ -528,11 +534,30 @@ function addOuterArchitecture(
     ARC_END,
     ARC_SEGMENTS,
     () => 4.3,
-    (theta) => rimHeight(theta) - 0.15,
+    () => 9.2,
     EXTERIOR_CONCRETE,
     true,
-    (theta) => (Math.floor(((theta - ARC_START) / (ARC_END - ARC_START)) * 24) % 2 === 0 ? EXTERIOR_CONCRETE : CONCRETE_PANEL_SHADOW),
+    (theta) => (Math.floor(((theta - ARC_START) / (ARC_END - ARC_START)) * 24) % 6 === 0 ? CONCRETE_PANEL_SHADOW : EXTERIOR_CONCRETE),
   );
+  // Aerial evidence shows the upper bowl/fascia reading as pale horizontal
+  // concrete/aluminum rather than a dark monolithic wall. The exact tier height
+  // is an inferred simplification of the documented upper-deck additions.
+  pushEllipseWall(
+    solid,
+    FRAME,
+    0,
+    CENTER_V,
+    OUTER_U,
+    OUTER_V,
+    ARC_START,
+    ARC_END,
+    ARC_SEGMENTS,
+    () => 9.2,
+    (theta) => rimHeight(theta) - 0.15,
+    EXTERIOR_UPPER_CONCRETE,
+    true,
+  );
+
   pushEllipseWall(
     solid,
     FRAME,
@@ -586,8 +611,8 @@ function addOuterArchitecture(
     const groundY = radialGroundY(localHeightAt, theta, 0.48);
     const bottomY = Math.min(groundY - 0.7, -0.4);
     const capTopY = Math.max(11.55, groundY + 2.4);
-    pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U, OUTER_V, theta, 0.48, 1.35, 1.1, bottomY, capTopY - 0.65, isSouthExteriorTheta(theta) ? CONCRETE : BRICK_DARK);
-    pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U, OUTER_V, theta, 0.53, 1.7, 1.28, capTopY - 0.65, capTopY, TRIM_WHITE);
+    pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U, OUTER_V, theta, 0.42, 1.12, 0.58, bottomY, capTopY - 0.65, isSouthExteriorTheta(theta) ? CONCRETE : BRICK_DARK);
+    pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U, OUTER_V, theta, 0.47, 1.34, 0.72, capTopY - 0.65, capTopY, TRIM_WHITE);
   }
   for (const degrees of GATE_DEGREES) addGate(solid, glazing, localHeightAt, degrees);
   addExteriorConcourseReadability(solid);
@@ -641,9 +666,9 @@ function addPergola(solid: GeometrySink): void {
       const u = -66.5 + (133 * i) / (row.count - 1);
       const v = row.v + 0.0028 * u * u;
       const [x, z] = planPoint(FRAME, u, v);
-      pushPlanBox(solid, FRAME, u, v, 0.92, 0.92, 6.04, 6.34, COLUMN_WHITE);
-      pushPlanBox(solid, FRAME, u, v, 0.74, 0.74, 6.34, 11.48, COLUMN_WHITE);
-      pushPlanBox(solid, FRAME, u, v, 0.96, 0.96, 11.48, 11.78, TRIM_WHITE);
+      pushPlanBox(solid, FRAME, u, v, 1.12, 1.12, 6.04, 6.34, COLUMN_WHITE);
+      pushPlanBox(solid, FRAME, u, v, 0.94, 0.94, 6.34, 11.48, COLUMN_WHITE);
+      pushPlanBox(solid, FRAME, u, v, 1.16, 1.16, 11.48, 11.78, TRIM_WHITE);
       columns.push({ u, v, x, z });
     }
     allColumns.push(columns);
@@ -710,7 +735,7 @@ function addVideoBoardNorthConstruction(solid: GeometrySink): void {
     const left = cladding.panelEdges[column]!;
     const right = cladding.panelEdges[column + 1]!;
     const centerU = (left + right) / 2;
-    const width = right - left - 0.22;
+    const width = right - left - 0.08;
     for (const [rowIndex, [y0, y1]] of cladding.rows.entries()) {
       pushPlanBox(
         solid,
@@ -911,6 +936,12 @@ export function buildScottStadiumLandmark(
     openNorthEnd: true,
     fieldOrientation: [FRAME.vx, FRAME.vz],
     seatRows: SEAT_ROWS,
+    aluminumSeatRows: true,
+    upperDeckConcourseBreak: true,
+    subduedRadialAisles: true,
+    continuousSlopedSeatStrips: true,
+    shallowExteriorPilasters: true,
+    paleUpperBowlFascia: true,
     lightTowers: 4,
     pergolaColumns: 72,
     perimeterGates: GATE_DEGREES.length,
@@ -942,6 +973,7 @@ export function buildScottStadiumLandmark(
     widenedGatePortals: true,
   };
   stadium.userData.heightEvidenceNote = SCOTT_STADIUM_HEIGHT_EVIDENCE_NOTE;
+  stadium.userData.materialEvidenceNote = SCOTT_STADIUM_MATERIAL_EVIDENCE_NOTE;
   stadium.userData.frontageHints = ATHLETIC_FRONTAGE_HINTS["scott-stadium"];
   stadium.userData.terrainFit = {
     padBase: pad.base,

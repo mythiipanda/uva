@@ -331,6 +331,23 @@ export const EAST_LAWN_COLONNADE_INTERIOR_VIEW: VisualProofCuratedViewTarget = {
   ],
 };
 
+
+export const MCCORMICK_OBSERVATORY_CLOSE_VIEW: VisualProofCuratedViewTarget = {
+  frame: ACADEMICAL_FIXED_VIEW_FRAME,
+  playerPlanU: 24,
+  playerPlanV: 30,
+  targetPlanU: 0,
+  targetPlanV: 0,
+  viewConcept: "mccormick-observatory-close-southeast",
+  requiredCues: [
+    "round-brick-drum",
+    "metal-observatory-dome",
+    "three-dome-apertures",
+    "stone-trimmed-buttresses",
+    "compact-wing-additions",
+  ],
+};
+
 export const CENTRAL_OBJECT_FIXED_VIEWS: readonly VisualProofObjectFixedViewTarget[] = [
   {
     playerX: -55, playerZ: -16, targetX: -48, targetZ: -7.5,
@@ -564,6 +581,15 @@ export const VISUAL_PROOF_GATES: readonly VisualProofGateDefinition[] = [
     humanReview: "Confirm the elevated view produces a readable distant Grounds skyline rather than obstruction or empty terrain.",
   },
   {
+    id: "mccormick-observatory-close",
+    kind: "curated-view",
+    landmarkId: "observatory-hill",
+    aimLandmarkId: null,
+    note: "Close McCormick Observatory round brick drum, metal dome, apertures, buttresses, and compact additions",
+    humanReview: "Confirm McCormick Observatory reads as a round brick observatory with a light metal dome rather than a generic rectangular box, while the false OMERF candidate remains distinct.",
+    curatedView: MCCORMICK_OBSERVATORY_CLOSE_VIEW,
+  },
+  {
     id: "vegetation-close",
     kind: "vegetation-close",
     landmarkId: null,
@@ -665,7 +691,8 @@ export function resolveCuratedViewDestination(
   const landmark = world.landmarks.find((item) => item.id === gate.landmarkId);
   if (!landmark) return null;
   const { x, z, targetX, targetZ } = curatedViewPositions(view, landmark.position);
-  const groundY = collision.raycastDown(x, z, 80);
+  const terrainY = objectViewTerrainSampler(world.terrain).sampleHeight(x, z);
+  const groundY = collision.raycastDown(x, z, Math.max(80, terrainY + 30));
   if (groundY === null) return null;
   return {
     x,
