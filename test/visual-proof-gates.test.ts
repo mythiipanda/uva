@@ -118,6 +118,8 @@ describe("visual proof gate definitions", () => {
       "rotunda-arrival",
       "lawn-axis",
       "pavilion-v-colonnade",
+      "rotunda-portico-close-south",
+      "east-lawn-colonnade-interior",
       "old-cabell-arrival",
       "new-cabell-arrival",
       "mcintire-arrival",
@@ -187,6 +189,27 @@ describe("visual proof gate definitions", () => {
     const evaluation = evaluateVisualProofGate(item, world, passingObservation(destination));
     expect(evaluation.pass).toBe(true);
     expect(evaluation.checks.find((check) => check.id === "object-fixed-view-origin")?.actual).toBe(0);
+    collision.dispose();
+  });
+
+  it("keeps the evidence-pack Academical close views collision-free at their canonical coordinates", () => {
+    const collision = createCollisionSystem(world);
+    for (const [id, playerX, playerZ] of [
+      ["rotunda-portico-close-south", -11.6, 45],
+      ["east-lawn-colonnade-interior", 4.9203518586825155, 67.43841146563527],
+    ] as const) {
+      const item = gate(id);
+      const destination = resolveCuratedViewDestination(item, world, collision);
+      expect(destination, id).toBeTruthy();
+      if (!destination) throw new Error(`missing destination ${id}`);
+      expect(destination.x, id).toBeCloseTo(playerX, 5);
+      expect(destination.z, id).toBeCloseTo(playerZ, 5);
+      expect(Number.isFinite(destination.groundY), id).toBe(true);
+      expect(collision.resolveCircle(destination.x, destination.z, 0.62, destination.groundY), id).toEqual([]);
+      expect(collision.resolveCapsule(destination.x, destination.z, 0.62, destination.groundY + 0.03, destination.groundY + 1.95), id).toEqual([]);
+      const evaluation = evaluateVisualProofGate(item, world, passingObservation(destination));
+      expect(evaluation.pass, `${id}: ${JSON.stringify(failedChecksSummary(evaluation.checks))}`).toBe(true);
+    }
     collision.dispose();
   });
 

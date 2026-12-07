@@ -25,6 +25,8 @@ import {
 } from "./classical";
 
 const BRICK_PAVER = 0x87503f;
+const SHUTTER_GREEN = 0x26362f;
+const SHUTTER_SHADOW = 0x1d2924;
 
 export const LAWN_COLONNADE_RHYTHM_MODEL = {
   source: "OSM covered-footway centerlines w267801594/w267801599 plus the documented small-room bay rhythm of Jefferson's ranges",
@@ -32,6 +34,9 @@ export const LAWN_COLONNADE_RHYTHM_MODEL = {
   frontageBaySpacingMeters: 4.15,
   orderHeightMeters: 3.02,
   fasciaProjectionMeters: 0.48,
+  sashBarWidthMeters: 0.032,
+  shutterWidthMeters: 0.27,
+  shutterHex: SHUTTER_GREEN,
   inference: "Bay spacing is a low-poly quantization of the repetitive student-room/colonnade rhythm, not a claim of HABS-exact spacing.",
 } as const;
 
@@ -141,6 +146,58 @@ function pushOpeningFrame(
   pushOrientedVerticalPanel(sink, x + nx * proud, z + nz * proud, tx, tz, width + trim * 1.55, y0 - trim, y0, STONE);
 }
 
+/** Close-range colonnade sash and shutter cues. Bars are paper-thin planar
+ * geometry in the same merged vertex-colored draw; they make the repetitive
+ * 4 m room bays legible without texture splitting or invented ornament. */
+function pushColonnadeWindowDetail(
+  sink: GeometrySink,
+  x: number,
+  z: number,
+  tx: number,
+  tz: number,
+  nx: number,
+  nz: number,
+  width: number,
+  y0: number,
+  y1: number,
+): void {
+  const bar = LAWN_COLONNADE_RHYTHM_MODEL.sashBarWidthMeters;
+  const detailX = x + nx * 0.058;
+  const detailZ = z + nz * 0.058;
+  pushOrientedVerticalPanel(sink, detailX, detailZ, tx, tz, bar, y0 + 0.04, y1 - 0.04, TRIM_WHITE);
+  const midY = (y0 + y1) / 2;
+  pushOrientedVerticalPanel(sink, detailX, detailZ, tx, tz, width * 0.88, midY - bar / 2, midY + bar / 2, TRIM_WHITE);
+  const shutterW = LAWN_COLONNADE_RHYTHM_MODEL.shutterWidthMeters;
+  for (const side of [-1, 1]) {
+    const sx = x + tx * side * (width / 2 + shutterW / 2 + 0.045) + nx * 0.05;
+    const sz = z + tz * side * (width / 2 + shutterW / 2 + 0.045) + nz * 0.05;
+    pushOrientedVerticalPanel(sink, sx, sz, tx, tz, shutterW, y0 - 0.01, y1 + 0.01, SHUTTER_GREEN);
+    for (const fraction of [0.3, 0.68]) {
+      const y = y0 + (y1 - y0) * fraction;
+      pushOrientedVerticalPanel(sink, sx + nx * 0.004, sz + nz * 0.004, tx, tz, shutterW * 0.84, y - 0.016, y + 0.016, SHUTTER_SHADOW);
+    }
+  }
+}
+
+function pushColonnadeDoorPanels(
+  sink: GeometrySink,
+  x: number,
+  z: number,
+  tx: number,
+  tz: number,
+  nx: number,
+  nz: number,
+): void {
+  const detailX = x + nx * 0.07;
+  const detailZ = z + nz * 0.07;
+  for (const offset of [-0.24, 0.24]) {
+    pushOrientedVerticalPanel(sink, detailX + tx * offset, detailZ + tz * offset, tx, tz, 0.04, 0.72, 2.16, BRICK_DARK);
+  }
+  for (const y of [1.04, 1.52, 1.98]) {
+    pushOrientedVerticalPanel(sink, detailX, detailZ, tx, tz, 0.76, y - 0.02, y + 0.02, BRICK_DARK);
+  }
+}
+
 function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun): void {
   const { side, path } = run;
   const tx = axis.dx;
@@ -198,11 +255,13 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
       if (bay % 3 === 0) {
         pushOpeningFrame(sink, p[0], p[1], tx, tz, normalX, normalZ, 1.08, 0.48, 2.5);
         pushOrientedVerticalPanel(sink, p[0] + normalX * 0.038, p[1] + normalZ * 0.038, tx, tz, 0.98, 0.5, 2.38, WOOD_AREA);
+        pushColonnadeDoorPanels(sink, p[0], p[1], tx, tz, normalX, normalZ);
         pushOrientedVerticalPanel(sink, p[0] + normalX * 0.048, p[1] + normalZ * 0.048, tx, tz, 0.78, 2.2, 2.52, GLASS);
       } else {
         pushOpeningFrame(sink, p[0], p[1], tx, tz, normalX, normalZ, 0.94, 1.02, 2.32);
         pushOrientedVerticalPanel(sink, p[0] + normalX * 0.038, p[1] + normalZ * 0.038, tx, tz, 0.86, 1.13, 2.2, GLASS);
         pushOrientedVerticalPanel(sink, p[0] + normalX * 0.048, p[1] + normalZ * 0.048, tx, tz, 0.08, 1.13, 2.2, TRIM_WHITE);
+        pushColonnadeWindowDetail(sink, p[0], p[1], tx, tz, normalX, normalZ, 0.86, 1.13, 2.2);
       }
     }
   }

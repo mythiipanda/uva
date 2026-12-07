@@ -2,6 +2,7 @@ import * as THREE from "three";
 import {
   BRICK,
   BRICK_DARK,
+  BRONZE,
   COLUMN_WHITE,
   GLASS,
   LAMP_DARK,
@@ -64,6 +65,9 @@ export interface PavilionFrontConfig {
 type PavilionOrder = PavilionComposition;
 type PavilionCharacter = PavilionFrontConfig;
 
+const SHUTTER_GREEN = 0x26362f;
+const SHUTTER_SHADOW = 0x1d2924;
+
 const SCALE_INFERENCE = "Portico depth, spacing ratios, and radii are proportional low-poly readings of the elevation evidence, not measured reconstruction.";
 const SASH_INFERENCE = "Sash type is represented by opening size and rhythm; individual muntin counts are not modeled.";
 
@@ -72,6 +76,10 @@ export const PAVILION_CLOSE_RANGE_DETAIL_MODEL = {
   modillionProjectionMeters: 0.24,
   ionicVoluteCueHeightMeters: 0.3,
   corniceLayering: "architrave-frieze-projecting-cornice",
+  shutterWidthMeters: 0.31,
+  sashBarWidthMeters: 0.035,
+  doorPanelWidthMeters: 0.045,
+  shutterHex: SHUTTER_GREEN,
   inference: "Order-specific capital and modillion cues preserve silhouette and shadow hierarchy without claiming carved-ornament fidelity.",
 } as const;
 
@@ -487,10 +495,64 @@ function windowSize(kind: WindowTreatment, firstFloor: boolean): { width: number
   return { width: 0.84, height: firstFloor ? 1.52 : 1.38, centerY: firstFloor ? 2.0 : 5.82 };
 }
 
+/** Evidence-scoped dark louvered shutters and simplified sash divisions. The muntin lattice
+ * intentionally stops at a three-by-two reading: enough to correct blank-glass
+ * scale at walking distance without pretending every historic lite count is
+ * measured or modeled. */
+function pushSashAndShutters(
+  sink: GeometrySink,
+  x: number,
+  z: number,
+  centerY: number,
+  width: number,
+  height: number,
+  kind: WindowTreatment,
+  includeShutters: boolean,
+): void {
+  const bar = PAVILION_CLOSE_RANGE_DETAIL_MODEL.sashBarWidthMeters;
+  const y0 = centerY - height / 2;
+  const y1 = centerY + height / 2;
+  const sashZ = z + 0.052;
+  const verticals = kind === "compass" || kind === "exedra" ? [0] : [-width / 6, width / 6];
+  for (const offset of verticals) {
+    pushOrientedVerticalPanel(sink, x + offset, sashZ, 1, 0, bar, y0 + 0.04, y1 - 0.04, TRIM_WHITE);
+  }
+  for (const fraction of kind === "triple-hung" ? [0.34, 0.67] : [0.5]) {
+    const y = y0 + height * fraction;
+    pushOrientedVerticalPanel(sink, x, sashZ, 1, 0, width * 0.94, y - bar / 2, y + bar / 2, TRIM_WHITE);
+  }
+
+  if (includeShutters) {
+    const shutterW = PAVILION_CLOSE_RANGE_DETAIL_MODEL.shutterWidthMeters;
+    for (const side of [-1, 1]) {
+      const sx = x + side * (width / 2 + shutterW / 2 + 0.055);
+      pushOrientedVerticalPanel(sink, sx, z + 0.042, 1, 0, shutterW, y0 - 0.02, y1 + 0.02, SHUTTER_GREEN);
+      for (const fraction of [0.25, 0.5, 0.75]) {
+        const y = y0 + height * fraction;
+        pushOrientedVerticalPanel(sink, sx, z + 0.047, 1, 0, shutterW * 0.88, y - 0.018, y + 0.018, SHUTTER_SHADOW);
+      }
+    }
+  }
+}
+
 function pushDoor(sink: GeometrySink, x: number, z: number, y0: number, width = 1.34, height = 2.46, transom = true): void {
   pushBox(sink, x, z, width + 0.42, 0.18, y0 - 0.08, y0 + height + 0.22, TRIM_WHITE);
   pushBox(sink, x, z + 0.09, width, 0.12, y0, y0 + height, WOOD_AREA);
-  if (transom) pushBox(sink, x, z + 0.14, width * 0.9, 0.1, y0 + height + 0.02, y0 + height + 0.34, GLASS);
+  // Panel rails/stiles sit just proud of the leaf. This is a depth cue for
+  // the documented paneled doors, not carved joinery reconstruction.
+  const panelZ = z + 0.156;
+  const rail = PAVILION_CLOSE_RANGE_DETAIL_MODEL.doorPanelWidthMeters;
+  for (const offset of [-width * 0.24, width * 0.24]) {
+    pushOrientedVerticalPanel(sink, x + offset, panelZ, 1, 0, rail, y0 + 0.16, y0 + height - 0.14, BRONZE);
+  }
+  for (const fraction of [0.28, 0.52, 0.76]) {
+    const y = y0 + height * fraction;
+    pushOrientedVerticalPanel(sink, x, panelZ, 1, 0, width * 0.82, y - rail / 2, y + rail / 2, BRONZE);
+  }
+  if (transom) {
+    pushBox(sink, x, z + 0.14, width * 0.9, 0.1, y0 + height + 0.02, y0 + height + 0.34, GLASS);
+    pushOrientedVerticalPanel(sink, x, z + 0.202, 1, 0, 0.04, y0 + height + 0.04, y0 + height + 0.32, TRIM_WHITE);
+  }
 }
 
 function pushSemiDisc(
@@ -537,9 +599,13 @@ function pushFacadeWindow(sink: GeometrySink, x: number, z: number, kind: Window
   const size = windowSize(kind, firstFloor);
   if (kind === "compass") {
     pushCompassHeadedWindow(sink, x, z, size.centerY, size.width, size.height, seed);
-    return;
+  } else {
+    frontWindow(sink, x, z, size.centerY, size.width, size.height, seed);
   }
-  frontWindow(sink, x, z, size.centerY, size.width, size.height, seed);
+  // Louvered shutters are limited to the compass-headed Pavilion VIII
+  // window evidence; sash divisions remain generalized because the recorded
+  // pavilion elevations document multi-pane sash across the family.
+  pushSashAndShutters(sink, x, z, size.centerY, size.width, size.height, kind, kind === "compass");
 }
 
 function pushFacadeOpenings(sink: GeometrySink, character: PavilionCharacter, w: number, h: number, frontZ: number, seed: number): void {
@@ -556,6 +622,7 @@ function pushFacadeOpenings(sink: GeometrySink, character: PavilionCharacter, w:
     const y = kind === "six-over-six" || kind === "nine-over-nine" ? upperY : size.centerY;
     if (kind === "compass") pushCompassHeadedWindow(sink, x, frontZ + 0.025, y, size.width, size.height, seed + 300 + Math.round(x * 31));
     else frontWindow(sink, x, frontZ + 0.025, y, size.width, size.height, seed + 300 + Math.round(x * 31));
+    pushSashAndShutters(sink, x, frontZ + 0.025, y, size.width, size.height, kind, kind === "compass");
   }
 
   pushDoor(sink, 0, frontZ + 0.04, 0.58, 1.34, 2.48, true);

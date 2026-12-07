@@ -135,12 +135,58 @@ describe("Rotunda measured vertical proportions", () => {
     expect(stats.rearWingMaxY).toBeLessThan(8);
   });
 
+  it("winds the shallow spherical-cap dome outward without degenerate shell triangles", () => {
+    const materials = createWorldMaterials();
+    const group = new THREE.Group();
+    buildRotundaLandmark(group, [0, 0], world, materials);
+    const mesh = group.getObjectByName("landmark-rotunda-body") as THREE.Mesh;
+    const position = mesh.geometry.getAttribute("position");
+    const index = mesh.geometry.index;
+    expect(index).toBeTruthy();
+
+    const springingY = ROTUNDA_VERTICAL_PROPORTIONS.dome.springingY;
+    const crownY = ROTUNDA_VERTICAL_PROPORTIONS.dome.crownY;
+    const radius = ROTUNDA_VERTICAL_PROPORTIONS.dome.radius;
+    let shellTriangles = 0;
+    let degenerateTriangles = 0;
+    let inwardTriangles = 0;
+    for (let triangle = 0; triangle < index!.count; triangle += 3) {
+      const points = [0, 1, 2].map((offset) => {
+        const vertex = index!.getX(triangle + offset);
+        return new THREE.Vector3(position.getX(vertex), position.getY(vertex), position.getZ(vertex));
+      });
+      const ys = points.map((point) => point.y);
+      const radii = points.map((point) => Math.hypot(point.x, point.z));
+      if (Math.min(...ys) < springingY - 0.01 || Math.max(...ys) > crownY + 0.01) continue;
+      if (Math.max(...radii) > radius + 0.05 || Math.max(...radii) < 1) continue;
+      shellTriangles += 1;
+      const [pa, pb, pc] = points as [THREE.Vector3, THREE.Vector3, THREE.Vector3];
+      const normal = pb.clone().sub(pa).cross(pc.clone().sub(pa));
+      if (normal.lengthSq() < 1e-10) {
+        degenerateTriangles += 1;
+        continue;
+      }
+      normal.normalize();
+      const midpoint = pa.clone().add(pb).add(pc).divideScalar(3);
+      const radialLength = Math.hypot(midpoint.x, midpoint.z);
+      const radialDot = radialLength > 0.001
+        ? (normal.x * midpoint.x + normal.z * midpoint.z) / radialLength
+        : 0;
+      if (normal.y <= 0 || radialDot < -0.05) inwardTriangles += 1;
+    }
+    materials.dispose();
+
+    expect(shellTriangles).toBe(840);
+    expect(degenerateTriangles).toBe(0);
+    expect(inwardTriangles).toBe(0);
+  });
+
   it("stays merged, vertex-colored, and inside the exact bounded Rotunda triangle budget", () => {
     const stats = measureRotunda();
 
     expect(stats.meshCount).toBe(1);
     expect(stats.vertexColored).toBe(true);
-    expect(stats.triangles).toBe(8164);
-    expect(stats.triangles).toBeLessThanOrEqual(8200);
+    expect(stats.triangles).toBe(8684);
+    expect(stats.triangles).toBeLessThanOrEqual(8800);
   });
 });

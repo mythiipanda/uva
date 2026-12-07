@@ -278,6 +278,59 @@ export const SHANNON_SOUTH_ROOFLINE_VIEW: VisualProofCuratedViewTarget = {
 };
 
 
+// The Rotunda close view is specified in simulator-local x/z meters, so an
+// identity basis is deliberate. The colonnade view below uses the Lawn-axis
+// basis instead because its acceptance depends on looking along the covered
+// walkway rather than across a column line.
+export const ACADEMICAL_FIXED_VIEW_FRAME = {
+  ux: 1,
+  uz: 0,
+  vx: 0,
+  vz: 1,
+} as const;
+
+export const ROTUNDA_PORTICO_CLOSE_VIEW: VisualProofCuratedViewTarget = {
+  frame: ACADEMICAL_FIXED_VIEW_FRAME,
+  playerPlanU: -11.561233007535423,
+  playerPlanV: 44.55514897281432,
+  targetPlanU: 0,
+  targetPlanV: 0,
+  viewConcept: "rotunda-portico-close-south",
+  requiredCues: [
+    "six-column-portico",
+    "stair-treads-rails",
+    "terrace-balustrade",
+    "lower-arched-fanlights",
+    "sash-divisions",
+    "shallow-dome-profile",
+  ],
+};
+
+export const LAWN_AXIS_FIXED_VIEW_FRAME = {
+  ux: -0.3916348343665067,
+  uz: 0.9201207293125826,
+  vx: 0.9201207293125826,
+  vz: 0.3916348343665067,
+} as const;
+
+export const EAST_LAWN_COLONNADE_INTERIOR_VIEW: VisualProofCuratedViewTarget = {
+  frame: LAWN_AXIS_FIXED_VIEW_FRAME,
+  playerPlanU: -109.37402732322184,
+  playerPlanV: 30.64818271876066,
+  targetPlanU: -54.07402732322184,
+  targetPlanV: 30.64818271876066,
+  viewConcept: "east-lawn-colonnade-interior",
+  requiredCues: [
+    "herringbone-brick-floor",
+    "fine-room-bay-rhythm",
+    "column-depth-spacing",
+    "white-ceiling",
+    "red-brick-inner-wall",
+    "paneled-doors",
+    "dark-louvered-shutters",
+  ],
+};
+
 export const CENTRAL_OBJECT_FIXED_VIEWS: readonly VisualProofObjectFixedViewTarget[] = [
   {
     playerX: -55, playerZ: -16, targetX: -48, targetZ: -7.5,
@@ -376,6 +429,24 @@ export const VISUAL_PROOF_GATES: readonly VisualProofGateDefinition[] = [
     aimLandmarkId: null,
     note: "Pavilion/colonnade walking-scale detail",
     humanReview: "Confirm pavilion and colonnade detail remains legible at walking scale.",
+  },
+  {
+    id: "rotunda-portico-close-south",
+    kind: "curated-view",
+    landmarkId: "rotunda",
+    aimLandmarkId: null,
+    note: "Close south portico, stair treads/rails, terrace balustrade, fanlights, sash divisions, shallow dome profile",
+    humanReview: "Confirm six principal columns, detailed stair/terrace approach, balustrade rhythm, brick lower level fanlights, recessed openings, and the shallow light dome are legible without invented carved ornament.",
+    curatedView: ROTUNDA_PORTICO_CLOSE_VIEW,
+  },
+  {
+    id: "east-lawn-colonnade-interior",
+    kind: "curated-view",
+    landmarkId: "the-lawn",
+    aimLandmarkId: null,
+    note: "Interior colonnade brick floor, fine room bays, column depth, paneled doors and dark shutters",
+    humanReview: "Confirm the colonnade reads as a narrow outdoor room with fine repetitive bays, red brick inner wall, white ceiling/columns, paneled doors, dark shutters, and brick paving.",
+    curatedView: EAST_LAWN_COLONNADE_INTERIOR_VIEW,
   },
   {
     id: "old-cabell-arrival",

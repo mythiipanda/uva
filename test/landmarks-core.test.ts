@@ -34,7 +34,7 @@ function meshCount(object: THREE.Object3D): number {
 // Triangle cost of commit 84bde1c's ten-pavilion group, measured with the same
 // non-indexed merged geometry accounting used below.
 const PAVILION_BASELINE_TRIANGLES = 11592;
-const PAVILION_TRIANGLE_INCREASE_BUDGET = 1200;
+const PAVILION_TRIANGLE_INCREASE_BUDGET = 1800;
 
 function buildSinglePavilion(spec: PavilionSpec, axis: LawnAxis, materials: ReturnType<typeof createWorldMaterials>): THREE.Group {
   const group = new THREE.Group();
@@ -125,7 +125,7 @@ describe("photo-informed core landmarks", () => {
     expect(counts.cabell).toBeGreaterThan(900);
     expect(counts.cabell).toBeLessThan(8000);
     expect(counts.lawn).toBeGreaterThan(14000);
-    expect(counts.lawn).toBeLessThan(15800);
+    expect(counts.lawn).toBeLessThan(18300);
     expect(counts.pavilions).toBeGreaterThan(5000);
     expect(counts.pavilions).toBeLessThan(18000);
     materials.dispose();
@@ -180,7 +180,7 @@ describe("photo-informed core landmarks", () => {
     }
 
     expect(fingerprints.size).toBe(specs.length);
-    expect(Math.max(...Object.values(perPavilion))).toBeLessThanOrEqual(1750);
+    expect(Math.max(...Object.values(perPavilion))).toBeLessThanOrEqual(1900);
     expect(totalTriangles).toBeLessThanOrEqual(PAVILION_BASELINE_TRIANGLES + PAVILION_TRIANGLE_INCREASE_BUDGET);
     materials.dispose();
   });
@@ -194,7 +194,7 @@ describe("photo-informed core landmarks", () => {
     expect(axis).toBeTruthy();
 
     expect(colonnadeTiePanelTriangles(lawn!, axis!)).toBe(92 * 4);
-    expect(triangleCount(lawn!)).toBeLessThanOrEqual(15530);
+    expect(triangleCount(lawn!)).toBeLessThanOrEqual(18100);
     materials.dispose();
   });
 

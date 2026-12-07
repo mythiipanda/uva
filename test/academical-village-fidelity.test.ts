@@ -7,7 +7,7 @@ import { colorRGB } from "../src/game/render/merge";
 import { buildLandmarks } from "../src/game/world/landmarks";
 import { LAWN_COLONNADE_RHYTHM_MODEL } from "../src/game/world/landmarks/lawn";
 import { PAVILION_CLOSE_RANGE_DETAIL_MODEL, PAVILION_FRONT_CONFIGS } from "../src/game/world/landmarks/pavilion";
-import { ROTUNDA_CLOSE_RANGE_DETAIL_MODEL } from "../src/game/world/landmarks/rotunda";
+import { ROTUNDA_CLOSE_RANGE_DETAIL_MODEL, ROTUNDA_SOUTH_PORTICO_MODEL } from "../src/game/world/landmarks/rotunda";
 import type { WorldSnapshot } from "../src/types/world";
 
 const world = worldJson as unknown as WorldSnapshot;
@@ -68,11 +68,26 @@ describe("Academical Village close-range fidelity model", () => {
 
     expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.drumWindowRevealMeters).toBeGreaterThan(0.1);
     expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.drumWindowRevealMeters).toBeLessThan(0.16);
+    expect(ROTUNDA_SOUTH_PORTICO_MODEL.columnXs).toHaveLength(6);
+    expect(Math.abs(ROTUNDA_SOUTH_PORTICO_MODEL.columnXs[1]! - ROTUNDA_SOUTH_PORTICO_MODEL.columnXs[0]!)).toBeCloseTo(2.62, 5);
     expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.inference).toContain("not claimed");
+    expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.domeSphericalCapRadiusMeters).toBeGreaterThan(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.habsDomeRadiusMeters);
+    expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.domeSphericalCapRadiusMeters).toBeCloseTo(14.7848, 3);
+    expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.habsDomeRadiusMeters).toBeCloseTo(38.5 * 0.3048, 4);
+    expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.stairRiserShadowHex).toBe(0x5f594f);
 
     expect(PAVILION_CLOSE_RANGE_DETAIL_MODEL.modillionProjectionMeters).toBeGreaterThanOrEqual(0.2);
     expect(PAVILION_CLOSE_RANGE_DETAIL_MODEL.corniceLayering).toBe("architrave-frieze-projecting-cornice");
     expect(PAVILION_FRONT_CONFIGS["pavilion-v"]!.evidence.documented.join(" ")).toContain("modillions");
+    expect(PAVILION_CLOSE_RANGE_DETAIL_MODEL.shutterWidthMeters).toBeGreaterThanOrEqual(0.25);
+    expect(PAVILION_CLOSE_RANGE_DETAIL_MODEL.sashBarWidthMeters).toBeLessThanOrEqual(0.045);
+    expect(LAWN_COLONNADE_RHYTHM_MODEL.shutterWidthMeters).toBeGreaterThanOrEqual(0.24);
+
+    // Pavilion VI is the negative control against spreading a colossal portico
+    // across every pavilion: its evidenced porch is one-story and its
+    // composition must remain outside the temple/hexastyle colossal builders.
+    expect(PAVILION_FRONT_CONFIGS["pavilion-vi"]!.composition).toBe("porch-pediment");
+    expect(PAVILION_FRONT_CONFIGS["pavilion-vi"]!.porticoDepth).toBeLessThan(2.6);
   });
 
   it("keeps the reworked landmarks merged inside exact documented triangle budgets", () => {
@@ -85,9 +100,9 @@ describe("Academical Village close-range fidelity model", () => {
     expect(meshCount(rotunda)).toBe(1);
     expect(meshCount(lawn)).toBe(1);
     expect(meshCount(pavilions)).toBe(1);
-    expect(triangleCount(rotunda)).toBe(8164);
-    expect(triangleCount(lawn)).toBe(15526);
-    expect(triangleCount(pavilions)).toBe(11102);
+    expect(triangleCount(rotunda)).toBe(8684);
+    expect(triangleCount(lawn)).toBe(18046);
+    expect(triangleCount(pavilions)).toBe(12410);
     materials.dispose();
   });
 
@@ -96,6 +111,7 @@ describe("Academical Village close-range fidelity model", () => {
     const result = buildLandmarks(world, materials);
     const rotunda = result.group.getObjectByName("landmark-rotunda")!;
     const lawn = result.group.getObjectByName("landmark-the-lawn")!;
+    const pavilions = result.group.getObjectByName("landmark-pavilions")!;
 
     const recessedRotundaGlass = coloredTriangleCount(rotunda, GLASS, (vertices) => vertices.every(([x, y, z]) => {
       const radius = Math.hypot(x, z);
@@ -105,10 +121,23 @@ describe("Academical Village close-range fidelity model", () => {
       y > 10.3 && y < 10.5 && z > 9 && z < 16
     )));
     const colonnadeGlazing = coloredTriangleCount(lawn, GLASS, (vertices) => vertices.every(([, y]) => y > 0.8 && y < 2.7));
+    const rotundaStairRisers = coloredTriangleCount(rotunda, ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.stairRiserShadowHex, (vertices) => vertices.every(([, y, z]) => (
+      y > 0.02 && y < 2.15 && z > 15.5 && z < 24.2
+    )));
+    const rotundaLowerFanlightGlass = coloredTriangleCount(rotunda, GLASS, (vertices) => vertices.every(([x, y, z]) => {
+      const radius = Math.hypot(x, z);
+      return radius > 12.65 && radius < 13.35 && y > 0.72 && y < 2.15;
+    }));
+    const lawnShutters = coloredTriangleCount(lawn, LAWN_COLONNADE_RHYTHM_MODEL.shutterHex, (vertices) => vertices.every(([, y]) => y > 0.85 && y < 2.55));
+    const pavilionShutters = coloredTriangleCount(pavilions, PAVILION_CLOSE_RANGE_DETAIL_MODEL.shutterHex, (vertices) => vertices.every(([, y]) => y > 0.7 && y < 7.2));
 
     expect(recessedRotundaGlass).toBeGreaterThanOrEqual(80);
     expect(soffitShadow).toBeGreaterThanOrEqual(2);
     expect(colonnadeGlazing).toBeGreaterThanOrEqual(340);
+    expect(rotundaStairRisers).toBeGreaterThanOrEqual(50);
+    expect(rotundaLowerFanlightGlass).toBeGreaterThanOrEqual(40);
+    expect(lawnShutters).toBeGreaterThanOrEqual(100);
+    expect(pavilionShutters).toBeGreaterThanOrEqual(32);
     materials.dispose();
   });
 });

@@ -12,7 +12,7 @@ import {
   TRIM_WHITE,
 } from "../../materials/palette";
 import type { WorldMaterials } from "../../render/materials";
-import { buildGeometry, createSink } from "../../render/merge";
+import { buildGeometry, colorRGB, createSink } from "../../render/merge";
 import { axisYaw, lawnAxis } from "../lawn";
 import { buildLawnSection, ROTUNDA_STAIR, ROTUNDA_WINGS } from "../lawn-section";
 import type { TerrainSampler } from "../terrain-sampler";
@@ -46,7 +46,8 @@ export const ROTUNDA_ARCHITECTURAL_HEIGHT_EVIDENCE = {
   porticoColumnShaftMeters: 7.163,
 } as const;
 
-const SOFFIT_SHADOW = 0x6f6a60;
+const SOFFIT_SHADOW = 0x9a9285;
+const STAIR_RISER_SHADOW = 0x5f594f;
 const podiumTerraceY = 2.1;
 const porticoColumnHeight = 8.7;
 
@@ -65,7 +66,10 @@ export const ROTUNDA_CLOSE_RANGE_DETAIL_MODEL = {
   porticoSoffitReliefMeters: 0.18,
   soffitShadowHex: SOFFIT_SHADOW,
   capitalCueHeightMeters: 0.4,
-  inference: "Soffit beams and paired capital cues are restrained low-poly depth cues, not claimed carving-level reconstruction.",
+  domeSphericalCapRadiusMeters: 14.7848,
+  habsDomeRadiusMeters: 11.7348,
+  stairRiserShadowHex: STAIR_RISER_SHADOW,
+  inference: "Soffit recession, paired capital cues, spherical shallow-dome shell, stair-riser shadow lines, and fanlight glazing are restrained low-poly construction-depth cues, not claimed carving-level or HABS-exact reconstruction.",
 } as const;
 
 const entablatureBaseY = podiumTerraceY + porticoColumnHeight;
@@ -91,7 +95,7 @@ export const ROTUNDA_VERTICAL_PROPORTIONS = {
     northDepth: 3.15,
   },
   dome: {
-    radius: 10.62,
+    radius: 11.7348,
     springingY: domeSpringingY,
     crownY: domeCrownY,
   },
@@ -107,6 +111,116 @@ export const ROTUNDA_VERTICAL_PROPORTIONS = {
     wingDepth: 13.6,
   },
 } as const;
+
+/** Smooth-shaded shallow spherical-cap dome shell. The shared dome helper is
+ * a hemisphere tangent to the springing plane; at the Rotunda's measured low
+ * rise that vertical rim tangent reads as an inflated balloon. This cap keeps
+ * the measured rise and HABS radius but uses the larger sphere radius implied
+ * by those two constraints, giving a finite rim slope and a shallow saucer-like
+ * silhouette without changing the height evidence. */
+function pushShallowRotundaDome(
+  sink: ReturnType<typeof createSink>,
+  cx: number,
+  cz: number,
+  radius: number,
+  yBase: number,
+  rise: number,
+  segments: number,
+  rings: number,
+  hex: number,
+): void {
+  const [r, g, b] = colorRGB(hex);
+  const sphereRadius = (radius * radius + rise * rise) / (2 * rise);
+  const centerDrop = sphereRadius - rise;
+  const point = (angle: number, q: number): { position: [number, number, number]; normal: [number, number, number] } => {
+    const radial = radius * q;
+    const vertical = Math.sqrt(Math.max(0.0001, sphereRadius * sphereRadius - radial * radial));
+    const radialSlope = q <= 0 ? 0 : radial / vertical;
+    const normalLength = Math.hypot(radialSlope, 1) || 1;
+    return {
+      position: [
+        cx + Math.sin(angle) * radial,
+        yBase + vertical - centerDrop,
+        cz + Math.cos(angle) * radial,
+      ],
+      normal: [
+        (Math.sin(angle) * radialSlope) / normalLength,
+        1 / normalLength,
+        (Math.cos(angle) * radialSlope) / normalLength,
+      ],
+    };
+  };
+  const emit = (
+    a: ReturnType<typeof point>,
+    c: ReturnType<typeof point>,
+    d: ReturnType<typeof point>,
+  ): void => {
+    sink.positions.push(
+      a.position[0], a.position[1], a.position[2],
+      c.position[0], c.position[1], c.position[2],
+      d.position[0], d.position[1], d.position[2],
+    );
+    sink.normals.push(
+      a.normal[0], a.normal[1], a.normal[2],
+      c.normal[0], c.normal[1], c.normal[2],
+      d.normal[0], d.normal[1], d.normal[2],
+    );
+    sink.colors.push(r, g, b, r, g, b, r, g, b);
+    sink.triangleCount += 1;
+  };
+  // Use the same outer-to-inner ring triangulation as the proven shared dome
+  // helper; only the radial height profile differs. This avoids duplicate or
+  // reverse-wound center-fan triangles at the springing silhouette.
+  for (let band = 0; band < rings; band += 1) {
+    const q0 = 1 - band / rings;
+    const q1 = 1 - (band + 1) / rings;
+    for (let i = 0; i < segments; i += 1) {
+      const a0 = (i / segments) * Math.PI * 2;
+      const a1 = ((i + 1) / segments) * Math.PI * 2;
+      const p00 = point(a0, q0);
+      const p01 = point(a1, q0);
+      const p11 = point(a1, q1);
+      const p10 = point(a0, q1);
+      emit(p00, p01, p11);
+      if (band < rings - 1) emit(p00, p11, p10);
+    }
+  }
+}
+
+/** Dark metal pipe handrail following the broad south stair. Only the side
+ * rails documented in current photographic evidence are represented; no extra
+ * center rail or ornamental ironwork is invented. */
+function pushSouthStairHandrails(sink: ReturnType<typeof createSink>, terraceY: number): void {
+  const stepDepth = ROTUNDA_STAIR.depth / ROTUNDA_STAIR.count;
+  const drop = terraceY / ROTUNDA_STAIR.count;
+  const halfWidth = ROTUNDA_STAIR.width / 2 + 0.18;
+  const railHeight = 0.82;
+  for (const side of [-1, 1]) {
+    const x = side * halfWidth;
+    const z0 = ROTUNDA_STAIR.startT + 0.18;
+    const z1 = ROTUNDA_STAIR.startT + ROTUNDA_STAIR.depth - 0.12;
+    pushBeamBetween(sink, [x, terraceY + railHeight, z0], [x, 0.16 + railHeight, z1], 0.075, LAMP_DARK);
+    for (let i = 0; i <= 4; i += 1) {
+      const f = i / 4;
+      const z = z0 + (z1 - z0) * f;
+      const treadIndex = Math.min(ROTUNDA_STAIR.count - 1, Math.floor((z - ROTUNDA_STAIR.startT) / stepDepth));
+      const treadY = Math.max(0.08, terraceY - treadIndex * drop);
+      pushBeamBetween(sink, [x, treadY + 0.03, z], [x, treadY + railHeight - 0.02, z], 0.055, LAMP_DARK);
+    }
+  }
+}
+
+function pushSouthStairRiserDefinition(sink: ReturnType<typeof createSink>, terraceY: number): void {
+  const stepDepth = ROTUNDA_STAIR.depth / ROTUNDA_STAIR.count;
+  const drop = terraceY / ROTUNDA_STAIR.count;
+  for (let i = 0; i < ROTUNDA_STAIR.count - 1; i += 1) {
+    const upperY = terraceY - i * drop;
+    const lowerY = Math.max(0.08, terraceY - (i + 1) * drop);
+    const z = ROTUNDA_STAIR.startT + stepDepth * (i + 1) + 0.018;
+    pushOrientedVerticalPanel(sink, 0, z, 1, 0, ROTUNDA_STAIR.width, lowerY + 0.012, upperY - 0.012, STAIR_RISER_SHADOW);
+    pushBox(sink, 0, z - 0.026, ROTUNDA_STAIR.width, 0.07, upperY - 0.018, upperY + 0.006, TRIM_WHITE);
+  }
+}
 
 function tangentialBox(
   sink: ReturnType<typeof createSink>,
@@ -152,7 +266,8 @@ function archPanel(
   const cz = radialZ * radius;
   const archRise = width * 0.5;
   const straightH = height - archRise;
-  tangentialBox(sink, angle, radius + 0.015, width, 0.09, y0, y0 + straightH + archRise * 0.72, LAMP_DARK);
+  tangentialBox(sink, angle, radius + 0.015, width, 0.09, y0, y0 + straightH + archRise * 0.72, GLASS);
+  tangentialPanel(sink, angle, radius + 0.07, 0.055, y0 + straightH * 0.62, y0 + straightH + archRise * 0.56, TRIM_WHITE);
   tangentialBox(sink, angle, radius + 0.04, width + 0.28, 0.08, y0 - 0.03, y0 + 0.12, TRIM_WHITE);
   for (const side of [-1, 1]) {
     const x = cx + tangentX * side * (width / 2 + 0.08);
@@ -230,6 +345,18 @@ function balustradeRing(sink: ReturnType<typeof createSink>, radius: number, y0:
     const x = Math.sin(mid) * radius;
     const z = Math.cos(mid) * radius;
     pushBox(sink, x, z, 0.16, 0.16, y0 + 0.1, y0 + 0.58, TRIM_WHITE);
+    // Repetitive square baluster cues between the thicker posts. They are
+    // deliberately planar low-poly rhythm geometry rather than lathed or
+    // carved baluster claims, but they prevent the terrace edge reading as a
+    // blank floating rail at walking distance.
+    const dx = p1[0] - p0[0];
+    const dz = p1[2] - p0[2];
+    const length = Math.hypot(dx, dz) || 1;
+    for (const fraction of [1 / 3, 2 / 3]) {
+      const bx = p0[0] + dx * fraction;
+      const bz = p0[2] + dz * fraction;
+      pushOrientedVerticalPanel(sink, bx, bz, dx / length, dz / length, 0.11, y0 + 0.14, y0 + 0.56, TRIM_WHITE);
+    }
   }
 }
 
@@ -329,7 +456,7 @@ export function buildRotundaLandmark(
   pushPrism(sink, 0, 0, 10.78, 10.72, drumOrderTopY + 0.48, domeSpringingY - 0.2, 32, BRICK, false, true);
   pushPrism(sink, 0, 0, 10.98, 10.98, domeSpringingY - 0.22, domeSpringingY, 32, TRIM_WHITE, false, true);
   pushPrism(sink, 0, 0, 11.18, 11.18, domeSpringingY - 0.02, domeSpringingY + 0.14, 32, COLUMN_WHITE, false, true);
-  pushDome(sink, 0, 0, proportions.dome.radius, domeSpringingY, domeCrownY - domeSpringingY, 36, 12, COLUMN_WHITE);
+  pushShallowRotundaDome(sink, 0, 0, proportions.dome.radius, domeSpringingY, domeCrownY - domeSpringingY, 40, 11, COLUMN_WHITE);
 
   const capBaseY = domeCrownY - 0.04;
   pushPrism(sink, 0, 0, 1.34, 1.46, capBaseY, capBaseY + 0.18, 16, COLUMN_WHITE, true, true);
@@ -392,16 +519,11 @@ export function buildRotundaLandmark(
   const entablatureBaseY = proportions.portico.entablatureBaseY;
   const entablatureTopY = proportions.portico.entablatureTopY;
   pushBox(sink, 0, porticoZ - 0.05, 16.4, 5.7, entablatureBaseY - 0.3, entablatureBaseY, TRIM_WHITE, true);
-  // Coffered portico soffit: a shadowed recess plane with shallow beams below
-  // the ceiling. At standing eye height this supplies the deep covered-room
-  // reading documented in the south portico without modeling individual coffers.
+  // Recessed portico soffit. The evidence supports a deep covered ceiling,
+  // but not the prior exposed regular beam grid; at walking distance those
+  // invented beams read as black scaffolding. Keep the measured recess depth
+  // and soft shadow plane without claiming coffer geometry.
   pushBox(sink, 0, porticoZ - 0.02, 15.9, 5.2, entablatureBaseY - 0.38, entablatureBaseY - 0.32, SOFFIT_SHADOW, true);
-  for (const x of [-5.25, -2.62, 0, 2.62, 5.25]) {
-    pushBox(sink, x, porticoZ - 0.02, 0.18, 5.25, entablatureBaseY - 0.5, entablatureBaseY - 0.33, TRIM_WHITE);
-  }
-  for (const z of [porticoZ - 1.7, porticoZ + 0.05, porticoZ + 1.8]) {
-    pushBox(sink, 0, z, 15.9, 0.16, entablatureBaseY - 0.5, entablatureBaseY - 0.33, TRIM_WHITE);
-  }
   pushBox(sink, 0, porticoZ - 0.02, 17.0, 6.05, entablatureBaseY, entablatureBaseY + 0.52, COLUMN_WHITE);
   pushBox(sink, 0, porticoZ + 0.01, 17.18, 6.2, entablatureBaseY + 0.5, entablatureBaseY + 1.46, TRIM_WHITE);
   pushBox(sink, 0, porticoZ + 0.04, 17.35, 6.35, entablatureBaseY + 1.42, entablatureTopY, COLUMN_WHITE);
@@ -435,6 +557,8 @@ export function buildRotundaLandmark(
     pushBox(sink, x, drumR + 0.16, 0.94, 0.12, terraceY + 1.16, terraceY + 3.24, GLASS);
   }
   pushSteps(sink, 0, ROTUNDA_STAIR.startT, ROTUNDA_STAIR.width, ROTUNDA_STAIR.depth, ROTUNDA_STAIR.count, terraceY, STONE, 0);
+  pushSouthStairRiserDefinition(sink, terraceY);
+  pushSouthStairHandrails(sink, terraceY);
 
   // Jefferson statue preserved as part of the same vertex-colored draw. Its
   // silhouette is intentionally restrained: plinth, standing figure, head and outheld arm.
