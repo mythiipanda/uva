@@ -152,6 +152,10 @@ export const BETA_RAIL_CORRIDOR_PROVENANCE = {
     tieThicknessMeters: 0.14,
     railHeadWidthMeters: 0.07,
     railHeightMeters: 0.18,
+    railFootWidthMeters: 0.14,
+    railFootHeightMeters: 0.035,
+    railWebWidthMeters: 0.038,
+    railHeadHeightMeters: 0.068,
     ballastTopWidthMeters: 3.3,
     ballastShoulderWidthMeters: 5.5,
     rationale:

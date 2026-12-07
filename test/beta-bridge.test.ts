@@ -14,6 +14,35 @@ import { createTerrainSampler } from "../src/game/world/terrain-sampler";
 const world = JSON.parse(readFileSync(new URL("../public/data/world.json", import.meta.url), "utf8")) as WorldSnapshot;
 const terrain = createTerrainSampler(world.terrain);
 
+function colorPresent(attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, hex: number): boolean {
+  const expected = new THREE.Color(hex);
+  for (let index = 0; index < attribute.count; index += 1) {
+    if (
+      Math.abs(attribute.getX(index) - expected.r) < 0.002 &&
+      Math.abs(attribute.getY(index) - expected.g) < 0.002 &&
+      Math.abs(attribute.getZ(index) - expected.b) < 0.002
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function colorVertexCount(attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, hex: number): number {
+  const expected = new THREE.Color(hex);
+  let count = 0;
+  for (let index = 0; index < attribute.count; index += 1) {
+    if (
+      Math.abs(attribute.getX(index) - expected.r) < 0.002 &&
+      Math.abs(attribute.getY(index) - expected.g) < 0.002 &&
+      Math.abs(attribute.getZ(index) - expected.b) < 0.002
+    ) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 function edgeAngle(a: readonly [number, number], b: readonly [number, number]): number {
   return (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI;
 }
@@ -111,8 +140,8 @@ describe("Beta Bridge rendering", () => {
     expect(meshCount).toBe(3);
     expect(roles.sort()).toEqual(["accent", "base"]);
     expect(materialSet.size).toBeLessThanOrEqual(3);
-    expect(triangles).toBeGreaterThan(240);
-    expect(triangles).toBeLessThanOrEqual(380);
+    expect(triangles).toBeGreaterThan(430);
+    expect(triangles).toBeLessThanOrEqual(680);
     expect(bridge!.userData.triangleCount).toBe(triangles);
 
     const initialPaint = BETA_BRIDGE_PAINTS[0]!;
@@ -151,12 +180,39 @@ describe("Beta Bridge rendering", () => {
     }
     expect(endFacingAccentVertices).toBeGreaterThan(0);
 
+    expect(bridge!.userData.longitudinalBeamCount).toBe(5);
+    expect(bridge!.userData.bearingPadCount).toBe(10);
+    expect(String(bridge!.userData.structureEvidence)).toContain("design inference");
+
     const structure = bridge!.getObjectByName("landmark-beta-bridge-structure");
     expect(structure).toBeTruthy();
     expect(structure).toBeInstanceOf(THREE.Mesh);
     const structureMesh = structure as THREE.Mesh;
     structureMesh.geometry.computeBoundingBox();
     expect(structureMesh.geometry.boundingBox!.max.y).toBeGreaterThan(layout.deckTopY + 1.6);
+    const colors = structureMesh.geometry.getAttribute("color");
+    expect(colorPresent(colors, 0xaaa99f)).toBe(true);
+    expect(colorPresent(colors, 0x989a91)).toBe(true);
+    expect(colorPresent(colors, 0xa29e92)).toBe(true);
+    expect(colorPresent(colors, 0x4a4d4b)).toBe(true);
+    expect(colorPresent(colors, 0x92958d)).toBe(true);
+    expect(colorVertexCount(colors, 0x323a42)).toBeLessThan(60);
+
+    const positions = structureMesh.geometry.getAttribute("position");
+    const normals = structureMesh.geometry.getAttribute("normal");
+    const slabBottomY = layout.deckTopY - 0.42;
+    let downwardSoffitVertices = 0;
+    let beamBottomVertices = 0;
+    let bearingPadVertices = 0;
+    for (let index = 0; index < positions.count; index += 1) {
+      const y = positions.getY(index);
+      if (Math.abs(y - slabBottomY) < 0.002 && normals.getY(index) < -0.9) downwardSoffitVertices += 1;
+      if (Math.abs(y - layout.deckUndersideY) < 0.002) beamBottomVertices += 1;
+      if (y < layout.deckUndersideY - 0.1 && y > layout.deckUndersideY - 0.3) bearingPadVertices += 1;
+    }
+    expect(downwardSoffitVertices).toBeGreaterThan(0);
+    expect(beamBottomVertices).toBeGreaterThan(12);
+    expect(bearingPadVertices).toBeGreaterThan(12);
     materials.dispose();
   });
 });

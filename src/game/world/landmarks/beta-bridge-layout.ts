@@ -15,6 +15,7 @@ export const BETA_BRIDGE_DECK_THICKNESS = 1.35;
 export const BETA_BRIDGE_PARAPET_HEIGHT = 1.08;
 export const BETA_BRIDGE_PARAPET_THICKNESS = 0.46;
 export const BETA_BRIDGE_ABUTMENT_WIDTH = 1.7;
+export const BETA_BRIDGE_BEARING_PAD_HEIGHT = 0.16;
 
 export interface BetaBridgeAbutment {
   readonly sign: -1 | 1;

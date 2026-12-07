@@ -19,9 +19,12 @@ import {
   projectBetaRailEvidencePoint,
 } from "../src/game/world/beta-rail-corridor-evidence";
 import {
+  BETA_RAIL_FOOT_WIDTH_METERS,
   BETA_RAIL_GAUGE_METERS,
+  BETA_RAIL_HEAD_HEIGHT_METERS,
   BETA_RAIL_HEAD_WIDTH_METERS,
   BETA_RAIL_TIE_LENGTH_METERS,
+  BETA_RAIL_WEB_WIDTH_METERS,
   createBetaRailCenterline,
   createBetaRailCorridorGeometry,
   createBetaRailCorridorModel,
@@ -90,6 +93,9 @@ describe("Beta rail corridor provenance evidence", () => {
     expect(BETA_RAIL_CORRIDOR_PROVENANCE.measuredConstants.gaugeMeters).toBe(1.435);
     expect(BETA_RAIL_CORRIDOR_PROVENANCE.designConstants.tieSpacingMeters).toBe(0.65);
     expect(BETA_RAIL_CORRIDOR_PROVENANCE.designConstants.tieLengthMeters).toBe(2.5);
+    expect(BETA_RAIL_CORRIDOR_PROVENANCE.designConstants.railFootWidthMeters).toBe(0.14);
+    expect(BETA_RAIL_CORRIDOR_PROVENANCE.designConstants.railWebWidthMeters).toBe(0.038);
+    expect(BETA_RAIL_CORRIDOR_PROVENANCE.designConstants.railHeadHeightMeters).toBe(0.068);
     expect(BETA_RAIL_CORRIDOR_PROVENANCE.designConstants.rationale).toContain("design constants");
   });
 
@@ -162,6 +168,12 @@ describe("Beta rail corridor geometry model", () => {
     expect(BETA_RAIL_GAUGE_METERS).toBe(1.435);
     expect(diagnostics.gaugeMeters + BETA_RAIL_HEAD_WIDTH_METERS).toBeCloseTo(1.505, 6);
     expect(BETA_RAIL_HEAD_WIDTH_METERS).toBeCloseTo(0.07, 6);
+    expect(BETA_RAIL_FOOT_WIDTH_METERS).toBeCloseTo(0.14, 6);
+    expect(BETA_RAIL_WEB_WIDTH_METERS).toBeCloseTo(0.038, 6);
+    expect(BETA_RAIL_HEAD_HEIGHT_METERS).toBeCloseTo(0.068, 6);
+    expect(diagnostics.railFootWidthMeters).toBeCloseTo(0.14, 6);
+    expect(diagnostics.railWebWidthMeters).toBeCloseTo(0.038, 6);
+    expect(diagnostics.railHeadHeightMeters).toBeCloseTo(0.068, 6);
     expect(diagnostics.tieSpacingMeters).toBeCloseTo(0.65, 2);
     expect(Math.abs(diagnostics.tieSpacingMeters - 0.65)).toBeLessThanOrEqual(0.05);
     expect(diagnostics.tieLengthMeters).toBe(2.5);
@@ -188,14 +200,15 @@ describe("Beta rail corridor geometry model", () => {
     expect(bridgeStation.formationY).toBeCloseTo(bridgeStation.terrainY, 1);
   });
 
-  it("lifts ballast off coplanar terrain and embeds wing-wall bottoms rather than floating them", () => {
+  it("keeps ballast on a fixed rail formation while burying or skirting terrain contact", () => {
     const layout = createBetaBridgeLayout(terrain);
     const model = createBetaRailCorridorModel(layout, terrain);
     const { diagnostics, geometry } = createBetaRailCorridorGeometry(model, layout, terrain);
-    expect(diagnostics.ballastOuterLiftAtStations.min).toBeGreaterThan(0.02);
-    expect(diagnostics.ballastOuterLiftAtStations.max).toBeLessThan(0.09);
-    expect(Math.abs(diagnostics.ballastOuterLiftAtMidpoints.min)).toBeLessThan(0.45);
-    expect(Math.abs(diagnostics.ballastOuterLiftAtMidpoints.max)).toBeLessThan(0.45);
+    expect(diagnostics.ballastOuterLiftAtStations.min).toBeLessThan(0);
+    expect(diagnostics.ballastOuterLiftAtStations.min).toBeGreaterThan(-1.8);
+    expect(diagnostics.ballastOuterLiftAtStations.max).toBeLessThan(0.35);
+    expect(diagnostics.ballastOuterLiftAtMidpoints.min).toBeGreaterThan(-1.6);
+    expect(diagnostics.ballastOuterLiftAtMidpoints.max).toBeLessThan(0.35);
     expect(diagnostics.wingwallBottomRelativeToTerrain.max).toBeLessThanOrEqual(0);
     expect(diagnostics.wingwallBottomRelativeToTerrain.min).toBeGreaterThanOrEqual(-0.25);
     geometry.dispose();
@@ -234,10 +247,12 @@ describe("Beta rail corridor rendering and gameplay isolation", () => {
     expect(corridorMesh.userData.tieCount).toBe(238);
 
     const color = corridorMesh.geometry.getAttribute("color");
-    expect(colorPresent(color, 0x41484e)).toBe(true);
-    expect(colorPresent(color, 0x70777b)).toBe(true);
+    expect(colorPresent(color, 0x47443f)).toBe(true);
+    expect(colorPresent(color, 0x777b74)).toBe(true);
     expect(colorPresent(color, 0x46362c)).toBe(true);
     expect(colorPresent(color, 0x73776d)).toBe(true);
+    expect(colorPresent(color, 0xa8a397)).toBe(true);
+    expect(colorPresent(color, 0x989389)).toBe(true);
     expect(colorPresent(color, 0x607987)).toBe(true);
     expect(colorPresent(color, 0x906255)).toBe(true);
     expect(colorPresent(color, 0xa79261)).toBe(true);

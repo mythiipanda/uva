@@ -10,7 +10,7 @@ import {
   BETA_RAIL_CORRIDOR_PROVENANCE,
   projectBetaRailEvidencePoint,
 } from "../beta-rail-corridor-evidence";
-import { pushOrientedBox } from "./classical";
+import { pushOrientedBox, pushOrientedVerticalPanel } from "./classical";
 import { BETA_BRIDGE_ABUTMENT_WIDTH, betaBridgeLocalToWorld, type BetaBridgeLayout } from "./beta-bridge-layout";
 
 export const BETA_RAIL_GAUGE_METERS = BETA_RAIL_CORRIDOR_PROVENANCE.measuredConstants.gaugeMeters;
@@ -20,23 +20,27 @@ export const BETA_RAIL_TIE_WIDTH_METERS = BETA_RAIL_CORRIDOR_PROVENANCE.designCo
 export const BETA_RAIL_TIE_THICKNESS_METERS = BETA_RAIL_CORRIDOR_PROVENANCE.designConstants.tieThicknessMeters;
 export const BETA_RAIL_HEAD_WIDTH_METERS = BETA_RAIL_CORRIDOR_PROVENANCE.designConstants.railHeadWidthMeters;
 export const BETA_RAIL_HEIGHT_METERS = BETA_RAIL_CORRIDOR_PROVENANCE.designConstants.railHeightMeters;
+export const BETA_RAIL_FOOT_WIDTH_METERS = BETA_RAIL_CORRIDOR_PROVENANCE.designConstants.railFootWidthMeters;
+export const BETA_RAIL_FOOT_HEIGHT_METERS = BETA_RAIL_CORRIDOR_PROVENANCE.designConstants.railFootHeightMeters;
+export const BETA_RAIL_WEB_WIDTH_METERS = BETA_RAIL_CORRIDOR_PROVENANCE.designConstants.railWebWidthMeters;
+export const BETA_RAIL_HEAD_HEIGHT_METERS = BETA_RAIL_CORRIDOR_PROVENANCE.designConstants.railHeadHeightMeters;
 
 const CENTERLINE_TARGET_STATION_SPACING = 1.55;
 const BALLAST_TOP_WIDTH = BETA_RAIL_CORRIDOR_PROVENANCE.designConstants.ballastTopWidthMeters;
 const BALLAST_SHOULDER_WIDTH = BETA_RAIL_CORRIDOR_PROVENANCE.designConstants.ballastShoulderWidthMeters;
 const BALLAST_TOP_LIFT = 0.1;
-const BALLAST_OUTER_LIFT = 0.055;
 const BALLAST_SKIRT_DEPTH = 0.7;
 const RAIL_SEAT_LIFT = 0.16;
 const WALL_THICKNESS = 0.32;
 const WINGWALL_BOTTOM_EMBED = 0.18;
 
-const RAIL_HEX = 0x41484e;
-const RAIL_HEAD_HEX = 0x70777b;
+const RAIL_HEX = 0x47443f;
+const RAIL_HEAD_HEX = 0x777b74;
 const TIE_HEX = 0x46362c;
 const BALLAST_HEX = 0x73776d;
 const BALLAST_SHOULDER_HEX = 0x62675e;
 const WALL_SEAM_HEX = 0x76736a;
+const ABUTMENT_FORMWORK_HEXES = [0xa8a397, 0x989389] as const;
 const STATIC_PAINT_STRATA = [
   { gapBelowUnderside: 0.12, height: 0.052, hex: 0x607987 },
   { gapBelowUnderside: 0.215, height: 0.043, hex: 0x906255 },
@@ -115,6 +119,9 @@ export interface BetaRailCorridorDiagnostics {
   readonly tieLengthMeters: number;
   readonly gaugeMeters: number;
   readonly railHeadWidthMeters: number;
+  readonly railFootWidthMeters: number;
+  readonly railWebWidthMeters: number;
+  readonly railHeadHeightMeters: number;
   readonly railContinuousStationCount: number;
   readonly corridorLengthMeters: number;
   readonly ballastOuterLiftAtStations: { readonly min: number; readonly max: number };
@@ -395,19 +402,19 @@ function createBallastCrossSections(model: BetaRailCorridorModel, terrain?: Terr
     const groundLeft = sampleGround(terrain, outerLeft[0], outerLeft[2], station.terrainY);
     const groundRight = sampleGround(terrain, outerRight[0], outerRight[2], station.terrainY);
     const topY = station.formationY + BALLAST_TOP_LIFT;
-    const outerYLeft = groundLeft + BALLAST_OUTER_LIFT;
-    const outerYRight = groundRight + BALLAST_OUTER_LIFT;
-    const shoulderYLeft = topY - (topY - outerYLeft) * 0.42;
-    const shoulderYRight = topY - (topY - outerYRight) * 0.42;
-    const ys = [outerYLeft, shoulderYLeft, topY, topY, shoulderYRight, outerYRight];
+
+    // The rail formation is an engineered surface, not a drape over the cutting
+    // slopes. Keep the shoulders in a shallow fixed section relative to the
+    // formation; where the cutting terrain rises they are honestly buried,
+    // and where it falls away the vertical skirts below provide the contact.
+    // This avoids the former terrain-following shoulder reading as a broad,
+    // featureless concrete-colored hillside at pedestrian eye level.
+    const outerY = station.formationY - 0.24;
+    const shoulderY = topY - (topY - outerY) * 0.42;
+    const ys = [outerY, shoulderY, topY, topY, shoulderY, outerY];
     return {
       station,
-      positions: BALLAST_OFFSETS.map((offset, index) => {
-        const position = offsetPoint(station, offset, ys[index]!);
-        const ground = sampleGround(terrain, position[0], position[2], station.terrainY);
-        const minimumLift = index === 0 || index === BALLAST_OFFSETS.length - 1 ? BALLAST_OUTER_LIFT : index === 1 || index === 4 ? 0.04 : 0.024;
-        return [position[0], Math.max(position[1], ground + minimumLift), position[2]] as P3;
-      }),
+      positions: BALLAST_OFFSETS.map((offset, index) => offsetPoint(station, offset, ys[index]!)),
       groundAtOuter: [groundLeft, groundRight],
     };
   });
@@ -502,48 +509,88 @@ function railPoint(station: BetaRailCorridorStation, lateralOffset: number, y: n
   return [station.x + station.nx * lateralOffset, y, station.z + station.nz * lateralOffset];
 }
 
-function pushRail(sink: GeometrySink, model: BetaRailCorridorModel, side: -1 | 1): void {
-  const centerOffset = side * (BETA_RAIL_GAUGE_METERS / 2 + BETA_RAIL_HEAD_WIDTH_METERS / 2);
-  const innerOffset = centerOffset - side * (BETA_RAIL_HEAD_WIDTH_METERS / 2);
-  const outerOffset = centerOffset + side * (BETA_RAIL_HEAD_WIDTH_METERS / 2);
+function pushRailLayer(
+  sink: GeometrySink,
+  model: BetaRailCorridorModel,
+  centerOffset: number,
+  width: number,
+  bottomLift: number,
+  topLift: number,
+  topHex: number,
+  sideHex: number,
+  emitTop = true,
+): void {
+  const lowOffset = centerOffset - width / 2;
+  const highOffset = centerOffset + width / 2;
   const stations = model.stations;
   for (let index = 0; index < stations.length - 1; index += 1) {
     const a = stations[index]!;
     const b = stations[index + 1]!;
-    const aBottom = a.formationY + RAIL_SEAT_LIFT;
-    const bBottom = b.formationY + RAIL_SEAT_LIFT;
-    const aTop = aBottom + BETA_RAIL_HEIGHT_METERS;
-    const bTop = bBottom + BETA_RAIL_HEIGHT_METERS;
-    const inner0 = railPoint(a, innerOffset, aTop);
-    const inner1 = railPoint(b, innerOffset, bTop);
-    const outer0 = railPoint(a, outerOffset, aTop);
-    const outer1 = railPoint(b, outerOffset, bTop);
-    pushQuadHex(sink, inner0, inner1, outer1, outer0, [0, 1, 0], RAIL_HEAD_HEX);
+    const aBottom = a.formationY + bottomLift;
+    const bBottom = b.formationY + bottomLift;
+    const aTop = a.formationY + topLift;
+    const bTop = b.formationY + topLift;
+    const lowTop0 = railPoint(a, lowOffset, aTop);
+    const lowTop1 = railPoint(b, lowOffset, bTop);
+    const highTop0 = railPoint(a, highOffset, aTop);
+    const highTop1 = railPoint(b, highOffset, bTop);
+    if (emitTop) pushQuadHex(sink, lowTop0, lowTop1, highTop1, highTop0, [0, 1, 0], topHex);
 
-    const innerBottom0 = railPoint(a, innerOffset, aBottom);
-    const innerBottom1 = railPoint(b, innerOffset, bBottom);
-    const outerBottom0 = railPoint(a, outerOffset, aBottom);
-    const outerBottom1 = railPoint(b, outerOffset, bBottom);
+    const lowBottom0 = railPoint(a, lowOffset, aBottom);
+    const lowBottom1 = railPoint(b, lowOffset, bBottom);
+    const highBottom0 = railPoint(a, highOffset, aBottom);
+    const highBottom1 = railPoint(b, highOffset, bBottom);
     const nx = (a.nx + b.nx) / 2;
     const nz = (a.nz + b.nz) / 2;
-    pushQuadHex(sink, outerBottom0, outerBottom1, outer1, outer0, [nx * side, 0, nz * side], RAIL_HEX);
-    pushQuadHex(sink, innerBottom0, innerBottom1, inner1, inner0, [-nx * side, 0, -nz * side], RAIL_HEX);
+    pushQuadHex(sink, highBottom0, highBottom1, highTop1, highTop0, [nx, 0, nz], sideHex);
+    pushQuadHex(sink, lowBottom0, lowBottom1, lowTop1, lowTop0, [-nx, 0, -nz], sideHex);
   }
+}
 
-  for (const end of [0, stations.length - 1] as const) {
-    const station = stations[end]!;
-    const bottom = station.formationY + RAIL_SEAT_LIFT;
-    const top = bottom + BETA_RAIL_HEIGHT_METERS;
+function pushRailEndCap(
+  sink: GeometrySink,
+  station: BetaRailCorridorStation,
+  centerOffset: number,
+  width: number,
+  bottomY: number,
+  topY: number,
+  normalSign: -1 | 1,
+): void {
+  pushQuadHex(
+    sink,
+    railPoint(station, centerOffset - width / 2, bottomY),
+    railPoint(station, centerOffset + width / 2, bottomY),
+    railPoint(station, centerOffset + width / 2, topY),
+    railPoint(station, centerOffset - width / 2, topY),
+    [station.tx * normalSign, 0, station.tz * normalSign],
+    RAIL_HEX,
+  );
+}
+
+function pushRail(sink: GeometrySink, model: BetaRailCorridorModel, side: -1 | 1): void {
+  const centerOffset = side * (BETA_RAIL_GAUGE_METERS / 2 + BETA_RAIL_HEAD_WIDTH_METERS / 2);
+  const railBottomLift = RAIL_SEAT_LIFT;
+  const footTopLift = railBottomLift + BETA_RAIL_FOOT_HEIGHT_METERS;
+  const railTopLift = railBottomLift + BETA_RAIL_HEIGHT_METERS;
+  const headBottomLift = railTopLift - BETA_RAIL_HEAD_HEIGHT_METERS;
+
+  // A rectangular bar was enough for distant continuity, but at walking range
+  // it read as a blue steel beam. The foot/web/head layering uses explicitly
+  // declared design constants while preserving the measured OSM gauge.
+  pushRailLayer(sink, model, centerOffset, BETA_RAIL_FOOT_WIDTH_METERS, railBottomLift, footTopLift, RAIL_HEX, RAIL_HEX);
+  pushRailLayer(sink, model, centerOffset, BETA_RAIL_WEB_WIDTH_METERS, footTopLift, headBottomLift, RAIL_HEX, RAIL_HEX, false);
+  pushRailLayer(sink, model, centerOffset, BETA_RAIL_HEAD_WIDTH_METERS, headBottomLift, railTopLift, RAIL_HEAD_HEX, RAIL_HEX);
+
+  for (const end of [0, model.stations.length - 1] as const) {
+    const station = model.stations[end]!;
     const normalSign = end === 0 ? -1 : 1;
-    pushQuadHex(
-      sink,
-      railPoint(station, innerOffset, bottom),
-      railPoint(station, outerOffset, bottom),
-      railPoint(station, outerOffset, top),
-      railPoint(station, innerOffset, top),
-      [station.tx * normalSign, 0, station.tz * normalSign],
-      RAIL_HEX,
-    );
+    const bottom = station.formationY + railBottomLift;
+    const footTop = station.formationY + footTopLift;
+    const headBottom = station.formationY + headBottomLift;
+    const top = station.formationY + railTopLift;
+    pushRailEndCap(sink, station, centerOffset, BETA_RAIL_FOOT_WIDTH_METERS, bottom, footTop, normalSign);
+    pushRailEndCap(sink, station, centerOffset, BETA_RAIL_WEB_WIDTH_METERS, footTop, headBottom, normalSign);
+    pushRailEndCap(sink, station, centerOffset, BETA_RAIL_HEAD_WIDTH_METERS, headBottom, top, normalSign);
   }
 }
 
@@ -580,7 +627,16 @@ function pushWingWall(
   const endHeightAboveTerrain = 0.58;
   const segmentCount = Math.max(2, Math.ceil(length / 1.1));
   const halfThickness = WALL_THICKNESS / 2;
-  const stations: { left: P3; right: P3; leftBottom: P3; rightBottom: P3; topY: number }[] = [];
+  const stations: {
+    readonly centerX: number;
+    readonly centerZ: number;
+    readonly bottomY: number;
+    readonly left: P3;
+    readonly right: P3;
+    readonly leftBottom: P3;
+    readonly rightBottom: P3;
+    readonly topY: number;
+  }[] = [];
 
   for (let index = 0; index <= segmentCount; index += 1) {
     const t = index / segmentCount;
@@ -598,6 +654,9 @@ function pushWingWall(
     );
     trackWallBottom(tracker, bottomY, lowestTerrain);
     stations.push({
+      centerX: x,
+      centerZ: z,
+      bottomY,
       left: [x + nx * halfThickness, topY, z + nz * halfThickness],
       right: [x - nx * halfThickness, topY, z - nz * halfThickness],
       leftBottom: [x + nx * halfThickness, bottomY, z + nz * halfThickness],
@@ -612,6 +671,33 @@ function pushWingWall(
     pushQuadHex(sink, a.leftBottom, b.leftBottom, b.left, a.left, [nx, 0, nz], CONCRETE);
     pushQuadHex(sink, a.rightBottom, b.rightBottom, b.right, a.right, [-nx, 0, -nz], CONCRETE);
     pushQuadHex(sink, a.left, b.left, b.right, a.right, [0, 1, 0], STONE);
+  }
+
+  // Construction joints make the short retaining-wall returns read as built
+  // concrete at walking range instead of a single untextured terrain-like
+  // triangular plane. Their spacing derives from the wall segmentation above
+  // and is design inference, not a measured Beta Bridge joint survey.
+  const seamHalfWidth = 0.022;
+  for (let index = 1; index < stations.length - 1; index += 1) {
+    const station = stations[index]!;
+    if (station.topY - station.bottomY < 0.42) continue;
+    for (const side of [-1, 1] as const) {
+      const surfaceX = station.centerX + nx * halfThickness * side + nx * 0.006 * side;
+      const surfaceZ = station.centerZ + nz * halfThickness * side + nz * 0.006 * side;
+      const ax = surfaceX - tx * seamHalfWidth;
+      const az = surfaceZ - tz * seamHalfWidth;
+      const bx = surfaceX + tx * seamHalfWidth;
+      const bz = surfaceZ + tz * seamHalfWidth;
+      pushQuadHex(
+        sink,
+        [ax, station.bottomY + 0.04, az],
+        [bx, station.bottomY + 0.04, bz],
+        [bx, station.topY - 0.035, bz],
+        [ax, station.topY - 0.035, az],
+        [nx * side, 0, nz * side],
+        WALL_SEAM_HEX,
+      );
+    }
   }
   for (const endIndex of [0, stations.length - 1] as const) {
     const station = stations[endIndex]!;
@@ -628,6 +714,54 @@ function pushWingWall(
   }
 }
 
+function pushAbutmentExteriorTreatments(sink: GeometrySink, layout: BetaBridgeLayout): void {
+  const faceHalfV = (layout.width - 0.9) / 2;
+  const faceWidth = BETA_BRIDGE_ABUTMENT_WIDTH - 0.08;
+  for (const abutment of layout.abutments) {
+    const bottomY = abutment.bottomY + 0.16;
+    const topY = layout.deckUndersideY - 0.045;
+    const plinthTopY = bottomY + 0.74;
+    for (const sideSign of [-1, 1] as const) {
+      const faceV = sideSign * faceHalfV;
+      const outwardStripV = (offset: number) => faceV + sideSign * offset;
+
+      // The rail-side end faces of the abutment boxes are the surfaces a
+      // pedestrian actually sees from the cutting. Treat them as narrow
+      // formed-concrete end walls: proud base course, two vertical formwork
+      // bays, horizontal course joints, and one center vertical joint. All
+      // proportions are restrained design inference because the OSM evidence
+      // supplies only the bridge plan and rail centerline.
+      const [baseX, baseZ] = betaBridgeLocalToWorld(layout, abutment.centerU, outwardStripV(0.012));
+      pushOrientedVerticalPanel(sink, baseX, baseZ, layout.ux, layout.uz, faceWidth, bottomY, plinthTopY, STONE);
+
+      for (const bay of [0, 1] as const) {
+        const bayWidth = faceWidth / 2;
+        const centerU = abutment.centerU + (bay - 0.5) * bayWidth;
+        const [x, z] = betaBridgeLocalToWorld(layout, centerU, outwardStripV(0.015 + bay * 0.005));
+        pushOrientedVerticalPanel(
+          sink,
+          x,
+          z,
+          layout.ux,
+          layout.uz,
+          bayWidth - 0.04,
+          plinthTopY,
+          topY - 0.05,
+          ABUTMENT_FORMWORK_HEXES[bay]!,
+        );
+      }
+
+      for (const seam of [1, 2] as const) {
+        const y = plinthTopY + ((topY - plinthTopY) * seam) / 3;
+        const [x, z] = betaBridgeLocalToWorld(layout, abutment.centerU, outwardStripV(0.026));
+        pushOrientedVerticalPanel(sink, x, z, layout.ux, layout.uz, faceWidth - 0.04, y - 0.018, y + 0.018, WALL_SEAM_HEX);
+      }
+      const [jointX, jointZ] = betaBridgeLocalToWorld(layout, abutment.centerU, outwardStripV(0.027));
+      pushOrientedVerticalPanel(sink, jointX, jointZ, layout.ux, layout.uz, 0.038, plinthTopY - 0.02, topY - 0.06, WALL_SEAM_HEX);
+    }
+  }
+}
+
 function pushAbutmentTreatments(sink: GeometrySink, layout: BetaBridgeLayout): void {
   for (const abutment of layout.abutments) {
     const sign = abutment.sign;
@@ -636,11 +770,56 @@ function pushAbutmentTreatments(sink: GeometrySink, layout: BetaBridgeLayout): v
     const panelWidth = layout.width - 1.15;
     const bottomY = abutment.bottomY + 0.16;
     const topY = layout.deckUndersideY - 0.045;
-    const seamCount = 3;
+
+    // Retaining-abutment construction logic: a slightly proud bottom plinth
+    // plus a restrained formwork joint grid. The rail evidence does not survey
+    // these joints; they are small-scale design inference that keeps the tall
+    // wall legible without inventing ornament.
+    const plinthTopY = bottomY + 0.74;
+    const [plinthX, plinthZ] = betaBridgeLocalToWorld(layout, innerU - sign * 0.085, 0);
+    pushOrientedBox(
+      sink,
+      plinthX,
+      plinthZ,
+      layout.vx,
+      layout.vz,
+      panelWidth - 0.22,
+      0.15,
+      bottomY,
+      plinthTopY,
+      STONE,
+      false,
+    );
+
+    const bayCount = 6;
+    const bayWidth = panelWidth / bayCount;
+    for (let bay = 0; bay < bayCount; bay += 1) {
+      const centerV = -panelWidth / 2 + bayWidth * (bay + 0.5);
+      const panelOffset = 0.014 + (bay % 2) * 0.005;
+      const [x, z] = betaBridgeLocalToWorld(layout, panelU - sign * panelOffset, centerV);
+      pushOrientedVerticalPanel(
+        sink,
+        x,
+        z,
+        layout.vx,
+        layout.vz,
+        bayWidth - 0.045,
+        plinthTopY,
+        topY - 0.048,
+        ABUTMENT_FORMWORK_HEXES[bay % ABUTMENT_FORMWORK_HEXES.length]!,
+      );
+    }
+
+    const seamCount = 4;
     for (let seam = 1; seam <= seamCount; seam += 1) {
-      const y = bottomY + ((topY - bottomY) * seam) / (seamCount + 1);
-      const [x, z] = betaBridgeLocalToWorld(layout, panelU - sign * 0.006, 0);
-      pushOrientedBox(sink, x, z, layout.vx, layout.vz, panelWidth - 0.35, 0.018, y - 0.012, y + 0.012, WALL_SEAM_HEX, false);
+      const y = plinthTopY + ((topY - plinthTopY) * seam) / (seamCount + 1);
+      const [x, z] = betaBridgeLocalToWorld(layout, panelU - sign * 0.024, 0);
+      pushOrientedBox(sink, x, z, layout.vx, layout.vz, panelWidth - 0.35, 0.022, y - 0.017, y + 0.017, WALL_SEAM_HEX, false);
+    }
+    for (let joint = 1; joint < bayCount; joint += 1) {
+      const centerV = -panelWidth / 2 + bayWidth * joint;
+      const [x, z] = betaBridgeLocalToWorld(layout, panelU - sign * 0.026, centerV);
+      pushOrientedBox(sink, x, z, layout.vx, layout.vz, 0.042, 0.024, plinthTopY - 0.02, topY - 0.055, WALL_SEAM_HEX, false);
     }
 
     STATIC_PAINT_STRATA.forEach((layer, index) => {
@@ -665,6 +844,7 @@ export function createBetaRailCorridorGeometry(
   pushRail(sink, model, -1);
   pushRail(sink, model, 1);
   pushAbutmentTreatments(sink, layout);
+  pushAbutmentExteriorTreatments(sink, layout);
   const wallTracker: WallConformanceTracker = { values: [] };
   for (const abutmentSign of [-1, 1] as const) {
     for (const endSign of [-1, 1] as const) {
@@ -679,6 +859,9 @@ export function createBetaRailCorridorGeometry(
     tieLengthMeters: BETA_RAIL_TIE_LENGTH_METERS,
     gaugeMeters: BETA_RAIL_GAUGE_METERS,
     railHeadWidthMeters: BETA_RAIL_HEAD_WIDTH_METERS,
+    railFootWidthMeters: BETA_RAIL_FOOT_WIDTH_METERS,
+    railWebWidthMeters: BETA_RAIL_WEB_WIDTH_METERS,
+    railHeadHeightMeters: BETA_RAIL_HEAD_HEIGHT_METERS,
     railContinuousStationCount: model.stations.length,
     corridorLengthMeters: model.centerline.lengthMeters,
     ballastOuterLiftAtStations: ballastConformance.stations,

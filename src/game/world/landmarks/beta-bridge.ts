@@ -7,9 +7,10 @@ import { buildGeometry, colorRGB, createSink, mergeStaticGeometries, pushQuad, p
 import { pushPolygonCap, pushExtrudedWalls } from "../extrude";
 import { ensureCCW } from "../geo";
 import type { TerrainSampler } from "../terrain-sampler";
-import { pushOrientedBox, pushOrientedVerticalPanel, pushPrism } from "./classical";
+import { pushOrientedBox, pushPrism } from "./classical";
 import {
   BETA_BRIDGE_ABUTMENT_WIDTH,
+  BETA_BRIDGE_BEARING_PAD_HEIGHT,
   BETA_BRIDGE_OSM_WAY_ID,
   BETA_BRIDGE_PARAPET_THICKNESS,
   BETA_BRIDGE_ROAD_CENTER_OFFSET,
@@ -23,7 +24,21 @@ const ASPHALT_HEX = ROAD;
 const UNDERSIDE_HEX = ROOF_DARK;
 const ABUTMENT_HEX = STONE;
 const PARAPET_HEX = TRIM_WHITE;
+// The OSM way supplies plan dimensions only. These concrete/steel-section
+// proportions are restrained design inference for a short early-roadway
+// beam span; they are deliberately not represented as field measurements.
+const SOFFIT_HEX = 0xaaa99f;
+const BEAM_CONCRETE_HEX = 0x989a91;
+const EDGE_BEAM_HEX = 0xa29e92;
+const DIAPHRAGM_HEX = 0x92958d;
+const BEARING_PAD_HEX = 0x4a4d4b;
+const CURB_HEX = 0xb2ac9e;
 const ROAD_WIDTH = 6.0;
+const DECK_SLAB_THICKNESS = 0.42;
+const LONGITUDINAL_BEAM_WIDTH = 0.46;
+const EDGE_BEAM_WIDTH = 0.56;
+const CURB_WIDTH = 0.14;
+const CURB_HEIGHT = 0.13;
 const PAINT_PANELS_PER_SIDE = 4;
 const PAINT_LAYER_OFFSET = 0.014;
 const PYLON_HEIGHT_ABOVE_DECK = 1.52;
@@ -86,6 +101,45 @@ function pushSoffit(sink: Sink, outline: readonly Vec2[], y: number, hex: number
     const d = ring[i + 1]!;
     pushTri(sink, a[0], y, a[1], c[0], y, c[1], d[0], y, d[1], 0, -1, 0, r, g, b);
   }
+}
+
+function localRectRing(centerU: number, centerV: number, widthU: number, widthV: number): Vec2[] {
+  const hu = widthU / 2;
+  const hv = widthV / 2;
+  return [
+    [centerU - hu, centerV - hv],
+    [centerU + hu, centerV - hv],
+    [centerU + hu, centerV + hv],
+    [centerU - hu, centerV + hv],
+  ];
+}
+
+function pushLocalBoxSolid(
+  sink: Sink,
+  centerU: number,
+  centerV: number,
+  widthU: number,
+  widthV: number,
+  y0: number,
+  y1: number,
+  hex: number,
+  underside = false,
+): void {
+  const ring = localRectRing(centerU, centerV, widthU, widthV);
+  pushExtrudedWalls(sink, ring, y0, y1, hex);
+  pushPolygonCap(sink, ring, undefined, y1, hex);
+  if (underside) pushSoffit(sink, ring, y0, hex);
+}
+
+function longitudinalBeamCenters(layout: BetaBridgeLayout): readonly number[] {
+  // Keep the outer beam lines inside the slightly inset abutment stems so the
+  // bearing pads are actually supported rather than cantilevering off the
+  // visual/collision abutment volume. The resulting 0.73 m deck-edge inset is
+  // plausible for a fascia beam and remains an explicit design inference.
+  const abutmentHalfWidth = (layout.width - 0.9) / 2;
+  const edgeV = abutmentHalfWidth - EDGE_BEAM_WIDTH / 2;
+  const midV = edgeV * 0.54;
+  return [-edgeV, -midV, 0, midV, edgeV];
 }
 
 function pushHorizontalRect(
@@ -308,11 +362,23 @@ export function buildBetaBridgeLandmark(
   bridge.userData.widthMeters = layout.width;
   bridge.userData.deckTopY = layout.deckTopY;
   bridge.userData.underpassClearanceReferenceY = layout.deckUndersideY;
+  bridge.userData.structureEvidence = "OSM plan footprint measured; slab, beam, diaphragm, bearing, and curb proportions are design inference";
+  bridge.userData.longitudinalBeamCount = longitudinalBeamCenters(layout).length;
+  bridge.userData.bearingPadCount = longitudinalBeamCenters(layout).length * layout.abutments.length;
 
   const solid = createSink();
-  pushExtrudedWalls(solid, layout.localFootprint, layout.deckUndersideY, layout.deckTopY, SIDEWALK_HEX);
+  const slabBottomY = layout.deckTopY - DECK_SLAB_THICKNESS;
+  const beamBottomY = layout.deckUndersideY;
+  const beamTopY = slabBottomY;
+  const bearingBottomY = beamBottomY - BETA_BRIDGE_BEARING_PAD_HEIGHT;
+
+  // Measured plan footprint with an explicitly inferred thin structural slab.
+  // The old continuous low soffit read as one black lid; here the slab soffit
+  // is recessed above a legible beam/diaphragm system while the collision and
+  // layout contract still use the measured overall deck thickness.
+  pushExtrudedWalls(solid, layout.localFootprint, slabBottomY, layout.deckTopY, SIDEWALK_HEX);
   pushPolygonCap(solid, layout.localFootprint, undefined, layout.deckTopY, SIDEWALK_HEX);
-  pushSoffit(solid, layout.localFootprint, layout.deckUndersideY, UNDERSIDE_HEX);
+  pushSoffit(solid, layout.localFootprint, slabBottomY, SOFFIT_HEX);
 
   pushOrientedBox(
     solid,
@@ -326,6 +392,81 @@ export function buildBetaBridgeLandmark(
     layout.deckTopY + 0.04,
     ASPHALT_HEX,
   );
+
+  const roadwayMin = BETA_BRIDGE_ROAD_CENTER_OFFSET - ROAD_WIDTH / 2;
+  const roadwayMax = BETA_BRIDGE_ROAD_CENTER_OFFSET + ROAD_WIDTH / 2;
+  for (const side of [-1, 1] as const) {
+    const curbCenterV = side < 0 ? roadwayMin - CURB_WIDTH / 2 : roadwayMax + CURB_WIDTH / 2;
+    pushLocalBoxSolid(
+      solid,
+      0,
+      curbCenterV,
+      layout.length - 0.28,
+      CURB_WIDTH,
+      layout.deckTopY + 0.034,
+      layout.deckTopY + 0.034 + CURB_HEIGHT,
+      CURB_HEX,
+    );
+  }
+
+  const beamCenters = longitudinalBeamCenters(layout);
+  const beamLength = layout.length - BETA_BRIDGE_ABUTMENT_WIDTH - 0.28;
+  beamCenters.forEach((centerV, index) => {
+    const edgeBeam = index === 0 || index === beamCenters.length - 1;
+    pushLocalBoxSolid(
+      solid,
+      0,
+      centerV,
+      beamLength,
+      edgeBeam ? EDGE_BEAM_WIDTH : LONGITUDINAL_BEAM_WIDTH,
+      beamBottomY,
+      beamTopY,
+      edgeBeam ? EDGE_BEAM_HEX : BEAM_CONCRETE_HEX,
+      true,
+    );
+  });
+
+  for (const end of [-1, 1] as const) {
+    pushLocalBoxSolid(
+      solid,
+      end * (layout.halfLength - BETA_BRIDGE_ABUTMENT_WIDTH - 0.24),
+      0,
+      0.42,
+      layout.width - 0.82,
+      beamBottomY + 0.02,
+      beamTopY,
+      DIAPHRAGM_HEX,
+      true,
+    );
+  }
+  for (const centerU of [-4.15, 0, 4.15]) {
+    pushLocalBoxSolid(
+      solid,
+      centerU,
+      0,
+      0.3,
+      layout.width - 1.05,
+      beamBottomY + 0.04,
+      beamTopY,
+      DIAPHRAGM_HEX,
+      true,
+    );
+  }
+
+  for (const abutment of layout.abutments) {
+    for (const centerV of beamCenters) {
+      pushLocalBoxSolid(
+        solid,
+        abutment.centerU,
+        centerV,
+        0.68,
+        0.62,
+        bearingBottomY,
+        beamBottomY + 0.025,
+        BEARING_PAD_HEX,
+      );
+    }
+  }
 
   const bays = paintBayLayout(layout);
   for (const side of [-1, 1] as const) {
@@ -380,17 +521,6 @@ export function buildBetaBridgeLandmark(
         false,
       );
     }
-    pushOrientedVerticalPanel(
-      solid,
-      0,
-      side * (layout.halfWidth + 0.026),
-      1,
-      0,
-      layout.length - 3.2,
-      layout.deckUndersideY + 0.02,
-      layout.deckUndersideY + 0.24,
-      UNDERSIDE_HEX,
-    );
   }
 
   for (const end of [-1, 1] as const) {
@@ -408,8 +538,6 @@ export function buildBetaBridgeLandmark(
     );
 
     const jointU = end * (layout.halfLength - 0.72);
-    const roadwayMin = BETA_BRIDGE_ROAD_CENTER_OFFSET - ROAD_WIDTH / 2;
-    const roadwayMax = BETA_BRIDGE_ROAD_CENTER_OFFSET + ROAD_WIDTH / 2;
     pushHorizontalRect(solid, jointU, BETA_BRIDGE_ROAD_CENTER_OFFSET, 0.07, ROAD_WIDTH - 0.24, layout.deckTopY + 0.046, UNDERSIDE_HEX);
     const lowerWidth = roadwayMin + layout.halfWidth;
     const upperWidth = layout.halfWidth - roadwayMax;
@@ -422,17 +550,25 @@ export function buildBetaBridgeLandmark(
   }
 
   for (const abutment of layout.abutments) {
-    pushOrientedBox(
+    pushLocalBoxSolid(
       solid,
       abutment.centerU,
-      0,
-      1,
       0,
       BETA_BRIDGE_ABUTMENT_WIDTH,
       layout.width - 0.9,
       abutment.bottomY,
-      layout.deckUndersideY + 0.04,
+      bearingBottomY,
       ABUTMENT_HEX,
+    );
+    pushLocalBoxSolid(
+      solid,
+      abutment.centerU - abutment.sign * 0.08,
+      0,
+      BETA_BRIDGE_ABUTMENT_WIDTH + 0.22,
+      layout.width - 0.68,
+      bearingBottomY - 0.08,
+      bearingBottomY + 0.015,
+      STONE,
     );
   }
 
