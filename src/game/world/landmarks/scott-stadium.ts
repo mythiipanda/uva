@@ -710,24 +710,16 @@ function addPergola(solid: GeometrySink): void {
 }
 
 function addVideoBoardSupportFrame(solid: GeometrySink): void {
+  // Evidence redesign: the official videoboard photo shows the screen carried
+  // by two brick pylon towers, not inclined concrete/steel stick clutter. The
+  // previous inclined columns and ties read as scattered floating debris at
+  // walking scale. Tower width/positions are inferred from the photo massing.
   for (const side of [-1, 1]) {
-    pushPlanBox(solid, FRAME, side * 18.7, 102.8, 3.8, 4.7, 5.9, 6.42, CONCRETE);
-    const baseU = side * 18.75;
-    const topU = side * 14.25;
-    const pointAt = (t: number): { u: number; y: number } => ({
-      u: lerp(baseU, topU, t),
-      y: lerp(6.28, 12.95, t),
-    });
-    for (const v of [101.55, 104.05]) {
-      pushBeamBetween(solid, planVec3(FRAME, baseU, v, 6.28), planVec3(FRAME, topU, v, 12.95), 0.76, CONCRETE);
-    }
-    // The thin diagonal cross-bracing lattice was dropped: at walking scale it
-    // read as scattered debris-like members rather than structure. The two
-    // inclined concrete columns and horizontal ties carry the visual support.
-    for (const t of [0.22, 0.55, 0.88]) {
-      const point = pointAt(t);
-      pushBeamBetween(solid, planVec3(FRAME, point.u, 101.55, point.y), planVec3(FRAME, point.u, 104.05, point.y), 0.34, STEEL);
-    }
+    const towerU = side * 13.6;
+    pushPlanBox(solid, FRAME, towerU, 102.8, 4.6, 4.9, 5.9, 6.42, CONCRETE);
+    pushPlanBox(solid, FRAME, towerU, 102.8, 4.1, 4.4, 6.42, 12.95, BRICK);
+    pushPlanBox(solid, FRAME, towerU, 102.8, 4.5, 4.8, 12.95, 13.5, TRIM_WHITE);
+    pushPlanBox(solid, FRAME, towerU, 100.45, 2.6, 0.24, 7.4, 9.1, TRIM_WHITE);
   }
 
   for (const side of [-1, 1]) {
@@ -975,7 +967,7 @@ export function buildScottStadiumLandmark(
     northHillAccessEntrances: HILL_ACCESS.gateCenters.length,
     brickyardPaverGrid: true,
     palePergolaColumns: true,
-    inclinedVideoBoardSupports: 2,
+    brickVideoBoardPylons: 2,
     centralBrickUndercroft: true,
     openVideoBoardRoofTruss: true,
     rearVideoBoardDiagonalBraces: VIDEOBOARD_REAR_FRAME.braceRows.length * 2,

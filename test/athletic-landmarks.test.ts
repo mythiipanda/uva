@@ -329,7 +329,7 @@ describe("athletic landmark reconstruction", () => {
       northHillAccessEntrances: 5,
       brickyardPaverGrid: true,
       palePergolaColumns: true,
-      inclinedVideoBoardSupports: 2,
+      brickVideoBoardPylons: 2,
       centralBrickUndercroft: true,
       openVideoBoardRoofTruss: true,
       rearVideoBoardDiagonalBraces: 6,
@@ -378,7 +378,7 @@ describe("athletic landmark reconstruction", () => {
     expect(gateOpeningTriangles).toBe(0);
     expect(closedRailTriangles).toBeGreaterThan(0);
 
-    const supportTriangles = coloredTriangleCount(stadium, CONCRETE, (x, y, z) => {
+    const supportTriangles = coloredTriangleCount(stadium, BRICK, (x, y, z) => {
       const { u, v } = scottFrameUv(x, z);
       return v > 99.5 && v < 106.5 && Math.abs(u) > 10 && Math.abs(u) < 23 && y > 6.1 && y < 11.3;
     });
@@ -394,7 +394,8 @@ describe("athletic landmark reconstruction", () => {
       const { u, v } = scottFrameUv(x, z);
       return v > 105.35 && v < 106.2 && Math.abs(u) < 4.4 && y > 6.0 && y < 9.0;
     });
-    expect(supportTriangles).toBeGreaterThan(20);
+    // Two brick pylons: each cuboid contributes 8 vertical-face triangles in the y-band.
+    expect(supportTriangles).toBeGreaterThan(10);
     expect(undercroftBrickTriangles).toBeGreaterThan(20);
     expect(undercroftOpeningTriangles).toBeGreaterThan(5);
     expect(northRevealTriangles).toBeGreaterThanOrEqual(8);
