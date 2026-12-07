@@ -309,6 +309,66 @@ function pushGableTriangle(solid: Sink, edge: FacadeFrame, baseY: number, peakY:
   else pushTri(solid, left[0], left[1], left[2], right[0], right[1], right[2], apex[0], apex[1], apex[2], edge.nx, 0, edge.nz, r, g, b);
 }
 
+// Rake (bargeboard) trim along the sloped gable edges. Evidence label: inferred —
+// UVA Housing & Residence Life exterior photographs corroborate light eave/gable
+// trim qualitatively, but exact board width/projection is not measured.
+function pushSlopeBoard(
+  solid: Sink,
+  edge: FacadeFrame,
+  start: readonly [number, number, number],
+  end: readonly [number, number, number],
+  width: number,
+  hex: number,
+): void {
+  const dx = end[0] - start[0];
+  const dy = end[1] - start[1];
+  const dz = end[2] - start[2];
+  const length = Math.hypot(dx, dy, dz);
+  if (length < 0.5) return;
+  const ux = dx / length;
+  const uy = dy / length;
+  const uz = dz / length;
+  // In-plane perpendicular within the vertical gable plane:
+  // cross((nx,0,nz),(ux,uy,uz)) = (0*uz - nz*uy, nz*ux - nx*uz, nx*uy - 0*ux)
+  let px = -edge.nz * uy;
+  let py = edge.nz * ux - edge.nx * uz;
+  let pz = edge.nx * uy;
+  const plen = Math.hypot(px, py, pz) || 1;
+  px = (px / plen) * width / 2;
+  py = (py / plen) * width / 2;
+  pz = (pz / plen) * width / 2;
+  const [r, g, b] = colorRGB(hex);
+  const ax = start[0] - px;
+  const ay = start[1] - py;
+  const az = start[2] - pz;
+  const bx = start[0] + px;
+  const by = start[1] + py;
+  const bz = start[2] + pz;
+  const cx = end[0] + px;
+  const cy = end[1] + py;
+  const cz = end[2] + pz;
+  const ex = end[0] - px;
+  const ey = end[1] - py;
+  const ez = end[2] - pz;
+  const cross = normal3([ax, ay, az], [bx, by, bz], [cx, cy, cz]);
+  const dot = cross[0] * edge.nx + cross[2] * edge.nz;
+  if (dot < 0) {
+    pushQuad(solid, ax, ay, az, ex, ey, ez, cx, cy, cz, bx, by, bz, edge.nx, 0, edge.nz, r, g, b);
+  } else {
+    pushQuad(solid, ax, ay, az, bx, by, bz, cx, cy, cz, ex, ey, ez, edge.nx, 0, edge.nz, r, g, b);
+  }
+}
+
+function pushGableRakeTrim(solid: Sink, edge: FacadeFrame, baseY: number, peakY: number): void {
+  const inset = Math.min(0.32, edge.length * 0.06);
+  const outward = 0.098;
+  const left = facadePoint3(edge, -edge.length / 2 + inset, outward, baseY + 0.02);
+  const right = facadePoint3(edge, edge.length / 2 - inset, outward, baseY + 0.02);
+  const apex = facadePoint3(edge, 0, outward, peakY + 0.06);
+  pushSlopeBoard(solid, edge, left, apex, 0.17, COLUMN_WHITE);
+  pushSlopeBoard(solid, edge, right, apex, 0.17, COLUMN_WHITE);
+}
+
 function addGableEndCues(solid: Sink, plan: BuildingPlan): void {
   const longest = [...plan.edges].sort((a, b) => b.length - a.length)[0];
   if (!longest) return;
@@ -325,22 +385,35 @@ function addGableEndCues(solid: Sink, plan: BuildingPlan): void {
   const high = [...candidates].sort((a, b) => projection(b) - projection(a))[0]!;
   const baseY = plan.pad.base + plan.measuredWallHeight - 0.02;
   const peakY = plan.pad.base + plan.measuredWallHeight + plan.roofRise * 0.92;
-  for (const edge of new Set([low, high])) pushGableTriangle(solid, edge, baseY, peakY);
+  for (const edge of new Set([low, high])) {
+    pushGableTriangle(solid, edge, baseY, peakY);
+    pushGableRakeTrim(solid, edge, baseY, peakY);
+  }
 }
 
+// Entrance reconstruction follows the evidence-pack "recessed" classification: the
+// door plane sits at the measured wall face while white surround pilasters and the
+// entablature project as real boxes, so the entry reads with genuine masonry depth
+// at walking scale rather than as flat applied decoration. Depth values are
+// authored low-poly interpretation, not measured joinery.
 function addEntranceEmphasis(solid: Sink, glazing: Sink, plan: BuildingPlan): void {
   for (const entrance of plan.entrances) {
     const edge = entrance.edge;
     const along = entrance.along;
     const threshold = entrance.groundY + 0.1;
-    pushPanel(solid, edge, along, threshold + 1.46, 1.86, 2.92, 0.058, TRIM_WHITE, 0.98);
-    pushPanel(glazing, edge, along, threshold + 1.18, 1.16, 2.16, 0.102, DOOR_DARK, 0.95);
-    pushPanel(glazing, edge, along, threshold + 2.5, 1.04, 0.42, 0.108, GLASS, 0.95);
-    pushPanel(solid, edge, along, threshold + 1.18, 0.055, 2.16, 0.124, TRIM_WHITE, 1);
-    for (const offset of [-0.78, 0.78]) {
-      pushPanel(solid, edge, along + offset, threshold + 1.45, 0.14, 2.72, 0.096, COLUMN_WHITE, 0.98);
+    // Recess interior: dark planes essentially flush with the wall face read as the shadowed opening.
+    pushPanel(glazing, edge, along, threshold + 1.18, 1.16, 2.16, 0.027, DOOR_DARK, 0.9);
+    for (const jambOffset of [-0.68, 0.68]) {
+      pushPanel(solid, edge, along + jambOffset, threshold + 1.24, 0.18, 2.36, 0.025, BRICK_SHADOW, 0.86);
     }
-    pushPanel(solid, edge, along, threshold + 2.86, 2.08, 0.22, 0.105, COLUMN_WHITE, 0.98);
+    pushPanel(solid, edge, along, threshold + 2.42, 1.5, 0.18, 0.025, BRICK_SHADOW, 0.86);
+    pushPanel(glazing, edge, along, threshold + 2.62, 1.04, 0.4, 0.029, GLASS, 0.9);
+    pushPanel(solid, edge, along, threshold + 1.18, 0.055, 2.16, 0.042, TRIM_WHITE, 1);
+    // Projecting surround: pilaster boxes and entablature with real perpendicular reveal faces.
+    for (const offset of [-0.88, 0.88]) {
+      pushBoxFrame(solid, edge, along + offset, 0.018, 0.34, 0.3, threshold + 0.02, threshold + 2.88, COLUMN_WHITE);
+    }
+    pushBoxFrame(solid, edge, along, 0.018, 2.2, 0.3, threshold + 2.84, threshold + 3.04, COLUMN_WHITE);
     pushBoxFrame(solid, edge, along, 0.02, 2.36, 0.64, threshold + 2.95, threshold + 3.16, COLUMN_WHITE);
     pushBoxFrame(solid, edge, along, 0.0, 2.52, 0.74, threshold + 3.14, threshold + 3.28, TRIM_WHITE);
     for (const step of [0, 1, 2]) {
@@ -502,6 +575,8 @@ export function buildMcCormickGeorgianDormCohortLandmark(
       repetitivePunchedSashWindows: counters.windows,
       raisedBasementWindows: counters.basementWindows,
       restrainedOsmEntranceEmphasis: counters.entrances,
+      recessedEntranceMasonryDepth: true,
+      gableRakeTrimBoards: true,
       pitchedSlateRoofscape: true,
       exactStraightSkeletonRoofs: exactRoofs,
       terrainFollowingFoundations: terrain !== undefined,
@@ -520,7 +595,7 @@ export function buildMcCormickGeorgianDormCohortLandmark(
       provenance: {
         measured: "OSM way footprints, OSM entrance-node positions, brick/dormitory/gabled-roof tags, confidence-100 in-repo measured wall-height evidence, and measured terrain pads",
         derived: "per-building facade-edge orientation, shared Kent/Dabney party-wall suppression, roof skeletons, entrance edge assignment, floor-row count from measured wall height, terrain skirt depth, and cohort-scale street-edge continuity",
-        inferred: "repetitive multi-floor punched sash rhythm, raised-basement window cue, restrained entrance surround/canopy language, pale eave and water-table lines, and simplified gable-end cues from the OSM gabled-roof tag and official qualitative exterior evidence",
+        inferred: "repetitive multi-floor punched sash rhythm, raised-basement window cue, restrained recessed-entrance surround/canopy language with projecting pilaster/entablature depth, pale eave/gable rake trim and water-table lines, and simplified gable-end cues from the OSM gabled-roof tag and official qualitative exterior evidence",
         authoredDesign: "low-poly sash muntins, entrance canopy/stoop geometry, trim projections, material color modulation, roof eave overhang, and the exact simplified spacing of bays within each measured facade segment",
         uncertainty: [
           "official evidence supports the repetitive punched-window character qualitatively but does not measure exact bay pitch, window size, muntin count, or floor count; the prior manual facade metadata supplies only a bounded stylized pitch/size starting point",

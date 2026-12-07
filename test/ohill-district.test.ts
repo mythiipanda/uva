@@ -100,6 +100,7 @@ describe("O'Hill district detail geometry", () => {
     expect(summary.retainingWallSegments).toBeGreaterThan(5);
     expect(summary.stairTreads).toBe(0);
     expect(summary.grandStairSegments).toBe(4);
+    expect(summary.entranceEmphases).toBe(5);
     expect(summary.triangles).toBeGreaterThan(500);
     expect(summary.triangles).toBeLessThan(4_000);
 

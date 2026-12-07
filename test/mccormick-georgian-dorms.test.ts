@@ -82,6 +82,8 @@ describe("McCormick Georgian dormitory cohort landmark", () => {
       redBrickMassing: true,
       paintedWhiteTrimAndEaves: true,
       restrainedOsmEntranceEmphasis: 7,
+      recessedEntranceMasonryDepth: true,
+      gableRakeTrimBoards: true,
       pitchedSlateRoofscape: true,
       exactStraightSkeletonRoofs: true,
       measuredHeightEvidence: true,

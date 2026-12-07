@@ -41,6 +41,7 @@ export interface OHillDetailSummary {
   retainingWallSegments: number;
   stairTreads: number;
   grandStairSegments: number;
+  entranceEmphases: number;
 }
 
 interface Frame {
@@ -298,6 +299,95 @@ function downhillEdges(building: WorldBuilding, terrain: TerrainSampler): Detail
   return edges.sort((a, b) => b.downhillRelief - a.downhillRelief || b.length - a.length).slice(0, 3);
 }
 
+const OHILL_DOOR_DARK = 0x232c30;
+
+interface EntranceHit {
+  x: number;
+  z: number;
+  frame: Frame;
+  edgeLength: number;
+}
+
+// Measured OSM entrance nodes (kind "entrance" in the world point layer) projected
+// onto the nearest footprint edge. Positions are measured; the surround language is
+// inferred restrained residential-college entrance emphasis, not measured joinery.
+function measuredEntranceHits(building: WorldBuilding, world: WorldSnapshot): EntranceHit[] {
+  const ring = ensureCCW(building.footprint);
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const [vx, vz] of ring) {
+    minX = Math.min(minX, vx);
+    maxX = Math.max(maxX, vx);
+    minZ = Math.min(minZ, vz);
+    maxZ = Math.max(maxZ, vz);
+  }
+  const hits: EntranceHit[] = [];
+  for (const point of world.points) {
+    if (point.kind !== "entrance") continue;
+    const [px, pz] = point.position;
+    if (px < minX - 1.5 || px > maxX + 1.5 || pz < minZ - 1.5 || pz > maxZ + 1.5) continue;
+    let best: { distance: number; frame: Frame; x: number; z: number; edgeLength: number } | undefined;
+    for (let i = 0; i < ring.length; i += 1) {
+      const a = ring[i]!;
+      const b = ring[(i + 1) % ring.length]!;
+      const dx = b[0] - a[0];
+      const dz = b[1] - a[1];
+      const length = Math.hypot(dx, dz);
+      if (length < 3) continue;
+      const l2 = dx * dx + dz * dz;
+      let t = ((px - a[0]) * dx + (pz - a[1]) * dz) / l2;
+      t = Math.max(0, Math.min(1, t));
+      const qx = a[0] + dx * t;
+      const qz = a[1] + dz * t;
+      const distance = Math.hypot(px - qx, pz - qz);
+      if (!best || distance < best.distance) {
+        best = { distance, frame: frameFor(a, b), x: qx, z: qz, edgeLength: length };
+      }
+    }
+    if (best && best.distance < 1.2) {
+      hits.push({ x: best.x, z: best.z, frame: best.frame, edgeLength: best.edgeLength });
+    }
+  }
+  return hits;
+}
+
+function pushMeasuredEntrances(
+  chunks: ChunkBuilder,
+  building: WorldBuilding,
+  world: WorldSnapshot,
+  terrain: TerrainSampler,
+  summary: OHillDetailSummary,
+): void {
+  const pad = measureTerrainPad(terrain, building.footprint);
+  for (const hit of measuredEntranceHits(building, world)) {
+    const frame = hit.frame;
+    const ground = terrain.sampleHeight(hit.x + frame.nx * 1.2, hit.z + frame.nz * 1.2);
+    const threshold = Math.max(ground + 0.12, pad.base + 0.08);
+    const x = hit.x;
+    const z = hit.z;
+    const solid = chunks.sinkFor(x, z, "solid");
+    const glazing = chunks.sinkFor(x, z, "window");
+    // Recess interior planes close to the wall face.
+    pushVerticalPanel(glazing, x, z, frame, 1.35, threshold + 0.02, threshold + 2.28, 0.05, OHILL_DOOR_DARK, 0.85);
+    pushVerticalPanel(solid, x, z, frame, 1.7, threshold + 2.26, threshold + 2.52, 0.045, BRICK_DARK, 0.8);
+    // Projecting surround: flanking pilaster boxes with real perpendicular reveal faces.
+    for (const side of [-1, 1]) {
+      const px = x + frame.ux * side * 1.02;
+      const pz = z + frame.uz * side * 1.02;
+      pushBox(chunks.sinkFor(px, pz, "solid"), px + frame.nx * 0.15, pz + frame.nz * 0.15, frame, 0.32, 0.3, threshold - 0.02, threshold + 2.62, CONCRETE, 0.94);
+    }
+    // Lintel band and shallow entrance canopy.
+    pushBox(solid, x + frame.nx * 0.15, z + frame.nz * 0.15, frame, 2.36, 0.3, threshold + 2.58, threshold + 2.82, CONCRETE, 0.95);
+    pushBox(solid, x + frame.nx * 0.62, z + frame.nz * 0.62, frame, 2.5, 1.24, threshold + 2.82, threshold + 3.02, CONCRETE, 0.9);
+    // Ground-contact stoop following terrain.
+    pushBox(solid, x + frame.nx * 0.72, z + frame.nz * 0.72, frame, 2.3, 1.44, threshold - 0.34, threshold, STONE, 0.9);
+    summary.triangles += 4 + 2 * 10 + 10 + 10 + 10;
+    summary.entranceEmphases += 1;
+  }
+}
+
 function pushHousingFabric(
   chunks: ChunkBuilder,
   building: WorldBuilding,
@@ -503,6 +593,7 @@ export function pushOHillDistrictDetail(chunks: ChunkBuilder, world: WorldSnapsh
     retainingWallSegments: 0,
     stairTreads: 0,
     grandStairSegments: 0,
+    entranceEmphases: 0,
   };
   const byId = new Map(world.buildings.map((building) => [building.id, building]));
   const dining = byId.get(OHILL_DINING_ID);
@@ -513,6 +604,12 @@ export function pushOHillDistrictDetail(chunks: ChunkBuilder, world: WorldSnapsh
   }
   const runk = byId.get(RUNK_DINING_ID);
   if (runk) pushRunkDining(chunks, applyOHillMassingOverride(runk), terrain, summary);
+  for (const id of OHILL_MASSING_IDS) {
+    const building = byId.get(id);
+    if (!building) continue;
+    const overridden = applyOHillMassingOverride(building);
+    pushMeasuredEntrances(chunks, overridden, world, terrain, summary);
+  }
   pushRetainingWalls(world, chunks, terrain, summary);
   pushStairTreads(world, chunks, terrain, summary);
   return summary;
