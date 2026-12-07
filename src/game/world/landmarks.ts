@@ -34,6 +34,7 @@ import { buildBrandonResidentialLandmark } from "./landmarks/brandon-residential
 import { buildClemonsLibraryLandmark } from "./landmarks/clemons-library";
 import { buildCampbellHallLandmark } from "./landmarks/campbell-hall";
 import { buildJamesMonroeHallLandmark } from "./landmarks/james-monroe-hall";
+import { buildMemorialEnslavedLaborersLandmark } from "./landmarks/memorial-enslaved-laborers";
 import { buildKerchofHallLandmark } from "./landmarks/kerchof-hall";
 import { buildNauHallLandmark } from "./landmarks/nau-hall";
 import { buildGilmerHallLandmark } from "./landmarks/gilmer-hall";
@@ -95,27 +96,6 @@ function mesh(
   return m;
 }
 
-function buildMemorial(
-  group: THREE.Group,
-  kit: LandmarkKit,
-  position: readonly [number, number],
-): void {
-  const [cx, cz] = position;
-  const g = new THREE.Group();
-  g.name = "landmark-memorial-to-enslaved-laborers";
-  const outer = new THREE.CylinderGeometry(16, 16, 3.4, 32, 1, true, Math.PI * 0.15, Math.PI * 1.55);
-  const inner = new THREE.CylinderGeometry(12.4, 12.4, 2.6, 32, 1, true, Math.PI * 0.85, Math.PI * 1.6);
-  const stoneDouble = new THREE.MeshLambertMaterial({ color: STONE, side: THREE.DoubleSide });
-  g.add(mesh(outer, stoneDouble, 0, 1.7, 0));
-  g.add(mesh(inner, stoneDouble, 0, 1.3, 0));
-  g.add(mesh(new THREE.CylinderGeometry(11.8, 11.8, 0.12, 32), new THREE.MeshLambertMaterial({ color: 0xa89e8e }), 0, 0.06, 0));
-  const ring = mesh(new THREE.TorusGeometry(14.2, 0.25, 6, 32, Math.PI * 1.5), kit.bronze, 0, 0.5, 0);
-  ring.rotation.x = Math.PI / 2;
-  g.add(ring);
-  g.position.set(cx, 0, cz);
-  group.add(g);
-}
-
 function buildHomerStatue(
   group: THREE.Group,
   kit: LandmarkKit,
@@ -152,7 +132,7 @@ const LANDMARK_BUILDERS: Record<string, LandmarkBuilder> = {
   "shannon-library": (g, _kit, pos, building, _world, materials, terrain) => buildShannonLandmark(g, pos, building, materials, terrain),
   "rice-hall": (g, _kit, pos, building, _world, materials, terrain) => buildRiceLandmark(g, pos, building, materials, terrain),
   "newcomb-hall": (g, _kit, pos, building, world, materials, terrain) => buildNewcombLandmark(g, pos, building, world, materials, terrain),
-  "memorial-to-enslaved-laborers": (g, kit, pos) => buildMemorial(g, kit, pos),
+  "memorial-to-enslaved-laborers": (g, _kit, pos, _building, _world, materials, terrain) => buildMemorialEnslavedLaborersLandmark(g, pos, materials, terrain),
   "beta-bridge": (g, _kit, _pos, _building, _world, materials, terrain) => buildBetaBridgeLandmark(g, materials, terrain),
   "scott-stadium": (g, _kit, pos, _building, _world, materials, terrain) => buildScottStadiumLandmark(g, pos, materials, terrain),
   "john-paul-jones-arena": (g, _kit, pos, building, _world, materials, terrain) => buildJPJArenaLandmark(g, pos, building, materials, terrain),
