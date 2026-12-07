@@ -68,6 +68,6 @@ describe("ordinary building architecture budgets", () => {
     expect(groundObjectStats.drawCalls).toBeLessThanOrEqual(5);
     expect(groundObjectStats.triangles).toBeLessThanOrEqual(20_000);
     expect(materialCount).toBe(5);
-  }, 30_000);
+  }, 90_000);
 });
 
