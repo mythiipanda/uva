@@ -174,6 +174,7 @@ const SCENIC_VISTA_CANOPY_SCORE_PENALTY = 14;
 const SCENIC_VISTA_OPENNESS_SCORE_REWARD = 16;
 const SCENIC_VISTA_CENTER_ANCHOR_RADIUS_FRACTION = 0.25;
 const SCENIC_VISTA_DISTANCE_COST_SCALE = 0.55;
+const SCENIC_VISTA_SELF_FOCUS_LANDMARKS = new Set(["observatory-hill"]);
 const AUTHORED_SCENIC_VISTA_SKYLINE_TARGETS: Record<string, string> = {
   "observatory-hill": "rotunda",
 };
@@ -182,9 +183,11 @@ const AUTHORED_SCENIC_VISTA_ALIGNMENT_SCORE_PENALTY = 30;
 const NON_VISUAL_MASSING = new Set(["beta-bridge"]);
 const CURATED_ARRIVAL_POSITIONS: Record<string, readonly Vec2[]> = {
   "beta-bridge": [[126, -461]],
+  "mcintire-amphitheatre": [[-212, 180]],
+  "scott-stadium": [[-944.2, 357.4]],
   "observatory-hill": [[-1671.54, 338.48]],
 };
-const CURATED_ARRIVAL_POSITION_PREFERENCE_BONUS = 22;
+const CURATED_ARRIVAL_POSITION_PREFERENCE_BONUS = 40;
 const SUPPLEMENTAL_FRONTAGE_HINTS: Record<string, readonly AthleticFrontageHint[]> = {
   "davenport-field": [
     {
@@ -233,10 +236,10 @@ const SUPPLEMENTAL_FRONTAGE_HINTS: Record<string, readonly AthleticFrontageHint[
   ],
   "mcintire-amphitheatre": [
     {
-      id: "stage-facing-audience",
-      label: "Audience approach facing the amphitheatre skene wall",
+      id: "stage-overlooking-bowl",
+      label: "Audience approach overlooking the curved amphitheatre seating bowl",
       direction: [0, -1],
-      distance: 42,
+      distance: 55,
       kind: "primary-entrance",
     },
   ],
@@ -1026,6 +1029,10 @@ export function createTeleportPlanner(world: WorldSnapshot, collision: WorldColl
   };
 
   const scenicVistaCompositionFor = (x: number, z: number, groundY: number, landmarkId: string): VistaComposition => {
+    if (SCENIC_VISTA_SELF_FOCUS_LANDMARKS.has(landmarkId)) {
+      const focus = world.landmarks.find((landmark) => landmark.id === landmarkId);
+      if (focus) return { score: 0, aimX: focus.position[0], aimZ: focus.position[1] };
+    }
     const skylineTargetId = AUTHORED_SCENIC_VISTA_SKYLINE_TARGETS[landmarkId];
     const skylineTarget = skylineTargetId ? world.landmarks.find((landmark) => landmark.id === skylineTargetId) : undefined;
     const skylineAngle = skylineTarget ? Math.atan2(skylineTarget.position[1] - z, skylineTarget.position[0] - x) : null;

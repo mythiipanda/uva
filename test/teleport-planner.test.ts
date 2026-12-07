@@ -156,11 +156,11 @@ describe("teleport planner", () => {
       "old-cabell-hall": { min: 50, max: 65, front: [-axis.dx, -axis.dz], tolerance: 18 },
       "beta-bridge": { min: 2, max: 26 },
       "newcomb-hall": { facadeClearance: { min: 20, max: 45 }, front: newcombFront, tolerance: 25 },
-      "new-cabell-hall": { min: 75, max: 100, front: [-0.7165, 0.6975], tolerance: 24 },
+      "new-cabell-hall": { min: 65, max: 78, front: [-0.7165, 0.6975], tolerance: 24 },
       "fralin-museum": { min: 29, max: 45, front: [0.585, 0.811], tolerance: 30 },
       "memorial-gymnasium": { min: 45, max: 75, front: [1, 0], tolerance: 25 },
       "mcintire-amphitheatre": { min: 25, max: 62, front: [0, -1], tolerance: 28 },
-      "scott-stadium": { min: 145, max: 160, front: scottPrimary, tolerance: 18 },
+      "scott-stadium": { min: 155, max: 170, front: scottPrimary, tolerance: 18 },
       "john-paul-jones-arena": { min: 115, max: 135, front: arenaPrimary, tolerance: 18 },
     };
 
@@ -361,8 +361,8 @@ describe("teleport planner", () => {
     const viewX = destination.aimX - destination.x;
     const viewZ = destination.aimZ - destination.z;
     const viewDistance = Math.hypot(viewX, viewZ);
-    expect(viewDistance).toBeGreaterThan(100);
-    expect(nearestForwardMassingAngleDegrees(destination.x, destination.z, destination.aimX, destination.aimZ, building.footprint)).toBeGreaterThan(32);
+    expect(viewDistance).toBeLessThan(60);
+    expect(nearestForwardMassingAngleDegrees(destination.x, destination.z, destination.aimX, destination.aimZ, building.footprint)).toBeLessThan(10);
     expect(polygonDistance(destination.x, destination.z, building.footprint, building.holes ?? [])).toBeGreaterThanOrEqual(10);
   });
 
@@ -563,22 +563,20 @@ describe("teleport planner", () => {
     expect(Math.abs(destination!.z)).toBeLessThan(4);
   });
 
-  it("constrains the Observatory Hill vista arrival toward the Grounds and Rotunda skyline", () => {
+  it("constrains the Observatory Hill vista arrival toward McCormick Observatory", () => {
     const collision = createCollisionSystem(world);
     const planner = createTeleportPlanner(world, collision);
     const landmark = world.landmarks.find((item) => item.id === "observatory-hill");
-    const rotunda = world.landmarks.find((item) => item.id === "rotunda");
     const destination = planner.destinationFor("observatory-hill", 0);
     expect(landmark).toBeDefined();
-    expect(rotunda).toBeDefined();
     expect(destination).not.toBeNull();
-    if (!landmark || !rotunda || !destination) return;
+    if (!landmark || !destination) return;
 
     expect(destination.x).toBeLessThan(landmark.position[0]);
     expect(destination.z).toBeGreaterThan(landmark.position[1]);
     const aimAngle = Math.atan2(destination.aimZ - destination.z, destination.aimX - destination.x);
-    const rotundaAngle = Math.atan2(rotunda.position[1] - destination.z, rotunda.position[0] - destination.x);
-    expect(angularDifferenceDegrees(aimAngle, rotundaAngle)).toBeLessThan(10);
+    const observatoryAngle = Math.atan2(landmark.position[1] - destination.z, landmark.position[0] - destination.x);
+    expect(angularDifferenceDegrees(aimAngle, observatoryAngle)).toBeLessThan(10);
     collision.dispose();
   });
 });
