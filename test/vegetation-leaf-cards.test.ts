@@ -806,6 +806,47 @@ describe("instanced leaf-card vegetation", () => {
     vegetation.dispose();
   });
 
+  it("consolidates sparse mixed canopy cells without losing exact archetype vertex data", () => {
+    const vegetation = buildVegetation(productionWorld, undefined, { measuredCanopyPilot: true });
+    const detailed = instancedMeshes(vegetation.group, "tree-canopies-").filter((mesh) => mesh.name.startsWith("tree-canopies-1,1-"));
+    const trunks = instancedMeshes(vegetation.group, "tree-trunks-").find((mesh) => mesh.name === "tree-trunks-1,1");
+    expect(trunks).toBeTruthy();
+    expect(detailed).toHaveLength(3);
+    const active = detailed.filter((mesh) => mesh.count > 0);
+    expect(active).toHaveLength(1);
+    expect(detailed.reduce((sum, mesh) => sum + mesh.count, 0)).toBe(trunks!.count);
+
+    const mesh = active[0]!;
+    expect(geometryTriangles(mesh.geometry)).toBe(CANOPY_CARD_COUNTS.high * 2);
+    const shapeCodes = mesh.geometry.getAttribute("aCanopyShape") as THREE.InstancedBufferAttribute;
+    const vertexIndexes = mesh.geometry.getAttribute("aCanopyVertexIndex") as THREE.BufferAttribute;
+    expect(shapeCodes).toBeTruthy();
+    expect(new Set(Array.from(shapeCodes.array.slice(0, mesh.count))).size).toBeGreaterThan(1);
+    for (let index = 0; index < vertexIndexes.count; index += 1) expect(vertexIndexes.getX(index)).toBe(index);
+
+    const atlas = LEAF_CANOPY_UNIFORMS.shapeAtlas.value;
+    expect(atlas).toBeTruthy();
+    expect(atlas!.image.width).toBe(270);
+    expect(atlas!.image.height).toBe(36);
+    const data = atlas!.image.data as Float32Array;
+    const source = buildCanopyGeometry("spreading", "high");
+    const positions = source.getAttribute("position") as THREE.BufferAttribute;
+    const normals = source.getAttribute("normal") as THREE.BufferAttribute;
+    const texel = (row: number, column: number) => (row * atlas!.image.width + column) * 4;
+    for (const vertexIndex of [0, 17, 89, 269]) {
+      const positionOffset = texel(0, vertexIndex);
+      expect(data[positionOffset]).toBeCloseTo(positions.getX(vertexIndex), 6);
+      expect(data[positionOffset + 1]).toBeCloseTo(positions.getY(vertexIndex), 6);
+      expect(data[positionOffset + 2]).toBeCloseTo(positions.getZ(vertexIndex), 6);
+      expect(data[positionOffset + 3]).toBeCloseTo(normals.getX(vertexIndex), 6);
+      const normalOffset = texel(1, vertexIndex);
+      expect(data[normalOffset]).toBeCloseTo(normals.getY(vertexIndex), 6);
+      expect(data[normalOffset + 1]).toBeCloseTo(normals.getZ(vertexIndex), 6);
+    }
+    source.dispose();
+    vegetation.dispose();
+  });
+
   it("keeps quality fallbacks cheap while bounding instanced object and triangle cost", () => {
     const vegetation = buildVegetation(treeTestWorld());
     vegetation.updateView(18, 18);

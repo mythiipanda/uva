@@ -20,6 +20,7 @@ import { buildLeafCardCanopyGeometry, CANOPY_CARD_COUNTS, type CanopyGeometryDet
 import {
   applyLeafCanopyMaterial,
   configureLeafCanopyQuality,
+  LEAF_CANOPY_UNIFORMS,
   createLeafCanopyDepthMaterial,
   setLeafCanopyTime,
   syncLeafCanopyShadowView,
@@ -77,6 +78,17 @@ const TREE_CELL_SIZE = 512;
 /** Hysteresis margin (m) shared by the three tree LOD bands. */
 const TREE_BAND_HYSTERESIS = 48;
 const FAR_CANOPY_REFERENCE_CROWN_RADIUS_METERS = 1.6;
+/** Small cells pay a fixed batch/object cost for every archetype even when
+ * only one or two trees use each shape. At this size a single consolidated
+ * batch is cheaper while shader-selected shape attributes preserve the exact
+ * archetype geometry and measured scale. */
+const CONSOLIDATED_CANOPY_CELL_TREE_COUNT = 4;
+const CONSOLIDATED_CANOPY_SLOT: CanopyArchetype = "rounded";
+const CONSOLIDATED_CANOPY_SHAPE_CODES: Record<CanopyArchetype, number> = {
+  spreading: 1,
+  rounded: 2,
+  upright: 3,
+};
 
 type TreeBand = 0 | 1 | 2 | 3;
 
@@ -156,6 +168,8 @@ interface TreeCell {
   branchScaffolds: THREE.InstancedMesh;
   canopies: Record<CanopyArchetype, THREE.InstancedMesh>;
   farCanopies: THREE.InstancedMesh;
+  consolidatedCanopies: boolean;
+  consolidatedCanopySlot: CanopyArchetype;
 }
 
 function emptyCanopyCounts(): Record<CanopyArchetype, number> {
@@ -166,6 +180,28 @@ function countPlansByArchetype(plans: readonly TreeRenderPlan[], visibleCount: n
   const counts = emptyCanopyCounts();
   for (let i = 0; i < visibleCount; i += 1) counts[plans[i]!.archetype] += 1;
   return counts;
+}
+
+function countVisibleCanopyBatches(plans: readonly TreeRenderPlan[], visibleCount: number, consolidated: boolean, consolidatedSlot: CanopyArchetype): Record<CanopyArchetype, number> {
+  if (!consolidated) return countPlansByArchetype(plans, visibleCount);
+  const counts = emptyCanopyCounts();
+  // The dominant archetype mesh is the consolidation slot and supplies the
+  // base CPU-visible reference streams. The other meshes remain allocated for
+  // the cell's fixed LOD object layout but stay empty and invisible. Shape
+  // attributes inside the consolidated geometry preserve every per-tree
+  // archetype exactly.
+  counts[consolidatedSlot] = visibleCount;
+  return counts;
+}
+
+function dominantConsolidatedCanopySlot(plans: readonly TreeRenderPlan[]): CanopyArchetype {
+  const counts = emptyCanopyCounts();
+  let best: CanopyArchetype = plans[0]?.archetype ?? CONSOLIDATED_CANOPY_SLOT;
+  for (const plan of plans) {
+    counts[plan.archetype] += 1;
+    if (counts[plan.archetype] > counts[best]) best = plan.archetype;
+  }
+  return best;
 }
 
 function sameCanopyCounts(a: Record<CanopyArchetype, number>, b: Record<CanopyArchetype, number>): boolean {
@@ -349,6 +385,83 @@ export function buildCanopyGeometry(archetype: CanopyArchetype = "rounded", deta
     silhouette: archetype,
     cardCount: CANOPY_CARD_COUNTS[detail],
   });
+}
+
+function canopyAtlasNumber(attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined, index: number, component: number): number {
+  return attribute ? attribute.getComponent(index, component) : 0;
+}
+
+function writeCanopyAtlasTexel(data: Float32Array, width: number, row: number, column: number, values: readonly number[]): void {
+  const offset = (row * width + column) * 4;
+  for (let component = 0; component < 4; component += 1) data[offset + component] = values[component] ?? 0;
+}
+
+/** Packs exact archetype vertex streams into a vertex texture. Attribute
+ * locations are too scarce for three complete parallel geometry streams, so
+ * merged batches fetch the selected shape instead of approximating it. Rows:
+ * six vec4 texels per shape; high detail rows 0-17, medium rows 18-35. */
+function buildCanopyShapeAtlas(
+  canopyGeometries: Record<CanopyGeometryDetail, Record<CanopyArchetype, THREE.BufferGeometry>>,
+): THREE.DataTexture {
+  const width = canopyGeometries.high.rounded.getAttribute("position").count;
+  const data = new Float32Array(width * 36 * 4);
+  const details: readonly CanopyGeometryDetail[] = ["high", "medium"];
+  const archetypes: readonly CanopyArchetype[] = ["spreading", "rounded", "upright"];
+  for (let detailIndex = 0; detailIndex < details.length; detailIndex += 1) {
+    for (let shapeIndex = 0; shapeIndex < archetypes.length; shapeIndex += 1) {
+      const geometry = canopyGeometries[details[detailIndex]!][archetypes[shapeIndex]!];
+      const attributes = ["position", "normal", "color", "uv", "aLeaf", "aLeafCenter", "aLeafNormal"].map((name) => geometry.getAttribute(name));
+      const [position, normal, color, uv, leaf, leafCenter, leafNormal] = attributes;
+      if (!position) throw new Error("canopy geometry is missing position");
+      const rowBase = (detailIndex * archetypes.length + shapeIndex) * 6;
+      for (let vertexIndex = 0; vertexIndex < position.count; vertexIndex += 1) {
+        writeCanopyAtlasTexel(data, width, rowBase, vertexIndex, [
+          canopyAtlasNumber(position, vertexIndex, 0), canopyAtlasNumber(position, vertexIndex, 1),
+          canopyAtlasNumber(position, vertexIndex, 2), canopyAtlasNumber(normal, vertexIndex, 0)]);
+        writeCanopyAtlasTexel(data, width, rowBase + 1, vertexIndex, [
+          canopyAtlasNumber(normal, vertexIndex, 1), canopyAtlasNumber(normal, vertexIndex, 2),
+          canopyAtlasNumber(color, vertexIndex, 0), canopyAtlasNumber(color, vertexIndex, 1)]);
+        writeCanopyAtlasTexel(data, width, rowBase + 2, vertexIndex, [
+          canopyAtlasNumber(color, vertexIndex, 2), canopyAtlasNumber(uv, vertexIndex, 0),
+          canopyAtlasNumber(uv, vertexIndex, 1), canopyAtlasNumber(leaf, vertexIndex, 0)]);
+        writeCanopyAtlasTexel(data, width, rowBase + 3, vertexIndex, [
+          canopyAtlasNumber(leaf, vertexIndex, 1), canopyAtlasNumber(leaf, vertexIndex, 2),
+          canopyAtlasNumber(leaf, vertexIndex, 3), canopyAtlasNumber(leafCenter, vertexIndex, 0)]);
+        writeCanopyAtlasTexel(data, width, rowBase + 4, vertexIndex, [
+          canopyAtlasNumber(leafCenter, vertexIndex, 1), canopyAtlasNumber(leafCenter, vertexIndex, 2),
+          canopyAtlasNumber(leafCenter, vertexIndex, 3), canopyAtlasNumber(leafNormal, vertexIndex, 0)]);
+        writeCanopyAtlasTexel(data, width, rowBase + 5, vertexIndex, [
+          canopyAtlasNumber(leafNormal, vertexIndex, 1), canopyAtlasNumber(leafNormal, vertexIndex, 2), 0, 0]);
+      }
+    }
+  }
+  const texture = new THREE.DataTexture(data, width, 36, THREE.RGBAFormat, THREE.FloatType);
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.NearestFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.generateMipmaps = false;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** One dominant-archetype base mesh plus instanced shape codes for sparse-cell
+ * consolidation. Bounding volume and triangle accounting stay truthful while
+ * the shader selects exact archetype streams from the shared vertex atlas. */
+function buildConsolidatedCanopyGeometry(
+  geometries: Record<CanopyArchetype, THREE.BufferGeometry>,
+  shapeCodes: readonly number[],
+  baseArchetype: CanopyArchetype,
+): THREE.BufferGeometry {
+  const geometry = geometries[baseArchetype].clone();
+  const vertexCount = geometry.getAttribute("position").count;
+  const vertexIndexes = new Float32Array(vertexCount);
+  for (let index = 0; index < vertexCount; index += 1) vertexIndexes[index] = index;
+  geometry.setAttribute("aCanopyVertexIndex", new THREE.BufferAttribute(vertexIndexes, 1));
+  geometry.setAttribute("aCanopyShape", new THREE.InstancedBufferAttribute(new Float32Array(shapeCodes), 1));
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  return geometry;
 }
 
 function buildWoodlandInteriorCanopyGeometry(archetype: CanopyArchetype): THREE.BufferGeometry {
@@ -610,7 +723,8 @@ function writeCanopyColors(cell: TreeCell, season: Season): void {
   for (let i = 0; i < cell.trees.length; i += 1) {
     const plan = cell.plans[i]!;
     canopyColor(plan.tree, season, scratchColor, { archetype: plan.archetype, measured: plan.measured });
-    cell.canopies[plan.archetype].setColorAt(cell.canopyIndexes[i]!, scratchColor);
+    const canopyMesh = cell.consolidatedCanopies ? cell.canopies[cell.consolidatedCanopySlot] : cell.canopies[plan.archetype];
+    canopyMesh.setColorAt(cell.canopyIndexes[i]!, scratchColor);
     cell.farCanopies.setColorAt(i, scratchColor);
   }
   for (const mesh of Object.values(cell.canopies)) {
@@ -763,6 +877,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
   }> | null = null;
   let canopiesAllowed = true;
   let canopyGeometrySets: Record<CanopyGeometryDetail, Record<CanopyArchetype, THREE.BufferGeometry>> | null = null;
+  let consolidatedCanopyGeometryFor: ((detail: CanopyGeometryDetail, plans: readonly TreeRenderPlan[]) => THREE.BufferGeometry) | null = null;
 
   if (trees.length > 0) {
     const byCell = new Map<string, TreePoint[]>();
@@ -794,6 +909,20 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
       },
     };
     canopyGeometrySets = canopyGeometries;
+    const canopyShapeAtlas = buildCanopyShapeAtlas(canopyGeometries);
+    LEAF_CANOPY_UNIFORMS.shapeAtlas.value = canopyShapeAtlas;
+    const consolidatedCanopyGeometryCache = new Map<string, THREE.BufferGeometry>();
+    consolidatedCanopyGeometryFor = (detail, plans) => {
+      const shapeCodes = plans.map((plan) => CONSOLIDATED_CANOPY_SHAPE_CODES[plan.archetype]);
+      const cacheKey = `${detail}:${shapeCodes.join("-")}`;
+      let geometry = consolidatedCanopyGeometryCache.get(cacheKey);
+      if (!geometry) {
+        geometry = buildConsolidatedCanopyGeometry(canopyGeometries[detail], shapeCodes, dominantConsolidatedCanopySlot(plans));
+        consolidatedCanopyGeometryCache.set(cacheKey, geometry);
+        disposables.push(geometry);
+      }
+      return geometry;
+    };
     const canopyVerticalExtents = {} as Record<CanopyArchetype, { min: number; max: number }>;
     for (const archetype of CANOPY_ARCHETYPE_IDS) {
       canopyVerticalExtents[archetype] = verticalExtentOf(canopyGeometries.high[archetype]);
@@ -806,6 +935,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
       ...Object.values(canopyGeometries.high),
       ...Object.values(canopyGeometries.medium),
       farCanopyGeometry,
+      canopyShapeAtlas,
     );
 
     const leafClusterTexture = createLeafClusterTexture();
@@ -855,13 +985,20 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
       });
       const cellTrees = indexedTrees.map((entry) => entry.tree);
       const cellPlans = cellTrees.map((tree) => planTreeRender(tree, treeDensity.get(tree.id) ?? 0, placements.get(tree.id)!));
-      const fullCanopyCounts = countPlansByArchetype(cellPlans, cellPlans.length);
+      const consolidatedCanopies = cellTrees.length <= CONSOLIDATED_CANOPY_CELL_TREE_COUNT;
+      const consolidatedCanopySlot = dominantConsolidatedCanopySlot(cellPlans);
+      const fullCanopyCounts = countVisibleCanopyBatches(cellPlans, cellPlans.length, consolidatedCanopies, consolidatedCanopySlot);
       const trunks = new THREE.InstancedMesh(trunkGeometry, trunkMaterial, cellTrees.length);
       const branchScaffolds = new THREE.InstancedMesh(branchScaffoldGeometry, branchMaterial, cellTrees.length);
+      const makeCanopyMesh = (archetype: CanopyArchetype): THREE.InstancedMesh => new THREE.InstancedMesh(
+        consolidatedCanopies && archetype === consolidatedCanopySlot ? consolidatedCanopyGeometryFor!("high", cellPlans) : canopyGeometries.high[archetype],
+        canopyMaterial,
+        Math.max(1, fullCanopyCounts[archetype]),
+      );
       const canopies = {
-        spreading: new THREE.InstancedMesh(canopyGeometries.high.spreading, canopyMaterial, Math.max(1, fullCanopyCounts.spreading)),
-        rounded: new THREE.InstancedMesh(canopyGeometries.high.rounded, canopyMaterial, Math.max(1, fullCanopyCounts.rounded)),
-        upright: new THREE.InstancedMesh(canopyGeometries.high.upright, canopyMaterial, Math.max(1, fullCanopyCounts.upright)),
+        spreading: makeCanopyMesh("spreading"),
+        rounded: makeCanopyMesh("rounded"),
+        upright: makeCanopyMesh("upright"),
       };
       const farCanopies = new THREE.InstancedMesh(farCanopyGeometry, canopyMaterial, cellTrees.length);
       trunks.name = `tree-trunks-${key}`;
@@ -921,10 +1058,11 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
         scratchQuat.setFromEuler(scratchEuler);
         scratchScale.set(plan.canopyXScale, plan.canopyYScale, plan.canopyZScale);
         scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
-        const canopyIndex = canopyWriteCounts[plan.archetype];
-        canopyWriteCounts[plan.archetype] += 1;
+        const canopyMesh = consolidatedCanopies ? canopies[consolidatedCanopySlot] : canopies[plan.archetype];
+        const canopyIndex = consolidatedCanopies ? canopyWriteCounts[consolidatedCanopySlot] : canopyWriteCounts[plan.archetype];
+        canopyWriteCounts[consolidatedCanopies ? consolidatedCanopySlot : plan.archetype] += 1;
         canopyIndexes.push(canopyIndex);
-        canopies[plan.archetype].setMatrixAt(canopyIndex, scratchMatrix);
+        canopyMesh.setMatrixAt(canopyIndex, scratchMatrix);
         const archetypeSpec = CANOPY_ARCHETYPES[plan.archetype];
         const crownScaleBase = plan.targetCrownRadiusMeters / archetypeSpec.referenceCrownRadiusMeters;
         scratchScale.set(
@@ -947,7 +1085,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
         scratchMatrix.compose(scratchFarPos, scratchQuat, scratchScale);
         farCanopies.setMatrixAt(i, scratchMatrix);
         canopyColor(tree, "summer", scratchColor, { archetype: plan.archetype, measured: plan.measured });
-        canopies[plan.archetype].setColorAt(canopyIndex, scratchColor);
+        canopyMesh.setColorAt(canopyIndex, scratchColor);
         farCanopies.setColorAt(i, scratchColor);
       }
       cx /= cellTrees.length;
@@ -996,6 +1134,8 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
         branchScaffolds,
         canopies,
         farCanopies,
+        consolidatedCanopies,
+        consolidatedCanopySlot,
       });
     }
 
@@ -1129,8 +1269,10 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
     const detail = canopyGeometryDetailForQuality(quality);
     for (const cell of treeCells) {
       for (const archetype of CANOPY_ARCHETYPE_IDS) {
-        const geometry = canopyGeometrySets[detail][archetype];
-        if (cell.canopies[archetype].geometry !== geometry) cell.canopies[archetype].geometry = geometry;
+        const geometry = cell.consolidatedCanopies && archetype === cell.consolidatedCanopySlot
+          ? consolidatedCanopyGeometryFor?.(detail, cell.plans)
+          : canopyGeometrySets[detail][archetype];
+        if (geometry && cell.canopies[archetype].geometry !== geometry) cell.canopies[archetype].geometry = geometry;
       }
     }
   }
@@ -1165,7 +1307,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
   function applyTreeCell(cell: TreeCell): void {
     const density = distances().vegetationDensity;
     const visibleCount = density >= 1 ? cell.trees.length : Math.max(1, Math.ceil(cell.trees.length * density));
-    const canopyCounts = countPlansByArchetype(cell.plans, visibleCount);
+    const canopyCounts = countVisibleCanopyBatches(cell.plans, visibleCount, cell.consolidatedCanopies, cell.consolidatedCanopySlot);
     if (cell.visibleCount !== visibleCount || !sameCanopyCounts(cell.visibleCanopyCounts, canopyCounts)) {
       cell.visibleCount = visibleCount;
       cell.visibleCanopyCounts = canopyCounts;

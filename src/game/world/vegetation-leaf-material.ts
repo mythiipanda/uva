@@ -10,6 +10,8 @@ export const LEAF_CANOPY_UNIFORMS = {
   closeStart: { value: 0.55 },
   closeEnd: { value: 2.25 },
   viewPosition: { value: new THREE.Vector3(0, 1.55, 0) },
+  shapeAtlas: { value: null as THREE.DataTexture | null },
+  shapeDetailOffset: { value: 0 },
 };
 
 export interface LeafCanopyQualitySettings {
@@ -50,6 +52,7 @@ export function configureLeafCanopyQuality(quality: QualityLevel, vegetationNear
   LEAF_CANOPY_UNIFORMS.flutterStrength.value = settings.flutterStrength;
   LEAF_CANOPY_UNIFORMS.thinStart.value = settings.thinStart;
   LEAF_CANOPY_UNIFORMS.thinEnd.value = settings.thinEnd;
+  LEAF_CANOPY_UNIFORMS.shapeDetailOffset.value = quality === "high" ? 0 : 18;
 }
 
 export function setLeafCanopyTime(elapsedSeconds: number): void {
@@ -125,7 +128,11 @@ const LEAF_FRAGMENT_LOD = /* glsl */ `
 `;
 
 const LEAF_VERTEX_ATTRIBUTES = /* glsl */ `
+uniform sampler2D uvaCanopyShapeAtlas;
+uniform float uvaCanopyShapeDetailOffset;
 attribute vec4 aLeaf;
+attribute float aCanopyShape;
+attribute float aCanopyVertexIndex;
 attribute vec4 aLeafCenter;
 attribute vec3 aLeafNormal;
 varying vec4 vUvaLeaf;
@@ -136,6 +143,65 @@ float uvaCanopyHash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.x + p3.y) * p3.z);
+}
+
+// Consolidated small-cell batches carry one instanced archetype code in
+// aCanopyShape: 0 means the mesh geometry is already archetype-specific, while
+// 1/2/3 select spreading/rounded/upright vertex streams from a float texture
+// atlas baked into the consolidated geometry pipeline. Instance matrices remain
+// exact affine transforms.
+vec4 uvaCanopyShapeTexel(float shape, float row) {
+  float atlasRow = uvaCanopyShapeDetailOffset + (shape - 1.0) * 6.0 + row;
+  return texelFetch(uvaCanopyShapeAtlas, ivec2(int(aCanopyVertexIndex + 0.5), int(atlasRow + 0.5)), 0);
+}
+
+bool uvaCanopyUsesShapeAtlas() {
+  return aCanopyShape > 0.5;
+}
+
+vec3 uvaCanopyMorphPosition(vec3 roundedValue) {
+  if (!uvaCanopyUsesShapeAtlas()) return roundedValue;
+  return uvaCanopyShapeTexel(aCanopyShape, 0.0).xyz;
+}
+
+vec3 uvaCanopyMorphNormal(vec3 roundedValue) {
+  if (!uvaCanopyUsesShapeAtlas()) return roundedValue;
+  vec4 packed0 = uvaCanopyShapeTexel(aCanopyShape, 0.0);
+  vec4 packed1 = uvaCanopyShapeTexel(aCanopyShape, 1.0);
+  return vec3(packed0.w, packed1.xy);
+}
+
+vec3 uvaCanopyMorphColor(vec3 roundedValue) {
+  if (!uvaCanopyUsesShapeAtlas()) return roundedValue;
+  vec4 packed1 = uvaCanopyShapeTexel(aCanopyShape, 1.0);
+  vec4 packed2 = uvaCanopyShapeTexel(aCanopyShape, 2.0);
+  return vec3(packed1.zw, packed2.x);
+}
+
+vec2 uvaCanopyMorphUv(vec2 roundedValue) {
+  if (!uvaCanopyUsesShapeAtlas()) return roundedValue;
+  return uvaCanopyShapeTexel(aCanopyShape, 2.0).yz;
+}
+
+vec4 uvaCanopyMorphLeaf(vec4 roundedValue) {
+  if (!uvaCanopyUsesShapeAtlas()) return roundedValue;
+  vec4 packed2 = uvaCanopyShapeTexel(aCanopyShape, 2.0);
+  vec4 packed3 = uvaCanopyShapeTexel(aCanopyShape, 3.0);
+  return vec4(packed2.w, packed3.xyz);
+}
+
+vec4 uvaCanopyMorphLeafCenter(vec4 roundedValue) {
+  if (!uvaCanopyUsesShapeAtlas()) return roundedValue;
+  vec4 packed3 = uvaCanopyShapeTexel(aCanopyShape, 3.0);
+  vec4 packed4 = uvaCanopyShapeTexel(aCanopyShape, 4.0);
+  return vec4(packed3.w, packed4.xyz);
+}
+
+vec3 uvaCanopyMorphLeafNormal(vec3 roundedValue) {
+  if (!uvaCanopyUsesShapeAtlas()) return roundedValue;
+  vec4 packed4 = uvaCanopyShapeTexel(aCanopyShape, 4.0);
+  vec4 packed5 = uvaCanopyShapeTexel(aCanopyShape, 5.0);
+  return vec3(packed4.w, packed5.xy);
 }
 #endif
 `;
@@ -165,21 +231,28 @@ vec2 uvaWindDirection = normalize(vec2(0.84, 0.54));
 float uvaGustPhase = uvaVegetationTime * 0.72 + dot(uvaTreePosition, vec2(0.021, 0.014));
 float uvaGustWave = sin(uvaGustPhase) + 0.45 * sin(uvaGustPhase * 2.31 + uvaTreeSeedC * 6.2831853);
 float uvaHeightLever = smoothstep(1.4, 4.8, transformed.y);
-float uvaCardExposure = 0.45 + 0.55 * aLeaf.y;
+float uvaCardExposure = 0.45 + 0.55 * uvaLeafAttribute.y;
 transformed.xz += uvaWindDirection * uvaGustWave * 0.043 * uvaHeightLever * uvaCardExposure * uvaWindStrength;
 
-float uvaFlutterPhase = uvaVegetationTime * (5.8 + uvaTreeSeedB * 2.4 + aLeaf.x * 3.1)
-  + aLeaf.x * 6.2831853 + transformed.x * 2.7 + transformed.y * 1.3;
+float uvaFlutterPhase = uvaVegetationTime * (5.8 + uvaTreeSeedB * 2.4 + uvaLeafAttribute.x * 3.1)
+  + uvaLeafAttribute.x * 6.2831853 + transformed.x * 2.7 + transformed.y * 1.3;
 float uvaFlutter = sin(uvaFlutterPhase) + 0.45 * sin(uvaFlutterPhase * 1.73 + uvaTreeSeedA * 6.2831853);
-float uvaFlutterWeight = uvaFlutterStrength * aLeaf.y * (0.28 + 0.72 * uv.y);
+float uvaFlutterWeight = uvaFlutterStrength * uvaLeafAttribute.y * (0.28 + 0.72 * uvaCanopyMapUv.y);
 transformed += objectNormal * uvaFlutter * 0.018 * uvaFlutterWeight;
 transformed.xz += vec2(-uvaWindDirection.y, uvaWindDirection.x) * sin(uvaFlutterPhase * 0.61) * 0.011 * uvaFlutterWeight;
 `;
 
 function leafCanopyVertexShared(normalTransform: string, includeDynamicDeformation: boolean): string {
   return /* glsl */ `
-vUvaLeaf = aLeaf;
+vec4 uvaLeafAttribute = aLeaf;
 vec3 uvaLeafNormal = aLeafNormal;
+vec4 uvaLeafCenterAttribute = aLeafCenter;
+#ifdef USE_INSTANCING
+uvaLeafAttribute = uvaCanopyMorphLeaf(uvaLeafAttribute);
+uvaLeafNormal = uvaCanopyMorphLeafNormal(uvaLeafNormal);
+uvaLeafCenterAttribute = uvaCanopyMorphLeafCenter(uvaLeafCenterAttribute);
+#endif
+vUvaLeaf = uvaLeafAttribute;
 #ifdef USE_INSTANCING
 {
   mat3 uvaLeafInstanceNormalMatrix = mat3(instanceMatrix);
@@ -192,8 +265,8 @@ vec3 uvaLeafNormal = aLeafNormal;
 }
 #endif
 vUvaLeafNormal = normalize(${normalTransform});
-vec4 uvaLeafCenterWorld = vec4(aLeafCenter.xyz, 1.0);
-float uvaLeafCenterRadius = aLeafCenter.w;
+vec4 uvaLeafCenterWorld = vec4(uvaLeafCenterAttribute.xyz, 1.0);
+float uvaLeafCenterRadius = uvaLeafCenterAttribute.w;
 #ifdef USE_INSTANCING
 uvaLeafCenterWorld = instanceMatrix * uvaLeafCenterWorld;
 uvaLeafCenterRadius *= max(length(instanceMatrix[0].xyz), max(length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz)));
@@ -226,6 +299,8 @@ export function applyLeafCanopyMaterial(material: THREE.MeshLambertMaterial): vo
     shader.uniforms.uvaLeafThinEnd = LEAF_CANOPY_UNIFORMS.thinEnd;
     shader.uniforms.uvaLeafCloseStart = LEAF_CANOPY_UNIFORMS.closeStart;
     shader.uniforms.uvaLeafCloseEnd = LEAF_CANOPY_UNIFORMS.closeEnd;
+    shader.uniforms.uvaCanopyShapeAtlas = LEAF_CANOPY_UNIFORMS.shapeAtlas;
+    shader.uniforms.uvaCanopyShapeDetailOffset = LEAF_CANOPY_UNIFORMS.shapeDetailOffset;
     shader.vertexShader = shader.vertexShader
       .replace(
         "#define LAMBERT",
@@ -236,8 +311,51 @@ export function applyLeafCanopyMaterial(material: THREE.MeshLambertMaterial): vo
         uniform float uvaFlutterStrength;`,
       )
       .replace(
+        "#include <uv_vertex>",
+        `#include <uv_vertex>
+        #ifdef USE_MAP
+        vec2 uvaCanopyMapUv = uv;
+        #ifdef USE_INSTANCING
+        uvaCanopyMapUv = uvaCanopyMorphUv(uvaCanopyMapUv);
+        #endif
+        vMapUv = ( mapTransform * vec3( uvaCanopyMapUv, 1 ) ).xy;
+        #endif`,
+      )
+      .replace(
+        "#include <color_vertex>",
+        /* glsl */ `
+#if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA ) || defined( USE_INSTANCING_COLOR ) || defined( USE_BATCHING_COLOR )
+	vColor = vec4( 1.0 );
+#endif
+#ifdef USE_COLOR_ALPHA
+	vColor *= color;
+#elif defined( USE_COLOR )
+  vec3 uvaCanopyVertexColor = color;
+  #ifdef USE_INSTANCING
+  uvaCanopyVertexColor = uvaCanopyMorphColor(uvaCanopyVertexColor);
+  #endif
+	vColor.rgb *= uvaCanopyVertexColor;
+#endif
+#ifdef USE_INSTANCING_COLOR
+	vColor.rgb *= instanceColor.rgb;
+#endif
+#ifdef USE_BATCHING_COLOR
+	vColor *= getBatchingColor( getIndirectIndex( gl_DrawID ) );
+#endif`,
+      )
+      .replace(
+        "#include <beginnormal_vertex>",
+        `#include <beginnormal_vertex>
+        #ifdef USE_INSTANCING
+        objectNormal = uvaCanopyMorphNormal(objectNormal);
+        #endif`,
+      )
+      .replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+        transformed = uvaCanopyMorphPosition(transformed);
+        #endif
         ${LEAF_COLOR_VERTEX_SHARED}`,
       );
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -346,12 +464,28 @@ export function createLeafCanopyDepthMaterial(map: THREE.Texture, alphaTest: num
     shader.uniforms.uvaLeafThinEnd = LEAF_CANOPY_UNIFORMS.thinEnd;
     shader.uniforms.uvaLeafCloseStart = LEAF_CANOPY_UNIFORMS.closeStart;
     shader.uniforms.uvaLeafCloseEnd = LEAF_CANOPY_UNIFORMS.closeEnd;
+    shader.uniforms.uvaCanopyShapeAtlas = LEAF_CANOPY_UNIFORMS.shapeAtlas;
+    shader.uniforms.uvaCanopyShapeDetailOffset = LEAF_CANOPY_UNIFORMS.shapeDetailOffset;
     shader.uniforms.uvaLeafViewPosition = LEAF_CANOPY_UNIFORMS.viewPosition;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", `#include <common>\n${LEAF_VERTEX_ATTRIBUTES}`)
       .replace(
+        "#include <uv_vertex>",
+        `#include <uv_vertex>
+        #ifdef USE_MAP
+        vec2 uvaCanopyMapUv = uv;
+        #ifdef USE_INSTANCING
+        uvaCanopyMapUv = uvaCanopyMorphUv(uvaCanopyMapUv);
+        #endif
+        vMapUv = ( mapTransform * vec3( uvaCanopyMapUv, 1 ) ).xy;
+        #endif`,
+      )
+      .replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+        transformed = uvaCanopyMorphPosition(transformed);
+        #endif
         ${LEAF_DEPTH_VERTEX_SHARED}`,
       );
     shader.fragmentShader = shader.fragmentShader
