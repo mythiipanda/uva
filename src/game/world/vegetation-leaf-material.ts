@@ -67,14 +67,16 @@ export function syncLeafCanopyShadowView(camera: THREE.Camera): void {
 const LEAF_FRAGMENT_LOD = /* glsl */ `
 {
   float uvaLeafDistance = length(vUvaWorldPosition - cameraPosition);
-  float uvaLeafDither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
   float uvaLodDensity = 1.0 - smoothstep(uvaLeafThinStart, uvaLeafThinEnd, uvaLeafDistance);
   float uvaLodRank = vUvaLeaf.w * 0.92;
-  float uvaLodDither = (uvaLeafDither - 0.5) * 0.18;
+  // Card-stable thinning is intentionally identical in color and shadow depth.
+  // Screen-door gl_FragCoord noise crawled across the crown with camera motion;
+  // this stable per-card phase preserves complete silhouette cards instead.
+  float uvaLodDither = (fract(abs(vUvaLeaf.x) * 17.17 + 0.373) - 0.5) * 0.18;
   if (vUvaLeaf.x >= 0.0 && uvaLodRank > uvaLodDensity + uvaLodDither) discard;
   float uvaLeafCenterDistance = max(0.0, length(vUvaLeafCenter.xyz - cameraPosition) - vUvaLeafCenter.w);
   float uvaCloseFade = smoothstep(uvaLeafCloseStart, uvaLeafCloseEnd, uvaLeafCenterDistance);
-  if (uvaCloseFade < 0.999) {
+  if (vUvaLeaf.x > -1.5 && uvaCloseFade < 0.999) {
     float uvaCloseCard = fract(abs(vUvaLeaf.x) * 19.19 + 0.271);
     if (uvaCloseCard > uvaCloseFade) discard;
   }
@@ -223,8 +225,24 @@ export function applyLeafCanopyMaterial(material: THREE.MeshLambertMaterial): vo
     } else {
       shader.fragmentShader = shader.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>${LEAF_FRAGMENT_LOD}`);
     }
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "vec3 outgoingLight = uvaStylized + totalEmissiveRadiance;",
+      /* glsl */ `
+vec3 uvaCanopyAlbedo = max(diffuseColor.rgb, vec3(0.0));
+float uvaCanopyAlbedoLum = max(dot(uvaCanopyAlbedo, vec3(0.2126, 0.7152, 0.0722)), 0.045);
+vec3 uvaCanopyAlbedoHue = uvaCanopyAlbedo / uvaCanopyAlbedoLum;
+float uvaCanopyLightLum = dot(uvaStylized, vec3(0.2126, 0.7152, 0.0722));
+vec3 uvaCanopyHueLight = uvaCanopyAlbedoHue * uvaCanopyLightLum;
+// Lambert's warm sun and cool sky are still allowed to modulate value, but a
+// substantial hue-preserving component stops shaded summer foliage from
+// collapsing to brown and keeps autumn russet/gold separation legible.
+vec3 uvaCanopyLit = mix(uvaStylized, uvaCanopyHueLight, 0.48);
+float uvaCanopyUpFill = clamp(normalize(vUvaWorldNormal).y * 0.5 + 0.5, 0.0, 1.0);
+uvaCanopyLit += uvaCanopyAlbedo * (0.018 + uvaCanopyUpFill * 0.018) * (1.0 - uvaNightAmount * 0.55);
+vec3 outgoingLight = uvaCanopyLit + totalEmissiveRadiance;`,
+    );
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-leaf-canopy-instanced-v3`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-leaf-canopy-instanced-v4`;
 }
 
 const LEAF_DEPTH_FRAGMENT_CONSISTENCY = /* glsl */ `
@@ -236,7 +254,7 @@ const LEAF_DEPTH_FRAGMENT_CONSISTENCY = /* glsl */ `
   if (vUvaLeaf.x >= 0.0 && uvaLodRank > uvaLodDensity + uvaLodDither) discard;
   float uvaLeafCenterDistance = max(0.0, length(vUvaLeafCenter.xyz - uvaLeafViewPosition) - vUvaLeafCenter.w);
   float uvaCloseFade = smoothstep(uvaLeafCloseStart, uvaLeafCloseEnd, uvaLeafCenterDistance);
-  if (uvaCloseFade < 0.999) {
+  if (vUvaLeaf.x > -1.5 && uvaCloseFade < 0.999) {
     float uvaCloseCard = fract(abs(vUvaLeaf.x) * 19.19 + 0.271);
     if (uvaCloseCard > uvaCloseFade) discard;
   }

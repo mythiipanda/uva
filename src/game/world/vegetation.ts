@@ -363,11 +363,16 @@ function buildTrunkGeometry(): THREE.BufferGeometry {
 }
 
 function buildBranchScaffoldGeometry(): THREE.BufferGeometry {
+  // Low-poly open-grown scaffold: four ascending primary limbs reach most of
+  // the way into the crown shell, with a central leader carrying the upper
+  // layer. The exact crown radius still comes from measured evidence; this
+  // canonical scaffold is scaled as a proportion of that radius below rather
+  // than stopping halfway out and leaving outer foliage visually detached.
   const pieces = [
-    cylinderBetween(0, 1.9, 0, 0.9, 3.52, -0.34, 0.035, 0.012),
-    cylinderBetween(0, 2.02, 0, -0.9, 3.48, 0.36, 0.035, 0.012),
-    cylinderBetween(0.02, 2.18, 0, 0.48, 3.22, 0.72, 0.031, 0.011),
-    cylinderBetween(-0.02, 2.3, 0, -0.46, 3.26, -0.72, 0.031, 0.011),
+    cylinderBetween(0, 1.9, 0, 1.22, 3.56, -0.48, 0.038, 0.011),
+    cylinderBetween(0, 2.02, 0, -1.22, 3.5, 0.5, 0.038, 0.011),
+    cylinderBetween(0.02, 2.18, 0, 0.66, 3.32, 1.08, 0.033, 0.01),
+    cylinderBetween(-0.02, 2.3, 0, -0.64, 3.36, -1.08, 0.033, 0.01),
     cylinderBetween(0, 2.41, 0, 0.12, 4.35, 0.08, 0.03, 0.01),
   ];
   const merged = mergeStaticGeometries(pieces);
@@ -648,9 +653,13 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
     const canopyMaterial = new THREE.MeshLambertMaterial({
       vertexColors: true,
       map: leafClusterTexture,
-      alphaTest: 0.34,
-      emissive: 0x1c1008,
-      emissiveIntensity: 0.24,
+      alphaTest: 0.32,
+      // Do not add a constant warm emissive floor: at UVA's measured crown
+      // sizes that floor dominates the dark green/russet albedo and turns
+      // shaded leaf masses brown. Canopy-specific indirect fill is supplied by
+      // the leaf shader instead, so seasonal hue remains intact.
+      emissive: 0x000000,
+      emissiveIntensity: 0,
       side: THREE.DoubleSide,
     });
     const farCanopyMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -758,9 +767,9 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
         const archetypeSpec = CANOPY_ARCHETYPES[plan.archetype];
         const crownScaleBase = plan.targetCrownRadiusMeters / archetypeSpec.referenceCrownRadiusMeters;
         scratchScale.set(
-          (plan.targetCrownRadiusMeters / 2) * (plan.canopyXScale / crownScaleBase),
+          (plan.targetCrownRadiusMeters / 1.9) * (plan.canopyXScale / crownScaleBase),
           plan.targetHeightMeters / 5.6,
-          (plan.targetCrownRadiusMeters / 2) * (plan.canopyZScale / crownScaleBase),
+          (plan.targetCrownRadiusMeters / 1.9) * (plan.canopyZScale / crownScaleBase),
         );
         scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
         branchScaffolds.setMatrixAt(i, scratchMatrix);
@@ -1013,7 +1022,9 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
     // Winter strips leaves from the mid tier, but a sparse distant winter mass
     // still gives the eye terrain-scale cover without imitating green foliage.
     // Low quality uses that same cheap mass in the near and mid bands instead
-    // of paying for alpha-cut cards.
+    // of paying for alpha-cut cards. The detailed-to-far handoff itself stays
+    // coherent through matched measured dimensions and shell-preserving card
+    // thinning, without paying for a second crown surface in the mid band.
     cell.farCanopies.visible = cell.band === 2 || (quality === "low" && canopiesAllowed && cell.band < 3);
   }
 

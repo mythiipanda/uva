@@ -61,18 +61,22 @@ function leafShapes(seed: number): LeafShape[] {
       opacity: 1,
     });
   }
-  for (let pad = 0; pad < 44; pad += 1) {
+  // Broad backing pads are deliberately broken into overlapping leaf-scale
+  // clumps. The continuous alpha backing below carries crown coherence; these
+  // shapes only supply interior granularity, so they must not become giant
+  // leaf-shaped plates when a measured crown card is several meters across.
+  for (let pad = 0; pad < 64; pad += 1) {
     const angle = rng() * Math.PI * 2;
-    const radius = Math.sqrt(rng()) * 0.235;
+    const radius = Math.sqrt(rng()) * 0.24;
     shapes.push({
       x: 0.5 + Math.cos(angle) * radius,
       y: 0.53 + Math.sin(angle) * radius * 0.86,
       angle: rng() * Math.PI * 2,
-      length: 0.265 + rng() * 0.08,
-      width: 0.175 + rng() * 0.06,
-      tone: 0.4 + rng() * 0.44,
+      length: 0.135 + rng() * 0.065,
+      width: 0.072 + rng() * 0.042,
+      tone: 0.38 + rng() * 0.5,
       vein: rng(),
-      opacity: 0.55 + rng() * 0.3,
+      opacity: 0.42 + rng() * 0.28,
     });
   }
   return shapes;
@@ -140,7 +144,7 @@ export function createLeafClusterTexture(seed = 0x5eed1eaf): THREE.DataTexture {
       const boundary = 0.978 + Math.sin(angle * 3.0 + 0.7) * 0.052 + Math.sin(angle * 5.0 - 1.1) * 0.038;
       const backingCoverage = 1 - smoothstep(boundary - 0.13, boundary, radial);
       const backingNoise = valueNoise2(x * 7.3 + 11.1, y * 7.9 - 4.7);
-      let alpha = Math.max(stemCoverage(x, y) * 0.16, backingCoverage * (0.58 + backingNoise * 0.24));
+      let alpha = Math.max(stemCoverage(x, y) * 0.16, backingCoverage * (0.68 + backingNoise * 0.22));
       let tone = 0.43 + backingNoise * 0.28;
       let vein = 0;
       let bestCoverage = 0;
@@ -159,7 +163,12 @@ export function createLeafClusterTexture(seed = 0x5eed1eaf): THREE.DataTexture {
         const sample = shapeCoverage(gap, x, y).coverage;
         gapCoverage = 1 - (1 - gapCoverage) * (1 - sample);
       }
-      alpha *= 1 - gapCoverage * smoothstep(0.2, 0.62, backingCoverage) * 0.76;
+      // Gaps read as leaf-scale separation near the edge, not as large sky
+      // holes through the middle of the card. Keeping the center backed is
+      // what lets overlapping cards fuse into one measured crown volume while
+      // the scalloped rim still reads as low-poly foliage rather than a solid
+      // ellipse.
+      alpha *= 1 - gapCoverage * smoothstep(0.32, 0.72, backingCoverage) * 0.5;
       const index = (py * size + px) * 4;
       const luminance = Math.max(0, Math.min(1, 0.62 + tone * 0.42 + vein * 0.12));
       data[index] = Math.round(224 * luminance);
