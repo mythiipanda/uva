@@ -556,7 +556,16 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
           // direction exists to moire into corduroy at glancing angles.
           vec2 uvaTurfFiberGrid = uvaTurfP * (10.5 + float(uvaTurfLayer) * 0.85) + uvaTurfSeedOffset;
           vec2 uvaTurfFiberCell = floor(uvaTurfFiberGrid);
-          vec2 uvaTurfFiberUv = fract(uvaTurfFiberGrid) - 0.5;
+          // Square cells are only a deterministic spatial hash. Jittering the
+          // clump center inside each cell removes the row/column interference
+          // that otherwise minifies into diagonal crosshatch bands at glancing
+          // angles. The 0.46-cell amplitude keeps most finite blades inside
+          // their owning cell while fully decorrelating adjacent rows.
+          vec2 uvaTurfCellJitter = vec2(
+            uvaHash12(uvaTurfFiberCell * 1.927 + uvaTurfSeedOffset + vec2(3.1, 8.2)),
+            uvaHash12(uvaTurfFiberCell * 2.531 + uvaTurfSeedOffset.yx + vec2(6.7, 1.9))
+          ) - 0.5;
+          vec2 uvaTurfFiberUv = fract(uvaTurfFiberGrid) - 0.5 - uvaTurfCellJitter * 0.46;
           float uvaTurfShapeSeed = uvaHash12(uvaTurfFiberCell + uvaTurfSeedOffset);
           float uvaTurfFormSeed = uvaHash12(uvaTurfFiberCell * 2.173 + uvaTurfSeedOffset.yx + vec2(13.4, 5.2));
           float uvaTurfToneSeed = uvaHash12(uvaTurfFiberCell * 1.618034 + uvaTurfSeedOffset.yx + vec2(4.2, 9.6));
@@ -564,8 +573,12 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
           vec2 uvaTurfDirection = vec2(cos(uvaTurfAngle), sin(uvaTurfAngle));
           vec2 uvaTurfAcross = vec2(-uvaTurfDirection.y, uvaTurfDirection.x);
           vec2 uvaTurfLocal = vec2(dot(uvaTurfFiberUv, uvaTurfDirection), dot(uvaTurfFiberUv, uvaTurfAcross));
-          float uvaTurfBladeHalfLength = 0.27 + uvaTurfFormSeed * 0.1;
-          float uvaTurfBladeWidth = 0.09 + uvaTurfShapeSeed * 0.08;
+          float uvaTurfBladeHalfLength = 0.24 + uvaTurfFormSeed * 0.1;
+          // In a 8-10 cm clump cell this is roughly 3-7 mm across, closer to
+          // mown blade width than the prior centimetre-scale dashes. Three
+          // independent layers still supply cover, so the narrower marks can
+          // stay continuous without reading as floating rectangular strokes.
+          float uvaTurfBladeWidth = 0.045 + uvaTurfShapeSeed * 0.045;
           float uvaTurfBladeCurve = (uvaTurfToneSeed - 0.5) * 0.24 * uvaTurfLocal.x * uvaTurfLocal.x;
           float uvaTurfBladeCore = clamp(1.0 - abs(uvaTurfLocal.y + uvaTurfBladeCurve) / max(uvaTurfBladeWidth, 0.001), 0.0, 1.0);
           float uvaTurfBladeEnd = clamp(1.0 - abs(uvaTurfLocal.x) / max(uvaTurfBladeHalfLength, 0.001), 0.0, 1.0);
@@ -574,14 +587,21 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
           uvaTurfFiberSigned += uvaTurfBladeShape * (uvaTurfToneSeed - 0.5) * uvaTurfLayerWeight;
           uvaTurfFiberCoverage = max(uvaTurfFiberCoverage, uvaTurfBladeShape * uvaTurfLayerWeight);
         }
-        float uvaTurfPixelPitch = length(vec2(fwidth(uvaTurfP.x), fwidth(uvaTurfP.y)));
-        // The authored strokes are centimetre-scale clump widths. Fade them as
-        // screen-space minification approaches that width; random per-cell
-        // orientation prevents the residual transition grain from aligning
-        // into the moire/corduroy structure seen in G1.
-        float uvaTurfFineFade = 1.0 - smoothstep(0.005, 0.018, uvaTurfPixelPitch);
-        float uvaTurfDetailFade = (1.0 - smoothstep(4.5, 12.0, uvaTurfDistance)) * uvaTurfFineFade;
-        float uvaTurfFiberContrast = uvaTurfFiberSigned * 2.0 + (uvaTurfFiberCoverage - 0.24) * 0.32;
+        vec2 uvaTurfScreenDerivativeX = dFdx(uvaTurfP);
+        vec2 uvaTurfScreenDerivativeY = dFdy(uvaTurfP);
+        float uvaTurfPixelPitch = max(length(uvaTurfScreenDerivativeX), length(uvaTurfScreenDerivativeY));
+        // The authored strokes are millimetre-scale blade widths. Fade them
+        // before either screen axis minifies them; the vector derivatives catch
+        // the strong horizontal/vertical footprint anisotropy of glancing lawn
+        // views that scalar distance-only fades miss. Random per-cell position
+        // and orientation prevent the residual transition grain from aligning
+        // into the moire/corduroy structure seen in G1. The camera-distance
+        // fade ends well before the near-carrier radius so the carpet settles
+        // into the matched terrain carpet instead of drawing a hard circular
+        // ring at the dynamic-grid boundary.
+        float uvaTurfFineFade = 1.0 - smoothstep(0.004, 0.018, uvaTurfPixelPitch);
+        float uvaTurfDetailFade = (1.0 - smoothstep(3.6, 9.6, uvaTurfDistance)) * uvaTurfFineFade;
+        float uvaTurfFiberContrast = uvaTurfFiberSigned * 1.5 + (uvaTurfFiberCoverage - 0.24) * 0.22;
         float uvaTurfFiberCentered = clamp(uvaTurfFiberContrast, -0.75, 0.75) * uvaTurfDetailFade;
         // Restrained broad tonal variation: low-frequency enough to read as
         // maintained turf rather than noise, and luminance-led so it does not
@@ -598,7 +618,7 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         float uvaSurfaceMicroRelief = clamp(uvaTurfFiberCentered * 0.12 + uvaTurfToneCentered * 0.012, -0.08, 0.08);`,
       );
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-turf-distance-fade-v10`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-turf-distance-fade-v13`;
 }
 
 export interface GroundCoverOptions {

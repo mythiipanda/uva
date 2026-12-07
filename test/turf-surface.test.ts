@@ -141,13 +141,20 @@ describe("walking-scale turf surface finish", () => {
     expect(proof).toContain('writeFileSync(path.join(PROOF_LOCK_DIR, "owner"), PROOF_LOCK_OWNER)');
   });
 
-  it("uses finite rotated blade cells rather than noise-warped contour or corduroy grain", () => {
+  it("uses finite jittered rotated blade cells rather than noise-warped contour, lattice, or corduroy grain", () => {
     const source = readFileSync("src/game/world/groundCover.ts", "utf8");
     expect(source).toContain("uvaTurfFiberCell = floor");
+    expect(source).toContain("uvaTurfCellJitter");
     expect(source).toContain("uvaTurfLayer < 3");
     expect(source).toContain("uvaTurfBladeTaper");
-    expect(source).toContain("turf-distance-fade-v10");
+    expect(source).toContain("smoothstep(0.004, 0.018, uvaTurfPixelPitch)");
+    expect(source).toContain("smoothstep(3.6, 9.6, uvaTurfDistance)");
+    expect(source).toContain("turf-distance-fade-v13");
     expect(source).not.toContain("uvaTurfFiberPhaseA");
     expect(source).not.toContain("uvaTurfFiberNoise = uvaValueNoise");
+    const terrainMaterial = readFileSync("src/game/render/materials.ts", "utf8");
+    expect(terrainMaterial).toContain("uvaTurfCellJitter");
+    expect(terrainMaterial).toContain("uvaTurfScreenDerivativeX");
+    expect(terrainMaterial).not.toContain("uvaTurfFiberPhaseA");
   });
 });

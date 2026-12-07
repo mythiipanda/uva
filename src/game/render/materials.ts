@@ -387,17 +387,34 @@ if (uvaSurfaceDetail > 0.001) {
   uvaDetailColor = mix(uvaDetailColor, uvaBrickColor, uvaBrickMask);
   float uvaVegetationTone = uvaMacroCentered * 0.72 + uvaMiddleCentered * 0.42 + uvaFineCentered * 0.14;
   vec2 uvaTurfP = vUvaWorldPosition.xz;
-  float uvaTurfPixelPitch = length(vec2(fwidth(uvaTurfP.x), fwidth(uvaTurfP.y)));
+  vec2 uvaTurfScreenDerivativeX = dFdx(uvaTurfP);
+  vec2 uvaTurfScreenDerivativeY = dFdy(uvaTurfP);
+  float uvaTurfPixelPitch = max(length(uvaTurfScreenDerivativeX), length(uvaTurfScreenDerivativeY));
   float uvaTurfFiberFade = uvaGroundFacing
     * (1.0 - smoothstep(9.0, 30.0, uvaDetailDistance))
-    * (1.0 - smoothstep(0.012, 0.042, uvaTurfPixelPitch));
-  vec2 uvaTurfFiberDirection = vec2(-0.391635, 0.920121);
-  float uvaTurfFiberNoise = uvaValueNoise(uvaTurfP * 0.67 + vec2(4.1, 9.3));
-  float uvaTurfFiberPhaseA = dot(uvaTurfP, uvaTurfFiberDirection) * 29.0 + uvaTurfFiberNoise * 7.2;
-  float uvaTurfFiberPhaseB = dot(uvaTurfP, vec2(-uvaTurfFiberDirection.y, uvaTurfFiberDirection.x)) * 21.0 + uvaTurfFiberNoise * 4.9;
-  float uvaTurfFiberA = smoothstep(0.22, 0.92, 1.0 - abs(fract(uvaTurfFiberPhaseA) * 2.0 - 1.0));
-  float uvaTurfFiberB = smoothstep(0.3, 0.94, 1.0 - abs(fract(uvaTurfFiberPhaseB) * 2.0 - 1.0));
-  float uvaTurfFiberCentered = (uvaTurfFiberA * 0.68 + uvaTurfFiberB * 0.1 - 0.54) * uvaTurfFiberFade;
+    * (1.0 - smoothstep(0.008, 0.028, uvaTurfPixelPitch));
+  // Decorrelated clump-scale fibers. The prior global axis-aligned pair of
+  // phase waves encoded the mowing direction as high-frequency stripes and
+  // minified into diagonal corduroy. These finite jittered dashes use the same
+  // clump scale as the near turf carrier but have random cell orientation.
+  vec2 uvaTurfFiberGrid = uvaTurfP * 10.5 + vec2(4.1, 9.3);
+  vec2 uvaTurfFiberCell = floor(uvaTurfFiberGrid);
+  vec2 uvaTurfCellJitter = vec2(
+    uvaHash12(uvaTurfFiberCell * 1.927 + vec2(3.1, 8.2)),
+    uvaHash12(uvaTurfFiberCell * 2.531 + vec2(6.7, 1.9))
+  ) - 0.5;
+  vec2 uvaTurfFiberUv = fract(uvaTurfFiberGrid) - 0.5 - uvaTurfCellJitter * 0.46;
+  float uvaTurfFiberSeed = uvaHash12(uvaTurfFiberCell + vec2(4.1, 9.3));
+  float uvaTurfFiberToneSeed = uvaHash12(uvaTurfFiberCell * 1.618034 + vec2(7.7, 2.9));
+  float uvaTurfFiberAngle = uvaTurfFiberSeed * 6.2831853;
+  vec2 uvaTurfFiberDirection = vec2(cos(uvaTurfFiberAngle), sin(uvaTurfFiberAngle));
+  vec2 uvaTurfFiberAcross = vec2(-uvaTurfFiberDirection.y, uvaTurfFiberDirection.x);
+  vec2 uvaTurfFiberLocal = vec2(dot(uvaTurfFiberUv, uvaTurfFiberDirection), dot(uvaTurfFiberUv, uvaTurfFiberAcross));
+  float uvaTurfFiberWidth = 0.045 + uvaTurfFiberSeed * 0.04;
+  float uvaTurfFiberCore = clamp(1.0 - abs(uvaTurfFiberLocal.y) / max(uvaTurfFiberWidth, 0.001), 0.0, 1.0);
+  float uvaTurfFiberEnd = clamp(1.0 - abs(uvaTurfFiberLocal.x) / 0.29, 0.0, 1.0);
+  float uvaTurfFiberA = smoothstep(0.05, 0.68, uvaTurfFiberCore) * smoothstep(0.0, 0.34, uvaTurfFiberEnd);
+  float uvaTurfFiberCentered = (uvaTurfFiberA * (uvaTurfFiberToneSeed - 0.5) * 1.28 + (uvaTurfFiberA - 0.34) * 0.1) * uvaTurfFiberFade;
   // Derived from the measured OSM Lawn axis used by the world generator
   // (origin [-0.0388, 0.4449], direction [-0.3916, 0.9201]). The 5.4 m mowing
   // lane width is an authored maintenance-scale inference already used by the

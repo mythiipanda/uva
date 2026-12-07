@@ -273,10 +273,25 @@ vec3 uvaCanopyHueLight = uvaCanopyAlbedoHue * uvaCanopyLightLum;
 vec3 uvaCanopyLit = mix(uvaStylized, uvaCanopyHueLight, 0.58);
 float uvaCanopyUpFill = clamp(normalize(vUvaWorldNormal).y * 0.5 + 0.5, 0.0, 1.0);
 uvaCanopyLit += uvaCanopyAlbedo * (0.032 + uvaCanopyUpFill * 0.032) * (1.0 - uvaNightAmount * 0.55);
+// Evidence-constrained evening inference: low sun and the documented warm
+// Lighting-of-the-Lawn installation graze outer leaves rather than lighting
+// the whole crown uniformly. Reuse the shared atmosphere uniforms and keep the
+// contribution albedo-modulated, so autumn russet/gold separation survives
+// while crown edges gain depth and warmth without any extra light, shadow pass,
+// geometry, or draw call. The small coefficients are authored visual
+// calibration, not a measured irradiance value.
+vec3 uvaCanopyWorldNormal = normalize(vUvaWorldNormal);
+vec2 uvaCanopyAzimuth = uvaCanopyWorldNormal.xz / max(length(uvaCanopyWorldNormal.xz), 0.001);
+vec2 uvaCanopySunAzimuth = uvaSunAzimuth / max(length(uvaSunAzimuth), 0.001);
+float uvaCanopySunEdge = max(dot(uvaCanopyAzimuth, uvaCanopySunAzimuth), 0.0);
+vec3 uvaCanopyViewDirection = normalize(cameraPosition - vUvaWorldPosition);
+float uvaCanopyGrazingEdge = pow(clamp(1.0 - abs(dot(uvaCanopyWorldNormal, uvaCanopyViewDirection)), 0.0, 1.0), 1.6);
+uvaCanopyLit += uvaCanopyAlbedo * vec3(1.0, 0.34, 0.055) * uvaGoldenAmount * uvaCanopySunEdge * (0.3 + uvaCanopyGrazingEdge * 0.7) * 0.07;
+uvaCanopyLit += uvaCanopyAlbedo * vec3(1.0, 0.42, 0.08) * uvaLotlWashAmount * (0.24 + uvaCanopyUpFill * 0.42 + uvaCanopyGrazingEdge * 0.22) * 0.075;
 vec3 outgoingLight = uvaCanopyLit + totalEmissiveRadiance;`,
     );
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-leaf-canopy-instanced-v5`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-leaf-canopy-instanced-v6`;
 }
 
 const LEAF_DEPTH_FRAGMENT_CONSISTENCY = /* glsl */ `

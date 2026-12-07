@@ -9,6 +9,16 @@ export const CANOPY_CARD_COUNTS: Record<CanopyGeometryDetail, number> = {
 };
 
 export const CANOPY_STRUCTURAL_CARD_RATIO = 0.22;
+/** Five card-equivalent slots (ten triangles) are reserved for a recessed,
+ * continuous inner occlusion volume. The published card-count constants remain
+ * total triangle-budget slots, so high/medium canopy cost is exactly unchanged
+ * while the interior stops depending on accidental card overlap. */
+export const CANOPY_CORE_CARD_SLOTS = 5;
+export const CANOPY_CORE_TRIANGLE_COUNT = CANOPY_CORE_CARD_SLOTS * 2;
+
+export function canopyLeafCardCount(detail: CanopyGeometryDetail): number {
+  return CANOPY_CARD_COUNTS[detail] - CANOPY_CORE_CARD_SLOTS;
+}
 
 export interface LeafCanopyGeometryOptions {
   seed: number;
@@ -45,7 +55,7 @@ const SILHOUETTE_SHAPES = {
     verticalRadius: 0.32,
     centerYRatio: 0.48,
     horizontalAspect: 0.88,
-    cardWidthRatio: 0.36,
+    cardWidthRatio: 0.39,
     verticalCardAlignment: 0.68,
     cardHeightRatio: 1.0,
     lobeAmplitude: 0.13,
@@ -54,7 +64,7 @@ const SILHOUETTE_SHAPES = {
     verticalRadius: 0.43,
     centerYRatio: 0.52,
     horizontalAspect: 0.86,
-    cardWidthRatio: 0.36,
+    cardWidthRatio: 0.39,
     verticalCardAlignment: 0.58,
     cardHeightRatio: 1.03,
     lobeAmplitude: 0.1,
@@ -233,21 +243,26 @@ function rotateY(point: Vec3Tuple, yaw: number): Vec3Tuple {
   return { x: point.x * c + point.z * s, y: point.y, z: -point.x * s + point.z * c };
 }
 
-/** Builds a non-indexed crown from small clustered leaf-card impostors.
- * Positions are canonical reference meters: measured tree instances continue
- * to scale this geometry exactly as the prior solid canopy did. Cards are
- * stratified through the crown volume, then folded and given crown-volume
- * normals so no single card has to carry the silhouette. The established
- * triangle budget is spent entirely on overlapping leaf lobes: interior
- * connector cards supply close-range continuous occlusion while shell cards
- * carry the scalloped surface, foliage granularity, wind, and persistent LOD
- * structure. No rectangular or barrel-shaped solid
- * is allowed to become the visible crown silhouette. */
+/** Builds a non-indexed crown from small clustered leaf-card impostors plus a
+ * recessed inner occlusion shell. Positions are canonical reference meters:
+ * measured tree instances continue to scale this geometry exactly as the prior
+ * canopy did. Cards are stratified through the crown volume, then folded and
+ * given crown-volume normals so no single card has to carry the silhouette.
+ * The established triangle budget is unchanged: five low-value card slots are
+ * redesigned as ten continuous inner-occlusion triangles, while the remaining
+ * overlapping leaf lobes carry the scalloped surface, foliage granularity,
+ * wind, and persistent LOD structure. The recessed shell never reaches the
+ * measured crown envelope, so the visible silhouette remains leaf-card mass
+ * rather than a rectangular or barrel-shaped solid. */
 export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions): THREE.BufferGeometry {
   const rng = mulberry32(options.seed);
   const cards: CardSpec[] = [];
-  for (let i = 0; i < options.cardCount; i += 1) cards.push(makeCardSpec(options, rng, i));
-  const structuralCount = Math.max(3, Math.floor(cards.length * CANOPY_STRUCTURAL_CARD_RATIO));
+  const leafCardCount = Math.max(8, options.cardCount - CANOPY_CORE_CARD_SLOTS);
+  for (let i = 0; i < leafCardCount; i += 1) cards.push(makeCardSpec(options, rng, i));
+  // Keep the same number of persistent shell cards as the pre-redesign budget.
+  // The denominator is the total slot budget, not only the remaining leaf-card
+  // count, because the core triangles are constant-cost replacement geometry.
+  const structuralCount = Math.min(cards.length, Math.max(3, Math.floor(options.cardCount * CANOPY_STRUCTURAL_CARD_RATIO)));
   // Reserve persistent structure across the same azimuthal lobes that carry
   // the close silhouette. First pick the outermost card in each lobe, then fill
   // any remaining structural slots by radial importance. This keeps distance
@@ -353,6 +368,65 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
       pushVec(leafNormals, foldNormal);
     }
   });
+
+  // Cost-neutral inner occlusion volume: ten triangles replace the five
+  // lowest-value card slots rather than being added to the budget. It is
+  // deliberately recessed to roughly two-thirds of the measured crown radius,
+  // so it cannot own the outer silhouette. Its job is only continuous depth
+  // and shadow mass behind the overlapping shell cards; the leaf cards remain
+  // the visible scalloped edge. Smooth crown-space normals prevent the low-
+  // polygon occluder from reading as a faceted barrel where cards separate.
+  const corePhase = seedPhase(options.seed);
+  const coreRadiusX = crownRadiusX * 0.66;
+  const coreRadiusZ = crownRadiusZ * 0.66;
+  const coreRadiusY = crownRadiusY * 0.78;
+  const coreTop = {
+    x: Math.cos(corePhase) * crownRadiusX * 0.055,
+    y: crownCenterY + coreRadiusY,
+    z: Math.sin(corePhase) * crownRadiusZ * 0.055,
+  };
+  const coreBottom = {
+    x: -Math.cos(corePhase) * crownRadiusX * 0.04,
+    y: crownCenterY - coreRadiusY * 0.88,
+    z: -Math.sin(corePhase) * crownRadiusZ * 0.04,
+  };
+  const coreRing: Vec3Tuple[] = [];
+  for (let segment = 0; segment < CANOPY_CORE_CARD_SLOTS; segment += 1) {
+    const angle = corePhase + (segment / CANOPY_CORE_CARD_SLOTS) * Math.PI * 2;
+    const asymmetric = 1 + Math.sin(angle * 3 + corePhase * 0.7) * 0.045;
+    coreRing.push({
+      x: Math.cos(angle) * coreRadiusX * asymmetric,
+      y: crownCenterY + Math.sin(angle * 2 - corePhase) * coreRadiusY * 0.045,
+      z: Math.sin(angle) * coreRadiusZ * asymmetric,
+    });
+  }
+  const pushCoreVertex = (point: Vec3Tuple): void => {
+    const normal = crownSurfaceNormalAt(point);
+    const heightT = clamp((point.y - crownBaseY) / Math.max(0.001, crownDepth), 0, 1);
+    const vertexTone = clamp(0.56 + heightT * 0.28, 0.52, 0.86);
+    pushVec(positions, point);
+    pushVec(normals, normal);
+    colors.push(vertexTone * 0.965, vertexTone, vertexTone * 0.905);
+    // Sample the backed center of the procedural leaf texture. The core is an
+    // occluder seen through small separations, not another silhouette card.
+    uvs.push(
+      clamp(0.5 + (point.x / Math.max(0.001, crownRadiusX)) * 0.035, 0.46, 0.54),
+      clamp(0.55 + (point.z / Math.max(0.001, crownRadiusZ)) * 0.03, 0.49, 0.61),
+    );
+    leafMeta.push(-0.42, 0.035, 0.18, 0);
+    leafCenters.push(0, crownCenterY, 0, Math.max(crownRadiusX, crownRadiusZ) * 0.44);
+    pushVec(leafNormals, normal);
+  };
+  const pushCoreTriangle = (a: Vec3Tuple, b: Vec3Tuple, c: Vec3Tuple): void => {
+    pushCoreVertex(a);
+    pushCoreVertex(b);
+    pushCoreVertex(c);
+  };
+  for (let segment = 0; segment < CANOPY_CORE_CARD_SLOTS; segment += 1) {
+    const next = (segment + 1) % CANOPY_CORE_CARD_SLOTS;
+    pushCoreTriangle(coreTop, coreRing[segment]!, coreRing[next]!);
+    pushCoreTriangle(coreBottom, coreRing[next]!, coreRing[segment]!);
+  }
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
