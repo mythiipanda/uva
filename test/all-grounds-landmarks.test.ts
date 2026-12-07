@@ -130,7 +130,7 @@ describe("all-Grounds non-central landmark cohort", () => {
       detailedResidenceHalls: 9,
       entryCanopies: 9,
       brickPierEntryCanopies: true,
-      glazedCornerStairTowers: true,
+      glazedCornerStairTowers: 9,
       paleUpperFloorBands: true,
     });
     expect(result.group.getObjectByName("landmark-davenport-field")!.userData.features).toMatchObject({

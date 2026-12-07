@@ -114,7 +114,9 @@ describe("designed atmosphere", () => {
     expect(brick.r - Math.max(brick.g, brick.b)).toBeGreaterThan(0.12);
     expect(srgbHslOfHex(GRASS).h).toBeGreaterThan(0.18);
     expect(srgbHslOfHex(GRASS).h).toBeLessThan(0.27);
-    expect(srgbHslOfHex(GRASS).s).toBeLessThan(0.22);
+    // DESIGN.md specifies lawn #6f9a4a; keep the saturation bounded rather than forcing a grayer conflicting palette.
+    expect(GRASS).toBe(0x6f9a4a);
+    expect(srgbHslOfHex(GRASS).s).toBeLessThan(0.4);
     expect(srgbHslOfHex(SKY_PRESETS.day.sky).s).toBeLessThan(0.45);
     expect(luminance(COLUMN_WHITE)).toBeGreaterThan(luminance(TRIM_WHITE));
     expect(luminance(TRIM_WHITE)).toBeGreaterThan(luminance(PATH));
