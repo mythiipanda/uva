@@ -20,7 +20,7 @@ import { buildBetaBridgeLandmark } from "./landmarks/beta-bridge";
 import { buildCabellLandmark } from "./landmarks/cabell";
 import { buildLawnLandmark } from "./landmarks/lawn";
 import { buildPavilionLandmark } from "./landmarks/pavilion";
-import { buildShannonLandmark } from "./landmarks/shannon";
+import { buildAldermanLibraryLandmark } from "./landmarks/alderman-library";
 import { buildRiceLandmark } from "./landmarks/rice";
 import { buildNewcombLandmark } from "./landmarks/newcomb";
 import { buildScottStadiumLandmark, measureScottStadiumFootprintConsumption } from "./landmarks/scott-stadium";
@@ -132,7 +132,7 @@ const LANDMARK_BUILDERS: Record<string, LandmarkBuilder> = {
   "fralin-museum": (g, _kit, pos, building, _world, materials, terrain) => buildFralinMuseumLandmark(g, pos, building, materials, terrain),
   "memorial-gymnasium": (g, _kit, pos, building, _world, materials, terrain) => buildMemorialGymnasiumLandmark(g, pos, building, materials, terrain),
   "mcintire-amphitheatre": (g, _kit, pos, building, _world, materials, terrain) => buildMcIntireAmphitheatreLandmark(g, pos, building, materials, terrain),
-  "shannon-library": (g, _kit, pos, building, _world, materials, terrain) => buildShannonLandmark(g, pos, building, materials, terrain),
+  "shannon-library": (g, _kit, pos, building, _world, materials, terrain) => buildAldermanLibraryLandmark(g, pos, building, materials, terrain),
   "rice-hall": (g, _kit, pos, building, _world, materials, terrain) => buildRiceLandmark(g, pos, building, materials, terrain),
   "newcomb-hall": (g, _kit, pos, building, world, materials, terrain) => buildNewcombLandmark(g, pos, building, world, materials, terrain),
   "memorial-to-enslaved-laborers": (g, _kit, pos, _building, _world, materials, terrain) => buildMemorialEnslavedLaborersLandmark(g, pos, materials, terrain),
