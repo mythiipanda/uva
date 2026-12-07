@@ -231,6 +231,26 @@ describe("measured OSM stair geometry", () => {
     console.info(`stair-ramp-seam-cost ${JSON.stringify({ stepCount: run.stepCount, triangles: sink.triangleCount })}`);
   });
 
+  it("adds only restrained sub-centimetre nosing relief at the measured tread edges", () => {
+    const world = slopedWorld();
+    const run = measured(world);
+    const sink = createSink();
+    pushMeasuredStairRun(run, () => sink);
+    const nosingLikeYs: number[] = [];
+    for (let index = 1; index < sink.positions.length; index += 3) {
+      const y = sink.positions[index]!;
+      const treadY = Math.round(y / run.riserHeight) * run.riserHeight;
+      const lift = y - treadY;
+      if (Math.abs(lift - 0.0016) < 0.0002 || Math.abs(lift - 0.0052) < 0.0002) nosingLikeYs.push(y);
+    }
+    expect(nosingLikeYs.length).toBeGreaterThanOrEqual(run.stepCount);
+    for (const y of nosingLikeYs) {
+      const treadY = Math.round(y / run.riserHeight) * run.riserHeight;
+      expect(y - treadY).toBeLessThanOrEqual(0.0053);
+    }
+    expect(sink.triangleCount).toBe(68);
+  });
+
   it("emits only stepped chunk geometry for a stair line, without the duplicate flat ribbon", () => {
     const world = slopedWorld();
     const terrain = createTerrainSampler(world.terrain);
@@ -239,10 +259,10 @@ describe("measured OSM stair geometry", () => {
     buildTerrain(world, chunks, materials, terrain);
     const built = chunks.build({ solid: materials.solid, water: materials.water, window: materials.window });
 
-    // Ten treads cost four triangles each (top plus riser). On this straight uniform slope,
+    // Ten treads cost six triangles each (top, nosing edge, plus riser). On this straight uniform slope,
     // adaptive continuous side skirts simplify to one segment per side, costing eight triangles total.
     // A surviving flat ribbon would add at least twenty more.
-    expect(built.triangles).toBe(48);
+    expect(built.triangles).toBe(68);
     built.group.traverse((object) => {
       if ("geometry" in object) (object as { geometry: { dispose(): void } }).geometry.dispose();
     });

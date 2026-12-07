@@ -18,6 +18,10 @@ const SIDEWALK_CONTROL_JOINT = 0x716e66;
 const SIDEWALK_CONTROL_JOINT_SPACING = 3.6;
 const SIDEWALK_CONTROL_JOINT_DEPTH = 0.034;
 const SIDEWALK_CONTROL_JOINT_LIFT = 0.008;
+const GUTTER_FLOWLINE_SEAM = 0x30353a;
+const GUTTER_FLOWLINE_LIFT = 0.0025;
+const RAMP_EDGE_SEAM = 0x686b64;
+const RAMP_EDGE_LIFT = 0.004;
 
 function clampToBand(lateral: number, start: number, end: number): number {
   const epsilon = Math.min(0.002, Math.max(0.0001, Math.abs(end - start) * 0.02));
@@ -158,11 +162,78 @@ function emitSidewalkControlJoints(model: CirculationSliceModel, sinkFor: SinkRe
   return triangles;
 }
 
+function emitGutterFlowlineSeams(
+  model: CirculationSliceModel,
+  profiles: readonly CirculationProfile[],
+  sinkFor: SinkResolver,
+): number {
+  let triangles = 0;
+  const seamWidth = 0.036;
+  const inset = 0.012;
+  triangles += emitSurfaceStrip(
+    model,
+    profiles,
+    (profile) => -profile.rightEdgeOffset + inset,
+    (profile) => -profile.rightEdgeOffset + Math.min(profile.gutterWidth * 0.32, inset + seamWidth),
+    GUTTER_FLOWLINE_SEAM,
+    sinkFor,
+    GUTTER_FLOWLINE_LIFT,
+  );
+  triangles += emitSurfaceStrip(
+    model,
+    profiles,
+    (profile) => profile.leftEdgeOffset - Math.min(profile.gutterWidth * 0.32, inset + seamWidth),
+    (profile) => profile.leftEdgeOffset - inset,
+    GUTTER_FLOWLINE_SEAM,
+    sinkFor,
+    GUTTER_FLOWLINE_LIFT,
+  );
+  return triangles;
+}
+
+function emitCurbRampEdgeAccents(model: CirculationSliceModel, sinkFor: SinkResolver): number {
+  let triangles = 0;
+  const stripHalfWidth = 0.018;
+  const inset = 0.018;
+  for (const ramp of model.ramps) {
+    const centerProfile = sampleCirculationProfile(model, ramp.chainageMeters);
+    const rampRun = centerProfile.curbTopWidth + model.template.rampRunMeters * centerProfile.detailFactor;
+    if (rampRun < inset * 4 || model.template.rampWidthMeters < stripHalfWidth * 4) continue;
+    for (const edgeSign of [-1, 1] as const) {
+      const edgeChainage = ramp.chainageMeters + edgeSign * (model.template.rampWidthMeters / 2 - stripHalfWidth * 1.25);
+      const before = sampleCirculationProfile(model, edgeChainage - stripHalfWidth);
+      const after = sampleCirculationProfile(model, edgeChainage + stripHalfWidth);
+      if (ramp.side === "left") {
+        triangles += emitSurfaceStrip(
+          model,
+          [before, after],
+          (profile) => profile.leftEdgeOffset + inset,
+          (profile) => profile.leftEdgeOffset + rampRun - inset,
+          RAMP_EDGE_SEAM,
+          sinkFor,
+          RAMP_EDGE_LIFT,
+        );
+      } else {
+        triangles += emitSurfaceStrip(
+          model,
+          [before, after],
+          (profile) => -profile.rightEdgeOffset - rampRun + inset,
+          (profile) => -profile.rightEdgeOffset - inset,
+          RAMP_EDGE_SEAM,
+          sinkFor,
+          RAMP_EDGE_LIFT,
+        );
+      }
+    }
+  }
+  return triangles;
+}
+
 // Derived anti-z-fighting/layer-separation lifts, not measured paint or plate
 // thickness. They preserve the pre-existing crossing layer order while the
 // horizontal positions and carriageway heights come from measured circulation evidence.
-const CROSSING_SURFACE_LIFT = 0.007;
-const CROSSING_MARKING_LIFT = 0.021;
+const CROSSING_SURFACE_LIFT = 0.006;
+const CROSSING_MARKING_LIFT = 0.016;
 
 interface CrossingFrame {
   x: number;
@@ -401,8 +472,10 @@ export function pushCirculationCrossSectionTo(model: CirculationSliceModel, sink
   triangles += emitSurfaceStrip(model, profiles, rightSidewalkOuter, rightCurbOuter, CONCRETE, trackingSinkFor);
   triangles += emitSurfaceStrip(model, profiles, leftCurbOuter, leftSidewalkOuter, CONCRETE, trackingSinkFor);
   triangles += emitSidewalkControlJoints(model, trackingSinkFor);
+  triangles += emitGutterFlowlineSeams(model, profiles, trackingSinkFor);
   triangles += emitCurbFace(model, profiles, "left", trackingSinkFor);
   triangles += emitCurbFace(model, profiles, "right", trackingSinkFor);
+  triangles += emitCurbRampEdgeAccents(model, trackingSinkFor);
 
   for (const crossing of model.crossings) {
     if (crossing.visualWidthMeters.use !== "styling" || crossing.centerline.length < 2) continue;

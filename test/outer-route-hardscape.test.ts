@@ -81,18 +81,22 @@ describe("outer route hardscape corridor admission", () => {
       evidencePolicy: Record<string, string>;
       expansionControl: Record<string, string>;
     };
-    expect(admission.corridors.map((corridor) => corridor.id)).toEqual(["corner-west-main", "mccormick-alderman-scott", "emmet-jpj"]);
-    for (const corridor of admission.corridors) expect(corridor.admittedLineIds.length).toBeGreaterThanOrEqual(7);
+    expect(admission.corridors.map((corridor) => corridor.id)).toEqual(["corner-west-main", "mccormick-alderman-scott", "emmet-jpj", "madison-preston"]);
+    for (const corridor of admission.corridors.filter((candidate) => candidate.id !== "madison-preston")) expect(corridor.admittedLineIds.length).toBeGreaterThanOrEqual(7);
+    expect(admission.corridors.find((candidate) => candidate.id === "madison-preston")?.admittedLineIds).toEqual(["w1053956315", "w929402357", "w929476656"]);
     expect(admission.admittedLineIds).toContain("w911087681");
     expect(admission.admittedLineIds).toContain("w935852720");
     expect(admission.admittedLineIds).toContain("w335685408");
-    expect(admission.rejected.map((decision) => decision.id)).toEqual(expect.arrayContaining(["w341713427", "w930404516", "w930404517", "w1420051890", "w735047216", "w935636012", "w931895008", "w883599220"]));
+    expect(admission.admittedLineIds).toContain("w1053956315");
+    expect(admission.admittedLineIds).toContain("w929402357");
+    expect(admission.rejected.map((decision) => decision.id)).toEqual(expect.arrayContaining(["w341713427", "w930404516", "w930404517", "w1420051890", "w735047216", "w935636012", "w931895008", "w883599220", "w929476661", "w929476662", "w929476663", "w929476657"]));
     expect(admission.rejected.find((decision) => decision.id === "w341713427")?.reason).toContain("remains insufficient");
     expect(admission.evidencePolicy.crossSections).toContain("w341713427 remains inactive");
     expect(admission.expansionControl.intersectionPolicy).toContain("no invented");
     expect(admission.expansionControl.networkAdmission).toContain("closed explicit");
     expect(admission.decisions.every((decision) => decision.present)).toBe(true);
     expect(new Set(admission.decisions.map((decision) => decision.id)).size).toBe(admission.decisions.length);
+    expect(admission.decisions.find((decision) => decision.id === "w929402357")).toMatchObject({ admission: "admit", surface: null, widthEvidence: "compiled-runtime-width-or-feature-default-not-reauthored" });
     expect(admission.decisions.filter((decision) => decision.admission === "admit").reduce((sum, decision) => sum + (decision.lengthMeters ?? 0), 0)).toBeLessThan(5000);
   });
 
@@ -102,6 +106,7 @@ describe("outer route hardscape corridor admission", () => {
     }
     expect(pathSurfaceJointSpec(lineById("w917896138")), "paving-stones West Main edge").toMatchObject({ construction: "control-joints" });
     expect(pathSurfaceJointSpec(lineById("w335685408")), "untagged JPJ sidewalk continuity fallback").toMatchObject({ construction: "control-joints" });
+    expect(pathSurfaceJointSpec(lineById("w929402357")), "untagged Madison sidewalk continuity fallback").toMatchObject({ construction: "control-joints" });
     expect(lineById("w341713427").circulation?.surface).toBe("asphalt");
     expect(lineInOuterRouteHardscapeCorridor(lineById("w341713427"))).toBe(false);
   });

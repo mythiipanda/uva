@@ -50,7 +50,7 @@ describe("hardscape paver material depth", () => {
     expect(pathSurfaceJointSpec(line("medium-paved", "footway", "paving-stones", 64))).toMatchObject({
       construction: "brick-pavers",
       rhythmic: true,
-      hex: 0x6c4d43,
+      hex: 0x583f38,
     });
     expect(pathSurfaceJointSpec(line("explicit-brick", "footway", "brick", 150))).toMatchObject({
       construction: "brick-pavers",
@@ -116,7 +116,7 @@ describe("hardscape paver material depth", () => {
     expect(ys.some((y) => Math.abs(y - PATH_SURFACE_JOINT_Y) < 1e-6)).toBe(true);
     expect(ys.some((y) => y < 0.07)).toBe(true);
     expect(a.positions.length / 3).toBeGreaterThan(40);
-    expect(a.positions.length / 3).toBeLessThan(150);
+    expect(a.positions.length / 3).toBeLessThan(210);
   });
 
   it("emits a bounded two-level asphalt carriageway with the measured-depth gutter and edge faces", () => {

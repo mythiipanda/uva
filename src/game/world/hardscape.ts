@@ -21,7 +21,7 @@ import type { TerrainConformance } from "./terrain-conformance";
 
 export const CROSSWALK_PAINT = 0xd9d4c7;
 export const CROSSING_PLATE_Y = 0.1;
-export const CROSSING_STRIPE_Y = 0.116;
+export const CROSSING_STRIPE_Y = 0.112;
 export const PATH_SURFACE_JOINT_Y = 0.09;
 
 const ASPHALT_PATH = 0x555b61;
@@ -29,6 +29,7 @@ const CONCRETE_ROAD = 0x70736e;
 const GRAVEL_PATH = 0x8a8069;
 const UNPAVED_PATH = 0x807359;
 const CONTROL_JOINT = 0x716e66;
+const CONTROL_JOINT_GROOVE = 0x5f5c55;
 export const CONCRETE_EDGE = 0x8f8b80;
 const CONCRETE_EDGE_FACE = 0x77746c;
 export const CONCRETE_EDGE_Y = 0.086;
@@ -42,14 +43,17 @@ const ROAD_STEP_FACE = 0x343a41;
 export const PAVER_SURFACE = 0x835147;
 const PAVER_EDGE = 0x6f4238;
 const PAVER_EDGE_FACE = 0x51342e;
-const PAVER_MORTAR = 0x6c4d43;
+const PAVER_MORTAR = 0x583f38;
 export const PAVER_LAWN_TRANSITION = 0x777a57;
 const PAVER_EDGE_BAND_WIDTH = 0.17;
 const PAVER_EDGE_INSET = 0.018;
 const PAVER_EDGE_BASE_Y = 0.062;
-export const PAVER_EDGE_Y = 0.097;
+export const PAVER_EDGE_Y = 0.108;
 export const PAVER_JOINT_Y = 0.112;
 export const PAVER_TRANSVERSE_JOINT_Y = 0.14;
+// Shallow derived arris depth for walking-scale joint definition. These are
+// construction-visualization depths, not measured OSM vertical dimensions.
+const CONTROL_JOINT_RELIEF_DROP = 0.006;
 
 export const PLAZA_PAVING_JOINT = CONTROL_JOINT;
 export const PLAZA_PAVING_JOINT_LIFT = 0.025;
@@ -119,7 +123,7 @@ export function lineInCentralCornerHardscapeCorridor(line: WorldLine): boolean {
   return CENTRAL_CORNER_ADMITTED_LINE_IDS.has(line.id);
 }
 
-export type OuterRouteCorridorId = "corner-west-main" | "mccormick-alderman-scott" | "emmet-jpj";
+export type OuterRouteCorridorId = "corner-west-main" | "mccormick-alderman-scott" | "emmet-jpj" | "madison-preston";
 
 export interface OuterRouteHardscapeEvidenceSpec {
   readonly id: string;
@@ -196,6 +200,18 @@ export const OUTER_ROUTE_HARDSCAPE_EVIDENCE: readonly OuterRouteHardscapeEvidenc
   { id: "w930404516", corridor: "emmet-jpj", role: "intersection-fragment", admission: "reject", reason: "2.4 m sidewalk fragment at the end of the diagonal corridor; too short and intersection-bound to admit without fresh context evidence" },
   { id: "w930404517", corridor: "emmet-jpj", role: "intersection-fragment", admission: "reject", reason: "1.9 m sidewalk fragment at the end of the diagonal corridor; too short and intersection-bound to admit without fresh context evidence" },
   { id: "w673015932", corridor: "emmet-jpj", role: "parallel-branch", admission: "reject", reason: "west-side arena sidewalk is real OSM evidence but is discontinuous from the admitted diagonal without unmeasured intersection fragments, so it remains outside this bounded expansion" },
+
+  // Madison Avenue approach to Preston Avenue. The long parallel ways are
+  // complete existing OSM sidewalk centerlines; they are admitted as walking
+  // continuity only, while their untagged concrete material remains the
+  // pre-existing runtime fallback rather than a new surface measurement.
+  { id: "w929476656", corridor: "madison-preston", role: "outer-sidewalk", admission: "admit", reason: "untagged OSM sidewalk centerline forming the continuous north-side Madison Avenue approach to Preston; admitted for walking continuity with the existing concrete fallback explicitly not treated as measured material evidence" },
+  { id: "w929402357", corridor: "madison-preston", role: "outer-sidewalk", admission: "admit", reason: "untagged OSM sidewalk centerline forming the continuous south-side Madison Avenue approach to Preston; admitted as a whole measured line because this lane does not invent chainage clipping" },
+  { id: "w1053956315", corridor: "madison-preston", role: "outer-crossing", admission: "admit", reason: "existing OSM crossing way across Madison Avenue at the Preston approach; crossing definition follows only the source centerline" },
+  { id: "w929476663", corridor: "madison-preston", role: "parallel-branch", admission: "reject", reason: "OSM sidewalk evidence is real but branches into the Preston-side local network rather than continuing the bounded Madison walking spine" },
+  { id: "w929476662", corridor: "madison-preston", role: "parallel-branch", admission: "reject", reason: "short local-sidewalk branch duplicates the approach network and would add intersection clutter without corner-radius evidence" },
+  { id: "w929476661", corridor: "madison-preston", role: "overextended-continuation", admission: "reject", reason: "OSM sidewalk continuation extends away from the bounded Madison/Preston approach; admitting the whole line would overextend detail" },
+  { id: "w929476657", corridor: "madison-preston", role: "intersection-fragment", admission: "reject", reason: "layer-minus-one sidewalk fragment is an underpass/intersection context rather than evidence for surface walking detail in this bounded approach" },
 ]);
 
 const OUTER_ROUTE_ADMITTED_LINE_IDS = new Set(
@@ -238,7 +254,7 @@ export function describeOuterRouteHardscapeAdmission(lines: readonly WorldLine[]
       reason: line ? spec.reason : `${spec.reason}; source line is absent from the runtime world snapshot`,
     };
   });
-  const corridors = (["corner-west-main", "mccormick-alderman-scott", "emmet-jpj"] as const).map((corridor) => ({
+  const corridors = (["corner-west-main", "mccormick-alderman-scott", "emmet-jpj", "madison-preston"] as const).map((corridor) => ({
     id: corridor,
     admittedLineIds: decisions.filter((decision) => decision.corridor === corridor && decision.admission === "admit").map((decision) => decision.id).sort(),
     rejectedLineIds: decisions.filter((decision) => decision.corridor === corridor && decision.admission === "reject").map((decision) => decision.id).sort(),
@@ -474,6 +490,40 @@ function pushPaverEdgeRevealTo(points: readonly Vec2[], width: number, sinkFor: 
   return pushEdgeRevealTo(points, width / 2 - 0.006, PAVER_EDGE_BASE_Y, PAVER_EDGE_Y - 0.001, PAVER_EDGE_FACE, sinkFor);
 }
 
+function pushTransverseJointReliefTo(
+  frame: PathFrame,
+  centerOffset: number,
+  half: number,
+  depth: number,
+  topY: number,
+  drop: number,
+  hex: number,
+  sinkFor: SinkResolver,
+): number {
+  if (half <= 0.01 || depth <= 0.004 || drop <= 0.0005) return 0;
+  const [r, g, b] = colorRGB(hex);
+  let count = 0;
+  for (const side of [-1, 1] as const) {
+    const seamCenterX = frame.cx + frame.nx * centerOffset + frame.ux * side * depth * 0.5;
+    const seamCenterZ = frame.cz + frame.nz * centerOffset + frame.uz * side * depth * 0.5;
+    const ax = seamCenterX + frame.nx * half;
+    const az = seamCenterZ + frame.nz * half;
+    const bx = seamCenterX - frame.nx * half;
+    const bz = seamCenterZ - frame.nz * half;
+    pushQuad(
+      sinkFor(seamCenterX, seamCenterZ),
+      ax, topY, az,
+      bx, topY, bz,
+      bx, topY - drop, bz,
+      ax, topY - drop, az,
+      frame.ux * side, 0, frame.uz * side,
+      r * 0.86, g * 0.86, b * 0.86,
+    );
+    count += 2;
+  }
+  return count;
+}
+
 function pushPaverTransverseJointsTo(
   points: readonly Vec2[],
   cumulative: readonly number[],
@@ -485,6 +535,7 @@ function pushPaverTransverseJointsTo(
   hex: number,
   sinkFor: SinkResolver,
   terrainConformance?: TerrainConformance,
+  reliefDrop = 0,
 ): number {
   let count = 0;
   for (let station = spacing; station < length - 0.42; station += spacing) {
@@ -503,6 +554,51 @@ function pushPaverTransverseJointsTo(
       terrainConformance,
     );
     count += 1;
+    count += pushTransverseJointReliefTo(frame, 0, half, depth, y, reliefDrop, hex, sinkFor);
+  }
+  return count;
+}
+
+function pushControlJointGroovesTo(
+  points: readonly Vec2[],
+  cumulative: readonly number[],
+  length: number,
+  half: number,
+  spacing: number,
+  depth: number,
+  sinkFor: SinkResolver,
+  terrainConformance?: TerrainConformance,
+): number {
+  let count = 0;
+  const grooveWidth = depth * 0.74;
+  // Narrow control-joint shadows need only shallow conformance refinement: the
+  // vertical arrises carry the walking-scale edge, while full lattice-depth
+  // refinement would multiply geometry far beyond the visual width of the seam.
+  const grooveConformance = terrainConformance ? { ...terrainConformance, maxDepth: 1 } : undefined;
+  let jointIndex = 0;
+  for (let station = spacing; station < length - 0.42; station += spacing) {
+    jointIndex += 1;
+    const frame = pathFrameAt(points, cumulative, station);
+    pushFlatRibbonTo(
+      [
+        [frame.cx + frame.nx * half, frame.cz + frame.nz * half],
+        [frame.cx - frame.nx * half, frame.cz - frame.nz * half],
+      ],
+      grooveWidth,
+      PATH_SURFACE_JOINT_Y,
+      CONTROL_JOINT_GROOVE,
+      sinkFor,
+      0,
+      1,
+      grooveConformance,
+    );
+    count += 1;
+    // Keep most sawcut control joints color-only. Every fifth regular joint
+    // receives a shallow arris as the sparse expansion-joint cue; this avoids
+    // turning the whole sidewalk network into high-frequency microgeometry.
+    if (jointIndex % 5 === 0) {
+      count += pushTransverseJointReliefTo(frame, 0, half, grooveWidth, PATH_SURFACE_JOINT_Y, CONTROL_JOINT_RELIEF_DROP, CONTROL_JOINT_GROOVE, sinkFor);
+    }
   }
   return count;
 }
@@ -525,7 +621,7 @@ function pushConcreteWalkConstructionTo(
   pushFlatRibbonSideBandsTo(points, innerHalf, outerHalf, CONCRETE_EDGE_Y, CONCRETE_EDGE, sinkFor, 37, 0.985, terrainConformance);
   count += 2;
   count += pushEdgeRevealTo(points, width / 2 - 0.006, 0.058, CONCRETE_EDGE_Y - 0.001, CONCRETE_EDGE_FACE, sinkFor);
-  count += pushPaverTransverseJointsTo(points, cumulative, length, fieldHalf, spec.spacing, spec.depth, PATH_SURFACE_JOINT_Y, spec.hex, sinkFor, terrainConformance);
+  count += pushControlJointGroovesTo(points, cumulative, length, fieldHalf, spec.spacing, spec.depth, sinkFor, terrainConformance);
   return count;
 }
 
@@ -610,7 +706,7 @@ export function pushPathSurfaceJointsTo(
 
   const inset = Math.min(0.08, width * 0.08);
   const half = Math.max(0.2, width / 2 - inset);
-  return pushPaverTransverseJointsTo(points, cumulative, length, half, spec.spacing, spec.depth, PATH_SURFACE_JOINT_Y, spec.hex, sinkFor, terrainConformance);
+  return pushPaverTransverseJointsTo(points, cumulative, length, half, spec.spacing, spec.depth, PATH_SURFACE_JOINT_Y, spec.hex, sinkFor, terrainConformance, CONTROL_JOINT_RELIEF_DROP);
 }
 
 function latticePositions(min: number, max: number, spacing: number): number[] {

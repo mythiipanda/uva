@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { compilePinnedCirculation, compilePinnedCirculationV2 } from "../scripts/lib/circulation-construction";
-import { createSink } from "../src/game/render/merge";
+import { colorRGB, createSink } from "../src/game/render/merge";
 import {
   chainagePointAt,
   circulationCurbCollisionRuns,
@@ -188,6 +188,37 @@ describe("circulation runtime expansion activation", () => {
         }
       }
     }
+  });
+
+
+  it("adds only restrained gutter-flowline and supported ramp-edge articulation", async () => {
+    const world = await v2ProductionFixture();
+    const colorCount = (slice: ReturnType<typeof newcomb>, hex: number): number => {
+      const sink = createSink();
+      pushCirculationCrossSectionTo(slice, () => sink);
+      const [r, g, b] = colorRGB(hex);
+      let count = 0;
+      for (let index = 0; index < sink.colors.length; index += 3) {
+        if (
+          Math.abs(sink.colors[index]! - r) < 0.002 &&
+          Math.abs(sink.colors[index + 1]! - g) < 0.002 &&
+          Math.abs(sink.colors[index + 2]! - b) < 0.002
+        ) count += 1;
+      }
+      return count;
+    };
+
+    // Flowlines are continuous but narrow seams inside the already measured
+    // gutter pan; they are not drain grates or added street furniture.
+    expect(colorCount(newcomb(world), 0x30353a)).toBeGreaterThan(80);
+    expect(colorCount(university(world), 0x30353a)).toBeGreaterThan(20);
+
+    // Newcomb has one supported lowered-kerb side, so exactly two ramp-edge
+    // strips are emitted. McCormick has support on both sides, so four strips.
+    // Unsupported endpoints contribute no painted/geometric accent.
+    expect(colorCount(newcomb(world), 0x686b64)).toBe(12);
+    expect(colorCount(mccormick(world), 0x686b64)).toBe(24);
+    expect(colorCount(university(world), 0x686b64)).toBe(0);
   });
 
   it("stays inside activation geometry and collision cost budgets", async () => {
