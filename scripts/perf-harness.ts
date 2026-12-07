@@ -326,7 +326,7 @@ interface HookSummary {
   rendererInfoAvailable: boolean;
 }
 
-export type GpuBackend = "default" | "d3d11";
+export type GpuBackend = "default" | "d3d11" | "nvidia-egl" | "nvidia-vulkan";
 
 interface BrowserLaunchInfo {
   headless: boolean;
@@ -449,7 +449,7 @@ function usage(): string {
     "  --movement-ms=<ms>              Moving-camera frame sampling duration, default 9000.",
     "  --quality=<auto|high>           Quality preference seeded before app boot, default auto.",
     "  --headless=<boolean>            Launch Chromium headless, default true.",
-    "  --gpu-backend=<default|d3d11>   Chromium GPU backend preference, default default.",
+    "  --gpu-backend=<default|d3d11|nvidia-egl|nvidia-vulkan>   Chromium GPU backend preference, default default.",
     "  --trace=<off|attrib-light|attrib-deep>  Chromium tracing attribution profile, default off.",
     "  --production-attribution=<off|ring|timing>  Production attribution mode, default off for strict frequency evidence.",
     "  --production-attribution-capacity=<1..10000>  Production attribution ring capacity when enabled, default 2400.",
@@ -537,8 +537,8 @@ function parseArgs(argv: string[]): HarnessOptions {
       if (value !== "true" && value !== "false") throw new Error(`headless must be true or false, got ${value}`);
       options.headless = value === "true";
     } else if (name === "gpu-backend") {
-      if (value !== "default" && value !== "d3d11") throw new Error(`gpu-backend must be default or d3d11, got ${value}`);
-      options.gpuBackend = value;
+      if (!["default", "d3d11", "nvidia-egl", "nvidia-vulkan"].includes(value)) throw new Error(`gpu-backend must be default, d3d11, nvidia-egl, or nvidia-vulkan, got ${value}`);
+      options.gpuBackend = value as GpuBackend;
     } else if (name === "trace") {
       if (value !== "off" && value !== "attrib-light" && value !== "attrib-deep") throw new Error(`trace must be off, attrib-light, or attrib-deep, got ${value}`);
       options.trace = value;
@@ -918,8 +918,8 @@ function parseHooks(value: unknown): HookSummary {
 
 function gpuBackendField(record: Record<string, unknown>, key: string, pathName: string): GpuBackend {
   const value = stringField(record, key, pathName);
-  if (value !== "default" && value !== "d3d11") throw new Error(`browser probe report invalid GPU backend ${pathName}.${key}`);
-  return value;
+  if (!["default", "d3d11", "nvidia-egl", "nvidia-vulkan"].includes(value)) throw new Error(`browser probe report invalid GPU backend ${pathName}.${key}`);
+  return value as GpuBackend;
 }
 
 function parseBrowserLaunch(value: unknown): BrowserLaunchInfo {

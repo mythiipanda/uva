@@ -58,7 +58,7 @@ if (runningUnderVitest) {
       const result = await runCli([tsxCliPath(), "scripts/perf-harness.ts", "--gpu-backend=vulkan"]);
 
       expect(result.code).not.toBe(0);
-      expect(result.stderr).toContain("gpu-backend must be default or d3d11");
+      expect(result.stderr).toContain("gpu-backend must be default, d3d11, nvidia-egl, or nvidia-vulkan");
     }, 30000);
 
     it("propagates the GPU backend into the browser probe invocation", async () => {
@@ -95,7 +95,7 @@ if (runningUnderVitest) {
       const result = await runCli(["scripts/browser-perf-probe.mjs", "--url=http://127.0.0.1:1", "--out=.artifacts/perf/unused.json", "--gpu-backend=opengl"]);
 
       expect(result.code).not.toBe(0);
-      expect(result.stderr).toContain("gpu-backend must be default or d3d11");
+      expect(result.stderr).toContain("gpu-backend must be default, d3d11, nvidia-egl, or nvidia-vulkan");
     }, 30000);
   });
 } else {

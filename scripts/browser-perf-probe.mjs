@@ -161,7 +161,7 @@ function usage() {
     "  --quality=<auto|high>  Quality preference seeded before app boot, default auto",
     "  --viewport=<WxH>       Browser viewport, default 1280x720",
     "  --headless=<boolean>   Launch Chromium headless, default true",
-    "  --gpu-backend=<default|d3d11>",
+    "  --gpu-backend=<default|d3d11|nvidia-egl|nvidia-vulkan>",
     "                         Chromium GPU backend preference, default default",
     "  --trace=<off|attrib-light|attrib-deep>",
     "                         Chrome tracing profile for attribution, default off",
@@ -355,7 +355,7 @@ function parseArgs(argv) {
       if (value !== "true" && value !== "false") throw new Error(`headless must be true or false, got ${value}`);
       options.headless = value === "true";
     } else if (name === "gpu-backend") {
-      if (value !== "default" && value !== "d3d11") throw new Error(`gpu-backend must be default or d3d11, got ${value}`);
+      if (!["default", "d3d11", "nvidia-egl", "nvidia-vulkan"].includes(value)) throw new Error(`gpu-backend must be default, d3d11, nvidia-egl, or nvidia-vulkan, got ${value}`);
       options.gpuBackend = value;
     } else if (name === "trace") {
       if (value !== "off" && value !== "attrib-light" && value !== "attrib-deep") throw new Error(`trace must be off, attrib-light, or attrib-deep, got ${value}`);
@@ -1655,6 +1655,10 @@ function chromiumLaunchSettings(options) {
   if (options.gpuBackend === "d3d11" && process.platform === "win32") {
     args.push("--use-angle=d3d11", "--ignore-gpu-blocklist");
     if (options.headless) ignoreDefaultArgs.push("--disable-gpu");
+  } else if (options.gpuBackend === "nvidia-egl" && process.platform === "linux") {
+    args.push("--use-angle=gl-egl", "--ignore-gpu-blocklist", "--enable-gpu");
+  } else if (options.gpuBackend === "nvidia-vulkan" && process.platform === "linux") {
+    args.push("--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu");
   }
   return Object.freeze({
     headless: options.headless,

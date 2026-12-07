@@ -133,6 +133,7 @@ export function validateBatchMatrix(matrix, expectedSha = null) {
     if (!QUALITIES.includes(entry.quality)) problems.push(`${at}.quality is invalid`);
     if (!PRODUCTION_ATTRIBUTION_MODES.includes(entry.productionAttribution)) problems.push(`${at}.productionAttribution is invalid`);
     if (!TRACE_PROFILES.includes(entry.trace)) problems.push(`${at}.trace is invalid`);
+    if (entry.gpuBackend !== undefined && !["default", "d3d11", "nvidia-egl", "nvidia-vulkan"].includes(entry.gpuBackend)) problems.push(`${at}.gpuBackend is invalid`);
     if (!finitePositiveInteger(entry.productionAttributionCapacity) || entry.productionAttributionCapacity > 10000) problems.push(`${at}.productionAttributionCapacity must be 1..10000`);
     for (const key of ["warmupMs", "sampleMs", "settleMs", "movementMs"]) {
       if (!finitePositiveInteger(entry[key])) problems.push(`${at}.${key} must be a positive integer`);
@@ -182,7 +183,7 @@ function harnessArgumentsForEntry(entry, outDir, port, skipBuild) {
     `--movement-ms=${entry.movementMs}`,
     `--quality=${entry.quality}`,
     "--headless=true",
-    "--gpu-backend=default",
+    `--gpu-backend=${entry.gpuBackend ?? "default"}`,
     `--trace=${entry.trace}`,
     `--production-attribution=${entry.productionAttribution}`,
     `--production-attribution-capacity=${entry.productionAttributionCapacity}`,
