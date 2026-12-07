@@ -567,7 +567,7 @@ function offsetHsl(color: THREE.Color, h: number, s: number, l: number): void {
   color.getHSL(scratchHsl);
   color.setHSL(
     (scratchHsl.h + h + 1) % 1,
-    Math.max(0.12, Math.min(0.76, scratchHsl.s + s)),
+    Math.max(0.12, Math.min(0.72, scratchHsl.s + s)),
     Math.max(0.18, Math.min(0.52, scratchHsl.l + l)),
   );
 }
@@ -589,7 +589,7 @@ export function canopyColor(tree: TreePoint, season: Season, out: THREE.Color, c
     const groveNoise = valueNoise2(tree.position[0] * 0.018 - 2.2, tree.position[1] * 0.018 + 5.4);
     const species = Math.max(
       0,
-      Math.min(1, region * 0.25 + groveNoise * 0.2 + spec.autumnCenter * 0.48 + (a - 0.5) * spec.autumnSpread),
+      Math.min(1, region * 0.25 + groveNoise * 0.2 + spec.autumnCenter * 0.48 + (a - 0.5) * spec.autumnSpread * 0.55),
     );
     let upper = 1;
     while (upper < AUTUMN_RAMP.length - 1 && species > AUTUMN_RAMP[upper]![0]) upper += 1;
@@ -597,7 +597,7 @@ export function canopyColor(tree: TreePoint, season: Season, out: THREE.Color, c
     const upperStop = AUTUMN_RAMP[upper]!;
     const blend = (species - lowerStop[0]) / Math.max(0.0001, upperStop[0] - lowerStop[0]);
     out.setHex(lowerStop[1]).lerp(scratchAutumnColor.setHex(upperStop[1]), Math.max(0, Math.min(1, blend)));
-    offsetHsl(out, spec.autumnHueBias + (a - 0.5) * 0.018, 0.045 + (b - 0.5) * 0.12, 0.02 + (c - 0.5) * 0.105 + spec.lightnessBias);
+    offsetHsl(out, spec.autumnHueBias + (a - 0.5) * 0.018, (b - 0.5) * 0.12, 0.02 + (c - 0.5) * 0.105 + spec.lightnessBias);
     return;
   }
   out.setHex(SEASON_TINTS[season]);
@@ -661,7 +661,7 @@ export function canopyArchetypeForTree(tree: TreePoint, measured: MeasuredCanopy
   const rng = mulberry32(hashString(`${tree.id}:habit`));
   const regional = valueNoise2(tree.position[0] * 0.006 + 8.4, tree.position[1] * 0.006 - 3.7);
   const grove = valueNoise2(tree.position[0] * 0.017 - 5.1, tree.position[1] * 0.017 + 2.8);
-  const mixture = regional * 0.54 + grove * 0.34 + (rng() - 0.5) * 0.12 + 0.06;
+  const mixture = regional * 0.54 + grove * 0.34 + (rng() - 0.5) * 0.025 + 0.06;
   if (mixture < 0.42) return "spreading";
   if (mixture > 0.68) return "upright";
   return "rounded";
