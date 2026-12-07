@@ -325,7 +325,7 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
     const rank = structural ? 0 : 0.08 + (cardIndex / rankDenominator) * 0.92;
     const leafSeed = structural ? -0.62 - card.seed * 0.3 : card.seed;
     const foldNormal = normalize3(cross3(card.u, card.v), card.crownNormal);
-    const foldDepth = card.halfWidth * (0.18 + card.seed * 0.055 + card.radial * 0.065) * (card.seed < 0.5 ? -1 : 1);
+    const foldDepth = card.halfWidth * (0.22 + card.seed * 0.06 + card.radial * 0.08) * (card.seed < 0.5 ? -1 : 1);
     const cornerPoint = (uSign: number, vSign: number) => addScaled(
       addScaled(addScaled(card.center, card.u, uSign * card.halfWidth), card.v, vSign * card.halfHeight),
       foldNormal,
@@ -339,7 +339,7 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
     ];
     const order = [0, 1, 2, 0, 2, 3];
     const heightT = clamp((card.center.y - crownBaseY) / Math.max(0.001, crownDepth), 0, 1);
-    const cardTone = clamp(0.72 + heightT * 0.2 + card.radial * 0.05 + (card.seed - 0.5) * 0.22, 0.6, 1);
+    const cardTone = clamp(0.66 + heightT * 0.22 + card.radial * 0.1 + (card.seed - 0.5) * 0.26, 0.52, 1);
     const warm = (card.seed - 0.5) * 0.03;
     for (const cornerIndex of order) {
       const corner = corners[cornerIndex]!;
@@ -351,7 +351,7 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
       // merge into one continuously lit leafy mass while alpha geometry supplies
       // the granular edge.
       pushVec(normals, crownSurfaceNormalAt(corner.point));
-      const vertexTone = clamp(cardTone + (corner.v - 0.45) * 0.09 + (corner.u - 0.5) * 0.018, 0.56, 1);
+      const vertexTone = clamp(cardTone + (corner.v - 0.45) * 0.1 + (corner.u - 0.5) * 0.024, 0.48, 1);
       colors.push(
         clamp(vertexTone * (0.96 + warm), 0.45, 1),
         clamp(vertexTone, 0.45, 1),
@@ -403,7 +403,7 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
   const pushCoreVertex = (point: Vec3Tuple): void => {
     const normal = crownSurfaceNormalAt(point);
     const heightT = clamp((point.y - crownBaseY) / Math.max(0.001, crownDepth), 0, 1);
-    const vertexTone = clamp(0.64 + heightT * 0.24, 0.6, 0.9);
+    const vertexTone = clamp(0.5 + heightT * 0.2, 0.48, 0.72);
     pushVec(positions, point);
     pushVec(normals, normal);
     colors.push(vertexTone * 0.965, vertexTone, vertexTone * 0.905);

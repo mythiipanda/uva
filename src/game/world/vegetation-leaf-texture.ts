@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { mulberry32, valueNoise2 } from "./geo";
 
-export const LEAF_CLUSTER_TEXTURE_SIZE = 64;
+export const LEAF_CLUSTER_TEXTURE_SIZE = 128;
 
 interface LeafShape {
   x: number;
@@ -25,7 +25,7 @@ function leafShapes(seed: number): LeafShape[] {
   const branchlets = 10;
   for (let branchlet = 0; branchlet < branchlets; branchlet += 1) {
     const branchAngle = (branchlet / branchlets) * Math.PI * 2 + (rng() - 0.5) * 0.32;
-    const centerRadius = 0.18 + rng() * 0.09;
+    const centerRadius = 0.22 + rng() * 0.14;
     const centerX = 0.5 + Math.cos(branchAngle) * centerRadius;
     const centerY = 0.53 + Math.sin(branchAngle) * centerRadius * 0.86;
     const leaves = 5 + Math.floor(rng() * 2);
@@ -49,7 +49,7 @@ function leafShapes(seed: number): LeafShape[] {
   }
   for (let inner = 0; inner < 24; inner += 1) {
     const angle = rng() * Math.PI * 2;
-    const radius = Math.sqrt(rng()) * 0.25;
+    const radius = Math.sqrt(rng()) * 0.31;
     shapes.push({
       x: 0.5 + Math.cos(angle) * radius,
       y: 0.53 + Math.sin(angle) * radius * 0.88,
@@ -62,12 +62,12 @@ function leafShapes(seed: number): LeafShape[] {
     });
   }
   // Broad backing pads are deliberately broken into overlapping leaf-scale
-  // clumps. The continuous alpha backing below carries crown coherence; these
-  // shapes only supply interior granularity, so they must not become giant
-  // leaf-shaped plates when a measured crown card is several meters across.
+  // clumps. They are mostly opaque like real foliage; broad translucent haze
+  // would alpha-to-coverage dither into close-range confetti instead of
+  // reading as woody leaf mass.
   for (let pad = 0; pad < 64; pad += 1) {
     const angle = rng() * Math.PI * 2;
-    const radius = Math.sqrt(rng()) * 0.24;
+    const radius = Math.sqrt(rng()) * 0.32;
     shapes.push({
       x: 0.5 + Math.cos(angle) * radius,
       y: 0.53 + Math.sin(angle) * radius * 0.86,
@@ -76,7 +76,7 @@ function leafShapes(seed: number): LeafShape[] {
       width: 0.072 + rng() * 0.042,
       tone: 0.38 + rng() * 0.5,
       vein: rng(),
-      opacity: 0.42 + rng() * 0.28,
+      opacity: 0.86 + rng() * 0.14,
     });
   }
   return shapes;
@@ -144,7 +144,13 @@ export function createLeafClusterTexture(seed = 0x5eed1eaf): THREE.DataTexture {
       const boundary = 0.945 + Math.sin(angle * 3.0 + 0.7) * 0.075 + Math.sin(angle * 5.0 - 1.1) * 0.055;
       const backingCoverage = 1 - smoothstep(boundary - 0.13, boundary, radial);
       const backingNoise = valueNoise2(x * 7.3 + 11.1, y * 7.9 - 4.7);
-      let alpha = Math.max(stemCoverage(x, y) * 0.16, backingCoverage * (0.84 + backingNoise * 0.13));
+      // The backing is patchy structural mass, not translucent haze. Low
+      // values fall below the material alpha cutoff instead of producing a
+      // screen-door dither, while noise-selected portions rise high enough to
+      // fuse neighboring leaf shapes into branch-scale clumps.
+      const backingMass = smoothstep(0.3, 0.64, backingNoise);
+      const backingStrength = backingMass * 0.82;
+      let alpha = Math.max(stemCoverage(x, y) * 0.18, backingCoverage * backingStrength);
       let tone = 0.43 + backingNoise * 0.28;
       let vein = 0;
       let bestCoverage = 0;
@@ -168,12 +174,13 @@ export function createLeafClusterTexture(seed = 0x5eed1eaf): THREE.DataTexture {
       // what lets overlapping cards fuse into one measured crown volume while
       // the scalloped rim still reads as low-poly foliage rather than a solid
       // ellipse.
-      alpha *= 1 - gapCoverage * smoothstep(0.38, 0.78, backingCoverage) * 0.38;
+      const radialGapWeight = 0.18 + smoothstep(0.35, 0.9, radial) * 0.38;
+      alpha *= 1 - gapCoverage * radialGapWeight;
       const index = (py * size + px) * 4;
-      const luminance = Math.max(0, Math.min(1, 0.74 + tone * 0.25 + vein * 0.07));
-      data[index] = Math.round(224 * luminance);
+      const luminance = Math.max(0, Math.min(1, 0.58 + tone * 0.42 + vein * 0.09));
+      data[index] = Math.round(214 * luminance);
       data[index + 1] = Math.round(232 * luminance);
-      data[index + 2] = Math.round(218 * luminance);
+      data[index + 2] = Math.round(204 * luminance);
       data[index + 3] = Math.round(Math.max(0, Math.min(1, alpha)) * 255);
     }
   }

@@ -4,7 +4,6 @@ import type { WorldSnapshot } from "@/types/world";
 import { AUTUMN_FOLIAGE, LAMP_DARK, SEASON_TINTS, TREE_TRUNK } from "../materials/palette";
 import { applyStylizedLighting } from "../render/materials";
 import { QUALITY_PROFILES } from "../render/quality";
-import { mergeStaticGeometries } from "../render/merge";
 import { buildGroundCover } from "./groundCover";
 import type { GroundDetailLookup } from "./ground-detail";
 import {
@@ -483,33 +482,6 @@ function verticalExtentOf(geometry: THREE.BufferGeometry): { min: number; max: n
   return { min: box.min.y, max: box.max.y };
 }
 
-function cylinderBetween(
-  ax: number,
-  ay: number,
-  az: number,
-  bx: number,
-  by: number,
-  bz: number,
-  radiusBottom: number,
-  radiusTop: number,
-  radialSegments = 3,
-): THREE.CylinderGeometry {
-  const dx = bx - ax;
-  const dy = by - ay;
-  const dz = bz - az;
-  const length = Math.hypot(dx, dy, dz);
-  const geometry = new THREE.CylinderGeometry(radiusTop, radiusBottom, length, radialSegments, 1, true);
-  const direction = new THREE.Vector3(dx / length, dy / length, dz / length);
-  const quaternion = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
-  const matrix = new THREE.Matrix4().compose(
-    new THREE.Vector3((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2),
-    quaternion,
-    new THREE.Vector3(1, 1, 1),
-  );
-  geometry.applyMatrix4(matrix);
-  return geometry;
-}
-
 function paintWoodGeometry(geometry: THREE.BufferGeometry, maxY: number): THREE.BufferGeometry {
   const positions = geometry.getAttribute("position");
   const colors = new Float32Array(positions.count * 3);
@@ -519,23 +491,55 @@ function paintWoodGeometry(geometry: THREE.BufferGeometry, maxY: number): THREE.
     const z = positions.getZ(i);
     const heightT = clamp(y / maxY, 0, 1);
     const barkNoise = valueNoise2(x * 8.1 + y * 1.7, z * 8.3 - y * 0.9) - 0.5;
-    const tone = clamp(1.04 + heightT * 0.18 + barkNoise * 0.075, 0.97, 1.36);
-    colors[i * 3] = tone * 1.08;
+    // Vertex tones stay inside the instance albedo range; the older >1 values
+    // clipped to pale bark patches under direct sun. Fine dark/light bark
+    // separation is supplied procedurally in the material shader instead.
+    const tone = clamp(0.9 + heightT * 0.13 + barkNoise * 0.1, 0.8, 1.08);
+    colors[i * 3] = tone * 1.05;
     colors[i * 3 + 1] = tone;
-    colors[i * 3 + 2] = tone * 0.9;
+    colors[i * 3 + 2] = tone * 0.88;
   }
   geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   return geometry;
 }
 
 function buildTrunkGeometry(): THREE.BufferGeometry {
-  const pieces = [
-    cylinderBetween(0, 0, 0, 0.085, 1.2, -0.055, 0.39, 0.23, 4),
-    cylinderBetween(0.085, 1.2, -0.055, 0, 2.3, 0, 0.23, 0.135, 4),
-  ];
-  const merged = mergeStaticGeometries(pieces);
-  for (const piece of pieces) piece.dispose();
-  return paintWoodGeometry(merged, 2.3);
+  // Sixteen triangles are redistributed from two open four-sided cylinders
+  // into one continuous eight-sided tapered trunk. The old construction left
+  // a visible sky-colored seam where the two mismatched open ends met at the
+  // bend. Shared indexed ring vertices eliminate that gap, smooth the close
+  // silhouette, and keep the established per-tree triangle count exactly
+  // unchanged. Radius harmonics stay small so the measured trunk width scale
+  // and collision footprint are not reinterpreted as new evidence.
+  const radialSegments = 8;
+  const positions: number[] = [];
+  const bottomCenter = { x: 0, y: 0, z: 0 };
+  const topCenter = { x: 0.035, y: 2.3, z: -0.02 };
+  for (let ring = 0; ring < 2; ring += 1) {
+    for (let segment = 0; segment < radialSegments; segment += 1) {
+      const angle = (segment / radialSegments) * Math.PI * 2 + 0.11;
+      const bottomRadius = 0.39 * (1 + Math.sin(angle * 3 + 0.4) * 0.045 + Math.cos(angle * 5 - 0.7) * 0.022);
+      const topRadius = 0.135 * (1 + Math.sin(angle * 2 + 1.1) * 0.018);
+      const center = ring === 0 ? bottomCenter : topCenter;
+      const radius = ring === 0 ? bottomRadius : topRadius;
+      positions.push(center.x + Math.cos(angle) * radius, center.y, center.z + Math.sin(angle) * radius);
+    }
+  }
+  const indices: number[] = [];
+  for (let segment = 0; segment < radialSegments; segment += 1) {
+    const next = (segment + 1) % radialSegments;
+    const bottom = segment;
+    const bottomNext = next;
+    const top = radialSegments + segment;
+    const topNext = radialSegments + next;
+    indices.push(bottom, top, bottomNext, bottomNext, top, topNext);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+  return paintWoodGeometry(geometry, 2.3);
 }
 
 type BranchVec3 = readonly [number, number, number];
@@ -656,6 +660,48 @@ function buildBranchScaffoldGeometry(): THREE.BufferGeometry {
 
 export const TRUNK_CLOSE_FADE_START_METERS = 1.2;
 export const TRUNK_CLOSE_FADE_END_METERS = 5.2;
+
+function applyWoodBarkDetailMaterial(material: THREE.MeshLambertMaterial): void {
+  const baseOnBeforeCompile = material.onBeforeCompile;
+  const baseCacheKey = material.customProgramCacheKey;
+  material.onBeforeCompile = (shader, renderer) => {
+    baseOnBeforeCompile(shader, renderer);
+    shader.vertexShader = shader.vertexShader
+      .replace("#define LAMBERT", "#define LAMBERT\nvarying vec3 vUvaWoodLocal;")
+      .replace("#include <begin_vertex>", `#include <begin_vertex>
+        vUvaWoodLocal = position;`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#define LAMBERT", "#define LAMBERT\nvarying vec3 vUvaWoodLocal;")
+      .replace("#include <color_fragment>", /* glsl */ `#include <color_fragment>
+{
+  float uvaWoodAngle = atan(vUvaWoodLocal.z, vUvaWoodLocal.x);
+  float uvaWoodY = vUvaWoodLocal.y;
+  float uvaBarkLongWave = sin(uvaWoodAngle * 9.0 + sin(uvaWoodY * 2.7) * 0.9 + sin(uvaWoodY * 11.3 + uvaWoodAngle * 2.0) * 0.32);
+  float uvaBarkFineWave = sin(uvaWoodY * 21.0 + uvaWoodAngle * 4.0) * sin(uvaWoodAngle * 3.0 - uvaWoodY * 5.2);
+  float uvaBarkGroove = smoothstep(0.15, 0.95, uvaBarkLongWave * 0.5 + 0.5);
+  float uvaBarkTone = 0.93 + uvaBarkGroove * 0.1 + uvaBarkFineWave * 0.025;
+  float uvaBarkHeightLift = smoothstep(0.0, 2.2, uvaWoodY) * 0.035;
+  vec3 uvaBarkMultiplier = vec3(uvaBarkTone + uvaBarkHeightLift, uvaBarkTone * 0.985 + uvaBarkHeightLift, uvaBarkTone * 0.94 + uvaBarkHeightLift);
+  float uvaBarkDetailDistance = length(vUvaWorldPosition - cameraPosition);
+  float uvaBarkDetailWeight = 1.0 - smoothstep(18.0, 70.0, uvaBarkDetailDistance);
+  diffuseColor.rgb *= mix(vec3(1.0), uvaBarkMultiplier, uvaBarkDetailWeight);
+}
+`);
+    // Bark under a crown should remain a shaded brown surface rather than a
+    // black silhouette. Reuse the shared shader's shadedness/night terms and
+    // modulate the tiny fill by albedo, so this is restrained woody ambient
+    // separation rather than an emissive decal or an added light source.
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "vec3 outgoingLight = uvaStylized + totalEmissiveRadiance;",
+      /* glsl */ `
+vec3 uvaWoodAlbedo = max(diffuseColor.rgb, vec3(0.0));
+vec3 uvaWoodLift = sqrt(uvaWoodAlbedo) * vec3(0.96, 0.78, 0.6);
+float uvaWoodFill = (0.026 + uvaFullyShaded * 0.018) * (1.0 - uvaNightAmount * 0.65);
+vec3 outgoingLight = uvaStylized + uvaWoodLift * uvaWoodFill + totalEmissiveRadiance;`,
+    );
+  };
+  material.customProgramCacheKey = () => `${baseCacheKey()}-wood-bark-detail-v2`;
+}
 
 function applyTrunkCloseFadeMaterial(material: THREE.MeshLambertMaterial): void {
   material.transparent = true;
@@ -955,8 +1001,10 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
     });
     canopyMaterial.alphaToCoverage = true;
     applyStylizedLighting(trunkMaterial);
+    applyWoodBarkDetailMaterial(trunkMaterial);
     applyTrunkCloseFadeMaterial(trunkMaterial);
     applyStylizedLighting(branchMaterial);
+    applyWoodBarkDetailMaterial(branchMaterial);
     applyStylizedLighting(canopyMaterial);
     applyLeafCanopyMaterial(canopyMaterial);
     const canopyDepthMaterial = createLeafCanopyDepthMaterial(leafClusterTexture, canopyMaterial.alphaTest);
@@ -1045,7 +1093,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
         scratchColor.setHex(TREE_TRUNK).offsetHSL(
           (trunkRng() - 0.5) * 0.018,
           (trunkRng() - 0.5) * 0.07,
-          (trunkRng() - 0.5) * 0.055,
+          0.035 + (trunkRng() - 0.5) * 0.055,
         );
         trunks.setColorAt(i, scratchColor);
 

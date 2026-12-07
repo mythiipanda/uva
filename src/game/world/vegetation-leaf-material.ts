@@ -74,22 +74,34 @@ const LEAF_MAP_FRAGMENT = /* glsl */ `
   // it to repeat the procedural cluster detail at an approximately constant
   // walking-scale leaf size instead of stretching one cluster across a 3–5 m
   // measured-crown card.
-  float uvaLeafTileCount = clamp( floor( vUvaLeafCenter.w * 1.6 + 0.5 ), 1.0, 5.0 );
+  // Keep the repeat scale at branchlet/clump size rather than individual
+  // leaf-particle size. Excess tiling was legible as high-frequency confetti
+  // on large measured crown cards even though the texture itself is smooth.
+  float uvaLeafTileCount = clamp( floor( vUvaLeafCenter.w * 1.15 + 0.5 ), 1.0, 4.0 );
   vec2 uvaLeafDetailUv = fract( vMapUv * uvaLeafTileCount + vec2( abs( vUvaLeaf.x ) * 0.373, abs( vUvaLeaf.x ) * 0.191 ) );
   vec4 uvaDetailLeaf = texture2D( map, uvaLeafDetailUv );
   float uvaCardEdge = max( abs( vMapUv.x - 0.5 ), abs( vMapUv.y - 0.5 ) ) * 2.0;
   float uvaEdgeFeather = smoothstep( 0.48, 0.92, uvaCardEdge );
   float uvaDetailCut = smoothstep( 0.2, 0.68, uvaDetailLeaf.a );
-  // Keep the macro backing continuous in the middle, then let repeated leaf
-  // shapes erode only the card rim. This replaces the hard rectangular/elliptic
-  // construction-paper edge with scalloped low-poly foliage while preserving
-  // the continuous inner mass.
-  float uvaDetailAlphaWeight = 0.22 + uvaEdgeFeather * 0.68;
+  // Repeated leaf-cluster detail participates in the interior as well as
+  // the rim. Without this the backing alpha still reads as one continuous
+  // construction-paper sheet at walking distance; clustered cutouts let
+  // overlapping cards show depth while the dark recessed core prevents sky
+  // pinholes from becoming noise.
+  float uvaDetailAlphaWeight = 0.72 + uvaEdgeFeather * 0.24;
   float uvaLeafAlpha = uvaMacroLeaf.a * mix( 1.0, uvaDetailCut, uvaDetailAlphaWeight );
   float uvaMacroLum = max( dot( uvaMacroLeaf.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.04 );
   float uvaDetailLum = dot( uvaDetailLeaf.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
   vec3 uvaLeafRgb = uvaMacroLeaf.rgb * mix( vec3( 1.0 ), vec3( clamp( uvaDetailLum / uvaMacroLum, 0.68, 1.32 ) ), 0.68 );
-  diffuseColor *= vec4( uvaLeafRgb, uvaLeafAlpha );
+  // Crown-volume ambient occlusion: recessed and card-center foliage loses
+  // value while outer lobes keep a narrow sunlit rim. This is intentionally
+  // smooth and card-coherent rather than per-pixel noise, so the result reads
+  // as layered woody canopy depth instead of confetti.
+  float uvaCanopyInterior = 1.0 - smoothstep( 0.42, 0.9, vUvaLeaf.z );
+  float uvaCardCenterShadow = ( 1.0 - smoothstep( 0.25, 0.85, uvaCardEdge ) ) * 0.07;
+  float uvaOuterRimLift = smoothstep( 0.52, 0.92, vUvaLeaf.z ) * 0.08;
+  float uvaCanopyValue = clamp( 0.92 - uvaCanopyInterior * 0.1 - uvaCardCenterShadow + uvaOuterRimLift, 0.76, 1.04 );
+  diffuseColor *= vec4( uvaLeafRgb * uvaCanopyValue, uvaLeafAlpha );
 #endif
 `;
 

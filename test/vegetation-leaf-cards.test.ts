@@ -204,13 +204,16 @@ describe("instanced leaf-card vegetation", () => {
     let horizontalTransitions = 0;
     let verticalTransitions = 0;
     const opaqueAt = (x: number, y: number) => data[(y * LEAF_CLUSTER_TEXTURE_SIZE + x) * 4 + 3]! >= 87;
+    const innerMin = Math.floor(LEAF_CLUSTER_TEXTURE_SIZE * 0.125);
+    const innerMax = Math.ceil(LEAF_CLUSTER_TEXTURE_SIZE * 0.875);
+    const edgeWidth = Math.max(1, Math.floor(LEAF_CLUSTER_TEXTURE_SIZE / 16));
     for (let y = 0; y < LEAF_CLUSTER_TEXTURE_SIZE; y += 1) {
       for (let x = 0; x < LEAF_CLUSTER_TEXTURE_SIZE; x += 1) {
-        if (x >= 8 && x < 56 && y >= 8 && y < 56) {
+        if (x >= innerMin && x < innerMax && y >= innerMin && y < innerMax) {
           innerTexels += 1;
           if (!opaqueAt(x, y)) innerTransparent += 1;
         }
-        if (x < 4 || x >= 60 || y < 4 || y >= 60) {
+        if (x < edgeWidth || x >= LEAF_CLUSTER_TEXTURE_SIZE - edgeWidth || y < edgeWidth || y >= LEAF_CLUSTER_TEXTURE_SIZE - edgeWidth) {
           edgeTexels += 1;
           if (!opaqueAt(x, y)) edgeTransparent += 1;
         }
@@ -221,9 +224,16 @@ describe("instanced leaf-card vegetation", () => {
     expect(upperAlpha).toBeGreaterThan(lowerAlpha * 1.2);
     expect(cutout / (LEAF_CLUSTER_TEXTURE_SIZE * LEAF_CLUSTER_TEXTURE_SIZE)).toBeGreaterThan(0.28);
     expect(cutout / (LEAF_CLUSTER_TEXTURE_SIZE * LEAF_CLUSTER_TEXTURE_SIZE)).toBeLessThan(0.66);
-    expect(opaque).toBeGreaterThan(1000);
-    expect(opaque).toBeLessThan(2300);
-    expect(transparent).toBeGreaterThan(opaque * 0.75);
+    const texels = LEAF_CLUSTER_TEXTURE_SIZE * LEAF_CLUSTER_TEXTURE_SIZE;
+    // Counts scale with texture resolution; keep the invariant as coverage
+    // ratios so the higher-resolution close-range leaf asset cannot silently
+    // collapse back into either a solid sheet or skeletal confetti.
+    expect(opaque / texels).toBeGreaterThan(0.24);
+    expect(opaque / texels).toBeLessThan(0.58);
+    // Opaque leaf-shaped mass is intentional; broad translucent haze is not.
+    // Nearly two transparent texels per three opaque texels still prevents a
+    // solid sheet while allowing overlapping leaves to read as woody clumps.
+    expect(transparent).toBeGreaterThan(opaque * 0.6);
     expect(innerTransparent / innerTexels).toBeGreaterThan(0.04);
     expect(innerTransparent / innerTexels).toBeLessThan(0.18);
     expect(edgeTransparent / edgeTexels).toBeGreaterThan(0.9);
@@ -524,7 +534,7 @@ describe("instanced leaf-card vegetation", () => {
     expect(shader.fragmentShader).toContain("vUvaLeafNormal");
     expect(shader.fragmentShader).toContain("uvaLeafTileCount");
     expect(shader.fragmentShader).toContain("uvaDetailCut");
-    expect(shader.fragmentShader).toContain("uvaDetailAlphaWeight = 0.22 + uvaEdgeFeather * 0.68");
+    expect(shader.fragmentShader).toContain("uvaDetailAlphaWeight = 0.72 + uvaEdgeFeather * 0.24");
     expect(shader.fragmentShader).toContain("uvaOuterLeaf * 0.42");
     expect(shader.fragmentShader).toContain("uvaCloseAlpha");
     expect(shader.fragmentShader).toContain("uvaEdgeAlpha");
@@ -697,6 +707,9 @@ describe("instanced leaf-card vegetation", () => {
     (material.onBeforeCompile as unknown as (target: typeof shader, renderer: null) => void)(shader, null);
     expect(material.transparent).toBe(true);
     expect(material.depthWrite).toBe(false);
+    expect(shader.fragmentShader).toContain("uvaBarkLongWave");
+    expect(shader.fragmentShader).toContain("uvaBarkDetailWeight");
+    expect(shader.vertexShader).toContain("vUvaWoodLocal");
     expect(shader.fragmentShader).toContain("uvaTrunkFade");
     expect(shader.fragmentShader).toContain(`${TRUNK_CLOSE_FADE_START_METERS.toFixed(2)}, ${TRUNK_CLOSE_FADE_END_METERS.toFixed(2)}`);
     expect(shader.fragmentShader).toContain("diffuseColor.a *= uvaTrunkFade");
