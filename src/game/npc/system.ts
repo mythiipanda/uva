@@ -1,6 +1,9 @@
 import { distance2D } from "@/game/events/world";
 import type { GameplayWorld } from "@/game/events/types";
-import type { Vec2 } from "@/types/world";
+import type { Vec2, WorldLine, WorldSnapshot } from "@/types/world";
+import { closestPointOnSegment } from "@/game/world/geo";
+import { axisCoords, axisPoint, type LawnAxis } from "@/game/world/lawn";
+import { buildLawnSection, LAWN_TERRACE_EDGE_TS } from "@/game/world/lawn-section";
 import {
   JOGGER_COUNT,
   JOGGER_SPEED,
@@ -43,6 +46,123 @@ interface FrisbeeGroup {
   direction: 1 | -1;
 }
 
+
+interface LawnAmbientZone {
+  axis: LawnAxis;
+  minT: number;
+  maxT: number;
+  minL: number;
+  maxL: number;
+  circulation: Array<{
+    line: WorldLine;
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    clearance: number;
+  }>;
+}
+
+const LAWN_AMBIENT_EDGE_MARGIN = 2.4;
+const LAWN_AMBIENT_END_MARGIN = 5;
+const LAWN_TERRACE_HAZARD_HALF_WIDTH = 2.8;
+const LAWN_STATIC_PATH_CLEARANCE = 1.1;
+const LAWN_AMBIENT_LINE_KINDS = new Set([
+  "path",
+  "footway",
+  "sidewalk",
+  "steps",
+  "crossing",
+  "pedestrian",
+  "road",
+  "water",
+  "wall",
+  "retaining-wall",
+  "rail",
+  "barrier",
+]);
+
+function createLawnAmbientZone(world: GameplayWorld): LawnAmbientZone | null {
+  // buildLawnSection consumes only the landmark/area/line slices here, but
+  // its declared input is the full renderer snapshot. Gameplay is narrower.
+  const section = buildLawnSection({ ...world, lines: world.lines ?? [] } as unknown as WorldSnapshot);
+  if (!section) return null;
+  const axis = section.axis;
+  const extents = { minT: section.minT, maxT: section.maxT, minL: section.minL, maxL: section.maxL };
+
+  const corners = [
+    axisPoint(axis, extents.minT, extents.minL),
+    axisPoint(axis, extents.minT, extents.maxL),
+    axisPoint(axis, extents.maxT, extents.minL),
+    axisPoint(axis, extents.maxT, extents.maxL),
+  ];
+  const minX = Math.min(...corners.map((point) => point[0])) - 8;
+  const maxX = Math.max(...corners.map((point) => point[0])) + 8;
+  const minZ = Math.min(...corners.map((point) => point[1])) - 8;
+  const maxZ = Math.max(...corners.map((point) => point[1])) + 8;
+  const circulation: LawnAmbientZone["circulation"] = [];
+  for (const line of world.lines ?? []) {
+    if (!LAWN_AMBIENT_LINE_KINDS.has(line.kind) || line.points.length < 2) continue;
+    const lineMinX = Math.min(...line.points.map((point) => point[0]));
+    const lineMaxX = Math.max(...line.points.map((point) => point[0]));
+    const lineMinZ = Math.min(...line.points.map((point) => point[1]));
+    const lineMaxZ = Math.max(...line.points.map((point) => point[1]));
+    if (lineMaxX < minX || lineMinX > maxX || lineMaxZ < minZ || lineMinZ > maxZ) continue;
+    const width = line.width ?? (line.kind === "road" ? 5 : 2);
+    circulation.push({
+      line,
+      minX: lineMinX,
+      maxX: lineMaxX,
+      minZ: lineMinZ,
+      maxZ: lineMaxZ,
+      clearance: width * 0.5 + LAWN_STATIC_PATH_CLEARANCE,
+    });
+  }
+  return { axis, ...extents, circulation };
+}
+
+function lawnAmbientPointClear(zone: LawnAmbientZone, x: number, z: number): boolean {
+  const coords = axisCoords(zone.axis, x, z);
+  if (coords.t < zone.minT + LAWN_AMBIENT_END_MARGIN || coords.t > zone.maxT - LAWN_AMBIENT_END_MARGIN) return false;
+  if (coords.l < zone.minL + LAWN_AMBIENT_EDGE_MARGIN || coords.l > zone.maxL - LAWN_AMBIENT_EDGE_MARGIN) return false;
+  for (const terraceT of LAWN_TERRACE_EDGE_TS) {
+    if (Math.abs(coords.t - terraceT) <= LAWN_TERRACE_HAZARD_HALF_WIDTH) return false;
+  }
+  for (const record of zone.circulation) {
+    if (
+      x < record.minX - record.clearance ||
+      x > record.maxX + record.clearance ||
+      z < record.minZ - record.clearance ||
+      z > record.maxZ + record.clearance
+    ) continue;
+    for (let index = 0; index < record.line.points.length - 1; index += 1) {
+      const a = record.line.points[index]!;
+      const b = record.line.points[index + 1]!;
+      const close = closestPointOnSegment(x, z, a[0], a[1], b[0], b[1]);
+      if (close.d2 < record.clearance * record.clearance) return false;
+    }
+  }
+  return true;
+}
+
+function lawnAmbientSegmentClear(zone: LawnAmbientZone, ax: number, az: number, bx: number, bz: number): boolean {
+  for (let step = 0; step <= 6; step += 1) {
+    const t = step / 6;
+    if (!lawnAmbientPointClear(zone, ax + (bx - ax) * t, az + (bz - az) * t)) return false;
+  }
+  return true;
+}
+
+function sampleLawnAmbientPoint(zone: LawnAmbientZone, rng: () => number): Vec2 | null {
+  for (let attempt = 0; attempt < 32; attempt += 1) {
+    const t = zone.minT + LAWN_AMBIENT_END_MARGIN + rng() * (zone.maxT - zone.minT - LAWN_AMBIENT_END_MARGIN * 2);
+    const l = zone.minL + LAWN_AMBIENT_EDGE_MARGIN + rng() * (zone.maxL - zone.minL - LAWN_AMBIENT_EDGE_MARGIN * 2);
+    const point = axisPoint(zone.axis, t, l);
+    if (lawnAmbientPointClear(zone, point[0], point[1])) return point;
+  }
+  return null;
+}
+
 const LAWN_FALLBACK = { position: [-66, 156] as Vec2, radius: 110 };
 const CABELL_FALLBACK = { position: [-130, 306] as Vec2, radius: 34 };
 const DISC_FLIGHT_SECONDS = 1.6;
@@ -73,6 +193,7 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
   const lawn = anchor(world, "the-lawn", LAWN_FALLBACK);
   const cabell = anchor(world, "old-cabell-hall", CABELL_FALLBACK);
   const pedestrianNetwork = createPedestrianNetwork(world);
+  const lawnAmbientZone = createLawnAmbientZone(world);
 
   const walkTargets: Vec2[] = [
     ...world.landmarks.map((l) => l.position),
@@ -174,6 +295,12 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
     if (!nearPlayer(lawn.position, ctx, cullRadius)) return;
     const existing = npcs.filter((n) => n.kind === "sitter").length;
     for (let i = existing; i < SITTER_COUNT; i += 1) {
+      if (lawnAmbientZone) {
+        const point = sampleLawnAmbientPoint(lawnAmbientZone, rng);
+        if (!point) break;
+        makeNpc("sitter", point[0], point[1], rng() * Math.PI * 2, 0, "sitting");
+        continue;
+      }
       const angle = rng() * Math.PI * 2;
       const dist = lawn.radius * 0.55 * Math.sqrt(rng());
       const x = lawn.position[0] + Math.cos(angle) * dist;
@@ -185,6 +312,25 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
   function spawnFrisbee(ctx: NpcContext): void {
     if (frisbeeGroups.length > 0 || !nearPlayer(lawn.position, ctx, cullRadius)) return;
     const groupId = `frisbee-${nextId}`;
+    if (lawnAmbientZone) {
+      for (let attempt = 0; attempt < 32; attempt += 1) {
+        const center = sampleLawnAmbientPoint(lawnAmbientZone, rng);
+        if (!center) break;
+        const axis = lawnAmbientZone.axis;
+        const throwerX = center[0] - axis.dx * 9;
+        const throwerZ = center[1] - axis.dz * 9;
+        const catcherX = center[0] + axis.dx * 9;
+        const catcherZ = center[1] + axis.dz * 9;
+        if (!lawnAmbientSegmentClear(lawnAmbientZone, throwerX, throwerZ, catcherX, catcherZ)) continue;
+        const throwerHeading = Math.atan2(axis.dx, axis.dz);
+        const thrower = makeNpc("frisbee", throwerX, throwerZ, throwerHeading, 0, "playing", groupId);
+        const catcher = makeNpc("frisbee", catcherX, catcherZ, throwerHeading + Math.PI, 0, "playing", groupId);
+        frisbeeGroups.push({ groupId, thrower, catcher, t: rng(), direction: 1 });
+        discs.push({ id: `disc-${groupId}`, x: throwerX, z: throwerZ, y: 1.4, groupId });
+        return;
+      }
+      return;
+    }
     const cx = lawn.position[0] + (rng() - 0.5) * lawn.radius * 0.3;
     const cz = lawn.position[1] + (rng() - 0.5) * lawn.radius * 0.6;
     const thrower = makeNpc("frisbee", cx - 9, cz, Math.PI / 2, 0, "playing", groupId);

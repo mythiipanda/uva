@@ -4,7 +4,7 @@ import { AUTUMN_FOLIAGE, BRICK, COLUMN_WHITE, CONCRETE, GLASS, GRASS, GRASS_DARK
 import { applyStylizedLighting, ATMOSPHERE_UNIFORMS, createWorldMaterials } from "../src/game/render/materials";
 import { QUALITY_PROFILES, shadowNormalBias } from "../src/game/render/quality";
 import { directionalShadowBasis, projectOntoShadowBasis } from "../src/game/render/shadows";
-import { atmosphereFogDistances, SkyRig } from "../src/game/world/sky";
+import { atmosphereFogDistances, EVENING_ARTIFICIAL_LIGHT_GOLDEN_SCALE, SkyRig } from "../src/game/world/sky";
 import { semanticSolarHour, solarPosition } from "../src/game/world/solar";
 import { buildCanopyGeometry, buildVegetation, canopyColor, planTreeRender } from "../src/game/world/vegetation";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
@@ -540,9 +540,13 @@ describe("designed atmosphere", () => {
       expect(sunToFill).toBeLessThan(1.6);
     }
     expect(SKY_PRESETS.sunset.sun).toBe(0xff9240);
+    expect(SKY_PRESETS.dawn.sunIntensity).toBeCloseTo(1.35, 5);
+    expect(SKY_PRESETS.dawn.hemi).toBeCloseTo(0.82, 5);
+    expect(SKY_PRESETS.dawn.ambient).toBeCloseTo(0.17, 5);
     expect(SKY_PRESETS.sunset.sunIntensity).toBeCloseTo(1.42, 5);
-    expect(SKY_PRESETS.sunset.hemi).toBeCloseTo(0.7, 5);
-    expect(SKY_PRESETS.sunset.ambient).toBeCloseTo(0.14, 5);
+    expect(SKY_PRESETS.sunset.hemi).toBeCloseTo(0.84, 5);
+    expect(SKY_PRESETS.sunset.ambient).toBeCloseTo(0.17, 5);
+    expect(SKY_PRESETS.sunset.hemi + SKY_PRESETS.sunset.ambient).toBeLessThan(SKY_PRESETS.day.hemi + SKY_PRESETS.day.ambient);
     expect(SKY_PRESETS.night.haze).toBeCloseTo(0.96, 5);
     expect(SKY_PRESETS.dawn.haze).toBeCloseTo(1.04, 5);
     expect(SKY_PRESETS.sunset.haze).toBeCloseTo(1.02, 5);
@@ -574,6 +578,7 @@ describe("designed atmosphere", () => {
     expect(rig.nightAmount).toBe(0);
     expect(ATMOSPHERE_UNIFORMS.goldenAmount.value).toBe(0);
     const hemisphere = findHemisphere(rig);
+    const dayHemisphereWarmth = hemisphere.color.r - hemisphere.color.b;
     expect(hemisphere.groundColor.g).toBeGreaterThan(0.24);
     expect(hemisphere.groundColor.g).toBeLessThan(0.3);
     expect(hemisphere.groundColor.g).toBeGreaterThan(hemisphere.groundColor.r);
@@ -581,10 +586,15 @@ describe("designed atmosphere", () => {
 
     rig.setTimeOfDay(semanticSolarHour("sunset", "summer"));
     const sunsetFog = scene.fog as THREE.FogExp2;
-    expect(rig.nightAmount).toBe(0);
+    expect(rig.nightAmount).toBeCloseTo(ATMOSPHERE_UNIFORMS.goldenAmount.value * EVENING_ARTIFICIAL_LIGHT_GOLDEN_SCALE, 5);
+    expect(rig.nightAmount).toBeGreaterThan(0.24);
+    expect(rig.nightAmount).toBeLessThan(0.34);
+    expect(ATMOSPHERE_UNIFORMS.nightAmount.value).toBe(0);
     expect(ATMOSPHERE_UNIFORMS.goldenAmount.value).toBeGreaterThan(0.8);
     expect(ATMOSPHERE_UNIFORMS.warmLightAmount.value).toBeGreaterThan(0.45);
     expect(ATMOSPHERE_UNIFORMS.warmLightAmount.value).toBeLessThan(0.7);
+    expect(hemisphere.intensity).toBeCloseTo(0.84, 5);
+    expect(hemisphere.color.r - hemisphere.color.b).toBeGreaterThan(dayHemisphereWarmth);
     expect(sun.visible).toBe(true);
     expect(sun.castShadow).toBe(true);
     expect(sunsetFog.density).toBeGreaterThan(dayDensity);
@@ -616,7 +626,7 @@ describe("designed atmosphere", () => {
       expect(sun.visible).toBe(true);
       expect(sun.castShadow).toBe(true);
       expect(sun.intensity).toBeGreaterThan(1.1);
-      expect(rig.nightAmount).toBe(0);
+      expect(rig.nightAmount).toBeCloseTo(ATMOSPHERE_UNIFORMS.goldenAmount.value * EVENING_ARTIFICIAL_LIGHT_GOLDEN_SCALE, 5);
       expect(ATMOSPHERE_UNIFORMS.horizonSun.value.r).toBeGreaterThan(ATMOSPHERE_UNIFORMS.horizonSun.value.b * 1.5);
     }
     rig.dispose();

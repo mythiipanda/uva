@@ -4,11 +4,13 @@ import worldJson from "../public/data/world.json";
 import { axisCoords, lawnAxis } from "../src/game/world/lawn";
 import {
   buildLotlInstallationLayout,
+  LOTL_ROPE_LIGHT_DIAMETER_METERS,
   polylineLength3,
   resamplePolyline3,
 } from "../src/game/world/lotl-installation-layout";
 import {
   createLotlInstallation,
+  LOTL_AUTUMN_PARTIAL_PRESENCE,
   lotlIllumination,
   lotlNightRamp,
   lotlSeasonalPresence,
@@ -116,12 +118,41 @@ describe("Lighting of the Lawn evidence-backed layout", () => {
     const serialized = JSON.stringify(layout);
     expect(serialized).not.toMatch(/luminaria|tree-wrap|catenary|open-lawn/i);
   });
+
+  it("carries explicit citations and honest evidence classes on every rendered run", () => {
+    expect(layout.sources).toHaveLength(2);
+    const article = layout.sources.find((source) => source.id === "uva-today-2016-lighting-of-the-lawn");
+    const photo = layout.sources.find((source) => source.id === "uva-today-2016-lighting-header-photo");
+    expect(article?.url).toContain("archive.news.virginia.edu/content/lighting-lawn-2016");
+    expect(article?.observed.join(" ")).toMatch(/Annual December tradition/);
+    expect(article?.observed.join(" ")).toMatch(/7 to 10 p\.m\./);
+    expect(photo?.url).toContain("lighting-lawn-2016-evening-lights-music-dance-and-inclusivity-header.jpg");
+    expect(photo?.observed.join(" ")).toMatch(/does not establish year-round permanence/);
+
+    for (const run of layout.ropeRuns) {
+      expect(run.diameterMeters).toBeCloseTo(0.036, 5);
+      expect(run.diameterMeters).toBe(LOTL_ROPE_LIGHT_DIAMETER_METERS);
+      expect(run.evidence.note).toMatch(/authored 36 mm low-poly visual proxy/);
+      expect(run.evidence.note).toMatch(/not a measured hardware dimension/);
+    }
+
+    for (const run of [...layout.miniRuns, ...layout.ropeRuns]) {
+      expect(run.evidence.sourceRefs).toEqual([
+        "uva-today-2016-lighting-of-the-lawn",
+        "uva-today-2016-lighting-header-photo",
+      ]);
+      expect(run.evidence.note.length).toBeGreaterThan(24);
+      expect(["measured", "derived", "inferred", "authored"]).toContain(run.evidence.placement);
+      expect(["measured", "derived", "inferred", "authored"]).toContain(run.evidence.routing);
+    }
+  });
 });
 
 describe("Lighting of the Lawn season and night response", () => {
   it("follows the documented seasonal presence and night ramp", () => {
     expect(lotlSeasonalPresence("winter")).toBe(1);
-    expect(lotlSeasonalPresence("autumn")).toBe(0.45);
+    expect(LOTL_AUTUMN_PARTIAL_PRESENCE).toBe(0.45);
+    expect(lotlSeasonalPresence("autumn")).toBe(LOTL_AUTUMN_PARTIAL_PRESENCE);
     expect(lotlSeasonalPresence("spring")).toBe(0);
     expect(lotlSeasonalPresence("summer")).toBe(0);
     expect(lotlNightRamp(0)).toBe(0);
@@ -164,6 +195,38 @@ describe("Lighting of the Lawn season and night response", () => {
     installation.setSeason("winter");
     expect(installation.group.visible).toBe(true);
     expect(residentMeshCost(installation.group)).toEqual({ objects: 3, triangles: installation.statsByTier.high.totalTriangles });
+    installation.dispose();
+  });
+
+  it("makes unlit daylight hardware thin and restrained while winter evening illumination warms up", () => {
+    const opacityOf = (group: THREE.Group, prefix: string) => {
+      const mesh = group.children.find((child) => child.name.startsWith(prefix));
+      expect(mesh).toBeDefined();
+      return ((mesh as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity;
+    };
+    const installation = createLotlInstallation(layout, { quality: "high", season: "winter", nightAmount: 0 });
+
+    const winterDayWire = opacityOf(installation.group, "lotl-wire");
+    const winterDayRope = opacityOf(installation.group, "lotl-rope");
+    expect(installation.illumination).toBe(0);
+    expect(winterDayWire).toBeCloseTo(0.1, 5);
+    expect(winterDayRope).toBeCloseTo(0.02, 5);
+
+    installation.setSeason("autumn");
+    expect(opacityOf(installation.group, "lotl-wire")).toBeCloseTo(0.045, 5);
+    expect(opacityOf(installation.group, "lotl-rope")).toBeCloseTo(0.009, 5);
+
+    installation.setSeason("winter");
+    installation.setNightAmount(0.3);
+    const eveningRamp = lotlNightRamp(0.3);
+    const winterEveningRope = opacityOf(installation.group, "lotl-rope");
+    expect(eveningRamp).toBeGreaterThan(0.2);
+    expect(winterEveningRope).toBeCloseTo(0.02 + eveningRamp * 0.865, 5);
+    expect(winterEveningRope).toBeGreaterThan(winterDayRope * 8);
+
+    installation.setNightAmount(1);
+    expect(opacityOf(installation.group, "lotl-wire")).toBeCloseTo(0.44, 5);
+    expect(opacityOf(installation.group, "lotl-rope")).toBeCloseTo(0.885, 5);
     installation.dispose();
   });
 

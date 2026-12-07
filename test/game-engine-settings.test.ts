@@ -67,10 +67,10 @@ interface EngineInternals {
 }
 
 describe("GameEngine persisted settings lifecycle", () => {
-  it("boots with the shared autumn dawn first-run atmosphere", () => {
+  it("boots with the shared winter sunset first-run atmosphere", () => {
     const engine = new GameEngine({} as HTMLElement, vi.fn());
-    expect(DEFAULT_GAME_SETTINGS.season).toBe("autumn");
-    expect(DEFAULT_GAME_SETTINGS.timeOfDay).toBe("dawn");
+    expect(DEFAULT_GAME_SETTINGS.season).toBe("winter");
+    expect(DEFAULT_GAME_SETTINGS.timeOfDay).toBe("sunset");
     expect(engine.snapshot().settings).toEqual(DEFAULT_GAME_SETTINGS);
   });
 

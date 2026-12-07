@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { QualityLevel, Season } from "@/types/game";
-import { distance3, polylineLength3, resamplePolyline3, type LotlInstallationLayout, type LotlMiniRun, type LotlPoint, type LotlRopeRun, type LotlZone } from "./lotl-installation-layout";
+import { distance3, LOTL_ROPE_LIGHT_DIAMETER_METERS, polylineLength3, resamplePolyline3, type LotlInstallationLayout, type LotlMiniRun, type LotlPoint, type LotlRopeRun, type LotlZone } from "./lotl-installation-layout";
 
 export interface LotlQualityStats {
   quality: QualityLevel;
@@ -46,9 +46,16 @@ const ZONE_NUMBERS: Record<LotlZone, number> = {
   "rotunda-dome": 4,
 };
 
+/**
+ * Authored shoulder-season compromise: the cited installation evidence is a
+ * December night event, while this partial autumn value is an inference about
+ * setup/lead-in rather than a measured installation state.
+ */
+export const LOTL_AUTUMN_PARTIAL_PRESENCE = 0.45;
+
 export function lotlSeasonalPresence(season: Season): number {
   if (season === "winter") return 1;
-  if (season === "autumn") return 0.45;
+  if (season === "autumn") return LOTL_AUTUMN_PARTIAL_PRESENCE;
   return 0;
 }
 
@@ -392,12 +399,12 @@ export function createLotlInstallation(
     bulbs.frustumCulled = false;
     bulbs.renderOrder = 42;
 
-    const wireGeometry = createTubeGeometry(layout.miniRuns, 0.009, policy.wireSpacing, 4, `lotl-wire-${level}`);
+    const wireGeometry = createTubeGeometry(layout.miniRuns, 0.0065, policy.wireSpacing, 4, `lotl-wire-${level}`);
     const wire = new THREE.Mesh(wireGeometry.geometry, wireMaterial);
     wire.name = `lotl-wire-${level}`;
     wire.renderOrder = 40;
 
-    const ropeGeometry = createTubeGeometry(layout.ropeRuns, 0.031, policy.ropeSpacing, policy.tubeSides, `lotl-rope-${level}`);
+    const ropeGeometry = createTubeGeometry(layout.ropeRuns, LOTL_ROPE_LIGHT_DIAMETER_METERS * 0.5, policy.ropeSpacing, policy.tubeSides, `lotl-rope-${level}`);
     const rope = new THREE.Mesh(ropeGeometry.geometry, ropeMaterial);
     rope.name = `lotl-rope-light-${level}`;
     rope.renderOrder = 41;
@@ -442,8 +449,13 @@ export function createLotlInstallation(
     syncGeometry();
     group.visible = seasonalPresence > 0.001;
     bulbMaterial.uniforms.uIntensity!.value = illumination;
-    wireMaterial.opacity = seasonalPresence * 0.62;
-    ropeMaterial.opacity = seasonalPresence * (0.14 + illumination * 0.86);
+    // Daylight/shoulder-season hardware should read as thin dark infrastructure,
+    // not pale scaffold arcs. Opacity is driven by the illumination ramp rather
+    // than the season-scaled illumination value so winter dusk can warm up while
+    // autumn setup remains physically restrained.
+    const lampRamp = lotlNightRamp(nightAmount);
+    wireMaterial.opacity = seasonalPresence * (0.1 + lampRamp * 0.34);
+    ropeMaterial.opacity = seasonalPresence * (0.02 + lampRamp * 0.865);
   };
 
   sync();

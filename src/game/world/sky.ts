@@ -40,6 +40,12 @@ export function atmosphereFogDistances(span: number): { fogNear: number; fogFar:
 const SUN_DISTANCE = 420;
 const SHADOW_FOCUS_EPSILON_SQ = 1e-8;
 const SHADOW_DEPTH_BIAS = -0.00025;
+/**
+ * Authored evening cue scale, not measured behavior: low evening sun makes
+ * artificial/window/event lights perceptible before the sky model reaches
+ * night, while morning low sun and full daytime remain unlit.
+ */
+export const EVENING_ARTIFICIAL_LIGHT_GOLDEN_SCALE = 0.34;
 
 export class SkyRig {
   readonly group = new THREE.Group();
@@ -85,6 +91,7 @@ export class SkyRig {
   private readonly moonOffset = new THREE.Vector3();
   private fog: THREE.FogExp2 | null = null;
   private timeHours = 15;
+  private eveningArtificialLightAmount = 0;
   private cloudUpdateElapsed = Number.NEGATIVE_INFINITY;
   private quality: QualityLevel = "high";
   private season: Season = "autumn";
@@ -378,7 +385,7 @@ export class SkyRig {
   }
 
   get nightAmount(): number {
-    return this.sample.night;
+    return Math.max(this.sample.night, this.eveningArtificialLightAmount);
   }
 
   setQuality(quality: QualityLevel): void {
@@ -558,9 +565,17 @@ export class SkyRig {
     this.moon.intensity = s.night * 0.42;
     this.moon.visible = this.moon.intensity > 0.005;
 
+    const lowSunAmount = 1 - smoothstep(clamp01((solar.elevationDeg - 4) / 24));
+    const sunPresence = smoothstep(clamp01((solar.elevationDeg + 0.5) / 4));
+    const goldenAmount = sunPresence * lowSunAmount;
+    // Product-direction inference: evening event lighting becomes visible before
+    // full darkness. Keep the cue tied to the sun being low in the evening so
+    // daytime remains unlit while winter sunset can read as Lighting of the Lawn.
+    this.eveningArtificialLightAmount = this.timeHours >= 12 ? goldenAmount * EVENING_ARTIFICIAL_LIGHT_GOLDEN_SCALE : 0;
+
     this.hemi.intensity = s.hemi;
     this.ambient.intensity = s.ambient;
-    this.hemi.color.copy(s.mid).lerp(this.tmpColorA.setHex(0xfff0dc), daylight * 0.18);
+    this.hemi.color.copy(s.mid).lerp(this.tmpColorA.setHex(0xfff0dc), daylight * (0.18 + goldenAmount * 0.12));
     this.hemi.groundColor.setHex(0x6b7253).lerp(s.fog, 0.22).multiplyScalar(0.48 + daylight * 0.52);
     this.ambient.color.copy(s.fog).lerp(this.tmpColorA.setHex(0xffffff), daylight * 0.22);
 
@@ -587,9 +602,6 @@ export class SkyRig {
     ATMOSPHERE_UNIFORMS.sunTint.value.copy(s.sunColor).lerp(this.tmpColorA.setHex(0xfff2dc), 0.18);
     ATMOSPHERE_UNIFORMS.shadeTint.value.setHex(0xa8b7c6).lerp(s.mid, 0.28).lerp(s.fog, s.night * 0.22);
     ATMOSPHERE_UNIFORMS.bounceTint.value.setHex(0xb98a5e).lerp(s.horizonSun, 0.24 + daylight * 0.12);
-    const lowSunAmount = 1 - smoothstep(clamp01((solar.elevationDeg - 4) / 24));
-    const sunPresence = smoothstep(clamp01((solar.elevationDeg + 0.5) / 4));
-    const goldenAmount = sunPresence * lowSunAmount;
     ATMOSPHERE_UNIFORMS.goldenAmount.value = goldenAmount;
     ATMOSPHERE_UNIFORMS.warmLightAmount.value = Math.max(s.night, Math.pow(goldenAmount, 1.35) * 0.68);
     this.domeUniforms.warmth.value = goldenAmount;

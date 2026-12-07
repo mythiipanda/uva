@@ -9,6 +9,9 @@ import type { NpcContext, NpcState } from "../src/game/npc/types";
 import type { GameplayWorld } from "../src/game/events/types";
 import { createCollisionSystem } from "../src/game/world/collision";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler";
+import { closestPointOnSegment } from "../src/game/world/geo";
+import { axisCoords, lawnAxis } from "../src/game/world/lawn";
+import { LAWN_TERRACE_EDGE_TS } from "../src/game/world/lawn-section";
 import type { WorldArea, WorldLine, WorldSnapshot } from "../src/types/world";
 
 function npcCtx(x: number, z: number, hour = 12.5): NpcContext {
@@ -68,6 +71,26 @@ describe("NPC ground sampling", () => {
   });
 });
 
+function expectClearOfAuthoredLawnCirculation(world: WorldSnapshot, x: number, z: number): void {
+  const kinds = new Set(["path", "footway", "sidewalk", "steps", "crossing", "pedestrian", "road", "water", "wall", "retaining-wall", "rail", "barrier"]);
+  for (const line of world.lines) {
+    if (!kinds.has(line.kind) || line.points.length < 2) continue;
+    const minX = Math.min(...line.points.map((point) => point[0]));
+    const maxX = Math.max(...line.points.map((point) => point[0]));
+    const minZ = Math.min(...line.points.map((point) => point[1]));
+    const maxZ = Math.max(...line.points.map((point) => point[1]));
+    if (maxX < -145 || minX > 15 || maxZ < 15 || minZ > 330) continue;
+    const clearance = (line.width ?? (line.kind === "road" ? 5 : 2)) * 0.5 + 1.1;
+    if (x < minX - clearance || x > maxX + clearance || z < minZ - clearance || z > maxZ + clearance) continue;
+    for (let index = 0; index < line.points.length - 1; index += 1) {
+      const a = line.points[index]!;
+      const b = line.points[index + 1]!;
+      const close = closestPointOnSegment(x, z, a[0], a[1], b[0], b[1]);
+      expect(Math.sqrt(close.d2), `${line.id} ${line.kind}`).toBeGreaterThanOrEqual(clearance - 1e-6);
+    }
+  }
+}
+
 describe("pedestrian surface constraints", () => {
   it("keeps walkers on authored path corridors while they move", () => {
     const world = surfacedWorld([
@@ -121,6 +144,36 @@ describe("pedestrian surface constraints", () => {
     npcs.update(0.016, npcCtx(0, 0));
 
     expect(npcs.npcs.filter((npc) => npc.kind === "walker")).toHaveLength(14);
+  });
+
+  it("keeps Lawn sitters and frisbee players inside clear grass panels rather than footways or terrace hazard bands", () => {
+    const world = worldJson as unknown as WorldSnapshot;
+    const axis = lawnAxis(world)!;
+    const npcs = createNpcSystem(world, { rng: createSeededRng(42) });
+    npcs.update(0.016, { playerX: -66, playerZ: 156, clock: { hourOfDay: 12, season: "spring" } });
+
+    const sitters = npcs.npcs.filter((npc) => npc.kind === "sitter");
+    const frisbee = npcs.npcs.filter((npc) => npc.kind === "frisbee");
+    expect(sitters).toHaveLength(6);
+    expect(frisbee).toHaveLength(2);
+
+    for (const npc of [...sitters, ...frisbee]) {
+      const coords = axisCoords(axis, npc.x, npc.z);
+      expect(coords.t).toBeGreaterThan(33);
+      expect(coords.t).toBeLessThan(306);
+      expect(Math.abs(coords.l)).toBeLessThan(28);
+      for (const terraceT of LAWN_TERRACE_EDGE_TS) {
+        expect(Math.abs(coords.t - terraceT)).toBeGreaterThan(2.8);
+      }
+      expectClearOfAuthoredLawnCirculation(world, npc.x, npc.z);
+    }
+
+    const thrower = frisbee[0]!;
+    const catcher = frisbee[1]!;
+    const dx = catcher.x - thrower.x;
+    const dz = catcher.z - thrower.z;
+    expect(dx * axis.dx + dz * axis.dz).toBeCloseTo(18, 5);
+    expect(Math.abs(dx * axis.dz - dz * axis.dx)).toBeLessThan(0.0001);
   });
 });
 

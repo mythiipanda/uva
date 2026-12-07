@@ -14,7 +14,18 @@ export interface LotlEvidence {
   placement: LotlEvidenceClass;
   routing: LotlEvidenceClass;
   density?: LotlEvidenceClass;
+  /** Citations supporting the installation family/visual read, not the authored geometric simplification. */
+  sourceRefs: string[];
   note: string;
+}
+
+export interface LotlEvidenceSource {
+  id: string;
+  title: string;
+  publisher: string;
+  url: string;
+  kind: "article" | "photo";
+  observed: string[];
 }
 
 export interface LotlMiniRun {
@@ -36,6 +47,7 @@ export interface LotlRopeRun {
 }
 
 export interface LotlInstallationLayout {
+  sources: LotlEvidenceSource[];
   miniRuns: LotlMiniRun[];
   ropeRuns: LotlRopeRun[];
   totals: {
@@ -55,6 +67,42 @@ const LAWN_RAIL_TOP_HEIGHT = 4.48;
 const MINI_LIGHT_SPACING = 0.105;
 const COLUMN_WRAP_PITCH = 2.05;
 const DOME_PROUD_OFFSET = 0.07;
+/**
+ * Authored visual proxy, not measured hardware: 36 mm keeps the simplified
+ * rope silhouette legible at walking scale while remaining much subordinate to
+ * the warm nighttime emission. The citations do not measure rope diameter.
+ */
+export const LOTL_ROPE_LIGHT_DIAMETER_METERS = 0.036;
+const ROPE_LIGHT_DIMENSION_NOTE = "Rendered rope diameter is an authored 36 mm low-poly visual proxy, not a measured hardware dimension.";
+
+export const LOTL_EVIDENCE_SOURCES: LotlEvidenceSource[] = [
+  {
+    id: "uva-today-2016-lighting-of-the-lawn",
+    title: "Lighting of the Lawn 2016: An Evening of Lights, Music, Dance and Inclusivity",
+    publisher: "UVA Today / University Communications",
+    url: "https://archive.news.virginia.edu/content/lighting-lawn-2016-evening-lights-music-dance-and-inclusivity/",
+    kind: "article",
+    observed: [
+      "Annual December tradition since 2001",
+      "Evening illumination of the Rotunda and surrounding Academical Village",
+      "2016 ceremony scheduled from 7 to 10 p.m.",
+    ],
+  },
+  {
+    id: "uva-today-2016-lighting-header-photo",
+    title: "Lighting of the Lawn 2016 header photograph",
+    publisher: "UVA Today / University Communications",
+    url: "https://archive.news.virginia.edu/images/lighting-lawn-2016-evening-lights-music-dance-and-inclusivity-header.jpg",
+    kind: "photo",
+    observed: [
+      "Warm light strings outlining the Rotunda portico, columns, pediment, and dome silhouette",
+      "Warm lights continuing along the adjacent Academical Village colonnade/pavilion edges",
+      "A nighttime event installation appearance; the photograph does not establish year-round permanence",
+    ],
+  },
+];
+
+const LOTL_SOURCE_REFS = LOTL_EVIDENCE_SOURCES.map((source) => source.id);
 
 export function distance3(a: LotlPoint, b: LotlPoint): number {
   return Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
@@ -135,7 +183,8 @@ function makeHelix(
       placement: "measured",
       routing: "inferred",
       density: "derived",
-      note: "Column wrapping is evidenced; helical pitch and strand handedness are authored within the documented design range.",
+      sourceRefs: LOTL_SOURCE_REFS,
+      note: "Column wrapping is evidenced in the cited Rotunda photograph; helical pitch and strand handedness are authored because exact pitch is not established by the citation.",
     },
   };
 }
@@ -190,7 +239,8 @@ export function buildLotlInstallationLayout(world: WorldSnapshot, terrain: Terra
         placement: "measured",
         routing: "measured",
         density: "derived",
-        note: "Continuous building-attached mini-light lines follow the measured colonnade balcony/Chinese-railing edge; bulb spacing is derived from documented installation scale.",
+        sourceRefs: LOTL_SOURCE_REFS,
+        note: "Continuous building-attached mini-light lines follow the measured colonnade balcony/Chinese-railing edge; bulb spacing is derived visually from the cited photographic density, not measured onsite.",
       },
     });
   }
@@ -268,11 +318,12 @@ export function buildLotlInstallationLayout(world: WorldSnapshot, terrain: Terra
       family: "portico-rope-light",
       zone: "rotunda-south",
       centerline: run.points,
-      diameterMeters: 0.055,
+      diameterMeters: LOTL_ROPE_LIGHT_DIAMETER_METERS,
       evidence: {
         placement: "measured",
         routing: "inferred",
-        note: run.note,
+        sourceRefs: LOTL_SOURCE_REFS,
+        note: `${run.note} ${ROPE_LIGHT_DIMENSION_NOTE}`,
       },
     });
   }
@@ -288,11 +339,12 @@ export function buildLotlInstallationLayout(world: WorldSnapshot, terrain: Terra
     family: "dome-rope-light",
     zone: "rotunda-dome",
     centerline: ringPoints,
-    diameterMeters: 0.055,
+    diameterMeters: LOTL_ROPE_LIGHT_DIAMETER_METERS,
     evidence: {
       placement: "measured",
       routing: "inferred",
-      note: "Dome rope lighting is evidenced; the continuous springing ring is an inferred route inside the documented rope-light budget.",
+      sourceRefs: LOTL_SOURCE_REFS,
+      note: `Dome rope lighting is evidenced; the continuous springing ring is an inferred route inside the authored rope-light budget. ${ROPE_LIGHT_DIMENSION_NOTE}`,
     },
   });
 
@@ -310,11 +362,12 @@ export function buildLotlInstallationLayout(world: WorldSnapshot, terrain: Terra
     family: "dome-rope-light",
     zone: "rotunda-dome",
     centerline: capRingPoints,
-    diameterMeters: 0.055,
+    diameterMeters: LOTL_ROPE_LIGHT_DIAMETER_METERS,
     evidence: {
       placement: "measured",
       routing: "inferred",
-      note: "Dome rope lighting is evidenced; the small cap ring is an inferred connector that keeps meridian ropes on the modeled dome/cap surface.",
+      sourceRefs: LOTL_SOURCE_REFS,
+      note: `Dome rope lighting is evidenced; the small cap ring is an inferred connector that keeps meridian ropes on the modeled dome/cap surface. ${ROPE_LIGHT_DIMENSION_NOTE}`,
     },
   });
 
@@ -333,11 +386,12 @@ export function buildLotlInstallationLayout(world: WorldSnapshot, terrain: Terra
       family: "dome-rope-light",
       zone: "rotunda-dome",
       centerline: points,
-      diameterMeters: 0.055,
+      diameterMeters: LOTL_ROPE_LIGHT_DIAMETER_METERS,
       evidence: {
         placement: "measured",
         routing: "inferred",
-        note: "Rope over the dome is evidenced; four diametric meridian arches are an inferred arrangement within the documented rope-length budget.",
+        sourceRefs: LOTL_SOURCE_REFS,
+        note: `Rope over the dome is evidenced; four diametric meridian arches are an inferred arrangement within the authored rope-length budget. ${ROPE_LIGHT_DIMENSION_NOTE}`,
       },
     });
   }
@@ -349,6 +403,7 @@ export function buildLotlInstallationLayout(world: WorldSnapshot, terrain: Terra
   const miniLength = railingLength + columnWrapLength;
 
   return {
+    sources: LOTL_EVIDENCE_SOURCES.map((source) => ({ ...source, observed: [...source.observed] })),
     miniRuns,
     ropeRuns,
     totals: {
