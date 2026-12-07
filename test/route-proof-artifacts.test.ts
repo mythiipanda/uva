@@ -44,6 +44,9 @@ describe("route proof artifact retention", () => {
       "proof-hidden/control-south-walk": [0, 3],
       "proof-hidden/central-to-mccormick-residential-edge-v1": [0, 6, 17, 22, 26, 29, 32],
       "proof-hidden/mccormick-residential-court-loop-v1": [0, 3, 8, 11, 14, 19],
+      "proof-hidden/central-to-scott-stadium-v1": [0, 5, 20, 31, 35, 40],
+      "proof-hidden/central-to-jpj-arena-v1": [0, 5, 13, 26, 38, 57, 63],
+      "proof-hidden/central-to-observatory-hill-v1": [0, 5, 20, 50, 88, 100],
       "normal-control/control-south-walk": [0, 3],
     });
     expect(isRouteProofKeyFrame("proof-hidden", "central-to-corner-threshold", 14)).toBe(true);

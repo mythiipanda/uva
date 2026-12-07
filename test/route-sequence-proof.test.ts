@@ -21,7 +21,7 @@ describe("route sequence proof planner", () => {
   it("uses schema v2 for provenance, phase timing, and artifact retention evidence", () => {
     expect(ROUTE_SEQUENCE_PROOF_SCHEMA_VERSION).toBe(2);
     const definitions = createRouteSequenceDefinitions(world);
-    expect(definitions.reduce((sum, definition) => sum + definition.positions.length, 0)).toBe(89);
+    expect(definitions.reduce((sum, definition) => sum + definition.positions.length, 0)).toBe(295);
   });
 
   it("defines the required Lawn, Corner, control, and McCormick sequences", () => {
@@ -33,6 +33,9 @@ describe("route sequence proof planner", () => {
       "control",
       "mccormick-residential-edge",
       "mccormick-court-loop",
+      "scott-stadium-arrival",
+      "jpj-arena-arrival",
+      "observatory-hill-arrival",
     ]);
     expect(definitions.every((definition) => definition.positions.length >= ROUTE_SEQUENCE_MIN_FRAMES)).toBe(true);
   });

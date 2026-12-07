@@ -5,17 +5,21 @@ import {
   CENTRAL_TO_MCCORMICK_RESIDENTIAL_EDGE_POSITIONS,
   MCCORMICK_RESIDENTIAL_COURT_LOOP_POSITIONS,
 } from "./central-mccormick-route-evidence";
+import { buildCampusRouteContinuities, type CampusRouteNetworkContinuity } from "./campus-route-continuity";
 
 export const ROUTE_SEQUENCE_PROOF_SCHEMA_VERSION = 2;
 export const ROUTE_SEQUENCE_MIN_FRAMES = 4;
-export const ROUTE_SEQUENCE_EXPECTED_COUNT = 5;
+export const ROUTE_SEQUENCE_EXPECTED_COUNT = 8;
 
 export type RouteSequenceProofRole =
   | "lawn-southward"
   | "corner-threshold"
   | "control"
   | "mccormick-residential-edge"
-  | "mccormick-court-loop";
+  | "mccormick-court-loop"
+  | "scott-stadium-arrival"
+  | "jpj-arena-arrival"
+  | "observatory-hill-arrival";
 
 export type RouteSequenceFrameClassificationKind = "surface-pedestrian-line" | "intentional-open-space-origin";
 
@@ -33,6 +37,8 @@ export interface RouteSequenceDefinition {
   destinationLabel: string;
   positions: Vec2[];
   frameClassifications?: Partial<Record<number, RouteSequenceFrameClassification>>;
+  destinationFocus?: Vec2;
+  networkContinuity?: CampusRouteNetworkContinuity;
 }
 
 export interface RouteSequenceFramePlan {
@@ -73,6 +79,7 @@ export interface RouteSequencePlan {
     maxNearestLineDistanceMeters: number;
     maxInteriorNearestLineDistanceMeters: number;
     lineIds: string[];
+    networkContinuity?: CampusRouteNetworkContinuity;
   };
   path: {
     lengthMeters: number;
@@ -159,7 +166,18 @@ const CONTROL_POSITIONS: Vec2[] = [
   [-102.9, 408.9], [-80.784, 408.39], [-58.678, 407.436], [-36.6, 407.1],
 ];
 
-export function createRouteSequenceDefinitions(_world: WorldSnapshot): RouteSequenceDefinition[] {
+export function createRouteSequenceDefinitions(world: WorldSnapshot): RouteSequenceDefinition[] {
+  const campusRoutes = buildCampusRouteContinuities(world).map((route) => ({
+    id: route.spec.sequenceId,
+    label: route.spec.label,
+    proofRole: route.spec.proofRole,
+    originLabel: "central Lawn axis intentional open-space frame",
+    destinationLabel: route.spec.destinationLabel,
+    positions: route.positions,
+    destinationFocus: route.spec.landmarkPosition,
+    frameClassifications: { 0: CENTRAL_LAWN_OPEN_SPACE_CLASSIFICATION },
+    networkContinuity: route.continuity,
+  } satisfies RouteSequenceDefinition));
   return [
     {
       id: "lawn-to-south-lawn-nau",
@@ -204,6 +222,7 @@ export function createRouteSequenceDefinitions(_world: WorldSnapshot): RouteSequ
       destinationLabel: "northern residential edge near Humphreys/Page",
       positions: MCCORMICK_RESIDENTIAL_COURT_LOOP_POSITIONS,
     },
+    ...campusRoutes,
   ];
 }
 
@@ -225,12 +244,15 @@ export function planRouteSequence(world: WorldSnapshot, definition: RouteSequenc
     const next = definition.positions[index + 1];
     const previous = definition.positions[index - 1];
     if (!next && !previous) throw new Error(`${definition.id}: route needs a direction target`);
+    const destinationFocus = !next ? definition.destinationFocus : undefined;
     const yaw = next
       ? yawToward(point[0], point[1], next[0], next[1])
-      : yawToward(previous![0], previous![1], point[0], point[1]);
-    const finalExtrapolation = next ? 0 : Math.max(4, distances[index - 1]! * 0.35);
-    const targetX = next ? next[0] : point[0] - Math.sin(yaw) * finalExtrapolation;
-    const targetZ = next ? next[1] : point[1] - Math.cos(yaw) * finalExtrapolation;
+      : destinationFocus
+        ? yawToward(point[0], point[1], destinationFocus[0], destinationFocus[1])
+        : yawToward(previous![0], previous![1], point[0], point[1]);
+    const finalExtrapolation = next || destinationFocus ? 0 : Math.max(4, distances[index - 1]! * 0.35);
+    const targetX = next ? next[0] : destinationFocus ? destinationFocus[0] : point[0] - Math.sin(yaw) * finalExtrapolation;
+    const targetZ = next ? next[1] : destinationFocus ? destinationFocus[1] : point[1] - Math.cos(yaw) * finalExtrapolation;
     const nearest = nearestSurfacePedestrianLine(world, point[0], point[1]);
     const classification = definition.frameClassifications?.[index] ?? SURFACE_PEDESTRIAN_LINE_CLASSIFICATION;
     if (nearest) {
@@ -267,6 +289,7 @@ export function planRouteSequence(world: WorldSnapshot, definition: RouteSequenc
       maxNearestLineDistanceMeters: roundMeters(maxNearestLineDistanceMeters),
       maxInteriorNearestLineDistanceMeters: roundMeters(maxInteriorNearestLineDistanceMeters),
       lineIds: [...lineIds].sort(),
+      ...(definition.networkContinuity ? { networkContinuity: definition.networkContinuity } : {}),
     },
     path: {
       lengthMeters: roundMeters(lengthMeters),

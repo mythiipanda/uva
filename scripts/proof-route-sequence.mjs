@@ -22,6 +22,7 @@ import {
   routeProofCaptureKey,
   sha256Hex,
   validateRouteProofArtifactManifest,
+  ROUTE_PROOF_COMPOSITION_THRESHOLDS,
   writeRouteProofContactSheets,
   writeRouteProofFrameArtifacts,
 } from "./lib/route-proof-artifacts.mjs";
@@ -54,18 +55,27 @@ function proofUrl(url, hidden) {
   return next.toString();
 }
 
-async function installSettings(page) {
-  await page.addInitScript(() => {
+async function installSettings(page, landmarkIds) {
+  await page.addInitScript((proofDiscoveredLandmarkIds) => {
     window.localStorage.setItem("uva-simulator:interface", JSON.stringify({
       version: 2,
       state: {
         settings: { qualityPreference: "high", season: "autumn", timeOfDay: "day", sound: false, reducedMotion: true, firstPerson: true },
         customization: { displayName: "Proof", skinTone: "#C68642", shirtColor: "#E57200", pantsColor: "#232D4B", hat: "cap" },
-        discoveredLandmarks: [],
+        discoveredLandmarks: proofDiscoveredLandmarkIds,
         foundMarks: [],
       },
     }));
-  });
+    // Route proof is continuity evidence, not first-discovery progression evidence.
+    // Pre-seed the legitimate v5 gameplay save so landmark-discovery celebration
+    // particles cannot contaminate otherwise comparable walking-composition frames.
+    window.localStorage.setItem("uva-simulator:save", JSON.stringify({
+      version: 5,
+      savedAt: "2026-01-01T00:00:00.000Z",
+      progress: { discoveredLandmarks: proofDiscoveredLandmarkIds, betaBridgePaintIndex: 0 },
+      gameplay: { bucketCompleted: [], paintsApplied: 0, emotesUsed: [], eventsAttended: [], traditionsHonored: [] },
+    }));
+  }, landmarkIds);
 }
 
 async function enter(page, target) {
@@ -123,6 +133,8 @@ function frameFailureReasons(frame, state, hidden, pixels, consoleDelta, pageDel
   if ((state.proofCapture?.localAvatarGroupVisible ?? null) === expectedHidden) reasons.push("incorrect-local-avatar-visibility");
   if (hidden && (!state.renderer || state.renderer.calls < 1 || state.renderer.triangles < 1)) reasons.push("renderer-sanity");
   if (pixels.width !== VIEWPORT.width || pixels.height !== VIEWPORT.height) reasons.push("fixed-viewport-mismatch");
+  if ((pixels.fullFrameNearBlackShare ?? 0) > ROUTE_PROOF_COMPOSITION_THRESHOLDS.fullFrameNearBlackShare) reasons.push("composition-near-black");
+  if ((pixels.lowerForegroundLowVarianceDarkCellShare ?? 0) > ROUTE_PROOF_COMPOSITION_THRESHOLDS.lowerForegroundLowVarianceDarkCellShare) reasons.push("composition-blank-or-occluded-foreground");
   if (consoleDelta.length > 0) reasons.push("console-error");
   if (pageDelta.length > 0) reasons.push("page-error");
   return reasons;
@@ -153,6 +165,7 @@ function resultMarkdown(summary) {
     `- Artifact retention: ${summary.captureScope.artifactRetention}; canonical frames=${summary.artifactManifest.totals.canonicalFrames}; raw frames=${summary.artifactManifest.totals.rawFrames}`,
     `- Console errors: ${summary.totals.consoleErrors}; page errors: ${summary.totals.pageErrors}`,
     `- Collision failure frames: ${summary.totals.collisionViolationFrames}; line failure frames: ${summary.totals.lineAssociationFailureFrames}`,
+    `- Composition failure frames: near-black=${summary.totals.compositionNearBlackFailureFrames}; blank/occluded-foreground=${summary.totals.compositionBlankOccludedFailureFrames} (thresholds: full-frame luminance<12 share>${ROUTE_PROOF_COMPOSITION_THRESHOLDS.fullFrameNearBlackShare}, low-variance dark-cell share>${ROUTE_PROOF_COMPOSITION_THRESHOLDS.lowerForegroundLowVarianceDarkCellShare})`,
     "",
     "Contact sheets and continuity crops are derivative review aids only, not gate evidence. Pixel metrics and SHA-256 hashes are computed from the original lossless PNG capture before compression or retention decisions.",
     "",
@@ -256,7 +269,7 @@ export async function runRouteSequenceProof(inputOptions) {
     const pageErrors = [];
     page.on("console", (message) => { if (message.type() === "error") consoleErrors.push(message.text()); });
     page.on("pageerror", (error) => pageErrors.push(error.message));
-    await installSettings(page);
+    await installSettings(page, world.landmarks.map((landmark) => landmark.id));
     addPhase(phaseTotalsMs, "pageSetup", Date.now() - setupStarted);
 
     const target = proofUrl(options.url, hidden);
@@ -555,6 +568,8 @@ export async function runRouteSequenceProof(inputOptions) {
 
   const collisionFailures = hiddenFrames.filter((frame) => frame.validity.collisionViolation);
   const lineAssociationFailures = hiddenFrames.filter((frame) => lineAssociationFailure(frame));
+  const compositionNearBlackFailures = hiddenFrames.filter((frame) => frame.failureReasons.includes("composition-near-black"));
+  const compositionBlankOccludedFailures = hiddenFrames.filter((frame) => frame.failureReasons.includes("composition-blank-or-occluded-foreground"));
   const proofStateFailures = [
     ...hiddenFrames.filter((frame) => frame.proofCapture?.proofHideLocalAvatar !== true || frame.proofCapture?.localAvatarGroupVisible !== false),
     ...normalFrames.filter((frame) => frame.proofCapture?.proofHideLocalAvatar !== false || frame.proofCapture?.localAvatarGroupVisible !== true),
@@ -569,6 +584,8 @@ export async function runRouteSequenceProof(inputOptions) {
     pageErrors: hiddenCapture.pageErrors.length + (normalCapture?.pageErrors.length ?? 0),
     collisionViolationFrames: collisionFailures.length,
     lineAssociationFailureFrames: lineAssociationFailures.length,
+    compositionNearBlackFailureFrames: compositionNearBlackFailures.length,
+    compositionBlankOccludedFailureFrames: compositionBlankOccludedFailures.length,
     incorrectProofStateFrames: proofStateFailures.length,
     rendererFailureFrames: rendererFailures.length,
     environmentFailureFrames: environmentFailures.length,
@@ -631,6 +648,8 @@ export async function runRouteSequenceProof(inputOptions) {
     && totals.pageErrors === 0
     && totals.collisionViolationFrames === 0
     && totals.lineAssociationFailureFrames === 0
+    && totals.compositionNearBlackFailureFrames === 0
+    && totals.compositionBlankOccludedFailureFrames === 0
     && totals.incorrectProofStateFrames === 0
     && totals.rendererFailureFrames === 0
     && totals.environmentFailureFrames === 0
@@ -679,6 +698,8 @@ export async function runRouteSequenceProof(inputOptions) {
       proofOption: "GameEngineOptions.proofHideLocalAvatar",
       queryParameter: UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM,
       scope: "hides only the local avatar Three.js group for explicit proof embeds; spawn, movement, collision, networking, remote avatars, NPCs, and normal mode are unchanged",
+      discoveryCelebrationControl: "proof-only v5 save pre-seeds every world landmark id as already discovered solely to keep first-discovery confetti/toast particles out of route-composition evidence; progression gameplay is otherwise unchanged",
+      preseededLandmarkCount: world.landmarks.length,
     },
     totals,
     sequenceShapePass,
@@ -688,6 +709,11 @@ export async function runRouteSequenceProof(inputOptions) {
       path: "artifact-manifest.json",
       validationProblems: manifestProblems,
       totals: manifest.totals,
+    },
+    composition: {
+      thresholds: ROUTE_PROOF_COMPOSITION_THRESHOLDS,
+      nearBlackFailureFrames: compositionNearBlackFailures.map((frame) => frame.order.frameIndex),
+      blankOccludedFailureFrames: compositionBlankOccludedFailures.map((frame) => frame.order.frameIndex),
     },
     failures: { collisionFailures, lineAssociationFailures, proofStateFailures, rendererFailures, environmentFailures },
     captures: normalCapture ? [hiddenCapture, normalCapture] : [hiddenCapture],

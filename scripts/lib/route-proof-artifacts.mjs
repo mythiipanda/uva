@@ -6,6 +6,14 @@ export const ROUTE_PROOF_ARTIFACT_RETENTION_MODES = Object.freeze(["canonical", 
 export const ROUTE_PROOF_CONTACT_TILE_WIDTH = 320;
 export const ROUTE_PROOF_CONTACT_TILE_HEIGHT = 200;
 export const ROUTE_PROOF_CONTINUITY_CROP = Object.freeze({ x0: 0.1, y0: 0.28, x1: 0.9, y1: 1 });
+export const ROUTE_PROOF_COMPOSITION_THRESHOLDS = Object.freeze({
+  fullFrameNearBlackShare: 0.25,
+  lowerForegroundLowVarianceDarkCellShare: 0.25,
+  nearBlackLuminance: 12,
+  darkLuminance: 30,
+  lowVarianceCellStdDev: 12,
+  cellSizePixels: 32,
+});
 
 export const ROUTE_PROOF_KEY_FRAME_INDEXES = Object.freeze({
   "proof-hidden/lawn-to-south-lawn-nau": Object.freeze([0, 2, 6, 11]),
@@ -13,6 +21,9 @@ export const ROUTE_PROOF_KEY_FRAME_INDEXES = Object.freeze({
   "proof-hidden/control-south-walk": Object.freeze([0, 3]),
   "proof-hidden/central-to-mccormick-residential-edge-v1": Object.freeze([0, 6, 17, 22, 26, 29, 32]),
   "proof-hidden/mccormick-residential-court-loop-v1": Object.freeze([0, 3, 8, 11, 14, 19]),
+  "proof-hidden/central-to-scott-stadium-v1": Object.freeze([0, 5, 20, 31, 35, 40]),
+  "proof-hidden/central-to-jpj-arena-v1": Object.freeze([0, 5, 13, 26, 38, 57, 63]),
+  "proof-hidden/central-to-observatory-hill-v1": Object.freeze([0, 5, 20, 50, 88, 100]),
   "normal-control/control-south-walk": Object.freeze([0, 3]),
 });
 
@@ -114,20 +125,69 @@ export async function analyzeRouteProofScreenshot(analysisPage, screenshot, opti
     for (const region of [
       { id: "lower", x0f: 0, y0f: 0.55, x1f: 1, y1f: 1 },
       { id: "corridor", x0f: 0.28, y0f: 0.45, x1f: 0.72, y1f: 0.98 },
+      { id: "full", x0f: 0, y0f: 0, x1f: 1, y1f: 1 },
     ]) {
       const x0 = Math.floor(image.width * region.x0f), x1 = Math.ceil(image.width * region.x1f);
       const y0 = Math.floor(image.height * region.y0f), y1 = Math.ceil(image.height * region.y1f);
-      const data = context.getImageData(x0, y0, x1 - x0, y1 - y0).data;
-      let orange = 0, samples = 0;
+      const width = x1 - x0;
+      const height = y1 - y0;
+      const data = context.getImageData(x0, y0, width, height).data;
+      let orange = 0, samples = 0, nearBlack = 0, dark = 0;
+      const cells = region.id === "lower" ? new Map() : null;
       for (let index = 0; index < data.length; index += 4) {
-        const r = (data[index] ?? 0) / 255, g = (data[index + 1] ?? 0) / 255, b = (data[index + 2] ?? 0) / 255;
+        const r8 = data[index] ?? 0, g8 = data[index + 1] ?? 0, b8 = data[index + 2] ?? 0;
+        const r = r8 / 255, g = g8 / 255, b = b8 / 255;
+        const luminance = 0.2126 * r8 + 0.7152 * g8 + 0.0722 * b8;
         if (r > 0.65 && g > 0.2 && g < 0.62 && b < 0.12 && r > g * 1.45) orange += 1;
+        if (luminance < 12) nearBlack += 1;
+        if (luminance < 30) dark += 1;
+        if (cells) {
+          const pixel = index / 4;
+          const x = pixel % width;
+          const y = Math.floor(pixel / width);
+          const key = `${Math.floor(x / 32)},${Math.floor(y / 32)}`;
+          if (!cells.has(key)) cells.set(key, { count: 0, dark: 0, sum: 0, sumSquares: 0 });
+          const cell = cells.get(key);
+          cell.count += 1;
+          cell.dark += luminance < 30 ? 1 : 0;
+          cell.sum += luminance;
+          cell.sumSquares += luminance * luminance;
+        }
         samples += 1;
       }
-      measuredRegions.push({ id: region.id, orangePixels: orange, sampleCount: samples, share: samples ? orange / samples : 0 });
+      let lowVarianceCells = 0;
+      let lowVarianceDarkCells = 0;
+      let cellCount = 0;
+      if (cells) {
+        for (const cell of cells.values()) {
+          if (cell.count < 16) continue;
+          const mean = cell.sum / cell.count;
+          const variance = Math.max(0, cell.sumSquares / cell.count - mean * mean);
+          const stdDev = Math.sqrt(variance);
+          cellCount += 1;
+          if (stdDev < 12) {
+            lowVarianceCells += 1;
+            if (mean < 30) lowVarianceDarkCells += 1;
+          }
+        }
+      }
+      measuredRegions.push({
+        id: region.id,
+        orangePixels: orange,
+        sampleCount: samples,
+        share: samples ? orange / samples : 0,
+        nearBlackPixels: nearBlack,
+        nearBlackShare: samples ? nearBlack / samples : 0,
+        darkPixels: dark,
+        darkShare: samples ? dark / samples : 0,
+        lowVarianceCellShare: cellCount ? lowVarianceCells / cellCount : null,
+        lowVarianceDarkCellShare: cellCount ? lowVarianceDarkCells / cellCount : null,
+        cellCount,
+      });
     }
     const lower = measuredRegions[0];
     const corridor = measuredRegions[1];
+    const full = measuredRegions[2];
     const result = {
       width: image.width,
       height: image.height,
@@ -135,7 +195,14 @@ export async function analyzeRouteProofScreenshot(analysisPage, screenshot, opti
       lowerForegroundOrangePixels: lower.orangePixels,
       avatarCorridorOrangeShare: Number(corridor.share.toFixed(5)),
       avatarCorridorOrangePixels: corridor.orangePixels,
-      metricDefinition: "vivid UVA-orange pixel share; lower foreground y 0.55..1 and corridor x 0.28..0.72,y 0.45..0.98",
+      fullFrameNearBlackShare: Number(full.nearBlackShare.toFixed(5)),
+      lowerForegroundNearBlackShare: Number(lower.nearBlackShare.toFixed(5)),
+      avatarCorridorNearBlackShare: Number(corridor.nearBlackShare.toFixed(5)),
+      lowerForegroundDarkLumaShare: Number(lower.darkShare.toFixed(5)),
+      avatarCorridorDarkLumaShare: Number(corridor.darkShare.toFixed(5)),
+      lowerForegroundLowVarianceCellShare: lower.lowVarianceCellShare === null ? null : Number(lower.lowVarianceCellShare.toFixed(5)),
+      lowerForegroundLowVarianceDarkCellShare: lower.lowVarianceDarkCellShare === null ? null : Number(lower.lowVarianceDarkCellShare.toFixed(5)),
+      compositionMetricDefinition: "luminance is Rec.709 over 0..255; near-black <12, dark <30; lower foreground y 0.55..1 is divided into 32 px cells and low-variance dark cells have stddev <12 plus mean <30",
       reviewTileJpegBase64: null,
       continuityCropWebpBase64: null,
       continuityCropMimeType: null,
