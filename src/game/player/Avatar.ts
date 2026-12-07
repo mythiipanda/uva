@@ -194,6 +194,7 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
   let stridePhase = 0;
   let clockSeconds = 0;
   let firstPerson = false;
+  let proofHidden = false;
   let measuredSpeed = 0;
   let lastX: number | null = null;
   let lastZ: number | null = null;
@@ -202,6 +203,11 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
   let lastFacingYaw: number | null = null;
   let turnLean = 0;
   let gaitActivity = 0;
+
+  const updateVisibility = (): void => {
+    group.visible = !proofHidden && !firstPerson;
+    head.visible = !firstPerson;
+  };
 
   const applyChannels = (animation: AvatarAnimation): void => {
     const next = POSE_TARGETS[animation] ?? POSE_TARGETS.idle;
@@ -334,11 +340,12 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
 
     setFirstPerson(value: boolean): void {
       firstPerson = value;
-      head.visible = !value;
+      updateVisibility();
     },
 
     setProofHidden(hidden: boolean): void {
-      group.visible = !hidden;
+      proofHidden = hidden;
+      updateVisibility();
     },
 
     dispose(): void {
