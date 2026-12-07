@@ -430,7 +430,10 @@ function addWestPergola(solid: GeometrySink, glazing: GeometrySink, localHeight:
   }
   for (const sample of samples) {
     const inner = ellipsePoint(FRAME, BOWL_U, BOWL_V, RADIUS_U - 0.8, RADIUS_V - 0.8, sample.theta);
-    const outer = ellipsePoint(FRAME, BOWL_U, BOWL_V, RADIUS_U + 12.2, RADIUS_V + 12.2, sample.theta);
+    // Rafter tails are shortened to a modest cantilever past the column ring:
+    // the former +4.7m tails read as long floating sticks disconnected from
+    // the pergola structure at walking scale.
+    const outer = ellipsePoint(FRAME, BOWL_U, BOWL_V, RADIUS_U + 9.1, RADIUS_V + 9.1, sample.theta);
     pushBeamBetween(solid, [inner[0], pergolaTop + 0.24, inner[1]], [outer[0], pergolaTop + 0.24, outer[1]], 0.22, COLUMN_WHITE);
   }
 
@@ -472,7 +475,19 @@ function addWestPergola(solid: GeometrySink, glazing: GeometrySink, localHeight:
   for (let i = 0; i < stepCount; i += 1) {
     const t = i / (stepCount - 1);
     const y = topY + (bottomY - topY) * t;
-    pushPlanBox(solid, FRAME, startU - (i + 0.5) * depth, BOWL_V, depth + 0.06, width + i * 0.5, bottomY - 0.34, y, STONE);
+    // Terrain contact: each tread mass is extended down to just below the
+    // lowest local terrain surface sampled across its footprint instead of
+    // ending at a flat datum, so no step floats above the sloping grade.
+    const stepU = startU - (i + 0.5) * depth;
+    const halfWidth = (width + i * 0.5) / 2;
+    let lowestTerrain = Infinity;
+    for (const sampleV of [BOWL_V - halfWidth, BOWL_V, BOWL_V + halfWidth]) {
+      for (const sampleU of [stepU - depth / 2, stepU + depth / 2]) {
+        lowestTerrain = Math.min(lowestTerrain, localHeight(sampleU, sampleV));
+      }
+    }
+    const stepBottom = Math.min(bottomY - 0.34, lowestTerrain - 0.35);
+    pushPlanBox(solid, FRAME, stepU, BOWL_V, depth + 0.06, width + i * 0.5, stepBottom, y, STONE);
   }
   for (const side of [-1, 1]) {
     pushPlanBox(solid, FRAME, startU - 6.1, BOWL_V + side * (width / 2 + 1.0), 13.5, 1.0, bottomY - 0.4, topY + 0.55, CONCRETE);
@@ -656,6 +671,8 @@ export function buildJPJArenaLandmark(
     southServiceDock: true,
     genericCylinder: false,
     whiteDrum: false,
+    terrainFollowingWestSteps: true,
+    trimmedPergolaRafterTails: true,
   };
   arena.userData.frontageHints = ATHLETIC_FRONTAGE_HINTS["john-paul-jones-arena"];
   arena.userData.terrainFit = {

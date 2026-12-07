@@ -552,6 +552,55 @@ describe("athletic landmark reconstruction", () => {
     materials.dispose();
   });
 
+  it("renders Scott Stadium press massing as brick-dominant punched bays and keeps the exterior shell below the seating surface", () => {
+    const materials = createWorldMaterials();
+    const result = buildLandmarks(world, materials);
+    const stadium = result.group.getObjectByName("landmark-scott-stadium")!;
+
+    expect(stadium.userData.features).toMatchObject({
+      brickPressMassing: true,
+      punchedPressWindowBays: true,
+      shellBelowSeatingSurface: true,
+      lightTowerVAccents: 4,
+      fieldOrientedLampBanks: true,
+    });
+    expect(stadium.userData.materialEvidenceNote).toContain("V's built in");
+    expect(stadium.userData.materialEvidenceNote).toContain("2000 Carl Smith Center expansion");
+
+    // The west/east press masses are brick with brick piers; the former
+    // continuous concrete slab read is gone from the upper mass zone.
+    const pressZone = (x: number, y: number, z: number) => {
+      const { u, v } = scottFrameUv(x, z);
+      return Math.abs(u) > 78 && v > -55 && v < 30 && y > 22.3 && y < 25.9;
+    };
+    const pressBrickTriangles = coloredTriangleCount(stadium, BRICK, pressZone);
+    const pressConcreteTriangles = coloredTriangleCount(stadium, CONCRETE, pressZone);
+    expect(pressBrickTriangles).toBeGreaterThan(30);
+    expect(pressConcreteTriangles).toBe(0);
+
+    // Documented "V's built in" light-tower accents: pale diagonal beams cross
+    // each headframe face, so trim-white diagonal geometry exists in the
+    // headframe band near each tower.
+    const vAccentTriangles = coloredDiagonalTriangleCount(stadium, TRIM_WHITE, (x, y, z) => {
+      const { v } = scottFrameUv(x, z);
+      return y > 39.4 && y < 42.3 && v > -90 && v < 70;
+    });
+    expect(vAccentTriangles).toBeGreaterThan(8);
+
+    // Shell-below-seating contract: the alternating shell tones never rise
+    // within half a meter of the rim line, so the aluminum upper rows remain
+    // visible from the field instead of hidden behind concrete panels.
+    const shellHighTriangles = [0xd4d0c4, 0xbbb5a7].reduce(
+      (sum, hex) => sum + coloredTriangleCount(stadium, hex, (x, y, z) => {
+        const { u, v } = scottFrameUv(x, z);
+        return Math.abs(u) < 92 && v > -120 && v < 40 && y > 21.05;
+      }),
+      0,
+    );
+    expect(shellHighTriangles).toBe(0);
+    materials.dispose();
+  });
+
   it("builds John Paul Jones Arena as a brick and glass rounded arena with bounded merged geometry", () => {
     const materials = createWorldMaterials();
     const result = buildLandmarks(world, materials);

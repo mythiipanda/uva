@@ -135,7 +135,7 @@ export const SCOTT_STADIUM_HEIGHT_EVIDENCE_NOTE =
   "Open-bowl stadium: roof-form LiDAR extraction is invalid because seating, the Hill, Bryant Hall, press structures, light towers, and the video-board frame occupy one open footprint without a continuous roof plane; documented architectural references are used instead of a single measured building height.";
 
 export const SCOTT_STADIUM_MATERIAL_EVIDENCE_NOTE =
-  "Virginia Athletics Scott Stadium timeline (https://virginiasports.com/scott-stadium): 1974 new aluminum seating and restored brickwork; 1980 upper decks; 1998 north-end video board with hillside seating moved 30 feet closer. Exact row count, concourse width/elevation, static empty-seat tones, and rear cladding tones are inferred low-poly simplifications rather than surveyed dimensions.";
+  "Virginia Athletics Scott Stadium timeline (https://virginiasports.com/scott-stadium) and Wikipedia Scott Stadium expansion history: 1974 new aluminum seating and restored brickwork; 1980 upper decks; 1998 north-end video board with hillside seating moved 30 feet closer; 2000 Carl Smith Center expansion filled in the upper deck and south end and installed the pergola plus lighting towers documented as having V's built in. The press/upper massing is brick-dominant with punched window bays following that documented brick expansion language rather than continuous glass ribbons; exact bay spacing, row count, concourse width/elevation, static empty-seat tones, and rear cladding tones are inferred low-poly simplifications rather than surveyed dimensions.";
 
 export const SCOTT_STADIUM_BUDGET = {
   maxTriangles: 22_000,
@@ -734,14 +734,19 @@ function addOuterArchitecture(
   // outside it, with alternating pale bands giving horizontal tier rhythm.
   // Band count/tones are inferred simplifications, not a surveyed section.
   // The shell must sit below the seating surface inside the structure mass
-  // while still forming the visible sloped back of the bowl from outside. A
-  // shallow seating slope means small radial+vertical offsets leave the shell
-  // hovering less than half a meter above the treads, where it z-fights with
-  // the seating at glancing angles; the offset below puts it about a meter
-  // under the surface perpendicular to the slope.
+  // while still forming the visible sloped back of the bowl from outside. The
+  // seating slope is shallow (about 0.3 rise/run), so a +2.2m radial offset
+  // alone raises the shell roughly 0.66m relative to the treads; the former
+  // -0.35m vertical offset left the shell floating about 0.3m ABOVE the upper
+  // seating surface, hiding the aluminum rows from the field behind flat
+  // concrete panels. The -1.2m vertical offset below places the shell about
+  // half a meter under the tread surface perpendicular to the slope, low
+  // enough to clear the seating from inside while still reading as the
+  // sloped back of the bowl from outside.
   const SHELL_SECTIONS = 8;
   const SHELL_T_START = 0.34;
   const SHELL_RADIAL_OFFSET = 2.2;
+  const SHELL_VERTICAL_DROP = 1.2;
   for (let section = 0; section < SHELL_SECTIONS; section += 1) {
     const st0 = SHELL_T_START + ((1 - SHELL_T_START) * section) / SHELL_SECTIONS;
     const st1 = SHELL_T_START + ((1 - SHELL_T_START) * (section + 1)) / SHELL_SECTIONS;
@@ -757,8 +762,8 @@ function addOuterArchitecture(
       ARC_START,
       ARC_END,
       ARC_SEGMENTS,
-      (theta) => seatY(theta, st0) - 0.35,
-      (theta) => seatY(theta, st1) - 0.35,
+      (theta) => seatY(theta, st0) - SHELL_VERTICAL_DROP,
+      (theta) => seatY(theta, st1) - SHELL_VERTICAL_DROP,
       section % 2 === 0 ? EXTERIOR_UPPER_CONCRETE : CONCRETE_PANEL_SHADOW,
     );
   }
@@ -833,32 +838,89 @@ function addOuterArchitecture(
   }
 }
 
+// Material hierarchy redesign: the press/upper massing previously rendered as
+// flat concrete slabs with continuous horizontal dark-glass ribbons, which is
+// the mechanism that made the stadium read as a generic modern glass/steel box
+// at the arrival views. The documented 2000 expansion (Heery International,
+// the Carl Smith Center filling in the upper deck and south end) continues
+// UVA's brick-with-white-trim campus language, so the masses are now
+// brick-dominant with punched window bays separated by brick piers. Pier
+// spacing/widths are inferred low-poly simplifications, not surveyed joins.
+function addPressBayRhythm(
+  solid: GeometrySink,
+  glazing: GeometrySink,
+  centerU: number,
+  centerV: number,
+  glassU: number,
+  fieldSideSign: number,
+  width: number,
+  bottom: number,
+  top: number,
+  bayCount: number,
+  vx: number,
+  vz: number,
+): void {
+  const glassPoint = planPoint(FRAME, glassU, centerV);
+  pushOrientedBox(glazing, glassPoint[0], glassPoint[1], vx, vz, width, 0.34, bottom, top, 0x26394a);
+  const bayStep = width / bayCount;
+  for (let bay = 0; bay <= bayCount; bay += 1) {
+    const v = centerV - width / 2 + bay * bayStep;
+    const pier = planPoint(FRAME, glassU + fieldSideSign * 0.15, v);
+    pushOrientedBox(solid, pier[0], pier[1], vx, vz, Math.min(1.05, bayStep * 0.3), 0.62, bottom - 0.35, top + 0.42, BRICK);
+  }
+  for (const y of [bottom - 0.42, top + 0.06]) {
+    const trim = planPoint(FRAME, glassU + fieldSideSign * 0.08, centerV);
+    pushOrientedBox(solid, trim[0], trim[1], vx, vz, width + 0.5, 0.4, y, y + 0.36, TRIM_WHITE);
+  }
+}
+
 function addPressAndSouthBuildings(solid: GeometrySink, glazing: GeometrySink): void {
   const west = planPoint(FRAME, -86.8, -14);
   const [vx, vz] = planDirection(FRAME, 0, 1);
-  pushOrientedBox(solid, west[0], west[1], vx, vz, 73, 7.2, 19.8, 25.9, CONCRETE);
-  const westGlass = planPoint(FRAME, -82.9, -14);
-  pushOrientedBox(glazing, westGlass[0], westGlass[1], vx, vz, 66, 0.34, 21.5, 23.8, 0x26394a);
+  // The brick mass is extended down into the upper bowl shell instead of
+  // starting above the rim, so the press mass reads as growing out of the
+  // seating bowl structure rather than floating over it.
+  pushOrientedBox(solid, west[0], west[1], vx, vz, 73, 7.2, 14.6, 25.9, BRICK);
+  pushOrientedBox(solid, west[0], west[1], vx, vz, 73.6, 7.6, 14.6, 15.15, TRIM_WHITE);
+  addPressBayRhythm(solid, glazing, -86.8, -14, -82.9, 1, 62, 20.9, 23.6, 12, vx, vz);
   pushOrientedBox(solid, west[0], west[1], vx, vz, 74.2, 7.8, 25.9, 26.45, TRIM_WHITE);
+  for (const end of [-1, 1]) {
+    const endPier = planPoint(FRAME, -83.4, -14 + end * 35.2);
+    pushOrientedBox(solid, endPier[0], endPier[1], vx, vz, 1.6, 1.4, 14.6, 25.9, BRICK_DARK);
+  }
 
   const east = planPoint(FRAME, 86.2, -10);
-  pushOrientedBox(solid, east[0], east[1], vx, vz, 62, 6.4, 18.5, 23.2, CONCRETE);
-  const eastGlass = planPoint(FRAME, 82.8, -10);
-  pushOrientedBox(glazing, eastGlass[0], eastGlass[1], vx, vz, 55, 0.32, 20.1, 22.0, 0x26394a);
+  pushOrientedBox(solid, east[0], east[1], vx, vz, 62, 6.4, 14.2, 23.2, BRICK);
+  pushOrientedBox(solid, east[0], east[1], vx, vz, 62.6, 6.8, 14.2, 14.75, TRIM_WHITE);
+  addPressBayRhythm(solid, glazing, 86.2, -10, 82.8, -1, 52, 19.7, 21.9, 10, vx, vz);
   pushOrientedBox(solid, east[0], east[1], vx, vz, 63, 7, 23.2, 23.75, TRIM_WHITE);
 
-  pushPlanBox(solid, FRAME, 0, -119, 91, 17, -0.6, 16.5, CONCRETE);
+  // South-end upper mass: the documented 2000 south-end fill-in is brick, not
+  // a concrete monolith. The rear face keeps its window rows but broken into
+  // punched bays with brick piers instead of continuous horizontal ribbons.
+  pushPlanBox(solid, FRAME, 0, -119, 91, 17, -0.6, 16.5, BRICK);
+  pushPlanBox(solid, FRAME, 0, -119, 91.6, 17.6, 16.5, 17.05, TRIM_WHITE);
   pushPlanBox(solid, FRAME, 0, -128, 94, 3.2, -0.8, 15.4, BRICK_DARK);
   for (const y of [4.0, 8.3, 12.6]) {
     for (const u of [-31, 0, 31]) {
       pushPlanBox(glazing, FRAME, u, -129.75, 23, 0.28, y, y + 1.55, 0x26394a);
       pushPlanBox(solid, FRAME, u, -129.58, 24, 0.22, y + 1.55, y + 1.82, TRIM_WHITE);
+      pushPlanBox(solid, FRAME, u, -129.58, 24, 0.22, y - 0.26, y, TRIM_WHITE);
+      for (const pierOffset of [-10.5, -3.5, 3.5, 10.5]) {
+        pushPlanBox(solid, FRAME, u + pierOffset, -129.6, 0.9, 0.34, y - 0.2, y + 1.75, BRICK);
+      }
     }
   }
   for (const side of [-1, 1]) {
     pushPlanBox(solid, FRAME, side * 54, -116, 11, 13, -0.7, 23.2, BRICK);
     pushPlanBox(solid, FRAME, side * 54, -116, 11.8, 13.8, 23.2, 23.9, TRIM_WHITE);
-    pushPlanBox(glazing, FRAME, side * 54, -122.7, 3.2, 0.24, 5.0, 15.4, GLASS);
+    // Punched stacked window slots in the flanking towers replace the former
+    // full-height glass strip, keeping the towers masonry-dominant.
+    for (const rowY of [5.4, 8.7, 12.0]) {
+      pushPlanBox(glazing, FRAME, side * 54, -122.7, 1.6, 0.24, rowY, rowY + 2.3, GLASS);
+      pushPlanBox(solid, FRAME, side * 54, -122.66, 1.9, 0.2, rowY + 2.3, rowY + 2.52, TRIM_WHITE);
+    }
+    pushPlanBox(solid, FRAME, side * 54, -122.68, 3.6, 0.3, 15.4, 15.85, TRIM_WHITE);
   }
 }
 
@@ -1071,9 +1133,19 @@ function addLightTower(solid: GeometrySink, u: number, v: number): void {
     }
   }
   pushPlanBox(solid, FRAME, u, v, 9.2, 1.1, 39.5, 42.2, LAMP_DARK);
+  // The lamp bank faces the field center rather than a fixed plan direction;
+  // the south towers previously aimed their lamps away from the bowl.
+  const fieldSide = Math.sign(CENTER_V - v) || 1;
   for (let i = 0; i < 6; i += 1) {
-    pushPlanBox(solid, FRAME, u - 3.55 + i * 1.42, v - 0.68, 0.82, 0.34, 40.0, 41.35, 0xd8d5c8);
+    pushPlanBox(solid, FRAME, u - 3.55 + i * 1.42, v + fieldSide * 0.68, 0.82, 0.34, 40.0, 41.35, 0xd8d5c8);
   }
+  // Documented evidence (Virginia Athletics / Wikipedia 2000 expansion): the
+  // replacement lighting system was "placed on towers with V's built in". The
+  // V is rendered as two pale diagonal beams crossing the headframe face on
+  // the field side; exact V geometry is inferred from that description.
+  const faceV = v + fieldSide * 0.62;
+  pushBeam(FRAME, solid, u - 4.1, faceV, 42.05, u, faceV, 39.72, 0.16, TRIM_WHITE);
+  pushBeam(FRAME, solid, u + 4.1, faceV, 42.05, u, faceV, 39.72, 0.16, TRIM_WHITE);
 }
 
 function addLightTowers(solid: GeometrySink): void {
@@ -1174,6 +1246,11 @@ export function buildScottStadiumLandmark(
     exteriorConcourseBands: 3,
     rearVideoBoardOrangeTrim: true,
     widenedGatePortals: true,
+    brickPressMassing: true,
+    punchedPressWindowBays: true,
+    shellBelowSeatingSurface: true,
+    lightTowerVAccents: 4,
+    fieldOrientedLampBanks: true,
   };
   stadium.userData.heightEvidenceNote = SCOTT_STADIUM_HEIGHT_EVIDENCE_NOTE;
   stadium.userData.materialEvidenceNote = SCOTT_STADIUM_MATERIAL_EVIDENCE_NOTE;
