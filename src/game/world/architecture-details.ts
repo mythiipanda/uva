@@ -1332,7 +1332,8 @@ export interface SelectiveDepthEligibility {
 }
 
 const SELECTIVE_DEPTH_MIN_HEIGHT = 5;
-const SELECTIVE_DEPTH_MIN_EDGE_LENGTH = 8;
+const SELECTIVE_DEPTH_MIN_EDGE_LENGTH = 10;
+const SELECTIVE_DEPTH_ANCHOR_MIN_EDGE_LENGTH = 8;
 const SELECTIVE_DEPTH_PUNCHED_TYPOLOGIES = new Set<ResolvedFacade["typology"]>([
   "jeffersonian",
   "classical-academic",
@@ -1392,8 +1393,11 @@ export function evaluateSelectiveDepthEligibility(
   if (!edge) {
     return selectiveDepthEligibility("missing-front-edge", mode, `front edge index ${frontEdgeIndex} is absent from the simplified ring`);
   }
-  if (edge.length < SELECTIVE_DEPTH_MIN_EDGE_LENGTH) {
-    return selectiveDepthEligibility("front-edge-too-short", mode, `front edge ${edge.length.toFixed(2)}m is below ${SELECTIVE_DEPTH_MIN_EDGE_LENGTH}m`);
+  const minimumEdgeLength = ORDINARY_FABRIC_DEPTH_COHORT_ENTRIES.some((entry) => entry.buildingId === building.id)
+    ? SELECTIVE_DEPTH_ANCHOR_MIN_EDGE_LENGTH
+    : SELECTIVE_DEPTH_MIN_EDGE_LENGTH;
+  if (edge.length < minimumEdgeLength) {
+    return selectiveDepthEligibility("front-edge-too-short", mode, `front edge ${edge.length.toFixed(2)}m is below ${minimumEdgeLength}m`);
   }
   return selectiveDepthEligibility("active", mode, null);
 }
@@ -1505,8 +1509,8 @@ export function planSelectiveDepthFacade(
       ? Math.max(baseWindowBudget, clamp(Math.round(area / 24), 4, 9))
       : baseWindowBudget;
     const windowAllowance = isCornerUrbanFabricRing(ring) && facade.typology === "small-house"
-      ? clamp(Math.ceil(effectiveWindowBudget * 0.78), 5, 8)
-      : clamp(Math.ceil(effectiveWindowBudget * 0.62), 4, 6);
+      ? clamp(Math.ceil(effectiveWindowBudget * 0.42), 3, 4)
+      : clamp(Math.ceil(effectiveWindowBudget * 0.28), 2, 3);
     const includeEntrance = facade.entrance === "recessed";
     const entryBay = entranceAlongMeters === undefined
       ? Math.floor(bays / 2)
