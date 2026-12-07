@@ -58,8 +58,11 @@ export const NEAR_TURF_QUALITY_CONFIG: Record<QualityLevel, { radius: number; sp
   high: { radius: 12, spacing: 0.3, budget: 5200 },
 };
 
-const TURF_SURFACE_LIFT = 0.0095;
-const STATIC_TURF_SURFACE_LIFT = 0.0065;
+// Inferred visual canopy contact heights (not measured terrain offsets):
+// close carriers sit at low-mown grass height so the coarser designed Lawn cap
+// cannot interpolate through them, while remaining within ordinary 2-4 cm turf.
+const TURF_SURFACE_LIFT = 0.026;
+const STATIC_TURF_SURFACE_LIFT = 0.018;
 const COVER_DISTANCE_HYSTERESIS = 64;
 
 const scratchMatrix = new THREE.Matrix4();
@@ -163,7 +166,11 @@ function writeInstanceColors(mesh: THREE.InstancedMesh, entries: readonly CoverE
     if (leaf) {
       leafLitterColor(season, a, b, scratchColor);
     } else {
-      grassColor(season, 0.5, 0.5, entry.kind, scratchColor);
+      // Authored color calibration: maintained turf carriers share the Lawn
+      // carpet green. Wear, edge context, mowing passes, and fiber tone supply
+      // the variation; the prior kind-specific autumn hue read as dry khaki
+      // even on irrigated residential greens and mismatched the terrain color.
+      writeTurfCarpetColor(scratchColor, season);
       const wear = clamp01(entry.wear);
       const edge = clamp01(entry.edge);
       if (wear > 0) scratchColor.lerp(turfWornColor, Math.min(0.16, wear * 0.14));
@@ -327,8 +334,11 @@ export function generateNearTurfEntries(options: NearTurfGenerationOptions): Cov
       const selectNoise = rng();
       const wearPenalty = placement.wear * (kind === "lawn" ? 0.18 : 0.3);
       if (selectNoise > clamp01(1 - wearPenalty)) continue;
-      const radialKeep = 1 - smoothstep(config.radius * 0.86, config.radius * 0.985, distance) * 0.78;
-      if (rng() > radialKeep) continue;
+      // Keep coverage continuous to the radius edge. G1 randomly culled most
+      // outer-ring carriers as a fade, but adjacent holes coalesced into metre-
+      // scale angular patches that exposed the coarser terrain cap underneath.
+      // The slight ringScale reduction below is enough edge compression because
+      // the carpet albedo is already matched to the terrain color.
       const heightNoise = rng();
       entries.push({
         x,
@@ -365,6 +375,44 @@ function fillInstances(
   const cornerNormalZ = mesh.geometry.getAttribute("uvaTurfCornerNormalZ") as THREE.InstancedBufferAttribute | undefined;
   const cornerSignX = [-1, 1, 1, -1];
   const cornerSignZ = [-1, -1, 1, 1];
+  interface TerrainCornerSample {
+    height: number;
+    normalX: number;
+    normalY: number;
+    normalZ: number;
+  }
+  // Near-grid carriers share most corners. Caching those world positions keeps
+  // exact conformance and smooth-corner lighting at approximately the same CPU
+  // sample count as G1's per-center tangent evaluation. The numeric key is a
+  // half-millimetre quantization of campus-scale coordinates, not a visual or
+  // terrain measurement.
+  const terrainCornerCache = terrain ? new Map<number, TerrainCornerSample>() : null;
+  const sampleTerrainCorner = (x: number, z: number): TerrainCornerSample => {
+    const key = Math.round((x + 2048) * 2048) * 16777216 + Math.round((z + 2048) * 2048);
+    const cached = terrainCornerCache?.get(key);
+    if (cached) return cached;
+    const height = terrain?.sampleHeight(x, z) ?? 0;
+    let normalX = 0;
+    let normalY = 1;
+    let normalZ = 0;
+    if (terrain) {
+      // Geometry height uses exact corner samples below. Normals are a lighting
+      // signal rather than a second surface, so a half-cell central difference
+      // smooths the piecewise-linear heightfield without reintroducing G1's
+      // tile-constant angular quilt. instanceMatrix inverse-transpose handling
+      // is preserved when the object-space horizontal components are written.
+      const span = Math.max(terrain.cellSizeAt(x, z) * 0.5, 0.35);
+      const dhdx = (terrain.sampleHeight(x + span, z) - terrain.sampleHeight(x - span, z)) / (span * 2);
+      const dhdz = (terrain.sampleHeight(x, z + span) - terrain.sampleHeight(x, z - span)) / (span * 2);
+      const invLength = 1 / Math.hypot(dhdx, 1, dhdz);
+      normalX = -dhdx * invLength;
+      normalY = invLength;
+      normalZ = -dhdz * invLength;
+    }
+    const sample = { height, normalX, normalY, normalZ };
+    terrainCornerCache?.set(key, sample);
+    return sample;
+  };
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i]!;
     const widthScale = entry.scaleXZ * entry.ringScale;
@@ -377,41 +425,32 @@ function fillInstances(
     scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
     mesh.setMatrixAt(i, scratchMatrix);
     const heights: [number, number, number, number] = [0, 0, 0, 0];
-    let dhdx = 0;
-    let dhdz = 0;
-    if (terrain) {
-      const span = Math.max(terrain.cellSizeAt(entry.x, entry.z), 0.001);
-      dhdx = (terrain.sampleHeight(entry.x + span, entry.z) - terrain.sampleHeight(entry.x - span, entry.z)) / (span * 2);
-      dhdz = (terrain.sampleHeight(entry.x, entry.z + span) - terrain.sampleHeight(entry.x, entry.z - span)) / (span * 2);
-    }
+    const objectNormalX: [number, number, number, number] = [0, 0, 0, 0];
+    const objectNormalY: [number, number, number, number] = [1, 1, 1, 1];
+    const objectNormalZ: [number, number, number, number] = [0, 0, 0, 0];
     for (let corner = 0; corner < 4; corner += 1) {
-      // Use the local tangent plane rather than four independently sampled
-      // corner heights. Exact corner sampling makes each carrier fold along its
-      // triangulation diagonal on nonlinear terrain, which is the angular paper
-      // quilt visible at walking eye height. The tangent plane remains
-      // terrain-conforming within the small carrier while preserving a planar
-      // mown surface; finer grass texture is continuous shader detail instead.
-      heights[corner] = dhdx * cornerSignX[corner]! * halfWidth + dhdz * cornerSignZ[corner]! * halfWidth;
+      const cornerX = entry.x + cornerSignX[corner]! * halfWidth;
+      const cornerZ = entry.z + cornerSignZ[corner]! * halfWidth;
+      if (terrain) {
+        const sample = sampleTerrainCorner(cornerX, cornerZ);
+        // Exact shared corner heights make abutting carriers continuous on the
+        // same triangulated terrain sampler used by rendering and collision.
+        // The remaining two-triangle carrier fold is sub-blade scale at the
+        // 20-35 cm walking-surface cell size and is hidden by smooth corner
+        // normals; broad tangent planes are not used because they decouple from
+        // the piecewise-linear measured terrain and cause the visible poke-
+        // through quilt at glancing angles.
+        heights[corner] = sample.height - centerGround;
+        // instanceMatrix scales X/Z but not Y. Scaling the horizontal object
+        // normal by width is exactly canceled by the inverse-transpose instance
+        // transform, leaving the world normal on the terrain tangent plane.
+        objectNormalX[corner] = sample.normalX * widthScale;
+        objectNormalY[corner] = sample.normalY;
+        objectNormalZ[corner] = sample.normalZ * widthScale;
+      }
     }
     if (cornerHeights) cornerHeights.setXYZW(i, heights[0], heights[1], heights[2], heights[3]);
     if (cornerNormalX && cornerNormalY && cornerNormalZ) {
-      const objectNormalX: [number, number, number, number] = [0, 0, 0, 0];
-      const objectNormalY: [number, number, number, number] = [1, 1, 1, 1];
-      const objectNormalZ: [number, number, number, number] = [0, 0, 0, 0];
-      if (terrain) {
-        const invLength = 1 / Math.hypot(dhdx, 1, dhdz);
-        const normalX = -dhdx * widthScale * invLength;
-        const normalY = invLength;
-        const normalZ = -dhdz * widthScale * invLength;
-        for (let corner = 0; corner < 4; corner += 1) {
-          // instanceMatrix scales X/Z but not Y. Scaling the horizontal object
-          // normal by width is exactly canceled by the inverse-transpose instance
-          // transform, leaving the world normal on the terrain tangent plane.
-          objectNormalX[corner] = normalX;
-          objectNormalY[corner] = normalY;
-          objectNormalZ[corner] = normalZ;
-        }
-      }
       cornerNormalX.setXYZW(i, objectNormalX[0], objectNormalX[1], objectNormalX[2], objectNormalX[3]);
       cornerNormalY.setXYZW(i, objectNormalY[0], objectNormalY[1], objectNormalY[2], objectNormalY[3]);
       cornerNormalZ.setXYZW(i, objectNormalZ[0], objectNormalZ[1], objectNormalZ[2], objectNormalZ[3]);
@@ -493,29 +532,73 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         "float uvaSurfaceMicroRelief = 0.0;",
         `float uvaTurfDistance = length(vUvaWorldPosition - cameraPosition);
         vec2 uvaTurfP = vUvaWorldPosition.xz;
-        float uvaTurfFine = uvaValueNoise(uvaTurfP * 17.0 + vec2(3.7, 8.1));
-        float uvaTurfFiberNoise = uvaValueNoise(uvaTurfP * 33.0 + vec2(9.4, 1.6));
-        float uvaTurfMiddle = uvaValueNoise(uvaTurfP * 4.6 + vec2(6.2, 2.8));
-        vec2 uvaTurfFiberDirection = vec2(-0.391635, 0.920121);
-        float uvaTurfFiberPhaseA = dot(uvaTurfP, uvaTurfFiberDirection) * 31.0 + uvaTurfFiberNoise * 7.4;
-        float uvaTurfFiberPhaseB = dot(uvaTurfP, vec2(-uvaTurfFiberDirection.y, uvaTurfFiberDirection.x)) * 23.0 + uvaTurfFiberNoise * 5.1;
-        float uvaTurfFiberA = smoothstep(0.2, 0.92, 1.0 - abs(fract(uvaTurfFiberPhaseA) * 2.0 - 1.0));
-        float uvaTurfFiberB = smoothstep(0.28, 0.94, 1.0 - abs(fract(uvaTurfFiberPhaseB) * 2.0 - 1.0));
-        float uvaTurfFiber = uvaTurfFiberA * 0.68 + uvaTurfFiberB * 0.1;
-        float uvaTurfGrain = uvaTurfFine * 0.42 + uvaTurfFiber * 0.58;
+        // Authored/inferred close-turf model: overlapping short blade clumps in
+        // three independently offset lattices. Unlike value-noise grain or
+        // noise-warped/global-direction stripes,
+        // every mark is finite-length and finite-width, so it cannot collapse
+        // into contour worms, continuous corduroy, or metre-scale angular tone
+        // polygons. The 8-10 cm cell length is a coarse clump-scale inference,
+        // not a measured individual-blade dimension.
+        float uvaTurfFiberSigned = 0.0;
+        float uvaTurfFiberCoverage = 0.0;
+        for (int uvaTurfLayer = 0; uvaTurfLayer < 3; uvaTurfLayer += 1) {
+          vec2 uvaTurfSeedOffset = vec2(17.1, 3.7);
+          float uvaTurfLayerWeight = 0.38;
+          if (uvaTurfLayer == 1) {
+            uvaTurfSeedOffset = vec2(5.9, 23.3);
+            uvaTurfLayerWeight = 0.35;
+          } else if (uvaTurfLayer == 2) {
+            uvaTurfSeedOffset = vec2(29.7, 11.1);
+            uvaTurfLayerWeight = 0.32;
+          }
+          // A square cell lattice only locates independent clumps. Each clump
+          // receives its own deterministic orientation, so no global blade
+          // direction exists to moire into corduroy at glancing angles.
+          vec2 uvaTurfFiberGrid = uvaTurfP * (10.5 + float(uvaTurfLayer) * 0.85) + uvaTurfSeedOffset;
+          vec2 uvaTurfFiberCell = floor(uvaTurfFiberGrid);
+          vec2 uvaTurfFiberUv = fract(uvaTurfFiberGrid) - 0.5;
+          float uvaTurfShapeSeed = uvaHash12(uvaTurfFiberCell + uvaTurfSeedOffset);
+          float uvaTurfFormSeed = uvaHash12(uvaTurfFiberCell * 2.173 + uvaTurfSeedOffset.yx + vec2(13.4, 5.2));
+          float uvaTurfToneSeed = uvaHash12(uvaTurfFiberCell * 1.618034 + uvaTurfSeedOffset.yx + vec2(4.2, 9.6));
+          float uvaTurfAngle = uvaTurfShapeSeed * 6.2831853 + float(uvaTurfLayer) * 1.718;
+          vec2 uvaTurfDirection = vec2(cos(uvaTurfAngle), sin(uvaTurfAngle));
+          vec2 uvaTurfAcross = vec2(-uvaTurfDirection.y, uvaTurfDirection.x);
+          vec2 uvaTurfLocal = vec2(dot(uvaTurfFiberUv, uvaTurfDirection), dot(uvaTurfFiberUv, uvaTurfAcross));
+          float uvaTurfBladeHalfLength = 0.27 + uvaTurfFormSeed * 0.1;
+          float uvaTurfBladeWidth = 0.09 + uvaTurfShapeSeed * 0.08;
+          float uvaTurfBladeCurve = (uvaTurfToneSeed - 0.5) * 0.24 * uvaTurfLocal.x * uvaTurfLocal.x;
+          float uvaTurfBladeCore = clamp(1.0 - abs(uvaTurfLocal.y + uvaTurfBladeCurve) / max(uvaTurfBladeWidth, 0.001), 0.0, 1.0);
+          float uvaTurfBladeEnd = clamp(1.0 - abs(uvaTurfLocal.x) / max(uvaTurfBladeHalfLength, 0.001), 0.0, 1.0);
+          float uvaTurfBladeTaper = smoothstep(0.0, 0.34, uvaTurfBladeEnd);
+          float uvaTurfBladeShape = smoothstep(0.05, 0.68, uvaTurfBladeCore) * uvaTurfBladeTaper;
+          uvaTurfFiberSigned += uvaTurfBladeShape * (uvaTurfToneSeed - 0.5) * uvaTurfLayerWeight;
+          uvaTurfFiberCoverage = max(uvaTurfFiberCoverage, uvaTurfBladeShape * uvaTurfLayerWeight);
+        }
         float uvaTurfPixelPitch = length(vec2(fwidth(uvaTurfP.x), fwidth(uvaTurfP.y)));
-        float uvaTurfFineFade = 1.0 - smoothstep(0.012, 0.045, uvaTurfPixelPitch);
-        float uvaTurfDetailFade = (1.0 - smoothstep(5.5, 16.0, uvaTurfDistance)) * uvaTurfFineFade;
-        float uvaTurfGrainCentered = (uvaTurfGrain - 0.5) * uvaTurfDetailFade;
-        float uvaTurfMiddleCentered = (uvaTurfMiddle - 0.5) * (1.0 - smoothstep(8.0, 24.0, uvaTurfDistance));
+        // The authored strokes are centimetre-scale clump widths. Fade them as
+        // screen-space minification approaches that width; random per-cell
+        // orientation prevents the residual transition grain from aligning
+        // into the moire/corduroy structure seen in G1.
+        float uvaTurfFineFade = 1.0 - smoothstep(0.005, 0.018, uvaTurfPixelPitch);
+        float uvaTurfDetailFade = (1.0 - smoothstep(4.5, 12.0, uvaTurfDistance)) * uvaTurfFineFade;
+        float uvaTurfFiberContrast = uvaTurfFiberSigned * 2.0 + (uvaTurfFiberCoverage - 0.24) * 0.32;
+        float uvaTurfFiberCentered = clamp(uvaTurfFiberContrast, -0.75, 0.75) * uvaTurfDetailFade;
+        // Restrained broad tonal variation: low-frequency enough to read as
+        // maintained turf rather than noise, and luminance-led so it does not
+        // create dry yellow blotches on the Lawn or residential greens.
+        float uvaTurfToneBroad = uvaValueNoise(uvaTurfP * 0.38 + vec2(6.2, 2.8));
+        float uvaTurfToneClose = uvaValueNoise(uvaTurfP * 1.15 + vec2(2.4, 8.9));
+        float uvaTurfToneCentered =
+          (uvaTurfToneBroad - 0.5) * (1.0 - smoothstep(10.0, 32.0, uvaTurfDistance)) * 0.55 +
+          (uvaTurfToneClose - 0.5) * (1.0 - smoothstep(4.0, 13.0, uvaTurfDistance)) * 0.25;
         float uvaTurfDistanceFade = smoothstep(5.5, 16.0, uvaTurfDistance);
         diffuseColor.rgb = mix(diffuseColor.rgb, uvaTurfCarpetColor, uvaTurfDistanceFade * 0.78);
-        diffuseColor.rgb *= 1.0 + uvaTurfGrainCentered * 0.11 + uvaTurfMiddleCentered * 0.02;
-        diffuseColor.rgb += vec3(0.009, 0.014, 0.001) * uvaTurfGrainCentered;
-        float uvaSurfaceMicroRelief = clamp(uvaTurfGrainCentered * 0.15 + uvaTurfMiddleCentered * 0.018, -0.08, 0.08);`,
+        diffuseColor.rgb *= 1.0 + uvaTurfFiberCentered * 0.35 + uvaTurfToneCentered * 0.042;
+        diffuseColor.rgb += vec3(0.0105, 0.0185, 0.0009) * uvaTurfFiberCentered;
+        float uvaSurfaceMicroRelief = clamp(uvaTurfFiberCentered * 0.12 + uvaTurfToneCentered * 0.012, -0.08, 0.08);`,
       );
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-turf-distance-fade-v3`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-turf-distance-fade-v10`;
 }
 
 export interface GroundCoverOptions {

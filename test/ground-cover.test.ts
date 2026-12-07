@@ -253,7 +253,7 @@ describe("ground cover system regeneration and budget", () => {
     const halfWidth = width / 2;
     const centerGround = terrain.sampleHeight(centerX, centerZ);
     expect(e[5]).toBeCloseTo(1, 6);
-    expect(e[13]! - centerGround).toBeCloseTo(0.0095, 5);
+    expect(e[13]! - centerGround).toBeCloseTo(0.026, 5);
     expect(cornerHeights.getX(0)).toBeCloseTo(terrain.sampleHeight(centerX - halfWidth, centerZ - halfWidth) - centerGround, 5);
     expect(cornerHeights.getY(0)).toBeCloseTo(terrain.sampleHeight(centerX + halfWidth, centerZ - halfWidth) - centerGround, 5);
     expect(cornerHeights.getZ(0)).toBeCloseTo(terrain.sampleHeight(centerX + halfWidth, centerZ + halfWidth) - centerGround, 5);

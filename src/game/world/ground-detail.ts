@@ -619,7 +619,8 @@ export interface LeafLitterEntry {
 
 export const LEAF_LITTER_TARGET = 720;
 export const LEAF_LITTER_TRIANGLE_COUNT = 6;
-export const LEAF_LITTER_SURFACE_LIFT = 0.012;
+// Leaves rest on the visual grass canopy rather than the soil plane.
+export const LEAF_LITTER_SURFACE_LIFT = 0.032;
 
 const LEAF_LITTER_SLOPE_SAMPLE_SPAN = 0.12;
 const leafLitterBrown = new THREE.Color(0x6a5132);

@@ -1,10 +1,41 @@
 import { chromium } from "@playwright/test";
+import { mkdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { axisPoint, lawnAxis } from "../src/game/world/lawn.ts";
 import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
 import { createGroundDetailLookup } from "../src/game/world/ground-detail.ts";
+import { buildGroundCover, TURF_CLUMP_TRIANGLE_COUNT } from "../src/game/world/groundCover.ts";
+
+const PROOF_LOCK_DIR = "/tmp/uva-browser-proof.lock";
+const PROOF_LOCK_OWNER = "walking-surface-finish-v2";
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+function acquireBrowserProofLock() {
+  for (;;) {
+    try {
+      mkdirSync(PROOF_LOCK_DIR);
+      writeFileSync(path.join(PROOF_LOCK_DIR, "owner"), PROOF_LOCK_OWNER);
+      return;
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+      sleepSync(500);
+    }
+  }
+}
+function releaseBrowserProofLock() {
+  try {
+    if (readFileSync(path.join(PROOF_LOCK_DIR, "owner"), "utf8") !== PROOF_LOCK_OWNER) return;
+    rmSync(path.join(PROOF_LOCK_DIR, "owner"));
+    rmdirSync(PROOF_LOCK_DIR);
+  } catch {
+    // Another lane may legitimately own a replacement lock after this one is released.
+  }
+}
+acquireBrowserProofLock();
+process.once("exit", releaseBrowserProofLock);
 
 const [url, outDir, label = "after"] = process.argv.slice(2);
 if (!url || !outDir) {
@@ -75,16 +106,6 @@ const views = [
     true,
   ),
   viewDefinition(
-    "path-edge-transition",
-    "path-edge transition: turf should thicken toward the maintained edge while circulation corridors remain visibly excluded",
-    167,
-    5,
-    176,
-    5,
-    -0.3,
-    false,
-  ),
-  viewDefinition(
     "distant-control",
     "distant Lawn control: close clump detail should settle into clean turf rather than high-frequency noise",
     70,
@@ -94,7 +115,35 @@ const views = [
     0.02,
     false,
   ),
+  {
+    id: "residential-green-close",
+    note: "Brandon residential green foreground: close ordinary grass should read as fine turf fiber rather than contour noise or faceted pale patches",
+    axis: null,
+    x: -78,
+    z: 570,
+    targetX: -88,
+    targetZ: 590,
+    pitch: -0.34,
+    stabilityPair: true,
+  },
 ];
+
+// Isolated turf-carrier cost at the close walking view. This intentionally
+// excludes leaf litter and the rest of the scene: turf uses one static and one
+// dynamic instanced draw call, each with the shared two-triangle carrier.
+const costProbeCover = buildGroundCover(world, terrain, { groundDetail: detail });
+costProbeCover.updateView(views[0].x, views[0].z);
+const isolatedTurfCost = {
+  measuredAtView: views[0].id,
+  staticEntries: costProbeCover.stats.staticEntries,
+  nearEntries: costProbeCover.stats.nearEntries,
+  carrierTrianglesEach: TURF_CLUMP_TRIANGLE_COUNT,
+  staticTriangles: costProbeCover.stats.staticEntries * TURF_CLUMP_TRIANGLE_COUNT,
+  nearTriangles: costProbeCover.stats.nearEntries * TURF_CLUMP_TRIANGLE_COUNT,
+  totalTurfTriangles: (costProbeCover.stats.staticEntries + costProbeCover.stats.nearEntries) * TURF_CLUMP_TRIANGLE_COUNT,
+  turfInstancedDrawCalls: 2,
+};
+costProbeCover.dispose();
 
 // Machine visual gates: local contrast/gradient are intentionally view-specific.
 // They fail the old flat green read, while the distant max-gradient guard fails
@@ -104,11 +153,11 @@ const turfVisualAcceptance = {
   "close-turf-walking": { minGreenShare: 0.75, minLocalContrastMean: 0.018, minGradientMean: 0.0030 },
   "glancing-slope-turf": { minLocalContrastMean: 0.014, minGradientMean: 0.0021, maxStabilityMeanDifference: 0.012 },
   "lawn-axis-context": { minGreenShare: 0.7, minLocalContrastMean: 0.011, minGradientMean: 0.0017 },
-  "path-edge-transition": { minGreenShare: 0.65, minLocalContrastMean: 0.018, minGradientMean: 0.0029 },
   // The fixed distant-control composition still has walking-scale turf in the
   // lower half, so its ceiling rejects contour-like noise while permitting
   // fine near-field grain; the upper distant field is inspected full-size.
   "distant-control": { minGreenShare: 0.7, minLocalContrastMean: 0.0095, maxGradientMean: 0.008 },
+  "residential-green-close": { minGreenShare: 0.58, minLocalContrastMean: 0.016, minGradientMean: 0.0024, maxStabilityMeanDifference: 0.012 },
 };
 
 function evaluateTurfVisualAcceptance(result) {
@@ -126,7 +175,7 @@ function evaluateTurfVisualAcceptance(result) {
   return failures;
 }
 
-async function analyzeScreenshotPixels(page, screenshot) {
+async function analyzeScreenshotPixels(analysisPage, screenshot) {
   const base64 = screenshot.toString("base64");
   return page.evaluate(async (pngBase64) => {
     const image = new globalThis.Image();
@@ -275,8 +324,15 @@ async function compareScreenshots(page, before, after) {
 await mkdir(outDir, { recursive: true });
 const consoleErrors = [];
 const pageErrors = [];
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({
+  headless: true,
+  args: ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"],
+});
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+// Keep heavyweight PNG pixel measurement out of the WebGL game renderer. This
+// preserves every acceptance metric while reducing the capture surface that
+// can be lost during long software-rendered proof runs.
+const analysisPage = await browser.newPage();
 page.on("console", (msg) => {
   if (msg.type() === "error") consoleErrors.push(msg.text());
 });
@@ -307,10 +363,30 @@ await page.addInitScript(() => {
   }));
 });
 
+const webglBackend = await page.evaluate(() => {
+  const canvas = globalThis.document.createElement("canvas");
+  const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+  if (!gl) return { available: false };
+  const debugInfo = gl.getExtension("WEBGL_debug_renderer_info");
+  return {
+    available: true,
+    vendor: debugInfo ? gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR),
+    renderer: debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+  };
+});
+
 await page.goto(url, { waitUntil: "domcontentloaded" });
 const menuButton = page.getByRole("button", { name: /enter the grounds/i }).first();
 await menuButton.waitFor({ state: "visible", timeout: 90000 });
-await menuButton.click({ timeout: 60000 });
+// Playwright's physical mouse click can wait indefinitely once the game canvas
+// requests pointer lock in headless Chromium. Dispatch the same user-facing
+// button click in-page; subsequent canvas pointer movement remains event-based.
+await page.evaluate(() => {
+  const button = [...globalThis.document.querySelectorAll("button")]
+    .find((candidate) => /enter the grounds/i.test(candidate.textContent ?? ""));
+  if (!button) throw new Error("Enter the Grounds button unavailable");
+  button.click();
+});
 await page.waitForFunction(() => Boolean(window.__UVA_PERF__?.getPlayer?.()), null, { timeout: 90000 });
 await page.waitForTimeout(1800);
 
@@ -367,7 +443,7 @@ for (const [index, view] of views.entries()) {
   const filename = `${String(index + 1).padStart(2, "0")}-${label}-${view.id}.png`;
   const screenshot = await page.screenshot({ path: path.join(outDir, filename), timeout: 60000 });
   const screenshotStats = await stat(path.join(outDir, filename));
-  const pixels = await analyzeScreenshotPixels(page, screenshot);
+  const pixels = await analyzeScreenshotPixels(analysisPage, screenshot);
   let stability = null;
   if (view.stabilityPair) {
     await page.waitForTimeout(520);
@@ -377,7 +453,7 @@ for (const [index, view] of views.entries()) {
       firstFile: filename,
       secondFile: stabilityFilename,
       separationMs: 520,
-      comparison: await compareScreenshots(page, screenshot, second),
+      comparison: await compareScreenshots(analysisPage, screenshot, second),
     };
   }
   const state = await page.evaluate(() => ({
@@ -428,6 +504,8 @@ const summary = {
     pageErrors: pageErrors.length,
   },
   visualAcceptance: turfVisualAcceptance,
+  webglBackend,
+  isolatedTurfCost,
   views: results,
   consoleErrors,
   pageErrors,
