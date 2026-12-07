@@ -20,7 +20,7 @@ function turfWorld() {
 }
 
 describe("ground corridor fidelity redesign", () => {
-  it("keeps near turf carriers tangent-planar on nonlinear terrain instead of folding along triangulation diagonals", () => {
+  it("conforms near turf carrier corners exactly to nonlinear terrain without tangent-plane poke-through", () => {
     const world = turfWorld();
     const terrain: TerrainSampler = {
       terrain: undefined,
@@ -39,12 +39,18 @@ describe("ground corridor fidelity redesign", () => {
     const centerZ = matrix.elements[14]!;
     const width = matrix.elements[0]!;
     const half = width / 2;
-    const span = 2;
-    const dhdx = (terrain.sampleHeight(centerX + span, centerZ) - terrain.sampleHeight(centerX - span, centerZ)) / (span * 2);
-    const dhdz = (terrain.sampleHeight(centerX, centerZ + span) - terrain.sampleHeight(centerX, centerZ - span)) / (span * 2);
-    expect(cornerHeights.getX(0)).toBeCloseTo(dhdx * -half + dhdz * -half, 6);
-    expect(cornerHeights.getZ(0)).toBeCloseTo(dhdx * half + dhdz * half, 6);
-    expect(cornerHeights.getX(0)).not.toBeCloseTo(terrain.sampleHeight(centerX - half, centerZ - half) - terrain.sampleHeight(centerX, centerZ), 4);
+    const centerHeight = terrain.sampleHeight(centerX, centerZ);
+    const corners = [
+      [-half, -half],
+      [half, -half],
+      [half, half],
+      [-half, half],
+    ] as const;
+    const exactHeights = corners.map(([dx, dz]) => terrain.sampleHeight(centerX + dx, centerZ + dz) - centerHeight);
+    expect(cornerHeights.getX(0)).toBeCloseTo(exactHeights[0]!, 7);
+    expect(cornerHeights.getY(0)).toBeCloseTo(exactHeights[1]!, 7);
+    expect(cornerHeights.getZ(0)).toBeCloseTo(exactHeights[2]!, 7);
+    expect(cornerHeights.getW(0)).toBeCloseTo(exactHeights[3]!, 7);
     cover.dispose();
   });
 
