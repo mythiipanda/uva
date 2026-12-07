@@ -41,6 +41,7 @@ import { buildGilmerHallLandmark } from "./landmarks/gilmer-hall";
 import { buildMcCormickGeorgianDormCohortLandmark } from "./landmarks/mccormick-georgian-dorms";
 import { buildSouthlawnSequenceLandmark } from "./landmarks/southlawn-sequence";
 import { buildMadisonBowlDistrictLandmark } from "./landmarks/madison-district";
+import { buildMcIntireAcademicCourtLandmark } from "./landmarks/mcintire-academic-court";
 import { MCCORMICK_GEORGIAN_DORM_BUILDING_IDS } from "./mccormick-georgian-dorm";
 import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
 
@@ -382,6 +383,8 @@ export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials, 
       child.position.y = measureTerrainPad(terrain, gilmer.footprint).base;
     }
   }
+
+  for (const id of buildMcIntireAcademicCourtLandmark(group, world, materials, terrain)) consumed.add(id);
 
   const mccormickCohort = MCCORMICK_GEORGIAN_DORM_BUILDING_IDS
     .map((id) => world.buildings.find((building) => building.id === id))
