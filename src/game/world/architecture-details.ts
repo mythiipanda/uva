@@ -104,7 +104,7 @@ export interface SelectiveDepthWallTriangulation {
   holeCount: number;
 }
 
-export type OrdinaryFabricDepthCohortRole = "existing-control" | "storefront-expansion" | "manual-storefront-anchor" | "punched-masonry-control";
+export type OrdinaryFabricDepthCohortRole = "existing-control" | "storefront-expansion" | "manual-storefront-anchor" | "punched-masonry-control" | "punched-masonry-expansion";
 
 export interface OrdinaryFabricDepthCohortEntry {
   buildingId: string;
@@ -119,8 +119,17 @@ export const ORDINARY_FABRIC_DEPTH_COHORT_ENTRIES: readonly OrdinaryFabricDepthC
   { buildingId: "w254297285", role: "existing-control", evidenceBasis: "existing selective-depth control in the contiguous University Avenue storefront row" },
   { buildingId: "w676432332", role: "storefront-expansion", evidenceBasis: "inferred storefront classification in the same bounded University Avenue row, with a simple straight measured-height frontage" },
   { buildingId: "w264230384", role: "storefront-expansion", evidenceBasis: "inferred storefront classification in the same bounded University Avenue row, with a simple straight measured-height frontage" },
+  { buildingId: "w264230379", role: "storefront-expansion", evidenceBasis: "inferred storefront classification in the contiguous University Avenue row; merged measured OSM footprint with one straight street-facing edge, activated with narrow-lot bay variation rather than invented lot splits" },
+  { buildingId: "w264230380", role: "storefront-expansion", evidenceBasis: "inferred storefront classification in the contiguous University Avenue row; merged measured OSM footprint with one straight street-facing edge, activated with narrow-lot bay variation rather than invented lot splits" },
+  { buildingId: "w253736694", role: "storefront-expansion", evidenceBasis: "inferred storefront classification at the northern Corner threshold with measured-height evidence and a straight street-facing edge" },
   { buildingId: "w396640876", role: "manual-storefront-anchor", evidenceBasis: "manual brick corner-storefront classification and measured massing; restrained visual anchor outside the uniform row" },
   { buildingId: "w396641010", role: "manual-storefront-anchor", evidenceBasis: "manual brick corner-storefront classification and measured massing; restrained visual anchor outside the uniform row" },
+  { buildingId: "w304724615", role: "punched-masonry-expansion", evidenceBasis: "inferred Wertland small-house punched/recessed-entry classification with measured massing and a straight street-facing edge" },
+  { buildingId: "w396640962", role: "punched-masonry-expansion", evidenceBasis: "explicit Wertland small-house punched/recessed-entry classification with measured massing and a straight street-facing edge" },
+  { buildingId: "w396640963", role: "punched-masonry-expansion", evidenceBasis: "explicit Wertland small-house punched/recessed-entry classification with measured massing and a straight street-facing edge" },
+  { buildingId: "w396640965", role: "punched-masonry-expansion", evidenceBasis: "explicit Wertland small-house punched/recessed-entry classification with measured massing and a straight street-facing edge" },
+  { buildingId: "w396640967", role: "punched-masonry-expansion", evidenceBasis: "explicit Wertland small-house punched/recessed-entry classification with measured massing and a straight street-facing edge" },
+  { buildingId: "w396641012", role: "punched-masonry-expansion", evidenceBasis: "inferred Wertland small-house punched/recessed-entry classification with measured massing and a straight street-facing edge" },
   { buildingId: "w44528648", role: "punched-masonry-control", evidenceBasis: "manual Central terrace-range punched masonry classification, measured massing, and documented bay rhythm fields" },
   { buildingId: "w44528089", role: "punched-masonry-control", evidenceBasis: "manual Central terrace-range punched masonry classification, measured massing, and documented bay rhythm fields" },
 ]);
@@ -136,8 +145,6 @@ export interface OrdinaryFabricDepthRejectedCandidate {
 }
 
 export const ORDINARY_FABRIC_DEPTH_REJECTED_CANDIDATES: readonly OrdinaryFabricDepthRejectedCandidate[] = Object.freeze([
-  { buildingId: "w264230379", reasonCode: "complex-merged-row", rationale: "merged irregular storefront-row footprint; deferred because v2 is limited to one straight front edge per building" },
-  { buildingId: "w264230380", reasonCode: "complex-merged-row", rationale: "large merged irregular storefront-row footprint; deferred because v2 is limited to one straight front edge per building" },
   { buildingId: "w44528258", reasonCode: "unsupported-primary-entrance-evidence", rationale: "manual punched/arcade/portico evidence does not align with the exact preserved OSM entrance facade; deferred rather than inventing a portico recess" },
   { buildingId: "w396641003", reasonCode: "front-edge-too-short", rationale: "explicit punched small-house candidate, but the selected front edge is only about 5.3m and the footprint is too irregular for the bounded straight-edge control" },
   { buildingId: "w44528358", reasonCode: "insufficient-height", rationale: "manual terrace-range candidate below the selective-depth height floor" },
@@ -1151,12 +1158,49 @@ function glassHex(rng: () => number): { hex: number; tint: number } {
   return { hex, tint: 0.9 + rng() * 0.22 };
 }
 
+interface StorefrontLotBay {
+  centerMeters: number;
+  lotWidthMeters: number;
+  openingWidthMeters: number;
+}
+
+/**
+ * Derived narrow-lot rhythm for Corner storefront rows. The lot count comes
+ * from the measured street-edge length and evidenced bay pitch; only the
+ * bounded width variation is deterministic inference, avoiding invented party
+ * walls or copied tenant dimensions while keeping merged OSM rows from reading
+ * as one uniform extrusion.
+ */
+function storefrontLotBays(edgeLength: number, bayPitch: number, seedKey: string): StorefrontLotBay[] {
+  const endInset = Math.min(0.62, edgeLength * 0.08);
+  const usable = edgeLength - endInset * 2;
+  const count = clamp(Math.floor(usable / Math.max(2.7, bayPitch)), 1, 8);
+  if (!Number.isFinite(usable) || usable < 1.8 || count < 1) return [];
+  const rng = mulberry32(hashString(`${seedKey}:narrow-lots`));
+  const weights = Array.from({ length: count }, () => 0.86 + rng() * 0.28);
+  const weightTotal = weights.reduce((sum, weight) => sum + weight, 0);
+  const bays: StorefrontLotBay[] = [];
+  let cursor = -usable / 2;
+  for (let index = 0; index < count; index += 1) {
+    const lotWidth = (usable * weights[index]!) / weightTotal;
+    const center = cursor + lotWidth / 2;
+    const widthFactor = 0.7 + rng() * 0.08;
+    bays.push({
+      centerMeters: Number(center.toFixed(5)),
+      lotWidthMeters: Number(lotWidth.toFixed(5)),
+      openingWidthMeters: Number(clamp(lotWidth * widthFactor, 1.65, 2.92).toFixed(5)),
+    });
+    cursor += lotWidth;
+  }
+  return bays;
+}
+
 function selectiveDepthTargets(facade: ResolvedFacade): { punched: number; storefront: number; entrance: number } {
   if (facade.confidence === "explicit" || facade.confidence === "manual") {
-    return { punched: 0.16, storefront: 0.3, entrance: 0.48 };
+    return { punched: 0.16, storefront: 0.34, entrance: 0.56 };
   }
   if (facade.confidence === "inferred") {
-    return { punched: 0.12, storefront: 0.22, entrance: 0.34 };
+    return { punched: 0.12, storefront: 0.28, entrance: 0.44 };
   }
   return { punched: 0.12, storefront: 0.2, entrance: 0.25 };
 }
@@ -1308,23 +1352,20 @@ export function planSelectiveDepthFacade(
   let entranceKey: string | null = null;
 
   if (eligibility.mode === "storefront") {
-    const groundInset = Math.min(0.62, edge.length * 0.08);
-    const groundUsable = edge.length - groundInset * 2;
-    const groundBays = clamp(Math.floor(groundUsable / Math.max(2.7, facade.bayPitch)), 1, 8);
-    const groundSpacing = groundUsable / groundBays;
-    const groundFirst = -((groundBays - 1) * groundSpacing) / 2;
+    const groundBays = storefrontLotBays(edge.length, facade.bayPitch, building.id);
     const groundTop = clamp(Math.min(3.28, facade.floorPitch, height * 0.54), 2.65, 3.35);
     const scaleY = groundTop / 3.28;
-    const anchoredEntryBay = entranceAlongMeters === undefined
-      ? Math.floor(groundBays / 2)
-      : clamp(Math.round((entranceAlongMeters - groundFirst) / groundSpacing), 0, groundBays - 1);
-    const entryBay = anchoredEntryBay;
+    const entryBay = entranceAlongMeters === undefined
+      ? Math.floor(groundBays.length / 2)
+      : groundBays.reduce((best, bay, index) => (
+        Math.abs(bay.centerMeters - entranceAlongMeters) < Math.abs((groundBays[best]?.centerMeters ?? 0) - entranceAlongMeters) ? index : best
+      ), 0);
     const entranceSupported = facade.entrance === "storefront" || facade.entrance === "recessed";
 
-    for (let bay = 0; bay < groundBays; bay += 1) {
-      const along = groundFirst + bay * groundSpacing;
-      const bayWidth = clamp(groundSpacing * 0.78, 1.85, 3.05);
-      const width = bayWidth * 0.9;
+    for (let bay = 0; bay < groundBays.length; bay += 1) {
+      const lot = groundBays[bay]!;
+      const along = lot.centerMeters;
+      const width = lot.openingWidthMeters;
       const isEntry = entranceSupported && bay === entryBay;
       const key = `${keyPrefix}:${isEntry ? "entrance" : "storefront"}-bay-${bay}`;
       openings.push(selectiveOpeningMetadata(
@@ -1388,7 +1429,16 @@ export function planSelectiveDepthFacade(
     const bays = clamp(Math.floor((usable - spec.width) / spec.spacing) + 1, 1, spec.maxPerEdge);
     const first = -((bays - 1) * spec.spacing) / 2;
     const area = Math.abs(signedArea(ring));
-    const windowAllowance = clamp(Math.ceil(windowBudget(style, area, facade) * 0.62), 4, 6);
+    const baseWindowBudget = windowBudget(style, area, facade);
+    // Mirror the derived Corner small-house rhythm used by the surface-detail
+    // path. The count is still bounded by facade area/typology; selective depth
+    // only decides which of those evidenced windows become true reveals.
+    const effectiveWindowBudget = isCornerUrbanFabricRing(ring) && facade.typology === "small-house"
+      ? Math.max(baseWindowBudget, clamp(Math.round(area / 24), 4, 9))
+      : baseWindowBudget;
+    const windowAllowance = isCornerUrbanFabricRing(ring) && facade.typology === "small-house"
+      ? clamp(Math.ceil(effectiveWindowBudget * 0.78), 5, 8)
+      : clamp(Math.ceil(effectiveWindowBudget * 0.62), 4, 6);
     const includeEntrance = facade.entrance === "recessed";
     const entryBay = entranceAlongMeters === undefined
       ? Math.floor(bays / 2)
@@ -1582,7 +1632,7 @@ function pushSelectiveDepthOpening(
     y1 - y0,
     inner,
     glass.hex,
-    glass.tint * (opening.kind === "punched" ? 0.92 : opening.kind === "entrance" ? 0.58 : 0.68),
+    glass.tint * (opening.kind === "punched" ? 0.92 : opening.kind === "entrance" ? 0.48 : 0.58),
   );
 }
 
@@ -1943,13 +1993,45 @@ function pushSelectiveStorefrontStreetwall(
 
   for (const opening of groundOpenings) {
     const frameOutward = opening.glassPlaneMeters + 0.018;
+    const left = opening.alongMeters - opening.widthMeters / 2;
+    const right = opening.alongMeters + opening.widthMeters / 2;
+    const openingY0 = y(opening.kind === "entrance" ? 0.04 : 0.68);
+    const openingY1 = y(2.68);
+    const frameWidth = opening.kind === "entrance" ? y(0.078) : y(0.058);
+    const frameCenterY = (openingY0 + openingY1) / 2;
+    const frameHeight = openingY1 - openingY0;
+    // Restrained metal perimeter and transom bars sit just proud of the
+    // recessed glass plane. They make the measured reveal legible at walking
+    // scale without introducing tenant branding or copied storefront imagery.
+    pushFacadePanel(solid, edge, left + frameWidth / 2, frameCenterY, frameWidth, frameHeight, frameOutward, STOREFRONT_METAL, 0.86);
+    pushFacadePanel(solid, edge, right - frameWidth / 2, frameCenterY, frameWidth, frameHeight, frameOutward, STOREFRONT_METAL, 0.86);
+    pushFacadePanel(solid, edge, opening.alongMeters, openingY1 - frameWidth / 2, opening.widthMeters, frameWidth, frameOutward, STOREFRONT_METAL, 0.84);
+    if (opening.kind !== "entrance") {
+      pushFacadePanel(solid, edge, opening.alongMeters, openingY0 + frameWidth / 2, opening.widthMeters, frameWidth, frameOutward, STOREFRONT_METAL, 0.82);
+    }
     pushFacadePanel(solid, edge, opening.alongMeters, y(2.08), opening.widthMeters * 0.94, y(0.075), frameOutward, STOREFRONT_METAL, 0.82);
-    pushFacadePanel(solid, edge, opening.alongMeters, y(opening.kind === "entrance" ? 1.34 : 1.48), y(0.052), y(opening.kind === "entrance" ? 1.95 : 1.72), frameOutward, STOREFRONT_METAL, 0.78);
-    const signHex = STOREFRONT_SIGN_PALETTE[hashString(`${opening.key}:sign`) % STOREFRONT_SIGN_PALETTE.length]!;
-    pushFacadePanel(solid, edge, opening.alongMeters, y(2.94), opening.widthMeters * 0.82, y(0.26), 0.074, signHex, 0.9);
+    const widePair = opening.widthMeters > 2.42 && hashString(`${opening.key}:mullions`) % 3 !== 0;
+    const mullionCenters = opening.kind === "entrance"
+      ? [0]
+      : widePair
+        ? [-opening.widthMeters / 6, opening.widthMeters / 6]
+        : [0];
+    for (const offset of mullionCenters) {
+      pushFacadePanel(solid, edge, opening.alongMeters + offset, y(opening.kind === "entrance" ? 1.34 : 1.48), y(opening.kind === "entrance" ? 0.062 : 0.052), y(opening.kind === "entrance" ? 1.95 : 1.72), frameOutward, STOREFRONT_METAL, 0.78);
+    }
+    if (opening.kind === "entrance") {
+      const cheekWidth = Math.min(0.13, opening.widthMeters * 0.08);
+      pushFacadePilaster(solid, edge, left - cheekWidth * 0.34, y(0.02), y(2.66), cheekWidth, 0.11, masonry, 0.88);
+      pushFacadePilaster(solid, edge, right + cheekWidth * 0.34, y(0.02), y(2.66), cheekWidth, 0.11, masonry, 0.88);
+      pushFacadePanel(solid, edge, opening.alongMeters, y(2.65), opening.widthMeters + cheekWidth * 1.6, y(0.14), 0.13, masonry, 0.9);
+    }
+    const signHash = hashString(`${opening.key}:sign`);
+    const signHex = STOREFRONT_SIGN_PALETTE[signHash % STOREFRONT_SIGN_PALETTE.length]!;
+    const signWidth = opening.widthMeters * (0.72 + (signHash % 5) * 0.035);
+    pushFacadePanel(solid, edge, opening.alongMeters, y(2.94), signWidth, y(0.26), 0.074, signHex, 0.9);
     if ((facade.featureFlags & ARCHITECTURE_FEATURE_AWNING) !== 0 && opening.kind === "storefront") {
       const awningHex = rng() < 0.5 ? AWNING_GREEN : AWNING_RUST;
-      pushFacadeSlopedAwning(solid, edge, opening.alongMeters, opening.widthMeters * 0.94, y(2.48), y(2.28), 0.52, awningHex, 0.9);
+      pushFacadeSlopedAwning(solid, edge, opening.alongMeters, opening.widthMeters * 0.98, y(2.5), y(2.27), 0.58, awningHex, 0.9);
       awningBays += 1;
     }
   }
@@ -1957,9 +2039,9 @@ function pushSelectiveStorefrontStreetwall(
   for (const interval of facadeWallIntervalsAtY(edge.length, groundOpenings, y(1.56), 0.055)) {
     const width = interval.u1 - interval.u0;
     if (width < 0.22) continue;
-    const pierWidth = Math.min(0.14, width - 0.07);
+    const pierWidth = clamp(width * 0.42, 0.1, 0.2);
     if (pierWidth < 0.08) continue;
-    pushFacadePilaster(solid, edge, (interval.u0 + interval.u1) / 2, y(0.66), y(2.72), pierWidth, 0.052, masonry, 0.9);
+    pushFacadePilaster(solid, edge, (interval.u0 + interval.u1) / 2, y(0.66), y(2.72), pierWidth, 0.105, masonry, 0.9);
     piers += 1;
   }
 
@@ -1981,15 +2063,16 @@ function pushStorefrontGroundFloor(
 ): { along: number; width: number; piers: number; awningBays: number } {
   const endInset = Math.min(0.62, edge.length * 0.08);
   const usable = edge.length - endInset * 2;
-  const bays = clamp(Math.floor(usable / Math.max(2.7, facade.bayPitch)), 1, 8);
-  const spacing = usable / bays;
-  const first = -((bays - 1) * spacing) / 2;
+  const lotBays = storefrontLotBays(edge.length, facade.bayPitch, building.id);
+  const bays = lotBays.length;
   const groundTop = clamp(Math.min(3.28, facade.floorPitch, height * 0.54), 2.65, 3.35);
   const scaleY = groundTop / 3.28;
   const entryBay = preferredEntryAlong === undefined
     ? Math.floor(bays / 2)
-    : clamp(Math.round((preferredEntryAlong - first) / spacing), 0, bays - 1);
-  const entryAlong = first + entryBay * spacing;
+    : lotBays.reduce((best, bay, index) => (
+      Math.abs(bay.centerMeters - preferredEntryAlong) < Math.abs((lotBays[best]?.centerMeters ?? 0) - preferredEntryAlong) ? index : best
+    ), 0);
+  const entryAlong = lotBays[entryBay]?.centerMeters ?? 0;
   const trim = trimColor(facade, building, "classical");
   const masonry = building.material === "brick" ? BRICK_DARK : STOREFRONT_BULKHEAD;
   const awningHex = rng() < 0.5 ? AWNING_GREEN : AWNING_RUST;
@@ -1997,7 +2080,7 @@ function pushStorefrontGroundFloor(
 
   pushFacadePanel(solid, edge, 0, y(0.33), usable, y(0.66), 0.035, masonry, 0.82);
   pushFacadePanel(solid, edge, 0, y(1.48), usable + 0.08, y(1.68), 0.018, WINDOW_REVEAL, 0.68);
-  pushFacadePanel(solid, edge, 0, y(2.24), usable + 0.1, y(0.1), 0.06, trim, 0.92);
+  if (!cornerStreetwall) pushFacadePanel(solid, edge, 0, y(2.24), usable + 0.1, y(0.1), 0.06, trim, 0.92);
   pushFacadePanel(solid, edge, 0, y(2.92), usable + 0.12, y(0.42), 0.052, STOREFRONT_SIGN, 0.86);
   pushFacadePanel(solid, edge, 0, y(3.18), usable + 0.18, y(0.12), 0.078, trim, 0.94);
   let awningBays = 0;
@@ -2006,11 +2089,24 @@ function pushStorefrontGroundFloor(
   }
 
   for (let bay = 0; bay < bays; bay += 1) {
-    const along = first + bay * spacing;
-    const bayWidth = clamp(spacing * 0.78, 1.85, 3.05);
+    const lot = lotBays[bay]!;
+    const along = lot.centerMeters;
+    const bayWidth = clamp(lot.openingWidthMeters / 0.9, 1.85, 3.05);
     pushFacadePanel(glazing, edge, along, y(1.5), bayWidth * 0.9, y(1.48), 0.046, GLASS, 0.68);
     pushFacadePanel(glazing, edge, along, y(2.5), bayWidth * 0.88, y(0.46), 0.044, GLASS, 0.56);
-    pushFacadePanel(solid, edge, along, y(1.52), 0.055, y(1.92), 0.064, trim, 0.9);
+    if (cornerStreetwall) {
+      const frameWidth = y(0.058);
+      const glassWidth = bayWidth * 0.9;
+      pushFacadePanel(solid, edge, along - glassWidth / 2 + frameWidth / 2, y(1.5), frameWidth, y(1.5), 0.066, STOREFRONT_METAL, 0.84);
+      pushFacadePanel(solid, edge, along + glassWidth / 2 - frameWidth / 2, y(1.5), frameWidth, y(1.5), 0.066, STOREFRONT_METAL, 0.84);
+      pushFacadePanel(solid, edge, along, y(2.2), glassWidth, frameWidth, 0.066, STOREFRONT_METAL, 0.84);
+      const paired = bayWidth > 2.35 && hashString(`${building.id}:fallback-mullion-${bay}`) % 3 !== 0;
+      for (const offset of paired ? [-bayWidth / 6, bayWidth / 6] : [0]) {
+        pushFacadePanel(solid, edge, along + offset, y(1.52), 0.055, y(1.92), 0.064, STOREFRONT_METAL, 0.82);
+      }
+    } else {
+      pushFacadePanel(solid, edge, along, y(1.52), 0.055, y(1.92), 0.064, trim, 0.9);
+    }
 
     if (cornerStreetwall) {
       const signHex = STOREFRONT_SIGN_PALETTE[hashString(`${building.id}:sign-bay-${bay}`) % STOREFRONT_SIGN_PALETTE.length]!;
@@ -2032,14 +2128,22 @@ function pushStorefrontGroundFloor(
       if (cornerStreetwall) {
         pushFacadePanel(solid, edge, along - doorWidth * 0.66, y(1.13), 0.052, y(1.96), 0.07, trim, 0.92);
         pushFacadePanel(solid, edge, along + doorWidth * 0.66, y(1.13), 0.052, y(1.96), 0.07, trim, 0.92);
+        pushFacadePilaster(solid, edge, along - doorWidth * 0.72, y(0.04), y(2.22), 0.11, 0.1, masonry, 0.88);
+        pushFacadePilaster(solid, edge, along + doorWidth * 0.72, y(0.04), y(2.22), 0.11, 0.1, masonry, 0.88);
         pushFacadeSteps(solid, edge, along, doorWidth + 0.48, 1, STONE);
       }
     }
   }
 
   for (let pier = 0; pier <= bays; pier += 1) {
-    const along = -usable / 2 + pier * spacing;
-    if (cornerStreetwall) pushFacadePilaster(solid, edge, along, y(0.64), y(2.74), 0.13, 0.052, masonry, 0.9);
+    const leftLot = lotBays[pier - 1];
+    const rightLot = lotBays[pier];
+    const along = pier === 0
+      ? -usable / 2
+      : pier === bays
+        ? usable / 2
+        : ((leftLot?.centerMeters ?? 0) + (leftLot?.lotWidthMeters ?? 0) / 2 + (rightLot?.centerMeters ?? 0) - (rightLot?.lotWidthMeters ?? 0) / 2) / 2;
+    if (cornerStreetwall) pushFacadePilaster(solid, edge, along, y(0.64), y(2.74), 0.18, 0.105, masonry, 0.9);
     else pushFacadePanel(solid, edge, along, y(1.55), 0.12, y(2.1), 0.068, masonry, 0.9);
   }
   return { along: entryAlong, width: 1.35, piers: cornerStreetwall ? bays + 1 : 0, awningBays };

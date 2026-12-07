@@ -110,14 +110,23 @@ describe("ordinary fabric selective-depth v2 contract", () => {
       "w254297285",
       "w676432332",
       "w264230384",
+      "w264230379",
+      "w264230380",
+      "w253736694",
       "w396640876",
       "w396641010",
+      "w304724615",
+      "w396640962",
+      "w396640963",
+      "w396640965",
+      "w396640967",
+      "w396641012",
       "w44528648",
       "w44528089",
     ]);
     expect(new Set(ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS).size).toBe(ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS.length);
     expect(ORDINARY_FABRIC_DEPTH_COHORT_ENTRIES.map((entry) => entry.buildingId)).toEqual(ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS);
-    expect(ORDINARY_FABRIC_DEPTH_REJECTED_CANDIDATES.length).toBeGreaterThanOrEqual(7);
+    expect(ORDINARY_FABRIC_DEPTH_REJECTED_CANDIDATES.length).toBeGreaterThanOrEqual(5);
     expect(new Set(ORDINARY_FABRIC_DEPTH_REJECTED_CANDIDATES.map((candidate) => candidate.buildingId)).size)
       .toBe(ORDINARY_FABRIC_DEPTH_REJECTED_CANDIDATES.length);
 
@@ -129,7 +138,7 @@ describe("ordinary fabric selective-depth v2 contract", () => {
       if (edgeIndex === undefined) throw new Error(`missing front edge for ${entry.buildingId}`);
       const eligibility = evaluateSelectiveDepthEligibility({ ...building, height }, ring, height, edgeIndex);
       expect(eligibility.code).toBe("active");
-      expect(eligibility.mode).toBe(entry.role === "punched-masonry-control" ? "punched-masonry" : "storefront");
+      expect(eligibility.mode).toBe(entry.role.startsWith("punched-masonry") ? "punched-masonry" : "storefront");
 
       const first = targetPlan(entry.buildingId);
       const second = targetPlan(entry.buildingId);
@@ -165,6 +174,24 @@ describe("ordinary fabric selective-depth v2 contract", () => {
         if (opening.kind === "entrance") expect(opening.signedRevealDepthMeters).toBeGreaterThanOrEqual(0.25);
         if (opening.kind === "entrance") expect(opening.signedRevealDepthMeters).toBeLessThanOrEqual(0.6);
       }
+    }
+
+    for (const wertlandSmallHouseId of ["w304724615", "w396640962", "w396640963", "w396640965", "w396640967", "w396641012"]) {
+      const plan = targetPlan(wertlandSmallHouseId);
+      expect(plan.mode).toBe("punched-masonry");
+      expect(plan.openings.some((opening) => opening.kind === "entrance" && opening.signedRevealDepthMeters >= 0.25)).toBe(true);
+      expect(plan.openings.filter((opening) => opening.kind === "punched").length).toBeGreaterThanOrEqual(3);
+    }
+
+    for (const mergedRowId of ["w264230379", "w264230380"]) {
+      const mergedPlan = targetPlan(mergedRowId);
+      const ground = mergedPlan.openings.filter((opening) => opening.kind !== "punched");
+      const widths = new Set(ground.map((opening) => opening.widthMeters));
+      const centers = ground.map((opening) => opening.alongMeters).sort((a, b) => a - b);
+      const spacings = centers.slice(1).map((center, index) => Number((center - centers[index]!).toFixed(5)));
+      expect(widths.size).toBeGreaterThan(2);
+      expect(new Set(spacings).size).toBeGreaterThan(1);
+      expect(Math.min(...spacings)).toBeGreaterThan(2.2);
     }
 
     const control = targetBuilding("w396641003");

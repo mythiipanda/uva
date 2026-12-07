@@ -1,11 +1,19 @@
 import { chromium } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFileSync, rmdirSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
 
+const LANE_ID = "corner-urban-fabric-v1";
+const LOCK_DIR = "/tmp/uva-browser-proof.lock";
+const LOCK_OWNER = path.join(LOCK_DIR, "owner");
+const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
+
 const url = process.argv[2] ?? "http://localhost:4444";
 const outDir = process.argv[3] ?? ".artifacts/verify-uva/corner-urban-fabric-proof";
+const phase = process.argv[4] ?? (outDir.includes("after") ? "after" : outDir.includes("before") ? "before" : "unlabeled");
 await mkdir(outDir, { recursive: true });
 const world = JSON.parse(await readFile(path.join(process.cwd(), "public/data/world.json"), "utf8"));
 const terrain = createTerrainSampler(world.terrain);
@@ -13,35 +21,26 @@ const collision = createCollisionSystem(world);
 
 const views = [
   {
-    id: "close-corner-building-anchor",
-    purpose: "close manual-anchor Corner Building storefront, entrance, upper domestic windows, and roofline",
-    x: 310,
-    z: 212,
-    targetX: 299,
-    targetZ: 199,
-    crop: { x0: 0.16, y0: 0.12, x1: 0.86, y1: 0.78 },
-  },
-  {
-    id: "oblique-university-avenue-streetwall",
-    purpose: "oblique walking view along the University Avenue storefront streetwall",
+    id: "university-avenue-streetwall",
+    purpose: "walking-scale oblique view along the University Avenue storefront streetwall: continuous ground-floor depth, piers, sign bands, upper windows, and parapets",
     x: 238,
     z: 72,
     targetX: 220,
     targetZ: 10,
-    crop: { x0: 0.12, y0: 0.12, x1: 0.9, y1: 0.76 },
+    crop: { x0: 0.1, y0: 0.1, x1: 0.92, y1: 0.78 },
   },
   {
-    id: "glancing-storefront-facade",
-    purpose: "glancing view across storefront glazing, piers, sign band, and wall plane stability",
-    x: 232,
-    z: 62,
-    targetX: 226,
-    targetZ: 32,
-    crop: { x0: 0.14, y0: 0.13, x1: 0.88, y1: 0.76 },
+    id: "corner-threshold",
+    purpose: "Corner threshold into the commercial row: storefront streetwall continuity, ground contact, and roofline accents without invented intersection geometry",
+    x: 286,
+    z: 151,
+    targetX: 299.25,
+    targetZ: 139.55,
+    crop: { x0: 0.12, y0: 0.1, x1: 0.9, y1: 0.78 },
   },
   {
-    id: "small-house-wertland-control",
-    purpose: "small-house side-street control: domestic punched windows and stoop without continuous storefront glazing",
+    id: "wertland-side-street",
+    purpose: "Wertland side-street fabric: domestic punched windows, stoops, and narrow-lot variation rather than continuous storefront glazing",
     x: 328,
     z: 95,
     targetX: 352,
@@ -49,15 +48,83 @@ const views = [
     crop: { x0: 0.1, y0: 0.1, x1: 0.9, y1: 0.78 },
   },
   {
-    id: "distant-context-west-main",
-    purpose: "distant/context control over the connected Corner commercial and small-house fabric",
-    x: 293,
-    z: 149,
-    targetX: 214,
-    targetZ: 34,
-    crop: { x0: 0.05, y0: 0.16, x1: 0.95, y1: 0.72 },
+    id: "close-storefront-entry",
+    purpose: "close selective-depth storefront and recessed entry on the University Avenue row",
+    x: 231.4,
+    z: 57.95,
+    targetX: 239.65,
+    targetZ: 52.3,
+    crop: { x0: 0.12, y0: 0.1, x1: 0.9, y1: 0.78 },
+  },
+  {
+    id: "non-corner-control",
+    purpose: "non-Corner ordinary-fabric control: no Corner storefront signage, awning, or streetwall restyle outside the bounded district",
+    x: 12.07,
+    z: 216,
+    targetX: 25.35,
+    targetZ: 230.55,
+    crop: { x0: 0.1, y0: 0.1, x1: 0.9, y1: 0.78 },
   },
 ];
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function activePerformanceMatrixProcesses() {
+  const output = execFileSync("ps", ["-eo", "pid=,args="], { encoding: "utf8" });
+  return output
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .filter((line) => !line.startsWith(`${process.pid} `))
+    .filter((line) => line.includes("perf-attribution-batch") || line.includes("perf-harness"));
+}
+
+async function waitForPerformanceMatrix() {
+  for (;;) {
+    const active = activePerformanceMatrixProcesses();
+    if (active.length === 0) return;
+    await sleep(5000);
+  }
+}
+
+async function acquireBrowserLock() {
+  for (;;) {
+    try {
+      await mkdir(LOCK_DIR);
+      await writeFile(LOCK_OWNER, LANE_ID, "utf8");
+      const owner = await readFile(LOCK_OWNER, "utf8");
+      if (owner === LANE_ID) return;
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+    }
+    await sleep(1500);
+  }
+}
+
+async function releaseBrowserLock() {
+  const owner = await readFile(LOCK_OWNER, "utf8");
+  if (owner !== LANE_ID) {
+    throw new Error(`browser proof lock ownership changed: expected ${LANE_ID}, found ${owner}`);
+  }
+  const { unlink, rmdir } = await import("node:fs/promises");
+  await unlink(LOCK_OWNER);
+  await rmdir(LOCK_DIR);
+}
+
+function releaseBrowserLockSync() {
+  try {
+    if (readFileSync(LOCK_OWNER, "utf8") !== LANE_ID) return;
+    unlinkSync(LOCK_OWNER);
+    rmdirSync(LOCK_DIR);
+  } catch {
+    // The normal async release path reports ownership errors; this exit hook is
+    // only a best-effort guard against leaking the shared lock after a crash.
+  }
+}
+
+process.on("exit", releaseBrowserLockSync);
 
 function yawToward(fromX, fromZ, toX, toZ) {
   return Math.atan2(-(toX - fromX), -(toZ - fromZ));
@@ -152,7 +219,9 @@ async function analyzeScreenshotPixels(page, screenshot, crop) {
 
 const consoleErrors = [];
 const pageErrors = [];
-const browser = await chromium.launch({ headless: true });
+await waitForPerformanceMatrix();
+await acquireBrowserLock();
+const browser = await chromium.launch({ headless: true, args: VULKAN_ARGS });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 page.on("console", (message) => {
   if (message.type() === "error") consoleErrors.push(message.text());
@@ -164,16 +233,35 @@ await page.addInitScript(() => {
     state: {
       settings: { qualityPreference: "high", season: "autumn", timeOfDay: "day", sound: false, reducedMotion: true, firstPerson: true },
       customization: { displayName: "Proof", skinTone: "#C68642", shirtColor: "#E57200", pantsColor: "#232D4B", hat: "cap" },
-      discoveredLandmarks: [],
+      discoveredLandmarks: ["the-corner"],
       foundMarks: [],
     },
+  }));
+  window.localStorage.setItem("uva-simulator:save", JSON.stringify({
+    version: 5,
+    savedAt: new Date(0).toISOString(),
+    progress: { discoveredLandmarks: ["the-corner"], betaBridgePaintIndex: 0 },
+    gameplay: { bucketCompleted: [], paintsApplied: 0, emotesUsed: [], eventsAttended: [], traditionsHonored: [] },
   }));
 });
 await page.goto(url, { waitUntil: "domcontentloaded" });
 await page.getByRole("button", { name: /enter the grounds/i }).first().click({ timeout: 60000 });
+await page.getByRole("button", { name: /^pause$/i }).first().click({ timeout: 60000 });
+await page.waitForSelector('[role="dialog"][aria-label="Paused"]', { timeout: 10000 }).catch(() => null);
+await page.evaluate(() => {
+  const main = document.querySelector("main");
+  if (main) {
+    [...main.children].forEach((child, index) => {
+      if (index > 0 && child instanceof HTMLElement) child.style.display = "none";
+    });
+  }
+  for (const child of document.body.children) {
+    if (child instanceof HTMLElement && child.id !== "root" && child.tagName !== "SCRIPT") child.style.display = "none";
+  }
+});
 await page.waitForTimeout(2500);
 
-const requestedViewIds = new Set(process.argv.slice(4));
+const requestedViewIds = new Set(process.argv.slice(5));
 const selectedViews = requestedViewIds.size > 0 ? views.filter((view) => requestedViewIds.has(view.id)) : views;
 if (selectedViews.length === 0) throw new Error(`No proof views matched: ${[...requestedViewIds].join(", ")}`);
 
@@ -217,9 +305,11 @@ for (const view of selectedViews) {
   });
 }
 await browser.close();
+await releaseBrowserLock();
 const report = {
   schemaVersion: 1,
-  lane: "corner-urban-fabric-depth-v1-20261206a",
+  lane: LANE_ID,
+  phase,
   url,
   generatedAt: new Date().toISOString(),
   zeroConsoleErrors: consoleErrors.length === 0,
