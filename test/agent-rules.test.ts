@@ -84,6 +84,155 @@ function prohibitedMechanicsArgs(fixture: { root: string; filesFile: string }): 
   return ["--root", fixture.root, "--files-file", fixture.filesFile, "--json", "--rule", "no-prohibited-mechanics"];
 }
 
+function governanceArgs(fixture: { root: string; filesFile: string }): string[] {
+  return [
+    "--root",
+    fixture.root,
+    "--files-file",
+    fixture.filesFile,
+    "--json",
+    "--rule",
+    "canonical-proof-evidence",
+    "--rule",
+    "agent-swarm-contract",
+  ];
+}
+
+const canonicalPackageScripts = {
+  "check:agent-rules": "node scripts/check-agent-rules.mjs",
+  typecheck: "tsc -b --pretty",
+  test: "vitest run",
+  build: "tsc -b && vite build",
+  verify: "npm run check:agent-rules && npm run typecheck && npm run test && npm run build",
+  "visual:proof": "tsx scripts/visual-proof-matrix.mjs",
+  perf: "tsx scripts/perf-harness.ts",
+  "world:build": "tsx scripts/build-world.ts",
+  "world:validate": "tsx scripts/validate-world.ts",
+};
+
+const gitignoreEntries = [
+  "node_modules",
+  "dist",
+  "coverage",
+  "playwright-report",
+  "test-results",
+  ".artifacts/",
+  ".audit/",
+  "data/cache/",
+  "*.log",
+  ".env",
+  ".env.*",
+  "!.env.example",
+];
+
+const vercelignoreEntries = [
+  "/.artifacts/",
+  "/.audit/",
+  "/data/cache/",
+  "/dist/",
+  "/coverage/",
+  "/playwright-report/",
+  "/test-results/",
+  "*.log",
+  ".env",
+  ".env.*",
+];
+
+function validBlackboard(): Record<string, unknown> {
+  return {
+    lane_id: "stable-kebab-id",
+    integration_head: "exact-commit-sha-or-detached-head",
+    goal: "one narrow outcome tied to the integration HEAD",
+    owns: ["exact file, module, or directory ownership"],
+    out_of_bounds: ["explicit paths and lanes the worker must not touch"],
+    acceptance_criteria: ["binary criterion with required evidence or measurement"],
+    validation: ["npm run check:agent-rules", "npm run typecheck", "npm run build"],
+    commit: "exactly one clean commit; no dirty, partial, or uncommitted integration input",
+    report: "commit, files changed, validation summaries, evidence paths, risks, and remaining debt",
+  };
+}
+
+function swarmDocument(blackboard: Record<string, unknown>, ownershipHeading = "## Ownership boundaries"): string {
+  return `# Agent swarm lane contract
+
+Maximum active lanes: 3 implementation workers plus 1 read-only research/design worker.
+
+## Lane identity and goal
+
+Use a stable lane id and exact integration HEAD.
+
+${ownershipHeading}
+
+Exclusive ownership and explicit out-of-bounds paths. Generated browser/performance evidence stays under ignored .artifacts/ paths.
+
+## Objective acceptance criteria
+
+Binary acceptance criteria only.
+
+## Exact validation commands
+
+Exact commands only.
+
+## Commit and report contract
+
+Workers must create exactly one commit and leave a clean tracked worktree.
+
+\`\`\`json
+${JSON.stringify(blackboard, null, 2)}
+\`\`\`
+`;
+}
+
+function governanceFiles({ corrupt = false } = {}): Record<string, string> {
+  const scripts = { ...canonicalPackageScripts };
+  const blackboard = validBlackboard();
+  const ignores = [...gitignoreEntries];
+  if (corrupt) {
+    scripts["visual:proof"] = "tsx scripts/missing-visual-proof.mjs";
+    delete blackboard.owns;
+    ignores.splice(ignores.indexOf(".artifacts/"), 1);
+  }
+  const files: Record<string, string> = {
+    "package.json": JSON.stringify({ scripts }),
+    ".gitignore": `${ignores.join("\n")}\n`,
+    ".vercelignore": `${vercelignoreEntries.join("\n")}\n`,
+    "AGENTS.md": "Follow docs/agent-swarm.md before parallel work. Use .devin/skills/uva-threejs-reconstruction/SKILL.md and .devin/skills/verify-uva/SKILL.md.\n",
+    "README.md": "Read docs/agent-swarm.md and docs/agent-scripts.md before agent work.\n",
+    "docs/agent-swarm.md": swarmDocument(blackboard, corrupt ? "## Boundaries" : "## Ownership boundaries"),
+    ".devin/skills/uva-threejs-reconstruction/SKILL.md": "# reconstruction router\n",
+    ".devin/skills/verify-uva/SKILL.md": "# verify router\n",
+  };
+  for (const file of [
+    "scripts/check-agent-rules.mjs",
+    "scripts/visual-proof-matrix.mjs",
+    "scripts/lib/visual-proof-gates.ts",
+    "scripts/perf-harness.ts",
+    "scripts/lib/perf-attribution-consumption.mjs",
+    "scripts/browser-perf-probe.mjs",
+    "scripts/perf-attribution-batch.mjs",
+    "scripts/perf-report.mjs",
+    "scripts/release-preflight.mjs",
+    "scripts/lib/release-preflight-core.mjs",
+    "scripts/build-world.ts",
+    "scripts/validate-world.ts",
+    "scripts/acquire-circulation-evidence.ts",
+    "scripts/acquire-naip-ortho.ts",
+    "scripts/extract-lidar-objects.ts",
+    "scripts/extract-roof-form-evidence.ts",
+    "scripts/generate-measured-building-evidence.ts",
+    "scripts/generate-measured-canopy-evidence.ts",
+    "scripts/generate-measured-canopy-expansion.ts",
+    "scripts/generate-measured-canopy-pilot.ts",
+    "scripts/migrate-world-circulation.ts",
+    "scripts/verify-realtime.mjs",
+    "scripts/smoke-shots.mjs",
+    "scripts/run-route-proof.mjs",
+  ]) {
+    files[file] = "// canonical contract fixture\n";
+  }
+  return files;
+}
+
 describe("agent rule checker", () => {
   it("passes the current repository in compact JSON mode", () => {
     const result = runChecker(["--json"]);
@@ -123,6 +272,8 @@ describe("agent rule checker", () => {
         "no-emoji-in-source",
         "no-raw-colors",
         "no-unauthorized-raw-buttons",
+        "canonical-proof-evidence",
+        "agent-swarm-contract",
         "markdown-script-names",
       ]),
     );
@@ -131,6 +282,24 @@ describe("agent rule checker", () => {
       expect(item.reason.length).toBeGreaterThan(0);
       expect(item.remediation.length).toBeGreaterThan(0);
     }
+  });
+
+  it("scans untracked non-ignored files while honoring ignore rules", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "uva-agent-rules-git-"));
+    temporaryRoots.push(root);
+    expect(spawnSync("git", ["-C", root, "init"], { encoding: "utf8" }).status).toBe(0);
+    writeFixture(root, ".gitignore", ".artifacts/\n");
+    writeFixture(root, "secret-key.pem", "not a real key\n");
+    writeFixture(root, ".artifacts/shot.png", "png\n");
+    const result = runChecker(["--root", root, "--json", "--rule", "no-tracked-artifacts"]);
+    expect(result.status).toBe(1);
+    const payload = JSON.parse(result.stdout) as {
+      filesChecked: number;
+      violations: Array<{ rule: string; file: string }>;
+    };
+    expect(payload.filesChecked).toBe(2);
+    expect(payload.violations).toHaveLength(1);
+    expect(payload.violations[0]).toMatchObject({ rule: "no-tracked-artifacts", file: "secret-key.pem" });
   });
 
   it("makes human failures actionable", () => {
@@ -156,6 +325,32 @@ describe("agent rule checker", () => {
     expect(explain.stdout).toContain("Executable allowlists:");
     expect(explain.stdout).toContain("src/ui/controls.tsx");
     expect(explain.stdout).toContain("src/components/motion/**");
+  });
+
+  it("passes a valid canonical evidence and swarm governance fixture", () => {
+    const fixture = fixtureFromFiles(governanceFiles());
+    const result = runChecker(governanceArgs(fixture));
+    expect(result.status).toBe(0);
+    const payload = JSON.parse(result.stdout) as { ok: boolean; violations: unknown[]; rules: string[] };
+    expect(payload.ok).toBe(true);
+    expect(payload.violations).toEqual([]);
+    expect(payload.rules).toEqual(["canonical-proof-evidence", "agent-swarm-contract"]);
+  });
+
+  it("detects canonical command drift, evidence-ignore drift, and swarm template drift", () => {
+    const fixture = fixtureFromFiles(governanceFiles({ corrupt: true }));
+    const result = runChecker(governanceArgs(fixture));
+    expect(result.status).toBe(1);
+    const payload = JSON.parse(result.stdout) as {
+      violations: Array<{ rule: string; file: string; match: string; reason: string; remediation: string }>;
+    };
+    expect(new Set(payload.violations.map((item) => item.rule))).toEqual(new Set(["canonical-proof-evidence", "agent-swarm-contract"]));
+    const reasons = payload.violations.map((item) => `${item.file} ${item.match} ${item.reason}`).join("\n");
+    expect(reasons).toContain("scripts.visual:proof");
+    expect(reasons).toContain(".artifacts/");
+    expect(reasons).toContain("## Ownership boundaries");
+    expect(reasons).toContain("owns");
+    for (const item of payload.violations) expect(item.remediation.length).toBeGreaterThan(0);
   });
 
   it("detects positive violations for each static design gate", () => {

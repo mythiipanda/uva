@@ -2,7 +2,7 @@
 
 An unofficial, fan-made walkable browser model of the University of Virginia Grounds.
 
-The project uses an original Vite/React/Three.js implementation, real OpenStreetMap-derived Grounds data, procedural low-poly geometry, quests and secrets, and a lightweight Vercel WebSocket presence layer. It is inspired by browser campus simulators but is not affiliated with the University of Virginia.
+The project uses an original Vite/React/Three.js implementation, real OpenStreetMap-derived Grounds data, measured procedural low-poly geometry, legitimate landmark/tradition progression, and a lightweight Vercel WebSocket presence layer. It is inspired by browser campus simulators but is not affiliated with the University of Virginia.
 
 ## What is implemented
 
@@ -34,9 +34,16 @@ npm run world:validate
 
 `world:build` can regenerate the derived data from cached or freshly fetched OpenStreetMap inputs and a cached or freshly fetched USGS 3DEP elevation raster. Normal gameplay never calls Overpass or the elevation service at runtime.
 
+## Agent workflow
+
+- Read `AGENTS.md` before editing. Use `docs/agent-swarm.md` for parallel lane prompts/blackboards and `docs/agent-scripts.md` to distinguish canonical proof tooling from manual diagnostics.
+- For world/renderer work, start with `.devin/skills/uva-threejs-reconstruction/SKILL.md`; for browser behavior acceptance, use `.devin/skills/verify-uva/SKILL.md`.
+- `npm run check:agent-rules` is the executable zero-slop gate for tracked artifacts/secrets, prohibited invented mechanics, UI design drift, canonical evidence boundaries, and swarm-contract drift.
+- Generated browser, performance, and audit evidence belongs under ignored `.artifacts/` paths; never commit it as proof.
+
 ## Verification
 
-- `npm run verify` runs TypeScript, unit/integration tests, and a production build.
+- `npm run verify` runs the executable agent-rule gate, TypeScript, unit/integration tests, and a production build.
 - `node scripts/verify-realtime.mjs` starts a local realtime server and proves two-client presence, chat, transforms, emotes, paint sync, rate limiting, and leave behavior.
 - `npm run perf -- --sample-ms=4000` builds the app, launches a browser probe, and writes local comparison artifacts under `.artifacts/perf/`; generated artifacts are intentionally untracked.
 - Headless performance numbers are reference-environment measurements, useful for relative comparisons rather than universal device frame rates.

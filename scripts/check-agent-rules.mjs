@@ -21,13 +21,15 @@ const RULE_ORDER = [
   "no-inappropriate-rounded-full",
   "no-decorative-looping-motion",
   "no-prohibited-mechanics",
+  "canonical-proof-evidence",
+  "agent-swarm-contract",
   "markdown-script-names",
 ];
 
 const RULE_HELP = {
   "no-tracked-artifacts": {
-    summary: "Git-tracked files must not be generated output, worker scratch, secrets, caches, logs, or numeric dump files.",
-    scope: "Every path reported by git ls-files, or every path supplied through --files-file.",
+    summary: "Git-visible repository files must not be generated output, worker scratch, secrets, caches, logs, or numeric dump files.",
+    scope: "Every tracked or untracked non-ignored path reported by git ls-files --cached --others --exclude-standard, or every path supplied through --files-file.",
     remediation: "Untrack the file, keep it ignored, and regenerate it locally. Curated source data belongs in an intentional data path; ephemeral evidence belongs in an ignored artifact directory.",
   },
   "no-emoji-in-source": {
@@ -85,6 +87,16 @@ const RULE_HELP = {
     scope: "Semantic TypeScript/TSX API, import, file-existence, type-union, interface, persistence, and realtime-protocol checks over the protected runtime surfaces configured in scripts/agent-rules.config.json. Tests, docs, scripts, static fixtures, world art/audio internals, and generated data are outside this runtime surface.",
     remediation: "Remove the retired mechanic API/state/event/persistence/protocol surface entirely. Preserve only landmark discovery, Beta Bridge repainting, real traditions/events, emotes, chat-as-chat, ambient NPCs, and walking/sprint/jump traversal. This rule has no count-bounded legacy inventory: the prohibited count must stay zero.",
   },
+  "canonical-proof-evidence": {
+    summary: "Canonical validation/proof commands, their owning script files, and generated-evidence ignore boundaries must remain intact.",
+    scope: "package.json, .gitignore, .vercelignore, and the canonical proof/reproducibility script paths configured in scripts/agent-rules.config.json.",
+    remediation: "Restore the exact canonical command or ignore entry, or change both package.json and scripts/agent-rules.config.json deliberately in the same commit. Never track generated evidence.",
+  },
+  "agent-swarm-contract": {
+    summary: "The swarm prompt/blackboard template must preserve the machine-checkable lane ownership, acceptance, validation, commit, and report contract.",
+    scope: "docs/agent-swarm.md plus configured discoverability references in AGENTS.md and README.md.",
+    remediation: "Restore the required section, blackboard key, or reference. Change the template and checker together when the orchestration contract itself deliberately changes.",
+  },
   "markdown-script-names": {
     summary: "Markdown instructions must not reference npm run script names missing from package.json.",
     scope: "Tracked Markdown files. This is a command-name consistency check, not prose linting.",
@@ -140,7 +152,8 @@ Options:
   --explain <id>         Show detailed scope and remediation for one rule
   --root <path>          Repository root (default: current directory)
   --files-file <path>    Newline-delimited repo-relative file list; use - for stdin
-                         (default: git ls-files; intended for tests and pipelines)
+                         (default: git ls-files --cached --others --exclude-standard;
+                         intended for tests and pipelines)
   --help                 Show this help
 
 Examples:
@@ -1020,6 +1033,259 @@ function checkProhibitedMechanics(context) {
   return applyExceptionLedger(rule, findings, []);
 }
 
+function checkCanonicalProofEvidence(context) {
+  const rule = "canonical-proof-evidence";
+  const spec = context.config.canonicalEvidence;
+  const violations = [];
+  const files = new Set(context.files);
+
+  if (!files.has("package.json")) {
+    violations.push(violation(
+      rule,
+      "package.json",
+      null,
+      "package.json",
+      "The canonical npm command contract cannot be verified because package.json is not tracked in the checked file set.",
+      "Restore package.json to the tracked repository file set.",
+    ));
+  } else {
+    const text = readRepoFile(context, "package.json");
+    let packageJson;
+    try {
+      packageJson = text === null ? null : JSON.parse(text);
+    } catch {
+      packageJson = null;
+    }
+    if (!packageJson || typeof packageJson !== "object") {
+      violations.push(violation(
+        rule,
+        "package.json",
+        null,
+        "package.json",
+        "package.json is missing or is not valid JSON, so canonical validation commands are not reproducible.",
+        "Restore valid package.json metadata and canonical scripts.",
+      ));
+    } else {
+      for (const [name, expected] of Object.entries(spec.packageScripts)) {
+        const actual = packageJson.scripts?.[name];
+        if (actual === expected) continue;
+        violations.push(violation(
+          rule,
+          "package.json",
+          null,
+          `scripts.${name}`,
+          `Canonical script '${name}' must be exactly ${JSON.stringify(expected)}; found ${actual === undefined ? "missing script" : JSON.stringify(actual)}.`,
+          "Restore the canonical command or deliberately update package.json and scripts/agent-rules.config.json together.",
+        ));
+      }
+    }
+  }
+
+  for (const file of spec.requiredFiles) {
+    if (files.has(file)) continue;
+    violations.push(violation(
+      rule,
+      file,
+      null,
+      file,
+      "A canonical proof or reproducibility script is absent from the tracked file set.",
+      "Restore the script or deliberately retire it by updating the canonical evidence contract and documentation together.",
+    ));
+  }
+
+  for (const contract of spec.ignoreContracts) {
+    if (!files.has(contract.file)) {
+      violations.push(violation(
+        rule,
+        contract.file,
+        null,
+        contract.file,
+        `The evidence ignore boundary file ${contract.file} is absent from the tracked file set.`,
+        "Restore the ignore file so generated evidence, secrets, caches, and logs cannot be committed or deployed accidentally.",
+      ));
+      continue;
+    }
+    const text = readRepoFile(context, contract.file);
+    const lines = new Set((text ?? "").split(/\r?\n/).map((line) => line.trim()));
+    for (const entry of contract.entries) {
+      if (lines.has(entry)) continue;
+      violations.push(violation(
+        rule,
+        contract.file,
+        null,
+        entry,
+        `Missing ignore boundary '${entry}': ${contract.reason}`,
+        "Restore the exact ignore entry. Generated evidence stays local and untracked; curated source data requires an intentional non-artifact path.",
+      ));
+    }
+  }
+
+  return violations;
+}
+
+function checkAgentSwarmContract(context) {
+  const rule = "agent-swarm-contract";
+  const spec = context.config.agentSwarm;
+  const violations = [];
+  const files = new Set(context.files);
+
+  if (!files.has(spec.doc)) {
+    violations.push(violation(
+      rule,
+      spec.doc,
+      null,
+      spec.doc,
+      "The swarm prompt/blackboard template is absent from the tracked file set.",
+      "Restore docs/agent-swarm.md with the five-section lane contract and machine-readable blackboard template.",
+    ));
+  } else {
+    const text = readRepoFile(context, spec.doc) ?? "";
+    let cursor = 0;
+    for (const section of spec.requiredSections) {
+      const index = text.indexOf(section, cursor);
+      if (index === -1) {
+        violations.push(violation(
+          rule,
+          spec.doc,
+          null,
+          section,
+          "A required swarm prompt section is missing or out of order.",
+          "Restore the five sections in order: lane identity/goal, ownership boundaries, objective acceptance criteria, exact validation commands, and commit/report contract.",
+        ));
+      } else {
+        cursor = index + section.length;
+      }
+    }
+
+    const jsonBlock = text.match(/```json\s*\n([\s\S]*?)\n\s*```/);
+    if (!jsonBlock) {
+      violations.push(violation(
+        rule,
+        spec.doc,
+        null,
+        "```json",
+        "The swarm template has no parseable JSON blackboard block.",
+        "Keep one fenced json blackboard template with stable keys that orchestrators and workers can copy mechanically.",
+      ));
+    } else {
+      let blackboard;
+      try {
+        blackboard = JSON.parse(jsonBlock[1]);
+      } catch {
+        blackboard = null;
+      }
+      const blockIndex = jsonBlock.index ?? 0;
+      if (!blackboard || typeof blackboard !== "object" || Array.isArray(blackboard)) {
+        violations.push(violation(
+          rule,
+          spec.doc,
+          lineNumberAt(text, blockIndex),
+          "json blackboard",
+          "The swarm blackboard block is not valid JSON object data.",
+          "Make the template valid JSON so prompt generation and lane ledgers can consume it mechanically.",
+        ));
+      } else {
+        for (const key of spec.requiredBlackboardKeys) {
+          if (!(key in blackboard)) {
+            violations.push(violation(
+              rule,
+              spec.doc,
+              lineNumberAt(text, blockIndex),
+              key,
+              `The swarm blackboard template is missing required key '${key}'.`,
+              "Restore every required blackboard key. Prompts must carry lane identity, ownership, boundaries, acceptance, validation, commit, and report terms.",
+            ));
+          }
+        }
+        if (typeof blackboard.lane_id === "string" && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(blackboard.lane_id)) {
+          violations.push(violation(
+            rule,
+            spec.doc,
+            lineNumberAt(text, blockIndex),
+            blackboard.lane_id,
+            "The blackboard lane_id template must remain stable kebab-case.",
+            "Use kebab-case lane ids so ledger entries, branches, prompt ids, and reports can be correlated safely.",
+          ));
+        }
+        for (const key of ["owns", "out_of_bounds", "acceptance_criteria", "validation"]) {
+          if (blackboard[key] !== undefined && (!Array.isArray(blackboard[key]) || blackboard[key].length === 0 || blackboard[key].some((item) => typeof item !== "string" || !item.trim()))) {
+            violations.push(violation(
+              rule,
+              spec.doc,
+              lineNumberAt(text, blockIndex),
+              key,
+              `Blackboard key '${key}' must be a non-empty string array.`,
+              "Keep ownership, boundaries, acceptance criteria, and validation commands machine-readable as arrays of exact strings.",
+            ));
+          }
+        }
+        for (const key of ["integration_head", "goal", "commit", "report"]) {
+          if (blackboard[key] !== undefined && (typeof blackboard[key] !== "string" || !blackboard[key].trim())) {
+            violations.push(violation(
+              rule,
+              spec.doc,
+              lineNumberAt(text, blockIndex),
+              key,
+              `Blackboard key '${key}' must be a non-empty string.`,
+              "Keep the lane goal, commit contract, and report contract explicit in the blackboard template.",
+            ));
+          }
+        }
+      }
+    }
+
+    for (const phrase of spec.requiredPhrases) {
+      if (text.includes(phrase)) continue;
+      violations.push(violation(
+        rule,
+        spec.doc,
+        null,
+        phrase,
+        "A required swarm orchestration invariant is missing from the prompt guidance.",
+        "Restore the invariant or change the orchestration contract deliberately in both the template and executable checker.",
+      ));
+    }
+  }
+
+  for (const file of spec.requiredFiles) {
+    if (files.has(file)) continue;
+    violations.push(violation(
+      rule,
+      file,
+      null,
+      file,
+      "A canonical agent skill/routing file is absent from the git-visible file set.",
+      "Restore the skill file or deliberately retire it by updating AGENTS.md, the swarm contract, and scripts/agent-rules.config.json together.",
+    ));
+  }
+
+  for (const reference of spec.requiredReferences) {
+    if (!files.has(reference.file)) {
+      violations.push(violation(
+        rule,
+        reference.file,
+        null,
+        reference.file,
+        `Required swarm discoverability file ${reference.file} is absent from the tracked file set.`,
+        "Restore the referenced file so agents can discover the swarm contract before starting work.",
+      ));
+      continue;
+    }
+    const text = readRepoFile(context, reference.file) ?? "";
+    if (text.includes(reference.text)) continue;
+    violations.push(violation(
+      rule,
+      reference.file,
+      null,
+      reference.text,
+      `Required swarm documentation reference '${reference.text}' is missing.`,
+      "Add the concise reference back so future agents can find the canonical prompt/blackboard and script-index guidance.",
+    ));
+  }
+
+  return violations;
+}
+
 function checkMarkdownScripts(context) {
   const violations = [];
   const packagePath = path.join(context.root, "package.json");
@@ -1069,6 +1335,8 @@ const RULE_CHECKS = {
   "no-inappropriate-rounded-full": checkInappropriateRoundedFull,
   "no-decorative-looping-motion": checkDecorativeLoopingMotion,
   "no-prohibited-mechanics": checkProhibitedMechanics,
+  "canonical-proof-evidence": checkCanonicalProofEvidence,
+  "agent-swarm-contract": checkAgentSwarmContract,
   "markdown-script-names": checkMarkdownScripts,
 };
 
@@ -1359,6 +1627,119 @@ function validateProhibitedMechanics(raw) {
   };
 }
 
+function validateStringRecord(value, label, { required = false } = {}) {
+  if (value === undefined) {
+    if (required) throw new Error(`scripts/agent-rules.config.json: ${label} is required`);
+    return {};
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`scripts/agent-rules.config.json: ${label} must be an object`);
+  }
+  const entries = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item !== "string" || !item.trim()) {
+      throw new Error(`scripts/agent-rules.config.json: ${label}.${key} must be a non-empty string`);
+    }
+    entries[key] = item.trim();
+  }
+  return entries;
+}
+
+function validateCanonicalEvidence(raw) {
+  const label = "canonicalEvidence";
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error(`scripts/agent-rules.config.json: ${label} must be an object`);
+  }
+  const packageScripts = validateStringRecord(raw.packageScripts, `${label}.packageScripts`, { required: true });
+  const requiredCanonicalScripts = [
+    "check:agent-rules",
+    "typecheck",
+    "test",
+    "build",
+    "verify",
+    "visual:proof",
+    "perf",
+    "world:build",
+    "world:validate",
+  ];
+  for (const name of requiredCanonicalScripts) {
+    if (!packageScripts[name]) throw new Error(`scripts/agent-rules.config.json: ${label}.packageScripts.${name} is required`);
+  }
+  const requiredFiles = validateStringArray(raw.requiredFiles, `${label}.requiredFiles`, { required: true })
+    .map((file, index) => normalizeRepoPath(file, `${label}.requiredFiles[${index}]`));
+  if (requiredFiles.length === 0) throw new Error(`scripts/agent-rules.config.json: ${label}.requiredFiles must not be empty`);
+  if (!Array.isArray(raw.ignoreContracts) || raw.ignoreContracts.length === 0) {
+    throw new Error(`scripts/agent-rules.config.json: ${label}.ignoreContracts must be a non-empty array`);
+  }
+  const ignoreContracts = raw.ignoreContracts.map((entry, index) => {
+    const entryLabel = `${label}.ignoreContracts[${index}]`;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error(`scripts/agent-rules.config.json: ${entryLabel} must be an object`);
+    }
+    if (typeof entry.file !== "string" || !entry.file.trim()) {
+      throw new Error(`scripts/agent-rules.config.json: ${entryLabel}.file is required`);
+    }
+    const file = normalizeRepoPath(entry.file, `${entryLabel}.file`);
+    if (file.includes("*")) throw new Error(`scripts/agent-rules.config.json: ${entryLabel}.file must be exact`);
+    const entries = validateStringArray(entry.entries, `${entryLabel}.entries`, { required: true });
+    if (entries.length === 0) throw new Error(`scripts/agent-rules.config.json: ${entryLabel}.entries must not be empty`);
+    if (typeof entry.reason !== "string" || entry.reason.trim().length < 12) {
+      throw new Error(`scripts/agent-rules.config.json: ${entryLabel}.reason must explain the boundary`);
+    }
+    return { file, entries, reason: entry.reason.trim() };
+  });
+  return { packageScripts, requiredFiles, ignoreContracts };
+}
+
+function validateAgentSwarm(raw) {
+  const label = "agentSwarm";
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error(`scripts/agent-rules.config.json: ${label} must be an object`);
+  }
+  if (typeof raw.doc !== "string" || !raw.doc.trim()) {
+    throw new Error(`scripts/agent-rules.config.json: ${label}.doc is required`);
+  }
+  const doc = normalizeRepoPath(raw.doc, `${label}.doc`);
+  if (!doc.startsWith("docs/agent-") || !doc.endsWith(".md")) {
+    throw new Error(`scripts/agent-rules.config.json: ${label}.doc must be a focused docs/agent-*.md file`);
+  }
+  const requiredSections = validateStringArray(raw.requiredSections, `${label}.requiredSections`, { required: true });
+  if (requiredSections.length !== 5) {
+    throw new Error(`scripts/agent-rules.config.json: ${label}.requiredSections must contain exactly the five lane-prompt sections`);
+  }
+  const requiredBlackboardKeys = validateStringArray(raw.requiredBlackboardKeys, `${label}.requiredBlackboardKeys`, { required: true });
+  for (const key of ["lane_id", "integration_head", "goal", "owns", "out_of_bounds", "acceptance_criteria", "validation", "commit", "report"]) {
+    if (!requiredBlackboardKeys.includes(key)) {
+      throw new Error(`scripts/agent-rules.config.json: ${label}.requiredBlackboardKeys must include ${key}`);
+    }
+  }
+  const requiredPhrases = validateStringArray(raw.requiredPhrases, `${label}.requiredPhrases`, { required: true });
+  if (requiredPhrases.length === 0) throw new Error(`scripts/agent-rules.config.json: ${label}.requiredPhrases must not be empty`);
+  const requiredFiles = validateStringArray(raw.requiredFiles, `${label}.requiredFiles`, { required: true })
+    .map((file, index) => normalizeRepoPath(file, `${label}.requiredFiles[${index}]`));
+  if (requiredFiles.length === 0) throw new Error(`scripts/agent-rules.config.json: ${label}.requiredFiles must not be empty`);
+  if (!Array.isArray(raw.requiredReferences)) {
+    throw new Error(`scripts/agent-rules.config.json: ${label}.requiredReferences must be an array`);
+  }
+  const requiredReferences = raw.requiredReferences.map((entry, index) => {
+    const entryLabel = `${label}.requiredReferences[${index}]`;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error(`scripts/agent-rules.config.json: ${entryLabel} must be an object`);
+    }
+    if (typeof entry.file !== "string" || !entry.file.trim()) {
+      throw new Error(`scripts/agent-rules.config.json: ${entryLabel}.file is required`);
+    }
+    if (typeof entry.text !== "string" || entry.text.trim().length < 4) {
+      throw new Error(`scripts/agent-rules.config.json: ${entryLabel}.text must be a precise reference string`);
+    }
+    return {
+      file: normalizeRepoPath(entry.file, `${entryLabel}.file`),
+      text: entry.text.trim(),
+    };
+  });
+  return { doc, requiredSections, requiredBlackboardKeys, requiredPhrases, requiredFiles, requiredReferences };
+}
+
 function loadConfig() {
   let parsed;
   try {
@@ -1370,6 +1751,8 @@ function loadConfig() {
   const loopingCategory = /^(?:loading|progress|boot|decorative)-[a-z0-9-]+$/;
   return {
     prohibitedMechanics: validateProhibitedMechanics(parsed.prohibitedMechanics),
+    canonicalEvidence: validateCanonicalEvidence(parsed.canonicalEvidence),
+    agentSwarm: validateAgentSwarm(parsed.agentSwarm),
     allowlists: {
       rawColors: validateAllowlist(parsed.allowlists?.rawColors, "rawColors"),
       rawButtons: validateAllowlist(parsed.allowlists?.rawButtons, "rawButtons"),
@@ -1394,7 +1777,7 @@ function loadFiles(options) {
       : readFileSync(path.resolve(options.root, options.filesFile), "utf8");
   } else {
     try {
-      raw = execFileSync("git", ["-C", options.root, "ls-files", "-z"], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+      raw = execFileSync("git", ["-C", options.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
     } catch (error) {
       throw new Error(`Unable to list tracked files with git. Run inside a git worktree or pass --files-file. ${error instanceof Error ? error.message : String(error)}`, { cause: error });
     }
@@ -1406,6 +1789,23 @@ function loadFiles(options) {
 function explainRule(id, config) {
   const help = RULE_HELP[id];
   if (!help) throw new Error(`Unknown rule '${id}'. Available rules: ${RULE_ORDER.join(", ")}`);
+  if (id === "canonical-proof-evidence") {
+    const spec = config.canonicalEvidence;
+    const scriptsText = Object.entries(spec.packageScripts).map(([name, command]) => `  - ${name}: ${command}`).join("\n");
+    const filesText = spec.requiredFiles.map((file) => `  - ${file}`).join("\n");
+    const ignoreText = spec.ignoreContracts
+      .map((contract) => `  ${contract.file}:\n${contract.entries.map((entry) => `    - ${entry}`).join("\n")}`)
+      .join("\n");
+    return `${id}\n\n${help.summary}\n\nScope:\n  ${help.scope}\n\nCanonical package scripts:\n${scriptsText}\n\nCanonical proof/reproducibility files:\n${filesText}\n\nGenerated-evidence ignore boundaries:\n${ignoreText}\n\nRemediation:\n  ${help.remediation}\n\nExamples:\n  node scripts/check-agent-rules.mjs --rule ${id}\n  node scripts/check-agent-rules.mjs --rule ${id} --json\n`;
+  }
+  if (id === "agent-swarm-contract") {
+    const spec = config.agentSwarm;
+    const sectionsText = spec.requiredSections.map((section) => `  - ${section}`).join("\n");
+    const keysText = spec.requiredBlackboardKeys.map((key) => `  - ${key}`).join("\n");
+    const filesText = spec.requiredFiles.map((file) => `  - ${file}`).join("\n");
+    const referencesText = spec.requiredReferences.map((entry) => `  - ${entry.file} must reference ${entry.text}`).join("\n") || "  none";
+    return `${id}\n\n${help.summary}\n\nScope:\n  ${help.scope}\n\nTemplate:\n  ${spec.doc}\n\nRequired sections in order:\n${sectionsText}\n\nRequired blackboard keys:\n${keysText}\n\nCanonical agent skill files:\n${filesText}\n\nDiscoverability references:\n${referencesText}\n\nRemediation:\n  ${help.remediation}\n\nExamples:\n  node scripts/check-agent-rules.mjs --rule ${id}\n  node scripts/check-agent-rules.mjs --rule ${id} --json\n`;
+  }
   if (id === "no-prohibited-mechanics") {
     const spec = config.prohibitedMechanics;
     const surfaceText = Object.entries(spec.surfaces)

@@ -1,5 +1,132 @@
 {
   "version": 1,
+  "canonicalEvidence": {
+    "packageScripts": {
+      "check:agent-rules": "node scripts/check-agent-rules.mjs",
+      "typecheck": "tsc -b --pretty",
+      "test": "vitest run",
+      "build": "tsc -b && vite build",
+      "verify": "npm run check:agent-rules && npm run typecheck && npm run test && npm run build",
+      "visual:proof": "tsx scripts/visual-proof-matrix.mjs",
+      "perf": "tsx scripts/perf-harness.ts",
+      "world:build": "tsx scripts/build-world.ts",
+      "world:validate": "tsx scripts/validate-world.ts"
+    },
+    "requiredFiles": [
+      "scripts/check-agent-rules.mjs",
+      "scripts/visual-proof-matrix.mjs",
+      "scripts/lib/visual-proof-gates.ts",
+      "scripts/perf-harness.ts",
+      "scripts/lib/perf-attribution-consumption.mjs",
+      "scripts/browser-perf-probe.mjs",
+      "scripts/perf-attribution-batch.mjs",
+      "scripts/perf-report.mjs",
+      "scripts/release-preflight.mjs",
+      "scripts/lib/release-preflight-core.mjs",
+      "scripts/build-world.ts",
+      "scripts/validate-world.ts",
+      "scripts/acquire-circulation-evidence.ts",
+      "scripts/acquire-naip-ortho.ts",
+      "scripts/extract-lidar-objects.ts",
+      "scripts/extract-roof-form-evidence.ts",
+      "scripts/generate-measured-building-evidence.ts",
+      "scripts/generate-measured-canopy-evidence.ts",
+      "scripts/generate-measured-canopy-expansion.ts",
+      "scripts/generate-measured-canopy-pilot.ts",
+      "scripts/migrate-world-circulation.ts",
+      "scripts/verify-realtime.mjs",
+      "scripts/smoke-shots.mjs",
+      "scripts/run-route-proof.mjs"
+    ],
+    "ignoreContracts": [
+      {
+        "file": ".gitignore",
+        "entries": [
+          "node_modules",
+          "dist",
+          "coverage",
+          "playwright-report",
+          "test-results",
+          ".artifacts/",
+          ".audit/",
+          "data/cache/",
+          "*.log",
+          ".env",
+          ".env.*",
+          "!.env.example"
+        ],
+        "reason": "generated evidence, caches, logs, dependency output, and private environment material must remain untracked local state"
+      },
+      {
+        "file": ".vercelignore",
+        "entries": [
+          "/.artifacts/",
+          "/.audit/",
+          "/data/cache/",
+          "/dist/",
+          "/coverage/",
+          "/playwright-report/",
+          "/test-results/",
+          "*.log",
+          ".env",
+          ".env.*"
+        ],
+        "reason": "deployment input must exclude generated evidence, caches, logs, and private environment material"
+      }
+    ]
+  },
+  "agentSwarm": {
+    "doc": "docs/agent-swarm.md",
+    "requiredSections": [
+      "## Lane identity and goal",
+      "## Ownership boundaries",
+      "## Objective acceptance criteria",
+      "## Exact validation commands",
+      "## Commit and report contract"
+    ],
+    "requiredBlackboardKeys": [
+      "lane_id",
+      "integration_head",
+      "goal",
+      "owns",
+      "out_of_bounds",
+      "acceptance_criteria",
+      "validation",
+      "commit",
+      "report"
+    ],
+    "requiredPhrases": [
+      "Maximum active lanes: 3 implementation workers plus 1 read-only research/design worker.",
+      "Workers must create exactly one commit and leave a clean tracked worktree.",
+      "Generated browser/performance evidence stays under ignored .artifacts/ paths."
+    ],
+    "requiredFiles": [
+      ".devin/skills/uva-threejs-reconstruction/SKILL.md",
+      ".devin/skills/verify-uva/SKILL.md"
+    ],
+    "requiredReferences": [
+      {
+        "file": "AGENTS.md",
+        "text": "docs/agent-swarm.md"
+      },
+      {
+        "file": "AGENTS.md",
+        "text": ".devin/skills/uva-threejs-reconstruction/SKILL.md"
+      },
+      {
+        "file": "AGENTS.md",
+        "text": ".devin/skills/verify-uva/SKILL.md"
+      },
+      {
+        "file": "README.md",
+        "text": "docs/agent-swarm.md"
+      },
+      {
+        "file": "README.md",
+        "text": "docs/agent-scripts.md"
+      }
+    ]
+  },
   "allowlists": {
     "rawColors": [
       {
