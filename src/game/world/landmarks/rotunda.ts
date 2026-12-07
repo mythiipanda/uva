@@ -25,6 +25,7 @@ import {
   pushOrientedVerticalPanel,
   pushPediment,
   pushPrism,
+  pushRecessedPediment,
   pushSteps,
   pushVerticalDisc,
 } from "./classical";
@@ -65,11 +66,15 @@ export const ROTUNDA_CLOSE_RANGE_DETAIL_MODEL = {
   drumWindowRevealMeters: 0.11,
   porticoSoffitReliefMeters: 0.18,
   soffitShadowHex: SOFFIT_SHADOW,
-  capitalCueHeightMeters: 0.4,
+  capitalCueHeightMeters: 0.54,
   domeSphericalCapRadiusMeters: 14.7848,
   habsDomeRadiusMeters: 11.7348,
+  porticoCapitalOrder: "Corinthian",
+  capitalLeafCueCount: 6,
+  porticoSoffitRecessMeters: 0.12,
+  tympanumRecessDepthMeters: 0.22,
   stairRiserShadowHex: STAIR_RISER_SHADOW,
-  inference: "Soffit recession, paired capital cues, spherical shallow-dome shell, stair-riser shadow lines, and fanlight glazing are restrained low-poly construction-depth cues, not claimed carving-level or HABS-exact reconstruction.",
+  inference: "Soffit recession, Corinthian bell/leaf massing cues, recessed pediment tympana, spherical shallow-dome shell, stair-riser shadow lines, and fanlight glazing are restrained low-poly construction-depth cues, not claimed carving-level or HABS-exact reconstruction.",
 } as const;
 
 const entablatureBaseY = podiumTerraceY + porticoColumnHeight;
@@ -320,13 +325,44 @@ function tangentialPanel(
   );
 }
 
-/** Small paired volute/echinus cues layered over the shared simplified capital.
- * They are deliberately shallow silhouette geometry rather than invented carved ornament. */
+/** Restrained Corinthian bell-and-leaf massing layered over the shared
+ * simplified capital. The Rotunda evidence supports the Corinthian portico
+ * order; these clustered tapered masses correct the prior Ionic-looking paired
+ * blocks without pretending to reconstruct individual carved acanthus leaves. */
 function pushPorticoCapitalCue(sink: ReturnType<typeof createSink>, x: number, z: number, topY: number, radius: number): void {
-  pushBox(sink, x, z, radius * 2.34, radius * 2.34, topY - 0.26, topY - 0.08, COLUMN_WHITE);
-  for (const side of [-1, 1]) {
-    pushBox(sink, x + side * radius * 0.92, z + radius * 0.62, radius * 0.46, radius * 0.5, topY - 0.48, topY - 0.12, COLUMN_WHITE);
+  pushPrism(sink, x, z, radius * 0.92, radius * 1.08, topY - 0.54, topY - 0.3, 10, COLUMN_WHITE, false, true);
+  for (let i = 0; i < ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.capitalLeafCueCount; i += 1) {
+    const angle = (i / ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.capitalLeafCueCount) * Math.PI * 2;
+    const lx = x + Math.sin(angle) * radius * 0.48;
+    const lz = z + Math.cos(angle) * radius * 0.48;
+    pushPrism(sink, lx, lz, radius * 0.15, radius * 0.24, topY - 0.5, topY - 0.13, 5, COLUMN_WHITE, false, true);
   }
+  pushPrism(sink, x, z, radius * 1.02, radius * 1.24, topY - 0.3, topY - 0.1, 10, COLUMN_WHITE, false, true);
+  pushBox(sink, x, z, radius * 2.34, radius * 2.34, topY - 0.12, topY - 0.02, COLUMN_WHITE);
+}
+
+/** Perimeter architrave beams plus an inset ceiling plane. Replacing the
+ * former solid shallow slab leaves a real covered void between the columns;
+ * the ceiling sits higher than the beam undersides by the documented
+ * low-poly recess cue rather than reading as a painted graphic. */
+function pushPorticoSoffitFrame(
+  sink: ReturnType<typeof createSink>,
+  cz: number,
+  width: number,
+  depth: number,
+  y0: number,
+  y1: number,
+): void {
+  const edge = Math.min(0.42, depth * 0.18);
+  const zHalf = depth / 2;
+  const xHalf = width / 2;
+  const recess = ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.porticoSoffitRecessMeters;
+  pushBox(sink, 0, cz + zHalf - edge / 2, width, edge, y0, y1, TRIM_WHITE, true);
+  pushBox(sink, 0, cz - zHalf + edge / 2, width, edge, y0, y1, TRIM_WHITE, true);
+  for (const side of [-1, 1]) {
+    pushBox(sink, side * (xHalf - edge / 2), cz, edge, depth - edge * 2, y0, y1, TRIM_WHITE, true);
+  }
+  pushBox(sink, 0, cz, width - edge * 2, depth - edge * 2, y0 + recess, y0 + recess + 0.07, SOFFIT_SHADOW, true);
 }
 
 function balustradeRing(sink: ReturnType<typeof createSink>, radius: number, y0: number): void {
@@ -481,17 +517,20 @@ export function buildRotundaLandmark(
   const northColumnXs = [-6.55, -3.93, -1.31, 1.31, 3.93, 6.55];
   for (const x of northColumnXs) {
     pushClassicalColumn(sink, x, northZ - 0.72, terraceY, proportions.portico.columnHeight, 0.43, COLUMN_WHITE, { sides: 10, simple: true });
+    pushPorticoCapitalCue(sink, x, northZ - 0.72, terraceY + proportions.portico.columnHeight, 0.43);
   }
   for (const x of [-6.55, 6.55]) {
     pushBox(sink, x, northZ + northDepth / 2 - 0.18, 0.78, 0.32, terraceY, proportions.portico.entablatureBaseY, COLUMN_WHITE);
   }
-  pushBox(sink, 0, northZ, 16.4, northDepth - 0.45, proportions.portico.entablatureBaseY - 0.3, proportions.portico.entablatureBaseY, TRIM_WHITE, true);
+  pushPorticoSoffitFrame(sink, northZ, 16.4, northDepth - 0.45, proportions.portico.entablatureBaseY - 0.3, proportions.portico.entablatureBaseY);
   pushBox(sink, 0, northZ, 17.0, northDepth - 0.15, proportions.portico.entablatureBaseY, proportions.portico.entablatureBaseY + 0.52, COLUMN_WHITE);
   pushBox(sink, 0, northZ, 17.18, northDepth, proportions.portico.entablatureBaseY + 0.5, proportions.portico.entablatureBaseY + 1.46, TRIM_WHITE);
   pushBox(sink, 0, northZ, 17.35, northDepth + 0.15, proportions.portico.entablatureBaseY + 1.42, proportions.portico.entablatureTopY, COLUMN_WHITE);
   for (let i = 0; i < 27; i += 1) {
     pushBox(sink, -7.28 + i * 0.56, northFrontZ - 0.02, 0.24, 0.16, proportions.portico.entablatureBaseY + 1.14, proportions.portico.entablatureBaseY + 1.42, COLUMN_WHITE);
   }
+  // The shared recessed-pediment helper is south-facing; keep the north
+  // tympanum as a simple prism rather than putting its recession on the wrong face.
   pushPediment(sink, 0, northZ, 16.7, northDepth - 0.2, proportions.portico.entablatureTopY, proportions.portico.pedimentApexY, COLUMN_WHITE, 0.18);
   const northStepCount = 9;
   const northStepDepth = 4.9 / northStepCount;
@@ -518,23 +557,27 @@ export function buildRotundaLandmark(
   }
   const entablatureBaseY = proportions.portico.entablatureBaseY;
   const entablatureTopY = proportions.portico.entablatureTopY;
-  pushBox(sink, 0, porticoZ - 0.05, 16.4, 5.7, entablatureBaseY - 0.3, entablatureBaseY, TRIM_WHITE, true);
   // Recessed portico soffit. The evidence supports a deep covered ceiling,
-  // but not the prior exposed regular beam grid; at walking distance those
-  // invented beams read as black scaffolding. Keep the measured recess depth
-  // and soft shadow plane without claiming coffer geometry.
-  pushBox(sink, 0, porticoZ - 0.02, 15.9, 5.2, entablatureBaseY - 0.38, entablatureBaseY - 0.32, SOFFIT_SHADOW, true);
+  // but not an exposed regular beam grid or a shallow graphic plane. Perimeter
+  // architrave beams carry an inset shadowed ceiling without claiming coffer
+  // geometry.
+  pushPorticoSoffitFrame(sink, porticoZ - 0.05, 16.4, 5.7, entablatureBaseY - 0.3, entablatureBaseY);
   pushBox(sink, 0, porticoZ - 0.02, 17.0, 6.05, entablatureBaseY, entablatureBaseY + 0.52, COLUMN_WHITE);
   pushBox(sink, 0, porticoZ + 0.01, 17.18, 6.2, entablatureBaseY + 0.5, entablatureBaseY + 1.46, TRIM_WHITE);
   pushBox(sink, 0, porticoZ + 0.04, 17.35, 6.35, entablatureBaseY + 1.42, entablatureTopY, COLUMN_WHITE);
   for (let i = 0; i < 27; i += 1) {
     pushBox(sink, -7.28 + i * 0.56, porticoZ + 3.09, 0.24, 0.16, entablatureBaseY + 1.14, entablatureBaseY + 1.42, COLUMN_WHITE);
   }
-  pushPediment(sink, 0, porticoZ + 0.03, 16.7, 5.8, entablatureTopY, proportions.portico.pedimentApexY, COLUMN_WHITE, 0.18);
+  pushRecessedPediment(sink, 0, porticoZ + 0.03, 16.7, 5.8, entablatureTopY, proportions.portico.pedimentApexY, COLUMN_WHITE, {
+    rakingCornice: 0.18,
+    recessDepth: ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.tympanumRecessDepthMeters,
+    reveal: 0.36,
+    tympanumHex: TRIM_WHITE,
+  });
 
   // Clock and hands sit proud of the pediment face; this tiny high-contrast
   // circle is one of the Rotunda's strongest walking-scale cues.
-  const clockZ = porticoZ + 2.96;
+  const clockZ = porticoZ + 2.96 - ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.tympanumRecessDepthMeters;
   const clockY = entablatureTopY + (proportions.portico.pedimentApexY - entablatureTopY) * 0.42;
   pushVerticalDisc(sink, 0, clockY, clockZ + 0.03, 0.72, 16, TRIM_WHITE);
   pushVerticalDisc(sink, 0, clockY, clockZ + 0.085, 0.54, 16, LAMP_DARK);

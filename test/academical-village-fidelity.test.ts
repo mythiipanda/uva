@@ -75,6 +75,10 @@ describe("Academical Village close-range fidelity model", () => {
     expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.domeSphericalCapRadiusMeters).toBeCloseTo(14.7848, 3);
     expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.habsDomeRadiusMeters).toBeCloseTo(38.5 * 0.3048, 4);
     expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.stairRiserShadowHex).toBe(0x5f594f);
+    expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.porticoCapitalOrder).toBe("Corinthian");
+    expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.capitalLeafCueCount).toBe(6);
+    expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.porticoSoffitRecessMeters).toBeGreaterThanOrEqual(0.1);
+    expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.tympanumRecessDepthMeters).toBeGreaterThanOrEqual(0.2);
 
     expect(PAVILION_CLOSE_RANGE_DETAIL_MODEL.modillionProjectionMeters).toBeGreaterThanOrEqual(0.2);
     expect(PAVILION_CLOSE_RANGE_DETAIL_MODEL.corniceLayering).toBe("architrave-frieze-projecting-cornice");
@@ -82,6 +86,12 @@ describe("Academical Village close-range fidelity model", () => {
     expect(PAVILION_CLOSE_RANGE_DETAIL_MODEL.shutterWidthMeters).toBeGreaterThanOrEqual(0.25);
     expect(PAVILION_CLOSE_RANGE_DETAIL_MODEL.sashBarWidthMeters).toBeLessThanOrEqual(0.045);
     expect(LAWN_COLONNADE_RHYTHM_MODEL.shutterWidthMeters).toBeGreaterThanOrEqual(0.24);
+    expect(LAWN_COLONNADE_RHYTHM_MODEL.openingRevealDepthMeters).toBeGreaterThanOrEqual(0.09);
+    expect(LAWN_COLONNADE_RHYTHM_MODEL.openingRevealDepthMeters).toBeLessThanOrEqual(0.14);
+    expect(LAWN_COLONNADE_RHYTHM_MODEL.openingJambDepthMeters).toBeGreaterThanOrEqual(0.16);
+    expect(LAWN_COLONNADE_RHYTHM_MODEL.columnBaseHeightMeters).toBeGreaterThanOrEqual(0.22);
+    expect(PAVILION_CLOSE_RANGE_DETAIL_MODEL.doorRevealDepthMeters).toBeGreaterThanOrEqual(0.075);
+    expect(PAVILION_CLOSE_RANGE_DETAIL_MODEL.porticoSoffitRecessMeters).toBeGreaterThanOrEqual(0.1);
 
     // Pavilion VI is the negative control against spreading a colossal portico
     // across every pavilion: its evidenced porch is one-story and its
@@ -101,14 +111,13 @@ describe("Academical Village close-range fidelity model", () => {
     expect(meshCount(rotunda)).toBe(1);
     expect(meshCount(lawn)).toBe(1);
     expect(meshCount(pavilions)).toBe(1);
-    expect(triangleCount(rotunda)).toBe(8684);
-    // C1 replaced coplanar generic running-bond joints in the merged Lawn
-    // mesh with one bounded herringbone floor mesh. The split changes object
-    // placement, not total triangle cost: 17,922 + 124 remains exactly 18,046.
-    expect(triangleCount(lawn)).toBe(17922);
+    expect(triangleCount(rotunda)).toBe(10074);
+    // The colonnade redesign keeps one merged architectural mesh plus the
+    // bounded herringbone floor mesh: 20,482 + 124 is exactly 20,606.
+    expect(triangleCount(lawn)).toBe(20482);
     expect(triangleCount(herringbone)).toBe(124);
-    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(18046);
-    expect(triangleCount(pavilions)).toBe(12410);
+    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(20606);
+    expect(triangleCount(pavilions)).toBe(13268);
     materials.dispose();
   });
 
@@ -124,7 +133,7 @@ describe("Academical Village close-range fidelity model", () => {
       return radius > 10.7 && radius < 11.0 && y > 3.0 && y < 11.0;
     }));
     const soffitShadow = coloredTriangleCount(rotunda, ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.soffitShadowHex, (vertices) => vertices.every(([, y, z]) => (
-      y > 10.3 && y < 10.5 && z > 9 && z < 16
+      y > 10.55 && y < 10.75 && z > 9 && z < 16
     )));
     const colonnadeGlazing = coloredTriangleCount(lawn, GLASS, (vertices) => vertices.every(([, y]) => y > 0.8 && y < 2.7));
     const rotundaStairRisers = coloredTriangleCount(rotunda, ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.stairRiserShadowHex, (vertices) => vertices.every(([, y, z]) => (
@@ -136,6 +145,7 @@ describe("Academical Village close-range fidelity model", () => {
     }));
     const lawnShutters = coloredTriangleCount(lawn, LAWN_COLONNADE_RHYTHM_MODEL.shutterHex, (vertices) => vertices.every(([, y]) => y > 0.85 && y < 2.55));
     const pavilionShutters = coloredTriangleCount(pavilions, PAVILION_CLOSE_RANGE_DETAIL_MODEL.shutterHex, (vertices) => vertices.every(([, y]) => y > 0.7 && y < 7.2));
+    const pavilionPorticoSoffits = coloredTriangleCount(pavilions, PAVILION_CLOSE_RANGE_DETAIL_MODEL.porticoSoffitShadowHex, () => true);
 
     expect(recessedRotundaGlass).toBeGreaterThanOrEqual(80);
     expect(soffitShadow).toBeGreaterThanOrEqual(2);
@@ -144,6 +154,7 @@ describe("Academical Village close-range fidelity model", () => {
     expect(rotundaLowerFanlightGlass).toBeGreaterThanOrEqual(40);
     expect(lawnShutters).toBeGreaterThanOrEqual(100);
     expect(pavilionShutters).toBeGreaterThanOrEqual(32);
+    expect(pavilionPorticoSoffits).toBe(72);
     materials.dispose();
   });
 });

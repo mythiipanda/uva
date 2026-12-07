@@ -231,8 +231,11 @@ export const LAWN_COLONNADE_RHYTHM_MODEL = {
   fasciaProjectionMeters: 0.48,
   sashBarWidthMeters: 0.032,
   shutterWidthMeters: 0.27,
+  openingRevealDepthMeters: 0.105,
+  openingJambDepthMeters: 0.18,
+  columnBaseHeightMeters: 0.26,
   shutterHex: SHUTTER_GREEN,
-  inference: "Bay spacing is a low-poly quantization of the repetitive student-room/colonnade rhythm, not a claim of HABS-exact spacing.",
+  inference: "Bay spacing is a low-poly quantization of the repetitive student-room/colonnade rhythm, not a claim of HABS-exact spacing. Reveal depths are walking-scale construction derivations rather than surveyed jamb dimensions.",
 } as const;
 
 interface ColonnadeRun {
@@ -336,6 +339,14 @@ function pushOpeningFrame(
     const cx = x + tx * side * (width / 2 + trim / 2) + nx * proud;
     const cz = z + tz * side * (width / 2 + trim / 2) + nz * proud;
     pushOrientedVerticalPanel(sink, cx, cz, tx, tz, trim, y0 - 0.04, y1 + 0.04, TRIM_WHITE);
+
+    // Full-thickness painted jambs connect the proud architrave back to the
+    // recessed leaf/glazing. They are planar thickness cues, not surface paint:
+    // at an oblique walking view the opening now has a measurable wall depth.
+    const jamb = LAWN_COLONNADE_RHYTHM_MODEL.openingJambDepthMeters;
+    const jx = x + tx * side * (width / 2 - 0.012) - nx * jamb * 0.5;
+    const jz = z + tz * side * (width / 2 - 0.012) - nz * jamb * 0.5;
+    pushOrientedVerticalPanel(sink, jx, jz, nx, nz, jamb, y0 + 0.02, y1 - 0.02, TRIM_WHITE);
   }
   pushOrientedVerticalPanel(sink, x + nx * proud, z + nz * proud, tx, tz, width + trim * 2, y1, y1 + trim, TRIM_WHITE);
   pushOrientedVerticalPanel(sink, x + nx * proud, z + nz * proud, tx, tz, width + trim * 1.55, y0 - trim, y0, STONE);
@@ -357,15 +368,16 @@ function pushColonnadeWindowDetail(
   y1: number,
 ): void {
   const bar = LAWN_COLONNADE_RHYTHM_MODEL.sashBarWidthMeters;
-  const detailX = x + nx * 0.058;
-  const detailZ = z + nz * 0.058;
+  const reveal = LAWN_COLONNADE_RHYTHM_MODEL.openingRevealDepthMeters;
+  const detailX = x - nx * (reveal - 0.024);
+  const detailZ = z - nz * (reveal - 0.024);
   pushOrientedVerticalPanel(sink, detailX, detailZ, tx, tz, bar, y0 + 0.04, y1 - 0.04, TRIM_WHITE);
   const midY = (y0 + y1) / 2;
   pushOrientedVerticalPanel(sink, detailX, detailZ, tx, tz, width * 0.88, midY - bar / 2, midY + bar / 2, TRIM_WHITE);
   const shutterW = LAWN_COLONNADE_RHYTHM_MODEL.shutterWidthMeters;
   for (const side of [-1, 1]) {
-    const sx = x + tx * side * (width / 2 + shutterW / 2 + 0.045) + nx * 0.05;
-    const sz = z + tz * side * (width / 2 + shutterW / 2 + 0.045) + nz * 0.05;
+    const sx = x + tx * side * (width / 2 + shutterW / 2 + 0.045) + nx * 0.032;
+    const sz = z + tz * side * (width / 2 + shutterW / 2 + 0.045) + nz * 0.032;
     pushOrientedVerticalPanel(sink, sx, sz, tx, tz, shutterW, y0 - 0.01, y1 + 0.01, SHUTTER_GREEN);
     for (const fraction of [0.3, 0.68]) {
       const y = y0 + (y1 - y0) * fraction;
@@ -383,8 +395,9 @@ function pushColonnadeDoorPanels(
   nx: number,
   nz: number,
 ): void {
-  const detailX = x + nx * 0.07;
-  const detailZ = z + nz * 0.07;
+  const reveal = LAWN_COLONNADE_RHYTHM_MODEL.openingRevealDepthMeters;
+  const detailX = x - nx * (reveal - 0.018);
+  const detailZ = z - nz * (reveal - 0.018);
   for (const offset of [-0.24, 0.24]) {
     pushOrientedVerticalPanel(sink, detailX + tx * offset, detailZ + tz * offset, tx, tz, 0.04, 0.72, 2.16, BRICK_DARK);
   }
@@ -414,8 +427,11 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
     // base and finished with a square abacus. The profile keeps the covered
     // walk reading as a classical order rather than a row of white pipes;
     // ten sides are enough at this radius because silhouette and spacing carry the evidence.
-    pushPrism(sink, spot.x, spot.z, 0.295, 0.215, 0.02, 2.88, 10, COLUMN_WHITE, false, true);
-    pushOrientedBox(sink, spot.x, spot.z, tx, tz, 0.46, 0.46, 2.86, 3.02, COLUMN_WHITE, false);
+    const baseH = LAWN_COLONNADE_RHYTHM_MODEL.columnBaseHeightMeters;
+    pushOrientedBox(sink, spot.x, spot.z, tx, tz, 0.52, 0.52, 0.02, 0.12, COLUMN_WHITE, false);
+    pushPrism(sink, spot.x, spot.z, 0.32, 0.27, 0.1, baseH, 8, COLUMN_WHITE, false, true);
+    pushPrism(sink, spot.x, spot.z, 0.27, 0.215, baseH, 2.82, 8, COLUMN_WHITE, false, true);
+    pushOrientedBox(sink, spot.x, spot.z, tx, tz, 0.46, 0.46, 2.8, 3.02, COLUMN_WHITE, false);
     const tieCenter = axisPoint(axis, spot.t, spot.l + side * 0.845);
     pushOrientedVerticalPanel(sink, tieCenter[0], tieCenter[1], lx, lz, 2.02, 2.74, 3.03, TRIM_WHITE);
   }
@@ -448,13 +464,15 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
       bay += 1;
       if (bay % 3 === 0) {
         pushOpeningFrame(sink, p[0], p[1], tx, tz, normalX, normalZ, 1.08, 0.48, 2.5);
-        pushOrientedVerticalPanel(sink, p[0] + normalX * 0.038, p[1] + normalZ * 0.038, tx, tz, 0.98, 0.5, 2.38, WOOD_AREA);
+        const reveal = LAWN_COLONNADE_RHYTHM_MODEL.openingRevealDepthMeters;
+        pushOrientedVerticalPanel(sink, p[0] - normalX * reveal, p[1] - normalZ * reveal, tx, tz, 0.98, 0.5, 2.38, WOOD_AREA);
         pushColonnadeDoorPanels(sink, p[0], p[1], tx, tz, normalX, normalZ);
-        pushOrientedVerticalPanel(sink, p[0] + normalX * 0.048, p[1] + normalZ * 0.048, tx, tz, 0.78, 2.2, 2.52, GLASS);
+        pushOrientedVerticalPanel(sink, p[0] - normalX * (reveal - 0.012), p[1] - normalZ * (reveal - 0.012), tx, tz, 0.78, 2.2, 2.52, GLASS);
       } else {
         pushOpeningFrame(sink, p[0], p[1], tx, tz, normalX, normalZ, 0.94, 1.02, 2.32);
-        pushOrientedVerticalPanel(sink, p[0] + normalX * 0.038, p[1] + normalZ * 0.038, tx, tz, 0.86, 1.13, 2.2, GLASS);
-        pushOrientedVerticalPanel(sink, p[0] + normalX * 0.048, p[1] + normalZ * 0.048, tx, tz, 0.08, 1.13, 2.2, TRIM_WHITE);
+        const reveal = LAWN_COLONNADE_RHYTHM_MODEL.openingRevealDepthMeters;
+        pushOrientedVerticalPanel(sink, p[0] - normalX * reveal, p[1] - normalZ * reveal, tx, tz, 0.86, 1.13, 2.2, GLASS);
+        pushOrientedVerticalPanel(sink, p[0] - normalX * (reveal - 0.018), p[1] - normalZ * (reveal - 0.018), tx, tz, 0.08, 1.13, 2.2, TRIM_WHITE);
         pushColonnadeWindowDetail(sink, p[0], p[1], tx, tz, normalX, normalZ, 0.86, 1.13, 2.2);
       }
     }

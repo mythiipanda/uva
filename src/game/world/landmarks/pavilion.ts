@@ -67,6 +67,7 @@ type PavilionCharacter = PavilionFrontConfig;
 
 const SHUTTER_GREEN = 0x26362f;
 const SHUTTER_SHADOW = 0x1d2924;
+const PORTICO_SOFFIT_SHADOW = 0x968e81;
 
 const SCALE_INFERENCE = "Portico depth, spacing ratios, and radii are proportional low-poly readings of the elevation evidence, not measured reconstruction.";
 const SASH_INFERENCE = "Sash type is represented by opening size and rhythm; individual muntin counts are not modeled.";
@@ -79,8 +80,11 @@ export const PAVILION_CLOSE_RANGE_DETAIL_MODEL = {
   shutterWidthMeters: 0.31,
   sashBarWidthMeters: 0.035,
   doorPanelWidthMeters: 0.045,
+  doorRevealDepthMeters: 0.085,
+  porticoSoffitRecessMeters: 0.11,
+  porticoSoffitShadowHex: PORTICO_SOFFIT_SHADOW,
   shutterHex: SHUTTER_GREEN,
-  inference: "Order-specific capital and modillion cues preserve silhouette and shadow hierarchy without claiming carved-ornament fidelity.",
+  inference: "Order-specific capital, modillion, door-reveal, and portico-soffit cues preserve silhouette and shadow hierarchy without claiming carved-ornament fidelity.",
 } as const;
 
 function frontEvidence(sources: string[], documented: string[], inferred: string[] = []): PavilionFrontEvidence {
@@ -536,11 +540,18 @@ function pushSashAndShutters(
 }
 
 function pushDoor(sink: GeometrySink, x: number, z: number, y0: number, width = 1.34, height = 2.46, transom = true): void {
-  pushBox(sink, x, z, width + 0.42, 0.18, y0 - 0.08, y0 + height + 0.22, TRIM_WHITE);
-  pushBox(sink, x, z + 0.09, width, 0.12, y0, y0 + height, WOOD_AREA);
-  // Panel rails/stiles sit just proud of the leaf. This is a depth cue for
-  // the documented paneled doors, not carved joinery reconstruction.
-  const panelZ = z + 0.156;
+  const reveal = PAVILION_CLOSE_RANGE_DETAIL_MODEL.doorRevealDepthMeters;
+  // The architrave is proud of the brick front while the leaf, panels, and
+  // transom sit back within the wall thickness. Positive local z faces the Lawn.
+  for (const side of [-1, 1]) {
+    pushBox(sink, x + side * (width / 2 + 0.11), z, 0.22, 0.18, y0 - 0.08, y0 + height + 0.22, TRIM_WHITE);
+  }
+  pushBox(sink, x, z, width + 0.42, 0.18, y0 + height, y0 + height + 0.22, TRIM_WHITE);
+  pushBox(sink, x, z, width + 0.3, 0.2, y0 - 0.08, y0, STONE);
+  pushBox(sink, x, z - reveal, width, 0.12, y0, y0 + height, WOOD_AREA);
+  // Panel rails/stiles sit just proud of the recessed leaf. This is a depth
+  // cue for the documented paneled doors, not carved joinery reconstruction.
+  const panelZ = z - reveal + 0.068;
   const rail = PAVILION_CLOSE_RANGE_DETAIL_MODEL.doorPanelWidthMeters;
   for (const offset of [-width * 0.24, width * 0.24]) {
     pushOrientedVerticalPanel(sink, x + offset, panelZ, 1, 0, rail, y0 + 0.16, y0 + height - 0.14, BRONZE);
@@ -550,8 +561,8 @@ function pushDoor(sink: GeometrySink, x: number, z: number, y0: number, width = 
     pushOrientedVerticalPanel(sink, x, panelZ, 1, 0, width * 0.82, y - rail / 2, y + rail / 2, BRONZE);
   }
   if (transom) {
-    pushBox(sink, x, z + 0.14, width * 0.9, 0.1, y0 + height + 0.02, y0 + height + 0.34, GLASS);
-    pushOrientedVerticalPanel(sink, x, z + 0.202, 1, 0, 0.04, y0 + height + 0.04, y0 + height + 0.32, TRIM_WHITE);
+    pushBox(sink, x, z - reveal + 0.02, width * 0.9, 0.1, y0 + height + 0.02, y0 + height + 0.34, GLASS);
+    pushOrientedVerticalPanel(sink, x, z - reveal + 0.078, 1, 0, 0.04, y0 + height + 0.04, y0 + height + 0.32, TRIM_WHITE);
   }
 }
 
@@ -713,6 +724,28 @@ function pushBaselessDoricColumn(sink: GeometrySink, x: number, z: number, y0: n
   pushBox(sink, x, z, radius * 2.55, radius * 2.55, y0 + height - 0.1, y0 + height, COLUMN_WHITE);
 }
 
+/** Perimeter architrave construction under a pavilion portico. The inset
+ * ceiling plane is higher than the beam undersides, creating a real covered
+ * void instead of a shallow solid slab or painted ceiling graphic. */
+function pushPorticoSoffitFrame(
+  sink: GeometrySink,
+  porticoW: number,
+  frontZ: number,
+  depth: number,
+  y0: number,
+  y1: number,
+): void {
+  const edge = Math.min(0.34, depth * 0.18);
+  const centerZ = frontZ + depth / 2;
+  const recess = PAVILION_CLOSE_RANGE_DETAIL_MODEL.porticoSoffitRecessMeters;
+  pushBox(sink, 0, frontZ + edge / 2, porticoW + 0.24, edge, y0, y1, TRIM_WHITE, true);
+  pushBox(sink, 0, frontZ + depth - edge / 2, porticoW + 0.24, edge, y0, y1, TRIM_WHITE, true);
+  for (const side of [-1, 1]) {
+    pushBox(sink, side * (porticoW / 2 + 0.12 - edge / 2), centerZ, edge, depth - edge * 2, y0, y1, TRIM_WHITE, true);
+  }
+  pushBox(sink, 0, centerZ, porticoW - 0.42, depth - edge * 2, y0 + recess, y0 + recess + 0.06, PORTICO_SOFFIT_SHADOW, true);
+}
+
 function pushColossalPortico(
   sink: GeometrySink,
   character: PavilionCharacter,
@@ -750,7 +783,7 @@ function pushColossalPortico(
 
   // Architrave, frieze and projecting cornice are separate depth tiers. The
   // cornice overhangs the frieze rather than collapsing into one flat white band.
-  pushBox(sink, 0, depthCenter, porticoW + 0.24, depth + 0.08, entablatureY0, entablatureY0 + 0.22, TRIM_WHITE, true);
+  pushPorticoSoffitFrame(sink, porticoW, frontZ - 0.04, depth + 0.08, entablatureY0, entablatureY0 + 0.22);
   pushBox(sink, 0, depthCenter + 0.02, porticoW + 0.46, depth + 0.24, entablatureY0 + 0.22, entablatureY0 + 0.52, COLUMN_WHITE);
   pushBox(sink, 0, depthCenter + 0.04, porticoW + 0.72, depth + 0.5, entablatureY0 + 0.52, entablatureY1, TRIM_WHITE);
   pushEntablatureRelief(sink, character.entablature, porticoW, frontEdge + 0.16, entablatureY0 + 0.48);
