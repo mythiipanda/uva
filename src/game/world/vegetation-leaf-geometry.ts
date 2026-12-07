@@ -55,27 +55,27 @@ const SILHOUETTE_SHAPES = {
     verticalRadius: 0.32,
     centerYRatio: 0.48,
     horizontalAspect: 0.88,
-    cardWidthRatio: 0.39,
+    cardWidthRatio: 0.4,
     verticalCardAlignment: 0.68,
-    cardHeightRatio: 1.0,
+    cardHeightRatio: 0.92,
     lobeAmplitude: 0.13,
   },
   rounded: {
     verticalRadius: 0.43,
     centerYRatio: 0.52,
     horizontalAspect: 0.86,
-    cardWidthRatio: 0.39,
+    cardWidthRatio: 0.4,
     verticalCardAlignment: 0.58,
-    cardHeightRatio: 1.03,
+    cardHeightRatio: 0.94,
     lobeAmplitude: 0.1,
   },
   upright: {
     verticalRadius: 0.5,
     centerYRatio: 0.56,
     horizontalAspect: 0.7,
-    cardWidthRatio: 0.32,
+    cardWidthRatio: 0.34,
     verticalCardAlignment: 0.38,
-    cardHeightRatio: 1.02,
+    cardHeightRatio: 0.96,
     lobeAmplitude: 0.075,
   },
 } as const;
@@ -156,11 +156,11 @@ function makeCardSpec(options: LeafCanopyGeometryOptions, rng: () => number, car
   const baseAngle = (cluster / clusterCount) * Math.PI * 2 + phase * 0.07 + (cluster % 2) * 0.055;
   const angle = baseAngle + (layer - (layers - 1) * 0.5) * 0.045 + (clusterNoise - 0.5) * 0.16;
   const heightT = clamp(0.88 - layerT * 0.72 + (heightNoise - 0.5) * 0.075, 0.13, 0.92);
-  let shell = 0.79 + shellNoise * 0.15 + (cluster % 2 === 0 ? 0.025 : -0.025);
-  if (heightT < 0.3) shell = 0.62 + shellNoise * 0.18;
-  else if (heightT > 0.76) shell = 0.58 + shellNoise * 0.2;
-  if (layer % 3 === 2) shell -= 0.18 + clusterNoise * 0.1;
-  shell = clamp(shell, 0.38, 0.96);
+  let shell = 0.72 + shellNoise * 0.16 + (cluster % 2 === 0 ? 0.025 : -0.025);
+  if (heightT < 0.3) shell = 0.56 + shellNoise * 0.18;
+  else if (heightT > 0.76) shell = 0.54 + shellNoise * 0.2;
+  if (layer % 3 === 2) shell -= 0.15 + clusterNoise * 0.09;
+  shell = clamp(shell, 0.36, 0.93);
   const band = layer % 5;
   const interior = shell < 0.58 ? 0.62 : heightT < 0.3 ? 0.34 : heightT > 0.76 ? 0.18 : 0.1;
   const y = crownBaseY + crownDepth * heightT;
@@ -212,7 +212,7 @@ function makeCardSpec(options: LeafCanopyGeometryOptions, rng: () => number, car
     y: flatV.y * rollCos - flatU.y * rollSin,
     z: flatV.z * rollCos - flatU.z * rollSin,
   }, flatV);
-  const tierWidthScale = options.cardCount <= 28 ? 0.88 : 1;
+  const tierWidthScale = options.cardCount <= 28 ? 0.9 : 1;
   const width = options.referenceCrownRadiusMeters * shape.cardWidthRatio * tierWidthScale * (0.92 + rng() * 0.18);
   const height = width * shape.cardHeightRatio * (0.86 + rng() * 0.16);
   const seed = rng();
@@ -339,8 +339,8 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
     ];
     const order = [0, 1, 2, 0, 2, 3];
     const heightT = clamp((card.center.y - crownBaseY) / Math.max(0.001, crownDepth), 0, 1);
-    const cardTone = clamp(0.67 + heightT * 0.22 + card.radial * 0.04 + (card.seed - 0.5) * 0.14, 0.56, 1);
-    const warm = (card.seed - 0.5) * 0.018;
+    const cardTone = clamp(0.72 + heightT * 0.2 + card.radial * 0.05 + (card.seed - 0.5) * 0.22, 0.6, 1);
+    const warm = (card.seed - 0.5) * 0.03;
     for (const cornerIndex of order) {
       const corner = corners[cornerIndex]!;
       pushVec(positions, corner.point);
@@ -351,7 +351,7 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
       // merge into one continuously lit leafy mass while alpha geometry supplies
       // the granular edge.
       pushVec(normals, crownSurfaceNormalAt(corner.point));
-      const vertexTone = clamp(cardTone + (corner.v - 0.45) * 0.09 + (corner.u - 0.5) * 0.018, 0.49, 1);
+      const vertexTone = clamp(cardTone + (corner.v - 0.45) * 0.09 + (corner.u - 0.5) * 0.018, 0.56, 1);
       colors.push(
         clamp(vertexTone * (0.96 + warm), 0.45, 1),
         clamp(vertexTone, 0.45, 1),
@@ -377,9 +377,9 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
   // the visible scalloped edge. Smooth crown-space normals prevent the low-
   // polygon occluder from reading as a faceted barrel where cards separate.
   const corePhase = seedPhase(options.seed);
-  const coreRadiusX = crownRadiusX * 0.66;
-  const coreRadiusZ = crownRadiusZ * 0.66;
-  const coreRadiusY = crownRadiusY * 0.78;
+  const coreRadiusX = crownRadiusX * 0.68;
+  const coreRadiusZ = crownRadiusZ * 0.68;
+  const coreRadiusY = crownRadiusY * 0.8;
   const coreTop = {
     x: Math.cos(corePhase) * crownRadiusX * 0.055,
     y: crownCenterY + coreRadiusY,
@@ -403,7 +403,7 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
   const pushCoreVertex = (point: Vec3Tuple): void => {
     const normal = crownSurfaceNormalAt(point);
     const heightT = clamp((point.y - crownBaseY) / Math.max(0.001, crownDepth), 0, 1);
-    const vertexTone = clamp(0.56 + heightT * 0.28, 0.52, 0.86);
+    const vertexTone = clamp(0.64 + heightT * 0.24, 0.6, 0.9);
     pushVec(positions, point);
     pushVec(normals, normal);
     colors.push(vertexTone * 0.965, vertexTone, vertexTone * 0.905);

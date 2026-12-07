@@ -54,6 +54,24 @@ describe("vegetation polish", () => {
     expect(colors.get("spreading")! - colors.get("upright")!).toBeGreaterThan(0.01);
   });
 
+  it("separates inferred autumn species habits by hue and value", () => {
+    const tree = { id: "autumn-species-comparison-tree", position: [12, -34] as const, kind: "tree" as const };
+    const color = new THREE.Color();
+    const hsl = { h: 0, s: 0, l: 0 };
+    const hues = new Map<string, number>();
+    const lightness = new Map<string, number>();
+    for (const archetype of CANOPY_ARCHETYPE_IDS) {
+      canopyColor(tree, "autumn", color, { archetype });
+      color.getHSL(hsl);
+      hues.set(archetype, hsl.h);
+      lightness.set(archetype, hsl.l);
+    }
+    const spreadingWarmHue = Math.min(hues.get("spreading")!, 1 - hues.get("spreading")!);
+    expect(hues.get("rounded")! - spreadingWarmHue).toBeGreaterThan(0.025);
+    expect(hues.get("upright")! - hues.get("rounded")!).toBeGreaterThan(0.018);
+    expect(lightness.get("upright")!).toBeGreaterThan(lightness.get("spreading")! + 0.03);
+  });
+
   it("favors coherent amber russet and scarlet autumn masses over scattered green", () => {
     const color = new THREE.Color();
     const hsl = { h: 0, s: 0, l: 0 };

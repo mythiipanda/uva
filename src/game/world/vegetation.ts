@@ -88,6 +88,7 @@ interface CanopyArchetypeSpec {
   referenceCrownRadiusMeters: number;
   autumnCenter: number;
   autumnSpread: number;
+  autumnHueBias: number;
   lightnessBias: number;
   growingSeasonHueBias: number;
 }
@@ -96,24 +97,27 @@ export const CANOPY_ARCHETYPES: Record<CanopyArchetype, CanopyArchetypeSpec> = {
   spreading: {
     referenceHeightMeters: 5.28,
     referenceCrownRadiusMeters: 2.38,
-    autumnCenter: 0.28,
-    autumnSpread: 0.16,
+    autumnCenter: 0.1,
+    autumnSpread: 0.2,
+    autumnHueBias: -0.024,
     lightnessBias: -0.006,
     growingSeasonHueBias: 0.018,
   },
   rounded: {
     referenceHeightMeters: 5.57,
     referenceCrownRadiusMeters: 1.98,
-    autumnCenter: 0.48,
-    autumnSpread: 0.18,
+    autumnCenter: 0.52,
+    autumnSpread: 0.21,
+    autumnHueBias: 0.004,
     lightnessBias: 0,
     growingSeasonHueBias: 0,
   },
   upright: {
     referenceHeightMeters: 6.2,
     referenceCrownRadiusMeters: 1.05,
-    autumnCenter: 0.68,
-    autumnSpread: 0.16,
+    autumnCenter: 0.86,
+    autumnSpread: 0.19,
+    autumnHueBias: 0.026,
     lightnessBias: 0.022,
     growingSeasonHueBias: -0.014,
   },
@@ -168,43 +172,126 @@ function sameCanopyCounts(a: Record<CanopyArchetype, number>, b: Record<CanopyAr
   return CANOPY_ARCHETYPE_IDS.every((archetype) => a[archetype] === b[archetype]);
 }
 
-function buildFarCanopyPrimitive(): THREE.BufferGeometry {
-  const segments = 6;
-  const positions: number[] = [0, 1, 0, 0, -0.86, 0];
-  const indices: number[] = [];
-  for (let segment = 0; segment < segments; segment += 1) {
-    const angle = (segment / segments) * Math.PI * 2;
-    positions.push(Math.cos(angle), 0, Math.sin(angle));
-  }
-  for (let segment = 0; segment < segments; segment += 1) {
-    const next = (segment + 1) % segments;
-    const ring = segment + 2;
-    const nextRing = next + 2;
-    indices.push(0, ring, nextRing);
-    indices.push(1, nextRing, ring);
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setIndex(indices);
-  return geometry;
+interface FarCardSpec {
+  center: readonly [number, number, number];
+  u: readonly [number, number, number];
+  v: readonly [number, number, number];
+  halfWidth: number;
+  halfHeight: number;
+  foldDepth: number;
 }
 
-function jitterCanopy(geometry: THREE.BufferGeometry, seed: number, amount: number): THREE.BufferGeometry {
-  const positions = geometry.getAttribute("position");
-  for (let i = 0; i < positions.count; i += 1) {
-    const x = positions.getX(i);
-    const y = positions.getY(i);
-    const z = positions.getZ(i);
-    const broad = valueNoise2((x + seed) * 2.17, (z - y + seed * 0.31) * 2.31);
-    const tuftNoise = valueNoise2((x - z - seed) * 3.13, (y + z + seed * 0.17) * 2.71);
-    const verticalNoise = valueNoise2((x + z - seed) * 2.41, (y - seed * 0.23) * 2.83);
-    const radial = 1 + (broad - 0.5) * 2 * amount + (tuftNoise - 0.5) * amount * 0.72;
-    const shear = (tuftNoise - 0.5) * 0.18;
-    const underside = y < 0 ? 0.76 + verticalNoise * 0.14 : 0.94 + (verticalNoise - 0.5) * amount * 0.6;
-    positions.setXYZ(i, x * radial + z * shear, y * underside, z * radial - x * shear);
+function normalizeArray3(v: readonly [number, number, number], fallback: readonly [number, number, number] = [1, 0, 0]): [number, number, number] {
+  const length = Math.hypot(v[0], v[1], v[2]);
+  if (length < 0.0001) return [...fallback];
+  return [v[0] / length, v[1] / length, v[2] / length];
+}
+
+function crossArray3(a: readonly [number, number, number], b: readonly [number, number, number]): [number, number, number] {
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+}
+
+/** Cost-neutral far crown impostor: six intersecting folded leaf-cluster
+ * cards use exactly the twelve triangles formerly spent on a hexagonal
+ * double-cone blob. The shared leaf texture erodes only the card rims, while
+ * negative structural leaf metadata keeps every far card stable through the
+ * LOD/fade shader. Horizontal extents are normalized to the same reference
+ * crown radius as before; instance matrices continue to preserve measured
+ * crown dimensions through the detailed-to-far handoff. */
+export function buildFarCanopyGeometry(): THREE.BufferGeometry {
+  const specs: FarCardSpec[] = [
+    { center: [0, 3.4, 0.18], u: [0.95, 0.04, 0.31], v: [-0.03, 0.98, -0.12], halfWidth: 1.05, halfHeight: 0.72, foldDepth: 0.2 },
+    { center: [-0.05, 3.52, -0.22], u: [0.88, -0.02, -0.47], v: [0.06, 0.96, 0.14], halfWidth: 1.0, halfHeight: 0.76, foldDepth: -0.18 },
+    { center: [0.48, 4.02, 0], u: [0.55, 0.08, 0.83], v: [-0.05, 0.96, 0.18], halfWidth: 0.9, halfHeight: 0.82, foldDepth: 0.24 },
+    { center: [-0.5, 4.05, 0.02], u: [0.58, -0.02, -0.81], v: [0.02, 0.95, -0.16], halfWidth: 0.9, halfHeight: 0.82, foldDepth: -0.22 },
+    { center: [0.12, 4.52, 0.28], u: [0.93, 0.03, -0.35], v: [-0.1, 0.9, 0.28], halfWidth: 0.82, halfHeight: 0.67, foldDepth: 0.18 },
+    { center: [-0.12, 4.62, -0.2], u: [0.87, -0.02, 0.49], v: [0.12, 0.9, -0.24], halfWidth: 0.78, halfHeight: 0.68, foldDepth: -0.17 },
+  ];
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const colors: number[] = [];
+  const uvs: number[] = [];
+  const leafMeta: number[] = [];
+  const leafCenters: number[] = [];
+  const leafNormals: number[] = [];
+  const centerY = 4.02;
+  const radiusX = 1.6;
+  const radiusZ = 1.34;
+  const radiusY = 1.22;
+  const surfaceNormal = (point: readonly [number, number, number]): [number, number, number] => normalizeArray3([
+    point[0] / (radiusX * radiusX),
+    (point[1] - centerY) / (radiusY * radiusY) + 0.07,
+    point[2] / (radiusZ * radiusZ),
+  ], [0, 1, 0]);
+
+  specs.forEach((spec, cardIndex) => {
+    const u = normalizeArray3(spec.u);
+    const rawV = normalizeArray3(spec.v, [0, 1, 0]);
+    const dot = rawV[0] * u[0] + rawV[1] * u[1] + rawV[2] * u[2];
+    const v = normalizeArray3([rawV[0] - u[0] * dot, rawV[1] - u[1] * dot, rawV[2] - u[2] * dot], [0, 1, 0]);
+    const foldNormal = normalizeArray3(crossArray3(u, v), [0, 0, 1]);
+    const cornerPoint = (uSign: number, vSign: number): [number, number, number] => [
+      spec.center[0] + u[0] * uSign * spec.halfWidth + v[0] * vSign * spec.halfHeight + foldNormal[0] * uSign * vSign * spec.foldDepth,
+      spec.center[1] + u[1] * uSign * spec.halfWidth + v[1] * vSign * spec.halfHeight + foldNormal[1] * uSign * vSign * spec.foldDepth,
+      spec.center[2] + u[2] * uSign * spec.halfWidth + v[2] * vSign * spec.halfHeight + foldNormal[2] * uSign * vSign * spec.foldDepth,
+    ];
+    const corners = [
+      { point: cornerPoint(-1, -1), u: 0, v: 0 },
+      { point: cornerPoint(1, -1), u: 1, v: 0 },
+      { point: cornerPoint(1, 1), u: 1, v: 1 },
+      { point: cornerPoint(-1, 1), u: 0, v: 1 },
+    ];
+    const order = [0, 1, 2, 0, 2, 3];
+    const radial = Math.min(1, Math.hypot(spec.center[0], spec.center[2]) / radiusX);
+    for (const cornerIndex of order) {
+      const corner = corners[cornerIndex]!;
+      positions.push(...corner.point);
+      normals.push(...surfaceNormal(corner.point));
+      colors.push(1, 1, 1);
+      uvs.push(corner.u, corner.v);
+      leafMeta.push(-0.72 - cardIndex * 0.025, 0.22, radial, 0);
+      leafCenters.push(
+        spec.center[0],
+        spec.center[1],
+        spec.center[2],
+        Math.hypot(spec.halfWidth, spec.halfHeight, spec.foldDepth),
+      );
+      leafNormals.push(...foldNormal);
+    }
+  });
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setAttribute("aLeaf", new THREE.Float32BufferAttribute(leafMeta, 4));
+  geometry.setAttribute("aLeafCenter", new THREE.Float32BufferAttribute(leafCenters, 4));
+  geometry.setAttribute("aLeafNormal", new THREE.Float32BufferAttribute(leafNormals, 3));
+  geometry.computeBoundingBox();
+  const box = geometry.boundingBox!;
+  const horizontalRadius = Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z);
+  if (horizontalRadius > 0.001) {
+    const horizontalScale = FAR_CANOPY_REFERENCE_CROWN_RADIUS_METERS / horizontalRadius;
+    const position = geometry.getAttribute("position") as THREE.BufferAttribute;
+    const leafCenter = geometry.getAttribute("aLeafCenter") as THREE.BufferAttribute;
+    for (let i = 0; i < position.count; i += 1) {
+      position.setX(i, position.getX(i) * horizontalScale);
+      position.setZ(i, position.getZ(i) * horizontalScale);
+      leafCenter.setX(i, leafCenter.getX(i) * horizontalScale);
+      leafCenter.setZ(i, leafCenter.getZ(i) * horizontalScale);
+      leafCenter.setW(i, leafCenter.getW(i) * horizontalScale);
+    }
+    position.needsUpdate = true;
+    leafCenter.needsUpdate = true;
   }
-  positions.needsUpdate = true;
-  geometry.computeVertexNormals();
+  paintCanopyGeometry(geometry);
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
   return geometry;
 }
 
@@ -276,30 +363,6 @@ function buildWoodlandInteriorCanopyGeometry(archetype: CanopyArchetype): THREE.
   });
 }
 
-/** Single broad crown mass for distant trees and the low-quality fallback. It
- * uses the same instance colors as the detailed cards so the LOD handoff
- * preserves the autumn palette and light direction instead of turning into
- * billboard noise. */
-export function buildFarCanopyGeometry(): THREE.BufferGeometry {
-  const primitive = buildFarCanopyPrimitive();
-  const geometry = jitterCanopy(primitive, 17.3, 0.16);
-  geometry.scale(1.66, 0.94, 1.22);
-  geometry.rotateZ(-0.08);
-  geometry.translate(0.04, 4.26, -0.04);
-  geometry.computeBoundingBox();
-  const box = geometry.boundingBox!;
-  const horizontalRadius = Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z);
-  if (horizontalRadius > 0.001) {
-    geometry.scale(
-      FAR_CANOPY_REFERENCE_CROWN_RADIUS_METERS / horizontalRadius,
-      1,
-      FAR_CANOPY_REFERENCE_CROWN_RADIUS_METERS / horizontalRadius,
-    );
-    geometry.computeBoundingBox();
-  }
-  paintCanopyGeometry(geometry);
-  return geometry;
-}
 
 function verticalExtentOf(geometry: THREE.BufferGeometry): { min: number; max: number } {
   geometry.computeBoundingBox();
@@ -343,10 +406,10 @@ function paintWoodGeometry(geometry: THREE.BufferGeometry, maxY: number): THREE.
     const z = positions.getZ(i);
     const heightT = clamp(y / maxY, 0, 1);
     const barkNoise = valueNoise2(x * 8.1 + y * 1.7, z * 8.3 - y * 0.9) - 0.5;
-    const tone = clamp(0.93 + heightT * 0.17 + barkNoise * 0.055, 0.86, 1.12);
-    colors[i * 3] = tone * 1.06;
+    const tone = clamp(1.04 + heightT * 0.18 + barkNoise * 0.075, 0.97, 1.36);
+    colors[i * 3] = tone * 1.08;
     colors[i * 3 + 1] = tone;
-    colors[i * 3 + 2] = tone * 0.91;
+    colors[i * 3 + 2] = tone * 0.9;
   }
   geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   return geometry;
@@ -354,33 +417,128 @@ function paintWoodGeometry(geometry: THREE.BufferGeometry, maxY: number): THREE.
 
 function buildTrunkGeometry(): THREE.BufferGeometry {
   const pieces = [
-    cylinderBetween(0, 0, 0, 0.07, 1.2, -0.045, 0.34, 0.24, 4),
-    cylinderBetween(0.07, 1.2, -0.045, 0, 2.3, 0, 0.24, 0.15, 4),
+    cylinderBetween(0, 0, 0, 0.085, 1.2, -0.055, 0.39, 0.23, 4),
+    cylinderBetween(0.085, 1.2, -0.055, 0, 2.3, 0, 0.23, 0.135, 4),
   ];
   const merged = mergeStaticGeometries(pieces);
   for (const piece of pieces) piece.dispose();
   return paintWoodGeometry(merged, 2.3);
 }
 
-function buildBranchScaffoldGeometry(): THREE.BufferGeometry {
-  // Low-poly open-grown scaffold: four ascending primary limbs reach most of
-  // the way into the crown shell, with a central leader carrying the upper
-  // layer. The exact crown radius still comes from measured evidence; this
-  // canonical scaffold is scaled as a proportion of that radius below rather
-  // than stopping halfway out and leaving outer foliage visually detached.
-  const pieces = [
-    // Three legible primary limbs are enough at walking distance once the
-    // crown is continuous. Removing the two outer diagonal sticks funds most
-    // of the additional close-range leaf lobes while still reducing total
-    // vegetation triangles; keeping the survivors thin prevents bare spokes
-    // from reading through the leaf mass.
-    cylinderBetween(0, 1.9, 0, 1.22, 3.56, -0.48, 0.038, 0.011),
-    cylinderBetween(0, 2.02, 0, -1.22, 3.5, 0.5, 0.038, 0.011),
-    cylinderBetween(0, 2.41, 0, 0.12, 4.35, 0.08, 0.03, 0.01),
+type BranchVec3 = readonly [number, number, number];
+
+function branchSubtract(a: BranchVec3, b: BranchVec3): BranchVec3 {
+  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+}
+
+function branchNormalize(v: BranchVec3, fallback: BranchVec3 = [1, 0, 0]): BranchVec3 {
+  const length = Math.hypot(v[0], v[1], v[2]);
+  if (length < 0.0001) return fallback;
+  return [v[0] / length, v[1] / length, v[2] / length];
+}
+
+function branchCross(a: BranchVec3, b: BranchVec3): BranchVec3 {
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
   ];
-  const merged = mergeStaticGeometries(pieces);
-  for (const piece of pieces) piece.dispose();
-  return paintWoodGeometry(merged, 4.35);
+}
+
+function branchMix(a: BranchVec3, b: BranchVec3, t: number): BranchVec3 {
+  return [
+    a[0] + (b[0] - a[0]) * t,
+    a[1] + (b[1] - a[1]) * t,
+    a[2] + (b[2] - a[2]) * t,
+  ];
+}
+
+function pushTaperedBranchQuad(
+  positions: number[],
+  normals: number[],
+  start: BranchVec3,
+  end: BranchVec3,
+  widthStart: number,
+  widthEnd: number,
+  side: BranchVec3,
+): void {
+  const direction = branchNormalize(branchSubtract(end, start), [0, 1, 0]);
+  const sideLength = Math.hypot(side[0], side[1], side[2]);
+  const flatSide = sideLength < 0.0001 ? [1, 0, 0] as BranchVec3 : branchNormalize(side);
+  const startOffset: BranchVec3 = [flatSide[0] * widthStart * 0.5, flatSide[1] * widthStart * 0.5, flatSide[2] * widthStart * 0.5];
+  const endOffset: BranchVec3 = [flatSide[0] * widthEnd * 0.5, flatSide[1] * widthEnd * 0.5, flatSide[2] * widthEnd * 0.5];
+  const a: BranchVec3 = [start[0] - startOffset[0], start[1] - startOffset[1], start[2] - startOffset[2]];
+  const b: BranchVec3 = [start[0] + startOffset[0], start[1] + startOffset[1], start[2] + startOffset[2]];
+  const c: BranchVec3 = [end[0] + endOffset[0], end[1] + endOffset[1], end[2] + endOffset[2]];
+  const d: BranchVec3 = [end[0] - endOffset[0], end[1] - endOffset[1], end[2] - endOffset[2]];
+  const normal = branchNormalize(branchCross(direction, flatSide), [0, 0, 1]);
+  positions.push(...a, ...b, ...c, ...a, ...c, ...d);
+  for (let i = 0; i < 6; i += 1) normals.push(...normal);
+}
+
+/** Builds an eighteen-triangle hierarchical branch scaffold. Three primary
+ * limbs use crossed tapered quads (twelve triangles) so they remain readable
+ * from walking-scale orbit angles, while three secondary twigs (six triangles)
+ * continue the fork hierarchy into the crown. This is a cost-neutral redesign
+ * of the previous three bare cylindrical spokes: the triangle count is exactly
+ * unchanged, but the silhouette now has trunk-to-limb-to-twig succession rather
+ * than three identical straight sticks. Measured crown scaling is still applied
+ * only at the instance matrix, preserving the evidence-backed dimensions. */
+function buildBranchScaffoldGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const primaries = [
+    {
+      start: [0, 1.88, 0] as BranchVec3,
+      elbow: [0.55, 2.74, -0.28] as BranchVec3,
+      end: [1.24, 3.56, -0.48] as BranchVec3,
+    },
+    {
+      start: [0, 2.02, 0] as BranchVec3,
+      elbow: [-0.5, 2.82, 0.28] as BranchVec3,
+      end: [-1.24, 3.5, 0.5] as BranchVec3,
+    },
+  ];
+  const pushSegment = (start: BranchVec3, end: BranchVec3, rootWidth: number, tipWidth: number, crossed = false): void => {
+    const direction = branchNormalize(branchSubtract(end, start), [0, 1, 0]);
+    let sideA = branchCross([0, 1, 0], direction);
+    if (Math.hypot(sideA[0], sideA[1], sideA[2]) < 0.1) sideA = [1, 0, 0];
+    sideA = branchNormalize(sideA);
+    pushTaperedBranchQuad(positions, normals, start, end, rootWidth, tipWidth, sideA);
+    if (crossed) {
+      const sideB = branchNormalize(branchCross(direction, sideA), sideA);
+      pushTaperedBranchQuad(positions, normals, start, end, rootWidth * 0.86, tipWidth * 0.82, sideB);
+    }
+  };
+  for (const limb of primaries) {
+    pushSegment(limb.start, limb.elbow, 0.082, 0.052, true);
+    pushSegment(limb.elbow, limb.end, 0.05, 0.018);
+  }
+  const secondaries = [
+    {
+      start: branchMix(primaries[0]!.elbow, primaries[0]!.end, 0.52),
+      end: [1.55, 3.94, -0.12] as BranchVec3,
+      side: [0.32, 0.08, 0.94] as BranchVec3,
+    },
+    {
+      start: branchMix(primaries[1]!.elbow, primaries[1]!.end, 0.5),
+      end: [-1.5, 3.88, 0.16] as BranchVec3,
+      side: [0.9, 0.06, -0.42] as BranchVec3,
+    },
+    {
+      start: [0, 2.3, 0] as BranchVec3,
+      end: [0.5, 4.42, -0.38] as BranchVec3,
+      side: [0.76, 0.1, 0.64] as BranchVec3,
+    },
+  ];
+  for (const twig of secondaries) {
+    pushTaperedBranchQuad(positions, normals, twig.start, twig.end, 0.046, 0.01, twig.side);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  geometry.computeBoundingSphere();
+  return paintWoodGeometry(geometry, 4.45);
 }
 
 export const TRUNK_CLOSE_FADE_START_METERS = 1.2;
@@ -409,7 +567,7 @@ function offsetHsl(color: THREE.Color, h: number, s: number, l: number): void {
   color.getHSL(scratchHsl);
   color.setHSL(
     (scratchHsl.h + h + 1) % 1,
-    Math.max(0.12, Math.min(0.72, scratchHsl.s + s)),
+    Math.max(0.12, Math.min(0.76, scratchHsl.s + s)),
     Math.max(0.18, Math.min(0.52, scratchHsl.l + l)),
   );
 }
@@ -431,7 +589,7 @@ export function canopyColor(tree: TreePoint, season: Season, out: THREE.Color, c
     const groveNoise = valueNoise2(tree.position[0] * 0.018 - 2.2, tree.position[1] * 0.018 + 5.4);
     const species = Math.max(
       0,
-      Math.min(1, region * 0.36 + groveNoise * 0.28 + spec.autumnCenter * 0.34 + (a - 0.5) * spec.autumnSpread),
+      Math.min(1, region * 0.25 + groveNoise * 0.2 + spec.autumnCenter * 0.48 + (a - 0.5) * spec.autumnSpread),
     );
     let upper = 1;
     while (upper < AUTUMN_RAMP.length - 1 && species > AUTUMN_RAMP[upper]![0]) upper += 1;
@@ -439,7 +597,7 @@ export function canopyColor(tree: TreePoint, season: Season, out: THREE.Color, c
     const upperStop = AUTUMN_RAMP[upper]!;
     const blend = (species - lowerStop[0]) / Math.max(0.0001, upperStop[0] - lowerStop[0]);
     out.setHex(lowerStop[1]).lerp(scratchAutumnColor.setHex(upperStop[1]), Math.max(0, Math.min(1, blend)));
-    offsetHsl(out, (a - 0.5) * 0.014, 0.035 + (b - 0.5) * 0.1, 0.012 + (c - 0.5) * 0.075 + spec.lightnessBias);
+    offsetHsl(out, spec.autumnHueBias + (a - 0.5) * 0.018, 0.045 + (b - 0.5) * 0.12, 0.02 + (c - 0.5) * 0.105 + spec.lightnessBias);
     return;
   }
   out.setHex(SEASON_TINTS[season]);
@@ -652,7 +810,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
 
     const leafClusterTexture = createLeafClusterTexture();
     const trunkMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
-    const branchMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
+    const branchMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide });
     const canopyMaterial = new THREE.MeshLambertMaterial({
       vertexColors: true,
       map: leafClusterTexture,
@@ -666,13 +824,11 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
       side: THREE.DoubleSide,
     });
     canopyMaterial.alphaToCoverage = true;
-    const farCanopyMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
     applyStylizedLighting(trunkMaterial);
     applyTrunkCloseFadeMaterial(trunkMaterial);
     applyStylizedLighting(branchMaterial);
     applyStylizedLighting(canopyMaterial);
     applyLeafCanopyMaterial(canopyMaterial);
-    applyStylizedLighting(farCanopyMaterial);
     const canopyDepthMaterial = createLeafCanopyDepthMaterial(leafClusterTexture, canopyMaterial.alphaTest);
     const applyLeafShadowConsistency = (mesh: THREE.InstancedMesh): void => {
       mesh.customDepthMaterial = canopyDepthMaterial;
@@ -681,7 +837,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
       };
     };
     configureLeafCanopyQuality("high", QUALITY_PROFILES.high.vegetationNearDistance);
-    disposables.push(trunkMaterial, branchMaterial, canopyMaterial, canopyDepthMaterial, farCanopyMaterial, leafClusterTexture);
+    disposables.push(trunkMaterial, branchMaterial, canopyMaterial, canopyDepthMaterial, leafClusterTexture);
 
     for (const [key, unorderedTrees] of byCell) {
       // Stable priority order: Central Grounds trees first, deterministic
@@ -707,7 +863,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
         rounded: new THREE.InstancedMesh(canopyGeometries.high.rounded, canopyMaterial, Math.max(1, fullCanopyCounts.rounded)),
         upright: new THREE.InstancedMesh(canopyGeometries.high.upright, canopyMaterial, Math.max(1, fullCanopyCounts.upright)),
       };
-      const farCanopies = new THREE.InstancedMesh(farCanopyGeometry, farCanopyMaterial, cellTrees.length);
+      const farCanopies = new THREE.InstancedMesh(farCanopyGeometry, canopyMaterial, cellTrees.length);
       trunks.name = `tree-trunks-${key}`;
       branchScaffolds.name = `tree-branch-scaffolds-${key}`;
       farCanopies.name = `tree-far-canopies-${key}`;
@@ -717,6 +873,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
       branchScaffolds.receiveShadow = true;
       farCanopies.castShadow = true;
       farCanopies.receiveShadow = true;
+      applyLeafShadowConsistency(farCanopies);
       for (const archetype of CANOPY_ARCHETYPE_IDS) {
         canopies[archetype].name = `tree-canopies-${key}-${archetype}`;
         canopies[archetype].castShadow = true;

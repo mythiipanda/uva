@@ -6,6 +6,7 @@ import { createWorldRenderer } from "../src/game/world";
 import { lawnAxis } from "../src/game/world/lawn";
 import {
   buildCanopyGeometry,
+  buildFarCanopyGeometry,
   buildVegetation,
   CANOPY_ARCHETYPE_IDS,
   CANOPY_ARCHETYPES,
@@ -523,6 +524,8 @@ describe("instanced leaf-card vegetation", () => {
     expect(shader.fragmentShader).toContain("vUvaLeafNormal");
     expect(shader.fragmentShader).toContain("uvaLeafTileCount");
     expect(shader.fragmentShader).toContain("uvaDetailCut");
+    expect(shader.fragmentShader).toContain("uvaDetailAlphaWeight = 0.22 + uvaEdgeFeather * 0.68");
+    expect(shader.fragmentShader).toContain("uvaOuterLeaf * 0.42");
     expect(shader.fragmentShader).toContain("uvaCloseAlpha");
     expect(shader.fragmentShader).toContain("uvaEdgeAlpha");
     expect(shader.fragmentShader.indexOf("uvaCloseAlpha")).toBeLessThan(shader.fragmentShader.indexOf("#include <alphatest_fragment>"));
@@ -562,7 +565,7 @@ describe("instanced leaf-card vegetation", () => {
     const far = instancedMeshes(vegetation.group, "tree-far-canopies-");
     expect(detailed.length).toBeGreaterThan(0);
     expect(far.length).toBeGreaterThan(0);
-    expect(far.every((mesh) => mesh.customDepthMaterial === undefined)).toBe(true);
+    expect(far.every((mesh) => mesh.customDepthMaterial === detailed[0]!.customDepthMaterial)).toBe(true);
 
     const depthMaterials = new Set(detailed.map((mesh) => mesh.customDepthMaterial));
     expect(depthMaterials.size).toBe(1);
@@ -733,6 +736,34 @@ describe("instanced leaf-card vegetation", () => {
     }
   });
 
+  it("uses a cost-neutral clustered leaf impostor instead of a faceted far blob", () => {
+    const geometry = buildFarCanopyGeometry();
+    const positions = geometry.getAttribute("position") as THREE.BufferAttribute;
+    const leafMeta = geometry.getAttribute("aLeaf") as THREE.BufferAttribute;
+    expect(geometryTriangles(geometry)).toBe(12);
+    expect((geometry.getAttribute("uv") as THREE.BufferAttribute).count).toBe(positions.count);
+    expect((geometry.getAttribute("aLeafCenter") as THREE.BufferAttribute).count).toBe(positions.count);
+    expect((geometry.getAttribute("aLeafNormal") as THREE.BufferAttribute).count).toBe(positions.count);
+    expect(leafMeta.count).toBe(positions.count);
+    for (let i = 0; i < leafMeta.count; i += 1) {
+      expect(leafMeta.getX(i)).toBeLessThan(-0.5);
+      expect(leafMeta.getW(i)).toBe(0);
+    }
+    geometry.computeBoundingBox();
+    const box = geometry.boundingBox!;
+    const horizontalRadius = Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z);
+    expect(horizontalRadius).toBeCloseTo(1.6, 4);
+    expect(box.max.y - box.min.y).toBeGreaterThan(1.5);
+
+    const vegetation = buildVegetation(treeTestWorld(1));
+    const detailed = instancedMeshes(vegetation.group, "tree-canopies-");
+    const far = instancedMeshes(vegetation.group, "tree-far-canopies-");
+    expect(far[0]!.material).toBe(detailed[0]!.material);
+    expect(far[0]!.customDepthMaterial).toBe(detailed[0]!.customDepthMaterial);
+    vegetation.dispose();
+    geometry.dispose();
+  });
+
   it("keeps the detailed-to-far handoff single-layered and dimensionally coherent", () => {
     const world = treeTestWorld(1);
     const tree = world.points[0]!;
@@ -765,7 +796,7 @@ describe("instanced leaf-card vegetation", () => {
     };
     (material.onBeforeCompile as unknown as (target: typeof shader, renderer: null) => void)(shader, null);
     expect(shader.fragmentShader).toContain("uvaCanopyHueLight");
-    expect(shader.fragmentShader).toContain("mix(uvaStylized, uvaCanopyHueLight, 0.58)");
+    expect(shader.fragmentShader).toContain("mix(uvaStylized, uvaCanopyHueLight, 0.68)");
     expect(shader.fragmentShader).toContain("uvaCanopyUpFill");
     expect(shader.fragmentShader).toContain("uvaCanopySunEdge");
     expect(shader.fragmentShader).toContain("uvaCanopyGrazingEdge");

@@ -141,10 +141,10 @@ export function createLeafClusterTexture(seed = 0x5eed1eaf): THREE.DataTexture {
       const ny = (y - 0.53) / 0.438;
       const radial = Math.hypot(nx, ny);
       const angle = Math.atan2(ny, nx);
-      const boundary = 0.978 + Math.sin(angle * 3.0 + 0.7) * 0.052 + Math.sin(angle * 5.0 - 1.1) * 0.038;
+      const boundary = 0.945 + Math.sin(angle * 3.0 + 0.7) * 0.075 + Math.sin(angle * 5.0 - 1.1) * 0.055;
       const backingCoverage = 1 - smoothstep(boundary - 0.13, boundary, radial);
       const backingNoise = valueNoise2(x * 7.3 + 11.1, y * 7.9 - 4.7);
-      let alpha = Math.max(stemCoverage(x, y) * 0.16, backingCoverage * (0.68 + backingNoise * 0.22));
+      let alpha = Math.max(stemCoverage(x, y) * 0.16, backingCoverage * (0.84 + backingNoise * 0.13));
       let tone = 0.43 + backingNoise * 0.28;
       let vein = 0;
       let bestCoverage = 0;
@@ -168,9 +168,9 @@ export function createLeafClusterTexture(seed = 0x5eed1eaf): THREE.DataTexture {
       // what lets overlapping cards fuse into one measured crown volume while
       // the scalloped rim still reads as low-poly foliage rather than a solid
       // ellipse.
-      alpha *= 1 - gapCoverage * smoothstep(0.32, 0.72, backingCoverage) * 0.5;
+      alpha *= 1 - gapCoverage * smoothstep(0.38, 0.78, backingCoverage) * 0.38;
       const index = (py * size + px) * 4;
-      const luminance = Math.max(0, Math.min(1, 0.62 + tone * 0.42 + vein * 0.12));
+      const luminance = Math.max(0, Math.min(1, 0.74 + tone * 0.25 + vein * 0.07));
       data[index] = Math.round(224 * luminance);
       data[index + 1] = Math.round(232 * luminance);
       data[index + 2] = Math.round(218 * luminance);

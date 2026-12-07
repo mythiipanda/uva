@@ -71,21 +71,21 @@ const LEAF_MAP_FRAGMENT = /* glsl */ `
   // it to repeat the procedural cluster detail at an approximately constant
   // walking-scale leaf size instead of stretching one cluster across a 3–5 m
   // measured-crown card.
-  float uvaLeafTileCount = clamp( floor( vUvaLeafCenter.w * 1.35 + 0.5 ), 1.0, 3.0 );
+  float uvaLeafTileCount = clamp( floor( vUvaLeafCenter.w * 1.6 + 0.5 ), 1.0, 5.0 );
   vec2 uvaLeafDetailUv = fract( vMapUv * uvaLeafTileCount + vec2( abs( vUvaLeaf.x ) * 0.373, abs( vUvaLeaf.x ) * 0.191 ) );
   vec4 uvaDetailLeaf = texture2D( map, uvaLeafDetailUv );
   float uvaCardEdge = max( abs( vMapUv.x - 0.5 ), abs( vMapUv.y - 0.5 ) ) * 2.0;
   float uvaEdgeFeather = smoothstep( 0.48, 0.92, uvaCardEdge );
-  float uvaDetailCut = smoothstep( 0.34, 0.82, uvaDetailLeaf.a );
+  float uvaDetailCut = smoothstep( 0.2, 0.68, uvaDetailLeaf.a );
   // Keep the macro backing continuous in the middle, then let repeated leaf
   // shapes erode only the card rim. This replaces the hard rectangular/elliptic
   // construction-paper edge with scalloped low-poly foliage while preserving
   // the continuous inner mass.
-  float uvaDetailAlphaWeight = 0.48 + uvaEdgeFeather * 0.5;
+  float uvaDetailAlphaWeight = 0.22 + uvaEdgeFeather * 0.68;
   float uvaLeafAlpha = uvaMacroLeaf.a * mix( 1.0, uvaDetailCut, uvaDetailAlphaWeight );
   float uvaMacroLum = max( dot( uvaMacroLeaf.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.04 );
   float uvaDetailLum = dot( uvaDetailLeaf.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
-  vec3 uvaLeafRgb = uvaMacroLeaf.rgb * mix( vec3( 1.0 ), vec3( clamp( uvaDetailLum / uvaMacroLum, 0.58, 1.42 ) ), 0.72 );
+  vec3 uvaLeafRgb = uvaMacroLeaf.rgb * mix( vec3( 1.0 ), vec3( clamp( uvaDetailLum / uvaMacroLum, 0.68, 1.32 ) ), 0.68 );
   diffuseColor *= vec4( uvaLeafRgb, uvaLeafAlpha );
 #endif
 `;
@@ -114,7 +114,7 @@ const LEAF_FRAGMENT_LOD = /* glsl */ `
   if (vUvaLeaf.x >= 0.0 && vUvaLeaf.z > 0.46) {
     float uvaLeafFacing = abs(dot(normalize(vUvaLeafNormal), normalize(vViewPosition)));
     float uvaOuterLeaf = smoothstep(0.46, 0.72, vUvaLeaf.z);
-    float uvaEdgeVisibility = mix(1.0, smoothstep(0.05, 0.18, uvaLeafFacing), uvaOuterLeaf);
+    float uvaEdgeVisibility = mix(1.0, smoothstep(0.025, 0.11, uvaLeafFacing), uvaOuterLeaf * 0.42);
     if (uvaEdgeVisibility < 0.999) {
       float uvaEdgeCard = fract(abs(vUvaLeaf.x) * 13.73 + 0.419);
       float uvaEdgeAlpha = smoothstep(uvaEdgeCard - 0.08, uvaEdgeCard + 0.08, uvaEdgeVisibility);
@@ -154,7 +154,7 @@ float uvaCrownMask = smoothstep(1.65, 2.35, transformed.y) * (1.0 - smoothstep(5
 float uvaOuterMask = smoothstep(0.18, 0.86, uvaCrownRadius);
 float uvaAngle = atan(uvaCrownDir.y, uvaCrownDir.x);
 float uvaScallop = sin(uvaAngle * (3.0 + floor(uvaTreeSeedC * 3.0)) + uvaTreeSeedA * 6.2831853);
-float uvaShape = (uvaTreeSeedB - 0.5) * 0.05 + uvaSide * (0.03 + uvaTreeSeedC * 0.035) + uvaScallop * (0.015 + uvaTreeSeedA * 0.022);
+float uvaShape = (uvaTreeSeedB - 0.5) * 0.065 + uvaSide * (0.038 + uvaTreeSeedC * 0.042) + uvaScallop * (0.022 + uvaTreeSeedA * 0.03);
 transformed.xz *= 1.0 + uvaOuterMask * uvaCrownMask * uvaShape;
 transformed.xz += uvaLeanDir * (uvaTreeSeedC - 0.5) * 0.11 * uvaCrownMask * smoothstep(3.4, 4.6, transformed.y);
 transformed.y += uvaOuterMask * uvaCrownMask * uvaSide * (uvaTreeSeedA - 0.5) * 0.14;
@@ -270,9 +270,9 @@ vec3 uvaCanopyHueLight = uvaCanopyAlbedoHue * uvaCanopyLightLum;
 // Lambert's warm sun and cool sky are still allowed to modulate value, but a
 // substantial hue-preserving component stops shaded summer foliage from
 // collapsing to brown and keeps autumn russet/gold separation legible.
-vec3 uvaCanopyLit = mix(uvaStylized, uvaCanopyHueLight, 0.58);
+vec3 uvaCanopyLit = mix(uvaStylized, uvaCanopyHueLight, 0.68);
 float uvaCanopyUpFill = clamp(normalize(vUvaWorldNormal).y * 0.5 + 0.5, 0.0, 1.0);
-uvaCanopyLit += uvaCanopyAlbedo * (0.032 + uvaCanopyUpFill * 0.032) * (1.0 - uvaNightAmount * 0.55);
+uvaCanopyLit += uvaCanopyAlbedoHue * (0.045 + uvaCanopyUpFill * 0.035) * (1.0 - uvaNightAmount * 0.55);
 // Evidence-constrained evening inference: low sun and the documented warm
 // Lighting-of-the-Lawn installation graze outer leaves rather than lighting
 // the whole crown uniformly. Reuse the shared atmosphere uniforms and keep the
@@ -312,7 +312,7 @@ const LEAF_DEPTH_FRAGMENT_CONSISTENCY = /* glsl */ `
     vec3 uvaLeafViewDirection = normalize(uvaLeafViewPosition - vUvaLeafCenter.xyz);
     float uvaLeafFacing = abs(dot(normalize(vUvaLeafNormal), uvaLeafViewDirection));
     float uvaOuterLeaf = smoothstep(0.46, 0.72, vUvaLeaf.z);
-    float uvaEdgeVisibility = mix(1.0, smoothstep(0.05, 0.18, uvaLeafFacing), uvaOuterLeaf);
+    float uvaEdgeVisibility = mix(1.0, smoothstep(0.025, 0.11, uvaLeafFacing), uvaOuterLeaf * 0.42);
     if (uvaEdgeVisibility < 0.999) {
       float uvaEdgeCard = fract(abs(vUvaLeaf.x) * 13.73 + 0.419);
       float uvaEdgeAlpha = smoothstep(uvaEdgeCard - 0.08, uvaEdgeCard + 0.08, uvaEdgeVisibility);
