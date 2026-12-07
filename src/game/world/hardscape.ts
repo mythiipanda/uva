@@ -119,8 +119,151 @@ export function lineInCentralCornerHardscapeCorridor(line: WorldLine): boolean {
   return CENTRAL_CORNER_ADMITTED_LINE_IDS.has(line.id);
 }
 
+export type OuterRouteCorridorId = "corner-west-main" | "mccormick-alderman-scott" | "emmet-jpj";
+
+export interface OuterRouteHardscapeEvidenceSpec {
+  readonly id: string;
+  readonly corridor: OuterRouteCorridorId;
+  readonly role:
+    | "outer-road"
+    | "outer-sidewalk"
+    | "outer-crossing"
+    | "intersection-fragment"
+    | "parallel-branch"
+    | "overextended-continuation"
+    | "compiled-cross-section-control";
+  readonly admission: "admit" | "reject";
+  readonly reason: string;
+}
+
+/**
+ * Explicit outer-walking-corridor admissions. These are not a network-wide detail
+ * expansion and not a schema-v2 cross-section activation: each id is an existing
+ * runtime OSM way whose centerline, feature, surface tag (when present), and
+ * compiled width are already in world.json. The runtime width is preserved as
+ * compiled evidence/default rather than re-authored here. Surface-tagged concrete
+ * sidewalks receive the existing concrete control-joint construction; unclassified
+ * sidewalks keep the pre-existing sidewalk material fallback and are admitted only
+ * where they are necessary continuity links, not as new material claims.
+ */
+export const OUTER_ROUTE_HARDSCAPE_EVIDENCE: readonly OuterRouteHardscapeEvidenceSpec[] = Object.freeze([
+  // Corner/University to the outer West Main walking threshold.
+  { id: "w396641021", corridor: "corner-west-main", role: "outer-road", admission: "admit", reason: "measured asphalt West Main road way continuing the University Avenue walking corridor beyond the prior threshold; no intersection return is invented at its endpoints" },
+  { id: "w20561450", corridor: "corner-west-main", role: "outer-road", admission: "admit", reason: "measured asphalt West Main road way continuing the same outer corridor" },
+  { id: "w1484755225", corridor: "corner-west-main", role: "outer-road", admission: "admit", reason: "measured asphalt West Main road way; admitted as an OSM way segment with gaps left at intersection contexts" },
+  { id: "w396641020", corridor: "corner-west-main", role: "outer-road", admission: "admit", reason: "measured asphalt West Main road way; admitted as an OSM way segment with gaps left at intersection contexts" },
+  { id: "w1566019110", corridor: "corner-west-main", role: "outer-road", admission: "admit", reason: "measured asphalt West Main road way closing the bounded outer walking-corridor segment" },
+  { id: "w911087681", corridor: "corner-west-main", role: "outer-sidewalk", admission: "admit", reason: "surface-tagged concrete sidewalk directly paralleling West Main; the prior rejection was scoped to the smaller Central Corner threshold, while this corridor explicitly admits the outer continuation without shortening or re-authoring the line" },
+  { id: "w917896138", corridor: "corner-west-main", role: "outer-sidewalk", admission: "admit", reason: "surface-tagged paving-stones sidewalk on the opposite West Main edge, preserving the measured material distinction" },
+  { id: "w931895008", corridor: "corner-west-main", role: "overextended-continuation", admission: "reject", reason: "unclassified OSM sidewalk continuation beyond the measured crossing chain has no surface tag and would extend fallback material well past the bounded West Main walking threshold" },
+  { id: "w931895009", corridor: "corner-west-main", role: "outer-crossing", admission: "admit", reason: "surface-tagged asphalt OSM crossing way connecting the outer West Main sidewalk evidence" },
+  { id: "w934338500", corridor: "corner-west-main", role: "outer-crossing", admission: "admit", reason: "surface-tagged asphalt OSM crossing way at the University/West Main transition; striping follows only this existing centerline" },
+  { id: "w934338502", corridor: "corner-west-main", role: "outer-crossing", admission: "admit", reason: "surface-tagged asphalt OSM crossing way at the University/West Main transition; striping follows only this existing centerline" },
+  { id: "w1420051890", corridor: "corner-west-main", role: "intersection-fragment", admission: "reject", reason: "5 m University/West Main road fragment inside an unmeasured intersection context; admitting it as detailed gutter construction would create patchwork rather than route continuity" },
+  { id: "w934338499", corridor: "corner-west-main", role: "intersection-fragment", admission: "reject", reason: "2.968 m sidewalk fragment without measured corner-radius or intersection-return evidence" },
+  { id: "w911087680", corridor: "corner-west-main", role: "parallel-branch", admission: "reject", reason: "long sidewalk way branches around the block and away from the bounded outer West Main spine; whole-line admission would overextend detail" },
+  { id: "w934822610", corridor: "corner-west-main", role: "parallel-branch", admission: "reject", reason: "sidewalk way branches north into the block rather than continuing the bounded West Main walking spine" },
+
+  // Central/west toward Alderman Road, Scott Stadium, and the athletics precinct.
+  { id: "w611883428", corridor: "mccormick-alderman-scott", role: "outer-sidewalk", admission: "admit", reason: "surface-tagged concrete sidewalk continuously paralleling the outer McCormick approach toward Alderman" },
+  { id: "w953162577", corridor: "mccormick-alderman-scott", role: "outer-sidewalk", admission: "admit", reason: "surface-tagged concrete sidewalk continuing the McCormick walking spine into the Alderman edge" },
+  { id: "w929314304", corridor: "mccormick-alderman-scott", role: "outer-sidewalk", admission: "admit", reason: "surface-tagged concrete sidewalk connector at the measured Alderman crossing node" },
+  { id: "w929314302", corridor: "mccormick-alderman-scott", role: "outer-crossing", admission: "admit", reason: "surface-tagged asphalt OSM crossing way across the Alderman/McCormick walking desire line" },
+  { id: "w929314300", corridor: "mccormick-alderman-scott", role: "outer-sidewalk", admission: "admit", reason: "surface-tagged concrete sidewalk segment tying the measured crossing to the west-side Alderman walk" },
+  { id: "w1481238874", corridor: "mccormick-alderman-scott", role: "parallel-branch", admission: "reject", reason: "surface-tagged asphalt crossing is real OSM evidence, but it duplicates the nearby admitted Alderman crossing and leads only to a short secondary spur" },
+  { id: "w929314305", corridor: "mccormick-alderman-scott", role: "parallel-branch", admission: "reject", reason: "short concrete sidewalk spur is real OSM evidence but duplicates the continuous Alderman walking spine beyond the admitted crossing" },
+  { id: "w929314306", corridor: "mccormick-alderman-scott", role: "outer-sidewalk", admission: "admit", reason: "surface-tagged concrete sidewalk forming the continuous Alderman walking spine" },
+  { id: "w935852719", corridor: "mccormick-alderman-scott", role: "outer-crossing", admission: "admit", reason: "surface-tagged asphalt OSM crossing way at the athletics-edge sidewalk transition; no crossing geometry is extended beyond the source way" },
+  { id: "w935636012", corridor: "mccormick-alderman-scott", role: "parallel-branch", admission: "reject", reason: "surface-tagged concrete sidewalk is real OSM evidence, but it is a lateral northern athletics branch rather than the continuous central-to-Scott walking spine" },
+  { id: "w935852720", corridor: "mccormick-alderman-scott", role: "outer-sidewalk", admission: "admit", reason: "surface-tagged concrete sidewalk continuing down the Alderman/Scott athletics edge" },
+  { id: "w883599218", corridor: "mccormick-alderman-scott", role: "outer-road", admission: "admit", reason: "measured asphalt Alderman Road way beside the admitted walking corridor" },
+  { id: "w929314303", corridor: "mccormick-alderman-scott", role: "outer-road", admission: "admit", reason: "measured asphalt Alderman Road way continuing toward the athletics edge" },
+  { id: "w883599220", corridor: "mccormick-alderman-scott", role: "overextended-continuation", admission: "reject", reason: "measured asphalt Alderman Road way continues far beyond the bounded Scott walking evidence; whole-line admission would overextend curb/gutter construction, and this lane does not invent a chainage clip" },
+  { id: "w341713427", corridor: "mccormick-alderman-scott", role: "compiled-cross-section-control", admission: "reject", reason: "compiled schema-v2 cross-section assembly remains insufficient without fresh intersection, vertical, and context evidence; this lane does not runtime-activate it or substitute its measured cross-section" },
+  { id: "w339417463", corridor: "mccormick-alderman-scott", role: "parallel-branch", admission: "reject", reason: "parallel concrete footway branches west away from the chosen continuous McCormick/Alderman walking spine" },
+  { id: "w935852723", corridor: "mccormick-alderman-scott", role: "parallel-branch", admission: "reject", reason: "short parallel concrete sidewalk duplicates the admitted Alderman/Scott edge and would add overlapping detail rather than new route continuity" },
+
+  // Central/Emmet toward the JPJ arena approach.
+  { id: "w889297490", corridor: "emmet-jpj", role: "outer-sidewalk", admission: "admit", reason: "surface-tagged concrete sidewalk carrying the central Grounds walking spine into the outer Emmet corridor" },
+  { id: "w933918203", corridor: "emmet-jpj", role: "outer-sidewalk", admission: "admit", reason: "surface-tagged concrete sidewalk forming the long Emmet walking corridor toward the Massie/JPJ turnoff" },
+  { id: "w735047216", corridor: "emmet-jpj", role: "parallel-branch", admission: "reject", reason: "surface-tagged concrete sidewalk is real OSM evidence, but it parallels the admitted Emmet spine and is redundant for the bounded JPJ walking connection" },
+  { id: "w930404486", corridor: "emmet-jpj", role: "outer-crossing", admission: "admit", reason: "surface-tagged asphalt OSM crossing way in the evidenced Emmet/Massie crossing chain" },
+  { id: "w1258392374", corridor: "emmet-jpj", role: "outer-crossing", admission: "admit", reason: "OSM crossing way in the same evidenced chain; surface remains the existing crossing fallback because no surface tag is present" },
+  { id: "w1333094121", corridor: "emmet-jpj", role: "outer-crossing", admission: "admit", reason: "surface-tagged asphalt OSM crossing way completing the evidenced connection toward the JPJ diagonal sidewalk" },
+  { id: "w1333094122", corridor: "emmet-jpj", role: "outer-crossing", admission: "admit", reason: "surface-tagged asphalt OSM crossing way completing the evidenced connection toward the JPJ diagonal sidewalk" },
+  { id: "w1333094123", corridor: "emmet-jpj", role: "parallel-branch", admission: "reject", reason: "surface-tagged concrete connector is real OSM evidence, but it parallels the admitted diagonal JPJ sidewalk from the same crossing cluster" },
+  { id: "w335685408", corridor: "emmet-jpj", role: "outer-sidewalk", admission: "admit", reason: "unclassified OSM sidewalk way forming the long diagonal toward JPJ; admitted for measured centerline continuity while keeping the existing sidewalk material fallback" },
+  { id: "w930404516", corridor: "emmet-jpj", role: "intersection-fragment", admission: "reject", reason: "2.4 m sidewalk fragment at the end of the diagonal corridor; too short and intersection-bound to admit without fresh context evidence" },
+  { id: "w930404517", corridor: "emmet-jpj", role: "intersection-fragment", admission: "reject", reason: "1.9 m sidewalk fragment at the end of the diagonal corridor; too short and intersection-bound to admit without fresh context evidence" },
+  { id: "w673015932", corridor: "emmet-jpj", role: "parallel-branch", admission: "reject", reason: "west-side arena sidewalk is real OSM evidence but is discontinuous from the admitted diagonal without unmeasured intersection fragments, so it remains outside this bounded expansion" },
+]);
+
+const OUTER_ROUTE_ADMITTED_LINE_IDS = new Set(
+  OUTER_ROUTE_HARDSCAPE_EVIDENCE.filter((spec) => spec.admission === "admit").map((spec) => spec.id),
+);
+
+export function lineInOuterRouteHardscapeCorridor(line: WorldLine): boolean {
+  return OUTER_ROUTE_ADMITTED_LINE_IDS.has(line.id);
+}
+
 export function lineInCampusRouteContinuityCorridor(line: WorldLine): boolean {
-  return lineInCampusRouteContinuityBounds(line) || lineInCentralCornerHardscapeCorridor(line);
+  return lineInCampusRouteContinuityBounds(line) || lineInCentralCornerHardscapeCorridor(line) || lineInOuterRouteHardscapeCorridor(line);
+}
+
+function polylineLengthMeters(points: readonly Vec2[]): number {
+  let length = 0;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    length += Math.hypot(points[index + 1]![0] - points[index]![0], points[index + 1]![1] - points[index]![1]);
+  }
+  return length;
+}
+
+export function describeOuterRouteHardscapeAdmission(lines: readonly WorldLine[]): Record<string, unknown> {
+  const byId = new Map(lines.map((line) => [line.id, line]));
+  const decisions = OUTER_ROUTE_HARDSCAPE_EVIDENCE.map((spec) => {
+    const line = byId.get(spec.id);
+    return {
+      id: spec.id,
+      corridor: spec.corridor,
+      role: spec.role,
+      admission: line && spec.admission === "admit" ? "admit" : "reject",
+      requestedAdmission: spec.admission,
+      present: line !== undefined,
+      kind: line?.kind ?? null,
+      feature: line?.circulation?.feature ?? null,
+      surface: line?.circulation?.surface ?? null,
+      widthMeters: line?.width ?? null,
+      widthEvidence: line?.circulation?.explicitWidth === true ? "osm-width-tag" : "compiled-runtime-width-or-feature-default-not-reauthored",
+      lengthMeters: line ? Number(polylineLengthMeters(line.points).toFixed(3)) : null,
+      reason: line ? spec.reason : `${spec.reason}; source line is absent from the runtime world snapshot`,
+    };
+  });
+  const corridors = (["corner-west-main", "mccormick-alderman-scott", "emmet-jpj"] as const).map((corridor) => ({
+    id: corridor,
+    admittedLineIds: decisions.filter((decision) => decision.corridor === corridor && decision.admission === "admit").map((decision) => decision.id).sort(),
+    rejectedLineIds: decisions.filter((decision) => decision.corridor === corridor && decision.admission === "reject").map((decision) => decision.id).sort(),
+  }));
+  return {
+    schemaVersion: 1,
+    strategy: "explicit-outer-walking-corridor-osm-line-evidence-v1",
+    corridors,
+    admittedLineIds: decisions.filter((decision) => decision.admission === "admit").map((decision) => decision.id).sort(),
+    rejected: decisions.filter((decision) => decision.admission === "reject").map(({ id, corridor, role, requestedAdmission, present, reason }) => ({ id, corridor, role, requestedAdmission, present, reason })),
+    decisions,
+    evidencePolicy: {
+      centerlineAndFeature: "existing runtime OSM ways only; no interpolated intersection, corner-radius, or continuation geometry is added",
+      width: "compiled runtime widths are preserved; absent OSM width tags are reported as feature defaults rather than claimed as measured widths",
+      material: "surface-tagged ways keep their compiled surface; untagged sidewalks/crossings keep pre-existing runtime fallbacks and are not represented as new material measurements",
+      crossings: "only existing OSM crossing centerlines receive crossing plates/striping",
+      vertical: "no new vertical profiles are invented; measured steps and the existing curb/gutter template remain the only vertical construction mechanisms",
+      crossSections: "schema-v2 runtime activation is unchanged; w341713427 remains inactive compiled evidence only",
+    },
+    expansionControl: {
+      areaAdmission: "unchanged: no outer plaza/area detail expansion",
+      networkAdmission: "closed explicit line-id set; no blanket outer-network activation",
+      intersectionPolicy: "no invented corner radii, curb ramps, lane markings, road narrowing, or intersection geometry",
+    },
+  };
 }
 
 export function describeCentralCornerHardscapeAdmission(lines: readonly WorldLine[]): Record<string, unknown> {

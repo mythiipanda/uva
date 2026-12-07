@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   CENTRAL_CORNER_HARDSCAPE_EVIDENCE,
+  OUTER_ROUTE_HARDSCAPE_EVIDENCE,
   describeCentralCornerHardscapeAdmission,
   lineInCampusRouteContinuityBounds,
   lineInCampusRouteContinuityCorridor,
@@ -31,9 +32,10 @@ describe("central Corner hardscape corridor admission", () => {
   });
 
   it("keeps out-of-bounds expansion closed to the explicit deterministic evidence set", () => {
-    const explicit = new Set(
-      CENTRAL_CORNER_HARDSCAPE_EVIDENCE.filter((spec) => spec.admission === "admit").map((spec) => spec.id),
-    );
+    const explicit = new Set([
+      ...CENTRAL_CORNER_HARDSCAPE_EVIDENCE.filter((spec) => spec.admission === "admit").map((spec) => spec.id),
+      ...OUTER_ROUTE_HARDSCAPE_EVIDENCE.filter((spec) => spec.admission === "admit").map((spec) => spec.id),
+    ]);
     const outOfBoundsAdmissions = world.lines.filter((line) => lineInCampusRouteContinuityCorridor(line) && !lineInCampusRouteContinuityBounds(line));
     expect(outOfBoundsAdmissions.length).toBeGreaterThan(0);
     for (const line of outOfBoundsAdmissions) {
