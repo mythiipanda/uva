@@ -42,13 +42,15 @@ const OUTER_U = 84;
 const OUTER_V = 114;
 const ARC_START = (142 * Math.PI) / 180;
 const ARC_END = ((360 + 38) * Math.PI) / 180;
-const ARC_SEGMENTS = 64;
+const ARC_SEGMENTS = 44;
 const SEAT_ROWS = 24;
 // Scott Stadium's documented 1974 aluminum seating reads as cool horizontal
 // metal rows when empty. Aisle/concrete movement joints are deliberately subtle:
 // coloring whole ellipse sectors navy made them read as monumental black fins.
 const SEAT_LIGHT = 0xb4bac0;
-const SEAT_MID = 0xa4acb3;
+// Very close tonal alternate for fine row rhythm; near-valued so rows never
+// read as stripes. Inferred low-poly simplification of weathered aluminum.
+const SEAT_ROW_ALT = 0xacb2b9;
 const SEAT_DARK = 0x757e87;
 const STEEL = 0x646b73;
 const SCREEN_BLACK = 0x070a0f;
@@ -142,9 +144,19 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
+// Aerial/ground photo evidence: the horseshoe seating tiers step down toward
+// the open north end rather than ending at full height, so the rim height
+// tapers near the two arc ends. The taper width/end height are inferred from
+// photo massing, not a surveyed section.
+const RIM_TAPER_RADIANS = (34 * Math.PI) / 180;
+const RIM_END_HEIGHT = 7.4;
+
 function rimHeight(theta: number): number {
   const southLift = Math.max(0, -Math.sin(theta));
-  return 16.7 + southLift * 5.4;
+  const full = 16.7 + southLift * 5.4;
+  const endDistance = Math.min(angularDistance(theta, ARC_START), angularDistance(theta, ARC_END));
+  const taper = Math.min(1, endDistance / RIM_TAPER_RADIANS);
+  return lerp(RIM_END_HEIGHT, full, taper * taper * (3 - 2 * taper));
 }
 
 function seatY(theta: number, t: number): number {
@@ -275,26 +287,9 @@ function addHillAndBrickyard(solid: GeometrySink): void {
     );
   }
 
-  for (const side of [-1, 1]) {
-    for (let i = 0; i < 6; i += 1) {
-      const t0 = i / 6;
-      const t1 = (i + 1) / 6;
-      const v0 = lerp(55, 96, t0);
-      const v1 = lerp(55, 96, t1);
-      const u0 = side * lerp(26, 34, t0);
-      const u1 = side * lerp(26, 34, t1);
-      const y0 = lerp(0.5, 6.05, t0);
-      const y1 = lerp(0.5, 6.05, t1);
-      pushSlopedQuad(
-        solid,
-        planVec3(FRAME, u0 - side * 1.5, v0, y0 + 0.05),
-        planVec3(FRAME, u0 + side * 1.5, v0, y0 + 0.05),
-        planVec3(FRAME, u1 + side * 1.5, v1, y1 + 0.05),
-        planVec3(FRAME, u1 - side * 1.5, v1, y1 + 0.05),
-        STONE,
-      );
-    }
-  }
+  // The former sloped stone flank strips beside the hill projected past the
+  // hill edges and floated in open air, reading as disconnected triangular
+  // debris shards in the arrival view; they are removed rather than retrimmed.
 
   pushPlanBox(solid, FRAME, 0, 105, 82, 18, 5.92, 6.18, BRICKYARD_PAVER);
   pushPlanBox(solid, FRAME, 0, 105, 84, 19, 5.82, 5.94, PLAZA);
@@ -319,15 +314,15 @@ function hillRailSpans(): Array<readonly [number, number]> {
 }
 
 function addHillAccessRails(solid: GeometrySink): void {
+  // Cost-by-redesign: continuous low brick wall segments with pale caps
+  // between the gate openings replace scattered thin rail posts/beams, which
+  // read as disconnected debris at walking scale. The wall/cap language keeps
+  // the documented five north access openings with far fewer pieces.
   for (const [u0, u1] of hillRailSpans()) {
-    pushBeam(FRAME, solid, u0, HILL_ACCESS.railV, HILL_ACCESS.railTopY, u1, HILL_ACCESS.railV, HILL_ACCESS.railTopY, 0.11, TRIM_WHITE);
-    pushBeam(FRAME, solid, u0, HILL_ACCESS.railV, HILL_ACCESS.railMidY, u1, HILL_ACCESS.railV, HILL_ACCESS.railMidY, 0.085, TRIM_WHITE);
+    const centerU = (u0 + u1) / 2;
     const length = u1 - u0;
-    const interiorPosts = Math.max(1, Math.ceil(length / 4));
-    for (let i = 1; i <= interiorPosts; i += 1) {
-      const u = u0 + (length * i) / (interiorPosts + 1);
-      pushPlanBox(solid, FRAME, u, HILL_ACCESS.railV, 0.13, 0.13, HILL_ACCESS.baseY, HILL_ACCESS.railTopY, TRIM_WHITE);
-    }
+    pushPlanBox(solid, FRAME, centerU, HILL_ACCESS.railV, length, 0.5, HILL_ACCESS.baseY, 6.92, BRICK);
+    pushPlanBox(solid, FRAME, centerU, HILL_ACCESS.railV, length + 0.08, 0.62, 6.92, HILL_ACCESS.railTopY, TRIM_WHITE);
   }
 
   const pierUs = [
@@ -344,15 +339,34 @@ function addHillAccessRails(solid: GeometrySink): void {
   }
 }
 
+// The bowl is built as a true stair-step terrace: every row is a horizontal
+// aluminum tread plus a short vertical riser facing the field. This is the
+// mechanism that makes real stadium seating read as horizontal row rhythm at
+// walking scale; the previous continuous sloped strips compressed into
+// monolithic striped walls from the field. Exact tread depth/riser height are
+// inferred from the measured bowl envelope, not a surveyed section.
+const CONCOURSE_ROW = 13;
+
 function addSeatingBowl(solid: GeometrySink): void {
   for (let row = 0; row < SEAT_ROWS; row += 1) {
     const t0 = row / SEAT_ROWS;
     const t1 = (row + 1) / SEAT_ROWS;
-    const seatHex = row === 14 ? CONCRETE : row % 2 === 0 ? SEAT_LIGHT : SEAT_MID;
     const innerU = lerp(INNER_U, OUTER_U, t0);
     const innerV = lerp(INNER_V, OUTER_V, t0);
     const outerU = lerp(INNER_U, OUTER_U, t1);
     const outerV = lerp(INNER_V, OUTER_V, t1);
+    const isConcourse = row === CONCOURSE_ROW;
+    // Subtle alternating row tones preserve fine horizontal rhythm while each
+    // row reads as one continuous metal surface; the geometric step edges
+    // carry most of the row articulation.
+    const rowHex = row % 2 === 0 ? SEAT_LIGHT : SEAT_ROW_ALT;
+    const treadHex = isConcourse ? CONCRETE : rowHex;
+    const riserHex = isConcourse ? TRIM_WHITE : rowHex;
+    const inLowerBowl = row / SEAT_ROWS < 0.375;
+    const aisleColor = (hex: number) => (theta: number) =>
+      inLowerBowl && isVomitoryTheta(theta) ? AISLE_CONCRETE : hex;
+
+    // Horizontal tread at the row's walking height, spanning the row depth.
     pushEllipseBand(
       solid,
       FRAME,
@@ -365,20 +379,39 @@ function addSeatingBowl(solid: GeometrySink): void {
       ARC_START,
       ARC_END,
       ARC_SEGMENTS,
-      // Cost-by-redesign: each row is a continuous sloped aluminum strip rather
-      // than a nearly vertical riser wall. At field scale this preserves the
-      // measured bowl slope and horizontal seating rhythm without turning the
-      // east/west flanks into monolithic striped walls. Lower-bowl circulation
-      // strips use close-valued concrete rather than dark omitted sectors.
       (theta) => seatY(theta, t0),
-      (theta) => seatY(theta, t1),
-      seatHex,
-      row / SEAT_ROWS < 0.375
-        ? (theta) => (isVomitoryTheta(theta) ? AISLE_CONCRETE : seatHex)
-        : undefined,
+      (theta) => seatY(theta, t0),
+      treadHex,
+      aisleColor(treadHex),
+    );
+    // Steep lean-back riser at the back of the tread rising to the next row,
+    // built as a thin band so it is lit as a sky-facing metal surface. This
+    // is the aluminum-bleacher mechanism: the 1974 documented seating is
+    // contoured metal plank rows whose visible faces catch sky light, so the
+    // bowl reads as continuous silver rows rather than alternating dark
+    // vertical riser stripes. The concourse-row riser grows into the
+    // documented 1980 upper-deck fascia wall.
+    const riserLift = isConcourse ? 1.05 : 0;
+    pushEllipseBand(
+      solid,
+      FRAME,
+      0,
+      CENTER_V,
+      outerU - 0.34,
+      outerV - 0.34,
+      outerU,
+      outerV,
+      ARC_START,
+      ARC_END,
+      ARC_SEGMENTS,
+      (theta) => seatY(theta, t0),
+      (theta) => seatY(theta, t1) + riserLift,
+      riserHex,
+      aisleColor(riserHex),
     );
   }
 
+  // Sideline wall at the front of the first row.
   pushEllipseWall(
     solid,
     FRAME,
@@ -395,54 +428,22 @@ function addSeatingBowl(solid: GeometrySink): void {
     false,
   );
 
-  const vomitoryT = 0.375;
-  const vomitoryU = lerp(INNER_U, OUTER_U, vomitoryT);
-  const vomitoryV = lerp(INNER_V, OUTER_V, vomitoryT);
-  for (const degrees of VOMITORY_DEGREES) {
-    const theta = (degrees * Math.PI) / 180;
-    const headY = seatY(theta, vomitoryT) + 0.32;
-    pushRadialBox(solid, FRAME, 0, CENTER_V, vomitoryU, vomitoryV, theta, -0.18, 4.9, 0.48, Math.max(0.28, headY - 1.65), headY, VOMITORY_DARK);
-    pushRadialBox(solid, FRAME, 0, CENTER_V, vomitoryU, vomitoryV, theta, -0.22, 5.35, 0.62, headY, headY + 0.48, CONCRETE);
-  }
-
+  // Flat circulation ring behind the top row.
   pushEllipseBand(
     solid,
     FRAME,
     0,
     CENTER_V,
-    OUTER_U - 6.5,
-    OUTER_V - 6.5,
+    OUTER_U - 1.2,
+    OUTER_V - 1.2,
     OUTER_U + 0.4,
     OUTER_V + 0.4,
     ARC_START,
     ARC_END,
     ARC_SEGMENTS,
-    (theta) => rimHeight(theta) + 0.06,
-    (theta) => rimHeight(theta) + 0.18,
+    (theta) => rimHeight(theta) + 0.02,
+    (theta) => rimHeight(theta) + 0.02,
     CONCRETE,
-  );
-
-  // The official stadium history documents upper decks added in 1980. This
-  // restrained horizontal concourse/fascia break keeps the empty low-poly bowl
-  // from reading as one monolithic sloped wall while preserving the measured
-  // horseshoe envelope; exact concourse width/elevation are inferred.
-  const concourseT = 0.58;
-  const concourseU = lerp(INNER_U, OUTER_U, concourseT);
-  const concourseV = lerp(INNER_V, OUTER_V, concourseT);
-  pushEllipseWall(
-    solid,
-    FRAME,
-    0,
-    CENTER_V,
-    concourseU + 1.1,
-    concourseV + 1.1,
-    ARC_START,
-    ARC_END,
-    ARC_SEGMENTS,
-    (theta) => seatY(theta, concourseT) - 0.46,
-    (theta) => seatY(theta, concourseT) + 0.2,
-    TRIM_WHITE,
-    false,
   );
 }
 
@@ -534,29 +535,47 @@ function addOuterArchitecture(
     ARC_END,
     ARC_SEGMENTS,
     () => 4.3,
-    () => 9.2,
+    // The facade steps down with the tapered rim toward the open north end
+    // instead of standing taller than the seating behind it.
+    (theta) => Math.min(9.2, rimHeight(theta) - 0.4),
     EXTERIOR_CONCRETE,
     true,
-    (theta) => (Math.floor(((theta - ARC_START) / (ARC_END - ARC_START)) * 24) % 6 === 0 ? CONCRETE_PANEL_SHADOW : EXTERIOR_CONCRETE),
   );
-  // Aerial evidence shows the upper bowl/fascia reading as pale horizontal
-  // concrete/aluminum rather than a dark monolithic wall. The exact tier height
-  // is an inferred simplification of the documented upper-deck additions.
-  pushEllipseWall(
-    solid,
-    FRAME,
-    0,
-    CENTER_V,
-    OUTER_U,
-    OUTER_V,
-    ARC_START,
-    ARC_END,
-    ARC_SEGMENTS,
-    () => 9.2,
-    (theta) => rimHeight(theta) - 0.15,
-    EXTERIOR_UPPER_CONCRETE,
-    true,
-  );
+  // Mechanism redesign: the previous vertical wall from the facade top to the
+  // rim made the bowl read as a huge monolithic striped wall. The real
+  // structure is the sloped back of the seating tiers themselves, so the upper
+  // exterior is now a terraced shell paralleling the seating slope just
+  // outside it, with alternating pale bands giving horizontal tier rhythm.
+  // Band count/tones are inferred simplifications, not a surveyed section.
+  // The shell must sit below the seating surface inside the structure mass
+  // while still forming the visible sloped back of the bowl from outside. A
+  // shallow seating slope means small radial+vertical offsets leave the shell
+  // hovering less than half a meter above the treads, where it z-fights with
+  // the seating at glancing angles; the offset below puts it about a meter
+  // under the surface perpendicular to the slope.
+  const SHELL_SECTIONS = 8;
+  const SHELL_T_START = 0.34;
+  const SHELL_RADIAL_OFFSET = 2.2;
+  for (let section = 0; section < SHELL_SECTIONS; section += 1) {
+    const st0 = SHELL_T_START + ((1 - SHELL_T_START) * section) / SHELL_SECTIONS;
+    const st1 = SHELL_T_START + ((1 - SHELL_T_START) * (section + 1)) / SHELL_SECTIONS;
+    pushEllipseBand(
+      solid,
+      FRAME,
+      0,
+      CENTER_V,
+      lerp(INNER_U, OUTER_U, st0) + SHELL_RADIAL_OFFSET,
+      lerp(INNER_V, OUTER_V, st0) + SHELL_RADIAL_OFFSET,
+      lerp(INNER_U, OUTER_U, st1) + SHELL_RADIAL_OFFSET,
+      lerp(INNER_V, OUTER_V, st1) + SHELL_RADIAL_OFFSET,
+      ARC_START,
+      ARC_END,
+      ARC_SEGMENTS,
+      (theta) => seatY(theta, st0) - 0.35,
+      (theta) => seatY(theta, st1) - 0.35,
+      section % 2 === 0 ? EXTERIOR_UPPER_CONCRETE : CONCRETE_PANEL_SHADOW,
+    );
+  }
 
   pushEllipseWall(
     solid,
@@ -617,11 +636,14 @@ function addOuterArchitecture(
   for (const degrees of GATE_DEGREES) addGate(solid, glazing, localHeightAt, degrees);
   addExteriorConcourseReadability(solid);
 
+  // End-cap masses close the horseshoe ends. Their height follows the tapered
+  // rim instead of standing as full-height monolithic towers.
   for (const degrees of [142, 398]) {
     const theta = (degrees * Math.PI) / 180;
-    pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U - 1.5, OUTER_V - 1.5, theta, 0.9, 8.2, 7.2, -0.4, 17.8, BRICK);
-    pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U - 1.5, OUTER_V - 1.5, theta, 0.9, 8.8, 7.8, 17.8, 18.45, TRIM_WHITE);
-    pushRadialBox(glazing, FRAME, 0, CENTER_V, OUTER_U - 1.5, OUTER_V - 1.5, theta, 4.55, 2.4, 0.2, 4.8, 11.2, GLASS);
+    const capTop = rimHeight(theta) + 0.62;
+    pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U - 1.5, OUTER_V - 1.5, theta, 0.9, 8.2, 7.2, -0.4, capTop, BRICK);
+    pushRadialBox(solid, FRAME, 0, CENTER_V, OUTER_U - 1.5, OUTER_V - 1.5, theta, 0.9, 8.8, 7.8, capTop, capTop + 0.55, TRIM_WHITE);
+    pushRadialBox(glazing, FRAME, 0, CENTER_V, OUTER_U - 1.5, OUTER_V - 1.5, theta, 4.55, 2.4, 0.2, 4.8, Math.max(5.4, capTop - 1.2), GLASS);
   }
 }
 
@@ -699,18 +721,12 @@ function addVideoBoardSupportFrame(solid: GeometrySink): void {
     for (const v of [101.55, 104.05]) {
       pushBeamBetween(solid, planVec3(FRAME, baseU, v, 6.28), planVec3(FRAME, topU, v, 12.95), 0.76, CONCRETE);
     }
+    // The thin diagonal cross-bracing lattice was dropped: at walking scale it
+    // read as scattered debris-like members rather than structure. The two
+    // inclined concrete columns and horizontal ties carry the visual support.
     for (const t of [0.22, 0.55, 0.88]) {
       const point = pointAt(t);
-      pushBeamBetween(solid, planVec3(FRAME, point.u, 101.55, point.y), planVec3(FRAME, point.u, 104.05, point.y), 0.24, STEEL);
-    }
-    for (const [t0, t1] of [
-      [0.12, 0.48],
-      [0.48, 0.84],
-    ] as const) {
-      const a = pointAt(t0);
-      const b = pointAt(t1);
-      pushBeamBetween(solid, planVec3(FRAME, a.u, 101.55, a.y), planVec3(FRAME, b.u, 104.05, b.y), 0.18, STEEL);
-      pushBeamBetween(solid, planVec3(FRAME, a.u, 104.05, a.y), planVec3(FRAME, b.u, 101.55, b.y), 0.18, STEEL);
+      pushBeamBetween(solid, planVec3(FRAME, point.u, 101.55, point.y), planVec3(FRAME, point.u, 104.05, point.y), 0.34, STEEL);
     }
   }
 
@@ -794,15 +810,14 @@ function addVideoBoardCrownTruss(solid: GeometrySink): void {
     for (const v of [v0, v1]) pushBeam(FRAME, solid, u0, v, y, u1, v, y, 0.22, LAMP_DARK);
     for (const u of [u0, u1]) pushBeam(FRAME, solid, u, v0, y, u, v1, y, 0.22, LAMP_DARK);
   }
-  for (const v of [v0, v1]) {
-    pushBeam(FRAME, solid, u0, v, y0, u1, v, y1, 0.16, LAMP_DARK);
-    pushBeam(FRAME, solid, u0, v, y1, u1, v, y0, 0.16, LAMP_DARK);
-  }
+  // The open maintenance truss is reduced to its perimeter rails: the dense
+  // thin-member lattice read as fragmented noise against the sky at walking
+  // scale. Overall truss extents are unchanged.
   for (const v of [101.55, 104.05]) {
-    pushBeam(FRAME, solid, -19.2, v, 26.66, 19.2, v, 26.66, 0.09, STEEL);
-    pushBeam(FRAME, solid, -19.2, v, 27.18, 19.2, v, 27.18, 0.09, STEEL);
-    for (const u of [-18, -9, 0, 9, 18]) {
-      pushBeam(FRAME, solid, u, v, 26.45, u, v, 27.18, 0.075, STEEL);
+    pushBeam(FRAME, solid, -19.2, v, 26.66, 19.2, v, 26.66, 0.12, STEEL);
+    pushBeam(FRAME, solid, -19.2, v, 27.18, 19.2, v, 27.18, 0.12, STEEL);
+    for (const u of [-18, 0, 18]) {
+      pushBeam(FRAME, solid, u, v, 26.45, u, v, 27.18, 0.1, STEEL);
     }
   }
 }
@@ -865,13 +880,16 @@ function addLightTower(solid: GeometrySink, u: number, v: number): void {
         pushBeamBetween(solid, corner(y0, su, sv), corner(y1, su, sv), 0.18, STEEL);
       }
     }
+    // Cost-by-redesign: one diagonal per face per level still reads as a
+    // lattice truss tower at walking scale; the previous double-X lattice on
+    // every face doubled the member count without changing the silhouette.
     for (const sv of [-1, 1]) {
-      pushBeamBetween(solid, corner(y0, -1, sv), corner(y1, 1, sv), 0.11, STEEL);
-      pushBeamBetween(solid, corner(y0, 1, sv), corner(y1, -1, sv), 0.11, STEEL);
+      const flip = (level + (sv === 1 ? 0 : 1)) % 2 === 0;
+      pushBeamBetween(solid, corner(y0, flip ? -1 : 1, sv), corner(y1, flip ? 1 : -1, sv), 0.13, STEEL);
     }
     for (const su of [-1, 1]) {
-      pushBeamBetween(solid, corner(y0, su, -1), corner(y1, su, 1), 0.11, STEEL);
-      pushBeamBetween(solid, corner(y0, su, 1), corner(y1, su, -1), 0.11, STEEL);
+      const flip = (level + (su === 1 ? 1 : 0)) % 2 === 0;
+      pushBeamBetween(solid, corner(y0, su, flip ? -1 : 1), corner(y1, su, flip ? 1 : -1), 0.13, STEEL);
     }
   }
   pushPlanBox(solid, FRAME, u, v, 9.2, 1.1, 39.5, 42.2, LAMP_DARK);
@@ -921,7 +939,12 @@ export function buildScottStadiumLandmark(
   const body = new THREE.Mesh(buildGeometry(solid), materials.solid);
   body.name = "landmark-scott-stadium-body";
   body.castShadow = true;
-  body.receiveShadow = true;
+  // The bowl is a thin terraced double shell (seating plus exterior shell);
+  // receiving shadows on it produced dense striped self-shadowing/faceted-rim
+  // shadow noise across the seating and walls at walking scale, while the
+  // real aluminum bowl reads as uniformly sunlit silver in aerial evidence.
+  // The stadium still casts shadows onto the field, hill, and ground.
+  body.receiveShadow = false;
   body.position.y = alignmentY;
   const glass = new THREE.Mesh(buildGeometry(glazing), materials.window);
   glass.name = "landmark-scott-stadium-glass";
@@ -939,7 +962,9 @@ export function buildScottStadiumLandmark(
     aluminumSeatRows: true,
     upperDeckConcourseBreak: true,
     subduedRadialAisles: true,
-    continuousSlopedSeatStrips: true,
+    steppedTreadRiserRows: true,
+    taperedOpenEndRim: true,
+    slopedExteriorSeatingShell: true,
     shallowExteriorPilasters: true,
     paleUpperBowlFascia: true,
     lightTowers: 4,

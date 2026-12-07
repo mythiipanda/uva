@@ -368,9 +368,12 @@ describe("athletic landmark reconstruction", () => {
       const { u, v } = scottFrameUv(x, z);
       return Math.abs(u) < 1.0 && v > 96.3 && v < 97.4 && y > 6.5 && y < 7.35;
     });
+    // The continuous low wall segments span several meters, so triangle
+    // centroids spread wider than the old thin rail posts; the intent is
+    // unchanged: closed wall/cap present at u=7, open gate at u=0.
     const closedRailTriangles = coloredTriangleCount(stadium, TRIM_WHITE, (x, y, z) => {
       const { u, v } = scottFrameUv(x, z);
-      return Math.abs(u - 7) < 1.0 && v > 96.3 && v < 97.4 && y > 6.5 && y < 7.35;
+      return Math.abs(u - 7) < 3.4 && v > 96.3 && v < 97.4 && y > 6.5 && y < 7.35;
     });
     expect(gateOpeningTriangles).toBe(0);
     expect(closedRailTriangles).toBeGreaterThan(0);
@@ -442,12 +445,15 @@ describe("athletic landmark reconstruction", () => {
     expect(undercroftRailTriangles).toBeGreaterThan(100);
     expect(thresholdConcreteTriangles).toBeGreaterThan(20);
 
-    const wallPanelShadowTriangles = coloredTriangleCount(stadium, 0xbbb5a7, (x, y, z) => {
+    // Mechanism redesign: 0xbbb5a7 no longer marks sparse vertical wall-panel
+    // shadow sectors; it is the alternating tone of the terraced sloped
+    // exterior shell, so it should appear across the upper bowl back as
+    // horizontal tier bands rather than a few vertical stripes.
+    const shellBandTriangles = coloredTriangleCount(stadium, 0xbbb5a7, (x, y, z) => {
       const { v } = scottFrameUv(x, z);
-      return y > 5 && y < 9.3 && v > -125 && v < 45;
+      return y > 5 && y < 24 && v > -125 && v < 45;
     });
-    expect(wallPanelShadowTriangles).toBeGreaterThan(0);
-    expect(wallPanelShadowTriangles).toBeLessThanOrEqual(32);
+    expect(shellBandTriangles).toBeGreaterThan(100);
     materials.dispose();
   });
 
@@ -515,7 +521,9 @@ describe("athletic landmark reconstruction", () => {
       aluminumSeatRows: true,
       upperDeckConcourseBreak: true,
       subduedRadialAisles: true,
-      continuousSlopedSeatStrips: true,
+      steppedTreadRiserRows: true,
+      taperedOpenEndRim: true,
+      slopedExteriorSeatingShell: true,
       shallowExteriorPilasters: true,
       paleUpperBowlFascia: true,
     });
