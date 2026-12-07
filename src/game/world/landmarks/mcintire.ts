@@ -31,13 +31,16 @@ const INNER_WALK_WIDTH_METERS = 10 * FEET_TO_METERS;
 const SEATING_INNER_RADIUS = INNER_WALK_INNER_RADIUS + INNER_WALK_WIDTH_METERS;
 const SEATING_OUTER_RADIUS = 33.4;
 const SEATING_TIER_DEPTH = (SEATING_OUTER_RADIUS - SEATING_INNER_RADIUS) / MCINTIRE_SEATING_TIER_COUNT;
-const OUTER_WALK_OUTER_RADIUS = SEATING_OUTER_RADIUS + 2.55;
-const ARC_SEGMENTS = 29;
+const ARC_SEGMENTS = 17;
+const INNER_WALK_SEGMENTS = 13;
 const ARC_HALF_ANGLE = (81 * Math.PI) / 180;
-export const MCINTIRE_TIER_GRASS_LIGHT = 0xa8b96e;
-export const MCINTIRE_TIER_GRASS_DARK = 0x3f713d;
-const SURFACE_LIFT = 0.07;
-const AISLE_LIFT = 0.105;
+export const MCINTIRE_STEP_TREAD = 0x9b9485;
+export const MCINTIRE_STEP_RISER = 0x7d766b;
+export const MCINTIRE_CHEEK_STONE = 0x948d7f;
+export const MCINTIRE_CHEEK_FRAGMENT_COUNT = 6;
+const SURFACE_LIFT = 0.085;
+const TIER_LIFT_STEP = 0.008;
+export const MCINTIRE_STEP_RISER_HEIGHT_METERS = 0.14;
 
 type Point3 = [number, number, number];
 
@@ -117,8 +120,9 @@ function pushSurfaceQuad(
   c: Point3,
   d: Point3,
   hex: number,
+  tint = 1,
 ): void {
-  pushQuadHex(sink, a, b, c, d, upwardNormal(a, b, c), hex);
+  pushQuadHex(sink, a, b, c, d, upwardNormal(a, b, c), hex, tint);
 }
 
 function radialUV(frame: BowlFrame, radius: number, theta: number): Vec2 {
@@ -148,6 +152,7 @@ function pushArcBand(
   segments: number,
   lift: number,
   hex: number,
+  tintAt: (segment: number) => number = () => 1,
 ): void {
   for (let segment = 0; segment < segments; segment += 1) {
     const theta0 = -ARC_HALF_ANGLE + ((segment / segments) * ARC_HALF_ANGLE * 2);
@@ -163,42 +168,153 @@ function pushArcBand(
       liftedPoint(frame, heightAt, uv11[0], uv11[1], lift),
       liftedPoint(frame, heightAt, uv10[0], uv10[1], lift),
       hex,
+      tintAt(segment),
     );
   }
 }
 
-function aisleUV(frame: BowlFrame, theta: number, radius: number, side: number, width: number): Vec2 {
+function radialWorld(frame: BowlFrame, theta: number): Vec2 {
   const radialU = Math.sin(theta);
   const radialV = Math.cos(theta);
-  const tangentU = Math.cos(theta);
-  const tangentV = -Math.sin(theta);
   return [
-    frame.centerU + radialU * radius + tangentU * side * width * 0.5,
-    frame.centerV + radialV * radius + tangentV * side * width * 0.5,
+    frame.tx * radialU + frame.nx * radialV,
+    frame.tz * radialU + frame.nz * radialV,
   ];
 }
 
-function pushAislePiece(
+function tangentWorld(frame: BowlFrame, theta: number): Vec2 {
+  const tangentU = Math.cos(theta);
+  const tangentV = -Math.sin(theta);
+  return [
+    frame.tx * tangentU + frame.nx * tangentV,
+    frame.tz * tangentU + frame.nz * tangentV,
+  ];
+}
+
+function pushSteppedTier(
+  sink: GeometrySink,
+  frame: BowlFrame,
+  heightAt: (x: number, z: number) => number,
+  innerRadius: number,
+  outerRadius: number,
+  segments: number,
+  lift: number,
+  row: number,
+): void {
+  for (let segment = 0; segment < segments; segment += 1) {
+    const theta0 = -ARC_HALF_ANGLE + ((segment / segments) * ARC_HALF_ANGLE * 2);
+    const theta1 = -ARC_HALF_ANGLE + (((segment + 1) / segments) * ARC_HALF_ANGLE * 2);
+    const inner0 = radialUV(frame, innerRadius, theta0);
+    const inner1 = radialUV(frame, innerRadius, theta1);
+    const outer0 = radialUV(frame, outerRadius, theta0);
+    const outer1 = radialUV(frame, outerRadius, theta1);
+    const [xi0, zi0] = framePoint(frame, inner0[0], inner0[1]);
+    const [xi1, zi1] = framePoint(frame, inner1[0], inner1[1]);
+    const [xo0, zo0] = framePoint(frame, outer0[0], outer0[1]);
+    const [xo1, zo1] = framePoint(frame, outer1[0], outer1[1]);
+    /* Stone treads are engineered surfaces, not draped grass: use the high
+       radial edge for each angular end so the tread is radially level and does
+       not sink into the natural depression. Tangential terrain relief remains. */
+    const y0 = Math.max(heightAt(xi0, zi0), heightAt(xo0, zo0)) + lift;
+    const y1 = Math.max(heightAt(xi1, zi1), heightAt(xo1, zo1)) + lift;
+    const pi0: Point3 = [xi0, y0, zi0];
+    const pi1: Point3 = [xi1, y1, zi1];
+    const po1: Point3 = [xo1, y1, zo1];
+    const po0: Point3 = [xo0, y0, zo0];
+    pushSurfaceQuad(sink, pi0, pi1, po1, po0, MCINTIRE_STEP_TREAD, treadTint(row, segment));
+
+    const rib0: Point3 = [xi0, Math.min(y0 - MCINTIRE_STEP_RISER_HEIGHT_METERS, heightAt(xi0, zi0) - 0.025), zi0];
+    const rib1: Point3 = [xi1, Math.min(y1 - MCINTIRE_STEP_RISER_HEIGHT_METERS, heightAt(xi1, zi1) - 0.025), zi1];
+    const radial = radialWorld(frame, (theta0 + theta1) / 2);
+    pushQuadHex(
+      sink,
+      rib0,
+      rib1,
+      pi1,
+      pi0,
+      [-radial[0], 0, -radial[1]],
+      MCINTIRE_STEP_RISER,
+      riserTint(row, segment),
+    );
+  }
+}
+
+function cheekPoint(
+  centerX: number,
+  centerZ: number,
+  radial: readonly [number, number],
+  tangent: readonly [number, number],
+  radialOffset: number,
+  tangentOffset: number,
+  y: number,
+): Point3 {
+  return [
+    centerX + radial[0] * radialOffset + tangent[0] * tangentOffset,
+    y,
+    centerZ + radial[1] * radialOffset + tangent[1] * tangentOffset,
+  ];
+}
+
+/** Short low stone cheek fragment occupying one seating tier beside a radial aisle.
+ * The inner end is intentionally omitted because it disappears into the next step;
+ * this keeps the fragment solid from walking views without paying for hidden faces. */
+function pushRadialCheekFragment(
   sink: GeometrySink,
   frame: BowlFrame,
   heightAt: (x: number, z: number) => number,
   theta: number,
-  radius0: number,
-  radius1: number,
-  width: number,
+  radius: number,
+  row: number,
 ): void {
-  const uv00 = aisleUV(frame, theta, radius0, -1, width);
-  const uv01 = aisleUV(frame, theta, radius0, 1, width);
-  const uv11 = aisleUV(frame, theta, radius1, 1, width);
-  const uv10 = aisleUV(frame, theta, radius1, -1, width);
-  pushSurfaceQuad(
-    sink,
-    liftedPoint(frame, heightAt, uv00[0], uv00[1], AISLE_LIFT),
-    liftedPoint(frame, heightAt, uv01[0], uv01[1], AISLE_LIFT),
-    liftedPoint(frame, heightAt, uv11[0], uv11[1], AISLE_LIFT),
-    liftedPoint(frame, heightAt, uv10[0], uv10[1], AISLE_LIFT),
-    CONCRETE,
+  const [u, v] = radialUV(frame, radius, theta);
+  const [centerX, centerZ] = framePoint(frame, u, v);
+  const radial = radialWorld(frame, theta);
+  const tangent = tangentWorld(frame, theta);
+  const length = 2.4;
+  const thickness = 0.32;
+  const halfLength = length / 2;
+  const halfThickness = thickness / 2;
+  const tierInner = SEATING_INNER_RADIUS + row * SEATING_TIER_DEPTH;
+  const tierOuter = SEATING_INNER_RADIUS + (row + 1) * SEATING_TIER_DEPTH;
+  const [innerU, innerV] = radialUV(frame, tierInner, theta);
+  const [outerU, outerV] = radialUV(frame, tierOuter, theta);
+  const [innerX, innerZ] = framePoint(frame, innerU, innerV);
+  const [outerX, outerZ] = framePoint(frame, outerU, outerV);
+  const treadY = Math.max(heightAt(innerX, innerZ), heightAt(outerX, outerZ)) + SURFACE_LIFT + row * TIER_LIFT_STEP;
+  const y0 = treadY + 0.015;
+  const y1 = y0 + 0.42;
+  const point = (radialOffset: number, tangentOffset: number, y: number): Point3 => cheekPoint(
+    centerX,
+    centerZ,
+    radial,
+    tangent,
+    radialOffset,
+    tangentOffset,
+    y,
   );
+  const ibnl = point(-halfLength, -halfThickness, y0);
+  const ibpl = point(-halfLength, halfThickness, y0);
+  const obnl = point(halfLength, -halfThickness, y0);
+  const obpl = point(halfLength, halfThickness, y0);
+  const ibn = point(-halfLength, -halfThickness, y1);
+  const ibp = point(-halfLength, halfThickness, y1);
+  const obn = point(halfLength, -halfThickness, y1);
+  const obp = point(halfLength, halfThickness, y1);
+  pushQuadHex(sink, ibn, ibp, obp, obn, [0, 1, 0], MCINTIRE_CHEEK_STONE, 1.02);
+  pushQuadHex(sink, ibnl, obnl, obn, ibn, [-tangent[0], 0, -tangent[1]], MCINTIRE_CHEEK_STONE, 0.95);
+  pushQuadHex(sink, obpl, ibpl, ibp, obp, [tangent[0], 0, tangent[1]], MCINTIRE_CHEEK_STONE, 0.98);
+  pushQuadHex(sink, obnl, obpl, obp, obn, [radial[0], 0, radial[1]], MCINTIRE_CHEEK_STONE, 0.98);
+}
+
+const AISLE_SEGMENT_INDICES = new Set([2, 8, 14]);
+
+function treadTint(row: number, segment: number): number {
+  const weathering = 0.982 + Math.sin(row * 2.13 + segment * 1.71) * 0.007;
+  return weathering + (AISLE_SEGMENT_INDICES.has(segment) ? 0.024 : 0);
+}
+
+function riserTint(row: number, segment: number): number {
+  return 0.91 + Math.sin(row * 1.47 + segment * 2.31) * 0.012 + (AISLE_SEGMENT_INDICES.has(segment) ? 0.018 : 0);
 }
 
 function addBowl(
@@ -206,34 +322,38 @@ function addBowl(
   frame: BowlFrame,
   heightAt: (x: number, z: number) => number,
 ): void {
-  pushArcBand(solid, frame, heightAt, INNER_WALK_INNER_RADIUS, SEATING_INNER_RADIUS, ARC_SEGMENTS, SURFACE_LIFT, PATH);
+  pushArcBand(
+    solid,
+    frame,
+    heightAt,
+    INNER_WALK_INNER_RADIUS,
+    SEATING_INNER_RADIUS,
+    INNER_WALK_SEGMENTS,
+    SURFACE_LIFT,
+    PATH,
+    (segment) => 0.985 + Math.sin(segment * 1.37) * 0.008,
+  );
   for (let row = 0; row < MCINTIRE_SEATING_TIER_COUNT; row += 1) {
     const inner = SEATING_INNER_RADIUS + row * SEATING_TIER_DEPTH - (row > 0 ? 0.045 : 0);
     const outer = SEATING_INNER_RADIUS + (row + 1) * SEATING_TIER_DEPTH;
-    pushArcBand(
+    const lift = SURFACE_LIFT + row * TIER_LIFT_STEP;
+    pushSteppedTier(
       solid,
       frame,
       heightAt,
       inner,
       outer,
       ARC_SEGMENTS,
-      SURFACE_LIFT + row * 0.004,
-      row % 2 === 0 ? MCINTIRE_TIER_GRASS_LIGHT : MCINTIRE_TIER_GRASS_DARK,
+      lift,
+      row,
     );
   }
-  pushArcBand(solid, frame, heightAt, SEATING_OUTER_RADIUS, OUTER_WALK_OUTER_RADIUS, ARC_SEGMENTS, SURFACE_LIFT + 0.006, PATH);
 
-  const radialBands: Array<readonly [number, number]> = [[INNER_WALK_INNER_RADIUS, SEATING_INNER_RADIUS]];
-  for (let row = 0; row < MCINTIRE_SEATING_TIER_COUNT; row += 1) {
-    radialBands.push([
-      SEATING_INNER_RADIUS + row * SEATING_TIER_DEPTH,
-      SEATING_INNER_RADIUS + (row + 1) * SEATING_TIER_DEPTH,
-    ]);
-  }
-  radialBands.push([SEATING_OUTER_RADIUS, OUTER_WALK_OUTER_RADIUS]);
-  for (const [theta, width] of [[0, 3.15], [-0.98, 1.85], [0.98, 1.85]] as const) {
-    for (const [radius0, radius1] of radialBands) {
-      pushAislePiece(solid, frame, heightAt, theta, radius0, radius1, width);
+  for (const [theta, width, row] of [[0, 3.15, 3], [-0.98, 1.85, 4], [0.98, 1.85, 2]] as const) {
+    const radius = SEATING_INNER_RADIUS + (row + 0.52) * SEATING_TIER_DEPTH;
+    for (const side of [-1, 1] as const) {
+      const edgeTheta = theta + side * (width * 0.5) / radius;
+      pushRadialCheekFragment(solid, frame, heightAt, edgeTheta, radius, row);
     }
   }
 }
@@ -353,15 +473,19 @@ export function buildMcIntireAmphitheatreLandmark(
     steppedSkeneEndPavilions: 2,
     stageFacingRecessedPanels: recessedPanels,
     blankOpenAirStageStructure: true,
-    tieredGrassSeatingBowl: true,
+    continuousCurvedStoneStepBowl: true,
+    alternatingGrassSeatingStripes: false,
     seatingTiers: MCINTIRE_SEATING_TIER_COUNT,
     seatingArcSegments: ARC_SEGMENTS,
+    stoneStepRisers: MCINTIRE_SEATING_TIER_COUNT,
+    stoneCheekBalustradeFragments: MCINTIRE_CHEEK_FRAGMENT_COUNT,
+    radialAccessAisles: 3,
+    outerLawnBeyondBowl: true,
     stageFloorWidthMeters: MCINTIRE_STAGE_WIDTH_METERS,
     stageFloorDepthMeters: MCINTIRE_STAGE_DEPTH_METERS,
     stageWings: 2,
     backstageSkene: true,
     innerArcGravelWalkwayWidthMeters: INNER_WALK_WIDTH_METERS,
-    outerEdgePath: true,
     centerAccessAisle: true,
     sideAccessAisles: 2,
     capacityPeople: 2500,
@@ -373,6 +497,8 @@ export function buildMcIntireAmphitheatreLandmark(
     "https://explore.lib.virginia.edu/items/show/136",
     "https://explore.lib.virginia.edu/files/original/iv-11_000003490_0003_ae00977eb7.jpg",
     "https://uvamagazine.org/photos/mcintire_amphitheatre",
+    "https://commons.wikimedia.org/wiki/File:University_of_Virginia_Amphitheater.jpg",
+    "https://readthehook.net/67831/greek-revival-uvas-amphitheatre-gets-historic-touch",
     "https://theatreconsultants.org/downloads/challenge-2021/UVA-ASTC-Final-Presentation-2021-sml.pdf",
   ], {
     includeTriangleBudget: true,
@@ -404,8 +530,12 @@ export function buildMcIntireAmphitheatreLandmark(
           centerV: bowlFrame.centerV,
         },
         registration: terrain ? "USGS 3DEP terrain sampler heights relative to the skene pad" : "synthetic fallback depression",
+        construction: "continuous curved weathered concrete/stone treads with terrain-retained vertical riser faces, radial access aisles, and restrained stone cheek fragments",
+        riserHeightMeters: MCINTIRE_STEP_RISER_HEIGHT_METERS,
+        cheekFragmentCount: MCINTIRE_CHEEK_FRAGMENT_COUNT,
+        evidenceClassification: "continuous stone-step material and gravel inner arc are reference evidence; exact tier radii, riser height, aisle widths, weathering tint, and fragment placement are interpretive inference",
       },
-      interpretation: "Existing-condition reconstruction: OSM skene/wing footprint plus public event dimensions; tier radii and aisle widths are interpretive, not surveyed.",
+      interpretation: "Existing-condition reconstruction: OSM skene/wing footprint plus public event dimensions and photo-reference stone-step construction; tier radii, riser height, and cheek fragment positions are interpretive, not surveyed.",
     },
   });
 }

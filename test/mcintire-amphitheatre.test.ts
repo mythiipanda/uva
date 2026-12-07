@@ -8,8 +8,9 @@ import {
   MCINTIRE_STAGE_DEPTH_METERS,
   MCINTIRE_STAGE_WIDTH_METERS,
   MCINTIRE_SEATING_TIER_COUNT,
-  MCINTIRE_TIER_GRASS_DARK,
-  MCINTIRE_TIER_GRASS_LIGHT,
+  MCINTIRE_CHEEK_FRAGMENT_COUNT,
+  MCINTIRE_STEP_RISER,
+  MCINTIRE_STEP_TREAD,
 } from "../src/game/world/landmarks/mcintire";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler";
 import type { WorldSnapshot } from "../src/types/world";
@@ -35,11 +36,11 @@ function triangleCount(object: THREE.Object3D): number {
   return Math.round(triangles);
 }
 
-function colorClose(actual: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, index: number, hex: number): boolean {
+function colorClose(actual: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, index: number, hex: number, tolerance = 0.0001): boolean {
   const expected = new THREE.Color(hex);
-  return Math.abs(actual.getX(index) - expected.r) < 0.0001
-    && Math.abs(actual.getY(index) - expected.g) < 0.0001
-    && Math.abs(actual.getZ(index) - expected.b) < 0.0001;
+  return Math.abs(actual.getX(index) - expected.r) < tolerance
+    && Math.abs(actual.getY(index) - expected.g) < tolerance
+    && Math.abs(actual.getZ(index) - expected.b) < tolerance;
 }
 
 describe("McIntire Amphitheatre seating bowl reconstruction", () => {
@@ -54,12 +55,15 @@ describe("McIntire Amphitheatre seating bowl reconstruction", () => {
       classicalSkeneWall: true,
       steppedSkeneEndPavilions: 2,
       blankOpenAirStageStructure: true,
-      tieredGrassSeatingBowl: true,
+      continuousCurvedStoneStepBowl: true,
+      alternatingGrassSeatingStripes: false,
+      stoneStepRisers: MCINTIRE_SEATING_TIER_COUNT,
+      stoneCheekBalustradeFragments: MCINTIRE_CHEEK_FRAGMENT_COUNT,
+      radialAccessAisles: 3,
       seatingTiers: MCINTIRE_SEATING_TIER_COUNT,
       stageWings: 2,
       backstageSkene: true,
       innerArcGravelWalkwayWidthMeters: 3.048,
-      outerEdgePath: true,
       centerAccessAisle: true,
       sideAccessAisles: 2,
       capacityPeople: 2500,
@@ -88,7 +92,7 @@ describe("McIntire Amphitheatre seating bowl reconstruction", () => {
     materials.dispose();
   });
 
-  it("registers grass seating surfaces to the measured natural depression without floating or sinking", () => {
+  it("registers continuous stone treads as terrain-retained cut-and-fill step terraces", () => {
     const { materials, landmark } = buildMcIntire();
     const tierVertices: Array<{ x: number; y: number; z: number; radius: number; clearance: number }> = [];
     const frame = landmark.userData.provenance.seatingBowl.localFrame as {
@@ -103,9 +107,10 @@ describe("McIntire Amphitheatre seating bowl reconstruction", () => {
     landmark.traverse((child) => {
       if (!(child instanceof THREE.Mesh)) return;
       const position = child.geometry.getAttribute("position");
+      const normal = child.geometry.getAttribute("normal");
       const color = child.geometry.getAttribute("color");
       for (let index = 0; index < position.count; index += 1) {
-        if (!colorClose(color, index, MCINTIRE_TIER_GRASS_LIGHT) && !colorClose(color, index, MCINTIRE_TIER_GRASS_DARK)) continue;
+        if (!colorClose(color, index, MCINTIRE_STEP_TREAD, 0.045) || normal.getY(index) < 0.7) continue;
         const localX = position.getX(index);
         const localZ = position.getZ(index);
         const u = localX * frame.tangentX + localZ * frame.tangentZ;
@@ -113,11 +118,13 @@ describe("McIntire Amphitheatre seating bowl reconstruction", () => {
         const x = localX + landmark.position.x;
         const y = position.getY(index) + landmark.position.y;
         const z = localZ + landmark.position.z;
+        const radius = Math.hypot(u - frame.centerU, v - frame.centerV);
+        if (radius < 20.4 || radius > 33.6) continue;
         tierVertices.push({
           x,
           y,
           z,
-          radius: Math.hypot(u - frame.centerU, v - frame.centerV),
+          radius,
           clearance: y - sampler.sampleHeight(x, z),
         });
       }
@@ -126,7 +133,7 @@ describe("McIntire Amphitheatre seating bowl reconstruction", () => {
     expect(tierVertices.length).toBeGreaterThan(250);
     for (const vertex of tierVertices) {
       expect(vertex.clearance).toBeGreaterThan(0.025);
-      expect(vertex.clearance).toBeLessThan(0.1);
+      expect(vertex.clearance).toBeLessThan(1.25);
     }
     expect(Math.min(...tierVertices.map((vertex) => vertex.radius))).toBeLessThan(23);
     expect(Math.max(...tierVertices.map((vertex) => vertex.radius))).toBeGreaterThan(31);
@@ -139,7 +146,7 @@ describe("McIntire Amphitheatre seating bowl reconstruction", () => {
     materials.dispose();
   });
 
-  it("keeps the grass bowl terrain-walkable with no new hidden collision mass", () => {
+  it("keeps the stone bowl terrain-walkable with no new hidden collision mass", () => {
     const collision = createCollisionSystem(world);
     const cx = -214.518;
     const cz = 241;
