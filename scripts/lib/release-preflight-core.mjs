@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { PRODUCTION_COUNTER_IDS, PRODUCTION_PHASE_IDS, validProductionAttributionSample } from "./perf-attribution-consumption.mjs";
 
 const SCHEMA_VERSION = 2;
 const MAX_GIT_OUTPUT_BYTES = 64 * 1024 * 1024;
@@ -640,6 +641,77 @@ function perfObserverEntryHealthy(value) {
   return perfIsRecord(value) && (value.observing === true || (typeof value.error === "string" && value.error.length > 0));
 }
 
+function validatePerfProductionProvenance(attribution, malformed, failures) {
+  const production = perfObject(attribution.productionAttribution, "metrics.metrics.attribution.productionAttribution", malformed);
+  if (!production) return "missing";
+  const activation = production.activation;
+  if (!perfIsRecord(activation) || (activation.requested !== "off" && activation.requested !== "ring" && activation.requested !== "timing") || activation.defaultOff !== true) {
+    malformed.push("schema-v3 production attribution activation provenance must preserve off/ring/timing and default-off semantics");
+    return "missing";
+  }
+  if (activation.requested !== "off" || production.enabled === true) {
+    failures.push("production attribution is enabled, so this artifact is explicit attribution evidence and cannot be used as strict release-frequency evidence");
+  }
+  if (!perfIsRecord(production.ring) || !Number.isInteger(production.ring.capacity) || !Number.isInteger(production.ring.capturedSamples) || !Number.isInteger(production.ring.overflowDroppedSamplesDelta)) {
+    malformed.push("schema-v3 production attribution ring provenance must preserve capacity/sample/overflow semantics");
+  }
+  if (!Array.isArray(production.counterIds) || PRODUCTION_COUNTER_IDS.some((counter) => !production.counterIds.includes(counter))) {
+    malformed.push("schema-v3 production attribution counterIds are incomplete");
+  }
+  if (!perfIsRecord(production.counterSemantics) || PRODUCTION_COUNTER_IDS.some((counter) => typeof production.counterSemantics[counter] !== "string")) {
+    malformed.push("schema-v3 production attribution counterSemantics are incomplete");
+  }
+  if (!perfIsRecord(production.unavailablePhases) || Object.values(production.unavailablePhases).some((reason) => typeof reason !== "string" || reason.length === 0)) {
+    malformed.push("schema-v3 production unavailable phases must remain explicit");
+  }
+  if (!Array.isArray(production.phaseIds) || PRODUCTION_PHASE_IDS.some((phase) => !production.phaseIds.includes(phase))) {
+    malformed.push("schema-v3 production attribution phaseIds are incomplete");
+  }
+  if (!Array.isArray(production.windows)) malformed.push("schema-v3 production attribution per-window join health is missing");
+  return activation.requested;
+}
+
+function validateMovementProductionAttribution(movement, movementPath, requested, malformed, failures) {
+  const production = movement.frame?.frameAttribution?.production;
+  if (!perfIsRecord(production)) {
+    malformed.push(`${movementPath}.frameAttribution.production evidence is missing`);
+    return;
+  }
+  if (!perfIsRecord(production.activation) || production.activation.requested !== requested) {
+    malformed.push(`${movementPath}.frameAttribution.production activation does not match run-level provenance`);
+  }
+  const state = production.state;
+  if (!perfIsRecord(state) || state.schemaVersion !== 1 || state.kind !== "uva-production-perf-attribution" || typeof state.enabled !== "boolean" || !Number.isInteger(state.capacity) || !Number.isInteger(state.ringSamples) || !Number.isInteger(state.totalFramesRecorded) || !Number.isInteger(state.overflowDroppedSamples)) {
+    malformed.push(`${movementPath}.frameAttribution.production state does not preserve schema-v1 ring metadata`);
+  }
+  if (!Array.isArray(production.samples) || production.samples.some((sample) => !validProductionAttributionSample(sample))) {
+    malformed.push(`${movementPath}.frameAttribution.production samples must satisfy the schema-v1 ring contract`);
+  } else if (production.samples.some((sample, sampleIndex) => sampleIndex > 0 && (sample.frameIndex <= production.samples[sampleIndex - 1].frameIndex || sample.rafTimestampMs < production.samples[sampleIndex - 1].rafTimestampMs))) {
+    malformed.push(`${movementPath}.frameAttribution.production samples must remain ordered oldest-to-newest`);
+  }
+  if (!Array.isArray(production.joinedFrames) || !perfIsRecord(production.joinHealth)) {
+    malformed.push(`${movementPath}.frameAttribution.production joinedFrames/joinHealth evidence is missing`);
+  }
+  if (!perfIsRecord(production.capture) || !Number.isInteger(production.capture.capacity) || !Number.isInteger(production.capture.samples) || !Number.isInteger(production.capture.overflowDroppedSamplesDelta)) {
+    malformed.push(`${movementPath}.frameAttribution.production capture does not preserve ring capacity/sample/overflow semantics`);
+  }
+  if (!perfIsRecord(production.unavailablePhases) || Object.keys(production.unavailablePhases).length === 0) {
+    malformed.push(`${movementPath}.frameAttribution.production unavailable phases must remain explicit`);
+  }
+  if (requested === "off") {
+    if (production.enabled === true || state?.enabled === true || (Array.isArray(production.samples) && production.samples.length !== 0)) {
+      failures.push(`${movementPath} is contaminated by production attribution while strict frequency evidence requires it off`);
+    }
+    if (production.joinHealth?.status !== "disabled" && production.joinHealth?.status !== "unavailable") {
+      malformed.push(`${movementPath}.frameAttribution.production joinHealth must be explicitly disabled or unavailable when off`);
+    }
+  }
+  const dropouts = Array.isArray(movement.dropouts) ? movement.dropouts : [];
+  dropouts.forEach((dropout, dropoutIndex) => {
+    if (!perfIsRecord(dropout?.overlaps?.production)) malformed.push(`${movementPath}.dropouts[${dropoutIndex}] lacks per-dropout production-evidence overlap`);
+  });
+}
+
 function validatePerfSchemaV3Attribution(metrics, malformed, failures) {
   const attribution = perfObject(metrics.metrics?.attribution, "metrics.metrics.attribution", malformed);
   if (!attribution) return;
@@ -662,11 +734,13 @@ function validatePerfSchemaV3Attribution(metrics, malformed, failures) {
   if (!perfIsRecord(hostMonitor) || typeof hostMonitor.available !== "boolean" || (hostMonitor.available === false && typeof hostMonitor.reason !== "string")) {
     malformed.push("schema-v3 hostMonitor availability must be explicit");
   }
+  const requestedProductionAttribution = validatePerfProductionProvenance(attribution, malformed, failures);
 
   const movements = Array.isArray(metrics.movements) ? metrics.movements : [];
   movements.forEach((movement, index) => {
     const movementPath = `metrics.movements[${index}]`;
     if (!perfIsRecord(movement)) return;
+    validateMovementProductionAttribution(movement, movementPath, requestedProductionAttribution, malformed, failures);
     if (!Array.isArray(movement.longAnimationFrames)) malformed.push(`${movementPath}.longAnimationFrames must be an array`);
     if (!Array.isArray(movement.eventTiming)) malformed.push(`${movementPath}.eventTiming must be an array`);
     if (!Array.isArray(movement.dropouts)) malformed.push(`${movementPath}.dropouts must be an array`);

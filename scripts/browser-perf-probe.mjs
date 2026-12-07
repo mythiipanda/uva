@@ -2,9 +2,16 @@ import { mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { URL } from "node:url";
 import { chromium } from "@playwright/test";
 import { gunzipSync } from "node:zlib";
 import { isKnownSoftwareRenderer } from "./lib/release-preflight-core.mjs";
+import {
+  classifyDropoutEvidenceDecision,
+  classifyProductionAttributionEvidence,
+  joinProductionAttributionSamples,
+  productionEvidenceForDropout,
+} from "./lib/perf-attribution-consumption.mjs";
 
 const DEFAULT_PROBES = Object.freeze([
   {
@@ -158,6 +165,10 @@ function usage() {
     "                         Chromium GPU backend preference, default default",
     "  --trace=<off|attrib-light|attrib-deep>",
     "                         Chrome tracing profile for attribution, default off",
+    "  --production-attribution=<off|ring|timing>",
+    "                         Production ring/User Timing attribution, default off for strict frequency evidence",
+    "  --production-attribution-capacity=<1..10000>",
+    "                         Production attribution ring capacity when enabled, default 2400",
     "  --traversal-prewarm=<on|off>",
     "                         Run an unmeasured traversal warmup before measured traversal, default on",
     "  --timeout-ms=<ms>      Navigation and selector timeout, default 15000",
@@ -183,6 +194,122 @@ function positiveInteger(value, name) {
   return parsed;
 }
 
+function productionAttributionTargetUrl(options) {
+  const url = new URL(options.url);
+  for (const key of ["uvaPerfAttrib", "uva-perf-attrib", "uvaPerfAttribCapacity", "uva-perf-attrib-capacity", "uvaPerfAttribTiming", "uva-perf-attrib-timing"]) {
+    url.searchParams.delete(key);
+  }
+  if (options.productionAttribution !== "off") {
+    url.searchParams.set("uvaPerfAttrib", options.productionAttribution);
+    url.searchParams.set("uvaPerfAttribCapacity", String(options.productionAttributionCapacity));
+    if (options.productionAttribution === "timing") url.searchParams.set("uvaPerfAttribTiming", "1");
+  }
+  return url.toString();
+}
+
+function productionActivationProvenance(options) {
+  return {
+    requested: options.productionAttribution,
+    enabledByHarness: options.productionAttribution !== "off",
+    defaultOff: true,
+    strictFrequencyContamination: options.productionAttribution === "off" ? "none-production-attribution-not-activated" : "explicit-attribution-run-not-release-frequency-evidence",
+    queryParam: options.productionAttribution === "off" ? null : `uvaPerfAttrib=${options.productionAttribution}`,
+    capacityQueryParam: options.productionAttribution === "off" ? null : `uvaPerfAttribCapacity=${options.productionAttributionCapacity}`,
+    userTimingQueryParam: options.productionAttribution === "timing" ? "uvaPerfAttribTiming=1" : null,
+    aliasesAcceptedByProduction: ["uva-perf-attrib", "uva-perf-attrib-capacity", "uva-perf-attrib-timing"],
+  };
+}
+
+async function prepareProductionAttributionWindow(page) {
+  return await page.evaluate(() => {
+    const hook = globalThis.__UVA_PERF__;
+    if (!hook || typeof hook.getPerfAttribution !== "function" || typeof hook.drainPerfAttributionSamples !== "function") {
+      return { hookAvailable: false, before: null, discardedAtStart: 0, error: "production attribution hooks are unavailable" };
+    }
+    try {
+      const before = hook.getPerfAttribution();
+      const discarded = hook.drainPerfAttributionSamples();
+      return { hookAvailable: true, before, discardedAtStart: Array.isArray(discarded) ? discarded.length : 0, error: null };
+    } catch (error) {
+      return { hookAvailable: true, before: null, discardedAtStart: 0, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+}
+
+async function collectProductionAttributionWindow(page) {
+  return await page.evaluate(() => {
+    const hook = globalThis.__UVA_PERF__;
+    if (!hook || typeof hook.getPerfAttribution !== "function" || typeof hook.drainPerfAttributionSamples !== "function") {
+      return { hookAvailable: false, beforeDrain: null, afterDrain: null, samples: [], error: "production attribution hooks are unavailable" };
+    }
+    try {
+      const beforeDrain = hook.getPerfAttribution();
+      const samples = hook.drainPerfAttributionSamples();
+      const afterDrain = hook.getPerfAttribution();
+      return { hookAvailable: true, beforeDrain, afterDrain, samples: Array.isArray(samples) ? samples : [], error: null };
+    } catch (error) {
+      return { hookAvailable: true, beforeDrain: null, afterDrain: null, samples: [], error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+}
+
+function compactProductionState(state) {
+  if (!state || typeof state !== "object") return null;
+  return {
+    schemaVersion: state.schemaVersion ?? null,
+    kind: state.kind ?? null,
+    enabled: state.enabled === true,
+    userTiming: state.userTiming === true,
+    capacity: Number.isFinite(state.capacity) ? state.capacity : null,
+    ringSamples: Number.isFinite(state.ringSamples) ? state.ringSamples : null,
+    totalFramesRecorded: Number.isFinite(state.totalFramesRecorded) ? state.totalFramesRecorded : null,
+    overflowDroppedSamples: Number.isFinite(state.overflowDroppedSamples) ? state.overflowDroppedSamples : null,
+  };
+}
+
+function buildProductionAttributionEvidence({ options, prepared, collected, callbackTimestampsMs }) {
+  const state = collected.beforeDrain ?? prepared.before ?? null;
+  const enabled = state?.enabled === true;
+  const contractAvailable = state?.kind === "uva-production-perf-attribution" && state?.schemaVersion === 1;
+  const join = joinProductionAttributionSamples(callbackTimestampsMs, enabled ? collected.samples : []);
+  if (!enabled) join.health.status = contractAvailable || prepared.hookAvailable ? "disabled" : "unavailable";
+  else if (prepared.error || collected.error || !contractAvailable) join.health.status = "unavailable";
+  const beforeTotal = Number.isFinite(prepared.before?.totalFramesRecorded) ? prepared.before.totalFramesRecorded : null;
+  const afterTotal = Number.isFinite(collected.beforeDrain?.totalFramesRecorded) ? collected.beforeDrain.totalFramesRecorded : null;
+  const beforeOverflow = Number.isFinite(prepared.before?.overflowDroppedSamples) ? prepared.before.overflowDroppedSamples : null;
+  const afterOverflow = Number.isFinite(collected.beforeDrain?.overflowDroppedSamples) ? collected.beforeDrain.overflowDroppedSamples : null;
+  return {
+    available: contractAvailable === true,
+    enabled,
+    schemaVersion: state?.schemaVersion ?? null,
+    kind: state?.kind ?? null,
+    activation: productionActivationProvenance(options),
+    state: compactProductionState(state),
+    capture: {
+      sourceOfTruth: "production attribution ring",
+      userTiming: state?.userTiming === true ? "enabled-supporting-evidence" : "disabled-or-unavailable",
+      discardedSamplesAtWindowStart: prepared.discardedAtStart,
+      samples: collected.samples.length,
+      ringSamplesBeforeDrain: Number.isFinite(collected.beforeDrain?.ringSamples) ? collected.beforeDrain.ringSamples : null,
+      ringSamplesAfterDrain: Number.isFinite(collected.afterDrain?.ringSamples) ? collected.afterDrain.ringSamples : null,
+      capacity: Number.isFinite(state?.capacity) ? state.capacity : null,
+      totalFramesRecordedDelta: beforeTotal !== null && afterTotal !== null ? afterTotal - beforeTotal : null,
+      overflowDroppedSamplesDelta: beforeOverflow !== null && afterOverflow !== null ? afterOverflow - beforeOverflow : null,
+      errors: [prepared.error, collected.error].filter(Boolean),
+    },
+    samples: enabled ? collected.samples : [],
+    joinedFrames: join.frames,
+    joinHealth: join.health,
+    phaseIds: Array.isArray(state?.phaseIds) ? [...state.phaseIds] : [],
+    counterIds: Array.isArray(state?.counterIds) ? [...state.counterIds] : [],
+    counterSemantics: state?.counterSemantics && typeof state.counterSemantics === "object" ? { ...state.counterSemantics } : {},
+    unavailablePhases: state?.unavailablePhases && typeof state.unavailablePhases === "object" ? { ...state.unavailablePhases } : {},
+    reason: enabled
+      ? (contractAvailable ? null : "production attribution was requested but the schema-v1 ring contract is unavailable")
+      : "production attribution is disabled for strict frequency evidence",
+  };
+}
+
 function parseArgs(argv) {
   const options = {
     url: null,
@@ -197,6 +324,8 @@ function parseArgs(argv) {
     headless: true,
     gpuBackend: "default",
     trace: "off",
+    productionAttribution: "off",
+    productionAttributionCapacity: 2400,
     traversalPrewarm: true,
     timeoutMs: 45000,
   };
@@ -231,6 +360,13 @@ function parseArgs(argv) {
     } else if (name === "trace") {
       if (value !== "off" && value !== "attrib-light" && value !== "attrib-deep") throw new Error(`trace must be off, attrib-light, or attrib-deep, got ${value}`);
       options.trace = value;
+    } else if (name === "production-attribution") {
+      if (value !== "off" && value !== "ring" && value !== "timing") throw new Error(`production-attribution must be off, ring, or timing, got ${value}`);
+      options.productionAttribution = value;
+    } else if (name === "production-attribution-capacity") {
+      const capacity = positiveInteger(value, name);
+      if (capacity > 10000) throw new Error(`production-attribution-capacity must be between 1 and 10000, got ${value}`);
+      options.productionAttributionCapacity = capacity;
     } else if (name === "traversal-prewarm") {
       if (value !== "on" && value !== "off") throw new Error(`traversal-prewarm must be on or off, got ${value}`);
       options.traversalPrewarm = value === "on";
@@ -778,7 +914,8 @@ async function installProbeState(context, qualityPreference) {
   }, qualityPreference);
 }
 
-async function sampleFrames(page, durationMs) {
+async function sampleFrames(page, durationMs, options = { productionAttribution: "off", productionAttributionCapacity: 2400 }) {
+  const preparedProductionAttribution = await prepareProductionAttributionWindow(page);
   const result = await page.evaluate(async (sampleDurationMs) => {
     if (
       typeof globalThis.requestAnimationFrame !== "function" ||
@@ -816,6 +953,13 @@ async function sampleFrames(page, durationMs) {
       globalThis.requestAnimationFrame(tick);
     });
   }, durationMs);
+  const collectedProductionAttribution = await collectProductionAttributionWindow(page);
+  const productionAttribution = buildProductionAttributionEvidence({
+    options,
+    prepared: preparedProductionAttribution,
+    collected: collectedProductionAttribution,
+    callbackTimestampsMs: result.callbackTimestampsMs,
+  });
 
   const renderFrames = await readRenderFrameSeries(
     page,
@@ -835,14 +979,17 @@ async function sampleFrames(page, durationMs) {
     renderWorkload,
     frameAttribution: {
       phases: [],
+      production: productionAttribution,
       webglResource: renderWorkload.resource,
       memory,
       fixedSubsteps: [],
       collisionQueries: [],
       unavailableReasons: {
-        phases: "production application phase instrumentation is Phase B scope and is not installed by the harness-only Phase A probe",
-        fixedSubsteps: "production fixed-substep counters are Phase B scope and are unavailable in Phase A",
-        collisionQueries: "production collision-query counters are Phase B scope and are unavailable in Phase A",
+        phases: productionAttribution.enabled === true
+          ? "production inclusive nested phase timings are preserved under frameAttribution.production; they are not copied into exclusive partition arrays"
+          : "production attribution is disabled by default for strict frequency evidence or explicitly unavailable",
+        fixedSubsteps: "production fixed-substep counters are preserved under frameAttribution.production.samples[].counters when explicitly enabled",
+        collisionQueries: "production collision-query counters are preserved under frameAttribution.production.samples[].counters when explicitly enabled",
       },
     },
     elapsedMs: result.elapsedMs,
@@ -1653,7 +1800,7 @@ async function measureStartupAttempt(options, launchSettings) {
         startupPageErrors.push(error instanceof Error ? error.message : String(error));
       });
       const startedWallMs = Date.now();
-      await page.goto(options.url, { waitUntil: "domcontentloaded", timeout: options.timeoutMs });
+      await page.goto(productionAttributionTargetUrl(options), { waitUntil: "domcontentloaded", timeout: options.timeoutMs });
       const enterButton = page.getByRole("button", { name: /enter (?:the )?grounds/i });
       const enterVisible = await enterButton.first().waitFor({ state: "visible", timeout: options.timeoutMs }).then(() => true).catch(() => false);
       if (enterVisible) await enterButton.first().click({ timeout: options.timeoutMs });
@@ -2113,7 +2260,7 @@ function resourceActivity(resource) {
   };
 }
 
-function classifyDropouts({ frame, movementMs, inputSprint, startPerfMs, startWallMs, longTasks, longAnimationFrames, eventTiming, automationEntries, trace, qualityTransitions }) {
+function classifyDropouts({ frame, movementMs, inputSprint, startPerfMs, startWallMs, longTasks, longAnimationFrames, eventTiming, measureEntries, automationEntries, trace, qualityTransitions }) {
   const samples = Array.isArray(frame.rawSamples) ? frame.rawSamples : [];
   const starts = frame.renderWorkload?.startTimestampMs ?? [];
   const ends = frame.renderWorkload?.endTimestampMs ?? [];
@@ -2155,37 +2302,29 @@ function classifyDropouts({ frame, movementMs, inputSprint, startPerfMs, startWa
     const overlappingTraceCompositorEvents = (trace.health?.compositorEvents ?? []).map(mapTraceEvent).filter(Boolean);
     const scriptExcessMs = overlappingLoaf.flatMap((entry) => entry.scripts ?? []).reduce((sum, script) => sum + (Number.isFinite(script.duration) ? script.duration : 0), 0);
     const excessMs = Math.max(0, durationMs - 16.7);
-    const reasons = [];
-    let category = "unexplained";
-    let confidence = "low";
-    let releaseMeaning = "counts-against-unexplained-budget";
-    if (overlappingAutomation.length > 0) {
-      category = "automation-interference";
-      confidence = "medium";
-      releaseMeaning = "invalidates-artifact-environment";
-      reasons.push("automation/CDP/input activity overlaps the dropout window");
-    } else if (scriptExcessMs >= excessMs * 0.7 && overlappingLoaf.length > 0) {
-      category = "app-main-thread";
-      confidence = "medium";
-      releaseMeaning = "product-failure-if-release-evidence";
-      reasons.push("LoAF script durations cover at least 70 percent of excess frame time; exact production phase ownership is unavailable in Phase A");
-    } else if (resource.count > 0) {
-      category = "resource-upload-or-compile";
-      confidence = "medium";
-      releaseMeaning = "product-or-warmup-policy-failure-if-release-evidence";
-      reasons.push(`WebGL compile/upload/allocation methods overlap: ${resource.methods.join(",")}`);
-    } else if ((heapDropBytes >= 1024 * 1024 || overlappingTraceGcEvents.length > 0) && overlappingLongTasks.length > 0) {
-      category = "gc-main-thread";
-      confidence = "low";
-      releaseMeaning = "product-failure-unless-externally-induced";
-      reasons.push(overlappingTraceGcEvents.length > 0 ? "mapped V8/GC trace events overlap a long-task-overlapped dropout" : "heap drops by at least 1 MiB adjacent to a long-task-overlapped dropout; V8 trace attribution is unavailable or inconclusive");
-    } else {
-      reasons.push("no overlapping automation, sufficient LoAF script attribution, resource upload/compile counters, quality transition, or corroborating heap/GC evidence was measured");
-      if (overlappingLongTasks.length > 0) reasons.push("a long task overlaps, but available attribution does not identify its owner");
-      if (!trace.enabled) reasons.push("tracing was off for this run");
-      else if (trace.error || trace.health?.parseError) reasons.push("trace evidence is unavailable or unparsable");
-      else reasons.push("available trace/observer evidence is insufficient for attribution");
-    }
+    const productionEvidence = productionEvidenceForDropout(frame.frameAttribution?.production, frameIndex);
+    const productionClassification = productionEvidence.available === true
+      ? classifyProductionAttributionEvidence(productionEvidence.sample, excessMs, productionEvidence.join?.join ?? "unmatched")
+      : null;
+    const overlappingProductionUserTiming = (Array.isArray(measureEntries) ? measureEntries : [])
+      .filter((entry) => typeof entry?.name === "string" && entry.name.startsWith("uva:") && overlaps(startMs, endMs, entry.startTimeMs, entry.startTimeMs + entry.durationMs))
+      .map((entry) => ({ name: entry.name, startTimeMs: entry.startTimeMs, durationMs: entry.durationMs }));
+    const { category, confidence, releaseMeaning, reasons } = classifyDropoutEvidenceDecision({
+      automationOverlapCount: overlappingAutomation.length,
+      productionClassification,
+      productionAvailable: productionEvidence.available,
+      productionJoinKind: productionEvidence.join?.join ?? null,
+      scriptExcessMs,
+      excessMs,
+      longAnimationFrameCount: overlappingLoaf.length,
+      resourceCount: resource.count,
+      resourceMethods: resource.methods,
+      heapDropBytes,
+      traceGcEventCount: overlappingTraceGcEvents.length,
+      longTaskCount: overlappingLongTasks.length,
+      traceEnabled: trace.enabled === true,
+      traceUnavailable: Boolean(trace.error || trace.health?.parseError),
+    });
     return [{
       frameIndex,
       startMs,
@@ -2208,6 +2347,18 @@ function classifyDropouts({ frame, movementMs, inputSprint, startPerfMs, startWa
         heapDropBytes,
         traceGcEvents: overlappingTraceGcEvents,
         traceCompositorEvents: overlappingTraceCompositorEvents,
+        production: {
+          available: productionEvidence.available,
+          reason: productionEvidence.reason,
+          join: productionEvidence.join,
+          sample: productionEvidence.sample,
+          phases: productionEvidence.phases,
+          counters: productionEvidence.counters,
+          userTiming: overlappingProductionUserTiming,
+          userTimingRole: "supporting evidence only; the production ring remains the machine-readable source of truth",
+          classificationEvidence: productionClassification,
+          inclusiveNestedPhaseWarning: "phase timings are inclusive/nested and are never summed as exclusive partitions",
+        },
       },
       classification: { category, confidence, releaseMeaning, reasons },
     }];
@@ -2274,7 +2425,7 @@ async function measureMovement({ page, cdp, network, consoleMessages, pageErrors
       await page.keyboard.down("w");
       try {
         [frame, qualitySeries] = await Promise.all([
-          sampleFrames(page, movementMs),
+          sampleFrames(page, movementMs, options),
           sampleQualitySeries(page, movementMs),
         ]);
       } finally {
@@ -2283,7 +2434,7 @@ async function measureMovement({ page, cdp, network, consoleMessages, pageErrors
       }
     } else {
       [frame, qualitySeries, traversalExecution] = await Promise.all([
-        sampleFrames(page, movementMs),
+        sampleFrames(page, movementMs, options),
         sampleQualitySeries(page, movementMs),
         driveKinematicTraversal(page, definition),
       ]);
@@ -2349,6 +2500,7 @@ async function measureMovement({ page, cdp, network, consoleMessages, pageErrors
     longTasks,
     longAnimationFrames,
     eventTiming,
+    measureEntries,
     automationEntries,
     trace,
     qualityTransitions: transitions,
@@ -2485,7 +2637,7 @@ async function runProbe(options) {
 
     const initialNetwork = networkSnapshot(network);
     const navigationStartedWallMs = Date.now();
-    await page.goto(options.url, { waitUntil: "domcontentloaded", timeout: options.timeoutMs });
+    await page.goto(productionAttributionTargetUrl(options), { waitUntil: "domcontentloaded", timeout: options.timeoutMs });
 
     const enterGrounds = { buttonFound: false, clicked: false, method: null, error: null };
     const enterButton = page.getByRole("button", { name: /enter (?:the )?grounds/i });
@@ -2594,7 +2746,7 @@ async function runProbe(options) {
       const sampleStartNetwork = networkSnapshot(network);
       const memoryBefore = await readMemoryLight(page);
       const qualityBefore = await readQualityStatus(page);
-      const frame = await sampleFrames(page, options.sampleMs);
+      const frame = await sampleFrames(page, options.sampleMs, options);
       const sampleEndWallMs = Date.now();
       const sampleEndPerfMs = await performanceNow(page);
       const memoryAfter = await readMemoryLight(page);
@@ -2710,19 +2862,64 @@ async function runProbe(options) {
       eventsParsed: movement.trace?.health?.eventsParsed ?? 0,
       parseError: movement.trace?.health?.parseError ?? null,
     }));
+    const productionWindows = [
+      ...probeResults.map((probe) => ({ id: probe.id, kind: "static", production: probe.frame.frameAttribution?.production ?? null })),
+      ...movementResults.map((movement) => ({ id: movement.id, kind: movement.kind, production: movement.frame.frameAttribution?.production ?? null })),
+    ];
+    const productionStates = productionWindows.map((window) => window.production?.state).filter((state) => state && typeof state === "object");
+    const productionEnabled = productionStates.some((state) => state.enabled === true);
+    const productionRepresentative = productionWindows.map((window) => window.production).find((production) => production?.enabled === true) ?? productionWindows[0]?.production ?? null;
+    const productionAttribution = {
+      activation: productionActivationProvenance(options),
+      baseTargetUrl: options.url,
+      effectiveTargetUrl: productionAttributionTargetUrl(options),
+      contract: {
+        kind: "uva-production-perf-attribution",
+        schemaVersion: 1,
+        sourceOfTruth: "ring",
+        userTimingRole: "supporting evidence only",
+      },
+      available: productionRepresentative?.available === true,
+      enabled: productionEnabled,
+      userTiming: productionRepresentative?.state?.userTiming === true,
+      state: productionRepresentative?.state ?? null,
+      ring: {
+        capacity: productionRepresentative?.capture?.capacity ?? null,
+        capturedSamples: productionWindows.reduce((sum, window) => sum + (Number.isFinite(window.production?.capture?.samples) ? window.production.capture.samples : 0), 0),
+        totalFramesRecordedDelta: productionWindows.reduce((sum, window) => sum + (Number.isFinite(window.production?.capture?.totalFramesRecordedDelta) ? window.production.capture.totalFramesRecordedDelta : 0), 0),
+        overflowDroppedSamplesDelta: productionWindows.reduce((sum, window) => sum + (Number.isFinite(window.production?.capture?.overflowDroppedSamplesDelta) ? window.production.capture.overflowDroppedSamplesDelta : 0), 0),
+      },
+      phaseIds: productionRepresentative?.phaseIds ?? [],
+      counterIds: productionRepresentative?.counterIds ?? [],
+      counterSemantics: productionRepresentative?.counterSemantics ?? {},
+      unavailablePhases: productionRepresentative?.unavailablePhases ?? {},
+      windows: productionWindows.map((window) => ({
+        id: window.id,
+        kind: window.kind,
+        enabled: window.production?.enabled === true,
+        available: window.production?.available === true,
+        samples: window.production?.capture?.samples ?? 0,
+        capacity: window.production?.capture?.capacity ?? null,
+        overflowDroppedSamplesDelta: window.production?.capture?.overflowDroppedSamplesDelta ?? null,
+        joinHealth: window.production?.joinHealth ?? null,
+      })),
+    };
     const attribution = {
-      instrumentationVersion: "schema-v3-phase-a-observer-cdp-v1",
+      instrumentationVersion: "schema-v3-production-attribution-consumption-v1",
       observerHealth,
       phaseAlignment: {
-        status: "harness-owned-partial",
+        status: productionEnabled ? "production-ring-joined-by-raf-timestamp" : "production-attribution-disabled-strict-frequency",
         frameClock: "performance.now requestAnimationFrame timestamps",
+        productionClock: "production rafTimestampMs and harness rAF timestamps share the browser performance.now() origin and are joined exactly or within 0.1 ms without wall-clock translation",
         automationClock: "wall-clock Date.now mapped through measured movement start pairs",
         traceClock: "CDP tracing timestamps fitted against paired performance.now/Performance.getMetrics timestamps",
         limitations: [
-          "production application phase markers are unavailable in Phase A because production runtime edits are out of scope",
+          "production phase timings are inclusive/nested and are never summed as exclusive partitions",
+          "production phases explicitly unavailable in the schema-v1 contract remain unavailable and are never fabricated",
           "automation wall-clock mapping is millisecond-granularity and is used only as interference evidence, not proof of causation",
         ],
       },
+      productionAttribution,
       trace: {
         enabled: options.trace !== "off",
         profile: options.trace,
@@ -2780,7 +2977,9 @@ async function runProbe(options) {
       status: "ok",
       startedAt,
       completedAt: new Date().toISOString(),
-      targetUrl: options.url,
+      targetUrl: productionAttributionTargetUrl(options),
+      baseTargetUrl: options.url,
+      productionAttribution: productionActivationProvenance(options),
       browser: {
         name: "chromium",
         version: browserVersion,

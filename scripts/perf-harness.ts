@@ -4,6 +4,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { once } from "node:events";
+import { PRODUCTION_COUNTER_IDS, PRODUCTION_PHASE_IDS, validProductionAttributionSample } from "./lib/perf-attribution-consumption.mjs";
 
 interface FrameSummary {
   samples: number;
@@ -420,6 +421,8 @@ interface HarnessOptions {
   headless: boolean;
   gpuBackend: GpuBackend;
   trace: "off" | "attrib-light" | "attrib-deep";
+  productionAttribution: "off" | "ring" | "timing";
+  productionAttributionCapacity: number;
   traversalPrewarm: boolean;
   baselinePath: string;
   runOutputPath: string | null;
@@ -448,6 +451,8 @@ function usage(): string {
     "  --headless=<boolean>            Launch Chromium headless, default true.",
     "  --gpu-backend=<default|d3d11>   Chromium GPU backend preference, default default.",
     "  --trace=<off|attrib-light|attrib-deep>  Chromium tracing attribution profile, default off.",
+    "  --production-attribution=<off|ring|timing>  Production attribution mode, default off for strict frequency evidence.",
+    "  --production-attribution-capacity=<1..10000>  Production attribution ring capacity when enabled, default 2400.",
     "  --traversal-prewarm=<on|off>   Run unmeasured traversal warmup before measured traversal, default on.",
     "  --baseline=<path>               Baseline report path, default .artifacts/perf/baseline.json.",
     "  --run-output=<path>             Copy the canonical raw JSON report byte-for-byte after validation.",
@@ -487,6 +492,8 @@ function parseArgs(argv: string[]): HarnessOptions {
     headless: true,
     gpuBackend: "default",
     trace: "off",
+    productionAttribution: "off",
+    productionAttributionCapacity: 2400,
     traversalPrewarm: true,
     baselinePath: path.join(process.cwd(), ".artifacts", "perf", "baseline.json"),
     runOutputPath: null,
@@ -535,6 +542,13 @@ function parseArgs(argv: string[]): HarnessOptions {
     } else if (name === "trace") {
       if (value !== "off" && value !== "attrib-light" && value !== "attrib-deep") throw new Error(`trace must be off, attrib-light, or attrib-deep, got ${value}`);
       options.trace = value;
+    } else if (name === "production-attribution") {
+      if (value !== "off" && value !== "ring" && value !== "timing") throw new Error(`production-attribution must be off, ring, or timing, got ${value}`);
+      options.productionAttribution = value;
+    } else if (name === "production-attribution-capacity") {
+      const capacity = positiveInteger(value, name);
+      if (capacity > 10000) throw new Error(`production-attribution-capacity must be between 1 and 10000, got ${value}`);
+      options.productionAttributionCapacity = capacity;
     } else if (name === "traversal-prewarm") {
       if (value !== "on" && value !== "off") throw new Error(`traversal-prewarm must be on or off, got ${value}`);
       options.traversalPrewarm = value === "on";
@@ -1341,6 +1355,112 @@ function dropoutClassificationValid(value: unknown): boolean {
     classification.reasons.every((reason) => typeof reason === "string");
 }
 
+function productionRingStateValid(state: unknown): boolean {
+  if (!isRecord(state)) return false;
+  return state.schemaVersion === 1 &&
+    state.kind === "uva-production-perf-attribution" &&
+    typeof state.enabled === "boolean" &&
+    typeof state.userTiming === "boolean" &&
+    Number.isInteger(state.capacity) &&
+    (state.capacity as number) >= 1 &&
+    (state.capacity as number) <= 10000 &&
+    Number.isInteger(state.ringSamples) &&
+    Number.isInteger(state.totalFramesRecorded) &&
+    Number.isInteger(state.overflowDroppedSamples);
+}
+
+function validateProductionAttributionProvenance(value: unknown, pathName: string, problems: string[]): void {
+  if (!isRecord(value)) {
+    problems.push(`${pathName} production attribution provenance is missing`);
+    return;
+  }
+  const activation = value.activation;
+  if (!isRecord(activation) || (activation.requested !== "off" && activation.requested !== "ring" && activation.requested !== "timing") || activation.defaultOff !== true) {
+    problems.push(`${pathName}.activation must explicitly preserve off/ring/timing provenance and the default-off contract`);
+  }
+  if (!isRecord(value.ring) || !Number.isInteger(value.ring.capacity) || !Number.isInteger(value.ring.capturedSamples) || !Number.isInteger(value.ring.overflowDroppedSamplesDelta)) {
+    problems.push(`${pathName}.ring must preserve capacity, captured sample count, and overflow delta`);
+  }
+  const counterIds = value.counterIds;
+  if (!Array.isArray(counterIds) || PRODUCTION_COUNTER_IDS.some((counter) => !counterIds.includes(counter))) {
+    problems.push(`${pathName}.counterIds must preserve the complete production counter contract`);
+  }
+  const counterSemantics = value.counterSemantics;
+  if (!isRecord(counterSemantics) || PRODUCTION_COUNTER_IDS.some((counter) => typeof counterSemantics[counter] !== "string")) {
+    problems.push(`${pathName}.counterSemantics must preserve complete counter semantics`);
+  }
+  if (!isRecord(value.unavailablePhases) || Object.values(value.unavailablePhases).some((reason) => typeof reason !== "string" || reason.length === 0)) {
+    problems.push(`${pathName}.unavailablePhases must remain explicit`);
+  }
+  const phaseIds = value.phaseIds;
+  if (!Array.isArray(phaseIds) || PRODUCTION_PHASE_IDS.some((phase) => !phaseIds.includes(phase))) {
+    problems.push(`${pathName}.phaseIds must preserve the complete production phase contract`);
+  }
+  if (!Array.isArray(value.windows)) problems.push(`${pathName}.windows join/ring health is missing`);
+}
+
+function validateMovementProductionAttribution(movement: MovementMeasurement, index: number, requested: string, problems: string[]): void {
+  const pathName = `movements[${index}].frame.frameAttribution.production`;
+  const production = movement.frame.frameAttribution?.production;
+  if (!isRecord(production)) {
+    problems.push(`${pathName} is missing`);
+    return;
+  }
+  if (!isRecord(production.activation) || production.activation.requested !== requested) {
+    problems.push(`${pathName}.activation does not match the run-level production attribution request`);
+  }
+  if (!productionRingStateValid(production.state)) {
+    problems.push(`${pathName}.state must preserve schema-v1 ring state`);
+    return;
+  }
+  const state = production.state as Record<string, unknown>;
+  const productionSamples = production.samples;
+  if (!Array.isArray(productionSamples) || productionSamples.some((sample) => !validProductionAttributionSample(sample))) {
+    problems.push(`${pathName}.samples must preserve only valid ordered schema-v1 ring samples`);
+  } else if (productionSamples.some((sample, sampleIndex) => {
+    if (sampleIndex === 0 || !isRecord(sample)) return false;
+    const previous = productionSamples[sampleIndex - 1];
+    return !isRecord(previous) || (sample.frameIndex as number) <= (previous.frameIndex as number) || (sample.rafTimestampMs as number) < (previous.rafTimestampMs as number);
+  })) {
+    problems.push(`${pathName}.samples must remain ordered oldest-to-newest`);
+  }
+  if (!Array.isArray(production.joinedFrames) || production.joinedFrames.length !== movement.frame.rawSamples.length) {
+    problems.push(`${pathName}.joinedFrames must align one production join decision with every harness rAF interval`);
+  }
+  if (!isRecord(production.joinHealth) || production.joinHealth.clock !== "shared browser performance.now() origin; wall-clock is not used") {
+    problems.push(`${pathName}.joinHealth must preserve same-origin rafTimestampMs clock semantics`);
+  }
+  if (!isRecord(production.capture) || !Number.isInteger(production.capture.capacity) || !Number.isInteger(production.capture.samples) || !Number.isInteger(production.capture.overflowDroppedSamplesDelta)) {
+    problems.push(`${pathName}.capture must preserve ring capacity/sample/overflow semantics`);
+  }
+  if (!isRecord(production.unavailablePhases) || Object.keys(production.unavailablePhases).length === 0) {
+    problems.push(`${pathName}.unavailablePhases must remain explicit`);
+  }
+  const joinHealth = production.joinHealth;
+  if (requested === "off") {
+    if (production.enabled === true || state.enabled === true || (Array.isArray(production.samples) && production.samples.length !== 0)) {
+      problems.push(`${pathName} contaminates strict frequency evidence while production attribution is off`);
+    }
+    if (!isRecord(joinHealth) || (joinHealth.status !== "disabled" && joinHealth.status !== "unavailable")) {
+      problems.push(`${pathName}.joinHealth must be explicitly disabled or unavailable for strict frequency evidence`);
+    }
+    return;
+  }
+  if (production.enabled !== true || state.enabled !== true || production.available !== true) {
+    problems.push(`${pathName} was explicitly requested but is not enabled and available`);
+    return;
+  }
+  const health = production.joinHealth;
+  if (!isRecord(health) || (health.status !== "exact" && health.status !== "exact-or-near-exact") || health.unmatchedHarnessFrames !== 0 || (Array.isArray(health.unmatchedProductionSamples) && health.unmatchedProductionSamples.length !== 0) || (Array.isArray(health.malformedSamples) && health.malformedSamples.length !== 0)) {
+    problems.push(`${pathName}.joinHealth must be exact/near-exact with no unmatched or malformed evidence for an explicit attribution run`);
+  }
+  movement.dropouts.forEach((dropout, dropoutIndex) => {
+    if (!isRecord(dropout) || !isRecord(dropout.overlaps) || !isRecord(dropout.overlaps.production)) {
+      problems.push(`movements[${index}].dropouts[${dropoutIndex}] lacks per-dropout production-evidence overlap`);
+    }
+  });
+}
+
 function validateSchemaV3Attribution(measurement: PerfMeasurement): string[] {
   const problems: string[] = [];
   const attribution = measurement.metrics?.attribution;
@@ -1370,8 +1490,14 @@ function validateSchemaV3Attribution(measurement: PerfMeasurement): string[] {
   if (!isRecord(hostMonitor) || typeof hostMonitor.available !== "boolean" || (hostMonitor.available === false && typeof hostMonitor.reason !== "string")) {
     problems.push("schema-v3 hostMonitor availability must be explicit");
   }
+  validateProductionAttributionProvenance(attribution.productionAttribution, "schema-v3 metrics.attribution.productionAttribution", problems);
+  const productionActivation = isRecord(attribution.productionAttribution) && isRecord(attribution.productionAttribution.activation)
+    ? attribution.productionAttribution.activation.requested
+    : "missing";
+  const requestedProductionAttribution = typeof productionActivation === "string" ? productionActivation : "missing";
 
   measurement.movements.forEach((movement, index) => {
+    validateMovementProductionAttribution(movement, index, requestedProductionAttribution, problems);
     if (!Array.isArray(movement.longAnimationFrames)) problems.push(`movements[${index}].longAnimationFrames must be an array`);
     if (!Array.isArray(movement.eventTiming)) problems.push(`movements[${index}].eventTiming must be an array`);
     if (!Array.isArray(movement.dropouts)) problems.push(`movements[${index}].dropouts must be an array`);
@@ -1557,6 +1683,9 @@ function classifyEvidence(
   if (!validation.complete) return "invalid-release-evidence";
   if (provenance.attached || !provenance.production || !provenance.preview || provenance.skipBuild || provenance.dirty) return "development-diagnostic";
   if (measurement.schemaVersion === 3 && measurement.movements.some((movement) => movement.kind === "kinematic-traversal" && movement.traversalPrewarm?.enabled === false)) return "development-diagnostic";
+  const productionAttribution = measurement.metrics?.attribution.productionAttribution;
+  const productionRequested = isRecord(productionAttribution) && isRecord(productionAttribution.activation) ? productionAttribution.activation.requested : "off";
+  if (productionRequested !== "off" || (isRecord(productionAttribution) && productionAttribution.enabled === true)) return "development-diagnostic";
   if (!measurement.browser.webgl.available || measurement.browser.webgl.error !== null) return "invalid-release-evidence";
   if (measurement.browser.webgl.softwareRenderer !== false) return "production-preview-software-renderer-diagnostic";
   if (!measurement.browser.webgl.vendor || !measurement.browser.webgl.renderer || !measurement.browser.webgl.version) return "invalid-release-evidence";
@@ -1691,6 +1820,8 @@ export interface BrowserProbeCommandOptions {
   headless: boolean;
   gpuBackend: GpuBackend;
   trace?: "off" | "attrib-light" | "attrib-deep" | undefined;
+  productionAttribution?: "off" | "ring" | "timing" | undefined;
+  productionAttributionCapacity?: number | undefined;
   traversalPrewarm?: boolean | undefined;
 }
 
@@ -1708,6 +1839,8 @@ export function browserProbeArguments(root: string, targetUrl: string, probeOutp
     `--headless=${options.headless}`,
     `--gpu-backend=${options.gpuBackend}`,
     `--trace=${options.trace ?? "off"}`,
+    `--production-attribution=${options.productionAttribution ?? "off"}`,
+    `--production-attribution-capacity=${options.productionAttributionCapacity ?? 2400}`,
     `--traversal-prewarm=${options.traversalPrewarm === false ? "off" : "on"}`,
   ];
 }
@@ -1797,6 +1930,8 @@ async function main(): Promise<void> {
         headless: options.headless,
         gpuBackend: options.gpuBackend,
         trace: options.trace,
+        productionAttribution: options.productionAttribution,
+        productionAttributionCapacity: options.productionAttributionCapacity,
         traversalPrewarm: options.traversalPrewarm,
         staticProbeCount: measurement.probeCount,
         movementCount: measurement.movementCount,

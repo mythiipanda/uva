@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { evaluateIgnoredWithGit, runPreflight } from "../scripts/lib/release-preflight-core.mjs";
+import { PRODUCTION_COUNTER_IDS, PRODUCTION_PHASE_IDS } from "../scripts/lib/perf-attribution-consumption.mjs";
 import type {
   GitResult,
   GitRunner,
@@ -338,6 +339,57 @@ function passingPerfReport() {
   };
 }
 
+function productionCounterSemantics() {
+  return Object.fromEntries(PRODUCTION_COUNTER_IDS.map((counter) => [counter, `${counter} test semantics`]));
+}
+
+function productionActivation(requested = "off") {
+  return {
+    requested,
+    enabledByHarness: requested !== "off",
+    defaultOff: true,
+    strictFrequencyContamination: requested === "off" ? "none-production-attribution-not-activated" : "explicit-attribution-run-not-release-frequency-evidence",
+    queryParam: requested === "off" ? null : `uvaPerfAttrib=${requested}`,
+    capacityQueryParam: requested === "off" ? null : "uvaPerfAttribCapacity=2400",
+    userTimingQueryParam: requested === "timing" ? "uvaPerfAttribTiming=1" : null,
+  };
+}
+
+function productionFrameEvidence(sampleCount: number, requested = "off") {
+  return {
+    available: true,
+    enabled: requested !== "off",
+    schemaVersion: 1,
+    kind: "uva-production-perf-attribution",
+    activation: productionActivation(requested),
+    state: { schemaVersion: 1, kind: "uva-production-perf-attribution", enabled: requested !== "off", userTiming: requested === "timing", capacity: 2400, ringSamples: 0, totalFramesRecorded: 0, overflowDroppedSamples: 0 },
+    capture: { samples: 0, ringSamplesBeforeDrain: 0, ringSamplesAfterDrain: 0, capacity: 2400, totalFramesRecordedDelta: 0, overflowDroppedSamplesDelta: 0, errors: [] },
+    samples: [],
+    joinedFrames: Array.from({ length: sampleCount }, (_, frameIndex) => ({ frameIndex, join: "unmatched", sample: null })),
+    joinHealth: { status: requested === "off" ? "disabled" : "incomplete", clock: "shared browser performance.now() origin; wall-clock is not used", unmatchedHarnessFrames: 0, unmatchedProductionSamples: [], malformedSamples: [] },
+    counterIds: [...PRODUCTION_COUNTER_IDS],
+    counterSemantics: productionCounterSemantics(),
+    unavailablePhases: { "scene-render-enqueue": "explicitly unavailable", "shadow-map-render": "explicitly unavailable" },
+    reason: requested === "off" ? "production attribution is disabled for strict frequency evidence" : null,
+  };
+}
+
+function productionRunEvidence() {
+  return {
+    activation: productionActivation("off"),
+    contract: { kind: "uva-production-perf-attribution", schemaVersion: 1, sourceOfTruth: "ring" },
+    available: true,
+    enabled: false,
+    state: { schemaVersion: 1, kind: "uva-production-perf-attribution", enabled: false, userTiming: false, capacity: 2400, ringSamples: 0, totalFramesRecorded: 0, overflowDroppedSamples: 0 },
+    ring: { capacity: 2400, capturedSamples: 0, totalFramesRecordedDelta: 0, overflowDroppedSamplesDelta: 0 },
+    phaseIds: [...PRODUCTION_PHASE_IDS],
+    counterIds: [...PRODUCTION_COUNTER_IDS],
+    counterSemantics: productionCounterSemantics(),
+    unavailablePhases: { "scene-render-enqueue": "explicitly unavailable", "shadow-map-render": "explicitly unavailable" },
+    windows: [],
+  };
+}
+
 function schemaV3PerfReport() {
   const report = passingPerfReport() as Record<string, any>;
   report.schemaVersion = 3;
@@ -355,6 +407,7 @@ function schemaV3PerfReport() {
       phaseAlignment: { status: "harness-owned-partial" },
       trace: { enabled: false, profile: "off", categories: [], artifactPaths: [], runs: [], clockSync: { status: "not-required-trace-off" } },
       automationTimeline: { entryCount: 1, cdpSendWrapped: true, pageEvaluateWrapped: true, inputWrapped: true },
+      productionAttribution: productionRunEvidence(),
       hostMonitor: { available: false, reason: "host monitoring unavailable in Phase A" },
     },
   };
@@ -366,7 +419,7 @@ function schemaV3PerfReport() {
     movement.automation = { entries: [], clockMapping: "test" };
     movement.trace = { enabled: false, profile: "off", categories: [], artifactPath: null, clockSync: { before: null, after: null, fit: null }, health: {} };
     movement.dropouts = [];
-    movement.frame.frameAttribution = { memory: { samples: [], missingCount: 0, source: "performance.memory" }, phases: [], fixedSubsteps: [], collisionQueries: [] };
+    movement.frame.frameAttribution = { memory: { samples: [], missingCount: 0, source: "performance.memory" }, phases: [], production: productionFrameEvidence(movement.frame.rawSamples.length), fixedSubsteps: [], collisionQueries: [] };
     movement.frame.renderWorkload = { resource: [] };
     if (movement.kind === "kinematic-traversal") {
       movement.traversalPrewarm = { ...(movement.traversal as object), enabled: true, status: "executed", settleMs: 1000, measured: false, resetApplied: true, resetMethod: "teleport", resetReason: null };
@@ -606,6 +659,25 @@ describe("release preflight", () => {
 
     expect(perf.ok).toBe(true);
     expect(result.ok).toBe(true);
+  });
+
+  it("rejects schema-v3 release-frequency evidence contaminated by explicit production attribution", async () => {
+    const report = schemaV3PerfReport();
+    report.metrics.metrics.attribution.productionAttribution.activation.requested = "ring";
+    report.metrics.metrics.attribution.productionAttribution.enabled = true;
+    const { perf } = await runWithPerf(report);
+
+    expect(perf.ok).toBe(false);
+    expect((perf.failures as string[]).join("\n")).toContain("cannot be used as strict release-frequency evidence");
+  });
+
+  it("rejects schema-v3 evidence when production attribution provenance is malformed", async () => {
+    const report = schemaV3PerfReport();
+    delete report.metrics.metrics.attribution.productionAttribution.counterSemantics.fixedSubsteps;
+    const { perf } = await runWithPerf(report);
+
+    expect(perf.ok).toBe(false);
+    expect((perf.malformed as string[]).join("\n")).toContain("counterSemantics");
   });
 
   it("rejects schema-v3 evidence when traversalPrewarm or observer health is incomplete", async () => {

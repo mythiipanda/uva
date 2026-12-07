@@ -195,8 +195,10 @@ function renderMarkdown(report) {
       }
       const categoryText = Object.entries(categories).map(([category, count]) => `${category}:${count}`).join(", ") || "none";
       const prewarm = movement.traversalPrewarm ? `present (enabled=${movement.traversalPrewarm.enabled}, status=${movement.traversalPrewarm.status}, measured=${movement.traversalPrewarm.measured}, reset=${movement.traversalPrewarm.resetApplied})` : "absent";
-      return `| ${movement.label ?? movement.id ?? "movement"} | ${formatNumber(movement.dropouts?.length, 0)} | ${categoryText} | ${prewarm} | ${movement.trace?.clockSync?.fit?.status ?? "n/a"} |`;
+      const productionJoin = movement.frame?.frameAttribution?.production?.joinHealth?.status ?? "missing";
+      return `| ${movement.label ?? movement.id ?? "movement"} | ${formatNumber(movement.dropouts?.length, 0)} | ${categoryText} | ${prewarm} | ${movement.trace?.clockSync?.fit?.status ?? "n/a"} | ${productionJoin} |`;
     });
+    const production = attribution.productionAttribution ?? {};
     lines.push(
       "",
       "## Schema-v3 dropout attribution health",
@@ -207,10 +209,12 @@ function renderMarkdown(report) {
       `- LoAF observer: ${observerHealth.longAnimationFrame?.observing === true ? "observing" : observerHealth.longAnimationFrame?.error ?? "unknown"}`,
       `- Event-timing observer: ${observerHealth.event?.observing === true ? "observing" : observerHealth.event?.error ?? "unknown"}`,
       `- Trace profile: ${trace.profile ?? "unknown"}; clock sync: ${trace.clockSync?.status ?? "unknown"}`,
+      `- Production attribution: ${production.activation?.requested ?? "missing"} (enabled=${production.enabled === true}); ring capacity ${formatNumber(production.ring?.capacity, 0)}, captured samples ${formatNumber(production.ring?.capturedSamples, 0)}, overflow delta ${formatNumber(production.ring?.overflowDroppedSamplesDelta, 0)}`,
+      `- Production unavailable phases: ${Object.keys(production.unavailablePhases ?? {}).join(", ") || "missing"}`,
       `- Host monitor: ${attribution.hostMonitor?.available === true ? "available" : attribution.hostMonitor?.reason ?? "unavailable"}`,
       "",
-      "| Route | Dropouts | Classification counts | traversalPrewarm | Trace clock fit |",
-      "| --- | ---: | --- | --- | --- |",
+      "| Route | Dropouts | Classification counts | traversalPrewarm | Trace clock fit | Production rAF join |",
+      "| --- | ---: | --- | --- | --- | --- |",
       ...dropoutRows,
     );
   }
@@ -279,6 +283,7 @@ function validateCompatibility(baselineReports, candidateReports) {
     for (const { report, filePath } of side) {
       if (report.schemaVersion !== first.schemaVersion) compatibilityError(`schema version mismatch in ${filePath}`);
       if (report.workload?.qualityPreference !== first.workload?.qualityPreference) compatibilityError(`quality mode mismatch in ${filePath}`);
+      if ((report.workload?.productionAttribution ?? "off") !== (first.workload?.productionAttribution ?? "off")) compatibilityError(`production attribution mode mismatch in ${filePath}`);
       if (report.metrics?.browser?.webgl?.backend !== first.metrics?.browser?.webgl?.backend) compatibilityError(`WebGL backend mismatch in ${filePath}`);
       const viewport = report.metrics?.viewport ?? {};
       const firstViewport = first.metrics?.viewport ?? {};
