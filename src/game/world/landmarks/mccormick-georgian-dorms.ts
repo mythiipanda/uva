@@ -46,6 +46,8 @@ interface EntrancePlacement {
   requestedAlong: number;
   along: number;
   clampedMeters: number;
+  positionXY: Vec2;
+  anchorDisplacementMeters: number;
   groundY: number;
   thresholdY: number;
   stairRiseMeters: number;
@@ -59,6 +61,7 @@ interface BuildingPlan {
   sharedEdgeIndexes: Set<number>;
   pad: TerrainPad | TerrainPadFallback;
   measuredWallHeight: number;
+  wallHeightProvenance: "measured" | "derived-osm-levels";
   roofRise: number;
   roofPeakY: number;
   roofQuality: string;
@@ -74,10 +77,6 @@ interface CohortCounters {
   entrances: number;
   sharedPartyWallEdges: number;
   foundationTriangles: number;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
 }
 
 function endpointKey(point: readonly number[]): string {
@@ -219,8 +218,16 @@ function placeEntrances(
       }
     }
     if (!best) continue;
-    const margin = Math.min(1.35, Math.max(0.65, best.edge.length * 0.22));
-    const along = clamp(best.along, -best.edge.length / 2 + margin, best.edge.length / 2 - margin);
+    // The OSM entrance nodes are deliberate way vertices inserted into nearly
+    // collinear facade runs. The prior end-margin clamp moved every surround by
+    // roughly a meter and contradicted the measured point layer. Keep the exact
+    // projected anchor position instead: because the nodes lie on the measured
+    // wall line (within floating-point noise), facadePoint(..., 0) round-trips to
+    // the authoritative XY anchor while the narrow surround simply spans the
+    // locally straight facade run across the inserted vertex.
+    const along = best.along;
+    const [positionX, positionZ] = facadePoint(best.edge, along, 0);
+    const anchorDisplacementMeters = Math.hypot(positionX - anchor.position[0], positionZ - anchor.position[1]);
     const groundY = terrain?.sampleHeight(anchor.position[0], anchor.position[1]) ?? padBase;
     const waterTableY = padBase + 0.91;
     const riseToWaterTable = waterTableY - groundY;
@@ -237,6 +244,8 @@ function placeEntrances(
       requestedAlong: best.along,
       along,
       clampedMeters: Math.abs(along - best.along),
+      positionXY: [positionX, positionZ],
+      anchorDisplacementMeters,
       groundY,
       thresholdY,
       stairRiseMeters: treatment === "raised" ? Math.max(0, thresholdY - groundY) : 0,
@@ -585,7 +594,8 @@ function makePlan(
     if (ringEdgeShared(ring, index, sharedKeys)) sharedEdgeIndexes.add(index);
   }
   const pad = terrain ? measureTerrainPad(terrain, ring) : { base: 0, min: 0, max: 0, skirtDepth: 1.6 };
-  const measuredWallHeight = MEASURED_BUILDING_HEIGHT_BY_ID.get(building.id)?.heightMeters ?? building.height;
+  const measuredHeightEvidence = MEASURED_BUILDING_HEIGHT_BY_ID.get(building.id);
+  const measuredWallHeight = measuredHeightEvidence?.heightMeters ?? building.height;
   const plan: BuildingPlan = {
     building,
     ring,
@@ -593,6 +603,7 @@ function makePlan(
     sharedEdgeIndexes,
     pad,
     measuredWallHeight,
+    wallHeightProvenance: measuredHeightEvidence?.confidence === 100 ? "measured" : "derived-osm-levels",
     roofRise: 0,
     roofPeakY: pad.base + measuredWallHeight,
     roofQuality: "unbuilt",
@@ -678,7 +689,8 @@ export function buildMcCormickGeorgianDormCohortLandmark(
   }
 
   const exactRoofs = plans.every((plan) => plan.roofQuality === "exact");
-  const measuredEvidence = plans.every((plan) => MEASURED_BUILDING_HEIGHT_BY_ID.get(plan.building.id)?.confidence === 100);
+  const measuredHeightCount = plans.filter((plan) => plan.wallHeightProvenance === "measured").length;
+  const derivedHeightCount = plans.length - measuredHeightCount;
   const raisedEntrances = plans.reduce((sum, plan) => sum + plan.entrances.filter((entrance) => entrance.treatment === "raised").length, 0);
   const lowerLevelEntrances = plans.reduce((sum, plan) => sum + plan.entrances.filter((entrance) => entrance.treatment === "lower-level").length, 0);
   const terrainFit = Object.fromEntries(plans.map((plan) => [plan.building.id, {
@@ -687,6 +699,10 @@ export function buildMcCormickGeorgianDormCohortLandmark(
     padMax: plan.pad.max,
     skirtDepth: Math.max(1.6, plan.pad.skirtDepth),
     wallTopY: plan.pad.base + plan.measuredWallHeight,
+    wallHeightMeters: plan.measuredWallHeight,
+    wallHeightProvenance: plan.wallHeightProvenance,
+    // Compatibility field for existing diagnostics; consult wallHeightProvenance
+    // before treating it as measured evidence for the seven derived-height houses.
     measuredWallHeightMeters: plan.measuredWallHeight,
     modeledRoofPeakY: plan.roofPeakY,
     footprintVertices: plan.ring.length,
@@ -696,6 +712,9 @@ export function buildMcCormickGeorgianDormCohortLandmark(
     basementWindows: plan.basementWindows,
     entranceCount: plan.entrances.length,
     entranceClampMeters: plan.entrances.map((entrance) => Number(entrance.clampedMeters.toFixed(3))),
+    entrancePositionsXY: plan.entrances.map((entrance) => [Number(entrance.positionXY[0].toFixed(3)), Number(entrance.positionXY[1].toFixed(3))]),
+    entranceAnchorDisplacementMeters: plan.entrances.map((entrance) => Number(entrance.anchorDisplacementMeters.toFixed(5))),
+    entranceOsmNodeIds: plan.entrances.map((entrance) => entrance.anchor.osmNodeId),
     entranceTreatments: plan.entrances.map((entrance) => entrance.treatment),
     entranceStairRiseMeters: plan.entrances.map((entrance) => Number(entrance.stairRiseMeters.toFixed(3))),
   }]));
@@ -712,7 +731,10 @@ export function buildMcCormickGeorgianDormCohortLandmark(
       measuredOsmFootprints: true,
       cohortBuildingCount: plans.length,
       connectedResidentialEdge: true,
-      kentDabneySharedPartyWallEdges: counters.sharedPartyWallEdges / 2,
+      pairedSharedPartyWallEdges: counters.sharedPartyWallEdges / 2,
+      pairedCourtyardNegativeSpacePreserved: true,
+      individualMeasuredHouseFootprints: true,
+      monolithicDormitorySlabAvoided: true,
       georgianRevivalDormitoryRhythm: true,
       redBrickMassing: true,
       paintedWhiteTrimAndEaves: true,
@@ -729,28 +751,31 @@ export function buildMcCormickGeorgianDormCohortLandmark(
       pitchedSlateRoofscape: true,
       exactStraightSkeletonRoofs: exactRoofs,
       terrainFollowingFoundations: terrain !== undefined,
-      measuredHeightEvidence: measuredEvidence,
+      measuredWallHeightEvidenceCount: measuredHeightCount,
+      derivedOsmLevelWallHeightCount: derivedHeightCount,
+      wallHeightEvidence: "3-measured-7-derived-osm-levels",
+      committedTriangleBudgetMax: 30000,
       unsupportedDormersAndChimneysOmitted: true,
     },
     [
-      "OpenStreetMap ways 338429403, 44528132, and 44528094 — measured Kent House, Dabney House, and Hancock House dormitory footprints, dormitory/residential identities, brick material tags, gabled roof tags, and preserved entrance-node positions",
-      "in-repo measured building height evidence — confidence-100 measured cohort values used as wall-height envelopes: Kent 10.8 m, Dabney 11.2 m, Hancock 14.1 m; measured q98 peaks bound but do not invent additional roof detail",
-      "data/evidence/facade-entrance/mccormick-georgian-dorm.v1.json — bounded facade/entrance evidence pack preserving exact OSM entrance anchors and deliberately omitting unsupported exact bay counts, portico dimensions, shutters, dormers, downspouts, lettering, and rear microdetail",
+      "OpenStreetMap ways 338429403, 44528132, 44528094, 44528657, 44528229, 44528738, 44528235, 338429291, 338429400, and 338429292 — measured Kent, Dabney, Hancock, Lefevre, Bonnycastle, Echols, Emmet, Humphreys, Metcalf, and Page dormitory footprints, dormitory/residential identities, brick material tags, gabled roof tags, and 21 preserved entrance-node positions",
+      "in-repo measured building height evidence — confidence-100 measured wall-height envelopes only for Kent 10.8 m, Dabney 11.2 m, and Hancock 14.1 m; measured q98 peaks bound but do not invent additional roof detail; the other seven wall heights remain derived from packed OSM level/height data rather than lidar measurements",
+      "data/evidence/facade-entrance/mccormick-georgian-dorm.v1.json — ten-house facade/entrance evidence pack preserving all 21 exact OSM entrance anchors and deliberately omitting unsupported exact bay counts, portico dimensions, shutters, dormers, downspouts, lettering, and rear microdetail",
       "University of Virginia Library, Architecture After Jefferson — McCormick Road Dormitories and Munford Hall, 1946-1951, and The McCormick Road Dormitories Quadrangle, 1949: Eggers and Higgins paired-courtyard dormitory group with restrained Georgian Revival character",
       "University of Virginia Housing & Residence Life, McCormick Road Hall-Style page — current house names and exterior photographs corroborating red brick walls, repetitive light-trimmed punched windows, light eave/gable trim, dark pitched roofs, and restrained entrance surrounds",
     ],
     {
-      evidenceQuality: "measured-osm-footprints-and-heights-plus-official-qualitative-dormitory-evidence; facade-rhythm-derived-not-dimensioned",
+      evidenceQuality: "measured-osm-footprints-and-entrances; mixed-measured-and-derived-wall-heights; official-qualitative-dormitory-evidence; facade-rhythm-derived-not-dimensioned",
       provenance: {
-        measured: "OSM way footprints, OSM entrance-node positions, brick/dormitory/gabled-roof tags, confidence-100 in-repo measured wall-height evidence, and measured terrain pads",
-        derived: "per-building facade-edge orientation, shared Kent/Dabney party-wall suppression, roof skeletons, entrance edge assignment, floor-row count from measured wall height, terrain skirt depth, and cohort-scale street-edge continuity",
-        inferred: "repetitive multi-floor punched sash rhythm, stone-framed raised-basement window cue below the water table, restrained recessed-entrance surround language with shallow projecting pilaster/entablature depth, pale eave/gable rake trim, eave soffit/fascia and stone water-table bearing surfaces, and simplified gable-end cues from the OSM gabled-roof tag and official qualitative exterior evidence",
+        measured: "all ten OSM way footprints, all 21 OSM entrance-node positions, brick/dormitory/gabled-roof tags, confidence-100 in-repo measured wall-height evidence for Kent/Dabney/Hancock only, and measured terrain pads",
+        derived: "packed OSM level/height wall envelopes for Lefevre/Bonnycastle/Echols/Emmet/Humphreys/Metcalf/Page, per-building facade-edge orientation, exact shared party-wall suppression for the four abutting house pairs, roof skeletons, entrance edge assignment without XY clamping, floor-row count from each wall height, terrain skirt depth, and cohort-scale paired-courtyard negative space",
+        inferred: "roof pitch/rise for the seven houses without measured height evidence, repetitive multi-floor punched sash rhythm, stone-framed raised-basement window cue below the water table, restrained recessed-entrance surround language with shallow projecting pilaster/entablature depth, pale eave/gable rake trim, eave soffit/fascia and stone water-table bearing surfaces, and simplified gable-end cues from the OSM gabled-roof tag and official qualitative exterior evidence",
         authoredDesign: "low-poly sash casing and muntins, entrance transom/stoop geometry and terrain-adaptive threshold resolution, trim projections, material color modulation, roof eave overhang, and the exact simplified spacing of bays within each measured facade segment",
         uncertainty: [
           "official evidence supports the repetitive punched-window character qualitatively but does not measure exact bay pitch, window size, muntin count, or floor count; the prior manual facade metadata supplies only a bounded stylized pitch/size starting point",
-          "entrance nodes are preserved as exact plan anchors, but several sit at footprint corners/vertices in OSM; entrance surrounds are centered on the nearest production facade edge with documented clamping rather than wrapped around corners",
+          "entrance nodes are preserved as exact plan anchors at inserted, nearly collinear OSM wall vertices; entrance surrounds are centered on the nearest production facade edge without XY clamping, so the anchor displacement is limited to floating-point noise rather than a surveyed door width/level claim",
           "the preserved OSM entrance nodes do not carry level metadata; on sloped terrain the generator therefore records grade, raised, or lower-level treatments and stair rises as bounded local resolutions rather than claiming surveyed door elevations",
-          "the measured evidence is used as a wall-height envelope; complex-footprint roof rise remains capped by the repository roof solver, so exact ridge/valley geometry and the measured q98 peak are not claimed as measured reconstruction",
+          "measured evidence supplies wall-height envelopes only for Kent, Dabney, and Hancock; the seven additional house heights are derived from packed OSM level/height data, complex-footprint roof rise remains capped or inferred by the repository roof solver, and exact ridge/valley geometry plus measured q98 peaks are not claimed as measured reconstruction",
           "the exact mixture of gabled and hipped roof returns is uncertain on these bent footprints; vertical end cues communicate the OSM gabled-roof evidence while the straight skeleton resolves valleys conservatively",
           "Hancock's OSM two-level tag conflicts with its measured tall roof envelope, so visible floor rows are inferred from the measured height rather than copied from the unreliable level tag",
           "no unsupported chimneys, dormers, shutters, downspouts, lettering, rear service microdetail, or exact portico joinery are introduced",

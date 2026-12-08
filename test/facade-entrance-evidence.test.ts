@@ -111,7 +111,7 @@ describe("facade/entrance evidence schema", () => {
     ]);
     expect(artifacts).toHaveLength(3);
     expect(artifacts.map((artifact) => artifact.pack.status)).toEqual(["fixture", "active", "active"]);
-    expect(artifacts.map((artifact) => artifact.pack.records.length)).toEqual([1, 3, 3]);
+    expect(artifacts.map((artifact) => artifact.pack.records.length)).toEqual([1, 3, 10]);
 
     const world = JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
     const registry = await loadSourceRegistry();
@@ -301,13 +301,13 @@ describe("primary-facade evidence compilation", () => {
       activePackCount: 2,
       fixturePackCount: 1,
       archivedPackCount: 0,
-      recordCount: 7,
-      validatedRecordCount: 7,
+      recordCount: 14,
+      validatedRecordCount: 14,
       missingTargetCount: 0,
       facadeJoinFailureCount: 0,
       entranceJoinFailureCount: 0,
-      compiledRecordCount: 6,
-      compiledFieldCount: 26,
+      compiledRecordCount: 13,
+      compiledFieldCount: 61,
       skippedFixtureRecordCount: 1,
       skippedArchivedRecordCount: 0,
       skippedLowConfidenceRecordCount: 0,

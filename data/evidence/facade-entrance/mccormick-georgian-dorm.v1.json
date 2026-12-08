@@ -1,13 +1,13 @@
 {
   "packVersion": 1,
   "packId": "uva-mccormick-georgian-dorm",
-  "title": "UVA McCormick Road Georgian dormitory facade and entrance evidence",
+  "title": "UVA McCormick Road Georgian dormitory ten-house facade and entrance evidence",
   "issuedAt": "2026-12-05T18:00:00Z",
   "status": "active",
   "curation": {
-    "lane": "mccormick-georgian-dorm-cohort-v1-20261205a",
-    "method": "Bounded three-building curation from pinned OpenStreetMap geometry plus official UVA historical/current evidence. Only qualitative classifications shared across the cohort and exact preserved OSM entrance positions are transcribed. No source imagery is copied, and unsupported dimensions, counts, rear microdetail, portico geometry, shutters, dormers, downspouts, lettering, and courtyard objects are omitted.",
-    "extent": "Exactly Kent House w338429403, Dabney House w44528132, and Hancock House w44528094 on McCormick Road. The other seven McCormick houses are outside this first proof slice.",
+    "lane": "mccormick10-residential-v1",
+    "method": "Bounded ten-house curation from pinned OpenStreetMap geometry plus official UVA historical/current evidence. Only qualitative classifications shared across the cohort and exact preserved OSM entrance positions are transcribed. No source imagery is copied or vendored, and unsupported dimensions, counts, rear microdetail, portico geometry, shutters, dormers, downspouts, lettering, and courtyard objects are omitted. Wall-height claims remain external to this pack: Kent/Dabney/Hancock have separate measured height evidence, while the seven added houses use only derived packed OSM level/height envelopes.",
+    "extent": "Exactly the ten McCormick Road houses: Kent w338429403, Dabney w44528132, Hancock w44528094, Lefevre w44528657, Bonnycastle w44528229, Echols w44528738, Emmet w44528235, Humphreys w338429291, Metcalf w338429400, and Page w338429292.",
     "sourceIds": [
       "OPENSTREETMAP_OVERPASS_API",
       "UVA_LIBRARY_MCCORMICK_ROAD_DORMITORIES",
@@ -308,6 +308,615 @@
       "notes": [
         "Medium confidence because Hancock shares the documented McCormick dormitory character and exact OSM entrance evidence, but its OSM two-level tag conflicts with the measured roof evidence and is not treated as a reliable visual floor count.",
         "Rhythm fields are intentionally omitted: the evidence supports repetitive multi-floor punched openings qualitatively, but not exact measured bay pitch, window size, or count. Exact entrance positions are transcribed only from preserved OSM entrance nodes; unsupported access, door, width, level, ref, and wheelchair metadata are absent."
+      ]
+    },
+    {
+      "recordId": "mccormick-lefevre-house",
+      "target": {
+        "buildingId": "w44528657",
+        "name": "Lefevre House"
+      },
+      "confidence": "medium",
+      "provenance": [
+        {
+          "sourceId": "OPENSTREETMAP_OVERPASS_API",
+          "role": "Target footprint identity, geometry, dormitory/material tags, and exact preserved entrance-node positions",
+          "citation": "OpenStreetMap way 44528657 is tagged name=Lefevre House, building=dormitory, and building:material=brick; its referenced entrance nodes are preserved in the generated world point layer at the positions transcribed in this pack. Observed from the pinned compiler OSM cache on 2026-12-05.",
+          "observedAt": "2026-12-05T18:00:00Z"
+        },
+        {
+          "sourceId": "UVA_LIBRARY_MCCORMICK_ROAD_DORMITORIES",
+          "role": "Institutional historical evidence for restrained Georgian Revival dormitory character and paired courtyard organization",
+          "citation": "University of Virginia Library, Architecture After Jefferson, McCormick Road Dormitories and Munford Hall, 1946-1951, and The McCormick Road Dormitories Quadrangle, 1949. The exhibit identifies the Eggers and Higgins dormitory group, its paired courtyard organization, and restrained Georgian revival character. Inspected 2026-12-05; imagery is cited only and not copied.",
+          "observedAt": "2026-12-05T18:00:00Z"
+        },
+        {
+          "sourceId": "UVA_HOUSING_MCCORMICK_ROAD_HALL_STYLE",
+          "role": "Official current naming and qualitative exterior corroboration",
+          "citation": "University of Virginia Housing & Residence Life, McCormick Road Hall-Style page. The page names the McCormick houses and current exterior photographs corroborate red brick walls, repetitive light-trimmed punched windows, light eave/gable trim, dark pitched roofs, and restrained entrance surrounds. Inspected 2026-12-05; imagery is cited only and not copied.",
+          "observedAt": "2026-12-05T18:00:00Z"
+        }
+      ],
+      "primaryFacade": {
+        "facadeId": "lefevre-osm-entrance-wall-1",
+        "centerLocal": [
+          -785.6,
+          45.9
+        ],
+        "classification": {
+          "opening": "punched",
+          "groundFloor": "punched",
+          "trim": "painted-white",
+          "roofline": "eave",
+          "entrance": "recessed"
+        }
+      },
+      "facades": [
+        {
+          "facadeId": "lefevre-osm-entrance-wall-1",
+          "role": "primary",
+          "centerLocal": [
+            -785.6,
+            45.9
+          ],
+          "entrances": [
+            {
+              "entranceId": "lefevre-osm-n3488227208",
+              "positionLocal": [
+                -785.6,
+                45.9
+              ],
+              "kind": "yes",
+              "osmElementId": "n3488227208"
+            }
+          ]
+        },
+        {
+          "facadeId": "lefevre-osm-entrance-wall-2",
+          "role": "secondary",
+          "centerLocal": [
+            -766.7,
+            24.4
+          ],
+          "entrances": [
+            {
+              "entranceId": "lefevre-osm-n3488227234",
+              "positionLocal": [
+                -766.7,
+                24.4
+              ],
+              "kind": "yes",
+              "osmElementId": "n3488227234"
+            }
+          ]
+        }
+      ],
+      "notes": [
+        "Medium confidence because official sources tightly support the dormitory type and qualitative facade character, while exact dimensions/counts and the semantic courtyard/front hierarchy are not measured.",
+        "Rhythm fields are intentionally omitted: the evidence supports repetitive multi-floor punched openings qualitatively, but not exact measured bay pitch, window size, or count. Exact entrance positions are transcribed only from preserved OSM entrance nodes; unsupported access, door, width, level, ref, and wheelchair metadata are absent.",
+        "Facade role labels are organizational only; this pack does not claim a measured front/rear/courtyard hierarchy for the individual entrance walls."
+      ]
+    },
+    {
+      "recordId": "mccormick-bonnycastle-house",
+      "target": {
+        "buildingId": "w44528229",
+        "name": "Bonnycastle House"
+      },
+      "confidence": "medium",
+      "provenance": [
+        {
+          "sourceId": "OPENSTREETMAP_OVERPASS_API",
+          "role": "Target footprint identity, geometry, dormitory/material tags, and exact preserved entrance-node positions",
+          "citation": "OpenStreetMap way 44528229 is tagged name=Bonnycastle House, building=dormitory, and building:material=brick; its referenced entrance nodes are preserved in the generated world point layer at the positions transcribed in this pack. Observed from the pinned compiler OSM cache on 2026-12-05.",
+          "observedAt": "2026-12-05T18:00:00Z"
+        },
+        {
+          "sourceId": "UVA_LIBRARY_MCCORMICK_ROAD_DORMITORIES",
+          "role": "Institutional historical evidence for restrained Georgian Revival dormitory character and paired courtyard organization",
+          "citation": "University of Virginia Library, Architecture After Jefferson, McCormick Road Dormitories and Munford Hall, 1946-1951, and The McCormick Road Dormitories Quadrangle, 1949. The exhibit identifies the Eggers and Higgins dormitory group, its paired courtyard organization, and restrained Georgian revival character. Inspected 2026-12-05; imagery is cited only and not copied.",
+          "observedAt": "2026-12-05T18:00:00Z"
+        },
+        {
+          "sourceId": "UVA_HOUSING_MCCORMICK_ROAD_HALL_STYLE",
+          "role": "Official current naming and qualitative exterior corroboration",
+          "citation": "University of Virginia Housing & Residence Life, McCormick Road Hall-Style page. The page names the McCormick houses and current exterior photographs corroborate red brick walls, repetitive light-trimmed punched windows, light eave/gable trim, dark pitched roofs, and restrained entrance surrounds. Inspected 2026-12-05; imagery is cited only and not copied.",
+          "observedAt": "2026-12-05T18:00:00Z"
+        }
+      ],
+      "primaryFacade": {
+        "facadeId": "bonnycastle-osm-entrance-wall-1",
+        "centerLocal": [
+          -674.5,
+          -22.2
+        ],
+        "classification": {
+          "opening": "punched",
+          "groundFloor": "punched",
+          "trim": "painted-white",
+          "roofline": "eave",
+          "entrance": "recessed"
+        }
+      },
+      "facades": [
+        {
+          "facadeId": "bonnycastle-osm-entrance-wall-1",
+          "role": "primary",
+          "centerLocal": [
+            -674.5,
+            -22.2
+          ],
+          "entrances": [
+            {
+              "entranceId": "bonnycastle-osm-n3455072129",
+              "positionLocal": [
+                -674.5,
+                -22.2
+              ],
+              "kind": "yes",
+              "osmElementId": "n3455072129"
+            }
+          ]
+        },
+        {
+          "facadeId": "bonnycastle-osm-entrance-wall-2",
+          "role": "secondary",
+          "centerLocal": [
+            -652.6,
+            -4.0
+          ],
+          "entrances": [
+            {
+              "entranceId": "bonnycastle-osm-n3488232853",
+              "positionLocal": [
+                -652.6,
+                -4.0
+              ],
+              "kind": "yes",
+              "osmElementId": "n3488232853"
+            }
+          ]
+        },
+        {
+          "facadeId": "bonnycastle-osm-entrance-wall-3",
+          "role": "secondary",
+          "centerLocal": [
+            -646.8,
+            -19.4
+          ],
+          "entrances": [
+            {
+              "entranceId": "bonnycastle-osm-n3488232854",
+              "positionLocal": [
+                -646.8,
+                -19.4
+              ],
+              "kind": "yes",
+              "osmElementId": "n3488232854"
+            }
+          ]
+        }
+      ],
+      "notes": [
+        "Medium confidence because official sources tightly support the dormitory type and qualitative facade character, while exact dimensions/counts and the semantic courtyard/front hierarchy are not measured.",
+        "Rhythm fields are intentionally omitted: the evidence supports repetitive multi-floor punched openings qualitatively, but not exact measured bay pitch, window size, or count. Exact entrance positions are transcribed only from preserved OSM entrance nodes; unsupported access, door, width, level, ref, and wheelchair metadata are absent.",
+        "Facade role labels are organizational only; this pack does not claim a measured front/rear/courtyard hierarchy for the individual entrance walls."
+      ]
+    },
+    {
+      "recordId": "mccormick-echols-house",
+      "target": {
+        "buildingId": "w44528738",
+        "name": "Echols House"
+      },
+      "confidence": "medium",
+      "provenance": [
+        {
+          "sourceId": "OPENSTREETMAP_OVERPASS_API",
+          "role": "Target footprint identity, geometry, dormitory/material tags, and exact preserved entrance-node positions",
+          "citation": "OpenStreetMap way 44528738 is tagged name=Echols House, building=dormitory, and building:material=brick; its referenced entrance nodes are preserved in the generated world point layer at the positions transcribed in this pack. Observed from the pinned compiler OSM cache on 2026-12-05.",
+          "observedAt": "2026-12-05T18:00:00Z"
+        },
+        {
+          "sourceId": "UVA_LIBRARY_MCCORMICK_ROAD_DORMITORIES",
+          "role": "Institutional historical evidence for restrained Georgian Revival dormitory character and paired courtyard organization",
+          "citation": "University of Virginia Library, Architecture After Jefferson, McCormick Road Dormitories and Munford Hall, 1946-1951, and The McCormick Road Dormitories Quadrangle, 1949. The exhibit identifies the Eggers and Higgins dormitory group, its paired courtyard organization, and restrained Georgian revival character. Inspected 2026-12-05; imagery is cited only and not copied.",
+          "observedAt": "2026-12-05T18:00:00Z"
+        },
+        {
+          "sourceId": "UVA_HOUSING_MCCORMICK_ROAD_HALL_STYLE",
+          "role": "Official current naming and qualitative exterior corroboration",
+          "citation": "University of Virginia Housing & Residence Life, McCormick Road Hall-Style page. The page names the McCormick houses and current exterior photographs corroborate red brick walls, repetitive light-trimmed punched windows, light eave/gable trim, dark pitched roofs, and restrained entrance surrounds. Inspected 2026-12-05; imagery is cited only and not copied.",
+          "observedAt": "2026-12-05T18:00:00Z"
+        }
+      ],
+      "primaryFacade": {
+        "facadeId": "echols-osm-entrance-wall-1",
+        "centerLocal": [
+          -784.7,
+          101.4
+        ],
+        "classification": {
+          "opening": "punched",
+          "groundFloor": "punched",
+          "trim": "painted-white",
+          "roofline": "eave",
+          "entrance": "recessed"
+        }
+      },
+      "facades": [
+        {
+          "facadeId": "echols-osm-entrance-wall-1",
+          "role": "primary",
+          "centerLocal": [
+            -784.7,
+            101.4
+          ],
+          "entrances": [
+            {
+              "entranceId": "echols-osm-n3488251786",
+              "positionLocal": [
+                -784.7,
+                101.4
+              ],
+              "kind": "yes",
+              "osmElementId": "n3488251786"
+            }
+          ]
+        }
+      ],
+      "notes": [
+        "Medium confidence because official sources tightly support the dormitory type and qualitative facade character, while exact dimensions/counts and the semantic courtyard/front hierarchy are not measured.",
+        "Rhythm fields are intentionally omitted: the evidence supports repetitive multi-floor punched openings qualitatively, but not exact measured bay pitch, window size, or count. Exact entrance positions are transcribed only from preserved OSM entrance nodes; unsupported access, door, width, level, ref, and wheelchair metadata are absent.",
+        "Facade role labels are organizational only; this pack does not claim a measured front/rear/courtyard hierarchy for the individual entrance walls."
+      ]
+    },
+    {
+      "recordId": "mccormick-emmet-house",
+      "target": {
+        "buildingId": "w44528235",
+        "name": "Emmet House"
+      },
+      "confidence": "medium",
+      "provenance": [
+        {
+          "sourceId": "OPENSTREETMAP_OVERPASS_API",
+          "role": "Target footprint identity, geometry, dormitory/material tags, and exact preserved entrance-node positions",
+          "citation": "OpenStreetMap way 44528235 is tagged name=Emmet House, building=dormitory, and building:material=brick; its referenced entrance nodes are preserved in the generated world point layer at the positions transcribed in this pack. Observed from the pinned compiler OSM cache on 2026-12-05.",
+          "observedAt": "2026-12-05T18:00:00Z"
+        },
+        {
+          "sourceId": "UVA_LIBRARY_MCCORMICK_ROAD_DORMITORIES",
+          "role": "Institutional historical evidence for restrained Georgian Revival dormitory character and paired courtyard organization",
+          "citation": "University of Virginia Library, Architecture After Jefferson, McCormick Road Dormitories and Munford Hall, 1946-1951, and The McCormick Road Dormitories Quadrangle, 1949. The exhibit identifies the Eggers and Higgins dormitory group, its paired courtyard organization, and restrained Georgian revival character. Inspected 2026-12-05; imagery is cited only and not copied.",
+          "observedAt": "2026-12-05T18:00:00Z"
+        },
+        {
+          "sourceId": "UVA_HOUSING_MCCORMICK_ROAD_HALL_STYLE",
+          "role": "Official current naming and qualitative exterior corroboration",
+          "citation": "University of Virginia Housing & Residence Life, McCormick Road Hall-Style page. The page names the McCormick houses and current exterior photographs corroborate red brick walls, repetitive light-trimmed punched windows, light eave/gable trim, dark pitched roofs, and restrained entrance surrounds. Inspected 2026-12-05; imagery is cited only and not copied.",
+          "observedAt": "2026-12-05T18:00:00Z"
+        }
+      ],
+      "primaryFacade": {
+        "facadeId": "emmet-osm-entrance-wall-1",
+        "centerLocal": [
+          -711.2,
+          82.2
+        ],
+        "classification": {
+          "opening": "punched",
+          "groundFloor": "punched",
+          "trim": "painted-white",
+          "roofline": "eave",
+          "entrance": "recessed"
+        }
+      },
+      "facades": [
+        {
+          "facadeId": "emmet-osm-entrance-wall-1",
+          "role": "primary",
+          "centerLocal": [
+            -711.2,
+            82.2
+          ],
+          "entrances": [
+            {
+              "entranceId": "emmet-osm-n3455072136",
+              "positionLocal": [
+                -711.2,
+                82.2
+              ],
+              "kind": "yes",
+              "osmElementId": "n3455072136"
+            }
+          ]
+        },
+        {
+          "facadeId": "emmet-osm-entrance-wall-2",
+          "role": "secondary",
+          "centerLocal": [
+            -692.8,
+            59.7
+          ],
+          "entrances": [
+            {
+              "entranceId": "emmet-osm-n3488253170",
+              "positionLocal": [
+                -692.8,
+                59.7
+              ],
+              "kind": "yes",
+              "osmElementId": "n3488253170"
+            }
+          ]
+        }
+      ],
+      "notes": [
+        "Medium confidence because official sources tightly support the dormitory type and qualitative facade character, while exact dimensions/counts and the semantic courtyard/front hierarchy are not measured.",
+        "Rhythm fields are intentionally omitted: the evidence supports repetitive multi-floor punched openings qualitatively, but not exact measured bay pitch, window size, or count. Exact entrance positions are transcribed only from preserved OSM entrance nodes; unsupported access, door, width, level, ref, and wheelchair metadata are absent.",
+        "Facade role labels are organizational only; this pack does not claim a measured front/rear/courtyard hierarchy for the individual entrance walls."
+      ]
+    },
+    {
+      "recordId": "mccormick-humphreys-house",
+      "target": {
+        "buildingId": "w338429291",
+        "name": "Humphreys House"
+      },
+      "confidence": "medium",
+      "provenance": [
+        {
+          "sourceId": "OPENSTREETMAP_OVERPASS_API",
+          "role": "Target footprint identity, geometry, dormitory/material tags, and exact preserved entrance-node positions",
+          "citation": "OpenStreetMap way 338429291 is tagged name=Humphreys House, building=dormitory, and building:material=brick; its referenced entrance nodes are preserved in the generated world point layer at the positions transcribed in this pack. Observed from the pinned compiler OSM cache on 2026-12-05.",
+          "observedAt": "2026-12-05T18:00:00Z"
+        },
+        {
+          "sourceId": "UVA_LIBRARY_MCCORMICK_ROAD_DORMITORIES",
+          "role": "Institutional historical evidence for restrained Georgian Revival dormitory character and paired courtyard organization",
+          "citation": "University of Virginia Library, Architecture After Jefferson, McCormick Road Dormitories and Munford Hall, 1946-1951, and The McCormick Road Dormitories Quadrangle, 1949. The exhibit identifies the Eggers and Higgins dormitory group, its paired courtyard organization, and restrained Georgian revival character. Inspected 2026-12-05; imagery is cited only and not copied.",
+          "observedAt": "2026-12-05T18:00:00Z"
+        },
+        {
+          "sourceId": "UVA_HOUSING_MCCORMICK_ROAD_HALL_STYLE",
+          "role": "Official current naming and qualitative exterior corroboration",
+          "citation": "University of Virginia Housing & Residence Life, McCormick Road Hall-Style page. The page names the McCormick houses and current exterior photographs corroborate red brick walls, repetitive light-trimmed punched windows, light eave/gable trim, dark pitched roofs, and restrained entrance surrounds. Inspected 2026-12-05; imagery is cited only and not copied.",
+          "observedAt": "2026-12-05T18:00:00Z"
+        }
+      ],
+      "primaryFacade": {
+        "facadeId": "humphreys-osm-entrance-wall-1",
+        "centerLocal": [
+          -738.9,
+          69.8
+        ],
+        "classification": {
+          "opening": "punched",
+          "groundFloor": "punched",
+          "trim": "painted-white",
+          "roofline": "eave",
+          "entrance": "recessed"
+        }
+      },
+      "facades": [
+        {
+          "facadeId": "humphreys-osm-entrance-wall-1",
+          "role": "primary",
+          "centerLocal": [
+            -738.9,
+            69.8
+          ],
+          "entrances": [
+            {
+              "entranceId": "humphreys-osm-n3455072135",
+              "positionLocal": [
+                -738.9,
+                69.8
+              ],
+              "kind": "yes",
+              "osmElementId": "n3455072135"
+            }
+          ]
+        },
+        {
+          "facadeId": "humphreys-osm-entrance-wall-2",
+          "role": "secondary",
+          "centerLocal": [
+            -736.0,
+            41.5
+          ],
+          "entrances": [
+            {
+              "entranceId": "humphreys-osm-n3488253203",
+              "positionLocal": [
+                -736.0,
+                41.5
+              ],
+              "kind": "yes",
+              "osmElementId": "n3488253203"
+            }
+          ]
+        }
+      ],
+      "notes": [
+        "Medium confidence because official sources tightly support the dormitory type and qualitative facade character, while exact dimensions/counts and the semantic courtyard/front hierarchy are not measured.",
+        "Rhythm fields are intentionally omitted: the evidence supports repetitive multi-floor punched openings qualitatively, but not exact measured bay pitch, window size, or count. Exact entrance positions are transcribed only from preserved OSM entrance nodes; unsupported access, door, width, level, ref, and wheelchair metadata are absent.",
+        "Facade role labels are organizational only; this pack does not claim a measured front/rear/courtyard hierarchy for the individual entrance walls."
+      ]
+    },
+    {
+      "recordId": "mccormick-metcalf-house",
+      "target": {
+        "buildingId": "w338429400",
+        "name": "Metcalf House"
+      },
+      "confidence": "medium",
+      "provenance": [
+        {
+          "sourceId": "OPENSTREETMAP_OVERPASS_API",
+          "role": "Target footprint identity, geometry, dormitory/material tags, and exact preserved entrance-node positions",
+          "citation": "OpenStreetMap way 338429400 is tagged name=Metcalf House, building=dormitory, and building:material=brick; its referenced entrance nodes are preserved in the generated world point layer at the positions transcribed in this pack. Observed from the pinned compiler OSM cache on 2026-12-05.",
+          "observedAt": "2026-12-05T18:00:00Z"
+        },
+        {
+          "sourceId": "UVA_LIBRARY_MCCORMICK_ROAD_DORMITORIES",
+          "role": "Institutional historical evidence for restrained Georgian Revival dormitory character and paired courtyard organization",
+          "citation": "University of Virginia Library, Architecture After Jefferson, McCormick Road Dormitories and Munford Hall, 1946-1951, and The McCormick Road Dormitories Quadrangle, 1949. The exhibit identifies the Eggers and Higgins dormitory group, its paired courtyard organization, and restrained Georgian revival character. Inspected 2026-12-05; imagery is cited only and not copied.",
+          "observedAt": "2026-12-05T18:00:00Z"
+        },
+        {
+          "sourceId": "UVA_HOUSING_MCCORMICK_ROAD_HALL_STYLE",
+          "role": "Official current naming and qualitative exterior corroboration",
+          "citation": "University of Virginia Housing & Residence Life, McCormick Road Hall-Style page. The page names the McCormick houses and current exterior photographs corroborate red brick walls, repetitive light-trimmed punched windows, light eave/gable trim, dark pitched roofs, and restrained entrance surrounds. Inspected 2026-12-05; imagery is cited only and not copied.",
+          "observedAt": "2026-12-05T18:00:00Z"
+        }
+      ],
+      "primaryFacade": {
+        "facadeId": "metcalf-osm-entrance-wall-1",
+        "centerLocal": [
+          -714.0,
+          4.6
+        ],
+        "classification": {
+          "opening": "punched",
+          "groundFloor": "punched",
+          "trim": "painted-white",
+          "roofline": "eave",
+          "entrance": "recessed"
+        }
+      },
+      "facades": [
+        {
+          "facadeId": "metcalf-osm-entrance-wall-1",
+          "role": "primary",
+          "centerLocal": [
+            -714.0,
+            4.6
+          ],
+          "entrances": [
+            {
+              "entranceId": "metcalf-osm-n3455073151",
+              "positionLocal": [
+                -714.0,
+                4.6
+              ],
+              "kind": "yes",
+              "osmElementId": "n3455073151"
+            }
+          ]
+        },
+        {
+          "facadeId": "metcalf-osm-entrance-wall-2",
+          "role": "secondary",
+          "centerLocal": [
+            -742.3,
+            0.5
+          ],
+          "entrances": [
+            {
+              "entranceId": "metcalf-osm-n3488232850",
+              "positionLocal": [
+                -742.3,
+                0.5
+              ],
+              "kind": "yes",
+              "osmElementId": "n3488232850"
+            }
+          ]
+        }
+      ],
+      "notes": [
+        "Medium confidence because official sources tightly support the dormitory type and qualitative facade character, while exact dimensions/counts and the semantic courtyard/front hierarchy are not measured.",
+        "Rhythm fields are intentionally omitted: the evidence supports repetitive multi-floor punched openings qualitatively, but not exact measured bay pitch, window size, or count. Exact entrance positions are transcribed only from preserved OSM entrance nodes; unsupported access, door, width, level, ref, and wheelchair metadata are absent.",
+        "Facade role labels are organizational only; this pack does not claim a measured front/rear/courtyard hierarchy for the individual entrance walls."
+      ]
+    },
+    {
+      "recordId": "mccormick-page-house",
+      "target": {
+        "buildingId": "w338429292",
+        "name": "Page House"
+      },
+      "confidence": "medium",
+      "provenance": [
+        {
+          "sourceId": "OPENSTREETMAP_OVERPASS_API",
+          "role": "Target footprint identity, geometry, dormitory/material tags, and exact preserved entrance-node positions",
+          "citation": "OpenStreetMap way 338429292 is tagged name=Page House, building=dormitory, and building:material=brick; its referenced entrance nodes are preserved in the generated world point layer at the positions transcribed in this pack. Observed from the pinned compiler OSM cache on 2026-12-05.",
+          "observedAt": "2026-12-05T18:00:00Z"
+        },
+        {
+          "sourceId": "UVA_LIBRARY_MCCORMICK_ROAD_DORMITORIES",
+          "role": "Institutional historical evidence for restrained Georgian Revival dormitory character and paired courtyard organization",
+          "citation": "University of Virginia Library, Architecture After Jefferson, McCormick Road Dormitories and Munford Hall, 1946-1951, and The McCormick Road Dormitories Quadrangle, 1949. The exhibit identifies the Eggers and Higgins dormitory group, its paired courtyard organization, and restrained Georgian revival character. Inspected 2026-12-05; imagery is cited only and not copied.",
+          "observedAt": "2026-12-05T18:00:00Z"
+        },
+        {
+          "sourceId": "UVA_HOUSING_MCCORMICK_ROAD_HALL_STYLE",
+          "role": "Official current naming and qualitative exterior corroboration",
+          "citation": "University of Virginia Housing & Residence Life, McCormick Road Hall-Style page. The page names the McCormick houses and current exterior photographs corroborate red brick walls, repetitive light-trimmed punched windows, light eave/gable trim, dark pitched roofs, and restrained entrance surrounds. Inspected 2026-12-05; imagery is cited only and not copied.",
+          "observedAt": "2026-12-05T18:00:00Z"
+        }
+      ],
+      "primaryFacade": {
+        "facadeId": "page-osm-entrance-wall-1",
+        "centerLocal": [
+          -702.1,
+          136.1
+        ],
+        "classification": {
+          "opening": "punched",
+          "groundFloor": "punched",
+          "trim": "painted-white",
+          "roofline": "eave",
+          "entrance": "recessed"
+        }
+      },
+      "facades": [
+        {
+          "facadeId": "page-osm-entrance-wall-1",
+          "role": "primary",
+          "centerLocal": [
+            -702.1,
+            136.1
+          ],
+          "entrances": [
+            {
+              "entranceId": "page-osm-n3488251732",
+              "positionLocal": [
+                -702.1,
+                136.1
+              ],
+              "kind": "yes",
+              "osmElementId": "n3488251732"
+            }
+          ]
+        },
+        {
+          "facadeId": "page-osm-entrance-wall-2",
+          "role": "secondary",
+          "centerLocal": [
+            -673.5,
+            139.6
+          ],
+          "entrances": [
+            {
+              "entranceId": "page-osm-n3488265921",
+              "positionLocal": [
+                -673.5,
+                139.6
+              ],
+              "kind": "yes",
+              "osmElementId": "n3488265921"
+            }
+          ]
+        }
+      ],
+      "notes": [
+        "Medium confidence because official sources tightly support the dormitory type and qualitative facade character, while exact dimensions/counts and the semantic courtyard/front hierarchy are not measured.",
+        "Rhythm fields are intentionally omitted: the evidence supports repetitive multi-floor punched openings qualitatively, but not exact measured bay pitch, window size, or count. Exact entrance positions are transcribed only from preserved OSM entrance nodes; unsupported access, door, width, level, ref, and wheelchair metadata are absent.",
+        "Facade role labels are organizational only; this pack does not claim a measured front/rear/courtyard hierarchy for the individual entrance walls."
       ]
     }
   ]
