@@ -9,12 +9,14 @@ import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
 import { buildLandmarks } from "../src/game/world/landmarks.ts";
 import { UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM } from "../src/lib/interface.ts";
 
-const LANE_ID = "gooch-dillard-corrective-v2";
+const LANE_ID = "resgd3-gooch-dillard";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
-const INTEGRATION_HEAD_BASELINE_TRIANGLES = 1_245_779;
-const INTEGRATION_HEAD_BASELINE_SCENE_TRIANGLES = 1_847_142;
-const BASELINE_WITHOUT_GOOCH_DILLARD_ORDINARY_TRIANGLES = 1_244_313;
+// Measured on the exact clean parent worktree bd094a26720e3fa63813396a685c7fdd83cf2fab
+// with this proof script before the RESGD3 lane edit.
+const INTEGRATION_HEAD_BASELINE_TRIANGLES = 1_243_841;
+const INTEGRATION_HEAD_BASELINE_SCENE_TRIANGLES = 1_890_467;
+const BASELINE_GOOCH_DILLARD_DISTRICT_TRIANGLES = 8_818;
 const [url, outDir, label = "after"] = process.argv.slice(2);
 if (!url || !outDir) {
   console.error("usage: npx tsx scripts/proof-gooch-dillard.mjs <url> <out-dir> [label]");
@@ -96,8 +98,7 @@ function rendererCost(world, terrain) {
   materials.dispose();
   return {
     baselineIntegrationHeadTriangles: INTEGRATION_HEAD_BASELINE_TRIANGLES,
-    baselineWithoutGoochDillardOrdinaryTriangles: BASELINE_WITHOUT_GOOCH_DILLARD_ORDINARY_TRIANGLES,
-    baselineMeasuredOrdinaryFootprintTriangles: INTEGRATION_HEAD_BASELINE_TRIANGLES - BASELINE_WITHOUT_GOOCH_DILLARD_ORDINARY_TRIANGLES,
+    baselineGoochDillardDistrictTriangles: BASELINE_GOOCH_DILLARD_DISTRICT_TRIANGLES,
     afterWorldTriangles: stats.triangles,
     afterSceneTriangles: sceneTriangles,
     afterWorldChunks: stats.chunks,
@@ -232,6 +233,8 @@ try {
     await page.evaluate(({ x, z, yaw: nextYaw, groundY: nextGroundY }) => {
       window.__UVA_PERF__?.teleport(x, z, nextYaw, nextGroundY);
     }, { x: view.x, z: view.z, yaw, groundY });
+    await page.waitForTimeout(90);
+    const initialPlayer = await page.evaluate(() => window.__UVA_PERF__?.getPlayer() ?? null);
     await setPitch(view.pitch);
     await page.waitForTimeout(1100);
     const filename = `${String(index + 1).padStart(2, "0")}-${label}-${view.id}.png`;
@@ -245,6 +248,11 @@ try {
     const circleHits = collision.resolveCircle(view.x, view.z, 0.62, groundY).map((hit) => hit.id);
     const capsuleHits = collision.resolveCapsule(view.x, view.z, 0.62, groundY + 0.03, groundY + 1.95).map((hit) => hit.id);
     const raycastY = collision.raycastDown(view.x, view.z, groundY + 3);
+    const finalPlayer = state.player;
+    const settleDrift = initialPlayer && finalPlayer ? Math.hypot(finalPlayer.x - initialPlayer.x, finalPlayer.z - initialPlayer.z) : null;
+    const positionError = finalPlayer ? Math.hypot(finalPlayer.x - view.x, finalPlayer.z - view.z) : null;
+    const intendedPositionExact = positionError !== null && positionError <= 0.05;
+    const settleDriftWithinGate = settleDrift !== null && settleDrift <= 0.05;
     results.push({
       id: view.id,
       note: view.note,
@@ -263,11 +271,18 @@ try {
       circleHits,
       capsuleHits,
       collisionViolation: circleHits.length > 0 || capsuleHits.length > 0 || raycastY === null || Math.abs(raycastY - groundY) > 0.03,
+      initialPlayer,
+      settleDrift,
+      positionError,
+      intendedPositionExact,
+      settleDriftWithinGate,
       state,
     });
   }
 
   const zeroCollisionViolations = results.every((view) => !view.collisionViolation);
+  const intendedPositionsExact = results.every((view) => view.intendedPositionExact);
+  const settleDriftWithinGate = results.every((view) => view.settleDriftWithinGate);
   const report = {
     schemaVersion: 1,
     lane: LANE_ID,
@@ -278,6 +293,8 @@ try {
     zeroConsoleErrors: consoleErrors.length === 0,
     zeroPageErrors: pageErrors.length === 0,
     zeroCollisionViolations,
+    intendedPositionsExact,
+    settleDriftWithinGate,
     consoleErrors,
     pageErrors,
     views: results,
@@ -287,17 +304,21 @@ try {
     zeroConsoleErrors: report.zeroConsoleErrors,
     zeroPageErrors: report.zeroPageErrors,
     zeroCollisionViolations,
+    intendedPositionsExact,
+    settleDriftWithinGate,
     cost: rendererForCost,
     views: results.map((view) => ({
       id: view.id,
       screenshot: view.file,
       player: view.state.player,
-      drawCalls: view.state.renderer?.drawCalls,
+      drawCalls: view.state.renderer?.calls,
       triangles: view.state.renderer?.triangles,
       collisionViolation: view.collisionViolation,
+      settleDrift: view.settleDrift,
+      positionError: view.positionError,
     })),
   }, null, 2));
-  if (consoleErrors.length > 0 || pageErrors.length > 0 || !zeroCollisionViolations) process.exitCode = 1;
+  if (consoleErrors.length > 0 || pageErrors.length > 0 || !zeroCollisionViolations || !intendedPositionsExact || !settleDriftWithinGate) process.exitCode = 1;
 } finally {
   if (browser) await browser.close();
   collision?.dispose?.();
