@@ -49,6 +49,10 @@ const TURF_REFERENCE_ALBEDO = linearColorGlsl(GRASS);
  * physical luminance measurement: CF-003 requires shaded herringbone/trim to
  * remain legible under alternating sun/shadow, while the UVA Today LOTL header
  * photograph shows a broad warm architectural wash rather than isolated dots.
+ * The bump values are shallow authored relief calibration rather than measured
+ * height: CF-003 proves the herringbone bond/mortar separation but not a bump
+ * amplitude, so the paving texture is used only as a low-scale height source
+ * and procedural relief derivatives remain clamped against speckle.
  */
 export const MATERIAL_RESPONSE_CALIBRATION = {
   shadeIndirectBoost: 0.5,
@@ -57,6 +61,9 @@ export const MATERIAL_RESPONSE_CALIBRATION = {
   shadeAlbedoSqrtMix: 0.32,
   lotlWashStrength: 0.27,
   lotlWashColorHex: 0xffad4d,
+  textureBumpScale: 0.025,
+  proceduralBumpStrength: 2.6,
+  proceduralBumpMaxDerivative: 0.055,
 } as const;
 
 const LOTL_WASH_COLOR = linearColorGlsl(MATERIAL_RESPONSE_CALIBRATION.lotlWashColorHex);
@@ -101,6 +108,17 @@ float uvaValueNoise(vec2 p) {
 
 vec2 uvaHash22(vec2 p) {
   return vec2(uvaHash12(p), uvaHash12(p + vec2(19.19, 7.31)));
+}
+
+vec3 uvaPerturbNormalArb(vec3 surfacePosition, vec3 surfaceNormal, vec2 heightDerivative, float faceDirection) {
+  vec3 sigmaX = normalize(dFdx(surfacePosition.xyz));
+  vec3 sigmaY = normalize(dFdy(surfacePosition.xyz));
+  vec3 surfaceN = normalize(surfaceNormal);
+  vec3 r1 = cross(sigmaY, surfaceN);
+  vec3 r2 = cross(surfaceN, sigmaX);
+  float determinant = dot(sigmaX, r1) * faceDirection;
+  vec3 gradient = sign(determinant) * (heightDerivative.x * r1 + heightDerivative.y * r2);
+  return normalize(abs(determinant) * surfaceN - gradient);
 }
 
 // Walking-scale mineral aggregate is built from finite jittered grains rather
@@ -301,6 +319,8 @@ float uvaGeometricOpeningOwner = 0.0;
 float uvaSuppressProceduralOpenings = 0.0;
 float uvaSurfaceMicroRelief = 0.0;
 float uvaSurfaceGrazingSheen = 0.0;
+float uvaSurfaceBumpHeight = 0.0;
+float uvaSurfaceBumpStrength = 0.0;
 float uvaOpeningIndex = 0.0;
 float uvaMaterialIndex = 2.0;
 float uvaConfidenceIndex = 3.0;
@@ -452,6 +472,14 @@ if (uvaSurfaceDetail > 0.001) {
     * uvaHardscapeUpFacing
     * (1.0 - max(max(uvaBrickMask, uvaVegetationMask), uvaGlassMask))
     * (1.0 - uvaAsphaltMask) * (1.0 - uvaSoilMask);
+  float uvaEncodedPaintedTrimMask = uvaFacadeLane * step(0.5, uvaMaterialIndex) * (1.0 - step(1.5, uvaMaterialIndex));
+  float uvaPaintedTrimLuma = smoothstep(0.5, 0.64, uvaLuma) * (1.0 - smoothstep(0.88, 0.98, uvaLuma));
+  float uvaPaintedTrimMask = max(
+    uvaEncodedPaintedTrimMask,
+    uvaNeutral * uvaPaintedTrimLuma * uvaVertical
+      * (1.0 - max(max(uvaBrickMask, uvaVegetationMask), uvaGlassMask))
+      * (1.0 - max(uvaAsphaltMask, uvaSoilMask))
+  );
   float uvaMineralMask = uvaNeutral * uvaMidLuma * (0.3 + 0.7 * uvaUpFacing)
     * (1.0 - max(max(uvaBrickMask, uvaVegetationMask), uvaGlassMask))
     * (1.0 - uvaAsphaltMask) * (1.0 - uvaSoilMask * 0.55);
@@ -616,6 +644,10 @@ if (uvaSurfaceDetail > 0.001) {
   uvaWarmCastConcreteColor.r *= 1.0 + uvaWarmCastConcreteBinderCentered * 0.016 + uvaFineCentered * 0.006;
   uvaWarmCastConcreteColor.b *= 1.0 - uvaWarmCastConcreteBinderCentered * 0.014 - uvaFineCentered * 0.005;
   uvaDetailColor = mix(uvaDetailColor, uvaWarmCastConcreteColor, uvaWarmCastConcreteMask * 0.72);
+  float uvaPaintedTrimFinish = uvaMiddleCentered * 0.012 + uvaFineCentered * 0.014 + uvaBrushCentered * 0.022 + uvaMineralPore * 0.022;
+  vec3 uvaPaintedTrimColor = uvaGray + (uvaDetailColor - uvaGray) * (0.985 + uvaDetailMiddle * 0.015);
+  uvaPaintedTrimColor *= 1.0 + uvaPaintedTrimFinish;
+  uvaDetailColor = mix(uvaDetailColor, uvaPaintedTrimColor, uvaPaintedTrimMask * 0.46);
   float uvaClayMask = smoothstep(0.055, 0.1, uvaRedEdge) * uvaBrickHue
     * (1.0 - smoothstep(0.18, 0.3, uvaChroma)) * uvaHardscapeUpFacing * (1.0 - uvaGlassMask);
   vec3 uvaClayColor = uvaGray + (uvaDetailColor - uvaGray) * (0.92 + uvaDetailMiddle * 0.08);
@@ -628,14 +660,27 @@ if (uvaSurfaceDetail > 0.001) {
   uvaDetailColor = mix(uvaDetailColor, uvaAsphaltColor, uvaAsphaltMask);
   float uvaBrickMortarRelief = max(uvaBrickMortarCoverage, uvaBrickMortarVerticalCoverage) * uvaBrickDetailFade;
   float uvaReliefSignal = uvaMiddleCentered * 0.14 + uvaFineCentered * 0.08 + uvaWalkingGrain * 0.42 + uvaBrushCentered * 0.1 + uvaTurfFiberCentered * 0.28 + uvaMineralPore * 0.09 + uvaHardscapePore * 0.12 - uvaBrickMortarRelief * 0.038;
-  float uvaReliefMask = clamp(uvaMineralMask * 0.72 + uvaWarmCastConcreteMask * 0.68 + uvaAsphaltMask * 0.86 + uvaBrickMask * 0.42 + uvaClayMask * 0.58 + uvaVegetationMask * uvaGroundFacing * 0.45 + uvaSoilMask * 0.38, 0.0, 1.0);
+  float uvaReliefMask = clamp(uvaMineralMask * 0.72 + uvaWarmCastConcreteMask * 0.68 + uvaAsphaltMask * 0.86 + uvaBrickMask * 0.42 + uvaClayMask * 0.58 + uvaPaintedTrimMask * 0.54 + uvaVegetationMask * uvaGroundFacing * 0.45 + uvaSoilMask * 0.38, 0.0, 1.0);
   float uvaWarmCastConcreteRelief = uvaWarmCastConcreteBinderCentered * 0.16 * uvaWarmCastConcreteMask;
   uvaSurfaceMicroRelief = clamp((uvaReliefSignal * uvaReliefMask + uvaWarmCastConcreteRelief) * uvaNearDetailFade, -0.16, 0.16);
   // Mineral and masonry retain only a weak grazing response, and that response
   // is gated by the same micro-surface signal rather than applied as a uniform
   // plastic sheen over flat albedo.
   float uvaSheenTextureGate = clamp(0.68 + uvaWalkingGrain * 0.62 + uvaMiddleCentered * 0.18 + uvaTurfFiberCentered * 0.14 + uvaMineralPore * 0.18, 0.42, 1.0);
-  uvaSurfaceGrazingSheen = (uvaMineralMask * 0.018 + uvaWarmCastConcreteMask * 0.014 + uvaAsphaltMask * 0.013 + uvaClayMask * 0.012 + uvaBrickMask * 0.006) * uvaMicroDetailFade * uvaSheenTextureGate;
+  uvaSurfaceGrazingSheen = (uvaMineralMask * 0.018 + uvaWarmCastConcreteMask * 0.014 + uvaAsphaltMask * 0.013 + uvaClayMask * 0.012 + uvaBrickMask * 0.006 + uvaPaintedTrimMask * 0.009) * uvaMicroDetailFade * uvaSheenTextureGate;
+  float uvaProceduralSurfaceHeight = uvaMiddleCentered * 0.16
+    + uvaFineCentered * 0.075
+    + uvaBrushCentered * 0.065
+    + uvaWalkingGrain * 0.04
+    + uvaTurfFiberCentered * 0.12
+    + uvaTurfSwardCentered * 0.035
+    + uvaPavementBinderCentered * 0.06
+    + uvaWarmCastConcreteBinderCentered * 0.075
+    + uvaMineralPore * 0.08
+    + uvaHardscapePore * 0.1
+    - uvaBrickMortarRelief * 0.13;
+  uvaSurfaceBumpHeight = clamp(uvaProceduralSurfaceHeight, -0.09, 0.09);
+  uvaSurfaceBumpStrength = uvaReliefMask * uvaNearDetailFade * ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.proceduralBumpStrength)};
 
   if (uvaFacadeLane > 0.5) {
     vec4 uvaOpeningGrid = uvaFacadeOpeningGrid(uvaOpeningGridIndex);
@@ -824,6 +869,8 @@ const SIMPLE_SURFACE_DETAIL_COLOR = /* glsl */ `
 #include <color_fragment>
 float uvaSurfaceMicroRelief = 0.0;
 float uvaSurfaceGrazingSheen = 0.0;
+float uvaSurfaceBumpHeight = 0.0;
+float uvaSurfaceBumpStrength = 0.0;
 if (uvaSurfaceDetail > 0.001) {
   vec3 uvaDetailNormal = normalize(vUvaWorldNormal);
   vec2 uvaDetailUv = abs(uvaDetailNormal.y) > 0.55
@@ -850,6 +897,8 @@ const MINIMAL_SURFACE_DETAIL_COLOR = /* glsl */ `
 #include <color_fragment>
 float uvaSurfaceMicroRelief = 0.0;
 float uvaSurfaceGrazingSheen = 0.0;
+float uvaSurfaceBumpHeight = 0.0;
+float uvaSurfaceBumpStrength = 0.0;
 `;
 
 const ATMOSPHERIC_FOG = /* glsl */ `
@@ -889,6 +938,10 @@ if (uvaDistance > 0.001) {
 export type StylizedSurfaceDetailMode = "full" | "simple" | "none";
 
 export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfaceDetailMode: StylizedSurfaceDetailMode = "simple"): void {
+  if (surfaceDetailMode === "none" && material.map && !material.bumpMap) {
+    material.bumpMap = material.map;
+    material.bumpScale = MATERIAL_RESPONSE_CALIBRATION.textureBumpScale;
+  }
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uvaHorizonAway = ATMOSPHERE_UNIFORMS.horizonAway;
     shader.uniforms.uvaHorizonSun = ATMOSPHERE_UNIFORMS.horizonSun;
@@ -963,6 +1016,17 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
       )
       .replace(LAMBERT_PARS_INCLUDE, TWO_TONE_LAMBERT_PARS)
       .replace(
+        "#include <normal_fragment_maps>",
+        `#include <normal_fragment_maps>
+        vec2 uvaProceduralBumpDerivative = vec2(dFdx(uvaSurfaceBumpHeight), dFdy(uvaSurfaceBumpHeight)) * uvaSurfaceBumpStrength;
+        uvaProceduralBumpDerivative = clamp(
+          uvaProceduralBumpDerivative,
+          vec2(-${glslFloat(MATERIAL_RESPONSE_CALIBRATION.proceduralBumpMaxDerivative)}),
+          vec2(${glslFloat(MATERIAL_RESPONSE_CALIBRATION.proceduralBumpMaxDerivative)})
+        );
+        normal = uvaPerturbNormalArb(-vViewPosition, normal, uvaProceduralBumpDerivative, faceDirection);`,
+      )
+      .replace(
         "#include <color_fragment>",
         surfaceDetailMode === "full"
           ? SURFACE_DETAIL_COLOR
@@ -973,12 +1037,12 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
       .replace(LAMBERT_OUTGOING, STYLIZED_OUTGOING)
       .replace(FOG_INCLUDE, ATMOSPHERIC_FOG);
   };
-  material.customProgramCacheKey = () => `uva-stylized-lambert-v13-warm-cast-concrete-v1-${surfaceDetailMode}`;
-  material.userData.uvaStylizedLightingVersion = 13;
+  material.customProgramCacheKey = () => `uva-stylized-lambert-v14-warm-cast-concrete-v1-${surfaceDetailMode}`;
+  material.userData.uvaStylizedLightingVersion = 14;
 }
 
 export function hasStylizedLighting(material: THREE.MeshLambertMaterial): boolean {
-  return material.userData.uvaStylizedLightingVersion === 13 && Object.prototype.hasOwnProperty.call(material, "onBeforeCompile");
+  return material.userData.uvaStylizedLightingVersion === 14 && Object.prototype.hasOwnProperty.call(material, "onBeforeCompile");
 }
 
 export function applyStylizedLightingToObject(root: THREE.Object3D): void {

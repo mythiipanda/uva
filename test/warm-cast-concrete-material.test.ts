@@ -66,7 +66,7 @@ describe("warm cast-concrete pavement material response", () => {
     expect(materialsSource).toContain("uvaWarmCastConcreteMask * 0.68");
     expect(materialsSource).toContain("uvaWarmCastConcreteMask * 0.014");
     expect(materialsSource).not.toContain("uvaWarmCastConcreteBinderCentered * 0.12");
-    expect(materialsSource).toContain("uva-stylized-lambert-v13-warm-cast-concrete-v1-");
+    expect(materialsSource).toContain("uva-stylized-lambert-v14-warm-cast-concrete-v1-");
   });
 
   it("captures the required New Cabell, concrete-control, and negative-control proof views with quantitative gates", () => {

@@ -12,7 +12,7 @@ describe("material realism shader mechanism", () => {
     expect(materialsSource).toContain("uvaBrickMortarCoverage");
     expect(materialsSource).toContain("uvaBrickMortarVerticalCoverage");
     expect(materialsSource).toContain("uvaBrickUnitWarmth");
-    expect(materialsSource).toContain("uva-stylized-lambert-v13-");
+    expect(materialsSource).toContain("uva-stylized-lambert-v14-");
   });
 
   it("keeps mineral pores, pavement aggregate, turf sward, and fiber detail restrained in the shared material pathway", () => {
@@ -25,6 +25,10 @@ describe("material realism shader mechanism", () => {
     expect(materialsSource).toContain("uvaTurfSwardNoise");
     expect(materialsSource).toContain("uvaTurfSwardCentered");
     expect(materialsSource).toContain("uvaSheenTextureGate");
+    expect(materialsSource).toContain("uvaPaintedTrimMask");
+    expect(materialsSource).toContain("uvaProceduralSurfaceHeight");
+    expect(materialsSource).toContain("uvaSurfaceBumpStrength");
+    expect(materialsSource).toContain("uvaPerturbNormalArb");
     expect(materialsSource).not.toContain("uvaMineralPore * 0.12");
     expect(materialsSource).not.toContain("uvaTurfSwardCentered * 0.12");
   });
