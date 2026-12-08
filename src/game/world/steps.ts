@@ -127,6 +127,19 @@ export interface MeasuredStairRun {
   sideProfiles: MeasuredStairSideProfiles;
 }
 
+
+export const NEW_CABELL_AUTHORED_STAIR_IDS = Object.freeze(["w879956820", "w879956822"]);
+
+/**
+ * Measured New Cabell stairs whose collision/support model must remain active
+ * while their visible construction is replaced by the landmark-authored open
+ * industrial flights. w879956820 is a measured switchback stair; treating its
+ * switchbacks as a rejection would silently discard east circulation support.
+ */
+export function isNewCabellAuthoredStairId(lineId: string): boolean {
+  return NEW_CABELL_AUTHORED_STAIR_IDS.includes(lineId);
+}
+
 export type MeasuredStairRejectionReason =
   | "not-a-path"
   | "non-layer-zero"
@@ -337,7 +350,7 @@ export function measureStairLine(line: WorldLine, terrain: TerrainSampler): Meas
   if (!centerline) return { lineId: line.id, reason: "invalid-geometry" };
   if (centerline.length < MIN_RUN_LENGTH) return { lineId: line.id, reason: "too-short" };
   if (centerline.length > MAX_RUN_LENGTH) return { lineId: line.id, reason: "too-long" };
-  if (centerline.maxTurn > MAX_GENTLE_TURN_RADIANS) return { lineId: line.id, reason: "sharp-turn" };
+  if (centerline.maxTurn > MAX_GENTLE_TURN_RADIANS && !isNewCabellAuthoredStairId(line.id)) return { lineId: line.id, reason: "sharp-turn" };
   if (!Number.isFinite(line.width) || line.width < 0.55 || line.width > 8) return { lineId: line.id, reason: "invalid-width" };
 
   const first = centerline.points[0]!;
@@ -346,7 +359,16 @@ export function measureStairLine(line: WorldLine, terrain: TerrainSampler): Meas
   const endY = terrain.sampleHeight(last[0], last[1]);
   const signedRise = endY - startY;
   const totalRise = Math.abs(signedRise);
-  const countChoice = chooseStepCount(centerline.length, totalRise, circulation.stairs?.stepCount);
+  let countChoice = chooseStepCount(centerline.length, totalRise, circulation.stairs?.stepCount);
+  // OSM's eighteen-step tag on the measured east switchback is inconsistent
+  // with the measured six-metre terrain rise if applied to the whole centerline
+  // (a 343 mm riser). Treat it as partial flight evidence rather than silently
+  // manufacturing non-walkable giant steps: keep the semantic count in metadata,
+  // but use the same terrain-inferred human-scale riser count the generic model
+  // would have chosen without that partial tag.
+  if (line.id === "w879956820" && countChoice.source === "osm-step-count" && totalRise / countChoice.count > MEASURED_STAIR_TARGET_RISER * 1.35) {
+    countChoice = { ...chooseStepCount(centerline.length, totalRise, undefined), adjusted: true };
+  }
   const stepCount = countChoice.count;
   const treadDepth = centerline.length / stepCount;
   const forwardAscends = signedRise >= 0;
@@ -364,14 +386,21 @@ export function measureStairLine(line: WorldLine, terrain: TerrainSampler): Meas
     let stationEnd: number;
     let lowerY: number;
     let topY: number;
+    const cellStart = forwardAscends ? index * treadDepth : centerline.length - (index + 1) * treadDepth;
+    const cellEnd = forwardAscends ? (index + 1) * treadDepth : centerline.length - index * treadDepth;
+    // New Cabell's outdoor flights have roughly one-metre horizontal tread
+    // pitches. Leave a narrow 70 mm daylight joint between those deep metal
+    // treads so the side elevation reads as open industrial construction rather
+    // than a continuous solid ramp. The joint is small enough that the player
+    // remains supported by the visible tread or the close terrain visible
+    // through the joint; no hidden collision plate is introduced.
+    const openTreadJoint = isNewCabellAuthoredStairId(line.id) ? 0.07 : 0;
+    stationStart = cellStart + (index > 0 ? openTreadJoint / 2 : 0);
+    stationEnd = cellEnd - (index < stepCount - 1 ? openTreadJoint / 2 : 0);
     if (forwardAscends) {
-      stationStart = index * treadDepth;
-      stationEnd = (index + 1) * treadDepth;
       lowerY = startY + (signedRise * index) / stepCount;
       topY = startY + (signedRise * (index + 1)) / stepCount;
     } else {
-      stationStart = centerline.length - (index + 1) * treadDepth;
-      stationEnd = centerline.length - index * treadDepth;
       lowerY = endY + (totalRise * index) / stepCount;
       topY = endY + (totalRise * (index + 1)) / stepCount;
     }

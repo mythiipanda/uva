@@ -215,10 +215,10 @@ function distanceToPlanPolygon(u: number, v: number, polygon: readonly (readonly
   return minimum;
 }
 
-function transitionWeight(distanceOutside: number): number {
+function transitionWeight(distanceOutside: number, transitionMeters: number = SCOTT_TERRAIN_GRADING.transitionMeters): number {
   if (distanceOutside <= 0) return 1;
-  if (distanceOutside >= SCOTT_TERRAIN_GRADING.transitionMeters) return 0;
-  return 1 - smoothstep01(distanceOutside / SCOTT_TERRAIN_GRADING.transitionMeters);
+  if (distanceOutside >= transitionMeters) return 0;
+  return 1 - smoothstep01(distanceOutside / transitionMeters);
 }
 
 function roundedRectangleDistance(u: number, v: number, centerU: number, centerV: number, halfU: number, halfV: number): number {
@@ -305,6 +305,226 @@ export function gradeScottTerrainHeight(x: number, z: number, rawHeight: number,
   // evidence object for them in geometry construction hot paths.
   if (Math.abs(u) > 104 || v < -145 || v > 132) return rawHeight;
   return evaluateScottTerrainGrading(x, z, rawHeight, datum).gradedHeight;
+}
+
+
+/**
+ * Narrow measured-circulation grading for the New Cabell courtyard.
+ *
+ * Unlike a courtyard-wide landform cap, this operator is confined to the two
+ * measured footway/connector corridors and the two measured stair corridors. The footway
+ * is a cut-and-fill support surface because its visible paving is the terrain-
+ * conforming collision surface. The stairs are cut-only clearance/support
+ * corridors: their open industrial treads and stringers are structural, while
+ * natural terrain is preserved wherever it already lies below the flight.
+ */
+export const NEW_CABELL_WALKWAY_TERRAIN_GRADING = {
+  footwayHalfWidthMeters: 1.32,
+  footwayTransitionMeters: 3.15,
+  stairHalfWidthMeters: 1.28,
+  stairTransitionMeters: 0.9,
+  stairOpenStructureGapMeters: 0.12,
+  stairEndContactMeters: 1.8,
+} as const;
+
+interface NewCabellProfileNode {
+  readonly x: number;
+  readonly z: number;
+  readonly elevation: number;
+}
+
+const ncNode = (x: number, z: number, elevation: number): NewCabellProfileNode => ({ x, z, elevation });
+
+// Exact measured OSM vertices from w879956821 followed by w879956819. The
+// absolute elevations are a smoothed construction profile derived from the
+// measured terrain contact, not a courtyard-wide pad datum.
+export const NEW_CABELL_CURVED_WALKWAY_PROFILE: readonly NewCabellProfileNode[] = Object.freeze([
+  ncNode(-159.4, 316.2, -14.602),
+  ncNode(-158.9, 317.4, -14.612),
+  ncNode(-155.3, 321.8, -14.625),
+  ncNode(-150.9, 325.5, -14.63),
+  ncNode(-145.7, 329.0, -14.625),
+  ncNode(-140.8, 331.9, -14.62),
+  ncNode(-136.1, 333.1, -14.62),
+  ncNode(-130.9, 334.2, -14.62),
+  ncNode(-123.6, 334.9, -14.615),
+  ncNode(-118.4, 334.3, -14.59),
+  ncNode(-116.4, 332.1, -14.3295),
+]);
+
+// Exact measured stair centerline vertices from w879956822 and w879956820.
+// Endpoint elevations intentionally agree with the footway profile and with
+// existing upper contact terrain; intermediate elevations are interpolated by
+// chainage just as the measured-stair collision model distributes risers.
+
+// w879956818 is short but important: it is the measured connector from the
+// upper north edge into the curved court walkway. Its centerline is preserved
+// exactly. The upper contact is a retained construction elevation rather than
+// the raw one-metre terrain pit; this keeps the short connector walkable while
+// the edge closure remains narrow and no broad terrace is implied.
+export const NEW_CABELL_NORTH_CONNECTOR_PROFILE: readonly NewCabellProfileNode[] = Object.freeze([
+  ncNode(-141.5, 333.7, -14.95),
+  ncNode(-140.8, 331.9, -14.62),
+]);
+
+// Short measured upper-landing connectors for the west stair. They are not a
+// courtyard plaza: the first is a level landing link and the second follows the
+// measured footway down the natural slope at a gentle walking grade.
+export const NEW_CABELL_WEST_UPPER_CONNECTOR_PROFILE: readonly NewCabellProfileNode[] = Object.freeze([
+  ncNode(-153.5, 302.5, -12.0275),
+  ncNode(-154.7, 301.8, -12.0275),
+]);
+export const NEW_CABELL_WEST_UPPER_FOOTWAY_PROFILE: readonly NewCabellProfileNode[] = Object.freeze([
+  ncNode(-154.7, 301.8, -12.0275),
+  ncNode(-155.7, 301.4, -11.94),
+  ncNode(-160, 311.5, -11.5),
+  ncNode(-160.9, 311.2, -11.49),
+]);
+
+export const NEW_CABELL_WEST_STAIR_PROFILE: readonly NewCabellProfileNode[] = Object.freeze([
+  ncNode(-159.4, 316.2, -14.602),
+  ncNode(-153.5, 302.5, -12.0275),
+]);
+
+export const NEW_CABELL_EAST_STAIR_PROFILE: readonly NewCabellProfileNode[] = Object.freeze([
+  // Intermediate elevations are linear-chainage chord controls (the measured
+  // stair rises monotonically through its switchbacks), not raw terrain samples.
+  ncNode(-116.4, 332.1, -14.3295),
+  ncNode(-115.9, 330.8, -14.0048312577),
+  ncNode(-113.1, 331.9, -13.303595743),
+  ncNode(-112.1, 329.4, -12.6759586288),
+  ncNode(-109.2, 330.6, -11.9443855274),
+  ncNode(-105.9, 322.6, -9.9271735928),
+  ncNode(-98.9, 325.5, -8.161),
+]);
+
+const NEW_CABELL_STAIR_LANDING_PADS = Object.freeze([
+  { x: -159.4, z: 316.2, radius: 1.55, elevation: -14.602 },
+  { x: -153.5, z: 302.5, radius: 1.7, elevation: -12.0275 },
+  { x: -116.4, z: 332.1, radius: 1.45, elevation: -14.3295 },
+  { x: -98.9, z: 325.5, radius: 1.85, elevation: -8.161 },
+]);
+
+interface ProfileSample {
+  readonly distance: number;
+  readonly elevation: number;
+  readonly chainage: number;
+  readonly length: number;
+}
+
+function sampleProfileCorridor(x: number, z: number, profile: readonly NewCabellProfileNode[]): ProfileSample | null {
+  if (profile.length < 2) return null;
+  let best: ProfileSample | null = null;
+  let chainageBefore = 0;
+  let totalLength = 0;
+  for (let index = 0; index < profile.length - 1; index += 1) {
+    totalLength += Math.hypot(profile[index + 1]!.x - profile[index]!.x, profile[index + 1]!.z - profile[index]!.z);
+  }
+  for (let index = 0; index < profile.length - 1; index += 1) {
+    const a = profile[index]!;
+    const b = profile[index + 1]!;
+    const abx = b.x - a.x;
+    const abz = b.z - a.z;
+    const lengthSquared = abx * abx + abz * abz;
+    const segmentLength = Math.sqrt(lengthSquared);
+    const t = lengthSquared <= 1e-10 ? 0 : Math.min(Math.max(((x - a.x) * abx + (z - a.z) * abz) / lengthSquared, 0), 1);
+    const px = a.x + abx * t;
+    const pz = a.z + abz * t;
+    const distance = Math.hypot(x - px, z - pz);
+    const chainage = chainageBefore + segmentLength * t;
+    const elevation = a.elevation + (b.elevation - a.elevation) * t;
+    if (!best || distance < best.distance) best = { distance, elevation, chainage, length: totalLength };
+    chainageBefore += segmentLength;
+  }
+  return best;
+}
+
+export interface NewCabellWalkwayTerrainGradingEvaluation {
+  readonly rawHeight: number;
+  readonly gradedHeight: number;
+  readonly footwayWeight: number;
+  readonly stairWeight: number;
+  readonly cutDepth: number;
+  readonly fillDepth: number;
+}
+
+/** Evaluates the narrow New Cabell measured-circulation grading operator. */
+export function evaluateNewCabellWalkwayTerrainGrading(x: number, z: number, rawHeight: number): NewCabellWalkwayTerrainGradingEvaluation {
+  let graded = rawHeight;
+  let footwayWeight = 0;
+  let stairWeight = 0;
+
+  let footwayTarget: { weight: number; elevation: number } | null = null;
+  for (const profile of [NEW_CABELL_CURVED_WALKWAY_PROFILE, NEW_CABELL_NORTH_CONNECTOR_PROFILE, NEW_CABELL_WEST_UPPER_CONNECTOR_PROFILE, NEW_CABELL_WEST_UPPER_FOOTWAY_PROFILE] as const) {
+    const footway = sampleProfileCorridor(x, z, profile);
+    if (!footway) continue;
+    const weight = transitionWeight(
+      Math.max(0, footway.distance - NEW_CABELL_WALKWAY_TERRAIN_GRADING.footwayHalfWidthMeters),
+      NEW_CABELL_WALKWAY_TERRAIN_GRADING.footwayTransitionMeters,
+    );
+    if (weight > 0 && (!footwayTarget || weight > footwayTarget.weight)) {
+      footwayTarget = { weight, elevation: footway.elevation };
+    }
+  }
+  if (footwayTarget) {
+    footwayWeight = footwayTarget.weight;
+    graded += (footwayTarget.elevation - graded) * footwayWeight;
+  }
+
+  for (const profile of [NEW_CABELL_WEST_STAIR_PROFILE, NEW_CABELL_EAST_STAIR_PROFILE] as const) {
+    const stair = sampleProfileCorridor(x, z, profile);
+    if (!stair) continue;
+    const weight = transitionWeight(
+      Math.max(0, stair.distance - NEW_CABELL_WALKWAY_TERRAIN_GRADING.stairHalfWidthMeters),
+      NEW_CABELL_WALKWAY_TERRAIN_GRADING.stairTransitionMeters,
+    );
+    if (weight <= 0) continue;
+    // Open stairs need continuous clearance below the chord, not a solid fill
+    // ribbon. Near both ends the cap returns to exact contact so the flight
+    // lands cleanly; away from the ends a shallow construction gap preserves
+    // the open industrial section. Existing lower natural terrain is retained.
+    const endDistance = Math.min(stair.chainage, stair.length - stair.chainage);
+    const endContact = 1 - smoothstep01(endDistance / NEW_CABELL_WALKWAY_TERRAIN_GRADING.stairEndContactMeters);
+    const gap = NEW_CABELL_WALKWAY_TERRAIN_GRADING.stairOpenStructureGapMeters * (1 - endContact);
+    const clearanceHeight = stair.elevation - gap;
+    const desired = Math.min(graded, clearanceHeight);
+    graded += (desired - graded) * weight;
+    stairWeight = Math.max(stairWeight, weight);
+  }
+
+  // Small exact-contact landing discs close the bottom/top of each open flight.
+  // They are construction landings, not terraces: outside these radii the stair
+  // operator is cut-only and the surrounding natural slope is preserved.
+  for (const pad of NEW_CABELL_STAIR_LANDING_PADS) {
+    const distance = Math.hypot(x - pad.x, z - pad.z);
+    const weight = transitionWeight(Math.max(0, distance - pad.radius), 1.15);
+    if (weight > 0) {
+      graded += (pad.elevation - graded) * weight;
+      stairWeight = Math.max(stairWeight, weight);
+    }
+  }
+
+  return {
+    rawHeight,
+    gradedHeight: graded,
+    footwayWeight,
+    stairWeight,
+    cutDepth: Math.max(0, rawHeight - graded),
+    fillDepth: Math.max(0, graded - rawHeight),
+  };
+}
+
+export function gradeNewCabellWalkwayTerrainHeight(x: number, z: number, rawHeight: number): number {
+  // Conservative world-space bounds cover only the U-shaped court, measured
+  // stair corridors, and their narrow transitions. The outer south slope is
+  // deliberately outside this operator and remains natural terrain.
+  if (x < -164 || x > -94 || z < 297 || z > 340) return rawHeight;
+  return evaluateNewCabellWalkwayTerrainGrading(x, z, rawHeight).gradedHeight;
+}
+
+/** Compose all bounded authored construction grading operators in one canonical order. */
+export function gradeAuthoredTerrainHeight(x: number, z: number, rawHeight: number, scottDatum: number): number {
+  return gradeNewCabellWalkwayTerrainHeight(x, z, gradeScottTerrainHeight(x, z, rawHeight, scottDatum));
 }
 
 /** Raw datum at the stadium center, before applying the bounded grading operator. */
@@ -397,7 +617,7 @@ export function createBlendedInnerGrid(outer: WorldHeightGrid, inner: WorldInner
         const outerHeight = sampleGridTriangulated(outer, xs[gx]!, zs[gz]!, readOuterHeight);
         ungradedHeight = weight <= 0 ? outerHeight : outerHeight + (innerHeight - outerHeight) * weight;
       }
-      return gradeScottTerrainHeight(xs[gx]!, zs[gz]!, ungradedHeight, gradingDatum);
+      return gradeAuthoredTerrainHeight(xs[gx]!, zs[gz]!, ungradedHeight, gradingDatum);
     },
   };
   if (!outerCache) {
@@ -435,7 +655,7 @@ export function createTerrainSampler(terrain: WorldTerrain | undefined): Terrain
     if (rawHeight === undefined) return undefined;
     const gx = index % terrain.cols;
     const gz = Math.floor(index / terrain.cols);
-    return gradeScottTerrainHeight(
+    return gradeAuthoredTerrainHeight(
       terrain.originX + gx * terrain.cellSize,
       terrain.originZ + gz * terrain.cellSize,
       rawHeight,

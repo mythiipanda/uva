@@ -318,7 +318,22 @@ export function describeCentralCornerHardscapeAdmission(lines: readonly WorldLin
   };
 }
 
+
+export const NEW_CABELL_WEST_STAIR_BARRIER_ID = "w879956823";
+
+export const NEW_CABELL_MEASURED_WALKWAY_IDS = Object.freeze(["w879956818", "w879956819", "w879956821", "w879956826", "w879956827"]);
+const NEW_CABELL_WALKWAY_CONCRETE = 0xd0c8b7;
+const NEW_CABELL_WALKWAY_JOINT = 0x8f897c;
+export const NEW_CABELL_WALKWAY_SURFACE_LIFT = 0.028;
+export const NEW_CABELL_WALKWAY_JOINT_LIFT = 0.034;
+
+/** Narrow measured New Cabell footways whose finish is pale walking-scale concrete. */
+export function isNewCabellMeasuredWalkway(line: WorldLine): boolean {
+  return NEW_CABELL_MEASURED_WALKWAY_IDS.includes(line.id);
+}
+
 export function pathSurfaceColor(line: WorldLine): number {
+  if (isNewCabellMeasuredWalkway(line)) return NEW_CABELL_WALKWAY_CONCRETE;
   switch (line.circulation?.surface) {
     case "asphalt":
       return ASPHALT_PATH;
@@ -352,6 +367,7 @@ export function pathSurfaceColor(line: WorldLine): number {
 }
 
 export function pathEdgeColor(line: WorldLine, centralLawn: boolean): number {
+  if (isNewCabellMeasuredWalkway(line)) return NEW_CABELL_WALKWAY_CONCRETE;
   const surface = line.circulation?.surface;
   if (surface === "brick") return centralLawn ? PAVER_LAWN_TRANSITION : PAVER_EDGE;
   if (surface === "asphalt") return ROAD_EDGE;
@@ -376,6 +392,7 @@ interface PathJointSpec {
   hex: number;
   construction?: "control-joints" | "brick-pavers";
   rhythmic?: boolean;
+  surfaceY?: number;
 }
 
 interface PathFrame {
@@ -388,6 +405,9 @@ interface PathFrame {
 }
 
 export function pathSurfaceJointSpec(line: WorldLine): PathJointSpec | null {
+  if (isNewCabellMeasuredWalkway(line)) {
+    return { spacing: 4.35, depth: 0.022, hex: NEW_CABELL_WALKWAY_JOINT, surfaceY: NEW_CABELL_WALKWAY_JOINT_LIFT };
+  }
   // The two measured central Lawn colonnade footways are covered by the
   // evidence-specific herringbone replacement floor in landmarks/lawn.ts.
   // Suppress the generic running-bond joint construction here rather than
@@ -665,7 +685,7 @@ export function pushPathSurfaceJointsTo(
 
   const inset = Math.min(0.08, width * 0.08);
   const half = Math.max(0.2, width / 2 - inset);
-  return pushPaverTransverseJointsTo(points, cumulative, length, half, spec.spacing, spec.depth, PATH_SURFACE_JOINT_Y, spec.hex, sinkFor, terrainConformance, CONTROL_JOINT_RELIEF_DROP, 5);
+  return pushPaverTransverseJointsTo(points, cumulative, length, half, spec.spacing, spec.depth, spec.surfaceY ?? PATH_SURFACE_JOINT_Y, spec.hex, sinkFor, terrainConformance, CONTROL_JOINT_RELIEF_DROP, 5);
 }
 
 function latticePositions(min: number, max: number, spacing: number): number[] {
