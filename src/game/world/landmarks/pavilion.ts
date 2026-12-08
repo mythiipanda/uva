@@ -81,7 +81,7 @@ export const PAVILION_CLOSE_RANGE_DETAIL_MODEL = {
   sashBarWidthMeters: 0.035,
   doorPanelWidthMeters: 0.045,
   doorRevealDepthMeters: 0.085,
-  porticoSoffitRecessMeters: 0.11,
+  porticoSoffitRecessMeters: 0.16,
   porticoSoffitShadowHex: PORTICO_SOFFIT_SHADOW,
   shutterHex: SHUTTER_GREEN,
   inference: "Order-specific capital, modillion, door-reveal, and portico-soffit cues preserve silhouette and shadow hierarchy without claiming carved-ornament fidelity.",
@@ -786,7 +786,7 @@ function pushColossalPortico(
   pushPorticoSoffitFrame(sink, porticoW, frontZ - 0.04, depth + 0.08, entablatureY0, entablatureY0 + 0.22);
   pushBox(sink, 0, depthCenter + 0.02, porticoW + 0.46, depth + 0.24, entablatureY0 + 0.22, entablatureY0 + 0.52, COLUMN_WHITE);
   pushBox(sink, 0, depthCenter + 0.04, porticoW + 0.72, depth + 0.5, entablatureY0 + 0.52, entablatureY1, TRIM_WHITE);
-  pushEntablatureRelief(sink, character.entablature, porticoW, frontEdge + 0.16, entablatureY0 + 0.48);
+  pushEntablatureRelief(sink, character.entablature, porticoW, frontEdge + 0.22, entablatureY0 + 0.48);
 
   const pedimentBase = entablatureY1;
   if (character.pediment) {

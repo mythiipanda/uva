@@ -9,7 +9,6 @@ import {
   ROOF_SLATE,
   STONE,
   TRIM_WHITE,
-  WOOD_AREA,
 } from "../../materials/palette";
 import { applyStylizedLighting, type WorldMaterials } from "../../render/materials";
 import { buildGeometry, colorRGB, createSink, pushQuad, type GeometrySink } from "../../render/merge";
@@ -19,11 +18,11 @@ import { axisCoords, axisPoint, lawnAxis, type LawnAxis } from "../lawn";
 import { buildLawnSection, colonnadeColumnPositions, sampleLongitudinalCenterline, terraceSegmentElevations, type ColonnadeColumnPosition, type LawnSection } from "../lawn-section";
 import {
   polylineLength,
-  pushLatticeSpan,
   pushOrientedBox,
   pushOrientedVerticalPanel,
   pushPrism,
 } from "./classical";
+import { appendGeometrySink, pushAcademicalRailLattice, pushSingleSidedVerticalPanel, verticalPanelNormalSign } from "./academical-order";
 
 // CF-003 proves diagonal brick units and visible joints/wear, not exact paint
 // values. These restrained value shifts are authored material-response
@@ -33,7 +32,9 @@ const BRICK_PAVER = 0x9f604c;
 const HERRINGBONE_MORTAR = 0x4a3931;
 const HERRINGBONE_BORDER = 0x83503f;
 const SHUTTER_GREEN = 0x26362f;
+const STUDENT_DOOR_GREEN = 0x40594d;
 const SHUTTER_SHADOW = 0x1d2924;
+const COLONNADE_CEILING_PLASTER = 0xe4ddcf;
 
 export const LAWN_COLONNADE_HERRINGBONE_MODEL = {
   evidence: "Measured visual fact: evidence-pack CF-003 East Lawn colonnade photograph shows herringbone brick pavers; exact brick unit dimensions and wear are not measured.",
@@ -209,7 +210,7 @@ function buildColonnadePavingGeometry(path: readonly Vec2[], width: number, terr
 }
 
 function buildColonnadePavingMesh(runs: readonly ColonnadeRun[], terrain: TerrainSampler | undefined): THREE.Mesh | null {
-  const geometries = runs.map((run) => buildColonnadePavingGeometry(run.path, LAWN_COLONNADE_HERRINGBONE_MODEL.floorWidthMeters, terrain));
+  const geometries = runs.map((run) => buildColonnadePavingGeometry(run.pavingPath, LAWN_COLONNADE_HERRINGBONE_MODEL.floorWidthMeters, terrain));
   if (geometries.length === 0) return null;
   const geometry = geometries.length === 1 ? geometries[0]! : mergeGeometries(geometries, false);
   if (geometries.length > 1) for (const part of geometries) part.dispose();
@@ -240,7 +241,12 @@ export const LAWN_COLONNADE_RHYTHM_MODEL = {
 
 interface ColonnadeRun {
   side: 1 | -1;
+  /** Architectural centerline, coarsened because redundant 6 m ribbon joints
+ * do not change the nearly straight measured covered-walk silhouette. */
   path: Vec2[];
+  /** Dense paving centerline retained separately so the bounded herringbone
+ * replacement ribbon keeps its exact provenance and cost discipline. */
+  pavingPath: Vec2[];
   frontagePath: Vec2[];
   columns: ColonnadeColumnPosition[];
 }
@@ -253,12 +259,14 @@ function colonnadeRuns(section: LawnSection): ColonnadeRun[] {
   for (const side of [-1, 1] as const) {
     const line = section.colonnadePaths[side];
     if (!line) continue;
-    const path = sampleLongitudinalCenterline(line, section.axis, 12, 198, 6);
+    const path = sampleLongitudinalCenterline(line, section.axis, 12, 198, 12);
+    const pavingPath = sampleLongitudinalCenterline(line, section.axis, 12, 198, 6);
     const frontagePath = sampleLongitudinalCenterline(line, section.axis, 12, 198, LAWN_COLONNADE_RHYTHM_MODEL.frontageBaySpacingMeters);
     if (path.length >= 2 && frontagePath.length >= 2) {
       runs.push({
         side,
         path,
+        pavingPath,
         frontagePath,
         columns: colonnadeColumnPositions(section, side, 12, 198, LAWN_COLONNADE_RHYTHM_MODEL.structuralColumnSpacingMeters),
       });
@@ -335,21 +343,23 @@ function pushOpeningFrame(
 ): void {
   const trim = 0.11;
   const proud = 0.095;
+  const faceSign = verticalPanelNormalSign(tx, tz, nx, nz);
   for (const side of [-1, 1]) {
     const cx = x + tx * side * (width / 2 + trim / 2) + nx * proud;
     const cz = z + tz * side * (width / 2 + trim / 2) + nz * proud;
-    pushOrientedVerticalPanel(sink, cx, cz, tx, tz, trim, y0 - 0.04, y1 + 0.04, TRIM_WHITE);
+    pushSingleSidedVerticalPanel(sink, cx, cz, tx, tz, trim, y0 - 0.04, y1 + 0.04, TRIM_WHITE, faceSign);
 
     // Full-thickness painted jambs connect the proud architrave back to the
     // recessed leaf/glazing. They are planar thickness cues, not surface paint:
-    // at an oblique walking view the opening now has a measurable wall depth.
+    // at an oblique walking view the opening reads as a measured architrave depth even though the underlying room massing is not punched.
     const jamb = LAWN_COLONNADE_RHYTHM_MODEL.openingJambDepthMeters;
     const jx = x + tx * side * (width / 2 - 0.012) - nx * jamb * 0.5;
     const jz = z + tz * side * (width / 2 - 0.012) - nz * jamb * 0.5;
-    pushOrientedVerticalPanel(sink, jx, jz, nx, nz, jamb, y0 + 0.02, y1 - 0.02, TRIM_WHITE);
+    const jambSign = verticalPanelNormalSign(nx, nz, -side * tx, -side * tz);
+    pushSingleSidedVerticalPanel(sink, jx, jz, nx, nz, jamb, y0 + 0.02, y1 - 0.02, TRIM_WHITE, jambSign);
   }
-  pushOrientedVerticalPanel(sink, x + nx * proud, z + nz * proud, tx, tz, width + trim * 2, y1, y1 + trim, TRIM_WHITE);
-  pushOrientedVerticalPanel(sink, x + nx * proud, z + nz * proud, tx, tz, width + trim * 1.55, y0 - trim, y0, STONE);
+  pushSingleSidedVerticalPanel(sink, x + nx * proud, z + nz * proud, tx, tz, width + trim * 2, y1, y1 + trim, TRIM_WHITE, faceSign);
+  pushSingleSidedVerticalPanel(sink, x + nx * proud, z + nz * proud, tx, tz, width + trim * 1.55, y0 - trim, y0, STONE, faceSign);
 }
 
 /** Close-range colonnade sash and shutter cues. Bars are paper-thin planar
@@ -368,20 +378,24 @@ function pushColonnadeWindowDetail(
   y1: number,
 ): void {
   const bar = LAWN_COLONNADE_RHYTHM_MODEL.sashBarWidthMeters;
-  const reveal = LAWN_COLONNADE_RHYTHM_MODEL.openingRevealDepthMeters;
-  const detailX = x - nx * (reveal - 0.024);
-  const detailZ = z - nz * (reveal - 0.024);
-  pushOrientedVerticalPanel(sink, detailX, detailZ, tx, tz, bar, y0 + 0.04, y1 - 0.04, TRIM_WHITE);
-  const midY = (y0 + y1) / 2;
-  pushOrientedVerticalPanel(sink, detailX, detailZ, tx, tz, width * 0.88, midY - bar / 2, midY + bar / 2, TRIM_WHITE);
+  const faceSign = verticalPanelNormalSign(tx, tz, nx, nz);
+  const detailX = x + nx * 0.024;
+  const detailZ = z + nz * 0.024;
+  for (const offset of [-width / 6, width / 6]) {
+    pushSingleSidedVerticalPanel(sink, detailX + tx * offset, detailZ + tz * offset, tx, tz, bar, y0 + 0.04, y1 - 0.04, TRIM_WHITE, faceSign);
+  }
+  for (const fraction of [0.34, 0.5, 0.67]) {
+    const y = y0 + (y1 - y0) * fraction;
+    pushSingleSidedVerticalPanel(sink, detailX, detailZ, tx, tz, width * 0.88, y - bar / 2, y + bar / 2, TRIM_WHITE, faceSign);
+  }
   const shutterW = LAWN_COLONNADE_RHYTHM_MODEL.shutterWidthMeters;
   for (const side of [-1, 1]) {
     const sx = x + tx * side * (width / 2 + shutterW / 2 + 0.045) + nx * 0.032;
     const sz = z + tz * side * (width / 2 + shutterW / 2 + 0.045) + nz * 0.032;
-    pushOrientedVerticalPanel(sink, sx, sz, tx, tz, shutterW, y0 - 0.01, y1 + 0.01, SHUTTER_GREEN);
-    for (const fraction of [0.3, 0.68]) {
+    pushSingleSidedVerticalPanel(sink, sx, sz, tx, tz, shutterW, y0 - 0.01, y1 + 0.01, SHUTTER_GREEN, faceSign);
+    for (const fraction of [0.5]) {
       const y = y0 + (y1 - y0) * fraction;
-      pushOrientedVerticalPanel(sink, sx + nx * 0.004, sz + nz * 0.004, tx, tz, shutterW * 0.84, y - 0.016, y + 0.016, SHUTTER_SHADOW);
+      pushSingleSidedVerticalPanel(sink, sx + nx * 0.004, sz + nz * 0.004, tx, tz, shutterW * 0.84, y - 0.016, y + 0.016, SHUTTER_SHADOW, faceSign);
     }
   }
 }
@@ -395,14 +409,14 @@ function pushColonnadeDoorPanels(
   nx: number,
   nz: number,
 ): void {
-  const reveal = LAWN_COLONNADE_RHYTHM_MODEL.openingRevealDepthMeters;
-  const detailX = x - nx * (reveal - 0.018);
-  const detailZ = z - nz * (reveal - 0.018);
+  const faceSign = verticalPanelNormalSign(tx, tz, nx, nz);
+  const detailX = x + nx * 0.024;
+  const detailZ = z + nz * 0.024;
   for (const offset of [-0.24, 0.24]) {
-    pushOrientedVerticalPanel(sink, detailX + tx * offset, detailZ + tz * offset, tx, tz, 0.04, 0.72, 2.16, BRICK_DARK);
+    pushSingleSidedVerticalPanel(sink, detailX + tx * offset, detailZ + tz * offset, tx, tz, 0.04, 0.72, 2.16, SHUTTER_SHADOW, faceSign);
   }
   for (const y of [1.04, 1.52, 1.98]) {
-    pushOrientedVerticalPanel(sink, detailX, detailZ, tx, tz, 0.76, y - 0.02, y + 0.02, BRICK_DARK);
+    pushSingleSidedVerticalPanel(sink, detailX, detailZ, tx, tz, 0.76, y - 0.02, y + 0.02, SHUTTER_SHADOW, faceSign);
   }
 }
 
@@ -413,7 +427,7 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
   const lx = axis.dz;
   const lz = -axis.dx;
 
-  pushRibbonUnderside(sink, path, 3.02, 3.0, TRIM_WHITE);
+  pushRibbonUnderside(sink, path, 3.02, 3.0, COLONNADE_CEILING_PLASTER);
   // Three stepped fascia tiers preserve the cornice depth without paying for
   // a fourth nearly coplanar strip in every 6 m segment.
   pushWallStrip(sink, path, 3.02, 0.18, TRIM_WHITE, 3.0, false);
@@ -428,27 +442,63 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
     // walk reading as a classical order rather than a row of white pipes;
     // ten sides are enough at this radius because silhouette and spacing carry the evidence.
     const baseH = LAWN_COLONNADE_RHYTHM_MODEL.columnBaseHeightMeters;
-    pushOrientedBox(sink, spot.x, spot.z, tx, tz, 0.52, 0.52, 0.02, 0.12, COLUMN_WHITE, false);
-    pushPrism(sink, spot.x, spot.z, 0.32, 0.27, 0.1, baseH, 8, COLUMN_WHITE, false, true);
-    pushPrism(sink, spot.x, spot.z, 0.27, 0.215, baseH, 2.82, 8, COLUMN_WHITE, false, true);
-    pushOrientedBox(sink, spot.x, spot.z, tx, tz, 0.46, 0.46, 2.8, 3.02, COLUMN_WHITE, false);
+    pushOrientedBox(sink, spot.x, spot.z, tx, tz, 0.36, 0.36, 0.02, 0.12, COLUMN_WHITE, true);
+    pushPrism(sink, spot.x, spot.z, 0.21, 0.185, 0.1, baseH, 10, COLUMN_WHITE, true, true);
+    pushPrism(sink, spot.x, spot.z, 0.185, 0.155, baseH, 2.82, 10, COLUMN_WHITE, false, true);
+    pushOrientedBox(sink, spot.x, spot.z, tx, tz, 0.34, 0.34, 2.8, 3.02, COLUMN_WHITE, false);
     const tieCenter = axisPoint(axis, spot.t, spot.l + side * 0.845);
     pushOrientedVerticalPanel(sink, tieCenter[0], tieCenter[1], lx, lz, 2.02, 2.74, 3.03, TRIM_WHITE);
   }
 
-  // X lattice at the Lawn-facing roof edge, the strongest repeated silhouette
-  // in the reference photos.
+  // Chinese-railing lattice at the Lawn-facing roof edge. The lane-local rail
+  // sits directly on the roof fascia and uses thinner, tighter wood fretwork:
+  // the evidence supports the repeated railing silhouette, but the prior coarse
+  // oversized X grid read as a sequence of schematic arches in close views.
   const outer: Vec2[] = path.map((p) => {
     const c = axisCoords(axis, p[0], p[1]);
     return axisPoint(axis, c.t, c.l - side * 1.5);
   });
   for (let i = 0; i < outer.length - 1; i += 1) {
-    pushLatticeSpan(sink, outer[i]![0], outer[i]![1], outer[i + 1]![0], outer[i + 1]![1], 3.72, 0.78, TRIM_WHITE, 1.55, true, i === outer.length - 2);
+    pushAcademicalRailLattice(sink, outer[i]![0], outer[i]![1], outer[i + 1]![0], outer[i + 1]![1], 3.67, 0.68, TRIM_WHITE, 1.15, i === outer.length - 2);
+  }
+
+  // Continuous brick rear wall. The covered walk is a room-depth pedestrian
+  // order, not a freestanding white screen: the brick wall physically closes
+  // the back of the walk while the door/window assemblies below remain visually
+  // recessed behind proud architraves; the uncut measured room massing is an explicit omission.
+  const rearWallPath: Vec2[] = path.map((p) => {
+    const c = axisCoords(axis, p[0], p[1]);
+    return axisPoint(axis, c.t, c.l + side * 1.2);
+  });
+  const normalX = -side * lx;
+  const normalZ = -side * lz;
+  for (let i = 0; i < rearWallPath.length - 1; i += 1) {
+    const a = rearWallPath[i]!;
+    const b = rearWallPath[i + 1]!;
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const length = Math.hypot(dx, dz);
+    if (length < 1e-6) continue;
+    const cx = (a[0] + b[0]) / 2;
+    const cz = (a[1] + b[1]) / 2;
+    const faceSign = verticalPanelNormalSign(dx / length, dz / length, normalX, normalZ);
+    // Zero-thickness walk-facing masonry and plate surfaces replace the prior
+    // double-sided strip: generic measured room massing already supplies the
+    // hidden backing volume, so the room-facing duplicate faces are redundant.
+    pushSingleSidedVerticalPanel(sink, cx, cz, dx, dz, length + 0.045, 0.06, 2.72, BRICK, faceSign);
+    pushSingleSidedVerticalPanel(sink, cx + normalX * 0.025, cz + normalZ * 0.025, dx, dz, length + 0.055, 2.72, 2.88, TRIM_WHITE, faceSign);
+  }
+
+  // End responds terminate the measured covered-walk order where each run
+  // meets the pavilion/Rotunda-end mass. They are restrained rectangular
+  // pilaster strips rather than invented ornament, and capless side faces keep
+  // their cost bounded because the entablature and paving close the ends.
+  for (const endPoint of [rearWallPath[0], rearWallPath[rearWallPath.length - 1]]) {
+    if (!endPoint) continue;
+    pushOrientedBox(sink, endPoint[0], endPoint[1], tx, tz, 0.32, 0.14, 0.08, 2.88, TRIM_WHITE, false);
   }
 
   // Repeating doors and windows on the brick back wall.
-  const normalX = -side * lx;
-  const normalZ = -side * lz;
   let bay = 0;
   for (let i = 0; i < run.frontagePath.length - 1; i += 1) {
     const a = run.frontagePath[i]!;
@@ -464,15 +514,20 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
       bay += 1;
       if (bay % 3 === 0) {
         pushOpeningFrame(sink, p[0], p[1], tx, tz, normalX, normalZ, 1.08, 0.48, 2.5);
-        const reveal = LAWN_COLONNADE_RHYTHM_MODEL.openingRevealDepthMeters;
-        pushOrientedVerticalPanel(sink, p[0] - normalX * reveal, p[1] - normalZ * reveal, tx, tz, 0.98, 0.5, 2.38, WOOD_AREA);
+        pushSingleSidedVerticalPanel(sink, p[0] + normalX * 0.012, p[1] + normalZ * 0.012, tx, tz, 0.98, 0.5, 2.38, STUDENT_DOOR_GREEN, verticalPanelNormalSign(tx, tz, normalX, normalZ));
         pushColonnadeDoorPanels(sink, p[0], p[1], tx, tz, normalX, normalZ);
-        pushOrientedVerticalPanel(sink, p[0] - normalX * (reveal - 0.012), p[1] - normalZ * (reveal - 0.012), tx, tz, 0.78, 2.2, 2.52, GLASS);
+        pushOrientedVerticalPanel(sink, p[0] + normalX * 0.006, p[1] + normalZ * 0.006, tx, tz, 0.78, 2.2, 2.52, GLASS);
+        const transomX = p[0] + normalX * 0.012;
+        const transomZ = p[1] + normalZ * 0.012;
+        for (const offset of [-0.25, 0, 0.25]) {
+          pushSingleSidedVerticalPanel(sink, transomX + tx * offset, transomZ + tz * offset, tx, tz, 0.034, 2.22, 2.5, TRIM_WHITE, verticalPanelNormalSign(tx, tz, normalX, normalZ));
+        }
+        for (const y of [2.3, 2.43]) {
+          pushSingleSidedVerticalPanel(sink, transomX, transomZ, tx, tz, 0.76, y - 0.017, y + 0.017, TRIM_WHITE, verticalPanelNormalSign(tx, tz, normalX, normalZ));
+        }
       } else {
         pushOpeningFrame(sink, p[0], p[1], tx, tz, normalX, normalZ, 0.94, 1.02, 2.32);
-        const reveal = LAWN_COLONNADE_RHYTHM_MODEL.openingRevealDepthMeters;
-        pushOrientedVerticalPanel(sink, p[0] - normalX * reveal, p[1] - normalZ * reveal, tx, tz, 0.86, 1.13, 2.2, GLASS);
-        pushOrientedVerticalPanel(sink, p[0] - normalX * (reveal - 0.018), p[1] - normalZ * (reveal - 0.018), tx, tz, 0.08, 1.13, 2.2, TRIM_WHITE);
+        pushOrientedVerticalPanel(sink, p[0] + normalX * 0.012, p[1] + normalZ * 0.012, tx, tz, 0.86, 1.13, 2.2, GLASS);
         pushColonnadeWindowDetail(sink, p[0], p[1], tx, tz, normalX, normalZ, 0.86, 1.13, 2.2);
       }
     }
@@ -488,6 +543,54 @@ function compensateAbsoluteVertices(sink: GeometrySink, start: number, terrain: 
     const z = sink.positions[i + 2] ?? 0;
     sink.positions[i + 1] = localY - terrain.sampleHeight(x, z);
   }
+}
+
+function centerlineLateralAt(run: ColonnadeRun, axis: LawnAxis, t: number): number {
+  const stations = run.path.map((point) => axisCoords(axis, point[0], point[1]));
+  if (stations.length === 0) return 0;
+  if (t <= stations[0]!.t) return stations[0]!.l;
+  for (let i = 0; i < stations.length - 1; i += 1) {
+    const a = stations[i]!;
+    const b = stations[i + 1]!;
+    if (t <= b.t) {
+      const f = (t - a.t) / Math.max(1e-6, b.t - a.t);
+      return a.l + (b.l - a.l) * f;
+    }
+  }
+  return stations[stations.length - 1]!.l;
+}
+
+/** Append the colonnade with elevations locked to the covered-walk centerline
+ * at the same Lawn-chainage. The prior per-vertex terrain conformance made
+ * crosswise ceiling beams, capitals, and wall plates lean with local terrain
+ * samples. Real construction instead steps/slopes longitudinally while each
+ * cross-section remains horizontally coherent. Longitudinal terrain following
+ * is preserved because the centerline elevation is evaluated at every vertex's
+ * own axis position. */
+function appendTerrainLockedColonnade(
+  target: GeometrySink,
+  source: GeometrySink,
+  axis: LawnAxis,
+  runs: readonly ColonnadeRun[],
+  terrain: TerrainSampler | undefined,
+): void {
+  if (!terrain) {
+    appendGeometrySink(target, source);
+    return;
+  }
+  const east = runs.find((run) => run.side === 1);
+  const west = runs.find((run) => run.side === -1);
+  for (let i = 0; i < source.positions.length; i += 3) {
+    const x = source.positions[i] ?? 0;
+    const z = source.positions[i + 2] ?? 0;
+    const coord = axisCoords(axis, x, z);
+    const run = coord.l >= 0 ? east : west;
+    if (!run) continue;
+    const centerL = centerlineLateralAt(run, axis, coord.t);
+    const [centerX, centerZ] = axisPoint(axis, coord.t, centerL);
+    source.positions[i + 1] = (source.positions[i + 1] ?? 0) + terrain.sampleHeight(centerX, centerZ);
+  }
+  appendGeometrySink(target, source);
 }
 
 /** Lawn terraces, serpentine garden walls and the architectural colonnade layer in world coordinates. */
@@ -506,6 +609,7 @@ export function buildLawnLandmark(
   }
   const sink = createSink();
   const section = buildLawnSection(world, terrain);
+  const runs = section ? colonnadeRuns(section) : [];
   const lx = axis.dz;
   const lz = -axis.dx;
   if (section) {
@@ -559,8 +663,6 @@ export function buildLawnLandmark(
   }
 
   if (section) {
-    const runs = colonnadeRuns(section);
-    for (const run of runs) emitColonnadeRun(sink, axis, run);
     const paving = buildColonnadePavingMesh(runs, terrain);
     // The root landmark merger strips UVs, so the single textured floor mesh
     // intentionally remains a direct root child rather than being absorbed
@@ -606,6 +708,12 @@ export function buildLawnLandmark(
       }
     }
   }
+  if (runs.length > 0) {
+    const colonnadeSink = createSink();
+    for (const run of runs) emitColonnadeRun(colonnadeSink, axis, run);
+    appendTerrainLockedColonnade(sink, colonnadeSink, axis, runs, terrain);
+  }
+
   const body = new THREE.Mesh(buildGeometry(sink), materials.solid);
   body.name = serpentineCount > 0 ? "landmark-the-lawn-body-serpentine" : "landmark-the-lawn-body";
   body.castShadow = true;
