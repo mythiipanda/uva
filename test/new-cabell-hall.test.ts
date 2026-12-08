@@ -21,6 +21,7 @@ interface RhythmSummary {
   floors: number;
   windows: number;
   piers: number;
+  walkingScaleReveals: number;
 }
 
 function targetWorld(): WorldSnapshot {
@@ -119,6 +120,10 @@ describe("New Cabell Hall measured massing", () => {
     expect(landmark.userData.features.continuousPunchedWindows).toBeGreaterThan(280);
     expect(landmark.userData.features.projectingFacadeBayPiers).toBeGreaterThan(35);
     expect(landmark.userData.features.punchedWindowGlassRecessMeters).toBeCloseTo(0.19, 5);
+    expect(landmark.userData.features.walkingScaleWindowReveals).toBeGreaterThanOrEqual(40);
+    expect(landmark.userData.features.walkingScaleWindowReveals).toBe(
+      (landmark.userData.provenance.facadeRhythm as RhythmSummary[]).reduce((sum, item) => sum + item.walkingScaleReveals, 0),
+    );
     expect(landmark.userData.features.dominantFacadeBayPitchMeters).toBeCloseTo(3.2, 5);
     expect(landmark.userData.features.dominantFacadeFloorCount).toBe(6);
     for (const item of rhythm) {
@@ -158,6 +163,13 @@ describe("New Cabell Hall measured massing", () => {
     expect(features.courtyardOpenMeasuredStairs).toBe(2);
     expect(features.courtyardMeasuredStairTreadPlanes).toBe(51);
     expect(features.courtyardNorthConnectorRetainingEdges).toBe(2);
+    expect(features.courtyardBuiltLowerCourt).toBe(true);
+    expect(features.courtyardCurvedStoneEdgeSegments).toBeGreaterThanOrEqual(12);
+    expect(features.courtyardLayeredPlantingBeds).toBe(3);
+    expect(features.courtyardLayeredPlantingBedSegments).toBeGreaterThanOrEqual(18);
+    expect(features.courtyardFacadeClerestoryBays).toBeGreaterThanOrEqual(6);
+    expect(features.courtyardGlassStairEntranceDoors).toBe(2);
+    expect(features.courtyardVisualStairPadFrameCorrected).toBe(true);
     expect(features.duplicateMonolithicExteriorStairMass).toBe(false);
     expect(features.courtyardTerrainDrapedWalkingSurfaces).toBe(false);
     expect(features.westCourtyardExteriorStair).toBe(true);
@@ -182,6 +194,18 @@ describe("New Cabell Hall measured massing", () => {
     expect(east.stepCountAdjusted).toBe(true);
     expect(east.riserHeight).toBeLessThanOrEqual(0.18);
     expect(stairs.rejections.filter((rejection) => rejection.lineId === "w879956820")).toHaveLength(0);
+
+    // Visual landmark vertices are pad-relative, so adding the assembled
+    // object's pad elevation must recover the exact measured tread planes used
+    // by collision. This guards the NC5 correction from silently regressing
+    // into floating or buried stair construction.
+    const worldYs = vertexYs(landmark).map((y) => y + landmark.position.y);
+    for (const tread of [west.treads[0]!, west.treads.at(-1)!, east.treads[0]!, east.treads.at(-1)!]) {
+      expect(
+        worldYs.some((y) => Math.abs(y - tread.topY) <= 0.001),
+        `visual tread plane ${tread.topY}`,
+      ).toBe(true);
+    }
     materials.dispose();
   });
 

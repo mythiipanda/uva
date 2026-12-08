@@ -352,7 +352,7 @@ export function describeCentralCornerHardscapeAdmission(lines: readonly WorldLin
 export const NEW_CABELL_WEST_STAIR_BARRIER_ID = "w879956823";
 
 export const NEW_CABELL_MEASURED_WALKWAY_IDS = Object.freeze(["w879956818", "w879956819", "w879956821", "w879956826", "w879956827"]);
-const NEW_CABELL_WALKWAY_CONCRETE = 0xd0c8b7;
+const NEW_CABELL_WALKWAY_CONCRETE = 0xf0e4c8;
 const NEW_CABELL_WALKWAY_JOINT = 0x8f897c;
 export const NEW_CABELL_WALKWAY_SURFACE_LIFT = 0.028;
 export const NEW_CABELL_WALKWAY_JOINT_LIFT = 0.034;
