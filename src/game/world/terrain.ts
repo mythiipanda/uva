@@ -38,6 +38,7 @@ import {
   pathSurfaceColor,
   pathSurfaceJointSpec,
   pushPathSurfaceJointsTo,
+  buildCarriagewayIndex,
   pushPedestrianCrossingTo,
   pushPlazaPavingJointsTo,
   pushRoadSurfaceConstructionTo,
@@ -987,6 +988,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   }
 
   let explicitColonnades = false;
+  const crossingCarriagewayIndex = buildCarriagewayIndex(world.lines);
   for (const line of world.lines) {
     if (line.points.length < 2) continue;
     // w879956824 is measured layer=-1 stair evidence inside the west underpass.
@@ -1068,7 +1070,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     const centralLawn = axis && isCentralLawnPath(line, axis);
     if (line.circulation?.feature === "crossing") {
       for (const run of runs) {
-        pushPedestrianCrossingTo(run, line.width, line.circulation.surface, detailedRouteEdge, solidSink, tintSeed, detailedRouteEdge ? terrainConformance : measuredContactLine(line) ? outerHardscapeConformance : undefined);
+        pushPedestrianCrossingTo(run, line.width, line.circulation.surface, detailedRouteEdge, solidSink, tintSeed, detailedRouteEdge ? terrainConformance : measuredContactLine(line) ? outerHardscapeConformance : undefined, crossingCarriagewayIndex);
       }
       continue;
     }
