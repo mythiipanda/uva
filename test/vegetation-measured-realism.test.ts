@@ -88,6 +88,11 @@ describe("measured vegetation realism", () => {
     expect(plan.canopyYScale).toBeGreaterThan(3.9);
     expect(plan.trunkWidthScale).toBeCloseTo(treeTrunkWidthScale(plan.targetCrownRadiusMeters, plan.targetHeightMeters), 8);
     expect(plan.trunkWidthScale).toBeGreaterThan(treeTrunkWidthScale(plan.targetCrownRadiusMeters, 24));
+    // The measured 30m crown height must not stretch a smooth unbranched bole
+    // proportionally into a telephone pole. Broadleaf scaffold limbs take over
+    // after a walking-scale trunk segment while crown scaling remains exact.
+    expect(2.3 * plan.trunkHeightScale).toBeLessThan(5.1);
+    expect(2.3 * plan.trunkHeightScale).toBeGreaterThan(3.8);
 
     const geometry = buildCanopyGeometry(plan.archetype);
     geometry.computeBoundingBox();

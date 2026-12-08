@@ -88,19 +88,24 @@ const LEAF_MAP_FRAGMENT = /* glsl */ `
   // construction-paper sheet at walking distance; clustered cutouts let
   // overlapping cards show depth while the dark recessed core prevents sky
   // pinholes from becoming noise.
-  float uvaDetailAlphaWeight = 0.72 + uvaEdgeFeather * 0.24;
+  // Shell foliage uses the repeated cutout strongly through the card interior,
+  // not only at the rim. The recessed backing remains visible through those
+  // separations, so hidden mass is not redrawn at full density on every
+  // overlapping card.
+  float uvaDetailAlphaWeight = 0.84 + uvaEdgeFeather * 0.12;
   float uvaLeafAlpha = uvaMacroLeaf.a * mix( 1.0, uvaDetailCut, uvaDetailAlphaWeight );
-  float uvaMacroLum = max( dot( uvaMacroLeaf.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.04 );
-  float uvaDetailLum = dot( uvaDetailLeaf.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
-  vec3 uvaLeafRgb = uvaMacroLeaf.rgb * mix( vec3( 1.0 ), vec3( clamp( uvaDetailLum / uvaMacroLum, 0.68, 1.32 ) ), 0.68 );
+  // The green channel is a close luminance proxy for this green-biased
+  // procedural texture. A constant mean-normalized detail multiplier preserves
+  // leaf-scale value grain without a variable reciprocal for every canopy texel.
+  vec3 uvaLeafRgb = uvaMacroLeaf.rgb * (0.548 + uvaDetailLeaf.g * 0.55);
   // Crown-volume ambient occlusion: recessed and card-center foliage loses
   // value while outer lobes keep a narrow sunlit rim. This is intentionally
   // smooth and card-coherent rather than per-pixel noise, so the result reads
   // as layered woody canopy depth instead of confetti.
   float uvaCanopyInterior = 1.0 - smoothstep( 0.42, 0.9, vUvaLeaf.z );
-  float uvaCardCenterShadow = ( 1.0 - smoothstep( 0.25, 0.85, uvaCardEdge ) ) * 0.07;
-  float uvaOuterRimLift = smoothstep( 0.52, 0.92, vUvaLeaf.z ) * 0.08;
-  float uvaCanopyValue = clamp( 0.92 - uvaCanopyInterior * 0.1 - uvaCardCenterShadow + uvaOuterRimLift, 0.76, 1.04 );
+  float uvaCardCenterShadow = ( 1.0 - smoothstep( 0.25, 0.85, uvaCardEdge ) ) * 0.0945;
+  float uvaOuterRimLift = smoothstep( 0.52, 0.92, vUvaLeaf.z ) * 0.096;
+  float uvaCanopyValue = clamp( 0.9 - uvaCanopyInterior * 0.15 - uvaCardCenterShadow + uvaOuterRimLift, 0.68, 1.04 );
   diffuseColor *= vec4( uvaLeafRgb * uvaCanopyValue, uvaLeafAlpha );
 #endif
 `;
@@ -401,8 +406,13 @@ vec3 uvaCanopyHueLight = uvaCanopyAlbedoHue * uvaCanopyLightLum;
 // substantial hue-preserving component stops shaded summer foliage from
 // collapsing to brown and keeps autumn russet/gold separation legible.
 vec3 uvaCanopyLit = mix(uvaStylized, uvaCanopyHueLight, 0.68);
-float uvaCanopyUpFill = clamp(normalize(vUvaWorldNormal).y * 0.5 + 0.5, 0.0, 1.0);
+vec3 uvaCanopyWorldNormal = normalize(vUvaWorldNormal);
+float uvaCanopyUpFill = clamp(uvaCanopyWorldNormal.y * 0.5 + 0.5, 0.0, 1.0);
 uvaCanopyLit += uvaCanopyAlbedoHue * (0.045 + uvaCanopyUpFill * 0.035) * (1.0 - uvaNightAmount * 0.55);
+// Underside depth is carried by the map-stage interior/card-center value terms
+// and vertex-level crown shading. Keeping the outgoing-light path at the parent
+// shader's instruction count avoids paying an extra full-crown fragment cost
+// for a second occlusion approximation.
 // Evidence-constrained evening inference: low sun and the documented warm
 // Lighting-of-the-Lawn installation graze outer leaves rather than lighting
 // the whole crown uniformly. Reuse the shared atmosphere uniforms and keep the
@@ -410,12 +420,12 @@ uvaCanopyLit += uvaCanopyAlbedoHue * (0.045 + uvaCanopyUpFill * 0.035) * (1.0 - 
 // while crown edges gain depth and warmth without any extra light, shadow pass,
 // geometry, or draw call. The small coefficients are authored visual
 // calibration, not a measured irradiance value.
-vec3 uvaCanopyWorldNormal = normalize(vUvaWorldNormal);
 vec2 uvaCanopyAzimuth = uvaCanopyWorldNormal.xz / max(length(uvaCanopyWorldNormal.xz), 0.001);
 vec2 uvaCanopySunAzimuth = uvaSunAzimuth / max(length(uvaSunAzimuth), 0.001);
 float uvaCanopySunEdge = max(dot(uvaCanopyAzimuth, uvaCanopySunAzimuth), 0.0);
 vec3 uvaCanopyViewDirection = normalize(cameraPosition - vUvaWorldPosition);
-float uvaCanopyGrazingEdge = pow(clamp(1.0 - abs(dot(uvaCanopyWorldNormal, uvaCanopyViewDirection)), 0.0, 1.0), 1.6);
+float uvaCanopyGrazingBase = clamp(1.0 - abs(dot(uvaCanopyWorldNormal, uvaCanopyViewDirection)), 0.0, 1.0);
+float uvaCanopyGrazingEdge = uvaCanopyGrazingBase * uvaCanopyGrazingBase;
 uvaCanopyLit += uvaCanopyAlbedo * vec3(1.0, 0.34, 0.055) * uvaGoldenAmount * uvaCanopySunEdge * (0.3 + uvaCanopyGrazingEdge * 0.7) * 0.07;
 uvaCanopyLit += uvaCanopyAlbedo * vec3(1.0, 0.42, 0.08) * uvaLotlWashAmount * (0.24 + uvaCanopyUpFill * 0.42 + uvaCanopyGrazingEdge * 0.22) * 0.075;
 vec3 outgoingLight = uvaCanopyLit + totalEmissiveRadiance;`,
