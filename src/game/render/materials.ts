@@ -141,6 +141,34 @@ float uvaAggregateSpeckle(vec2 worldUv, float cellsPerMeter, vec2 salt, float de
   return shape * grainEnabled * (tone - 0.5) * 2.0;
 }
 
+// Turf fiber dash primitive: one jittered, randomly oriented blade-cluster
+// dash per cell. Real close-range mown turf is near-complete overlapping blade
+// coverage rather than sparse isolated marks, so the walking-scale carrier
+// evaluates this at two decorrelated cell scales and widened blades; the
+// zero-mean tone response matches the prior single-layer carrier.
+float uvaTurfFiberDash(vec2 worldUv, float cellsPerMeter, vec2 salt) {
+  vec2 grid = worldUv * cellsPerMeter + salt;
+  vec2 cell = floor(grid);
+  vec2 uvaTurfCellJitter = vec2(
+    uvaHash12(cell * 1.927 + salt + vec2(3.1, 8.2)),
+    uvaHash12(cell * 2.531 + salt.yx + vec2(6.7, 1.9))
+  ) - 0.5;
+  vec2 uv = fract(grid) - 0.5 - uvaTurfCellJitter * 0.46;
+  float seed = uvaHash12(cell + salt);
+  float toneSeed = uvaHash12(cell * 1.618034 + salt.yx + vec2(7.7, 2.9));
+  vec2 direction = normalize(vec2(
+    uvaHash12(cell * 1.318 + salt.yx + vec2(2.3, 5.7)) - 0.5,
+    seed - 0.5
+  ) + vec2(0.001, 0.001));
+  vec2 across = vec2(-direction.y, direction.x);
+  vec2 local = vec2(dot(uv, direction), dot(uv, across));
+  float width = 0.075 + seed * 0.065;
+  float core = clamp(1.0 - abs(local.y) / max(width, 0.001), 0.0, 1.0);
+  float end = clamp(1.0 - abs(local.x) / 0.37, 0.0, 1.0);
+  float shape = smoothstep(0.05, 0.68, core) * smoothstep(0.0, 0.34, end);
+  return shape * (toneSeed - 0.5) * 1.28 + (shape - 0.34) * 0.1;
+}
+
 float uvaMetaField(inout float value, float radix) {
   float field = mod(value, radix);
   value = (value - field) / radix;
@@ -536,38 +564,72 @@ if (uvaSurfaceDetail > 0.001) {
   vec2 uvaTurfScreenDerivativeY = dFdy(uvaTurfP);
   float uvaTurfPixelPitch = max(length(uvaTurfScreenDerivativeX), length(uvaTurfScreenDerivativeY));
   float uvaTurfFiberFade = uvaGroundFacing
-    * (1.0 - smoothstep(9.0, 30.0, uvaDetailDistance))
+    * (1.0 - smoothstep(10.0, 36.0, uvaDetailDistance))
     * (1.0 - smoothstep(0.008, 0.028, uvaTurfPixelPitch));
   // Decorrelated clump-scale fibers. The prior global axis-aligned pair of
   // phase waves encoded the mowing direction as high-frequency stripes and
   // minified into diagonal corduroy. These finite jittered dashes use the same
   // clump scale as the near turf carrier but have random cell orientation.
-  vec2 uvaTurfFiberGrid = uvaTurfP * 10.5 + vec2(4.1, 9.3);
-  vec2 uvaTurfFiberCell = floor(uvaTurfFiberGrid);
-  vec2 uvaTurfCellJitter = vec2(
-    uvaHash12(uvaTurfFiberCell * 1.927 + vec2(3.1, 8.2)),
-    uvaHash12(uvaTurfFiberCell * 2.531 + vec2(6.7, 1.9))
-  ) - 0.5;
-  vec2 uvaTurfFiberUv = fract(uvaTurfFiberGrid) - 0.5 - uvaTurfCellJitter * 0.46;
-  float uvaTurfFiberSeed = uvaHash12(uvaTurfFiberCell + vec2(4.1, 9.3));
-  float uvaTurfFiberToneSeed = uvaHash12(uvaTurfFiberCell * 1.618034 + vec2(7.7, 2.9));
-  float uvaTurfFiberAngle = uvaTurfFiberSeed * 6.2831853;
-  vec2 uvaTurfFiberDirection = vec2(cos(uvaTurfFiberAngle), sin(uvaTurfFiberAngle));
-  vec2 uvaTurfFiberAcross = vec2(-uvaTurfFiberDirection.y, uvaTurfFiberDirection.x);
-  vec2 uvaTurfFiberLocal = vec2(dot(uvaTurfFiberUv, uvaTurfFiberDirection), dot(uvaTurfFiberUv, uvaTurfFiberAcross));
-  float uvaTurfFiberWidth = 0.045 + uvaTurfFiberSeed * 0.04;
-  float uvaTurfFiberCore = clamp(1.0 - abs(uvaTurfFiberLocal.y) / max(uvaTurfFiberWidth, 0.001), 0.0, 1.0);
-  float uvaTurfFiberEnd = clamp(1.0 - abs(uvaTurfFiberLocal.x) / 0.29, 0.0, 1.0);
-  float uvaTurfFiberA = smoothstep(0.05, 0.68, uvaTurfFiberCore) * smoothstep(0.0, 0.34, uvaTurfFiberEnd);
-  float uvaTurfFiberCentered = (uvaTurfFiberA * (uvaTurfFiberToneSeed - 0.5) * 1.28 + (uvaTurfFiberA - 0.34) * 0.1) * uvaTurfFiberFade;
+  // Two decorrelated dash scales plus a rotated-lattice filler octave. The
+  // single 10.5 cells/m dash layer covered only a few percent of the ground
+  // plane, so most close pixels received zero fiber signal and the turf read
+  // as flat plastic within arm's reach. Mown grass is instead near-complete
+  // overlapping blade coverage; the second finer layer and the filler octave
+  // supply that continuous grain while the dash layers keep the fibrous
+  // directionality. The filler's rotated lattice breaks the axis-aligned
+  // diamond patchwork a single value-noise octave would print on flat ground.
+  float uvaTurfFiberA = uvaTurfFiberDash(uvaTurfP, 10.5, vec2(4.1, 9.3));
+  float uvaTurfFiberB = uvaTurfFiberDash(uvaTurfP, 16.5, vec2(11.7, 3.4));
+  vec2 uvaTurfFillUv = vec2(uvaTurfP.x * 0.866 - uvaTurfP.y * 0.5, uvaTurfP.x * 0.5 + uvaTurfP.y * 0.866);
+  float uvaTurfFill = uvaValueNoise(uvaTurfFillUv * 21.0 + vec2(9.4, 2.2)) - 0.5;
+  float uvaTurfFiberCentered = (uvaTurfFiberA + uvaTurfFiberB * 0.72 + uvaTurfFill * 0.5) * uvaTurfFiberFade;
+  // Scale-cascaded clump grain. At glancing walking angles the centimetre
+  // fiber carrier correctly minifies away within a few meters (its dashes
+  // shrink below a pixel), but the prior cascade then left a dead zone: the
+  // sward octave also faded out well inside the band the player actually
+  // looks at, so eye-level turf read as uninterrupted flat plastic. Real mown
+  // turf keeps visible tuft-scale grain at every walking distance; what
+  // changes with distance is the grain size, not its presence. This 16 cm
+  // clump octave bridges fiber and sward scales with its own pixel-pitch
+  // window so the cascade hands off instead of dropping out.
+  float uvaTurfClumpFade = uvaGroundFacing
+    * (1.0 - smoothstep(26.0, 95.0, uvaDetailDistance))
+    * (1.0 - smoothstep(0.05, 0.2, uvaTurfPixelPitch));
+  float uvaTurfClumpNoise = uvaValueNoise(uvaTurfFillUv * 6.3 + vec2(4.9, 17.2));
+  float uvaTurfClumpCentered = (uvaTurfClumpNoise - 0.5) * uvaTurfClumpFade;
   // Separate broad sward clumps from the centimetre-scale fibers. Real turf
   // is not uniform even inside a mowing lane, but the separation is only a
   // few percent of albedo and uses continuous non-periodic world-space noise.
   float uvaTurfSwardFade = uvaGroundFacing
-    * (1.0 - smoothstep(18.0, 72.0, uvaDetailDistance))
-    * (1.0 - smoothstep(0.055, 0.17, uvaTurfPixelPitch));
+    * (1.0 - smoothstep(24.0, 110.0, uvaDetailDistance))
+    * (1.0 - smoothstep(0.12, 0.55, uvaTurfPixelPitch));
   float uvaTurfSwardNoise = uvaValueNoise(uvaTurfP * 1.28 + vec2(18.4, 6.2));
   float uvaTurfSwardCentered = (uvaTurfSwardNoise - 0.5) * uvaTurfSwardFade;
+  // Far grazing-field meadow grain. Down the Lawn the ground plane compresses
+  // vertically to a large pixel pitch within a few meters of the walker, so
+  // every finer cascade minifies out over most of an eye-level frame. Real
+  // turf at that scale is still not flat: mowing care, moisture, and soil
+  // variation print a metre-scale tonal patchiness that remains visible to
+  // the far end of a lawn panel. This octave is coarse enough (about 1.6 m)
+  // to stay resolved at grazing pitch while its rotated lattice avoids
+  // axis-aligned patchwork.
+  float uvaTurfMeadowFade = uvaGroundFacing
+    * (1.0 - smoothstep(60.0, 220.0, uvaDetailDistance))
+    * (1.0 - smoothstep(0.3, 1.0, uvaTurfPixelPitch));
+  float uvaTurfMeadowNoise = uvaValueNoise(uvaTurfFillUv * 0.62 + vec2(23.1, 8.8));
+  float uvaTurfMeadowCentered = (uvaTurfMeadowNoise - 0.5) * uvaTurfMeadowFade;
+  // Minification grain. Interpolated noise cannot survive grazing minification
+  // (its lattice aliases into contour structure), but a white hash cell has no
+  // lattice to corrupt: once its 3.2 cm cells shrink below a pixel, each pixel
+  // simply samples uncorrelated blade-scale luminance variance, which is
+  // exactly what camera integration over real turf blade tips produces. This
+  // is the only cascade term without a pixel-pitch fadeout; without it every
+  // smoother octave hands off to bare albedo and the eye-level Lawn reads as
+  // flat plastic beyond a few meters regardless of how much near detail exists.
+  float uvaTurfGrainFade = uvaGroundFacing
+    * (1.0 - smoothstep(80.0, 300.0, uvaDetailDistance));
+  vec2 uvaTurfGrainCell = mod(floor(uvaTurfP * 31.0), 512.0);
+  float uvaTurfGrainCentered = (uvaHash12(uvaTurfGrainCell + vec2(26.3, 14.1)) - 0.5) * uvaTurfGrainFade;
   // Derived from the measured OSM Lawn axis used by the world generator
   // (origin [-0.0388, 0.4449], direction [-0.3916, 0.9201]). The 5.4 m mowing
   // lane width is an authored maintenance-scale inference already used by the
@@ -600,12 +662,12 @@ if (uvaSurfaceDetail > 0.001) {
   // non-periodic (no tiling/corduroy mechanism) and distance-faded; lifting
   // its restrained amplitude only on ground-facing turf keeps tree canopy and
   // the distant field unchanged while removing the flat-plastic mid-field.
-  uvaVegetationColor *= 1.0 + uvaVegetationTone * (0.1 + uvaGroundFacing * 0.07) + uvaBrushCentered * uvaGroundFacing * 0.012 + uvaTurfFiberCentered * 0.17 + uvaTurfSwardCentered * 0.04;
+  uvaVegetationColor *= 1.0 + uvaVegetationTone * (0.1 + uvaGroundFacing * 0.07) + uvaBrushCentered * uvaGroundFacing * 0.012 + uvaTurfFiberCentered * 0.17 + uvaTurfClumpCentered * 0.13 + uvaTurfSwardCentered * 0.075 + uvaTurfMeadowCentered * 0.082 + uvaTurfGrainCentered * 0.076;
   float uvaVegetationPatchNoise = (uvaMacroCentered * 0.68 + uvaMiddleCentered * 0.44) * uvaGroundFacing;
   float uvaVegetationHueNoise = (uvaFineCentered * 0.7 + uvaBrushCentered * 0.12) * uvaGroundFacing;
-  uvaVegetationColor.r *= 1.0 + uvaVegetationPatchNoise * 0.046 + uvaVegetationHueNoise * 0.038 + uvaTurfFiberCentered * 0.055 + uvaTurfSwardCentered * 0.04;
-  uvaVegetationColor.g *= 1.0 + uvaVegetationPatchNoise * 0.03 + uvaTurfFiberCentered * 0.025 + uvaTurfSwardCentered * 0.018;
-  uvaVegetationColor.b *= 1.0 - uvaVegetationPatchNoise * 0.046 - uvaVegetationHueNoise * 0.038 - uvaTurfFiberCentered * 0.045 - uvaTurfSwardCentered * 0.034;
+  uvaVegetationColor.r *= 1.0 + uvaVegetationPatchNoise * 0.046 + uvaVegetationHueNoise * 0.038 + uvaTurfFiberCentered * 0.055 + uvaTurfClumpCentered * 0.036 + uvaTurfSwardCentered * 0.055 + uvaTurfMeadowCentered * 0.05 + uvaTurfGrainCentered * 0.018;
+  uvaVegetationColor.g *= 1.0 + uvaVegetationPatchNoise * 0.03 + uvaTurfFiberCentered * 0.025 + uvaTurfClumpCentered * 0.016 + uvaTurfSwardCentered * 0.026 + uvaTurfMeadowCentered * 0.022 + uvaTurfGrainCentered * 0.01;
+  uvaVegetationColor.b *= 1.0 - uvaVegetationPatchNoise * 0.046 - uvaVegetationHueNoise * 0.038 - uvaTurfFiberCentered * 0.045 - uvaTurfClumpCentered * 0.03 - uvaTurfSwardCentered * 0.048 - uvaTurfMeadowCentered * 0.044 - uvaTurfGrainCentered * 0.016;
   float uvaDryPatch = smoothstep(0.12, 0.32, uvaMacroCentered + uvaMiddleCentered * 0.28) * uvaGroundFacing;
   uvaVegetationColor = mix(uvaVegetationColor, uvaVegetationColor * vec3(1.1, 1.015, 0.76), uvaDryPatch * mix(0.18, 0.055, uvaLawnMask));
   uvaDetailColor = mix(uvaDetailColor, uvaVegetationColor, uvaVegetationMask * (1.0 - uvaBrickMask));
