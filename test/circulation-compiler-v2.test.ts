@@ -48,6 +48,8 @@ describe("circulation schema/compiler v2 Phase A foundation", () => {
     expect(validateWorldCirculation(circulation)).toEqual([]);
     expect(circulation.assemblies.map((assembly) => [assembly.roadLineId, assembly.chainageStartMeters, assembly.chainageEndMeters])).toEqual([
       ["w19779492", 45, 195],
+      ["w19779352", 0, 115],
+      ["w19780202", 35, 175],
       ["w135994164", 45, 165],
       ["w259324940", 35, 75],
       ["w341713427", 35, 105],

@@ -5,6 +5,8 @@ export interface CirculationRuntimeActivation {
   roadLineId: string;
   chainageStartMeters: number;
   chainageEndMeters: number;
+  /** Optional finer curb-collision chainage step for activations whose sloping terrain otherwise produces capsule false positives. */
+  collisionChainageStepMeters?: number;
   role: "legacy-v1-regression-control" | "first-measured-expansion" | "measured-runtime-expansion";
   note: string;
 }
@@ -13,8 +15,10 @@ export interface CirculationRuntimeActivation {
  * Runtime activation is deliberately narrower than the compiled Phase A evidence payload.
  * Schema v2 carries admitted evidence intervals; this table is the production truth for
  * which of those intervals may become rendered/collidable construction. In particular,
- * Newcomb now activates its complete admitted 45-195 m assembly and University Avenue
- * activates its narrow 35-75 m midblock assembly; w341713427 remains inactive compiled evidence.
+ * Newcomb now activates its complete admitted 45-195 m assembly, Hospital Drive activates
+ * its measured 0-115 m midblock, University Avenue activates the existing narrow 35-75 m
+ * midblock plus the separate measured 35-175 m w19780202 midblock; w341713427 remains
+ * inactive compiled evidence because no fresh intersection/vertical/context evidence hardens it.
  */
 export const CIRCULATION_RUNTIME_ACTIVATIONS: readonly CirculationRuntimeActivation[] = Object.freeze([
   {
@@ -24,6 +28,23 @@ export const CIRCULATION_RUNTIME_ACTIVATIONS: readonly CirculationRuntimeActivat
     chainageEndMeters: 195,
     role: "measured-runtime-expansion",
     note: "Activates the complete schema-v2 Newcomb assembly; the proven 45-115 m control remains covered by the same measured construction while 115-195 m uses only admitted evidence stations.",
+  },
+  {
+    id: "circ/w19779352/000000-000115",
+    roadLineId: "w19779352",
+    chainageStartMeters: 0,
+    chainageEndMeters: 115,
+    role: "measured-runtime-expansion",
+    note: "Hospital Drive measured/high non-intersection midblock; right sidewalk uses measured widths while unsupported left sidewalk width is omitted rather than faked.",
+  },
+  {
+    id: "circ/w19780202/000035-000175",
+    roadLineId: "w19780202",
+    chainageStartMeters: 35,
+    chainageEndMeters: 175,
+    collisionChainageStepMeters: 0.5,
+    role: "measured-runtime-expansion",
+    note: "University Avenue measured/high non-intersection midblock with continuous measured left and right sidewalk widths; no intersection continuation is invented.",
   },
   {
     id: "circ/w135994164/000045-000165",

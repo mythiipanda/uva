@@ -15,6 +15,14 @@ import {
 } from "./circulation-runtime-activation";
 
 export const FLAT_ROAD_RIBBON_Y = 0.093;
+// Curb collision uses the prior coarse default except where a runtime
+// activation explicitly requests finer terrain-following segmentation. A
+// small walkable-top clearance prevents a capsule standing on the adjacent
+// measured sidewalk from being falsely clipped by endpoint-averaged segment
+// tops. The visual
+// curb reveal and surface solver remain unchanged.
+const CURB_COLLISION_MAXIMUM_STEP = 1;
+const CURB_COLLISION_WALKABLE_TOP_CLEARANCE = 0.005;
 
 export interface CirculationRampEvent {
   crossingLineId: string;
@@ -563,7 +571,7 @@ export interface CirculationCurbCollisionRun {
   points: CirculationCurbCollisionPoint[];
 }
 
-export function circulationCurbCollisionRuns(model: CirculationSliceModel, maximumStep = 1): CirculationCurbCollisionRun[] {
+export function circulationCurbCollisionRuns(model: CirculationSliceModel, maximumStep = CURB_COLLISION_MAXIMUM_STEP, walkableTopClearance = CURB_COLLISION_WALKABLE_TOP_CLEARANCE, honorActivationStep = true): CirculationCurbCollisionRun[] {
   const runs: CirculationCurbCollisionRun[] = [];
   for (const side of ["left", "right"] as const) {
     let current: CirculationCurbCollisionPoint[] = [];
@@ -571,7 +579,8 @@ export function circulationCurbCollisionRuns(model: CirculationSliceModel, maxim
       if (current.length >= 2) runs.push({ side, points: current });
       current = [];
     };
-    for (let chainage = model.startChainage; chainage <= model.endChainage + 1e-6; chainage += maximumStep) {
+    const chainageStep = honorActivationStep ? (model.activation.collisionChainageStepMeters ?? maximumStep) : maximumStep;
+    for (let chainage = model.startChainage; chainage <= model.endChainage + 1e-6; chainage += chainageStep) {
       const clamped = Math.min(model.endChainage, chainage);
       const profile = sampleCirculationProfile(model, clamped);
       const enabled = side === "left" ? profile.leftCurb : profile.rightCurb;
@@ -586,7 +595,7 @@ export function circulationCurbCollisionRuns(model: CirculationSliceModel, maxim
         x,
         z,
         bottomOffset: FLAT_ROAD_RIBBON_Y - profile.gutterDepression - 0.025,
-        topOffset: FLAT_ROAD_RIBBON_Y + profile.curbReveal,
+        topOffset: FLAT_ROAD_RIBBON_Y + profile.curbReveal - walkableTopClearance,
         halfWidth: Math.max(0.035, profile.curbTopWidth / 2),
       });
     }
