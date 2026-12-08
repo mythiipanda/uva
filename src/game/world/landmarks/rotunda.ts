@@ -12,7 +12,7 @@ import {
   TRIM_WHITE,
 } from "../../materials/palette";
 import type { WorldMaterials } from "../../render/materials";
-import { buildGeometry, colorRGB, createSink } from "../../render/merge";
+import { buildGeometry, colorRGB, createSink, pushQuad, pushTri } from "../../render/merge";
 import { axisYaw, lawnAxis } from "../lawn";
 import { buildLawnSection, ROTUNDA_STAIR, ROTUNDA_WINGS } from "../lawn-section";
 import type { TerrainSampler } from "../terrain-sampler";
@@ -26,7 +26,6 @@ import {
   pushPediment,
   pushPrism,
   pushRecessedPediment,
-  pushSteps,
   pushVerticalDisc,
 } from "./classical";
 
@@ -48,7 +47,8 @@ export const ROTUNDA_ARCHITECTURAL_HEIGHT_EVIDENCE = {
 } as const;
 
 const SOFFIT_SHADOW = 0x9a9285;
-const STAIR_RISER_SHADOW = 0x5f594f;
+const STAIR_RISER_SHADOW = 0x8f887d;
+const STAIR_SIDE_STONE = 0xd0c8ba;
 const podiumTerraceY = 2.1;
 const porticoColumnHeight = 8.7;
 
@@ -74,7 +74,10 @@ export const ROTUNDA_CLOSE_RANGE_DETAIL_MODEL = {
   porticoSoffitRecessMeters: 0.12,
   tympanumRecessDepthMeters: 0.22,
   stairRiserShadowHex: STAIR_RISER_SHADOW,
-  inference: "Soffit recession, Corinthian bell/leaf massing cues, recessed pediment tympana, spherical shallow-dome shell, stair-riser shadow lines, and fanlight glazing are restrained low-poly construction-depth cues, not claimed carving-level or HABS-exact reconstruction.",
+  lowerFanlightArchSegments: 5,
+  lowerFanlightMuntinCount: 3,
+  stairHandrailPostCountPerSide: 6,
+  inference: "Soffit recession, Corinthian bell/leaf massing cues, recessed pediment tympana, spherical shallow-dome shell, shallow individual stair tread/riser masses, continuous metal side rails, semicircular lower fanlight trim, radiating muntin cues, and terrace baluster rhythm are restrained low-poly construction-depth cues, not claimed carving-level, joinery-level, or HABS-exact reconstruction.",
 } as const;
 
 const entablatureBaseY = podiumTerraceY + porticoColumnHeight;
@@ -192,38 +195,74 @@ function pushShallowRotundaDome(
   }
 }
 
-/** Dark metal pipe handrail following the broad south stair. Only the side
- * rails documented in current photographic evidence are represented; no extra
- * center rail or ornamental ironwork is invented. */
-function pushSouthStairHandrails(sink: ReturnType<typeof createSink>, terraceY: number): void {
+/** One shallow step surface module. Unlike the former ground-extending
+ * monochrome boxes, exposed treads and one-riser faces are color-separated;
+ * the side cheeks remain solid masonry to grade so the modules never read as
+ * floating slabs in glancing walking views. */
+function pushSouthStairStep(
+  sink: ReturnType<typeof createSink>,
+  x0: number,
+  x1: number,
+  z0: number,
+  z1: number,
+  y0: number,
+  y1: number,
+): void {
+  const [tr, tg, tb] = colorRGB(TRIM_WHITE);
+  const [rr, rg, rb] = colorRGB(STAIR_RISER_SHADOW);
+  const [sr, sg, sb] = colorRGB(STAIR_SIDE_STONE);
+  pushQuad(sink, x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1, 0, 1, 0, tr, tg, tb);
+  pushQuad(sink, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, 0, 0, 1, rr, rg, rb);
+  // Side cheeks continue to grade as solid masonry. This is the physical
+  // construction that prevents the shallow treads reading as floating slabs
+  // from a glancing walking view, while the front riser faces remain only one
+  // step tall.
+  pushQuad(sink, x0, 0, z0, x0, 0, z1, x0, y1, z1, x0, y1, z0, -1, 0, 0, sr, sg, sb);
+  pushQuad(sink, x1, 0, z0, x1, 0, z1, x1, y1, z1, x1, y1, z0, 1, 0, 0, sr, sg, sb);
+}
+
+/** Broad south entry stair built as fifteen separate shallow stone treads.
+ * The centers, widths, heights, and total run remain exactly the shared Lawn
+ * physical-section values consumed by collision; only the redundant buried
+ * massing and painted strip overlay are replaced. */
+function pushSouthStairConstruction(sink: ReturnType<typeof createSink>, terraceY: number): void {
   const stepDepth = ROTUNDA_STAIR.depth / ROTUNDA_STAIR.count;
   const drop = terraceY / ROTUNDA_STAIR.count;
-  const halfWidth = ROTUNDA_STAIR.width / 2 + 0.18;
-  const railHeight = 0.82;
-  for (const side of [-1, 1]) {
-    const x = side * halfWidth;
-    const z0 = ROTUNDA_STAIR.startT + 0.18;
-    const z1 = ROTUNDA_STAIR.startT + ROTUNDA_STAIR.depth - 0.12;
-    pushBeamBetween(sink, [x, terraceY + railHeight, z0], [x, 0.16 + railHeight, z1], 0.075, LAMP_DARK);
-    for (let i = 0; i <= 4; i += 1) {
-      const f = i / 4;
-      const z = z0 + (z1 - z0) * f;
-      const treadIndex = Math.min(ROTUNDA_STAIR.count - 1, Math.floor((z - ROTUNDA_STAIR.startT) / stepDepth));
-      const treadY = Math.max(0.08, terraceY - treadIndex * drop);
-      pushBeamBetween(sink, [x, treadY + 0.03, z], [x, treadY + railHeight - 0.02, z], 0.055, LAMP_DARK);
-    }
+  const halfWidth = ROTUNDA_STAIR.width / 2;
+  for (let i = 0; i < ROTUNDA_STAIR.count; i += 1) {
+    const z0 = ROTUNDA_STAIR.startT + i * stepDepth;
+    const z1 = z0 + stepDepth;
+    const y1 = terraceY - i * drop;
+    const y0 = Math.max(0, terraceY - (i + 1) * drop);
+    pushSouthStairStep(sink, -halfWidth, halfWidth, z0, z1, y0, y1);
   }
 }
 
-function pushSouthStairRiserDefinition(sink: ReturnType<typeof createSink>, terraceY: number): void {
+/** Dark metal pipe handrails following the broad south stair. The rails sit
+ * just inside the outermost tread edges rather than floating beyond them; end
+ * posts are slightly heavier than intermediate posts, with no invented center
+ * rail or ornamental ironwork. */
+function pushSouthStairHandrails(sink: ReturnType<typeof createSink>, terraceY: number): void {
   const stepDepth = ROTUNDA_STAIR.depth / ROTUNDA_STAIR.count;
   const drop = terraceY / ROTUNDA_STAIR.count;
-  for (let i = 0; i < ROTUNDA_STAIR.count - 1; i += 1) {
-    const upperY = terraceY - i * drop;
-    const lowerY = Math.max(0.08, terraceY - (i + 1) * drop);
-    const z = ROTUNDA_STAIR.startT + stepDepth * (i + 1) + 0.018;
-    pushOrientedVerticalPanel(sink, 0, z, 1, 0, ROTUNDA_STAIR.width, lowerY + 0.012, upperY - 0.012, STAIR_RISER_SHADOW);
-    pushBox(sink, 0, z - 0.026, ROTUNDA_STAIR.width, 0.07, upperY - 0.018, upperY + 0.006, TRIM_WHITE);
+  const halfWidth = ROTUNDA_STAIR.width / 2 - 0.12;
+  const railHeight = 0.84;
+  const z0 = ROTUNDA_STAIR.startT + 0.16;
+  const z1 = ROTUNDA_STAIR.startT + ROTUNDA_STAIR.depth - 0.12;
+  const stairYAt = (z: number): number => {
+    const treadIndex = Math.min(ROTUNDA_STAIR.count - 1, Math.max(0, Math.floor((z - ROTUNDA_STAIR.startT) / stepDepth)));
+    return terraceY - treadIndex * drop;
+  };
+  for (const side of [-1, 1]) {
+    const x = side * halfWidth;
+    pushBeamBetween(sink, [x, stairYAt(z0) + railHeight, z0], [x, stairYAt(z1) + railHeight, z1], 0.105, LAMP_DARK);
+    for (let i = 0; i < ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.stairHandrailPostCountPerSide; i += 1) {
+      const f = i / (ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.stairHandrailPostCountPerSide - 1);
+      const z = z0 + (z1 - z0) * f;
+      const treadY = stairYAt(z);
+      const endPost = i === 0 || i === ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.stairHandrailPostCountPerSide - 1;
+      pushBeamBetween(sink, [x, treadY + 0.01, z], [x, treadY + railHeight - 0.02, z], endPost ? 0.082 : 0.064, LAMP_DARK);
+    }
   }
 }
 
@@ -255,6 +294,201 @@ function tangentialBox(
   );
 }
 
+interface VerticalPlaneFrame {
+  cx: number;
+  cz: number;
+  /** Horizontal in-plane direction. */
+  ux: number;
+  uz: number;
+  /** Outward facade normal in plan. */
+  nx: number;
+  nz: number;
+}
+
+type PlanePoint = [number, number, number];
+
+function planePoint(frame: VerticalPlaneFrame, h: number, y: number, outwardOffset: number): PlanePoint {
+  return [
+    frame.cx + frame.ux * h + frame.nx * outwardOffset,
+    y,
+    frame.cz + frame.uz * h + frame.nz * outwardOffset,
+  ];
+}
+
+/** Orientation-aware planar triangle in a vertical facade plane. Wall-backed
+ * fanlight pieces pass `singleSidedOutward` to halve cost; freestanding
+ * baluster cues retain the duplicate reverse winding needed for both sides. */
+function pushPlaneTriangleDouble(
+  sink: ReturnType<typeof createSink>,
+  a: PlanePoint,
+  b: PlanePoint,
+  c: PlanePoint,
+  frame: VerticalPlaneFrame,
+  hex: number,
+  singleSidedOutward = false,
+): void {
+  const [r, g, bl] = colorRGB(hex);
+  const abx = b[0] - a[0];
+  const aby = b[1] - a[1];
+  const abz = b[2] - a[2];
+  const acx = c[0] - a[0];
+  const acy = c[1] - a[1];
+  const acz = c[2] - a[2];
+  const crossX = aby * acz - abz * acy;
+  const crossZ = abx * acy - aby * acx;
+  const facesOutward = crossX * frame.nx + crossZ * frame.nz >= 0;
+  if (facesOutward) {
+    pushTri(sink, a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], frame.nx, 0, frame.nz, r, g, bl);
+    if (!singleSidedOutward) pushTri(sink, a[0], a[1], a[2], c[0], c[1], c[2], b[0], b[1], b[2], -frame.nx, 0, -frame.nz, r, g, bl);
+  } else {
+    pushTri(sink, a[0], a[1], a[2], c[0], c[1], c[2], b[0], b[1], b[2], frame.nx, 0, frame.nz, r, g, bl);
+    if (!singleSidedOutward) pushTri(sink, a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], -frame.nx, 0, -frame.nz, r, g, bl);
+  }
+}
+
+function pushPlaneQuadDouble(
+  sink: ReturnType<typeof createSink>,
+  a: PlanePoint,
+  b: PlanePoint,
+  c: PlanePoint,
+  d: PlanePoint,
+  frame: VerticalPlaneFrame,
+  hex: number,
+  singleSidedOutward = false,
+): void {
+  pushPlaneTriangleDouble(sink, a, b, c, frame, hex, singleSidedOutward);
+  pushPlaneTriangleDouble(sink, a, c, d, frame, hex, singleSidedOutward);
+}
+
+function pushPlanePanel(
+  sink: ReturnType<typeof createSink>,
+  frame: VerticalPlaneFrame,
+  h0: number,
+  h1: number,
+  y0: number,
+  y1: number,
+  outwardOffset: number,
+  hex: number,
+  singleSidedOutward = false,
+): void {
+  pushPlaneQuadDouble(
+    sink,
+    planePoint(frame, h0, y0, outwardOffset),
+    planePoint(frame, h1, y0, outwardOffset),
+    planePoint(frame, h1, y1, outwardOffset),
+    planePoint(frame, h0, y1, outwardOffset),
+    frame,
+    hex,
+    singleSidedOutward,
+  );
+}
+
+/** Narrow rectangular strip lying in the facade plane, used for fanlight
+ * muntins without paying the cost of six-sided beam prisms for every ray. */
+function pushPlaneStrip(
+  sink: ReturnType<typeof createSink>,
+  frame: VerticalPlaneFrame,
+  h0: number,
+  y0: number,
+  h1: number,
+  y1: number,
+  width: number,
+  outwardOffset: number,
+  hex: number,
+  singleSidedOutward = false,
+): void {
+  const dh = h1 - h0;
+  const dy = y1 - y0;
+  const length = Math.hypot(dh, dy) || 1;
+  const ph = (-dy / length) * width * 0.5;
+  const py = (dh / length) * width * 0.5;
+  pushPlaneQuadDouble(
+    sink,
+    planePoint(frame, h0 - ph, y0 - py, outwardOffset),
+    planePoint(frame, h0 + ph, y0 + py, outwardOffset),
+    planePoint(frame, h1 + ph, y1 + py, outwardOffset),
+    planePoint(frame, h1 - ph, y1 - py, outwardOffset),
+    frame,
+    hex,
+    singleSidedOutward,
+  );
+}
+
+/** Semicircular arched lower-level fanlight assembly. Dark glazing follows
+ * the actual arched silhouette; a planar white ring, jambs, sill, and three
+ * radiating muntin cues sit just proud of it. The muntin spacing is inferred
+ * walking-scale construction rather than measured joinery. */
+function pushArchedFanlightAssembly(
+  sink: ReturnType<typeof createSink>,
+  frame: VerticalPlaneFrame,
+  y0: number,
+  width: number,
+  height: number,
+): void {
+  const segments = ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.lowerFanlightArchSegments;
+  const radius = width * 0.5;
+  const springY = y0 + Math.max(0.18, height - radius);
+  const trim = Math.min(0.12, width * 0.085);
+  const glassOffset = 0.028;
+  const trimOffset = 0.068;
+  const muntinOffset = 0.084;
+
+  // Rectangular lower sash plus a true semicircular fan-shaped glass crown.
+  pushPlanePanel(sink, frame, -radius, radius, y0, springY, glassOffset, GLASS, true);
+  const center = planePoint(frame, 0, springY, glassOffset);
+  for (let i = 0; i < segments; i += 1) {
+    const a0 = (i / segments) * Math.PI;
+    const a1 = ((i + 1) / segments) * Math.PI;
+    pushPlaneTriangleDouble(
+      sink,
+      center,
+      planePoint(frame, Math.cos(a0) * radius, springY + Math.sin(a0) * radius, glassOffset),
+      planePoint(frame, Math.cos(a1) * radius, springY + Math.sin(a1) * radius, glassOffset),
+      frame,
+      GLASS,
+      true,
+    );
+  }
+
+  // Proud semicircular trim ring, straight jambs, and sill. These are planar
+  // ribbons rather than boxes, preserving the silhouette at a fraction of the
+  // former rectangular-block cost and avoiding coplanar black rectangles.
+  for (let i = 0; i < segments; i += 1) {
+    const a0 = (i / segments) * Math.PI;
+    const a1 = ((i + 1) / segments) * Math.PI;
+    const inner0 = planePoint(frame, Math.cos(a0) * (radius + 0.006), springY + Math.sin(a0) * (radius + 0.006), trimOffset);
+    const outer0 = planePoint(frame, Math.cos(a0) * (radius + trim), springY + Math.sin(a0) * (radius + trim), trimOffset);
+    const inner1 = planePoint(frame, Math.cos(a1) * (radius + 0.006), springY + Math.sin(a1) * (radius + 0.006), trimOffset);
+    const outer1 = planePoint(frame, Math.cos(a1) * (radius + trim), springY + Math.sin(a1) * (radius + trim), trimOffset);
+    pushPlaneQuadDouble(sink, inner0, outer0, outer1, inner1, frame, TRIM_WHITE, true);
+  }
+  for (const side of [-1, 1]) {
+    const inner = side * (radius + 0.006);
+    const outer = side * (radius + trim);
+    pushPlanePanel(sink, frame, Math.min(inner, outer), Math.max(inner, outer), y0 - 0.01, springY + 0.02, trimOffset, TRIM_WHITE, true);
+  }
+  pushPlanePanel(sink, frame, -radius - trim, radius + trim, y0 - trim * 0.55, y0 + trim * 0.55, trimOffset, TRIM_WHITE, true);
+
+  // Inferred fanlight rays: one vertical sash bar continues into the crown,
+  // with two diagonal rays. Their thin planar construction is deliberately
+  // legible at walking scale without pretending to be measured joinery.
+  pushPlaneStrip(sink, frame, 0, y0 + 0.05, 0, springY + radius * 0.86, 0.052, muntinOffset, TRIM_WHITE, true);
+  for (const angle of [Math.PI * 0.25, Math.PI * 0.75]) {
+    pushPlaneStrip(
+      sink,
+      frame,
+      0,
+      springY,
+      Math.cos(angle) * radius * 0.86,
+      springY + Math.sin(angle) * radius * 0.86,
+      0.048,
+      muntinOffset,
+      TRIM_WHITE,
+      true,
+    );
+  }
+}
+
 function archPanel(
   sink: ReturnType<typeof createSink>,
   angle: number,
@@ -265,37 +499,20 @@ function archPanel(
 ): void {
   const radialX = Math.sin(angle);
   const radialZ = Math.cos(angle);
-  const tangentX = Math.cos(angle);
-  const tangentZ = -Math.sin(angle);
-  const cx = radialX * radius;
-  const cz = radialZ * radius;
-  const archRise = width * 0.5;
-  const straightH = height - archRise;
-  tangentialBox(sink, angle, radius + 0.015, width, 0.09, y0, y0 + straightH + archRise * 0.72, GLASS);
-  tangentialPanel(sink, angle, radius + 0.07, 0.055, y0 + straightH * 0.62, y0 + straightH + archRise * 0.56, TRIM_WHITE);
-  tangentialBox(sink, angle, radius + 0.04, width + 0.28, 0.08, y0 - 0.03, y0 + 0.12, TRIM_WHITE);
-  for (const side of [-1, 1]) {
-    const x = cx + tangentX * side * (width / 2 + 0.08);
-    const z = cz + tangentZ * side * (width / 2 + 0.08);
-    pushOrientedBox(sink, x, z, tangentX, tangentZ, 0.14, 0.12, y0, y0 + straightH, TRIM_WHITE);
-  }
-  const segments = 5;
-  const centerY = y0 + straightH;
-  for (let i = 0; i < segments; i += 1) {
-    const a0 = Math.PI - (i / segments) * Math.PI;
-    const a1 = Math.PI - ((i + 1) / segments) * Math.PI;
-    const p0: [number, number, number] = [
-      cx + tangentX * Math.cos(a0) * width * 0.5,
-      centerY + Math.sin(a0) * archRise,
-      cz + tangentZ * Math.cos(a0) * width * 0.5,
-    ];
-    const p1: [number, number, number] = [
-      cx + tangentX * Math.cos(a1) * width * 0.5,
-      centerY + Math.sin(a1) * archRise,
-      cz + tangentZ * Math.cos(a1) * width * 0.5,
-    ];
-    pushBeamBetween(sink, p0, p1, 0.12, TRIM_WHITE);
-  }
+  pushArchedFanlightAssembly(
+    sink,
+    {
+      cx: radialX * radius,
+      cz: radialZ * radius,
+      ux: Math.cos(angle),
+      uz: -Math.sin(angle),
+      nx: radialX,
+      nz: radialZ,
+    },
+    y0,
+    width,
+    height,
+  );
 }
 
 function tangentialPanel(
@@ -363,6 +580,36 @@ function pushPorticoSoffitFrame(
     pushBox(sink, side * (xHalf - edge / 2), cz, edge, depth - edge * 2, y0, y1, TRIM_WHITE, true);
   }
   pushBox(sink, 0, cz, width - edge * 2, depth - edge * 2, y0 + recess, y0 + recess + 0.07, SOFFIT_SHADOW, true);
+}
+
+/** Low-cost baluster rhythm along one straight terrace edge. The vertical
+ * cues are planar because they are small walking-scale repetitions in an
+ * already merged mesh; the continuous top rail remains a solid beam. */
+function pushStraightBalusterRhythm(
+  sink: ReturnType<typeof createSink>,
+  cx: number,
+  cz: number,
+  ux: number,
+  uz: number,
+  nx: number,
+  nz: number,
+  length: number,
+  count: number,
+  y0: number,
+): void {
+  for (let i = 0; i < count; i += 1) {
+    const h = -length / 2 + (i + 0.5) * (length / count);
+    pushPlanePanel(
+      sink,
+      { cx: cx + ux * h, cz: cz + uz * h, ux, uz, nx, nz },
+      -0.11,
+      0.11,
+      y0 + 0.12,
+      y0 + 0.6,
+      0.012,
+      TRIM_WHITE,
+    );
+  }
 }
 
 function balustradeRing(sink: ReturnType<typeof createSink>, radius: number, y0: number): void {
@@ -444,13 +691,49 @@ export function buildRotundaLandmark(
     pushBox(sink, wingX, wingZ, wingWidth, wingDepth, -0.65, terraceY - 0.08, BRICK_DARK);
     pushBox(sink, wingX, wingZ, wingWidth + 0.3, wingDepth + 0.3, terraceY - 0.1, terraceY + 0.1, STONE);
     const bayWidth = wingWidth / 9;
+    const southFaceZ = wingZ + wingDepth / 2;
     for (let bay = 0; bay < 9; bay += 1) {
       const x = wingX - wingWidth / 2 + (bay + 0.5) * bayWidth;
-      pushBox(sink, x, wingZ + wingDepth / 2 + 0.045, bayWidth * 0.52, 0.12, 0.32, 1.5, LAMP_DARK);
-      pushBox(sink, x, wingZ + wingDepth / 2 + 0.1, bayWidth * 0.62, 0.1, 1.44, 1.6, TRIM_WHITE);
+      // The basement bays are fanlight openings, not rectangular black voids.
+      // The shared planar assembly keeps a full semicircular crown and white
+      // radiating muntin rhythm proud of the brick wall without boolean cost.
+      pushArchedFanlightAssembly(
+        sink,
+        { cx: x, cz: southFaceZ, ux: 1, uz: 0, nx: 0, nz: 1 },
+        0.28,
+        bayWidth * 0.56,
+        1.4,
+      );
     }
-    pushBox(sink, wingX, wingZ - wingDepth / 2 + 0.08, wingWidth, 0.16, terraceY + 0.08, terraceY + 0.78, TRIM_WHITE);
-    pushBox(sink, wingX + side * (wingWidth / 2 - 0.08), wingZ, 0.16, wingDepth, terraceY + 0.08, terraceY + 0.78, TRIM_WHITE);
+    const outerFaceX = wingX + side * wingWidth / 2;
+    const endBayDepth = wingDepth / 3;
+    for (let bay = 0; bay < 3; bay += 1) {
+      const z = wingZ - wingDepth / 2 + (bay + 0.5) * endBayDepth;
+      // The exposed outer end is the face read most directly by the fixed
+      // garden/terrace object view. Three restrained inferred fanlights keep
+      // it in the same brick lower-level construction family rather than
+      // leaving a blank rectangular retaining-wall-like mass.
+      pushArchedFanlightAssembly(
+        sink,
+        { cx: outerFaceX, cz: z, ux: 0, uz: 1, nx: side, nz: 0 },
+        0.28,
+        endBayDepth * 0.5,
+        1.34,
+      );
+    }
+    // Exposed wing terrace edges are balustrades rather than solid white
+    // parapet strips. The front edge is the one continuous with the broad stair
+    // composition; rear and outer-end edges use the same simplified rhythm so
+    // the raised circulation/lower-level relationship remains legible obliquely.
+    const frontRailZ = wingZ + wingDepth / 2 - 0.08;
+    const rearRailZ = wingZ - wingDepth / 2 + 0.08;
+    const outerRailX = wingX + side * (wingWidth / 2 - 0.08);
+    pushBox(sink, wingX, frontRailZ, wingWidth, 0.16, terraceY + 0.62, terraceY + 0.78, TRIM_WHITE);
+    pushBox(sink, wingX, rearRailZ, wingWidth, 0.16, terraceY + 0.62, terraceY + 0.78, TRIM_WHITE);
+    pushBox(sink, outerRailX, wingZ, 0.16, wingDepth, terraceY + 0.62, terraceY + 0.78, TRIM_WHITE);
+    pushStraightBalusterRhythm(sink, wingX, frontRailZ, 1, 0, 0, 1, wingWidth - 0.7, 14, terraceY + 0.03);
+    pushStraightBalusterRhythm(sink, wingX, rearRailZ, 1, 0, 0, -1, wingWidth - 0.7, 9, terraceY + 0.03);
+    pushStraightBalusterRhythm(sink, outerRailX, wingZ, 0, 1, side, 0, wingDepth - 0.7, 6, terraceY + 0.03);
   }
 
   // Two-story brick drum. Taller lower windows and smaller upper windows keep
@@ -599,8 +882,7 @@ export function buildRotundaLandmark(
     pushBox(sink, x, drumR + 0.08, 1.24, 0.14, terraceY + 1.0, terraceY + 3.4, TRIM_WHITE);
     pushBox(sink, x, drumR + 0.16, 0.94, 0.12, terraceY + 1.16, terraceY + 3.24, GLASS);
   }
-  pushSteps(sink, 0, ROTUNDA_STAIR.startT, ROTUNDA_STAIR.width, ROTUNDA_STAIR.depth, ROTUNDA_STAIR.count, terraceY, STONE, 0);
-  pushSouthStairRiserDefinition(sink, terraceY);
+  pushSouthStairConstruction(sink, terraceY);
   pushSouthStairHandrails(sink, terraceY);
 
   // Jefferson statue preserved as part of the same vertex-colored draw. Its
