@@ -1,10 +1,49 @@
 import { chromium } from "@playwright/test";
+import { existsSync, mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createWorldMaterials } from "../src/game/render/materials.ts";
 import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { buildLandmarks } from "../src/game/world/landmarks.ts";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
+import { UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM } from "../src/lib/interface.ts";
+
+
+const LANE_ID = "mccormick-residential-v1";
+const LOCK_DIR = "/tmp/uva-browser-proof.lock";
+const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function acquireBrowserProofLock() {
+  const started = Date.now();
+  for (;;) {
+    try {
+      mkdirSync(LOCK_DIR);
+      writeFileSync(path.join(LOCK_DIR, "owner"), `${LANE_ID}\n`, "utf8");
+      process.once("exit", releaseBrowserProofLock);
+      return;
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+      if (Date.now() - started > 10 * 60 * 1000) {
+        const owner = existsSync(path.join(LOCK_DIR, "owner")) ? readFileSync(path.join(LOCK_DIR, "owner"), "utf8").trim() : "unknown";
+        throw new Error(`timed out waiting for browser proof lock owned by ${owner}`);
+      }
+      await sleep(1000);
+    }
+  }
+}
+
+function releaseBrowserProofLock() {
+  const ownerPath = path.join(LOCK_DIR, "owner");
+  if (!existsSync(ownerPath)) return;
+  const owner = readFileSync(ownerPath, "utf8").trim();
+  if (owner !== LANE_ID) return;
+  unlinkSync(ownerPath);
+  rmdirSync(LOCK_DIR);
+}
 
 const [url, outDir, label = "after", beforeReportPath] = process.argv.slice(2);
 if (!url || !outDir) {
@@ -18,44 +57,44 @@ const terrain = createTerrainSampler(world.terrain);
 
 const views = [
   {
-    id: "close-kent-dabney-walk",
-    note: "close walking-scale view of the Kent/Dabney residential edge testing red-brick massing, white-trimmed sash rhythm, restrained entrances, water tables, and pitched slate roofscape",
-    x: -682,
-    z: 62,
-    targetX: -657,
-    targetZ: 65,
+    id: "mccormick-road-approach",
+    note: "McCormick Road approach checking connected red-brick dormitory massing, repetitive punched windows, ground contact, white eaves, and dark pitched roofscape at outdoor walking scale",
+    x: -676.8,
+    z: 172.6,
+    targetX: -655,
+    targetZ: 68,
   },
   {
-    id: "oblique-connected-cohort-edge",
-    note: "oblique view along the connected Kent/Dabney edge checking that distinct measured footprints still read as one coherent McCormick dormitory street wall",
-    x: -620,
-    z: 5,
-    targetX: -665,
-    targetZ: 40,
+    id: "courtyard-interior-kent-dabney",
+    note: "courtyard interior view checking path-facing edges, repetitive bays, raised-basement contact, restrained entries, and eave/roof articulation rather than blank party walls",
+    x: -665,
+    z: 55,
+    targetX: -655,
+    targetZ: 72,
   },
   {
-    id: "glancing-hancock-facade",
-    note: "glancing Hancock facade view testing repetitive bay rhythm, eave lines, entrance emphasis, roof planes, and stability at a shallow facade angle",
+    id: "central-lawn-side-context",
+    note: "central Lawn-side context view from the east checking cohort scale, roofscape continuity, courtyard-edge depth, and restrained UVA brick/white-trim character",
+    x: -590,
+    z: 40,
+    targetX: -655,
+    targetZ: 58,
+  },
+  {
+    id: "close-entry-window-bay-kent",
+    note: "close walking-scale Kent entry and window bay checking recessed sash depth, trim hierarchy, masonry contact, stoop scale, and absence of floating flat appliques",
+    x: -670.4,
+    z: 64.7,
+    targetX: -659.3,
+    targetZ: 70.7,
+  },
+  {
+    id: "glancing-hancock-facade-control",
+    note: "glancing Hancock facade control checking repetitive bay rhythm, edge trim stability, entrance emphasis, roof planes, and z-fighting resistance at a shallow facade angle",
     x: -688,
     z: -2,
     targetX: -725,
     targetZ: -40,
-  },
-  {
-    id: "context-toward-central-grounds",
-    note: "outdoor context view from the McCormick residential edge toward Central Grounds, checking cohort scale and roofscape continuity rather than an isolated hero model",
-    x: -760,
-    z: 20,
-    targetX: -620,
-    targetZ: 20,
-  },
-  {
-    id: "distant-cohort-control",
-    note: "distant control view verifying that the cohort keeps measured massing and a restrained dark pitched roofscape without excessive foreground or facade noise",
-    x: -600,
-    z: -80,
-    targetX: -680,
-    targetZ: 10,
   },
 ];
 
@@ -91,12 +130,11 @@ function landmarkCost() {
 }
 
 await mkdir(outDir, { recursive: true });
-const cost = label === "before"
-  ? { meshes: 0, triangles: 0, triangleBudget: null, consumedBuildingIds: [] }
-  : landmarkCost();
+const cost = landmarkCost();
 const consoleErrors = [];
 const pageErrors = [];
-const browser = await chromium.launch({ headless: true });
+await acquireBrowserProofLock();
+const browser = await chromium.launch({ headless: true, args: VULKAN_ARGS });
 const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
 page.on("console", (msg) => {
   if (msg.type() === "error") consoleErrors.push(msg.text());
@@ -128,11 +166,24 @@ await page.addInitScript(() => {
   }));
 });
 
-await page.goto(url, { waitUntil: "domcontentloaded" });
+const captureUrl = new URL(url);
+captureUrl.searchParams.set(UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM, "1");
+await page.goto(captureUrl.toString(), { waitUntil: "domcontentloaded" });
 const menuButton = page.getByRole("button", { name: /enter the grounds/i }).first();
 await menuButton.waitFor({ state: "visible", timeout: 90000 });
 await menuButton.click({ timeout: 60000 });
 await page.waitForTimeout(2500);
+const webglInfo = await page.evaluate(() => {
+  const canvas = document.createElement("canvas");
+  const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+  if (!gl) return { available: false, renderer: null, vendor: null };
+  const debug = gl.getExtension("WEBGL_debug_renderer_info");
+  return {
+    available: true,
+    renderer: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+    vendor: debug ? gl.getParameter(debug.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR),
+  };
+});
 
 const results = [];
 for (const [index, view] of views.entries()) {
@@ -177,7 +228,9 @@ for (const [index, view] of views.entries()) {
 
 const summary = {
   schemaVersion: 1,
-  lane: "mccormick-georgian-dorm-cohort-v1-20261206a",
+  lane: LANE_ID,
+  chromiumArgs: VULKAN_ARGS,
+  webglInfo,
   label,
   generatedAt: new Date().toISOString(),
   url,

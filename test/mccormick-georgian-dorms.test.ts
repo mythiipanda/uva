@@ -83,6 +83,9 @@ describe("McCormick Georgian dormitory cohort landmark", () => {
       paintedWhiteTrimAndEaves: true,
       restrainedOsmEntranceEmphasis: 7,
       recessedEntranceMasonryDepth: true,
+      deepSetSashCasingAndSills: true,
+      eaveSoffitAndFasciaEdges: true,
+      stoneWaterTableCaps: true,
       gableRakeTrimBoards: true,
       pitchedSlateRoofscape: true,
       exactStraightSkeletonRoofs: true,
@@ -148,6 +151,13 @@ describe("McCormick Georgian dormitory cohort landmark", () => {
     expect(fit.w44528132.wallTopY).toBeCloseTo(fit.w44528132.padBase + 11.2, 5);
     expect(fit.w44528094.wallTopY).toBeCloseTo(fit.w44528094.padBase + 14.1, 5);
     expect(object.userData.features.terrainFollowingFoundations).toBe(true);
+    expect(object.userData.features.terrainAdaptiveEntranceThresholds).toBe(4);
+    expect(object.userData.features.lowerLevelEntranceOpenings).toBe(1);
+    expect(fit.w338429403.entranceTreatments).toEqual(["lower-level", "raised"]);
+    expect(fit.w338429403.entranceStairRiseMeters[1]).toBeCloseTo(0.788, 3);
+    expect(fit.w44528132.entranceTreatments).toEqual(["grade", "raised"]);
+    expect(fit.w44528094.entranceTreatments).toEqual(["raised", "grade", "raised"]);
+    expect(object.userData.provenance.uncertainty.join(" ")).toContain("do not carry level metadata");
     materials.dispose();
   });
 });
