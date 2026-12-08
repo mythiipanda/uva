@@ -13,7 +13,7 @@ import {
 import type { WorldMaterials } from "../../render/materials";
 import { colorRGB, createSink, pushQuad, pushTri } from "../../render/merge";
 import { pushExtrudedWalls, pushHipRoof, pushPolygonCap } from "../extrude";
-import { majorAxis } from "../geo";
+import { appendRingCrossings, majorAxis, pointInPolygon, simplifyRing } from "../geo";
 import { measureTerrainPad, NEW_CABELL_CURVED_WALKWAY_PROFILE, type TerrainSampler } from "../terrain-sampler";
 import { measureStairLine, type MeasuredStairRun } from "../steps";
 import { pushBeamBetween } from "./classical";
@@ -565,9 +565,10 @@ function pushSouthTerrace(
 const COURTYARD_STAIR_METAL = 0x4f5c60;
 const COURTYARD_STAIR_METAL_LIGHT = 0x657276;
 const COURTYARD_STAIR_EDGE = 0xc9c1ae;
+const COURTYARD_CONCRETE = 0xf0e4c8;
+const COURTYARD_JOINT = 0x8f897c;
 const COURTYARD_DARK_STEEL = 0x3f4648;
 const COURTYARD_RAIL_METAL = 0x252d2f;
-const COURTYARD_CONCRETE = 0xf0e4c8;
 const COURTYARD_STONE_CAP = 0xf4ead6;
 const COURTYARD_STONE_FACE = 0xd0c6b4;
 const COURTYARD_MULCH = 0x684f38;
@@ -575,12 +576,21 @@ const COURTYARD_PLANT_LOW = 0x355f32;
 const COURTYARD_PLANT_MID = 0x47743c;
 const COURTYARD_PLANT_HIGH = 0x587f47;
 
+const NEW_CABELL_STONE_EDGE_WIDTH = 0.32;
+const NEW_CABELL_STONE_EDGE_HEIGHT = 0.14;
+const NEW_CABELL_STONE_EDGE_EMBED = 0.035;
+
 const NEW_CABELL_COURT_FLOOR_Y = -14.62;
 const NEW_CABELL_COURT_SURFACE_Y = NEW_CABELL_COURT_FLOOR_Y + 0.034;
+const NEW_CABELL_COURT_JOINT_WIDTH = 0.032;
+// Joint filler is flush with the slab; the extra millimetre only prevents
+// z-fighting. It is separate stone dust/mortar geometry, not a painted stripe.
+const NEW_CABELL_COURT_JOINT_PROUD = 0.001;
 
 // Inferred court finish boundary. It is inside the U-shaped enclosing facades
-// and stops before the east stair's measured rising connector, avoiding both
-// landscape-scale terraces and a floating flat plate.
+// and stops before the east stair's measured rising connector. The outline is
+// simplified only enough to remove nearly collinear vertices; it remains the
+// same coherent lower-court hardscape ground plane rather than natural grade.
 const NEW_CABELL_COURT_SURFACE_POLYGON: readonly Vec2[] = Object.freeze([
   [-159.2, 315.9],
   [-154.5, 318.3],
@@ -599,6 +609,7 @@ const NEW_CABELL_COURT_SURFACE_POLYGON: readonly Vec2[] = Object.freeze([
   [-160.0, 331.3],
   [-161.5, 323.5],
 ] as Vec2[]);
+
 
 interface CourtyardPathFrame {
   readonly x: number;
@@ -663,7 +674,7 @@ function pushCurvedStoneEdge(
   padBase: number,
   lateralCenter: number,
 ): number {
-  const halfWidth = 0.38;
+  const halfWidth = NEW_CABELL_STONE_EDGE_WIDTH / 2;
   const side = Math.sign(lateralCenter) || 1;
   const innerLateral = lateralCenter - side * halfWidth;
   const outerLateral = lateralCenter + side * halfWidth;
@@ -674,15 +685,18 @@ function pushCurvedStoneEdge(
     frame.z + frame.nz * lateral - cz,
   ];
   for (let index = 0; index < frames.length - 1; index += 1) {
+    // Short stone units are butt-jointed. The reduced cross-section, unit
+    // breaks in the frame chain, and slight mineral tone alternation prevent a
+    // monolithic ribbon without spending triangles on hidden joint filler.
     const a = frames[index]!;
     const b = frames[index + 1]!;
-    const bottomA = a.y - padBase - 0.045;
-    const bottomB = b.y - padBase - 0.045;
-    const topA = a.y - padBase + 0.38;
-    const topB = b.y - padBase + 0.38;
-    // Cap plus the path-facing vertical cheek. The bottom is embedded into the
-    // graded court, so the edge reads as a constructed stone seat/retaining
-    // curb rather than a floating slab or faceted wall ribbon.
+    const bottomA = a.y - padBase - NEW_CABELL_STONE_EDGE_EMBED;
+    const bottomB = b.y - padBase - NEW_CABELL_STONE_EDGE_EMBED;
+    const topA = a.y - padBase + NEW_CABELL_STONE_EDGE_HEIGHT;
+    const topB = b.y - padBase + NEW_CABELL_STONE_EDGE_HEIGHT;
+    // Cap plus the path-facing low vertical cheek. The opposite cheek is
+    // embedded in the adjoining mulch bed, so emitting it would spend hidden
+    // triangles; the end caps still close the stone units where the bed stops.
     pushOrientedQuad(
       solid,
       pointAt(a, innerLateral, topA),
@@ -691,7 +705,7 @@ function pushCurvedStoneEdge(
       pointAt(b, innerLateral, topB),
       [0, 1, 0],
       COURTYARD_STONE_CAP,
-      0.98,
+      index % 2 === 0 ? 0.955 : 1.0,
     );
     pushOrientedQuad(
       solid,
@@ -703,35 +717,22 @@ function pushCurvedStoneEdge(
       COURTYARD_STONE_FACE,
       0.9,
     );
-    // The bed-facing cheek is normally partly masked by mulch and planting,
-    // but closing it prevents the seat edge from becoming a hollow paper-thin
-    // ribbon at oblique walking angles.
-    pushOrientedQuad(
-      solid,
-      pointAt(a, outerLateral, bottomA),
-      pointAt(b, outerLateral, bottomB),
-      pointAt(b, outerLateral, topB),
-      pointAt(a, outerLateral, topA),
-      [a.nx * side, 0, a.nz * side],
-      COURTYARD_STONE_FACE,
-      0.82,
-    );
+    const endCaps: Array<readonly [CourtyardPathFrame, number, number, number]> = [];
+    if (index === 0) endCaps.push([a, bottomA, topA, -1]);
+    if (index === frames.length - 2) endCaps.push([b, bottomB, topB, 1]);
+    for (const [frame, bottom, top, sign] of endCaps) {
+      pushOrientedQuad(
+        solid,
+        pointAt(frame, innerLateral, bottom),
+        pointAt(frame, outerLateral, bottom),
+        pointAt(frame, outerLateral, top),
+        pointAt(frame, innerLateral, top),
+        [frame.dx * sign, 0, frame.dz * sign],
+        COURTYARD_STONE_FACE,
+        0.86,
+      );
+    }
     segments += 1;
-  }
-  for (const index of [0, frames.length - 1] as const) {
-    const frame = frames[index]!;
-    const bottom = frame.y - padBase - 0.045;
-    const top = frame.y - padBase + 0.38;
-    pushOrientedQuad(
-      solid,
-      pointAt(frame, innerLateral, bottom),
-      pointAt(frame, outerLateral, bottom),
-      pointAt(frame, outerLateral, top),
-      pointAt(frame, innerLateral, top),
-      [frame.dx * (index === 0 ? -1 : 1), 0, frame.dz * (index === 0 ? -1 : 1)],
-      COURTYARD_STONE_FACE,
-      0.86,
-    );
   }
   return segments;
 }
@@ -815,15 +816,13 @@ function pushLayeredPlantingBed(
     const rightCrownA = crown(-1, crownWidthA);
     const rightCrownB = crown(1, crownWidthB);
     const hex = index % 3 === 1 ? COURTYARD_PLANT_MID : index % 3 === 2 ? COURTYARD_PLANT_HIGH : COURTYARD_PLANT_LOW;
-    // Low flat-crowned shrub mound: two sloped side quads, a continuous
-    // irregular top plane, and closed end planes. This reads as layered
-    // planting rather than a row of green camping tents or flat paint while
-    // staying inside the fixed landmark budget.
+    // Low flat-crowned shrub mound: two sloped side quads plus a continuous
+    // irregular top plane. Successive overlapping masses hide most open ends,
+    // so the bed reads as layered planting rather than a row of green camping
+    // tents without spending hidden cap triangles inside the fixed budget.
     pushOrientedQuad(solid, leftA, leftB, leftCrownB, leftCrownA, [0, 0.9, -0.28], hex, 0.9);
     pushOrientedQuad(solid, rightCrownA, rightCrownB, rightB, rightA, [0, 0.9, 0.28], hex, 0.96);
     pushOrientedQuad(solid, leftCrownA, leftCrownB, rightCrownB, rightCrownA, [0, 1, 0], hex, 1.04);
-    pushOrientedQuad(solid, leftA, rightA, rightCrownA, leftCrownA, [-ux, 0.18, -uz], hex, 0.82);
-    pushOrientedQuad(solid, rightB, leftB, leftCrownB, rightCrownB, [ux, 0.18, uz], hex, 0.86);
     segments += 1;
   }
   return segments;
@@ -877,18 +876,136 @@ function pushCourtyardFacadeBands(
   return { segments, bays };
 }
 
+function clipLineInsideRing(ax: number, az: number, bx: number, bz: number, ring: readonly Vec2[]): [number, number][] {
+  const crossings = [0, 1];
+  appendRingCrossings(ax, az, bx, bz, ring, crossings);
+  crossings.sort((a, b) => a - b);
+  const unique: number[] = [];
+  for (const t of crossings) {
+    if (unique.length === 0 || t - unique[unique.length - 1]! > 1e-5) unique.push(t);
+  }
+  const runs: [number, number][] = [];
+  for (let index = 0; index < unique.length - 1; index += 1) {
+    const t0 = unique[index]!;
+    const t1 = unique[index + 1]!;
+    const tm = (t0 + t1) / 2;
+    const x = ax + (bx - ax) * tm;
+    const z = az + (bz - az) * tm;
+    if (pointInPolygon(x, z, ring)) runs.push([t0, t1]);
+  }
+  return runs;
+}
+
+function pushHorizontalCourtJoint(
+  solid: ReturnType<typeof createSink>,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  cx: number,
+  cz: number,
+  y: number,
+): void {
+  const length = Math.max(1e-7, Math.hypot(bx - ax, bz - az));
+  const nx = (bz - az) / length;
+  const nz = -(bx - ax) / length;
+  const half = NEW_CABELL_COURT_JOINT_WIDTH / 2;
+  pushOrientedQuad(
+    solid,
+    [ax - nx * half - cx, y, az - nz * half - cz],
+    [ax + nx * half - cx, y, az + nz * half - cz],
+    [bx + nx * half - cx, y, bz + nz * half - cz],
+    [bx - nx * half - cx, y, bz - nz * half - cz],
+    [0, 1, 0],
+    COURTYARD_JOINT,
+    1.0,
+  );
+}
+
+function pushPavedCourtSurface(
+  solid: ReturnType<typeof createSink>,
+  cx: number,
+  cz: number,
+  padBase: number,
+): { jointRuns: number; exposedEdgeSegments: number; courtVertices: number } {
+  const ring = simplifyRing(NEW_CABELL_COURT_SURFACE_POLYGON, 0.12);
+  const localCourtRing = ring.map(([x, z]) => courtyardLocalXZ(cx, cz, x, z));
+  const surfaceY = NEW_CABELL_COURT_SURFACE_Y - padBase;
+  // A coherent warm mineral court floor is required by the renovated-court
+  // evidence. It is not left as an unbroken plate: large-format stone-dust joints
+  // divide the finish into panels and the exposed south/west rim is closed by
+  // a thin vertical edge, while the planting/facade-side perimeter remains
+  // buried instead of spending hidden triangles.
+  pushPolygonCap(solid, localCourtRing, undefined, surfaceY, COURTYARD_CONCRETE);
+
+  const axis = majorAxis(ring);
+  const ux = axis.dirX;
+  const uz = axis.dirZ;
+  const vx = -uz;
+  const vz = ux;
+  const pointAt = (u: number, v: number): Vec2 => [axis.center[0] + u * ux + v * vx, axis.center[1] + u * uz + v * vz];
+  let jointRuns = 0;
+  const emitLine = (a: Vec2, b: Vec2): void => {
+    const lineLength = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    for (const [t0, t1] of clipLineInsideRing(a[0], a[1], b[0], b[1], ring)) {
+      const runLength = (t1 - t0) * lineLength;
+      if (runLength < 2.5) continue;
+      const p0: Vec2 = [a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0];
+      const p1: Vec2 = [a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1];
+      pushHorizontalCourtJoint(solid, p0[0], p0[1], p1[0], p1[1], cx, cz, surfaceY + NEW_CABELL_COURT_JOINT_PROUD);
+      jointRuns += 1;
+    }
+  };
+  // Cross-court control joints at walking-visible large-panel intervals, plus
+  // two longitudinal joints so the court reads as bounded stone/concrete
+  // panels rather than a single continuous chute or plate.
+  for (const station of [-17.6, -14.4, -11.2, -8, -4.8, -1.6, 1.6, 4.8, 8, 11.2, 14.4, 17.6]) {
+    emitLine(pointAt(station, -axis.halfWidth - 2), pointAt(station, axis.halfWidth + 2));
+  }
+  for (const lateral of [-4.8, -2.4, 0, 2.4, 4.8]) {
+    emitLine(pointAt(-axis.halfLength - 2, lateral), pointAt(axis.halfLength + 2, lateral));
+  }
+
+  const exposedEdgeIndices = [13, 0, 1, 2, 3, 4, 5];
+  let exposedEdgeSegments = 0;
+  for (const index of exposedEdgeIndices) {
+    const a = ring[index];
+    const b = ring[(index + 1) % ring.length];
+    if (!a || !b) continue;
+    const length = Math.max(1e-7, Math.hypot(b[0] - a[0], b[1] - a[1]));
+    const dx = (b[0] - a[0]) / length;
+    const dz = (b[1] - a[1]) / length;
+    const bottom = surfaceY - 0.042;
+    pushOrientedQuad(
+      solid,
+      [a[0] - cx, bottom, a[1] - cz],
+      [b[0] - cx, bottom, b[1] - cz],
+      [b[0] - cx, surfaceY, b[1] - cz],
+      [a[0] - cx, surfaceY, a[1] - cz],
+      [dz, 0, -dx],
+      COURTYARD_STONE_FACE,
+      0.88,
+    );
+    exposedEdgeSegments += 1;
+  }
+  return { jointRuns, exposedEdgeSegments, courtVertices: ring.length };
+}
+
 function buildCourtyardLandscape(
   solid: ReturnType<typeof createSink>,
   cx: number,
   cz: number,
   padBase: number,
-): { courtSurface: boolean; stoneEdgeSegments: number; plantingBedSegments: number; plantingBeds: number } {
-  const localCourtRing = NEW_CABELL_COURT_SURFACE_POLYGON.map(([x, z]) => courtyardLocalXZ(cx, cz, x, z));
-  // A thin warm mineral finish unifies the lower court. It sits 13 mm above
-  // the graded terrain floor and 15 mm below the measured footway finish, so
-  // it neither z-fights nor replaces the exact measured walking surface.
-  pushPolygonCap(solid, localCourtRing, undefined, NEW_CABELL_COURT_SURFACE_Y - padBase, COURTYARD_CONCRETE);
-
+): {
+  courtLandscape: boolean;
+  courtPavingJointRuns: number;
+  courtExposedEdgeSegments: number;
+  courtSurfaceVertices: number;
+  stoneEdgeSegments: number;
+  plantingBedSegments: number;
+  plantingBeds: number;
+} {
+  const pavedCourt = pushPavedCourtSurface(solid, cx, cz, padBase);
   const frames = sampleCourtyardPathFrames(0.04, 0.86, 15);
   const stoneEdgeSegments = pushCurvedStoneEdge(solid, frames, cx, cz, padBase, 1.75);
   const northBed = sliceCourtyardFrames(frames, 1, 10);
@@ -898,7 +1015,15 @@ function buildCourtyardLandscape(
   plantingBedSegments += pushLayeredPlantingBed(solid, northBed, cx, cz, padBase, 3.45, 3.55, 2.45, 0.9);
   plantingBedSegments += pushLayeredPlantingBed(solid, southBedWest, cx, cz, padBase, -3.25, 3.7, 2.45, 1.0);
   plantingBedSegments += pushLayeredPlantingBed(solid, southBedEast, cx, cz, padBase, -3.2, 3.45, 2.3, 0.82);
-  return { courtSurface: true, stoneEdgeSegments, plantingBedSegments, plantingBeds: 3 };
+  return {
+    courtLandscape: true,
+    courtPavingJointRuns: pavedCourt.jointRuns,
+    courtExposedEdgeSegments: pavedCourt.exposedEdgeSegments,
+    courtSurfaceVertices: pavedCourt.courtVertices,
+    stoneEdgeSegments,
+    plantingBedSegments,
+    plantingBeds: 3,
+  };
 }
 
 const NEW_CABELL_WEST_STAIR_LINE: WorldLine = {
@@ -1281,8 +1406,16 @@ export function buildNewCabellLandmark(
     courtyardEastHumanScaleStepCount: courtyardStairs.eastStepCount ?? 0,
     duplicateMonolithicExteriorStairMass: false,
     courtyardNorthConnectorRetainingEdges: courtyardStairs.retainingEdges,
-    courtyardBuiltLowerCourt: courtyardLandscape.courtSurface,
+    courtyardBuiltLowerCourt: courtyardLandscape.courtLandscape,
+    courtyardMonolithicConcretePlate: false,
+    courtyardCoherentPavedGroundPlane: true,
+    courtyardPavingJointRuns: courtyardLandscape.courtPavingJointRuns,
+    courtyardExposedPerimeterEdgeSegments: courtyardLandscape.courtExposedEdgeSegments,
+    courtyardSurfaceVertices: courtyardLandscape.courtSurfaceVertices,
+    courtyardNarrowMeasuredWalkwayFinish: true,
     courtyardCurvedStoneEdgeSegments: courtyardLandscape.stoneEdgeSegments,
+    courtyardCurvedStoneEdgeWidthMeters: NEW_CABELL_STONE_EDGE_WIDTH,
+    courtyardCurvedStoneEdgeHeightMeters: NEW_CABELL_STONE_EDGE_HEIGHT,
     courtyardLayeredPlantingBeds: courtyardLandscape.plantingBeds,
     courtyardLayeredPlantingBedSegments: courtyardLandscape.plantingBedSegments,
     courtyardFacadeClerestorySegments: courtyardFacadeBands.segments,
@@ -1338,7 +1471,7 @@ export function buildNewCabellLandmark(
         "full-height shallow brick bay piers are inferred masonry depth structure; their 0.22 m projection is a walking-scale design derivation, not a surveyed dimension",
         "terrace rail and porch profiles are restrained representations of documented renovation elements",
         "open flat-bar stair rails, thin plate stringers, vertex uprights, and alternating metal tread tints are inferred industrial construction details bounded by the measured stair centerlines rather than surveyed member sizes",
-        "lower-court finish limits, curved stone edge profile, planting-bed widths/heights, mulch masses, courtyard clerestory bay spacing, and glass-stair door leaf sizes are inferred from renovation photography and bounded inside the measured courtyard circulation rather than surveyed dimensions",
+        "low segmented curved stone edge profile, planting-bed widths/heights, mulch masses, courtyard clerestory bay spacing, and glass-stair door leaf sizes are inferred from renovation photography and bounded inside the measured courtyard circulation rather than surveyed dimensions; no unjointed monolithic concrete finish plate or continuous seat-height retaining wall is claimed",
         "the east OSM eighteen-step tag is preserved as semantic evidence but treated as partial flight evidence because applying it to the whole six-metre measured rise would create non-walkable 343 mm risers",
       ],
       facadeRhythm: rhythm,

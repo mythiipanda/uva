@@ -353,9 +353,12 @@ export const NEW_CABELL_WEST_STAIR_BARRIER_ID = "w879956823";
 
 export const NEW_CABELL_MEASURED_WALKWAY_IDS = Object.freeze(["w879956818", "w879956819", "w879956821", "w879956826", "w879956827"]);
 const NEW_CABELL_WALKWAY_CONCRETE = 0xf0e4c8;
+const NEW_CABELL_WALKWAY_EDGE = 0xc8bda9;
+const NEW_CABELL_WALKWAY_EDGE_FACE = 0x837b6e;
 const NEW_CABELL_WALKWAY_JOINT = 0x8f897c;
 export const NEW_CABELL_WALKWAY_SURFACE_LIFT = 0.028;
-export const NEW_CABELL_WALKWAY_JOINT_LIFT = 0.034;
+export const NEW_CABELL_WALKWAY_EDGE_LIFT = 0.029;
+export const NEW_CABELL_WALKWAY_JOINT_LIFT = 0.031;
 
 /** Narrow measured New Cabell footways whose finish is pale walking-scale concrete. */
 export function isNewCabellMeasuredWalkway(line: WorldLine): boolean {
@@ -420,7 +423,7 @@ interface PathJointSpec {
   spacing: number;
   depth: number;
   hex: number;
-  construction?: "control-joints" | "brick-pavers";
+  construction?: "control-joints" | "brick-pavers" | "new-cabell-thin-concrete";
   rhythmic?: boolean;
   surfaceY?: number;
 }
@@ -436,7 +439,7 @@ interface PathFrame {
 
 export function pathSurfaceJointSpec(line: WorldLine): PathJointSpec | null {
   if (isNewCabellMeasuredWalkway(line)) {
-    return { spacing: 4.35, depth: 0.022, hex: NEW_CABELL_WALKWAY_JOINT, surfaceY: NEW_CABELL_WALKWAY_JOINT_LIFT };
+    return { spacing: 1.45, depth: 0.022, hex: NEW_CABELL_WALKWAY_JOINT, construction: "new-cabell-thin-concrete", surfaceY: NEW_CABELL_WALKWAY_JOINT_LIFT };
   }
   // The two measured central Lawn colonnade footways are covered by the
   // evidence-specific herringbone replacement floor in landmarks/lawn.ts.
@@ -634,6 +637,45 @@ function pushConcreteWalkConstructionTo(
   return count;
 }
 
+function pushNewCabellThinConcreteConstructionTo(
+  points: readonly Vec2[],
+  width: number,
+  spec: PathJointSpec,
+  sinkFor: SinkResolver,
+  terrainConformance: TerrainConformance | undefined,
+  cumulative: readonly number[],
+  length: number,
+): number {
+  // New Cabell's measured footways are only two metres wide. A very narrow
+  // arris and a shallow vertical edge face give the thin slab readable thickness
+  // without reintroducing a dark bedding ribbon or a broad retaining cheek.
+  // The face is embedded below the graded ground rather than stopping above it,
+  // so the walking finish cannot read as a floating ribbon at glancing angles.
+  const edgeBandWidth = Math.min(0.11, Math.max(0.085, width * 0.052));
+  const innerHalf = width / 2 - edgeBandWidth;
+  const outerHalf = width / 2 - 0.006;
+  const fieldHalf = Math.max(0.2, innerHalf - 0.018);
+  if (!(fieldHalf > 0.2) || !(outerHalf > innerHalf)) return 0;
+  let count = 0;
+  pushFlatRibbonSideBandsTo(points, innerHalf, outerHalf, NEW_CABELL_WALKWAY_EDGE_LIFT, NEW_CABELL_WALKWAY_EDGE, sinkFor, 43, 0.99, terrainConformance);
+  count += 2;
+  count += pushEdgeRevealTo(points, width / 2 - 0.006, -0.018, NEW_CABELL_WALKWAY_EDGE_LIFT, NEW_CABELL_WALKWAY_EDGE_FACE, sinkFor);
+  // OSM marks the principal curved connectors as paving stones. Even where the
+  // short upper links omit an explicit surface tag, the conservative built
+  // reading is the same narrow large-format stone/concrete paver system: two
+  // longitudinal joints divide the two-metre width into walking-scale units,
+  // then close transverse joints prevent any broad uninterrupted pale field.
+  // The longitudinal grooves sit a fraction of a millimetre lower so their
+  // intersections cannot z-fight the transverse grooves.
+  const longitudinalWidth = Math.min(0.012, spec.depth * 0.55);
+  for (const lateral of [-fieldHalf / 3, fieldHalf / 3]) {
+    pushFlatRibbonTo(offsetPathPoints(points, lateral), longitudinalWidth, (spec.surfaceY ?? NEW_CABELL_WALKWAY_JOINT_LIFT) - 0.0006, spec.hex, sinkFor, 0, 1, terrainConformance);
+    count += 1;
+  }
+  count += pushPaverTransverseJointsTo(points, cumulative, length, fieldHalf, spec.spacing, spec.depth, spec.surfaceY ?? NEW_CABELL_WALKWAY_JOINT_LIFT, spec.hex, sinkFor, terrainConformance, 0.004, 1);
+  return count;
+}
+
 function pushBrickPaverConstructionTo(
   points: readonly Vec2[],
   width: number,
@@ -706,6 +748,9 @@ export function pushPathSurfaceJointsTo(
   const { cumulative, length } = createPathChainage(points);
   if (length < spec.spacing * 1.35) return 0;
 
+  if (spec.construction === "new-cabell-thin-concrete") {
+    return pushNewCabellThinConcreteConstructionTo(points, width, spec, sinkFor, terrainConformance, cumulative, length);
+  }
   if (spec.construction === "brick-pavers") {
     return pushBrickPaverConstructionTo(points, width, spec, sinkFor, terrainConformance, cumulative, length);
   }

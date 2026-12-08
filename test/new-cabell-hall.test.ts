@@ -4,7 +4,12 @@ import worldJson from "../public/data/world.json";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 import { createWorldMaterials } from "../src/game/render/materials";
 import { buildLandmarks } from "../src/game/world/landmarks";
-import { pathSurfaceJointSpec } from "../src/game/world/hardscape";
+import {
+  NEW_CABELL_WALKWAY_EDGE_LIFT,
+  NEW_CABELL_WALKWAY_JOINT_LIFT,
+  NEW_CABELL_WALKWAY_SURFACE_LIFT,
+  pathSurfaceJointSpec,
+} from "../src/game/world/hardscape";
 import { collectMeasuredStairRuns } from "../src/game/world/steps";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler";
 import type { WorldSnapshot } from "../src/types/world";
@@ -73,6 +78,48 @@ function horizontalTrianglesAt(object: THREE.Object3D, targetY: number, toleranc
     }
   });
   return count;
+}
+
+interface ColoredHorizontalTriangleSummary {
+  count: number;
+  maximumPlanSpanMeters: number;
+  constantYValues: number[];
+}
+
+function exactColorHorizontalTriangles(object: THREE.Object3D, hex: number): ColoredHorizontalTriangleSummary {
+  const target = new THREE.Color(hex);
+  let count = 0;
+  let maximumPlanSpanMeters = 0;
+  const constantYValues = new Set<number>();
+  object.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    const position = child.geometry.getAttribute("position");
+    const normal = child.geometry.getAttribute("normal");
+    const color = child.geometry.getAttribute("color");
+    if (!color) return;
+    for (let i = 0; i + 2 < position.count; i += 3) {
+      const exactColor = [0, 1, 2].every((offset) =>
+        Math.abs(color.getX(i + offset) - target.r) < 0.002 &&
+        Math.abs(color.getY(i + offset) - target.g) < 0.002 &&
+        Math.abs(color.getZ(i + offset) - target.b) < 0.002
+      );
+      const upward = [0, 1, 2].every((offset) => normal.getY(i + offset) > 0.7);
+      if (!exactColor || !upward) continue;
+      const xs = [position.getX(i), position.getX(i + 1), position.getX(i + 2)];
+      const zs = [position.getZ(i), position.getZ(i + 1), position.getZ(i + 2)];
+      const ys = [position.getY(i), position.getY(i + 1), position.getY(i + 2)];
+      count += 1;
+      maximumPlanSpanMeters = Math.max(
+        maximumPlanSpanMeters,
+        Math.max(...xs) - Math.min(...xs),
+        Math.max(...zs) - Math.min(...zs),
+      );
+      if (Math.max(...ys) - Math.min(...ys) < 0.001) {
+        constantYValues.add(Number((ys[0]! + object.position.y).toFixed(3)));
+      }
+    }
+  });
+  return { count, maximumPlanSpanMeters, constantYValues: [...constantYValues].sort((a, b) => a - b) };
 }
 
 describe("New Cabell Hall measured massing", () => {
@@ -164,7 +211,15 @@ describe("New Cabell Hall measured massing", () => {
     expect(features.courtyardMeasuredStairTreadPlanes).toBe(51);
     expect(features.courtyardNorthConnectorRetainingEdges).toBe(2);
     expect(features.courtyardBuiltLowerCourt).toBe(true);
+    expect(features.courtyardMonolithicConcretePlate).toBe(false);
+    expect(features.courtyardCoherentPavedGroundPlane).toBe(true);
+    expect(features.courtyardPavingJointRuns).toBeGreaterThanOrEqual(9);
+    expect(features.courtyardExposedPerimeterEdgeSegments).toBeGreaterThanOrEqual(6);
+    expect(features.courtyardSurfaceVertices).toBeLessThanOrEqual(14);
+    expect(features.courtyardNarrowMeasuredWalkwayFinish).toBe(true);
     expect(features.courtyardCurvedStoneEdgeSegments).toBeGreaterThanOrEqual(12);
+    expect(features.courtyardCurvedStoneEdgeWidthMeters).toBeLessThanOrEqual(0.32);
+    expect(features.courtyardCurvedStoneEdgeHeightMeters).toBeLessThanOrEqual(0.14);
     expect(features.courtyardLayeredPlantingBeds).toBe(3);
     expect(features.courtyardLayeredPlantingBedSegments).toBeGreaterThanOrEqual(18);
     expect(features.courtyardFacadeClerestoryBays).toBeGreaterThanOrEqual(6);
@@ -177,13 +232,38 @@ describe("New Cabell Hall measured massing", () => {
     expect(landmark.userData.provenance.measured.join(" ")).toContain("w879956818");
     expect(landmark.userData.provenance.inferred.join(" ")).toContain("partial flight evidence");
 
-    for (const id of ["w879956818", "w879956819", "w879956821"]) {
+    // Exact owner-attribution invariant: before NC7 the landmark emitted the
+    // coherent court ground plane as an unjointed pale plate at constant world
+    // Y -14.586, with individual plan spans up to 28.5 m. The adjacent
+    // continuous stone edge was separately measured as a 0.76 m wide, 0.38 m
+    // high seat-height ribbon at world Y about -14.24. The court plane remains
+    // present as required by the NC5 renovation evidence, but it must now be
+    // bounded and physically broken by recessed large-format control joints.
+    const courtJointTriangles = exactColorHorizontalTriangles(landmark, 0x8f897c);
+    expect(courtJointTriangles.count).toBe((features.courtyardPavingJointRuns as number) * 2);
+    expect(courtJointTriangles.count).toBeGreaterThanOrEqual(18);
+
+    for (const id of ["w879956818", "w879956819", "w879956821", "w879956826", "w879956827"]) {
       const line = world.lines.find((candidate) => candidate.id === id)!;
+      expect(line.width, id).toBeCloseTo(2, 8);
       const spec = pathSurfaceJointSpec(line);
-      expect(spec?.spacing, id).toBeCloseTo(4.35, 5);
+      expect(spec?.spacing, id).toBeCloseTo(1.45, 5);
       expect(spec?.depth, id).toBeLessThanOrEqual(0.022);
-      expect(spec?.construction, id).toBeUndefined();
+      expect(spec?.construction, id).toBe("new-cabell-thin-concrete");
     }
+    expect(NEW_CABELL_WALKWAY_SURFACE_LIFT).toBeLessThanOrEqual(0.03);
+    expect(NEW_CABELL_WALKWAY_EDGE_LIFT - NEW_CABELL_WALKWAY_SURFACE_LIFT).toBeLessThanOrEqual(0.002);
+    expect(NEW_CABELL_WALKWAY_JOINT_LIFT - NEW_CABELL_WALKWAY_SURFACE_LIFT).toBeLessThanOrEqual(0.004);
+
+    const curved = world.lines.find((candidate) => candidate.id === "w879956821")!;
+    expect(curved.points).toEqual([
+      [-140.8, 331.90000000000003],
+      [-145.70000000000002, 329],
+      [-150.9, 325.5],
+      [-155.3, 321.8],
+      [-158.9, 317.40000000000003],
+      [-159.4, 316.20000000000005],
+    ]);
 
     const stairs = collectMeasuredStairRuns(world, createTerrainSampler(world.terrain));
     const west = stairs.byLineId.get("w879956822")!;

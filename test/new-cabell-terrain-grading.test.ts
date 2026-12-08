@@ -8,6 +8,7 @@ import {
   evaluateNewCabellWalkwayTerrainGrading,
   NEW_CABELL_CURVED_WALKWAY_PROFILE,
   NEW_CABELL_NORTH_CONNECTOR_PROFILE,
+  NEW_CABELL_WALKWAY_TERRAIN_GRADING,
   NEW_CABELL_WEST_UPPER_FOOTWAY_PROFILE,
 } from "../src/game/world/terrain-sampler";
 import type { WorldSnapshot } from "../src/types/world";
@@ -43,6 +44,11 @@ describe("New Cabell narrow walkway terrain grading", () => {
   });
 
   it("keeps the operator narrow and leaves the outer south slope bit-exact", () => {
+    expect(NEW_CABELL_WALKWAY_TERRAIN_GRADING.footwayHalfWidthMeters).toBeLessThanOrEqual(1.04);
+    expect(NEW_CABELL_WALKWAY_TERRAIN_GRADING.footwayTransitionMeters).toBeLessThanOrEqual(1.8);
+    expect(NEW_CABELL_WALKWAY_TERRAIN_GRADING.stairHalfWidthMeters).toBeLessThanOrEqual(1.28);
+    expect(NEW_CABELL_WALKWAY_TERRAIN_GRADING.stairTransitionMeters).toBeLessThanOrEqual(0.9);
+
     const outside = evaluateNewCabellWalkwayTerrainGrading(-143, 385, -18.065);
     expect(outside.footwayWeight).toBe(0);
     expect(outside.stairWeight).toBe(0);
