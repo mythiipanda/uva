@@ -8,6 +8,7 @@ import {
   CONSTRUCTION,
   GRASS,
   GRASS_DARK,
+  LAMP_DARK,
   PARKING,
   PATH,
   PATH_BLEND,
@@ -617,13 +618,117 @@ function createSmoothTerrainNormalSampler(terrain: TerrainSampler): (x: number, 
   };
 }
 
-function pushSmoothNewCabellBarrier(
+const NEW_CABELL_GUARDRAIL_POST_SIZE = 0.055;
+const NEW_CABELL_GUARDRAIL_RAIL_SIZE = 0.045;
+const NEW_CABELL_GUARDRAIL_MAX_SPAN = 2.2;
+const NEW_CABELL_GUARDRAIL_TOP_HEIGHT = 0.88;
+const NEW_CABELL_GUARDRAIL_MID_HEIGHT = 0.48;
+
+type BarrierVector = readonly [number, number, number];
+
+function subtractBarrierVector(a: BarrierVector, b: BarrierVector): [number, number, number] {
+  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+}
+
+function crossBarrierVector(a: BarrierVector, b: BarrierVector): [number, number, number] {
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+}
+
+function normalizeBarrierVector(v: BarrierVector): [number, number, number] {
+  const length = Math.hypot(v[0], v[1], v[2]);
+  return length < 1e-8 ? [0, 0, 0] : [v[0] / length, v[1] / length, v[2] / length];
+}
+
+function barrierCorner(center: BarrierVector, side: BarrierVector, up: BarrierVector, sideSign: number, upSign: number, halfSize: number): [number, number, number] {
+  return [
+    center[0] + side[0] * sideSign * halfSize + up[0] * upSign * halfSize,
+    center[1] + side[1] * sideSign * halfSize + up[1] * upSign * halfSize,
+    center[2] + side[2] * sideSign * halfSize + up[2] * upSign * halfSize,
+  ];
+}
+
+function pushGuardrailBeam(
+  sink: GeometrySink,
+  start: BarrierVector,
+  end: BarrierVector,
+  halfSize: number,
+  color: readonly [number, number, number],
+): void {
+  const axis = normalizeBarrierVector(subtractBarrierVector(end, start));
+  if (axis[0] === 0 && axis[1] === 0 && axis[2] === 0) return;
+  let side = normalizeBarrierVector([-axis[2], 0, axis[0]]);
+  if (side[0] === 0 && side[1] === 0 && side[2] === 0) side = [1, 0, 0];
+  const up = normalizeBarrierVector(crossBarrierVector(side, axis));
+  const s00 = barrierCorner(start, side, up, -1, -1, halfSize);
+  const s01 = barrierCorner(start, side, up, 1, -1, halfSize);
+  const s11 = barrierCorner(start, side, up, 1, 1, halfSize);
+  const s10 = barrierCorner(start, side, up, -1, 1, halfSize);
+  const e00 = barrierCorner(end, side, up, -1, -1, halfSize);
+  const e01 = barrierCorner(end, side, up, 1, -1, halfSize);
+  const e11 = barrierCorner(end, side, up, 1, 1, halfSize);
+  const e10 = barrierCorner(end, side, up, -1, 1, halfSize);
+  const [r, g, b] = color;
+  pushQuad(sink, ...s00, ...e00, ...e10, ...s10, -side[0], -side[1], -side[2], r, g, b);
+  pushQuad(sink, ...s01, ...s11, ...e11, ...e01, side[0], side[1], side[2], r, g, b);
+  pushQuad(sink, ...s00, ...s01, ...e01, ...e00, -up[0], -up[1], -up[2], r, g, b);
+  pushQuad(sink, ...s10, ...e10, ...e11, ...s11, up[0], up[1], up[2], r, g, b);
+}
+
+function pushGuardrailPost(
+  sink: GeometrySink,
+  x: number,
+  z: number,
+  bottomY: number,
+  topY: number,
+  tangentX: number,
+  tangentZ: number,
+  color: readonly [number, number, number],
+): void {
+  const half = NEW_CABELL_GUARDRAIL_POST_SIZE / 2;
+  const length = Math.hypot(tangentX, tangentZ) || 1;
+  const ux = tangentX / length;
+  const uz = tangentZ / length;
+  const vx = -uz;
+  const vz = ux;
+  const corner = (bottom: boolean, su: number, sv: number): [number, number, number] => [
+    x + ux * su * half + vx * sv * half,
+    bottom ? bottomY : topY,
+    z + uz * su * half + vz * sv * half,
+  ];
+  const b00 = corner(true, -1, -1);
+  const b01 = corner(true, 1, -1);
+  const b11 = corner(true, 1, 1);
+  const b10 = corner(true, -1, 1);
+  const t00 = corner(false, -1, -1);
+  const t01 = corner(false, 1, -1);
+  const t11 = corner(false, 1, 1);
+  const t10 = corner(false, -1, 1);
+  const [r, g, b] = color;
+  pushQuad(sink, ...b00, ...b01, ...t01, ...t00, -vx, 0, -vz, r, g, b);
+  pushQuad(sink, ...b01, ...b11, ...t11, ...t01, ux, 0, uz, r, g, b);
+  pushQuad(sink, ...b11, ...b10, ...t10, ...t11, vx, 0, vz, r, g, b);
+  pushQuad(sink, ...b10, ...b00, ...t00, ...t10, -ux, 0, -uz, r, g, b);
+  pushQuad(sink, ...t00, ...t01, ...t11, ...t10, 0, 1, 0, r, g, b);
+}
+
+/**
+ * Emits the measured New Cabell west-stair barrier as the most conservative
+ * object supported by its normalized OSM kind: a thin dark guardrail rather
+ * than unsupported masonry. Supports stay on the exact measured centerline,
+ * including both original vertices at every bend/end, while rails are broken
+ * into walking-scale spans and terrain-following posts.
+ */
+export function pushNewCabellGuardrailBarrier(
   line: WorldLine,
   terrain: TerrainSampler,
   sinkFor: (x: number, z: number) => GeometrySink,
 ): void {
-  const half = line.width / 2;
-  const [r, g, b] = colorRGB(STONE);
+  const color = colorRGB(LAMP_DARK);
+  const emittedPosts = new Set<string>();
   for (let index = 0; index < line.points.length - 1; index += 1) {
     const a = line.points[index]!;
     const c = line.points[index + 1]!;
@@ -631,26 +736,44 @@ function pushSmoothNewCabellBarrier(
     const dz = c[1] - a[1];
     const length = Math.hypot(dx, dz);
     if (length < 1e-6) continue;
-    const nx = dz / length;
-    const nz = -dx / length;
-    const groundA = terrain.sampleHeight(a[0], a[1]);
-    const groundC = terrain.sampleHeight(c[0], c[1]);
-    const bottomA = groundA - 0.08;
-    const bottomC = groundC - 0.08;
-    const topA = groundA + 0.85;
-    const topC = groundC + 0.85;
-    const a1x = a[0] + nx * half;
-    const a1z = a[1] + nz * half;
-    const a2x = a[0] - nx * half;
-    const a2z = a[1] - nz * half;
-    const c1x = c[0] + nx * half;
-    const c1z = c[1] + nz * half;
-    const c2x = c[0] - nx * half;
-    const c2z = c[1] - nz * half;
-    const sink = sinkFor((a[0] + c[0]) / 2, (a[1] + c[1]) / 2);
-    pushQuad(sink, a1x, bottomA, a1z, c1x, bottomC, c1z, c1x, topC, c1z, a1x, topA, a1z, nx, 0, nz, r, g, b);
-    pushQuad(sink, c2x, bottomC, c2z, a2x, bottomA, a2z, a2x, topA, a2z, c2x, topC, c2z, -nx, 0, -nz, r, g, b);
-    pushQuad(sink, a1x, topA, a1z, c1x, topC, c1z, c2x, topC, c2z, a2x, topA, a2z, 0, 1, 0, r, g, b);
+    const divisions = Math.max(1, Math.ceil(length / NEW_CABELL_GUARDRAIL_MAX_SPAN));
+    const supports: Array<{ x: number; z: number; ground: number }> = [];
+    for (let division = 0; division <= divisions; division += 1) {
+      const t = division / divisions;
+      const x = division === 0 ? a[0] : division === divisions ? c[0] : a[0] + dx * t;
+      const z = division === 0 ? a[1] : division === divisions ? c[1] : a[1] + dz * t;
+      supports.push({ x, z, ground: terrain.sampleHeight(x, z) });
+    }
+    for (const support of supports) {
+      const postKey = `${support.x}:${support.z}`;
+      if (emittedPosts.has(postKey)) continue;
+      emittedPosts.add(postKey);
+      const sink = sinkFor(support.x, support.z);
+      pushGuardrailPost(
+        sink,
+        support.x,
+        support.z,
+        support.ground - 0.08,
+        support.ground + NEW_CABELL_GUARDRAIL_TOP_HEIGHT + 0.03,
+        dx,
+        dz,
+        color,
+      );
+    }
+    for (let supportIndex = 0; supportIndex < supports.length - 1; supportIndex += 1) {
+      const start = supports[supportIndex]!;
+      const end = supports[supportIndex + 1]!;
+      const sink = sinkFor((start.x + end.x) / 2, (start.z + end.z) / 2);
+      for (const height of [NEW_CABELL_GUARDRAIL_MID_HEIGHT, NEW_CABELL_GUARDRAIL_TOP_HEIGHT]) {
+        pushGuardrailBeam(
+          sink,
+          [start.x, start.ground + height, start.z],
+          [end.x, end.ground + height, end.z],
+          NEW_CABELL_GUARDRAIL_RAIL_SIZE / 2,
+          color,
+        );
+      }
+    }
   }
 }
 
@@ -885,8 +1008,8 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     }
     if (line.kind === "wall" || line.kind === "barrier") {
       // The measured west-stair barrier is emitted after terrain displacement
-      // as smooth sloped retaining-edge planes. Drawing it here as a densely
-      // terrain-draped strip makes a warped faceted stone ribbon.
+      // as a thin segmented guardrail. Drawing it here as a densely draped
+      // strip would turn the generic barrier evidence into a stone ribbon.
       if (line.id !== NEW_CABELL_WEST_STAIR_BARRIER_ID) {
         const height = line.kind === "wall" ? 1.05 : 0.85;
         pushWallStripTo(densifyPolyline(line.points, terrain), line.width, height, LINE_COLORS[line.kind], 0, solidSink);
@@ -1068,10 +1191,9 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
 
   const westStairBarrier = world.lines.find((line) => line.id === NEW_CABELL_WEST_STAIR_BARRIER_ID);
   if (westStairBarrier) {
-    // Follow the measured barrier centerline with two smooth sloped stone-edge
-    // planes rather than dense terrain-lattice facets or oversized level blocks.
-    // The slim edge closes the stair/footway grade without becoming a terrace.
-    pushSmoothNewCabellBarrier(westStairBarrier, terrain, (x, z) => chunks.sinkFor(x, z, "solid"));
+    // Follow the measured barrier centerline with a thin terrain-supported
+    // guardrail. Normalization only proves a generic barrier here, not masonry.
+    pushNewCabellGuardrailBarrier(westStairBarrier, terrain, (x, z) => chunks.sinkFor(x, z, "solid"));
   }
 
   for (const stairRun of measuredStairs.runs) {
