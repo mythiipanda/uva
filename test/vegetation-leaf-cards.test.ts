@@ -534,7 +534,7 @@ describe("instanced leaf-card vegetation", () => {
     expect(shader.fragmentShader).toContain("vUvaLeafNormal");
     expect(shader.fragmentShader).toContain("uvaLeafTileCount");
     expect(shader.fragmentShader).toContain("uvaDetailCut");
-    expect(shader.fragmentShader).toContain("uvaDetailAlphaWeight = 0.72 + uvaEdgeFeather * 0.24");
+    expect(shader.fragmentShader).toContain("uvaDetailAlphaWeight = 0.84 + uvaEdgeFeather * 0.12");
     expect(shader.fragmentShader).toContain("uvaOuterLeaf * 0.42");
     expect(shader.fragmentShader).toContain("uvaCloseAlpha");
     expect(shader.fragmentShader).toContain("uvaEdgeAlpha");

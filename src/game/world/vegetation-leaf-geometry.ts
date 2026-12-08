@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { mulberry32 } from "./geo";
+import { mulberry32, valueNoise2 } from "./geo";
 
 export type CanopyGeometryDetail = "high" | "medium";
 
@@ -48,6 +48,7 @@ interface CardSpec {
   band: number;
   importance: number;
   structural: boolean;
+  warmth: number;
 }
 
 const SILHOUETTE_SHAPES = {
@@ -58,7 +59,7 @@ const SILHOUETTE_SHAPES = {
     cardWidthRatio: 0.4,
     verticalCardAlignment: 0.68,
     cardHeightRatio: 0.92,
-    lobeAmplitude: 0.13,
+    lobeAmplitude: 0.17,
   },
   rounded: {
     verticalRadius: 0.43,
@@ -67,7 +68,7 @@ const SILHOUETTE_SHAPES = {
     cardWidthRatio: 0.4,
     verticalCardAlignment: 0.58,
     cardHeightRatio: 0.94,
-    lobeAmplitude: 0.1,
+    lobeAmplitude: 0.14,
   },
   upright: {
     verticalRadius: 0.5,
@@ -76,7 +77,7 @@ const SILHOUETTE_SHAPES = {
     cardWidthRatio: 0.34,
     verticalCardAlignment: 0.38,
     cardHeightRatio: 0.96,
-    lobeAmplitude: 0.075,
+    lobeAmplitude: 0.105,
   },
 } as const;
 
@@ -147,7 +148,8 @@ function makeCardSpec(options: LeafCanopyGeometryOptions, rng: () => number, car
   const clusterCount = options.cardCount >= 36 ? 9 : 7;
   const cluster = cardIndex % clusterCount;
   const layer = Math.floor(cardIndex / clusterCount);
-  const layers = Math.ceil(options.cardCount / clusterCount);
+  const leafCardTotal = Math.max(8, options.cardCount - CANOPY_CORE_CARD_SLOTS);
+  const layers = Math.ceil(leafCardTotal / clusterCount);
   const layerT = (layer + 0.5) / layers;
   const clusterNoise = rng();
   const heightNoise = rng();
@@ -155,7 +157,12 @@ function makeCardSpec(options: LeafCanopyGeometryOptions, rng: () => number, car
   const phase = seedPhase(options.seed);
   const baseAngle = (cluster / clusterCount) * Math.PI * 2 + phase * 0.07 + (cluster % 2) * 0.055;
   const angle = baseAngle + (layer - (layers - 1) * 0.5) * 0.045 + (clusterNoise - 0.5) * 0.16;
-  const heightT = clamp(0.88 - layerT * 0.72 + (heightNoise - 0.5) * 0.075, 0.13, 0.92);
+  // Adjacent azimuthal lobes are offset vertically as well as radially. This
+  // keeps the lower crown from collapsing to one smooth ellipsoid waterline:
+  // overlapping leaf masses form scalloped broadleaf underside lobes while the
+  // later exact envelope normalization preserves every measured crown extent.
+  const lobeHeightBias = Math.sin((cluster + 1) * 2.17 + phase) * 0.014 + Math.cos((cluster + 1) * 4.03 - phase * 0.61) * 0.008;
+  const heightT = clamp(0.88 - layerT * 0.72 + lobeHeightBias + (heightNoise - 0.5) * 0.075, 0.13, 0.92);
   let shell = 0.72 + shellNoise * 0.16 + (cluster % 2 === 0 ? 0.025 : -0.025);
   if (heightT < 0.3) shell = 0.56 + shellNoise * 0.18;
   else if (heightT > 0.76) shell = 0.54 + shellNoise * 0.2;
@@ -217,6 +224,18 @@ function makeCardSpec(options: LeafCanopyGeometryOptions, rng: () => number, car
   const height = width * shape.cardHeightRatio * (0.86 + rng() * 0.16);
   const seed = rng();
   const widthT = clamp(width / Math.max(0.001, options.referenceCrownRadiusMeters * shape.cardWidthRatio * 1.12), 0, 1);
+  // Persistent lobe-scale warmth creates clustered scarlet/gold/russet masses
+  // instead of per-pixel or per-card confetti. The small random term only breaks
+  // lobe boundaries; the dominant coefficient is shared by every card in the
+  // azimuthal cluster and remains season-neutral vertex-color modulation.
+  const warmthLimit = options.silhouette === "upright" ? 0.052 : 0.064;
+  const warmth = clamp(
+    Math.sin((cluster + 1) * 1.73 + phase * 0.83) * 0.042 +
+      Math.cos((cluster + 1) * 3.11 - phase * 0.37) * 0.022 +
+      (seed - 0.5) * 0.018,
+    -warmthLimit,
+    warmthLimit,
+  );
   return {
     center,
     crownNormal,
@@ -225,6 +244,7 @@ function makeCardSpec(options: LeafCanopyGeometryOptions, rng: () => number, car
     halfWidth: width * 0.5,
     halfHeight: height * 0.5,
     seed,
+    warmth,
     flutter: clamp(0.2 + radial * 0.44 + rng() * 0.24, 0, 1),
     radial,
     band,
@@ -339,8 +359,7 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
     ];
     const order = [0, 1, 2, 0, 2, 3];
     const heightT = clamp((card.center.y - crownBaseY) / Math.max(0.001, crownDepth), 0, 1);
-    const cardTone = clamp(0.66 + heightT * 0.22 + card.radial * 0.1 + (card.seed - 0.5) * 0.26, 0.52, 1);
-    const warm = (card.seed - 0.5) * 0.03;
+    const cardTone = clamp(0.66 + heightT * 0.18 + card.radial * 0.08 + (card.seed - 0.5) * 0.24, 0.52, 1);
     for (const cornerIndex of order) {
       const corner = corners[cornerIndex]!;
       pushVec(positions, corner.point);
@@ -351,11 +370,18 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
       // merge into one continuously lit leafy mass while alpha geometry supplies
       // the granular edge.
       pushVec(normals, crownSurfaceNormalAt(corner.point));
-      const vertexTone = clamp(cardTone + (corner.v - 0.45) * 0.1 + (corner.u - 0.5) * 0.024, 0.48, 1);
+      // Continuous low-frequency mottling is in crown space, not texture pixel
+      // space: it articulates overlapping branch-scale leaf masses across card
+      // boundaries while the procedural alpha texture supplies finer leaf grain.
+      const crownMottle = (valueNoise2(
+        corner.point.x * 2.85 + corner.point.y * 0.63,
+        corner.point.z * 2.65 - corner.point.y * 0.41,
+      ) - 0.5) * 0.13;
+      const vertexTone = clamp(cardTone + crownMottle + (corner.v - 0.45) * 0.1 + (corner.u - 0.5) * 0.024, 0.48, 1);
       colors.push(
-        clamp(vertexTone * (0.96 + warm), 0.45, 1),
-        clamp(vertexTone, 0.45, 1),
-        clamp(vertexTone * (0.9 - warm * 0.55), 0.45, 1),
+        clamp(vertexTone * (0.97 + card.warmth * 0.32), 0.45, 1),
+        clamp(vertexTone * (0.985 + card.warmth), 0.45, 1),
+        clamp(vertexTone * (0.945 - card.warmth * 0.5), 0.45, 1),
       );
       uvs.push(corner.u, corner.v);
       leafMeta.push(leafSeed, card.flutter, card.radial, rank);
@@ -403,15 +429,16 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
   const pushCoreVertex = (point: Vec3Tuple): void => {
     const normal = crownSurfaceNormalAt(point);
     const heightT = clamp((point.y - crownBaseY) / Math.max(0.001, crownDepth), 0, 1);
-    const vertexTone = clamp(0.5 + heightT * 0.2, 0.48, 0.72);
+    const coreMottle = (valueNoise2(point.x * 2.85 + point.y * 0.63, point.z * 2.65 - point.y * 0.41) - 0.5) * 0.1;
+    const vertexTone = clamp(0.47 + heightT * 0.12 + coreMottle, 0.475, 0.62);
     pushVec(positions, point);
     pushVec(normals, normal);
-    colors.push(vertexTone * 0.965, vertexTone, vertexTone * 0.905);
+    colors.push(vertexTone * 0.985, vertexTone, vertexTone * 0.95);
     // Sample the backed center of the procedural leaf texture. The core is an
     // occluder seen through small separations, not another silhouette card.
     uvs.push(
-      clamp(0.5 + (point.x / Math.max(0.001, crownRadiusX)) * 0.035, 0.46, 0.54),
-      clamp(0.55 + (point.z / Math.max(0.001, crownRadiusZ)) * 0.03, 0.49, 0.61),
+      clamp(0.5 + (point.x / Math.max(0.001, crownRadiusX)) * 0.09, 0.41, 0.59),
+      clamp(0.55 + (point.z / Math.max(0.001, crownRadiusZ)) * 0.075, 0.4, 0.7),
     );
     leafMeta.push(-0.42, 0.035, 0.18, 0);
     leafCenters.push(0, crownCenterY, 0, Math.max(crownRadiusX, crownRadiusZ) * 0.44);

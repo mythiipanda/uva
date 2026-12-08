@@ -504,22 +504,22 @@ function paintWoodGeometry(geometry: THREE.BufferGeometry, maxY: number): THREE.
 }
 
 function buildTrunkGeometry(): THREE.BufferGeometry {
-  // Sixteen triangles are redistributed from two open four-sided cylinders
-  // into one continuous eight-sided tapered trunk. The old construction left
-  // a visible sky-colored seam where the two mismatched open ends met at the
-  // bend. Shared indexed ring vertices eliminate that gap, smooth the close
-  // silhouette, and keep the established per-tree triangle count exactly
-  // unchanged. Radius harmonics stay small so the measured trunk width scale
-  // and collision footprint are not reinterpreted as new evidence.
+  // Sixteen triangles remain the hard per-tree trunk budget. The indexed ring
+  // vertices stay shared so vertex and fragment cost is unchanged; phase-shifted
+  // radius harmonics make the surface read as bark arrises rather than a
+  // perfectly smooth lathed cone. Radius variation is stronger low in
+  // the shaft, giving a slightly fluted, asymmetric broadleaf trunk while
+  // preserving the same measured instance width scale and collision interpretation.
   const radialSegments = 8;
   const positions: number[] = [];
   const bottomCenter = { x: 0, y: 0, z: 0 };
-  const topCenter = { x: 0.035, y: 2.3, z: -0.02 };
+  const topCenter = { x: 0.065, y: 2.3, z: -0.038 };
   for (let ring = 0; ring < 2; ring += 1) {
     for (let segment = 0; segment < radialSegments; segment += 1) {
-      const angle = (segment / radialSegments) * Math.PI * 2 + 0.11;
-      const bottomRadius = 0.39 * (1 + Math.sin(angle * 3 + 0.4) * 0.045 + Math.cos(angle * 5 - 0.7) * 0.022);
-      const topRadius = 0.135 * (1 + Math.sin(angle * 2 + 1.1) * 0.018);
+      const baseAngle = (segment / radialSegments) * Math.PI * 2 + 0.11;
+      const angle = baseAngle + (ring === 1 ? 0.085 : 0);
+      const bottomRadius = 0.345 * (1 + Math.sin(angle * 3 + 0.4) * 0.075 + Math.cos(angle * 5 - 0.7) * 0.035);
+      const topRadius = 0.14 * (1 + Math.sin(angle * 2 + 1.1) * 0.042 + Math.cos(angle * 3 - 0.3) * 0.018);
       const center = ring === 0 ? bottomCenter : topCenter;
       const radius = ring === 0 ? bottomRadius : topRadius;
       positions.push(center.x + Math.cos(angle) * radius, center.y, center.z + Math.sin(angle) * radius);
@@ -588,7 +588,16 @@ function pushTaperedBranchQuad(
   const b: BranchVec3 = [start[0] + startOffset[0], start[1] + startOffset[1], start[2] + startOffset[2]];
   const c: BranchVec3 = [end[0] + endOffset[0], end[1] + endOffset[1], end[2] + endOffset[2]];
   const d: BranchVec3 = [end[0] - endOffset[0], end[1] - endOffset[1], end[2] - endOffset[2]];
-  const normal = branchNormalize(branchCross(direction, flatSide), [0, 0, 1]);
+  const geometricNormal = branchCross(direction, flatSide);
+  // Crossed ribbon quads otherwise turn edge-on to the sky and become black
+  // wires under the crown. Bias their authored normals slightly upward; the
+  // geometry itself still tapers and occludes correctly, but the Lambert response
+  // reads as cylindrical woody bark rather than an unlit planar silhouette.
+  const normal = branchNormalize([
+    geometricNormal[0],
+    geometricNormal[1] + Math.hypot(geometricNormal[0], geometricNormal[1], geometricNormal[2]) * 0.34,
+    geometricNormal[2],
+  ], [0, 1, 0]);
   positions.push(...a, ...b, ...c, ...a, ...c, ...d);
   for (let i = 0; i < 6; i += 1) normals.push(...normal);
 }
@@ -606,14 +615,14 @@ function buildBranchScaffoldGeometry(): THREE.BufferGeometry {
   const normals: number[] = [];
   const primaries = [
     {
-      start: [0, 1.88, 0] as BranchVec3,
-      elbow: [0.55, 2.74, -0.28] as BranchVec3,
-      end: [1.24, 3.56, -0.48] as BranchVec3,
+      start: [0.015, 0.82, -0.01] as BranchVec3,
+      elbow: [0.4, 2.5, -0.18] as BranchVec3,
+      end: [1.12, 3.68, -0.58] as BranchVec3,
     },
     {
-      start: [0, 2.02, 0] as BranchVec3,
-      elbow: [-0.5, 2.82, 0.28] as BranchVec3,
-      end: [-1.24, 3.5, 0.5] as BranchVec3,
+      start: [-0.012, 0.94, 0.012] as BranchVec3,
+      elbow: [-0.38, 2.58, 0.18] as BranchVec3,
+      end: [-1.12, 3.62, 0.58] as BranchVec3,
     },
   ];
   const pushSegment = (start: BranchVec3, end: BranchVec3, rootWidth: number, tipWidth: number, crossed = false): void => {
@@ -628,28 +637,28 @@ function buildBranchScaffoldGeometry(): THREE.BufferGeometry {
     }
   };
   for (const limb of primaries) {
-    pushSegment(limb.start, limb.elbow, 0.082, 0.052, true);
-    pushSegment(limb.elbow, limb.end, 0.05, 0.018);
+    pushSegment(limb.start, limb.elbow, 0.115, 0.058, true);
+    pushSegment(limb.elbow, limb.end, 0.056, 0.028);
   }
   const secondaries = [
     {
       start: branchMix(primaries[0]!.elbow, primaries[0]!.end, 0.52),
-      end: [1.55, 3.94, -0.12] as BranchVec3,
+      end: [1.42, 4.38, -0.08] as BranchVec3,
       side: [0.32, 0.08, 0.94] as BranchVec3,
     },
     {
       start: branchMix(primaries[1]!.elbow, primaries[1]!.end, 0.5),
-      end: [-1.5, 3.88, 0.16] as BranchVec3,
+      end: [-1.38, 4.26, 0.12] as BranchVec3,
       side: [0.9, 0.06, -0.42] as BranchVec3,
     },
     {
-      start: [0, 2.3, 0] as BranchVec3,
-      end: [0.5, 4.42, -0.38] as BranchVec3,
+      start: [0.01, 2.34, -0.005] as BranchVec3,
+      end: [0.34, 3.86, 0.3] as BranchVec3,
       side: [0.76, 0.1, 0.64] as BranchVec3,
     },
   ];
   for (const twig of secondaries) {
-    pushTaperedBranchQuad(positions, normals, twig.start, twig.end, 0.046, 0.01, twig.side);
+    pushTaperedBranchQuad(positions, normals, twig.start, twig.end, 0.048, 0.016, twig.side);
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
@@ -661,18 +670,24 @@ function buildBranchScaffoldGeometry(): THREE.BufferGeometry {
 export const TRUNK_CLOSE_FADE_START_METERS = 1.2;
 export const TRUNK_CLOSE_FADE_END_METERS = 5.2;
 
-function applyWoodBarkDetailMaterial(material: THREE.MeshLambertMaterial): void {
+function applyWoodBarkDetailMaterial(material: THREE.MeshLambertMaterial, simplifiedBranchDetail = false): void {
   const baseOnBeforeCompile = material.onBeforeCompile;
   const baseCacheKey = material.customProgramCacheKey;
-  material.onBeforeCompile = (shader, renderer) => {
-    baseOnBeforeCompile(shader, renderer);
-    shader.vertexShader = shader.vertexShader
-      .replace("#define LAMBERT", "#define LAMBERT\nvarying vec3 vUvaWoodLocal;")
-      .replace("#include <begin_vertex>", `#include <begin_vertex>
-        vUvaWoodLocal = position;`);
-    shader.fragmentShader = shader.fragmentShader
-      .replace("#define LAMBERT", "#define LAMBERT\nvarying vec3 vUvaWoodLocal;")
-      .replace("#include <color_fragment>", /* glsl */ `#include <color_fragment>
+  const barkDetail = simplifiedBranchDetail
+    ? /* glsl */ `
+{
+  float uvaWoodY = vUvaWoodLocal.y;
+  float uvaWoodLongWave = sin(uvaWoodY * 7.4 + (vUvaWoodLocal.x + vUvaWoodLocal.z) * 5.2);
+  float uvaWoodFineWave = sin(uvaWoodY * 17.0 - vUvaWoodLocal.x * 3.1);
+  float uvaBarkTone = 0.945 + (uvaWoodLongWave * 0.5 + 0.5) * 0.075 + uvaWoodFineWave * 0.018;
+  float uvaBarkHeightLift = smoothstep(0.0, 2.2, uvaWoodY) * 0.035;
+  vec3 uvaBarkMultiplier = vec3(uvaBarkTone + uvaBarkHeightLift, uvaBarkTone * 0.985 + uvaBarkHeightLift, uvaBarkTone * 0.94 + uvaBarkHeightLift);
+  float uvaBarkDetailDistance = length(vUvaWorldPosition - cameraPosition);
+  float uvaBarkDetailWeight = 1.0 - smoothstep(18.0, 70.0, uvaBarkDetailDistance);
+  diffuseColor.rgb *= mix(vec3(1.0), uvaBarkMultiplier, uvaBarkDetailWeight);
+}
+`
+    : /* glsl */ `
 {
   float uvaWoodAngle = atan(vUvaWoodLocal.z, vUvaWoodLocal.x);
   float uvaWoodY = vUvaWoodLocal.y;
@@ -686,7 +701,16 @@ function applyWoodBarkDetailMaterial(material: THREE.MeshLambertMaterial): void 
   float uvaBarkDetailWeight = 1.0 - smoothstep(18.0, 70.0, uvaBarkDetailDistance);
   diffuseColor.rgb *= mix(vec3(1.0), uvaBarkMultiplier, uvaBarkDetailWeight);
 }
-`);
+`;
+  material.onBeforeCompile = (shader, renderer) => {
+    baseOnBeforeCompile(shader, renderer);
+    shader.vertexShader = shader.vertexShader
+      .replace("#define LAMBERT", "#define LAMBERT\nvarying vec3 vUvaWoodLocal;")
+      .replace("#include <begin_vertex>", `#include <begin_vertex>
+        vUvaWoodLocal = position;`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#define LAMBERT", "#define LAMBERT\nvarying vec3 vUvaWoodLocal;")
+      .replace("#include <color_fragment>", `#include <color_fragment>${barkDetail}`);
     // Bark under a crown should remain a shaded brown surface rather than a
     // black silhouette. Reuse the shared shader's shadedness/night terms and
     // modulate the tiny fill by albedo, so this is restrained woody ambient
@@ -696,11 +720,11 @@ function applyWoodBarkDetailMaterial(material: THREE.MeshLambertMaterial): void 
       /* glsl */ `
 vec3 uvaWoodAlbedo = max(diffuseColor.rgb, vec3(0.0));
 vec3 uvaWoodLift = sqrt(uvaWoodAlbedo) * vec3(0.96, 0.78, 0.6);
-float uvaWoodFill = (0.026 + uvaFullyShaded * 0.018) * (1.0 - uvaNightAmount * 0.65);
+float uvaWoodFill = (${simplifiedBranchDetail ? "0.04" : "0.026"} + uvaFullyShaded * 0.018) * (1.0 - uvaNightAmount * 0.65);
 vec3 outgoingLight = uvaStylized + uvaWoodLift * uvaWoodFill + totalEmissiveRadiance;`,
     );
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-wood-bark-detail-v2`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-wood-bark-detail-v2${simplifiedBranchDetail ? "-branch" : ""}`;
 }
 
 function applyTrunkCloseFadeMaterial(material: THREE.MeshLambertMaterial): void {
@@ -875,7 +899,11 @@ export function planTreeRender(tree: TreePoint, density: number, placement: Tree
     targetHeightMeters,
     targetCrownRadiusMeters,
     trunkWidthScale: treeTrunkWidthScale(targetCrownRadiusMeters, targetHeightMeters),
-    trunkHeightScale: canopyYScale * (0.9 + d * 0.12),
+    // Measured height belongs to the crown envelope; it should not stretch the
+    // unbranched bole into a telephone pole. Open-grown broadleaf trees hand
+    // off to scaffold limbs after a few walking-scale meters, while the branch
+    // scaffold continues upward into the measured crown volume.
+    trunkHeightScale: clamp(1.12 + (canopyYScale - 1) * 0.28 + (d - 0.5) * 0.1, 1.05, 2.15),
     canopyXScale: crownScale * (0.88 + a * 0.24),
     canopyYScale,
     canopyZScale: crownScale * (0.88 + (1 - a) * 0.24),
@@ -1004,7 +1032,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
     applyWoodBarkDetailMaterial(trunkMaterial);
     applyTrunkCloseFadeMaterial(trunkMaterial);
     applyStylizedLighting(branchMaterial);
-    applyWoodBarkDetailMaterial(branchMaterial);
+    applyWoodBarkDetailMaterial(branchMaterial, true);
     applyStylizedLighting(canopyMaterial);
     applyLeafCanopyMaterial(canopyMaterial);
     const canopyDepthMaterial = createLeafCanopyDepthMaterial(leafClusterTexture, canopyMaterial.alphaTest);
