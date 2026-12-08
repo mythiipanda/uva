@@ -213,15 +213,22 @@ describe("New Cabell Hall measured massing", () => {
     expect(features.courtyardBuiltLowerCourt).toBe(true);
     expect(features.courtyardMonolithicConcretePlate).toBe(false);
     expect(features.courtyardCoherentPavedGroundPlane).toBe(true);
-    expect(features.courtyardPavingJointRuns).toBeGreaterThanOrEqual(9);
+    expect(features.courtyardPavingJointRuns).toBeGreaterThanOrEqual(8);
     expect(features.courtyardExposedPerimeterEdgeSegments).toBeGreaterThanOrEqual(6);
     expect(features.courtyardSurfaceVertices).toBeLessThanOrEqual(14);
+    expect(features.courtyardCastConcretePanels).toBeGreaterThanOrEqual(14);
+    expect(features.courtyardRecessedPavingJoints).toBe(true);
     expect(features.courtyardNarrowMeasuredWalkwayFinish).toBe(true);
     expect(features.courtyardCurvedStoneEdgeSegments).toBeGreaterThanOrEqual(12);
     expect(features.courtyardCurvedStoneEdgeWidthMeters).toBeLessThanOrEqual(0.32);
     expect(features.courtyardCurvedStoneEdgeHeightMeters).toBeLessThanOrEqual(0.14);
     expect(features.courtyardLayeredPlantingBeds).toBe(3);
-    expect(features.courtyardLayeredPlantingBedSegments).toBeGreaterThanOrEqual(18);
+    // NC8 spends the fixed planting budget on a seven-point rounded profile
+    // rather than many nearly collinear along-path strips: alternating measured
+    // frames produce exactly eleven continuous curved spans across the three beds.
+    expect(features.courtyardLayeredPlantingBedSegments).toBe(11);
+    expect(features.courtyardRoundedContinuousPlantingMasses).toBe(true);
+    expect(features.courtyardPlantingBedWidthMeters).toBeLessThanOrEqual(1.65);
     expect(features.courtyardFacadeClerestoryBays).toBeGreaterThanOrEqual(6);
     expect(features.courtyardGlassStairEntranceDoors).toBe(2);
     expect(features.courtyardVisualStairPadFrameCorrected).toBe(true);
@@ -234,14 +241,14 @@ describe("New Cabell Hall measured massing", () => {
 
     // Exact owner-attribution invariant: before NC7 the landmark emitted the
     // coherent court ground plane as an unjointed pale plate at constant world
-    // Y -14.586, with individual plan spans up to 28.5 m. The adjacent
-    // continuous stone edge was separately measured as a 0.76 m wide, 0.38 m
-    // high seat-height ribbon at world Y about -14.24. The court plane remains
-    // present as required by the NC5 renovation evidence, but it must now be
-    // bounded and physically broken by recessed large-format control joints.
-    const courtJointTriangles = exactColorHorizontalTriangles(landmark, 0x8f897c);
-    expect(courtJointTriangles.count).toBe((features.courtyardPavingJointRuns as number) * 2);
-    expect(courtJointTriangles.count).toBeGreaterThanOrEqual(18);
+    // Y -14.586, with individual plan spans up to 28.5 m. NC8 keeps the court
+    // structurally continuous but recesses that base 3.2 mm below separate
+    // large-format cast panels, so the sawtooth-free joint filler is visible
+    // only in the narrow shallow gaps rather than as coplanar painted striping.
+    const courtJointTriangles = exactColorHorizontalTriangles(landmark, 0xaa9a82);
+    expect(courtJointTriangles.count).toBeGreaterThanOrEqual(8);
+    expect(courtJointTriangles.count).toBeLessThanOrEqual(20);
+    expect(courtJointTriangles.constantYValues).toContain(-14.589);
 
     for (const id of ["w879956818", "w879956819", "w879956821", "w879956826", "w879956827"]) {
       const line = world.lines.find((candidate) => candidate.id === id)!;

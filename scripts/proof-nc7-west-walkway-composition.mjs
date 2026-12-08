@@ -11,7 +11,7 @@ import { inferWebGLBackend, isKnownSoftwareRenderer, readWebGLProvenance } from 
 
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const OWNER_PATH = path.join(LOCK_DIR, "owner");
-const OWNER = `nc7-west-walkway-composition`;
+const OWNER = `nc8-courtyard-landscape`;
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 
 const [outDir, label = "after", portText = "4454"] = process.argv.slice(2);
@@ -58,6 +58,16 @@ const views = [
     id: "inner-court-built-composition",
     note: "collision-safe walking-scale composition on the measured curved path showing the continuous pale curve, layered planting, low stone edge, and glass stair-bay entrance together inside the lower court",
     x: -145.7, z: 329.0, targetX: -132.5, targetZ: 337.0,
+  },
+  {
+    id: "planting-bed-mulch-close",
+    note: "close walking-scale view from the measured curved walkway into the restrained mulch margin and continuous rounded evergreen mass; no triangular shrub sheets, isolated spikes, tents, or broad dark paper polygons are acceptable",
+    x: -150.0, z: 326.1, targetX: -143.3, targetZ: 326.4,
+  },
+  {
+    id: "paving-joint-close",
+    note: "close walking-scale cast-concrete panel and recessed control-joint view across the lower court, checking warm mineral tone separation, restrained joints, edge hierarchy, and absence of coplanar striping or z-fighting",
+    x: -128.5, z: 335.5, targetX: -151.0, targetZ: 324.0,
   },
   {
     id: "outer-south-slope-control",
@@ -298,7 +308,7 @@ const backend = inferWebGLBackend(webgl?.renderer);
 const gpuAcceptable = backend === "vulkan" && !isKnownSoftwareRenderer(webgl?.renderer ?? "");
 const summary = {
   schemaVersion: 1,
-  lane: "nc7-west-walkway-composition",
+  lane: "nc8-courtyard-landscape",
   label,
   generatedAt: new Date().toISOString(),
   url,
@@ -320,7 +330,7 @@ const summary = {
   consoleErrors,
   pageErrors,
 };
-await writeFile(path.join(outDir, `${label}-nc7-west-walkway-composition-proof.json`), `${JSON.stringify(summary, null, 2)}\n`);
+await writeFile(path.join(outDir, `${label}-nc8-courtyard-landscape-proof.json`), `${JSON.stringify(summary, null, 2)}\n`);
 releaseLock();
 console.log(JSON.stringify(summary, null, 2));
 process.exit(summary.ok ? 0 : 1);

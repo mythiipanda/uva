@@ -12,7 +12,7 @@ import {
 } from "../../materials/palette";
 import type { WorldMaterials } from "../../render/materials";
 import { colorRGB, createSink, pushQuad, pushTri } from "../../render/merge";
-import { pushExtrudedWalls, pushHipRoof, pushPolygonCap } from "../extrude";
+import { pushExtrudedWalls, pushHipRoof, pushPolygonCap, pushPolygonCapTo } from "../extrude";
 import { appendRingCrossings, majorAxis, pointInPolygon, simplifyRing } from "../geo";
 import { measureTerrainPad, NEW_CABELL_CURVED_WALKWAY_PROFILE, type TerrainSampler } from "../terrain-sampler";
 import { measureStairLine, type MeasuredStairRun } from "../steps";
@@ -565,13 +565,13 @@ function pushSouthTerrace(
 const COURTYARD_STAIR_METAL = 0x4f5c60;
 const COURTYARD_STAIR_METAL_LIGHT = 0x657276;
 const COURTYARD_STAIR_EDGE = 0xc9c1ae;
-const COURTYARD_CONCRETE = 0xf0e4c8;
-const COURTYARD_JOINT = 0x8f897c;
+const COURTYARD_CONCRETE = 0xf0cda0;
+const COURTYARD_JOINT = 0xaa9a82;
 const COURTYARD_DARK_STEEL = 0x3f4648;
 const COURTYARD_RAIL_METAL = 0x252d2f;
 const COURTYARD_STONE_CAP = 0xf4ead6;
 const COURTYARD_STONE_FACE = 0xd0c6b4;
-const COURTYARD_MULCH = 0x684f38;
+const COURTYARD_MULCH = 0x8a735a;
 const COURTYARD_PLANT_LOW = 0x355f32;
 const COURTYARD_PLANT_MID = 0x47743c;
 const COURTYARD_PLANT_HIGH = 0x587f47;
@@ -582,10 +582,10 @@ const NEW_CABELL_STONE_EDGE_EMBED = 0.035;
 
 const NEW_CABELL_COURT_FLOOR_Y = -14.62;
 const NEW_CABELL_COURT_SURFACE_Y = NEW_CABELL_COURT_FLOOR_Y + 0.034;
-const NEW_CABELL_COURT_JOINT_WIDTH = 0.032;
-// Joint filler is flush with the slab; the extra millimetre only prevents
-// z-fighting. It is separate stone dust/mortar geometry, not a painted stripe.
-const NEW_CABELL_COURT_JOINT_PROUD = 0.001;
+const NEW_CABELL_COURT_JOINT_WIDTH = 0.026;
+// Joint filler is the shallow recessed continuous cast base visible only
+// between individually emitted surface panels; no coplanar stripe is used.
+const NEW_CABELL_COURT_JOINT_RECESS = 0.0032;
 
 // Inferred court finish boundary. It is inside the U-shaped enclosing facades
 // and stops before the east stair's measured rising connector. The outline is
@@ -737,6 +737,118 @@ function pushCurvedStoneEdge(
   return segments;
 }
 
+interface RoundedProfilePoint {
+  readonly position: [number, number, number];
+  readonly lateral: number;
+}
+
+function roundedProfileStation(
+  frame: CourtyardPathFrame,
+  cx: number,
+  cz: number,
+  padBase: number,
+  lateralCenter: number,
+  width: number,
+  baseLift: number,
+  crownHeight: number,
+  shape: readonly number[],
+): RoundedProfilePoint[] {
+  const groundY = frame.y - padBase + baseLift;
+  return shape.map((amount, index) => {
+    const normalized = shape.length === 1 ? 0 : index / (shape.length - 1) * 2 - 1;
+    const lateral = lateralCenter + normalized * width / 2;
+    return {
+      lateral,
+      position: [
+        frame.x + frame.nx * lateral - cx,
+        groundY + amount * crownHeight,
+        frame.z + frame.nz * lateral - cz,
+      ],
+    };
+  });
+}
+
+function capRoundedProfileEnd(
+  solid: ReturnType<typeof createSink>,
+  frame: CourtyardPathFrame,
+  station: readonly RoundedProfilePoint[],
+  sign: number,
+  hex: number,
+  tint: number,
+): void {
+  if (station.length < 3) return;
+  const normal: [number, number, number] = [frame.dx * sign, 0, frame.dz * sign];
+  const first = station[0]!;
+  for (let index = 1; index < station.length - 1; index += 1) {
+    const a = station[index]!;
+    const b = station[index + 1]!;
+    pushOrientedTri(solid, first.position, a.position, b.position, normal, hex, tint * 0.86);
+  }
+}
+
+function pushRoundedPlantingRibbon(
+  solid: ReturnType<typeof createSink>,
+  frames: readonly CourtyardPathFrame[],
+  cx: number,
+  cz: number,
+  padBase: number,
+  lateralCenter: number,
+  width: number,
+  heightScale: number,
+): number {
+  const shape = [0, 0.26, 0.64, 1, 0.64, 0.26, 0];
+  const endShape = [0, 0.3, 0.62, 0.68, 0.62, 0.3, 0];
+  const seed = Math.abs(lateralCenter) * 0.73 + 0.37;
+  const stations = frames.map((frame, index) => {
+    const crownHeight = (0.425 + Math.sin(seed + index * 0.82) * 0.032) * heightScale;
+    const isEnd = index === 0 || index === frames.length - 1;
+    const widthScale = 1 + Math.sin(seed * 1.7 + index * 0.97) * 0.03;
+    const centerOffset = lateralCenter + Math.sin(seed * 2.1 + index * 0.67) * 0.02;
+    return roundedProfileStation(frame, cx, cz, padBase, centerOffset, width * widthScale, 0.052, crownHeight, isEnd ? endShape : shape);
+  });
+
+  const hex = COURTYARD_PLANT_LOW;
+  for (let index = 0; index < stations.length - 1; index += 1) {
+    const aFrame = frames[index]!;
+    const bFrame = frames[index + 1]!;
+    const nx = (aFrame.nx + bFrame.nx) / 2;
+    const nz = (aFrame.nz + bFrame.nz) / 2;
+    const a = stations[index]!;
+    const b = stations[index + 1]!;
+    for (let band = 0; band < shape.length - 1; band += 1) {
+      const a0 = a[band]!;
+      const a1 = a[band + 1]!;
+      const b0 = b[band]!;
+      const b1 = b[band + 1]!;
+      const lateralDelta = Math.max(0.05, a1.lateral - a0.lateral);
+      const slope = (a1.position[1] - a0.position[1]) / lateralDelta;
+      const normalLength = Math.hypot(1, slope);
+      const tint = 0.94 + ((index + band) % 4) * 0.018;
+      const bandHex = band === 0 || band === shape.length - 2
+        ? hex
+        : band === 1 || band === shape.length - 3
+          ? COURTYARD_PLANT_MID
+          : COURTYARD_PLANT_HIGH;
+      pushOrientedQuad(
+        solid,
+        a0.position,
+        b0.position,
+        b1.position,
+        a1.position,
+        [-nx * slope / normalLength, 1 / normalLength, -nz * slope / normalLength],
+        bandHex,
+        tint,
+      );
+    }
+  }
+
+  // Close only the two tiny ends. The long sides are continuous rounded
+  // profile bands, so there are no isolated triangular fins or tent crowns.
+  capRoundedProfileEnd(solid, frames[0]!, stations[0]!, -1, COURTYARD_PLANT_HIGH, 1.04);
+  capRoundedProfileEnd(solid, frames[frames.length - 1]!, stations[stations.length - 1]!, 1, COURTYARD_PLANT_HIGH, 1.04);
+  return frames.length - 1;
+}
+
 function pushLayeredPlantingBed(
   solid: ReturnType<typeof createSink>,
   frames: readonly CourtyardPathFrame[],
@@ -754,13 +866,14 @@ function pushLayeredPlantingBed(
     y,
     frame.z + frame.nz * lateral - cz,
   ];
+  const soilHalf = soilWidth / 2;
   for (let index = 0; index < frames.length - 1; index += 1) {
     const a = frames[index]!;
     const b = frames[index + 1]!;
     const soilYA = a.y - padBase + 0.042;
     const soilYB = b.y - padBase + 0.042;
-    const soilHalf = soilWidth / 2;
-    // Dark soil/mulch remains visible as a margin around the planted mass.
+    // Narrow mulch is a terrain-following bedding layer visible only as a
+    // restrained mineral margin around the planting mass.
     pushOrientedQuad(
       solid,
       pointAt(a, lateralCenter - soilHalf, soilYA),
@@ -769,62 +882,24 @@ function pushLayeredPlantingBed(
       pointAt(b, lateralCenter - soilHalf, soilYB),
       [0, 1, 0],
       COURTYARD_MULCH,
-      0.96,
+      0.94 + (index % 3) * 0.022,
     );
-    // Discrete low/medium shrub masses sit in the continuous mulch bed. The
-    // prisms are deliberately small, separated, and varied in height; continuous
-    // sloped sheets read as terrain rather than planting at walking scale.
-    const segmentLength = Math.max(0.4, Math.hypot(b.x - a.x, b.z - a.z));
-    const centerFraction = 0.5;
-    const baseX = a.x + (b.x - a.x) * centerFraction;
-    const baseZ = a.z + (b.z - a.z) * centerFraction;
-    const row = index % 2 === 0 ? -0.32 : 0.34;
-    const centerX = baseX + a.nx * (lateralCenter + row);
-    const centerZ = baseZ + a.nz * (lateralCenter + row);
-    const jitter = (index % 3 - 1) * 0.18;
-    const cos = Math.cos(jitter);
-    const sin = Math.sin(jitter);
-    const ux = a.dx * cos + a.nx * sin;
-    const uz = a.dz * cos + a.nz * sin;
-    const vx = uz;
-    const vz = -ux;
-    const length = Math.min(segmentLength * 1.08, 2.55 + (index % 3) * 0.2);
-    const width = Math.min(plantingWidth * 0.72, 1.16 + (index % 2) * 0.16);
-    const height = (index % 3 === 1 ? 0.58 : 0.38) * heightScale;
-    const groundY = (a.y + b.y) / 2 - padBase + 0.044;
-    const topY = groundY + height;
-    const along = (sign: number, lateral: number, y: number): [number, number, number] => [
-      centerX + ux * sign * length / 2 + vx * lateral - cx,
-      y,
-      centerZ + uz * sign * length / 2 + vz * lateral - cz,
-    ];
-    const crown = (sign: number, lateral: number): [number, number, number] => [
-      centerX + ux * sign * length * (sign < 0 ? 0.29 : 0.42) + vx * lateral - cx,
-      topY,
-      centerZ + uz * sign * length * (sign < 0 ? 0.29 : 0.42) + vz * lateral - cz,
-    ];
-    const endWidthA = width * (0.39 + (index % 2) * 0.04);
-    const endWidthB = width * (0.5 - (index % 3) * 0.025);
-    const leftA = along(-1, -endWidthA, groundY);
-    const leftB = along(1, -endWidthB, groundY);
-    const rightA = along(-1, endWidthA, groundY);
-    const rightB = along(1, endWidthB, groundY);
-    const crownWidthA = width * (0.1 + (index % 2) * 0.025);
-    const crownWidthB = width * (0.13 - (index % 2) * 0.02);
-    const leftCrownA = crown(-1, -crownWidthA);
-    const leftCrownB = crown(1, -crownWidthB);
-    const rightCrownA = crown(-1, crownWidthA);
-    const rightCrownB = crown(1, crownWidthB);
-    const hex = index % 3 === 1 ? COURTYARD_PLANT_MID : index % 3 === 2 ? COURTYARD_PLANT_HIGH : COURTYARD_PLANT_LOW;
-    // Low flat-crowned shrub mound: two sloped side quads plus a continuous
-    // irregular top plane. Successive overlapping masses hide most open ends,
-    // so the bed reads as layered planting rather than a row of green camping
-    // tents without spending hidden cap triangles inside the fixed budget.
-    pushOrientedQuad(solid, leftA, leftB, leftCrownB, leftCrownA, [0, 0.9, -0.28], hex, 0.9);
-    pushOrientedQuad(solid, rightCrownA, rightCrownB, rightB, rightA, [0, 0.9, 0.28], hex, 0.96);
-    pushOrientedQuad(solid, leftCrownA, leftCrownB, rightCrownB, rightCrownA, [0, 1, 0], hex, 1.04);
-    segments += 1;
   }
+
+  // The mass itself is continuous; using alternating measured frames keeps the
+  // crown smoothly curved without paying for many nearly collinear 1.5 m
+  // strips. The narrower mulch film above retains every measured frame.
+  const ribbonFrames = frames.filter((_, index) => index % 2 === 0 || index === frames.length - 1);
+  segments += pushRoundedPlantingRibbon(
+    solid,
+    ribbonFrames,
+    cx,
+    cz,
+    padBase,
+    lateralCenter,
+    plantingWidth,
+    heightScale,
+  );
   return segments;
 }
 
@@ -896,30 +971,67 @@ function clipLineInsideRing(ax: number, az: number, bx: number, bz: number, ring
   return runs;
 }
 
-function pushHorizontalCourtJoint(
-  solid: ReturnType<typeof createSink>,
-  ax: number,
-  az: number,
-  bx: number,
-  bz: number,
-  cx: number,
-  cz: number,
-  y: number,
-): void {
-  const length = Math.max(1e-7, Math.hypot(bx - ax, bz - az));
-  const nx = (bz - az) / length;
-  const nz = -(bx - ax) / length;
-  const half = NEW_CABELL_COURT_JOINT_WIDTH / 2;
-  pushOrientedQuad(
-    solid,
-    [ax - nx * half - cx, y, az - nz * half - cz],
-    [ax + nx * half - cx, y, az + nz * half - cz],
-    [bx + nx * half - cx, y, bz + nz * half - cz],
-    [bx - nx * half - cx, y, bz - nz * half - cz],
-    [0, 1, 0],
-    COURTYARD_JOINT,
-    1.0,
-  );
+type CourtAxis = ReturnType<typeof majorAxis>;
+
+function courtUv(axis: CourtAxis, point: Vec2): Vec2 {
+  const rx = point[0] - axis.center[0];
+  const rz = point[1] - axis.center[1];
+  return [rx * axis.dirX + rz * axis.dirZ, rx * -axis.dirZ + rz * axis.dirX];
+}
+
+function courtXz(axis: CourtAxis, u: number, v: number): Vec2 {
+  const vx = -axis.dirZ;
+  const vz = axis.dirX;
+  return [
+    axis.center[0] + u * axis.dirX + v * vx,
+    axis.center[1] + u * axis.dirZ + v * vz,
+  ];
+}
+
+function clipUvHalfPlane(points: readonly Vec2[], coordinate: 0 | 1, threshold: number, keepGreater: boolean): Vec2[] {
+  if (points.length === 0) return [];
+  const inside = (point: Vec2): boolean => keepGreater ? point[coordinate] >= threshold - 1e-7 : point[coordinate] <= threshold + 1e-7;
+  const intersection = (a: Vec2, b: Vec2): Vec2 => {
+    const av = a[coordinate];
+    const bv = b[coordinate];
+    const denominator = Math.abs(bv - av) < 1e-9 ? 1e-9 : bv - av;
+    const t = clamp((threshold - av) / denominator, 0, 1);
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  };
+  const output: Vec2[] = [];
+  for (let index = 0; index < points.length; index += 1) {
+    const a = points[index]!;
+    const b = points[(index + 1) % points.length]!;
+    const aInside = inside(a);
+    const bInside = inside(b);
+    if (aInside && bInside) {
+      output.push(b);
+    } else if (aInside && !bInside) {
+      output.push(intersection(a, b));
+    } else if (!aInside && bInside) {
+      output.push(intersection(a, b), b);
+    }
+  }
+  return output;
+}
+
+function clipUvRect(points: readonly Vec2[], u0: number, v0: number, u1: number, v1: number): Vec2[] {
+  let output = [...points];
+  output = clipUvHalfPlane(output, 0, u0, true);
+  output = clipUvHalfPlane(output, 0, u1, false);
+  output = clipUvHalfPlane(output, 1, v0, true);
+  output = clipUvHalfPlane(output, 1, v1, false);
+  return output;
+}
+
+function planarArea(points: readonly Vec2[]): number {
+  let area = 0;
+  for (let index = 0; index < points.length; index += 1) {
+    const a = points[index]!;
+    const b = points[(index + 1) % points.length]!;
+    area += a[0] * b[1] - b[0] * a[1];
+  }
+  return Math.abs(area) / 2;
 }
 
 function pushPavedCourtSurface(
@@ -927,43 +1039,75 @@ function pushPavedCourtSurface(
   cx: number,
   cz: number,
   padBase: number,
-): { jointRuns: number; exposedEdgeSegments: number; courtVertices: number } {
+): { jointRuns: number; exposedEdgeSegments: number; courtVertices: number; castPanels: number } {
   const ring = simplifyRing(NEW_CABELL_COURT_SURFACE_POLYGON, 0.12);
-  const localCourtRing = ring.map(([x, z]) => courtyardLocalXZ(cx, cz, x, z));
   const surfaceY = NEW_CABELL_COURT_SURFACE_Y - padBase;
-  // A coherent warm mineral court floor is required by the renovated-court
-  // evidence. It is not left as an unbroken plate: large-format stone-dust joints
-  // divide the finish into panels and the exposed south/west rim is closed by
-  // a thin vertical edge, while the planting/facade-side perimeter remains
-  // buried instead of spending hidden triangles.
-  pushPolygonCap(solid, localCourtRing, undefined, surfaceY, COURTYARD_CONCRETE);
-
   const axis = majorAxis(ring);
-  const ux = axis.dirX;
-  const uz = axis.dirZ;
-  const vx = -uz;
-  const vz = ux;
-  const pointAt = (u: number, v: number): Vec2 => [axis.center[0] + u * ux + v * vx, axis.center[1] + u * uz + v * vz];
+  const pointAt = (u: number, v: number): Vec2 => courtXz(axis, u, v);
+
+  // The renovation finish is constructed as separate cast panels rather than a
+  // single textured-over plate. Each panel is clipped from the measured court
+  // boundary in the court's long-axis frame, inset around the control-joint
+  // centerlines, and assigned only a very small mineral tone variation. The
+  // joint filler below is real recessed geometry; no contrasting paint stripe
+  // or coplanar decal is used.
+  const uvRing = ring.map((point) => courtUv(axis, point));
+  const us = uvRing.map((point) => point[0]);
+  const vs = uvRing.map((point) => point[1]);
+  const minU = Math.min(...us);
+  const maxU = Math.max(...us);
+  const minV = Math.min(...vs);
+  const maxV = Math.max(...vs);
+  const jointHalf = NEW_CABELL_COURT_JOINT_WIDTH / 2;
+  const uJointStations = [-16.2, -10.8, -5.4, 0, 5.4, 10.8, 16.2]
+    .filter((station) => station > minU + 0.42 && station < maxU - 0.42);
+  const vJointStations = [-2.4, 2.4]
+    .filter((station) => station > minV + 0.42 && station < maxV - 0.42);
+  const uBounds = [minU, ...uJointStations, maxU];
+  const vBounds = [minV, ...vJointStations, maxV];
+  // Cast concrete remains structurally continuous below shallow sawcuts. The
+  // recessed base is almost entirely hidden by the panel top planes and is
+  // visible only in the narrow joint gaps, so no intersecting joint ribbons or
+  // coplanar decal strips are needed.
+  pushPolygonCap(
+    solid,
+    ring.map(([x, z]) => courtyardLocalXZ(cx, cz, x, z)),
+    undefined,
+    surfaceY - NEW_CABELL_COURT_JOINT_RECESS,
+    COURTYARD_JOINT,
+  );
+  let castPanels = 0;
+  for (let ui = 0; ui < uBounds.length - 1; ui += 1) {
+    for (let vi = 0; vi < vBounds.length - 1; vi += 1) {
+      const u0 = uBounds[ui]! + (ui > 0 ? jointHalf : 0);
+      const u1 = uBounds[ui + 1]! - (ui < uBounds.length - 2 ? jointHalf : 0);
+      const v0 = vBounds[vi]! + (vi > 0 ? jointHalf : 0);
+      const v1 = vBounds[vi + 1]! - (vi < vBounds.length - 2 ? jointHalf : 0);
+      if (u1 - u0 < 0.18 || v1 - v0 < 0.18) continue;
+      const clippedUv = clipUvRect(uvRing, u0, v0, u1, v1);
+      if (clippedUv.length < 3 || planarArea(clippedUv) < 0.025) continue;
+      const localPanel = clippedUv.map(([u, v]) => {
+        const [x, z] = courtXz(axis, u, v);
+        return courtyardLocalXZ(cx, cz, x, z);
+      });
+      const mineralTint = 0.955 + ((ui * 7 + vi * 11) % 5) * 0.015;
+      pushPolygonCapTo(localPanel, undefined, surfaceY, COURTYARD_CONCRETE, () => solid, () => mineralTint);
+      castPanels += 1;
+    }
+  }
+
   let jointRuns = 0;
-  const emitLine = (a: Vec2, b: Vec2): void => {
+  const countJointLine = (a: Vec2, b: Vec2): void => {
     const lineLength = Math.hypot(b[0] - a[0], b[1] - a[1]);
     for (const [t0, t1] of clipLineInsideRing(a[0], a[1], b[0], b[1], ring)) {
-      const runLength = (t1 - t0) * lineLength;
-      if (runLength < 2.5) continue;
-      const p0: Vec2 = [a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0];
-      const p1: Vec2 = [a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1];
-      pushHorizontalCourtJoint(solid, p0[0], p0[1], p1[0], p1[1], cx, cz, surfaceY + NEW_CABELL_COURT_JOINT_PROUD);
-      jointRuns += 1;
+      if ((t1 - t0) * lineLength >= 2.5) jointRuns += 1;
     }
   };
-  // Cross-court control joints at walking-visible large-panel intervals, plus
-  // two longitudinal joints so the court reads as bounded stone/concrete
-  // panels rather than a single continuous chute or plate.
-  for (const station of [-17.6, -14.4, -11.2, -8, -4.8, -1.6, 1.6, 4.8, 8, 11.2, 14.4, 17.6]) {
-    emitLine(pointAt(station, -axis.halfWidth - 2), pointAt(station, axis.halfWidth + 2));
+  for (const station of uJointStations) {
+    countJointLine(pointAt(station, minV - 2), pointAt(station, maxV + 2));
   }
-  for (const lateral of [-4.8, -2.4, 0, 2.4, 4.8]) {
-    emitLine(pointAt(-axis.halfLength - 2, lateral), pointAt(axis.halfLength + 2, lateral));
+  for (const lateral of vJointStations) {
+    countJointLine(pointAt(minU - 2, lateral), pointAt(maxU + 2, lateral));
   }
 
   const exposedEdgeIndices = [13, 0, 1, 2, 3, 4, 5];
@@ -975,7 +1119,7 @@ function pushPavedCourtSurface(
     const length = Math.max(1e-7, Math.hypot(b[0] - a[0], b[1] - a[1]));
     const dx = (b[0] - a[0]) / length;
     const dz = (b[1] - a[1]) / length;
-    const bottom = surfaceY - 0.042;
+    const bottom = surfaceY - 0.065;
     pushOrientedQuad(
       solid,
       [a[0] - cx, bottom, a[1] - cz],
@@ -988,7 +1132,7 @@ function pushPavedCourtSurface(
     );
     exposedEdgeSegments += 1;
   }
-  return { jointRuns, exposedEdgeSegments, courtVertices: ring.length };
+  return { jointRuns, exposedEdgeSegments, courtVertices: ring.length, castPanels };
 }
 
 function buildCourtyardLandscape(
@@ -1001,9 +1145,11 @@ function buildCourtyardLandscape(
   courtPavingJointRuns: number;
   courtExposedEdgeSegments: number;
   courtSurfaceVertices: number;
+  courtCastPanels: number;
   stoneEdgeSegments: number;
   plantingBedSegments: number;
   plantingBeds: number;
+  plantingBedWidthMeters: number;
 } {
   const pavedCourt = pushPavedCourtSurface(solid, cx, cz, padBase);
   const frames = sampleCourtyardPathFrames(0.04, 0.86, 15);
@@ -1012,17 +1158,19 @@ function buildCourtyardLandscape(
   const southBedWest = sliceCourtyardFrames(frames, 2, 8);
   const southBedEast = sliceCourtyardFrames(frames, 9, 14);
   let plantingBedSegments = 0;
-  plantingBedSegments += pushLayeredPlantingBed(solid, northBed, cx, cz, padBase, 3.45, 3.55, 2.45, 0.9);
-  plantingBedSegments += pushLayeredPlantingBed(solid, southBedWest, cx, cz, padBase, -3.25, 3.7, 2.45, 1.0);
-  plantingBedSegments += pushLayeredPlantingBed(solid, southBedEast, cx, cz, padBase, -3.2, 3.45, 2.3, 0.82);
+  plantingBedSegments += pushLayeredPlantingBed(solid, northBed, cx, cz, padBase, 3.45, 1.55, 1.16, 0.9);
+  plantingBedSegments += pushLayeredPlantingBed(solid, southBedWest, cx, cz, padBase, -3.25, 1.62, 1.22, 1.0);
+  plantingBedSegments += pushLayeredPlantingBed(solid, southBedEast, cx, cz, padBase, -3.2, 1.48, 1.1, 0.82);
   return {
     courtLandscape: true,
     courtPavingJointRuns: pavedCourt.jointRuns,
     courtExposedEdgeSegments: pavedCourt.exposedEdgeSegments,
     courtSurfaceVertices: pavedCourt.courtVertices,
+    courtCastPanels: pavedCourt.castPanels,
     stoneEdgeSegments,
     plantingBedSegments,
     plantingBeds: 3,
+    plantingBedWidthMeters: 1.62,
   };
 }
 
@@ -1412,12 +1560,16 @@ export function buildNewCabellLandmark(
     courtyardPavingJointRuns: courtyardLandscape.courtPavingJointRuns,
     courtyardExposedPerimeterEdgeSegments: courtyardLandscape.courtExposedEdgeSegments,
     courtyardSurfaceVertices: courtyardLandscape.courtSurfaceVertices,
+    courtyardCastConcretePanels: courtyardLandscape.courtCastPanels,
+    courtyardRecessedPavingJoints: true,
     courtyardNarrowMeasuredWalkwayFinish: true,
     courtyardCurvedStoneEdgeSegments: courtyardLandscape.stoneEdgeSegments,
     courtyardCurvedStoneEdgeWidthMeters: NEW_CABELL_STONE_EDGE_WIDTH,
     courtyardCurvedStoneEdgeHeightMeters: NEW_CABELL_STONE_EDGE_HEIGHT,
     courtyardLayeredPlantingBeds: courtyardLandscape.plantingBeds,
     courtyardLayeredPlantingBedSegments: courtyardLandscape.plantingBedSegments,
+    courtyardRoundedContinuousPlantingMasses: true,
+    courtyardPlantingBedWidthMeters: courtyardLandscape.plantingBedWidthMeters,
     courtyardFacadeClerestorySegments: courtyardFacadeBands.segments,
     courtyardFacadeClerestoryBays: courtyardFacadeBands.bays,
     courtyardGlassStairEntranceDoors: 2,
@@ -1471,7 +1623,7 @@ export function buildNewCabellLandmark(
         "full-height shallow brick bay piers are inferred masonry depth structure; their 0.22 m projection is a walking-scale design derivation, not a surveyed dimension",
         "terrace rail and porch profiles are restrained representations of documented renovation elements",
         "open flat-bar stair rails, thin plate stringers, vertex uprights, and alternating metal tread tints are inferred industrial construction details bounded by the measured stair centerlines rather than surveyed member sizes",
-        "low segmented curved stone edge profile, planting-bed widths/heights, mulch masses, courtyard clerestory bay spacing, and glass-stair door leaf sizes are inferred from renovation photography and bounded inside the measured courtyard circulation rather than surveyed dimensions; no unjointed monolithic concrete finish plate or continuous seat-height retaining wall is claimed",
+        "low segmented curved stone edge profile, restrained narrow mulch-bed widths, continuous rounded planting-mass profiles/heights, cast-concrete panel tone variation, recessed control-joint sizes, courtyard clerestory bay spacing, and glass-stair door leaf sizes are inferred from renovation photography and bounded inside the measured courtyard circulation rather than surveyed dimensions; no unjointed monolithic concrete finish plate, triangular shrub-sheet construction, broad mulch polygon, or continuous seat-height retaining wall is claimed",
         "the east OSM eighteen-step tag is preserved as semantic evidence but treated as partial flight evidence because applying it to the whole six-metre measured rise would create non-walkable 343 mm risers",
       ],
       facadeRhythm: rhythm,
