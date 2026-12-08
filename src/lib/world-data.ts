@@ -12,6 +12,10 @@ export interface LoadedWorldData {
   world: WorldSnapshot;
   bytes: number;
   parseMs: number;
+  /** Immutable original pack bytes retained for worker-side deterministic
+   * decode. This is construction plumbing only; loading-state semantics remain
+   * keyed to the decoded byte count exposed in `bytes`. */
+  packBytes: ArrayBuffer;
 }
 
 let pending: Promise<LoadedWorldData> | null = null;
@@ -69,7 +73,7 @@ export function loadWorldData(): Promise<LoadedWorldData> {
         buildings: world.buildings.length,
         landmarks: world.landmarks.length,
       });
-      return { world, bytes: bytes.byteLength, parseMs };
+      return { world, bytes: bytes.byteLength, parseMs, packBytes: bytes };
     })
     .catch((error) => {
       pending = null;

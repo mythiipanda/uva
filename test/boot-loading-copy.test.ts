@@ -41,9 +41,9 @@ describe("honest world loading copy", () => {
 
   it("labels degraded entry honestly and persistently", () => {
     const loading: WorldLoadingState = { phase: "building", bytesReceived: 1_250_000 };
-    expect(enterButtonLabel(loading)).toBe("Enter the Grounds while loading");
+    expect(enterButtonLabel(loading)).toBe("Enter the Grounds when ready");
     expect(entryWorldNotice(loading)).toBe(
-      "The world is still loading. Entry is allowed, but navigation may not be ready yet.",
+      "The world is still loading. Entry unlocks when the complete world and collision are ready.",
     );
     expect(hudWorldNotice(loading)).toBe("World loading — navigation may not be ready");
 

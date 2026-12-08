@@ -11,6 +11,12 @@ export interface BuiltChunkCell {
   meshes: Partial<Record<ChunkSlot, THREE.Mesh>>;
 }
 
+export interface ChunkSinkSnapshot {
+  key: string;
+  slot: ChunkSlot;
+  sink: GeometrySink;
+}
+
 export class ChunkBuilder {
   private readonly size: number;
   private readonly sinks = new Map<string, Map<ChunkSlot, GeometrySink>>();
@@ -23,8 +29,12 @@ export class ChunkBuilder {
     return this.size;
   }
 
+  keyFor(x: number, z: number): string {
+    return `${Math.floor(x / this.size)},${Math.floor(z / this.size)}`;
+  }
+
   sinkFor(x: number, z: number, slot: ChunkSlot): GeometrySink {
-    const key = `${Math.floor(x / this.size)},${Math.floor(z / this.size)}`;
+    const key = this.keyFor(x, z);
     let slots = this.sinks.get(key);
     if (!slots) {
       slots = new Map();
@@ -40,6 +50,17 @@ export class ChunkBuilder {
 
   get chunkCount(): number {
     return this.sinks.size;
+  }
+
+  /** Canonical insertion-order view used by construction reducers. This does
+   * not copy geometry; callers invoke it only after the owning generation
+   * stage has finished appending to the builder. */
+  snapshotSinks(): ChunkSinkSnapshot[] {
+    const snapshots: ChunkSinkSnapshot[] = [];
+    for (const [key, slots] of this.sinks) {
+      for (const [slot, sink] of slots) snapshots.push({ key, slot, sink });
+    }
+    return snapshots;
   }
 
   build(materials: Record<ChunkSlot, THREE.Material>): { group: THREE.Group; triangles: number; cells: BuiltChunkCell[] } {

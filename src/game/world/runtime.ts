@@ -1,6 +1,6 @@
 import type * as THREE from "three";
 import type { WorldSystems } from "@/game/core/systems";
-import { createCollisionSystem, createWorldRenderer, type WorldCollisionSystem, type WorldRenderer } from "@/game/world";
+import { createCollisionSystem, createWorldRendererParallel, type WorldCollisionSystem, type WorldRenderer } from "@/game/world";
 import { measuredCanopyPilotEnabled } from "@/game/world/measured-canopy-pilot-toggle";
 import { gradeTerrainForMeasuredStairs } from "@/game/world/steps";
 import { loadWorldData } from "@/lib/world-data";
@@ -62,14 +62,15 @@ export function createWorldRuntime(): WorldRuntime {
       options.onDataLoaded?.(info);
       reportWorldRuntimeBuilding();
 
-      // The build is a multi-hundred-ms monolith. Wait for the first frames
-      // to present so the canvas paints promptly, then build behind the boot
-      // veil; the cap keeps hidden tabs (no rAF) from stalling the load.
-      await options.waitForPresentedFrames(BOOT_PRESENTED_FRAMES, BOOT_SCHEDULE_CAP_MS);
-      if (disposed) return null;
-
       const environment = options.environment();
-      const render = createWorldRenderer(world, {
+      let releaseMainThreadWork: () => void = () => undefined;
+      const mainThreadWorkReady = new Promise<void>((resolve) => {
+        releaseMainThreadWork = resolve;
+      });
+      // Worker decode/generation is off-main-thread and can start immediately.
+      // The runtime's original presented-frame gate still releases the heavy
+      // main-thread assembly stages behind the boot veil.
+      const renderPromise = createWorldRendererParallel(world, {
         scene: options.scene,
         shadows: true,
         quality: environment.quality,
@@ -77,8 +78,25 @@ export function createWorldRuntime(): WorldRuntime {
         timeOfDay: environment.timeOfDay,
         chunkSize: 128,
         measuredCanopyPilot: typeof window !== "undefined" && measuredCanopyPilotEnabled(window.location.search),
-      });
+      }, { packBytes: data.packBytes, mainThreadWorkReady });
+      // Wait for the first frames to present before allowing heavy main-thread
+      // assembly; the cap keeps hidden tabs (no rAF) from stalling the load.
+      await options.waitForPresentedFrames(BOOT_PRESENTED_FRAMES, BOOT_SCHEDULE_CAP_MS);
+      releaseMainThreadWork();
+      if (disposed) {
+        void renderPromise.then((render) => render.dispose(), () => undefined);
+        return null;
+      }
+      // Collision construction is deterministic and fully synchronous at query
+      // time. Instantiate it while worker generation is already in flight so
+      // readiness still means collision is complete, never proxied or partial.
       const collision = createCollisionSystem(world);
+      const render = await renderPromise;
+      if (disposed) {
+        render.dispose();
+        collision.dispose();
+        return null;
+      }
       options.scene.add(render.group);
       mounted = { world, render, collision };
       return mounted;

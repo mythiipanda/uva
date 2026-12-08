@@ -60,6 +60,7 @@ import { clipPolylineOutsideChainage, collectCirculationCrossSections, type Circ
 import { pushCirculationCrossSectionTo } from "./circulation-cross-section-render";
 import { circulationRejectedCorridorDiagnostics, inactiveCirculationAssemblyDiagnostics } from "./circulation-runtime-activation";
 import { perfAttribution } from "@/game/perf/attribution";
+import type { WorldConstructionObserver } from "./construction/observer";
 
 const AREA_COLORS: Record<WorldArea["kind"], number> = {
   grass: GRASS,
@@ -118,6 +119,7 @@ export interface TerrainResult {
   updateView(cameraX: number, cameraZ: number, options?: TerrainViewOptions): void;
   heightfield: TerrainHeightfieldSummary | null;
   groundDetail: GroundDetailLookup | null;
+  colonnadeSpots: readonly (readonly [number, number])[];
 }
 
 export interface TerrainBuildOptions {
@@ -125,6 +127,15 @@ export interface TerrainBuildOptions {
   plazaPaving?: boolean;
   groundDetail?: boolean;
   campusRouteContinuity?: boolean;
+  constructionObserver?: WorldConstructionObserver | undefined;
+  /** Construction-extraction plumbing only. Defaults preserve the synchronous
+   * monolith exactly; parallel orchestration supplies these switches so the
+   * same semantic stages can execute in separate workers without duplicating
+   * unrelated object assembly. */
+  heightfield?: boolean;
+  hardscape?: boolean;
+  colonnadeSpots?: readonly (readonly [number, number])[];
+  initialHeightfieldTiles?: Map<string, HeightfieldTileGeometryPayload> | undefined;
 }
 
 type CapTint = readonly [red: number, green: number, blue: number];
@@ -790,7 +801,13 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   // cost on rolling 10 m-cell terrain compared with the central 18 mm standard.
   const outerHardscapeConformance = createTerrainConformance(terrain, { minimumClearance: 0.008, minimumTolerance: 0.02 });
 
-  buildBaseGround(world, group, materials, terrain);
+  const constructionObserver = options.constructionObserver;
+  constructionObserver?.begin?.("terrain.base-ground");
+  try {
+    buildBaseGround(world, group, materials, terrain);
+  } finally {
+    constructionObserver?.end?.("terrain.base-ground");
+  }
   const innerGrid = terrain.terrain?.inner;
   const detailBounds = innerGrid
     ? {
@@ -800,10 +817,30 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
         maxZ: innerGrid.originZ + (innerGrid.rows - 1) * innerGrid.cellSize,
       }
     : undefined;
-  const groundDetail = options.groundDetail === false
-    ? null
-    : createGroundDetailLookup(world.areas, world.lines, world.points, detailBounds);
-  const heightfield = buildHeightfieldTerrain(world, group, materials, terrain, options.initialDistanceScale ?? 1, groundDetail);
+  constructionObserver?.begin?.("terrain.ground-detail");
+  let groundDetail: GroundDetailLookup | null = null;
+  try {
+    groundDetail = options.groundDetail === false
+      ? null
+      : createGroundDetailLookup(world.areas, world.lines, world.points, detailBounds);
+  } finally {
+    constructionObserver?.end?.("terrain.ground-detail");
+  }
+  constructionObserver?.begin?.("terrain.heightfield-initial");
+  let heightfield: HeightfieldBuildResult | null = null;
+  try {
+    heightfield = options.heightfield === false
+      ? null
+      : buildHeightfieldTerrain(world, group, materials, terrain, options.initialDistanceScale ?? 1, groundDetail, options.initialHeightfieldTiles);
+  } finally {
+    constructionObserver?.end?.("terrain.heightfield-initial");
+  }
+  const heightfieldCoverEnabled = heightfield !== null || (
+    options.heightfield === false &&
+    terrain.terrain !== undefined &&
+    terrain.terrain.cols >= 2 &&
+    terrain.terrain.rows >= 2
+  );
 
   const tracked = new Map<GeometrySink, number>();
   const trackSink = (x: number, z: number, slot: "solid" | "water"): GeometrySink => {
@@ -941,6 +978,9 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     circulationSlices.flatMap((slice) => slice.crossings.map((crossing) => crossing.lineId)),
   );
 
+  const hardscapeEnabled = options.hardscape !== false;
+  if (hardscapeEnabled) {
+  constructionObserver?.begin?.("terrain.hardscape-emit");
   for (const area of world.areas) {
     if (area.outline.length < 3) continue;
     const color = AREA_COLORS[area.kind] ?? PLAZA;
@@ -951,7 +991,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     const designedLawn = lawnPanels?.areaId === area.id;
     const centralArea = centralGroundsArea(area);
     const measuredArea = measuredHardscapeArea(area);
-    if (!usesHeightfieldCoverColor(area, heightfield !== null, lawnPanels?.areaId ?? null, terrain)) {
+    if (!usesHeightfieldCoverColor(area, heightfieldCoverEnabled, lawnPanels?.areaId ?? null, terrain)) {
       pushShadedPolygonCapTo(
         outline,
         holes,
@@ -1187,8 +1227,15 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     group.add(buildColonnadeColumns(colonnadeSpots, materials, terrain));
   }
 
-  displaceTrackedSinks();
+  constructionObserver?.end?.("terrain.hardscape-emit");
+  constructionObserver?.begin?.("terrain.displace-tracked-sinks");
+  try {
+    displaceTrackedSinks();
+  } finally {
+    constructionObserver?.end?.("terrain.displace-tracked-sinks");
+  }
 
+  constructionObserver?.begin?.("terrain.stairs-crossings");
   const westStairBarrier = world.lines.find((line) => line.id === NEW_CABELL_WEST_STAIR_BARRIER_ID);
   if (westStairBarrier) {
     // Follow the measured barrier centerline with a thin terrain-supported
@@ -1207,11 +1254,17 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   for (const crossing of structuredCrossings.crossings) {
     pushStructuredCrossing(crossing, (x, z) => chunks.sinkFor(x, z, "solid"));
   }
+  constructionObserver?.end?.("terrain.stairs-crossings");
+  }
+  if (!hardscapeEnabled && options.colonnadeSpots && options.colonnadeSpots.length > 0) {
+    group.add(buildColonnadeColumns(options.colonnadeSpots.map((spot) => [spot[0], spot[1]]), materials, terrain));
+  }
   return {
     group,
     updateView: heightfield?.updateView ?? (() => {}),
     heightfield: heightfield?.summary ?? null,
     groundDetail,
+    colonnadeSpots: hardscapeEnabled ? colonnadeSpots : (options.colonnadeSpots ?? []),
   };
 }
 
@@ -1886,18 +1939,18 @@ function createNaturalCoverColorWriter(options: NaturalCoverColorWriterOptions):
   };
 }
 
-const HEIGHTFIELD_TILE_CELLS = 32;
-const INNER_HEIGHTFIELD_TILE_CELLS = 64;
-const HEIGHTFIELD_LOD_STEPS = [1, 2, 4, 8] as const;
-const HEIGHTFIELD_LOD_BOUNDARIES = [150, 350, 650] as const;
-const HEIGHTFIELD_LOD_HYSTERESIS = 28;
-const INNER_HEIGHTFIELD_LOD_BOUNDARIES = [60, 180, 420] as const;
-const INNER_HEIGHTFIELD_LOD_HYSTERESIS = 18;
+export const HEIGHTFIELD_TILE_CELLS = 32;
+export const INNER_HEIGHTFIELD_TILE_CELLS = 64;
+export const HEIGHTFIELD_LOD_STEPS = [1, 2, 4, 8] as const;
+export const HEIGHTFIELD_LOD_BOUNDARIES = [150, 350, 650] as const;
+export const HEIGHTFIELD_LOD_HYSTERESIS = 28;
+export const INNER_HEIGHTFIELD_LOD_BOUNDARIES = [60, 180, 420] as const;
+export const INNER_HEIGHTFIELD_LOD_HYSTERESIS = 18;
 const TERRAIN_DISTANCE_SCALE_HYSTERESIS = 0.08;
 
 type HeightfieldEdgeSteps = readonly [north: number, east: number, south: number, west: number];
 
-interface LazyHeightfieldTile {
+export interface LazyHeightfieldTile {
   minX: number;
   maxX: number;
   minZ: number;
@@ -1918,7 +1971,7 @@ interface HeightfieldBuildResult {
   updateView(cameraX: number, cameraZ: number): void;
 }
 
-interface HeightfieldClipRect {
+export interface HeightfieldClipRect {
   minX: number;
   minZ: number;
   maxX: number;
@@ -1997,7 +2050,7 @@ function outsideRectanglePieces(triangle: readonly ClipVertex[], rect: Heightfie
   return pieces;
 }
 
-function clipHeightfieldGeometryOutsideRectangle(geometry: THREE.BufferGeometry, rect: HeightfieldClipRect): THREE.BufferGeometry {
+export function clipHeightfieldGeometryOutsideRectangle(geometry: THREE.BufferGeometry, rect: HeightfieldClipRect): THREE.BufferGeometry {
   const index = geometry.getIndex();
   const position = geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
   const normal = geometry.getAttribute("normal") as THREE.BufferAttribute | undefined;
@@ -2218,7 +2271,7 @@ function desiredHeightfieldLevel(distance: number, boundaries: readonly number[]
   return level;
 }
 
-function buildSampledGridTileGeometry(
+export function buildSampledGridTileGeometry(
   grid: {
     cellSize: number;
     originX: number;
@@ -2346,7 +2399,15 @@ function normalizedTerrainDistanceScale(value: number | undefined): number {
   return Math.min(1, Math.max(0.35, value));
 }
 
-function updateLazyHeightfieldTiles(
+export interface HeightfieldTileUpdatePlan {
+  tile: LazyHeightfieldTile;
+  desired: number;
+  step: number;
+  edgeSteps: HeightfieldEdgeSteps;
+  edgeStepKey: string;
+}
+
+export function planHeightfieldTileUpdates(
   tiles: readonly LazyHeightfieldTile[],
   cameraX: number,
   cameraZ: number,
@@ -2357,15 +2418,8 @@ function updateLazyHeightfieldTiles(
   gridCols: number,
   gridRows: number,
   unmatchedGridBoundaryUsesOwnStep: boolean,
-  buildMesh: (tile: LazyHeightfieldTile, level: number) => THREE.Mesh,
-  group: THREE.Group,
-  trianglesByStep: number[],
-): void {
-  const instrumented = perfAttribution.enabled;
-  if (instrumented) perfAttribution.beginPhase("terrain-lod-update");
-  try {
+): HeightfieldTileUpdatePlan[] {
   const states = tiles.map((tile) => {
-    if (instrumented) perfAttribution.count("terrainLodTilesEvaluated");
     const dx = Math.max(tile.minX - cameraX, 0, cameraX - tile.maxX);
     const dz = Math.max(tile.minZ - cameraZ, 0, cameraZ - tile.maxZ);
     const distance = Math.hypot(dx, dz) / distanceScale;
@@ -2386,7 +2440,7 @@ function updateLazyHeightfieldTiles(
   const statesByOrigin = new Map<string, (typeof states)[number]>();
   for (const state of states) statesByOrigin.set(`${state.tile.tx},${state.tile.tz}`, state);
 
-  for (const state of states) {
+  return states.map((state) => {
     const { tile, desired, step } = state;
     const north = statesByOrigin.get(`${tile.tx},${tile.tz - tileCells}`);
     const east = statesByOrigin.get(`${tile.tx + tileCells},${tile.tz}`);
@@ -2399,7 +2453,44 @@ function updateLazyHeightfieldTiles(
       south ? Math.min(step, south.step) : unmatchedStep(tile.tz + tile.depthCells >= gridRows - 1),
       west ? Math.min(step, west.step) : unmatchedStep(tile.tx === 0),
     ];
-    const edgeStepKey = edgeSteps.join(",");
+    return { tile, desired, step, edgeSteps, edgeStepKey: edgeSteps.join(",") };
+  });
+}
+
+function updateLazyHeightfieldTiles(
+  tiles: readonly LazyHeightfieldTile[],
+  cameraX: number,
+  cameraZ: number,
+  boundaries: readonly number[],
+  hysteresis: number,
+  distanceScale: number,
+  tileCells: number,
+  gridCols: number,
+  gridRows: number,
+  unmatchedGridBoundaryUsesOwnStep: boolean,
+  buildMesh: (tile: LazyHeightfieldTile, level: number) => THREE.Mesh,
+  group: THREE.Group,
+  trianglesByStep: number[],
+): void {
+  const instrumented = perfAttribution.enabled;
+  if (instrumented) perfAttribution.beginPhase("terrain-lod-update");
+  try {
+  const plans = planHeightfieldTileUpdates(
+    tiles,
+    cameraX,
+    cameraZ,
+    boundaries,
+    hysteresis,
+    distanceScale,
+    tileCells,
+    gridCols,
+    gridRows,
+    unmatchedGridBoundaryUsesOwnStep,
+  );
+
+  for (const plan of plans) {
+    const { tile, desired, edgeSteps, edgeStepKey } = plan;
+    if (instrumented) perfAttribution.count("terrainLodTilesEvaluated");
     if (desired === tile.level && edgeStepKey === tile.edgeStepKey && tile.mesh) continue;
     if (tile.mesh) {
       trianglesByStep[tile.level] = (trianglesByStep[tile.level] ?? 0) - (tile.mesh.geometry.getIndex()?.count ?? 0) / 3;
@@ -2426,6 +2517,266 @@ function updateLazyHeightfieldTiles(
   }
 }
 
+export interface HeightfieldTileGeometryPayload {
+  positions: Float32Array;
+  normals: Float32Array;
+  colors: Float32Array;
+  indices: Uint16Array | Uint32Array;
+  boundingSphere: {
+    center: [number, number, number];
+    radius: number;
+  };
+}
+
+export function geometryFromHeightfieldTilePayload(payload: HeightfieldTileGeometryPayload): THREE.BufferGeometry {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(payload.positions, 3));
+  geometry.setAttribute("normal", new THREE.BufferAttribute(payload.normals, 3));
+  geometry.setAttribute("color", new THREE.BufferAttribute(payload.colors, 3));
+  geometry.setIndex(new THREE.BufferAttribute(payload.indices, 1));
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(...payload.boundingSphere.center), payload.boundingSphere.radius);
+  return geometry;
+}
+
+export interface HeightfieldBuildContext {
+  grid: NonNullable<TerrainSampler["terrain"]>;
+  blendedInner: (ReturnType<typeof createBlendedInnerGrid> & { heightAt: (gx: number, gz: number) => number }) | undefined;
+  innerRect: HeightfieldClipRect | null;
+  renderOuterGrid: NonNullable<TerrainSampler["terrain"]> & { heightAt: (gx: number, gz: number) => number };
+  writeOuterColor(x: number, z: number, offset: number, colors: number[]): void;
+  writeInnerColor: ((x: number, z: number, offset: number, colors: number[]) => void) | null;
+}
+
+/** Shared heightfield color/grid wiring used by both synchronous construction
+ * and construction workers. The memoization is performance-only: every wrapped
+ * lookup remains a pure deterministic function of the same world input. */
+export function createHeightfieldBuildContext(
+  world: WorldSnapshot,
+  terrain: TerrainSampler,
+  groundDetail: GroundDetailLookup | null = null,
+): HeightfieldBuildContext | null {
+  const grid = terrain.terrain;
+  if (!grid || grid.cols < 2 || grid.rows < 2) return null;
+  const rawHeightfieldInner = createBlendedInnerGrid(grid, grid.inner);
+  const blendedInner = rawHeightfieldInner
+    ? { ...rawHeightfieldInner, heightAt: sharedMemoizedGridHeightAt(rawHeightfieldInner) }
+    : undefined;
+  const innerRect = blendedInner
+    ? {
+        minX: blendedInner.originX,
+        minZ: blendedInner.originZ,
+        maxX: blendedInner.originX + (blendedInner.cols - 1) * blendedInner.cellSize,
+        maxZ: blendedInner.originZ + (blendedInner.rows - 1) * blendedInner.cellSize,
+      }
+    : null;
+  const baseRGB = colorRGB(GRASS_DARK);
+  const grassRGB = colorRGB(GRASS);
+  const woodRGB = colorRGB(WOOD_AREA);
+  const coverAt = createNaturalCoverLookup(world.areas);
+  const coverCache = new Int8Array(grid.cols * grid.rows).fill(-1);
+  const stride = grid.cols;
+  const coverFor = (gx: number, gz: number, x: number, z: number): NaturalCover => {
+    const index = gz * stride + gx;
+    const cached = coverCache[index]!;
+    if (cached !== -1) return cached as NaturalCover;
+    const cover = coverAt(x, z);
+    coverCache[index] = cover;
+    return cover;
+  };
+  const writeNaturalColor = createNaturalCoverColorWriter({
+    cols: grid.cols,
+    rows: grid.rows,
+    cellSize: grid.cellSize,
+    originX: grid.originX,
+    originZ: grid.originZ,
+    radiusCells: 1,
+    coverFor,
+    grassDetailFor: groundDetail?.sampleTurf,
+    baseRGB,
+    grassRGB,
+    woodRGB,
+  });
+  const writeOuterColor = (x: number, z: number, offset: number, colors: number[]): void => {
+    const gx = Math.min(Math.max(Math.round((x - grid.originX) / grid.cellSize), 0), grid.cols - 1);
+    const gz = Math.min(Math.max(Math.round((z - grid.originZ) / grid.cellSize), 0), grid.rows - 1);
+    writeNaturalColor(gx, gz, x, z, offset, colors);
+  };
+  const renderOuterGrid = {
+    ...grid,
+    heightAt: (gx: number, gz: number): number => terrain.sampleHeight(grid.originX + gx * grid.cellSize, grid.originZ + gz * grid.cellSize),
+  };
+
+  let writeInnerColor: HeightfieldBuildContext["writeInnerColor"] = null;
+  if (blendedInner) {
+    const innerCoverCache = new Int8Array(blendedInner.cols * blendedInner.rows).fill(-1);
+    const innerCoverFor = (gx: number, gz: number, x: number, z: number): NaturalCover => {
+      const cacheIndex = gz * blendedInner.cols + gx;
+      const cached = innerCoverCache[cacheIndex]!;
+      if (cached !== -1) return cached as NaturalCover;
+      const cover = coverAt(x, z);
+      innerCoverCache[cacheIndex] = cover;
+      return cover;
+    };
+    const writeInnerNaturalColor = createNaturalCoverColorWriter({
+      cols: blendedInner.cols,
+      rows: blendedInner.rows,
+      cellSize: blendedInner.cellSize,
+      originX: blendedInner.originX,
+      originZ: blendedInner.originZ,
+      radiusCells: 2,
+      coverFor: innerCoverFor,
+      grassDetailFor: groundDetail?.sampleTurf,
+      baseRGB,
+      grassRGB,
+      woodRGB,
+    });
+    writeInnerColor = (x, z, offset, colors) => {
+      const gx = Math.min(Math.max(Math.round((x - blendedInner.originX) / blendedInner.cellSize), 0), blendedInner.cols - 1);
+      const gz = Math.min(Math.max(Math.round((z - blendedInner.originZ) / blendedInner.cellSize), 0), blendedInner.rows - 1);
+      writeInnerNaturalColor(gx, gz, x, z, offset, colors);
+    };
+  }
+
+  return { grid, blendedInner, innerRect, renderOuterGrid, writeOuterColor, writeInnerColor };
+}
+
+export interface InitialHeightfieldTilePlan {
+  grid: "outer" | "inner";
+  tx: number;
+  tz: number;
+  widthCells: number;
+  depthCells: number;
+  level: number;
+  requestedStep: number;
+  edgeSteps: HeightfieldEdgeSteps;
+  edgeStepKey: string;
+  forceDense: boolean;
+}
+
+export function heightfieldTilePlanKey(plan: Pick<InitialHeightfieldTilePlan, "grid" | "tx" | "tz" | "level" | "edgeStepKey">): string {
+  return `${plan.grid}:${plan.tx}:${plan.tz}:${plan.level}:${plan.edgeStepKey}`;
+}
+
+export function planInitialHeightfieldTiles(
+  world: WorldSnapshot,
+  terrain: TerrainSampler,
+  initialDistanceScale = 1,
+): InitialHeightfieldTilePlan[] {
+  const context = createHeightfieldBuildContext(world, terrain, null);
+  if (!context) return [];
+  const { grid, blendedInner, innerRect } = context;
+  const plans: InitialHeightfieldTilePlan[] = [];
+  const tiles: LazyHeightfieldTile[] = [];
+  for (let tz = 0; tz < grid.rows - 1; tz += HEIGHTFIELD_TILE_CELLS) {
+    const rows = Math.min(HEIGHTFIELD_TILE_CELLS + 1, grid.rows - tz);
+    for (let tx = 0; tx < grid.cols - 1; tx += HEIGHTFIELD_TILE_CELLS) {
+      const cols = Math.min(HEIGHTFIELD_TILE_CELLS + 1, grid.cols - tx);
+      const widthCells = cols - 1;
+      const depthCells = rows - 1;
+      const tileMinX = grid.originX + tx * grid.cellSize;
+      const tileMaxX = grid.originX + (tx + widthCells) * grid.cellSize;
+      const tileMinZ = grid.originZ + tz * grid.cellSize;
+      const tileMaxZ = grid.originZ + (tz + depthCells) * grid.cellSize;
+      const intersectsInner = innerRect !== null && tileMinX < innerRect.maxX && tileMaxX > innerRect.minX && tileMinZ < innerRect.maxZ && tileMaxZ > innerRect.minZ;
+      const fullyInsideInner = innerRect !== null && tileMinX >= innerRect.minX && tileMaxX <= innerRect.maxX && tileMinZ >= innerRect.minZ && tileMaxZ <= innerRect.maxZ;
+      if (fullyInsideInner) continue;
+      tiles.push({
+        minX: tileMinX,
+        maxX: tileMaxX,
+        minZ: tileMinZ,
+        maxZ: tileMaxZ,
+        level: -1,
+        mesh: null,
+        tx,
+        tz,
+        widthCells,
+        depthCells,
+        edgeSteps: null,
+        edgeStepKey: null,
+        forceDense: intersectsInner,
+      });
+    }
+  }
+  const distanceScale = normalizedTerrainDistanceScale(initialDistanceScale);
+  for (const plan of planHeightfieldTileUpdates(
+    tiles,
+    0,
+    0,
+    HEIGHTFIELD_LOD_BOUNDARIES,
+    HEIGHTFIELD_LOD_HYSTERESIS,
+    distanceScale,
+    HEIGHTFIELD_TILE_CELLS,
+    grid.cols,
+    grid.rows,
+    true,
+  )) {
+    plans.push({
+      grid: "outer",
+      tx: plan.tile.tx,
+      tz: plan.tile.tz,
+      widthCells: plan.tile.widthCells,
+      depthCells: plan.tile.depthCells,
+      level: plan.desired,
+      requestedStep: HEIGHTFIELD_LOD_STEPS[plan.desired]!,
+      edgeSteps: plan.edgeSteps,
+      edgeStepKey: plan.edgeStepKey,
+      forceDense: plan.tile.forceDense === true,
+    });
+  }
+
+  if (blendedInner) {
+    const lazyInnerTiles: LazyHeightfieldTile[] = [];
+    for (let tz = 0; tz < blendedInner.rows - 1; tz += INNER_HEIGHTFIELD_TILE_CELLS) {
+      const rows = Math.min(INNER_HEIGHTFIELD_TILE_CELLS + 1, blendedInner.rows - tz);
+      for (let tx = 0; tx < blendedInner.cols - 1; tx += INNER_HEIGHTFIELD_TILE_CELLS) {
+        const cols = Math.min(INNER_HEIGHTFIELD_TILE_CELLS + 1, blendedInner.cols - tx);
+        const widthCells = cols - 1;
+        const depthCells = rows - 1;
+        lazyInnerTiles.push({
+          minX: blendedInner.originX + tx * blendedInner.cellSize,
+          maxX: blendedInner.originX + (tx + widthCells) * blendedInner.cellSize,
+          minZ: blendedInner.originZ + tz * blendedInner.cellSize,
+          maxZ: blendedInner.originZ + (tz + depthCells) * blendedInner.cellSize,
+          level: -1,
+          mesh: null,
+          tx,
+          tz,
+          widthCells,
+          depthCells,
+          edgeSteps: null,
+          edgeStepKey: null,
+        });
+      }
+    }
+    for (const plan of planHeightfieldTileUpdates(
+      lazyInnerTiles,
+      0,
+      0,
+      INNER_HEIGHTFIELD_LOD_BOUNDARIES,
+      INNER_HEIGHTFIELD_LOD_HYSTERESIS,
+      distanceScale,
+      INNER_HEIGHTFIELD_TILE_CELLS,
+      blendedInner.cols,
+      blendedInner.rows,
+      false,
+    )) {
+      plans.push({
+        grid: "inner",
+        tx: plan.tile.tx,
+        tz: plan.tile.tz,
+        widthCells: plan.tile.widthCells,
+        depthCells: plan.tile.depthCells,
+        level: plan.desired,
+        requestedStep: HEIGHTFIELD_LOD_STEPS[plan.desired]!,
+        edgeSteps: plan.edgeSteps,
+        edgeStepKey: plan.edgeStepKey,
+        forceDense: plan.tile.forceDense === true,
+      });
+    }
+  }
+  return plans;
+}
+
 function buildHeightfieldTerrain(
   world: WorldSnapshot,
   group: THREE.Group,
@@ -2433,6 +2784,7 @@ function buildHeightfieldTerrain(
   terrain: TerrainSampler,
   initialDistanceScale = 1,
   groundDetail: GroundDetailLookup | null = null,
+  prebuiltTiles?: Map<string, HeightfieldTileGeometryPayload>,
 ): HeightfieldBuildResult | null {
   const grid = terrain.terrain;
   if (!grid || grid.cols < 2 || grid.rows < 2) return null;
@@ -2521,16 +2873,27 @@ function buildHeightfieldTerrain(
   };
   const buildOuterMesh = (tile: LazyHeightfieldTile, level: number): THREE.Mesh => {
     const requestedStep = HEIGHTFIELD_LOD_STEPS[level]!;
-    let geometry = buildSampledGridTileGeometry(
-      renderOuterGrid,
-      tile.tx,
-      tile.tz,
-      tile.widthCells,
-      tile.depthCells,
-      requestedStep,
-      writeOuterColor,
-      tile.edgeSteps ?? [1, 1, 1, 1],
-    );
+    const payloadKey = heightfieldTilePlanKey({
+      grid: "outer",
+      tx: tile.tx,
+      tz: tile.tz,
+      level,
+      edgeStepKey: tile.edgeStepKey ?? (tile.edgeSteps ?? [1, 1, 1, 1]).join(","),
+    });
+    const prebuilt = prebuiltTiles?.get(payloadKey);
+    if (prebuilt) prebuiltTiles?.delete(payloadKey);
+    let geometry = prebuilt
+      ? geometryFromHeightfieldTilePayload(prebuilt)
+      : buildSampledGridTileGeometry(
+        renderOuterGrid,
+        tile.tx,
+        tile.tz,
+        tile.widthCells,
+        tile.depthCells,
+        requestedStep,
+        writeOuterColor,
+        tile.edgeSteps ?? [1, 1, 1, 1],
+      );
     if (innerRect && tile.forceDense) {
       const clipped = clipHeightfieldGeometryOutsideRectangle(geometry, innerRect);
       geometry.dispose();
@@ -2601,16 +2964,27 @@ function buildHeightfieldTerrain(
 
     buildLazyInnerMesh = (tile, level) => {
       const requestedStep = HEIGHTFIELD_LOD_STEPS[level]!;
-      const geometry = buildSampledGridTileGeometry(
-        blendedInner,
-        tile.tx,
-        tile.tz,
-        tile.widthCells,
-        tile.depthCells,
-        requestedStep,
-        writeInnerColor,
-        tile.edgeSteps ?? [1, 1, 1, 1],
-      );
+      const payloadKey = heightfieldTilePlanKey({
+        grid: "inner",
+        tx: tile.tx,
+        tz: tile.tz,
+        level,
+        edgeStepKey: tile.edgeStepKey ?? (tile.edgeSteps ?? [1, 1, 1, 1]).join(","),
+      });
+      const prebuilt = prebuiltTiles?.get(payloadKey);
+      if (prebuilt) prebuiltTiles?.delete(payloadKey);
+      const geometry = prebuilt
+        ? geometryFromHeightfieldTilePayload(prebuilt)
+        : buildSampledGridTileGeometry(
+          blendedInner,
+          tile.tx,
+          tile.tz,
+          tile.widthCells,
+          tile.depthCells,
+          requestedStep,
+          writeInnerColor,
+          tile.edgeSteps ?? [1, 1, 1, 1],
+        );
       trianglesByStep[level] = (trianglesByStep[level] ?? 0) + (geometry.getIndex()?.count ?? 0) / 3;
       const mesh = new THREE.Mesh(geometry, materials.solid);
       mesh.name = `terrain-inner-heightfield-${tile.tx}-${tile.tz}-lod${requestedStep}`;
@@ -2698,7 +3072,7 @@ function collectColonnadeColumns(line: WorldLine, out: [number, number][]): void
 
 let columnGeometry: THREE.CylinderGeometry | null = null;
 
-function buildColonnadeColumns(spots: [number, number][], materials: WorldMaterials, terrain: TerrainSampler): THREE.InstancedMesh {
+export function buildColonnadeColumns(spots: [number, number][], materials: WorldMaterials, terrain: TerrainSampler): THREE.InstancedMesh {
   if (!columnGeometry) {
     // Square posts match the real colonnade and cost half a cylinder's tris.
     columnGeometry = new THREE.CylinderGeometry(0.17, 0.21, 3.05, 4, 1, true);

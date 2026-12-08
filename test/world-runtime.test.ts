@@ -6,7 +6,7 @@ import { createWorldRuntime, type WorldRuntimeLoadInfo } from "../src/game/world
 
 const mocks = vi.hoisted(() => ({
   loadWorldData: vi.fn(),
-  createWorldRenderer: vi.fn(),
+  createWorldRendererParallel: vi.fn(),
   createCollisionSystem: vi.fn(),
 }));
 
@@ -15,12 +15,12 @@ vi.mock("@/lib/world-data", () => ({
 }));
 
 vi.mock("@/game/world", () => ({
-  createWorldRenderer: mocks.createWorldRenderer,
+  createWorldRendererParallel: mocks.createWorldRendererParallel,
   createCollisionSystem: mocks.createCollisionSystem,
 }));
 
 function loadedData(): LoadedWorldData {
-  return { world: emptyWorldSnapshot(), bytes: 128, parseMs: 2.5 };
+  return { world: emptyWorldSnapshot(), bytes: 128, parseMs: 2.5, packBytes: new ArrayBuffer(128) };
 }
 
 function sceneWithAdd() {
@@ -41,7 +41,7 @@ describe("createWorldRuntime", () => {
     const disposeCollision = vi.fn();
     const render = { group, dispose: disposeRender };
     const collision = { dispose: disposeCollision };
-    mocks.createWorldRenderer.mockReturnValue(render);
+    mocks.createWorldRendererParallel.mockResolvedValue(render);
     mocks.createCollisionSystem.mockReturnValue(collision);
     const { add, scene } = sceneWithAdd();
     const events: string[] = [];
@@ -66,11 +66,11 @@ describe("createWorldRuntime", () => {
     expect(mounted?.world).toBe(data.world);
     expect(mounted?.render).toBe(render);
     expect(mounted?.collision).toBe(collision);
-    expect(events).toEqual(["data", "schedule:3:800", "environment"]);
+    expect(events).toEqual(["data", "environment", "schedule:3:800"]);
     expect(infos).toHaveLength(1);
     expect(infos[0]).toMatchObject({ parseMs: 2.5, bytes: 128, buildings: 0, landmarks: 0 });
     expect(infos[0]?.loadMs).toBeGreaterThanOrEqual(0);
-    expect(mocks.createWorldRenderer).toHaveBeenCalledWith(data.world, {
+    expect(mocks.createWorldRendererParallel).toHaveBeenCalledWith(data.world, {
       scene,
       shadows: true,
       quality: "medium",
@@ -78,7 +78,7 @@ describe("createWorldRuntime", () => {
       timeOfDay: 22,
       chunkSize: 128,
       measuredCanopyPilot: false,
-    });
+    }, { packBytes: data.packBytes, mainThreadWorkReady: expect.any(Promise) });
     expect(mocks.createCollisionSystem.mock.calls[0]).toEqual([data.world]);
     expect(add).toHaveBeenCalledWith(group);
 
@@ -110,12 +110,14 @@ describe("createWorldRuntime", () => {
     await expect(pending).resolves.toBeNull();
     expect(onDataLoaded).not.toHaveBeenCalled();
     expect(waitForPresentedFrames).not.toHaveBeenCalled();
-    expect(mocks.createWorldRenderer).not.toHaveBeenCalled();
+    expect(mocks.createWorldRendererParallel).not.toHaveBeenCalled();
     expect(mocks.createCollisionSystem).not.toHaveBeenCalled();
   });
 
   it("does not construct world systems after disposal during scheduling", async () => {
     mocks.loadWorldData.mockResolvedValue(loadedData());
+    const disposeRender = vi.fn();
+    mocks.createWorldRendererParallel.mockResolvedValue({ group: { name: "world" }, dispose: disposeRender });
     let finishSchedule: () => void = () => undefined;
     const waitForPresentedFrames = vi.fn(() => new Promise<void>((resolve) => {
       finishSchedule = resolve;
@@ -135,7 +137,8 @@ describe("createWorldRuntime", () => {
     finishSchedule();
 
     await expect(pending).resolves.toBeNull();
-    expect(mocks.createWorldRenderer).not.toHaveBeenCalled();
+    expect(mocks.createWorldRendererParallel).toHaveBeenCalledTimes(1);
     expect(mocks.createCollisionSystem).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(disposeRender).toHaveBeenCalledTimes(1));
   });
 });

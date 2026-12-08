@@ -55,6 +55,7 @@ export function StartMenu() {
               size="lg"
               autoFocus
               className="col-span-2 w-full"
+              disabled={worldLoading.phase !== "ready" && worldLoading.phase !== "error"}
               onClick={() => {
                 primeAudioUserGesture();
                 send({ type: "enter-grounds" });
