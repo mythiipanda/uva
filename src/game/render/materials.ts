@@ -431,6 +431,27 @@ if (uvaSurfaceDetail > 0.001) {
   float uvaAsphaltBlue = smoothstep(0.008, 0.016, uvaBlueEdge) * (1.0 - smoothstep(0.03, 0.046, uvaBlueEdge));
   float uvaAsphaltLuma = smoothstep(0.052, 0.068, uvaLuma) * (1.0 - smoothstep(0.105, 0.13, uvaLuma));
   float uvaAsphaltMask = uvaAsphaltBlue * uvaAsphaltLuma * (1.0 - smoothstep(0.034, 0.05, uvaChroma)) * uvaHardscapeUpFacing * (1.0 - uvaGlassMask);
+  // Warm cast concrete/cement is a distinct high-luma pavement case. Pale warm
+  // concrete (for example linearized sRGB 0xf0e4c8: luma about 0.782, red edge
+  // about 0.096, red/green ratio about 1.123) is both above the neutral mineral
+  // luma gate and far below the red brick ratio, so without this general mask it
+  // falls through every aggregate/pore/binder response. The hue gates are
+  // deliberately narrow: white painted trim/columns have much less blue
+  // suppression (lower red/blue ratio), brick is much redder, vegetation/soil/
+  // asphalt/glass are excluded by
+  // hue, luma, orientation, and the owning masks. Only strongly up-facing
+  // pavement receives the cast-cement finish; vertical cast-in-place concrete
+  // would need separate evidence and is intentionally not claimed here.
+  float uvaWarmCastConcreteRedEdge = smoothstep(0.068, 0.092, uvaRedEdge) * (1.0 - smoothstep(0.14, 0.2, uvaRedEdge));
+  float uvaWarmCastConcreteLuma = smoothstep(0.66, 0.76, uvaLuma) * (1.0 - smoothstep(0.9, 0.985, uvaLuma));
+  float uvaWarmCastConcreteChroma = smoothstep(0.16, 0.24, uvaChroma) * (1.0 - smoothstep(0.36, 0.5, uvaChroma));
+  float uvaRedBlueRatio = uvaBase.r / max(uvaBase.b, 0.0001);
+  float uvaWarmCastConcreteRatio = smoothstep(1.075, 1.1, uvaRedGreenRatio) * (1.0 - smoothstep(1.18, 1.3, uvaRedGreenRatio));
+  float uvaWarmCastConcreteBlueSuppression = smoothstep(1.32, 1.42, uvaRedBlueRatio) * (1.0 - smoothstep(1.65, 1.9, uvaRedBlueRatio));
+  float uvaWarmCastConcreteMask = uvaWarmCastConcreteRedEdge * uvaWarmCastConcreteLuma * uvaWarmCastConcreteChroma * uvaWarmCastConcreteRatio * uvaWarmCastConcreteBlueSuppression
+    * uvaHardscapeUpFacing
+    * (1.0 - max(max(uvaBrickMask, uvaVegetationMask), uvaGlassMask))
+    * (1.0 - uvaAsphaltMask) * (1.0 - uvaSoilMask);
   float uvaMineralMask = uvaNeutral * uvaMidLuma * (0.3 + 0.7 * uvaUpFacing)
     * (1.0 - max(max(uvaBrickMask, uvaVegetationMask), uvaGlassMask))
     * (1.0 - uvaAsphaltMask) * (1.0 - uvaSoilMask * 0.55);
@@ -574,6 +595,27 @@ if (uvaSurfaceDetail > 0.001) {
   float uvaPavementBinderCentered = (uvaValueNoise(uvaDetailUv * 1.65 + vec2(8.6, 19.4)) - 0.5) * uvaPavementBinderFade;
   vec3 uvaMineralColor = uvaDetailColor * uvaMineralTint * (1.0 + uvaMacroCentered * 0.018 + uvaMineralAggregate * 0.07 + uvaPavementBinderCentered * 0.1 + uvaMineralPore * 0.032 + uvaHardscapePore * 0.042 + uvaHardscapeAggregate * uvaHardscapeUpFacing * 0.16);
   uvaDetailColor = mix(uvaDetailColor, uvaMineralColor, uvaMineralMask * 0.8);
+  // Pale cement binder varies at trowel/panel scale rather than as soil-like
+  // mottling. Keep the tonal terms zero-mean, low-amplitude, and both distance-
+  // and pixel-pitch-faded; finite aggregate and sparse pores supply the close
+  // mineral read while the mean albedo remains unchanged enough for physical
+  // sawcut joints and panel edges to stay legible.
+  float uvaWarmCastConcreteBinderFade = uvaHighDetail * uvaHardscapeUpFacing
+    * (1.0 - smoothstep(18.0, 72.0, uvaDetailDistance))
+    * (1.0 - smoothstep(0.04, 0.14, uvaDetailPixelPitch));
+  float uvaWarmCastConcreteBinderCentered = (uvaValueNoise(uvaDetailUv * 0.58 + vec2(14.2, 3.6)) - 0.5) * uvaWarmCastConcreteBinderFade;
+  vec3 uvaWarmCastConcreteColor = uvaGray + (uvaDetailColor - uvaGray) * (0.975 + uvaDetailMiddle * 0.025);
+  uvaWarmCastConcreteColor *= 1.0
+    + uvaMacroCentered * 0.008
+    + uvaMiddleCentered * 0.018
+    + uvaFineCentered * 0.018
+    + uvaWalkingGrain * 0.068
+    + uvaPavementBinderCentered * 0.052
+    + uvaWarmCastConcreteBinderCentered * 0.038
+    + uvaHardscapePore * 0.046;
+  uvaWarmCastConcreteColor.r *= 1.0 + uvaWarmCastConcreteBinderCentered * 0.016 + uvaFineCentered * 0.006;
+  uvaWarmCastConcreteColor.b *= 1.0 - uvaWarmCastConcreteBinderCentered * 0.014 - uvaFineCentered * 0.005;
+  uvaDetailColor = mix(uvaDetailColor, uvaWarmCastConcreteColor, uvaWarmCastConcreteMask * 0.72);
   float uvaClayMask = smoothstep(0.055, 0.1, uvaRedEdge) * uvaBrickHue
     * (1.0 - smoothstep(0.18, 0.3, uvaChroma)) * uvaHardscapeUpFacing * (1.0 - uvaGlassMask);
   vec3 uvaClayColor = uvaGray + (uvaDetailColor - uvaGray) * (0.92 + uvaDetailMiddle * 0.08);
@@ -586,13 +628,14 @@ if (uvaSurfaceDetail > 0.001) {
   uvaDetailColor = mix(uvaDetailColor, uvaAsphaltColor, uvaAsphaltMask);
   float uvaBrickMortarRelief = max(uvaBrickMortarCoverage, uvaBrickMortarVerticalCoverage) * uvaBrickDetailFade;
   float uvaReliefSignal = uvaMiddleCentered * 0.14 + uvaFineCentered * 0.08 + uvaWalkingGrain * 0.42 + uvaBrushCentered * 0.1 + uvaTurfFiberCentered * 0.28 + uvaMineralPore * 0.09 + uvaHardscapePore * 0.12 - uvaBrickMortarRelief * 0.038;
-  float uvaReliefMask = clamp(uvaMineralMask * 0.72 + uvaAsphaltMask * 0.86 + uvaBrickMask * 0.42 + uvaClayMask * 0.58 + uvaVegetationMask * uvaGroundFacing * 0.45 + uvaSoilMask * 0.38, 0.0, 1.0);
-  uvaSurfaceMicroRelief = clamp(uvaReliefSignal * uvaReliefMask * uvaNearDetailFade, -0.16, 0.16);
+  float uvaReliefMask = clamp(uvaMineralMask * 0.72 + uvaWarmCastConcreteMask * 0.68 + uvaAsphaltMask * 0.86 + uvaBrickMask * 0.42 + uvaClayMask * 0.58 + uvaVegetationMask * uvaGroundFacing * 0.45 + uvaSoilMask * 0.38, 0.0, 1.0);
+  float uvaWarmCastConcreteRelief = uvaWarmCastConcreteBinderCentered * 0.16 * uvaWarmCastConcreteMask;
+  uvaSurfaceMicroRelief = clamp((uvaReliefSignal * uvaReliefMask + uvaWarmCastConcreteRelief) * uvaNearDetailFade, -0.16, 0.16);
   // Mineral and masonry retain only a weak grazing response, and that response
   // is gated by the same micro-surface signal rather than applied as a uniform
   // plastic sheen over flat albedo.
   float uvaSheenTextureGate = clamp(0.68 + uvaWalkingGrain * 0.62 + uvaMiddleCentered * 0.18 + uvaTurfFiberCentered * 0.14 + uvaMineralPore * 0.18, 0.42, 1.0);
-  uvaSurfaceGrazingSheen = (uvaMineralMask * 0.018 + uvaAsphaltMask * 0.013 + uvaClayMask * 0.012 + uvaBrickMask * 0.006) * uvaMicroDetailFade * uvaSheenTextureGate;
+  uvaSurfaceGrazingSheen = (uvaMineralMask * 0.018 + uvaWarmCastConcreteMask * 0.014 + uvaAsphaltMask * 0.013 + uvaClayMask * 0.012 + uvaBrickMask * 0.006) * uvaMicroDetailFade * uvaSheenTextureGate;
 
   if (uvaFacadeLane > 0.5) {
     vec4 uvaOpeningGrid = uvaFacadeOpeningGrid(uvaOpeningGridIndex);
@@ -930,7 +973,7 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
       .replace(LAMBERT_OUTGOING, STYLIZED_OUTGOING)
       .replace(FOG_INCLUDE, ATMOSPHERIC_FOG);
   };
-  material.customProgramCacheKey = () => `uva-stylized-lambert-v13-${surfaceDetailMode}`;
+  material.customProgramCacheKey = () => `uva-stylized-lambert-v13-warm-cast-concrete-v1-${surfaceDetailMode}`;
   material.userData.uvaStylizedLightingVersion = 13;
 }
 
