@@ -31,17 +31,21 @@ const INNER_WALK_WIDTH_METERS = 10 * FEET_TO_METERS;
 const SEATING_INNER_RADIUS = INNER_WALK_INNER_RADIUS + INNER_WALK_WIDTH_METERS;
 const SEATING_OUTER_RADIUS = 33.4;
 const SEATING_TIER_DEPTH = (SEATING_OUTER_RADIUS - SEATING_INNER_RADIUS) / MCINTIRE_SEATING_TIER_COUNT;
-const ARC_SEGMENTS = 17;
-const OUTER_RETAINING_SEGMENTS = 15;
-const INNER_WALK_SEGMENTS = 13;
+const ARC_SEGMENTS = 15;
+const OUTER_RETAINING_SEGMENTS = 12;
+const INNER_WALK_SEGMENTS = 11;
 const ARC_HALF_ANGLE = (81 * Math.PI) / 180;
-export const MCINTIRE_STEP_TREAD = 0x8f887b;
-export const MCINTIRE_STEP_RISER = 0x877f74;
-export const MCINTIRE_CHEEK_STONE = 0x948d7f;
+export const MCINTIRE_STEP_TREAD = 0x989184;
+export const MCINTIRE_STEP_RISER = 0x8a8377;
+export const MCINTIRE_AISLE_STONE = 0xa59d8d;
+export const MCINTIRE_CHEEK_STONE = 0x9a9284;
+export const MCINTIRE_OUTER_STONE = 0xb8b1a2;
 export const MCINTIRE_CHEEK_FRAGMENT_COUNT = 6;
 const SURFACE_LIFT = 0.085;
 const TREAD_STRUCTURE_CLEARANCE = 0.1;
 export const MCINTIRE_STEP_RISER_HEIGHT_METERS = 0.31;
+export const MCINTIRE_STEP_RISER_RUN_METERS = 0.13;
+export const MCINTIRE_STEP_NOSING_LIFT_METERS = 0.009;
 
 type Point3 = [number, number, number];
 
@@ -233,10 +237,14 @@ function pushSteppedTier(
     const theta1 = -ARC_HALF_ANGLE + (((segment + 1) / segments) * ARC_HALF_ANGLE * 2);
     const inner0 = radialUV(frame, innerRadius, theta0);
     const inner1 = radialUV(frame, innerRadius, theta1);
+    const riserBase0 = radialUV(frame, innerRadius - MCINTIRE_STEP_RISER_RUN_METERS, theta0);
+    const riserBase1 = radialUV(frame, innerRadius - MCINTIRE_STEP_RISER_RUN_METERS, theta1);
     const outer0 = radialUV(frame, outerRadius, theta0);
     const outer1 = radialUV(frame, outerRadius, theta1);
     const [xi0, zi0] = framePoint(frame, inner0[0], inner0[1]);
     const [xi1, zi1] = framePoint(frame, inner1[0], inner1[1]);
+    const [xb0, zb0] = framePoint(frame, riserBase0[0], riserBase0[1]);
+    const [xb1, zb1] = framePoint(frame, riserBase1[0], riserBase1[1]);
     const [xo0, zo0] = framePoint(frame, outer0[0], outer0[1]);
     const [xo1, zo1] = framePoint(frame, outer1[0], outer1[1]);
     const y0 = engineeredTierY(frame, heightAt, theta0, row, innerRadius, outerRadius, lift);
@@ -245,21 +253,63 @@ function pushSteppedTier(
     const pi1: Point3 = [xi1, y1, zi1];
     const po1: Point3 = [xo1, y1, zo1];
     const po0: Point3 = [xo0, y0, zo0];
-    pushSurfaceQuad(sink, pi0, pi1, po1, po0, MCINTIRE_STEP_TREAD, treadTint(row, segment));
+    const aisle = AISLE_SEGMENT_INDICES.has(segment);
+    pushSurfaceQuad(sink, pi0, pi1, po1, po0, aisle ? MCINTIRE_AISLE_STONE : MCINTIRE_STEP_TREAD, treadTint(row, segment));
 
-    const rib0: Point3 = [xi0, y0 - MCINTIRE_STEP_RISER_HEIGHT_METERS, zi0];
-    const rib1: Point3 = [xi1, y1 - MCINTIRE_STEP_RISER_HEIGHT_METERS, zi1];
+    /* A slight stone-riser backset is intentional. A perfectly vertical riser is
+       edge-on and backface-culled from the uphill arrival, causing the separate
+       treads to merge into one graphic ring. The shallow weathered bevel remains
+       a riser (not a ramp) while staying legible from both sides at walking scale. */
+    const rib0: Point3 = [xb0, y0 - MCINTIRE_STEP_RISER_HEIGHT_METERS, zb0];
+    const rib1: Point3 = [xb1, y1 - MCINTIRE_STEP_RISER_HEIGHT_METERS, zb1];
     const radial = radialWorld(frame, (theta0 + theta1) / 2);
-    pushQuadHex(
-      sink,
-      rib0,
-      rib1,
-      pi1,
-      pi0,
-      [-radial[0], 0, -radial[1]],
-      MCINTIRE_STEP_RISER,
-      riserTint(row, segment),
-    );
+    const riserNormal: Point3 = [-radial[0] * 0.22, 0.975, -radial[1] * 0.22];
+
+    if (ARRIVAL_NOSING_SEGMENT_INDICES.has(segment)) {
+      /* Split the arrival-face riser into a continuous lower bevel and a short,
+         shallower stone nose. The pieces share exact vertices and terminate at the
+         tread edge, so the nosing is construction geometry rather than a floating
+         overlay strip. */
+      const nosingBaseRadius = innerRadius - 0.035;
+      const nosingUv0 = radialUV(frame, nosingBaseRadius, theta0);
+      const nosingUv1 = radialUV(frame, nosingBaseRadius, theta1);
+      const [xn0, zn0] = framePoint(frame, nosingUv0[0], nosingUv0[1]);
+      const [xn1, zn1] = framePoint(frame, nosingUv1[0], nosingUv1[1]);
+      const noseDrop = MCINTIRE_STEP_NOSING_LIFT_METERS;
+      const rn0: Point3 = [xn0, y0 - noseDrop, zn0];
+      const rn1: Point3 = [xn1, y1 - noseDrop, zn1];
+      pushQuadHex(
+        sink,
+        rib0,
+        rib1,
+        rn1,
+        rn0,
+        riserNormal,
+        MCINTIRE_STEP_RISER,
+        riserTint(row, segment),
+      );
+      pushQuadHex(
+        sink,
+        rn0,
+        rn1,
+        pi1,
+        pi0,
+        [-radial[0] * 0.58, 1.0, -radial[1] * 0.58],
+        MCINTIRE_STEP_RISER,
+        riserTint(row, segment) + 0.018,
+      );
+    } else {
+      pushQuadHex(
+        sink,
+        rib0,
+        rib1,
+        pi1,
+        pi0,
+        riserNormal,
+        MCINTIRE_STEP_RISER,
+        riserTint(row, segment),
+      );
+    }
   }
 }
 
@@ -294,15 +344,15 @@ function pushRadialCheekFragment(
   const [centerX, centerZ] = framePoint(frame, u, v);
   const radial = radialWorld(frame, theta);
   const tangent = tangentWorld(frame, theta);
-  const length = 2.4;
-  const thickness = 0.32;
+  const length = 1.55;
+  const thickness = 0.3;
   const halfLength = length / 2;
   const halfThickness = thickness / 2;
   const rowInner = SEATING_INNER_RADIUS + row * SEATING_TIER_DEPTH;
   const rowOuter = SEATING_INNER_RADIUS + (row + 1) * SEATING_TIER_DEPTH;
   const treadY = engineeredTierY(frame, heightAt, theta, row, rowInner, rowOuter, SURFACE_LIFT);
-  const y0 = treadY + 0.015;
-  const y1 = y0 + 0.42;
+  const y0 = treadY - 0.012;
+  const y1 = y0 + 0.37;
   const point = (radialOffset: number, tangentOffset: number, y: number): Point3 => cheekPoint(
     centerX,
     centerZ,
@@ -321,9 +371,9 @@ function pushRadialCheekFragment(
   const obn = point(halfLength, -halfThickness, y1);
   const obp = point(halfLength, halfThickness, y1);
   pushQuadHex(sink, ibn, ibp, obp, obn, [0, 1, 0], MCINTIRE_CHEEK_STONE, 1.02);
-  pushQuadHex(sink, ibnl, obnl, obn, ibn, [-tangent[0], 0, -tangent[1]], MCINTIRE_CHEEK_STONE, 0.95);
-  pushQuadHex(sink, obpl, ibpl, ibp, obp, [tangent[0], 0, tangent[1]], MCINTIRE_CHEEK_STONE, 0.98);
-  pushQuadHex(sink, obnl, obpl, obp, obn, [radial[0], 0, radial[1]], MCINTIRE_CHEEK_STONE, 0.98);
+  pushQuadHex(sink, ibnl, obnl, obn, ibn, [-tangent[0] * 0.82, 0.42, -tangent[1] * 0.82], MCINTIRE_CHEEK_STONE, 0.95);
+  pushQuadHex(sink, obpl, ibpl, ibp, obp, [tangent[0] * 0.82, 0.42, tangent[1] * 0.82], MCINTIRE_CHEEK_STONE, 0.98);
+  pushQuadHex(sink, obnl, obpl, obp, obn, [radial[0] * 0.82, 0.42, radial[1] * 0.82], MCINTIRE_CHEEK_STONE, 0.98);
 }
 
 /** Low curved retaining face at the outer rim of the engineered stepped bowl.
@@ -339,38 +389,66 @@ function pushOuterRetainingArc(
   for (let segment = 0; segment < OUTER_RETAINING_SEGMENTS; segment += 1) {
     const theta0 = -ARC_HALF_ANGLE + ((segment / OUTER_RETAINING_SEGMENTS) * ARC_HALF_ANGLE * 2);
     const theta1 = -ARC_HALF_ANGLE + (((segment + 1) / OUTER_RETAINING_SEGMENTS) * ARC_HALF_ANGLE * 2);
-    const outer0 = radialUV(frame, SEATING_OUTER_RADIUS + 0.025, theta0);
-    const outer1 = radialUV(frame, SEATING_OUTER_RADIUS + 0.025, theta1);
+    const capTheta = (theta: number): number => 0.026 + Math.sin(theta * 4.3) * 0.02 + Math.sin(theta * 7.1) * 0.011;
+    const courseFraction = (theta: number): number => 0.24 + Math.sin(theta * 2.7 + 0.4) * 0.04;
+    const topRadius = SEATING_OUTER_RADIUS + 0.16;
+    const courseRadius = SEATING_OUTER_RADIUS + 0.72;
+    const bottomRadius = SEATING_OUTER_RADIUS + 1.05;
+    const outer0 = radialUV(frame, topRadius, theta0);
+    const outer1 = radialUV(frame, topRadius, theta1);
+    const courseUv0 = radialUV(frame, courseRadius, theta0);
+    const courseUv1 = radialUV(frame, courseRadius, theta1);
+    const bottomUv0 = radialUV(frame, bottomRadius, theta0);
+    const bottomUv1 = radialUV(frame, bottomRadius, theta1);
     const [x0, z0] = framePoint(frame, outer0[0], outer0[1]);
     const [x1, z1] = framePoint(frame, outer1[0], outer1[1]);
+    const [xc0, zc0] = framePoint(frame, courseUv0[0], courseUv0[1]);
+    const [xc1, zc1] = framePoint(frame, courseUv1[0], courseUv1[1]);
+    const [xb0, zb0] = framePoint(frame, bottomUv0[0], bottomUv0[1]);
+    const [xb1, zb1] = framePoint(frame, bottomUv1[0], bottomUv1[1]);
     const rowInner = SEATING_INNER_RADIUS + topRow * SEATING_TIER_DEPTH;
-    const top0 = engineeredTierY(frame, heightAt, theta0, topRow, rowInner, SEATING_OUTER_RADIUS, SURFACE_LIFT);
-    const top1 = engineeredTierY(frame, heightAt, theta1, topRow, rowInner, SEATING_OUTER_RADIUS, SURFACE_LIFT);
-    const bottom0 = Math.min(heightAt(x0, z0) - 0.09, top0 - 0.06);
-    const bottom1 = Math.min(heightAt(x1, z1) - 0.09, top1 - 0.06);
-    const radial = radialWorld(frame, (theta0 + theta1) / 2);
-    pushQuadHex(
+    const top0 = engineeredTierY(frame, heightAt, theta0, topRow, rowInner, SEATING_OUTER_RADIUS, SURFACE_LIFT) + capTheta(theta0);
+    const top1 = engineeredTierY(frame, heightAt, theta1, topRow, rowInner, SEATING_OUTER_RADIUS, SURFACE_LIFT) + capTheta(theta1);
+    const bottom0 = Math.min(heightAt(xb0, zb0) - 0.06, top0 - 0.06);
+    const bottom1 = Math.min(heightAt(xb1, zb1) - 0.06, top1 - 0.06);
+    const mid0 = bottom0 + (top0 - bottom0) * courseFraction(theta0);
+    const mid1 = bottom1 + (top1 - bottom1) * courseFraction(theta1);
+    /* Two continuous battered courses replace the former vertical silhouette. The
+       upper course is more strongly sloped so it catches daylight like a stone cap;
+       the lower course remains a restrained shadowed base keyed into grade. Height/course variation is a continuous
+       function of theta, so adjacent segments share exact vertices and cannot
+       z-fight or open seams. */
+    pushSurfaceQuad(
       sink,
-      [x0, bottom0, z0],
-      [x1, bottom1, z1],
+      [xb0, bottom0, zb0],
+      [xb1, bottom1, zb1],
+      [xc1, mid1, zc1],
+      [xc0, mid0, zc0],
+      MCINTIRE_OUTER_STONE,
+      1.0 + Math.sin(segment * 1.91) * 0.045,
+    );
+    pushSurfaceQuad(
+      sink,
+      [xc0, mid0, zc0],
+      [xc1, mid1, zc1],
       [x1, top1, z1],
       [x0, top0, z0],
-      [radial[0], 0, radial[1]],
-      MCINTIRE_STEP_RISER,
-      riserTint(topRow, segment) * 0.96,
+      MCINTIRE_OUTER_STONE,
+      1.1 + Math.sin(segment * 1.37 + 0.6) * 0.045,
     );
   }
 }
 
-const AISLE_SEGMENT_INDICES = new Set([2, 8, 14]);
+const AISLE_SEGMENT_INDICES = new Set([2, 7, 12]);
+const ARRIVAL_NOSING_SEGMENT_INDICES = new Set([6, 7, 8]);
 
 function treadTint(row: number, segment: number): number {
-  const weathering = 0.972 + Math.sin(row * 2.13 + segment * 1.71) * 0.024;
-  return weathering + (AISLE_SEGMENT_INDICES.has(segment) ? 0.024 : 0);
+  const weathering = 0.975 + Math.sin(row * 2.13 + segment * 1.71) * 0.058;
+  return weathering + (AISLE_SEGMENT_INDICES.has(segment) ? 0.04 : 0);
 }
 
 function riserTint(row: number, segment: number): number {
-  return 0.86 + Math.sin(row * 1.47 + segment * 2.31) * 0.018 + (AISLE_SEGMENT_INDICES.has(segment) ? 0.018 : 0);
+  return 0.94 + Math.sin(row * 1.47 + segment * 2.31) * 0.072 + (AISLE_SEGMENT_INDICES.has(segment) ? 0.024 : 0);
 }
 
 function addBowl(
@@ -390,7 +468,7 @@ function addBowl(
     (segment) => 0.985 + Math.sin(segment * 1.37) * 0.008,
   );
   for (let row = 0; row < MCINTIRE_SEATING_TIER_COUNT; row += 1) {
-    const inner = SEATING_INNER_RADIUS + row * SEATING_TIER_DEPTH - (row > 0 ? 0.045 : 0);
+    const inner = SEATING_INNER_RADIUS + row * SEATING_TIER_DEPTH;
     const outer = SEATING_INNER_RADIUS + (row + 1) * SEATING_TIER_DEPTH;
     const lift = SURFACE_LIFT;
     pushSteppedTier(
@@ -406,7 +484,8 @@ function addBowl(
   }
   pushOuterRetainingArc(solid, frame, heightAt);
 
-  for (const [theta, width, row] of [[0, 3.15, 3], [-0.98, 1.85, 4], [0.98, 1.85, 2]] as const) {
+  for (const [segmentIndex, width, row] of [[7, 3.15, 3], [2, 1.85, 4], [12, 1.85, 2]] as const) {
+    const theta = -ARC_HALF_ANGLE + (((segmentIndex + 0.5) / ARC_SEGMENTS) * ARC_HALF_ANGLE * 2);
     const radius = SEATING_INNER_RADIUS + (row + 0.52) * SEATING_TIER_DEPTH;
     for (const side of [-1, 1] as const) {
       const edgeTheta = theta + side * (width * 0.5) / radius;
@@ -536,8 +615,12 @@ export function buildMcIntireAmphitheatreLandmark(
     seatingArcSegments: ARC_SEGMENTS,
     stoneStepRisers: MCINTIRE_SEATING_TIER_COUNT,
     engineeredStepRiserHeightMeters: MCINTIRE_STEP_RISER_HEIGHT_METERS,
+    engineeredStepRiserRunMeters: MCINTIRE_STEP_RISER_RUN_METERS,
+    arrivalStepNosingLiftMeters: MCINTIRE_STEP_NOSING_LIFT_METERS,
+    arrivalStepNosingSegments: 3,
     treadStructureClearanceMeters: TREAD_STRUCTURE_CLEARANCE,
     outerBowlRetainingArc: true,
+    outerBowlBatteredRetainingArc: true,
     stoneCheekBalustradeFragments: MCINTIRE_CHEEK_FRAGMENT_COUNT,
     radialAccessAisles: 3,
     outerLawnBeyondBowl: true,
@@ -590,10 +673,12 @@ export function buildMcIntireAmphitheatreLandmark(
           centerV: bowlFrame.centerV,
         },
         registration: terrain ? "USGS 3DEP terrain sampler heights relative to the skene pad" : "synthetic fallback depression",
-        construction: "continuous curved weathered concrete/stone treads with engineered seating-row risers keyed to an inner bowl datum, an outer terrain-retained curved rim, radial access aisles, and restrained stone cheek fragments",
+        construction: "continuous curved weathered concrete/stone treads with engineered seating-row risers in weathered stone keyed to an inner bowl datum, shallow non-coplanar step nosings, a battered outer terrain-retained curved rim, radial access aisles, and restrained stone cheek fragments",
         riserHeightMeters: MCINTIRE_STEP_RISER_HEIGHT_METERS,
+        riserRunMeters: MCINTIRE_STEP_RISER_RUN_METERS,
+        arrivalNosingLiftMeters: MCINTIRE_STEP_NOSING_LIFT_METERS,
         cheekFragmentCount: MCINTIRE_CHEEK_FRAGMENT_COUNT,
-        evidenceClassification: "continuous stone-step material and gravel inner arc are reference evidence; exact tier radii, riser height, aisle widths, weathering tint, and fragment placement are interpretive inference",
+        evidenceClassification: "continuous stone-step material and gravel inner arc are reference evidence; exact tier radii, riser height/run, nosing placement, aisle widths, weathering tint, battered rim profile, and fragment placement are interpretive inference",
       },
       interpretation: "Existing-condition reconstruction: OSM skene/wing footprint plus public event dimensions and photo-reference stone-step construction; tier radii, riser height, and cheek fragment positions are interpretive, not surveyed.",
     },

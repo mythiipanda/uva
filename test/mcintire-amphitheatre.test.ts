@@ -58,6 +58,10 @@ describe("McIntire Amphitheatre seating bowl reconstruction", () => {
       continuousCurvedStoneStepBowl: true,
       alternatingGrassSeatingStripes: false,
       stoneStepRisers: MCINTIRE_SEATING_TIER_COUNT,
+      engineeredStepRiserRunMeters: 0.13,
+      arrivalStepNosingLiftMeters: 0.009,
+      arrivalStepNosingSegments: 3,
+      outerBowlBatteredRetainingArc: true,
       stoneCheekBalustradeFragments: MCINTIRE_CHEEK_FRAGMENT_COUNT,
       radialAccessAisles: 3,
       seatingTiers: MCINTIRE_SEATING_TIER_COUNT,
@@ -95,6 +99,7 @@ describe("McIntire Amphitheatre seating bowl reconstruction", () => {
   it("registers continuous stone treads as terrain-retained cut-and-fill step terraces", () => {
     const { materials, landmark } = buildMcIntire();
     const tierVertices: Array<{ x: number; y: number; z: number; radius: number; clearance: number }> = [];
+    const batteredFootVertices: Array<{ clearance: number; radius: number }> = [];
     const frame = landmark.userData.provenance.seatingBowl.localFrame as {
       tangentX: number;
       tangentZ: number;
@@ -110,7 +115,6 @@ describe("McIntire Amphitheatre seating bowl reconstruction", () => {
       const normal = child.geometry.getAttribute("normal");
       const color = child.geometry.getAttribute("color");
       for (let index = 0; index < position.count; index += 1) {
-        if (!colorClose(color, index, MCINTIRE_STEP_TREAD, 0.045) || normal.getY(index) < 0.7) continue;
         const localX = position.getX(index);
         const localZ = position.getZ(index);
         const u = localX * frame.tangentX + localZ * frame.tangentZ;
@@ -119,14 +123,17 @@ describe("McIntire Amphitheatre seating bowl reconstruction", () => {
         const y = position.getY(index) + landmark.position.y;
         const z = localZ + landmark.position.z;
         const radius = Math.hypot(u - frame.centerU, v - frame.centerV);
+        const clearance = y - sampler.sampleHeight(x, z);
+        if (radius > 34.35 && radius < 34.55) {
+          batteredFootVertices.push({ radius, clearance });
+        }
+        if (!colorClose(color, index, MCINTIRE_STEP_TREAD, 0.055) || normal.getY(index) < 0.7) continue;
         if (radius < 20.4 || radius > 33.6) continue;
-        tierVertices.push({
-          x,
-          y,
-          z,
-          radius,
-          clearance: y - sampler.sampleHeight(x, z),
-        });
+        const tierDepth = (33.4 - 20.548) / MCINTIRE_SEATING_TIER_COUNT;
+        const radialPhase = (((radius - 20.548) % tierDepth) + tierDepth) % tierDepth;
+        const distanceToTreadBoundary = Math.min(radialPhase, tierDepth - radialPhase);
+        if (distanceToTreadBoundary > 0.025) continue;
+        tierVertices.push({ x, y, z, radius, clearance });
       }
     });
 
@@ -135,6 +142,12 @@ describe("McIntire Amphitheatre seating bowl reconstruction", () => {
        terrain: treads may sit above the shallow natural depression, but only
        within a human-scale retained edge that is explicitly modeled. */
     expect(landmark.userData.features.outerBowlRetainingArc).toBe(true);
+    expect(landmark.userData.features.outerBowlBatteredRetainingArc).toBe(true);
+    expect(batteredFootVertices.length).toBeGreaterThan(20);
+    for (const vertex of batteredFootVertices) {
+      expect(vertex.clearance).toBeGreaterThanOrEqual(-0.65);
+      expect(vertex.clearance).toBeLessThanOrEqual(-0.035);
+    }
     for (const vertex of tierVertices) {
       expect(vertex.clearance).toBeGreaterThan(0.025);
       expect(vertex.clearance).toBeLessThan(1.6);
