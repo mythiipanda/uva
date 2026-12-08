@@ -312,15 +312,18 @@ export function gradeScottTerrainHeight(x: number, z: number, rawHeight: number,
  * Narrow measured-circulation grading for the New Cabell courtyard.
  *
  * Unlike a courtyard-wide landform cap, this operator is confined to the two
- * measured footway/connector corridors and the two measured stair corridors. The footway
+ * measured footway/connector corridors and the two measured stair corridors. Its
+ * lateral footprint is deliberately close to the measured two-metre walking
+ * construction; outside that narrow cut/fill corridor the planted or natural
+ * grade remains authoritative. The footway
  * is a cut-and-fill support surface because its visible paving is the terrain-
  * conforming collision surface. The stairs are cut-only clearance/support
  * corridors: their open industrial treads and stringers are structural, while
  * natural terrain is preserved wherever it already lies below the flight.
  */
 export const NEW_CABELL_WALKWAY_TERRAIN_GRADING = {
-  footwayHalfWidthMeters: 1.32,
-  footwayTransitionMeters: 3.15,
+  footwayHalfWidthMeters: 1.04,
+  footwayTransitionMeters: 1.8,
   stairHalfWidthMeters: 1.28,
   stairTransitionMeters: 0.9,
   stairOpenStructureGapMeters: 0.12,
