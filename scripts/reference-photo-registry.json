@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 1,
+  "purpose": "Publicly sourced real-UVA reference photographs used only as ignored local evaluation evidence. Binaries are never committed.",
+  "normalization": {
+    "aspectRatio": "16:10 center crop",
+    "analysisWidth": 320,
+    "analysisHeight": 200
+  },
+  "views": [
+    {
+      "id": "new-cabell-walkway",
+      "label": "New Cabell south walkway",
+      "capture": {
+        "x": -190,
+        "z": 355,
+        "targetX": -141.35,
+        "targetZ": 335.15
+      },
+      "compositionNote": "Walking-scale south approach toward New Cabell Hall; the reference is the closest public south-Lawn/Cabell walkway evidence currently registered and is not represented as a facade-perfect match.",
+      "reference": {
+        "title": "Lawn UVa out of Rotunda wing onto Cabell 2009",
+        "author": "Timothy Jarrett",
+        "license": "CC BY-SA 2.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0/",
+        "source": "Wikimedia Commons, originally Flickr",
+        "sourcePageUrl": "https://commons.wikimedia.org/wiki/File:Lawn_UVa_out_of_Rotunda_wing_onto_Cabell_2009.jpg",
+        "downloadUrl": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d0/Lawn_UVa_out_of_Rotunda_wing_onto_Cabell_2009.jpg/1280px-Lawn_UVa_out_of_Rotunda_wing_onto_Cabell_2009.jpg",
+        "publicSourceNote": "Publicly downloadable reference used transiently for critique evidence only; not vendored or embedded in the simulator.",
+        "downloadNote": "1280px Wikimedia-generated derivative download used to keep ignored evidence cache small; original remains linked at sourcePageUrl.",
+        "sha256": "8c6cb446316b192287b1f6458e4372845fe4a9bb991dd4c67d63706895f030ed"
+      }
+    },
+    {
+      "id": "central-lawn",
+      "label": "Central Lawn axis",
+      "capture": {
+        "x": -70,
+        "z": 130,
+        "targetX": -100,
+        "targetZ": 270
+      },
+      "compositionNote": "First-person Lawn-axis view southward across the central green toward the Cabell end.",
+      "reference": {
+        "title": "Lawn UVa looking south fall 2010",
+        "author": "Karen Blaha",
+        "license": "CC BY-SA 2.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0/",
+        "source": "Wikimedia Commons, originally Flickr",
+        "sourcePageUrl": "https://commons.wikimedia.org/wiki/File:Lawn_UVa_looking_south_fall_2010.jpg",
+        "downloadUrl": "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e3/Lawn_UVa_looking_south_fall_2010.jpg/1280px-Lawn_UVa_looking_south_fall_2010.jpg",
+        "publicSourceNote": "Publicly downloadable reference used transiently for critique evidence only; not vendored or embedded in the simulator.",
+        "downloadNote": "1280px Wikimedia-generated derivative download used to keep ignored evidence cache small; original remains linked at sourcePageUrl.",
+        "sha256": "744900b9a753d2d4137932b82b932f64ee465fc6eb1c61d7ac44d31b458a548b"
+      }
+    },
+    {
+      "id": "commerce-rouss-robertson",
+      "label": "Commerce / Rouss / Robertson collegiate court",
+      "capture": {
+        "x": -100,
+        "z": 270,
+        "targetX": -35,
+        "targetZ": 292
+      },
+      "compositionNote": "Walking-scale view across the Commerce school court toward Rouss and Robertson brick massing.",
+      "reference": {
+        "title": "Old Cabell Hall UVa between Rouss and Cocke 2010",
+        "author": "Karen Blaha",
+        "license": "CC BY-SA 2.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0/",
+        "source": "Wikimedia Commons, originally Flickr",
+        "sourcePageUrl": "https://commons.wikimedia.org/wiki/File:Old_Cabell_Hall_UVa_between_Rouss_and_Cocke_2010.jpg",
+        "downloadUrl": "https://upload.wikimedia.org/wikipedia/commons/thumb/f/fc/Old_Cabell_Hall_UVa_between_Rouss_and_Cocke_2010.jpg/1280px-Old_Cabell_Hall_UVa_between_Rouss_and_Cocke_2010.jpg",
+        "publicSourceNote": "Reference documents the same red-brick/neoclassical building ensemble around Rouss; it includes Old Cabell rather than being a perfect Robertson alignment. Publicly downloadable reference used transiently for critique evidence only; not vendored or embedded in the simulator.",
+        "downloadNote": "1280px Wikimedia-generated derivative download used to keep ignored evidence cache small; original remains linked at sourcePageUrl.",
+        "sha256": "ba1e597b419aa534eca4c0074bbad754636478defd3548b046837c5d7202580f"
+      }
+    },
+    {
+      "id": "engineering-way",
+      "label": "Engineering Way / Thornton Hall",
+      "capture": {
+        "x": -610,
+        "z": 290,
+        "targetX": -660,
+        "targetZ": 330
+      },
+      "compositionNote": "Walking-scale engineering precinct view along the Thornton-to-MAE corridor.",
+      "reference": {
+        "title": "Thornton Hall University of Virginia 2007",
+        "author": "Philip Larson",
+        "license": "CC BY-SA 2.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0/",
+        "source": "Wikimedia Commons, originally Flickr",
+        "sourcePageUrl": "https://commons.wikimedia.org/wiki/File:Thornton_Hall_University_of_Virginia_2007.jpg",
+        "downloadUrl": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/64/Thornton_Hall_University_of_Virginia_2007.jpg/1280px-Thornton_Hall_University_of_Virginia_2007.jpg",
+        "publicSourceNote": "Publicly downloadable reference used transiently for critique evidence only; not vendored or embedded in the simulator.",
+        "downloadNote": "1280px Wikimedia-generated derivative download used to keep ignored evidence cache small; original remains linked at sourcePageUrl.",
+        "sha256": "a8a4e1258573844f41e523cb17d18c017cc5c15bd646e3a4699446295c2eb0d0"
+      }
+    },
+    {
+      "id": "mccormick-residential",
+      "label": "McCormick Road residential houses",
+      "capture": {
+        "x": -680,
+        "z": 50,
+        "targetX": -730,
+        "targetZ": 40
+      },
+      "compositionNote": "Walking-scale residential street view through the old McCormick Road dormitory house fabric.",
+      "reference": {
+        "title": "Old Dorms",
+        "author": "Vtn5n",
+        "license": "Public domain",
+        "licenseUrl": "https://commons.wikimedia.org/wiki/File:Old_Dorms.JPG",
+        "source": "Wikimedia Commons, own work",
+        "sourcePageUrl": "https://commons.wikimedia.org/wiki/File:Old_Dorms.JPG",
+        "downloadUrl": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/be/Old_Dorms.JPG/1280px-Old_Dorms.JPG",
+        "publicSourceNote": "Public-domain reference used transiently for critique evidence only; not vendored or embedded in the simulator.",
+        "downloadNote": "1280px Wikimedia-generated derivative download used to keep ignored evidence cache small; original remains linked at sourcePageUrl.",
+        "sha256": "e2f91344c6923145c30b118bbe3d8a9cde183918a72de4502b6ebd7ea6e83f57"
+      }
+    }
+  ]
+}
