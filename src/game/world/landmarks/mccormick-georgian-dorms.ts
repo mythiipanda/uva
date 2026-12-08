@@ -47,6 +47,9 @@ interface EntrancePlacement {
   along: number;
   clampedMeters: number;
   groundY: number;
+  thresholdY: number;
+  stairRiseMeters: number;
+  treatment: "grade" | "raised" | "lower-level";
 }
 
 interface BuildingPlan {
@@ -144,6 +147,30 @@ function pushWallEdges(
   }
 }
 
+// Horizontal ledges are the difference between applique trim and construction that
+// reads at walking scale: the eave has a visible underside and the water table has
+// a bearing cap. Both remain merged in the same single solid sink/material path.
+function pushHorizontalStrip(
+  sink: GeometrySink,
+  edge: FacadeFrame,
+  along: number,
+  width: number,
+  outwardInner: number,
+  outwardOuter: number,
+  y: number,
+  hex: number,
+  upward: boolean,
+  tint = 1,
+): void {
+  const [ax, az] = facadePoint(edge, along - width / 2, outwardInner);
+  const [bx, bz] = facadePoint(edge, along + width / 2, outwardInner);
+  const [cx, cz] = facadePoint(edge, along + width / 2, outwardOuter);
+  const [dx, dz] = facadePoint(edge, along - width / 2, outwardOuter);
+  const [r, g, b] = colorRGB(hex);
+  const ny = upward ? 1 : -1;
+  pushQuad(sink, ax, y, az, bx, y, bz, cx, y, cz, dx, y, dz, 0, ny, 0, r * tint, g * tint, b * tint);
+}
+
 function pushTerrainFoundationAbsolute(
   sink: GeometrySink,
   ring: readonly Vec2[],
@@ -194,18 +221,36 @@ function placeEntrances(
     if (!best) continue;
     const margin = Math.min(1.35, Math.max(0.65, best.edge.length * 0.22));
     const along = clamp(best.along, -best.edge.length / 2 + margin, best.edge.length / 2 - margin);
+    const groundY = terrain?.sampleHeight(anchor.position[0], anchor.position[1]) ?? padBase;
+    const waterTableY = padBase + 0.91;
+    const riseToWaterTable = waterTableY - groundY;
+    // OSM preserves positions but not door levels. Resolve the conflict locally and
+    // conservatively: modest water-table rises become stair-served principal doors;
+    // deeply exposed low-side doors remain simple lower-level openings below the band;
+    // doors at or above the band stay at grade. This avoids the former impossible
+    // condition where the continuous water table cut through fanlights and trim.
+    const treatment = riseToWaterTable > 1.35 ? "lower-level" : riseToWaterTable > 0.18 ? "raised" : "grade";
+    const thresholdY = treatment === "raised" ? waterTableY + 0.08 : groundY + 0.08;
     placements.push({
       anchor,
       edge: best.edge,
       requestedAlong: best.along,
       along,
       clampedMeters: Math.abs(along - best.along),
-      groundY: terrain?.sampleHeight(anchor.position[0], anchor.position[1]) ?? padBase,
+      groundY,
+      thresholdY,
+      stairRiseMeters: treatment === "raised" ? Math.max(0, thresholdY - groundY) : 0,
+      treatment,
     });
   }
   return placements;
 }
 
+// The former sash used a solid white rectangle behind an outward-floating glass
+// quad. At close range that read as a flat applique rather than a punched opening.
+// This version keeps the restrained six-light low-poly language but separates the
+// recessed glass plane, three-piece casing, meeting rail, and a stone sill with a
+// real top bearing surface. It does not claim measured joinery or a cut wall core.
 function pushGeorgianSash(
   solid: Sink,
   glazing: Sink,
@@ -214,14 +259,61 @@ function pushGeorgianSash(
   centerY: number,
   width: number,
   height: number,
+  detailedSill = false,
 ): void {
-  pushPanel(solid, edge, along, centerY, width + 0.3, height + 0.28, 0.045, TRIM_WHITE, 0.97);
-  pushPanel(glazing, edge, along, centerY, width, height, 0.073, GLASS, 0.95);
-  pushPanel(solid, edge, along, centerY, 0.052, height, 0.093, TRIM_WHITE, 1);
-  for (const fraction of [-0.18, 0.18]) {
-    pushPanel(solid, edge, along, centerY + height * fraction, width, 0.046, 0.096, TRIM_WHITE, 1);
+  const glassOutward = 0.029;
+  const casingOutward = 0.052;
+  const sashOutward = 0.043;
+  pushPanel(glazing, edge, along, centerY, width, height, glassOutward, GLASS, 0.82);
+  for (const side of [-1, 1]) {
+    pushPanel(
+      solid,
+      edge,
+      along + side * (width / 2 + 0.065),
+      centerY,
+      0.13,
+      height,
+      casingOutward,
+      TRIM_WHITE,
+      0.97,
+    );
   }
-  pushPanel(solid, edge, along, centerY - height / 2 - 0.12, width + 0.36, 0.085, 0.086, STONE, 0.95);
+  pushPanel(solid, edge, along, centerY + height / 2 + 0.065, width + 0.26, 0.13, casingOutward, TRIM_WHITE, 0.98);
+  pushPanel(solid, edge, along, centerY, 0.045, height * 0.92, sashOutward, TRIM_WHITE, 0.96);
+  for (const fraction of [-0.18, 0.18]) {
+    pushPanel(solid, edge, along, centerY + height * fraction, width * 0.94, 0.048, sashOutward + 0.004, TRIM_WHITE, 0.96);
+  }
+  const sillTop = centerY - height / 2 - 0.02;
+  pushPanel(solid, edge, along, sillTop - 0.052, width + 0.34, 0.104, 0.075, STONE, 0.95);
+  if (detailedSill) {
+    pushHorizontalStrip(solid, edge, along, width + 0.32, 0.03, 0.076, sillTop + 0.004, STONE, true, 0.98);
+  }
+}
+
+// Small raised-basement lights are deliberately simpler than principal sash:
+// stone head/jamb/sill cues in the dark foundation brick, with no fabricated muntin
+// detail. Their vertical position is below the water table rather than bisected
+// by it, correcting the prior floating-band artifact on sloped terrain.
+function pushBasementWindow(
+  solid: Sink,
+  glazing: Sink,
+  edge: FacadeFrame,
+  along: number,
+  centerY: number,
+  width: number,
+  height: number,
+): void {
+  // The raised foundation brick is intentionally proud of the upper wall. Keep the
+  // glass just in front of that darker plinth and the stone frame farther out again;
+  // otherwise the opening is occluded by the plinth and only floating trim survives.
+  pushPanel(glazing, edge, along, centerY, width, height, 0.057, GLASS, 0.82);
+  // Side jambs are essential at this very short height: without them the distant
+  // head/sill pair reads as unrelated floating slits against the dark foundation.
+  for (const side of [-1, 1]) {
+    pushPanel(solid, edge, along + side * (width / 2 + 0.045), centerY, 0.09, height + 0.1, 0.069, STONE, 0.93);
+  }
+  pushPanel(solid, edge, along, centerY + height / 2 + 0.045, width + 0.2, 0.09, 0.068, STONE, 0.92);
+  pushPanel(solid, edge, along, centerY - height / 2 - 0.045, width + 0.24, 0.09, 0.074, STONE, 0.94);
 }
 
 function windowAlongs(edge: FacadeFrame, bayPitch: number): number[] {
@@ -238,7 +330,10 @@ function windowAlongs(edge: FacadeFrame, bayPitch: number): number[] {
 
 function addWindowRhythm(solid: Sink, glazing: Sink, plan: BuildingPlan): void {
   const architecture = plan.building.architecture;
-  const bayPitch = architecture?.bayPitch ?? 2.75;
+  // The metadata pitch is a bounded stylized starting point rather than a measured
+  // dimension. Relax it within that authored uncertainty so casing, muntins, and
+  // brick piers remain separately legible at walking scale instead of merging into noise.
+  const bayPitch = (architecture?.bayPitch ?? 2.75) * 1.22;
   const width = architecture?.windowWidth ?? 0.84;
   const height = architecture?.windowHeight ?? 1.46;
   const mainRows = plan.measuredWallHeight >= 13 ? 4 : 3;
@@ -247,16 +342,16 @@ function addWindowRhythm(solid: Sink, glazing: Sink, plan: BuildingPlan): void {
     const alongs = windowAlongs(edge, bayPitch);
     const entranceOnEdge = plan.entrances.filter((entrance) => entrance.edge.index === edge.index);
     for (const [bayIndex, along] of alongs.entries()) {
-      const nearEntrance = entranceOnEdge.some((entrance) => Math.abs(entrance.along - along) < 1.42);
+      const nearEntrance = entranceOnEdge.some((entrance) => Math.abs(entrance.along - along) < 1.74);
       if (edge.length > 7.2 && bayIndex % 2 === 0 && !nearEntrance) {
-        pushGeorgianSash(solid, glazing, edge, along, plan.pad.base + 1.0, Math.max(0.68, width * 0.82), 0.64);
+        pushBasementWindow(solid, glazing, edge, along, plan.pad.base + 0.43, Math.max(0.62, width * 0.76), 0.44);
         plan.basementWindows += 1;
       }
       for (let row = 0; row < mainRows; row += 1) {
         if (row === 0 && nearEntrance) continue;
         const centerY = plan.pad.base + 2.3 + row * 3.05;
         if (centerY + height / 2 > plan.pad.base + plan.measuredWallHeight - 0.72) continue;
-        pushGeorgianSash(solid, glazing, edge, along, centerY, width, height);
+        pushGeorgianSash(solid, glazing, edge, along, centerY, width, height, row === 0);
         plan.windows += 1;
       }
     }
@@ -265,12 +360,20 @@ function addWindowRhythm(solid: Sink, glazing: Sink, plan: BuildingPlan): void {
 
 function addContinuousTrim(solid: Sink, plan: BuildingPlan): void {
   const eaveY = plan.pad.base + plan.measuredWallHeight;
+  const waterTableY = plan.pad.base + 0.88;
   for (const edge of plan.edges) {
     if (edge.length < 1.25 || plan.sharedEdgeIndexes.has(edge.index)) continue;
-    pushPanel(solid, edge, 0, eaveY - 0.42, edge.length + 0.04, 0.42, 0.044, TRIM_WHITE, 0.97);
-    pushPanel(solid, edge, 0, eaveY - 0.09, edge.length + 0.06, 0.13, 0.056, COLUMN_WHITE, 0.98);
-    pushPanel(solid, edge, 0, plan.pad.base + 0.91, edge.length + 0.03, 0.17, 0.052, STONE, 0.94);
-    pushPanel(solid, edge, 0, plan.pad.base + 0.55, edge.length + 0.01, 0.5, 0.028, BRICK_SHADOW, 0.93);
+    // Eave: a shadowed brick necking, a downward-facing soffit, and a vertical
+    // fascia aligned with the authored 0.24 m roof overhang. The horizontal surface
+    // replaces the prior pair of flat white stripes without adding a material path.
+    pushPanel(solid, edge, 0, eaveY - 0.32, edge.length + 0.02, 0.2, 0.032, BRICK_SHADOW, 0.9);
+    pushHorizontalStrip(solid, edge, 0, edge.length + 0.04, 0.026, 0.205, eaveY - 0.055, TRIM_WHITE, false, 0.93);
+    pushPanel(solid, edge, 0, eaveY - 0.1, edge.length + 0.05, 0.21, 0.207, COLUMN_WHITE, 0.98);
+    // Water table: a slim vertical stone fascia plus a visible top cap. The dark
+    // raised-basement brick wall below is already real wall geometry, so no broad
+    // floating gray band is needed across entrances or basement lights.
+    pushPanel(solid, edge, 0, waterTableY, edge.length + 0.03, 0.12, 0.061, STONE, 0.94);
+    pushHorizontalStrip(solid, edge, 0, edge.length + 0.02, 0.024, 0.064, waterTableY + 0.064, STONE, true, 0.97);
   }
 }
 
@@ -400,35 +503,72 @@ function addEntranceEmphasis(solid: Sink, glazing: Sink, plan: BuildingPlan): vo
   for (const entrance of plan.entrances) {
     const edge = entrance.edge;
     const along = entrance.along;
-    const threshold = entrance.groundY + 0.1;
-    // Recess interior: dark planes essentially flush with the wall face read as the shadowed opening.
-    pushPanel(glazing, edge, along, threshold + 1.18, 1.16, 2.16, 0.027, DOOR_DARK, 0.9);
-    for (const jambOffset of [-0.68, 0.68]) {
-      pushPanel(solid, edge, along + jambOffset, threshold + 1.24, 0.18, 2.36, 0.025, BRICK_SHADOW, 0.86);
+    const threshold = entrance.thresholdY;
+
+    if (entrance.treatment === "lower-level") {
+      // Deeply exposed low-side OSM entrances are not promoted to piano-nobile
+      // porticos without level evidence. A compact stone-linteled opening stays
+      // below the water table and makes the raised foundation legible instead.
+      const doorBottom = threshold + 0.02;
+      pushPanel(glazing, edge, along, doorBottom + 0.96, 1.02, 1.92, 0.058, DOOR_DARK, 0.86);
+      for (const jambOffset of [-0.58, 0.58]) {
+        pushPanel(solid, edge, along + jambOffset, doorBottom + 1.0, 0.12, 2.0, 0.063, BRICK_SHADOW, 0.86);
+      }
+      pushPanel(solid, edge, along, doorBottom + 2.02, 1.34, 0.14, 0.071, STONE, 0.95);
+      pushHorizontalStrip(solid, edge, along, 1.28, 0.058, 0.09, doorBottom + 2.095, STONE, true, 0.97);
+      pushBoxFrame(solid, edge, along, 0.012, 1.76, 0.34, threshold - 0.13, threshold, STONE);
+      continue;
     }
-    pushPanel(solid, edge, along, threshold + 2.42, 1.5, 0.18, 0.025, BRICK_SHADOW, 0.86);
-    pushPanel(glazing, edge, along, threshold + 2.62, 1.04, 0.4, 0.029, GLASS, 0.9);
-    pushPanel(solid, edge, along, threshold + 1.18, 0.055, 2.16, 0.042, TRIM_WHITE, 1);
-    // Projecting surround: pilaster boxes and entablature with real perpendicular reveal faces.
-    for (const offset of [-0.88, 0.88]) {
-      pushBoxFrame(solid, edge, along + offset, 0.018, 0.34, 0.3, threshold + 0.02, threshold + 2.88, COLUMN_WHITE);
+
+    // Principal entries use the evidence-backed restrained Georgian surround, but
+    // with a shallower entablature than the prior oversized stacked canopy. Dark
+    // jamb planes sit behind the projecting white pilasters, giving readable depth
+    // without pretending that the merged wall shell has actual boolean openings.
+    const doorBottom = threshold + 0.02;
+    const doorHeight = 2.12;
+    pushPanel(glazing, edge, along, doorBottom + doorHeight / 2, 1.08, doorHeight, 0.058, DOOR_DARK, 0.88);
+    for (const jambOffset of [-0.61, 0.61]) {
+      pushPanel(solid, edge, along + jambOffset, doorBottom + 1.09, 0.13, 2.18, 0.063, BRICK_SHADOW, 0.86);
     }
-    pushBoxFrame(solid, edge, along, 0.018, 2.2, 0.3, threshold + 2.84, threshold + 3.04, COLUMN_WHITE);
-    pushBoxFrame(solid, edge, along, 0.02, 2.36, 0.64, threshold + 2.95, threshold + 3.16, COLUMN_WHITE);
-    pushBoxFrame(solid, edge, along, 0.0, 2.52, 0.74, threshold + 3.14, threshold + 3.28, TRIM_WHITE);
-    for (const step of [0, 1, 2]) {
-      const treadTop = threshold - step * 0.12;
-      pushBoxFrame(
-        solid,
-        edge,
-        along,
-        0.02 + step * 0.34,
-        2.16 + step * 0.22,
-        0.4,
-        treadTop - 0.16,
-        treadTop,
-        STONE,
-      );
+    pushPanel(solid, edge, along, doorBottom + 2.2, 1.34, 0.14, 0.063, BRICK_SHADOW, 0.86);
+    pushPanel(solid, edge, along, doorBottom + 1.06, 0.032, 1.98, 0.066, BRICK_SHADOW, 0.78);
+
+    // A modest transom is part of the existing qualitative entrance language; it
+    // is small enough not to collide with the water table because raised/grade
+    // placement is resolved before this full surround is selected.
+    pushPanel(glazing, edge, along, threshold + 2.38, 0.98, 0.32, 0.058, GLASS, 0.82);
+    pushPanel(solid, edge, along, threshold + 2.2, 1.1, 0.055, 0.067, TRIM_WHITE, 0.98);
+    pushPanel(solid, edge, along, threshold + 2.56, 1.1, 0.055, 0.067, TRIM_WHITE, 0.98);
+    pushPanel(solid, edge, along, threshold + 2.38, 0.042, 0.32, 0.065, TRIM_WHITE, 0.98);
+
+    for (const offset of [-0.82, 0.82]) {
+      pushBoxFrame(solid, edge, along + offset, 0.016, 0.27, 0.18, threshold, threshold + 2.78, COLUMN_WHITE, false);
+    }
+    pushBoxFrame(solid, edge, along, 0.016, 2.02, 0.2, threshold + 2.78, threshold + 2.96, COLUMN_WHITE);
+    pushBoxFrame(solid, edge, along, 0.018, 2.14, 0.25, threshold + 2.96, threshold + 3.05, TRIM_WHITE);
+
+    // The landing is always grounded. Where terrain falls modestly below the
+    // water table, individual treads descend outward instead of the door floating
+    // or the continuous foundation band slicing through the entry.
+    pushBoxFrame(solid, edge, along, 0.012, 1.9, 0.42, threshold - 0.14, threshold, STONE);
+    if (entrance.stairRiseMeters > 0.09) {
+      const intervalCount = Math.max(2, Math.ceil(entrance.stairRiseMeters / 0.17));
+      const stepBoxes = intervalCount - 1;
+      for (let step = 0; step < stepBoxes; step += 1) {
+        const fraction = (step + 1) / intervalCount;
+        const treadTop = threshold - entrance.stairRiseMeters * fraction;
+        pushBoxFrame(
+          solid,
+          edge,
+          along,
+          0.4 + step * 0.29,
+          2.02 + step * 0.08,
+          0.31,
+          treadTop - 0.18,
+          treadTop,
+          STONE,
+        );
+      }
     }
   }
 }
@@ -539,6 +679,8 @@ export function buildMcCormickGeorgianDormCohortLandmark(
 
   const exactRoofs = plans.every((plan) => plan.roofQuality === "exact");
   const measuredEvidence = plans.every((plan) => MEASURED_BUILDING_HEIGHT_BY_ID.get(plan.building.id)?.confidence === 100);
+  const raisedEntrances = plans.reduce((sum, plan) => sum + plan.entrances.filter((entrance) => entrance.treatment === "raised").length, 0);
+  const lowerLevelEntrances = plans.reduce((sum, plan) => sum + plan.entrances.filter((entrance) => entrance.treatment === "lower-level").length, 0);
   const terrainFit = Object.fromEntries(plans.map((plan) => [plan.building.id, {
     padBase: plan.pad.base,
     padMin: plan.pad.min,
@@ -554,6 +696,8 @@ export function buildMcCormickGeorgianDormCohortLandmark(
     basementWindows: plan.basementWindows,
     entranceCount: plan.entrances.length,
     entranceClampMeters: plan.entrances.map((entrance) => Number(entrance.clampedMeters.toFixed(3))),
+    entranceTreatments: plan.entrances.map((entrance) => entrance.treatment),
+    entranceStairRiseMeters: plan.entrances.map((entrance) => Number(entrance.stairRiseMeters.toFixed(3))),
   }]));
 
   finishLandmark(
@@ -576,6 +720,11 @@ export function buildMcCormickGeorgianDormCohortLandmark(
       raisedBasementWindows: counters.basementWindows,
       restrainedOsmEntranceEmphasis: counters.entrances,
       recessedEntranceMasonryDepth: true,
+      deepSetSashCasingAndSills: true,
+      eaveSoffitAndFasciaEdges: true,
+      stoneWaterTableCaps: true,
+      terrainAdaptiveEntranceThresholds: raisedEntrances,
+      lowerLevelEntranceOpenings: lowerLevelEntrances,
       gableRakeTrimBoards: true,
       pitchedSlateRoofscape: true,
       exactStraightSkeletonRoofs: exactRoofs,
@@ -595,11 +744,12 @@ export function buildMcCormickGeorgianDormCohortLandmark(
       provenance: {
         measured: "OSM way footprints, OSM entrance-node positions, brick/dormitory/gabled-roof tags, confidence-100 in-repo measured wall-height evidence, and measured terrain pads",
         derived: "per-building facade-edge orientation, shared Kent/Dabney party-wall suppression, roof skeletons, entrance edge assignment, floor-row count from measured wall height, terrain skirt depth, and cohort-scale street-edge continuity",
-        inferred: "repetitive multi-floor punched sash rhythm, raised-basement window cue, restrained recessed-entrance surround/canopy language with projecting pilaster/entablature depth, pale eave/gable rake trim and water-table lines, and simplified gable-end cues from the OSM gabled-roof tag and official qualitative exterior evidence",
-        authoredDesign: "low-poly sash muntins, entrance canopy/stoop geometry, trim projections, material color modulation, roof eave overhang, and the exact simplified spacing of bays within each measured facade segment",
+        inferred: "repetitive multi-floor punched sash rhythm, stone-framed raised-basement window cue below the water table, restrained recessed-entrance surround language with shallow projecting pilaster/entablature depth, pale eave/gable rake trim, eave soffit/fascia and stone water-table bearing surfaces, and simplified gable-end cues from the OSM gabled-roof tag and official qualitative exterior evidence",
+        authoredDesign: "low-poly sash casing and muntins, entrance transom/stoop geometry and terrain-adaptive threshold resolution, trim projections, material color modulation, roof eave overhang, and the exact simplified spacing of bays within each measured facade segment",
         uncertainty: [
           "official evidence supports the repetitive punched-window character qualitatively but does not measure exact bay pitch, window size, muntin count, or floor count; the prior manual facade metadata supplies only a bounded stylized pitch/size starting point",
           "entrance nodes are preserved as exact plan anchors, but several sit at footprint corners/vertices in OSM; entrance surrounds are centered on the nearest production facade edge with documented clamping rather than wrapped around corners",
+          "the preserved OSM entrance nodes do not carry level metadata; on sloped terrain the generator therefore records grade, raised, or lower-level treatments and stair rises as bounded local resolutions rather than claiming surveyed door elevations",
           "the measured evidence is used as a wall-height envelope; complex-footprint roof rise remains capped by the repository roof solver, so exact ridge/valley geometry and the measured q98 peak are not claimed as measured reconstruction",
           "the exact mixture of gabled and hipped roof returns is uncertain on these bent footprints; vertical end cues communicate the OSM gabled-roof evidence while the straight skeleton resolves valleys conservatively",
           "Hancock's OSM two-level tag conflicts with its measured tall roof envelope, so visible floor rows are inferred from the measured height rather than copied from the unreliable level tag",
