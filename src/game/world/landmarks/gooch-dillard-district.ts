@@ -1,9 +1,9 @@
 import type * as THREE from "three";
-import type { Vec2, WorldBuilding, WorldSnapshot } from "@/types/world";
-import { BRICK, BRICK_DARK, CONCRETE, GLASS, ROOF_DARK, STONE, TRIM_WHITE } from "../../materials/palette";
+import type { Vec2, WorldArea, WorldBuilding, WorldSnapshot } from "@/types/world";
+import { BRICK, BRICK_DARK, CONCRETE, GRASS_DARK, GRASS_DRY, ROOF_DARK, STONE, TRIM_WHITE } from "../../materials/palette";
 import type { WorldMaterials } from "../../render/materials";
-import { createSink, type GeometrySink } from "../../render/merge";
-import { ensureCCW, polygonCentroid } from "../geo";
+import { colorRGB, createSink, pushQuad, pushTri, type GeometrySink } from "../../render/merge";
+import { ensureCCW, majorAxis, polygonCentroid } from "../geo";
 import { pushExtrudedWalls, pushPolygonCap } from "../extrude";
 import { pushTerrainConformingFoundation } from "../foundation";
 import { resolveBuildingHeight } from "../massing";
@@ -168,8 +168,21 @@ const HOUSE_COUNT = 9;
 // invented detached-building setback. The wider physical reveal makes the
 // published nine-house subdivision legible at walking scale.
 const JOINT_GAP_METERS = 0.82;
-const WINDOW_GLASS = 0x5a7a85;
-const ENTRY_SHADOW = 0x3a2d2a;
+const WINDOW_GLASS = 0x304651;
+const WINDOW_RECESS = 0x282522;
+const WINDOW_FRAME = 0x2f3432;
+const ENTRY_SHADOW = 0x332a26;
+const PLANTING_SOIL = 0x625d43;
+const WORN_LAWN = GRASS_DRY;
+// Slightly warmer than the generic campus concrete: the courtyard overlay is
+// a pedestrian precinct wearing course, not another cool gray sidewalk strip.
+// Keep the edge tonal step narrow; overly dark joints read as dirt smears at
+// walking scale rather than bounded paving construction.
+const COURTYARD_PATH = 0xaaa08a;
+const COURTYARD_PATH_EDGE = 0x968d7b;
+const GROUND_PATH_LIFT = 0.118;
+const GROUND_PLANTING_LIFT = 0.086;
+const GROUND_LAWN_LIFT = 0.038;
 
 function appendSink(target: GeometrySink, source: GeometrySink, yOffset: number): void {
   for (let index = 0; index < source.positions.length; index += 3) {
@@ -221,11 +234,330 @@ function gradeRelativeToPad(edge: FacadeEdge, along: number, pad: TerrainPad, te
   return terrain.sampleHeight(x, z) - pad.base;
 }
 
+type Rgb = readonly [number, number, number];
+
+function scaledRgb(hex: number, tint: number): Rgb {
+  const [r, g, b] = colorRGB(hex);
+  return [r * tint, g * tint, b * tint];
+}
+
+function groundTint(x: number, z: number, seed: number): number {
+  const wave = Math.sin(x * 0.173 + z * 0.311 + seed * 1.719) * 43758.5453;
+  return 0.99 + (wave - Math.floor(wave)) * 0.015;
+}
+
+function pushTerrainTriangle(
+  sink: Sink,
+  terrain: TerrainSampler,
+  a: Vec2,
+  b: Vec2,
+  c: Vec2,
+  lift: number,
+  colorA: Rgb,
+  colorB: Rgb,
+  colorC: Rgb,
+): void {
+  const pa: [number, number, number] = [a[0], terrain.sampleHeight(a[0], a[1]) + lift, a[1]];
+  let pb: [number, number, number] = [b[0], terrain.sampleHeight(b[0], b[1]) + lift, b[1]];
+  let pc: [number, number, number] = [c[0], terrain.sampleHeight(c[0], c[1]) + lift, c[1]];
+  let rgbB = colorB;
+  let rgbC = colorC;
+  const abx = pb[0] - pa[0];
+  const aby = pb[1] - pa[1];
+  const abz = pb[2] - pa[2];
+  const acx = pc[0] - pa[0];
+  const acy = pc[1] - pa[1];
+  const acz = pc[2] - pa[2];
+  let nx = aby * acz - abz * acy;
+  let ny = abz * acx - abx * acz;
+  let nz = abx * acy - aby * acx;
+  if (ny < 0) {
+    const swapPoint = pb;
+    pb = pc;
+    pc = swapPoint;
+    const swapColor = rgbB;
+    rgbB = rgbC;
+    rgbC = swapColor;
+    nx = -nx;
+    ny = -ny;
+    nz = -nz;
+  }
+  const length = Math.hypot(nx, ny, nz) || 1;
+  nx /= length;
+  ny /= length;
+  nz /= length;
+  sink.positions.push(pa[0], pa[1], pa[2], pb[0], pb[1], pb[2], pc[0], pc[1], pc[2]);
+  sink.normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+  sink.colors.push(...colorA, ...rgbB, ...rgbC);
+  sink.triangleCount += 1;
+}
+
+function pushTerrainQuad(
+  sink: Sink,
+  terrain: TerrainSampler,
+  a: Vec2,
+  b: Vec2,
+  c: Vec2,
+  d: Vec2,
+  lift: number,
+  colors: readonly [Rgb, Rgb, Rgb, Rgb],
+): void {
+  pushTerrainTriangle(sink, terrain, a, b, c, lift, colors[0], colors[1], colors[2]);
+  pushTerrainTriangle(sink, terrain, a, c, d, lift, colors[0], colors[2], colors[3]);
+}
+
+interface RibbonSample {
+  x: number;
+  z: number;
+  tx: number;
+  tz: number;
+}
+
+function resampleRibbonPolyline(points: readonly Vec2[], step: number): RibbonSample[] {
+  if (points.length < 2) return [];
+  const tangents: Vec2[] = [];
+  const lengths: number[] = [];
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const a = points[index]!;
+    const b = points[index + 1]!;
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const length = Math.hypot(dx, dz);
+    lengths.push(length);
+    tangents.push(length > 1e-6 ? [dx / length, dz / length] : [1, 0]);
+  }
+  const tangentAtVertex = (vertex: number): Vec2 => {
+    let tx = 0;
+    let tz = 0;
+    let count = 0;
+    if (vertex > 0) {
+      tx += tangents[vertex - 1]![0];
+      tz += tangents[vertex - 1]![1];
+      count += 1;
+    }
+    if (vertex < tangents.length) {
+      tx += tangents[vertex]![0];
+      tz += tangents[vertex]![1];
+      count += 1;
+    }
+    const length = Math.hypot(tx, tz) || 1;
+    return [tx / length, tz / length];
+  };
+
+  const samples: RibbonSample[] = [];
+  for (let segment = 0; segment < points.length - 1; segment += 1) {
+    const a = points[segment]!;
+    const b = points[segment + 1]!;
+    const length = lengths[segment]!;
+    if (length < 1e-6) continue;
+    const divisions = Math.max(1, Math.ceil(length / step));
+    for (let division = 0; division <= divisions; division += 1) {
+      if (segment > 0 && division === 0) continue;
+      const t = division / divisions;
+      const x = a[0] + (b[0] - a[0]) * t;
+      const z = a[1] + (b[1] - a[1]) * t;
+      const atStartVertex = division === 0;
+      const atEndVertex = division === divisions;
+      const [tx, tz] = atStartVertex
+        ? tangentAtVertex(segment)
+        : atEndVertex
+          ? tangentAtVertex(segment + 1)
+          : tangents[segment]!;
+      samples.push({ x, z, tx, tz });
+    }
+  }
+  return samples;
+}
+
+/**
+ * Draped zero-thickness landscape overlay used only inside this landmark. The
+ * lift values sit above the generic measured path/ground finish by centimetres
+ * and every vertex is sampled from the authoritative terrain, so the overlay is
+ * a replacement wearing course/planting surface rather than a floating slab.
+ */
+function pushTerrainRibbon(
+  sink: Sink,
+  terrain: TerrainSampler,
+  points: readonly Vec2[],
+  width: number,
+  lift: number,
+  hex: number,
+  seed: number,
+  step = 3.0,
+  edgeHex?: number,
+): number {
+  const samples = resampleRibbonPolyline(points, step);
+  if (samples.length < 2) return 0;
+  const before = sink.triangleCount;
+  const half = width / 2;
+  const rails = samples.map((sample) => {
+    const nx = -sample.tz;
+    const nz = sample.tx;
+    const center: Vec2 = [sample.x, sample.z];
+    const left: Vec2 = [sample.x + nx * half, sample.z + nz * half];
+    const right: Vec2 = [sample.x - nx * half, sample.z - nz * half];
+    return { center, left, right };
+  });
+  for (let index = 0; index < rails.length - 1; index += 1) {
+    const a = rails[index]!;
+    const b = rails[index + 1]!;
+    if (edgeHex === undefined) {
+      const colors = [
+        scaledRgb(hex, groundTint(a.left[0], a.left[1], seed)),
+        scaledRgb(hex, groundTint(b.left[0], b.left[1], seed + 1)),
+        scaledRgb(hex, groundTint(b.right[0], b.right[1], seed + 2)),
+        scaledRgb(hex, groundTint(a.right[0], a.right[1], seed + 3)),
+      ] as const;
+      pushTerrainQuad(sink, terrain, a.left, b.left, b.right, a.right, lift, colors);
+    } else {
+      const leftColors = [
+        scaledRgb(edgeHex, groundTint(a.left[0], a.left[1], seed)),
+        scaledRgb(edgeHex, groundTint(b.left[0], b.left[1], seed + 1)),
+        scaledRgb(hex, groundTint(b.center[0], b.center[1], seed + 2)),
+        scaledRgb(hex, groundTint(a.center[0], a.center[1], seed + 3)),
+      ] as const;
+      const rightColors = [
+        scaledRgb(hex, groundTint(a.center[0], a.center[1], seed + 4)),
+        scaledRgb(hex, groundTint(b.center[0], b.center[1], seed + 5)),
+        scaledRgb(edgeHex, groundTint(b.right[0], b.right[1], seed + 6)),
+        scaledRgb(edgeHex, groundTint(a.right[0], a.right[1], seed + 7)),
+      ] as const;
+      pushTerrainQuad(sink, terrain, a.left, b.left, b.center, a.center, lift, leftColors);
+      pushTerrainQuad(sink, terrain, a.center, b.center, b.right, a.right, lift, rightColors);
+    }
+  }
+  return sink.triangleCount - before;
+}
+
+function pushTerrainNode(sink: Sink, terrain: TerrainSampler, x: number, z: number, radius: number, lift: number, hex: number, seed: number): number {
+  const before = sink.triangleCount;
+  const center: Vec2 = [x, z];
+  const segments = 8;
+  for (let index = 0; index < segments; index += 1) {
+    const a0 = (index / segments) * Math.PI * 2 + Math.PI / 8;
+    const a1 = ((index + 1) / segments) * Math.PI * 2 + Math.PI / 8;
+    const p0: Vec2 = [x + Math.cos(a0) * radius, z + Math.sin(a0) * radius];
+    const p1: Vec2 = [x + Math.cos(a1) * radius, z + Math.sin(a1) * radius];
+    pushTerrainTriangle(
+      sink,
+      terrain,
+      center,
+      p0,
+      p1,
+      lift,
+      scaledRgb(hex, groundTint(x, z, seed)),
+      scaledRgb(hex, groundTint(p0[0], p0[1], seed + index)),
+      scaledRgb(hex, groundTint(p1[0], p1[1], seed + index + 1)),
+    );
+  }
+  return sink.triangleCount - before;
+}
+
+function pushTerrainPatch(
+  sink: Sink,
+  terrain: TerrainSampler,
+  cx: number,
+  cz: number,
+  ux: number,
+  uz: number,
+  width: number,
+  depth: number,
+  lift: number,
+  hex: number,
+  seed: number,
+  cellsX = 2,
+  cellsZ = 2,
+): number {
+  const before = sink.triangleCount;
+  const axisLength = Math.hypot(ux, uz) || 1;
+  const xu = ux / axisLength;
+  const zu = uz / axisLength;
+  const xv = -zu;
+  const zv = xu;
+  const pointAt = (u: number, v: number): Vec2 => [cx + xu * u + xv * v, cz + zu * u + zv * v];
+  for (let ix = 0; ix < cellsX; ix += 1) {
+    for (let iz = 0; iz < cellsZ; iz += 1) {
+      const u0 = -width / 2 + (width / cellsX) * ix;
+      const u1 = -width / 2 + (width / cellsX) * (ix + 1);
+      const v0 = -depth / 2 + (depth / cellsZ) * iz;
+      const v1 = -depth / 2 + (depth / cellsZ) * (iz + 1);
+      const a = pointAt(u0, v0);
+      const b = pointAt(u1, v0);
+      const c = pointAt(u1, v1);
+      const d = pointAt(u0, v1);
+      const colors = [
+        scaledRgb(hex, groundTint(a[0], a[1], seed)),
+        scaledRgb(hex, groundTint(b[0], b[1], seed + 1)),
+        scaledRgb(hex, groundTint(c[0], c[1], seed + 2)),
+        scaledRgb(hex, groundTint(d[0], d[1], seed + 3)),
+      ] as const;
+      pushTerrainQuad(sink, terrain, a, b, c, d, lift, colors);
+    }
+  }
+  return sink.triangleCount - before;
+}
+
+/**
+ * A thin but genuinely three-dimensional projecting sill: horizontal top plus
+ * vertical front edge. Unlike a full box it costs only four triangles per
+ * window, which is what allows the repeated suite openings to keep real depth
+ * inside the district budget.
+ */
+function pushProjectingLedge(
+  solid: Sink,
+  edge: FacadeEdge,
+  along: number,
+  topY: number,
+  width: number,
+  thickness: number,
+  projection: number,
+  hex: number,
+): void {
+  const y1 = topY;
+  const y0 = y1 - thickness;
+  const half = width / 2;
+  const inner = 0.035;
+  const outer = projection;
+  const [ilx, ilz] = facadePoint(edge, along - half, inner);
+  const [irx, irz] = facadePoint(edge, along + half, inner);
+  const [olx, olz] = facadePoint(edge, along - half, outer);
+  const [orx, orz] = facadePoint(edge, along + half, outer);
+  const [r, g, b] = colorRGB(hex);
+  pushQuad(solid, ilx, y1, ilz, irx, y1, irz, orx, y1, orz, olx, y1, olz, 0, 1, 0, r * 0.96, g * 0.96, b * 0.96);
+  pushQuad(solid, olx, y0, olz, orx, y0, orz, orx, y1, orz, olx, y1, olz, edge.nx, 0, edge.nz, r * 0.78, g * 0.78, b * 0.78);
+}
+
+function pushProjectingSill(
+  solid: Sink,
+  edge: FacadeEdge,
+  along: number,
+  centerY: number,
+  width: number,
+): void {
+  if (centerY < 2.15) {
+    pushProjectingLedge(solid, edge, along, centerY, width, 0.115, 0.285, TRIM_WHITE);
+    return;
+  }
+  // From pedestrian eye height the horizontal top of upper-floor sills is
+  // invisible. Spend only two triangles on the bright vertical nose there;
+  // the 25cm projection still catches light and breaks the flat brick plane.
+  const y1 = centerY;
+  const y0 = y1 - 0.115;
+  const half = width / 2;
+  const outer = 0.285;
+  const [olx, olz] = facadePoint(edge, along - half, outer);
+  const [orx, orz] = facadePoint(edge, along + half, outer);
+  const [r, g, b] = colorRGB(TRIM_WHITE);
+  pushQuad(solid, olx, y0, olz, orx, y0, orz, orx, y1, orz, olx, y1, olz, edge.nx, 0, edge.nz, r * 0.82, g * 0.82, b * 0.82);
+}
+
 /**
  * Suite-window assembly derived from the official exterior photograph: paired
- * dark rectangular lights in a repetitive brick field, with restrained pale
- * concrete edging and a projecting sill. The backing panel is intentionally
- * narrow; it reads as a simple masonry surround rather than classical ornament.
+ * dark rectangular lights in a repetitive brick field, with a shadowed masonry
+ * reveal, dark paired sash frame, and a projecting sill. The broad dark reveal
+ * is intentionally part of the opening rather than a pale applique panel, so
+ * the rhythm reads as punched masonry at walking distance instead of small cyan
+ * rectangles pasted onto a red plane.
  */
 function pushSuiteWindow(
   solid: Sink,
@@ -236,10 +568,10 @@ function pushSuiteWindow(
   width: number,
   height: number,
 ): void {
-  pushPanel(solid, edge, along, centerY, width + 0.28, height + 0.24, 0.032, CONCRETE, 0.94);
-  pushPanel(glazing, edge, along, centerY, width, height, 0.074, WINDOW_GLASS, 1.08);
-  pushPanel(solid, edge, along, centerY, 0.082, height + 0.02, 0.094, BRICK_DARK, 0.66);
-  pushPanel(solid, edge, along, centerY - height / 2 - 0.105, width + 0.42, 0.13, 0.112, TRIM_WHITE, 0.94);
+  pushPanel(solid, edge, along, centerY, width + 0.3, height + 0.24, 0.018, WINDOW_RECESS, 0.72);
+  pushPanel(glazing, edge, along, centerY, width, height, 0.038, WINDOW_GLASS, 0.82);
+  pushPanel(solid, edge, along, centerY, 0.074, height + 0.02, 0.058, WINDOW_FRAME, 0.88);
+  pushProjectingSill(solid, edge, along, centerY - height / 2 - 0.055, width + 0.42);
 }
 
 function addWindowRhythm(
@@ -257,8 +589,13 @@ function addWindowRhythm(
   const floorPitch = 3.1;
   for (const edge of edges) {
     const longFacade = edge.length > 15;
-    const bayPitch = longFacade ? 4.25 : 3.55;
-    const margin = longFacade ? 1.65 : 0.82;
+    // The measured aggregate facades are long, but the published suite plan is
+    // not a dense hotel grid. A slightly wider bay pitch gives each pair of
+    // punched lights enough brick pier to read as residential suite scale; the
+    // reduced count also pays for the deeper reveal/sill construction within
+    // the same landmark triangle budget.
+    const bayPitch = longFacade ? 4.88 : 3.95;
+    const margin = longFacade ? 1.75 : 0.9;
     const bays = Math.floor((edge.length - margin * 2) / bayPitch);
     if (bays < 1) continue;
     const span = (bays - 1) * bayPitch;
@@ -279,8 +616,8 @@ function addWindowRhythm(
       for (let bay = 0; bay < bays; bay += 1) {
         const along = -span / 2 + bay * bayPitch;
         if (floor === 0 && entrance?.edge.index === edge.index && Math.abs(along - entrance.along) < 2.55) continue;
-        const width = longFacade ? 1.48 : 1.16;
-        const windowHeight = floor === 0 ? 1.3 : 1.46;
+        const width = longFacade ? 1.66 : 1.28;
+        const windowHeight = floor === 0 ? 1.36 : 1.56;
         pushSuiteWindow(solid, glazing, edge, along, centerY, width, windowHeight);
         lightSills += 1;
         windows += 1;
@@ -310,15 +647,17 @@ function decorateEntrance(
   const width = Math.min(4.25, Math.max(3.35, edge.length * 0.2));
   const height = 2.68;
 
-  // Recessed shadowed opening, paired glazed doors, pale flat surround and a
-  // projecting horizontal canopy. This follows the visible modernist entry
-  // language in the official exterior photograph without adding classical trim.
-  pushPanel(solid, edge, along, baseY + height / 2, width, height, 0.034, ENTRY_SHADOW, 0.82);
-  pushGlassGrid(solid, glazing, edge, along, baseY + 0.08, width * 0.62, height - 0.24, 2, 1, BRICK_DARK, WINDOW_GLASS, 0.072);
+  // Recessed shadowed opening, paired glazed doors, projecting masonry cheeks,
+  // a deep header and the horizontal canopy visible in the official exterior
+  // photograph. The cheeks/header are shallow solid returns rather than thin
+  // applique strips, making the entry legibly carved into the brick wall at
+  // oblique pedestrian angles without changing the measured outer massing.
+  pushPanel(solid, edge, along, baseY + height / 2, width, height, 0.014, ENTRY_SHADOW, 0.66);
+  pushGlassGrid(solid, glazing, edge, along, baseY + 0.08, width * 0.62, height - 0.24, 2, 1, WINDOW_FRAME, WINDOW_GLASS, 0.038);
   for (const side of [-1, 1]) {
-    pushPanel(solid, edge, along + side * (width / 2 + 0.12), baseY + height / 2, 0.28, height + 0.18, 0.105, CONCRETE, 0.98);
+    pushFacadeBox(solid, edge, along + side * (width / 2 + 0.16), 0.0, 0.34, 0.52, baseY - 0.06, baseY + height + 0.18, CONCRETE);
   }
-  pushPanel(solid, edge, along, baseY + height + 0.12, width + 0.54, 0.28, 0.108, CONCRETE, 0.98);
+  pushFacadeBox(solid, edge, along, 0.0, width + 0.68, 0.46, baseY + height - 0.1, baseY + height + 0.28, CONCRETE);
   pushFacadeBox(solid, edge, along, 0.08, width + 0.92, 1.22, baseY + height + 0.24, baseY + height + 0.52, TRIM_WHITE);
   pushFacadeBox(solid, edge, along, 0.02, width + 0.62, 0.34, baseY - 0.2, baseY + 0.04, STONE);
   pushOrientedSteps(solid, edge, along, width + 0.72, 1.42, 3, baseY - 0.03, 0.18, CONCRETE);
@@ -390,7 +729,11 @@ function addParapetAndRoof(
   let copingEdges = 0;
   for (const edge of edges) {
     const copingHex = spec.coping === "light" ? TRIM_WHITE : CONCRETE;
-    pushFacadeBox(solid, edge, 0, 0.018, Math.max(1, edge.length - 0.1), 0.28, height - 0.31, height - 0.015, copingHex);
+    // A narrow shadowed brick soldier band below the projecting coping gives
+    // the flat roof edge a parapet/cornice hierarchy instead of one thin light
+    // line floating over a uniform wall plane.
+    pushPanel(solid, edge, 0, height - 0.52, Math.max(1, edge.length - 0.16), 0.18, 0.048, BRICK_DARK, 0.72);
+    pushProjectingLedge(solid, edge, 0, height - 0.015, Math.max(1, edge.length - 0.1), 0.295, 0.31, copingHex);
     copingEdges += 1;
   }
 
@@ -404,23 +747,15 @@ function addParapetAndRoof(
   return { copingEdges, roofVolume: true };
 }
 
-function addHouseEndPilasters(solid: Sink, edges: readonly FacadeEdge[], height: number): number {
-  let count = 0;
-  for (const edge of edges) {
-    if (edge.length < 15) continue;
-    for (const side of [-1, 1]) {
-      pushPanel(solid, edge, side * (edge.length / 2 - 0.08), height / 2, 0.18, height - 0.9, 0.034, BRICK_DARK, 0.58);
-      pushFacadeBox(solid, edge, side * (edge.length / 2 - 0.42), 0.012, 0.52, 0.42, 0.3, height - 0.34, BRICK);
-      count += 1;
-    }
-  }
-  return count;
-}
-
 function addFoundationLedge(solid: Sink, edges: readonly FacadeEdge[]): void {
   for (const edge of edges) {
     if (edge.length < 5) continue;
-    pushFacadeBox(solid, edge, 0, -0.002, Math.max(1, edge.length - 0.18), 0.22, 0.34, 0.56, CONCRETE);
+    // A dark brick water-table wall plus a projecting stone-cap ledge makes
+    // the masonry-to-ground transition legible where the terrain-stepped
+    // plinth is exposed; the cap is deeper than the old symbolic line but uses
+    // the same box primitive count.
+    pushPanel(solid, edge, 0, 0.25, Math.max(1, edge.length - 0.18), 0.5, 0.018, BRICK_DARK, 0.76);
+    pushProjectingLedge(solid, edge, 0, 0.66, Math.max(1, edge.length - 0.18), 0.24, 0.34, STONE);
   }
 }
 
@@ -437,8 +772,169 @@ interface HouseBuildStats {
   courtyardAccessTerraces: number;
   terraceBrickFins: number;
   terraceRailingPosts: number;
+  entryAprons: number;
+  plantingBedSegments: number;
+  foundationHedges: number;
   maxLocalY: number;
   minLocalY: number;
+}
+
+interface CourtyardGroundscapeStats {
+  measuredPathOverlays: number;
+  pathOverlayTriangles: number;
+  pavedNodes: number;
+  wornLawnPatches: number;
+  seatEdges: number;
+}
+
+const COURTYARD_PATH_OVERLAYS = [
+  { id: "w735006548", width: 3.25, edged: true },
+  { id: "w735006550", width: 3.05, edged: true },
+  { id: "w925524208", width: 3.05, edged: true },
+  { id: "w449780440", width: 2.85, edged: true },
+  { id: "w735006552", width: 3.0, edged: true },
+  { id: "w449780444", width: 3.15, edged: true },
+  { id: "w449780445", width: 2.75, edged: true },
+  { id: "w735006555", width: 2.3, edged: false },
+  { id: "w449780443", width: 2.25, edged: false },
+  { id: "w449780446", width: 2.2, edged: false },
+  { id: "w449780447", width: 2.2, edged: false },
+  { id: "w765540079", width: 2.45, edged: false },
+] as const;
+
+const COURTYARD_PAVED_NODES = [
+  [-1230.1, 652.2, 3.1],
+  [-1261.7, 674.0, 3.0],
+  [-1244.1, 717.7, 3.4],
+  [-1186.6, 699.8, 2.8],
+  [-1217.0, 654.1, 2.7],
+] as const;
+
+const MEASURED_WORN_LAWN_AREA_IDS = [
+  "w449780449",
+  "w449780782",
+  "w449780784",
+  "w735006551",
+  "w735006553",
+  "w735006554",
+  "w735006556",
+  "w765540086",
+] as const;
+
+function addEntryApron(solid: Sink, entrance: { edge: FacadeEdge; along: number } | undefined, terrain: TerrainSampler | undefined): number {
+  if (!entrance || !terrain) return 0;
+  const { edge, along } = entrance;
+  const width = Math.min(4.9, Math.max(4.1, edge.length * 0.18));
+  const [cx, cz] = facadePoint(edge, clampAlong(edge, along, width, 0.65), 1.42);
+  pushTerrainPatch(solid, terrain, cx, cz, edge.tx, edge.tz, width, 2.35, GROUND_PATH_LIFT + 0.012, COURTYARD_PATH, 41 + edge.index, 2, 1);
+  return 1;
+}
+
+function addFoundationPlanting(
+  solid: Sink,
+  entrance: { edge: FacadeEdge; along: number } | undefined,
+  terrain: TerrainSampler | undefined,
+  seed: number,
+): { bedSegments: number; hedges: number } {
+  if (!entrance || !terrain || entrance.edge.length < 7) return { bedSegments: 0, hedges: 0 };
+  const { edge } = entrance;
+  const start = -edge.length / 2 + 0.72;
+  const end = edge.length / 2 - 0.72;
+  const clearStart = entrance.along - 3.15;
+  const clearEnd = entrance.along + 3.15;
+  const intervals: Array<[number, number]> = [];
+  if (clearStart - start > 2.1) intervals.push([start, clearStart]);
+  if (end - clearEnd > 2.1) intervals.push([clearEnd, end]);
+  if (intervals.length === 0 && end - start > 2.1) intervals.push([start, end]);
+
+  // Break the bed into short maintained runs with real gaps. One continuous
+  // dark ribbon becomes a wedge-like stripe in oblique terrain views; bounded
+  // mulched runs read as foundation planting instead of a pavement defect.
+  const bedRuns: Array<[number, number]> = [];
+  for (const [intervalStart, intervalEnd] of intervals) {
+    let cursor = intervalStart;
+    while (intervalEnd - cursor > 2.35) {
+      const runEnd = Math.min(cursor + 5.8, intervalEnd);
+      if (runEnd - cursor > 2.35) bedRuns.push([cursor, runEnd]);
+      cursor = runEnd + 1.15;
+    }
+  }
+
+  let bedSegments = 0;
+  let hedges = 0;
+  for (const [intervalStart, intervalEnd] of bedRuns) {
+    const a = facadePoint(edge, intervalStart, 0.64);
+    const b = facadePoint(edge, intervalEnd, 0.64);
+    pushTerrainRibbon(solid, terrain, [a, b], 0.82, GROUND_PLANTING_LIFT + edge.index * 0.0015, PLANTING_SOIL, seed + bedSegments * 7, 2.35);
+    bedSegments += 1;
+
+    if (hedges < 1 && intervalEnd - intervalStart > 3.4) {
+      const hedgeAlong = intervalStart + (intervalEnd - intervalStart) * 0.46;
+      const [hx, hz] = facadePoint(edge, hedgeAlong, 0.7);
+      const grade = terrain.sampleHeight(hx, hz);
+      const length = Math.min(1.9, Math.max(1.2, (intervalEnd - intervalStart) * 0.34));
+      // Low clipped hedge volumes are part of the maintained foundation bed,
+      // not free-standing landscape clutter. They are sunk 3cm into the sampled
+      // grade so sloped contact does not produce floating greenery.
+      pushOrientedBox(solid, hx, hz, edge.tx, edge.tz, length, 0.5, grade - 0.03, grade + 0.42, GRASS_DARK);
+      hedges += 1;
+    }
+  }
+  return { bedSegments, hedges };
+}
+
+function addCourtyardGroundscape(world: WorldSnapshot, solid: Sink, terrain: TerrainSampler): CourtyardGroundscapeStats {
+  let measuredPathOverlays = 0;
+  let pathOverlayTriangles = 0;
+  for (const [index, overlay] of COURTYARD_PATH_OVERLAYS.entries()) {
+    const line = world.lines.find((candidate) => candidate.id === overlay.id);
+    if (!line || line.points.length < 2) continue;
+    measuredPathOverlays += 1;
+    pathOverlayTriangles += pushTerrainRibbon(
+      solid,
+      terrain,
+      line.points,
+      overlay.width,
+      GROUND_PATH_LIFT + (index % 4) * 0.0015,
+      COURTYARD_PATH,
+      101 + index * 17,
+      2.4,
+      overlay.edged ? COURTYARD_PATH_EDGE : undefined,
+    );
+  }
+
+  let pavedNodes = 0;
+  for (const [index, [x, z, radius]] of COURTYARD_PAVED_NODES.entries()) {
+    pushTerrainNode(solid, terrain, x, z, radius, GROUND_PATH_LIFT + 0.011, COURTYARD_PATH, 211 + index * 11);
+    pavedNodes += 1;
+  }
+
+  let wornLawnPatches = 0;
+  for (const [areaIndex, areaId] of MEASURED_WORN_LAWN_AREA_IDS.entries()) {
+    const area: WorldArea | undefined = world.areas.find((candidate) => candidate.id === areaId && candidate.kind === "grass");
+    if (!area || area.outline.length < 3) continue;
+    const axis = majorAxis(area.outline);
+    if (axis.halfLength < 3 || axis.halfWidth < 1.6) continue;
+    const patchCount = axis.halfLength > 15 ? 2 : 1;
+    for (let patch = 0; patch < patchCount; patch += 1) {
+      const centered = patch - (patchCount - 1) / 2;
+      const offset = centered * Math.min(7.2, axis.halfLength * 0.46);
+      const cx = axis.center[0] + axis.dirX * offset;
+      const cz = axis.center[1] + axis.dirZ * offset;
+      const width = Math.min(13.5, Math.max(4.2, axis.halfLength * (patchCount === 1 ? 0.64 : 0.43)));
+      const depth = Math.min(7.2, Math.max(2.6, axis.halfWidth * 1.05));
+      pushTerrainPatch(solid, terrain, cx, cz, axis.dirX, axis.dirZ, width, depth, GROUND_LAWN_LIFT, WORN_LAWN, 307 + areaIndex * 19 + patch * 5, 2, 2);
+      wornLawnPatches += 1;
+    }
+  }
+
+  // Seat-edge prototypes were rejected for this corrective lane: rigid level
+  // prisms exposed dark triangular undersides on the steep courtyard terrain.
+  // Keep the count explicit at zero rather than leaving floating or partially
+  // buried furniture-like clutter in the proof views.
+  const seatEdges = 0;
+
+  return { measuredPathOverlays, pathOverlayTriangles, pavedNodes, wornLawnPatches, seatEdges };
 }
 
 function buildMass(
@@ -515,12 +1011,18 @@ function buildHouse(
   }
   addFoundationLedge(localSolid, edges);
   const rhythm = addWindowRhythm(localSolid, localGlazing, edges, height, entrance, pad, terrain);
-  const houseEndPilasters = addHouseEndPilasters(localSolid, edges, height);
+  // The real modernist courtyard elevations rely on repetitive openings,
+  // entry returns and parapet shadow rather than applied pseudo-pilasters.
+  // Omitting those thin symbolic strips frees substantial triangle budget for
+  // deeper punched-window and ground-contact construction.
+  const houseEndPilasters = 0;
   const entranceBuilt = decorateEntrance(localSolid, localGlazing, pad, entrance, terrain);
   const terrace = addCourtyardAccessTerrace(localSolid, pad, entrance, height);
 
   appendSink(solid, localSolid, pad.base);
   appendSink(glazing, localGlazing, pad.base);
+  const entryAprons = addEntryApron(solid, entrance, terrain);
+  const planting = addFoundationPlanting(solid, entrance, terrain, 503 + spec.key.length * 11);
 
   let connectorVolumes = 0;
   for (const key of spec.connectorKeys ?? []) {
@@ -543,6 +1045,9 @@ function buildHouse(
     courtyardAccessTerraces: terrace.terraces,
     terraceBrickFins: terrace.brickFins,
     terraceRailingPosts: terrace.railingPosts,
+    entryAprons,
+    plantingBedSegments: planting.bedSegments,
+    foundationHedges: planting.hedges,
     maxLocalY: pad.base + height,
     minLocalY: pad.base - pad.skirtDepth,
   };
@@ -571,6 +1076,9 @@ export function buildGoochDillardDistrictLandmark(
   for (const spec of GOOCH_DILLARD_HOUSE_SPECS) {
     stats.push(buildHouse(height, spec, solid, glazing, terrain));
   }
+  const groundscape = terrain
+    ? addCourtyardGroundscape(world, solid, terrain)
+    : { measuredPathOverlays: 0, pathOverlayTriangles: 0, pavedNodes: 0, wornLawnPatches: 0, seatEdges: 0 };
 
   const consumed = measuredBuildings.map((building) => building.id);
   const goochCount = GOOCH_DILLARD_HOUSE_SPECS.filter((spec) => spec.district === "gooch").length;
@@ -603,6 +1111,14 @@ export function buildGoochDillardDistrictLandmark(
       terraceRailingPosts: stats.reduce((sum, item) => sum + item.terraceRailingPosts, 0),
       articulatedEntries: stats.reduce((sum, item) => sum + item.entrances, 0),
       recessedEntryDepthAndCanopies: true,
+      pavedEntryAprons: stats.reduce((sum, item) => sum + item.entryAprons, 0),
+      foundationPlantingBedSegments: stats.reduce((sum, item) => sum + item.plantingBedSegments, 0),
+      clippedFoundationHedges: stats.reduce((sum, item) => sum + item.foundationHedges, 0),
+      measuredCourtyardPathOverlays: groundscape.measuredPathOverlays,
+      courtyardPathOverlayTriangles: groundscape.pathOverlayTriangles,
+      pavedCourtyardNodes: groundscape.pavedNodes,
+      wornOliveLawnPatches: groundscape.wornLawnPatches,
+      groundedCourtyardSeatEdges: groundscape.seatEdges,
       lightTrimCopingEdges: stats.reduce((sum, item) => sum + item.copingEdges, 0),
       roofscapeVolumesBelowMeasuredCap: stats.reduce((sum, item) => sum + item.roofVolumes, 0),
       connectorVolumesNotCountedAsHouses: stats.reduce((sum, item) => sum + item.connectorVolumes, 0),
@@ -613,7 +1129,7 @@ export function buildGoochDillardDistrictLandmark(
       houseSubdivisionEvidence: "derived/bounded inference: the two measured OSM ways aggregate attached houses; the nine-house split uses the published nine-building count, visible footprint joints, the official UVA Housing map read as four Gooch plus five Dillard volumes, and public aerial/exterior imagery",
       facadeEvidence: "derived/inferred: repetitive paired punched openings, red brick, pale flat coping/sills, projecting entry canopies, courtyard access balconies/rails, and brick fins come from the official UVA Housing exterior photograph; exact individual sash proportions are not measured",
       terrainEvidence: "measured: committed USGS 3DEP terrain lattice controls pads, foundations, stairs, and terrain contact; no terrain lattice is regraded by this landmark",
-      courtyardEvidence: "published Grounds Plan structure plus measured footprint spacing: building groups frame the interior courtyard and pedestrian-path network rather than forming one monolithic slab",
+      courtyardEvidence: "published Grounds Plan structure plus measured footprint spacing and measured OSM footway/grass areas: building groups frame the interior courtyard and pedestrian-path network rather than forming one monolithic slab; wider warm wearing courses, bounded planting beds, entry aprons, and worn lawn panels are inferred residential-scale landscape construction rather than surveyed amenities",
     },
     GOOCH_DILLARD_EVIDENCE,
     "measured-osm-footprints-and-published-count-with-bounded-inferred-house-subdivision",
