@@ -74,7 +74,10 @@ describe("Academical Village close-range fidelity model", () => {
     expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.domeSphericalCapRadiusMeters).toBeGreaterThan(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.habsDomeRadiusMeters);
     expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.domeSphericalCapRadiusMeters).toBeCloseTo(14.7848, 3);
     expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.habsDomeRadiusMeters).toBeCloseTo(38.5 * 0.3048, 4);
-    expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.stairRiserShadowHex).toBe(0x5f594f);
+    expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.stairRiserShadowHex).toBe(0x8f887d);
+    expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.lowerFanlightArchSegments).toBe(5);
+    expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.lowerFanlightMuntinCount).toBe(3);
+    expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.stairHandrailPostCountPerSide).toBe(6);
     expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.porticoCapitalOrder).toBe("Corinthian");
     expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.capitalLeafCueCount).toBe(6);
     expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.porticoSoffitRecessMeters).toBeGreaterThanOrEqual(0.1);
@@ -111,7 +114,7 @@ describe("Academical Village close-range fidelity model", () => {
     expect(meshCount(rotunda)).toBe(1);
     expect(meshCount(lawn)).toBe(1);
     expect(meshCount(pavilions)).toBe(1);
-    expect(triangleCount(rotunda)).toBe(10074);
+    expect(triangleCount(rotunda)).toBe(9710);
     // The colonnade redesign keeps one merged architectural mesh plus the
     // bounded herringbone floor mesh: 20,482 + 124 is exactly 20,606.
     expect(triangleCount(lawn)).toBe(20482);
@@ -150,7 +153,10 @@ describe("Academical Village close-range fidelity model", () => {
     expect(recessedRotundaGlass).toBeGreaterThanOrEqual(80);
     expect(soffitShadow).toBeGreaterThanOrEqual(2);
     expect(colonnadeGlazing).toBeGreaterThanOrEqual(340);
-    expect(rotundaStairRisers).toBeGreaterThanOrEqual(50);
+    // Fifteen collision-aligned risers contribute two single-sided triangles
+    // each; the lowest riser touches y=0 and is intentionally outside this
+    // positive-height color probe.
+    expect(rotundaStairRisers).toBeGreaterThanOrEqual(28);
     expect(rotundaLowerFanlightGlass).toBeGreaterThanOrEqual(40);
     expect(lawnShutters).toBeGreaterThanOrEqual(100);
     expect(pavilionShutters).toBeGreaterThanOrEqual(32);

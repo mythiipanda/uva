@@ -186,7 +186,7 @@ describe("Rotunda measured vertical proportions", () => {
 
     expect(stats.meshCount).toBe(1);
     expect(stats.vertexColored).toBe(true);
-    expect(stats.triangles).toBe(10074);
+    expect(stats.triangles).toBe(9710);
     expect(stats.triangles).toBeLessThanOrEqual(10250);
   });
 });
