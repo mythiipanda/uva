@@ -31,6 +31,7 @@ import {
 
 const DOOR_DARK = 0x1c2529;
 const BRICK_SHADOW = 0x60362e;
+const RECESS_SHADOW = 0x2b1c18;
 const ROOF_OVERHANG_METERS = 0.24;
 
 interface TerrainPadFallback {
@@ -170,6 +171,116 @@ function pushHorizontalStrip(
   pushQuad(sink, ax, y, az, bx, y, bz, cx, y, cz, dx, y, dz, 0, ny, 0, r * tint, g * tint, b * tint);
 }
 
+
+// A reveal is the masonry surface that makes a punched opening read as depth
+// rather than a decal. These quads span from the dark sash plane forward toward
+// the casing plane and are slightly splayed into the opening so they remain
+// visible at walking-scale frontal views. Their dimensions are authored/inferred
+// reconstruction limits, not measured joinery.
+function pushSideReveal(
+  sink: GeometrySink,
+  edge: FacadeFrame,
+  along: number,
+  side: -1 | 1,
+  y0: number,
+  y1: number,
+  inwardOutward: number,
+  outwardOutward: number,
+  hex: number,
+  tint = 1,
+  revealWidth = 0.08,
+): void {
+  const boundary = along; // caller passes the exact jamb boundary in along
+  // Splay the inner end slightly into the opening. At a frontal walking view this
+  // remains visible as a narrow shaded return instead of collapsing to a zero-width
+  // edge-on quad, while its outward end still meets the projecting casing plane.
+  const innerAlong = boundary - side * revealWidth;
+  const [ix, iz] = facadePoint(edge, innerAlong, inwardOutward);
+  const [ox, oz] = facadePoint(edge, boundary, outwardOutward);
+  const [r, g, b] = colorRGB(hex);
+  // The visible face points both outward and back toward the center of the
+  // opening. Including the facade-normal component is essential: a purely
+  // tangential normal makes the splayed quad back-face the walking view.
+  const nxRaw = edge.nx * 0.72 - side * edge.tx * 0.7;
+  const nzRaw = edge.nz * 0.72 - side * edge.tz * 0.7;
+  const nLength = Math.hypot(nxRaw, nzRaw) || 1;
+  const nx = nxRaw / nLength;
+  const nz = nzRaw / nLength;
+  pushQuad(sink, ix, y0, iz, ox, y0, oz, ox, y1, oz, ix, y1, iz, nx, 0, nz, r * tint, g * tint, b * tint);
+}
+
+function pushHeadReveal(
+  sink: GeometrySink,
+  edge: FacadeFrame,
+  along: number,
+  width: number,
+  y: number,
+  inwardOutward: number,
+  outwardOutward: number,
+  hex: number,
+  tint = 1,
+  verticalReveal = 0.08,
+): void {
+  // As with the side jambs, slope the inner edge down into the opening so the
+  // shadowed head return remains visible rather than edge-on at frontal views.
+  const innerY = y - verticalReveal;
+  const [lix, liz] = facadePoint(edge, along - width / 2, inwardOutward);
+  const [rix, riz] = facadePoint(edge, along + width / 2, inwardOutward);
+  const [rox, roz] = facadePoint(edge, along + width / 2, outwardOutward);
+  const [lox, loz] = facadePoint(edge, along - width / 2, outwardOutward);
+  const [r, g, b] = colorRGB(hex);
+  const nyRaw = -0.66;
+  const outwardComponent = 0.75;
+  const headNormalLength = Math.hypot(outwardComponent, nyRaw) || 1;
+  pushQuad(
+    sink,
+    lix, innerY, liz,
+    rix, innerY, riz,
+    rox, y, roz,
+    lox, y, loz,
+    (edge.nx * outwardComponent) / headNormalLength,
+    nyRaw / headNormalLength,
+    (edge.nz * outwardComponent) / headNormalLength,
+    r * tint, g * tint, b * tint,
+  );
+}
+
+// A sloping stone sill nose uses the same two triangles as the former flat sill
+// face, but its cross-section has both bearing depth and a small front projection.
+function pushSlopingSillNose(
+  sink: GeometrySink,
+  edge: FacadeFrame,
+  along: number,
+  width: number,
+  y: number,
+  inwardOutward: number,
+  outwardOutward: number,
+  hex: number,
+  tint = 1,
+): void {
+  const innerY = y + 0.012;
+  const outerY = y - 0.048;
+  const [lix, liz] = facadePoint(edge, along - width / 2, inwardOutward);
+  const [rix, riz] = facadePoint(edge, along + width / 2, inwardOutward);
+  const [rox, roz] = facadePoint(edge, along + width / 2, outwardOutward);
+  const [lox, loz] = facadePoint(edge, along - width / 2, outwardOutward);
+  const [r, g, b] = colorRGB(hex);
+  const outwardComponent = 0.58;
+  const upwardComponent = 0.82;
+  const normalLength = Math.hypot(outwardComponent, upwardComponent) || 1;
+  pushQuad(
+    sink,
+    lix, innerY, liz,
+    rix, innerY, riz,
+    rox, outerY, roz,
+    lox, outerY, loz,
+    (edge.nx * outwardComponent) / normalLength,
+    upwardComponent / normalLength,
+    (edge.nz * outwardComponent) / normalLength,
+    r * tint, g * tint, b * tint,
+  );
+}
+
 function pushTerrainFoundationAbsolute(
   sink: GeometrySink,
   ring: readonly Vec2[],
@@ -257,9 +368,11 @@ function placeEntrances(
 
 // The former sash used a solid white rectangle behind an outward-floating glass
 // quad. At close range that read as a flat applique rather than a punched opening.
-// This version keeps the restrained six-light low-poly language but separates the
-// recessed glass plane, three-piece casing, meeting rail, and a stone sill with a
-// real top bearing surface. It does not claim measured joinery or a cut wall core.
+// This replacement keeps the restrained low-poly sash language but reallocates
+// the former repetitive muntin/flat-sill triangles into shadowed brick side
+// returns, a forward casing plane, and a continuous stone sill bearing surface.
+// The roughly 0.1 m casing-to-glass separation is an inferred low-poly masonry
+// reveal depth; it does not claim measured joinery or a boolean-cut wall core.
 function pushGeorgianSash(
   solid: Sink,
   glazing: Sink,
@@ -268,41 +381,43 @@ function pushGeorgianSash(
   centerY: number,
   width: number,
   height: number,
-  detailedSill = false,
 ): void {
-  const glassOutward = 0.029;
-  const casingOutward = 0.052;
-  const sashOutward = 0.043;
-  pushPanel(glazing, edge, along, centerY, width, height, glassOutward, GLASS, 0.82);
-  for (const side of [-1, 1]) {
+  const glassOutward = 0.031;
+  const sashOutward = 0.046;
+  const casingOutward = 0.128;
+  const revealOutward = 0.128;
+  const y0 = centerY - height / 2;
+  const y1 = centerY + height / 2;
+  pushPanel(glazing, edge, along, centerY, width, height, glassOutward, GLASS, 0.68);
+  for (const side of [-1, 1] as const) {
+    const jambAlong = along + side * width / 2;
+    pushSideReveal(solid, edge, jambAlong, side, y0 - 0.015, y1 + 0.015, glassOutward - 0.003, revealOutward, RECESS_SHADOW, 0.86);
     pushPanel(
       solid,
       edge,
       along + side * (width / 2 + 0.065),
       centerY,
       0.13,
-      height,
+      height + 0.02,
       casingOutward,
       TRIM_WHITE,
       0.97,
     );
   }
   pushPanel(solid, edge, along, centerY + height / 2 + 0.065, width + 0.26, 0.13, casingOutward, TRIM_WHITE, 0.98);
-  pushPanel(solid, edge, along, centerY, 0.045, height * 0.92, sashOutward, TRIM_WHITE, 0.96);
-  for (const fraction of [-0.18, 0.18]) {
-    pushPanel(solid, edge, along, centerY + height * fraction, width * 0.94, 0.048, sashOutward + 0.004, TRIM_WHITE, 0.96);
-  }
+  pushPanel(solid, edge, along, centerY, 0.045, height * 0.92, sashOutward, TRIM_WHITE, 0.94);
+  pushPanel(solid, edge, along, centerY + height * 0.02, width * 0.94, 0.052, sashOutward + 0.002, TRIM_WHITE, 0.94);
   const sillTop = centerY - height / 2 - 0.02;
-  pushPanel(solid, edge, along, sillTop - 0.052, width + 0.34, 0.104, 0.075, STONE, 0.95);
-  if (detailedSill) {
-    pushHorizontalStrip(solid, edge, along, width + 0.32, 0.03, 0.076, sillTop + 0.004, STONE, true, 0.98);
-  }
+  pushSlopingSillNose(solid, edge, along, width + 0.34, sillTop + 0.004, glassOutward - 0.002, casingOutward + 0.048, STONE, 0.97);
+  pushHeadReveal(solid, edge, along, width, y1 + 0.01, glassOutward - 0.003, revealOutward, RECESS_SHADOW, 0.84, 0.075);
 }
 
-// Small raised-basement lights are deliberately simpler than principal sash:
-// stone head/jamb/sill cues in the dark foundation brick, with no fabricated muntin
-// detail. Their vertical position is below the water table rather than bisected
-// by it, correcting the prior floating-band artifact on sloped terrain.
+// Small raised-basement lights are deliberately simpler than principal sash.
+// Replacement-first cost control reduces the former four-piece applique frame to
+// one stone backing border plus a sloping sill nose; the dark glass inset still
+// separates the opening from the proud foundation brick without fabricated
+// muntin detail. Their vertical position is below the water table rather than
+// bisected by it, correcting the prior floating-band artifact on sloped terrain.
 function pushBasementWindow(
   solid: Sink,
   glazing: Sink,
@@ -313,16 +428,11 @@ function pushBasementWindow(
   height: number,
 ): void {
   // The raised foundation brick is intentionally proud of the upper wall. Keep the
-  // glass just in front of that darker plinth and the stone frame farther out again;
-  // otherwise the opening is occluded by the plinth and only floating trim survives.
-  pushPanel(glazing, edge, along, centerY, width, height, 0.057, GLASS, 0.82);
-  // Side jambs are essential at this very short height: without them the distant
-  // head/sill pair reads as unrelated floating slits against the dark foundation.
-  for (const side of [-1, 1]) {
-    pushPanel(solid, edge, along + side * (width / 2 + 0.045), centerY, 0.09, height + 0.1, 0.069, STONE, 0.93);
-  }
-  pushPanel(solid, edge, along, centerY + height / 2 + 0.045, width + 0.2, 0.09, 0.068, STONE, 0.92);
-  pushPanel(solid, edge, along, centerY - height / 2 - 0.045, width + 0.24, 0.09, 0.074, STONE, 0.94);
+  // stone border and glass just in front of that darker plinth; otherwise the
+  // opening is occluded by the plinth and only floating trim survives.
+  pushPanel(solid, edge, along, centerY, width + 0.18, height + 0.15, 0.057, STONE, 0.92);
+  pushPanel(glazing, edge, along, centerY, width, height, 0.069, GLASS, 0.76);
+  pushSlopingSillNose(solid, edge, along, width + 0.24, centerY - height / 2 - 0.02, 0.056, 0.105, STONE, 0.94);
 }
 
 function windowAlongs(edge: FacadeFrame, bayPitch: number): number[] {
@@ -342,7 +452,7 @@ function addWindowRhythm(solid: Sink, glazing: Sink, plan: BuildingPlan): void {
   // The metadata pitch is a bounded stylized starting point rather than a measured
   // dimension. Relax it within that authored uncertainty so casing, muntins, and
   // brick piers remain separately legible at walking scale instead of merging into noise.
-  const bayPitch = (architecture?.bayPitch ?? 2.75) * 1.22;
+  const bayPitch = (architecture?.bayPitch ?? 2.75) * 1.36;
   const width = architecture?.windowWidth ?? 0.84;
   const height = architecture?.windowHeight ?? 1.46;
   const mainRows = plan.measuredWallHeight >= 13 ? 4 : 3;
@@ -360,7 +470,7 @@ function addWindowRhythm(solid: Sink, glazing: Sink, plan: BuildingPlan): void {
         if (row === 0 && nearEntrance) continue;
         const centerY = plan.pad.base + 2.3 + row * 3.05;
         if (centerY + height / 2 > plan.pad.base + plan.measuredWallHeight - 0.72) continue;
-        pushGeorgianSash(solid, glazing, edge, along, centerY, width, height, row === 0);
+        pushGeorgianSash(solid, glazing, edge, along, centerY, width, height);
         plan.windows += 1;
       }
     }
@@ -372,10 +482,9 @@ function addContinuousTrim(solid: Sink, plan: BuildingPlan): void {
   const waterTableY = plan.pad.base + 0.88;
   for (const edge of plan.edges) {
     if (edge.length < 1.25 || plan.sharedEdgeIndexes.has(edge.index)) continue;
-    // Eave: a shadowed brick necking, a downward-facing soffit, and a vertical
-    // fascia aligned with the authored 0.24 m roof overhang. The horizontal surface
-    // replaces the prior pair of flat white stripes without adding a material path.
-    pushPanel(solid, edge, 0, eaveY - 0.32, edge.length + 0.02, 0.2, 0.032, BRICK_SHADOW, 0.9);
+    // Eave: a downward-facing soffit and a vertical fascia aligned with the
+    // authored 0.24 m roof overhang. The redundant flat brick necking stripe is
+    // omitted so those triangles can fund actual opening reveals instead.
     pushHorizontalStrip(solid, edge, 0, edge.length + 0.04, 0.026, 0.205, eaveY - 0.055, TRIM_WHITE, false, 0.93);
     pushPanel(solid, edge, 0, eaveY - 0.1, edge.length + 0.05, 0.21, 0.207, COLUMN_WHITE, 0.98);
     // Water table: a slim vertical stone fascia plus a visible top cap. The dark
@@ -519,42 +628,50 @@ function addEntranceEmphasis(solid: Sink, glazing: Sink, plan: BuildingPlan): vo
       // porticos without level evidence. A compact stone-linteled opening stays
       // below the water table and makes the raised foundation legible instead.
       const doorBottom = threshold + 0.02;
-      pushPanel(glazing, edge, along, doorBottom + 0.96, 1.02, 1.92, 0.058, DOOR_DARK, 0.86);
-      for (const jambOffset of [-0.58, 0.58]) {
-        pushPanel(solid, edge, along + jambOffset, doorBottom + 1.0, 0.12, 2.0, 0.063, BRICK_SHADOW, 0.86);
+      pushPanel(glazing, edge, along, doorBottom + 0.96, 1.02, 1.92, 0.038, DOOR_DARK, 0.78);
+      for (const side of [-1, 1] as const) {
+        pushSideReveal(solid, edge, along + side * 0.54, side, doorBottom, doorBottom + 1.98, 0.035, 0.105, RECESS_SHADOW, 0.84, 0.11);
       }
-      pushPanel(solid, edge, along, doorBottom + 2.02, 1.34, 0.14, 0.071, STONE, 0.95);
-      pushHorizontalStrip(solid, edge, along, 1.28, 0.058, 0.09, doorBottom + 2.095, STONE, true, 0.97);
+      pushHeadReveal(solid, edge, along, 1.08, doorBottom + 1.98, 0.035, 0.105, RECESS_SHADOW, 0.82, 0.1);
+      pushPanel(solid, edge, along, doorBottom + 2.02, 1.34, 0.14, 0.108, STONE, 0.95);
+      pushHorizontalStrip(solid, edge, along, 1.28, 0.058, 0.118, doorBottom + 2.095, STONE, true, 0.97);
       pushBoxFrame(solid, edge, along, 0.012, 1.76, 0.34, threshold - 0.13, threshold, STONE);
       continue;
     }
 
-    // Principal entries use the evidence-backed restrained Georgian surround, but
-    // with a shallower entablature than the prior oversized stacked canopy. Dark
-    // jamb planes sit behind the projecting white pilasters, giving readable depth
-    // without pretending that the merged wall shell has actual boolean openings.
+    // Principal entries use the evidence-backed restrained Georgian surround.
+    // Dark splayed jamb/head returns sit behind the projecting white pilasters,
+    // giving readable depth without pretending that the merged wall shell has
+    // actual boolean openings.
     const doorBottom = threshold + 0.02;
     const doorHeight = 2.12;
-    pushPanel(glazing, edge, along, doorBottom + doorHeight / 2, 1.08, doorHeight, 0.058, DOOR_DARK, 0.88);
-    for (const jambOffset of [-0.61, 0.61]) {
-      pushPanel(solid, edge, along + jambOffset, doorBottom + 1.09, 0.13, 2.18, 0.063, BRICK_SHADOW, 0.86);
+    pushPanel(glazing, edge, along, doorBottom + doorHeight / 2, 1.08, doorHeight, 0.038, DOOR_DARK, 0.78);
+    for (const side of [-1, 1] as const) {
+      pushSideReveal(solid, edge, along + side * 0.57, side, doorBottom, doorBottom + 2.18, 0.035, 0.158, RECESS_SHADOW, 0.84, 0.12);
     }
-    pushPanel(solid, edge, along, doorBottom + 2.2, 1.34, 0.14, 0.063, BRICK_SHADOW, 0.86);
-    pushPanel(solid, edge, along, doorBottom + 1.06, 0.032, 1.98, 0.066, BRICK_SHADOW, 0.78);
+    pushHeadReveal(solid, edge, along, 1.14, doorBottom + 2.18, 0.035, 0.158, RECESS_SHADOW, 0.82, 0.11);
+    pushPanel(solid, edge, along, doorBottom + 1.06, 0.032, 1.98, 0.045, BRICK_SHADOW, 0.68);
 
     // A modest transom is part of the existing qualitative entrance language; it
     // is small enough not to collide with the water table because raised/grade
     // placement is resolved before this full surround is selected.
-    pushPanel(glazing, edge, along, threshold + 2.38, 0.98, 0.32, 0.058, GLASS, 0.82);
-    pushPanel(solid, edge, along, threshold + 2.2, 1.1, 0.055, 0.067, TRIM_WHITE, 0.98);
-    pushPanel(solid, edge, along, threshold + 2.56, 1.1, 0.055, 0.067, TRIM_WHITE, 0.98);
-    pushPanel(solid, edge, along, threshold + 2.38, 0.042, 0.32, 0.065, TRIM_WHITE, 0.98);
+    pushPanel(glazing, edge, along, threshold + 2.38, 0.98, 0.32, 0.041, GLASS, 0.72);
+    pushPanel(solid, edge, along, threshold + 2.2, 1.1, 0.055, 0.052, TRIM_WHITE, 0.98);
+    pushPanel(solid, edge, along, threshold + 2.56, 1.1, 0.055, 0.052, TRIM_WHITE, 0.98);
+    pushPanel(solid, edge, along, threshold + 2.38, 0.042, 0.32, 0.05, TRIM_WHITE, 0.96);
 
     for (const offset of [-0.82, 0.82]) {
-      pushBoxFrame(solid, edge, along + offset, 0.016, 0.27, 0.18, threshold, threshold + 2.78, COLUMN_WHITE, false);
+      pushBoxFrame(solid, edge, along + offset, 0.016, 0.29, 0.25, threshold, threshold + 2.78, COLUMN_WHITE, false);
     }
-    pushBoxFrame(solid, edge, along, 0.016, 2.02, 0.2, threshold + 2.78, threshold + 2.96, COLUMN_WHITE);
-    pushBoxFrame(solid, edge, along, 0.018, 2.14, 0.25, threshold + 2.96, threshold + 3.05, TRIM_WHITE);
+    // Shadow gaps sit just inside the pilaster edges rather than on top of the
+    // white boxes. They are a low-poly shadow/separation cue for the projecting
+    // surround, not additional unsupported ornamental joinery.
+    for (const offset of [-0.655, 0.655]) {
+      pushPanel(solid, edge, along + offset, threshold + 1.39, 0.05, 2.72, 0.043, RECESS_SHADOW, 0.78);
+    }
+    pushPanel(solid, edge, along, threshold + 2.735, 1.78, 0.055, 0.043, RECESS_SHADOW, 0.76);
+    pushBoxFrame(solid, edge, along, 0.016, 2.02, 0.28, threshold + 2.78, threshold + 2.96, COLUMN_WHITE);
+    pushBoxFrame(solid, edge, along, 0.018, 2.14, 0.33, threshold + 2.96, threshold + 3.05, TRIM_WHITE);
 
     // The landing is always grounded. Where terrain falls modestly below the
     // water table, individual treads descend outward instead of the door floating
@@ -743,6 +860,11 @@ export function buildMcCormickGeorgianDormCohortLandmark(
       restrainedOsmEntranceEmphasis: counters.entrances,
       recessedEntranceMasonryDepth: true,
       deepSetSashCasingAndSills: true,
+      splayedMasonryRevealReturns: true,
+      slopingStoneSillNoses: true,
+      entranceSurroundShadowSeparation: true,
+      inferredSashRevealDepthMeters: 0.097,
+      inferredEntranceRevealDepthMeters: 0.12,
       eaveSoffitAndFasciaEdges: true,
       stoneWaterTableCaps: true,
       terrainAdaptiveEntranceThresholds: raisedEntrances,
@@ -769,7 +891,7 @@ export function buildMcCormickGeorgianDormCohortLandmark(
       provenance: {
         measured: "all ten OSM way footprints, all 21 OSM entrance-node positions, brick/dormitory/gabled-roof tags, confidence-100 in-repo measured wall-height evidence for Kent/Dabney/Hancock only, and measured terrain pads",
         derived: "packed OSM level/height wall envelopes for Lefevre/Bonnycastle/Echols/Emmet/Humphreys/Metcalf/Page, per-building facade-edge orientation, exact shared party-wall suppression for the four abutting house pairs, roof skeletons, entrance edge assignment without XY clamping, floor-row count from each wall height, terrain skirt depth, and cohort-scale paired-courtyard negative space",
-        inferred: "roof pitch/rise for the seven houses without measured height evidence, repetitive multi-floor punched sash rhythm, stone-framed raised-basement window cue below the water table, restrained recessed-entrance surround language with shallow projecting pilaster/entablature depth, pale eave/gable rake trim, eave soffit/fascia and stone water-table bearing surfaces, and simplified gable-end cues from the OSM gabled-roof tag and official qualitative exterior evidence",
+        inferred: "roof pitch/rise for the seven houses without measured height evidence, repetitive multi-floor punched sash rhythm, stone-framed raised-basement window cue below the water table, restrained recessed-entrance surround language with inferred roughly 0.1 m sash/entrance reveal separation, splayed masonry shadow returns, sloping stone sill noses, projecting pilaster/entablature depth and shadow separation, pale eave/gable rake trim, eave soffit/fascia and stone water-table bearing surfaces, and simplified gable-end cues from the OSM gabled-roof tag and official qualitative exterior evidence",
         authoredDesign: "low-poly sash casing and muntins, entrance transom/stoop geometry and terrain-adaptive threshold resolution, trim projections, material color modulation, roof eave overhang, and the exact simplified spacing of bays within each measured facade segment",
         uncertainty: [
           "official evidence supports the repetitive punched-window character qualitatively but does not measure exact bay pitch, window size, muntin count, or floor count; the prior manual facade metadata supplies only a bounded stylized pitch/size starting point",
