@@ -1,125 +1,190 @@
 {
   "schemaVersion": 1,
-  "purpose": "Publicly sourced real-UVA reference photographs used only as ignored local evaluation evidence. Binaries are never committed.",
+  "purpose": "Openly licensed real-UVA reference photographs used only as ignored local evaluation evidence. Binaries are never committed. Rights-restricted design evidence is linked for human design review only and is never downloaded, embedded, or scored by the critique harness.",
   "normalization": {
     "aspectRatio": "16:10 center crop",
     "analysisWidth": 320,
     "analysisHeight": 200
   },
-  "views": [
+  "excludedScoredReferences": [
     {
-      "id": "new-cabell-walkway",
-      "label": "New Cabell south walkway",
-      "capture": {
-        "x": -190,
-        "z": 355,
-        "targetX": -141.35,
-        "targetZ": 335.15
-      },
-      "compositionNote": "Walking-scale south approach toward New Cabell Hall; the reference is the closest public south-Lawn/Cabell walkway evidence currently registered and is not represented as a facade-perfect match.",
-      "reference": {
-        "title": "Lawn UVa out of Rotunda wing onto Cabell 2009",
-        "author": "Timothy Jarrett",
-        "license": "CC BY-SA 2.0",
-        "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0/",
-        "source": "Wikimedia Commons, originally Flickr",
-        "sourcePageUrl": "https://commons.wikimedia.org/wiki/File:Lawn_UVa_out_of_Rotunda_wing_onto_Cabell_2009.jpg",
-        "downloadUrl": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d0/Lawn_UVa_out_of_Rotunda_wing_onto_Cabell_2009.jpg/1280px-Lawn_UVa_out_of_Rotunda_wing_onto_Cabell_2009.jpg",
-        "publicSourceNote": "Publicly downloadable reference used transiently for critique evidence only; not vendored or embedded in the simulator.",
-        "downloadNote": "1280px Wikimedia-generated derivative download used to keep ignored evidence cache small; original remains linked at sourcePageUrl.",
-        "sha256": "8c6cb446316b192287b1f6458e4372845fe4a9bb991dd4c67d63706895f030ed"
-      }
+      "formerViewId": "new-cabell-walkway",
+      "title": "Lawn UVa out of Rotunda wing onto Cabell 2009",
+      "sourcePageUrl": "https://commons.wikimedia.org/wiki/File:Lawn_UVa_out_of_Rotunda_wing_onto_Cabell_2009.jpg",
+      "exclusion": "Removed from scored comparisons after phase-1 research established that the photograph is a Rotunda staircase/arch and broad south-Lawn context view, not the renovated New Cabell courtyard or curved accessible walkway.",
+      "disposition": "Do not use as a New Cabell courtyard critique reference. It may be rediscovered separately only as broad Rotunda/Lawn context with an explicitly nonmatching label."
+    }
+  ],
+  "designEvidence": [
+    {
+      "id": "new-cabell-goody-courtyard-overview",
+      "title": "New Cabell Hall Courtyard Overview",
+      "author": "Chris Payne / Peter Vanderwarker, photography for Goody Clancy",
+      "rightsRestricted": true,
+      "license": "All rights reserved; no open license or reuse permission stated",
+      "sourcePageUrl": "https://www.goodyclancy.com/project/new-cabell-hall/",
+      "evidenceUrl": "https://www.goodyclancy.com/wp-content/uploads/2023/06/UVA_New-Cabell-Hall_Courtyard-Overview-3_Goody-Clancy.jpg",
+      "evidenceRole": "design-intent-only",
+      "note": "Best located evidence for the renovated courtyard curved accessible route, terraces/stairs, planting, seat walls, cafe-edge space, brick walls, and glass stair bay. Linked only for human design review; never downloaded, embedded, or used as a scored reference."
     },
+    {
+      "id": "new-cabell-goody-cafe-terrace",
+      "title": "New Cabell Hall Outdoor Terrace / Cafe",
+      "author": "Chris Payne / Peter Vanderwarker, photography for Goody Clancy",
+      "rightsRestricted": true,
+      "license": "All rights reserved; no open license or reuse permission stated",
+      "sourcePageUrl": "https://www.goodyclancy.com/project/new-cabell-hall/",
+      "evidenceUrl": "https://www.goodyclancy.com/wp-content/uploads/2023/06/UVA_New-Cabell-Hall_Outdoor-Terrace-Cafe_Goody-Clancy.jpg",
+      "evidenceRole": "design-intent-only",
+      "note": "Documents cafe terrace seating, stone/seat-wall edges, planting, railings, and renovated material palette. Linked only for human design review; never downloaded, embedded, or used as a scored reference."
+    },
+    {
+      "id": "new-cabell-goody-terraced-stairs",
+      "title": "New Cabell Hall Terraced Stairs",
+      "author": "Chris Payne / Peter Vanderwarker, photography for Goody Clancy",
+      "rightsRestricted": true,
+      "license": "All rights reserved; no open license or reuse permission stated",
+      "sourcePageUrl": "https://www.goodyclancy.com/project/new-cabell-hall/",
+      "evidenceUrl": "https://www.goodyclancy.com/wp-content/uploads/2023/06/UVA_New-Cabell-Hall_Terraced-Stairs_Goody-Clancy.jpg",
+      "evidenceRole": "design-intent-only",
+      "note": "Documents courtyard terraces, steps, rails, walls, and planting. Linked only for human design review; never downloaded, embedded, or used as a scored reference."
+    },
+    {
+      "id": "new-cabell-goody-exterior-stairs",
+      "title": "New Cabell Hall Exterior Stairs",
+      "author": "Chris Payne / Peter Vanderwarker, photography for Goody Clancy",
+      "rightsRestricted": true,
+      "license": "All rights reserved; no open license or reuse permission stated",
+      "sourcePageUrl": "https://www.goodyclancy.com/project/new-cabell-hall/",
+      "evidenceUrl": "https://www.goodyclancy.com/wp-content/uploads/2023/06/UVA_New-Cabell-Hall_Exterior-Stairs_Goody-Clancy.jpg",
+      "evidenceRole": "design-intent-only",
+      "note": "Documents exterior stair geometry and material transitions. Linked only for human design review; never downloaded, embedded, or used as a scored reference."
+    }
+  ],
+  "views": [
     {
       "id": "central-lawn",
       "label": "Central Lawn axis",
+      "scored": true,
       "capture": {
         "x": -70,
         "z": 130,
         "targetX": -100,
         "targetZ": 270
       },
-      "compositionNote": "First-person Lawn-axis view southward across the central green toward the Cabell end.",
+      "compositionNote": "Eye-level first-person Lawn-axis view southward across the broad central green, with parallel colonnade rows and the tree-veiled Cabell-end closure. The reference is near-centered on the same spatial axis and validates walking-scale foreground lawn, colonnade rhythm, tree framing, and terminal massing rather than facade-perfect architectural detail.",
+      "captureCaveats": "Captured 2007-05-31 with leafed spring/summer canopy and flat overcast light; the far terminus is partly obscured by trees and some foreground lawn is inherently empty.",
       "reference": {
-        "title": "Lawn UVa looking south fall 2010",
-        "author": "Karen Blaha",
-        "license": "CC BY-SA 2.0",
-        "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0/",
+        "title": "The Lawn UVa 2007",
+        "author": "Josh Berglund (Flickr user tyrian123); Wikimedia uploader Ibn Battuta",
+        "license": "CC BY 2.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by/2.0/",
         "source": "Wikimedia Commons, originally Flickr",
-        "sourcePageUrl": "https://commons.wikimedia.org/wiki/File:Lawn_UVa_looking_south_fall_2010.jpg",
-        "downloadUrl": "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e3/Lawn_UVa_looking_south_fall_2010.jpg/1280px-Lawn_UVa_looking_south_fall_2010.jpg",
-        "publicSourceNote": "Publicly downloadable reference used transiently for critique evidence only; not vendored or embedded in the simulator.",
-        "downloadNote": "1280px Wikimedia-generated derivative download used to keep ignored evidence cache small; original remains linked at sourcePageUrl.",
-        "sha256": "744900b9a753d2d4137932b82b932f64ee465fc6eb1c61d7ac44d31b458a548b"
+        "sourcePageUrl": "https://commons.wikimedia.org/wiki/File:The_Lawn_UVa_2007.jpg",
+        "downloadUrl": "https://upload.wikimedia.org/wikipedia/commons/3/33/The_Lawn_UVa_2007.jpg",
+        "publicSourceNote": "Openly licensed reference used transiently for critique evidence only; not vendored or embedded in the simulator.",
+        "downloadNote": "Original Wikimedia Commons file; sha256 is computed from the exact bytes downloaded from downloadUrl.",
+        "sha256": "2d6f2dc36e940f18842f7e50ade6351f3120435ca242a0c82c64eeb8802d14ab"
       }
     },
     {
       "id": "commerce-rouss-robertson",
       "label": "Commerce / Rouss / Robertson collegiate court",
+      "scored": true,
       "capture": {
         "x": -100,
         "z": 270,
         "targetX": -35,
         "targetZ": 292
       },
-      "compositionNote": "Walking-scale view across the Commerce school court toward Rouss and Robertson brick massing.",
+      "compositionNote": "Walking-scale view across the Commerce/Rouss collegiate court toward red-brick massing, classical trim, foreground court paving/grass, and adjacent collegiate fabric. Unlike the retired reference, Old Cabell is not the dominant subject, so this validates the actual court ensemble rather than a skyline frame.",
+      "captureCaveats": "Captured 2010-03-08 in leafless early spring with strong foreground shadows and a low-resolution 475x313 source; planting and furnishings may have changed since capture.",
       "reference": {
-        "title": "Old Cabell Hall UVa between Rouss and Cocke 2010",
-        "author": "Karen Blaha",
-        "license": "CC BY-SA 2.0",
-        "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0/",
-        "source": "Wikimedia Commons, originally Flickr",
-        "sourcePageUrl": "https://commons.wikimedia.org/wiki/File:Old_Cabell_Hall_UVa_between_Rouss_and_Cocke_2010.jpg",
-        "downloadUrl": "https://upload.wikimedia.org/wikipedia/commons/thumb/f/fc/Old_Cabell_Hall_UVa_between_Rouss_and_Cocke_2010.jpg/1280px-Old_Cabell_Hall_UVa_between_Rouss_and_Cocke_2010.jpg",
-        "publicSourceNote": "Reference documents the same red-brick/neoclassical building ensemble around Rouss; it includes Old Cabell rather than being a perfect Robertson alignment. Publicly downloadable reference used transiently for critique evidence only; not vendored or embedded in the simulator.",
-        "downloadNote": "1280px Wikimedia-generated derivative download used to keep ignored evidence cache small; original remains linked at sourcePageUrl.",
-        "sha256": "ba1e597b419aa534eca4c0074bbad754636478defd3548b046837c5d7202580f"
+        "title": "RoussHall 03",
+        "author": "TorsteinFagroed",
+        "license": "CC BY-SA 3.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0/",
+        "source": "Wikimedia Commons, own work",
+        "sourcePageUrl": "https://commons.wikimedia.org/wiki/File:RoussHall_03.jpg",
+        "downloadUrl": "https://upload.wikimedia.org/wikipedia/commons/6/65/RoussHall_03.jpg",
+        "publicSourceNote": "Openly licensed reference used transiently for critique evidence only; not vendored or embedded in the simulator.",
+        "downloadNote": "Original Wikimedia Commons file; sha256 is computed from the exact bytes downloaded from downloadUrl.",
+        "sha256": "e66d6d30944a62408eabd479a5da34d22b57295cfbc1562600dab0ae50eb1945"
       }
     },
     {
       "id": "engineering-way",
-      "label": "Engineering Way / Thornton Hall",
+      "label": "Engineering Way / Thornton Hall courtyard edge",
+      "scored": true,
       "capture": {
         "x": -610,
         "z": 290,
         "targetX": -660,
         "targetZ": 330
       },
-      "compositionNote": "Walking-scale engineering precinct view along the Thornton-to-MAE corridor.",
+      "compositionNote": "Walking-scale Thornton courtyard/elevation evidence with repetitive red-brick bays, light trim, sloped green court, paths, and mature trees. It is clearer and less obstructed than the prior small Thornton image, but it remains a partial building/courtyard-edge comparison rather than proof of the full Thornton-Olsson-Wilsdorf corridor alignment.",
+      "captureCaveats": "Captured 2009-04-26 in leafing spring canopy and strong sun. The camera faces a building/courtyard edge rather than looking along Engineering Way, so the exact connected-corridor view remains unresolved.",
       "reference": {
-        "title": "Thornton Hall University of Virginia 2007",
-        "author": "Philip Larson",
-        "license": "CC BY-SA 2.0",
-        "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0/",
-        "source": "Wikimedia Commons, originally Flickr",
-        "sourcePageUrl": "https://commons.wikimedia.org/wiki/File:Thornton_Hall_University_of_Virginia_2007.jpg",
-        "downloadUrl": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/64/Thornton_Hall_University_of_Virginia_2007.jpg/1280px-Thornton_Hall_University_of_Virginia_2007.jpg",
-        "publicSourceNote": "Publicly downloadable reference used transiently for critique evidence only; not vendored or embedded in the simulator.",
-        "downloadNote": "1280px Wikimedia-generated derivative download used to keep ignored evidence cache small; original remains linked at sourcePageUrl.",
-        "sha256": "a8a4e1258573844f41e523cb17d18c017cc5c15bd646e3a4699446295c2eb0d0"
+        "title": "Thornton Hall",
+        "author": "Vtn5n",
+        "license": "Public domain (own-work release stated on Wikimedia Commons)",
+        "licenseUrl": "https://commons.wikimedia.org/wiki/File:Thornton_Hall.JPG",
+        "source": "Wikimedia Commons, own work",
+        "sourcePageUrl": "https://commons.wikimedia.org/wiki/File:Thornton_Hall.JPG",
+        "downloadUrl": "https://upload.wikimedia.org/wikipedia/commons/e/e9/Thornton_Hall.JPG",
+        "publicSourceNote": "Public-domain reference used transiently for critique evidence only; not vendored or embedded in the simulator.",
+        "downloadNote": "Original Wikimedia Commons file; sha256 is computed from the exact bytes downloaded from downloadUrl.",
+        "sha256": "e38a4edafa60f4e5e35930b7271d74fbc8f5042db9193d862d4de33fcab24a23"
+      }
+    },
+    {
+      "id": "wilsdorf-hall",
+      "label": "Wilsdorf Hall entrance and plaza",
+      "scored": true,
+      "capture": {
+        "x": -655,
+        "z": 261,
+        "targetX": -676.9,
+        "targetZ": 252
+      },
+      "compositionNote": "Accepted walking-scale building-level Engineering view toward Wilsdorf's entrance/plaza: modern red-brick and glass massing, light-colored vertical stair/entrance element, steps, young trees, path foreground, and clear sky. It supplements Thornton evidence for the Wilsdorf portion of the Thornton/Olsson/Wilsdorf priority.",
+      "captureCaveats": "Captured 2009-04-26; the trees are smaller than today and the view looks toward a building entrance rather than along the connecting corridor, so it must not be treated as exact Engineering Way corridor evidence.",
+      "reference": {
+        "title": "Wilsdorf Hall",
+        "author": "Vtn5n",
+        "license": "Public domain (own-work release stated on Wikimedia Commons)",
+        "licenseUrl": "https://commons.wikimedia.org/wiki/File:Wilsdorf_Hall.JPG",
+        "source": "Wikimedia Commons, own work",
+        "sourcePageUrl": "https://commons.wikimedia.org/wiki/File:Wilsdorf_Hall.JPG",
+        "downloadUrl": "https://upload.wikimedia.org/wikipedia/commons/4/47/Wilsdorf_Hall.JPG",
+        "publicSourceNote": "Public-domain reference used transiently for critique evidence only; not vendored or embedded in the simulator.",
+        "downloadNote": "Original Wikimedia Commons file; sha256 is computed from the exact bytes downloaded from downloadUrl.",
+        "sha256": "7b08605534918f5811facd6fb5958c84eb936833909b0496fd97f3ce94d318ae"
       }
     },
     {
       "id": "mccormick-residential",
       "label": "McCormick Road residential houses",
+      "scored": true,
       "capture": {
         "x": -680,
         "z": 50,
         "targetX": -730,
         "targetZ": 40
       },
-      "compositionNote": "Walking-scale residential street view through the old McCormick Road dormitory house fabric.",
+      "compositionNote": "Walking-scale residential street/quadrangle view through old McCormick Road dormitory fabric, validating red-brick Georgian Revival walls, repetitive light-trimmed windows, dark pitched roofs, lawns, trees, and residential walking-scale depth.",
+      "captureCaveats": "Captured 2009-04-26 in spring with sparse canopy. Wide-angle perspective and the exact house/viewpoint are not labeled, so it validates material and residential fabric more than a specific house-to-house axis.",
       "reference": {
         "title": "Old Dorms",
         "author": "Vtn5n",
-        "license": "Public domain",
+        "license": "Public domain (own-work release stated on Wikimedia Commons)",
         "licenseUrl": "https://commons.wikimedia.org/wiki/File:Old_Dorms.JPG",
         "source": "Wikimedia Commons, own work",
         "sourcePageUrl": "https://commons.wikimedia.org/wiki/File:Old_Dorms.JPG",
-        "downloadUrl": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/be/Old_Dorms.JPG/1280px-Old_Dorms.JPG",
+        "downloadUrl": "https://upload.wikimedia.org/wikipedia/commons/b/be/Old_Dorms.JPG",
         "publicSourceNote": "Public-domain reference used transiently for critique evidence only; not vendored or embedded in the simulator.",
-        "downloadNote": "1280px Wikimedia-generated derivative download used to keep ignored evidence cache small; original remains linked at sourcePageUrl.",
-        "sha256": "e2f91344c6923145c30b118bbe3d8a9cde183918a72de4502b6ebd7ea6e83f57"
+        "downloadNote": "Original Wikimedia Commons file; sha256 is computed from the exact bytes downloaded from downloadUrl.",
+        "sha256": "d669218510fbc3585ed750453cb335ae153b8a25e285847e79644ffc74f3a002"
       }
     }
   ]
