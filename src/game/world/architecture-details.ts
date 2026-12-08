@@ -16,6 +16,7 @@ export interface ArchitectureDetailOptions {
   frontEdgeIndex?: number;
   entranceAlongMeters?: number;
   holes?: readonly Vec2[][];
+  openingPlan?: FacadeOpeningPlan | null;
 }
 
 export interface ArchitectureDetailSummary {
@@ -1045,8 +1046,8 @@ function windowSpec(style: ArchitectureDetailStyle, facade?: ResolvedFacade, mcc
   const sparse = opening === "sparse" || opening === "blank" || facade.typology === "utilitarian" || facade.typology === "athletic";
   return {
     spacing: clamp(facade.bayPitch, 2.1, 6.4),
-    width: clamp(facade.windowWidth * (opening === "punched-large" ? 1.22 : 1), 0.55, opening === "curtain" || opening === "ribbon" ? 3.4 : 1.45),
-    height: clamp(facade.windowHeight, 0.72, opening === "curtain" ? 2.7 : 1.95),
+    width: clamp(facade.windowWidth, 0.55, opening === "curtain" || opening === "ribbon" ? 3.4 : 1.7),
+    height: clamp(facade.windowHeight, 0.72, opening === "curtain" ? 2.7 : 2.1),
     minEdge: sparse ? 5.0 : base.minEdge,
     edgeLimit: sparse ? Math.min(base.edgeLimit, 2) : mccormickDormitory && style === "residential" ? 4 : base.edgeLimit,
     maxPerEdge: sparse ? Math.min(base.maxPerEdge, 3) : mccormickDormitory && style === "residential" ? 7 : base.maxPerEdge,
@@ -1127,7 +1128,7 @@ function pushBaseAndFloorCourses(
   const courseHex = masonry ? MASONRY_SHADOW : facade?.trim === "metal" ? 0x4f575e : baseHex;
   const floors = floorCountFor(building, height, style, facade);
   const floorPitch = floorPitchFor(building, height, style, facade);
-  const firstCenter = 1.76 + (style === "classical" ? 0.16 : 0);
+  const firstCenter = 1.76;
   const tier = detailTier(facade);
   const rich = richDetail(tier);
   let baseCourses = 0;
@@ -2338,10 +2339,12 @@ function floorCountFor(building: WorldBuilding, height: number, style: Architect
 function floorPitchFor(building: WorldBuilding, height: number, style: ArchitectureDetailStyle, facade?: ResolvedFacade): number {
   const floors = floorCountFor(building, height, style, facade);
   const preferred = facade?.floorPitch ?? 3.3;
-  if (facade && usesEvidenceBackedGeometricOpenings(building)) return preferred;
+  // The facade metadata table is centimeter-exact. Geometric windows, floor
+  // courses, deep openings, and shader backing all register to that same pitch
+  // instead of maintaining a second derived rhythm that drifts by decimeters.
+  if (facade) return preferred;
   const derived = (height - 1.1) / floors;
-  const tolerance = facade?.typology === "parking" ? 0.85 : 0.55;
-  return clamp(derived, preferred - tolerance, preferred + tolerance);
+  return clamp(derived, preferred - 0.55, preferred + 0.55);
 }
 
 function centeredBayOrder(count: number): number[] {
@@ -2367,6 +2370,435 @@ function evenlyDistributedBayIndices(count: number, selected: number): number[] 
     if (!indices.includes(index)) indices.push(index);
   }
   return indices;
+}
+
+
+export type FacadeOpeningRepresentation = "applied-geometric" | "deep-geometric" | "shader-backing" | "omitted";
+export type FacadeOpeningCasingKind = "punched" | "entrance" | "storefront";
+
+export interface PlannedFacadeOpening {
+  key: string;
+  edgeIndex: number;
+  bay: number;
+  floor: number;
+  alongMeters: number;
+  centerYMeters: number;
+  widthMeters: number;
+  heightMeters: number;
+  ownershipWidthMeters: number;
+  ownershipHeightMeters: number;
+  representation: FacadeOpeningRepresentation;
+  glassSeed: number;
+  casingKind: FacadeOpeningCasingKind;
+}
+
+export interface FacadeOpeningPlanEdge {
+  edgeIndex: number;
+  edgeLength: number;
+  xPhase: number;
+  openings: PlannedFacadeOpening[];
+}
+
+export interface FacadeOpeningPlan {
+  contractVersion: "facade-opening-ownership-v1";
+  buildingId: string;
+  floorPitch: number;
+  bayPitch: number;
+  openingWidth: number;
+  openingHeight: number;
+  xPhaseByEdge: readonly number[];
+  edges: FacadeOpeningPlanEdge[];
+  selectiveDepth: SelectiveDepthPlan | null;
+}
+
+export interface FacadeOpeningPlanOptions {
+  frontEdgeIndex?: number;
+  entranceAlongMeters?: number;
+}
+
+function deterministicUnitInterval(key: string): number {
+  return mulberry32(hashString(key))();
+}
+
+function plannedOpeningRect(opening: PlannedFacadeOpening): { alongMeters: number; widthMeters: number; y0Meters: number; y1Meters: number } {
+  return {
+    alongMeters: opening.alongMeters,
+    widthMeters: opening.ownershipWidthMeters,
+    y0Meters: opening.centerYMeters - opening.ownershipHeightMeters / 2,
+    y1Meters: opening.centerYMeters + opening.ownershipHeightMeters / 2,
+  };
+}
+
+function shrinkOwnershipMarginsTowardApertures(openings: PlannedFacadeOpening[]): void {
+  for (let pass = 0; pass < 16; pass += 1) {
+    let changed = false;
+    for (let aIndex = 0; aIndex < openings.length; aIndex += 1) {
+      for (let bIndex = aIndex + 1; bIndex < openings.length; bIndex += 1) {
+        const a = openings[aIndex]!;
+        const b = openings[bIndex]!;
+        const overlapX = Math.min(
+          a.alongMeters + a.ownershipWidthMeters / 2,
+          b.alongMeters + b.ownershipWidthMeters / 2,
+        ) - Math.max(
+          a.alongMeters - a.ownershipWidthMeters / 2,
+          b.alongMeters - b.ownershipWidthMeters / 2,
+        );
+        const overlapY = Math.min(
+          a.centerYMeters + a.ownershipHeightMeters / 2,
+          b.centerYMeters + b.ownershipHeightMeters / 2,
+        ) - Math.max(
+          a.centerYMeters - a.ownershipHeightMeters / 2,
+          b.centerYMeters - b.ownershipHeightMeters / 2,
+        );
+        if (overlapX <= 1e-5 || overlapY <= 1e-5) continue;
+        const shrinkWidth = (opening: PlannedFacadeOpening, amount: number) => {
+          const excess = Math.max(0, opening.ownershipWidthMeters - opening.widthMeters);
+          const delta = Math.min(excess, amount);
+          if (delta > 1e-6) {
+            opening.ownershipWidthMeters = Number((opening.ownershipWidthMeters - delta).toFixed(6));
+            changed = true;
+          }
+        };
+        const shrinkHeight = (opening: PlannedFacadeOpening, amount: number) => {
+          const excess = Math.max(0, opening.ownershipHeightMeters - opening.heightMeters);
+          const delta = Math.min(excess, amount);
+          if (delta > 1e-6) {
+            opening.ownershipHeightMeters = Number((opening.ownershipHeightMeters - delta).toFixed(6));
+            changed = true;
+          }
+        };
+        // Prefer shrinking the horizontal casing margin because bay pitch is
+        // normally the tighter adjacency. Once margins reach zero the original
+        // apertures are known non-overlapping, so iteration terminates.
+        shrinkWidth(a, overlapX / 2 + 0.0002);
+        shrinkWidth(b, overlapX / 2 + 0.0002);
+        shrinkHeight(a, overlapY / 2 + 0.0002);
+        shrinkHeight(b, overlapY / 2 + 0.0002);
+      }
+    }
+    if (!changed) return;
+  }
+}
+
+export function facadeOpeningOwnershipRectanglesOverlap(openings: readonly PlannedFacadeOpening[]): boolean {
+  const rects = openings
+    .filter((opening) => opening.representation === "applied-geometric" || opening.representation === "deep-geometric")
+    .map((opening) => plannedOpeningRect(opening));
+  for (let a = 0; a < rects.length; a += 1) {
+    for (let b = a + 1; b < rects.length; b += 1) {
+      const first = rects[a]!;
+      const second = rects[b]!;
+      const overlapX = Math.min(
+        first.alongMeters + first.widthMeters / 2,
+        second.alongMeters + second.widthMeters / 2,
+      ) - Math.max(
+        first.alongMeters - first.widthMeters / 2,
+        second.alongMeters - second.widthMeters / 2,
+      );
+      const overlapY = Math.min(first.y1Meters, second.y1Meters) - Math.max(first.y0Meters, second.y0Meters);
+      if (overlapX > 1e-5 && overlapY > 1e-5) return true;
+    }
+  }
+  return false;
+}
+
+function refreshSelectiveDepthPlanMetrics(plan: SelectiveDepthPlan, height: number): void {
+  plan.openings.sort((a, b) => a.y0Meters - b.y0Meters || a.alongMeters - b.alongMeters || a.key.localeCompare(b.key));
+  const triangulation = computeSelectiveDepthWallTriangulation(plan.edgeLengthMeters, 0, height, plan.openings);
+  plan.wallTriangles = triangulation.triangleCount;
+  plan.wallTriangleDelta = triangulation.triangleCount - plan.baselineWallTriangles;
+  plan.openingSolidTriangles = plan.openings.reduce((sum, opening) => sum + opening.solidTriangles, 0);
+  plan.openingGlazingTriangles = plan.openings.reduce((sum, opening) => sum + opening.glassTriangles, 0);
+  plan.frameTriangles = plan.openings.reduce((sum, opening) => sum + opening.frameTriangles, 0);
+  plan.addedTriangles = plan.wallTriangleDelta + plan.openingSolidTriangles + plan.openingGlazingTriangles;
+}
+
+/**
+ * Builds the single deterministic punched-opening census for an exterior masonry
+ * building. The census first enumerates every valid bay/floor cell, then assigns
+ * exactly one representation to each cell. The applied budget and bounded deep
+ * exemplars select cells from that census; unselected valid cells remain
+ * shader-backing fenestration rather than becoming an independent second census.
+ */
+export function planFacadeOpenings(
+  building: WorldBuilding,
+  ring: readonly Vec2[],
+  height: number,
+  options: FacadeOpeningPlanOptions = {},
+): FacadeOpeningPlan | null {
+  if (building.kind === "landmark" || building.landmarkId) return null;
+  // The ownership census is evidence-backed architecture machinery. Fully
+  // fallback synthetic/no-architecture inputs keep the legacy detail path;
+  // shipped world buildings all carry an architecture record.
+  if (!building.architecture) return null;
+  if ((building.holes?.length ?? 0) > 0) return null;
+  const facade = resolveFacade(building);
+  if (facade.opening !== "punched" && facade.opening !== "punched-large") return null;
+  if (building.material !== "brick" && building.material !== "white" && building.material !== "concrete") return null;
+  const area = Math.abs(signedArea(ring));
+  const style = chooseStyle(building, area, facade);
+  if (style !== "classical" && style !== "residential") return null;
+  const edges = collectFacadeEdges(ring);
+  if (edges.length === 0) return null;
+
+  const mccormickDormitory = facade.typology === "georgian-revival" && isMccormickGeorgianDorm(building.id);
+  const spec = windowSpec(style, facade, mccormickDormitory);
+  const floors = floorCountFor(building, height, style, facade);
+  const floorPitch = floorPitchFor(building, height, style, facade);
+  const bayPitch = spec.spacing;
+  const openingWidth = spec.width;
+  const openingHeight = spec.height;
+  const ownershipWidth = Math.min(openingWidth + Math.max(0, Math.min(0.28, bayPitch - openingWidth - 0.04)), Math.max(openingWidth, bayPitch - 0.025));
+  const ownershipHeight = Math.min(openingHeight + Math.max(0, Math.min(0.28, floorPitch - openingHeight - 0.04)), Math.max(openingHeight, floorPitch - 0.025));
+  // The shader aperture phase has one shared first-center constant. Classical
+  // and residential punched censuses both register to it exactly; style-specific
+  // detail may project outward, but the logical aperture center cannot drift.
+  const firstCenterY = 1.76;
+
+  interface LogicalCell {
+    opening: PlannedFacadeOpening;
+    edge: FacadeEdge;
+    valid: boolean;
+  }
+  const cells: LogicalCell[] = [];
+  const cellsByEdge = new Map<number, LogicalCell[]>();
+  const layoutByEdge = new Map<number, { bays: number; first: number; bayOrder: number[]; xPhase: number }>();
+  const ranked = new Map<number, number>();
+  [...edges].sort((a, b) => b.length - a.length).forEach((edge, rank) => ranked.set(edge.index, rank));
+
+  for (const edge of edges) {
+    const edgeCells: LogicalCell[] = [];
+    cellsByEdge.set(edge.index, edgeCells);
+    if (edge.length < spec.minEdge) continue;
+    const endInset = Math.min(style === "classical" ? 1.25 : 0.9, edge.length * 0.17);
+    const usable = edge.length - endInset * 2;
+    if (usable < openingWidth + 0.35) continue;
+    const bays = clamp(Math.floor((usable - openingWidth) / bayPitch) + 1, 1, spec.maxPerEdge);
+    const first = -((bays - 1) * bayPitch) / 2;
+    layoutByEdge.set(edge.index, {
+      bays,
+      first,
+      bayOrder: centeredBayOrder(bays),
+      xPhase: bays % 2 === 0 ? bayPitch / 2 : 0,
+    });
+    for (let bay = 0; bay < bays; bay += 1) {
+      const along = first + bay * bayPitch;
+      for (let floor = 0; floor < floors; floor += 1) {
+        const centerY = firstCenterY + floor * floorPitch;
+        const valid = centerY - openingHeight / 2 >= 0.82 && centerY + openingHeight / 2 <= height - 0.76;
+        if (!valid) continue;
+        const key = `${building.id}:e${edge.index}:f${floor}:b${bay}`;
+        const opening: PlannedFacadeOpening = {
+          key,
+          edgeIndex: edge.index,
+          bay,
+          floor,
+          alongMeters: Number(along.toFixed(5)),
+          centerYMeters: Number(centerY.toFixed(5)),
+          widthMeters: openingWidth,
+          heightMeters: openingHeight,
+          ownershipWidthMeters: Number(ownershipWidth.toFixed(5)),
+          ownershipHeightMeters: Number(ownershipHeight.toFixed(5)),
+          representation: "shader-backing",
+          glassSeed: deterministicUnitInterval(`${key}:glass`),
+          casingKind: "punched",
+        };
+        const cell = { opening, edge, valid };
+        cells.push(cell);
+        edgeCells.push(cell);
+      }
+    }
+  }
+
+  const selectiveDepth = options.frontEdgeIndex === undefined
+    ? null
+    : planSelectiveDepthFacade(building, ring, height, options.frontEdgeIndex, options.entranceAlongMeters);
+
+  const overlapsRectangle = (cell: LogicalCell, along: number, width: number, y0: number, y1: number, padding: number) => {
+    const opening = cell.opening;
+    const centerY = (y0 + y1) / 2;
+    return Math.abs(opening.alongMeters - along) < (opening.widthMeters + width) / 2 + padding
+      && Math.abs(opening.centerYMeters - centerY) < (opening.heightMeters + y1 - y0) / 2 + padding;
+  };
+
+  // Entrances and storefront recesses have priority over the punched census.
+  // Drop any legacy punched exemplar that still intersects one of those
+  // higher-priority openings before it can upgrade a logical cell.
+  if (selectiveDepth) {
+    const priorityOpenings = selectiveDepth.openings.filter((opening) => opening.kind !== "punched");
+    selectiveDepth.openings = selectiveDepth.openings.filter((opening) => {
+      if (opening.kind === "punched") return true;
+      return true;
+    }).filter((opening) => {
+      if (opening.kind !== "punched") return true;
+      return !priorityOpenings.some((priority) => {
+        const overlapX = Math.abs(opening.alongMeters - priority.alongMeters) < (opening.widthMeters + priority.widthMeters) / 2 - 1e-5;
+        const overlapY = Math.abs(
+          (opening.y0Meters + opening.y1Meters) / 2 - (priority.y0Meters + priority.y1Meters) / 2,
+        ) < ((opening.y1Meters - opening.y0Meters) + (priority.y1Meters - priority.y0Meters)) / 2 - 1e-5;
+        return overlapX && overlapY;
+      });
+    });
+    for (const deep of selectiveDepth.openings) {
+      for (const cell of cellsByEdge.get(deep.edgeIndex) ?? []) {
+        if (overlapsRectangle(cell, deep.alongMeters, deep.widthMeters, deep.y0Meters, deep.y1Meters, deep.kind === "punched" ? 0.02 : 0.34)) {
+          cell.opening.representation = "omitted";
+        }
+      }
+    }
+  }
+
+  if (options.entranceAlongMeters !== undefined || style === "classical") {
+    const entranceAlong = options.entranceAlongMeters ?? 0;
+    const entranceWidth = entranceSpec(style, facade).width;
+    for (const cell of cellsByEdge.get(options.frontEdgeIndex ?? -1) ?? []) {
+      if (cell.opening.floor === 0 && Math.abs(cell.opening.alongMeters - entranceAlong) < entranceWidth / 2 + cell.opening.widthMeters / 2 + 0.46) {
+        cell.opening.representation = "omitted";
+      }
+    }
+  }
+
+  const primaryIndex = options.frontEdgeIndex ?? edges.reduce((best, edge) => (edge.length > (edges[best]?.length ?? -1) ? edge.index : best), 0);
+  const orderedEdges = edges
+    .filter((edge) => layoutByEdge.has(edge.index) && (ranked.get(edge.index) ?? 99) < spec.edgeLimit)
+    .sort((a, b) => {
+      const aPrimary = a.index === primaryIndex ? 0 : 1;
+      const bPrimary = b.index === primaryIndex ? 0 : 1;
+      if (aPrimary !== bPrimary) return aPrimary - bPrimary;
+      return b.length - a.length;
+    });
+
+  let remaining = windowBudget(style, area, facade, mccormickDormitory);
+  if (isCornerUrbanFabricRing(ring) && facade.typology === "small-house") {
+    remaining = Math.max(remaining, clamp(Math.round(area / 24), 4, 9));
+  }
+  // Applied geometry is the highest-cost representation. Keep the full budget
+  // only for explicit evidence; even manual rhythm uses a small shader-backing
+  // minority, and weaker evidence uses backing for most of its census instead
+  // of copying speculative casing geometry across every ordinary facade.
+  const appliedEvidenceScale = facade.confidence === "explicit"
+    ? 1
+    : facade.confidence === "manual"
+      ? 0.88
+    : facade.confidence === "inferred"
+      ? 0.1
+      : 0.02;
+  if (remaining > 0 && appliedEvidenceScale < 1) {
+    remaining = Math.max(1, Math.ceil(remaining * appliedEvidenceScale));
+  }
+  for (let edgePos = 0; edgePos < orderedEdges.length && remaining > 0; edgePos += 1) {
+    const edge = orderedEdges[edgePos]!;
+    const layout = layoutByEdge.get(edge.index)!;
+    const edgeShare = edgePos === 0
+      ? Math.max(1, Math.ceil(remaining * 0.55))
+      : Math.ceil(remaining / (orderedEdges.length - edgePos));
+    const distributedBays = mccormickDormitory
+      ? evenlyDistributedBayIndices(layout.bays, clamp(Math.ceil(edgeShare / floors), 1, layout.bays))
+      : [];
+    const bayOrder = mccormickDormitory
+      ? [...distributedBays, ...layout.bayOrder.filter((bay) => !distributedBays.includes(bay))]
+      : layout.bayOrder;
+    let placedOnEdge = 0;
+    for (const bay of bayOrder) {
+      for (let floor = 0; floor < floors && placedOnEdge < edgeShare && remaining > 0; floor += 1) {
+        const cell = (cellsByEdge.get(edge.index) ?? []).find((candidate) => candidate.opening.bay === bay && candidate.opening.floor === floor);
+        if (!cell || cell.opening.representation !== "shader-backing") continue;
+        if (spec.skipChance > 0 && deterministicUnitInterval(`${cell.opening.key}:skip`) < spec.skipChance) continue;
+        cell.opening.representation = "applied-geometric";
+        placedOnEdge += 1;
+        remaining -= 1;
+      }
+      if (placedOnEdge >= edgeShare || remaining <= 0) break;
+    }
+  }
+
+  if (selectiveDepth) {
+    for (const deep of selectiveDepth.openings.filter((opening) => opening.kind === "punched")) {
+      let best: LogicalCell | undefined;
+      let bestScore = Infinity;
+      const deepCenterY = (deep.y0Meters + deep.y1Meters) / 2;
+      for (const cell of cellsByEdge.get(deep.edgeIndex) ?? []) {
+        const score = Math.abs(cell.opening.alongMeters - deep.alongMeters) / Math.max(0.1, bayPitch)
+          + Math.abs(cell.opening.centerYMeters - deepCenterY) / Math.max(0.1, floorPitch);
+        if (score < bestScore) {
+          bestScore = score;
+          best = cell;
+        }
+      }
+      if (!best || best.opening.representation === "omitted") {
+        deep.widthMeters = 0;
+        deep.y1Meters = deep.y0Meters;
+        continue;
+      }
+      // Selective depth is a representation upgrade, not a parallel census:
+      // once the nearest logical cell is chosen, the metadata/geometry adopt
+      // that cell's exact center and aperture dimensions.
+      best.opening.representation = "deep-geometric";
+      deep.alongMeters = best.opening.alongMeters;
+      deep.widthMeters = best.opening.widthMeters;
+      deep.y0Meters = best.opening.centerYMeters - best.opening.heightMeters / 2;
+      deep.y1Meters = best.opening.centerYMeters + best.opening.heightMeters / 2;
+    }
+    selectiveDepth.openings = selectiveDepth.openings.filter((opening) => opening.widthMeters > 1e-5 && opening.y1Meters - opening.y0Meters > 1e-5);
+    try {
+      refreshSelectiveDepthPlanMetrics(selectiveDepth, height);
+    } catch {
+      // A legacy defensive overlap in a selective entrance/storefront row must
+      // not poison the ordinary punched census; deep geometry is simply not
+      // activated for that unsafe input.
+      for (const cell of cells) {
+        if (cell.opening.representation === "deep-geometric") cell.opening.representation = "shader-backing";
+      }
+    }
+  }
+
+  const edgePlans: FacadeOpeningPlanEdge[] = [];
+  const xPhaseByEdge: number[] = Array.from({ length: ring.length }, () => 0);
+  for (const edge of edges) {
+    const layout = layoutByEdge.get(edge.index);
+    if (layout) xPhaseByEdge[edge.index] = layout.xPhase;
+    const edgeOpenings = (cellsByEdge.get(edge.index) ?? []).map((cell) => cell.opening);
+    if (selectiveDepth && selectiveDepth.edgeIndex === edge.index) {
+      for (const deep of selectiveDepth.openings) {
+        const alreadyRepresented = deep.kind === "punched" && edgeOpenings.some((opening) =>
+          opening.representation === "deep-geometric"
+          && Math.abs(opening.alongMeters - deep.alongMeters) < 0.001
+          && Math.abs(opening.centerYMeters - (deep.y0Meters + deep.y1Meters) / 2) < 0.001
+        );
+        if (alreadyRepresented) continue;
+        edgeOpenings.push({
+          key: deep.key,
+          edgeIndex: edge.index,
+          bay: -1,
+          floor: deep.y0Meters < 1 ? 0 : -1,
+          alongMeters: deep.alongMeters,
+          centerYMeters: (deep.y0Meters + deep.y1Meters) / 2,
+          widthMeters: deep.widthMeters,
+          heightMeters: deep.y1Meters - deep.y0Meters,
+          ownershipWidthMeters: deep.widthMeters + 0.07,
+          ownershipHeightMeters: deep.y1Meters - deep.y0Meters + 0.07,
+          representation: "deep-geometric",
+          glassSeed: deterministicUnitInterval(`${deep.key}:glass`),
+          casingKind: deep.kind === "entrance" ? "entrance" : deep.kind === "storefront" ? "storefront" : "punched",
+        });
+      }
+    }
+    shrinkOwnershipMarginsTowardApertures(edgeOpenings);
+    edgeOpenings.sort((a, b) => a.edgeIndex - b.edgeIndex || a.floor - b.floor || a.bay - b.bay || a.alongMeters - b.alongMeters || a.key.localeCompare(b.key));
+    edgePlans.push({ edgeIndex: edge.index, edgeLength: edge.length, xPhase: layout?.xPhase ?? 0, openings: edgeOpenings });
+  }
+
+  return {
+    contractVersion: "facade-opening-ownership-v1",
+    buildingId: building.id,
+    floorPitch,
+    bayPitch,
+    openingWidth,
+    openingHeight,
+    xPhaseByEdge,
+    edges: edgePlans,
+    selectiveDepth,
+  };
 }
 
 
@@ -2439,12 +2871,43 @@ function pushWindows(
   secondaryEntrance?: { edgeIndex: number; along: number; width: number } | null,
   selectiveDepthPlan?: SelectiveDepthPlan | null,
   exactEntrances?: readonly MccormickEntrancePlacement[],
+  openingPlan?: FacadeOpeningPlan | null,
 ): number {
   const mccormickDormitory = facade?.typology === "georgian-revival" && isMccormickGeorgianDorm(building.id);
   const spec = windowSpec(style, facade, mccormickDormitory);
   const floors = floorCountFor(building, height, style, facade);
   const floorPitch = floorPitchFor(building, height, style, facade);
   const tier = detailTier(facade);
+  if (openingPlan) {
+    let plannedCount = 0;
+    const edgeByIndex = new Map(edges.map((edge) => [edge.index, edge]));
+    for (const edgePlan of openingPlan.edges) {
+      const edge = edgeByIndex.get(edgePlan.edgeIndex);
+      if (!edge) continue;
+      for (const opening of edgePlan.openings) {
+        if (opening.representation !== "applied-geometric") continue;
+        const openingRng = mulberry32(hashString(`${opening.key}:applied-detail`));
+        const detailed = opening.floor === 0 || (richDetail(tier) && style === "classical" && opening.floor === 1 && primary?.index === edge.index);
+        pushWindow(
+          solid,
+          glazing,
+          edge,
+          opening.alongMeters,
+          opening.centerYMeters,
+          opening.widthMeters,
+          opening.heightMeters,
+          style,
+          openingRng,
+          detailed,
+          facade,
+          building,
+          usesPunchedBayRhythm(facade, style),
+        );
+        plannedCount += 1;
+      }
+    }
+    return plannedCount;
+  }
   const ranked = new Map<number, number>();
   [...edges].sort((a, b) => b.length - a.length).forEach((edge, rank) => ranked.set(edge.index, rank));
   const layouts = new Map<number, { bays: number; first: number; bayOrder: number[] }>();
@@ -2877,9 +3340,18 @@ export function pushBuildingArchitecture(
   const primary = preferred ?? longest;
   summary.frontEdgeIndex = primary?.index ?? null;
 
-  const selectiveDepthPlan = options.frontEdgeIndex === undefined
+  const openingPlan = options.openingPlan !== undefined
+    ? options.openingPlan
+    : planFacadeOpenings(building, ring, height, {
+      ...(options.frontEdgeIndex === undefined ? {} : { frontEdgeIndex: options.frontEdgeIndex }),
+      ...(options.entranceAlongMeters === undefined ? {} : { entranceAlongMeters: options.entranceAlongMeters }),
+    });
+  // Storefront and other deliberately out-of-scope opening systems retain the
+  // legacy bounded selective-depth path. Punched masonry uses the selective
+  // plan already reconciled into the shared opening census.
+  const selectiveDepthPlan = openingPlan?.selectiveDepth ?? (options.frontEdgeIndex === undefined
     ? null
-    : planSelectiveDepthFacade(building, ring, height, options.frontEdgeIndex, options.entranceAlongMeters);
+    : planSelectiveDepthFacade(building, ring, height, options.frontEdgeIndex, options.entranceAlongMeters));
   if (selectiveDepthPlan) summary.selectiveDepth = selectiveDepthPlan;
   const selectiveEdgeIndex = selectiveDepthPlan?.edgeIndex;
 
@@ -3012,6 +3484,7 @@ export function pushBuildingArchitecture(
       secondaryEntrance,
       selectiveDepthPlan,
       mccormickEntrances,
+      openingPlan,
     );
   if (!isParking && options.holes && options.holes.length > 0) {
     const courtyard = pushCourtyardArchitecture(solid, glazing, building, options.holes, height, style, options.skipRoofline ?? false, rng, detailFacade);

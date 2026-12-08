@@ -317,54 +317,89 @@ export interface FacadeShaderOpeningGrid {
 }
 
 export const FACADE_SHADER_OPENING_GRIDS: readonly FacadeShaderOpeningGrid[] = Object.freeze([
-  { floorPitch: 3.35, bayPitch: 2.75, windowWidth: 0.92, windowHeight: 1.68 },
-  { floorPitch: 3.45, bayPitch: 2.9, windowWidth: 0.98, windowHeight: 1.72 },
-  { floorPitch: 2.9, bayPitch: 2.45, windowWidth: 0.78, windowHeight: 1.34 },
-  { floorPitch: 3.1, bayPitch: 2.75, windowWidth: 0.84, windowHeight: 1.46 },
-  { floorPitch: 3.45, bayPitch: 3.8, windowWidth: 2.25, windowHeight: 1.42 },
-  { floorPitch: 3.7, bayPitch: 3.35, windowWidth: 2.45, windowHeight: 2.35 },
-  { floorPitch: 3.0, bayPitch: 2.65, windowWidth: 0.82, windowHeight: 1.36 },
-  { floorPitch: 2.9, bayPitch: 2.8, windowWidth: 0.78, windowHeight: 1.28 },
-  { floorPitch: 3.2, bayPitch: 3.35, windowWidth: 0.95, windowHeight: 1.55 },
-  { floorPitch: 3.15, bayPitch: 4.8, windowWidth: 3.3, windowHeight: 1.72 },
-  { floorPitch: 4.2, bayPitch: 5.2, windowWidth: 0.9, windowHeight: 1.1 },
-  { floorPitch: 3.65, bayPitch: 3.5, windowWidth: 2.35, windowHeight: 1.45 },
-  { floorPitch: 3.1, bayPitch: 4.2, windowWidth: 0.72, windowHeight: 0.92 },
-  { floorPitch: 3.1, bayPitch: 3.2, windowWidth: 0.82, windowHeight: 1.18 },
-  { floorPitch: 3.0, bayPitch: 2.8, windowWidth: 0.78, windowHeight: 1.28 },
-  { floorPitch: 2.8, bayPitch: 4.2, windowWidth: 0.72, windowHeight: 0.92 },
-  { floorPitch: 3.4, bayPitch: 2.9, windowWidth: 0.98, windowHeight: 1.72 },
-  { floorPitch: 3.4, bayPitch: 2.75, windowWidth: 0.84, windowHeight: 1.46 },
-  { floorPitch: 3.7, bayPitch: 3.5, windowWidth: 2.35, windowHeight: 1.45 },
-  { floorPitch: 3.4, bayPitch: 3.8, windowWidth: 2.25, windowHeight: 1.42 },
-  { floorPitch: 3.2, bayPitch: 4.8, windowWidth: 3.3, windowHeight: 1.72 },
-  { floorPitch: 3.15, bayPitch: 3.1, windowWidth: 0.82, windowHeight: 1.36 },
-  { floorPitch: 3.1, bayPitch: 3.55, windowWidth: 0.82, windowHeight: 1.36 },
-  { floorPitch: 3.4, bayPitch: 3.2, windowWidth: 0.82, windowHeight: 1.18 },
-  { floorPitch: 3.1, bayPitch: 5.8, windowWidth: 0.82, windowHeight: 1.18 },
+  { floorPitch: 2.5, bayPitch: 2.9, windowWidth: 0.98, windowHeight: 1.72 },
+  { floorPitch: 2.5, bayPitch: 4.2, windowWidth: 0.72, windowHeight: 0.92 },
   { floorPitch: 2.8, bayPitch: 2.9, windowWidth: 0.98, windowHeight: 1.72 },
-  { floorPitch: 3.0, bayPitch: 2.9, windowWidth: 0.98, windowHeight: 1.72 },
-  { floorPitch: 3.35, bayPitch: 3.05, windowWidth: 0.84, windowHeight: 1.46 },
-  { floorPitch: 3.35, bayPitch: 3.1, windowWidth: 0.84, windowHeight: 1.46 },
-  { floorPitch: 3.65, bayPitch: 3.4, windowWidth: 0.98, windowHeight: 1.72 },
+  { floorPitch: 2.8, bayPitch: 4.2, windowWidth: 0.72, windowHeight: 0.92 },
+  { floorPitch: 2.9, bayPitch: 2.45, windowWidth: 0.78, windowHeight: 1.34 },
+  { floorPitch: 2.9, bayPitch: 2.8, windowWidth: 0.78, windowHeight: 1.28 },
+  { floorPitch: 2.9, bayPitch: 2.9, windowWidth: 0.98, windowHeight: 1.72 },
+  { floorPitch: 3, bayPitch: 2.65, windowWidth: 0.82, windowHeight: 1.36 },
+  { floorPitch: 3, bayPitch: 2.8, windowWidth: 0.78, windowHeight: 1.28 },
+  { floorPitch: 3, bayPitch: 2.9, windowWidth: 0.98, windowHeight: 1.72 },
+  { floorPitch: 3.1, bayPitch: 2.75, windowWidth: 0.84, windowHeight: 1.46 },
+  { floorPitch: 3.1, bayPitch: 3.2, windowWidth: 0.82, windowHeight: 1.18 },
+  { floorPitch: 3.1, bayPitch: 3.55, windowWidth: 0.86, windowHeight: 1.08 },
+  { floorPitch: 3.1, bayPitch: 4.2, windowWidth: 0.72, windowHeight: 0.92 },
+  { floorPitch: 3.1, bayPitch: 5.8, windowWidth: 0.7, windowHeight: 0.8 },
+  { floorPitch: 3.15, bayPitch: 3.1, windowWidth: 0.9, windowHeight: 1.38 },
+  { floorPitch: 3.15, bayPitch: 4.8, windowWidth: 3.3, windowHeight: 1.72 },
+  { floorPitch: 3.2, bayPitch: 2.9, windowWidth: 0.98, windowHeight: 1.72 },
+  { floorPitch: 3.2, bayPitch: 3.35, windowWidth: 0.95, windowHeight: 1.55 },
+  { floorPitch: 3.2, bayPitch: 3.4, windowWidth: 0.95, windowHeight: 1.55 },
+  { floorPitch: 3.2, bayPitch: 4.8, windowWidth: 3.3, windowHeight: 1.72 },
+  { floorPitch: 3.3, bayPitch: 2.9, windowWidth: 0.98, windowHeight: 1.72 },
+  { floorPitch: 3.35, bayPitch: 2.75, windowWidth: 0.92, windowHeight: 1.68 },
+  { floorPitch: 3.35, bayPitch: 3.05, windowWidth: 0.92, windowHeight: 1.48 },
+  { floorPitch: 3.35, bayPitch: 3.1, windowWidth: 0.95, windowHeight: 1.55 },
+  { floorPitch: 3.35, bayPitch: 5.6, windowWidth: 1.4, windowHeight: 2.2 },
+  { floorPitch: 3.4, bayPitch: 2.65, windowWidth: 0.82, windowHeight: 1.36 },
+  { floorPitch: 3.4, bayPitch: 2.75, windowWidth: 0.84, windowHeight: 1.46 },
+  { floorPitch: 3.4, bayPitch: 2.75, windowWidth: 0.92, windowHeight: 1.68 },
+  { floorPitch: 3.4, bayPitch: 2.9, windowWidth: 0.98, windowHeight: 1.72 },
+  { floorPitch: 3.4, bayPitch: 3.2, windowWidth: 0.82, windowHeight: 1.18 },
   { floorPitch: 3.4, bayPitch: 3.35, windowWidth: 2.45, windowHeight: 2.35 },
-  { floorPitch: 3.55, bayPitch: 3.65, windowWidth: 2.45, windowHeight: 2.35 },
+  { floorPitch: 3.4, bayPitch: 3.8, windowWidth: 2.25, windowHeight: 1.42 },
+  { floorPitch: 3.4, bayPitch: 5.2, windowWidth: 0.9, windowHeight: 1.1 },
+  { floorPitch: 3.45, bayPitch: 2.9, windowWidth: 0.98, windowHeight: 1.72 },
+  { floorPitch: 3.45, bayPitch: 3.35, windowWidth: 1.05, windowHeight: 1.8 },
+  { floorPitch: 3.45, bayPitch: 3.8, windowWidth: 2.25, windowHeight: 1.42 },
+  { floorPitch: 3.55, bayPitch: 3.25, windowWidth: 1.05, windowHeight: 1.8 },
+  { floorPitch: 3.55, bayPitch: 3.5, windowWidth: 1.15, windowHeight: 2 },
+  { floorPitch: 3.55, bayPitch: 3.65, windowWidth: 1.25, windowHeight: 1.55 },
+  { floorPitch: 3.65, bayPitch: 3.4, windowWidth: 1.05, windowHeight: 1.75 },
+  { floorPitch: 3.65, bayPitch: 3.5, windowWidth: 2.35, windowHeight: 1.45 },
+  { floorPitch: 3.7, bayPitch: 2.9, windowWidth: 0.98, windowHeight: 1.72 },
+  { floorPitch: 3.7, bayPitch: 3.5, windowWidth: 2.35, windowHeight: 1.45 },
+  { floorPitch: 4, bayPitch: 4.2, windowWidth: 0.72, windowHeight: 0.92 },
+  { floorPitch: 4.05, bayPitch: 3.2, windowWidth: 1, windowHeight: 1.55 },
+  { floorPitch: 4.1, bayPitch: 2.9, windowWidth: 0.98, windowHeight: 1.72 },
+  { floorPitch: 4.1, bayPitch: 5.2, windowWidth: 1.55, windowHeight: 2.7 },
+  { floorPitch: 4.2, bayPitch: 5.2, windowWidth: 0.9, windowHeight: 1.1 },
+  { floorPitch: 4.3, bayPitch: 2.9, windowWidth: 0.98, windowHeight: 1.72 },
+  { floorPitch: 4.4, bayPitch: 2.9, windowWidth: 0.98, windowHeight: 1.72 },
+  { floorPitch: 3.1, bayPitch: 3.6, windowWidth: 0.9, windowHeight: 1.1 },
+  { floorPitch: 3.2, bayPitch: 3.1, windowWidth: 0.9, windowHeight: 1.4 },
+  { floorPitch: 3.4, bayPitch: 3.1, windowWidth: 0.9, windowHeight: 1.5 },
+  { floorPitch: 3.4, bayPitch: 3.1, windowWidth: 1, windowHeight: 1.6 },
+  { floorPitch: 3.4, bayPitch: 5.6, windowWidth: 1.4, windowHeight: 2.2 },
+  { floorPitch: 3.45, bayPitch: 3.4, windowWidth: 1.1, windowHeight: 1.8 },
+  { floorPitch: 3.6, bayPitch: 3.3, windowWidth: 1.1, windowHeight: 1.8 },
+  { floorPitch: 3.6, bayPitch: 3.5, windowWidth: 1.2, windowHeight: 2 },
+  { floorPitch: 3.6, bayPitch: 3.7, windowWidth: 1.3, windowHeight: 1.6 },
+  { floorPitch: 3.7, bayPitch: 3.4, windowWidth: 1.1, windowHeight: 1.8 },
+  { floorPitch: 4.1, bayPitch: 3.2, windowWidth: 1, windowHeight: 1.6 },
+  { floorPitch: 4.1, bayPitch: 5.2, windowWidth: 1.6, windowHeight: 2.7 },
 ] as const);
 
-export function facadeShaderOpeningGridIndex(floorPitch: number, bayPitch: number): number {
-  let bestIndex = 0;
-  let bestScore = Infinity;
-  for (let index = 0; index < FACADE_SHADER_OPENING_GRIDS.length; index += 1) {
-    const grid = FACADE_SHADER_OPENING_GRIDS[index]!;
-    const floorError = grid.floorPitch - floorPitch;
-    const bayError = grid.bayPitch - bayPitch;
-    const score = floorError * floorError + bayError * bayError;
-    if (score < bestScore - 1e-12) {
-      bestIndex = index;
-      bestScore = score;
-    }
+export function facadeOpeningGridCentimeterKey(floorPitch: number, bayPitch: number, windowWidth: number, windowHeight: number): string {
+  return [floorPitch, bayPitch, windowWidth, windowHeight].map((value) => Math.round(value * 100)).join("/");
+}
+
+const FACADE_SHADER_OPENING_GRID_INDEX_BY_KEY = new Map(
+  FACADE_SHADER_OPENING_GRIDS.map((grid, index) => [
+    facadeOpeningGridCentimeterKey(grid.floorPitch, grid.bayPitch, grid.windowWidth, grid.windowHeight),
+    index,
+  ]),
+);
+
+export function facadeShaderOpeningGridIndex(floorPitch: number, bayPitch: number, windowWidth: number, windowHeight: number): number {
+  const key = facadeOpeningGridCentimeterKey(floorPitch, bayPitch, windowWidth, windowHeight);
+  const index = FACADE_SHADER_OPENING_GRID_INDEX_BY_KEY.get(key);
+  if (index === undefined) {
+    throw new Error(`missing exact centimeter facade opening grid ${floorPitch}/${bayPitch}/${windowWidth}/${windowHeight}`);
   }
-  return bestIndex;
+  return index;
 }
 
 function boundedIndex(value: number, min: number, max: number): number {
@@ -378,8 +413,8 @@ export function encodeFacadeShaderMeta(
   seed: number,
 ): number {
   const heightQ = boundedIndex(height * 2, 1, 63);
-  const gridQ = facadeShaderOpeningGridIndex(facade.floorPitch, facade.bayPitch);
-  const seedQ = boundedIndex(seed, 0, 3);
+  const gridQ = facadeShaderOpeningGridIndex(facade.floorPitch, facade.bayPitch, facade.windowWidth, facade.windowHeight);
+  const seedQ = boundedIndex(seed, 0, 1);
   return (
     FACADE_OPENING_INDEX[facade.opening] +
     BUILDING_MATERIAL_INDEX[material] * 8 +
@@ -387,7 +422,7 @@ export function encodeFacadeShaderMeta(
     ROOFLINE_INDEX[facade.roofline] * 256 +
     heightQ * 2048 +
     gridQ * 131072 +
-    seedQ * 4194304
+    seedQ * 8388608
   );
 }
 

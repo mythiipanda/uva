@@ -53,7 +53,7 @@ function glazingFitsFloorPitch(glazingPositions: readonly number[], floorPitch: 
 
 describe("facade representation alignment", () => {
   it("encodes the measured Georgian floor and bay pitch pair exactly", () => {
-    const index = facadeShaderOpeningGridIndex(3.1, 2.75);
+    const index = facadeShaderOpeningGridIndex(3.1, 2.75, 0.84, 1.46);
     expect(FACADE_SHADER_OPENING_GRIDS[index]).toEqual({
       floorPitch: 3.1,
       bayPitch: 2.75,
@@ -63,7 +63,7 @@ describe("facade representation alignment", () => {
 
     const facade = resolveFacade(dormitory("w44528094", [[0, 0], [12, 0], [12, 9], [0, 9]], 14.1));
     const meta = encodeFacadeShaderMeta(facade, "brick", 14.1, 2);
-    expect(Math.floor(meta / 131072) % 32).toBe(index);
+    expect(Math.floor(meta / 131072) % 64).toBe(index);
   });
 
   it("uses centered-grid phase zero for an odd bay count and half pitch for an even bay count", () => {
@@ -77,31 +77,23 @@ describe("facade representation alignment", () => {
     expect(geometricOpeningGridPhase(input, oddRing, oddLength)).toBeCloseTo(0, 6);
   });
 
-  it("pins measured McCormick geometric floors to the exact shader pitch while non-cohort buildings keep adjusted pitch", () => {
+  it("pins cohort and non-cohort punched geometric floors to the same exact shader pitch", () => {
     const footprint: WorldBuilding["footprint"] = [[0, 0], [12, 0], [12, 9], [0, 9]];
     const cohort = dormitory("w44528094", footprint, 14.1);
     const nonCohort = dormitory("non-cohort-same-shape", footprint, 14.1);
     expect(usesEvidenceBackedGeometricOpenings(cohort)).toBe(true);
     expect(usesEvidenceBackedGeometricOpenings(nonCohort)).toBe(false);
 
-    const cohortSolid = createSink();
-    const cohortGlazing = createSink();
-    const cohortResult = pushBuildingArchitecture(cohortSolid, cohortGlazing, cohort, footprint, 14.1, {
-      skipEntrance: true,
-      skipRoofline: true,
-    });
-    expect(cohortResult.windows).toBeGreaterThan(0);
-    expect(glazingFitsFloorPitch(cohortGlazing.positions, 3.1)).toBe(true);
-
-    const controlSolid = createSink();
-    const controlGlazing = createSink();
-    const controlResult = pushBuildingArchitecture(controlSolid, controlGlazing, nonCohort, footprint, 14.1, {
-      skipEntrance: true,
-      skipRoofline: true,
-    });
-    expect(controlResult.windows).toBeGreaterThan(0);
-    expect(glazingFitsFloorPitch(controlGlazing.positions, 3.1, 1.92)).toBe(false);
-    expect(glazingFitsFloorPitch(controlGlazing.positions, 3.25, 1.92)).toBe(true);
+    for (const input of [cohort, nonCohort]) {
+      const solid = createSink();
+      const glazing = createSink();
+      const result = pushBuildingArchitecture(solid, glazing, input, footprint, 14.1, {
+        skipEntrance: true,
+        skipRoofline: true,
+      });
+      expect(result.windows).toBeGreaterThan(0);
+      expect(glazingFitsFloorPitch(glazing.positions, 3.1)).toBe(true);
+    }
   });
 
   it("compiles the facade shader with the exact opening-grid table and unified metadata radix", () => {
@@ -118,7 +110,7 @@ describe("facade representation alignment", () => {
     };
     materials.solid.onBeforeCompile(shader as never, null as never);
 
-    expect(shader.fragmentShader).toContain("uvaOpeningGridIndex = uvaMetaField(uvaMeta, 32.0);");
+    expect(shader.fragmentShader).toContain("uvaOpeningGridIndex = uvaMetaField(uvaMeta, 64.0);");
     expect(shader.fragmentShader).toContain("return vec4(3.1, 2.75, 0.84, 1.46);");
     expect(shader.fragmentShader).toContain("uvaAlignedPunched");
     expect(shader.fragmentShader).toContain("uvaSuppressProceduralOpenings");

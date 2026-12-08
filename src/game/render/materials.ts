@@ -321,8 +321,8 @@ if (uvaInputColor.r < -0.5) {
   uvaConfidenceIndex = uvaMetaField(uvaMeta, 4.0);
   uvaRooflineIndex = uvaMetaField(uvaMeta, 8.0);
   uvaHeightQ = uvaMetaField(uvaMeta, 64.0);
-  uvaOpeningGridIndex = uvaMetaField(uvaMeta, 32.0);
-  uvaSeedUnit = clamp(uvaMeta, 0.0, 3.0) / 3.0;
+  uvaOpeningGridIndex = uvaMetaField(uvaMeta, 64.0);
+  uvaSeedUnit = clamp(uvaMeta, 0.0, 1.0);
   float uvaWallHeight = max(uvaHeightQ * 0.5, 2.0);
   float uvaWallLift = clamp((uvaFacadeUv.y + 1.6) / (uvaWallHeight + 1.6), 0.0, 1.0);
   diffuseColor.rgb = uvaFacadeAlbedo(uvaMaterialIndex, uvaSeedUnit) * mix(0.82, 1.035, uvaWallLift);
@@ -449,6 +449,10 @@ if (uvaSurfaceDetail > 0.001) {
   float uvaBrickCourseHeight = 0.082;
   float uvaBrickUnitLength = 0.24;
   float uvaBrickDetailFade = uvaBrickMask * uvaMicroDetailFade * (1.0 - smoothstep(0.018, 0.065, uvaDetailPixelPitch));
+  // Stretcher-length vertical joints alias into continuous barcode columns
+  // well before the 82 mm bed courses do. Fade that directional term earlier;
+  // the horizontal courses and near-field running-bond units remain intact.
+  float uvaBrickVerticalDetailFade = uvaBrickMask * uvaMicroDetailFade * (1.0 - smoothstep(0.012, 0.038, uvaDetailPixelPitchX));
   float uvaBrickMortarCoverage = 0.0;
   float uvaBrickMortarVerticalCoverage = 0.0;
   if (uvaBrickDetailFade > 0.001) {
@@ -472,7 +476,7 @@ if (uvaSurfaceDetail > 0.001) {
     uvaBrickMortarCoverage = uvaPeriodicBoxCoverage(uvaDetailUv.y, uvaBrickCourseHeight, 0.005, uvaDetailPixelPitchY);
     uvaBrickMortarVerticalCoverage = uvaPeriodicBoxCoverage(uvaDetailUv.x + uvaBrickBondOffset, uvaBrickUnitLength, 0.005, uvaDetailPixelPitchX);
     float uvaBrickMortarHorizontal = clamp(uvaBrickMortarCoverage, 0.0, 1.0) * uvaBrickDetailFade;
-    float uvaBrickMortarVertical = clamp(uvaBrickMortarVerticalCoverage, 0.0, 1.0) * uvaBrickDetailFade;
+    float uvaBrickMortarVertical = clamp(uvaBrickMortarVerticalCoverage, 0.0, 1.0) * uvaBrickVerticalDetailFade;
     uvaBrickColor = mix(uvaBrickColor, vec3(0.34, 0.295, 0.235), uvaBrickMortarHorizontal * 0.065);
     uvaBrickColor = mix(uvaBrickColor, vec3(0.34, 0.295, 0.235), uvaBrickMortarVertical * 0.22);
   }
@@ -680,23 +684,35 @@ if (uvaSurfaceDetail > 0.001) {
     float uvaWindowFrame = clamp(uvaWindowOuter - uvaWindowCore, 0.0, 1.0);
     float uvaOpeningActive = step(0.001, uvaOpeningFill);
     float uvaWindowFill = uvaWindowCore * uvaOpeningFill * uvaShaderOpeningScale * uvaMidDetailFade;
-    float uvaWindowOccupancyX = 1.0 - smoothstep(uvaOpeningWidth * 0.5, uvaOpeningWidth * 0.5 + 0.025, abs(uvaXInBay));
-    float uvaWindowOccupancyY = 1.0 - smoothstep(uvaOpeningHeight * 0.5, uvaOpeningHeight * 0.5 + 0.025, abs(uvaYFromCenter));
+    float uvaWindowOccupancyX = 1.0 - smoothstep(uvaOpeningWidth * 0.5 + 0.055, uvaOpeningWidth * 0.5 + 0.095, abs(uvaXInBay));
+    float uvaWindowOccupancyY = 1.0 - smoothstep(uvaOpeningHeight * 0.5 + 0.055, uvaOpeningHeight * 0.5 + 0.095, abs(uvaYFromCenter));
     float uvaWindowOpeningCoverage = clamp(uvaWindowOccupancyX * uvaWindowOccupancyY * uvaVerticalMask * uvaOpeningActive * uvaShaderOpeningScale, 0.0, 1.0);
-    float uvaAppliedOpeningDetail = 1.0 - uvaAlignedPunched;
-    uvaDetailColor = mix(uvaDetailColor, vec3(0.018, 0.05, 0.072), clamp(uvaWindowFill * uvaApertureContrast, 0.0, 0.48));
+    float uvaAppliedOpeningDetail = 1.0;
     float uvaBayIndex = floor(uvaFacadeUv.x / uvaBayPitch + 0.5);
-    float uvaFacadeLitRandom = uvaHash12(vec2(uvaBayIndex + uvaSeedUnit * 19.0, uvaFloorIndex * 7.0 + uvaSeedUnit * 31.0));
-    float uvaFacadeLitBrightness = uvaHash12(vec2(uvaFloorIndex * 11.0 + uvaSeedUnit * 13.0, uvaBayIndex * 3.0 + uvaSeedUnit * 23.0));
-    float uvaFacadeLitWindow = step(0.74, uvaFacadeLitRandom) * uvaWindowCore * uvaOpeningActive * uvaShaderOpeningScale * uvaMidDetailFade * uvaWarmLightAmount * uvaSurfaceDetail * uvaApertureContrast;
-    totalEmissiveRadiance += vec3(0.62, 0.22, 0.035) * (0.45 + uvaFacadeLitBrightness * 0.55) * uvaFacadeLitWindow * 0.55;
-    uvaDetailColor *= 1.0 - uvaWindowFrame * uvaOpeningFrame * uvaShaderOpeningScale * uvaMidDetailFade * uvaOpeningFrameFade * uvaAppliedOpeningDetail * uvaApertureContrast;
+    float uvaOpeningCellSeed = uvaHash12(vec2(uvaBayIndex * 1.71 + uvaOpeningGridIndex * 5.13, uvaFloorIndex * 3.37 + uvaSeedUnit * 11.0));
+    // Shader-only openings are masonry backing/casing, not a competing black
+    // cyan window system. The glass/backing core is desaturated daylight blue-
+    // gray with restrained per-cell luminance variation; geometric-owner
+    // rectangles multiply every term here to zero through uvaShaderOpeningScale.
+    vec3 uvaBackingGlass = vec3(0.064, 0.102, 0.118) * (0.9 + uvaOpeningCellSeed * 0.16);
+    float uvaBackingFill = clamp(uvaWindowFill * uvaApertureContrast * 3.5, 0.0, 0.98);
+    uvaDetailColor = mix(uvaDetailColor, uvaBackingGlass, uvaBackingFill);
+    float uvaFacadeLitRandom = uvaHash12(vec2(uvaBayIndex + uvaSeedUnit * 19.0 + uvaOpeningGridIndex * 3.0, uvaFloorIndex * 7.0 + uvaSeedUnit * 31.0));
+    float uvaFacadeLitBrightness = uvaHash12(vec2(uvaFloorIndex * 11.0 + uvaSeedUnit * 13.0, uvaBayIndex * 3.0 + uvaSeedUnit * 23.0 + uvaOpeningGridIndex));
+    float uvaFacadeLitWindow = step(0.82, uvaFacadeLitRandom) * uvaWindowCore * uvaOpeningActive * uvaShaderOpeningScale * uvaMidDetailFade * uvaWarmLightAmount * uvaSurfaceDetail * uvaApertureContrast;
+    totalEmissiveRadiance += vec3(0.62, 0.22, 0.035) * (0.35 + uvaFacadeLitBrightness * 0.45) * uvaFacadeLitWindow * 0.38;
+    vec3 uvaCasingColor = mix(uvaDetailColor, vec3(0.68, 0.64, 0.535), 0.68) * (0.94 + uvaOpeningCellSeed * 0.05);
+    float uvaJambFrame = clamp(uvaXOuter - uvaXCore, 0.0, 1.0) * uvaYCore * uvaVerticalMask;
+    float uvaHeadSillFrame = uvaXOuter * clamp(uvaYOuter - uvaYCore, 0.0, 1.0) * uvaVerticalMask;
+    float uvaCasingShape = clamp(uvaHeadSillFrame * 1.3 + uvaJambFrame * 0.06, 0.0, 1.0);
+    float uvaCasingAmount = uvaCasingShape * uvaOpeningFrame * uvaShaderOpeningScale * uvaMidDetailFade * uvaOpeningFrameFade * uvaApertureContrast;
+    uvaDetailColor = mix(uvaDetailColor, uvaCasingColor, clamp(uvaCasingAmount * 4.2, 0.0, 0.68));
 
     float uvaLintelHorizontal = uvaPeriodicBoxCoverage(uvaWindowCoordinateX, uvaBayPitch, uvaOpeningWidth * 0.5 + 0.09, uvaOpeningPixelPitchX);
     float uvaLintel = uvaPixelBoxCoverage(uvaYFromCenter - uvaOpeningHeight * 0.5 - 0.1, 0.055, uvaOpeningPixelPitchY) * uvaLintelHorizontal;
     float uvaSill = uvaPixelBoxCoverage(uvaYFromCenter + uvaOpeningHeight * 0.5 + 0.1, 0.055, uvaOpeningPixelPitchY) * uvaLintelHorizontal;
-    uvaDetailColor *= 1.0 - uvaLintel * 0.1 * uvaOpeningActive * uvaShaderOpeningScale * uvaNearDetailFade * uvaOpeningLineFadeY * uvaAppliedOpeningDetail * uvaApertureContrast;
-    uvaDetailColor *= 1.0 + uvaSill * 0.035 * uvaOpeningActive * uvaShaderOpeningScale * uvaNearDetailFade * uvaOpeningLineFadeY * uvaAppliedOpeningDetail * uvaApertureContrast;
+    uvaDetailColor *= 1.0 - uvaLintel * 0.06 * uvaOpeningActive * uvaShaderOpeningScale * uvaNearDetailFade * uvaOpeningLineFadeY * uvaAppliedOpeningDetail * uvaApertureContrast;
+    uvaDetailColor *= 1.0 + uvaSill * 0.04 * uvaOpeningActive * uvaShaderOpeningScale * uvaNearDetailFade * uvaOpeningLineFadeY * uvaAppliedOpeningDetail * uvaApertureContrast;
 
     float uvaMullion = uvaPeriodicBoxCoverage(uvaWindowCoordinateX, uvaBayPitch, 0.034, uvaOpeningPixelPitchX);
     if (uvaOpeningIndex > 1.5 && uvaOpeningIndex < 3.5) {
@@ -705,7 +721,7 @@ if (uvaSurfaceDetail > 0.001) {
     }
     float uvaTransom = uvaPixelBoxCoverage(uvaYFromCenter - uvaOpeningHeight * 0.18, 0.0315, uvaOpeningPixelPitchY);
     float uvaWindowLines = max(uvaMullion * uvaOpeningLineFadeX, uvaTransom * 0.7 * uvaOpeningLineFadeY) * uvaWindowCore;
-    uvaDetailColor *= 1.0 - uvaWindowLines * 0.13 * uvaOpeningActive * uvaShaderOpeningScale * uvaNearDetailFade * uvaAppliedOpeningDetail * uvaApertureContrast;
+    uvaDetailColor *= 1.0 - uvaWindowLines * 0.065 * uvaOpeningActive * uvaShaderOpeningScale * uvaNearDetailFade * uvaAppliedOpeningDetail * uvaApertureContrast;
 
     float uvaContact = (1.0 - smoothstep(0.02, 0.72, uvaFacadeUv.y)) * step(-0.25, uvaFacadeUv.y);
     float uvaPlinthCap = 1.0 - smoothstep(0.025, 0.07, abs(uvaFacadeUv.y - 0.72));
