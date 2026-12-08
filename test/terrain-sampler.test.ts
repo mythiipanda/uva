@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createCachedTerrainSampler } from "../src/game/world/terrain";
 import { createBlendedInnerGrid, createTerrainSampler, measureTerrainPad } from "../src/game/world/terrain-sampler";
 import { markQuantizedHeightStorage } from "../src/game/world/terrain-height-storage";
 import type { WorldTerrain } from "../src/types/world";
@@ -207,6 +208,45 @@ describe("triangulated terrain sampler", () => {
     for (let gz = 0; gz < 21; gz += 1) {
       for (let gx = 0; gx < 21; gx += 1) expect(typedBlend.heightAt(gx, gz)).toBe(plainBlend.heightAt(gx, gz));
     }
+  });
+
+
+  it("cached lattice-node sampling is bit-exact across inner cores, blend edges, and outer terrain", () => {
+    const outerHeights = new Array(31 * 31);
+    for (let gz = 0; gz < 31; gz += 1) {
+      for (let gx = 0; gx < 31; gx += 1) outerHeights[gz * 31 + gx] = Math.sin(gx * 0.37 + gz * 0.11) * 3 + Math.cos(gz * 0.29) * 2;
+    }
+    const outer = terrain(outerHeights, 31, 31);
+    outer.originX = -150;
+    outer.originZ = -150;
+    const innerHeights = new Array(61 * 61);
+    for (let gz = 0; gz < 61; gz += 1) {
+      for (let gx = 0; gx < 61; gx += 1) innerHeights[gz * 61 + gx] = 5 + Math.sin(gx * 0.19) * 2 + Math.cos(gz * 0.23) * 1.25;
+    }
+    outer.inner = {
+      cellSize: 2,
+      originX: -60,
+      originZ: -60,
+      cols: 61,
+      rows: 61,
+      heights: innerHeights,
+      blendMeters: 18,
+    };
+    const authoritative = createTerrainSampler(outer);
+    const cached = createCachedTerrainSampler(createTerrainSampler(outer));
+    const probes: Array<[number, number]> = [];
+    for (let i = 0; i < 97; i += 1) {
+      probes.push([-60 + i * 1.25, -60 + ((i * 37) % 121)]);
+      probes.push([-150 + ((i * 41) % 300), -150 + ((i * 67) % 300)]);
+    }
+    for (const edge of [-60, -42, 60] as const) {
+      for (let i = 0; i <= 24; i += 1) {
+        probes.push([edge + i * 0.013, -55 + i * 4.5]);
+        probes.push([-55 + i * 4.5, edge - i * 0.011]);
+      }
+    }
+    for (const [x, z] of probes) expect(cached.sampleHeight(x, z)).toBe(authoritative.sampleHeight(x, z));
+    expect(createCachedTerrainSampler(cached)).toBe(cached);
   });
 
   it("falls back to the outer grid when inner lattice alignment is invalid", () => {

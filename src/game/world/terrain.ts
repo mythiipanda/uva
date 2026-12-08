@@ -49,7 +49,7 @@ import { composeTurfDetailTint, createGroundDetailLookup, type GroundDetailLooku
 import { pushClosedPerimeterBandTo, pushDashedRibbonTo, pushFlatRibbonSideBandsTo, pushFlatRibbonTo, pushWallStripTo } from "./ribbons";
 import { collectMeasuredStairRuns, pushMeasuredStairRun } from "./steps";
 import { collectStructuredCrossings, pushStructuredCrossing } from "./structured-crossings";
-import { createBlendedInnerGrid, createTerrainSampler, type TerrainSampler } from "./terrain-sampler";
+import { createBlendedInnerGrid, createTerrainSampler, gradeScottTerrainHeight, scottTerrainGradingDatum, type TerrainSampler } from "./terrain-sampler";
 import { createTerrainHeightReader } from "./terrain-height-storage";
 import { createTerrainConformance, pushTerrainConformingHorizontalTriangle, type TerrainConformance } from "./terrain-conformance";
 import { clipPolylineOutsideChainage, collectCirculationCrossSections, type CirculationSliceModel } from "./circulation-cross-section";
@@ -291,6 +291,133 @@ function pushShadedPolygonCapTo(
   }
 }
 
+interface CacheableGridDimensions {
+  cellSize: number;
+  originX: number;
+  originZ: number;
+  cols: number;
+  rows: number;
+}
+
+function validCacheableGrid(grid: CacheableGridDimensions): boolean {
+  return Number.isFinite(grid.cellSize) && grid.cellSize > 0 && Number.isInteger(grid.cols) && grid.cols > 0 && Number.isInteger(grid.rows) && grid.rows > 0;
+}
+
+function sampleCachedTriangulatedGrid(
+  grid: CacheableGridDimensions,
+  heightAt: (gx: number, gz: number) => number,
+  x: number,
+  z: number,
+): number {
+  if (grid.cols === 1 && grid.rows === 1) return heightAt(0, 0);
+  const fx = (x - grid.originX) / grid.cellSize;
+  const fz = (z - grid.originZ) / grid.cellSize;
+  const gx = Math.min(Math.max(fx, 0), grid.cols - 1);
+  const gz = Math.min(Math.max(fz, 0), grid.rows - 1);
+  const x0 = grid.cols === 1 ? 0 : Math.min(Math.floor(gx), grid.cols - 2);
+  const z0 = grid.rows === 1 ? 0 : Math.min(Math.floor(gz), grid.rows - 2);
+  const x1 = Math.min(x0 + 1, grid.cols - 1);
+  const z1 = Math.min(z0 + 1, grid.rows - 1);
+  const tx = grid.cols === 1 ? 0 : gx - x0;
+  const tz = grid.rows === 1 ? 0 : gz - z0;
+  const h00 = heightAt(x0, z0);
+  const h10 = heightAt(x1, z0);
+  const h01 = heightAt(x0, z1);
+  const h11 = heightAt(x1, z1);
+  if (x1 === x0) return h00 + (h01 - h00) * tz;
+  if (z1 === z0) return h00 + (h10 - h00) * tx;
+  if (tx + tz <= 1) return h00 + (h10 - h00) * tx + (h01 - h00) * tz;
+  const u = 1 - tx;
+  const v = 1 - tz;
+  return h11 + (h01 - h11) * u + (h10 - h11) * v;
+}
+
+function memoizedGridHeightAt(
+  cols: number,
+  rows: number,
+  heightAt: (gx: number, gz: number) => number,
+): (gx: number, gz: number) => number {
+  const cachedHeights = new Float64Array(cols * rows);
+  cachedHeights.fill(Number.NaN);
+  return (gx, gz) => {
+    const index = gz * cols + gx;
+    const cached = cachedHeights[index]!;
+    if (!Number.isNaN(cached)) return cached;
+    const height = heightAt(gx, gz);
+    cachedHeights[index] = height;
+    return height;
+  };
+}
+
+type MemoizedHeightAtGrid = CacheableGridDimensions & { heightAt(gx: number, gz: number): number };
+
+const memoizedHeightAtGridCache = new WeakMap<MemoizedHeightAtGrid, (gx: number, gz: number) => number>();
+
+function sharedMemoizedGridHeightAt(grid: MemoizedHeightAtGrid): (gx: number, gz: number) => number {
+  const cached = memoizedHeightAtGridCache.get(grid);
+  if (cached) return cached;
+  const memoized = memoizedGridHeightAt(grid.cols, grid.rows, (gx, gz) => grid.heightAt(gx, gz));
+  memoizedHeightAtGridCache.set(grid, memoized);
+  return memoized;
+}
+
+const cachedTerrainSamplers = new WeakSet<TerrainSampler>();
+
+/**
+ * Terrain samples repeatedly interpolate the same lattice nodes while seam
+ * conformance, hardscape displacement, heightfield construction, normals, and
+ * landmark placement are built. The authoritative sampler deliberately keeps
+ * its blending logic simple, which means every inner-grid node sample can
+ * otherwise re-run smoothstep blending and coarse-grid interpolation dozens
+ * of times. This wrapper preserves the exact triangulated sampling equations
+ * and node-height calculation, but memoizes pure lattice-node heights once.
+ */
+export function createCachedTerrainSampler(sampler: TerrainSampler): TerrainSampler {
+  if (cachedTerrainSamplers.has(sampler)) return sampler;
+  const terrain = sampler.terrain;
+  if (!terrain || !validCacheableGrid(terrain)) return sampler;
+
+  const readOuterHeight = createTerrainHeightReader(terrain.heights);
+  const gradingDatum = scottTerrainGradingDatum(terrain);
+  const outerHeightAt = memoizedGridHeightAt(terrain.cols, terrain.rows, (gx, gz) => {
+    const rawHeight = readOuterHeight(gz * terrain.cols + gx) ?? 0;
+    return gradeScottTerrainHeight(
+      terrain.originX + gx * terrain.cellSize,
+      terrain.originZ + gz * terrain.cellSize,
+      rawHeight,
+      gradingDatum,
+    );
+  });
+  const sampleOuter = (x: number, z: number): number => sampleCachedTriangulatedGrid(terrain, outerHeightAt, x, z);
+
+  const blendedInner = createBlendedInnerGrid(terrain, terrain.inner);
+  if (!blendedInner) {
+    const cached: TerrainSampler = {
+      terrain,
+      hasTerrain: sampler.hasTerrain,
+      sampleHeight: sampleOuter,
+      cellSizeAt: sampler.cellSizeAt,
+    };
+    cachedTerrainSamplers.add(cached);
+    return cached;
+  }
+
+  const innerHeightAt = sharedMemoizedGridHeightAt(blendedInner);
+  const sampleInner = (x: number, z: number): number => sampleCachedTriangulatedGrid(blendedInner, innerHeightAt, x, z);
+  const minX = blendedInner.originX;
+  const minZ = blendedInner.originZ;
+  const maxX = blendedInner.originX + (blendedInner.cols - 1) * blendedInner.cellSize;
+  const maxZ = blendedInner.originZ + (blendedInner.rows - 1) * blendedInner.cellSize;
+  const cached: TerrainSampler = {
+    terrain,
+    hasTerrain: sampler.hasTerrain,
+    sampleHeight: (x, z) => (x >= minX && x <= maxX && z >= minZ && z <= maxZ ? sampleInner(x, z) : sampleOuter(x, z)),
+    cellSizeAt: sampler.cellSizeAt,
+  };
+  cachedTerrainSamplers.add(cached);
+  return cached;
+}
+
 function densifyPolyline(
   points: readonly (readonly [number, number])[],
   terrain: TerrainSampler,
@@ -347,7 +474,7 @@ function createSmoothTerrainNormalSampler(terrain: TerrainSampler): (x: number, 
   const createLatticeSampler = (lattice: NormalLattice, precomputeNormals = false): ((x: number, z: number, out: [number, number, number]) => void) => {
     const { cellSize, originX, originZ, cols, rows } = lattice;
     const stride = cols;
-    const normalCache = new Map<number, readonly [number, number, number]>();
+    const normalCache: Array<readonly [number, number, number] | undefined> = new Array(cols * rows);
     const precomputed = precomputeNormals ? new Float32Array(cols * rows * 3) : null;
     const computeNormalAt = (gx: number, gz: number): readonly [number, number, number] => {
       const west = lattice.heightAt(Math.max(0, gx - 1), gz);
@@ -376,17 +503,39 @@ function createSmoothTerrainNormalSampler(terrain: TerrainSampler): (x: number, 
         const offset = key * 3;
         return [precomputed[offset]!, precomputed[offset + 1]!, precomputed[offset + 2]!];
       }
-      const cached = normalCache.get(key);
+      const cached = normalCache[key];
       if (cached) return cached;
       const normal = computeNormalAt(gx, gz);
-      normalCache.set(key, normal);
+      normalCache[key] = normal;
       return normal;
     };
 
-    const sampleCache = new Map<string, readonly [number, number, number]>();
+    // Rounded x/z pairs are usually representable as one exact numeric key:
+    // production terrain spans millions of quantized units per axis, but the
+    // row-strided product remains below 2^53. Outside the lattice margin (or
+    // for a hypothetically huge future grid) fall back to nested pair maps so
+    // the cache remains collision-free rather than merely probabilistic.
+    const quantization = 10000;
+    const minQuantizedX = Math.floor((originX - cellSize) * quantization);
+    const minQuantizedZ = Math.floor((originZ - cellSize) * quantization);
+    const maxQuantizedX = Math.ceil((originX + cols * cellSize) * quantization);
+    const maxQuantizedZ = Math.ceil((originZ + rows * cellSize) * quantization);
+    const quantizedWidth = maxQuantizedX - minQuantizedX + 1;
+    const quantizedDepth = maxQuantizedZ - minQuantizedZ + 1;
+    const useFlatKeys = quantizedWidth * quantizedDepth < Number.MAX_SAFE_INTEGER;
+    const flatSampleCache = new Map<number, readonly [number, number, number]>();
+    const overflowSampleCache = new Map<number, Map<number, readonly [number, number, number]>>();
     return (x, z, out) => {
-      const sampleKey = `${Math.round(x * 10000)},${Math.round(z * 10000)}`;
-      const cachedSample = sampleCache.get(sampleKey);
+      const quantizedX = Math.round(x * quantization);
+      const quantizedZ = Math.round(z * quantization);
+      const flatX = quantizedX - minQuantizedX;
+      const flatZ = quantizedZ - minQuantizedZ;
+      const flat = useFlatKeys && quantizedX >= minQuantizedX && quantizedX <= maxQuantizedX && quantizedZ >= minQuantizedZ && quantizedZ <= maxQuantizedZ;
+      const flatKey = flatX * quantizedDepth + flatZ;
+      let xBucket: Map<number, readonly [number, number, number]> | undefined;
+      const cachedSample = flat
+        ? flatSampleCache.get(flatKey)
+        : (xBucket = overflowSampleCache.get(quantizedX))?.get(quantizedZ);
       if (cachedSample) {
         out[0] = cachedSample[0];
         out[1] = cachedSample[1];
@@ -427,7 +576,16 @@ function createSmoothTerrainNormalSampler(terrain: TerrainSampler): (x: number, 
       const nz = n00[2] * w00 + n10[2] * w10 + n01[2] * w01 + n11[2] * w11;
       const invLength = 1 / Math.max(1e-8, Math.hypot(nx, ny, nz));
       const sampled = [nx * invLength, ny * invLength, nz * invLength] as const;
-      sampleCache.set(sampleKey, sampled);
+      if (flat) {
+        flatSampleCache.set(flatKey, sampled);
+      } else {
+        let bucket = xBucket;
+        if (!bucket) {
+          bucket = new Map();
+          overflowSampleCache.set(quantizedX, bucket);
+        }
+        bucket.set(quantizedZ, sampled);
+      }
       out[0] = sampled[0];
       out[1] = sampled[1];
       out[2] = sampled[2];
@@ -442,8 +600,9 @@ function createSmoothTerrainNormalSampler(terrain: TerrainSampler): (x: number, 
     rows: grid.rows,
     heightAt: (gx, gz) => terrain.sampleHeight(grid.originX + gx * grid.cellSize, grid.originZ + gz * grid.cellSize),
   }, true);
-  const blendedInner = createBlendedInnerGrid(grid, grid.inner);
-  if (!blendedInner) return sampleOuter;
+  const rawBlendedInner = createBlendedInnerGrid(grid, grid.inner);
+  if (!rawBlendedInner) return sampleOuter;
+  const blendedInner = { ...rawBlendedInner, heightAt: sharedMemoizedGridHeightAt(rawBlendedInner) };
   const sampleInner = createLatticeSampler(blendedInner);
   const minX = blendedInner.originX;
   const minZ = blendedInner.originZ;
@@ -458,7 +617,7 @@ function createSmoothTerrainNormalSampler(terrain: TerrainSampler): (x: number, 
 export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materials: WorldMaterials, sampler?: TerrainSampler, options: TerrainBuildOptions = {}): TerrainResult {
   const group = new THREE.Group();
   group.name = "terrain";
-  const terrain = sampler ?? createTerrainSampler(world.terrain);
+  const terrain = createCachedTerrainSampler(sampler ?? createTerrainSampler(world.terrain));
   const terrainConformance = createTerrainConformance(terrain);
   const measuredPathConformance = createTerrainConformance(terrain, { maximumLiftDeviation: 0.012 });
   // Outer-grid hardscape still needs positive terrain contact (no poke-through
@@ -494,39 +653,45 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     const smoothNormal: [number, number, number] = [0, 1, 0];
 
     for (const [sink, start] of tracked) {
-      const vertexCount = Math.floor((sink.positions.length - start) / 3);
+      const positions = sink.positions;
+      const normals = sink.normals;
+      const vertexCount = Math.floor((positions.length - start) / 3);
       const terrainFollowing = new Uint8Array(vertexCount);
-      for (let i = start; i < sink.positions.length; i += 3) {
-        const vertexIndex = Math.floor((i - start) / 3);
-        const nx = sink.normals[i] ?? 0;
-        const ny = sink.normals[i + 1] ?? 0;
-        const nz = sink.normals[i + 2] ?? 0;
-        terrainFollowing[vertexIndex] = ny > 0.9 && Math.hypot(nx, nz) < 0.05 ? 1 : 0;
-        sink.positions[i + 1] = (sink.positions[i + 1] ?? 0) + terrain.sampleHeight(sink.positions[i] ?? 0, sink.positions[i + 2] ?? 0);
+      const sampleHeight = terrain.sampleHeight;
+      let vertexIndex = 0;
+      for (let i = start; i < positions.length; i += 3) {
+        const nx = normals[i] ?? 0;
+        const ny = normals[i + 1] ?? 0;
+        const nz = normals[i + 2] ?? 0;
+        // Squared-horizontal comparison is exact for this strict 0.05 radius
+        // test in normal floating-point use and avoids millions of hypot calls.
+        terrainFollowing[vertexIndex] = ny > 0.9 && nx * nx + nz * nz < 0.0025 ? 1 : 0;
+        positions[i + 1] = (positions[i + 1] ?? 0) + sampleHeight(positions[i] ?? 0, positions[i + 2] ?? 0);
+        vertexIndex += 1;
       }
-      for (let tri = start; tri + 8 < sink.positions.length; tri += 9) {
+      for (let tri = start; tri + 8 < positions.length; tri += 9) {
         const firstVertex = Math.floor((tri - start) / 3);
         const smooth = terrainFollowing[firstVertex] === 1 && terrainFollowing[firstVertex + 1] === 1 && terrainFollowing[firstVertex + 2] === 1;
         if (smooth) {
           for (let v = 0; v < 3; v += 1) {
             const n = tri + v * 3;
-            sampleSmoothNormal(sink.positions[n] ?? 0, sink.positions[n + 2] ?? 0, smoothNormal);
-            sink.normals[n] = smoothNormal[0];
-            sink.normals[n + 1] = smoothNormal[1];
-            sink.normals[n + 2] = smoothNormal[2];
+            sampleSmoothNormal(positions[n] ?? 0, positions[n + 2] ?? 0, smoothNormal);
+            normals[n] = smoothNormal[0];
+            normals[n + 1] = smoothNormal[1];
+            normals[n + 2] = smoothNormal[2];
           }
           continue;
         }
 
-        const ax = sink.positions[tri]!;
-        const ay = sink.positions[tri + 1]!;
-        const az = sink.positions[tri + 2]!;
-        const bx = sink.positions[tri + 3]!;
-        const by = sink.positions[tri + 4]!;
-        const bz = sink.positions[tri + 5]!;
-        const cx = sink.positions[tri + 6]!;
-        const cy = sink.positions[tri + 7]!;
-        const cz = sink.positions[tri + 8]!;
+        const ax = positions[tri]!;
+        const ay = positions[tri + 1]!;
+        const az = positions[tri + 2]!;
+        const bx = positions[tri + 3]!;
+        const by = positions[tri + 4]!;
+        const bz = positions[tri + 5]!;
+        const cx = positions[tri + 6]!;
+        const cy = positions[tri + 7]!;
+        const cz = positions[tri + 8]!;
         const ux = bx - ax;
         const uy = by - ay;
         const uz = bz - az;
@@ -543,9 +708,9 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
         nz /= len;
         for (let v = 0; v < 3; v += 1) {
           const n = tri + v * 3;
-          sink.normals[n] = nx;
-          sink.normals[n + 1] = ny;
-          sink.normals[n + 2] = nz;
+          normals[n] = nx;
+          normals[n + 1] = ny;
+          normals[n + 2] = nz;
         }
       }
     }
@@ -1884,11 +2049,11 @@ function buildSampledGridTileGeometry(
   const normals: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
-  const vertexByLatticeKey = new Map<string, number>();
+  const vertexByLatticeKey = new Map<number, number>();
   const readHeight = grid.heights ? createTerrainHeightReader(grid.heights) : undefined;
   const heightAt = grid.heightAt ?? ((gx: number, gz: number): number => readHeight?.(gz * grid.cols + gx) ?? 0);
   const pushVertex = (gx: number, gz: number): number => {
-    const latticeKey = `${gx},${gz}`;
+    const latticeKey = gz * (widthCells + 1) + gx;
     const cached = vertexByLatticeKey.get(latticeKey);
     if (cached !== undefined) return cached;
     const globalX = tx + gx;
@@ -2079,7 +2244,10 @@ function buildHeightfieldTerrain(
 ): HeightfieldBuildResult | null {
   const grid = terrain.terrain;
   if (!grid || grid.cols < 2 || grid.rows < 2) return null;
-  const blendedInner = createBlendedInnerGrid(grid, grid.inner);
+  const rawHeightfieldInner = createBlendedInnerGrid(grid, grid.inner);
+  const blendedInner = rawHeightfieldInner
+    ? { ...rawHeightfieldInner, heightAt: sharedMemoizedGridHeightAt(rawHeightfieldInner) }
+    : undefined;
   const innerRect = blendedInner
     ? {
         minX: blendedInner.originX,
