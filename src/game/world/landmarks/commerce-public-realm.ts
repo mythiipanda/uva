@@ -1,0 +1,873 @@
+import type { Vec2, WorldBuilding, WorldSnapshot } from "@/types/world";
+import { BRICK, BRICK_DARK, COLUMN_WHITE, GLASS, STONE, TRIM_WHITE } from "../../materials/palette";
+import { colorRGB, pushQuad, pushQuadHex, type GeometrySink } from "../../render/merge";
+import { pointInPolygon } from "../geo";
+import { createTerrainConformance, pushTerrainConformingHorizontalTriangle, type TerrainConformance } from "../terrain-conformance";
+import type { TerrainSampler } from "../terrain-sampler";
+import { collectMeasuredStairRuns, type MeasuredStairRun } from "../steps";
+import { facadeEdges, facadePoint, nearestEdge, projectAlong, pushFacadeBox, pushGlassGrid, type FacadeEdge } from "./fabric";
+
+const MORTAR = 0x7b5145;
+const PAVER = 0x93584a;
+const PAVER_LIGHT = 0xa06654;
+const SOIL = 0x766049;
+const STAIR_TREAD = 0x9c968a;
+const STAIR_WALL = 0x77473c;
+const STAIR_CAP = 0xa9a397;
+const CONNECTOR_JOINT = 0x7b766d;
+
+/**
+ * Step-free evidence/probe chain authored from measured open space in the
+ * committed OSM building footprints. It stays off the measured stair ways
+ * w341343968/w341343974. The simplified
+ * east-west link stays in open terrain rather than layering a second invented
+ * zigzag over those measured stairs. This chain is a spatial continuity probe
+ * and visual terrace organizer; it is not an ADA certification or a claim
+ * that OSM measured a ramp centerline here.
+ */
+export const COMMERCE_ACCESSIBLE_ROUTE_CHAIN: readonly Vec2[] = Object.freeze([
+  [-8, 342],
+  [-4, 343],
+  [2, 343],
+  [8, 341.5],
+  [14, 340.5],
+  [20, 342],
+  [25, 344],
+  [30, 348],
+  [31, 357],
+  [34, 359],
+]);
+
+/** Existing authored entrance anchors retained from commerce.ts facade evidence. */
+export const COMMERCE_PUBLIC_REALM_ENTRANCE_ANCHORS = Object.freeze({
+  rouss: Object.freeze([-76.9, 300.8] as Vec2),
+  robertson: Object.freeze([1.4, 313.6] as Vec2),
+  cobb: Object.freeze([45.3, 328.8] as Vec2),
+  shumway: Object.freeze([28.4, 386.9] as Vec2),
+});
+
+const COBB_TERRACE_WALK_MASK: readonly Vec2[] = Object.freeze([
+  [18.2, 337.24],
+  [55.13, 352.61],
+  [53.34, 356.9],
+  [16.41, 341.53],
+]);
+
+const SHUMWAY_CRESCENT_COURT_MASK: readonly Vec2[] = Object.freeze([
+  [26, 354],
+  [43, 354],
+  [41, 363],
+  [28, 364],
+  [26, 357],
+]);
+
+const COURT_CONNECTOR_MASK: readonly Vec2[] = Object.freeze([
+  [24, 343],
+  [35, 346],
+  [42, 354],
+  [29, 356],
+  [27, 350],
+  [22, 344],
+]);
+
+export const COMMERCE_COURTYARD_MASKS: readonly (readonly Vec2[])[] = Object.freeze([
+  COBB_TERRACE_WALK_MASK,
+  SHUMWAY_CRESCENT_COURT_MASK,
+  COURT_CONNECTOR_MASK,
+]);
+
+/** Probe points deliberately placed inside paver cells, not in mortar joints. */
+export const COMMERCE_PUBLIC_REALM_SURFACE_PROBES = Object.freeze([
+  { id: "west-terrace-walk", x: -4.0, z: 343.05, maximumClearance: 0.24 },
+  { id: "middle-terrace-walk", x: 14.0, z: 340.55, maximumClearance: 0.24 },
+  { id: "cobb-shumway-court", x: 34.0, z: 359.0, maximumClearance: 0.24 },
+  { id: "cobb-terrace-walk", x: 30.0, z: 348.0, maximumClearance: 0.24 },
+] as const);
+
+export interface CommercePublicRealmStats {
+  courtyardPaverCells: number;
+  walkwaySegments: number;
+  terraceEdgeSegments: number;
+  terraceLevelCount: number;
+  gardenRoomCount: number;
+  shrubCount: number;
+  shumwayAtriumEdges: number;
+  courtyardThresholds: number;
+  routeLengthMeters: number;
+  routeElevationDropMeters: number;
+}
+
+function terrainHeight(terrain: TerrainSampler | undefined, x: number, z: number): number {
+  return terrain ? terrain.sampleHeight(x, z) : 0;
+}
+
+const conformanceBySampler = new WeakMap<TerrainSampler, TerrainConformance>();
+
+function conformanceFor(terrain: TerrainSampler): TerrainConformance {
+  let conformance = conformanceBySampler.get(terrain);
+  if (!conformance) {
+    conformance = createTerrainConformance(terrain, { maximumLiftDeviation: 0.04 });
+    conformanceBySampler.set(terrain, conformance);
+  }
+  return conformance;
+}
+
+function pushConformingTriangleDisplaced(
+  sink: GeometrySink,
+  a: Vec2,
+  b: Vec2,
+  c: Vec2,
+  lift: number,
+  rgb: readonly [number, number, number],
+  terrain: TerrainSampler,
+): void {
+  const vertex = ([x, z]: Vec2) => ({ x, z, r: rgb[0], g: rgb[1], b: rgb[2] });
+  const start = sink.positions.length;
+  pushTerrainConformingHorizontalTriangle(sink, vertex(a), vertex(b), vertex(c), lift, conformanceFor(terrain));
+  for (let index = start; index < sink.positions.length; index += 3) {
+    sink.positions[index + 1] = (sink.positions[index + 1] ?? 0) + terrain.sampleHeight(sink.positions[index] ?? 0, sink.positions[index + 2] ?? 0);
+  }
+}
+
+function pushDrapedQuad(
+  sink: GeometrySink,
+  corners: readonly Vec2[],
+  lift: number,
+  hex: number,
+  terrain: TerrainSampler | undefined,
+  tint = 1,
+): void {
+  if (corners.length !== 4) return;
+  const [r, g, b] = colorRGB(hex);
+  const rgb = [r * tint, g * tint, b * tint] as const;
+  if (terrain) {
+    pushConformingTriangleDisplaced(sink, corners[0]!, corners[1]!, corners[2]!, lift, rgb, terrain);
+    pushConformingTriangleDisplaced(sink, corners[0]!, corners[2]!, corners[3]!, lift, rgb, terrain);
+    return;
+  }
+  const p = corners.map(([x, z]) => [x, terrainHeight(terrain, x, z) + lift, z] as const);
+  pushQuad(
+    sink,
+    p[0]![0], p[0]![1], p[0]![2],
+    p[1]![0], p[1]![1], p[1]![2],
+    p[2]![0], p[2]![1], p[2]![2],
+    p[3]![0], p[3]![1], p[3]![2],
+    0, 1, 0,
+    rgb[0], rgb[1], rgb[2],
+  );
+}
+
+function insetRectangle(cx: number, cz: number, width: number, depth: number, inset: number): Vec2[] {
+  const hw = width / 2 - inset;
+  const hd = depth / 2 - inset;
+  return [
+    [cx - hw, cz - hd],
+    [cx + hw, cz - hd],
+    [cx + hw, cz + hd],
+    [cx - hw, cz + hd],
+  ];
+}
+
+function pointInsideAny(x: number, z: number, rings: readonly (readonly Vec2[])[]): boolean {
+  return rings.some((ring) => pointInPolygon(x, z, ring));
+}
+
+interface CommerceStairCenterline {
+  points: Vec2[];
+  cumulative: number[];
+  length: number;
+}
+
+interface CommerceStairFrame {
+  x: number;
+  z: number;
+  nx: number;
+  nz: number;
+}
+
+function createCommerceStairCenterline(points: readonly Vec2[]): CommerceStairCenterline | null {
+  if (points.length < 2) return null;
+  const cumulative = [0];
+  let length = 0;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    length += Math.hypot(points[index + 1]![0] - points[index]![0], points[index + 1]![1] - points[index]![1]);
+    cumulative.push(length);
+  }
+  return length > 1e-6 ? { points: [...points], cumulative, length } : null;
+}
+
+function commerceStairFrameAt(centerline: CommerceStairCenterline, station: number): CommerceStairFrame {
+  const clamped = Math.max(0, Math.min(centerline.length, station));
+  let index = 0;
+  while (index < centerline.cumulative.length - 2 && centerline.cumulative[index + 1]! < clamped) index += 1;
+  const a = centerline.points[index]!;
+  const b = centerline.points[index + 1]!;
+  const segmentStart = centerline.cumulative[index]!;
+  const segmentLength = Math.max(1e-7, centerline.cumulative[index + 1]! - segmentStart);
+  const t = (clamped - segmentStart) / segmentLength;
+  let dx = (b[0] - a[0]) / segmentLength;
+  let dz = (b[1] - a[1]) / segmentLength;
+  if (index > 0 && index < centerline.points.length - 1 && (clamped - segmentStart < 1e-6 || segmentLength - (clamped - segmentStart) < 1e-6)) {
+    const before = centerline.points[index - 1]!;
+    const at = centerline.points[clamped - segmentStart < 1e-6 ? index : index + 1]!;
+    const after = centerline.points[Math.min(centerline.points.length - 1, (clamped - segmentStart < 1e-6 ? index : index + 1) + 1)]!;
+    const bx = at[0] - before[0];
+    const bz = at[1] - before[1];
+    const cx = after[0] - at[0];
+    const cz = after[1] - at[1];
+    const bl = Math.hypot(bx, bz);
+    const cl = Math.hypot(cx, cz);
+    if (bl > 1e-7 && cl > 1e-7) {
+      dx = (bx / bl + cx / cl) * 0.5;
+      dz = (bz / bl + cz / cl) * 0.5;
+      const dl = Math.hypot(dx, dz) || 1;
+      dx /= dl;
+      dz /= dl;
+    }
+  }
+  return {
+    x: a[0] + (b[0] - a[0]) * t,
+    z: a[1] + (b[1] - a[1]) * t,
+    nx: dz,
+    nz: -dx,
+  };
+}
+
+function stairProfilePoint(run: MeasuredStairRun, centerline: CommerceStairCenterline, station: number, terrainY: number) {
+  const chord = run.startY + run.signedRise * (station / centerline.length);
+  const structuralDepth = Math.max(0.42, run.riserHeight * 1.5);
+  return {
+    topY: Math.max(chord + run.riserHeight * 0.5 + 0.018, terrainY + 0.025),
+    bottomY: Math.min(chord - structuralDepth, terrainY - 0.16),
+  };
+}
+
+/**
+ * Re-clads the measured Commerce stair structures inside this landmark's
+ * public-realm scope. The underlying collision-support stairs remain measured;
+ * this overlay is deliberately thin concrete/brick masonry surfacing keyed to
+ * the same OSM centerlines, treads, risers, side profiles, and terrain heights.
+ */
+function pushMeasuredCommerceStairMasonry(
+  sink: GeometrySink,
+  world: WorldSnapshot,
+  terrain: TerrainSampler | undefined,
+): number {
+  if (!terrain) return 0;
+  const measured = collectMeasuredStairRuns(world, terrain).byLineId;
+  let pieces = 0;
+  for (const id of ["w341343968", "w341343974", "w339366938"]) {
+    const run = measured.get(id);
+    if (!run) continue;
+    const centerline = createCommerceStairCenterline(run.centerline);
+    if (!centerline) continue;
+    const halfWidth = run.width / 2;
+    const treadOffsetStart = -halfWidth;
+    const treadOffsetEnd = halfWidth - run.rampWidth;
+
+    for (const tread of run.treads) {
+      const lift = 0.024;
+      const p = tread.points;
+      if (p.length === 4) {
+        pushQuadHex(
+          sink,
+          [p[0]![0], tread.topY + lift, p[0]![1]],
+          [p[1]![0], tread.topY + lift, p[1]![1]],
+          [p[2]![0], tread.topY + lift, p[2]![1]],
+          [p[3]![0], tread.topY + lift, p[3]![1]],
+          [0, 1, 0],
+          STAIR_TREAD,
+          tread.index % 2 === 0 ? 0.97 : 1.0,
+        );
+        pieces += 1;
+      }
+      if (tread.topY - tread.lowerY > 1e-5) {
+        const frame = commerceStairFrameAt(centerline, tread.riserStation);
+        const shift = 0.016;
+        const ax = frame.x + frame.nx * treadOffsetStart + tread.downhillX * shift;
+        const az = frame.z + frame.nz * treadOffsetStart + tread.downhillZ * shift;
+        const bx = frame.x + frame.nx * treadOffsetEnd + tread.downhillX * shift;
+        const bz = frame.z + frame.nz * treadOffsetEnd + tread.downhillZ * shift;
+        pushQuadHex(
+          sink,
+          [ax, tread.lowerY, az],
+          [bx, tread.lowerY, bz],
+          [bx, tread.topY + 0.006, bz],
+          [ax, tread.topY + 0.006, az],
+          [tread.downhillX, 0, tread.downhillZ],
+          STAIR_TREAD,
+          0.82,
+        );
+        pieces += 1;
+      }
+    }
+
+    for (const [side, profile] of [[-1, run.sideProfiles.negative], [1, run.sideProfiles.positive]] as const) {
+      for (let index = 0; index < profile.length - 1; index += 1) {
+        const sample0 = profile[index]!;
+        const sample1 = profile[index + 1]!;
+        const f0 = commerceStairFrameAt(centerline, sample0.station);
+        const f1 = commerceStairFrameAt(centerline, sample1.station);
+        const y0 = stairProfilePoint(run, centerline, sample0.station, sample0.terrainY);
+        const y1 = stairProfilePoint(run, centerline, sample1.station, sample1.terrainY);
+        const outerOffset = side * (halfWidth + 0.176);
+        const capInnerOffset = side * (halfWidth - 0.015);
+        const capOuterOffset = side * (halfWidth + 0.215);
+        const outer0x = f0.x + f0.nx * outerOffset;
+        const outer0z = f0.z + f0.nz * outerOffset;
+        const outer1x = f1.x + f1.nx * outerOffset;
+        const outer1z = f1.z + f1.nz * outerOffset;
+        const outwardX = f0.nx * side;
+        const outwardZ = f0.nz * side;
+        pushQuadHex(
+          sink,
+          [outer0x, y0.bottomY, outer0z],
+          [outer1x, y1.bottomY, outer1z],
+          [outer1x, y1.topY, outer1z],
+          [outer0x, y0.topY, outer0z],
+          [outwardX, 0, outwardZ],
+          STAIR_WALL,
+          0.88,
+        );
+        pieces += 1;
+
+        const cap0ax = f0.x + f0.nx * capInnerOffset;
+        const cap0az = f0.z + f0.nz * capInnerOffset;
+        const cap0bx = f0.x + f0.nx * capOuterOffset;
+        const cap0bz = f0.z + f0.nz * capOuterOffset;
+        const cap1ax = f1.x + f1.nx * capInnerOffset;
+        const cap1az = f1.z + f1.nz * capInnerOffset;
+        const cap1bx = f1.x + f1.nx * capOuterOffset;
+        const cap1bz = f1.z + f1.nz * capOuterOffset;
+        pushQuadHex(
+          sink,
+          [cap0ax, y0.topY + 0.03, cap0az],
+          [cap1ax, y1.topY + 0.03, cap1az],
+          [cap1bx, y1.topY + 0.03, cap1bz],
+          [cap0bx, y0.topY + 0.03, cap0bz],
+          [0, 1, 0],
+          STAIR_CAP,
+          0.98,
+        );
+        pieces += 1;
+
+        const courseTop = Math.min(y0.topY, y1.topY) - 0.1;
+        const courseBottom = Math.max(y0.bottomY, y1.bottomY) + 0.16;
+        for (let y = Math.ceil(courseBottom / 0.58) * 0.58; y < courseTop; y += 0.58) {
+          const inset = 0.004;
+          pushQuadHex(
+            sink,
+            [outer0x + outwardX * inset, y - 0.012, outer0z + outwardZ * inset],
+            [outer1x + outwardX * inset, y - 0.012, outer1z + outwardZ * inset],
+            [outer1x + outwardX * inset, y + 0.012, outer1z + outwardZ * inset],
+            [outer0x + outwardX * inset, y + 0.012, outer0z + outwardZ * inset],
+            [outwardX, 0, outwardZ],
+            BRICK_DARK,
+            0.74,
+          );
+          pieces += 1;
+        }
+      }
+    }
+  }
+  return pieces;
+}
+
+function pushCourtyardPavers(
+  sink: GeometrySink,
+  world: WorldSnapshot,
+  terrain: TerrainSampler | undefined,
+): number {
+  const minX = 15.5;
+  const maxX = 55.5;
+  const minZ = 336.5;
+  const maxZ = 364.5;
+  const cell = 1.42;
+  const joint = 0.012;
+  const commerceFootprints = world.buildings
+    .filter((building) => building.id === "w1290085119" || building.id === "w1290085120")
+    .map((building) => building.footprint);
+  let cells = 0;
+  for (let ix = 0; minX + ix * cell < maxX; ix += 1) {
+    for (let iz = 0; minZ + iz * cell < maxZ; iz += 1) {
+      const x0 = minX + ix * cell;
+      const z0 = minZ + iz * cell;
+      const cx = x0 + cell / 2;
+      const cz = z0 + cell / 2;
+      if (!pointInsideAny(cx, cz, COMMERCE_COURTYARD_MASKS)) continue;
+      const clearancePoints = [
+        [cx, cz] as Vec2,
+        [x0 + 0.18, z0 + 0.18] as Vec2,
+        [x0 + cell - 0.18, z0 + 0.18] as Vec2,
+        [x0 + cell - 0.18, z0 + cell - 0.18] as Vec2,
+        [x0 + 0.18, z0 + cell - 0.18] as Vec2,
+      ];
+      if (clearancePoints.some(([x, z]) => commerceFootprints.some((ring) => pointInPolygon(x, z, ring)))) continue;
+      const mortarRing = [
+        [x0, z0] as Vec2,
+        [x0 + cell, z0] as Vec2,
+        [x0 + cell, z0 + cell] as Vec2,
+        [x0, z0 + cell] as Vec2,
+      ];
+      pushDrapedQuad(sink, mortarRing, 0.036, MORTAR, terrain, 0.92);
+      const tint = (ix + iz) % 2 === 0 ? 1.0 : 0.93;
+      pushDrapedQuad(sink, insetRectangle(cx, cz, cell, cell, joint), 0.061, (ix + iz) % 5 === 0 ? PAVER_LIGHT : PAVER, terrain, tint);
+      // A restrained third-module scoring grid breaks the court into
+      // walking-scale pavers without multiplying the underlying draped surface
+      // mesh cost. The narrow low-contrast lines are construction joints, not
+      // lane markings.
+      const score = 0.0035;
+      for (const fraction of [1 / 3, 2 / 3]) {
+        const verticalX = x0 + cell * fraction;
+        const horizontalZ = z0 + cell * fraction;
+        pushDrapedQuad(sink, [
+          [verticalX - score, z0 + joint],
+          [verticalX + score, z0 + joint],
+          [verticalX + score, z0 + cell - joint],
+          [verticalX - score, z0 + cell - joint],
+        ], 0.064, MORTAR, terrain, 0.95);
+        pushDrapedQuad(sink, [
+          [x0 + joint, horizontalZ - score],
+          [x0 + cell - joint, horizontalZ - score],
+          [x0 + cell - joint, horizontalZ + score],
+          [x0 + joint, horizontalZ + score],
+        ], 0.064, MORTAR, terrain, 0.95);
+      }
+      cells += 1;
+    }
+  }
+  return cells;
+}
+
+interface WalkStation {
+  x: number;
+  z: number;
+  tx: number;
+  tz: number;
+  nx: number;
+  nz: number;
+}
+
+function resamplePolyline(points: readonly Vec2[], spacing: number): Vec2[] {
+  const out: Vec2[] = [points[0]!];
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const a = points[index]!;
+    const b = points[index + 1]!;
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const pieces = Math.max(1, Math.ceil(length / spacing));
+    for (let piece = 1; piece <= pieces; piece += 1) {
+      const t = piece / pieces;
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    }
+  }
+  return out;
+}
+
+function walkStations(points: readonly Vec2[]): WalkStation[] {
+  return points.map((point, index) => {
+    const before = points[Math.max(0, index - 1)]!;
+    const after = points[Math.min(points.length - 1, index + 1)]!;
+    const dx = after[0] - before[0];
+    const dz = after[1] - before[1];
+    const length = Math.hypot(dx, dz) || 1;
+    const tx = dx / length;
+    const tz = dz / length;
+    return { x: point[0], z: point[1], tx, tz, nx: tz, nz: -tx };
+  });
+}
+
+function pushSlopedTerraceEdging(
+  sink: GeometrySink,
+  a: WalkStation,
+  b: WalkStation,
+  side: -1 | 1,
+  halfWidth: number,
+  terrain: TerrainSampler | undefined,
+): void {
+  const inner = halfWidth + 0.018;
+  const outer = halfWidth + 0.115;
+  const ribbon: Vec2[] = [
+    [a.x + a.nx * side * inner, a.z + a.nz * side * inner],
+    [a.x + a.nx * side * outer, a.z + a.nz * side * outer],
+    [b.x + b.nx * side * outer, b.z + b.nz * side * outer],
+    [b.x + b.nx * side * inner, b.z + b.nz * side * inner],
+  ];
+  // The edging is a terrain-following ribbon rather than a vertical extruded
+  // retaining wall: it steps visually with the slope instead of becoming a
+  // false monolithic fin where the measured grade changes quickly.
+  pushDrapedQuad(sink, ribbon, 0.075, BRICK_DARK, terrain, 0.9);
+  const capInset = 0.012;
+  const cap: Vec2[] = [
+    [a.x + a.nx * side * (inner - capInset), a.z + a.nz * side * (inner - capInset)],
+    [a.x + a.nx * side * (outer + capInset), a.z + a.nz * side * (outer + capInset)],
+    [b.x + b.nx * side * (outer + capInset), b.z + b.nz * side * (outer + capInset)],
+    [b.x + b.nx * side * (inner - capInset), b.z + b.nz * side * (inner - capInset)],
+  ];
+  pushDrapedQuad(sink, cap, 0.082, BRICK_DARK, terrain, 0.82);
+}
+
+function stationForSegment(a: Vec2, b: Vec2): { a: WalkStation; b: WalkStation; length: number } | null {
+  const dx = b[0] - a[0];
+  const dz = b[1] - a[1];
+  const length = Math.hypot(dx, dz);
+  if (length < 0.5) return null;
+  const tx = dx / length;
+  const tz = dz / length;
+  const nx = tz;
+  const nz = -tx;
+  return {
+    a: { x: a[0], z: a[1], tx, tz, nx, nz },
+    b: { x: b[0], z: b[1], tx, tz, nx, nz },
+    length,
+  };
+}
+
+function pushAccessibleTerraceWalk(
+  sink: GeometrySink,
+  terrain: TerrainSampler | undefined,
+): { segments: number; edgeSegments: number } {
+  const width = 2.65;
+  const half = width / 2;
+  const spacing = 2.55;
+  const stations = walkStations(resamplePolyline(COMMERCE_ACCESSIBLE_ROUTE_CHAIN, spacing));
+  let segments = 0;
+  let edgeSegments = 0;
+
+  for (let index = 0; index < stations.length - 1; index += 1) {
+    const a = stations[index]!;
+    const b = stations[index + 1]!;
+    const mortar = [
+      [a.x + a.nx * half, a.z + a.nz * half] as Vec2,
+      [a.x - a.nx * half, a.z - a.nz * half] as Vec2,
+      [b.x - b.nx * half, b.z - b.nz * half] as Vec2,
+      [b.x + b.nx * half, b.z + b.nz * half] as Vec2,
+    ];
+    pushDrapedQuad(sink, mortar, 0.04, MORTAR, terrain, 0.9);
+
+    const shrink = 0.012;
+    const paverHalf = half - 0.055;
+    const ax = a.x + a.tx * shrink;
+    const az = a.z + a.tz * shrink;
+    const bx = b.x - b.tx * shrink;
+    const bz = b.z - b.tz * shrink;
+    const paver = [
+      [ax + a.nx * paverHalf, az + a.nz * paverHalf] as Vec2,
+      [ax - a.nx * paverHalf, az - a.nz * paverHalf] as Vec2,
+      [bx - b.nx * paverHalf, bz - b.nz * paverHalf] as Vec2,
+      [bx + b.nx * paverHalf, bz + b.nz * paverHalf] as Vec2,
+    ];
+    const westernTerrace = (a.x + b.x) * 0.5 < 8;
+    pushDrapedQuad(sink, paver, 0.067, westernTerrace ? PAVER_LIGHT : PAVER, terrain, westernTerrace ? 0.94 : 1.0);
+
+    // Narrow scoring joints divide each long terrace panel visually into
+    // walking-scale pavers while keeping the draped support surface continuous.
+    const score = 0.0035;
+    const tx = (bx - ax) / Math.max(0.001, Math.hypot(bx - ax, bz - az));
+    const tz = (bz - az) / Math.max(0.001, Math.hypot(bx - ax, bz - az));
+    const nx = tz;
+    const nz = -tx;
+    for (const fraction of [1 / 3, 2 / 3]) {
+      const mx = ax + (bx - ax) * fraction;
+      const mz = az + (bz - az) * fraction;
+      pushDrapedQuad(sink, [
+        [mx - tx * score + nx * paverHalf, mz - tz * score + nz * paverHalf] as Vec2,
+        [mx - tx * score - nx * paverHalf, mz - tz * score - nz * paverHalf] as Vec2,
+        [mx + tx * score - nx * paverHalf, mz + tz * score - nz * paverHalf] as Vec2,
+        [mx + tx * score + nx * paverHalf, mz + tz * score + nz * paverHalf] as Vec2,
+      ], 0.07, MORTAR, terrain, 0.95);
+    }
+    for (const lateral of [-0.42, 0.42]) {
+      pushDrapedQuad(sink, [
+        [ax + nx * (lateral - score), az + nz * (lateral - score)] as Vec2,
+        [ax + nx * (lateral + score), az + nz * (lateral + score)] as Vec2,
+        [bx + nx * (lateral + score), bz + nz * (lateral + score)] as Vec2,
+        [bx + nx * (lateral - score), bz + nz * (lateral - score)] as Vec2,
+      ], 0.07, MORTAR, terrain, 0.95);
+    }
+    segments += 1;
+
+    // Low, separate brick/stone terrace edging. These terrain-following
+    // ribbons read as garden edges rather than a single engineered retaining
+    // wall. Dimensions are inferred walking-scale construction, not OSM
+    // measured wall evidence.
+    const length = Math.hypot(b.x - a.x, b.z - a.z);
+    const insideSharedCourt = pointInsideAny((a.x + b.x) * 0.5, (a.z + b.z) * 0.5, COMMERCE_COURTYARD_MASKS);
+    if (length > 1.6 && !insideSharedCourt) {
+      for (const side of [-1, 1] as const) {
+        pushSlopedTerraceEdging(sink, a, b, side, half, terrain);
+        edgeSegments += 1;
+      }
+    }
+  }
+  return { segments, edgeSegments };
+}
+
+/**
+ * Resurface the short measured footway connector between the two Commerce
+ * stair runs. The committed terrain renderer correctly keeps the OSM connector,
+ * but on this steep slope its broad terrain-draped concrete ribbon reads as a
+ * monolithic retaining plane. This thin measured-centerline overlay keeps the
+ * same walkway while breaking it into masonry paving and low terrain-following
+ * edges while leaving the already emitted measured edge bed visible as the
+ * restrained concrete border.
+ */
+function pushMeasuredConnectorWalkOverlay(
+  sink: GeometrySink,
+  world: WorldSnapshot,
+  terrain: TerrainSampler | undefined,
+): number {
+  const line = world.lines.find((candidate) => candidate.id === "w273581525");
+  if (!line || line.points.length < 2) return 0;
+  const width = line.width;
+  const half = width / 2;
+  const stations = walkStations(resamplePolyline(line.points, 1.08));
+  let pieces = 0;
+  for (let index = 0; index < stations.length - 1; index += 1) {
+    const a = stations[index]!;
+    const b = stations[index + 1]!;
+    const mortar: Vec2[] = [
+      [a.x + a.nx * half, a.z + a.nz * half],
+      [a.x - a.nx * half, a.z - a.nz * half],
+      [b.x - b.nx * half, b.z - b.nz * half],
+      [b.x + b.nx * half, b.z + b.nz * half],
+    ];
+    pushDrapedQuad(sink, mortar, 0.096, CONNECTOR_JOINT, terrain, 0.9);
+    const inset = 0.055;
+    const paverHalf = half - 0.13;
+    const ax = a.x + a.tx * inset;
+    const az = a.z + a.tz * inset;
+    const bx = b.x - b.tx * inset;
+    const bz = b.z - b.tz * inset;
+    const paver: Vec2[] = [
+      [ax + a.nx * paverHalf, az + a.nz * paverHalf],
+      [ax - a.nx * paverHalf, az - a.nz * paverHalf],
+      [bx - b.nx * paverHalf, bz - b.nz * paverHalf],
+      [bx + b.nx * paverHalf, bz + b.nz * paverHalf],
+    ];
+    pushDrapedQuad(sink, paver, 0.123, STAIR_TREAD, terrain, index % 2 === 0 ? 0.94 : 1.0);
+
+    // Two restrained longitudinal joints make the connector read as narrow
+    // walking-scale units rather than one continuous concrete plane.
+    for (const lateral of [-0.42, 0.42]) {
+      pushDrapedQuad(sink, [
+        [ax + a.nx * (lateral - 0.0035), az + a.nz * (lateral - 0.0035)] as Vec2,
+        [ax + a.nx * (lateral + 0.0035), az + a.nz * (lateral + 0.0035)] as Vec2,
+        [bx + b.nx * (lateral + 0.0035), bz + b.nz * (lateral + 0.0035)] as Vec2,
+        [bx + b.nx * (lateral - 0.0035), bz + b.nz * (lateral - 0.0035)] as Vec2,
+      ], 0.126, CONNECTOR_JOINT, terrain, 0.95);
+      pieces += 1;
+    }
+
+    for (const side of [-1, 1] as const) {
+      const inner = half - 0.075;
+      const outer = half + 0.035;
+      pushDrapedQuad(sink, [
+        [a.x + a.nx * side * inner, a.z + a.nz * side * inner] as Vec2,
+        [a.x + a.nx * side * outer, a.z + a.nz * side * outer] as Vec2,
+        [b.x + b.nx * side * outer, b.z + b.nz * side * outer] as Vec2,
+        [b.x + b.nx * side * inner, b.z + b.nz * side * inner] as Vec2,
+      ], 0.145, STAIR_CAP, terrain, 0.94);
+      pieces += 1;
+
+      if (terrain) {
+        const edgeOffset = side * (half + 0.035);
+        const outsideOffset = side * (half + 0.46);
+        const e0x = a.x + a.nx * edgeOffset;
+        const e0z = a.z + a.nz * edgeOffset;
+        const e1x = b.x + b.nx * edgeOffset;
+        const e1z = b.z + b.nz * edgeOffset;
+        const top0 = terrain.sampleHeight(e0x, e0z) + 0.145;
+        const top1 = terrain.sampleHeight(e1x, e1z) + 0.145;
+        const o0x = a.x + a.nx * outsideOffset;
+        const o0z = a.z + a.nz * outsideOffset;
+        const o1x = b.x + b.nx * outsideOffset;
+        const o1z = b.z + b.nz * outsideOffset;
+        const bottom0 = terrain.sampleHeight(o0x, o0z) - 0.025;
+        const bottom1 = terrain.sampleHeight(o1x, o1z) - 0.025;
+        const retainedHeight0 = top0 - bottom0;
+        const retainedHeight1 = top1 - bottom1;
+        if ((retainedHeight0 + retainedHeight1) * 0.5 > 0.12) {
+          const outwardX = a.nx * side;
+          const outwardZ = a.nz * side;
+          pushQuadHex(
+            sink,
+            [e0x, bottom0, e0z],
+            [e1x, bottom1, e1z],
+            [e1x, top1, e1z],
+            [e0x, top0, e0z],
+            [outwardX, 0, outwardZ],
+            STAIR_WALL,
+            0.86,
+          );
+          pieces += 1;
+        }
+      }
+    }
+
+    pieces += 2;
+  }
+  return pieces;
+}
+
+function pushPlantingRoom(
+  sink: GeometrySink,
+  terrain: TerrainSampler | undefined,
+  cx: number,
+  cz: number,
+  ux: number,
+  uz: number,
+  width: number,
+  depth: number,
+  shrubCount: number,
+): void {
+  const length = Math.hypot(ux, uz) || 1;
+  ux /= length;
+  uz /= length;
+  const vx = -uz;
+  const vz = ux;
+  const point = (along: number, across: number): Vec2 => [cx + ux * along + vx * across, cz + uz * along + vz * across];
+  const soil: Vec2[] = [point(-width / 2, -depth / 2), point(width / 2, -depth / 2), point(width / 2, depth / 2), point(-width / 2, depth / 2)];
+  pushDrapedQuad(sink, soil, 0.104, SOIL, terrain, 0.92);
+
+  for (const side of [-1, 1]) {
+    const across = side * (depth / 2 + 0.08);
+    const a = point(-width / 2, across);
+    const b = point(width / 2, across);
+    const brickEdge: Vec2[] = [
+      [a[0] + vx * 0.06, a[1] + vz * 0.06],
+      [a[0] - vx * 0.06, a[1] - vz * 0.06],
+      [b[0] - vx * 0.06, b[1] - vz * 0.06],
+      [b[0] + vx * 0.06, b[1] + vz * 0.06],
+    ];
+    const stoneCap: Vec2[] = [
+      [a[0] + vx * 0.085, a[1] + vz * 0.085],
+      [a[0] - vx * 0.085, a[1] - vz * 0.085],
+      [b[0] - vx * 0.085, b[1] - vz * 0.085],
+      [b[0] + vx * 0.085, b[1] + vz * 0.085],
+    ];
+    pushDrapedQuad(sink, brickEdge, 0.122, BRICK, terrain, 0.9);
+    pushDrapedQuad(sink, stoneCap, 0.142, BRICK, terrain, 0.86);
+  }
+
+  // Keep the room as restrained mulch/soil rather than primitive shrub
+  // props or a bright raised lawn panel. Planting composition is inferred.
+  void shrubCount;
+}
+
+function pushTerrainThreshold(
+  sink: GeometrySink,
+  edge: FacadeEdge,
+  along: number,
+  width: number,
+  depth: number,
+  terrain: TerrainSampler | undefined,
+): void {
+  const hw = width / 2;
+  const local = (a: number, o: number): Vec2 => facadePoint(edge, along + a, 0.08 + o);
+  const corners = [local(-hw, 0), local(hw, 0), local(hw, depth), local(-hw, depth)];
+  pushDrapedQuad(sink, corners, 0.072, STONE, terrain, 0.96);
+}
+
+function decorateCobbThreshold(
+  cobb: WorldBuilding,
+  solid: GeometrySink,
+  glazing: GeometrySink,
+  terrain: TerrainSampler | undefined,
+): boolean {
+  const edge = facadeEdges(cobb.footprint).find((candidate) => candidate.index === 6) ?? nearestEdge(facadeEdges(cobb.footprint), 38.8, 345);
+  if (!edge) return false;
+  const along = projectAlong(edge, 31, 348);
+  const [x, z] = facadePoint(edge, along, 0.6);
+  const grade = terrainHeight(terrain, x, z);
+  pushGlassGrid(solid, glazing, edge, along, grade + 0.12, 2.65, 2.45, 2, 1, COLUMN_WHITE, GLASS, 0.13);
+  pushFacadeBox(solid, edge, along, 0.04, 3.15, 0.28, grade + 2.58, grade + 2.82, TRIM_WHITE);
+  pushTerrainThreshold(solid, edge, along, 3.4, 1.6, terrain);
+  return true;
+}
+
+function decorateShumwayCourtyardAtrium(
+  shumway: WorldBuilding,
+  solid: GeometrySink,
+  glazing: GeometrySink,
+  terrain: TerrainSampler | undefined,
+): { edges: number; threshold: boolean } {
+  const edges = facadeEdges(shumway.footprint).filter((edge) => edge.index >= 3 && edge.index <= 6);
+  for (const edge of edges) {
+    const [x, z] = facadePoint(edge, 0, 0.55);
+    const grade = terrainHeight(terrain, x, z);
+    const width = edge.length * 0.88;
+    // Additional projected transoms and mullions make the already glazed
+    // crescent read as a two-story courtyard atrium rather than a continuous
+    // wallpapered glass strip. Dimensions are inferred construction scale.
+    for (const y of [grade + 3.08, grade + 6.05]) {
+      pushFacadeBox(solid, edge, 0, 0.1, width, 0.13, y - 0.045, y + 0.045, TRIM_WHITE);
+    }
+    const mullions = Math.max(2, Math.floor(width / 1.45));
+    for (let index = 0; index <= mullions; index += 1) {
+      const along = -width / 2 + (width / mullions) * index;
+      pushFacadeBox(solid, edge, along, 0.105, 0.085, 0.15, grade + 0.3, grade + 6.55, TRIM_WHITE);
+    }
+  }
+
+  const doorEdge = edges.reduce<FacadeEdge | undefined>((best, edge) => {
+    if (!best) return edge;
+    const bestDistance = Math.hypot(best.x - 32.4, best.z - 365.6);
+    const distance = Math.hypot(edge.x - 32.4, edge.z - 365.6);
+    return distance < bestDistance ? edge : best;
+  }, undefined);
+  if (!doorEdge) return { edges: edges.length, threshold: false };
+  const [doorX, doorZ] = facadePoint(doorEdge, 0, 0.65);
+  const grade = terrainHeight(terrain, doorX, doorZ);
+  pushGlassGrid(solid, glazing, doorEdge, 0, grade + 0.1, 2.45, 2.5, 2, 1, COLUMN_WHITE, GLASS, 0.14);
+  pushTerrainThreshold(solid, doorEdge, 0, 3.15, 1.7, terrain);
+  return { edges: edges.length, threshold: true };
+}
+
+function polylineLength(points: readonly Vec2[]): number {
+  let length = 0;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    length += Math.hypot(points[index + 1]![0] - points[index]![0], points[index + 1]![1] - points[index]![1]);
+  }
+  return length;
+}
+
+export function buildCommercePublicRealm(
+  world: WorldSnapshot,
+  solid: GeometrySink,
+  glazing: GeometrySink,
+  terrain: TerrainSampler | undefined,
+  cobb: WorldBuilding | undefined,
+  shumway: WorldBuilding | undefined,
+): CommercePublicRealmStats {
+  pushMeasuredCommerceStairMasonry(solid, world, terrain);
+  pushMeasuredConnectorWalkOverlay(solid, world, terrain);
+  const courtyardPaverCells = pushCourtyardPavers(solid, world, terrain);
+  const walk = pushAccessibleTerraceWalk(solid, terrain);
+
+  pushPlantingRoom(solid, terrain, 4, 345.7, 1, 0.15, 4.4, 1.55, 7);
+  pushPlantingRoom(solid, terrain, 34.6, 355.15, 0.923, 0.384, 7.2, 1.72, 8);
+
+  const cobbThreshold = cobb ? decorateCobbThreshold(cobb, solid, glazing, terrain) : false;
+  const atrium = shumway ? decorateShumwayCourtyardAtrium(shumway, solid, glazing, terrain) : { edges: 0, threshold: false };
+
+  const heights = COMMERCE_ACCESSIBLE_ROUTE_CHAIN.map((point) => terrainHeight(terrain, point[0], point[1]));
+  const lowest = Math.min(...heights);
+  const highest = Math.max(...heights);
+
+  return {
+    courtyardPaverCells,
+    walkwaySegments: walk.segments,
+    terraceEdgeSegments: walk.edgeSegments,
+    terraceLevelCount: 2,
+    gardenRoomCount: 2,
+    shrubCount: 0,
+    shumwayAtriumEdges: atrium.edges,
+    courtyardThresholds: (cobbThreshold ? 1 : 0) + (atrium.threshold ? 1 : 0),
+    routeLengthMeters: Number(polylineLength(COMMERCE_ACCESSIBLE_ROUTE_CHAIN).toFixed(2)),
+    routeElevationDropMeters: Number((highest - lowest).toFixed(2)),
+  };
+}
+
+export function commerceAccessibleRouteLengthMeters(): number {
+  return polylineLength(COMMERCE_ACCESSIBLE_ROUTE_CHAIN);
+}

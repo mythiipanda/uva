@@ -46,7 +46,11 @@ describe("Commerce precinct landmark overlay", () => {
     expect(meshCount(landmark!)).toBeLessThanOrEqual(2);
     const triangles = triangleCount(landmark!);
     expect(triangles).toBeGreaterThanOrEqual(3000);
-    expect(triangles).toBeLessThanOrEqual(14_000);
+    // Parent-reviewed cost contract: the shared court, step-free terrace walk,
+    // garden rooms, thresholds, measured stair masonry, and terrain-conforming
+    // public-realm pavers add 6,801 triangles to the 12,956-triangle facade-only
+    // overlay while retaining the same two-mesh solid/glazing draw-call shape.
+    expect(triangles).toBeLessThanOrEqual(20_000);
     expect(landmark!.userData.triangleBudget.total).toBe(triangles);
     for (const id of Object.values(COMMERCE_PRECINCT_BUILDING_IDS)) {
       expect(result.consumedBuildingIds.has(id), `${id} should remain collision-safe ordinary massing`).toBe(false);
@@ -72,7 +76,7 @@ describe("Commerce precinct landmark overlay", () => {
       shumwayMeasuredWallHeightMeters: 17.6,
       consumesBuildingFootprint: false,
     });
-    expect(landmark.userData.features.accessibleGradeTerraceWalls).toBeGreaterThanOrEqual(3);
+    expect(landmark.userData.features.accessibleGradeTerraceEdges).toBeGreaterThanOrEqual(3);
     expect(landmark.userData.evidenceQuality).toBe("curated-public-evidence-inferred-dimensions");
     const sources = landmark.userData.evidenceSources as string[];
     expect(sources.some((url) => url.includes("ramsa.com"))).toBe(true);

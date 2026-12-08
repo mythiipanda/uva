@@ -6,6 +6,7 @@ import { createSink } from "../../render/merge";
 import { measureTerrainPad, type TerrainSampler } from "../terrain-sampler";
 import { MEASURED_BUILDING_HEIGHT_BY_ID } from "../measured-building-evidence";
 import { pushOrientedBox, pushPrism } from "./classical";
+import { buildCommercePublicRealm } from "./commerce-public-realm";
 import {
   facadeEdges,
   facadePoint,
@@ -38,6 +39,9 @@ const COMMERCE_EVIDENCE_SOURCES = [
   "https://www.hartmancox.com/mcintire-school-of-commerce",
   "https://news.virginia.edu/content/mcintire-school-commerce-expansion-involves-blending-old-and-new",
   "https://experience.mcintire.virginia.edu/news/peek-into-mcintires-exciting-expansion/",
+  "https://www.openstreetmap.org/way/19779353",
+  "https://www.openstreetmap.org/way/273581525",
+  "https://www.usgs.gov/programs/national-geospatial-program",
 ] as const;
 
 type Sink = ReturnType<typeof createSink>;
@@ -531,46 +535,6 @@ function decorateShumway(building: WorldBuilding, solid: Sink, glazing: Sink, ba
   return { jpaBays, crescentSegments: crescentEdges.length };
 }
 
-function decorateGradeTerraces(world: WorldSnapshot, solid: Sink, terrain?: TerrainSampler): number {
-  let count = 0;
-  for (const lineId of ["w341343968", "w341343974", "w339366938"]) {
-    const line = world.lines.find((candidate) => candidate.id === lineId);
-    if (!line || line.points.length < 2) continue;
-    for (let index = 0; index < line.points.length - 1; index += 1) {
-      const a = line.points[index]!;
-      const b = line.points[index + 1]!;
-      const dx = b[0] - a[0];
-      const dz = b[1] - a[1];
-      const length = Math.hypot(dx, dz);
-      if (length < 2) continue;
-      const tx = dx / length;
-      const tz = dz / length;
-      const nx = tz;
-      const nz = -tx;
-      const mx = (a[0] + b[0]) / 2 + nx * 1.35;
-      const mz = (a[1] + b[1]) / 2 + nz * 1.35;
-      const ground = terrain ? terrain.sampleHeight(mx, mz) : 0;
-      const endGrounds = [-1, 1].map((end) => {
-        const sx = mx + tx * end * length * 0.44;
-        const sz = mz + tz * end * length * 0.44;
-        return terrain ? terrain.sampleHeight(sx, sz) : ground;
-      });
-      const wallBottom = Math.min(ground, ...endGrounds) - 0.34;
-      pushOrientedBox(solid, mx, mz, tx, tz, length * 0.92, 0.46, wallBottom, ground + 0.7, BRICK);
-      pushOrientedBox(solid, mx, mz, tx, tz, length * 0.98, 0.56, ground + 0.7, ground + 0.84, STONE);
-      for (const end of [-1, 1]) {
-        const px = mx + tx * end * length * 0.42;
-        const pz = mz + tz * end * length * 0.42;
-        const pierGround = terrain ? terrain.sampleHeight(px, pz) : ground;
-        pushOrientedBox(solid, px, pz, tx, tz, 0.66, 0.68, pierGround - 0.22, pierGround + 1.04, BRICK);
-        pushPrism(solid, px, pz, 0.29, 0.16, pierGround + 1.04, pierGround + 1.38, 8, STONE, true, true);
-      }
-      count += 1;
-    }
-  }
-  return count;
-}
-
 export function buildCommercePrecinctLandmark(
   group: THREE.Group,
   world: WorldSnapshot,
@@ -591,7 +555,7 @@ export function buildCommercePrecinctLandmark(
   const shumwayCounts = shumway
     ? decorateShumway(shumway, solid, glazing, baseYFor(shumway, terrain), terrain)
     : { jpaBays: 0, crescentSegments: 0 };
-  const terraceWalls = decorateGradeTerraces(world, solid, terrain);
+  const publicRealm = buildCommercePublicRealm(world, solid, glazing, terrain, cobb, shumway);
   if (solid.triangleCount === 0 && glazing.triangleCount === 0) return;
 
   finishFabricLandmark(group, "landmark-commerce-precinct", [0, 0], solid, glazing, materials, {
@@ -605,7 +569,23 @@ export function buildCommercePrecinctLandmark(
     shumwayRectangularJpaBays: shumwayCounts.jpaBays,
     shumwayCrescentAtriumGlassSegments: shumwayCounts.crescentSegments,
     shumwayMeasuredWallHeightMeters: MEASURED_BUILDING_HEIGHT_BY_ID.get(COMMERCE_PRECINCT_BUILDING_IDS.shumway)?.heightMeters ?? 0,
-    accessibleGradeTerraceWalls: terraceWalls,
+    accessibleGradeTerraceEdges: publicRealm.terraceEdgeSegments,
+    commercePublicRealm: true,
+    ruppelDrivePedestrianPrecinctWayId: "w19779353",
+    ruppelDriveSurfaceReplacement: "measured-centerline-retained-asphalt-road-material-replaced-by-inferred-unit-paver-precinct",
+    measuredConnectorWalkOverlayWayId: "w273581525",
+    cobbShumwaySharedCourtyardPaverCells: publicRealm.courtyardPaverCells,
+    cobbShumwayCourtyardThresholds: publicRealm.courtyardThresholds,
+    shumwayCourtyardTwoStoryAtriumEdges: publicRealm.shumwayAtriumEdges,
+    accessibleStepFreeRouteProbePoints: 10,
+    accessibleRouteUsesMeasuredStairs: false,
+    accessibleRouteLengthMeters: publicRealm.routeLengthMeters,
+    accessibleRouteElevationDropMeters: publicRealm.routeElevationDropMeters,
+    commerceTerraceLevelCount: publicRealm.terraceLevelCount,
+    commerceGardenRoomCount: publicRealm.gardenRoomCount,
+    commerceTerraceEdgeSegments: publicRealm.terraceEdgeSegments,
+    commerceInferredMulchedPlantingBedCount: publicRealm.gardenRoomCount,
+    publicRealmDimensionalEvidence: "paving-unit-size-terrace-curb-height-planting-bed-size-and-mulch-form-are-inferred;OSM/building-footprints/USGS-terrain-are-measured",
     consumesBuildingFootprint: false,
   }, COMMERCE_EVIDENCE_SOURCES);
 }
