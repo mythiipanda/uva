@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
-import { createWorldMaterials } from "../src/game/render/materials";
+import { createWorldMaterials, hasStylizedLighting } from "../src/game/render/materials";
 import { buildLandmarks } from "../src/game/world/landmarks";
 import { pathSurfaceJointSpec } from "../src/game/world/hardscape";
 import {
@@ -73,7 +73,7 @@ describe("circulation-core bounded colonnade herringbone", () => {
     expect(mesh.material).toBeInstanceOf(THREE.MeshLambertMaterial);
     const material = mesh.material as THREE.MeshLambertMaterial;
     expect(material.map).toBe(colonnadeHerringboneTexture());
-    expect(material.userData.uvaStylizedLightingVersion).toBe(12);
+    expect(hasStylizedLighting(material)).toBe(true);
     expect(mesh.castShadow).toBe(false);
     expect(mesh.receiveShadow).toBe(true);
 

@@ -18,12 +18,12 @@ describe("walking-scale hardscape material finish mechanism", () => {
   });
 
   it("keeps hardscape grain amplitude restrained and asphalt/paver responses inside the shared material pathway", () => {
-    expect(materialsSource).toContain("uvaHardscapeAggregate * uvaHardscapeUpFacing * 0.105");
-    expect(materialsSource).toContain("uvaAsphaltGrain * 0.18");
+    expect(materialsSource).toContain("uvaHardscapeAggregate * uvaHardscapeUpFacing * 0.16");
+    expect(materialsSource).toContain("uvaAsphaltGrain * 0.24");
     expect(materialsSource).toContain("uvaWalkingGrain * 0.085");
     expect(materialsSource).not.toContain("uvaHardscapeAggregate * uvaHardscapeUpFacing * 0.42");
     expect(materialsSource).not.toContain("uvaAsphaltGrain * 0.13");
-    expect(materialsSource).toContain("uva-stylized-lambert-v12-");
+    expect(materialsSource).toContain("uva-stylized-lambert-v13-");
   });
 
   it("suppresses contour-like turf blotch amplitude while preserving finite fiber detail", () => {
