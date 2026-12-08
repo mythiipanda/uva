@@ -271,6 +271,8 @@ describe("instanced leaf-card vegetation", () => {
       let monolithicCoreVertices = 0;
       let recessedCoreVertices = 0;
       let maxCoreRadial = 0;
+      let minCoreY = Number.POSITIVE_INFINITY;
+      let maxCoreY = Number.NEGATIVE_INFINITY;
       const interiorConnectorCards = new Set<number>();
       const centers = geometry.getAttribute("aLeafCenter") as THREE.BufferAttribute;
       const leafVertexCount = canopyLeafCardCount(detail) * 6;
@@ -280,11 +282,15 @@ describe("instanced leaf-card vegetation", () => {
           recessedCoreVertices += 1;
           expect(leafMeta.getW(i)).toBe(0);
           maxCoreRadial = Math.max(maxCoreRadial, Math.hypot(positions.getX(i), positions.getZ(i)));
+          minCoreY = Math.min(minCoreY, positions.getY(i));
+          maxCoreY = Math.max(maxCoreY, positions.getY(i));
         }
       }
       expect(monolithicCoreVertices).toBe(0);
       expect(recessedCoreVertices).toBe(CANOPY_CORE_TRIANGLE_COUNT * 3);
-      expect(maxCoreRadial / CANOPY_ARCHETYPES.rounded.referenceCrownRadiusMeters).toBeLessThan(0.75);
+      expect(maxCoreRadial / CANOPY_ARCHETYPES.rounded.referenceCrownRadiusMeters).toBeLessThan(0.66);
+      expect((maxCoreY - minCoreY) / CANOPY_ARCHETYPES.rounded.referenceHeightMeters).toBeLessThan(0.36);
+      expect(minCoreY / CANOPY_ARCHETYPES.rounded.referenceHeightMeters).toBeGreaterThan(0.55);
       for (let i = 0; i < leafVertexCount; i += 1) {
         const card = Math.floor(i / 6);
         const centerIndex = card * 6;

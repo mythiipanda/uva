@@ -397,15 +397,16 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
 
   // Cost-neutral inner occlusion volume: ten triangles replace the five
   // lowest-value card slots rather than being added to the budget. It is
-  // deliberately recessed to roughly two-thirds of the measured crown radius,
-  // so it cannot own the outer silhouette. Its job is only continuous depth
-  // and shadow mass behind the overlapping shell cards; the leaf cards remain
-  // the visible scalloped edge. Smooth crown-space normals prevent the low-
-  // polygon occluder from reading as a faceted barrel where cards separate.
+  // deliberately recessed inside the measured crown radius and vertically
+  // shallow on the underside, so it cannot own the outer silhouette or read
+  // as a large smooth sail through leaf separations. Its job is only central
+  // depth and shadow mass behind the overlapping shell cards; the leaf cards
+  // remain the visible scalloped edge. Smooth crown-space normals prevent the
+  // low-polygon occluder from reading as a faceted barrel where cards separate.
   const corePhase = seedPhase(options.seed);
-  const coreRadiusX = crownRadiusX * 0.68;
-  const coreRadiusZ = crownRadiusZ * 0.68;
-  const coreRadiusY = crownRadiusY * 0.8;
+  const coreRadiusX = crownRadiusX * 0.58;
+  const coreRadiusZ = crownRadiusZ * 0.58;
+  const coreRadiusY = crownRadiusY * 0.64;
   const coreTop = {
     x: Math.cos(corePhase) * crownRadiusX * 0.055,
     y: crownCenterY + coreRadiusY,
@@ -413,7 +414,7 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
   };
   const coreBottom = {
     x: -Math.cos(corePhase) * crownRadiusX * 0.04,
-    y: crownCenterY - coreRadiusY * 0.88,
+    y: crownCenterY - coreRadiusY * 0.58,
     z: -Math.sin(corePhase) * crownRadiusZ * 0.04,
   };
   const coreRing: Vec3Tuple[] = [];
