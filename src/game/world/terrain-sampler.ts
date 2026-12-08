@@ -325,7 +325,34 @@ export const NEW_CABELL_WALKWAY_TERRAIN_GRADING = {
   stairTransitionMeters: 0.9,
   stairOpenStructureGapMeters: 0.12,
   stairEndContactMeters: 1.8,
+  courtyardFloorElevation: -14.62,
+  courtyardTransitionMeters: 2.65,
 } as const;
+
+/**
+ * Inferred lower-court regrade boundary, tightly inside the Old/New Cabell U.
+ * The curved footway and stair centerlines remain measured; only the enclosed
+ * court floor inside this polygon is smoothed to the walking surface datum.
+ * The outer south slope is far outside the bounded transition.
+ */
+export const NEW_CABELL_COURTYARD_POLYGON: readonly (readonly [number, number])[] = Object.freeze([
+  [-159.2, 315.9],
+  [-154.5, 318.3],
+  [-149.5, 321.7],
+  [-144.0, 325.7],
+  [-138.5, 328.0],
+  [-131.5, 328.7],
+  [-123.0, 327.5],
+  [-119.5, 332.4],
+  [-121.5, 335.2],
+  [-128.5, 338.6],
+  [-137.0, 339.4],
+  [-143.0, 337.2],
+  [-148.3, 335.2],
+  [-154.0, 333.8],
+  [-160.0, 331.3],
+  [-161.5, 323.5],
+]);
 
 interface NewCabellProfileNode {
   readonly x: number;
@@ -442,6 +469,7 @@ function sampleProfileCorridor(x: number, z: number, profile: readonly NewCabell
 export interface NewCabellWalkwayTerrainGradingEvaluation {
   readonly rawHeight: number;
   readonly gradedHeight: number;
+  readonly courtyardWeight: number;
   readonly footwayWeight: number;
   readonly stairWeight: number;
   readonly cutDepth: number;
@@ -451,8 +479,20 @@ export interface NewCabellWalkwayTerrainGradingEvaluation {
 /** Evaluates the narrow New Cabell measured-circulation grading operator. */
 export function evaluateNewCabellWalkwayTerrainGrading(x: number, z: number, rawHeight: number): NewCabellWalkwayTerrainGradingEvaluation {
   let graded = rawHeight;
+  let courtyardWeight = 0;
   let footwayWeight = 0;
   let stairWeight = 0;
+
+  // First establish the coherent enclosed lower-court landform. This is a
+  // bounded cut/fill floor, not a landscape-scale terrace: the measured
+  // footway and stair corridor operators below still run afterward and exact
+  // measured circulation support therefore wins wherever they overlap.
+  const insideCourtyard = pointInPlanPolygon(x, z, NEW_CABELL_COURTYARD_POLYGON);
+  const courtyardDistance = distanceToPlanPolygon(x, z, NEW_CABELL_COURTYARD_POLYGON);
+  courtyardWeight = transitionWeight(insideCourtyard ? 0 : courtyardDistance, NEW_CABELL_WALKWAY_TERRAIN_GRADING.courtyardTransitionMeters);
+  if (courtyardWeight > 0) {
+    graded += (NEW_CABELL_WALKWAY_TERRAIN_GRADING.courtyardFloorElevation - graded) * courtyardWeight;
+  }
 
   let footwayTarget: { weight: number; elevation: number } | null = null;
   for (const profile of [NEW_CABELL_CURVED_WALKWAY_PROFILE, NEW_CABELL_NORTH_CONNECTOR_PROFILE, NEW_CABELL_WEST_UPPER_CONNECTOR_PROFILE, NEW_CABELL_WEST_UPPER_FOOTWAY_PROFILE] as const) {
@@ -507,6 +547,7 @@ export function evaluateNewCabellWalkwayTerrainGrading(x: number, z: number, raw
   return {
     rawHeight,
     gradedHeight: graded,
+    courtyardWeight,
     footwayWeight,
     stairWeight,
     cutDepth: Math.max(0, rawHeight - graded),

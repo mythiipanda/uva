@@ -54,6 +54,17 @@ describe("New Cabell narrow walkway terrain grading", () => {
     expect(sampler.sampleHeight(-143, 385)).toBeCloseTo(-18.065, 8);
   });
 
+  it("flattens only the bounded inner lower court while preserving measured circulation elevations", () => {
+    const inside = evaluateNewCabellWalkwayTerrainGrading(-136, 335, -13);
+    expect(inside.courtyardWeight).toBe(1);
+    expect(inside.gradedHeight).toBeCloseTo(-14.62, 2);
+
+    const sampler = createTerrainSampler(world.terrain);
+    expect(sampler.sampleHeight(-136, 335)).toBeCloseTo(-14.62, 2);
+    expect(Math.abs(sampler.sampleHeight(-136.1, 333.1) - (-14.62))).toBeLessThanOrEqual(0.075);
+    expect(sampler.sampleHeight(-143, 385)).toBeCloseTo(-18.065, 8);
+  });
+
   it("uses one graded lattice in authoritative and cached production samplers", () => {
     const sampler = createTerrainSampler(world.terrain);
     const cached = createCachedTerrainSampler(sampler);
