@@ -1,3 +1,4 @@
+import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { encodeWorldPack } from "../scripts/lib/world-pack";
 import { compileGroundObject } from "../scripts/lib/ground-objects";
@@ -6,7 +7,7 @@ import { emptyWorldSnapshot, ROTUNDA_LAT, ROTUNDA_LON, validateWorldSnapshot } f
 import type { OsmElement } from "../scripts/lib/osm";
 import { decodeWorldPack } from "../src/game/world/pack";
 import { createCollisionSystem } from "../src/game/world/collision";
-import { buildGroundObjects } from "../src/game/world/ground-objects";
+import { benchVariant, buildGroundObjects } from "../src/game/world/ground-objects";
 import { bicycleRackHoopCount, GROUND_OBJECT_TAG_KEYS } from "../src/game/world/ground-object-layout";
 import type { WorldLine, WorldPoint } from "../src/types/world";
 
@@ -142,6 +143,56 @@ describe("central ground-object schema, collision, and rendering", () => {
     expect(objects.stats.instances).toBe(1 + 2 + 1 + 1 + 1);
     expect(objects.stats.drawCalls).toBeLessThanOrEqual(5);
     expect(objects.stats.triangles).toBeLessThan(10000);
+    objects.dispose();
+  });
+
+  it("routes evidence-tagged benches into backrest, backless, and concrete forms", () => {
+    expect(benchVariant({ tags: {} })).toBe("wood-backrest");
+    expect(benchVariant({ tags: { backrest: "no" } })).toBe("wood-backless");
+    expect(benchVariant({ tags: { material: "concrete", backrest: "no" } })).toBe("concrete-backless");
+
+    const world = emptyWorldSnapshot();
+    world.points.push(
+      { id: "bench-backed", position: [0, 0], kind: "bench", tags: objectTags({ backrest: "yes" }) },
+      { id: "bench-backless", position: [3, 0], kind: "bench", tags: objectTags({ backrest: "no" }) },
+      { id: "bench-concrete", position: [6, 0], kind: "bench", tags: objectTags({ material: "concrete", backrest: "no" }) },
+    );
+    const objects = buildGroundObjects(world);
+    const benches = objects.group.getObjectByName("benches") as THREE.Mesh;
+    expect(benches.userData.variantCounts).toEqual({
+      "wood-backrest": 1,
+      "wood-backless": 1,
+      "concrete-backless": 1,
+    });
+    expect(benches.geometry.getAttribute("color")).toBeTruthy();
+    expect((benches.material as THREE.MeshLambertMaterial).vertexColors).toBe(true);
+    const positions = benches.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const seatTopZs = new Set<string>();
+    const maxYNear = (xCenter: number): number => {
+      let maxY = 0;
+      for (let vertex = 0; vertex < positions.count; vertex += 1) {
+        if (Math.abs(positions.getX(vertex) - xCenter) < 1.01) maxY = Math.max(maxY, positions.getY(vertex));
+      }
+      return maxY;
+    };
+    for (let vertex = 0; vertex < positions.count; vertex += 1) {
+      if (Math.abs(positions.getX(vertex)) < 1.01 && Math.abs(positions.getY(vertex) - 0.465) < 1e-5) {
+        seatTopZs.add(positions.getZ(vertex).toFixed(3));
+      }
+    }
+    expect(seatTopZs.size).toBeGreaterThanOrEqual(8);
+    const colors = benches.geometry.getAttribute("color") as THREE.BufferAttribute;
+    const colorKeys = new Set<string>();
+    for (let vertex = 0; vertex < colors.count; vertex += 1) {
+      colorKeys.add(`${colors.getX(vertex).toFixed(3)},${colors.getY(vertex).toFixed(3)},${colors.getZ(vertex).toFixed(3)}`);
+    }
+    expect(colorKeys.size).toBeGreaterThanOrEqual(3);
+    expect(maxYNear(0)).toBeGreaterThan(0.9);
+    expect(maxYNear(3)).toBeLessThan(0.5);
+    expect(maxYNear(6)).toBeLessThan(0.55);
+    expect(positions.count / 3).toBe(178);
+    expect(objects.stats.instances).toBe(3);
+    expect(objects.stats.drawCalls).toBe(1);
     objects.dispose();
   });
 });
