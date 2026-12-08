@@ -4,6 +4,9 @@ import worldJson from "../public/data/world.json";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 import { createWorldMaterials } from "../src/game/render/materials";
 import { buildLandmarks } from "../src/game/world/landmarks";
+import { pathSurfaceJointSpec } from "../src/game/world/hardscape";
+import { collectMeasuredStairRuns } from "../src/game/world/steps";
+import { createTerrainSampler } from "../src/game/world/terrain-sampler";
 import type { WorldSnapshot } from "../src/types/world";
 
 const world = worldJson as unknown as WorldSnapshot;
@@ -30,7 +33,7 @@ function targetWorld(): WorldSnapshot {
 
 function buildNewCabell() {
   const materials = createWorldMaterials();
-  const result = buildLandmarks(targetWorld(), materials);
+  const result = buildLandmarks(targetWorld(), materials, createTerrainSampler(world.terrain));
   const landmark = result.group.getObjectByName("landmark-new-cabell-hall");
   expect(landmark).toBeTruthy();
   return { materials, landmark: landmark as THREE.Object3D };
@@ -133,7 +136,7 @@ describe("New Cabell Hall measured massing", () => {
     const { materials, landmark } = buildNewCabell();
     const triangles = triangleCount(landmark);
 
-    expect(triangles).toBeLessThanOrEqual(2866);
+    expect(triangles).toBeLessThanOrEqual(3000);
     expect(landmark.userData.triangleBudget.total).toBe(triangles);
     expect(landmark.userData.features.measuredFacade).toBe(false);
     expect(landmark.userData.features.inferredFenestrationRegularized).toBe(true);
@@ -147,4 +150,39 @@ describe("New Cabell Hall measured massing", () => {
     );
     materials.dispose();
   });
+
+
+  it("represents measured courtyard circulation as thin concrete and open collision-matched stair construction", () => {
+    const { materials, landmark } = buildNewCabell();
+    const features = landmark.userData.features as Record<string, number | boolean | string>;
+    expect(features.courtyardOpenMeasuredStairs).toBe(2);
+    expect(features.courtyardMeasuredStairTreadPlanes).toBe(51);
+    expect(features.courtyardNorthConnectorRetainingEdges).toBe(2);
+    expect(features.duplicateMonolithicExteriorStairMass).toBe(false);
+    expect(features.courtyardTerrainDrapedWalkingSurfaces).toBe(false);
+    expect(features.westCourtyardExteriorStair).toBe(true);
+    expect(landmark.userData.provenance.measured.join(" ")).toContain("w879956820");
+    expect(landmark.userData.provenance.measured.join(" ")).toContain("w879956818");
+    expect(landmark.userData.provenance.inferred.join(" ")).toContain("partial flight evidence");
+
+    for (const id of ["w879956818", "w879956819", "w879956821"]) {
+      const line = world.lines.find((candidate) => candidate.id === id)!;
+      const spec = pathSurfaceJointSpec(line);
+      expect(spec?.spacing, id).toBeCloseTo(4.35, 5);
+      expect(spec?.depth, id).toBeLessThanOrEqual(0.022);
+      expect(spec?.construction, id).toBeUndefined();
+    }
+
+    const stairs = collectMeasuredStairRuns(world, createTerrainSampler(world.terrain));
+    const west = stairs.byLineId.get("w879956822")!;
+    const east = stairs.byLineId.get("w879956820")!;
+    expect(west.stepCount).toBe(15);
+    expect(east.semanticStepCount).toBe(18);
+    expect(east.stepCount).toBe(36);
+    expect(east.stepCountAdjusted).toBe(true);
+    expect(east.riserHeight).toBeLessThanOrEqual(0.18);
+    expect(stairs.rejections.filter((rejection) => rejection.lineId === "w879956820")).toHaveLength(0);
+    materials.dispose();
+  });
+
 });

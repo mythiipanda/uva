@@ -24,11 +24,14 @@ import {
   WOOD_AREA,
 } from "../materials/palette";
 import type { WorldMaterials } from "../render/materials";
-import { colorRGB, type GeometrySink, type SinkResolver } from "../render/merge";
+import { colorRGB, pushQuad, type GeometrySink, type SinkResolver } from "../render/merge";
 import type { ChunkBuilder } from "./chunks";
 import { appendRingCrossings, ensureCCW, hashString, pointInPolygon, polygonCentroid, simplifyPolyline, simplifyRing, valueNoise2 } from "./geo";
 import {
+  NEW_CABELL_WALKWAY_SURFACE_LIFT,
+  NEW_CABELL_WEST_STAIR_BARRIER_ID,
   PLAZA_PAVING_JOINT_LIFT,
+  isNewCabellMeasuredWalkway,
   lineInCampusRouteContinuityCorridor,
   pathEdgeColor,
   pathSurfaceColor,
@@ -47,9 +50,9 @@ import { axisCoords, axisPoint, lawnAxis, type LawnAxis } from "./lawn";
 import { buildLawnSection, sampleLongitudinalCenterline } from "./lawn-section";
 import { composeTurfDetailTint, createGroundDetailLookup, type GroundDetailLookup, type TurfDetailSample } from "./ground-detail";
 import { pushClosedPerimeterBandTo, pushDashedRibbonTo, pushFlatRibbonSideBandsTo, pushFlatRibbonTo, pushWallStripTo } from "./ribbons";
-import { collectMeasuredStairRuns, pushMeasuredStairRun } from "./steps";
+import { collectMeasuredStairRuns, isNewCabellAuthoredStairId, pushMeasuredStairRun } from "./steps";
 import { collectStructuredCrossings, pushStructuredCrossing } from "./structured-crossings";
-import { createBlendedInnerGrid, createTerrainSampler, gradeScottTerrainHeight, scottTerrainGradingDatum, type TerrainSampler } from "./terrain-sampler";
+import { createBlendedInnerGrid, createTerrainSampler, gradeAuthoredTerrainHeight, scottTerrainGradingDatum, type TerrainSampler } from "./terrain-sampler";
 import { createTerrainHeightReader } from "./terrain-height-storage";
 import { createTerrainConformance, pushTerrainConformingHorizontalTriangle, type TerrainConformance } from "./terrain-conformance";
 import { clipPolylineOutsideChainage, collectCirculationCrossSections, type CirculationSliceModel } from "./circulation-cross-section";
@@ -381,7 +384,7 @@ export function createCachedTerrainSampler(sampler: TerrainSampler): TerrainSamp
   const gradingDatum = scottTerrainGradingDatum(terrain);
   const outerHeightAt = memoizedGridHeightAt(terrain.cols, terrain.rows, (gx, gz) => {
     const rawHeight = readOuterHeight(gz * terrain.cols + gx) ?? 0;
-    return gradeScottTerrainHeight(
+    return gradeAuthoredTerrainHeight(
       terrain.originX + gx * terrain.cellSize,
       terrain.originZ + gz * terrain.cellSize,
       rawHeight,
@@ -614,6 +617,43 @@ function createSmoothTerrainNormalSampler(terrain: TerrainSampler): (x: number, 
   };
 }
 
+function pushSmoothNewCabellBarrier(
+  line: WorldLine,
+  terrain: TerrainSampler,
+  sinkFor: (x: number, z: number) => GeometrySink,
+): void {
+  const half = line.width / 2;
+  const [r, g, b] = colorRGB(STONE);
+  for (let index = 0; index < line.points.length - 1; index += 1) {
+    const a = line.points[index]!;
+    const c = line.points[index + 1]!;
+    const dx = c[0] - a[0];
+    const dz = c[1] - a[1];
+    const length = Math.hypot(dx, dz);
+    if (length < 1e-6) continue;
+    const nx = dz / length;
+    const nz = -dx / length;
+    const groundA = terrain.sampleHeight(a[0], a[1]);
+    const groundC = terrain.sampleHeight(c[0], c[1]);
+    const bottomA = groundA - 0.08;
+    const bottomC = groundC - 0.08;
+    const topA = groundA + 0.85;
+    const topC = groundC + 0.85;
+    const a1x = a[0] + nx * half;
+    const a1z = a[1] + nz * half;
+    const a2x = a[0] - nx * half;
+    const a2z = a[1] - nz * half;
+    const c1x = c[0] + nx * half;
+    const c1z = c[1] + nz * half;
+    const c2x = c[0] - nx * half;
+    const c2z = c[1] - nz * half;
+    const sink = sinkFor((a[0] + c[0]) / 2, (a[1] + c[1]) / 2);
+    pushQuad(sink, a1x, bottomA, a1z, c1x, bottomC, c1z, c1x, topC, c1z, a1x, topA, a1z, nx, 0, nz, r, g, b);
+    pushQuad(sink, c2x, bottomC, c2z, a2x, bottomA, a2z, a2x, topA, a2z, c2x, topC, c2z, -nx, 0, -nz, r, g, b);
+    pushQuad(sink, a1x, topA, a1z, c1x, topC, c1z, c2x, topC, c2z, a2x, topA, a2z, 0, 1, 0, r, g, b);
+  }
+}
+
 export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materials: WorldMaterials, sampler?: TerrainSampler, options: TerrainBuildOptions = {}): TerrainResult {
   const group = new THREE.Group();
   group.name = "terrain";
@@ -826,6 +866,13 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   let explicitColonnades = false;
   for (const line of world.lines) {
     if (line.points.length < 2) continue;
+    // w879956824 is measured layer=-1 stair evidence inside the west underpass.
+    // It is rejected by the layer-zero measured-stair support model, so drawing
+    // it again as an ordinary terrain-draped surface creates the broad zigzag
+    // plate that used to obscure the open west courtyard stair. Keep the OSM
+    // evidence in world data but do not fabricate an unsupported surface at
+    // courtyard grade.
+    if (line.id === "w879956824") continue;
     if (circulationSliceByRoadId.has(line.id) || circulationReplacedCrossingIds.has(line.id)) continue;
     if (line.id.startsWith("colonnade")) {
       explicitColonnades = true;
@@ -837,8 +884,13 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
       continue;
     }
     if (line.kind === "wall" || line.kind === "barrier") {
-      const height = line.kind === "wall" ? 1.05 : 0.85;
-      pushWallStripTo(densifyPolyline(line.points, terrain), line.width, height, LINE_COLORS[line.kind], 0, solidSink);
+      // The measured west-stair barrier is emitted after terrain displacement
+      // as smooth sloped retaining-edge planes. Drawing it here as a densely
+      // terrain-draped strip makes a warped faceted stone ribbon.
+      if (line.id !== NEW_CABELL_WEST_STAIR_BARRIER_ID) {
+        const height = line.kind === "wall" ? 1.05 : 0.85;
+        pushWallStripTo(densifyPolyline(line.points, terrain), line.width, height, LINE_COLORS[line.kind], 0, solidSink);
+      }
       continue;
     }
     if (structuredCrossings.byLineId.has(line.id)) continue;
@@ -855,7 +907,8 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     const measuredLine = measuredHardscapeLine(line);
     const campusRouteEdge = campusRouteLine(line);
     const detailedRouteEdge = centralEdge || campusRouteEdge;
-    const flushConcreteFootway = centralEdge && line.circulation?.feature === "footway" && line.circulation.surface === "concrete";
+    const newCabellWalkway = isNewCabellMeasuredWalkway(line);
+    const flushConcreteFootway = newCabellWalkway || (centralEdge && line.circulation?.feature === "footway" && line.circulation.surface === "concrete");
     const edgePoints = measuredLine
       ? flushConcreteFootway
         ? densifyPolyline(simplified, terrain)
@@ -916,14 +969,17 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     }
     const surfaceRuns = measuredLine ? edgeRuns : runs;
     for (const run of surfaceRuns) {
-      if (line.width >= 1.8) {
+      if (line.width >= 1.8 && !newCabellWalkway) {
         if (measuredLine) {
           pushFlatRibbonSideBandsTo(run, line.width / 2, bedWidth / 2, SURFACE_Y.pathBed, edgeColor, solidSink, tintSeed + 17, 1, edgeConformance);
         } else {
           pushFlatRibbonTo(run, bedWidth, SURFACE_Y.pathBed, edgeColor, solidSink, tintSeed + 17, 1, edgeConformance);
         }
       }
-      pushFlatRibbonTo(run, line.width, SURFACE_Y.path, surfaceColor, solidSink, tintSeed, 1, edgeConformance);
+      // New Cabell's measured footway finish is a thin walking-scale concrete
+      // surface, not a broad dark bed plus floating ribbon. Its visible top is
+      // only 28 mm above the authoritative terrain/collision support.
+      pushFlatRibbonTo(run, line.width, newCabellWalkway ? NEW_CABELL_WALKWAY_SURFACE_LIFT : SURFACE_Y.path, surfaceColor, solidSink, tintSeed, 1, edgeConformance);
       if (jointSpec) {
         pushPathSurfaceJointsTo(run, line.width, jointSpec, solidSink, flushConcreteFootway ? measuredPathConformance : terrainConformance);
       }
@@ -1009,7 +1065,21 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   }
 
   displaceTrackedSinks();
+
+  const westStairBarrier = world.lines.find((line) => line.id === NEW_CABELL_WEST_STAIR_BARRIER_ID);
+  if (westStairBarrier) {
+    // Follow the measured barrier centerline with two smooth sloped stone-edge
+    // planes rather than dense terrain-lattice facets or oversized level blocks.
+    // The slim edge closes the stair/footway grade without becoming a terrace.
+    pushSmoothNewCabellBarrier(westStairBarrier, terrain, (x, z) => chunks.sinkFor(x, z, "solid"));
+  }
+
   for (const stairRun of measuredStairs.runs) {
+    // New Cabell's two measured flights remain active in the shared collision
+    // model, but their visible construction is the landmark-authored open
+    // industrial stair. Drawing the generic solid assembly here as well would
+    // create a duplicate monolithic stair mass and z-fighting treads.
+    if (isNewCabellAuthoredStairId(stairRun.lineId)) continue;
     pushMeasuredStairRun(stairRun, (x, z) => chunks.sinkFor(x, z, "solid"));
   }
   for (const crossing of structuredCrossings.crossings) {
