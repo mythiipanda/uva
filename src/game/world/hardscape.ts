@@ -16,12 +16,11 @@ import {
 } from "../materials/palette";
 import { colorRGB, pushQuad, type SinkResolver } from "../render/merge";
 import { appendRingCrossings, majorAxis, pointInPolygon } from "./geo";
-import { pushDashedRibbonTo, pushFlatRibbonSideBandsTo, pushFlatRibbonTo } from "./ribbons";
-import type { TerrainConformance } from "./terrain-conformance";
+import { pushFlatRibbonSideBandsTo, pushFlatRibbonTo } from "./ribbons";
+import { pushTerrainConformingHorizontalTriangle, type TerrainConformance } from "./terrain-conformance";
 
 export const CROSSWALK_PAINT = 0xd9d4c7;
 export const CROSSING_PLATE_Y = 0.1;
-export const CROSSING_STRIPE_Y = 0.112;
 export const PATH_SURFACE_JOINT_Y = 0.09;
 
 const ASPHALT_PATH = 0x555b61;
@@ -270,13 +269,13 @@ export function describeOuterRouteHardscapeAdmission(lines: readonly WorldLine[]
       width: "compiled runtime widths are preserved; absent OSM width tags are reported as feature defaults rather than claimed as measured widths",
       material: "surface-tagged ways keep their compiled surface; untagged sidewalks/crossings keep pre-existing runtime fallbacks and are not represented as new material measurements",
       crossings: "only existing OSM crossing centerlines receive crossing plates/striping",
-      vertical: "no new vertical profiles are invented; measured steps and the existing curb/gutter template remain the only vertical construction mechanisms",
+      vertical: "no measured vertical profile is claimed; detailed crossings stay flush with the existing carriageway hierarchy and rely on terrain displacement for grade continuity, while measured steps and authored cross-sections remain separate",
       crossSections: "schema-v2 runtime activation is unchanged; w341713427 remains inactive compiled evidence only",
     },
     expansionControl: {
       areaAdmission: "unchanged: no outer plaza/area detail expansion",
       networkAdmission: "closed explicit line-id set; no blanket outer-network activation",
-      intersectionPolicy: "no invented corner radii, curb ramps, lane markings, road narrowing, or intersection geometry",
+      intersectionPolicy: "no invented intersection centerlines, widening, lane markings, or measured corner-radius claims; crossing regularization is constrained to existing admitted OSM crossing geometry",
     },
   };
 }
@@ -314,7 +313,7 @@ export function describeCentralCornerHardscapeAdmission(lines: readonly WorldLin
       outOfBoundsAdmittedLineIds,
       everyOutOfBoundsAdmissionIsExplicit: outOfBoundsAdmittedLineIds.every((id) => CENTRAL_CORNER_ADMITTED_LINE_IDS.has(id)),
       areaAdmission: "unchanged: campus-route area detail remains limited to the pre-existing central-campus bounds",
-      intersectionPolicy: "no invented corner radii, curb ramps, crossings, road narrowing, or intersection geometry",
+      intersectionPolicy: "no invented crossings, road narrowing, intersection centerlines, or measured corner-radius claims; detailed crossings stay on existing OSM centerlines as flush terrain-conforming lattices",
     },
   };
 }
@@ -863,25 +862,111 @@ function polylineLength(points: readonly Vec2[]): number {
   return length;
 }
 
-function endBarPoints(points: readonly Vec2[], width: number, depth: number, end: "start" | "end"): Vec2[] | null {
-  if (points.length < 2) return null;
-  const a = end === "start" ? points[0]! : points[points.length - 1]!;
-  const b = end === "start" ? points[1]! : points[points.length - 2]!;
-  const dx = b[0] - a[0];
-  const dz = b[1] - a[1];
-  const length = Math.hypot(dx, dz);
-  if (length < 1e-6) return null;
-  const ux = dx / length;
-  const uz = dz / length;
-  const nx = uz;
-  const nz = -ux;
-  const cx = a[0] + ux * depth * 0.55;
-  const cz = a[1] + uz * depth * 0.55;
+// The generic route network has no measured vertical profile. Detailed crossings
+// therefore remain slightly separated from the existing runtime carriageway
+// instead of inventing a longitudinal elevation profile: 0.093 m road surface plus
+// a 4 mm anti-z-fighting clearance. Terrain displacement still carries the whole
+// lattice across measured grades, while authored curb/gutter cross-sections remain
+// the separate measured vertical-continuity mechanism.
+export const CROSSING_SURFACE_Y = 0.097;
+
+interface CrossingContinuityFrame {
+  x: number;
+  z: number;
+  nx: number;
+  nz: number;
+}
+
+function crossingContinuityFrames(points: readonly Vec2[]): CrossingContinuityFrame[] {
+  const { cumulative, length } = createPathChainage(points);
+  if (length <= 1e-6) return [];
+  const stations = new Set<number>(cumulative);
+  stations.add(0);
+  stations.add(length);
+
+  const ordered = [...stations]
+    .filter((station) => station >= -1e-7 && station <= length + 1e-7)
+    .map((station) => Math.min(length, Math.max(0, station)))
+    .sort((a, b) => a - b)
+    .filter((station, index, all) => index === 0 || station - all[index - 1]! > 1e-5);
+  return ordered.map((station) => {
+    const frame = pathFrameAt(points, cumulative, station);
+    const before = pathFrameAt(points, cumulative, Math.max(0, station - 0.025));
+    const after = pathFrameAt(points, cumulative, Math.min(length, station + 0.025));
+    const tx0 = before.ux + after.ux;
+    const tz0 = before.uz + after.uz;
+    const tangentLength = Math.hypot(tx0, tz0);
+    const tx = tangentLength > 1e-7 ? tx0 / tangentLength : frame.ux;
+    const tz = tangentLength > 1e-7 ? tz0 / tangentLength : frame.uz;
+    return {
+      x: frame.cx,
+      z: frame.cz,
+      nx: tz,
+      nz: -tx,
+    };
+  });
+}
+
+/**
+ * Replaces the former stack of independent plate, paint, and end-bar ribbons for
+ * detailed corridor crossings. One measured-centerline lattice carries the asphalt
+ * plate and the two restrained edge markings as adjacent lanes, so the paint cannot
+ * fray, float, or z-fight at bends. The surface stays flush as one carriageway-height
+ * lattice while the existing terrain-conformance triangulation carries it through
+ * measured grade changes. No end bars are drawn: the compiled OSM crossing evidence
+ * does not measure a specific transverse marking, and adding one was visual invention.
+ */
+function pushDetailedContinuousCrossingTo(
+  points: readonly Vec2[],
+  width: number,
+  surface: WorldLineSurface | undefined,
+  sinkFor: SinkResolver,
+  terrainConformance?: TerrainConformance,
+): void {
+  const frames = crossingContinuityFrames(points);
+  if (frames.length < 2) return;
   const half = width / 2;
-  return [
-    [cx + nx * half, cz + nz * half],
-    [cx - nx * half, cz - nz * half],
-  ];
+  const stripeWidth = Math.min(0.16, Math.max(0.1, width * 0.075));
+  const plateHex = crossingPlateColor(surface);
+  if (width - stripeWidth * 2 <= 0.08) {
+    pushFlatRibbonTo(points, width, CROSSING_SURFACE_Y, plateHex, sinkFor, 0, 1, terrainConformance);
+    return;
+  }
+  const lateralBounds = [-half, -half + stripeWidth, half - stripeWidth, half];
+  for (let index = 0; index < frames.length - 1; index += 1) {
+    const a = frames[index]!;
+    const b = frames[index + 1]!;
+    for (let lane = 0; lane < 3; lane += 1) {
+      const l0 = lateralBounds[lane]!;
+      const l1 = lateralBounds[lane + 1]!;
+      const hex = lane === 1 ? plateHex : CROSSWALK_PAINT;
+      const [r, g, blue] = colorRGB(hex);
+      const a0x = a.x + a.nx * l0;
+      const a0z = a.z + a.nz * l0;
+      const a1x = a.x + a.nx * l1;
+      const a1z = a.z + a.nz * l1;
+      const b0x = b.x + b.nx * l0;
+      const b0z = b.z + b.nz * l0;
+      const b1x = b.x + b.nx * l1;
+      const b1z = b.z + b.nz * l1;
+      const sink = sinkFor((a0x + a1x + b0x + b1x) / 4, (a0z + a1z + b0z + b1z) / 4);
+      if (terrainConformance) {
+        const vertex = (x: number, z: number) => ({ x, z, r, g, b: blue });
+        pushTerrainConformingHorizontalTriangle(sink, vertex(a0x, a0z), vertex(b0x, b0z), vertex(b1x, b1z), CROSSING_SURFACE_Y, terrainConformance);
+        pushTerrainConformingHorizontalTriangle(sink, vertex(a0x, a0z), vertex(b1x, b1z), vertex(a1x, a1z), CROSSING_SURFACE_Y, terrainConformance);
+      } else {
+        pushQuad(
+          sink,
+          a0x, CROSSING_SURFACE_Y, a0z,
+          b0x, CROSSING_SURFACE_Y, b0z,
+          b1x, CROSSING_SURFACE_Y, b1z,
+          a1x, CROSSING_SURFACE_Y, a1z,
+          0, 1, 0,
+          r, g, blue,
+        );
+      }
+    }
+  }
 }
 
 export function pushPedestrianCrossingTo(
@@ -894,22 +979,9 @@ export function pushPedestrianCrossingTo(
   terrainConformance?: TerrainConformance,
 ): void {
   if (points.length < 2 || width <= 0) return;
+  if (detailed) {
+    pushDetailedContinuousCrossingTo(points, width, surface, sinkFor, terrainConformance);
+    return;
+  }
   pushFlatRibbonTo(points, width, CROSSING_PLATE_Y, crossingPlateColor(surface), sinkFor, tintSeed, 1, terrainConformance);
-  if (!detailed) return;
-  const length = polylineLength(points);
-  if (length < 2.4) return;
-
-  const stripeWidth = Math.min(0.16, Math.max(0.1, width * 0.075));
-  const inset = Math.min(0.08, width * 0.04);
-  const lateralOffset = width / 2 - inset - stripeWidth / 2;
-  const endMargin = Math.min(0.16, length * 0.08);
-  for (const side of [-1, 1] as const) {
-    pushDashedRibbonTo(points, stripeWidth, CROSSING_STRIPE_Y, CROSSWALK_PAINT, sinkFor, length, 0, lateralOffset * side, endMargin, terrainConformance);
-  }
-
-  const barDepth = Math.min(0.22, Math.max(0.14, length * 0.035));
-  for (const end of ["start", "end"] as const) {
-    const bar = endBarPoints(points, width, barDepth, end);
-    if (bar) pushFlatRibbonTo(bar, barDepth, CROSSING_STRIPE_Y, CROSSWALK_PAINT, sinkFor, 0, 1, terrainConformance);
-  }
 }

@@ -7,7 +7,7 @@ import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
 import { UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM } from "../src/lib/interface.ts";
 
-const LANE_ID = "circulation-detail-v1";
+const LANE_ID = "circulation-intersections-v1";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const args = process.argv.slice(2);
@@ -262,12 +262,12 @@ async function captureMode(captureArgs) {
       : null;
 
     const views = [
-      lineViewDefinition(world, "corner-west-main-circulation-edge", "Corner/West Main: measured concrete sidewalk joints, asphalt gutter/edge hierarchy, and the existing OSM crossing should read as a physically continuous walking route", "w911087681", 0.62, 0, 0.94, 0.3, -0.42, true),
+      lineViewDefinition(world, "corner-west-main-crossing", "Corner/West Main crossing: the existing OSM crossing centerline, plate edges, and adjoining sidewalk endpoints should read as one physically continuous walking route", "w934338500", 0.02, 0.35, 0.98, -0.25, -0.38, true),
       lineViewDefinition(world, "central-lawn-crossing-pavers", "central Lawn crossing: brick/stone paver mortar and edge construction should sit close to the walking surface rather than reading as raised cords", "w267801642", 0.34, 0.36, 0.58, -0.32, -0.42, true),
-      lineViewDefinition(world, "newcomb-clemons-grade-change", "Newcomb/Clemons grade change: measured stair treads need restrained nosing edges while remaining terrain-conforming and collision-safe", "w338428287", 0.08, 0.15, 0.82, -0.05, -0.24),
-      lineViewDefinition(world, "newcomb-lowered-curb-ramp", "Newcomb crossing: only the OSM-supported lowered-kerb endpoint should show ramp-edge articulation; the unsupported raised endpoint must remain unchanged", "w932009532", 0.08, 0.45, 0.92, -0.25, -0.24),
-      lineViewDefinition(world, "madison-preston-approach", "Madison/Preston approach: the bounded existing sidewalk/crossing chain should carry restrained joints and crossing definition without network-wide clutter", "w1053956315", 0.02, 0.25, 0.92, 0.15, -0.3),
-      lineViewDefinition(world, "scott-athletics-sidewalk", "Scott/athletics sidewalk: the measured concrete walkway descending beside Alderman Road should read as jointed walkable construction rather than a flat strip", "w935852720", 0.45, 0, 0.78, 0.3, -0.4, true),
+      lineViewDefinition(world, "mccormick-alderman-crossing", "McCormick/Alderman crossing: measured sidewalk endpoints and the existing asphalt crossing should meet without a floating plate, hard seam, or invented intersection widening", "w929314302", 0.02, 0.35, 0.98, -0.2, -0.34, true),
+      lineViewDefinition(world, "newcomb-lowered-curb-ramp", "Newcomb measured cross-section control: only the OSM-supported lowered-kerb endpoint should show ramp-edge articulation; the unsupported raised endpoint must remain unchanged", "w932009532", 0.08, 0.45, 0.92, -0.25, -0.24),
+      lineViewDefinition(world, "madison-preston-crossing", "Madison/Preston crossing: the bounded existing crossing chain should carry aligned plate edges and restrained definition without network-wide clutter", "w1053956315", 0.02, 0.25, 0.92, 0.15, -0.3, true),
+      lineViewDefinition(world, "scott-athletics-grade-sidewalk", "Scott/athletics grade-change sidewalk: the measured concrete walkway descending beside Alderman Road should read as jointed walkable construction rather than a terraced or floating strip", "w935852720", 0.45, 0, 0.78, 0.3, -0.4, true),
     ];
 
     await mkdir(outDir, { recursive: true });
@@ -385,8 +385,8 @@ async function captureMode(captureArgs) {
       evidenceSeparation: {
         measured: "existing OSM way centerlines/tags, compiled crossing endpoints with lowered-kerb observations, measured stair counts/incline where present, terrain endpoints, and compiled cross-section stations; no geography is re-authored",
         published: "no new external dimensional publication or copied asset is introduced by this lane",
-        derived: "sub-centimetre nosing relief, control-joint spacing/lifts plus shallow derived arrises, measured-cross-section gutter-flowline seams, ramp-edge accent placement, and anti-z-fighting lifts derived from the existing admitted construction templates",
-        inferred: "untagged Madison/Preston and JPJ sidewalk material remains the pre-existing concrete fallback rather than a measured material claim; unsupported/unknown kerb endpoints receive no ramp accent",
+        derived: "sub-centimetre nosing relief, control-joint spacing/lifts plus shallow derived arrises, measured-cross-section gutter-flowline seams, ramp-edge accent placement, flush adjacent crossing paint/plate lanes sampled along existing centerlines for terrain-conforming grade continuity, and anti-z-fighting clearances derived from the existing admitted construction templates",
+        inferred: "untagged Madison/Preston and JPJ sidewalk material remains the pre-existing concrete fallback rather than a measured material claim; unsupported/unknown kerb endpoints receive no ramp accent, generic crossings claim no measured longitudinal profile, and no measured corner radius or transverse end-bar marking is claimed",
       },
       totals: {
         views: results.length,

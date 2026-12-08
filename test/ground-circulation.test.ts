@@ -6,8 +6,8 @@ import { colorRGB, createSink } from "../src/game/render/merge";
 import { ChunkBuilder } from "../src/game/world/chunks";
 import {
   CONCRETE_EDGE_Y,
+  CROSSING_SURFACE_Y,
   CROSSING_PLATE_Y,
-  CROSSING_STRIPE_Y,
   CROSSWALK_PAINT,
   PATH_SURFACE_JOINT_Y,
   ROAD_GUTTER_DROP,
@@ -252,7 +252,7 @@ describe("ground circulation hierarchy", () => {
     expect(pathSurfaceJointSpec(gravelFootway)).toBeNull();
   });
 
-  it("renders central crossings as asphalt plates with data-scoped markings", () => {
+  it("renders central crossings as continuous asphalt plates with edge-aligned markings", () => {
     const world = baseWorld();
     world.landmarks.push(
       { id: "rotunda", name: "Rotunda", position: [0, 0], radius: 30, category: "core", description: "test" },
@@ -268,10 +268,12 @@ describe("ground circulation hierarchy", () => {
     const ground = buildGround(world);
     const vertices = solidVertices(ground.built.group);
 
-    expect(verticesAtY(vertices, 0.078)).toHaveLength(0);
-    expect(verticesAtY(vertices, CROSSING_PLATE_Y).length).toBeGreaterThan(0);
-    expect(verticesAtY(vertices, CROSSING_STRIPE_Y).length).toBeGreaterThan(0);
-    expect(vertices.some((vertex) => colorClose(vertex, CROSSWALK_PAINT))).toBe(true);
+    const crossingVertices = verticesAtY(vertices, CROSSING_SURFACE_Y);
+    expect(crossingVertices.length).toBeGreaterThan(0);
+    expect(crossingVertices.some((vertex) => colorClose(vertex, CROSSWALK_PAINT))).toBe(true);
+    expect(crossingVertices.some((vertex) => !colorClose(vertex, CROSSWALK_PAINT))).toBe(true);
+    expect(verticesAtY(vertices, CROSSING_PLATE_Y)).toHaveLength(0);
+    expect(verticesAtY(vertices, 0.112)).toHaveLength(0);
     ground.dispose();
   });
 
@@ -496,7 +498,10 @@ describe("ground cover realism", () => {
     expect(verticesAtY(vertices, CONCRETE_EDGE_Y).length).toBeGreaterThan(0);
     expect(verticesAtY(vertices, PATH_SURFACE_JOINT_Y).length).toBeGreaterThan(0);
     expect(verticesAtY(vertices, 0.093 - ROAD_GUTTER_DROP).length).toBeGreaterThan(0);
-    expect(verticesAtY(vertices, CROSSING_STRIPE_Y).length).toBeGreaterThan(0);
+    const crossingVertices = verticesAtY(vertices, CROSSING_SURFACE_Y);
+    expect(crossingVertices.length).toBeGreaterThan(0);
+    expect(crossingVertices.some((vertex) => colorClose(vertex, CROSSWALK_PAINT))).toBe(true);
+    expect(crossingVertices.some((vertex) => !colorClose(vertex, CROSSWALK_PAINT))).toBe(true);
     expect(vertices.some((vertex) => colorClose(vertex, PLAZA_PAVING_JOINT))).toBe(true);
     ground.dispose();
   });
@@ -515,7 +520,7 @@ describe("ground cover realism", () => {
     expect(verticesAtY(vertices, CONCRETE_EDGE_Y)).toHaveLength(0);
     expect(verticesAtY(vertices, PATH_SURFACE_JOINT_Y)).toHaveLength(0);
     expect(verticesAtY(vertices, 0.093 - ROAD_GUTTER_DROP)).toHaveLength(0);
-    expect(verticesAtY(vertices, CROSSING_STRIPE_Y)).toHaveLength(0);
+    expect(verticesAtY(vertices, CROSSING_SURFACE_Y)).toHaveLength(0);
     expect(vertices.some((vertex) => colorClose(vertex, PLAZA_PAVING_JOINT))).toBe(false);
     ground.dispose();
   });
