@@ -252,6 +252,42 @@ describe("ground circulation hierarchy", () => {
     expect(pathSurfaceJointSpec(gravelFootway)).toBeNull();
   });
 
+  it("clips crosswalk paint and asphalt plate to the measured carriageway and continues as concrete beyond the road edge", () => {
+    const world = baseWorld();
+    world.lines.push(
+      { id: "clip-road", points: [[-100, -30], [-100, 30]], kind: "road", width: 8, circulation: { feature: "road", surface: "asphalt" } },
+      { id: "clip-crossing", points: [[-110, 0], [-90, 0]], kind: "path", width: 2, circulation: { feature: "crossing", surface: "asphalt" } },
+    );
+    const ground = buildGround(world);
+    const vertices = solidVertices(ground.built.group);
+
+    const crossingVertices = verticesAtY(vertices, CROSSING_SURFACE_Y);
+    expect(crossingVertices.length).toBeGreaterThan(0);
+    const paintVertices = crossingVertices.filter((vertex) => colorClose(vertex, CROSSWALK_PAINT));
+    expect(paintVertices.length).toBeGreaterThan(0);
+    expect(paintVertices.filter((vertex) => Math.abs(vertex.x + 100) > 4.3)).toHaveLength(0);
+    expect(crossingVertices.some((vertex) => colorClose(vertex, CONCRETE) && Math.abs(vertex.x + 100) > 4.3)).toBe(true);
+    ground.dispose();
+  });
+
+  it("keeps full-length crossing construction when no carriageway is present in the world", () => {
+    const world = baseWorld();
+    world.lines.push({
+      id: "roadless-crossing",
+      points: [[-110, 0], [-90, 0]],
+      kind: "path",
+      width: 2,
+      circulation: { feature: "crossing", surface: "asphalt" },
+    });
+    const ground = buildGround(world);
+    const vertices = solidVertices(ground.built.group);
+
+    const crossingVertices = verticesAtY(vertices, CROSSING_SURFACE_Y);
+    expect(crossingVertices.length).toBeGreaterThan(0);
+    expect(crossingVertices.some((vertex) => colorClose(vertex, CROSSWALK_PAINT) && Math.abs(vertex.x + 100) > 6)).toBe(true);
+    ground.dispose();
+  });
+
   it("renders central crossings as continuous asphalt plates with edge-aligned markings", () => {
     const world = baseWorld();
     world.landmarks.push(

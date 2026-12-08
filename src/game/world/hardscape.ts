@@ -987,14 +987,16 @@ interface CrossingContinuityFrame {
   z: number;
   nx: number;
   nz: number;
+  station: number;
 }
 
-function crossingContinuityFrames(points: readonly Vec2[]): CrossingContinuityFrame[] {
+function crossingContinuityFrames(points: readonly Vec2[], extraStations: readonly number[] = []): CrossingContinuityFrame[] {
   const { cumulative, length } = createPathChainage(points);
   if (length <= 1e-6) return [];
   const stations = new Set<number>(cumulative);
   stations.add(0);
   stations.add(length);
+  for (const station of extraStations) stations.add(station);
 
   const ordered = [...stations]
     .filter((station) => station >= -1e-7 && station <= length + 1e-7)
@@ -1015,8 +1017,124 @@ function crossingContinuityFrames(points: readonly Vec2[]): CrossingContinuityFr
       z: frame.cz,
       nx: tz,
       nz: -tx,
+      station,
     };
   });
+}
+
+interface CarriagewaySegment {
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  halfWidth: number;
+}
+
+export interface CarriagewayIndex {
+  cellSize: number;
+  grid: Map<string, number[]>;
+  segments: CarriagewaySegment[];
+  maxHalfWidth: number;
+}
+
+const CARRIAGEWAY_INDEX_CELL = 24;
+
+export function buildCarriagewayIndex(lines: readonly WorldLine[]): CarriagewayIndex {
+  const segments: CarriagewaySegment[] = [];
+  let maxHalfWidth = 0;
+  for (const line of lines) {
+    if (line.kind !== "road" || line.points.length < 2) continue;
+    const halfWidth = Math.max(0.5, line.width / 2);
+    for (let index = 0; index < line.points.length - 1; index += 1) {
+      const a = line.points[index]!;
+      const b = line.points[index + 1]!;
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-7) continue;
+      segments.push({ ax: a[0], az: a[1], bx: b[0], bz: b[1], halfWidth });
+      if (halfWidth > maxHalfWidth) maxHalfWidth = halfWidth;
+    }
+  }
+  const grid = new Map<string, number[]>();
+  segments.forEach((segment, segmentIndex) => {
+    const pad = maxHalfWidth + 1;
+    const minX = Math.min(segment.ax, segment.bx) - pad;
+    const maxX = Math.max(segment.ax, segment.bx) + pad;
+    const minZ = Math.min(segment.az, segment.bz) - pad;
+    const maxZ = Math.max(segment.az, segment.bz) + pad;
+    for (let gx = Math.floor(minX / CARRIAGEWAY_INDEX_CELL); gx <= Math.floor(maxX / CARRIAGEWAY_INDEX_CELL); gx += 1) {
+      for (let gz = Math.floor(minZ / CARRIAGEWAY_INDEX_CELL); gz <= Math.floor(maxZ / CARRIAGEWAY_INDEX_CELL); gz += 1) {
+        const key = `${gx},${gz}`;
+        const bucket = grid.get(key);
+        if (bucket) bucket.push(segmentIndex);
+        else grid.set(key, [segmentIndex]);
+      }
+    }
+  });
+  return { cellSize: CARRIAGEWAY_INDEX_CELL, grid, segments, maxHalfWidth };
+}
+
+function pointSegmentDistance(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const lengthSquared = dx * dx + dz * dz;
+  if (lengthSquared < 1e-9) return Math.hypot(px - ax, pz - az);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lengthSquared));
+  return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
+}
+
+export function pointOnCarriageway(index: CarriagewayIndex, x: number, z: number): boolean {
+  const key = `${Math.floor(x / index.cellSize)},${Math.floor(z / index.cellSize)}`;
+  const bucket = index.grid.get(key);
+  if (!bucket) return false;
+  for (const segmentIndex of bucket) {
+    const segment = index.segments[segmentIndex]!;
+    if (pointSegmentDistance(x, z, segment.ax, segment.az, segment.bx, segment.bz) <= segment.halfWidth) return true;
+  }
+  return false;
+}
+
+const CARRIAGEWAY_SAMPLE_STEP = 0.2;
+const CARRIAGEWAY_MERGE_GAP = 0.5;
+
+/**
+ * Measures the chainage intervals of a crossing centerline that physically lie
+ * on a carriageway. OSM crossing ways are measured kerb-to-walk centerlines and
+ * routinely continue well past the road edge across verges and sidewalks; the
+ * crosswalk plate and its paint are carriageway surface treatments, so the
+ * construction needs to know which portion of the measured centerline is
+ * actually roadway. Intervals are derived from the compiled road widths in the
+ * same world snapshot, not re-authored geometry.
+ */
+export function crossingCarriagewayIntervals(points: readonly Vec2[], index: CarriagewayIndex): [number, number][] {
+  const { cumulative, length } = createPathChainage(points);
+  if (length <= 1e-6 || index.segments.length === 0) return [];
+  const intervals: [number, number][] = [];
+  let runStart = -1;
+  const stationCount = Math.max(2, Math.ceil(length / CARRIAGEWAY_SAMPLE_STEP) + 1);
+  for (let step = 0; step < stationCount; step += 1) {
+    const station = Math.min(length, step * CARRIAGEWAY_SAMPLE_STEP);
+    const frame = pathFrameAt(points, cumulative, station);
+    const onRoad = pointOnCarriageway(index, frame.cx, frame.cz);
+    if (onRoad && runStart < 0) runStart = station;
+    if (!onRoad && runStart >= 0) {
+      intervals.push([runStart, station]);
+      runStart = -1;
+    }
+  }
+  if (runStart >= 0) intervals.push([runStart, length]);
+  const merged: [number, number][] = [];
+  for (const interval of intervals) {
+    const last = merged[merged.length - 1];
+    if (last && interval[0] - last[1] <= CARRIAGEWAY_MERGE_GAP) last[1] = interval[1];
+    else merged.push([interval[0], interval[1]]);
+  }
+  return merged;
+}
+
+function chainageOnCarriageway(intervals: readonly [number, number][], station: number): boolean {
+  for (const [start, end] of intervals) {
+    if (station >= start - 1e-6 && station <= end + 1e-6) return true;
+  }
+  return false;
 }
 
 /**
@@ -1034,8 +1152,14 @@ function pushDetailedContinuousCrossingTo(
   surface: WorldLineSurface | undefined,
   sinkFor: SinkResolver,
   terrainConformance?: TerrainConformance,
+  carriagewayIntervals?: readonly [number, number][],
 ): void {
-  const frames = crossingContinuityFrames(points);
+  const clipToCarriageway = carriagewayIntervals !== undefined && carriagewayIntervals.length > 0;
+  const boundaryStations: number[] = [];
+  if (clipToCarriageway) {
+    for (const [start, end] of carriagewayIntervals) boundaryStations.push(start, end);
+  }
+  const frames = crossingContinuityFrames(points, boundaryStations);
   if (frames.length < 2) return;
   const half = width / 2;
   const stripeWidth = Math.min(0.16, Math.max(0.1, width * 0.075));
@@ -1048,10 +1172,17 @@ function pushDetailedContinuousCrossingTo(
   for (let index = 0; index < frames.length - 1; index += 1) {
     const a = frames[index]!;
     const b = frames[index + 1]!;
+    // Crosswalk paint and the asphalt plate are carriageway surface treatments.
+    // Where the measured OSM crossing centerline continues past the road edge
+    // across verges and sidewalks, the lattice transitions to a plain
+    // walking-network concrete panel instead of dragging paint and asphalt
+    // across grass or over the adjoining sidewalk finish.
+    const midStation = (a.station + b.station) / 2;
+    const onCarriageway = !clipToCarriageway || chainageOnCarriageway(carriagewayIntervals, midStation);
     for (let lane = 0; lane < 3; lane += 1) {
       const l0 = lateralBounds[lane]!;
       const l1 = lateralBounds[lane + 1]!;
-      const hex = lane === 1 ? plateHex : CROSSWALK_PAINT;
+      const hex = onCarriageway ? (lane === 1 ? plateHex : CROSSWALK_PAINT) : CONCRETE;
       const [r, g, blue] = colorRGB(hex);
       const a0x = a.x + a.nx * l0;
       const a0z = a.z + a.nz * l0;
@@ -1081,6 +1212,50 @@ function pushDetailedContinuousCrossingTo(
   }
 }
 
+function splitPolylineAtChainage(points: readonly Vec2[], boundaries: readonly number[]): Vec2[] {
+  const { cumulative, length } = createPathChainage(points);
+  if (length <= 1e-6) return points.map((point) => [point[0], point[1]]);
+  const cuts = boundaries
+    .filter((boundary) => boundary > 1e-6 && boundary < length - 1e-6)
+    .sort((a, b) => a - b);
+  if (cuts.length === 0) return points.map((point) => [point[0], point[1]]);
+  const out: Vec2[] = [];
+  let cutIndex = 0;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const a = points[index]!;
+    const b = points[index + 1]!;
+    out.push([a[0], a[1]]);
+    const segmentStart = cumulative[index]!;
+    const segmentEnd = cumulative[index + 1]!;
+    while (cutIndex < cuts.length && cuts[cutIndex]! <= segmentStart + 1e-7) cutIndex += 1;
+    while (cutIndex < cuts.length && cuts[cutIndex]! < segmentEnd - 1e-7) {
+      const t = (cuts[cutIndex]! - segmentStart) / Math.max(1e-7, segmentEnd - segmentStart);
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+      cutIndex += 1;
+    }
+  }
+  const last = points[points.length - 1]!;
+  out.push([last[0], last[1]]);
+  return out;
+}
+
+function crossingChainageRuns(points: readonly Vec2[], intervals: readonly [number, number][]): { run: Vec2[]; onCarriageway: boolean }[] {
+  const boundaries: number[] = [];
+  for (const [start, end] of intervals) boundaries.push(start, end);
+  const split = splitPolylineAtChainage(points, boundaries);
+  const { cumulative } = createPathChainage(split);
+  const runs: { run: Vec2[]; onCarriageway: boolean }[] = [];
+  for (let index = 0; index < split.length - 1; index += 1) {
+    const midStation = (cumulative[index]! + cumulative[index + 1]!) / 2;
+    const onCarriageway = chainageOnCarriageway(intervals, midStation);
+    const segment: Vec2[] = [[split[index]![0], split[index]![1]], [split[index + 1]![0], split[index + 1]![1]]];
+    const last = runs[runs.length - 1];
+    if (last && last.onCarriageway === onCarriageway) last.run.push(segment[1]!);
+    else runs.push({ run: segment, onCarriageway });
+  }
+  return runs;
+}
+
 export function pushPedestrianCrossingTo(
   points: readonly Vec2[],
   width: number,
@@ -1089,11 +1264,20 @@ export function pushPedestrianCrossingTo(
   sinkFor: SinkResolver,
   tintSeed = 0,
   terrainConformance?: TerrainConformance,
+  carriageway?: CarriagewayIndex,
 ): void {
   if (points.length < 2 || width <= 0) return;
+  const intervals = carriageway ? crossingCarriagewayIntervals(points, carriageway) : [];
+  const clipToCarriageway = intervals.length > 0;
   if (detailed) {
-    pushDetailedContinuousCrossingTo(points, width, surface, sinkFor, terrainConformance);
+    pushDetailedContinuousCrossingTo(points, width, surface, sinkFor, terrainConformance, clipToCarriageway ? intervals : undefined);
     return;
   }
-  pushFlatRibbonTo(points, width, CROSSING_PLATE_Y, crossingPlateColor(surface), sinkFor, tintSeed, 1, terrainConformance);
+  if (!clipToCarriageway) {
+    pushFlatRibbonTo(points, width, CROSSING_PLATE_Y, crossingPlateColor(surface), sinkFor, tintSeed, 1, terrainConformance);
+    return;
+  }
+  for (const { run, onCarriageway } of crossingChainageRuns(points, intervals)) {
+    pushFlatRibbonTo(run, width, CROSSING_PLATE_Y, onCarriageway ? crossingPlateColor(surface) : CONCRETE, sinkFor, tintSeed, 1, terrainConformance);
+  }
 }
