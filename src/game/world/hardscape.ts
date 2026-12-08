@@ -53,6 +53,36 @@ export const PAVER_TRANSVERSE_JOINT_Y = 0.14;
 // construction-visualization depths, not measured OSM vertical dimensions.
 const CONTROL_JOINT_RELIEF_DROP = 0.006;
 
+export const RUPPEL_DRIVE_COMMERCE_PEDESTRIAN_WAY_ID = "w19779353";
+export const RUPPEL_DRIVE_PEDESTRIAN_JOINT_SPACING = 1.42;
+
+/**
+ * Narrow measured-way hook for the short Ruppel Drive fragment inside the
+ * Commerce precinct. The OSM centerline and compiled 7 m width are retained,
+ * but the rights-restricted design evidence consistently reads this fragment
+ * as the pedestrian forecourt/precinct rather than an asphalt carriageway
+ * continuation. Paving-unit size and joint rhythm are inferred construction
+ * visualization, not measured OSM surface dimensions.
+ */
+export function isRuppelDriveCommercePedestrianPrecinct(line: WorldLine): boolean {
+  return line.id === RUPPEL_DRIVE_COMMERCE_PEDESTRIAN_WAY_ID;
+}
+
+export function isRuppelDrivePedestrianPrecinctGeometry(
+  points: readonly Vec2[],
+  width: number,
+  surface: WorldLineSurface | undefined,
+): boolean {
+  if (points.length < 2 || Math.abs(width - 7) > 0.01 || surface !== "asphalt") return false;
+  const first = points[0]!;
+  const last = points[points.length - 1]!;
+  const forward = Math.hypot(first[0] + 24, first[1] - 399.3) <= 0.18 && Math.hypot(last[0] + 20.7, last[1] - 390.5) <= 0.18;
+  const reverse = Math.hypot(last[0] + 24, last[1] - 399.3) <= 0.18 && Math.hypot(first[0] + 20.7, first[1] - 390.5) <= 0.18;
+  if (!forward && !reverse) return false;
+  const length = polylineLength(points);
+  return length > 8 && length < 12;
+}
+
 export const PLAZA_PAVING_JOINT = CONTROL_JOINT;
 export const PLAZA_PAVING_JOINT_LIFT = 0.025;
 const PLAZA_PAVING_SPACING = 1.8;
@@ -804,6 +834,7 @@ function roadGutterDetailColor(surface: WorldLineSurface | undefined): number {
 }
 
 export function usesConstructedRoadSurface(line: WorldLine): boolean {
+  if (isRuppelDriveCommercePedestrianPrecinct(line)) return true;
   const surface = line.circulation?.surface;
   return surface === "asphalt" || surface === "concrete" || surface === "paved" || surface === "paving-stones" || surface === "brick";
 }
@@ -819,6 +850,21 @@ export function pushRoadSurfaceConstructionTo(
   terrainConformance?: TerrainConformance,
 ): number {
   if (points.length < 2 || width < 5.2) return 0;
+  if (isRuppelDrivePedestrianPrecinctGeometry(points, width, surface)) {
+    const edgeBandWidth = 0.24;
+    const innerHalf = width / 2 - edgeBandWidth;
+    const outerHalf = width / 2 - 0.014;
+    const jointLift = surfaceY + 0.019;
+    let count = 0;
+    pushFlatRibbonTo(points, width - 0.04, surfaceY + 0.004, PAVER_SURFACE, sinkFor, tintSeed, 1, terrainConformance);
+    count += 1;
+    pushFlatRibbonSideBandsTo(points, innerHalf, outerHalf, surfaceY + 0.007, PAVER_EDGE, sinkFor, tintSeed + 3, 0.97, terrainConformance);
+    count += 2;
+    count += pushEdgeRevealTo(points, width / 2 - 0.006, surfaceY - 0.05, surfaceY + 0.005, PAVER_EDGE_FACE, sinkFor);
+    const { cumulative, length } = createPathChainage(points);
+    count += pushPaverTransverseJointsTo(points, cumulative, length, innerHalf - 0.05, RUPPEL_DRIVE_PEDESTRIAN_JOINT_SPACING, 0.034, jointLift, PAVER_MORTAR, sinkFor, terrainConformance, CONTROL_JOINT_RELIEF_DROP, 1);
+    return count;
+  }
   const gutterWidth = Math.min(0.38, Math.max(0.26, width * 0.052));
   const centerHalf = width / 2 - gutterWidth;
   if (!(centerHalf > 1.2)) return 0;
@@ -836,6 +882,7 @@ export function pushRoadSurfaceConstructionTo(
 }
 
 export function roadSurfaceColor(line: WorldLine): number {
+  if (isRuppelDriveCommercePedestrianPrecinct(line)) return PAVER_SURFACE;
   switch (line.circulation?.surface) {
     case "concrete":
       return CONCRETE_ROAD;
