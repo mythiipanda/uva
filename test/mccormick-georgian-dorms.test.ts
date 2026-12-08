@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
@@ -5,6 +6,7 @@ import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 import { createWorldMaterials, type WorldMaterials } from "../src/game/render/materials";
 import { createCollisionSystem } from "../src/game/world/collision";
 import { buildLandmarks } from "../src/game/world/landmarks";
+import { MCCORMICK_BAY_MODULE_METERS } from "../src/game/world/landmarks/mccormick-georgian-dorms";
 import { MCCORMICK_GEORGIAN_DORM_BUILDING_IDS, MCCORMICK_GEORGIAN_DORM_ENTRANCES } from "../src/game/world/mccormick-georgian-dorm";
 import { MEASURED_BUILDING_HEIGHT_BY_ID } from "../src/game/world/measured-building-evidence";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler";
@@ -123,7 +125,7 @@ describe("McCormick Georgian dormitory ten-house cohort landmark", () => {
   it("consumes exactly the ten measured house footprints as one paired-courtyard merged cohort within the committed cost budget", () => {
     expect(MCCORMICK_GEORGIAN_DORM_BUILDING_IDS).toEqual(EXPECTED_COHORT_IDS);
     const materials = createWorldMaterials();
-    const { object, consumed } = buildCohort(materials);
+    const { object, consumed } = buildCohort(materials, true);
     expect([...consumed].sort()).toEqual([...EXPECTED_COHORT_IDS].sort());
     expect(meshCount(object)).toBe(2);
 
@@ -159,6 +161,10 @@ describe("McCormick Georgian dormitory ten-house cohort landmark", () => {
       wallHeightEvidence: "3-measured-7-derived-osm-levels",
       committedTriangleBudgetMax: 30000,
       unsupportedDormersAndChimneysOmitted: true,
+      bayModuleMeters: 2.85,
+      bayModuleInferenceRangeMeters: "2.75-3.10",
+      maximumPrincipalRows: 3,
+      unsupportedSpacingMultipliersRemoved: true,
     });
     expect(object.userData.features.repetitivePunchedSashWindows).toBeGreaterThan(1000);
     expect(object.userData.features.raisedBasementWindows).toBeGreaterThan(100);
@@ -222,6 +228,134 @@ describe("McCormick Georgian dormitory ten-house cohort landmark", () => {
     expect(object.userData.features.lowerLevelEntranceOpenings).toBe(2);
     expect(object.userData.provenance.uncertainty.join(" ")).toContain("without XY clamping");
     expect(object.userData.provenance.uncertainty.join(" ")).toContain("no unsupported chimneys");
+    materials.dispose();
+  });
+
+  it("recomputes the bounded inferred fenestration census exactly, caps rows at three, and exposes height/service uncertainty", () => {
+    const materials = createWorldMaterials();
+    const first = buildCohort(materials, true).object;
+    const second = buildCohort(materials, true).object;
+    const fenestration = first.userData.provenance.fenestration as Record<string, any>;
+    expect(fenestration).toEqual(second.userData.provenance.fenestration);
+    expect(Object.keys(fenestration).sort()).toEqual([...EXPECTED_COHORT_IDS].sort());
+    expect(readFileSync("src/game/world/landmarks/mccormick-georgian-dorms.ts", "utf8")).not.toMatch(/1\.(?:22|36)/);
+
+    const round5 = (value: number) => Number(value.toFixed(5));
+    let longPrincipalRuns = 0;
+    let gradeOrRaisedEntrances = 0;
+    let tallStairOpenings = 0;
+    let documentedMissingTallConflicts = 0;
+
+    for (const id of EXPECTED_COHORT_IDS) {
+      const plan = fenestration[id];
+      expect(plan.evidenceLabel).toBe("bounded-inferred-rhythm-not-measured-counts");
+      expect(plan.bayModuleMeters).toBe(MCCORMICK_BAY_MODULE_METERS);
+      expect(plan.bayModuleInferenceRangeMeters).toEqual([2.75, 3.1]);
+      expect(plan.principalRows).toBeLessThanOrEqual(3);
+      expect(plan.maximumPrincipalRows).toBe(3);
+      expect(plan.uncertainty.join(" ")).toContain("exact as-built window counts");
+      expect(plan.uncertainty.join(" ")).toContain("deterministic bounded inference");
+      if (id === "w44528229") {
+        expect(plan.principalRows).toBe(2);
+        expect(plan.uncertainty.join(" ")).toContain("Bonnycastle floorCountEvidenceConflict");
+      }
+      if (id === "w44528094") {
+        expect(plan.uncertainty.join(" ")).toContain("Hancock floorCountEvidenceConflict");
+      }
+
+      const recomputed = {
+        structuralBays: 0,
+        repetitiveSashOpenings: 0,
+        tallStairOpenings: 0,
+        basementLights: 0,
+        entranceStairBays: 0,
+        lowerLevelSecondaryBays: 0,
+        omittedServiceUncertainBays: 0,
+        documentedConflicts: plan.counts.documentedConflicts,
+      };
+      const baysByEntranceNode = new Map<string, any>();
+      for (const run of plan.runs) {
+        const expectedBays = Math.max(1, Math.round(run.lengthMeters / MCCORMICK_BAY_MODULE_METERS));
+        expect(run.structuralBays).toBe(expectedBays);
+        expect(run.spacingMeters).toBeCloseTo(run.lengthMeters / expectedBays, 5);
+        expect(run.mergeTolerance).toEqual({ maximumTurnDegrees: 3, maximumChordDeviationMeters: 0.3, exactEntranceAnchorsOnly: true });
+        if (run.principal && run.lengthMeters >= 22.5 && run.lengthMeters <= 23.5) {
+          longPrincipalRuns += 1;
+          expect(run.structuralBays).toBe(8);
+          expect(run.spacingMeters).toBeGreaterThanOrEqual(2.75);
+          expect(run.spacingMeters).toBeLessThanOrEqual(3.1);
+        }
+        recomputed.structuralBays += run.structuralBays;
+        for (const [index, bay] of run.bays.entries()) {
+          const expectedAlong = round5(-run.lengthMeters / 2 + (index + 0.5) * (run.lengthMeters / expectedBays));
+          expect(bay.along).toBe(expectedAlong);
+          expect(bay.centerXY).toEqual([
+            round5(run.frame.x + run.frame.tx * bay.along),
+            round5(run.frame.z + run.frame.tz * bay.along),
+          ]);
+          if (index + 1 < run.bays.length) {
+            expect(bay.spacingToNextMeters).toBe(round5(run.bays[index + 1].along - bay.along));
+            if (run.principal && run.lengthMeters >= 22.5 && run.lengthMeters <= 23.5) {
+              expect(bay.spacingToNextMeters).toBeGreaterThanOrEqual(2.75);
+              expect(bay.spacingToNextMeters).toBeLessThanOrEqual(3.1);
+            }
+          } else {
+            expect(bay.spacingToNextMeters).toBeNull();
+          }
+          recomputed.repetitiveSashOpenings += bay.repetitiveSashRowIndexes.length;
+          if (bay.tallStairOpening) recomputed.tallStairOpenings += 1;
+          if (bay.basementLight) {
+            recomputed.basementLights += 1;
+            expect(bay.basementLight.gradeBelowSillMeters).toBeGreaterThanOrEqual(0.08);
+            expect(bay.basementLight.sampledExteriorGradeY).toBeLessThanOrEqual(round5(bay.basementLight.sillY - 0.08));
+            expect(round5(createTerrainSampler(world.terrain).sampleHeight(bay.basementLight.sampledExteriorXY[0], bay.basementLight.sampledExteriorXY[1]))).toBe(bay.basementLight.sampledExteriorGradeY);
+            if (bay.basementLight.clearOfEntranceMeters !== null) expect(bay.basementLight.clearOfEntranceMeters).toBeGreaterThanOrEqual(1.42);
+          }
+          if (bay.classification === "entrance-stair") {
+            recomputed.entranceStairBays += 1;
+            expect(bay.repetitiveSashRowIndexes).toEqual([]);
+          }
+          if (bay.classification === "lower-level-secondary") {
+            recomputed.lowerLevelSecondaryBays += 1;
+            expect(bay.repetitiveSashRowIndexes).not.toContain(0);
+            expect(bay.tallStairOpening).toBeUndefined();
+          }
+          if (bay.classification === "omitted-service/uncertain") recomputed.omittedServiceUncertainBays += 1;
+          for (const nodeId of bay.entranceNodeIds) baysByEntranceNode.set(nodeId, { bay, run });
+        }
+      }
+      expect(plan.counts).toEqual(recomputed);
+
+      const fit = first.userData.provenance.terrainFit[id] as any;
+      for (const [index, anchor] of (MCCORMICK_GEORGIAN_DORM_ENTRANCES[id] ?? []).entries()) {
+        const treatment = fit.entranceTreatments[index];
+        const found = baysByEntranceNode.get(anchor.osmNodeId);
+        expect(found, `${id} ${anchor.osmNodeId}`).toBeTruthy();
+        if (treatment === "lower-level") {
+          expect(found.bay.classification).toBe("lower-level-secondary");
+          expect(found.bay.tallStairOpening).toBeUndefined();
+        } else {
+          gradeOrRaisedEntrances += 1;
+          expect(found.bay.classification).toBe("entrance-stair");
+          expect(found.bay.repetitiveSashRowIndexes).toEqual([]);
+          if (plan.principalRows >= 3 && found.run.principal) {
+            expect(found.bay.tallStairOpening).toBeTruthy();
+            expect(found.bay.tallStairOpening.spansRowIndexes).toEqual([1, 2]);
+            expect(found.bay.tallStairOpening.evidenceLabel).toBe("inferred-not-measured");
+          } else {
+            expect(found.bay.tallStairOpening).toBeUndefined();
+            expect(found.run.uncertainty.join(" ")).toContain("not geometrically supportable");
+          }
+          if (found.bay.tallStairOpening) tallStairOpenings += 1;
+          else documentedMissingTallConflicts += 1;
+        }
+      }
+    }
+
+    expect(longPrincipalRuns).toBeGreaterThan(20);
+    expect(gradeOrRaisedEntrances).toBe(19);
+    expect(tallStairOpenings).toBe(16);
+    expect(documentedMissingTallConflicts).toBe(3);
     materials.dispose();
   });
 
@@ -289,7 +423,7 @@ describe("McCormick Georgian dormitory ten-house cohort landmark", () => {
     expect(provenance.inferred).toContain("roof pitch/rise for the seven houses");
     expect(provenance.authoredDesign).toContain("low-poly sash casing");
     const uncertainty = provenance.uncertainty.join(" ");
-    expect(uncertainty).toContain("does not measure exact bay pitch");
+    expect(uncertainty).toContain("do not measure exact as-built window counts, bay pitch/phase");
     expect(uncertainty).toContain("seven additional house heights are derived");
     expect(uncertainty).toContain("no unsupported chimneys, dormers, shutters");
     for (const key of Object.keys(object.userData.features)) {

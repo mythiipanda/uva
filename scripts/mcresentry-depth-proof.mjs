@@ -15,7 +15,7 @@ if (!url || !outDir) {
   process.exit(2);
 }
 
-const LANE_ID = "mcresentry-depth";
+const LANE_ID = "mcrhythm-fenestration";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const MAX_SETTLE_DRIFT_METERS = 0.05;
@@ -92,6 +92,14 @@ const views = [
     z: 172.6,
     targetX: -673.5,
     targetZ: 139.6,
+  },
+  {
+    id: "paired-court-rhythm",
+    note: "paired-court rhythm comparison across repetitive structural bays and an entrance/stair bay; the 2.85 m bounded inferred module must read as coherent Georgian punched openings rather than edge-fragmented spacing",
+    x: -720,
+    z: 35,
+    targetX: -742.3,
+    targetZ: 0.5,
   },
 ];
 
@@ -225,9 +233,13 @@ for (const [index, view] of views.entries()) {
   const yaw = yawToward(view.x, view.z, view.targetX, view.targetZ);
   await page.evaluate(({ x, z, yaw: nextYaw, groundY: nextGroundY }) => {
     window.__UVA_PERF__?.teleport(x, z, nextYaw, nextGroundY);
-    window.__UVA_PERF__?.resetPerfAttribution();
   }, { x: view.x, z: view.z, yaw, groundY });
-  await page.waitForTimeout(1000);
+  // Warm the newly visible program/geometry set before starting the steady-state
+  // mean. Otherwise one-time shader compilation can dominate a one-second mean on
+  // the shared proof VM and masquerade as a renderer regression.
+  await page.waitForTimeout(500);
+  await page.evaluate(() => window.__UVA_PERF__?.resetPerfAttribution());
+  await page.waitForTimeout(2500);
   const filename = `${String(index + 1).padStart(2, "0")}-${label}-${view.id}.png`;
   await page.screenshot({ path: path.join(outDir, filename), timeout: 60000 });
   const state = await page.evaluate(() => ({
@@ -252,6 +264,16 @@ for (const [index, view] of views.entries()) {
     triangles: state.renderer.triangles - rendererBaseline.triangles,
   } : null;
   const rendererCostViolation = rendererDelta !== null && rendererDelta.calls > 0;
+  const frameCost = frameCostSummary(state.frameSamples);
+  const baselineFrameCost = baselineView?.frameCost ?? null;
+  const meanWebglRegressionMs = baselineFrameCost && frameCost.meanWebglRenderMs !== null && baselineFrameCost.meanWebglRenderMs !== null
+    ? Number((frameCost.meanWebglRenderMs - baselineFrameCost.meanWebglRenderMs).toFixed(3))
+    : null;
+  const maxAllowedMeanWebglRegressionMs = baselineFrameCost?.meanWebglRenderMs != null
+    ? Number(Math.min(0.35, baselineFrameCost.meanWebglRenderMs * 0.08).toFixed(3))
+    : null;
+  const frameCostViolation = (frameCost.p95FrameMs ?? Infinity) > 33.4
+    || (meanWebglRegressionMs !== null && meanWebglRegressionMs > (maxAllowedMeanWebglRegressionMs ?? Infinity));
   results.push({
     id: view.id,
     note: view.note,
@@ -274,7 +296,10 @@ for (const [index, view] of views.entries()) {
     rendererBaseline,
     rendererDelta,
     rendererCostViolation,
-    frameCost: frameCostSummary(state.frameSamples),
+    meanWebglRegressionMs,
+    maxAllowedMeanWebglRegressionMs,
+    frameCostViolation,
+    frameCost,
     player: state.player,
     world: state.world,
     renderer: state.renderer,
@@ -290,11 +315,11 @@ const summary = {
   ok: consoleErrors.length === 0
     && pageErrors.length === 0
     && !cohortCostViolation
-    && results.every((result) => !result.collisionViolation && !result.settlePositionViolation && !result.rendererCostViolation),
+    && results.every((result) => !result.collisionViolation && !result.settlePositionViolation && !result.rendererCostViolation && !result.frameCostViolation),
   progressionNote: "The browser proof pre-seeds the legitimate v5 save with all landmark ids only to suppress first-discovery celebration particles in evidence frames; production progression gameplay code is unchanged.",
   evidenceClassification: {
     measured: "OSM footprints, all 21 entrance anchors, terrain, and three measured wall-height envelopes remain fixed.",
-    inferred: "roughly 0.1 m sash/door reveal separation, casing projection, simplified sash subdivision, sill profiles, and stoop construction are inferred walking-scale Georgian Revival interpretation, not measured joinery.",
+    inferred: "the 2.85 m nominal bay module within a 2.75-3.10 m range, at most three principal rows, tall upper stair openings in geometrically supportable entrance bays, roughly 0.1 m sash/door reveal separation, casing projection, simplified sash subdivision, sill profiles, and stoop construction are bounded inferred Georgian Revival interpretation, not measured joinery or exact window counts.",
     omitted: "no shutters, dormers, chimneys, downspouts, lettering, or unsupported portico variants are introduced.",
   },
   browserProofLock: {
@@ -313,6 +338,7 @@ const summary = {
     collisionViolations: results.filter((result) => result.collisionViolation).length,
     settlePositionViolations: results.filter((result) => result.settlePositionViolation).length,
     rendererCostViolations: results.filter((result) => result.rendererCostViolation).length,
+    frameCostViolations: results.filter((result) => result.frameCostViolation).length,
     maxSettleDriftMeters: Math.max(...results.map((result) => result.settleDrift ?? Infinity)),
     maxAdditionalRendererCalls: results.some((result) => result.rendererDelta) ? Math.max(...results.map((result) => result.rendererDelta?.calls ?? -Infinity)) : null,
     maxAdditionalRendererTriangles: results.some((result) => result.rendererDelta) ? Math.max(...results.map((result) => result.rendererDelta?.triangles ?? -Infinity)) : null,
@@ -329,7 +355,7 @@ const summary = {
   views: results,
 };
 
-const reportPath = path.join(outDir, `${label}-mcresentry-depth-proof.json`);
+const reportPath = path.join(outDir, `${label}-mcrhythm-fenestration-proof.json`);
 await writeFile(reportPath, `${JSON.stringify(summary, null, 2)}\n`);
 await browser.close();
 collision.dispose();

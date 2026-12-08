@@ -34,6 +34,120 @@ const BRICK_SHADOW = 0x60362e;
 const RECESS_SHADOW = 0x2b1c18;
 const ROOF_OVERHANG_METERS = 0.24;
 
+export const MCCORMICK_BAY_MODULE_METERS = 2.85;
+export const MCCORMICK_BAY_MODULE_INFERENCE_RANGE_METERS = Object.freeze([2.75, 3.10] as const);
+
+export type MccormickFenestrationBayClassification =
+  | "repetitive-sash"
+  | "entrance-stair"
+  | "lower-level-secondary"
+  | "omitted-service/uncertain";
+
+export interface MccormickFenestrationEntranceInput {
+  osmNodeId: string;
+  position: Vec2;
+  edgeIndex: number;
+  treatment: "grade" | "raised" | "lower-level";
+}
+
+export interface MccormickFenestrationInput {
+  buildingId: string;
+  ring: readonly Vec2[];
+  sharedEdgeIndexes: readonly number[];
+  entrances: readonly MccormickFenestrationEntranceInput[];
+  padBase: number;
+  wallHeightMeters: number;
+  wallHeightProvenance: "measured" | "derived-osm-levels";
+}
+
+export interface MccormickFenestrationFrame {
+  index: number;
+  x: number;
+  z: number;
+  tx: number;
+  tz: number;
+  nx: number;
+  nz: number;
+  length: number;
+}
+
+export interface MccormickTallStairOpeningPlan {
+  entranceNodeId: string;
+  spansRowIndexes: [number, number];
+  centerY: number;
+  widthMeters: number;
+  heightMeters: number;
+  positionXY: Vec2;
+  evidenceLabel: "inferred-not-measured";
+}
+
+export interface MccormickBasementLightPlan {
+  centerY: number;
+  sillY: number;
+  widthMeters: number;
+  heightMeters: number;
+  positionXY: Vec2;
+  sampledExteriorXY: Vec2;
+  sampledExteriorGradeY: number;
+  gradeBelowSillMeters: number;
+  clearOfEntranceMeters: number | null;
+}
+
+export interface MccormickFenestrationBayPlan {
+  index: number;
+  along: number;
+  centerXY: Vec2;
+  spacingToNextMeters: number | null;
+  classification: MccormickFenestrationBayClassification;
+  entranceNodeIds: string[];
+  repetitiveSashRowIndexes: number[];
+  tallStairOpening?: MccormickTallStairOpeningPlan;
+  basementLight?: MccormickBasementLightPlan;
+}
+
+export interface MccormickFenestrationRunPlan {
+  runId: string;
+  edgeIndexes: number[];
+  frame: MccormickFenestrationFrame;
+  lengthMeters: number;
+  structuralBays: number;
+  spacingMeters: number;
+  principal: boolean;
+  mergedAtEntranceNodeIds: string[];
+  mergeTolerance: {
+    maximumTurnDegrees: 3;
+    maximumChordDeviationMeters: 0.3;
+    exactEntranceAnchorsOnly: true;
+  };
+  bays: MccormickFenestrationBayPlan[];
+  uncertainty: string[];
+}
+
+export interface MccormickFenestrationPlan {
+  schemaVersion: 1;
+  buildingId: string;
+  evidenceLabel: "bounded-inferred-rhythm-not-measured-counts";
+  bayModuleMeters: typeof MCCORMICK_BAY_MODULE_METERS;
+  bayModuleInferenceRangeMeters: readonly [2.75, 3.10];
+  principalRows: number;
+  maximumPrincipalRows: 3;
+  rowCenterYs: number[];
+  wallHeightMeters: number;
+  wallHeightProvenance: "measured" | "derived-osm-levels";
+  runs: MccormickFenestrationRunPlan[];
+  counts: {
+    structuralBays: number;
+    repetitiveSashOpenings: number;
+    tallStairOpenings: number;
+    basementLights: number;
+    entranceStairBays: number;
+    lowerLevelSecondaryBays: number;
+    omittedServiceUncertainBays: number;
+    documentedConflicts: number;
+  };
+  uncertainty: string[];
+}
+
 interface TerrainPadFallback {
   base: number;
   min: number;
@@ -69,11 +183,14 @@ interface BuildingPlan {
   roofTriangles: number;
   entrances: EntrancePlacement[];
   windows: number;
+  stairWindows: number;
   basementWindows: number;
+  fenestration?: MccormickFenestrationPlan;
 }
 
 interface CohortCounters {
   windows: number;
+  stairWindows: number;
   basementWindows: number;
   entrances: number;
   sharedPartyWallEdges: number;
@@ -366,6 +483,381 @@ function placeEntrances(
   return placements;
 }
 
+interface RhythmRunAssembly {
+  edgeIndexes: number[];
+  frame: FacadeFrame;
+  lengthMeters: number;
+  mergedAtEntranceNodeIds: string[];
+  principal: boolean;
+}
+
+function round5(value: number): number {
+  return Number(value.toFixed(5));
+}
+
+function roundVec2(value: readonly [number, number]): Vec2 {
+  return [round5(value[0]), round5(value[1])];
+}
+
+function serializableFrame(frame: FacadeFrame): MccormickFenestrationFrame {
+  return {
+    index: frame.index,
+    x: round5(frame.x),
+    z: round5(frame.z),
+    tx: round5(frame.tx),
+    tz: round5(frame.tz),
+    nx: round5(frame.nx),
+    nz: round5(frame.nz),
+    length: round5(frame.length),
+  };
+}
+
+function frameFromPlan(frame: MccormickFenestrationFrame): FacadeFrame {
+  return { ...frame };
+}
+
+function directionTurnDegrees(a: FacadeFrame, b: FacadeFrame): number {
+  const dot = Math.max(-1, Math.min(1, a.tx * b.tx + a.tz * b.tz));
+  return Math.acos(dot) * 180 / Math.PI;
+}
+
+function pointLineDistance2D(point: readonly [number, number], a: readonly [number, number], b: readonly [number, number]): number {
+  const dx = b[0] - a[0];
+  const dz = b[1] - a[1];
+  const length = Math.hypot(dx, dz);
+  if (length < 1e-8) return Math.hypot(point[0] - a[0], point[1] - a[1]);
+  return Math.abs((point[0] - a[0]) * dz - (point[1] - a[1]) * dx) / length;
+}
+
+function exactEntranceAtPoint(
+  entrances: readonly MccormickFenestrationEntranceInput[],
+  point: readonly [number, number],
+): MccormickFenestrationEntranceInput | undefined {
+  return entrances.find((entrance) => Math.hypot(entrance.position[0] - point[0], entrance.position[1] - point[1]) <= 0.006);
+}
+
+function chordDeviationWithinTolerance(
+  ring: readonly Vec2[],
+  chain: readonly FacadeFrame[],
+): boolean {
+  const first = chain[0]!;
+  const last = chain[chain.length - 1]!;
+  const start = ring[first.index]!;
+  const end = ring[(last.index + 1) % ring.length]!;
+  for (const edge of chain.slice(1)) {
+    const joint = ring[edge.index]!;
+    if (pointLineDistance2D(joint, start, end) > 0.3) return false;
+  }
+  return true;
+}
+
+function makeRunFrame(ring: readonly Vec2[], chain: readonly FacadeFrame[]): FacadeFrame {
+  const first = chain[0]!;
+  const last = chain[chain.length - 1]!;
+  const start = ring[first.index]!;
+  const end = ring[(last.index + 1) % ring.length]!;
+  const dx = end[0] - start[0];
+  const dz = end[1] - start[1];
+  const length = Math.hypot(dx, dz);
+  const tx = dx / length;
+  const tz = dz / length;
+  return {
+    index: first.index,
+    x: (start[0] + end[0]) / 2,
+    z: (start[1] + end[1]) / 2,
+    tx,
+    tz,
+    nx: tz,
+    nz: -tx,
+    length,
+  };
+}
+
+// OSM entrance nodes are often inserted as vertices into otherwise straight wall
+// polylines. Reconstruct only that narrow logical rhythm run: every merge must be
+// anchored at an exact preserved entrance node, remain nearly collinear, and stay
+// close to the original chord. Broader jogs, returns, party walls, and facade
+// articulation remain separate runs rather than being rewritten into idealized walls.
+function assembleRhythmRuns(
+  ringInput: readonly Vec2[],
+  sharedEdgeIndexes: ReadonlySet<number>,
+  entrances: readonly MccormickFenestrationEntranceInput[],
+): RhythmRunAssembly[] {
+  const ring = ensureCCW(ringInput);
+  const edges = collectFacadeEdges(ring);
+  const edgeByIndex = new Map(edges.map((edge) => [edge.index, edge]));
+  const consumed = new Set<number>();
+  const assemblies: RhythmRunAssembly[] = [];
+
+  for (const edge of edges) {
+    if (consumed.has(edge.index) || sharedEdgeIndexes.has(edge.index)) continue;
+    const chain: FacadeFrame[] = [edge];
+    consumed.add(edge.index);
+    const mergedAtEntranceNodeIds: string[] = [];
+
+    for (;;) {
+      const last = chain[chain.length - 1]!;
+      const nextIndex = (last.index + 1) % ring.length;
+      const next = edgeByIndex.get(nextIndex);
+      if (!next || consumed.has(next.index) || sharedEdgeIndexes.has(next.index)) break;
+      const joint = ring[next.index]!;
+      const anchor = exactEntranceAtPoint(entrances, joint);
+      if (!anchor) break;
+      if (directionTurnDegrees(last, next) > 3) break;
+      const candidate = [...chain, next];
+      if (!chordDeviationWithinTolerance(ring, candidate)) break;
+      chain.push(next);
+      consumed.add(next.index);
+      mergedAtEntranceNodeIds.push(anchor.osmNodeId);
+    }
+
+    const frame = makeRunFrame(ring, chain);
+    assemblies.push({
+      edgeIndexes: chain.map((chainEdge) => chainEdge.index),
+      frame,
+      lengthMeters: frame.length,
+      mergedAtEntranceNodeIds,
+      principal: frame.length >= 4.1,
+    });
+  }
+  return assemblies;
+}
+
+function nearestBayIndex(alongs: readonly number[], along: number): number {
+  let best = 0;
+  let bestDistance = Infinity;
+  for (const [index, candidate] of alongs.entries()) {
+    const distance = Math.abs(candidate - along);
+    if (distance < bestDistance) {
+      best = index;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+/**
+ * Bounded deterministic fenestration inference for the McCormick cohort.
+ *
+ * This function deliberately does not claim measured window counts. It quantizes
+ * exposed logical wall runs to the evidence-bounded nominal 2.85 m bay module,
+ * reserves exact OSM entrance/stair bays, caps repetitive sash at three principal
+ * rows, and admits basement lights only when sampled terrain exposes their sills.
+ * The serializable result is the authoritative provenance census consumed by both
+ * geometry emission and tests.
+ */
+export function planMccormickFenestration(
+  input: MccormickFenestrationInput,
+  terrain?: TerrainSampler,
+): MccormickFenestrationPlan {
+  const shared = new Set(input.sharedEdgeIndexes);
+  const assemblies = assembleRhythmRuns(input.ring, shared, input.entrances);
+  const width = 0.84;
+  const height = 1.46;
+  const rowCenterYs: number[] = [];
+  for (let row = 0; row < 3; row += 1) {
+    const centerY = input.padBase + 2.3 + row * 3.05;
+    if (centerY + height / 2 <= input.padBase + input.wallHeightMeters - 0.72 + 1e-7) {
+      rowCenterYs.push(centerY);
+    }
+  }
+  const rowIndexes = rowCenterYs.map((_, index) => index);
+  const uncertainty: string[] = [
+    "exact as-built window counts, bay phase relative to entrances, bathroom/service exceptions, and joinery are unknown; this census is a deterministic bounded inference rather than measured fact",
+  ];
+  if (!terrain) {
+    uncertainty.push("terrain sampler unavailable in this build context, so no basement lights are emitted because exterior grade exposure cannot be verified");
+  }
+  if (rowCenterYs.length < 3) {
+    uncertainty.push(`${input.buildingId === "w44528229" ? "Bonnycastle" : input.buildingId} floorCountEvidenceConflict: the packed wall envelope only fits ${rowCenterYs.length} principal row(s) without compressing floors or drawing through the roof; this is a conflict exposure, not a claim of an exact two-story as-built house`);
+  }
+  if (input.buildingId === "w44528094") {
+    uncertainty.push("Hancock floorCountEvidenceConflict: the OSM two-level tag conflicts with the confidence-100 measured tall wall/roof envelope; the cohort-wide three-row inference is exposed instead of treating either source as an exact floor census");
+  }
+
+  const runs: MccormickFenestrationRunPlan[] = [];
+  let documentedConflicts = 0;
+
+  for (const [runIndex, assembly] of assemblies.entries()) {
+    const frame = assembly.frame;
+    const outputFrame = serializableFrame(frame);
+    const emissionFrame = frameFromPlan(outputFrame);
+    const runLength = outputFrame.length;
+    const structuralBays = Math.max(1, Math.round(runLength / MCCORMICK_BAY_MODULE_METERS));
+    const spacing = runLength / structuralBays;
+    const alongs = Array.from({ length: structuralBays }, (_, index) => -runLength / 2 + (index + 0.5) * spacing);
+    const entranceProjections = input.entrances
+      .filter((entrance) => assembly.edgeIndexes.includes(entrance.edgeIndex))
+      .map((entrance) => ({
+        entrance,
+        along: projectToEdge(frame, entrance.position).along,
+      }));
+    const bays = alongs.map((along, index): MccormickFenestrationBayPlan => {
+      const quantizedAlong = round5(along);
+      const [x, z] = facadePoint(emissionFrame, quantizedAlong, 0);
+      return {
+        index,
+        along: quantizedAlong,
+        centerXY: roundVec2([x, z]),
+        spacingToNextMeters: index + 1 < alongs.length ? round5(round5(alongs[index + 1]!) - round5(along)) : null,
+        classification: "repetitive-sash",
+        entranceNodeIds: [],
+        repetitiveSashRowIndexes: [],
+      };
+    });
+    const runUncertainty: string[] = [];
+
+    for (const projection of entranceProjections) {
+      const bayIndex = nearestBayIndex(alongs, projection.along);
+      const bay = bays[bayIndex]!;
+      if (projection.entrance.treatment === "lower-level") {
+        if (bay.classification === "repetitive-sash" || bay.classification === "lower-level-secondary") {
+          bay.classification = "lower-level-secondary";
+          bay.entranceNodeIds.push(projection.entrance.osmNodeId);
+        } else {
+          documentedConflicts += 1;
+          runUncertainty.push(`lower-level entrance ${projection.entrance.osmNodeId} conflicts with an already-reserved upper entrance-stair bay and is not promoted`);
+        }
+        continue;
+      }
+
+      if (bay.classification === "entrance-stair") {
+        documentedConflicts += 1;
+        bay.entranceNodeIds.push(projection.entrance.osmNodeId);
+        runUncertainty.push(`multiple grade/raised entrances resolve to structural bay ${bay.index}; service/circulation variation is unknown, so the conflict is documented rather than inventing a second monumental stair opening`);
+        continue;
+      }
+      if (bay.classification === "omitted-service/uncertain") {
+        documentedConflicts += 1;
+        bay.entranceNodeIds.push(projection.entrance.osmNodeId);
+        runUncertainty.push(`additional grade/raised entrance ${projection.entrance.osmNodeId} shares an uncertain service/circulation bay; no extra tall stair opening is inferred`);
+        continue;
+      }
+
+      bay.classification = "entrance-stair";
+      bay.entranceNodeIds.push(projection.entrance.osmNodeId);
+      if (assembly.principal && rowCenterYs.length >= 3) {
+        const bottom = rowCenterYs[1]! - height / 2;
+        const top = rowCenterYs[2]! + height / 2;
+        const tallHeight = top - bottom;
+        const centerY = (top + bottom) / 2;
+        const [x, z] = facadePoint(emissionFrame, round5(alongs[bayIndex]!), 0);
+        bay.tallStairOpening = {
+          entranceNodeId: projection.entrance.osmNodeId,
+          spansRowIndexes: [1, 2],
+          centerY: round5(centerY),
+          widthMeters: 0.96,
+          heightMeters: round5(tallHeight),
+          positionXY: roundVec2([x, z]),
+          evidenceLabel: "inferred-not-measured",
+        };
+      } else {
+        documentedConflicts += 1;
+        runUncertainty.push(`entrance ${projection.entrance.osmNodeId} is reserved as a stair bay, but a two-row tall upper stair opening is not geometrically supportable within the bounded wall/row evidence`);
+      }
+    }
+
+    const emittedRowIndexes = assembly.principal ? rowIndexes : [];
+    for (const bay of bays) {
+      if (bay.classification === "entrance-stair" || bay.classification === "omitted-service/uncertain") {
+        bay.repetitiveSashRowIndexes = [];
+      } else if (bay.classification === "lower-level-secondary") {
+        bay.repetitiveSashRowIndexes = emittedRowIndexes.filter((row) => row !== 0);
+      } else {
+        bay.repetitiveSashRowIndexes = [...emittedRowIndexes];
+      }
+    }
+
+    if (assembly.principal && assembly.lengthMeters >= 7.2) {
+      for (const [bayIndex, along] of alongs.entries()) {
+        const bay = bays[bayIndex]!;
+        if (bay.classification !== "repetitive-sash" || !terrain) continue;
+        const nearestEntranceDistance = entranceProjections.length === 0
+          ? null
+          : Math.min(...entranceProjections.map((projection) => Math.abs(projection.along - along)));
+        if (nearestEntranceDistance !== null && nearestEntranceDistance < 1.42) continue;
+        const basementWidth = Math.max(0.62, width * 0.76);
+        const basementHeight = 0.44;
+        const centerY = input.padBase + 0.43;
+        const sillY = centerY - basementHeight / 2;
+        const quantizedAlong = round5(along);
+        const exteriorXY = roundVec2(facadePoint(emissionFrame, quantizedAlong, 0.32));
+        const sampledGrade = terrain.sampleHeight(exteriorXY[0], exteriorXY[1]);
+        const exposure = sillY - sampledGrade;
+        if (exposure < 0.08) continue;
+        const [x, z] = facadePoint(emissionFrame, quantizedAlong, 0);
+        bay.basementLight = {
+          centerY: round5(centerY),
+          sillY: round5(sillY),
+          widthMeters: round5(basementWidth),
+          heightMeters: basementHeight,
+          positionXY: roundVec2([x, z]),
+          sampledExteriorXY: exteriorXY,
+          sampledExteriorGradeY: round5(sampledGrade),
+          gradeBelowSillMeters: round5(exposure),
+          clearOfEntranceMeters: nearestEntranceDistance === null ? null : round5(nearestEntranceDistance),
+        };
+      }
+    }
+
+    runs.push({
+      runId: `${input.buildingId}:run-${runIndex}`,
+      edgeIndexes: [...assembly.edgeIndexes],
+      frame: outputFrame,
+      lengthMeters: runLength,
+      structuralBays,
+      spacingMeters: round5(spacing),
+      principal: assembly.principal,
+      mergedAtEntranceNodeIds: [...assembly.mergedAtEntranceNodeIds],
+      mergeTolerance: {
+        maximumTurnDegrees: 3,
+        maximumChordDeviationMeters: 0.3,
+        exactEntranceAnchorsOnly: true,
+      },
+      bays,
+      uncertainty: runUncertainty,
+    });
+  }
+
+  const counts = {
+    structuralBays: 0,
+    repetitiveSashOpenings: 0,
+    tallStairOpenings: 0,
+    basementLights: 0,
+    entranceStairBays: 0,
+    lowerLevelSecondaryBays: 0,
+    omittedServiceUncertainBays: 0,
+    documentedConflicts,
+  };
+  for (const run of runs) {
+    counts.structuralBays += run.structuralBays;
+    for (const bay of run.bays) {
+      counts.repetitiveSashOpenings += bay.repetitiveSashRowIndexes.length;
+      if (bay.tallStairOpening) counts.tallStairOpenings += 1;
+      if (bay.basementLight) counts.basementLights += 1;
+      if (bay.classification === "entrance-stair") counts.entranceStairBays += 1;
+      if (bay.classification === "lower-level-secondary") counts.lowerLevelSecondaryBays += 1;
+      if (bay.classification === "omitted-service/uncertain") counts.omittedServiceUncertainBays += 1;
+    }
+  }
+
+  return {
+    schemaVersion: 1,
+    buildingId: input.buildingId,
+    evidenceLabel: "bounded-inferred-rhythm-not-measured-counts",
+    bayModuleMeters: MCCORMICK_BAY_MODULE_METERS,
+    bayModuleInferenceRangeMeters: MCCORMICK_BAY_MODULE_INFERENCE_RANGE_METERS,
+    principalRows: rowCenterYs.length,
+    maximumPrincipalRows: 3,
+    rowCenterYs: rowCenterYs.map(round5),
+    wallHeightMeters: round5(input.wallHeightMeters),
+    wallHeightProvenance: input.wallHeightProvenance,
+    runs,
+    counts,
+    uncertainty,
+  };
+}
+
 // The former sash used a solid white rectangle behind an outward-floating glass
 // quad. At close range that read as a flat applique rather than a punched opening.
 // This replacement keeps the restrained low-poly sash language but reallocates
@@ -405,7 +897,6 @@ function pushGeorgianSash(
     );
   }
   pushPanel(solid, edge, along, centerY + height / 2 + 0.065, width + 0.26, 0.13, casingOutward, TRIM_WHITE, 0.98);
-  pushPanel(solid, edge, along, centerY, 0.045, height * 0.92, sashOutward, TRIM_WHITE, 0.94);
   pushPanel(solid, edge, along, centerY + height * 0.02, width * 0.94, 0.052, sashOutward + 0.002, TRIM_WHITE, 0.94);
   const sillTop = centerY - height / 2 - 0.02;
   pushSlopingSillNose(solid, edge, along, width + 0.34, sillTop + 0.004, glassOutward - 0.002, casingOutward + 0.048, STONE, 0.97);
@@ -435,43 +926,51 @@ function pushBasementWindow(
   pushSlopingSillNose(solid, edge, along, width + 0.24, centerY - height / 2 - 0.02, 0.056, 0.105, STONE, 0.94);
 }
 
-function windowAlongs(edge: FacadeFrame, bayPitch: number): number[] {
-  const margin = Math.min(1.25, Math.max(0.72, edge.length * 0.14));
-  const usable = Math.max(0.4, edge.length - margin * 2);
-  const count = Math.max(1, Math.floor(usable / bayPitch) + 1);
-  if (count === 1) return [0];
-  const out: number[] = [];
-  for (let index = 0; index < count; index += 1) {
-    out.push(-usable / 2 + (usable * index) / (count - 1));
-  }
-  return out;
-}
-
 function addWindowRhythm(solid: Sink, glazing: Sink, plan: BuildingPlan): void {
   const architecture = plan.building.architecture;
-  // The metadata pitch is a bounded stylized starting point rather than a measured
-  // dimension. Relax it within that authored uncertainty so casing, muntins, and
-  // brick piers remain separately legible at walking scale instead of merging into noise.
-  const bayPitch = (architecture?.bayPitch ?? 2.75) * 1.36;
   const width = architecture?.windowWidth ?? 0.84;
   const height = architecture?.windowHeight ?? 1.46;
-  const mainRows = plan.measuredWallHeight >= 13 ? 4 : 3;
-  for (const edge of plan.edges) {
-    if (edge.length < 4.1 || plan.sharedEdgeIndexes.has(edge.index)) continue;
-    const alongs = windowAlongs(edge, bayPitch);
-    const entranceOnEdge = plan.entrances.filter((entrance) => entrance.edge.index === edge.index);
-    for (const [bayIndex, along] of alongs.entries()) {
-      const nearEntrance = entranceOnEdge.some((entrance) => Math.abs(entrance.along - along) < 1.74);
-      if (edge.length > 7.2 && bayIndex % 2 === 0 && !nearEntrance) {
-        pushBasementWindow(solid, glazing, edge, along, plan.pad.base + 0.43, Math.max(0.62, width * 0.76), 0.44);
-        plan.basementWindows += 1;
-      }
-      for (let row = 0; row < mainRows; row += 1) {
-        if (row === 0 && nearEntrance) continue;
-        const centerY = plan.pad.base + 2.3 + row * 3.05;
-        if (centerY + height / 2 > plan.pad.base + plan.measuredWallHeight - 0.72) continue;
-        pushGeorgianSash(solid, glazing, edge, along, centerY, width, height);
+  const fenestration = plan.fenestration;
+  if (!fenestration) return;
+
+  for (const run of fenestration.runs) {
+    if (!run.principal) continue;
+    const edge = frameFromPlan(run.frame);
+    for (const bay of run.bays) {
+      for (const row of bay.repetitiveSashRowIndexes) {
+        const centerY = fenestration.rowCenterYs[row];
+        if (centerY === undefined) continue;
+        pushGeorgianSash(solid, glazing, edge, bay.along, centerY, width, height);
         plan.windows += 1;
+      }
+      if (bay.tallStairOpening) {
+        // One tall circulation opening replaces the two ordinary upper-row sash
+        // positions in the reserved entrance/stair bay. It uses the same masonry
+        // reveal, casing, horizontal meeting rail, and sloping sill construction;
+        // only the vertical span changes, so the bay reads as deliberate stair
+        // circulation rather than missing windows. Width/height remain inferred.
+        pushGeorgianSash(
+          solid,
+          glazing,
+          edge,
+          bay.along,
+          bay.tallStairOpening.centerY,
+          bay.tallStairOpening.widthMeters,
+          bay.tallStairOpening.heightMeters,
+        );
+        plan.stairWindows += 1;
+      }
+      if (bay.basementLight) {
+        pushBasementWindow(
+          solid,
+          glazing,
+          edge,
+          bay.along,
+          bay.basementLight.centerY,
+          bay.basementLight.widthMeters,
+          bay.basementLight.heightMeters,
+        );
+        plan.basementWindows += 1;
       }
     }
   }
@@ -713,6 +1212,8 @@ function makePlan(
   const pad = terrain ? measureTerrainPad(terrain, ring) : { base: 0, min: 0, max: 0, skirtDepth: 1.6 };
   const measuredHeightEvidence = MEASURED_BUILDING_HEIGHT_BY_ID.get(building.id);
   const measuredWallHeight = measuredHeightEvidence?.heightMeters ?? building.height;
+  const wallHeightProvenance = measuredHeightEvidence?.confidence === 100 ? "measured" as const : "derived-osm-levels" as const;
+  const entrances = placeEntrances(MCCORMICK_GEORGIAN_DORM_ENTRANCES[building.id] ?? [], edges, sharedEdgeIndexes, pad.base, terrain);
   const plan: BuildingPlan = {
     building,
     ring,
@@ -720,15 +1221,30 @@ function makePlan(
     sharedEdgeIndexes,
     pad,
     measuredWallHeight,
-    wallHeightProvenance: measuredHeightEvidence?.confidence === 100 ? "measured" : "derived-osm-levels",
+    wallHeightProvenance,
     roofRise: 0,
     roofPeakY: pad.base + measuredWallHeight,
     roofQuality: "unbuilt",
     roofTriangles: 0,
-    entrances: placeEntrances(MCCORMICK_GEORGIAN_DORM_ENTRANCES[building.id] ?? [], edges, sharedEdgeIndexes, pad.base, terrain),
+    entrances,
     windows: 0,
+    stairWindows: 0,
     basementWindows: 0,
   };
+  plan.fenestration = planMccormickFenestration({
+    buildingId: building.id,
+    ring,
+    sharedEdgeIndexes: [...sharedEdgeIndexes],
+    entrances: entrances.map((entrance) => ({
+      osmNodeId: entrance.anchor.osmNodeId,
+      position: entrance.anchor.position,
+      edgeIndex: entrance.edge.index,
+      treatment: entrance.treatment,
+    })),
+    padBase: pad.base,
+    wallHeightMeters: measuredWallHeight,
+    wallHeightProvenance,
+  }, terrain);
   return plan;
 }
 
@@ -781,6 +1297,7 @@ export function buildMcCormickGeorgianDormCohortLandmark(
   const plans = ordered.map((building) => makePlan(building, sharedKeys, terrain));
   const counters: CohortCounters = {
     windows: 0,
+    stairWindows: 0,
     basementWindows: 0,
     entrances: 0,
     sharedPartyWallEdges: 0,
@@ -801,6 +1318,7 @@ export function buildMcCormickGeorgianDormCohortLandmark(
   }
   for (const plan of plans) {
     counters.windows += plan.windows;
+    counters.stairWindows += plan.stairWindows;
     counters.basementWindows += plan.basementWindows;
     counters.entrances += plan.entrances.length;
   }
@@ -856,7 +1374,12 @@ export function buildMcCormickGeorgianDormCohortLandmark(
       redBrickMassing: true,
       paintedWhiteTrimAndEaves: true,
       repetitivePunchedSashWindows: counters.windows,
+      inferredTallStairOpenings: counters.stairWindows,
       raisedBasementWindows: counters.basementWindows,
+      bayModuleMeters: MCCORMICK_BAY_MODULE_METERS,
+      bayModuleInferenceRangeMeters: "2.75-3.10",
+      maximumPrincipalRows: 3,
+      unsupportedSpacingMultipliersRemoved: true,
       restrainedOsmEntranceEmphasis: counters.entrances,
       recessedEntranceMasonryDepth: true,
       deepSetSashCasingAndSills: true,
@@ -890,19 +1413,21 @@ export function buildMcCormickGeorgianDormCohortLandmark(
       evidenceQuality: "measured-osm-footprints-and-entrances; mixed-measured-and-derived-wall-heights; official-qualitative-dormitory-evidence; facade-rhythm-derived-not-dimensioned",
       provenance: {
         measured: "all ten OSM way footprints, all 21 OSM entrance-node positions, brick/dormitory/gabled-roof tags, confidence-100 in-repo measured wall-height evidence for Kent/Dabney/Hancock only, and measured terrain pads",
-        derived: "packed OSM level/height wall envelopes for Lefevre/Bonnycastle/Echols/Emmet/Humphreys/Metcalf/Page, per-building facade-edge orientation, exact shared party-wall suppression for the four abutting house pairs, roof skeletons, entrance edge assignment without XY clamping, floor-row count from each wall height, terrain skirt depth, and cohort-scale paired-courtyard negative space",
-        inferred: "roof pitch/rise for the seven houses without measured height evidence, repetitive multi-floor punched sash rhythm, stone-framed raised-basement window cue below the water table, restrained recessed-entrance surround language with inferred roughly 0.1 m sash/entrance reveal separation, splayed masonry shadow returns, sloping stone sill noses, projecting pilaster/entablature depth and shadow separation, pale eave/gable rake trim, eave soffit/fascia and stone water-table bearing surfaces, and simplified gable-end cues from the OSM gabled-roof tag and official qualitative exterior evidence",
-        authoredDesign: "low-poly sash casing and muntins, entrance transom/stoop geometry and terrain-adaptive threshold resolution, trim projections, material color modulation, roof eave overhang, and the exact simplified spacing of bays within each measured facade segment",
+        derived: "packed OSM level/height wall envelopes for Lefevre/Bonnycastle/Echols/Emmet/Humphreys/Metcalf/Page, per-building facade-edge orientation, exact shared party-wall suppression for the four abutting house pairs, roof skeletons, entrance edge assignment without XY clamping, logical rhythm-run reconstruction only across exact entrance-anchor splits in near-collinear OSM fragments, terrain-exposed basement-light eligibility, terrain skirt depth, and cohort-scale paired-courtyard negative space",
+        inferred: "roof pitch/rise for the seven houses without measured height evidence, the evidence-bounded 2.85 m nominal bay module with a 2.75-3.10 m inference range, repetitive punched sash limited to at most three principal rows, one simplified tall upper stair opening in each geometrically supportable grade/raised entrance bay, stone-framed raised-basement window cues only where sampled exterior grade exposes their sills, restrained recessed-entrance surround language with inferred roughly 0.1 m sash/entrance reveal separation, splayed masonry shadow returns, sloping stone sill noses, projecting pilaster/entablature depth and shadow separation, pale eave/gable rake trim, eave soffit/fascia and stone water-table bearing surfaces, and simplified gable-end cues from the OSM gabled-roof tag and official qualitative exterior evidence",
+        authoredDesign: "low-poly sash casing and horizontal meeting rail, entrance transom/stoop geometry and terrain-adaptive threshold resolution, trim projections, material color modulation, roof eave overhang, and the simplified rectangular tall-stair opening profile",
         uncertainty: [
-          "official evidence supports the repetitive punched-window character qualitatively but does not measure exact bay pitch, window size, muntin count, or floor count; the prior manual facade metadata supplies only a bounded stylized pitch/size starting point",
+          "official evidence and the 1949 rendering support repetitive punched windows, three principal rows, and entrance-plus-tall-stair organization qualitatively, but do not measure exact as-built window counts, bay pitch/phase relative to entrances, window size, muntin count, service variation, or floor count; the 2.85 m nominal module is a bounded inference within 2.75-3.10 m rather than a measured dimension",
           "entrance nodes are preserved as exact plan anchors at inserted, nearly collinear OSM wall vertices; entrance surrounds are centered on the nearest production facade edge without XY clamping, so the anchor displacement is limited to floating-point noise rather than a surveyed door width/level claim",
           "the preserved OSM entrance nodes do not carry level metadata; on sloped terrain the generator therefore records grade, raised, or lower-level treatments and stair rises as bounded local resolutions rather than claiming surveyed door elevations",
           "measured evidence supplies wall-height envelopes only for Kent, Dabney, and Hancock; the seven additional house heights are derived from packed OSM level/height data, complex-footprint roof rise remains capped or inferred by the repository roof solver, and exact ridge/valley geometry plus measured q98 peaks are not claimed as measured reconstruction",
           "the exact mixture of gabled and hipped roof returns is uncertain on these bent footprints; vertical end cues communicate the OSM gabled-roof evidence while the straight skeleton resolves valleys conservatively",
-          "Hancock's OSM two-level tag conflicts with its measured tall roof envelope, so visible floor rows are inferred from the measured height rather than copied from the unreliable level tag",
+          "Hancock's OSM two-level tag conflicts with its measured tall roof envelope, so the cohort-wide three-row inference is exposed rather than treating either source as an exact floor census",
+          "Bonnycastle's low 7.5 m packed wall envelope conflicts with the cohort-wide three-row inference; only the rows that fit are emitted and the conflict is recorded rather than compressing floors, drawing through the roof, or claiming an exact two-story as-built house",
           "no unsupported chimneys, dormers, shutters, downspouts, lettering, rear service microdetail, or exact portico joinery are introduced",
         ],
         terrainFit,
+        fenestration: Object.fromEntries(plans.map((plan) => [plan.building.id, plan.fenestration])),
       },
       includeTriangleBudget: true,
     },
