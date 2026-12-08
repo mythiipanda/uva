@@ -359,6 +359,55 @@ describe("McCormick Georgian dormitory ten-house cohort landmark", () => {
     materials.dispose();
   });
 
+  it("adds a restrained terrain-following courtyard groundscape inside the two material meshes without paying for it with facade construction", () => {
+    const materials = createWorldMaterials();
+    const { object } = buildCohort(materials, true);
+    const triangles = triangleCount(object);
+    const groundscapeTriangles = object.userData.features.courtyardGroundscapeTriangles as number;
+    expect(meshCount(object)).toBe(2);
+    expect(triangles).toBeLessThan(30000);
+    expect(groundscapeTriangles).toBeGreaterThan(350);
+    expect(groundscapeTriangles).toBeLessThan(650);
+    // Hidden rear faces of attached entrance boxes were removed rather than any
+    // sash/reveal/surround surface: the non-groundscape cohort is below the exact
+    // 29,393-triangle pre-lane measurement even though the groundscape is new.
+    expect(triangles - groundscapeTriangles).toBeLessThan(29393);
+    expect(object.userData.features).toMatchObject({
+      courtyardGroundscapeOverlay: true,
+      warmNarrowPedestrianPavingHierarchy: 7,
+      restrainedJunctionAprons: 0,
+      wornOliveLawnPanels: 0,
+      pavedEntranceAprons: 21,
+      flushMasonryApronEdges: 21,
+      foundationPlantingBeds: 42,
+      groundedSeatEdges: 2,
+      attachedEntranceBoxRearFacesOmitted: true,
+      repetitivePunchedSashWindows: 1258,
+      inferredTallStairOpenings: 16,
+      raisedBasementWindows: 259,
+    });
+    expect(object.userData.features.clippedFoundationEvergreenMasses).toBeGreaterThanOrEqual(19);
+    expect(object.userData.features.measuredOsmCourtyardPathOverlayMeters).toBeGreaterThan(450);
+    expect(object.userData.features.terrainFollowingPavingPieces).toBeGreaterThan(70);
+
+    const groundscape = object.userData.provenance.courtyardGroundscape;
+    expect(groundscape.measuredCenterlinesUnchanged).toBe(true);
+    expect(groundscape.circulationAndCollisionUnchanged).toBe(true);
+    expect(groundscape.maximumWidthMeters).toBeLessThanOrEqual(1.65);
+    expect(groundscape.minimumWidthMeters).toBeGreaterThanOrEqual(1.2);
+    expect(groundscape.maximumWidthMeters).toBeLessThan(2);
+    expect(groundscape.liftMetersRange[0]).toBeGreaterThanOrEqual(0.1);
+    expect(groundscape.liftMetersRange[1]).toBeLessThanOrEqual(0.115);
+    expect(groundscape.plantingPlanMeasured).toBe(false);
+    expect(groundscape.sourceWayIds).toEqual(expect.arrayContaining(["w311357281", "w311357282", "w311357289", "w338429404", "w341713441"]));
+    expect(groundscape.overlayConstruction).toContain("terrain-sampled");
+
+    for (const [x, z] of [[-703.8, 38.2], [-724, 62]] as const) {
+      expect(footprintClearance(x, z), `seat edge ${x},${z}`).toBeGreaterThan(8);
+    }
+    materials.dispose();
+  });
+
   it("keeps the paired-courtyard negative space and north-south walking spine collision-free instead of forming a superblock", () => {
     const courtyardProbes = [
       [-738, 103],

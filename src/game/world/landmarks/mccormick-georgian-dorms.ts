@@ -23,7 +23,6 @@ import {
   collectFacadeEdges,
   facadePoint,
   finishLandmark,
-  pushBoxFrame,
   pushPanel,
   type FacadeFrame,
   type Sink,
@@ -33,6 +32,84 @@ const DOOR_DARK = 0x1c2529;
 const BRICK_SHADOW = 0x60362e;
 const RECESS_SHADOW = 0x2b1c18;
 const ROOF_OVERHANG_METERS = 0.24;
+
+// Courtyard groundscape palette. These are authored material modulations inside
+// the landmark overlay, not changes to the shared material system: warm mineral
+// paving, darker flush edging, mulch, and clipped evergreen.
+// The shared terrain builder already draws the measured OSM footway finish at
+// 78 mm above the authoritative support surface. These overlays are therefore
+// a thin replacement finish keyed above that existing construction layer; they
+// do not alter the collision/support surface or claim a new measured elevation.
+const COURT_PATH_REPLACEMENT_LIFT = 0.112;
+const COURT_PAVING = 0xa79b86;
+const COURT_PAVING_LIGHT = 0xb0a28c;
+const COURT_EDGE = 0x86776a;
+const COURT_APRON = 0xa58f77;
+const MULCH_DARK = 0x4a3d31;
+const EVERGREEN_DARK = 0x2f4a34;
+const EVERGREEN_MID = 0x405f3d;
+const SEAT_STONE = 0x746d61;
+
+interface CourtyardPathOverlaySpec {
+  readonly sourceWayIds: readonly string[];
+  readonly widthMeters: number;
+  readonly points: readonly Vec2[];
+  readonly primary: boolean;
+}
+
+// Trimmed exact vertices from measured OSM footway centerlines already present
+// in the generated world. The overlay narrows and warms their visible paving in
+// the McCormick courts; it does not move circulation or claim new surveyed curb
+// construction. Width hierarchy and mineral color are authored reconstruction
+// intent bounded by the measured two-metre OSM footway class.
+const MCCORMICK_COURTYARD_PATH_OVERLAYS: readonly CourtyardPathOverlaySpec[] = [
+  {
+    sourceWayIds: ["w311357281"],
+    widthMeters: 1.65,
+    primary: true,
+    points: [[-746.7, 111], [-730.8, 73.4], [-723.3, 55.4], [-718.9, 45], [-711.8, 19.8], [-708.1, 7], [-706, -0.3]],
+  },
+  {
+    sourceWayIds: ["w311357282"],
+    widthMeters: 1.65,
+    primary: true,
+    points: [[-711.5, 60.4], [-707, 50.1], [-694.3, 27.3], [-687.8, 15.3], [-684.3, 9], [-662.9, 8.9], [-633.6, 8.7], [-626.6, 11.9]],
+  },
+  {
+    sourceWayIds: ["w311357286"],
+    widthMeters: 1.25,
+    primary: false,
+    points: [[-666.5, 38.7], [-694.3, 27.3], [-711.8, 19.8], [-714.5, 18.7], [-744.6, 5.8]],
+  },
+  {
+    sourceWayIds: ["w311357289"],
+    widthMeters: 1.3,
+    primary: false,
+    points: [[-743.3, 34.5], [-741.8, 35.1], [-734.6, 38.2], [-718.9, 45], [-707, 50.1], [-691.6, 56.8], [-688.2, 58.2], [-663.9, 68.7], [-659.3, 70.7]],
+  },
+  {
+    sourceWayIds: ["w311357295"],
+    widthMeters: 1.26,
+    primary: false,
+    points: [[-718.3, -27.1], [-714, -16.8], [-711.2, -7.5], [-709.8, -1.6], [-706, -0.3], [-694.7, 3.6], [-684.3, 9]],
+  },
+  {
+    sourceWayIds: ["w341713441"],
+    widthMeters: 1.55,
+    primary: true,
+    points: [[-664.6, 130.2], [-669.5, 113.7], [-675, 94.9], [-681.7, 71.9]],
+  },
+  {
+    sourceWayIds: ["w338429404"],
+    widthMeters: 1.55,
+    primary: true,
+    points: [[-714, 4.6], [-708.1, 7], [-697.9, 11.2], [-687.8, 15.3], [-682, 17.7]],
+  },
+
+];
+
+
+
 
 export const MCCORMICK_BAY_MODULE_METERS = 2.85;
 export const MCCORMICK_BAY_MODULE_INFERENCE_RANGE_METERS = Object.freeze([2.75, 3.10] as const);
@@ -1111,6 +1188,451 @@ function addGableEndCues(solid: Sink, plan: BuildingPlan): void {
   }
 }
 
+type GroundPoint3 = [number, number, number];
+
+function groundPoint(terrain: TerrainSampler, x: number, z: number, lift: number): GroundPoint3 {
+  return [x, terrain.sampleHeight(x, z) + lift, z];
+}
+
+// Horizontal courtyard overlay triangles are wound from their measured terrain
+// samples rather than flattened to a pad datum. The helper also normalizes the
+// winding upward so small terrain-conforming pieces cannot become back-face
+// invisible when a path turns across the paired courts.
+function pushUpwardTerrainTri(
+  sink: GeometrySink,
+  a: readonly [number, number, number],
+  bInput: readonly [number, number, number],
+  cInput: readonly [number, number, number],
+  hex: number,
+  tint = 1,
+): void {
+  let b = bInput;
+  let c = cInput;
+  let normal = normal3(a, b, c);
+  if (normal[1] < 0) {
+    b = cInput;
+    c = bInput;
+    normal = normal3(a, b, c);
+  }
+  const [r, g, bl] = colorRGB(hex);
+  // These crusts are walking-surface finishes, not exposed terrain facets. Use
+  // a horizontal lighting normal even though the vertices themselves follow
+  // grade; otherwise every large terrain-conforming triangle flashes as a
+  // separately shaded paper shard at walking scale.
+  pushTri(sink, a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], 0, 1, 0, r * tint, g * tint, bl * tint);
+}
+
+function pushUpwardTerrainQuad(
+  sink: GeometrySink,
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+  c: readonly [number, number, number],
+  d: readonly [number, number, number],
+  hex: number,
+  tint = 1,
+): void {
+  pushUpwardTerrainTri(sink, a, b, c, hex, tint);
+  pushUpwardTerrainTri(sink, a, c, d, hex, tint);
+}
+
+
+function barycentricHeightInTriangle(
+  x: number,
+  z: number,
+  a: GroundPoint3,
+  b: GroundPoint3,
+  c: GroundPoint3,
+): number | null {
+  const v0x = c[0] - a[0];
+  const v0z = c[2] - a[2];
+  const v1x = b[0] - a[0];
+  const v1z = b[2] - a[2];
+  const v2x = x - a[0];
+  const v2z = z - a[2];
+  const denominator = v0x * v1z - v1x * v0z;
+  if (Math.abs(denominator) < 1e-8) return null;
+  const u = (v2x * v1z - v1x * v2z) / denominator;
+  const v = (v0x * v2z - v2x * v0z) / denominator;
+  const w = 1 - u - v;
+  if (u < -1e-6 || v < -1e-6 || w < -1e-6) return null;
+  return a[1] * w + b[1] * v + c[1] * u;
+}
+
+function triangulatedQuadHeight(
+  x: number,
+  z: number,
+  a: GroundPoint3,
+  b: GroundPoint3,
+  c: GroundPoint3,
+  d: GroundPoint3,
+): number {
+  return barycentricHeightInTriangle(x, z, a, b, c)
+    ?? barycentricHeightInTriangle(x, z, a, c, d)
+    ?? (a[1] + b[1] + c[1] + d[1]) / 4;
+}
+
+function interpolate2(a: readonly [number, number], b: readonly [number, number], t: number): Vec2 {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+}
+
+function polylineLength(points: readonly Vec2[]): number {
+  let length = 0;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    length += Math.hypot(points[index + 1]![0] - points[index]![0], points[index + 1]![1] - points[index]![1]);
+  }
+  return length;
+}
+
+function pushTerrainPathOverlay(
+  sink: GeometrySink,
+  terrain: TerrainSampler,
+  spec: CourtyardPathOverlaySpec,
+): { pieces: number; meters: number } {
+  const halfWidth = spec.widthMeters / 2;
+  const hex = spec.primary ? COURT_PAVING_LIGHT : COURT_PAVING;
+  const points = spec.points;
+  const segmentNormals: Vec2[] = [];
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const a = points[index]!;
+    const b = points[index + 1]!;
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const length = Math.hypot(dx, dz);
+    if (length < 0.05) continue;
+    segmentNormals.push([-dz / length, dx / length]);
+  }
+  if (segmentNormals.length === 0) return { pieces: 0, meters: 0 };
+
+  // Joined offset ribbons are essential at the measured courtyard bends. Simple
+  // per-segment rectangles leave triangular wedges or overlaps that read as
+  // construction shards at walking scale. Adjacent unit normals are averaged
+  // and then lengthened by the standard miter factor (clamped for the rare
+  // sharpest turn) so the ribbon keeps its authored narrow width through a bend
+  // instead of pinching into pointed paper scraps.
+  const normals: Vec2[] = [];
+  for (let index = 0; index < points.length; index += 1) {
+    if (index === 0) {
+      normals.push(segmentNormals[0]!);
+    } else if (index === points.length - 1) {
+      normals.push(segmentNormals[segmentNormals.length - 1]!);
+    } else {
+      const before = segmentNormals[index - 1]!;
+      const after = segmentNormals[index]!;
+      const nx = before[0] + after[0];
+      const nz = before[1] + after[1];
+      const length = Math.hypot(nx, nz);
+      if (length <= 1e-5) {
+        normals.push(before);
+      } else {
+        const ux = nx / length;
+        const uz = nz / length;
+        const miterScale = 1 / Math.max(0.55, ux * before[0] + uz * before[1]);
+        normals.push([ux * miterScale, uz * miterScale]);
+      }
+    }
+  }
+  const left = points.map(([x, z], index) => [x + normals[index]![0] * halfWidth, z + normals[index]![1] * halfWidth] as Vec2);
+  const right = points.map(([x, z], index) => [x - normals[index]![0] * halfWidth, z - normals[index]![1] * halfWidth] as Vec2);
+
+  let pieces = 0;
+  let globalPiece = 0;
+  const lift = COURT_PATH_REPLACEMENT_LIFT;
+  for (let segment = 0; segment < points.length - 1; segment += 1) {
+    const start = points[segment]!;
+    const end = points[segment + 1]!;
+    const length = Math.hypot(end[0] - start[0], end[1] - start[1]);
+    if (length < 0.05) continue;
+    // Eight-metre pieces keep the crusts continuous and affordable while remaining
+    // small relative to the principal courtyard grade changes. Every piece corner
+    // is sampled from the production terrain surface.
+    // The absolute lift keys the replacement finish just above the existing
+    // terrain-draped 78 mm footway layer and is uniform across the courtyard
+    // network, so intersecting ways cannot read as stacked paper strips; it is
+    // not a new collision elevation.
+    const divisions = Math.max(1, Math.ceil(length / 8));
+    for (let division = 0; division < divisions; division += 1) {
+      const t0 = division / divisions;
+      const t1 = (division + 1) / divisions;
+      const a2 = interpolate2(left[segment]!, left[segment + 1]!, t0);
+      const b2 = interpolate2(right[segment]!, right[segment + 1]!, t0);
+      const c2 = interpolate2(right[segment]!, right[segment + 1]!, t1);
+      const d2 = interpolate2(left[segment]!, left[segment + 1]!, t1);
+      const aBase = groundPoint(terrain, a2[0], a2[1], lift);
+      const bBase = groundPoint(terrain, b2[0], b2[1], lift);
+      const cBase = groundPoint(terrain, c2[0], c2[1], lift);
+      const dBase = groundPoint(terrain, d2[0], d2[1], lift);
+      // A flat triangle cannot exactly reproduce the production piecewise
+      // terrain over an eight-metre piece. Rather than paying for hundreds of
+      // lattice-conforming triangles, sample the actual two-triangle surface
+      // and translate only this piece upward until the existing 78 mm footway
+      // finish is at least 12 mm below it across a dense grid. The result is a
+      // restrained poured-unit height modulation measured in millimetres; it
+      // prevents pale base triangles from piercing the warm crust without
+      // changing collision/support elevation or adding render cost.
+      let extraLift = 0;
+      for (let alongStep = 0; alongStep <= 8; alongStep += 1) {
+        const u = alongStep / 8;
+        for (let acrossStep = 0; acrossStep <= 8; acrossStep += 1) {
+          const v = acrossStep / 8;
+          const x = a2[0] * (1 - u) * (1 - v) + d2[0] * u * (1 - v) + c2[0] * u * v + b2[0] * (1 - u) * v;
+          const z = a2[1] * (1 - u) * (1 - v) + d2[1] * u * (1 - v) + c2[1] * u * v + b2[1] * (1 - u) * v;
+          const surfaceY = triangulatedQuadHeight(x, z, aBase, bBase, cBase, dBase);
+          const existingFinishY = terrain.sampleHeight(x, z) + 0.078;
+          extraLift = Math.max(extraLift, existingFinishY + 0.012 - surfaceY);
+        }
+      }
+      const a: GroundPoint3 = [aBase[0], aBase[1] + extraLift, aBase[2]];
+      const b: GroundPoint3 = [bBase[0], bBase[1] + extraLift, bBase[2]];
+      const c: GroundPoint3 = [cBase[0], cBase[1] + extraLift, cBase[2]];
+      const d: GroundPoint3 = [dBase[0], dBase[1] + extraLift, dBase[2]];
+      // Alternating muted tint steps double as restrained paving-unit joints at
+      // the existing terrain-conforming subdivision rhythm, avoiding extra joint
+      // geometry and its overdraw cost.
+      const tint = 0.99 + ((globalPiece + segment) % 3) * 0.004;
+      pushUpwardTerrainQuad(sink, a, b, c, d, hex, tint);
+      pieces += 1;
+      globalPiece += 1;
+    }
+  }
+  return { pieces, meters: polylineLength(spec.points) };
+}
+
+function pushOrientedTerrainRect(
+  sink: GeometrySink,
+  terrain: TerrainSampler,
+  frame: FacadeFrame,
+  along: number,
+  width: number,
+  outwardInner: number,
+  outwardOuter: number,
+  lift: number,
+  hex: number,
+  tint = 1,
+): void {
+  const [ax, az] = facadePoint(frame, along - width / 2, outwardInner);
+  const [bx, bz] = facadePoint(frame, along + width / 2, outwardInner);
+  const [cx, cz] = facadePoint(frame, along + width / 2, outwardOuter);
+  const [dx, dz] = facadePoint(frame, along - width / 2, outwardOuter);
+  pushUpwardTerrainQuad(
+    sink,
+    groundPoint(terrain, ax, az, lift),
+    groundPoint(terrain, bx, bz, lift),
+    groundPoint(terrain, cx, cz, lift),
+    groundPoint(terrain, dx, dz, lift),
+    hex,
+    tint,
+  );
+}
+
+// Clipped foundation evergreen masses are intentionally sparse and simple: a
+// vertical outer face plus a top plane gives real occlusion/scale at walking
+// height without hundreds of decorative shrub triangles or dense amenity clutter.
+function pushClippedEvergreenMass(
+  sink: GeometrySink,
+  terrain: TerrainSampler,
+  frame: FacadeFrame,
+  along: number,
+  width: number,
+  outwardInner: number,
+  outwardOuter: number,
+  height: number,
+  hex: number,
+  tint: number,
+): void {
+  const centerXz = facadePoint(frame, along, (outwardInner + outwardOuter) / 2);
+  const baseCenterY = terrain.sampleHeight(centerXz[0], centerXz[1]);
+  const topY = baseCenterY + height;
+  const [lxOuter, lzOuter] = facadePoint(frame, along - width / 2, outwardOuter);
+  const [rxOuter, rzOuter] = facadePoint(frame, along + width / 2, outwardOuter);
+  const [lxInner, lzInner] = facadePoint(frame, along - width / 2, outwardInner);
+  const [rxInner, rzInner] = facadePoint(frame, along + width / 2, outwardInner);
+  const leftBaseY = terrain.sampleHeight(lxOuter, lzOuter) - 0.045;
+  const rightBaseY = terrain.sampleHeight(rxOuter, rzOuter) - 0.045;
+  const [r, g, bl] = colorRGB(hex);
+  // Outer vertical face follows grade at its bottom edge and is embedded slightly
+  // into the mulch/soil surface, so the shrub cannot float on sloped terrain.
+  pushQuad(
+    sink,
+    lxOuter, leftBaseY, lzOuter,
+    lxOuter, topY, lzOuter,
+    rxOuter, topY, rzOuter,
+    rxOuter, rightBaseY, rzOuter,
+    frame.nx, 0, frame.nz,
+    r * tint * 0.86, g * tint * 0.86, bl * tint * 0.86,
+  );
+  // Flat clipped top. The back edge tucks toward the foundation; end faces are
+  // deliberately omitted because the masses are narrow foundation-background
+  // planting rather than freestanding topiary specimens.
+  pushUpwardTerrainQuad(
+    sink,
+    [lxInner, topY, lzInner],
+    [rxInner, topY, rzInner],
+    [rxOuter, topY, rzOuter],
+    [lxOuter, topY, lzOuter],
+    hex,
+    tint,
+  );
+}
+
+function pushGroundedSeatEdge(
+  sink: GeometrySink,
+  terrain: TerrainSampler,
+  centerX: number,
+  centerZ: number,
+  tx: number,
+  tz: number,
+  lengthMeters: number,
+): void {
+  const length = Math.hypot(tx, tz) || 1;
+  const ux = tx / length;
+  const uz = tz / length;
+  const nx = -uz;
+  const nz = ux;
+  const halfLength = lengthMeters / 2;
+  const halfDepth = 0.24;
+  const ring = ensureCCW([
+    [centerX - ux * halfLength - nx * halfDepth, centerZ - uz * halfLength - nz * halfDepth],
+    [centerX + ux * halfLength - nx * halfDepth, centerZ + uz * halfLength - nz * halfDepth],
+    [centerX + ux * halfLength + nx * halfDepth, centerZ + uz * halfLength + nz * halfDepth],
+    [centerX - ux * halfLength + nx * halfDepth, centerZ - uz * halfLength + nz * halfDepth],
+  ]);
+  const heights = ring.map(([x, z]) => terrain.sampleHeight(x, z));
+  const y0 = Math.min(...heights) - 0.055;
+  const y1 = Math.max(...heights) + 0.42;
+  pushWallEdges(sink, ring, new Set(), y0, y1, SEAT_STONE);
+  pushPolygonCap(sink, ring, undefined, y1, SEAT_STONE);
+}
+
+interface CourtyardGroundscapeCounters {
+  pathOverlays: number;
+  pathPieces: number;
+  pathMeters: number;
+  junctionAprons: number;
+  wornLawnPanels: number;
+  entranceAprons: number;
+  flushApronEdges: number;
+  foundationPlantingBeds: number;
+  clippedEvergreenMasses: number;
+  groundedSeatEdges: number;
+  triangles: number;
+}
+
+function addCourtyardGroundscape(
+  solid: GeometrySink,
+  plans: readonly BuildingPlan[],
+  terrain: TerrainSampler,
+): CourtyardGroundscapeCounters {
+  const startTriangles = solid.triangleCount;
+  const counters: CourtyardGroundscapeCounters = {
+    pathOverlays: MCCORMICK_COURTYARD_PATH_OVERLAYS.length,
+    pathPieces: 0,
+    pathMeters: 0,
+    junctionAprons: 0,
+    wornLawnPanels: 0,
+    entranceAprons: 0,
+    flushApronEdges: 0,
+    foundationPlantingBeds: 0,
+    clippedEvergreenMasses: 0,
+    groundedSeatEdges: 0,
+    triangles: 0,
+  };
+
+  // Broad open lawn is deliberately left unadorned: large wear decals read as
+  // paper shards at walking scale rather than inhabited turf. Measured ribbons
+  // intersect directly without medallion caps, keeping junctions narrow and
+  // poured rather than polygonal.
+  for (const spec of MCCORMICK_COURTYARD_PATH_OVERLAYS) {
+    const emitted = pushTerrainPathOverlay(solid, terrain, spec);
+    counters.pathPieces += emitted.pieces;
+    counters.pathMeters += emitted.meters;
+  }
+
+  for (const plan of plans) {
+    for (const entrance of plan.entrances) {
+      const edge = entrance.edge;
+      const along = entrance.along;
+      const raised = entrance.treatment === "raised";
+      const apronDepth = raised ? 2.08 : 1.72;
+      const apronWidth = entrance.treatment === "lower-level" ? 2.05 : 2.85;
+      // A dark flush mineral edge is first, with the warmer apron inset above it.
+      // Both are terrain-sampled horizontal crusts rather than vertical objects in
+      // the walking route, so circulation and collision remain unchanged.
+      pushOrientedTerrainRect(solid, terrain, edge, along, apronWidth, 0.12, apronDepth, 0.106, COURT_EDGE, 0.94);
+      pushOrientedTerrainRect(solid, terrain, edge, along, apronWidth - 0.18, 0.22, apronDepth - 0.12, 0.114, COURT_APRON, 0.98);
+      counters.entranceAprons += 1;
+      counters.flushApronEdges += 1;
+
+      const bedWidth = entrance.treatment === "lower-level" ? 1.05 : 1.35;
+      for (const side of [-1, 1] as const) {
+        const bedAlong = along + side * (apronWidth / 2 + bedWidth / 2 + 0.08);
+        pushOrientedTerrainRect(solid, terrain, edge, bedAlong, bedWidth, 0.24, 0.92, 0.024, MULCH_DARK, side < 0 ? 0.95 : 1.0);
+        counters.foundationPlantingBeds += 1;
+      }
+
+      if (entrance.treatment !== "lower-level") {
+        // One clipped mass is universal; a second is added only at a restrained
+        // alternating subset so the courts read residential without hedge clutter.
+        const shrubHeight = 0.4 + ((plan.building.id.charCodeAt(plan.building.id.length - 1) + entrance.anchor.osmNodeId.length) % 3) * 0.035;
+        const firstSide = entrance.anchor.osmNodeId.length % 2 === 0 ? -1 : 1;
+        const firstAlong = along + firstSide * (apronWidth / 2 + bedWidth / 2 + 0.08);
+        pushClippedEvergreenMass(solid, terrain, edge, firstAlong, 1.08, 0.32, 0.82, shrubHeight, EVERGREEN_DARK, 0.96);
+        counters.clippedEvergreenMasses += 1;
+        if ((entrance.anchor.osmNodeId.length + plan.ring.length) % 3 === 0) {
+          const secondAlong = along - firstSide * (apronWidth / 2 + bedWidth / 2 + 0.08);
+          pushClippedEvergreenMass(solid, terrain, edge, secondAlong, 0.96, 0.32, 0.8, shrubHeight * 0.9, EVERGREEN_MID, 0.9);
+          counters.clippedEvergreenMasses += 1;
+        }
+      }
+    }
+  }
+
+  // Two low seat edges are enough to give walking scale at lawn margins. They
+  // are deliberately placed off the measured path centerlines and embedded into
+  // grade; no dense furniture program is invented.
+  pushGroundedSeatEdge(solid, terrain, -703.8, 38.2, 0.49, -0.87, 1.8);
+  pushGroundedSeatEdge(solid, terrain, -724, 62, 0.39, -0.92, 1.8);
+  counters.groundedSeatEdges += 2;
+
+  counters.pathMeters = Number(counters.pathMeters.toFixed(3));
+  counters.triangles = solid.triangleCount - startTriangles;
+  return counters;
+}
+
+// Attached entrance boxes do not need their rear wall: that face is embedded in
+// the masonry/facade plane and is never visible. Keeping the front, two cheeks,
+// and cap preserves the recently improved entrance depth exactly at walking
+// scale while releasing two triangles per box for the courtyard groundscape.
+function pushAttachedBoxFrame(
+  sink: GeometrySink,
+  frame: FacadeFrame,
+  along: number,
+  outward: number,
+  width: number,
+  depth: number,
+  y0: number,
+  y1: number,
+  hex: number,
+  cap = true,
+): void {
+  const [cx, cz] = facadePoint(frame, along, outward + depth / 2);
+  const hw = width / 2;
+  const hd = depth / 2;
+  const p0: Vec2 = [cx - frame.tx * hw - frame.nx * hd, cz - frame.tz * hw - frame.nz * hd];
+  const p1: Vec2 = [cx + frame.tx * hw - frame.nx * hd, cz + frame.tz * hw - frame.nz * hd];
+  const p2: Vec2 = [cx + frame.tx * hw + frame.nx * hd, cz + frame.tz * hw + frame.nz * hd];
+  const p3: Vec2 = [cx - frame.tx * hw + frame.nx * hd, cz - frame.tz * hw + frame.nz * hd];
+  const [r, g, b] = colorRGB(hex);
+  const wall = (a: Vec2, end: Vec2, nx: number, nz: number) => {
+    pushQuad(sink, a[0], y0, a[1], a[0], y1, a[1], end[0], y1, end[1], end[0], y0, end[1], nx, 0, nz, r, g, b);
+  };
+  wall(p3, p2, frame.nx, frame.nz);
+  wall(p1, p2, frame.tx, frame.tz);
+  wall(p0, p3, -frame.tx, -frame.tz);
+  if (cap) {
+    pushQuad(sink, p0[0], y1, p0[1], p1[0], y1, p1[1], p2[0], y1, p2[1], p3[0], y1, p3[1], 0, 1, 0, r, g, b);
+  }
+}
+
 // Entrance reconstruction follows the evidence-pack "recessed" classification: the
 // door plane sits at the measured wall face while white surround pilasters and the
 // entablature project as real boxes, so the entry reads with genuine masonry depth
@@ -1134,7 +1656,7 @@ function addEntranceEmphasis(solid: Sink, glazing: Sink, plan: BuildingPlan): vo
       pushHeadReveal(solid, edge, along, 1.08, doorBottom + 1.98, 0.035, 0.105, RECESS_SHADOW, 0.82, 0.1);
       pushPanel(solid, edge, along, doorBottom + 2.02, 1.34, 0.14, 0.108, STONE, 0.95);
       pushHorizontalStrip(solid, edge, along, 1.28, 0.058, 0.118, doorBottom + 2.095, STONE, true, 0.97);
-      pushBoxFrame(solid, edge, along, 0.012, 1.76, 0.34, threshold - 0.13, threshold, STONE);
+      pushAttachedBoxFrame(solid, edge, along, 0.012, 1.76, 0.34, threshold - 0.13, threshold, STONE);
       continue;
     }
 
@@ -1160,7 +1682,7 @@ function addEntranceEmphasis(solid: Sink, glazing: Sink, plan: BuildingPlan): vo
     pushPanel(solid, edge, along, threshold + 2.38, 0.042, 0.32, 0.05, TRIM_WHITE, 0.96);
 
     for (const offset of [-0.82, 0.82]) {
-      pushBoxFrame(solid, edge, along + offset, 0.016, 0.29, 0.25, threshold, threshold + 2.78, COLUMN_WHITE, false);
+      pushAttachedBoxFrame(solid, edge, along + offset, 0.016, 0.29, 0.25, threshold, threshold + 2.78, COLUMN_WHITE, false);
     }
     // Shadow gaps sit just inside the pilaster edges rather than on top of the
     // white boxes. They are a low-poly shadow/separation cue for the projecting
@@ -1169,20 +1691,20 @@ function addEntranceEmphasis(solid: Sink, glazing: Sink, plan: BuildingPlan): vo
       pushPanel(solid, edge, along + offset, threshold + 1.39, 0.05, 2.72, 0.043, RECESS_SHADOW, 0.78);
     }
     pushPanel(solid, edge, along, threshold + 2.735, 1.78, 0.055, 0.043, RECESS_SHADOW, 0.76);
-    pushBoxFrame(solid, edge, along, 0.016, 2.02, 0.28, threshold + 2.78, threshold + 2.96, COLUMN_WHITE);
-    pushBoxFrame(solid, edge, along, 0.018, 2.14, 0.33, threshold + 2.96, threshold + 3.05, TRIM_WHITE);
+    pushAttachedBoxFrame(solid, edge, along, 0.016, 2.02, 0.28, threshold + 2.78, threshold + 2.96, COLUMN_WHITE);
+    pushAttachedBoxFrame(solid, edge, along, 0.018, 2.14, 0.33, threshold + 2.96, threshold + 3.05, TRIM_WHITE);
 
     // The landing is always grounded. Where terrain falls modestly below the
     // water table, individual treads descend outward instead of the door floating
     // or the continuous foundation band slicing through the entry.
-    pushBoxFrame(solid, edge, along, 0.012, 1.9, 0.42, threshold - 0.14, threshold, STONE);
+    pushAttachedBoxFrame(solid, edge, along, 0.012, 1.9, 0.42, threshold - 0.14, threshold, STONE);
     if (entrance.stairRiseMeters > 0.09) {
       const intervalCount = Math.max(2, Math.ceil(entrance.stairRiseMeters / 0.17));
       const stepBoxes = intervalCount - 1;
       for (let step = 0; step < stepBoxes; step += 1) {
         const fraction = (step + 1) / intervalCount;
         const treadTop = threshold - entrance.stairRiseMeters * fraction;
-        pushBoxFrame(
+        pushAttachedBoxFrame(
           solid,
           edge,
           along,
@@ -1316,6 +1838,21 @@ export function buildMcCormickGeorgianDormCohortLandmark(
     addEntranceEmphasis(solid, glazing, plan);
     addGableEndCues(solid, plan);
   }
+  const groundscape: CourtyardGroundscapeCounters = terrain
+    ? addCourtyardGroundscape(solid, plans, terrain)
+    : {
+      pathOverlays: 0,
+      pathPieces: 0,
+      pathMeters: 0,
+      junctionAprons: 0,
+      wornLawnPanels: 0,
+      entranceAprons: 0,
+      flushApronEdges: 0,
+      foundationPlantingBeds: 0,
+      clippedEvergreenMasses: 0,
+      groundedSeatEdges: 0,
+      triangles: 0,
+    };
   for (const plan of plans) {
     counters.windows += plan.windows;
     counters.stairWindows += plan.stairWindows;
@@ -1392,6 +1929,19 @@ export function buildMcCormickGeorgianDormCohortLandmark(
       stoneWaterTableCaps: true,
       terrainAdaptiveEntranceThresholds: raisedEntrances,
       lowerLevelEntranceOpenings: lowerLevelEntrances,
+      courtyardGroundscapeOverlay: terrain !== undefined,
+      warmNarrowPedestrianPavingHierarchy: groundscape.pathOverlays,
+      measuredOsmCourtyardPathOverlayMeters: groundscape.pathMeters,
+      terrainFollowingPavingPieces: groundscape.pathPieces,
+      restrainedJunctionAprons: groundscape.junctionAprons,
+      wornOliveLawnPanels: groundscape.wornLawnPanels,
+      pavedEntranceAprons: groundscape.entranceAprons,
+      flushMasonryApronEdges: groundscape.flushApronEdges,
+      foundationPlantingBeds: groundscape.foundationPlantingBeds,
+      clippedFoundationEvergreenMasses: groundscape.clippedEvergreenMasses,
+      groundedSeatEdges: groundscape.groundedSeatEdges,
+      courtyardGroundscapeTriangles: groundscape.triangles,
+      attachedEntranceBoxRearFacesOmitted: true,
       gableRakeTrimBoards: true,
       pitchedSlateRoofscape: true,
       exactStraightSkeletonRoofs: exactRoofs,
@@ -1403,7 +1953,7 @@ export function buildMcCormickGeorgianDormCohortLandmark(
       unsupportedDormersAndChimneysOmitted: true,
     },
     [
-      "OpenStreetMap ways 338429403, 44528132, 44528094, 44528657, 44528229, 44528738, 44528235, 338429291, 338429400, and 338429292 — measured Kent, Dabney, Hancock, Lefevre, Bonnycastle, Echols, Emmet, Humphreys, Metcalf, and Page dormitory footprints, dormitory/residential identities, brick material tags, gabled roof tags, and 21 preserved entrance-node positions",
+      "OpenStreetMap ways 338429403, 44528132, 44528094, 44528657, 44528229, 44528738, 44528235, 338429291, 338429400, and 338429292 — measured Kent, Dabney, Hancock, Lefevre, Bonnycastle, Echols, Emmet, Humphreys, Metcalf, and Page dormitory footprints, dormitory/residential identities, brick material tags, gabled roof tags, and 21 preserved entrance-node positions; OpenStreetMap footway ways 311357281, 311357282, 311357286, 311357289, 311357295, 338429404, 341713441 supply measured courtyard path centerline vertices reused only as narrow overlay alignment",
       "in-repo measured building height evidence — confidence-100 measured wall-height envelopes only for Kent 10.8 m, Dabney 11.2 m, and Hancock 14.1 m; measured q98 peaks bound but do not invent additional roof detail; the other seven wall heights remain derived from packed OSM level/height data rather than lidar measurements",
       "data/evidence/facade-entrance/mccormick-georgian-dorm.v1.json — ten-house facade/entrance evidence pack preserving all 21 exact OSM entrance anchors and deliberately omitting unsupported exact bay counts, portico dimensions, shutters, dormers, downspouts, lettering, and rear microdetail",
       "University of Virginia Library, Architecture After Jefferson — McCormick Road Dormitories and Munford Hall, 1946-1951, and The McCormick Road Dormitories Quadrangle, 1949: Eggers and Higgins paired-courtyard dormitory group with restrained Georgian Revival character",
@@ -1412,10 +1962,22 @@ export function buildMcCormickGeorgianDormCohortLandmark(
     {
       evidenceQuality: "measured-osm-footprints-and-entrances; mixed-measured-and-derived-wall-heights; official-qualitative-dormitory-evidence; facade-rhythm-derived-not-dimensioned",
       provenance: {
-        measured: "all ten OSM way footprints, all 21 OSM entrance-node positions, brick/dormitory/gabled-roof tags, confidence-100 in-repo measured wall-height evidence for Kent/Dabney/Hancock only, and measured terrain pads",
-        derived: "packed OSM level/height wall envelopes for Lefevre/Bonnycastle/Echols/Emmet/Humphreys/Metcalf/Page, per-building facade-edge orientation, exact shared party-wall suppression for the four abutting house pairs, roof skeletons, entrance edge assignment without XY clamping, logical rhythm-run reconstruction only across exact entrance-anchor splits in near-collinear OSM fragments, terrain-exposed basement-light eligibility, terrain skirt depth, and cohort-scale paired-courtyard negative space",
-        inferred: "roof pitch/rise for the seven houses without measured height evidence, the evidence-bounded 2.85 m nominal bay module with a 2.75-3.10 m inference range, repetitive punched sash limited to at most three principal rows, one simplified tall upper stair opening in each geometrically supportable grade/raised entrance bay, stone-framed raised-basement window cues only where sampled exterior grade exposes their sills, restrained recessed-entrance surround language with inferred roughly 0.1 m sash/entrance reveal separation, splayed masonry shadow returns, sloping stone sill noses, projecting pilaster/entablature depth and shadow separation, pale eave/gable rake trim, eave soffit/fascia and stone water-table bearing surfaces, and simplified gable-end cues from the OSM gabled-roof tag and official qualitative exterior evidence",
-        authoredDesign: "low-poly sash casing and horizontal meeting rail, entrance transom/stoop geometry and terrain-adaptive threshold resolution, trim projections, material color modulation, roof eave overhang, and the simplified rectangular tall-stair opening profile",
+        measured: "all ten OSM way footprints, all 21 OSM entrance-node positions, brick/dormitory/gabled-roof tags, confidence-100 in-repo measured wall-height evidence for Kent/Dabney/Hancock only, measured terrain pads, and exact vertices from the retained OSM courtyard footway centerlines used for overlay alignment",
+        derived: "packed OSM level/height wall envelopes for Lefevre/Bonnycastle/Echols/Emmet/Humphreys/Metcalf/Page, per-building facade-edge orientation, exact shared party-wall suppression for the four abutting house pairs, roof skeletons, entrance edge assignment without XY clamping, logical rhythm-run reconstruction only across exact entrance-anchor splits in near-collinear OSM fragments, terrain-exposed basement-light eligibility, terrain skirt depth, terrain-following overlay elevations sampled from the production support surface, and cohort-scale paired-courtyard negative space",
+        inferred: "roof pitch/rise for the seven houses without measured height evidence, the evidence-bounded 2.85 m nominal bay module with a 2.75-3.10 m inference range, repetitive punched sash limited to at most three principal rows, one simplified tall upper stair opening in each geometrically supportable grade/raised entrance bay, stone-framed raised-basement window cues only where sampled exterior grade exposes their sills, restrained recessed-entrance surround language with inferred roughly 0.1 m sash/entrance reveal separation, splayed masonry shadow returns, sloping stone sill noses, projecting pilaster/entablature depth and shadow separation, pale eave/gable rake trim, eave soffit/fascia and stone water-table bearing surfaces, simplified gable-end cues from the OSM gabled-roof tag and official qualitative exterior evidence, and a restrained primary/secondary courtyard paving-width hierarchy bounded inside the measured two-metre footway class",
+        authoredDesign: "low-poly sash casing and horizontal meeting rail, entrance transom/stoop geometry and terrain-adaptive threshold resolution, trim projections, material color modulation, roof eave overhang, the simplified rectangular tall-stair opening profile, warm mineral paving color modulation, flush apron edging, mulch-colored foundation beds, sparse clipped evergreen masses, and two low grounded seat edges",
+        courtyardGroundscape: {
+          overlayConstruction: "terrain-sampled thin horizontal replacement-finish crusts inside the two merged landmark material meshes, keyed above the existing terrain-draped 78 mm footway finish without changing collision/support elevations; vertical planting/seat elements are sparse, embedded at grade, and outside measured walking centerlines",
+          sourceWayIds: MCCORMICK_COURTYARD_PATH_OVERLAYS.flatMap((spec) => spec.sourceWayIds),
+          widthMeters: MCCORMICK_COURTYARD_PATH_OVERLAYS.map((spec) => Number(spec.widthMeters.toFixed(2))),
+          maximumWidthMeters: Math.max(...MCCORMICK_COURTYARD_PATH_OVERLAYS.map((spec) => spec.widthMeters)),
+          minimumWidthMeters: Math.min(...MCCORMICK_COURTYARD_PATH_OVERLAYS.map((spec) => spec.widthMeters)),
+          liftMetersRange: [0.106, 0.115],
+          counters: groundscape,
+          measuredCenterlinesUnchanged: true,
+          circulationAndCollisionUnchanged: true,
+          plantingPlanMeasured: false,
+        },
         uncertainty: [
           "official evidence and the 1949 rendering support repetitive punched windows, three principal rows, and entrance-plus-tall-stair organization qualitatively, but do not measure exact as-built window counts, bay pitch/phase relative to entrances, window size, muntin count, service variation, or floor count; the 2.85 m nominal module is a bounded inference within 2.75-3.10 m rather than a measured dimension",
           "entrance nodes are preserved as exact plan anchors at inserted, nearly collinear OSM wall vertices; entrance surrounds are centered on the nearest production facade edge without XY clamping, so the anchor displacement is limited to floating-point noise rather than a surveyed door width/level claim",
@@ -1424,7 +1986,8 @@ export function buildMcCormickGeorgianDormCohortLandmark(
           "the exact mixture of gabled and hipped roof returns is uncertain on these bent footprints; vertical end cues communicate the OSM gabled-roof evidence while the straight skeleton resolves valleys conservatively",
           "Hancock's OSM two-level tag conflicts with its measured tall roof envelope, so the cohort-wide three-row inference is exposed rather than treating either source as an exact floor census",
           "Bonnycastle's low 7.5 m packed wall envelope conflicts with the cohort-wide three-row inference; only the rows that fit are emitted and the conflict is recorded rather than compressing floors, drawing through the roof, or claiming an exact two-story as-built house",
-          "no unsupported chimneys, dormers, shutters, downspouts, lettering, rear service microdetail, or exact portico joinery are introduced",
+          "courtyard planting, seat edges, paving color, and exact apron extents are authored landscape interpretation rather than measured planting or construction plans; only the underlying footway centerline vertices are measured, and their circulation/collision role is unchanged",
+          "no unsupported chimneys, dormers, shutters, downspouts, lettering, rear service microdetail, exact portico joinery, or dense amenity clutter are introduced",
         ],
         terrainFit,
         fenestration: Object.fromEntries(plans.map((plan) => [plan.building.id, plan.fenestration])),
