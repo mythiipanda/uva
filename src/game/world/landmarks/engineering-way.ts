@@ -1,6 +1,6 @@
 import type * as THREE from "three";
 import type { WorldBuilding, WorldSnapshot } from "@/types/world";
-import { BRICK, BRICK_DARK, COLUMN_WHITE, CONCRETE, GLASS, GRASS_DARK, PATH, ROOF_DARK, ROOF_SLATE, TRIM_WHITE } from "../../materials/palette";
+import { BENCH_WOOD, BRICK, BRICK_DARK, COLUMN_WHITE, CONCRETE, GLASS, GRASS_DARK, ROOF_DARK, ROOF_SLATE, TREE_TRUNK, TRIM_WHITE } from "../../materials/palette";
 import type { WorldMaterials } from "../../render/materials";
 import { colorRGB, createSink, pushQuadHex, pushTri } from "../../render/merge";
 import { pushBeamBetween, pushClassicalColumn, pushOrientedBox } from "./classical";
@@ -56,6 +56,12 @@ function baseYFor(building: WorldBuilding, terrain?: TerrainSampler): number {
 
 type Sink = ReturnType<typeof createSink>;
 type Point3 = readonly [number, number, number];
+
+const COURT_TURF = 0x5f653b;
+const COURT_BRICK = 0x83503f;
+const COURT_EVERGREEN = 0x344f31;
+const COURT_OLIVE_SHRUB = 0x59643d;
+const COURT_GLASS_RECESS = 0x24383f;
 
 function facadePoint3(edge: FacadeEdge, along: number, outward: number, y: number): Point3 {
   const [x, z] = facadePoint(edge, along, outward);
@@ -228,10 +234,61 @@ function pushGroundedFacadeStrip(
 }
 
 
-/** Straight terrain-following walk strip for a courtyard threshold. Unlike
- * facade-aligned strips, the centerline may angle honestly toward the measured
- * court approach while keeping smooth continuous edges. */
-function pushGroundedWalkStrip(
+function terrainY(terrain: TerrainSampler | undefined, x: number, z: number, fallback = 0): number {
+  return terrain ? terrain.sampleHeight(x, z) : fallback;
+}
+
+/** Emit a triangle using its measured face normal. The mounds and sloped
+ * ground fragments are intentionally faceted, so flat geometric normals are
+ * more truthful than forcing every surface to read as a horizontal decal. */
+function pushAutoTri(sink: Sink, a: Point3, b: Point3, c: Point3, hex: number, tint = 1): void {
+  const normal = normalFor(a, b, c);
+  pushTriFacing(sink, a, b, c, normal[0], normal[1], normal[2], hex, tint);
+}
+
+/** Terrain-following muted turf confined exactly to Thornton's measured
+ * courtyard hole. The coarse radial tessellation preserves the irregular OSM
+ * boundary while introducing restrained value variation instead of the shared
+ * bright-green lawn field. */
+function pushCourtyardTurf(
+  sink: Sink,
+  courtyard: readonly (readonly [number, number])[],
+  terrain: TerrainSampler | undefined,
+  fallbackY: number,
+): void {
+  if (courtyard.length < 3) return;
+  const cx = courtyard.reduce((total, point) => total + point[0], 0) / courtyard.length;
+  const cz = courtyard.reduce((total, point) => total + point[1], 0) / courtyard.length;
+  const lift = 0.085;
+  const subdivisions = 4;
+  const pointAt = (point: readonly [number, number], fraction: number): Point3 => {
+    const x = cx + (point[0] - cx) * fraction;
+    const z = cz + (point[1] - cz) * fraction;
+    return [x, terrainY(terrain, x, z, fallbackY) + lift, z];
+  };
+  const center: Point3 = [cx, terrainY(terrain, cx, cz, fallbackY) + lift, cz];
+  for (let sector = 0; sector < courtyard.length; sector += 1) {
+    const a = courtyard[sector]!;
+    const b = courtyard[(sector + 1) % courtyard.length]!;
+    for (let ring = 1; ring <= subdivisions; ring += 1) {
+      const outer0 = pointAt(a, ring / subdivisions);
+      const outer1 = pointAt(b, ring / subdivisions);
+      if (ring === 1) {
+        pushAutoTri(sink, center, outer0, outer1, COURT_TURF, 0.97);
+      } else {
+        const inner0 = pointAt(a, (ring - 1) / subdivisions);
+        const inner1 = pointAt(b, (ring - 1) / subdivisions);
+        pushAutoTri(sink, inner0, outer0, outer1, COURT_TURF, 0.97);
+        pushAutoTri(sink, inner0, outer1, inner1, COURT_TURF, 0.97);
+      }
+    }
+  }
+}
+
+/** Flat terrain-following walk surface. It uses two triangles per short segment
+ * instead of a boxed slab, keeping the brick approach legible without spending
+ * the landmark budget on buried underside geometry. */
+function pushGroundedFlatWalk(
   sink: Sink,
   edge: FacadeEdge,
   startAlong: number,
@@ -241,8 +298,9 @@ function pushGroundedWalkStrip(
   width: number,
   hex: number,
   terrain: TerrainSampler | undefined,
-  lift = 0.05,
+  lift = 0.11,
   lateralOffset = 0,
+  fallbackY = 0,
 ): void {
   const [sx0, sz0] = facadePoint(edge, startAlong, startOutward);
   const [ex0, ez0] = facadePoint(edge, endAlong, endOutward);
@@ -256,25 +314,82 @@ function pushGroundedWalkStrip(
   const wz = dx;
   const sx = sx0 + wx * lateralOffset;
   const sz = sz0 + wz * lateralOffset;
-  const segments = Math.max(1, Math.ceil(length / 2.4));
+  const segments = Math.max(1, Math.ceil(length / 3.3));
   const segmentLength = length / segments;
   for (let segment = 0; segment < segments; segment += 1) {
-    const centerDistance = (segment + 0.5) * segmentLength;
-    const cx = sx + dx * centerDistance;
-    const cz = sz + dz * centerDistance;
-    let ground: number | null = null;
-    if (terrain) {
-      for (const side of [-1, 1]) {
-        for (const end of [-1, 1]) {
-          const x = cx + wx * side * width * 0.42 + dx * end * segmentLength * 0.42;
-          const z = cz + wz * side * width * 0.42 + dz * end * segmentLength * 0.42;
-          const sample = terrain.sampleHeight(x, z);
-          ground = ground === null ? sample : Math.min(ground, sample);
-        }
-      }
-    }
-    const y = ground ?? 0;
-    pushOrientedBox(sink, cx, cz, wx, wz, width, segmentLength + 0.02, y - 0.06, y + lift, hex);
+    const d0 = segment * segmentLength;
+    const d1 = (segment + 1) * segmentLength;
+    const corner = (distance: number, side: number): Point3 => {
+      const x = sx + dx * distance + wx * side * width * 0.5;
+      const z = sz + dz * distance + wz * side * width * 0.5;
+      return [x, terrainY(terrain, x, z, fallbackY) + lift, z];
+    };
+    pushQuadHex(sink, corner(d0, -1), corner(d0, 1), corner(d1, 1), corner(d1, -1), [0, 1, 0], hex, 0.92 + (segment % 4) * 0.022);
+  }
+}
+
+/** Low-poly irregular shrub mound, grounded by a slightly buried lower ring.
+ * Deterministic radius variation keeps the foundation planting uneven without
+ * introducing a runtime random source or depending on the global vegetation system. */
+function pushShrubMound(
+  sink: Sink,
+  x: number,
+  z: number,
+  groundY: number,
+  radius: number,
+  height: number,
+  hex: number,
+  seed: number,
+  tint = 1,
+): void {
+  const sides = 4;
+  const middle: Point3[] = [];
+  const upper: Point3[] = [];
+  for (let side = 0; side < sides; side += 1) {
+    const angle = seed * 0.37 + (side / sides) * Math.PI * 2;
+    const irregular = 0.84 + (((seed * 17 + side * 11) % 7) / 6) * 0.22;
+    const rx = radius * irregular * (1 + ((seed + side) % 3) * 0.045);
+    const rz = radius * (1.04 - ((seed + side * 2) % 3) * 0.04) * irregular;
+    const sx = Math.sin(angle);
+    const cz = Math.cos(angle);
+    middle.push([x + sx * rx, groundY - 0.035, z + cz * rz]);
+    upper.push([x + sx * rx * 0.68, groundY + height * 0.78, z + cz * rz * 0.68]);
+  }
+  const top: Point3 = [
+    x + Math.sin(seed * 1.7) * radius * 0.12,
+    groundY + height,
+    z + Math.cos(seed * 1.3) * radius * 0.12,
+  ];
+  for (let side = 0; side < sides; side += 1) {
+    const next = (side + 1) % sides;
+    pushAutoTri(sink, middle[side]!, middle[next]!, upper[next]!, hex, tint * 0.9);
+    pushAutoTri(sink, middle[side]!, upper[next]!, upper[side]!, hex, tint * 0.96);
+    pushAutoTri(sink, upper[side]!, upper[next]!, top, hex, tint * 1.02);
+  }
+}
+
+function pushCourtyardBench(
+  sink: Sink,
+  edge: FacadeEdge,
+  along: number,
+  outward: number,
+  terrain: TerrainSampler | undefined,
+  fallbackY: number,
+): void {
+  const [cx, cz] = facadePoint(edge, along, outward);
+  const ground = terrainY(terrain, cx, cz, fallbackY);
+  const seatY = ground + 0.43;
+  // Backless courtyard benches use solid masonry end supports rather than thin
+  // floating rails. The wood seat is long enough to read as shared occupation
+  // in the walking view, and both supports are sunk slightly into the turf.
+  const lengthX = edge.tx;
+  const lengthZ = edge.tz;
+  pushOrientedBox(sink, cx, cz, lengthX, lengthZ, 1.95, 0.56, seatY, seatY + 0.12, BENCH_WOOD);
+  for (const end of [-0.72, 0.72]) {
+    const sx = cx + lengthX * end;
+    const sz = cz + lengthZ * end;
+    const supportGround = terrainY(terrain, sx, sz, ground) - 0.045;
+    pushOrientedBox(sink, sx, sz, lengthX, lengthZ, 0.26, 0.62, supportGround, seatY + 0.02, CONCRETE, false);
   }
 }
 
@@ -355,10 +470,16 @@ function pushSashWindow(
   }
   pushFacadeBox(solid, edge, along, 0.012, width + 0.28, 0.27, y1 + 0.015, y1 + 0.18, trimHex);
   pushFacadeBox(solid, edge, along, 0.005, width + 0.36, 0.36, y0 - 0.18, y0 - 0.045, trimHex);
-  pushPanel(solid, edge, along, centerY, 0.048, height, 0.126, trimHex, 1.02);
-  for (const fraction of [-0.22, 0.16]) {
-    pushPanel(solid, edge, along, centerY + height * fraction, width, 0.045, 0.128, trimHex, 1.02);
+  // Fine two-tier sash muntins: two interior vertical bars divide the lights
+  // into thirds, while three thin horizontal rails plus a slightly stronger
+  // meeting rail make the upper/lower sash construction legible at walking range.
+  for (const side of [-1, 1]) {
+    pushPanel(solid, edge, along + side * width / 6, centerY, 0.026, height * 0.9, 0.13, trimHex, 1.02);
   }
+  for (const fraction of [-0.27, 0.25]) {
+    pushPanel(solid, edge, along, centerY + height * fraction, width * 0.9, 0.028, 0.132, trimHex, 1.02);
+  }
+  pushPanel(solid, edge, along, centerY, width * 0.92, 0.052, 0.134, trimHex, 1.03);
 }
 
 function pushArchReveal(
@@ -387,9 +508,23 @@ function pushDetailedArchedWindow(
   baseY: number,
   width: number,
   rectangularHeight: number,
+  glassHex = GLASS,
+  fineSashMuntins = false,
 ): void {
-  pushArchedWindow(solid, glazing, edge, along, baseY, width, rectangularHeight, TRIM_WHITE, GLASS);
+  pushArchedWindow(solid, glazing, edge, along, baseY, width, rectangularHeight, TRIM_WHITE, glassHex);
   pushArchReveal(solid, edge, along, baseY, width, rectangularHeight);
+  if (fineSashMuntins) {
+    // Thornton upper sash are pale multi-pane assemblies, not single sheets of
+    // cyan glass. Keep the fine bars inside the rectangular sash field; the
+    // round arch itself retains the centered radial bar from pushArchedWindow.
+    for (const side of [-1, 1]) {
+      pushPanel(solid, edge, along + side * width / 6, baseY + rectangularHeight * 0.47, 0.024, rectangularHeight * 0.86, 0.132, TRIM_WHITE, 1.02);
+    }
+    for (const fraction of [0.24, 0.5, 0.75]) {
+      pushPanel(solid, edge, along, baseY + rectangularHeight * fraction, width * 0.88, 0.026, 0.134, TRIM_WHITE, 1.02);
+    }
+    pushPanel(solid, edge, along, baseY + rectangularHeight * 0.5, width * 0.9, 0.048, 0.136, TRIM_WHITE, 1.03);
+  }
 }
 
 function decorateThornton(
@@ -409,7 +544,7 @@ function decorateThornton(
   // behind the white surrounds rather than coplanar with the brick wall.
   for (let bay = 0; bay < 9; bay += 1) {
     const along = -edge.length / 2 + baySpacing * (bay + 1);
-    pushDetailedArchedWindow(solid, glazing, edge, along, baseY + 3.72, 1.34, 2.15);
+    pushDetailedArchedWindow(solid, glazing, edge, along, baseY + 3.72, 1.34, 2.15, COURT_GLASS_RECESS, true);
   }
 
   // Lower tier: the central trio is entry architecture, not a continuation of
@@ -417,7 +552,7 @@ function decorateThornton(
   for (let bay = 0; bay < 9; bay += 1) {
     const along = -edge.length / 2 + baySpacing * (bay + 1);
     if (Math.abs(along) > baySpacing * 1.45) {
-      pushSashWindow(solid, glazing, edge, along, baseY + 1.58, 1.16, 1.68, TRIM_WHITE, GLASS);
+      pushSashWindow(solid, glazing, edge, along, baseY + 1.58, 1.16, 1.68, TRIM_WHITE, COURT_GLASS_RECESS);
     }
   }
   for (const [index, along] of [-baySpacing, 0, baySpacing].entries()) {
@@ -426,19 +561,60 @@ function decorateThornton(
     pushOrientedSteps(solid, edge, along, width + 0.44, 0.62, 2, baseY - 0.02, 0.16, CONCRETE);
   }
 
-  // Immediate courtyard threshold and landscape hierarchy. This is deliberately
-  // limited to the landmark apron: a narrow brick axial approach, pale edging,
-  // and two low planted beds flanking the central door. The strips follow the
-  // measured terrain in short grounded segments and do not rewrite the shared
-  // hardscape/circulation system owned outside this lane.
-  pushGroundedWalkStrip(solid, edge, 0, 0.72, -7.0, 36.0, 6.2, PATH, terrain, 0.055);
+  // Immediate courtyard ground and occupation, still bounded to the measured
+  // Thornton hole rather than the shared hardscape system. A muted olive turf
+  // skin follows the terrain across the irregular court; the central approach
+  // is a warm brick walking surface with dark brick soldier edges rather than
+  // the pale generic strip; narrow dark joints keep it reading as brick paving.
+  pushCourtyardTurf(solid, courtyard, terrain, baseY);
+  const courtPathWidth = 3.45;
+  pushGroundedFlatWalk(solid, edge, 0, 0.72, 0, 33.5, courtPathWidth, COURT_BRICK, terrain, 0.15, 0, baseY);
   for (const side of [-1, 1]) {
-    pushGroundedWalkStrip(solid, edge, 0, 0.72, -7.0, 36.0, 0.3, BRICK_DARK, terrain, 0.1, side * 3.26);
+    pushGroundedFlatWalk(solid, edge, 0, 0.72, 0, 33.5, 0.24, BRICK_DARK, terrain, 0.16, side * (courtPathWidth / 2 + 0.15), baseY);
+  }
+  for (let jointOutward = 4.2; jointOutward < 32.8; jointOutward += 3.0) {
+    pushGroundedFlatWalk(solid, edge, -courtPathWidth / 2, jointOutward, courtPathWidth / 2, jointOutward, 0.07, BRICK_DARK, terrain, 0.163, 0, baseY);
+  }
+  // Foundation planting is layered and uneven but remains inside two low brick
+  // curb beds. The central triple-entry bay and the axial walk stay open;
+  // additional asymmetric omissions keep the beds from reading as continuous
+  // dark wallpaper strips. Low mulch surfaces provide ground contact beneath
+  // evergreen and olive deciduous mounds.
+  for (const side of [-1, 1]) {
     const bedAlong = side * 13.8;
     pushGroundedFacadeStrip(solid, edge, bedAlong, 0.55, 1.78, 14.5, BRICK_DARK, terrain, 0.18);
-    pushGroundedFacadeStrip(solid, edge, bedAlong, 0.72, 1.62, 13.9, GRASS_DARK, terrain, 0.75);
+    pushGroundedFacadeStrip(solid, edge, bedAlong, 0.72, 1.62, 13.9, TREE_TRUNK, terrain, 0.14);
+    const shrubStations = [7.1, 8.5, 9.9, 11.6, 13.4, 15.0, 16.7, 18.4];
+    for (const [index, magnitude] of shrubStations.entries()) {
+      if ((side < 0 && index === 2) || (side > 0 && index === 4)) continue;
+      const along = side * (magnitude + (side < 0 ? 0.24 : 0));
+      const outward = 1.04 + ((index * 5 + (side > 0 ? 2 : 0)) % 4) * 0.09;
+      const [x, z] = facadePoint(edge, along, outward);
+      const ground = terrainY(terrain, x, z, baseY);
+      const seed = index + (side > 0 ? 11 : 3);
+      const radius = 1.02 + ((index * 3 + (side > 0 ? 1 : 0)) % 4) * 0.12;
+      const height = 0.76 + ((index * 7 + (side > 0 ? 2 : 0)) % 5) * 0.11;
+      const evergreen = (index + (side > 0 ? 1 : 0)) % 3 !== 1;
+      pushShrubMound(solid, x, z, ground, radius, height, evergreen ? COURT_EVERGREEN : COURT_OLIVE_SHRUB, seed, evergreen ? 0.92 : 0.98);
+      if (index === 0 || index === 6) {
+        const frontAlong = along + side * 0.28;
+        const frontOutward = outward + 0.42;
+        const [fx, fz] = facadePoint(edge, frontAlong, frontOutward);
+        const frontGround = terrainY(terrain, fx, fz, baseY);
+        pushShrubMound(solid, fx, fz, frontGround, radius * 0.58, height * 0.58, evergreen ? COURT_OLIVE_SHRUB : COURT_EVERGREEN, seed + 5, 0.96);
+      }
+    }
   }
 
+  // Grounded backless benches provide walking-scale occupation without
+  // blocking the axial brick route. They sit beside the path on the muted lawn
+  // and remain visual landmark fabric, outside the collision system.
+  for (const [along, outward] of [
+    [-7.4, 11.5],
+    [7.4, 15.5],
+  ] as const) {
+    pushCourtyardBench(solid, edge, along, outward, terrain, baseY);
+  }
   // Strong horizontal hierarchy: masonry plinth, entrance entablature/name
   // tablet, lower-to-upper stringcourse, and a deeper eaves course. These are
   // shallow closed boxes with visible thickness rather than coplanar stripes.
@@ -711,7 +887,14 @@ export function buildEngineeringWayLandmarks(
         courtLowerSashBays: 6,
         deepenedMasonryOpenings: true,
         axialBrickCourtThreshold: true,
+        warmBrickAxialCourtApproach: true,
+        mutedOliveCourtTurf: true,
         lowPlantedEntryBeds: 2,
+        layeredFoundationShrubs: 18,
+        foundationPlantingEntryGaps: true,
+        groundedCourtyardBenches: 2,
+        recessedDarkSashGlass: true,
+        fineSashMuntinAssemblies: true,
         masonryPlinthContact: true,
         consumesBuildingFootprint: false,
       },

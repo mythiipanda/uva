@@ -14,7 +14,7 @@ if (!url || !outDir) {
   process.exit(2);
 }
 
-const LANE_ID = "eng2-way-fidelity";
+const LANE_ID = "eng3-thornton-court";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 let lockHeld = false;
 
@@ -111,19 +111,28 @@ const views = [
     targetX: -76.9,
     targetZ: 300.8,
   },
+  {
+    id: "thornton-court-close-composition",
+    note: "closer court-level composition toward Thornton's central entries; checks brick approach color, worn olive lawn, foundation-planting gaps and layering, bench and planting ground contact, sash muntins, and preserved triple-arch rhythm",
+    x: -570.5,
+    z: 294.3,
+    targetX: -589,
+    targetZ: 286,
+  },
 ];
 
-// Same-view production baseline measured from a clean exact-parent worktree
-// at e00fa3cd6200678ddb231d34fac6d39db116548c. These are renderer-wide view
-// costs, not isolated landmark triangles; the after proof reports the delta
-// explicitly and draw calls may not increase.
+// Same-view production baseline measured from a newly created clean
+// exact-parent worktree at bd094a26720e3fa63813396a685c7fdd83cf2fab.
+// These are renderer-wide view costs, not isolated landmark triangles; the
+// after proof reports the delta explicitly and draw calls may not increase.
 const BASELINE_RENDERER = [
-  { calls: 213, triangles: 443474 },
-  { calls: 222, triangles: 462093 },
-  { calls: 200, triangles: 328154 },
-  { calls: 239, triangles: 483779 },
-  { calls: 180, triangles: 289645 },
-  { calls: 210, triangles: 473537 },
+  { calls: 213, triangles: 446979 },
+  { calls: 221, triangles: 459598 },
+  { calls: 199, triangles: 325660 },
+  { calls: 238, triangles: 476691 },
+  { calls: 180, triangles: 286259 },
+  { calls: 209, triangles: 472884 },
+  { calls: 199, triangles: 383991 },
 ];
 const RENDERER_DELTA_BOUNDS = {
   maxAdditionalCallsPerView: 0,
