@@ -181,7 +181,7 @@ describe("circulation cross-section rendering", () => {
     const ys = first.positions.filter((_, index) => index % 3 === 1);
     expect(Math.min(...ys)).toBeLessThan(0.07);
     expect(Math.max(...ys)).toBeGreaterThan(0.23);
-    expect(ys.some((y) => Math.abs(y - 0.1) < 0.0001)).toBe(true);
+    expect(ys.some((y) => Math.abs(y - 0.118) < 0.0001)).toBe(true);
   });
 
   it("conforms crossing plates and paint to the measured gutter instead of floating a horizontal overlay", () => {

@@ -39,12 +39,26 @@ function university(world: WorldSnapshot) {
   return slice!;
 }
 
+function hospital(world: WorldSnapshot) {
+  const slice = collectCirculationCrossSections(world).find((candidate) => candidate.line.id === "w19779352");
+  expect(slice).toBeDefined();
+  return slice!;
+}
+
+function universityCentral(world: WorldSnapshot) {
+  const slice = collectCirculationCrossSections(world).find((candidate) => candidate.line.id === "w19780202");
+  expect(slice).toBeDefined();
+  return slice!;
+}
+
 describe("circulation runtime expansion activation", () => {
-  it("activates Newcomb, McCormick, and the narrow University midblock while w341713427 stays inactive", async () => {
+  it("activates the three controls plus Hospital and University central midblocks while w341713427 stays inactive", async () => {
     const world = await v2ProductionFixture();
     const slices = collectCirculationCrossSections(world);
     expect(slices.map((slice) => [slice.activationId, slice.assembly.id, slice.startChainage, slice.endChainage])).toEqual([
       ["circ/w19779492/000045-000195", "circ/w19779492/000045-000195", 45, 195],
+      ["circ/w19779352/000000-000115", "circ/w19779352/000000-000115", 0, 115],
+      ["circ/w19780202/000035-000175", "circ/w19780202/000035-000175", 35, 175],
       ["circ/w135994164/000045-000165", "circ/w135994164/000045-000165", 45, 165],
       ["circ/w259324940/000035-000075", "circ/w259324940/000035-000075", 35, 75],
     ]);
@@ -177,7 +191,7 @@ describe("circulation runtime expansion activation", () => {
   it("keeps compiled rejection intervals and low-confidence fallback out of runtime geometry", async () => {
     const world = await v2ProductionFixture();
     const slices = collectCirculationCrossSections(world);
-    expect(slices).toHaveLength(3);
+    expect(slices).toHaveLength(5);
     expect(world.circulation!.rejectedCorridors.length).toBeGreaterThanOrEqual(13);
     for (const assembly of world.circulation!.assemblies) {
       for (const station of assembly.stations) {
@@ -223,7 +237,7 @@ describe("circulation runtime expansion activation", () => {
 
   it("stays inside activation geometry and collision cost budgets", async () => {
     const world = await v2ProductionFixture();
-    const measured = [newcomb(world), mccormick(world), university(world)].map((slice) => {
+    const measured = [newcomb(world), hospital(world), universityCentral(world), mccormick(world), university(world)].map((slice) => {
       const sink = createSink();
       const renderCost = pushCirculationCrossSectionTo(slice, () => sink);
       return {
@@ -248,9 +262,9 @@ describe("circulation runtime expansion activation", () => {
     expect(universityCost.patches).toBeLessThanOrEqual(100);
     expect(universityCost.curbSegments).toBeLessThanOrEqual(140);
     for (const cost of measured) expect(cost.drawCalls).toBe(0);
-    expect(measured.reduce((sum, cost) => sum + cost.triangles, 0)).toBeLessThanOrEqual(8000);
-    expect(measured.reduce((sum, cost) => sum + cost.patches, 0)).toBeLessThanOrEqual(450);
-    expect(measured.reduce((sum, cost) => sum + cost.curbSegments, 0)).toBeLessThanOrEqual(650);
+    expect(measured.reduce((sum, cost) => sum + cost.triangles, 0)).toBeLessThanOrEqual(10500);
+    expect(measured.reduce((sum, cost) => sum + cost.patches, 0)).toBeLessThanOrEqual(430);
+    expect(measured.reduce((sum, cost) => sum + cost.curbSegments, 0)).toBeLessThanOrEqual(1400);
   });
 
   it("opens both sides at the supported crossing while raised curbs remain away from it", async () => {

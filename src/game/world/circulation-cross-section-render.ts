@@ -22,6 +22,10 @@ const GUTTER_FLOWLINE_SEAM = 0x30353a;
 const GUTTER_FLOWLINE_LIFT = 0.0025;
 const RAMP_EDGE_SEAM = 0x686b64;
 const RAMP_EDGE_LIFT = 0.004;
+// Cross-section bands are height-constant across their width except for the
+// sub-0.55m gutter pans, so broad lateral tessellation is sufficient for
+// terrain conformance and keeps the measured expansion inside renderer budget.
+const SURFACE_LATERAL_TESSELLATION_WIDTH = 5;
 
 function clampToBand(lateral: number, start: number, end: number): number {
   const epsilon = Math.min(0.002, Math.max(0.0001, Math.abs(end - start) * 0.02));
@@ -51,7 +55,7 @@ function emitSurfaceStrip(
     const cStart = lateralStart(c);
     const cEnd = lateralEnd(c);
     if (Math.max(Math.abs(aEnd - aStart), Math.abs(cEnd - cStart)) < 0.004) continue;
-    const pieces = Math.max(1, Math.ceil(Math.max(Math.abs(aEnd - aStart), Math.abs(cEnd - cStart)) / 1.8));
+    const pieces = Math.max(1, Math.ceil(Math.max(Math.abs(aEnd - aStart), Math.abs(cEnd - cStart)) / SURFACE_LATERAL_TESSELLATION_WIDTH));
     for (let piece = 0; piece < pieces; piece += 1) {
       const t0 = piece / pieces;
       const t1 = (piece + 1) / pieces;
@@ -229,9 +233,12 @@ function emitCurbRampEdgeAccents(model: CirculationSliceModel, sinkFor: SinkReso
   return triangles;
 }
 
-// Derived anti-z-fighting clearance, not measured plate thickness. Horizontal
-// positions and carriageway heights come from measured circulation evidence.
-const CROSSING_SURFACE_LIFT = 0.007;
+// Rasterization-only depth epsilon for crossing paint/plates. This is neither
+// measured vertical evidence nor collision geometry; it prevents the visually
+// coplanar replacement plate from intersecting the independently tessellated
+// carriageway mesh at walking-scale glancing angles.
+const CROSSING_SURFACE_LIFT = 0.025;
+const CROSSING_TESSELLATION_SPACING = 0.6;
 
 interface CrossingFrame {
   x: number;
@@ -272,6 +279,22 @@ function crossingFrames(points: readonly Vec2[]): CrossingFrame[] {
   });
 }
 
+function densifyCrossingPoints(points: readonly Vec2[]): Vec2[] {
+  if (points.length < 2) return [...points];
+  const densified: Vec2[] = [points[0]!];
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const a = points[index]!;
+    const b = points[index + 1]!;
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const pieces = Math.max(1, Math.ceil(length / CROSSING_TESSELLATION_SPACING));
+    for (let piece = 1; piece <= pieces; piece += 1) {
+      const t = piece / pieces;
+      densified.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    }
+  }
+  return densified;
+}
+
 /**
  * Height-samples crossing paint/plates against the same measured carriageway
  * solver used for collision. The crossing ways end at kerb evidence nodes, but
@@ -299,7 +322,11 @@ function emitCrossingLaneLattice(
   sinkFor: SinkResolver,
 ): number {
   if (points.length < 2 || lateralBounds.length < 2 || laneColors.length !== lateralBounds.length - 1) return 0;
-  const frames = crossingFrames(points);
+  // The source crossing ways usually have only endpoints and one intermediate
+  // node. Tessellate along that pinned centerline so the visual plate follows
+  // the same narrow gutter/curb height bands as the carriageway instead of
+  // bridging them with two long independent triangles.
+  const frames = crossingFrames(densifyCrossingPoints(points));
   const samples = frames.map((frame) => lateralBounds.map((lateral): [number, number, number] => {
     const x = frame.x + frame.nx * lateral;
     const z = frame.z + frame.nz * lateral;

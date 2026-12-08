@@ -22,6 +22,7 @@ interface MigrationArgs {
   outPath: string;
   packPath: string;
   write: boolean;
+  artifactLineMetadata: boolean;
 }
 
 function parseArgs(argv: string[]): MigrationArgs {
@@ -30,8 +31,10 @@ function parseArgs(argv: string[]): MigrationArgs {
   let outPath: string | undefined;
   let packPath = path.join(process.cwd(), "public", "data", "world.bin");
   let write = false;
+  let artifactLineMetadata = false;
   for (const arg of argv) {
     if (arg === "--write") write = true;
+    else if (arg === "--artifact-line-metadata") artifactLineMetadata = true;
     else if (arg.startsWith("--cache-dir=")) cacheDir = path.resolve(arg.slice("--cache-dir=".length));
     else if (arg.startsWith("--world=")) worldPath = path.resolve(arg.slice("--world=".length));
     else if (arg.startsWith("--out=")) outPath = path.resolve(arg.slice("--out=".length));
@@ -41,7 +44,7 @@ function parseArgs(argv: string[]): MigrationArgs {
   if (process.env["UVA_OSM_CACHE_DIR"] && !argv.some((arg) => arg.startsWith("--cache-dir="))) {
     cacheDir = path.resolve(process.env["UVA_OSM_CACHE_DIR"]);
   }
-  return { cacheDir, worldPath, outPath: outPath ?? worldPath, packPath, write };
+  return { cacheDir, worldPath, outPath: outPath ?? worldPath, packPath, write, artifactLineMetadata };
 }
 
 async function readCachedElements(cacheDir: string): Promise<OsmElement[]> {
@@ -83,41 +86,54 @@ function circulationSummary(world: WorldSnapshot): string {
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const world = JSON.parse(await readFile(args.worldPath, "utf8")) as WorldSnapshot;
-  const elements = await readCachedElements(args.cacheDir);
-  const { world: semanticWorld } = buildWorldSnapshot(elements);
-  const semanticById = new Map(semanticWorld.lines.map((line) => [line.id, line]));
-
-  const missing: string[] = [];
-  const kindMismatches: string[] = [];
-  const geometryMismatches: string[] = [];
-  if (world.lines.length !== semanticWorld.lines.length) {
-    throw new Error(`line count mismatch: artifact has ${world.lines.length}, cached OSM build has ${semanticWorld.lines.length}; run a full world build instead`);
-  }
-  for (const line of world.lines) {
-    const semantic = semanticById.get(line.id);
-    if (!semantic) {
-      missing.push(line.id);
-      continue;
-    }
-    if (line.kind !== semantic.kind) kindMismatches.push(line.id);
-    if (!samePoints(line.points, semantic.points)) geometryMismatches.push(line.id);
-  }
-  if (missing.length || kindMismatches.length || geometryMismatches.length) {
-    throw new Error(
-      `cached OSM line geometry does not match the artifact (missing=${missing.length}, kind=${kindMismatches.length}, geometry=${geometryMismatches.length}); run a full world build instead`,
-    );
-  }
-
   let widthUpdates = 0;
   let addedMetadata = 0;
   let refreshedMetadata = 0;
-  for (const line of world.lines) {
-    const semantic = semanticById.get(line.id)!;
-    if (line.width !== semantic.width) widthUpdates += 1;
-    if (line.circulation) refreshedMetadata += 1;
-    else addedMetadata += 1;
-    line.width = semantic.width;
-    line.circulation = semantic.circulation;
+  let lineMetadataMode = "strict-cached-osm-line-validation";
+  if (args.artifactLineMetadata) {
+    // Deterministic artifact-preserving mode for compiler-only circulation migrations.
+    // The shipped world artifact is already the pinned OSM artifact of record for line
+    // geometry/width/circulation metadata. This mode honestly does not claim a fresh
+    // Overpass fetch; it only recomputes the pinned CIRC-SC payload and revalidates the
+    // resulting world invariants before rewriting JSON+bin.
+    lineMetadataMode = "artifact-preserved-line-metadata-no-fresh-osm-fetch";
+    refreshedMetadata = world.lines.filter((line) => line.circulation).length;
+    addedMetadata = 0;
+    if (world.lines.length === 0) throw new Error("artifact-preserving circulation migration requires existing artifact line metadata");
+  } else {
+    const elements = await readCachedElements(args.cacheDir);
+    const { world: semanticWorld } = buildWorldSnapshot(elements);
+    const semanticById = new Map(semanticWorld.lines.map((line) => [line.id, line]));
+
+    const missing: string[] = [];
+    const kindMismatches: string[] = [];
+    const geometryMismatches: string[] = [];
+    if (world.lines.length !== semanticWorld.lines.length) {
+      throw new Error(`line count mismatch: artifact has ${world.lines.length}, cached OSM build has ${semanticWorld.lines.length}; run a full world build instead`);
+    }
+    for (const line of world.lines) {
+      const semantic = semanticById.get(line.id);
+      if (!semantic) {
+        missing.push(line.id);
+        continue;
+      }
+      if (line.kind !== semantic.kind) kindMismatches.push(line.id);
+      if (!samePoints(line.points, semantic.points)) geometryMismatches.push(line.id);
+    }
+    if (missing.length || kindMismatches.length || geometryMismatches.length) {
+      throw new Error(
+        `cached OSM line geometry does not match the artifact (missing=${missing.length}, kind=${kindMismatches.length}, geometry=${geometryMismatches.length}); run a full world build instead`,
+      );
+    }
+
+    for (const line of world.lines) {
+      const semantic = semanticById.get(line.id)!;
+      if (line.width !== semantic.width) widthUpdates += 1;
+      if (line.circulation) refreshedMetadata += 1;
+      else addedMetadata += 1;
+      line.width = semantic.width;
+      line.circulation = semantic.circulation;
+    }
   }
 
   world.schemaVersion = 3;
@@ -154,7 +170,7 @@ async function main(): Promise<void> {
   console.log(
     `${args.write ? "wrote" : "checked"} ${args.outPath} and ${args.packPath} ` +
       `packBytes=${pack.byteLength} priorPackBytes=${priorPackBytes} delta=${pack.byteLength - priorPackBytes}\n` +
-      `migration: widthUpdates=${widthUpdates} addedMetadata=${addedMetadata} refreshedMetadata=${refreshedMetadata}\n` +
+      `migration: mode=${lineMetadataMode} widthUpdates=${widthUpdates} addedMetadata=${addedMetadata} refreshedMetadata=${refreshedMetadata}\n` +
       `circulation-schema: assemblies=${world.circulation.assemblies.length} semanticHash=${semanticCirculationHash(world.circulation).slice(0, 16)}\n` +
       `circulation: ${circulationSummary(world)}`,
   );
