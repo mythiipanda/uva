@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -7,7 +8,12 @@ import {
   compareMetrics,
   hardCaptureFailures,
 } from "../scripts/visual-critique-metrics.mjs";
-import { ensureReferenceCache, loadReferenceRegistry } from "../scripts/visual-critique-references.mjs";
+import {
+  ensureReferenceCache,
+  loadReferenceRegistry,
+  scoredRegistryViews,
+  validateReferenceRegistry,
+} from "../scripts/visual-critique-references.mjs";
 
 function solidImage(width, height, rgba) {
   const data = new Uint8Array(width * height * 4);
@@ -30,24 +36,113 @@ function splitImage(width, height) {
 }
 
 describe("visual critique registry", () => {
-  it("commits public-source provenance and licenses for the five required UVA views", async () => {
+  it("commits exact provenance, licenses, hashes, caveats, and non-vacuous captures for the five scored UVA views", async () => {
     const registry = await loadReferenceRegistry();
-    const ids = registry.views.map((view) => view.id);
-    expect(ids).toEqual(expect.arrayContaining([
-      "new-cabell-walkway",
+    const scored = scoredRegistryViews(registry);
+    expect(scored.map((view) => view.id)).toEqual([
       "central-lawn",
       "commerce-rouss-robertson",
       "engineering-way",
+      "wilsdorf-hall",
       "mccormick-residential",
+    ]);
+    expect(scored).toHaveLength(5);
+    expect(scored.some((view) => view.id === "new-cabell-walkway")).toBe(false);
+    expect(registry.excludedScoredReferences).toEqual(expect.arrayContaining([
+      expect.objectContaining({ formerViewId: "new-cabell-walkway" }),
     ]));
-    for (const view of registry.views) {
-      expect(view.reference.downloadUrl).toMatch(/^https:\/\//);
+
+    const expectedReferences = {
+      "central-lawn": {
+        title: "The Lawn UVa 2007",
+        license: "CC BY 2.0",
+        downloadUrl: "https://upload.wikimedia.org/wikipedia/commons/3/33/The_Lawn_UVa_2007.jpg",
+        sha256: "2d6f2dc36e940f18842f7e50ade6351f3120435ca242a0c82c64eeb8802d14ab",
+      },
+      "commerce-rouss-robertson": {
+        title: "RoussHall 03",
+        license: "CC BY-SA 3.0",
+        downloadUrl: "https://upload.wikimedia.org/wikipedia/commons/6/65/RoussHall_03.jpg",
+        sha256: "e66d6d30944a62408eabd479a5da34d22b57295cfbc1562600dab0ae50eb1945",
+      },
+      "engineering-way": {
+        title: "Thornton Hall",
+        license: "Public domain (own-work release stated on Wikimedia Commons)",
+        downloadUrl: "https://upload.wikimedia.org/wikipedia/commons/e/e9/Thornton_Hall.JPG",
+        sha256: "e38a4edafa60f4e5e35930b7271d74fbc8f5042db9193d862d4de33fcab24a23",
+      },
+      "wilsdorf-hall": {
+        title: "Wilsdorf Hall",
+        license: "Public domain (own-work release stated on Wikimedia Commons)",
+        downloadUrl: "https://upload.wikimedia.org/wikipedia/commons/4/47/Wilsdorf_Hall.JPG",
+        sha256: "7b08605534918f5811facd6fb5958c84eb936833909b0496fd97f3ce94d318ae",
+      },
+      "mccormick-residential": {
+        title: "Old Dorms",
+        license: "Public domain (own-work release stated on Wikimedia Commons)",
+        downloadUrl: "https://upload.wikimedia.org/wikipedia/commons/b/be/Old_Dorms.JPG",
+        sha256: "d669218510fbc3585ed750453cb335ae153b8a25e285847e79644ffc74f3a002",
+      },
+    };
+
+    for (const view of scored) {
+      expect(view.scored).toBe(true);
+      expect(view.reference).toEqual(expect.objectContaining(expectedReferences[view.id]));
       expect(view.reference.sourcePageUrl).toMatch(/^https:\/\//);
-      expect(view.reference.license).toBeTruthy();
+      expect(view.reference.licenseUrl).toMatch(/^https:\/\//);
+      expect(view.reference.sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(view.reference.publicSourceNote).toContain("not vendored");
-      expect(Number.isFinite(view.capture.x)).toBe(true);
-      expect(Number.isFinite(view.capture.z)).toBe(true);
+      expect(view.reference.downloadNote).toContain("exact bytes downloaded");
+      expect(view.compositionNote.length).toBeGreaterThan(80);
+      expect(view.captureCaveats.length).toBeGreaterThan(50);
+      const targetDistance = Math.hypot(view.capture.targetX - view.capture.x, view.capture.targetZ - view.capture.z);
+      expect(targetDistance).toBeGreaterThanOrEqual(10);
     }
+
+    const wilsdorf = scored.find((view) => view.id === "wilsdorf-hall");
+    expect(wilsdorf.capture).toEqual({ x: -655, z: 261, targetX: -676.9, targetZ: 252 });
+  });
+
+  it("keeps rights-restricted architect photography as linked design evidence only", async () => {
+    const registry = await loadReferenceRegistry();
+    expect(registry.designEvidence.length).toBeGreaterThanOrEqual(4);
+    for (const item of registry.designEvidence) {
+      expect(item.rightsRestricted).toBe(true);
+      expect(item.evidenceRole).toBe("design-intent-only");
+      expect(item.sourcePageUrl).toMatch(/^https:\/\//);
+      expect(item.evidenceUrl).toMatch(/^https:\/\//);
+      expect(item).not.toHaveProperty("downloadUrl");
+      expect(item.note).toContain("never downloaded, embedded, or used as a scored reference");
+    }
+    for (const view of scoredRegistryViews(registry)) {
+      expect(`${view.reference.license} ${view.reference.publicSourceNote}`).not.toMatch(/all rights reserved|rights[- ]restricted|permission required/i);
+    }
+  });
+
+  it("rejects schema violations, rights-restricted scored references, missing hashes, and vacuous capture targets", async () => {
+    const registry = await loadReferenceRegistry();
+    expect(validateReferenceRegistry(registry)).toBe(true);
+
+    const restricted = structuredClone(registry);
+    restricted.views[0].reference.license = "All rights reserved";
+    expect(() => validateReferenceRegistry(restricted)).toThrow(/rights-restricted|not an accepted open license/);
+
+    const missingHash = structuredClone(registry);
+    delete missingHash.views[0].reference.sha256;
+    expect(() => validateReferenceRegistry(missingHash)).toThrow(/sha256/);
+
+    const missingScored = structuredClone(registry);
+    delete missingScored.views[0].scored;
+    expect(() => validateReferenceRegistry(missingScored)).toThrow(/explicit scored boolean/);
+
+    const vacuous = structuredClone(registry);
+    vacuous.views[0].capture.targetX = vacuous.views[0].capture.x + 1;
+    vacuous.views[0].capture.targetZ = vacuous.views[0].capture.z;
+    expect(() => validateReferenceRegistry(vacuous)).toThrow(/vacuous capture target/);
+
+    const downloadableDesignEvidence = structuredClone(registry);
+    downloadableDesignEvidence.designEvidence[0].downloadUrl = downloadableDesignEvidence.designEvidence[0].evidenceUrl;
+    expect(() => validateReferenceRegistry(downloadableDesignEvidence)).toThrow(/must not define downloadUrl/);
   });
 });
 
@@ -65,9 +160,11 @@ describe("deterministic visual metrics", () => {
     expect(first.colorHistogram.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 4);
   });
 
-  it("distinguishes flat blank captures from structured captures", () => {
+  it("is non-vacuous: identical inputs score high while flat blank captures are distinguishable", () => {
     const flat = analyzeRgbaPixels(solidImage(64, 40, [120, 120, 120, 255]));
     const structured = analyzeRgbaPixels(splitImage(64, 40));
+    const identical = compareMetrics(structured, analyzeRgbaPixels(splitImage(64, 40)));
+    expect(identical.advisorySimilarityScore).toBeGreaterThan(95);
     expect(flat.blankFlatRegionShare).toBe(1);
     expect(flat.edges.density).toBe(0);
     expect(structured.blankFlatRegionShare).toBeLessThan(1);
@@ -120,8 +217,9 @@ describe("reference cache offline behavior", () => {
     try {
       const missing = await ensureReferenceCache(registry, dir, { offline: true });
       expect(missing.ok).toBe(false);
-      expect(missing.failures).toHaveLength(registry.views.length);
+      expect(missing.failures).toHaveLength(scoredRegistryViews(registry).length);
 
+      const png = Buffer.from("89504e470d0a1a0a0000000d", "hex");
       const tinyRegistry = {
         ...registry,
         views: [{
@@ -129,16 +227,15 @@ describe("reference cache offline behavior", () => {
           reference: {
             ...registry.views[0].reference,
             downloadUrl: "https://example.test/reference.png",
-            sha256: undefined,
+            sha256: createHash("sha256").update(png).digest("hex"),
           },
         }],
       };
-      const png = Buffer.from("89504e470d0a1a0a0000000d", "hex");
       await writeFile(path.join(dir, `${tinyRegistry.views[0].id}.png`), png);
       const cached = await ensureReferenceCache(tinyRegistry, dir, { offline: true });
       expect(cached.ok).toBe(true);
       expect(cached.entries[0].mime).toBe("image/png");
-      expect(cached.entries[0].sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(cached.entries[0].sha256).toBe(tinyRegistry.views[0].reference.sha256);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

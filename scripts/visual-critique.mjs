@@ -21,9 +21,9 @@ import {
   NORMALIZED_HEIGHT,
   NORMALIZED_WIDTH,
 } from "./visual-critique-metrics.mjs";
-import { ensureReferenceCache, loadReferenceRegistry } from "./visual-critique-references.mjs";
+import { ensureReferenceCache, loadReferenceRegistry, scoredRegistryViews } from "./visual-critique-references.mjs";
 
-const LANE_ID = "visual-critique-gate-v1";
+const LANE_ID = "visual-critique-registry-v2";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const SETTLE_MS = 900;
@@ -204,12 +204,14 @@ function contactSheet(summary) {
   <h2>${escapeHtml(view.label)} <span>${escapeHtml(view.id)}</span></h2>
   <div class="pair"><figure><img src="${escapeHtml(view.referenceArtifact)}" alt="reference"><figcaption>Reference: ${escapeHtml(view.reference.title)} — ${escapeHtml(view.reference.license)}</figcaption></figure><figure><img src="${escapeHtml(view.captureArtifact)}" alt="capture"><figcaption>Production capture</figcaption></figure></div>
   <p><strong>Advisory similarity:</strong> ${score}/100 · <strong>Hard failures:</strong> ${hard ? escapeHtml(view.hardFailures.join(", ")) : "none"}</p>
+  <p><strong>Composition:</strong> ${escapeHtml(view.compositionNote)}</p>
+  <p><strong>Capture caveats:</strong> ${escapeHtml(view.captureCaveats)}</p>
   <table><tbody>
     <tr><th>sky ref/capture</th><td>${view.comparison ? `${view.comparison.proportions.skyShare.reference}/${view.comparison.proportions.skyShare.capture}` : "n/a"}</td><th>edge density ref/capture</th><td>${view.captureMetrics ? `${view.referenceMetrics.edges.density}/${view.captureMetrics.edges.density}` : "n/a"}</td></tr>
     <tr><th>ground ref/capture</th><td>${view.comparison ? `${view.comparison.proportions.groundShare.reference}/${view.comparison.proportions.groundShare.capture}` : "n/a"}</td><th>texture ref/capture</th><td>${view.captureMetrics ? `${view.referenceMetrics.texture.highFrequencyMean}/${view.captureMetrics.texture.highFrequencyMean}` : "n/a"}</td></tr>
     <tr><th>building ref/capture</th><td>${view.comparison ? `${view.comparison.proportions.buildingShare.reference}/${view.comparison.proportions.buildingShare.capture}` : "n/a"}</td><th>blank-flat ref/capture</th><td>${view.captureMetrics ? `${view.referenceMetrics.blankFlatRegionShare}/${view.captureMetrics.blankFlatRegionShare}` : "n/a"}</td></tr>
   </tbody></table>
-  <details><summary>Advisory gaps and provenance</summary><ul>${gaps}</ul><p><a href="${escapeHtml(view.reference.sourcePageUrl)}">source page</a> · author ${escapeHtml(view.reference.author)} · ${escapeHtml(view.reference.publicSourceNote)}</p></details>
+  <details><summary>Advisory gaps and provenance</summary><ul>${gaps}</ul><p><a href="${escapeHtml(view.reference.sourcePageUrl)}">source page</a> · author ${escapeHtml(view.reference.author)} · sha256 ${escapeHtml(view.reference.sha256)} · ${escapeHtml(view.reference.publicSourceNote)}</p></details>
 </section>`;
   }).join("\n");
   return `<!doctype html><html><head><meta charset="utf-8"><title>UVA visual critique contact sheet</title><style>
@@ -224,6 +226,7 @@ ${rows}
 async function main() {
   const cli = parseArgs(process.argv.slice(2));
   const registry = await loadReferenceRegistry();
+  const critiqueViews = scoredRegistryViews(registry);
   const cache = await ensureReferenceCache(registry, cli.cacheDir, { offline: cli.offline });
   let baseline = null;
   let baselineError = null;
@@ -283,7 +286,7 @@ async function main() {
     await page.addStyleTag({ content: 'main.relative > *:not([aria-label="Walkable UVA Grounds canvas"]) { display: none !important; }' });
     await page.waitForTimeout(1200);
 
-    for (const [index, view] of registry.views.entries()) {
+    for (const [index, view] of critiqueViews.entries()) {
       const consoleStart = consoleErrors.length;
       const pageStart = pageErrors.length;
       const cacheEntry = cache.entries.find((entry) => entry.viewId === view.id) ?? null;
@@ -373,6 +376,7 @@ async function main() {
         referenceArtifact,
         reference: view.reference,
         compositionNote: view.compositionNote,
+        captureCaveats: view.captureCaveats,
         analysisError,
         referenceMetrics: referenceAnalysis?.metrics ?? null,
         captureMetrics: captureAnalysis?.metrics ?? null,
