@@ -7,7 +7,9 @@ import {
   MCINTIRE_CHEEK_FRAGMENT_COUNT,
   MCINTIRE_CHEEK_STONE,
   MCINTIRE_STEP_RISER,
+  MCINTIRE_STEP_NOSING_LIFT_METERS,
   MCINTIRE_STEP_RISER_HEIGHT_METERS,
+  MCINTIRE_STEP_RISER_RUN_METERS,
   MCINTIRE_STEP_TREAD,
 } from "../src/game/world/landmarks/mcintire";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler";
@@ -33,11 +35,11 @@ function colorDistance(actual: THREE.BufferAttribute | THREE.InterleavedBufferAt
 }
 
 describe("McIntire curved stone step mechanism", () => {
-  it("uses tread, horizontal-normal riser, and cheek-fragment geometry rather than grass stripe materials", () => {
+  it("uses separated tread, sloped stone riser, nosing, and cheek-fragment geometry rather than grass stripe materials", () => {
     const { materials, landmark } = buildMcIntire();
     let treadVertices = 0;
     let riserVertices = 0;
-    let horizontalRiserVertices = 0;
+    let upwardRiserVertices = 0;
     let cheekVertices = 0;
     let saturatedGreenVertices = 0;
 
@@ -53,7 +55,7 @@ describe("McIntire curved stone step mechanism", () => {
         if (treadDistance < 0.045 && treadDistance < riserDistance && normal.getY(index) > 0.7) treadVertices += 1;
         if (riserDistance < 0.045 && riserDistance < treadDistance) {
           riserVertices += 1;
-          if (Math.abs(normal.getY(index)) < 0.08) horizontalRiserVertices += 1;
+          if (riserDistance < 0.03 && normal.getY(index) > 0.7) upwardRiserVertices += 1;
         }
         if (cheekDistance < 0.045) cheekVertices += 1;
         if (color.getY(index) > color.getX(index) * 1.08 && color.getY(index) > color.getZ(index) * 1.12) {
@@ -62,9 +64,26 @@ describe("McIntire curved stone step mechanism", () => {
       }
     });
 
-    expect(treadVertices).toBeGreaterThan(700);
-    expect(riserVertices).toBeGreaterThan(300);
-    expect(horizontalRiserVertices / riserVertices).toBeGreaterThan(0.94);
+    expect(treadVertices).toBeGreaterThan(500);
+    expect(riserVertices).toBeGreaterThan(700);
+    /* The riser is a shallow stone bevel rather than a backface-culled vertical
+       decal; selective arrival faces split into continuous lower bevels and short
+       non-coplanar stone noses without floating overlay strips. Weathered tinting
+       makes exact color ownership ambiguous at segment edges, so the mechanical
+       gate counts the strongly matching upward bevel/nosing vertices. */
+    expect(upwardRiserVertices).toBeGreaterThan(400);
+    expect(MCINTIRE_STEP_RISER_RUN_METERS).toBeGreaterThanOrEqual(0.08);
+    expect(MCINTIRE_STEP_RISER_RUN_METERS).toBeLessThanOrEqual(0.2);
+    expect(MCINTIRE_STEP_NOSING_LIFT_METERS).toBeGreaterThanOrEqual(0.006);
+    expect(MCINTIRE_STEP_NOSING_LIFT_METERS).toBeLessThanOrEqual(0.02);
+    const treadColor = new THREE.Color(MCINTIRE_STEP_TREAD);
+    const riserColor = new THREE.Color(MCINTIRE_STEP_RISER);
+    const colorSeparation = Math.hypot(
+      treadColor.r - riserColor.r,
+      treadColor.g - riserColor.g,
+      treadColor.b - riserColor.b,
+    );
+    expect(colorSeparation).toBeGreaterThan(0.075);
     expect(cheekVertices).toBeGreaterThanOrEqual(MCINTIRE_CHEEK_FRAGMENT_COUNT * 4);
     expect(saturatedGreenVertices).toBe(0);
     /* These are seating terraces, not egress stair risers: each radial row is a
