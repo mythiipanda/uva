@@ -5,15 +5,16 @@ import path from "node:path";
 import { createWorldMaterials } from "../src/game/render/materials.ts";
 import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { buildLandmarks } from "../src/game/world/landmarks.ts";
+import { SUPPRESSED_SAME_FOOTPRINT_DUPLICATE_BUILDING_IDS } from "../src/game/world/buildings.ts";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
 
-const [url, outDir, label = "after"] = process.argv.slice(2);
+const [url, outDir, label = "after", runtimeSuppression = "suppressed"] = process.argv.slice(2);
 if (!url || !outDir) {
   console.error("usage: tsx scripts/proof-commerce-engineering-fidelity.mjs <url> <out-dir> [label]");
   process.exit(2);
 }
 
-const LANE_ID = "commerce-engineering-fidelity-v1";
+const LANE_ID = "eng2-way-fidelity";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 let lockHeld = false;
 
@@ -112,23 +113,59 @@ const views = [
   },
 ];
 
-// Same-view production baseline captured from an independently built archive
-// of canonical pre-lane commit 745152d. These are renderer-wide view costs,
-// not isolated landmark triangles; the after proof must report the delta
-// explicitly and stay inside the bounded envelope.
+// Same-view production baseline measured from a clean exact-parent worktree
+// at e00fa3cd6200678ddb231d34fac6d39db116548c. These are renderer-wide view
+// costs, not isolated landmark triangles; the after proof reports the delta
+// explicitly and draw calls may not increase.
 const BASELINE_RENDERER = [
-  { calls: 213, triangles: 434604 },
-  { calls: 222, triangles: 453983 },
-  { calls: 203, triangles: 309182 },
-  { calls: 242, triangles: 463791 },
-  { calls: 182, triangles: 271203 },
-  { calls: 210, triangles: 464667 },
+  { calls: 213, triangles: 443474 },
+  { calls: 222, triangles: 462093 },
+  { calls: 200, triangles: 328154 },
+  { calls: 239, triangles: 483779 },
+  { calls: 180, triangles: 289645 },
+  { calls: 210, triangles: 473537 },
 ];
 const RENDERER_DELTA_BOUNDS = {
-  maxAdditionalCallsPerView: 10,
+  maxAdditionalCallsPerView: 0,
   maxAdditionalTrianglesPerView: 24000,
 };
 const MAX_SETTLE_DRIFT_METERS = 0.05;
+const ENGINEERING_LANDMARK_COST_GATES = {
+  "landmark-thornton-hall": { exactParentTriangles: 1566, maxTriangles: 3500 },
+  "landmark-olsson-hall": { exactParentTriangles: 787, maxTriangles: 2500 },
+  "landmark-wilsdorf-hall": { exactParentTriangles: 522, maxTriangles: 3000 },
+};
+const MAX_COMBINED_ENGINEERING_TRIANGLE_GROWTH = 6000;
+
+function landmarkCostEvidence(costs) {
+  const rows = Object.entries(ENGINEERING_LANDMARK_COST_GATES).map(([name, gate]) => {
+    const cost = costs[name];
+    const triangles = cost?.triangles ?? null;
+    const delta = triangles === null ? null : triangles - gate.exactParentTriangles;
+    return {
+      name,
+      meshes: cost?.meshes ?? null,
+      exactParentTriangles: gate.exactParentTriangles,
+      triangles,
+      deltaFromExactParent: delta,
+      maxTriangles: gate.maxTriangles,
+      twoMeshSolidGlazingPattern: cost?.meshes === 2,
+      violation: cost?.meshes !== 2 || triangles === null || triangles > gate.maxTriangles,
+    };
+  });
+  const exactParentCombined = Object.values(ENGINEERING_LANDMARK_COST_GATES).reduce((total, gate) => total + gate.exactParentTriangles, 0);
+  const combinedTriangles = rows.reduce((total, row) => total + (row.triangles ?? 0), 0);
+  const combinedGrowth = combinedTriangles - exactParentCombined;
+  return {
+    rows,
+    exactParentCombinedTriangles: exactParentCombined,
+    combinedTriangles,
+    combinedGrowthOverExactParent: combinedGrowth,
+    maxCombinedGrowthAllowed: MAX_COMBINED_ENGINEERING_TRIANGLE_GROWTH,
+    combinedGrowthViolation: combinedGrowth > MAX_COMBINED_ENGINEERING_TRIANGLE_GROWTH,
+    violationCount: rows.filter((row) => row.violation).length + (combinedGrowth > MAX_COMBINED_ENGINEERING_TRIANGLE_GROWTH ? 1 : 0),
+  };
+}
 
 function yawToward(fromX, fromZ, toX, toZ) {
   return Math.atan2(-(toX - fromX), -(toZ - fromZ));
@@ -160,8 +197,105 @@ function landmarkCosts() {
   return costs;
 }
 
+function ringArea(ring) {
+  let area = 0;
+  for (let index = 0; index < ring.length; index += 1) {
+    const a = ring[index];
+    const b = ring[(index + 1) % ring.length];
+    area += a[0] * b[1] - b[0] * a[1];
+  }
+  return Math.abs(area) / 2;
+}
+
+function pointInRing(x, z, ring) {
+  let inside = false;
+  for (let index = 0, previous = ring.length - 1; index < ring.length; previous = index, index += 1) {
+    const xi = ring[index][0];
+    const zi = ring[index][1];
+    const xj = ring[previous][0];
+    const zj = ring[previous][1];
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function sampledSameFootprintOverlap(canonicalId, duplicateId) {
+  const canonical = world.buildings.find((building) => building.id === canonicalId);
+  const duplicate = world.buildings.find((building) => building.id === duplicateId);
+  if (!canonical || !duplicate) return null;
+  const step = 0.2;
+  const xs = [...canonical.footprint, ...duplicate.footprint].map((point) => point[0]);
+  const zs = [...canonical.footprint, ...duplicate.footprint].map((point) => point[1]);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minZ = Math.min(...zs);
+  const maxZ = Math.max(...zs);
+  let canonicalSamples = 0;
+  let duplicateSamples = 0;
+  let intersectionSamples = 0;
+  for (let x = minX + step / 2; x < maxX; x += step) {
+    for (let z = minZ + step / 2; z < maxZ; z += step) {
+      const inCanonical = pointInRing(x, z, canonical.footprint);
+      const inDuplicate = pointInRing(x, z, duplicate.footprint);
+      if (inCanonical) canonicalSamples += 1;
+      if (inDuplicate) duplicateSamples += 1;
+      if (inCanonical && inDuplicate) intersectionSamples += 1;
+    }
+  }
+  const sampleArea = step * step;
+  const intersectionArea = intersectionSamples * sampleArea;
+  const canonicalSampleArea = canonicalSamples * sampleArea;
+  const duplicateSampleArea = duplicateSamples * sampleArea;
+  const unionArea = canonicalSampleArea + duplicateSampleArea - intersectionArea;
+  return {
+    canonicalId,
+    duplicateId,
+    canonicalHeightMeters: canonical.height,
+    duplicateHeightMeters: duplicate.height,
+    canonicalAreaSquareMeters: Number(ringArea(canonical.footprint).toFixed(2)),
+    duplicateAreaSquareMeters: Number(ringArea(duplicate.footprint).toFixed(2)),
+    sampledIntersectionAreaSquareMeters: Number(intersectionArea.toFixed(2)),
+    sampledOverlapCoefficient: Number((unionArea > 0 ? intersectionArea / unionArea : 0).toFixed(4)),
+    sampledContainmentCoefficient: Number((Math.min(
+      canonicalSampleArea > 0 ? intersectionArea / canonicalSampleArea : 0,
+      duplicateSampleArea > 0 ? intersectionArea / duplicateSampleArea : 0,
+    )).toFixed(4)),
+    canonicalCoverage: Number((canonicalSampleArea > 0 ? intersectionArea / canonicalSampleArea : 0).toFixed(4)),
+    duplicateCoverage: Number((duplicateSampleArea > 0 ? intersectionArea / duplicateSampleArea : 0).toFixed(4)),
+    sampleStepMeters: step,
+    duplicateRendererSuppressedInTargetRuntime: runtimeSuppression === "suppressed" && SUPPRESSED_SAME_FOOTPRINT_DUPLICATE_BUILDING_IDS.has(duplicateId),
+    laneRendererSuppressionConfigured: SUPPRESSED_SAME_FOOTPRINT_DUPLICATE_BUILDING_IDS.has(duplicateId),
+    consumptionNote: "the lane renderer suppresses only the second same-footprint shell; collision and source world data remain unchanged; target-runtime suppression is explicit because this static scan is shared by before/after proofs",
+  };
+}
+
+function duplicateFootprintEvidence() {
+  return [
+    sampledSameFootprintOverlap("w44528325", "w341569770"),
+    sampledSameFootprintOverlap("w44528393", "w341688937"),
+  ].filter(Boolean);
+}
+
+function frameCostSummary(samples) {
+  const durations = samples.map((sample) => sample.durationMs).sort((a, b) => a - b);
+  const webgl = samples.map((sample) => sample.phases?.["webgl-render"] ?? 0).sort((a, b) => a - b);
+  const pick = (values, fraction) => values.length === 0 ? null : values[Math.min(values.length - 1, Math.floor((values.length - 1) * fraction))];
+  const sum = (values) => values.reduce((total, value) => total + value, 0);
+  return {
+    sampleCount: samples.length,
+    meanFrameMs: durations.length ? Number((sum(durations) / durations.length).toFixed(3)) : null,
+    p95FrameMs: pick(durations, 0.95),
+    maxFrameMs: durations.length ? durations[durations.length - 1] : null,
+    meanWebglRenderMs: webgl.length ? Number((sum(webgl) / webgl.length).toFixed(3)) : null,
+    p95WebglRenderMs: pick(webgl, 0.95),
+    maxWebglRenderMs: webgl.length ? webgl[webgl.length - 1] : null,
+  };
+}
+
 await mkdir(outDir, { recursive: true });
 const costs = landmarkCosts();
+const landmarkCostGates = landmarkCostEvidence(costs);
+const duplicateFootprints = duplicateFootprintEvidence();
 await acquireBrowserProofLock();
 const consoleErrors = [];
 const pageErrors = [];
@@ -212,6 +346,10 @@ const menuButton = page.getByRole("button", { name: /enter the grounds/i }).firs
 await menuButton.waitFor({ state: "visible", timeout: 90000 });
 await menuButton.click({ timeout: 60000 });
 await page.waitForTimeout(2500);
+await page.evaluate(() => {
+  window.__UVA_PERF__?.configurePerfAttribution({ enabled: true, capacity: 240, userTiming: false });
+  window.__UVA_PERF__?.resetPerfAttribution();
+});
 
 const results = [];
 for (const [index, view] of views.entries()) {
@@ -219,6 +357,7 @@ for (const [index, view] of views.entries()) {
   const yaw = yawToward(view.x, view.z, view.targetX, view.targetZ);
   await page.evaluate(({ x, z, yaw: nextYaw, groundY: nextGroundY }) => {
     window.__UVA_PERF__?.teleport(x, z, nextYaw, nextGroundY);
+    window.__UVA_PERF__?.resetPerfAttribution();
   }, { x: view.x, z: view.z, yaw, groundY });
   await page.waitForTimeout(1000);
   const filename = `${String(index + 1).padStart(2, "0")}-${label}-${view.id}.png`;
@@ -227,6 +366,7 @@ for (const [index, view] of views.entries()) {
     player: window.__UVA_PERF__?.getPlayer() ?? null,
     world: window.__UVA_PERF__?.getWorldInfo() ?? null,
     renderer: window.__UVA_PERF__?.getRendererInfo() ?? null,
+    frameSamples: window.__UVA_PERF__?.drainPerfAttributionSamples() ?? [],
   }));
   const circleHits = collision.resolveCircle(view.x, view.z, 0.62, groundY).map((hit) => hit.id);
   const capsuleHits = collision.resolveCapsule(view.x, view.z, 0.62, groundY + 0.03, groundY + 1.95).map((hit) => hit.id);
@@ -266,6 +406,7 @@ for (const [index, view] of views.entries()) {
     rendererBaseline: baseline,
     rendererDelta,
     rendererCostViolation,
+    frameCost: frameCostSummary(state.frameSamples),
     player: state.player,
     world: state.world,
     renderer: state.renderer,
@@ -280,6 +421,7 @@ const summary = {
   url,
   ok: consoleErrors.length === 0
     && pageErrors.length === 0
+    && landmarkCostGates.violationCount === 0
     && results.every((result) => !result.collisionViolation && !result.settlePositionViolation && !result.rendererCostViolation),
   progressionNote: "The browser proof pre-seeds the legitimate v5 save with all landmark ids only to suppress first-discovery celebration particles in evidence frames; production progression gameplay code is unchanged.",
   evidenceClassification: {
@@ -294,6 +436,8 @@ const summary = {
     preview: "external strictPort-compatible production preview URL",
   },
   landmarkCosts: costs,
+  landmarkCostGates,
+  duplicateFootprints,
   rendererDeltaBounds: RENDERER_DELTA_BOUNDS,
   maxSettleDriftMetersAllowed: MAX_SETTLE_DRIFT_METERS,
   totals: {
@@ -301,6 +445,7 @@ const summary = {
     collisionViolations: results.filter((result) => result.collisionViolation).length,
     settlePositionViolations: results.filter((result) => result.settlePositionViolation).length,
     rendererCostViolations: results.filter((result) => result.rendererCostViolation).length,
+    landmarkCostViolations: landmarkCostGates.violationCount,
     maxSettleDriftMeters: Math.max(...results.map((result) => result.settleDrift ?? Infinity)),
     maxAdditionalRendererCalls: Math.max(...results.map((result) => result.rendererDelta.calls)),
     maxAdditionalRendererTriangles: Math.max(...results.map((result) => result.rendererDelta.triangles)),
@@ -308,6 +453,9 @@ const summary = {
     pageErrors: pageErrors.length,
     rendererCalls: results.map((result) => result.renderer?.calls ?? 0),
     rendererTriangles: results.map((result) => result.renderer?.triangles ?? 0),
+    maxMeanFrameMs: Math.max(...results.map((result) => result.frameCost.meanFrameMs ?? 0)),
+    maxP95FrameMs: Math.max(...results.map((result) => result.frameCost.p95FrameMs ?? 0)),
+    maxMeanWebglRenderMs: Math.max(...results.map((result) => result.frameCost.meanWebglRenderMs ?? 0)),
   },
   views: results,
   consoleErrors,
@@ -317,5 +465,5 @@ const reportPath = path.join(outDir, `${label}-commerce-engineering-proof.json`)
 await writeFile(reportPath, `${JSON.stringify(summary, null, 2)}\n`);
 await browser.close();
 collision.dispose();
-console.log(JSON.stringify({ ok: summary.ok, reportPath, landmarkCosts: costs, rendererCalls: summary.totals.rendererCalls, rendererTriangles: summary.totals.rendererTriangles, consoleErrors, pageErrors }, null, 2));
+console.log(JSON.stringify({ ok: summary.ok, reportPath, landmarkCosts: costs, duplicateFootprints, rendererCalls: summary.totals.rendererCalls, rendererTriangles: summary.totals.rendererTriangles, frameCostTotals: { maxMeanFrameMs: summary.totals.maxMeanFrameMs, maxP95FrameMs: summary.totals.maxP95FrameMs, maxMeanWebglRenderMs: summary.totals.maxMeanWebglRenderMs }, consoleErrors, pageErrors }, null, 2));
 if (!summary.ok) process.exit(1);
