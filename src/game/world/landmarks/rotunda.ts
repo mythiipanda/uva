@@ -46,7 +46,7 @@ export const ROTUNDA_ARCHITECTURAL_HEIGHT_EVIDENCE = {
   porticoColumnShaftMeters: 7.163,
 } as const;
 
-const SOFFIT_SHADOW = 0x9a9285;
+const SOFFIT_SHADOW = 0xb0a696;
 const STAIR_RISER_SHADOW = 0x8f887d;
 const STAIR_SIDE_STONE = 0xd0c8ba;
 const podiumTerraceY = 2.1;
@@ -76,8 +76,9 @@ export const ROTUNDA_CLOSE_RANGE_DETAIL_MODEL = {
   stairRiserShadowHex: STAIR_RISER_SHADOW,
   lowerFanlightArchSegments: 5,
   lowerFanlightMuntinCount: 3,
+  lowerWingFanlightBaysPerWing: 5,
   stairHandrailPostCountPerSide: 6,
-  inference: "Soffit recession, Corinthian bell/leaf massing cues, recessed pediment tympana, spherical shallow-dome shell, shallow individual stair tread/riser masses, continuous metal side rails, semicircular lower fanlight trim, radiating muntin cues, and terrace baluster rhythm are restrained low-poly construction-depth cues, not claimed carving-level, joinery-level, or HABS-exact reconstruction.",
+  inference: "Soffit recession, Corinthian bell/leaf massing cues, recessed pediment tympana, spherical shallow-dome shell, shallow individual stair tread/riser masses, continuous metal side rails, semicircular lower fanlight trim, radiating muntin cues, five-bay lower-wing rhythm compression, and terrace baluster rhythm are restrained low-poly construction-depth cues, not claimed carving-level, joinery-level, or HABS-exact reconstruction.",
 } as const;
 
 const entablatureBaseY = podiumTerraceY + porticoColumnHeight;
@@ -424,6 +425,7 @@ function pushArchedFanlightAssembly(
   y0: number,
   width: number,
   height: number,
+  glassHex: number = GLASS,
 ): void {
   const segments = ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.lowerFanlightArchSegments;
   const radius = width * 0.5;
@@ -434,7 +436,7 @@ function pushArchedFanlightAssembly(
   const muntinOffset = 0.084;
 
   // Rectangular lower sash plus a true semicircular fan-shaped glass crown.
-  pushPlanePanel(sink, frame, -radius, radius, y0, springY, glassOffset, GLASS, true);
+  pushPlanePanel(sink, frame, -radius, radius, y0, springY, glassOffset, glassHex, true);
   const center = planePoint(frame, 0, springY, glassOffset);
   for (let i = 0; i < segments; i += 1) {
     const a0 = (i / segments) * Math.PI;
@@ -445,7 +447,7 @@ function pushArchedFanlightAssembly(
       planePoint(frame, Math.cos(a0) * radius, springY + Math.sin(a0) * radius, glassOffset),
       planePoint(frame, Math.cos(a1) * radius, springY + Math.sin(a1) * radius, glassOffset),
       frame,
-      GLASS,
+      glassHex,
       true,
     );
   }
@@ -690,19 +692,21 @@ export function buildRotundaLandmark(
     const wingDepth = ROTUNDA_WINGS.depth;
     pushBox(sink, wingX, wingZ, wingWidth, wingDepth, -0.65, terraceY - 0.08, BRICK_DARK);
     pushBox(sink, wingX, wingZ, wingWidth + 0.3, wingDepth + 0.3, terraceY - 0.1, terraceY + 0.1, STONE);
-    const bayWidth = wingWidth / 9;
+    const bayWidth = wingWidth / ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.lowerWingFanlightBaysPerWing;
     const southFaceZ = wingZ + wingDepth / 2;
-    for (let bay = 0; bay < 9; bay += 1) {
+    for (let bay = 0; bay < ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.lowerWingFanlightBaysPerWing; bay += 1) {
       const x = wingX - wingWidth / 2 + (bay + 0.5) * bayWidth;
       // The basement bays are fanlight openings, not rectangular black voids.
-      // The shared planar assembly keeps a full semicircular crown and white
-      // radiating muntin rhythm proud of the brick wall without boolean cost.
+      // Five wider bays are a bounded walking-scale compression of the wing
+      // rhythm rather than a surveyed opening count; this avoids the prior
+      // toylike nine-arch repeat while retaining the evidenced arched type.
       pushArchedFanlightAssembly(
         sink,
         { cx: x, cz: southFaceZ, ux: 1, uz: 0, nx: 0, nz: 1 },
-        0.28,
-        bayWidth * 0.56,
-        1.4,
+        0.34,
+        bayWidth * 0.48,
+        1.18,
+        LAMP_DARK,
       );
     }
     const outerFaceX = wingX + side * wingWidth / 2;
@@ -716,9 +720,10 @@ export function buildRotundaLandmark(
       pushArchedFanlightAssembly(
         sink,
         { cx: outerFaceX, cz: z, ux: 0, uz: 1, nx: side, nz: 0 },
-        0.28,
-        endBayDepth * 0.5,
-        1.34,
+        0.34,
+        endBayDepth * 0.44,
+        1.16,
+        LAMP_DARK,
       );
     }
     // Exposed wing terrace edges are balustrades rather than solid white
@@ -731,9 +736,9 @@ export function buildRotundaLandmark(
     pushBox(sink, wingX, frontRailZ, wingWidth, 0.16, terraceY + 0.62, terraceY + 0.78, TRIM_WHITE);
     pushBox(sink, wingX, rearRailZ, wingWidth, 0.16, terraceY + 0.62, terraceY + 0.78, TRIM_WHITE);
     pushBox(sink, outerRailX, wingZ, 0.16, wingDepth, terraceY + 0.62, terraceY + 0.78, TRIM_WHITE);
-    pushStraightBalusterRhythm(sink, wingX, frontRailZ, 1, 0, 0, 1, wingWidth - 0.7, 14, terraceY + 0.03);
-    pushStraightBalusterRhythm(sink, wingX, rearRailZ, 1, 0, 0, -1, wingWidth - 0.7, 9, terraceY + 0.03);
-    pushStraightBalusterRhythm(sink, outerRailX, wingZ, 0, 1, side, 0, wingDepth - 0.7, 6, terraceY + 0.03);
+    pushStraightBalusterRhythm(sink, wingX, frontRailZ, 1, 0, 0, 1, wingWidth - 0.7, 28, terraceY + 0.03);
+    pushStraightBalusterRhythm(sink, wingX, rearRailZ, 1, 0, 0, -1, wingWidth - 0.7, 18, terraceY + 0.03);
+    pushStraightBalusterRhythm(sink, outerRailX, wingZ, 0, 1, side, 0, wingDepth - 0.7, 12, terraceY + 0.03);
   }
 
   // Two-story brick drum. Taller lower windows and smaller upper windows keep
