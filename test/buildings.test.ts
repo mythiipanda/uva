@@ -115,17 +115,17 @@ describe("ordinary building roof massing", () => {
     expect(Math.min(...flatEaveXs)).toBeGreaterThan(-0.25);
   });
 
-  it("packs ordinary wall shells into facade-local shader data without adding triangles", () => {
+  it("packs ordinary wall shells and opening ownership into facade-local shader data", () => {
     const input = building({ architecture: architecture("explicit") });
     const facade = resolveFacade(input);
     const meta = encodeFacadeShaderMeta(facade, input.material, input.height, 2);
     expect(meta).toBeLessThan(2 ** 24);
     expect(encodeFacadeShaderColorR(meta)).toBeLessThan(-1);
     const maximumMeta = encodeFacadeShaderMeta(
-      { ...facade, opening: "punched-large", roofline: "none", confidence: "fallback", floorPitch: 3.9, bayPitch: 5.39 },
+      { ...facade, opening: "punched-large", roofline: "none", confidence: "fallback", floorPitch: 4.4, bayPitch: 2.9, windowWidth: 0.98, windowHeight: 1.72 },
       "unknown",
       31.5,
-      3,
+      1,
     );
     expect(maximumMeta).toBeLessThan(2 ** 24);
     expect(Math.fround(encodeFacadeShaderColorR(maximumMeta))).toBe(encodeFacadeShaderColorR(maximumMeta));
@@ -141,8 +141,9 @@ describe("ordinary building roof massing", () => {
     expect(field(4)).toBe(0);
     expect(field(8)).toBe(2);
     expect(field(64)).toBe(14);
-    expect(field(32)).toBe(7);
-    expect(remaining).toBe(2);
+    expect(field(64)).toBe(5);
+    expect(field(2)).toBe(1);
+    expect(remaining).toBe(0);
 
     const chunks = new ChunkBuilder();
     pushBuilding(chunks, input);
@@ -160,13 +161,15 @@ describe("ordinary building roof massing", () => {
       }
     }
 
-    expect(encodedUs.length).toBe(24);
-    expect(encodedUs.length / 3).toBe(8);
+    expect(encodedUs.length).toBeGreaterThan(24);
+    expect(encodedUs.length % 3).toBe(0);
     expect(encodedMeta.size).toBe(1);
     expect(Math.min(...encodedUs)).toBeCloseTo(-6.6, 5);
     expect(Math.max(...encodedUs)).toBeCloseTo(9.4, 5);
-    expect(Math.min(...encodedVs)).toBeCloseTo(-1.6, 5);
-    expect(Math.max(...encodedVs)).toBeCloseTo(input.height, 5);
+    const normalModeVs = encodedVs.filter((value) => value < 512);
+    expect(Math.min(...normalModeVs)).toBeCloseTo(-1.6, 5);
+    expect(Math.max(...normalModeVs)).toBeCloseTo(input.height, 5);
+    expect(encodedVs.some((value) => value >= 1024)).toBe(true);
   });
 
 });

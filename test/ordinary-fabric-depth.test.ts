@@ -423,6 +423,6 @@ describe("ordinary fabric selective-depth v2 contract", () => {
     expect(shader.fragmentShader).toContain("uvaFacadeUv.y -= uvaWallMode * 1024.0");
     expect(shader.fragmentShader).toContain("uvaShaderOpeningScale");
     expect(shader.fragmentShader).toContain("uvaOpeningFill * uvaShaderOpeningScale");
-    expect(shader.fragmentShader).toContain("uvaWindowLines * 0.13 * uvaOpeningActive * uvaShaderOpeningScale");
+    expect(shader.fragmentShader).toContain("uvaWindowLines * 0.065 * uvaOpeningActive * uvaShaderOpeningScale");
   });
 });

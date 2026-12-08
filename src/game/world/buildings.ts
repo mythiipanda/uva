@@ -8,10 +8,10 @@ import {
   computeSelectiveDepthWallTriangulation,
   geometricOpeningGridPhase,
   proceduralOpeningEdgeEligible,
-  planSelectiveDepthFacade,
+  planFacadeOpenings,
   usesEvidenceBackedGeometricOpenings,
   pushBuildingArchitecture,
-  type SelectiveDepthPlan,
+  type FacadeOpeningPlan,
 } from "./architecture-details";
 import { encodeFacadeShaderColorR, encodeFacadeShaderMeta, resolveFacade } from "./architecture/profiles";
 import type { FrontageIndex } from "./frontage";
@@ -88,25 +88,18 @@ export function pushBuilding(
     resolveFacade(building),
     building.kind === "landmark" ? "brick" : building.material,
     h,
-    hashString(`${building.id}:facade-shader`) & 3,
+    hashString(`${building.id}:facade-shader`) & 1,
   );
 
   const architectureBuilding = { ...building, height: h };
   const frontEdgeIndex = frontage?.chooseEdgeIndex(simple);
   const entranceAnchor = frontEdgeIndex === undefined ? undefined : frontage?.chooseEntranceAnchor(simple, frontEdgeIndex);
-  const selectiveDepthPlan = frontEdgeIndex === undefined
-    ? null
-    : planSelectiveDepthFacade(architectureBuilding, simple, h, frontEdgeIndex, entranceAnchor?.centeredAlongMeters);
-  const openingGridPhases = simple.map((a, index) => {
-    const b = simple[(index + 1) % simple.length]!;
-    return geometricOpeningGridPhase(architectureBuilding, simple, Math.hypot(b[0] - a[0], b[1] - a[1]));
-  });
-  const proceduralOpeningEdgeEligibility = simple.map((a, index) => {
-    const b = simple[(index + 1) % simple.length]!;
-    return proceduralOpeningEdgeEligible(architectureBuilding, simple, Math.hypot(b[0] - a[0], b[1] - a[1]));
+  const openingPlan = planFacadeOpenings(architectureBuilding, simple, h, {
+    ...(frontEdgeIndex === undefined ? {} : { frontEdgeIndex }),
+    ...(entranceAnchor === undefined ? {} : { entranceAlongMeters: entranceAnchor.centeredAlongMeters }),
   });
   const wallOutsetJitter = (hashString(`${building.id}:wall-outset`) % 9) * 0.0011;
-  pushExtrudedWallsEncoded(solid, simple, -pad.skirtDepth, h, facadeMeta, wallOutsetJitter, 1, selectiveDepthPlan, openingGridPhases, proceduralOpeningEdgeEligibility);
+  pushExtrudedWallsEncoded(solid, simple, -pad.skirtDepth, h, facadeMeta, wallOutsetJitter, 1, openingPlan, [], []);
   if (holes) {
     for (const hole of holes) {
       const holeOpeningGridPhases = hole.map((a, index) => {
@@ -138,6 +131,7 @@ export function pushBuilding(
       ...(frontEdgeIndex === undefined ? {} : { frontEdgeIndex }),
       ...(entranceAnchor === undefined ? {} : { entranceAlongMeters: entranceAnchor.centeredAlongMeters }),
       ...(holes && holes.length > 0 ? { holes } : {}),
+      openingPlan,
     },
   );
 
@@ -269,7 +263,7 @@ function pushExtrudedWallsEncoded(
   meta: number,
   outset = 0,
   normalSign = 1,
-  selectiveDepth?: SelectiveDepthPlan | null,
+  openingPlan?: FacadeOpeningPlan | null,
   openingGridPhases: readonly number[] = [],
   proceduralOpeningEdgeEligibility: readonly boolean[] = [],
 ): void {
@@ -291,7 +285,8 @@ function pushExtrudedWallsEncoded(
     const uz = ez / len;
     const centerX = (ax + cx) / 2;
     const centerZ = (az + cz) / 2;
-    const gridPhase = (openingGridPhases[i] ?? 0) * normalSign;
+    const plannedEdgeForUv = normalSign === 1 ? openingPlan?.edges.find((candidate) => candidate.edgeIndex === i) : undefined;
+    const gridPhase = (plannedEdgeForUv?.xPhase ?? openingGridPhases[i] ?? 0) * normalSign;
     const pointAt = (u: number, y: number, suppressShader: boolean) => {
       const alongT = (u + len / 2) / len;
       const px = alongT <= 0 ? ax : alongT >= 1 ? cx : ax + (cx - ax) * alongT;
@@ -301,7 +296,7 @@ function pushExtrudedWallsEncoded(
         y,
         z: pz,
         u: u + gridPhase,
-        v: y + (suppressShader ? SELECTIVE_DEPTH_SHADER_V_OFFSET : 0) + (proceduralOpeningEdgeEligibility[i] === false ? 2048 : 0),
+        v: y + (suppressShader ? SELECTIVE_DEPTH_SHADER_V_OFFSET : 0) + ((normalSign === 1 && openingPlan ? (plannedEdgeForUv?.openings.length ?? 0) === 0 : proceduralOpeningEdgeEligibility[i] === false) ? 2048 : 0),
       };
     };
     const pushRect = (u0: number, u1: number, rectY0: number, rectY1: number, suppressShader: boolean) => {
@@ -318,13 +313,30 @@ function pushExtrudedWallsEncoded(
       }
     };
 
-    if (normalSign === 1 && selectiveDepth?.edgeIndex === i) {
-      const triangulation = computeSelectiveDepthWallTriangulation(len, y0, y1, selectiveDepth.openings);
-      // Keep the continuous procedural opening rhythm on the surviving wall
-      // surface. Geometric holes remove the wall only where true recessed
-      // openings exist, so there is no coplanar backing surface to suppress;
-      // disabling the rhythm here is what turned deepened facades into blank
-      // brick expanses in the rejected corrective lane.
+    const edgePlan = normalSign === 1 ? openingPlan?.edges.find((candidate) => candidate.edgeIndex === i) : undefined;
+    const geometricPrimary = edgePlan?.openings.filter((opening) =>
+      opening.representation === "applied-geometric" || opening.representation === "deep-geometric"
+    ) ?? [];
+    const overlapsPrimaryOwnership = (opening: NonNullable<typeof edgePlan>["openings"][number]) => geometricPrimary.some((primary) => {
+      const overlapX = Math.abs(opening.alongMeters - primary.alongMeters) < (opening.ownershipWidthMeters + primary.ownershipWidthMeters) / 2 - 1e-5;
+      const overlapY = Math.abs(opening.centerYMeters - primary.centerYMeters) < (opening.ownershipHeightMeters + primary.ownershipHeightMeters) / 2 - 1e-5;
+      return overlapX && overlapY;
+    });
+    // Omitted cells are plain masonry suppression patches, but a deep entrance
+    // or storefront already owns any cell it overlaps. Do not emit duplicate
+    // holes in that shared ownership area.
+    const geometricOwned = [
+      ...geometricPrimary,
+      ...(edgePlan?.openings.filter((opening) => opening.representation === "omitted" && !overlapsPrimaryOwnership(opening)) ?? []),
+    ];
+    if (normalSign === 1 && edgePlan && geometricOwned.length > 0) {
+      const ownershipHoles = geometricOwned.map((opening) => ({
+        alongMeters: opening.alongMeters,
+        widthMeters: opening.ownershipWidthMeters,
+        y0Meters: opening.centerYMeters - opening.ownershipHeightMeters / 2,
+        y1Meters: opening.centerYMeters + opening.ownershipHeightMeters / 2,
+      }));
+      const triangulation = computeSelectiveDepthWallTriangulation(len, y0, y1, ownershipHoles);
       const vertices = triangulation.vertices.map((vertex) => pointAt(vertex.u, vertex.y, false));
       for (let triangle = 0; triangle + 2 < triangulation.indices.length; triangle += 3) {
         pushEncodedWallTriangle(
@@ -336,6 +348,33 @@ function pushExtrudedWallsEncoded(
           vertices[triangulation.indices[triangle + 1]!]!,
           vertices[triangulation.indices[triangle + 2]!]!,
         );
+      }
+
+      for (const opening of geometricOwned) {
+        const outerU0 = opening.alongMeters - opening.ownershipWidthMeters / 2;
+        const outerU1 = opening.alongMeters + opening.ownershipWidthMeters / 2;
+        const outerY0 = opening.centerYMeters - opening.ownershipHeightMeters / 2;
+        const outerY1 = opening.centerYMeters + opening.ownershipHeightMeters / 2;
+        if (opening.representation === "applied-geometric" || opening.representation === "omitted") {
+          // Applied trim/glass owns the aperture and its casing influence;
+          // omitted cells are plain masonry. In both cases the coplanar
+          // owner-mode backing closes the wall hole but carries none of the
+          // procedural fill/frame/mullion/lintel/sill signal.
+          pushRect(outerU0, outerU1, outerY0, outerY1, true);
+          continue;
+        }
+        const innerU0 = opening.alongMeters - opening.widthMeters / 2;
+        const innerU1 = opening.alongMeters + opening.widthMeters / 2;
+        const innerY0 = opening.centerYMeters - opening.heightMeters / 2;
+        const innerY1 = opening.centerYMeters + opening.heightMeters / 2;
+        // Deep openings keep only the masonry annulus at the exterior plane;
+        // the aperture itself remains open for the existing recessed jambs and
+        // glass. Rectangles are clipped defensively because entrance and
+        // storefront apertures can approach the wall bottom.
+        if (innerU0 - outerU0 > 1e-5) pushRect(outerU0, innerU0, outerY0, outerY1, true);
+        if (outerU1 - innerU1 > 1e-5) pushRect(innerU1, outerU1, outerY0, outerY1, true);
+        if (innerY0 - outerY0 > 1e-5) pushRect(innerU0, innerU1, outerY0, innerY0, true);
+        if (outerY1 - innerY1 > 1e-5) pushRect(innerU0, innerU1, innerY1, outerY1, true);
       }
     } else {
       pushRect(-len / 2, len / 2, y0, y1, false);
