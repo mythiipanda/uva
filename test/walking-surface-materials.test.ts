@@ -23,7 +23,7 @@ describe("walking-scale hardscape material finish mechanism", () => {
     expect(materialsSource).toContain("uvaWalkingGrain * 0.085");
     expect(materialsSource).not.toContain("uvaHardscapeAggregate * uvaHardscapeUpFacing * 0.42");
     expect(materialsSource).not.toContain("uvaAsphaltGrain * 0.13");
-    expect(materialsSource).toContain("uva-stylized-lambert-v13-");
+    expect(materialsSource).toContain("uva-stylized-lambert-v14-");
   });
 
   it("suppresses contour-like turf blotch amplitude while preserving finite fiber detail", () => {

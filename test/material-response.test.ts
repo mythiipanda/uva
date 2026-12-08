@@ -27,6 +27,7 @@ function makeFakeShader(): FakeShader {
       "#define LAMBERT",
       "#include <lights_lambert_pars_fragment>",
       "#include <color_fragment>",
+      "#include <normal_fragment_maps>",
       "vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;",
       "#include <fog_fragment>",
     ].join("\n"),
@@ -60,6 +61,10 @@ describe("shared material-response calibration", () => {
     expect(shader.fragmentShader).toContain("uvaSlateResponse");
     expect(shader.fragmentShader).toContain("uvaTrimResponse");
     expect(shader.fragmentShader).toContain("uvaLotlMaterialResponse");
+    expect(shader.fragmentShader).toContain("uvaSurfaceBumpHeight");
+    expect(shader.fragmentShader).toContain("uvaSurfaceBumpStrength");
+    expect(shader.fragmentShader).toContain("uvaProceduralBumpDerivative");
+    expect(shader.fragmentShader).toContain("uvaPerturbNormalArb");
     expect(shader.fragmentShader).toContain(`* ${MATERIAL_RESPONSE_CALIBRATION.shadeFloor} * uvaShadeDaylight`);
     expect(shader.fragmentShader).toContain(`* ${MATERIAL_RESPONSE_CALIBRATION.lotlWashStrength}`);
     expect(MATERIAL_RESPONSE_CALIBRATION.shadeIndirectBoost).toBeGreaterThan(0.1);
@@ -68,7 +73,31 @@ describe("shared material-response calibration", () => {
     expect(MATERIAL_RESPONSE_CALIBRATION.shadeFloor).toBeLessThan(0.038);
     expect(MATERIAL_RESPONSE_CALIBRATION.lotlWashStrength).toBeGreaterThan(0.18);
     expect(MATERIAL_RESPONSE_CALIBRATION.lotlWashStrength).toBeLessThan(0.36);
+    expect(MATERIAL_RESPONSE_CALIBRATION.textureBumpScale).toBeGreaterThan(0.004);
+    expect(MATERIAL_RESPONSE_CALIBRATION.textureBumpScale).toBeLessThan(0.04);
+    expect(MATERIAL_RESPONSE_CALIBRATION.proceduralBumpStrength).toBeGreaterThan(1.2);
+    expect(MATERIAL_RESPONSE_CALIBRATION.proceduralBumpStrength).toBeLessThan(4.2);
+    expect(MATERIAL_RESPONSE_CALIBRATION.proceduralBumpMaxDerivative).toBeGreaterThan(0.025);
+    expect(MATERIAL_RESPONSE_CALIBRATION.proceduralBumpMaxDerivative).toBeLessThan(0.09);
     material.dispose();
+  });
+
+  it("uses a texture-backed paving albedo map as a restrained bump source", () => {
+    const texture = new THREE.DataTexture(new Uint8Array([
+      128, 128, 128, 255,
+      128, 128, 128, 255,
+      128, 128, 128, 255,
+      128, 128, 128, 255,
+    ]), 2, 2, THREE.RGBAFormat);
+    texture.needsUpdate = true;
+    const material = new THREE.MeshLambertMaterial({ map: texture });
+    applyStylizedLighting(material, "none");
+
+    expect(material.bumpMap).toBe(texture);
+    expect(material.bumpScale).toBe(MATERIAL_RESPONSE_CALIBRATION.textureBumpScale);
+
+    material.dispose();
+    texture.dispose();
   });
 
   it("drives the wash through the existing LOTL seasonal/night ramp", () => {
