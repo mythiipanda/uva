@@ -1,10 +1,11 @@
 import type { Vec2, WorldBuilding, WorldSnapshot } from "@/types/world";
-import { BRICK, BRICK_DARK, COLUMN_WHITE, GLASS, STONE, TRIM_WHITE } from "../../materials/palette";
+import { BRICK, BRICK_DARK, COLUMN_WHITE, STONE, TRIM_WHITE } from "../../materials/palette";
 import { colorRGB, pushQuad, pushQuadHex, type GeometrySink } from "../../render/merge";
 import { pointInPolygon } from "../geo";
 import { createTerrainConformance, pushTerrainConformingHorizontalTriangle, type TerrainConformance } from "../terrain-conformance";
 import type { TerrainSampler } from "../terrain-sampler";
 import { collectMeasuredStairRuns, type MeasuredStairRun } from "../steps";
+import { pushOrientedBox } from "./classical";
 import { facadeEdges, facadePoint, nearestEdge, projectAlong, pushFacadeBox, pushGlassGrid, type FacadeEdge } from "./fabric";
 
 const MORTAR = 0x7b5145;
@@ -15,6 +16,9 @@ const STAIR_TREAD = 0x9c968a;
 const STAIR_WALL = 0x77473c;
 const STAIR_CAP = 0xa9a397;
 const CONNECTOR_JOINT = 0x7b766d;
+const COURTYARD_GLASS = 0x18272c;
+const PLANTING_GREEN = 0x2f4b32;
+const PLANTING_LIGHT = 0x405f3d;
 
 /**
  * Step-free evidence/probe chain authored from measured open space in the
@@ -417,7 +421,7 @@ function pushCourtyardPavers(
       // mesh cost. The narrow low-contrast lines are construction joints, not
       // lane markings.
       const score = 0.0035;
-      for (const fraction of [1 / 3, 2 / 3]) {
+      for (const fraction of [1 / 2]) {
         const verticalX = x0 + cell * fraction;
         const horizontalZ = z0 + cell * fraction;
         pushDrapedQuad(sink, [
@@ -709,6 +713,55 @@ function pushMeasuredConnectorWalkOverlay(
   return pieces;
 }
 
+function pushShrubMound(
+  sink: GeometrySink,
+  x: number,
+  z: number,
+  ux: number,
+  uz: number,
+  length: number,
+  width: number,
+  groundY: number,
+  height: number,
+  hex: number,
+): void {
+  const vx = -uz;
+  const vz = ux;
+  const point = (alongScale: number, acrossScale: number, y: number): [number, number, number] => [
+    x + ux * alongScale * length / 2 + vx * acrossScale * width / 2,
+    y,
+    z + uz * alongScale * length / 2 + vz * acrossScale * width / 2,
+  ];
+  const baseY = groundY - 0.045;
+  const shoulderY = groundY + height * 0.68;
+  const topY = groundY + height;
+  const b00 = point(-1, -1, baseY);
+  const b10 = point(1, -0.92, baseY);
+  const b11 = point(0.94, 1, baseY);
+  const b01 = point(-0.92, 0.9, baseY);
+  const s00 = point(-0.9, -0.84, shoulderY);
+  const s10 = point(0.9, -0.78, shoulderY);
+  const s11 = point(0.86, 0.86, shoulderY);
+  const s01 = point(-0.92, 0.8, shoulderY);
+  const t00 = point(-0.68, -0.52, topY);
+  const t10 = point(0.7, -0.48, topY);
+  const t11 = point(0.64, 0.54, topY);
+  const t01 = point(-0.72, 0.5, topY);
+  const [r, g, b] = colorRGB(hex);
+  const quad = (a: readonly [number, number, number], c: readonly [number, number, number], d: readonly [number, number, number], e: readonly [number, number, number], normal: readonly [number, number, number], tint: number): void => {
+    pushQuad(sink, a[0], a[1], a[2], c[0], c[1], c[2], d[0], d[1], d[2], e[0], e[1], e[2], normal[0], normal[1], normal[2], r * tint, g * tint, b * tint);
+  };
+  quad(b00, b10, s10, s00, [vx, 0.42, vz], 0.84);
+  quad(b10, b11, s11, s10, [ux, 0.38, uz], 0.9);
+  quad(b11, b01, s01, s11, [-vx, 0.42, -vz], 0.88);
+  quad(b01, b00, s00, s01, [-ux, 0.38, -uz], 0.8);
+  quad(s00, s10, t10, t00, [vx, 0.72, vz], 0.95);
+  quad(s10, s11, t11, t10, [ux, 0.68, uz], 1.0);
+  quad(s11, s01, t01, t11, [-vx, 0.72, -vz], 0.98);
+  quad(s01, s00, t00, t01, [-ux, 0.68, -uz], 0.9);
+  quad(t00, t10, t11, t01, [0, 1, 0], 1.04);
+}
+
 function pushPlantingRoom(
   sink: GeometrySink,
   terrain: TerrainSampler | undefined,
@@ -719,7 +772,7 @@ function pushPlantingRoom(
   width: number,
   depth: number,
   shrubCount: number,
-): void {
+): number {
   const length = Math.hypot(ux, uz) || 1;
   ux /= length;
   uz /= length;
@@ -749,9 +802,26 @@ function pushPlantingRoom(
     pushDrapedQuad(sink, stoneCap, 0.142, BRICK, terrain, 0.86);
   }
 
-  // Keep the room as restrained mulch/soil rather than primitive shrub
-  // props or a bright raised lawn panel. Planting composition is inferred.
-  void shrubCount;
+  // Sparse clipped evergreen masses inside the already-authored beds. Their
+  // spacing follows the courtyard photographs only at walking-scale inference;
+  // they are grounded below the mulch surface rather than floating shrub props.
+  // Each plant is a low-cost two-tier clipped mass with small deterministic
+  // offsets, avoiding both flat green discs and noisy per-leaf geometry.
+  let planted = 0;
+  for (let index = 0; index < shrubCount; index += 1) {
+    const t = shrubCount === 1 ? 0.5 : index / (shrubCount - 1);
+    const along = -width * 0.34 + width * 0.68 * t;
+    const across = (index % 2 === 0 ? -1 : 1) * depth * (0.1 + (index % 3) * 0.035);
+    const [x, z] = point(along, across);
+    const ground = terrainHeight(terrain, x, z);
+    const shrubLength = 1.08 + (index % 4) * 0.08;
+    const shrubWidth = 0.56 + (index % 2) * 0.07;
+    const height = 0.3 + (index % 3) * 0.04;
+    const mainHex = index % 3 === 0 ? PLANTING_LIGHT : PLANTING_GREEN;
+    pushShrubMound(sink, x, z, ux, uz, shrubLength, shrubWidth, ground, height, mainHex);
+    planted += 1;
+  }
+  return planted;
 }
 
 function pushTerrainThreshold(
@@ -779,7 +849,7 @@ function decorateCobbThreshold(
   const along = projectAlong(edge, 31, 348);
   const [x, z] = facadePoint(edge, along, 0.6);
   const grade = terrainHeight(terrain, x, z);
-  pushGlassGrid(solid, glazing, edge, along, grade + 0.12, 2.65, 2.45, 2, 1, COLUMN_WHITE, GLASS, 0.13);
+  pushGlassGrid(solid, glazing, edge, along, grade + 0.12, 2.65, 2.45, 2, 1, COLUMN_WHITE, COURTYARD_GLASS, 0.13);
   pushFacadeBox(solid, edge, along, 0.04, 3.15, 0.28, grade + 2.58, grade + 2.82, TRIM_WHITE);
   pushTerrainThreshold(solid, edge, along, 3.4, 1.6, terrain);
   return true;
@@ -818,9 +888,36 @@ function decorateShumwayCourtyardAtrium(
   if (!doorEdge) return { edges: edges.length, threshold: false };
   const [doorX, doorZ] = facadePoint(doorEdge, 0, 0.65);
   const grade = terrainHeight(terrain, doorX, doorZ);
-  pushGlassGrid(solid, glazing, doorEdge, 0, grade + 0.1, 2.45, 2.5, 2, 1, COLUMN_WHITE, GLASS, 0.14);
+  pushGlassGrid(solid, glazing, doorEdge, 0, grade + 0.1, 2.45, 2.5, 2, 1, COLUMN_WHITE, COURTYARD_GLASS, 0.14);
   pushTerrainThreshold(solid, doorEdge, 0, 3.15, 1.7, terrain);
   return { edges: edges.length, threshold: true };
+}
+
+function pushCourtyardPergola(
+  sink: GeometrySink,
+  terrain: TerrainSampler | undefined,
+): void {
+  // Sparse inferred trellis edge at the east side of the Cobb/Shumway court.
+  // It is deliberately a small pergola cue rather than cafe clutter or
+  // unsupported furniture, and every post is grounded into terrain.
+  const posts: readonly Vec2[] = [[38.6, 357.2], [41.6, 357.2], [38.6, 360.2], [41.6, 360.2]];
+  const bottoms = posts.map(([x, z]) => terrainHeight(terrain, x, z) - 0.04);
+  const top = Math.max(...posts.map(([x, z]) => terrainHeight(terrain, x, z))) + 2.28;
+  for (let index = 0; index < posts.length; index += 1) {
+    const [x, z] = posts[index]!;
+    pushOrientedBox(sink, x, z, 1, 0, 0.13, 0.13, bottoms[index]!, top, COLUMN_WHITE);
+  }
+  const beamY0 = top - 0.18;
+  pushOrientedBox(sink, 40.1, 357.2, 1, 0, 3.45, 0.16, beamY0, top + 0.05, COLUMN_WHITE);
+  pushOrientedBox(sink, 40.1, 360.2, 1, 0, 3.45, 0.16, beamY0, top + 0.05, COLUMN_WHITE);
+  pushOrientedBox(sink, 38.6, 358.7, 0, 1, 3.25, 0.13, beamY0 + 0.03, top + 0.07, COLUMN_WHITE);
+  pushOrientedBox(sink, 41.6, 358.7, 0, 1, 3.25, 0.13, beamY0 + 0.03, top + 0.07, COLUMN_WHITE);
+  for (const x of [38.68, 39.17, 39.66, 40.15, 40.64, 41.13, 41.52]) {
+    pushOrientedBox(sink, x, 358.7, 0, 1, 3.34, 0.085, top + 0.05, top + 0.15, COLUMN_WHITE);
+  }
+  for (const z of [357.32, 358.07, 358.82, 359.57, 360.08]) {
+    pushOrientedBox(sink, 40.1, z, 1, 0, 3.18, 0.07, top + 0.16, top + 0.24, COLUMN_WHITE);
+  }
 }
 
 function polylineLength(points: readonly Vec2[]): number {
@@ -844,8 +941,9 @@ export function buildCommercePublicRealm(
   const courtyardPaverCells = pushCourtyardPavers(solid, world, terrain);
   const walk = pushAccessibleTerraceWalk(solid, terrain);
 
-  pushPlantingRoom(solid, terrain, 4, 345.7, 1, 0.15, 4.4, 1.55, 7);
-  pushPlantingRoom(solid, terrain, 34.6, 355.15, 0.923, 0.384, 7.2, 1.72, 8);
+  const westShrubs = pushPlantingRoom(solid, terrain, 4, 345.7, 1, 0.15, 4.4, 1.55, 7);
+  const courtShrubs = pushPlantingRoom(solid, terrain, 34.6, 355.15, 0.923, 0.384, 7.2, 1.72, 8);
+  pushCourtyardPergola(solid, terrain);
 
   const cobbThreshold = cobb ? decorateCobbThreshold(cobb, solid, glazing, terrain) : false;
   const atrium = shumway ? decorateShumwayCourtyardAtrium(shumway, solid, glazing, terrain) : { edges: 0, threshold: false };
@@ -860,7 +958,7 @@ export function buildCommercePublicRealm(
     terraceEdgeSegments: walk.edgeSegments,
     terraceLevelCount: 2,
     gardenRoomCount: 2,
-    shrubCount: 0,
+    shrubCount: westShrubs + courtShrubs,
     shumwayAtriumEdges: atrium.edges,
     courtyardThresholds: (cobbThreshold ? 1 : 0) + (atrium.threshold ? 1 : 0),
     routeLengthMeters: Number(polylineLength(COMMERCE_ACCESSIBLE_ROUTE_CHAIN).toFixed(2)),

@@ -46,10 +46,9 @@ describe("Commerce precinct landmark overlay", () => {
     expect(meshCount(landmark!)).toBeLessThanOrEqual(2);
     const triangles = triangleCount(landmark!);
     expect(triangles).toBeGreaterThanOrEqual(3000);
-    // Parent-reviewed cost contract: the shared court, step-free terrace walk,
-    // garden rooms, thresholds, measured stair masonry, and terrain-conforming
-    // public-realm pavers add 6,801 triangles to the 12,956-triangle facade-only
-    // overlay while retaining the same two-mesh solid/glazing draw-call shape.
+    // Independent parent-reviewed cap. Commerce architectural corrections are
+    // replacement-first: finer sash/arched construction and courtyard detail
+    // must fit the existing two-mesh solid/glazing draw-call shape.
     expect(triangles).toBeLessThanOrEqual(20_000);
     expect(landmark!.userData.triangleBudget.total).toBe(triangles);
     for (const id of Object.values(COMMERCE_PRECINCT_BUILDING_IDS)) {
@@ -65,18 +64,25 @@ describe("Commerce precinct landmark overlay", () => {
 
     expect(landmark.userData.features).toMatchObject({
       roussTempleFrontPortico: true,
+      roussTetrastylePorticoColumnCount: 4,
+      commerceDarkRecessedWindowConstruction: true,
+      commerceFineSashGridHierarchy: true,
       roussMeasuredWallHeightMeters: 9.7,
       robertsonArcadedLoggiaEdges: 8,
+      robertsonArchedLoggiaDepthConstruction: "dark-recessed-backing-semicircular-arch-ring-and-jamb-returns",
       robertsonSingleScalarMeasuredHeightExempt: true,
       cobbPreservedHospitalDriveBar: true,
       cobbSolariumLaylight: true,
       cobbMeasuredWallHeightMeters: 12.1,
       shumwayRectangularJpaBays: 5,
+      shumwayLargePrecastGridWindowHierarchy: true,
       shumwayCrescentAtriumGlassSegments: 7,
       shumwayMeasuredWallHeightMeters: 17.6,
+      commerceSparseInferredCourtyardPergolaCue: true,
       consumesBuildingFootprint: false,
     });
     expect(landmark.userData.features.accessibleGradeTerraceEdges).toBeGreaterThanOrEqual(3);
+    expect(landmark.userData.features.commerceSparseGroundedInferredShrubCount).toBe(15);
     expect(landmark.userData.evidenceQuality).toBe("curated-public-evidence-inferred-dimensions");
     const sources = landmark.userData.evidenceSources as string[];
     expect(sources.some((url) => url.includes("ramsa.com"))).toBe(true);
@@ -98,12 +104,20 @@ describe("Commerce precinct landmark overlay", () => {
     expect(bounds.max.z).toBeGreaterThan(385);
     expect(bounds.max.y).toBeGreaterThan(17);
     let glazingTriangles = 0;
+    let maximumGlazingVertexChannel = 0;
     landmark.traverse((child) => {
       if (child instanceof THREE.Mesh && child.material === materials.window) {
         glazingTriangles += (child.geometry.index ? child.geometry.index.count : child.geometry.getAttribute("position").count) / 3;
+        const colors = child.geometry.getAttribute("color");
+        for (let index = 0; index < colors.count; index += 1) {
+          maximumGlazingVertexChannel = Math.max(maximumGlazingVertexChannel, colors.getX(index), colors.getY(index), colors.getZ(index));
+        }
       }
     });
     expect(Math.round(glazingTriangles)).toBeGreaterThan(150);
+    // Vertex colors must keep the shared reflective window material visually
+    // recessed/dark rather than reviving the prior cyan-sticker reading.
+    expect(maximumGlazingVertexChannel).toBeLessThan(0.08);
     materials.dispose();
   });
 });

@@ -1,11 +1,11 @@
 import type * as THREE from "three";
 import type { Vec2, WorldBuilding, WorldSnapshot } from "@/types/world";
-import { BRICK, BRICK_DARK, COLUMN_WHITE, CONCRETE, GLASS, ROOF_SLATE, STONE, TRIM_WHITE } from "../../materials/palette";
+import { BRICK, BRICK_DARK, COLUMN_WHITE, CONCRETE, STONE, TRIM_WHITE } from "../../materials/palette";
 import type { WorldMaterials } from "../../render/materials";
-import { createSink } from "../../render/merge";
+import { colorRGB, createSink, pushQuad, pushTri } from "../../render/merge";
 import { measureTerrainPad, type TerrainSampler } from "../terrain-sampler";
 import { MEASURED_BUILDING_HEIGHT_BY_ID } from "../measured-building-evidence";
-import { pushOrientedBox, pushPrism } from "./classical";
+import { pushOrientedBox } from "./classical";
 import { buildCommercePublicRealm } from "./commerce-public-realm";
 import {
   facadeEdges,
@@ -13,7 +13,6 @@ import {
   finishFabricLandmark,
   nearestEdge,
   projectAlong,
-  pushArchedWindow,
   pushBalustrade,
   pushCorniceBand,
   pushFacadeBox,
@@ -21,7 +20,6 @@ import {
   pushOrientedPedimentFace,
   pushOrientedSteps,
   pushPanel,
-  pushPortico,
   pushSimpleColumn,
   type FacadeEdge,
 } from "./fabric";
@@ -39,12 +37,168 @@ const COMMERCE_EVIDENCE_SOURCES = [
   "https://www.hartmancox.com/mcintire-school-of-commerce",
   "https://news.virginia.edu/content/mcintire-school-commerce-expansion-involves-blending-old-and-new",
   "https://experience.mcintire.virginia.edu/news/peek-into-mcintires-exciting-expansion/",
+  "https://uvamagazine.org/photos/blue_ridge_courtyard",
   "https://www.openstreetmap.org/way/19779353",
   "https://www.openstreetmap.org/way/273581525",
   "https://www.usgs.gov/programs/national-geospatial-program",
 ] as const;
 
 type Sink = ReturnType<typeof createSink>;
+
+/**
+ * Desaturated interior glass used by this landmark overlay. The shared window
+ * material supplies reflections; the vertex color must still read as a deep
+ * recessed interior rather than a cyan sticker at walking scale.
+ */
+const COMMERCE_GLASS = 0x18272c;
+const COMMERCE_GLASS_LIT = 0x243a40;
+const OPENING_SHADOW = 0x241c18;
+const PRECAST_PALE = 0xcfc6b5;
+
+function pushFacadeVerticalReveal(
+  sink: Sink,
+  edge: FacadeEdge,
+  along: number,
+  y0: number,
+  y1: number,
+  innerOutward: number,
+  outerOutward: number,
+  hex: number,
+  normalSign: -1 | 1,
+): void {
+  const [x0, z0] = facadePoint(edge, along, innerOutward);
+  const [x1, z1] = facadePoint(edge, along, outerOutward);
+  const [r, g, b] = colorRGB(hex);
+  pushQuad(
+    sink,
+    x0, y0, z0,
+    x1, y0, z1,
+    x1, y1, z1,
+    x0, y1, z0,
+    edge.tx * normalSign, 0, edge.tz * normalSign,
+    r * 0.78, g * 0.78, b * 0.78,
+  );
+}
+
+function pushFacadeHorizontalReveal(
+  sink: Sink,
+  edge: FacadeEdge,
+  along: number,
+  width: number,
+  y: number,
+  innerOutward: number,
+  outerOutward: number,
+  hex: number,
+  upward: boolean,
+  tint = 1,
+): void {
+  const [ax, az] = facadePoint(edge, along - width / 2, innerOutward);
+  const [bx, bz] = facadePoint(edge, along + width / 2, innerOutward);
+  const [cx, cz] = facadePoint(edge, along + width / 2, outerOutward);
+  const [dx, dz] = facadePoint(edge, along - width / 2, outerOutward);
+  const [r, g, b] = colorRGB(hex);
+  pushQuad(
+    sink,
+    ax, y, az,
+    bx, y, bz,
+    cx, y, cz,
+    dx, y, dz,
+    0, upward ? 1 : -1, 0,
+    r * tint, g * tint, b * tint,
+  );
+}
+
+function pushFacadeFreeTri(
+  sink: Sink,
+  edge: FacadeEdge,
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+  c: readonly [number, number, number],
+  hex: number,
+  tint = 1,
+): void {
+  const abx = b[0] - a[0];
+  const aby = b[1] - a[1];
+  const abz = b[2] - a[2];
+  const acx = c[0] - a[0];
+  const acy = c[1] - a[1];
+  const acz = c[2] - a[2];
+  const crossX = aby * acz - abz * acy;
+  const crossY = abz * acx - abx * acz;
+  const crossZ = abx * acy - aby * acx;
+  const flip = crossX * edge.nx + crossY * 0 + crossZ * edge.nz < 0;
+  const [r, g, bl] = colorRGB(hex);
+  if (flip) pushTri(sink, a[0], a[1], a[2], c[0], c[1], c[2], b[0], b[1], b[2], edge.nx, 0, edge.nz, r * tint, g * tint, bl * tint);
+  else pushTri(sink, a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], edge.nx, 0, edge.nz, r * tint, g * tint, bl * tint);
+}
+
+function pushArchFan(
+  sink: Sink,
+  edge: FacadeEdge,
+  along: number,
+  springY: number,
+  radius: number,
+  outward: number,
+  hex: number,
+  segments: number,
+  tint = 1,
+): void {
+  const [cx, cz] = facadePoint(edge, along, outward);
+  for (let segment = 0; segment < segments; segment += 1) {
+    const a0 = (segment / segments) * Math.PI;
+    const a1 = ((segment + 1) / segments) * Math.PI;
+    const p0x = cx + edge.tx * Math.cos(a0) * radius;
+    const p0z = cz + edge.tz * Math.cos(a0) * radius;
+    const p1x = cx + edge.tx * Math.cos(a1) * radius;
+    const p1z = cz + edge.tz * Math.cos(a1) * radius;
+    pushFacadeFreeTri(
+      sink,
+      edge,
+      [cx, springY, cz],
+      [p0x, springY + Math.sin(a0) * radius, p0z],
+      [p1x, springY + Math.sin(a1) * radius, p1z],
+      hex,
+      tint,
+    );
+  }
+}
+
+function pushArchRing(
+  sink: Sink,
+  edge: FacadeEdge,
+  along: number,
+  springY: number,
+  innerRadius: number,
+  outerRadius: number,
+  outward: number,
+  hex: number,
+  segments: number,
+): void {
+  const [cx, cz] = facadePoint(edge, along, outward);
+  const [r, g, b] = colorRGB(hex);
+  for (let segment = 0; segment < segments; segment += 1) {
+    const a0 = (segment / segments) * Math.PI;
+    const a1 = ((segment + 1) / segments) * Math.PI;
+    const point = (angle: number, radius: number): readonly [number, number, number] => [
+      cx + edge.tx * Math.cos(angle) * radius,
+      springY + Math.sin(angle) * radius,
+      cz + edge.tz * Math.cos(angle) * radius,
+    ];
+    const p0 = point(a0, innerRadius);
+    const p1 = point(a1, innerRadius);
+    const p2 = point(a1, outerRadius);
+    const p3 = point(a0, outerRadius);
+    pushQuad(
+      sink,
+      p0[0], p0[1], p0[2],
+      p1[0], p1[1], p1[2],
+      p2[0], p2[1], p2[2],
+      p3[0], p3[1], p3[2],
+      edge.nx, 0, edge.nz,
+      r, g, b,
+    );
+  }
+}
 
 function nearestLongEdge(edges: readonly FacadeEdge[], x: number, z: number, minimumLength = 5): FacadeEdge | undefined {
   return nearestEdge(edges.filter((edge) => edge.length >= minimumLength), x, z);
@@ -122,36 +276,81 @@ function pushSashWindow(
 ): void {
   const y0 = centerY - height / 2;
   const y1 = centerY + height / 2;
-  pushPanel(solid, edge, along, centerY, width + 0.08, height + 0.08, 0.034, BRICK_DARK, 0.68);
-  pushPanel(glazing, edge, along, centerY, width, height, 0.082, glassHex, 0.94);
+  const wallOut = 0.024;
+  const glassOut = 0.058;
+  const trimOut = 0.112;
+
+  // Dark backing and shallow masonry returns make the aperture read as a
+  // recessed hole in the wall even though the collision-safe ordinary mass is
+  // not cut. The perpendicular returns—not a thicker white sticker—carry the
+  // close-range depth cue.
+  pushPanel(solid, edge, along, centerY, width + 0.1, height + 0.1, wallOut, OPENING_SHADOW, 0.66);
   for (const side of [-1, 1]) {
-    pushFacadeBox(solid, edge, along + side * (width / 2 + 0.055), 0.008, 0.14, 0.25, y0 - 0.04, y1 + 0.05, trimHex);
+    pushFacadeVerticalReveal(solid, edge, along + side * width / 2, y0, y1, wallOut, trimOut, BRICK_DARK, side as -1 | 1);
   }
-  pushFacadeBox(solid, edge, along, 0.012, width + 0.28, 0.27, y1 + 0.015, y1 + 0.18, trimHex);
-  pushFacadeBox(solid, edge, along, 0.005, width + 0.36, 0.36, y0 - 0.18, y0 - 0.045, trimHex);
-  pushPanel(solid, edge, along, centerY, 0.048, height, 0.126, trimHex, 1.02);
-  for (const fraction of [-0.22, 0.16]) {
-    pushPanel(solid, edge, along, centerY + height * fraction, width, 0.045, 0.128, trimHex, 1.02);
+  pushFacadeHorizontalReveal(solid, edge, along, width, y0, wallOut, trimOut, BRICK_DARK, true, 0.72);
+  pushFacadeHorizontalReveal(solid, edge, along, width, y1, wallOut, trimOut, BRICK_DARK, false, 0.72);
+
+  pushPanel(glazing, edge, along, centerY, width, height, glassOut, glassHex, 0.84);
+
+  // Narrow pale casing, a projected sill cap, and a restrained lintel. These
+  // are thin constructional surfaces rather than high-cost solid blocks.
+  for (const side of [-1, 1]) {
+    pushPanel(solid, edge, along + side * (width / 2 + 0.052), centerY, 0.108, height + 0.12, trimOut, trimHex, 0.96);
+  }
+  pushPanel(solid, edge, along, y1 + 0.052, width + 0.26, 0.13, trimOut + 0.004, trimHex, 0.98);
+  pushPanel(solid, edge, along, y0 - 0.072, width + 0.34, 0.15, trimOut + 0.006, trimHex, 1.0);
+  pushFacadeHorizontalReveal(solid, edge, along, width + 0.34, y0 - 0.018, 0.032, 0.22, trimHex, true, 0.96);
+  pushFacadeHorizontalReveal(solid, edge, along, width + 0.25, y1 + 0.118, 0.03, 0.17, trimHex, false, 0.9);
+
+  // Fine sash hierarchy: two narrow vertical muntins divide the lights into
+  // thirds, with a stronger meeting rail and two secondary horizontal bars.
+  for (const fraction of [-1 / 6, 1 / 6]) {
+    pushPanel(solid, edge, along + width * fraction, centerY, 0.027, height, trimOut + 0.018, trimHex, 0.92);
+  }
+  pushPanel(solid, edge, along, centerY, width, 0.052, trimOut + 0.02, trimHex, 0.96);
+  for (const fraction of [-0.27, 0.27]) {
+    pushPanel(solid, edge, along, centerY + height * fraction, width, 0.029, trimOut + 0.018, trimHex, 0.92);
   }
 }
 
-function pushArchReveal(
+function pushPrecastGridWindow(
   solid: Sink,
+  glazing: Sink,
   edge: FacadeEdge,
   along: number,
-  baseY: number,
+  centerY: number,
   width: number,
-  rectangularHeight: number,
-  trimHex: number,
+  height: number,
+  columns: number,
+  rows: number,
 ): void {
-  const springY = baseY + rectangularHeight;
-  const radius = width / 2;
+  const y0 = centerY - height / 2;
+  const y1 = centerY + height / 2;
+  const wallOut = 0.026;
+  const glassOut = 0.058;
+  const trimOut = 0.106;
+  pushPanel(solid, edge, along, centerY, width + 0.1, height + 0.1, wallOut, OPENING_SHADOW, 0.64);
   for (const side of [-1, 1]) {
-    pushFacadeBox(solid, edge, along + side * (width / 2 + 0.07), 0.006, 0.17, 0.28, baseY - 0.03, springY + 0.04, trimHex);
-    pushFacadeBox(solid, edge, along + side * (width / 2 + 0.07), 0.018, 0.43, 0.34, springY - 0.1, springY + 0.12, trimHex);
+    pushFacadeVerticalReveal(solid, edge, along + side * width / 2, y0, y1, wallOut, trimOut, BRICK_DARK, side as -1 | 1);
+    pushPanel(solid, edge, along + side * (width / 2 + 0.065), centerY, 0.13, height + 0.14, trimOut, PRECAST_PALE, 0.98);
   }
-  pushFacadeBox(solid, edge, along, 0.006, width + 0.38, 0.34, baseY - 0.17, baseY - 0.045, trimHex);
-  pushFacadeBox(solid, edge, along, 0.02, 0.28, 0.32, springY + radius * 0.54, springY + radius * 0.98, trimHex);
+  pushFacadeHorizontalReveal(solid, edge, along, width, y0, wallOut, trimOut, BRICK_DARK, true, 0.72);
+  pushFacadeHorizontalReveal(solid, edge, along, width, y1, wallOut, trimOut, BRICK_DARK, false, 0.72);
+  pushPanel(glazing, edge, along, centerY, width, height, glassOut, COMMERCE_GLASS_LIT, 0.86);
+  pushPanel(solid, edge, along, y1 + 0.06, width + 0.28, 0.14, trimOut + 0.004, PRECAST_PALE, 0.98);
+  pushPanel(solid, edge, along, y0 - 0.065, width + 0.34, 0.15, trimOut + 0.006, PRECAST_PALE, 1.0);
+  pushFacadeHorizontalReveal(solid, edge, along, width + 0.34, y0 - 0.014, 0.032, 0.2, PRECAST_PALE, true, 0.96);
+
+  // RAMSA's new hall uses large gridded lights: finer equal muntins rather
+  // than a traditional double-hung meeting rail. Counts are photo-derived
+  // walking-scale inference, not surveyed sash shop drawings.
+  for (let column = 1; column < columns; column += 1) {
+    pushPanel(solid, edge, along - width / 2 + (width / columns) * column, centerY, 0.031, height, trimOut + 0.018, COLUMN_WHITE, 0.94);
+  }
+  for (let row = 1; row < rows; row += 1) {
+    pushPanel(solid, edge, along, y0 + (height / rows) * row, width, 0.031, trimOut + 0.018, COLUMN_WHITE, 0.94);
+  }
 }
 
 function pushDetailedArchedWindow(
@@ -165,8 +364,41 @@ function pushDetailedArchedWindow(
   trimHex: number,
   glassHex: number,
 ): void {
-  pushArchedWindow(solid, glazing, edge, along, baseY, width, rectangularHeight, trimHex, glassHex);
-  pushArchReveal(solid, edge, along, baseY, width, rectangularHeight, trimHex);
+  const springY = baseY + rectangularHeight;
+  const radius = width / 2;
+  const wallOut = 0.026;
+  const glassOut = 0.06;
+  const trimOut = 0.112;
+  const centerY = baseY + rectangularHeight / 2;
+
+  // Recessed dark rectangular and semicircular backing, then real perimeter
+  // depth. The semicircular fan follows the arch instead of squaring off the
+  // loggia opening with a white pasted rectangle.
+  pushPanel(solid, edge, along, centerY, width + 0.08, rectangularHeight + 0.06, wallOut, OPENING_SHADOW, 0.64);
+  pushArchFan(solid, edge, along, springY, radius, wallOut, OPENING_SHADOW, 5, 0.6);
+  for (const side of [-1, 1]) {
+    pushFacadeVerticalReveal(solid, edge, along + side * radius, baseY, springY, wallOut, trimOut, BRICK_DARK, side as -1 | 1);
+  }
+  pushFacadeHorizontalReveal(solid, edge, along, width, baseY, wallOut, trimOut, BRICK_DARK, true, 0.72);
+
+  pushPanel(glazing, edge, along, centerY, width, rectangularHeight, glassOut, glassHex, 0.84);
+  pushArchFan(glazing, edge, along, springY, radius * 0.96, glassOut, glassHex, 5, 0.84);
+
+  for (const side of [-1, 1]) {
+    pushPanel(solid, edge, along + side * (radius + 0.055), baseY + rectangularHeight / 2, 0.11, rectangularHeight + 0.08, trimOut, trimHex, 0.97);
+  }
+  pushArchRing(solid, edge, along, springY, radius * 0.98, radius + 0.16, trimOut + 0.004, trimHex, 7);
+  pushPanel(solid, edge, along, baseY - 0.065, width + 0.34, 0.14, trimOut + 0.004, trimHex, 0.98);
+  pushFacadeHorizontalReveal(solid, edge, along, width + 0.34, baseY - 0.012, 0.035, 0.22, trimHex, true, 0.95);
+
+  // Fine lower sash/grid bars; for very small lunettes the vertical center
+  // bar alone preserves the scale cue without turning the arch into noise.
+  pushPanel(solid, edge, along, centerY, 0.03, rectangularHeight + radius * 0.72, trimOut + 0.018, trimHex, 0.92);
+  if (rectangularHeight > 1.0) {
+    for (const fraction of [0.34, 0.67]) {
+      pushPanel(solid, edge, along, baseY + rectangularHeight * fraction, width, 0.03, trimOut + 0.018, trimHex, 0.92);
+    }
+  }
 }
 
 function pushDentilCourse(solid: Sink, edge: FacadeEdge, along: number, width: number, baseY: number, hex: number): void {
@@ -292,6 +524,53 @@ function pushTerrainContactSteps(
   }
 }
 
+function pushRoussTemplePortico(
+  solid: Sink,
+  glazing: Sink,
+  edge: FacadeEdge,
+  baseY: number,
+  width: number,
+  depth: number,
+  columnHeight: number,
+): void {
+  const columnTop = baseY + columnHeight;
+  const entablatureY = columnTop;
+
+  // Rouss' evidence photographs show a tetrastyle temple front, not the six-
+  // column generic portico previously pasted onto the facade. The recessed
+  // brick wall remains visible between four widely spaced Ionic-order columns.
+  const spacing = width * 0.62 / 3;
+  for (let column = 0; column < 4; column += 1) {
+    const along = -width * 0.31 + spacing * column;
+    const [x, z] = facadePoint(edge, along, depth * 0.78);
+    pushSimpleColumn(solid, x, z, baseY + 0.22, columnTop - 0.18, 0.18, COLUMN_WHITE);
+    pushColumnBaseAndCapital(solid, edge, along, depth * 0.78, baseY + 0.22, columnTop - 0.18, COLUMN_WHITE);
+  }
+
+  // Layered architrave/frieze/cornice. Shallow attached dentil blocks
+  // provide scale without the cost of a full-height portico lattice.
+  pushFacadeBox(solid, edge, 0, 0.04, width, depth, entablatureY, entablatureY + 0.24, COLUMN_WHITE);
+  pushFacadeBox(solid, edge, 0, 0.055, width + 0.22, depth + 0.08, entablatureY + 0.22, entablatureY + 0.43, COLUMN_WHITE);
+  pushFacadeBox(solid, edge, 0, 0.08, width + 0.42, depth + 0.18, entablatureY + 0.4, entablatureY + 0.57, COLUMN_WHITE);
+  const dentils = 13;
+  for (let index = 0; index < dentils; index += 1) {
+    const along = -width * 0.43 + (width * 0.86 / (dentils - 1)) * index;
+    // Dentils are attached shallow blocks at the outer cornice face, not
+    // floating parallel stickers in front of the portico.
+    pushFacadeBox(solid, edge, along, depth + 0.025, 0.09, 0.11, entablatureY + 0.25, entablatureY + 0.38, COLUMN_WHITE, false);
+  }
+
+  // A smaller inset triangle leaves a legible pediment border instead of the
+  // former single flat white triangle. The brick inset belongs to the masonry
+  // wall behind; exact carved ornament is not supported by close evidence.
+  pushOrientedPedimentFace(solid, edge, 0, width + 0.42, entablatureY + 0.56, entablatureY + 1.7, depth + 0.09, COLUMN_WHITE);
+  pushOrientedPedimentFace(solid, edge, 0, width - 0.92, entablatureY + 0.73, entablatureY + 1.47, depth + 0.125, BRICK);
+  pushPanel(solid, edge, 0, entablatureY + 0.79, width * 0.44, 0.055, depth + 0.132, COLUMN_WHITE, 0.94);
+
+  // Restrained dark double door with side lights deep in the portico shadow.
+  pushGlassGrid(solid, glazing, edge, 0, baseY + 0.12, 2.35, 2.48, 2, 1, COLUMN_WHITE, COMMERCE_GLASS, 0.085);
+}
+
 function decorateRouss(building: WorldBuilding, solid: Sink, glazing: Sink, baseY: number, terrain?: TerrainSampler): void {
   const edges = facadeEdges(building.footprint);
   const front = nearestLongEdge(edges, -76.9, 300.8, 8);
@@ -309,25 +588,25 @@ function decorateRouss(building: WorldBuilding, solid: Sink, glazing: Sink, base
   const porticoBase = Math.max(baseY + 0.48, entryTerraceGrade + 0.16);
   const porticoColumnTop = baseY + 0.48 + wallHeight * 0.66;
   const porticoColumnHeight = Math.max(4.2, porticoColumnTop - porticoBase);
-  pushPortico(solid, glazing, front, 0, porticoBase, 10.4, 2.85, porticoColumnHeight, 6, COLUMN_WHITE, ROOF_SLATE, GLASS);
-  const porticoSpacing = 10.4 * 0.72 / 5;
-  for (let column = 0; column < 6; column += 1) {
-    pushColumnBaseAndCapital(solid, front, -10.4 * 0.36 + porticoSpacing * column, 2.85 * 0.78, porticoBase + 0.18, porticoBase + porticoColumnHeight, COLUMN_WHITE);
-  }
-  pushGlassGrid(solid, glazing, front, 0, porticoBase + 0.12, 3.2, 2.35, 3, 1, COLUMN_WHITE, GLASS, 0.12);
-  for (const side of [-1, 1]) {
-    pushFacadeBox(solid, front, side * 1.76, 0.018, 0.22, 0.32, porticoBase + 0.04, porticoBase + 2.58, COLUMN_WHITE);
-  }
-  pushFacadeBox(solid, front, 0, 0.018, 3.75, 0.34, porticoBase + 2.48, porticoBase + 2.72, COLUMN_WHITE);
+  pushRoussTemplePortico(solid, glazing, front, porticoBase, 10.4, 2.85, porticoColumnHeight);
   pushTerrainGroundedFacadeBox(solid, front, 0, 0.0, 9.4, 2.35, porticoBase, STONE, terrain, porticoBase - 0.42);
   const entryThresholdGrade = edgeGradeY(front, baseY, terrain, 0, 0.35);
   pushTerrainContactSteps(solid, front, 0, 8.6, 2.4, 5, baseY, Math.max(0.12, porticoBase - entryThresholdGrade), STONE, terrain);
 
   for (const floorY of [baseY + 2.15, baseY + 5.45]) {
     for (const along of [-6.15, 6.15]) {
-      pushSashWindow(solid, glazing, front, along, floorY, 1.08, 1.72, COLUMN_WHITE, GLASS);
+      pushSashWindow(solid, glazing, front, along, floorY, 1.08, 1.72, COLUMN_WHITE, COMMERCE_GLASS);
     }
   }
+  // Recessed rear-wall windows remain legible between the four portico
+  // columns instead of leaving the fallback wall's flat procedural stickers
+  // exposed in the closest walking view. The center lower bay stays a door.
+  for (const along of [-2.2, 2.2]) {
+    for (const floorY of [baseY + 2.15, baseY + 5.45]) {
+      pushSashWindow(solid, glazing, front, along, floorY, 1.04, 1.68, COLUMN_WHITE, COMMERCE_GLASS);
+    }
+  }
+  pushSashWindow(solid, glazing, front, 0, baseY + 5.45, 1.08, 1.72, COLUMN_WHITE, COMMERCE_GLASS);
   for (const along of [-usable / 2 + 0.35, usable / 2 - 0.35]) {
     pushFacadeBox(solid, front, along, 0.03, 0.34, 0.18, baseY + 0.48, baseY + wallHeight - 0.5, COLUMN_WHITE);
   }
@@ -339,7 +618,7 @@ function decorateRouss(building: WorldBuilding, solid: Sink, glazing: Sink, base
     pushLayeredCornice(solid, northRange, 0, rangeWidth, baseY + wallHeight - 0.48, COLUMN_WHITE);
     for (const floorY of [baseY + 2.05, baseY + 5.35]) {
       for (const along of [-4.1, 0, 4.1]) {
-        pushSashWindow(solid, glazing, northRange, along, floorY, 1.02, 1.66, COLUMN_WHITE, GLASS);
+        pushSashWindow(solid, glazing, northRange, along, floorY, 1.02, 1.66, COLUMN_WHITE, COMMERCE_GLASS);
       }
     }
   }
@@ -354,16 +633,16 @@ function decorateRobertsonEdge(
   terrain?: TerrainSampler,
 ): void {
   const usable = Math.min(edge.length * 0.78, 10.8);
-  const bays = Math.max(2, Math.floor(usable / 3.8));
+  const bays = Math.max(2, Math.floor(usable / 3.35));
   const [outsideX, outsideZ] = facadePoint(edge, 0, 0.65);
   const gradeY = terrain ? terrain.sampleHeight(outsideX, outsideZ) : baseY;
   const lowerY = Math.min(gradeY, baseY);
   const downhillFacade = proudEdge(edge, 0.18);
   for (let bay = 0; bay < bays; bay += 1) {
     const along = -usable / 2 + ((bay + 0.5) / bays) * usable;
-    pushDetailedArchedWindow(solid, glazing, downhillFacade, along, gradeY + 0.52, 1.52, 2.08, TRIM_WHITE, GLASS);
-    pushSashWindow(solid, glazing, edge, along, baseY + 5.28, 1.08, 2.05, COLUMN_WHITE, GLASS);
-    pushSashWindow(solid, glazing, edge, along, baseY + 8.15, 1.08, 1.7, COLUMN_WHITE, GLASS);
+    pushDetailedArchedWindow(solid, glazing, downhillFacade, along, gradeY + 0.52, 1.52, 2.08, TRIM_WHITE, COMMERCE_GLASS);
+    pushSashWindow(solid, glazing, edge, along, baseY + 5.28, 1.08, 2.05, COLUMN_WHITE, COMMERCE_GLASS);
+    pushSashWindow(solid, glazing, edge, along, baseY + 8.15, 1.08, 1.7, COLUMN_WHITE, COMMERCE_GLASS);
   }
 
   const loggiaWidth = usable * 0.88;
@@ -402,7 +681,7 @@ function decorateRobertson(building: WorldBuilding, solid: Sink, glazing: Sink, 
   if (entrance) {
     const entranceBase = terrain ? terrain.sampleHeight(1.4, 313.6) : baseY;
     const along = projectAlong(entrance, 1.4, 313.6);
-    pushGlassGrid(solid, glazing, entrance, along, entranceBase + 0.35, 4.4, 2.65, 2, 1, STONE, GLASS, 0.07);
+    pushGlassGrid(solid, glazing, entrance, along, entranceBase + 0.35, 4.4, 2.65, 2, 1, STONE, COMMERCE_GLASS, 0.07);
     pushFacadeBox(solid, entrance, along, 0.02, 5.1, 0.32, entranceBase + 3.0, entranceBase + 3.32, STONE);
     pushTerrainContactSteps(solid, entrance, along, 5.6, 1.8, 4, entranceBase, 0.34, CONCRETE, terrain);
   }
@@ -422,27 +701,33 @@ function decorateCobb(building: WorldBuilding, solid: Sink, glazing: Sink, baseY
 
     const colonnadeWidth = 8.4;
     const columnTop = gradeY + 9.25;
-    pushGlassGrid(solid, glazing, front, 0, gradeY + 0.55, 3.6, 2.65, 2, 1, COLUMN_WHITE, GLASS, 0.065);
+    pushGlassGrid(solid, glazing, front, 0, gradeY + 0.55, 3.6, 2.65, 2, 1, COLUMN_WHITE, COMMERCE_GLASS, 0.065);
     pushFacadeBox(solid, front, 0, 0.02, colonnadeWidth + 0.55, 1.55, columnTop, columnTop + 0.42, COLUMN_WHITE);
     for (let column = 0; column < 4; column += 1) {
       const along = -colonnadeWidth * 0.36 + (colonnadeWidth * 0.72 / 3) * column;
       const [x, z] = facadePoint(front, along, 1.08);
-      pushSimpleColumn(solid, x, z, gradeY + 0.34, columnTop, 0.19, COLUMN_WHITE);
+      pushSimpleColumn(solid, x, z, gradeY + 0.34, columnTop - 0.16, 0.19, COLUMN_WHITE);
+      pushColumnBaseAndCapital(solid, front, along, 1.08, gradeY + 0.34, columnTop - 0.16, COLUMN_WHITE);
     }
+    // Cobb's preserved classical front reads as a pedimented temple center in
+    // the historic photographs. A brick inset keeps the white pediment as a
+    // border rather than a flat pasted triangle.
+    pushOrientedPedimentFace(solid, front, 0, colonnadeWidth + 0.55, columnTop + 0.42, columnTop + 1.9, 1.58, COLUMN_WHITE);
+    pushOrientedPedimentFace(solid, front, 0, colonnadeWidth - 0.78, columnTop + 0.59, columnTop + 1.64, 1.605, BRICK);
     pushTerrainContactSteps(solid, front, 0, 6.6, 1.9, 4, gradeY, 0.42, STONE, terrain);
     for (const along of [-usable / 2 + 0.42, usable / 2 - 0.42]) {
       pushFacadeBox(solid, front, along, 0.018, 0.56, 0.24, gradeY + 0.35, wallTop - 0.58, COLUMN_WHITE);
     }
 
-    for (const along of [-5.35, -2.35, 2.35, 5.35]) {
-      pushSashWindow(solid, glazing, front, along, gradeY + 0.28, 0.95, 0.78, COLUMN_WHITE, GLASS);
-      pushSashWindow(solid, glazing, front, along, gradeY + 1.55, 1.12, 2.25, COLUMN_WHITE, GLASS);
-      pushSashWindow(solid, glazing, front, along, gradeY + 5.1, 1.12, 2.18, COLUMN_WHITE, GLASS);
+    for (const along of [-6.55, -4.35, -2.15, 2.15, 4.35, 6.55]) {
+      pushSashWindow(solid, glazing, front, along, gradeY + 0.28, 0.95, 0.78, COLUMN_WHITE, COMMERCE_GLASS);
+      pushSashWindow(solid, glazing, front, along, gradeY + 1.55, 1.12, 2.25, COLUMN_WHITE, COMMERCE_GLASS);
+      pushSashWindow(solid, glazing, front, along, gradeY + 5.1, 1.12, 2.18, COLUMN_WHITE, COMMERCE_GLASS);
     }
 
     const [laylightX, laylightZ] = facadePoint(front, 0, -5.35);
     pushOrientedBox(solid, laylightX, laylightZ, front.tx, front.tz, 8.2, 4.3, wallTop + 1.58, wallTop + 1.78, COLUMN_WHITE);
-    pushOrientedBox(glazing, laylightX, laylightZ, front.tx, front.tz, 7.5, 3.55, wallTop + 1.78, wallTop + 2.12, GLASS);
+    pushOrientedBox(glazing, laylightX, laylightZ, front.tx, front.tz, 7.5, 3.55, wallTop + 1.78, wallTop + 2.12, COMMERCE_GLASS);
   }
 
   const gableEnd = nearestLongEdge(edges, 63.7, 347.6, 8);
@@ -450,7 +735,7 @@ function decorateCobb(building: WorldBuilding, solid: Sink, glazing: Sink, baseY
     const width = Math.min(gableEnd.length * 0.72, 10.4);
     pushLayeredCornice(solid, gableEnd, 0, width, wallTop - 0.5, COLUMN_WHITE);
     pushOrientedPedimentFace(solid, gableEnd, 0, width, wallTop - 0.06, wallTop + 2.12, 0.1, COLUMN_WHITE);
-    pushDetailedArchedWindow(solid, glazing, proudEdge(gableEnd, 0.13), 0, wallTop + 0.2, 1.12, 0.3, COLUMN_WHITE, GLASS);
+    pushDetailedArchedWindow(solid, glazing, proudEdge(gableEnd, 0.13), 0, wallTop + 0.2, 1.12, 0.3, COLUMN_WHITE, COMMERCE_GLASS);
   }
 
   for (const target of [[29.0, 325.8], [59.4, 338.0]] as const) {
@@ -461,7 +746,7 @@ function decorateCobb(building: WorldBuilding, solid: Sink, glazing: Sink, baseY
     pushLayeredCornice(solid, edge, 0, usable, wallTop - 0.5, COLUMN_WHITE);
     for (const floorY of [gradeY + 1.5, gradeY + 5.05, baseY + 9.2]) {
       for (const along of [-3.2, 3.2]) {
-        pushSashWindow(solid, glazing, edge, along, floorY, 1.0, floorY === baseY + 9.2 ? 1.55 : 1.95, COLUMN_WHITE, GLASS);
+        pushSashWindow(solid, glazing, edge, along, floorY, 1.0, floorY === baseY + 9.2 ? 1.55 : 1.95, COLUMN_WHITE, COMMERCE_GLASS);
       }
     }
   }
@@ -474,8 +759,8 @@ function decorateCobb(building: WorldBuilding, solid: Sink, glazing: Sink, baseY
     pushLayeredCornice(solid, courtyard, 0, usable, wallTop - 0.5, COLUMN_WHITE);
     for (let bay = 0; bay < 8; bay += 1) {
       const along = -usable / 2 + ((bay + 0.5) / 8) * usable;
-      pushSashWindow(solid, glazing, courtyard, along, gradeY + 1.45, 1.1, 2.05, COLUMN_WHITE, GLASS);
-      pushSashWindow(solid, glazing, courtyard, along, gradeY + 4.95, 1.1, 2.0, COLUMN_WHITE, GLASS);
+      pushSashWindow(solid, glazing, courtyard, along, gradeY + 1.45, 1.1, 2.05, COLUMN_WHITE, COMMERCE_GLASS);
+      pushSashWindow(solid, glazing, courtyard, along, gradeY + 4.95, 1.1, 2.0, COLUMN_WHITE, COMMERCE_GLASS);
     }
   }
 }
@@ -497,11 +782,11 @@ function decorateShumway(building: WorldBuilding, solid: Sink, glazing: Sink, ba
         if (bay === 2 && floor < 3) continue;
         const centerY = gradeY + 1.78 + floor * 4.1;
         const height = floor === 3 ? 1.78 : 2.28;
-        pushSashWindow(solid, glazing, front, along, centerY, 1.32, height, COLUMN_WHITE, GLASS);
+        pushPrecastGridWindow(solid, glazing, front, along, centerY, 1.62, height + 0.28, 3, 4);
       }
     }
-    pushGlassGrid(solid, glazing, front, 0, gradeY + 3.18, 4.35, 7.35, 3, 2, COLUMN_WHITE, GLASS, 0.075);
-    pushGlassGrid(solid, glazing, front, 0, gradeY + 0.28, 4.35, 2.85, 3, 1, STONE, GLASS, 0.075);
+    pushPrecastGridWindow(solid, glazing, front, 0, gradeY + 5.12, 4.15, 3.35, 4, 3);
+    pushGlassGrid(solid, glazing, front, 0, gradeY + 0.28, 3.55, 2.72, 3, 1, PRECAST_PALE, COMMERCE_GLASS, 0.075);
     for (const side of [-1, 1]) {
       pushFacadeBox(solid, front, side * 2.66, 0.02, 0.58, 0.56, gradeY + 0.16, gradeY + 6.62, STONE);
       pushFacadeBox(solid, front, side * 1.82, 0.01, 0.24, 0.34, gradeY + 0.18, gradeY + 3.08, STONE);
@@ -519,7 +804,7 @@ function decorateShumway(building: WorldBuilding, solid: Sink, glazing: Sink, ba
     const gradeY = edgeGradeY(edge, baseY, terrain);
     const baseOfGlass = gradeY + 0.28;
     const atriumHeight = Math.min(12.2, Math.max(6.8, baseY + wallHeight - gradeY - 0.7));
-    pushGlassGrid(solid, glazing, edge, 0, baseOfGlass, width, atriumHeight, Math.max(1, Math.round(width / 2.1)), 3, TRIM_WHITE, GLASS, 0.065);
+    pushGlassGrid(solid, glazing, edge, 0, baseOfGlass, width, atriumHeight, Math.max(1, Math.round(width / 2.1)), 3, TRIM_WHITE, COMMERCE_GLASS, 0.065);
     pushFacadeBox(solid, edge, 0, 0.0, width + 0.12, 0.13, baseOfGlass + atriumHeight - 0.04, baseOfGlass + atriumHeight + 0.22, TRIM_WHITE);
   }
 
@@ -529,7 +814,7 @@ function decorateShumway(building: WorldBuilding, solid: Sink, glazing: Sink, ba
     pushLayeredCornice(solid, westEdge, 0, usable, baseY + wallHeight - 0.55, COLUMN_WHITE);
     for (let bay = 0; bay < 6; bay += 1) {
       const along = -usable / 2 + ((bay + 0.5) / 6) * usable;
-      pushSashWindow(solid, glazing, westEdge, along, baseY + 11.0, 1.2, 2.15, COLUMN_WHITE, GLASS);
+      pushSashWindow(solid, glazing, westEdge, along, baseY + 11.0, 1.2, 2.15, COLUMN_WHITE, COMMERCE_GLASS);
     }
   }
   return { jpaBays, crescentSegments: crescentEdges.length };
@@ -560,13 +845,18 @@ export function buildCommercePrecinctLandmark(
 
   finishFabricLandmark(group, "landmark-commerce-precinct", [0, 0], solid, glazing, materials, {
     roussTempleFrontPortico: true,
+    roussTetrastylePorticoColumnCount: 4,
+    commerceDarkRecessedWindowConstruction: true,
+    commerceFineSashGridHierarchy: true,
     roussMeasuredWallHeightMeters: MEASURED_BUILDING_HEIGHT_BY_ID.get(COMMERCE_PRECINCT_BUILDING_IDS.rouss)?.heightMeters ?? 0,
     robertsonArcadedLoggiaEdges: robertsonEdges,
+    robertsonArchedLoggiaDepthConstruction: "dark-recessed-backing-semicircular-arch-ring-and-jamb-returns",
     robertsonSingleScalarMeasuredHeightExempt: true,
     cobbPreservedHospitalDriveBar: true,
     cobbSolariumLaylight: true,
     cobbMeasuredWallHeightMeters: MEASURED_BUILDING_HEIGHT_BY_ID.get(COMMERCE_PRECINCT_BUILDING_IDS.cobb)?.heightMeters ?? 0,
     shumwayRectangularJpaBays: shumwayCounts.jpaBays,
+    shumwayLargePrecastGridWindowHierarchy: true,
     shumwayCrescentAtriumGlassSegments: shumwayCounts.crescentSegments,
     shumwayMeasuredWallHeightMeters: MEASURED_BUILDING_HEIGHT_BY_ID.get(COMMERCE_PRECINCT_BUILDING_IDS.shumway)?.heightMeters ?? 0,
     accessibleGradeTerraceEdges: publicRealm.terraceEdgeSegments,
@@ -585,6 +875,8 @@ export function buildCommercePrecinctLandmark(
     commerceGardenRoomCount: publicRealm.gardenRoomCount,
     commerceTerraceEdgeSegments: publicRealm.terraceEdgeSegments,
     commerceInferredMulchedPlantingBedCount: publicRealm.gardenRoomCount,
+    commerceSparseGroundedInferredShrubCount: publicRealm.shrubCount,
+    commerceSparseInferredCourtyardPergolaCue: true,
     publicRealmDimensionalEvidence: "paving-unit-size-terrace-curb-height-planting-bed-size-and-mulch-form-are-inferred;OSM/building-footprints/USGS-terrain-are-measured",
     consumesBuildingFootprint: false,
   }, COMMERCE_EVIDENCE_SOURCES);
