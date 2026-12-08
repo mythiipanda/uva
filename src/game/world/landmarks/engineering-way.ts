@@ -62,6 +62,7 @@ const COURT_BRICK = 0x83503f;
 const COURT_EVERGREEN = 0x344f31;
 const COURT_OLIVE_SHRUB = 0x59643d;
 const COURT_GLASS_RECESS = 0x24383f;
+const WILSDORF_METAL_ROOF = 0x76828c;
 
 function facadePoint3(edge: FacadeEdge, along: number, outward: number, y: number): Point3 {
   const [x, z] = facadePoint(edge, along, outward);
@@ -813,21 +814,81 @@ function decorateWilsdorf(
   pushPanel(solid, front, curtainAlong, curtainBase + 1.14, 0.06, 2.22, 0.125, ROOF_DARK, 1);
   pushFacadeBox(solid, front, curtainAlong, 0.0, 2.2, 0.25, curtainBase - 0.08, curtainBase + 0.08, CONCRETE);
 
-  // Tall pale architectural-precast stair/entry element on the connector side.
-  // A narrow vertical glazed slit and panel joints give it the reference
-  // identity without inventing a complex curved stair volume not resolved by
-  // the available single-view evidence.
-  const towerAlong = curtainAlong - curtainWidth / 2 - 2.55;
+  // Tall pale architectural-precast stair/entry element. The public-domain
+  // Wilsdorf reference (Wikimedia Commons, Vtn5n 2009) places this tower at
+  // the opposite end of the glass bay from the prior construction and shows
+  // its face carrying stacked horizontal ribbon window bands separated by
+  // precast spandrels rather than one narrow vertical slit. The complex
+  // curved stair volume inside remains unresolved by the single-view evidence
+  // and is not invented.
+  const towerAlong = curtainAlong + curtainWidth / 2 + 2.55;
   const towerWidth = 3.25;
   const towerDepth = 0.98;
   pushFacadeBox(solid, front, towerAlong, 0.0, towerWidth, towerDepth, baseY - 0.08, baseY + 9.55, COLUMN_WHITE);
   pushFacadeBox(solid, front, towerAlong, 0.02, towerWidth + 0.2, towerDepth + 0.1, baseY + 9.45, baseY + 9.72, ROOF_DARK);
-  pushPanel(glazing, front, towerAlong, baseY + 4.9, 0.68, 7.0, towerDepth + 0.035, GLASS, 0.78);
-  for (const side of [-1, 1]) {
-    pushFacadeBox(solid, front, towerAlong + side * 0.45, towerDepth - 0.03, 0.09, 0.13, baseY + 1.3, baseY + 8.5, ROOF_DARK);
+  const ribbonRows = 5;
+  const ribbonBottom = baseY + 1.42;
+  const ribbonTop = baseY + 8.62;
+  const ribbonPitch = (ribbonTop - ribbonBottom) / ribbonRows;
+  for (let row = 0; row < ribbonRows; row += 1) {
+    const bandCenterY = ribbonBottom + ribbonPitch * (row + 0.5);
+    pushPanel(glazing, front, towerAlong, bandCenterY, towerWidth - 0.52, ribbonPitch - 0.42, towerDepth + 0.035, GLASS, 0.78);
+    pushPanel(solid, front, towerAlong, bandCenterY, towerWidth - 0.52, 0.055, towerDepth + 0.052, ROOF_DARK, 0.9);
   }
-  for (const y of [baseY + 2.0, baseY + 4.05, baseY + 6.1, baseY + 8.15]) {
-    pushPanel(solid, front, towerAlong, y, towerWidth - 0.26, 0.045, towerDepth + 0.045, CONCRETE, 0.88);
+  for (let row = 0; row <= ribbonRows; row += 1) {
+    const spandrelY = ribbonBottom + ribbonPitch * row;
+    pushPanel(solid, front, towerAlong, spandrelY, towerWidth - 0.3, 0.12, towerDepth + 0.045, CONCRETE, 0.9);
+  }
+  for (const side of [-1, 1]) {
+    pushFacadeBox(solid, front, towerAlong + side * (towerWidth / 2 - 0.14), towerDepth - 0.03, 0.12, 0.13, baseY + 1.3, baseY + 8.5, COLUMN_WHITE);
+  }
+
+  // Standing-seam metal roof plane over the central glass bay, pitched down
+  // toward the plaza exactly as the reference reads it: a broad light metal
+  // slope with visible seam lines, deep front overhang, and a dark fascia.
+  const roofCenterAlong = curtainAlong + 0.55;
+  const roofHalfWidth = 8.1;
+  const roofFrontOutward = 1.42;
+  const roofBackOutward = -2.1;
+  const roofFrontY = baseY + 10.06;
+  const roofBackY = baseY + 10.98;
+  const roofFrontLeft = facadePoint3(front, roofCenterAlong - roofHalfWidth, roofFrontOutward, roofFrontY);
+  const roofFrontRight = facadePoint3(front, roofCenterAlong + roofHalfWidth, roofFrontOutward, roofFrontY);
+  const roofBackRight = facadePoint3(front, roofCenterAlong + roofHalfWidth, roofBackOutward, roofBackY);
+  const roofBackLeft = facadePoint3(front, roofCenterAlong - roofHalfWidth, roofBackOutward, roofBackY);
+  pushQuadHex(solid, roofFrontLeft, roofFrontRight, roofBackRight, roofBackLeft, [front.nx * 0.42, 0.86, front.nz * 0.42], WILSDORF_METAL_ROOF, 0.98);
+  for (let seam = 0; seam <= 6; seam += 1) {
+    const seamAlong = roofCenterAlong - roofHalfWidth + (roofHalfWidth * 2 * seam) / 6;
+    const seamFront = facadePoint3(front, seamAlong, roofFrontOutward - 0.02, roofFrontY + 0.015);
+    const seamBack = facadePoint3(front, seamAlong, roofBackOutward + 0.04, roofBackY + 0.015);
+    pushBeamBetween(solid, seamFront, seamBack, 0.035, ROOF_DARK);
+  }
+  for (const edgeY of [roofFrontY - 0.18, roofFrontY + 0.02]) {
+    pushPanel(solid, front, roofCenterAlong, edgeY, roofHalfWidth * 2 + 0.3, 0.2, roofFrontOutward + 0.02, ROOF_DARK, 1);
+  }
+
+  // Pale architectural-precast band course wrapping the flanking brick masses
+  // at the curtain-wall transom line, a continuous horizontal light edge the
+  // reference shows tying the brick piers to the glass bay.
+  for (const side of [-1, 1]) {
+    const bandAlong = curtainAlong + side * (curtainWidth / 2 + 4.6);
+    pushPanel(solid, front, bandAlong, curtainBase + 2.62, 6.4, 0.3, 0.075, COLUMN_WHITE, 0.95);
+  }
+
+  // Regular punched-window rhythm on the flanking brick laboratory masses.
+  // The reference shows plain rectangular punched windows at a mid level
+  // between the transom band and the upper slit row, not a blank brick field.
+  // The precast tower zone on the positive side and the entrance glass bay are
+  // deliberately kept clear.
+  const punchedRowY = baseY + 4.42;
+  for (const along of [
+    curtainAlong - curtainWidth / 2 - 2.3,
+    curtainAlong - curtainWidth / 2 - 5.5,
+    curtainAlong - curtainWidth / 2 - 8.7,
+    curtainAlong + curtainWidth / 2 + 6.9,
+    curtainAlong + curtainWidth / 2 + 10.1,
+  ]) {
+    pushSashWindow(solid, glazing, front, along, punchedRowY, 1.05, 1.5, CONCRETE, GLASS);
   }
 
   // Broad dark metal roof edge/overhang. The ordinary measured hipped roof
@@ -927,7 +988,9 @@ export function buildEngineeringWayLandmarks(
         subdividedMetalCurtainWallGrid: "3-columns-by-4-rows",
         brickPiersFlankingCurtainWall: true,
         tallArchitecturalPrecastStairElement: true,
-        verticalGlazedStairSlit: true,
+        horizontalRibbonWindowBandsOnPrecastTower: 5,
+        standingSeamMetalRoofSlopeOverGlassBay: true,
+        precastBandCourseAtCurtainTransomLine: 2,
         broadDarkMetalHippedRoofOverhang: true,
         lowBrickPlanterRetainingEdges: 2,
         groundedEntryStepsAndMetalRails: true,
