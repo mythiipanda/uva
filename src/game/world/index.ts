@@ -11,7 +11,7 @@ import { buildWorldEdge } from "./edge";
 import { buildLandmarks } from "./landmarks";
 import { atmosphereFogDistances, SkyRig } from "./sky";
 import { createFrontageIndex } from "./frontage";
-import { buildTerrain } from "./terrain";
+import { buildTerrain, createCachedTerrainSampler } from "./terrain";
 import { createTerrainSampler } from "./terrain-sampler";
 import { buildVegetation } from "./vegetation";
 import { buildGroundObjects, type GroundObjectsStats } from "./ground-objects";
@@ -78,7 +78,7 @@ export function createWorldRenderer(world: WorldSnapshot, options: WorldRenderer
   group.add(sky.group);
 
   const initialQuality = options.quality ?? "high";
-  const terrainSampler = createTerrainSampler(world.terrain);
+  const terrainSampler = createCachedTerrainSampler(createTerrainSampler(world.terrain));
   const chunks = new ChunkBuilder(options.chunkSize ?? 128);
   const terrain = buildTerrain(world, chunks, materials, terrainSampler, {
     initialDistanceScale: QUALITY_PROFILES[initialQuality].terrainDistanceScale,
