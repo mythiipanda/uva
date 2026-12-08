@@ -663,14 +663,14 @@ export class SkyRig {
     this.eveningArtificialLightAmount = this.timeHours >= 12 ? goldenAmount * EVENING_ARTIFICIAL_LIGHT_GOLDEN_SCALE : 0;
 
     this.sun.intensity *= 1 + daylight * 0.07;
-    this.hemi.intensity = s.hemi * (0.9 + goldenAmount * 0.85 + s.night * 0.1);
-    this.ambient.intensity = s.ambient * (0.58 + s.night * 0.42);
-    this.hemi.color.copy(s.mid).lerp(s.sky, 0.42);
-    this.hemi.color.lerp(this.tmpColorA.setHex(0x9db9d6), daylight * 0.16);
-    this.hemi.color.lerp(this.tmpColorA.setHex(0x9fc4df), daylight * goldenAmount * 0.24);
-    this.hemi.color.lerp(this.tmpColorA.setHex(0xfff0dc), daylight * (1 - goldenAmount) * 0.08);
+    this.hemi.intensity = s.hemi * (1.08 + goldenAmount * 0.67 + s.night * 0.1);
+    this.ambient.intensity = s.ambient * (0.78 + s.night * 0.22);
+    this.hemi.color.copy(s.mid).lerp(s.sky, 0.18);
+    this.hemi.color.lerp(this.tmpColorA.setHex(0x9db9d6), daylight * 0.05);
+    this.hemi.color.lerp(this.tmpColorA.setHex(0x9fc4df), daylight * goldenAmount * 0.14);
+    this.hemi.color.lerp(this.tmpColorA.setHex(0xfff0dc), daylight * (1 - goldenAmount) * 0.2);
     this.hemi.groundColor.setHex(0x6b7253).lerp(s.fog, 0.18).lerp(s.horizonSun, goldenAmount * 0.06).multiplyScalar(0.48 + daylight * 0.52);
-    this.ambient.color.copy(s.fog).lerp(s.sky, 0.28).lerp(this.tmpColorA.setHex(0xffffff), daylight * (1 - goldenAmount) * 0.14);
+    this.ambient.color.copy(s.fog).lerp(s.sky, 0.12).lerp(this.tmpColorA.setHex(0xffffff), daylight * (1 - goldenAmount) * 0.24);
 
     // Gradient dome: zenith takes the preset sky color, the horizon eases
     // toward the fog color so the ground plane dissolves into haze.
@@ -693,7 +693,7 @@ export class SkyRig {
     ATMOSPHERE_UNIFORMS.horizonAway.value.copy(s.fog);
     ATMOSPHERE_UNIFORMS.horizonSun.value.copy(s.horizonSun);
     ATMOSPHERE_UNIFORMS.sunTint.value.copy(s.sunColor).lerp(this.tmpColorA.setHex(0xfff2dc), 0.18 + goldenAmount * 0.18);
-    ATMOSPHERE_UNIFORMS.shadeTint.value.setHex(0x9eb4c8).lerp(s.mid, 0.2).lerp(this.tmpColorA.setHex(0x8fa9c0), goldenAmount * 0.18).lerp(s.fog, s.night * 0.22);
+    ATMOSPHERE_UNIFORMS.shadeTint.value.setHex(0xa8b7c6).lerp(s.mid, 0.26).lerp(this.tmpColorA.setHex(0x8fa9c0), goldenAmount * 0.18).lerp(s.fog, s.night * 0.22);
     ATMOSPHERE_UNIFORMS.bounceTint.value.setHex(0xad8b6d).lerp(s.horizonSun, 0.16 + daylight * 0.08);
     ATMOSPHERE_UNIFORMS.goldenAmount.value = goldenAmount;
     ATMOSPHERE_UNIFORMS.warmLightAmount.value = Math.max(s.night, Math.pow(goldenAmount, 1.35) * 0.68);
