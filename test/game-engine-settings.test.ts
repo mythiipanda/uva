@@ -6,6 +6,7 @@ import { DEFAULT_GAME_SETTINGS } from "../src/types/game";
 const mocks = vi.hoisted(() => ({
   loadWorldData: vi.fn(),
   createWorldRenderer: vi.fn(),
+  createWorldRendererParallel: vi.fn(),
   createCollisionSystem: vi.fn(),
   createTeleportPlanner: vi.fn(),
   createGameplayRuntime: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock("@/lib/world-data", () => ({
 
 vi.mock("@/game/world", () => ({
   createWorldRenderer: mocks.createWorldRenderer,
+  createWorldRendererParallel: mocks.createWorldRendererParallel,
   createCollisionSystem: mocks.createCollisionSystem,
 }));
 
@@ -81,6 +83,7 @@ describe("GameEngine persisted settings lifecycle", () => {
       parseMs: 0,
       loadMs: 0,
       bytes: 0,
+      packBytes: new ArrayBuffer(0),
     });
     mocks.createCollisionSystem.mockReturnValue({ dispose: vi.fn() });
     mocks.createTeleportPlanner.mockReturnValue({});
@@ -98,7 +101,7 @@ describe("GameEngine persisted settings lifecycle", () => {
       update: vi.fn(),
       dispose: vi.fn(),
     };
-    mocks.createWorldRenderer.mockReturnValue(render);
+    mocks.createWorldRendererParallel.mockResolvedValue(render);
 
     const engine = new GameEngine({} as HTMLElement, vi.fn());
     const internals = engine as unknown as EngineInternals;
@@ -128,8 +131,8 @@ describe("GameEngine persisted settings lifecycle", () => {
     });
     await internals.loadWorld();
 
-    expect(mocks.createWorldRenderer).toHaveBeenCalledTimes(1);
-    expect(mocks.createWorldRenderer.mock.calls[0]?.[1]).toEqual(
+    expect(mocks.createWorldRendererParallel).toHaveBeenCalledTimes(1);
+    expect(mocks.createWorldRendererParallel.mock.calls[0]?.[1]).toEqual(
       expect.objectContaining({ quality: "low", season: "winter", timeOfDay: 22 }),
     );
     expect(render.setSeason).toHaveBeenCalledWith("winter");

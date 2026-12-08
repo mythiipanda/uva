@@ -145,8 +145,8 @@ export class SkyRig {
   private readonly firefliesMaterial: THREE.PointsMaterial;
   private readonly cloudSeeds: { x: number; y: number; z: number; s: number; aspect: number; speed: number }[] = [];
   private readonly disposables: { dispose(): void }[] = [];
-  private readonly boundScene: THREE.Scene | null;
-  private readonly previousFog: THREE.Fog | THREE.FogExp2 | null = null;
+  private boundScene: THREE.Scene | null;
+  private previousFog: THREE.Fog | THREE.FogExp2 | null = null;
   private readonly fogNear: number;
   private readonly fogFar: number;
   private readonly center: { x: number; z: number };
@@ -515,6 +515,19 @@ export class SkyRig {
     this.applyCelestialPositions();
     this.refreshShadows();
     return true;
+  }
+
+  /** Attach scene-level atmosphere only when the completed world is being
+   * published. Parallel construction must not expose intermediate fog or
+   * background state while the render group is still assembling off-scene. */
+  attachScene(scene: THREE.Scene): void {
+    if (this.boundScene === scene) return;
+    if (this.boundScene) throw new Error("sky rig is already bound to a scene");
+    this.boundScene = scene;
+    this.previousFog = scene.fog;
+    this.fog = new THREE.FogExp2(SKY_PRESETS.day.fog, ATMOSPHERE_UNIFORMS.fogDensity.value);
+    scene.fog = this.fog;
+    this.applyTimeOfDay();
   }
 
   update(elapsedSeconds: number): void {

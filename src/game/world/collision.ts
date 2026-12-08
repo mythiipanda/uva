@@ -13,6 +13,7 @@ import { collectMeasuredStairRuns, sampleMeasuredStairRampHeight } from "./steps
 import { collectStructuredCrossings, sampleStructuredCrossingPieceHeight } from "./structured-crossings";
 import { circulationCurbCollisionRuns, circulationSurfaceHeightOffset, circulationSurfacePatches, collectCirculationCrossSections } from "./circulation-cross-section";
 import { bicycleRackHoopOffsets, groundObjectYaw } from "./ground-object-layout";
+import type { WorldConstructionObserver } from "./construction/observer";
 
 const CELL_SIZE = 32;
 const WALL_HEIGHT = 1.05;
@@ -82,6 +83,7 @@ interface Cell {
 
 export interface CollisionOptions {
   cellSize?: number;
+  constructionObserver?: WorldConstructionObserver | undefined;
 }
 
 export interface WorldCollisionSystem extends CollisionSystem {
@@ -123,6 +125,7 @@ function boxRing(cx: number, cz: number, width: number, depth: number, yaw = 0):
 }
 
 export function createCollisionSystem(world: WorldSnapshot, options: CollisionOptions = {}): WorldCollisionSystem {
+  options.constructionObserver?.begin?.("collision.build");
   const cellSize = options.cellSize ?? CELL_SIZE;
   const axis = lawnAxis(world);
   const terrain = createTerrainSampler(world.terrain);
@@ -693,6 +696,7 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
   const overlapsVertical = (bottomA: number, topA: number, bottomB: number, topB: number): boolean =>
     bottomA < topB && topA > bottomB;
 
+  options.constructionObserver?.end?.("collision.build");
   return {
     colliderCount,
 

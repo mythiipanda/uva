@@ -86,7 +86,7 @@ export function worldLoadingCopy(state: WorldLoadingState): { label: string; det
 export function enterButtonLabel(state: WorldLoadingState): string {
   if (state.phase === "ready") return "Enter the Grounds";
   if (state.phase === "error") return "Enter the Grounds without the world";
-  return "Enter the Grounds while loading";
+  return "Enter the Grounds when ready";
 }
 
 export function entryWorldNotice(state: WorldLoadingState): string | null {
@@ -94,7 +94,7 @@ export function entryWorldNotice(state: WorldLoadingState): string | null {
   if (state.phase === "error") {
     return "World loading failed. Entry is degraded and navigation may be unavailable.";
   }
-  return "The world is still loading. Entry is allowed, but navigation may not be ready yet.";
+  return "The world is still loading. Entry unlocks when the complete world and collision are ready.";
 }
 
 export function hudWorldNotice(state: WorldLoadingState): string | null {
