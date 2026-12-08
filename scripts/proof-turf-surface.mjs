@@ -9,7 +9,7 @@ import { createGroundDetailLookup } from "../src/game/world/ground-detail.ts";
 import { buildGroundCover, TURF_CLUMP_TRIANGLE_COUNT } from "../src/game/world/groundCover.ts";
 
 const PROOF_LOCK_DIR = "/tmp/uva-browser-proof.lock";
-const PROOF_LOCK_OWNER = "walking-surface-finish-v2";
+const PROOF_LOCK_OWNER = "groundcover-realism-v1";
 function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
@@ -37,9 +37,9 @@ function releaseBrowserProofLock() {
 acquireBrowserProofLock();
 process.once("exit", releaseBrowserProofLock);
 
-const [url, outDir, label = "after"] = process.argv.slice(2);
+const [url, outDir, label = "after", baselineProofPath = null] = process.argv.slice(2);
 if (!url || !outDir) {
-  console.error("usage: tsx scripts/proof-turf-surface.mjs <url> <out-dir> [label]");
+  console.error("usage: tsx scripts/proof-turf-surface.mjs <url> <out-dir> [label] [baseline-proof-json]");
   process.exit(2);
 }
 
@@ -76,48 +76,49 @@ function viewDefinition(id, note, playerT, playerL, targetT, targetL, pitch, sta
 
 const views = [
   viewDefinition(
-    "close-turf-walking",
-    "walking-scale close Lawn turf: foreground should read as continuous mown grass with fine grain rather than angular paper polygons",
+    "central-lawn-eye-level",
+    "Central Lawn eye-level/mid-distance view: fine near fiber should settle into coherent maintained sward and subdued mowing lanes rather than flat plastic or painted stripes",
+    150,
+    -2,
+    225,
+    4,
+    -0.075,
+    true,
+  ),
+  viewDefinition(
+    "close-turf-glancing",
+    "close Lawn turf at a glancing walking angle: foreground should read as dense fine grass fiber with non-periodic clump breakup rather than sparse rice-like dashes",
     150,
     -4,
-    158,
-    3,
-    -0.42,
+    157,
+    2,
+    -0.24,
     true,
   ),
   viewDefinition(
-    "glancing-slope-turf",
-    "glancing sloped grass: the surface should remain continuous mown turf at a shallow angle rather than a pale angular polygon quilt",
+    "colonnade-edge-context",
+    "east colonnade edge/context: turf detail must remain coherent beside the path and colonnade without worn edges or texture overpowering the architecture",
     252,
     43,
-    264,
-    43,
-    -0.12,
+    285,
+    18,
+    -0.085,
     true,
-  ),
-  viewDefinition(
-    "lawn-axis-context",
-    "mid-range Lawn axis/context: turf texture should remain coherent without crowding the panel or path rhythm",
-    115,
-    -16,
-    190,
-    12,
-    -0.06,
-    true,
-  ),
-  viewDefinition(
-    "distant-control",
-    "distant Lawn control: close clump detail should settle into clean turf rather than high-frequency noise",
-    70,
-    0,
-    310,
-    0,
-    0.02,
-    false,
   ),
   {
-    id: "residential-green-close",
-    note: "Brandon residential green foreground: close ordinary grass should read as fine turf fiber rather than contour noise or faceted pale patches",
+    id: "new-cabell-slope-control",
+    note: "New Cabell slope control from the collision-free southwest slope: distant/sloped turf should integrate into terrain color without close-carrier noise, shimmering, or a hard coverage boundary",
+    axis: null,
+    x: -196.52562195286495,
+    z: 389.14090492468534,
+    targetX: -165,
+    targetZ: 380,
+    pitch: -0.04,
+    stabilityPair: true,
+  },
+  {
+    id: "ordinary-grass-control",
+    note: "Brandon ordinary grass control: less-maintained turf may show slightly stronger clump/moisture variation but must remain fine fiber rather than contour noise or yellow patchwork",
     axis: null,
     x: -78,
     z: 570,
@@ -132,9 +133,9 @@ const views = [
 // excludes leaf litter and the rest of the scene: turf uses one static and one
 // dynamic instanced draw call, each with the shared two-triangle carrier.
 const costProbeCover = buildGroundCover(world, terrain, { groundDetail: detail });
-costProbeCover.updateView(views[0].x, views[0].z);
+costProbeCover.updateView(views[1].x, views[1].z);
 const isolatedTurfCost = {
-  measuredAtView: views[0].id,
+  measuredAtView: views[1].id,
   staticEntries: costProbeCover.stats.staticEntries,
   nearEntries: costProbeCover.stats.nearEntries,
   carrierTrianglesEach: TURF_CLUMP_TRIANGLE_COUNT,
@@ -150,14 +151,11 @@ costProbeCover.dispose();
 // close-range noise that does not settle with distance. These are pixel-mechanism
 // gates only; they do not replace full-size human/parent inspection.
 const turfVisualAcceptance = {
-  "close-turf-walking": { minGreenShare: 0.75, minLocalContrastMean: 0.018, minGradientMean: 0.0030 },
-  "glancing-slope-turf": { minLocalContrastMean: 0.014, minGradientMean: 0.0021, maxStabilityMeanDifference: 0.012 },
-  "lawn-axis-context": { minGreenShare: 0.7, minLocalContrastMean: 0.011, minGradientMean: 0.0017 },
-  // The fixed distant-control composition still has walking-scale turf in the
-  // lower half, so its ceiling rejects contour-like noise while permitting
-  // fine near-field grain; the upper distant field is inspected full-size.
-  "distant-control": { minGreenShare: 0.7, minLocalContrastMean: 0.0095, maxGradientMean: 0.008 },
-  "residential-green-close": { minGreenShare: 0.58, minLocalContrastMean: 0.016, minGradientMean: 0.0024, maxStabilityMeanDifference: 0.012 },
+  "central-lawn-eye-level": { minGreenShare: 0.58, minLocalContrastMean: 0.010, minGradientMean: 0.0015, maxStabilityMeanDifference: 0.012 },
+  "close-turf-glancing": { minGreenShare: 0.75, minLocalContrastMean: 0.018, minGradientMean: 0.0030, maxStabilityMeanDifference: 0.012 },
+  "colonnade-edge-context": { minGreenShare: 0.42, minLocalContrastMean: 0.010, minGradientMean: 0.0015, maxStabilityMeanDifference: 0.012 },
+  "new-cabell-slope-control": { minLocalContrastMean: 0.007, maxGradientMean: 0.008, maxStabilityMeanDifference: 0.012 },
+  "ordinary-grass-control": { minGreenShare: 0.58, minLocalContrastMean: 0.016, minGradientMean: 0.0024, maxStabilityMeanDifference: 0.012 },
 };
 
 function evaluateTurfVisualAcceptance(result) {
@@ -175,9 +173,84 @@ function evaluateTurfVisualAcceptance(result) {
   return failures;
 }
 
+const TURF_DETAIL_COMPARISON_VIEWS = new Set([
+  "central-lawn-eye-level",
+  "close-turf-glancing",
+  "colonnade-edge-context",
+  "ordinary-grass-control",
+]);
+
+function compareAgainstBaseline(afterViews, beforeProof) {
+  if (!beforeProof) return { comparisons: [], failures: [] };
+  const beforeById = new Map((beforeProof.views ?? []).map((view) => [view.id, view]));
+  const comparisons = [];
+  const failures = [];
+  const round = (value, digits = 5) => Number(value.toFixed(digits));
+  const beforeIsolatedCost = beforeProof.isolatedTurfCost;
+  if (!beforeIsolatedCost) {
+    failures.push("baseline isolated turf cost missing");
+  } else {
+    for (const key of ["staticEntries", "nearEntries", "staticTriangles", "nearTriangles", "totalTurfTriangles", "turfInstancedDrawCalls"]) {
+      if (beforeIsolatedCost[key] !== isolatedTurfCost[key]) failures.push(`isolated turf cost ${key} delta ${(isolatedTurfCost[key] ?? 0) - (beforeIsolatedCost[key] ?? 0)} !== 0`);
+    }
+  }
+  for (const after of afterViews) {
+    const before = beforeById.get(after.id);
+    if (!before) {
+      failures.push(`${after.id}: baseline view missing`);
+      continue;
+    }
+    const a = after.pixels;
+    const b = before.pixels;
+    const rgbDelta = a.greenMeanRgb.map((value, index) => value - (b.greenMeanRgb?.[index] ?? value));
+    const maxAbsRgbDelta = Math.max(...rgbDelta.map((value) => Math.abs(value)));
+    const comparison = {
+      id: after.id,
+      residualDelta: round(a.lowerHalfHighFrequencyResidualMean - b.lowerHalfHighFrequencyResidualMean),
+      residualRatio: round(a.lowerHalfHighFrequencyResidualMean / Math.max(b.lowerHalfHighFrequencyResidualMean, 0.00001), 4),
+      gradientDelta: round(a.lowerHalfGradientMean - b.lowerHalfGradientMean),
+      localContrastDelta: round(a.lowerHalfLocalContrastMean - b.lowerHalfLocalContrastMean),
+      broadContrastDelta32: round(a.lowerHalfBroadContrastMean32 - b.lowerHalfBroadContrastMean32),
+      broadContrastRatio32: round(a.lowerHalfBroadContrastMean32 / Math.max(b.lowerHalfBroadContrastMean32, 0.00001), 4),
+      greenMeanRgbDelta: rgbDelta.map((value) => round(value)),
+      maxAbsGreenMeanRgbDelta: round(maxAbsRgbDelta),
+      drawCallDelta: (after.renderer?.calls ?? 0) - (before.renderer?.calls ?? 0),
+      triangleDelta: (after.renderer?.triangles ?? 0) - (before.renderer?.triangles ?? 0),
+      // Ambient actors can move one two-triangle impostor across a shadow or
+      // view boundary between independent production captures. The lane cost
+      // gate remains exact through isolatedTurfCost and draw calls; whole-scene
+      // triangle comparison is bounded only after seven repeated observations
+      // per view document that the count is stable within each capture.
+      sceneTriangleNoiseTolerance: 4,
+      beforeTriangleObservations: before.renderer?.triangleObservations ?? null,
+      afterTriangleObservations: after.renderer?.triangleObservations ?? null,
+      meanFrameMsDelta: round((after.frameCost?.meanFrameMs ?? 0) - (before.frameCost?.meanFrameMs ?? 0), 4),
+      meanWebglRenderMsDelta: round((after.frameCost?.meanWebglRenderMs ?? 0) - (before.frameCost?.meanWebglRenderMs ?? 0), 4),
+    };
+    comparisons.push(comparison);
+    if (TURF_DETAIL_COMPARISON_VIEWS.has(after.id)) {
+      const requiredResidual = Math.max(b.lowerHalfHighFrequencyResidualMean * 1.06, b.lowerHalfHighFrequencyResidualMean + 0.0002);
+      if (a.lowerHalfHighFrequencyResidualMean < requiredResidual) {
+        failures.push(`${after.id}: high-frequency residual did not increase (${a.lowerHalfHighFrequencyResidualMean} < ${requiredResidual.toFixed(5)})`);
+      }
+    }
+    if (maxAbsRgbDelta > 0.028) failures.push(`${after.id}: mean green RGB shift ${maxAbsRgbDelta.toFixed(5)} > 0.028`);
+    if (comparison.broadContrastDelta32 > 0.022 || comparison.broadContrastRatio32 > 1.38) {
+      failures.push(`${after.id}: broad patch contrast increased too much (${comparison.broadContrastDelta32}, ratio ${comparison.broadContrastRatio32})`);
+    }
+    if (comparison.drawCallDelta !== 0) failures.push(`${after.id}: scene draw-call delta ${comparison.drawCallDelta} !== 0`);
+    if (Math.abs(comparison.triangleDelta) > comparison.sceneTriangleNoiseTolerance) failures.push(`${after.id}: scene triangle delta ${comparison.triangleDelta} exceeds bounded repeated-capture noise ±${comparison.sceneTriangleNoiseTolerance}`);
+    if ((after.frameCost?.sampleCount ?? 0) < 8) failures.push(`${after.id}: frame-cost sampleCount ${after.frameCost?.sampleCount ?? 0} < 8`);
+    if (comparison.meanFrameMsDelta > 2.0 || comparison.meanWebglRenderMsDelta > 1.5) {
+      failures.push(`${after.id}: frame cost bound exceeded (frame +${comparison.meanFrameMsDelta}ms, webgl +${comparison.meanWebglRenderMsDelta}ms)`);
+    }
+  }
+  return { comparisons, failures };
+}
+
 async function analyzeScreenshotPixels(analysisPage, screenshot) {
   const base64 = screenshot.toString("base64");
-  return page.evaluate(async (pngBase64) => {
+  return analysisPage.evaluate(async (pngBase64) => {
     const image = new globalThis.Image();
     image.src = `data:image/png;base64,${pngBase64}`;
     await image.decode();
@@ -197,6 +270,9 @@ async function analyzeScreenshotPixels(analysisPage, screenshot) {
     let paleGreenSamples = 0;
     let lowLuminanceGreenSamples = 0;
     let luminanceSum = 0;
+    let redSum = 0;
+    let greenSum = 0;
+    let blueSum = 0;
     let greenChrominanceSum = 0;
     const luminance = new Float32Array(width * height);
     for (let y = 0; y < height; y += 1) {
@@ -213,6 +289,9 @@ async function analyzeScreenshotPixels(analysisPage, screenshot) {
         greenSamples += 1;
         const lum = luminance[y * width + x] ?? 0;
         luminanceSum += lum;
+        redSum += r;
+        greenSum += g;
+        blueSum += b;
         greenChrominanceSum += g - (r + b) * 0.5;
         if (lum < 0.16) darkGreenSamples += 1;
         if (lum < 0.1) lowLuminanceGreenSamples += 1;
@@ -243,8 +322,44 @@ async function analyzeScreenshotPixels(analysisPage, screenshot) {
       };
     };
     const blocks8 = measureBlocks(8);
-    const blocks32 = measureBlocks(32);
+    // Broad sward/patch measurement must not count millimetre-scale fiber as a
+    // blotch merely because perspective compresses several blades into one
+    // 32 px block. Average 4 px subcells before taking the 32 px min/max so
+    // fine grain is low-passed while metre-scale moisture/wear variation remains.
+    const measureLowpassBlocks32 = () => {
+      const blockSize = 32;
+      const subcell = 4;
+      const values = [];
+      for (let blockY = lowerY0; blockY + blockSize <= height; blockY += blockSize) {
+        for (let blockX = 0; blockX + blockSize <= width; blockX += blockSize) {
+          let minimum = 1;
+          let maximum = 0;
+          for (let cellY = 0; cellY < blockSize; cellY += subcell) {
+            for (let cellX = 0; cellX < blockSize; cellX += subcell) {
+              let cellSum = 0;
+              for (let y = 0; y < subcell; y += 1) {
+                for (let x = 0; x < subcell; x += 1) {
+                  cellSum += luminance[(blockY + cellY + y) * width + blockX + cellX + x] ?? 0;
+                }
+              }
+              const value = cellSum / (subcell * subcell);
+              minimum = Math.min(minimum, value);
+              maximum = Math.max(maximum, value);
+            }
+          }
+          values.push(maximum - minimum);
+        }
+      }
+      values.sort((a, b) => a - b);
+      const percentile = (fraction) => values.length === 0 ? 0 : values[Math.min(values.length - 1, Math.floor((values.length - 1) * fraction))] ?? 0;
+      return {
+        mean: values.length === 0 ? 0 : values.reduce((sum, value) => sum + value, 0) / values.length,
+        p90: percentile(0.9),
+      };
+    };
+    const blocks32 = measureLowpassBlocks32();
     let gradientSum = 0;
+    let residualSum = 0;
     let gradientSamples = 0;
     const gradients = [];
     for (let y = lowerY0 + 1; y < height - 1; y += 1) {
@@ -253,8 +368,11 @@ async function analyzeScreenshotPixels(analysisPage, screenshot) {
         const gx = ((luminance[center + 1] ?? 0) - (luminance[center - 1] ?? 0)) * 0.5;
         const gy = ((luminance[center + width] ?? 0) - (luminance[center - width] ?? 0)) * 0.5;
         const magnitude = Math.hypot(gx, gy);
+        const centerLuminance = luminance[center] ?? 0;
+        const neighborMean = ((luminance[center - 1] ?? 0) + (luminance[center + 1] ?? 0) + (luminance[center - width] ?? 0) + (luminance[center + width] ?? 0)) * 0.25;
         gradients.push(magnitude);
         gradientSum += magnitude;
+        residualSum += Math.abs(centerLuminance - neighborMean);
         gradientSamples += 1;
       }
     }
@@ -266,6 +384,7 @@ async function analyzeScreenshotPixels(analysisPage, screenshot) {
       height,
       lowerHalfGreenShare: round(samples === 0 ? 0 : greenSamples / samples),
       greenMeanLuminance: round(greenSamples === 0 ? 0 : luminanceSum / greenSamples),
+      greenMeanRgb: greenSamples === 0 ? [0, 0, 0] : [round(redSum / greenSamples), round(greenSum / greenSamples), round(blueSum / greenSamples)],
       greenMeanChrominance: round(greenSamples === 0 ? 0 : greenChrominanceSum / greenSamples),
       darkGreenShare: round(greenSamples === 0 ? 0 : darkGreenSamples / greenSamples),
       veryDarkGreenShare: round(greenSamples === 0 ? 0 : lowLuminanceGreenSamples / greenSamples),
@@ -275,6 +394,7 @@ async function analyzeScreenshotPixels(analysisPage, screenshot) {
       lowerHalfBroadContrastMean32: round(blocks32.mean),
       lowerHalfBroadContrastP9032: round(blocks32.p90),
       lowerHalfGradientMean: round(gradientSamples === 0 ? 0 : gradientSum / gradientSamples),
+      lowerHalfHighFrequencyResidualMean: round(gradientSamples === 0 ? 0 : residualSum / gradientSamples),
       lowerHalfGradientP95: round(gradientP95),
     };
   }, base64);
@@ -297,23 +417,32 @@ async function compareScreenshots(page, before, after) {
     const a = await decode(a64);
     const b = await decode(b64);
     if (a.width !== b.width || a.height !== b.height) return { comparable: false, reason: "dimension-mismatch" };
+    // This gate detects temporal shimmer in the turf carrier, so compare the
+    // walking-scale ground band rather than the whole frame. The upper frame
+    // legitimately contains wind-animated foliage/sky and the bottom band can
+    // contain transient entrance/notification UI; neither is turf instability.
+    const y0 = Math.floor(a.height * 0.48);
+    const y1 = Math.floor(a.height * 0.86);
     let sum = 0;
     let max = 0;
     let changed = 0;
-    const count = a.width * a.height;
-    for (let pixel = 0; pixel < count; pixel += 1) {
-      const offset = pixel * 4;
-      const diff = Math.max(
-        Math.abs((a.data[offset] ?? 0) - (b.data[offset] ?? 0)),
-        Math.abs((a.data[offset + 1] ?? 0) - (b.data[offset + 1] ?? 0)),
-        Math.abs((a.data[offset + 2] ?? 0) - (b.data[offset + 2] ?? 0)),
-      );
-      sum += diff;
-      max = Math.max(max, diff);
-      if (diff > 2) changed += 1;
+    const count = a.width * (y1 - y0);
+    for (let y = y0; y < y1; y += 1) {
+      for (let x = 0; x < a.width; x += 1) {
+        const offset = (y * a.width + x) * 4;
+        const diff = Math.max(
+          Math.abs((a.data[offset] ?? 0) - (b.data[offset] ?? 0)),
+          Math.abs((a.data[offset + 1] ?? 0) - (b.data[offset + 1] ?? 0)),
+          Math.abs((a.data[offset + 2] ?? 0) - (b.data[offset + 2] ?? 0)),
+        );
+        sum += diff;
+        max = Math.max(max, diff);
+        if (diff > 2) changed += 1;
+      }
     }
     return {
       comparable: true,
+      region: "walking-scale-ground-band-y0.48-y0.86",
       meanAbsChannelDifference: Number((sum / count / 255).toFixed(6)),
       maxChannelDifference: max,
       changedPixelShare: Number((changed / count).toFixed(6)),
@@ -431,6 +560,53 @@ async function setPitch(targetPitch) {
   currentPitch = targetPitch;
 }
 
+async function measureFrameCost() {
+  await page.evaluate(() => {
+    window.__UVA_PERF__?.configurePerfAttribution?.({ enabled: true, capacity: 180, userTiming: false });
+    window.__UVA_PERF__?.resetPerfAttribution?.();
+  });
+  await page.waitForTimeout(1800);
+  return page.evaluate(() => {
+    const samples = window.__UVA_PERF__?.drainPerfAttributionSamples?.() ?? [];
+    window.__UVA_PERF__?.setPerfAttributionEnabled?.(false);
+    const durations = samples.map((sample) => sample.durationMs).filter((value) => Number.isFinite(value)).sort((a, b) => a - b);
+    const renderDurations = samples.map((sample) => sample.phases?.["webgl-render"]).filter((value) => Number.isFinite(value)).sort((a, b) => a - b);
+    const mean = (values) => values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length;
+    const percentile = (values, fraction) => values.length === 0 ? null : values[Math.min(values.length - 1, Math.floor((values.length - 1) * fraction))];
+    const round = (value) => value === null ? null : Number(value.toFixed(4));
+    return {
+      sampleCount: samples.length,
+      meanFrameMs: round(mean(durations)),
+      p90FrameMs: round(percentile(durations, 0.9)),
+      meanWebglRenderMs: round(mean(renderDurations)),
+      p90WebglRenderMs: round(percentile(renderDurations, 0.9)),
+    };
+  });
+}
+
+async function sampleRendererInfo() {
+  const observations = [];
+  for (let index = 0; index < 7; index += 1) {
+    observations.push(await page.evaluate(() => window.__UVA_PERF__?.getRendererInfo() ?? null));
+    if (index < 6) await page.waitForTimeout(80);
+  }
+  const valid = observations.filter((value) => value !== null);
+  const medianNumber = (key) => {
+    const values = valid.map((value) => value[key]).filter((value) => Number.isFinite(value)).sort((a, b) => a - b);
+    return values.length === 0 ? 0 : values[Math.floor(values.length / 2)];
+  };
+  return {
+    calls: medianNumber("calls"),
+    triangles: medianNumber("triangles"),
+    geometries: medianNumber("geometries"),
+    textures: medianNumber("textures"),
+    programs: medianNumber("programs"),
+    sampleCount: valid.length,
+    callObservations: valid.map((value) => value.calls),
+    triangleObservations: valid.map((value) => value.triangles),
+  };
+}
+
 const results = [];
 for (const [index, view] of views.entries()) {
   const groundY = terrain.sampleHeight(view.x, view.z);
@@ -458,9 +634,14 @@ for (const [index, view] of views.entries()) {
   }
   const state = await page.evaluate(() => ({
     player: window.__UVA_PERF__?.getPlayer() ?? null,
-    renderer: window.__UVA_PERF__?.getRendererInfo() ?? null,
     quality: window.__UVA_PERF__?.getQualityStatus?.() ?? null,
   }));
+  // Renderer info is a per-frame count in a living scene with ambient actors.
+  // Use the median of seven adjacent frames for exact before/after cost
+  // comparison while retaining the raw observations for audit; isolated turf
+  // cost above remains the deterministic geometry/draw-call gate.
+  const renderer = await sampleRendererInfo();
+  const frameCost = await measureFrameCost();
   const placement = detail.samplePlacement(view.x, view.z);
   const circleHits = collision.resolveCircle(view.x, view.z, 0.62, groundY).map((hit) => hit.id);
   const capsuleHits = collision.resolveCapsule(view.x, view.z, 0.62, groundY + 0.03, groundY + 1.95).map((hit) => hit.id);
@@ -482,28 +663,35 @@ for (const [index, view] of views.entries()) {
     collisionCapsuleHits: capsuleHits,
     collisionViolation: circleHits.length > 0 || capsuleHits.length > 0,
     player: state.player,
-    renderer: state.renderer,
+    renderer,
     quality: state.quality,
+    frameCost,
     pixels,
     stability,
   });
   results[results.length - 1].visualFailures = evaluateTurfVisualAcceptance(results[results.length - 1]);
 }
 
+const baselineProof = baselineProofPath ? JSON.parse(await readFile(baselineProofPath, "utf8")) : null;
+const baselineComparison = compareAgainstBaseline(results, baselineProof);
+
 const summary = {
-  schemaVersion: 2,
+  schemaVersion: 3,
   label,
   generatedAt: new Date().toISOString(),
   url,
-  ok: consoleErrors.length === 0 && pageErrors.length === 0 && results.every((result) => !result.collisionViolation && result.visualFailures.length === 0),
+  ok: consoleErrors.length === 0 && pageErrors.length === 0 && baselineComparison.failures.length === 0 && results.every((result) => !result.collisionViolation && result.visualFailures.length === 0),
   totals: {
     views: results.length,
     collisionViolations: results.filter((result) => result.collisionViolation).length,
     visualFailures: results.reduce((sum, result) => sum + result.visualFailures.length, 0),
+    baselineFailures: baselineComparison.failures.length,
     consoleErrors: consoleErrors.length,
     pageErrors: pageErrors.length,
   },
   visualAcceptance: turfVisualAcceptance,
+  baselineProofPath,
+  baselineComparison,
   webglBackend,
   isolatedTurfCost,
   views: results,
@@ -512,5 +700,5 @@ const summary = {
 };
 await writeFile(path.join(outDir, `${label}-turf-surface-proof.json`), `${JSON.stringify(summary, null, 2)}\n`);
 await browser.close();
-process.stdout.write(`${JSON.stringify({ ok: summary.ok, totals: summary.totals, outDir }, null, 2)}\n`);
+process.stdout.write(`${JSON.stringify({ ok: summary.ok, totals: summary.totals, baselineFailures: baselineComparison.failures, outDir }, null, 2)}\n`);
 if (!summary.ok) process.exitCode = 1;

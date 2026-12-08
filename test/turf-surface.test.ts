@@ -135,10 +135,16 @@ describe("walking-scale turf surface finish", () => {
 
   it("serializes browser proof ownership inside the proof command path", () => {
     const proof = readFileSync("scripts/proof-turf-surface.mjs", "utf8");
-    expect(proof).toContain('PROOF_LOCK_OWNER = "walking-surface-finish-v2"');
+    expect(proof).toContain('PROOF_LOCK_OWNER = "groundcover-realism-v1"');
     expect(proof.indexOf("acquireBrowserProofLock();")).toBeGreaterThanOrEqual(0);
     expect(proof.indexOf("acquireBrowserProofLock();")).toBeLessThan(proof.indexOf("chromium.launch"));
     expect(proof).toContain('writeFileSync(path.join(PROOF_LOCK_DIR, "owner"), PROOF_LOCK_OWNER)');
+    for (const viewId of ["central-lawn-eye-level", "close-turf-glancing", "colonnade-edge-context", "new-cabell-slope-control", "ordinary-grass-control"]) {
+      expect(proof).toContain(viewId);
+    }
+    expect(proof).toContain("lowerHalfHighFrequencyResidualMean");
+    expect(proof).toContain("totalTurfTriangles");
+    expect(proof).toContain("meanWebglRenderMsDelta");
   });
 
   it("uses finite jittered rotated blade cells rather than noise-warped contour, lattice, or corduroy grain", () => {
@@ -146,10 +152,14 @@ describe("walking-scale turf surface finish", () => {
     expect(source).toContain("uvaTurfFiberCell = floor");
     expect(source).toContain("uvaTurfCellJitter");
     expect(source).toContain("uvaTurfLayer < 3");
+    expect(source).toContain("48.0 - float(uvaTurfLayer) * 10.5");
+    expect(source).toContain("uvaTurfSunward");
     expect(source).toContain("uvaTurfBladeTaper");
-    expect(source).toContain("smoothstep(0.004, 0.018, uvaTurfPixelPitch)");
-    expect(source).toContain("smoothstep(4.2, 11.0, uvaTurfDistance)");
-    expect(source).toContain("turf-distance-fade-v14");
+    expect(source).toContain("smoothstep(0.004 * uvaTurfLayerScale, 0.018 * uvaTurfLayerScale, uvaTurfPixelPitch)");
+    expect(source).toContain("smoothstep(3.2, 8.5, uvaTurfDistance)");
+    expect(source).toContain("uvaTurfDensityNoise");
+    expect(source).toContain("uvaTurfDryBroad");
+    expect(source).toContain("turf-distance-fade-v21");
     expect(source).not.toContain("uvaTurfFiberPhaseA");
     expect(source).not.toContain("uvaTurfFiberNoise = uvaValueNoise");
     const terrainMaterial = readFileSync("src/game/render/materials.ts", "utf8");
