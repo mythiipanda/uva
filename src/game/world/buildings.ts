@@ -26,6 +26,22 @@ import {
   type RoofGenerationMethod,
 } from "./roof-skeleton";
 
+/**
+ * Same-footprint duplicate shells confirmed by the measured Engineering Way
+ * polygon scan. In each pair the first OSM object is the canonical measured
+ * building outline and the suppressed object is a second extrusion over the
+ * same plan area: Olsson w44528325 / duplicate w341569770 and Jesser
+ * w44528393 / duplicate w341688937. Rendering both shells mixes incompatible
+ * roof/facade systems and produces coplanar wall artifacts. Collision still
+ * consumes the authoritative world snapshot unchanged; this is only the
+ * narrow renderer-side duplicate-shell consumption permitted for these two
+ * measured overlaps.
+ */
+export const SUPPRESSED_SAME_FOOTPRINT_DUPLICATE_BUILDING_IDS = new Set([
+  "w341569770",
+  "w341688937",
+]);
+
 export function pitchedRoofEaveOverhang(building: WorldBuilding, halfWidth: number, minimumEdgeLength = Infinity): number {
   if ((building.roof !== "hipped" && building.roof !== "gabled") || halfWidth < 2.1) return 0;
   const facade = resolveFacade(building);
@@ -52,6 +68,7 @@ export function pushBuilding(
   onRoofOutcome?: (outcome: BuildingRoofOutcome) => void,
 ): void {
   if (building.footprint.length < 3) return;
+  if (SUPPRESSED_SAME_FOOTPRINT_DUPLICATE_BUILDING_IDS.has(building.id)) return;
   const ring = ensureCCW(building.footprint);
   const centroid = polygonCentroid(ring);
   const solid = chunks.sinkFor(centroid[0], centroid[1], "solid");

@@ -1,9 +1,9 @@
 import type * as THREE from "three";
 import type { WorldBuilding, WorldSnapshot } from "@/types/world";
-import { BRICK_DARK, CONCRETE, GLASS, ROOF_SLATE, TRIM_WHITE } from "../../materials/palette";
+import { BRICK, BRICK_DARK, COLUMN_WHITE, CONCRETE, GLASS, GRASS_DARK, PATH, ROOF_DARK, ROOF_SLATE, TRIM_WHITE } from "../../materials/palette";
 import type { WorldMaterials } from "../../render/materials";
-import { createSink } from "../../render/merge";
-import { pushOrientedBox } from "./classical";
+import { colorRGB, createSink, pushQuadHex, pushTri } from "../../render/merge";
+import { pushBeamBetween, pushClassicalColumn, pushOrientedBox } from "./classical";
 import { measureTerrainPad, type TerrainSampler } from "../terrain-sampler";
 import {
   facadeEdges,
@@ -16,7 +16,6 @@ import {
   pushFacadeBox,
   pushOrientedSteps,
   pushPanel,
-  pushPortico,
   type FacadeEdge,
 } from "./fabric";
 
@@ -56,6 +55,283 @@ function baseYFor(building: WorldBuilding, terrain?: TerrainSampler): number {
 }
 
 type Sink = ReturnType<typeof createSink>;
+type Point3 = readonly [number, number, number];
+
+function facadePoint3(edge: FacadeEdge, along: number, outward: number, y: number): Point3 {
+  const [x, z] = facadePoint(edge, along, outward);
+  return [x, y, z];
+}
+
+function normalFor(a: Point3, b: Point3, c: Point3): Point3 {
+  const ux = b[0] - a[0];
+  const uy = b[1] - a[1];
+  const uz = b[2] - a[2];
+  const vx = c[0] - a[0];
+  const vy = c[1] - a[1];
+  const vz = c[2] - a[2];
+  const nx = uy * vz - uz * vy;
+  const ny = uz * vx - ux * vz;
+  const nz = ux * vy - uy * vx;
+  const length = Math.hypot(nx, ny, nz) || 1;
+  return [nx / length, ny / length, nz / length];
+}
+
+function pushTriFacing(
+  sink: Sink,
+  a: Point3,
+  b: Point3,
+  c: Point3,
+  nx: number,
+  ny: number,
+  nz: number,
+  hex: number,
+  tint = 1,
+): void {
+  const normal = normalFor(a, b, c);
+  const flip = normal[0] * nx + normal[1] * ny + normal[2] * nz < 0;
+  const [r, g, bl] = colorRGB(hex);
+  if (flip) pushTri(sink, a[0], a[1], a[2], c[0], c[1], c[2], b[0], b[1], b[2], nx, ny, nz, r * tint, g * tint, bl * tint);
+  else pushTri(sink, a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], nx, ny, nz, r * tint, g * tint, bl * tint);
+}
+
+/** Closed triangular gable prism oriented to a facade. The triangular end is
+ * at the outer portico edge and the ridge runs back to the wall, so the
+ * pediment reads as a roof volume rather than a floating triangular decal. */
+function pushFacadeGablePrism(
+  sink: Sink,
+  edge: FacadeEdge,
+  along: number,
+  width: number,
+  depth: number,
+  y0: number,
+  apexY: number,
+  faceHex: number,
+  roofHex: number,
+): void {
+  const half = width / 2;
+  for (const [outward, sign] of [[depth, 1], [0.02, -1]] as const) {
+    const left = facadePoint3(edge, along - half, outward, y0);
+    const right = facadePoint3(edge, along + half, outward, y0);
+    const apex = facadePoint3(edge, along, outward, apexY);
+    pushTriFacing(sink, left, right, apex, edge.nx * sign, 0, edge.nz * sign, faceHex, 0.98);
+  }
+  for (const side of [-1, 1]) {
+    const frontEave = facadePoint3(edge, along + side * half, depth, y0);
+    const backEave = facadePoint3(edge, along + side * half, 0.02, y0);
+    const backApex = facadePoint3(edge, along, 0.02, apexY);
+    const frontApex = facadePoint3(edge, along, depth, apexY);
+    const normal = normalFor(frontEave, backEave, backApex);
+    const upward: Point3 = normal[1] >= 0 ? normal : [-normal[0], -normal[1], -normal[2]];
+    pushQuadHex(sink, frontEave, backEave, backApex, frontApex, upward, roofHex, 0.96);
+  }
+}
+
+/** Solid stair run beginning outside a landing. Every tread extends below the
+ * sampled grade, so slope variation buries the bottom rather than exposing a
+ * floating slab edge. */
+function pushGroundedStairRun(
+  sink: Sink,
+  edge: FacadeEdge,
+  along: number,
+  startOutward: number,
+  width: number,
+  depth: number,
+  stepCount: number,
+  gradeY: number,
+  topY: number,
+  hex: number,
+  terrain?: TerrainSampler,
+): void {
+  const stepDepth = depth / stepCount;
+  const rise = (topY - gradeY) / stepCount;
+  for (let step = 0; step < stepCount; step += 1) {
+    const outward = startOutward + stepDepth * step;
+    const top = topY - rise * step;
+    let bottom = gradeY - 0.35;
+    if (terrain) {
+      for (const side of [-1, 1]) {
+        for (const end of [0.04, 0.96]) {
+          const [x, z] = facadePoint(edge, along + side * (width + step * 0.16) * 0.44, outward + stepDepth * end);
+          bottom = Math.min(bottom, terrain.sampleHeight(x, z) - 0.16);
+        }
+      }
+    }
+    pushFacadeBox(sink, edge, along, outward, width + step * 0.16, stepDepth + 0.045, bottom, top, hex);
+  }
+}
+
+function pushStairHandrails(
+  sink: Sink,
+  edge: FacadeEdge,
+  along: number,
+  width: number,
+  startOutward: number,
+  depth: number,
+  gradeY: number,
+  topY: number,
+): void {
+  for (const side of [-1, 1]) {
+    const railAlong = along + side * (width / 2 + 0.12);
+    const bottom = facadePoint3(edge, railAlong, startOutward + depth - 0.12, gradeY + 0.88);
+    const top = facadePoint3(edge, railAlong, startOutward + 0.12, topY + 0.88);
+    pushBeamBetween(sink, bottom, top, 0.045, ROOF_DARK);
+    for (const [outward, y] of [
+      [startOutward + depth - 0.12, gradeY],
+      [startOutward + depth * 0.52, gradeY + (topY - gradeY) * 0.48],
+      [startOutward + 0.12, topY],
+    ] as const) {
+      const postBase = facadePoint3(edge, railAlong, outward, y);
+      const postTop = facadePoint3(edge, railAlong, outward, y + 0.88);
+      pushBeamBetween(sink, postBase, postTop, 0.04, ROOF_DARK);
+    }
+  }
+}
+
+/** Short terrain-following ground strips used only for immediate landmark
+ * thresholds and planting edges. Segments are sampled at their corners and
+ * buried slightly so sloping grass cannot expose a floating underside. */
+function pushGroundedFacadeStrip(
+  sink: Sink,
+  edge: FacadeEdge,
+  along: number,
+  startOutward: number,
+  endOutward: number,
+  width: number,
+  hex: number,
+  terrain: TerrainSampler | undefined,
+  lift = 0.035,
+  endAlong = along,
+  endWidth = width,
+): void {
+  const length = endOutward - startOutward;
+  const segments = Math.max(1, Math.ceil(length / 2.2));
+  const segmentDepth = length / segments;
+  for (let segment = 0; segment < segments; segment += 1) {
+    const outward = startOutward + segmentDepth * segment;
+    const centerOutward = outward + segmentDepth / 2;
+    const fraction = (segment + 0.5) / segments;
+    const segmentAlong = along + (endAlong - along) * fraction;
+    const segmentWidth = width + (endWidth - width) * fraction;
+    let ground: number | null = null;
+    if (terrain) {
+      for (const side of [-1, 1]) {
+        for (const end of [-1, 1]) {
+          const [x, z] = facadePoint(edge, segmentAlong + side * segmentWidth * 0.42, centerOutward + end * segmentDepth * 0.42);
+          const sample = terrain.sampleHeight(x, z);
+          ground = ground === null ? sample : Math.min(ground, sample);
+        }
+      }
+    }
+    const y = ground ?? 0;
+    pushFacadeBox(sink, edge, segmentAlong, outward, segmentWidth, segmentDepth + 0.035, y - 0.055, y + lift, hex);
+  }
+}
+
+
+/** Straight terrain-following walk strip for a courtyard threshold. Unlike
+ * facade-aligned strips, the centerline may angle honestly toward the measured
+ * court approach while keeping smooth continuous edges. */
+function pushGroundedWalkStrip(
+  sink: Sink,
+  edge: FacadeEdge,
+  startAlong: number,
+  startOutward: number,
+  endAlong: number,
+  endOutward: number,
+  width: number,
+  hex: number,
+  terrain: TerrainSampler | undefined,
+  lift = 0.05,
+  lateralOffset = 0,
+): void {
+  const [sx0, sz0] = facadePoint(edge, startAlong, startOutward);
+  const [ex0, ez0] = facadePoint(edge, endAlong, endOutward);
+  const dx0 = ex0 - sx0;
+  const dz0 = ez0 - sz0;
+  const length = Math.hypot(dx0, dz0);
+  if (length <= 0.01) return;
+  const dx = dx0 / length;
+  const dz = dz0 / length;
+  const wx = -dz;
+  const wz = dx;
+  const sx = sx0 + wx * lateralOffset;
+  const sz = sz0 + wz * lateralOffset;
+  const segments = Math.max(1, Math.ceil(length / 2.4));
+  const segmentLength = length / segments;
+  for (let segment = 0; segment < segments; segment += 1) {
+    const centerDistance = (segment + 0.5) * segmentLength;
+    const cx = sx + dx * centerDistance;
+    const cz = sz + dz * centerDistance;
+    let ground: number | null = null;
+    if (terrain) {
+      for (const side of [-1, 1]) {
+        for (const end of [-1, 1]) {
+          const x = cx + wx * side * width * 0.42 + dx * end * segmentLength * 0.42;
+          const z = cz + wz * side * width * 0.42 + dz * end * segmentLength * 0.42;
+          const sample = terrain.sampleHeight(x, z);
+          ground = ground === null ? sample : Math.min(ground, sample);
+        }
+      }
+    }
+    const y = ground ?? 0;
+    pushOrientedBox(sink, cx, cz, wx, wz, width, segmentLength + 0.02, y - 0.06, y + lift, hex);
+  }
+}
+
+/** Dark recessed rectangular-and-round-arch opening with physical jambs,
+ * imposts, arch rim, keystone, sill/threshold, and simple door mullions. */
+function pushArchedEntrance(
+  solid: Sink,
+  glazing: Sink,
+  edge: FacadeEdge,
+  along: number,
+  baseY: number,
+  width: number,
+  rectangularHeight: number,
+): void {
+  const radius = width / 2;
+  const springY = baseY + rectangularHeight;
+  pushPanel(solid, edge, along, baseY + rectangularHeight / 2, width + 0.42, rectangularHeight + 0.2, 0.032, BRICK_DARK, 0.64);
+  pushPanel(solid, edge, along, baseY + rectangularHeight / 2, width, rectangularHeight, 0.074, ROOF_DARK, 0.74);
+  pushPanel(glazing, edge, along, baseY + rectangularHeight * 0.42, width * 0.56, rectangularHeight * 0.74, 0.084, GLASS, 0.58);
+  const segments = 9;
+  for (const [scale, sink, hex, outward, tint] of [
+    [1.12, solid, TRIM_WHITE, 0.044, 0.98],
+    [1, solid, ROOF_DARK, 0.082, 0.74],
+  ] as const) {
+    const cx = edge.x + edge.tx * along + edge.nx * outward;
+    const cz = edge.z + edge.tz * along + edge.nz * outward;
+    for (let segment = 0; segment < segments; segment += 1) {
+      const a0 = (segment / segments) * Math.PI;
+      const a1 = ((segment + 1) / segments) * Math.PI;
+      const p0x = cx + edge.tx * Math.cos(a0) * radius * scale;
+      const p0z = cz + edge.tz * Math.cos(a0) * radius * scale;
+      const p1x = cx + edge.tx * Math.cos(a1) * radius * scale;
+      const p1z = cz + edge.tz * Math.cos(a1) * radius * scale;
+      pushTriFacing(
+        sink,
+        [cx, springY, cz],
+        [p0x, springY + Math.sin(a0) * radius * scale, p0z],
+        [p1x, springY + Math.sin(a1) * radius * scale, p1z],
+        edge.nx,
+        0,
+        edge.nz,
+        hex,
+        tint,
+      );
+    }
+  }
+  for (const side of [-1, 1]) {
+    pushFacadeBox(solid, edge, along + side * (width / 2 + 0.1), 0.0, 0.22, 0.32, baseY - 0.04, springY + 0.04, TRIM_WHITE);
+    pushFacadeBox(solid, edge, along + side * (width / 2 + 0.1), 0.01, 0.5, 0.36, springY - 0.11, springY + 0.12, TRIM_WHITE);
+  }
+  pushFacadeBox(solid, edge, along, 0.015, 0.3, 0.34, springY + radius * 0.54, springY + radius * 1.02, TRIM_WHITE);
+  pushFacadeBox(solid, edge, along, 0.0, width + 0.44, 0.34, baseY - 0.13, baseY + 0.02, CONCRETE);
+  pushPanel(solid, edge, along, baseY + rectangularHeight * 0.48, 0.052, rectangularHeight * 0.9, 0.112, TRIM_WHITE, 1.0);
+  for (const side of [-1, 1]) {
+    pushPanel(solid, edge, along + side * width * 0.25, baseY + rectangularHeight * 0.48, 0.04, rectangularHeight * 0.86, 0.108, TRIM_WHITE, 1.0);
+  }
+}
 
 /** Projecting jambs, head, sill, and muntins make a walking-scale masonry
  * opening while leaving the collision-owning base footprint untouched. */
@@ -116,51 +392,69 @@ function pushDetailedArchedWindow(
   pushArchReveal(solid, edge, along, baseY, width, rectangularHeight);
 }
 
-function pushColumnBaseAndCapital(
-  solid: Sink,
-  edge: FacadeEdge,
-  along: number,
-  outward: number,
-  y0: number,
-  y1: number,
-): void {
-  const [x, z] = facadePoint(edge, along, outward);
-  pushOrientedBox(solid, x, z, edge.tx, edge.tz, 0.5, 0.5, y0 - 0.08, y0 + 0.16, TRIM_WHITE);
-  pushOrientedBox(solid, x, z, edge.tx, edge.tz, 0.42, 0.42, y1 - 0.2, y1 + 0.04, TRIM_WHITE);
-}
-
 function decorateThornton(
   building: WorldBuilding,
   solid: ReturnType<typeof createSink>,
   glazing: ReturnType<typeof createSink>,
   baseY: number,
-  _terrain?: TerrainSampler,
+  terrain?: TerrainSampler,
 ): void {
   const courtyard = building.holes?.find((hole) => hole.length >= 3);
   if (!courtyard) return;
   const edge = flipEdge(longestEdge(facadeEdges(courtyard))!);
   const baySpacing = edge.length / 10;
+
+  // Upper tier: nine disciplined tall arched sash windows. Their trim is
+  // physical masonry relief, while the dark glazing remains visually recessed
+  // behind the white surrounds rather than coplanar with the brick wall.
   for (let bay = 0; bay < 9; bay += 1) {
     const along = -edge.length / 2 + baySpacing * (bay + 1);
     pushDetailedArchedWindow(solid, glazing, edge, along, baseY + 3.72, 1.34, 2.15);
   }
+
+  // Lower tier: the central trio is entry architecture, not a continuation of
+  // the window rhythm. Rectangular sash windows resume only outside that trio.
   for (let bay = 0; bay < 9; bay += 1) {
     const along = -edge.length / 2 + baySpacing * (bay + 1);
     if (Math.abs(along) > baySpacing * 1.45) {
-      pushSashWindow(solid, glazing, edge, along, baseY + 1.64, 1.18, 1.78, TRIM_WHITE, GLASS);
+      pushSashWindow(solid, glazing, edge, along, baseY + 1.58, 1.16, 1.68, TRIM_WHITE, GLASS);
     }
   }
-  for (const along of [-baySpacing, 0, baySpacing]) {
-    pushDetailedArchedWindow(solid, glazing, edge, along, baseY + 0.18, 1.48, 2.46);
-    pushOrientedSteps(solid, edge, along, 1.82, 0.72, 2, baseY, 0.18, CONCRETE);
+  for (const [index, along] of [-baySpacing, 0, baySpacing].entries()) {
+    const width = index === 1 ? 1.9 : 1.72;
+    pushArchedEntrance(solid, glazing, edge, along, baseY + 0.12, width, 2.2);
+    pushOrientedSteps(solid, edge, along, width + 0.44, 0.62, 2, baseY - 0.02, 0.16, CONCRETE);
   }
-  pushPanel(solid, edge, 0, baseY + 3.42, edge.length * 0.92, 0.18, 0.07, TRIM_WHITE, 0.98);
-  pushPanel(solid, edge, 0, baseY + 7.28, edge.length * 0.9, 0.2, 0.07, TRIM_WHITE, 0.98);
-  pushFacadeBox(solid, edge, 0, 0.01, edge.length * 0.94, 0.14, baseY - 0.08, baseY + 0.42, CONCRETE);
+
+  // Immediate courtyard threshold and landscape hierarchy. This is deliberately
+  // limited to the landmark apron: a narrow brick axial approach, pale edging,
+  // and two low planted beds flanking the central door. The strips follow the
+  // measured terrain in short grounded segments and do not rewrite the shared
+  // hardscape/circulation system owned outside this lane.
+  pushGroundedWalkStrip(solid, edge, 0, 0.72, -7.0, 36.0, 6.2, PATH, terrain, 0.055);
+  for (const side of [-1, 1]) {
+    pushGroundedWalkStrip(solid, edge, 0, 0.72, -7.0, 36.0, 0.3, BRICK_DARK, terrain, 0.1, side * 3.26);
+    const bedAlong = side * 13.8;
+    pushGroundedFacadeStrip(solid, edge, bedAlong, 0.55, 1.78, 14.5, BRICK_DARK, terrain, 0.18);
+    pushGroundedFacadeStrip(solid, edge, bedAlong, 0.72, 1.62, 13.9, GRASS_DARK, terrain, 0.75);
+  }
+
+  // Strong horizontal hierarchy: masonry plinth, entrance entablature/name
+  // tablet, lower-to-upper stringcourse, and a deeper eaves course. These are
+  // shallow closed boxes with visible thickness rather than coplanar stripes.
+  pushFacadeBox(solid, edge, 0, 0.0, edge.length * 0.94, 0.2, baseY - 0.08, baseY + 0.38, BRICK_DARK);
+  pushFacadeBox(solid, edge, 0, 0.02, edge.length * 0.95, 0.24, baseY + 0.34, baseY + 0.47, CONCRETE);
+  pushFacadeBox(solid, edge, 0, 0.01, edge.length * 0.92, 0.18, baseY + 3.28, baseY + 3.47, TRIM_WHITE);
+  pushFacadeBox(solid, edge, 0, 0.025, 5.4, 0.22, baseY + 3.52, baseY + 3.82, TRIM_WHITE);
+  pushFacadeBox(solid, edge, 0, 0.01, edge.length * 0.9, 0.22, baseY + 7.16, baseY + 7.4, TRIM_WHITE);
+
+  // End chimney masses remain brick with restrained stone caps; sinking them
+  // slightly into the roof edge avoids the hovering white tablets visible in
+  // the prior correction.
   const endOffset = edge.length * 0.43;
   for (const along of [-endOffset, endOffset]) {
-    pushFacadeBox(solid, edge, along, -0.35, 1.15, 1.15, baseY + 7.0, baseY + 10.4, BRICK_DARK);
-    pushFacadeBox(solid, edge, along, -0.35, 1.36, 1.36, baseY + 10.32, baseY + 10.58, TRIM_WHITE);
+    pushFacadeBox(solid, edge, along, -0.35, 1.08, 1.08, baseY + 6.95, baseY + 10.18, BRICK_DARK);
+    pushFacadeBox(solid, edge, along, -0.35, 1.24, 1.24, baseY + 10.12, baseY + 10.34, TRIM_WHITE);
   }
 }
 
@@ -173,47 +467,112 @@ function decorateOlsson(
 ): void {
   const edges = facadeEdges(building.footprint);
   const edge = nearestEdge(edges, -611.8, 433.4) ?? longestEdge(edges)!;
-  const entranceAlong = projectAlong(edge, -611.8, 433.4);
-  const usable = Math.min(edge.length * 0.82, 38);
-  const [stairX, stairZ] = facadePoint(edge, entranceAlong, 3.2);
+  // Keep the broad portico inside the short measured entrance wing while
+  // giving it the deep projecting porch visible in the reference. The prior
+  // fragment was both off-center and too shallow, so the corner mass occluded
+  // one support and made the pediment read as a paper plane.
+  const entranceAlong = -0.7;
+  const porticoWidth = 5.8;
+  const porticoDepth = 2.8;
+  const stairDepth = 2.35;
+  const [stairX, stairZ] = facadePoint(edge, entranceAlong, porticoDepth + stairDepth);
   const stairGrade = terrain ? terrain.sampleHeight(stairX, stairZ) : baseY;
-  const entryBase = stairGrade + 0.72;
-  pushPortico(solid, glazing, edge, entranceAlong, entryBase, 7.2, 3.35, 4.75, 2, TRIM_WHITE, ROOF_SLATE, GLASS);
-  pushOrientedSteps(solid, edge, entranceAlong, 8.2, 3.0, 5, stairGrade, 0.72, CONCRETE);
-  const terraceGrades = [stairGrade];
+  const entryBase = stairGrade + 1.2;
+  const supportGrades = [stairGrade];
   if (terrain) {
     for (const side of [-1, 1]) {
-      for (const outward of [0.36, 2.62]) {
-        const [x, z] = facadePoint(edge, entranceAlong + side * 3.85, outward);
-        terraceGrades.push(terrain.sampleHeight(x, z));
+      for (const outward of [0.2, porticoDepth, porticoDepth + stairDepth]) {
+        const [x, z] = facadePoint(edge, entranceAlong + side * (porticoWidth / 2), outward);
+        supportGrades.push(terrain.sampleHeight(x, z));
       }
     }
   }
-  // Use the terrace as structural fill beneath the compact stair instead of
-  // a five-metre apron across Engineering Way. The bottom follows the lowest
-  // sampled support corner, so slope buries masonry rather than leaving the
-  // stair slab floating; the outer face remains inside the bottom tread.
-  pushFacadeBox(solid, edge, entranceAlong, 0.28, 8.4, 2.42, Math.min(...terraceGrades) - 0.16, stairGrade + 0.07, CONCRETE);
+  const supportBottom = Math.min(...supportGrades) - 0.22;
+  const stairRunGrade = stairGrade;
+  const stairStepCount = 6;
+
+  // A compact brick-and-stone entrance plinth fills the volume below the
+  // landing. The thin concrete cap is the walking surface; no part of the
+  // columns, roof, or first tread is left unsupported above the slope.
+  pushFacadeBox(solid, edge, entranceAlong, 0.0, porticoWidth + 0.28, porticoDepth, supportBottom, entryBase - 0.09, BRICK_DARK);
+  pushFacadeBox(solid, edge, entranceAlong, 0.0, porticoWidth + 0.42, porticoDepth + 0.08, entryBase - 0.1, entryBase + 0.02, CONCRETE);
+  pushGroundedStairRun(solid, edge, entranceAlong, porticoDepth, porticoWidth + 0.35, stairDepth, stairStepCount, stairRunGrade, entryBase, CONCRETE, terrain);
+  pushStairHandrails(solid, edge, entranceAlong, porticoWidth + 0.28, porticoDepth, stairDepth, stairRunGrade, entryBase);
+
+  // Recessed double-door assembly at the wall plane.
+  pushPanel(solid, edge, entranceAlong, entryBase + 1.28, 2.0, 2.56, 0.035, BRICK_DARK, 0.74);
+  pushPanel(glazing, edge, entranceAlong, entryBase + 1.26, 1.62, 2.32, 0.078, GLASS, 0.78);
   for (const side of [-1, 1]) {
-    pushColumnBaseAndCapital(solid, edge, entranceAlong + side * 7.2 * 0.36, 3.35 * 0.78, entryBase + 0.18, entryBase + 4.75);
-    const [cheekX, cheekZ] = facadePoint(edge, entranceAlong + side * 4.05, 1.46);
-    pushOrientedBox(solid, cheekX, cheekZ, edge.tx, edge.tz, 0.34, 2.8, stairGrade - 0.16, stairGrade + 0.82, CONCRETE);
+    pushFacadeBox(solid, edge, entranceAlong + side * 0.93, 0.0, 0.2, 0.24, entryBase - 0.02, entryBase + 2.58, TRIM_WHITE);
   }
-  for (let i = 0; i < 8; i += 1) {
-    const along = entranceAlong - usable / 2 + (usable / 7) * i;
-    if (Math.abs(along - entranceAlong) > 5.8) {
-      pushSashWindow(solid, glazing, edge, along, baseY + 2.45, 1.15, 1.9, TRIM_WHITE, GLASS);
-    }
-    pushSashWindow(solid, glazing, edge, along, baseY + 6.55, 1.1, 1.82, TRIM_WHITE, GLASS);
+  pushFacadeBox(solid, edge, entranceAlong, 0.0, 2.08, 0.26, entryBase + 2.44, entryBase + 2.68, TRIM_WHITE);
+  pushPanel(solid, edge, entranceAlong, entryBase + 1.24, 0.052, 2.28, 0.11, TRIM_WHITE, 1.0);
+
+  // Two real tapered columns carry a continuous architrave. Rear pilasters
+  // make the support chain visible at the wall without inventing extra free
+  // columns hidden inside the porch.
+  const columnHeight = 3.62;
+  for (const side of [-1, 1]) {
+    const columnAlong = entranceAlong + side * porticoWidth * 0.32;
+    const [x, z] = facadePoint(edge, columnAlong, porticoDepth * 0.88);
+    pushClassicalColumn(solid, x, z, entryBase, columnHeight, 0.22, COLUMN_WHITE, { sides: 10, ux: edge.tx, uz: edge.tz });
+    pushFacadeBox(solid, edge, columnAlong, 0.0, 0.34, 0.18, entryBase, entryBase + columnHeight, COLUMN_WHITE);
+    const antaAlong = entranceAlong + side * porticoWidth * 0.48;
+    pushFacadeBox(solid, edge, antaAlong, porticoDepth * 0.62, 0.3, 0.34, entryBase, entryBase + columnHeight, COLUMN_WHITE);
+    pushFacadeBox(solid, edge, antaAlong, porticoDepth * 0.62, 0.42, 0.42, entryBase - 0.04, entryBase + 0.16, CONCRETE);
   }
-  pushPanel(solid, edge, entranceAlong, baseY + 4.18, usable, 0.16, 0.06, TRIM_WHITE, 0.98);
-  pushPanel(solid, edge, entranceAlong, baseY + 9.38, usable, 0.22, 0.06, TRIM_WHITE, 0.98);
-  const dentilCount = 18;
+  const entablatureY = entryBase + columnHeight;
+  pushFacadeBox(solid, edge, entranceAlong, 0.0, porticoWidth + 0.5, porticoDepth + 0.06, entablatureY, entablatureY + 0.42, COLUMN_WHITE);
+  pushFacadeBox(solid, edge, entranceAlong, 0.0, porticoWidth + 0.72, porticoDepth + 0.18, entablatureY + 0.38, entablatureY + 0.58, TRIM_WHITE);
+  pushFacadeBox(solid, edge, entranceAlong, 0.04, 3.35, 0.1, entablatureY + 0.11, entablatureY + 0.34, TRIM_WHITE);
+
+  // Closed gabled roof volume with a recessed light tympanum and raking edge
+  // beams. It bears directly on the cornice and returns into the facade.
+  const pedimentY = entablatureY + 0.58;
+  const pedimentApex = pedimentY + 1.65;
+  pushFacadeGablePrism(solid, edge, entranceAlong, porticoWidth + 0.64, porticoDepth + 0.1, pedimentY, pedimentApex, COLUMN_WHITE, ROOF_SLATE);
+  const frontOut = porticoDepth + 0.12;
+  // A slightly recessed, quieter tympanum field makes the triangular pediment
+  // legible in the oblique walking view while the white raking trim remains the
+  // outer molding.
+  pushTriFacing(
+    solid,
+    facadePoint3(edge, entranceAlong - (porticoWidth + 0.64) * 0.36, frontOut + 0.012, pedimentY + 0.16),
+    facadePoint3(edge, entranceAlong + (porticoWidth + 0.64) * 0.36, frontOut + 0.012, pedimentY + 0.16),
+    facadePoint3(edge, entranceAlong, frontOut + 0.012, pedimentApex - 0.18),
+    edge.nx,
+    0,
+    edge.nz,
+    CONCRETE,
+    0.9,
+  );
+  const leftBase = facadePoint3(edge, entranceAlong - (porticoWidth + 0.64) / 2, frontOut, pedimentY + 0.02);
+  const rightBase = facadePoint3(edge, entranceAlong + (porticoWidth + 0.64) / 2, frontOut, pedimentY + 0.02);
+  const apex = facadePoint3(edge, entranceAlong, frontOut, pedimentApex + 0.02);
+  pushBeamBetween(solid, leftBase, apex, 0.16, TRIM_WHITE);
+  pushBeamBetween(solid, apex, rightBase, 0.16, TRIM_WHITE);
+  pushBeamBetween(solid, leftBase, rightBase, 0.14, TRIM_WHITE);
+
+  // The long northeast brick range is coplanar with the small entry face in
+  // the measured footprint. Put the sash rhythm there instead of compressing
+  // eight bays onto the portico fragment.
+  const runEdge = edges.find((candidate) => candidate.index === 6 && candidate.length > 12) ?? edge;
+  const runUsable = Math.min(runEdge.length * 0.76, 15.8);
+  const firstAlong = -runUsable / 2 + 0.85;
+  const spacing = (runUsable - 1.7) / 5;
+  for (let bay = 0; bay < 6; bay += 1) {
+    const along = firstAlong + spacing * bay;
+    pushSashWindow(solid, glazing, runEdge, along, baseY + 2.35, 1.16, 1.86, TRIM_WHITE, GLASS);
+    pushSashWindow(solid, glazing, runEdge, along, baseY + 6.42, 1.1, 1.78, TRIM_WHITE, GLASS);
+  }
+  pushFacadeBox(solid, runEdge, 0, 0.005, runUsable + 1.0, 0.14, baseY + 4.08, baseY + 4.25, TRIM_WHITE);
+  pushFacadeBox(solid, runEdge, 0, 0.005, runUsable + 1.0, 0.18, baseY + 9.18, baseY + 9.42, TRIM_WHITE);
+  const dentilCount = 16;
   for (let i = 0; i < dentilCount; i += 1) {
-    const dentilAlong = entranceAlong - usable / 2 + 0.7 + ((usable - 1.4) / (dentilCount - 1)) * i;
-    pushFacadeBox(solid, edge, dentilAlong, 0.03, 0.22, 0.14, baseY + 9.02, baseY + 9.28, TRIM_WHITE);
+    const dentilAlong = -runUsable / 2 + 0.45 + ((runUsable - 0.9) / (dentilCount - 1)) * i;
+    pushFacadeBox(solid, runEdge, dentilAlong, 0.03, 0.2, 0.13, baseY + 8.92, baseY + 9.16, TRIM_WHITE);
   }
-  pushFacadeBox(solid, edge, entranceAlong, 0.0, usable, 0.13, baseY - 0.08, baseY + 0.42, CONCRETE);
+  pushFacadeBox(solid, runEdge, 0, 0.0, runUsable + 0.8, 0.16, baseY - 0.08, baseY + 0.4, BRICK_DARK);
 }
 
 function pushCurtainWall(
@@ -226,17 +585,18 @@ function pushCurtainWall(
   height: number,
   columns: number,
   rows: number,
+  frameHex = CONCRETE,
 ): void {
-  pushPanel(glazing, edge, along, baseY + height / 2, width, height, 0.06, GLASS, 0.9);
-  pushFacadeBox(solid, edge, along, 0.02, width + 0.28, 0.24, baseY - 0.03, baseY + 0.13, CONCRETE);
-  pushFacadeBox(solid, edge, along, 0.02, width + 0.28, 0.24, baseY + height - 0.13, baseY + height + 0.03, CONCRETE);
+  pushPanel(glazing, edge, along, baseY + height / 2, width, height, 0.052, GLASS, 0.82);
+  pushFacadeBox(solid, edge, along, 0.02, width + 0.24, 0.2, baseY - 0.04, baseY + 0.11, frameHex);
+  pushFacadeBox(solid, edge, along, 0.02, width + 0.24, 0.2, baseY + height - 0.11, baseY + height + 0.04, frameHex);
   for (let column = 0; column <= columns; column += 1) {
     const xAlong = along - width / 2 + (width / columns) * column;
-    pushFacadeBox(solid, edge, xAlong, 0.02, 0.1, 0.25, baseY - 0.04, baseY + height + 0.04, CONCRETE);
+    pushFacadeBox(solid, edge, xAlong, 0.022, 0.11, 0.24, baseY - 0.04, baseY + height + 0.04, frameHex);
   }
-  for (let row = 0; row <= rows; row += 1) {
+  for (let row = 1; row < rows; row += 1) {
     const y = baseY + (height / rows) * row;
-    pushFacadeBox(solid, edge, along, 0.018, width + 0.12, 0.23, y - 0.05, y + 0.05, CONCRETE);
+    pushFacadeBox(solid, edge, along, 0.02, width + 0.1, 0.22, y - 0.055, y + 0.055, frameHex);
   }
 }
 
@@ -245,37 +605,90 @@ function decorateWilsdorf(
   solid: ReturnType<typeof createSink>,
   glazing: ReturnType<typeof createSink>,
   baseY: number,
-  _terrain?: TerrainSampler,
+  terrain?: TerrainSampler,
 ): void {
   const edges = facadeEdges(building.footprint);
-  const entranceEdge = nearestEdge(edges, -676.9, 252.0) ?? longestEdge(edges)!;
-  const entranceAlong = projectAlong(entranceEdge, -676.9, 252.0);
-  pushCurtainWall(solid, glazing, entranceEdge, entranceAlong, baseY + 0.45, 7.2, 6.7, 4, 2);
-  pushFacadeBox(solid, entranceEdge, entranceAlong, 0.06, 9.0, 2.1, baseY + 7.15, baseY + 7.55, CONCRETE);
-  pushFacadeBox(solid, entranceEdge, entranceAlong, 0.06, 10.2, 2.55, baseY + 7.5, baseY + 7.78, ROOF_SLATE);
-  const front = longestEdge(edges)!;
-  const ribbonLength = Math.min(front.length * 0.72, 42);
-  for (const y of [baseY + 3.15, baseY + 6.0]) {
-    pushPanel(glazing, front, 0, y, ribbonLength, 1.2, 0.07, GLASS, 0.9);
-    pushFacadeBox(solid, front, 0, 0.015, ribbonLength + 0.42, 0.3, y - 0.72, y - 0.58, CONCRETE);
-    pushFacadeBox(solid, front, 0, 0.015, ribbonLength + 0.42, 0.3, y + 0.58, y + 0.72, CONCRETE);
-    for (let bay = 0; bay <= 10; bay += 1) {
-      const along = -ribbonLength / 2 + (ribbonLength / 10) * bay;
-      pushFacadeBox(solid, front, along, 0.01, 0.16, 0.36, y - 0.7, y + 0.7, CONCRETE);
-    }
-  }
-  for (const y of [baseY + 1.85, baseY + 4.55, baseY + 7.9]) {
-    pushPanel(solid, front, 0, y, ribbonLength + 2.2, 0.2, 0.06, CONCRETE, 0.96);
-  }
-  for (let fin = 0; fin <= 8; fin += 1) {
-    const along = -ribbonLength / 2 + (ribbonLength / 8) * fin;
-    pushFacadeBox(solid, front, along, -0.02, 0.26, 0.3, baseY + 1.15, baseY + 8.05, CONCRETE);
-  }
-  pushFacadeBox(solid, front, 0, 0.0, ribbonLength + 1.8, 0.22, baseY - 0.08, baseY + 0.42, CONCRETE);
+  // OSM splits the long southeast laboratory front into several nearly
+  // collinear segments. Edge 18 is therefore used as a measured facade frame
+  // for the continuous composition rather than treating the short entrance
+  // segment as a self-contained seven-metre front.
+  const front = edges.find((candidate) => candidate.index === 18 && candidate.length > 15)
+    ?? nearestEdge(edges, -676.9, 252.0)
+    ?? longestEdge(edges)!;
+  const entryAlong = projectAlong(front, -676.9, 252.0);
+  const curtainAlong = entryAlong + 0.55;
+  const curtainWidth = 11.4;
+  const curtainBase = baseY + 0.48;
+  const curtainHeight = 6.45;
+
+  // Signature two-storey curtain wall: subdivided metal grid, flanking brick
+  // piers, and a visible lower entry rail. The frame members are shallow
+  // closed solids so the glass reads as held construction, not a pasted wall.
+  pushCurtainWall(solid, glazing, front, curtainAlong, curtainBase, curtainWidth, curtainHeight, 3, 4, ROOF_DARK);
   for (const side of [-1, 1]) {
-    pushFacadeBox(solid, entranceEdge, entranceAlong + side * 3.65, 0.04, 0.28, 0.28, baseY + 0.1, baseY + 7.45, CONCRETE);
+    const pierAlong = curtainAlong + side * (curtainWidth / 2 + 0.68);
+    pushFacadeBox(solid, front, pierAlong, -0.02, 1.18, 0.44, baseY - 0.04, baseY + 8.05, BRICK);
+    pushFacadeBox(solid, front, pierAlong, 0.0, 1.28, 0.5, baseY - 0.08, baseY + 0.38, BRICK_DARK);
   }
-  pushFacadeBox(solid, entranceEdge, entranceAlong, -0.05, 2.2, 1.15, baseY + 7.8, baseY + 10.2, BRICK_DARK);
+  pushPanel(glazing, front, curtainAlong, curtainBase + 1.16, 1.82, 2.24, 0.09, GLASS, 0.68);
+  for (const side of [-1, 1]) {
+    pushFacadeBox(solid, front, curtainAlong + side * 0.98, 0.035, 0.12, 0.25, curtainBase, curtainBase + 2.38, ROOF_DARK);
+  }
+  pushPanel(solid, front, curtainAlong, curtainBase + 1.14, 0.06, 2.22, 0.125, ROOF_DARK, 1);
+  pushFacadeBox(solid, front, curtainAlong, 0.0, 2.2, 0.25, curtainBase - 0.08, curtainBase + 0.08, CONCRETE);
+
+  // Tall pale architectural-precast stair/entry element on the connector side.
+  // A narrow vertical glazed slit and panel joints give it the reference
+  // identity without inventing a complex curved stair volume not resolved by
+  // the available single-view evidence.
+  const towerAlong = curtainAlong - curtainWidth / 2 - 2.55;
+  const towerWidth = 3.25;
+  const towerDepth = 0.98;
+  pushFacadeBox(solid, front, towerAlong, 0.0, towerWidth, towerDepth, baseY - 0.08, baseY + 9.55, COLUMN_WHITE);
+  pushFacadeBox(solid, front, towerAlong, 0.02, towerWidth + 0.2, towerDepth + 0.1, baseY + 9.45, baseY + 9.72, ROOF_DARK);
+  pushPanel(glazing, front, towerAlong, baseY + 4.9, 0.68, 7.0, towerDepth + 0.035, GLASS, 0.78);
+  for (const side of [-1, 1]) {
+    pushFacadeBox(solid, front, towerAlong + side * 0.45, towerDepth - 0.03, 0.09, 0.13, baseY + 1.3, baseY + 8.5, ROOF_DARK);
+  }
+  for (const y of [baseY + 2.0, baseY + 4.05, baseY + 6.1, baseY + 8.15]) {
+    pushPanel(solid, front, towerAlong, y, towerWidth - 0.26, 0.045, towerDepth + 0.045, CONCRETE, 0.88);
+  }
+
+  // Broad dark metal roof edge/overhang. The ordinary measured hipped roof
+  // remains behind it; this deep fascia is the part legible at walking height.
+  const roofAlong = entryAlong + 2.0;
+  pushFacadeBox(solid, front, roofAlong, -0.02, 39.0, 0.76, baseY + 9.88, baseY + 10.24, ROOF_DARK);
+  pushFacadeBox(solid, front, roofAlong, -0.03, 39.4, 0.44, baseY + 10.2, baseY + 10.42, ROOF_SLATE);
+
+  // Entry steps and rails make a plausible grounded transition to the glazed
+  // lobby. Treads are compact and remain outside the walking spine.
+  const [stairX, stairZ] = facadePoint(front, curtainAlong, 1.75);
+  const stairGrade = terrain ? terrain.sampleHeight(stairX, stairZ) : baseY;
+  const lobbyY = Math.max(curtainBase, stairGrade + 0.72);
+  pushGroundedStairRun(solid, front, curtainAlong, 0.12, 4.35, 1.45, 4, stairGrade, lobbyY, CONCRETE, terrain);
+  pushStairHandrails(solid, front, curtainAlong, 4.2, 0.12, 1.45, stairGrade, lobbyY);
+
+  // A narrow pale threshold pad continues the bottom step toward the walk.
+  // Low planted retaining beds flank it close to the facade; brick curbs and
+  // recessed evergreen massing keep them from reading as freestanding benches.
+  pushGroundedFacadeStrip(solid, front, curtainAlong, 1.55, 4.65, 3.25, CONCRETE, terrain, 0.045);
+  for (const side of [-1, 1]) {
+    const planterAlong = curtainAlong + side * 7.0;
+    pushGroundedFacadeStrip(solid, front, planterAlong, 1.7, 3.35, 5.6, BRICK, terrain, 0.42);
+    pushGroundedFacadeStrip(solid, front, planterAlong, 1.66, 3.39, 5.72, CONCRETE, terrain, 0.46);
+    // Re-cover the interior with evergreen massing so the thin concrete rim
+    // reads as a cap rather than a second solid slab.
+    pushGroundedFacadeStrip(solid, front, planterAlong, 1.94, 3.1, 4.96, GRASS_DARK, terrain, 0.6);
+  }
+
+  // Laboratory fabric beyond the curtain wall is disciplined brick with a
+  // restrained plinth and sparse slit windows; avoid the prior repetitive
+  // concrete fins that made the mass read as generic horizontal ribbon noise.
+  const fabricAlong = entryAlong - 17.5;
+  for (const along of [fabricAlong - 6.0, fabricAlong - 2.0, fabricAlong + 2.0, fabricAlong + 6.0]) {
+    pushSashWindow(solid, glazing, front, along, baseY + 5.9, 0.9, 1.35, CONCRETE, GLASS);
+  }
+  pushFacadeBox(solid, front, entryAlong - 8.5, 0.0, 35.5, 0.18, baseY - 0.08, baseY + 0.42, BRICK_DARK);
 }
 
 export function buildEngineeringWayLandmarks(
@@ -292,10 +705,14 @@ export function buildEngineeringWayLandmarks(
       features: {
         dardenCourtArchedBays: 9,
         tripleArchedCourtEntrance: true,
+        centralEntryHierarchy: "three-dark-recessed-round-arched-doorways-wider-center",
         continuousWhiteStringcourses: 2,
         pairedRoofChimneys: true,
         courtLowerSashBays: 6,
         deepenedMasonryOpenings: true,
+        axialBrickCourtThreshold: true,
+        lowPlantedEntryBeds: 2,
+        masonryPlinthContact: true,
         consumesBuildingFootprint: false,
       },
       evidence: ENGINEERING_EVIDENCE.thornton,
@@ -307,10 +724,12 @@ export function buildEngineeringWayLandmarks(
       features: {
         engineersWayPedimentedPortico: true,
         twoColumnPedimentedEntrance: true,
+        coherentClosedGableRoofVolume: true,
         dentilCornice: true,
         raisedEntranceStair: true,
-        sashWindowBays: 8,
-        stairCheekWalls: true,
+        sashWindowBays: 6,
+        groundedLandingAndStairRun: true,
+        metalStairHandrails: true,
         detailedColumnBasesAndCapitals: true,
         consumesBuildingFootprint: false,
       },
@@ -322,10 +741,15 @@ export function buildEngineeringWayLandmarks(
       decorate: decorateWilsdorf,
       features: {
         twoFloorAtriumCurtainWall: true,
+        subdividedMetalCurtainWallGrid: "3-columns-by-4-rows",
+        brickPiersFlankingCurtainWall: true,
+        tallArchitecturalPrecastStairElement: true,
+        verticalGlazedStairSlit: true,
+        broadDarkMetalHippedRoofOverhang: true,
+        lowBrickPlanterRetainingEdges: 2,
+        groundedEntryStepsAndMetalRails: true,
         brickAndArchitecturalPrecastBands: true,
         linkedLaboratoryMass: true,
-        courtyardEntranceCanopy: true,
-        projectingPrecastRibbonFrames: true,
         consumesBuildingFootprint: false,
       },
       evidence: ENGINEERING_EVIDENCE.wilsdorf,
