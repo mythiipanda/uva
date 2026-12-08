@@ -73,9 +73,40 @@ try {
     scan();
   });
 
+  await page.addInitScript(() => {
+    // CI uses software WebGL. Exercise the interaction shell at deterministic
+    // low quality; canonical high-quality visual/performance proof runs on GPU.
+    window.localStorage.setItem("uva-simulator:interface", JSON.stringify({
+      version: 2,
+      state: {
+        settings: {
+          qualityPreference: "low",
+          season: "winter",
+          timeOfDay: "sunset",
+          sound: false,
+          reducedMotion: true,
+          firstPerson: false,
+        },
+        customization: {
+          displayName: "Smoke",
+          skinTone: "#C68642",
+          shirtColor: "#E57200",
+          pantsColor: "#232D4B",
+          hat: "cap",
+        },
+        discoveredLandmarks: [],
+      },
+    }));
+  });
+
   await page.goto(url, { waitUntil: "domcontentloaded" });
   const menuButton = page.getByRole("button", { name: /enter the grounds/i }).first();
   await menuButton.waitFor({ state: "visible", timeout: 30000 });
+  await page.waitForFunction(
+    () => globalThis.__UVA_PERF__?.getWorldLoading?.().phase === "ready",
+    null,
+    { timeout: 90000 },
+  );
 
   const observedFirstMenuVeil = await page.evaluate(() => globalThis.__UVA_BOOT_VEIL_PROOF__?.firstMenu ?? null);
   const preClickVeil = await menuButton.evaluate((button) => {
@@ -103,7 +134,8 @@ try {
   }
 
   await page.screenshot({ path: `${outDir}/shot-menu.png` });
-  await menuButton.click();
+  await menuButton.click({ noWaitAfter: true });
+  await page.locator("[aria-label=\"Start menu\"]").waitFor({ state: "detached", timeout: 10000 });
   await page.waitForTimeout(4000);
   await page.screenshot({ path: `${outDir}/shot-world.png` });
 
