@@ -112,7 +112,14 @@ describe("Engineering Way walking-scale fidelity correction", () => {
       tripleArchedCourtEntrance: true,
       centralEntryHierarchy: "three-dark-recessed-round-arched-doorways-wider-center",
       axialBrickCourtThreshold: true,
+      warmBrickAxialCourtApproach: true,
+      mutedOliveCourtTurf: true,
       lowPlantedEntryBeds: 2,
+      layeredFoundationShrubs: 18,
+      foundationPlantingEntryGaps: true,
+      groundedCourtyardBenches: 2,
+      recessedDarkSashGlass: true,
+      fineSashMuntinAssemblies: true,
       masonryPlinthContact: true,
     });
     expect(result.group.getObjectByName("landmark-olsson-hall")!.userData.features).toMatchObject({
