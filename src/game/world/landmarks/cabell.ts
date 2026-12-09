@@ -176,7 +176,9 @@ function pushCabellRecessedWindow(
   const sillWidth = width + 0.36;
   const sillY0 = y0 - 0.16;
   const sillY1 = y0 - 0.055;
-  const sillZ0 = frontZ + 0.045;
+  // The stone sill top begins exactly at the sash plane so it forms the lower
+  // reveal surface without a coplanar overlap or a visible construction gap.
+  const sillZ0 = zInner;
   const sillZ1 = frontZ + 0.245;
   pushQuadHex(
     sink,
@@ -440,6 +442,21 @@ export function buildCabellLandmark(
   body.receiveShadow = true;
   const cabell = new THREE.Group();
   cabell.name = "landmark-old-cabell-hall";
+  cabell.userData.features = {
+    measuredFrontElevationProportions: true,
+    recessedWindowApertures: true,
+    recessedPortalLeaves: true,
+    windowRevealDepthMeters: CABELL_FACADE_DEPTH_CONSTRUCTION.windowRevealDepthMeters,
+    bronzeDoorMaterial: "existing-dark-bronze-palette",
+  };
+  cabell.userData.provenance = {
+    openingConstruction: {
+      classification: CABELL_FACADE_DEPTH_CONSTRUCTION.evidenceClassification,
+      evidence: CABELL_FRONT_ELEVATION_EVIDENCE.source,
+      jambDepth: "derived 100-200 mm walking-scale masonry construction range; not surveyed joinery",
+      ornament: "no invented voussoirs, carving, or decorative trim precision",
+    },
+  };
   cabell.add(body);
   cabell.rotation.y = yaw;
   cabell.position.set(cx, 0, cz);

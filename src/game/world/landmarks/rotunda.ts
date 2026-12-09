@@ -15,13 +15,18 @@ import type { WorldMaterials } from "../../render/materials";
 import { buildGeometry, colorRGB, createSink, pushQuad, pushTri } from "../../render/merge";
 import { axisYaw, lawnAxis } from "../lawn";
 import { buildLawnSection, ROTUNDA_STAIR, ROTUNDA_WINGS } from "../lawn-section";
+import {
+  OPENING_RECESS_EVIDENCE,
+  pushArchedApertureRelief,
+  pushOpeningPlanePanel,
+  pushRectangularApertureRelief,
+} from "../opening-relief";
 import type { TerrainSampler } from "../terrain-sampler";
 import {
   pushBeamBetween,
   pushBox,
   pushClassicalColumn,
   pushDome,
-  pushOrientedBox,
   pushOrientedVerticalPanel,
   pushPediment,
   pushPrism,
@@ -63,7 +68,12 @@ export const ROTUNDA_SOUTH_PORTICO_MODEL = {
 
 export const ROTUNDA_CLOSE_RANGE_DETAIL_MODEL = {
   source: "UVA Rotunda Historic Structure Report Update, 2022; walking-depth interpretation of the documented portico order and sash openings",
-  drumWindowRevealMeters: 0.11,
+  drumWindowRevealMeters: OPENING_RECESS_EVIDENCE.revealDepthMeters,
+  openingRevealEvidenceMeters: [
+    OPENING_RECESS_EVIDENCE.minimumEvidenceBoundedRevealMeters,
+    OPENING_RECESS_EVIDENCE.maximumEvidenceBoundedRevealMeters,
+  ],
+  openingConstructionClassification: OPENING_RECESS_EVIDENCE.classification,
   porticoSoffitReliefMeters: 0.18,
   soffitShadowHex: SOFFIT_SHADOW,
   capitalCueHeightMeters: 0.58,
@@ -268,34 +278,6 @@ function pushSouthStairHandrails(sink: ReturnType<typeof createSink>, terraceY: 
   }
 }
 
-function tangentialBox(
-  sink: ReturnType<typeof createSink>,
-  angle: number,
-  radius: number,
-  width: number,
-  depth: number,
-  y0: number,
-  y1: number,
-  hex: number,
-): void {
-  const radialX = Math.sin(angle);
-  const radialZ = Math.cos(angle);
-  const tangentX = Math.cos(angle);
-  const tangentZ = -Math.sin(angle);
-  pushOrientedBox(
-    sink,
-    radialX * radius,
-    radialZ * radius,
-    tangentX,
-    tangentZ,
-    width,
-    depth,
-    y0,
-    y1,
-    hex,
-  );
-}
-
 interface VerticalPlaneFrame {
   cx: number;
   cz: number;
@@ -416,10 +398,10 @@ function pushPlaneStrip(
   );
 }
 
-/** Semicircular arched lower-level fanlight assembly. Dark glazing follows
- * the actual arched silhouette; a planar white ring, jambs, sill, and three
- * radiating muntin cues sit just proud of it. The muntin spacing is inferred
- * walking-scale construction rather than measured joinery. */
+/** Semicircular arched lower-level fanlight assembly. The shared aperture
+ * helper gives the opening real jamb thickness and setback glazing; only the
+ * restrained radiating sash cues remain local planar construction. Muntin
+ * spacing is inferred walking-scale construction rather than measured joinery. */
 function pushArchedFanlightAssembly(
   sink: ReturnType<typeof createSink>,
   frame: VerticalPlaneFrame,
@@ -428,54 +410,26 @@ function pushArchedFanlightAssembly(
   height: number,
   glassHex: number = GLASS,
 ): void {
-  const segments = ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.lowerFanlightArchSegments;
   const radius = width * 0.5;
-  const springY = y0 + Math.max(0.18, height - radius);
-  const trim = Math.min(0.12, width * 0.085);
-  const glassOffset = 0.028;
-  const trimOffset = 0.068;
-  const muntinOffset = 0.084;
-
-  // Rectangular lower sash plus a true semicircular fan-shaped glass crown.
-  pushPlanePanel(sink, frame, -radius, radius, y0, springY, glassOffset, glassHex, true);
-  const center = planePoint(frame, 0, springY, glassOffset);
-  for (let i = 0; i < segments; i += 1) {
-    const a0 = (i / segments) * Math.PI;
-    const a1 = ((i + 1) / segments) * Math.PI;
-    pushPlaneTriangleDouble(
-      sink,
-      center,
-      planePoint(frame, Math.cos(a0) * radius, springY + Math.sin(a0) * radius, glassOffset),
-      planePoint(frame, Math.cos(a1) * radius, springY + Math.sin(a1) * radius, glassOffset),
-      frame,
-      glassHex,
-      true,
-    );
-  }
-
-  // Proud semicircular trim ring, straight jambs, and sill. These are planar
-  // ribbons rather than boxes, preserving the silhouette at a fraction of the
-  // former rectangular-block cost and avoiding coplanar black rectangles.
-  for (let i = 0; i < segments; i += 1) {
-    const a0 = (i / segments) * Math.PI;
-    const a1 = ((i + 1) / segments) * Math.PI;
-    const inner0 = planePoint(frame, Math.cos(a0) * (radius + 0.006), springY + Math.sin(a0) * (radius + 0.006), trimOffset);
-    const outer0 = planePoint(frame, Math.cos(a0) * (radius + trim), springY + Math.sin(a0) * (radius + trim), trimOffset);
-    const inner1 = planePoint(frame, Math.cos(a1) * (radius + 0.006), springY + Math.sin(a1) * (radius + 0.006), trimOffset);
-    const outer1 = planePoint(frame, Math.cos(a1) * (radius + trim), springY + Math.sin(a1) * (radius + trim), trimOffset);
-    pushPlaneQuadDouble(sink, inner0, outer0, outer1, inner1, frame, TRIM_WHITE, true);
-  }
-  for (const side of [-1, 1]) {
-    const inner = side * (radius + 0.006);
-    const outer = side * (radius + trim);
-    pushPlanePanel(sink, frame, Math.min(inner, outer), Math.max(inner, outer), y0 - 0.01, springY + 0.02, trimOffset, TRIM_WHITE, true);
-  }
-  pushPlanePanel(sink, frame, -radius - trim, radius + trim, y0 - trim * 0.55, y0 + trim * 0.55, trimOffset, TRIM_WHITE, true);
+  const rectangularHeight = Math.max(0.18, height - radius);
+  const springY = y0 + rectangularHeight;
+  const planes = pushArchedApertureRelief(sink, sink, frame, y0, width, rectangularHeight, {
+    masonryHex: STONE,
+    revealHex: TRIM_WHITE,
+    trimHex: TRIM_WHITE,
+    glassHex,
+    trimWidthMeters: Math.min(0.12, width * 0.085),
+    archSegments: ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.lowerFanlightArchSegments,
+    revealDepthMeters: OPENING_RECESS_EVIDENCE.revealDepthMeters,
+  });
+  const verticalMuntinOffset = planes.sashFaceOffsetMeters;
+  const radialMuntinOffset = planes.sashFaceOffsetMeters + 0.008;
 
   // Inferred fanlight rays: one vertical sash bar continues into the crown,
-  // with two diagonal rays. Their thin planar construction is deliberately
-  // legible at walking scale without pretending to be measured joinery.
-  pushPlaneStrip(sink, frame, 0, y0 + 0.05, 0, springY + radius * 0.86, 0.052, muntinOffset, TRIM_WHITE, true);
+  // with two diagonal rays. The radial bars sit 8 mm proud of the vertical
+  // center bar so intersecting sash cues are physically separated rather than
+  // coplanar z-fighting cards; all remain far behind the masonry annulus.
+  pushPlaneStrip(sink, frame, 0, y0 + 0.05, 0, springY + radius * 0.86, 0.052, verticalMuntinOffset, TRIM_WHITE, true);
   for (const angle of [Math.PI * 0.25, Math.PI * 0.75]) {
     pushPlaneStrip(
       sink,
@@ -485,7 +439,7 @@ function pushArchedFanlightAssembly(
       Math.cos(angle) * radius * 0.86,
       springY + Math.sin(angle) * radius * 0.86,
       0.048,
-      muntinOffset,
+      radialMuntinOffset,
       TRIM_WHITE,
       true,
     );
@@ -515,33 +469,6 @@ function archPanel(
     y0,
     width,
     height,
-  );
-}
-
-function tangentialPanel(
-  sink: ReturnType<typeof createSink>,
-  angle: number,
-  radius: number,
-  width: number,
-  y0: number,
-  y1: number,
-  hex: number,
-  tangentOffset = 0,
-): void {
-  const radialX = Math.sin(angle);
-  const radialZ = Math.cos(angle);
-  const tangentX = Math.cos(angle);
-  const tangentZ = -Math.sin(angle);
-  pushOrientedVerticalPanel(
-    sink,
-    radialX * radius + tangentX * tangentOffset,
-    radialZ * radius + tangentZ * tangentOffset,
-    tangentX,
-    tangentZ,
-    width,
-    y0,
-    y1,
-    hex,
   );
 }
 
@@ -763,22 +690,36 @@ export function buildRotundaLandmark(
       const angle = (i / 16) * Math.PI * 2;
       const wrapped = Math.atan2(Math.sin(angle), Math.cos(angle));
       if (Math.abs(wrapped) < 0.58) continue;
-      // The white architrave is the proud layer; glazing is a thin dark plane
-      // set back inside it, with planar muntins just proud of the glass. This
-      // ordering is the close-range depth cue that a uniformly extruded decal lacks.
-      const glassRadius = drumR + 0.24 - ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.drumWindowRevealMeters;
-      const frameRadius = drumR + 0.24;
-      const y0 = centerY - height / 2;
-      const y1 = centerY + height / 2;
-      for (const side of [-1, 1]) {
-        tangentialPanel(sink, angle, frameRadius, 0.12, y0 - 0.08, y1 + 0.08, TRIM_WHITE, side * 0.55);
-      }
-      tangentialPanel(sink, angle, frameRadius, 1.22, y1 + 0.01, y1 + 0.14, TRIM_WHITE);
-      tangentialPanel(sink, angle, frameRadius, 1.1, y0 - 0.08, y0 + 0.02, TRIM_WHITE);
-      tangentialPanel(sink, angle, glassRadius, 0.98, y0, y1, GLASS);
-      tangentialPanel(sink, angle, glassRadius + 0.017, 0.07, y0 + 0.06, y1 - 0.06, TRIM_WHITE);
-      tangentialPanel(sink, angle, glassRadius + 0.019, 0.96, centerY - 0.035, centerY + 0.035, TRIM_WHITE);
-      tangentialBox(sink, angle, drumR + 0.19, 1.52, 0.16, centerY - height / 2 - 0.28, centerY - height / 2 - 0.12, TRIM_WHITE);
+      // Physical punched-sash construction: the annulus is proud of the drum,
+      // reveal planes return through the evidence-bounded depth, and glazing
+      // remains strictly behind that exterior masonry plane. The wall radius is
+      // planar only across this narrow bay; no curved sash or exact joinery is
+      // claimed.
+      const radialX = Math.sin(angle);
+      const radialZ = Math.cos(angle);
+      pushRectangularApertureRelief(
+        sink,
+        sink,
+        {
+          cx: radialX * (drumR + 0.12),
+          cz: radialZ * (drumR + 0.12),
+          ux: Math.cos(angle),
+          uz: -Math.sin(angle),
+          nx: radialX,
+          nz: radialZ,
+        },
+        centerY,
+        0.98,
+        height,
+        {
+          masonryHex: STONE,
+          revealHex: TRIM_WHITE,
+          trimHex: TRIM_WHITE,
+          glassHex: GLASS,
+          trimWidthMeters: 0.12,
+          revealDepthMeters: ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.drumWindowRevealMeters,
+        },
+      );
     }
   }
 
@@ -884,20 +825,75 @@ export function buildRotundaLandmark(
   pushBeamBetween(sink, [0, clockY, clockZ + 0.12], [0.22, clockY + 0.21, clockZ + 0.12], 0.045, TRIM_WHITE);
   pushBeamBetween(sink, [0, clockY, clockZ + 0.12], [-0.1, clockY - 0.19, clockZ + 0.12], 0.04, TRIM_WHITE);
 
-  // Recessed door, fanlight, flanking windows, and the broad stair run.
-  pushBox(sink, 0, drumR + 0.06, 4.25, 0.18, terraceY, terraceY + 4.65, LAMP_DARK);
-  pushBox(sink, 0, drumR + 0.16, 3.15, 0.12, terraceY + 0.12, terraceY + 3.95, BRONZE);
-  pushBox(sink, 0, drumR + 0.22, 0.09, 0.1, terraceY + 0.2, terraceY + 3.82, TRIM_WHITE);
-  pushBox(sink, 0, drumR + 0.24, 2.8, 0.1, terraceY + 3.85, terraceY + 4.38, GLASS);
-  for (const x of [-0.72, 0, 0.72]) {
-    pushBox(sink, x, drumR + 0.31, 0.065, 0.06, terraceY + 3.9, terraceY + 4.32, TRIM_WHITE);
-  }
+  // Recessed door, transom, flanking windows, and the broad stair run. The
+  // dark backing is only the deep interior shadow plane; bronze leaves and
+  // glazing sit behind the proud masonry annulus rather than on the wall face.
+  const frontFrame = (x: number) => ({ cx: x, cz: drumR + 0.12, ux: 1, uz: 0, nx: 0, nz: 1 });
+  const doorWidth = 3.15;
+  const doorY0 = terraceY + 0.12;
+  const doorY1 = terraceY + 3.95;
+  const doorPlanes = pushRectangularApertureRelief(
+    sink,
+    sink,
+    frontFrame(0),
+    (doorY0 + doorY1) / 2,
+    doorWidth,
+    doorY1 - doorY0,
+    {
+      masonryHex: STONE,
+      revealHex: STONE,
+      trimHex: TRIM_WHITE,
+      includeGlazing: false,
+      sashBars: false,
+      physicalSill: false,
+      trimWidthMeters: 0.18,
+      revealDepthMeters: 0.17,
+    },
+  );
+  const doorBacking = doorPlanes.glassOffsetMeters - 0.004;
+  const doorLeaf = doorPlanes.sashFaceOffsetMeters;
+  pushOpeningPlanePanel(sink, frontFrame(0), -doorWidth / 2, doorWidth / 2, doorY0, doorY1, doorBacking, LAMP_DARK, 0.82);
+  pushOpeningPlanePanel(sink, frontFrame(0), -doorWidth / 2 + 0.04, -0.035, doorY0 + 0.04, doorY1 - 0.04, doorLeaf, BRONZE, 0.92);
+  pushOpeningPlanePanel(sink, frontFrame(0), 0.035, doorWidth / 2 - 0.04, doorY0 + 0.04, doorY1 - 0.04, doorLeaf, BRONZE, 1.0);
+  pushOpeningPlanePanel(sink, frontFrame(0), -0.035, 0.035, doorY0 + 0.04, doorY1 - 0.04, doorLeaf + 0.012, TRIM_WHITE, 0.96);
+  pushRectangularApertureRelief(
+    sink,
+    sink,
+    frontFrame(0),
+    terraceY + 4.13,
+    2.8,
+    0.52,
+    {
+      masonryHex: STONE,
+      revealHex: TRIM_WHITE,
+      trimHex: TRIM_WHITE,
+      glassHex: GLASS,
+      trimWidthMeters: 0.1,
+      physicalSill: false,
+      physicalLintel: false,
+    },
+  );
+  // Restrained broad architrave masses remain outside the aperture construction;
+  // no paneled-door or fanlight joinery beyond the simple division is claimed.
   pushBox(sink, -2.28, drumR + 0.17, 0.32, 0.18, terraceY, terraceY + 4.75, TRIM_WHITE);
   pushBox(sink, 2.28, drumR + 0.17, 0.32, 0.18, terraceY, terraceY + 4.75, TRIM_WHITE);
   pushBox(sink, 0, drumR + 0.18, 4.9, 0.2, terraceY + 4.58, terraceY + 4.92, TRIM_WHITE);
   for (const x of [-4.35, 4.35]) {
-    pushBox(sink, x, drumR + 0.08, 1.24, 0.14, terraceY + 1.0, terraceY + 3.4, TRIM_WHITE);
-    pushBox(sink, x, drumR + 0.16, 0.94, 0.12, terraceY + 1.16, terraceY + 3.24, GLASS);
+    pushRectangularApertureRelief(
+      sink,
+      sink,
+      frontFrame(x),
+      terraceY + 2.2,
+      0.94,
+      2.08,
+      {
+        masonryHex: STONE,
+        revealHex: TRIM_WHITE,
+        trimHex: TRIM_WHITE,
+        glassHex: GLASS,
+        trimWidthMeters: 0.13,
+      },
+    );
   }
   pushSouthStairConstruction(sink, terraceY);
   pushSouthStairHandrails(sink, terraceY);
@@ -922,6 +918,22 @@ export function buildRotundaLandmark(
   body.receiveShadow = true;
   const rotunda = new THREE.Group();
   rotunda.name = "landmark-rotunda";
+  rotunda.userData.features = {
+    measuredHeightEvidence: true,
+    recessedDrumWindowApertures: true,
+    recessedLowerArchedOpenings: true,
+    recessedPorticoDoorLeaves: true,
+    drumWindowRevealMeters: ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.drumWindowRevealMeters,
+    bronzeStatueMaterial: "existing-dark-bronze-palette",
+  };
+  rotunda.userData.provenance = {
+    openingConstruction: {
+      classification: ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.openingConstructionClassification,
+      evidence: ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.source,
+      revealDepthRangeMeters: ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.openingRevealEvidenceMeters,
+      annotation: OPENING_RECESS_EVIDENCE.annotation,
+    },
+  };
   rotunda.add(body);
   rotunda.rotation.y = yaw;
   rotunda.position.set(cx, section?.rotunda.bottomElevation ?? 0, cz);
