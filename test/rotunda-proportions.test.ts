@@ -186,7 +186,27 @@ describe("Rotunda measured vertical proportions", () => {
 
     expect(stats.meshCount).toBe(1);
     expect(stats.vertexColored).toBe(true);
-    expect(stats.triangles).toBe(9290);
+    // +640 triangles over the pre-APERTURE1 measured baseline (9,290) are the
+    // physical reveal/arch-head construction cost; the combined Rotunda+Cabell
+    // lane delta is therefore 640, far below the 4,000-triangle lane budget.
+    expect(stats.triangles).toBe(9930);
     expect(stats.triangles).toBeLessThanOrEqual(10250);
+  });
+
+  it("annotates opening construction as derived rather than surveyed ornament", () => {
+    const materials = createWorldMaterials();
+    const group = new THREE.Group();
+    buildRotundaLandmark(group, [0, 0], world, materials);
+    const rotunda = group.getObjectByName("landmark-rotunda")!;
+
+    expect(rotunda.userData.features).toMatchObject({
+      recessedDrumWindowApertures: true,
+      recessedLowerArchedOpenings: true,
+      recessedPorticoDoorLeaves: true,
+      drumWindowRevealMeters: 0.16,
+    });
+    expect(rotunda.userData.provenance.openingConstruction.classification).toContain("derived");
+    expect(rotunda.userData.provenance.openingConstruction.annotation).toContain("No voussoir");
+    materials.dispose();
   });
 });

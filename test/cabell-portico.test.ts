@@ -126,6 +126,23 @@ describe("Old Cabell temple-front fidelity", () => {
     expect(hasVertex(stats.positions, openings.sidePortalX, 5.08, 9.37)).toBe(true);
   });
 
+  it("annotates aperture construction and bronze response without invented ornament", () => {
+    const materials = createWorldMaterials();
+    const group = new THREE.Group();
+    buildCabellLandmark(group, [0, 0], world, materials);
+    const cabell = group.getObjectByName("landmark-old-cabell-hall")!;
+
+    expect(cabell.userData.features).toMatchObject({
+      recessedWindowApertures: true,
+      recessedPortalLeaves: true,
+      windowRevealDepthMeters: CABELL_FACADE_DEPTH_CONSTRUCTION.windowRevealDepthMeters,
+      bronzeDoorMaterial: "existing-dark-bronze-palette",
+    });
+    expect(cabell.userData.provenance.openingConstruction.jambDepth).toContain("100-200 mm");
+    expect(cabell.userData.provenance.openingConstruction.ornament).toContain("no invented");
+    materials.dispose();
+  });
+
   it("keeps the narrowed temple front merged, vertex-colored, and exactly budgeted", () => {
     const stats = measureCabell();
     const forwardPorticoXs = stats.positions
