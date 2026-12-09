@@ -55,6 +55,13 @@ function productionRing(building: WorldBuilding): [number, number][] {
   return simplifyRing(ring, Math.min(0.5, Math.max(0.15, halfWidth * 0.04))) as [number, number][];
 }
 
+function edgeFramesForTest(ring: readonly [number, number][]): Array<{ index: number; length: number }> {
+  return ring.map((a, index) => {
+    const b = ring[(index + 1) % ring.length]!;
+    return { index, length: Math.hypot(b[0] - a[0], b[1] - a[1]) };
+  });
+}
+
 function productionOwnershipPlan(spec: EngineeringWayFacadeOwnershipSpec): { building: WorldBuilding; ring: [number, number][]; height: number; plan: FacadeOpeningPlan } {
   const source = building(spec.buildingId);
   const ring = productionRing(source);
@@ -139,13 +146,17 @@ describe("Engineering Way measured facade opening ownership", () => {
       expect(second, spec.buildingId).toEqual(first);
       const ownedKeys = spec.entrances.map((entrance) => `${spec.buildingId}:measured-engineering-way:${entrance.osmNodeId}:entrance`);
       const found = first.edges.flatMap((edge) => edge.openings.filter((opening) => ownedKeys.includes(opening.key)));
-      expect(found.map((opening) => opening.key).sort(), spec.buildingId).toEqual([...ownedKeys].sort());
+      expect([...new Set(found.map((opening) => opening.key))].sort(), spec.buildingId).toEqual([...ownedKeys].sort());
+      for (const entrance of spec.entrances) {
+        const key = `${spec.buildingId}:measured-engineering-way:${entrance.osmNodeId}:entrance`;
+        expect(found.filter((opening) => opening.key === key), `${entrance.osmNodeId} corner leaf count`).toHaveLength(entrance.corner ? 2 : 1);
+      }
       for (const opening of found) {
         expect(opening.representation).toBe("deep-geometric");
         expect(opening.casingKind).toBe("entrance");
       }
       const allEntranceOwners = first.edges.flatMap((edge) => edge.openings.filter((opening) => opening.casingKind === "entrance"));
-      expect(allEntranceOwners.map((opening) => opening.key).sort(), `${spec.buildingId} has no inferred parallel entry census`).toEqual([...ownedKeys].sort());
+      expect([...new Set(allEntranceOwners.map((opening) => opening.key))].sort(), `${spec.buildingId} has no inferred parallel entry census`).toEqual([...ownedKeys].sort());
       for (const edge of first.edges) {
         expect(facadeOpeningOwnershipRectanglesOverlap(edge.openings), `${spec.buildingId} edge ${edge.edgeIndex}`).toBe(false);
       }
@@ -194,9 +205,51 @@ describe("Engineering Way measured facade opening ownership", () => {
     }
   });
 
+  it("represents the measured Chemical corner entrance as one logical owner split only across its two measured wall leaves", () => {
+    const spec = engineeringWayOwnershipSpecFor("w44528542");
+    expect(spec?.entrances.map((entrance) => entrance.osmNodeId)).toEqual(["n565615780"]);
+    const entrance = spec?.entrances[0];
+    expect(entrance?.corner).toEqual({ secondaryEdgeIndex: 8, primaryLeafWidthMeters: 0.9, secondaryLeafWidthMeters: 0.9 });
+    expect(entrance?.depthMeters).toBeGreaterThanOrEqual(0.18);
+    const { ring, plan } = productionOwnershipPlan(spec!);
+    const key = "w44528542:measured-engineering-way:n565615780:entrance";
+    const fragments = plan.edges.flatMap((edge) => edge.openings.filter((opening) => opening.key === key));
+    expect(fragments.map((opening) => opening.edgeIndex).sort()).toEqual([7, 8]);
+    expect(new Set(fragments.map((opening) => opening.key)).size).toBe(1);
+    for (const opening of fragments) {
+      expect(opening.widthMeters).toBeCloseTo(0.9, 5);
+      expect(opening.representation).toBe("deep-geometric");
+      const edge = edgeFramesForTest(ring).find((candidate) => candidate.index === opening.edgeIndex)!;
+      const half = edge.length / 2;
+      const startsAtNegativeBoundary = Math.abs((opening.alongMeters - opening.ownershipWidthMeters / 2) + half) < 0.095;
+      const endsAtPositiveBoundary = Math.abs((opening.alongMeters + opening.ownershipWidthMeters / 2) - half) < 0.095;
+      expect(startsAtNegativeBoundary || endsAtPositiveBoundary, `edge ${opening.edgeIndex} measured corner boundary`).toBe(true);
+    }
+    expect(plan.selectiveDepth?.entranceKey ?? null).toBeNull();
+    expect(plan.edges.flatMap((edge) => edge.openings).filter((opening) => opening.casingKind === "entrance")).toHaveLength(2);
+  });
+
+  it("assigns the paired measured courtyard nodes to exactly one owner on their measured buildings", () => {
+    const paired = ENGINEERING_WAY_FACADE_OWNERSHIP.flatMap((spec) => spec.entrances
+      .filter((entrance) => entrance.osmNodeId === "n565615780" || entrance.osmNodeId === "n565615781")
+      .map((entrance) => ({ buildingId: spec.buildingId, osmNodeId: entrance.osmNodeId })));
+    expect(paired).toEqual([
+      { buildingId: "w44528451", osmNodeId: "n565615781" },
+      { buildingId: "w44528542", osmNodeId: "n565615780" },
+    ]);
+    const wilsdorf = productionOwnershipPlan(engineeringWayOwnershipSpecFor("w44528451")!).plan;
+    expect(wilsdorf.legacyDetailPreserved).toBe(true);
+    const key = "w44528451:measured-engineering-way:n565615781:entrance";
+    const fragments = wilsdorf.edges.flatMap((edge) => edge.openings.filter((opening) => opening.key === key));
+    expect(fragments.map((opening) => opening.edgeIndex).sort()).toEqual([11, 12]);
+    expect(fragments.every((opening) => opening.representation === "deep-geometric")).toBe(true);
+    expect(wilsdorf.edges.flatMap((edge) => edge.openings).filter((opening) => opening.casingKind === "entrance")).toHaveLength(2);
+  });
+
   it("emits corridor detail into the existing ordinary solid/window chunk sinks inside documented triangle budgets", () => {
     const expectations = new Map([
-      ["w44528542", { baseline: 294, after: 294, budget: 500 }],
+      ["w44528542", { baseline: 294, after: 326, budget: 500 }],
+      ["w44528451", { baseline: 508, after: 536, budget: 600 }],
       ["w44528421", { baseline: 370, after: 506, budget: 700 }],
       ["w44528393", { baseline: 312, after: 350, budget: 550 }],
     ] as const);
@@ -213,7 +266,7 @@ describe("Engineering Way measured facade opening ownership", () => {
       baselineTotal += expectation.baseline;
       afterTotal += triangles;
     }
-    expect(afterTotal - baselineTotal).toBe(174);
+    expect(afterTotal - baselineTotal).toBe(234);
     expect(afterTotal - baselineTotal).toBeLessThanOrEqual(6000);
   });
 

@@ -19,7 +19,7 @@ if (!url || !outDir) {
   process.exit(2);
 }
 
-const LANE_ID = "engway5-opening-ownership";
+const LANE_ID = "engfac1-chemical-entry";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 let lockHeld = false;
 
@@ -137,7 +137,7 @@ const views = [
 const MAX_SETTLE_DRIFT_METERS = 0.05;
 const RENDERER_DELTA_BOUNDS = {
   maxAdditionalCallsAcrossMatchedViews: 0,
-  maxAdditionalTrianglesPerView: 10000,
+  maxAdditionalTrianglesPerView: 250,
 };
 // Measured directly from the exact 968a763 base: Thornton 2180, Olsson 1423,
 // Wilsdorf 1064. The lane may add at most 6000 triangles beyond that clean
@@ -149,11 +149,12 @@ const EXISTING_COST_GATES = {
   "landmark-olsson-hall": 2500,
   "landmark-wilsdorf-hall": 3000,
 };
-// Chemical, Jesser, and MAE detail is emitted into their existing ordinary
-// chunk sinks; no new landmark object or per-building mesh is created.
+// Chemical, paired Wilsdorf courtyard fabric, Jesser, and MAE detail are
+// emitted into their existing ordinary chunk sinks; no new landmark object or
+// per-building mesh is created.
 const NEW_COST_GATES = {};
-const EXACT_BASE_ORDINARY_TRIANGLES = { "w44528542": 294, "w44528421": 370, "w44528393": 312 };
-const ORDINARY_TRIANGLE_BUDGETS = { "w44528542": 500, "w44528421": 700, "w44528393": 550 };
+const EXACT_BASE_ORDINARY_TRIANGLES = { "w44528542": 294, "w44528451": 508, "w44528421": 370, "w44528393": 312 };
+const ORDINARY_TRIANGLE_BUDGETS = { "w44528542": 500, "w44528451": 600, "w44528421": 700, "w44528393": 550 };
 function yawToward(fromX, fromZ, toX, toZ) {
   return Math.atan2(-(toX - fromX), -(toZ - fromZ));
 }
@@ -346,7 +347,10 @@ await page.addInitScript((landmarkIds) => {
   }));
 }, proofDiscoveredLandmarkIds);
 
-await page.goto(url, { waitUntil: "domcontentloaded" });
+const proofUrl = new URL(url);
+proofUrl.searchParams.set("uvaProofHideLocalAvatar", "1");
+proofUrl.searchParams.set("uvaProofHideNpcs", "1");
+await page.goto(proofUrl.toString(), { waitUntil: "domcontentloaded" });
 const menuButton = page.getByRole("button", { name: /enter the grounds/i }).first();
 await menuButton.waitFor({ state: "visible", timeout: 90000 });
 await menuButton.click({ timeout: 60000 });
@@ -472,7 +476,7 @@ const summary = {
   consoleErrors,
   pageErrors,
 };
-const reportPath = path.join(outDir, `${label}-engway5-opening-ownership-proof.json`);
+const reportPath = path.join(outDir, `${label}-${LANE_ID}-proof.json`);
 await writeFile(reportPath, `${JSON.stringify(summary, null, 2)}\n`);
 await browser.close();
 collision.dispose();
