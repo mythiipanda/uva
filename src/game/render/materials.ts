@@ -55,16 +55,103 @@ const TURF_REFERENCE_ALBEDO = linearColorGlsl(GRASS);
  * and procedural relief derivatives remain clamped against speckle.
  */
 export const MATERIAL_RESPONSE_CALIBRATION = {
-  shadeIndirectBoost: 0.5,
+  shadeIndirectBoost: 0.24,
   shadeGoldenBoost: 0.05,
   shadeFloor: 0.03,
   shadeAlbedoSqrtMix: 0.32,
+  brickMidBandInnerPixelPitch: 0.065,
+  brickMidBandOuterPixelPitch: 0.3,
+  brickMidBandZeroPixelPitch: 0.6,
+  turfCompressionOffLawn: 0.72,
+  turfCompressionLawn: 0.9,
   lotlWashStrength: 0.27,
   lotlWashColorHex: 0xffad4d,
   textureBumpScale: 0.025,
   proceduralBumpStrength: 2.6,
   proceduralBumpMaxDerivative: 0.055,
 } as const;
+
+function smoothstep01(edge0: number, edge1: number, value: number): number {
+  const t = Math.min(1, Math.max(0, (value - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Exact band enclosure for the brick mid-scale octave. The smooth interior
+ * shoulder avoids a hard popping cutoff, while the mathematical smoothstep is
+ * exactly zero at or below 0.02 m/px and at or above 0.6 m/px, so the octave
+ * cannot double-count close mortar or print distant corduroy.
+ */
+export function brickMidBandWeight(pixelPitch: number): number {
+  return smoothstep01(0.02, MATERIAL_RESPONSE_CALIBRATION.brickMidBandInnerPixelPitch, pixelPitch)
+    * (1 - smoothstep01(MATERIAL_RESPONSE_CALIBRATION.brickMidBandOuterPixelPitch, MATERIAL_RESPONSE_CALIBRATION.brickMidBandZeroPixelPitch, pixelPitch));
+}
+
+function fract(value: number): number {
+  return value - Math.floor(value);
+}
+
+function hash12TestModel(x: number, y: number): number {
+  let p3x = fract(x * 0.1031);
+  let p3y = fract(y * 0.1031);
+  let p3z = fract(x * 0.1031);
+  const dot = p3x * (p3y + 33.33) + p3y * (p3z + 33.33) + p3z * (p3x + 33.33);
+  p3x += dot;
+  p3y += dot;
+  p3z += dot;
+  return fract((p3x + p3y) * p3z);
+}
+
+/** TypeScript twin of the shader's mid-range brick tonal octave at unit
+ * weight, used by objective tests to prove the carrier has no systematic
+ * albedo-darkening mean. The GLSL keeps the same cell dimensions, salts, wave
+ * periods, and amplitude coefficients. */
+export function brickMidToneAt(xMeters: number, yMeters: number): number {
+  const courseHeight = 0.082;
+  const unitLength = 0.24;
+  const courseCoordinate = yMeters / (courseHeight * 3);
+  const courseIndex = Math.floor(courseCoordinate);
+  const unitCoordinate = xMeters / (unitLength * 3) + ((courseIndex + 1000) % 2) * 0.5;
+  const unitIndex = Math.floor(unitCoordinate);
+  const cellX = unitIndex + 23.7;
+  const cellY = courseIndex + 9.2;
+  const clusterTone = hash12TestModel(cellX * 1.618034 + 8.9, cellY * 1.618034 + 3.4) - 0.5;
+  const clusterWarmth = hash12TestModel(cellY * 2.317 + 15.6, cellX * 2.317 + 6.8) - 0.5;
+  const courseWave = Math.sin(Math.PI * 2 * fract(courseCoordinate));
+  const unitWave = Math.sin(Math.PI * 2 * fract(unitCoordinate) + clusterWarmth * 0.7);
+  return clusterTone * 0.072 + courseWave * 0.022 + unitWave * 0.014;
+}
+
+/** Deterministic noon reference used only to keep the shade calibration in a
+ * bounded outdoor sun/sky ratio. Values are a stylized Lambert calibration
+ * model, not a claimed radiometric measurement of the site. */
+export function estimateNoonShadeDiffuseRatio(
+  directDiffuse = 1,
+  indirectDiffuse = 0.25,
+  referenceAlbedo = 0.32,
+  shadeResponse = 0.95,
+  darkMaterialNeed = 1,
+): number {
+  const shadedIndirect = indirectDiffuse
+    * (1 + shadeResponse * (0.25 + darkMaterialNeed * 0.75) * MATERIAL_RESPONSE_CALIBRATION.shadeIndirectBoost)
+    + Math.sqrt(referenceAlbedo) * MATERIAL_RESPONSE_CALIBRATION.shadeFloor * shadeResponse * darkMaterialNeed;
+  return shadedIndirect / (directDiffuse + indirectDiffuse);
+}
+
+/** Compression amount mirrored by the GLSL turf cascade. It applies wherever
+ * ground-facing mown vegetation is present; the Lawn corridor only increases
+ * the strength because its broad mowing signal is most explicitly authored. */
+export function turfCompressionAmount(vegetationMask: number, groundFacing: number, lawnMask: number): number {
+  const offLawn = MATERIAL_RESPONSE_CALIBRATION.turfCompressionOffLawn * vegetationMask * groundFacing;
+  return offLawn + (MATERIAL_RESPONSE_CALIBRATION.turfCompressionLawn - offLawn) * lawnMask;
+}
+
+/** Deterministic restrained per-opening glazing multiplier mirrored by the
+ * window shader hash. It is luminance/reflectance variation only, not dirt or
+ * a bitmap texture. */
+export function glassOpeningLuminanceVariation(openingSeed: number): number {
+  return 0.92 + Math.min(1, Math.max(0, openingSeed)) * 0.16;
+}
 
 const LOTL_WASH_COLOR = linearColorGlsl(MATERIAL_RESPONSE_CALIBRATION.lotlWashColorHex);
 
@@ -296,6 +383,7 @@ float uvaDarkMaterialNeed = 1.0 - smoothstep(0.3, 0.62, uvaAlbedoLum);
 uvaIndirect *= 1.0 + uvaFullyShaded * uvaShadeResponse * (0.25 + uvaDarkMaterialNeed * 0.75) * (${glslFloat(MATERIAL_RESPONSE_CALIBRATION.shadeIndirectBoost)} + uvaGoldenAmount * ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.shadeGoldenBoost)}) * uvaShadeDaylight;
 vec3 uvaAlbedoLift = mix(uvaAlbedo, sqrt(uvaAlbedo), ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.shadeAlbedoSqrtMix)});
 uvaIndirect += uvaAlbedoLift * uvaIndirectTint * uvaFullyShaded * uvaDarkMaterialNeed * uvaShadeResponse * ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.shadeFloor)} * uvaShadeDaylight;
+uvaIndirect *= 1.0 - uvaSkyOcclusion;
 
 float uvaIndirectLum = dot(uvaIndirect, vec3(0.2126, 0.7152, 0.0722));
 float uvaBounceMask = pow(clamp(1.0 - abs(uvaWorldNormal.y), 0.0, 1.0), 1.6);
@@ -349,6 +437,7 @@ float uvaSurfaceMicroRelief = 0.0;
 float uvaSurfaceGrazingSheen = 0.0;
 float uvaSurfaceBumpHeight = 0.0;
 float uvaSurfaceBumpStrength = 0.0;
+float uvaSkyOcclusion = 0.0;
 float uvaOpeningIndex = 0.0;
 float uvaMaterialIndex = 2.0;
 float uvaConfidenceIndex = 3.0;
@@ -415,7 +504,7 @@ if (uvaSurfaceDetail > 0.001) {
   }
   float uvaAggregateFineFade = uvaHighDetail * (1.0 - smoothstep(4.5, 18.0, uvaDetailDistance)) * (1.0 - smoothstep(0.006, 0.019, uvaDetailPixelPitch));
   float uvaAggregateMediumFade = uvaHighDetail * (1.0 - smoothstep(8.0, 32.0, uvaDetailDistance)) * (1.0 - smoothstep(0.012, 0.04, uvaDetailPixelPitch));
-  float uvaAggregateCoarseFade = uvaHighDetail * (1.0 - smoothstep(14.0, 46.0, uvaDetailDistance)) * (1.0 - smoothstep(0.026, 0.085, uvaDetailPixelPitch));
+  float uvaAggregateCoarseFade = uvaHighDetail * (1.0 - smoothstep(16.0, 64.0, uvaDetailDistance)) * (1.0 - smoothstep(0.026, 0.14, uvaDetailPixelPitch));
   float uvaAggregateFine = 0.0;
   float uvaAggregateMedium = 0.0;
   float uvaAggregateCoarse = 0.0;
@@ -511,6 +600,58 @@ if (uvaSurfaceDetail > 0.001) {
   float uvaMineralMask = uvaNeutral * uvaMidLuma * (0.3 + 0.7 * uvaUpFacing)
     * (1.0 - max(max(uvaBrickMask, uvaVegetationMask), uvaGlassMask))
     * (1.0 - uvaAsphaltMask) * (1.0 - uvaSoilMask * 0.55);
+
+  // Derived from the measured OSM Lawn axis used by the world generator
+  // (origin [-0.0388, 0.4449], direction [-0.3916, 0.9201]). The same axis
+  // already owns the continuous mowing-lane response below; here it also
+  // supplies a narrow analytic covered-walk sky-visibility approximation.
+  vec2 uvaLawnAxisOrigin = vec2(-0.03877, 0.44485);
+  vec2 uvaLawnAxisDirection = vec2(-0.391635, 0.920121);
+  vec2 uvaLawnRelative = vUvaWorldPosition.xz - uvaLawnAxisOrigin;
+  float uvaLawnT = dot(uvaLawnRelative, uvaLawnAxisDirection);
+  float uvaLawnL = dot(uvaLawnRelative, vec2(-uvaLawnAxisDirection.y, uvaLawnAxisDirection.x));
+  float uvaLawnLongitudinal = smoothstep(-18.0, -8.0, uvaLawnT) * (1.0 - smoothstep(334.0, 346.0, uvaLawnT));
+  float uvaLawnCorridorMask = uvaLawnLongitudinal * (1.0 - smoothstep(43.0, 52.0, abs(uvaLawnL)));
+  float uvaLawnMask = uvaLawnCorridorMask * uvaGroundFacing * uvaVegetationMask;
+
+  // Restrained analytic sky visibility/contact response. No bitmap or uniform
+  // AO is involved: the term is nonzero only inside the measured long covered-
+  // walk strips (or at the authored base of an encoded facade), is driven by
+  // surface normal plus height/depth gradients, is clamped, and fades with
+  // camera distance. The colonnade terrain profile is a smooth low-order
+  // approximation of the terrain-following centerline; its purpose is only a
+  // conservative contact falloff, not terrain reconstruction. Depth is measured
+  // inward from the open Lawn-facing edge, so ceilings darken toward the rear
+  // wall rather than receiving a flat dark band.
+  float uvaColonnadeLongitudinal = smoothstep(6.0, 12.0, uvaLawnT) * (1.0 - smoothstep(198.0, 206.0, uvaLawnT));
+  float uvaColonnadeAbsL = abs(uvaLawnL);
+  float uvaColonnadeStripMask = uvaColonnadeLongitudinal
+    * smoothstep(27.2, 28.8, uvaColonnadeAbsL)
+    * (1.0 - smoothstep(34.2, 36.0, uvaColonnadeAbsL));
+  // Positive/negative l are east/west, while abs(l) increases outward from the
+  // open Lawn edge toward the rear wall on both sides. Depth therefore must not
+  // be sign-flipped per side: zero at the column/opening line, maximum beside
+  // the rear wall.
+  float uvaColonnadeDepth = clamp(uvaColonnadeAbsL - 29.45, 0.0, 3.0);
+  float uvaColonnadeDepthOcclusion = smoothstep(0.25, 2.45, uvaColonnadeDepth);
+  float uvaApproxColonnadeGrade = 0.15
+    + smoothstep(12.0, 42.0, uvaLawnT)
+    - smoothstep(92.0, 112.0, uvaLawnT)
+    - 1.1 * smoothstep(175.0, 198.0, uvaLawnT);
+  float uvaHeightAboveApproxGrade = max(vUvaWorldPosition.y - uvaApproxColonnadeGrade, 0.0);
+  float uvaVerticalSurface = 1.0 - smoothstep(0.34, 0.78, abs(uvaDetailNormal.y));
+  float uvaDownFacingSurface = smoothstep(0.18, 0.72, -uvaDetailNormal.y);
+  float uvaBaseContact = (1.0 - smoothstep(0.06, 0.82, uvaHeightAboveApproxGrade)) * uvaVerticalSurface;
+  float uvaCapitalContact = smoothstep(2.42, 2.86, uvaHeightAboveApproxGrade)
+    * (1.0 - smoothstep(3.04, 3.32, uvaHeightAboveApproxGrade)) * uvaVerticalSurface;
+  float uvaFacadeBaseContact = uvaFacadeLane * (1.0 - smoothstep(0.04, 0.72, uvaFacadeUv.y)) * step(-0.25, uvaFacadeUv.y) * uvaVertical;
+  float uvaContactDistanceFade = 1.0 - smoothstep(45.0, 120.0, uvaDetailDistance);
+  float uvaColonnadeSkyOcclusion = (
+    uvaDownFacingSurface * uvaColonnadeDepthOcclusion * 0.22 +
+    uvaGroundFacing * uvaColonnadeDepthOcclusion * 0.1 +
+    uvaBaseContact * 0.16 + uvaCapitalContact * 0.1
+  ) * uvaColonnadeStripMask;
+  uvaSkyOcclusion = clamp((uvaColonnadeSkyOcclusion + uvaFacadeBaseContact * 0.11) * uvaContactDistanceFade, 0.0, 0.3);
   vec3 uvaGray = vec3(uvaLuma);
   vec3 uvaDetailColor = uvaBase;
   vec3 uvaBrickColor = uvaGray + (uvaBase - uvaGray) * (0.78 + uvaDetailNoise * 0.14);
@@ -542,8 +683,8 @@ if (uvaSurfaceDetail > 0.001) {
     vec2 uvaBrickUnitCell = vec2(uvaBrickUnitIndex, uvaBrickCourseIndex) + uvaBrickOrientationSalt;
     float uvaBrickUnitToneSeed = uvaHash12(uvaBrickUnitCell * 1.618034 + vec2(4.7, 9.1));
     float uvaBrickUnitWarmthSeed = uvaHash12(uvaBrickUnitCell.yx * 2.317 + vec2(13.3, 2.6));
-    float uvaBrickUnitTone = 0.955 + uvaBrickUnitToneSeed * 0.09;
-    float uvaBrickUnitWarmth = (uvaBrickUnitWarmthSeed - 0.5) * 0.042;
+    float uvaBrickUnitTone = 0.945 + uvaBrickUnitToneSeed * 0.11;
+    float uvaBrickUnitWarmth = (uvaBrickUnitWarmthSeed - 0.5) * 0.052;
     vec3 uvaBrickUnitColor = uvaBrickColor * vec3(
       uvaBrickUnitTone * (1.0 + uvaBrickUnitWarmth),
       uvaBrickUnitTone,
@@ -556,6 +697,35 @@ if (uvaSurfaceDetail > 0.001) {
     float uvaBrickMortarVertical = clamp(uvaBrickMortarVerticalCoverage, 0.0, 1.0) * uvaBrickVerticalDetailFade;
     uvaBrickColor = mix(uvaBrickColor, vec3(0.34, 0.295, 0.235), uvaBrickMortarHorizontal * 0.065);
     uvaBrickColor = mix(uvaBrickColor, vec3(0.34, 0.295, 0.235), uvaBrickMortarVertical * 0.22);
+  }
+  // Mid-range brick cascade octave. The close per-unit/mortar carrier above
+  // correctly minifies away, but real fired-clay facades retain restrained
+  // course-group shadowing and multi-unit tonal clustering at walking
+  // distances. This term is deliberately albedo-zero-mean: sinusoidal course
+  // modulation integrates to zero over its period and the cluster hashes are
+  // centered rather than added as a darkening wash. Its smoothstep enclosure
+  // is exactly zero outside the pixel-pitch band mirrored by brickMidBandWeight.
+  float uvaBrickMidBandWeight = smoothstep(0.02, ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.brickMidBandInnerPixelPitch)}, uvaDetailPixelPitch)
+    * (1.0 - smoothstep(${glslFloat(MATERIAL_RESPONSE_CALIBRATION.brickMidBandOuterPixelPitch)}, ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.brickMidBandZeroPixelPitch)}, uvaDetailPixelPitch));
+  float uvaBrickMidBandFade = uvaBrickMask * uvaBrickMidBandWeight * (1.0 - smoothstep(42.0, 95.0, uvaDetailDistance));
+  if (uvaBrickMidBandFade > 0.001) {
+    vec2 uvaBrickMidOrientationSalt = abs(uvaDetailNormal.x) > abs(uvaDetailNormal.z) ? vec2(23.7, 9.2) : vec2(7.1, 19.3);
+    float uvaBrickMidCourseCoordinate = uvaDetailUv.y / (uvaBrickCourseHeight * 3.0);
+    float uvaBrickMidCourseIndex = floor(uvaBrickMidCourseCoordinate);
+    float uvaBrickMidUnitCoordinate = uvaDetailUv.x / (uvaBrickUnitLength * 3.0) + mod(uvaBrickMidCourseIndex + 1000.0, 2.0) * 0.5;
+    float uvaBrickMidUnitIndex = floor(uvaBrickMidUnitCoordinate);
+    vec2 uvaBrickMidCell = vec2(uvaBrickMidUnitIndex, uvaBrickMidCourseIndex) + uvaBrickMidOrientationSalt;
+    float uvaBrickMidClusterTone = uvaHash12(uvaBrickMidCell * 1.618034 + vec2(8.9, 3.4)) - 0.5;
+    float uvaBrickMidClusterWarmth = uvaHash12(uvaBrickMidCell.yx * 2.317 + vec2(15.6, 6.8)) - 0.5;
+    float uvaBrickMidCourseWave = sin(6.2831853 * fract(uvaBrickMidCourseCoordinate));
+    float uvaBrickMidUnitWave = sin(6.2831853 * fract(uvaBrickMidUnitCoordinate) + uvaBrickMidClusterWarmth * 0.7);
+    float uvaBrickMidTone = uvaBrickMidClusterTone * 0.072 + uvaBrickMidCourseWave * 0.022 + uvaBrickMidUnitWave * 0.014;
+    vec3 uvaBrickMidColor = uvaBrickColor * vec3(
+      1.0 + uvaBrickMidTone + uvaBrickMidClusterWarmth * 0.038,
+      1.0 + uvaBrickMidTone * 0.92,
+      1.0 + uvaBrickMidTone * 0.84 - uvaBrickMidClusterWarmth * 0.026
+    );
+    uvaBrickColor = mix(uvaBrickColor, uvaBrickMidColor, uvaBrickMidBandFade);
   }
   uvaDetailColor = mix(uvaDetailColor, uvaBrickColor, uvaBrickMask);
   float uvaVegetationTone = uvaMacroCentered * 0.72 + uvaMiddleCentered * 0.42 + uvaFineCentered * 0.14;
@@ -630,18 +800,9 @@ if (uvaSurfaceDetail > 0.001) {
     * (1.0 - smoothstep(80.0, 300.0, uvaDetailDistance));
   vec2 uvaTurfGrainCell = mod(floor(uvaTurfP * 31.0), 512.0);
   float uvaTurfGrainCentered = (uvaHash12(uvaTurfGrainCell + vec2(26.3, 14.1)) - 0.5) * uvaTurfGrainFade;
-  // Derived from the measured OSM Lawn axis used by the world generator
-  // (origin [-0.0388, 0.4449], direction [-0.3916, 0.9201]). The 5.4 m mowing
-  // lane width is an authored maintenance-scale inference already used by the
-  // terrain vertex colors; here it is continuous rather than triangle-interpolated.
-  vec2 uvaLawnAxisOrigin = vec2(-0.03877, 0.44485);
-  vec2 uvaLawnAxisDirection = vec2(-0.391635, 0.920121);
-  vec2 uvaLawnRelative = uvaTurfP - uvaLawnAxisOrigin;
-  float uvaLawnT = dot(uvaLawnRelative, uvaLawnAxisDirection);
-  float uvaLawnL = dot(uvaLawnRelative, vec2(-uvaLawnAxisDirection.y, uvaLawnAxisDirection.x));
-  float uvaLawnLongitudinal = smoothstep(-18.0, -8.0, uvaLawnT) * (1.0 - smoothstep(334.0, 346.0, uvaLawnT));
-  float uvaLawnCorridorMask = uvaLawnLongitudinal * (1.0 - smoothstep(43.0, 52.0, abs(uvaLawnL)));
-  float uvaLawnMask = uvaLawnCorridorMask * uvaGroundFacing * uvaVegetationMask;
+  // The 5.4 m mowing lane width is an authored maintenance-scale inference
+  // already used by the terrain vertex colors; here it is continuous rather
+  // than triangle-interpolated.
   float uvaMowingLane = uvaLawnL / 5.4;
   float uvaMowingLaneIndex = floor(uvaMowingLane);
   float uvaMowingPhase = uvaMowingLane - uvaMowingLaneIndex;
@@ -653,7 +814,7 @@ if (uvaSurfaceDetail > 0.001) {
   // the triangulated Lawn their raw interpolation also reads as large angular
   // paper patches. Compress that faceting toward the measured/design Lawn
   // albedo, then reintroduce straight mowing bands and continuous fiber grain.
-  float uvaTurfCompression = mix(0.38 * uvaVegetationMask * uvaGroundFacing, 0.88, uvaLawnMask);
+  float uvaTurfCompression = mix(${glslFloat(MATERIAL_RESPONSE_CALIBRATION.turfCompressionOffLawn)} * uvaVegetationMask * uvaGroundFacing, ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.turfCompressionLawn)}, uvaLawnMask);
   uvaVegetationColor = mix(uvaVegetationColor, ${TURF_REFERENCE_ALBEDO}, uvaTurfCompression);
   uvaVegetationColor *= vec3(1.0 + uvaLawnMowing * 0.058, 1.0 + uvaLawnMowing * 0.05, 1.0 + uvaLawnMowing * 0.034);
   // Walking-scale ground finish: maintained turf is never albedo-flat over
@@ -662,12 +823,12 @@ if (uvaSurfaceDetail > 0.001) {
   // non-periodic (no tiling/corduroy mechanism) and distance-faded; lifting
   // its restrained amplitude only on ground-facing turf keeps tree canopy and
   // the distant field unchanged while removing the flat-plastic mid-field.
-  uvaVegetationColor *= 1.0 + uvaVegetationTone * (0.1 + uvaGroundFacing * 0.07) + uvaBrushCentered * uvaGroundFacing * 0.012 + uvaTurfFiberCentered * 0.17 + uvaTurfClumpCentered * 0.13 + uvaTurfSwardCentered * 0.075 + uvaTurfMeadowCentered * 0.082 + uvaTurfGrainCentered * 0.076;
+  uvaVegetationColor *= 1.0 + uvaVegetationTone * (0.1 + uvaGroundFacing * 0.07) + uvaBrushCentered * uvaGroundFacing * 0.012 + uvaTurfFiberCentered * 0.17 + uvaTurfClumpCentered * 0.16 + uvaTurfSwardCentered * 0.095 + uvaTurfMeadowCentered * 0.082 + uvaTurfGrainCentered * 0.076;
   float uvaVegetationPatchNoise = (uvaMacroCentered * 0.68 + uvaMiddleCentered * 0.44) * uvaGroundFacing;
   float uvaVegetationHueNoise = (uvaFineCentered * 0.7 + uvaBrushCentered * 0.12) * uvaGroundFacing;
-  uvaVegetationColor.r *= 1.0 + uvaVegetationPatchNoise * 0.046 + uvaVegetationHueNoise * 0.038 + uvaTurfFiberCentered * 0.055 + uvaTurfClumpCentered * 0.036 + uvaTurfSwardCentered * 0.055 + uvaTurfMeadowCentered * 0.05 + uvaTurfGrainCentered * 0.018;
-  uvaVegetationColor.g *= 1.0 + uvaVegetationPatchNoise * 0.03 + uvaTurfFiberCentered * 0.025 + uvaTurfClumpCentered * 0.016 + uvaTurfSwardCentered * 0.026 + uvaTurfMeadowCentered * 0.022 + uvaTurfGrainCentered * 0.01;
-  uvaVegetationColor.b *= 1.0 - uvaVegetationPatchNoise * 0.046 - uvaVegetationHueNoise * 0.038 - uvaTurfFiberCentered * 0.045 - uvaTurfClumpCentered * 0.03 - uvaTurfSwardCentered * 0.048 - uvaTurfMeadowCentered * 0.044 - uvaTurfGrainCentered * 0.016;
+  uvaVegetationColor.r *= 1.0 + uvaVegetationPatchNoise * 0.046 + uvaVegetationHueNoise * 0.038 + uvaTurfFiberCentered * 0.055 + uvaTurfClumpCentered * 0.044 + uvaTurfSwardCentered * 0.064 + uvaTurfMeadowCentered * 0.05 + uvaTurfGrainCentered * 0.018;
+  uvaVegetationColor.g *= 1.0 + uvaVegetationPatchNoise * 0.03 + uvaTurfFiberCentered * 0.025 + uvaTurfClumpCentered * 0.02 + uvaTurfSwardCentered * 0.031 + uvaTurfMeadowCentered * 0.022 + uvaTurfGrainCentered * 0.01;
+  uvaVegetationColor.b *= 1.0 - uvaVegetationPatchNoise * 0.046 - uvaVegetationHueNoise * 0.038 - uvaTurfFiberCentered * 0.045 - uvaTurfClumpCentered * 0.036 - uvaTurfSwardCentered * 0.056 - uvaTurfMeadowCentered * 0.044 - uvaTurfGrainCentered * 0.016;
   float uvaDryPatch = smoothstep(0.12, 0.32, uvaMacroCentered + uvaMiddleCentered * 0.28) * uvaGroundFacing;
   uvaVegetationColor = mix(uvaVegetationColor, uvaVegetationColor * vec3(1.1, 1.015, 0.76), uvaDryPatch * mix(0.18, 0.055, uvaLawnMask));
   uvaDetailColor = mix(uvaDetailColor, uvaVegetationColor, uvaVegetationMask * (1.0 - uvaBrickMask));
@@ -683,7 +844,7 @@ if (uvaSurfaceDetail > 0.001) {
     * (1.0 - smoothstep(24.0, 100.0, uvaDetailDistance))
     * (1.0 - smoothstep(0.12, 0.38, uvaDetailPixelPitch));
   float uvaPavementBinderCentered = (uvaValueNoise(uvaDetailUv * 1.65 + vec2(8.6, 19.4)) - 0.5) * uvaPavementBinderFade;
-  vec3 uvaMineralColor = uvaDetailColor * uvaMineralTint * (1.0 + uvaMacroCentered * 0.018 + uvaMineralAggregate * 0.07 + uvaPavementBinderCentered * 0.1 + uvaMineralPore * 0.032 + uvaHardscapePore * 0.042 + uvaHardscapeAggregate * uvaHardscapeUpFacing * 0.16);
+  vec3 uvaMineralColor = uvaDetailColor * uvaMineralTint * (1.0 + uvaMacroCentered * 0.018 + uvaMineralAggregate * 0.088 + uvaPavementBinderCentered * 0.12 + uvaMineralPore * 0.036 + uvaHardscapePore * 0.048 + uvaHardscapeAggregate * uvaHardscapeUpFacing * 0.2);
   uvaDetailColor = mix(uvaDetailColor, uvaMineralColor, uvaMineralMask * 0.8);
   // Pale cement binder varies at trowel/panel scale rather than as soil-like
   // mottling. Keep the tonal terms zero-mean, low-amplitude, and both distance-
@@ -706,14 +867,14 @@ if (uvaSurfaceDetail > 0.001) {
   uvaWarmCastConcreteColor.r *= 1.0 + uvaWarmCastConcreteBinderCentered * 0.016 + uvaFineCentered * 0.006;
   uvaWarmCastConcreteColor.b *= 1.0 - uvaWarmCastConcreteBinderCentered * 0.014 - uvaFineCentered * 0.005;
   uvaDetailColor = mix(uvaDetailColor, uvaWarmCastConcreteColor, uvaWarmCastConcreteMask * 0.72);
-  float uvaPaintedTrimFinish = uvaMiddleCentered * 0.012 + uvaFineCentered * 0.014 + uvaBrushCentered * 0.022 + uvaMineralPore * 0.022;
+  float uvaPaintedTrimFinish = uvaMiddleCentered * 0.018 + uvaFineCentered * 0.02 + uvaBrushCentered * 0.028 + uvaMineralPore * 0.026;
   vec3 uvaPaintedTrimColor = uvaGray + (uvaDetailColor - uvaGray) * (0.985 + uvaDetailMiddle * 0.015);
   uvaPaintedTrimColor *= 1.0 + uvaPaintedTrimFinish;
-  uvaDetailColor = mix(uvaDetailColor, uvaPaintedTrimColor, uvaPaintedTrimMask * 0.46);
+  uvaDetailColor = mix(uvaDetailColor, uvaPaintedTrimColor, uvaPaintedTrimMask * 0.56);
   float uvaClayMask = smoothstep(0.055, 0.1, uvaRedEdge) * uvaBrickHue
     * (1.0 - smoothstep(0.18, 0.3, uvaChroma)) * uvaHardscapeUpFacing * (1.0 - uvaGlassMask);
   vec3 uvaClayColor = uvaGray + (uvaDetailColor - uvaGray) * (0.92 + uvaDetailMiddle * 0.08);
-  uvaClayColor *= 1.0 + uvaMiddleCentered * 0.025 + uvaFineCentered * 0.035 + uvaWalkingGrain * 0.085 + uvaPavementBinderCentered * 0.075 + uvaHardscapePore * 0.052;
+  uvaClayColor *= 1.0 + uvaMiddleCentered * 0.03 + uvaFineCentered * 0.04 + uvaWalkingGrain * 0.105 + uvaPavementBinderCentered * 0.09 + uvaHardscapePore * 0.058;
   uvaDetailColor = mix(uvaDetailColor, uvaClayColor, uvaClayMask * 0.8);
   float uvaAsphaltGrain = uvaWalkingGrain * 1.05 + uvaFineCentered * 0.08;
   float uvaAsphaltWear = uvaMacroCentered * 0.2 + uvaMiddleCentered * 0.16;
@@ -933,6 +1094,7 @@ float uvaSurfaceMicroRelief = 0.0;
 float uvaSurfaceGrazingSheen = 0.0;
 float uvaSurfaceBumpHeight = 0.0;
 float uvaSurfaceBumpStrength = 0.0;
+float uvaSkyOcclusion = 0.0;
 if (uvaSurfaceDetail > 0.001) {
   vec3 uvaDetailNormal = normalize(vUvaWorldNormal);
   vec2 uvaDetailUv = abs(uvaDetailNormal.y) > 0.55
@@ -961,6 +1123,7 @@ float uvaSurfaceMicroRelief = 0.0;
 float uvaSurfaceGrazingSheen = 0.0;
 float uvaSurfaceBumpHeight = 0.0;
 float uvaSurfaceBumpStrength = 0.0;
+float uvaSkyOcclusion = 0.0;
 `;
 
 const ATMOSPHERIC_FOG = /* glsl */ `
@@ -1099,12 +1262,12 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
       .replace(LAMBERT_OUTGOING, STYLIZED_OUTGOING)
       .replace(FOG_INCLUDE, ATMOSPHERIC_FOG);
   };
-  material.customProgramCacheKey = () => `uva-stylized-lambert-v14-warm-cast-concrete-v1-${surfaceDetailMode}`;
-  material.userData.uvaStylizedLightingVersion = 14;
+  material.customProgramCacheKey = () => `uva-stylized-lambert-v15-material-response-${surfaceDetailMode}`;
+  material.userData.uvaStylizedLightingVersion = 15;
 }
 
 export function hasStylizedLighting(material: THREE.MeshLambertMaterial): boolean {
-  return material.userData.uvaStylizedLightingVersion === 14 && Object.prototype.hasOwnProperty.call(material, "onBeforeCompile");
+  return material.userData.uvaStylizedLightingVersion === 15 && Object.prototype.hasOwnProperty.call(material, "onBeforeCompile");
 }
 
 export function applyStylizedLightingToObject(root: THREE.Object3D): void {
@@ -1135,13 +1298,26 @@ function applyGlassReflection(material: THREE.MeshLambertMaterial): void {
       vec2 uvaGlassDetailUv = abs(uvaGlassNormal.y) > 0.55
         ? vUvaWorldPosition.xz
         : (abs(uvaGlassNormal.x) > abs(uvaGlassNormal.z) ? vec2(vUvaWorldPosition.z, vUvaWorldPosition.y) : vec2(vUvaWorldPosition.x, vUvaWorldPosition.y));
+      // Merged window geometry does not carry the authoring opening index into
+      // this material. Use a coarse stable world/projection cell instead: the
+      // cell is large enough that one sash normally owns one identity, small
+      // enough that adjacent bays usually differ, and salted by orientation so
+      // parallel facades do not share one canonical blue. This is restrained
+      // luminance/reflectance variation only; no grime or texture carrier.
+      float uvaGlassOrientationSalt = abs(uvaGlassNormal.x) > abs(uvaGlassNormal.z) ? 3.1 : 7.7;
+      vec2 uvaWindowCell = floor(uvaGlassDetailUv * vec2(0.46, 0.58) + vec2(19.7, 7.3) + vec2(uvaGlassOrientationSalt));
+      float uvaGlassOpeningSeed = uvaHash12(uvaWindowCell * vec2(1.317, 2.119) + vec2(41.2, 5.7));
+      float uvaGlassReflectSeed = uvaHash12(uvaWindowCell.yx * vec2(2.113, 1.571) + vec2(9.4, 27.6));
+      float uvaGlassOpeningLuminance = 0.92 + uvaGlassOpeningSeed * 0.16;
+      float uvaGlassOpeningReflectance = 0.92 + uvaGlassReflectSeed * 0.16;
+      uvaGlassTint *= uvaGlassOpeningLuminance;
       float uvaMuntinDetail = smoothstep(0.85, 1.0, uvaSurfaceDetail) * (1.0 - smoothstep(70.0, 220.0, length(cameraPosition - vUvaWorldPosition)));
       float uvaMullionX = smoothstep(0.86, 0.97, abs(fract(uvaGlassDetailUv.x * 1.9) - 0.5) * 2.0);
       float uvaMullionY = smoothstep(0.88, 0.98, abs(fract(uvaGlassDetailUv.y * 1.35) - 0.5) * 2.0);
       float uvaMuntin = max(uvaMullionX, uvaMullionY * 0.65) * uvaMuntinDetail * uvaGlassVertical;
       vec3 uvaGlassReflection = uvaGlassTint * uvaGlassVertical * (0.22 + uvaGlassGrazing * 0.78) * (0.45 + uvaGlassSunward * 0.55) * (1.0 - uvaNightAmount * 0.58);
+      uvaGlassReflection *= uvaGlassOpeningReflectance;
       uvaGlassReflection *= 1.0 - uvaMuntin * 0.22;
-      vec2 uvaWindowCell = floor(uvaGlassDetailUv * vec2(0.72, 0.82) + vec2(19.7, 7.3));
       float uvaWindowRandom = uvaHash12(uvaWindowCell + vec2(17.0, 31.0));
       float uvaWindowBrightness = uvaHash12(uvaWindowCell.yx + vec2(13.0, 7.0));
       float uvaWindowLit = step(0.58, uvaWindowRandom) * (0.52 + uvaWindowBrightness * 0.48) * uvaWarmLightAmount * uvaGlassVertical;
@@ -1149,7 +1325,7 @@ function applyGlassReflection(material: THREE.MeshLambertMaterial): void {
       vec3 outgoingLight = uvaStylized * (1.0 - uvaMuntin * 0.08) + uvaGlassReflection + totalEmissiveRadiance * uvaWindowLit + uvaWindowGlow;`,
     );
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-glass-v9`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-glass-v10`;
 }
 
 function applyWaterShimmer(material: THREE.MeshLambertMaterial, waterTime: { value: number }): void {

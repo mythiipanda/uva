@@ -18,16 +18,18 @@ describe("walking-scale hardscape material finish mechanism", () => {
   });
 
   it("keeps hardscape grain amplitude restrained and asphalt/paver responses inside the shared material pathway", () => {
-    expect(materialsSource).toContain("uvaHardscapeAggregate * uvaHardscapeUpFacing * 0.16");
+    expect(materialsSource).toContain("uvaHardscapeAggregate * uvaHardscapeUpFacing * 0.2");
     expect(materialsSource).toContain("uvaAsphaltGrain * 0.24");
-    expect(materialsSource).toContain("uvaWalkingGrain * 0.085");
+    expect(materialsSource).toContain("uvaWalkingGrain * 0.105");
     expect(materialsSource).not.toContain("uvaHardscapeAggregate * uvaHardscapeUpFacing * 0.42");
     expect(materialsSource).not.toContain("uvaAsphaltGrain * 0.13");
-    expect(materialsSource).toContain("uva-stylized-lambert-v14-");
+    expect(materialsSource).toContain("uva-stylized-lambert-v15-");
   });
 
   it("suppresses contour-like turf blotch amplitude while preserving finite fiber detail", () => {
-    expect(materialsSource).toContain("mix(0.38 * uvaVegetationMask * uvaGroundFacing, 0.88, uvaLawnMask)");
+    expect(materialsSource).toContain("turfCompressionOffLawn");
+    expect(materialsSource).toContain("turfCompressionLawn");
+    expect(materialsSource).toContain("uvaVegetationMask * uvaGroundFacing");
     expect(materialsSource).toContain("smoothstep(0.12, 0.32, uvaMacroCentered + uvaMiddleCentered * 0.28)");
     expect(materialsSource).toContain("uvaDryPatch * mix(0.18, 0.055, uvaLawnMask)");
     expect(materialsSource).toContain("uvaTurfCellJitter");
