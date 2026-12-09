@@ -2443,6 +2443,11 @@ export interface FacadeOpeningPlan {
   xPhaseByEdge: readonly number[];
   edges: FacadeOpeningPlanEdge[];
   selectiveDepth: SelectiveDepthPlan | null;
+  /** Ownership-only measured entrance reconciliation for manually classified
+   * contemporary fabric whose bounded legacy detail census predates the
+   * punched-masonry ownership planner. Shader-backing cells preserve the
+   * existing facade rhythm; no applied-window census is invented. */
+  legacyDetailPreserved?: boolean;
 }
 
 export interface FacadeOpeningPlanOptions {
@@ -2919,7 +2924,7 @@ function pushWindows(
   const floors = floorCountFor(building, height, style, facade);
   const floorPitch = floorPitchFor(building, height, style, facade);
   const tier = detailTier(facade);
-  if (openingPlan) {
+  if (openingPlan && !openingPlan.legacyDetailPreserved) {
     let plannedCount = 0;
     const edgeByIndex = new Map(edges.map((edge) => [edge.index, edge]));
     for (const edgePlan of openingPlan.edges) {
@@ -3024,6 +3029,18 @@ function pushWindows(
           exactEntrances?.some((placed) => placed.edgeIndex === edge.index && Math.abs(along - placed.along) < placed.width / 2 + spec.width / 2 + 0.42)
         ) {
           continue;
+        }
+        if (floor === 0 && openingPlan?.legacyDetailPreserved) {
+          const overlapsOwnedEntrance = openingPlan.edges
+            .find((candidate) => candidate.edgeIndex === edge.index)
+            ?.openings.some((opening) => {
+              if (opening.casingKind !== "entrance") return false;
+              const openingCenterY = opening.centerYMeters;
+              const overlapX = Math.abs(along - opening.alongMeters) < (spec.width + opening.widthMeters) / 2 + 0.04;
+              const overlapY = Math.abs(centerY - openingCenterY) < (spec.height + opening.heightMeters) / 2 + 0.04;
+              return overlapX && overlapY;
+            });
+          if (overlapsOwnedEntrance) continue;
         }
         if (floor === 0 && facade?.opening === "storefront" && primary?.index === edge.index) continue;
         const detailed = floor === 0 || (richDetail(tier) && style === "classical" && floor === 1 && primary?.index === edge.index);
