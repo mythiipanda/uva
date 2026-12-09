@@ -8,9 +8,12 @@ import { collectMeasuredStairRuns, type MeasuredStairRun } from "../steps";
 import { pushOrientedBox } from "./classical";
 import { facadeEdges, facadePoint, nearestEdge, projectAlong, pushFacadeBox, pushGlassGrid, type FacadeEdge } from "./fabric";
 
-const MORTAR = 0x7b5145;
-const PAVER = 0x93584a;
-const PAVER_LIGHT = 0xa06654;
+// Warm mineral court palette. The prior dark red-brown pairing read as one
+// broad dark-red sheet at walking scale; the reconstructed court uses lighter
+// warm brick/sand mineral tones with shallow low-contrast control joints.
+const MORTAR = 0x8a705c;
+const PAVER = 0xb08162;
+const PAVER_LIGHT = 0xc0926f;
 const SOIL = 0x766049;
 const STAIR_TREAD = 0x9c968a;
 const STAIR_WALL = 0x77473c;
@@ -79,6 +82,128 @@ export const COMMERCE_COURTYARD_MASKS: readonly (readonly Vec2[])[] = Object.fre
   SHUMWAY_CRESCENT_COURT_MASK,
   COURT_CONNECTOR_MASK,
 ]);
+
+function distanceToPolygon(x: number, z: number, ring: readonly Vec2[]): number {
+  if (pointInPolygon(x, z, ring)) return 0;
+  let best = Infinity;
+  for (let index = 0; index < ring.length; index += 1) {
+    const a = ring[index]!;
+    const b = ring[(index + 1) % ring.length]!;
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const lengthSq = dx * dx + dz * dz;
+    const t = lengthSq < 1e-12 ? 0 : Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / lengthSq));
+    best = Math.min(best, Math.hypot(x - (a[0] + dx * t), z - (a[1] + dz * t)));
+  }
+  return best;
+}
+
+/**
+ * Measured building-contact court bands. The authored courtyard masks are
+ * labelled inferred negative-space boundaries; the measured Cobb/Shumway
+ * footprint edges are the hard building-contact constraints. For every
+ * court-facing measured facade edge this derives a shallow contact band from
+ * the wall face outward, so the canonical court surface physically reaches
+ * the measured facade instead of leaving an uncovered grass strip. The band
+ * depth is inferred walking-scale construction, not a measured court edge.
+ */
+export function commerceCourtContactBands(world: WorldSnapshot): Vec2[][] {
+  const bands: Vec2[][] = [];
+  const depth = 2.05;
+  for (const id of ["w1290085119", "w1290085120"]) {
+    const building = world.buildings.find((candidate) => candidate.id === id);
+    if (!building) continue;
+    for (const edge of facadeEdges(building.footprint)) {
+      if (edge.length < 0.5) continue;
+      const [mx, mz] = facadePoint(edge, 0, 1.0);
+      const nearCourt = COMMERCE_COURTYARD_MASKS.some((ring) => distanceToPolygon(mx, mz, ring) <= 2.8);
+      if (!nearCourt) continue;
+      const half = edge.length / 2 + 0.55;
+      bands.push([
+        facadePoint(edge, -half, 0.04),
+        facadePoint(edge, half, 0.04),
+        facadePoint(edge, half, depth),
+        facadePoint(edge, -half, depth),
+      ]);
+    }
+  }
+  return bands;
+}
+
+interface ExteriorClipper {
+  ax: number;
+  az: number;
+  ox: number;
+  oz: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+/**
+ * Exterior half-planes for measured footprint edges. Each clipper keeps the
+ * side of the edge line outside the measured building. They are applied only
+ * within a tight locality radius of each small court grid unit, where the
+ * measured facades facing the court are long straight runs and the clip is
+ * exact; residual corner error is bounded to centimetres and embedded inside
+ * the solid wall contact.
+ */
+function commerceFootprintExteriorClippers(footprints: readonly (readonly Vec2[])[]): ExteriorClipper[] {
+  const clippers: ExteriorClipper[] = [];
+  for (const ring of footprints) {
+    for (let index = 0; index < ring.length; index += 1) {
+      const a = ring[index]!;
+      const b = ring[(index + 1) % ring.length]!;
+      const dx = b[0] - a[0];
+      const dz = b[1] - a[1];
+      const length = Math.hypot(dx, dz);
+      if (length < 0.01) continue;
+      const mx = (a[0] + b[0]) / 2;
+      const mz = (a[1] + b[1]) / 2;
+      for (const sign of [1, -1]) {
+        const ox = (dz / length) * sign;
+        const oz = (-dx / length) * sign;
+        if (!pointInPolygon(mx + ox * 0.05, mz + oz * 0.05, ring)) {
+          clippers.push({
+            ax: a[0],
+            az: a[1],
+            ox,
+            oz,
+            minX: Math.min(a[0], b[0]) - 0.05,
+            maxX: Math.max(a[0], b[0]) + 0.05,
+            minZ: Math.min(a[1], b[1]) - 0.05,
+            maxZ: Math.max(a[1], b[1]) + 0.05,
+          });
+          break;
+        }
+      }
+    }
+  }
+  return clippers;
+}
+
+function clipConvexToExterior(points: readonly Vec2[], clipper: ExteriorClipper): Vec2[] {
+  const inside = (p: Vec2) => (p[0] - clipper.ax) * clipper.ox + (p[1] - clipper.az) * clipper.oz >= -1e-9;
+  const output: Vec2[] = [];
+  for (let index = 0; index < points.length; index += 1) {
+    const current = points[index]!;
+    const previous = points[(index + points.length - 1) % points.length]!;
+    const currentInside = inside(current);
+    const previousInside = inside(previous);
+    if (currentInside !== previousInside) {
+      const dx = current[0] - previous[0];
+      const dz = current[1] - previous[1];
+      const denominator = dx * clipper.ox + dz * clipper.oz;
+      if (Math.abs(denominator) > 1e-12) {
+        const t = Math.max(0, Math.min(1, -((previous[0] - clipper.ax) * clipper.ox + (previous[1] - clipper.az) * clipper.oz) / denominator));
+        output.push([previous[0] + dx * t, previous[1] + dz * t]);
+      }
+    }
+    if (currentInside) output.push(current);
+  }
+  return output;
+}
 
 /** Probe points deliberately placed inside paver cells, not in mortar joints. */
 export const COMMERCE_PUBLIC_REALM_SURFACE_PROBES = Object.freeze([
@@ -553,6 +678,7 @@ function pushCourtyardPavers(
   sink: GeometrySink,
   world: WorldSnapshot,
   terrain: TerrainSampler | undefined,
+  bands: readonly (readonly Vec2[])[],
 ): number {
   const minX = 15.5;
   const maxX = 55.5;
@@ -562,158 +688,270 @@ function pushCourtyardPavers(
   const commerceFootprints = world.buildings
     .filter((building) => building.id === "w1290085119" || building.id === "w1290085120")
     .map((building) => building.footprint);
+  const clippers = commerceFootprintExteriorClippers(commerceFootprints);
 
+  // One canonical court surface ownership graph. Coverage is the union of
+  // the authored inferred negative-space masks and the measured-facade
+  // contact bands, minus the measured building footprints. Every walking
+  // surface inside the positive court is emitted exactly once from this
+  // shared-node grid: a continuous warm-mineral structural bed plus inset
+  // wearing units whose narrow gaps form shallow recessed control joints.
+  const insideFootprint = (x: number, z: number) => commerceFootprints.some((ring) => pointInPolygon(x, z, ring));
+  // The two retained authored planting beds are deliberate planting
+  // construction owned by pushPlantingRoom, not by the mineral court surface.
+  const plantingBeds = [
+    { cx: 4, cz: 345.7, ux: 1, uz: 0.15, width: 4.4, depth: 1.55 },
+    { cx: 34.6, cz: 355.15, ux: 0.923, uz: 0.384, width: 7.2, depth: 1.72 },
+  ].map((bed) => {
+    const length = Math.hypot(bed.ux, bed.uz) || 1;
+    return { ...bed, ux: bed.ux / length, uz: bed.uz / length };
+  });
+  const insidePlantingBed = (x: number, z: number): boolean => plantingBeds.some((bed) => {
+    const dx = x - bed.cx;
+    const dz = z - bed.cz;
+    const along = dx * bed.ux + dz * bed.uz;
+    const across = -dx * bed.uz + dz * bed.ux;
+    return Math.abs(along) <= bed.width / 2 + 0.02 && Math.abs(across) <= bed.depth / 2 + 0.02;
+  });
+  const covered = (x: number, z: number): boolean => {
+    if (insideFootprint(x, z)) return false;
+    if (insidePlantingBed(x, z)) return false;
+    if (pointInsideAny(x, z, COMMERCE_COURTYARD_MASKS)) return true;
+    return pointInsideAny(x, z, bands);
+  };
+
+  const half = cell / 2;
   interface CellRecord { ix: number; iz: number; x0: number; z0: number }
   const cells: CellRecord[] = [];
-  const occupied = new Set<string>();
   for (let ix = 0; minX + ix * cell < maxX; ix += 1) {
     for (let iz = 0; minZ + iz * cell < maxZ; iz += 1) {
       const x0 = minX + ix * cell;
       const z0 = minZ + iz * cell;
-      const cx = x0 + cell / 2;
-      const cz = z0 + cell / 2;
-      if (!pointInsideAny(cx, cz, COMMERCE_COURTYARD_MASKS)) continue;
-      const clearancePoints = [
-        [cx, cz] as Vec2,
-        [x0 + 0.18, z0 + 0.18] as Vec2,
-        [x0 + cell - 0.18, z0 + 0.18] as Vec2,
-        [x0 + cell - 0.18, z0 + cell - 0.18] as Vec2,
-        [x0 + 0.18, z0 + cell - 0.18] as Vec2,
-      ];
-      if (clearancePoints.some(([x, z]) => commerceFootprints.some((ring) => pointInPolygon(x, z, ring)))) continue;
-      cells.push({ ix, iz, x0, z0 });
-      occupied.add(`${ix},${iz}`);
-    }
-  }
-
-  // Clip a continuous mortar bed to the authored masks on the same 1.42 m
-  // grid. Crucially, clipped mortar vertices interpolate the plane of the
-  // paver triangle directly above rather than resampling terrain. The bed is
-  // therefore vertically parallel to the wearing course even where concave
-  // mask clipping introduces partial cells; independently draped planes were
-  // able to poke through the pavers on this steep courtyard terrain.
-  const mortarRgb = colorRGB(MORTAR).map((channel) => channel * 0.92) as [number, number, number];
-  const maskClipPieces = COMMERCE_COURTYARD_MASKS.map((mask) => {
-    const source = signedPolygonArea(mask) >= 0 ? [...mask] : [...mask].reverse();
-    if (isConvexPolygon(source)) return [source];
-    return triangulateSimplePolygon(source).map(([ia, ib, ic]) => [source[ia]!, source[ib]!, source[ic]!] as Vec2[]);
-  });
-  interface PaverPlaneTriangle {
-    a: Vec2;
-    b: Vec2;
-    c: Vec2;
-    ay: number;
-    by: number;
-    cy: number;
-  }
-  const paverLift = 0.061;
-  const half = cell / 2;
-  const subcells: { x0: number; z0: number; x1: number; z1: number; px0: number; pz0: number; px1: number; pz1: number; hex: number; tint: number }[] = [];
-  for (const record of cells) {
-    for (const dx of [0, half]) {
-      for (const dz of [0, half]) {
-        const jointInset = 0.018;
-        const x0 = record.x0 + dx;
-        const z0 = record.z0 + dz;
-        const x1 = record.x0 + dx + half;
-        const z1 = record.z0 + dz + half;
-        subcells.push({
-          x0,
-          z0,
-          x1,
-          z1,
-          px0: x0 + jointInset,
-          pz0: z0 + jointInset,
-          px1: x1 - jointInset,
-          pz1: z1 - jointInset,
-          hex: PAVER,
-          tint: 0.976 + ((record.x0 * 11 + record.z0 * 7 + dx * 3 + dz * 5) & 3) * 0.008,
-        });
-      }
-    }
-  }
-  const planeYAt = (triangle: PaverPlaneTriangle, x: number, z: number): number => {
-    const denominator = (triangle.b[1] - triangle.c[1]) * (triangle.a[0] - triangle.c[0]) + (triangle.c[0] - triangle.b[0]) * (triangle.a[1] - triangle.c[1]);
-    const wa = ((triangle.b[1] - triangle.c[1]) * (x - triangle.c[0]) + (triangle.c[0] - triangle.b[0]) * (z - triangle.c[1])) / denominator;
-    const wb = ((triangle.c[1] - triangle.a[1]) * (x - triangle.c[0]) + (triangle.a[0] - triangle.c[0]) * (z - triangle.c[1])) / denominator;
-    const wc = 1 - wa - wb;
-    return wa * triangle.ay + wb * triangle.by + wc * triangle.cy;
-  };
-  const pushPlanarMortarTriangle = (source: PaverPlaneTriangle, a: Vec2, b: Vec2, c: Vec2, drop: number, rgb: readonly [number, number, number]): void => {
-    const pa: readonly [number, number, number] = [a[0], planeYAt(source, a[0], a[1]) - drop, a[1]];
-    const pb: readonly [number, number, number] = [b[0], planeYAt(source, b[0], b[1]) - drop, b[1]];
-    const pc: readonly [number, number, number] = [c[0], planeYAt(source, c[0], c[1]) - drop, c[1]];
-    const ux = pb[0] - pa[0];
-    const uy = pb[1] - pa[1];
-    const uz = pb[2] - pa[2];
-    const vx = pc[0] - pa[0];
-    const vy = pc[1] - pa[1];
-    const vz = pc[2] - pa[2];
-    const upward = uz * vx - ux * vz > 0;
-    const second = upward ? pb : pc;
-    const third = upward ? pc : pb;
-    pushTri(sink, pa[0], pa[1], pa[2], second[0], second[1], second[2], third[0], third[1], third[2], 0, 1, 0, rgb[0], rgb[1], rgb[2]);
-  };
-  for (const subcell of subcells) {
-    const a = [subcell.x0, subcell.z0] as Vec2;
-    const b = [subcell.x1, subcell.z0] as Vec2;
-    const c = [subcell.x1, subcell.z1] as Vec2;
-    const d = [subcell.x0, subcell.z1] as Vec2;
-    const height = (point: Vec2) => terrainHeight(terrain, point[0], point[1]) + paverLift;
-    const sourceTriangles: PaverPlaneTriangle[] = [
-      { a, b, c, ay: height(a), by: height(b), cy: height(c) },
-      { a, b: c, c: d, ay: height(a), by: height(c), cy: height(d) },
-    ];
-    for (const source of sourceTriangles) {
-      const subject: Vec2[] = [source.a, source.b, source.c];
-      // The authored masks overlap slightly at terrace/court transitions. Use
-      // the single mask covering the largest part of each source triangle for
-      // the hidden structural bed rather than emitting two or three coplanar
-      // duplicate beds there. Visible paver coverage is unchanged; this only
-      // removes z-fighting/cost in overlap zones.
-      let bestMaskIndex = -1;
-      let bestMaskArea = 0;
-      maskClipPieces.forEach((clipPieces, maskIndex) => {
-        let area = 0;
-        for (const clipPiece of clipPieces) area += Math.abs(signedPolygonArea(clipConvexPolygon(subject, clipPiece)));
-        if (area > bestMaskArea) {
-          bestMaskArea = area;
-          bestMaskIndex = maskIndex;
-        }
-      });
-      if (bestMaskIndex >= 0) {
-        const mortarLift = 0.022 + bestMaskIndex * 0.002;
-        const drop = paverLift - mortarLift;
-        for (const clipPiece of maskClipPieces[bestMaskIndex]!) {
-          const clipped = clipConvexPolygon(subject, clipPiece);
-          if (clipped.length < 3) continue;
-          for (let index = 1; index < clipped.length - 1; index += 1) {
-            pushPlanarMortarTriangle(source, clipped[0]!, clipped[index]!, clipped[index + 1]!, drop, mortarRgb);
+      // Coverage is tested at sub-cell centers AND corners rather than only
+      // the cell center: the measured facade contact must not leave a
+      // quantized grass fringe where the footprint or band boundary crosses
+      // a single grid unit. Overhang beyond the inferred negative-space
+      // masks is bounded to one sub-cell and terminated by the mineral arris.
+      let anyCoverage = false;
+      for (const dx of [0, half, cell]) {
+        for (const dz of [0, half, cell]) {
+          if (covered(x0 + Math.min(dx, cell - 0.001), z0 + Math.min(dz, cell - 0.001)) || covered(Math.min(x0 + dx, x0 + cell - 0.001), Math.min(z0 + dz, z0 + cell - 0.001))) {
+            anyCoverage = true;
           }
         }
       }
+      if (!anyCoverage) continue;
+      cells.push({ ix, iz, x0, z0 });
     }
   }
 
-  // Emit the paver wearing course as a uniform shared-node grid. Adjacent
-  // cells evaluate the exact same terrain height at their shared grid nodes,
-  // so the walking surface is continuous even though every cell retains the
-  // inferred 1.42 m unit-paver scale. Deliberately no adaptive midpoint
-  // refinement is used here: that optimization created T-junctions and the
-  // triangular courtyard seams visible at walking height.
-  // Uniform 2 x 2 refinement is still a shared-node grid: every adjacent
-  // paver evaluates identical coordinates/heights across the boundary, while
-  // the 0.71 m nodes follow the courtyard's steep but smooth terrain much
-  // more closely than a single large plane. Tint remains constant within
-  // each 1.42 m paver, so the refinement does not add visual noise.
-  for (const subcell of subcells) {
-    pushDrapedQuad(sink, [
-      [subcell.px0, subcell.pz0] as Vec2,
-      [subcell.px1, subcell.pz0] as Vec2,
-      [subcell.px1, subcell.pz1] as Vec2,
-      [subcell.px0, subcell.pz1] as Vec2,
-    ], paverLift, subcell.hex, terrain, subcell.tint, false);
+  const paverLift = 0.061;
+  // The structural bed sits a constant 39 mm below the wearing course: both
+  // evaluate identical shared-node terrain heights, so the documented
+  // vertical construction separation never collapses into z-fighting even on
+  // the steep measured courtyard terrain.
+  const bedDrop = 0.024;
+  const jointInset = 0.018;
+  const [mr, mg, mb] = colorRGB(MORTAR);
+  const bedRgb = [mr * 0.92, mg * 0.92, mb * 0.92] as const;
+
+  const heightAt = (x: number, z: number, lift: number) => terrainHeight(terrain, x, z) + lift;
+
+  const clipToBuildings = (points: readonly Vec2[]): Vec2[] => {
+    let output = [...points];
+    // Half-plane clipping is only exact for the straight measured facade
+    // runs. The Shumway crescent is concave toward the court, so an infinite
+    // edge line there wrongly classifies genuinely exterior court units as
+    // interior. Clipping is therefore only applied to units that actually
+    // penetrate the measured footprint at at least one corner; fully exterior
+    // units keep their exact grid shape and arris-contact the wall line.
+    if (!output.some(([x, z]) => insideFootprint(x, z))) return output;
+    if (output.every(([x, z]) => insideFootprint(x, z))) return [];
+    const minXc = Math.min(...output.map((p) => p[0]));
+    const maxXc = Math.max(...output.map((p) => p[0]));
+    const minZc = Math.min(...output.map((p) => p[1]));
+    const maxZc = Math.max(...output.map((p) => p[1]));
+    for (const clipper of clippers) {
+      // Locality gate: only footprint edges actually crossing or touching the
+      // unit can clip it. The court-facing measured facades are long straight
+      // runs, so the half-plane clip is exact at the building contact. The
+      // margin is deliberately tight to the unit scale: the measured crescent
+      // footprints contain concave court-facing notches whose infinite
+      // half-planes must not shave genuinely exterior court units further
+      // away.
+      if (clipper.maxX < minXc - 0.42 || clipper.minX > maxXc + 0.42 || clipper.maxZ < minZc - 0.42 || clipper.minZ > maxZc + 0.42) continue;
+      const next = clipConvexToExterior(output, clipper);
+      if (next.length === output.length && output.every((p, i) => p[0] === next[i]![0] && p[1] === next[i]![1])) continue;
+      // Reject clips that shave the wrong side of a distant parallel edge:
+      // only accept when the clipped result still overlaps the original unit.
+      output = next;
+      if (output.length < 3) break;
+    }
+    return output;
+  };
+
+  const pushDrapedFan = (polygon: readonly Vec2[], lift: number, rgb: readonly [number, number, number]): void => {
+    if (polygon.length < 3) return;
+    if (Math.abs(signedPolygonArea(polygon)) < 0.004) return;
+    for (let index = 1; index < polygon.length - 1; index += 1) {
+      pushHorizontalDrapedTriangle(sink, polygon[0]!, polygon[index]!, polygon[index + 1]!, lift, rgb, terrain);
+    }
+  };
+
+  const emittedSubcells = new Set<string>();
+  interface ArrisEdge { ax: number; az: number; bx: number; bz: number }
+  const arrisEdges: ArrisEdge[] = [];
+
+  // First pass: decide exactly which wearing units exist. A unit is emitted
+  // when its center or any of its corners is covered; the measured building
+  // contact is then clipped exactly against the footprint lines.
+  interface UnitRecord { x0: number; z0: number; x1: number; z1: number; tint: number; cellX0: number; cellZ0: number }
+  const units: UnitRecord[] = [];
+  const cellHasUnits = new Set<string>();
+  for (const record of cells) {
+    for (const dx of [0, half]) {
+      for (const dz of [0, half]) {
+        const x0 = record.x0 + dx;
+        const z0 = record.z0 + dz;
+        const x1 = x0 + half;
+        const z1 = z0 + half;
+        const inset = 0.001;
+        // Emission samples the unit center, corners, and edge midpoints: the
+        // measured facades cross the shared grid diagonally, and corner-only
+        // sampling missed wall-adjacent units whose contact strip is the
+        // evidence-required closure of the building/ground junction.
+        const anyCovered = covered((x0 + x1) / 2, (z0 + z1) / 2)
+          || covered(x0 + inset, z0 + inset)
+          || covered(x1 - inset, z0 + inset)
+          || covered(x1 - inset, z1 - inset)
+          || covered(x0 + inset, z1 - inset)
+          || covered((x0 + x1) / 2, z0 + inset)
+          || covered((x0 + x1) / 2, z1 - inset)
+          || covered(x0 + inset, (z0 + z1) / 2)
+          || covered(x1 - inset, (z0 + z1) / 2);
+        if (!anyCovered) continue;
+        // Shallow unit paving cannot honestly drape down the steep measured
+        // hillside falloff at the court margins: where the terrain inside one
+        // unit drops faster than the unit thickness can mediate, the canonical
+        // court surface terminates instead of floating over the slope. The
+        // exposed rim is closed by the mineral arris edges below.
+        const cornerHeights = [
+          terrainHeight(terrain, x0, z0),
+          terrainHeight(terrain, x1, z0),
+          terrainHeight(terrain, x1, z1),
+          terrainHeight(terrain, x0, z1),
+          terrainHeight(terrain, (x0 + x1) / 2, (z0 + z1) / 2),
+        ];
+        // Shallow mineral unit construction mediates ordinary court grades,
+        // but the measured hillside falloff at the court margin drops faster
+        // than any honest wearing unit can follow; the surface terminates in
+        // arris edges there instead of diving below the uphill grade.
+        if (Math.max(...cornerHeights) - Math.min(...cornerHeights) > 0.32) continue;
+        const tint = 0.976 + ((record.x0 * 11 + record.z0 * 7 + dx * 3 + dz * 5) & 3) * 0.008;
+        units.push({ x0, z0, x1, z1, tint, cellX0: record.x0, cellZ0: record.z0 });
+        cellHasUnits.add(`${record.x0.toFixed(3)},${record.z0.toFixed(3)}`);
+      }
+    }
   }
+
+  // The continuous structural bed is emitted once per 1.42 m cell rather
+  // than per wearing unit: it shares the same grid corner nodes, and the
+  // documented vertical separation is preserved by a small curvature-safe
+  // extra drop. This keeps bed cost bounded without opening any joint to
+  // terrain, and the bed exists beneath every emitted wearing unit.
+  for (const record of cells) {
+    if (!cellHasUnits.has(`${record.x0.toFixed(3)},${record.z0.toFixed(3)}`)) continue;
+    // The structural bed shares the wearing units' shallow-construction
+    // limit: on the steep measured hillside falloff the court terminates in
+    // arris edges rather than draping a hidden bed down the slope.
+    const cellCornerHeights = [
+      terrainHeight(terrain, record.x0, record.z0),
+      terrainHeight(terrain, record.x0 + cell, record.z0),
+      terrainHeight(terrain, record.x0 + cell, record.z0 + cell),
+      terrainHeight(terrain, record.x0, record.z0 + cell),
+    ];
+    if (Math.max(...cellCornerHeights) - Math.min(...cellCornerHeights) > 0.45) continue;
+    const cellBedRect: Vec2[] = [
+      [record.x0, record.z0],
+      [record.x0 + cell, record.z0],
+      [record.x0 + cell, record.z0 + cell],
+      [record.x0, record.z0 + cell],
+    ];
+    const clippedCellBed = clipToBuildings(cellBedRect);
+    if (clippedCellBed.length >= 3 && Math.abs(signedPolygonArea(clippedCellBed)) >= 0.004) {
+      pushDrapedFan(clippedCellBed, paverLift - bedDrop - 0.012, bedRgb);
+    }
+  }
+
+  for (const unit of units) {
+    const bedRect: Vec2[] = [
+      [unit.x0, unit.z0],
+      [unit.x1, unit.z0],
+      [unit.x1, unit.z1],
+      [unit.x0, unit.z1],
+    ];
+    const clippedBed = clipToBuildings(bedRect);
+    if (clippedBed.length < 3 || Math.abs(signedPolygonArea(clippedBed)) < 0.004) continue;
+    emittedSubcells.add(`${unit.x0.toFixed(3)},${unit.z0.toFixed(3)}`);
+    const paverRect: Vec2[] = [
+      [unit.x0 + jointInset, unit.z0 + jointInset],
+      [unit.x1 - jointInset, unit.z0 + jointInset],
+      [unit.x1 - jointInset, unit.z1 - jointInset],
+      [unit.x0 + jointInset, unit.z1 - jointInset],
+    ];
+    const clippedPaver = clipToBuildings(paverRect);
+    if (clippedPaver.length >= 3 && Math.abs(signedPolygonArea(clippedPaver)) >= 0.004) {
+      const [pr, pg, pb] = colorRGB(PAVER);
+      pushDrapedFan(clippedPaver, paverLift, [pr * unit.tint, pg * unit.tint, pb * unit.tint]);
+    }
+  }
+
+  // Bounded edge thickness: wherever an emitted unit borders unowned ground,
+  // close the court perimeter physically with a shallow warm-mineral arris
+  // face keyed into the terrain. These are edge faces of the same surface
+  // ownership, not independent floating ribbons or invented retaining walls.
+  const subcellCovered = (x0: number, z0: number): boolean => emittedSubcells.has(`${x0.toFixed(3)},${z0.toFixed(3)}`);
+  for (const record of cells) {
+    for (const dx of [0, half]) {
+      for (const dz of [0, half]) {
+        const x0 = record.x0 + dx;
+        const z0 = record.z0 + dz;
+        const x1 = x0 + half;
+        const z1 = z0 + half;
+        if (!subcellCovered(x0, z0)) continue;
+        const neighbors: { nx0: number; nz0: number; edge: ArrisEdge }[] = [
+          { nx0: x0 - half, nz0: z0, edge: { ax: x0, az: z1, bx: x0, bz: z0 } },
+          { nx0: x0 + half, nz0: z0, edge: { ax: x1, az: z0, bx: x1, bz: z1 } },
+          { nx0: x0, nz0: z0 - half, edge: { ax: x0, az: z0, bx: x1, bz: z0 } },
+          { nx0: x0, nz0: z0 + half, edge: { ax: x1, az: z1, bx: x0, bz: z1 } },
+        ];
+        for (const neighbor of neighbors) {
+          if (subcellCovered(neighbor.nx0, neighbor.nz0)) continue;
+          const midX = (neighbor.edge.ax + neighbor.edge.bx) / 2;
+          const midZ = (neighbor.edge.az + neighbor.edge.bz) / 2;
+          // No arris where the surface continues into the measured building
+          // contact or where coverage simply continues at a partial cell.
+          if (insideFootprint(midX, midZ)) continue;
+          if (covered(midX, midZ) && pointInsideAny(midX, midZ, bands)) continue;
+          arrisEdges.push(neighbor.edge);
+        }
+      }
+    }
+  }
+  const [er, eg, eb] = colorRGB(MORTAR);
+  for (const edge of arrisEdges) {
+    const topA = heightAt(edge.ax, edge.az, paverLift - 0.004);
+    const topB = heightAt(edge.bx, edge.bz, paverLift - 0.004);
+    const bottomA = heightAt(edge.ax, edge.az, -0.03);
+    const bottomB = heightAt(edge.bx, edge.bz, -0.03);
+    const dx = edge.bx - edge.ax;
+    const dz = edge.bz - edge.az;
+    // Outward-facing vertical quad; winding chosen so the face points away
+    // from the court interior using the downward terrain drop direction.
+    pushTri(sink, edge.ax, bottomA, edge.az, edge.bx, bottomB, edge.bz, edge.bx, topB, edge.bz, dz, 0, -dx, er * 0.8, eg * 0.8, eb * 0.8);
+    pushTri(sink, edge.ax, bottomA, edge.az, edge.bx, topB, edge.bz, edge.ax, topA, edge.az, dz, 0, -dx, er * 0.8, eg * 0.8, eb * 0.8);
+  }
+
   return cells.length;
 }
 
@@ -803,6 +1041,7 @@ function stationForSegment(a: Vec2, b: Vec2): { a: WalkStation; b: WalkStation; 
 function pushAccessibleTerraceWalk(
   sink: GeometrySink,
   terrain: TerrainSampler | undefined,
+  bands: readonly (readonly Vec2[])[] = [],
 ): { segments: number; edgeSegments: number } {
   const width = 2.65;
   const half = width / 2;
@@ -814,6 +1053,15 @@ function pushAccessibleTerraceWalk(
   for (let index = 0; index < stations.length - 1; index += 1) {
     const a = stations[index]!;
     const b = stations[index + 1]!;
+    const midX = (a.x + b.x) * 0.5;
+    const midZ = (a.z + b.z) * 0.5;
+    // Inside the positive court the canonical shared-node court surface is
+    // the single walking-surface owner. The terrace-walk overlay must not
+    // layer independent mortar/paver sheets over it there; the route remains
+    // continuous because the court surface itself is the step-free walking
+    // construction across this chain.
+    const insideCourtOwnership = pointInsideAny(midX, midZ, COMMERCE_COURTYARD_MASKS) || pointInsideAny(midX, midZ, bands);
+    if (insideCourtOwnership) continue;
     const mortar = [
       [a.x + a.nx * half, a.z + a.nz * half] as Vec2,
       [a.x - a.nx * half, a.z - a.nz * half] as Vec2,
@@ -1127,15 +1375,10 @@ function decorateCobbThreshold(
   pushGlassGrid(solid, glazing, edge, along, grade + 0.12, 2.65, 2.45, 2, 1, COLUMN_WHITE, COURTYARD_GLASS, 0.13);
   pushFacadeBox(solid, edge, along, 0.04, 3.15, 0.28, grade + 2.58, grade + 2.82, TRIM_WHITE);
   pushTerrainThreshold(solid, edge, along, 3.4, 1.6, terrain);
-  // Cobb's long courtyard elevation meets the terrace on a cross-slope. A
-  // narrow continuous stone terrace edging, rather than exposed terrain,
-  // closes the walking-scale gap between the authored paver field and the
-  // preserved building footprint. It is shallow and adaptive so it remains
-  // grounded without becoming a facade-wide plinth wall.
-  for (let segment = 0; segment < 8; segment += 1) {
-    const segmentAlong = (segment - 3.5) * edge.length / 8;
-    pushTerrainThreshold(solid, edge, segmentAlong, edge.length / 8 + 0.04, 0.92, terrain, false);
-  }
+  // Cobb's long courtyard elevation is now closed physically by the canonical
+  // court surface ownership graph: the measured-facade contact band carries
+  // the shared-node mineral surface exactly to the wall face, so the prior
+  // row of independent overlapping terrace-threshold sheets is removed.
   return true;
 }
 
@@ -1216,8 +1459,9 @@ export function buildCommercePublicRealm(
 ): CommercePublicRealmStats {
   pushMeasuredCommerceStairMasonry(solid, world, terrain);
   pushMeasuredConnectorWalkOverlay(solid, world, terrain);
-  const courtyardPaverCells = pushCourtyardPavers(solid, world, terrain);
-  const walk = pushAccessibleTerraceWalk(solid, terrain);
+  const contactBands = commerceCourtContactBands(world);
+  const courtyardPaverCells = pushCourtyardPavers(solid, world, terrain, contactBands);
+  const walk = pushAccessibleTerraceWalk(solid, terrain, contactBands);
 
   // Keep only the ground-plane mulched planting rooms. The prior low-poly
   // shrub/pergola cues read as unsupported blocky props at walking scale, and
