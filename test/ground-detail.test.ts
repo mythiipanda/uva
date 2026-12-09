@@ -77,6 +77,20 @@ describe("systemic ground detail", () => {
     expect(detail.stats.estimatedBytes).toBeLessThan(4096);
   });
 
+  it("low-passes vertex-color turf noise so sparse vertices cannot create short-wavelength facets", () => {
+    const { areas, lines, points } = syntheticTurfFixture();
+    const detail = createGroundDetailLookup(areas, lines, points);
+    let maximumChannelDelta = 0;
+    for (let step = 0; step < 24; step += 1) {
+      const a = detail.sampleTurf(40 + step * 0.25, 12);
+      const b = detail.sampleTurf(40 + (step + 1) * 0.25, 12);
+      for (let channel = 0; channel < 3; channel += 1) {
+        maximumChannelDelta = Math.max(maximumChannelDelta, Math.abs(a.fine[channel]! - b.fine[channel]!));
+      }
+    }
+    expect(maximumChannelDelta).toBeLessThan(0.004);
+  });
+
   it("keeps mowing stripe amplitude inside the measured-visibility band", () => {
     const { areas, lines, points } = syntheticTurfFixture();
     const detail = createGroundDetailLookup(areas, lines, points);

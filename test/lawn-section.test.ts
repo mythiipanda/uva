@@ -4,7 +4,11 @@ import { createCollisionSystem } from "../src/game/world/collision";
 import { axisPoint, lawnAxis } from "../src/game/world/lawn";
 import {
   buildLawnSection,
+  colonnadeBrickSupportHeight,
   colonnadeColumnPositions,
+  colonnadeStripEdgesAt,
+  colonnadeStripPositionAt,
+  colonnadeTerraceStairRectangles,
   HABS_LAWN_TERRACE_FALLS,
   isCentralLawnColonnadeRoofMass,
   LAWN_COLONNADE_COLUMN_SPACING_METERS,
@@ -128,6 +132,83 @@ describe("Academical Village physical section model", () => {
     expect(world.buildings.find((building) => building.id === "w339379991")?.height).toBeGreaterThan(7);
   });
 });
+
+describe("measured colonnade covered-strip surface ownership", () => {
+  it("anchors both strips to the measured service-roof edges including the t=103 control", () => {
+    expect(section.colonnadeStrips[-1]?.stations.length).toBeGreaterThan(100);
+    expect(section.colonnadeStrips[1]?.stations.length).toBeGreaterThan(120);
+    const east103 = colonnadeStripEdgesAt(section.colonnadeStrips[1]!, 103)!;
+    expect(east103.measured).toBe(true);
+    expect(east103.frontL).toBeCloseTo(29.95109242496203, 8);
+    expect(east103.rearL).toBeCloseTo(32.996498353984215, 8);
+    expect(Math.abs(east103.rearL - east103.frontL)).toBeCloseTo(3.045405929022185, 8);
+    const west75 = colonnadeStripEdgesAt(section.colonnadeStrips[-1]!, 75)!;
+    expect(west75.measured).toBe(true);
+    expect(west75.frontL).toBeCloseTo(-30.189505987320924, 8);
+    expect(west75.rearL).toBeCloseTo(-33.33029014622499, 8);
+  });
+
+  it("uses the same continuous brick support height in collision outside stair-owned crossings", () => {
+    const collision = createCollisionSystem(world);
+    let checked = 0;
+    for (const side of [-1, 1] as const) {
+      const model = section.colonnadeStrips[side]!;
+      for (let t = Math.max(59, model.minT + 0.2); t < Math.min(176, model.maxT - 0.2); t += 1.5) {
+        // These windows are owned by measured terrace stairs/connectors. Their
+        // dedicated stair assertions already cover tread support; brick equality
+        // is a non-stair contract.
+        if ((t > 75.5 && t < 82) || (t > 99 && t < 106) || (t > 112 && t < 117.5) || (t > 161 && t < 166) || (t > 168 && t < 172)) continue;
+        const edges = colonnadeStripEdgesAt(model, t)!;
+        for (const fraction of [0.12, 0.5, 0.86]) {
+          const l = edges.frontL + (edges.rearL - edges.frontL) * fraction;
+          const [x, z] = axisPoint(axis, t, l);
+          const expected = colonnadeBrickSupportHeight(section, terrain, x, z);
+          expect(expected).not.toBeNull();
+          const ground = collision.raycastDown(x, z, expected! + 1.5);
+          expect(ground).not.toBeNull();
+          expect(Math.abs(ground! - expected!)).toBeLessThanOrEqual(0.03);
+          checked += 1;
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(300);
+    collision.dispose();
+  });
+
+  it("cuts brick collision in exactly the same terrace throat rectangles as the rendered slab", () => {
+    const collision = createCollisionSystem(world);
+    const rectangles = colonnadeTerraceStairRectangles(section).filter((rectangle) => rectangle.edgeId === "lawn-terrace-1");
+    expect(rectangles.length).toBe(2);
+    for (const rectangle of rectangles) {
+      // -0.47 m falls in the narrow gap between authored treads, so no tread
+      // surface can mask a leftover continuous brick slab.
+      const t = 103 - 0.47;
+      const l = (rectangle.minL + rectangle.maxL) / 2;
+      const [x, z] = axisPoint(axis, t, l);
+      const brick = colonnadeBrickSupportHeight(section, terrain, x, z)!;
+      const ground = collision.raycastDown(x, z, brick + 1.5);
+      expect(ground).not.toBeNull();
+      expect(Math.abs(ground! - brick)).toBeGreaterThan(0.05);
+      expect(Math.abs(ground! - terrain.sampleHeight(x, z))).toBeLessThanOrEqual(0.02);
+    }
+    collision.dispose();
+  });
+
+  it("owns a bounded strip rather than a constant-width or constant-shift ribbon", () => {
+    for (const side of [-1, 1] as const) {
+      const model = section.colonnadeStrips[side]!;
+      const widths = model.stations.filter((station) => station.measured).map((station) => Math.abs(station.rearL - station.frontL));
+      expect(Math.max(...widths) - Math.min(...widths)).toBeGreaterThan(0.25);
+      for (const t of [59.7, 103, 158]) {
+        const edges = colonnadeStripEdgesAt(model, t)!;
+        const middle = (edges.frontL + edges.rearL) / 2;
+        const [x, z] = axisPoint(axis, t, middle);
+        expect(colonnadeStripPositionAt(section, x, z)?.side).toBe(side);
+      }
+    }
+  });
+});
+
 
 describe("Academical Village collision and circulation", () => {
   it("makes each Rotunda stair tread a walkable surface in the correct order", () => {

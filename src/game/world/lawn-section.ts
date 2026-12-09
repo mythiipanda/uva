@@ -49,6 +49,39 @@ export interface ColonnadePavilionInterruption {
   widthMeters: number;
 }
 
+/** One horizontal-section sample through a measured covered colonnade roof
+ * mass. `frontL` is the lawnward roof/service edge and `rearL` the adjoining
+ * room/back-wall edge; both are signed Lawn-axis lateral coordinates. */
+export interface ColonnadeStripStation {
+  t: number;
+  side: -1 | 1;
+  frontL: number;
+  rearL: number;
+  footwayCenterL: number;
+  columnCenterL: number;
+  /** False only across pavilion-front connectors where the measured roof mass
+   * is interrupted and the strip is interpolated as a walking-surface datum. */
+  measured: boolean;
+}
+
+export interface ColonnadeStripSideModel {
+  side: -1 | 1;
+  stations: ColonnadeStripStation[];
+  minT: number;
+  maxT: number;
+  evidence: string;
+}
+
+export interface ColonnadeStripWorldPosition {
+  side: -1 | 1;
+  t: number;
+  l: number;
+  frontL: number;
+  rearL: number;
+  footwayCenterL: number;
+  columnCenterL: number;
+}
+
 export interface LawnSection {
   axis: LawnAxis;
   minT: number;
@@ -59,6 +92,7 @@ export interface LawnSection {
   terraceEdges: LawnTerraceEdge[];
   colonnadePaths: Partial<Record<-1 | 1, WorldLine>>;
   colonnadePavilionInterruptions: ColonnadePavilionInterruption[];
+  colonnadeStrips: Partial<Record<-1 | 1, ColonnadeStripSideModel>>;
 }
 
 export const ROTUNDA_STAIR = {
@@ -106,6 +140,33 @@ export const LAWN_TERRACE_EDGE_SPECS: readonly LawnTerraceEdgeSpec[] = [
 
 export const LAWN_TERRACE_EDGE_TS = LAWN_TERRACE_EDGE_SPECS.map((spec) => spec.t) as readonly number[];
 
+/** Exact axis-aligned rectangles where terrace throat stair construction owns
+ * the walking surface and the continuous covered-brick datum must be absent.
+ * Rendering and collision both consume this list; the dimensions are the same
+ * measured throat rectangles used by the existing authored tread allocation. */
+export interface ColonnadeTerraceStairRectangle {
+  edgeId: string;
+  sourceId: string;
+  minT: number;
+  maxT: number;
+  minL: number;
+  maxL: number;
+}
+
+export function colonnadeTerraceStairRectangles(section: LawnSection): ColonnadeTerraceStairRectangle[] {
+  return section.terraceEdges.flatMap((edge) => edge.gaps.map((gap) => {
+    const halfWidth = Math.max(0.1, gap.halfWidth - 0.1);
+    return {
+      edgeId: edge.id,
+      sourceId: gap.sourceId,
+      minT: edge.t - 1.86,
+      maxT: edge.t + 1.64,
+      minL: gap.centerL - halfWidth,
+      maxL: gap.centerL + halfWidth,
+    };
+  }));
+}
+
 function lineAxisStats(line: WorldLine, axis: LawnAxis): { minT: number; maxT: number; minL: number; maxL: number; medianL: number; spanT: number; spanL: number } {
   const coords = line.points.map((point) => axisCoords(axis, point[0], point[1]));
   const ts = coords.map((coord) => coord.t).sort((a, b) => a - b);
@@ -149,6 +210,218 @@ function lawnAreaExtents(world: WorldSnapshot, axis: LawnAxis): { minT: number; 
   const ts = coords.map((coord) => coord.t);
   const ls = coords.map((coord) => coord.l);
   return { minT: Math.min(...ts), maxT: Math.max(...ts), minL: Math.min(...ls), maxL: Math.max(...ls) };
+}
+
+function centerlineLateralAt(line: WorldLine | undefined, axis: LawnAxis, t: number, fallback: number): number {
+  if (!line) return fallback;
+  const coords = line.points
+    .map((point) => axisCoords(axis, point[0], point[1]))
+    .sort((a, b) => a.t - b.t);
+  if (coords.length === 0) return fallback;
+  if (t <= coords[0]!.t) return coords[0]!.l;
+  for (let i = 0; i < coords.length - 1; i += 1) {
+    const a = coords[i]!;
+    const b = coords[i + 1]!;
+    if (t <= b.t) {
+      const f = (t - a.t) / Math.max(1e-6, b.t - a.t);
+      return a.l + (b.l - a.l) * f;
+    }
+  }
+  return coords[coords.length - 1]!.l;
+}
+
+function scanFootprintLateralEnvelope(
+  footprint: readonly Vec2[],
+  axis: LawnAxis,
+  scanT: number,
+): { minL: number; maxL: number } | null {
+  const coords = footprint.map((point) => axisCoords(axis, point[0], point[1]));
+  const crossings: number[] = [];
+  for (let i = 0; i < coords.length; i += 1) {
+    const a = coords[i]!;
+    const b = coords[(i + 1) % coords.length]!;
+    const crosses = (a.t <= scanT && b.t > scanT) || (b.t <= scanT && a.t > scanT);
+    if (!crosses) continue;
+    const f = (scanT - a.t) / (b.t - a.t);
+    crossings.push(a.l + (b.l - a.l) * f);
+  }
+  if (crossings.length < 2) return null;
+  crossings.sort((a, b) => a - b);
+  return { minL: crossings[0]!, maxL: crossings[crossings.length - 1]! };
+}
+
+function stripFrontRear(side: -1 | 1, envelope: { minL: number; maxL: number }): { frontL: number; rearL: number } {
+  return side === 1
+    ? { frontL: envelope.minL, rearL: envelope.maxL }
+    : { frontL: envelope.maxL, rearL: envelope.minL };
+}
+
+function mergeStripStation(target: ColonnadeStripStation, source: ColonnadeStripStation): void {
+  if (target.side === 1) {
+    target.frontL = Math.min(target.frontL, source.frontL);
+    target.rearL = Math.max(target.rearL, source.rearL);
+  } else {
+    target.frontL = Math.max(target.frontL, source.frontL);
+    target.rearL = Math.min(target.rearL, source.rearL);
+  }
+  target.measured = target.measured || source.measured;
+}
+
+/** Build the deterministic measured covered-strip datum shared by rendering,
+ * collision, and terrain ownership. The dual-tagged low service roofs are the
+ * measured edge evidence. Pavilion-front gaps are explicitly interpolated
+ * connectors rather than silently widened constant-width ribbons. */
+export function buildColonnadeStripSide(
+  world: WorldSnapshot,
+  axis: LawnAxis,
+  side: -1 | 1,
+  centerline: WorldLine | undefined,
+): ColonnadeStripSideModel | null {
+  const measured: ColonnadeStripStation[] = [];
+  // Focused runtime fixtures sometimes model only the Lawn circulation subset
+  // and omit the optional building collection. In that case there is simply no
+  // measured strip evidence; rendering/collision ownership stays absent rather
+  // than making the section model unusable.
+  for (const building of Array.isArray(world.buildings) ? world.buildings : []) {
+    if (!isCentralLawnColonnadeRoofMass(building, axis)) continue;
+    const coords = building.footprint.map((point) => axisCoords(axis, point[0], point[1]));
+    const ls = coords.map((coord) => coord.l);
+    const centerL = (Math.min(...ls) + Math.max(...ls)) / 2;
+    if ((side === 1 && centerL <= 0) || (side === -1 && centerL >= 0)) continue;
+    const ts = coords.map((coord) => coord.t).sort((a, b) => a - b);
+    const minT = ts[0]!;
+    const maxT = ts[ts.length - 1]!;
+    const sampleTs = new Set<number>([minT, maxT]);
+    for (const t of ts) if (t > minT + 1e-5 && t < maxT - 1e-5) sampleTs.add(t);
+    // One-metre samples make the station model stable even where OSM polygon
+    // vertices are sparse; edge interpolation between adjacent measured scans
+    // remains deterministic and does not introduce a constant-width contract.
+    for (let t = Math.ceil(minT); t < maxT; t += 1) sampleTs.add(t);
+    for (const t of [...sampleTs].sort((a, b) => a - b)) {
+      const envelope = scanFootprintLateralEnvelope(building.footprint, axis, t);
+      if (!envelope) continue;
+      const { frontL, rearL } = stripFrontRear(side, envelope);
+      const width = Math.abs(rearL - frontL);
+      if (width < 1.8 || width > 5.2) continue;
+      const footwayCenterL = centerlineLateralAt(centerline, axis, t, (frontL + rearL) / 2);
+      measured.push({
+        t,
+        side,
+        frontL,
+        rearL,
+        footwayCenterL,
+        columnCenterL: footwayCenterL - side * 1.05,
+        measured: true,
+      });
+    }
+  }
+  if (measured.length < 2) return null;
+  measured.sort((a, b) => a.t - b.t);
+  const stations: ColonnadeStripStation[] = [];
+  for (const station of measured) {
+    const previous = stations[stations.length - 1];
+    if (previous && Math.abs(previous.t - station.t) < 0.025) {
+      mergeStripStation(previous, station);
+      continue;
+    }
+    // Mark long pavilion-front connector spans as inferred, while retaining
+    // their endpoint-anchored linear edge interpolation in the same model.
+    if (previous && station.t - previous.t > 2.5) {
+      for (const fraction of [1 / 3, 2 / 3]) {
+        const t = previous.t + (station.t - previous.t) * fraction;
+        const frontL = previous.frontL + (station.frontL - previous.frontL) * fraction;
+        const rearL = previous.rearL + (station.rearL - previous.rearL) * fraction;
+        const footwayCenterL = centerlineLateralAt(centerline, axis, t, (frontL + rearL) / 2);
+        stations.push({
+          t,
+          side,
+          frontL,
+          rearL,
+          footwayCenterL,
+          columnCenterL: footwayCenterL - side * 1.05,
+          measured: false,
+        });
+      }
+    }
+    stations.push({ ...station });
+  }
+  stations.sort((a, b) => a.t - b.t);
+  return {
+    side,
+    stations,
+    minT: stations[0]!.t,
+    maxT: stations[stations.length - 1]!.t,
+    evidence: "OSM dual-tagged low service/colonnade roof masses supply measured front/rear edges; pavilion-front interruptions are labelled inferred linear connectors, not measured ornament.",
+  };
+}
+
+export function colonnadeStripEdgesAt(model: ColonnadeStripSideModel, t: number): ColonnadeStripStation | null {
+  const stations = model.stations;
+  if (stations.length === 0 || t < model.minT - 1e-6 || t > model.maxT + 1e-6) return null;
+  if (t <= stations[0]!.t) return stations[0]!;
+  for (let i = 0; i < stations.length - 1; i += 1) {
+    const a = stations[i]!;
+    const b = stations[i + 1]!;
+    if (t <= b.t + 1e-9) {
+      const f = Math.max(0, Math.min(1, (t - a.t) / Math.max(1e-6, b.t - a.t)));
+      const footwayCenterL = a.footwayCenterL + (b.footwayCenterL - a.footwayCenterL) * f;
+      return {
+        t,
+        side: model.side,
+        frontL: a.frontL + (b.frontL - a.frontL) * f,
+        rearL: a.rearL + (b.rearL - a.rearL) * f,
+        footwayCenterL,
+        columnCenterL: footwayCenterL - model.side * 1.05,
+        measured: a.measured && b.measured,
+      };
+    }
+  }
+  return stations[stations.length - 1]!;
+}
+
+export function colonnadeStripPositionAt(
+  section: LawnSection,
+  x: number,
+  z: number,
+  margin = 0,
+): ColonnadeStripWorldPosition | null {
+  const coord = axisCoords(section.axis, x, z);
+  for (const side of [-1, 1] as const) {
+    if ((side === 1 && coord.l < 0) || (side === -1 && coord.l > 0)) continue;
+    const model = section.colonnadeStrips[side];
+    if (!model) continue;
+    if (coord.t < model.minT - margin || coord.t > model.maxT + margin) continue;
+    const edgeT = margin > 0 ? Math.min(model.maxT, Math.max(model.minT, coord.t)) : coord.t;
+    const edges = colonnadeStripEdgesAt(model, edgeT);
+    if (!edges) continue;
+    const inward = side === 1 ? 1 : -1;
+    const frontDistance = (coord.l - edges.frontL) * inward;
+    const rearDistance = (edges.rearL - coord.l) * inward;
+    if (frontDistance >= -margin && rearDistance >= -margin) {
+      return {
+        side,
+        t: coord.t,
+        l: coord.l,
+        frontL: edges.frontL,
+        rearL: edges.rearL,
+        footwayCenterL: edges.footwayCenterL,
+        columnCenterL: edges.columnCenterL,
+      };
+    }
+  }
+  return null;
+}
+
+/** Shared non-stair colonnade walking-support datum. Rendered brick samples
+ * this same exact terrain+105 mm contract at its vertices; collision evaluates
+ * it continuously so there is no independent collision-only floor. */
+export function colonnadeBrickSupportHeight(
+  section: LawnSection,
+  terrain: Pick<TerrainSampler, "sampleHeight">,
+  x: number,
+  z: number,
+): number | null {
+  return colonnadeStripPositionAt(section, x, z) === null ? null : terrain.sampleHeight(x, z) + 0.105;
 }
 
 export function buildLawnSection(world: WorldSnapshot, terrain?: Pick<TerrainSampler, "sampleHeight">): LawnSection | null {
@@ -229,6 +502,11 @@ export function buildLawnSection(world: WorldSnapshot, terrain?: Pick<TerrainSam
       widthMeters: width,
     };
   });
+  const colonnadeStrips: LawnSection["colonnadeStrips"] = {};
+  const westStrip = buildColonnadeStripSide(world, axis, -1, west);
+  const eastStrip = buildColonnadeStripSide(world, axis, 1, east);
+  if (westStrip) colonnadeStrips[-1] = westStrip;
+  if (eastStrip) colonnadeStrips[1] = eastStrip;
 
   return {
     axis,
@@ -251,6 +529,7 @@ export function buildLawnSection(world: WorldSnapshot, terrain?: Pick<TerrainSam
     terraceEdges,
     colonnadePaths,
     colonnadePavilionInterruptions,
+    colonnadeStrips,
   };
 }
 

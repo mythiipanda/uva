@@ -3,7 +3,7 @@ import { perfAttribution } from "@/game/perf/attribution";
 import type { Vec2, WorldSnapshot } from "@/types/world";
 import { closestPointOnSegment, ensureCCW, pointInPolygon, polygonCentroid, simplifyRing } from "./geo";
 import { axisPoint, axisYaw, lawnAxis, pavilionSpecs } from "./lawn";
-import { axisBoxRing, buildLawnSection, colonnadeColumnPositions, isCentralLawnColonnadeRoofMass, ROTUNDA_WINGS, terraceSegmentElevations } from "./lawn-section";
+import { axisBoxRing, buildLawnSection, colonnadeBrickSupportHeight, colonnadeColumnPositions, colonnadeStripEdgesAt, colonnadeTerraceStairRectangles, isCentralLawnColonnadeRoofMass, ROTUNDA_WINGS, terraceSegmentElevations, type ColonnadeStripSideModel, type LawnSection } from "./lawn-section";
 import { pavilionVisualAnchor, pavilionVisualDimensions } from "./landmarks/pavilion";
 import { resolveBuildingHeight } from "./massing";
 import { createTerrainSampler, measureTerrainPad } from "./terrain-sampler";
@@ -124,12 +124,27 @@ function boxRing(cx: number, cz: number, width: number, depth: number, yaw = 0):
   return ring;
 }
 
+function colonnadeStripCollisionOutline(section: LawnSection, model: ColonnadeStripSideModel): Vec2[] {
+  const forward: Vec2[] = [];
+  const backward: Vec2[] = [];
+  // Use every measured station so the collision polygon is the same piecewise-
+  // linear strip boundary consumed by rendering rather than a simplified proxy.
+  for (const station of model.stations) {
+    const edges = colonnadeStripEdgesAt(model, station.t);
+    if (!edges) continue;
+    forward.push(axisPoint(section.axis, station.t, edges.frontL));
+    backward.unshift(axisPoint(section.axis, station.t, edges.rearL));
+  }
+  return [...forward, ...backward];
+}
+
 export function createCollisionSystem(world: WorldSnapshot, options: CollisionOptions = {}): WorldCollisionSystem {
   options.constructionObserver?.begin?.("collision.build");
   const cellSize = options.cellSize ?? CELL_SIZE;
   const axis = lawnAxis(world);
   const terrain = createTerrainSampler(world.terrain);
   const section = buildLawnSection(world, terrain);
+  const measuredStairRuns = collectMeasuredStairRuns(world, terrain).runs;
   const specs = axis ? pavilionSpecs(world, axis) : [];
   const pavilionBuildingIds = new Set(specs.map((spec) => spec.building?.id).filter((id): id is string => Boolean(id)));
   const colonnadeRoofIds = new Set(axis ? world.buildings.filter((building) => isCentralLawnColonnadeRoofMass(building, axis)).map((building) => building.id) : []);
@@ -455,6 +470,69 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
         insertSimplePoly(`colonnade-${side}:column-${i}`, ring, base + 3.0, base - 0.2);
       }
     }
+
+    // The covered brick strip is one continuous collision owner rather than a
+    // visual-only ribbon. Canonical measured-stair cells and authored terrace
+    // throat rectangles cut exactly the same holes as the rendered slab; outside
+    // those rectangles collision evaluates the same terrain+105 mm datum.
+    const terraceStairOwnershipPolygons = colonnadeTerraceStairRectangles(section).map((rectangle) => axisBoxRing(
+      section.axis,
+      (rectangle.minT + rectangle.maxT) / 2,
+      (rectangle.minL + rectangle.maxL) / 2,
+      rectangle.maxL - rectangle.minL,
+      rectangle.maxT - rectangle.minT,
+    ));
+    for (const side of [-1, 1] as const) {
+      const model = section.colonnadeStrips[side];
+      if (!model) continue;
+      const points = colonnadeStripCollisionOutline(section, model);
+      if (points.length < 3) continue;
+      let minX = Infinity;
+      let minZ = Infinity;
+      let maxX = -Infinity;
+      let maxZ = -Infinity;
+      for (const point of points) {
+        minX = Math.min(minX, point[0]);
+        minZ = Math.min(minZ, point[1]);
+        maxX = Math.max(maxX, point[0]);
+        maxZ = Math.max(maxZ, point[1]);
+      }
+      const stairOwnershipPolygons = measuredStairRuns.flatMap((stairRun) => [
+        ...stairRun.supportCells.map((cell) => cell.points),
+        ...stairRun.rampPieces.map((piece) => piece.points),
+      ]).filter((polygon) => {
+        let polyMinX = Infinity;
+        let polyMinZ = Infinity;
+        let polyMaxX = -Infinity;
+        let polyMaxZ = -Infinity;
+        for (const point of polygon) {
+          polyMinX = Math.min(polyMinX, point[0]);
+          polyMinZ = Math.min(polyMinZ, point[1]);
+          polyMaxX = Math.max(polyMaxX, point[0]);
+          polyMaxZ = Math.max(polyMaxZ, point[1]);
+        }
+        return polyMaxX >= minX - 0.2 && polyMinX <= maxX + 0.2 && polyMaxZ >= minZ - 0.2 && polyMinZ <= maxZ + 0.2;
+      });
+      const [cx, cz] = polygonCentroid(points);
+      let radius = 0;
+      for (const point of points) radius = Math.max(radius, Math.hypot(point[0] - cx, point[1] - cz));
+      insertSurface({
+        id: `lawn-colonnade-${side}:covered-brick`,
+        points,
+        cx,
+        cz,
+        radius,
+        heightAt: (x, z) => {
+          for (const polygon of stairOwnershipPolygons) {
+            if (pointInPolygon(x, z, polygon)) return Number.NaN;
+          }
+          for (const polygon of terraceStairOwnershipPolygons) {
+            if (pointInPolygon(x, z, polygon)) return Number.NaN;
+          }
+          return colonnadeBrickSupportHeight(section, terrain, x, z) ?? Number.NaN;
+        },
+      });
+    }
   }
 
   for (const line of world.lines) {
@@ -506,7 +584,7 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
     }
   }
 
-  for (const stairRun of collectMeasuredStairRuns(world, terrain).runs) {
+  for (const stairRun of measuredStairRuns) {
     // Collision consumes the same canonical horizontal support cells that the
     // visible measured-stair emitter consumes. Risers are vertical construction
     // and deliberately do not become separate walking surfaces.
@@ -817,7 +895,7 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
           if (Math.hypot(x - surface.cx, z - surface.cz) > surface.radius + 1e-6) continue;
           if (!pointInPolygon(x, z, surface.points)) continue;
           const height = surface.heightAt(x, z);
-          if (height > fromY + 0.6) continue;
+          if (!Number.isFinite(height) || height > fromY + 0.6) continue;
           if (surface.buriedBelowTerrain) {
             if (buriedSurfaceGround === null || height > buriedSurfaceGround) buriedSurfaceGround = height;
           } else if (exposedSurfaceGround === null || height > exposedSurfaceGround) {
