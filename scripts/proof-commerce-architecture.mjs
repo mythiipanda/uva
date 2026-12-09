@@ -23,7 +23,7 @@ proofUrl.searchParams.set("uvaProofHideLocalAvatar", "1");
 proofUrl.searchParams.set("uvaProofHideNpcs", "1");
 const deterministicProofUrl = proofUrl.toString();
 
-const LANE_ID = "cobbstair1-contact";
+const LANE_ID = "commcoll1-cobb-stair-support";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const MAX_SETTLE_DRIFT_METERS = 0.05;
@@ -576,6 +576,82 @@ function cobbStairOwnershipScan() {
   };
 }
 const cobbStairScan = cobbStairOwnershipScan();
+
+// COMMCOLL1 deterministic walking-support report. The visual construction is
+// not edited to fit collision: this recomputes the committed Cobb entrance
+// profile at the same facade-local probe coordinates and compares the live
+// production collision raycast against it, with boundary controls outside the
+// exact ownership pocket remaining on continuous terrain.
+function cobbStairCollisionSupportScan() {
+  const building = world.buildings.find((candidate) => candidate.id === "w1290085119");
+  const edge = nearestEdge(facadeEdges(building.footprint).filter((candidate) => candidate.length >= 4), 45.3, 328.8);
+  const along = projectAlong(edge, 45.3, 328.8);
+  const depth = 1.75;
+  const [gradeX, gradeZ] = facadePoint(edge, along, 0.65);
+  const upperY = terrain.sampleHeight(gradeX, gradeZ) + 0.42;
+  const [outerX, outerZ] = facadePoint(edge, along, depth + 0.05);
+  const lowerY = terrain.sampleHeight(outerX, outerZ);
+  const rise = Math.max(0.24, upperY - lowerY);
+  const stepCount = Math.max(3, Math.ceil(rise / 0.18));
+  const landingCount = stepCount > 8 ? Math.floor((stepCount - 1) / 6) : 0;
+  const outerLandingDepth = Math.min(0.36, Math.max(0.18, depth * 0.12));
+  const treadDepth = (depth - outerLandingDepth - landingCount * 0.5) / stepCount;
+  const treads = [];
+  let cursor = 0;
+  for (let step = 0; step < stepCount; step += 1) {
+    const landing = landingCount > 0 && (step + 1) % 6 === 0 && step < stepCount - 1;
+    const runDepth = treadDepth + (landing ? 0.5 : 0);
+    const progress = 1 - (step + 0.5) / stepCount;
+    treads.push({ start: cursor, end: cursor + runDepth, topY: lowerY + rise * progress + 0.035 });
+    cursor += runDepth;
+  }
+  const expectedAt = (outward) => {
+    for (const tread of treads) if (outward <= tread.end) return tread.topY;
+    return lowerY + 0.018;
+  };
+  const centerline = [0.154, 0.462, 0.77, 1.078, 1.386, 1.645].map((outward) => {
+    const [x, z] = facadePoint(edge, along, outward);
+    const collisionY = collision.raycastDown(x, z, 0);
+    const expectedY = expectedAt(outward);
+    return {
+      outward,
+      x: Number(x.toFixed(5)),
+      z: Number(z.toFixed(5)),
+      collisionY: collisionY === null ? null : Number(collisionY.toFixed(5)),
+      expectedVisualWalkingY: Number(expectedY.toFixed(5)),
+      errorMeters: collisionY === null ? null : Number((collisionY - expectedY).toFixed(5)),
+    };
+  });
+  const boundaryControls = [];
+  for (const outward of [1.77, 1.85, 2.0]) {
+    for (const lateral of [-2.7, -1.35, 0, 1.35, 2.7]) boundaryControls.push({ outward, lateral });
+  }
+  for (const lateral of [-2.8, -2.72, 2.72, 2.8]) {
+    for (const outward of [0.02, 0.44, 0.88, 1.32, 1.75]) boundaryControls.push({ outward, lateral });
+  }
+  const boundary = boundaryControls.map((sample) => {
+    const [x, z] = facadePoint(edge, along + sample.lateral, sample.outward);
+    const collisionY = collision.raycastDown(x, z, 0);
+    const terrainY = terrain.sampleHeight(x, z);
+    return {
+      ...sample,
+      collisionMinusTerrainMeters: collisionY === null ? null : Number((collisionY - terrainY).toFixed(6)),
+    };
+  });
+  const maxAbsCenterlineError = Math.max(...centerline.map((sample) => Math.abs(sample.errorMeters ?? Infinity)));
+  const maxAbsBoundaryDelta = Math.max(...boundary.map((sample) => Math.abs(sample.collisionMinusTerrainMeters ?? Infinity)));
+  return {
+    stepCount,
+    treadDepth: Number(treadDepth.toFixed(6)),
+    centerline,
+    boundary,
+    maxAbsCenterlineError: Number(maxAbsCenterlineError.toFixed(6)),
+    maxAbsBoundaryDelta: Number(maxAbsBoundaryDelta.toFixed(6)),
+    pass: centerline.every((sample) => sample.errorMeters !== null && Math.abs(sample.errorMeters) <= 0.005)
+      && boundary.every((sample) => sample.collisionMinusTerrainMeters !== null && Math.abs(sample.collisionMinusTerrainMeters) <= 0.001),
+  };
+}
+const cobbStairCollisionScan = cobbStairCollisionSupportScan();
 const commerceCost = costs["landmark-commerce-precinct"];
 const commerceCostViolation = !commerceCost || commerceCost.meshes !== 2 || commerceCost.triangles > MAX_COMMERCE_TRIANGLES;
 const courtSurfaceNonregressionPass = courtSurfaceScan.coverageHoleCount === 0
@@ -721,6 +797,7 @@ const summary = {
     && !commerceCostViolation
     && architectureScan.pass
     && cobbStairScan.pass
+    && cobbStairCollisionScan.pass
     && courtSurfaceNonregressionPass
     && !softwareRendererViolation
     && results.every((result) => !result.collisionViolation && !result.settlePositionViolation && !result.rendererCostViolation)
@@ -742,6 +819,7 @@ const summary = {
   baselinePath: baselinePath || null,
   architectureConstructionScan: architectureScan,
   cobbStairOwnershipScan: cobbStairScan,
+  cobbStairCollisionSupportScan: cobbStairCollisionScan,
   webglRendererString,
   softwareRendererViolation,
   courtSurfaceNonregressionPass,

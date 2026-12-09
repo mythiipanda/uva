@@ -7,6 +7,7 @@ import { axisBoxRing, buildLawnSection, colonnadeBrickSupportHeight, colonnadeCo
 import { pavilionVisualAnchor, pavilionVisualDimensions } from "./landmarks/pavilion";
 import { resolveBuildingHeight } from "./massing";
 import { createTerrainSampler, measureTerrainPad } from "./terrain-sampler";
+import { COBB_STAIR_TERRAIN_OWNERSHIP_POLYGON } from "./terrain";
 import { isOHillRetainingLine, OHILL_RETAINING_WALL_HEIGHT } from "./districts/ohill";
 import { createBetaBridgeCollisionVolumes, createBetaBridgeLayout } from "./landmarks/beta-bridge-layout";
 import { BRANDON_RESIDENTIAL_BUILDING_IDS, bondPortalPoint, measureBondPortalModel } from "./landmarks/brandon-residential";
@@ -136,6 +137,67 @@ function boxRing(cx: number, cz: number, width: number, depth: number, yaw = 0):
     ring.push([cx + cos * x + sin * z, cz - sin * x + cos * z]);
   }
   return ring;
+}
+
+const COBB_BUILDING_ID = "w1290085119";
+const COBB_STAIR_WIDTH = 5.4;
+const COBB_STAIR_DEPTH = 1.75;
+
+interface CobbStairFrame {
+  originX: number;
+  originZ: number;
+  lateralX: number;
+  lateralZ: number;
+  outwardX: number;
+  outwardZ: number;
+}
+
+/**
+ * Derive the facade-local axes of the committed Cobb stair pocket from the
+ * exported terrain-ownership rectangle itself. The exported ring is the exact
+ * collision footprint; these axes only reconstruct the facade directions used
+ * by the matching authored mineral construction.
+ */
+function cobbStairFrame(): CobbStairFrame | null {
+  const ring = COBB_STAIR_TERRAIN_OWNERSHIP_POLYGON;
+  if (ring.length !== 4) return null;
+  const width = Math.hypot(ring[1]![0] - ring[0]![0], ring[1]![1] - ring[0]![1]);
+  const depth = Math.hypot(ring[2]![0] - ring[1]![0], ring[2]![1] - ring[1]![1]);
+  if (Math.abs(width - COBB_STAIR_WIDTH) > 0.001 || Math.abs(depth - COBB_STAIR_DEPTH) > 0.001) return null;
+
+  let lateralX = (ring[1]![0] - ring[0]![0]) / width;
+  let lateralZ = (ring[1]![1] - ring[0]![1]) / width;
+  let outwardX = lateralZ;
+  let outwardZ = -lateralX;
+  const edge01MidX = (ring[0]![0] + ring[1]![0]) / 2;
+  const edge01MidZ = (ring[0]![1] + ring[1]![1]) / 2;
+  const edge23MidX = (ring[2]![0] + ring[3]![0]) / 2;
+  const edge23MidZ = (ring[2]![1] + ring[3]![1]) / 2;
+  const outwardAlignment = (edge01MidX - edge23MidX) * outwardX + (edge01MidZ - edge23MidZ) * outwardZ;
+  if (outwardAlignment < 0) {
+    lateralX = -lateralX;
+    lateralZ = -lateralZ;
+    outwardX = -outwardX;
+    outwardZ = -outwardZ;
+  }
+
+  const centroidX = ring.reduce((sum, point) => sum + point[0], 0) / ring.length;
+  const centroidZ = ring.reduce((sum, point) => sum + point[1], 0) / ring.length;
+  return {
+    originX: centroidX - outwardX * (COBB_STAIR_DEPTH / 2),
+    originZ: centroidZ - outwardZ * (COBB_STAIR_DEPTH / 2),
+    lateralX,
+    lateralZ,
+    outwardX,
+    outwardZ,
+  };
+}
+
+function cobbStairPoint(frame: CobbStairFrame, lateral: number, outward: number): Vec2 {
+  return [
+    frame.originX + frame.lateralX * lateral + frame.outwardX * outward,
+    frame.originZ + frame.lateralZ * lateral + frame.outwardZ * outward,
+  ];
 }
 
 function colonnadeStripCollisionOutline(section: LawnSection, model: ColonnadeStripSideModel): Vec2[] {
@@ -690,6 +752,62 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
         heightAt: (x, z) => sampleMeasuredStairRampHeight(piece, x, z),
       });
     }
+  }
+
+  // Cobb's front entrance stair is authored mineral construction rather than
+  // an OSM measured stair run. Consume the exact terrain-ownership pocket and
+  // mirror only the walking-plane arithmetic committed in the Commerce visual
+  // emitter; no riser walls, widened skin, or generalized Commerce stair owner.
+  const cobbFrame = cobbStairFrame();
+  if (cobbFrame && world.buildings.some((building) => building.id === COBB_BUILDING_ID)) {
+    const [gradeX, gradeZ] = cobbStairPoint(cobbFrame, 0, 0.65);
+    const upperY = terrain.sampleHeight(gradeX, gradeZ) + 0.42;
+    const [outerX, outerZ] = cobbStairPoint(cobbFrame, 0, COBB_STAIR_DEPTH + 0.05);
+    const lowerY = terrain.sampleHeight(outerX, outerZ);
+    const rise = Math.max(0.24, upperY - lowerY);
+    const stepCount = Math.max(3, Math.ceil(rise / 0.18));
+    const landingCount = stepCount > 8 ? Math.floor((stepCount - 1) / 6) : 0;
+    const outerLandingDepth = Math.min(0.36, Math.max(0.18, COBB_STAIR_DEPTH * 0.12));
+    const treadDepth = (COBB_STAIR_DEPTH - outerLandingDepth - landingCount * 0.5) / stepCount;
+    const outerLandingTop = lowerY + 0.018;
+    const treads: Array<{ start: number; end: number; topY: number }> = [];
+    let cursor = 0;
+    for (let step = 0; step < stepCount; step += 1) {
+      const landing = landingCount > 0 && (step + 1) % 6 === 0 && step < stepCount - 1;
+      const runDepth = treadDepth + (landing ? 0.5 : 0);
+      const progress = 1 - (step + 0.5) / stepCount;
+      treads.push({
+        start: cursor,
+        end: cursor + runDepth,
+        topY: lowerY + rise * progress + 0.035,
+      });
+      cursor += runDepth;
+    }
+
+    const points = COBB_STAIR_TERRAIN_OWNERSHIP_POLYGON;
+    const [cx, cz] = polygonCentroid(points);
+    let radius = 0;
+    for (const point of points) radius = Math.max(radius, Math.hypot(point[0] - cx, point[1] - cz));
+    insertSurface({
+      id: "commerce-cobb-authored-entrance-stair",
+      points,
+      cx,
+      cz,
+      radius,
+      heightAt: (x, z) => {
+        const dx = x - cobbFrame.originX;
+        const dz = z - cobbFrame.originZ;
+        const lateral = dx * cobbFrame.lateralX + dz * cobbFrame.lateralZ;
+        const outward = dx * cobbFrame.outwardX + dz * cobbFrame.outwardZ;
+        if (Math.abs(lateral) > COBB_STAIR_WIDTH / 2 + 1e-9 || outward < -1e-9 || outward > COBB_STAIR_DEPTH + 1e-9) {
+          return Number.NaN;
+        }
+        for (const tread of treads) {
+          if (outward <= tread.end + 1e-9) return tread.topY;
+        }
+        return outerLandingTop;
+      },
+    });
   }
 
   for (const crossing of collectStructuredCrossings(world, terrain).crossings) {
