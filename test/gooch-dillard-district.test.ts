@@ -132,6 +132,12 @@ describe("Gooch/Dillard district measured evidence and massing", () => {
     expect(features.repetitivePunchedWindowOpenings).toBeGreaterThan(400);
     expect(features.repetitivePunchedWindowOpenings).toBeLessThan(560);
     expect(features.lightWindowSills).toBeGreaterThan(400);
+    expect(features.punchedWindowLintels).toBeGreaterThan(200);
+    expect(features.punchedWindowLintels).toBeLessThan(features.repetitivePunchedWindowOpenings);
+    expect(features.attachedResidentialBayFins).toBeGreaterThanOrEqual(60);
+    expect(features.groundFloorCommonRoomGlazingStrips).toBeGreaterThanOrEqual(6);
+    expect(features.groundFloorCommonRoomGlazingStrips).toBeLessThanOrEqual(9);
+    expect(features.courtyardPathOverlayTriangles).toBeLessThan(700);
     expect(features.articulatedEntries).toBe(9);
     expect(features.pavedEntryAprons).toBe(9);
     expect(features.foundationPlantingBedSegments).toBeGreaterThanOrEqual(27);

@@ -10,21 +10,23 @@ import { buildLandmarks } from "../src/game/world/landmarks.ts";
 import { createGoochDillardMassingModel } from "../src/game/world/landmarks/gooch-dillard-district.ts";
 import { UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM } from "../src/lib/interface.ts";
 
-const LANE_ID = "resgd4-footprint-massing";
+const LANE_ID = "resgd5-house-articulation";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
-// Measured on exact main ae9e74c7867b4376d0d6b280e2ff1e9ae5fcca22 in this
-// lane's clean pre-implementation worktree with the fixed proof views below.
+// Recaptured RESGD4 exact-base measurements at main commit
+// 9c6d2b463086a6f5f39392a4a8ecbe5e946ed750. RESGD5 compares added house
+// articulation against this continuous-measured-shell baseline rather than
+// the older pre-footprint-correction nine-bar massing.
 const INTEGRATION_HEAD_BASELINE_TRIANGLES = 1_246_667;
-const INTEGRATION_HEAD_BASELINE_SCENE_TRIANGLES = 1_895_226;
-const BASELINE_GOOCH_DILLARD_DISTRICT_TRIANGLES = 9_008;
+const INTEGRATION_HEAD_BASELINE_SCENE_TRIANGLES = 1_898_027;
+const BASELINE_GOOCH_DILLARD_DISTRICT_TRIANGLES = 8_479;
 const FIXED_VIEW_EXACT_MAIN_BASELINE = new Map([
-  ["alderman-road-arrival", { calls: 107, triangles: 140_653 }],
-  ["gooch-courtyard-interior", { calls: 213, triangles: 415_145 }],
-  ["dillard-courtyard-connector", { calls: 91, triangles: 99_620 }],
-  ["dillard-north-entry-link", { calls: 99, triangles: 115_884 }],
-  ["pedestrian-path-toward-alderman", { calls: 214, triangles: 416_700 }],
-  ["wide-district-context", { calls: 106, triangles: 135_731 }],
+  ["alderman-road-arrival", { calls: 107, triangles: 140_124 }],
+  ["gooch-courtyard-interior", { calls: 213, triangles: 414_616 }],
+  ["dillard-courtyard-connector", { calls: 91, triangles: 99_091 }],
+  ["dillard-north-entry-link", { calls: 99, triangles: 115_355 }],
+  ["pedestrian-path-toward-alderman", { calls: 214, triangles: 416_171 }],
+  ["wide-district-context", { calls: 106, triangles: 135_202 }],
 ]);
 const [url, outDir, label = "after"] = process.argv.slice(2);
 if (!url || !outDir) {
