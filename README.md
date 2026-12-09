@@ -2,6 +2,8 @@
 
 An unofficial, fan-made walkable browser model of the University of Virginia Grounds.
 
+Live build: [uva-pi.vercel.app](https://uva-pi.vercel.app)
+
 The project uses an original Vite/React/Three.js implementation, real OpenStreetMap-derived Grounds data, measured procedural low-poly geometry, legitimate landmark/tradition progression, and a lightweight Vercel WebSocket presence layer. It is inspired by browser campus simulators but is not affiliated with the University of Virginia.
 
 ## What is implemented
