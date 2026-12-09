@@ -9,6 +9,7 @@ import { resolveBuildingHeight } from "./massing";
 import { createTerrainSampler, measureTerrainPad } from "./terrain-sampler";
 import { isOHillRetainingLine, OHILL_RETAINING_WALL_HEIGHT } from "./districts/ohill";
 import { createBetaBridgeCollisionVolumes, createBetaBridgeLayout } from "./landmarks/beta-bridge-layout";
+import { BRANDON_RESIDENTIAL_BUILDING_IDS, bondPortalPoint, measureBondPortalModel } from "./landmarks/brandon-residential";
 import { collectMeasuredStairRuns, sampleMeasuredStairRampHeight } from "./steps";
 import { collectStructuredCrossings, sampleStructuredCrossingPieceHeight } from "./structured-crossings";
 import { circulationCurbCollisionRuns, circulationSurfaceHeightOffset, circulationSurfacePatches, collectCirculationCrossSections } from "./circulation-cross-section";
@@ -42,6 +43,18 @@ function densifyPoints(points: readonly Vec2[], maxStep: number, terrain?: Retur
   return dense;
 }
 
+interface PortalCollisionAperture {
+  originX: number;
+  originZ: number;
+  dirX: number;
+  dirZ: number;
+  widthDirX: number;
+  widthDirZ: number;
+  depth: number;
+  halfClearWidth: number;
+  soffitY: number;
+}
+
 interface PolyCollider {
   id: string;
   points: Vec2[];
@@ -52,6 +65,7 @@ interface PolyCollider {
   height: number;
   bottomY: number;
   passUnder?: boolean;
+  portalAperture?: PortalCollisionAperture;
 }
 
 interface SegCollider {
@@ -277,6 +291,60 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
       radius = Math.max(radius, Math.hypot(p[0] - cx, p[1] - cz));
     }
     const pad = measureTerrainPad(terrain, outer);
+    let portalAperture: PortalCollisionAperture | undefined;
+    if (building.id === BRANDON_RESIDENTIAL_BUILDING_IDS.bond) {
+      const portal = measureBondPortalModel(outer);
+      if (portal) {
+        const exteriorX = portal.originX - portal.dirX * 0.72;
+        const exteriorZ = portal.originZ - portal.dirZ * 0.72;
+        portalAperture = {
+          originX: portal.originX,
+          originZ: portal.originZ,
+          dirX: portal.dirX,
+          dirZ: portal.dirZ,
+          widthDirX: portal.widthDirX,
+          widthDirZ: portal.widthDirZ,
+          depth: portal.depth,
+          halfClearWidth: portal.clearWidth / 2,
+          soffitY: terrain.sampleHeight(exteriorX, exteriorZ) + portal.passageClearHeight + 0.08,
+        };
+        const halfClearWidth = portal.clearWidth / 2;
+        const surfacePoints = [
+          bondPortalPoint(portal, 0, -halfClearWidth),
+          bondPortalPoint(portal, 0, halfClearWidth),
+          bondPortalPoint(portal, portal.depth, halfClearWidth),
+          bondPortalPoint(portal, portal.depth, -halfClearWidth),
+        ];
+        const [surfaceCx, surfaceCz] = polygonCentroid(ensureCCW(surfacePoints));
+        let surfaceRadius = 0;
+        for (const point of surfacePoints) surfaceRadius = Math.max(surfaceRadius, Math.hypot(point[0] - surfaceCx, point[1] - surfaceCz));
+        insertSurface({
+          id: `${building.id}:portal-passage-floor`,
+          points: surfacePoints,
+          cx: surfaceCx,
+          cz: surfaceCz,
+          radius: surfaceRadius,
+          heightAt: (x, z) => terrain.sampleHeight(x, z) + 0.035,
+        });
+        const jambHalfWidth = 0.28;
+        const jambLateral = portal.clearWidth / 2 + jambHalfWidth;
+        for (const side of [-1, 1] as const) {
+          const a = bondPortalPoint(portal, -0.12, side * jambLateral);
+          const b = bondPortalPoint(portal, portal.depth + 0.12, side * jambLateral);
+          const bottomY = Math.min(terrain.sampleHeight(a[0], a[1]), terrain.sampleHeight(b[0], b[1])) - 0.24;
+          insertSeg({
+            id: `${building.id}:portal-jamb-${side < 0 ? "west" : "east"}`,
+            ax: a[0],
+            az: a[1],
+            bx: b[0],
+            bz: b[1],
+            halfWidth: jambHalfWidth,
+            height: portalAperture.soffitY,
+            bottomY,
+          });
+        }
+      }
+    }
     insertPoly({
       id: building.id,
       points,
@@ -286,6 +354,7 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
       radius,
       height: pad.base + resolveBuildingHeight(building),
       bottomY: pad.base - pad.skirtDepth,
+      ...(portalAperture ? { portalAperture } : {}),
     });
   }
 
@@ -780,6 +849,26 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
   const overlapsVertical = (bottomA: number, topA: number, bottomB: number, topB: number): boolean =>
     bottomA < topB && topA > bottomB;
 
+  const insidePortalAperture = (aperture: PortalCollisionAperture, x: number, z: number): boolean => {
+    const dx = x - aperture.originX;
+    const dz = z - aperture.originZ;
+    const depth = dx * aperture.dirX + dz * aperture.dirZ;
+    const lateral = dx * aperture.widthDirX + dz * aperture.widthDirZ;
+    return depth >= -0.72 && depth <= aperture.depth + 0.16 && Math.abs(lateral) <= aperture.halfClearWidth;
+  };
+
+  const portalPassageSuppressesHit = (
+    poly: PolyCollider,
+    x: number,
+    z: number,
+    bottomY: number,
+    topY: number,
+  ): boolean => {
+    const aperture = poly.portalAperture;
+    if (!aperture) return false;
+    return topY <= aperture.soffitY + 0.03 && bottomY < aperture.soffitY && insidePortalAperture(aperture, x, z);
+  };
+
   options.constructionObserver?.end?.("collision.build");
   return {
     colliderCount,
@@ -801,7 +890,7 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
             if (scratchIds.has(poly.id)) continue;
             scratchIds.add(poly.id);
             const hit = polyCircleHit(poly, x, z, radius);
-            if (hit) hits.push(hit);
+            if (hit && !portalPassageSuppressesHit(poly, x, z, feetY, feetY + PASS_UNDER_BODY_HEIGHT)) hits.push(hit);
           }
           for (const seg of cell.segs) {
             if (instrumented) perfAttribution.count("collisionCandidateIterations");
@@ -835,7 +924,7 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
             if (scratchIds.has(poly.id)) continue;
             scratchIds.add(poly.id);
             const hit = polyCircleHit(poly, x, z, radius);
-            if (hit) hits.push(hit);
+            if (hit && !portalPassageSuppressesHit(poly, x, z, bottomY, topY)) hits.push(hit);
           }
           for (const seg of cell.segs) {
             if (instrumented) perfAttribution.count("collisionCandidateIterations");

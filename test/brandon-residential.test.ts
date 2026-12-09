@@ -58,7 +58,7 @@ describe("Brandon residential landmark replacement", () => {
     expect(meshCount(landmark!)).toBeLessThanOrEqual(2);
     const triangles = triangleCount(landmark!);
     expect(triangles).toBeGreaterThan(4_000);
-    expect(triangles).toBeLessThanOrEqual(10_000);
+    expect(triangles).toBeLessThanOrEqual(6_200);
     expect(landmark!.userData.triangleBudget.total).toBe(triangles);
     expect(landmark!.userData.triangleBudget.solid).toBeGreaterThan(2_000);
     expect(landmark!.userData.triangleBudget.glazing).toBeGreaterThan(1_500);

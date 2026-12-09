@@ -5,6 +5,7 @@ import { createWorldMaterials } from "../src/game/render/materials";
 import { buildLandmarks } from "../src/game/world/landmarks";
 import { createTerrainSampler, measureTerrainPad } from "../src/game/world/terrain-sampler";
 import { facadeEdges, facadePoint, nearestEdge, projectAlong, type FacadeEdge } from "../src/game/world/landmarks/fabric";
+import { measureBondPortalModel, type BondPortalModel } from "../src/game/world/landmarks/brandon-residential";
 import type { WorldSnapshot } from "../src/types/world";
 
 const world = worldJson as unknown as WorldSnapshot;
@@ -31,12 +32,21 @@ function buildResidentialLandmarks() {
   };
 }
 
-function horizontalPortalPanelTriangles(
+function portalCoordinates(model: BondPortalModel, x: number, z: number): { depth: number; lateral: number } {
+  const dx = x - model.originX;
+  const dz = z - model.originZ;
+  return {
+    depth: dx * model.dirX + dz * model.dirZ,
+    lateral: dx * model.widthDirX + dz * model.widthDirZ,
+  };
+}
+
+function horizontalPortalPassageTriangles(
   object: THREE.Object3D,
-  edge: FacadeEdge,
-  along: number,
-  y: number,
-  halfWidth: number,
+  model: BondPortalModel,
+  normalDirection: "up" | "down",
+  expectedY?: number,
+  terrain?: ReturnType<typeof createTerrainSampler>,
 ): number {
   let count = 0;
   object.traverse((child) => {
@@ -48,16 +58,12 @@ function horizontalPortalPanelTriangles(
       const cy = (positions.getY(index) + positions.getY(index + 1) + positions.getY(index + 2)) / 3;
       const cz = (positions.getZ(index) + positions.getZ(index + 1) + positions.getZ(index + 2)) / 3;
       const ny = (normals.getY(index) + normals.getY(index + 1) + normals.getY(index + 2)) / 3;
-      const outward = (cx - edge.x) * edge.nx + (cz - edge.z) * edge.nz;
-      if (
-        Math.abs(cy - y) < 0.035 &&
-        Math.abs(ny) > 0.92 &&
-        Math.abs(projectAlong(edge, cx, cz) - along) < halfWidth + 0.16 &&
-        outward > -0.04 &&
-        outward < 0.92
-      ) {
-        count += 1;
-      }
+      const portal = portalCoordinates(model, cx, cz);
+      const inPassage = Math.abs(portal.lateral) < model.clearWidth / 2 + 0.08 && portal.depth > -0.08 && portal.depth < model.depth + 0.08;
+      const yMatches = expectedY !== undefined
+        ? Math.abs(cy - expectedY) < 0.045
+        : terrain !== undefined && Math.abs(cy - (terrain.sampleHeight(cx, cz) + 0.035)) < 0.07;
+      if (inPassage && yMatches && (normalDirection === "up" ? ny > 0.92 : ny < -0.92)) count += 1;
     }
   });
   return count;
@@ -109,21 +115,19 @@ describe("walking-scale residential fidelity corrections", () => {
     materials.dispose();
   });
 
-  it("constructs Bond's portal with measurable recessed floor and soffit planes rather than a flush decorative patch", () => {
+  it("constructs Bond's portal with terrain-continuous floor strips and a full-depth level soffit rather than a flush decorative patch", () => {
     const { materials, terrain, brandon } = buildResidentialLandmarks();
     const building = world.buildings.find((candidate) => candidate.id === "w856078339")!;
+    const model = measureBondPortalModel(building.footprint)!;
     const edge = nearestEdge(facadeEdges(building.footprint), -93.5, 687)!;
     const along = projectAlong(edge, -93.5, 687);
-    const pad = measureTerrainPad(terrain, building.footprint);
     const [gradeX, gradeZ] = facadePoint(edge, along, 0.72);
-    const relativeBaseY = terrain.sampleHeight(gradeX, gradeZ) - pad.base + 0.08;
-    const portalWidth = Math.min(11.4, Math.max(8.8, edge.length * 0.32));
-    const glassHalfWidth = (portalWidth - 1.18) / 2;
+    const absoluteSoffitY = terrain.sampleHeight(gradeX, gradeZ) + 0.08 + model.passageClearHeight;
 
-    const floorY = pad.base + relativeBaseY + 0.035;
-    const passageSoffitY = pad.base + relativeBaseY + 3.12;
-    expect(horizontalPortalPanelTriangles(brandon, edge, along, floorY, glassHalfWidth)).toBeGreaterThanOrEqual(2);
-    expect(horizontalPortalPanelTriangles(brandon, edge, along, passageSoffitY, glassHalfWidth)).toBeGreaterThanOrEqual(2);
+    expect(model.depth).toBeGreaterThan(12);
+    expect(model.clearWidth).toBeGreaterThan(8.8);
+    expect(horizontalPortalPassageTriangles(brandon, model, "up", undefined, terrain)).toBeGreaterThanOrEqual(12);
+    expect(horizontalPortalPassageTriangles(brandon, model, "down", absoluteSoffitY)).toBeGreaterThanOrEqual(2);
     materials.dispose();
   });
 });
