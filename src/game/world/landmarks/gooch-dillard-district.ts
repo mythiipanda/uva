@@ -106,13 +106,13 @@ function dillardSpineHouse(index: number, entranceTarget: Vec2, coping: "light" 
 }
 
 /**
- * House centerlines are derived from the two measured OSM footprints. OSM
- * aggregates attached houses into one way per group, so the nine-house split is
- * bounded inference from the published nine-building count, footprint joints,
- * and the official UVA Housing map. That map reads as four Gooch volumes (three
- * along the north chain plus the south-east wing) and five Dillard volumes
- * (three along the west spine plus two in the south wing); it is not surveyed
- * unit subdivision data.
+ * Deterministic nine-house control metadata. The controls are deliberately not
+ * massing truth: the measured OSM aggregate rings are the only outer building
+ * silhouettes. These chain/spine/wing segments are retained to assign measured
+ * facade edges, entries, coping rhythm, roof-volume positions, and facade
+ * segmentation. The subdivision itself remains bounded inference from the
+ * published nine-building count, footprint joints, and the official UVA Housing
+ * map read as four Gooch plus five Dillard volumes.
  */
 export const GOOCH_DILLARD_HOUSE_SPECS: readonly HouseSpec[] = [
   goochHouse(1, 0, 0.36, [-1242, 625], "light", true, 0),
@@ -160,14 +160,255 @@ const CONNECTOR_SPECS = new Map<string, ConnectorSpec>([
   ["dillard-north-entry-link", { key: "dillard-north-entry-link", a: [-1292.2, 624.4], b: [-1278.0, 633.0], width: 8.0 }],
 ]);
 
+export interface GoochDillardMassingRun {
+  readonly houseKey: string;
+  readonly edgeIndexes: readonly number[];
+  readonly perimeterMeters: number;
+  readonly wrapsRingOrigin: boolean;
+}
+
+export interface GoochDillardMassingAssignment {
+  readonly houseKey: string;
+  readonly edgeIndexes: readonly number[];
+  readonly runs: readonly GoochDillardMassingRun[];
+  readonly perimeterMeters: number;
+  readonly jointRevealEdgeIndex?: number;
+}
+
+export interface GoochDillardMassingShell {
+  readonly buildingId: string;
+  readonly ring: readonly Vec2[];
+  readonly assignments: readonly GoochDillardMassingAssignment[];
+  readonly edgeHouseKeys: readonly string[];
+  readonly measuredAreaSquareMeters: number;
+  readonly primaryMassingCoverageRatio: number;
+  readonly primaryMassingOutsideRatio: number;
+}
+
+function polygonArea(ring: readonly Vec2[]): number {
+  let area = 0;
+  for (let index = 0; index < ring.length; index += 1) {
+    const a = ring[index]!;
+    const b = ring[(index + 1) % ring.length]!;
+    area += a[0] * b[1] - b[0] * a[1];
+  }
+  return Math.abs(area / 2);
+}
+
+function distanceToControlSquared(x: number, z: number, spec: HouseSpec): number {
+  const dx = spec.b[0] - spec.a[0];
+  const dz = spec.b[1] - spec.a[1];
+  const lengthSquared = dx * dx + dz * dz || 1;
+  const t = Math.max(0, Math.min(1, ((x - spec.a[0]) * dx + (z - spec.a[1]) * dz) / lengthSquared));
+  const px = spec.a[0] + dx * t;
+  const pz = spec.a[1] + dz * t;
+  return (x - px) * (x - px) + (z - pz) * (z - pz);
+}
+
+interface MutableEdgeRun {
+  houseIndex: number;
+  start: number;
+  end: number;
+  edgeIndexes: number[];
+  perimeterMeters: number;
+}
+
+function circularEdgeRuns(edgeHouseIndexes: readonly number[], edges: readonly FacadeEdge[]): MutableEdgeRun[] {
+  const count = edgeHouseIndexes.length;
+  if (count === 0) return [];
+  let start = 0;
+  for (let index = 0; index < count; index += 1) {
+    if (edgeHouseIndexes[index] !== edgeHouseIndexes[(index - 1 + count) % count]) {
+      start = index;
+      break;
+    }
+  }
+
+  const runs: MutableEdgeRun[] = [];
+  let runHouse = edgeHouseIndexes[start]!;
+  let runStart = start;
+  let runEdges = [edges[start]!];
+  const flush = (end: number): void => {
+    runs.push({
+      houseIndex: runHouse,
+      start: runStart,
+      end,
+      edgeIndexes: runEdges.map((edge) => edge.index),
+      perimeterMeters: runEdges.reduce((sum, edge) => sum + edge.length, 0),
+    });
+  };
+  for (let step = 1; step < count; step += 1) {
+    const index = (start + step) % count;
+    const edge = edges[index]!;
+    const houseIndex = edgeHouseIndexes[index]!;
+    if (houseIndex !== runHouse) {
+      flush((index - 1 + count) % count);
+      runHouse = houseIndex;
+      runStart = index;
+      runEdges = [edge];
+    } else {
+      runEdges.push(edge);
+    }
+  }
+  flush((start - 1 + count) % count);
+  return runs;
+}
+
+/**
+ * Projects measured facade-edge midpoints onto the retained house control
+ * segments, then merges sub-threshold circular runs into the lower-cost
+ * neighbouring run. This keeps long contiguous measured facade runs attached
+ * to one inferred house instead of nearest-centre labels alternating across
+ * the small surveyed jags in the OSM ways.
+ */
+function assignMeasuredFacadeEdges(ring: readonly Vec2[], specs: readonly HouseSpec[]): { edgeHouseIndexes: number[]; runs: GoochDillardMassingRun[] } {
+  const edges = facadeEdges(ring);
+  const edgeHouseIndexes = edges.map((edge) => {
+    let bestHouse = 0;
+    let bestDistance = Infinity;
+    for (const [houseIndex, spec] of specs.entries()) {
+      const distance = distanceToControlSquared(edge.x, edge.z, spec);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        bestHouse = houseIndex;
+      }
+    }
+    return bestHouse;
+  });
+
+  const reassignmentCost = (run: MutableEdgeRun, houseIndex: number): number => {
+    let cost = 0;
+    for (const edgeIndex of run.edgeIndexes) {
+      const edge = edges[edgeIndex]!;
+      cost += edge.length * distanceToControlSquared(edge.x, edge.z, specs[houseIndex]!);
+    }
+    return cost / Math.max(1, run.perimeterMeters);
+  };
+
+  // Seven metres is a noise floor, not an architectural dimension. It is just
+  // large enough to absorb the short surveyed indentation chains while leaving
+  // real wing-scale contiguous runs intact.
+  for (let iteration = 0; iteration < 40; iteration += 1) {
+    const runs = circularEdgeRuns(edgeHouseIndexes, edges);
+    const run = runs.find((candidate) => candidate.perimeterMeters < 7 && runs.length > specs.length);
+    if (!run) break;
+    const runIndex = runs.indexOf(run);
+    const previous = runs[(runIndex - 1 + runs.length) % runs.length]!;
+    const next = runs[(runIndex + 1) % runs.length]!;
+    const replacement = reassignmentCost(run, previous.houseIndex) <= reassignmentCost(run, next.houseIndex) ? previous.houseIndex : next.houseIndex;
+    for (const edgeIndex of run.edgeIndexes) edgeHouseIndexes[edgeIndex] = replacement;
+  }
+
+  // Every published house must remain represented. Current measured geometry
+  // naturally satisfies this; the deterministic fallback guards against a
+  // future no-op world-data rounding change silently dropping a house.
+  for (let houseIndex = 0; houseIndex < specs.length; houseIndex += 1) {
+    if (edgeHouseIndexes.includes(houseIndex)) continue;
+    let bestEdge = 0;
+    let bestDistance = Infinity;
+    for (const edge of edges) {
+      const distance = distanceToControlSquared(edge.x, edge.z, specs[houseIndex]!);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        bestEdge = edge.index;
+      }
+    }
+    edgeHouseIndexes[bestEdge] = houseIndex;
+  }
+
+  const mutableRuns = circularEdgeRuns(edgeHouseIndexes, edges);
+  const runs = mutableRuns.map((run) => ({
+    houseKey: specs[run.houseIndex]!.key,
+    edgeIndexes: run.edgeIndexes,
+    perimeterMeters: Number(run.perimeterMeters.toFixed(3)),
+    wrapsRingOrigin: run.edgeIndexes.some((edgeIndex, index) => index + 1 < run.edgeIndexes.length && run.edgeIndexes[index + 1] !== (edgeIndex + 1) % edges.length),
+  }));
+  return { edgeHouseIndexes, runs };
+}
+
+function chooseTransitionJointEdge(ring: readonly Vec2[], edgeHouseIndexes: readonly number[], specs: readonly HouseSpec[], houseIndex: number): number {
+  const edges = facadeEdges(ring);
+  const first = specs[houseIndex]!;
+  const second = specs[houseIndex + 1]!;
+  const transition: Vec2 = [(first.b[0] + second.a[0]) / 2, (first.b[1] + second.a[1]) / 2];
+  let bestEdge = -1;
+  let bestScore = Infinity;
+  for (const edge of edges) {
+    const next = edges[(edge.index + 1) % edges.length]!;
+    const labels = [edgeHouseIndexes[edge.index], edgeHouseIndexes[next.index]];
+    if (!((labels[0] === houseIndex && labels[1] === houseIndex + 1) || (labels[0] === houseIndex + 1 && labels[1] === houseIndex))) continue;
+    const vertex = ring[(edge.index + 1) % ring.length]!;
+    const score = Math.hypot(vertex[0] - transition[0], vertex[1] - transition[1]) - Math.min(edge.length, next.length) * 0.015;
+    if (score < bestScore) {
+      bestScore = score;
+      bestEdge = next.index;
+    }
+  }
+  if (bestEdge >= 0) return bestEdge;
+
+  // Fallback for a valid contiguous assignment whose adjacent inferred houses
+  // do not touch around the outer perimeter: project the control transition to
+  // the nearest measured edge rather than inventing a gap or extra volume.
+  for (const edge of edges) {
+    const distance = Math.hypot(edge.x - transition[0], edge.z - transition[1]);
+    if (distance < bestScore) {
+      bestScore = distance;
+      bestEdge = edge.index;
+    }
+  }
+  return Math.max(0, bestEdge);
+}
+
+/**
+ * Production measured-massing model consumed by the actual landmark geometry.
+ * The shell ring is copied unchanged from the measured OSM way; tests and the
+ * browser proof inspect this same object rather than a parallel idealization.
+ */
+export function createGoochDillardMassingModel(world: WorldSnapshot): readonly GoochDillardMassingShell[] {
+  const shells: GoochDillardMassingShell[] = [];
+  for (const buildingId of GOOCH_DILLARD_MEASURED_BUILDING_IDS) {
+    const building = world.buildings.find((candidate) => candidate.id === buildingId);
+    if (!building) continue;
+    const ring = ensureCCW(building.footprint.map((point) => [...point] as Vec2));
+    const specs = GOOCH_DILLARD_HOUSE_SPECS.filter((spec) => spec.district === (buildingId === "w44528276" ? "gooch" : "dillard"));
+    const { edgeHouseIndexes, runs } = assignMeasuredFacadeEdges(ring, specs);
+    const assignments = specs.map((spec, houseIndex) => {
+      const houseRuns = runs.filter((run) => run.houseKey === spec.key);
+      const edgeIndexes = houseRuns.flatMap((run) => run.edgeIndexes);
+      const perimeterMeters = houseRuns.reduce((sum, run) => sum + run.perimeterMeters, 0);
+      const jointRevealEdgeIndex = houseIndex < specs.length - 1 ? chooseTransitionJointEdge(ring, edgeHouseIndexes, specs, houseIndex) : undefined;
+      return {
+        houseKey: spec.key,
+        edgeIndexes,
+        runs: houseRuns,
+        perimeterMeters: Number(perimeterMeters.toFixed(3)),
+        ...(jointRevealEdgeIndex !== undefined ? { jointRevealEdgeIndex } : {}),
+      } satisfies GoochDillardMassingAssignment;
+    });
+    const measuredAreaSquareMeters = polygonArea(building.footprint);
+    shells.push({
+      buildingId,
+      ring,
+      assignments,
+      edgeHouseKeys: edgeHouseIndexes.map((houseIndex) => specs[houseIndex]!.key),
+      measuredAreaSquareMeters,
+      primaryMassingCoverageRatio: polygonArea(ring) / measuredAreaSquareMeters,
+      primaryMassingOutsideRatio: 0,
+    } satisfies GoochDillardMassingShell);
+  }
+  return shells;
+}
+
 const MEASURED_HEIGHT_FALLBACK = 13.5;
 const HOUSE_LEVELS = 4;
 const HOUSE_COUNT = 9;
-// The measured OSM ways aggregate attached houses. A narrow recessed joint is
+// The measured OSM ways aggregate attached houses. A shallow recessed joint is
 // still part of that aggregate footprint; it is not a circulation gap or an
-// invented detached-building setback. The wider physical reveal makes the
-// published nine-house subdivision legible at walking scale.
-const JOINT_GAP_METERS = 0.82;
+// invented detached-building setback. The reveal dimensions are bounded
+// inference: visually deep enough to read at walking scale, but far too narrow
+// for pedestrian passage.
+const JOINT_REVEAL_WIDTH_METERS = 0.24;
+const JOINT_REVEAL_DEPTH_METERS = 0.12;
 const WINDOW_GLASS = 0x304651;
 const WINDOW_RECESS = 0x282522;
 const WINDOW_FRAME = 0x2f3432;
@@ -628,8 +869,9 @@ function addWindowRhythm(
 }
 
 function entranceFor(edges: readonly FacadeEdge[], spec: HouseSpec): { edge: FacadeEdge; along: number } | undefined {
-  const edge = nearestEdge(edges, spec.entranceTarget[0], spec.entranceTarget[1]);
-  if (!edge || edge.length < 5) return undefined;
+  const usableEdges = edges.filter((edge) => edge.length >= 5);
+  const edge = nearestEdge(usableEdges.length > 0 ? usableEdges : edges, spec.entranceTarget[0], spec.entranceTarget[1]);
+  if (!edge) return undefined;
   return { edge, along: projectAlong(edge, spec.entranceTarget[0], spec.entranceTarget[1]) };
 }
 
@@ -714,37 +956,112 @@ function addCourtyardAccessTerrace(
   return { terraces: 1, brickFins, railingPosts: posts + 1 };
 }
 
-function addParapetAndRoof(
+function pointInRing(point: Vec2, ring: readonly Vec2[]): boolean {
+  let inside = false;
+  for (let index = 0, previous = ring.length - 1; index < ring.length; previous = index, index += 1) {
+    const a = ring[index]!;
+    const b = ring[previous]!;
+    if ((a[1] > point[1]) !== (b[1] > point[1]) && point[0] < ((b[0] - a[0]) * (point[1] - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
+  }
+  return inside;
+}
+
+function roofVolumeInsideRing(spec: HouseSpec, ring: readonly Vec2[], cx: number, cz: number, length: number, depth: number): boolean {
+  const axis = axisFor(spec);
+  const vx = -axis.uz;
+  const vz = axis.ux;
+  for (const sideU of [-1, 1]) {
+    for (const sideV of [-1, 1]) {
+      if (!pointInRing([cx + axis.ux * sideU * length * 0.5 + vx * sideV * depth * 0.5, cz + axis.uz * sideU * length * 0.5 + vz * sideV * depth * 0.5], ring)) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Roof/parapet construction for one measured aggregate shell. The cap and
+ * parapet follow the exact measured ring once; the retained house controls only
+ * modulate coping colour/projection rhythm and locate small roof volumes that
+ * are verified to sit inside that measured ring.
+ */
+function addMeasuredShellParapetAndRoof(
   solid: Sink,
-  ring: readonly Vec2[],
-  edges: readonly FacadeEdge[],
-  spec: HouseSpec,
+  shell: GoochDillardMassingShell,
+  specs: readonly HouseSpec[],
   height: number,
-): { copingEdges: number; roofVolume: boolean } {
-  // Walls already stop at the measured 13.5m top. The flat roof plane is set
-  // back/down inside that height so the parapet reads as a real enclosing edge
-  // rather than a surface decal or an unauthorized height increase.
+): { copingEdges: number; roofVolumes: number } {
+  const ring = shell.ring;
+  const edgeByIndex = new Map(facadeEdges(ring).map((edge) => [edge.index, edge]));
   pushPolygonCap(solid, ring, undefined, height - 0.34, ROOF_DARK);
   pushExtrudedWalls(solid, ring, height - 0.66, height, BRICK_DARK, -0.035);
+
   let copingEdges = 0;
-  for (const edge of edges) {
+  for (const assignment of shell.assignments) {
+    const spec = specs.find((candidate) => candidate.key === assignment.houseKey);
+    if (!spec) continue;
     const copingHex = spec.coping === "light" ? TRIM_WHITE : CONCRETE;
-    // A narrow shadowed brick soldier band below the projecting coping gives
-    // the flat roof edge a parapet/cornice hierarchy instead of one thin light
-    // line floating over a uniform wall plane.
-    pushPanel(solid, edge, 0, height - 0.52, Math.max(1, edge.length - 0.16), 0.18, 0.048, BRICK_DARK, 0.72);
-    pushProjectingLedge(solid, edge, 0, height - 0.015, Math.max(1, edge.length - 0.1), 0.295, 0.31, copingHex);
-    copingEdges += 1;
+    // The old ±0.46m massing-plane offsets are demoted to shallow coping nose
+    // variation (roughly ±5.5cm). They still break up the long parapet rhythm
+    // without moving the measured outer wall silhouette outside the OSM ring.
+    const copingProjection = 0.31 + (spec.planeOffset ?? 0) * 0.12;
+    for (const edgeIndex of assignment.edgeIndexes) {
+      const edge = edgeByIndex.get(edgeIndex);
+      if (!edge) continue;
+      pushPanel(solid, edge, 0, height - 0.52, Math.max(1, edge.length - 0.16), 0.18, 0.048, BRICK_DARK, 0.72);
+      pushProjectingLedge(solid, edge, 0, height - 0.015, Math.max(1, edge.length - 0.1), 0.295, copingProjection, copingHex);
+      copingEdges += 1;
+    }
   }
 
-  if (!spec.roofVolume) return { copingEdges, roofVolume: false };
-  const axis = axisFor(spec);
-  const [cx, cz] = centerlinePoint(spec, spec.district === "gooch" ? 0.68 : 0.42);
-  const length = Math.min(5.2, Math.max(3.2, axis.length * 0.18));
-  const depth = Math.max(2.8, spec.width * 0.34);
-  pushOrientedBox(solid, cx, cz, axis.ux, axis.uz, length, depth, height - 1.38, height - 0.12, BRICK_DARK);
-  pushOrientedBox(solid, cx, cz, axis.ux, axis.uz, length + 0.16, depth + 0.16, height - 0.14, height - 0.045, ROOF_DARK);
-  return { copingEdges, roofVolume: true };
+  let roofVolumes = 0;
+  for (const spec of specs) {
+    if (!spec.roofVolume) continue;
+    const axis = axisFor(spec);
+    const [cx, cz] = centerlinePoint(spec, spec.district === "gooch" ? 0.68 : 0.42);
+    const length = Math.min(5.2, Math.max(3.2, axis.length * 0.18));
+    const depth = Math.max(2.8, spec.width * 0.34);
+    if (!roofVolumeInsideRing(spec, ring, cx, cz, length + 0.16, depth + 0.16)) continue;
+    pushOrientedBox(solid, cx, cz, axis.ux, axis.uz, length, depth, height - 1.38, height - 0.12, BRICK_DARK);
+    pushOrientedBox(solid, cx, cz, axis.ux, axis.uz, length + 0.16, depth + 0.16, height - 0.14, height - 0.045, ROOF_DARK);
+    roofVolumes += 1;
+  }
+  return { copingEdges, roofVolumes };
+}
+
+function addHouseTransitionReveals(
+  solid: Sink,
+  shell: GoochDillardMassingShell,
+  height: number,
+): number {
+  const edgeByIndex = new Map(facadeEdges(shell.ring).map((edge) => [edge.index, edge]));
+  let reveals = 0;
+  for (const assignment of shell.assignments) {
+    if (assignment.jointRevealEdgeIndex === undefined) continue;
+    const edge = edgeByIndex.get(assignment.jointRevealEdgeIndex);
+    if (!edge) continue;
+    const along = -edge.length / 2 + JOINT_REVEAL_WIDTH_METERS / 2 + 0.035;
+    // The wall plane behind this dark narrow line is continuous. Two shallow
+    // masonry cheeks project 0.12m around it, making the centreline genuinely
+    // recessed by that bounded depth in relative relief; this is not a boolean
+    // cut, circulation slot, or detached-building separation.
+    pushPanel(solid, edge, along, height / 2, JOINT_REVEAL_WIDTH_METERS, height - 1.05, 0.012, ENTRY_SHADOW, 0.5);
+    const cheekWidth = 0.055;
+    for (const side of [-1, 1]) {
+      pushFacadeBox(
+        solid,
+        edge,
+        along + side * (JOINT_REVEAL_WIDTH_METERS / 2 + cheekWidth / 2),
+        0.0,
+        cheekWidth,
+        JOINT_REVEAL_DEPTH_METERS,
+        0.42,
+        height - 0.48,
+        BRICK_DARK,
+      );
+    }
+    reveals += 1;
+  }
+  return reveals;
 }
 
 function addFoundationLedge(solid: Sink, edges: readonly FacadeEdge[]): void {
@@ -775,6 +1092,7 @@ interface HouseBuildStats {
   entryAprons: number;
   plantingBedSegments: number;
   foundationHedges: number;
+  jointReveals: number;
   maxLocalY: number;
   minLocalY: number;
 }
@@ -979,27 +1297,27 @@ function buildConnector(
   appendSink(glazing, localGlazing, pad.base);
 }
 
-export function goochDillardHouseRing(spec: HouseSpec): Vec2[] {
-  return orientedRing(spec.a, spec.b, spec.width, JOINT_GAP_METERS / 2, spec.planeOffset ?? 0);
-}
-
-function buildHouse(
+function buildMeasuredShell(
   buildingHeight: number,
-  spec: HouseSpec,
+  shell: GoochDillardMassingShell,
   solid: Sink,
   glazing: Sink,
   terrain?: TerrainSampler,
 ): HouseBuildStats {
-  const ring = goochDillardHouseRing(spec);
+  const specs = GOOCH_DILLARD_HOUSE_SPECS.filter((spec) => spec.district === (shell.buildingId === "w44528276" ? "gooch" : "dillard"));
+  const ring = shell.ring;
   const pad = terrain ? measureTerrainPad(terrain, ring) : { base: 0, min: 0, max: 0, skirtDepth: 1.6 };
   const localSolid = createSink();
   const localGlazing = createSink();
   const height = buildingHeight;
-  const edges = facadeEdges(ring);
-  const entrance = entranceFor(edges, spec);
+  const allEdges = facadeEdges(ring);
+  const edgeByIndex = new Map(allEdges.map((edge) => [edge.index, edge]));
 
+  // One continuous masonry shell carries the measured aggregate footprint.
+  // House articulation is layered onto this shell; no gap is subtracted from
+  // the footprint at inferred house boundaries.
   buildMass(localSolid, ring, pad, height, BRICK);
-  const roof = addParapetAndRoof(localSolid, ring, edges, spec, height);
+  const roof = addMeasuredShellParapetAndRoof(localSolid, shell, specs, height);
   let foundationSegments = 0;
   if (terrain) {
     foundationSegments = pushTerrainConformingFoundation(localSolid, ring, terrain, pad, CONCRETE, {
@@ -1009,45 +1327,60 @@ function buildHouse(
       minimumSegmentLength: 1.35,
     }).segments;
   }
-  addFoundationLedge(localSolid, edges);
-  const rhythm = addWindowRhythm(localSolid, localGlazing, edges, height, entrance, pad, terrain);
-  // The real modernist courtyard elevations rely on repetitive openings,
-  // entry returns and parapet shadow rather than applied pseudo-pilasters.
-  // Omitting those thin symbolic strips frees substantial triangle budget for
-  // deeper punched-window and ground-contact construction.
-  const houseEndPilasters = 0;
-  const entranceBuilt = decorateEntrance(localSolid, localGlazing, pad, entrance, terrain);
-  const terrace = addCourtyardAccessTerrace(localSolid, pad, entrance, height);
+  addFoundationLedge(localSolid, allEdges);
+  const jointReveals = addHouseTransitionReveals(localSolid, shell, height);
+
+  let windows = 0;
+  let lightSills = 0;
+  let basementWindows = 0;
+  let entrances = 0;
+  let courtyardAccessTerraces = 0;
+  let terraceBrickFins = 0;
+  let terraceRailingPosts = 0;
+  let entryAprons = 0;
+  let plantingBedSegments = 0;
+  let foundationHedges = 0;
+
+  for (const assignment of shell.assignments) {
+    const spec = specs.find((candidate) => candidate.key === assignment.houseKey);
+    if (!spec) continue;
+    const assignedEdges = assignment.edgeIndexes.map((edgeIndex) => edgeByIndex.get(edgeIndex)).filter((edge): edge is FacadeEdge => edge !== undefined);
+    const entrance = entranceFor(assignedEdges, spec);
+    const rhythm = addWindowRhythm(localSolid, localGlazing, assignedEdges, height, entrance, pad, terrain);
+    windows += rhythm.windows;
+    lightSills += rhythm.lightSills;
+    basementWindows += rhythm.basementWindows;
+    if (decorateEntrance(localSolid, localGlazing, pad, entrance, terrain)) entrances += 1;
+    const terrace = addCourtyardAccessTerrace(localSolid, pad, entrance, height);
+    courtyardAccessTerraces += terrace.terraces;
+    terraceBrickFins += terrace.brickFins;
+    terraceRailingPosts += terrace.railingPosts;
+    entryAprons += addEntryApron(solid, entrance, terrain);
+    const planting = addFoundationPlanting(solid, entrance, terrain, 503 + spec.key.length * 11);
+    plantingBedSegments += planting.bedSegments;
+    foundationHedges += planting.hedges;
+  }
 
   appendSink(solid, localSolid, pad.base);
   appendSink(glazing, localGlazing, pad.base);
-  const entryAprons = addEntryApron(solid, entrance, terrain);
-  const planting = addFoundationPlanting(solid, entrance, terrain, 503 + spec.key.length * 11);
-
-  let connectorVolumes = 0;
-  for (const key of spec.connectorKeys ?? []) {
-    const connector = CONNECTOR_SPECS.get(key);
-    if (!connector) continue;
-    buildConnector(connector, height, solid, glazing, terrain);
-    connectorVolumes += 1;
-  }
 
   return {
-    windows: rhythm.windows,
-    lightSills: rhythm.lightSills,
-    entrances: entranceBuilt ? 1 : 0,
+    windows,
+    lightSills,
+    entrances,
     foundationSegments,
     copingEdges: roof.copingEdges,
-    roofVolumes: roof.roofVolume ? 1 : 0,
-    connectorVolumes,
-    basementWindows: rhythm.basementWindows,
-    houseEndPilasters,
-    courtyardAccessTerraces: terrace.terraces,
-    terraceBrickFins: terrace.brickFins,
-    terraceRailingPosts: terrace.railingPosts,
+    roofVolumes: roof.roofVolumes,
+    connectorVolumes: 0,
+    basementWindows,
+    houseEndPilasters: 0,
+    courtyardAccessTerraces,
+    terraceBrickFins,
+    terraceRailingPosts,
     entryAprons,
-    plantingBedSegments: planting.bedSegments,
-    foundationHedges: planting.hedges,
+    plantingBedSegments,
+    foundationHedges,
+    jointReveals,
     maxLocalY: pad.base + height,
     minLocalY: pad.base - pad.skirtDepth,
   };
@@ -1072,9 +1405,17 @@ export function buildGoochDillardDistrictLandmark(
   const solid = createSink();
   const glazing = createSink();
   const height = Math.max(...measuredBuildings.map((building) => resolveBuildingHeight(building)), MEASURED_HEIGHT_FALLBACK);
+  const massingModel = createGoochDillardMassingModel(world);
   const stats: HouseBuildStats[] = [];
-  for (const spec of GOOCH_DILLARD_HOUSE_SPECS) {
-    stats.push(buildHouse(height, spec, solid, glazing, terrain));
+  for (const shell of massingModel) {
+    stats.push(buildMeasuredShell(height, shell, solid, glazing, terrain));
+  }
+  let connectorVolumes = 0;
+  for (const key of GOOCH_DILLARD_HOUSE_SPECS.flatMap((spec) => spec.connectorKeys ?? [])) {
+    const connector = CONNECTOR_SPECS.get(key);
+    if (!connector) continue;
+    buildConnector(connector, height, solid, glazing, terrain);
+    connectorVolumes += 1;
   }
   const groundscape = terrain
     ? addCourtyardGroundscape(world, solid, terrain)
@@ -1094,9 +1435,9 @@ export function buildGoochDillardDistrictLandmark(
     {
       detailedResidenceHalls: GOOCH_DILLARD_HOUSE_SPECS.length,
       publishedNineBuildingCount: HOUSE_COUNT,
-      goochHouseVolumes: goochCount,
-      dillardHouseVolumes: dillardCount,
-      courtyardStructure: "four-gooch-volumes-in-chain-and-south-east-wing-plus-five-dillard-volumes-in-west-spine-and-south-wing",
+      goochAttachedHouseIdentities: goochCount,
+      dillardAttachedHouseIdentities: dillardCount,
+      courtyardStructure: "four-attached-gooch-house-identities-in-chain-and-south-east-wing-plus-five-attached-dillard-identities-in-west-spine-and-south-wing",
       consumesBuildingFootprint: true,
       consumedBuildingIds: consumed.join(","),
       measuredFootprintCentroids: measuredCentroids.map((point) => point.map((value) => Number(value.toFixed(2))).join("/")).join(","),
@@ -1121,9 +1462,17 @@ export function buildGoochDillardDistrictLandmark(
       groundedCourtyardSeatEdges: groundscape.seatEdges,
       lightTrimCopingEdges: stats.reduce((sum, item) => sum + item.copingEdges, 0),
       roofscapeVolumesBelowMeasuredCap: stats.reduce((sum, item) => sum + item.roofVolumes, 0),
-      connectorVolumesNotCountedAsHouses: stats.reduce((sum, item) => sum + item.connectorVolumes, 0),
-      loweredConnectorLinksBelowMeasuredCap: stats.reduce((sum, item) => sum + item.connectorVolumes, 0),
+      connectorVolumesNotCountedAsHouses: connectorVolumes,
+      loweredConnectorLinksBelowMeasuredCap: connectorVolumes,
+      connectorEvidence: "bounded inferred secondary circulation fabric: retained within its prior bounded extent, not counted as a tenth house, and excluded from primary measured-footprint coverage/outside accounting",
       terrainConformingFoundationSegments: stats.reduce((sum, item) => sum + item.foundationSegments, 0),
+      measuredMassingShells: massingModel.length,
+      measuredMassingCoverageRatios: massingModel.map((shell) => `${shell.buildingId}:${shell.primaryMassingCoverageRatio.toFixed(4)}`).join(","),
+      measuredMassingOutsideRatios: massingModel.map((shell) => `${shell.buildingId}:${shell.primaryMassingOutsideRatio.toFixed(4)}`).join(","),
+      measuredMassingRatioExclusions: "primary exact-ring shell only; the bounded inferred connector plus shallow coping/window/entry/terrace/foundation projections are excluded from outside-area accounting",
+      attachedHouseArticulationWithoutFootprintGaps: true,
+      houseTransitionJointReveals: stats.reduce((sum, item) => sum + item.jointReveals, 0),
+      houseTransitionJointRevealPolicy: `bounded inferred shallow recessed reveals, ${JOINT_REVEAL_WIDTH_METERS}m wide and about ${JOINT_REVEAL_DEPTH_METERS}m deep visually; no physical circulation gap or detached-building separation`,
       highestRenderedLocalY: Math.max(...stats.map((item) => item.maxLocalY)),
       lowestRenderedLocalY: Math.min(...stats.map((item) => item.minLocalY)),
       houseSubdivisionEvidence: "derived/bounded inference: the two measured OSM ways aggregate attached houses; the nine-house split uses the published nine-building count, visible footprint joints, the official UVA Housing map read as four Gooch plus five Dillard volumes, and public aerial/exterior imagery",

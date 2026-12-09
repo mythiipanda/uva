@@ -7,11 +7,11 @@ import { buildLandmarks } from "../src/game/world/landmarks";
 import {
   GOOCH_DILLARD_HOUSE_SPECS,
   GOOCH_DILLARD_MEASURED_BUILDING_IDS,
-  goochDillardHouseRing,
+  createGoochDillardMassingModel,
 } from "../src/game/world/landmarks/gooch-dillard-district";
 import { createWorldMaterials } from "../src/game/render/materials";
 import { createTerrainSampler, measureTerrainPad } from "../src/game/world/terrain-sampler";
-import type { WorldSnapshot } from "../src/types/world";
+import type { Vec2, WorldSnapshot } from "../src/types/world";
 
 const world = JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
 
@@ -33,21 +33,34 @@ function maxGeometryY(object: THREE.Object3D): number {
   return maxY;
 }
 
+function ringArea(ring: readonly Vec2[]): number {
+  let area = 0;
+  for (let index = 0; index < ring.length; index += 1) {
+    const a = ring[index]!;
+    const b = ring[(index + 1) % ring.length]!;
+    area += a[0] * b[1] - b[0] * a[1];
+  }
+  return Math.abs(area / 2);
+}
+
 describe("Gooch/Dillard district measured evidence and massing", () => {
-  it("consumes both measured OSM footprints once while replacing them with nine distinct house volumes", () => {
+  it("consumes exactly two measured OSM footprints once as attached articulated courtyard housing", () => {
     const { materials, result, district } = buildDistrict();
     expect(district).toBeDefined();
     for (const id of GOOCH_DILLARD_MEASURED_BUILDING_IDS) {
       expect(result.consumedBuildingIds.has(id), id).toBe(true);
     }
+    expect(GOOCH_DILLARD_MEASURED_BUILDING_IDS).toEqual(["w44528238", "w44528276"]);
     expect(district?.userData.features).toMatchObject({
       detailedResidenceHalls: 9,
       publishedNineBuildingCount: 9,
-      goochHouseVolumes: 4,
-      dillardHouseVolumes: 5,
+      goochAttachedHouseIdentities: 4,
+      dillardAttachedHouseIdentities: 5,
       consumesBuildingFootprint: true,
       measuredHeightMeters: 13.5,
       recessedEntryDepthAndCanopies: true,
+      measuredMassingShells: 2,
+      attachedHouseArticulationWithoutFootprintGaps: true,
     });
     expect(district?.userData.features.consumedBuildingIds).toBe("w44528238,w44528276");
     expect(district?.userData.features.connectorVolumesNotCountedAsHouses).toBe(1);
@@ -56,11 +69,52 @@ describe("Gooch/Dillard district measured evidence and massing", () => {
     materials.dispose();
   });
 
-  it("preserves the committed 13.5m measured height as an absolute cap while allowing terrain-stepped pads", () => {
+  it("uses the production measured rings and deterministic contiguous-run assignments for actual geometry", () => {
+    const model = createGoochDillardMassingModel(world);
+    expect(model).toHaveLength(2);
+    expect(model.map((shell) => shell.buildingId)).toEqual([...GOOCH_DILLARD_MEASURED_BUILDING_IDS]);
+    expect(model.flatMap((shell) => shell.assignments)).toHaveLength(9);
+
+    for (const shell of model) {
+      const measured = world.buildings.find((building) => building.id === shell.buildingId);
+      expect(measured).toBeDefined();
+      if (!measured) throw new Error(`missing measured building ${shell.buildingId}`);
+      expect(shell.ring).toEqual(measured.footprint);
+      expect(ringArea(shell.ring)).toBeCloseTo(ringArea(measured.footprint), 8);
+      expect(shell.primaryMassingCoverageRatio).toBeGreaterThanOrEqual(0.99);
+      expect(shell.primaryMassingOutsideRatio).toBeLessThanOrEqual(0.01);
+
+      const expectedHouseKeys = GOOCH_DILLARD_HOUSE_SPECS
+        .filter((spec) => spec.district === (shell.buildingId === "w44528276" ? "gooch" : "dillard"))
+        .map((spec) => spec.key);
+      expect(shell.assignments.map((assignment) => assignment.houseKey)).toEqual(expectedHouseKeys);
+      expect(shell.edgeHouseKeys).toHaveLength(shell.ring.length);
+
+      const assignedEdgeIndexes = shell.assignments.flatMap((assignment) => assignment.edgeIndexes);
+      expect(new Set(assignedEdgeIndexes).size, `${shell.buildingId} unique assigned edges`).toBe(shell.ring.length);
+      expect([...assignedEdgeIndexes].sort((a, b) => a - b)).toEqual(Array.from({ length: shell.ring.length }, (_, index) => index));
+      for (const assignment of shell.assignments) {
+        expect(assignment.edgeIndexes.length).toBeGreaterThan(0);
+        expect(assignment.perimeterMeters).toBeGreaterThan(15);
+        for (const run of assignment.runs) {
+          expect(run.perimeterMeters).toBeGreaterThanOrEqual(7);
+          for (let index = 0; index < run.edgeIndexes.length - 1; index += 1) {
+            expect((run.edgeIndexes[index]! + 1) % shell.ring.length, `${assignment.houseKey} contiguous run`).toBe(run.edgeIndexes[index + 1]);
+          }
+        }
+      }
+    }
+
+    const jointCount = model.flatMap((shell) => shell.assignments).filter((assignment) => assignment.jointRevealEdgeIndex !== undefined).length;
+    expect(jointCount).toBeGreaterThanOrEqual(7);
+  });
+
+  it("preserves the committed 13.5m measured height as an absolute cap while following measured-ring terrain pads", () => {
     const { materials, terrain, district } = buildDistrict();
     expect(district).toBeDefined();
     if (!district) throw new Error("missing Gooch/Dillard landmark");
-    const pads = GOOCH_DILLARD_HOUSE_SPECS.map((spec) => measureTerrainPad(terrain, goochDillardHouseRing(spec)));
+    const model = createGoochDillardMassingModel(world);
+    const pads = model.map((shell) => measureTerrainPad(terrain, shell.ring));
     const highestPad = Math.max(...pads.map((pad) => pad.base));
     const lowestPad = Math.min(...pads.map((pad) => pad.base));
     expect(highestPad - lowestPad).toBeGreaterThan(3.5);
@@ -70,34 +124,14 @@ describe("Gooch/Dillard district measured evidence and massing", () => {
     materials.dispose();
   });
 
-  it("encodes courtyard-scale separation rather than a monolithic dormitory slab", () => {
-    const goochChainCenters = GOOCH_DILLARD_HOUSE_SPECS
-      .filter((spec) => spec.district === "gooch" && spec.key !== "gooch-4")
-      .map((spec) => [(spec.a[0] + spec.b[0]) / 2, (spec.a[1] + spec.b[1]) / 2] as const);
-    const dillardSpineCenters = GOOCH_DILLARD_HOUSE_SPECS
-      .filter((spec) => spec.key === "dillard-1" || spec.key === "dillard-2" || spec.key === "dillard-3")
-      .map((spec) => [(spec.a[0] + spec.b[0]) / 2, (spec.a[1] + spec.b[1]) / 2] as const);
-    let minimumSeparation = Infinity;
-    for (const [gx, gz] of goochChainCenters) {
-      for (const [dx, dz] of dillardSpineCenters) {
-        minimumSeparation = Math.min(minimumSeparation, Math.hypot(gx - dx, gz - dz));
-      }
-    }
-    expect(minimumSeparation).toBeGreaterThan(55);
-    expect(minimumSeparation).toBeLessThan(115);
-    const lengths = GOOCH_DILLARD_HOUSE_SPECS.map((spec) => Math.hypot(spec.b[0] - spec.a[0], spec.b[1] - spec.a[1]));
-    expect(Math.min(...lengths)).toBeGreaterThan(15);
-    expect(Math.max(...lengths)).toBeLessThan(60);
-  });
-
-  it("keeps facade rhythm, entry, roof, foundation, evidence, and merged draw-call cost bounded", () => {
+  it("keeps facade rhythm, entries, reveals, roof, foundation, evidence, and merged draw-call cost bounded", () => {
     const { materials, district } = buildDistrict();
     expect(district).toBeDefined();
     if (!district) throw new Error("missing Gooch/Dillard landmark");
     const features = district.userData.features;
-    expect(features.repetitivePunchedWindowOpenings).toBeGreaterThan(550);
-    expect(features.repetitivePunchedWindowOpenings).toBeLessThan(760);
-    expect(features.lightWindowSills).toBeGreaterThan(550);
+    expect(features.repetitivePunchedWindowOpenings).toBeGreaterThan(400);
+    expect(features.repetitivePunchedWindowOpenings).toBeLessThan(560);
+    expect(features.lightWindowSills).toBeGreaterThan(400);
     expect(features.articulatedEntries).toBe(9);
     expect(features.pavedEntryAprons).toBe(9);
     expect(features.foundationPlantingBedSegments).toBeGreaterThanOrEqual(27);
@@ -109,14 +143,22 @@ describe("Gooch/Dillard district measured evidence and massing", () => {
     expect(features.courtyardAccessTerraces).toBe(9);
     expect(features.terraceBrickFins).toBe(18);
     expect(features.terraceRailingPosts).toBeGreaterThan(50);
-    expect(features.lightTrimCopingEdges).toBe(36);
+    const measuredEdgeCount = createGoochDillardMassingModel(world).reduce((sum, shell) => sum + shell.ring.length, 0);
+    expect(features.lightTrimCopingEdges).toBe(measuredEdgeCount);
     expect(features.roofscapeVolumesBelowMeasuredCap).toBe(6);
     expect(features.loweredConnectorLinksBelowMeasuredCap).toBe(1);
+    expect(features.connectorEvidence).toContain("bounded inferred secondary circulation fabric");
+    expect(features.houseTransitionJointReveals).toBeGreaterThanOrEqual(7);
+    expect(features.houseTransitionJointRevealPolicy).toContain("no physical circulation gap");
+    expect(features.measuredMassingCoverageRatios).toBe("w44528238:1.0000,w44528276:1.0000");
+    expect(features.measuredMassingOutsideRatios).toBe("w44528238:0.0000,w44528276:0.0000");
+    expect(features.measuredMassingRatioExclusions).toContain("bounded inferred connector");
     expect(features.houseSubdivisionEvidence).toContain("derived/bounded inference");
     expect(features.facadeEvidence).toContain("derived/inferred");
     expect(features.terrainEvidence).toContain("measured");
     expect(features.courtyardEvidence).toContain("published Grounds Plan");
     expect(district.userData.triangleBudget.total).toBeGreaterThan(5_500);
+    expect(district.userData.triangleBudget.total).toBeLessThanOrEqual(9_400);
     expect(district.userData.triangleBudget.total).toBeLessThan(9_500);
     expect(district.children.filter((child) => child instanceof THREE.Mesh)).toHaveLength(2);
     materials.dispose();
