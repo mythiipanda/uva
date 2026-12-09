@@ -13,14 +13,14 @@ if (!url || !outDir) {
   process.exit(2);
 }
 
-const LANE_ID = "comm3-commerce-walking-fidelity";
+const LANE_ID = "comm5-rouss-court-order";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const MAX_SETTLE_DRIFT_METERS = 0.05;
-const MAX_COMMERCE_TRIANGLES = 20_000;
+const MAX_COMMERCE_TRIANGLES = 18_500;
 const RENDERER_DELTA_BOUNDS = {
   maxAdditionalCallsPerView: 0,
-  maxAdditionalTrianglesPerView: 3_500,
+  maxAdditionalTrianglesPerView: 500,
 };
 let lockHeld = false;
 
@@ -68,6 +68,14 @@ const collision = createCollisionSystem(world);
 const terrain = createTerrainSampler(world.terrain);
 
 const views = [
+  {
+    id: "commerce-rouss-robertson",
+    note: "registered walking-scale collegiate-court comparison toward Rouss/Robertson; checks continuous lower arch order, restrained upper-order rhythm, measured massing, and absence of repetitive sticker-like facade strips",
+    x: -100,
+    z: 270,
+    targetX: -35,
+    targetZ: 292,
+  },
   {
     id: "rouss-robertson-approach",
     note: "fixed walking approach toward the Rouss temple front and Robertson brick range; checks four-column portico hierarchy, recessed sash construction, masonry/pale-trim contrast, stair contact, and non-sticker glazing",

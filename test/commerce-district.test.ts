@@ -49,7 +49,11 @@ describe("Commerce precinct landmark overlay", () => {
     // Independent parent-reviewed cap. Commerce architectural corrections are
     // replacement-first: finer sash/arched construction and courtyard detail
     // must fit the existing two-mesh solid/glazing draw-call shape.
-    expect(triangles).toBeLessThanOrEqual(20_000);
+    expect(triangles).toBeLessThanOrEqual(18_500);
+    // Exact dd33cfd no-terrain baseline re-measured in this lane: 15,442
+    // triangles. The court-order correction is replacement-first and must stay
+    // within the required +500 net triangle target.
+    expect(triangles).toBeLessThanOrEqual(15_942);
     expect(landmark!.userData.triangleBudget.total).toBe(triangles);
     for (const id of Object.values(COMMERCE_PRECINCT_BUILDING_IDS)) {
       expect(result.consumedBuildingIds.has(id), `${id} should remain collision-safe ordinary massing`).toBe(false);
@@ -68,9 +72,20 @@ describe("Commerce precinct landmark overlay", () => {
       commerceDarkRecessedWindowConstruction: true,
       commerceFineSashGridHierarchy: true,
       roussMeasuredWallHeightMeters: 9.7,
+      roussContinuousCourtOrderFragments: 3,
+      roussContinuousCourtOrderSpanMeters: 55.62,
+      roussCourtArchedOpenings: 10,
+      roussUpperOrderPilasters: 14,
+      roussContinuousUpperWindowCount: 22,
       robertsonArcadedLoggiaEdges: 8,
-      robertsonArchedLoggiaDepthConstruction: "dark-recessed-backing-semicircular-arch-ring-and-jamb-returns",
-      robertsonArcadeRevealDepthMeters: 0.32,
+      robertsonArchedLoggiaDepthConstruction: "dark-recessed-backing-semicircular-arch-ring-jamb-returns-and-curved-intrados-depth",
+      robertsonArcadeRevealDepthMeters: 0.45,
+      robertsonContinuousCourtOrderChains: 2,
+      robertsonContinuousCourtOrderFragments: 8,
+      robertsonLongestContinuousCourtOrderSpanMeters: 58.61,
+      robertsonUpperOrderPilasters: 25,
+      robertsonContinuousBayPitchMeters: 3.35,
+      commerceCourtOrderFacadeTreatment: "continuous-collinear-chain-grid-full-measured-fragment-spans-no-12-meter-truncation",
       robertsonSingleScalarMeasuredHeightExempt: true,
       cobbPreservedHospitalDriveBar: true,
       cobbSolariumLaylight: false,
@@ -93,8 +108,8 @@ describe("Commerce precinct landmark overlay", () => {
     expect(landmark.userData.features.shumwayRectangularJpaBays).toBeUndefined();
     expect(landmark.userData.features.shumwayJpaArchedWindowCount).toBe(19);
     expect(landmark.userData.features.shumwayGrandClassroomCentralArch).toBe(true);
-    expect(landmark.userData.features.commerceOrdinaryShellConflictMasks).toBe(72);
-    expect(landmark.userData.features.robertsonArchedOpenings).toBeGreaterThanOrEqual(16);
+    expect(landmark.userData.features.commerceOrdinaryShellConflictMasks).toBe(75);
+    expect(landmark.userData.features.robertsonArchedOpenings).toBe(23);
     expect(landmark.userData.features.robertsonArcadeRevealDepthMeters).toBeGreaterThanOrEqual(0.25);
     expect(landmark.userData.features.robertsonArcadeRevealDepthMeters).toBeLessThanOrEqual(0.45);
     expect(landmark.userData.features.cobbCourtyardBayCount).toBeGreaterThanOrEqual(10);

@@ -13,14 +13,12 @@ import {
   finishFabricLandmark,
   nearestEdge,
   projectAlong,
-  pushBalustrade,
   pushCorniceBand,
   pushFacadeBox,
   pushGlassGrid,
   pushOrientedPedimentFace,
   pushOrientedSteps,
   pushPanel,
-  pushSimpleColumn,
   type FacadeEdge,
 } from "./fabric";
 
@@ -38,6 +36,7 @@ const COMMERCE_EVIDENCE_SOURCES = [
   "https://news.virginia.edu/content/mcintire-school-commerce-expansion-involves-blending-old-and-new",
   "https://experience.mcintire.virginia.edu/news/peek-into-mcintires-exciting-expansion/",
   "https://uvamagazine.org/photos/blue_ridge_courtyard",
+  "https://commons.wikimedia.org/wiki/File:RoussHall_03.jpg",
   "https://www.openstreetmap.org/way/19779353",
   "https://www.openstreetmap.org/way/273581525",
   "https://www.usgs.gov/programs/national-geospatial-program",
@@ -213,6 +212,73 @@ function pushFacadeFreeTri(
   else pushTri(sink, a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], edge.nx, 0, edge.nz, r * tint, g * tint, bl * tint);
 }
 
+function pushFreeQuadFacing(
+  sink: Sink,
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+  c: readonly [number, number, number],
+  d: readonly [number, number, number],
+  nx: number,
+  ny: number,
+  nz: number,
+  hex: number,
+  tint = 1,
+): void {
+  const abx = b[0] - a[0];
+  const aby = b[1] - a[1];
+  const abz = b[2] - a[2];
+  const acx = c[0] - a[0];
+  const acy = c[1] - a[1];
+  const acz = c[2] - a[2];
+  const crossX = aby * acz - abz * acy;
+  const crossY = abz * acx - abx * acz;
+  const crossZ = abx * acy - aby * acx;
+  const flip = crossX * nx + crossY * ny + crossZ * nz < 0;
+  const [r, g, bl] = colorRGB(hex);
+  if (flip) {
+    pushQuad(sink, a[0], a[1], a[2], d[0], d[1], d[2], c[0], c[1], c[2], b[0], b[1], b[2], nx, ny, nz, r * tint, g * tint, bl * tint);
+  } else {
+    pushQuad(sink, a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2], nx, ny, nz, r * tint, g * tint, bl * tint);
+  }
+}
+
+function pushArchIntradosReturn(
+  sink: Sink,
+  edge: FacadeEdge,
+  along: number,
+  springY: number,
+  radius: number,
+  innerOutward: number,
+  outerOutward: number,
+  hex: number,
+  segments: number,
+): void {
+  const point = (angle: number, outward: number): readonly [number, number, number] => {
+    const [x, z] = facadePoint(edge, along + Math.cos(angle) * radius, outward);
+    return [x, springY + Math.sin(angle) * radius, z];
+  };
+  // The curved underside is a real depth return from the dark recessed backing
+  // to the proud masonry ring. Four large segments are enough for walking-scale
+  // curvature while keeping the repeated court order inside the replacement
+  // triangle budget.
+  for (let segment = 0; segment < segments; segment += 1) {
+    const a0 = (segment / segments) * Math.PI;
+    const a1 = ((segment + 1) / segments) * Math.PI;
+    pushFreeQuadFacing(
+      sink,
+      point(a0, innerOutward),
+      point(a1, innerOutward),
+      point(a1, outerOutward),
+      point(a0, outerOutward),
+      edge.nx * 0.28,
+      -0.96,
+      edge.nz * 0.28,
+      hex,
+      0.68,
+    );
+  }
+}
+
 function pushArchFan(
   sink: Sink,
   edge: FacadeEdge,
@@ -312,6 +378,73 @@ function pushRakingCornice(
 
 function nearestLongEdge(edges: readonly FacadeEdge[], x: number, z: number, minimumLength = 5): FacadeEdge | undefined {
   return nearestEdge(edges.filter((edge) => edge.length >= minimumLength), x, z);
+}
+
+interface ContinuousOrderEdgePlan {
+  edge: FacadeEdge;
+  centerAlongChain: number;
+  bayAlongs: number[];
+}
+
+/**
+ * Deterministic bay grid shared by collinear measured-footprint fragments.
+ * The anchor is the longest fragment center, so bay phase remains stable when
+ * the OSM wall is articulated by short measured jogs instead of restarting a
+ * new applied strip at every fragment.
+ */
+function continuousOrderPlan(chainInput: readonly FacadeEdge[], pitch: number, centerMargin: number): ContinuousOrderEdgePlan[] {
+  if (chainInput.length === 0) return [];
+  const primary = [...chainInput].sort((a, b) => b.length - a.length)[0]!;
+  const projection = (edge: FacadeEdge): number => (edge.x - primary.x) * primary.tx + (edge.z - primary.z) * primary.tz;
+  const chain = [...chainInput].sort((a, b) => projection(a) - projection(b));
+  const centers = chain.map((edge) => projection(edge));
+  const minS = Math.min(...chain.map((edge, index) => centers[index]! - edge.length / 2));
+  const maxS = Math.max(...chain.map((edge, index) => centers[index]! + edge.length / 2));
+  const firstBay = Math.ceil((minS + pitch * 0.5) / pitch) * pitch;
+  return chain.map((edge, index) => {
+    const centerS = centers[index]!;
+    const direction = edge.tx * primary.tx + edge.tz * primary.tz >= 0 ? 1 : -1;
+    const half = edge.length / 2 - centerMargin;
+    const bayAlongs: number[] = [];
+    for (let s = firstBay; s <= maxS + 0.001; s += pitch) {
+      const local = s - centerS;
+      if (Math.abs(local) <= half) bayAlongs.push(Number((local * direction).toFixed(4)));
+    }
+    if (bayAlongs.length === 0) bayAlongs.push(0);
+    bayAlongs.sort((a, b) => a - b);
+    return { edge, centerAlongChain: Number(centerS.toFixed(4)), bayAlongs };
+  });
+}
+
+function continuousPilasterAlongs(edge: FacadeEdge, bayAlongs: readonly number[], pitch: number): number[] {
+  const sorted = [...bayAlongs].sort((a, b) => a - b);
+  const candidates: number[] = [];
+  if (sorted.length > 0) {
+    candidates.push(sorted[0]! - pitch / 2);
+    for (let index = 1; index < sorted.length; index += 1) candidates.push((sorted[index - 1]! + sorted[index]!) / 2);
+    candidates.push(sorted[sorted.length - 1]! + pitch / 2);
+  }
+  const limit = edge.length / 2 - 0.34;
+  return candidates
+    .filter((along) => Math.abs(along) <= limit)
+    .map((along) => Number(along.toFixed(4)))
+    .filter((along, index, all) => index === 0 || Math.abs(along - all[index - 1]!) > 0.28);
+}
+
+function groupCollinearFacadeEdges(selected: readonly FacadeEdge[]): FacadeEdge[][] {
+  const groups: FacadeEdge[][] = [];
+  for (const edge of selected) {
+    let group = groups.find((candidates) => {
+      const first = candidates[0]!;
+      return edge.tx * first.tx + edge.tz * first.tz > 0.995 && edge.nx * first.nx + edge.nz * first.nz > 0.995;
+    });
+    if (!group) {
+      group = [];
+      groups.push(group);
+    }
+    group.push(edge);
+  }
+  return groups;
 }
 
 function baseYFor(building: WorldBuilding, terrain?: TerrainSampler): number {
@@ -478,19 +611,22 @@ function pushDetailedArchedWindow(
   const springY = baseY + rectangularHeight;
   const radius = width / 2;
   const wallOut = 0.026;
-  const glassOut = 0.24 + Math.max(0, revealDepth - 0.32) * 0.25;
   const trimOut = wallOut + revealDepth;
+  const backingOut = Math.max(MASKED_OPENING_BACKING_OUT + 0.012, trimOut - revealDepth * 0.52);
+  const glassOut = backingOut + 0.038;
   const centerY = baseY + rectangularHeight / 2;
 
   // Recessed dark rectangular and semicircular backing, then real perimeter
-  // depth. The semicircular fan follows the arch instead of squaring off the
-  // loggia opening with a white pasted rectangle.
-  pushPanel(solid, edge, along, centerY, width + 0.08, rectangularHeight + 0.06, MASKED_OPENING_BACKING_OUT, OPENING_SHADOW, 0.64);
-  pushArchFan(solid, edge, along, springY, radius, MASKED_OPENING_BACKING_OUT, OPENING_SHADOW, 5, 0.6);
+  // depth. The backing/glazing sit well behind the proud casing instead of in
+  // the same veneer plane; vertical jambs, the bottom return, and the curved
+  // intrados are perpendicular construction surfaces rather than arch decals.
+  pushPanel(solid, edge, along, centerY, width + 0.08, rectangularHeight + 0.06, backingOut, OPENING_SHADOW, 0.64);
+  pushArchFan(solid, edge, along, springY, radius, backingOut, OPENING_SHADOW, 5, 0.6);
   for (const side of [-1, 1]) {
     pushFacadeVerticalReveal(solid, edge, along + side * radius, baseY, springY, wallOut, trimOut, BRICK_DARK, side as -1 | 1);
   }
   pushFacadeHorizontalReveal(solid, edge, along, width, baseY, wallOut, trimOut, BRICK_DARK, true, 0.72);
+  pushArchIntradosReturn(solid, edge, along, springY, radius * 0.98, backingOut, trimOut, BRICK_DARK, 4);
 
   pushPanel(glazing, edge, along, centerY, width, rectangularHeight, glassOut, glassHex, 0.84);
   pushArchFan(glazing, edge, along, springY, radius * 0.96, glassOut, glassHex, 5, 0.84);
@@ -690,15 +826,90 @@ function pushRoussTemplePortico(
   pushGlassGrid(solid, glazing, edge, 0, baseY + 0.12, 2.35, 2.48, 2, 1, COLUMN_WHITE, COMMERCE_GLASS, 0.24);
 }
 
-function decorateRouss(building: WorldBuilding, solid: Sink, glazing: Sink, baseY: number, terrain?: TerrainSampler): void {
+function decorateRoussContinuousCourtOrder(
+  solid: Sink,
+  glazing: Sink,
+  chain: readonly FacadeEdge[],
+  front: FacadeEdge,
+  baseY: number,
+  wallHeight: number,
+  terrain?: TerrainSampler,
+): { fragments: number; archedOpenings: number; pilasters: number; upperWindows: number; chainSpanMeters: number } {
+  const pitch = 3.35;
+  const plans = continuousOrderPlan(chain, pitch, 0.96);
+  let archedOpenings = 0;
+  let pilasters = 0;
+  let upperWindows = 0;
+  const chainSpan = plans.length === 0
+    ? 0
+    : Math.max(...plans.map((plan) => plan.centerAlongChain + plan.edge.length / 2))
+      - Math.min(...plans.map((plan) => plan.centerAlongChain - plan.edge.length / 2));
+
+  for (const plan of plans) {
+    const edge = plan.edge;
+    const usable = Math.max(3.2, edge.length - 0.46);
+    const [outsideX, outsideZ] = facadePoint(edge, 0, 0.65);
+    const gradeY = terrain ? terrain.sampleHeight(outsideX, outsideZ) : baseY;
+    const lowerY = Math.min(gradeY, baseY);
+
+    // The three measured southwest fragments are treated as one ordered court
+    // elevation: continuous plinth, lower arcade datum, upper sash rows, and a
+    // shared cornice. The veneer rows suppress ordinary-shell rectangular
+    // backing while the openings themselves are rebuilt with depth.
+    pushFacadeBox(solid, edge, 0, 0.0, usable, 0.18, lowerY - 0.08, baseY + 0.42, BRICK);
+    pushFacadeBox(solid, edge, 0, 0.0, usable + 0.16, 0.24, baseY + 0.38, baseY + 0.56, STONE);
+    pushMasonryRowMask(solid, edge, 0, usable, baseY + 1.95, 3.28, CONFLICT_MASK_BRICK);
+    pushFacadeBox(solid, edge, 0, 0.025, usable + 0.12, 0.2, baseY + 3.66, baseY + 3.9, COLUMN_WHITE);
+    for (const floorY of [baseY + 5.37, baseY + 8.82]) {
+      pushMasonryRowMask(solid, edge, 0, usable, floorY, floorY === baseY + 5.37 ? 2.5 : 2.16, CONFLICT_MASK_BRICK);
+    }
+    pushLayeredCornice(solid, edge, 0, usable + 0.25, baseY + wallHeight - 0.48, COLUMN_WHITE);
+
+    for (const along of plan.bayAlongs) {
+      // The central measured portico bay remains a door/foreground temple-front
+      // hierarchy. Flanking lower bays receive the evidence-supported brick
+      // arcade rather than punching an invented arch through the portico door.
+      if (!(edge.index === front.index && Math.abs(along) < 2.05)) {
+        pushDetailedArchedWindow(solid, glazing, edge, along, gradeY + 0.52, 1.52, 2.08, TRIM_WHITE, COMMERCE_GLASS, 0.45);
+        archedOpenings += 1;
+      }
+      pushSashWindow(solid, glazing, edge, along, baseY + 5.37, 1.04, 1.98, COLUMN_WHITE, COMMERCE_GLASS);
+      pushSashWindow(solid, glazing, edge, along, baseY + 8.82, 0.94, 1.4, COLUMN_WHITE, COMMERCE_GLASS);
+      upperWindows += 2;
+    }
+
+    for (const along of continuousPilasterAlongs(edge, plan.bayAlongs, pitch)) {
+      // Shallow attached pilasters carry the restrained white upper-order
+      // rhythm visible in the Rouss evidence. They are relief construction,
+      // not a second freestanding colonnade competing with the tetrastyle portico.
+      pushAttachedReliefBox(solid, edge, along, 0.12, 0.24, 0.18, baseY + 3.94, baseY + wallHeight - 0.58, COLUMN_WHITE);
+      pilasters += 1;
+    }
+  }
+  return {
+    fragments: plans.length,
+    archedOpenings,
+    pilasters,
+    upperWindows,
+    chainSpanMeters: Number(chainSpan.toFixed(2)),
+  };
+}
+
+function decorateRouss(building: WorldBuilding, solid: Sink, glazing: Sink, baseY: number, terrain?: TerrainSampler): { courtOrderFragments: number; archedOpenings: number; upperOrderPilasters: number; upperWindows: number; chainSpanMeters: number } {
   const edges = facadeEdges(building.footprint);
   const front = nearestLongEdge(edges, -76.9, 300.8, 8);
-  if (!front) return;
+  const empty = { courtOrderFragments: 0, archedOpenings: 0, upperOrderPilasters: 0, upperWindows: 0, chainSpanMeters: 0 };
+  if (!front) return empty;
   const wallHeight = wallHeightFor(building);
-  const usable = Math.min(front.length * 0.88, 22.5);
 
-  pushFacadeBox(solid, front, 0, 0.0, usable, 0.16, baseY - 0.06, baseY + 0.48, STONE);
-  pushLayeredCornice(solid, front, 0, usable + 0.4, baseY + wallHeight - 0.48, COLUMN_WHITE);
+  // The measured Rouss southwest elevation is articulated into short footprint
+  // fragments, but the registered Rouss evidence reads as one collegiate court
+  // order. Select only same-facing long fragments; short measured jogs remain
+  // massing transitions rather than independent decorated strips.
+  const courtChain = edges.filter((edge) => edge.length >= 8
+    && edge.tx * front.tx + edge.tz * front.tz > 0.995
+    && edge.nx * front.nx + edge.nz * front.nz > 0.995);
+
   const entryTerraceGrade = Math.max(
     edgeGradeY(front, baseY, terrain, 0, 0.35),
     edgeGradeY(front, baseY, terrain, 0, 1.5),
@@ -709,91 +920,63 @@ function decorateRouss(building: WorldBuilding, solid: Sink, glazing: Sink, base
   const porticoColumnHeight = Math.max(4.2, porticoColumnTop - porticoBase);
   pushRoussTemplePortico(solid, glazing, front, porticoBase, 10.4, 2.85, porticoColumnHeight);
   pushTerrainGroundedFacadeBox(solid, front, 0, 0.0, 9.4, 2.35, porticoBase, STONE, terrain, porticoBase - 0.42);
-  const entryThresholdGrade = edgeGradeY(front, baseY, terrain, 0, 0.35);
   pushTerrainMediatedEntranceSteps(solid, front, 0, 8.6, 2.4, porticoBase, CONCRETE, terrain);
 
-  // Flanking windows snap to the committed 3.35 m Rouss bay grid family;
-  // the center lower bay remains reserved for the recessed portico door.
-  // Continuous row masks are limited to composed rows and suppress ordinary
-  // shell striping before the deeper sash construction is rebuilt.
-  for (const floorY of [baseY + 1.92, baseY + 5.37]) {
-    pushMasonryRowMask(solid, front, 0, usable - 0.25, floorY, 2.28, CONFLICT_MASK_BRICK);
-    for (const along of [-6.7, -3.35, 3.35, 6.7]) {
-      pushSashWindow(solid, glazing, front, along, floorY, 1.08, 1.72, COLUMN_WHITE, COMMERCE_GLASS);
-    }
-  }
-  pushSashWindow(solid, glazing, front, 0, baseY + 5.37, 1.08, 1.72, COLUMN_WHITE, COMMERCE_GLASS);
-  // The measured 9.7 m wall and committed 3.45 m floor pitch support a third,
-  // smaller upper row. Masking this row also suppresses the otherwise exposed
-  // ordinary rectangular/striped family in the close portico view.
-  pushMasonryRowMask(solid, front, 0, usable - 0.25, baseY + 8.82, 2.2, CONFLICT_MASK_BRICK);
-  for (const along of [-6.7, -3.35, 0, 3.35, 6.7]) {
-    pushSashWindow(solid, glazing, front, along, baseY + 8.82, 0.98, 1.45, COLUMN_WHITE, COMMERCE_GLASS);
-  }
-  for (const along of [-usable / 2 + 0.35, usable / 2 - 0.35]) {
-    pushFacadeBox(solid, front, along, 0.03, 0.34, 0.18, baseY + 0.48, baseY + wallHeight - 0.5, COLUMN_WHITE);
-  }
-
-  const northRange = nearestLongEdge(edges, -62.2, 265.6, 8);
-  if (northRange) {
-    const rangeWidth = Math.min(northRange.length * 0.78, 13.5);
-    pushFacadeBox(solid, northRange, 0, 0, rangeWidth, 0.14, baseY - 0.05, baseY + 0.42, STONE);
-    pushLayeredCornice(solid, northRange, 0, rangeWidth, baseY + wallHeight - 0.48, COLUMN_WHITE);
-    for (const floorY of [baseY + 1.92, baseY + 5.37]) {
-      pushMasonryRowMask(solid, northRange, 0, rangeWidth - 0.25, floorY, 2.24, CONFLICT_MASK_BRICK);
-      for (const along of [-3.35, 0, 3.35]) {
-        pushSashWindow(solid, glazing, northRange, along, floorY, 1.02, 1.66, COLUMN_WHITE, COMMERCE_GLASS);
-      }
-    }
-    pushMasonryRowMask(solid, northRange, 0, rangeWidth - 0.25, baseY + 8.82, 2.2, CONFLICT_MASK_BRICK);
-    for (const along of [-3.35, 0, 3.35]) {
-      pushSashWindow(solid, glazing, northRange, along, baseY + 8.82, 0.96, 1.42, COLUMN_WHITE, COMMERCE_GLASS);
-    }
-  }
+  const courtOrder = decorateRoussContinuousCourtOrder(solid, glazing, courtChain, front, baseY, wallHeight, terrain);
+  return {
+    courtOrderFragments: courtOrder.fragments,
+    archedOpenings: courtOrder.archedOpenings,
+    upperOrderPilasters: courtOrder.pilasters,
+    upperWindows: courtOrder.upperWindows,
+    chainSpanMeters: courtOrder.chainSpanMeters,
+  };
 }
 
 function decorateRobertsonEdge(
   solid: Sink,
   glazing: Sink,
   edge: FacadeEdge,
+  bayAlongs: readonly number[],
   baseY: number,
   wallHeight: number,
   terrain?: TerrainSampler,
-): number {
-  const usable = Math.min(edge.length * 0.9, 12.0);
-  const bays = Math.max(2, Math.floor(usable / 3.35));
+): { archedOpenings: number; upperOrderPilasters: number } {
+  // Full measured-fragment span: the court order is no longer truncated to a
+  // twelve-metre applied patch. Short end margins only keep construction off
+  // the measured corner returns.
+  const usable = Math.max(3.2, edge.length - 0.46);
   const [outsideX, outsideZ] = facadePoint(edge, 0, 0.65);
   const gradeY = terrain ? terrain.sampleHeight(outsideX, outsideZ) : baseY;
   const lowerY = Math.min(gradeY, baseY);
-  const downhillFacade = proudEdge(edge, 0.18);
   // Row-scale masonry masks suppress the ordinary shell's rectangular
   // backing/applied-frame family before the reconstructed arcade and sash
   // openings are layered proud of them.
   pushMasonryRowMask(solid, edge, 0, usable, gradeY + 1.95, 3.34, CONFLICT_MASK_BRICK);
   pushMasonryRowMask(solid, edge, 0, usable, baseY + 5.47, 2.55, CONFLICT_MASK_BRICK);
   pushMasonryRowMask(solid, edge, 0, usable, baseY + 9.02, 2.55, CONFLICT_MASK_BRICK);
-  for (let bay = 0; bay < bays; bay += 1) {
-    const along = -usable / 2 + ((bay + 0.5) / bays) * usable;
-    pushDetailedArchedWindow(solid, glazing, downhillFacade, along, gradeY + 0.52, 1.52, 2.08, TRIM_WHITE, COMMERCE_GLASS);
+  for (const along of bayAlongs) {
+    pushDetailedArchedWindow(solid, glazing, edge, along, gradeY + 0.52, 1.52, 2.08, TRIM_WHITE, COMMERCE_GLASS, 0.45);
     pushSashWindow(solid, glazing, edge, along, baseY + 5.47, 1.08, 2.05, COLUMN_WHITE, COMMERCE_GLASS);
     pushSashWindow(solid, glazing, edge, along, baseY + 9.02, 1.08, 1.7, COLUMN_WHITE, COMMERCE_GLASS);
   }
 
-  const loggiaWidth = usable * 0.88;
-  pushFacadeBox(solid, edge, 0, 0.02, loggiaWidth + 0.35, 0.52, baseY + 3.78, baseY + 4.02, COLUMN_WHITE);
-  for (let column = 0; column <= bays; column += 1) {
-    const along = -loggiaWidth / 2 + (loggiaWidth / bays) * column;
-    const [x, z] = facadePoint(edge, along, 0.18);
-    pushSimpleColumn(solid, x, z, baseY + 4.0, baseY + 6.85, 0.13, COLUMN_WHITE);
+  pushFacadeBox(solid, edge, 0, 0.02, usable + 0.18, 0.42, baseY + 3.78, baseY + 4.02, COLUMN_WHITE);
+  let upperOrderPilasters = 0;
+  for (const along of continuousPilasterAlongs(edge, bayAlongs, 3.35)) {
+    // Restrained attached upper order. The prior free-standing miniature
+    // columns and dense balustrade made every Robertson range read as the same
+    // applied arcade; shallow pilasters preserve only the evidence-bounded
+    // collegiate rhythm and recover cost for physical opening depth.
+    pushAttachedReliefBox(solid, edge, along, 0.11, 0.22, 0.17, baseY + 4.02, baseY + wallHeight - 0.62, COLUMN_WHITE);
+    upperOrderPilasters += 1;
   }
-  pushBalustrade(solid, edge, 0, loggiaWidth + 0.3, baseY + 6.95, 0.72, COLUMN_WHITE);
   pushLayeredCornice(solid, edge, 0, usable + 0.25, baseY + wallHeight - 0.5, COLUMN_WHITE);
   pushFacadeBox(solid, edge, 0, 0.0, usable, 0.18, lowerY - 0.08, baseY + 0.42, BRICK);
   pushFacadeBox(solid, edge, 0, 0.0, usable + 0.16, 0.24, baseY + 0.38, baseY + 0.56, STONE);
-  return bays;
+  return { archedOpenings: bayAlongs.length, upperOrderPilasters };
 }
 
-function decorateRobertson(building: WorldBuilding, solid: Sink, glazing: Sink, baseY: number, terrain?: TerrainSampler): { edges: number; archedOpenings: number } {
+function decorateRobertson(building: WorldBuilding, solid: Sink, glazing: Sink, baseY: number, terrain?: TerrainSampler): { edges: number; archedOpenings: number; continuousChains: number; continuousFragments: number; upperOrderPilasters: number; longestContinuousSpanMeters: number } {
   const edges = facadeEdges(building.footprint);
   const targets: readonly Vec2[] = [
     [-31.9, 267.6],
@@ -811,7 +994,24 @@ function decorateRobertson(building: WorldBuilding, solid: Sink, glazing: Sink, 
     if (edge && !selected.some((candidate) => candidate.index === edge.index)) selected.push(edge);
   }
   let archedOpenings = 0;
-  for (const edge of selected) archedOpenings += decorateRobertsonEdge(solid, glazing, edge, baseY, wallHeightFor(building), terrain);
+  let upperOrderPilasters = 0;
+  let continuousFragments = 0;
+  let longestContinuousSpanMeters = 0;
+  const chains = groupCollinearFacadeEdges(selected);
+  for (const chain of chains) {
+    const plans = continuousOrderPlan(chain, 3.35, 0.96);
+    continuousFragments += plans.length;
+    if (plans.length > 0) {
+      const span = Math.max(...plans.map((plan) => plan.centerAlongChain + plan.edge.length / 2))
+        - Math.min(...plans.map((plan) => plan.centerAlongChain - plan.edge.length / 2));
+      longestContinuousSpanMeters = Math.max(longestContinuousSpanMeters, Number(span.toFixed(2)));
+    }
+    for (const plan of plans) {
+      const counts = decorateRobertsonEdge(solid, glazing, plan.edge, plan.bayAlongs, baseY, wallHeightFor(building), terrain);
+      archedOpenings += counts.archedOpenings;
+      upperOrderPilasters += counts.upperOrderPilasters;
+    }
+  }
 
   const entrance = nearestLongEdge(edges, 1.4, 313.6, 4);
   if (entrance) {
@@ -851,7 +1051,14 @@ function decorateRobertson(building: WorldBuilding, solid: Sink, glazing: Sink, 
     pushFacadeBox(solid, entrance, along, 0.18, 4.9, 0.58, entranceBase + 0.02, entranceBase + 0.18, STONE);
     pushTerrainMediatedEntranceSteps(solid, entrance, along, 5.6, 1.8, entranceBase + 0.34, CONCRETE, terrain);
   }
-  return { edges: selected.length, archedOpenings };
+  return {
+    edges: selected.length,
+    archedOpenings,
+    continuousChains: chains.length,
+    continuousFragments,
+    upperOrderPilasters,
+    longestContinuousSpanMeters,
+  };
 }
 
 function decorateCobb(building: WorldBuilding, solid: Sink, glazing: Sink, baseY: number, terrain?: TerrainSampler): { courtyardBays: number; courtyardBayPitchDerived: boolean } {
@@ -1157,10 +1364,12 @@ export function buildCommercePrecinctLandmark(
   const cobb = byId.get(COMMERCE_PRECINCT_BUILDING_IDS.cobb);
   const shumway = byId.get(COMMERCE_PRECINCT_BUILDING_IDS.shumway);
 
-  if (rouss) decorateRouss(rouss, solid, glazing, baseYFor(rouss, terrain), terrain);
+  const roussCounts = rouss
+    ? decorateRouss(rouss, solid, glazing, baseYFor(rouss, terrain), terrain)
+    : { courtOrderFragments: 0, archedOpenings: 0, upperOrderPilasters: 0, upperWindows: 0, chainSpanMeters: 0 };
   const robertsonCounts = robertson
     ? decorateRobertson(robertson, solid, glazing, baseYFor(robertson, terrain), terrain)
-    : { edges: 0, archedOpenings: 0 };
+    : { edges: 0, archedOpenings: 0, continuousChains: 0, continuousFragments: 0, upperOrderPilasters: 0, longestContinuousSpanMeters: 0 };
   const cobbCounts = cobb
     ? decorateCobb(cobb, solid, glazing, baseYFor(cobb, terrain), terrain)
     : { courtyardBays: 0, courtyardBayPitchDerived: false };
@@ -1184,10 +1393,22 @@ export function buildCommercePrecinctLandmark(
     commerceDarkRecessedWindowConstruction: true,
     commerceFineSashGridHierarchy: true,
     roussMeasuredWallHeightMeters: MEASURED_BUILDING_HEIGHT_BY_ID.get(COMMERCE_PRECINCT_BUILDING_IDS.rouss)?.heightMeters ?? 0,
+    roussContinuousCourtOrderFragments: roussCounts.courtOrderFragments,
+    roussContinuousCourtOrderSpanMeters: roussCounts.chainSpanMeters,
+    roussCourtArchedOpenings: roussCounts.archedOpenings,
+    roussUpperOrderPilasters: roussCounts.upperOrderPilasters,
+    roussContinuousUpperWindowCount: roussCounts.upperWindows,
     robertsonArcadedLoggiaEdges: robertsonCounts.edges,
     robertsonArchedOpenings: robertsonCounts.archedOpenings,
-    robertsonArcadeRevealDepthMeters: 0.32,
-    robertsonArchedLoggiaDepthConstruction: "dark-recessed-backing-semicircular-arch-ring-and-jamb-returns",
+    robertsonArcadeRevealDepthMeters: 0.45,
+    robertsonArchedLoggiaDepthConstruction: "dark-recessed-backing-semicircular-arch-ring-jamb-returns-and-curved-intrados-depth",
+    robertsonContinuousCourtOrderChains: robertsonCounts.continuousChains,
+    robertsonContinuousCourtOrderFragments: robertsonCounts.continuousFragments,
+    robertsonLongestContinuousCourtOrderSpanMeters: robertsonCounts.longestContinuousSpanMeters,
+    robertsonUpperOrderPilasters: robertsonCounts.upperOrderPilasters,
+    robertsonContinuousBayPitchMeters: 3.35,
+    commerceCourtOrderFacadeTreatment: "continuous-collinear-chain-grid-full-measured-fragment-spans-no-12-meter-truncation",
+    roussRobertsonCourtOrderProvenance: "measured:OSM-footprint-fragments-and-wall-heights;derived:continuous-3.35m-bay-phase-across-collinear-fragments;evidence-bounded-inference:lower-arch-order-upper-pilaster-rhythm-and-intrados-depth-from-registered-RoussHall03-reference-no-vendored-image",
     robertsonSingleScalarMeasuredHeightExempt: true,
     cobbPreservedHospitalDriveBar: true,
     cobbSolariumLaylight: false,
