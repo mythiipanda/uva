@@ -60,6 +60,39 @@ describe("terrain-conforming ordinary building foundation", () => {
     expect(Math.max(...ys)).toBeCloseTo(0.46, 5);
   });
 
+
+  it("preserves a generic opening-plan aperture while keeping the rest of the plinth continuous", () => {
+    const sampler = createTerrainSampler(flatTerrain());
+    const ring: [number, number][] = [[4, 4], [14, 4], [14, 14], [4, 14]];
+    const pad = measureTerrainPad(sampler, ring);
+    const baselineSink = createSink();
+    const baseline = pushTerrainConformingFoundation(baselineSink, ring, sampler, pad, CONCRETE);
+    const sink = createSink();
+    const stats = pushTerrainConformingFoundation(sink, ring, sampler, pad, CONCRETE, {
+      openingOwnership: [{ edgeIndex: 0, alongMeters: 0, widthMeters: 2, y0Meters: 0, y1Meters: 2 }],
+    });
+
+    expect(stats.perimeterMeters).toBeCloseTo(baseline.perimeterMeters - 2, 5);
+    expect(stats.segments).toBe(baseline.segments + 1);
+    expect(stats.triangles).toBe(baseline.triangles + 2);
+    expect(sink.triangleCount).toBe(stats.triangles);
+  });
+
+  it("leaves plinth geometry identical for opening rectangles outside the plinth band", () => {
+    const sampler = createTerrainSampler(flatTerrain());
+    const ring: [number, number][] = [[4, 4], [14, 4], [14, 14], [4, 14]];
+    const pad = measureTerrainPad(sampler, ring);
+    const baselineSink = createSink();
+    const baseline = pushTerrainConformingFoundation(baselineSink, ring, sampler, pad, CONCRETE);
+    const sink = createSink();
+    const stats = pushTerrainConformingFoundation(sink, ring, sampler, pad, CONCRETE, {
+      openingOwnership: [{ edgeIndex: 0, alongMeters: 0, widthMeters: 2, y0Meters: 0.46, y1Meters: 2 }],
+    });
+
+    expect(stats).toEqual(baseline);
+    expect(sink.positions).toEqual(baselineSink.positions);
+  });
+
   it("adaptively subdivides only where measured terrain deviates from a straight contact line", () => {
     const flat = createTerrainSampler(flatTerrain());
     expect(densifyTerrainContactEdge(flat, 2, 5, 18, 5)).toHaveLength(2);

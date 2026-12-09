@@ -63,7 +63,7 @@ export interface SelectiveDepthOpeningMetadata {
   widthMeters: number;
   y0Meters: number;
   y1Meters: number;
-  exteriorFinishPlaneMeters: 0;
+  exteriorFinishPlaneMeters: number;
   glassPlaneMeters: number;
   signedRevealDepthMeters: number;
   jambTriangles: number;
@@ -1116,6 +1116,7 @@ function pushBaseAndFloorCourses(
   primary: FacadeEdge | undefined,
   facade?: ResolvedFacade,
   omitEdgeIndex?: number,
+  openingPlan?: FacadeOpeningPlan | null,
 ): { baseCourses: number; floorCourses: number } {
   const detailEdges = orderedDetailEdges(edges, style, primary).filter((edge) => edge.index !== omitEdgeIndex);
   if (detailEdges.length === 0) return { baseCourses: 0, floorCourses: 0 };
@@ -1134,14 +1135,46 @@ function pushBaseAndFloorCourses(
   let baseCourses = 0;
   let floorCourses = 0;
 
+  const pushCoursePanelAvoidingMeasuredOwners = (
+    edge: FacadeEdge,
+    centerY: number,
+    width: number,
+    stripHeight: number,
+    outward: number,
+    hex: number,
+    tint: number,
+  ): void => {
+    const measuredOwners = (openingPlan?.edges.find((candidate) => candidate.edgeIndex === edge.index)?.openings ?? [])
+      .filter((opening) => opening.key.includes(":measured-engineering-way:") && (opening.representation === "deep-geometric" || opening.representation === "applied-geometric"))
+      .map((opening) => ({
+        alongMeters: opening.alongMeters,
+        widthMeters: opening.ownershipWidthMeters,
+        y0Meters: opening.centerYMeters - opening.ownershipHeightMeters / 2,
+        y1Meters: opening.centerYMeters + opening.ownershipHeightMeters / 2,
+      }));
+    if (measuredOwners.length === 0) {
+      pushFacadePanel(solid, edge, 0, centerY, width, stripHeight, outward, hex, tint);
+      return;
+    }
+    const halfWidth = width / 2;
+    for (const interval of facadeWallIntervalsAtY(edge.length, measuredOwners, centerY, 0.055)) {
+      const u0 = Math.max(interval.u0, -halfWidth);
+      const u1 = Math.min(interval.u1, halfWidth);
+      if (u1 - u0 < 0.24) continue;
+      pushFacadePanel(solid, edge, (u0 + u1) / 2, centerY, u1 - u0, stripHeight, outward, hex, tint);
+    }
+  };
+
   for (const edge of detailEdges) {
     const endInset = Math.min(style === "classical" ? 1.05 : 0.72, edge.length * 0.16);
     const width = edge.length - endInset * 2;
     if (width < 1.8) continue;
-    pushFacadePanel(solid, edge, 0, plinthHeight / 2 + 0.012, width, plinthHeight, 0.024, baseHex, masonry ? 0.82 : 0.88);
-    pushFacadePanel(solid, edge, 0, plinthHeight + 0.052, width + 0.08, 0.105, 0.052, capHex, 0.94);
+    pushCoursePanelAvoidingMeasuredOwners(edge, plinthHeight / 2 + 0.012, width, plinthHeight, 0.024, baseHex, masonry ? 0.82 : 0.88);
+    pushCoursePanelAvoidingMeasuredOwners(edge, plinthHeight + 0.052, width + 0.08, 0.105, 0.052, capHex, 0.94);
     if (rich) {
-      pushHorizontalEdgeStrip(solid, edge, plinthHeight + 0.106, width + 0.12, 0.066, 0.14, capHex, 1.02);
+      const hasMeasuredOwner = (openingPlan?.edges.find((candidate) => candidate.edgeIndex === edge.index)?.openings ?? [])
+        .some((opening) => opening.key.includes(":measured-engineering-way:") && opening.representation === "deep-geometric");
+      if (!hasMeasuredOwner) pushHorizontalEdgeStrip(solid, edge, plinthHeight + 0.106, width + 0.12, 0.066, 0.14, capHex, 1.02);
     }
     baseCourses += 1;
 
@@ -1150,7 +1183,7 @@ function pushBaseAndFloorCourses(
       const y = firstCenter + (floor - 0.5) * floorPitch;
       if (y < plinthHeight + 0.34 || y > height - 0.82) continue;
       const lineHeight = style === "classical" ? 0.068 : style === "ribbon" ? 0.075 : 0.056;
-      pushFacadePanel(solid, edge, 0, y, width, lineHeight, 0.034, courseHex, masonry ? 0.78 : 0.84);
+      pushCoursePanelAvoidingMeasuredOwners(edge, y, width, lineHeight, 0.034, courseHex, masonry ? 0.78 : 0.84);
       floorCourses += 1;
     }
   }
@@ -1621,12 +1654,13 @@ export function planSelectiveDepthFacade(
   };
 }
 
-function pushSelectiveDepthOpening(
+export function pushSelectiveDepthOpening(
   solid: GeometrySink,
   glazing: GeometrySink,
   edge: FacadeEdge,
   opening: SelectiveDepthOpeningMetadata,
   trimHex: number,
+  glassOverride?: { hex: number; tint: number },
 ): void {
   const width = opening.widthMeters;
   const left = opening.alongMeters - width / 2;
@@ -1724,7 +1758,7 @@ function pushSelectiveDepthOpening(
   }
 
   const rng = mulberry32(hashString(`${opening.key}:glass`));
-  const glass = glassHex(rng);
+  const glass = glassOverride ?? glassHex(rng);
   pushFacadePanel(
     glazing,
     edge,
@@ -2828,6 +2862,7 @@ function pushPrimaryBayRhythmPilasters(
   style: ArchitectureDetailStyle,
   facade: ResolvedFacade | undefined,
   entrance: { along: number; width: number } | null,
+  openingPlan?: FacadeOpeningPlan | null,
 ): number {
   if (!usesPunchedBayRhythm(facade, style)) return 0;
   const endInset = Math.min(style === "classical" ? 1.25 : 0.9, edge.length * 0.17);
@@ -2849,6 +2884,12 @@ function pushPrimaryBayRhythmPilasters(
     const along = first + (boundary - 0.5) * spec.spacing;
     if (Math.abs(along) > edge.length / 2 - endInset * 0.55) continue;
     if (entrance && Math.abs(along - entrance.along) < entrance.width / 2 + width / 2 + 0.56) continue;
+    const conflictsMeasuredOwner = (openingPlan?.edges.find((candidate) => candidate.edgeIndex === edge.index)?.openings ?? [])
+      .filter((opening) => opening.key.includes(":measured-engineering-way:") && opening.representation === "deep-geometric")
+      .some((opening) => Math.abs(along - opening.alongMeters) < opening.ownershipWidthMeters / 2 + width / 2 + 0.08
+        && y0 < opening.centerYMeters + opening.ownershipHeightMeters / 2
+        && y1 > opening.centerYMeters - opening.ownershipHeightMeters / 2);
+    if (conflictsMeasuredOwner) continue;
     pushFacadePilaster(solid, edge, along, y0, y1, width, depth, hex, building.material === "brick" ? 0.96 : 0.92);
     placed += 1;
   }
@@ -3353,9 +3394,9 @@ export function pushBuildingArchitecture(
     ? null
     : planSelectiveDepthFacade(building, ring, height, options.frontEdgeIndex, options.entranceAlongMeters));
   if (selectiveDepthPlan) summary.selectiveDepth = selectiveDepthPlan;
-  const selectiveEdgeIndex = selectiveDepthPlan?.edgeIndex;
+  const selectiveEdgeIndex = selectiveDepthPlan && selectiveDepthPlan.openings.length > 0 ? selectiveDepthPlan.edgeIndex : undefined;
 
-  const courses = pushBaseAndFloorCourses(solid, building, edges, height, style, primary, detailFacade, selectiveEdgeIndex);
+  const courses = pushBaseAndFloorCourses(solid, building, edges, height, style, primary, detailFacade, selectiveEdgeIndex, openingPlan);
   summary.baseCourses += courses.baseCourses;
   summary.floorCourses += courses.floorCourses;
   if (selectiveDepthPlan && selectiveDepthPlan.edgeIndex === primary?.index) {
@@ -3448,7 +3489,7 @@ export function pushBuildingArchitecture(
     selectiveDepthPlan?.edgeIndex !== primary.index &&
     usesPunchedBayRhythm(detailFacade, style);
   if (bayRhythmPrimary && primary) {
-    summary.bayPilasters = pushPrimaryBayRhythmPilasters(solid, building, primary, height, style, detailFacade, entrance);
+    summary.bayPilasters = pushPrimaryBayRhythmPilasters(solid, building, primary, height, style, detailFacade, entrance, openingPlan);
   }
 
   const selectiveUpperWindows = selectiveDepthPlan && selectiveDepthPlan.edgeIndex === primary?.index

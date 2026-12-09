@@ -19,6 +19,7 @@ import { resolveBuildingHeight } from "./massing";
 import { foundationColorForMaterial, pushTerrainConformingFoundation } from "./foundation";
 import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
 import { MEASURED_BUILDING_HEIGHT_BY_ID } from "./measured-building-evidence";
+import { applyEngineeringWayFacadeOwnership, engineeringWayOwnershipSpecFor, pushEngineeringWayOwnedDetails } from "./engineering-way-facade-ownership";
 import {
   buildStraightSkeletonRoof,
   pushStraightSkeletonRoof,
@@ -94,10 +95,10 @@ export function pushBuilding(
   const architectureBuilding = { ...building, height: h };
   const frontEdgeIndex = frontage?.chooseEdgeIndex(simple);
   const entranceAnchor = frontEdgeIndex === undefined ? undefined : frontage?.chooseEntranceAnchor(simple, frontEdgeIndex);
-  const openingPlan = planFacadeOpenings(architectureBuilding, simple, h, {
+  const openingPlan = applyEngineeringWayFacadeOwnership(architectureBuilding, simple, h, planFacadeOpenings(architectureBuilding, simple, h, {
     ...(frontEdgeIndex === undefined ? {} : { frontEdgeIndex }),
     ...(entranceAnchor === undefined ? {} : { entranceAlongMeters: entranceAnchor.centeredAlongMeters }),
-  });
+  }), terrain);
   const wallOutsetJitter = (hashString(`${building.id}:wall-outset`) % 9) * 0.0011;
   pushExtrudedWallsEncoded(solid, simple, -pad.skirtDepth, h, facadeMeta, wallOutsetJitter, 1, openingPlan, [], []);
   if (holes) {
@@ -114,7 +115,18 @@ export function pushBuilding(
     }
   }
   if (terrain && building.kind !== "landmark" && !building.landmarkId) {
-    pushTerrainConformingFoundation(solid, simple, terrain, pad, foundationColorForMaterial(building.material));
+    const foundationOpeningOwnership = openingPlan?.edges.flatMap((edge) => edge.openings
+      .filter((opening) => opening.key.includes(":measured-engineering-way:") && opening.representation === "deep-geometric")
+      .map((opening) => ({
+        edgeIndex: edge.edgeIndex,
+        alongMeters: opening.alongMeters,
+        widthMeters: opening.ownershipWidthMeters,
+        y0Meters: opening.centerYMeters - opening.ownershipHeightMeters / 2,
+        y1Meters: opening.centerYMeters + opening.ownershipHeightMeters / 2,
+      }))) ?? [];
+    pushTerrainConformingFoundation(solid, simple, terrain, pad, foundationColorForMaterial(building.material), {
+      ...(foundationOpeningOwnership.length > 0 ? { openingOwnership: foundationOpeningOwnership } : {}),
+    });
   }
   const pitched = building.roof === "hipped" || building.roof === "custom" || building.roof === "gabled";
   if (!pitched) {
@@ -132,8 +144,10 @@ export function pushBuilding(
       ...(entranceAnchor === undefined ? {} : { entranceAlongMeters: entranceAnchor.centeredAlongMeters }),
       ...(holes && holes.length > 0 ? { holes } : {}),
       openingPlan,
+      ...(engineeringWayOwnershipSpecFor(building.id) ? { skipEntrance: true } : {}),
     },
   );
+  pushEngineeringWayOwnedDetails(solid, glazing, architectureBuilding, simple, h, openingPlan, terrain);
 
   const rise = Math.min(halfW * 0.42, h * 0.45, 5.5);
   const eaveOverhang = pitchedRoofEaveOverhang(building, halfW, minimumRingEdgeLength(simple));
