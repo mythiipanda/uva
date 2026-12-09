@@ -62,6 +62,52 @@ function minimumRingEdgeLength(ring: readonly (readonly number[])[]): number {
   return minimum;
 }
 
+export interface StableFacadeShaderEncoding {
+  /** Height/grid/seed payload carried by the interpolated red vertex-color
+   * channel. Keeping this below 2^13 leaves a wide float interpolation guard
+   * around the shader's integer decode. */
+  redMeta: number;
+  /** Opening/material/confidence/roofline payload carried in guarded mixed-
+   * radix intervals of the facade-local V channel below the wall-mode stride. */
+  facadeDetailCode: number;
+}
+
+/** Repack the legacy 24-bit facade payload into spatially separated channels.
+ * The legacy red-channel integer can exceed 6 million on ordinary brick fabric;
+ * although every vertex of a wall triangle carries the same value, rasterizer
+ * interpolation roundoff at that magnitude crosses integer bit boundaries and
+ * reads as dense vertical barcode striping at grazing angles. The facade V
+ * channel reserves 65536 units per wall mode while measured wall height uses
+ * less than 41 units, leaving guarded mixed-radix room for opening, material,
+ * confidence, and roofline. Red then carries only 13 bits with at least a
+ * half-integer decode margin. Geometry, attributes, programs, textures, and draw calls are
+ * unchanged: this is solely a numerical encoding ownership correction. */
+export function stableFacadeShaderEncoding(meta: number): StableFacadeShaderEncoding {
+  const take = (value: number, radix: number): [number, number] => {
+    const field = value % radix;
+    return [field, (value - field) / radix];
+  };
+  let rest = meta;
+  let opening: number;
+  let material: number;
+  let confidence: number;
+  let roofline: number;
+  let heightQ: number;
+  let gridQ: number;
+  [opening, rest] = take(rest, 8);
+  [material, rest] = take(rest, 8);
+  [confidence, rest] = take(rest, 4);
+  [roofline, rest] = take(rest, 8);
+  [heightQ, rest] = take(rest, 64);
+  [gridQ, rest] = take(rest, 64);
+  const seed = rest;
+  if (roofline > 5) throw new Error(`unsupported facade roofline metadata ${roofline}`);
+  return {
+    redMeta: heightQ + gridQ * 64 + seed * 4096,
+    facadeDetailCode: opening + material * 8 + confidence * 40 + roofline * 160,
+  };
+}
+
 /** Appends only detail triangles wholly at or above a pad-relative ownership
  * plane. This deliberately drops crossing lower facade fragments instead of
  * clipping them into invented partial sills or courses; upper windows, roofline
@@ -106,12 +152,12 @@ export function pushBuilding(
   const holes = building.holes
     ?.map((hole) => ensureCCW(simplifyRing(hole, epsilon)))
     .filter((hole) => hole.length >= 3);
-  const facadeMeta = encodeFacadeShaderMeta(
+  const facadeMeta = stableFacadeShaderEncoding(encodeFacadeShaderMeta(
     resolveFacade(building),
     building.kind === "landmark" ? "brick" : building.material,
     h,
     hashString(`${building.id}:facade-shader`) & 1,
-  );
+  ));
 
   const architectureBuilding = { ...building, height: h };
   const frontEdgeIndex = frontage?.chooseEdgeIndex(simple);
@@ -322,21 +368,22 @@ function pushEncodedWallTriangle(
   sink.triangleCount += 1;
 }
 
-const SELECTIVE_DEPTH_SHADER_V_OFFSET = 1024;
+const FACADE_SHADER_V_MODE_STRIDE = 65536;
+const SELECTIVE_DEPTH_SHADER_V_OFFSET = FACADE_SHADER_V_MODE_STRIDE;
 
 function pushExtrudedWallsEncoded(
   sink: GeometrySink,
   ring: readonly (readonly number[])[],
   y0: number,
   y1: number,
-  meta: number,
+  meta: StableFacadeShaderEncoding,
   outset = 0,
   normalSign = 1,
   openingPlan?: FacadeOpeningPlan | null,
   openingGridPhases: readonly number[] = [],
   proceduralOpeningEdgeEligibility: readonly boolean[] = [],
 ): void {
-  const metaR = encodeFacadeShaderColorR(meta);
+  const metaR = encodeFacadeShaderColorR(meta.redMeta);
   for (let i = 0; i < ring.length; i += 1) {
     const a = ring[i]!;
     const c = ring[(i + 1) % ring.length]!;
@@ -365,7 +412,7 @@ function pushExtrudedWallsEncoded(
         y,
         z: pz,
         u: u + gridPhase,
-        v: y + (suppressShader ? SELECTIVE_DEPTH_SHADER_V_OFFSET : 0) + ((normalSign === 1 && openingPlan ? (plannedEdgeForUv?.openings.length ?? 0) === 0 : proceduralOpeningEdgeEligibility[i] === false) ? 2048 : 0),
+        v: y - meta.facadeDetailCode * 64 + (suppressShader ? SELECTIVE_DEPTH_SHADER_V_OFFSET : 0) + ((normalSign === 1 && openingPlan ? (plannedEdgeForUv?.openings.length ?? 0) === 0 : proceduralOpeningEdgeEligibility[i] === false) ? FACADE_SHADER_V_MODE_STRIDE * 2 : 0),
       };
     };
     const pushRect = (u0: number, u1: number, rectY0: number, rectY1: number, suppressShader: boolean) => {

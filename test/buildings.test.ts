@@ -167,8 +167,11 @@ describe("ordinary building roof massing", () => {
     expect(Math.min(...encodedUs)).toBeCloseTo(-6.6, 5);
     expect(Math.max(...encodedUs)).toBeCloseTo(9.4, 5);
     const normalModeVs = encodedVs.filter((value) => value < 512);
-    expect(Math.min(...normalModeVs)).toBeCloseTo(-1.6, 5);
-    expect(Math.max(...normalModeVs)).toBeCloseTo(input.height, 5);
+    const decodeBandedFacadeY = (value: number) => value + Math.floor((48 - value) / 64) * 64;
+    const normalModeYs = normalModeVs.map(decodeBandedFacadeY);
+    expect(Math.min(...normalModeYs)).toBeCloseTo(-1.6, 5);
+    expect(Math.max(...normalModeYs)).toBeCloseTo(input.height, 5);
+    expect(Math.min(...normalModeVs)).toBeLessThan(-1.6);
     expect(encodedVs.some((value) => value >= 1024)).toBe(true);
   });
 
