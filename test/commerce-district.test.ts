@@ -4,6 +4,7 @@ import worldJson from "../public/data/world.json";
 import { createWorldMaterials } from "../src/game/render/materials";
 import { buildLandmarks } from "../src/game/world/landmarks";
 import { COMMERCE_PRECINCT_BUILDING_IDS } from "../src/game/world/landmarks/commerce";
+import { facadeEdges, nearestEdge, projectAlong } from "../src/game/world/landmarks/fabric";
 import type { WorldSnapshot } from "../src/types/world";
 
 const world = worldJson as unknown as WorldSnapshot;
@@ -50,10 +51,10 @@ describe("Commerce precinct landmark overlay", () => {
     // replacement-first: finer sash/arched construction and courtyard detail
     // must fit the existing two-mesh solid/glazing draw-call shape.
     expect(triangles).toBeLessThanOrEqual(18_500);
-    // Exact dd33cfd no-terrain baseline re-measured in this lane: 15,442
-    // triangles. The court-order correction is replacement-first and must stay
-    // within the required +500 net triangle target.
-    expect(triangles).toBeLessThanOrEqual(15_942);
+    // Exact b41403b no-terrain baseline re-measured in this lane: 15,550
+    // triangles. Physical-residual correction is replacement-first and must
+    // stay within the required +500 net triangle target.
+    expect(triangles).toBeLessThanOrEqual(16_050);
     expect(landmark!.userData.triangleBudget.total).toBe(triangles);
     for (const id of Object.values(COMMERCE_PRECINCT_BUILDING_IDS)) {
       expect(result.consumedBuildingIds.has(id), `${id} should remain collision-safe ordinary massing`).toBe(false);
@@ -154,4 +155,93 @@ describe("Commerce precinct landmark overlay", () => {
     expect(maximumGlazingVertexChannel).toBeLessThan(0.08);
     materials.dispose();
   });
+
+  it("records deterministic mineral stair tread, riser, cheek, landing, and cost metadata", () => {
+    const materials = createWorldMaterials();
+    const result = buildLandmarks(world, materials);
+    const landmark = result.group.getObjectByName("landmark-commerce-precinct")!;
+
+    expect(landmark.userData.features).toMatchObject({
+      commerceEntranceStairFlights: 4,
+      commerceEntranceStairTreads: 16,
+      commerceEntranceStairRisers: 16,
+      commerceEntranceStairSideCheekPlanes: 40,
+      commerceEntranceStairBottomLandings: 4,
+      commerceEntranceStairIntermediateLandings: 0,
+      commerceEntranceStairConstruction: "separate-mineral-tread-planes-full-height-risers-stepped-side-cheeks-bottom-landing-plinths-and-terrain-contact",
+    });
+    expect(landmark.userData.features.commerceEntranceStairMaximumRiserMeters).toBeGreaterThan(0.1);
+    expect(landmark.userData.features.commerceEntranceStairMaximumRiserMeters).toBeLessThanOrEqual(0.18);
+    expect(landmark.userData.features.commerceEntranceStairMinimumTreadDepthMeters).toBeCloseTo(0.385, 3);
+    expect(String(landmark.userData.features.commerceEntranceStairEvidence)).toContain("evidence-bounded-inference");
+    materials.dispose();
+  });
+
+  it("constructs the Robertson portal in ordered non-coplanar depth layers", () => {
+    const materials = createWorldMaterials();
+    const result = buildLandmarks(world, materials);
+    const landmark = result.group.getObjectByName("landmark-commerce-precinct")!;
+    expect(landmark.userData.features).toMatchObject({
+      robertsonEntrancePortalBackingOutwardMeters: 0.218,
+      robertsonEntrancePortalGlazingOutwardMeters: 0.255,
+      robertsonEntrancePortalMasonryFaceOutwardMeters: 0.58,
+      robertsonEntrancePortalCasingFaceOutwardMeters: 0.615,
+      robertsonEntrancePortalCapFaceOutwardMeters: 0.69,
+      robertsonEntrancePortalMinimumGlazingToMasonrySeparationMeters: 0.325,
+      robertsonEntrancePortalNoCoplanarStickerEpsilonMeters: 0.035,
+    });
+
+    const robertson = world.buildings.find((building) => building.id === COMMERCE_PRECINCT_BUILDING_IDS.robertson)!;
+    const entrance = nearestEdge(facadeEdges(robertson.footprint).filter((edge) => edge.length >= 4), 1.4, 313.6)!;
+    const along = projectAlong(entrance, 1.4, 313.6);
+    const outwardSamples: number[] = [];
+    landmark.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      const positions = child.geometry.getAttribute("position");
+      for (let index = 0; index < positions.count; index += 1) {
+        const x = positions.getX(index);
+        const y = positions.getY(index);
+        const z = positions.getZ(index);
+        const localAlong = (x - entrance.x) * entrance.tx + (z - entrance.z) * entrance.tz;
+        const outward = (x - entrance.x) * entrance.nx + (z - entrance.z) * entrance.nz;
+        if (Math.abs(localAlong - along) < 2.75 && y > -0.2 && y < 3.8 && outward >= 0 && outward <= 0.8) {
+          outwardSamples.push(outward);
+        }
+      }
+    });
+    const hasPlane = (expected: number, epsilon = 0.004) => outwardSamples.some((value) => Math.abs(value - expected) <= epsilon);
+    expect(hasPlane(0.218)).toBe(true);
+    expect(hasPlane(0.255)).toBe(true);
+    expect(hasPlane(0.58)).toBe(true);
+    expect(hasPlane(0.615)).toBe(true);
+    expect(hasPlane(0.69)).toBe(true);
+    // The pale casing is a physically proud layer, not a second coplanar
+    // sticker: preserve a measurable 35 mm separation from the masonry face.
+    expect(0.615 - 0.58).toBeCloseTo(0.035, 6);
+    expect(0.58 - 0.255).toBeCloseTo(0.325, 6);
+    materials.dispose();
+  });
+
+  it("records refined arch segmentation without breaking continuous court-order metadata", () => {
+    const materials = createWorldMaterials();
+    const result = buildLandmarks(world, materials);
+    const landmark = result.group.getObjectByName("landmark-commerce-precinct")!;
+
+    expect(landmark.userData.features).toMatchObject({
+      commerceDetailedArchBackingFanSegments: 3,
+      commerceDetailedArchGlazingFanSegments: 9,
+      commerceDetailedArchRingSegments: 9,
+      commerceDetailedArchIntradosSegments: 5,
+      commerceDetailedArchMaximumRingChordDegrees: 20,
+      roussContinuousCourtOrderFragments: 3,
+      roussCourtArchedOpenings: 10,
+      robertsonContinuousCourtOrderChains: 2,
+      robertsonContinuousCourtOrderFragments: 8,
+      robertsonArchedOpenings: 23,
+    });
+    expect(String(landmark.userData.features.commerceDetailedArchContinuityConstruction)).toContain("continuous-bay-order");
+    materials.dispose();
+  });
+
+
 });

@@ -13,7 +13,7 @@ if (!url || !outDir) {
   process.exit(2);
 }
 
-const LANE_ID = "comm5-rouss-court-order";
+const LANE_ID = "comm6-commerce-physical-residuals";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const MAX_SETTLE_DRIFT_METERS = 0.05;
@@ -137,6 +137,22 @@ const views = [
     note: "fixed Cobb front threshold view; verifies elevated threshold, steps, four-column classical hierarchy, bay rhythm, and shell-conflict masking",
     x: 45,
     z: 322,
+    targetX: 45.3,
+    targetZ: 328.8,
+  },
+  {
+    id: "robertson-portal-close-oblique",
+    note: "fixed close oblique Robertson portal inspection; verifies a constructed masonry frame/ring with jamb returns, recessed backing/glazing, head depth, threshold construction, and no coplanar white sticker read",
+    x: 6.2,
+    z: 319.5,
+    targetX: 1.4,
+    targetZ: 313.6,
+  },
+  {
+    id: "cobb-stair-side-contact",
+    note: "fixed close Cobb stair side-contact inspection; verifies mineral tread/riser hierarchy, bounded cheek edges, plinth contact, and absence of hard-edged triangular grass/shadow artifacts",
+    x: 39.8,
+    z: 322.2,
     targetX: 45.3,
     targetZ: 328.8,
   },
