@@ -7,16 +7,25 @@ import { createWorldRenderer } from "../src/game/world/index.ts";
 import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
 import { buildLandmarks } from "../src/game/world/landmarks.ts";
+import { createGoochDillardMassingModel } from "../src/game/world/landmarks/gooch-dillard-district.ts";
 import { UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM } from "../src/lib/interface.ts";
 
-const LANE_ID = "resgd3-gooch-dillard";
+const LANE_ID = "resgd4-footprint-massing";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
-// Measured on the exact clean parent worktree bd094a26720e3fa63813396a685c7fdd83cf2fab
-// with this proof script before the RESGD3 lane edit.
-const INTEGRATION_HEAD_BASELINE_TRIANGLES = 1_243_841;
-const INTEGRATION_HEAD_BASELINE_SCENE_TRIANGLES = 1_890_467;
-const BASELINE_GOOCH_DILLARD_DISTRICT_TRIANGLES = 8_818;
+// Measured on exact main ae9e74c7867b4376d0d6b280e2ff1e9ae5fcca22 in this
+// lane's clean pre-implementation worktree with the fixed proof views below.
+const INTEGRATION_HEAD_BASELINE_TRIANGLES = 1_246_667;
+const INTEGRATION_HEAD_BASELINE_SCENE_TRIANGLES = 1_895_226;
+const BASELINE_GOOCH_DILLARD_DISTRICT_TRIANGLES = 9_008;
+const FIXED_VIEW_EXACT_MAIN_BASELINE = new Map([
+  ["alderman-road-arrival", { calls: 107, triangles: 140_653 }],
+  ["gooch-courtyard-interior", { calls: 213, triangles: 415_145 }],
+  ["dillard-courtyard-connector", { calls: 91, triangles: 99_620 }],
+  ["dillard-north-entry-link", { calls: 99, triangles: 115_884 }],
+  ["pedestrian-path-toward-alderman", { calls: 214, triangles: 416_700 }],
+  ["wide-district-context", { calls: 106, triangles: 135_731 }],
+]);
 const [url, outDir, label = "after"] = process.argv.slice(2);
 if (!url || !outDir) {
   console.error("usage: npx tsx scripts/proof-gooch-dillard.mjs <url> <out-dir> [label]");
@@ -96,7 +105,27 @@ function rendererCost(world, terrain) {
   const landmarks = buildLandmarks(world, materials, terrain);
   const landmarkOnly = meshAndTriangleCost(landmarks.group.getObjectByName("landmark-gooch-dillard-district"));
   materials.dispose();
+  const footprintMassing = createGoochDillardMassingModel(world).map((shell) => ({
+    buildingId: shell.buildingId,
+    measuredAreaSquareMeters: shell.measuredAreaSquareMeters,
+    primaryMassingCoverageRatio: shell.primaryMassingCoverageRatio,
+    primaryMassingOutsideRatio: shell.primaryMassingOutsideRatio,
+    houseCount: shell.assignments.length,
+    houseAssignments: shell.assignments.map((assignment) => ({
+      houseKey: assignment.houseKey,
+      edgeCount: assignment.edgeIndexes.length,
+      runCount: assignment.runs.length,
+      perimeterMeters: assignment.perimeterMeters,
+      jointRevealEdgeIndex: assignment.jointRevealEdgeIndex ?? null,
+    })),
+  }));
   return {
+    footprintMassing,
+    footprintEvidenceLabels: {
+      measured: "OSM ways w44528238 and w44528276 plus committed terrain lattice/courtyard areas",
+      derived: "production-ring coverage ratios, facade edge assignment, roof-volume containment, collision probes, and renderer cost",
+      inferredBounded: "nine-house subdivision boundaries, entries, shallow reveals, terraces, facade rhythm, and connector",
+    },
     baselineIntegrationHeadTriangles: INTEGRATION_HEAD_BASELINE_TRIANGLES,
     baselineGoochDillardDistrictTriangles: BASELINE_GOOCH_DILLARD_DISTRICT_TRIANGLES,
     afterWorldTriangles: stats.triangles,
@@ -107,13 +136,14 @@ function rendererCost(world, terrain) {
     afterMinusIntegrationBaselineSceneTriangles: sceneTriangles - INTEGRATION_HEAD_BASELINE_SCENE_TRIANGLES,
     districtInRenderer: district,
     districtIsolated: landmarkOnly,
+    districtTriangleDeltaVsExactMain: landmarkOnly.triangles - BASELINE_GOOCH_DILLARD_DISTRICT_TRIANGLES,
   };
 }
 
 const views = [
   {
     id: "alderman-road-arrival",
-    note: "Alderman Road arrival composed obliquely from the open road edge rather than through the tree row, checking walking-scale house separation, punched windows, trim, entries, and terrain-stepped foundation contact",
+    note: "Alderman Road arrival composed obliquely from the open road edge rather than through the tree row, checking walking-scale attached-house articulation, punched windows, trim, entries, and terrain-stepped foundation contact",
     x: -1120.0,
     z: 646.0,
     targetX: -1188.0,
@@ -122,7 +152,7 @@ const views = [
   },
   {
     id: "gooch-courtyard-interior",
-    note: "interior courtyard pedestrian view angled along the measured Gooch chain, checking separate repetitive four-floor house volumes rather than a single monolith and preserving open courtyard scale",
+    note: "interior courtyard pedestrian view angled along the measured Gooch chain, checking repetitive articulated four-floor house identities on the measured attached footprint rather than either detached bars or a featureless monolith, while preserving open courtyard scale",
     x: -1256.0,
     z: 675.0,
     targetX: -1195.0,
@@ -149,7 +179,7 @@ const views = [
   },
   {
     id: "pedestrian-path-toward-alderman",
-    note: "measured pedestrian path toward the Alderman residence/road edge, checking path-scale composition, separated Gooch volumes, entries, and collision-free walking approach",
+    note: "measured pedestrian path toward the Alderman residence/road edge, checking path-scale composition, attached Gooch house articulation, entries, and collision-free walking approach",
     x: -1232.0,
     z: 706.0,
     targetX: -1158.0,
@@ -253,6 +283,9 @@ try {
     const positionError = finalPlayer ? Math.hypot(finalPlayer.x - view.x, finalPlayer.z - view.z) : null;
     const intendedPositionExact = positionError !== null && positionError <= 0.05;
     const settleDriftWithinGate = settleDrift !== null && settleDrift <= 0.05;
+    const exactMainBaseline = FIXED_VIEW_EXACT_MAIN_BASELINE.get(view.id) ?? null;
+    const rendererCalls = state.renderer?.calls ?? null;
+    const rendererTriangles = state.renderer?.triangles ?? null;
     results.push({
       id: view.id,
       note: view.note,
@@ -276,10 +309,15 @@ try {
       positionError,
       intendedPositionExact,
       settleDriftWithinGate,
+      exactMainBaseline,
+      rendererCallDeltaVsExactMain: exactMainBaseline && rendererCalls !== null ? rendererCalls - exactMainBaseline.calls : null,
+      rendererTriangleDeltaVsExactMain: exactMainBaseline && rendererTriangles !== null ? rendererTriangles - exactMainBaseline.triangles : null,
       state,
     });
   }
 
+  const maxPositiveFixedViewDrawCallDelta = Math.max(0, ...results.map((view) => view.rendererCallDeltaVsExactMain ?? 0));
+  const maxFixedViewRendererTriangleIncrease = Math.max(0, ...results.map((view) => view.rendererTriangleDeltaVsExactMain ?? 0));
   const zeroCollisionViolations = results.every((view) => !view.collisionViolation);
   const intendedPositionsExact = results.every((view) => view.intendedPositionExact);
   const settleDriftWithinGate = results.every((view) => view.settleDriftWithinGate);
@@ -289,17 +327,21 @@ try {
     url,
     generatedAt: new Date().toISOString(),
     chromiumArgs: VULKAN_ARGS,
+    browserProofLock: { path: LOCK_DIR, ownerLane: LANE_ID, acquired: true },
+    evidenceLabels: rendererForCost.footprintEvidenceLabels,
     cost: rendererForCost,
     zeroConsoleErrors: consoleErrors.length === 0,
     zeroPageErrors: pageErrors.length === 0,
     zeroCollisionViolations,
+    maxPositiveFixedViewDrawCallDelta,
+    maxFixedViewRendererTriangleIncrease,
     intendedPositionsExact,
     settleDriftWithinGate,
     consoleErrors,
     pageErrors,
     views: results,
   };
-  await writeFile(path.join(outDir, "gooch-dillard-proof.json"), `${JSON.stringify(report, null, 2)}\n`);
+  await writeFile(path.join(outDir, `gooch-dillard-proof-${label}.json`), `${JSON.stringify(report, null, 2)}\n`);
   console.log(JSON.stringify({
     zeroConsoleErrors: report.zeroConsoleErrors,
     zeroPageErrors: report.zeroPageErrors,
