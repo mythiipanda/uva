@@ -38,6 +38,7 @@ export const MEMORIAL_ENSLAVED_LABORERS_EVIDENCE = {
   ],
   derived: [
     "wall thickness, tapered sweeping height, broad sloped exterior section, and opening width derived from published architect photographs and diagrams",
+    "inscription field rising the full wall height in tall zones derived from the architect's published essential isometric (layer 3: inner wall inscribed names and memory marks)",
     "south threshold alignment derived from the published aerial plan and the production path adjacency",
   ],
   inferred: [
@@ -467,7 +468,7 @@ function pushApronAndThreshold(sink: GeometrySink, sampler: MemorialSampler): vo
 }
 
 function pushMemoryMarks(sink: GeometrySink, sampler: MemorialSampler): void {
-  const rows = [0.76, 1.0, 1.24, 1.48, 1.72, 1.96];
+  const rows = [0.76, 1.0, 1.24, 1.48, 1.72, 1.96, 2.2, 2.44];
   const markCount = 168;
   for (let i = 0; i < markCount; i += 1) {
     const angle = wallArcStart() + (wallArcSpan() * (i + 0.5)) / markCount;
