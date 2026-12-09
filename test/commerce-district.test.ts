@@ -93,9 +93,10 @@ describe("Commerce precinct landmark overlay", () => {
       cobbMeasuredWallHeightMeters: 12.1,
       cobbCourtyardBayPitchDerived: true,
       shumwayJpaBayCount: 5,
-      shumwayJpaArchedWindowCount: 19,
-      shumwayGrandClassroomCentralArch: true,
-      shumwayLargeArchedWindowHierarchy: true,
+      shumwayJpaRectangularMultilightWindowCount: 19,
+      shumwayJpaArchedWindowCount: 0,
+      shumwaySemicircularArchEmitterCount: 0,
+      shumwayRectilinearPrecastPierSpandrelFrameHierarchy: true,
       shumwayCrescentAtriumGlassSegments: 7,
       shumwayCrescentAtriumGlassRows: 2,
       shumwayCrescentAtriumMaximumGlassHeightMeters: 8.2,
@@ -103,12 +104,13 @@ describe("Commerce precinct landmark overlay", () => {
       commerceSparseInferredCourtyardPergolaCue: false,
       consumesBuildingFootprint: false,
     });
-    // Regression guards for the strongest Shumway evidence: the facade must
-    // not collapse back to the prior rectangular sticker-grid reading, and the
-    // Commerce-local ordinary-shell conflict masking must remain present.
-    expect(landmark.userData.features.shumwayRectangularJpaBays).toBeUndefined();
-    expect(landmark.userData.features.shumwayJpaArchedWindowCount).toBe(19);
-    expect(landmark.userData.features.shumwayGrandClassroomCentralArch).toBe(true);
+    // Regression guards for the corrected Shumway evidence: the facade must
+    // use rectilinear multi-light construction rather than the evidence-wrong
+    // semicircular arcade, and Commerce-local shell masking must remain present.
+    expect(landmark.userData.features.shumwayJpaRectangularMultilightWindowCount).toBe(19);
+    expect(landmark.userData.features.shumwayJpaArchedWindowCount).toBe(0);
+    expect(landmark.userData.features.shumwaySemicircularArchEmitterCount).toBe(0);
+    expect(landmark.userData.features.shumwayGrandClassroomCentralArch).toBeUndefined();
     expect(landmark.userData.features.commerceOrdinaryShellConflictMasks).toBe(75);
     expect(landmark.userData.features.robertsonArchedOpenings).toBe(23);
     expect(landmark.userData.features.robertsonArcadeRevealDepthMeters).toBeGreaterThanOrEqual(0.25);
@@ -184,11 +186,15 @@ describe("Commerce precinct landmark overlay", () => {
     expect(landmark.userData.features).toMatchObject({
       robertsonEntrancePortalBackingOutwardMeters: 0.218,
       robertsonEntrancePortalGlazingOutwardMeters: 0.255,
-      robertsonEntrancePortalMasonryFaceOutwardMeters: 0.58,
-      robertsonEntrancePortalCasingFaceOutwardMeters: 0.615,
-      robertsonEntrancePortalCapFaceOutwardMeters: 0.69,
-      robertsonEntrancePortalMinimumGlazingToMasonrySeparationMeters: 0.325,
-      robertsonEntrancePortalNoCoplanarStickerEpsilonMeters: 0.035,
+      robertsonEntrancePortalMasonryFaceOutwardMeters: 0.72,
+      robertsonEntrancePortalCasingFaceOutwardMeters: 0.765,
+      robertsonEntrancePortalCapFaceOutwardMeters: 0.825,
+      robertsonEntrancePortalMinimumGlazingToMasonrySeparationMeters: 0.465,
+      robertsonEntrancePortalNoCoplanarStickerEpsilonMeters: 0.045,
+      robertsonEntrancePortalMinimumContinuousReturnDepthMeters: 0.44,
+      robertsonEntrancePortalPaneCount: 12,
+      robertsonEntrancePortalVerticalDivisions: 5,
+      robertsonEntrancePortalHorizontalDivisions: 1,
     });
 
     const robertson = world.buildings.find((building) => building.id === COMMERCE_PRECINCT_BUILDING_IDS.robertson)!;
@@ -204,7 +210,7 @@ describe("Commerce precinct landmark overlay", () => {
         const z = positions.getZ(index);
         const localAlong = (x - entrance.x) * entrance.tx + (z - entrance.z) * entrance.tz;
         const outward = (x - entrance.x) * entrance.nx + (z - entrance.z) * entrance.nz;
-        if (Math.abs(localAlong - along) < 2.75 && y > -0.2 && y < 3.8 && outward >= 0 && outward <= 0.8) {
+        if (Math.abs(localAlong - along) < 3.0 && y > -0.2 && y < 3.8 && outward >= 0 && outward <= 0.9) {
           outwardSamples.push(outward);
         }
       }
@@ -212,13 +218,13 @@ describe("Commerce precinct landmark overlay", () => {
     const hasPlane = (expected: number, epsilon = 0.004) => outwardSamples.some((value) => Math.abs(value - expected) <= epsilon);
     expect(hasPlane(0.218)).toBe(true);
     expect(hasPlane(0.255)).toBe(true);
-    expect(hasPlane(0.58)).toBe(true);
-    expect(hasPlane(0.615)).toBe(true);
-    expect(hasPlane(0.69)).toBe(true);
+    expect(hasPlane(0.72)).toBe(true);
+    expect(hasPlane(0.765)).toBe(true);
+    expect(hasPlane(0.825)).toBe(true);
     // The pale casing is a physically proud layer, not a second coplanar
-    // sticker: preserve a measurable 35 mm separation from the masonry face.
-    expect(0.615 - 0.58).toBeCloseTo(0.035, 6);
-    expect(0.58 - 0.255).toBeCloseTo(0.325, 6);
+    // sticker: preserve a measurable 45 mm separation from the masonry face.
+    expect(0.765 - 0.72).toBeCloseTo(0.045, 6);
+    expect(0.72 - 0.255).toBeCloseTo(0.465, 6);
     materials.dispose();
   });
 
@@ -228,11 +234,11 @@ describe("Commerce precinct landmark overlay", () => {
     const landmark = result.group.getObjectByName("landmark-commerce-precinct")!;
 
     expect(landmark.userData.features).toMatchObject({
-      commerceDetailedArchBackingFanSegments: 3,
-      commerceDetailedArchGlazingFanSegments: 9,
-      commerceDetailedArchRingSegments: 9,
-      commerceDetailedArchIntradosSegments: 5,
-      commerceDetailedArchMaximumRingChordDegrees: 20,
+      commerceDetailedArchBackingFanSegments: 0,
+      commerceDetailedArchGlazingFanSegments: 13,
+      commerceDetailedArchRingSegments: 13,
+      commerceDetailedArchIntradosSegments: 7,
+      commerceDetailedArchMaximumRingChordDegrees: 13.85,
       roussContinuousCourtOrderFragments: 3,
       roussCourtArchedOpenings: 10,
       robertsonContinuousCourtOrderChains: 2,

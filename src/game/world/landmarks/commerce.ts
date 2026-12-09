@@ -92,6 +92,58 @@ function emptyCommerceStairConstructionTally(): CommerceStairConstructionTally {
 // construction is synchronous.
 let commerceStairConstructionTally = emptyCommerceStairConstructionTally();
 
+interface CommerceArchEmitter {
+  kind: "fan" | "ring";
+  edgeIndex: number;
+  x: number;
+  z: number;
+  segments: number;
+  radius: number;
+}
+
+// Synchronous arch-emitter census used by the construction machine scan. It
+// records actual emitters rather than inferring opening type from metadata.
+let commerceArchEmitters: CommerceArchEmitter[] = [];
+
+function recordArchEmitter(kind: "fan" | "ring", edge: FacadeEdge, along: number, radius: number, segments: number): void {
+  const [x, z] = facadePoint(edge, along, 0);
+  commerceArchEmitters.push({ kind, edgeIndex: edge.index, x, z, segments, radius });
+}
+
+function pointInFootprint(footprint: readonly Vec2[], x: number, z: number): boolean {
+  let inside = false;
+  for (let index = 0, previous = footprint.length - 1; index < footprint.length; previous = index, index += 1) {
+    const [xi, zi] = footprint[index]!;
+    const [xj, zj] = footprint[previous]!;
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function distanceToFootprintBoundary(footprint: readonly Vec2[], x: number, z: number): number {
+  let best = Infinity;
+  for (let index = 0, previous = footprint.length - 1; index < footprint.length; previous = index, index += 1) {
+    const [ax, az] = footprint[previous]!;
+    const [bx, bz] = footprint[index]!;
+    const dx = bx - ax;
+    const dz = bz - az;
+    const lengthSquared = dx * dx + dz * dz;
+    const t = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / lengthSquared));
+    best = Math.min(best, Math.hypot(x - (ax + dx * t), z - (az + dz * t)));
+  }
+  return best;
+}
+
+function archEmitterCountsFor(building: WorldBuilding | undefined): { fan: number; ring: number } {
+  if (!building) return { fan: 0, ring: 0 };
+  const belongs = (emitter: CommerceArchEmitter) => pointInFootprint(building.footprint, emitter.x, emitter.z)
+    || distanceToFootprintBoundary(building.footprint, emitter.x, emitter.z) <= 0.2;
+  return {
+    fan: commerceArchEmitters.filter((emitter) => emitter.kind === "fan" && belongs(emitter)).length,
+    ring: commerceArchEmitters.filter((emitter) => emitter.kind === "ring" && belongs(emitter)).length,
+  };
+}
+
 function pushFacadeVerticalReveal(
   sink: Sink,
   edge: FacadeEdge,
@@ -319,6 +371,7 @@ function pushArchFan(
   segments: number,
   tint = 1,
 ): void {
+  recordArchEmitter("fan", edge, along, radius, segments);
   const [cx, cz] = facadePoint(edge, along, outward);
   for (let segment = 0; segment < segments; segment += 1) {
     const a0 = (segment / segments) * Math.PI;
@@ -350,6 +403,7 @@ function pushArchRing(
   hex: number,
   segments: number,
 ): void {
+  recordArchEmitter("ring", edge, along, outerRadius, segments);
   const [cx, cz] = facadePoint(edge, along, outward);
   const [r, g, b] = colorRGB(hex);
   for (let segment = 0; segment < segments; segment += 1) {
@@ -552,11 +606,10 @@ function pushSashWindow(
   const glassOut = 0.24;
   const trimOut = 0.31;
 
-  // Dark backing and shallow masonry returns make the aperture read as a
-  // recessed hole in the wall even though the collision-safe ordinary mass is
-  // not cut. The perpendicular returns—not a thicker white sticker—carry the
-  // close-range depth cue.
-  pushPanel(solid, edge, along, centerY, width + 0.1, height + 0.1, MASKED_OPENING_BACKING_OUT, OPENING_SHADOW, 0.66);
+  // Shallow masonry returns make the aperture read as a recessed hole in the
+  // wall even though the collision-safe ordinary mass is not cut. The opaque
+  // dark glazing already carries the interior shadow color, so no duplicative
+  // hidden backing rectangle is emitted behind it.
   for (const side of [-1, 1]) {
     pushFacadeVerticalReveal(solid, edge, along + side * width / 2, y0, y1, wallOut, trimOut, BRICK_DARK, side as -1 | 1);
   }
@@ -586,6 +639,56 @@ function pushSashWindow(
   }
 }
 
+function pushSubdividedPortalGlazing(
+  solid: Sink,
+  glazing: Sink,
+  edge: FacadeEdge,
+  along: number,
+  baseY: number,
+  width: number,
+  height: number,
+  columns: number,
+  transomFraction: number,
+  outward: number,
+  frameHex: number,
+  glassHex: number,
+): { paneCount: number; verticalDivisions: number; horizontalDivisions: number } {
+  // Separate pane quads are deliberate: the entrance must not contain one
+  // uninterrupted dark sheet behind applied muntins. Equal vertical lights are
+  // bounded inference; the horizontal break represents the transom line visible
+  // in the qualitative RAMSA/Hartman Cox entrance evidence.
+  const insetAlong = 0.038;
+  const insetY = 0.03;
+  const splitY = baseY + height * transomFraction;
+  const rowSpecs = [
+    { y0: baseY, y1: splitY },
+    { y0: splitY, y1: baseY + height },
+  ];
+  let paneCount = 0;
+  for (let column = 0; column < columns; column += 1) {
+    const left = along - width / 2 + (width / columns) * column;
+    const right = along - width / 2 + (width / columns) * (column + 1);
+    const paneWidth = Math.max(0.08, right - left - insetAlong * 2);
+    const paneAlong = (left + right) / 2;
+    for (const row of rowSpecs) {
+      const paneHeight = Math.max(0.08, row.y1 - row.y0 - insetY * 2);
+      pushPanel(glazing, edge, paneAlong, (row.y0 + row.y1) / 2, paneWidth, paneHeight, outward, glassHex, 0.84);
+      paneCount += 1;
+    }
+  }
+
+  // physical inner mullion/transom hierarchy, proud of the individual panes
+  for (let column = 1; column < columns; column += 1) {
+    const mullionAlong = along - width / 2 + (width / columns) * column;
+    const isCenterMeetingStile = Math.abs(column - columns / 2) < 0.01;
+    pushPanel(solid, edge, mullionAlong, baseY + height / 2, isCenterMeetingStile ? 0.105 : 0.072, height, outward + 0.045, frameHex, 0.98);
+  }
+  pushPanel(solid, edge, along, splitY, width, 0.095, outward + 0.047, frameHex, 0.98);
+  pushPanel(solid, edge, along, baseY + 0.065, width, 0.13, outward + 0.047, frameHex, 0.98);
+  pushPanel(solid, edge, along, baseY + height - 0.055, width, 0.11, outward + 0.047, frameHex, 0.98);
+  return { paneCount, verticalDivisions: Math.max(0, columns - 1), horizontalDivisions: 1 };
+}
+
 function pushPrecastGridWindow(
   solid: Sink,
   glazing: Sink,
@@ -602,7 +705,6 @@ function pushPrecastGridWindow(
   const wallOut = 0.026;
   const glassOut = 0.24;
   const trimOut = 0.31;
-  pushPanel(solid, edge, along, centerY, width + 0.1, height + 0.1, MASKED_OPENING_BACKING_OUT, OPENING_SHADOW, 0.64);
   for (const side of [-1, 1]) {
     pushFacadeVerticalReveal(solid, edge, along + side * width / 2, y0, y1, wallOut, trimOut, BRICK_DARK, side as -1 | 1);
     pushPanel(solid, edge, along + side * (width / 2 + 0.065), centerY, 0.13, height + 0.14, trimOut, PRECAST_PALE, 0.98);
@@ -625,14 +727,16 @@ function pushPrecastGridWindow(
   }
 }
 
-// Replacement-first arch refinement budget: the visible trim ring and glass
-// perimeter use nine chords (20 degree maximum central angle), while the tiny
-// mostly hidden backing fan is simplified to recover triangles for real depth.
+// Replacement-first arch refinement budget: proof-visible Rouss/Robertson
+// lower arches use thirteen chords (less than 14 degrees per visible ring
+// chord) and seven curved intrados returns. Former hidden backing tessellation
+// is removed entirely: visible curvature is carried by the ring/glazing/
+// intrados, not by duplicative concealed triangles.
 const COMMERCE_ARCH_CONSTRUCTION_SEGMENTS = {
-  backingFan: 3,
-  glazingFan: 9,
-  ring: 9,
-  intrados: 5,
+  backingFan: 0,
+  glazingFan: 13,
+  ring: 13,
+  intrados: 7,
 } as const;
 
 function pushDetailedArchedWindow(
@@ -655,12 +759,11 @@ function pushDetailedArchedWindow(
   const glassOut = backingOut + 0.038;
   const centerY = baseY + rectangularHeight / 2;
 
-  // Recessed dark rectangular and semicircular backing, then real perimeter
-  // depth. The backing/glazing sit well behind the proud casing instead of in
-  // the same veneer plane; vertical jambs, the bottom return, and the curved
-  // intrados are perpendicular construction surfaces rather than arch decals.
-  pushPanel(solid, edge, along, centerY, width + 0.08, rectangularHeight + 0.06, backingOut, OPENING_SHADOW, 0.64);
-  pushArchFan(solid, edge, along, springY, radius, backingOut, OPENING_SHADOW, COMMERCE_ARCH_CONSTRUCTION_SEGMENTS.backingFan, 0.6);
+  // Real perimeter depth carries the recessed reading. The opaque dark glazing
+  // already terminates the opening, so the former rectangular/fan backing pair
+  // is removed as hidden duplicate geometry; vertical jambs, the bottom return,
+  // and the curved intrados remain perpendicular construction surfaces rather
+  // than arch decals.
   for (const side of [-1, 1]) {
     pushFacadeVerticalReveal(solid, edge, along + side * radius, baseY, springY, wallOut, trimOut, BRICK_DARK, side as -1 | 1);
   }
@@ -1018,18 +1121,21 @@ function decorateRobertsonEdge(
 const ROBERTSON_PORTAL_DEPTH_CONSTRUCTION = {
   backingOutwardMeters: 0.218,
   glazingOutwardMeters: 0.255,
-  masonryFaceOutwardMeters: 0.58,
-  casingFaceOutwardMeters: 0.615,
-  capFaceOutwardMeters: 0.69,
-  minimumGlazingToMasonrySeparationMeters: 0.325,
-  minimumCasingProudSeparationMeters: 0.035,
+  masonryFaceOutwardMeters: 0.72,
+  casingFaceOutwardMeters: 0.765,
+  capFaceOutwardMeters: 0.825,
+  minimumGlazingToMasonrySeparationMeters: 0.465,
+  minimumCasingProudSeparationMeters: 0.045,
+  minimumContinuousReturnDepthMeters: 0.44,
 } as const;
 
 /**
- * Robertson's large rectangular entrance ring. The base shell cannot be cut,
- * so the dark backing and glazing are layered behind a real projected masonry
- * frame; perpendicular jamb/head/threshold returns carry the close-range
- * depth cue instead of a coplanar pale rectangle.
+ * Robertson's large rectangular entrance portal. The base shell cannot be cut,
+ * so a shadow backing and separately subdivided door/sidelight/transom panes
+ * remain behind a deep projected masonry/precast frame. Continuous side, head,
+ * and threshold returns run from the wall veneer into the portal depth; the
+ * pale casing and cap are additional noncoplanar layers, not a rectangular
+ * picture frame pasted around black glass.
  */
 function pushRobertsonConstructedEntrancePortal(
   solid: Sink,
@@ -1037,7 +1143,7 @@ function pushRobertsonConstructedEntrancePortal(
   edge: FacadeEdge,
   along: number,
   entranceBase: number,
-): void {
+): { paneCount: number; verticalDivisions: number; horizontalDivisions: number } {
   const depth = ROBERTSON_PORTAL_DEPTH_CONSTRUCTION;
   const openingWidth = 4.18;
   const openingBase = entranceBase + 0.32;
@@ -1045,11 +1151,11 @@ function pushRobertsonConstructedEntrancePortal(
   const headY = openingBase + openingHeight;
   const centerY = openingBase + openingHeight / 2;
   const wallOut = 0.026;
-  const jambBackOut = 0.27;
+  const jambBackOut = 0.28;
   const headBackOut = 0.25;
   const thresholdBackOut = 0.18;
 
-  pushPanel(solid, edge, along, centerY, openingWidth + 0.34, openingHeight + 0.18, depth.backingOutwardMeters, OPENING_SHADOW, 0.64);
+  pushPanel(solid, edge, along, centerY, openingWidth + 0.34, openingHeight + 0.18, depth.backingOutwardMeters, OPENING_SHADOW, 0.62);
   for (const side of [-1, 1]) {
     pushFacadeVerticalReveal(
       solid,
@@ -1063,43 +1169,62 @@ function pushRobertsonConstructedEntrancePortal(
       side as -1 | 1,
     );
   }
-  pushFacadeHorizontalReveal(solid, edge, along, openingWidth, openingBase, wallOut, thresholdBackOut, BRICK_DARK, true, 0.72);
-  pushFacadeHorizontalReveal(solid, edge, along, openingWidth, headY, wallOut, headBackOut, BRICK_DARK, false, 0.76);
+  pushFacadeHorizontalReveal(solid, edge, along, openingWidth, openingBase, wallOut, thresholdBackOut, BRICK_DARK, true, 0.7);
+  pushFacadeHorizontalReveal(solid, edge, along, openingWidth, headY, wallOut, headBackOut, BRICK_DARK, false, 0.72);
 
-  // Glazing and its narrow door mullions sit behind the masonry face. The
-  // central meeting stile and side lights preserve the large opening scale
-  // without inventing unsupported ornamental tracery.
-  pushGlassGrid(solid, glazing, edge, along, openingBase + 0.08, openingWidth - 0.22, openingHeight - 0.18, 3, 1, STONE, COMMERCE_GLASS, depth.glazingOutwardMeters);
+  // Six lower lights plus six transom lights are separate panes. The central
+  // meeting stile reads as paired doors, flanked by sidelights and a continuous
+  // transom; exact leaf sizing remains bounded inference rather than survey.
+  const portalGlazing = pushSubdividedPortalGlazing(
+    solid,
+    glazing,
+    edge,
+    along,
+    openingBase + 0.08,
+    openingWidth - 0.22,
+    openingHeight - 0.18,
+    6,
+    0.74,
+    depth.glazingOutwardMeters,
+    STONE,
+    COMMERCE_GLASS,
+  );
 
-  // Projected masonry jambs and head form the rectangular ring. Their front
-  // plane is more than 0.32 m proud of the glass; narrow inner casing pieces
-  // are a second, still prouder layer rather than coplanar white stickers.
+  // Deep masonry jambs/head begin just outside the recessed lining and continue
+  // 0.44 m to their front plane. Their box side/underside faces are therefore
+  // real continuous returns rather than parallel decorative strips.
+  const masonryDepth = depth.masonryFaceOutwardMeters - jambBackOut;
   for (const side of [-1, 1]) {
-    const jambAlong = along + side * (openingWidth / 2 + 0.25);
-    pushFacadeBox(solid, edge, jambAlong, 0.27, 0.5, depth.masonryFaceOutwardMeters - 0.27, entranceBase + 0.16, headY + 0.18, BRICK);
+    const jambAlong = along + side * (openingWidth / 2 + 0.31);
+    pushFacadeBox(solid, edge, jambAlong, jambBackOut, 0.62, masonryDepth, entranceBase + 0.16, headY + 0.18, BRICK);
     pushPanel(
       solid,
       edge,
-      along + side * (openingWidth / 2 + 0.035),
+      along + side * (openingWidth / 2 + 0.045),
       centerY,
-      0.12,
-      openingHeight + 0.08,
+      0.13,
+      openingHeight + 0.1,
       depth.casingFaceOutwardMeters,
       PRECAST_PALE,
       0.98,
     );
   }
-  pushFacadeBox(solid, edge, along, 0.25, openingWidth + 1.0, depth.masonryFaceOutwardMeters - 0.25, headY, headY + 0.38, BRICK);
-  pushPanel(solid, edge, along, headY + 0.04, openingWidth + 0.18, 0.12, depth.casingFaceOutwardMeters, PRECAST_PALE, 0.98);
-  pushFacadeBox(solid, edge, along, 0.27, openingWidth + 1.22, depth.capFaceOutwardMeters - 0.27, headY + 0.38, headY + 0.56, PRECAST_PALE);
-  pushFacadeHorizontalReveal(solid, edge, along, openingWidth + 1.22, headY + 0.378, depth.masonryFaceOutwardMeters, depth.capFaceOutwardMeters, PRECAST_PALE, false, 0.78);
+  pushFacadeBox(solid, edge, along, headBackOut, openingWidth + 1.24, depth.masonryFaceOutwardMeters - headBackOut, headY, headY + 0.42, BRICK);
+  pushPanel(solid, edge, along, headY + 0.045, openingWidth + 0.2, 0.13, depth.casingFaceOutwardMeters, PRECAST_PALE, 0.98);
 
-  // Threshold construction is a shallow stone plinth tied into the existing
-  // stair flight, bounded in depth so it does not become a second foreground slab.
-  pushFacadeBox(solid, edge, along, 0.18, openingWidth + 0.72, 0.56, entranceBase + 0.02, entranceBase + 0.2, STONE);
+  // A pale entablature/cap projects beyond the casing and exposes a shaded
+  // underside. Layer gaps are all greater than the 35 mm coplanar-sticker band.
+  pushFacadeBox(solid, edge, along, depth.masonryFaceOutwardMeters, openingWidth + 1.46, depth.capFaceOutwardMeters - depth.masonryFaceOutwardMeters, headY + 0.42, headY + 0.62, PRECAST_PALE);
+  pushFacadeHorizontalReveal(solid, edge, along, openingWidth + 1.46, headY + 0.418, depth.masonryFaceOutwardMeters, depth.capFaceOutwardMeters, PRECAST_PALE, false, 0.76);
+
+  // Threshold construction is continuous with the portal depth and tied into
+  // the existing stair flight, making a legible loggia-like threshold rather
+  // than a thin sill line.
+  pushFacadeBox(solid, edge, along, thresholdBackOut, openingWidth + 0.86, depth.masonryFaceOutwardMeters - thresholdBackOut, entranceBase + 0.02, entranceBase + 0.22, STONE);
+  return portalGlazing;
 }
 
-function decorateRobertson(building: WorldBuilding, solid: Sink, glazing: Sink, baseY: number, terrain?: TerrainSampler): { edges: number; archedOpenings: number; continuousChains: number; continuousFragments: number; upperOrderPilasters: number; longestContinuousSpanMeters: number } {
+function decorateRobertson(building: WorldBuilding, solid: Sink, glazing: Sink, baseY: number, terrain?: TerrainSampler): { edges: number; archedOpenings: number; continuousChains: number; continuousFragments: number; upperOrderPilasters: number; longestContinuousSpanMeters: number; entrancePortalPaneCount: number; entrancePortalVerticalDivisions: number; entrancePortalHorizontalDivisions: number } {
   const edges = facadeEdges(building.footprint);
   const targets: readonly Vec2[] = [
     [-31.9, 267.6],
@@ -1120,6 +1245,9 @@ function decorateRobertson(building: WorldBuilding, solid: Sink, glazing: Sink, 
   let upperOrderPilasters = 0;
   let continuousFragments = 0;
   let longestContinuousSpanMeters = 0;
+  let entrancePortalPaneCount = 0;
+  let entrancePortalVerticalDivisions = 0;
+  let entrancePortalHorizontalDivisions = 0;
   const chains = groupCollinearFacadeEdges(selected);
   for (const chain of chains) {
     const plans = continuousOrderPlan(chain, 3.35, 0.96);
@@ -1160,7 +1288,10 @@ function decorateRobertson(building: WorldBuilding, solid: Sink, glazing: Sink, 
         pushMasonryRowMask(solid, adjoiningEntranceEdge, 0, adjoiningEntranceEdge.length * 0.88, floorY, floorY === baseY + 1.92 ? 2.75 : 2.55, CONFLICT_MASK_BRICK);
       }
     }
-    pushRobertsonConstructedEntrancePortal(solid, glazing, entrance, along, entranceBase);
+    const portalGlazing = pushRobertsonConstructedEntrancePortal(solid, glazing, entrance, along, entranceBase);
+    entrancePortalPaneCount = portalGlazing.paneCount;
+    entrancePortalVerticalDivisions = portalGlazing.verticalDivisions;
+    entrancePortalHorizontalDivisions = portalGlazing.horizontalDivisions;
     pushTerrainMediatedEntranceSteps(solid, entrance, along, 5.6, 1.8, entranceBase + 0.34, CONCRETE, terrain);
   }
   return {
@@ -1170,6 +1301,9 @@ function decorateRobertson(building: WorldBuilding, solid: Sink, glazing: Sink, 
     continuousFragments,
     upperOrderPilasters,
     longestContinuousSpanMeters,
+    entrancePortalPaneCount,
+    entrancePortalVerticalDivisions,
+    entrancePortalHorizontalDivisions,
   };
 }
 
@@ -1480,10 +1614,21 @@ function pushTerrainMediatedEntranceSteps(
   );
 }
 
+const SHUMWAY_ENTRY_PORTAL_DEPTH_CONSTRUCTION = {
+  backingOutwardMeters: 0.218,
+  glazingOutwardMeters: 0.255,
+  masonryFaceOutwardMeters: 0.62,
+  casingFaceOutwardMeters: 0.665,
+  capFaceOutwardMeters: 0.72,
+  minimumContinuousReturnDepthMeters: 0.34,
+} as const;
+
 function decorateShumway(building: WorldBuilding, solid: Sink, glazing: Sink, baseY: number, terrain?: TerrainSampler): {
   jpaBays: number;
-  archedWindows: number;
-  grandClassroomCentralArch: boolean;
+  rectangularWindows: number;
+  entryPortalPaneCount: number;
+  entryPortalVerticalDivisions: number;
+  entryPortalHorizontalDivisions: number;
   crescentSegments: number;
   crescentRows: number;
   crescentMaximumGlassHeight: number;
@@ -1492,9 +1637,11 @@ function decorateShumway(building: WorldBuilding, solid: Sink, glazing: Sink, ba
   const edges = facadeEdges(building.footprint);
   const wallHeight = wallHeightFor(building);
   let jpaBays = 0;
-  let archedWindows = 0;
+  let rectangularWindows = 0;
+  let entryPortalPaneCount = 0;
+  let entryPortalVerticalDivisions = 0;
+  let entryPortalHorizontalDivisions = 0;
   let conflictMasks = 0;
-  let grandClassroomCentralArch = false;
   const front = nearestLongEdge(edges, 28.4, 386.9, 12);
   if (front) {
     // Evidence correction: the measured five-bay/four-story organization uses
@@ -1516,20 +1663,25 @@ function decorateShumway(building: WorldBuilding, solid: Sink, glazing: Sink, ba
 
     // Commerce-local ordinary-shell conflict masks: one thin horizontal brick
     // masonry band per floor row. They sit just beyond the ordinary applied
-    // rectangular trim family, while correct arched glazing and casing rebuild
-    // the openings proud of the veneer. These are row bands, not a whole-wall
-    // brick skin, and their dimensions are inference bounded by the measured
-    // 4.1 m floor pitch.
+    // rectangular trim family, while evidence-correct rectilinear glazing and
+    // casing rebuild the openings proud of the veneer. These are row bands, not
+    // a whole-wall brick skin, and their dimensions are inference bounded by
+    // the measured 4.1 m floor pitch.
     for (let floor = 0; floor < 4; floor += 1) {
       const rowCenter = baseY + 1.76 + floor * 4.1;
       pushMasonryRowMask(solid, front, 0, facadeWidth - 0.28, rowCenter, 3.05, CONFLICT_MASK_BRICK);
       conflictMasks += 1;
     }
 
-    // Shallow vertical pier edges reinforce the measured five-bay rhythm and
-    // terminate the veneer rows without inventing ornamental voussoirs.
+    // Shallow vertical pier edges and floor-line spandrel strips reinforce the
+    // measured five-bay/four-level rhythm visible in the RAMSA street facade.
+    // Exact precast panel dimensions are bounded inference, not a surveyed
+    // fenestration schedule.
     for (const boundary of [-7.8, -2.6, 2.6, 7.8]) {
       pushFacadeBox(solid, front, boundary, 0.14, 0.24, 0.2, Math.min(gradeY, baseY) - 0.08, baseY + wallHeight - 0.72, PRECAST_PALE);
+    }
+    for (let floor = 0; floor < 3; floor += 1) {
+      pushPanel(solid, front, 0, baseY + 3.62 + floor * 4.1, facadeWidth - 0.34, 0.17, 0.325, PRECAST_PALE, 0.96);
     }
 
     for (const [bayIndex, along] of bayCenters.entries()) {
@@ -1537,36 +1689,67 @@ function decorateShumway(building: WorldBuilding, solid: Sink, glazing: Sink, ba
         if (bayIndex === 2 && floor === 0) continue;
         const centerY = baseY + 1.76 + floor * 4.1;
         let width = 1.82;
-        let totalHeight = 2.46;
+        let height = 2.46;
         if (bayIndex === 2) {
           width = floor === 3 ? 3.15 : 2.7;
-          totalHeight = floor === 3 ? 3.0 : 2.72;
+          height = floor === 3 ? 3.0 : 2.72;
         }
-        const radius = width / 2;
-        const rectangularHeight = totalHeight - radius;
-        const openingBase = centerY - totalHeight / 2;
-        pushDetailedArchedWindow(solid, glazing, front, along, openingBase, width, rectangularHeight, PRECAST_PALE, COMMERCE_GLASS_LIT, 0.32);
-        archedWindows += 1;
-        if (bayIndex === 2 && floor === 3) grandClassroomCentralArch = true;
+        // RAMSA/UVA qualitative evidence shows rectilinear multi-light windows
+        // in the new hall, not the former generic semicircular collegiate
+        // arcade. Five-bay/four-level organization is derived from the measured
+        // front; exact light subdivision remains bounded inference.
+        pushPrecastGridWindow(solid, glazing, front, along, centerY, width, height, width > 2.4 ? 4 : 3, 3);
+        rectangularWindows += 1;
       }
     }
 
-    // Restrained recessed glazed portal. The documented "arcade" is interior
-    // sequence evidence, so no invented exterior colonnade is added; the entry
-    // remains subordinate to the 19-window arched facade hierarchy. A modest
-    // arched transom is construction inference and is deliberately excluded
-    // from the deterministic window census.
+    // Rectilinear classical entrance surround: opaque masonry jambs/head,
+    // continuous returns, separate door/sidelight/transom panes, and a shallow
+    // entablature. The documented arcade is interior sequence evidence, so no
+    // exterior arched portal or colonnade is invented here.
     const portalBase = baseY + 0.2;
-    pushPanel(solid, front, 0, portalBase + 1.42, 3.85, 2.95, MASKED_OPENING_BACKING_OUT, OPENING_SHADOW, 0.64);
-    pushGlassGrid(solid, glazing, front, 0, portalBase, 3.35, 2.55, 3, 1, PRECAST_PALE, COMMERCE_GLASS, 0.24);
-    pushArchFan(glazing, front, 0, portalBase + 2.55, 1.42, 0.205, COMMERCE_GLASS, 7, 0.84);
-    pushArchRing(solid, front, 0, portalBase + 2.55, 1.39, 1.62, 0.31, PRECAST_PALE, 7);
+    const portalWidth = 3.5;
+    const portalHeight = 2.66;
+    const portalHead = portalBase + portalHeight;
+    const portalCenter = portalBase + portalHeight / 2;
+    const portalBackingOut = SHUMWAY_ENTRY_PORTAL_DEPTH_CONSTRUCTION.backingOutwardMeters;
+    const portalGlassOut = SHUMWAY_ENTRY_PORTAL_DEPTH_CONSTRUCTION.glazingOutwardMeters;
+    const portalMasonryFaceOut = SHUMWAY_ENTRY_PORTAL_DEPTH_CONSTRUCTION.masonryFaceOutwardMeters;
+    const portalCasingFaceOut = SHUMWAY_ENTRY_PORTAL_DEPTH_CONSTRUCTION.casingFaceOutwardMeters;
+    const portalCapFaceOut = SHUMWAY_ENTRY_PORTAL_DEPTH_CONSTRUCTION.capFaceOutwardMeters;
+    const wallOut = 0.026;
+    pushPanel(solid, front, 0, portalCenter, portalWidth + 0.3, portalHeight + 0.16, portalBackingOut, OPENING_SHADOW, 0.62);
     for (const side of [-1, 1]) {
-      pushFacadeBox(solid, front, side * 1.98, 0.16, 0.34, 0.34, portalBase - 0.04, portalBase + 2.78, PRECAST_PALE);
-      pushFacadeVerticalReveal(solid, front, side * 1.68, portalBase, portalBase + 2.58, 0.16, 0.34, BRICK_DARK, side as -1 | 1);
+      pushFacadeVerticalReveal(solid, front, side * portalWidth / 2, portalBase, portalHead, wallOut, 0.28, BRICK_DARK, side as -1 | 1);
     }
-    pushFacadeBox(solid, front, 0, 0.18, 4.36, 0.38, portalBase + 2.82, portalBase + 3.12, PRECAST_PALE);
-    pushFacadeBox(solid, front, 0, 0.22, 4.0, 0.72, baseY + 0.04, baseY + 0.18, STONE);
+    pushFacadeHorizontalReveal(solid, front, 0, portalWidth, portalBase, wallOut, 0.18, BRICK_DARK, true, 0.7);
+    pushFacadeHorizontalReveal(solid, front, 0, portalWidth, portalHead, wallOut, 0.25, BRICK_DARK, false, 0.72);
+    const shumwayPortalGlazing = pushSubdividedPortalGlazing(
+      solid,
+      glazing,
+      front,
+      0,
+      portalBase + 0.06,
+      portalWidth - 0.18,
+      portalHeight - 0.14,
+      5,
+      0.72,
+      portalGlassOut,
+      PRECAST_PALE,
+      COMMERCE_GLASS,
+    );
+    entryPortalPaneCount = shumwayPortalGlazing.paneCount;
+    entryPortalVerticalDivisions = shumwayPortalGlazing.verticalDivisions;
+    entryPortalHorizontalDivisions = shumwayPortalGlazing.horizontalDivisions;
+    for (const side of [-1, 1]) {
+      pushFacadeBox(solid, front, side * (portalWidth / 2 + 0.29), 0.28, 0.58, portalMasonryFaceOut - 0.28, portalBase - 0.04, portalHead + 0.18, BRICK);
+      pushPanel(solid, front, side * (portalWidth / 2 + 0.04), portalCenter, 0.13, portalHeight + 0.08, portalCasingFaceOut, PRECAST_PALE, 0.98);
+    }
+    pushFacadeBox(solid, front, 0, 0.25, portalWidth + 1.16, portalMasonryFaceOut - 0.25, portalHead, portalHead + 0.34, BRICK);
+    pushPanel(solid, front, 0, portalHead + 0.04, portalWidth + 0.18, 0.13, portalCasingFaceOut, PRECAST_PALE, 0.98);
+    pushFacadeBox(solid, front, 0, portalMasonryFaceOut, portalWidth + 1.34, portalCapFaceOut - portalMasonryFaceOut, portalHead + 0.34, portalHead + 0.55, PRECAST_PALE);
+    pushFacadeHorizontalReveal(solid, front, 0, portalWidth + 1.34, portalHead + 0.338, portalMasonryFaceOut, portalCapFaceOut, PRECAST_PALE, false, 0.76);
+    pushFacadeBox(solid, front, 0, 0.18, portalWidth + 0.8, portalMasonryFaceOut - 0.18, baseY + 0.04, baseY + 0.2, STONE);
     pushTerrainMediatedEntranceSteps(solid, front, 0, 4.9, 4.7, baseY + 0.13, CONCRETE, terrain);
   }
 
@@ -1613,8 +1796,10 @@ function decorateShumway(building: WorldBuilding, solid: Sink, glazing: Sink, ba
   }
   return {
     jpaBays,
-    archedWindows,
-    grandClassroomCentralArch,
+    rectangularWindows,
+    entryPortalPaneCount,
+    entryPortalVerticalDivisions,
+    entryPortalHorizontalDivisions,
     crescentSegments: crescentEdges.length,
     crescentRows,
     crescentMaximumGlassHeight,
@@ -1632,6 +1817,7 @@ export function buildCommercePrecinctLandmark(
   const glazing = createSink();
   ordinaryShellConflictMaskCount = 0;
   commerceStairConstructionTally = emptyCommerceStairConstructionTally();
+  commerceArchEmitters = [];
   const byId = new Map(world.buildings.map((building) => [building.id, building]));
   const rouss = byId.get(COMMERCE_PRECINCT_BUILDING_IDS.rouss);
   const robertson = byId.get(COMMERCE_PRECINCT_BUILDING_IDS.robertson);
@@ -1643,7 +1829,7 @@ export function buildCommercePrecinctLandmark(
     : { courtOrderFragments: 0, archedOpenings: 0, upperOrderPilasters: 0, upperWindows: 0, chainSpanMeters: 0 };
   const robertsonCounts = robertson
     ? decorateRobertson(robertson, solid, glazing, baseYFor(robertson, terrain), terrain)
-    : { edges: 0, archedOpenings: 0, continuousChains: 0, continuousFragments: 0, upperOrderPilasters: 0, longestContinuousSpanMeters: 0 };
+    : { edges: 0, archedOpenings: 0, continuousChains: 0, continuousFragments: 0, upperOrderPilasters: 0, longestContinuousSpanMeters: 0, entrancePortalPaneCount: 0, entrancePortalVerticalDivisions: 0, entrancePortalHorizontalDivisions: 0 };
   const cobbCounts = cobb
     ? decorateCobb(cobb, solid, glazing, baseYFor(cobb, terrain), terrain)
     : { courtyardBays: 0, courtyardBayPitchDerived: false };
@@ -1651,8 +1837,10 @@ export function buildCommercePrecinctLandmark(
     ? decorateShumway(shumway, solid, glazing, baseYFor(shumway, terrain), terrain)
     : {
       jpaBays: 0,
-      archedWindows: 0,
-      grandClassroomCentralArch: false,
+      rectangularWindows: 0,
+      entryPortalPaneCount: 0,
+      entryPortalVerticalDivisions: 0,
+      entryPortalHorizontalDivisions: 0,
       crescentSegments: 0,
       crescentRows: 0,
       crescentMaximumGlassHeight: 0,
@@ -1660,6 +1848,10 @@ export function buildCommercePrecinctLandmark(
     };
   const publicRealm = buildCommercePublicRealm(world, solid, glazing, terrain, cobb, shumway);
   if (solid.triangleCount === 0 && glazing.triangleCount === 0) return;
+  const roussArchEmitters = archEmitterCountsFor(rouss);
+  const robertsonArchEmitters = archEmitterCountsFor(robertson);
+  const cobbArchEmitters = archEmitterCountsFor(cobb);
+  const shumwayArchEmitters = archEmitterCountsFor(shumway);
 
   finishFabricLandmark(group, "landmark-commerce-precinct", [0, 0], solid, glazing, materials, {
     roussTempleFrontPortico: true,
@@ -1680,8 +1872,16 @@ export function buildCommercePrecinctLandmark(
     commerceDetailedArchGlazingFanSegments: COMMERCE_ARCH_CONSTRUCTION_SEGMENTS.glazingFan,
     commerceDetailedArchRingSegments: COMMERCE_ARCH_CONSTRUCTION_SEGMENTS.ring,
     commerceDetailedArchIntradosSegments: COMMERCE_ARCH_CONSTRUCTION_SEGMENTS.intrados,
-    commerceDetailedArchMaximumRingChordDegrees: 20,
-    commerceDetailedArchContinuityConstruction: "nine-segment-visible-semicircular-ring-and-glass-perimeter-with-perpendicular-intrados-depth-preserved-across-continuous-bay-order",
+    commerceDetailedArchMaximumRingChordDegrees: Number((180 / COMMERCE_ARCH_CONSTRUCTION_SEGMENTS.ring).toFixed(2)),
+    commerceDetailedArchContinuityConstruction: "thirteen-segment-visible-semicircular-ring-and-glass-perimeter-with-seven-part-perpendicular-intrados-depth-preserved-across-continuous-bay-order",
+    roussArchEmitterFanCount: roussArchEmitters.fan,
+    robertsonArchEmitterFanCount: robertsonArchEmitters.fan,
+    cobbArchEmitterFanCount: cobbArchEmitters.fan,
+    shumwayArchEmitterFanCount: shumwayArchEmitters.fan,
+    roussArchEmitterRingCount: roussArchEmitters.ring,
+    robertsonArchEmitterRingCount: robertsonArchEmitters.ring,
+    cobbArchEmitterRingCount: cobbArchEmitters.ring,
+    shumwayArchEmitterRingCount: shumwayArchEmitters.ring,
     robertsonContinuousCourtOrderChains: robertsonCounts.continuousChains,
     robertsonContinuousCourtOrderFragments: robertsonCounts.continuousFragments,
     robertsonLongestContinuousCourtOrderSpanMeters: robertsonCounts.longestContinuousSpanMeters,
@@ -1694,7 +1894,11 @@ export function buildCommercePrecinctLandmark(
     robertsonEntrancePortalCapFaceOutwardMeters: ROBERTSON_PORTAL_DEPTH_CONSTRUCTION.capFaceOutwardMeters,
     robertsonEntrancePortalMinimumGlazingToMasonrySeparationMeters: ROBERTSON_PORTAL_DEPTH_CONSTRUCTION.minimumGlazingToMasonrySeparationMeters,
     robertsonEntrancePortalNoCoplanarStickerEpsilonMeters: ROBERTSON_PORTAL_DEPTH_CONSTRUCTION.minimumCasingProudSeparationMeters,
-    robertsonEntrancePortalConstruction: "recessed-dark-backing-glazing-behind-projected-masonry-rectangular-ring-perpendicular-jamb-head-threshold-returns-layered-casing-and-cap-no-coplanar-sticker",
+    robertsonEntrancePortalMinimumContinuousReturnDepthMeters: ROBERTSON_PORTAL_DEPTH_CONSTRUCTION.minimumContinuousReturnDepthMeters,
+    robertsonEntrancePortalPaneCount: robertsonCounts.entrancePortalPaneCount,
+    robertsonEntrancePortalVerticalDivisions: robertsonCounts.entrancePortalVerticalDivisions,
+    robertsonEntrancePortalHorizontalDivisions: robertsonCounts.entrancePortalHorizontalDivisions,
+    robertsonEntrancePortalConstruction: "recessed-dark-backing-separate-door-sidelight-transom-panes-behind-deep-projected-masonry-precast-frame-continuous-jamb-head-threshold-returns-layered-casing-and-cap-no-coplanar-sticker",
     commerceCourtOrderFacadeTreatment: "continuous-collinear-chain-grid-full-measured-fragment-spans-no-12-meter-truncation",
     roussRobertsonCourtOrderProvenance: "measured:OSM-footprint-fragments-and-wall-heights;derived:continuous-3.35m-bay-phase-across-collinear-fragments;evidence-bounded-inference:lower-arch-order-upper-pilaster-rhythm-and-intrados-depth-from-registered-RoussHall03-reference-no-vendored-image",
     robertsonSingleScalarMeasuredHeightExempt: true,
@@ -1714,9 +1918,21 @@ export function buildCommercePrecinctLandmark(
     cobbCourtyardBayPitchDerived: cobbCounts.courtyardBayPitchDerived,
     cobbCourtyardBayCount: cobbCounts.courtyardBays,
     shumwayJpaBayCount: shumwayCounts.jpaBays,
-    shumwayJpaArchedWindowCount: shumwayCounts.archedWindows,
-    shumwayGrandClassroomCentralArch: shumwayCounts.grandClassroomCentralArch,
-    shumwayLargeArchedWindowHierarchy: true,
+    shumwayJpaRectangularMultilightWindowCount: shumwayCounts.rectangularWindows,
+    shumwayJpaArchedWindowCount: shumwayArchEmitters.ring,
+    shumwaySemicircularArchEmitterCount: shumwayArchEmitters.fan + shumwayArchEmitters.ring,
+    shumwayRectilinearPrecastPierSpandrelFrameHierarchy: true,
+    shumwayEntryPortalBackingOutwardMeters: SHUMWAY_ENTRY_PORTAL_DEPTH_CONSTRUCTION.backingOutwardMeters,
+    shumwayEntryPortalGlazingOutwardMeters: SHUMWAY_ENTRY_PORTAL_DEPTH_CONSTRUCTION.glazingOutwardMeters,
+    shumwayEntryPortalMasonryFaceOutwardMeters: SHUMWAY_ENTRY_PORTAL_DEPTH_CONSTRUCTION.masonryFaceOutwardMeters,
+    shumwayEntryPortalCasingFaceOutwardMeters: SHUMWAY_ENTRY_PORTAL_DEPTH_CONSTRUCTION.casingFaceOutwardMeters,
+    shumwayEntryPortalCapFaceOutwardMeters: SHUMWAY_ENTRY_PORTAL_DEPTH_CONSTRUCTION.capFaceOutwardMeters,
+    shumwayEntryPortalMinimumContinuousReturnDepthMeters: SHUMWAY_ENTRY_PORTAL_DEPTH_CONSTRUCTION.minimumContinuousReturnDepthMeters,
+    shumwayEntryPortalPaneCount: shumwayCounts.entryPortalPaneCount,
+    shumwayEntryPortalVerticalDivisions: shumwayCounts.entryPortalVerticalDivisions,
+    shumwayEntryPortalHorizontalDivisions: shumwayCounts.entryPortalHorizontalDivisions,
+    shumwayEntryPortalConstruction: "rectilinear-classical-opaque-masonry-precast-frame-continuous-jamb-head-threshold-returns-separate-door-sidelight-transom-panes-ordered-noncoplanar-depth-layers",
+    shumwayOpeningEvidenceClassification: "measured:OSM-footprint-wall-height-and-entry-anchor;derived:five-bay-four-level-opening-grid;qualitative-reference:RAMSA-UVA-rectangular-multilight-precast-and-classical-entry-photographs;bounded-inference:muntin-spacing-casing-size-portal-projection-no-surveyed-fenestration-count",
     shumwayCrescentAtriumGlassSegments: shumwayCounts.crescentSegments,
     shumwayCrescentAtriumGlassRows: shumwayCounts.crescentRows,
     shumwayCrescentAtriumMaximumGlassHeightMeters: shumwayCounts.crescentMaximumGlassHeight,
