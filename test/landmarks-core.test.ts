@@ -125,7 +125,7 @@ describe("photo-informed core landmarks", () => {
     expect(counts.cabell).toBeGreaterThan(900);
     expect(counts.cabell).toBeLessThan(8000);
     expect(counts.lawn).toBeGreaterThan(14000);
-    expect(counts.lawn).toBeLessThan(20700);
+    expect(counts.lawn).toBeLessThan(22600);
     expect(counts.pavilions).toBeGreaterThan(5000);
     expect(counts.pavilions).toBeLessThan(18000);
     materials.dispose();
@@ -194,7 +194,7 @@ describe("photo-informed core landmarks", () => {
     expect(axis).toBeTruthy();
 
     expect(colonnadeTiePanelTriangles(lawn!, axis!)).toBe(92 * 4);
-    expect(triangleCount(lawn!)).toBeLessThanOrEqual(20500);
+    expect(triangleCount(lawn!)).toBeLessThanOrEqual(22500);
     materials.dispose();
   });
 

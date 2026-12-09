@@ -115,11 +115,12 @@ describe("Academical Village close-range fidelity model", () => {
     expect(meshCount(lawn)).toBe(1);
     expect(meshCount(pavilions)).toBe(1);
     expect(triangleCount(rotunda)).toBe(9710);
-    // The colonnade redesign keeps one merged architectural mesh plus the
-    // bounded herringbone floor mesh: 20,482 + 124 is exactly 20,606.
-    expect(triangleCount(lawn)).toBe(20482);
+    // Continuous serpentine wall ribbons add 1,964 net triangles to recover
+    // the measured plan within 80 mm after removing the hidden body cap:
+    // 22,446 + 124 herringbone triangles is exactly 22,570.
+    expect(triangleCount(lawn)).toBe(22446);
     expect(triangleCount(herringbone)).toBe(124);
-    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(20606);
+    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(22570);
     expect(triangleCount(pavilions)).toBe(13268);
     materials.dispose();
   });

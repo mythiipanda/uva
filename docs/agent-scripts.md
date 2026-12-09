@@ -54,6 +54,7 @@ These are not canonical release gates, but they are current targeted measurement
 - `proof-kerchof-hall.mjs` — Kerchof Hall focused proof.
 - `proof-mccormick-georgian-dorms.mjs` — McCormick/Georgian dorm focused proof.
 - `proof-nau-hall.mjs` — Nau Hall focused proof.
+- `proof-serpentine-walls.mjs` — serpentine garden-wall fixed-view and centerline/coping measurement proof.
 - `proof-southlawn-sequence.mjs` — South Lawn sequence proof.
 - `proof-tonal-coherence.mjs` — tonal coherence proof.
 
