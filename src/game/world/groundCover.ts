@@ -565,12 +565,15 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         // be centimetres while the across-view footprint is still millimetres.
         // Using only the maximum footprint therefore erases all close grazing
         // fiber even though real vertical grass remains visually textured in
-        // the uncompressed axis. The geometric-mean footprint is the coarse
-        // anisotropic-filter scale; random finite blades carry no coherent
-        // direction that can turn the residual compression into corduroy.
+        // the uncompressed axis. The geometric-mean footprint is the conservative
+        // anisotropic-filter scale for the finest blades; coarser tuft layers
+        // progressively trust the across-view axis because their finite random
+        // cells carry no coherent direction that can turn residual compression
+        // into corduroy.
         float uvaTurfPixelPitchX = length(uvaTurfScreenDerivativeX);
         float uvaTurfPixelPitchY = length(uvaTurfScreenDerivativeY);
         float uvaTurfPixelPitch = sqrt(max(uvaTurfPixelPitchX * uvaTurfPixelPitchY, 0.0000001));
+        float uvaTurfAcrossPixelPitch = min(uvaTurfPixelPitchX, uvaTurfPixelPitchY);
         float uvaTurfFiberSigned = 0.0;
         float uvaTurfFiberCoverage = 0.0;
         // Mown blades are not aligned in one artificial global direction, but
@@ -626,7 +629,8 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
           // enough to give eye-level turf structure; no layer is simply a
           // resized copy because each has independent cells/orientation.
           float uvaTurfLayerScale = 48.0 / (48.0 - float(uvaTurfLayer) * 10.5);
-          float uvaTurfLayerFade = 1.0 - smoothstep(0.004 * uvaTurfLayerScale, 0.018 * uvaTurfLayerScale, uvaTurfPixelPitch);
+          float uvaTurfLayerPitch = mix(uvaTurfPixelPitch, uvaTurfAcrossPixelPitch, float(uvaTurfLayer) * 0.5);
+          float uvaTurfLayerFade = 1.0 - smoothstep(0.004 * uvaTurfLayerScale, 0.018 * uvaTurfLayerScale, uvaTurfLayerPitch);
           float uvaTurfShapeSeed = uvaHash12(uvaTurfFiberCell + uvaTurfSeedOffset);
           float uvaTurfFormSeed = uvaHash12(uvaTurfFiberCell * 2.173 + uvaTurfSeedOffset.yx + vec2(13.4, 5.2));
           float uvaTurfToneSeed = uvaHash12(uvaTurfFiberCell * 1.618034 + uvaTurfSeedOffset.yx + vec2(4.2, 9.6));
@@ -665,10 +669,11 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         // without letting the compressed axis dominate. Random per-cell
         // position and the locally varying lay direction prevent residual
         // transition grain from aligning into the moire/corduroy structure
-        // seen in G1. The camera-distance fade ends well before the near-
-        // carrier radius so the carpet settles into the matched terrain carpet
-        // instead of drawing a hard circular ring at the dynamic-grid boundary.
-        float uvaTurfDetailFade = 1.0 - smoothstep(3.2, 8.5, uvaTurfDistance);
+        // seen in G1. The camera-distance fade overlaps the near-carrier
+        // boundary deliberately: coarser surviving carrier grain hands off to
+        // the terrain shader's clump/sward cascade instead of opening a flat
+        // ring before the carpet color handoff completes.
+        float uvaTurfDetailFade = 1.0 - smoothstep(5.0, 18.0, uvaTurfDistance);
         // Random blade-to-blade signed variation is deliberately subordinate
         // to cover/gap shading. Real mown turf reads primarily as shadowed
         // interstices plus intermittent sunlit leaf tips; making every blade
@@ -684,8 +689,8 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         float uvaTurfToneCentered =
           (uvaTurfToneBroad - 0.5) * (1.0 - smoothstep(10.0, 32.0, uvaTurfDistance)) * 0.62 +
           (uvaTurfToneClose - 0.5) * (1.0 - smoothstep(4.0, 13.0, uvaTurfDistance)) * 0.3;
-        float uvaTurfDistanceFade = smoothstep(5.5, 16.0, uvaTurfDistance);
-        diffuseColor.rgb = mix(diffuseColor.rgb, uvaTurfCarpetColor, uvaTurfDistanceFade * 0.78);
+        float uvaTurfDistanceFade = smoothstep(7.0, 22.0, uvaTurfDistance);
+        diffuseColor.rgb = mix(diffuseColor.rgb, uvaTurfCarpetColor, uvaTurfDistanceFade * 0.52);
         // Broad olive/brown wear and moisture variation. This is deliberately
         // low-frequency and luminance/hue restrained: it should break the
         // neon-green carpet into living turf without becoming dry yellow
