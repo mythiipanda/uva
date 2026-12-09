@@ -124,6 +124,9 @@ describe("McIntire academic court reconstruction", () => {
     });
     expect(bryan.userData.features.arcadeBays).toBeGreaterThanOrEqual(8);
     expect(bryan.userData.features.oversizedSquareWhiteFramedOpenings).toBeGreaterThanOrEqual(8);
+    expect(bryan.userData.features.recessedMasonryApertures).toBeGreaterThanOrEqual(24);
+    expect(bryan.userData.features.apertureMinimumGlazingBehindExteriorAnnulusMeters).toBeGreaterThanOrEqual(0.1);
+    expect(String(bryan.userData.features.apertureJoinery)).toContain("inferred");
 
     expect(cocke.userData.features).toMatchObject({
       measuredOsmFootprint: true,
@@ -137,6 +140,8 @@ describe("McIntire academic court reconstruction", () => {
     });
     expect(cocke.userData.features.tallSashRhythm).toBeGreaterThanOrEqual(5);
     expect(cocke.userData.features.classicalPilasters).toBeGreaterThanOrEqual(8);
+    expect(cocke.userData.features.recessedMasonryApertures).toBeGreaterThanOrEqual(10);
+    expect(cocke.userData.features.apertureMinimumGlazingBehindExteriorAnnulusMeters).toBeGreaterThanOrEqual(0.1);
 
     expect(minor.userData.features).toMatchObject({
       measuredOsmFootprint: true,
@@ -149,6 +154,8 @@ describe("McIntire academic court reconstruction", () => {
       measuredFacade: false,
     });
     expect(minor.userData.features.courtSashWindows).toBeGreaterThanOrEqual(4);
+    expect(minor.userData.features.recessedMasonryApertures).toBeGreaterThanOrEqual(5);
+    expect(minor.userData.features.apertureMinimumGlazingBehindExteriorAnnulusMeters).toBeGreaterThanOrEqual(0.1);
 
     for (const object of [bryan, cocke, minor]) {
       expect(meshCount(object)).toBeLessThanOrEqual(2);

@@ -10,12 +10,14 @@ import { measureTerrainPad, type TerrainSampler } from "../terrain-sampler";
 import {
   clamp,
   collectFacadeEdges,
+  MEMGYM_GLASS,
   finishLandmark,
   localRing,
   pushBoxFrame,
+  pushFacadeReliefBox,
   pushOrientedPediment,
   pushPanel,
-  pushSashWindow,
+  pushRecessedMasonryAperture,
   type FacadeFrame,
   type Sink,
 } from "./central-academic";
@@ -105,7 +107,7 @@ function pushFacadeBand(
   hex: number,
   widthScale = 0.98,
 ): void {
-  pushBoxFrame(sink, frame, 0, 0.015, frame.length * widthScale, depth, y0, y1, hex, false);
+  pushFacadeReliefBox(sink, frame, 0, 0.015, frame.length * widthScale, depth, y0, y1, hex);
 }
 
 function pushConnectorSeams(solid: Sink, edges: readonly FacadeFrame[], y0: number, y1: number): number {
@@ -134,20 +136,36 @@ function decorateCockeCourtFacade(
   for (const [edgeIndex, edge] of edges.slice(0, 4).entries()) {
     const centers = baySpacingCenters(edge.length, edgeIndex === 0 ? 4.1 : 4.8, 1.8, edgeIndex === 0 ? 6 : 4);
     for (const along of centers) {
-      pushSashWindow(solid, glazing, edge, along, 5.55, 1.18, 4.45);
+      pushRecessedMasonryAperture(solid, glazing, edge, along, 5.55, 1.18, 4.45, {
+        trimHex: TRIM_WHITE,
+        revealHex: STONE,
+        glassHex: MEMGYM_GLASS,
+        sashPattern: "cross",
+      });
       sashWindows += 1;
     }
 
-    // Raised stone basement lights remain small and regular below the piano nobile.
+    // Raised stone basement lights remain small and regular below the piano
+    // nobile. Cost-conservative beveled stone returns form a complete small
+    // aperture ring without layering a separate flat sticker surround.
     for (const along of centers) {
-      pushPanel(solid, edge, along, 1.18, 1.18, 0.82, 0.052, STONE, 0.95);
-      pushPanel(glazing, edge, along, 1.18, 0.76, 0.48, 0.074, RECESSED_DARK, 0.92);
+      pushRecessedMasonryAperture(solid, glazing, edge, along, 1.18, 0.76, 0.48, {
+        trimHex: STONE,
+        revealHex: BASEMENT_STONE,
+        glassHex: RECESSED_DARK,
+        glassTint: 0.92,
+        trimWidth: 0.07,
+        beveledAnnulus: true,
+        sashPattern: "none",
+        outerMasonryOffset: 0.145,
+        revealDepth: 0.12,
+      });
     }
 
     // White classical pilasters sit between the tall sash rhythm, not at a stock grid.
     const pilasterStops = bayCenters(edge.length, centers.length + 1, 1.2);
     for (const along of pilasterStops) {
-      pushBoxFrame(solid, edge, along, 0.035, 0.38, 0.25, 2.18, 8.95, TRIM_WHITE, false);
+      pushFacadeReliefBox(solid, edge, along, 0.035, 0.38, 0.25, 2.18, 8.95, TRIM_WHITE);
       pilasters += 1;
     }
 
@@ -190,27 +208,33 @@ function decorateBryanCourtFacade(
     const centers = bayCenters(edge.length, bayCount, 1.35);
     const spacing = bayCount > 1 ? Math.abs(centers[1]! - centers[0]!) : 4.7;
 
-    // White stoa/arcade: a continuous pale two-tier court screen first, then
-    // dark recessed bays, lattice, white pylons, and continuous beams.
-    pushPanel(solid, edge, 0, 4.05, edge.length * 0.98, 8.1, 0.032, STUCCO_WHITE, 0.97);
+    // White stoa/arcade: the aligned pale pylons and continuous beams form the
+    // two-tier screen. The former full-height flat backing sheet is removed so
+    // it cannot occlude or z-fight the newly recessed bay glazing.
     for (const along of centers) {
       const openingWidth = Math.min(2.78, spacing - 1.08);
-      pushPanel(solid, edge, along, 2.42, Math.min(3.45, spacing - 0.72), 4.45, 0.052, STUCCO_WHITE, 0.95);
-      pushPanel(glazing, edge, along, 2.28, openingWidth, 3.78, 0.082, RECESSED_DARK, 0.92);
-      // The Commons court view reads the lower stoa as a white-framed lattice
-      // rather than as undivided black glass. Keep the lattice shallow and
-      // regular so it merges into the same material budget as the facade trim.
-      for (const railY of [1.42, 2.46, 3.34]) {
-        pushPanel(solid, edge, along, railY, openingWidth, 0.065, 0.102, TRIM_WHITE, 0.98);
-      }
-      for (const fraction of [-0.24, 0.24]) {
-        pushPanel(solid, edge, along + openingWidth * fraction, 2.28, 0.06, 3.55, 0.104, TRIM_WHITE, 0.98);
-      }
+      // A pale beveled precast annulus forms each bay aperture while the
+      // continuous piers/fascia preserve the larger stoa order; the dark
+      // lattice plane sits behind true side/head returns rather than on a
+      // near-coplanar applied backing card.
+      pushRecessedMasonryAperture(solid, glazing, edge, along, 2.28, openingWidth, 3.78, {
+        trimHex: TRIM_WHITE,
+        revealHex: TRIM_WHITE,
+        glassHex: RECESSED_DARK,
+        glassTint: 0.92,
+        trimWidth: 0.18,
+        beveledAnnulus: true,
+        includeBottomReveal: false,
+        sashPattern: "lattice",
+      });
       arcadeBays += 1;
     }
     const pierStops = bayCenters(edge.length, bayCount + 1, 1.05);
+    // Lower and upper stoa uprights are the same aligned postmodern frame in
+    // the court evidence. Merge them into one continuous relief pier behind
+    // the fascia instead of paying for two hidden back-to-back box shells.
     for (const along of pierStops) {
-      pushBoxFrame(solid, edge, along, 0.05, 0.42, 0.42, -0.12, 4.86, TRIM_WHITE, false);
+      pushFacadeReliefBox(solid, edge, along, 0.045, 0.38, 0.42, -0.12, 7.94, TRIM_WHITE);
     }
     pushFacadeBand(solid, edge, 4.72, 5.28, 0.54, TRIM_WHITE);
 
@@ -219,13 +243,16 @@ function decorateBryanCourtFacade(
     // generic punched academic block.
     for (const along of centers) {
       const openingWidth = Math.min(2.92, spacing - 0.96);
-      pushPanel(solid, edge, along, 6.58, openingWidth + 0.34, 2.26, 0.052, STUCCO_WHITE, 0.96);
-      pushPanel(glazing, edge, along, 6.58, openingWidth, 1.94, 0.084, RECESSED_DARK, 0.9);
-      pushPanel(solid, edge, along, 6.58, 0.058, 1.9, 0.104, TRIM_WHITE, 0.98);
-      pushPanel(solid, edge, along, 5.88, openingWidth, 0.055, 0.104, TRIM_WHITE, 0.98);
-    }
-    for (const along of pierStops) {
-      pushBoxFrame(solid, edge, along, 0.045, 0.3, 0.34, 5.24, 7.94, TRIM_WHITE, false);
+      pushRecessedMasonryAperture(solid, glazing, edge, along, 6.58, openingWidth, 1.94, {
+        trimHex: TRIM_WHITE,
+        revealHex: TRIM_WHITE,
+        glassHex: RECESSED_DARK,
+        glassTint: 0.9,
+        trimWidth: 0.18,
+        beveledAnnulus: true,
+        includeBottomReveal: true,
+        sashPattern: "cross",
+      });
     }
     pushFacadeBand(solid, edge, 7.86, 8.18, 0.42, TRIM_WHITE);
 
@@ -233,10 +260,20 @@ function decorateBryanCourtFacade(
     // the two-tier stoa, as in the court photograph's end/central brick bays.
     const upperCenters = bayCenters(edge.length, Math.max(1, bayCount - (edge.length > 18 ? 0 : 1)), 2.0);
     for (const along of upperCenters) {
-      pushPanel(solid, edge, along, 9.42, 3.12, 3.12, 0.052, TRIM_WHITE, 0.98);
-      pushPanel(glazing, edge, along, 9.42, 2.48, 2.48, 0.082, GLASS, 0.9);
-      pushPanel(solid, edge, along, 9.42, 0.07, 2.48, 0.1, TRIM_WHITE, 1.0);
-      pushPanel(solid, edge, along, 9.42, 2.48, 0.07, 0.102, TRIM_WHITE, 1.0);
+      // The 3.12 m nominal white frame dimension is preserved through the
+      // annulus width, while the dark glazed plane moves behind masonry-depth
+      // returns. The continuous 7.86-8.18 m fascia immediately below serves as
+      // the projecting sill/plinth, so no duplicate bottom reveal is layered in.
+      pushRecessedMasonryAperture(solid, glazing, edge, along, 9.42, 2.48, 2.48, {
+        trimHex: TRIM_WHITE,
+        revealHex: TRIM_WHITE,
+        glassHex: GLASS,
+        glassTint: 0.9,
+        trimWidth: 0.32,
+        beveledAnnulus: true,
+        includeBottomReveal: false,
+        sashPattern: "cross",
+      });
       squareOpenings += 1;
     }
 
@@ -276,7 +313,12 @@ function decorateMinorCourtFacade(
   for (const [edgeIndex, edge] of edges.slice(0, 4).entries()) {
     const centers = baySpacingCenters(edge.length, edgeIndex === 0 ? 4.4 : 5.0, 1.8, edgeIndex === 0 ? 4 : 3);
     for (const along of centers) {
-      pushSashWindow(solid, glazing, edge, along, 4.35, 1.02, 3.28);
+      pushRecessedMasonryAperture(solid, glazing, edge, along, 4.35, 1.02, 3.28, {
+        trimHex: TRIM_WHITE,
+        revealHex: STONE,
+        glassHex: MEMGYM_GLASS,
+        sashPattern: "sash",
+      });
       sashWindows += 1;
     }
     pushFacadeBand(solid, edge, 1.22, 1.45, 0.24, STONE);
@@ -285,7 +327,16 @@ function decorateMinorCourtFacade(
 
   if (primary) {
     const porticoWidth = Math.min(8.0, primary.length * 0.55);
-    pushPanel(glazing, primary, 0, 2.65, 3.4, 4.35, 0.065, RECESSED_DARK, 0.9);
+    pushRecessedMasonryAperture(solid, glazing, primary, 0, 2.65, 3.4, 4.35, {
+      trimHex: TRIM_WHITE,
+      revealHex: BRICK_DARK,
+      glassHex: RECESSED_DARK,
+      glassTint: 0.9,
+      includeBottomReveal: false,
+      sashPattern: "none",
+      outerMasonryOffset: 0.15,
+      revealDepth: 0.12,
+    });
     pushFacadeBand(solid, primary, 5.42, 6.05, 0.74, TRIM_WHITE, Math.min(0.62, porticoWidth / primary.length));
     for (const along of bayCenters(porticoWidth, 4, 0.45)) {
       pushBoxFrame(solid, primary, along, 0.16, 0.34, 0.42, -0.08, 5.48, TRIM_WHITE, false);
@@ -346,7 +397,9 @@ function finishCourtBuilding(
   if (spec.id === MCINTIRE_ACADEMIC_COURT_BUILDING_IDS.bryan) {
     const wallY = 11.72;
     pushSplitMasonryShell(solid, ring, skirtDepth, 0.48, wallY, BRICK_DARK, BRICK);
-    pushExtrudedWalls(solid, ring, wallY - 0.34, wallY, BRICK_DARK, -0.025);
+    // The court-edge dark parapet is owned by the projected relief bands in
+    // decorateBryanCourtFacade. Do not duplicate that finish as a thin hidden
+    // skin around the whole measured footprint.
     pushPolygonCap(solid, ring, undefined, wallY + 0.015, SLATE_ROOF);
     const counts = decorateBryanCourtFacade(solid, glazing, courtEdges, height);
     features = {
@@ -358,6 +411,10 @@ function finishCourtBuilding(
       oversizedSquareWhiteFramedOpenings: counts.squareOpenings,
       rooftopMonitorClerestory: counts.rooftopMonitors,
       connectorSeams: counts.connectorSeams,
+      recessedMasonryApertures: counts.arcadeBays * 2 + counts.squareOpenings,
+      apertureRevealDepthRangeMeters: "0.12-0.14",
+      apertureMinimumGlazingBehindExteriorAnnulusMeters: 0.12,
+      apertureJoinery: "inferred-restrained-precast-masonry-returns-not-surveyed",
       measuredHeightEvidence: true,
       measuredHeightMeters: 13.7,
       measuredHeightTarget: "peak",
@@ -379,6 +436,10 @@ function finishCourtBuilding(
       whiteEntablature: true,
       pedimentedEndCompositions: counts.pedimentedEnds,
       connectorSeams: counts.connectorSeams,
+      recessedMasonryApertures: counts.sashWindows * 2,
+      apertureRevealDepthRangeMeters: "0.12-0.14",
+      apertureMinimumGlazingBehindExteriorAnnulusMeters: 0.12,
+      apertureJoinery: "inferred-restrained-precast-masonry-returns-not-surveyed",
       measuredHeightEvidence: true,
       measuredHeightMeters: 10.3,
       measuredHeightTarget: "peak",
@@ -399,6 +460,10 @@ function finishCourtBuilding(
       masonryBase: true,
       courtSashWindows: counts.sashWindows,
       connectorSeams: counts.connectorSeams,
+      recessedMasonryApertures: counts.sashWindows + (counts.compactPortico ? 1 : 0),
+      apertureRevealDepthRangeMeters: "0.12-0.14",
+      apertureMinimumGlazingBehindExteriorAnnulusMeters: 0.12,
+      apertureJoinery: "inferred-restrained-precast-masonry-returns-not-surveyed",
       measuredHeightEvidence: false,
       measuredHeightMeters: "non-measured",
       nonMeasuredReferenceHeightMeters: height,
@@ -444,11 +509,11 @@ function finishCourtBuilding(
           "long irregular wings and narrow links are preserved as continuous connector massing rather than replaced by rectangular idealizations",
         ],
         inferred: [
-          "bay spacing, pilaster/column sizing, sash proportions, recessed-opening depth, and monitor setbacks from walking-visible photographic rhythm",
+          "bay spacing, pilaster/column sizing, sash proportions, 120-140 mm evidence-bounded aperture reveal depth, and monitor setbacks from walking-visible photographic rhythm",
           "hidden rear elevations are deliberately restrained because this lane is scoped to court/amphitheatre edges and connectors",
         ],
         authoredDesign: [
-          "low-poly full-thickness massing with shallow projected classical/postmodern trim, simplified sash mullions, and restrained connector seams",
+          "low-poly full-thickness massing with restrained masonry/precast aperture annuli, side/head/sill returns, simplified sash mullions, and deduplicated relief order",
           "no amphitheatre bowl, stage, seat, or skene geometry is authored here",
         ],
         uncertainty: spec.measuredHeight === undefined
