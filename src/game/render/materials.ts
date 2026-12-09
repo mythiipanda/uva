@@ -71,9 +71,163 @@ export const MATERIAL_RESPONSE_CALIBRATION = {
   proceduralBumpMaxDerivative: 0.055,
 } as const;
 
+/**
+ * Narrow measured-axis covered-walk interreflection calibration. The strip
+ * enclosure and depth origin are the same analytic Lawn-axis covered-strip
+ * measurements already used by the rearward sky-occlusion gradient below; the
+ * new constants only control a local indirect fill inside that enclosure.
+ * Strengths are outgoing-diffuse irradiance equivalents before albedo, with a
+ * separate deep value and open-edge value so the fill is strongest at the
+ * colonnade opening but remains nonzero beside the rear wall. They are local
+ * stylized Lambert calibrations from CF-003, not a claimed radiometric meter.
+ */
+export const LAWN_COVERED_WALK_LIGHTING = {
+  axisOriginX: -0.03877,
+  axisOriginZ: 0.44485,
+  axisDirectionX: -0.391635,
+  axisDirectionZ: 0.920121,
+  longitudinalInnerStart: 6,
+  longitudinalFullStart: 12,
+  longitudinalFullEnd: 198,
+  longitudinalOuterEnd: 206,
+  lateralInnerStart: 27.2,
+  lateralInnerFull: 28.8,
+  lateralOuterFull: 34.2,
+  lateralOuterEnd: 36,
+  depthOpenEdgeAbsL: 29.45,
+  depthMax: 3,
+  edgeFadeStart: 0.15,
+  edgeFadeEnd: 2.65,
+  cameraFadeStart: 45,
+  cameraFadeEnd: 115,
+  nightSuppression: 0.92,
+  directShadeStart: 0.012,
+  directShadeEnd: 0.085,
+  ceilingDeepStrength: 0.07,
+  ceilingOpenEdgeStrength: 0.2,
+  floorDeepStrength: 0.32,
+  floorOpenEdgeStrength: 0.44,
+  verticalDeepStrength: 0.08,
+  verticalOpenEdgeStrength: 0.13,
+  maxTotalStrength: 0.44,
+} as const;
+
 function smoothstep01(edge0: number, edge1: number, value: number): number {
   const t = Math.min(1, Math.max(0, (value - edge0) / (edge1 - edge0)));
   return t * t * (3 - 2 * t);
+}
+
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
+
+/** TypeScript twin of the Lawn-axis plan coordinates used by the covered-walk
+ * shader mask. This is a lighting-domain helper only; it does not alter the
+ * world generator or terrain/collision ownership of those measured strips. */
+export function lawnCoveredWalkAxisCoords(x: number, z: number): { t: number; l: number } {
+  const c = LAWN_COVERED_WALK_LIGHTING;
+  const rx = x - c.axisOriginX;
+  const rz = z - c.axisOriginZ;
+  return {
+    t: rx * c.axisDirectionX + rz * c.axisDirectionZ,
+    l: rx * -c.axisDirectionZ + rz * c.axisDirectionX,
+  };
+}
+
+/** Exact smoothstrip enclosure mirrored by GLSL. It is exactly zero beyond
+ * the measured longitudinal/lateral colonnade-strip extents. */
+export function lawnCoveredWalkStripMask(t: number, l: number): number {
+  const c = LAWN_COVERED_WALK_LIGHTING;
+  const longitudinal = smoothstep01(c.longitudinalInnerStart, c.longitudinalFullStart, t)
+    * (1 - smoothstep01(c.longitudinalFullEnd, c.longitudinalOuterEnd, t));
+  const absL = Math.abs(l);
+  return longitudinal
+    * smoothstep01(c.lateralInnerStart, c.lateralInnerFull, absL)
+    * (1 - smoothstep01(c.lateralOuterFull, c.lateralOuterEnd, absL));
+}
+
+/** Depth inward from the open colonnade edge used by the existing occlusion
+ * gradient and by the new open-edge fill. */
+export function lawnCoveredWalkDepth(l: number): number {
+  const c = LAWN_COVERED_WALK_LIGHTING;
+  return Math.min(c.depthMax, Math.max(0, Math.abs(l) - c.depthOpenEdgeAbsL));
+}
+
+export function lawnCoveredWalkOpenEdgeWeight(depth: number): number {
+  const c = LAWN_COVERED_WALK_LIGHTING;
+  return 1 - smoothstep01(c.edgeFadeStart, c.edgeFadeEnd, depth);
+}
+
+export interface CoveredWalkFillInput {
+  t: number;
+  l: number;
+  normalX: number;
+  normalY: number;
+  normalZ: number;
+  directDiffuseLuminance: number;
+  albedoLuminance: number;
+  cameraDistance: number;
+  nightAmount: number;
+}
+
+export interface CoveredWalkFillWeights {
+  stripMask: number;
+  depth: number;
+  openEdgeWeight: number;
+  shadeWeight: number;
+  distanceWeight: number;
+  ceiling: number;
+  floor: number;
+  vertical: number;
+  total: number;
+}
+
+/** Deterministic twin of the local indirect fill. Direct sun exactly closes
+ * the smooth shade gate at directDiffuseLuminance >= 0.085; night and camera
+ * distance suppress but do not broaden the measured strip. The total is
+ * exactly clamped to maxTotalStrength before common gates are applied. The
+ * direct input is albedo-normalized before comparison with the shade gate. */
+export function lawnCoveredWalkFillWeights(input: CoveredWalkFillInput): CoveredWalkFillWeights {
+  const c = LAWN_COVERED_WALK_LIGHTING;
+  const stripMask = lawnCoveredWalkStripMask(input.t, input.l);
+  const depth = lawnCoveredWalkDepth(input.l);
+  const openEdgeWeight = lawnCoveredWalkOpenEdgeWeight(depth);
+  const directIrradianceLuminance = input.directDiffuseLuminance / Math.max(input.albedoLuminance, 0.045);
+  const shadeWeight = 1 - smoothstep01(c.directShadeStart, c.directShadeEnd, directIrradianceLuminance);
+  const distanceWeight = 1 - smoothstep01(c.cameraFadeStart, c.cameraFadeEnd, input.cameraDistance);
+  const daylightWeight = 1 - clamp01(input.nightAmount) * c.nightSuppression;
+  const normalLength = Math.hypot(input.normalX, input.normalY, input.normalZ) || 1;
+  const nx = input.normalX / normalLength;
+  const ny = input.normalY / normalLength;
+  const nz = input.normalZ / normalLength;
+  const downFacing = smoothstep01(0.18, 0.72, -ny);
+  const upFacing = smoothstep01(0.55, 0.86, ny);
+  const verticalFacing = 1 - smoothstep01(0.34, 0.78, Math.abs(ny));
+  const lateralX = -c.axisDirectionZ;
+  const lateralZ = c.axisDirectionX;
+  const side = input.l >= 0 ? 1 : -1;
+  const openness = clamp01((nx * -side * lateralX) + (nz * -side * lateralZ));
+  const verticalOrientation = 0.35 + openness * 0.65;
+  const ceilingUnclamped = downFacing * (c.ceilingDeepStrength + (c.ceilingOpenEdgeStrength - c.ceilingDeepStrength) * openEdgeWeight);
+  const floorUnclamped = upFacing * (c.floorDeepStrength + (c.floorOpenEdgeStrength - c.floorDeepStrength) * openEdgeWeight);
+  const verticalUnclamped = verticalFacing * verticalOrientation * (c.verticalDeepStrength + (c.verticalOpenEdgeStrength - c.verticalDeepStrength) * openEdgeWeight);
+  const unclampedTotal = ceilingUnclamped + floorUnclamped + verticalUnclamped;
+  const totalScale = unclampedTotal > c.maxTotalStrength && unclampedTotal > 0 ? c.maxTotalStrength / unclampedTotal : 1;
+  const common = stripMask * shadeWeight * distanceWeight * daylightWeight * totalScale;
+  const ceiling = ceilingUnclamped * common;
+  const floor = floorUnclamped * common;
+  const vertical = verticalUnclamped * common;
+  return {
+    stripMask,
+    depth,
+    openEdgeWeight,
+    shadeWeight,
+    distanceWeight,
+    ceiling,
+    floor,
+    vertical,
+    total: ceiling + floor + vertical,
+  };
 }
 
 /**
@@ -341,6 +495,29 @@ void RE_IndirectDiffuse_Lambert( const in vec3 irradiance, const in vec3 geometr
 #define RE_IndirectDiffuse    RE_IndirectDiffuse_Lambert
 `;
 
+const COVERED_WALK_LIGHTING_INPUTS = /* glsl */ `
+// Narrow measured Lawn covered-strip lighting domain. These coordinates are
+// identical to the existing analytic colonnade-strip sky-occlusion enclosure,
+// but they are evaluated before the surface-detail quality branch so texture-
+// backed "none" materials such as herringbone receive exactly the same local
+// indirect lighting correction without receiving procedural surface noise.
+float uvaCoveredWalkCameraDistance = length(vUvaWorldPosition - cameraPosition);
+vec2 uvaCoveredWalkAxisOrigin = vec2(${glslFloat(LAWN_COVERED_WALK_LIGHTING.axisOriginX)}, ${glslFloat(LAWN_COVERED_WALK_LIGHTING.axisOriginZ)});
+vec2 uvaCoveredWalkAxisDirection = vec2(${glslFloat(LAWN_COVERED_WALK_LIGHTING.axisDirectionX)}, ${glslFloat(LAWN_COVERED_WALK_LIGHTING.axisDirectionZ)});
+vec2 uvaCoveredWalkRelative = vUvaWorldPosition.xz - uvaCoveredWalkAxisOrigin;
+float uvaCoveredWalkT = dot(uvaCoveredWalkRelative, uvaCoveredWalkAxisDirection);
+vec2 uvaCoveredWalkLateralDirection = vec2(-uvaCoveredWalkAxisDirection.y, uvaCoveredWalkAxisDirection.x);
+float uvaCoveredWalkL = dot(uvaCoveredWalkRelative, uvaCoveredWalkLateralDirection);
+float uvaCoveredWalkAbsL = abs(uvaCoveredWalkL);
+float uvaCoveredWalkLongitudinal = smoothstep(${glslFloat(LAWN_COVERED_WALK_LIGHTING.longitudinalInnerStart)}, ${glslFloat(LAWN_COVERED_WALK_LIGHTING.longitudinalFullStart)}, uvaCoveredWalkT) * (1.0 - smoothstep(${glslFloat(LAWN_COVERED_WALK_LIGHTING.longitudinalFullEnd)}, ${glslFloat(LAWN_COVERED_WALK_LIGHTING.longitudinalOuterEnd)}, uvaCoveredWalkT));
+float uvaCoveredWalkStripMask = uvaCoveredWalkLongitudinal
+  * smoothstep(${glslFloat(LAWN_COVERED_WALK_LIGHTING.lateralInnerStart)}, ${glslFloat(LAWN_COVERED_WALK_LIGHTING.lateralInnerFull)}, uvaCoveredWalkAbsL)
+  * (1.0 - smoothstep(${glslFloat(LAWN_COVERED_WALK_LIGHTING.lateralOuterFull)}, ${glslFloat(LAWN_COVERED_WALK_LIGHTING.lateralOuterEnd)}, uvaCoveredWalkAbsL));
+float uvaCoveredWalkDepth = clamp(uvaCoveredWalkAbsL - ${glslFloat(LAWN_COVERED_WALK_LIGHTING.depthOpenEdgeAbsL)}, 0.0, ${glslFloat(LAWN_COVERED_WALK_LIGHTING.depthMax)});
+float uvaCoveredWalkOpenEdge = 1.0 - smoothstep(${glslFloat(LAWN_COVERED_WALK_LIGHTING.edgeFadeStart)}, ${glslFloat(LAWN_COVERED_WALK_LIGHTING.edgeFadeEnd)}, uvaCoveredWalkDepth);
+float uvaCoveredWalkDistanceFade = 1.0 - smoothstep(${glslFloat(LAWN_COVERED_WALK_LIGHTING.cameraFadeStart)}, ${glslFloat(LAWN_COVERED_WALK_LIGHTING.cameraFadeEnd)}, uvaCoveredWalkCameraDistance);
+`;
+
 const STYLIZED_OUTGOING = /* glsl */ `
 vec3 uvaWorldNormal = normalize(vUvaWorldNormal);
 float uvaUpAmount = clamp(uvaWorldNormal.y * 0.5 + 0.5, 0.0, 1.0);
@@ -385,6 +562,45 @@ vec3 uvaAlbedoLift = mix(uvaAlbedo, sqrt(uvaAlbedo), ${glslFloat(MATERIAL_RESPON
 uvaIndirect += uvaAlbedoLift * uvaIndirectTint * uvaFullyShaded * uvaDarkMaterialNeed * uvaShadeResponse * ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.shadeFloor)} * uvaShadeDaylight;
 uvaIndirect *= 1.0 - uvaSkyOcclusion;
 
+// Covered-walk open-edge sky/interreflection correction. It is intentionally
+// evaluated after the existing rearward sky-occlusion gradient, so that
+// occlusion remains intact while a separate local indirect transport term
+// enters from the open colonnade edge. Down-facing plaster receives warm
+// floor/ground bounce; up-facing herringbone receives restrained lateral
+// sky/bounce; vertical columns/walls receive a smaller opening-oriented term.
+// The scalar strength is exactly capped before the strip, shade, daylight,
+// and camera-distance gates, making the correction zero in direct sun and
+// exactly zero outside the measured strips.
+float uvaCoveredWalkDaylight = 1.0 - uvaNightAmount * ${glslFloat(LAWN_COVERED_WALK_LIGHTING.nightSuppression)};
+float uvaCoveredWalkDirectIrradianceLum = uvaDirectInputLum / max(uvaAlbedoLum, 0.045);
+float uvaCoveredWalkShade = 1.0 - smoothstep(${glslFloat(LAWN_COVERED_WALK_LIGHTING.directShadeStart)}, ${glslFloat(LAWN_COVERED_WALK_LIGHTING.directShadeEnd)}, uvaCoveredWalkDirectIrradianceLum);
+if (uvaCoveredWalkStripMask > 0.0001 && uvaCoveredWalkShade > 0.0001 && uvaCoveredWalkDistanceFade > 0.0001 && uvaCoveredWalkDaylight > 0.0001) {
+  vec3 uvaCoveredWalkNormal = normalize(vUvaWorldNormal);
+  float uvaCoveredWalkDownFacing = smoothstep(0.18, 0.72, -uvaCoveredWalkNormal.y);
+  float uvaCoveredWalkUpFacing = smoothstep(0.55, 0.86, uvaCoveredWalkNormal.y);
+  float uvaCoveredWalkVerticalFacing = 1.0 - smoothstep(0.34, 0.78, abs(uvaCoveredWalkNormal.y));
+  float uvaCoveredWalkSide = uvaCoveredWalkL >= 0.0 ? 1.0 : -1.0;
+  vec2 uvaCoveredWalkOpenDirection = -uvaCoveredWalkSide * uvaCoveredWalkLateralDirection;
+  float uvaCoveredWalkOpenness = clamp(dot(uvaCoveredWalkNormal.xz, uvaCoveredWalkOpenDirection), 0.0, 1.0);
+  float uvaCoveredWalkVerticalOrientation = 0.35 + uvaCoveredWalkOpenness * 0.65;
+  float uvaCoveredWalkCeilingStrength = uvaCoveredWalkDownFacing * mix(${glslFloat(LAWN_COVERED_WALK_LIGHTING.ceilingDeepStrength)}, ${glslFloat(LAWN_COVERED_WALK_LIGHTING.ceilingOpenEdgeStrength)}, uvaCoveredWalkOpenEdge);
+  float uvaCoveredWalkFloorStrength = uvaCoveredWalkUpFacing * mix(${glslFloat(LAWN_COVERED_WALK_LIGHTING.floorDeepStrength)}, ${glslFloat(LAWN_COVERED_WALK_LIGHTING.floorOpenEdgeStrength)}, uvaCoveredWalkOpenEdge);
+  float uvaCoveredWalkVerticalStrength = uvaCoveredWalkVerticalFacing * uvaCoveredWalkVerticalOrientation * mix(${glslFloat(LAWN_COVERED_WALK_LIGHTING.verticalDeepStrength)}, ${glslFloat(LAWN_COVERED_WALK_LIGHTING.verticalOpenEdgeStrength)}, uvaCoveredWalkOpenEdge);
+  float uvaCoveredWalkUnclampedStrength = uvaCoveredWalkCeilingStrength + uvaCoveredWalkFloorStrength + uvaCoveredWalkVerticalStrength;
+  float uvaCoveredWalkStrengthScale = uvaCoveredWalkUnclampedStrength > ${glslFloat(LAWN_COVERED_WALK_LIGHTING.maxTotalStrength)} ? ${glslFloat(LAWN_COVERED_WALK_LIGHTING.maxTotalStrength)} / max(uvaCoveredWalkUnclampedStrength, 0.0001) : 1.0;
+  vec3 uvaCoveredWalkCeilingTint = mix(vec3(1.0), uvaBounceTint * 1.65, 0.58);
+  // The sky vector is chromatic rather than a second occlusion factor: keep
+  // its blue component restrained but do not double-count the roof shadow in
+  // the tint magnitude.
+  vec3 uvaCoveredWalkFloorTint = mix(mix(vec3(1.0), uvaShadeTint, 0.46), uvaBounceTint * 1.25, 0.2);
+  vec3 uvaCoveredWalkVerticalTint = mix(uvaCoveredWalkFloorTint, uvaCoveredWalkCeilingTint, 0.32);
+  vec3 uvaCoveredWalkIrradiance =
+    uvaCoveredWalkCeilingTint * uvaCoveredWalkCeilingStrength +
+    uvaCoveredWalkFloorTint * uvaCoveredWalkFloorStrength +
+    uvaCoveredWalkVerticalTint * uvaCoveredWalkVerticalStrength;
+  uvaIndirect += uvaAlbedo * uvaCoveredWalkIrradiance * uvaCoveredWalkStrengthScale * uvaCoveredWalkStripMask * uvaCoveredWalkShade * uvaCoveredWalkDistanceFade * uvaCoveredWalkDaylight;
+}
+
 float uvaIndirectLum = dot(uvaIndirect, vec3(0.2126, 0.7152, 0.0722));
 float uvaBounceMask = pow(clamp(1.0 - abs(uvaWorldNormal.y), 0.0, 1.0), 1.6);
 uvaIndirect += uvaAlbedo * uvaBounceTint * uvaIndirectLum * uvaBounceMask * (0.2 + uvaGoldenAmount * 0.22);
@@ -424,6 +640,7 @@ vec3 outgoingLight = uvaStylized + totalEmissiveRadiance;
 
 const SURFACE_DETAIL_COLOR = /* glsl */ `
 #include <color_fragment>
+${COVERED_WALK_LIGHTING_INPUTS}
 #if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )
 vec3 uvaInputColor = vColor.rgb;
 #else
@@ -1100,6 +1317,7 @@ if (uvaSurfaceDetail > 0.001) {
 
 const SIMPLE_SURFACE_DETAIL_COLOR = /* glsl */ `
 #include <color_fragment>
+${COVERED_WALK_LIGHTING_INPUTS}
 float uvaSurfaceMicroRelief = 0.0;
 float uvaSurfaceGrazingSheen = 0.0;
 float uvaSurfaceBumpHeight = 0.0;
@@ -1129,6 +1347,7 @@ if (uvaSurfaceDetail > 0.001) {
 
 const MINIMAL_SURFACE_DETAIL_COLOR = /* glsl */ `
 #include <color_fragment>
+${COVERED_WALK_LIGHTING_INPUTS}
 float uvaSurfaceMicroRelief = 0.0;
 float uvaSurfaceGrazingSheen = 0.0;
 float uvaSurfaceBumpHeight = 0.0;
@@ -1272,12 +1491,15 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
       .replace(LAMBERT_OUTGOING, STYLIZED_OUTGOING)
       .replace(FOG_INCLUDE, ATMOSPHERIC_FOG);
   };
-  material.customProgramCacheKey = () => `uva-stylized-lambert-v15-material-response-${surfaceDetailMode}`;
-  material.userData.uvaStylizedLightingVersion = 15;
+  // Keep the established v15 material-response cache lineage explicit while
+  // adding the v16 covered-walk-fill shader revision; the composed key remains
+  // unique per shader generation and surface-detail mode.
+  material.customProgramCacheKey = () => `uva-stylized-lambert-v15-material-response-v16-covered-walk-fill-${surfaceDetailMode}`;
+  material.userData.uvaStylizedLightingVersion = 16;
 }
 
 export function hasStylizedLighting(material: THREE.MeshLambertMaterial): boolean {
-  return material.userData.uvaStylizedLightingVersion === 15 && Object.prototype.hasOwnProperty.call(material, "onBeforeCompile");
+  return material.userData.uvaStylizedLightingVersion === 16 && Object.prototype.hasOwnProperty.call(material, "onBeforeCompile");
 }
 
 export function applyStylizedLightingToObject(root: THREE.Object3D): void {
