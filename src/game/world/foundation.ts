@@ -14,12 +14,24 @@ export interface TerrainFoundationStats {
   maxBuriedMeters: number;
 }
 
+export interface TerrainFoundationOpeningOwnership {
+  edgeIndex: number;
+  alongMeters: number;
+  widthMeters: number;
+  y0Meters: number;
+  y1Meters: number;
+}
+
 export interface TerrainFoundationOptions {
   plinthHeight?: number;
   outset?: number;
   embedDepth?: number;
   terrainTolerance?: number;
   minimumSegmentLength?: number;
+  /** Facade-opening ownership rectangles whose aperture/passage must not be
+   * closed by the terrain-following plinth. Coordinates use the same
+   * pad-relative Y and simplified-ring edge/center-along system as the shell. */
+  openingOwnership?: readonly TerrainFoundationOpeningOwnership[];
 }
 
 const DEFAULT_PLINTH_HEIGHT = 0.46;
@@ -137,39 +149,81 @@ export function pushTerrainConformingFoundation(
     if (edgeLength < 0.2) continue;
     const nx = edgeZ / edgeLength;
     const nz = -edgeX / edgeLength;
+    const ux = edgeX / edgeLength;
+    const uz = edgeZ / edgeLength;
+    const midX = (a[0] + b[0]) / 2;
+    const midZ = (a[1] + b[1]) / 2;
+    const ownedOpenings = (options.openingOwnership ?? []).filter((opening) => opening.edgeIndex === edgeIndex
+      && opening.y0Meters < plinthHeight
+      && opening.y1Meters > -embedDepth);
     const samples = densifyTerrainContactEdge(sampler, a[0], a[1], b[0], b[1], tolerance, minimumSegmentLength);
 
     for (let sampleIndex = 0; sampleIndex < samples.length - 1; sampleIndex += 1) {
-      const left = samples[sampleIndex]!;
-      const right = samples[sampleIndex + 1]!;
-      const span = Math.hypot(right.x - left.x, right.z - left.z);
+      const sourceLeft = samples[sampleIndex]!;
+      const sourceRight = samples[sampleIndex + 1]!;
+      const span = Math.hypot(sourceRight.x - sourceLeft.x, sourceRight.z - sourceLeft.z);
       if (span < 1e-5) continue;
 
-      const leftBottom = Math.min(left.grade - pad.base - embedDepth, topY - MINIMUM_BURIED_BAND);
-      const rightBottom = Math.min(right.grade - pad.base - embedDepth, topY - MINIMUM_BURIED_BAND);
-      pushQuad(
-        sink,
-        left.x, leftBottom, left.z,
-        right.x, rightBottom, right.z,
-        right.x, topY, right.z,
-        left.x, topY, left.z,
-        nx, 0, nz,
-        red * 0.88,
-        green * 0.88,
-        blue * 0.88,
-      );
+      const alongAt = (sample: ContactSample) => (sample.x - midX) * ux + (sample.z - midZ) * uz;
+      const u0 = alongAt(sourceLeft);
+      const u1 = alongAt(sourceRight);
+      const lo = Math.min(u0, u1);
+      const hi = Math.max(u0, u1);
+      const cuts: Array<[number, number]> = [];
+      for (const opening of ownedOpenings) {
+        const x0 = Math.max(lo, opening.alongMeters - opening.widthMeters / 2);
+        const x1 = Math.min(hi, opening.alongMeters + opening.widthMeters / 2);
+        if (x1 - x0 > 1e-5) cuts.push([x0, x1]);
+      }
+      cuts.sort((a, b) => a[0] - b[0]);
+      const pieces: Array<{ left: ContactSample; right: ContactSample; span: number }> = [];
+      const interpolate = (along: number): ContactSample => {
+        const t = Math.max(0, Math.min(1, (along - u0) / (u1 - u0 || 1)));
+        const x = sourceLeft.x + (sourceRight.x - sourceLeft.x) * t;
+        const z = sourceLeft.z + (sourceRight.z - sourceLeft.z) * t;
+        return { x, z, grade: interpolatedGrade(sourceLeft, sourceRight, t) };
+      };
+      let cursor = lo;
+      const pushPiece = (pieceU0: number, pieceU1: number): void => {
+        if (pieceU1 - pieceU0 < 0.025) return;
+        const left = interpolate(pieceU0);
+        const right = interpolate(pieceU1);
+        pieces.push({ left, right, span: Math.hypot(right.x - left.x, right.z - left.z) });
+      };
+      for (const [cut0, cut1] of cuts) {
+        pushPiece(cursor, cut0);
+        cursor = Math.max(cursor, cut1);
+      }
+      pushPiece(cursor, hi);
 
-      const meanGrade = (left.grade + right.grade) / 2 - pad.base;
-      const exposed = topY - meanGrade;
-      stats.segments += 1;
-      stats.triangles += 2;
-      stats.perimeterMeters += span;
-      if (exposed > GRADE_BAND_EPSILON) {
-        stats.exposedLengthMeters += span;
-        stats.maxExposedMeters = Math.max(stats.maxExposedMeters, exposed);
-      } else if (exposed < -GRADE_BAND_EPSILON) {
-        stats.buriedLengthMeters += span;
-        stats.maxBuriedMeters = Math.max(stats.maxBuriedMeters, -exposed);
+      for (const piece of pieces) {
+        const { left, right } = piece;
+        const leftBottom = Math.min(left.grade - pad.base - embedDepth, topY - MINIMUM_BURIED_BAND);
+        const rightBottom = Math.min(right.grade - pad.base - embedDepth, topY - MINIMUM_BURIED_BAND);
+        pushQuad(
+          sink,
+          left.x, leftBottom, left.z,
+          right.x, rightBottom, right.z,
+          right.x, topY, right.z,
+          left.x, topY, left.z,
+          nx, 0, nz,
+          red * 0.88,
+          green * 0.88,
+          blue * 0.88,
+        );
+
+        const meanGrade = (left.grade + right.grade) / 2 - pad.base;
+        const exposed = topY - meanGrade;
+        stats.segments += 1;
+        stats.triangles += 2;
+        stats.perimeterMeters += piece.span;
+        if (exposed > GRADE_BAND_EPSILON) {
+          stats.exposedLengthMeters += piece.span;
+          stats.maxExposedMeters = Math.max(stats.maxExposedMeters, exposed);
+        } else if (exposed < -GRADE_BAND_EPSILON) {
+          stats.buriedLengthMeters += piece.span;
+          stats.maxBuriedMeters = Math.max(stats.maxBuriedMeters, -exposed);
+        }
       }
     }
   }

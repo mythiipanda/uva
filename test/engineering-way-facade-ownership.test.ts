@@ -1,0 +1,154 @@
+import { describe, expect, it } from "vitest";
+import worldJson from "../public/data/world.json";
+import type { WorldBuilding, WorldSnapshot } from "../src/types/world";
+import { createFrontageIndex } from "../src/game/world/frontage";
+import { ensureCCW, simplifyRing } from "../src/game/world/geo";
+import { resolveBuildingHeight } from "../src/game/world/massing";
+import { ChunkBuilder } from "../src/game/world/chunks";
+import { pushBuilding } from "../src/game/world/buildings";
+import { createTerrainSampler } from "../src/game/world/terrain-sampler";
+import {
+  facadeOpeningOwnershipRectanglesOverlap,
+  planFacadeOpenings,
+  type FacadeOpeningPlan,
+} from "../src/game/world/architecture-details";
+import {
+  applyEngineeringWayFacadeOwnership,
+  ENGINEERING_WAY_FACADE_OWNERSHIP,
+  engineeringWayEntrancePlacement,
+  type EngineeringWayFacadeOwnershipSpec,
+} from "../src/game/world/engineering-way-facade-ownership";
+
+const world = worldJson as unknown as WorldSnapshot;
+const frontage = createFrontageIndex(world);
+const terrain = createTerrainSampler(world.terrain);
+
+function building(id: string): WorldBuilding {
+  const result = world.buildings.find((candidate) => candidate.id === id);
+  if (!result) throw new Error(`missing ${id}`);
+  return result;
+}
+
+function productionRing(building: WorldBuilding): [number, number][] {
+  const ring = ensureCCW(building.footprint);
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const point of ring) {
+    minX = Math.min(minX, point[0]);
+    maxX = Math.max(maxX, point[0]);
+    minZ = Math.min(minZ, point[1]);
+    maxZ = Math.max(maxZ, point[1]);
+  }
+  const halfWidth = Math.min(maxX - minX, maxZ - minZ) / 2;
+  return simplifyRing(ring, Math.min(0.5, Math.max(0.15, halfWidth * 0.04))) as [number, number][];
+}
+
+function productionOwnershipPlan(spec: EngineeringWayFacadeOwnershipSpec): { building: WorldBuilding; ring: [number, number][]; height: number; plan: FacadeOpeningPlan } {
+  const source = building(spec.buildingId);
+  const ring = productionRing(source);
+  const height = resolveBuildingHeight(source);
+  const architectureBuilding = { ...source, height };
+  const frontEdgeIndex = frontage.chooseEdgeIndex(ring);
+  const entrance = frontEdgeIndex === undefined ? undefined : frontage.chooseEntranceAnchor(ring, frontEdgeIndex);
+  const basePlan = planFacadeOpenings(architectureBuilding, ring, height, {
+    ...(frontEdgeIndex === undefined ? {} : { frontEdgeIndex }),
+    ...(entrance === undefined ? {} : { entranceAlongMeters: entrance.centeredAlongMeters }),
+  });
+  const plan = applyEngineeringWayFacadeOwnership(architectureBuilding, ring, height, basePlan, terrain);
+  if (!plan) throw new Error(`ownership plan did not activate for ${spec.buildingId}`);
+  return { building: architectureBuilding, ring, height, plan };
+}
+
+function overlap(aAlong: number, aWidth: number, aY0: number, aY1: number, bAlong: number, bWidth: number, bY0: number, bY1: number): boolean {
+  return Math.abs(aAlong - bAlong) < (aWidth + bWidth) / 2 - 1e-5
+    && Math.abs((aY0 + aY1) / 2 - (bY0 + bY1) / 2) < ((aY1 - aY0) + (bY1 - bY0)) / 2 - 1e-5;
+}
+
+describe("Engineering Way measured facade opening ownership", () => {
+  it("uses one deterministic overlap-free ownership census for shell holes and detail placement", () => {
+    for (const spec of ENGINEERING_WAY_FACADE_OWNERSHIP) {
+      const first = productionOwnershipPlan(spec).plan;
+      const second = productionOwnershipPlan(spec).plan;
+      expect(second, spec.buildingId).toEqual(first);
+      const ownedKeys = spec.entrances.map((entrance) => `${spec.buildingId}:measured-engineering-way:${entrance.osmNodeId}:entrance`);
+      const found = first.edges.flatMap((edge) => edge.openings.filter((opening) => ownedKeys.includes(opening.key)));
+      expect(found.map((opening) => opening.key).sort(), spec.buildingId).toEqual([...ownedKeys].sort());
+      for (const opening of found) {
+        expect(opening.representation).toBe("deep-geometric");
+        expect(opening.casingKind).toBe("entrance");
+      }
+      const allEntranceOwners = first.edges.flatMap((edge) => edge.openings.filter((opening) => opening.casingKind === "entrance"));
+      expect(allEntranceOwners.map((opening) => opening.key).sort(), `${spec.buildingId} has no inferred parallel entry census`).toEqual([...ownedKeys].sort());
+      for (const edge of first.edges) {
+        expect(facadeOpeningOwnershipRectanglesOverlap(edge.openings), `${spec.buildingId} edge ${edge.edgeIndex}`).toBe(false);
+      }
+    }
+  });
+
+  it("makes every suppressed ordinary cell exact conflict cleanup for a detail-owned rectangle", () => {
+    for (const spec of ENGINEERING_WAY_FACADE_OWNERSHIP) {
+      const { ring, plan } = productionOwnershipPlan(spec);
+      for (const edge of plan.edges) {
+        const owners = edge.openings
+          .filter((opening) => opening.key.includes(":measured-engineering-way:") && opening.representation === "deep-geometric")
+          .map((opening) => ({
+            along: opening.alongMeters,
+            width: opening.ownershipWidthMeters,
+            y0: opening.centerYMeters - opening.ownershipHeightMeters / 2,
+            y1: opening.centerYMeters + opening.ownershipHeightMeters / 2,
+          }));
+        for (const opening of edge.openings) {
+          if (opening.key.includes(":measured-engineering-way:")) continue;
+          const y0 = opening.centerYMeters - opening.heightMeters / 2;
+          const y1 = opening.centerYMeters + opening.heightMeters / 2;
+          const conflicts = owners.filter((owner) => overlap(opening.alongMeters, opening.widthMeters, y0, y1, owner.along, owner.width, owner.y0, owner.y1));
+          if (opening.representation === "omitted") {
+            expect(conflicts.length, `${opening.key} omitted without exactly one measured owner`).toBe(1);
+          } else if (opening.representation === "applied-geometric" || opening.representation === "deep-geometric") {
+            expect(conflicts.length, `${opening.key} still geometrically conflicts with a measured owner`).toBe(0);
+          }
+        }
+      }
+      for (const opening of plan.selectiveDepth?.openings.filter((candidate) => candidate.kind === "entrance") ?? []) {
+        expect(opening.key, `${spec.buildingId} selective entrance must be measured-owned`).toContain(":measured-engineering-way:");
+      }
+    }
+  });
+
+  it("preserves every measured OSM entrance anchor within 0.05m at the owned exterior reveal plane", () => {
+    for (const spec of ENGINEERING_WAY_FACADE_OWNERSHIP) {
+      const { ring } = productionOwnershipPlan(spec);
+      for (const entrance of spec.entrances) {
+        const { edge, along, outward } = engineeringWayEntrancePlacement(spec, entrance, ring);
+        const x = edge.mx + edge.ux * along + edge.nx * outward;
+        const z = edge.mz + edge.uz * along + edge.nz * outward;
+        expect(Math.hypot(x - entrance.x, z - entrance.z), `${entrance.osmNodeId} ${spec.buildingId}`).toBeLessThanOrEqual(0.05);
+      }
+    }
+  });
+
+  it("emits corridor detail into the existing ordinary solid/window chunk sinks inside documented triangle budgets", () => {
+    const expectations = new Map([
+      ["w44528542", { baseline: 294, after: 294, budget: 500 }],
+      ["w44528421", { baseline: 370, after: 506, budget: 700 }],
+      ["w44528393", { baseline: 312, after: 350, budget: 550 }],
+    ] as const);
+    let baselineTotal = 0;
+    let afterTotal = 0;
+    for (const [id, expectation] of expectations) {
+      const chunks = new ChunkBuilder();
+      pushBuilding(chunks, building(id), frontage, terrain);
+      const snapshots = chunks.snapshotSinks();
+      expect(snapshots.map((snapshot) => snapshot.slot).sort(), id).toEqual(["solid", "window"]);
+      const triangles = snapshots.reduce((sum, snapshot) => sum + snapshot.sink.triangleCount, 0);
+      expect(triangles, id).toBe(expectation.after);
+      expect(triangles, `${id} documented budget`).toBeLessThanOrEqual(expectation.budget);
+      baselineTotal += expectation.baseline;
+      afterTotal += triangles;
+    }
+    expect(afterTotal - baselineTotal).toBe(174);
+    expect(afterTotal - baselineTotal).toBeLessThanOrEqual(6000);
+  });
+});
