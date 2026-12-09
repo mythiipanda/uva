@@ -66,11 +66,12 @@ export const ROTUNDA_CLOSE_RANGE_DETAIL_MODEL = {
   drumWindowRevealMeters: 0.11,
   porticoSoffitReliefMeters: 0.18,
   soffitShadowHex: SOFFIT_SHADOW,
-  capitalCueHeightMeters: 0.54,
+  capitalCueHeightMeters: 0.58,
   domeSphericalCapRadiusMeters: 14.7848,
   habsDomeRadiusMeters: 11.7348,
   porticoCapitalOrder: "Corinthian",
-  capitalLeafCueCount: 6,
+  capitalLeafCueCount: 5,
+  capitalLeafTierCount: 2,
   porticoSoffitRecessMeters: 0.12,
   tympanumRecessDepthMeters: 0.22,
   stairRiserShadowHex: STAIR_RISER_SHADOW,
@@ -78,7 +79,7 @@ export const ROTUNDA_CLOSE_RANGE_DETAIL_MODEL = {
   lowerFanlightMuntinCount: 3,
   lowerWingFanlightBaysPerWing: 5,
   stairHandrailPostCountPerSide: 6,
-  inference: "Soffit recession, Corinthian bell/leaf massing cues, recessed pediment tympana, spherical shallow-dome shell, shallow individual stair tread/riser masses, continuous metal side rails, semicircular lower fanlight trim, radiating muntin cues, five-bay lower-wing rhythm compression, and terrace baluster rhythm are restrained low-poly construction-depth cues, not claimed carving-level, joinery-level, or HABS-exact reconstruction.",
+  inference: "Soffit recession, two-tier interleaved Corinthian leaf-crown massing with stepped projecting abacus, recessed pediment tympana, spherical shallow-dome shell, shallow individual stair tread/riser masses, continuous metal side rails, semicircular lower fanlight trim, radiating muntin cues, five-bay lower-wing rhythm compression, and terrace baluster rhythm are restrained low-poly construction-depth cues, not claimed carving-level, joinery-level, or HABS-exact reconstruction.",
 } as const;
 
 const entablatureBaseY = podiumTerraceY + porticoColumnHeight;
@@ -549,15 +550,26 @@ function tangentialPanel(
  * order; these clustered tapered masses correct the prior Ionic-looking paired
  * blocks without pretending to reconstruct individual carved acanthus leaves. */
 function pushPorticoCapitalCue(sink: ReturnType<typeof createSink>, x: number, z: number, topY: number, radius: number): void {
-  pushPrism(sink, x, z, radius * 0.92, radius * 1.08, topY - 0.54, topY - 0.3, 10, COLUMN_WHITE, false, true);
-  for (let i = 0; i < ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.capitalLeafCueCount; i += 1) {
-    const angle = (i / ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.capitalLeafCueCount) * Math.PI * 2;
-    const lx = x + Math.sin(angle) * radius * 0.48;
-    const lz = z + Math.cos(angle) * radius * 0.48;
-    pushPrism(sink, lx, lz, radius * 0.15, radius * 0.24, topY - 0.5, topY - 0.13, 5, COLUMN_WHITE, false, true);
+  // Two interleaved tiers of angular acanthus leaf cues seated on the column's
+  // own smooth capital bell. Each leaf is a diamond-section taper that curls
+  // outward as it rises; the tiers are sized so their tips protrude past the
+  // smooth 1.31r flare of the shared capital instead of being buried inside
+  // it, which is what lets the leaf crown read as a crisp angular silhouette
+  // rather than a smooth echinus at walking distance. The column top slab
+  // already serves as the abacus, so no duplicate slab is layered here.
+  const leafCount = ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.capitalLeafCueCount;
+  for (let i = 0; i < leafCount; i += 1) {
+    const angle = (i / leafCount) * Math.PI * 2;
+    const lx = x + Math.sin(angle) * radius * 0.92;
+    const lz = z + Math.cos(angle) * radius * 0.92;
+    pushPrism(sink, lx, lz, radius * 0.16, radius * 0.42, topY - 0.52, topY - 0.24, 4, COLUMN_WHITE, false, false);
   }
-  pushPrism(sink, x, z, radius * 1.02, radius * 1.24, topY - 0.3, topY - 0.1, 10, COLUMN_WHITE, false, true);
-  pushBox(sink, x, z, radius * 2.34, radius * 2.34, topY - 0.12, topY - 0.02, COLUMN_WHITE);
+  for (let i = 0; i < leafCount; i += 1) {
+    const angle = ((i + 0.5) / leafCount) * Math.PI * 2;
+    const lx = x + Math.sin(angle) * radius * 1.0;
+    const lz = z + Math.cos(angle) * radius * 1.0;
+    pushPrism(sink, lx, lz, radius * 0.15, radius * 0.5, topY - 0.36, topY - 0.06, 4, COLUMN_WHITE, false, false);
+  }
 }
 
 /** Perimeter architrave beams plus an inset ceiling plane. Replacing the

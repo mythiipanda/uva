@@ -80,7 +80,8 @@ describe("Academical Village close-range fidelity model", () => {
     expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.lowerFanlightMuntinCount).toBe(3);
     expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.stairHandrailPostCountPerSide).toBe(6);
     expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.porticoCapitalOrder).toBe("Corinthian");
-    expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.capitalLeafCueCount).toBe(6);
+    expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.capitalLeafCueCount).toBe(5);
+    expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.capitalLeafTierCount).toBe(2);
     expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.porticoSoffitRecessMeters).toBeGreaterThanOrEqual(0.1);
     expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.tympanumRecessDepthMeters).toBeGreaterThanOrEqual(0.2);
 
@@ -115,15 +116,14 @@ describe("Academical Village close-range fidelity model", () => {
     expect(meshCount(rotunda)).toBe(1);
     expect(meshCount(lawn)).toBe(1);
     expect(meshCount(pavilions)).toBe(1);
-    expect(triangleCount(rotunda)).toBe(9710);
+    expect(triangleCount(rotunda)).toBe(9290);
     // The measured HABS colonnade rhythm plus the continuous serpentine wall
     // ribbons (+1,964 triangles recovering the measured plan within 80 mm) keep
     // one merged architectural mesh plus the bounded herringbone floor mesh:
     // 24,102 + 124 is exactly 24,226.
     expect(triangleCount(lawn)).toBe(24102);
     expect(triangleCount(herringbone)).toBe(124);
-    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(24226);
-    expect(triangleCount(pavilions)).toBe(13268);
+    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(24226);    expect(triangleCount(pavilions)).toBe(13268);
     materials.dispose();
   });
 
