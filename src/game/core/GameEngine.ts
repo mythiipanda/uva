@@ -48,6 +48,7 @@ export interface GameEngineOptions {
    * this when they provide their own touch controls. Default true. */
   virtualJoystick?: boolean;
   proofHideLocalAvatar?: boolean;
+  proofHideNpcs?: boolean;
 }
 
 const UVA_BLUE = 0x232d4b;
@@ -541,6 +542,8 @@ export class GameEngine {
         getProofCaptureState: () => {
           proofHideLocalAvatar: boolean;
           localAvatarGroupVisible: boolean | null;
+          proofHideNpcs: boolean;
+          npcGroupVisible: boolean | null;
         };
         getPerfAttribution: () => ReturnType<typeof perfAttribution.snapshot>;
         drainPerfAttributionSamples: () => ReturnType<typeof perfAttribution.drainSamples>;
@@ -578,6 +581,8 @@ export class GameEngine {
       getProofCaptureState: () => ({
         proofHideLocalAvatar: this.engineOptions.proofHideLocalAvatar === true,
         localAvatarGroupVisible: this.avatar?.group.visible ?? null,
+        proofHideNpcs: this.engineOptions.proofHideNpcs === true,
+        npcGroupVisible: this.npcGroup?.visible ?? null,
       }),
       getPerfAttribution: () => perfAttribution.snapshot(),
       drainPerfAttributionSamples: () => perfAttribution.drainSamples(),
@@ -838,6 +843,16 @@ export class GameEngine {
     const gameplay = this.gameplay;
     const group = this.npcGroup;
     if (!gameplay || !group) return;
+    if (this.engineOptions.proofHideNpcs === true) {
+      group.visible = false;
+      for (const object of this.npcObjects.values()) disposeNpcObject(object);
+      for (const object of this.discObjects.values()) disposeNpcObject(object);
+      this.npcObjects.clear();
+      this.discObjects.clear();
+      this.liveIds.clear();
+      return;
+    }
+    group.visible = true;
     const live = this.liveIds;
     live.clear();
     const cameraX = this.camera?.position.x ?? this.npcCtx.playerX;

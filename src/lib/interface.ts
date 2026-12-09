@@ -49,18 +49,24 @@ export type EngineFactory = (
 ) => EngineRuntime;
 
 export const UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM = "uvaProofHideLocalAvatar";
+export const UVA_PROOF_HIDE_NPCS_QUERY_PARAM = "uvaProofHideNpcs";
 
-export function proofEmbedOptionsFromSearch(search: string): { proofHideLocalAvatar?: boolean } {
-  const raw = new URLSearchParams(search).get(UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM);
-  if (raw === null) return {};
+function proofFlag(raw: string | null): boolean | undefined {
+  if (raw === null) return undefined;
   const normalized = raw.trim().toLowerCase();
-  if (normalized === "" || normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on") {
-    return { proofHideLocalAvatar: true };
-  }
-  if (normalized === "0" || normalized === "false" || normalized === "no" || normalized === "off") {
-    return { proofHideLocalAvatar: false };
-  }
-  return {};
+  if (normalized === "" || normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on") return true;
+  if (normalized === "0" || normalized === "false" || normalized === "no" || normalized === "off") return false;
+  return undefined;
+}
+
+export function proofEmbedOptionsFromSearch(search: string): { proofHideLocalAvatar?: boolean; proofHideNpcs?: boolean } {
+  const params = new URLSearchParams(search);
+  const proofHideLocalAvatar = proofFlag(params.get(UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM));
+  const proofHideNpcs = proofFlag(params.get(UVA_PROOF_HIDE_NPCS_QUERY_PARAM));
+  return {
+    ...(proofHideLocalAvatar === undefined ? {} : { proofHideLocalAvatar }),
+    ...(proofHideNpcs === undefined ? {} : { proofHideNpcs }),
+  };
 }
 
 /**
