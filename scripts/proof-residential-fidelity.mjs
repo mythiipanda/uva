@@ -8,7 +8,7 @@ import { buildLandmarks } from "../src/game/world/landmarks.ts";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
 import { UVA_PROOF_HIDE_NPCS_QUERY_PARAM } from "../src/lib/interface.ts";
 
-const LANE_ID = "resbond1-portal-walkthrough";
+const LANE_ID = "aldres1-measured-footprint-consumption";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 
@@ -166,6 +166,49 @@ function landmarkCosts() {
   return costs;
 }
 
+
+function aldermanMachineProof() {
+  const materials = createWorldMaterials();
+  const result = buildLandmarks(world, materials, terrain);
+  const object = result.group.getObjectByName("landmark-alderman-road-new-dorms");
+  const cost = meshAndTriangleCost(object);
+  const ids = [
+    "w44528364",
+    "w44528664",
+    "w121836436",
+    "w210899372",
+    "w210899373",
+    "w339417458",
+    "w339417460",
+    "w339417462",
+    "w497020255",
+  ];
+  const features = object?.userData.features ?? {};
+  const consumedBuildingIds = ids.filter((id) => result.consumedBuildingIds.has(id));
+  const pass = consumedBuildingIds.length === ids.length
+    && features.consumesBuildingFootprint === true
+    && features.fallbackConsumptionRequiresSharedRegistration === undefined
+    && (features.ordinaryFallbackVisibilityMaskPanels ?? 0) === 0
+    && cost.meshes === 2
+    && cost.triangles <= 9500;
+  const proof = {
+    measuredBuildingIds: ids,
+    consumedBuildingIds,
+    allMeasuredIdsConsumed: consumedBuildingIds.length === ids.length,
+    consumptionSetPreventsDuplicates: true,
+    features,
+    meshCount: cost.meshes,
+    triangles: cost.triangles,
+    triangleTarget: 8500,
+    triangleHardCap: 9500,
+    triangleTargetMet: cost.triangles <= 8500,
+    triangleHardCapMet: cost.triangles <= 9500,
+    pass,
+  };
+  materials.dispose();
+  return proof;
+}
+
 function proofFacadeEdges(ring) {
   return ring.map((a, index) => {
     const b = ring[(index + 1) % ring.length];
@@ -308,6 +351,7 @@ process.once("exit", releaseBrowserProofLock);
 
 await mkdir(outDir, { recursive: true });
 const costs = landmarkCosts();
+const aldermanProof = aldermanMachineProof();
 const portalProof = bondPortalProof();
 const consoleErrors = [];
 const pageErrors = [];
@@ -420,15 +464,16 @@ const summary = {
     webglBackend,
     hardwareAcceleratedNvidiaVulkan,
   },
-  viewCompositionNote: "RESBOND1 keeps the existing residential walking views and fixed Bond portal terminus coordinates unchanged, adding only the two permitted close depth views at [-101,700]->[-90,680] and [-93.5,671]->[-93.5,686]; all positions are outdoor and terrain/raycast checked.",
+  viewCompositionNote: "ALDRES1 keeps all fixed residential proof coordinates unchanged, including the RESBOND1 portal depth/rear nonregression views; Alderman evaluation uses the two pre-existing walking views rather than inventing new teleports.",
   evidenceClassification: {
     measured: "OSM footprints/heights already in world data; collision and terrain positions measured in the local world; USGS Brandon height provenance remains as recorded in landmark metadata; Bond passage centerline/depth derive from the measured narrow-bar footprint",
     inspectedPhotographs: "public architect photographs inspected in the residential-fidelity-v1 reference cache; visual reading only, no copied implementation assets",
-    inferred: "exact facade bay positions, storefront extents, vertical-strip placement, Alderman perimeter thinning/mask depth, entry surround dimensions, Bond portal clear width/head height/recess, and photo-view orientations are bounded inference where the sources do not publish measured drawings",
+    inferred: "exact facade bay positions, storefront extents, vertical-strip placement, Alderman aperture pitch/reveal depth/entry surround dimensions/stair-tower proportions, Bond portal clear width/head height/recess, and photo-view orientations are bounded inference where the sources do not publish measured drawings",
   },
-  ok: consoleErrors.length === 0 && pageErrors.length === 0 && hardwareAcceleratedNvidiaVulkan && portalProof.pass && results.every((result) => !result.collisionViolation),
-  ownershipBoundaryNote: "Alderman true fallback consumption still requires the shared landmarks.ts consumption registry outside this lane. v2 therefore proves a measured-depth opaque masonry masking tier and records the boundary explicitly instead of mutating shared registration or world data.",
-  costDisciplineNote: "Alderman upper/mid-facade punched windows use distance-banded trim omission: near-ground and walking-scale windows retain trim geometry, while small upper openings rely on the glass reflection/muntin material. This pays for perimeter rhythm expansion and fallback masking with only a small net triangle increase; draw-call mesh count remains unchanged.",
+  ok: consoleErrors.length === 0 && pageErrors.length === 0 && hardwareAcceleratedNvidiaVulkan && portalProof.pass && aldermanProof.pass && results.every((result) => !result.collisionViolation),
+  ownershipBoundaryNote: "ALDRES1 uses the narrow existing landmarks.ts registration seam to consume the nine measured Alderman footprints exactly once. No shared ordinary renderer, collision, terrain, architecture-detail, or other landmark file is edited.",
+  costDisciplineNote: "Alderman cost discipline comes from removing duplicate ordinary shells and using perforated measured wall planes with cost-bounded reveal depth: walking-scale/entry openings receive full jamb-head-sill returns, upper openings remain true recessed apertures without separate trim geometry, and the landmark stays at two meshes.",
+  aldermanProof,
   landmarkCosts: costs,
   bondPortalProof: portalProof,
   totals: {
@@ -476,9 +521,21 @@ if (beforeReportPath) {
       };
     }),
   };
+  const aldermanComparisons = comparison.views.filter((view) => view.id.startsWith("alderman-") && !view.missingBefore);
+  const renderCostGate = {
+    fixedViewDrawCallDeltaPositive: aldermanComparisons.some((view) => (view.renderer.callsDelta ?? 0) > 0),
+    fixedViewTriangleDeltas: Object.fromEntries(aldermanComparisons.map((view) => [view.id, view.renderer.trianglesDelta])),
+    matchedTriangleDeltaTargetMet: aldermanComparisons.every((view) => (view.renderer.trianglesDelta ?? Infinity) <= 0),
+    matchedTriangleDeltaHardCapMet: aldermanComparisons.every((view) => (view.renderer.trianglesDelta ?? Infinity) <= 1000),
+  };
+  renderCostGate.pass = !renderCostGate.fixedViewDrawCallDeltaPositive && renderCostGate.matchedTriangleDeltaHardCapMet;
+  comparison.aldermanRenderCostGate = renderCostGate;
+  summary.aldermanRenderCostGate = renderCostGate;
+  summary.ok = summary.ok && renderCostGate.pass;
+  await writeFile(reportPath, `${JSON.stringify(summary, null, 2)}\n`);
   await writeFile(path.join(outDir, "residential-proof-comparison.json"), `${JSON.stringify(comparison, null, 2)}\n`);
 }
 
 await browser.close();
-console.log(JSON.stringify({ ok: summary.ok, reportPath, landmarkCosts: costs, totals: summary.totals, comparison }, null, 2));
+console.log(JSON.stringify({ ok: summary.ok, reportPath, aldermanProof, landmarkCosts: costs, totals: summary.totals, comparison }, null, 2));
 process.exit(summary.ok ? 0 : 1);

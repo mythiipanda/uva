@@ -76,16 +76,16 @@ describe("all-Grounds non-central landmark cohort", () => {
     materials.dispose();
   });
 
-  it("consumes only the two replaced athletic footprints and keeps science/dorm massing as collision-safe fallback", () => {
+  it("consumes replaced athletic and Alderman footprints while keeping unrelated science massing as collision-safe fallback", () => {
     const materials = createWorldMaterials();
     const result = buildLandmarks(world, materials);
 
     expect(result.consumedBuildingIds.has("w44528309")).toBe(true);
     expect(result.consumedBuildingIds.has("w44528462")).toBe(true);
     for (const id of [
-      "r330904",
-      "w44528325",
-      "w44528451",
+      "w44528364",
+      "w44528664",
+      "w121836436",
       "w210899372",
       "w210899373",
       "w339417458",
@@ -93,6 +93,9 @@ describe("all-Grounds non-central landmark cohort", () => {
       "w339417462",
       "w497020255",
     ]) {
+      expect(result.consumedBuildingIds.has(id), `${id} should be consumed by measured Alderman fabric`).toBe(true);
+    }
+    for (const id of ["r330904", "w44528325", "w44528451"]) {
       expect(result.consumedBuildingIds.has(id), `${id} should remain in ordinary massing`).toBe(false);
     }
 
@@ -103,7 +106,7 @@ describe("all-Grounds non-central landmark cohort", () => {
     expect(thornton.userData.features.consumesBuildingFootprint).toBe(false);
     expect(olsson.userData.features.consumesBuildingFootprint).toBe(false);
     expect(wilsdorf.userData.features.consumesBuildingFootprint).toBe(false);
-    expect(alderman.userData.features.consumesBuildingFootprint).toBe(false);
+    expect(alderman.userData.features.consumesBuildingFootprint).toBe(true);
     materials.dispose();
   });
 
