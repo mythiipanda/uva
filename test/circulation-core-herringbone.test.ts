@@ -6,12 +6,20 @@ import { buildLandmarks } from "../src/game/world/landmarks";
 import { pathSurfaceJointSpec } from "../src/game/world/hardscape";
 import {
   colonnadeHerringboneTexture,
+  colonnadeStripSimplifiedPanelTimes,
   herringbonePaverPixel,
   LAWN_COLONNADE_HERRINGBONE_MODEL,
 } from "../src/game/world/landmarks/lawn";
+import { axisCoords } from "../src/game/world/lawn";
+import {
+  buildLawnSection,
+  colonnadeStripEdgesAt,
+} from "../src/game/world/lawn-section";
+import { createTerrainSampler } from "../src/game/world/terrain-sampler";
 import type { WorldSnapshot } from "../src/types/world";
 
 const world = worldJson as unknown as WorldSnapshot;
+const terrain = createTerrainSampler(world.terrain);
 
 function triangleCount(object: THREE.Object3D): number {
   let triangles = 0;
@@ -61,7 +69,7 @@ describe("circulation-core bounded colonnade herringbone", () => {
 
   it("reuses the coarse replacement floor ribbon rather than adding coplanar joint geometry", () => {
     const materials = createWorldMaterials();
-    const result = buildLandmarks(world, materials);
+    const result = buildLandmarks(world, materials, terrain);
     const lawn = result.group.getObjectByName("landmark-the-lawn");
     expect(lawn).toBeTruthy();
     let mesh: THREE.Mesh | undefined;
@@ -81,12 +89,86 @@ describe("circulation-core bounded colonnade herringbone", () => {
     const uvs = mesh.geometry.getAttribute("uv");
     expect(positions.count).toBeGreaterThan(0);
     expect(uvs.count).toBe(positions.count);
-    expect(triangleCount(mesh)).toBeLessThanOrEqual(140);
-    // The former flat floor ribbon already cost the same coarse triangles in
-    // the merged Lawn mesh; the pattern is carried by one texture/material
-    // instead of hundreds of raised joint strips.
+    expect(triangleCount(mesh)).toBe(1375);
+    // The dense mesh replaces the former sparse flat floor ribbon and is
+    // clipped to the same heightfield triangulation used by collision. The
+    // herringbone pattern is still carried by one shared texture/material
+    // instead of raised joint strips or a duplicate surface.
     expect(triangleCount(lawn!) + triangleCount(mesh)).toBeLessThanOrEqual(24500);
     expect(triangleCount(lawn!) + triangleCount(mesh)).toBeGreaterThanOrEqual(18000);
+    materials.dispose();
+  });
+
+
+  it("conforms every rendered brick top triangle to the same terrain+105 mm support datum", () => {
+    const materials = createWorldMaterials();
+    const result = buildLandmarks(world, materials, terrain);
+    const mesh = result.group.getObjectByName("lawn-colonnade-herringbone-floors") as THREE.Mesh;
+    expect(mesh).toBeTruthy();
+    const position = mesh.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const index = mesh.geometry.index!;
+    let maximumError = 0;
+    let samples = 0;
+    for (let triangle = 0; triangle < index.count; triangle += 3) {
+      const ids = [index.getX(triangle), index.getX(triangle + 1), index.getX(triangle + 2)];
+      // Centroid and two off-center barycentric probes catch interpolation
+      // error across the clipped heightfield triangle, not only vertex error.
+      for (const [u, v] of [[1 / 3, 1 / 3], [0.58, 0.21], [0.19, 0.57]] as const) {
+        const w = 1 - u - v;
+        const x = w * position.getX(ids[0]!) + u * position.getX(ids[1]!) + v * position.getX(ids[2]!);
+        const z = w * position.getZ(ids[0]!) + u * position.getZ(ids[1]!) + v * position.getZ(ids[2]!);
+        const y = w * position.getY(ids[0]!) + u * position.getY(ids[1]!) + v * position.getY(ids[2]!);
+        maximumError = Math.max(maximumError, Math.abs(y - (terrain.sampleHeight(x, z) + 0.105)));
+        samples += 1;
+      }
+    }
+    expect(samples).toBeGreaterThan(3000);
+    expect(maximumError).toBeLessThanOrEqual(0.02);
+    materials.dispose();
+  });
+
+  it("keeps simplified strip panels within 50 mm of every measured edge station", () => {
+    const section = buildLawnSection(world, terrain)!;
+    for (const side of [-1, 1] as const) {
+      const model = section.colonnadeStrips[side]!;
+      const times = colonnadeStripSimplifiedPanelTimes(model);
+      let maximumFrontError = 0;
+      let maximumRearError = 0;
+      for (const station of model.stations) {
+        const segment = times.findIndex((time, index) => index < times.length - 1 && station.t >= time && station.t <= times[index + 1]!);
+        expect(segment).toBeGreaterThanOrEqual(0);
+        const t0 = times[segment]!;
+        const t1 = times[segment + 1]!;
+        const a = colonnadeStripEdgesAt(model, t0)!;
+        const b = colonnadeStripEdgesAt(model, t1)!;
+        const exact = colonnadeStripEdgesAt(model, station.t)!;
+        const fraction = (station.t - t0) / Math.max(1e-9, t1 - t0);
+        maximumFrontError = Math.max(maximumFrontError, Math.abs((a.frontL + (b.frontL - a.frontL) * fraction) - exact.frontL));
+        maximumRearError = Math.max(maximumRearError, Math.abs((a.rearL + (b.rearL - a.rearL) * fraction) - exact.rearL));
+      }
+      expect(maximumFrontError).toBeLessThanOrEqual(0.05);
+      expect(maximumRearError).toBeLessThanOrEqual(0.05);
+    }
+  });
+
+  it("subtracts brick only inside measured terrace stair rectangles", () => {
+    const materials = createWorldMaterials();
+    const result = buildLandmarks(world, materials, terrain);
+    const mesh = result.group.getObjectByName("lawn-colonnade-herringbone-floors") as THREE.Mesh;
+    const section = buildLawnSection(world, terrain)!;
+    const position = mesh.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const rectangles = section.terraceEdges.flatMap((edge) => edge.gaps.map((gap) => ({
+      minT: edge.t - 1.86,
+      maxT: edge.t + 1.64,
+      minL: gap.centerL - Math.max(0.1, gap.halfWidth - 0.1),
+      maxL: gap.centerL + Math.max(0.1, gap.halfWidth - 0.1),
+    })));
+    let interiorVertices = 0;
+    for (let vertex = 0; vertex < position.count; vertex += 1) {
+      const coord = axisCoords(section.axis, position.getX(vertex), position.getZ(vertex));
+      if (rectangles.some((rectangle) => coord.t > rectangle.minT + 0.01 && coord.t < rectangle.maxT - 0.01 && coord.l > rectangle.minL + 0.01 && coord.l < rectangle.maxL - 0.01)) interiorVertices += 1;
+    }
+    expect(interiorVertices).toBe(0);
     materials.dispose();
   });
 });

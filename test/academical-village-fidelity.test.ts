@@ -8,9 +8,11 @@ import { buildLandmarks } from "../src/game/world/landmarks";
 import { LAWN_COLONNADE_RHYTHM_MODEL } from "../src/game/world/landmarks/lawn";
 import { PAVILION_CLOSE_RANGE_DETAIL_MODEL, PAVILION_FRONT_CONFIGS } from "../src/game/world/landmarks/pavilion";
 import { ROTUNDA_CLOSE_RANGE_DETAIL_MODEL, ROTUNDA_SOUTH_PORTICO_MODEL } from "../src/game/world/landmarks/rotunda";
+import { createTerrainSampler } from "../src/game/world/terrain-sampler";
 import type { WorldSnapshot } from "../src/types/world";
 
 const world = worldJson as unknown as WorldSnapshot;
+const terrain = createTerrainSampler(world.terrain);
 
 function triangleCount(object: THREE.Object3D): number {
   let triangles = 0;
@@ -118,7 +120,7 @@ describe("Academical Village close-range fidelity model", () => {
 
   it("keeps the reworked landmarks merged inside exact documented triangle budgets", () => {
     const materials = createWorldMaterials();
-    const result = buildLandmarks(world, materials);
+    const result = buildLandmarks(world, materials, terrain);
     const rotunda = result.group.getObjectByName("landmark-rotunda")!;
     const lawn = result.group.getObjectByName("landmark-the-lawn")!;
     const pavilions = result.group.getObjectByName("landmark-pavilions")!;
@@ -128,13 +130,14 @@ describe("Academical Village close-range fidelity model", () => {
     expect(meshCount(lawn)).toBe(1);
     expect(meshCount(pavilions)).toBe(1);
     expect(triangleCount(rotunda)).toBe(9930);
-    // The measured HABS colonnade rhythm plus the continuous serpentine wall
-    // ribbons (+1,964 triangles recovering the measured plan within 80 mm) keep
-    // one merged architectural mesh plus the bounded herringbone floor mesh:
-    // 24,102 + 124 is exactly 24,226.
-    expect(triangleCount(lawn)).toBe(24102);
-    expect(triangleCount(herringbone)).toBe(124);
-    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(24226);    expect(triangleCount(pavilions)).toBe(13268);
+    // The measured covered-strip floor is a dense heightfield-conformal
+    // replacement for the former sparse ribbon. Reducing generic column sides
+    // funds that ownership correction while keeping the combined Lawn cost
+    // within 101 triangles of the prior 24,226-triangle baseline.
+    expect(triangleCount(lawn)).toBe(22952);
+    expect(triangleCount(herringbone)).toBe(1375);
+    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(24327);
+    expect(triangleCount(pavilions)).toBe(13268);
     materials.dispose();
   });
 

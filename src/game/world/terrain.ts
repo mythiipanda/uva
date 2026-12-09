@@ -49,7 +49,7 @@ import {
   usesConstructedRoadSurface,
 } from "./hardscape";
 import { axisCoords, axisPoint, lawnAxis, type LawnAxis } from "./lawn";
-import { buildLawnSection, sampleLongitudinalCenterline } from "./lawn-section";
+import { buildLawnSection, colonnadeStripPositionAt, sampleLongitudinalCenterline } from "./lawn-section";
 import { composeTurfDetailTint, createGroundDetailLookup, type GroundDetailLookup, type TurfDetailSample } from "./ground-detail";
 import { pushClosedPerimeterBandTo, pushDashedRibbonTo, pushFlatRibbonSideBandsTo, pushFlatRibbonTo, pushWallStripTo } from "./ribbons";
 import { collectMeasuredStairRuns, isNewCabellAuthoredStairId, pushMeasuredStairRun } from "./steps";
@@ -1740,7 +1740,8 @@ function emitLawnColonnades(
     const path = sampleLongitudinalCenterline(line, axis, 12, 198, 6);
     if (path.length < 2) continue;
 
-    pushFlatRibbonTo(path, 3.0, SURFACE_Y.path + 0.004, PATH, sinkFor);
+    // LAWN3 owns the walking floor in the measured herringbone strip mesh;
+    // the legacy flat ribbon is deliberately not duplicated underneath it.
     pushWallStripTo(path, 2.7, 0.5, TRIM_WHITE, 2.85, sinkFor);
     pushFlatRibbonTo(path, 3.0, 3.36, ROOF_SLATE, sinkFor);
     const back: Vec2[] = path.map((p) => {
@@ -1901,6 +1902,16 @@ function createNaturalCoverLookup(areas: readonly WorldArea[]): (x: number, z: n
   };
 }
 
+function createColonnadeSubgradeLookup(world: WorldSnapshot): ((x: number, z: number) => boolean) | undefined {
+  const section = buildLawnSection(world);
+  if (!section || (!section.colonnadeStrips[-1] && !section.colonnadeStrips[1])) return undefined;
+  // The inner heightfield lattice is 2 m and its color kernel is two lattice
+  // cells. Own a one-cell outward apron as subgrade too; the designed Lawn cap
+  // hides that apron on the grass side, while uncovered seams cannot inherit a
+  // green triangle corner from the adjacent lattice cell.
+  return (x, z) => colonnadeStripPositionAt(section, x, z, 2.05) !== null;
+}
+
 interface NaturalCoverColorWriterOptions {
   cols: number;
   rows: number;
@@ -1909,6 +1920,7 @@ interface NaturalCoverColorWriterOptions {
   originZ: number;
   radiusCells: 1 | 2;
   coverFor: (gx: number, gz: number, x: number, z: number) => NaturalCover;
+  subgradeAt?: ((x: number, z: number) => boolean) | undefined;
   grassDetailFor?: ((x: number, z: number) => TurfDetailSample) | undefined;
   baseRGB: readonly [number, number, number];
   grassRGB: readonly [number, number, number];
@@ -1916,6 +1928,7 @@ interface NaturalCoverColorWriterOptions {
 }
 
 function createNaturalCoverColorWriter(options: NaturalCoverColorWriterOptions): (gx: number, gz: number, x: number, z: number, offset: number, colors: number[]) => void {
+  const subgradeRGB = colorRGB(BRICK_DARK);
   const radius = Math.max(1, Math.round(options.radiusCells));
   const kernel = radius === 1
     ? [
@@ -1949,6 +1962,18 @@ function createNaturalCoverColorWriter(options: NaturalCoverColorWriterOptions):
         [-2, -2, 0.02],
       ] as const;
   return (gx, gz, x, z, offset, colors) => {
+    if (options.subgradeAt?.(x, z)) {
+      // Covered colonnade ground is mineral subgrade, never a competing grass
+      // cover. This ownership override is intentionally vertex-exact because
+      // the nearby Lawn uses a two-cell color kernel; without it the kernel
+      // bleeds turf green under the roof even when the center sample is outside
+      // the measured grass polygon.
+      const tint = naturalGroundTint(x, z);
+      colors[offset] = subgradeRGB[0] * tint[0];
+      colors[offset + 1] = subgradeRGB[1] * tint[1];
+      colors[offset + 2] = subgradeRGB[2] * tint[2];
+      return;
+    }
     const centerCover = options.coverFor(gx, gz, x, z);
     const ringNoise = valueNoise2(x * 0.021 + 11.8, z * 0.021 - 5.6);
     const ringScale = 0.84 + ringNoise * 0.44;
@@ -2645,6 +2670,7 @@ export function createHeightfieldBuildContext(
   const grassRGB = colorRGB(GRASS);
   const woodRGB = colorRGB(WOOD_AREA);
   const coverAt = createNaturalCoverLookup(world.areas);
+  const colonnadeSubgradeAt = createColonnadeSubgradeLookup(world);
   const coverCache = new Int8Array(grid.cols * grid.rows).fill(-1);
   const stride = grid.cols;
   const coverFor = (gx: number, gz: number, x: number, z: number): NaturalCover => {
@@ -2663,6 +2689,7 @@ export function createHeightfieldBuildContext(
     originZ: grid.originZ,
     radiusCells: 1,
     coverFor,
+    subgradeAt: colonnadeSubgradeAt,
     grassDetailFor: groundDetail?.sampleTurf,
     baseRGB,
     grassRGB,
@@ -2697,6 +2724,7 @@ export function createHeightfieldBuildContext(
       originZ: blendedInner.originZ,
       radiusCells: 2,
       coverFor: innerCoverFor,
+      subgradeAt: colonnadeSubgradeAt,
       grassDetailFor: groundDetail?.sampleTurf,
       baseRGB,
       grassRGB,
@@ -2876,6 +2904,7 @@ function buildHeightfieldTerrain(
   const grassRGB = colorRGB(GRASS);
   const woodRGB = colorRGB(WOOD_AREA);
   const coverAt = createNaturalCoverLookup(world.areas);
+  const colonnadeSubgradeAt = createColonnadeSubgradeLookup(world);
   const coverCache = new Int8Array(grid.cols * grid.rows).fill(-1);
   const stride = grid.cols;
   const tiles: LazyHeightfieldTile[] = [];
@@ -2897,6 +2926,7 @@ function buildHeightfieldTerrain(
     originZ: grid.originZ,
     radiusCells: 1,
     coverFor,
+    subgradeAt: colonnadeSubgradeAt,
     grassDetailFor: groundDetail?.sampleTurf,
     baseRGB,
     grassRGB,
@@ -3000,6 +3030,7 @@ function buildHeightfieldTerrain(
       originZ: blendedInner.originZ,
       radiusCells: 2,
       coverFor: innerCoverFor,
+      subgradeAt: colonnadeSubgradeAt,
       grassDetailFor: groundDetail?.sampleTurf,
       baseRGB,
       grassRGB,

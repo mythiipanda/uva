@@ -15,7 +15,7 @@ import { buildGeometry, colorRGB, createSink, pushQuad, type GeometrySink } from
 import type { TerrainSampler } from "../terrain-sampler";
 import { pushFlatRibbon, pushWallStrip } from "../ribbons";
 import { axisCoords, axisPoint, lawnAxis, type LawnAxis } from "../lawn";
-import { buildLawnSection, colonnadeColumnPositions, LAWN_COLONNADE_COLUMN_SPACING_METERS, sampleLongitudinalCenterline, terraceSegmentElevations, type ColonnadeColumnPosition, type LawnSection } from "../lawn-section";
+import { buildLawnSection, colonnadeColumnPositions, colonnadeStripEdgesAt, colonnadeTerraceStairRectangles, LAWN_COLONNADE_COLUMN_SPACING_METERS, sampleLongitudinalCenterline, terraceSegmentElevations, type ColonnadeColumnPosition, type ColonnadeStripSideModel, type LawnSection } from "../lawn-section";
 import {
   pushOrientedBox,
   pushOrientedVerticalPanel,
@@ -23,6 +23,7 @@ import {
 } from "./classical";
 import { appendGeometrySink, pushAcademicalRailLattice, pushSingleSidedVerticalPanel, verticalPanelNormalSign } from "./academical-order";
 import { emitSerpentineWalls } from "./serpentine-walls";
+import { collectMeasuredStairRuns, type MeasuredStairRun } from "../steps";
 
 export { wallIsCentralSerpentine } from "./serpentine-walls";
 
@@ -139,13 +140,6 @@ export function colonnadeHerringboneTexture(): THREE.DataTexture {
   return texture;
 }
 
-interface RibbonUvVertex {
-  x: number;
-  z: number;
-  u: number;
-  chainage: number;
-}
-
 function pushUpTriangleIndices(indices: number[], positions: readonly number[], a: number, b: number, c: number): void {
   const ax = positions[a * 3]!;
   const az = positions[a * 3 + 2]!;
@@ -158,48 +152,357 @@ function pushUpTriangleIndices(indices: number[], positions: readonly number[], 
   else indices.push(a, c, b);
 }
 
-/** Replacement floor ribbon with real metric UVs. It replaces rather than
- * overlays the former flat brick ribbon, preserving the same coarse triangle
- * count while the bounded texture carries close-range unit detail. */
-function buildColonnadePavingGeometry(path: readonly Vec2[], width: number, terrain: TerrainSampler | undefined): THREE.BufferGeometry {
-  const vertices: RibbonUvVertex[] = [];
-  let chainage = 0;
-  for (let i = 0; i < path.length; i += 1) {
-    if (i > 0) chainage += Math.hypot(path[i]![0] - path[i - 1]![0], path[i]![1] - path[i - 1]![1]);
-    const before = path[Math.max(0, i - 1)]!;
-    const after = path[Math.min(path.length - 1, i + 1)]!;
-    const length = Math.max(1e-7, Math.hypot(after[0] - before[0], after[1] - before[1]));
-    const ux = (after[0] - before[0]) / length;
-    const uz = (after[1] - before[1]) / length;
-    const nx = uz;
-    const nz = -ux;
-    const half = width / 2;
-    vertices.push(
-      { x: path[i]![0] + nx * half, z: path[i]![1] + nz * half, u: 0, chainage },
-      { x: path[i]![0] - nx * half, z: path[i]![1] - nz * half, u: 1, chainage },
-    );
+export function colonnadeStripSimplifiedPanelTimes(model: ColonnadeStripSideModel): number[] {
+  const stations = model.stations;
+  if (stations.length < 2) return [model.minT, model.maxT];
+  const times = [stations[0]!.t];
+  let start = 0;
+  while (start < stations.length - 1) {
+    let end = start + 1;
+    for (let candidate = start + 2; candidate < stations.length; candidate += 1) {
+      if (stations[candidate]!.t - stations[start]!.t > 24) break;
+      const a = stations[start]!;
+      const b = stations[candidate]!;
+      let linear = true;
+      for (let middle = start + 1; middle < candidate; middle += 1) {
+        const m = stations[middle]!;
+        const f = (m.t - a.t) / Math.max(1e-6, b.t - a.t);
+        const front = a.frontL + (b.frontL - a.frontL) * f;
+        const rear = a.rearL + (b.rearL - a.rearL) * f;
+        // Five millimetres is deliberately tighter than the 50 mm measured-edge
+        // gate; simplification is a cost optimization, not an edge redesign.
+        if (Math.abs(m.frontL - front) > 0.005 || Math.abs(m.rearL - rear) > 0.005) {
+          linear = false;
+          break;
+        }
+      }
+      if (!linear) break;
+      end = candidate;
+    }
+    times.push(stations[end]!.t);
+    start = end;
   }
+  if (times[times.length - 1] !== model.maxT) times.push(model.maxT);
+  return times;
+}
 
+interface AxisPlanPoint {
+  t: number;
+  l: number;
+}
+
+function signedPlanArea(points: readonly AxisPlanPoint[]): number {
+  let area = 0;
+  for (let i = 0; i < points.length; i += 1) {
+    const a = points[i]!;
+    const b = points[(i + 1) % points.length]!;
+    area += a.t * b.l - b.t * a.l;
+  }
+  return area / 2;
+}
+
+function clipPlanPolygonConvex(subject: readonly AxisPlanPoint[], clip: readonly AxisPlanPoint[]): AxisPlanPoint[] {
+  if (subject.length < 3 || clip.length < 3) return [];
+  let output = [...subject];
+  const orientation = signedPlanArea(clip) >= 0 ? 1 : -1;
+  for (let edgeIndex = 0; edgeIndex < clip.length; edgeIndex += 1) {
+    const a = clip[edgeIndex]!;
+    const b = clip[(edgeIndex + 1) % clip.length]!;
+    const input = output;
+    output = [];
+    if (input.length === 0) break;
+    const cross = (point: AxisPlanPoint): number => (b.t - a.t) * (point.l - a.l) - (b.l - a.l) * (point.t - a.t);
+    const inside = (point: AxisPlanPoint): boolean => cross(point) * orientation >= -1e-9;
+    const intersection = (start: AxisPlanPoint, end: AxisPlanPoint): AxisPlanPoint => {
+      const startCross = cross(start);
+      const endCross = cross(end);
+      const denominator = startCross - endCross;
+      const fraction = Math.abs(denominator) < 1e-12 ? 0 : startCross / denominator;
+      return {
+        t: start.t + (end.t - start.t) * fraction,
+        l: start.l + (end.l - start.l) * fraction,
+      };
+    };
+    let previous = input[input.length - 1]!;
+    let previousInside = inside(previous);
+    for (const current of input) {
+      const currentInside = inside(current);
+      if (currentInside) {
+        if (!previousInside) output.push(intersection(previous, current));
+        output.push(current);
+      } else if (previousInside) {
+        output.push(intersection(previous, current));
+      }
+      previous = current;
+      previousInside = currentInside;
+    }
+  }
+  return output;
+}
+
+function clipPlanHalfplane(subject: readonly AxisPlanPoint[], a: AxisPlanPoint, b: AxisPlanPoint, keepSign: number): AxisPlanPoint[] {
+  const output: AxisPlanPoint[] = [];
+  if (subject.length === 0) return output;
+  const cross = (point: AxisPlanPoint): number => (b.t - a.t) * (point.l - a.l) - (b.l - a.l) * (point.t - a.t);
+  const inside = (point: AxisPlanPoint): boolean => cross(point) * keepSign >= -1e-9;
+  const intersection = (start: AxisPlanPoint, end: AxisPlanPoint): AxisPlanPoint => {
+    const startCross = cross(start);
+    const endCross = cross(end);
+    const denominator = startCross - endCross;
+    const fraction = Math.abs(denominator) < 1e-12 ? 0 : startCross / denominator;
+    return {
+      t: start.t + (end.t - start.t) * fraction,
+      l: start.l + (end.l - start.l) * fraction,
+    };
+  };
+  let previous = subject[subject.length - 1]!;
+  let previousInside = inside(previous);
+  for (const current of subject) {
+    const currentInside = inside(current);
+    if (currentInside) {
+      if (!previousInside) output.push(intersection(previous, current));
+      output.push(current);
+    } else if (previousInside) {
+      output.push(intersection(previous, current));
+    }
+    previous = current;
+    previousInside = currentInside;
+  }
+  return output;
+}
+
+/** Exact planar difference of a convex subject piece and one convex stair
+ * ownership polygon. The complement is partitioned edge-by-edge as disjoint
+ * outside-halfplane regions, avoiding duplicate coplanar brick fragments. */
+function subtractConvexPlanObstacle(subject: readonly AxisPlanPoint[], obstacle: readonly AxisPlanPoint[]): AxisPlanPoint[][] {
+  if (subject.length < 3 || obstacle.length < 3) return [[...subject]];
+  const orientation = signedPlanArea(obstacle) >= 0 ? 1 : -1;
+  const pieces: AxisPlanPoint[][] = [];
+  for (let edgeIndex = 0; edgeIndex < obstacle.length; edgeIndex += 1) {
+    const a = obstacle[edgeIndex]!;
+    const b = obstacle[(edgeIndex + 1) % obstacle.length]!;
+    let region = clipPlanHalfplane(subject, a, b, -orientation);
+    for (let prior = 0; prior < edgeIndex && region.length >= 3; prior += 1) {
+      const pa = obstacle[prior]!;
+      const pb = obstacle[(prior + 1) % obstacle.length]!;
+      region = clipPlanHalfplane(region, pa, pb, orientation);
+    }
+    if (region.length >= 3 && Math.abs(signedPlanArea(region)) > 1e-5) pieces.push(region);
+  }
+  return pieces;
+}
+
+function planBounds(points: readonly AxisPlanPoint[]): { minT: number; maxT: number; minL: number; maxL: number } {
+  return {
+    minT: Math.min(...points.map((point) => point.t)),
+    maxT: Math.max(...points.map((point) => point.t)),
+    minL: Math.min(...points.map((point) => point.l)),
+    maxL: Math.max(...points.map((point) => point.l)),
+  };
+}
+
+function planBoundsOverlap(a: { minT: number; maxT: number; minL: number; maxL: number }, b: { minT: number; maxT: number; minL: number; maxL: number }): boolean {
+  return a.maxT >= b.minT && a.minT <= b.maxT && a.maxL >= b.minL && a.minL <= b.maxL;
+}
+
+interface StairPlanObstacle {
+  ring: AxisPlanPoint[];
+  bounds: ReturnType<typeof planBounds>;
+}
+
+function stairPlanObstacles(
+  world: WorldSnapshot,
+  section: LawnSection,
+  model: ColonnadeStripSideModel,
+  terrain: TerrainSampler | undefined,
+): StairPlanObstacle[] {
+  const stripBounds = planBounds([
+    { t: model.minT, l: Math.min(...model.stations.map((station) => Math.min(station.frontL, station.rearL))) },
+    { t: model.maxT, l: Math.max(...model.stations.map((station) => Math.max(station.frontL, station.rearL))) },
+  ]);
+  const obstacles: StairPlanObstacle[] = [];
+  const appendWorldRing = (points: readonly Vec2[]): void => {
+    if (points.length < 3) return;
+    const ring = points.map(([x, z]) => {
+      const coord = axisCoords(section.axis, x, z);
+      return { t: coord.t, l: coord.l };
+    });
+    const bounds = planBounds(ring);
+    if (planBoundsOverlap(bounds, stripBounds)) obstacles.push({ ring, bounds });
+  };
+  if (terrain) {
+    const runs: MeasuredStairRun[] = collectMeasuredStairRuns(world, terrain).runs;
+    for (const run of runs) {
+      for (const cell of run.supportCells) appendWorldRing(cell.points);
+      for (const piece of run.rampPieces) appendWorldRing(piece.points);
+    }
+  }
+  // The authored terrace throat treads are collision-owning stair construction
+  // in this same landmark. Reserve their exact axis-aligned rectangles rather
+  // than forcing the continuous brick datum through the stair volume.
+  for (const rectangle of colonnadeTerraceStairRectangles(section)) {
+    const ring = [
+      { t: rectangle.minT, l: rectangle.minL },
+      { t: rectangle.maxT, l: rectangle.minL },
+      { t: rectangle.maxT, l: rectangle.maxL },
+      { t: rectangle.minT, l: rectangle.maxL },
+    ];
+    const bounds = planBounds(ring);
+    if (planBoundsOverlap(bounds, stripBounds)) obstacles.push({ ring, bounds });
+  }
+  return obstacles;
+}
+
+function axisTriangulationVertices(
+  originX: number,
+  originZ: number,
+  cellSize: number,
+  gx: number,
+  gz: number,
+): Array<[number, number]> {
+  const x0 = originX + gx * cellSize;
+  const z0 = originZ + gz * cellSize;
+  const x1 = x0 + cellSize;
+  const z1 = z0 + cellSize;
+  return [
+    [x0, z0], [x1, z0], [x0, z1],
+    [x1, z1], [x0, z1], [x1, z0],
+  ];
+}
+
+/** Dense conformal covered-strip slab anchored to the measured service-roof
+ * edges. The mesh is clipped from the same anti-diagonal 2 m heightfield
+ * triangulation that the authoritative terrain sampler interpolates. Because
+ * every clipped vertex remains coplanar with its source terrain triangle, the
+ * brick top is terrain+105 mm throughout each triangle rather than only at
+ * sparse ribbon vertices. */
+function buildColonnadePavingGeometry(
+  world: WorldSnapshot,
+  section: LawnSection,
+  model: ColonnadeStripSideModel,
+  terrain: TerrainSampler | undefined,
+): THREE.BufferGeometry {
   const positions: number[] = [];
   const normals: number[] = [];
   const colors: number[] = [];
   const uvs: number[] = [];
-  for (const vertex of vertices) {
-    positions.push(vertex.x, 0.105 + (terrain?.sampleHeight(vertex.x, vertex.z) ?? 0), vertex.z);
-    normals.push(0, 1, 0);
-    // Keep the geometry schema compatible with the landmark merger's
-    // vertex-colored static buckets even though the material samples the map.
-    colors.push(1, 1, 1);
-    uvs.push(vertex.u, vertex.chainage / LAWN_COLONNADE_HERRINGBONE_MODEL.tileLengthMeters);
-  }
   const indices: number[] = [];
-  for (let segment = 0; segment < path.length - 1; segment += 1) {
-    const a = segment * 2;
-    const b = a + 2;
-    const c = a + 3;
-    const d = a + 1;
-    pushUpTriangleIndices(indices, positions, a, b, c);
-    pushUpTriangleIndices(indices, positions, a, c, d);
+  const appendVertex = (point: AxisPlanPoint): number => {
+    const [x, z] = axisPoint(section.axis, point.t, point.l);
+    const edges = colonnadeStripEdgesAt(model, point.t);
+    const fraction = edges ? Math.max(0, Math.min(1, (point.l - edges.frontL) / Math.max(1e-6, edges.rearL - edges.frontL))) : 0.5;
+    positions.push(x, 0.105 + (terrain?.sampleHeight(x, z) ?? 0), z);
+    normals.push(0, 1, 0);
+    colors.push(1, 1, 1);
+    uvs.push(fraction, point.t / LAWN_COLONNADE_HERRINGBONE_MODEL.tileLengthMeters);
+    return positions.length / 3 - 1;
+  };
+  const stairObstacles = stairPlanObstacles(world, section, model, terrain);
+  const appendClippedPiece = (piece: readonly AxisPlanPoint[]): void => {
+    if (piece.length < 3 || Math.abs(signedPlanArea(piece)) < 1e-5) return;
+    let pieces = [[...piece]];
+    let bounds = planBounds(piece);
+    for (const obstacle of stairObstacles) {
+      if (!planBoundsOverlap(bounds, obstacle.bounds)) continue;
+      const next: AxisPlanPoint[][] = [];
+      for (const current of pieces) {
+        if (!planBoundsOverlap(planBounds(current), obstacle.bounds)) {
+          next.push(current);
+          continue;
+        }
+        next.push(...subtractConvexPlanObstacle(current, obstacle.ring));
+      }
+      pieces = next;
+      if (pieces.length === 0) return;
+      bounds = planBounds(pieces.flat());
+    }
+    for (const ownedPiece of pieces) {
+      if (ownedPiece.length < 3 || Math.abs(signedPlanArea(ownedPiece)) < 1e-5) continue;
+      const remapped = ownedPiece.map(appendVertex);
+      for (let vertex = 1; vertex + 1 < remapped.length; vertex += 1) {
+        pushUpTriangleIndices(indices, positions, remapped[0]!, remapped[vertex]!, remapped[vertex + 1]!);
+      }
+    }
+  };
+
+  const inner = terrain?.terrain?.inner;
+  if (inner && inner.cellSize > 0) {
+    // Collinearity-simplified strip panels preserve measured edge breakpoints
+    // within 5 mm while keeping each clipping quadrilateral compact and nearly convex.
+    const panelTimes = colonnadeStripSimplifiedPanelTimes(model);
+    const panels: Array<{ ring: AxisPlanPoint[]; minT: number; maxT: number; minL: number; maxL: number }> = [];
+    for (let index = 0; index < panelTimes.length - 1; index += 1) {
+      const t0 = panelTimes[index]!;
+      const t1 = panelTimes[index + 1]!;
+      const e0 = colonnadeStripEdgesAt(model, t0);
+      const e1 = colonnadeStripEdgesAt(model, t1);
+      if (!e0 || !e1) continue;
+      const ring = [
+        { t: t0, l: e0.frontL },
+        { t: t1, l: e1.frontL },
+        { t: t1, l: e1.rearL },
+        { t: t0, l: e0.rearL },
+      ];
+      panels.push({
+        ring,
+        minT: Math.min(t0, t1),
+        maxT: Math.max(t0, t1),
+        minL: Math.min(e0.frontL, e1.frontL, e0.rearL, e1.rearL),
+        maxL: Math.max(e0.frontL, e1.frontL, e0.rearL, e1.rearL),
+      });
+    }
+    let minCellGX = Infinity;
+    let maxCellGX = -Infinity;
+    let minCellGZ = Infinity;
+    let maxCellGZ = -Infinity;
+    for (const panel of panels) {
+      const corners = [
+        axisPoint(section.axis, panel.minT, panel.minL),
+        axisPoint(section.axis, panel.minT, panel.maxL),
+        axisPoint(section.axis, panel.maxT, panel.minL),
+        axisPoint(section.axis, panel.maxT, panel.maxL),
+      ];
+      for (const [x, z] of corners) {
+        minCellGX = Math.min(minCellGX, Math.floor((x - inner.originX) / inner.cellSize));
+        maxCellGX = Math.max(maxCellGX, Math.floor((x - inner.originX) / inner.cellSize));
+        minCellGZ = Math.min(minCellGZ, Math.floor((z - inner.originZ) / inner.cellSize));
+        maxCellGZ = Math.max(maxCellGZ, Math.floor((z - inner.originZ) / inner.cellSize));
+      }
+    }
+    minCellGX = Math.max(0, minCellGX - 1);
+    minCellGZ = Math.max(0, minCellGZ - 1);
+    maxCellGX = Math.min(inner.cols - 2, maxCellGX + 1);
+    maxCellGZ = Math.min(inner.rows - 2, maxCellGZ + 1);
+    for (let gz = minCellGZ; gz <= maxCellGZ; gz += 1) {
+      for (let gx = minCellGX; gx <= maxCellGX; gx += 1) {
+        const vertices = axisTriangulationVertices(inner.originX, inner.originZ, inner.cellSize, gx, gz);
+        for (let triangle = 0; triangle < 2; triangle += 1) {
+          const subject = vertices.slice(triangle * 3, triangle * 3 + 3).map(([x, z]) => {
+            const coord = axisCoords(section.axis, x, z);
+            return { t: coord.t, l: coord.l };
+          });
+          const triMinT = Math.min(...subject.map((point) => point.t));
+          const triMaxT = Math.max(...subject.map((point) => point.t));
+          const triMinL = Math.min(...subject.map((point) => point.l));
+          const triMaxL = Math.max(...subject.map((point) => point.l));
+          for (const panel of panels) {
+            if (triMaxT < panel.minT - 1e-7 || triMinT > panel.maxT + 1e-7 || triMaxL < panel.minL - 1e-7 || triMinL > panel.maxL + 1e-7) continue;
+            appendClippedPiece(clipPlanPolygonConvex(subject, panel.ring));
+          }
+        }
+      }
+    }
+  } else {
+    // Terrain-less test fixtures do not have a measured lattice to conform to;
+    // retain one coarse but valid strip quad rather than dropping the architectural floor.
+    const first = colonnadeStripEdgesAt(model, model.minT);
+    const last = colonnadeStripEdgesAt(model, model.maxT);
+    if (first && last) appendClippedPiece([
+      { t: model.minT, l: first.frontL },
+      { t: model.maxT, l: last.frontL },
+      { t: model.maxT, l: last.rearL },
+      { t: model.minT, l: first.rearL },
+    ]);
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
@@ -211,8 +514,11 @@ function buildColonnadePavingGeometry(path: readonly Vec2[], width: number, terr
   return geometry;
 }
 
-function buildColonnadePavingMesh(runs: readonly ColonnadeRun[], terrain: TerrainSampler | undefined): THREE.Mesh | null {
-  const geometries = runs.map((run) => buildColonnadePavingGeometry(run.pavingPath, LAWN_COLONNADE_HERRINGBONE_MODEL.floorWidthMeters, terrain));
+function buildColonnadePavingMesh(world: WorldSnapshot, section: LawnSection, terrain: TerrainSampler | undefined): THREE.Mesh | null {
+  const geometries = ([-1, 1] as const)
+    .map((side) => section.colonnadeStrips[side])
+    .filter((model): model is ColonnadeStripSideModel => Boolean(model))
+    .map((model) => buildColonnadePavingGeometry(world, section, model, terrain));
   if (geometries.length === 0) return null;
   const geometry = geometries.length === 1 ? geometries[0]! : mergeGeometries(geometries, false);
   if (geometries.length > 1) for (const part of geometries) part.dispose();
@@ -416,11 +722,11 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
     // A round casing over the square terrain post, flared into a restrained
     // base and finished with a square abacus. The profile keeps the covered
     // walk reading as a classical order rather than a row of white pipes;
-    // ten sides are enough at this radius because silhouette and spacing carry the evidence.
+    // eight sides are enough at this radius because silhouette and spacing carry the evidence.
     const baseH = LAWN_COLONNADE_RHYTHM_MODEL.columnBaseHeightMeters;
     pushOrientedBox(sink, spot.x, spot.z, tx, tz, 0.36, 0.36, 0.02, 0.12, COLUMN_WHITE, true);
-    pushPrism(sink, spot.x, spot.z, 0.21, 0.185, 0.1, baseH, 10, COLUMN_WHITE, true, true);
-    pushPrism(sink, spot.x, spot.z, 0.185, 0.155, baseH, 2.82, 10, COLUMN_WHITE, false, true);
+    pushPrism(sink, spot.x, spot.z, 0.21, 0.185, 0.1, baseH, 8, COLUMN_WHITE, true, true);
+    pushPrism(sink, spot.x, spot.z, 0.185, 0.155, baseH, 2.82, 8, COLUMN_WHITE, false, true);
     pushOrientedBox(sink, spot.x, spot.z, tx, tz, 0.34, 0.34, 2.8, 3.02, COLUMN_WHITE, false);
     const tieCenter = axisPoint(axis, spot.t, spot.l + side * 0.845);
     pushOrientedVerticalPanel(sink, tieCenter[0], tieCenter[1], lx, lz, 2.02, 2.74, 3.03, TRIM_WHITE);
@@ -631,7 +937,7 @@ export function buildLawnLandmark(
   const serpentineCount = emitSerpentineWalls(sink, world, axis);
 
   if (section) {
-    const paving = buildColonnadePavingMesh(runs, terrain);
+    const paving = buildColonnadePavingMesh(world, section, terrain);
     // The root landmark merger strips UVs, so the single textured floor mesh
     // intentionally remains a direct root child rather than being absorbed
     // into the vertex-colored Lawn body. This preserves the shared-material

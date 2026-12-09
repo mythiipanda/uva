@@ -530,10 +530,12 @@ export function createGroundDetailLookup(
   };
 
   const sampleTurf = (x: number, z: number): TurfDetailSample => {
-    const fineNoise = valueNoise2(x * 0.135 + 2.8, z * 0.135 - 7.4);
-    const closeNoise = valueNoise2(x * 0.31 - 5.6, z * 0.31 + 3.2);
+    // Vertex colors own only broad turf signals. Fine fiber/close clumping is
+    // deliberately left to the continuous shader cascade; baking 3-7 m noise
+    // into sparse cap vertices produced angular pale faceting on the Lawn.
+    const broadNoise = valueNoise2(x * 0.018 + 2.8, z * 0.018 - 7.4);
     const dryNoise = Math.max(0, valueNoise2(x * 0.033 + 12.4, z * 0.033 - 2.7) - 0.59) * 1.25;
-    const tone = (fineNoise - 0.5) * 0.052 + (closeNoise - 0.5) * 0.018;
+    const tone = (broadNoise - 0.5) * 0.026;
     const fine: readonly [number, number, number] = [
       1 + tone + dryNoise * 0.055,
       1 + tone * 0.76 + dryNoise * 0.016,
@@ -550,7 +552,9 @@ export function createGroundDetailLookup(
       mowing = mowingAmount(region, x, z);
     }
 
-    const trafficNoise = 0.78 + valueNoise2(x * 0.23 - 3.8, z * 0.23 + 9.4) * 0.44;
+    // Low-pass the vertex-color wear modulation to broad circulation-scale
+    // variation while preserving the underlying measured corridor footprint.
+    const trafficNoise = 0.9 + valueNoise2(x * 0.045 - 3.8, z * 0.045 + 9.4) * 0.2;
     const pathWear = circulationAt(x, z).wear * trafficNoise;
     const entranceWear = entranceAt(x, z);
     const wear = clamp01(combineInfluence(pathWear, entranceWear));
