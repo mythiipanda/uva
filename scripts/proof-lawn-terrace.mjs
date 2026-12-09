@@ -2,6 +2,7 @@ import { chromium } from "@playwright/test";
 import { mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { inflateSync } from "node:zlib";
 import * as THREE from "three";
 import { createWorldMaterials } from "../src/game/render/materials.ts";
 import { ChunkBuilder } from "../src/game/world/chunks.ts";
@@ -30,12 +31,21 @@ if (!url || !outDir) {
   process.exit(2);
 }
 
-const LANE_ID = "lawn3-colonnade-surface";
+const LANE_ID = "centlight1-walk-fill";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const MAX_SETTLE_DRIFT_METERS = 0.05;
 const MAX_COMBINED_LAWN_TRIANGLES = 24_500;
-const RENDERER_DELTA_BOUNDS = { maxAdditionalCallsPerView: 0, maxAdditionalTrianglesPerView: 10_000 };
+const RENDERER_DELTA_BOUNDS = { maxAdditionalCallsPerView: 0, maxAdditionalTrianglesPerView: 0 };
+const FRAME_TIME_BOUNDS = { maxMeanFrameMs: 10, maxP95FrameMs: 14 };
+const COLONNADE_INTERIOR_PIXEL_REGIONS = {
+  shadedCeiling: [500, 130, 850, 330],
+  deepShadedFloorWallContact: [250, 570, 720, 850],
+  foregroundShadedColumn: [1010, 200, 1300, 900],
+  // Fixed sunlit outdoor control visible through the bright colonnade opening.
+  // It must remain comparatively stable while shaded regions lift.
+  sunlitOpenEdgeControl: [930, 500, 1010, 590],
+};
 let lockHeld = false;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function acquireBrowserProofLock(timeoutMs = 10 * 60 * 1000) {
@@ -69,6 +79,124 @@ function releaseBrowserProofLock() {
   lockHeld = false;
 }
 process.once("exit", releaseBrowserProofLock);
+
+function paethPredictor(a, b, c) {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+}
+
+/** Minimal deterministic PNG RGB decoder for fixed proof statistics. The
+ * Playwright proof screenshots are non-interlaced 8-bit PNGs; supporting only
+ * truecolor/truecolor-alpha keeps this audit helper narrow and dependency-free. */
+function decodePngRgb(buffer) {
+  const signature = "89504e470d0a1a0a";
+  if (buffer.subarray(0, 8).toString("hex") !== signature) throw new Error("not a PNG screenshot");
+  let offset = 8;
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = 0;
+  let interlace = 0;
+  const idat = [];
+  while (offset + 8 <= buffer.length) {
+    const length = buffer.readUInt32BE(offset);
+    const type = buffer.subarray(offset + 4, offset + 8).toString("ascii");
+    const data = buffer.subarray(offset + 8, offset + 8 + length);
+    if (type === "IHDR") {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      bitDepth = data[8];
+      colorType = data[9];
+      interlace = data[12];
+    } else if (type === "IDAT") {
+      idat.push(data);
+    } else if (type === "IEND") {
+      break;
+    }
+    offset += 12 + length;
+  }
+  if (!width || !height || bitDepth !== 8 || interlace !== 0 || (colorType !== 2 && colorType !== 6)) {
+    throw new Error(`unsupported proof PNG format width=${width} height=${height} bitDepth=${bitDepth} colorType=${colorType} interlace=${interlace}`);
+  }
+  const bytesPerPixel = colorType === 6 ? 4 : 3;
+  const stride = width * bytesPerPixel;
+  const inflated = inflateSync(Buffer.concat(idat));
+  const pixels = Buffer.alloc(width * height * 3);
+  let sourceOffset = 0;
+  let prior = Buffer.alloc(stride);
+  for (let y = 0; y < height; y += 1) {
+    const filter = inflated[sourceOffset];
+    const raw = inflated.subarray(sourceOffset + 1, sourceOffset + 1 + stride);
+    sourceOffset += 1 + stride;
+    const row = Buffer.alloc(stride);
+    for (let x = 0; x < stride; x += 1) {
+      const left = x >= bytesPerPixel ? row[x - bytesPerPixel] : 0;
+      const up = prior[x] ?? 0;
+      const upLeft = x >= bytesPerPixel ? prior[x - bytesPerPixel] : 0;
+      let predictor = 0;
+      if (filter === 1) predictor = left;
+      else if (filter === 2) predictor = up;
+      else if (filter === 3) predictor = Math.floor((left + up) / 2);
+      else if (filter === 4) predictor = paethPredictor(left, up, upLeft);
+      else if (filter !== 0) throw new Error(`unsupported PNG filter ${filter}`);
+      row[x] = (raw[x] + predictor) & 0xff;
+    }
+    for (let x = 0; x < width; x += 1) {
+      const source = x * bytesPerPixel;
+      const target = (y * width + x) * 3;
+      pixels[target] = row[source];
+      pixels[target + 1] = row[source + 1];
+      pixels[target + 2] = row[source + 2];
+    }
+    prior = row;
+  }
+  return { width, height, pixels };
+}
+
+function median(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+function pngRegionStats(filePath, region) {
+  const [x0, y0, x1, y1] = region;
+  const { width, height, pixels } = decodePngRgb(readFileSync(filePath));
+  const channels = [[], [], []];
+  const xEnd = Math.min(x1, width);
+  const yEnd = Math.min(y1, height);
+  for (let y = Math.max(0, y0); y < yEnd; y += 1) {
+    for (let x = Math.max(0, x0); x < xEnd; x += 1) {
+      const index = (y * width + x) * 3;
+      channels[0].push(pixels[index]);
+      channels[1].push(pixels[index + 1]);
+      channels[2].push(pixels[index + 2]);
+    }
+  }
+  const count = channels[0].length;
+  if (!count) throw new Error(`empty pixel region ${region.join(",")} in ${filePath}`);
+  const mean = channels.map((values) => Number((values.reduce((sum, value) => sum + value, 0) / count).toFixed(2)));
+  const medians = channels.map((values) => Number(median(values).toFixed(2)));
+  return { region, count, mean, median: medians };
+}
+
+function colonnadePixelStats(imagePath, baselineImagePath = null) {
+  const regions = {};
+  for (const [name, region] of Object.entries(COLONNADE_INTERIOR_PIXEL_REGIONS)) {
+    const after = pngRegionStats(imagePath, region);
+    const before = baselineImagePath ? pngRegionStats(baselineImagePath, region) : null;
+    regions[name] = {
+      ...after,
+      before: before ? { mean: before.mean, median: before.median } : null,
+      deltaMean: before ? after.mean.map((value, index) => Number((value - before.mean[index]).toFixed(2))) : null,
+      deltaMedian: before ? after.median.map((value, index) => Number((value - before.median[index]).toFixed(2))) : null,
+    };
+  }
+  return regions;
+}
 
 const world = JSON.parse(await readFile(path.join(process.cwd(), "public/data/world.json"), "utf8"));
 const collision = createCollisionSystem(world);
@@ -308,9 +436,15 @@ for (const [index, view] of views.entries()) {
   const yaw = yawToward(view.x, view.z, view.targetX, view.targetZ);
   await page.evaluate(({ x, z, yaw: nextYaw, groundY: nextGroundY }) => {
     window.__UVA_PERF__?.teleport(x, z, nextYaw, nextGroundY);
-    window.__UVA_PERF__?.resetPerfAttribution();
   }, { x: view.x, z: view.z, yaw, groundY });
-  await page.waitForTimeout(1000);
+  // Teleporting can synchronously compile/upload newly visible materials and
+  // geometry. Exclude that one-shot settle work from the steady fixed-view
+  // frame-cost gate, then measure a fixed post-settle interval. Collision and
+  // settle-position gates still use the teleported
+  // position itself, so this does not weaken traversal or support validation.
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => window.__UVA_PERF__?.resetPerfAttribution());
+  await page.waitForTimeout(1500);
   const filename = `${String(index + 1).padStart(2, "0")}-${label}-${view.id}.png`;
   await page.screenshot({ path: path.join(outDir, filename), timeout: 60000 });
   const state = await page.evaluate(() => ({
@@ -328,6 +462,13 @@ for (const [index, view] of views.entries()) {
   const rendererBaseline = baselineView?.renderer ?? null;
   const rendererDelta = rendererBaseline && state.renderer ? { calls: state.renderer.calls - rendererBaseline.calls, triangles: state.renderer.triangles - rendererBaseline.triangles } : null;
   const rendererCostViolation = rendererDelta !== null && (rendererDelta.calls > RENDERER_DELTA_BOUNDS.maxAdditionalCallsPerView || rendererDelta.triangles > RENDERER_DELTA_BOUNDS.maxAdditionalTrianglesPerView);
+  const frameCost = frameCostSummary(state.frameSamples);
+  const frameCostViolation = frameCost.meanFrameMs === null || frameCost.p95FrameMs === null
+    || frameCost.meanFrameMs > FRAME_TIME_BOUNDS.maxMeanFrameMs || frameCost.p95FrameMs > FRAME_TIME_BOUNDS.maxP95FrameMs;
+  const baselineImagePath = baselinePath && baselineView?.file ? path.join(path.dirname(baselinePath), baselineView.file) : null;
+  const pixelRegions = view.id === "east-lawn-colonnade-interior"
+    ? colonnadePixelStats(path.join(outDir, filename), baselineImagePath)
+    : null;
   results.push({
     id: view.id, note: view.note, file: filename,
     x: view.x, z: view.z, axisT: view.axisT ?? axisCoords(axis, view.x, view.z).t, axisL: view.axisL ?? axisCoords(axis, view.x, view.z).l,
@@ -335,14 +476,14 @@ for (const [index, view] of views.entries()) {
     yaw, terrainY, supportY, groundY, raycastGroundY, supportDelta,
     collisionCircleHits: circleHits, collisionCapsuleHits: capsuleHits, collisionViolation,
     settleDrift, settlePositionViolation, rendererBaseline, rendererDelta, rendererCostViolation,
-    frameCost: frameCostSummary(state.frameSamples), player: state.player, renderer: state.renderer,
+    frameCost, frameCostViolation, pixelRegions, player: state.player, renderer: state.renderer,
   });
 }
 await browser.close();
 releaseBrowserProofLock();
 
 const summary = {
-  schemaVersion: "lawn3-colonnade-surface-proof-v1",
+  schemaVersion: "centlight1-walk-fill-proof-v1",
   lane: LANE_ID,
   label,
   generatedAt: new Date().toISOString(),
@@ -353,12 +494,12 @@ const summary = {
     && machine.support.violations === 0 && machine.support.missing === 0
     && machine.green.green === 0 && machine.green.mixed === 0
     && brickConformance.violations === 0
-    && results.every((result) => !result.collisionViolation && !result.settlePositionViolation && !result.rendererCostViolation),
+    && results.every((result) => !result.collisionViolation && !result.settlePositionViolation && !result.rendererCostViolation && !result.frameCostViolation),
   progressionNote: "The proof pre-seeds the legitimate v5 save only to suppress first-discovery celebration particles; production gameplay is unchanged.",
   browserProofLock: { path: LOCK_DIR, owner: LANE_ID, acquisition: "atomic directory creation", preview: "external strictPort production preview", vulkanArgs: VULKAN_ARGS },
   baselinePath: baselinePath || null,
   costs,
-  costBudget: { maxCombinedLawnTriangles: MAX_COMBINED_LAWN_TRIANGLES, expectedCombinedMeshes: 2, rendererDeltaBounds: RENDERER_DELTA_BOUNDS },
+  costBudget: { maxCombinedLawnTriangles: MAX_COMBINED_LAWN_TRIANGLES, expectedCombinedMeshes: 2, rendererDeltaBounds: RENDERER_DELTA_BOUNDS, frameTimeBounds: FRAME_TIME_BOUNDS },
   costViolation,
   machine,
   brickConformance,
@@ -375,6 +516,9 @@ const summary = {
     collisionViolations: results.filter((result) => result.collisionViolation).length,
     settlePositionViolations: results.filter((result) => result.settlePositionViolation).length,
     rendererCostViolations: results.filter((result) => result.rendererCostViolation).length,
+    frameCostViolations: results.filter((result) => result.frameCostViolation).length,
+    maxMeanFrameMs: Math.max(...results.map((result) => result.frameCost.meanFrameMs ?? Infinity)),
+    maxP95FrameMs: Math.max(...results.map((result) => result.frameCost.p95FrameMs ?? Infinity)),
     maxSettleDriftMeters: Math.max(...results.map((result) => result.settleDrift ?? Infinity)),
   },
   views: results,
