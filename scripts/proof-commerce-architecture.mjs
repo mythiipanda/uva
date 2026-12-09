@@ -5,6 +5,7 @@ import path from "node:path";
 import { createWorldMaterials } from "../src/game/render/materials.ts";
 import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { buildLandmarks } from "../src/game/world/landmarks.ts";
+import { facadeEdges, nearestEdge, projectAlong } from "../src/game/world/landmarks/fabric.ts";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
 
 const [url, outDir, label = "after", baselinePath = ""] = process.argv.slice(2);
@@ -13,14 +14,14 @@ if (!url || !outDir) {
   process.exit(2);
 }
 
-const LANE_ID = "commsurf1-court-surface";
+const LANE_ID = "commbuild1-architecture";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const MAX_SETTLE_DRIFT_METERS = 0.05;
-const MAX_COMMERCE_TRIANGLES = 18_200;
+const MAX_COMMERCE_TRIANGLES = 16_508;
 const RENDERER_DELTA_BOUNDS = {
   maxAdditionalCallsPerView: 0,
-  maxAdditionalTrianglesPerView: 300,
+  maxAdditionalTrianglesPerView: 0,
 };
 let lockHeld = false;
 
@@ -110,7 +111,7 @@ const views = [
   },
   {
     id: "shumway-jpa-arch-rhythm",
-    note: "fixed JPA walking view; verifies the measured five-bay/four-story Shumway composition and generous arched window rhythm without rectangular ordinary-shell vestiges",
+    note: "fixed JPA walking view; verifies the measured five-bay/four-story Shumway composition as evidence-correct rectilinear multi-light/precast construction without semicircular-arch or ordinary-shell vestiges",
     x: 28,
     z: 402,
     targetX: 28.4,
@@ -118,7 +119,7 @@ const views = [
   },
   {
     id: "shumway-entry-close",
-    note: "fixed close Shumway entrance view; verifies recessed glazed portal, explicit finished-floor/plinth/terrace mediation, and terrain-grounded threshold construction",
+    note: "fixed close Shumway entrance view; verifies rectilinear classical portal construction, subdivided door/sidelight/transom glazing, explicit finished-floor/plinth/terrace mediation, and terrain-grounded threshold construction",
     x: 28,
     z: 394,
     targetX: 28.4,
@@ -126,7 +127,7 @@ const views = [
   },
   {
     id: "robertson-threshold-loggia",
-    note: "fixed Robertson entrance/loggia view; verifies masonry entrance surround, recessed arch construction, thresholds, and non-sticker glazing",
+    note: "fixed Robertson entrance/loggia view; verifies deep masonry/precast entrance surround, separate door/sidelight/transom panes, continuous returns, thresholds, and non-sticker glazing",
     x: 5,
     z: 326,
     targetX: 1.4,
@@ -142,7 +143,7 @@ const views = [
   },
   {
     id: "robertson-portal-close-oblique",
-    note: "fixed close oblique Robertson portal inspection; verifies a constructed masonry frame/ring with jamb returns, recessed backing/glazing, head depth, threshold construction, and no coplanar white sticker read",
+    note: "fixed close oblique Robertson portal inspection; verifies a deep physically layered masonry/precast portal with continuous jamb/head/threshold returns, subdivided glazing, and no black-sheet-in-picture-frame read",
     x: 6.2,
     z: 319.5,
     targetX: 1.4,
@@ -219,6 +220,113 @@ function loadBaseline() {
 await mkdir(outDir, { recursive: true });
 const baseline = loadBaseline();
 const costs = landmarkCosts();
+
+function entranceEdgeScanTarget(buildingId, x, z) {
+  const building = world.buildings.find((candidate) => candidate.id === buildingId);
+  const edge = nearestEdge(facadeEdges(building.footprint).filter((candidate) => candidate.length >= 4), x, z);
+  return { edge, along: projectAlong(edge, x, z) };
+}
+
+function countSeparatePortalPanes(landmark, materials, edge, along, outward, halfWidth) {
+  let triangles = 0;
+  landmark.traverse((child) => {
+    if (!child.isMesh || child.material !== materials.window) return;
+    const positions = child.geometry.getAttribute("position");
+    for (let index = 0; index + 2 < positions.count; index += 3) {
+      let onPanePlane = true;
+      for (let vertex = 0; vertex < 3; vertex += 1) {
+        const x = positions.getX(index + vertex);
+        const y = positions.getY(index + vertex);
+        const z = positions.getZ(index + vertex);
+        const localAlong = (x - edge.x) * edge.tx + (z - edge.z) * edge.tz;
+        const localOutward = (x - edge.x) * edge.nx + (z - edge.z) * edge.nz;
+        if (Math.abs(localOutward - outward) > 0.004 || Math.abs(localAlong - along) > halfWidth || y < -30 || y > 30) {
+          onPanePlane = false;
+          break;
+        }
+      }
+      if (onPanePlane) triangles += 1;
+    }
+  });
+  return triangles / 2;
+}
+
+function architectureConstructionScan() {
+  const materials = createWorldMaterials();
+  const result = buildLandmarks(world, materials, terrain);
+  const landmark = result.group.getObjectByName("landmark-commerce-precinct");
+  const features = landmark.userData.features ?? {};
+  const robertsonTarget = entranceEdgeScanTarget("w341343965", 1.4, 313.6);
+  const shumwayTarget = entranceEdgeScanTarget("w1290085120", 28.4, 386.9);
+  const robertsonGeometryPaneCount = countSeparatePortalPanes(landmark, materials, robertsonTarget.edge, robertsonTarget.along, 0.255, 2.9);
+  const shumwayGeometryPaneCount = countSeparatePortalPanes(landmark, materials, shumwayTarget.edge, shumwayTarget.along, 0.255, 2.0);
+  const robertsonSeparations = {
+    backingToGlazing: Number((features.robertsonEntrancePortalGlazingOutwardMeters - features.robertsonEntrancePortalBackingOutwardMeters).toFixed(3)),
+    glazingToMasonry: Number((features.robertsonEntrancePortalMasonryFaceOutwardMeters - features.robertsonEntrancePortalGlazingOutwardMeters).toFixed(3)),
+    masonryToCasing: Number((features.robertsonEntrancePortalCasingFaceOutwardMeters - features.robertsonEntrancePortalMasonryFaceOutwardMeters).toFixed(3)),
+    casingToCap: Number((features.robertsonEntrancePortalCapFaceOutwardMeters - features.robertsonEntrancePortalCasingFaceOutwardMeters).toFixed(3)),
+  };
+  const forbiddenPlaneSeparations = Object.entries(robertsonSeparations)
+    .filter(([, separation]) => separation >= 0.002 && separation <= 0.035)
+    .map(([name]) => name);
+  const scan = {
+    shumwaySemicircularArchEmitterCount: features.shumwaySemicircularArchEmitterCount ?? null,
+    shumwayArchEmitterFanCount: features.shumwayArchEmitterFanCount ?? null,
+    shumwayArchEmitterRingCount: features.shumwayArchEmitterRingCount ?? null,
+    shumwayRectangularMultilightWindowCount: features.shumwayJpaRectangularMultilightWindowCount ?? null,
+    shumwayFiveBayCount: features.shumwayJpaBayCount ?? null,
+    shumwayEntryPortalPaneCount: features.shumwayEntryPortalPaneCount ?? null,
+    shumwayEntryGeometryPaneCount: shumwayGeometryPaneCount,
+    shumwayEntryVerticalDivisions: features.shumwayEntryPortalVerticalDivisions ?? null,
+    shumwayEntryHorizontalDivisions: features.shumwayEntryPortalHorizontalDivisions ?? null,
+    shumwayEntryOrderedLayerOutwardMeters: [
+      features.shumwayEntryPortalBackingOutwardMeters,
+      features.shumwayEntryPortalGlazingOutwardMeters,
+      features.shumwayEntryPortalMasonryFaceOutwardMeters,
+      features.shumwayEntryPortalCasingFaceOutwardMeters,
+      features.shumwayEntryPortalCapFaceOutwardMeters,
+    ],
+    robertsonPortalPaneCount: features.robertsonEntrancePortalPaneCount ?? null,
+    robertsonGeometryPaneCount,
+    robertsonPortalVerticalDivisions: features.robertsonEntrancePortalVerticalDivisions ?? null,
+    robertsonPortalHorizontalDivisions: features.robertsonEntrancePortalHorizontalDivisions ?? null,
+    robertsonGlazingToMasonryProudMeters: features.robertsonEntrancePortalMinimumGlazingToMasonrySeparationMeters ?? null,
+    robertsonContinuousReturnDepthMeters: features.robertsonEntrancePortalMinimumContinuousReturnDepthMeters ?? null,
+    robertsonParallelLayerSeparationsMeters: robertsonSeparations,
+    forbiddenPrimaryParallelPlaneSeparations: forbiddenPlaneSeparations,
+    roussRobertsonVisibleArchRingSegments: features.commerceDetailedArchRingSegments ?? null,
+    roussRobertsonVisibleArchMaximumChordDegrees: features.commerceDetailedArchMaximumRingChordDegrees ?? null,
+    roussRobertsonCurvedIntradosSegments: features.commerceDetailedArchIntradosSegments ?? null,
+    roussArchEmitterRingCount: features.roussArchEmitterRingCount ?? null,
+    robertsonArchEmitterRingCount: features.robertsonArchEmitterRingCount ?? null,
+  };
+  const orderedShumwayLayers = scan.shumwayEntryOrderedLayerOutwardMeters.every((value, index, values) => index === 0 || value > values[index - 1]);
+  scan.pass = scan.shumwaySemicircularArchEmitterCount === 0
+    && scan.shumwayArchEmitterFanCount === 0
+    && scan.shumwayArchEmitterRingCount === 0
+    && scan.shumwayRectangularMultilightWindowCount === 19
+    && scan.shumwayFiveBayCount === 5
+    && scan.shumwayEntryPortalPaneCount === 10
+    && scan.shumwayEntryGeometryPaneCount === 10
+    && scan.shumwayEntryVerticalDivisions > 0
+    && scan.shumwayEntryHorizontalDivisions > 0
+    && orderedShumwayLayers
+    && scan.robertsonPortalPaneCount === 12
+    && scan.robertsonGeometryPaneCount === 12
+    && scan.robertsonPortalVerticalDivisions > 0
+    && scan.robertsonPortalHorizontalDivisions > 0
+    && scan.robertsonGlazingToMasonryProudMeters >= 0.45
+    && scan.robertsonContinuousReturnDepthMeters >= 0.3
+    && forbiddenPlaneSeparations.length === 0
+    && scan.roussRobertsonVisibleArchMaximumChordDegrees <= 14
+    && scan.roussRobertsonCurvedIntradosSegments >= 7
+    && scan.roussArchEmitterRingCount > 0
+    && scan.robertsonArchEmitterRingCount > 0;
+  result.group.traverse((object) => { if (object.isMesh) object.geometry.dispose(); });
+  materials.dispose();
+  return scan;
+}
+const architectureScan = architectureConstructionScan();
 
 // COMMSURF1 machine surface/contact scans. These operate on the same merged
 // landmark geometry the browser renders and are deterministic: court walking
@@ -335,6 +443,10 @@ function courtSurfaceContactScan() {
 const courtSurfaceScan = courtSurfaceContactScan();
 const commerceCost = costs["landmark-commerce-precinct"];
 const commerceCostViolation = !commerceCost || commerceCost.meshes !== 2 || commerceCost.triangles > MAX_COMMERCE_TRIANGLES;
+const courtSurfaceNonregressionPass = courtSurfaceScan.coverageHoleCount === 0
+  && courtSurfaceScan.floatingSurfaceCount === 0
+  && courtSurfaceScan.probesWithin025065
+  && courtSurfaceScan.undocumentedLayeringCount <= 2;
 
 await acquireBrowserProofLock();
 const consoleErrors = [];
@@ -464,7 +576,11 @@ const summary = {
   ok: consoleErrors.length === 0
     && pageErrors.length === 0
     && !commerceCostViolation
-    && results.every((result) => !result.collisionViolation && !result.settlePositionViolation && !result.rendererCostViolation),
+    && architectureScan.pass
+    && courtSurfaceNonregressionPass
+    && results.every((result) => !result.collisionViolation && !result.settlePositionViolation && !result.rendererCostViolation)
+    && Math.max(...results.map((result) => result.frameCost.meanFrameMs ?? Infinity)) <= 10
+    && Math.max(...results.map((result) => result.frameCost.p95FrameMs ?? Infinity)) <= 14,
   progressionNote: "The browser proof pre-seeds the legitimate v5 save with all landmark ids only to suppress first-discovery celebration particles in evidence frames; production progression gameplay code is unchanged.",
   evidenceClassification: {
     measured: "OSM building footprints/heights, committed world terrain, and authored Commerce entrance anchors are preserved for placement.",
@@ -479,6 +595,8 @@ const summary = {
     vulkanArgs: VULKAN_ARGS,
   },
   baselinePath: baselinePath || null,
+  architectureConstructionScan: architectureScan,
+  courtSurfaceNonregressionPass,
   courtSurfaceScan,
   landmarkCosts: costs,
   commerceCostViolation,
