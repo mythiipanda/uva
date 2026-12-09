@@ -397,7 +397,7 @@ export function buildLandmarks(world: WorldSnapshot, materials: WorldMaterials, 
 
   buildSouthlawnSequenceLandmark(group, world, materials, terrain);
   buildEngineeringWayLandmarks(group, world, materials, terrain);
-  buildAldermanRoadDistrictLandmark(group, world, materials, terrain);
+  for (const id of buildAldermanRoadDistrictLandmark(group, world, materials, terrain)) consumed.add(id);
   buildCommercePrecinctLandmark(group, world, materials, terrain);
   for (const id of buildGoochDillardDistrictLandmark(group, world, materials, terrain)) consumed.add(id);
   for (const id of buildBrandonResidentialLandmark(group, world, materials, terrain)) consumed.add(id);

@@ -82,16 +82,20 @@ describe("walking-scale residential fidelity corrections", () => {
     });
     expect(alderman.userData.features.stairTowerGlassFaces).toBeGreaterThanOrEqual(9);
     expect(alderman.userData.features.stairTowerGlassFaces).toBeLessThanOrEqual(18);
-    expect(alderman.userData.features.repetitivePunchedWindows).toBeGreaterThan(1_200);
-    expect(alderman.userData.features.paleUpperBandWindows).toBeGreaterThan(240);
-    expect(alderman.userData.features.fullPerimeterPunchedWindowEdges).toBeGreaterThanOrEqual(24);
-    expect(alderman.userData.features.ordinaryFallbackVisibilityMaskPanels).toBeGreaterThanOrEqual(100);
+    expect(alderman.userData.features.repetitivePunchedWindows).toBeGreaterThan(760);
+    expect(alderman.userData.features.paleUpperBandWindows).toBeGreaterThan(140);
+    expect(alderman.userData.features.physicalRevealOpenings).toBeGreaterThan(120);
+    expect(alderman.userData.features.ordinaryFallbackVisibilityMaskPanels).toBe(0);
     expect(alderman.userData.features.recessedEntryDepthReveals).toBe(9);
-    expect(alderman.userData.features.fallbackConsumptionRequiresSharedRegistration).toBe(true);
+    expect(alderman.userData.features.consumesBuildingFootprint).toBe(true);
+    expect(alderman.userData.features.fallbackConsumptionRequiresSharedRegistration).toBeUndefined();
+    expect(alderman.userData.features.measuredFootprintPrimaryMassing).toBe(true);
+    expect(alderman.userData.features.gibbonsHeightMeters).toBe(12.9);
+    expect(alderman.userData.features.facadeDepthEvidence).toContain("measured");
     expect(alderman.userData.features.facadeDepthEvidence).toContain("derived");
     expect(alderman.userData.features.facadeDepthEvidence).toContain("bounded inference");
-    expect(triangleCount(alderman)).toBeGreaterThan(5_800);
-    expect(triangleCount(alderman)).toBeLessThan(7_000);
+    expect(triangleCount(alderman)).toBeGreaterThan(6_800);
+    expect(triangleCount(alderman)).toBeLessThan(8_500);
     materials.dispose();
   });
 
