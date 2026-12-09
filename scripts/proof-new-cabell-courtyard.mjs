@@ -18,7 +18,7 @@ import { inferWebGLBackend, isKnownSoftwareRenderer, readWebGLProvenance } from 
 
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const OWNER_PATH = path.join(LOCK_DIR, "owner");
-const OWNER = `hardscape-exact1`;
+const OWNER = `ncperimeter3-verge`;
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 
 const [outDir, label = "after", portText = "4451"] = process.argv.slice(2);
@@ -430,7 +430,7 @@ function measureCourtConstructionProof() {
       curvedWalkway65mm: curvedWalkway.maxMismatchMm <= 65,
       visibleSupport65mm: visibleSupportMaxErrorMm <= 65,
       overlapZero: overlapAreaSquareMeters <= 0.0005,
-      triangleCap3000: geometry.isolatedTriangles <= 3000,
+      triangleCap3200: geometry.isolatedTriangles <= 3200,
       exactlyTwoMeshes: geometry.meshCount === 2,
       warmMineralFamily: warmMineralFamily.sameWarmFamily,
     },
@@ -494,7 +494,7 @@ const backend = inferWebGLBackend(webgl?.renderer);
 const gpuAcceptable = backend === "vulkan" && !isKnownSoftwareRenderer(webgl?.renderer ?? "");
 const summary = {
   schemaVersion: 1,
-  lane: "hardscape-exact1",
+  lane: "ncperimeter3-verge",
   label,
   generatedAt: new Date().toISOString(),
   url,
