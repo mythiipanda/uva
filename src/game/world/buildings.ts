@@ -1,6 +1,6 @@
 import type { WorldBuilding } from "@/types/world";
 import { BRICK, ROOF_DARK, ROOF_SLATE, TRIM_WHITE } from "../materials/palette";
-import type { GeometrySink } from "../render/merge";
+import { createSink, type GeometrySink } from "../render/merge";
 import type { ChunkBuilder } from "./chunks";
 import { pushGableRoof, pushHipRoof, pushPolygonCap } from "./extrude";
 import { ensureCCW, hashString, outsetRing, polygonCentroid, simplifyRing } from "./geo";
@@ -20,6 +20,7 @@ import { foundationColorForMaterial, pushTerrainConformingFoundation } from "./f
 import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
 import { MEASURED_BUILDING_HEIGHT_BY_ID } from "./measured-building-evidence";
 import { applyEngineeringWayFacadeOwnership, engineeringWayOwnershipSpecFor, pushEngineeringWayOwnedDetails } from "./engineering-way-facade-ownership";
+import { isMaePartUnionNestedPart, maeNestedPartUpperShellBottomLocalY } from "./mae-part-union";
 import {
   buildStraightSkeletonRoof,
   pushStraightSkeletonRoof,
@@ -61,6 +62,26 @@ function minimumRingEdgeLength(ring: readonly (readonly number[])[]): number {
   return minimum;
 }
 
+/** Appends only detail triangles wholly at or above a pad-relative ownership
+ * plane. This deliberately drops crossing lower facade fragments instead of
+ * clipping them into invented partial sills or courses; upper windows, roofline
+ * bands, coping, and rooftop massing remain intact because they are complete
+ * additive-part details. */
+function appendSinkTrianglesAboveY(target: GeometrySink, source: GeometrySink, minimumY: number): void {
+  for (let triangle = 0; triangle < source.triangleCount; triangle += 1) {
+    const offset = triangle * 9;
+    if (
+      (source.positions[offset + 1] ?? -Infinity) < minimumY - 1e-6
+      || (source.positions[offset + 4] ?? -Infinity) < minimumY - 1e-6
+      || (source.positions[offset + 7] ?? -Infinity) < minimumY - 1e-6
+    ) continue;
+    target.positions.push(...source.positions.slice(offset, offset + 9));
+    target.normals.push(...source.normals.slice(offset, offset + 9));
+    target.colors.push(...source.colors.slice(offset, offset + 9));
+    target.triangleCount += 1;
+  }
+}
+
 export function pushBuilding(
   chunks: ChunkBuilder,
   building: WorldBuilding,
@@ -95,12 +116,20 @@ export function pushBuilding(
   const architectureBuilding = { ...building, height: h };
   const frontEdgeIndex = frontage?.chooseEdgeIndex(simple);
   const entranceAnchor = frontEdgeIndex === undefined ? undefined : frontage?.chooseEntranceAnchor(simple, frontEdgeIndex);
-  const openingPlan = applyEngineeringWayFacadeOwnership(architectureBuilding, simple, h, planFacadeOpenings(architectureBuilding, simple, h, {
+  const nestedMaePart = isMaePartUnionNestedPart(building.id);
+  // Nested MAE parts are measured upper massing, not independent lower shells.
+  // They consequently have no opening census of their own: the outer measured
+  // shell owns every measured entrance and lower facade plane. Passing a null
+  // plan here is ownership suppression, not deletion of the part.
+  const openingPlan = nestedMaePart ? null : applyEngineeringWayFacadeOwnership(architectureBuilding, simple, h, planFacadeOpenings(architectureBuilding, simple, h, {
     ...(frontEdgeIndex === undefined ? {} : { frontEdgeIndex }),
     ...(entranceAnchor === undefined ? {} : { entranceAlongMeters: entranceAnchor.centeredAlongMeters }),
   }), terrain);
   const wallOutsetJitter = (hashString(`${building.id}:wall-outset`) % 9) * 0.0011;
-  pushExtrudedWallsEncoded(solid, simple, -pad.skirtDepth, h, facadeMeta, wallOutsetJitter, 1, openingPlan, [], []);
+  const wallBottom = nestedMaePart
+    ? Math.min(h - 0.05, maeNestedPartUpperShellBottomLocalY(building.id, pad.base, terrain))
+    : -pad.skirtDepth;
+  pushExtrudedWallsEncoded(solid, simple, wallBottom, h, facadeMeta, wallOutsetJitter, 1, openingPlan, [], []);
   if (holes) {
     for (const hole of holes) {
       const holeOpeningGridPhases = hole.map((a, index) => {
@@ -114,7 +143,7 @@ export function pushBuilding(
       pushExtrudedWallsEncoded(solid, hole, -pad.skirtDepth, h, facadeMeta, 0, -1, null, holeOpeningGridPhases, holeProceduralOpeningEdgeEligibility);
     }
   }
-  if (terrain && building.kind !== "landmark" && !building.landmarkId) {
+  if (terrain && building.kind !== "landmark" && !building.landmarkId && !nestedMaePart) {
     const foundationOpeningOwnership = openingPlan?.edges.flatMap((edge) => edge.openings
       .filter((opening) => opening.key.includes(":measured-engineering-way:") && opening.representation === "deep-geometric")
       .map((opening) => ({
@@ -133,21 +162,47 @@ export function pushBuilding(
     pushPolygonCap(solid, simple, holes, h, building.roof === "flat" ? ROOF_SLATE : 0x2e3238);
   }
 
-  pushBuildingArchitecture(
-    solid,
-    glazing,
-    { ...building, height: h },
-    simple,
-    h,
-    {
-      ...(frontEdgeIndex === undefined ? {} : { frontEdgeIndex }),
-      ...(entranceAnchor === undefined ? {} : { entranceAlongMeters: entranceAnchor.centeredAlongMeters }),
-      ...(holes && holes.length > 0 ? { holes } : {}),
-      openingPlan,
-      ...(engineeringWayOwnershipSpecFor(building.id) ? { skipEntrance: true } : {}),
-    },
-  );
-  pushEngineeringWayOwnedDetails(solid, glazing, architectureBuilding, simple, h, openingPlan, terrain);
+  if (nestedMaePart) {
+    // The measured part still owns its additive upper architectural surface:
+    // upper punched openings, roofline/parapet construction, coping, vents, and
+    // rooftop massing. It does not own any entry census. Emitting into scratch
+    // sinks lets the union drop complete lower-shell detail systems without
+    // clipping them into invented partial fragments.
+    const upperDetailSolid = createSink();
+    const upperDetailGlazing = createSink();
+    pushBuildingArchitecture(
+      upperDetailSolid,
+      upperDetailGlazing,
+      { ...building, height: h },
+      simple,
+      h,
+      {
+        ...(frontEdgeIndex === undefined ? {} : { frontEdgeIndex }),
+        ...(entranceAnchor === undefined ? {} : { entranceAlongMeters: entranceAnchor.centeredAlongMeters }),
+        ...(holes && holes.length > 0 ? { holes } : {}),
+        openingPlan: null,
+        skipEntrance: true,
+      },
+    );
+    appendSinkTrianglesAboveY(solid, upperDetailSolid, wallBottom);
+    appendSinkTrianglesAboveY(glazing, upperDetailGlazing, wallBottom);
+  } else {
+    pushBuildingArchitecture(
+      solid,
+      glazing,
+      { ...building, height: h },
+      simple,
+      h,
+      {
+        ...(frontEdgeIndex === undefined ? {} : { frontEdgeIndex }),
+        ...(entranceAnchor === undefined ? {} : { entranceAlongMeters: entranceAnchor.centeredAlongMeters }),
+        ...(holes && holes.length > 0 ? { holes } : {}),
+        openingPlan,
+        ...(engineeringWayOwnershipSpecFor(building.id) ? { skipEntrance: true } : {}),
+      },
+    );
+    pushEngineeringWayOwnedDetails(solid, glazing, architectureBuilding, simple, h, openingPlan, terrain);
+  }
 
   const rise = Math.min(halfW * 0.42, h * 0.45, 5.5);
   const eaveOverhang = pitchedRoofEaveOverhang(building, halfW, minimumRingEdgeLength(simple));
