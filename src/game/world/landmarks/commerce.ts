@@ -63,6 +63,35 @@ const PRECAST_PALE = 0xcfc6b5;
 // synchronous, so no cross-build interleaving is possible.
 let ordinaryShellConflictMaskCount = 0;
 
+interface CommerceStairConstructionTally {
+  flights: number;
+  treads: number;
+  risers: number;
+  sideCheekPlanes: number;
+  bottomLandings: number;
+  intermediateLandings: number;
+  maximumRiserMeters: number;
+  minimumTreadDepthMeters: number;
+}
+
+function emptyCommerceStairConstructionTally(): CommerceStairConstructionTally {
+  return {
+    flights: 0,
+    treads: 0,
+    risers: 0,
+    sideCheekPlanes: 0,
+    bottomLandings: 0,
+    intermediateLandings: 0,
+    maximumRiserMeters: 0,
+    minimumTreadDepthMeters: Infinity,
+  };
+}
+
+// Synchronous construction-time stair census. Like the conflict-mask census,
+// it is reset for each landmark build and cannot interleave because geometry
+// construction is synchronous.
+let commerceStairConstructionTally = emptyCommerceStairConstructionTally();
+
 function pushFacadeVerticalReveal(
   sink: Sink,
   edge: FacadeEdge,
@@ -596,6 +625,16 @@ function pushPrecastGridWindow(
   }
 }
 
+// Replacement-first arch refinement budget: the visible trim ring and glass
+// perimeter use nine chords (20 degree maximum central angle), while the tiny
+// mostly hidden backing fan is simplified to recover triangles for real depth.
+const COMMERCE_ARCH_CONSTRUCTION_SEGMENTS = {
+  backingFan: 3,
+  glazingFan: 9,
+  ring: 9,
+  intrados: 5,
+} as const;
+
 function pushDetailedArchedWindow(
   solid: Sink,
   glazing: Sink,
@@ -621,20 +660,20 @@ function pushDetailedArchedWindow(
   // the same veneer plane; vertical jambs, the bottom return, and the curved
   // intrados are perpendicular construction surfaces rather than arch decals.
   pushPanel(solid, edge, along, centerY, width + 0.08, rectangularHeight + 0.06, backingOut, OPENING_SHADOW, 0.64);
-  pushArchFan(solid, edge, along, springY, radius, backingOut, OPENING_SHADOW, 5, 0.6);
+  pushArchFan(solid, edge, along, springY, radius, backingOut, OPENING_SHADOW, COMMERCE_ARCH_CONSTRUCTION_SEGMENTS.backingFan, 0.6);
   for (const side of [-1, 1]) {
     pushFacadeVerticalReveal(solid, edge, along + side * radius, baseY, springY, wallOut, trimOut, BRICK_DARK, side as -1 | 1);
   }
   pushFacadeHorizontalReveal(solid, edge, along, width, baseY, wallOut, trimOut, BRICK_DARK, true, 0.72);
-  pushArchIntradosReturn(solid, edge, along, springY, radius * 0.98, backingOut, trimOut, BRICK_DARK, 4);
+  pushArchIntradosReturn(solid, edge, along, springY, radius * 0.98, backingOut, trimOut, BRICK_DARK, COMMERCE_ARCH_CONSTRUCTION_SEGMENTS.intrados);
 
   pushPanel(glazing, edge, along, centerY, width, rectangularHeight, glassOut, glassHex, 0.84);
-  pushArchFan(glazing, edge, along, springY, radius * 0.96, glassOut, glassHex, 5, 0.84);
+  pushArchFan(glazing, edge, along, springY, radius * 0.96, glassOut, glassHex, COMMERCE_ARCH_CONSTRUCTION_SEGMENTS.glazingFan, 0.84);
 
   for (const side of [-1, 1]) {
     pushPanel(solid, edge, along + side * (radius + 0.055), baseY + rectangularHeight / 2, 0.11, rectangularHeight + 0.08, trimOut, trimHex, 0.97);
   }
-  pushArchRing(solid, edge, along, springY, radius * 0.98, radius + 0.16, trimOut + 0.004, trimHex, 7);
+  pushArchRing(solid, edge, along, springY, radius * 0.98, radius + 0.16, trimOut + 0.004, trimHex, COMMERCE_ARCH_CONSTRUCTION_SEGMENTS.ring);
   pushPanel(solid, edge, along, baseY - 0.065, width + 0.34, 0.14, trimOut + 0.004, trimHex, 0.98);
   pushFacadeHorizontalReveal(solid, edge, along, width + 0.34, baseY - 0.012, 0.035, 0.22, trimHex, true, 0.95);
 
@@ -976,6 +1015,90 @@ function decorateRobertsonEdge(
   return { archedOpenings: bayAlongs.length, upperOrderPilasters };
 }
 
+const ROBERTSON_PORTAL_DEPTH_CONSTRUCTION = {
+  backingOutwardMeters: 0.218,
+  glazingOutwardMeters: 0.255,
+  masonryFaceOutwardMeters: 0.58,
+  casingFaceOutwardMeters: 0.615,
+  capFaceOutwardMeters: 0.69,
+  minimumGlazingToMasonrySeparationMeters: 0.325,
+  minimumCasingProudSeparationMeters: 0.035,
+} as const;
+
+/**
+ * Robertson's large rectangular entrance ring. The base shell cannot be cut,
+ * so the dark backing and glazing are layered behind a real projected masonry
+ * frame; perpendicular jamb/head/threshold returns carry the close-range
+ * depth cue instead of a coplanar pale rectangle.
+ */
+function pushRobertsonConstructedEntrancePortal(
+  solid: Sink,
+  glazing: Sink,
+  edge: FacadeEdge,
+  along: number,
+  entranceBase: number,
+): void {
+  const depth = ROBERTSON_PORTAL_DEPTH_CONSTRUCTION;
+  const openingWidth = 4.18;
+  const openingBase = entranceBase + 0.32;
+  const openingHeight = 2.68;
+  const headY = openingBase + openingHeight;
+  const centerY = openingBase + openingHeight / 2;
+  const wallOut = 0.026;
+  const jambBackOut = 0.27;
+  const headBackOut = 0.25;
+  const thresholdBackOut = 0.18;
+
+  pushPanel(solid, edge, along, centerY, openingWidth + 0.34, openingHeight + 0.18, depth.backingOutwardMeters, OPENING_SHADOW, 0.64);
+  for (const side of [-1, 1]) {
+    pushFacadeVerticalReveal(
+      solid,
+      edge,
+      along + side * openingWidth / 2,
+      openingBase,
+      headY,
+      wallOut,
+      jambBackOut,
+      BRICK_DARK,
+      side as -1 | 1,
+    );
+  }
+  pushFacadeHorizontalReveal(solid, edge, along, openingWidth, openingBase, wallOut, thresholdBackOut, BRICK_DARK, true, 0.72);
+  pushFacadeHorizontalReveal(solid, edge, along, openingWidth, headY, wallOut, headBackOut, BRICK_DARK, false, 0.76);
+
+  // Glazing and its narrow door mullions sit behind the masonry face. The
+  // central meeting stile and side lights preserve the large opening scale
+  // without inventing unsupported ornamental tracery.
+  pushGlassGrid(solid, glazing, edge, along, openingBase + 0.08, openingWidth - 0.22, openingHeight - 0.18, 3, 1, STONE, COMMERCE_GLASS, depth.glazingOutwardMeters);
+
+  // Projected masonry jambs and head form the rectangular ring. Their front
+  // plane is more than 0.32 m proud of the glass; narrow inner casing pieces
+  // are a second, still prouder layer rather than coplanar white stickers.
+  for (const side of [-1, 1]) {
+    const jambAlong = along + side * (openingWidth / 2 + 0.25);
+    pushFacadeBox(solid, edge, jambAlong, 0.27, 0.5, depth.masonryFaceOutwardMeters - 0.27, entranceBase + 0.16, headY + 0.18, BRICK);
+    pushPanel(
+      solid,
+      edge,
+      along + side * (openingWidth / 2 + 0.035),
+      centerY,
+      0.12,
+      openingHeight + 0.08,
+      depth.casingFaceOutwardMeters,
+      PRECAST_PALE,
+      0.98,
+    );
+  }
+  pushFacadeBox(solid, edge, along, 0.25, openingWidth + 1.0, depth.masonryFaceOutwardMeters - 0.25, headY, headY + 0.38, BRICK);
+  pushPanel(solid, edge, along, headY + 0.04, openingWidth + 0.18, 0.12, depth.casingFaceOutwardMeters, PRECAST_PALE, 0.98);
+  pushFacadeBox(solid, edge, along, 0.27, openingWidth + 1.22, depth.capFaceOutwardMeters - 0.27, headY + 0.38, headY + 0.56, PRECAST_PALE);
+  pushFacadeHorizontalReveal(solid, edge, along, openingWidth + 1.22, headY + 0.378, depth.masonryFaceOutwardMeters, depth.capFaceOutwardMeters, PRECAST_PALE, false, 0.78);
+
+  // Threshold construction is a shallow stone plinth tied into the existing
+  // stair flight, bounded in depth so it does not become a second foreground slab.
+  pushFacadeBox(solid, edge, along, 0.18, openingWidth + 0.72, 0.56, entranceBase + 0.02, entranceBase + 0.2, STONE);
+}
+
 function decorateRobertson(building: WorldBuilding, solid: Sink, glazing: Sink, baseY: number, terrain?: TerrainSampler): { edges: number; archedOpenings: number; continuousChains: number; continuousFragments: number; upperOrderPilasters: number; longestContinuousSpanMeters: number } {
   const edges = facadeEdges(building.footprint);
   const targets: readonly Vec2[] = [
@@ -1037,18 +1160,7 @@ function decorateRobertson(building: WorldBuilding, solid: Sink, glazing: Sink, 
         pushMasonryRowMask(solid, adjoiningEntranceEdge, 0, adjoiningEntranceEdge.length * 0.88, floorY, floorY === baseY + 1.92 ? 2.75 : 2.55, CONFLICT_MASK_BRICK);
       }
     }
-    pushPanel(solid, entrance, along, entranceBase + 1.72, 4.75, 2.92, MASKED_OPENING_BACKING_OUT, OPENING_SHADOW, 0.64);
-    for (const side of [-1, 1]) {
-      pushFacadeVerticalReveal(solid, entrance, along + side * 2.22, entranceBase + 0.32, entranceBase + 3.02, 0.2, 0.38, BRICK_DARK, side as -1 | 1);
-    }
-    pushFacadeHorizontalReveal(solid, entrance, along, 4.42, entranceBase + 0.32, 0.2, 0.38, BRICK_DARK, true, 0.74);
-    pushFacadeHorizontalReveal(solid, entrance, along, 4.42, entranceBase + 3.02, 0.2, 0.38, BRICK_DARK, false, 0.78);
-    pushGlassGrid(solid, glazing, entrance, along, entranceBase + 0.35, 4.4, 2.65, 2, 1, STONE, COMMERCE_GLASS, 0.24);
-    for (const side of [-1, 1]) {
-      pushFacadeBox(solid, entrance, along + side * 2.42, 0.13, 0.38, 0.42, entranceBase + 0.18, entranceBase + 3.12, STONE);
-    }
-    pushFacadeBox(solid, entrance, along, 0.15, 5.18, 0.46, entranceBase + 3.0, entranceBase + 3.34, STONE);
-    pushFacadeBox(solid, entrance, along, 0.18, 4.9, 0.58, entranceBase + 0.02, entranceBase + 0.18, STONE);
+    pushRobertsonConstructedEntrancePortal(solid, glazing, entrance, along, entranceBase);
     pushTerrainMediatedEntranceSteps(solid, entrance, along, 5.6, 1.8, entranceBase + 0.34, CONCRETE, terrain);
   }
   return {
@@ -1163,6 +1275,33 @@ function decorateCobb(building: WorldBuilding, solid: Sink, glazing: Sink, baseY
   return { courtyardBays, courtyardBayPitchDerived: courtyardBays > 0 };
 }
 
+
+function pushTriFacingLocal(
+  sink: Sink,
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+  c: readonly [number, number, number],
+  nx: number,
+  ny: number,
+  nz: number,
+  hex: number,
+  tint = 1,
+): void {
+  const abx = b[0] - a[0];
+  const aby = b[1] - a[1];
+  const abz = b[2] - a[2];
+  const acx = c[0] - a[0];
+  const acy = c[1] - a[1];
+  const acz = c[2] - a[2];
+  const crossX = aby * acz - abz * acy;
+  const crossY = abz * acx - abx * acz;
+  const crossZ = abx * acy - aby * acx;
+  const flip = crossX * nx + crossY * ny + crossZ * nz < 0;
+  const [r, g, bl] = colorRGB(hex);
+  if (flip) pushTri(sink, a[0], a[1], a[2], c[0], c[1], c[2], b[0], b[1], b[2], nx, ny, nz, r * tint, g * tint, bl * tint);
+  else pushTri(sink, a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], nx, ny, nz, r * tint, g * tint, bl * tint);
+}
+
 function pushTerrainMediatedEntranceSteps(
   solid: Sink,
   edge: FacadeEdge,
@@ -1177,34 +1316,130 @@ function pushTerrainMediatedEntranceSteps(
   const lowerY = terrain ? terrain.sampleHeight(outerX, outerZ) : upperY - 0.6;
   // Cross-slopes are common at Commerce thresholds, but the finished stair is
   // not a terrain-following retaining fin. Use the outer walking grade for the
-  // first riser and let the overlapping masonry treads mediate the rest.
+  // first riser and let the stepped masonry construction mediate the rest.
   const rise = Math.max(0.24, upperY - lowerY);
   const steps = Math.max(3, Math.ceil(rise / 0.18));
-  const riserHex = 0x777268;
   // Tall raised-datum flights need occasional landing depth; otherwise a
   // mathematically correct riser count compresses into a corrugated ramp.
-  // Reserve half a metre at every sixth riser on long flights while keeping
-  // the overall footprint bounded by the caller's explicit terrace depth.
+  // Reserve half a metre at every sixth riser on long flights and a shallow
+  // outer landing/plinth at grade while keeping the overall footprint bounded
+  // by the caller's explicit terrace depth.
   const landingCount = steps > 8 ? Math.floor((steps - 1) / 6) : 0;
-  const treadDepth = (depth - landingCount * 0.5) / steps;
+  const outerLandingDepth = Math.min(0.36, Math.max(0.18, depth * 0.12));
+  const treadDepth = (depth - outerLandingDepth - landingCount * 0.5) / steps;
+  const treadHex = PRECAST_PALE;
+  const riserHex = 0x7d766b;
   let cursor = 0;
+
+  commerceStairConstructionTally.flights += 1;
+  commerceStairConstructionTally.treads += steps;
+  commerceStairConstructionTally.risers += steps;
+  commerceStairConstructionTally.intermediateLandings += landingCount;
+  commerceStairConstructionTally.bottomLandings += 1;
+  commerceStairConstructionTally.minimumTreadDepthMeters = Math.min(
+    commerceStairConstructionTally.minimumTreadDepthMeters,
+    treadDepth,
+  );
+
   for (let step = 0; step < steps; step += 1) {
     const landing = landingCount > 0 && (step + 1) % 6 === 0 && step < steps - 1;
     const runDepth = treadDepth + (landing ? 0.5 : 0);
     const progress = 1 - (step + 0.5) / steps;
     const topY = lowerY + rise * progress + 0.035;
+    const nextProgress = step === steps - 1 ? 0 : 1 - (step + 1.5) / steps;
+    const nextTopY = step === steps - 1 ? lowerY + 0.018 : lowerY + rise * nextProgress + 0.035;
     const innerOut = cursor;
-    const outerOut = cursor + runDepth + 0.035;
-    // Each masonry tread is thick enough to overlap the next riser vertically,
-    // producing one stepped solid flight rather than floating ribbons. A pale
-    // cap and narrow shadowed riser line keep the walking surface legible;
-    // the lowest tread embeds slightly into the sampled outer grade instead of
-    // extending triangular retaining fins down the cross-slope.
-    pushFacadeBox(solid, edge, along, innerOut, width, runDepth + 0.06, topY - 0.32, topY, hex);
-    pushFacadeHorizontalReveal(solid, edge, along, width, topY + 0.004, innerOut, outerOut, PRECAST_PALE, true, 0.98);
-    pushPanel(solid, edge, along, topY - 0.045, width - 0.04, 0.045, outerOut + 0.006, riserHex, 0.9);
+    const outerOut = cursor + runDepth;
+    const riserHeight = Math.max(0.025, topY - nextTopY);
+    commerceStairConstructionTally.maximumRiserMeters = Math.max(
+      commerceStairConstructionTally.maximumRiserMeters,
+      riserHeight,
+    );
+
+    // Each tread is a shallow solid mineral box whose vertical side faces
+    // form continuous stepped cheek walls. Lower treads overlap a few
+    // centimetres beneath the tread behind them, so the stair is one continuous
+    // solid in side profile rather than a row of exactly abutting boxes whose
+    // internal faces can z-fight or admit triangular grass reads.
+    const treadThickness = Math.max(0.2, riserHeight + 0.08);
+    const rearOverlap = step === 0 ? 0 : Math.min(0.028, runDepth * 0.18);
+    pushFacadeBox(solid, edge, along, innerOut - rearOverlap, width, runDepth + rearOverlap, topY - treadThickness, topY, treadHex);
+    // Split the face into a pale structural nosing fascia and a recessed
+    // darker riser below it. This is physical walking-scale construction, not
+    // a color texture: even on the steep raised-datum flight the step rhythm
+    // remains legible instead of merging into a flat gray wall.
+    const nosingHeight = Math.min(0.048, riserHeight * 0.34);
+    // Carry the riser face down to the bottom of the tread box. The lower
+    // overlap is hidden behind the next tread in elevation but closes the
+    // shallow see-through seam that otherwise appears at oblique grazing angles.
+    const riserFaceBottom = topY - treadThickness;
+    const lowerRiserHeight = Math.max(0.018, topY - nosingHeight - riserFaceBottom);
+    pushPanel(
+      solid,
+      edge,
+      along,
+      riserFaceBottom + lowerRiserHeight / 2,
+      width - 0.035,
+      lowerRiserHeight,
+      outerOut + 0.004,
+      riserHex,
+      0.96,
+    );
+    pushPanel(
+      solid,
+      edge,
+      along,
+      topY - nosingHeight / 2,
+      width - 0.018,
+      nosingHeight,
+      outerOut + 0.008,
+      treadHex,
+      0.94,
+    );
+    // The box's two side walls are counted as cheek construction even though
+    // they are emitted as integral faces of the tread solid rather than as
+    // separate paper-thin fins.
+    commerceStairConstructionTally.sideCheekPlanes += 2;
     cursor += runDepth;
   }
+
+  // Closed sloping stringer/cheek walls bind the outermost side edges of the
+  // treads. Each is a single quad (two triangles) just outside the walking
+  // width: enough to block see-through grass slivers and read as mineral side
+  // construction, while replacement-first arch budgeting keeps the total cost
+  // inside the fixed +500 triangle bound.
+  for (const side of [-1, 1]) {
+    const cheekAlong = along + side * (width / 2 + 0.014);
+    const normalX = edge.tx * side;
+    const normalZ = edge.tz * side;
+    const [aix, aiz] = facadePoint(edge, cheekAlong, 0.0);
+    const [box, boz] = facadePoint(edge, cheekAlong, depth);
+    const a: [number, number, number] = [aix, upperY + 0.01, aiz];
+    const b: [number, number, number] = [box, lowerY + 0.02, boz];
+    const c: [number, number, number] = [box, lowerY - 0.16, boz];
+    const d: [number, number, number] = [aix, upperY - 0.34, aiz];
+    pushTriFacingLocal(solid, a, b, c, normalX, 0, normalZ, riserHex, 0.92);
+    pushTriFacingLocal(solid, a, c, d, normalX, 0, normalZ, riserHex, 0.92);
+  }
+
+  // A shallow outer landing and low grounded plinth terminate the bottom riser
+  // at grade. The plinth is deliberately only the outer landing depth: it is a
+  // bearing/contact course, not another broad slab projecting into the lawn.
+  const landingTop = lowerY + 0.018;
+  // The grounded bottom plinth contributes the final pair of cheek side walls.
+  commerceStairConstructionTally.sideCheekPlanes += 2;
+  pushTerrainGroundedFacadeBox(
+    solid,
+    edge,
+    along,
+    cursor,
+    width + 0.08,
+    Math.max(0.05, depth - cursor),
+    landingTop,
+    hex,
+    terrain,
+    lowerY - 0.16,
+  );
 }
 
 function decorateShumway(building: WorldBuilding, solid: Sink, glazing: Sink, baseY: number, terrain?: TerrainSampler): {
@@ -1358,6 +1593,7 @@ export function buildCommercePrecinctLandmark(
   const solid = createSink();
   const glazing = createSink();
   ordinaryShellConflictMaskCount = 0;
+  commerceStairConstructionTally = emptyCommerceStairConstructionTally();
   const byId = new Map(world.buildings.map((building) => [building.id, building]));
   const rouss = byId.get(COMMERCE_PRECINCT_BUILDING_IDS.rouss);
   const robertson = byId.get(COMMERCE_PRECINCT_BUILDING_IDS.robertson);
@@ -1402,17 +1638,41 @@ export function buildCommercePrecinctLandmark(
     robertsonArchedOpenings: robertsonCounts.archedOpenings,
     robertsonArcadeRevealDepthMeters: 0.45,
     robertsonArchedLoggiaDepthConstruction: "dark-recessed-backing-semicircular-arch-ring-jamb-returns-and-curved-intrados-depth",
+    commerceDetailedArchBackingFanSegments: COMMERCE_ARCH_CONSTRUCTION_SEGMENTS.backingFan,
+    commerceDetailedArchGlazingFanSegments: COMMERCE_ARCH_CONSTRUCTION_SEGMENTS.glazingFan,
+    commerceDetailedArchRingSegments: COMMERCE_ARCH_CONSTRUCTION_SEGMENTS.ring,
+    commerceDetailedArchIntradosSegments: COMMERCE_ARCH_CONSTRUCTION_SEGMENTS.intrados,
+    commerceDetailedArchMaximumRingChordDegrees: 20,
+    commerceDetailedArchContinuityConstruction: "nine-segment-visible-semicircular-ring-and-glass-perimeter-with-perpendicular-intrados-depth-preserved-across-continuous-bay-order",
     robertsonContinuousCourtOrderChains: robertsonCounts.continuousChains,
     robertsonContinuousCourtOrderFragments: robertsonCounts.continuousFragments,
     robertsonLongestContinuousCourtOrderSpanMeters: robertsonCounts.longestContinuousSpanMeters,
     robertsonUpperOrderPilasters: robertsonCounts.upperOrderPilasters,
     robertsonContinuousBayPitchMeters: 3.35,
+    robertsonEntrancePortalBackingOutwardMeters: ROBERTSON_PORTAL_DEPTH_CONSTRUCTION.backingOutwardMeters,
+    robertsonEntrancePortalGlazingOutwardMeters: ROBERTSON_PORTAL_DEPTH_CONSTRUCTION.glazingOutwardMeters,
+    robertsonEntrancePortalMasonryFaceOutwardMeters: ROBERTSON_PORTAL_DEPTH_CONSTRUCTION.masonryFaceOutwardMeters,
+    robertsonEntrancePortalCasingFaceOutwardMeters: ROBERTSON_PORTAL_DEPTH_CONSTRUCTION.casingFaceOutwardMeters,
+    robertsonEntrancePortalCapFaceOutwardMeters: ROBERTSON_PORTAL_DEPTH_CONSTRUCTION.capFaceOutwardMeters,
+    robertsonEntrancePortalMinimumGlazingToMasonrySeparationMeters: ROBERTSON_PORTAL_DEPTH_CONSTRUCTION.minimumGlazingToMasonrySeparationMeters,
+    robertsonEntrancePortalNoCoplanarStickerEpsilonMeters: ROBERTSON_PORTAL_DEPTH_CONSTRUCTION.minimumCasingProudSeparationMeters,
+    robertsonEntrancePortalConstruction: "recessed-dark-backing-glazing-behind-projected-masonry-rectangular-ring-perpendicular-jamb-head-threshold-returns-layered-casing-and-cap-no-coplanar-sticker",
     commerceCourtOrderFacadeTreatment: "continuous-collinear-chain-grid-full-measured-fragment-spans-no-12-meter-truncation",
     roussRobertsonCourtOrderProvenance: "measured:OSM-footprint-fragments-and-wall-heights;derived:continuous-3.35m-bay-phase-across-collinear-fragments;evidence-bounded-inference:lower-arch-order-upper-pilaster-rhythm-and-intrados-depth-from-registered-RoussHall03-reference-no-vendored-image",
     robertsonSingleScalarMeasuredHeightExempt: true,
     cobbPreservedHospitalDriveBar: true,
     cobbSolariumLaylight: false,
     cobbMeasuredWallHeightMeters: MEASURED_BUILDING_HEIGHT_BY_ID.get(COMMERCE_PRECINCT_BUILDING_IDS.cobb)?.heightMeters ?? 0,
+    commerceEntranceStairFlights: commerceStairConstructionTally.flights,
+    commerceEntranceStairTreads: commerceStairConstructionTally.treads,
+    commerceEntranceStairRisers: commerceStairConstructionTally.risers,
+    commerceEntranceStairSideCheekPlanes: commerceStairConstructionTally.sideCheekPlanes,
+    commerceEntranceStairBottomLandings: commerceStairConstructionTally.bottomLandings,
+    commerceEntranceStairIntermediateLandings: commerceStairConstructionTally.intermediateLandings,
+    commerceEntranceStairMaximumRiserMeters: Number(commerceStairConstructionTally.maximumRiserMeters.toFixed(3)),
+    commerceEntranceStairMinimumTreadDepthMeters: Number(commerceStairConstructionTally.minimumTreadDepthMeters.toFixed(3)),
+    commerceEntranceStairConstruction: "separate-mineral-tread-planes-full-height-risers-stepped-side-cheeks-bottom-landing-plinths-and-terrain-contact",
+    commerceEntranceStairEvidence: "measured:terrain-height-difference-and-authored-threshold-footprint;derived:riser-count-and-landing-spacing;evidence-bounded-inference:mineral-tread-riser-cheek-and-plinth-proportions",
     cobbCourtyardBayPitchDerived: cobbCounts.courtyardBayPitchDerived,
     cobbCourtyardBayCount: cobbCounts.courtyardBays,
     shumwayJpaBayCount: shumwayCounts.jpaBays,
