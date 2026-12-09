@@ -62,8 +62,9 @@ function coloredTriangleCount(
 
 describe("Academical Village close-range fidelity model", () => {
   it("documents measured, derived, and inferred rhythm/depth constraints without claiming carved reconstruction", () => {
-    expect(LAWN_COLONNADE_RHYTHM_MODEL.structuralColumnSpacingMeters).toBeCloseTo(4.2, 5);
+    expect(LAWN_COLONNADE_RHYTHM_MODEL.structuralColumnSpacingMeters).toBeCloseTo(1.92, 5);
     expect(LAWN_COLONNADE_RHYTHM_MODEL.frontageBaySpacingMeters).toBeCloseTo(4.15, 5);
+    expect(LAWN_COLONNADE_RHYTHM_MODEL.source).toContain("HABS VA,2-CHAR,1B");
     expect(LAWN_COLONNADE_RHYTHM_MODEL.inference).toContain("not a claim");
 
     expect(ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.drumWindowRevealMeters).toBeGreaterThan(0.1);
@@ -115,12 +116,13 @@ describe("Academical Village close-range fidelity model", () => {
     expect(meshCount(lawn)).toBe(1);
     expect(meshCount(pavilions)).toBe(1);
     expect(triangleCount(rotunda)).toBe(9710);
-    // Continuous serpentine wall ribbons add 1,964 net triangles to recover
-    // the measured plan within 80 mm after removing the hidden body cap:
-    // 22,446 + 124 herringbone triangles is exactly 22,570.
-    expect(triangleCount(lawn)).toBe(22446);
+    // The measured HABS colonnade rhythm plus the continuous serpentine wall
+    // ribbons (+1,964 triangles recovering the measured plan within 80 mm) keep
+    // one merged architectural mesh plus the bounded herringbone floor mesh:
+    // 24,102 + 124 is exactly 24,226.
+    expect(triangleCount(lawn)).toBe(24102);
     expect(triangleCount(herringbone)).toBe(124);
-    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(22570);
+    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(24226);
     expect(triangleCount(pavilions)).toBe(13268);
     materials.dispose();
   });

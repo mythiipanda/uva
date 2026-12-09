@@ -1,5 +1,6 @@
 import type { Vec2, WorldLine, WorldSnapshot } from "@/types/world";
-import { axisCoords, axisPoint, type LawnAxis, lawnAxis } from "./lawn";
+import { axisCoords, axisPoint, type LawnAxis, lawnAxis, pavilionSpecs } from "./lawn";
+import { pavilionVisualDimensions } from "./landmarks/pavilion";
 import type { TerrainSampler } from "./terrain-sampler";
 
 /**
@@ -40,6 +41,14 @@ export interface RotundaSection {
   platformElevation: number;
 }
 
+export interface ColonnadePavilionInterruption {
+  pavilionId: string;
+  side: -1 | 1;
+  minT: number;
+  maxT: number;
+  widthMeters: number;
+}
+
 export interface LawnSection {
   axis: LawnAxis;
   minT: number;
@@ -49,6 +58,7 @@ export interface LawnSection {
   rotunda: RotundaSection;
   terraceEdges: LawnTerraceEdge[];
   colonnadePaths: Partial<Record<-1 | 1, WorldLine>>;
+  colonnadePavilionInterruptions: ColonnadePavilionInterruption[];
 }
 
 export const ROTUNDA_STAIR = {
@@ -65,6 +75,8 @@ export const ROTUNDA_WINGS = {
   centerX: 23.0,
   centerT: 10.8,
 } as const;
+
+export const LAWN_COLONNADE_COLUMN_SPACING_METERS = 1.92;
 
 export const HABS_LAWN_TERRACE_FALLS = {
   /** HABS measured text: first fall 35 in. */
@@ -202,6 +214,22 @@ export function buildLawnSection(world: WorldSnapshot, terrain?: Pick<TerrainSam
   if (west) colonnadePaths[-1] = west;
   if (east) colonnadePaths[1] = east;
 
+  // Student-room colonnade columns terminate at pavilion fronts; the pavilion
+  // builders supply their own portico orders there. Use the same rendered
+  // pavilion widths consumed by collision, with a half-column construction
+  // bearing margin so a generic range column cannot intersect a pavilion jamb.
+  const colonnadePavilionInterruptions = pavilionSpecs(world, axis).map((spec) => {
+    const width = pavilionVisualDimensions(spec).width + 0.5;
+    const centerT = (spec.minT + spec.maxT) / 2;
+    return {
+      pavilionId: spec.id,
+      side: spec.side,
+      minT: centerT - width / 2,
+      maxT: centerT + width / 2,
+      widthMeters: width,
+    };
+  });
+
   return {
     axis,
     minT: extents.minT,
@@ -222,6 +250,7 @@ export function buildLawnSection(world: WorldSnapshot, terrain?: Pick<TerrainSam
     },
     terraceEdges,
     colonnadePaths,
+    colonnadePavilionInterruptions,
   };
 }
 
@@ -330,7 +359,7 @@ export interface ColonnadeColumnPosition {
 
 /** Shared rendered/collision column positions. Both surfaces consume exactly
  * these positions instead of independently approximating the colonnade rhythm. */
-export function colonnadeColumnPositions(section: LawnSection, side: -1 | 1, t0 = 12, t1 = 198, spacing = 4.2): ColonnadeColumnPosition[] {
+export function colonnadeColumnPositions(section: LawnSection, side: -1 | 1, t0 = 12, t1 = 198, spacing = LAWN_COLONNADE_COLUMN_SPACING_METERS): ColonnadeColumnPosition[] {
   const line = section.colonnadePaths[side];
   if (!line) return [];
   return sampleLongitudinalCenterline(line, section.axis, t0, t1, spacing).map((point) => {
@@ -338,5 +367,7 @@ export function colonnadeColumnPositions(section: LawnSection, side: -1 | 1, t0 
     const l = coord.l - side * 1.05;
     const adjusted = axisPoint(section.axis, coord.t, l);
     return { x: adjusted[0], z: adjusted[1], t: coord.t, l };
-  });
+  }).filter((position) => !section.colonnadePavilionInterruptions.some((interruption) => (
+    interruption.side === side && position.t >= interruption.minT && position.t <= interruption.maxT
+  )));
 }

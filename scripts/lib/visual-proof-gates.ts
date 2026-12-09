@@ -315,7 +315,7 @@ export const LAWN_AXIS_FIXED_VIEW_FRAME = {
 
 export const EAST_LAWN_COLONNADE_INTERIOR_VIEW: VisualProofCuratedViewTarget = {
   frame: LAWN_AXIS_FIXED_VIEW_FRAME,
-  playerPlanU: -109.37402732322184,
+  playerPlanU: -110.03402732322184,
   playerPlanV: 30.64818271876066,
   targetPlanU: -54.07402732322184,
   targetPlanV: 30.64818271876066,
