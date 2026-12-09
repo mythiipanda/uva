@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import type { Vec2, WorldLine, WorldSnapshot } from "@/types/world";
+import type { Vec2, WorldSnapshot } from "@/types/world";
 import {
   BRICK,
   BRICK_DARK,
@@ -17,12 +17,14 @@ import { pushFlatRibbon, pushWallStrip } from "../ribbons";
 import { axisCoords, axisPoint, lawnAxis, type LawnAxis } from "../lawn";
 import { buildLawnSection, colonnadeColumnPositions, sampleLongitudinalCenterline, terraceSegmentElevations, type ColonnadeColumnPosition, type LawnSection } from "../lawn-section";
 import {
-  polylineLength,
   pushOrientedBox,
   pushOrientedVerticalPanel,
   pushPrism,
 } from "./classical";
 import { appendGeometrySink, pushAcademicalRailLattice, pushSingleSidedVerticalPanel, verticalPanelNormalSign } from "./academical-order";
+import { emitSerpentineWalls } from "./serpentine-walls";
+
+export { wallIsCentralSerpentine } from "./serpentine-walls";
 
 // CF-003 proves diagonal brick units and visible joints/wear, not exact paint
 // values. These restrained value shifts are authored material-response
@@ -273,32 +275,6 @@ function colonnadeRuns(section: LawnSection): ColonnadeRun[] {
     }
   }
   return runs;
-}
-
-export function wallIsCentralSerpentine(line: WorldLine, axis: LawnAxis): boolean {
-  if (line.kind !== "wall" || line.points.length < 4) return false;
-  const coords = line.points.map((p) => axisCoords(axis, p[0], p[1]));
-  const ts = coords.map((c) => c.t);
-  const ls = coords.map((c) => c.l);
-  if (Math.max(...ts) < 2 || Math.min(...ts) > axis.length - 45) return false;
-  if (Math.max(...ls) < 34 && Math.min(...ls) > -34) return false;
-  const length = polylineLength(line.points);
-  if (length < 28) return false;
-  const first = line.points[0]!;
-  const last = line.points[line.points.length - 1]!;
-  const chord = Math.hypot(last[0] - first[0], last[1] - first[1]);
-  const closed = chord < 0.8;
-  const meander = length / Math.max(chord, 0.8);
-  return line.points.length >= 8 || closed || meander > 1.38;
-}
-
-/** Keeps every other tightly sampled OSM vertex; the wave survives, the triangle count halves. */
-function wallRenderPoints(points: readonly Vec2[]): readonly Vec2[] {
-  if (points.length <= 20) return points;
-  const thinned = points.filter((_point, index) => index % 2 === 0);
-  const last = points[points.length - 1]!;
-  if (thinned[thinned.length - 1] !== last) thinned.push(last);
-  return thinned;
 }
 
 function pushRibbonUnderside(sink: GeometrySink, points: readonly Vec2[], width: number, y: number, hex: number): void {
@@ -652,15 +628,7 @@ export function buildLawnLandmark(
     }
   }
 
-  let serpentineCount = 0;
-  for (const line of world.lines) {
-    if (!wallIsCentralSerpentine(line, axis)) continue;
-    serpentineCount += 1;
-    const renderPoints = wallRenderPoints(line.points);
-    // Slightly wider and taller than the base terrain wall, with dark soldier-course coping.
-    pushWallStrip(sink, renderPoints, Math.max(0.46, line.width + 0.06), 1.31, BRICK, 0.015);
-    pushWallStrip(sink, renderPoints, Math.max(0.56, line.width + 0.16), 0.13, BRICK_DARK, 1.32);
-  }
+  const serpentineCount = emitSerpentineWalls(sink, world, axis);
 
   if (section) {
     const paving = buildColonnadePavingMesh(runs, terrain);
