@@ -70,19 +70,38 @@ describe("Commerce precinct landmark overlay", () => {
       roussMeasuredWallHeightMeters: 9.7,
       robertsonArcadedLoggiaEdges: 8,
       robertsonArchedLoggiaDepthConstruction: "dark-recessed-backing-semicircular-arch-ring-and-jamb-returns",
+      robertsonArcadeRevealDepthMeters: 0.32,
       robertsonSingleScalarMeasuredHeightExempt: true,
       cobbPreservedHospitalDriveBar: true,
-      cobbSolariumLaylight: true,
+      cobbSolariumLaylight: false,
       cobbMeasuredWallHeightMeters: 12.1,
-      shumwayRectangularJpaBays: 5,
-      shumwayLargePrecastGridWindowHierarchy: true,
+      cobbCourtyardBayPitchDerived: true,
+      shumwayJpaBayCount: 5,
+      shumwayJpaArchedWindowCount: 19,
+      shumwayGrandClassroomCentralArch: true,
+      shumwayLargeArchedWindowHierarchy: true,
       shumwayCrescentAtriumGlassSegments: 7,
+      shumwayCrescentAtriumGlassRows: 2,
+      shumwayCrescentAtriumMaximumGlassHeightMeters: 8.2,
       shumwayMeasuredWallHeightMeters: 17.6,
-      commerceSparseInferredCourtyardPergolaCue: true,
+      commerceSparseInferredCourtyardPergolaCue: false,
       consumesBuildingFootprint: false,
     });
+    // Regression guards for the strongest Shumway evidence: the facade must
+    // not collapse back to the prior rectangular sticker-grid reading, and the
+    // Commerce-local ordinary-shell conflict masking must remain present.
+    expect(landmark.userData.features.shumwayRectangularJpaBays).toBeUndefined();
+    expect(landmark.userData.features.shumwayJpaArchedWindowCount).toBe(19);
+    expect(landmark.userData.features.shumwayGrandClassroomCentralArch).toBe(true);
+    expect(landmark.userData.features.commerceOrdinaryShellConflictMasks).toBe(72);
+    expect(landmark.userData.features.robertsonArchedOpenings).toBeGreaterThanOrEqual(16);
+    expect(landmark.userData.features.robertsonArcadeRevealDepthMeters).toBeGreaterThanOrEqual(0.25);
+    expect(landmark.userData.features.robertsonArcadeRevealDepthMeters).toBeLessThanOrEqual(0.45);
+    expect(landmark.userData.features.cobbCourtyardBayCount).toBeGreaterThanOrEqual(10);
+    expect(landmark.userData.features.cobbCourtyardBayCount).toBeLessThanOrEqual(12);
+    expect(landmark.userData.features.shumwayCrescentAtriumMaximumGlassHeightMeters).toBeLessThanOrEqual(8.3);
     expect(landmark.userData.features.accessibleGradeTerraceEdges).toBeGreaterThanOrEqual(3);
-    expect(landmark.userData.features.commerceSparseGroundedInferredShrubCount).toBe(15);
+    expect(landmark.userData.features.commerceSparseGroundedInferredShrubCount).toBe(0);
     expect(landmark.userData.evidenceQuality).toBe("curated-public-evidence-inferred-dimensions");
     const sources = landmark.userData.evidenceSources as string[];
     expect(sources.some((url) => url.includes("ramsa.com"))).toBe(true);
