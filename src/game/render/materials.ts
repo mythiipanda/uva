@@ -448,15 +448,25 @@ float uvaSeedUnit = 0.5;
 if (uvaInputColor.r < -0.5) {
   uvaFacadeLane = 1.0;
   uvaFacadeUv = uvaInputColor.gb;
-  float uvaWallMode = floor((uvaFacadeUv.y + 512.0) / 1024.0);
+  // Facade metadata is split by numerical scale. The red channel carries only
+  // height/grid/seed below 8192, so rasterizer interpolation roundoff cannot
+  // cross its integer field boundaries. Discrete opening/material/confidence/
+  // roofline digits ride in 64-meter guarded bands inside facade V; wall-mode
+  // ownership remains far above them at a 65536 stride. Decoding recenters V
+  // before any height, mortar, opening, or pixel-pitch calculation consumes it.
+  float uvaWallMode = floor((uvaFacadeUv.y + 61440.0) / 65536.0);
   uvaGeometricOpeningOwner = mod(uvaWallMode, 2.0);
   uvaSuppressProceduralOpenings = step(2.0, uvaWallMode);
-  uvaFacadeUv.y -= uvaWallMode * 1024.0;
+  uvaFacadeUv.y -= uvaWallMode * 65536.0;
+  float uvaFacadeDetailCode = floor((48.0 - uvaFacadeUv.y) / 64.0);
+  uvaFacadeUv.y += uvaFacadeDetailCode * 64.0;
+  uvaRooflineIndex = floor(uvaFacadeDetailCode / 160.0);
+  float uvaFacadeDetailRemainder = uvaFacadeDetailCode - uvaRooflineIndex * 160.0;
+  uvaConfidenceIndex = floor(uvaFacadeDetailRemainder / 40.0);
+  uvaFacadeDetailRemainder -= uvaConfidenceIndex * 40.0;
+  uvaMaterialIndex = floor(uvaFacadeDetailRemainder / 8.0);
+  uvaOpeningIndex = uvaFacadeDetailRemainder - uvaMaterialIndex * 8.0;
   float uvaMeta = floor(-uvaInputColor.r - 0.5);
-  uvaOpeningIndex = uvaMetaField(uvaMeta, 8.0);
-  uvaMaterialIndex = uvaMetaField(uvaMeta, 8.0);
-  uvaConfidenceIndex = uvaMetaField(uvaMeta, 4.0);
-  uvaRooflineIndex = uvaMetaField(uvaMeta, 8.0);
   uvaHeightQ = uvaMetaField(uvaMeta, 64.0);
   uvaOpeningGridIndex = uvaMetaField(uvaMeta, 64.0);
   uvaSeedUnit = clamp(uvaMeta, 0.0, 1.0);

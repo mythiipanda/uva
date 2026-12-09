@@ -374,8 +374,8 @@ describe("ordinary fabric selective-depth v2 contract", () => {
     expect(exteriorWallVertices).toBeGreaterThan(0);
     // The surviving wall keeps normal facade-space V coordinates so the
     // continuous procedural punched rhythm remains legible between the true
-    // geometric recesses. A 1024-encoded mode would reproduce the rejected
-    // blank-wall suppression.
+    // geometric recesses. Owner-mode backing uses the guarded high facade-V
+    // stride rather than overlapping this normal-wall coordinate range.
     expect(Math.max(...selectiveWallEncodedV)).toBeLessThan(512);
     expect(wallVerticesInsideOpenings).toBe(0);
     expect(coplanarGlassInsideOpenings).toBe(0);
@@ -420,7 +420,7 @@ describe("ordinary fabric selective-depth v2 contract", () => {
     };
     (material.onBeforeCompile as unknown as (parameters: typeof shader, renderer: null) => void)(shader, null);
     expect(shader.fragmentShader).toContain("uvaGeometricOpeningOwner");
-    expect(shader.fragmentShader).toContain("uvaFacadeUv.y -= uvaWallMode * 1024.0");
+    expect(shader.fragmentShader).toContain("uvaFacadeUv.y -= uvaWallMode * 65536.0");
     expect(shader.fragmentShader).toContain("uvaShaderOpeningScale");
     expect(shader.fragmentShader).toContain("uvaOpeningFill * uvaShaderOpeningScale");
     expect(shader.fragmentShader).toContain("uvaWindowLines * 0.065 * uvaOpeningActive * uvaShaderOpeningScale");
