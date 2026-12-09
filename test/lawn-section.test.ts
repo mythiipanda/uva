@@ -4,8 +4,10 @@ import { createCollisionSystem } from "../src/game/world/collision";
 import { axisPoint, lawnAxis } from "../src/game/world/lawn";
 import {
   buildLawnSection,
+  colonnadeColumnPositions,
   HABS_LAWN_TERRACE_FALLS,
   isCentralLawnColonnadeRoofMass,
+  LAWN_COLONNADE_COLUMN_SPACING_METERS,
   ROTUNDA_STAIR,
   terraceSegmentElevations,
 } from "../src/game/world/lawn-section";
@@ -113,6 +115,14 @@ describe("Academical Village physical section model", () => {
   it("derives continuous covered-walk centerlines from the surviving longitudinal footways", () => {
     expect(section.colonnadePaths[-1]?.id).toBe("w267801594");
     expect(section.colonnadePaths[1]?.id).toBe("w267801599");
+    const westColumns = colonnadeColumnPositions(section, -1);
+    const eastColumns = colonnadeColumnPositions(section, 1);
+    expect(westColumns).toHaveLength(56);
+    expect(eastColumns).toHaveLength(59);
+    expect(westColumns[1]!.t - westColumns[0]!.t).toBeCloseTo(LAWN_COLONNADE_COLUMN_SPACING_METERS, 5);
+    expect(LAWN_COLONNADE_COLUMN_SPACING_METERS).toBeCloseTo(1.92, 5);
+    expect(westColumns.some((column) => column.t > 89 && column.t < 104)).toBe(false);
+    expect(eastColumns.some((column) => column.t > 180 && column.t < 196)).toBe(false);
     expect(isCentralLawnColonnadeRoofMass(world.buildings.find((building) => building.id === "w339379988")!, axis)).toBe(true);
     expect(isCentralLawnColonnadeRoofMass(world.buildings.find((building) => building.id === "w339379991")!, axis)).toBe(false);
     expect(world.buildings.find((building) => building.id === "w339379991")?.height).toBeGreaterThan(7);

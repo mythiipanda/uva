@@ -197,7 +197,7 @@ describe("visual proof gate definitions", () => {
     const collision = createCollisionSystem(world);
     for (const [id, playerX, playerZ] of [
       ["rotunda-portico-close-south", -11.6, 45],
-      ["east-lawn-colonnade-interior", 4.9203518586825155, 67.43841146563527],
+      ["east-lawn-colonnade-interior", 5.178830849364413, 66.83113178428896],
     ] as const) {
       const item = gate(id);
       const destination = resolveCuratedViewDestination(item, world, collision);

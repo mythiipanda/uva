@@ -15,7 +15,7 @@ import { buildGeometry, colorRGB, createSink, pushQuad, type GeometrySink } from
 import type { TerrainSampler } from "../terrain-sampler";
 import { pushFlatRibbon, pushWallStrip } from "../ribbons";
 import { axisCoords, axisPoint, lawnAxis, type LawnAxis } from "../lawn";
-import { buildLawnSection, colonnadeColumnPositions, sampleLongitudinalCenterline, terraceSegmentElevations, type ColonnadeColumnPosition, type LawnSection } from "../lawn-section";
+import { buildLawnSection, colonnadeColumnPositions, LAWN_COLONNADE_COLUMN_SPACING_METERS, sampleLongitudinalCenterline, terraceSegmentElevations, type ColonnadeColumnPosition, type LawnSection } from "../lawn-section";
 import {
   pushOrientedBox,
   pushOrientedVerticalPanel,
@@ -227,8 +227,8 @@ function buildColonnadePavingMesh(runs: readonly ColonnadeRun[], terrain: Terrai
 }
 
 export const LAWN_COLONNADE_RHYTHM_MODEL = {
-  source: "OSM covered-footway centerlines w267801594/w267801599 plus the documented small-room bay rhythm of Jefferson's ranges",
-  structuralColumnSpacingMeters: 4.2,
+  source: "OSM covered-footway centerlines w267801594/w267801599 plus HABS VA,2-CHAR,1B measured plan/elevation: student rooms are documented 13 ft wide and the drawn colonnade-center spacing scales to roughly 6.3 ft (1.92 m), about two columns per room bay",
+  structuralColumnSpacingMeters: LAWN_COLONNADE_COLUMN_SPACING_METERS,
   frontageBaySpacingMeters: 4.15,
   orderHeightMeters: 3.02,
   fasciaProjectionMeters: 0.48,
@@ -238,7 +238,7 @@ export const LAWN_COLONNADE_RHYTHM_MODEL = {
   openingJambDepthMeters: 0.18,
   columnBaseHeightMeters: 0.26,
   shutterHex: SHUTTER_GREEN,
-  inference: "Bay spacing is a low-poly quantization of the repetitive student-room/colonnade rhythm, not a claim of HABS-exact spacing. Reveal depths are walking-scale construction derivations rather than surveyed jamb dimensions.",
+  inference: "Column spacing is a low-poly reading of the repetitive HABS plan rhythm, not a claim of HABS-exact spacing. Generic student-room columns terminate at pavilion fronts rather than duplicating the documented pavilion portico orders. Reveal depths are walking-scale construction derivations rather than surveyed jamb dimensions.",
 } as const;
 
 interface ColonnadeRun {

@@ -85,7 +85,7 @@ describe("circulation-core bounded colonnade herringbone", () => {
     // The former flat floor ribbon already cost the same coarse triangles in
     // the merged Lawn mesh; the pattern is carried by one texture/material
     // instead of hundreds of raised joint strips.
-    expect(triangleCount(lawn!) + triangleCount(mesh)).toBeLessThanOrEqual(22600);
+    expect(triangleCount(lawn!) + triangleCount(mesh)).toBeLessThanOrEqual(24500);
     expect(triangleCount(lawn!) + triangleCount(mesh)).toBeGreaterThanOrEqual(18000);
     materials.dispose();
   });
