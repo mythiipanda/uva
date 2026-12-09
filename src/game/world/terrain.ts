@@ -2209,6 +2209,170 @@ function outsideRectanglePieces(triangle: readonly ClipVertex[], rect: Heightfie
   return pieces;
 }
 
+/**
+ * Exact Cobb front-stair mineral ownership pocket in world X/Z plan. The
+ * Commerce landmark owns this measured 5.4 m x 1.75 m stair/landing footprint;
+ * the continuous grass heightfield must terminate at its boundary rather than
+ * interpolate up through level treads on the measured cross-slope. Coordinates
+ * are intentionally local to this emission guard because terrain compilation
+ * cannot import the landmark overlay without creating a module cycle.
+ */
+function createCobbStairTerrainOwnershipPolygon(): Vec2[] {
+  const centerX = 45.3;
+  const centerZ = 328.8;
+  const tx = 0.9237421135716324;
+  const tz = 0.3830150227004336;
+  const nx = 0.3830150227004336;
+  const nz = -0.9237421135716324;
+  const halfWidth = 5.4 / 2;
+  const depth = 1.75;
+  const point = (lateral: number, outward: number): Vec2 => [
+    centerX + tx * lateral + nx * outward,
+    centerZ + tz * lateral + nz * outward,
+  ];
+  return ensureCCW([
+    point(-halfWidth, 0),
+    point(halfWidth, 0),
+    point(halfWidth, depth),
+    point(-halfWidth, depth),
+  ]);
+}
+
+export const COBB_STAIR_TERRAIN_OWNERSHIP_POLYGON = createCobbStairTerrainOwnershipPolygon();
+const COBB_STAIR_TERRAIN_OWNERSHIP_BOUNDS = COBB_STAIR_TERRAIN_OWNERSHIP_POLYGON.reduce(
+  (bounds, point) => ({
+    minX: Math.min(bounds.minX, point[0]),
+    minZ: Math.min(bounds.minZ, point[1]),
+    maxX: Math.max(bounds.maxX, point[0]),
+    maxZ: Math.max(bounds.maxZ, point[1]),
+  }),
+  { minX: Infinity, minZ: Infinity, maxX: -Infinity, maxZ: -Infinity },
+);
+
+function clipPolygonHalfPlane(
+  vertices: readonly ClipVertex[],
+  a: Vec2,
+  b: Vec2,
+  keepInside: boolean,
+): ClipVertex[] {
+  if (vertices.length === 0) return [];
+  const edgeX = b[0] - a[0];
+  const edgeZ = b[1] - a[1];
+  const signed = (vertex: ClipVertex): number => edgeX * (vertex.z - a[1]) - edgeZ * (vertex.x - a[0]);
+  const inside = (vertex: ClipVertex): boolean => {
+    const value = signed(vertex);
+    return keepInside ? value >= -1e-9 : value <= 1e-9;
+  };
+  const out: ClipVertex[] = [];
+  for (let index = 0; index < vertices.length; index += 1) {
+    const current = vertices[index]!;
+    const previous = vertices[(index + vertices.length - 1) % vertices.length]!;
+    const currentInside = inside(current);
+    const previousInside = inside(previous);
+    if (currentInside !== previousInside) {
+      const currentValue = signed(current);
+      const previousValue = signed(previous);
+      const denominator = currentValue - previousValue;
+      const t = Math.abs(denominator) < 1e-12 ? 0 : -previousValue / denominator;
+      out.push(interpolateClipVertex(previous, current, Math.min(Math.max(t, 0), 1)));
+    }
+    if (currentInside) out.push(current);
+  }
+  return out;
+}
+
+function outsideConvexPolygonPieces(triangle: readonly ClipVertex[], polygon: readonly Vec2[]): ClipVertex[][] {
+  const pieces: ClipVertex[][] = [];
+  let inside = [...triangle];
+  const emit = (polygonPiece: ClipVertex[]): void => {
+    if (polygonPiece.length >= 3 && Math.abs(polygonAreaXZ(polygonPiece)) > 1e-8) pieces.push(polygonPiece);
+  };
+  for (let index = 0; index < polygon.length; index += 1) {
+    const a = polygon[index]!;
+    const b = polygon[(index + 1) % polygon.length]!;
+    emit(clipPolygonHalfPlane(inside, a, b, false));
+    inside = clipPolygonHalfPlane(inside, a, b, true);
+  }
+  return pieces;
+}
+
+/**
+ * Clip a heightfield tile outside an exact convex ownership footprint. This is
+ * deliberately separate from the axis-aligned inner-grid seam clip above: the
+ * Cobb stair is rotated with its facade, and using its axis-aligned bounds
+ * would excavate several square metres of unsupported grass around the measured
+ * stair. Only the exact mineral-owned pocket is removed; boundary vertices are
+ * interpolated so no terrain triangle continues through the footprint.
+ */
+export function clipHeightfieldGeometryOutsideConvexPolygon(geometry: THREE.BufferGeometry, polygon: readonly Vec2[]): THREE.BufferGeometry {
+  const index = geometry.getIndex();
+  const position = geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
+  const normal = geometry.getAttribute("normal") as THREE.BufferAttribute | undefined;
+  const color = geometry.getAttribute("color") as THREE.BufferAttribute | undefined;
+  if (!index || !position || !normal || !color || polygon.length < 3) return geometry;
+
+  const positions = Array.from(position.array as ArrayLike<number>);
+  const normals = Array.from(normal.array as ArrayLike<number>);
+  const colors = Array.from(color.array as ArrayLike<number>);
+  const indices: number[] = [];
+  const vertexAt = (vertexIndex: number): ClipVertex => {
+    const offset = vertexIndex * 3;
+    return {
+      x: positions[offset]!,
+      y: positions[offset + 1]!,
+      z: positions[offset + 2]!,
+      nx: normals[offset]!,
+      ny: normals[offset + 1]!,
+      nz: normals[offset + 2]!,
+      r: colors[offset]!,
+      g: colors[offset + 1]!,
+      b: colors[offset + 2]!,
+    };
+  };
+  const appendVertex = (vertex: ClipVertex): number => {
+    const outputIndex = positions.length / 3;
+    positions.push(vertex.x, vertex.y, vertex.z);
+    normals.push(vertex.nx, vertex.ny, vertex.nz);
+    colors.push(vertex.r, vertex.g, vertex.b);
+    return outputIndex;
+  };
+
+  for (let triangleOffset = 0; triangleOffset + 2 < index.count; triangleOffset += 3) {
+    const ia = index.getX(triangleOffset);
+    const ib = index.getX(triangleOffset + 1);
+    const ic = index.getX(triangleOffset + 2);
+    const triangle = [vertexAt(ia), vertexAt(ib), vertexAt(ic)] as const;
+    const pieces = outsideConvexPolygonPieces(triangle, polygon);
+    const originalArea = Math.abs(polygonAreaXZ(triangle));
+    const outsideArea = pieces.reduce((sum, piece) => sum + Math.abs(polygonAreaXZ(piece)), 0);
+    if (outsideArea >= originalArea - Math.max(1e-7, originalArea * 1e-7)) {
+      indices.push(ia, ib, ic);
+      continue;
+    }
+    for (const piece of pieces) {
+      const remapped = piece.map(appendVertex);
+      for (let vertex = 1; vertex + 1 < remapped.length; vertex += 1) {
+        indices.push(remapped[0]!, remapped[vertex]!, remapped[vertex + 1]!);
+      }
+    }
+  }
+
+  const clipped = new THREE.BufferGeometry();
+  clipped.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  clipped.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  clipped.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  clipped.setIndex(indices);
+  clipped.computeBoundingSphere();
+  return clipped;
+}
+
+function cobbStairOwnershipIntersectsTile(minX: number, minZ: number, maxX: number, maxZ: number): boolean {
+  return minX < COBB_STAIR_TERRAIN_OWNERSHIP_BOUNDS.maxX
+    && maxX > COBB_STAIR_TERRAIN_OWNERSHIP_BOUNDS.minX
+    && minZ < COBB_STAIR_TERRAIN_OWNERSHIP_BOUNDS.maxZ
+    && maxZ > COBB_STAIR_TERRAIN_OWNERSHIP_BOUNDS.minZ;
+}
+
 export function clipHeightfieldGeometryOutsideRectangle(geometry: THREE.BufferGeometry, rect: HeightfieldClipRect): THREE.BufferGeometry {
   const index = geometry.getIndex();
   const position = geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
@@ -3138,7 +3302,7 @@ function buildHeightfieldTerrain(
       });
       const prebuilt = prebuiltTiles?.get(payloadKey);
       if (prebuilt) prebuiltTiles?.delete(payloadKey);
-      const geometry = prebuilt
+      let geometry = prebuilt
         ? geometryFromHeightfieldTilePayload(prebuilt)
         : buildSampledGridTileGeometry(
           blendedInner,
@@ -3150,6 +3314,11 @@ function buildHeightfieldTerrain(
           writeInnerColor,
           tile.edgeSteps ?? [1, 1, 1, 1],
         );
+      if (cobbStairOwnershipIntersectsTile(tile.minX, tile.minZ, tile.maxX, tile.maxZ)) {
+        const clipped = clipHeightfieldGeometryOutsideConvexPolygon(geometry, COBB_STAIR_TERRAIN_OWNERSHIP_POLYGON);
+        geometry.dispose();
+        geometry = clipped;
+      }
       trianglesByStep[level] = (trianglesByStep[level] ?? 0) + (geometry.getIndex()?.count ?? 0) / 3;
       const mesh = new THREE.Mesh(geometry, materials.solid);
       mesh.name = `terrain-inner-heightfield-${tile.tx}-${tile.tz}-lod${requestedStep}`;

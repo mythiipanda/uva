@@ -1334,7 +1334,12 @@ function decorateCobb(building: WorldBuilding, solid: Sink, glazing: Sink, baseY
     // border rather than a flat pasted triangle.
     pushOrientedPedimentFace(solid, front, 0, colonnadeWidth + 0.55, columnTop + 0.42, columnTop + 1.9, 1.58, COLUMN_WHITE);
     pushOrientedPedimentFace(solid, front, 0, colonnadeWidth - 0.78, columnTop + 0.59, columnTop + 1.64, 1.605, BRICK);
-    pushTerrainMediatedEntranceSteps(solid, front, 0, 5.4, 1.75, gradeY + 0.42, CONCRETE, terrain);
+    // Cobb's cross-sloped front pocket transfers continuous terrain ownership
+    // to the mineral stair. The solid tread-box side faces already form the
+    // stepped cheek; do not paste the legacy paper-thin triangular skin over
+    // them, which read as a black fin
+    // and hid the walking-scale mineral side construction at the fixed view.
+    pushTerrainMediatedEntranceSteps(solid, front, 0, 5.4, 1.75, gradeY + 0.42, CONCRETE, terrain, { planarCheekSkin: false });
     for (const along of [-usable / 2 + 0.42, usable / 2 - 0.42]) {
       pushFacadeBox(solid, front, along, 0.018, 0.56, 0.24, gradeY + 0.35, wallTop - 0.58, COLUMN_WHITE);
     }
@@ -1445,6 +1450,7 @@ function pushTerrainMediatedEntranceSteps(
   upperY: number,
   hex: number,
   terrain: TerrainSampler | undefined,
+  options: { planarCheekSkin?: boolean } = {},
 ): void {
   // Cross-slope-aware support: the finished stair is a solid stepped mineral
   // core, not a horizontal shelf cantilevered over the measured grade. The
@@ -1569,6 +1575,7 @@ function pushTerrainMediatedEntranceSteps(
   // triangular grass read or see-through seam survives at grazing angles on
   // the cross-slope, while the visible upper edge keeps the stepped rhythm.
   for (const side of [-1, 1]) {
+    if (options.planarCheekSkin === false) continue;
     const cheekAlong = along + side * (width / 2 + 0.014);
     const normalX = edge.tx * side;
     const normalZ = edge.tz * side;

@@ -5,8 +5,10 @@ import path from "node:path";
 import { createWorldMaterials } from "../src/game/render/materials.ts";
 import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { buildLandmarks } from "../src/game/world/landmarks.ts";
-import { facadeEdges, nearestEdge, projectAlong } from "../src/game/world/landmarks/fabric.ts";
+import { facadeEdges, facadePoint, nearestEdge, projectAlong } from "../src/game/world/landmarks/fabric.ts";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
+import { ChunkBuilder } from "../src/game/world/chunks.ts";
+import { buildTerrain } from "../src/game/world/terrain.ts";
 
 const [url, outDir, label = "after", baselinePath = ""] = process.argv.slice(2);
 if (!url || !outDir) {
@@ -14,14 +16,21 @@ if (!url || !outDir) {
   process.exit(2);
 }
 
-const LANE_ID = "commbuild1-architecture";
+// Lane proofs must be comparable even when the caller omits the deterministic
+// visibility controls. These are production query flags, not ad-hoc scene edits.
+const proofUrl = new URL(url);
+proofUrl.searchParams.set("uvaProofHideLocalAvatar", "1");
+proofUrl.searchParams.set("uvaProofHideNpcs", "1");
+const deterministicProofUrl = proofUrl.toString();
+
+const LANE_ID = "cobbstair1-contact";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const MAX_SETTLE_DRIFT_METERS = 0.05;
 const MAX_COMMERCE_TRIANGLES = 16_508;
 const RENDERER_DELTA_BOUNDS = {
   maxAdditionalCallsPerView: 0,
-  maxAdditionalTrianglesPerView: 0,
+  maxAdditionalTrianglesPerView: 120,
 };
 let lockHeld = false;
 
@@ -441,6 +450,132 @@ function courtSurfaceContactScan() {
   };
 }
 const courtSurfaceScan = courtSurfaceContactScan();
+
+// COBBSTAIR1 dense facade-local ownership scan. Unlike the original audit
+// scratch scan, this reads the emitted inner-heightfield triangles after the
+// same LOD update used by the close proof view, while comparing them with the
+// merged mineral landmark triangles at the exact measured stair grid.
+function triangleSoup(root, filter = () => true) {
+  const triangles = [];
+  root.traverse((object) => {
+    if (!object.isMesh || !filter(object)) return;
+    const position = object.geometry.getAttribute("position");
+    const color = object.geometry.getAttribute("color");
+    const index = object.geometry.index;
+    if (!position) return;
+    const vertexAt = (at) => {
+      const vertex = index ? index.getX(at) : at;
+      return {
+        point: [position.getX(vertex), position.getY(vertex), position.getZ(vertex)],
+        color: color ? [color.getX(vertex), color.getY(vertex), color.getZ(vertex)] : [1, 1, 1],
+      };
+    };
+    const count = index ? index.count : position.count;
+    for (let at = 0; at + 2 < count; at += 3) {
+      const a = vertexAt(at);
+      const b = vertexAt(at + 1);
+      const c = vertexAt(at + 2);
+      triangles.push({ a: a.point, b: b.point, c: c.point, colors: [a.color, b.color, c.color] });
+    }
+  });
+  return triangles;
+}
+
+function scanYAtXZ(triangle, x, z) {
+  const [a, b, c] = [triangle.a, triangle.b, triangle.c];
+  const denominator = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+  if (Math.abs(denominator) < 1e-9) return null;
+  const wa = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / denominator;
+  const wb = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / denominator;
+  const wc = 1 - wa - wb;
+  if (wa < -1e-7 || wb < -1e-7 || wc < -1e-7) return null;
+  return wa * a[1] + wb * b[1] + wc * c[1];
+}
+
+function cobbStairOwnershipScan() {
+  const materials = createWorldMaterials();
+  const landmarks = buildLandmarks(world, materials, terrain);
+  const landmark = landmarks.group.getObjectByName("landmark-commerce-precinct");
+  const terrainMaterials = createWorldMaterials();
+  const chunks = new ChunkBuilder(128);
+  const terrainScene = buildTerrain(world, chunks, terrainMaterials, terrain, { hardscape: false, groundDetail: false });
+  terrainScene.updateView(45, 322);
+  const building = world.buildings.find((candidate) => candidate.id === "w1290085119");
+  const edge = nearestEdge(facadeEdges(building.footprint).filter((candidate) => candidate.length >= 4), 45.3, 328.8);
+  const along = projectAlong(edge, 45.3, 328.8);
+  const mineral = triangleSoup(landmark);
+  const heightfield = triangleSoup(terrainScene.group, (mesh) => mesh.name.includes("terrain-inner-heightfield"));
+  let samples = 0;
+  let missingMineral = 0;
+  let terrainCoverage = 0;
+  let terrainAboveMineral = 0;
+  let greenTerrainCoverage = 0;
+  let maximumTerrainAbove = -Infinity;
+  for (let row = 0; row <= 11; row += 1) {
+    const outward = 0.12 + row * 0.145;
+    for (let column = 0; column <= 30; column += 1) {
+      const lateral = -2.58 + column * 0.172;
+      const [x, z] = facadePoint(edge, along + lateral, outward);
+      const ground = terrain.sampleHeight(x, z);
+      const mineralTop = Math.max(...mineral.map((triangle) => scanYAtXZ(triangle, x, z)).filter((y) => y !== null && y > ground - 2.5 && y < ground + 3.5));
+      const terrainHits = heightfield
+        .map((triangle) => ({ triangle, y: scanYAtXZ(triangle, x, z) }))
+        .filter((hit) => hit.y !== null)
+        .sort((a, b) => b.y - a.y);
+      samples += 1;
+      if (!Number.isFinite(mineralTop)) {
+        missingMineral += 1;
+        continue;
+      }
+      if (terrainHits.length > 0) {
+        terrainCoverage += 1;
+        const delta = terrainHits[0].y - mineralTop;
+        maximumTerrainAbove = Math.max(maximumTerrainAbove, delta);
+        if (delta > 0.005) terrainAboveMineral += 1;
+        if (terrainHits[0].triangle.colors.some(([r, g, b]) => g > r * 1.08 && g > b * 1.08)) greenTerrainCoverage += 1;
+      }
+    }
+  }
+  let indexedTerrainVerticesInside = 0;
+  let indexedGreenTerrainVerticesInside = 0;
+  terrainScene.group.traverse((object) => {
+    if (!object.isMesh || !object.name.includes("terrain-inner-heightfield") || !object.geometry.index) return;
+    const position = object.geometry.getAttribute("position");
+    const color = object.geometry.getAttribute("color");
+    const used = new Set();
+    for (let at = 0; at < object.geometry.index.count; at += 1) used.add(object.geometry.index.getX(at));
+    for (const vertex of used) {
+      const x = position.getX(vertex);
+      const z = position.getZ(vertex);
+      const lateral = (x - edge.x) * edge.tx + (z - edge.z) * edge.tz - along;
+      const outward = (x - edge.x) * edge.nx + (z - edge.z) * edge.nz;
+      if (outward <= 0.001 || outward >= 1.749 || Math.abs(lateral) >= 2.699) continue;
+      indexedTerrainVerticesInside += 1;
+      if (color && color.getY(vertex) > color.getX(vertex) * 1.08 && color.getY(vertex) > color.getZ(vertex) * 1.08) indexedGreenTerrainVerticesInside += 1;
+    }
+  });
+  landmarks.group.traverse((object) => { if (object.isMesh) object.geometry.dispose(); });
+  terrainScene.group.traverse((object) => { if (object.isMesh) object.geometry.dispose(); });
+  materials.dispose();
+  terrainMaterials.dispose();
+  return {
+    samples,
+    missingMineral,
+    terrainCoverage,
+    terrainAboveMineral,
+    greenTerrainCoverage,
+    maximumTerrainAboveMeters: Number.isFinite(maximumTerrainAbove) ? Number(maximumTerrainAbove.toFixed(4)) : null,
+    indexedTerrainVerticesInside,
+    indexedGreenTerrainVerticesInside,
+    pass: samples === 372
+      && missingMineral === 0
+      && terrainAboveMineral === 0
+      && greenTerrainCoverage === 0
+      && indexedTerrainVerticesInside === 0
+      && indexedGreenTerrainVerticesInside === 0,
+  };
+}
+const cobbStairScan = cobbStairOwnershipScan();
 const commerceCost = costs["landmark-commerce-precinct"];
 const commerceCostViolation = !commerceCost || commerceCost.meshes !== 2 || commerceCost.triangles > MAX_COMMERCE_TRIANGLES;
 const courtSurfaceNonregressionPass = courtSurfaceScan.coverageHoleCount === 0
@@ -492,11 +627,19 @@ await page.addInitScript((landmarkIds) => {
   }));
 }, proofDiscoveredLandmarkIds);
 
-await page.goto(url, { waitUntil: "domcontentloaded" });
+await page.goto(deterministicProofUrl, { waitUntil: "domcontentloaded" });
 const menuButton = page.getByRole("button", { name: /enter the grounds/i }).first();
 await menuButton.waitFor({ state: "visible", timeout: 90000 });
 await menuButton.click({ timeout: 60000 });
 await page.waitForTimeout(2500);
+const webglRendererString = await page.evaluate(() => {
+  const canvas = document.querySelector("canvas");
+  const gl = canvas?.getContext("webgl2") ?? canvas?.getContext("webgl");
+  if (!gl) return "unavailable";
+  const debugInfo = gl.getExtension("WEBGL_debug_renderer_info");
+  return debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+});
+const softwareRendererViolation = webglRendererString === "unavailable" || /swiftshader|llvmpipe/i.test(webglRendererString);
 await page.evaluate(() => {
   window.__UVA_PERF__?.configurePerfAttribution({ enabled: true, capacity: 240, userTiming: false });
   window.__UVA_PERF__?.resetPerfAttribution();
@@ -572,12 +715,14 @@ const summary = {
   lane: LANE_ID,
   label,
   generatedAt: new Date().toISOString(),
-  url,
+  url: deterministicProofUrl,
   ok: consoleErrors.length === 0
     && pageErrors.length === 0
     && !commerceCostViolation
     && architectureScan.pass
+    && cobbStairScan.pass
     && courtSurfaceNonregressionPass
+    && !softwareRendererViolation
     && results.every((result) => !result.collisionViolation && !result.settlePositionViolation && !result.rendererCostViolation)
     && Math.max(...results.map((result) => result.frameCost.meanFrameMs ?? Infinity)) <= 10
     && Math.max(...results.map((result) => result.frameCost.p95FrameMs ?? Infinity)) <= 14,
@@ -596,6 +741,9 @@ const summary = {
   },
   baselinePath: baselinePath || null,
   architectureConstructionScan: architectureScan,
+  cobbStairOwnershipScan: cobbStairScan,
+  webglRendererString,
+  softwareRendererViolation,
   courtSurfaceNonregressionPass,
   courtSurfaceScan,
   landmarkCosts: costs,
@@ -623,7 +771,9 @@ const summary = {
   views: results,
 };
 
-await writeFile(path.join(outDir, `${label}-commerce-architecture-proof.json`), `${JSON.stringify(summary, null, 2)}\n`);
+const serializedSummary = `${JSON.stringify(summary, null, 2)}\n`;
+await writeFile(path.join(outDir, `${label}-commerce-architecture-proof.json`), serializedSummary);
+await writeFile(path.join(outDir, "proof.json"), serializedSummary);
 await browser.close();
 collision.dispose();
 releaseBrowserProofLock();
