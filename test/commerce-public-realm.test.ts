@@ -7,6 +7,7 @@ import { colorRGB, createSink } from "../src/game/render/merge";
 import { ROAD } from "../src/game/materials/palette";
 import { ChunkBuilder } from "../src/game/world/chunks";
 import { createCollisionSystem } from "../src/game/world/collision";
+import { pointInPolygon } from "../src/game/world/geo";
 import {
   isRuppelDriveCommercePedestrianPrecinct,
   isRuppelDrivePedestrianPrecinctGeometry,
@@ -18,6 +19,7 @@ import {
 import { buildLandmarks } from "../src/game/world/landmarks";
 import {
   COMMERCE_ACCESSIBLE_ROUTE_CHAIN,
+  COMMERCE_COURTYARD_MASKS,
   COMMERCE_PUBLIC_REALM_ENTRANCE_ANCHORS,
   COMMERCE_PUBLIC_REALM_SURFACE_PROBES,
   commerceAccessibleRouteLengthMeters,
@@ -312,4 +314,228 @@ describe("Commerce public realm terraces, court, route, and evidence", () => {
     expect(greenWedgeTriangles).toEqual([]);
     dispose();
   });
+  it("keeps the non-curb courtyard walking surface vertically continuous across shared cell boundaries", () => {
+    const terrain = createTerrainSampler(world.terrain);
+    const { landmark, dispose } = buildCommerceLandmark();
+    const triangles = meshTriangles(landmark).filter(upward);
+    const cell = 1.42;
+    const minX = 15.5;
+    const minZ = 336.5;
+    const commerceFootprints = world.buildings
+      .filter((building) => building.id === "w1290085119" || building.id === "w1290085120")
+      .map((building) => building.footprint);
+    const insideCourt = (x: number, z: number) => COMMERCE_COURTYARD_MASKS.some((ring) => pointInPolygon(x, z, ring))
+      && !commerceFootprints.some((ring) => pointInPolygon(x, z, ring));
+    const emittedCell = (x0: number, z0: number) => {
+      const cx = x0 + cell / 2;
+      const cz = z0 + cell / 2;
+      if (!insideCourt(cx, cz)) return false;
+      const probes: readonly (readonly [number, number])[] = [
+        [cx, cz],
+        [x0 + 0.18, z0 + 0.18],
+        [x0 + cell - 0.18, z0 + 0.18],
+        [x0 + cell - 0.18, z0 + cell - 0.18],
+        [x0 + 0.18, z0 + cell - 0.18],
+      ];
+      return !probes.some(([x, z]) => commerceFootprints.some((ring) => pointInPolygon(x, z, ring)));
+    };
+    const paverish = (red: number, green: number, blue: number): boolean => {
+      const paver = colorRGB(0x93584a);
+      const light = colorRGB(0xa06654);
+      const near = (expected: readonly [number, number, number]) => Math.abs(red - expected[0]) < 0.035
+        && Math.abs(green - expected[1]) < 0.035
+        && Math.abs(blue - expected[2]) < 0.035;
+      return near(paver) || near(light);
+    };
+    const surfaceTriangles: TestTriangle[] = [];
+    const mortarRgb = colorRGB(0x7b5145).map((channel) => channel * 0.92) as [number, number, number];
+    const mortarish = (red: number, green: number, blue: number): boolean => Math.abs(red - mortarRgb[0]) < 0.01
+      && Math.abs(green - mortarRgb[1]) < 0.01
+      && Math.abs(blue - mortarRgb[2]) < 0.01;
+    landmark.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      const position = child.geometry.getAttribute("position");
+      const color = child.geometry.getAttribute("color");
+      for (let index = 0; index + 2 < position.count; index += 3) {
+        let red = 0;
+        let green = 0;
+        let blue = 0;
+        const triangle: [number, number, number][] = [];
+        for (let vertex = 0; vertex < 3; vertex += 1) {
+          const pi = index + vertex;
+          triangle.push([position.getX(pi), position.getY(pi), position.getZ(pi)]);
+          red += color.getX(pi) / 3;
+          green += color.getY(pi) / 3;
+          blue += color.getZ(pi) / 3;
+        }
+        const typed = triangle as unknown as TestTriangle;
+        const xs = typed.map((point) => point[0]);
+        const zs = typed.map((point) => point[2]);
+        const unitGridScale = Math.max(...xs) - Math.min(...xs) <= 1.43 && Math.max(...zs) - Math.min(...zs) <= 1.43;
+        // The accessible terrace walk intentionally uses the same paver color.
+        // Restrict this continuity probe to the 1.42 m courtyard grid triangles;
+        // broad 2.55 m terrace-walk panels are separate construction.
+        const cx = xs.reduce((sum, value) => sum + value, 0) / xs.length;
+        const cz = zs.reduce((sum, value) => sum + value, 0) / zs.length;
+        const insideMask = COMMERCE_COURTYARD_MASKS.some((ring) => pointInPolygon(cx, cz, ring));
+        if (upward(typed) && ((paverish(red, green, blue) && unitGridScale) || (mortarish(red, green, blue) && insideMask))) surfaceTriangles.push(typed);
+      }
+    });
+    const surfaceYs = (x: number, z: number): number[] => {
+      const heights: number[] = [];
+      const ground = terrain.sampleHeight(x, z);
+      for (const triangle of surfaceTriangles) {
+        const weights = barycentric(triangle, x, z);
+        if (!weights) continue;
+        const y = planeY(triangle, weights);
+        const clearance = y - ground;
+        if (clearance < 0.005 || clearance > 0.5) continue;
+        heights.push(y);
+      }
+      return heights;
+    };
+
+    const distanceToRouteChain = (x: number, z: number): number => {
+      let best = Infinity;
+      for (let index = 0; index < COMMERCE_ACCESSIBLE_ROUTE_CHAIN.length - 1; index += 1) {
+        const a = COMMERCE_ACCESSIBLE_ROUTE_CHAIN[index]!;
+        const b = COMMERCE_ACCESSIBLE_ROUTE_CHAIN[index + 1]!;
+        const dx = b[0] - a[0];
+        const dz = b[1] - a[1];
+        const lengthSq = dx * dx + dz * dz;
+        const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / lengthSq));
+        best = Math.min(best, Math.hypot(x - (a[0] + dx * t), z - (a[1] + dz * t)));
+      }
+      return best;
+    };
+    let checked = 0;
+    const mismatches: string[] = [];
+    for (let ix = 0; ix < 27; ix += 1) {
+      for (let iz = 0; iz < 19; iz += 1) {
+        const boundaryX = minX + (ix + 1) * cell;
+        const z0 = minZ + iz * cell;
+        const centerZ = z0 + cell / 2;
+        if (!emittedCell(boundaryX - cell, z0) || !emittedCell(boundaryX, z0)) continue;
+        // The accessible terrace walk is a separate edged construction layered
+        // over the court at the documented route chain. This check isolates
+        // non-curb courtyard paver boundaries rather than that intentional
+        // overlap/curb transition.
+        if (distanceToRouteChain(boundaryX, centerZ) < 1.45) continue;
+        // Sample exactly on the shared grid line. Sampling inside adjacent
+        // cells would conflate legitimate steep terrain slope with a vertical
+        // seam; here every incident triangle should interpolate to the same
+        // shared-node height if the grid is genuinely continuous.
+        const heights = surfaceYs(boundaryX, centerZ);
+        if (heights.length < 2) continue;
+        checked += 1;
+        const mismatch = Math.max(...heights) - Math.min(...heights);
+        if (mismatch > 0.02) mismatches.push(`${boundaryX.toFixed(2)},${centerZ.toFixed(2)}:${mismatch.toFixed(3)}`);
+      }
+    }
+    expect(checked).toBeGreaterThanOrEqual(8);
+    expect(mismatches).toEqual([]);
+    dispose();
+  });
+
+
+  it("keeps continuous courtyard mortar inside authored masks and below the shared-node paver grid", () => {
+    const terrain = createTerrainSampler(world.terrain);
+    const { landmark, dispose } = buildCommerceLandmark();
+    const mortarBaseRgb = colorRGB(0x7b5145).map((channel) => channel * 0.92) as [number, number, number];
+    const paverRgb = colorRGB(0x93584a);
+    const paverLightRgb = colorRGB(0xa06654);
+    const mortarTriangles: TestTriangle[] = [];
+    const paverTriangles: TestTriangle[] = [];
+    landmark.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      const position = child.geometry.getAttribute("position");
+      const color = child.geometry.getAttribute("color");
+      for (let index = 0; index + 2 < position.count; index += 3) {
+        let red = 0;
+        let green = 0;
+        let blue = 0;
+        const triangle: [number, number, number][] = [];
+        for (let vertex = 0; vertex < 3; vertex += 1) {
+          const pi = index + vertex;
+          triangle.push([position.getX(pi), position.getY(pi), position.getZ(pi)]);
+          red += color.getX(pi) / 3;
+          green += color.getY(pi) / 3;
+          blue += color.getZ(pi) / 3;
+        }
+        const typed = triangle as unknown as TestTriangle;
+        if (!upward(typed)) continue;
+        const near = (expected: readonly [number, number, number], tolerance: number) => Math.abs(red - expected[0]) < tolerance
+          && Math.abs(green - expected[1]) < tolerance
+          && Math.abs(blue - expected[2]) < tolerance;
+        if (near(mortarBaseRgb, 0.0005)) mortarTriangles.push(typed);
+        const xs = typed.map((point) => point[0]);
+        const zs = typed.map((point) => point[2]);
+        const unitGridScale = Math.max(...xs) - Math.min(...xs) <= 1.43 && Math.max(...zs) - Math.min(...zs) <= 1.43;
+        if (unitGridScale && (near(paverRgb, 0.035) || near(paverLightRgb, 0.035))) paverTriangles.push(typed);
+      }
+    });
+
+    // Adaptive terrain conformance subdivides the nine source ear triangles;
+    // the vertex containment assertion below is the regression guard against
+    // reintroducing fan triangulation outside a concave mask.
+    expect(mortarTriangles.length).toBeGreaterThanOrEqual(9);
+    const pointNearSegment = (x: number, z: number, a: readonly [number, number], b: readonly [number, number]) => {
+      const dx = b[0] - a[0];
+      const dz = b[1] - a[1];
+      const lengthSq = dx * dx + dz * dz;
+      const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / lengthSq));
+      return Math.hypot(x - (a[0] + dx * t), z - (a[1] + dz * t)) <= 0.025;
+    };
+    const insideOrOnRing = (x: number, z: number, ring: readonly (readonly [number, number])[]) => pointInPolygon(x, z, ring)
+      || ring.some((point, index) => pointNearSegment(x, z, point, ring[(index + 1) % ring.length]!));
+    const insideAnyMask = (x: number, z: number) => COMMERCE_COURTYARD_MASKS.some((ring) => insideOrOnRing(x, z, ring));
+    const outside: string[] = [];
+    for (const triangle of mortarTriangles) {
+      for (const [x, , z] of triangle) {
+        if (!insideAnyMask(x, z)) outside.push(`${x.toFixed(3)},${z.toFixed(3)}`);
+      }
+    }
+    expect(outside).toEqual([]);
+
+    const heightAt = (triangles: readonly TestTriangle[], x: number, z: number): number | null => {
+      let best: number | null = null;
+      for (const triangle of triangles) {
+        const weights = barycentric(triangle, x, z);
+        if (!weights) continue;
+        const y = planeY(triangle, weights);
+        best = Math.max(best ?? -Infinity, y);
+      }
+      return best;
+    };
+    const commerceFootprints = world.buildings
+      .filter((building) => building.id === "w1290085119" || building.id === "w1290085120")
+      .map((building) => building.footprint);
+    const cell = 1.42;
+    let samples = 0;
+    const pokeThroughs: string[] = [];
+    for (let ix = 0; ix < 27; ix += 1) {
+      for (let iz = 0; iz < 19; iz += 1) {
+        const x0 = 15.5 + ix * cell;
+        const z0 = 336.5 + iz * cell;
+        const cx = x0 + cell / 2;
+        const cz = z0 + cell / 2;
+        if (!insideAnyMask(cx, cz)) continue;
+        if (commerceFootprints.some((ring) => pointInPolygon(cx, cz, ring))) continue;
+        for (const [fx, fz] of [[0.25, 0.25], [0.25, 0.75], [0.75, 0.25], [0.75, 0.75], [0.35, 0.35]] as const) {
+          const x = x0 + cell * fx;
+          const z = z0 + cell * fz;
+          const mortarY = heightAt(mortarTriangles, x, z);
+          const paverY = heightAt(paverTriangles, x, z);
+          if (mortarY === null || paverY === null) continue;
+          samples += 1;
+          const separation = paverY - mortarY;
+          if (separation < 0.005) pokeThroughs.push(`${x.toFixed(2)},${z.toFixed(2)}:${separation.toFixed(3)}`);
+        }
+      }
+    }
+    expect(samples).toBeGreaterThan(200);
+    expect(pokeThroughs).toEqual([]);
+    dispose();
+  });
+
 });

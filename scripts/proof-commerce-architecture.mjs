@@ -13,7 +13,7 @@ if (!url || !outDir) {
   process.exit(2);
 }
 
-const LANE_ID = "comm2-commerce-architecture";
+const LANE_ID = "comm3-commerce-walking-fidelity";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const MAX_SETTLE_DRIFT_METERS = 0.05;
@@ -99,6 +99,38 @@ const views = [
     z: 300,
     targetX: 35,
     targetZ: 350,
+  },
+  {
+    id: "shumway-jpa-arch-rhythm",
+    note: "fixed JPA walking view; verifies the measured five-bay/four-story Shumway composition and generous arched window rhythm without rectangular ordinary-shell vestiges",
+    x: 28,
+    z: 402,
+    targetX: 28.4,
+    targetZ: 386.9,
+  },
+  {
+    id: "shumway-entry-close",
+    note: "fixed close Shumway entrance view; verifies recessed glazed portal, explicit finished-floor/plinth/terrace mediation, and terrain-grounded threshold construction",
+    x: 28,
+    z: 394,
+    targetX: 28.4,
+    targetZ: 386.9,
+  },
+  {
+    id: "robertson-threshold-loggia",
+    note: "fixed Robertson entrance/loggia view; verifies masonry entrance surround, recessed arch construction, thresholds, and non-sticker glazing",
+    x: 5,
+    z: 326,
+    targetX: 1.4,
+    targetZ: 313.6,
+  },
+  {
+    id: "cobb-threshold-front",
+    note: "fixed Cobb front threshold view; verifies elevated threshold, steps, four-column classical hierarchy, bay rhythm, and shell-conflict masking",
+    x: 45,
+    z: 322,
+    targetX: 45.3,
+    targetZ: 328.8,
   },
 ];
 
@@ -299,7 +331,7 @@ const summary = {
   evidenceClassification: {
     measured: "OSM building footprints/heights, committed world terrain, and authored Commerce entrance anchors are preserved for placement.",
     qualitativeDesignEvidence: "RAMSA, Hartman Cox, UVA, and Blue Ridge Courtyard photographs guide architectural organization only; no imagery is copied, vendored, or embedded.",
-    inference: "muntin spacing, casing projection, portico dentils, paver scoring, shrub spacing, pergola dimensions, planting form, and exact classical subordinate dimensions are inferred walking-scale construction.",
+    inference: "muntin spacing, casing projection, portico dentils, paver scoring, planting-bed form, and exact classical subordinate dimensions are inferred walking-scale construction; unsupported shrub/pergola props are omitted.",
   },
   browserProofLock: {
     path: LOCK_DIR,

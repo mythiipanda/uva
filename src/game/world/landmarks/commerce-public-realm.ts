@@ -1,6 +1,6 @@
 import type { Vec2, WorldBuilding, WorldSnapshot } from "@/types/world";
 import { BRICK, BRICK_DARK, COLUMN_WHITE, STONE, TRIM_WHITE } from "../../materials/palette";
-import { colorRGB, pushQuad, pushQuadHex, type GeometrySink } from "../../render/merge";
+import { colorRGB, pushQuad, pushQuadHex, pushTri, type GeometrySink } from "../../render/merge";
 import { pointInPolygon } from "../geo";
 import { createTerrainConformance, pushTerrainConformingHorizontalTriangle, type TerrainConformance } from "../terrain-conformance";
 import type { TerrainSampler } from "../terrain-sampler";
@@ -51,8 +51,8 @@ export const COMMERCE_PUBLIC_REALM_ENTRANCE_ANCHORS = Object.freeze({
 });
 
 const COBB_TERRACE_WALK_MASK: readonly Vec2[] = Object.freeze([
-  [18.2, 337.24],
-  [55.13, 352.61],
+  [18.2, 336.55],
+  [55.13, 351.86],
   [53.34, 356.9],
   [16.41, 341.53],
 ]);
@@ -133,6 +133,143 @@ function pushConformingTriangleDisplaced(
   }
 }
 
+
+function signedPolygonArea(points: readonly Vec2[]): number {
+  let area = 0;
+  for (let index = 0; index < points.length; index += 1) {
+    const a = points[index]!;
+    const b = points[(index + 1) % points.length]!;
+    area += a[0] * b[1] - b[0] * a[1];
+  }
+  return area / 2;
+}
+
+function pointInTriangle2D(point: Vec2, a: Vec2, b: Vec2, c: Vec2): boolean {
+  const cross = (u: Vec2, v: Vec2, w: Vec2) => (v[0] - u[0]) * (w[1] - u[1]) - (v[1] - u[1]) * (w[0] - u[0]);
+  const ab = cross(a, b, point);
+  const bc = cross(b, c, point);
+  const ca = cross(c, a, point);
+  const epsilon = -1e-8;
+  return ab >= epsilon && bc >= epsilon && ca >= epsilon;
+}
+
+/** Ear-clipping triangulation for the simple concave courtyard masks. Unlike
+ * a fan from vertex zero, every emitted triangle remains inside the authored
+ * polygon, including the concave connector mask. */
+function triangulateSimplePolygon(points: readonly Vec2[]): [number, number, number][] {
+  if (points.length < 3) return [];
+  const source = signedPolygonArea(points) >= 0 ? [...points] : [...points].reverse();
+  const remaining = source.map((_, index) => index);
+  const triangles: [number, number, number][] = [];
+  let guard = 0;
+  while (remaining.length > 3 && guard < 256) {
+    guard += 1;
+    let clipped = false;
+    for (let position = 0; position < remaining.length; position += 1) {
+      const previousIndex = remaining[(position + remaining.length - 1) % remaining.length]!;
+      const currentIndex = remaining[position]!;
+      const nextIndex = remaining[(position + 1) % remaining.length]!;
+      const a = source[previousIndex]!;
+      const b = source[currentIndex]!;
+      const c = source[nextIndex]!;
+      const cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+      if (cross <= 1e-9) continue;
+      let containsOtherPoint = false;
+      for (const candidateIndex of remaining) {
+        if (candidateIndex === previousIndex || candidateIndex === currentIndex || candidateIndex === nextIndex) continue;
+        if (pointInTriangle2D(source[candidateIndex]!, a, b, c)) {
+          containsOtherPoint = true;
+          break;
+        }
+      }
+      if (containsOtherPoint) continue;
+      triangles.push([previousIndex, currentIndex, nextIndex]);
+      remaining.splice(position, 1);
+      clipped = true;
+      break;
+    }
+    if (!clipped) break;
+  }
+  if (remaining.length === 3) triangles.push([remaining[0]!, remaining[1]!, remaining[2]!]);
+  return triangles;
+}
+
+
+function cross2D(a: Vec2, b: Vec2, c: Vec2): number {
+  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+}
+
+
+function isConvexPolygon(points: readonly Vec2[]): boolean {
+  if (points.length < 4) return true;
+  let sign = 0;
+  for (let index = 0; index < points.length; index += 1) {
+    const cross = cross2D(points[index]!, points[(index + 1) % points.length]!, points[(index + 2) % points.length]!);
+    if (Math.abs(cross) < 1e-9) continue;
+    const current = Math.sign(cross);
+    if (sign !== 0 && current !== sign) return false;
+    sign = current;
+  }
+  return true;
+}
+
+/** Clip a convex subject polygon to one convex CCW clipping polygon. Used for
+ * axis-aligned paver cells against the ear triangles of the authored courtyard
+ * masks, so mortar geometry cannot fan outside a concave mask. */
+function clipConvexPolygon(subject: readonly Vec2[], clip: readonly Vec2[]): Vec2[] {
+  let output = [...subject];
+  for (let edgeIndex = 0; edgeIndex < clip.length; edgeIndex += 1) {
+    const a = clip[edgeIndex]!;
+    const b = clip[(edgeIndex + 1) % clip.length]!;
+    const input = output;
+    output = [];
+    for (let index = 0; index < input.length; index += 1) {
+      const current = input[index]!;
+      const previous = input[(index + input.length - 1) % input.length]!;
+      const currentInside = cross2D(a, b, current) >= -1e-8;
+      const previousInside = cross2D(a, b, previous) >= -1e-8;
+      if (currentInside !== previousInside) {
+        const dx = current[0] - previous[0];
+        const dz = current[1] - previous[1];
+        const numerator = cross2D(a, b, previous);
+        const denominator = (b[0] - a[0]) * dz - (b[1] - a[1]) * dx;
+        if (Math.abs(denominator) > 1e-10) {
+          const t = Math.max(0, Math.min(1, -numerator / denominator));
+          output.push([previous[0] + dx * t, previous[1] + dz * t]);
+        }
+      }
+      if (currentInside) output.push(current);
+    }
+    if (output.length === 0) break;
+  }
+  return output;
+}
+
+function pushHorizontalDrapedTriangle(
+  sink: GeometrySink,
+  a: Vec2,
+  b: Vec2,
+  c: Vec2,
+  lift: number,
+  rgb: readonly [number, number, number],
+  terrain: TerrainSampler | undefined,
+): void {
+  const pa: readonly [number, number, number] = [a[0], terrainHeight(terrain, a[0], a[1]) + lift, a[1]];
+  const pb: readonly [number, number, number] = [b[0], terrainHeight(terrain, b[0], b[1]) + lift, b[1]];
+  const pc: readonly [number, number, number] = [c[0], terrainHeight(terrain, c[0], c[1]) + lift, c[1]];
+  const ux = pb[0] - pa[0];
+  const uy = pb[1] - pa[1];
+  const uz = pb[2] - pa[2];
+  const vx = pc[0] - pa[0];
+  const vy = pc[1] - pa[1];
+  const vz = pc[2] - pa[2];
+  const upward = uz * vx - ux * vz > 0;
+  const first = upward ? pa : pa;
+  const second = upward ? pb : pc;
+  const third = upward ? pc : pb;
+  pushTri(sink, first[0], first[1], first[2], second[0], second[1], second[2], third[0], third[1], third[2], 0, 1, 0, rgb[0], rgb[1], rgb[2]);
+}
+
 function pushDrapedQuad(
   sink: GeometrySink,
   corners: readonly Vec2[],
@@ -140,11 +277,12 @@ function pushDrapedQuad(
   hex: number,
   terrain: TerrainSampler | undefined,
   tint = 1,
+  conformToTerrainInterior = true,
 ): void {
   if (corners.length !== 4) return;
   const [r, g, b] = colorRGB(hex);
   const rgb = [r * tint, g * tint, b * tint] as const;
-  if (terrain) {
+  if (terrain && conformToTerrainInterior) {
     pushConformingTriangleDisplaced(sink, corners[0]!, corners[1]!, corners[2]!, lift, rgb, terrain);
     pushConformingTriangleDisplaced(sink, corners[0]!, corners[2]!, corners[3]!, lift, rgb, terrain);
     return;
@@ -159,6 +297,40 @@ function pushDrapedQuad(
     0, 1, 0,
     rgb[0], rgb[1], rgb[2],
   );
+}
+
+function pushDrapedPolygon(
+  sink: GeometrySink,
+  corners: readonly Vec2[],
+  lift: number,
+  hex: number,
+  terrain: TerrainSampler | undefined,
+  tint = 1,
+  conformToTerrainInterior = true,
+): void {
+  if (corners.length < 3) return;
+  const [r, g, b] = colorRGB(hex);
+  const rgb = [r * tint, g * tint, b * tint] as const;
+  const source = signedPolygonArea(corners) >= 0 ? [...corners] : [...corners].reverse();
+  for (const [ia, ib, ic] of triangulateSimplePolygon(source)) {
+    const a = source[ia]!;
+    const b = source[ib]!;
+    const c = source[ic]!;
+    if (terrain && conformToTerrainInterior) {
+      pushConformingTriangleDisplaced(sink, a, b, c, lift, rgb, terrain);
+    } else {
+      // Positive x/z polygon winding is clockwise when viewed from +Y in the
+      // world coordinate frame, so emit the reversed order for an upward face.
+      pushTri(
+        sink,
+        a[0], terrainHeight(terrain, a[0], a[1]) + lift, a[1],
+        c[0], terrainHeight(terrain, c[0], c[1]) + lift, c[1],
+        b[0], terrainHeight(terrain, b[0], b[1]) + lift, b[1],
+        0, 1, 0,
+        rgb[0], rgb[1], rgb[2],
+      );
+    }
+  }
 }
 
 function insetRectangle(cx: number, cz: number, width: number, depth: number, inset: number): Vec2[] {
@@ -387,11 +559,13 @@ function pushCourtyardPavers(
   const minZ = 336.5;
   const maxZ = 364.5;
   const cell = 1.42;
-  const joint = 0.012;
   const commerceFootprints = world.buildings
     .filter((building) => building.id === "w1290085119" || building.id === "w1290085120")
     .map((building) => building.footprint);
-  let cells = 0;
+
+  interface CellRecord { ix: number; iz: number; x0: number; z0: number }
+  const cells: CellRecord[] = [];
+  const occupied = new Set<string>();
   for (let ix = 0; minX + ix * cell < maxX; ix += 1) {
     for (let iz = 0; minZ + iz * cell < maxZ; iz += 1) {
       const x0 = minX + ix * cell;
@@ -407,40 +581,140 @@ function pushCourtyardPavers(
         [x0 + 0.18, z0 + cell - 0.18] as Vec2,
       ];
       if (clearancePoints.some(([x, z]) => commerceFootprints.some((ring) => pointInPolygon(x, z, ring)))) continue;
-      const mortarRing = [
-        [x0, z0] as Vec2,
-        [x0 + cell, z0] as Vec2,
-        [x0 + cell, z0 + cell] as Vec2,
-        [x0, z0 + cell] as Vec2,
-      ];
-      pushDrapedQuad(sink, mortarRing, 0.036, MORTAR, terrain, 0.92);
-      const tint = (ix + iz) % 2 === 0 ? 1.0 : 0.93;
-      pushDrapedQuad(sink, insetRectangle(cx, cz, cell, cell, joint), 0.061, (ix + iz) % 5 === 0 ? PAVER_LIGHT : PAVER, terrain, tint);
-      // A restrained third-module scoring grid breaks the court into
-      // walking-scale pavers without multiplying the underlying draped surface
-      // mesh cost. The narrow low-contrast lines are construction joints, not
-      // lane markings.
-      const score = 0.0035;
-      for (const fraction of [1 / 2]) {
-        const verticalX = x0 + cell * fraction;
-        const horizontalZ = z0 + cell * fraction;
-        pushDrapedQuad(sink, [
-          [verticalX - score, z0 + joint],
-          [verticalX + score, z0 + joint],
-          [verticalX + score, z0 + cell - joint],
-          [verticalX - score, z0 + cell - joint],
-        ], 0.064, MORTAR, terrain, 0.95);
-        pushDrapedQuad(sink, [
-          [x0 + joint, horizontalZ - score],
-          [x0 + cell - joint, horizontalZ - score],
-          [x0 + cell - joint, horizontalZ + score],
-          [x0 + joint, horizontalZ + score],
-        ], 0.064, MORTAR, terrain, 0.95);
-      }
-      cells += 1;
+      cells.push({ ix, iz, x0, z0 });
+      occupied.add(`${ix},${iz}`);
     }
   }
-  return cells;
+
+  // Clip a continuous mortar bed to the authored masks on the same 1.42 m
+  // grid. Crucially, clipped mortar vertices interpolate the plane of the
+  // paver triangle directly above rather than resampling terrain. The bed is
+  // therefore vertically parallel to the wearing course even where concave
+  // mask clipping introduces partial cells; independently draped planes were
+  // able to poke through the pavers on this steep courtyard terrain.
+  const mortarRgb = colorRGB(MORTAR).map((channel) => channel * 0.92) as [number, number, number];
+  const maskClipPieces = COMMERCE_COURTYARD_MASKS.map((mask) => {
+    const source = signedPolygonArea(mask) >= 0 ? [...mask] : [...mask].reverse();
+    if (isConvexPolygon(source)) return [source];
+    return triangulateSimplePolygon(source).map(([ia, ib, ic]) => [source[ia]!, source[ib]!, source[ic]!] as Vec2[]);
+  });
+  interface PaverPlaneTriangle {
+    a: Vec2;
+    b: Vec2;
+    c: Vec2;
+    ay: number;
+    by: number;
+    cy: number;
+  }
+  const paverLift = 0.061;
+  const half = cell / 2;
+  const subcells: { x0: number; z0: number; x1: number; z1: number; px0: number; pz0: number; px1: number; pz1: number; hex: number; tint: number }[] = [];
+  for (const record of cells) {
+    for (const dx of [0, half]) {
+      for (const dz of [0, half]) {
+        const jointInset = 0.018;
+        const x0 = record.x0 + dx;
+        const z0 = record.z0 + dz;
+        const x1 = record.x0 + dx + half;
+        const z1 = record.z0 + dz + half;
+        subcells.push({
+          x0,
+          z0,
+          x1,
+          z1,
+          px0: x0 + jointInset,
+          pz0: z0 + jointInset,
+          px1: x1 - jointInset,
+          pz1: z1 - jointInset,
+          hex: PAVER,
+          tint: 0.976 + ((record.x0 * 11 + record.z0 * 7 + dx * 3 + dz * 5) & 3) * 0.008,
+        });
+      }
+    }
+  }
+  const planeYAt = (triangle: PaverPlaneTriangle, x: number, z: number): number => {
+    const denominator = (triangle.b[1] - triangle.c[1]) * (triangle.a[0] - triangle.c[0]) + (triangle.c[0] - triangle.b[0]) * (triangle.a[1] - triangle.c[1]);
+    const wa = ((triangle.b[1] - triangle.c[1]) * (x - triangle.c[0]) + (triangle.c[0] - triangle.b[0]) * (z - triangle.c[1])) / denominator;
+    const wb = ((triangle.c[1] - triangle.a[1]) * (x - triangle.c[0]) + (triangle.a[0] - triangle.c[0]) * (z - triangle.c[1])) / denominator;
+    const wc = 1 - wa - wb;
+    return wa * triangle.ay + wb * triangle.by + wc * triangle.cy;
+  };
+  const pushPlanarMortarTriangle = (source: PaverPlaneTriangle, a: Vec2, b: Vec2, c: Vec2, drop: number, rgb: readonly [number, number, number]): void => {
+    const pa: readonly [number, number, number] = [a[0], planeYAt(source, a[0], a[1]) - drop, a[1]];
+    const pb: readonly [number, number, number] = [b[0], planeYAt(source, b[0], b[1]) - drop, b[1]];
+    const pc: readonly [number, number, number] = [c[0], planeYAt(source, c[0], c[1]) - drop, c[1]];
+    const ux = pb[0] - pa[0];
+    const uy = pb[1] - pa[1];
+    const uz = pb[2] - pa[2];
+    const vx = pc[0] - pa[0];
+    const vy = pc[1] - pa[1];
+    const vz = pc[2] - pa[2];
+    const upward = uz * vx - ux * vz > 0;
+    const second = upward ? pb : pc;
+    const third = upward ? pc : pb;
+    pushTri(sink, pa[0], pa[1], pa[2], second[0], second[1], second[2], third[0], third[1], third[2], 0, 1, 0, rgb[0], rgb[1], rgb[2]);
+  };
+  for (const subcell of subcells) {
+    const a = [subcell.x0, subcell.z0] as Vec2;
+    const b = [subcell.x1, subcell.z0] as Vec2;
+    const c = [subcell.x1, subcell.z1] as Vec2;
+    const d = [subcell.x0, subcell.z1] as Vec2;
+    const height = (point: Vec2) => terrainHeight(terrain, point[0], point[1]) + paverLift;
+    const sourceTriangles: PaverPlaneTriangle[] = [
+      { a, b, c, ay: height(a), by: height(b), cy: height(c) },
+      { a, b: c, c: d, ay: height(a), by: height(c), cy: height(d) },
+    ];
+    for (const source of sourceTriangles) {
+      const subject: Vec2[] = [source.a, source.b, source.c];
+      // The authored masks overlap slightly at terrace/court transitions. Use
+      // the single mask covering the largest part of each source triangle for
+      // the hidden structural bed rather than emitting two or three coplanar
+      // duplicate beds there. Visible paver coverage is unchanged; this only
+      // removes z-fighting/cost in overlap zones.
+      let bestMaskIndex = -1;
+      let bestMaskArea = 0;
+      maskClipPieces.forEach((clipPieces, maskIndex) => {
+        let area = 0;
+        for (const clipPiece of clipPieces) area += Math.abs(signedPolygonArea(clipConvexPolygon(subject, clipPiece)));
+        if (area > bestMaskArea) {
+          bestMaskArea = area;
+          bestMaskIndex = maskIndex;
+        }
+      });
+      if (bestMaskIndex >= 0) {
+        const mortarLift = 0.022 + bestMaskIndex * 0.002;
+        const drop = paverLift - mortarLift;
+        for (const clipPiece of maskClipPieces[bestMaskIndex]!) {
+          const clipped = clipConvexPolygon(subject, clipPiece);
+          if (clipped.length < 3) continue;
+          for (let index = 1; index < clipped.length - 1; index += 1) {
+            pushPlanarMortarTriangle(source, clipped[0]!, clipped[index]!, clipped[index + 1]!, drop, mortarRgb);
+          }
+        }
+      }
+    }
+  }
+
+  // Emit the paver wearing course as a uniform shared-node grid. Adjacent
+  // cells evaluate the exact same terrain height at their shared grid nodes,
+  // so the walking surface is continuous even though every cell retains the
+  // inferred 1.42 m unit-paver scale. Deliberately no adaptive midpoint
+  // refinement is used here: that optimization created T-junctions and the
+  // triangular courtyard seams visible at walking height.
+  // Uniform 2 x 2 refinement is still a shared-node grid: every adjacent
+  // paver evaluates identical coordinates/heights across the boundary, while
+  // the 0.71 m nodes follow the courtyard's steep but smooth terrain much
+  // more closely than a single large plane. Tint remains constant within
+  // each 1.42 m paver, so the refinement does not add visual noise.
+  for (const subcell of subcells) {
+    pushDrapedQuad(sink, [
+      [subcell.px0, subcell.pz0] as Vec2,
+      [subcell.px1, subcell.pz0] as Vec2,
+      [subcell.px1, subcell.pz1] as Vec2,
+      [subcell.px0, subcell.pz1] as Vec2,
+    ], paverLift, subcell.hex, terrain, subcell.tint, false);
+  }
+  return cells.length;
 }
 
 interface WalkStation {
@@ -831,11 +1105,12 @@ function pushTerrainThreshold(
   width: number,
   depth: number,
   terrain: TerrainSampler | undefined,
+  conformToTerrainInterior = true,
 ): void {
   const hw = width / 2;
   const local = (a: number, o: number): Vec2 => facadePoint(edge, along + a, 0.08 + o);
   const corners = [local(-hw, 0), local(hw, 0), local(hw, depth), local(-hw, depth)];
-  pushDrapedQuad(sink, corners, 0.072, STONE, terrain, 0.96);
+  pushDrapedQuad(sink, corners, 0.096, STONE, terrain, 0.96, conformToTerrainInterior);
 }
 
 function decorateCobbThreshold(
@@ -852,6 +1127,15 @@ function decorateCobbThreshold(
   pushGlassGrid(solid, glazing, edge, along, grade + 0.12, 2.65, 2.45, 2, 1, COLUMN_WHITE, COURTYARD_GLASS, 0.13);
   pushFacadeBox(solid, edge, along, 0.04, 3.15, 0.28, grade + 2.58, grade + 2.82, TRIM_WHITE);
   pushTerrainThreshold(solid, edge, along, 3.4, 1.6, terrain);
+  // Cobb's long courtyard elevation meets the terrace on a cross-slope. A
+  // narrow continuous stone terrace edging, rather than exposed terrain,
+  // closes the walking-scale gap between the authored paver field and the
+  // preserved building footprint. It is shallow and adaptive so it remains
+  // grounded without becoming a facade-wide plinth wall.
+  for (let segment = 0; segment < 8; segment += 1) {
+    const segmentAlong = (segment - 3.5) * edge.length / 8;
+    pushTerrainThreshold(solid, edge, segmentAlong, edge.length / 8 + 0.04, 0.92, terrain, false);
+  }
   return true;
 }
 
@@ -866,17 +1150,11 @@ function decorateShumwayCourtyardAtrium(
     const [x, z] = facadePoint(edge, 0, 0.55);
     const grade = terrainHeight(terrain, x, z);
     const width = edge.length * 0.88;
-    // Additional projected transoms and mullions make the already glazed
-    // crescent read as a two-story courtyard atrium rather than a continuous
-    // wallpapered glass strip. Dimensions are inferred construction scale.
-    for (const y of [grade + 3.08, grade + 6.05]) {
-      pushFacadeBox(solid, edge, 0, 0.1, width, 0.13, y - 0.045, y + 0.045, TRIM_WHITE);
-    }
-    const mullions = Math.max(2, Math.floor(width / 1.45));
-    for (let index = 0; index <= mullions; index += 1) {
-      const along = -width / 2 + (width / mullions) * index;
-      pushFacadeBox(solid, edge, along, 0.105, 0.085, 0.15, grade + 0.3, grade + 6.55, TRIM_WHITE);
-    }
+    // Primary two-story crescent glazing is now constructed once in
+    // commerce.ts at the measured 4.1 m floor pitch. This public-realm pass
+    // deliberately does not paste a second, misaligned transom/mullion family
+    // over it; doing so made the documented two-story wall read as extra
+    // floors. Only the courtyard threshold below is retained here.
   }
 
   const doorEdge = edges.reduce<FacadeEdge | undefined>((best, edge) => {
@@ -941,9 +1219,12 @@ export function buildCommercePublicRealm(
   const courtyardPaverCells = pushCourtyardPavers(solid, world, terrain);
   const walk = pushAccessibleTerraceWalk(solid, terrain);
 
-  const westShrubs = pushPlantingRoom(solid, terrain, 4, 345.7, 1, 0.15, 4.4, 1.55, 7);
-  const courtShrubs = pushPlantingRoom(solid, terrain, 34.6, 355.15, 0.923, 0.384, 7.2, 1.72, 8);
-  pushCourtyardPergola(solid, terrain);
+  // Keep only the ground-plane mulched planting rooms. The prior low-poly
+  // shrub/pergola cues read as unsupported blocky props at walking scale, and
+  // the evidence does not justify their exact geometry. Removing them is more
+  // restrained than reclassifying feature slop as architecture.
+  const westShrubs = pushPlantingRoom(solid, terrain, 4, 345.7, 1, 0.15, 4.4, 1.55, 0);
+  const courtShrubs = pushPlantingRoom(solid, terrain, 34.6, 355.15, 0.923, 0.384, 7.2, 1.72, 0);
 
   const cobbThreshold = cobb ? decorateCobbThreshold(cobb, solid, glazing, terrain) : false;
   const atrium = shumway ? decorateShumwayCourtyardAtrium(shumway, solid, glazing, terrain) : { edges: 0, threshold: false };
