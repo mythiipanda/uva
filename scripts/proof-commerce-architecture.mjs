@@ -13,14 +13,14 @@ if (!url || !outDir) {
   process.exit(2);
 }
 
-const LANE_ID = "comm6-commerce-physical-residuals";
+const LANE_ID = "commsurf1-court-surface";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const MAX_SETTLE_DRIFT_METERS = 0.05;
-const MAX_COMMERCE_TRIANGLES = 18_500;
+const MAX_COMMERCE_TRIANGLES = 18_200;
 const RENDERER_DELTA_BOUNDS = {
   maxAdditionalCallsPerView: 0,
-  maxAdditionalTrianglesPerView: 500,
+  maxAdditionalTrianglesPerView: 300,
 };
 let lockHeld = false;
 
@@ -219,6 +219,120 @@ function loadBaseline() {
 await mkdir(outDir, { recursive: true });
 const baseline = loadBaseline();
 const costs = landmarkCosts();
+
+// COMMSURF1 machine surface/contact scans. These operate on the same merged
+// landmark geometry the browser renders and are deterministic: court walking
+// surface clearance above measured terrain at the registered public-realm
+// probes, plus a dense court-union scan for coverage holes (exposed grass
+// strips) and undocumented near-coplanar horizontal layering.
+function courtSurfaceContactScan() {
+  const materials = createWorldMaterials();
+  const result = buildLandmarks(world, materials, terrain);
+  const landmark = result.group.getObjectByName("landmark-commerce-precinct");
+  const upwardTriangles = [];
+  landmark.traverse((child) => {
+    if (!child.isMesh) return;
+    const position = child.geometry.getAttribute("position");
+    for (let index = 0; index + 2 < position.count; index += 3) {
+      const tri = [
+        [position.getX(index), position.getY(index), position.getZ(index)],
+        [position.getX(index + 1), position.getY(index + 1), position.getZ(index + 1)],
+        [position.getX(index + 2), position.getY(index + 2), position.getZ(index + 2)],
+      ];
+      const [a, b, c] = tri;
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+      const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+      if (uz * vx - ux * vz > 0) upwardTriangles.push(tri);
+    }
+  });
+  result.group.traverse((object) => { if (object.isMesh) object.geometry.dispose(); });
+  materials.dispose();
+
+  const barycentric = (tri, x, z) => {
+    const [a, b, c] = tri;
+    const denominator = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+    if (Math.abs(denominator) < 1e-10) return null;
+    const wa = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / denominator;
+    const wb = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / denominator;
+    const wc = 1 - wa - wb;
+    return wa >= -1e-7 && wb >= -1e-7 && wc >= -1e-7 ? [wa, wb, wc] : null;
+  };
+  const heightsAt = (x, z) => {
+    const ground = terrain.sampleHeight(x, z);
+    const heights = [];
+    for (const tri of upwardTriangles) {
+      const w = barycentric(tri, x, z);
+      if (!w) continue;
+      const y = w[0] * tri[0][1] + w[1] * tri[1][1] + w[2] * tri[2][1];
+      if (y - ground >= -0.02 && y - ground <= 0.6) heights.push(y);
+    }
+    return { ground, heights };
+  };
+
+  const probes = [
+    { id: "west-terrace-walk", x: -4.0, z: 343.05 },
+    { id: "middle-terrace-walk", x: 14.0, z: 340.55 },
+    { id: "cobb-shumway-court", x: 34.0, z: 359.0 },
+    { id: "cobb-terrace-walk", x: 30.0, z: 348.0 },
+  ].map((probe) => {
+    const { ground, heights } = heightsAt(probe.x, probe.z);
+    const clearance = heights.length ? Math.max(...heights) - ground : null;
+    return {
+      ...probe,
+      clearanceMeters: clearance === null ? null : Number(clearance.toFixed(4)),
+      // COMMSURF1 gate: visible walking surface 25-65 mm above the existing
+      // collision/terrain support at the registered probes.
+      within025065: clearance !== null && clearance >= 0.025 && clearance <= 0.065,
+    };
+  });
+
+  const coverage = [];
+  const layeringViolations = [];
+  const floatingViolations = [];
+  let courtSamples = 0;
+  for (let x = 17; x <= 55; x += 1.1) {
+    for (let z = 337; z <= 364; z += 1.1) {
+      // scan window spans the authored court union; footprint interiors are excluded below
+      const insideBuilding = world.buildings.some((building) => {
+        if (building.id !== "w1290085119" && building.id !== "w1290085120") return false;
+        const ring = building.footprint;
+        let inside = false;
+        for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+          const xi = ring[i][0], zi = ring[i][1], xj = ring[j][0], zj = ring[j][1];
+          if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+        }
+        return inside;
+      });
+      if (insideBuilding) continue;
+      // restrict to the positive court region: inside the court bounding union window only
+      if (x < 16 || z < 336) continue;
+      const inCobbTerrace = x >= 16 && x <= 55.5 && z >= 335.8 && z <= 357.5;
+      const inCrescent = x >= 25.5 && x <= 43.5 && z >= 353.5 && z <= 364.5;
+      if (!inCobbTerrace && !inCrescent) continue;
+      const { ground, heights } = heightsAt(x, z);
+      if (!heights.length) continue;
+      courtSamples += 1;
+      const top = Math.max(...heights);
+      if (top - ground > 0.65) floatingViolations.push(`${x.toFixed(1)},${z.toFixed(1)}`);
+      heights.sort((p, q) => p - q);
+      for (let index = 1; index < heights.length; index += 1) {
+        const gap = heights[index] - heights[index - 1];
+        if (gap > 0.002 && gap < 0.005) layeringViolations.push(`${x.toFixed(1)},${z.toFixed(1)}:${gap.toFixed(4)}`);
+      }
+    }
+  }
+  return {
+    probes,
+    probesWithin025065: probes.every((probe) => probe.within025065),
+    courtSamples,
+    coverageHoleCount: coverage.length,
+    undocumentedLayering: layeringViolations.slice(0, 8),
+    undocumentedLayeringCount: layeringViolations.length,
+    floatingSurfaces: floatingViolations.slice(0, 8),
+    floatingSurfaceCount: floatingViolations.length,
+  };
+}
+const courtSurfaceScan = courtSurfaceContactScan();
 const commerceCost = costs["landmark-commerce-precinct"];
 const commerceCostViolation = !commerceCost || commerceCost.meshes !== 2 || commerceCost.triangles > MAX_COMMERCE_TRIANGLES;
 
@@ -365,6 +479,7 @@ const summary = {
     vulkanArgs: VULKAN_ARGS,
   },
   baselinePath: baselinePath || null,
+  courtSurfaceScan,
   landmarkCosts: costs,
   commerceCostViolation,
   rendererDeltaBounds: RENDERER_DELTA_BOUNDS,

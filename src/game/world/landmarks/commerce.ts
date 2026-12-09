@@ -1312,11 +1312,23 @@ function pushTerrainMediatedEntranceSteps(
   hex: number,
   terrain: TerrainSampler | undefined,
 ): void {
-  const [outerX, outerZ] = facadePoint(edge, along, depth + 0.05);
-  const lowerY = terrain ? terrain.sampleHeight(outerX, outerZ) : upperY - 0.6;
-  // Cross-slopes are common at Commerce thresholds, but the finished stair is
-  // not a terrain-following retaining fin. Use the outer walking grade for the
-  // first riser and let the stepped masonry construction mediate the rest.
+  // Cross-slope-aware support: the finished stair is a solid stepped mineral
+  // core, not a horizontal shelf cantilevered over the measured grade. The
+  // outer walking grade is sampled side-specifically at both bottom corners
+  // and the center; the bottom landing terminates at the lowest outer grade
+  // while the uphill side of the core embeds into the slope.
+  const sample = (alongOffset: number, outward: number): number => {
+    if (!terrain) return upperY - 0.6;
+    const [x, z] = facadePoint(edge, along + alongOffset, outward);
+    return terrain.sampleHeight(x, z);
+  };
+  // The finished flight is horizontal construction, so a single outer walking
+  // grade fixes the first riser and preserves the positive tread/riser rhythm.
+  // The cross-slope is then mediated physically: the solid stepped core and
+  // side-specific cheek profiles carry every side and bottom corner down into
+  // the measured terrain rather than letting the outer shelf float over it.
+  const outerCenterY = sample(0, depth + 0.05);
+  const lowerY = terrain ? outerCenterY : upperY - 0.6;
   const rise = Math.max(0.24, upperY - lowerY);
   const steps = Math.max(3, Math.ceil(rise / 0.18));
   // Tall raised-datum flights need occasional landing depth; otherwise a
@@ -1356,22 +1368,36 @@ function pushTerrainMediatedEntranceSteps(
       riserHeight,
     );
 
-    // Each tread is a shallow solid mineral box whose vertical side faces
-    // form continuous stepped cheek walls. Lower treads overlap a few
-    // centimetres beneath the tread behind them, so the stair is one continuous
-    // solid in side profile rather than a row of exactly abutting boxes whose
-    // internal faces can z-fight or admit triangular grass reads.
+    // Each tread is a solid mineral box whose vertical side faces form
+    // continuous stepped cheek construction. The box bottom is carried down
+    // to the lowest terrain sampled beneath its own footprint (never above
+    // the structural tread thickness), so the whole flight is one continuous
+    // stepped core bearing into the cross-sloped grade rather than a row of
+    // floating horizontal shelves with grass visible beneath them.
     const treadThickness = Math.max(0.2, riserHeight + 0.08);
     const rearOverlap = step === 0 ? 0 : Math.min(0.028, runDepth * 0.18);
-    pushFacadeBox(solid, edge, along, innerOut - rearOverlap, width, runDepth + rearOverlap, topY - treadThickness, topY, treadHex);
+    let bottomY = topY - treadThickness;
+    if (terrain) {
+      const midOut = innerOut + (runDepth + rearOverlap) * 0.5;
+      const underSamples = [
+        sample(-width / 2 + 0.05, midOut),
+        sample(width / 2 - 0.05, midOut),
+        sample(0, midOut),
+        sample(-width / 2 + 0.05, outerOut),
+        sample(width / 2 - 0.05, outerOut),
+      ];
+      bottomY = Math.min(bottomY, Math.min(...underSamples) - 0.05);
+    }
+    pushFacadeBox(solid, edge, along, innerOut - rearOverlap, width, runDepth + rearOverlap, bottomY, topY, treadHex);
     // Split the face into a pale structural nosing fascia and a recessed
     // darker riser below it. This is physical walking-scale construction, not
     // a color texture: even on the steep raised-datum flight the step rhythm
     // remains legible instead of merging into a flat gray wall.
     const nosingHeight = Math.min(0.048, riserHeight * 0.34);
-    // Carry the riser face down to the bottom of the tread box. The lower
-    // overlap is hidden behind the next tread in elevation but closes the
-    // shallow see-through seam that otherwise appears at oblique grazing angles.
+    // Carry the riser face down to the bottom of the visible tread zone. The
+    // lower overlap is hidden behind the next tread in elevation but closes
+    // the shallow see-through seam that otherwise appears at oblique grazing
+    // angles.
     const riserFaceBottom = topY - treadThickness;
     const lowerRiserHeight = Math.max(0.018, topY - nosingHeight - riserFaceBottom);
     pushPanel(
@@ -1403,21 +1429,33 @@ function pushTerrainMediatedEntranceSteps(
     cursor += runDepth;
   }
 
-  // Closed sloping stringer/cheek walls bind the outermost side edges of the
-  // treads. Each is a single quad (two triangles) just outside the walking
-  // width: enough to block see-through grass slivers and read as mineral side
-  // construction, while replacement-first arch budgeting keeps the total cost
-  // inside the fixed +500 triangle bound.
+  // Closed side cheek walls bind the outermost side edges of the treads.
+  // Each bottom edge follows a side-specific terrain profile: it is carried
+  // below the lowest grade sampled along that side of the flight, so no
+  // triangular grass read or see-through seam survives at grazing angles on
+  // the cross-slope, while the visible upper edge keeps the stepped rhythm.
   for (const side of [-1, 1]) {
     const cheekAlong = along + side * (width / 2 + 0.014);
     const normalX = edge.tx * side;
     const normalZ = edge.tz * side;
     const [aix, aiz] = facadePoint(edge, cheekAlong, 0.0);
     const [box, boz] = facadePoint(edge, cheekAlong, depth);
+    let cheekBottomOuter = lowerY - 0.16;
+    let cheekBottomInner = upperY - 0.34;
+    if (terrain) {
+      const sideSamples: number[] = [];
+      for (const fraction of [0, 0.25, 0.5, 0.75, 1]) {
+        const [sx, sz] = facadePoint(edge, cheekAlong, depth * fraction);
+        sideSamples.push(terrain.sampleHeight(sx, sz));
+      }
+      const sideMin = Math.min(...sideSamples);
+      cheekBottomOuter = Math.min(cheekBottomOuter, sideMin - 0.08);
+      cheekBottomInner = Math.min(cheekBottomInner, sideMin - 0.08);
+    }
     const a: [number, number, number] = [aix, upperY + 0.01, aiz];
     const b: [number, number, number] = [box, lowerY + 0.02, boz];
-    const c: [number, number, number] = [box, lowerY - 0.16, boz];
-    const d: [number, number, number] = [aix, upperY - 0.34, aiz];
+    const c: [number, number, number] = [box, cheekBottomOuter, boz];
+    const d: [number, number, number] = [aix, cheekBottomInner, aiz];
     pushTriFacingLocal(solid, a, b, c, normalX, 0, normalZ, riserHex, 0.92);
     pushTriFacingLocal(solid, a, c, d, normalX, 0, normalZ, riserHex, 0.92);
   }
