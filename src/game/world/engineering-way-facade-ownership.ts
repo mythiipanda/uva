@@ -30,6 +30,10 @@ export interface EngineeringWayFacadeOwnershipSpec {
   buildingId: string;
   label: string;
   evidence: readonly string[];
+  /** Nested measured building parts whose lower shell/entry/detail emission is
+   * subordinate to this facade owner. They retain measured upper massing but
+   * never create an independent logical entrance census. */
+  ownedClusterPartIds?: readonly string[];
   entrances: readonly EngineeringWayOwnedEntrance[];
 }
 
@@ -46,7 +50,8 @@ export const ENGINEERING_WAY_FACADE_OWNERSHIP: readonly EngineeringWayFacadeOwne
   {
     buildingId: "w44528421",
     label: "Mechanical and Aerospace Engineering measured multi-entry corridor ownership",
-    evidence: [TOUR_PDF, MAP_PDF, "https://www.openstreetmap.org/way/44528421", "https://www.openstreetmap.org/node/2732040430", "https://www.openstreetmap.org/node/3455085316", "https://www.openstreetmap.org/node/3455085317", "https://www.openstreetmap.org/node/3455085318", "https://www.openstreetmap.org/way/338428777", "https://www.openstreetmap.org/way/267801590"],
+    evidence: [TOUR_PDF, MAP_PDF, "https://www.openstreetmap.org/way/44528421", "https://www.openstreetmap.org/way/341569723", "https://www.openstreetmap.org/way/341569725", "https://www.openstreetmap.org/node/2732040430", "https://www.openstreetmap.org/node/3455085316", "https://www.openstreetmap.org/node/3455085317", "https://www.openstreetmap.org/node/3455085318", "https://www.openstreetmap.org/way/338428777", "https://www.openstreetmap.org/way/267801590"],
+    ownedClusterPartIds: ["w341569723", "w341569725"],
     entrances: [
       { key: "mae-n3455085317", osmNodeId: "n3455085317", x: -660.1, z: 304.3, edgeIndex: 8, alongMeters: -0.42684, widthMeters: 1.5, y0Meters: 0.07, y1Meters: 2.29, depthMeters: 0.34, evidence: ["measured-osm-node"] },
       { key: "mae-n3455085318", osmNodeId: "n3455085318", x: -667.1, z: 305.9, edgeIndex: 7, alongMeters: -0.89956, widthMeters: 1.5, y0Meters: 0.07, y1Meters: 2.29, depthMeters: 0.34, evidence: ["measured-osm-node", "footway-w338428777-terminal"] },
@@ -100,6 +105,13 @@ function rectanglesOverlap(aAlong: number, aWidth: number, aY0: number, aY1: num
 
 export function engineeringWayOwnershipSpecFor(buildingId: string): EngineeringWayFacadeOwnershipSpec | undefined {
   return ENGINEERING_WAY_FACADE_OWNERSHIP.find((spec) => spec.buildingId === buildingId);
+}
+
+/** Returns the single facade owner for a nested measured building part, if the
+ * part is explicitly subordinate to a cluster shell owner. This is ownership
+ * lookup only; nested part geometry suppression lives in mae-part-union.ts. */
+export function engineeringWayClusterOwnerSpecForPart(buildingId: string): EngineeringWayFacadeOwnershipSpec | undefined {
+  return ENGINEERING_WAY_FACADE_OWNERSHIP.find((spec) => spec.ownedClusterPartIds?.includes(buildingId));
 }
 
 function measuredEntranceKey(buildingId: string, entrance: EngineeringWayOwnedEntrance): string {
