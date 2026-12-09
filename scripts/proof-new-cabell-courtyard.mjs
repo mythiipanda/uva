@@ -18,10 +18,10 @@ import { inferWebGLBackend, isKnownSoftwareRenderer, readWebGLProvenance } from 
 
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const OWNER_PATH = path.join(LOCK_DIR, "owner");
-const OWNER = `nc12-terrain-court`;
+const OWNER = `hardscape-exact1`;
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 
-const [outDir, label = "after", portText = "4454"] = process.argv.slice(2);
+const [outDir, label = "after", portText = "4451"] = process.argv.slice(2);
 if (!outDir) {
   console.error("usage: tsx scripts/proof-new-cabell-courtyard.mjs <out-dir> [label] [port]");
   process.exit(2);
@@ -169,7 +169,7 @@ try {
     }));
   }, world.landmarks.map((landmark) => landmark.id));
 
-  await page.goto(`${url}/?uvaProofHideNpcs=1`, { waitUntil: "domcontentloaded" });
+  await page.goto(`${url}/?uvaProofHideLocalAvatar=1&uvaProofHideNpcs=1`, { waitUntil: "domcontentloaded" });
   const enter = page.getByRole("button", { name: /enter the grounds/i }).first();
   await enter.waitFor({ state: "visible", timeout: 90000 });
   await enter.click({ timeout: 60000 });
@@ -494,14 +494,14 @@ const backend = inferWebGLBackend(webgl?.renderer);
 const gpuAcceptable = backend === "vulkan" && !isKnownSoftwareRenderer(webgl?.renderer ?? "");
 const summary = {
   schemaVersion: 1,
-  lane: "nc12-terrain-court",
+  lane: "hardscape-exact1",
   label,
   generatedAt: new Date().toISOString(),
   url,
   preview: previewInfo,
   chromiumArgs: VULKAN_ARGS,
   browserProofLock: LOCK_DIR,
-  proofOnlySaveControl: "uvaProofHideNpcs=1 query flag; v5 save pre-seeded with every landmark id solely to suppress first-discovery particles; production progression unchanged",
+  proofOnlySaveControl: "uvaProofHideLocalAvatar=1&uvaProofHideNpcs=1 query flags; v5 save pre-seeded with every landmark id solely to suppress first-discovery particles; production progression unchanged",
   webgl: { ...webgl, inferredBackend: backend, nvidiaVulkanAccepted: gpuAcceptable },
   machineSupport,
   courtConstructionProof,

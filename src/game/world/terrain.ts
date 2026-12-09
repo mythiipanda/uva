@@ -52,6 +52,7 @@ import { axisCoords, axisPoint, lawnAxis, type LawnAxis } from "./lawn";
 import { buildLawnSection, colonnadeStripPositionAt, sampleLongitudinalCenterline } from "./lawn-section";
 import { composeTurfDetailTint, createGroundDetailLookup, type GroundDetailLookup, type TurfDetailSample } from "./ground-detail";
 import { pushClosedPerimeterBandTo, pushDashedRibbonTo, pushFlatRibbonSideBandsTo, pushFlatRibbonTo, pushWallStripTo } from "./ribbons";
+import { measuredRibbonFootprint, polygonDifferenceByVerticalDecomposition } from "./landmarks/new-cabell";
 import { collectMeasuredStairRuns, isNewCabellAuthoredStairId, pushMeasuredStairRun } from "./steps";
 import { collectStructuredCrossings, pushStructuredCrossing } from "./structured-crossings";
 import { createBlendedInnerGrid, createTerrainSampler, gradeAuthoredTerrainHeight, scottTerrainGradingDatum, type TerrainSampler } from "./terrain-sampler";
@@ -432,6 +433,47 @@ export function createCachedTerrainSampler(sampler: TerrainSampler): TerrainSamp
   };
   cachedTerrainSamplers.add(cached);
   return cached;
+}
+
+const NEW_CABELL_CURVED_EAST_WALKWAY_ID = "w879956819";
+const NEW_CABELL_CURVED_WEST_WALKWAY_ID = "w879956821";
+
+export function hardscapeEmissionLines(lines: readonly WorldLine[]): readonly WorldLine[] {
+  const east = lines.find((line) => line.id === NEW_CABELL_CURVED_EAST_WALKWAY_ID);
+  const west = lines.find((line) => line.id === NEW_CABELL_CURVED_WEST_WALKWAY_ID);
+  if (!east || !west || east.points.length < 2 || west.points.length < 2) return lines;
+  const sharedEastStart = east.points[0]!;
+  const sharedWestStart = west.points[0]!;
+  if (Math.hypot(sharedEastStart[0] - sharedWestStart[0], sharedEastStart[1] - sharedWestStart[1]) > 1e-7) return lines;
+  // OSM splits the curved court footway at the north-connector junction, but
+  // the measured ownership footprint used by the courtyard is one continuous
+  // two-metre ribbon. Emit that continuous ribbon once: independent butt-ended
+  // ribbons both overlap and leave arris gaps at the curved junction. This is
+  // a replacement of the two measured centerlines, not an additional overlay.
+  const combined: WorldLine = {
+    ...east,
+    points: [
+      ...[...west.points].reverse().map((point) => [point[0], point[1]] as Vec2),
+      ...east.points.slice(1).map((point) => [point[0], point[1]] as Vec2),
+    ],
+  };
+  return lines.flatMap((line) => {
+    if (line.id === NEW_CABELL_CURVED_WEST_WALKWAY_ID) return [];
+    if (line.id === NEW_CABELL_CURVED_EAST_WALKWAY_ID) return [combined];
+    return [line];
+  });
+}
+
+export function hardscapeEmissionCenterline(line: WorldLine, sourcePoints: readonly Vec2[] = line.points): readonly Vec2[] {
+  // Measured hardscape normally uses a small plan simplification before
+  // ribbon construction. New Cabell's narrow measured walkway family is the
+  // ownership boundary subtracted from the courtyard mineral, so simplifying
+  // these few vertices makes the emitted walking surface narrower in plan
+  // than its measured footprint. Preserve exactly this family; every other
+  // measured/unmeasured hardscape centerline keeps the existing cost control.
+  if (isNewCabellMeasuredWalkway(line)) return sourcePoints;
+  const epsilon = Math.min(0.75, Math.max(0.3, line.width * 0.12));
+  return simplifyPolyline(sourcePoints, epsilon);
 }
 
 function densifyPolyline(
@@ -1064,7 +1106,10 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
 
   let explicitColonnades = false;
   const crossingCarriagewayIndex = buildCarriagewayIndex(world.lines);
-  for (const line of world.lines) {
+  const hardscapeLines = hardscapeEmissionLines(world.lines);
+  const curvedNewCabellEmission = hardscapeLines.find((line) => line.id === NEW_CABELL_CURVED_EAST_WALKWAY_ID);
+  const curvedNewCabellFootprint = curvedNewCabellEmission ? measuredRibbonFootprint(curvedNewCabellEmission.points, curvedNewCabellEmission.width) : [];
+  for (const line of hardscapeLines) {
     if (line.points.length < 2) continue;
     // w879956824 is measured layer=-1 stair evidence inside the west underpass.
     // It is rejected by the layer-zero measured-stair support model, so drawing
@@ -1094,9 +1139,13 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
       continue;
     }
     if (structuredCrossings.byLineId.has(line.id)) continue;
-    const epsilon = Math.min(0.75, Math.max(0.3, line.width * 0.12));
-    const simplified = simplifyPolyline(line.points, epsilon);
-    const points = densifyPolyline(simplified, terrain);
+    const simplified = hardscapeEmissionCenterline(line);
+    const newCabellWalkway = isNewCabellMeasuredWalkway(line);
+    // Exact measured ownership must not acquire planimetric noise from
+    // elevation-driven midpoint densification. Terrain conformance already
+    // subdivides these flush ribbons vertically along the authoritative
+    // lattice, so the New Cabell family keeps the measured plan vertices exact.
+    const points = newCabellWalkway ? simplified.map((point) => [point[0], point[1]] as Vec2) : densifyPolyline(simplified, terrain);
     const tintSeed = (hashString(line.id) % 977) + 1;
     if (line.kind === "water") {
       pushFlatRibbonTo(points, line.width + 1.35, 0.012, GRASS_DARK, solidSink, (hashString(line.id) % 733) + 1);
@@ -1107,12 +1156,13 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     const measuredLine = measuredHardscapeLine(line);
     const campusRouteEdge = campusRouteLine(line);
     const detailedRouteEdge = centralEdge || campusRouteEdge;
-    const newCabellWalkway = isNewCabellMeasuredWalkway(line);
     const flushConcreteFootway = newCabellWalkway || (centralEdge && line.circulation?.feature === "footway" && line.circulation.surface === "concrete");
     const edgePoints = measuredLine
-      ? flushConcreteFootway
-        ? densifyPolyline(simplified, terrain)
-        : simplified.map((point) => [point[0], point[1]] as [number, number])
+      ? newCabellWalkway
+        ? simplified.map((point) => [point[0], point[1]] as [number, number])
+        : flushConcreteFootway
+          ? densifyPolyline(simplified, terrain)
+          : simplified.map((point) => [point[0], point[1]] as [number, number])
       : detailedRouteEdge
         ? densifyPolyline(simplified, terrain, 20, 0.14)
         : [];
@@ -1179,7 +1229,20 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
       // New Cabell's measured footway finish is a thin walking-scale concrete
       // surface, not a broad dark bed plus floating ribbon. Its visible top is
       // only 28 mm above the authoritative terrain/collision support.
-      pushFlatRibbonTo(run, line.width, newCabellWalkway ? NEW_CABELL_WALKWAY_SURFACE_LIFT : SURFACE_Y.path, surfaceColor, solidSink, tintSeed, 1, edgeConformance);
+      if (line.id === "w879956818" && curvedNewCabellFootprint.length >= 3) {
+        // The short north connector joins the continuous curved ribbon in a Y.
+        // A second butt-ended ribbon would overlap almost a square metre of
+        // coplanar walking surface at that junction. Emit only the connector's
+        // exact measured remainder; the curved ribbon already owns the overlap.
+        // Joints/arris below remain separate raised construction systems.
+        const connectorFootprint = measuredRibbonFootprint(run, line.width);
+        const remainderFragments = polygonDifferenceByVerticalDecomposition(connectorFootprint, [curvedNewCabellFootprint]);
+        for (const fragment of remainderFragments) {
+          pushShadedPolygonCapTo(fragment, undefined, NEW_CABELL_WALKWAY_SURFACE_LIFT, surfaceColor, solidSink, undefined, 3, 7, edgeConformance);
+        }
+      } else {
+        pushFlatRibbonTo(run, line.width, newCabellWalkway ? NEW_CABELL_WALKWAY_SURFACE_LIFT : SURFACE_Y.path, surfaceColor, solidSink, tintSeed, 1, edgeConformance);
+      }
       if (jointSpec) {
         pushPathSurfaceJointsTo(run, line.width, jointSpec, solidSink, flushConcreteFootway ? measuredPathConformance : terrainConformance);
       }
@@ -1188,8 +1251,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
 
   const emitLegacyCirculationRoadRun = (slice: CirculationSliceModel, sourcePoints: readonly Vec2[]): void => {
     const line = slice.line;
-    const epsilon = Math.min(0.75, Math.max(0.3, line.width * 0.12));
-    const simplified = simplifyPolyline(sourcePoints, epsilon);
+    const simplified = hardscapeEmissionCenterline(line, sourcePoints);
     const points = densifyPolyline(simplified, terrain);
     if (points.length < 2) return;
     const tintSeed = (hashString(line.id) % 977) + 1;
