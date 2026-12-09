@@ -10,7 +10,7 @@ import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
 import { emptyWorldSnapshot } from "./lib/world-schema.ts";
 
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
-const OWNER = "mcintire-academic-court-v1";
+const OWNER = "acadcourt1-aperture-depth";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 let lockHeld = false;
 
@@ -81,16 +81,33 @@ const views = [
     targetX: -235,
     targetZ: 245,
   },
+  {
+    id: "mcintire-arrival",
+    note: "canonical McIntire arrival nonregression context across the amphitheatre approach",
+    x: -212,
+    z: 183,
+    targetX: -214.3,
+    targetZ: 241.08,
+  },
 ];
 
+const EXACT_MAIN_AUTHORED_COST = {
+  bryan: 744,
+  cocke: 510,
+  minor: 345,
+  combinedTriangles: 1599,
+  combinedDrawCalls: 6,
+};
+
 const INTEGRATION_HEAD_BASELINE_RENDERER = {
-  commit: "5869b4cc8830e7cf0db2870576cd175195b76e6a",
-  evidence: "same fixed proof views measured against the unmodified integration-HEAD production build before this lane's reconstruction",
+  commit: "b41403b376951b765557f252aa547e6090dbd247",
+  evidence: "same fixed proof views measured against the unmodified exact-main production build before this lane's aperture reconstruction",
   views: {
-    "amphitheatre-bowl-toward-bryan-minor": { calls: 213, triangles: 507561, geometries: 406, textures: 7, programs: 27 },
-    "stage-edge-toward-cocke": { calls: 231, triangles: 481459, geometries: 527, textures: 7, programs: 28 },
-    "close-bryan-arcade": { calls: 231, triangles: 452431, geometries: 592, textures: 7, programs: 28 },
-    "south-lawn-court-edge-context": { calls: 234, triangles: 521630, geometries: 684, textures: 7, programs: 28 },
+    "amphitheatre-bowl-toward-bryan-minor": { calls: 216, triangles: 530678, geometries: 401, textures: 7, programs: 29 },
+    "stage-edge-toward-cocke": { calls: 223, triangles: 493595, geometries: 519, textures: 7, programs: 29 },
+    "close-bryan-arcade": { calls: 225, triangles: 469715, geometries: 584, textures: 7, programs: 29 },
+    "south-lawn-court-edge-context": { calls: 233, triangles: 540465, geometries: 669, textures: 7, programs: 29 },
+    "mcintire-arrival": { calls: 221, triangles: 514413, geometries: 690, textures: 7, programs: 29 },
   },
 };
 
@@ -187,18 +204,30 @@ try {
     if (msg.type() === "error") consoleErrors.push(msg.text());
   });
   page.on("pageerror", (error) => pageErrors.push(error.message));
-  await page.addInitScript(() => {
+  await page.addInitScript((proofDiscoveredLandmarkIds) => {
     window.localStorage.setItem("uva-simulator:interface", JSON.stringify({
       version: 2,
       state: {
         settings: { qualityPreference: "high", season: "autumn", timeOfDay: "day", sound: false, reducedMotion: true, firstPerson: true },
         customization: { displayName: "Proof", skinTone: "#C68642", shirtColor: "#E57200", pantsColor: "#232D4B", hat: "cap" },
-        discoveredLandmarks: [],
+        discoveredLandmarks: proofDiscoveredLandmarkIds,
         foundMarks: [],
       },
     }));
-  });
-  await page.goto(url, { waitUntil: "domcontentloaded" });
+    // Proof captures construction, not first-discovery progression. Pre-seed
+    // the legitimate v5 save so confetti/toast particles cannot contaminate
+    // otherwise deterministic fixed-view evidence.
+    window.localStorage.setItem("uva-simulator:save", JSON.stringify({
+      version: 5,
+      savedAt: "2026-01-01T00:00:00.000Z",
+      progress: { discoveredLandmarks: proofDiscoveredLandmarkIds, betaBridgePaintIndex: 0 },
+      gameplay: { bucketCompleted: [], paintsApplied: 0, emotesUsed: [], eventsAttended: [], traditionsHonored: [] },
+    }));
+  }, world.landmarks.map((landmark) => landmark.id));
+  const proofUrl = new URL(url);
+  proofUrl.searchParams.set("uvaProofHideNpcs", "1");
+  proofUrl.searchParams.set("uvaProofHideLocalAvatar", "1");
+  await page.goto(proofUrl.toString(), { waitUntil: "domcontentloaded" });
   const menuButton = page.getByRole("button", { name: /enter the grounds/i }).first();
   await menuButton.waitFor({ state: "visible", timeout: 90000 });
   await menuButton.click({ timeout: 60000 });
@@ -244,6 +273,18 @@ try {
   }
 
   const authoredCost = measureAuthoredCourtCost();
+  const authoredCostComparison = {
+    exactMainCommit: INTEGRATION_HEAD_BASELINE_RENDERER.commit,
+    exactMain: EXACT_MAIN_AUTHORED_COST,
+    deltaTriangles: {
+      bryan: authoredCost.isolatedAuthoredCost.bryan.after.triangles - EXACT_MAIN_AUTHORED_COST.bryan,
+      cocke: authoredCost.isolatedAuthoredCost.cocke.after.triangles - EXACT_MAIN_AUTHORED_COST.cocke,
+      minor: authoredCost.isolatedAuthoredCost.minor.after.triangles - EXACT_MAIN_AUTHORED_COST.minor,
+      combined: authoredCost.combinedAuthoredTriangles - EXACT_MAIN_AUTHORED_COST.combinedTriangles,
+    },
+    deltaCombinedDrawCalls: authoredCost.combinedAuthoredDrawCalls - EXACT_MAIN_AUTHORED_COST.combinedDrawCalls,
+    caps: { bryan: 850, cocke: 800, minor: 600, combinedTriangles: 1800 },
+  };
   const rendererComparison = results.map((result) => {
     const before = INTEGRATION_HEAD_BASELINE_RENDERER.views[result.id];
     const after = result.renderer;
@@ -261,7 +302,7 @@ try {
     lane: OWNER,
     label,
     generatedAt: new Date().toISOString(),
-    url,
+    url: proofUrl.toString(),
     ok: consoleErrors.length === 0 && pageErrors.length === 0 && results.every((result) => !result.collisionViolation && result.terrainStable),
     totals: {
       views: results.length,
@@ -273,9 +314,10 @@ try {
     evidenceSeparation: {
       measured: "OSM way footprints, committed Bryan/Cocke height rows, terrain/collision state, browser renderer counters, and isolated generated triangle counts are measured artifacts",
       derived: "court-facing edge selection, facade bay rhythm, pilaster/column spacing, monitor setback, and pediment proportions are derived from the measured footprints plus cited Commons image compositions",
-      inferred: "individual sash/muntin dimensions, hidden rear elevations, connector seam widths, and Minor Hall height decomposition are explicitly inference, not measured-fidelity claims",
+      inferred: "individual sash/muntin dimensions, hidden rear elevations, connector seam widths, beveled precast annulus simplification, 120-140 mm aperture returns, and Minor Hall height decomposition are explicitly inference, not measured-fidelity claims",
     },
     authoredCost,
+    authoredCostComparison,
     rendererCost: {
       baselineCommit: INTEGRATION_HEAD_BASELINE_RENDERER.commit,
       baselineEvidence: INTEGRATION_HEAD_BASELINE_RENDERER.evidence,
