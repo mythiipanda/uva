@@ -12,7 +12,7 @@ describe("material realism shader mechanism", () => {
     expect(materialsSource).toContain("uvaBrickMortarCoverage");
     expect(materialsSource).toContain("uvaBrickMortarVerticalCoverage");
     expect(materialsSource).toContain("uvaBrickUnitWarmth");
-    expect(materialsSource).toContain("uva-stylized-lambert-v14-");
+    expect(materialsSource).toContain("uva-stylized-lambert-v15-");
   });
 
   it("keeps mineral pores, pavement aggregate, turf sward, and fiber detail restrained in the shared material pathway", () => {
