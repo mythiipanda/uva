@@ -80,6 +80,130 @@ function horizontalTrianglesAt(object: THREE.Object3D, targetY: number, toleranc
   return count;
 }
 
+interface CourtyardReliefGeometrySummary {
+  protrudingVertices: number;
+  wallAttachmentVertices: number;
+  lowReliefVertices: number;
+  clerestoryRevealVertices: number;
+  minimumContactReliefY: number;
+  maximumContactReliefY: number;
+}
+
+function courtyardReliefGeometrySummary(object: THREE.Object3D): CourtyardReliefGeometrySummary {
+  // Same measured inner-U wall controls used by the landmark, plus the solid
+  // east return that dominates the fixed inner-court view. The test
+  // independently verifies that the emitted walking-scale relief is attached
+  // to those wall planes and grounded at the lower-court finish rather than
+  // floating as decorative cards.
+  const wallSegments: readonly (readonly [readonly [number, number], readonly [number, number]])[] = [
+    [[-176.3, 326.0], [-149.0, 337.4]],
+    [[-148.3, 335.7], [-143.0, 337.9]],
+    [[-143.0, 337.9], [-137.1, 340.3]],
+    [[-137.8, 342.0], [-110.5, 353.4]],
+    [[-110.5, 353.4], [-104.1, 338.1]],
+  ];
+  const courtFloorLocalY = -14.62 - object.position.y;
+  let protrudingVertices = 0;
+  let wallAttachmentVertices = 0;
+  let lowReliefVertices = 0;
+  let clerestoryRevealVertices = 0;
+  let minimumContactReliefY = Infinity;
+  let maximumContactReliefY = -Infinity;
+  object.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    const position = child.geometry.getAttribute("position");
+    for (let index = 0; index < position.count; index += 1) {
+      const x = position.getX(index);
+      const y = position.getY(index);
+      const z = position.getZ(index);
+      for (const [a, b] of wallSegments) {
+        const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        const tx = (b[0] - a[0]) / length;
+        const tz = (b[1] - a[1]) / length;
+        const nx = tz;
+        const nz = -tx;
+        const mx = (a[0] + b[0]) / 2 - object.position.x;
+        const mz = (a[1] + b[1]) / 2 - object.position.z;
+        const along = (x - mx) * tx + (z - mz) * tz;
+        const outward = (x - mx) * nx + (z - mz) * nz;
+        if (Math.abs(along) > length / 2 + 0.25 || outward < -0.012 || outward > 0.52) continue;
+        // The horizontal projection ledges and reveal/pier return planes all
+        // retain inner vertices within 22 mm of the measured wall plane. Those
+        // vertices are the physical attachment condition that rules out
+        // unsupported floating decoration.
+        if (outward >= 0.005 && outward <= 0.022) wallAttachmentVertices += 1;
+        if (outward < 0.04) continue;
+        protrudingVertices += 1;
+        if (y < courtFloorLocalY + 1) lowReliefVertices += 1;
+        if (y >= courtFloorLocalY + 0.35 && y <= courtFloorLocalY + 1.7) clerestoryRevealVertices += 1;
+        if (Math.abs(y - courtFloorLocalY) < 0.09) {
+          minimumContactReliefY = Math.min(minimumContactReliefY, y);
+          maximumContactReliefY = Math.max(maximumContactReliefY, y);
+        }
+      }
+    }
+  });
+  return {
+    protrudingVertices,
+    wallAttachmentVertices,
+    lowReliefVertices,
+    clerestoryRevealVertices,
+    minimumContactReliefY,
+    maximumContactReliefY,
+  };
+}
+
+function solidRouteReliefGeometrySummary(object: THREE.Object3D): { protrudingVertices: number; wallAttachmentVertices: number; endpointGroundedVertices: number } {
+  // Endpoint order is the walking-route-facing order used by the landmark.
+  // Counting only vertices positive of these planes proves that the solid-wall
+  // relief is emitted on the visible exterior side and remains physically
+  // attached near the measured shell instead of floating in front of it.
+  const wallSegments: readonly (readonly [readonly [number, number], readonly [number, number]])[] = [
+    [[-176.3, 326.0], [-169.9, 310.4]],
+    [[-186.5, 321.7], [-179.7, 305.6]],
+    [[-168.3, 310.2], [-165.0, 302.2]],
+  ];
+  const terrain = createTerrainSampler(world.terrain);
+  let protrudingVertices = 0;
+  let wallAttachmentVertices = 0;
+  let endpointGroundedVertices = 0;
+  object.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    const position = child.geometry.getAttribute("position");
+    for (let index = 0; index < position.count; index += 1) {
+      const x = position.getX(index);
+      const y = position.getY(index);
+      const z = position.getZ(index);
+      for (const [a, b] of wallSegments) {
+        const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        const tx = (b[0] - a[0]) / length;
+        const tz = (b[1] - a[1]) / length;
+        const nx = tz;
+        const nz = -tx;
+        const mx = (a[0] + b[0]) / 2 - object.position.x;
+        const mz = (a[1] + b[1]) / 2 - object.position.z;
+        const along = (x - mx) * tx + (z - mz) * tz;
+        const outward = (x - mx) * nx + (z - mz) * nz;
+        if (Math.abs(along) > length / 2 + 0.25 || outward < -0.012 || outward > 0.52) continue;
+        if (outward >= 0.005 && outward <= 0.022) wallAttachmentVertices += 1;
+        if (outward >= 0.04) protrudingVertices += 1;
+        const insetHalfLength = length / 2 - 0.24;
+        if (outward >= 0.19 && outward <= 0.36 && Math.abs(Math.abs(along) - insetHalfLength) <= 0.35) {
+          // The sloped plinth bottom is generated 70 mm below the terrain
+          // sampled on the measured wall line. Project each outer-bottom vertex
+          // back to that line before sampling so perpendicular grade does not
+          // create a false floating/contact result.
+          const wallLineWorldX = x - nx * outward + object.position.x;
+          const wallLineWorldZ = z - nz * outward + object.position.z;
+          const expectedY = terrain.sampleHeight(wallLineWorldX, wallLineWorldZ) - object.position.y - 0.07;
+          if (Math.abs(y - expectedY) <= 0.025) endpointGroundedVertices += 1;
+        }
+      }
+    }
+  });
+  return { protrudingVertices, wallAttachmentVertices, endpointGroundedVertices };
+}
+
 interface ColoredHorizontalTriangleSummary {
   count: number;
   maximumPlanSpanMeters: number;
@@ -189,6 +313,11 @@ describe("New Cabell Hall measured massing", () => {
     const triangles = triangleCount(landmark);
 
     expect(triangles).toBeLessThanOrEqual(3000);
+    let mergedMeshCount = 0;
+    landmark.traverse((child) => {
+      if (child instanceof THREE.Mesh) mergedMeshCount += 1;
+    });
+    expect(mergedMeshCount).toBe(2);
     expect(landmark.userData.triangleBudget.total).toBe(triangles);
     expect(landmark.userData.features.measuredFacade).toBe(false);
     expect(landmark.userData.features.inferredFenestrationRegularized).toBe(true);
@@ -223,13 +352,24 @@ describe("New Cabell Hall measured massing", () => {
     expect(features.courtyardCurvedStoneEdgeWidthMeters).toBeLessThanOrEqual(0.32);
     expect(features.courtyardCurvedStoneEdgeHeightMeters).toBeLessThanOrEqual(0.14);
     expect(features.courtyardLayeredPlantingBeds).toBe(3);
-    // NC8 spends the fixed planting budget on a seven-point rounded profile
-    // rather than many nearly collinear along-path strips: alternating measured
-    // frames produce exactly eleven continuous curved spans across the three beds.
+    // NC9 keeps the continuous rounded silhouette with a leaner five-point
+    // profile; alternating measured frames still produce exactly eleven curved
+    // spans across the three beds while funding walking-scale masonry depth.
     expect(features.courtyardLayeredPlantingBedSegments).toBe(11);
     expect(features.courtyardRoundedContinuousPlantingMasses).toBe(true);
     expect(features.courtyardPlantingBedWidthMeters).toBeLessThanOrEqual(1.65);
     expect(features.courtyardFacadeClerestoryBays).toBeGreaterThanOrEqual(6);
+    expect(features.courtyardClerestoryWalkingScaleReveals).toBe(features.courtyardFacadeClerestoryBays);
+    expect(features.courtyardMasonryPlinthSegments).toBeGreaterThanOrEqual(4);
+    expect(features.courtyardProjectingStringCourses).toBeGreaterThanOrEqual(16);
+    expect(features.courtyardFullHeightMasonryPiers).toBeGreaterThanOrEqual(14);
+    expect(features.solidRouteWallMasonrySegments).toBe(4);
+    expect(features.solidRouteWallSlopedPlinthSegments).toBe(3);
+    expect(features.solidRouteWallCourtPlinthSegments).toBe(1);
+    expect(features.solidRouteWallStringCourses).toBeGreaterThanOrEqual(12);
+    expect(features.solidRouteWallMasonryPiers).toBeGreaterThanOrEqual(10);
+    expect(features.courtyardRecessedEntryPortals).toBe(1);
+    expect(features.courtyardWalkwayEdgeCheekSegments).toBeGreaterThanOrEqual(28);
     expect(features.courtyardGlassStairEntranceDoors).toBe(2);
     expect(features.courtyardVisualStairPadFrameCorrected).toBe(true);
     expect(features.duplicateMonolithicExteriorStairMass).toBe(false);
@@ -249,6 +389,26 @@ describe("New Cabell Hall measured massing", () => {
     expect(courtJointTriangles.count).toBeGreaterThanOrEqual(8);
     expect(courtJointTriangles.count).toBeLessThanOrEqual(20);
     expect(courtJointTriangles.constantYValues).toContain(-14.589);
+
+    // Independent geometry proof for NC9: relief is not a recolor or a set of
+    // hovering cards. Many vertices project 40-480 mm from the measured inner-U
+    // wall planes; separate inner vertices remain within 22 mm as attachment/
+    // return geometry, and the lowest protruding plinth/pier vertices meet the
+    // lower-court finish within 45 mm rather than floating above it.
+    const relief = courtyardReliefGeometrySummary(landmark);
+    const courtFloorLocalY = -14.62 - landmark.position.y;
+    expect(relief.protrudingVertices).toBeGreaterThan(700);
+    expect(relief.wallAttachmentVertices).toBeGreaterThan(100);
+    expect(relief.lowReliefVertices).toBeGreaterThan(250);
+    expect(relief.clerestoryRevealVertices).toBeGreaterThan(300);
+    expect(relief.minimumContactReliefY - courtFloorLocalY).toBeGreaterThanOrEqual(0.005);
+    expect(relief.minimumContactReliefY - courtFloorLocalY).toBeLessThanOrEqual(0.045);
+    expect(relief.maximumContactReliefY - courtFloorLocalY).toBeLessThanOrEqual(0.12);
+
+    const routeRelief = solidRouteReliefGeometrySummary(landmark);
+    expect(routeRelief.protrudingVertices).toBeGreaterThan(150);
+    expect(routeRelief.wallAttachmentVertices).toBeGreaterThan(60);
+    expect(routeRelief.endpointGroundedVertices).toBeGreaterThanOrEqual(6);
 
     for (const id of ["w879956818", "w879956819", "w879956821", "w879956826", "w879956827"]) {
       const line = world.lines.find((candidate) => candidate.id === id)!;

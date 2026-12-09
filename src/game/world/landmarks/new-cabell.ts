@@ -257,18 +257,42 @@ function pushOrientedQuad(
   hex: number,
   tint = 1,
 ): void {
+  const abx = b[0] - a[0];
+  const aby = b[1] - a[1];
+  const abz = b[2] - a[2];
+  const acx = c[0] - a[0];
+  const acy = c[1] - a[1];
+  const acz = c[2] - a[2];
+  const crossX = aby * acz - abz * acy;
+  const crossY = abz * acx - abx * acz;
+  const crossZ = abx * acy - aby * acx;
+  const flip = crossX * normal[0] + crossY * normal[1] + crossZ * normal[2] < 0;
   const [r, g, bhex] = colorRGB(hex);
-  pushQuad(
-    solid,
-    a[0], a[1], a[2],
-    b[0], b[1], b[2],
-    c[0], c[1], c[2],
-    d[0], d[1], d[2],
-    normal[0], normal[1], normal[2],
-    r * tint,
-    g * tint,
-    bhex * tint,
-  );
+  if (flip) {
+    pushQuad(
+      solid,
+      a[0], a[1], a[2],
+      d[0], d[1], d[2],
+      c[0], c[1], c[2],
+      b[0], b[1], b[2],
+      normal[0], normal[1], normal[2],
+      r * tint,
+      g * tint,
+      bhex * tint,
+    );
+  } else {
+    pushQuad(
+      solid,
+      a[0], a[1], a[2],
+      b[0], b[1], b[2],
+      c[0], c[1], c[2],
+      d[0], d[1], d[2],
+      normal[0], normal[1], normal[2],
+      r * tint,
+      g * tint,
+      bhex * tint,
+    );
+  }
 }
 
 function pushOrientedTri(
@@ -330,11 +354,15 @@ function pushPunchedWindow(
   centerY: number,
   walkingScaleReveal: boolean,
 ): void {
-  // Cost-aware depth redesign: each repetitive sash keeps only one pale casing
-  // backing quad and one glass plane. Projecting masonry piers supply the outer
-  // wall plane for the field as a whole; ground-floor windows additionally get
-  // true side and head reveal planes where walking viewers can inspect them.
-  pushPanel(solid, frame, along, centerY, WINDOW_WIDTH + 0.18, WINDOW_HEIGHT + 0.18, 0.018, TRIM_WHITE, 0.88);
+  // Cost-aware depth redesign: distant repetitive sashes are a single dark
+  // glass plane. The former individual pale backing cards were nearly hidden
+  // behind that glass and cost almost five hundred triangles across the six
+  // floors without creating inspectable depth. The saved budget is spent where
+  // people walk: ground-floor windows keep a pale casing plus true side/head
+  // reveal planes, while the courtyard receives physical masonry relief below.
+  if (walkingScaleReveal) {
+    pushPanel(solid, frame, along, centerY, WINDOW_WIDTH + 0.18, WINDOW_HEIGHT + 0.18, 0.018, TRIM_WHITE, 0.88);
+  }
   pushPanel(glazing, frame, along, centerY, WINDOW_WIDTH, WINDOW_HEIGHT, 0.034, MEMGYM_GLASS, 0.95);
   if (!walkingScaleReveal) return;
   const y0 = centerY - WINDOW_HEIGHT / 2;
@@ -796,8 +824,12 @@ function pushRoundedPlantingRibbon(
   width: number,
   heightScale: number,
 ): number {
-  const shape = [0, 0.26, 0.64, 1, 0.64, 0.26, 0];
-  const endShape = [0, 0.3, 0.62, 0.68, 0.62, 0.3, 0];
+  // Five stations are enough for a continuous rounded shrub mass at walking
+  // distance. NC8's seven-point profile spent 56 triangles on nearly identical
+  // intermediate slope bands; that cost is reallocated here to architectural
+  // depth while preserving the continuous non-triangular crown silhouette.
+  const shape = [0, 0.42, 1, 0.42, 0];
+  const endShape = [0, 0.38, 0.66, 0.38, 0];
   const seed = Math.abs(lateralCenter) * 0.73 + 0.37;
   const stations = frames.map((frame, index) => {
     const crownHeight = (0.425 + Math.sin(seed + index * 0.82) * 0.032) * heightScale;
@@ -903,33 +935,53 @@ function pushLayeredPlantingBed(
   return segments;
 }
 
-function pushCourtyardFacadeBands(
-  solid: ReturnType<typeof createSink>,
-  glazing: ReturnType<typeof createSink>,
-  cx: number,
-  cz: number,
-): { segments: number; bays: number } {
-  // Measured inner-U footprint edges. The translucent clerestory strips are an
-  // inferred renovation facade treatment bounded by those measured wall planes;
-  // they relieve the otherwise blank brick at court level without inventing a
-  // full window-by-window courtyard facade survey.
-  const wallSegments: readonly (readonly [Vec2, Vec2])[] = [
-    [[-176.3, 326.0], [-149.0, 337.4]],
-    [[-148.3, 335.7], [-143.0, 337.9]],
-    [[-143.0, 337.9], [-137.1, 340.3]],
-    [[-137.8, 342.0], [-110.5, 353.4]],
-  ];
-  let segments = 0;
-  let bays = 0;
-  for (const [a, b] of wallSegments) {
-    const dxRaw = b[0] - a[0];
-    const dzRaw = b[1] - a[1];
-    const length = Math.hypot(dxRaw, dzRaw);
-    if (length < 2.2) continue;
-    const dx = dxRaw / length;
-    const dz = dzRaw / length;
-    const frame: FacadeFrame = {
-      index: segments,
+// Measured inner-U footprint edges. Courtyard facade treatment is bounded by
+// these wall planes; it is masonry depth and a restrained clerestory rhythm,
+// not an invented window-by-window survey of the renovation.
+const NEW_CABELL_COURT_WALL_SEGMENTS: readonly (readonly [Vec2, Vec2])[] = [
+  [[-176.3, 326.0], [-149.0, 337.4]],
+  [[-148.3, 335.7], [-143.0, 337.9]],
+  [[-143.0, 337.9], [-137.1, 340.3]],
+  [[-137.8, 342.0], [-110.5, 353.4]],
+];
+
+// Additional measured footprint walls that dominate the curved-walkway and
+// west-stair eye-level route. They are treated only as solid masonry planes:
+// the evidence does not justify punching a repetitive window survey into these
+// service/stair masses, but measured wall length/height does justify shallow
+// pilaster, plinth, string-course, and eave relief. Endpoint order is chosen
+// so the frame normal faces the walking route rather than the building core.
+const NEW_CABELL_SOLID_ROUTE_WALL_SEGMENTS: readonly (readonly [Vec2, Vec2])[] = [
+  [[-176.3, 326.0], [-169.9, 310.4]],
+  [[-186.5, 321.7], [-179.7, 305.6]],
+  [[-168.3, 310.2], [-165.0, 302.2]],
+];
+
+// Measured solid return from the east inner-U wall back toward the outer east
+// range. In the fixed inner-court composition this is the large central blank
+// plane; it remains solid masonry (no invented fenestration) but must carry
+// the same base, pilaster, string-course, and eave depth as the other walls.
+const NEW_CABELL_COURT_SOLID_RETURN_WALL_SEGMENTS: readonly (readonly [Vec2, Vec2])[] = [
+  [[-110.5, 353.4], [-104.1, 338.1]],
+];
+
+interface CourtyardWallSpec {
+  readonly frame: FacadeFrame;
+  readonly length: number;
+  readonly bayCount: number;
+  readonly usable: number;
+}
+
+function measuredWallSpec(a: Vec2, b: Vec2, cx: number, cz: number, index: number, bayCount: number): CourtyardWallSpec | null {
+  const dxRaw = b[0] - a[0];
+  const dzRaw = b[1] - a[1];
+  const length = Math.hypot(dxRaw, dzRaw);
+  if (length < 2.2) return null;
+  const dx = dxRaw / length;
+  const dz = dzRaw / length;
+  return {
+    frame: {
+      index,
       x: (a[0] + b[0]) / 2 - cx,
       z: (a[1] + b[1]) / 2 - cz,
       tx: dx,
@@ -937,18 +989,339 @@ function pushCourtyardFacadeBands(
       nx: dz,
       nz: -dx,
       length,
-    };
-    const bayCount = length > 15 ? 4 : length > 7 ? 2 : 1;
-    const usable = length - 1.15;
-    for (let bay = 0; bay < bayCount; bay += 1) {
-      const along = -usable / 2 + (bay + 0.5) * (usable / bayCount);
-      const width = Math.max(0.8, usable / bayCount - 0.5);
-      pushPanel(glazing, frame, along, 2.18, width, 1.08, 0.052, GLASS, 0.54);
+    },
+    length,
+    bayCount,
+    usable: length - 1.15,
+  };
+}
+
+function courtyardWallSpecs(cx: number, cz: number): CourtyardWallSpec[] {
+  const specs: CourtyardWallSpec[] = [];
+  for (const [a, b] of NEW_CABELL_COURT_WALL_SEGMENTS) {
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const spec = measuredWallSpec(a, b, cx, cz, specs.length, length > 15 ? 4 : length > 7 ? 2 : 1);
+    if (spec) specs.push(spec);
+  }
+  return specs;
+}
+
+function solidRouteWallSpecs(cx: number, cz: number): CourtyardWallSpec[] {
+  const specs: CourtyardWallSpec[] = [];
+  for (const [a, b] of NEW_CABELL_SOLID_ROUTE_WALL_SEGMENTS) {
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const spec = measuredWallSpec(a, b, cx, cz, specs.length, length > 12 ? 2 : 1);
+    if (spec) specs.push(spec);
+  }
+  return specs;
+}
+
+function courtSolidReturnWallSpecs(cx: number, cz: number): CourtyardWallSpec[] {
+  const specs: CourtyardWallSpec[] = [];
+  for (const [a, b] of NEW_CABELL_COURT_SOLID_RETURN_WALL_SEGMENTS) {
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const spec = measuredWallSpec(a, b, cx, cz, specs.length, 4);
+    if (spec) specs.push(spec);
+  }
+  return specs;
+}
+
+function pushProjectingHorizontalCourse(
+  solid: ReturnType<typeof createSink>,
+  frame: FacadeFrame,
+  centerY: number,
+  height: number,
+  projection: number,
+  hex: number,
+  tint: number,
+): void {
+  const width = Math.max(0.5, frame.length - 0.42);
+  const half = width / 2;
+  const topY = centerY + height / 2;
+  const bottomY = centerY - height / 2;
+  // The vertical front is the visible shadow-casting face. Above walking eye
+  // height the physically important closure is the underside, not the hidden
+  // top: it catches the shadowed return that makes the course project rather
+  // than reading as a coplanar stripe. The low water-table/plinth keeps its
+  // visible top bearing plane instead.
+  const underside = centerY > 2.5;
+  const closureY = underside ? bottomY : topY;
+  pushPanel(solid, frame, 0, centerY, width, height, projection, hex, tint);
+  pushOrientedQuad(
+    solid,
+    facadePoint3(frame, -half, 0.012, closureY),
+    facadePoint3(frame, half, 0.012, closureY),
+    facadePoint3(frame, half, projection, closureY),
+    facadePoint3(frame, -half, projection, closureY),
+    [0, underside ? -1 : 1, 0],
+    hex,
+    underside ? Math.max(0.58, tint - 0.24) : Math.min(1.04, tint + 0.05),
+  );
+}
+
+function pushCourtyardPier(
+  solid: ReturnType<typeof createSink>,
+  frame: FacadeFrame,
+  along: number,
+  baseY = 1.22,
+  width = 0.68,
+  outerOutward = 0.42,
+): void {
+  // Full-height shallow pilasters break the court's otherwise continuous brick
+  // plates into built masonry bays. Only exposed front and side faces are
+  // emitted; backs are coincident with the measured wall shell and top/bottom
+  // faces are hidden by the eave/plinth junctions.
+  const innerOutward = 0.014;
+  const y0 = baseY;
+  const y1 = LIDAR_EAVE_HEIGHT - 0.48;
+  pushPanel(solid, frame, along, (y0 + y1) / 2, width, y1 - y0, outerOutward, BRICK_DARK, 0.98);
+  for (const side of [-1, 1]) {
+    pushFacadeDepthQuad(
+      solid,
+      frame,
+      along + side * width / 2,
+      y0,
+      y1,
+      innerOutward,
+      outerOutward,
+      side,
+      BRICK_DARK,
+      side < 0 ? 0.68 : 0.78,
+    );
+  }
+}
+
+function pushClerestoryReveal(
+  solid: ReturnType<typeof createSink>,
+  frame: FacadeFrame,
+  along: number,
+  width: number,
+): void {
+  const centerY = 2.18;
+  const height = 1.08;
+  const y0 = centerY - height / 2;
+  const y1 = centerY + height / 2;
+  const glassOutward = 0.052;
+  const casingOutward = 0.28;
+  const strip = 0.17;
+
+  // Vertical arrises and returns make each clerestory pane read as set into
+  // masonry. Horizontal head/sill construction is emitted once per wall in
+  // pushContinuousClerestoryCourses instead of being duplicated bay by bay;
+  // that replacement is both cheaper and closer to a continuous cast course.
+  for (const side of [-1, 1]) {
+    const stripAlong = along + side * (width / 2 + strip / 2);
+    pushPanel(solid, frame, stripAlong, centerY, strip, height, casingOutward, COURTYARD_STONE_FACE, 0.9);
+    pushFacadeDepthQuad(
+      solid,
+      frame,
+      along + side * width / 2,
+      y0,
+      y1,
+      glassOutward,
+      casingOutward,
+      -side,
+      COURTYARD_STONE_FACE,
+      side < 0 ? 0.68 : 0.76,
+    );
+  }
+}
+
+function pushContinuousClerestoryCourses(
+  solid: ReturnType<typeof createSink>,
+  frame: FacadeFrame,
+  usableWidth: number,
+): void {
+  const centerY = 2.18;
+  const height = 1.08;
+  const y0 = centerY - height / 2;
+  const y1 = centerY + height / 2;
+  const glassOutward = 0.052;
+  const casingOutward = 0.28;
+  const strip = 0.17;
+  const faceWidth = usableWidth + strip * 2;
+  const revealWidth = usableWidth;
+  const half = revealWidth / 2;
+
+  // Continuous cast head and sill courses cross the small masonry gaps between
+  // panes. They pass behind the deeper brick pilasters, creating one coherent
+  // horizontal shadow line rather than a row of separate appliqué frames.
+  pushPanel(solid, frame, 0, y1 + strip / 2, faceWidth, strip, casingOutward, COURTYARD_STONE_FACE, 0.94);
+  pushPanel(solid, frame, 0, y0 - strip / 2, faceWidth, strip, casingOutward, COURTYARD_STONE_CAP, 0.98);
+  pushOrientedQuad(
+    solid,
+    facadePoint3(frame, -half, glassOutward, y1),
+    facadePoint3(frame, half, glassOutward, y1),
+    facadePoint3(frame, half, casingOutward, y1),
+    facadePoint3(frame, -half, casingOutward, y1),
+    [0, -1, 0],
+    COURTYARD_STONE_FACE,
+    0.62,
+  );
+  pushOrientedQuad(
+    solid,
+    facadePoint3(frame, -half, glassOutward, y0),
+    facadePoint3(frame, half, glassOutward, y0),
+    facadePoint3(frame, half, casingOutward, y0),
+    facadePoint3(frame, -half, casingOutward, y0),
+    [0, 1, 0],
+    COURTYARD_STONE_CAP,
+    0.96,
+  );
+}
+
+function pushCourtyardFacadeBands(
+  solid: ReturnType<typeof createSink>,
+  glazing: ReturnType<typeof createSink>,
+  cx: number,
+  cz: number,
+): { segments: number; bays: number; reveals: number } {
+  let segments = 0;
+  let bays = 0;
+  let reveals = 0;
+  for (const spec of courtyardWallSpecs(cx, cz)) {
+    pushContinuousClerestoryCourses(solid, spec.frame, spec.usable);
+    for (let bay = 0; bay < spec.bayCount; bay += 1) {
+      const along = -spec.usable / 2 + (bay + 0.5) * (spec.usable / spec.bayCount);
+      const width = Math.max(0.8, spec.usable / spec.bayCount - 0.5);
+      pushPanel(glazing, spec.frame, along, 2.18, width, 1.08, 0.052, GLASS, 0.54);
+      pushClerestoryReveal(solid, spec.frame, along, width);
       bays += 1;
+      reveals += 1;
     }
     segments += 1;
   }
-  return { segments, bays };
+  return { segments, bays, reveals };
+}
+
+function pushCourtyardMasonryRelief(
+  solid: ReturnType<typeof createSink>,
+  cx: number,
+  cz: number,
+): { plinthSegments: number; stringCourses: number; piers: number } {
+  let plinthSegments = 0;
+  let stringCourses = 0;
+  let piers = 0;
+  for (const spec of courtyardWallSpecs(cx, cz)) {
+    // The lower court finish is about 1.2 m above the building pad datum, so
+    // the original buried base band is replaced visually by a court-contact
+    // plinth and a projecting water-table course at the measured wall plane.
+    pushProjectingHorizontalCourse(solid, spec.frame, 1.62, 0.82, 0.25, BRICK_DARK, 0.92);
+    plinthSegments += 1;
+    for (const y of [3.34, 6.76, 10.18, 13.6, 18.12]) {
+      const eaveCourse = y > 17;
+      pushProjectingHorizontalCourse(solid, spec.frame, y, eaveCourse ? 0.24 : 0.18, eaveCourse ? 0.26 : 0.19, BRICK_DARK, eaveCourse ? 0.98 : 0.94);
+      stringCourses += 1;
+    }
+    const bayWidth = spec.usable / spec.bayCount;
+    for (let boundary = 0; boundary <= spec.bayCount; boundary += 1) {
+      const along = -spec.usable / 2 + boundary * bayWidth;
+      pushCourtyardPier(solid, spec.frame, along);
+      piers += 1;
+    }
+  }
+  return { plinthSegments, stringCourses, piers };
+}
+
+function pushSlopedRoutePlinth(
+  solid: ReturnType<typeof createSink>,
+  frame: FacadeFrame,
+  terrain: TerrainSampler,
+  cx: number,
+  cz: number,
+  padBase: number,
+): void {
+  // Solid route walls cross the steep west/south grade. A constant lower-court
+  // datum would either float or bury the base, so the water-table here is a
+  // single shallow sloped masonry strip constrained to sampled ground at the
+  // measured wall ends. It is visual foundation contact only; terrain and
+  // collision are unchanged.
+  const half = frame.length / 2 - 0.24;
+  const projection = 0.2;
+  const endpoints = [-half, half].map((along) => {
+    const local = facadePoint3(frame, along, 0, 0);
+    const groundY = terrain.sampleHeight(local[0] + cx, local[2] + cz) - padBase;
+    return { along, bottomY: groundY - 0.07, topY: groundY + 0.52 };
+  });
+  const a = endpoints[0]!;
+  const b = endpoints[1]!;
+  const point = (along: number, outward: number, y: number) => facadePoint3(frame, along, outward, y);
+  pushOrientedQuad(
+    solid,
+    point(a.along, projection, a.bottomY),
+    point(b.along, projection, b.bottomY),
+    point(b.along, projection, b.topY),
+    point(a.along, projection, a.topY),
+    [frame.nx, 0, frame.nz],
+    BRICK_DARK,
+    0.9,
+  );
+  pushOrientedQuad(
+    solid,
+    point(a.along, 0.012, a.topY),
+    point(b.along, 0.012, b.topY),
+    point(b.along, projection, b.topY),
+    point(a.along, projection, a.topY),
+    [0, 1, 0],
+    BRICK_DARK,
+    0.98,
+  );
+}
+
+function pushSolidRouteWallMasonry(
+  solid: ReturnType<typeof createSink>,
+  terrain: TerrainSampler | undefined,
+  cx: number,
+  cz: number,
+  padBase: number,
+): { wallSegments: number; slopedPlinthSegments: number; courtPlinthSegments: number; stringCourses: number; piers: number } {
+  if (!terrain) return { wallSegments: 0, slopedPlinthSegments: 0, courtPlinthSegments: 0, stringCourses: 0, piers: 0 };
+  let wallSegments = 0;
+  let slopedPlinthSegments = 0;
+  let courtPlinthSegments = 0;
+  let stringCourses = 0;
+  let piers = 0;
+  const masonrySpecs = [
+    ...solidRouteWallSpecs(cx, cz).map((spec) => ({ spec, courtContact: false })),
+    ...courtSolidReturnWallSpecs(cx, cz).map((spec) => ({ spec, courtContact: true })),
+  ];
+  for (const { spec, courtContact } of masonrySpecs) {
+    if (courtContact) {
+      // The east solid return is the central blank wall in the fixed inner-
+      // court view. Its walking surface is the lower court, not exterior grade,
+      // so its base is a true court-contact plinth rather than a terrain strip.
+      pushProjectingHorizontalCourse(solid, spec.frame, 1.62, 0.82, 0.25, BRICK_DARK, 0.92);
+      courtPlinthSegments += 1;
+    } else {
+      pushSlopedRoutePlinth(solid, spec.frame, terrain, cx, cz, padBase);
+      slopedPlinthSegments += 1;
+    }
+    // Restrained horizontal relief on solid service/stair masses: two
+    // intermediate courses plus a deepened eave shadow line. No window rhythm
+    // is invented on these measured but otherwise blank wall planes.
+    for (const y of [6.76, 11.9, 18.12]) {
+      const eaveCourse = y > 17;
+      pushProjectingHorizontalCourse(solid, spec.frame, y, eaveCourse ? 0.3 : 0.24, eaveCourse ? 0.34 : 0.25, BRICK_DARK, eaveCourse ? 0.94 : 0.88);
+      stringCourses += 1;
+    }
+
+    let pierBaseY = 1.22;
+    if (!courtContact) {
+      const half = spec.length / 2 - 0.24;
+      const endpointLocalY = [-half, half].map((along) => {
+        const local = facadePoint3(spec.frame, along, 0, 0);
+        return terrain.sampleHeight(local[0] + cx, local[2] + cz) - padBase;
+      });
+      pierBaseY = Math.min(...endpointLocalY) - 0.05;
+    }
+    const fractions = spec.length > 15 ? [1 / 4, 1 / 2, 3 / 4] : spec.length > 12 ? [1 / 3, 2 / 3] : [0.5];
+    for (const fraction of fractions) {
+      pushCourtyardPier(solid, spec.frame, -spec.usable / 2 + fraction * spec.usable, pierBaseY, 0.82, 0.48);
+      piers += 1;
+    }
+    wallSegments += 1;
+  }
+  return { wallSegments, slopedPlinthSegments, courtPlinthSegments, stringCourses, piers };
 }
 
 function clipLineInsideRing(ax: number, az: number, bx: number, bz: number, ring: readonly Vec2[]): [number, number][] {
@@ -1135,6 +1508,60 @@ function pushPavedCourtSurface(
   return { jointRuns, exposedEdgeSegments, courtVertices: ring.length, castPanels };
 }
 
+function pushCurvedWalkwayEdgeCheeks(
+  solid: ReturnType<typeof createSink>,
+  frames: readonly CourtyardPathFrame[],
+  cx: number,
+  cz: number,
+  padBase: number,
+): number {
+  // The measured footway is two metres wide. These shallow noncoplanar cheek
+  // faces sit just outside that envelope (inner face at 1.005 m) and give the
+  // thin terrain-following hardscape a visible cast edge without narrowing the
+  // walk or changing collision. A small outside cap closes the edge thickness.
+  let segments = 0;
+  const pointAt = (frame: CourtyardPathFrame, lateral: number, y: number): [number, number, number] => [
+    frame.x + frame.nx * lateral - cx,
+    y,
+    frame.z + frame.nz * lateral - cz,
+  ];
+  for (let index = 0; index < frames.length - 1; index += 1) {
+    const a = frames[index]!;
+    const b = frames[index + 1]!;
+    for (const side of [-1, 1] as const) {
+      const faceLateral = side * 1.005;
+      const capInner = side * 1.005;
+      const capOuter = side * 1.095;
+      const bottomA = a.y - padBase - 0.058;
+      const bottomB = b.y - padBase - 0.058;
+      const topA = a.y - padBase + 0.027;
+      const topB = b.y - padBase + 0.027;
+      pushOrientedQuad(
+        solid,
+        pointAt(a, faceLateral, bottomA),
+        pointAt(b, faceLateral, bottomB),
+        pointAt(b, faceLateral, topB),
+        pointAt(a, faceLateral, topA),
+        [a.nx * side, 0, a.nz * side],
+        COURTYARD_CONCRETE,
+        0.76,
+      );
+      pushOrientedQuad(
+        solid,
+        pointAt(a, capInner, topA),
+        pointAt(a, capOuter, topA),
+        pointAt(b, capOuter, topB),
+        pointAt(b, capInner, topB),
+        [0, 1, 0],
+        COURTYARD_STONE_FACE,
+        index % 2 === 0 ? 0.86 : 0.91,
+      );
+      segments += 1;
+    }
+  }
+  return segments;
+}
+
 function buildCourtyardLandscape(
   solid: ReturnType<typeof createSink>,
   cx: number,
@@ -1147,6 +1574,7 @@ function buildCourtyardLandscape(
   courtSurfaceVertices: number;
   courtCastPanels: number;
   stoneEdgeSegments: number;
+  walkwayEdgeCheekSegments: number;
   plantingBedSegments: number;
   plantingBeds: number;
   plantingBedWidthMeters: number;
@@ -1154,6 +1582,7 @@ function buildCourtyardLandscape(
   const pavedCourt = pushPavedCourtSurface(solid, cx, cz, padBase);
   const frames = sampleCourtyardPathFrames(0.04, 0.86, 15);
   const stoneEdgeSegments = pushCurvedStoneEdge(solid, frames, cx, cz, padBase, 1.75);
+  const walkwayEdgeCheekSegments = pushCurvedWalkwayEdgeCheeks(solid, frames, cx, cz, padBase);
   const northBed = sliceCourtyardFrames(frames, 1, 10);
   const southBedWest = sliceCourtyardFrames(frames, 2, 8);
   const southBedEast = sliceCourtyardFrames(frames, 9, 14);
@@ -1168,6 +1597,7 @@ function buildCourtyardLandscape(
     courtSurfaceVertices: pavedCourt.courtVertices,
     courtCastPanels: pavedCourt.castPanels,
     stoneEdgeSegments,
+    walkwayEdgeCheekSegments,
     plantingBedSegments,
     plantingBeds: 3,
     plantingBedWidthMeters: 1.62,
@@ -1421,6 +1851,55 @@ function pushNorthConnectorRetainingEdges(
   }
 }
 
+function pushRecessedPortalFrame(
+  solid: ReturnType<typeof createSink>,
+  frame: FacadeFrame,
+  width: number,
+  y0: number,
+  y1: number,
+): void {
+  // Physical portal surround for the existing court-level pair of glass door
+  // leaves. It does not create a new opening: the dark recessed door planes
+  // remain the same size and position, while these jambs/head explain how the
+  // leaves are built into the masonry stair bay.
+  const glassOutward = 0.086;
+  const casingOutward = 0.235;
+  const strip = 0.16;
+  const centerY = (y0 + y1) / 2;
+  const height = y1 - y0;
+  for (const side of [-1, 1]) {
+    const stripAlong = side * (width / 2 + strip / 2);
+    pushPanel(solid, frame, stripAlong, centerY, strip, height, casingOutward, COURTYARD_STONE_FACE, 0.9);
+    pushFacadeDepthQuad(
+      solid,
+      frame,
+      side * width / 2,
+      y0,
+      y1,
+      glassOutward,
+      casingOutward,
+      -side,
+      COURTYARD_STONE_FACE,
+      side < 0 ? 0.64 : 0.72,
+    );
+  }
+  pushPanel(solid, frame, 0, y1 + strip / 2, width + strip * 2, strip, casingOutward, COURTYARD_STONE_CAP, 0.94);
+  pushOrientedQuad(
+    solid,
+    facadePoint3(frame, -width / 2, glassOutward, y1),
+    facadePoint3(frame, width / 2, glassOutward, y1),
+    facadePoint3(frame, width / 2, casingOutward, y1),
+    facadePoint3(frame, -width / 2, casingOutward, y1),
+    [0, -1, 0],
+    COURTYARD_STONE_FACE,
+    0.58,
+  );
+  // A recessed dark throat behind the paired leaves keeps the entrance reading
+  // as a shaded opening rather than a blue sticker on the wall. It is inset
+  // within the existing documented stair bay, not an additional punched door.
+  pushPanel(solid, frame, 0, centerY, width - 0.08, height - 0.08, glassOutward - 0.018, WINDOW_DARK, 0.5);
+}
+
 function buildNewCabellMeasuredStairs(
   solid: ReturnType<typeof createSink>,
   terrain: TerrainSampler | undefined,
@@ -1506,6 +1985,7 @@ export function buildNewCabellLandmark(
     segment.orientation === "horizontal" && segment.outward < 0 && segment.length > 8 && segment.start < entranceU && segment.end > entranceU
   );
   const northStairSegment = [...courtyardHorizontal].sort((a, b) => a.plane - b.plane)[0];
+  let courtyardRecessedEntryPortals = 0;
   if (northStairSegment) {
     const stairFrame = frameForSegment(plan, northStairSegment);
     const stairBayWidth = clamp(stairFrame.length * 0.46, 4.8, 6.2);
@@ -1518,6 +1998,8 @@ export function buildNewCabellLandmark(
     }
     pushPanel(solid, stairFrame, 0, 2.38, 0.07, 2.24, 0.105, TRIM_WHITE, 0.92);
     pushPanel(solid, stairFrame, 0, 1.32, Math.min(2.1, stairBayWidth - 0.6), 0.075, 0.108, TRIM_WHITE, 0.86);
+    pushRecessedPortalFrame(solid, stairFrame, 2.05, 1.25, 3.48);
+    courtyardRecessedEntryPortals = 1;
 
     const penthouseWidth = 6.4;
     const penthouseDepth = 4.4;
@@ -1534,6 +2016,8 @@ export function buildNewCabellLandmark(
 
   const courtyardLandscape = buildCourtyardLandscape(solid, cx, cz, pad.base);
   const courtyardFacadeBands = pushCourtyardFacadeBands(solid, glazing, cx, cz);
+  const courtyardMasonry = pushCourtyardMasonryRelief(solid, cx, cz);
+  const solidRouteMasonry = pushSolidRouteWallMasonry(solid, terrain, cx, cz, pad.base);
   const courtyardStairs = buildNewCabellMeasuredStairs(solid, terrain, cx, cz, pad.base);
 
   const punchedWindows = rhythm.reduce((sum, item) => sum + item.windows, 0);
@@ -1572,6 +2056,17 @@ export function buildNewCabellLandmark(
     courtyardPlantingBedWidthMeters: courtyardLandscape.plantingBedWidthMeters,
     courtyardFacadeClerestorySegments: courtyardFacadeBands.segments,
     courtyardFacadeClerestoryBays: courtyardFacadeBands.bays,
+    courtyardClerestoryWalkingScaleReveals: courtyardFacadeBands.reveals,
+    courtyardMasonryPlinthSegments: courtyardMasonry.plinthSegments,
+    courtyardProjectingStringCourses: courtyardMasonry.stringCourses,
+    courtyardFullHeightMasonryPiers: courtyardMasonry.piers,
+    solidRouteWallMasonrySegments: solidRouteMasonry.wallSegments,
+    solidRouteWallSlopedPlinthSegments: solidRouteMasonry.slopedPlinthSegments,
+    solidRouteWallCourtPlinthSegments: solidRouteMasonry.courtPlinthSegments,
+    solidRouteWallStringCourses: solidRouteMasonry.stringCourses,
+    solidRouteWallMasonryPiers: solidRouteMasonry.piers,
+    courtyardRecessedEntryPortals,
+    courtyardWalkwayEdgeCheekSegments: courtyardLandscape.walkwayEdgeCheekSegments,
     courtyardGlassStairEntranceDoors: 2,
     courtyardVisualStairPadFrameCorrected: true,
     courtyardTerrainDrapedWalkingSurfaces: false,
@@ -1623,7 +2118,7 @@ export function buildNewCabellLandmark(
         "full-height shallow brick bay piers are inferred masonry depth structure; their 0.22 m projection is a walking-scale design derivation, not a surveyed dimension",
         "terrace rail and porch profiles are restrained representations of documented renovation elements",
         "open flat-bar stair rails, thin plate stringers, vertex uprights, and alternating metal tread tints are inferred industrial construction details bounded by the measured stair centerlines rather than surveyed member sizes",
-        "low segmented curved stone edge profile, restrained narrow mulch-bed widths, continuous rounded planting-mass profiles/heights, cast-concrete panel tone variation, recessed control-joint sizes, courtyard clerestory bay spacing, and glass-stair door leaf sizes are inferred from renovation photography and bounded inside the measured courtyard circulation rather than surveyed dimensions; no unjointed monolithic concrete finish plate, triangular shrub-sheet construction, broad mulch polygon, or continuous seat-height retaining wall is claimed",
+        "low segmented curved stone edge profile, shallow outside-the-envelope walkway edge cheeks, restrained narrow mulch-bed widths, continuous rounded planting-mass profiles/heights, cast-concrete panel tone variation, recessed control-joint sizes, courtyard clerestory bay spacing, projecting clerestory reveals, full-height shallow masonry pilasters/string courses/plinths, sloped solid-route-wall foundation/pilaster/eave relief, and glass-stair portal surround sizes are inferred from renovation photography and bounded inside the measured courtyard circulation rather than surveyed dimensions; no unjointed monolithic concrete finish plate, triangular shrub-sheet construction, broad mulch polygon, continuous seat-height retaining wall, or window-by-window courtyard facade survey is claimed",
         "the east OSM eighteen-step tag is preserved as semantic evidence but treated as partial flight evidence because applying it to the whole six-metre measured rise would create non-walkable 343 mm risers",
       ],
       facadeRhythm: rhythm,
