@@ -53,8 +53,11 @@ describe("read-only circulation vertical-network inventory", () => {
     expect(authored.connectivity.some((connection) => connection.classification === "authored-overlap")).toBe(true);
 
     expect(byId.get("w338431164")?.owner).toBe("measured-stair");
-    expect(byId.get("w338431164")?.supportStatus).toBe("rejected");
-    expect(byId.get("w338431164")?.rejectionReason).toBe("sharp-turn");
+    // The analytic switchback partition now supports this otherwise measured
+    // 26-riser concrete flight; the sharp-turn rejection remains reserved for
+    // acute/non-simple geometry that cannot form valid width-derived landings.
+    expect(byId.get("w338431164")?.supportStatus).toBe("supported");
+    expect(byId.get("w338431164")?.rejectionReason).toBeUndefined();
     expect(byId.get("w338429157")?.supportStatus).toBe("supported");
     expect(byId.get("w338428774")?.supportStatus).toBe("supported");
     expect(byId.get("w338428766")?.supportStatus).toBe("terrain-draped");

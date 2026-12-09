@@ -972,6 +972,41 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   const solidSink = (x: number, z: number) => trackSink(x, z, "solid");
   const waterSink = (x: number, z: number) => trackSink(x, z, "water");
   const measuredStairs = collectMeasuredStairRuns(world, terrain);
+  // Canonical measured-stair cells own their horizontal walking surface. Other
+  // footway/crossing ribbons must not be draped through those cells merely
+  // because their OSM centerline touches or crosses the stair corridor; clip
+  // them analytically at the same ownership boundaries instead of painting a
+  // thicker stair slab over a competing surface.
+  const measuredStairSupportMasks: SurfaceMask[] = measuredStairs.runs.flatMap((stairRun) => stairRun.partition
+    ? stairRun.supportCells.flatMap((cell) => {
+        if (cell.points.length < 3) return [];
+        let minX = Infinity;
+        let minZ = Infinity;
+        let maxX = -Infinity;
+        let maxZ = -Infinity;
+        for (const point of cell.points) {
+          minX = Math.min(minX, point[0]);
+          minZ = Math.min(minZ, point[1]);
+          maxX = Math.max(maxX, point[0]);
+          maxZ = Math.max(maxZ, point[1]);
+        }
+        // Grow the ownership mask by the maximum adjoining footway half-width.
+          // Centerline clipping against the bare cell cannot represent the
+          // ribbon's perpendicular reach: a footway ending beside a landing can
+          // otherwise leave a gray strip physically inside the stair cell even
+          // when its centerline stops outside. This conservative convex offset
+          // makes the footway end at the construction boundary instead.
+          const outline = offsetConvexRingOutward(cell.points, 1.05);
+          for (const point of outline) {
+            minX = Math.min(minX, point[0]);
+            minZ = Math.min(minZ, point[1]);
+            maxX = Math.max(maxX, point[0]);
+            maxZ = Math.max(maxZ, point[1]);
+          }
+          return [{ outline, holes: [], minX, minZ, maxX, maxZ }];
+      })
+    : []);
+  const hardscapeExclusionMasks = [...plazaMasks, ...measuredStairSupportMasks];
   const structuredCrossings = collectStructuredCrossings(world, terrain);
   const circulationSlices = collectCirculationCrossSections(world);
   const circulationSliceByRoadId = new Map(circulationSlices.map((slice) => [slice.line.id, slice]));
@@ -1105,8 +1140,8 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
       continue;
     }
     if (measuredStairs.byLineId.has(line.id)) continue;
-    const runs = clipPolylineOutsideMasks(points, plazaMasks);
-    const edgeRuns = clipPolylineOutsideMasks(edgePoints, plazaMasks);
+    const runs = clipPolylineOutsideMasks(points, hardscapeExclusionMasks);
+    const edgeRuns = clipPolylineOutsideMasks(edgePoints, hardscapeExclusionMasks);
     const centralLawn = axis && isCentralLawnPath(line, axis);
     if (line.circulation?.feature === "crossing") {
       for (const run of runs) {
@@ -1248,8 +1283,9 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
   for (const stairRun of measuredStairs.runs) {
     // New Cabell's two measured flights remain active in the shared collision
     // model, but their visible construction is the landmark-authored open
-    // industrial stair. Drawing the generic solid assembly here as well would
-    // create a duplicate monolithic stair mass and z-fighting treads.
+    // stair assemblies (west open metal; east closed analytic stone partition).
+    // Drawing the generic solid assembly here as well would create duplicate
+    // construction and z-fighting treads.
     if (isNewCabellAuthoredStairId(stairRun.lineId)) continue;
     pushMeasuredStairRun(stairRun, (x, z) => chunks.sinkFor(x, z, "solid"));
   }
@@ -1268,6 +1304,40 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     groundDetail,
     colonnadeSpots: hardscapeEnabled ? colonnadeSpots : (options.colonnadeSpots ?? []),
   };
+}
+
+
+function offsetConvexRingOutward(points: readonly Vec2[], margin: number): Vec2[] {
+  const ring = ensureCCW(points);
+  if (ring.length < 3 || margin <= 0) return ring.map((point) => [point[0], point[1]] as Vec2);
+  const lines = ring.map((a, index) => {
+    const b = ring[(index + 1) % ring.length]!;
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const length = Math.max(1e-9, Math.hypot(dx, dz));
+    // Positive-area rings wind counterclockwise in X/Z plan space, so this is
+    // the outward edge normal. Offsetting all edges and intersecting adjacent
+    // lines is exact convex ownership growth, not a centroid scale fudge.
+    const nx = dz / length;
+    const nz = -dx / length;
+    return { nx, nz, c: nx * a[0] + nz * a[1] + margin };
+  });
+  const output: Vec2[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const previous = lines[(index + lines.length - 1) % lines.length]!;
+    const current = lines[index]!;
+    const determinant = previous.nx * current.nz - current.nx * previous.nz;
+    if (Math.abs(determinant) < 1e-9) {
+      const point = ring[index]!;
+      output.push([point[0] + current.nx * margin, point[1] + current.nz * margin]);
+    } else {
+      output.push([
+        (current.nz * previous.c - previous.nz * current.c) / determinant,
+        (previous.nx * current.c - current.nx * previous.c) / determinant,
+      ]);
+    }
+  }
+  return output;
 }
 
 interface SurfaceMask {

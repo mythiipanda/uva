@@ -117,9 +117,9 @@ describe("measured OSM stair geometry", () => {
     expect(run.treads[11]!.topY).toBeCloseTo(run.endY, 6);
   });
 
-  it("rejects sharp switchbacks and out-of-scope short or long stairs rather than inventing geometry", () => {
+  it("rejects geometrically invalid acute switchbacks and out-of-scope short or long stairs rather than inventing geometry", () => {
     const cases: Array<[string, [number, number][], string]> = [
-      ["sharp", [[0, 0], [4, 0], [4, 4]], "sharp-turn"],
+      ["sharp", [[0, 0], [4, 0], [3.9, 0.1]], "sharp-turn"],
       ["short", [[0, 0], [0.4, 0]], "too-short"],
       ["long", [[0, 0], [70, 0]], "too-long"],
     ];

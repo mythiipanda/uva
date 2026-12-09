@@ -333,11 +333,11 @@ describe("New Cabell Hall measured massing", () => {
   });
 
 
-  it("represents measured courtyard circulation as thin concrete and open collision-matched stair construction", () => {
+  it("represents measured courtyard circulation as thin concrete, open west metal stair construction, and closed east stone partition construction", () => {
     const { materials, landmark } = buildNewCabell();
     const features = landmark.userData.features as Record<string, number | boolean | string>;
     expect(features.courtyardOpenMeasuredStairs).toBe(2);
-    expect(features.courtyardMeasuredStairTreadPlanes).toBe(51);
+    expect(features.courtyardMeasuredStairTreadPlanes).toBe(54);
     expect(features.courtyardNorthConnectorRetainingEdges).toBe(2);
     expect(features.courtyardBuiltLowerCourt).toBe(true);
     expect(features.courtyardMonolithicConcretePlate).toBe(false);

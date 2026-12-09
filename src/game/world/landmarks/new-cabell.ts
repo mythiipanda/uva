@@ -16,6 +16,7 @@ import { pushExtrudedWalls, pushHipRoof, pushPolygonCap, pushPolygonCapTo } from
 import { appendRingCrossings, majorAxis, pointInPolygon, simplifyRing } from "../geo";
 import { measureTerrainPad, NEW_CABELL_CURVED_WALKWAY_PROFILE, type TerrainSampler } from "../terrain-sampler";
 import { measureStairLine, type MeasuredStairRun } from "../steps";
+import type { MeasuredStairFlight, MeasuredStairSupportCell } from "../measured-stair-partition";
 import { pushBeamBetween } from "./classical";
 import {
   MEMGYM_GLASS,
@@ -1647,6 +1648,31 @@ function stairChordHeight(run: MeasuredStairRun, chainage: number): number {
   return run.startY + run.signedRise * (chainage / Math.max(1e-7, run.length));
 }
 
+function stairSideTerrainY(run: MeasuredStairRun, side: -1 | 1, station: number): number | null {
+  const profile = side < 0 ? run.sideProfiles.negative : run.sideProfiles.positive;
+  if (profile.length === 0) return null;
+  if (station <= profile[0]!.station) return profile[0]!.terrainY;
+  const last = profile[profile.length - 1]!;
+  if (station >= last.station) return last.terrainY;
+  for (let index = 0; index < profile.length - 1; index += 1) {
+    const a = profile[index]!;
+    const b = profile[index + 1]!;
+    if (station > b.station) continue;
+    const span = Math.max(1e-7, b.station - a.station);
+    const t = (station - a.station) / span;
+    return a.terrainY + (b.terrainY - a.terrainY) * t;
+  }
+  return last.terrainY;
+}
+
+function stairLowestSideTerrainY(run: MeasuredStairRun, station: number): number | null {
+  const negative = stairSideTerrainY(run, -1, station);
+  const positive = stairSideTerrainY(run, 1, station);
+  if (negative === null) return positive;
+  if (positive === null) return negative;
+  return Math.min(negative, positive);
+}
+
 function pushDoubleSidedVerticalQuad(
   solid: ReturnType<typeof createSink>,
   aBottom: readonly [number, number, number],
@@ -1815,6 +1841,269 @@ function pushOpenMeasuredStairConstruction(
 }
 
 
+
+function closedFlightWalkingEdgeHeight(flight: MeasuredStairFlight, atStart: boolean): number {
+  if (flight.riserCount >= 2) {
+    return atStart
+      ? flight.startY + (flight.endY - flight.startY) / flight.riserCount
+      : flight.endY;
+  }
+  if (flight.riserCount === 1) return Math.min(flight.startY, flight.endY);
+  return flight.startY;
+}
+
+function closedFlightTrimmedSideEndpoints(
+  flight: MeasuredStairFlight,
+  segmentStart: Vec2,
+  side: -1 | 1,
+): { start: Vec2; end: Vec2; outwardX: number; outwardZ: number } | null {
+  const normalX = flight.tangentZ;
+  const normalZ = -flight.tangentX;
+  const sidePoints = flight.points.flatMap((point) => {
+    const dx = point[0] - segmentStart[0];
+    const dz = point[1] - segmentStart[1];
+    const station = dx * flight.tangentX + dz * flight.tangentZ;
+    const lateral = dx * normalX + dz * normalZ;
+    return lateral * side > 0.05 ? [{ point, station }] : [];
+  });
+  if (sidePoints.length < 2) return null;
+  const minStation = Math.min(...sidePoints.map((sample) => sample.station));
+  const maxStation = Math.max(...sidePoints.map((sample) => sample.station));
+  const averageAt = (station: number): Vec2 | null => {
+    const matches = sidePoints.filter((sample) => Math.abs(sample.station - station) <= 0.002);
+    if (matches.length === 0) return null;
+    return [
+      matches.reduce((sum, sample) => sum + sample.point[0], 0) / matches.length,
+      matches.reduce((sum, sample) => sum + sample.point[1], 0) / matches.length,
+    ];
+  };
+  const start = averageAt(minStation);
+  const end = averageAt(maxStation);
+  return start && end ? { start, end, outwardX: normalX * side, outwardZ: normalZ * side } : null;
+}
+
+function closedFlightTrimmedEndEdge(
+  flight: MeasuredStairFlight,
+  segmentStart: Vec2,
+  atStart: boolean,
+): { start: Vec2; end: Vec2 } | null {
+  const normalX = flight.tangentZ;
+  const normalZ = -flight.tangentX;
+  const samples = flight.points.map((point) => {
+    const dx = point[0] - segmentStart[0];
+    const dz = point[1] - segmentStart[1];
+    return {
+      point,
+      station: dx * flight.tangentX + dz * flight.tangentZ,
+      lateral: dx * normalX + dz * normalZ,
+    };
+  });
+  const station = atStart ? Math.min(...samples.map((sample) => sample.station)) : Math.max(...samples.map((sample) => sample.station));
+  const matches = samples.filter((sample) => Math.abs(sample.station - station) <= 0.002);
+  const averageSide = (side: -1 | 1): Vec2 | null => {
+    const sideMatches = matches.filter((sample) => sample.lateral * side > 0);
+    if (sideMatches.length === 0) return null;
+    return [
+      sideMatches.reduce((sum, sample) => sum + sample.point[0], 0) / sideMatches.length,
+      sideMatches.reduce((sum, sample) => sum + sample.point[1], 0) / sideMatches.length,
+    ];
+  };
+  const negative = averageSide(-1);
+  const positive = averageSide(1);
+  return negative && positive ? { start: negative, end: positive } : null;
+}
+
+function edgeEndpointsAlmostEqual(a0: Vec2, a1: Vec2, b0: Vec2, b1: Vec2): boolean {
+  const distance = (a: Vec2, b: Vec2) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  return Math.max(distance(a0, b0), distance(a1, b1)) < 0.0002 || Math.max(distance(a0, b1), distance(a1, b0)) < 0.0002;
+}
+
+function stairCellEdgeIsShared(cell: MeasuredStairSupportCell, edgeStart: Vec2, edgeEnd: Vec2, cells: readonly MeasuredStairSupportCell[]): boolean {
+  for (const other of cells) {
+    if (other === cell) continue;
+    for (let index = 0; index < other.points.length; index += 1) {
+      if (edgeEndpointsAlmostEqual(edgeStart, edgeEnd, other.points[index]!, other.points[(index + 1) % other.points.length]!)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * East courtyard switchback construction: broad pale mineral/stone closed
+ * treads, terrace links, and flat landings emitted from the same canonical
+ * support cells as collision. This is deliberately evidence-separated from the
+ * west/north open metal stair treatment: no alternating bare-metal floating
+ * cards or open risers are reused here.
+ */
+function pushClosedPartitionMeasuredStairConstruction(
+  solid: ReturnType<typeof createSink>,
+  run: MeasuredStairRun,
+  cx: number,
+  cz: number,
+  padBase: number,
+): void {
+  const localRing = (points: readonly Vec2[]): Vec2[] => points.map(([x, z]) => [x - cx, z - cz]);
+  const localY = (absoluteY: number): number => absoluteY - padBase;
+
+  for (const cell of run.supportCells) {
+    pushPolygonCap(
+      solid,
+      localRing(cell.points),
+      undefined,
+      localY(cell.topY),
+      COURTYARD_STONE_CAP,
+    );
+  }
+
+  for (const riser of run.risers) {
+    const ax = riser.edgeStart[0] - cx;
+    const az = riser.edgeStart[1] - cz;
+    const bx = riser.edgeEnd[0] - cx;
+    const bz = riser.edgeEnd[1] - cz;
+    pushOrientedQuad(
+      solid,
+      [ax, localY(riser.lowerY), az],
+      [bx, localY(riser.lowerY), bz],
+      [bx, localY(riser.upperY), bz],
+      [ax, localY(riser.upperY), az],
+      [riser.downhillX, 0, riser.downhillZ],
+      COURTYARD_STONE_FACE,
+      0.82,
+    );
+  }
+
+  // The measured handrail tag proves edge protection exists, but the available
+  // evidence does not measure member sizes, post spacing, or how the rails turn
+  // through five small landings. The landmark triangle budget also cannot carry
+  // a continuously anchored post-and-rail system here. Omit the former thin
+  // strokes rather than leaving visually unsupported black lines; the mineral
+  // walking mass below remains the canonical construction.
+  const points = run.centerline;
+  const chainages = stairChainages(points);
+  const edgeDepth = Math.min(0.72, Math.max(0.56, run.constructionClearanceMeters + 0.42));
+
+  // Flat landing perimeters are structural cheek edges. Shared edges belong to
+  // the adjoining tread/terrace riser and are deliberately not redrawn.
+  for (const cell of run.supportCells) {
+    if (cell.kind !== "switchback-landing") continue;
+    for (let edgeIndex = 0; edgeIndex < cell.points.length; edgeIndex += 1) {
+      const edgeStart = cell.points[edgeIndex]!;
+      const edgeEnd = cell.points[(edgeIndex + 1) % cell.points.length]!;
+      if (stairCellEdgeIsShared(cell, edgeStart, edgeEnd, run.supportCells)) continue;
+      const ex = edgeEnd[0] - edgeStart[0];
+      const ez = edgeEnd[1] - edgeStart[1];
+      const mx = (edgeStart[0] + edgeEnd[0]) / 2;
+      const mz = (edgeStart[1] + edgeEnd[1]) / 2;
+      let outwardX = ez;
+      let outwardZ = -ex;
+      const outwardLength = Math.hypot(outwardX, outwardZ);
+      if (outwardLength < 1e-7) continue;
+      outwardX /= outwardLength;
+      outwardZ /= outwardLength;
+      if ((mx - cell.centerX) * outwardX + (mz - cell.centerZ) * outwardZ < 0) {
+        outwardX = -outwardX;
+        outwardZ = -outwardZ;
+      }
+      const ax = edgeStart[0] - cx;
+      const az = edgeStart[1] - cz;
+      const bx = edgeEnd[0] - cx;
+      const bz = edgeEnd[1] - cz;
+      const top = localY(cell.topY);
+      const landingStation = (cell.stationStart + cell.stationEnd) / 2;
+      const landingTerrain = stairLowestSideTerrainY(run, landingStation);
+      const bottom = Math.min(top - edgeDepth, (landingTerrain === null ? top - edgeDepth : localY(landingTerrain) - 0.08));
+      pushOrientedQuad(
+        solid,
+        [ax, bottom, az],
+        [bx, bottom, bz],
+        [bx, top, bz],
+        [ax, top, az],
+        [outwardX, 0, outwardZ],
+        COURTYARD_STONE_FACE,
+        0.78,
+      );
+    }
+  }
+
+  // Close the exposed measured end cross-sections. A one-centimetre outward
+  // offset makes this the outer face of the edge thickness and avoids z-fighting
+  // any endpoint riser already emitted inside the canonical walking footprint.
+  for (const spec of [
+    { flight: run.flights[0], cell: run.supportCells[0], atStart: true as const, outwardSign: -1 },
+    { flight: run.flights[run.flights.length - 1], cell: run.supportCells[run.supportCells.length - 1], atStart: false as const, outwardSign: 1 },
+  ]) {
+    if (!spec.flight || !spec.cell) continue;
+    const segmentStart = points[spec.flight.segmentIndex];
+    if (!segmentStart) continue;
+    const edge = closedFlightTrimmedEndEdge(spec.flight, segmentStart, spec.atStart);
+    if (!edge) continue;
+    const outwardX = spec.flight.tangentX * spec.outwardSign;
+    const outwardZ = spec.flight.tangentZ * spec.outwardSign;
+    const outset = 0.012;
+    const ax = edge.start[0] + outwardX * outset - cx;
+    const az = edge.start[1] + outwardZ * outset - cz;
+    const bx = edge.end[0] + outwardX * outset - cx;
+    const bz = edge.end[1] + outwardZ * outset - cz;
+    const top = localY(spec.cell.topY);
+    const endpointStation = spec.atStart ? spec.cell.stationStart : spec.cell.stationEnd;
+    const endpointTerrain = stairLowestSideTerrainY(run, endpointStation);
+    const bottom = Math.min(top - edgeDepth, (endpointTerrain === null ? top - edgeDepth : localY(endpointTerrain) - 0.08));
+    pushOrientedQuad(
+      solid,
+      [ax, bottom, az],
+      [bx, bottom, bz],
+      [bx, top, bz],
+      [ax, top, az],
+      [outwardX, 0, outwardZ],
+      COURTYARD_STONE_FACE,
+      0.78,
+    );
+  }
+
+  // Deep closed side stringers follow the measured straight flight edges. Their
+  // depth is sufficient to read as retained mineral construction at eye level,
+  // while the sloped cheeks remain non-walking construction rather than a
+  // monolithic terrain-conforming slab or hidden support surface.
+  for (let segment = 0; segment < points.length - 1; segment += 1) {
+    const a = points[segment]!;
+    const b = points[segment + 1]!;
+    const flight = run.flights[segment];
+    if (!flight) continue;
+    const length = Math.max(1e-7, Math.hypot(b[0] - a[0], b[1] - a[1]));
+    const dx = (b[0] - a[0]) / length;
+    const dz = (b[1] - a[1]) / length;
+    const nx = dz;
+    const nz = -dx;
+    for (const side of [-1, 1] as const) {
+      const endpoints = closedFlightTrimmedSideEndpoints(flight, a, side);
+      if (!endpoints) continue;
+      const ax = endpoints.start[0] + endpoints.outwardX * 0.012 - cx;
+      const az = endpoints.start[1] + endpoints.outwardZ * 0.012 - cz;
+      const bx = endpoints.end[0] + endpoints.outwardX * 0.012 - cx;
+      const bz = endpoints.end[1] + endpoints.outwardZ * 0.012 - cz;
+      const topA = localY(closedFlightWalkingEdgeHeight(flight, true));
+      const topB = localY(closedFlightWalkingEdgeHeight(flight, false));
+      const segmentChainage = chainages[segment] ?? 0;
+      const startStation = segmentChainage + (endpoints.start[0] - a[0]) * flight.tangentX + (endpoints.start[1] - a[1]) * flight.tangentZ;
+      const endStation = segmentChainage + (endpoints.end[0] - a[0]) * flight.tangentX + (endpoints.end[1] - a[1]) * flight.tangentZ;
+      const terrainStart = stairSideTerrainY(run, side, startStation);
+      const terrainEnd = stairSideTerrainY(run, side, endStation);
+      const bottomA = Math.min(topA - edgeDepth, (terrainStart === null ? topA - edgeDepth : localY(terrainStart) - 0.08));
+      const bottomB = Math.min(topB - edgeDepth, (terrainEnd === null ? topB - edgeDepth : localY(terrainEnd) - 0.08));
+      pushOrientedQuad(
+        solid,
+        [ax, bottomA, az],
+        [bx, bottomB, bz],
+        [bx, topB, bz],
+        [ax, topA, az],
+        [nx * side, 0, nz * side],
+        COURTYARD_STONE_FACE,
+        0.78,
+      );
+    }
+  }
+}
+
 function pushNorthConnectorRetainingEdges(
   solid: ReturnType<typeof createSink>,
   cx: number,
@@ -1915,7 +2204,8 @@ function buildNewCabellMeasuredStairs(
   for (const line of [NEW_CABELL_WEST_STAIR_LINE, NEW_CABELL_EAST_STAIR_LINE] as const) {
     const measured = measureStairLine(line, terrain);
     if (!measured || "reason" in measured) continue;
-    pushOpenMeasuredStairConstruction(solid, measured, cx, cz, padBase);
+    if (line.id === "w879956820" && measured.partition) pushClosedPartitionMeasuredStairConstruction(solid, measured, cx, cz, padBase);
+    else pushOpenMeasuredStairConstruction(solid, measured, cx, cz, padBase);
     stairs += 1;
     treadPlanes += measured.treads.length;
     if (line.id === "w879956820") {
@@ -2117,7 +2407,7 @@ export function buildNewCabellLandmark(
         "punched-window rhythm is a regularized six-tier inferred bay system, not a window-by-window survey",
         "full-height shallow brick bay piers are inferred masonry depth structure; their 0.22 m projection is a walking-scale design derivation, not a surveyed dimension",
         "terrace rail and porch profiles are restrained representations of documented renovation elements",
-        "open flat-bar stair rails, thin plate stringers, vertex uprights, and alternating metal tread tints are inferred industrial construction details bounded by the measured stair centerlines rather than surveyed member sizes",
+        "the west/north open flat-bar stair rails, thin plate stringers, vertex uprights, and alternating metal tread tints are inferred industrial construction details bounded by the measured stair centerlines rather than surveyed member sizes; the east courtyard switchback instead uses broad pale closed mineral treads, flat width-derived landings, and deep closed edge cheeks inferred from the courtyard terrace evidence, while its measured handrail tag is not visually reconstructed because post spacing/member sizes and landing turns are unmeasured",
         "low segmented curved stone edge profile, shallow outside-the-envelope walkway edge cheeks, restrained narrow mulch-bed widths, continuous rounded planting-mass profiles/heights, cast-concrete panel tone variation, recessed control-joint sizes, courtyard clerestory bay spacing, projecting clerestory reveals, full-height shallow masonry pilasters/string courses/plinths, sloped solid-route-wall foundation/pilaster/eave relief, and glass-stair portal surround sizes are inferred from renovation photography and bounded inside the measured courtyard circulation rather than surveyed dimensions; no unjointed monolithic concrete finish plate, triangular shrub-sheet construction, broad mulch polygon, continuous seat-height retaining wall, or window-by-window courtyard facade survey is claimed",
         "the east OSM eighteen-step tag is preserved as semantic evidence but treated as partial flight evidence because applying it to the whole six-metre measured rise would create non-walkable 343 mm risers",
       ],

@@ -1,4 +1,4 @@
-import type { Vec2, WorldHeightGrid, WorldInnerTerrain, WorldTerrain } from "@/types/world";
+import type { Vec2, WorldHeightGrid, WorldInnerTerrain, WorldMeasuredStairEndpointContact, WorldTerrain } from "@/types/world";
 import { createTerrainHeightReader } from "./terrain-height-storage";
 
 /**
@@ -24,6 +24,88 @@ export interface TerrainSampler {
   sampleHeight(x: number, z: number): number;
   /** Finest authoritative lattice spacing at a position, or zero without terrain. */
   cellSizeAt(x: number, z: number): number;
+}
+
+
+interface PreparedStairClearanceCell {
+  points: readonly Vec2[];
+  maxY: number;
+  minX: number;
+  minZ: number;
+  maxX: number;
+  maxZ: number;
+}
+
+function prepareStairClearanceCells(terrain: WorldTerrain | undefined): PreparedStairClearanceCell[] {
+  return (terrain?.measuredStairClearanceCells ?? []).flatMap((cell) => {
+    if (cell.points.length < 3 || !Number.isFinite(cell.maxY)) return [];
+    let minX = Infinity;
+    let minZ = Infinity;
+    let maxX = -Infinity;
+    let maxZ = -Infinity;
+    for (const point of cell.points) {
+      minX = Math.min(minX, point[0]);
+      minZ = Math.min(minZ, point[1]);
+      maxX = Math.max(maxX, point[0]);
+      maxZ = Math.max(maxZ, point[1]);
+    }
+    return [{ points: cell.points, maxY: cell.maxY, minX, minZ, maxX, maxZ }];
+  });
+}
+
+function pointInConvexClearanceCell(cell: PreparedStairClearanceCell, x: number, z: number): boolean {
+  if (x < cell.minX - 1e-9 || x > cell.maxX + 1e-9 || z < cell.minZ - 1e-9 || z > cell.maxZ + 1e-9) return false;
+  let positive = false;
+  let negative = false;
+  for (let index = 0; index < cell.points.length; index += 1) {
+    const a = cell.points[index]!;
+    const b = cell.points[(index + 1) % cell.points.length]!;
+    const cross = (b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]);
+    // A zero-width boundary is not construction clearance ownership. Keeping
+    // a strict centimetre-scale interior preserves the exact exterior endpoint
+    // contact elevation while every sampled walking-cell interior remains cut.
+    if (Math.abs(cross) <= 0.015) return false;
+    if (cross > 0.015) positive = true;
+    else negative = true;
+    if (positive && negative) return false;
+  }
+  return positive || negative;
+}
+
+/** Applies exact convex stair-cell construction clearance after all ordinary
+ * heightfield triangulation. Lattice cutting remains the broad terrain shaping
+ * pass; this final upper bound is the narrow ownership seam that prevents a
+ * coarse interpolated terrain triangle or conforming hardscape cap from
+ * protruding through a canonical tread/landing plate. */
+function endpointContactWeight(contact: WorldMeasuredStairEndpointContact, x: number, z: number): number {
+  const dx = x - contact.x;
+  const dz = z - contact.z;
+  const distance = Math.hypot(dx, dz);
+  if (distance >= contact.radius) return 0;
+  // The pad is one-sided: it owns exterior endpoint ground, never the inside of
+  // the first/last canonical stair support cell. The exact cap boundary itself
+  // remains endpoint contact ground at full weight.
+  const outward = dx * contact.outwardX + dz * contact.outwardZ;
+  if (outward < -0.012) return 0;
+  const radial = 1 - distance / Math.max(1e-6, contact.radius);
+  return smoothstep01(Math.max(0, Math.min(1, radial)));
+}
+
+function withMeasuredStairClearance(terrain: WorldTerrain | undefined, sample: (x: number, z: number) => number): (x: number, z: number) => number {
+  const cells = prepareStairClearanceCells(terrain);
+  const contacts = terrain?.measuredStairEndpointContacts ?? [];
+  if (cells.length === 0 && contacts.length === 0) return sample;
+  return (x, z) => {
+    let height = sample(x, z);
+    for (const contact of contacts) {
+      const weight = endpointContactWeight(contact, x, z);
+      if (weight > 0) height = height * (1 - weight) + contact.y * weight;
+    }
+    for (const cell of cells) {
+      if (pointInConvexClearanceCell(cell, x, z)) height = Math.min(height, cell.maxY);
+    }
+    return height;
+  };
 }
 
 export interface TerrainPad {
@@ -382,10 +464,10 @@ export const NEW_CABELL_CURVED_WALKWAY_PROFILE: readonly NewCabellProfileNode[] 
   ncNode(-116.4, 332.1, -14.3295),
 ]);
 
-// Exact measured stair centerline vertices from w879956822 and w879956820.
-// Endpoint elevations intentionally agree with the footway profile and with
-// existing upper contact terrain; intermediate elevations are interpolated by
-// chainage just as the measured-stair collision model distributes risers.
+// Exact measured straight-stair endpoints from w879956822. The east measured
+// switchback is intentionally absent here: its walking support is the shared
+// analytic measured-stair partition/runtime clearance contract, not a second
+// linear-chainage stair engine embedded in terrain grading.
 
 // w879956818 is short but important: it is the measured connector from the
 // upper north edge into the curved court walkway. Its centerline is preserved
@@ -416,23 +498,13 @@ export const NEW_CABELL_WEST_STAIR_PROFILE: readonly NewCabellProfileNode[] = Ob
   ncNode(-153.5, 302.5, -12.0275),
 ]);
 
-export const NEW_CABELL_EAST_STAIR_PROFILE: readonly NewCabellProfileNode[] = Object.freeze([
-  // Intermediate elevations are linear-chainage chord controls (the measured
-  // stair rises monotonically through its switchbacks), not raw terrain samples.
-  ncNode(-116.4, 332.1, -14.3295),
-  ncNode(-115.9, 330.8, -14.0048312577),
-  ncNode(-113.1, 331.9, -13.303595743),
-  ncNode(-112.1, 329.4, -12.6759586288),
-  ncNode(-109.2, 330.6, -11.9443855274),
-  ncNode(-105.9, 322.6, -9.9271735928),
-  ncNode(-98.9, 325.5, -8.161),
-]);
+
 
 const NEW_CABELL_STAIR_LANDING_PADS = Object.freeze([
   { x: -159.4, z: 316.2, radius: 1.55, elevation: -14.602 },
   { x: -153.5, z: 302.5, radius: 1.7, elevation: -12.0275 },
-  { x: -116.4, z: 332.1, radius: 1.45, elevation: -14.3295 },
-  { x: -98.9, z: 325.5, radius: 1.85, elevation: -8.161 },
+  { x: -116.4, z: 332.1, radius: 0.18, transitionMeters: 0.32, elevation: -14.3295 },
+  { x: -98.9, z: 325.5, radius: 0.18, transitionMeters: 0.32, elevation: -8.161 },
 ]);
 
 interface ProfileSample {
@@ -514,7 +586,7 @@ export function evaluateNewCabellWalkwayTerrainGrading(x: number, z: number, raw
     graded += (footwayTarget.elevation - graded) * footwayWeight;
   }
 
-  for (const profile of [NEW_CABELL_WEST_STAIR_PROFILE, NEW_CABELL_EAST_STAIR_PROFILE] as const) {
+  for (const profile of [NEW_CABELL_WEST_STAIR_PROFILE] as const) {
     const stair = sampleProfileCorridor(x, z, profile);
     if (!stair) continue;
     const weight = transitionWeight(
@@ -522,10 +594,10 @@ export function evaluateNewCabellWalkwayTerrainGrading(x: number, z: number, raw
       NEW_CABELL_WALKWAY_TERRAIN_GRADING.stairTransitionMeters,
     );
     if (weight <= 0) continue;
-    // Open stairs need continuous clearance below the chord, not a solid fill
-    // ribbon. Near both ends the cap returns to exact contact so the flight
-    // lands cleanly; away from the ends a shallow construction gap preserves
-    // the open industrial section. Existing lower natural terrain is retained.
+    // The straight west open stair needs continuous clearance below its chord,
+    // not a solid fill ribbon. Near both ends the cap returns to exact contact
+    // so the flight lands cleanly; away from the ends a shallow construction gap
+    // preserves the open industrial section. Existing lower natural terrain is retained.
     const endDistance = Math.min(stair.chainage, stair.length - stair.chainage);
     const endContact = 1 - smoothstep01(endDistance / NEW_CABELL_WALKWAY_TERRAIN_GRADING.stairEndContactMeters);
     const gap = NEW_CABELL_WALKWAY_TERRAIN_GRADING.stairOpenStructureGapMeters * (1 - endContact);
@@ -535,12 +607,13 @@ export function evaluateNewCabellWalkwayTerrainGrading(x: number, z: number, raw
     stairWeight = Math.max(stairWeight, weight);
   }
 
-  // Small exact-contact landing discs close the bottom/top of each open flight.
-  // They are construction landings, not terraces: outside these radii the stair
-  // operator is cut-only and the surrounding natural slope is preserved.
+  // Small exact-contact landing discs close the bottom/top of each measured
+  // flight. They are construction landings, not terraces or a second stair
+  // engine: outside these radii the stair operator is cut-only and the
+  // surrounding natural slope is preserved.
   for (const pad of NEW_CABELL_STAIR_LANDING_PADS) {
     const distance = Math.hypot(x - pad.x, z - pad.z);
-    const weight = transitionWeight(Math.max(0, distance - pad.radius), 1.15);
+    const weight = transitionWeight(Math.max(0, distance - pad.radius), "transitionMeters" in pad ? pad.transitionMeters : 1.15);
     if (weight > 0) {
       graded += (pad.elevation - graded) * weight;
       stairWeight = Math.max(stairWeight, weight);
@@ -556,6 +629,17 @@ export function evaluateNewCabellWalkwayTerrainGrading(x: number, z: number, raw
     cutDepth: Math.max(0, rawHeight - graded),
     fillDepth: Math.max(0, graded - rawHeight),
   };
+}
+
+/**
+ * Exact construction-contact controls shared with the measured-stair compiler.
+ * They are endpoint elevations only, not a chainage walking engine: interior
+ * support and clearance remain owned by the analytic partition/runtime cut.
+ */
+export function newCabellMeasuredStairEndpointControlHeight(x: number, z: number): number | null {
+  if (Math.hypot(x + 116.4, z - 332.1) <= 0.03) return -14.3295;
+  if (Math.hypot(x + 98.9, z - 325.5) <= 0.03) return -8.161;
+  return null;
 }
 
 export function gradeNewCabellWalkwayTerrainHeight(x: number, z: number, rawHeight: number): number {
@@ -687,7 +771,7 @@ export function createTerrainSampler(terrain: WorldTerrain | undefined): Terrain
     return {
       terrain: undefined,
       hasTerrain: false,
-      sampleHeight: () => 0,
+      sampleHeight: withMeasuredStairClearance(terrain, () => 0),
       cellSizeAt: () => 0,
     };
   }
@@ -712,7 +796,7 @@ export function createTerrainSampler(terrain: WorldTerrain | undefined): Terrain
     return {
       terrain,
       hasTerrain: true,
-      sampleHeight: sampleOuter,
+      sampleHeight: withMeasuredStairClearance(terrain, sampleOuter),
       cellSizeAt: () => terrain.cellSize,
     };
   }
@@ -728,7 +812,7 @@ export function createTerrainSampler(terrain: WorldTerrain | undefined): Terrain
   return {
     terrain,
     hasTerrain: true,
-    sampleHeight,
+    sampleHeight: withMeasuredStairClearance(terrain, sampleHeight),
     cellSizeAt: (x, z) => (insideInner(x, z) ? inner.cellSize : terrain.cellSize),
   };
 }
