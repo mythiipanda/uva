@@ -204,6 +204,72 @@ function pushFacadeHorizontalPanel(
   pushQuadHex(solid, [ilx, y, ilz], [irx, y, irz], [orx, y, orz], [olx, y, olz], [0, upward ? 1 : -1, 0], hex, tint);
 }
 
+interface FacadeOpeningCut {
+  edgeIndex: number;
+  along: number;
+  width: number;
+  y0: number;
+  y1: number;
+}
+
+function pushFacadeWallSegment(
+  solid: Sink,
+  edge: FacadeEdge,
+  along0: number,
+  along1: number,
+  y0: number,
+  y1: number,
+  hex: number,
+): void {
+  if (along1 - along0 < 0.025 || y1 - y0 < 0.025) return;
+  const [ax, az] = facadePoint(edge, along0, 0);
+  const [bx, bz] = facadePoint(edge, along1, 0);
+  pushQuadHex(
+    solid,
+    [ax, y0, az],
+    [ax, y1, az],
+    [bx, y1, bz],
+    [bx, y0, bz],
+    [edge.nx, 0, edge.nz],
+    hex,
+  );
+}
+
+function pushExtrudedWallsWithFacadeOpenings(
+  solid: Sink,
+  edges: readonly FacadeEdge[],
+  y0: number,
+  y1: number,
+  hex: number,
+  openings: readonly FacadeOpeningCut[],
+): void {
+  for (const edge of edges) {
+    const edgeOpenings = openings
+      .filter((opening) => opening.edgeIndex === edge.index && opening.width > 0.05 && opening.y1 > y0 && opening.y0 < y1)
+      .map((opening) => ({
+        ...opening,
+        a0: Math.max(-edge.length / 2, opening.along - opening.width / 2),
+        a1: Math.min(edge.length / 2, opening.along + opening.width / 2),
+      }))
+      .filter((opening) => opening.a1 - opening.a0 > 0.025)
+      .sort((a, b) => a.a0 - b.a0);
+    if (edgeOpenings.length === 0) {
+      pushFacadeWallSegment(solid, edge, -edge.length / 2, edge.length / 2, y0, y1, hex);
+      continue;
+    }
+    let cursor = -edge.length / 2;
+    for (const opening of edgeOpenings) {
+      pushFacadeWallSegment(solid, edge, cursor, opening.a0, y0, y1, hex);
+      const openBottom = Math.max(y0, opening.y0);
+      const openTop = Math.min(y1, opening.y1);
+      if (openBottom > y0 + 0.025) pushFacadeWallSegment(solid, edge, opening.a0, opening.a1, y0, openBottom, hex);
+      if (openTop < y1 - 0.025) pushFacadeWallSegment(solid, edge, opening.a0, opening.a1, openTop, y1, hex);
+      cursor = Math.max(cursor, opening.a1);
+    }
+    pushFacadeWallSegment(solid, edge, cursor, edge.length / 2, y0, y1, hex);
+  }
+}
+
 function pushEntranceDepthReveals(
   solid: Sink,
   edge: FacadeEdge,
@@ -223,6 +289,93 @@ function pushEntranceDepthReveals(
 
 function bondPortalWidth(edge: FacadeEdge): number {
   return Math.min(11.4, Math.max(8.8, edge.length * 0.32));
+}
+
+export interface BondPortalModel {
+  northEdge: FacadeEdge;
+  southEdge: FacadeEdge;
+  northAlong: number;
+  southAlong: number;
+  originX: number;
+  originZ: number;
+  dirX: number;
+  dirZ: number;
+  widthDirX: number;
+  widthDirZ: number;
+  depth: number;
+  outerWidth: number;
+  clearWidth: number;
+  passageClearHeight: number;
+  portalHeadHeight: number;
+  upperGlazingRecess: number;
+}
+
+function cross2(ax: number, az: number, bx: number, bz: number): number {
+  return ax * bz - az * bx;
+}
+
+/**
+ * Evidence-labelled bounded inference for Bond's narrow-bar passage. The OSM
+ * footprint, target frontage, and bar thickness are measured from world data;
+ * the clear width/height are not surveyed dimensions, so they intentionally
+ * remain tied to the already documented large-portal proportion rather than
+ * claiming false precision.
+ */
+export function measureBondPortalModel(footprint: readonly Vec2[]): BondPortalModel | undefined {
+  const edges = facadeEdges(footprint);
+  const northEdge = nearestEdge(edges, -93.5, 687);
+  if (!northEdge) return undefined;
+  const northAlong = projectAlong(northEdge, -93.5, 687);
+  const [originX, originZ] = facadePoint(northEdge, northAlong, 0);
+  const dirX = -northEdge.nx;
+  const dirZ = -northEdge.nz;
+  let southEdge: FacadeEdge | undefined;
+  let depth = Infinity;
+  for (const edge of edges) {
+    if (edge.index === northEdge.index) continue;
+    const ex = edge.bx - edge.ax;
+    const ez = edge.bz - edge.az;
+    const denominator = cross2(dirX, dirZ, ex, ez);
+    if (Math.abs(denominator) < 1e-7) continue;
+    const aoX = edge.ax - originX;
+    const aoZ = edge.az - originZ;
+    const t = cross2(aoX, aoZ, ex, ez) / denominator;
+    const u = cross2(originX - edge.ax, originZ - edge.az, dirX, dirZ) / cross2(ex, ez, dirX, dirZ);
+    if (t > 0.2 && t < depth && u >= -0.002 && u <= 1.002) {
+      depth = t;
+      southEdge = edge;
+    }
+  }
+  if (!southEdge || !Number.isFinite(depth) || depth < 4) return undefined;
+  const outerWidth = bondPortalWidth(northEdge);
+  const clearWidth = outerWidth - 1.18;
+  const endX = originX + dirX * depth;
+  const endZ = originZ + dirZ * depth;
+  return {
+    northEdge,
+    southEdge,
+    northAlong,
+    southAlong: projectAlong(southEdge, endX, endZ),
+    originX,
+    originZ,
+    dirX,
+    dirZ,
+    widthDirX: northEdge.tx,
+    widthDirZ: northEdge.tz,
+    depth,
+    outerWidth,
+    clearWidth,
+    passageClearHeight: 3.12,
+    portalHeadHeight: 7.65,
+    upperGlazingRecess: 0.64,
+  };
+}
+
+export function bondPortalPoint(model: BondPortalModel, depth: number, lateral: number): Vec2 {
+  return [
+    model.originX + model.dirX * depth + model.widthDirX * lateral,
+    model.originZ + model.dirZ * depth + model.widthDirZ * lateral,
+  ];
 }
 
 function activeFrontageWidth(edge: FacadeEdge, spec: BrandonSpec): number {
@@ -319,6 +472,116 @@ function pushSegmentedGroundFloorFrontage(
   }
 }
 
+function pushBondPassageConstruction(
+  solid: Sink,
+  edge: FacadeEdge,
+  along: number,
+  model: BondPortalModel,
+  baseY: number,
+  pad: TerrainPad,
+  terrain?: TerrainSampler,
+): void {
+  const halfWidth = model.clearWidth / 2;
+  const soffitY = baseY + model.passageClearHeight;
+  const portalHeadY = baseY + model.portalHeadHeight;
+  const segments = 8;
+  const localGroundAt = (depth: number, lateral: number): number => {
+    if (!terrain) return baseY - 0.06;
+    const [x, z] = bondPortalPoint(model, depth, lateral);
+    return terrain.sampleHeight(x, z) - pad.base;
+  };
+
+  // The passage floor is a thin terrain-registered stone wearing plane rather
+  // than a raised interior slab. It is segmented so the surface remains
+  // continuous with the public realm at both open ends.
+  const floorDepthSegments = 16;
+  const floorLateralSegments = 4;
+  const floorLift = 0.035;
+  for (let depthIndex = 0; depthIndex < floorDepthSegments; depthIndex += 1) {
+    const d0 = (model.depth * depthIndex) / floorDepthSegments;
+    const d1 = (model.depth * (depthIndex + 1)) / floorDepthSegments;
+    for (let lateralIndex = 0; lateralIndex < floorLateralSegments; lateralIndex += 1) {
+      const l0 = -halfWidth + (model.clearWidth * lateralIndex) / floorLateralSegments;
+      const l1 = -halfWidth + (model.clearWidth * (lateralIndex + 1)) / floorLateralSegments;
+      const a = bondPortalPoint(model, d0, l0);
+      const b = bondPortalPoint(model, d0, l1);
+      const c = bondPortalPoint(model, d1, l1);
+      const d = bondPortalPoint(model, d1, l0);
+      pushQuadHex(
+        solid,
+        [a[0], localGroundAt(d0, l0) + floorLift, a[1]],
+        [b[0], localGroundAt(d0, l1) + floorLift, b[1]],
+        [c[0], localGroundAt(d1, l1) + floorLift, c[1]],
+        [d[0], localGroundAt(d1, l0) + floorLift, d[1]],
+        [0, 1, 0],
+        STONE,
+        0.9,
+      );
+    }
+  }
+
+  // Full-thickness masonry cheek walls: these are the passage sides for the
+  // whole narrow-bar depth, not short cosmetic returns. Their bases follow the
+  // sloping grade in short planar segments while the structurally continuous
+  // soffit stays level.
+  for (const side of [-1, 1]) {
+    const lateral = side * halfWidth;
+    const inwardNormal: [number, number, number] = [-side * model.widthDirX, 0, -side * model.widthDirZ];
+    for (let index = 0; index < segments; index += 1) {
+      const d0 = Math.max(0, (model.depth * index) / segments - (index === 0 ? 0.04 : 0));
+      const d1 = Math.min(model.depth, (model.depth * (index + 1)) / segments + (index === segments - 1 ? 0.04 : 0));
+      const p0 = bondPortalPoint(model, d0, lateral);
+      const p1 = bondPortalPoint(model, d1, lateral);
+      const y00 = localGroundAt(d0, lateral) - 0.045;
+      const y01 = localGroundAt(d1, lateral) - 0.045;
+      pushQuadHex(
+        solid,
+        [p0[0], y00, p0[1]],
+        [p1[0], y01, p1[1]],
+        [p1[0], soffitY, p1[1]],
+        [p0[0], soffitY, p0[1]],
+        inwardNormal,
+        BRICK,
+        0.72,
+      );
+    }
+  }
+
+  const soffitA = bondPortalPoint(model, 0, -halfWidth);
+  const soffitB = bondPortalPoint(model, 0, halfWidth);
+  const soffitC = bondPortalPoint(model, model.depth, halfWidth);
+  const soffitD = bondPortalPoint(model, model.depth, -halfWidth);
+  pushQuadHex(
+    solid,
+    [soffitA[0], soffitY, soffitA[1]],
+    [soffitB[0], soffitY, soffitB[1]],
+    [soffitC[0], soffitY, soffitC[1]],
+    [soffitD[0], soffitY, soffitD[1]],
+    [0, -1, 0],
+    CONCRETE,
+    0.66,
+  );
+
+  // Shallow upper reveals make the recessed upper glazing physically readable
+  // behind the masonry frame while leaving the occupied passage below open.
+  const recess = model.upperGlazingRecess;
+  for (const side of [-1, 1]) {
+    pushFacadeDepthReturn(
+      solid,
+      edge,
+      along + side * halfWidth,
+      soffitY,
+      portalHeadY,
+      -recess,
+      -0.018,
+      BRICK_DARK,
+      -side,
+      0.7,
+    );
+  }
+  pushFacadeHorizontalPanel(solid, edge, along, model.clearWidth, portalHeadY, -recess, -0.018, CONCRETE, false, 0.64);
+}
+
 function decorateEntrance(
   solid: Sink,
   glazing: Sink,
@@ -327,6 +590,7 @@ function decorateEntrance(
   pad: TerrainPad,
   entrance: { edge: FacadeEdge; along: number } | undefined,
   terrain?: TerrainSampler,
+  portalModel?: BondPortalModel,
 ): boolean {
   if (!entrance) return false;
   const { edge, along } = entrance;
@@ -336,43 +600,33 @@ function decorateEntrance(
   pushSegmentedGroundFloorFrontage(solid, glazing, edge, along, frontageWidth, spec, pad, terrain);
 
   if (spec.key === "bond") {
-    const portalWidth = bondPortalWidth(edge);
-    const portalHeight = 7.65;
-    const glassWidth = portalWidth - 1.18;
-    const upperGlassY0 = baseY + 3.12;
+    if (!portalModel) return false;
+    const portalWidth = portalModel.outerWidth;
+    const portalHeight = portalModel.portalHeadHeight;
+    const glassWidth = portalModel.clearWidth;
+    const upperGlassY0 = baseY + portalModel.passageClearHeight;
     const upperGlassY1 = baseY + portalHeight - 0.34;
     const upperGlassHeight = upperGlassY1 - upperGlassY0;
-    // Bond's signature is a deep masonry opening: the lowest level is an open
-    // passage, while the upper two levels are glazed behind the stone frame.
-    // The wall mass is not boolean-cut; instead the evidence-backed read is
-    // constructed as a shadowed recessed inner plane plus real side, floor,
-    // and soffit returns inside the projecting stone surround.
-    const cavityInner = 0.018;
-    const cavityOuter = 0.84;
-    pushPanel(solid, edge, along, baseY + portalHeight / 2 - 0.18, glassWidth + 0.32, portalHeight - 0.44, cavityInner, BRICK_DARK, 0.36);
-    pushPanel(glazing, edge, along, upperGlassY0 + upperGlassHeight / 2, glassWidth, upperGlassHeight, cavityInner + 0.02, GLASS, 0.88);
+    const recess = portalModel.upperGlazingRecess;
+
+    // The former nearly coplanar dark cavity plane is deliberately absent.
+    // The shell wall is omitted through the large portal rectangle, while the
+    // ground-level opening is carried through the full narrow-bar thickness as
+    // masonry cheek walls, a continuous level soffit, and a terrain-continuous
+    // stone walking plane. Only the upper storey is glazed, recessed behind
+    // the exterior frame; no wall or glazing filler closes the passage below.
+    pushBondPassageConstruction(solid, edge, along, portalModel, baseY, pad, terrain);
+    pushPanel(glazing, edge, along, upperGlassY0 + upperGlassHeight / 2, glassWidth, upperGlassHeight, -recess, GLASS, 0.88);
+    // Close the shallow masonry head above the recessed upper glazing. Without
+    // this backing the facade cut would read as a see-through slit rather than
+    // as upper mass bearing over the open ground-level passage.
+    pushFacadeBox(solid, edge, along, -recess, glassWidth, recess - 0.018, upperGlassY1 - 0.02, baseY + portalHeight + 0.02, BRICK_DARK);
     for (const fraction of [-0.32, 0, 0.32]) {
-      pushPanel(solid, edge, along + glassWidth * fraction, upperGlassY0 + upperGlassHeight / 2, 0.11, upperGlassHeight + 0.08, cavityInner + 0.044, CONCRETE, 0.98);
+      pushPanel(solid, edge, along + glassWidth * fraction, upperGlassY0 + upperGlassHeight / 2, 0.11, upperGlassHeight + 0.08, -recess + 0.024, CONCRETE, 0.98);
     }
     for (const y of [upperGlassY0 + 0.02, upperGlassY0 + upperGlassHeight * 0.52, upperGlassY1 - 0.02]) {
-      pushPanel(solid, edge, along, y, glassWidth + 0.12, 0.13, cavityInner + 0.046, CONCRETE, 0.98);
+      pushPanel(solid, edge, along, y, glassWidth + 0.12, 0.13, -recess + 0.026, CONCRETE, 0.98);
     }
-    for (const side of [-1, 1]) {
-      pushFacadeDepthReturn(
-        solid,
-        edge,
-        along + side * glassWidth / 2,
-        baseY + 0.04,
-        baseY + portalHeight - 0.24,
-        cavityInner,
-        cavityOuter,
-        STONE,
-        -side,
-        0.7,
-      );
-    }
-    pushFacadeHorizontalPanel(solid, edge, along, glassWidth, upperGlassY0, cavityInner, cavityOuter, CONCRETE, false, 0.62);
-    pushFacadeHorizontalPanel(solid, edge, along, glassWidth, baseY + 0.035, cavityInner, cavityOuter, STONE, true, 0.78);
     for (const side of [-1, 1]) {
       pushFacadeBox(solid, edge, along + side * (portalWidth / 2 - 0.26), 0.08, 0.68, 0.96, baseY - 0.04, baseY + portalHeight + 0.12, CONCRETE);
     }
@@ -464,8 +718,34 @@ function buildResidence(
   const wallHeight = resolveBuildingHeight(building);
   const edges = facadeEdges(ring);
   const entrance = entranceFor(edges, spec);
+  const portalModel = spec.key === "bond" ? measureBondPortalModel(ring) : undefined;
+  const portalCuts: FacadeOpeningCut[] = [];
+  let portalBaseY = 0;
+  if (portalModel && entrance) {
+    portalBaseY = gradeRelativeToPad(portalModel.northEdge, portalModel.northAlong, pad, terrain) + 0.08;
+    portalCuts.push(
+      {
+        edgeIndex: portalModel.northEdge.index,
+        along: portalModel.northAlong,
+        width: portalModel.clearWidth,
+        y0: -pad.skirtDepth,
+        y1: portalBaseY + portalModel.portalHeadHeight,
+      },
+      {
+        edgeIndex: portalModel.southEdge.index,
+        along: portalModel.southAlong,
+        width: portalModel.clearWidth,
+        y0: -pad.skirtDepth,
+        y1: portalBaseY + portalModel.passageClearHeight,
+      },
+    );
+  }
 
-  pushExtrudedWalls(localSolid, ring, -pad.skirtDepth, wallHeight, BRICK);
+  if (portalCuts.length > 0) {
+    pushExtrudedWallsWithFacadeOpenings(localSolid, edges, -pad.skirtDepth, wallHeight, BRICK, portalCuts);
+  } else {
+    pushExtrudedWalls(localSolid, ring, -pad.skirtDepth, wallHeight, BRICK);
+  }
   pushPolygonCap(localSolid, ring, undefined, wallHeight, ROOF_DARK);
   pushExtrudedWalls(localSolid, ring, wallHeight - 0.24, wallHeight + 0.42, BRICK_DARK, -0.055);
   pushExtrudedWalls(localSolid, ring, wallHeight + 0.34, wallHeight + 0.52, CONCRETE, -0.075);
@@ -477,6 +757,22 @@ function buildResidence(
       outset: 0.024,
       embedDepth: 0.38,
       minimumSegmentLength: 1.6,
+      openingOwnership: portalModel ? [
+        {
+          edgeIndex: portalModel.northEdge.index,
+          alongMeters: portalModel.northAlong,
+          widthMeters: portalModel.clearWidth + 0.08,
+          y0Meters: -0.38,
+          y1Meters: portalBaseY + portalModel.portalHeadHeight,
+        },
+        {
+          edgeIndex: portalModel.southEdge.index,
+          alongMeters: portalModel.southAlong,
+          widthMeters: portalModel.clearWidth + 0.08,
+          y0Meters: -0.38,
+          y1Meters: portalBaseY + portalModel.passageClearHeight,
+        },
+      ] : [],
     }).segments;
   }
 
@@ -487,7 +783,7 @@ function buildResidence(
   }
   const windows = pushResidentialWindowRows(localSolid, localGlazing, edges, spec, wallHeight, pad, entrance, stripAlongs, terrain);
   const verticalStrips = pushVerticalStripWindows(localSolid, localGlazing, edges, spec, wallHeight, stripAlongs);
-  const entranceBuilt = decorateEntrance(localSolid, localGlazing, edges, spec, pad, entrance, terrain);
+  const entranceBuilt = decorateEntrance(localSolid, localGlazing, edges, spec, pad, entrance, terrain, portalModel);
   const roofVolume = pushRoofscape(localSolid, ring, spec, wallHeight);
 
   appendSink(solid, localSolid, pad.base);
@@ -527,6 +823,8 @@ export function buildBrandonResidentialLandmark(
   }
 
   if (consumed.length === 0 || (solid.triangleCount === 0 && glazing.triangleCount === 0)) return [];
+  const bondBuilding = byId.get(BRANDON_RESIDENTIAL_BUILDING_IDS.bond);
+  const bondPortal = bondBuilding ? measureBondPortalModel(bondBuilding.footprint) : undefined;
   finishFabricLandmark(
     group,
     "landmark-brandon-residential",
@@ -545,6 +843,13 @@ export function buildBrandonResidentialLandmark(
       bondLargeEntryPortal: true,
       bondPortalRecessedUpperGlazing: true,
       bondPortalPassageDepthReturns: true,
+      bondPortalOpenAirGroundPassage: true,
+      bondPortalClearWidthMeters: bondPortal ? Number(bondPortal.clearWidth.toFixed(2)) : 0,
+      bondPortalCollisionClearWidthMeters: bondPortal ? Number(bondPortal.clearWidth.toFixed(2)) : 0,
+      bondPortalPassageDepthMeters: bondPortal ? Number(bondPortal.depth.toFixed(2)) : 0,
+      bondPortalPassageClearHeightMeters: bondPortal?.passageClearHeight ?? 0,
+      bondPortalUpperGlazingRecessMeters: bondPortal?.upperGlazingRecess ?? 0,
+      bondPortalDimensionProvenance: "bounded inference: passage centerline and thickness derive from the measured OSM narrow-bar footprint; clear width, 3.12m passage headroom, 7.65m masonry head, and 0.64m upper-glazing recess are proportional construction inference because no surveyed portal dimension sheet is published",
       recessedEntryDepthReveals: entrances,
       castStoneGroundFloorBasePanels: true,
       terrainConformingFoundationSegments: foundationSegments,
