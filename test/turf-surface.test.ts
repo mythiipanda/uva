@@ -155,8 +155,8 @@ describe("walking-scale turf surface finish", () => {
     expect(source).toContain("48.0 - float(uvaTurfLayer) * 10.5");
     expect(source).toContain("uvaTurfSunward");
     expect(source).toContain("uvaTurfBladeTaper");
-    expect(source).toContain("smoothstep(0.004 * uvaTurfLayerScale, 0.018 * uvaTurfLayerScale, uvaTurfPixelPitch)");
-    expect(source).toContain("smoothstep(3.2, 8.5, uvaTurfDistance)");
+    expect(source).toContain("smoothstep(0.004 * uvaTurfLayerScale, 0.018 * uvaTurfLayerScale, uvaTurfLayerPitch)");
+    expect(source).toContain("smoothstep(5.0, 18.0, uvaTurfDistance)");
     expect(source).toContain("uvaTurfDensityNoise");
     expect(source).toContain("uvaTurfDryBroad");
     expect(source).toContain("turf-distance-fade-v21");

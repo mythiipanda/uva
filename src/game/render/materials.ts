@@ -292,9 +292,12 @@ export function estimateNoonShadeDiffuseRatio(
   return shadedIndirect / (directDiffuse + indirectDiffuse);
 }
 
-/** Compression amount mirrored by the GLSL turf cascade. It applies wherever
- * ground-facing mown vegetation is present; the Lawn corridor only increases
- * the strength because its broad mowing signal is most explicitly authored. */
+/** Close-range compression amount mirrored by the GLSL turf cascade. It applies
+ * wherever ground-facing mown vegetation is present; the Lawn corridor only
+ * increases the strength because its broad mowing signal is most explicitly
+ * authored. The shader additionally relaxes this compression toward a weak far
+ * value with distance so the baked vertex mowing/wear signal survives in the
+ * mid-distance field. */
 export function turfCompressionAmount(vegetationMask: number, groundFacing: number, lawnMask: number): number {
   const offLawn = MATERIAL_RESPONSE_CALIBRATION.turfCompressionOffLawn * vegetationMask * groundFacing;
   return offLawn + (MATERIAL_RESPONSE_CALIBRATION.turfCompressionLawn - offLawn) * lawnMask;
@@ -836,8 +839,12 @@ if (uvaSurfaceDetail > 0.001) {
   vec2 uvaLawnAxisDirection = vec2(-0.391635, 0.920121);
   vec2 uvaLawnRelative = vUvaWorldPosition.xz - uvaLawnAxisOrigin;
   float uvaLawnT = dot(uvaLawnRelative, uvaLawnAxisDirection);
-  float uvaLawnL = dot(uvaLawnRelative, vec2(-uvaLawnAxisDirection.y, uvaLawnAxisDirection.x));
-  float uvaLawnLongitudinal = smoothstep(-18.0, -8.0, uvaLawnT) * (1.0 - smoothstep(334.0, 346.0, uvaLawnT));
+  // Lateral position uses the same orientation as the world generator's
+  // axisCoords (l = rx * dz - rz * dx) so the continuous mowing lanes below
+  // stay in phase with the terrain vertex-color lanes; the colonnade response
+  // only consumes abs(l) and the unchanged axial coordinate.
+  float uvaLawnL = dot(uvaLawnRelative, vec2(uvaLawnAxisDirection.y, -uvaLawnAxisDirection.x));
+  float uvaLawnLongitudinal = smoothstep(22.0, 30.0, uvaLawnT) * (1.0 - smoothstep(304.0, 312.0, uvaLawnT));
   float uvaLawnCorridorMask = uvaLawnLongitudinal * (1.0 - smoothstep(43.0, 52.0, abs(uvaLawnL)));
   float uvaLawnMask = uvaLawnCorridorMask * uvaGroundFacing * uvaVegetationMask;
 
@@ -959,7 +966,16 @@ if (uvaSurfaceDetail > 0.001) {
   vec2 uvaTurfP = vUvaWorldPosition.xz;
   vec2 uvaTurfScreenDerivativeX = dFdx(uvaTurfP);
   vec2 uvaTurfScreenDerivativeY = dFdy(uvaTurfP);
-  float uvaTurfPixelPitch = max(length(uvaTurfScreenDerivativeX), length(uvaTurfScreenDerivativeY));
+  float uvaTurfPixelPitchX = length(uvaTurfScreenDerivativeX);
+  float uvaTurfPixelPitchY = length(uvaTurfScreenDerivativeY);
+  // Walking views compress the ground footprint almost entirely along the
+  // view direction. The worst-axis pitch therefore discards coarse turf grain
+  // even while the across-view axis still resolves it. Match the instanced
+  // turf carrier's anisotropy-aware geometric-mean footprint so the cascade
+  // hands down from fibers to clumps, sward, and meadow patchiness instead of
+  // dropping to bare vertex albedo at grazing angles.
+  float uvaTurfPixelPitch = sqrt(max(uvaTurfPixelPitchX * uvaTurfPixelPitchY, 0.0000001));
+  float uvaTurfAcrossPixelPitch = min(uvaTurfPixelPitchX, uvaTurfPixelPitchY);
   float uvaTurfFiberFade = uvaGroundFacing
     * (1.0 - smoothstep(10.0, 36.0, uvaDetailDistance))
     * (1.0 - smoothstep(0.008, 0.028, uvaTurfPixelPitch));
@@ -991,17 +1007,17 @@ if (uvaSurfaceDetail > 0.001) {
   // window so the cascade hands off instead of dropping out.
   float uvaTurfClumpFade = uvaGroundFacing
     * (1.0 - smoothstep(26.0, 95.0, uvaDetailDistance))
-    * (1.0 - smoothstep(0.05, 0.2, uvaTurfPixelPitch));
+    * (1.0 - smoothstep(0.05, 0.2, uvaTurfAcrossPixelPitch));
   float uvaTurfClumpNoise = uvaValueNoise(uvaTurfFillUv * 6.3 + vec2(4.9, 17.2));
-  float uvaTurfClumpCentered = (uvaTurfClumpNoise - 0.5) * uvaTurfClumpFade;
+  float uvaTurfClumpCentered = (uvaTurfClumpNoise - 0.5) * uvaTurfClumpFade * 1.55;
   // Separate broad sward clumps from the centimetre-scale fibers. Real turf
   // is not uniform even inside a mowing lane, but the separation is only a
   // few percent of albedo and uses continuous non-periodic world-space noise.
   float uvaTurfSwardFade = uvaGroundFacing
     * (1.0 - smoothstep(24.0, 110.0, uvaDetailDistance))
-    * (1.0 - smoothstep(0.12, 0.55, uvaTurfPixelPitch));
+    * (1.0 - smoothstep(0.12, 0.55, uvaTurfAcrossPixelPitch));
   float uvaTurfSwardNoise = uvaValueNoise(uvaTurfP * 1.28 + vec2(18.4, 6.2));
-  float uvaTurfSwardCentered = (uvaTurfSwardNoise - 0.5) * uvaTurfSwardFade;
+  float uvaTurfSwardCentered = (uvaTurfSwardNoise - 0.5) * uvaTurfSwardFade * 1.5;
   // Far grazing-field meadow grain. Down the Lawn the ground plane compresses
   // vertically to a large pixel pitch within a few meters of the walker, so
   // every finer cascade minifies out over most of an eye-level frame. Real
@@ -1012,9 +1028,9 @@ if (uvaSurfaceDetail > 0.001) {
   // axis-aligned patchwork.
   float uvaTurfMeadowFade = uvaGroundFacing
     * (1.0 - smoothstep(60.0, 220.0, uvaDetailDistance))
-    * (1.0 - smoothstep(0.3, 1.0, uvaTurfPixelPitch));
+    * (1.0 - smoothstep(0.3, 1.0, uvaTurfAcrossPixelPitch));
   float uvaTurfMeadowNoise = uvaValueNoise(uvaTurfFillUv * 0.62 + vec2(23.1, 8.8));
-  float uvaTurfMeadowCentered = (uvaTurfMeadowNoise - 0.5) * uvaTurfMeadowFade;
+  float uvaTurfMeadowCentered = (uvaTurfMeadowNoise - 0.5) * uvaTurfMeadowFade * 1.25;
   // Minification grain. Interpolated noise cannot survive grazing minification
   // (its lattice aliases into contour structure), but a white hash cell has no
   // lattice to corrupt: once its 3.2 cm cells shrink below a pixel, each pixel
@@ -1029,8 +1045,13 @@ if (uvaSurfaceDetail > 0.001) {
   float uvaTurfGrainCentered = (uvaHash12(uvaTurfGrainCell + vec2(26.3, 14.1)) - 0.5) * uvaTurfGrainFade;
   // The 5.4 m mowing lane width is an authored maintenance-scale inference
   // already used by the terrain vertex colors; here it is continuous rather
-  // than triangle-interpolated.
-  float uvaMowingLane = uvaLawnL / 5.4;
+  // than triangle-interpolated. Match the terrain vertex-color mowing lanes
+  // exactly: terrain measures lateral position from the Lawn polygon minimum
+  // and alternates the phase by half a lane in successive pedestrian panels.
+  // Keeping the continuous shader lanes in phase lets the distance-relaxed
+  // vertex signal reinforce rather than cancel this replacement stripe field.
+  float uvaLawnPanelIndex = step(75.9189, uvaLawnT) + step(105.8485, uvaLawnT) + step(174.2531, uvaLawnT);
+  float uvaMowingLane = (uvaLawnL + 29.4553) / 5.4 + mod(uvaLawnPanelIndex, 2.0) * 0.5;
   float uvaMowingLaneIndex = floor(uvaMowingLane);
   float uvaMowingPhase = uvaMowingLane - uvaMowingLaneIndex;
   float uvaMowingCenter = smoothstep(0.04, 0.2, uvaMowingPhase) * (1.0 - smoothstep(0.8, 0.96, uvaMowingPhase));
@@ -1039,9 +1060,15 @@ if (uvaSurfaceDetail > 0.001) {
   vec3 uvaVegetationColor = uvaGray + (uvaBase - uvaGray) * (0.86 + uvaMacroNoise * 0.1 + uvaDetailMiddle * 0.055);
   // Vertex terrain colors carry the important broad mowing/wear signal, but on
   // the triangulated Lawn their raw interpolation also reads as large angular
-  // paper patches. Compress that faceting toward the measured/design Lawn
-  // albedo, then reintroduce straight mowing bands and continuous fiber grain.
-  float uvaTurfCompression = mix(${glslFloat(MATERIAL_RESPONSE_CALIBRATION.turfCompressionOffLawn)} * uvaVegetationMask * uvaGroundFacing, ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.turfCompressionLawn)}, uvaLawnMask);
+  // paper patches at close range. Keep that close-range compression at the
+  // calibrated strength, then relax it with distance: beyond the close carrier
+  // handoff the baked mowing lanes, wear, and hue noise are the very
+  // mid-distance structure the walker needs, and flattening them to reference
+  // albedo reads as plastic.
+  float uvaTurfCompressionNear = mix(${glslFloat(MATERIAL_RESPONSE_CALIBRATION.turfCompressionOffLawn)} * uvaVegetationMask * uvaGroundFacing, ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.turfCompressionLawn)}, uvaLawnMask);
+  float uvaTurfCompressionFar = mix(0.08 * uvaVegetationMask * uvaGroundFacing, 0.18, uvaLawnMask);
+  float uvaTurfCompressionDistance = smoothstep(6.0, 24.0, uvaDetailDistance);
+  float uvaTurfCompression = mix(uvaTurfCompressionNear, uvaTurfCompressionFar, uvaTurfCompressionDistance);
   uvaVegetationColor = mix(uvaVegetationColor, ${TURF_REFERENCE_ALBEDO}, uvaTurfCompression);
   uvaVegetationColor *= vec3(1.0 + uvaLawnMowing * 0.058, 1.0 + uvaLawnMowing * 0.05, 1.0 + uvaLawnMowing * 0.034);
   // Walking-scale ground finish: maintained turf is never albedo-flat over
