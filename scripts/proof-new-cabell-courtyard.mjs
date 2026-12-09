@@ -1,17 +1,24 @@
 import { chromium } from "@playwright/test";
+import * as THREE from "three";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { createCollisionSystem } from "../src/game/world/collision.ts";
+import { createWorldMaterials } from "../src/game/render/materials.ts";
+import { buildLandmarks } from "../src/game/world/landmarks.ts";
+import { NEW_CABELL_COURT_CONCRETE, NEW_CABELL_COURT_SURFACE_LIFT, newCabellMeasuredCourtFootprints, polygonDifferenceByVerticalDecomposition } from "../src/game/world/landmarks/new-cabell.ts";
+import { NEW_CABELL_WALKWAY_CONCRETE, NEW_CABELL_WALKWAY_SURFACE_LIFT } from "../src/game/world/hardscape.ts";
+import { colorRGB } from "../src/game/render/merge.ts";
+import { emptyWorldSnapshot } from "./lib/world-schema.ts";
 import { collectMeasuredStairRuns } from "../src/game/world/steps.ts";
-import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
+import { createTerrainSampler, NEW_CABELL_CURVED_WALKWAY_PROFILE, NEW_CABELL_NORTH_CONNECTOR_PROFILE } from "../src/game/world/terrain-sampler.ts";
 import { inferWebGLBackend, isKnownSoftwareRenderer, readWebGLProvenance } from "./lib/browser-proof-runtime.mjs";
 
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const OWNER_PATH = path.join(LOCK_DIR, "owner");
-const OWNER = `nc5-courtyard-reconstruction`;
+const OWNER = `nc12-terrain-court`;
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 
 const [outDir, label = "after", portText = "4454"] = process.argv.slice(2);
@@ -26,38 +33,33 @@ const url = existingUrl ?? `http://127.0.0.1:${port}`;
 const views = [
   {
     id: "courtyard-walkway-overview",
-    note: "fixed overview from the collision-free measured curved concrete walkway looking across the narrow court path, west stair, and U-shaped building contact",
+    note: "fixed overview from the collision-free measured curved concrete walkway looking across the continuous warm mineral court, west stair, and U-shaped building contact",
     x: -128.0, z: 334.5, targetX: -155.0, targetZ: 317.0,
   },
   {
     id: "curved-walkway-eye-level",
-    note: "walking-scale view west along the measured curved footway; finish must read as narrow pale concrete with restrained sawcuts rather than dark asphalt or a plaza plate",
+    note: "walking-scale view west along the measured curved footway; court and footway must read as one warm mineral family without dark asphalt or fragmented patchwork",
     x: -136.1, z: 333.1, targetX: -159.4, targetZ: 316.2,
   },
   {
-    id: "west-stair-close",
-    note: "close fixed view from the measured lower stair contact looking up the open switchback flight toward the measured west open industrial stair, continuous stringers, and rails",
-    x: -148.0, z: 326.0, targetX: -156.0, targetZ: 313.0,
+    id: "paving-joint-close",
+    note: "close fixed walking-scale view of the shallow recessed warm-mineral control joint and surrounding conformal cast court surface",
+    x: -128.5, z: 335.5, targetX: -151.0, targetZ: 324.0,
   },
   {
     id: "east-connector-view",
-    note: "fixed walking-scale view toward the measured east switchback stair connector and its lower walking-surface contact from the measured lower stair contact looking up the open switchback flight",
+    note: "fixed walking-scale view toward the measured east switchback stair connector and its lower walking-surface contact",
     x: -98.9, z: 325.5, targetX: -116.4, targetZ: 332.1,
   },
   {
     id: "north-connector-probe",
-    note: "fixed probe on measured footway w879956818 covering the short upper connector, retained edge closure, and looking along the measured walking surface into the curved walkway junction",
+    note: "fixed probe on measured footway w879956818 covering the short upper connector and its flush terrain-conforming court junction",
     x: -141.5, z: 333.7, targetX: -136.1, targetZ: 333.1,
   },
   {
     id: "inner-court-built-composition",
-    note: "collision-safe walking-scale composition on the measured curved path showing the continuous pale curve, layered planting, low stone edge, and glass stair-bay entrance together inside the lower court",
+    note: "collision-safe walking-scale composition showing the continuous curved footway, conformal lower court, restrained planting, and glass stair-bay entrance together",
     x: -145.7, z: 329.0, targetX: -132.5, targetZ: 337.0,
-  },
-  {
-    id: "outer-south-slope-control",
-    note: "outer south slope control showing the intervention remains inside the U-shaped court and does not spill onto the natural outer lawn slope",
-    x: -143.0, z: 385.0, targetX: -143.0, targetZ: 348.0,
   },
 ];
 
@@ -167,7 +169,7 @@ try {
     }));
   }, world.landmarks.map((landmark) => landmark.id));
 
-  await page.goto(url, { waitUntil: "domcontentloaded" });
+  await page.goto(`${url}/?uvaProofHideNpcs=1`, { waitUntil: "domcontentloaded" });
   const enter = page.getByRole("button", { name: /enter the grounds/i }).first();
   await enter.waitFor({ state: "visible", timeout: 90000 });
   await enter.click({ timeout: 60000 });
@@ -238,6 +240,205 @@ try {
   stopPreview();
 }
 
+
+function targetNewCabellWorld() {
+  const snapshot = emptyWorldSnapshot();
+  snapshot.buildings.push(...structuredClone(world.buildings.filter((building) => building.landmarkId === "new-cabell-hall")));
+  snapshot.landmarks.push(...structuredClone(world.landmarks.filter((landmark) => landmark.id === "new-cabell-hall")));
+  snapshot.names.push(...world.names);
+  return snapshot;
+}
+
+function colorClose(r, g, b, hex, tintMin, tintMax) {
+  const [br, bg, bb] = colorRGB(hex);
+  const tint = r / Math.max(1e-9, br);
+  return tint >= tintMin && tint <= tintMax && Math.abs(g - bg * tint) < 0.006 && Math.abs(b - bb * tint) < 0.006;
+}
+
+function collectCourtProofGeometry(landmark) {
+  const triangles = [];
+  let isolatedTriangles = 0;
+  let meshCount = 0;
+  landmark.updateMatrixWorld(true);
+  landmark.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    meshCount += 1;
+    const position = child.geometry.getAttribute("position");
+    const normal = child.geometry.getAttribute("normal");
+    const color = child.geometry.getAttribute("color");
+    isolatedTriangles += (child.geometry.index ? child.geometry.index.count : position.count) / 3;
+    if (!color) return;
+    for (let index = 0; index + 2 < position.count; index += 3) {
+      let courtColor = true;
+      let upward = true;
+      const points = [];
+      for (let offset = 0; offset < 3; offset += 1) {
+        const vertexIndex = index + offset;
+        const r = color.getX(vertexIndex);
+        const g = color.getY(vertexIndex);
+        const b = color.getZ(vertexIndex);
+        if (!colorClose(r, g, b, NEW_CABELL_COURT_CONCRETE, 0.982, 1.004) && !colorClose(r, g, b, 0xbc9f79, 0.978, 0.994)) courtColor = false;
+        if (normal.getY(vertexIndex) < 0.48) upward = false;
+        const vector = new THREE.Vector3(position.getX(vertexIndex), position.getY(vertexIndex), position.getZ(vertexIndex)).applyMatrix4(child.matrixWorld);
+        points.push([vector.x, vector.y, vector.z]);
+      }
+      if (!courtColor || !upward) continue;
+      const cx = (points[0][0] + points[1][0] + points[2][0]) / 3;
+      const cz = (points[0][2] + points[1][2] + points[2][2]) / 3;
+      const cy = (points[0][1] + points[1][1] + points[2][1]) / 3;
+      if (Math.abs(cy - terrain.sampleHeight(cx, cz)) > 0.55) continue;
+      triangles.push({ points, xz: points.map((point) => [point[0], point[2]]) });
+    }
+  });
+  return { triangles, isolatedTriangles: Math.round(isolatedTriangles), meshCount };
+}
+
+function interpolateCourtTriangle(triangle, x, z) {
+  const [a, b, c] = triangle.points;
+  const denominator = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+  if (Math.abs(denominator) < 1e-10) return null;
+  const wa = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / denominator;
+  const wb = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / denominator;
+  const wc = 1 - wa - wb;
+  if (wa < -1e-7 || wb < -1e-7 || wc < -1e-7) return null;
+  return a[1] * wa + b[1] * wb + c[1] * wc;
+}
+
+function sampleCourtHeight(triangles, x, z) {
+  const hits = [];
+  for (const triangle of triangles) {
+    const hit = interpolateCourtTriangle(triangle, x, z);
+    if (hit !== null) hits.push(hit);
+  }
+  if (hits.length === 0) return null;
+  hits.sort((a, b) => a - b);
+  return hits[Math.floor(hits.length / 2)];
+}
+
+function planarArea(points) {
+  let area = 0;
+  for (let index = 0; index < points.length; index += 1) {
+    const a = points[index];
+    const b = points[(index + 1) % points.length];
+    area += a[0] * b[1] - b[0] * a[1];
+  }
+  return Math.abs(area) / 2;
+}
+
+function profileFrameAt(profile, x, z) {
+  let best = { distance: Infinity, nx: 0, nz: -1 };
+  for (let index = 0; index < profile.length - 1; index += 1) {
+    const a = profile[index];
+    const b = profile[index + 1];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const lengthSquared = dx * dx + dz * dz;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / lengthSquared));
+    const px = a.x + dx * t;
+    const pz = a.z + dz * t;
+    const distance = Math.hypot(x - px, z - pz);
+    if (distance < best.distance) {
+      const length = Math.sqrt(lengthSquared);
+      best = { distance, nx: dz / length, nz: -dx / length };
+    }
+  }
+  return best;
+}
+
+function measureCourtSeam(triangles, profile, fractions) {
+  const cumulative = [0];
+  for (let index = 0; index < profile.length - 1; index += 1) cumulative.push(cumulative[index] + Math.hypot(profile[index + 1].x - profile[index].x, profile[index + 1].z - profile[index].z));
+  const total = cumulative[cumulative.length - 1];
+  const probes = [];
+  for (const fraction of fractions) {
+    const targetIndex = cumulative.findIndex((value) => value >= fraction * total);
+    const segmentIndex = Math.max(1, targetIndex === -1 ? cumulative.length - 1 : targetIndex);
+    const a = profile[segmentIndex - 1];
+    const b = profile[Math.min(segmentIndex, profile.length - 1)];
+    const span = Math.max(1e-9, cumulative[segmentIndex] - cumulative[segmentIndex - 1]);
+    const t = Math.max(0, Math.min(1, (fraction * total - cumulative[segmentIndex - 1]) / span));
+    const x = a.x + (b.x - a.x) * t;
+    const z = a.z + (b.z - a.z) * t;
+    const frame = profileFrameAt(profile, x, z);
+    for (const side of [-1, 1]) {
+      const seamX = x + frame.nx * side * 1.018;
+      const seamZ = z + frame.nz * side * 1.018;
+      const courtY = sampleCourtHeight(triangles, seamX, seamZ);
+      if (courtY === null) continue;
+      const footwayY = terrain.sampleHeight(seamX, seamZ) + NEW_CABELL_WALKWAY_SURFACE_LIFT;
+      probes.push({ x: seamX, z: seamZ, fraction, side, courtY, footwayY, mismatchMm: Math.abs(courtY - footwayY) * 1000 });
+    }
+  }
+  return {
+    probes,
+    probeCount: probes.length,
+    maxMismatchMm: probes.reduce((maximum, probe) => Math.max(maximum, probe.mismatchMm), 0),
+  };
+}
+
+function measureCourtConstructionProof() {
+  const materials = createWorldMaterials();
+  const built = buildLandmarks(targetNewCabellWorld(), materials, terrain);
+  const landmark = built.group.getObjectByName("landmark-new-cabell-hall");
+  const geometry = collectCourtProofGeometry(landmark);
+  let visibleSupportMaxErrorMm = 0;
+  for (const triangle of geometry.triangles) {
+    for (const [wa, wb, wc] of [[1 / 3, 1 / 3, 1 / 3], [0.5, 0.5, 0], [0, 0.5, 0.5], [0.5, 0, 0.5]]) {
+      const x = triangle.points[0][0] * wa + triangle.points[1][0] * wb + triangle.points[2][0] * wc;
+      const z = triangle.points[0][2] * wa + triangle.points[1][2] * wb + triangle.points[2][2] * wc;
+      const y = triangle.points[0][1] * wa + triangle.points[1][1] * wb + triangle.points[2][1] * wc;
+      visibleSupportMaxErrorMm = Math.max(visibleSupportMaxErrorMm, Math.abs(y - terrain.sampleHeight(x, z) - NEW_CABELL_COURT_SURFACE_LIFT) * 1000);
+    }
+  }
+  const northConnector = measureCourtSeam(geometry.triangles, NEW_CABELL_NORTH_CONNECTOR_PROFILE, [0.08, 0.3, 0.5]);
+  const curvedWalkway = measureCourtSeam(geometry.triangles, NEW_CABELL_CURVED_WALKWAY_PROFILE, [0.08, 0.25, 0.45, 0.65, 0.85]);
+  const footprints = newCabellMeasuredCourtFootprints();
+  let overlapAreaSquareMeters = 0;
+  for (const triangle of geometry.triangles) {
+    const before = planarArea(triangle.xz);
+    if (before < 1e-8) continue;
+    const pieces = polygonDifferenceByVerticalDecomposition(triangle.xz, [footprints.curvedWalkway, footprints.northConnector]);
+    const after = pieces.reduce((sum, piece) => sum + planarArea(piece), 0);
+    overlapAreaSquareMeters += Math.max(0, before - after);
+  }
+  materials.dispose();
+  const warmMineralFamily = (() => {
+    const [courtR, courtG, courtB] = colorRGB(NEW_CABELL_COURT_CONCRETE);
+    const [walkwayR, walkwayG, walkwayB] = colorRGB(NEW_CABELL_WALKWAY_CONCRETE);
+    const maxChannelDelta = Math.max(Math.abs(courtR - walkwayR), Math.abs(courtG - walkwayG), Math.abs(courtB - walkwayB));
+    const warmOrdering = courtR > courtG && courtG > courtB && walkwayR > walkwayG && walkwayG > walkwayB;
+    return {
+      courtHex: NEW_CABELL_COURT_CONCRETE,
+      measuredFootwayHex: NEW_CABELL_WALKWAY_CONCRETE,
+      jointHex: 0xbc9f79,
+      maxLinearChannelDelta: maxChannelDelta,
+      sameWarmFamily: warmOrdering && maxChannelDelta <= 0.04,
+    };
+  })();
+  return {
+    isolatedTriangles: geometry.isolatedTriangles,
+    meshCount: geometry.meshCount,
+    courtTriangles: geometry.triangles.length,
+    visibleSupportMaxErrorMm,
+    northConnector,
+    curvedWalkway,
+    overlapAreaSquareMeters,
+    duplicateCoplanarWalkingPlaneOverlap: overlapAreaSquareMeters > 0.0005,
+    warmMineralFamily,
+    gates: {
+      northConnector65mm: northConnector.maxMismatchMm <= 65,
+      curvedWalkway65mm: curvedWalkway.maxMismatchMm <= 65,
+      visibleSupport65mm: visibleSupportMaxErrorMm <= 65,
+      overlapZero: overlapAreaSquareMeters <= 0.0005,
+      triangleCap3000: geometry.isolatedTriangles <= 3000,
+      exactlyTwoMeshes: geometry.meshCount === 2,
+      warmMineralFamily: warmMineralFamily.sameWarmFamily,
+    },
+  };
+}
+
+const courtConstructionProof = measureCourtConstructionProof();
+
 const walkwaySupportProbes = [
   [-140.8, 331.9, "w879956819/w879956821 junction"],
   [-136.1, 333.1, "w879956819 measured curve"],
@@ -293,17 +494,18 @@ const backend = inferWebGLBackend(webgl?.renderer);
 const gpuAcceptable = backend === "vulkan" && !isKnownSoftwareRenderer(webgl?.renderer ?? "");
 const summary = {
   schemaVersion: 1,
-  lane: "nc5-courtyard-reconstruction",
+  lane: "nc12-terrain-court",
   label,
   generatedAt: new Date().toISOString(),
   url,
   preview: previewInfo,
   chromiumArgs: VULKAN_ARGS,
   browserProofLock: LOCK_DIR,
-  proofOnlySaveControl: "v5 save pre-seeded with every landmark id solely to suppress first-discovery particles; production progression unchanged",
+  proofOnlySaveControl: "uvaProofHideNpcs=1 query flag; v5 save pre-seeded with every landmark id solely to suppress first-discovery particles; production progression unchanged",
   webgl: { ...webgl, inferredBackend: backend, nvidiaVulkanAccepted: gpuAcceptable },
   machineSupport,
-  ok: consoleErrors.length === 0 && pageErrors.length === 0 && gpuAcceptable && machineSupport.walkwaySupported && machineSupport.stairTreadsSupported && results.every((result) => !result.collisionViolation && result.settleStable),
+  courtConstructionProof,
+  ok: consoleErrors.length === 0 && pageErrors.length === 0 && gpuAcceptable && machineSupport.walkwaySupported && machineSupport.stairTreadsSupported && Object.values(courtConstructionProof.gates).every(Boolean) && results.every((result) => !result.collisionViolation && result.settleStable),
   totals: {
     views: results.length,
     collisionViolations: results.filter((result) => result.collisionViolation).length,

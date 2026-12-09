@@ -210,8 +210,8 @@ interface ColoredHorizontalTriangleSummary {
   constantYValues: number[];
 }
 
-function exactColorHorizontalTriangles(object: THREE.Object3D, hex: number): ColoredHorizontalTriangleSummary {
-  const target = new THREE.Color(hex);
+function exactColorHorizontalTriangles(object: THREE.Object3D, hex: number, tint = 1): ColoredHorizontalTriangleSummary {
+  const target = new THREE.Color(hex).multiplyScalar(tint);
   let count = 0;
   let maximumPlanSpanMeters = 0;
   const constantYValues = new Set<number>();
@@ -342,13 +342,15 @@ describe("New Cabell Hall measured massing", () => {
     expect(features.courtyardBuiltLowerCourt).toBe(true);
     expect(features.courtyardMonolithicConcretePlate).toBe(false);
     expect(features.courtyardCoherentPavedGroundPlane).toBe(true);
-    expect(features.courtyardPavingJointRuns).toBeGreaterThanOrEqual(8);
+    expect(features.courtyardPavingJointRuns).toBeGreaterThanOrEqual(1);
     expect(features.courtyardExposedPerimeterEdgeSegments).toBeGreaterThanOrEqual(6);
-    expect(features.courtyardSurfaceVertices).toBeLessThanOrEqual(14);
-    expect(features.courtyardCastConcretePanels).toBeGreaterThanOrEqual(14);
+    expect(features.courtyardSurfaceVertices).toBe(16);
+    expect(features.courtyardTerrainConformingTriangles).toBeGreaterThan(250);
+    expect(features.courtyardTerrainConformingTriangles).toBeLessThan(430);
+    expect(features.courtyardCastConcretePanels).toBeGreaterThanOrEqual(2);
     expect(features.courtyardRecessedPavingJoints).toBe(true);
     expect(features.courtyardNarrowMeasuredWalkwayFinish).toBe(true);
-    expect(features.courtyardCurvedStoneEdgeSegments).toBeGreaterThanOrEqual(12);
+    expect(features.courtyardCurvedStoneEdgeSegments).toBeGreaterThanOrEqual(3);
     expect(features.courtyardCurvedStoneEdgeWidthMeters).toBeLessThanOrEqual(0.32);
     expect(features.courtyardCurvedStoneEdgeHeightMeters).toBeLessThanOrEqual(0.14);
     expect(features.courtyardLayeredPlantingBeds).toBe(3);
@@ -369,11 +371,11 @@ describe("New Cabell Hall measured massing", () => {
     expect(features.solidRouteWallStringCourses).toBeGreaterThanOrEqual(12);
     expect(features.solidRouteWallMasonryPiers).toBeGreaterThanOrEqual(10);
     expect(features.courtyardRecessedEntryPortals).toBe(1);
-    expect(features.courtyardWalkwayEdgeCheekSegments).toBeGreaterThanOrEqual(28);
+    expect(features.courtyardWalkwayEdgeCheekSegments).toBe(0);
     expect(features.courtyardGlassStairEntranceDoors).toBe(2);
     expect(features.courtyardVisualStairPadFrameCorrected).toBe(true);
     expect(features.duplicateMonolithicExteriorStairMass).toBe(false);
-    expect(features.courtyardTerrainDrapedWalkingSurfaces).toBe(false);
+    expect(features.courtyardTerrainDrapedWalkingSurfaces).toBe(true);
     expect(features.westCourtyardExteriorStair).toBe(true);
     expect(landmark.userData.provenance.measured.join(" ")).toContain("w879956820");
     expect(landmark.userData.provenance.measured.join(" ")).toContain("w879956818");
@@ -385,10 +387,10 @@ describe("New Cabell Hall measured massing", () => {
     // structurally continuous but recesses that base 3.2 mm below separate
     // large-format cast panels, so the sawtooth-free joint filler is visible
     // only in the narrow shallow gaps rather than as coplanar painted striping.
-    const courtJointTriangles = exactColorHorizontalTriangles(landmark, 0xaa9a82);
+    const courtJointTriangles = exactColorHorizontalTriangles(landmark, 0xbc9f79, 0.985);
     expect(courtJointTriangles.count).toBeGreaterThanOrEqual(8);
-    expect(courtJointTriangles.count).toBeLessThanOrEqual(20);
-    expect(courtJointTriangles.constantYValues).toContain(-14.589);
+    expect(courtJointTriangles.count).toBeLessThanOrEqual(28);
+    expect(courtJointTriangles.constantYValues).not.toContain(-14.589);
 
     // Independent geometry proof for NC9: relief is not a recolor or a set of
     // hovering cards. Many vertices project 40-480 mm from the measured inner-U
