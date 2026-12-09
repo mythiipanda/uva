@@ -31,6 +31,7 @@ const GOOCH_DILLARD_EVIDENCE = [
   "https://www.openstreetmap.org/way/44528276 — measured OSM Gooch Houses footprint",
   "USGS 3DEP terrain lattice already committed in world.json — measured terrain contact used for foundation and pad registration",
   "public aerial and UVA exterior imagery — derived/inferred exterior language: red brick, repetitive punched suite windows, light trim/coping, articulated entries, flat roofs behind parapets",
+  "https://www.youtube.com/watch?v=njp_H8Luex0 — official UVA Housing Tour & Talk video (reviewed exterior frames at about 5, 24, 36, 48, and 620 seconds): deep brick entry/circulation fins, wide pale access-balcony slabs and rails, ground-floor common-room glazing bands, small paired punched suite windows, planted foundation edges",
 ] as const;
 
 type Sink = ReturnType<typeof createSink>;
@@ -407,9 +408,10 @@ const HOUSE_COUNT = 9;
 // invented detached-building setback. The reveal dimensions are bounded
 // inference: visually deep enough to read at walking scale, but far too narrow
 // for pedestrian passage.
-const JOINT_REVEAL_WIDTH_METERS = 0.24;
-const JOINT_REVEAL_DEPTH_METERS = 0.12;
-const WINDOW_GLASS = 0x304651;
+const JOINT_REVEAL_WIDTH_METERS = 0.28;
+const JOINT_REVEAL_DEPTH_METERS = 0.15;
+const BRICK_FIN = 0x7f463c;
+const WINDOW_GLASS = 0x2a3e47;
 const WINDOW_RECESS = 0x282522;
 const WINDOW_FRAME = 0x2f3432;
 const ENTRY_SHADOW = 0x332a26;
@@ -808,11 +810,72 @@ function pushSuiteWindow(
   centerY: number,
   width: number,
   height: number,
+  includeLintel = true,
 ): void {
-  pushPanel(solid, edge, along, centerY, width + 0.3, height + 0.24, 0.018, WINDOW_RECESS, 0.72);
-  pushPanel(glazing, edge, along, centerY, width, height, 0.038, WINDOW_GLASS, 0.82);
+  pushPanel(solid, edge, along, centerY, width + 0.38, height + 0.34, 0.018, WINDOW_RECESS, 0.68);
+  pushPanel(glazing, edge, along, centerY, width, height, 0.038, WINDOW_GLASS, 0.78);
   pushPanel(solid, edge, along, centerY, 0.074, height + 0.02, 0.058, WINDOW_FRAME, 0.88);
+  // A slim flush concrete head plus the projecting sill gives each punched
+  // opening a readable lintel/sill hierarchy. The head is deliberately a thin
+  // face rather than a full box: at walking angles the darkened masonry reveal
+  // supplies the depth cue while this shared two-triangle band preserves cost.
+  if (includeLintel) {
+    pushPanel(solid, edge, along, centerY + height / 2 + 0.09, width + 0.34, 0.15, 0.052, CONCRETE, 0.86);
+  }
   pushProjectingSill(solid, edge, along, centerY - height / 2 - 0.055, width + 0.42);
+}
+
+/**
+ * Low-cost attached brick bay fin: front and two vertical side faces only.
+ * The top and bottom are intentionally omitted because the fin is continuous
+ * with the water table/parapet zone; those hidden caps would be invisible
+ * support triangles. Fins sit in the brick pier between aligned window bays,
+ * echoing the repeated projecting brick verticals visible in the official
+ * tour exteriors without implying detached-house separation.
+ */
+function pushAttachedBayFin(
+  solid: Sink,
+  edge: FacadeEdge,
+  along: number,
+  y0: number,
+  y1: number,
+  width: number,
+  projection: number,
+): void {
+  const half = width / 2;
+  const inner = 0.024;
+  const [ilx, ilz] = facadePoint(edge, along - half, inner);
+  const [irx, irz] = facadePoint(edge, along + half, inner);
+  const [olx, olz] = facadePoint(edge, along - half, projection);
+  const [orx, orz] = facadePoint(edge, along + half, projection);
+  const [r, g, b] = colorRGB(BRICK_FIN);
+  pushQuad(solid, olx, y0, olz, orx, y0, orz, orx, y1, orz, olx, y1, olz, edge.nx, 0, edge.nz, r * 0.88, g * 0.88, b * 0.88);
+  pushQuad(solid, ilx, y0, ilz, olx, y0, olz, olx, y1, olz, ilx, y1, ilz, -edge.tx, 0, -edge.tz, r * 0.68, g * 0.68, b * 0.68);
+  pushQuad(solid, orx, y0, orz, irx, y0, irz, irx, y1, irz, orx, y1, orz, edge.tx, 0, edge.tz, r * 0.76, g * 0.76, b * 0.76);
+}
+
+/**
+ * Broad ground-floor common-room glazing visible in the official UVA Housing
+ * tour exterior frames. This is not a storefront or curtain wall: the dark
+ * masonry recess, concrete head/sill lines, and closely spaced vertical sash
+ * mullions keep it subordinate to the brick punched-opening field. One strip
+ * is placed beside each inferred house entrance where the host edge is long
+ * enough, replacing the repetitive suite windows that would otherwise occupy
+ * that ground-floor bay.
+ */
+function pushCommonRoomWindow(
+  solid: Sink,
+  glazing: Sink,
+  edge: FacadeEdge,
+  along: number,
+  centerY: number,
+  width: number,
+  height: number,
+): void {
+  pushPanel(solid, edge, along, centerY, width + 0.42, height + 0.38, 0.016, WINDOW_RECESS, 0.66);
+  pushGlassGrid(solid, glazing, edge, along, centerY - height / 2, width, height, Math.max(3, Math.round(width / 1.35)), 1, WINDOW_FRAME, WINDOW_GLASS, 0.038);
+  pushPanel(solid, edge, along, centerY + height / 2 + 0.11, width + 0.48, 0.18, 0.054, CONCRETE, 0.88);
+  pushPanel(solid, edge, along, centerY - height / 2 - 0.09, width + 0.5, 0.16, 0.056, TRIM_WHITE, 0.9);
 }
 
 function addWindowRhythm(
@@ -823,10 +886,13 @@ function addWindowRhythm(
   entrance: { edge: FacadeEdge; along: number } | undefined,
   pad: TerrainPad,
   terrain?: TerrainSampler,
-): { windows: number; lightSills: number; basementWindows: number } {
+): { windows: number; lightSills: number; basementWindows: number; lintels: number; commonRoomWindows: number; bayFins: number } {
   let windows = 0;
   let lightSills = 0;
   let basementWindows = 0;
+  let lintels = 0;
+  let commonRoomWindows = 0;
+  let bayFins = 0;
   const floorPitch = 3.1;
   for (const edge of edges) {
     const longFacade = edge.length > 15;
@@ -840,6 +906,38 @@ function addWindowRhythm(
     const bays = Math.floor((edge.length - margin * 2) / bayPitch);
     if (bays < 1) continue;
     const span = (bays - 1) * bayPitch;
+
+    let commonAlong: number | undefined;
+    let commonWidth = 0;
+    if (entrance?.edge.index === edge.index) {
+      commonWidth = Math.min(6.2, Math.max(4.6, edge.length * 0.18));
+      if (edge.length >= commonWidth + 10.5) {
+        const preferredSide = entrance.along <= 0 ? 1 : -1;
+        const requiredClearance = commonWidth / 2 + 2.5;
+        for (const side of [preferredSide, -preferredSide]) {
+          const candidate = clampAlong(edge, entrance.along + side * (commonWidth / 2 + 3.25), commonWidth, 0.85);
+          if (Math.abs(candidate - entrance.along) >= requiredClearance) {
+            commonAlong = candidate;
+            break;
+          }
+        }
+      }
+      if (commonAlong !== undefined) {
+        pushCommonRoomWindow(solid, glazing, edge, commonAlong, 1.82, commonWidth, 1.42);
+        commonRoomWindows += 1;
+      }
+    }
+
+    if (bays > 1) {
+      for (let bay = 0; bay < bays - 1; bay += 1) {
+        const finAlong = -span / 2 + bay * bayPitch + bayPitch / 2;
+        if (entrance?.edge.index === edge.index && Math.abs(finAlong - entrance.along) < 2.8) continue;
+        if (commonAlong !== undefined && Math.abs(finAlong - commonAlong) < commonWidth / 2 + 0.65) continue;
+        pushAttachedBayFin(solid, edge, finAlong, -pad.skirtDepth + 0.18, height - 0.58, 0.58, 0.34);
+        bayFins += 1;
+      }
+    }
+
     if (longFacade && terrain) {
       for (let bay = 0; bay < bays; bay += 1) {
         const along = -span / 2 + bay * bayPitch;
@@ -848,6 +946,7 @@ function addWindowRhythm(
         if (grade < -0.7 && centerY - 0.5 > -pad.skirtDepth + 0.25 && centerY + 0.5 < 1.38) {
           pushSuiteWindow(solid, glazing, edge, along, centerY, 0.98, 0.9);
           basementWindows += 1;
+          lintels += 1;
         }
       }
     }
@@ -857,15 +956,17 @@ function addWindowRhythm(
       for (let bay = 0; bay < bays; bay += 1) {
         const along = -span / 2 + bay * bayPitch;
         if (floor === 0 && entrance?.edge.index === edge.index && Math.abs(along - entrance.along) < 2.55) continue;
+        if (floor === 0 && commonAlong !== undefined && Math.abs(along - commonAlong) < commonWidth / 2 + 1.08) continue;
         const width = longFacade ? 1.66 : 1.28;
         const windowHeight = floor === 0 ? 1.36 : 1.56;
-        pushSuiteWindow(solid, glazing, edge, along, centerY, width, windowHeight);
+        pushSuiteWindow(solid, glazing, edge, along, centerY, width, windowHeight, floor < 2);
         lightSills += 1;
         windows += 1;
+        if (floor < 2) lintels += 1;
       }
     }
   }
-  return { windows, lightSills, basementWindows };
+  return { windows, lightSills, basementWindows, lintels, commonRoomWindows, bayFins };
 }
 
 function entranceFor(edges: readonly FacadeEdge[], spec: HouseSpec): { edge: FacadeEdge; along: number } | undefined {
@@ -886,23 +987,24 @@ function decorateEntrance(
   const { edge, along } = entrance;
   const grade = gradeRelativeToPad(edge, along, pad, terrain);
   const baseY = Math.max(-pad.skirtDepth + 0.35, grade + 0.08);
-  const width = Math.min(4.25, Math.max(3.35, edge.length * 0.2));
-  const height = 2.68;
+  const width = Math.min(4.45, Math.max(3.55, edge.length * 0.2));
+  const height = 2.76;
 
   // Recessed shadowed opening, paired glazed doors, projecting masonry cheeks,
-  // a deep header and the horizontal canopy visible in the official exterior
-  // photograph. The cheeks/header are shallow solid returns rather than thin
-  // applique strips, making the entry legibly carved into the brick wall at
-  // oblique pedestrian angles without changing the measured outer massing.
-  pushPanel(solid, edge, along, baseY + height / 2, width, height, 0.014, ENTRY_SHADOW, 0.66);
+  // a deep header and the horizontal canopy visible in the official UVA Housing
+  // tour frames. The cheeks/header are solid returns rather than thin applique
+  // strips. Their depth is bounded inference, but the enlarged projecting frame
+  // makes the doorway read as a genuine thickened masonry portal at oblique
+  // pedestrian angles without moving the measured outer wall silhouette.
+  pushPanel(solid, edge, along, baseY + height / 2, width, height, 0.014, ENTRY_SHADOW, 0.6);
   pushGlassGrid(solid, glazing, edge, along, baseY + 0.08, width * 0.62, height - 0.24, 2, 1, WINDOW_FRAME, WINDOW_GLASS, 0.038);
   for (const side of [-1, 1]) {
-    pushFacadeBox(solid, edge, along + side * (width / 2 + 0.16), 0.0, 0.34, 0.52, baseY - 0.06, baseY + height + 0.18, CONCRETE);
+    pushFacadeBox(solid, edge, along + side * (width / 2 + 0.27), 0.0, 0.54, 0.9, baseY - 0.06, baseY + height + 0.2, BRICK);
   }
-  pushFacadeBox(solid, edge, along, 0.0, width + 0.68, 0.46, baseY + height - 0.1, baseY + height + 0.28, CONCRETE);
-  pushFacadeBox(solid, edge, along, 0.08, width + 0.92, 1.22, baseY + height + 0.24, baseY + height + 0.52, TRIM_WHITE);
-  pushFacadeBox(solid, edge, along, 0.02, width + 0.62, 0.34, baseY - 0.2, baseY + 0.04, STONE);
-  pushOrientedSteps(solid, edge, along, width + 0.72, 1.42, 3, baseY - 0.03, 0.18, CONCRETE);
+  pushFacadeBox(solid, edge, along, 0.0, width + 0.9, 0.68, baseY + height - 0.1, baseY + height + 0.3, BRICK_DARK);
+  pushFacadeBox(solid, edge, along, 0.08, width + 1.02, 1.54, baseY + height + 0.24, baseY + height + 0.54, TRIM_WHITE);
+  pushFacadeBox(solid, edge, along, 0.02, width + 0.62, 0.38, baseY - 0.2, baseY + 0.04, STONE);
+  pushOrientedSteps(solid, edge, along, width + 0.82, 1.58, 3, baseY - 0.03, 0.18, CONCRETE);
   return true;
 }
 
@@ -925,19 +1027,24 @@ function addCourtyardAccessTerrace(
 ): { terraces: number; brickFins: number; railingPosts: number } {
   if (!entrance) return { terraces: 0, brickFins: 0, railingPosts: 0 };
   const { edge } = entrance;
-  const width = Math.min(9.2, Math.max(6.4, edge.length * 0.3));
+  // The official tour frames show access balconies as long horizontal pale
+  // slabs spanning most of a house bay, not small entry-only porches. Width is
+  // therefore derived from the host measured edge and clamped to bounded
+  // inference: broad enough to establish the horizontal residential layer, but
+  // never a continuous campus-wide balcony invented across house transitions.
+  const width = Math.max(6.4, Math.min(18.4, edge.length * 0.62, edge.length - 1.5));
   const along = clampAlong(edge, entrance.along, width, 0.75);
   const deckY0 = Math.max(3.18, -pad.skirtDepth + 3.0);
-  const deckY1 = deckY0 + 0.28;
+  const deckY1 = deckY0 + 0.38;
   const railBase = deckY1 + 0.18;
   const railTop = railBase + 0.88;
-  const outward = 1.02;
+  const outward = 1.28;
 
-  pushFacadeBox(solid, edge, along, 0.02, width, 1.08, deckY0, deckY1, TRIM_WHITE);
-  pushFacadeBox(solid, edge, along, 0.04, width + 0.56, 1.18, deckY0 + 3.02, deckY0 + 3.31, TRIM_WHITE);
+  pushFacadeBox(solid, edge, along, 0.02, width, 1.34, deckY0, deckY1, TRIM_WHITE);
+  pushFacadeBox(solid, edge, along, 0.04, width + 0.56, 1.42, deckY0 + 3.02, deckY0 + 3.4, TRIM_WHITE);
   pushPanel(solid, edge, along, railBase + 0.08, width, 0.09, outward + 0.09, TRIM_WHITE, 0.96);
   pushPanel(solid, edge, along, railTop, width + 0.08, 0.11, outward + 0.1, TRIM_WHITE, 0.98);
-  const posts = Math.max(4, Math.floor(width / 1.15));
+  const posts = Math.max(4, Math.floor(width / 1.45));
   for (let post = 0; post <= posts; post += 1) {
     const postAlong = along - width / 2 + (width / posts) * post;
     pushPanel(solid, edge, postAlong, (railBase + railTop) / 2, 0.052, railTop - railBase, outward + 0.11, TRIM_WHITE, 0.94);
@@ -949,8 +1056,8 @@ function addCourtyardAccessTerrace(
     // access balconies. Keep those cheeks aligned with the slab edges and deep
     // enough to reach the rail line; shallow decorative strips read as floating
     // fragments at oblique walking-scale views.
-    const finAlong = clampAlong(edge, along + side * (width / 2 - 0.21), 0.42, 0.18);
-    pushFacadeBox(solid, edge, finAlong, 0.01, 0.42, 1.26, 0.28, height - 0.48, BRICK_DARK);
+    const finAlong = clampAlong(edge, along + side * (width / 2 - 0.58), 1.16, 0.18);
+    pushFacadeBox(solid, edge, finAlong, 0.01, 1.16, 1.02, 0.28, height - 0.48, BRICK_DARK);
     brickFins += 1;
   }
   return { terraces: 1, brickFins, railingPosts: posts + 1 };
@@ -1032,6 +1139,7 @@ function addHouseTransitionReveals(
   solid: Sink,
   shell: GoochDillardMassingShell,
   height: number,
+  pad: TerrainPad,
 ): number {
   const edgeByIndex = new Map(facadeEdges(shell.ring).map((edge) => [edge.index, edge]));
   let reveals = 0;
@@ -1040,12 +1148,18 @@ function addHouseTransitionReveals(
     const edge = edgeByIndex.get(assignment.jointRevealEdgeIndex);
     if (!edge) continue;
     const along = -edge.length / 2 + JOINT_REVEAL_WIDTH_METERS / 2 + 0.035;
-    // The wall plane behind this dark narrow line is continuous. Two shallow
-    // masonry cheeks project 0.12m around it, making the centreline genuinely
-    // recessed by that bounded depth in relative relief; this is not a boolean
-    // cut, circulation slot, or detached-building separation.
-    pushPanel(solid, edge, along, height / 2, JOINT_REVEAL_WIDTH_METERS, height - 1.05, 0.012, ENTRY_SHADOW, 0.5);
-    const cheekWidth = 0.055;
+    // The wall plane behind this dark narrow line is continuous. Brick cheeks
+    // project only enough to make the centreline read as a bounded shallow
+    // recessed construction joint. Their wider face also carries the vertical
+    // circulation/entry fin rhythm visible in the official tour exterior; it
+    // is not a boolean cut, circulation slot, or detached-building separation.
+    pushPanel(solid, edge, along, height / 2, JOINT_REVEAL_WIDTH_METERS, height - 1.05, 0.012, ENTRY_SHADOW, 0.46);
+    const plinthBottom = -pad.skirtDepth + 0.12;
+    const plinthTop = 0.66;
+    if (plinthTop - plinthBottom > 0.35) {
+      pushPanel(solid, edge, along, (plinthTop + plinthBottom) / 2, 0.16, plinthTop - plinthBottom, 0.034, BRICK_DARK, 0.56);
+    }
+    const cheekWidth = 0.72;
     for (const side of [-1, 1]) {
       pushFacadeBox(
         solid,
@@ -1079,6 +1193,9 @@ function addFoundationLedge(solid: Sink, edges: readonly FacadeEdge[]): void {
 interface HouseBuildStats {
   windows: number;
   lightSills: number;
+  punchedWindowLintels: number;
+  commonRoomWindows: number;
+  attachedBayFins: number;
   entrances: number;
   foundationSegments: number;
   copingEdges: number;
@@ -1216,7 +1333,11 @@ function addCourtyardGroundscape(world: WorldSnapshot, solid: Sink, terrain: Ter
       GROUND_PATH_LIFT + (index % 4) * 0.0015,
       COURTYARD_PATH,
       101 + index * 17,
-      2.4,
+      // Cost-by-redesign: 3.4m terrain samples still follow the measured path
+      // centreline and gentle courtyard terrain, while reserving triangles for
+      // walking-scale house articulation rather than invisible subdivisions in
+      // coplanar paving ribbons.
+      3.4,
       overlay.edged ? COURTYARD_PATH_EDGE : undefined,
     );
   }
@@ -1328,10 +1449,13 @@ function buildMeasuredShell(
     }).segments;
   }
   addFoundationLedge(localSolid, allEdges);
-  const jointReveals = addHouseTransitionReveals(localSolid, shell, height);
+  const jointReveals = addHouseTransitionReveals(localSolid, shell, height, pad);
 
   let windows = 0;
   let lightSills = 0;
+  let punchedWindowLintels = 0;
+  let commonRoomWindows = 0;
+  let attachedBayFins = 0;
   let basementWindows = 0;
   let entrances = 0;
   let courtyardAccessTerraces = 0;
@@ -1349,6 +1473,9 @@ function buildMeasuredShell(
     const rhythm = addWindowRhythm(localSolid, localGlazing, assignedEdges, height, entrance, pad, terrain);
     windows += rhythm.windows;
     lightSills += rhythm.lightSills;
+    punchedWindowLintels += rhythm.lintels;
+    commonRoomWindows += rhythm.commonRoomWindows;
+    attachedBayFins += rhythm.bayFins;
     basementWindows += rhythm.basementWindows;
     if (decorateEntrance(localSolid, localGlazing, pad, entrance, terrain)) entrances += 1;
     const terrace = addCourtyardAccessTerrace(localSolid, pad, entrance, height);
@@ -1367,6 +1494,9 @@ function buildMeasuredShell(
   return {
     windows,
     lightSills,
+    punchedWindowLintels,
+    commonRoomWindows,
+    attachedBayFins,
     entrances,
     foundationSegments,
     copingEdges: roof.copingEdges,
@@ -1445,6 +1575,9 @@ export function buildGoochDillardDistrictLandmark(
       measuredHeightPolicy: "wall and parapet tops remain at the committed 13.5m height; roof planes and roof volumes sit below that cap",
       repetitivePunchedWindowOpenings: stats.reduce((sum, item) => sum + item.windows, 0),
       lightWindowSills: stats.reduce((sum, item) => sum + item.lightSills, 0),
+      punchedWindowLintels: stats.reduce((sum, item) => sum + item.punchedWindowLintels, 0),
+      groundFloorCommonRoomGlazingStrips: stats.reduce((sum, item) => sum + item.commonRoomWindows, 0),
+      attachedResidentialBayFins: stats.reduce((sum, item) => sum + item.attachedBayFins, 0),
       exposedBasementWindows: stats.reduce((sum, item) => sum + item.basementWindows, 0),
       houseEndPilasters: stats.reduce((sum, item) => sum + item.houseEndPilasters, 0),
       courtyardAccessTerraces: stats.reduce((sum, item) => sum + item.courtyardAccessTerraces, 0),
@@ -1476,7 +1609,7 @@ export function buildGoochDillardDistrictLandmark(
       highestRenderedLocalY: Math.max(...stats.map((item) => item.maxLocalY)),
       lowestRenderedLocalY: Math.min(...stats.map((item) => item.minLocalY)),
       houseSubdivisionEvidence: "derived/bounded inference: the two measured OSM ways aggregate attached houses; the nine-house split uses the published nine-building count, visible footprint joints, the official UVA Housing map read as four Gooch plus five Dillard volumes, and public aerial/exterior imagery",
-      facadeEvidence: "derived/inferred: repetitive paired punched openings, red brick, pale flat coping/sills, projecting entry canopies, courtyard access balconies/rails, and brick fins come from the official UVA Housing exterior photograph; exact individual sash proportions are not measured",
+      facadeEvidence: "derived/inferred: repetitive paired punched openings with reveal/sill/lintel hierarchy, red brick, pale flat coping/sills, deep entry portal frames/canopies, wide courtyard access balcony slabs/rails, full-height brick fins, and ground-floor common-room glazing bands come from the official UVA Housing exterior photograph and Tour & Talk video frames; exact individual sash proportions, balcony widths, fin widths, and portal depths remain bounded inference rather than surveyed dimensions",
       terrainEvidence: "measured: committed USGS 3DEP terrain lattice controls pads, foundations, stairs, and terrain contact; no terrain lattice is regraded by this landmark",
       courtyardEvidence: "published Grounds Plan structure plus measured footprint spacing and measured OSM footway/grass areas: building groups frame the interior courtyard and pedestrian-path network rather than forming one monolithic slab; wider warm wearing courses, bounded planting beds, entry aprons, and worn lawn panels are inferred residential-scale landscape construction rather than surveyed amenities",
     },
