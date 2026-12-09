@@ -646,6 +646,9 @@ const NEW_CABELL_COURT_SURFACE_POLYGON: readonly Vec2[] = Object.freeze([
   [-161.5, 323.5],
 ] as Vec2[]);
 
+export function newCabellCourtSurfacePolygon(): Vec2[] {
+  return NEW_CABELL_COURT_SURFACE_POLYGON.map(([x, z]) => [x, z] as Vec2);
+}
 
 interface CourtyardPathFrame {
   readonly x: number;
@@ -696,6 +699,74 @@ function sampleCourtyardPathFrames(startFraction: number, endFraction: number, c
 
 function sliceCourtyardFrames(frames: readonly CourtyardPathFrame[], startIndex: number, endIndex: number): CourtyardPathFrame[] {
   return frames.slice(startIndex, endIndex + 1);
+}
+
+export interface NewCabellPlantingBedSpec {
+  readonly id: "north" | "south-west" | "south-east";
+  readonly startFraction: number;
+  readonly endFraction: number;
+  readonly lateralCenterMeters: number;
+  readonly widthMeters: number;
+  readonly heightScale: number;
+  readonly maxStationSpacingMeters: number;
+}
+
+// The bed extents are the existing narrow corridor-bed family. Their stations
+// are chainage/vertex adaptive rather than every-other-frame slices: measured
+// walkway vertices are explicit stations, and the remaining spacing is dense
+// enough that parallel bed edges cannot chord into isolated triangular fins.
+export const NEW_CABELL_PLANTING_BED_SPECS: readonly NewCabellPlantingBedSpec[] = Object.freeze([
+  { id: "north", startFraction: 0.04 + 0.82 / 14, endFraction: 0.04 + 0.82 * 10 / 14, lateralCenterMeters: 3.45, widthMeters: 1.16, heightScale: 0.9, maxStationSpacingMeters: 99 },
+  { id: "south-west", startFraction: 0.04 + 0.82 * 2 / 14, endFraction: 0.04 + 0.82 * 8 / 14, lateralCenterMeters: -3.25, widthMeters: 1.22, heightScale: 1.0, maxStationSpacingMeters: 99 },
+  { id: "south-east", startFraction: 0.04 + 0.82 * 9 / 14, endFraction: 0.04 + 0.82, lateralCenterMeters: -3.2, widthMeters: 1.1, heightScale: 0.82, maxStationSpacingMeters: 99 },
+]);
+
+interface CurvedWalkwayChainageSample extends CourtyardPathFrame {
+  readonly chainage: number;
+  readonly vertexIndex: number | null;
+}
+
+function curvedWalkwayChainages(): { cumulative: number[]; total: number } {
+  const points = NEW_CABELL_CURVED_WALKWAY_PROFILE;
+  const cumulative = [0];
+  for (let index = 0; index < points.length - 1; index += 1) {
+    cumulative.push(cumulative[index]! + Math.hypot(points[index + 1]!.x - points[index]!.x, points[index + 1]!.z - points[index]!.z));
+  }
+  return { cumulative, total: cumulative[cumulative.length - 1]! };
+}
+
+function sampleCurvedWalkwayAtChainage(chainage: number): CurvedWalkwayChainageSample {
+  const points = NEW_CABELL_CURVED_WALKWAY_PROFILE;
+  const { cumulative, total } = curvedWalkwayChainages();
+  const clampedChainage = clamp(chainage, 0, total);
+  let segmentIndex = points.length - 2;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    if (clampedChainage <= cumulative[index + 1]! + 1e-7) {
+      segmentIndex = index;
+      break;
+    }
+  }
+  const a = points[segmentIndex]!;
+  const b = points[segmentIndex + 1]!;
+  const length = Math.max(1e-7, cumulative[segmentIndex + 1]! - cumulative[segmentIndex]!);
+  const t = clamp((clampedChainage - cumulative[segmentIndex]!) / length, 0, 1);
+  const dx = (b.x - a.x) / length;
+  const dz = (b.z - a.z) / length;
+  let vertexIndex: number | null = null;
+  for (let index = 1; index < points.length - 1; index += 1) {
+    if (Math.abs(clampedChainage - cumulative[index]!) < 1e-5) vertexIndex = index;
+  }
+  return {
+    x: a.x + (b.x - a.x) * t,
+    z: a.z + (b.z - a.z) * t,
+    y: a.elevation + (b.elevation - a.elevation) * t,
+    dx,
+    dz,
+    nx: dz,
+    nz: -dx,
+    chainage: clampedChainage,
+    vertexIndex,
+  };
 }
 
 function courtyardLocalXZ(cx: number, cz: number, x: number, z: number): Vec2 {
@@ -773,149 +844,148 @@ function pushCurvedStoneEdge(
   return segments;
 }
 
-interface RoundedProfilePoint {
-  readonly position: [number, number, number];
-  readonly lateral: number;
+interface PlantingProfileStation {
+  readonly negativeBase: [number, number, number];
+  readonly negativeShoulder: [number, number, number];
+  readonly crown: [number, number, number];
+  readonly positiveShoulder: [number, number, number];
+  readonly positiveBase: [number, number, number];
 }
 
-function roundedProfileStation(
-  frame: CourtyardPathFrame,
-  cx: number,
-  cz: number,
-  padBase: number,
-  lateralCenter: number,
-  width: number,
-  baseLift: number,
-  crownHeight: number,
-  shape: readonly number[],
-): RoundedProfilePoint[] {
-  const groundY = frame.y - padBase + baseLift;
-  return shape.map((amount, index) => {
-    const normalized = shape.length === 1 ? 0 : index / (shape.length - 1) * 2 - 1;
-    const lateral = lateralCenter + normalized * width / 2;
-    return {
-      lateral,
-      position: [
-        frame.x + frame.nx * lateral - cx,
-        groundY + amount * crownHeight,
-        frame.z + frame.nz * lateral - cz,
-      ],
-    };
-  });
-}
-
-function capRoundedProfileEnd(
-  solid: ReturnType<typeof createSink>,
-  frame: CourtyardPathFrame,
-  station: readonly RoundedProfilePoint[],
-  sign: number,
-  hex: number,
-  tint: number,
-): void {
-  if (station.length < 3) return;
-  const normal: [number, number, number] = [frame.dx * sign, 0, frame.dz * sign];
-  const first = station[0]!;
-  for (let index = 1; index < station.length - 1; index += 1) {
-    const a = station[index]!;
-    const b = station[index + 1]!;
-    pushOrientedTri(solid, first.position, a.position, b.position, normal, hex, tint * 0.86);
+function upwardSurfaceNormal(
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+  c: readonly [number, number, number],
+): [number, number, number] {
+  const abx = b[0] - a[0];
+  const aby = b[1] - a[1];
+  const abz = b[2] - a[2];
+  const acx = c[0] - a[0];
+  const acy = c[1] - a[1];
+  const acz = c[2] - a[2];
+  let nx = aby * acz - abz * acy;
+  let ny = abz * acx - abx * acz;
+  let nz = abx * acy - aby * acx;
+  if (ny < 0) {
+    nx = -nx;
+    ny = -ny;
+    nz = -nz;
   }
+  const length = Math.hypot(nx, ny, nz);
+  if (length < 1e-8) return [0, 1, 0];
+  return [nx / length, ny / length, nz / length];
 }
 
-function pushRoundedPlantingRibbon(
-  solid: ReturnType<typeof createSink>,
-  frames: readonly CourtyardPathFrame[],
-  cx: number,
-  cz: number,
-  padBase: number,
-  lateralCenter: number,
-  width: number,
-  heightScale: number,
-): number {
-  // Four stations are enough for a continuous rounded shrub mass at walking
-  // distance. NC8's seven-point profile spent triangles on nearly identical
-  // intermediate slope bands; that cost is reallocated here to the dense
-  // conformal mineral walking surface while preserving the crown silhouette.
-  const shape = [0, 0.5, 1, 0];
-  const endShape = [0, 0.38, 0.62, 0];
-  const seed = Math.abs(lateralCenter) * 0.73 + 0.37;
-  const stations = frames.map((frame, index) => {
-    const crownHeight = (0.425 + Math.sin(seed + index * 0.82) * 0.032) * heightScale;
-    const isEnd = index === 0 || index === frames.length - 1;
-    const widthScale = 1 + Math.sin(seed * 1.7 + index * 0.97) * 0.03;
-    const centerOffset = lateralCenter + Math.sin(seed * 2.1 + index * 0.67) * 0.02;
-    return roundedProfileStation(frame, cx, cz, padBase, centerOffset, width * widthScale, 0.012, crownHeight, isEnd ? endShape : shape);
-  });
-
-  const hex = COURTYARD_PLANT_LOW;
-  for (let index = 0; index < stations.length - 1; index += 1) {
-    const aFrame = frames[index]!;
-    const bFrame = frames[index + 1]!;
-    const nx = (aFrame.nx + bFrame.nx) / 2;
-    const nz = (aFrame.nz + bFrame.nz) / 2;
-    const a = stations[index]!;
-    const b = stations[index + 1]!;
-    for (let band = 0; band < shape.length - 1; band += 1) {
-      const a0 = a[band]!;
-      const a1 = a[band + 1]!;
-      const b0 = b[band]!;
-      const b1 = b[band + 1]!;
-      const lateralDelta = Math.max(0.05, a1.lateral - a0.lateral);
-      const slope = (a1.position[1] - a0.position[1]) / lateralDelta;
-      const normalLength = Math.hypot(1, slope);
-      const tint = 0.94 + ((index + band) % 4) * 0.018;
-      const bandHex = band === 0 || band === shape.length - 2
-        ? hex
-        : band === 1 || band === shape.length - 3
-          ? COURTYARD_PLANT_MID
-          : COURTYARD_PLANT_HIGH;
-      pushOrientedQuad(
-        solid,
-        a0.position,
-        b0.position,
-        b1.position,
-        a1.position,
-        [-nx * slope / normalLength, 1 / normalLength, -nz * slope / normalLength],
-        bandHex,
-        tint,
-      );
-    }
-  }
-
-  // Close only the two tiny ends. The long sides are continuous rounded
-  // profile bands, so there are no isolated triangular fins or tent crowns.
-  capRoundedProfileEnd(solid, frames[0]!, stations[0]!, -1, COURTYARD_PLANT_HIGH, 1.04);
-  capRoundedProfileEnd(solid, frames[frames.length - 1]!, stations[stations.length - 1]!, 1, COURTYARD_PLANT_HIGH, 1.04);
-  return frames.length - 1;
+function plantingEndpointNormal(centerline: readonly Vec2[], atStart: boolean): [number, number, number] {
+  const a = atStart ? centerline[0]! : centerline[centerline.length - 2]!;
+  const b = atStart ? centerline[1]! : centerline[centerline.length - 1]!;
+  const length = Math.max(1e-7, Math.hypot(b[0] - a[0], b[1] - a[1]));
+  const sign = atStart ? -1 : 1;
+  return [(b[0] - a[0]) / length * sign, 0, (b[1] - a[1]) / length * sign];
 }
 
 function pushLayeredPlantingBed(
   solid: ReturnType<typeof createSink>,
-  frames: readonly CourtyardPathFrame[],
+  bed: NewCabellPlantingBedConstruction,
   cx: number,
   cz: number,
   padBase: number,
-  lateralCenter: number,
-  plantingWidth: number,
-  heightScale: number,
+  terrain: TerrainSampler | undefined,
 ): number {
-  let segments = 0;
-  // The measured circulation evidence supports low continuous planting masses,
-  // not broad decorative mulch sheets. The crown therefore starts almost at
-  // grade and no separate bedding film is emitted; this both avoids invented
-  // clutter and funds the dense conformal mineral walking surface.
-  const ribbonFrames = frames.filter((_, index) => index % 2 === 0 || index === frames.length - 1);
-  segments += pushRoundedPlantingRibbon(
-    solid,
-    ribbonFrames,
-    cx,
-    cz,
-    padBase,
-    lateralCenter,
-    plantingWidth,
-    heightScale,
-  );
-  return segments;
+  // The exact mitered edge chains are shared with the court-mineral ownership
+  // footprint. The solid mass therefore meets the clipped mineral arris in
+  // plan instead of approximating that boundary with smoothed frame normals.
+  const sideEmbedMeters = 0.1;
+  const seed = Math.abs(bed.spec.lateralCenterMeters) * 0.73 + 0.37;
+  const stations: PlantingProfileStation[] = bed.centerline.map((point, index) => {
+    const positive = bed.positiveEdge[index]!;
+    const negative = bed.negativeEdge[index]!;
+    const fallbackY = bed.frames[index]!.y;
+    const positiveTerrain = terrain ? terrain.sampleHeight(positive[0], positive[1]) : fallbackY;
+    const negativeTerrain = terrain ? terrain.sampleHeight(negative[0], negative[1]) : fallbackY;
+    const centerTerrain = terrain ? terrain.sampleHeight(point[0], point[1]) : fallbackY;
+    const crownHeight = (0.425 + Math.sin(seed + index * 0.82) * 0.032) * bed.spec.heightScale;
+    // A high shoulder gives the narrow bed a broad planted top instead of a
+    // triangular fin: the crown remains a low continuous ridge, but most of
+    // the measured bed width is visibly occupied by foliage. The separate
+    // base row drops vertically below grade, so the contact condition is an
+    // embedded planted side wall rather than a surface feathered underneath
+    // adjoining terrain.
+    const edgeShoulderHeight = Math.max(0.24, crownHeight * 0.68);
+    return {
+      negativeBase: [negative[0] - cx, negativeTerrain - padBase - sideEmbedMeters, negative[1] - cz],
+      negativeShoulder: [negative[0] - cx, negativeTerrain - padBase + edgeShoulderHeight, negative[1] - cz],
+      crown: [point[0] - cx, centerTerrain - padBase + crownHeight, point[1] - cz],
+      positiveShoulder: [positive[0] - cx, positiveTerrain - padBase + edgeShoulderHeight, positive[1] - cz],
+      positiveBase: [positive[0] - cx, positiveTerrain - padBase - sideEmbedMeters, positive[1] - cz],
+    };
+  });
+
+  const outwardNormal = (crown: readonly [number, number, number], edge: readonly [number, number, number]): [number, number, number] => {
+    const dx = edge[0] - crown[0];
+    const dz = edge[2] - crown[2];
+    const length = Math.max(1e-7, Math.hypot(dx, dz));
+    return [dx / length, 0, dz / length];
+  };
+
+  for (let index = 0; index < stations.length - 1; index += 1) {
+    const a = stations[index]!;
+    const b = stations[index + 1]!;
+    const tint = 0.97;
+    pushOrientedQuad(
+      solid,
+      a.negativeBase,
+      b.negativeBase,
+      b.negativeShoulder,
+      a.negativeShoulder,
+      outwardNormal(a.crown, a.negativeShoulder),
+      COURTYARD_PLANT_MID,
+      tint * 0.9,
+    );
+    pushOrientedQuad(
+      solid,
+      a.negativeShoulder,
+      b.negativeShoulder,
+      b.crown,
+      a.crown,
+      upwardSurfaceNormal(a.negativeShoulder, b.negativeShoulder, b.crown),
+      COURTYARD_PLANT_HIGH,
+      tint,
+    );
+    pushOrientedQuad(
+      solid,
+      a.crown,
+      b.crown,
+      b.positiveShoulder,
+      a.positiveShoulder,
+      upwardSurfaceNormal(a.crown, b.crown, b.positiveShoulder),
+      COURTYARD_PLANT_HIGH,
+      tint,
+    );
+    pushOrientedQuad(
+      solid,
+      a.positiveBase,
+      b.positiveBase,
+      b.positiveShoulder,
+      a.positiveShoulder,
+      outwardNormal(a.crown, a.positiveShoulder),
+      COURTYARD_PLANT_MID,
+      tint * 0.9,
+    );
+  }
+
+  // Full-width pentagonal end walls are deliberate blunt bed terminations.
+  // Their lower corners use the same embedded arris elevations as the long
+  // edges; the bed never tapers to a zero-width planform fin.
+  const pushEndCap = (station: PlantingProfileStation, atStart: boolean): void => {
+    const normal = plantingEndpointNormal(bed.centerline, atStart);
+    pushOrientedTri(solid, station.crown, station.negativeShoulder, station.negativeBase, normal, COURTYARD_PLANT_MID, 0.98);
+    pushOrientedTri(solid, station.crown, station.negativeBase, station.positiveBase, normal, COURTYARD_PLANT_MID, 0.98);
+    pushOrientedTri(solid, station.crown, station.positiveBase, station.positiveShoulder, normal, COURTYARD_PLANT_MID, 0.98);
+  };
+  pushEndCap(stations[0]!, true);
+  pushEndCap(stations[stations.length - 1]!, false);
+  return stations.length - 1;
 }
 
 // Measured inner-U footprint edges. Courtyard facade treatment is bounded by
@@ -1439,9 +1509,8 @@ function joinedRibbonOffset(
   return [point[0] + ox, point[1] + oz];
 }
 
-export function measuredRibbonFootprint(points: readonly Vec2[], width: number): Vec2[] {
+function measuredRibbonSides(points: readonly Vec2[], width: number): { positive: Vec2[]; negative: Vec2[] } {
   const frames = ribbonSegmentFrames(points);
-  if (points.length < 2 || frames.length === 0 || width <= 0) return [];
   const halfWidth = width / 2;
   const positive: Vec2[] = [];
   const negative: Vec2[] = [];
@@ -1460,7 +1529,180 @@ export function measuredRibbonFootprint(points: readonly Vec2[], width: number):
       negative.push(joinedRibbonOffset(point, frames[index - 1]!, frames[index]!, -1, halfWidth));
     }
   }
+  return { positive, negative };
+}
+
+export function measuredRibbonFootprint(points: readonly Vec2[], width: number): Vec2[] {
+  if (points.length < 2 || width <= 0) return [];
+  const { positive, negative } = measuredRibbonSides(points, width);
   return [...positive, ...negative.reverse()];
+}
+
+export interface NewCabellPlantingBedConstruction {
+  readonly spec: NewCabellPlantingBedSpec;
+  readonly centerline: Vec2[];
+  readonly frames: CourtyardPathFrame[];
+  readonly positiveEdge: Vec2[];
+  readonly negativeEdge: Vec2[];
+  readonly footprint: Vec2[];
+  readonly ownershipPieces: Vec2[][];
+  readonly bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+}
+
+function dedupeChainages(chainages: readonly number[]): number[] {
+  const sorted = [...chainages].sort((a, b) => a - b);
+  const result: number[] = [];
+  for (const chainage of sorted) {
+    if (result.length === 0 || chainage - result[result.length - 1]! > 0.045) result.push(chainage);
+  }
+  return result;
+}
+
+export function newCabellPlantingBedConstruction(spec: NewCabellPlantingBedSpec, terrain?: TerrainSampler): NewCabellPlantingBedConstruction {
+  const walkwayPoints = NEW_CABELL_CURVED_WALKWAY_PROFILE.map((point) => [point.x, point.z] as Vec2);
+  const segmentFrames = ribbonSegmentFrames(walkwayPoints);
+  const { cumulative, total } = curvedWalkwayChainages();
+  const startChainage = spec.startFraction * total;
+  const endChainage = spec.endFraction * total;
+  const breakpoints = [startChainage, endChainage];
+  for (let index = 1; index < cumulative.length - 1; index += 1) {
+    const chainage = cumulative[index]!;
+    if (chainage > startChainage + 1e-6 && chainage < endChainage - 1e-6) breakpoints.push(chainage);
+  }
+  breakpoints.sort((a, b) => a - b);
+  const chainages: number[] = [];
+  for (let index = 0; index < breakpoints.length - 1; index += 1) {
+    const intervalStart = breakpoints[index]!;
+    const intervalEnd = breakpoints[index + 1]!;
+    const divisions = Math.max(1, Math.ceil((intervalEnd - intervalStart) / spec.maxStationSpacingMeters));
+    for (let division = 0; division < divisions; division += 1) {
+      chainages.push(intervalStart + (intervalEnd - intervalStart) * (division / divisions));
+    }
+  }
+  chainages.push(endChainage);
+
+  const side = spec.lateralCenterMeters >= 0 ? 1 as const : -1 as const;
+  const lateralMagnitude = Math.abs(spec.lateralCenterMeters);
+  const centerlinePointAt = (chainage: number, lateralMeters: number): Vec2 => {
+    const sample = sampleCurvedWalkwayAtChainage(chainage);
+    const pointSide = lateralMeters >= 0 ? 1 as const : -1 as const;
+    if (sample.vertexIndex !== null) {
+      const vertex = walkwayPoints[sample.vertexIndex]!;
+      const before = segmentFrames[sample.vertexIndex - 1]!;
+      const after = segmentFrames[sample.vertexIndex]!;
+      return joinedRibbonOffset(vertex, before, after, pointSide, Math.abs(lateralMeters));
+    }
+    return [
+      sample.x + sample.nx * lateralMeters,
+      sample.z + sample.nz * lateralMeters,
+    ];
+  };
+
+  // Measured vertices are mandatory arris breakpoints, but they are not a
+  // permission to chord across the north-connector grade transition. Where the
+  // authoritative terrain is nonlinear along a long straight chainage span,
+  // recursively split that span only until the linearly interpolated bed
+  // surface tracks the grade closely. Flat court spans remain deliberately
+  // sparse, so the cost is paid exactly where conformance requires it.
+  const baseChainages = dedupeChainages(chainages);
+  let adaptedChainages = baseChainages;
+  if (terrain) {
+    const lateralProbes = [
+      spec.lateralCenterMeters - spec.widthMeters / 2,
+      spec.lateralCenterMeters,
+      spec.lateralCenterMeters + spec.widthMeters / 2,
+    ];
+    const heightAt = (chainage: number, lateral: number): number => {
+      const point = centerlinePointAt(chainage, lateral);
+      return terrain.sampleHeight(point[0], point[1]);
+    };
+    const refineSpan = (start: number, end: number, depth: number, output: number[]): void => {
+      const middle = (start + end) / 2;
+      let maximumError = 0;
+      for (const lateral of lateralProbes) {
+        const startY = heightAt(start, lateral);
+        const endY = heightAt(end, lateral);
+        const middleY = heightAt(middle, lateral);
+        maximumError = Math.max(maximumError, Math.abs(middleY - (startY + endY) / 2));
+      }
+      if (maximumError > 0.1 && end - start > 0.28 && depth < 7) {
+        refineSpan(start, middle, depth + 1, output);
+        refineSpan(middle, end, depth + 1, output);
+      } else {
+        output.push(end);
+      }
+    };
+    adaptedChainages = [baseChainages[0]!];
+    for (let index = 0; index < baseChainages.length - 1; index += 1) {
+      refineSpan(baseChainages[index]!, baseChainages[index + 1]!, 0, adaptedChainages);
+    }
+  }
+
+  const centerline: Vec2[] = [];
+  const elevations: number[] = [];
+  for (const chainage of dedupeChainages(adaptedChainages)) {
+    centerline.push(centerlinePointAt(chainage, spec.lateralCenterMeters));
+    elevations.push(sampleCurvedWalkwayAtChainage(chainage).y);
+  }
+
+  const frames = centerline.map((point, index) => {
+    const before = centerline[Math.max(0, index - 1)]!;
+    const after = centerline[Math.min(centerline.length - 1, index + 1)]!;
+    const length = Math.max(1e-7, Math.hypot(after[0] - before[0], after[1] - before[1]));
+    const dx = (after[0] - before[0]) / length;
+    const dz = (after[1] - before[1]) / length;
+    return {
+      x: point[0],
+      z: point[1],
+      y: elevations[index]!,
+      dx,
+      dz,
+      nx: dz,
+      nz: -dx,
+    };
+  });
+  const sides = measuredRibbonSides(centerline, spec.widthMeters);
+  const footprint = [...sides.positive, ...[...sides.negative].reverse()];
+  const ownershipCenterline = centerline.filter((point, index) => {
+    if (index === 0 || index === centerline.length - 1) return true;
+    const before = centerline[index - 1]!;
+    const after = centerline[index + 1]!;
+    const abx = point[0] - before[0];
+    const abz = point[1] - before[1];
+    const acx = after[0] - before[0];
+    const acz = after[1] - before[1];
+    const scale = Math.max(1e-9, Math.hypot(abx, abz) * Math.hypot(acx, acz));
+    return Math.abs(abx * acz - abz * acx) / scale > 1e-7;
+  });
+  const ownershipSides = measuredRibbonSides(ownershipCenterline, spec.widthMeters);
+  const ownershipPieces: Vec2[][] = [];
+  for (let index = 0; index < ownershipCenterline.length - 1; index += 1) {
+    ownershipPieces.push([
+      ownershipSides.positive[index]!,
+      ownershipSides.positive[index + 1]!,
+      ownershipSides.negative[index + 1]!,
+      ownershipSides.negative[index]!,
+    ]);
+  }
+  return {
+    spec,
+    centerline,
+    frames,
+    positiveEdge: sides.positive,
+    negativeEdge: sides.negative,
+    footprint,
+    ownershipPieces,
+    bounds: {
+      minX: Math.min(...footprint.map((point) => point[0])),
+      maxX: Math.max(...footprint.map((point) => point[0])),
+      minZ: Math.min(...footprint.map((point) => point[1])),
+      maxZ: Math.max(...footprint.map((point) => point[1])),
+    },
+  };
+}
+
+export function newCabellPlantingBedConstructions(terrain?: TerrainSampler): NewCabellPlantingBedConstruction[] {
+  return NEW_CABELL_PLANTING_BED_SPECS.map((spec) => newCabellPlantingBedConstruction(spec, terrain));
 }
 
 interface ScanBoundary {
@@ -1602,58 +1844,107 @@ function subtractConvexPolygon(subject: readonly Vec2[], subtractor: readonly Ve
   return completed;
 }
 
+function removeCollinearRingVertices(points: readonly Vec2[]): Vec2[] {
+  const deduplicated: Vec2[] = [];
+  for (const point of points) {
+    const last = deduplicated[deduplicated.length - 1];
+    if (!last || Math.hypot(point[0] - last[0], point[1] - last[1]) > 1e-8) deduplicated.push(point);
+  }
+  while (deduplicated.length > 1 && Math.hypot(deduplicated[0]![0] - deduplicated[deduplicated.length - 1]![0], deduplicated[0]![1] - deduplicated[deduplicated.length - 1]![1]) <= 1e-8) deduplicated.pop();
+  for (let pass = 0; pass < 4; pass += 1) {
+    let removed = false;
+    for (let index = 0; index < deduplicated.length && deduplicated.length > 3; index += 1) {
+      const before = deduplicated[(index - 1 + deduplicated.length) % deduplicated.length]!;
+      const point = deduplicated[index]!;
+      const after = deduplicated[(index + 1) % deduplicated.length]!;
+      const abx = point[0] - before[0];
+      const abz = point[1] - before[1];
+      const acx = after[0] - before[0];
+      const acz = after[1] - before[1];
+      const scale = Math.max(1e-9, Math.hypot(abx, abz) * Math.hypot(acx, acz));
+      if (Math.abs(abx * acz - abz * acx) / scale < 2e-8) {
+        deduplicated.splice(index, 1);
+        removed = true;
+      }
+    }
+    if (!removed) break;
+  }
+  return deduplicated;
+}
+
 function subtractPolygonSet(subject: readonly Vec2[], subtractors: readonly Vec2[][]): Vec2[][] {
   let pieces: Vec2[][] = [[...subject]];
   for (const subtractorRing of subtractors) {
     if (subtractorRing.length < 3) continue;
     const ring = ensureCCW(subtractorRing);
-    const flat: number[] = [];
-    for (const [x, z] of ring) flat.push(x, z);
-    const indices = earcut(flat, undefined, 2);
-    for (let index = 0; index + 2 < indices.length; index += 3) {
-      let triangle = [indices[index]!, indices[index + 1]!, indices[index + 2]!].map((vertexIndex) => [
-        flat[vertexIndex * 2]!,
-        flat[vertexIndex * 2 + 1]!,
-      ] as Vec2);
+    let convex = true;
+    for (let index = 0; index < ring.length; index += 1) {
+      const before = ring[(index - 1 + ring.length) % ring.length]!;
+      const point = ring[index]!;
+      const after = ring[(index + 1) % ring.length]!;
+      const abx = point[0] - before[0];
+      const abz = point[1] - before[1];
+      const acx = after[0] - point[0];
+      const acz = after[1] - point[1];
+      if (abx * acz - abz * acx < -1e-9) {
+        convex = false;
+        break;
+      }
+    }
+    const decomposition: Vec2[][] = [];
+    if (convex) {
+      decomposition.push(ring);
+    } else {
+      const flat: number[] = [];
+      for (const [x, z] of ring) flat.push(x, z);
+      const indices = earcut(flat, undefined, 2);
+      for (let index = 0; index + 2 < indices.length; index += 3) {
+        decomposition.push([indices[index]!, indices[index + 1]!, indices[index + 2]!].map((vertexIndex) => [
+          flat[vertexIndex * 2]!,
+          flat[vertexIndex * 2 + 1]!,
+        ] as Vec2));
+      }
+    }
+    for (const part of decomposition) {
+      let hole = part;
       let signed = 0;
-      for (let vertex = 0; vertex < 3; vertex += 1) {
-        const a = triangle[vertex]!;
-        const b = triangle[(vertex + 1) % 3]!;
+      for (let vertex = 0; vertex < hole.length; vertex += 1) {
+        const a = hole[vertex]!;
+        const b = hole[(vertex + 1) % hole.length]!;
         signed += a[0] * b[1] - b[0] * a[1];
       }
-      if (signed < 0) triangle = [triangle[0]!, triangle[2]!, triangle[1]!];
+      if (signed < 0) hole = [...hole].reverse();
       const next: Vec2[][] = [];
-      const triangleMinX = Math.min(...triangle.map((point) => point[0]));
-      const triangleMaxX = Math.max(...triangle.map((point) => point[0]));
-      const triangleMinZ = Math.min(...triangle.map((point) => point[1]));
-      const triangleMaxZ = Math.max(...triangle.map((point) => point[1]));
+      const holeMinX = Math.min(...hole.map((point) => point[0]));
+      const holeMaxX = Math.max(...hole.map((point) => point[0]));
+      const holeMinZ = Math.min(...hole.map((point) => point[1]));
+      const holeMaxZ = Math.max(...hole.map((point) => point[1]));
       for (const piece of pieces) {
         const pieceMinX = Math.min(...piece.map((point) => point[0]));
         const pieceMaxX = Math.max(...piece.map((point) => point[0]));
         const pieceMinZ = Math.min(...piece.map((point) => point[1]));
         const pieceMaxZ = Math.max(...piece.map((point) => point[1]));
-        const disjoint = pieceMaxX < triangleMinX - 1e-8 || pieceMinX > triangleMaxX + 1e-8 || pieceMaxZ < triangleMinZ - 1e-8 || pieceMinZ > triangleMaxZ + 1e-8;
+        const disjoint = pieceMaxX < holeMinX - 1e-8 || pieceMinX > holeMaxX + 1e-8 || pieceMaxZ < holeMinZ - 1e-8 || pieceMinZ > holeMaxZ + 1e-8;
         if (disjoint) {
           next.push(piece);
           continue;
         }
-        // Bounding boxes of the long earcut ribbon triangles overlap many
-        // lattice cells whose actual geometries never meet. Compute the real
-        // half-plane intersection before partitioning so distant non-contact
-        // triangles do not multiply construction fragments.
+        // Bounding boxes overlap many lattice cells whose actual geometries
+        // never meet. Compute the real half-plane intersection before
+        // partitioning so distant non-contact holes do not multiply fragments.
         let overlap: Vec2[] = [...piece];
-        for (let edgeIndex = 0; edgeIndex < 3; edgeIndex += 1) {
-          overlap = clipConvexHalfPlane(overlap, triangle[edgeIndex]!, triangle[(edgeIndex + 1) % 3]!, true);
+        for (let edgeIndex = 0; edgeIndex < hole.length; edgeIndex += 1) {
+          overlap = clipConvexHalfPlane(overlap, hole[edgeIndex]!, hole[(edgeIndex + 1) % hole.length]!, true);
           if (overlap.length < 3) break;
         }
-        if (overlap.length >= 3 && planarArea(overlap) > 1e-7) next.push(...subtractConvexPolygon(piece, triangle));
+        if (overlap.length >= 3 && planarArea(overlap) > 1e-7) next.push(...subtractConvexPolygon(piece, hole));
         else next.push(piece);
       }
       pieces = next;
       if (pieces.length === 0) return [];
     }
   }
-  return pieces.filter((piece) => piece.length >= 3 && planarArea(piece) > 1e-6);
+  return pieces.map((piece) => removeCollinearRingVertices(piece)).filter((piece) => piece.length >= 3 && planarArea(piece) > 1e-6);
 }
 
 export function polygonDifferenceByVerticalDecomposition(outer: readonly Vec2[], subtractors: readonly Vec2[][]): Vec2[][] {
@@ -1869,7 +2160,8 @@ function pushPavedCourtSurface(
   cx: number,
   cz: number,
   padBase: number,
-  terrain?: TerrainSampler,
+  terrain: TerrainSampler | undefined,
+  plantingSubtractors: readonly Vec2[][],
 ): {
   jointRuns: number;
   exposedEdgeSegments: number;
@@ -1908,7 +2200,10 @@ function pushPavedCourtSurface(
   const uBounds = [minU, ...uJointStations, maxU];
   const vBounds = [minV, ...vJointStations, maxV];
   const measuredFootprints = newCabellMeasuredCourtFootprints();
-  const walkwaySubtractors = [measuredFootprints.curvedWalkway, measuredFootprints.northConnector];
+  // Planting beds are explicit mineral subtractors, not pasted-over appliqué.
+  // The same production footprints are used by the court clip and by the solid
+  // terrain-conforming planting masses, so ownership of the arris is exact.
+  const walkwaySubtractors = [measuredFootprints.curvedWalkway, measuredFootprints.northConnector, ...plantingSubtractors];
   let conformalTriangles = 0;
 
   const emitClippedUvPolygon = (
@@ -2212,8 +2507,15 @@ function buildCourtyardLandscape(
   plantingBeds: number;
   plantingBedWidthMeters: number;
 } {
-  const pavedCourt = pushPavedCourtSurface(solid, cx, cz, padBase, terrain);
-  const frames = sampleCourtyardPathFrames(0.04, 0.86, 15);
+  const plantingBedConstructions = newCabellPlantingBedConstructions(terrain);
+  const pavedCourt = pushPavedCourtSurface(
+    solid,
+    cx,
+    cz,
+    padBase,
+    terrain,
+    plantingBedConstructions.flatMap((bed) => bed.ownershipPieces),
+  );
   // Precast mineral edging is supplied in metre-scale units, not as a continuous
   // ribbon; three long units preserve the bounded edge while recovering cost
   // for the dense grade-conforming court surface.
@@ -2223,13 +2525,17 @@ function buildCourtyardLandscape(
   // face. Repeating that construction here created a second seam ribbon and
   // cost over a hundred triangles without adding walked support.
   const walkwayEdgeCheekSegments = 0;
-  const northBed = sliceCourtyardFrames(frames, 1, 10);
-  const southBedWest = sliceCourtyardFrames(frames, 2, 8);
-  const southBedEast = sliceCourtyardFrames(frames, 9, 14);
   let plantingBedSegments = 0;
-  plantingBedSegments += pushLayeredPlantingBed(solid, northBed, cx, cz, padBase, 3.45, 1.16, 0.9);
-  plantingBedSegments += pushLayeredPlantingBed(solid, southBedWest, cx, cz, padBase, -3.25, 1.22, 1.0);
-  plantingBedSegments += pushLayeredPlantingBed(solid, southBedEast, cx, cz, padBase, -3.2, 1.1, 0.82);
+  for (const bed of plantingBedConstructions) {
+    plantingBedSegments += pushLayeredPlantingBed(
+      solid,
+      bed,
+      cx,
+      cz,
+      padBase,
+      terrain,
+    );
+  }
   return {
     courtLandscape: true,
     courtPavingJointRuns: pavedCourt.jointRuns,

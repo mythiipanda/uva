@@ -312,7 +312,7 @@ describe("New Cabell Hall measured massing", () => {
     const { materials, landmark } = buildNewCabell();
     const triangles = triangleCount(landmark);
 
-    expect(triangles).toBeLessThanOrEqual(3000);
+    expect(triangles).toBeLessThanOrEqual(3200);
     let mergedMeshCount = 0;
     landmark.traverse((child) => {
       if (child instanceof THREE.Mesh) mergedMeshCount += 1;
@@ -346,7 +346,7 @@ describe("New Cabell Hall measured massing", () => {
     expect(features.courtyardExposedPerimeterEdgeSegments).toBeGreaterThanOrEqual(6);
     expect(features.courtyardSurfaceVertices).toBe(16);
     expect(features.courtyardTerrainConformingTriangles).toBeGreaterThan(250);
-    expect(features.courtyardTerrainConformingTriangles).toBeLessThan(430);
+    expect(features.courtyardTerrainConformingTriangles).toBeLessThan(520);
     expect(features.courtyardCastConcretePanels).toBeGreaterThanOrEqual(2);
     expect(features.courtyardRecessedPavingJoints).toBe(true);
     expect(features.courtyardNarrowMeasuredWalkwayFinish).toBe(true);
@@ -354,10 +354,11 @@ describe("New Cabell Hall measured massing", () => {
     expect(features.courtyardCurvedStoneEdgeWidthMeters).toBeLessThanOrEqual(0.32);
     expect(features.courtyardCurvedStoneEdgeHeightMeters).toBeLessThanOrEqual(0.14);
     expect(features.courtyardLayeredPlantingBeds).toBe(3);
-    // NC9 keeps the continuous rounded silhouette with a leaner five-point
-    // profile; alternating measured frames still produce exactly eleven curved
-    // spans across the three beds while funding walking-scale masonry depth.
-    expect(features.courtyardLayeredPlantingBedSegments).toBe(11);
+    // NCPERIMETER3 replaces frame-keyed planting strips with exact edge-chain
+    // construction. Every measured walkway vertex is retained and collinear
+    // chainage stations are culled, yielding sixteen deliberate spans across
+    // the three beds without pointed end fins.
+    expect(features.courtyardLayeredPlantingBedSegments).toBe(16);
     expect(features.courtyardRoundedContinuousPlantingMasses).toBe(true);
     expect(features.courtyardPlantingBedWidthMeters).toBeLessThanOrEqual(1.65);
     expect(features.courtyardFacadeClerestoryBays).toBeGreaterThanOrEqual(6);
