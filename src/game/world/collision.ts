@@ -234,17 +234,15 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
     } else if (building.landmarkId === "john-paul-jones-arena") {
       points = regularRing(sourceCx, sourceCz, 60, 28);
     } else if (building.landmarkId === "old-cabell-hall" && axis) {
-      let minX = Infinity;
-      let maxX = -Infinity;
-      let minZ = Infinity;
-      let maxZ = -Infinity;
-      for (const p of outer) {
-        minX = Math.min(minX, p[0]);
-        maxX = Math.max(maxX, p[0]);
-        minZ = Math.min(minZ, p[1]);
-        maxZ = Math.max(maxZ, p[1]);
-      }
-      points = boxRing(sourceCx, sourceCz, maxX - minX, maxZ - minZ, axisYaw(axis) + Math.PI);
+      // The measured Old Cabell footprint is irregular and does not occupy its
+      // broad rotated bounding rectangle. In particular the rectangle used to
+      // collide several metres south/east of the real southern footprint edge
+      // (maximum z about 328.2), ejecting the fixed east-stair proof coordinate
+      // at z 336.5 even though that coordinate is outside the building. Keep
+      // the measured concavity truthfully instead of inflating the landmark to
+      // an axis-aligned Lawn box; a small simplification tolerance only removes
+      // survey noise, as with the other non-pavilion polygonal landmarks.
+      points = ensureCCW(simplifyRing(outer, 0.12));
     } else {
       const epsilon = building.landmarkId?.startsWith("pavilion-")
         ? 0
@@ -509,18 +507,26 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
   }
 
   for (const stairRun of collectMeasuredStairRuns(world, terrain).runs) {
-    for (const tread of stairRun.treads) {
-      const points = ensureCCW(tread.points);
+    // Collision consumes the same canonical horizontal support cells that the
+    // visible measured-stair emitter consumes. Risers are vertical construction
+    // and deliberately do not become separate walking surfaces.
+    for (const cell of stairRun.supportCells) {
+      const canonicalPoints = ensureCCW(cell.points);
+      // Keep the exact canonical plan shape. Even a tiny radial skin is not
+      // harmless at endpoints/shared riser planes: it creates positive overlap
+      // outside the owning cell and can make the lower tread claim the exact
+      // exterior endpoint contact boundary.
+      const points = canonicalPoints;
       const [cx, cz] = polygonCentroid(points);
       let radius = 0;
       for (const point of points) radius = Math.max(radius, Math.hypot(point[0] - cx, point[1] - cz));
       insertSurface({
-        id: `${stairRun.lineId}:tread-${tread.index + 1}`,
+        id: `${stairRun.lineId}:${cell.kind}-${cell.index + 1}`,
         points,
         cx,
         cz,
         radius,
-        heightAt: () => tread.topY,
+        heightAt: () => cell.topY,
       });
     }
     for (const piece of stairRun.rampPieces) {

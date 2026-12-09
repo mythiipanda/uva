@@ -269,9 +269,36 @@ export interface WorldTerrainProvenance {
   };
 }
 
+export interface WorldMeasuredStairClearanceCell {
+  /** Canonical convex horizontal support-cell XY ownership polygon. */
+  points: readonly Vec2[];
+  /** Highest terrain elevation allowed below the closed stair construction. */
+  maxY: number;
+}
+
+export interface WorldMeasuredStairEndpointContact {
+  /** Exact measured endpoint centerline coordinate. */
+  x: number;
+  z: number;
+  /** Exterior walking elevation at the measured endpoint. */
+  y: number;
+  /** Unit horizontal direction pointing outside the measured stair run. */
+  outwardX: number;
+  outwardZ: number;
+  /** Narrow one-sided exterior contact/blend radius in meters. */
+  radius: number;
+}
+
 export interface WorldTerrain extends WorldHeightGrid {
   inner?: WorldInnerTerrain;
   provenance?: WorldTerrainProvenance;
+  /** Runtime-only construction clearance ownership inserted by
+   * gradeTerrainForMeasuredStairs; never authored into generated world data. */
+  measuredStairClearanceCells?: readonly WorldMeasuredStairClearanceCell[];
+  /** Runtime-only one-sided endpoint exterior contact ground. These narrow
+   * pads preserve the measured endpoint elevation without extending the
+   * canonical stair support-cell footprint. */
+  measuredStairEndpointContacts?: readonly WorldMeasuredStairEndpointContact[];
 }
 
 export const CIRCULATION_SCHEMA_VERSION = 1;

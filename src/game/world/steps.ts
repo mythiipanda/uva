@@ -11,7 +11,17 @@ import { colorRGB, pushQuad, pushTri, type SinkResolver } from "../render/merge"
 import { polygonCentroid } from "./geo";
 import { axisCoords, lawnAxis } from "./lawn";
 import { buildLawnSection, ROTUNDA_STAIR } from "./lawn-section";
-import { createTerrainSampler, type TerrainSampler } from "./terrain-sampler";
+import {
+  compileMeasuredStairPartition,
+  measuredPartitionSupportHeightAtStation,
+  measuredPartitionSupportHeightAtXY,
+  type MeasuredStairFlight,
+  type MeasuredStairLanding,
+  type MeasuredStairPartition,
+  type MeasuredStairRiser,
+  type MeasuredStairSupportCell,
+} from "./measured-stair-partition";
+import { createTerrainSampler, newCabellMeasuredStairEndpointControlHeight, type TerrainSampler } from "./terrain-sampler";
 
 export const MEASURED_STAIR_TARGET_RISER = 0.17;
 export const MEASURED_STAIR_MAX_RISER = 0.48;
@@ -123,6 +133,16 @@ export interface MeasuredStairRun {
   ramp?: "yes" | "no" | "separate" | undefined;
   rampSideConfidence?: "unencoded-side-assumed" | undefined;
   treads: MeasuredStairTread[];
+  /** Canonical horizontal walking-support cells. For sharp switchbacks these
+   * are the analytic landing/trimmed-flight partition; for ordinary stairs
+   * they are exactly the legacy tread cells, not hidden duplicate plates. */
+  supportCells: MeasuredStairSupportCell[];
+  landings: MeasuredStairLanding[];
+  flights: MeasuredStairFlight[];
+  risers: MeasuredStairRiser[];
+  partition?: MeasuredStairPartition | undefined;
+  partitionProfileConfidence?: "measured-monotonic-terrain-inferred" | "derived-uncertain-terrain" | undefined;
+  constructionClearanceMeters: number;
   rampPieces: MeasuredStairRampPiece[];
   sideProfiles: MeasuredStairSideProfiles;
 }
@@ -320,6 +340,31 @@ function inclineDiagnostics(
   return { terrainIncline, inclineAgreement: "not-provided", inclineConfidence: confidence };
 }
 
+const preStairRuntimeInnerHeights = new WeakMap<WorldInnerTerrain, WorldInnerTerrain["heights"]>();
+const preStairRuntimeControlSamplers = new WeakMap<WorldInnerTerrain, TerrainSampler>();
+
+/**
+ * The lattice-cut runtime snapshot deliberately lowers terrain below stair
+ * construction. Riser allocation must still use the pre-construction terrain
+ * controls, otherwise re-collecting the model after grading would feed its own
+ * clearance cut back into the vertical design and become order-dependent.
+ */
+function preStairRuntimeControlSampler(terrain: TerrainSampler): TerrainSampler {
+  const inner = terrain.terrain?.inner;
+  if (!terrain.terrain || !inner) return terrain;
+  const originalHeights = preStairRuntimeInnerHeights.get(inner);
+  if (!originalHeights) return terrain;
+  const cached = preStairRuntimeControlSamplers.get(inner);
+  if (cached) return cached;
+  const { measuredStairClearanceCells: _runtimeClearanceCells, ...unclampedTerrain } = terrain.terrain;
+  const sampler = createTerrainSampler({
+    ...unclampedTerrain,
+    inner: { ...inner, heights: originalHeights },
+  });
+  preStairRuntimeControlSamplers.set(inner, sampler);
+  return sampler;
+}
+
 function measureSideProfiles(centerline: Centerline, width: number, terrain: TerrainSampler): MeasuredStairSideProfiles {
   const divisions = Math.max(1, Math.ceil(centerline.length / SIDE_PROFILE_MAX_SPACING));
   const negative: MeasuredStairSideProfileSample[] = [];
@@ -350,13 +395,14 @@ export function measureStairLine(line: WorldLine, terrain: TerrainSampler): Meas
   if (!centerline) return { lineId: line.id, reason: "invalid-geometry" };
   if (centerline.length < MIN_RUN_LENGTH) return { lineId: line.id, reason: "too-short" };
   if (centerline.length > MAX_RUN_LENGTH) return { lineId: line.id, reason: "too-long" };
-  if (centerline.maxTurn > MAX_GENTLE_TURN_RADIANS && !isNewCabellAuthoredStairId(line.id)) return { lineId: line.id, reason: "sharp-turn" };
+  const requiresSwitchbackPartition = centerline.maxTurn > MAX_GENTLE_TURN_RADIANS;
   if (!Number.isFinite(line.width) || line.width < 0.55 || line.width > 8) return { lineId: line.id, reason: "invalid-width" };
 
   const first = centerline.points[0]!;
   const last = centerline.points[centerline.points.length - 1]!;
-  const startY = terrain.sampleHeight(first[0], first[1]);
-  const endY = terrain.sampleHeight(last[0], last[1]);
+  const controlSampler = preStairRuntimeControlSampler(terrain);
+  const startY = newCabellMeasuredStairEndpointControlHeight(first[0], first[1]) ?? controlSampler.sampleHeight(first[0], first[1]);
+  const endY = newCabellMeasuredStairEndpointControlHeight(last[0], last[1]) ?? controlSampler.sampleHeight(last[0], last[1]);
   const signedRise = endY - startY;
   const totalRise = Math.abs(signedRise);
   let countChoice = chooseStepCount(centerline.length, totalRise, circulation.stairs?.stepCount);
@@ -368,6 +414,25 @@ export function measureStairLine(line: WorldLine, terrain: TerrainSampler): Meas
   // would have chosen without that partial tag.
   if (line.id === "w879956820" && countChoice.source === "osm-step-count" && totalRise / countChoice.count > MEASURED_STAIR_TARGET_RISER * 1.35) {
     countChoice = { ...chooseStepCount(centerline.length, totalRise, undefined), adjusted: true };
+  }
+  let partition: MeasuredStairPartition | undefined;
+  if (requiresSwitchbackPartition) {
+    const compiled = compileMeasuredStairPartition({
+      points: centerline.points,
+      width: line.width,
+      startY,
+      endY,
+      vertexElevations: centerline.points.map((point) => controlSampler.sampleHeight(point[0], point[1])),
+      preferredTotalRisers: circulation.stairs?.stepCount !== undefined ? countChoice.count : undefined,
+      maxRisers: MEASURED_STAIR_MAX_COUNT,
+    });
+    if (typeof compiled === "string") return { lineId: line.id, reason: "sharp-turn" };
+    partition = compiled;
+    countChoice = {
+      count: compiled.totalRisers,
+      source: "terrain-inferred",
+      adjusted: circulation.stairs?.stepCount !== undefined && circulation.stairs.stepCount !== compiled.totalRisers,
+    };
   }
   const stepCount = countChoice.count;
   const treadDepth = centerline.length / stepCount;
@@ -381,7 +446,7 @@ export function measureStairLine(line: WorldLine, terrain: TerrainSampler): Meas
   const treadOffsetEnd = halfWidth - rampWidth;
   const treads: MeasuredStairTread[] = [];
 
-  for (let index = 0; index < stepCount; index += 1) {
+  if (!partition) for (let index = 0; index < stepCount; index += 1) {
     let stationStart: number;
     let stationEnd: number;
     let lowerY: number;
@@ -423,6 +488,44 @@ export function measureStairLine(line: WorldLine, terrain: TerrainSampler): Meas
       downhillZ: riserFrame.dz * downhillSign,
     });
   }
+
+  if (partition) {
+    treads.length = 0;
+    for (const [index, cell] of partition.supportCells.entries()) {
+      const riserStation = forwardAscends ? cell.stationStart : cell.stationEnd;
+      const riserFrame = frameAt(centerline, riserStation);
+      const downhillSign = forwardAscends ? -1 : 1;
+      treads.push({
+        index,
+        points: cell.points,
+        centerX: cell.centerX,
+        centerZ: cell.centerZ,
+        stationStart: cell.stationStart,
+        stationEnd: cell.stationEnd,
+        riserStation,
+        lowerY: cell.topY - partition.riserHeightMeters,
+        topY: cell.topY,
+        downhillX: riserFrame.dx * downhillSign,
+        downhillZ: riserFrame.dz * downhillSign,
+      });
+    }
+  }
+
+  const supportCells: MeasuredStairSupportCell[] = partition
+    ? partition.supportCells
+    : treads.map((tread) => ({
+      id: `tread-${tread.index}`,
+      index: tread.index,
+      kind: "flight-tread" as const,
+      points: tread.points,
+      centerX: tread.centerX,
+      centerZ: tread.centerZ,
+      stationStart: tread.stationStart,
+      stationEnd: tread.stationEnd,
+      topY: tread.topY,
+      evidence: "measured-xy-derived-flight-partition" as const,
+      designedVerticalOverlap: false as const,
+    }));
 
   const rampPieces: MeasuredStairRampPiece[] = [];
   if (integratedRamp) {
@@ -476,7 +579,7 @@ export function measureStairLine(line: WorldLine, terrain: TerrainSampler): Meas
     semanticStepCount: circulation.stairs?.stepCount,
     stepCountAdjusted: countChoice.adjusted,
     stepCountSource: countChoice.source,
-    riserHeight: totalRise / stepCount,
+    riserHeight: partition?.riserHeightMeters ?? totalRise / stepCount,
     treadDepth,
     semanticIncline: circulation.stairs?.incline,
     ...inclineDiagnostics(circulation.stairs?.incline, signedRise, centerline.length),
@@ -488,6 +591,13 @@ export function measureStairLine(line: WorldLine, terrain: TerrainSampler): Meas
     ramp: circulation.stairs?.ramp,
     rampSideConfidence: integratedRamp ? "unencoded-side-assumed" : undefined,
     treads,
+    supportCells,
+    landings: partition?.landings ?? [],
+    flights: partition?.flights ?? [],
+    risers: partition?.risers ?? [],
+    partition,
+    partitionProfileConfidence: partition?.profileConfidence,
+    constructionClearanceMeters: partition ? (line.circulation?.surface === "paving-stones" ? 0.18 : 0.22) : 0.32,
     rampPieces,
     sideProfiles: measureSideProfiles(centerline, line.width, terrain),
   };
@@ -754,6 +864,32 @@ function smoothstepUnit(value: number): number {
   return t * t * (3 - 2 * t);
 }
 
+function measuredStairConstructionSupportY(run: MeasuredStairRun, centerline: Centerline, x: number, z: number, station: number): number {
+  if (run.partition) {
+    // Inside a canonical cell the exact flat walking plate controls clearance.
+    // In the narrow feather outside it, use the piecewise stepped profile along
+    // chainage; neither fallback is the old straight endpoint chord.
+    return measuredPartitionSupportHeightAtXY(run.partition, x, z)
+      ?? measuredPartitionSupportHeightAtStation(run.partition, station)
+      ?? run.startY + run.signedRise * (station / Math.max(1e-7, centerline.length));
+  }
+  return run.startY + run.signedRise * (station / Math.max(1e-7, centerline.length));
+}
+
+function measuredStairClearanceTargetY(run: MeasuredStairRun, centerline: Centerline, x: number, z: number, station: number): number {
+  const supportY = measuredStairConstructionSupportY(run, centerline, x, z, station);
+  const structuralTarget = supportY - run.constructionClearanceMeters;
+  // At the measured endpoints the outside ground is the landing contact at
+  // startY/endY, not structural underside clearance. Blend that contact only
+  // over the narrow end feather; interior cells still use the lower envelope.
+  const endFeatherMeters = 0.55;
+  const endDistance = Math.min(station, centerline.length - station);
+  const contactWeight = 1 - smoothstepUnit(endDistance / endFeatherMeters);
+  if (contactWeight <= 0) return structuralTarget;
+  const boundaryY = station <= centerline.length - station ? run.startY : run.endY;
+  return structuralTarget + (boundaryY - structuralTarget) * contactWeight;
+}
+
 function projectPointToCenterline(centerline: Centerline, x: number, z: number): { station: number; lateral: number } | null {
   let best: { station: number; lateral: number } | null = null;
   for (let i = 0; i < centerline.points.length - 1; i += 1) {
@@ -834,7 +970,6 @@ export function gradeTerrainForMeasuredStairs(world: WorldSnapshot): WorldSnapsh
 
   const featherMeters = 0.9;
   const endFeatherMeters = 0.55;
-  const clearanceMeters = 0.32;
   const maxCutMeters = 1.25;
   const runInfos = runs.flatMap((run) => {
     const centerline = createCenterline(run.centerline);
@@ -844,8 +979,13 @@ export function gradeTerrainForMeasuredStairs(world: WorldSnapshot): WorldSnapsh
     const pad = run.width / 2 + featherMeters + endFeatherMeters + 0.3;
     return [{ run, centerline, minX: Math.min(...xs) - pad, maxX: Math.max(...xs) + pad, minZ: Math.min(...zs) - pad, maxZ: Math.max(...zs) + pad }];
   });
+  // Legacy straight-stair chains historically preserved exact endpoint lattice
+  // contact. Analytic switchback partitions are exempt because their canonical
+  // closed cells/risers own the endpoint transition and retaining those coarse
+  // nodes lets terrain bleed through the first/last walking plate.
   const protectedEndpointIndices = new Set<number>();
-  for (const { centerline } of runInfos) {
+  for (const { run, centerline } of runInfos) {
+    if (run.partition) continue;
     for (const endpointStation of [0, centerline.length]) {
       const endpointFrame = frameAt(centerline, endpointStation);
       for (const influence of mutableGridCellInfluences(inner, endpointFrame.x, endpointFrame.z)) {
@@ -869,12 +1009,19 @@ export function gradeTerrainForMeasuredStairs(world: WorldSnapshot): WorldSnapsh
         const halfWidth = run.width / 2 + 0.45;
         const lateralWeight = 1 - smoothstepUnit((projection.lateral - halfWidth) / featherMeters);
         if (lateralWeight <= 0) continue;
-        const endDistance = Math.min(projection.station, centerline.length - projection.station);
-        const endWeight = smoothstepUnit(endDistance / endFeatherMeters);
+        // End feathering belongs outside the measured stair footprint. Inside
+        // the first/last support cell the closed riser construction is already
+        // the vertical transition, so retaining the old zero-weight endpoint
+        // chord let lidar ground bleed millimetres through the walking plate.
+        const endDistance = projection.station < 0
+          ? -projection.station
+          : projection.station > centerline.length
+            ? projection.station - centerline.length
+            : 0;
+        const endWeight = smoothstepUnit((endDistance + 0.05) / endFeatherMeters);
         if (endWeight <= 0) continue;
         const station = Math.max(0, Math.min(centerline.length, projection.station));
-        const structuralChordY = run.startY + run.signedRise * (station / centerline.length);
-        const targetY = structuralChordY - clearanceMeters;
+        const targetY = measuredStairClearanceTargetY(run, centerline, x, z, station);
         const index = gz * inner.cols + gx;
         if (protectedEndpointIndices.has(index)) continue;
         const unconstrainedDrop = ((heights[index] ?? 0) - targetY) * lateralWeight * endWeight;
@@ -894,15 +1041,13 @@ export function gradeTerrainForMeasuredStairs(world: WorldSnapshot): WorldSnapsh
     const lateralOffsets = [0, run.width / 2 + SIDE_SKIRT_THICKNESS, -(run.width / 2 + SIDE_SKIRT_THICKNESS)];
     for (let division = 0; division <= divisions; division += 1) {
       const station = (centerline.length * division) / divisions;
-      const endDistance = Math.min(station, centerline.length - station);
-      const endWeight = smoothstepUnit(endDistance / endFeatherMeters);
+      const endWeight = 1;
       if (endWeight <= 0) continue;
       const frame = frameAt(centerline, station);
-      const structuralChordY = run.startY + run.signedRise * (station / centerline.length);
-      const targetY = structuralChordY - clearanceMeters;
       for (const lateral of lateralOffsets) {
         const x = frame.x + frame.nx * lateral;
         const z = frame.z + frame.nz * lateral;
+        const targetY = measuredStairClearanceTargetY(run, centerline, x, z, station);
         if (
           x < inner.originX + 1e-7 ||
           x > inner.originX + (inner.cols - 1) * inner.cellSize - 1e-7 ||
@@ -932,17 +1077,164 @@ export function gradeTerrainForMeasuredStairs(world: WorldSnapshot): WorldSnapsh
       }
     }
   }
-  if (!changed) return world;
+  const clearanceCells = runs.flatMap((run) => run.partition
+    ? run.supportCells.map((cell) => ({
+        points: cell.points,
+        maxY: cell.topY - run.constructionClearanceMeters,
+      }))
+    : []);
+  const endpointContacts = runs.flatMap((run) => {
+    if (!run.partition) return [];
+    const centerline = createCenterline(run.centerline);
+    if (!centerline) return [];
+    const startFrame = frameAt(centerline, 0);
+    const endFrame = frameAt(centerline, centerline.length);
+    return [
+      {
+        x: run.centerline[0]![0],
+        z: run.centerline[0]![1],
+        y: run.startY,
+        outwardX: -startFrame.dx,
+        outwardZ: -startFrame.dz,
+        radius: 0.46,
+      },
+      {
+        x: run.centerline[run.centerline.length - 1]![0],
+        z: run.centerline[run.centerline.length - 1]![1],
+        y: run.endY,
+        outwardX: endFrame.dx,
+        outwardZ: endFrame.dz,
+        radius: 0.46,
+      },
+    ];
+  });
+  if (!changed && clearanceCells.length === 0) return world;
+  const gradedInner: WorldInnerTerrain = {
+    ...inner,
+    heights,
+  };
+  preStairRuntimeInnerHeights.set(gradedInner, inner.heights);
   return {
     ...world,
     terrain: {
       ...terrainData,
-      inner: {
-        ...inner,
-        heights,
-      },
+      inner: gradedInner,
+      measuredStairClearanceCells: clearanceCells,
+      measuredStairEndpointContacts: endpointContacts,
     },
   };
+}
+
+
+function measuredStairSideTerrainY(run: MeasuredStairRun, side: -1 | 1, station: number): number | null {
+  const profile = side < 0 ? run.sideProfiles.negative : run.sideProfiles.positive;
+  if (profile.length === 0) return null;
+  if (station <= profile[0]!.station) return profile[0]!.terrainY;
+  const last = profile[profile.length - 1]!;
+  if (station >= last.station) return last.terrainY;
+  for (let index = 0; index < profile.length - 1; index += 1) {
+    const a = profile[index]!;
+    const b = profile[index + 1]!;
+    if (station > b.station) continue;
+    const span = Math.max(1e-7, b.station - a.station);
+    const t = (station - a.station) / span;
+    return a.terrainY + (b.terrainY - a.terrainY) * t;
+  }
+  return last.terrainY;
+}
+
+function measuredStairLowestSideTerrainY(run: MeasuredStairRun, station: number): number | null {
+  const negative = measuredStairSideTerrainY(run, -1, station);
+  const positive = measuredStairSideTerrainY(run, 1, station);
+  if (negative === null) return positive;
+  if (positive === null) return negative;
+  return Math.min(negative, positive);
+}
+
+function measuredFlightWalkingEdgeHeight(flight: MeasuredStairFlight, atStart: boolean): number {
+  if (flight.riserCount >= 2) {
+    return atStart
+      ? flight.startY + (flight.endY - flight.startY) / flight.riserCount
+      : flight.endY;
+  }
+  if (flight.riserCount === 1) return Math.min(flight.startY, flight.endY);
+  return flight.startY;
+}
+
+function measuredFlightTrimmedSideEndpoints(
+  flight: MeasuredStairFlight,
+  segmentStart: Vec2,
+  side: -1 | 1,
+): { start: Vec2; end: Vec2 } | null {
+  const normalX = flight.tangentZ;
+  const normalZ = -flight.tangentX;
+  const sidePoints = flight.points.flatMap((point) => {
+    const dx = point[0] - segmentStart[0];
+    const dz = point[1] - segmentStart[1];
+    const station = dx * flight.tangentX + dz * flight.tangentZ;
+    const lateral = dx * normalX + dz * normalZ;
+    return lateral * side > 0.05 ? [{ point, station }] : [];
+  });
+  if (sidePoints.length < 2) return null;
+  const minStation = Math.min(...sidePoints.map((sample) => sample.station));
+  const maxStation = Math.max(...sidePoints.map((sample) => sample.station));
+  const averageAt = (station: number): Vec2 | null => {
+    const matches = sidePoints.filter((sample) => Math.abs(sample.station - station) <= 0.002);
+    if (matches.length === 0) return null;
+    return [
+      matches.reduce((sum, sample) => sum + sample.point[0], 0) / matches.length,
+      matches.reduce((sum, sample) => sum + sample.point[1], 0) / matches.length,
+    ];
+  };
+  const start = averageAt(minStation);
+  const end = averageAt(maxStation);
+  return start && end ? { start, end } : null;
+}
+
+function measuredFlightTrimmedEndEdge(
+  flight: MeasuredStairFlight,
+  segmentStart: Vec2,
+  atStart: boolean,
+): { start: Vec2; end: Vec2 } | null {
+  const normalX = flight.tangentZ;
+  const normalZ = -flight.tangentX;
+  const samples = flight.points.map((point) => {
+    const dx = point[0] - segmentStart[0];
+    const dz = point[1] - segmentStart[1];
+    return {
+      point,
+      station: dx * flight.tangentX + dz * flight.tangentZ,
+      lateral: dx * normalX + dz * normalZ,
+    };
+  });
+  const station = atStart ? Math.min(...samples.map((sample) => sample.station)) : Math.max(...samples.map((sample) => sample.station));
+  const matches = samples.filter((sample) => Math.abs(sample.station - station) <= 0.002);
+  const averageSide = (side: -1 | 1): Vec2 | null => {
+    const sideMatches = matches.filter((sample) => sample.lateral * side > 0);
+    if (sideMatches.length === 0) return null;
+    return [
+      sideMatches.reduce((sum, sample) => sum + sample.point[0], 0) / sideMatches.length,
+      sideMatches.reduce((sum, sample) => sum + sample.point[1], 0) / sideMatches.length,
+    ];
+  };
+  const negative = averageSide(-1);
+  const positive = averageSide(1);
+  return negative && positive ? { start: negative, end: positive } : null;
+}
+
+function edgeEndpointsAlmostEqual(a0: Vec2, a1: Vec2, b0: Vec2, b1: Vec2): boolean {
+  const distance = (a: Vec2, b: Vec2) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  return Math.max(distance(a0, b0), distance(a1, b1)) < 0.0002 || Math.max(distance(a0, b1), distance(a1, b0)) < 0.0002;
+}
+
+function cellEdgeIsShared(cell: MeasuredStairSupportCell, edgeStart: Vec2, edgeEnd: Vec2, cells: readonly MeasuredStairSupportCell[]): boolean {
+  for (const other of cells) {
+    if (other === cell) continue;
+    for (let index = 0; index < other.points.length; index += 1) {
+      if (edgeEndpointsAlmostEqual(edgeStart, edgeEnd, other.points[index]!, other.points[(index + 1) % other.points.length]!)) return true;
+    }
+  }
+  return false;
 }
 
 /** Emits absolute-elevation stair geometry. Callers must not terrain-displace these vertices again. */
@@ -950,6 +1242,179 @@ export function pushMeasuredStairRun(run: MeasuredStairRun, sinkFor: SinkResolve
   const color = surfaceColor(run.surface);
   const centerline = createCenterline(run.centerline);
   if (!centerline) return;
+  if (run.partition) {
+    // Analytic switchbacks emit exactly the canonical horizontal support cells
+    // used by collision. Vertical riser/cheek planes are construction closure,
+    // never additional walking surfaces or hidden support plates.
+    for (const cell of run.supportCells) {
+      if (cell.points.length !== 4) continue;
+      const tint = cell.kind === "switchback-landing" ? 1.015 : cell.index % 2 === 0 ? 0.985 : 1;
+      pushColoredQuad(
+        sinkFor,
+        cell.centerX,
+        cell.centerZ,
+        [cell.points[0]![0], cell.topY, cell.points[0]![1]],
+        [cell.points[1]![0], cell.topY, cell.points[1]![1]],
+        [cell.points[2]![0], cell.topY, cell.points[2]![1]],
+        [cell.points[3]![0], cell.topY, cell.points[3]![1]],
+        [0, 1, 0],
+        color,
+        tint,
+      );
+    }
+    for (const riser of run.risers) {
+      pushColoredQuad(
+        sinkFor,
+        (riser.edgeStart[0] + riser.edgeEnd[0]) / 2,
+        (riser.edgeStart[1] + riser.edgeEnd[1]) / 2,
+        [riser.edgeStart[0], riser.lowerY, riser.edgeStart[1]],
+        [riser.edgeEnd[0], riser.lowerY, riser.edgeEnd[1]],
+        [riser.edgeEnd[0], riser.upperY, riser.edgeEnd[1]],
+        [riser.edgeStart[0], riser.upperY, riser.edgeStart[1]],
+        [riser.downhillX, 0, riser.downhillZ],
+        color,
+        0.9,
+      );
+    }
+
+    // Closed mineral construction needs a readable edge thickness at eye level.
+    // The depth is deliberately much greater than the terrain-clearance skin so
+    // the outer silhouette reads as retained stone/concrete mass rather than a
+    // paper-thin floating plate. It remains a vertical cheek only: no added
+    // walking surface, no Boolean clipping, and no hidden support ownership.
+    const fasciaDepth = Math.min(0.78, Math.max(0.58, run.constructionClearanceMeters + 0.42));
+
+    // Flat landings are the corners of the switchback mass. Close only their
+    // exposed perimeter edges; edges already shared with an adjoining canonical
+    // walking cell are owned by that adjacency/riser and would otherwise z-fight.
+    for (const cell of run.supportCells) {
+      if (cell.kind !== "switchback-landing") continue;
+      for (let edgeIndex = 0; edgeIndex < cell.points.length; edgeIndex += 1) {
+        const edgeStart = cell.points[edgeIndex]!;
+        const edgeEnd = cell.points[(edgeIndex + 1) % cell.points.length]!;
+        if (cellEdgeIsShared(cell, edgeStart, edgeEnd, run.supportCells)) continue;
+        const ex = edgeEnd[0] - edgeStart[0];
+        const ez = edgeEnd[1] - edgeStart[1];
+        const mx = (edgeStart[0] + edgeEnd[0]) / 2;
+        const mz = (edgeStart[1] + edgeEnd[1]) / 2;
+        let outwardX = ez;
+        let outwardZ = -ex;
+        const outwardLength = Math.hypot(outwardX, outwardZ);
+        if (outwardLength < 1e-7) continue;
+        outwardX /= outwardLength;
+        outwardZ /= outwardLength;
+        if ((mx - cell.centerX) * outwardX + (mz - cell.centerZ) * outwardZ < 0) {
+          outwardX = -outwardX;
+          outwardZ = -outwardZ;
+        }
+        const landingStation = (cell.stationStart + cell.stationEnd) / 2;
+        const landingTerrain = measuredStairLowestSideTerrainY(run, landingStation);
+        const landingBottom = Math.min(cell.topY - fasciaDepth, (landingTerrain ?? cell.topY - fasciaDepth) - 0.08);
+        pushColoredQuad(
+          sinkFor,
+          mx,
+          mz,
+          [edgeStart[0], landingBottom, edgeStart[1]],
+          [edgeEnd[0], landingBottom, edgeEnd[1]],
+          [edgeEnd[0], cell.topY, edgeEnd[1]],
+          [edgeStart[0], cell.topY, edgeStart[1]],
+          [outwardX, 0, outwardZ],
+          color,
+          0.98,
+        );
+      }
+    }
+
+    // Endpoint faces close the first/last measured cross-section. They are
+    // offset a centimetre outside the walking cell so any endpoint riser remains
+    // the crisp interior height transition while this face is the outer mineral
+    // thickness of the same construction rather than a z-fighting duplicate.
+    const endpointSpecs = [
+      { flight: run.flights[0], cell: run.supportCells[0], atStart: true as const, outwardSign: -1 },
+      { flight: run.flights[run.flights.length - 1], cell: run.supportCells[run.supportCells.length - 1], atStart: false as const, outwardSign: 1 },
+    ];
+    for (const spec of endpointSpecs) {
+      if (!spec.flight || !spec.cell) continue;
+      const segmentStart = run.centerline[spec.flight.segmentIndex];
+      if (!segmentStart) continue;
+      const edge = measuredFlightTrimmedEndEdge(spec.flight, segmentStart, spec.atStart);
+      if (!edge) continue;
+      const outwardX = spec.flight.tangentX * spec.outwardSign;
+      const outwardZ = spec.flight.tangentZ * spec.outwardSign;
+      const outset = 0.012;
+      const ax = edge.start[0] + outwardX * outset;
+      const az = edge.start[1] + outwardZ * outset;
+      const bx = edge.end[0] + outwardX * outset;
+      const bz = edge.end[1] + outwardZ * outset;
+      const endpointStation = spec.atStart ? spec.cell.stationStart : spec.cell.stationEnd;
+      const endpointTerrain = measuredStairLowestSideTerrainY(run, endpointStation);
+      const endpointBottom = Math.min(spec.cell.topY - fasciaDepth, (endpointTerrain ?? spec.cell.topY - fasciaDepth) - 0.08);
+      pushColoredQuad(
+        sinkFor,
+        (ax + bx) / 2,
+        (az + bz) / 2,
+        [ax, endpointBottom, az],
+        [bx, endpointBottom, bz],
+        [bx, spec.cell.topY, bz],
+        [ax, spec.cell.topY, az],
+        [outwardX, 0, outwardZ],
+        color,
+        0.98,
+      );
+    }
+
+    // Restrained closed side stringers follow each measured straight segment.
+    // One deep continuous cheek per side explains the retained construction at
+    // a fraction of the cost of wrapping every individual tread; it is not a
+    // walking surface and not the old monolithic endpoint-chord slab.
+    for (const flight of run.flights) {
+      const segmentIndex = flight.segmentIndex;
+      const a = run.centerline[segmentIndex];
+      if (!a) continue;
+      const normalX = flight.tangentZ;
+      const normalZ = -flight.tangentX;
+      const topStart = measuredFlightWalkingEdgeHeight(flight, true);
+      const topEnd = measuredFlightWalkingEdgeHeight(flight, false);
+      for (const side of [-1, 1] as const) {
+        const endpoints = measuredFlightTrimmedSideEndpoints(flight, a, side);
+        if (!endpoints) continue;
+        // Use the analytically trimmed flight extent rather than the measured
+        // vertex endpoints. The landing cells own the corner plan area; extending
+        // stringers through them recreated the same zigzag overlap/fragmentation
+        // that the partition removed from the walking plates.
+        const outwardX = normalX * side;
+        const outwardZ = normalZ * side;
+        const expand = 0.008;
+        const ax = endpoints.start[0] + outwardX * expand;
+        const az = endpoints.start[1] + outwardZ * expand;
+        const bx = endpoints.end[0] + outwardX * expand;
+        const bz = endpoints.end[1] + outwardZ * expand;
+        const segmentChainage = centerline.cumulative[segmentIndex] ?? 0;
+        const startStation = segmentChainage + (endpoints.start[0] - a[0]) * flight.tangentX + (endpoints.start[1] - a[1]) * flight.tangentZ;
+        const endStation = segmentChainage + (endpoints.end[0] - a[0]) * flight.tangentX + (endpoints.end[1] - a[1]) * flight.tangentZ;
+        const terrainStart = measuredStairSideTerrainY(run, side, startStation);
+        const terrainEnd = measuredStairSideTerrainY(run, side, endStation);
+        // Fixed depth is only the minimum structural cheek. Where exterior
+        // grade falls away, extend the same plane into that grade so the edge
+        // cannot read as a hovering plate at eye level.
+        const bottomStart = Math.min(topStart - fasciaDepth, (terrainStart ?? topStart - fasciaDepth) - 0.08);
+        const bottomEnd = Math.min(topEnd - fasciaDepth, (terrainEnd ?? topEnd - fasciaDepth) - 0.08);
+        pushColoredQuad(
+          sinkFor,
+          (ax + bx) / 2,
+          (az + bz) / 2,
+          [ax, bottomStart, az],
+          [bx, bottomEnd, bz],
+          [bx, topEnd, bz],
+          [ax, topStart, az],
+          [outwardX, 0, outwardZ],
+          color,
+          1.0,
+        );
+      }
+    }
+    return;
+  }
   const halfWidth = run.width / 2;
   const treadOffsetStart = -halfWidth;
   const treadOffsetEnd = halfWidth - run.rampWidth;
