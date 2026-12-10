@@ -108,7 +108,12 @@ describe("Commerce evidence-correct portal and opening construction", () => {
     // pays for portal depth by replacing the evidence-wrong Shumway arches, so
     // equality is not enough: the total must be lower.
     expect(triangles).toBeLessThan(16_508);
-    expect(triangles).toBeGreaterThan(15_000);
+    // COMMTERRACE1 reconstructs the court as one deterministic level mineral
+    // terrace, replacing the prior dense terrain-draped unit lattice with
+    // exact planar plate construction; the resulting total is legitimately
+    // net-negative against the exact base. The lower bound guards against
+    // accidental hollowing of the precinct architecture itself.
+    expect(triangles).toBeGreaterThan(12_000);
     expect(scene.landmark.userData.triangleBudget.total).toBe(triangles);
     scene.dispose();
   });

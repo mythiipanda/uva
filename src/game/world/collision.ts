@@ -6,7 +6,8 @@ import { axisPoint, axisYaw, lawnAxis, pavilionSpecs } from "./lawn";
 import { axisBoxRing, buildLawnSection, colonnadeBrickSupportHeight, colonnadeColumnPositions, colonnadeStripEdgesAt, colonnadeTerraceStairRectangles, isCentralLawnColonnadeRoofMass, ROTUNDA_WINGS, terraceSegmentElevations, type ColonnadeStripSideModel, type LawnSection } from "./lawn-section";
 import { pavilionVisualAnchor, pavilionVisualDimensions } from "./landmarks/pavilion";
 import { resolveBuildingHeight } from "./massing";
-import { createTerrainSampler, measureTerrainPad } from "./terrain-sampler";
+import { createTerrainSampler, measureTerrainPad, sampleRawTerrainHeight } from "./terrain-sampler";
+import { createCommerceTerraceModel } from "./commerce-terrace-model";
 import { COBB_STAIR_TERRAIN_OWNERSHIP_POLYGON } from "./terrain";
 import { isOHillRetainingLine, OHILL_RETAINING_WALL_HEIGHT } from "./districts/ohill";
 import { createBetaBridgeCollisionVolumes, createBetaBridgeLayout } from "./landmarks/beta-bridge-layout";
@@ -808,6 +809,36 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
         return outerLandingTop;
       },
     });
+  }
+
+  // Commerce mineral terrace court: register the exact finished walking
+  // plate/ramp polygons from the shared deterministic terrace model as
+  // collision surfaces. Plate heights are the same planar datum consumed by
+  // the visual emitter, so collision and visual walking construction agree
+  // exactly by construction. The authored Cobb entrance stair pocket south of
+  // the walk does not overlap this coverage; where any future overlap exists
+  // the exposed-surface highest-height rule keeps exact authored stair support
+  // effective because these level plates sit below its tread tops only inside
+  // the pocket's own ownership.
+  if (world.buildings.some((building) => building.id === COBB_BUILDING_ID)) {
+    const terraceModel = createCommerceTerraceModel(world, (x, z) => (world.terrain ? sampleRawTerrainHeight(world.terrain, x, z) : 0));
+    for (const plate of terraceModel.plates) {
+      for (const piece of plate.pieces) {
+        const points = ensureCCW(piece);
+        if (points.length < 3) continue;
+        const [cx, cz] = polygonCentroid(points);
+        let radius = 0;
+        for (const point of points) radius = Math.max(radius, Math.hypot(point[0] - cx, point[1] - cz));
+        insertSurface({
+          id: `commerce-terrace-plate:${plate.id}:${cx.toFixed(1)}-${cz.toFixed(1)}`,
+          points,
+          cx,
+          cz,
+          radius,
+          heightAt: () => plate.datum,
+        });
+      }
+    }
   }
 
   for (const crossing of collectStructuredCrossings(world, terrain).crossings) {

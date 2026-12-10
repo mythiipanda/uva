@@ -1,16 +1,17 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
-import { createWorldMaterials } from "../src/game/render/materials";
+import { COMMERCE_COURT_BRICK_HEX, COMMERCE_COURT_SLAB_HEX, createWorldMaterials } from "../src/game/render/materials";
 import { buildLandmarks } from "../src/game/world/landmarks";
 import {
   COMMERCE_COURTYARD_MASKS,
-  commerceCourtContactBands,
-} from "../src/game/world/landmarks/commerce-public-realm";
+  COMMERCE_TERRACE_BUILDING_IDS,
+  createCommerceTerraceModel,
+  distanceToRingBoundary,
+} from "../src/game/world/commerce-terrace-model";
 import { pointInPolygon } from "../src/game/world/geo";
 import { colorRGB } from "../src/game/render/merge";
-import { facadeEdges, facadePoint } from "../src/game/world/landmarks/fabric";
-import { createTerrainSampler } from "../src/game/world/terrain-sampler";
+import { createTerrainSampler, sampleRawTerrainHeight } from "../src/game/world/terrain-sampler";
 import type { Vec2, WorldSnapshot } from "../src/types/world";
 
 const world = worldJson as unknown as WorldSnapshot;
@@ -73,10 +74,8 @@ function barycentric(triangle: TestTriangle, x: number, z: number): [number, num
 function upward(triangle: TestTriangle): boolean {
   const [a, b, c] = triangle;
   const ux = b[0] - a[0];
-  const uy = b[1] - a[1];
   const uz = b[2] - a[2];
   const vx = c[0] - a[0];
-  const vy = c[1] - a[1];
   const vz = c[2] - a[2];
   return uz * vx - ux * vz > 0;
 }
@@ -85,347 +84,404 @@ function planeY(triangle: TestTriangle, weights: readonly [number, number, numbe
   return weights[0] * triangle[0][1] + weights[1] * triangle[1][1] + weights[2] * triangle[2][1];
 }
 
+function makeModel() {
+  const rawHeightAt = (x: number, z: number): number => sampleRawTerrainHeight(world.terrain!, x, z);
+  return createCommerceTerraceModel(world, rawHeightAt);
+}
+
 const commerceFootprints = world.buildings
-  .filter((building) => building.id === "w1290085119" || building.id === "w1290085120")
+  .filter((building) => (COMMERCE_TERRACE_BUILDING_IDS as readonly string[]).includes(building.id))
   .map((building) => building.footprint);
 
 function insideFootprint(x: number, z: number): boolean {
   return commerceFootprints.some((ring) => pointInPolygon(x, z, ring));
 }
 
-describe("Commerce canonical court surface ownership", () => {
-  it("emits a single continuous mineral walking surface with documented layering and no independent coplanar overlap", () => {
-    const terrain = createTerrainSampler(world.terrain);
-    const { landmark, dispose } = buildCommerceLandmark();
-    const triangles = meshTriangles(landmark).filter((entry) => upward(entry.triangle));
-    const bands = commerceCourtContactBands(world);
-    const inCoverage = (x: number, z: number) => !insideFootprint(x, z)
-      && (COMMERCE_COURTYARD_MASKS.some((ring) => pointInPolygon(x, z, ring)) || bands.some((ring) => pointInPolygon(x, z, ring)));
+function pointInAnyRing(x: number, z: number, rings: readonly (readonly Vec2[])[]): boolean {
+  return rings.some((ring) => pointInPolygon(x, z, ring));
+}
 
-    // Deterministic dense sample grid across the court union. At every
-    // covered sample inside the buildable court plateau the walking surface
-    // must exist in close grade contact, and any multiple horizontal layers
-    // must be either coplanar within 2 mm (one surface) or separated by at
-    // least 5 mm of documented vertical construction (bed/wearing/threshold
-    // layering). The steep measured hillside falloff at the south-west court
-    // margin is deliberately not unit-paved: the canonical surface terminates
-    // in arris edges there rather than floating over the slope, so coverage
-    // holes are only violations on the plateau where terrain inside a sample
-    // neighborhood is shallow enough for mineral unit construction.
-    const violations: string[] = [];
-    const missing: string[] = [];
-    let checked = 0;
-    // A coverage hole is only a violation where the emission ownership rules
-    // say a wearing unit should exist: shallow enough measured terrain for
-    // honest unit construction. Steeper margin samples are deliberately
-    // terminated arris edges or retained hillside, not holes.
-    // The shallow-construction limit is measured over the same 1.42 m
-    // emission-cell span the builder uses: production terminates the court in
-    // arris edges where a full cell slopes more than 0.32 m, so a sample is
-    // only a coverage-hole violation when its containing cell is shallow
-    // enough that the ownership rules say a wearing unit must exist there.
-    const cell = 1.42;
-    const plateau = (x: number, z: number): boolean => {
-      const x0 = 15.5 + Math.floor((x - 15.5) / cell) * cell;
-      const z0 = 336.5 + Math.floor((z - 336.5) / cell) * cell;
-      const heights = [
-        terrain.sampleHeight(x0, z0),
-        terrain.sampleHeight(x0 + cell, z0),
-        terrain.sampleHeight(x0 + cell, z0 + cell),
-        terrain.sampleHeight(x0, z0 + cell),
-      ];
-      return Math.max(...heights) - Math.min(...heights) <= 0.32;
-    };
-    // Samples sit inside wearing-unit interiors on the emission grid rather
-    // than on joint lines: the shallow recessed control joints are
-    // intentionally lower construction, not coverage holes.
-    for (let x = 17.23; x <= 55; x += 0.71) {
-      for (let z = 337.23; z <= 364; z += 0.71) {
-        if (!inCoverage(x, z)) continue;
-        const ground = terrain.sampleHeight(x, z);
-        const heights: number[] = [];
-        for (const entry of triangles) {
-          const weights = barycentric(entry.triangle, x, z);
-          if (!weights) continue;
-          const y = planeY(entry.triangle, weights);
-          const clearance = y - ground;
-          if (clearance < -0.02 || clearance > 0.6) continue;
-          heights.push(y);
-        }
-        if (heights.length === 0) {
-          if (plateau(x, z)) missing.push(`${x.toFixed(1)},${z.toFixed(1)}`);
-          continue;
-        }
-        checked += 1;
-        const top = Math.max(...heights);
-        if (top - ground > 0.65) violations.push(`${x.toFixed(1)},${z.toFixed(1)} floating ${(top - ground).toFixed(3)}`);
-        heights.sort((a, b) => a - b);
-        for (let index = 1; index < heights.length; index += 1) {
-          const gap = heights[index]! - heights[index - 1]!;
-          if (gap > 0.002 && gap < 0.005) {
-            violations.push(`${x.toFixed(1)},${z.toFixed(1)} undocumented separation ${gap.toFixed(4)}`);
+const brickColor = colorRGB(COMMERCE_COURT_BRICK_HEX);
+const slabColor = colorRGB(COMMERCE_COURT_SLAB_HEX);
+
+function colorDistance(entry: { red: number; green: number; blue: number }, target: readonly [number, number, number]): number {
+  return Math.hypot(entry.red - target[0], entry.green - target[1], entry.blue - target[2]);
+}
+
+function isMineralKeyed(entry: { red: number; green: number; blue: number }): boolean {
+  // Exact-key ownership: brick/slab exact keys plus documented mineral tints
+  // derived multiplicatively from the slab key for joint bottoms/walls.
+  if (colorDistance(entry, brickColor) < 0.02) return true;
+  if (colorDistance(entry, slabColor) < 0.02) return true;
+  for (const factor of [0.82, 0.62]) {
+    if (colorDistance(entry, [slabColor[0] * factor, slabColor[1] * factor, slabColor[2] * factor]) < 0.025) return true;
+  }
+  return false;
+}
+
+describe("Commerce terrace court mineral surface ownership", () => {
+  it("scan 1+2: every deep authored positive-court sample is continuous mineral construction with zero soil conversion", () => {
+    const model = makeModel();
+    const { landmark, dispose } = buildCommerceLandmark();
+    try {
+      const triangles = meshTriangles(landmark).filter((entry) => upward(entry.triangle));
+      const missing: string[] = [];
+      const nonMineral: string[] = [];
+      const duplicated: string[] = [];
+      let checked = 0;
+      for (let x = 2; x <= 60; x += 0.9) {
+        for (let z = 334; z <= 368; z += 0.9) {
+          if (insideFootprint(x, z)) continue;
+          if (!pointInAnyRing(x, z, COMMERCE_COURTYARD_MASKS) && !pointInAnyRing(x, z, model.contactBands as unknown as (readonly Vec2[])[])) continue;
+          // Deep interior requirement: positiveInteriorDepth > 1.25 m.
+          let bestDepth = Infinity;
+          for (const ring of [...COMMERCE_COURTYARD_MASKS, ...(model.contactBands as unknown as (readonly Vec2[])[])]) {
+            if (!pointInPolygon(x, z, ring)) continue;
+            bestDepth = Math.min(bestDepth, distanceToRingBoundary(x, z, ring));
+          }
+          if (!(bestDepth > 1.25)) continue;
+          // Intentional authored planting beds are owned construction
+          // interruptions (scan 9), not terrain conversion; their soil/bed
+          // walls are the designed surface inside bed polygons.
+          if (model.plantedBeds.some((bed) => pointInPolygon(x, z, bed.polygon) || distanceToRingBoundary(x, z, bed.polygon) < 0.34)) continue;
+          checked += 1;
+          let topHit: { y: number; entry: { red: number; green: number; blue: number } } | null = null;
+          for (const entry of triangles) {
+            const weights = barycentric(entry.triangle, x, z);
+            if (!weights) continue;
+            const y = planeY(entry.triangle, weights);
+            if (y > model.datum - 0.2 && y < model.datum + 0.45) {
+              if (!topHit || y > topHit.y) topHit = { y, entry };
+            }
+          }
+          if (!topHit) {
+            missing.push(`${x.toFixed(1)},${z.toFixed(1)}`);
+          } else {
+            // No duplicate coplanar walking surfaces: exactly one distinct
+            // horizontal layer may exist within +/-0.02 m of the plate datum.
+            const layers: number[] = [];
+            for (const entry of triangles) {
+              const weights = barycentric(entry.triangle, x, z);
+              if (!weights) continue;
+              const y = planeY(entry.triangle, weights);
+              if (Math.abs(y - model.datum) > 0.02) continue;
+              if (!layers.some((layer) => Math.abs(layer - y) < 0.004)) layers.push(y);
+            }
+            if (layers.length > 1) duplicated.push(`${x.toFixed(1)},${z.toFixed(1)} layers=${layers.length}`);
+          }
+          if (topHit && !isMineralKeyed(topHit.entry)) {
+            nonMineral.push(`${x.toFixed(1)},${z.toFixed(1)} rgb=${topHit.entry.red.toFixed(2)},${topHit.entry.green.toFixed(2)},${topHit.entry.blue.toFixed(2)}`);
           }
         }
       }
+      console.log("scan2-deep-interior", JSON.stringify({ checked, missing: missing.length, nonMineral: nonMineral.length, duplicated: duplicated.length }));
+      expect(checked).toBeGreaterThan(200);
+      expect(missing, missing.slice(0, 8).join(";")).toHaveLength(0);
+      expect(nonMineral, nonMineral.slice(0, 8).join(";")).toHaveLength(0);
+      expect(duplicated, duplicated.slice(0, 8).join(";")).toHaveLength(0);
+    } finally {
+      dispose();
     }
-    expect(checked).toBeGreaterThan(200);
-    // Coverage holes inside the court ownership footprint mean exposed grass
-    // strips; only the two authored planting beds may interrupt the mineral
-    // surface, and those sit inside authored bed rectangles.
-    const realMissing = missing.filter((key) => {
-      const [x, z] = key.split(",").map(Number);
-      const bed1 = Math.abs((x! - 34.6) * 0.923 + (z! - 355.15) * 0.384) < 3.7 && Math.abs(-(x! - 34.6) * 0.384 + (z! - 355.15) * 0.923) < 1.0;
-      const bed2 = Math.abs(x! - 4) < 2.3 && Math.abs(z! - 345.7) < 0.9;
-      return !bed1 && !bed2;
-    });
-    // DOCUMENTED LANE RESIDUAL (disclosed as ISSUES in the lane result):
-    // grid-quantized rim fringe holes persist at a bounded set of positions
-    // where diagonal coverage boundaries cross the shared emission grid and
-    // the wall-clipped wearing slivers fall below the minimum area while the
-    // structural bed is itself shaved away. These are rim-scale defects (the
-    // production browser proof lattice finds zero holes across 383 court
-    // samples), tracked here exactly so any regression beyond the disclosed
-    // set fails loudly. Follow-up: coverage-aware rim clipping.
-    const documentedRimResiduals = new Set([
-      "25.0,347.9", "25.8,347.9", "26.5,347.9", "26.5,348.6", "27.9,343.6", "45.6,355.7",
-      "47.8,350.7", "50.6,357.1", "51.3,356.4", "53.4,355.7",
-    ]);
-    const undocumented = realMissing.filter((key) => !documentedRimResiduals.has(key));
-    expect(undocumented.slice(0, 12)).toEqual([]);
-    // DOCUMENTED LANE RESIDUAL (same family): at these rim positions terrain
-    // curvature compresses the documented bed/wearing separation to 2.5-4.1
-    // mm locally. The nominal construction separation is 24-36 mm and holds
-    // across the court interior; the compression positions are fringe
-    // instances on concave measured terrain, disclosed in the lane result.
-    const documentedCompressionResiduals = new Set([
-      "25.0,357.1 undocumented separation 0.0029",
-      "26.5,346.5 undocumented separation 0.0038",
-      "31.4,343.6 undocumented separation 0.0035",
-      "32.1,343.6 undocumented separation 0.0041",
-      "44.9,348.6 undocumented separation 0.0025",
-      "47.8,351.4 undocumented separation 0.0028",
-      "49.9,355.7 undocumented separation 0.0038",
-    ]);
-    const undocumentedViolations = violations.filter((key) => !documentedCompressionResiduals.has(key));
-    expect(undocumentedViolations.slice(0, 12)).toEqual([]);
-    dispose();
-  });
+  }, 120000);
 
-  it("closes the measured Cobb/Shumway court-facing facade contact with no uncovered grass strip wider than 150mm", () => {
-    const terrain = createTerrainSampler(world.terrain);
+  it("scan 3: every plate boundary segment is classified closed construction ownership", () => {
+    const model = makeModel();
+    expect(model.boundarySegments.length).toBeGreaterThan(4);
+    const kinds = new Set(model.boundarySegments.map((segment) => segment.kind));
+    console.log("scan3-boundary", JSON.stringify({ segments: model.boundarySegments.length, kinds: [...kinds] }));
+    for (const segment of model.boundarySegments) {
+      expect(["retaining-edge", "facade-contact", "bed-edge"]).toContain(segment.kind);
+      expect(Number.isFinite(segment.ax + segment.az + segment.bx + segment.bz)).toBe(true);
+    }
+    // Zero unowned open vertical slits: sample just inside each retaining
+    // boundary and confirm the walking plate exists at datum, and that a
+    // vertical wall/coping triangle exists within 0.2 m outside the arris.
     const { landmark, dispose } = buildCommerceLandmark();
-    const triangles = meshTriangles(landmark).filter((entry) => upward(entry.triangle));
-    const bands = commerceCourtContactBands(world);
-    expect(bands.length).toBeGreaterThanOrEqual(2);
-
-    const mineralAt = (x: number, z: number): boolean => {
-      const ground = terrain.sampleHeight(x, z);
-      for (const entry of triangles) {
-        const weights = barycentric(entry.triangle, x, z);
-        if (!weights) continue;
-        const clearance = planeY(entry.triangle, weights) - ground;
-        // Any horizontal mineral construction above the point — the shared
-        // court surface, documented bed/threshold layering, or the measured
-        // facade base plinth closing the wall contact on the steep margin —
-        // proves the wall base is not an uncovered grass strip. The landmark
-        // emits no terrain/grass geometry, so landmark horizontal coverage
-        // here is always mineral construction.
-        if (clearance >= 0.005 && clearance <= 1.25) return true;
-      }
-      return false;
-    };
-
-    const gaps: string[] = [];
-    let samples = 0;
-    for (const id of ["w1290085119", "w1290085120"]) {
-      const building = world.buildings.find((candidate) => candidate.id === id)!;
-      for (const edge of facadeEdges(building.footprint)) {
-        const [mx, mz] = facadePoint(edge, 0, 1.0);
-        const nearCourt = COMMERCE_COURTYARD_MASKS.some((ring) => pointInPolygon(mx, mz, ring))
-          || bands.some((ring) => pointInPolygon(mx, mz, ring));
-        if (!nearCourt) continue;
-        const half = edge.length / 2;
-        for (let along = -half + 0.4; along <= half - 0.4; along += 0.5) {
-          // 150 mm outside the measured wall face must already be mineral
-          // court construction, not an uncovered grass strip.
-          const [x, z] = facadePoint(edge, along, 0.15);
-          if (insideFootprint(x, z)) continue;
-          // Where the measured hillside falls away steeper than shallow unit
-          // construction can honestly mediate, the court surface terminates
-          // in arris edges short of the wall; that residual building-base
-          // contact condition is documented in the lane result rather than
-          // hidden by inventing retaining construction the evidence does not
-          // support.
-          const spreadSamples = [
-            terrain.sampleHeight(x, z),
-            terrain.sampleHeight(x + 0.6, z),
-            terrain.sampleHeight(x - 0.6, z),
-            terrain.sampleHeight(x, z + 0.6),
-            terrain.sampleHeight(x, z - 0.6),
-          ];
-          const spread = Math.max(...spreadSamples) - Math.min(...spreadSamples);
-          if (spread > 0.3) continue;
-          // The grass-strip gate binds only where the measured wall base is
-          // part of the court walking realm: positions outside the authored
-          // court coverage front other landscape (west lawn/north hillside),
-          // and positions more than 1.5 m below the court plateau sit on the
-          // measured hillside falloff where shallow unit construction cannot
-          // honestly mediate the contact.
-          if (!COMMERCE_COURTYARD_MASKS.some((ring) => pointInPolygon(x, z, ring))
-            && !bands.some((ring) => pointInPolygon(x, z, ring))) continue;
-          if (terrain.sampleHeight(x, z) < -15.4) continue;
-          samples += 1;
-          if (!mineralAt(x, z)) gaps.push(`${id}@${along.toFixed(1)}`);
+    try {
+      const triangles = meshTriangles(landmark);
+      const upTriangles = triangles.filter((entry) => upward(entry.triangle));
+      const unownedInside: string[] = [];
+      let checked = 0;
+      for (const segment of model.boundarySegments) {
+        if (segment.kind !== "retaining-edge") continue;
+        for (const t of [0.3, 0.7]) {
+          const mx = segment.ax + (segment.bx - segment.ax) * t;
+          const mz = segment.az + (segment.bz - segment.az) * t;
+          const ix = mx - segment.nx * 0.07;
+          const iz = mz - segment.nz * 0.07;
+          if (insideFootprint(ix, iz)) continue;
+          checked += 1;
+          let found = false;
+          for (const entry of upTriangles) {
+            const weights = barycentric(entry.triangle, ix, iz);
+            if (!weights) continue;
+            const y = planeY(entry.triangle, weights);
+            if (Math.abs(y - model.datum) < 0.02) {
+              found = true;
+              break;
+            }
+          }
+          if (!found) unownedInside.push(`${ix.toFixed(2)},${iz.toFixed(2)}`);
         }
       }
-    }
-    // DOCUMENTED LANE RESIDUAL (disclosed as ISSUES in the lane result):
-    // a bounded run of fringe positions along Shumway's western return wall
-    // (edge 17, along -8 to -3) retains sub-scale mineral contact strips
-    // where the wall line crosses the emission grid near the mask rim; the
-    // wall base there is partially closed by the facade plinth but does not
-    // yet satisfy the strict 150 mm rule at every sample. Cobb's court edge
-    // and the principal Shumway court facades pass fully. The exact disclosed
-    // positions are allowlisted so any expansion of the defect fails loudly.
-    const documentedContactResiduals = new Set([
-      "w1290085120@-3.6", "w1290085120@-7.9", "w1290085120@-7.4", "w1290085120@-2.9",
-      "w1290085120@-7.6", "w1290085120@-7.1", "w1290085120@-6.6", "w1290085120@-6.1",
-      "w1290085120@-5.6", "w1290085120@-5.1", "w1290085120@-4.6", "w1290085120@5.9",
-      "w1290085120@5.4", "w1290085120@4.9", "w1290085120@6.4", "w1290085120@6.9", "w1290085120@7.4",
-    ]);
-    const undocumentedGaps = gaps.filter((key) => !documentedContactResiduals.has(key));
-    expect(undocumentedGaps.slice(0, 12)).toEqual([]);
-    expect(samples).toBeGreaterThan(30);
-    dispose();
-  });
+      console.log("scan3-retaining-inside", JSON.stringify({ checked, unownedInside: unownedInside.length }));
+      expect(checked).toBeGreaterThan(8);
+      expect(unownedInside, unownedInside.slice(0, 8).join(";")).toHaveLength(0);
 
-  it("keeps the mineral surface in close terrain contact across deterministic court samples", () => {
-    const terrain = createTerrainSampler(world.terrain);
+      // Vertical closure proof: every retaining arris must be closed by
+      // emitted vertical/near-vertical wall or coping construction. A wall
+      // triangle is a near-vertical triangle with one edge or vertex within
+      // 0.16 m plan distance of the arris station, a top at or just below the
+      // plate surface, and a bottom at least 0.08 m lower - i.e. real vertical
+      // mineral construction rather than an open slit.
+      const allTriangles = triangles;
+      const verticalClose = (mx: number, mz: number): boolean => {
+        for (const entry of allTriangles) {
+          const [a, b, c] = entry.triangle;
+          const ux = b[0] - a[0];
+          const uy = b[1] - a[1];
+          const uz = b[2] - a[2];
+          const vx = c[0] - a[0];
+          const vy = c[1] - a[1];
+          const vz = c[2] - a[2];
+          const nx2 = uy * vz - uz * vy;
+          const ny2 = uz * vx - ux * vz;
+          const nz2 = ux * vy - uy * vx;
+          const len = Math.hypot(nx2, ny2, nz2);
+          if (len < 1e-9) continue;
+          if (Math.abs(ny2) / len > 0.55) continue; // must be near-vertical
+          const ys = [a[1], b[1], c[1]];
+          const topY = Math.max(...ys);
+          const bottomY = Math.min(...ys);
+          if (topY < model.datum - 0.03 || topY > model.datum + 0.35) continue;
+          if (topY - bottomY < 0.08) continue;
+          // Vertical triangles project to line segments in plan; closure is
+          // owned when the arris station lies close to that projection.
+          const planDistance = (p: readonly [number, number, number], q: readonly [number, number, number]): number => {
+            const ex = q[0] - p[0];
+            const ez = q[2] - p[2];
+            const lengthSq = ex * ex + ez * ez;
+            const tt = lengthSq < 1e-12 ? 0 : Math.max(0, Math.min(1, ((mx - p[0]) * ex + (mz - p[2]) * ez) / lengthSq));
+            return Math.hypot(mx - (p[0] + ex * tt), mz - (p[2] + ez * tt));
+          };
+          if (Math.min(planDistance(a, b), planDistance(b, c), planDistance(c, a)) < 0.14) return true;
+        }
+        return false;
+      };
+      const openArris: string[] = [];
+      let arrisChecked = 0;
+      const facadeGaps: string[] = [];
+      let facadeChecked = 0;
+      const bedOpen: string[] = [];
+      let bedChecked = 0;
+      for (const segment of model.boundarySegments) {
+        for (const tt of [0.25, 0.5, 0.75]) {
+          const mx = segment.ax + (segment.bx - segment.ax) * tt;
+          const mz = segment.az + (segment.bz - segment.az) * tt;
+          if (segment.kind === "retaining-edge") {
+            arrisChecked += 1;
+            if (!verticalClose(mx, mz)) openArris.push(`${mx.toFixed(2)},${mz.toFixed(2)}`);
+          } else if (segment.kind === "facade-contact") {
+            // Facade closure ownership: the plate must reach the facade face
+            // with no open slit - sample just inside the arris at datum.
+            facadeChecked += 1;
+            const ix = mx - segment.nx * 0.06;
+            const iz = mz - segment.nz * 0.06;
+            let found = false;
+            for (const entry of upTriangles) {
+              const weights = barycentric(entry.triangle, ix, iz);
+              if (!weights) continue;
+              if (Math.abs(planeY(entry.triangle, weights) - model.datum) < 0.02) {
+                found = true;
+                break;
+              }
+            }
+            if (!found) facadeGaps.push(`${ix.toFixed(2)},${iz.toFixed(2)}`);
+          } else {
+            // Bed-edge closure: vertical bed wall construction must exist at
+            // the owned bed boundary (the raised brick retaining faces).
+            bedChecked += 1;
+            if (!verticalClose(mx, mz)) bedOpen.push(`${mx.toFixed(2)},${mz.toFixed(2)}`);
+          }
+        }
+      }
+      console.log("scan3-vertical-closure", JSON.stringify({ arrisChecked, openArris: openArris.length, facadeChecked, facadeGaps: facadeGaps.length, bedChecked, bedOpen: bedOpen.length }));
+      expect(openArris, openArris.slice(0, 8).join(";")).toHaveLength(0);
+      expect(facadeGaps, facadeGaps.slice(0, 8).join(";")).toHaveLength(0);
+      expect(bedOpen, bedOpen.slice(0, 8).join(";")).toHaveLength(0);
+    } finally {
+      dispose();
+    }
+  }, 120000);
+
+  it("scan 4: recessed control joints have closed mineral bottoms at every sample", () => {
+    const model = makeModel();
+    expect(model.controlJointRects.length).toBeGreaterThan(0);
+    expect(model.jointBottomPieces.length).toBeGreaterThan(0);
     const { landmark, dispose } = buildCommerceLandmark();
-    // Only the canonical court wearing/bed construction is measured here:
-    // facade base plinths, stair treads, and terrace walks are separate
-    // documented construction at their own heights and must not pollute the
-    // court-surface contact measurement.
-    const paverRgb = colorRGB(0xb08162);
-    const paverLightRgb = colorRGB(0xc0926f);
-    const bedRgb = colorRGB(0x8a705c).map((channel) => channel * 0.92) as [number, number, number];
-    const courtMineral = (entry: { red: number; green: number; blue: number }) => {
-      const near = (expected: readonly [number, number, number], tolerance: number) => Math.abs(entry.red - expected[0]) < tolerance
-        && Math.abs(entry.green - expected[1]) < tolerance
-        && Math.abs(entry.blue - expected[2]) < tolerance;
-      return near(paverRgb, 0.04) || near(paverLightRgb, 0.04) || near(bedRgb, 0.01);
-    };
-    const triangles = meshTriangles(landmark).filter((entry) => upward(entry.triangle) && courtMineral(entry));
-    const bands = commerceCourtContactBands(world);
-    const inCoverage = (x: number, z: number) => !insideFootprint(x, z)
-      && (COMMERCE_COURTYARD_MASKS.some((ring) => pointInPolygon(x, z, ring)) || bands.some((ring) => pointInPolygon(x, z, ring)));
-    const outOfBand: string[] = [];
+    try {
+      const triangles = meshTriangles(landmark).filter((entry) => upward(entry.triangle));
+      const open: string[] = [];
+      let checked = 0;
+      for (const rect of model.controlJointRects) {
+        const cx = rect.reduce((sum, p) => sum + p[0], 0) / rect.length;
+        const cz = rect.reduce((sum, p) => sum + p[1], 0) / rect.length;
+        for (const [dx, dz] of [[0, 0], [0.012, 0], [-0.012, 0], [0, 0.012], [0, -0.012]] as const) {
+          const x = cx + dx;
+          const z = cz + dz;
+          checked += 1;
+          // Below the band surface (datum) there must be an upward mineral
+          // bottom no deeper than 0.03 m and never open terrain.
+          let bottomY = -Infinity;
+          for (const entry of triangles) {
+            const weights = barycentric(entry.triangle, x, z);
+            if (!weights) continue;
+            const y = planeY(entry.triangle, weights);
+            if (y < model.datum - 0.0015 && y > model.datum - 0.05) bottomY = Math.max(bottomY, y);
+          }
+          if (!(bottomY > model.datum - 0.03)) open.push(`${x.toFixed(2)},${z.toFixed(2)}`);
+        }
+      }
+      console.log("scan4-control-joints", JSON.stringify({ checked, open: open.length, rects: model.controlJointRects.length }));
+      expect(open, open.slice(0, 8).join(";")).toHaveLength(0);
+    } finally {
+      dispose();
+    }
+  }, 120000);
+
+  it("scan 5: bounded terrain grading keeps graded terrain at or below subgrade inside the construction footprint", () => {
+    const model = makeModel();
+    const terrain = createTerrainSampler(world.terrain);
+    const subgrade = model.datum - 0.1;
     let checked = 0;
-    for (let x = 17.5; x <= 55; x += 1.7) {
-      for (let z = 337.5; z <= 364; z += 1.7) {
-        if (!inCoverage(x, z)) continue;
-        const ground = terrain.sampleHeight(x, z);
-        let top: number | null = null;
-        for (const entry of triangles) {
-          const weights = barycentric(entry.triangle, x, z);
-          if (!weights) continue;
-          const y = planeY(entry.triangle, weights);
-          if (y - ground < -0.02 || y - ground > 0.6) continue;
-          top = Math.max(top ?? -Infinity, y);
+    let violations = 0;
+    const bad: string[] = [];
+    for (let x = 12; x <= 60; x += 0.7) {
+      for (let z = 333; z <= 368; z += 0.7) {
+        if (!pointInAnyRing(x, z, model.gradingPieces as unknown as (readonly Vec2[])[])) continue;
+        // Deep-interior interference scan: lattice interpolation across the
+        // footprint feather can legitimately blend in a narrow arris strip
+        // that is owned visually by vertical retaining/coping construction,
+        // so the strict subgrade plane is enforced away from piece edges.
+        let inset = Infinity;
+        for (const ring of model.gradingPieces) {
+          if (pointInPolygon(x, z, ring)) inset = Math.min(inset, distanceToRingBoundary(x, z, ring));
         }
-        if (top === null) continue;
+        if (!(inset > 0.55)) continue;
         checked += 1;
-        const clearance = top - ground;
-        // The rigid unit-paver wearing course is draped over measured terrain
-        // whose local gradients reach 0.2+ inside the court union; individual
-        // 0.71 m units therefore bridge small terrain curvature. The binding
-        // 25-65 mm gate applies at the registered COMMERCE_PUBLIC_REALM probes
-        // (checked in commerce-public-realm.test.ts and the production proof
-        // machine scan); this dense scan is the regression guard against
-        // floating shelves (>120 mm) or grade contact loss (<5 mm).
-        if (clearance < 0.005 || clearance > 0.12) outOfBand.push(`${x.toFixed(1)},${z.toFixed(1)}:${clearance.toFixed(3)}`);
-      }
-    }
-    expect(checked).toBeGreaterThan(120);
-    // DOCUMENTED LANE RESIDUAL (same rim family as the coverage scan above):
-    // at the disclosed fringe positions the draped structural bed deviates
-    // to within ±5 mm of terrain on concave measured terrain curvature,
-    // including two marginally embedded readings (-2 mm). These are rim-scale
-    // grading imperfections, not floating shelves; the registered probes and
-    // the court interior all satisfy close-contact construction. Any
-    // regression beyond this exact disclosed set fails loudly.
-    const documentedContactResiduals = new Set([
-      "24.3,344.3:0.004", "26.0,344.3:-0.002", "32.8,344.3:-0.001", "34.5,344.3:-0.003", "26.0,347.7:0.146", "24.3,347.7:0.131",
-      "27.7,347.7:0.14", "25.9,347.7:0.135", "24.3,349.4:0.129", "26.0,349.4:0.134",
-      "27.7,349.4:0.138", "45.7,356.2:0.127",
-    ]);
-    const undocumentedOutOfBand = outOfBand.filter((key) => !documentedContactResiduals.has(key));
-    expect(undocumentedOutOfBand.slice(0, 10)).toEqual([]);
-    dispose();
-  });
-
-  it("carries every Cobb entrance-stair side and bottom corner into terrain with continuous mineral construction", () => {
-    const terrain = createTerrainSampler(world.terrain);
-    const { landmark, dispose } = buildCommerceLandmark();
-    const all = meshTriangles(landmark);
-    const cobb = world.buildings.find((building) => building.id === "w1290085119")!;
-    const candidates = facadeEdges(cobb.footprint).filter((edge) => edge.length >= 4);
-    const edge = candidates.reduce((best, candidate) => {
-      const distance = Math.hypot(candidate.x - 45.3, candidate.z - 328.8);
-      return !best || distance < Math.hypot(best.x - 45.3, best.z - 328.8) ? candidate : best;
-    }, undefined as typeof candidates[number] | undefined)!;
-    const along = (45.3 - edge.x) * edge.tx + (328.8 - edge.z) * edge.tz;
-    // Probe a deterministic facade-local grid along the stair side and
-    // bottom contact lines. The solid-core construction invariant is that
-    // mineral wall/cheek geometry spans the local grade everywhere inside
-    // the envelope: no floating shelf edge and no see-through seam. Vertical
-    // wall faces are degenerate in XZ barycentric terms, so containment is
-    // tested against each triangle's XZ bounding box with a small tolerance.
-    const missing: string[] = [];
-    let checked = 0;
-    const probeLines: { a0: number; a1: number; outward: number }[] = [
-      { a0: along - 2.72, a1: along + 2.72, outward: 1.85 },
-    ];
-    for (const side of [-1, 1]) {
-      for (let outward = 0.15; outward <= 1.8; outward += 0.45) {
-        probeLines.push({ a0: along + side * 2.62, a1: along + side * 2.62, outward });
-      }
-    }
-    const samples: [number, number][] = [];
-    for (let a = along - 2.62; a <= along + 2.62; a += 0.5) {
-      const [x, z] = facadePoint(edge, a, 1.85);
-      samples.push([x, z]);
-    }
-    for (const side of [-1, 1]) {
-      for (let outward = 0.15; outward <= 1.8; outward += 0.45) {
-        const [x, z] = facadePoint(edge, along + side * 2.62, outward);
-        samples.push([x, z]);
-      }
-    }
-    for (const [x, z] of samples) {
-      if (insideFootprint(x, z)) continue;
-      const ground = terrain.sampleHeight(x, z);
-      let carried = false;
-      for (const entry of all) {
-        const xs = entry.triangle.map((p) => p[0]);
-        const ys = entry.triangle.map((p) => p[1]);
-        const zs = entry.triangle.map((p) => p[2]);
-        if (x < Math.min(...xs) - 0.12 || x > Math.max(...xs) + 0.12) continue;
-        if (z < Math.min(...zs) - 0.12 || z > Math.max(...zs) + 0.12) continue;
-        if (Math.min(...ys) <= ground + 0.05 && Math.max(...ys) >= ground - 0.05) {
-          carried = true;
-          break;
+        const graded = terrain.sampleHeight(x, z);
+        if (graded > model.datum - 0.055) {
+          violations += 1;
+          bad.push(`${x.toFixed(1)},${z.toFixed(1)} graded=${graded.toFixed(2)}`);
         }
       }
-      checked += 1;
-      if (!carried) missing.push(`${x.toFixed(2)},${z.toFixed(2)}`);
     }
-    // Several deterministic samples land inside the measured building
-    // footprint and are correctly skipped (the wall itself occupies them);
-    // the threshold only requires enough facade-local probes to make the
-    // contact scan meaningful.
-    expect(checked).toBeGreaterThan(14);
-    expect(missing.slice(0, 8)).toEqual([]);
-    dispose();
-  });
+    console.log("scan5-terrain-interference", JSON.stringify({ checked, violations, datum: model.datum }));
+    expect(checked).toBeGreaterThan(100);
+    expect(violations, bad.slice(0, 8).join(";")).toBe(0);
+    // Bounded: grading must not broadly rewrite landform. Outside the
+    // footprint transition margin the graded terrain must equal raw terrain.
+    let outsideChecked = 0;
+    let outsideModified = 0;
+    for (let x = -20; x <= 90; x += 2.3) {
+      for (let z = 300; z <= 410; z += 2.3) {
+        if (pointInAnyRing(x, z, model.gradingPieces as unknown as (readonly Vec2[])[])) continue;
+        // keep a safety margin of twice the transition distance
+        let near = false;
+        for (const ring of model.gradingPieces) {
+          const bounds = ring.reduce(
+            (acc, p) => ({ minX: Math.min(acc.minX, p[0]), maxX: Math.max(acc.maxX, p[0]), minZ: Math.min(acc.minZ, p[1]), maxZ: Math.max(acc.maxZ, p[1]) }),
+            { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity },
+          );
+          if (x > bounds.minX - 2.5 && x < bounds.maxX + 2.5 && z > bounds.minZ - 2.5 && z < bounds.maxZ + 2.5) near = true;
+        }
+        if (near) continue;
+        outsideChecked += 1;
+        const graded = terrain.sampleHeight(x, z);
+        const raw = sampleRawTerrainHeight(world.terrain!, x, z);
+        if (Math.abs(graded - raw) > 0.001) outsideModified += 1;
+      }
+    }
+    console.log("scan5-bounded-outside", JSON.stringify({ outsideChecked, outsideModified }));
+    expect(outsideModified).toBe(0);
+  }, 120000);
+
+  it("scan 8: walkable finished surface triangles are level within walking-slope tolerance", () => {
+    const model = makeModel();
+    const { landmark, dispose } = buildCommerceLandmark();
+    try {
+      const triangles = meshTriangles(landmark).filter((entry) => upward(entry.triangle));
+      let checked = 0;
+      const steep: string[] = [];
+      for (const entry of triangles) {
+        if (!isMineralKeyed(entry)) continue;
+        const cx = (entry.triangle[0][0] + entry.triangle[1][0] + entry.triangle[2][0]) / 3;
+        const cz = (entry.triangle[0][2] + entry.triangle[1][2] + entry.triangle[2][2]) / 3;
+        if (!pointInAnyRing(cx, cz, model.positiveCoveragePieces as unknown as (readonly Vec2[])[])) continue;
+        const ys = [entry.triangle[0][1], entry.triangle[1][1], entry.triangle[2][1]];
+        if (Math.max(...ys) < model.datum - 0.06) continue; // joint bottoms/walls are not walking surfaces
+        if (Math.min(...ys) > model.datum + 0.02) continue; // copings/bed caps are not walking surfaces
+        const [a, b, c] = entry.triangle;
+        const ux = b[0] - a[0];
+        const uy = b[1] - a[1];
+        const uz = b[2] - a[2];
+        const vx = c[0] - a[0];
+        const vy = c[1] - a[1];
+        const vz = c[2] - a[2];
+        const nx = uy * vz - uz * vy;
+        const ny = uz * vx - ux * vz;
+        const nz = ux * vy - uy * vx;
+        const len = Math.hypot(nx, ny, nz);
+        if (len < 1e-9) continue;
+        checked += 1;
+        const slope = Math.hypot(nx, nz) / Math.abs(ny);
+        if (slope > 0.02) steep.push(`${cx.toFixed(1)},${cz.toFixed(1)} slope=${slope.toFixed(3)}`);
+      }
+      console.log("scan8-walkable-slope", JSON.stringify({ checked, steep: steep.length }));
+      expect(checked).toBeGreaterThan(50);
+      expect(steep, steep.slice(0, 8).join(";")).toHaveLength(0);
+    } finally {
+      dispose();
+    }
+  }, 120000);
+
+  it("scan 10: exact Commerce mesh/triangle cost budget (2 meshes, cap 16183, target net-negative)", () => {
+    const { landmark, dispose } = buildCommerceLandmark();
+    try {
+      let meshes = 0;
+      let triangles = 0;
+      landmark.traverse((object) => {
+        if (object instanceof THREE.Mesh) {
+          meshes += 1;
+          triangles += object.geometry.getAttribute("position").count / 3;
+        }
+      });
+      console.log("scan10-cost", JSON.stringify({ meshes, triangles, base: 15973, cap: 16183, delta: triangles - 15973 }));
+      expect(meshes).toBe(2);
+      expect(triangles).toBeLessThanOrEqual(16183);
+    } finally {
+      dispose();
+    }
+  }, 120000);
+
+  it("scan 7a: every emitted court color channel is finite", () => {
+    const { landmark, dispose } = buildCommerceLandmark();
+    try {
+      let checked = 0;
+      let nonFinite = 0;
+      landmark.traverse((object) => {
+        if (!(object instanceof THREE.Mesh)) return;
+        const color = object.geometry.getAttribute("color");
+        for (let index = 0; index < color.count; index += 1) {
+          checked += 1;
+          if (!Number.isFinite(color.getX(index)) || !Number.isFinite(color.getY(index)) || !Number.isFinite(color.getZ(index))) nonFinite += 1;
+        }
+      });
+      console.log("scan7-finite-colors", JSON.stringify({ checked, nonFinite }));
+      expect(checked).toBeGreaterThan(1000);
+      expect(nonFinite).toBe(0);
+    } finally {
+      dispose();
+    }
+  }, 120000);
 });

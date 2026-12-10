@@ -2,6 +2,7 @@ import { chromium } from "@playwright/test";
 import { mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { execSync } from "node:child_process";
 import { createWorldMaterials } from "../src/game/render/materials.ts";
 import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { buildLandmarks } from "../src/game/world/landmarks.ts";
@@ -13,14 +14,21 @@ if (!url || !outDir) {
   process.exit(2);
 }
 
-const LANE_ID = "commerce-public-realm-v1";
+const LANE_ID = "commterrace1-commerce-terrace-court";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const MAX_SETTLE_DRIFT_METERS = 0.05;
-const MAX_COMMERCE_TRIANGLES = 20_000;
+const EXACT_BASE_COMMERCE_ISOLATED_TRIANGLES = 15_973;
+const MAX_COMMERCE_TRIANGLES = EXACT_BASE_COMMERCE_ISOLATED_TRIANGLES + 210;
 const RENDERER_DELTA_BOUNDS = {
   maxAdditionalCallsPerView: 0,
-  maxAdditionalTrianglesPerView: 7_500,
+  maxAdditionalTrianglesPerView: 210,
+  targetApproximateTrianglesPerView: -396,
+  conservativeStressProjectionTrianglesPerView: 42,
+};
+const FRAME_TIME_BOUNDS = {
+  maxMeanFrameMs: 10,
+  maxP95FrameMs: 14,
 };
 let lockHeld = false;
 
@@ -64,6 +72,12 @@ function releaseBrowserProofLock() {
 process.once("exit", releaseBrowserProofLock);
 
 const world = JSON.parse(await readFile(path.join(process.cwd(), "public/data/world.json"), "utf8"));
+const scanningProcess = {
+  headSha: execSync("git rev-parse HEAD", { encoding: "utf8" }).trim(),
+  worktreeDiffSha256: execSync("git diff --binary | sha256sum", { encoding: "utf8" }).trim().split(/\s+/)[0],
+  targetUrl: url,
+  nodeSideLandmarkCostScan: "lane-source-only diagnostic; baseline renderer comparison uses the externally archived exact-base browser summary, never this lane-static scan",
+};
 const collision = createCollisionSystem(world);
 const terrain = createTerrainSampler(world.terrain);
 
@@ -222,7 +236,7 @@ await page.evaluate(() => {
 
 const results = [];
 for (const [index, view] of views.entries()) {
-  const groundY = terrain.sampleHeight(view.x, view.z);
+  const groundY = collision.raycastDown(view.x, view.z, 80) ?? terrain.sampleHeight(view.x, view.z);
   const yaw = yawToward(view.x, view.z, view.targetX, view.targetZ);
   await page.evaluate(({ x, z, yaw: nextYaw, groundY: nextGroundY }) => {
     window.__UVA_PERF__?.teleport(x, z, nextYaw, nextGroundY);
@@ -252,6 +266,9 @@ for (const [index, view] of views.entries()) {
     calls: state.renderer.calls - rendererBaseline.calls,
     triangles: state.renderer.triangles - rendererBaseline.triangles,
   } : null;
+  const frameCost = frameCostSummary(state.frameSamples);
+  const frameTimeViolation = (frameCost.meanFrameMs ?? Infinity) > FRAME_TIME_BOUNDS.maxMeanFrameMs
+    || (frameCost.p95FrameMs ?? Infinity) > FRAME_TIME_BOUNDS.maxP95FrameMs;
   const rendererCostViolation = rendererDelta === null
     ? false
     : rendererDelta.calls > RENDERER_DELTA_BOUNDS.maxAdditionalCallsPerView
@@ -278,7 +295,8 @@ for (const [index, view] of views.entries()) {
     rendererBaseline,
     rendererDelta,
     rendererCostViolation,
-    frameCost: frameCostSummary(state.frameSamples),
+    frameCost,
+    frameTimeViolation,
     player: state.player,
     world: state.world,
     renderer: state.renderer,
@@ -294,7 +312,7 @@ const summary = {
   ok: consoleErrors.length === 0
     && pageErrors.length === 0
     && !commerceCostViolation
-    && results.every((result) => !result.collisionViolation && !result.settlePositionViolation && !result.rendererCostViolation),
+    && results.every((result) => !result.collisionViolation && !result.settlePositionViolation && !result.rendererCostViolation && !result.frameTimeViolation),
   progressionNote: "The browser proof pre-seeds the legitimate v5 save with all landmark ids only to suppress first-discovery celebration particles in evidence frames; production progression gameplay code is unchanged.",
   evidenceClassification: {
     measured: "OSM footprints/ways, committed entrance anchors, world terrain, and the measured w19779353 centerline/width/surface facts are used for placement.",
@@ -309,15 +327,18 @@ const summary = {
     vulkanArgs: VULKAN_ARGS,
   },
   baselinePath: baselinePath || null,
+  scanningProcess,
   landmarkCosts: costs,
   commerceCostViolation,
   rendererDeltaBounds: RENDERER_DELTA_BOUNDS,
+  frameTimeBounds: FRAME_TIME_BOUNDS,
   maxSettleDriftMetersAllowed: MAX_SETTLE_DRIFT_METERS,
   totals: {
     views: results.length,
     collisionViolations: results.filter((result) => result.collisionViolation).length,
     settlePositionViolations: results.filter((result) => result.settlePositionViolation).length,
     rendererCostViolations: results.filter((result) => result.rendererCostViolation).length,
+    frameTimeViolations: results.filter((result) => result.frameTimeViolation).length,
     maxSettleDriftMeters: Math.max(...results.map((result) => result.settleDrift ?? Infinity)),
     maxAdditionalRendererCalls: results.some((result) => result.rendererDelta) ? Math.max(...results.map((result) => result.rendererDelta?.calls ?? -Infinity)) : null,
     maxAdditionalRendererTriangles: results.some((result) => result.rendererDelta) ? Math.max(...results.map((result) => result.rendererDelta?.triangles ?? -Infinity)) : null,
