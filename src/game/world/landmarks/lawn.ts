@@ -42,7 +42,7 @@ const SHUTTER_GREEN = 0x26362f;
 // warm off-white is an inference limited to the leaf finish.
 const STUDENT_DOOR_PAINT = 0xd8d2c2;
 const STUDENT_DOOR_PANEL_SHADOW = 0x938c7e;
-const SHUTTER_SHADOW = 0x1d2924;
+const SHUTTER_SHADOW = 0x121d17;
 const COLONNADE_CEILING_PLASTER = 0xe4ddcf;
 
 export const LAWN_COLONNADE_HERRINGBONE_MODEL = {
@@ -741,7 +741,7 @@ export const LAWN_COLONNADE_RHYTHM_MODEL = {
   fasciaProjectionMeters: 0.48,
   sashBarWidthMeters: 0.032,
   shutterWidthMeters: 0.27,
-  openingRevealDepthMeters: 0.105,
+  openingRevealDepthMeters: 0.091,
   columnBaseHeightMeters: 0.26,
   shutterHex: SHUTTER_GREEN,
   inference: "Column spacing is a low-poly reading of the repetitive HABS plan rhythm, not a claim of HABS-exact spacing. Generic student-room columns terminate at pavilion fronts rather than duplicating the documented pavilion portico orders. Reveal depths are walking-scale construction derivations rather than surveyed jamb dimensions.",
@@ -758,11 +758,10 @@ export const LAWN_COLONNADE_OPENING_MODEL = {
   doorCenterOffsetMeters: -0.84,
   windowCenterOffsetMeters: 0.62,
   doorWidthMeters: 0.96,
-  // The leaf surface extends 60 mm behind each side architrave. Because the
-  // measured room massing is explicitly not punched, that overlap keeps the
-  // pale door legible at glancing colonnade angles while the closer trim still
-  // crops the visible leaf to the inferred opening width.
-  doorLeafWidthMeters: 1.08,
+  // The leaf sits just inside the inferred clear opening rather than
+  // intersecting the beveled reveal returns; the surrounding deep shadow gap
+  // is part of the walking-scale recess reading.
+  doorLeafWidthMeters: 0.94,
   doorSillYMeters: 0.48,
   doorHeadYMeters: 2.42,
   windowWidthMeters: 0.86,
@@ -770,9 +769,22 @@ export const LAWN_COLONNADE_OPENING_MODEL = {
   windowSillYMeters: 0.78,
   windowHeadYMeters: 2.42,
   doorHex: STUDENT_DOOR_PAINT,
+  trimProudPlaneOffsetMeters: 0.125,
+  // Positive offsets project toward the covered walk from the uncut rear-wall
+  // plane. The deep window backing is therefore nearly three times the prior
+  // 12 mm appliqué offset while remaining well behind the proud architrave.
+  revealBackingPlaneOffsetMeters: 0.034,
+  glazingPlaneOffsetMeters: 0.034,
+  sashPlaneOffsetMeters: 0.042,
+  shutterPlaneOffsetMeters: 0.026,
+  doorLeafPlaneOffsetMeters: 0.058,
+  doorPanelCenterVerticalStileCueCount: 1,
+  doorPanelHorizontalRailCueCount: 2,
+  doorPanelRowCount: 3,
+  doorPanelColumnCount: 2,
   transomAssemblyCount: 0,
-  construction: "one door and one tall shuttered window per deterministic frontage room bay; consolidated simplified architrave family, single-sided backed glazing, no unsupported glazed transom, no punched room massing",
-  inference: "Exact opening widths/positions, pale door paint, simplified panel cues, and shutter face proportions are inferred from the walking-scale photograph rather than measured joinery.",
+  construction: "one door and one tall shuttered window per deterministic frontage room bay; beveled architrave/reveal planes, single-sided deep backed glazing, six-panel-type door cues, no unsupported glazed transom, no punched room massing",
+  inference: "Exact opening widths/positions, pale door paint, simplified panel cues, bevel angles, and shutter face proportions are inferred from the walking-scale photograph rather than measured joinery.",
 } as const;
 
 interface ColonnadeRun {
@@ -866,7 +878,7 @@ interface OpeningPlaneRectangle {
 
 function appendOpeningRectangles(rectangles: OpeningPlaneRectangle[], centerOffset: number, width: number, y0: number, y1: number): void {
   const trim = 0.11;
-  const trimPlane = 0.095;
+  const trimPlane = LAWN_COLONNADE_OPENING_MODEL.trimProudPlaneOffsetMeters;
   for (const side of [-1, 1]) {
     const center = centerOffset + side * (width / 2 + trim / 2);
     rectangles.push({ planeOffsetMeters: trimPlane, uMin: center - trim / 2, uMax: center + trim / 2, yMin: y0, yMax: y1 });
@@ -923,6 +935,22 @@ export interface LawnColonnadeOpeningScan {
   coplanarDuplicateTrimCount: number;
   minDoorWindowGapMeters: number;
   minAssemblyGapMeters: number;
+  doorPanelScan: {
+    centerVerticalStileCueCountPerDoor: number;
+    horizontalRailCueCountPerDoor: number;
+    rowCount: number;
+    columnCount: number;
+    panelCount: number;
+  };
+  revealDepthScan: {
+    trimProudPlaneOffsetMeters: number;
+    revealBackingPlaneOffsetMeters: number;
+    glazingPlaneOffsetMeters: number;
+    doorLeafPlaneOffsetMeters: number;
+    glazingBackingOffsetBeyondPriorMeters: number;
+    glazingToTrimPhysicalSeparationMeters: number;
+    doorLeafToTrimPhysicalSeparationMeters: number;
+  };
   perSide: Record<string, { bays: number; doors: number; shutteredWindows: number; columns: number }>;
 }
 
@@ -930,6 +958,30 @@ export interface LawnColonnadeOpeningScan {
  * emitter appends exactly one door assembly and one shuttered-window assembly
  * for every placement returned above; no mass subtraction or transom emitter
  * exists in the paired-opening path. */
+function colonnadeDoorPanelScan(): LawnColonnadeOpeningScan["doorPanelScan"] {
+  const model = LAWN_COLONNADE_OPENING_MODEL;
+  return {
+    centerVerticalStileCueCountPerDoor: model.doorPanelCenterVerticalStileCueCount,
+    horizontalRailCueCountPerDoor: model.doorPanelHorizontalRailCueCount,
+    rowCount: model.doorPanelRowCount,
+    columnCount: model.doorPanelColumnCount,
+    panelCount: model.doorPanelRowCount * model.doorPanelColumnCount,
+  };
+}
+
+function colonnadeRevealDepthScan(): LawnColonnadeOpeningScan["revealDepthScan"] {
+  const model = LAWN_COLONNADE_OPENING_MODEL;
+  return {
+    trimProudPlaneOffsetMeters: model.trimProudPlaneOffsetMeters,
+    revealBackingPlaneOffsetMeters: model.revealBackingPlaneOffsetMeters,
+    glazingPlaneOffsetMeters: model.glazingPlaneOffsetMeters,
+    doorLeafPlaneOffsetMeters: model.doorLeafPlaneOffsetMeters,
+    glazingBackingOffsetBeyondPriorMeters: model.glazingPlaneOffsetMeters - 0.012,
+    glazingToTrimPhysicalSeparationMeters: model.trimProudPlaneOffsetMeters - model.glazingPlaneOffsetMeters,
+    doorLeafToTrimPhysicalSeparationMeters: model.trimProudPlaneOffsetMeters - model.doorLeafPlaneOffsetMeters,
+  };
+}
+
 export function scanLawnColonnadeOpeningRhythm(world: WorldSnapshot, terrain?: TerrainSampler): LawnColonnadeOpeningScan {
   const section = buildLawnSection(world, terrain);
   const empty = {
@@ -943,6 +995,8 @@ export function scanLawnColonnadeOpeningRhythm(world: WorldSnapshot, terrain?: T
     coplanarDuplicateTrimCount: 0,
     minDoorWindowGapMeters: 0,
     minAssemblyGapMeters: 0,
+    doorPanelScan: colonnadeDoorPanelScan(),
+    revealDepthScan: colonnadeRevealDepthScan(),
     perSide: {},
   } satisfies LawnColonnadeOpeningScan;
   if (!section) return empty;
@@ -974,6 +1028,8 @@ export function scanLawnColonnadeOpeningRhythm(world: WorldSnapshot, terrain?: T
     coplanarDuplicateTrimCount: colonnadeCoplanarTrimOverlapCount() * bayCount,
     minDoorWindowGapMeters: Number.isFinite(minDoorWindowGapMeters) ? minDoorWindowGapMeters : 0,
     minAssemblyGapMeters: pairedAssemblyGapMeters(),
+    doorPanelScan: colonnadeDoorPanelScan(),
+    revealDepthScan: colonnadeRevealDepthScan(),
     perSide,
   };
 }
@@ -1003,11 +1059,77 @@ function pushRibbonUnderside(sink: GeometrySink, points: readonly Vec2[], width:
   }
 }
 
-/** Paper-thin projecting architrave pieces around a colonnade opening. The
- * paired-room rhythm doubles the number of opening families, so the redundant
- * perpendicular jamb strips are consolidated away: the 95 mm proud side/head/
- * sill planes still preserve the measured walking-scale reveal silhouette while
- * leaf, sash, and glazing sit on distinct recessed planes rather than z-fighting. */
+type OpeningQuadPoint = readonly [number, number, number];
+
+/** Single-sided planar quad whose winding and geometric normal face the
+ * covered walk. Unlike the shared vertical-panel helper, the four corners may
+ * step in depth; this is the inexpensive beveled reveal primitive used around
+ * colonnade openings. */
+function pushWalkFacingQuad(
+  sink: GeometrySink,
+  a: OpeningQuadPoint,
+  b: OpeningQuadPoint,
+  c: OpeningQuadPoint,
+  d: OpeningQuadPoint,
+  outwardX: number,
+  outwardZ: number,
+  hex: number,
+): void {
+  const abx = b[0] - a[0];
+  const aby = b[1] - a[1];
+  const abz = b[2] - a[2];
+  const acx = c[0] - a[0];
+  const acy = c[1] - a[1];
+  const acz = c[2] - a[2];
+  let qnx = aby * acz - abz * acy;
+  let qny = abz * acx - abx * acz;
+  let qnz = abx * acy - aby * acx;
+  const length = Math.hypot(qnx, qny, qnz) || 1;
+  qnx /= length;
+  qny /= length;
+  qnz /= length;
+  const flip = qnx * outwardX + qnz * outwardZ < 0;
+  if (flip) {
+    qnx = -qnx;
+    qny = -qny;
+    qnz = -qnz;
+  }
+  const [r, g, bl] = colorRGB(hex);
+  const aa = a;
+  const bb = flip ? d : b;
+  const cc = c;
+  const dd = flip ? b : d;
+  // The bevel primitive is currently used with a/d on the recessed arris and
+  // b/c on the proud arris. A restrained vertex-color falloff bakes the deep
+  // reveal occlusion without adding triangles, materials, textures, or draw
+  // calls; outer trim remains full painted-white albedo.
+  const pushShadedCornerTri = (
+    pa: OpeningQuadPoint,
+    sa: number,
+    pb: OpeningQuadPoint,
+    sb: number,
+    pc: OpeningQuadPoint,
+    sc: number,
+  ): void => {
+    sink.positions.push(pa[0], pa[1], pa[2], pb[0], pb[1], pb[2], pc[0], pc[1], pc[2]);
+    sink.normals.push(qnx, qny, qnz, qnx, qny, qnz, qnx, qny, qnz);
+    sink.colors.push(
+      r * sa, g * sa, bl * sa,
+      r * sb, g * sb, bl * sb,
+      r * sc, g * sc, bl * sc,
+    );
+    sink.triangleCount += 1;
+  };
+  pushShadedCornerTri(aa, 0.66, bb, flip ? 0.66 : 1, cc, 1);
+  pushShadedCornerTri(aa, 0.66, cc, 1, dd, flip ? 1 : 0.66);
+}
+
+/** Beveled architrave/reveal pieces around a colonnade opening. Each piece
+ * remains exactly one paper-thin quad—the same triangle cost as the prior flat
+ * appliqué—but its opening edge steps back to the deep backing plane while its
+ * outer edge stays on the 125 mm proud trim plane. The oblique vertical jambs
+ * catch walk-facing light as construction depth while the head and sill stay
+ * crisp flat casing/sill planes rather than folded paper. No room mass is punched. */
 function pushOpeningFrame(
   sink: GeometrySink,
   x: number,
@@ -1021,19 +1143,40 @@ function pushOpeningFrame(
   y1: number,
 ): void {
   const trim = 0.11;
-  const proud = 0.095;
-  const faceSign = verticalPanelNormalSign(tx, tz, nx, nz);
+  const proud = LAWN_COLONNADE_OPENING_MODEL.trimProudPlaneOffsetMeters;
+  const recessed = LAWN_COLONNADE_OPENING_MODEL.revealBackingPlaneOffsetMeters;
+  const point = (u: number, y: number, offset: number): OpeningQuadPoint => [
+    x + tx * u + nx * offset,
+    y,
+    z + tz * u + nz * offset,
+  ];
   for (const side of [-1, 1]) {
-    const cx = x + tx * side * (width / 2 + trim / 2) + nx * proud;
-    const cz = z + tz * side * (width / 2 + trim / 2) + nz * proud;
-    // Side architraves stop exactly at the sill/head arrises. Extending them
-    // into the horizontal pieces would create small coplanar overlap patches
-    // on the same proud trim plane; edge contact preserves the silhouette
-    // without z-fighting duplicate trim.
-    pushSingleSidedVerticalPanel(sink, cx, cz, tx, tz, trim, y0, y1, TRIM_WHITE, faceSign);
+    const center = side * (width / 2 + trim / 2);
+    const innerU = center - side * trim / 2;
+    const outerU = center + side * trim / 2;
+    // Side architraves stop exactly at the sill/head arrises. Their inner
+    // arris is recessed while the outer arris remains proud, forming a planar
+    // bevel instead of a separate coplanar trim/jamb pair.
+    pushWalkFacingQuad(
+      sink,
+      point(innerU, y0, recessed),
+      point(outerU, y0, proud),
+      point(outerU, y1, proud),
+      point(innerU, y1, recessed),
+      nx,
+      nz,
+      TRIM_WHITE,
+    );
   }
-  pushSingleSidedVerticalPanel(sink, x + nx * proud, z + nz * proud, tx, tz, width + trim * 2, y1, y1 + trim, TRIM_WHITE, faceSign);
-  pushSingleSidedVerticalPanel(sink, x + nx * proud, z + nz * proud, tx, tz, width + trim * 1.55, y0 - trim, y0, STONE, faceSign);
+  const faceSign = verticalPanelNormalSign(tx, tz, nx, nz);
+  const headWidth = width + trim * 2;
+  // Head and sill remain flat casing planes: folding them inward produced a
+  // paper-like wedge rather than masonry joinery. The sloped side jambs carry
+  // the reveal depth while these horizontal pieces preserve the evidenced
+  // crisp architrave/sill silhouette and occlude the jamb endpoints cleanly.
+  pushSingleSidedVerticalPanel(sink, x + nx * proud, z + nz * proud, tx, tz, headWidth, y1, y1 + trim, TRIM_WHITE, faceSign);
+  const sillWidth = width + trim * 1.55;
+  pushSingleSidedVerticalPanel(sink, x + nx * proud, z + nz * proud, tx, tz, sillWidth, y0 - trim, y0, STONE, faceSign);
 }
 
 /** Close-range colonnade sash and shutter cues. Bars are paper-thin planar
@@ -1053,27 +1196,32 @@ function pushColonnadeWindowDetail(
 ): void {
   const bar = LAWN_COLONNADE_RHYTHM_MODEL.sashBarWidthMeters;
   const faceSign = verticalPanelNormalSign(tx, tz, nx, nz);
-  const detailX = x + nx * 0.024;
-  const detailZ = z + nz * 0.024;
-  for (const offset of [-width / 6, width / 6]) {
-    pushSingleSidedVerticalPanel(sink, detailX + tx * offset, detailZ + tz * offset, tx, tz, bar, y0 + 0.04, y1 - 0.04, TRIM_WHITE, faceSign);
-  }
-  for (const fraction of [0.38, 0.66]) {
-    const y = y0 + (y1 - y0) * fraction;
-    // Horizontal sash bars sit 4 mm proud of the vertical bars so their
-    // crossings are layered joinery rather than coplanar z-fighting surfaces.
-    pushSingleSidedVerticalPanel(sink, detailX + nx * 0.004, detailZ + nz * 0.004, tx, tz, width * 0.88, y - bar / 2, y + bar / 2, TRIM_WHITE, faceSign);
-  }
+  const sashOffset = LAWN_COLONNADE_OPENING_MODEL.sashPlaneOffsetMeters;
+  const detailX = x + nx * sashOffset;
+  const detailZ = z + nz * sashOffset;
+  // One center meeting-stile cue keeps the backed glazing legible as a sash
+  // without spending the prior pair of close vertical appliqué strips. The
+  // redistributed triangles instead become horizontal shutter-louver shadows,
+  // which are the dominant dark texture in the walking-scale evidence.
+  pushSingleSidedVerticalPanel(sink, detailX, detailZ, tx, tz, bar, y0 + 0.04, y1 - 0.04, TRIM_WHITE, faceSign);
+  const railY = y0 + (y1 - y0) * 0.55;
+  // One horizontal meeting rail completes a restrained four-light sash cue.
+  // The second prior appliqué rail is redistributed into the more strongly
+  // evidenced shutter-louver shadow courses.
+  pushSingleSidedVerticalPanel(sink, detailX + nx * 0.004, detailZ + nz * 0.004, tx, tz, width * 0.88, railY - bar / 2, railY + bar / 2, TRIM_WHITE, faceSign);
   const shutterW = LAWN_COLONNADE_RHYTHM_MODEL.shutterWidthMeters;
+  const shutterOffset = LAWN_COLONNADE_OPENING_MODEL.shutterPlaneOffsetMeters;
   for (const side of [-1, 1]) {
-    const sx = x + tx * side * (width / 2 + shutterW / 2 + 0.045) + nx * 0.032;
-    const sz = z + tz * side * (width / 2 + shutterW / 2 + 0.045) + nz * 0.032;
-    // Full-height dark leaves carry the evidenced shuttered-window type. One
-    // restrained midrail shadow preserves the paneled-shutter reading at walking
-    // scale; exact louvers and hardware are intentionally not invented.
+    const sx = x + tx * side * (width / 2 + shutterW / 2 + 0.045) + nx * shutterOffset;
+    const sz = z + tz * side * (width / 2 + shutterW / 2 + 0.045) + nz * shutterOffset;
+    // Full-height dark leaves carry the evidenced shuttered-window type. Two
+    // narrow shadow courses read as louver separation at walking scale without
+    // inventing hardware or paying for dense individual slats.
     pushSingleSidedVerticalPanel(sink, sx, sz, tx, tz, shutterW, y0 - 0.01, y1 + 0.01, SHUTTER_GREEN, faceSign);
-    const railY = y0 + (y1 - y0) * 0.5;
-    pushSingleSidedVerticalPanel(sink, sx + nx * 0.004, sz + nz * 0.004, tx, tz, shutterW * 0.84, railY - 0.016, railY + 0.016, SHUTTER_SHADOW, faceSign);
+    for (const fraction of [0.4, 0.68]) {
+      const railY = y0 + (y1 - y0) * fraction;
+      pushSingleSidedVerticalPanel(sink, sx + nx * 0.004, sz + nz * 0.004, tx, tz, shutterW * 0.84, railY - 0.012, railY + 0.012, SHUTTER_SHADOW, faceSign);
+    }
   }
 }
 
@@ -1087,17 +1235,19 @@ function pushColonnadeDoorPanels(
   nz: number,
 ): void {
   const faceSign = verticalPanelNormalSign(tx, tz, nx, nz);
-  // Door panel moldings sit just proud of the leaf and just behind the 95 mm
-  // architrave plane. The compressed layer spacing keeps the uncut-massing
-  // surface assembly aligned at the very glancing interior proof angles while
-  // preserving distinct non-z-fighting planes.
-  const detailX = x + nx * 0.084;
-  const detailZ = z + nz * 0.084;
-  for (const offset of [-0.24, 0.24]) {
-    pushSingleSidedVerticalPanel(sink, detailX + tx * offset, detailZ + tz * offset, tx, tz, 0.04, 0.72, 2.16, STUDENT_DOOR_PANEL_SHADOW, faceSign);
-  }
+  // Door panel moldings sit just proud of the leaf while remaining recessed
+  // behind the 125 mm outer architrave arris. Distinct 4 mm layer steps avoid
+  // coplanar z-fighting at glancing interior proof angles.
+  const detailOffset = LAWN_COLONNADE_OPENING_MODEL.doorLeafPlaneOffsetMeters + 0.004;
+  const detailX = x + nx * detailOffset;
+  const detailZ = z + nz * detailOffset;
+  // Six-panel-type leaf grammar: one center vertical stile cue plus two
+  // interior horizontal rail cues divide the leaf into two columns and three
+  // rows. The prior pair of vertical cues produced a three-column/nine-panel
+  // reading contradicted by the walking-scale reference.
+  pushSingleSidedVerticalPanel(sink, detailX, detailZ, tx, tz, 0.04, 0.72, 2.16, STUDENT_DOOR_PANEL_SHADOW, faceSign);
   for (const y of [1.18, 1.78]) {
-    // Rails are 4 mm proud of the stile cues, avoiding coplanar cross overlap
+    // Rails are 4 mm proud of the stile cue, avoiding coplanar cross overlap
     // while retaining the restrained paneled-door reading.
     pushSingleSidedVerticalPanel(sink, detailX + nx * 0.004, detailZ + nz * 0.004, tx, tz, 0.76, y - 0.02, y + 0.02, STUDENT_DOOR_PANEL_SHADOW, faceSign);
   }
@@ -1200,8 +1350,8 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
     pushOpeningFrame(sink, doorX, doorZ, tx, tz, normalX, normalZ, openingModel.doorWidthMeters, openingModel.doorSillYMeters, openingModel.doorHeadYMeters);
     pushSingleSidedVerticalPanel(
       sink,
-      doorX + normalX * 0.07,
-      doorZ + normalZ * 0.07,
+      doorX + normalX * openingModel.doorLeafPlaneOffsetMeters,
+      doorZ + normalZ * openingModel.doorLeafPlaneOffsetMeters,
       tx,
       tz,
       openingModel.doorLeafWidthMeters,
@@ -1217,8 +1367,8 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
     pushOpeningFrame(sink, windowX, windowZ, tx, tz, normalX, normalZ, openingModel.windowWidthMeters, openingModel.windowSillYMeters, openingModel.windowHeadYMeters);
     pushSingleSidedVerticalPanel(
       sink,
-      windowX + normalX * 0.012,
-      windowZ + normalZ * 0.012,
+      windowX + normalX * openingModel.glazingPlaneOffsetMeters,
+      windowZ + normalZ * openingModel.glazingPlaneOffsetMeters,
       tx,
       tz,
       openingModel.windowGlazingWidthMeters,

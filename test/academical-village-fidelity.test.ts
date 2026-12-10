@@ -134,15 +134,16 @@ describe("Academical Village close-range fidelity model", () => {
     expect(meshCount(lawn)).toBe(1);
     expect(meshCount(pavilions)).toBe(1);
     expect(triangleCount(rotunda)).toBe(9930);
-    // Paired student-room openings are funded by deterministic redistribution:
-    // hidden lower-column caps, unsupported transom assemblies, duplicate-sided
-    // backed glazing, and redundant trim/jamb strips are removed. The exact
-    // pre-lane combined baseline was 24,327 triangles; the corrected rhythm is
-    // 140 triangles below that ceiling rather than additive triangle slop.
-    expect(triangleCount(lawn)).toBe(22812);
+    // Opening depth/readability is funded by deterministic redistribution:
+    // the door's incorrect second vertical cue and one redundant sash vertical/
+    // horizontal cue are removed while louver-shadow courses and zero-cost
+    // beveled reveal planes take their place. The LAWNORDER1 combined baseline
+    // was exactly 24,187 triangles; the redistributed assembly is 180 below
+    // that hard ceiling rather than additive triangle slop.
+    expect(triangleCount(lawn)).toBe(22632);
     expect(triangleCount(herringbone)).toBe(1375);
-    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(24187);
-    expect(triangleCount(lawn) + triangleCount(herringbone)).toBeLessThanOrEqual(24327);
+    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(24007);
+    expect(triangleCount(lawn) + triangleCount(herringbone)).toBeLessThanOrEqual(24187);
     expect(triangleCount(pavilions)).toBe(13268);
 
     const openingScan = scanLawnColonnadeOpeningRhythm(world, terrain);
@@ -160,6 +161,22 @@ describe("Academical Village close-range fidelity model", () => {
     expect(openingScan.perSide["-1"]).toMatchObject({ bays: 45, doors: 45, shutteredWindows: 45, columns: 56 });
     expect(openingScan.minDoorWindowGapMeters).toBeCloseTo(0.55, 5);
     expect(openingScan.minAssemblyGapMeters).toBeCloseTo(0.165, 5);
+    expect(openingScan.doorPanelScan).toEqual({
+      centerVerticalStileCueCountPerDoor: 1,
+      horizontalRailCueCountPerDoor: 2,
+      rowCount: 3,
+      columnCount: 2,
+      panelCount: 6,
+    });
+    expect(openingScan.revealDepthScan).toMatchObject({
+      trimProudPlaneOffsetMeters: 0.125,
+      revealBackingPlaneOffsetMeters: 0.034,
+      glazingPlaneOffsetMeters: 0.034,
+      doorLeafPlaneOffsetMeters: 0.058,
+    });
+    expect(openingScan.revealDepthScan.glazingBackingOffsetBeyondPriorMeters).toBeGreaterThanOrEqual(0.02);
+    expect(openingScan.revealDepthScan.glazingToTrimPhysicalSeparationMeters).toBeGreaterThanOrEqual(0.085);
+    expect(openingScan.revealDepthScan.doorLeafToTrimPhysicalSeparationMeters).toBeGreaterThanOrEqual(0.06);
     materials.dispose();
   });
 
