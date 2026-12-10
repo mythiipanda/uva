@@ -49,7 +49,7 @@ import {
   usesConstructedRoadSurface,
 } from "./hardscape";
 import { axisCoords, axisPoint, lawnAxis, type LawnAxis } from "./lawn";
-import { buildLawnSection, colonnadeStripPositionAt, sampleLongitudinalCenterline } from "./lawn-section";
+import { buildLawnSection, colonnadeStripPositionAt, sampleLongitudinalCenterline, type LawnSection } from "./lawn-section";
 import { composeTurfDetailTint, createGroundDetailLookup, type GroundDetailLookup, type TurfDetailSample } from "./ground-detail";
 import { pushClosedPerimeterBandTo, pushDashedRibbonTo, pushFlatRibbonSideBandsTo, pushFlatRibbonTo, pushWallStripTo } from "./ribbons";
 import { measuredRibbonFootprint, polygonDifferenceByVerticalDecomposition } from "./landmarks/new-cabell";
@@ -437,6 +437,7 @@ export function createCachedTerrainSampler(sampler: TerrainSampler): TerrainSamp
 
 const NEW_CABELL_CURVED_EAST_WALKWAY_ID = "w879956819";
 const NEW_CABELL_CURVED_WEST_WALKWAY_ID = "w879956821";
+export const LAWN_COLONNADE_HERRINGBONE_FOOTWAY_IDS = Object.freeze(["w267801594", "w267801599"]);
 
 export function hardscapeEmissionLines(lines: readonly WorldLine[]): readonly WorldLine[] {
   const east = lines.find((line) => line.id === NEW_CABELL_CURVED_EAST_WALKWAY_ID);
@@ -1049,6 +1050,8 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
       })
     : []);
   const hardscapeExclusionMasks = [...plazaMasks, ...measuredStairSupportMasks];
+  const lawnSection = axis ? buildLawnSection(world) : null;
+  const colonnadeOwnershipMasksByLineId = lawnSection ? colonnadeHerringboneOwnershipMasks(lawnSection) : new Map<string, SurfaceMask[]>();
   const structuredCrossings = collectStructuredCrossings(world, terrain);
   const circulationSlices = collectCirculationCrossSections(world);
   const circulationSliceByRoadId = new Map(circulationSlices.map((slice) => [slice.line.id, slice]));
@@ -1190,8 +1193,12 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
       continue;
     }
     if (measuredStairs.byLineId.has(line.id)) continue;
-    const runs = clipPolylineOutsideMasks(points, hardscapeExclusionMasks);
-    const edgeRuns = clipPolylineOutsideMasks(edgePoints, hardscapeExclusionMasks);
+    const colonnadeOwnershipMasks = colonnadeOwnershipMasksByLineId.get(line.id) ?? [];
+    const lineExclusionMasks = colonnadeOwnershipMasks.length > 0
+      ? [...hardscapeExclusionMasks, ...colonnadeOwnershipMasks]
+      : hardscapeExclusionMasks;
+    const runs = clipPolylineOutsideMasks(points, lineExclusionMasks);
+    const edgeRuns = clipPolylineOutsideMasks(edgePoints, lineExclusionMasks);
     const centralLawn = axis && isCentralLawnPath(line, axis);
     if (line.circulation?.feature === "crossing") {
       for (const run of runs) {
@@ -1428,6 +1435,60 @@ function collectSurfaceMasks(areas: readonly WorldArea[], kind: WorldArea["kind"
     masks.push({ outline: area.outline, holes: area.holes ?? [], minX, minZ, maxX, maxZ });
   }
   return masks;
+}
+
+function surfaceMaskFromOutline(outline: readonly Vec2[], holes: readonly Vec2[][] = []): SurfaceMask | null {
+  if (outline.length < 3) return null;
+  let minX = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxZ = -Infinity;
+  for (const point of outline) {
+    minX = Math.min(minX, point[0]);
+    minZ = Math.min(minZ, point[1]);
+    maxX = Math.max(maxX, point[0]);
+    maxZ = Math.max(maxZ, point[1]);
+  }
+  return { outline, holes, minX, minZ, maxX, maxZ };
+}
+
+/** Longitudinal ownership masks for the two measured covered-walk footways.
+ * The evidence-specific herringbone mesh owns the walking surface between the
+ * measured service-roof strip endpoints. These masks are deliberately keyed to
+ * the two measured OSM footways only: they are not a general terrain-contact
+ * or hardscape conformance change, and they leave the same footways intact
+ * north/south of the covered strip where no custom replacement floor exists. */
+function colonnadeHerringboneOwnershipMasks(section: LawnSection): Map<string, SurfaceMask[]> {
+  const masksByLineId = new Map<string, SurfaceMask[]>();
+  for (const side of [-1, 1] as const) {
+    const line = section.colonnadePaths[side];
+    const model = section.colonnadeStrips[side];
+    if (!line || !model || !LAWN_COLONNADE_HERRINGBONE_FOOTWAY_IDS.includes(line.id)) continue;
+    let minL = Infinity;
+    let maxL = -Infinity;
+    for (const point of line.points) {
+      const coord = axisCoords(section.axis, point[0], point[1]);
+      if (coord.t < model.minT || coord.t > model.maxT) continue;
+      minL = Math.min(minL, coord.l);
+      maxL = Math.max(maxL, coord.l);
+    }
+    if (!Number.isFinite(minL) || !Number.isFinite(maxL)) continue;
+    // The mask only needs to contain the emitted centerline; ribbon breadth is
+    // already produced from that centerline. Include a small interpolation and
+    // construction margin without turning this into a broad lateral land grab.
+    const margin = Math.max(0.35, line.width * 0.5 + 0.08);
+    minL -= margin;
+    maxL += margin;
+    const outline = [
+      axisPoint(section.axis, model.minT, minL),
+      axisPoint(section.axis, model.maxT, minL),
+      axisPoint(section.axis, model.maxT, maxL),
+      axisPoint(section.axis, model.minT, maxL),
+    ];
+    const mask = surfaceMaskFromOutline(outline);
+    if (mask) masksByLineId.set(line.id, [mask]);
+  }
+  return masksByLineId;
 }
 
 function maskContainsPoint(mask: SurfaceMask, x: number, z: number): boolean {
