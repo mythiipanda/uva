@@ -23,11 +23,21 @@ export const NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS = 0.1;
 // NCBULLNOSE1 bounded inference: one-facet low-poly abstraction of the rounded
 // soapstone nose. The value is a horizontal crown inset, not a surveyed radius.
 export const NEW_CABELL_COURT_EDGE_CAP_CROWN_INSET_METERS = 0.035;
-export const NEW_CABELL_COURT_EDGE_BASE_RECESS_METERS = 0.04;
 export const NEW_CABELL_COURT_EDGE_EMBED_METERS = 0.035;
 export const NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS = 1.75;
 export const NEW_CABELL_COURT_EDGE_START_FRACTION = 0.04;
 export const NEW_CABELL_COURT_EDGE_END_FRACTION = 0.86;
+// NCFRAME1 bounded inference from the uncalibrated oblique Siteworks
+// photographs: regular support pitch is constrained to 0.75-1.0 m with a
+// central estimate near 0.85 m, and post width along the bench is constrained
+// to 0.15-0.2 m. These are explicitly not surveyed exact dimensions. The
+// deterministic pitch below is the longest regular pitch no greater than the
+// central estimate that closes the bounded chain exactly.
+export const NEW_CABELL_COURT_EDGE_SUPPORT_TARGET_PITCH_METERS = 0.85;
+export const NEW_CABELL_COURT_EDGE_SUPPORT_POST_WIDTH_METERS = 0.17;
+export const NEW_CABELL_COURT_EDGE_SUPPORT_POST_FACE_OFFSET_METERS = 0.025;
+export const NEW_CABELL_COURT_EDGE_GRAVEL_STRIP_WIDTH_METERS = 0.42;
+export const NEW_CABELL_COURT_EDGE_GRAVEL_SURFACE_LIFT_METERS = 0.012;
 
 /** Minimal terrain-sampling contract the owner needs for vertical datum. The
  * full TerrainSampler satisfies it; tests may pass the production sampler. */
@@ -122,6 +132,81 @@ export const NEW_CABELL_COURT_EDGE_SEGMENTS = NEW_CABELL_COURT_EDGE_BOUNDARY_FRA
 
 export function newCabellCourtEdgeFrames(): NewCabellCourtEdgeFrame[] {
   return NEW_CABELL_COURT_EDGE_BOUNDARY_FRACTIONS.map((fraction) => sampleNewCabellCourtEdgeFrame(fraction));
+}
+
+export interface NewCabellCourtEdgeSupportPosition {
+  readonly chainageMeters: number;
+  readonly fraction: number;
+  readonly segmentIndex: number;
+  readonly segmentT: number;
+  readonly x: number;
+  readonly z: number;
+  readonly dx: number;
+  readonly dz: number;
+  readonly nx: number;
+  readonly nz: number;
+}
+
+export interface NewCabellCourtEdgeSupportLayout {
+  readonly totalLengthMeters: number;
+  readonly pitchMeters: number;
+  readonly bayCount: number;
+  readonly positions: readonly NewCabellCourtEdgeSupportPosition[];
+}
+
+/** Continuous support rhythm along the rendered piecewise-linear bench-center
+ * chain. Positions are bay centers at one regular pitch across the whole
+ * bounded chain; they are not restarted at owner-segment boundaries, so the
+ * rhythm cannot bunch or drift where the measured curve kinks. The chain used
+ * here is exactly the offset owner chord emitted by rendering/collision. */
+export function newCabellCourtEdgeSupportLayout(): NewCabellCourtEdgeSupportLayout {
+  const frames = newCabellCourtEdgeFrames();
+  const lateral = NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+  const points = frames.map((frame) => ({
+    fraction: frame.fraction,
+    x: frame.x + frame.nx * lateral,
+    z: frame.z + frame.nz * lateral,
+  }));
+  const cumulative = [0];
+  for (let index = 0; index < points.length - 1; index += 1) {
+    cumulative.push(cumulative[index]! + Math.hypot(points[index + 1]!.x - points[index]!.x, points[index + 1]!.z - points[index]!.z));
+  }
+  const totalLengthMeters = cumulative[cumulative.length - 1]!;
+  const bayCount = Math.ceil(totalLengthMeters / NEW_CABELL_COURT_EDGE_SUPPORT_TARGET_PITCH_METERS);
+  const pitchMeters = totalLengthMeters / bayCount;
+  const sampleAt = (chainage: number): NewCabellCourtEdgeSupportPosition => {
+    let segmentIndex = points.length - 2;
+    for (let index = 0; index < points.length - 1; index += 1) {
+      if (chainage <= cumulative[index + 1]! + 1e-9) {
+        segmentIndex = index;
+        break;
+      }
+    }
+    const a = points[segmentIndex]!;
+    const b = points[segmentIndex + 1]!;
+    const length = Math.max(1e-9, cumulative[segmentIndex + 1]! - cumulative[segmentIndex]!);
+    const t = clamp01((chainage - cumulative[segmentIndex]!) / length);
+    const dx = (b.x - a.x) / length;
+    const dz = (b.z - a.z) / length;
+    return {
+      chainageMeters: chainage,
+      fraction: a.fraction + (b.fraction - a.fraction) * t,
+      segmentIndex,
+      segmentT: t,
+      x: a.x + (b.x - a.x) * t,
+      z: a.z + (b.z - a.z) * t,
+      dx,
+      dz,
+      nx: dz,
+      nz: -dx,
+    };
+  };
+  return {
+    totalLengthMeters,
+    pitchMeters,
+    bayCount,
+    positions: Object.freeze(Array.from({ length: bayCount }, (_, index) => sampleAt((index + 0.5) * pitchMeters))),
+  };
 }
 
 /** Wall-base vertical datum at one frame: the authoritative terrain height at
