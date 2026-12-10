@@ -32,12 +32,13 @@ if (!url || !outDir) {
   process.exit(2);
 }
 
-const LANE_ID = "lawnorder1-colonnade-rhythm";
+const LANE_ID = "lawnreveal1-opening-depth";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const MAX_SETTLE_DRIFT_METERS = 0.05;
-const EXACT_BASELINE_COSTS = { lawnTriangles: 22_952, herringboneTriangles: 1_375, combinedTriangles: 24_327, combinedMeshes: 2 };
+const EXACT_BASELINE_COSTS = { lawnTriangles: 22_812, herringboneTriangles: 1_375, combinedTriangles: 24_187, combinedMeshes: 2 };
 const MAX_COMBINED_LAWN_TRIANGLES = EXACT_BASELINE_COSTS.combinedTriangles;
+const TARGET_COMBINED_LAWN_TRIANGLES = 24_047;
 const RENDERER_DELTA_BOUNDS = { maxAdditionalCallsPerView: 0, maxAdditionalTrianglesPerView: 0 };
 const FRAME_TIME_BOUNDS = { maxMeanFrameMs: 10, maxP95FrameMs: 14 };
 const COLONNADE_INTERIOR_PIXEL_REGIONS = {
@@ -492,6 +493,11 @@ const views = [
   terrace("second-terrace-centerline", 166.2, 0, 171.8, 0, "LAWN terrace proof position: second terrace centerline"),
   terrace("lower-terrace-sequence", 205, 0, 245, 28, "LAWN terrace proof position: lower terrace sequence"),
   terrace("colonnade-clipped-floor", 158, 32.1, 172.5, 31.75, "LAWN terrace proof position: colonnade clipped floor"),
+  // Lane-specific close readability views are appended after the inherited
+  // regression sequence so renderer-memory deltas for the baseline-matched
+  // views are not contaminated by a different lazy-load visitation order.
+  terrace("east-single-bay-frontal", 155.07, 29.75, 155.07, 32.9, "LAWNREVEAL1 close frontal paired door/shuttered-window bay centered in a column gap"),
+  terrace("east-glancing-reveal", 118.7, 31.18, 123.2, 32.95, "LAWNREVEAL1 glancing beveled reveal and deep backing view"),
 ];
 
 function frameCostSummary(samples) {
@@ -517,7 +523,15 @@ const edgeRelationship = colonnadeEdgeRelationshipProof();
 const openingRhythmViolation = openingRhythm.bayCount !== 90 || openingRhythm.doorCount !== 90 || openingRhythm.shutteredWindowCount !== 90
   || openingRhythm.pairedCount !== 90 || openingRhythm.columnCount !== 115 || openingRhythm.unsupportedTransomCount !== 0
   || openingRhythm.roomMassPunctureCount !== 0 || openingRhythm.coplanarDuplicateTrimCount !== 0 || openingRhythm.minDoorWindowGapMeters <= 0
-  || openingRhythm.minAssemblyGapMeters <= 0;
+  || openingRhythm.minAssemblyGapMeters <= 0
+  || openingRhythm.doorPanelScan?.centerVerticalStileCueCountPerDoor !== 1
+  || openingRhythm.doorPanelScan?.horizontalRailCueCountPerDoor !== 2
+  || openingRhythm.doorPanelScan?.rowCount !== 3
+  || openingRhythm.doorPanelScan?.columnCount !== 2
+  || openingRhythm.doorPanelScan?.panelCount !== 6
+  || !(openingRhythm.revealDepthScan?.glazingBackingOffsetBeyondPriorMeters >= 0.02)
+  || !(openingRhythm.revealDepthScan?.glazingToTrimPhysicalSeparationMeters >= 0.085)
+  || !(openingRhythm.revealDepthScan?.doorLeafToTrimPhysicalSeparationMeters >= 0.06);
 const costDelta = {
   lawnTriangles: costs.lawn.triangles - EXACT_BASELINE_COSTS.lawnTriangles,
   herringboneTriangles: costs.herringbone.triangles - EXACT_BASELINE_COSTS.herringboneTriangles,
@@ -637,7 +651,7 @@ await browser.close();
 releaseBrowserProofLock();
 
 const summary = {
-  schemaVersion: "lawnorder1-colonnade-rhythm-proof-v1",
+  schemaVersion: "lawnreveal1-opening-depth-proof-v1",
   lane: LANE_ID,
   label,
   generatedAt: new Date().toISOString(),
@@ -645,6 +659,8 @@ const summary = {
   captureUrl: captureUrl.toString(),
   webgl,
   ok: consoleErrors.length === 0 && pageErrors.length === 0 && !costViolation && !openingRhythmViolation
+    && captureUrl.searchParams.get(UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM) === "1"
+    && captureUrl.searchParams.get(UVA_PROOF_HIDE_NPCS_QUERY_PARAM) === "1"
     && machine.support.violations === 0 && machine.support.missing === 0
     && machine.green.green === 0 && machine.green.mixed === 0
     && brickConformance.violations === 0 && brickConformance.paverInputs.violations === 0
@@ -652,11 +668,17 @@ const summary = {
     && paverProof.tone.mortarBelowBrick && paverProof.tone.mortarAbovePriorNearBlackRange && paverProof.tone.brickVariationRestrained
     && results.every((result) => !result.collisionViolation && !result.settlePositionViolation && !result.rendererCostViolation && !result.frameCostViolation),
   progressionNote: "The proof pre-seeds the legitimate v5 save only to suppress first-discovery celebration particles; production gameplay is unchanged.",
+  proofHiddenActors: {
+    localAvatarParam: UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM,
+    npcsParam: UVA_PROOF_HIDE_NPCS_QUERY_PARAM,
+    localAvatarHidden: captureUrl.searchParams.get(UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM) === "1",
+    npcsHidden: captureUrl.searchParams.get(UVA_PROOF_HIDE_NPCS_QUERY_PARAM) === "1",
+  },
   browserProofLock: { path: LOCK_DIR, owner: LANE_ID, acquisition: "atomic directory creation", preview: "external strictPort production preview", vulkanArgs: VULKAN_ARGS },
   baselinePath: baselinePath || null,
   costs,
   costDelta,
-  costBudget: { maxCombinedLawnTriangles: MAX_COMBINED_LAWN_TRIANGLES, exactBaselineCosts: EXACT_BASELINE_COSTS, expectedCombinedMeshes: EXACT_BASELINE_COSTS.combinedMeshes, rendererDeltaBounds: RENDERER_DELTA_BOUNDS, frameTimeBounds: FRAME_TIME_BOUNDS },
+  costBudget: { maxCombinedLawnTriangles: MAX_COMBINED_LAWN_TRIANGLES, targetCombinedLawnTriangles: TARGET_COMBINED_LAWN_TRIANGLES, exactBaselineCosts: EXACT_BASELINE_COSTS, expectedCombinedMeshes: EXACT_BASELINE_COSTS.combinedMeshes, rendererDeltaBounds: RENDERER_DELTA_BOUNDS, frameTimeBounds: FRAME_TIME_BOUNDS },
   costViolation,
   openingRhythm,
   openingRhythmViolation,
