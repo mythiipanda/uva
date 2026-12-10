@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
-import { COMMERCE_COURT_BRICK_HEX, COMMERCE_COURT_SLAB_HEX, createWorldMaterials } from "../src/game/render/materials";
+import { COMMERCE_COURT_BRICK_HEX, COMMERCE_COURT_SLAB_HEX, COMMERCE_RETAINING_BRICK_HEX, createWorldMaterials } from "../src/game/render/materials";
 import { buildLandmarks } from "../src/game/world/landmarks";
+import { COMMERCE_ACCESSIBLE_ROUTE_CHAIN } from "../src/game/world/landmarks/commerce-public-realm";
 import {
   COMMERCE_COURTYARD_MASKS,
   COMMERCE_TERRACE_BUILDING_IDS,
@@ -103,6 +104,7 @@ function pointInAnyRing(x: number, z: number, rings: readonly (readonly Vec2[])[
 
 const brickColor = colorRGB(COMMERCE_COURT_BRICK_HEX);
 const slabColor = colorRGB(COMMERCE_COURT_SLAB_HEX);
+const retainingColor = colorRGB(COMMERCE_RETAINING_BRICK_HEX);
 
 function colorDistance(entry: { red: number; green: number; blue: number }, target: readonly [number, number, number]): number {
   return Math.hypot(entry.red - target[0], entry.green - target[1], entry.blue - target[2]);
@@ -445,7 +447,248 @@ describe("Commerce terrace court mineral surface ownership", () => {
     }
   }, 120000);
 
-  it("scan 10: exact Commerce mesh/triangle cost budget (2 meshes, cap 16183, target net-negative)", () => {
+  it("scan 11: zero unowned raw-green facade-margin samples remain in the crescent/Cobb margin scan region", () => {
+    const model = makeModel();
+    const plantedPieces = model.plantedMargins.flatMap((margin) => margin.pieces);
+    expect(plantedPieces.length).toBeGreaterThan(0);
+    let total = 0;
+    let mineral = 0;
+    let building = 0;
+    let planted = 0;
+    let plantedEdgeRaster = 0;
+    const unowned: string[] = [];
+    // Parent-identified residual scan region: the crescent east wedge and the
+    // adjacent Cobb/Shumway margin strip. Every non-building, non-mineral
+    // sample must be exact planted-margin ownership; samples within 3.5 cm of
+    // ownership are classified as the continuous planted/mineral edge raster,
+    // not raw terrain.
+    for (let z = 351; z <= 356.2001; z += 0.2) {
+      for (let x = 39; x <= 47.5001; x += 0.2) {
+        total += 1;
+        if (insideFootprint(x, z)) {
+          building += 1;
+          continue;
+        }
+        if (pointInAnyRing(x, z, model.mineralPieces as unknown as (readonly Vec2[])[])) {
+          mineral += 1;
+          continue;
+        }
+        if (plantedPieces.some((piece) => pointInPolygon(x, z, piece))) {
+          planted += 1;
+          continue;
+        }
+        if (plantedPieces.some((piece) => distanceToRingBoundary(x, z, piece) < 0.035)) {
+          plantedEdgeRaster += 1;
+          continue;
+        }
+        unowned.push(`${x.toFixed(2)},${z.toFixed(2)}`);
+      }
+    }
+    console.log("scan11-facade-margin-ownership", JSON.stringify({ total, mineral, building, planted, plantedEdgeRaster, unowned: unowned.length, marginPieces: plantedPieces.length }));
+    expect(total).toBeGreaterThan(1000);
+    expect(planted).toBeGreaterThan(150);
+    expect(plantedEdgeRaster).toBeLessThanOrEqual(2);
+    expect(unowned, unowned.slice(0, 8).join(";")).toHaveLength(0);
+  }, 120000);
+
+  it("scan 12: every planted mass is owned, embedded, and clear of walking/access/facade ownership", () => {
+    const model = makeModel();
+    const terrain = createTerrainSampler(world.terrain);
+    const { landmark, dispose } = buildCommerceLandmark();
+    try {
+      const plantTriangles = meshTriangles(landmark).filter((entry) =>
+        entry.green > entry.red * 1.35
+        && entry.green > entry.blue * 1.35
+        && entry.green < 0.2
+        && (entry.triangle[0][0] + entry.triangle[1][0] + entry.triangle[2][0]) / 3 > 24,
+      );
+      const plantedPieces = model.plantedMargins.flatMap((margin) => margin.pieces);
+      const ownedAt = (x: number, z: number): { supportY: number } | null => {
+        if (model.plantedBeds.some((bed) => pointInPolygon(x, z, bed.polygon) || distanceToRingBoundary(x, z, bed.polygon) < 0.03)) {
+          return { supportY: model.datum + 0.16 };
+        }
+        if (plantedPieces.some((piece) => pointInPolygon(x, z, piece) || distanceToRingBoundary(x, z, piece) < 0.03)) {
+          return { supportY: terrain.sampleHeight(x, z) + 0.052 };
+        }
+        return null;
+      };
+      const distanceToSegment = (x: number, z: number, a: Vec2, b: Vec2): number => {
+        const ex = b[0] - a[0];
+        const ez = b[1] - a[1];
+        const lengthSq = ex * ex + ez * ez;
+        const t = lengthSq < 1e-9 ? 0 : Math.max(0, Math.min(1, ((x - a[0]) * ex + (z - a[1]) * ez) / lengthSq));
+        return Math.hypot(x - (a[0] + ex * t), z - (a[1] + ez * t));
+      };
+      const routeDistance = (x: number, z: number): number => {
+        let best = Infinity;
+        for (let index = 0; index < COMMERCE_ACCESSIBLE_ROUTE_CHAIN.length - 1; index += 1) {
+          best = Math.min(best, distanceToSegment(x, z, COMMERCE_ACCESSIBLE_ROUTE_CHAIN[index]!, COMMERCE_ACCESSIBLE_ROUTE_CHAIN[index + 1]!));
+        }
+        return best;
+      };
+
+      expect(plantTriangles.length).toBeGreaterThanOrEqual(7 * 18);
+      const outsideOwnership: string[] = [];
+      const walkingIntersections: string[] = [];
+      let minimumRouteDistance = Infinity;
+      let minimumFacadeDistance = Infinity;
+      let minimumStairDistance = Infinity;
+      for (const entry of plantTriangles) {
+        for (const vertex of entry.triangle) {
+          const x = vertex[0];
+          const z = vertex[2];
+          if (!ownedAt(x, z)) outsideOwnership.push(`${x.toFixed(2)},${z.toFixed(2)}`);
+          if (pointInAnyRing(x, z, model.mineralPieces as unknown as (readonly Vec2[])[])) {
+            walkingIntersections.push(`${x.toFixed(2)},${z.toFixed(2)}`);
+          }
+          minimumRouteDistance = Math.min(minimumRouteDistance, routeDistance(x, z));
+          minimumFacadeDistance = Math.min(minimumFacadeDistance, ...commerceFootprints.map((ring) => distanceToRingBoundary(x, z, ring)));
+          minimumStairDistance = Math.min(minimumStairDistance, Math.hypot(x - 45.3, z - 328.8));
+        }
+      }
+
+      // Connected-component proof: each clipped shrub mass is a continuous
+      // triangle component. Its lowest vertices must be below the supporting
+      // soil/mulch surface (embedded), not floating above it, and its crown
+      // must remain a low restrained mass rather than a dense tall bush.
+      const parent = plantTriangles.map((_, index) => index);
+      const find = (index: number): number => (parent[index] === index ? index : (parent[index] = find(parent[index]!)));
+      const union = (a: number, b: number): void => {
+        const ra = find(a);
+        const rb = find(b);
+        if (ra !== rb) parent[rb] = ra;
+      };
+      const vertexOwner = new Map<string, number>();
+      plantTriangles.forEach((entry, index) => {
+        for (const vertex of entry.triangle) {
+          const key = `${vertex[0].toFixed(4)},${vertex[1].toFixed(4)},${vertex[2].toFixed(4)}`;
+          const prior = vertexOwner.get(key);
+          if (prior === undefined) vertexOwner.set(key, index);
+          else union(index, prior);
+        }
+      });
+      const components = new Map<number, typeof plantTriangles>();
+      plantTriangles.forEach((entry, index) => {
+        const root = find(index);
+        const list = components.get(root) ?? [];
+        list.push(entry);
+        components.set(root, list);
+      });
+      const embeddingFailures: string[] = [];
+      let lowMasses = 0;
+      for (const component of components.values()) {
+        const vertices = component.flatMap((entry) => [...entry.triangle]);
+        const cx = vertices.reduce((sum, vertex) => sum + vertex[0], 0) / vertices.length;
+        const cz = vertices.reduce((sum, vertex) => sum + vertex[2], 0) / vertices.length;
+        const owner = ownedAt(cx, cz);
+        if (!owner) {
+          embeddingFailures.push(`${cx.toFixed(2)},${cz.toFixed(2)} owner-missing`);
+          continue;
+        }
+        const minY = Math.min(...vertices.map((vertex) => vertex[1]));
+        const maxY = Math.max(...vertices.map((vertex) => vertex[1]));
+        if (!(minY <= owner.supportY - 0.02 && minY >= owner.supportY - 0.085 && maxY <= owner.supportY + 0.43 && maxY >= owner.supportY + 0.18)) {
+          embeddingFailures.push(`${cx.toFixed(2)},${cz.toFixed(2)} min=${minY.toFixed(3)} max=${maxY.toFixed(3)} soil=${owner.supportY.toFixed(3)}`);
+        } else {
+          lowMasses += 1;
+        }
+      }
+      console.log("scan12-planted-masses", JSON.stringify({
+        triangles: plantTriangles.length,
+        components: components.size,
+        lowMasses,
+        outsideOwnership: outsideOwnership.length,
+        walkingIntersections: walkingIntersections.length,
+        minimumRouteDistance: Number(minimumRouteDistance.toFixed(3)),
+        minimumFacadeDistance: Number(minimumFacadeDistance.toFixed(3)),
+        minimumStairDistance: Number(minimumStairDistance.toFixed(3)),
+      }));
+      expect(components.size).toBeGreaterThanOrEqual(7);
+      expect(lowMasses).toBeGreaterThanOrEqual(7);
+      expect(outsideOwnership, outsideOwnership.slice(0, 8).join(";")).toHaveLength(0);
+      expect(walkingIntersections, walkingIntersections.slice(0, 8).join(";")).toHaveLength(0);
+      expect(embeddingFailures, embeddingFailures.slice(0, 8).join(";")).toHaveLength(0);
+      expect(minimumRouteDistance).toBeGreaterThan(0.8);
+      expect(minimumFacadeDistance).toBeGreaterThan(0.5);
+      expect(minimumStairDistance).toBeGreaterThan(8);
+    } finally {
+      dispose();
+    }
+  }, 120000);
+
+  it("scan 13: every high retaining arris has exact masonry ownership and a pale cap", () => {
+    const model = makeModel();
+    const { landmark, dispose } = buildCommerceLandmark();
+    try {
+      const triangles = meshTriangles(landmark);
+      const capTarget = [slabColor[0] * 0.98, slabColor[1] * 0.98, slabColor[2] * 0.98] as const;
+      const missingMasonry: string[] = [];
+      const missingCap: string[] = [];
+      let checked = 0;
+      for (const segment of model.boundarySegments) {
+        if (segment.kind !== "retaining-edge") continue;
+        const length = Math.hypot(segment.bx - segment.ax, segment.bz - segment.az);
+        if (length < 0.25) continue;
+        for (const t of [0.3, 0.7]) {
+          const mx = segment.ax + (segment.bx - segment.ax) * t;
+          const mz = segment.az + (segment.bz - segment.az) * t;
+          checked += 1;
+          let masonry = false;
+          let cap = false;
+          for (const entry of triangles) {
+            const [a, b, c] = entry.triangle;
+            const ux = b[0] - a[0];
+            const uy = b[1] - a[1];
+            const uz = b[2] - a[2];
+            const vx = c[0] - a[0];
+            const vy = c[1] - a[1];
+            const vz = c[2] - a[2];
+            const nx = uy * vz - uz * vy;
+            const ny = uz * vx - ux * vz;
+            const nz = ux * vy - uy * vx;
+            const normalLength = Math.hypot(nx, ny, nz);
+            if (normalLength < 1e-9) continue;
+            const vertical = Math.abs(ny) / normalLength <= 0.55;
+            const planDistance = (p: readonly [number, number, number], q: readonly [number, number, number]): number => {
+              const ex = q[0] - p[0];
+              const ez = q[2] - p[2];
+              const lengthSq = ex * ex + ez * ez;
+              const tt = lengthSq < 1e-12 ? 0 : Math.max(0, Math.min(1, ((mx - p[0]) * ex + (mz - p[2]) * ez) / lengthSq));
+              return Math.hypot(mx - (p[0] + ex * tt), mz - (p[2] + ez * tt));
+            };
+            if (vertical) {
+              const ys = [a[1], b[1], c[1]];
+              const topY = Math.max(...ys);
+              const bottomY = Math.min(...ys);
+              if (
+                topY >= model.datum - 0.03
+                && topY <= model.datum + 0.08
+                && topY - bottomY >= 0.2
+                && Math.min(planDistance(a, b), planDistance(b, c), planDistance(c, a)) < 0.14
+                && colorDistance(entry, retainingColor) < 0.025
+              ) masonry = true;
+            } else if (Math.abs(ny) / normalLength > 0.86) {
+              const weights = barycentric(entry.triangle, mx, mz);
+              if (weights) {
+                const y = planeY(entry.triangle, weights);
+                if (Math.abs(y - (model.datum + 0.008)) < 0.012 && colorDistance(entry, capTarget) < 0.03) cap = true;
+              }
+            }
+          }
+          if (!masonry) missingMasonry.push(`${mx.toFixed(2)},${mz.toFixed(2)}`);
+          if (!cap) missingCap.push(`${mx.toFixed(2)},${mz.toFixed(2)}`);
+        }
+      }
+      console.log("scan13-retaining-material-ownership", JSON.stringify({ checked, missingMasonry: missingMasonry.length, missingCap: missingCap.length }));
+      expect(checked).toBeGreaterThan(50);
+      expect(missingMasonry, missingMasonry.slice(0, 8).join(";")).toHaveLength(0);
+      expect(missingCap, missingCap.slice(0, 8).join(";")).toHaveLength(0);
+    } finally {
+      dispose();
+    }
+  }, 120000);
+
+  it("scan 10: exact Commerce mesh/triangle cost budget (2 meshes, cap 14625, target net-zero)", () => {
     const { landmark, dispose } = buildCommerceLandmark();
     try {
       let meshes = 0;
@@ -456,9 +699,9 @@ describe("Commerce terrace court mineral surface ownership", () => {
           triangles += object.geometry.getAttribute("position").count / 3;
         }
       });
-      console.log("scan10-cost", JSON.stringify({ meshes, triangles, base: 15973, cap: 16183, delta: triangles - 15973 }));
+      console.log("scan10-cost", JSON.stringify({ meshes, triangles, base: 14125, cap: 14625, delta: triangles - 14125 }));
       expect(meshes).toBe(2);
-      expect(triangles).toBeLessThanOrEqual(16183);
+      expect(triangles).toBeLessThanOrEqual(14625);
     } finally {
       dispose();
     }

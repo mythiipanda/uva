@@ -254,12 +254,14 @@ describe("COMMTERRACE1 Commerce court herringbone shader ownership", () => {
     expect(nonT).toBe(0);
   });
 
-  it("compiles as a narrowly double-keyed sine-free Commerce branch without disturbing turf ownership", () => {
+  it("compiles as a narrowly exact-keyed sine-free Commerce masonry branch without disturbing turf ownership", () => {
     const materials = createWorldMaterials();
     const shader = makeFakeShader();
     compileForTest(materials.solid, shader);
     expect(shader.fragmentShader).toContain("uvaCommerceBrickMask");
     expect(shader.fragmentShader).toContain("uvaCommerceSlabMask");
+    expect(shader.fragmentShader).toContain("uvaCommerceRetainingMask");
+    expect(shader.fragmentShader).toContain("uvaBrickMask = max(uvaBrickMask, uvaCommerceRetainingMask)");
     expect(shader.fragmentShader).toContain("uvaCommerceCourtRegion");
     expect(shader.fragmentShader).toContain("uvaTurfFiberDash");
     expect(shader.fragmentShader).not.toContain("uvaCommerceHerringboneCell");

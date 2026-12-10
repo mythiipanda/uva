@@ -14,15 +14,15 @@ if (!url || !outDir) {
   process.exit(2);
 }
 
-const LANE_ID = "commterrace1-commerce-terrace-court";
+const LANE_ID = "commterrace2-commerce-planted-retaining-margins";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const MAX_SETTLE_DRIFT_METERS = 0.05;
-const EXACT_BASE_COMMERCE_ISOLATED_TRIANGLES = 15_973;
-const MAX_COMMERCE_TRIANGLES = EXACT_BASE_COMMERCE_ISOLATED_TRIANGLES + 210;
+const EXACT_BASE_COMMERCE_ISOLATED_TRIANGLES = 14_125;
+const MAX_COMMERCE_TRIANGLES = 14_625;
 const RENDERER_DELTA_BOUNDS = {
   maxAdditionalCallsPerView: 0,
-  maxAdditionalTrianglesPerView: 210,
+  maxAdditionalTrianglesPerView: 500,
   targetApproximateTrianglesPerView: -396,
   conservativeStressProjectionTrianglesPerView: 42,
 };
@@ -113,6 +113,38 @@ const views = [
     z: 399,
     targetX: -24,
     targetZ: 393,
+  },
+  {
+    id: "cobb-walk-inside-east",
+    note: "COMMTERRACE2 residual view inside the Cobb walk looking east toward the court margin, planted edge, and raised-bed composition",
+    x: 28,
+    z: 345.5,
+    targetX: 49,
+    targetZ: 351,
+  },
+  {
+    id: "crescent-east-margin",
+    note: "COMMTERRACE2 residual view across the crescent toward the east facade-margin wedge and planted bed ownership",
+    x: 32,
+    z: 359.5,
+    targetX: 48,
+    targetZ: 352,
+  },
+  {
+    id: "court-reverse-west-connector",
+    note: "COMMTERRACE2 reverse court view west along the connector, checking raised-bed planting and facade-margin closure without disturbing the slab-band composition",
+    x: 41,
+    z: 360,
+    targetX: 25,
+    targetZ: 344,
+  },
+  {
+    id: "outer-retaining-west-margin",
+    note: "outdoor lower-grade southwest view facing the Cobb retaining arris, pale cap, masonry face, and adjacent grade/planted-edge composition at walking scale",
+    x: 12,
+    z: 334,
+    targetX: 20.5,
+    targetZ: 337.5,
   },
 ];
 
