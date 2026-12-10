@@ -55,6 +55,9 @@ describe("Commerce precinct landmark overlay", () => {
     // triangles. Physical-residual correction is replacement-first and must
     // stay within the required +500 net triangle target.
     expect(triangles).toBeLessThanOrEqual(16_050);
+    // COMMPLANT2 is a redistribution-only planting corrective: no net
+    // landmark-triangle increase over the COMMTERRACE2 14,179-triangle cost.
+    expect(triangles).toBeLessThanOrEqual(14_179);
     expect(landmark!.userData.triangleBudget.total).toBe(triangles);
     for (const id of Object.values(COMMERCE_PRECINCT_BUILDING_IDS)) {
       expect(result.consumedBuildingIds.has(id), `${id} should remain collision-safe ordinary massing`).toBe(false);

@@ -14,17 +14,17 @@ if (!url || !outDir) {
   process.exit(2);
 }
 
-const LANE_ID = "commterrace2-commerce-planted-retaining-margins";
+const LANE_ID = "commplant2-commerce-planting-realism";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const MAX_SETTLE_DRIFT_METERS = 0.05;
-const EXACT_BASE_COMMERCE_ISOLATED_TRIANGLES = 14_125;
-const MAX_COMMERCE_TRIANGLES = 14_625;
+const EXACT_BASE_COMMERCE_ISOLATED_TRIANGLES = 14_179;
+const MAX_COMMERCE_TRIANGLES = 14_179;
 const RENDERER_DELTA_BOUNDS = {
   maxAdditionalCallsPerView: 0,
-  maxAdditionalTrianglesPerView: 500,
-  targetApproximateTrianglesPerView: -396,
-  conservativeStressProjectionTrianglesPerView: 42,
+  maxAdditionalTrianglesPerView: 0,
+  targetApproximateTrianglesPerView: 0,
+  conservativeStressProjectionTrianglesPerView: 0,
 };
 const FRAME_TIME_BOUNDS = {
   maxMeanFrameMs: 10,
@@ -349,7 +349,7 @@ const summary = {
   evidenceClassification: {
     measured: "OSM footprints/ways, committed entrance anchors, world terrain, and the measured w19779353 centerline/width/surface facts are used for placement.",
     qualitativeDesignEvidence: "RAMSA/Glave/OLIN/UVA evidence guides spatial organization only; no imagery is copied or vendored.",
-    inference: "paver-unit size, mortar joints, terrace curb heights, planting bed dimensions, mulch form, masonry cladding thickness, and exact terrace edges are inferred walking-scale construction.",
+    inference: "paver-unit size, mortar joints, terrace curb heights, planting bed dimensions, mulch form, masonry cladding thickness, exact terrace edges, and type-level sparse heterogeneous low planting/young woody structure are inferred walking-scale construction; exact species and bed-by-bed planting positions remain unresolved.",
   },
   browserProofLock: {
     path: LOCK_DIR,

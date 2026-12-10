@@ -38,8 +38,8 @@ const STAIR_WALL = 0x77473c;
 const STAIR_CAP = 0xa9a397;
 const CONNECTOR_JOINT = 0x7b766d;
 const COURTYARD_GLASS = 0x18272c;
-const PLANTING_GREEN = 0x2f4b32;
-const PLANTING_LIGHT = 0x405f3d;
+const PLANTING_GREEN = 0x334831;
+const PLANTING_LIGHT = 0x3e5135;
 
 /**
  * Step-free evidence/probe chain authored from measured open space in the
@@ -749,11 +749,11 @@ function pushTerracePlanterBed(
     );
   }
 
-  // Type-level evergreen/groundcover masses supported by the reference
-  // courtyard photography. They reuse the existing clipped-mass shrub
-  // mechanism, remain inside the raised soil rectangle, and leave visible
-  // mulch between plants rather than filling the bed with cartoon-dense
-  // foliage. Exact species/spacing are unresolved and deliberately not claimed.
+  // Type-level sparse low/young planting supported by the reference courtyard
+  // photography. The clustered mechanism stays inside the raised soil
+  // rectangle and leaves visible mulch between plants rather than filling the
+  // bed with cartoon-dense foliage. Exact species/spacing are unresolved and
+  // deliberately not claimed.
   let longestA = bed[0]!;
   let longestB = bed[1]!;
   let longestLength = 0;
@@ -1070,6 +1070,158 @@ function pushMeasuredConnectorWalkOverlay(
   return pieces;
 }
 
+type PlantingPoint = [number, number, number];
+
+const PLANTING_OLIVE = 0x465236;
+const PLANTING_WOOD = 0x51402e;
+
+function upwardPlantingTriangle(
+  sink: GeometrySink,
+  a: PlantingPoint,
+  b: PlantingPoint,
+  c: PlantingPoint,
+  r: number,
+  g: number,
+  bl: number,
+): void {
+  const ux = b[0] - a[0];
+  const uz = b[2] - a[2];
+  const vx = c[0] - a[0];
+  const vz = c[2] - a[2];
+  const upward = uz * vx - ux * vz > 0;
+  const second = upward ? b : c;
+  const third = upward ? c : b;
+  // Use the actual sloping facet normal rather than a uniform vertical normal;
+  // otherwise the crown caps shade as single bright planar shards even when
+  // their vertices are intentionally uneven.
+  const sx = second[0] - a[0];
+  const sy = second[1] - a[1];
+  const sz = second[2] - a[2];
+  const tx = third[0] - a[0];
+  const ty = third[1] - a[1];
+  const tz = third[2] - a[2];
+  let nx = sy * tz - sz * ty;
+  let ny = sz * tx - sx * tz;
+  let nz = sx * ty - sy * tx;
+  const nl = Math.hypot(nx, ny, nz) || 1;
+  nx /= nl;
+  ny /= nl;
+  nz /= nl;
+  if (ny < 0) {
+    nx = -nx;
+    ny = -ny;
+    nz = -nz;
+  }
+  pushTri(sink, a[0], a[1], a[2], second[0], second[1], second[2], third[0], third[1], third[2], nx, ny, nz, r, g, bl);
+}
+
+/**
+ * Emit one open-bottom triangular crown frustum. The upper triangle is
+ * smaller, rotated, and vertically uneven, so the crown reads as an irregular
+ * shoulder/plane set rather than a single-apex pyramid. Exact shared input
+ * vertices also preserve connected-component ownership with the basal foliage.
+ */
+function pushSeparatedCrownFrustum(
+  sink: GeometrySink,
+  lower: readonly PlantingPoint[],
+  upper: readonly PlantingPoint[],
+  rgb: readonly [number, number, number],
+  hash: (index: number, salt: number) => number,
+  salt: number,
+  capFacets: 2 | 3,
+): void {
+  const centerX = (lower[0]![0] + lower[1]![0] + lower[2]![0]) / 3;
+  const centerZ = (lower[0]![2] + lower[1]![2] + lower[2]![2]) / 3;
+  for (let index = 0; index < 3; index += 1) {
+    const next = (index + 1) % 3;
+    const a = lower[index]!;
+    const b = lower[next]!;
+    const ua = upper[index]!;
+    const ub = upper[next]!;
+    const ex = b[0] - a[0];
+    const ez = b[2] - a[2];
+    let nx = ez;
+    let nz = -ex;
+    const nl = Math.hypot(nx, nz) || 1;
+    nx /= nl;
+    nz /= nl;
+    const mx = (a[0] + b[0]) * 0.5 - centerX;
+    const mz = (a[2] + b[2]) * 0.5 - centerZ;
+    if (nx * mx + nz * mz < 0) {
+      nx = -nx;
+      nz = -nz;
+    }
+    const tint = 0.72 + hash(index, salt) * 0.26;
+    pushQuad(
+      sink,
+      a[0], a[1], a[2],
+      b[0], b[1], b[2],
+      ub[0], ub[1], ub[2],
+      ua[0], ua[1], ua[2],
+      nx, 0.28, nz,
+      rgb[0] * tint, rgb[1] * tint, rgb[2] * tint,
+    );
+  }
+  const topTint = 0.82 + hash(4, salt) * 0.15;
+  if (capFacets === 3) {
+    // A shallow off-center interior crown vertex subdivides this cap into
+    // three uneven sloping facets. This is deliberately not a closure fan
+    // around the whole plant: each small crown has its own shoulder volume.
+    const cap: PlantingPoint = [
+      (upper[0]![0] + upper[1]![0] + upper[2]![0]) / 3 + (hash(5, salt) - 0.5) * 0.06,
+      (upper[0]![1] + upper[1]![1] + upper[2]![1]) / 3 + (hash(6, salt) - 0.38) * 0.07,
+      (upper[0]![2] + upper[1]![2] + upper[2]![2]) / 3 + (hash(7, salt) - 0.5) * 0.06,
+    ];
+    for (let index = 0; index < 3; index += 1) {
+      upwardPlantingTriangle(
+        sink,
+        cap,
+        upper[index]!,
+        upper[(index + 1) % 3]!,
+        rgb[0] * (topTint - hash(index, salt + 2) * 0.05),
+        rgb[1] * (topTint - hash(index, salt + 2) * 0.05),
+        rgb[2] * (topTint - hash(index, salt + 2) * 0.05),
+      );
+    }
+  } else {
+    // The companion crown uses a cheaper two-facet folded cap. Its ridge point
+    // lies on one upper edge in plan but is vertically displaced, producing a
+    // real asymmetric shoulder rather than a coplanar subdivision trick.
+    const edgeT = 0.38 + hash(5, salt) * 0.24;
+    const ridge: PlantingPoint = [
+      upper[0]![0] + (upper[1]![0] - upper[0]![0]) * edgeT,
+      upper[0]![1] + (upper[1]![1] - upper[0]![1]) * edgeT + (hash(6, salt) - 0.42) * 0.065,
+      upper[0]![2] + (upper[1]![2] - upper[0]![2]) * edgeT,
+    ];
+    upwardPlantingTriangle(
+      sink,
+      upper[0]!,
+      ridge,
+      upper[2]!,
+      rgb[0] * topTint,
+      rgb[1] * topTint,
+      rgb[2] * topTint,
+    );
+    upwardPlantingTriangle(
+      sink,
+      ridge,
+      upper[1]!,
+      upper[2]!,
+      rgb[0] * (topTint - 0.05),
+      rgb[1] * (topTint - 0.05),
+      rgb[2] * (topTint - 0.05),
+    );
+  }
+}
+
+/**
+ * Type-level sparse young planting: two small separated crown volumes,
+ * restrained woody vertical structure, and a low embedded basal connector.
+ * This deliberately redistributes the same 21 triangles formerly used by the
+ * heptagonal single-crown mound. It makes no species or exact-layout claim;
+ * the unresolved evidence supports only heterogeneous low planting/young woody
+ * structure with exposed mulch gaps at walking scale.
+ */
 function pushShrubMound(
   sink: GeometrySink,
   x: number,
@@ -1082,69 +1234,129 @@ function pushShrubMound(
   height: number,
   hex: number,
 ): void {
-  // Type-level low groundcover/clipped-mass geometry: a small irregular
-  // heptagonal mound embedded below the mulch surface. Deterministic radial
-  // asymmetry, an off-center crown, and per-face tonal variation avoid the
-  // repeated rectangular hedge-cuboid silhouette while staying far from
-  // species-level botanical detail or noisy per-leaf geometry.
   const vx = -uz;
   const vz = ux;
-  const sides = 7;
   const fract = (value: number): number => value - Math.floor(value);
   const seed = fract(x * 0.317 + z * 0.173);
-  const angle0 = Math.atan2(uz, ux) + seed * 0.9;
   const hash = (index: number, salt: number): number => fract((index + 1) * 0.61803398875 + seed * 0.731 + salt * 0.219);
-  const baseY = groundY - 0.045;
-  const ringPoint = (index: number, scale: number, yScale: number, yBase: number): [number, number, number] => {
-    const angle = angle0 + (Math.PI * 2 * index) / sides;
-    const radial = scale * (0.84 + hash(index, yScale) * 0.26);
-    const along = Math.cos(angle) * length * 0.5 * radial;
-    const across = Math.sin(angle) * width * 0.5 * radial;
-    return [
-      x + ux * along + vx * across,
-      yBase + height * yScale,
-      z + uz * along + vz * across,
-    ];
-  };
-  const base: [number, number, number][] = [];
-  const shoulder: [number, number, number][] = [];
-  for (let index = 0; index < sides; index += 1) {
-    base.push(ringPoint(index, 1, 0, baseY));
-    shoulder.push(ringPoint(index, 0.68, 0.58 + hash(index, 4) * 0.14, groundY));
-  }
-  const top: [number, number, number] = [
-    x + ux * length * (hash(2, 8) - 0.5) * 0.12 + vx * width * (hash(3, 8) - 0.5) * 0.12,
-    groundY + height,
-    z + uz * length * (hash(2, 8) - 0.5) * 0.12 + vz * width * (hash(3, 8) - 0.5) * 0.12,
+  const point = (along: number, across: number, y: number): PlantingPoint => [
+    x + ux * along + vx * across,
+    y,
+    z + uz * along + vz * across,
   ];
-  const [r, g, b] = colorRGB(hex);
-  for (let index = 0; index < sides; index += 1) {
-    const next = (index + 1) % sides;
-    const angle = angle0 + (Math.PI * 2 * (index + 0.5)) / sides;
-    const nx = Math.cos(angle) * ux + Math.sin(angle) * vx;
-    const nz = Math.cos(angle) * uz + Math.sin(angle) * vz;
-    const tint = 0.78 + hash(index, 2) * 0.2;
-    pushQuad(
-      sink,
-      base[index]![0], base[index]![1], base[index]![2],
-      base[next]![0], base[next]![1], base[next]![2],
-      shoulder[next]![0], shoulder[next]![1], shoulder[next]![2],
-      shoulder[index]![0], shoulder[index]![1], shoulder[index]![2],
-      nx, 0.42, nz,
-      r * tint, g * tint, b * tint,
-    );
-    const topTint = 0.9 + hash(index, 5) * 0.18;
-    // Angle order is clockwise when viewed from +Y in world x/z coordinates;
-    // center-next-current gives the upward crown fan orientation.
+  const crownHeight = Math.max(height * 1.18, 0.24);
+  const baseY = groundY - 0.045;
+
+  // Narrow triangular woody stem, open at top/bottom. One bottom vertex is
+  // exactly shared with the basal connector, making the brown structure part
+  // of the same physical planting component without raising the mulch surface.
+  const stemRadius = 0.042 + hash(0, 11) * 0.016;
+  const stemAngle = hash(1, 11) * Math.PI * 2;
+  const stemBottom: PlantingPoint[] = [];
+  const stemTop: PlantingPoint[] = [];
+  const stemTopY = groundY + crownHeight * (0.56 + hash(2, 11) * 0.1);
+  for (let index = 0; index < 3; index += 1) {
+    const angle = stemAngle + (Math.PI * 2 * index) / 3;
+    stemBottom.push(point(Math.cos(angle) * stemRadius, Math.sin(angle) * stemRadius, baseY));
+    stemTop.push(point(
+      length * (hash(3, 12) - 0.5) * 0.05 + Math.cos(angle + 0.18) * stemRadius * 0.68,
+      width * (hash(4, 12) - 0.5) * 0.05 + Math.sin(angle + 0.18) * stemRadius * 0.68,
+      stemTopY + hash(index, 12) * 0.018,
+    ));
+  }
+  const [woodR, woodG, woodB] = colorRGB(PLANTING_WOOD);
+  for (let index = 0; index < 3; index += 1) {
+    const next = (index + 1) % 3;
+    const a = stemBottom[index]!;
+    const b = stemBottom[next]!;
+    const ex = b[0] - a[0];
+    const ez = b[2] - a[2];
+    let nx = ez;
+    let nz = -ex;
+    const nl = Math.hypot(nx, nz) || 1;
+    nx /= nl;
+    nz /= nl;
+    if (nx * ((a[0] + b[0]) * 0.5 - x) + nz * ((a[2] + b[2]) * 0.5 - z) < 0) {
+      nx = -nx;
+      nz = -nz;
+    }
+    const tint = 0.78 + hash(index, 13) * 0.18;
+    // Each narrow stem side is a single diagonal triangular facet rather than
+    // a closed prism face pair. At 3-4 cm radius the missing half is visually
+    // negligible, and the saved triangles are reused in the divided crowns.
+    const c = stemTop[index]!;
+    const d = stemTop[next]!;
+    const abx = c[0] - a[0];
+    const aby = c[1] - a[1];
+    const abz = c[2] - a[2];
+    const acx = d[0] - a[0];
+    const acy = d[1] - a[1];
+    const acz = d[2] - a[2];
+    const crossX = aby * acz - abz * acy;
+    const crossY = abz * acx - abx * acz;
+    const crossZ = abx * acy - aby * acx;
+    const flip = crossX * nx + crossY * 0.04 + crossZ * nz < 0;
     pushTri(
       sink,
-      top[0], top[1], top[2],
-      shoulder[next]![0], shoulder[next]![1], shoulder[next]![2],
-      shoulder[index]![0], shoulder[index]![1], shoulder[index]![2],
-      nx * 0.18, 0.96, nz * 0.18,
-      r * topTint, g * topTint, b * topTint,
+      a[0], a[1], a[2],
+      (flip ? d : c)[0], (flip ? d : c)[1], (flip ? d : c)[2],
+      (flip ? c : d)[0], (flip ? c : d)[1], (flip ? c : d)[2],
+      nx, 0.04, nz,
+      woodR * tint, woodG * tint, woodB * tint,
     );
   }
+
+  const makeCrown = (side: -1 | 1, crownIndex: number): { lower: PlantingPoint[]; upper: PlantingPoint[] } => {
+    const centerAlong = side * length * (0.15 + hash(crownIndex, 20) * 0.045);
+    const centerAcross = -side * width * (0.035 + hash(crownIndex, 21) * 0.045);
+    const radiusAlong = length * (0.18 + hash(crownIndex, 22) * 0.045);
+    const radiusAcross = width * (0.27 + hash(crownIndex, 23) * 0.055);
+    // The first lower vertex points inward toward the other crown. It is
+    // exactly reused by the basal connector, so the two separated crowns are
+    // physically one sparse plant component rather than floating fragments.
+    const inwardAngle = side < 0 ? 0 : Math.PI;
+    const rotation = inwardAngle + (hash(crownIndex, 24) - 0.5) * 0.44;
+    const lower: PlantingPoint[] = [];
+    const upper: PlantingPoint[] = [];
+    const upperShiftAlong = (hash(crownIndex, 25) - 0.5) * length * 0.1;
+    const upperShiftAcross = (hash(crownIndex, 26) - 0.5) * width * 0.12;
+    for (let index = 0; index < 3; index += 1) {
+      const angle = rotation + (Math.PI * 2 * index) / 3 + (hash(index, 27 + crownIndex) - 0.5) * 0.18;
+      const radial = 0.84 + hash(index, 30 + crownIndex) * 0.28;
+      const along = centerAlong + Math.cos(angle) * radiusAlong * radial;
+      const across = centerAcross + Math.sin(angle) * radiusAcross * radial;
+      const lowScale = index === 0 ? 0.018 : 0.035 + hash(index, 33 + crownIndex) * 0.045;
+      lower.push(point(along, across, groundY + lowScale));
+
+      const upperAngle = angle + 0.22 + (hash(index, 36 + crownIndex) - 0.5) * 0.42;
+      const upperRadial = radial * (0.52 + hash(index, 39 + crownIndex) * 0.24);
+      const upperAlong = centerAlong + upperShiftAlong + Math.cos(upperAngle) * radiusAlong * upperRadial;
+      const upperAcross = centerAcross + upperShiftAcross + Math.sin(upperAngle) * radiusAcross * upperRadial;
+      const vertical = crownHeight * (0.68 + hash(index, 42 + crownIndex) * 0.34);
+      upper.push(point(upperAlong, upperAcross, groundY + vertical));
+    }
+    return { lower, upper };
+  };
+
+  const crownA = makeCrown(-1, 0);
+  const crownB = makeCrown(1, 1);
+  const [r, g, b] = colorRGB(hex);
+  const [oliveR, oliveG, oliveB] = colorRGB(PLANTING_OLIVE);
+  pushSeparatedCrownFrustum(sink, crownA.lower, crownA.upper, [r, g, b], hash, 50, 3);
+  pushSeparatedCrownFrustum(sink, crownB.lower, crownB.upper, [oliveR, oliveG, oliveB], hash, 60, 2);
+
+  // A single narrow basal foliage/branching triangle connects the separated
+  // crowns and the woody stem below the mulch surface. Its small area
+  // preserves open soil; it is not a continuous bed-covering skirt.
+  upwardPlantingTriangle(
+    sink,
+    stemBottom[0]!,
+    crownA.lower[0]!,
+    crownB.lower[0]!,
+    oliveR * 0.82,
+    oliveG * 0.82,
+    oliveB * 0.82,
+  );
 }
 
 function pushPlantingRoom(
@@ -1187,11 +1399,11 @@ function pushPlantingRoom(
     pushDrapedQuad(sink, stoneCap, 0.142, BRICK, terrain, 0.86);
   }
 
-  // Sparse clipped evergreen masses inside the already-authored beds. Their
-  // spacing follows the courtyard photographs only at walking-scale inference;
-  // they are grounded below the mulch surface rather than floating shrub props.
-  // Each plant is a low-cost two-tier clipped mass with small deterministic
-  // offsets, avoiding both flat green discs and noisy per-leaf geometry.
+  // Sparse low planting masses inside the already-authored bed. Their spacing
+  // is only a walking-scale inference, not a bed-by-bed planting-layout claim;
+  // they are grounded below the mulch surface rather than floating props.
+  // Separated crown/shoulder volumes and restrained woody structure avoid both
+  // single-apex pyramid masses and noisy per-leaf geometry.
   let planted = 0;
   for (let index = 0; index < shrubCount; index += 1) {
     const t = shrubCount === 1 ? 0.5 : index / (shrubCount - 1);
@@ -1282,10 +1494,10 @@ function pushTerracePlantingMargins(
       }
     }
 
-    // Deterministic walking-scale shrub anchors. They are selected only where
-    // the exact subtracted ownership is deep enough to contain a low mass;
-    // greedy minimum separation prevents dense cartoon bedding while still
-    // covering enough of the margin that it no longer reads as bare soil.
+    // Deterministic walking-scale planting anchors. They are selected only
+    // where the exact subtracted ownership is deep enough to contain a low
+    // clustered mass; greedy minimum separation prevents dense cartoon bedding
+    // while preserving exposed mulch/soil gaps.
     let minX = Infinity;
     let maxX = -Infinity;
     let minZ = Infinity;
@@ -1491,8 +1703,8 @@ export function buildCommercePublicRealm(
     terraceEdgeSegments: walk.edgeSegments,
     terraceLevelCount: 1,
     gardenRoomCount: courtBeds + terraceModel.plantedMargins.length + 1,
-    // Terrace-bed and facade-margin additions are low groundcover masses,
-    // not discrete inferred shrub specimens; keep the existing inferred-shrub
+    // Terrace-bed and facade-margin additions are clustered low/young type-level
+    // planting masses, not discrete inferred shrub specimens; keep the existing inferred-shrub
     // provenance counter limited to the legacy west planting-room metadata.
     shrubCount: westShrubs,
     shumwayAtriumEdges: atrium.edges,
