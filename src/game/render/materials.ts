@@ -63,6 +63,20 @@ const CENTRAL_UNIT_PAVER_BASE_ALBEDO = linearColorGlsl(0x835147);
 const CENTRAL_UNIT_PAVER_MORTAR_ALBEDO = linearColorGlsl(CENTRAL_UNIT_PAVER_MORTAR_KEY);
 
 /**
+ * Exact-owner negative-red metadata key for curved-course bluestone
+ * terrace construction.
+ * Green/blue carry deterministic terrace chainage/lateral metres. The paving
+ * module dimensions are bounded design inference from the Siteworks/unit-paver
+ * evidence, not scaled construction measurements.
+ */
+export const CURVED_BLUESTONE_METADATA_RED = -262144;
+export const CURVED_BLUESTONE_BASE_HEX = 0xd8d2c7;
+export const CURVED_BLUESTONE_COURSE_WIDTH_METERS = 0.62;
+export const CURVED_BLUESTONE_UNIT_LENGTH_METERS = 1.28;
+export const CURVED_BLUESTONE_JOINT_WIDTH_METERS = 0.010;
+const CURVED_BLUESTONE_BASE_ALBEDO = linearColorGlsl(CURVED_BLUESTONE_BASE_HEX);
+
+/**
  * Calibration constants for the shared two-tone material response. The split is
  * an authored design inference constrained by repo/photo observations, not a
  * physical luminance measurement: CF-003 requires shaded herringbone/trim to
@@ -746,11 +760,23 @@ float uvaCentralPaverRowCount = 0.0;
 float uvaCentralPaverRowWidth = 0.0;
 float uvaCentralPaverBrickLength = 0.0;
 float uvaCentralPaverFieldHalf = 0.0;
+float uvaCurvedBluestoneLane = 0.0;
+vec2 uvaCurvedBluestoneMetadataPath = vec2(0.0);
+// Curved-course bluestone ownership uses one exact negative-red key. Its
+// green/blue channels are deterministic terrace chainage/lateral metres. The
+// shader decodes those interpolated physical coordinates directly, preserving
+// the continuous exact-owner coordinate convention through terrain-conformance
+// subdivision without a per-fragment closest-point search.
+uvaCurvedBluestoneLane = 1.0 - step(0.5, abs(uvaInputColor.r + 262144.0));
+if (uvaCurvedBluestoneLane > 0.5) {
+  uvaCurvedBluestoneMetadataPath = uvaInputColor.gb;
+  diffuseColor.rgb = ${CURVED_BLUESTONE_BASE_ALBEDO};
+}
 // Central paver metadata lives in a negative-red integer range far above the
 // facade range (facade magnitude <8192; paver magnitude >12288 plus row data).
 // Green/blue remain small affine physical coordinates, so ordinary vertex-color
 // interpolation preserves chainage/lateral through terrain-conformance splits.
-if (uvaInputColor.r < -10000.0) {
+if (uvaInputColor.r < -10000.0 && uvaCurvedBluestoneLane < 0.5) {
   float uvaCentralPaverPacked = floor(-uvaInputColor.r + 0.5) - 12288.0;
   uvaCentralPaverRowCount = floor(uvaCentralPaverPacked / 16384.0);
   float uvaCentralPaverBrickUnits = uvaCentralPaverPacked - uvaCentralPaverRowCount * 16384.0;
@@ -763,7 +789,7 @@ if (uvaInputColor.r < -10000.0) {
     diffuseColor.rgb = ${CENTRAL_UNIT_PAVER_BASE_ALBEDO};
   }
 }
-if (uvaInputColor.r < -0.5 && uvaCentralPaverLane < 0.5) {
+if (uvaInputColor.r < -0.5 && uvaCentralPaverLane < 0.5 && uvaCurvedBluestoneLane < 0.5) {
   uvaFacadeLane = 1.0;
   uvaFacadeUv = uvaInputColor.gb;
   // Facade metadata is split by numerical scale. The red channel carries only
@@ -949,6 +975,7 @@ if (uvaSurfaceDetail > 0.001) {
   float uvaCentralPaverMortarKey = 1.0 - smoothstep(0.0024, 0.004, distance(uvaInputColor, ${CENTRAL_UNIT_PAVER_MORTAR_ALBEDO}));
   float uvaCentralPaverMortarMask = uvaCentralPaverMortarKey * uvaHardscapeUpFacing * (1.0 - uvaFacadeLane) * (1.0 - uvaCentralPaverLane);
   float uvaCentralPaverMicroRelief = 0.0;
+  float uvaCurvedBluestoneMicroRelief = 0.0;
   // Retaining arrises reuse the repository's existing brick-unit/mortar/course
   // response rather than adding geometric brick courses, another material, or
   // a barcode-like overlay. Exact color, court envelope, and vertical-normal
@@ -1265,6 +1292,64 @@ if (uvaSurfaceDetail > 0.001) {
   uvaClayColor *= 1.0 + uvaMiddleCentered * 0.03 + uvaFineCentered * 0.04 + uvaWalkingGrain * 0.105 + uvaPavementBinderCentered * 0.09 + uvaHardscapePore * 0.058;
   uvaDetailColor = mix(uvaDetailColor, uvaClayColor, uvaClayMask * 0.8);
 
+  if (uvaCurvedBluestoneLane > 0.5) {
+    // Curved-course bluestone terrace ownership. The chainage/lateral lattice is
+    // continuous across the owned ribbon/court construction; transverse joints
+    // restart per course with a half-unit running-bond stagger, so they never form
+    // the prior full-width concrete grid. Dimensions are bounded inference from
+    // the Siteworks/photo evidence, not measured construction facts.
+    vec2 uvaCurvedPath = uvaCurvedBluestoneMetadataPath;
+    float uvaCurvedCourseWidth = ${glslFloat(CURVED_BLUESTONE_COURSE_WIDTH_METERS)};
+    float uvaCurvedUnitLength = ${glslFloat(CURVED_BLUESTONE_UNIT_LENGTH_METERS)};
+    float uvaCurvedJointHalfWidth = ${glslFloat(CURVED_BLUESTONE_JOINT_WIDTH_METERS)} * 0.5;
+    float uvaCurvedCourseCoordinate = (uvaCurvedPath.y + uvaCurvedCourseWidth * 0.5) / uvaCurvedCourseWidth;
+    float uvaCurvedCourseIndex = floor(uvaCurvedCourseCoordinate);
+    float uvaCurvedStagger = mod(uvaCurvedCourseIndex + 1000.0, 2.0) * uvaCurvedUnitLength * 0.5;
+    float uvaCurvedUnitCoordinate = (uvaCurvedPath.x + uvaCurvedStagger) / uvaCurvedUnitLength;
+    float uvaCurvedUnitIndex = floor(uvaCurvedUnitCoordinate);
+    float uvaCurvedLocalV = (uvaCurvedCourseCoordinate - uvaCurvedCourseIndex) * uvaCurvedCourseWidth;
+    float uvaCurvedLocalU = (uvaCurvedUnitCoordinate - uvaCurvedUnitIndex) * uvaCurvedUnitLength;
+    vec2 uvaCurvedCell = vec2(uvaCurvedUnitIndex, uvaCurvedCourseIndex);
+    float uvaCurvedToneSeed = uvaHash12(uvaCurvedCell * 1.618034 + vec2(9.7, 14.1));
+    float uvaCurvedWarmthSeed = uvaHash12(uvaCurvedCell.yx * 2.317 + vec2(19.3, 5.6));
+    vec2 uvaCurvedPathDx = dFdx(uvaCurvedPath);
+    vec2 uvaCurvedPathDy = dFdy(uvaCurvedPath);
+    float uvaCurvedPathPitch = max(length(uvaCurvedPathDx), length(uvaCurvedPathDy));
+    float uvaCurvedPitchU = max(fwidth(uvaCurvedPath.x), 0.0001);
+    float uvaCurvedPitchV = max(fwidth(uvaCurvedPath.y), 0.0001);
+    float uvaCurvedUnitFade = (1.0 - smoothstep(0.08, 0.22, uvaCurvedPathPitch))
+      * (1.0 - smoothstep(70.0, 165.0, uvaDetailDistance));
+    float uvaCurvedFineFade = (1.0 - smoothstep(0.007, 0.022, uvaCurvedPathPitch))
+      * (1.0 - smoothstep(7.0, 24.0, uvaDetailDistance));
+    float uvaCurvedCleftFade = (1.0 - smoothstep(0.025, 0.085, uvaCurvedPathPitch))
+      * (1.0 - smoothstep(10.0, 34.0, uvaDetailDistance));
+    float uvaCurvedGrain = uvaAggregateSpeckle(uvaCurvedPath, 34.0, vec2(17.1, 6.9), 0.42, 0.72) * uvaCurvedFineFade;
+    float uvaCurvedCleft = (uvaValueNoise(vec2(
+      uvaCurvedLocalU * 1.9 + uvaCurvedToneSeed * 3.7,
+      uvaCurvedLocalV * 4.1 + uvaCurvedWarmthSeed * 2.9 + uvaCurvedCourseIndex * 0.173
+    )) - 0.5) * uvaCurvedCleftFade;
+    float uvaCurvedTone = 0.965 + uvaCurvedToneSeed * 0.07;
+    float uvaCurvedWarmth = (uvaCurvedWarmthSeed - 0.5) * 0.046;
+    float uvaCurvedMineralMicro = uvaCurvedGrain * 0.022 + uvaCurvedCleft * 0.018;
+    vec3 uvaCurvedUnitColor = ${CURVED_BLUESTONE_BASE_ALBEDO} * vec3(
+      uvaCurvedTone * (1.0 + uvaCurvedWarmth),
+      uvaCurvedTone * (0.994 + uvaCurvedWarmthSeed * 0.01),
+      uvaCurvedTone * (0.992 - uvaCurvedWarmth * 0.52)
+    );
+    uvaCurvedUnitColor *= 1.0 + uvaCurvedMineralMicro;
+    float uvaCurvedEdgeU = min(uvaCurvedLocalU, uvaCurvedUnitLength - uvaCurvedLocalU);
+    float uvaCurvedEdgeV = min(uvaCurvedLocalV, uvaCurvedCourseWidth - uvaCurvedLocalV);
+    float uvaCurvedTransverseJoint = uvaPixelBoxCoverage(uvaCurvedEdgeU, uvaCurvedJointHalfWidth, uvaCurvedPitchU);
+    float uvaCurvedCourseJoint = uvaPixelBoxCoverage(uvaCurvedEdgeV, uvaCurvedJointHalfWidth, uvaCurvedPitchV);
+    float uvaCurvedJointCoverage = max(uvaCurvedTransverseJoint, uvaCurvedCourseJoint) * uvaCurvedUnitFade;
+    vec3 uvaCurvedMortarColor = ${CURVED_BLUESTONE_BASE_ALBEDO} * vec3(0.58, 0.60, 0.62) * (1.0 + uvaCurvedGrain * 0.018);
+    vec3 uvaCurvedPaverColor = mix(uvaCurvedUnitColor, uvaCurvedMortarColor, uvaCurvedJointCoverage);
+    uvaDetailColor = mix(uvaDetailColor, uvaCurvedPaverColor, uvaCurvedUnitFade);
+    uvaCurvedBluestoneMicroRelief += (uvaCurvedToneSeed - 0.5) * 0.018 * uvaCurvedUnitFade
+      + uvaCurvedMineralMicro * 0.26
+      - uvaCurvedJointCoverage * 0.045;
+  }
+
   if (uvaCentralPaverLane > 0.5) {
     // Decode the same running-bond lattice emitted by pushBrickPaverConstructionTo:
     // rows are owned across lateral metres and alternate rows offset their station
@@ -1399,10 +1484,10 @@ if (uvaSurfaceDetail > 0.001) {
     uvaCommerceMicroRelief += (uvaSlabToneSeed - 0.5) * 0.022 * uvaSlabMaskStrength - uvaSlabHairline * 0.035;
   }
   float uvaBrickMortarRelief = max(uvaBrickMortarCoverage, uvaBrickMortarVerticalCoverage) * uvaBrickDetailFade;
-  float uvaCentralContinuousSuppress = max(uvaCentralPaverLane, uvaCentralPaverMortarMask);
+  float uvaCentralContinuousSuppress = max(max(uvaCentralPaverLane, uvaCentralPaverMortarMask), uvaCurvedBluestoneLane);
   float uvaSharedContinuousRelief = (uvaMiddleCentered * 0.14 + uvaFineCentered * 0.08 + uvaWalkingGrain * 0.42 + uvaBrushCentered * 0.1 + uvaTurfFiberCentered * 0.28 + uvaMineralPore * 0.09 + uvaHardscapePore * 0.12) * (1.0 - uvaCentralContinuousSuppress);
-  float uvaReliefSignal = uvaSharedContinuousRelief - uvaBrickMortarRelief * 0.038 + uvaCommerceMicroRelief + uvaCentralPaverMicroRelief;
-  float uvaReliefMask = clamp(uvaMineralMask * 0.72 + uvaWarmCastConcreteMask * 0.68 + uvaAsphaltMask * 0.86 + uvaBrickMask * 0.42 + uvaClayMask * 0.58 + uvaCentralPaverLane * 0.52 + uvaCentralPaverMortarMask * 0.38 + uvaPaintedTrimMask * 0.54 + uvaVegetationMask * uvaGroundFacing * 0.45 + uvaSoilMask * 0.38 + uvaCommerceBrickMask * 0.74 + uvaCommerceSlabMask * 0.68, 0.0, 1.0);
+  float uvaReliefSignal = uvaSharedContinuousRelief - uvaBrickMortarRelief * 0.038 + uvaCommerceMicroRelief + uvaCentralPaverMicroRelief + uvaCurvedBluestoneMicroRelief;
+  float uvaReliefMask = clamp(uvaMineralMask * 0.72 + uvaWarmCastConcreteMask * 0.68 + uvaAsphaltMask * 0.86 + uvaBrickMask * 0.42 + uvaClayMask * 0.58 + uvaCentralPaverLane * 0.52 + uvaCentralPaverMortarMask * 0.38 + uvaCurvedBluestoneLane * 0.5 + uvaPaintedTrimMask * 0.54 + uvaVegetationMask * uvaGroundFacing * 0.45 + uvaSoilMask * 0.38 + uvaCommerceBrickMask * 0.74 + uvaCommerceSlabMask * 0.68, 0.0, 1.0);
   float uvaWarmCastConcreteRelief = uvaWarmCastConcreteBinderCentered * 0.16 * uvaWarmCastConcreteMask;
   uvaSurfaceMicroRelief = clamp((uvaReliefSignal * uvaReliefMask + uvaWarmCastConcreteRelief) * uvaNearDetailFade, -0.16, 0.16);
   // Mineral and masonry retain only a weak grazing response, and that response
@@ -1424,6 +1509,7 @@ if (uvaSurfaceDetail > 0.001) {
     - uvaBrickMortarRelief * 0.13
     + uvaCommerceMicroRelief * 0.62
     + uvaCentralPaverMicroRelief * 0.55
+    + uvaCurvedBluestoneMicroRelief * 0.58
     - uvaCommerceJointCoverage * 0.035;
   uvaSurfaceBumpHeight = clamp(uvaProceduralSurfaceHeight, -0.09, 0.09);
   uvaSurfaceBumpStrength = uvaReliefMask * uvaNearDetailFade * ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.proceduralBumpStrength)};

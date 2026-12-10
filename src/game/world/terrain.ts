@@ -32,6 +32,7 @@ import {
   NEW_CABELL_WALKWAY_SURFACE_LIFT,
   NEW_CABELL_WEST_STAIR_BARRIER_ID,
   PLAZA_PAVING_JOINT_LIFT,
+  isNewCabellBluestoneTerraceWalkway,
   isNewCabellMeasuredWalkway,
   lineInCampusRouteContinuityCorridor,
   pathEdgeColor,
@@ -51,7 +52,7 @@ import {
 import { axisCoords, axisPoint, lawnAxis, type LawnAxis } from "./lawn";
 import { buildLawnSection, colonnadeStripPositionAt, sampleLongitudinalCenterline, type LawnSection } from "./lawn-section";
 import { composeTurfDetailTint, createGroundDetailLookup, type GroundDetailLookup, type TurfDetailSample } from "./ground-detail";
-import { pushClosedPerimeterBandTo, pushDashedRibbonTo, pushFlatRibbonSideBandsTo, pushFlatRibbonTo, pushWallStripTo } from "./ribbons";
+import { newCabellBluestoneVertexColor, pushClosedPerimeterBandTo, pushDashedRibbonTo, pushFlatRibbonSideBandsTo, pushFlatRibbonTo, pushWallStripTo } from "./ribbons";
 import { measuredRibbonFootprint, polygonDifferenceByVerticalDecomposition } from "./landmarks/new-cabell";
 import { collectMeasuredStairRuns, isNewCabellAuthoredStairId, pushMeasuredStairRun } from "./steps";
 import { collectStructuredCrossings, pushStructuredCrossing } from "./structured-crossings";
@@ -170,6 +171,7 @@ function pushCapTriangle(
   bl: number,
   tint: ((x: number, z: number) => CapTint) | undefined,
   terrainConformance?: TerrainConformance,
+  vertexColor?: (x: number, z: number) => CapTint,
 ): void {
   const abx = b[0] - a[0];
   const abz = b[1] - a[1];
@@ -182,12 +184,15 @@ function pushCapTriangle(
   const ta = tint ? tint(a[0], a[1]) : UNIT_TINT;
   const t1 = tint ? tint(p1[0], p1[1]) : UNIT_TINT;
   const t2 = tint ? tint(p2[0], p2[1]) : UNIT_TINT;
+  const ca = vertexColor?.(a[0], a[1]) ?? [r * ta[0], g * ta[1], bl * ta[2]] as const;
+  const c1 = vertexColor?.(p1[0], p1[1]) ?? [r * t1[0], g * t1[1], bl * t1[2]] as const;
+  const c2 = vertexColor?.(p2[0], p2[1]) ?? [r * t2[0], g * t2[1], bl * t2[2]] as const;
   if (terrainConformance) {
     pushTerrainConformingHorizontalTriangle(
       sink,
-      { x: a[0], z: a[1], r: r * ta[0], g: g * ta[1], b: bl * ta[2] },
-      { x: p1[0], z: p1[1], r: r * t1[0], g: g * t1[1], b: bl * t1[2] },
-      { x: p2[0], z: p2[1], r: r * t2[0], g: g * t2[1], b: bl * t2[2] },
+      { x: a[0], z: a[1], r: ca[0], g: ca[1], b: ca[2] },
+      { x: p1[0], z: p1[1], r: c1[0], g: c1[1], b: c1[2] },
+      { x: p2[0], z: p2[1], r: c2[0], g: c2[1], b: c2[2] },
       y,
       terrainConformance,
     );
@@ -196,9 +201,9 @@ function pushCapTriangle(
   sink.positions.push(a[0], y, a[1], p1[0], y, p1[1], p2[0], y, p2[1]);
   sink.normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
   sink.colors.push(
-    r * ta[0], g * ta[1], bl * ta[2],
-    r * t1[0], g * t1[1], bl * t1[2],
-    r * t2[0], g * t2[1], bl * t2[2],
+    ca[0], ca[1], ca[2],
+    c1[0], c1[1], c1[2],
+    c2[0], c2[1], c2[2],
   );
   sink.triangleCount += 1;
 }
@@ -217,27 +222,28 @@ function subdivideCapTriangle(
   maxDepth: number,
   depth: number,
   terrainConformance?: TerrainConformance,
+  vertexColor?: (x: number, z: number) => CapTint,
 ): void {
   const ab = Math.hypot(b[0] - a[0], b[1] - a[1]);
   const bc = Math.hypot(c[0] - b[0], c[1] - b[1]);
   const ca = Math.hypot(a[0] - c[0], a[1] - c[1]);
   const longest = Math.max(ab, bc, ca);
   if (longest <= maxEdge || depth >= maxDepth) {
-    pushCapTriangle(sink, a, b, c, y, r, g, bl, tint, terrainConformance);
+    pushCapTriangle(sink, a, b, c, y, r, g, bl, tint, terrainConformance, vertexColor);
     return;
   }
   if (ab >= bc && ab >= ca) {
     const mid: CapVertex = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    subdivideCapTriangle(sink, a, mid, c, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1, terrainConformance);
-    subdivideCapTriangle(sink, mid, b, c, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1, terrainConformance);
+    subdivideCapTriangle(sink, a, mid, c, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1, terrainConformance, vertexColor);
+    subdivideCapTriangle(sink, mid, b, c, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1, terrainConformance, vertexColor);
   } else if (bc >= ca) {
     const mid: CapVertex = [(b[0] + c[0]) / 2, (b[1] + c[1]) / 2];
-    subdivideCapTriangle(sink, a, b, mid, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1, terrainConformance);
-    subdivideCapTriangle(sink, a, mid, c, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1, terrainConformance);
+    subdivideCapTriangle(sink, a, b, mid, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1, terrainConformance, vertexColor);
+    subdivideCapTriangle(sink, a, mid, c, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1, terrainConformance, vertexColor);
   } else {
     const mid: CapVertex = [(c[0] + a[0]) / 2, (c[1] + a[1]) / 2];
-    subdivideCapTriangle(sink, a, b, mid, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1, terrainConformance);
-    subdivideCapTriangle(sink, mid, b, c, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1, terrainConformance);
+    subdivideCapTriangle(sink, a, b, mid, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1, terrainConformance, vertexColor);
+    subdivideCapTriangle(sink, mid, b, c, y, r, g, bl, tint, maxEdge, maxDepth, depth + 1, terrainConformance, vertexColor);
   }
 }
 
@@ -281,6 +287,7 @@ function pushShadedPolygonCapTo(
   maxEdge = 24,
   maxDepth = 7,
   terrainConformance?: TerrainConformance,
+  vertexColor?: (x: number, z: number) => CapTint,
 ): void {
   const outer = ensureCCW(outline);
   const flat: number[] = [];
@@ -304,7 +311,7 @@ function pushShadedPolygonCapTo(
     const c: CapVertex = [flat[ic]!, flat[ic + 1]!];
     const cx = (a[0] + b[0] + c[0]) / 3;
     const cz = (a[1] + b[1] + c[1]) / 3;
-    subdivideCapTriangle(sinkFor(cx, cz), a, b, c, y, r, g, bl, tint, maxEdge, maxDepth, 0, terrainConformance);
+    subdivideCapTriangle(sinkFor(cx, cz), a, b, c, y, r, g, bl, tint, maxEdge, maxDepth, 0, terrainConformance, vertexColor);
   }
 }
 
@@ -1144,6 +1151,7 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
     if (structuredCrossings.byLineId.has(line.id)) continue;
     const simplified = hardscapeEmissionCenterline(line);
     const newCabellWalkway = isNewCabellMeasuredWalkway(line);
+    const newCabellBluestoneTerrace = isNewCabellBluestoneTerraceWalkway(line);
     // Exact measured ownership must not acquire planimetric noise from
     // elevation-driven midpoint densification. Terrain conformance already
     // subdivides these flush ribbons vertically along the authoritative
@@ -1245,10 +1253,10 @@ export function buildTerrain(world: WorldSnapshot, chunks: ChunkBuilder, materia
         const connectorFootprint = measuredRibbonFootprint(run, line.width);
         const remainderFragments = polygonDifferenceByVerticalDecomposition(connectorFootprint, [curvedNewCabellFootprint]);
         for (const fragment of remainderFragments) {
-          pushShadedPolygonCapTo(fragment, undefined, NEW_CABELL_WALKWAY_SURFACE_LIFT, surfaceColor, solidSink, undefined, 3, 7, edgeConformance);
+          pushShadedPolygonCapTo(fragment, undefined, NEW_CABELL_WALKWAY_SURFACE_LIFT, surfaceColor, solidSink, undefined, 3, 7, edgeConformance, newCabellBluestoneTerrace ? newCabellBluestoneVertexColor : undefined);
         }
       } else {
-        pushFlatRibbonTo(run, line.width, newCabellWalkway ? NEW_CABELL_WALKWAY_SURFACE_LIFT : SURFACE_Y.path, surfaceColor, solidSink, tintSeed, 1, edgeConformance);
+        pushFlatRibbonTo(run, line.width, newCabellWalkway ? NEW_CABELL_WALKWAY_SURFACE_LIFT : SURFACE_Y.path, surfaceColor, solidSink, tintSeed, 1, edgeConformance, newCabellBluestoneTerrace);
       }
       if (jointSpec) {
         pushPathSurfaceJointsTo(run, line.width, jointSpec, solidSink, flushConcreteFootway ? measuredPathConformance : terrainConformance);

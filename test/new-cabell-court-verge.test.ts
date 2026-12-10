@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
-import { createWorldMaterials } from "../src/game/render/materials";
+import { createWorldMaterials, CURVED_BLUESTONE_METADATA_RED } from "../src/game/render/materials";
 import { colorRGB } from "../src/game/render/merge";
 import { ChunkBuilder } from "../src/game/world/chunks";
 import { buildTerrain } from "../src/game/world/terrain";
@@ -87,7 +87,12 @@ function isMulchColor(r: number, g: number, b: number): boolean {
   return colorClose(r, g, b, 0x6a432a, 0.6, 1.1);
 }
 
+function isNewCabellBluestoneMetadata(r: number): boolean {
+  return Math.abs(r - CURVED_BLUESTONE_METADATA_RED) < 1;
+}
+
 function isCastMineralColor(r: number, g: number, b: number): boolean {
+  if (isNewCabellBluestoneMetadata(r)) return true;
   // Measured New Cabell footways and the NCWALK1 court finish now share the
   // pale nearly neutral cast-mineral family, while older warm mineral fragments
   // can still appear in adjoining construction. Both are mineral ownership for
@@ -154,7 +159,7 @@ function collectTriangles(root: THREE.Object3D, source: CompositeTriangle["sourc
       else if (nearGrade && ny > 0.75 && isMulchColor(r, g, b)) kind = "mulch";
       else if (nearGrade && ny > 0.35 && isCastMineralColor(r, g, b)) kind = "mineral";
       if (!kind) continue;
-      const courtMineral = kind === "mineral" && source === "landmark" && (colorClose(r, g, b, NEW_CABELL_COURT_CONCRETE, 0.982, 1.004) || colorClose(r, g, b, NEW_CABELL_COURT_JOINT, 0.978, 0.994));
+      const courtMineral = kind === "mineral" && source === "landmark" && (isNewCabellBluestoneMetadata(r) || colorClose(r, g, b, NEW_CABELL_COURT_CONCRETE, 0.982, 1.004) || colorClose(r, g, b, NEW_CABELL_COURT_JOINT, 0.978, 0.994));
       triangles.push({ points: points as unknown as CompositeTriangle["points"], minX, maxX, minZ, maxZ, kind, courtMineral, source });
     }
   });

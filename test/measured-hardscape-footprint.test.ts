@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
-import { createWorldMaterials } from "../src/game/render/materials";
+import { createWorldMaterials, CURVED_BLUESTONE_METADATA_RED } from "../src/game/render/materials";
 import { colorRGB } from "../src/game/render/merge";
 import { ChunkBuilder } from "../src/game/world/chunks";
 import { NEW_CABELL_WALKWAY_CONCRETE } from "../src/game/world/hardscape";
@@ -81,8 +81,13 @@ function colorClose(r: number, g: number, b: number, hex: number): boolean {
   return tint >= 0.8 && tint <= 1.04 && Math.abs(g - bg * tint) < 0.008 && Math.abs(b - bb * tint) < 0.008;
 }
 
+function isNewCabellBluestoneMetadata(r: number): boolean {
+  return Math.abs(r - CURVED_BLUESTONE_METADATA_RED) < 1;
+}
+
 function classifyColor(r: number, g: number, b: number, ny: number, nearGrade: boolean, source: Tri["source"], objectName: string): TriKind | null {
   if (source === "terrain" && objectName.includes("heightfield")) return "terrain";
+  if (isNewCabellBluestoneMetadata(r) && ny > 0.35) return "mineral";
   if (!nearGrade || ny <= 0.22) return null;
   if ([0x355f32, 0x47743c, 0x587f47].some((hex) => colorClose(r, g, b, hex))) return "planting";
   // NCPLANT1 deliberate bed ownership includes exact generated mulch plus
@@ -145,7 +150,7 @@ function collect(root: THREE.Object3D, source: Tri["source"], out: Tri[]): void 
       const cy = (points[0]![1] + points[1]![1] + points[2]![1]) / 3;
       const kind = classifyColor(r, g, b, ny, cy - terrain.sampleHeight(cx, cz) < 0.85, source, child.name);
       if (!kind) continue;
-      out.push({ points: points as unknown as Tri["points"], minX, maxX, minZ, maxZ, kind, walkingSurface: kind === "mineral" && colorClose(r, g, b, NEW_CABELL_WALKWAY_CONCRETE), source });
+      out.push({ points: points as unknown as Tri["points"], minX, maxX, minZ, maxZ, kind, walkingSurface: kind === "mineral" && (colorClose(r, g, b, NEW_CABELL_WALKWAY_CONCRETE) || isNewCabellBluestoneMetadata(r)), source });
     }
   });
 }
@@ -186,7 +191,7 @@ function exactHardscapeTriangles(chunks: ChunkBuilder): ExactHardscapeTriangle[]
         maxX: Math.max(xz[0][0], xz[1][0], xz[2][0]),
         minZ: Math.min(xz[0][1], xz[1][1], xz[2][1]),
         maxZ: Math.max(xz[0][1], xz[1][1], xz[2][1]),
-        walkingSurface: colorClose(r, g, b, NEW_CABELL_WALKWAY_CONCRETE),
+        walkingSurface: colorClose(r, g, b, NEW_CABELL_WALKWAY_CONCRETE) || isNewCabellBluestoneMetadata(r),
       });
     }
   }
