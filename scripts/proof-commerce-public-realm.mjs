@@ -20,19 +20,19 @@ if (!url.includes("uvaProofHideLocalAvatar=1") || !url.includes("uvaProofHideNpc
   process.exit(2);
 }
 
-const LANE_ID = "commrail1-commerce-measured-stair-rails";
+const LANE_ID = "commcap1-commerce-stair-coping";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const MAX_SETTLE_DRIFT_METERS = 0.05;
 const EXACT_BASE_COMMERCE_ISOLATED_TRIANGLES = 14_179;
-const MAX_COMMERCE_TRIANGLES = 16_050;
+const MAX_COMMERCE_TRIANGLES = 15_375;
 const RENDERER_DELTA_BOUNDS = {
   maxAdditionalCallsPerView: 0,
   maxAdditionalMeshesPerView: 0,
   maxAdditionalGeometriesPerView: 0,
   maxAdditionalTexturesPerView: 0,
   maxAdditionalProgramsPerView: 0,
-  maxAdditionalTrianglesPerView: 1_200,
+  maxAdditionalTrianglesPerView: 0,
   targetApproximateTrianglesPerView: 1_196,
   conservativeStressProjectionTrianglesPerView: 1_200,
 };
@@ -179,6 +179,14 @@ const views = [
     z: 382.5,
     targetX: -36.3,
     targetZ: 378.3,
+  },
+  {
+    id: "stair-w341343974-glancing-coping-contact",
+    note: "COMMCAP1 glancing-angle contact view along the long measured w341343974 cheek; the pale coping and masonry face should read as one continuous terrain-contacting construction line with no shimmer, orphan fragments, or alternating exposure noise",
+    x: -35.6,
+    z: 334.4,
+    targetX: -18,
+    targetZ: 344.8,
   },
 ];
 

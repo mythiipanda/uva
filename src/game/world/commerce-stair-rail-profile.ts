@@ -69,13 +69,112 @@ export function commerceStairFrameAt(centerline: CommerceStairCenterline, statio
   };
 }
 
-export function stairProfilePoint(run: MeasuredStairRun, centerline: CommerceStairCenterline, station: number, terrainY: number) {
+/**
+ * Stair-chord datum for the cheek/coping top at a station. The measured stair
+ * geometry leads the masonry construction: the coping is a continuous line
+ * keyed to the stair chord, never to per-sample terrain noise.
+ */
+export function commerceStairCopingChordY(run: MeasuredStairRun, centerline: CommerceStairCenterline, station: number): number {
   const chord = run.startY + run.signedRise * (station / centerline.length);
+  return chord + run.riserHeight * 0.5 + 0.018;
+}
+
+/** Coping top of exposed masonry clears the smoothed retained grade by this
+ * bounded positive amount [I]: enough to read as intentional continuous
+ * construction rather than terrain noise, small enough to match the pale
+ * coping-proud-of-grass evidence [M]. */
+export const COMMERCE_COPING_GRADE_CLEARANCE_METERS = 0.045;
+
+/**
+ * One sample of the continuous masonry cheek/coping chain for one exposed run
+ * side. `topY`/`bottomY` replace the former per-sample terrain-noise profile;
+ * `gradeY` is the smoothed retained-grade envelope used for burial decisions.
+ */
+export interface CommerceStairMasonryChainSample {
+  station: number;
+  terrainY: number;
+  gradeY: number;
+  topY: number;
+  bottomY: number;
+  /** True where the smoothed retained grade reaches above the stair-led
+   * coping datum, so the cheek is buried/retaining-grade-led at this sample.
+   * Because both inputs are smooth continuous lines, burial intervals are
+   * continuous rather than alternating sample-to-sample noise. */
+  gradeLed: boolean;
+}
+
+function smoothTriangular(values: readonly number[]): number[] {
+  return values.map((_, index) => {
+    let sum = 0;
+    let weightSum = 0;
+    for (let j = Math.max(0, index - 1); j <= Math.min(values.length - 1, index + 1); j += 1) {
+      const weight = 2 - Math.abs(j - index);
+      sum += values[j]! * weight;
+      weightSum += weight;
+    }
+    return sum / weightSum;
+  });
+}
+
+/**
+ * Continuous masonry cheek/coping profile for one measured run side.
+ *
+ * Construction logic (evidence-bounded): the cheek and pale coping are one
+ * continuous brick/stone assembly [M] led by the measured stair chord. The
+ * only terrain influence is a smoothed retained-grade envelope: adjacent
+ * sample terrain is first enveloped by a ±1-sample maximum (the wall must
+ * retain the locally highest grade, not the noise floor) and then twice
+ * triangular-smoothed so the envelope is a continuous line free of
+ * sample-to-sample noise. The coping top is the maximum of the stair-led
+ * datum and the envelope plus a bounded positive clearance; exposed coping
+ * therefore always clears the adjacent grade by a consistent margin, and
+ * burial behind higher grade happens in continuous intervals because neither
+ * input line can oscillate at sample frequency. Per-sample raw terrain noise
+ * never reaches the emitted profile.
+ */
+export function createCommerceStairMasonryChain(
+  run: MeasuredStairRun,
+  centerline: CommerceStairCenterline,
+  side: -1 | 1,
+): CommerceStairMasonryChainSample[] {
+  const profile = side < 0 ? run.sideProfiles.negative : run.sideProfiles.positive;
+  const count = profile.length;
   const structuralDepth = Math.max(0.42, run.riserHeight * 1.5);
-  return {
-    topY: Math.max(chord + run.riserHeight * 0.5 + 0.018, terrainY + 0.025),
-    bottomY: Math.min(chord - structuralDepth, terrainY - 0.16),
-  };
+  const terrainRaw = profile.map((sample) => sample.terrainY);
+  // Retained-grade maximum envelope over ±1 sample: the cheek physically
+  // retains the locally highest adjacent grade, so the envelope is conservative
+  // before smoothing rather than optimistic.
+  const envelope = terrainRaw.map((_, index) => {
+    let maximum = -Infinity;
+    for (let j = Math.max(0, index - 1); j <= Math.min(count - 1, index + 1); j += 1) {
+      maximum = Math.max(maximum, terrainRaw[j]!);
+    }
+    return maximum;
+  });
+  const smoothed = smoothTriangular(smoothTriangular(envelope)).map((grade, index) =>
+    // Retained-grade floor: a retaining cheek may never drop below the actual
+    // grade at its face (soil cannot spill over the wall), so the smoothed
+    // envelope is clamped to within 0.04 m of each raw sample. Because the
+    // clamp is a lower bound against an already smooth line, it lifts only
+    // isolated genuine grade spikes — such as the upper-terrace edge at the
+    // w341343968 top end — without reintroducing sample-to-sample noise. This
+    // also keeps the coping proud of the underlying measured structural
+    // stringer skirt, which keys to raw terrain at +0.025 m.
+    Math.max(grade, terrainRaw[index]! - 0.04),
+  );
+  return profile.map((sample, index) => {
+    const chord = run.startY + run.signedRise * (sample.station / centerline.length);
+    const baseline = chord + run.riserHeight * 0.5 + 0.018;
+    const followY = smoothed[index]! + COMMERCE_COPING_GRADE_CLEARANCE_METERS;
+    return {
+      station: sample.station,
+      terrainY: sample.terrainY,
+      gradeY: smoothed[index]!,
+      topY: Math.max(baseline, followY),
+      bottomY: Math.min(chord - structuralDepth, sample.terrainY - 0.16),
+      gradeLed: followY > baseline,
+    };
+  });
 }
 
 export interface CommerceRailNode {
@@ -107,9 +206,10 @@ export function createCommerceRailNodes(
   const profile = side < 0 ? run.sideProfiles.negative : run.sideProfiles.positive;
   const halfWidth = run.width / 2;
   const railOffset = side * (halfWidth + COMMERCE_RAIL_CENTER_FROM_HALF_WIDTH_METERS);
-  const nodes = profile.map((sample) => {
+  const chain = createCommerceStairMasonryChain(run, centerline, side);
+  const nodes = profile.map((sample, index) => {
     const frame = commerceStairFrameAt(centerline, sample.station);
-    const masonry = stairProfilePoint(run, centerline, sample.station, sample.terrainY);
+    const masonry = chain[index]!;
     // Center the metal line on the pale cheek cap. The measured masonry cap
     // spans roughly halfWidth-0.015 through halfWidth+0.215, so +0.105 sits
     // inside that ownership rather than in the walkable tread width.
