@@ -17,6 +17,7 @@ import {
   WOOD_AREA,
 } from "../materials/palette";
 import { colorRGB, pushQuad, type SinkResolver } from "../render/merge";
+import { CURVED_BLUESTONE_JOINT_WIDTH_METERS, CURVED_BLUESTONE_UNIT_LENGTH_METERS } from "../render/materials";
 import { appendRingCrossings, majorAxis, pointInPolygon } from "./geo";
 import { brickPaverLatticeForWidth, pushFlatRibbonSideBandsTo, pushFlatRibbonTo } from "./ribbons";
 import { pushTerrainConformingHorizontalTriangle, type TerrainConformance } from "./terrain-conformance";
@@ -399,6 +400,11 @@ export function describeCentralCornerHardscapeAdmission(lines: readonly WorldLin
 export const NEW_CABELL_WEST_STAIR_BARRIER_ID = "w879956823";
 
 export const NEW_CABELL_MEASURED_WALKWAY_IDS = Object.freeze(["w879956818", "w879956819", "w879956821", "w879956826", "w879956827"]);
+// OSM surface=paving_stones plus the Siteworks bluestone-terrace evidence owns
+// only the continuous curved court footway and its short north connector in
+// this lane. The upper west connectors lack that surface tag and remain
+// byte-identical thin-concrete controls.
+export const NEW_CABELL_BLUESTONE_TERRACE_WALKWAY_IDS = Object.freeze(["w879956818", "w879956819", "w879956821"]);
 // Direct Siteworks/Streetview walkway hue is nearly neutral even in mixed
 // evening light. Keep the measured footway field in the same pale warm-gray
 // cast-mineral family as the NCWALK1 court finish; geometry, spacing, width,
@@ -414,6 +420,10 @@ export const NEW_CABELL_WALKWAY_JOINT_LIFT = 0.031;
 /** Narrow measured New Cabell footways whose finish is pale walking-scale concrete. */
 export function isNewCabellMeasuredWalkway(line: WorldLine): boolean {
   return NEW_CABELL_MEASURED_WALKWAY_IDS.includes(line.id);
+}
+
+export function isNewCabellBluestoneTerraceWalkway(line: WorldLine): boolean {
+  return NEW_CABELL_BLUESTONE_TERRACE_WALKWAY_IDS.includes(line.id);
 }
 
 export function pathSurfaceColor(line: WorldLine): number {
@@ -476,7 +486,7 @@ interface PathJointSpec {
   spacing: number;
   depth: number;
   hex: number;
-  construction?: "control-joints" | "brick-pavers" | "new-cabell-thin-concrete";
+  construction?: "control-joints" | "brick-pavers" | "new-cabell-thin-concrete" | "new-cabell-bluestone-units";
   rhythmic?: boolean;
   surfaceY?: number;
 }
@@ -491,6 +501,9 @@ interface PathFrame {
 }
 
 export function pathSurfaceJointSpec(line: WorldLine): PathJointSpec | null {
+  if (isNewCabellBluestoneTerraceWalkway(line)) {
+    return { spacing: CURVED_BLUESTONE_UNIT_LENGTH_METERS, depth: CURVED_BLUESTONE_JOINT_WIDTH_METERS, hex: NEW_CABELL_WALKWAY_JOINT, construction: "new-cabell-bluestone-units", surfaceY: NEW_CABELL_WALKWAY_JOINT_LIFT };
+  }
   if (isNewCabellMeasuredWalkway(line)) {
     return { spacing: 1.45, depth: 0.022, hex: NEW_CABELL_WALKWAY_JOINT, construction: "new-cabell-thin-concrete", surfaceY: NEW_CABELL_WALKWAY_JOINT_LIFT };
   }
@@ -735,6 +748,28 @@ function pushNewCabellThinConcreteConstructionTo(
   return count;
 }
 
+function pushNewCabellBluestoneConstructionTo(
+  points: readonly Vec2[],
+  width: number,
+  sinkFor: SinkResolver,
+  terrainConformance: TerrainConformance | undefined,
+): number {
+  // Preserve the exact NCWALK1 arris/reveal construction while removing the
+  // falsified monolithic thin-concrete overlay lattice. Bluestone unit joints
+  // are shader-owned inside the continuous field metadata; no raised geometric
+  // strips remain masquerading as slab boundaries.
+  const edgeBandWidth = Math.min(0.11, Math.max(0.085, width * 0.052));
+  const innerHalf = width / 2 - edgeBandWidth;
+  const outerHalf = width / 2 - 0.006;
+  const fieldHalf = Math.max(0.2, innerHalf - 0.018);
+  if (!(fieldHalf > 0.2) || !(outerHalf > innerHalf)) return 0;
+  let count = 0;
+  pushFlatRibbonSideBandsTo(points, innerHalf, outerHalf, NEW_CABELL_WALKWAY_EDGE_LIFT, NEW_CABELL_WALKWAY_EDGE, sinkFor, 43, 0.99, terrainConformance);
+  count += 2;
+  count += pushEdgeRevealTo(points, width / 2 - 0.006, -0.018, NEW_CABELL_WALKWAY_EDGE_LIFT, NEW_CABELL_WALKWAY_EDGE_FACE, sinkFor);
+  return count;
+}
+
 function pushBrickPaverConstructionTo(
   points: readonly Vec2[],
   width: number,
@@ -815,6 +850,9 @@ export function pushPathSurfaceJointsTo(
 ): number {
   if (points.length < 2 || width < 1.1 || spec.spacing <= 0) return 0;
   const { cumulative, length } = createPathChainage(points);
+  if (spec.construction === "new-cabell-bluestone-units") {
+    return pushNewCabellBluestoneConstructionTo(points, width, sinkFor, terrainConformance);
+  }
   if (length < spec.spacing * 1.35) return 0;
 
   if (spec.construction === "new-cabell-thin-concrete") {

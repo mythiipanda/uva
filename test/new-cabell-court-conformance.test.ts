@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
-import { createWorldMaterials } from "../src/game/render/materials";
+import { createWorldMaterials, CURVED_BLUESTONE_METADATA_RED } from "../src/game/render/materials";
 import { colorRGB } from "../src/game/render/merge";
 import { buildLandmarks } from "../src/game/world/landmarks";
 import {
@@ -69,7 +69,8 @@ function collectCourtTriangles(landmark: THREE.Object3D): CourtTriangle[] {
         const b = color.getZ(vertexIndex);
         const concrete = colorClose(r, g, b, NEW_CABELL_COURT_CONCRETE, 0.982, 1.004);
         const joint = colorClose(r, g, b, NEW_CABELL_COURT_JOINT, 0.978, 0.994);
-        if (!concrete && !joint) courtColor = false;
+        const bluestoneMetadata = Math.abs(r - CURVED_BLUESTONE_METADATA_RED) < 1;
+        if (!concrete && !joint && !bluestoneMetadata) courtColor = false;
         if (normal.getY(vertexIndex) < 0.48) upward = false;
         const vector = new THREE.Vector3(position.getX(vertexIndex), position.getY(vertexIndex), position.getZ(vertexIndex)).applyMatrix4(child.matrixWorld);
         points.push([vector.x, vector.y, vector.z] as const);

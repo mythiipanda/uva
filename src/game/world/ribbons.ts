@@ -1,7 +1,9 @@
 import type { Vec2 } from "@/types/world";
 import { CENTRAL_UNIT_PAVER_FIELD_KEY } from "../materials/palette";
+import { CURVED_BLUESTONE_METADATA_RED } from "../render/materials";
 import { colorRGB, pushQuad, type GeometrySink, type SinkResolver } from "../render/merge";
 import { signedArea, valueNoise2 } from "./geo";
+import { NEW_CABELL_CURVED_WALKWAY_PROFILE } from "./terrain-sampler";
 import { pushTerrainConformingHorizontalTriangle, type TerrainConformance } from "./terrain-conformance";
 
 interface SegmentFrame {
@@ -60,6 +62,52 @@ export function encodeCentralUnitPaverMetadataRed(lattice: BrickPaverLattice): n
     + lattice.rowCount * CENTRAL_UNIT_PAVER_METADATA_ROW_STRIDE
     + brickUnits
   );
+}
+
+const NEW_CABELL_TERRACE_CHAINAGE = (() => {
+  const cumulative = [0];
+  for (let index = 0; index < NEW_CABELL_CURVED_WALKWAY_PROFILE.length - 1; index += 1) {
+    const a = NEW_CABELL_CURVED_WALKWAY_PROFILE[index]!;
+    const b = NEW_CABELL_CURVED_WALKWAY_PROFILE[index + 1]!;
+    cumulative.push(cumulative[index]! + Math.hypot(b.x - a.x, b.z - a.z));
+  }
+  return cumulative;
+})();
+
+/** Deterministic closest-point coordinate in the combined measured curved
+ * New Cabell terrace frame. Chainage starts at the west endpoint of combined
+ * w879956821/w879956819; lateral metres use the same left-normal convention as
+ * ribbon construction. This is a coordinate/ownership convention, not a claim
+ * that exact unit dimensions are measured. */
+export function newCabellTerracePathCoordinate(x: number, z: number): readonly [number, number] {
+  let bestDistanceSquared = Infinity;
+  let bestU = 0;
+  let bestV = 0;
+  for (let index = 0; index < NEW_CABELL_CURVED_WALKWAY_PROFILE.length - 1; index += 1) {
+    const a = NEW_CABELL_CURVED_WALKWAY_PROFILE[index]!;
+    const b = NEW_CABELL_CURVED_WALKWAY_PROFILE[index + 1]!;
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const lengthSquared = Math.max(1e-10, dx * dx + dz * dz);
+    const length = Math.sqrt(lengthSquared);
+    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / lengthSquared));
+    const px = a.x + dx * t;
+    const pz = a.z + dz * t;
+    const ox = x - px;
+    const oz = z - pz;
+    const distanceSquared = ox * ox + oz * oz;
+    if (distanceSquared < bestDistanceSquared) {
+      bestDistanceSquared = distanceSquared;
+      bestU = NEW_CABELL_TERRACE_CHAINAGE[index]! + length * t;
+      bestV = (ox * dz - oz * dx) / length;
+    }
+  }
+  return [bestU, bestV];
+}
+
+export function newCabellBluestoneVertexColor(x: number, z: number): readonly [number, number, number] {
+  const [u, v] = newCabellTerracePathCoordinate(x, z);
+  return [CURVED_BLUESTONE_METADATA_RED, u, v];
 }
 
 function cleanPolyline(points: readonly Vec2[]): Vec2[] {
@@ -300,6 +348,7 @@ export function pushFlatRibbonTo(
   tintSeed = 0,
   tintScale = 1,
   terrainConformance?: TerrainConformance,
+  newCabellBluestoneMetadata = false,
 ): void {
   const line = cleanPolyline(points);
   if (line.length < 2 || width <= 0) return;
@@ -323,7 +372,7 @@ export function pushFlatRibbonTo(
   // constant negative metadata key; green/blue are affine chainage and lateral
   // physical metres. No continuous vertex tint is applied to these vertices:
   // the color channels are ownership coordinates, not albedo modulation.
-  const centralPaverLattice = hex === CENTRAL_UNIT_PAVER_FIELD_KEY ? brickPaverLatticeForWidth(width) : null;
+  const centralPaverLattice = !newCabellBluestoneMetadata && hex === CENTRAL_UNIT_PAVER_FIELD_KEY ? brickPaverLatticeForWidth(width) : null;
   const centralPaverRed = centralPaverLattice ? encodeCentralUnitPaverMetadataRed(centralPaverLattice) : null;
   let centralPaverLeft: VertexColor[] | null = null;
   let centralPaverRight: VertexColor[] | null = null;
@@ -334,6 +383,10 @@ export function pushFlatRibbonTo(
     }
     centralPaverLeft = chainage.map((station) => [centralPaverRed, station, half + centralPaverLattice.fieldHalf]);
     centralPaverRight = chainage.map((station) => [centralPaverRed, station, -half + centralPaverLattice.fieldHalf]);
+  }
+  if (newCabellBluestoneMetadata) {
+    centralPaverLeft = vertices.map((vertex) => newCabellBluestoneVertexColor(vertex.leftX, vertex.leftZ));
+    centralPaverRight = vertices.map((vertex) => newCabellBluestoneVertexColor(vertex.rightX, vertex.rightZ));
   }
 
   for (let i = 0; i < line.length - 1; i += 1) {

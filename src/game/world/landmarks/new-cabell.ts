@@ -14,11 +14,17 @@ import {
 import type { WorldMaterials } from "../../render/materials";
 import { colorRGB, createSink, pushQuad, pushTri } from "../../render/merge";
 import { pushExtrudedWalls, pushHipRoof, pushPolygonCap, pushPolygonCapTo } from "../extrude";
-import { appendRingCrossings, ensureCCW, majorAxis, pointInPolygon, simplifyRing } from "../geo";
+import { ensureCCW, majorAxis, simplifyRing } from "../geo";
 import { measureTerrainPad, NEW_CABELL_CURVED_WALKWAY_PROFILE, NEW_CABELL_NORTH_CONNECTOR_PROFILE, type TerrainSampler } from "../terrain-sampler";
 import { measureStairLine, type MeasuredStairRun } from "../steps";
 import type { MeasuredStairFlight, MeasuredStairSupportCell } from "../measured-stair-partition";
 import { pushBeamBetween } from "./classical";
+import { newCabellBluestoneVertexColor } from "../ribbons";
+import {
+  CURVED_BLUESTONE_COURSE_WIDTH_METERS,
+  CURVED_BLUESTONE_JOINT_WIDTH_METERS,
+  CURVED_BLUESTONE_UNIT_LENGTH_METERS,
+} from "../../render/materials";
 import {
   MEMGYM_GLASS,
   ROOF_MEMBRANE,
@@ -605,7 +611,6 @@ const COURTYARD_STAIR_EDGE = 0xc9c1ae;
 export const NEW_CABELL_COURT_CONCRETE = 0xd8d2c7;
 const COURTYARD_CONCRETE = NEW_CABELL_COURT_CONCRETE;
 export const NEW_CABELL_COURT_JOINT = 0xb9b5ab;
-const COURTYARD_JOINT = NEW_CABELL_COURT_JOINT;
 const COURTYARD_DARK_STEEL = 0x3f4648;
 const COURTYARD_RAIL_METAL = 0x252d2f;
 const COURTYARD_STONE_CAP = 0xc4cfcd;
@@ -621,19 +626,17 @@ const NEW_CABELL_STONE_EDGE_WIDTH = 0.32;
 const NEW_CABELL_STONE_EDGE_HEIGHT = 0.14;
 const NEW_CABELL_STONE_EDGE_EMBED = 0.035;
 
-// The court walking finish uses exactly the same thin cast-mineral thickness
-// above authoritative terrain as the measured New Cabell footways. Control
-// joints are real 3.2 mm recesses in that continuous mineral construction,
-// not dark coplanar paint or overlaid ribbons.
+// The court walking finish uses exactly the same thin mineral thickness above
+// authoritative terrain as the measured New Cabell footways. Bluestone unit
+// joints are shader-owned inside the continuous surface metadata; there are no
+// sparse cast-control joint strips and no raised/coplanar joint overlays.
 export const NEW_CABELL_COURT_SURFACE_LIFT = 0.028;
-// Sawcut control joints are narrow closed mineral construction. Their layout
-// is sparse and nonuniform in the long court axis derived from the curved
-// circulation envelope; it is not a dense paver checkerboard.
+// Visual closed bluestone joint width/recess response. The dimensions are
+// bounded inference from the unit-paving evidence, not measured construction.
 export const NEW_CABELL_COURT_JOINT_WIDTH = 0.010;
 export const NEW_CABELL_COURT_JOINT_RECESS = 0.0032;
-export const NEW_CABELL_COURT_JOINT_U_STATIONS: readonly number[] = Object.freeze([-10.4, -0.4, 9.4]);
+export const NEW_CABELL_COURT_JOINT_U_STATIONS: readonly number[] = Object.freeze([]);
 export const NEW_CABELL_COURT_JOINT_V_STATIONS: readonly number[] = Object.freeze([]);
-const NEW_CABELL_COURT_JOINT_LIFT = NEW_CABELL_COURT_SURFACE_LIFT - NEW_CABELL_COURT_JOINT_RECESS;
 const NEW_CABELL_COURT_CONFORMANCE_TOLERANCE = 0.06;
 
 // Inferred court finish boundary. It is inside the U-shaped enclosing facades
@@ -1469,26 +1472,6 @@ function pushSolidRouteWallMasonry(
   return { wallSegments, slopedPlinthSegments, courtPlinthSegments, stringCourses, piers };
 }
 
-function clipLineInsideRing(ax: number, az: number, bx: number, bz: number, ring: readonly Vec2[]): [number, number][] {
-  const crossings = [0, 1];
-  appendRingCrossings(ax, az, bx, bz, ring, crossings);
-  crossings.sort((a, b) => a - b);
-  const unique: number[] = [];
-  for (const t of crossings) {
-    if (unique.length === 0 || t - unique[unique.length - 1]! > 1e-5) unique.push(t);
-  }
-  const runs: [number, number][] = [];
-  for (let index = 0; index < unique.length - 1; index += 1) {
-    const t0 = unique[index]!;
-    const t1 = unique[index + 1]!;
-    const tm = (t0 + t1) / 2;
-    const x = ax + (bx - ax) * tm;
-    const z = az + (bz - az) * tm;
-    if (pointInPolygon(x, z, ring)) runs.push([t0, t1]);
-  }
-  return runs;
-}
-
 type CourtAxis = ReturnType<typeof majorAxis>;
 
 function courtUv(axis: CourtAxis, point: Vec2): Vec2 {
@@ -2171,6 +2154,7 @@ function pushTerrainConformingCourtPolygon(
   lift: number,
   hex: number,
   tint: number,
+  bluestoneMetadata = false,
 ): number {
   if (polygonWorld.length < 3 || planarArea(polygonWorld) < 1e-6) return 0;
   const outer = ensureCCW(polygonWorld);
@@ -2200,7 +2184,8 @@ function pushTerrainConformingCourtPolygon(
     // mineral-surface normal avoids false per-facet color patchwork while the
     // low connector grade remains evident in walking-scale perspective.
     solid.normals.push(0, 1, 0);
-    solid.colors.push(cr, cg, cb);
+    if (bluestoneMetadata) solid.colors.push(...newCabellBluestoneVertexColor(vertex.x, vertex.z));
+    else solid.colors.push(cr, cg, cb);
   };
   let emitted = 0;
   const emitAdaptiveTriangle = (a: TerrainVertex, b: TerrainVertex, c: TerrainVertex, depth: number): void => {
@@ -2266,11 +2251,10 @@ function pushPavedCourtSurface(
 } {
   // Keep the exact authored court boundary used by the terrain grading operator.
   // The visible mineral construction is not a separate flat datum fighting that
-  // grade: every emitted panel/joint vertex is displaced by the authoritative
+  // grade: every emitted bluestone-field vertex is displaced by the authoritative
   // terrain sampler plus the explicit thin cast thickness.
   const ring = NEW_CABELL_COURT_SURFACE_POLYGON.map(([x, z]) => [x, z] as Vec2);
   const axis = majorAxis(ring);
-  const pointAt = (u: number, v: number): Vec2 => courtXz(axis, u, v);
   const courtTerrain: TerrainSampler = terrain ?? {
     terrain: undefined,
     hasTerrain: false,
@@ -2278,19 +2262,6 @@ function pushPavedCourtSurface(
     cellSizeAt: () => 0,
   };
   const uvRing = ring.map((point) => courtUv(axis, point));
-  const us = uvRing.map((point) => point[0]);
-  const vs = uvRing.map((point) => point[1]);
-  const minU = Math.min(...us);
-  const maxU = Math.max(...us);
-  const minV = Math.min(...vs);
-  const maxV = Math.max(...vs);
-  const jointHalf = NEW_CABELL_COURT_JOINT_WIDTH / 2;
-  const uJointStations = NEW_CABELL_COURT_JOINT_U_STATIONS
-    .filter((station) => station > minU + 0.42 && station < maxU - 0.42);
-  const vJointStations = NEW_CABELL_COURT_JOINT_V_STATIONS
-    .filter((station) => station > minV + 0.42 && station < maxV - 0.42);
-  const uBounds = [minU, ...uJointStations, maxU];
-  const vBounds = [minV, ...vJointStations, maxV];
   const measuredFootprints = newCabellMeasuredCourtFootprints();
   // Planting beds are explicit mineral subtractors, not pasted-over appliqué.
   // The same production footprints are used by the court clip and by the solid
@@ -2303,7 +2274,6 @@ function pushPavedCourtSurface(
     lift: number,
     hex: number,
     tint: number,
-    additionalSubtractors: readonly Vec2[][] = [],
   ): number => {
     if (clippedUv.length < 3 || planarArea(clippedUv) < 0.00008) return 0;
     // Mesh on the production terrain lattice in world X/Z, not on the rotated
@@ -2311,7 +2281,7 @@ function pushPavedCourtSurface(
     // and court-edge transition cells recursively refine only until their
     // piecewise-planar mineral surface meets the same conformance tolerance.
     const worldPanel = clippedUv.map(([u, v]) => courtXz(axis, u, v));
-    const surfaceSubtractors = additionalSubtractors.length === 0 ? walkwaySubtractors : [...walkwaySubtractors, ...additionalSubtractors];
+    const surfaceSubtractors = walkwaySubtractors;
     const panelXs = worldPanel.map((point) => point[0]);
     const panelZs = worldPanel.map((point) => point[1]);
     const latticeX0 = -1000;
@@ -2343,7 +2313,7 @@ function pushPavedCourtSurface(
           // cells are emitted only after the lattice-resolution planar scan below passes,
           // and bounded adaptive subdivision remains enabled everywhere as a
           // support check rather than as a cost shortcut across nonlinear grade.
-          const triangles = pushTerrainConformingCourtPolygon(solid, fragment, cx, cz, padBase, courtTerrain, lift, hex, tint);
+          const triangles = pushTerrainConformingCourtPolygon(solid, fragment, cx, cz, padBase, courtTerrain, lift, hex, tint, hex === COURTYARD_CONCRETE && lift === NEW_CABELL_COURT_SURFACE_LIFT);
           if (triangles > 0) {
             emittedFragments += 1;
             conformalTriangles += triangles;
@@ -2400,81 +2370,16 @@ function pushPavedCourtSurface(
     return emittedFragments;
   };
 
-  // Large-format mineral panels are planar partitions only in XY. Their top
-  // vertices follow terrain, so the panel field is one continuous grade-
-  // conforming cast mineral walking place rather than stacked flat sheets.
-  // Build the joint network as narrow negative ownership in one continuous
-  // court sheet rather than independently re-clipping every large panel.
-  // Geometrically the result is the same sparse panel field, but the monolithic
-  // ownership pass avoids duplicating measured-bed/walkway subtraction work at
-  // every artificial panel arris. If lateral joint stations are introduced,
-  // their strips remain segmented around the transverse strips so no recessed
-  // joint surface overlaps at crossings.
-  const jointStripsUv: Vec2[][] = [];
-  const uvStrip = (u0: number, v0: number, u1: number, v1: number): Vec2[] => [
-    [u0, v0],
-    [u1, v0],
-    [u1, v1],
-    [u0, v1],
-  ];
-  // Transverse control joints occupy the central large-panel band of the
-  // measured UV envelope. Their limits are proportional insets from that
-  // envelope rather than world-position constants, so court bounds, measured
-  // footway subtraction, and planting ownership continue to clip them exactly;
-  // the curved perimeter, footway seams, and planting arrises own the
-  // longitudinal sides of the resulting large rectangular panels.
-  const transverseJointLateralLimit = Math.min(Math.abs(minV), Math.abs(maxV)) * 0.29;
-  const longitudinalJointChainageLimit = Math.min(Math.abs(minU), Math.abs(maxU)) * 0.2;
-  for (const station of uJointStations) {
-    jointStripsUv.push(uvStrip(station - jointHalf, -transverseJointLateralLimit, station + jointHalf, transverseJointLateralLimit));
-  }
-  for (const station of vJointStations) {
-    for (let ui = 0; ui < uBounds.length - 1; ui += 1) {
-      const u0 = Math.max(uBounds[ui]! + (ui > 0 ? jointHalf : 0), -longitudinalJointChainageLimit + jointHalf);
-      const u1 = Math.min(uBounds[ui + 1]! - (ui < uBounds.length - 2 ? jointHalf : 0), longitudinalJointChainageLimit - jointHalf);
-      if (u1 - u0 < 0.18) continue;
-      jointStripsUv.push(uvStrip(u0, station - jointHalf, u1, station + jointHalf));
-    }
-  }
-  const jointSubtractors = jointStripsUv.map((strip) => strip.map(([u, v]) => courtXz(axis, u, v)));
-
-  let castPanels = 0;
-  for (let ui = 0; ui < uBounds.length - 1; ui += 1) {
-    for (let vi = 0; vi < vBounds.length - 1; vi += 1) {
-      const u0 = uBounds[ui]! + (ui > 0 ? jointHalf : 0);
-      const u1 = uBounds[ui + 1]! - (ui < uBounds.length - 2 ? jointHalf : 0);
-      const v0 = vBounds[vi]! + (vi > 0 ? jointHalf : 0);
-      const v1 = vBounds[vi + 1]! - (vi < vBounds.length - 2 ? jointHalf : 0);
-      if (u1 - u0 < 0.18 || v1 - v0 < 0.18) continue;
-      const clippedUv = clipUvRect(uvRing, u0, v0, u1, v1);
-      if (clippedUv.length >= 3 && planarArea(clippedUv) >= 0.025) castPanels += 1;
-    }
-  }
-  // Panels share one continuous mineral finish. Construction joints provide
-  // the scale cue; per-fragment tonal variation would falsely read as
-  // triangular patchwork at walking scale.
-  let castPanelFragments = emitClippedUvPolygon(uvRing, NEW_CABELL_COURT_SURFACE_LIFT, COURTYARD_CONCRETE, 1, jointSubtractors);
-
-  let jointFragments = 0;
-  for (const strip of jointStripsUv) {
-    const [s0, s2] = [strip[0]!, strip[2]!];
-    const clippedUv = clipUvRect(uvRing, Math.min(s0[0], s2[0]), Math.min(s0[1], s2[1]), Math.max(s0[0], s2[0]), Math.max(s0[1], s2[1]));
-    jointFragments += emitClippedUvPolygon(clippedUv, NEW_CABELL_COURT_JOINT_LIFT, COURTYARD_JOINT, 0.985);
-  }
-
-  let jointRuns = 0;
-  const countJointLine = (a: Vec2, b: Vec2): void => {
-    const lineLength = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    for (const [t0, t1] of clipLineInsideRing(a[0], a[1], b[0], b[1], ring)) {
-      if ((t1 - t0) * lineLength >= 2.5) jointRuns += 1;
-    }
-  };
-  for (const station of uJointStations) {
-    countJointLine(pointAt(station, -transverseJointLateralLimit), pointAt(station, transverseJointLateralLimit));
-  }
-  for (const lateral of vJointStations) {
-    countJointLine(pointAt(-longitudinalJointChainageLimit, lateral), pointAt(longitudinalJointChainageLimit, lateral));
-  }
+  // The bluestone court is one continuous terrain-conforming mineral sheet in
+  // XY ownership. Unit courses and staggered joints are exact-owner shader
+  // detail inside that sheet; no sparse cast-control-joint strips, panel arris
+  // subtraction network, raised overlay ribbons, or coplanar filler geometry
+  // remain. Planting and measured-footway subtraction still happen exactly in
+  // emitClippedUvPolygon.
+  const castPanels = planarArea(uvRing) >= 0.025 ? 1 : 0;
+  const castPanelFragments = emitClippedUvPolygon(uvRing, NEW_CABELL_COURT_SURFACE_LIFT, COURTYARD_CONCRETE, 1);
+  const jointFragments = 0;
+  const jointRuns = 0;
 
   const exposedEdgeIndices = [13, 0, 1, 2, 3, 4];
   let exposedEdgeSegments = 0;
@@ -3389,7 +3294,11 @@ export function buildNewCabellLandmark(
     courtyardCastConcretePanelFragments: courtyardLandscape.courtCastPanelFragments,
     courtyardRecessedJointFragments: courtyardLandscape.courtJointFragments,
     courtyardTerrainConformingTriangles: courtyardLandscape.courtConformalTriangles,
-    courtyardRecessedPavingJoints: true,
+    courtyardRecessedPavingJoints: false,
+    courtyardShaderOwnedBluestoneUnits: true,
+    courtyardBluestoneCourseWidthMeters: CURVED_BLUESTONE_COURSE_WIDTH_METERS,
+    courtyardBluestoneUnitLengthMeters: CURVED_BLUESTONE_UNIT_LENGTH_METERS,
+    courtyardBluestoneJointWidthMeters: CURVED_BLUESTONE_JOINT_WIDTH_METERS,
     courtyardNarrowMeasuredWalkwayFinish: true,
     courtyardCurvedStoneEdgeSegments: courtyardLandscape.stoneEdgeSegments,
     courtyardCurvedStoneEdgeWidthMeters: NEW_CABELL_STONE_EDGE_WIDTH,

@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
-import { createWorldMaterials } from "../src/game/render/materials";
+import { createWorldMaterials, CURVED_BLUESTONE_METADATA_RED } from "../src/game/render/materials";
 import { buildLandmarks } from "../src/game/world/landmarks";
 import {
   NEW_CABELL_WALKWAY_EDGE_LIFT,
@@ -10,7 +10,6 @@ import {
   NEW_CABELL_WALKWAY_SURFACE_LIFT,
   pathSurfaceJointSpec,
 } from "../src/game/world/hardscape";
-import { NEW_CABELL_COURT_JOINT } from "../src/game/world/landmarks/new-cabell";
 import { collectMeasuredStairRuns } from "../src/game/world/steps";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler";
 import type { WorldSnapshot } from "../src/types/world";
@@ -205,48 +204,6 @@ function solidRouteReliefGeometrySummary(object: THREE.Object3D): { protrudingVe
   return { protrudingVertices, wallAttachmentVertices, endpointGroundedVertices };
 }
 
-interface ColoredHorizontalTriangleSummary {
-  count: number;
-  maximumPlanSpanMeters: number;
-  constantYValues: number[];
-}
-
-function exactColorHorizontalTriangles(object: THREE.Object3D, hex: number, tint = 1): ColoredHorizontalTriangleSummary {
-  const target = new THREE.Color(hex).multiplyScalar(tint);
-  let count = 0;
-  let maximumPlanSpanMeters = 0;
-  const constantYValues = new Set<number>();
-  object.traverse((child) => {
-    if (!(child instanceof THREE.Mesh)) return;
-    const position = child.geometry.getAttribute("position");
-    const normal = child.geometry.getAttribute("normal");
-    const color = child.geometry.getAttribute("color");
-    if (!color) return;
-    for (let i = 0; i + 2 < position.count; i += 3) {
-      const exactColor = [0, 1, 2].every((offset) =>
-        Math.abs(color.getX(i + offset) - target.r) < 0.002 &&
-        Math.abs(color.getY(i + offset) - target.g) < 0.002 &&
-        Math.abs(color.getZ(i + offset) - target.b) < 0.002
-      );
-      const upward = [0, 1, 2].every((offset) => normal.getY(i + offset) > 0.7);
-      if (!exactColor || !upward) continue;
-      const xs = [position.getX(i), position.getX(i + 1), position.getX(i + 2)];
-      const zs = [position.getZ(i), position.getZ(i + 1), position.getZ(i + 2)];
-      const ys = [position.getY(i), position.getY(i + 1), position.getY(i + 2)];
-      count += 1;
-      maximumPlanSpanMeters = Math.max(
-        maximumPlanSpanMeters,
-        Math.max(...xs) - Math.min(...xs),
-        Math.max(...zs) - Math.min(...zs),
-      );
-      if (Math.max(...ys) - Math.min(...ys) < 0.001) {
-        constantYValues.add(Number((ys[0]! + object.position.y).toFixed(3)));
-      }
-    }
-  });
-  return { count, maximumPlanSpanMeters, constantYValues: [...constantYValues].sort((a, b) => a - b) };
-}
-
 describe("New Cabell Hall measured massing", () => {
   it("replaces the erroneous uniform 27.2 m plate with measured eave, q80 roof, and localized peak masses", () => {
     const { materials, landmark } = buildNewCabell();
@@ -335,7 +292,7 @@ describe("New Cabell Hall measured massing", () => {
   });
 
 
-  it("represents measured courtyard circulation as thin concrete, open west metal stair construction, and closed east stone partition construction", () => {
+  it("represents measured courtyard circulation as curved bluestone unit mineral, open west metal stair construction, and closed east stone partition construction", () => {
     const { materials, landmark } = buildNewCabell();
     const features = landmark.userData.features as Record<string, number | boolean | string>;
     expect(features.courtyardOpenMeasuredStairs).toBe(2);
@@ -344,13 +301,13 @@ describe("New Cabell Hall measured massing", () => {
     expect(features.courtyardBuiltLowerCourt).toBe(true);
     expect(features.courtyardMonolithicConcretePlate).toBe(false);
     expect(features.courtyardCoherentPavedGroundPlane).toBe(true);
-    expect(features.courtyardPavingJointRuns).toBeGreaterThanOrEqual(1);
+    expect(features.courtyardPavingJointRuns).toBe(0);
     expect(features.courtyardExposedPerimeterEdgeSegments).toBeGreaterThanOrEqual(6);
     expect(features.courtyardSurfaceVertices).toBe(16);
     expect(features.courtyardTerrainConformingTriangles).toBeGreaterThan(250);
     expect(features.courtyardTerrainConformingTriangles).toBeLessThanOrEqual(520);
-    expect(features.courtyardCastConcretePanels).toBeGreaterThanOrEqual(2);
-    expect(features.courtyardRecessedPavingJoints).toBe(true);
+    expect(features.courtyardCastConcretePanels).toBe(1);
+    expect(features.courtyardRecessedPavingJoints).toBe(false);
     expect(features.courtyardNarrowMeasuredWalkwayFinish).toBe(true);
     expect(features.courtyardCurvedStoneEdgeSegments).toBeGreaterThanOrEqual(3);
     expect(features.courtyardCurvedStoneEdgeWidthMeters).toBeLessThanOrEqual(0.32);
@@ -387,16 +344,23 @@ describe("New Cabell Hall measured massing", () => {
     expect(landmark.userData.provenance.measured.join(" ")).toContain("w879956818");
     expect(landmark.userData.provenance.inferred.join(" ")).toContain("partial flight evidence");
 
-    // Exact owner-attribution invariant: before NC7 the landmark emitted the
-    // coherent court ground plane as an unjointed pale plate at constant world
-    // Y -14.586, with individual plan spans up to 28.5 m. NC8 keeps the court
-    // structurally continuous but recesses that base 3.2 mm below separate
-    // large-format cast panels, so the sawtooth-free joint filler is visible
-    // only in the narrow shallow gaps rather than as coplanar painted striping.
-    const courtJointTriangles = exactColorHorizontalTriangles(landmark, NEW_CABELL_COURT_JOINT, 0.985);
-    expect(courtJointTriangles.count).toBeGreaterThanOrEqual(8);
-    expect(courtJointTriangles.count).toBeLessThanOrEqual(90);
-    expect(courtJointTriangles.constantYValues).not.toContain(-14.589);
+    // NCWALKPAVE1 removes the former sparse geometric control-joint ribbons.
+    // The continuous court mineral instead carries the exact negative-red
+    // bluestone ownership key; visual staggered unit joints are decoded in the
+    // shared material shader without adding meshes or coplanar overlay strips.
+    let courtMetadataTriangles = 0;
+    landmark.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      const normal = child.geometry.getAttribute("normal");
+      const color = child.geometry.getAttribute("color");
+      if (!color) return;
+      for (let i = 0; i + 2 < color.count; i += 3) {
+        const exactOwner = [0, 1, 2].every((offset) => Math.abs(color.getX(i + offset) - CURVED_BLUESTONE_METADATA_RED) < 1);
+        const upward = [0, 1, 2].every((offset) => normal.getY(i + offset) > 0.7);
+        if (exactOwner && upward) courtMetadataTriangles += 1;
+      }
+    });
+    expect(courtMetadataTriangles).toBeGreaterThan(250);
 
     // Independent geometry proof for NC9: relief is not a recolor or a set of
     // hovering cards. Many vertices project 40-480 mm from the measured inner-U
@@ -422,9 +386,10 @@ describe("New Cabell Hall measured massing", () => {
       const line = world.lines.find((candidate) => candidate.id === id)!;
       expect(line.width, id).toBeCloseTo(2, 8);
       const spec = pathSurfaceJointSpec(line);
-      expect(spec?.spacing, id).toBeCloseTo(1.45, 5);
-      expect(spec?.depth, id).toBeLessThanOrEqual(0.022);
-      expect(spec?.construction, id).toBe("new-cabell-thin-concrete");
+      const bluestone = ["w879956818", "w879956819", "w879956821"].includes(id);
+      expect(spec?.spacing, id).toBeCloseTo(bluestone ? 1.28 : 1.45, 5);
+      expect(spec?.depth, id).toBeCloseTo(bluestone ? 0.010 : 0.022, 5);
+      expect(spec?.construction, id).toBe(bluestone ? "new-cabell-bluestone-units" : "new-cabell-thin-concrete");
     }
     expect(NEW_CABELL_WALKWAY_SURFACE_LIFT).toBeLessThanOrEqual(0.03);
     expect(NEW_CABELL_WALKWAY_EDGE_LIFT - NEW_CABELL_WALKWAY_SURFACE_LIFT).toBeLessThanOrEqual(0.002);

@@ -6,7 +6,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { createCollisionSystem } from "../src/game/world/collision.ts";
-import { createWorldMaterials } from "../src/game/render/materials.ts";
+import { createWorldMaterials, CURVED_BLUESTONE_BASE_HEX, CURVED_BLUESTONE_COURSE_WIDTH_METERS, CURVED_BLUESTONE_JOINT_WIDTH_METERS, CURVED_BLUESTONE_METADATA_RED, CURVED_BLUESTONE_UNIT_LENGTH_METERS } from "../src/game/render/materials.ts";
 import { buildLandmarks } from "../src/game/world/landmarks.ts";
 import { NEW_CABELL_COURT_CONCRETE, NEW_CABELL_COURT_JOINT, NEW_CABELL_COURT_JOINT_RECESS, NEW_CABELL_COURT_JOINT_U_STATIONS, NEW_CABELL_COURT_JOINT_V_STATIONS, NEW_CABELL_COURT_JOINT_WIDTH, NEW_CABELL_COURT_SURFACE_LIFT, newCabellMeasuredCourtFootprints, newCabellPlantingBedConstructions, polygonDifferenceByVerticalDecomposition } from "../src/game/world/landmarks/new-cabell.ts";
 import { NEW_CABELL_WALKWAY_CONCRETE, NEW_CABELL_WALKWAY_SURFACE_LIFT } from "../src/game/world/hardscape.ts";
@@ -18,7 +18,7 @@ import { inferWebGLBackend, isKnownSoftwareRenderer, readWebGLProvenance } from 
 
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const OWNER_PATH = path.join(LOCK_DIR, "owner");
-const OWNER = `ncplant1-verge`;
+const OWNER = `ncwalkpave1-pavers`;
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 
 const [outDir, label = "after", portText = "4451"] = process.argv.slice(2);
@@ -33,17 +33,17 @@ const url = existingUrl ?? `http://127.0.0.1:${port}`;
 const views = [
   {
     id: "courtyard-walkway-overview",
-    note: "fixed overview from the collision-free measured curved concrete walkway looking across the continuous pale cast-mineral court, west stair, and U-shaped building contact",
+    note: "fixed overview from the collision-free measured curved concrete walkway looking across the continuous curved bluestone-unit court, west stair, and U-shaped building contact",
     x: -128.0, z: 334.5, targetX: -155.0, targetZ: 317.0,
   },
   {
     id: "curved-walkway-eye-level",
-    note: "walking-scale view west along the measured curved footway; court and footway must read as one coherent pale mineral hardscape family without dark asphalt or fragmented patchwork",
+    note: "walking-scale view west along the measured curved footway; court and footway must read as one coherent curved bluestone/unit-paver family with staggered interrupted joints and no concrete railroad grid",
     x: -136.1, z: 333.1, targetX: -159.4, targetZ: 316.2,
   },
   {
     id: "paving-joint-close",
-    note: "close fixed walking-scale view of the shallow recessed closed-mineral control joint and surrounding conformal cast court surface",
+    note: "close fixed walking-scale view of the close staggered bluestone course joints and surrounding conformal mineral court surface",
     x: -128.5, z: 335.5, targetX: -151.0, targetZ: 324.0,
   },
   {
@@ -259,6 +259,13 @@ function collectCourtProofGeometry(landmark) {
   const triangles = [];
   let isolatedTriangles = 0;
   let meshCount = 0;
+  let metadataVertices = 0;
+  let positiveCourtVertices = 0;
+  let geometricJointVertices = 0;
+  let chainageMin = Infinity;
+  let chainageMax = -Infinity;
+  let lateralMin = Infinity;
+  let lateralMax = -Infinity;
   landmark.updateMatrixWorld(true);
   landmark.traverse((child) => {
     if (!(child instanceof THREE.Mesh)) return;
@@ -277,7 +284,18 @@ function collectCourtProofGeometry(landmark) {
         const r = color.getX(vertexIndex);
         const g = color.getY(vertexIndex);
         const b = color.getZ(vertexIndex);
-        if (!colorClose(r, g, b, NEW_CABELL_COURT_CONCRETE, 0.982, 1.004) && !colorClose(r, g, b, NEW_CABELL_COURT_JOINT, 0.978, 0.994)) courtColor = false;
+        const exactMetadata = Math.abs(r - CURVED_BLUESTONE_METADATA_RED) < 1;
+        if (exactMetadata) {
+          metadataVertices += 1;
+          chainageMin = Math.min(chainageMin, g);
+          chainageMax = Math.max(chainageMax, g);
+          lateralMin = Math.min(lateralMin, b);
+          lateralMax = Math.max(lateralMax, b);
+        } else {
+          if (colorClose(r, g, b, NEW_CABELL_COURT_CONCRETE, 0.982, 1.004)) positiveCourtVertices += 1;
+          if (colorClose(r, g, b, NEW_CABELL_COURT_JOINT, 0.978, 0.994)) geometricJointVertices += 1;
+          if (!colorClose(r, g, b, NEW_CABELL_COURT_CONCRETE, 0.982, 1.004) && !colorClose(r, g, b, NEW_CABELL_COURT_JOINT, 0.978, 0.994)) courtColor = false;
+        }
         if (normal.getY(vertexIndex) < 0.48) upward = false;
         const vector = new THREE.Vector3(position.getX(vertexIndex), position.getY(vertexIndex), position.getZ(vertexIndex)).applyMatrix4(child.matrixWorld);
         points.push([vector.x, vector.y, vector.z]);
@@ -290,7 +308,19 @@ function collectCourtProofGeometry(landmark) {
       triangles.push({ points, xz: points.map((point) => [point[0], point[2]]) });
     }
   });
-  return { triangles, isolatedTriangles: Math.round(isolatedTriangles), meshCount };
+  return {
+    triangles,
+    isolatedTriangles: Math.round(isolatedTriangles),
+    meshCount,
+    metadata: {
+      exactOwnerVertices: metadataVertices,
+      positiveCourtColorVertices: positiveCourtVertices,
+      geometricJointColorVertices: geometricJointVertices,
+      chainageRangeMeters: metadataVertices ? [Number(chainageMin.toFixed(4)), Number(chainageMax.toFixed(4))] : null,
+      lateralRangeMeters: metadataVertices ? [Number(lateralMin.toFixed(4)), Number(lateralMax.toFixed(4))] : null,
+      finiteAffineCoordinates: metadataVertices > 0 && Number.isFinite(chainageMin) && Number.isFinite(chainageMax) && Number.isFinite(lateralMin) && Number.isFinite(lateralMax),
+    },
+  };
 }
 
 function interpolateCourtTriangle(triangle, x, z) {
@@ -483,9 +513,9 @@ function measureCourtConstructionProof() {
       const t = Math.max(0, Math.min(1, (value - edge0) / (edge1 - edge0)));
       return t * t * (3 - 2 * t);
     };
-    const [courtR, courtG, courtB] = colorRGB(NEW_CABELL_COURT_CONCRETE);
+    const [courtR, courtG, courtB] = colorRGB(CURVED_BLUESTONE_BASE_HEX);
     const [jointR, jointG, jointB] = colorRGB(NEW_CABELL_COURT_JOINT);
-    const [sr, sg, sb] = srgbChannels(NEW_CABELL_COURT_CONCRETE);
+    const [sr, sg, sb] = srgbChannels(CURVED_BLUESTONE_BASE_HEX);
     const luma = courtR * 0.2126 + courtG * 0.7152 + courtB * 0.0722;
     const maxChannel = Math.max(courtR, courtG, courtB);
     const minChannel = Math.min(courtR, courtG, courtB);
@@ -505,7 +535,7 @@ function measureCourtConstructionProof() {
     const srgbRedBlueRatio = sr / sb;
     const paleNeutralWarmHue = srgbRedGreenRatio >= 0.98 && srgbRedGreenRatio <= 1.08 && srgbRedBlueRatio >= 1.0 && srgbRedBlueRatio <= 1.14;
     return {
-      courtHex: NEW_CABELL_COURT_CONCRETE,
+      courtHex: CURVED_BLUESTONE_BASE_HEX,
       jointHex: NEW_CABELL_COURT_JOINT,
       measuredFootwayHex: NEW_CABELL_WALKWAY_CONCRETE,
       courtLinearRGB: [courtR, courtG, courtB],
@@ -521,7 +551,7 @@ function measureCourtConstructionProof() {
       paleNeutralWarmHue,
       existingNeutralMineralResponseActive: mineralMaskEstimate > 0.25,
       warmCastActivationExpected: false,
-      measuredFootwayDenseJointResidual: true,
+      measuredFootwayDenseJointResidual: false,
     };
   })();
   return {
@@ -535,17 +565,25 @@ function measureCourtConstructionProof() {
     duplicateCoplanarWalkingPlaneOverlap: overlapAreaSquareMeters > 0.0005,
     mineralFinish,
     plantingBedProof,
-    jointLayout: {
-      uStations: [...NEW_CABELL_COURT_JOINT_U_STATIONS],
-      vStations: [...NEW_CABELL_COURT_JOINT_V_STATIONS],
-      uSpacingMeters: NEW_CABELL_COURT_JOINT_U_STATIONS.slice(1).map((station, index) => Number((station - NEW_CABELL_COURT_JOINT_U_STATIONS[index]).toFixed(4))),
-      widthMeters: NEW_CABELL_COURT_JOINT_WIDTH,
-      recessDepthMeters: NEW_CABELL_COURT_JOINT_RECESS,
-      closedMineralConstruction: true,
-      crossingOverlap: false,
-      runCount: landmark.userData.features?.courtyardPavingJointRuns ?? null,
-      longitudinalPanelArrisOwnership: "curved court perimeter, measured footway seams, and planting-bed arrises; no separate longitudinal sawcut station in this cost-efficient layout",
+    bluestoneModule: {
+      metadataRed: CURVED_BLUESTONE_METADATA_RED,
+      courseWidthMeters: CURVED_BLUESTONE_COURSE_WIDTH_METERS,
+      unitLengthMeters: CURVED_BLUESTONE_UNIT_LENGTH_METERS,
+      jointWidthMeters: CURVED_BLUESTONE_JOINT_WIDTH_METERS,
+      dimensionsEvidence: "bounded inference from OSM paving_stones, Siteworks bluestone terrace identification, and plan-center crop; not measured construction dimensions",
+      ownership: "exact negative-red owner key with affine chainage/lateral metadata; shader decodes the same interpolated chainage/lateral coordinates directly; the piecewise-linear exact-owner convention survives terrain-conformance subdivision without a per-fragment closest-point search",
+      visualJointRecessDepthMeters: NEW_CABELL_COURT_JOINT_RECESS,
     },
+    jointLayout: {
+      geometricUStations: [...NEW_CABELL_COURT_JOINT_U_STATIONS],
+      geometricVStations: [...NEW_CABELL_COURT_JOINT_V_STATIONS],
+      geometricControlJointRunCount: landmark.userData.features?.courtyardPavingJointRuns ?? null,
+      raisedOrCoplanarJointOverlayStrips: 0,
+      continuousRailLatticeRemoved: true,
+      shaderOwnedJointWidthMeters: NEW_CABELL_COURT_JOINT_WIDTH,
+      ownership: "course-wise curved bluestone unit joints with half-unit staggered interrupted transverse joints",
+    },
+    metadata: geometry.metadata,
     gates: {
       northConnector65mm: northConnector.maxMismatchMm <= 65,
       curvedWalkway65mm: curvedWalkway.maxMismatchMm <= 65,
@@ -554,6 +592,9 @@ function measureCourtConstructionProof() {
       triangleCap3200: geometry.isolatedTriangles <= 3200,
       exactlyTwoMeshes: geometry.meshCount === 2,
       paleCastMineralFamily: mineralFinish.paleNeutralWarmHue && mineralFinish.existingNeutralMineralResponseActive,
+      exactBluestoneMetadataPresent: geometry.metadata.exactOwnerVertices >= 750 && geometry.metadata.finiteAffineCoordinates,
+      noPositiveCourtFieldOrGeometricJointVertices: geometry.metadata.positiveCourtColorVertices === 0 && geometry.metadata.geometricJointColorVertices === 0,
+      noGeometricControlJointRuns: (landmark.userData.features?.courtyardPavingJointRuns ?? 0) === 0,
       plantingBedScans: Object.values(plantingBedProof.gates).every(Boolean),
     },
   };
@@ -577,9 +618,9 @@ const walkwaySupportProbes = [
     z,
     terrainY,
     collisionSupportY: supportY,
-    visibleConcreteTopY: supportY === null ? null : supportY + 0.028,
+    visibleMineralTopY: supportY === null ? null : supportY + 0.028,
     supportDeltaMeters: supportY === null ? null : Math.abs(supportY - terrainY),
-    supportedByVisibleTerrainConformingConcrete: supportY !== null && Math.abs(supportY - terrainY) <= 0.001,
+    supportedByVisibleTerrainConformingMineral: supportY !== null && Math.abs(supportY - terrainY) <= 0.001,
   };
 });
 const stairSupportProbes = [];
@@ -608,7 +649,7 @@ for (const lineId of ["w879956822", "w879956820"]) {
 const machineSupport = {
   walkwayProbes: walkwaySupportProbes,
   stairProbes: stairSupportProbes,
-  walkwaySupported: walkwaySupportProbes.every((probe) => probe.supportedByVisibleTerrainConformingConcrete),
+  walkwaySupported: walkwaySupportProbes.every((probe) => probe.supportedByVisibleTerrainConformingMineral),
   stairTreadsSupported: stairSupportProbes.every((probe) => probe.present && probe.maxTreadSupportErrorMeters <= 0.001),
 };
 
@@ -621,7 +662,7 @@ const quietFrameEvidence = {
 };
 const summary = {
   schemaVersion: 1,
-  lane: "ncplant1-verge",
+  lane: "ncwalkpave1-pavers",
   label,
   generatedAt: new Date().toISOString(),
   url,
