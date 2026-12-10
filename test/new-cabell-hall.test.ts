@@ -13,17 +13,21 @@ import {
 import { collectMeasuredStairRuns } from "../src/game/world/steps";
 import { createCollisionSystem } from "../src/game/world/collision";
 import {
-  NEW_CABELL_COURT_EDGE_BASE_RECESS_METERS,
   NEW_CABELL_COURT_EDGE_CAP_CROWN_INSET_METERS,
   NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS,
   NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS,
   NEW_CABELL_COURT_EDGE_WIDTH_METERS,
   NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS,
+  NEW_CABELL_COURT_EDGE_GRAVEL_STRIP_WIDTH_METERS,
+  NEW_CABELL_COURT_EDGE_GRAVEL_SURFACE_LIFT_METERS,
+  NEW_CABELL_COURT_EDGE_SUPPORT_POST_FACE_OFFSET_METERS,
+  NEW_CABELL_COURT_EDGE_SUPPORT_POST_WIDTH_METERS,
   newCabellCourtEdgeBaseY,
   newCabellCourtEdgeCollisionRuns,
   newCabellCourtEdgeFrames,
   newCabellCourtEdgeMaxArrisDeviationMeters,
   newCabellCourtEdgeProbes,
+  newCabellCourtEdgeSupportLayout,
   sampleNewCabellCourtEdgeFrame,
 } from "../src/game/world/new-cabell-court-edge";
 import { NEW_CABELL_COURT_SURFACE_LIFT } from "../src/game/world/landmarks/new-cabell";
@@ -286,12 +290,15 @@ describe("New Cabell Hall measured massing", () => {
     const { materials, landmark } = buildNewCabell();
     const triangles = triangleCount(landmark);
 
-    // NCSEAT1 hard renderer ceiling: the isolated landmark must not exceed
-    // the 3085-triangle lane ceiling; the bench-wall reconstruction is required
-    // to recover any triangles it spends inside the same owner file.
-    expect(triangles).toBe(3061);
-    expect(triangles).toBeLessThanOrEqual(3085);
-    expect(triangles).toBeLessThanOrEqual(3200);
+    // NCFRAME1 parent-approved bounded positive delta: reclaiming both
+    // continuous full-height dark base planes pays for the recessed underside
+    // closure and gravel strip, while the evidenced regular open-post rhythm
+    // intrinsically costs one walking-facing quad per post. The exact isolated
+    // count is 3,155: +94 over the post-PR94 3,061 baseline and below the
+    // lane's absolute 3,175-triangle ceiling.
+    expect(triangles).toBe(3155);
+    expect(triangles).toBeGreaterThan(3061);
+    expect(triangles).toBeLessThanOrEqual(3175);
     let mergedMeshCount = 0;
     landmark.traverse((child) => {
       if (child instanceof THREE.Mesh) mergedMeshCount += 1;
@@ -475,7 +482,9 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
       const normal = child.geometry.getAttribute("normal");
       const color = child.geometry.getAttribute("color");
       if (!color) return;
-      for (let index = 0; index + 2 < position.count; index += 3) {
+      const indices = child.geometry.index;
+      const triangleVertexCount = indices ? indices.count : position.count;
+      for (let index = 0; index + 2 < triangleVertexCount; index += 3) {
         const points = [] as unknown as BenchTriangle["points"];
         let r = 0;
         let g = 0;
@@ -484,14 +493,15 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
         let ny = 0;
         let nz = 0;
         for (let offset = 0; offset < 3; offset += 1) {
-          const vertex = new THREE.Vector3(position.getX(index + offset), position.getY(index + offset), position.getZ(index + offset)).applyMatrix4(child.matrixWorld);
+          const vertexIndex = indices ? indices.getX(index + offset) : index + offset;
+          const vertex = new THREE.Vector3(position.getX(vertexIndex), position.getY(vertexIndex), position.getZ(vertexIndex)).applyMatrix4(child.matrixWorld);
           points[offset] = [vertex.x, vertex.y, vertex.z];
-          r += color.getX(index + offset) / 3;
-          g += color.getY(index + offset) / 3;
-          b += color.getZ(index + offset) / 3;
-          nx += normal.getX(index + offset) / 3;
-          ny += normal.getY(index + offset) / 3;
-          nz += normal.getZ(index + offset) / 3;
+          r += color.getX(vertexIndex) / 3;
+          g += color.getY(vertexIndex) / 3;
+          b += color.getZ(vertexIndex) / 3;
+          nx += normal.getX(vertexIndex) / 3;
+          ny += normal.getY(vertexIndex) / 3;
+          nz += normal.getZ(vertexIndex) / 3;
         }
         triangles.push({ points, r, g, b, nx, ny, nz });
       }
@@ -595,6 +605,182 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
     };
   }
 
+  function benchUndersideSummary(triangles: readonly BenchTriangle[], terrainSampler: ReturnType<typeof createTerrainSampler>) {
+    const frames = newCabellCourtEdgeFrames();
+    const layout = newCabellCourtEdgeSupportLayout();
+    const side = Math.sign(NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS) || 1;
+    const halfWidth = NEW_CABELL_COURT_EDGE_WIDTH_METERS / 2;
+    const postHalfWidth = NEW_CABELL_COURT_EDGE_SUPPORT_POST_WIDTH_METERS / 2;
+    const postFaceOffset = -side * NEW_CABELL_COURT_EDGE_SUPPORT_POST_FACE_OFFSET_METERS;
+    const gravelHalfWidth = NEW_CABELL_COURT_EDGE_GRAVEL_STRIP_WIDTH_METERS / 2;
+    const darkNeutral = (triangle: BenchTriangle) => triangle.r > 0.022 && triangle.r < 0.052
+      && triangle.g > triangle.r * 1.05 && triangle.g < 0.064
+      && triangle.b > triangle.g * 0.9 && triangle.b < 0.066;
+
+    interface BenchLocal {
+      segment: number;
+      along: number;
+      across: number;
+      length: number;
+      baseY: number;
+      capBaseY: number;
+    }
+    const locateBenchLocal = (x: number, z: number, y: number): BenchLocal | null => {
+      for (let segment = 0; segment < frames.length - 1; segment += 1) {
+        const a = frames[segment]!;
+        const b = frames[segment + 1]!;
+        const ax = a.x + a.nx * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+        const az = a.z + a.nz * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+        const bx = b.x + b.nx * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+        const bz = b.z + b.nz * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+        const length = Math.max(1e-7, Math.hypot(bx - ax, bz - az));
+        const dxl = (bx - ax) / length;
+        const dzl = (bz - az) / length;
+        const cnx = dzl;
+        const cnz = -dxl;
+        const along = (x - ax) * dxl + (z - az) * dzl;
+        const across = (x - ax) * cnx + (z - az) * cnz;
+        if (along < -0.035 || along > length + 0.035 || Math.abs(across) > gravelHalfWidth + 0.055) continue;
+        const t = Math.min(1, Math.max(0, along / length));
+        const baseA = newCabellCourtEdgeBaseY(a, terrainSampler);
+        const baseB = newCabellCourtEdgeBaseY(b, terrainSampler);
+        const baseY = baseA + (baseB - baseA) * t;
+        if (y < baseY - 0.08 || y > baseY + NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS + 0.04) continue;
+        return {
+          segment,
+          along,
+          across,
+          length,
+          baseY,
+          capBaseY: baseY + NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS - NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS,
+        };
+      }
+      return null;
+    };
+
+    const supports = layout.positions.map((support) => {
+      const frameA = frames[support.segmentIndex]!;
+      const frameB = frames[support.segmentIndex + 1]!;
+      const baseA = newCabellCourtEdgeBaseY(frameA, terrainSampler);
+      const baseB = newCabellCourtEdgeBaseY(frameB, terrainSampler);
+      const baseY = baseA + (baseB - baseA) * support.segmentT;
+      const bottomY = baseY;
+      const topY = baseY + NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS - NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS;
+      const faceCenterX = support.x + support.nx * postFaceOffset;
+      const faceCenterZ = support.z + support.nz * postFaceOffset;
+      const matching = triangles.filter((triangle) => {
+        const cx = (triangle.points[0][0] + triangle.points[1][0] + triangle.points[2][0]) / 3;
+        const cy = (triangle.points[0][1] + triangle.points[1][1] + triangle.points[2][1]) / 3;
+        const cz = (triangle.points[0][2] + triangle.points[1][2] + triangle.points[2][2]) / 3;
+        const along = (cx - faceCenterX) * support.dx + (cz - faceCenterZ) * support.dz;
+        const across = (cx - faceCenterX) * support.nx + (cz - faceCenterZ) * support.nz;
+        const walkingFacing = triangle.nx * (-support.nx * side) + triangle.nz * (-support.nz * side);
+        return triangle.r > 0.25 && triangle.g > 0.25 && triangle.b > 0.2
+          && Math.abs(triangle.ny) < 0.08
+          && walkingFacing > 0.75
+          && Math.abs(along) <= postHalfWidth + 0.025
+          && Math.abs(across) <= 0.012
+          && cy > bottomY + 0.015 && cy < topY - 0.015;
+      });
+      const alongs: number[] = [];
+      const ys: number[] = [];
+      const xs: number[] = [];
+      const zs: number[] = [];
+      for (const triangle of matching) {
+        for (const point of triangle.points) {
+          alongs.push((point[0] - faceCenterX) * support.dx + (point[2] - faceCenterZ) * support.dz);
+          ys.push(point[1]);
+          xs.push(point[0]);
+          zs.push(point[2]);
+        }
+      }
+      const meanX = xs.reduce((sum, value) => sum + value, 0) / Math.max(1, xs.length);
+      const meanZ = zs.reduce((sum, value) => sum + value, 0) / Math.max(1, zs.length);
+      return {
+        chainageMeters: support.chainageMeters,
+        triangleCount: matching.length,
+        widthMeters: alongs.length ? Math.max(...alongs) - Math.min(...alongs) : 0,
+        heightMeters: ys.length ? Math.max(...ys) - Math.min(...ys) : 0,
+        positionErrorMeters: xs.length ? Math.hypot(meanX - faceCenterX, meanZ - faceCenterZ) : Infinity,
+        faceAcrossMeters: (faceCenterX - support.x) * support.nx + (faceCenterZ - support.z) * support.nz,
+        bottomY,
+        topY,
+      };
+    });
+
+    let verticalDarkUnderTriangles = 0;
+    let closureTriangles = 0;
+    let gravelTriangles = 0;
+    const closureWidths = new Map<number, number[]>();
+    const gravelWidths = new Map<number, number[]>();
+    const gravelLiftErrors: number[] = [];
+    for (const triangle of triangles) {
+      const cx = (triangle.points[0][0] + triangle.points[1][0] + triangle.points[2][0]) / 3;
+      const cy = (triangle.points[0][1] + triangle.points[1][1] + triangle.points[2][1]) / 3;
+      const cz = (triangle.points[0][2] + triangle.points[1][2] + triangle.points[2][2]) / 3;
+      const local = locateBenchLocal(cx, cz, cy);
+      if (!local || !darkNeutral(triangle)) continue;
+      if (Math.abs(triangle.ny) < 0.2 && cy < local.capBaseY - 0.025) verticalDarkUnderTriangles += 1;
+      if (triangle.ny < -0.7 && Math.abs(cy - local.capBaseY) <= 0.018 && Math.abs(local.across) <= halfWidth + 0.02) {
+        closureTriangles += 1;
+        const widths = closureWidths.get(local.segment) ?? [];
+        for (const point of triangle.points) {
+          const pointLocal = locateBenchLocal(point[0], point[2], point[1]);
+          if (pointLocal) widths.push(pointLocal.across);
+        }
+        closureWidths.set(local.segment, widths);
+      }
+      const gravelY = local.baseY + NEW_CABELL_COURT_EDGE_GRAVEL_SURFACE_LIFT_METERS;
+      if (triangle.ny > 0.7 && Math.abs(cy - gravelY) <= 0.018 && Math.abs(local.across) <= gravelHalfWidth + 0.025) {
+        gravelTriangles += 1;
+        gravelLiftErrors.push(Math.abs(cy - gravelY));
+        const widths = gravelWidths.get(local.segment) ?? [];
+        for (const point of triangle.points) {
+          const pointLocal = locateBenchLocal(point[0], point[2], point[1]);
+          if (pointLocal) widths.push(pointLocal.across);
+        }
+        gravelWidths.set(local.segment, widths);
+      }
+    }
+    const widthSpreads = (map: Map<number, number[]>) => [...map.values()].map((values) => Math.max(...values) - Math.min(...values));
+    const pitches = supports.slice(1).map((support, index) => support.chainageMeters - supports[index]!.chainageMeters);
+    let openGapSamples = 0;
+    let obstructedGapSamples = 0;
+    for (let index = 0; index < layout.positions.length - 1; index += 1) {
+      const before = layout.positions[index]!;
+      const after = layout.positions[index + 1]!;
+      const gapX = (before.x + after.x) / 2;
+      const gapZ = (before.z + after.z) / 2;
+      const obstruction = triangles.some((triangle) => {
+        const cx = (triangle.points[0][0] + triangle.points[1][0] + triangle.points[2][0]) / 3;
+        const cy = (triangle.points[0][1] + triangle.points[1][1] + triangle.points[2][1]) / 3;
+        const cz = (triangle.points[0][2] + triangle.points[1][2] + triangle.points[2][2]) / 3;
+        const local = locateBenchLocal(cx, cz, cy);
+        return local !== null
+          && cy < local.capBaseY - 0.025
+          && Math.abs(triangle.ny) < 0.08
+          && triangle.r > 0.2 && triangle.g > 0.2
+          && Math.hypot(cx - gapX, cz - gapZ) < 0.12;
+      });
+      openGapSamples += 1;
+      if (obstruction) obstructedGapSamples += 1;
+    }
+    return {
+      layout,
+      supports,
+      pitches,
+      verticalDarkUnderTriangles,
+      closureTriangles,
+      gravelTriangles,
+      closureWidthSpreads: widthSpreads(closureWidths),
+      gravelWidthSpreads: widthSpreads(gravelWidths),
+      maxGravelLiftErrorMeters: Math.max(0, ...gravelLiftErrors),
+      openGapSamples,
+      obstructedGapSamples,
+      segmentCount: frames.length - 1,
+    };
+  }
+
   it("keeps the bench crown inside the 0.42-0.46 m bounded seat band above the finished adjacent surface at every owner frame with exact width", () => {
     const { materials, landmark } = buildNewCabell();
     const triangles = benchTriangles(landmark);
@@ -669,7 +855,53 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
     expect(deviation).toBeLessThanOrEqual(0.1);
   });
 
-  it("separates the pale cap from the dark recessed base with a real geometric recess and grounded end conditions", () => {
+  it("builds the evidenced open steel-frame underside as continuous regular pale posts, open gaps, a dark cap closure, and a bounded gravel strip", () => {
+    const { materials, landmark } = buildNewCabell();
+    const summary = benchUndersideSummary(benchTriangles(landmark), createTerrainSampler(world.terrain));
+
+    expect(summary.layout.bayCount).toBe(47);
+    expect(summary.layout.pitchMeters).toBeGreaterThanOrEqual(0.75);
+    expect(summary.layout.pitchMeters).toBeLessThanOrEqual(1.0);
+    expect(summary.layout.pitchMeters).toBeCloseTo(0.8424123347958009, 8);
+    expect(summary.pitches).toHaveLength(summary.layout.bayCount - 1);
+    for (const pitch of summary.pitches) {
+      expect(pitch).toBeCloseTo(summary.layout.pitchMeters, 8);
+    }
+
+    expect(summary.supports).toHaveLength(summary.layout.bayCount);
+    for (const [index, support] of summary.supports.entries()) {
+      expect(support.triangleCount, `post ${index} triangle pair`).toBe(2);
+      expect(support.widthMeters, `post ${index} width`).toBeGreaterThanOrEqual(0.15);
+      expect(support.widthMeters, `post ${index} width`).toBeLessThanOrEqual(0.2);
+      expect(support.widthMeters, `post ${index} owned width`).toBeCloseTo(NEW_CABELL_COURT_EDGE_SUPPORT_POST_WIDTH_METERS, 3);
+      expect(support.heightMeters, `post ${index} underside height`).toBeGreaterThanOrEqual(0.345);
+      expect(support.heightMeters, `post ${index} underside height`).toBeLessThanOrEqual(0.365);
+      expect(support.positionErrorMeters, `post ${index} continuous chain position`).toBeLessThanOrEqual(0.012);
+      expect(Math.abs(support.faceAcrossMeters), `post ${index} centered under cap`).toBeLessThanOrEqual(0.055);
+      expect(NEW_CABELL_COURT_EDGE_WIDTH_METERS / 2 - Math.abs(support.faceAcrossMeters), `post ${index} recessed behind arrises`).toBeGreaterThanOrEqual(0.09);
+    }
+
+    expect(summary.verticalDarkUnderTriangles).toBe(0);
+    expect(summary.closureTriangles).toBe(summary.segmentCount * 2);
+    expect(summary.closureWidthSpreads).toHaveLength(summary.segmentCount);
+    for (const width of summary.closureWidthSpreads) {
+      expect(width).toBeGreaterThanOrEqual(0.29);
+      expect(width).toBeLessThanOrEqual(NEW_CABELL_COURT_EDGE_WIDTH_METERS + 0.012);
+    }
+    expect(summary.gravelTriangles).toBe(summary.segmentCount * 2);
+    expect(summary.gravelWidthSpreads).toHaveLength(summary.segmentCount);
+    for (const width of summary.gravelWidthSpreads) {
+      expect(width).toBeGreaterThanOrEqual(NEW_CABELL_COURT_EDGE_WIDTH_METERS);
+      expect(width).toBeLessThanOrEqual(0.45);
+      expect(width).toBeCloseTo(NEW_CABELL_COURT_EDGE_GRAVEL_STRIP_WIDTH_METERS, 2);
+    }
+    expect(summary.maxGravelLiftErrorMeters).toBeLessThanOrEqual(0.018);
+    expect(summary.openGapSamples).toBe(46);
+    expect(summary.obstructedGapSamples).toBe(0);
+    materials.dispose();
+  });
+
+  it("separates the pale cap from the dark recessed underside closure and preserves grounded end conditions", () => {
     const { materials, landmark } = buildNewCabell();
     const triangles = benchTriangles(landmark);
     const terrainSampler2 = createTerrainSampler(world.terrain);
@@ -683,7 +915,7 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
       const near = probes.some((probe) => Math.hypot(cx - probe.x, cz - probe.z) < 7.5 && Math.abs(cy - probe.frameY) < 0.75);
       if (!near) continue;
       if (triangle.ny > 0.9 && triangle.r > 0.5) paleCapTriangles += 1;
-      if (Math.abs(triangle.ny) < 0.35 && triangle.r < 0.12 && triangle.g < 0.12) darkBaseTriangles += 1;
+      if (Math.abs(triangle.ny) > 0.7 && triangle.r < 0.12 && triangle.g < 0.12) darkBaseTriangles += 1;
     }
     // Per-segment arris verification: on every owner segment the court-facing
     // rear arris must carry a pale vertical cap-thickness band just below the
@@ -730,11 +962,10 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
       }
     }
     // The evidence construction is a thick pale cap over a dark recessed
-    // base/shadow line; both families must exist as distinct generated mineral
-    // colors rather than one flat blue-gray strip.
+    // underside/shadow and gravel strip; both families must exist as distinct
+    // generated mineral colors rather than one flat blue-gray strip.
     expect(paleCapTriangles).toBeGreaterThanOrEqual(6);
     expect(darkBaseTriangles).toBeGreaterThanOrEqual(6);
-    expect(NEW_CABELL_COURT_EDGE_BASE_RECESS_METERS).toBeGreaterThanOrEqual(0.02);
     expect(NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS).toBeGreaterThanOrEqual(0.06);
     expect(NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS).toBeLessThanOrEqual(0.12);
 

@@ -16,11 +16,16 @@ import {
   NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS,
   NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS,
   NEW_CABELL_COURT_EDGE_WIDTH_METERS,
+  NEW_CABELL_COURT_EDGE_GRAVEL_STRIP_WIDTH_METERS,
+  NEW_CABELL_COURT_EDGE_GRAVEL_SURFACE_LIFT_METERS,
+  NEW_CABELL_COURT_EDGE_SUPPORT_POST_FACE_OFFSET_METERS,
+  NEW_CABELL_COURT_EDGE_SUPPORT_POST_WIDTH_METERS,
   newCabellCourtEdgeBaseY,
   newCabellCourtEdgeCollisionRuns,
   newCabellCourtEdgeFrames,
   newCabellCourtEdgeMaxArrisDeviationMeters,
   newCabellCourtEdgeProbes,
+  newCabellCourtEdgeSupportLayout,
   sampleNewCabellCourtEdgeFrame,
 } from "../src/game/world/new-cabell-court-edge.ts";
 import { colorRGB } from "../src/game/render/merge.ts";
@@ -31,7 +36,7 @@ import { inferWebGLBackend, isKnownSoftwareRenderer, readWebGLProvenance } from 
 
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const OWNER_PATH = path.join(LOCK_DIR, "owner");
-const OWNER = `ncbullnose1-court-edge-cap-profile`;
+const OWNER = `ncframe1-open-steel-frame-bench`;
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 
 const [outDir, label = "after", portText = "4451"] = process.argv.slice(2);
@@ -76,17 +81,17 @@ const views = [
   },
   {
     id: "bench-edge-eye-level",
-    note: "NCSEAT1: eye-level view along the curved seat-height soapstone bench wall from the collision-free measured walkway; thick pale cap over dark recessed base must read as a coherent curved bench rather than a low flat edging strip",
+    note: "NCFRAME1: eye-level view along the curved seat-height soapstone bench from the collision-free measured walkway; floating pale cap must read as discrete pale support posts with open shadow gaps rather than a continuous solid base",
     x: -136.3, z: 333.0, targetX: -155.0, targetZ: 321.0,
   },
   {
     id: "bench-seated-height-glancing",
-    note: "NCSEAT1: close seated-height glancing view along the bench cap arris; cap/base shadow recess must remain stable without z-fighting, hollow slits, or floating segments",
+    note: "NCFRAME1: close seated-height glancing view along the bench cap arris; open post bays, recessed cap underside closure, and gravel strip must remain stable without z-fighting, a hollow slit, or floating segments",
     x: -148.5, z: 328.7, targetX: -140.8, targetZ: 331.9,
   },
   {
     id: "bench-walkway-approach",
-    note: "NCSEAT1: walking-scale approach along the measured curved footway covering the lateral bench obstruction and the collision-free center walkway together",
+    note: "NCFRAME1: walking-scale approach along the measured curved footway covering the visually open bench underside, unchanged lateral bench obstruction, and collision-free center walkway together",
     x: -125.0, z: 334.6, targetX: -145.7, targetZ: 329.0,
   },
 ];
@@ -287,6 +292,9 @@ function collectCourtProofGeometry(landmark) {
   const triangles = [];
   let isolatedTriangles = 0;
   let meshCount = 0;
+  let lightCount = 0;
+  const materialIds = new Set();
+  let materialTextureCount = 0;
   let metadataVertices = 0;
   let positiveCourtVertices = 0;
   let geometricJointVertices = 0;
@@ -296,8 +304,16 @@ function collectCourtProofGeometry(landmark) {
   let lateralMax = -Infinity;
   landmark.updateMatrixWorld(true);
   landmark.traverse((child) => {
+    if (child.isLight) lightCount += 1;
     if (!(child instanceof THREE.Mesh)) return;
     meshCount += 1;
+    for (const material of Array.isArray(child.material) ? child.material : [child.material]) {
+      if (!material) continue;
+      materialIds.add(material.uuid);
+      for (const value of Object.values(material)) {
+        if (value?.isTexture) materialTextureCount += 1;
+      }
+    }
     const position = child.geometry.getAttribute("position");
     const normal = child.geometry.getAttribute("normal");
     const color = child.geometry.getAttribute("color");
@@ -340,6 +356,9 @@ function collectCourtProofGeometry(landmark) {
     triangles,
     isolatedTriangles: Math.round(isolatedTriangles),
     meshCount,
+    materialCount: materialIds.size,
+    materialTextureCount,
+    lightCount,
     metadata: {
       exactOwnerVertices: metadataVertices,
       positiveCourtColorVertices: positiveCourtVertices,
@@ -508,12 +527,7 @@ function measurePlantingBedProof(landmark) {
   };
 }
 
-function measureBenchCapProfileProof(landmark) {
-  // NCBULLNOSE1 independent geometry scan: locate generated pale cap triangles
-  // in the owner segment frame rather than trusting userData. The horizontal
-  // crown must be inset at both long arrises, and both former vertical cheek
-  // families must now be sloped single-facet noses with the same quad/triangle
-  // population rather than added geometry.
+function collectLandmarkProofTriangles(landmark) {
   const triangles = [];
   landmark.updateMatrixWorld(true);
   landmark.traverse((child) => {
@@ -522,11 +536,13 @@ function measureBenchCapProfileProof(landmark) {
     const normal = child.geometry.getAttribute("normal");
     const color = child.geometry.getAttribute("color");
     if (!color) return;
-    for (let index = 0; index + 2 < position.count; index += 3) {
+    const indices = child.geometry.index;
+    const triangleVertexCount = indices ? indices.count : position.count;
+    for (let index = 0; index + 2 < triangleVertexCount; index += 3) {
       const points = [];
       let r = 0, g = 0, b = 0, nx = 0, ny = 0, nz = 0;
       for (let offset = 0; offset < 3; offset += 1) {
-        const vertexIndex = index + offset;
+        const vertexIndex = indices ? indices.getX(index + offset) : index + offset;
         const point = new THREE.Vector3(position.getX(vertexIndex), position.getY(vertexIndex), position.getZ(vertexIndex)).applyMatrix4(child.matrixWorld);
         points.push([point.x, point.y, point.z]);
         r += color.getX(vertexIndex) / 3;
@@ -539,6 +555,16 @@ function measureBenchCapProfileProof(landmark) {
       triangles.push({ points, r, g, b, nx, ny, nz });
     }
   });
+  return triangles;
+}
+
+function measureBenchCapProfileProof(landmark) {
+  // NCBULLNOSE1 independent geometry scan: locate generated pale cap triangles
+  // in the owner segment frame rather than trusting userData. The horizontal
+  // crown must be inset at both long arrises, and both former vertical cheek
+  // families must now be sloped single-facet noses with the same quad/triangle
+  // population rather than added geometry.
+  const triangles = collectLandmarkProofTriangles(landmark);
 
   const frames = newCabellCourtEdgeFrames();
   const halfWidth = NEW_CABELL_COURT_EDGE_WIDTH_METERS / 2;
@@ -632,6 +658,198 @@ function measureBenchCapProfileProof(landmark) {
   };
 }
 
+function measureBenchUndersideProof(landmark) {
+  // NCFRAME1 independent indexed-geometry scan of the open support system.
+  // Positions are verified in generated world-space triangles against the
+  // deterministic continuous owner chain; no userData feature flags are used.
+  const triangles = collectLandmarkProofTriangles(landmark);
+  const frames = newCabellCourtEdgeFrames();
+  const layout = newCabellCourtEdgeSupportLayout();
+  const side = Math.sign(NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS) || 1;
+  const halfWidth = NEW_CABELL_COURT_EDGE_WIDTH_METERS / 2;
+  const postHalfWidth = NEW_CABELL_COURT_EDGE_SUPPORT_POST_WIDTH_METERS / 2;
+  const postFaceOffset = -side * NEW_CABELL_COURT_EDGE_SUPPORT_POST_FACE_OFFSET_METERS;
+  const gravelHalfWidth = NEW_CABELL_COURT_EDGE_GRAVEL_STRIP_WIDTH_METERS / 2;
+  const darkNeutral = (triangle) => triangle.r > 0.022 && triangle.r < 0.052
+    && triangle.g > triangle.r * 1.05 && triangle.g < 0.064
+    && triangle.b > triangle.g * 0.9 && triangle.b < 0.066;
+  const locateBenchLocal = (x, z, y) => {
+    for (let segment = 0; segment < frames.length - 1; segment += 1) {
+      const a = frames[segment];
+      const b = frames[segment + 1];
+      const ax = a.x + a.nx * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+      const az = a.z + a.nz * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+      const bx = b.x + b.nx * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+      const bz = b.z + b.nz * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+      const length = Math.max(1e-7, Math.hypot(bx - ax, bz - az));
+      const dxl = (bx - ax) / length;
+      const dzl = (bz - az) / length;
+      const cnx = dzl;
+      const cnz = -dxl;
+      const along = (x - ax) * dxl + (z - az) * dzl;
+      const across = (x - ax) * cnx + (z - az) * cnz;
+      if (along < -0.035 || along > length + 0.035 || Math.abs(across) > gravelHalfWidth + 0.055) continue;
+      const t = Math.min(1, Math.max(0, along / length));
+      const baseA = newCabellCourtEdgeBaseY(a, terrain);
+      const baseB = newCabellCourtEdgeBaseY(b, terrain);
+      const baseY = baseA + (baseB - baseA) * t;
+      if (y < baseY - 0.08 || y > baseY + NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS + 0.04) continue;
+      return {
+        segment,
+        along,
+        across,
+        length,
+        baseY,
+        capBaseY: baseY + NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS - NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS,
+      };
+    }
+    return null;
+  };
+
+  const supports = layout.positions.map((support) => {
+    const frameA = frames[support.segmentIndex];
+    const frameB = frames[support.segmentIndex + 1];
+    const baseA = newCabellCourtEdgeBaseY(frameA, terrain);
+    const baseB = newCabellCourtEdgeBaseY(frameB, terrain);
+    const baseY = baseA + (baseB - baseA) * support.segmentT;
+    const bottomY = baseY;
+    const topY = baseY + NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS - NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS;
+    const faceCenterX = support.x + support.nx * postFaceOffset;
+    const faceCenterZ = support.z + support.nz * postFaceOffset;
+    const matching = triangles.filter((triangle) => {
+      const cx = (triangle.points[0][0] + triangle.points[1][0] + triangle.points[2][0]) / 3;
+      const cy = (triangle.points[0][1] + triangle.points[1][1] + triangle.points[2][1]) / 3;
+      const cz = (triangle.points[0][2] + triangle.points[1][2] + triangle.points[2][2]) / 3;
+      const along = (cx - faceCenterX) * support.dx + (cz - faceCenterZ) * support.dz;
+      const across = (cx - faceCenterX) * support.nx + (cz - faceCenterZ) * support.nz;
+      const walkingFacing = triangle.nx * (-support.nx * side) + triangle.nz * (-support.nz * side);
+      return triangle.r > 0.25 && triangle.g > 0.25 && triangle.b > 0.2
+        && Math.abs(triangle.ny) < 0.08
+        && walkingFacing > 0.75
+        && Math.abs(along) <= postHalfWidth + 0.025
+        && Math.abs(across) <= 0.012
+        && cy > bottomY + 0.015 && cy < topY - 0.015;
+    });
+    const alongs = [];
+    const ys = [];
+    const xs = [];
+    const zs = [];
+    for (const triangle of matching) {
+      for (const point of triangle.points) {
+        alongs.push((point[0] - faceCenterX) * support.dx + (point[2] - faceCenterZ) * support.dz);
+        ys.push(point[1]);
+        xs.push(point[0]);
+        zs.push(point[2]);
+      }
+    }
+    const meanX = xs.reduce((sum, value) => sum + value, 0) / Math.max(1, xs.length);
+    const meanZ = zs.reduce((sum, value) => sum + value, 0) / Math.max(1, zs.length);
+    return {
+      chainageMeters: Number(support.chainageMeters.toFixed(5)),
+      triangleCount: matching.length,
+      widthMeters: alongs.length ? Number((Math.max(...alongs) - Math.min(...alongs)).toFixed(5)) : 0,
+      heightMeters: ys.length ? Number((Math.max(...ys) - Math.min(...ys)).toFixed(5)) : 0,
+      positionErrorMeters: xs.length ? Number(Math.hypot(meanX - faceCenterX, meanZ - faceCenterZ).toFixed(6)) : Infinity,
+      faceAcrossMeters: Number(((faceCenterX - support.x) * support.nx + (faceCenterZ - support.z) * support.nz).toFixed(5)),
+    };
+  });
+
+  let verticalDarkUnderTriangles = 0;
+  let closureTriangles = 0;
+  let gravelTriangles = 0;
+  const closureWidths = new Map();
+  const gravelWidths = new Map();
+  const gravelLiftErrors = [];
+  for (const triangle of triangles) {
+    const cx = (triangle.points[0][0] + triangle.points[1][0] + triangle.points[2][0]) / 3;
+    const cy = (triangle.points[0][1] + triangle.points[1][1] + triangle.points[2][1]) / 3;
+    const cz = (triangle.points[0][2] + triangle.points[1][2] + triangle.points[2][2]) / 3;
+    const local = locateBenchLocal(cx, cz, cy);
+    if (!local || !darkNeutral(triangle)) continue;
+    if (Math.abs(triangle.ny) < 0.2 && cy < local.capBaseY - 0.025) verticalDarkUnderTriangles += 1;
+    if (triangle.ny < -0.7 && Math.abs(cy - local.capBaseY) <= 0.018 && Math.abs(local.across) <= halfWidth + 0.02) {
+      closureTriangles += 1;
+      const widths = closureWidths.get(local.segment) ?? [];
+      for (const point of triangle.points) {
+        const pointLocal = locateBenchLocal(point[0], point[2], point[1]);
+        if (pointLocal) widths.push(pointLocal.across);
+      }
+      closureWidths.set(local.segment, widths);
+    }
+    const gravelY = local.baseY + NEW_CABELL_COURT_EDGE_GRAVEL_SURFACE_LIFT_METERS;
+    if (triangle.ny > 0.7 && Math.abs(cy - gravelY) <= 0.018 && Math.abs(local.across) <= gravelHalfWidth + 0.025) {
+      gravelTriangles += 1;
+      gravelLiftErrors.push(Math.abs(cy - gravelY));
+      const widths = gravelWidths.get(local.segment) ?? [];
+      for (const point of triangle.points) {
+        const pointLocal = locateBenchLocal(point[0], point[2], point[1]);
+        if (pointLocal) widths.push(pointLocal.across);
+      }
+      gravelWidths.set(local.segment, widths);
+    }
+  }
+  const widthSpreads = (map) => [...map.values()].map((values) => Number((Math.max(...values) - Math.min(...values)).toFixed(5)));
+  const closureWidthSpreads = widthSpreads(closureWidths);
+  const gravelWidthSpreads = widthSpreads(gravelWidths);
+  const pitches = layout.positions.slice(1).map((support, index) => support.chainageMeters - layout.positions[index].chainageMeters);
+  const maxPitchDeviationMeters = Math.max(0, ...pitches.map((pitch) => Math.abs(pitch - layout.pitchMeters)));
+  let openGapSamples = 0;
+  let obstructedGapSamples = 0;
+  for (let index = 0; index < layout.positions.length - 1; index += 1) {
+    const before = layout.positions[index];
+    const after = layout.positions[index + 1];
+    const gapX = (before.x + after.x) / 2;
+    const gapZ = (before.z + after.z) / 2;
+    const obstruction = triangles.some((triangle) => {
+      const cx = (triangle.points[0][0] + triangle.points[1][0] + triangle.points[2][0]) / 3;
+      const cy = (triangle.points[0][1] + triangle.points[1][1] + triangle.points[2][1]) / 3;
+      const cz = (triangle.points[0][2] + triangle.points[1][2] + triangle.points[2][2]) / 3;
+      const local = locateBenchLocal(cx, cz, cy);
+      return local !== null
+        && cy < local.capBaseY - 0.025
+        && Math.abs(triangle.ny) < 0.08
+        && triangle.r > 0.2 && triangle.g > 0.2
+        && Math.hypot(cx - gapX, cz - gapZ) < 0.12;
+    });
+    openGapSamples += 1;
+    if (obstruction) obstructedGapSamples += 1;
+  }
+  const segmentCount = frames.length - 1;
+  const maxPositionError = Math.max(...supports.map((support) => support.positionErrorMeters));
+  const result = {
+    evidence: "bounded inference: pitch 0.75-1.0 m and post width 0.15-0.2 m from uncalibrated oblique Siteworks photographs; exact spacing is deterministic closure, not a surveyed measurement",
+    totalChainLengthMeters: Number(layout.totalLengthMeters.toFixed(5)),
+    regularPitchMeters: Number(layout.pitchMeters.toFixed(6)),
+    supportCount: layout.bayCount,
+    postWidthMeters: NEW_CABELL_COURT_EDGE_SUPPORT_POST_WIDTH_METERS,
+    supports,
+    pitches: pitches.map((pitch) => Number(pitch.toFixed(6))),
+    maxPitchDeviationMeters: Number(maxPitchDeviationMeters.toFixed(8)),
+    maxPositionErrorMeters: Number(maxPositionError.toFixed(6)),
+    verticalDarkUnderTriangles,
+    closureTriangles,
+    gravelTriangles,
+    closureWidthSpreads,
+    gravelWidthSpreads,
+    maxGravelLiftErrorMeters: Number(Math.max(0, ...gravelLiftErrors).toFixed(6)),
+    openGapSamples,
+    obstructedGapSamples,
+  };
+  result.gates = {
+    supportCountContinuous: result.supportCount >= 41 && supports.every((support) => support.triangleCount === 2 && support.positionErrorMeters <= 0.012),
+    pitchInsideBoundedInference: layout.pitchMeters >= 0.75 && layout.pitchMeters <= 1.0,
+    pitchRegularAcrossOwnerSegments: maxPitchDeviationMeters <= 1e-6,
+    postWidthInsideBoundedInference: supports.every((support) => support.widthMeters >= 0.15 && support.widthMeters <= 0.2),
+    postHeightDerivedFromOwnerUnderside: supports.every((support) => support.heightMeters >= 0.345 && support.heightMeters <= 0.365),
+    postsCenteredAndRecessedBehindArrises: supports.every((support) => Math.abs(support.faceAcrossMeters) <= 0.055 && halfWidth - Math.abs(support.faceAcrossMeters) >= 0.09),
+    noFullHeightContinuousDarkBasePlanes: verticalDarkUnderTriangles === 0,
+    recessedShadowClosurePresent: closureTriangles === segmentCount * 2 && closureWidthSpreads.length === segmentCount && closureWidthSpreads.every((width) => width >= 0.29 && width <= NEW_CABELL_COURT_EDGE_WIDTH_METERS + 0.012),
+    gravelStripPresentAndWidthBounded: gravelTriangles === segmentCount * 2 && gravelWidthSpreads.length === segmentCount && gravelWidthSpreads.every((width) => width >= NEW_CABELL_COURT_EDGE_WIDTH_METERS && width <= 0.45),
+    openGapsBetweenPosts: openGapSamples >= 40 && obstructedGapSamples === 0,
+  };
+  return result;
+}
+
 function measureCourtConstructionProof() {
   const materials = createWorldMaterials();
   const built = buildLandmarks(targetNewCabellWorld(), materials, terrain);
@@ -659,6 +877,7 @@ function measureCourtConstructionProof() {
   }
   const plantingBedProof = measurePlantingBedProof(landmark);
   const benchCapProfileProof = measureBenchCapProfileProof(landmark);
+  const benchUndersideProof = measureBenchUndersideProof(landmark);
   materials.dispose();
   const mineralFinish = (() => {
     const srgbChannels = (hex) => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255].map((value) => value / 255);
@@ -710,6 +929,9 @@ function measureCourtConstructionProof() {
   return {
     isolatedTriangles: geometry.isolatedTriangles,
     meshCount: geometry.meshCount,
+    materialCount: geometry.materialCount,
+    materialTextureCount: geometry.materialTextureCount,
+    lightCount: geometry.lightCount,
     courtTriangles: geometry.triangles.length,
     visibleSupportMaxErrorMm,
     northConnector,
@@ -719,6 +941,7 @@ function measureCourtConstructionProof() {
     mineralFinish,
     plantingBedProof,
     benchCapProfileProof,
+    benchUndersideProof,
     bluestoneModule: {
       metadataRed: CURVED_BLUESTONE_METADATA_RED,
       courseWidthMeters: CURVED_BLUESTONE_COURSE_WIDTH_METERS,
@@ -743,10 +966,15 @@ function measureCourtConstructionProof() {
       curvedWalkway65mm: curvedWalkway.maxMismatchMm <= 65,
       visibleSupport65mm: visibleSupportMaxErrorMm <= 65,
       overlapZero: overlapAreaSquareMeters <= 0.0005,
-      triangleCap3085: geometry.isolatedTriangles <= 3085,
-      triangleNeutralPostPR93: geometry.isolatedTriangles <= 3061,
+      trianglePositiveDeltaRequired: geometry.isolatedTriangles > 3061,
+      triangleDeltaInsideApproved110: geometry.isolatedTriangles - 3061 <= 110,
+      triangleHardCeiling3175: geometry.isolatedTriangles <= 3175,
       exactlyTwoMeshes: geometry.meshCount === 2,
+      exactlyTwoLandmarkMaterials: geometry.materialCount === 2,
+      noLandmarkMaterialTexturesAdded: geometry.materialTextureCount === 0,
+      noLandmarkLightsAdded: geometry.lightCount === 0,
       benchCapProfile: Object.values(benchCapProfileProof.gates).every(Boolean),
+      benchOpenUnderside: Object.values(benchUndersideProof.gates).every(Boolean),
       paleCastMineralFamily: mineralFinish.paleNeutralWarmHue && mineralFinish.existingNeutralMineralResponseActive,
       exactBluestoneMetadataPresent: geometry.metadata.exactOwnerVertices >= 750 && geometry.metadata.finiteAffineCoordinates,
       noPositiveCourtFieldOrGeometricJointVertices: geometry.metadata.positiveCourtColorVertices === 0 && geometry.metadata.geometricJointColorVertices === 0,
@@ -860,7 +1088,7 @@ const benchEndProbes = benchProbes.filter((probe) => probe.fraction === 0.04 || 
   };
 });
 const benchProof = {
-  dimensionsEvidence: "bounded inference: seat height inside the documented 0.42-0.46 m band from the seated-person scale evidence and soapstone bench construction photo; width retains the existing 0.32 m owner dimension; the one-facet cap nose uses a bounded horizontal crown inset, not a surveyed radius",
+  dimensionsEvidence: "bounded inference: seat height inside the documented 0.42-0.46 m band from the seated-person scale evidence and soapstone bench construction photo; width retains the existing 0.32 m owner dimension; the one-facet cap nose uses a bounded horizontal crown inset, not a surveyed radius; support pitch/width are bounded photographic inference, not surveyed exact spacing",
   widthMeters: NEW_CABELL_COURT_EDGE_WIDTH_METERS,
   seatHeightMeters: NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS,
   capThicknessMeters: NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS,
@@ -899,14 +1127,14 @@ const quietFrameEvidence = {
   perView: Object.fromEntries(results.map((result) => [result.id, { meanMs: result.frameTiming.meanMs, p95Ms: result.frameTiming.p95Ms }])),
 };
 const rendererCostComparison = (() => {
-  const baselinePath = process.env.UVA_NCBULLNOSE_BASELINE_JSON;
-  if (!baselinePath || !existsSync(baselinePath)) return { provided: false, zeroOrNegativeGrowth: null, views: [] };
+  const baselinePath = process.env.UVA_NCFRAME_BASELINE_JSON ?? process.env.UVA_NCBULLNOSE_BASELINE_JSON;
+  if (!baselinePath || !existsSync(baselinePath)) return { provided: false, approvedCostGrowth: null, views: [] };
   const baseline = JSON.parse(readFileSync(baselinePath, "utf8"));
   const baselineViews = new Map((baseline.views ?? []).map((view) => [view.id, view.renderer]));
   const rows = results.map((result) => {
     const before = baselineViews.get(result.id);
     const after = result.renderer;
-    if (!before || !after) return { id: result.id, missing: true, zeroOrNegativeGrowth: false };
+    if (!before || !after) return { id: result.id, missing: true, approvedCostGrowth: false };
     const deltas = {
       calls: after.calls - before.calls,
       triangles: after.triangles - before.triangles,
@@ -914,24 +1142,37 @@ const rendererCostComparison = (() => {
       textures: after.textures - before.textures,
       programs: after.programs - before.programs,
     };
+    // NCFRAME1 explicitly approves only the honest isolated triangle delta for
+    // the open-post rhythm. Draw calls and renderer resource families must not
+    // grow; per-view triangle growth may be either zero (landmark outside the
+    // frustum) or the same bounded positive delta when the merged landmark is
+    // submitted. Lights/materials are invariant by ownership and mesh/material
+    // scans: no lighting or material-system files are touched and the landmark
+    // remains exactly the same two solid/window material meshes.
+    const nonTriangleZeroOrNegativeGrowth = deltas.calls <= 0 && deltas.geometries <= 0 && deltas.textures <= 0 && deltas.programs <= 0;
+    const triangleGrowthWithinApprovedLaneDelta = deltas.triangles >= 0 && deltas.triangles <= 110;
     return {
       id: result.id,
       before,
       after,
       deltas,
-      zeroOrNegativeGrowth: Object.values(deltas).every((value) => value <= 0),
+      nonTriangleZeroOrNegativeGrowth,
+      triangleGrowthWithinApprovedLaneDelta,
+      approvedCostGrowth: nonTriangleZeroOrNegativeGrowth && triangleGrowthWithinApprovedLaneDelta,
     };
   });
   return {
     provided: true,
     baselinePath,
-    zeroOrNegativeGrowth: rows.length > 0 && rows.every((row) => row.zeroOrNegativeGrowth),
+    approvedCostGrowth: rows.length > 0 && rows.every((row) => row.approvedCostGrowth),
+    nonTriangleZeroOrNegativeGrowth: rows.length > 0 && rows.every((row) => row.nonTriangleZeroOrNegativeGrowth),
+    triangleGrowthWithinApprovedLaneDelta: rows.length > 0 && rows.every((row) => row.triangleGrowthWithinApprovedLaneDelta),
     views: rows,
   };
 })();
 const summary = {
   schemaVersion: 1,
-  lane: "ncbullnose1-cap-profile",
+  lane: "ncframe1-open-steel-frame-bench",
   label,
   generatedAt: new Date().toISOString(),
   url,
@@ -944,7 +1185,7 @@ const summary = {
   courtConstructionProof,
   quietFrameEvidence,
   rendererCostComparison,
-  ok: consoleErrors.length === 0 && pageErrors.length === 0 && gpuAcceptable && machineSupport.walkwaySupported && machineSupport.stairTreadsSupported && Object.values(courtConstructionProof.gates).every(Boolean) && Object.values(benchProof.gates).every(Boolean) && quietFrameEvidence.meanMs && quietFrameEvidence.p95Ms && (rendererCostComparison.zeroOrNegativeGrowth !== false) && results.every((result) => !result.collisionViolation && result.settleStable),
+  ok: consoleErrors.length === 0 && pageErrors.length === 0 && gpuAcceptable && machineSupport.walkwaySupported && machineSupport.stairTreadsSupported && Object.values(courtConstructionProof.gates).every(Boolean) && Object.values(benchProof.gates).every(Boolean) && quietFrameEvidence.meanMs && quietFrameEvidence.p95Ms && (rendererCostComparison.approvedCostGrowth !== false) && results.every((result) => !result.collisionViolation && result.settleStable),
   totals: {
     views: results.length,
     collisionViolations: results.filter((result) => result.collisionViolation).length,

@@ -21,15 +21,19 @@ import type { MeasuredStairFlight, MeasuredStairSupportCell } from "../measured-
 import { pushBeamBetween } from "./classical";
 import { newCabellBluestoneVertexColor } from "../ribbons";
 import {
-  NEW_CABELL_COURT_EDGE_BASE_RECESS_METERS,
   NEW_CABELL_COURT_EDGE_CAP_CROWN_INSET_METERS,
   NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS,
   NEW_CABELL_COURT_EDGE_EMBED_METERS,
   NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS,
   NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS,
   NEW_CABELL_COURT_EDGE_WIDTH_METERS,
+  NEW_CABELL_COURT_EDGE_GRAVEL_STRIP_WIDTH_METERS,
+  NEW_CABELL_COURT_EDGE_GRAVEL_SURFACE_LIFT_METERS,
+  NEW_CABELL_COURT_EDGE_SUPPORT_POST_FACE_OFFSET_METERS,
+  NEW_CABELL_COURT_EDGE_SUPPORT_POST_WIDTH_METERS,
   newCabellCourtEdgeBaseY,
   newCabellCourtEdgeFrames,
+  newCabellCourtEdgeSupportLayout,
 } from "../new-cabell-court-edge";
 import {
   CURVED_BLUESTONE_COURSE_WIDTH_METERS,
@@ -830,21 +834,21 @@ function pushCurvedStoneEdge(
   const roundoverHorizontalNormal = NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS / roundoverLength;
   const roundoverUpNormal = crownInset / roundoverLength;
   let segments = 0;
+  const supportLayout = newCabellCourtEdgeSupportLayout();
   const pointAt = (frame: CourtyardPathFrame, lateral: number, y: number): [number, number, number] => [
     frame.x + frame.nx * lateral - cx,
     y,
     frame.z + frame.nz * lateral - cz,
   ];
   for (let index = 0; index < frames.length - 1; index += 1) {
-    // NCSEAT1: seat-height soapstone bench wall. The evidence profile is a
-    // thick pale soapstone cap over a dark recessed base/shadow line
-    // (siteworks bench construction photo) with a seated person establishing
-    // scale (IMG_1599). The walking-facing base is recessed behind the cap
-    // arris; the front dark base plane rises the full height behind the cap
-    // cheek so the recess never opens a hollow slit, and the court-facing
-    // rear carries the same pale cap thickness band over a flush dark base
-    // because the seat-height wall is freestanding construction visible from
-    // the court. Heights are founded in the local wall-base terrain datum so
+    // NCSEAT1/NCFRAME1: seat-height soapstone bench. The evidence profile is
+    // a thick pale soapstone cap floating over discrete rectangular steel-frame
+    // supports, open shadow gaps, and a dark gravel/pebble strip (Siteworks
+    // bench construction and daytime/night courtyard photographs), with a
+    // seated person establishing scale (IMG_1599). Continuous full-height dark
+    // base planes are deliberately absent; only the horizontal cap underside
+    // closure is retained so the shell cannot read as hollow. Heights are
+    // founded in the local wall-base terrain datum so
     // the cap holds the documented seat band above the adjacent finished
     // mineral surface everywhere along the chain. Cross-section dimensions
     // are bounded inference owned by the shared court-edge module, not
@@ -859,8 +863,6 @@ function pushCurvedStoneEdge(
     const topB = baseB + NEW_CABELL_STONE_EDGE_HEIGHT;
     const capBaseA = topA - NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS;
     const capBaseB = topB - NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS;
-    const recess = NEW_CABELL_COURT_EDGE_BASE_RECESS_METERS;
-    const innerBaseLateral = innerLateral + side * recess;
     // Pale cap seat surface, with slight per-unit mineral tone alternation.
     // The horizontal crown stops at the inset arrises; the full 0.32 m envelope
     // is retained only at the lower cap edge where the single-facet nose begins.
@@ -886,24 +888,41 @@ function pushCurvedStoneEdge(
       COURTYARD_STONE_CAP,
       0.84,
     );
-    // Dark recessed base/shadow plane on the walking-facing side, rising the
-    // full height behind the cap cheek so the recess never opens a hollow gap.
+    // NCFRAME1 open steel-frame underside: the continuous full-height dark
+    // walking-face wall is replaced by a horizontal recessed shadow closure at
+    // the cap underside. This closes the otherwise hollow soapstone shell when
+    // looking through a bay, but because it is horizontal it cannot read as a
+    // solid wall or fill the open vertical gaps between posts.
     pushOrientedQuad(
       solid,
-      pointAt(a, innerBaseLateral, bottomA),
-      pointAt(b, innerBaseLateral, bottomB),
-      pointAt(b, innerBaseLateral, topB),
-      pointAt(a, innerBaseLateral, topA),
-      [-a.nx * side, 0, -a.nz * side],
+      pointAt(a, innerLateral, capBaseA),
+      pointAt(a, outerLateral, capBaseA),
+      pointAt(b, outerLateral, capBaseB),
+      pointAt(b, innerLateral, capBaseB),
+      [0, -1, 0],
       COURTYARD_STONE_RECESSED_BASE,
       0.92,
     );
-    // Court-facing rear construction: the same pale cap thickness band over a
-    // flush dark base, stacked in one plane so the band boundary is a shared
-    // edge with zero coplanar overlap. The planting beds sit a metre behind
-    // the bench and do not embed a seat-height wall, so this face is visible
-    // construction and must carry the cap arris honestly rather than running
-    // dark all the way to the top.
+    // Dark-to-mid neutral gravel/pebble strip beneath the bench. It is a
+    // little wider than the 0.32 m cap, terrain-datum sloped with the bench
+    // owner endpoints, and lifted 12 mm so it cannot z-fight either terrain or
+    // the adjacent mineral walking finish.
+    const gravelHalfWidth = NEW_CABELL_COURT_EDGE_GRAVEL_STRIP_WIDTH_METERS / 2;
+    const gravelYA = baseA + NEW_CABELL_COURT_EDGE_GRAVEL_SURFACE_LIFT_METERS;
+    const gravelYB = baseB + NEW_CABELL_COURT_EDGE_GRAVEL_SURFACE_LIFT_METERS;
+    pushOrientedQuad(
+      solid,
+      pointAt(a, lateralCenter - side * gravelHalfWidth, gravelYA),
+      pointAt(a, lateralCenter + side * gravelHalfWidth, gravelYA),
+      pointAt(b, lateralCenter + side * gravelHalfWidth, gravelYB),
+      pointAt(b, lateralCenter - side * gravelHalfWidth, gravelYB),
+      [0, 1, 0],
+      COURTYARD_STONE_RECESSED_BASE,
+      0.78,
+    );
+    // Court-facing rear construction: the pale cap thickness band remains
+    // continuous, while the former full-height dark rear wall is removed so
+    // the underside reads as open bays rather than a solid masonry plinth.
     pushOrientedQuad(
       solid,
       pointAt(a, outerLateral, capBaseA),
@@ -913,16 +932,6 @@ function pushCurvedStoneEdge(
       [a.nx * side * roundoverHorizontalNormal, roundoverUpNormal, a.nz * side * roundoverHorizontalNormal],
       COURTYARD_STONE_CAP,
       0.8,
-    );
-    pushOrientedQuad(
-      solid,
-      pointAt(a, outerLateral, bottomA),
-      pointAt(b, outerLateral, bottomB),
-      pointAt(b, outerLateral, capBaseB),
-      pointAt(a, outerLateral, capBaseA),
-      [a.nx * side, 0, a.nz * side],
-      COURTYARD_STONE_RECESSED_BASE,
-      0.88,
     );
     const endCaps: Array<readonly [CourtyardPathFrame, number, number, number]> = [];
     if (index === 0) endCaps.push([a, bottomA, topA, -1]);
@@ -940,6 +949,46 @@ function pushCurvedStoneEdge(
       );
     }
     segments += 1;
+  }
+
+  // Silhouette-grade discrete support posts at one continuous regular rhythm
+  // across the entire bounded bench chain. Each honest low-poly post is the
+  // walking-facing rectangular face of a centered steel-frame support block;
+  // the zero-thickness face is offset 25 mm toward the walkway from the cap
+  // centerline so it remains recessed behind both 160 mm cap arrises. The
+  // existing warm pale stair-edge mineral color is the restrained low-poly
+  // reading of the photographically pale blocking/frame material; its exact
+  // substrate remains unresolved rather than invented. Bounded inference owns
+  // pitch/width; owner dimensions fix the underside height.
+  const postHalfWidth = NEW_CABELL_COURT_EDGE_SUPPORT_POST_WIDTH_METERS / 2;
+  const postFaceOffset = -side * NEW_CABELL_COURT_EDGE_SUPPORT_POST_FACE_OFFSET_METERS;
+  for (const support of supportLayout.positions) {
+    const frameA = frames[support.segmentIndex]!;
+    const frameB = frames[support.segmentIndex + 1]!;
+    const baseAtA = (baseElevations?.[support.segmentIndex] ?? frameA.y) - padBase;
+    const baseAtB = (baseElevations?.[support.segmentIndex + 1] ?? frameB.y) - padBase;
+    const baseAtPost = baseAtA + (baseAtB - baseAtA) * support.segmentT;
+    // Posts run from the owner base datum to the cap underside (0.355 m);
+    // the gravel surface 12 mm above datum visually occludes their foot contact
+    // without any coplanar overlap, reading as supports bedded in the pebbles.
+    const bottomY = baseAtPost;
+    const topY = baseAtPost + NEW_CABELL_STONE_EDGE_HEIGHT - NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS;
+    const faceCenterX = support.x + support.nx * postFaceOffset;
+    const faceCenterZ = support.z + support.nz * postFaceOffset;
+    const startX = faceCenterX - support.dx * postHalfWidth - cx;
+    const startZ = faceCenterZ - support.dz * postHalfWidth - cz;
+    const endX = faceCenterX + support.dx * postHalfWidth - cx;
+    const endZ = faceCenterZ + support.dz * postHalfWidth - cz;
+    pushOrientedQuad(
+      solid,
+      [startX, bottomY, startZ],
+      [endX, bottomY, endZ],
+      [endX, topY, endZ],
+      [startX, topY, startZ],
+      [-support.nx * side, 0, -support.nz * side],
+      COURTYARD_STAIR_EDGE,
+      0.92,
+    );
   }
   return segments;
 }
@@ -3383,6 +3432,7 @@ export function buildNewCabellLandmark(
   }
 
   const courtyardLandscape = buildCourtyardLandscape(solid, cx, cz, pad.base, terrain);
+  const courtyardBenchSupports = newCabellCourtEdgeSupportLayout();
   const courtyardFacadeBands = pushCourtyardFacadeBands(solid, glazing, cx, cz);
   const courtyardMasonry = pushCourtyardMasonryRelief(solid, cx, cz);
   const solidRouteMasonry = pushSolidRouteWallMasonry(solid, terrain, cx, cz, pad.base);
@@ -3434,6 +3484,11 @@ export function buildNewCabellLandmark(
     courtyardCurvedStoneEdgeSegments: courtyardLandscape.stoneEdgeSegments,
     courtyardCurvedStoneEdgeWidthMeters: NEW_CABELL_STONE_EDGE_WIDTH,
     courtyardCurvedStoneEdgeHeightMeters: NEW_CABELL_STONE_EDGE_HEIGHT,
+    courtyardBenchOpenSteelFrame: true,
+    courtyardBenchSupportPosts: courtyardBenchSupports.bayCount,
+    courtyardBenchSupportPitchMeters: courtyardBenchSupports.pitchMeters,
+    courtyardBenchSupportPostWidthMeters: NEW_CABELL_COURT_EDGE_SUPPORT_POST_WIDTH_METERS,
+    courtyardBenchGravelStripWidthMeters: NEW_CABELL_COURT_EDGE_GRAVEL_STRIP_WIDTH_METERS,
     courtyardLayeredPlantingBeds: courtyardLandscape.plantingBeds,
     courtyardLayeredPlantingBedSegments: courtyardLandscape.plantingBedSegments,
     courtyardRoundedContinuousPlantingMasses: false,
