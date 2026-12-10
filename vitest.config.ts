@@ -13,6 +13,12 @@ export default mergeConfig(
   viteConfig,
   defineConfig({
     test: {
+      // Many suites intentionally construct the full measured world rather
+      // than a mocked fragment. Five seconds is Vitest's unit-test default,
+      // not a correct budget for those integration scans when files run in
+      // parallel on shared CI/development hardware; correctness assertions
+      // and the heavy-scene serial split remain unchanged.
+      testTimeout: 15000,
       projects: [
         {
           test: {
