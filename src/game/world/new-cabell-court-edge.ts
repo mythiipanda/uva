@@ -38,6 +38,14 @@ export const NEW_CABELL_COURT_EDGE_SUPPORT_POST_WIDTH_METERS = 0.17;
 export const NEW_CABELL_COURT_EDGE_SUPPORT_POST_FACE_OFFSET_METERS = 0.025;
 export const NEW_CABELL_COURT_EDGE_GRAVEL_STRIP_WIDTH_METERS = 0.42;
 export const NEW_CABELL_COURT_EDGE_GRAVEL_SURFACE_LIFT_METERS = 0.012;
+// NCCAPJOINTS1 bounded inference: repeated transverse soapstone cap-unit
+// joints are decisive in final/construction photographs, but exact spacing is
+// uncalibrated. The 1.25 m target sits inside the audited 1.0-1.5 m evidence
+// band; the layout below closes the rendered bounded chain exactly with the
+// nearest whole unit count rather than claiming surveyed chainage positions.
+export const NEW_CABELL_COURT_EDGE_CAP_UNIT_TARGET_PITCH_METERS = 1.25;
+export const NEW_CABELL_COURT_EDGE_CAP_JOINT_WIDTH_METERS = 0.008;
+export const NEW_CABELL_COURT_EDGE_CAP_JOINT_NORMAL_OFFSET_METERS = 0.001;
 
 /** Minimal terrain-sampling contract the owner needs for vertical datum. The
  * full TerrainSampler satisfies it; tests may pass the production sampler. */
@@ -206,6 +214,71 @@ export function newCabellCourtEdgeSupportLayout(): NewCabellCourtEdgeSupportLayo
     pitchMeters,
     bayCount,
     positions: Object.freeze(Array.from({ length: bayCount }, (_, index) => sampleAt((index + 0.5) * pitchMeters))),
+  };
+}
+
+export interface NewCabellCourtEdgeCapJointLayout {
+  readonly totalLengthMeters: number;
+  readonly pitchMeters: number;
+  readonly unitCount: number;
+  readonly jointCount: number;
+  readonly positions: readonly NewCabellCourtEdgeSupportPosition[];
+}
+
+/** Continuous cap-unit joint stations along exactly the same rendered
+ * piecewise-linear bench-center chain used by the support rhythm. Stations are
+ * equal-in-chainage over the whole bounded chain and are never restarted at
+ * owner-segment boundaries; only interior unit boundaries are emitted, so no
+ * joint is added beyond or exactly outside the two end embeds. */
+export function newCabellCourtEdgeCapJointLayout(): NewCabellCourtEdgeCapJointLayout {
+  const frames = newCabellCourtEdgeFrames();
+  const lateral = NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+  const points = frames.map((frame) => ({
+    fraction: frame.fraction,
+    x: frame.x + frame.nx * lateral,
+    z: frame.z + frame.nz * lateral,
+  }));
+  const cumulative = [0];
+  for (let index = 0; index < points.length - 1; index += 1) {
+    cumulative.push(cumulative[index]! + Math.hypot(points[index + 1]!.x - points[index]!.x, points[index + 1]!.z - points[index]!.z));
+  }
+  const totalLengthMeters = cumulative[cumulative.length - 1]!;
+  const unitCount = Math.max(2, Math.round(totalLengthMeters / NEW_CABELL_COURT_EDGE_CAP_UNIT_TARGET_PITCH_METERS));
+  const pitchMeters = totalLengthMeters / unitCount;
+  const sampleAt = (chainage: number): NewCabellCourtEdgeSupportPosition => {
+    let segmentIndex = points.length - 2;
+    for (let index = 0; index < points.length - 1; index += 1) {
+      if (chainage <= cumulative[index + 1]! + 1e-9) {
+        segmentIndex = index;
+        break;
+      }
+    }
+    const a = points[segmentIndex]!;
+    const b = points[segmentIndex + 1]!;
+    const length = Math.max(1e-9, cumulative[segmentIndex + 1]! - cumulative[segmentIndex]!);
+    const t = clamp01((chainage - cumulative[segmentIndex]!) / length);
+    const dx = (b.x - a.x) / length;
+    const dz = (b.z - a.z) / length;
+    return {
+      chainageMeters: chainage,
+      fraction: a.fraction + (b.fraction - a.fraction) * t,
+      segmentIndex,
+      segmentT: t,
+      x: a.x + (b.x - a.x) * t,
+      z: a.z + (b.z - a.z) * t,
+      dx,
+      dz,
+      nx: dz,
+      nz: -dx,
+    };
+  };
+  const jointCount = unitCount - 1;
+  return {
+    totalLengthMeters,
+    pitchMeters,
+    unitCount,
+    jointCount,
+    positions: Object.freeze(Array.from({ length: jointCount }, (_, index) => sampleAt((index + 1) * pitchMeters))),
   };
 }
 

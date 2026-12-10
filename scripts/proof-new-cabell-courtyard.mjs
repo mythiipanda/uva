@@ -8,7 +8,7 @@ import process from "node:process";
 import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { createWorldMaterials, CURVED_BLUESTONE_BASE_HEX, CURVED_BLUESTONE_COURSE_WIDTH_METERS, CURVED_BLUESTONE_JOINT_WIDTH_METERS, CURVED_BLUESTONE_METADATA_RED, CURVED_BLUESTONE_UNIT_LENGTH_METERS } from "../src/game/render/materials.ts";
 import { buildLandmarks } from "../src/game/world/landmarks.ts";
-import { NEW_CABELL_COURT_CONCRETE, NEW_CABELL_COURT_JOINT, NEW_CABELL_COURT_JOINT_RECESS, NEW_CABELL_COURT_JOINT_U_STATIONS, NEW_CABELL_COURT_JOINT_V_STATIONS, NEW_CABELL_COURT_JOINT_WIDTH, NEW_CABELL_COURT_SURFACE_LIFT, newCabellMeasuredCourtFootprints, newCabellPlantingBedConstructions, polygonDifferenceByVerticalDecomposition } from "../src/game/world/landmarks/new-cabell.ts";
+import { NEW_CABELL_COURT_CAP_JOINT_TINT, NEW_CABELL_COURT_CAP_STONE_HEX, NEW_CABELL_COURT_CONCRETE, NEW_CABELL_COURT_JOINT, NEW_CABELL_COURT_JOINT_RECESS, NEW_CABELL_COURT_JOINT_U_STATIONS, NEW_CABELL_COURT_JOINT_V_STATIONS, NEW_CABELL_COURT_JOINT_WIDTH, NEW_CABELL_COURT_SURFACE_LIFT, newCabellMeasuredCourtFootprints, newCabellPlantingBedConstructions, polygonDifferenceByVerticalDecomposition } from "../src/game/world/landmarks/new-cabell.ts";
 import { NEW_CABELL_WALKWAY_CONCRETE, NEW_CABELL_WALKWAY_SURFACE_LIFT } from "../src/game/world/hardscape.ts";
 import {
   NEW_CABELL_COURT_EDGE_CAP_CROWN_INSET_METERS,
@@ -18,9 +18,13 @@ import {
   NEW_CABELL_COURT_EDGE_WIDTH_METERS,
   NEW_CABELL_COURT_EDGE_GRAVEL_STRIP_WIDTH_METERS,
   NEW_CABELL_COURT_EDGE_GRAVEL_SURFACE_LIFT_METERS,
+  NEW_CABELL_COURT_EDGE_CAP_JOINT_NORMAL_OFFSET_METERS,
+  NEW_CABELL_COURT_EDGE_CAP_UNIT_TARGET_PITCH_METERS,
+  NEW_CABELL_COURT_EDGE_CAP_JOINT_WIDTH_METERS,
   NEW_CABELL_COURT_EDGE_SUPPORT_POST_FACE_OFFSET_METERS,
   NEW_CABELL_COURT_EDGE_SUPPORT_POST_WIDTH_METERS,
   newCabellCourtEdgeBaseY,
+  newCabellCourtEdgeCapJointLayout,
   newCabellCourtEdgeCollisionRuns,
   newCabellCourtEdgeFrames,
   newCabellCourtEdgeMaxArrisDeviationMeters,
@@ -36,7 +40,7 @@ import { inferWebGLBackend, isKnownSoftwareRenderer, readWebGLProvenance } from 
 
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const OWNER_PATH = path.join(LOCK_DIR, "owner");
-const OWNER = `ncframe1-open-steel-frame-bench`;
+const OWNER = `nccapjoints1-cap-unit-joints`;
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 
 const [outDir, label = "after", portText = "4451"] = process.argv.slice(2);
@@ -166,6 +170,23 @@ function yawToward(fromX, fromZ, toX, toZ) {
 
 const world = JSON.parse(await readFile(path.join(process.cwd(), "public/data/world.json"), "utf8"));
 const terrain = createTerrainSampler(world.terrain);
+// NCCAPJOINTS1 deterministic close proof: the camera is tied to the measured
+// collision-free walkway centerline and the target to the owner-chain bench cap
+// center. Coordinates are computed here rather than hand-invented so the view
+// tracks the exact rendered chain.
+const benchCapJointCloseCamera = sampleNewCabellCourtEdgeFrame(0.43);
+const benchCapJointCloseTargetFrame = sampleNewCabellCourtEdgeFrame(0.5);
+const benchCapJointCloseTargetX = benchCapJointCloseTargetFrame.x + benchCapJointCloseTargetFrame.nx * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+const benchCapJointCloseTargetZ = benchCapJointCloseTargetFrame.z + benchCapJointCloseTargetFrame.nz * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+views.push({
+  id: "bench-cap-joint-close",
+  note: "NCCAPJOINTS1: deterministic close walking-scale view from the measured walkway centerline near chain fraction 0.43 toward the bench cap center near fraction 0.50; transverse cap-unit seams must read as restrained narrow mineral shadows wrapping crown and nose without barcode striping or z-fighting",
+  x: benchCapJointCloseCamera.x,
+  z: benchCapJointCloseCamera.z,
+  targetX: benchCapJointCloseTargetX,
+  targetZ: benchCapJointCloseTargetZ,
+  targetY: terrain.sampleHeight(benchCapJointCloseTargetX, benchCapJointCloseTargetZ) + NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS,
+});
 const collision = createCollisionSystem(world);
 const measuredStairs = collectMeasuredStairRuns(world, terrain);
 await mkdir(outDir, { recursive: true });
@@ -185,6 +206,12 @@ try {
   });
   page.on("pageerror", (error) => pageErrors.push(error.message));
   await page.addInitScript((landmarkIds) => {
+    // Headless pointer lock synthesizes large spurious movement vectors. Keep
+    // proof camera drags in the production drag-to-look path (not pointer-lock
+    // movement) so deterministic pitch control is exact; this does not alter
+    // world construction, rendering, collision, or player input rules outside
+    // the proof-controlled mouse drag.
+    HTMLElement.prototype.requestPointerLock = function requestProofUnlockedPointer() { return undefined; };
     window.localStorage.setItem("uva-simulator:interface", JSON.stringify({
       version: 2,
       state: {
@@ -212,13 +239,35 @@ try {
     window.__UVA_PERF__?.configurePerfAttribution?.({ enabled: true, capacity: 900, userTiming: false });
   });
 
+  let currentPitch = 0;
+  async function setPitch(targetPitch) {
+    const deltaPixels = (currentPitch - targetPitch) / 0.0024;
+    if (Math.abs(deltaPixels) >= 1) {
+      await page.mouse.move(640, 400);
+      await page.mouse.down();
+      const steps = 8;
+      for (let step = 1; step <= steps; step += 1) {
+        await page.mouse.move(640, 400 + (deltaPixels * step) / steps);
+      }
+      await page.mouse.up();
+      await page.waitForTimeout(120);
+    }
+    currentPitch = targetPitch;
+  }
+
   for (const [index, view] of views.entries()) {
     const terrainY = terrain.sampleHeight(view.x, view.z);
     const groundY = collision.raycastDown(view.x, view.z, terrainY + 2.5) ?? terrainY;
     const yaw = yawToward(view.x, view.z, view.targetX, view.targetZ);
+    const horizontalTargetDistance = Math.max(1e-6, Math.hypot(view.targetX - view.x, view.targetZ - view.z));
+    const pitch = view.targetY === undefined ? 0 : -Math.atan2((groundY + 1.55) - view.targetY, horizontalTargetDistance);
     await page.evaluate(({ x, z, yaw: nextYaw, groundY: nextGroundY }) => {
       window.__UVA_PERF__?.teleport(x, z, nextYaw, nextGroundY);
       window.__UVA_PERF__?.resetPerfAttribution?.();
+    }, { x: view.x, z: view.z, yaw, groundY });
+    await setPitch(pitch);
+    await page.evaluate(({ x, z, yaw: nextYaw, groundY: nextGroundY }) => {
+      window.__UVA_PERF__?.teleport(x, z, nextYaw, nextGroundY);
     }, { x: view.x, z: view.z, yaw, groundY });
     await page.waitForTimeout(1100);
     const filename = `${String(index + 1).padStart(2, "0")}-${label}-${view.id}.png`;
@@ -257,6 +306,8 @@ try {
         supportIsMeasuredStairTread: Math.abs(groundY - terrainY) > 0.01,
       },
       yaw,
+      pitch,
+      targetY: view.targetY ?? null,
       collisionCircleHits: circleHits,
       collisionCapsuleHits: capsuleHits,
       collisionViolation: circleHits.length > 0 || capsuleHits.length > 0,
@@ -850,6 +901,197 @@ function measureBenchUndersideProof(landmark) {
   return result;
 }
 
+function measureBenchCapJointsProof(landmark) {
+  // NCCAPJOINTS1 independent indexed-geometry scan. The joint family is
+  // identified by its uniform restrained cap-derived mineral color, then every
+  // ribbon is measured against the continuous owner chain rather than trusting
+  // userData station metadata.
+  const triangles = collectLandmarkProofTriangles(landmark);
+  const frames = newCabellCourtEdgeFrames();
+  const layout = newCabellCourtEdgeCapJointLayout();
+  const side = Math.sign(NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS) || 1;
+  const halfWidth = NEW_CABELL_COURT_EDGE_WIDTH_METERS / 2;
+  const inset = NEW_CABELL_COURT_EDGE_CAP_CROWN_INSET_METERS;
+  const [capR, capG, capB] = colorRGB(NEW_CABELL_COURT_CAP_STONE_HEX);
+  const colorMatches = (triangle) => Math.abs(triangle.r - capR * NEW_CABELL_COURT_CAP_JOINT_TINT) < 0.003
+    && Math.abs(triangle.g - capG * NEW_CABELL_COURT_CAP_JOINT_TINT) < 0.003
+    && Math.abs(triangle.b - capB * NEW_CABELL_COURT_CAP_JOINT_TINT) < 0.003;
+  const jointTriangles = triangles.filter(colorMatches);
+  const centroid = (triangle) => [
+    (triangle.points[0][0] + triangle.points[1][0] + triangle.points[2][0]) / 3,
+    (triangle.points[0][1] + triangle.points[1][1] + triangle.points[2][1]) / 3,
+    (triangle.points[0][2] + triangle.points[1][2] + triangle.points[2][2]) / 3,
+  ];
+  const buckets = layout.positions.map(() => []);
+  for (const triangle of jointTriangles) {
+    const [cx, , cz] = centroid(triangle);
+    let nearest = 0;
+    let nearestDistance = Infinity;
+    for (const [index, joint] of layout.positions.entries()) {
+      const distance = Math.hypot(cx - joint.x, cz - joint.z);
+      if (distance < nearestDistance) {
+        nearest = index;
+        nearestDistance = distance;
+      }
+    }
+    buckets[nearest].push(triangle);
+  }
+  const cross3 = (a, b) => [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+  const rows = layout.positions.map((joint, jointIndex) => {
+    const frameA = frames[joint.segmentIndex];
+    const frameB = frames[joint.segmentIndex + 1];
+    const ax = frameA.x + frameA.nx * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+    const az = frameA.z + frameA.nz * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+    const bx = frameB.x + frameB.nx * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+    const bz = frameB.z + frameB.nz * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+    const segmentLength = Math.max(1e-7, Math.hypot(bx - ax, bz - az));
+    const baseA = newCabellCourtEdgeBaseY(frameA, terrain);
+    const baseB = newCabellCourtEdgeBaseY(frameB, terrain);
+    const baseAtJoint = baseA + (baseB - baseA) * joint.segmentT;
+    const baseSlope = (baseB - baseA) / segmentLength;
+    const capBaseCenterY = baseAtJoint + NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS - NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS;
+    const topCenterY = baseAtJoint + NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS;
+    const grouped = { crown: [], walking: [], court: [] };
+    for (const triangle of buckets[jointIndex]) {
+      const [cx, , cz] = centroid(triangle);
+      const across = (cx - joint.x) * joint.nx + (cz - joint.z) * joint.nz;
+      if (triangle.ny > 0.75) grouped.crown.push(triangle);
+      else if (across * side < 0) grouped.walking.push(triangle);
+      else grouped.court.push(triangle);
+    }
+    const measureFacet = (facet, facetTriangles) => {
+      const points = [];
+      for (const point of facetTriangles.flatMap((triangle) => [...triangle.points])) {
+        if (!points.some((existing) => Math.hypot(existing[0] - point[0], existing[1] - point[1], existing[2] - point[2]) < 1e-6)) points.push(point);
+      }
+      const local = points.map((point) => ({
+        point,
+        along: (point[0] - joint.x) * joint.dx + (point[2] - joint.z) * joint.dz,
+        across: (point[0] - joint.x) * joint.nx + (point[2] - joint.z) * joint.nz,
+      }));
+      const alongs = local.map((item) => item.along);
+      const acrosses = local.map((item) => item.across);
+      const edgeDiffs = [-1, 1].map((edgeSign) => {
+        const edge = local.filter((item) => item.along * edgeSign > 0).sort((a, b) => a.across - b.across);
+        const first = edge[0]?.point ?? [0, 0, 0];
+        const last = edge[edge.length - 1]?.point ?? [0, 0, 0];
+        return [last[0] - first[0], last[1] - first[1], last[2] - first[2]];
+      });
+      const diff = [
+        (edgeDiffs[0][0] + edgeDiffs[1][0]) / 2,
+        (edgeDiffs[0][1] + edgeDiffs[1][1]) / 2,
+        (edgeDiffs[0][2] + edgeDiffs[1][2]) / 2,
+      ];
+      const horizontalLength = Math.max(1e-9, Math.hypot(diff[0], diff[2]));
+      let planeNormal;
+      let reference;
+      if (facet === "crown") {
+        const length = Math.hypot(baseSlope * joint.dx, 1, baseSlope * joint.dz);
+        planeNormal = [-baseSlope * joint.dx / length, 1 / length, -baseSlope * joint.dz / length];
+        reference = [joint.x, topCenterY, joint.z];
+      } else {
+        const lowerDelta = facet === "walking" ? -side * halfWidth : side * halfWidth;
+        const upperDelta = facet === "walking" ? lowerDelta + side * inset : lowerDelta - side * inset;
+        reference = [joint.x + joint.nx * lowerDelta, capBaseCenterY, joint.z + joint.nz * lowerDelta];
+        const crossVector = [joint.nx * (upperDelta - lowerDelta), NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS, joint.nz * (upperDelta - lowerDelta)];
+        planeNormal = cross3([joint.dx, baseSlope, joint.dz], crossVector);
+        const outwardSign = facet === "walking" ? -1 : 1;
+        if ((planeNormal[0] * joint.nx + planeNormal[2] * joint.nz) * outwardSign < 0) planeNormal = [-planeNormal[0], -planeNormal[1], -planeNormal[2]];
+        const normalLength = Math.max(1e-9, Math.hypot(...planeNormal));
+        planeNormal = planeNormal.map((value) => value / normalLength);
+      }
+      const clearances = points.map((point) => Math.abs(
+        (point[0] - reference[0]) * planeNormal[0]
+        + (point[1] - reference[1]) * planeNormal[1]
+        + (point[2] - reference[2]) * planeNormal[2],
+      ));
+      return {
+        triangleCount: facetTriangles.length,
+        widthMeters: alongs.length ? Number((Math.max(...alongs) - Math.min(...alongs)).toFixed(6)) : 0,
+        meanAlongMeters: Number((alongs.reduce((sum, value) => sum + value, 0) / Math.max(1, alongs.length)).toFixed(7)),
+        minAcrossMeters: acrosses.length ? Number(Math.min(...acrosses).toFixed(6)) : 0,
+        maxAcrossMeters: acrosses.length ? Number(Math.max(...acrosses).toFixed(6)) : 0,
+        orientationTangentDot: Number(Math.abs((diff[0] * joint.dx + diff[2] * joint.dz) / horizontalLength).toFixed(7)),
+        crossSectionSpreadMeters: Number(Math.abs(diff[0] * joint.nx + diff[2] * joint.nz).toFixed(6)),
+        verticalSpreadMeters: Number(Math.abs(diff[1]).toFixed(6)),
+        minClearanceMeters: clearances.length ? Number(Math.min(...clearances).toFixed(7)) : 0,
+        maxClearanceMeters: clearances.length ? Number(Math.max(...clearances).toFixed(7)) : 0,
+      };
+    };
+    const crown = measureFacet("crown", grouped.crown);
+    const walking = measureFacet("walking", grouped.walking);
+    const court = measureFacet("court", grouped.court);
+    const innerArrisMismatchMeters = Math.abs(crown.minAcrossMeters - walking.maxAcrossMeters);
+    const outerArrisMismatchMeters = Math.abs(crown.maxAcrossMeters - court.minAcrossMeters);
+    return {
+      jointIndex,
+      chainageMeters: Number(joint.chainageMeters.toFixed(6)),
+      fraction: Number(joint.fraction.toFixed(8)),
+      ownerSegmentIndex: joint.segmentIndex,
+      triangleCount: buckets[jointIndex].length,
+      crown,
+      walking,
+      court,
+      arrisMismatchMeters: Number(Math.max(innerArrisMismatchMeters, outerArrisMismatchMeters).toFixed(7)),
+    };
+  });
+  const pitches = layout.positions.slice(1).map((joint, index) => joint.chainageMeters - layout.positions[index].chainageMeters);
+  const tintErrors = jointTriangles.flatMap((triangle) => [
+    Math.abs(triangle.r / capR - NEW_CABELL_COURT_CAP_JOINT_TINT),
+    Math.abs(triangle.g / capG - NEW_CABELL_COURT_CAP_JOINT_TINT),
+    Math.abs(triangle.b / capB - NEW_CABELL_COURT_CAP_JOINT_TINT),
+  ]);
+  const facets = rows.flatMap((row) => [row.crown, row.walking, row.court]);
+  const maxPitchDeviationMeters = Math.max(0, ...pitches.map((pitch) => Math.abs(pitch - layout.pitchMeters)));
+  const result = {
+    evidence: "bounded inference: regular transverse cap-unit segmentation is decisive in final/construction photographs; 1.0-1.5 m pitch band with deterministic 1.25 m target closed exactly over the owner chain, 6-12 mm visual seam abstraction, exact spacing/depth/support registration not surveyed",
+    targetPitchMeters: NEW_CABELL_COURT_EDGE_CAP_UNIT_TARGET_PITCH_METERS,
+    totalChainLengthMeters: Number(layout.totalLengthMeters.toFixed(5)),
+    unitCount: layout.unitCount,
+    jointCount: layout.positions.length,
+    pitchMeters: Number(layout.pitchMeters.toFixed(8)),
+    jointTriangleCount: jointTriangles.length,
+    rows,
+    pitches: pitches.map((pitch) => Number(pitch.toFixed(8))),
+    maxPitchDeviationMeters: Number(maxPitchDeviationMeters.toFixed(9)),
+    maxColorTintError: Number(Math.max(0, ...tintErrors).toFixed(7)),
+    minJointRedChannel: jointTriangles.length ? Number(Math.min(...jointTriangles.map((triangle) => triangle.r)).toFixed(5)) : 0,
+    jointSupportRegistration: "unresolved evidence; informational only and deliberately not gated",
+  };
+  const facetContract = (facet) => facet.widthMeters >= 0.006 && facet.widthMeters <= 0.012
+    && Math.abs(facet.meanAlongMeters) <= 0.002
+    && facet.orientationTangentDot <= 0.02
+    && facet.minClearanceMeters >= 0.0005
+    && facet.maxClearanceMeters <= 0.002;
+  result.gates = {
+    exactly31InteriorStations: layout.unitCount === 32 && layout.positions.length === 31 && layout.positions.every((joint, index) => Math.abs(joint.chainageMeters - (index + 1) * layout.pitchMeters) <= 1e-7),
+    noJointsBeyondBoundedChainEnds: layout.positions.every((joint) => joint.chainageMeters > 0 && joint.chainageMeters < layout.totalLengthMeters),
+    uniformPitchInsideEvidenceBand: Math.abs(NEW_CABELL_COURT_EDGE_CAP_UNIT_TARGET_PITCH_METERS - 1.25) <= 1e-9 && layout.pitchMeters >= 1.0 && layout.pitchMeters <= 1.5 && maxPitchDeviationMeters <= 1e-7,
+    continuousNoOwnerSegmentRestart: rows.every((row, index) => index === 0 || row.chainageMeters > rows[index - 1].chainageMeters) && maxPitchDeviationMeters <= 1e-7,
+    exactRibbonTopology: jointTriangles.length === 186 && rows.every((row) => row.triangleCount === 6 && row.crown.triangleCount === 2 && row.walking.triangleCount === 2 && row.court.triangleCount === 2),
+    transverseOrientation: facets.every((facet) => facet.orientationTangentDot <= 0.02),
+    crownAndBothNoseFacetsAligned: rows.every((row) => row.arrisMismatchMeters <= 0.002
+      && row.crown.crossSectionSpreadMeters >= 0.23 && row.crown.crossSectionSpreadMeters <= 0.27
+      && row.crown.verticalSpreadMeters <= 0.003
+      && row.walking.crossSectionSpreadMeters >= 0.03 && row.walking.crossSectionSpreadMeters <= 0.045
+      && row.court.crossSectionSpreadMeters >= 0.03 && row.court.crossSectionSpreadMeters <= 0.045
+      && row.walking.verticalSpreadMeters >= 0.08 && row.walking.verticalSpreadMeters <= 0.11
+      && row.court.verticalSpreadMeters >= 0.08 && row.court.verticalSpreadMeters <= 0.11),
+    stripWidthBounded: facets.every((facet) => facet.widthMeters >= 0.006 && facet.widthMeters <= 0.012),
+    ownedStripWidthTarget8mm: Math.abs(NEW_CABELL_COURT_EDGE_CAP_JOINT_WIDTH_METERS - 0.008) <= 1e-9,
+    ownedNormalOffset1mm: NEW_CABELL_COURT_EDGE_CAP_JOINT_NORMAL_OFFSET_METERS >= 0.0005 && NEW_CABELL_COURT_EDGE_CAP_JOINT_NORMAL_OFFSET_METERS <= 0.002 && Math.abs(NEW_CABELL_COURT_EDGE_CAP_JOINT_NORMAL_OFFSET_METERS - 0.001) <= 1e-9,
+    ribbonCentersOnStations: facets.every((facet) => Math.abs(facet.meanAlongMeters) <= 0.002),
+    restrainedDarkMineralColor: result.maxColorTintError <= 0.002 && result.minJointRedChannel > 0.12,
+    millimetricNonCoplanarClearance: facets.every((facet) => facet.minClearanceMeters >= 0.0005 && facet.maxClearanceMeters <= 0.002),
+    allFacetContracts: facets.every(facetContract),
+  };
+  return result;
+}
+
 function measureCourtConstructionProof() {
   const materials = createWorldMaterials();
   const built = buildLandmarks(targetNewCabellWorld(), materials, terrain);
@@ -878,6 +1120,7 @@ function measureCourtConstructionProof() {
   const plantingBedProof = measurePlantingBedProof(landmark);
   const benchCapProfileProof = measureBenchCapProfileProof(landmark);
   const benchUndersideProof = measureBenchUndersideProof(landmark);
+  const benchCapJointProof = measureBenchCapJointsProof(landmark);
   materials.dispose();
   const mineralFinish = (() => {
     const srgbChannels = (hex) => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255].map((value) => value / 255);
@@ -942,6 +1185,7 @@ function measureCourtConstructionProof() {
     plantingBedProof,
     benchCapProfileProof,
     benchUndersideProof,
+    benchCapJointProof,
     bluestoneModule: {
       metadataRed: CURVED_BLUESTONE_METADATA_RED,
       courseWidthMeters: CURVED_BLUESTONE_COURSE_WIDTH_METERS,
@@ -966,15 +1210,17 @@ function measureCourtConstructionProof() {
       curvedWalkway65mm: curvedWalkway.maxMismatchMm <= 65,
       visibleSupport65mm: visibleSupportMaxErrorMm <= 65,
       overlapZero: overlapAreaSquareMeters <= 0.0005,
-      trianglePositiveDeltaRequired: geometry.isolatedTriangles > 3061,
-      triangleDeltaInsideApproved110: geometry.isolatedTriangles - 3061 <= 110,
-      triangleHardCeiling3175: geometry.isolatedTriangles <= 3175,
+      trianglePositiveDeltaRequired: geometry.isolatedTriangles > 3155,
+      triangleExactCapJointContract3341: geometry.isolatedTriangles === 3341,
+      triangleDeltaInsideApproved190: geometry.isolatedTriangles - 3155 <= 190,
+      triangleHardCeiling3345: geometry.isolatedTriangles <= 3345,
       exactlyTwoMeshes: geometry.meshCount === 2,
       exactlyTwoLandmarkMaterials: geometry.materialCount === 2,
       noLandmarkMaterialTexturesAdded: geometry.materialTextureCount === 0,
       noLandmarkLightsAdded: geometry.lightCount === 0,
       benchCapProfile: Object.values(benchCapProfileProof.gates).every(Boolean),
       benchOpenUnderside: Object.values(benchUndersideProof.gates).every(Boolean),
+      benchCapUnitJoints: Object.values(benchCapJointProof.gates).every(Boolean),
       paleCastMineralFamily: mineralFinish.paleNeutralWarmHue && mineralFinish.existingNeutralMineralResponseActive,
       exactBluestoneMetadataPresent: geometry.metadata.exactOwnerVertices >= 750 && geometry.metadata.finiteAffineCoordinates,
       noPositiveCourtFieldOrGeometricJointVertices: geometry.metadata.positiveCourtColorVertices === 0 && geometry.metadata.geometricJointColorVertices === 0,
@@ -1127,7 +1373,7 @@ const quietFrameEvidence = {
   perView: Object.fromEntries(results.map((result) => [result.id, { meanMs: result.frameTiming.meanMs, p95Ms: result.frameTiming.p95Ms }])),
 };
 const rendererCostComparison = (() => {
-  const baselinePath = process.env.UVA_NCFRAME_BASELINE_JSON ?? process.env.UVA_NCBULLNOSE_BASELINE_JSON;
+  const baselinePath = process.env.UVA_NCCAPJOINTS_BASELINE_JSON;
   if (!baselinePath || !existsSync(baselinePath)) return { provided: false, approvedCostGrowth: null, views: [] };
   const baseline = JSON.parse(readFileSync(baselinePath, "utf8"));
   const baselineViews = new Map((baseline.views ?? []).map((view) => [view.id, view.renderer]));
@@ -1142,15 +1388,15 @@ const rendererCostComparison = (() => {
       textures: after.textures - before.textures,
       programs: after.programs - before.programs,
     };
-    // NCFRAME1 explicitly approves only the honest isolated triangle delta for
-    // the open-post rhythm. Draw calls and renderer resource families must not
+    // NCCAPJOINTS1 explicitly approves only the honest isolated triangle delta for
+    // the transverse cap-unit seam rhythm. Draw calls and renderer resource families must not
     // grow; per-view triangle growth may be either zero (landmark outside the
     // frustum) or the same bounded positive delta when the merged landmark is
     // submitted. Lights/materials are invariant by ownership and mesh/material
     // scans: no lighting or material-system files are touched and the landmark
     // remains exactly the same two solid/window material meshes.
     const nonTriangleZeroOrNegativeGrowth = deltas.calls <= 0 && deltas.geometries <= 0 && deltas.textures <= 0 && deltas.programs <= 0;
-    const triangleGrowthWithinApprovedLaneDelta = deltas.triangles >= 0 && deltas.triangles <= 110;
+    const triangleGrowthWithinApprovedLaneDelta = deltas.triangles >= 0 && deltas.triangles <= 190;
     return {
       id: result.id,
       before,
@@ -1172,7 +1418,7 @@ const rendererCostComparison = (() => {
 })();
 const summary = {
   schemaVersion: 1,
-  lane: "ncframe1-open-steel-frame-bench",
+  lane: "nccapjoints1-cap-unit-joints",
   label,
   generatedAt: new Date().toISOString(),
   url,
@@ -1180,6 +1426,7 @@ const summary = {
   chromiumArgs: VULKAN_ARGS,
   browserProofLock: LOCK_DIR,
   proofOnlySaveControl: "uvaProofHideLocalAvatar=1&uvaProofHideNpcs=1 query flags; v5 save pre-seeded with every landmark id solely to suppress first-discovery particles; production progression unchanged",
+  proofCameraControl: "deterministic trusted drag-to-look pitch control with pointer lock suppressed only inside the proof page because headless pointer lock synthesizes unstable movement vectors; production world/render/collision state unchanged",
   webgl: { ...webgl, inferredBackend: backend, nvidiaVulkanAccepted: gpuAcceptable },
   machineSupport,
   courtConstructionProof,
