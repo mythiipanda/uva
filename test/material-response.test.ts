@@ -135,8 +135,11 @@ describe("shared material-response calibration", () => {
         maximum = Math.max(maximum, luminance);
       }
     }
-    expect(minimum).toBeGreaterThan(0.035);
-    expect(minimum).toBeLessThan(0.06);
+    // The physical-paver calibration deliberately lifts narrow mineral joints
+    // out of the prior near-black contour range while keeping them materially
+    // darker than the varied paver field; the ratio gates below preserve that contrast.
+    expect(minimum).toBeGreaterThan(0.075);
+    expect(minimum).toBeLessThan(0.115);
     expect(maximum).toBeGreaterThan(0.145);
     expect(maximum / minimum).toBeGreaterThan(2.6);
     expect(maximum / minimum).toBeLessThan(4.6);
