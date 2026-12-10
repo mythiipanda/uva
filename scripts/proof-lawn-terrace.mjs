@@ -8,7 +8,7 @@ import { createWorldMaterials } from "../src/game/render/materials.ts";
 import { ChunkBuilder } from "../src/game/world/chunks.ts";
 import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { buildLandmarks } from "../src/game/world/landmarks.ts";
-import { herringbonePaverSample, LAWN_COLONNADE_HERRINGBONE_MODEL } from "../src/game/world/landmarks/lawn.ts";
+import { herringbonePaverSample, LAWN_COLONNADE_HERRINGBONE_MODEL, scanLawnColonnadeOpeningRhythm } from "../src/game/world/landmarks/lawn.ts";
 import { axisCoords, axisPoint, lawnAxis } from "../src/game/world/lawn.ts";
 import {
   buildLawnSection,
@@ -32,11 +32,12 @@ if (!url || !outDir) {
   process.exit(2);
 }
 
-const LANE_ID = "centfloor1-colonnade-paver";
+const LANE_ID = "lawnorder1-colonnade-rhythm";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const MAX_SETTLE_DRIFT_METERS = 0.05;
-const MAX_COMBINED_LAWN_TRIANGLES = 24_500;
+const EXACT_BASELINE_COSTS = { lawnTriangles: 22_952, herringboneTriangles: 1_375, combinedTriangles: 24_327, combinedMeshes: 2 };
+const MAX_COMBINED_LAWN_TRIANGLES = EXACT_BASELINE_COSTS.combinedTriangles;
 const RENDERER_DELTA_BOUNDS = { maxAdditionalCallsPerView: 0, maxAdditionalTrianglesPerView: 0 };
 const FRAME_TIME_BOUNDS = { maxMeanFrameMs: 10, maxP95FrameMs: 14 };
 const COLONNADE_INTERIOR_PIXEL_REGIONS = {
@@ -508,12 +509,22 @@ function loadBaseline() {
 await mkdir(outDir, { recursive: true });
 const baseline = loadBaseline();
 const costs = lawnCosts();
+const openingRhythm = scanLawnColonnadeOpeningRhythm(world, terrain);
 const machine = colonnadeMachineProof();
 const brickConformance = brickConformanceProof();
 const paverProof = paverPatternAndToneProof();
 const edgeRelationship = colonnadeEdgeRelationshipProof();
-const costViolation = costs.combinedTriangles !== 24_327 || costs.lawn?.triangles !== 22_952 || costs.herringbone?.triangles !== 1_375
-  || costs.combinedTriangles > MAX_COMBINED_LAWN_TRIANGLES || costs.combinedMeshes !== 2 || costs.herringbone?.meshes !== 1 || costs.lawn?.meshes !== 1;
+const openingRhythmViolation = openingRhythm.bayCount !== 90 || openingRhythm.doorCount !== 90 || openingRhythm.shutteredWindowCount !== 90
+  || openingRhythm.pairedCount !== 90 || openingRhythm.columnCount !== 115 || openingRhythm.unsupportedTransomCount !== 0
+  || openingRhythm.roomMassPunctureCount !== 0 || openingRhythm.coplanarDuplicateTrimCount !== 0 || openingRhythm.minDoorWindowGapMeters <= 0
+  || openingRhythm.minAssemblyGapMeters <= 0;
+const costDelta = {
+  lawnTriangles: costs.lawn.triangles - EXACT_BASELINE_COSTS.lawnTriangles,
+  herringboneTriangles: costs.herringbone.triangles - EXACT_BASELINE_COSTS.herringboneTriangles,
+  combinedTriangles: costs.combinedTriangles - EXACT_BASELINE_COSTS.combinedTriangles,
+};
+const costViolation = costs.combinedTriangles > MAX_COMBINED_LAWN_TRIANGLES || costs.herringbone?.triangles !== EXACT_BASELINE_COSTS.herringboneTriangles
+  || costs.combinedMeshes !== EXACT_BASELINE_COSTS.combinedMeshes || costs.herringbone?.meshes !== 1 || costs.lawn?.meshes !== 1;
 
 await acquireBrowserProofLock();
 const consoleErrors = [];
@@ -596,8 +607,15 @@ for (const [index, view] of views.entries()) {
   const settlePositionViolation = settleDrift === null || settleDrift > MAX_SETTLE_DRIFT_METERS;
   const baselineView = baseline?.views?.find((candidate) => candidate.id === view.id) ?? baseline?.views?.[index] ?? null;
   const rendererBaseline = baselineView?.renderer ?? null;
-  const rendererDelta = rendererBaseline && state.renderer ? { calls: state.renderer.calls - rendererBaseline.calls, triangles: state.renderer.triangles - rendererBaseline.triangles } : null;
-  const rendererCostViolation = rendererDelta !== null && (rendererDelta.calls > RENDERER_DELTA_BOUNDS.maxAdditionalCallsPerView || rendererDelta.triangles > RENDERER_DELTA_BOUNDS.maxAdditionalTrianglesPerView);
+  const rendererDelta = rendererBaseline && state.renderer ? {
+    calls: state.renderer.calls - rendererBaseline.calls,
+    triangles: state.renderer.triangles - rendererBaseline.triangles,
+    geometries: (state.renderer.geometries ?? 0) - (rendererBaseline.geometries ?? 0),
+    textures: (state.renderer.textures ?? 0) - (rendererBaseline.textures ?? 0),
+    programs: (state.renderer.programs ?? 0) - (rendererBaseline.programs ?? 0),
+  } : null;
+  const rendererCostViolation = rendererDelta !== null && (rendererDelta.calls > RENDERER_DELTA_BOUNDS.maxAdditionalCallsPerView || rendererDelta.triangles > RENDERER_DELTA_BOUNDS.maxAdditionalTrianglesPerView
+    || rendererDelta.geometries > 0 || rendererDelta.textures > 0 || rendererDelta.programs > 0);
   const frameCost = frameCostSummary(state.frameSamples);
   const frameCostViolation = frameCost.meanFrameMs === null || frameCost.p95FrameMs === null
     || frameCost.meanFrameMs > FRAME_TIME_BOUNDS.maxMeanFrameMs || frameCost.p95FrameMs > FRAME_TIME_BOUNDS.maxP95FrameMs;
@@ -619,14 +637,14 @@ await browser.close();
 releaseBrowserProofLock();
 
 const summary = {
-  schemaVersion: "centfloor1-colonnade-paver-proof-v1",
+  schemaVersion: "lawnorder1-colonnade-rhythm-proof-v1",
   lane: LANE_ID,
   label,
   generatedAt: new Date().toISOString(),
   url,
   captureUrl: captureUrl.toString(),
   webgl,
-  ok: consoleErrors.length === 0 && pageErrors.length === 0 && !costViolation
+  ok: consoleErrors.length === 0 && pageErrors.length === 0 && !costViolation && !openingRhythmViolation
     && machine.support.violations === 0 && machine.support.missing === 0
     && machine.green.green === 0 && machine.green.mixed === 0
     && brickConformance.violations === 0 && brickConformance.paverInputs.violations === 0
@@ -637,8 +655,11 @@ const summary = {
   browserProofLock: { path: LOCK_DIR, owner: LANE_ID, acquisition: "atomic directory creation", preview: "external strictPort production preview", vulkanArgs: VULKAN_ARGS },
   baselinePath: baselinePath || null,
   costs,
-  costBudget: { maxCombinedLawnTriangles: MAX_COMBINED_LAWN_TRIANGLES, exactLawnTriangles: 22_952, exactHerringboneTriangles: 1_375, exactCombinedTriangles: 24_327, expectedCombinedMeshes: 2, rendererDeltaBounds: RENDERER_DELTA_BOUNDS, frameTimeBounds: FRAME_TIME_BOUNDS },
+  costDelta,
+  costBudget: { maxCombinedLawnTriangles: MAX_COMBINED_LAWN_TRIANGLES, exactBaselineCosts: EXACT_BASELINE_COSTS, expectedCombinedMeshes: EXACT_BASELINE_COSTS.combinedMeshes, rendererDeltaBounds: RENDERER_DELTA_BOUNDS, frameTimeBounds: FRAME_TIME_BOUNDS },
   costViolation,
+  openingRhythm,
+  openingRhythmViolation,
   machine,
   brickConformance,
   paverProof,
@@ -664,6 +685,6 @@ const summary = {
   views: results,
 };
 await writeFile(path.join(outDir, "proof.json"), JSON.stringify(summary, null, 2));
-console.log(JSON.stringify({ outDir, label, ok: summary.ok, views: results.length, costs, machine, brickConformance, paverProof, edgeRelationship, consoleErrors: consoleErrors.length, pageErrors: pageErrors.length }));
+console.log(JSON.stringify({ outDir, label, ok: summary.ok, views: results.length, costs, costDelta, openingRhythm, openingRhythmViolation, machine, brickConformance, paverProof, edgeRelationship, consoleErrors: consoleErrors.length, pageErrors: pageErrors.length }));
 collision.dispose();
 if (!summary.ok) process.exitCode = 1;
