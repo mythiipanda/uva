@@ -2,7 +2,24 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
-import { createWorldMaterials, CURVED_BLUESTONE_METADATA_RED } from "../src/game/render/materials";
+import {
+  applyStylizedLighting,
+  createWorldMaterials,
+  CURVED_BLUESTONE_METADATA_RED,
+  NEW_CABELL_BENCH_GRAVEL_ALBEDO_TINT,
+  NEW_CABELL_BENCH_GRAVEL_METADATA_RED,
+  NEW_CABELL_BENCH_LIGHT_ROLES,
+  NEW_CABELL_BENCH_LIGHTING,
+  NEW_CABELL_BENCH_RECESSED_BASE_HEX,
+  NEW_CABELL_BENCH_SUPPORT_ALBEDO_TINT,
+  NEW_CABELL_BENCH_SUPPORT_BASE_HEX,
+  NEW_CABELL_BENCH_SUPPORT_METADATA_RED,
+  NEW_CABELL_BENCH_UNDERSIDE_ALBEDO_TINT,
+  NEW_CABELL_BENCH_UNDERSIDE_METADATA_RED,
+  newCabellBenchLightRamp,
+  newCabellBenchLightSpatialMask,
+  newCabellBenchLightingWeights,
+} from "../src/game/render/materials";
 import { buildLandmarks } from "../src/game/world/landmarks";
 import {
   NEW_CABELL_WALKWAY_EDGE_LIFT,
@@ -27,6 +44,7 @@ import {
   NEW_CABELL_COURT_EDGE_SUPPORT_POST_WIDTH_METERS,
   newCabellCourtEdgeBaseY,
   newCabellCourtEdgeCapJointLayout,
+  newCabellCourtEdgeChainageEndpointsMeters,
   newCabellCourtEdgeCollisionRuns,
   newCabellCourtEdgeFrames,
   newCabellCourtEdgeMaxArrisDeviationMeters,
@@ -468,6 +486,8 @@ describe("New Cabell Hall measured massing", () => {
 });
 
 describe("NCSEAT1 curved soapstone bench wall", () => {
+  type BenchRecipientRole = "gravel" | "underside" | "support" | null;
+
   interface BenchTriangle {
     points: [readonly [number, number, number], readonly [number, number, number], readonly [number, number, number]];
     r: number;
@@ -476,7 +496,14 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
     nx: number;
     ny: number;
     nz: number;
+    benchLightRole: BenchRecipientRole;
+    metadataReds: number[];
+    chainages: number[];
+    laterals: number[];
   }
+
+  const [recessedR, recessedG, recessedB] = colorRGB(NEW_CABELL_BENCH_RECESSED_BASE_HEX);
+  const [supportR, supportG, supportB] = colorRGB(NEW_CABELL_BENCH_SUPPORT_BASE_HEX);
 
   function benchTriangles(object: THREE.Object3D): BenchTriangle[] {
     const triangles: BenchTriangle[] = [];
@@ -497,10 +524,16 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
         let nx = 0;
         let ny = 0;
         let nz = 0;
+        const metadataReds: number[] = [];
+        const chainages: number[] = [];
+        const laterals: number[] = [];
         for (let offset = 0; offset < 3; offset += 1) {
           const vertexIndex = indices ? indices.getX(index + offset) : index + offset;
           const vertex = new THREE.Vector3(position.getX(vertexIndex), position.getY(vertexIndex), position.getZ(vertexIndex)).applyMatrix4(child.matrixWorld);
           points[offset] = [vertex.x, vertex.y, vertex.z];
+          metadataReds.push(color.getX(vertexIndex));
+          chainages.push(color.getY(vertexIndex));
+          laterals.push(color.getZ(vertexIndex));
           r += color.getX(vertexIndex) / 3;
           g += color.getY(vertexIndex) / 3;
           b += color.getZ(vertexIndex) / 3;
@@ -508,7 +541,25 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
           ny += normal.getY(vertexIndex) / 3;
           nz += normal.getZ(vertexIndex) / 3;
         }
-        triangles.push({ points, r, g, b, nx, ny, nz });
+        const metadataRed = metadataReds[0]!;
+        let benchLightRole: BenchRecipientRole = null;
+        if (Math.abs(metadataRed - NEW_CABELL_BENCH_GRAVEL_METADATA_RED) < 0.5) {
+          benchLightRole = "gravel";
+          r = recessedR * NEW_CABELL_BENCH_GRAVEL_ALBEDO_TINT;
+          g = recessedG * NEW_CABELL_BENCH_GRAVEL_ALBEDO_TINT;
+          b = recessedB * NEW_CABELL_BENCH_GRAVEL_ALBEDO_TINT;
+        } else if (Math.abs(metadataRed - NEW_CABELL_BENCH_UNDERSIDE_METADATA_RED) < 0.5) {
+          benchLightRole = "underside";
+          r = recessedR * NEW_CABELL_BENCH_UNDERSIDE_ALBEDO_TINT;
+          g = recessedG * NEW_CABELL_BENCH_UNDERSIDE_ALBEDO_TINT;
+          b = recessedB * NEW_CABELL_BENCH_UNDERSIDE_ALBEDO_TINT;
+        } else if (Math.abs(metadataRed - NEW_CABELL_BENCH_SUPPORT_METADATA_RED) < 0.5) {
+          benchLightRole = "support";
+          r = supportR * NEW_CABELL_BENCH_SUPPORT_ALBEDO_TINT;
+          g = supportG * NEW_CABELL_BENCH_SUPPORT_ALBEDO_TINT;
+          b = supportB * NEW_CABELL_BENCH_SUPPORT_ALBEDO_TINT;
+        }
+        triangles.push({ points, r, g, b, nx, ny, nz, benchLightRole, metadataReds, chainages, laterals });
       }
     });
     return triangles;
@@ -1069,6 +1120,145 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
     expect(summary.openGapSamples).toBe(46);
     expect(summary.obstructedGapSamples).toBe(0);
     materials.dispose();
+  });
+
+  it("carries exact-owner continuous concealed-light metadata only on the existing gravel, underside-closure, and support triangles", () => {
+    const { materials, landmark } = buildNewCabell();
+    const triangles = benchTriangles(landmark);
+    const byRole = (role: Exclude<BenchRecipientRole, null>) => triangles.filter((triangle) => triangle.benchLightRole === role);
+    const gravel = byRole("gravel");
+    const underside = byRole("underside");
+    const support = byRole("support");
+
+    expect(gravel).toHaveLength(16);
+    expect(underside).toHaveLength(16);
+    expect(support).toHaveLength(94);
+    expect(triangles.filter((triangle) => triangle.benchLightRole === null)).toHaveLength(3341 - 126);
+
+    const recipients = [...gravel, ...underside, ...support];
+    for (const triangle of recipients) {
+      expect(new Set(triangle.metadataReds.map((value) => Math.round(value))).size).toBe(1);
+      expect(triangle.chainages.every(Number.isFinite)).toBe(true);
+      expect(triangle.laterals.every(Number.isFinite)).toBe(true);
+      expect(Math.min(...triangle.chainages)).toBeGreaterThanOrEqual(NEW_CABELL_BENCH_LIGHTING.chainageStartMeters - 0.01);
+      expect(Math.max(...triangle.chainages)).toBeLessThanOrEqual(NEW_CABELL_BENCH_LIGHTING.chainageEndMeters + 0.01);
+      expect(Math.min(...triangle.laterals)).toBeGreaterThan(1.4);
+      expect(Math.max(...triangle.laterals)).toBeLessThan(2.0);
+    }
+
+    const [ownerStart, ownerEnd] = newCabellCourtEdgeChainageEndpointsMeters();
+    expect(NEW_CABELL_BENCH_LIGHTING.chainageStartMeters).toBe(ownerStart);
+    expect(NEW_CABELL_BENCH_LIGHTING.chainageEndMeters).toBe(ownerEnd);
+    const continuousChainages = [...gravel, ...underside].flatMap((triangle) => triangle.chainages);
+    // BufferGeometry colors are Float32 by design; exact-owner equality is
+    // therefore the exact Float32 representation of the programmatic double-
+    // precision endpoint, not a tuned approximate scan band.
+    expect(Math.min(...continuousChainages)).toBe(Math.fround(ownerStart));
+    expect(Math.max(...continuousChainages)).toBe(Math.fround(ownerEnd));
+
+    // Reconstructed daytime albedos are exact owner base × tint products, not
+    // warm static replacements. The cap/cap-joint families remain ordinary pale
+    // vertex colors with no negative-red bench-light ownership.
+    for (const triangle of gravel) {
+      expect(triangle.r).toBeCloseTo(recessedR * NEW_CABELL_BENCH_GRAVEL_ALBEDO_TINT, 8);
+      expect(triangle.g).toBeCloseTo(recessedG * NEW_CABELL_BENCH_GRAVEL_ALBEDO_TINT, 8);
+      expect(triangle.b).toBeCloseTo(recessedB * NEW_CABELL_BENCH_GRAVEL_ALBEDO_TINT, 8);
+    }
+    for (const triangle of underside) {
+      expect(triangle.r).toBeCloseTo(recessedR * NEW_CABELL_BENCH_UNDERSIDE_ALBEDO_TINT, 8);
+    }
+    for (const triangle of support) {
+      expect(triangle.r).toBeCloseTo(supportR * NEW_CABELL_BENCH_SUPPORT_ALBEDO_TINT, 8);
+    }
+    expect(triangles.some((triangle) => triangle.benchLightRole === null && triangle.metadataReds.some((red) => red <= NEW_CABELL_BENCH_GRAVEL_METADATA_RED - 0.5))).toBe(false);
+    materials.dispose();
+  });
+
+  it("keeps the concealed bench-light mask continuous, asymmetric, endpoint-bounded, daytime-exact-zero, and orientation-ordered", () => {
+    const c = NEW_CABELL_BENCH_LIGHTING;
+    const [ownerStart, ownerEnd] = newCabellCourtEdgeChainageEndpointsMeters();
+    expect(c.chainageStartMeters).toBe(ownerStart);
+    expect(c.chainageEndMeters).toBe(ownerEnd);
+    const midChainage = (ownerStart + ownerEnd) / 2;
+
+    expect(newCabellBenchLightSpatialMask(midChainage, c.lateralCenterMeters)).toBeCloseTo(1, 8);
+    expect(newCabellBenchLightSpatialMask(ownerStart, c.lateralCenterMeters)).toBe(0);
+    expect(newCabellBenchLightSpatialMask(ownerEnd, c.lateralCenterMeters)).toBe(0);
+    expect(newCabellBenchLightSpatialMask(ownerStart - 0.01, c.lateralCenterMeters)).toBe(0);
+    expect(newCabellBenchLightSpatialMask(ownerEnd + 0.01, c.lateralCenterMeters)).toBe(0);
+    expect(newCabellBenchLightSpatialMask(midChainage, c.lateralCenterMeters - 0.5)).toBeGreaterThan(0);
+    expect(newCabellBenchLightSpatialMask(midChainage, c.lateralCenterMeters - c.walkingZeroOffsetMeters)).toBe(0);
+    expect(newCabellBenchLightSpatialMask(midChainage, c.lateralCenterMeters + 0.3)).toBeGreaterThan(0);
+    expect(newCabellBenchLightSpatialMask(midChainage, c.lateralCenterMeters + c.plantingZeroOffsetMeters)).toBe(0);
+    expect(newCabellBenchLightSpatialMask(midChainage, c.lateralCenterMeters + 0.8)).toBe(0);
+    expect(newCabellBenchLightSpatialMask(midChainage, c.lateralCenterMeters - 0.8)).toBeGreaterThan(0);
+
+    const walkingSamples = [0.3, 0.55, 0.8, 1.05].map((offset) => newCabellBenchLightSpatialMask(midChainage, c.lateralCenterMeters - offset));
+    for (let index = 1; index < walkingSamples.length; index += 1) {
+      expect(walkingSamples[index]!).toBeLessThan(walkingSamples[index - 1]!);
+    }
+    const walking055Ratio = walkingSamples[1]!;
+    const walking080Ratio = walkingSamples[2]!;
+    expect(walking055Ratio).toBeGreaterThan(0.35);
+    expect(walking055Ratio).toBeLessThan(0.65);
+    expect(walking080Ratio).toBeGreaterThan(0.04);
+    expect(walking080Ratio).toBeLessThan(0.2);
+
+    expect(newCabellBenchLightRamp(0, 0, -0.5)).toBe(0);
+    expect(newCabellBenchLightRamp(1, 0, 0.9)).toBe(1);
+    expect(newCabellBenchLightRamp(0, 0.5, -0.5)).toBeCloseTo(0.5, 8);
+    expect(newCabellBenchLightRamp(0, 0.5, 0.5)).toBe(0);
+    expect(newCabellBenchLightRamp(0, 0.25, -0.1)).toBeGreaterThan(0);
+    expect(newCabellBenchLightRamp(0, 0.25, -0.1)).toBeLessThan(0.25);
+
+    const input = {
+      chainageMeters: midChainage,
+      lateralMeters: c.lateralCenterMeters,
+      nightAmount: 1,
+      warmLightAmount: 0,
+      sunAzimuthX: 0,
+    };
+    const upward = newCabellBenchLightingWeights({ ...input, normalY: 1, role: NEW_CABELL_BENCH_LIGHT_ROLES.gravel });
+    const undersideWeight = newCabellBenchLightingWeights({ ...input, normalY: -1, role: NEW_CABELL_BENCH_LIGHT_ROLES.underside });
+    const supportWeight = newCabellBenchLightingWeights({ ...input, normalY: 0, role: NEW_CABELL_BENCH_LIGHT_ROLES.support });
+    const unowned = newCabellBenchLightingWeights({ ...input, normalY: 1, role: 0 });
+    expect(upward.irradiance).toBeCloseTo(c.peakIrradiance, 8);
+    expect(undersideWeight.irradiance).toBeLessThan(upward.irradiance);
+    expect(supportWeight.irradiance).toBeLessThan(undersideWeight.irradiance);
+    expect(supportWeight.irradiance).toBeGreaterThan(0);
+    expect(unowned.irradiance).toBe(0);
+    expect(upward.irradiance).toBeLessThanOrEqual(c.maxIrradiance);
+  });
+
+  it("keeps exact-owner concealed-light transport mode-independent while procedural detail remains mode-scoped", () => {
+    const countOccurrences = (source: string, needle: string) => source.split(needle).length - 1;
+    for (const mode of ["full", "simple", "none"] as const) {
+      const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+      applyStylizedLighting(material, mode);
+      const shader = {
+        uniforms: {} as Record<string, unknown>,
+        vertexShader: "#define LAMBERT\n#include <defaultnormal_vertex>\n#include <project_vertex>",
+        fragmentShader: [
+          "#define LAMBERT",
+          "#include <lights_lambert_pars_fragment>",
+          "#include <color_fragment>",
+          "#include <normal_fragment_maps>",
+          "vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;",
+          "#include <fog_fragment>",
+        ].join("\n"),
+      };
+      (material.onBeforeCompile as unknown as (parameters: typeof shader, renderer: null) => void)(shader, null);
+      expect(countOccurrences(shader.fragmentShader, "float uvaBenchLightRole"), mode).toBe(1);
+      expect(countOccurrences(shader.fragmentShader, "float uvaCurvedBluestoneLane"), mode).toBe(1);
+      expect(shader.fragmentShader).toContain("if (uvaBenchLightRole > 0.5)");
+      expect(shader.fragmentShader).toContain("uvaIndirect += uvaAlbedo");
+      expect(shader.fragmentShader).toContain("uvaBenchLightPath = uvaInputColor.gb");
+      if (mode !== "full") {
+        expect(shader.fragmentShader).not.toContain("uvaAggregateSpeckle(uvaDetailUv");
+      }
+      expect(material.userData.uvaStylizedLightingVersion).toBe(17);
+      material.dispose();
+    }
   });
 
   it("builds 31 continuous transverse cap-unit joints as restrained three-facet seam-shadow ribbons", () => {

@@ -6,7 +6,28 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { createCollisionSystem } from "../src/game/world/collision.ts";
-import { createWorldMaterials, CURVED_BLUESTONE_BASE_HEX, CURVED_BLUESTONE_COURSE_WIDTH_METERS, CURVED_BLUESTONE_JOINT_WIDTH_METERS, CURVED_BLUESTONE_METADATA_RED, CURVED_BLUESTONE_UNIT_LENGTH_METERS } from "../src/game/render/materials.ts";
+import { SKY_PRESETS } from "../src/game/materials/palette.ts";
+import {
+  createWorldMaterials,
+  CURVED_BLUESTONE_BASE_HEX,
+  CURVED_BLUESTONE_COURSE_WIDTH_METERS,
+  CURVED_BLUESTONE_JOINT_WIDTH_METERS,
+  CURVED_BLUESTONE_METADATA_RED,
+  CURVED_BLUESTONE_UNIT_LENGTH_METERS,
+  NEW_CABELL_BENCH_GRAVEL_ALBEDO_TINT,
+  NEW_CABELL_BENCH_GRAVEL_METADATA_RED,
+  NEW_CABELL_BENCH_LIGHT_ROLES,
+  NEW_CABELL_BENCH_LIGHTING,
+  NEW_CABELL_BENCH_RECESSED_BASE_HEX,
+  NEW_CABELL_BENCH_SUPPORT_ALBEDO_TINT,
+  NEW_CABELL_BENCH_SUPPORT_BASE_HEX,
+  NEW_CABELL_BENCH_SUPPORT_METADATA_RED,
+  NEW_CABELL_BENCH_UNDERSIDE_ALBEDO_TINT,
+  NEW_CABELL_BENCH_UNDERSIDE_METADATA_RED,
+  newCabellBenchLightRamp,
+  newCabellBenchLightSpatialMask,
+  newCabellBenchLightingWeights,
+} from "../src/game/render/materials.ts";
 import { buildLandmarks } from "../src/game/world/landmarks.ts";
 import { NEW_CABELL_COURT_CAP_JOINT_TINT, NEW_CABELL_COURT_CAP_STONE_HEX, NEW_CABELL_COURT_CONCRETE, NEW_CABELL_COURT_JOINT, NEW_CABELL_COURT_JOINT_RECESS, NEW_CABELL_COURT_JOINT_U_STATIONS, NEW_CABELL_COURT_JOINT_V_STATIONS, NEW_CABELL_COURT_JOINT_WIDTH, NEW_CABELL_COURT_SURFACE_LIFT, newCabellMeasuredCourtFootprints, newCabellPlantingBedConstructions, polygonDifferenceByVerticalDecomposition } from "../src/game/world/landmarks/new-cabell.ts";
 import { NEW_CABELL_WALKWAY_CONCRETE, NEW_CABELL_WALKWAY_SURFACE_LIFT } from "../src/game/world/hardscape.ts";
@@ -25,6 +46,7 @@ import {
   NEW_CABELL_COURT_EDGE_SUPPORT_POST_WIDTH_METERS,
   newCabellCourtEdgeBaseY,
   newCabellCourtEdgeCapJointLayout,
+  newCabellCourtEdgeChainageEndpointsMeters,
   newCabellCourtEdgeCollisionRuns,
   newCabellCourtEdgeFrames,
   newCabellCourtEdgeMaxArrisDeviationMeters,
@@ -37,10 +59,11 @@ import { emptyWorldSnapshot } from "./lib/world-schema.ts";
 import { collectMeasuredStairRuns } from "../src/game/world/steps.ts";
 import { createTerrainSampler, NEW_CABELL_CURVED_WALKWAY_PROFILE, NEW_CABELL_NORTH_CONNECTOR_PROFILE } from "../src/game/world/terrain-sampler.ts";
 import { inferWebGLBackend, isKnownSoftwareRenderer, readWebGLProvenance } from "./lib/browser-proof-runtime.mjs";
+import { semanticSolarHour, solarPosition } from "../src/game/world/solar.ts";
 
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const OWNER_PATH = path.join(LOCK_DIR, "owner");
-const OWNER = `nccapjoints1-cap-unit-joints`;
+const OWNER = `ncbenchlight1-concealed-bench-light`;
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 
 const [outDir, label = "after", portText = "4451"] = process.argv.slice(2);
@@ -51,6 +74,8 @@ if (!outDir) {
 const port = Number(portText);
 const existingUrl = process.env.UVA_EXISTING_PREVIEW_URL;
 const url = existingUrl ?? `http://127.0.0.1:${port}`;
+const proofTimeOfDay = process.env.UVA_PROOF_TIME_OF_DAY ?? "day";
+if (!["day", "sunset", "night"].includes(proofTimeOfDay)) throw new Error(`unsupported UVA_PROOF_TIME_OF_DAY ${proofTimeOfDay}`);
 
 const views = [
   {
@@ -95,8 +120,13 @@ const views = [
   },
   {
     id: "bench-walkway-approach",
-    note: "NCFRAME1: walking-scale approach along the measured curved footway covering the visually open bench underside, unchanged lateral bench obstruction, and collision-free center walkway together",
+    note: "NCFRAME1/NCBENCHLIGHT1: wider walking-scale approach along the measured curved footway covering continuous warm gravel/paving spill, visually open bench underside, unchanged lateral bench obstruction, and collision-free center walkway together",
     x: -125.0, z: 334.6, targetX: -145.7, targetZ: 329.0,
+  },
+  {
+    id: "non-nc-rotunda-control",
+    note: "NCBENCHLIGHT1 negative control: non-New-Cabell Lawn/Rotunda walking view must have zero renderer-resource and negligible frame/pixel lighting delta from the exact-owner bench term",
+    x: -15.7042, z: 37.2497, targetX: -11.8, targetZ: 28.0,
   },
 ];
 
@@ -187,6 +217,10 @@ views.push({
   targetZ: benchCapJointCloseTargetZ,
   targetY: terrain.sampleHeight(benchCapJointCloseTargetX, benchCapJointCloseTargetZ) + NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS,
 });
+const timingViewsOnly = process.env.UVA_NCBENCHLIGHT1_TIMING_VIEWS_ONLY === "1";
+const proofViews = timingViewsOnly
+  ? views.filter((view) => view.id.startsWith("bench-") || view.id === "non-nc-rotunda-control")
+  : views;
 const collision = createCollisionSystem(world);
 const measuredStairs = collectMeasuredStairRuns(world, terrain);
 await mkdir(outDir, { recursive: true });
@@ -205,7 +239,8 @@ try {
     if (message.type() === "error") consoleErrors.push(message.text());
   });
   page.on("pageerror", (error) => pageErrors.push(error.message));
-  await page.addInitScript((landmarkIds) => {
+  await page.addInitScript(({ landmarkIds, timeOfDay }) => {
+    window.__UVA_NCBENCH_PROOF_TIME_OF_DAY__ = timeOfDay;
     // Headless pointer lock synthesizes large spurious movement vectors. Keep
     // proof camera drags in the production drag-to-look path (not pointer-lock
     // movement) so deterministic pitch control is exact; this does not alter
@@ -215,7 +250,7 @@ try {
     window.localStorage.setItem("uva-simulator:interface", JSON.stringify({
       version: 2,
       state: {
-        settings: { qualityPreference: "high", season: "autumn", timeOfDay: "day", sound: false, reducedMotion: true, firstPerson: true },
+        settings: { qualityPreference: "high", season: "autumn", timeOfDay: window.__UVA_NCBENCH_PROOF_TIME_OF_DAY__ ?? "day", sound: false, reducedMotion: true, firstPerson: true },
         customization: { displayName: "Proof", skinTone: "#C68642", shirtColor: "#E57200", pantsColor: "#232D4B", hat: "cap" },
         discoveredLandmarks: landmarkIds,
         foundMarks: [],
@@ -227,7 +262,7 @@ try {
       progress: { discoveredLandmarks: landmarkIds, betaBridgePaintIndex: 0 },
       gameplay: { bucketCompleted: [], paintsApplied: 0, emotesUsed: [], eventsAttended: [], traditionsHonored: [] },
     }));
-  }, world.landmarks.map((landmark) => landmark.id));
+  }, { landmarkIds: world.landmarks.map((landmark) => landmark.id), timeOfDay: proofTimeOfDay });
 
   await page.goto(`${url}/?uvaProofHideLocalAvatar=1&uvaProofHideNpcs=1`, { waitUntil: "domcontentloaded" });
   const enter = page.getByRole("button", { name: /enter the grounds/i }).first();
@@ -255,7 +290,7 @@ try {
     currentPitch = targetPitch;
   }
 
-  for (const [index, view] of views.entries()) {
+  for (const [index, view] of proofViews.entries()) {
     const terrainY = terrain.sampleHeight(view.x, view.z);
     const groundY = collision.raycastDown(view.x, view.z, terrainY + 2.5) ?? terrainY;
     const yaw = yawToward(view.x, view.z, view.targetX, view.targetZ);
@@ -269,14 +304,23 @@ try {
     await page.evaluate(({ x, z, yaw: nextYaw, groundY: nextGroundY }) => {
       window.__UVA_PERF__?.teleport(x, z, nextYaw, nextGroundY);
     }, { x: view.x, z: view.z, yaw, groundY });
-    await page.waitForTimeout(1100);
+    // Quiet-window methodology: discard the first 350 ms of teleport/settle and
+    // any view-first-use work, then measure the following 1500 ms of repeated
+    // identical frames. No statistical outlier trimming is applied afterward.
+    await page.waitForTimeout(350);
+    await page.evaluate(() => {
+      window.__UVA_PERF__?.resetPerfAttribution?.();
+    });
+    await page.waitForTimeout(1500);
     const filename = `${String(index + 1).padStart(2, "0")}-${label}-${view.id}.png`;
-    await page.screenshot({ path: path.join(outDir, filename), timeout: 60000, fullPage: false });
+    // End and drain the repeated-frame measurement before any screenshot work;
+    // capture I/O must never contaminate total-frame or webgl-render timing.
     const state = await page.evaluate(() => ({
       player: window.__UVA_PERF__?.getPlayer() ?? null,
       renderer: window.__UVA_PERF__?.getRendererInfo() ?? null,
       perfSamples: window.__UVA_PERF__?.drainPerfAttributionSamples?.() ?? [],
     }));
+    await page.screenshot({ path: path.join(outDir, filename), timeout: 60000, fullPage: false });
     const circleHits = collision.resolveCircle(view.x, view.z, 0.62, groundY).map((hit) => hit.id);
     const capsuleHits = collision.resolveCapsule(view.x, view.z, 0.62, groundY + 0.03, groundY + 1.95).map((hit) => hit.id);
     const player = state.player;
@@ -344,6 +388,10 @@ function collectCourtProofGeometry(landmark) {
   let isolatedTriangles = 0;
   let meshCount = 0;
   let lightCount = 0;
+  let vertexCount = 0;
+  let positionAttributeBytes = 0;
+  let normalAttributeBytes = 0;
+  let colorAttributeBytes = 0;
   const materialIds = new Set();
   let materialTextureCount = 0;
   let metadataVertices = 0;
@@ -369,6 +417,10 @@ function collectCourtProofGeometry(landmark) {
     const normal = child.geometry.getAttribute("normal");
     const color = child.geometry.getAttribute("color");
     isolatedTriangles += (child.geometry.index ? child.geometry.index.count : position.count) / 3;
+    vertexCount += position.count;
+    positionAttributeBytes += position.array.byteLength;
+    normalAttributeBytes += normal.array.byteLength;
+    colorAttributeBytes += color?.array.byteLength ?? 0;
     if (!color) return;
     for (let index = 0; index + 2 < position.count; index += 3) {
       let courtColor = true;
@@ -406,6 +458,13 @@ function collectCourtProofGeometry(landmark) {
   return {
     triangles,
     isolatedTriangles: Math.round(isolatedTriangles),
+    vertexCount,
+    attributeBytes: {
+      position: positionAttributeBytes,
+      normal: normalAttributeBytes,
+      color: colorAttributeBytes,
+      total: positionAttributeBytes + normalAttributeBytes + colorAttributeBytes,
+    },
     meshCount,
     materialCount: materialIds.size,
     materialTextureCount,
@@ -580,6 +639,8 @@ function measurePlantingBedProof(landmark) {
 
 function collectLandmarkProofTriangles(landmark) {
   const triangles = [];
+  const [recessedR, recessedG, recessedB] = colorRGB(NEW_CABELL_BENCH_RECESSED_BASE_HEX);
+  const [supportR, supportG, supportB] = colorRGB(NEW_CABELL_BENCH_SUPPORT_BASE_HEX);
   landmark.updateMatrixWorld(true);
   landmark.traverse((child) => {
     if (!(child instanceof THREE.Mesh)) return;
@@ -587,15 +648,22 @@ function collectLandmarkProofTriangles(landmark) {
     const normal = child.geometry.getAttribute("normal");
     const color = child.geometry.getAttribute("color");
     if (!color) return;
+    if (position.count !== color.count) throw new Error(`color/position attribute count mismatch ${color.count}/${position.count}`);
     const indices = child.geometry.index;
     const triangleVertexCount = indices ? indices.count : position.count;
     for (let index = 0; index + 2 < triangleVertexCount; index += 3) {
       const points = [];
       let r = 0, g = 0, b = 0, nx = 0, ny = 0, nz = 0;
+      const metadataReds = [];
+      const chainages = [];
+      const laterals = [];
       for (let offset = 0; offset < 3; offset += 1) {
         const vertexIndex = indices ? indices.getX(index + offset) : index + offset;
         const point = new THREE.Vector3(position.getX(vertexIndex), position.getY(vertexIndex), position.getZ(vertexIndex)).applyMatrix4(child.matrixWorld);
         points.push([point.x, point.y, point.z]);
+        metadataReds.push(color.getX(vertexIndex));
+        chainages.push(color.getY(vertexIndex));
+        laterals.push(color.getZ(vertexIndex));
         r += color.getX(vertexIndex) / 3;
         g += color.getY(vertexIndex) / 3;
         b += color.getZ(vertexIndex) / 3;
@@ -603,7 +671,25 @@ function collectLandmarkProofTriangles(landmark) {
         ny += normal.getY(vertexIndex) / 3;
         nz += normal.getZ(vertexIndex) / 3;
       }
-      triangles.push({ points, r, g, b, nx, ny, nz });
+      const metadataRed = metadataReds[0];
+      let benchLightRole = null;
+      if (Math.abs(metadataRed - NEW_CABELL_BENCH_GRAVEL_METADATA_RED) < 0.5) {
+        benchLightRole = "gravel";
+        r = recessedR * NEW_CABELL_BENCH_GRAVEL_ALBEDO_TINT;
+        g = recessedG * NEW_CABELL_BENCH_GRAVEL_ALBEDO_TINT;
+        b = recessedB * NEW_CABELL_BENCH_GRAVEL_ALBEDO_TINT;
+      } else if (Math.abs(metadataRed - NEW_CABELL_BENCH_UNDERSIDE_METADATA_RED) < 0.5) {
+        benchLightRole = "underside";
+        r = recessedR * NEW_CABELL_BENCH_UNDERSIDE_ALBEDO_TINT;
+        g = recessedG * NEW_CABELL_BENCH_UNDERSIDE_ALBEDO_TINT;
+        b = recessedB * NEW_CABELL_BENCH_UNDERSIDE_ALBEDO_TINT;
+      } else if (Math.abs(metadataRed - NEW_CABELL_BENCH_SUPPORT_METADATA_RED) < 0.5) {
+        benchLightRole = "support";
+        r = supportR * NEW_CABELL_BENCH_SUPPORT_ALBEDO_TINT;
+        g = supportG * NEW_CABELL_BENCH_SUPPORT_ALBEDO_TINT;
+        b = supportB * NEW_CABELL_BENCH_SUPPORT_ALBEDO_TINT;
+      }
+      triangles.push({ points, r, g, b, nx, ny, nz, benchLightRole, metadataReds, chainages, laterals });
     }
   });
   return triangles;
@@ -1092,6 +1178,98 @@ function measureBenchCapJointsProof(landmark) {
   return result;
 }
 
+function measureBenchConcealedLightingProof(landmark) {
+  const triangles = collectLandmarkProofTriangles(landmark);
+  const byRole = (role) => triangles.filter((triangle) => triangle.benchLightRole === role);
+  const gravel = byRole("gravel");
+  const underside = byRole("underside");
+  const support = byRole("support");
+  const recipients = [...gravel, ...underside, ...support];
+  const roleKeys = [NEW_CABELL_BENCH_GRAVEL_METADATA_RED, NEW_CABELL_BENCH_UNDERSIDE_METADATA_RED, NEW_CABELL_BENCH_SUPPORT_METADATA_RED];
+  const unexpectedMetadataTriangles = triangles.filter((triangle) => triangle.benchLightRole === null
+    && triangle.metadataReds.some((red) => roleKeys.some((key) => Math.abs(red - key) < 0.5))).length;
+  const [ownerStart, ownerEnd] = newCabellCourtEdgeChainageEndpointsMeters();
+  const continuousChainages = [...gravel, ...underside].flatMap((triangle) => triangle.chainages);
+  const allFinite = recipients.every((triangle) => triangle.chainages.every(Number.isFinite) && triangle.laterals.every(Number.isFinite));
+  const uniformRoleKeys = recipients.every((triangle) => new Set(triangle.metadataReds.map((value) => Math.round(value))).size === 1);
+  const midChainage = (ownerStart + ownerEnd) / 2;
+  const c = NEW_CABELL_BENCH_LIGHTING;
+  const mask = {
+    center: newCabellBenchLightSpatialMask(midChainage, c.lateralCenterMeters),
+    start: newCabellBenchLightSpatialMask(ownerStart, c.lateralCenterMeters),
+    end: newCabellBenchLightSpatialMask(ownerEnd, c.lateralCenterMeters),
+    beforeStart: newCabellBenchLightSpatialMask(ownerStart - 0.01, c.lateralCenterMeters),
+    afterEnd: newCabellBenchLightSpatialMask(ownerEnd + 0.01, c.lateralCenterMeters),
+    walkingMidSpill: newCabellBenchLightSpatialMask(midChainage, c.lateralCenterMeters - 0.5),
+    walkingAt055Ratio: newCabellBenchLightSpatialMask(midChainage, c.lateralCenterMeters - 0.55) / newCabellBenchLightSpatialMask(midChainage, c.lateralCenterMeters),
+    walkingAt080Ratio: newCabellBenchLightSpatialMask(midChainage, c.lateralCenterMeters - 0.8) / newCabellBenchLightSpatialMask(midChainage, c.lateralCenterMeters),
+    walkingZero: newCabellBenchLightSpatialMask(midChainage, c.lateralCenterMeters - c.walkingZeroOffsetMeters),
+    plantingMidSpill: newCabellBenchLightSpatialMask(midChainage, c.lateralCenterMeters + 0.3),
+    plantingZero: newCabellBenchLightSpatialMask(midChainage, c.lateralCenterMeters + c.plantingZeroOffsetMeters),
+    asymmetricWalkingAt08: newCabellBenchLightSpatialMask(midChainage, c.lateralCenterMeters - 0.8),
+    asymmetricPlantingAt08: newCabellBenchLightSpatialMask(midChainage, c.lateralCenterMeters + 0.8),
+  };
+  const orientationInput = {
+    chainageMeters: midChainage,
+    lateralMeters: c.lateralCenterMeters,
+    nightAmount: 1,
+    warmLightAmount: 0,
+    sunAzimuthX: 0,
+  };
+  const upward = newCabellBenchLightingWeights({ ...orientationInput, normalY: 1, role: NEW_CABELL_BENCH_LIGHT_ROLES.gravel });
+  const down = newCabellBenchLightingWeights({ ...orientationInput, normalY: -1, role: NEW_CABELL_BENCH_LIGHT_ROLES.underside });
+  const vertical = newCabellBenchLightingWeights({ ...orientationInput, normalY: 0, role: NEW_CABELL_BENCH_LIGHT_ROLES.support });
+  const unowned = newCabellBenchLightingWeights({ ...orientationInput, normalY: 1, role: 0 });
+  const source = readFileSync(path.join(process.cwd(), "src/game/render/materials.ts"), "utf8");
+  const shaderBenchBlock = source.slice(source.indexOf("// Concealed New Cabell bench lighting"), source.indexOf("float uvaIndirectLum"));
+  const shaderContract = {
+    additiveIndirect: shaderBenchBlock.includes("uvaIndirect += uvaAlbedo"),
+    noEmissiveRadiance: !shaderBenchBlock.includes("totalEmissiveRadiance"),
+    sharedMaskTerms: shaderBenchBlock.includes("uvaBenchSpatialMask * uvaBenchTimeRamp * uvaBenchOrientationWeight"),
+    orientationOrderingTerms: shaderBenchBlock.includes("uvaBenchUpFacing") && shaderBenchBlock.includes("uvaBenchDownFacing") && shaderBenchBlock.includes("uvaBenchVerticalFacing"),
+    atmosphereUniformRamp: shaderBenchBlock.includes("uvaNightAmount") && shaderBenchBlock.includes("uvaWarmLightAmount") && shaderBenchBlock.includes("uvaSunAzimuth.x"),
+  };
+  const result = {
+    roleCounts: { gravel: gravel.length, underside: underside.length, support: support.length, unexpectedMetadataTriangles },
+    ownerEndpointsMeters: [ownerStart, ownerEnd],
+    shaderEndpointsMeters: [c.chainageStartMeters, c.chainageEndMeters],
+    float32EndpointRepresentation: [Math.fround(ownerStart), Math.fround(ownerEnd)],
+    measuredContinuousEndpointRangeMeters: continuousChainages.length ? [Math.min(...continuousChainages), Math.max(...continuousChainages)] : null,
+    lateralRangeMeters: recipients.length ? [Math.min(...recipients.flatMap((triangle) => triangle.laterals)), Math.max(...recipients.flatMap((triangle) => triangle.laterals))] : null,
+    mask,
+    orientationWeights: {
+      upwardGroundIrradiance: upward.irradiance,
+      undersideIrradiance: down.irradiance,
+      verticalSupportIrradiance: vertical.irradiance,
+      unownedIrradiance: unowned.irradiance,
+    },
+    timeRampTwin: {
+      dayExactZero: newCabellBenchLightRamp(0, 0, -0.5),
+      nightFullIndependentOfAzimuth: newCabellBenchLightRamp(1, 0, 0.9),
+      eveningLowSunHalfWarm: newCabellBenchLightRamp(0, 0.5, -0.5),
+      morningLowSunUnlit: newCabellBenchLightRamp(0, 0.5, 0.5),
+    },
+    shaderContract,
+    gates: {
+      exactRecipientCounts: gravel.length === 16 && underside.length === 16 && support.length === 94,
+      noMetadataOnCapJointsOrUnrelatedTriangles: unexpectedMetadataTriangles === 0,
+      finiteContinuousCoordinates: allFinite && uniformRoleKeys,
+      endpointsProgrammaticOwnerDerived: c.chainageStartMeters === ownerStart && c.chainageEndMeters === ownerEnd,
+      endpointsExactFloat32OwnerRepresentation: continuousChainages.length > 0 && Math.min(...continuousChainages) === Math.fround(ownerStart) && Math.max(...continuousChainages) === Math.fround(ownerEnd),
+      spatialMaskDomainAndAsymmetry: mask.center > 0.999 && mask.start === 0 && mask.end === 0 && mask.beforeStart === 0 && mask.afterEnd === 0
+        && mask.walkingMidSpill > 0 && mask.walkingZero === 0 && mask.plantingMidSpill > 0 && mask.plantingZero === 0
+        && mask.asymmetricWalkingAt08 > 0 && mask.asymmetricPlantingAt08 === 0
+        && mask.walkingAt055Ratio > 0.35 && mask.walkingAt055Ratio < 0.65
+        && mask.walkingAt080Ratio > 0.04 && mask.walkingAt080Ratio < 0.2,
+      orientationOrdering: upward.irradiance > down.irradiance && down.irradiance > vertical.irradiance && vertical.irradiance > 0 && unowned.irradiance === 0 && upward.irradiance <= c.maxIrradiance,
+      timeRampContract: newCabellBenchLightRamp(0, 0, -0.5) === 0 && newCabellBenchLightRamp(1, 0, 0.9) === 1
+        && newCabellBenchLightRamp(0, 0.5, -0.5) > 0 && newCabellBenchLightRamp(0, 0.5, 0.5) === 0,
+      glslTwinStructuralContract: Object.values(shaderContract).every(Boolean),
+    },
+  };
+  return result;
+}
+
 function measureCourtConstructionProof() {
   const materials = createWorldMaterials();
   const built = buildLandmarks(targetNewCabellWorld(), materials, terrain);
@@ -1121,6 +1299,7 @@ function measureCourtConstructionProof() {
   const benchCapProfileProof = measureBenchCapProfileProof(landmark);
   const benchUndersideProof = measureBenchUndersideProof(landmark);
   const benchCapJointProof = measureBenchCapJointsProof(landmark);
+  const benchConcealedLightingProof = measureBenchConcealedLightingProof(landmark);
   materials.dispose();
   const mineralFinish = (() => {
     const srgbChannels = (hex) => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255].map((value) => value / 255);
@@ -1171,6 +1350,8 @@ function measureCourtConstructionProof() {
   })();
   return {
     isolatedTriangles: geometry.isolatedTriangles,
+    vertexCount: geometry.vertexCount,
+    attributeBytes: geometry.attributeBytes,
     meshCount: geometry.meshCount,
     materialCount: geometry.materialCount,
     materialTextureCount: geometry.materialTextureCount,
@@ -1186,6 +1367,7 @@ function measureCourtConstructionProof() {
     benchCapProfileProof,
     benchUndersideProof,
     benchCapJointProof,
+    benchConcealedLightingProof,
     bluestoneModule: {
       metadataRed: CURVED_BLUESTONE_METADATA_RED,
       courseWidthMeters: CURVED_BLUESTONE_COURSE_WIDTH_METERS,
@@ -1214,6 +1396,11 @@ function measureCourtConstructionProof() {
       triangleExactCapJointContract3341: geometry.isolatedTriangles === 3341,
       triangleDeltaInsideApproved190: geometry.isolatedTriangles - 3155 <= 190,
       triangleHardCeiling3345: geometry.isolatedTriangles <= 3345,
+      exactVertexMemoryContract: geometry.vertexCount === 10023
+        && geometry.attributeBytes.position === 120276
+        && geometry.attributeBytes.normal === 120276
+        && geometry.attributeBytes.color === 120276
+        && geometry.attributeBytes.total === 360828,
       exactlyTwoMeshes: geometry.meshCount === 2,
       exactlyTwoLandmarkMaterials: geometry.materialCount === 2,
       noLandmarkMaterialTexturesAdded: geometry.materialTextureCount === 0,
@@ -1221,6 +1408,7 @@ function measureCourtConstructionProof() {
       benchCapProfile: Object.values(benchCapProfileProof.gates).every(Boolean),
       benchOpenUnderside: Object.values(benchUndersideProof.gates).every(Boolean),
       benchCapUnitJoints: Object.values(benchCapJointProof.gates).every(Boolean),
+      benchConcealedLighting: Object.values(benchConcealedLightingProof.gates).every(Boolean),
       paleCastMineralFamily: mineralFinish.paleNeutralWarmHue && mineralFinish.existingNeutralMineralResponseActive,
       exactBluestoneMetadataPresent: geometry.metadata.exactOwnerVertices >= 750 && geometry.metadata.finiteAffineCoordinates,
       noPositiveCourtFieldOrGeometricJointVertices: geometry.metadata.positiveCourtColorVertices === 0 && geometry.metadata.geometricJointColorVertices === 0,
@@ -1365,6 +1553,55 @@ const machineSupport = {
   benchProof,
 };
 
+function semanticBenchLightingSolarState(timeOfDay) {
+  const clampUnit = (value) => Math.max(0, Math.min(1, value));
+  const smoothstepUnit = (value) => {
+    const t = clampUnit(value);
+    return t * t * (3 - 2 * t);
+  };
+  const hour = semanticSolarHour(timeOfDay, "autumn");
+  const solar = solarPosition(hour, "autumn");
+  const rising = hour < 12;
+  const warm = rising ? "dawn" : "sunset";
+  const mid = rising ? "morning" : "afternoon";
+  const twilight = rising ? "dawn" : "dusk";
+  let presetA;
+  let presetB;
+  let presetT;
+  if (solar.elevationDeg >= 28) [presetA, presetB, presetT] = ["day", "day", 0];
+  else if (solar.elevationDeg >= 16) [presetA, presetB, presetT] = [mid, "day", smoothstepUnit((solar.elevationDeg - 16) / 12)];
+  else if (solar.elevationDeg >= 9) [presetA, presetB, presetT] = [warm, mid, smoothstepUnit((solar.elevationDeg - 9) / 7)];
+  else if (solar.elevationDeg >= 0) [presetA, presetB, presetT] = [warm, warm, 0];
+  else if (solar.elevationDeg >= -5) [presetA, presetB, presetT] = [twilight, warm, smoothstepUnit((solar.elevationDeg + 5) / 5)];
+  else if (solar.elevationDeg >= -11) [presetA, presetB, presetT] = ["night", twilight, smoothstepUnit((solar.elevationDeg + 11) / 6)];
+  else [presetA, presetB, presetT] = ["night", "night", 0];
+  const nightAmount = SKY_PRESETS[presetA].night + (SKY_PRESETS[presetB].night - SKY_PRESETS[presetA].night) * presetT;
+  const lowSunAmount = 1 - smoothstepUnit((solar.elevationDeg - 4) / 24);
+  const sunPresence = smoothstepUnit((solar.elevationDeg + 0.5) / 4);
+  const goldenAmount = sunPresence * lowSunAmount;
+  const warmLightAmount = Math.max(nightAmount, Math.pow(goldenAmount, 1.35) * 0.68);
+  const flatSunLength = Math.max(0.001, Math.hypot(solar.east, solar.south));
+  const sunAzimuthX = solar.east / flatSunLength;
+  return {
+    semanticTimeOfDay: timeOfDay,
+    season: "autumn",
+    hour,
+    elevationDeg: solar.elevationDeg,
+    solarEast: solar.east,
+    solarSouth: solar.south,
+    presetA,
+    presetB,
+    presetT,
+    nightAmount,
+    goldenAmount,
+    warmLightAmount,
+    sunAzimuthX,
+    benchTimeRamp: newCabellBenchLightRamp(nightAmount, warmLightAmount, sunAzimuthX),
+    morningGateInterpretation: "negative normalized solar east component is evening in the owner solar frame; positive-east morning low sun remains gated off unless nightAmount is already nonzero",
+  };
+}
+const benchLightingSolarState = semanticBenchLightingSolarState(proofTimeOfDay);
+
 const backend = inferWebGLBackend(webgl?.renderer);
 const gpuAcceptable = backend === "vulkan" && !isKnownSoftwareRenderer(webgl?.renderer ?? "");
 const quietFrameEvidence = {
@@ -1373,14 +1610,15 @@ const quietFrameEvidence = {
   perView: Object.fromEntries(results.map((result) => [result.id, { meanMs: result.frameTiming.meanMs, p95Ms: result.frameTiming.p95Ms }])),
 };
 const rendererCostComparison = (() => {
-  const baselinePath = process.env.UVA_NCCAPJOINTS_BASELINE_JSON;
-  if (!baselinePath || !existsSync(baselinePath)) return { provided: false, approvedCostGrowth: null, views: [] };
+  const baselinePath = process.env.UVA_NCBENCHLIGHT1_BASELINE_JSON;
+  if (!baselinePath || !existsSync(baselinePath)) return { provided: false, exactZeroResourceDeltas: null, frameCostWithinCeilings: null, views: [] };
   const baseline = JSON.parse(readFileSync(baselinePath, "utf8"));
-  const baselineViews = new Map((baseline.views ?? []).map((view) => [view.id, view.renderer]));
+  const baselineViews = new Map((baseline.views ?? []).map((view) => [view.id, view]));
   const rows = results.map((result) => {
-    const before = baselineViews.get(result.id);
+    const beforeView = baselineViews.get(result.id);
+    const before = beforeView?.renderer;
     const after = result.renderer;
-    if (!before || !after) return { id: result.id, missing: true, approvedCostGrowth: false };
+    if (!before || !after) return { id: result.id, missing: true, exactZeroResourceDeltas: false, frameCostWithinCeilings: false };
     const deltas = {
       calls: after.calls - before.calls,
       triangles: after.triangles - before.triangles,
@@ -1388,38 +1626,54 @@ const rendererCostComparison = (() => {
       textures: after.textures - before.textures,
       programs: after.programs - before.programs,
     };
-    // NCCAPJOINTS1 explicitly approves only the honest isolated triangle delta for
-    // the transverse cap-unit seam rhythm. Draw calls and renderer resource families must not
-    // grow; per-view triangle growth may be either zero (landmark outside the
-    // frustum) or the same bounded positive delta when the merged landmark is
-    // submitted. Lights/materials are invariant by ownership and mesh/material
-    // scans: no lighting or material-system files are touched and the landmark
-    // remains exactly the same two solid/window material meshes.
-    const nonTriangleZeroOrNegativeGrowth = deltas.calls <= 0 && deltas.geometries <= 0 && deltas.textures <= 0 && deltas.programs <= 0;
-    const triangleGrowthWithinApprovedLaneDelta = deltas.triangles >= 0 && deltas.triangles <= 190;
+    const frameDeltaMs = {
+      mean: Number((result.frameTiming.meanMs - (beforeView.frameTiming?.meanMs ?? NaN)).toFixed(4)),
+      p95: Number((result.frameTiming.p95Ms - (beforeView.frameTiming?.p95Ms ?? NaN)).toFixed(4)),
+      webglMean: Number((result.webglRenderTiming.meanMs - (beforeView.webglRenderTiming?.meanMs ?? NaN)).toFixed(4)),
+      webglP95: Number((result.webglRenderTiming.p95Ms - (beforeView.webglRenderTiming?.p95Ms ?? NaN)).toFixed(4)),
+    };
+    const exactZeroResourceDeltas = Object.values(deltas).every((value) => value === 0);
+    const isBenchView = result.id.startsWith("bench-");
+    const isControlView = result.id === "non-nc-rotunda-control";
+    // NCBENCHLIGHT1 hard contract: repeated identical frames in bench views may
+    // not regress >+0.05 ms mean or >+0.10 ms p95 in either total frame or the
+    // webgl-render phase. The non-New-Cabell control is a strict mean-only
+    // +0.05 ms ceiling. Day/sunset artifacts are evidence, but this gate is
+    // interpreted on the night proof where the effect is fully active.
+    const frameCostWithinCeilings = proofTimeOfDay !== "night"
+      ? true
+      : (!isBenchView || (frameDeltaMs.mean <= 0.05 && frameDeltaMs.p95 <= 0.1 && frameDeltaMs.webglMean <= 0.05 && frameDeltaMs.webglP95 <= 0.1))
+        && (!isControlView || (frameDeltaMs.mean <= 0.05 && frameDeltaMs.webglMean <= 0.05));
     return {
       id: result.id,
       before,
       after,
       deltas,
-      nonTriangleZeroOrNegativeGrowth,
-      triangleGrowthWithinApprovedLaneDelta,
-      approvedCostGrowth: nonTriangleZeroOrNegativeGrowth && triangleGrowthWithinApprovedLaneDelta,
+      beforeFrameTiming: beforeView.frameTiming ?? null,
+      afterFrameTiming: result.frameTiming,
+      beforeWebglRenderTiming: beforeView.webglRenderTiming ?? null,
+      afterWebglRenderTiming: result.webglRenderTiming,
+      frameDeltaMs,
+      exactZeroResourceDeltas,
+      frameCostWithinCeilings,
     };
   });
   return {
     provided: true,
     baselinePath,
-    approvedCostGrowth: rows.length > 0 && rows.every((row) => row.approvedCostGrowth),
-    nonTriangleZeroOrNegativeGrowth: rows.length > 0 && rows.every((row) => row.nonTriangleZeroOrNegativeGrowth),
-    triangleGrowthWithinApprovedLaneDelta: rows.length > 0 && rows.every((row) => row.triangleGrowthWithinApprovedLaneDelta),
+    baselineUseDisclosure: "baseline JSON must come from the preserved exact pre-edit PR96 production bundle; Node-side scans inside that baseline artifact are not base-source evidence and are used only for browser renderer/frame/visual comparison",
+    frameTimingMethodology: "production strict-port preview, real NVIDIA Vulkan, deterministic hidden avatar/NPC flags, quiet serialized run; after each teleport the first 350 ms of settle/view-first-use frames are discarded, then repeated identical frames are measured for 1500 ms; no statistical outlier trimming, hidden compile, or concurrent build is allowed",
+    exactZeroResourceDeltas: rows.length > 0 && rows.every((row) => row.exactZeroResourceDeltas),
+    frameCostWithinCeilings: rows.length > 0 && rows.every((row) => row.frameCostWithinCeilings),
     views: rows,
   };
 })();
 const summary = {
   schemaVersion: 1,
-  lane: "nccapjoints1-cap-unit-joints",
+  lane: "ncbenchlight1-concealed-bench-light",
   label,
+  proofTimeOfDay,
+  timingViewsOnly,
   generatedAt: new Date().toISOString(),
   url,
   preview: previewInfo,
@@ -1428,11 +1682,12 @@ const summary = {
   proofOnlySaveControl: "uvaProofHideLocalAvatar=1&uvaProofHideNpcs=1 query flags; v5 save pre-seeded with every landmark id solely to suppress first-discovery particles; production progression unchanged",
   proofCameraControl: "deterministic trusted drag-to-look pitch control with pointer lock suppressed only inside the proof page because headless pointer lock synthesizes unstable movement vectors; production world/render/collision state unchanged",
   webgl: { ...webgl, inferredBackend: backend, nvidiaVulkanAccepted: gpuAcceptable },
+  benchLightingSolarState,
   machineSupport,
   courtConstructionProof,
   quietFrameEvidence,
   rendererCostComparison,
-  ok: consoleErrors.length === 0 && pageErrors.length === 0 && gpuAcceptable && machineSupport.walkwaySupported && machineSupport.stairTreadsSupported && Object.values(courtConstructionProof.gates).every(Boolean) && Object.values(benchProof.gates).every(Boolean) && quietFrameEvidence.meanMs && quietFrameEvidence.p95Ms && (rendererCostComparison.approvedCostGrowth !== false) && results.every((result) => !result.collisionViolation && result.settleStable),
+  ok: consoleErrors.length === 0 && pageErrors.length === 0 && gpuAcceptable && machineSupport.walkwaySupported && machineSupport.stairTreadsSupported && Object.values(courtConstructionProof.gates).every(Boolean) && Object.values(benchProof.gates).every(Boolean) && quietFrameEvidence.meanMs && quietFrameEvidence.p95Ms && (rendererCostComparison.exactZeroResourceDeltas !== false) && (rendererCostComparison.frameCostWithinCeilings !== false) && results.every((result) => !result.collisionViolation && result.settleStable),
   totals: {
     views: results.length,
     collisionViolations: results.filter((result) => result.collisionViolation).length,

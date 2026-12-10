@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { BRICK, CENTRAL_UNIT_PAVER_MORTAR_KEY, CONCRETE, GLASS, GRASS, TRIM_WHITE, WATER } from "../materials/palette";
 import { FACADE_SHADER_OPENING_GRIDS } from "../world/architecture/profiles";
+import { newCabellCourtEdgeChainageEndpointsMeters } from "../world/new-cabell-court-edge";
 
 /** Reserved positive-color signatures for the Cobb/Shumway court mineral
  * ownership regions. They are deliberately ordinary non-negative vertex colors
@@ -50,6 +51,11 @@ function linearColorGlsl(hex: number): string {
   return `vec3(${color.r.toFixed(5)}, ${color.g.toFixed(5)}, ${color.b.toFixed(5)})`;
 }
 
+function scaledLinearColorGlsl(hex: number, scale: number): string {
+  const color = new THREE.Color(hex);
+  return `vec3(${(color.r * scale).toFixed(6)}, ${(color.g * scale).toFixed(6)}, ${(color.b * scale).toFixed(6)})`;
+}
+
 const FACADE_BRICK_ALBEDO = linearColorGlsl(BRICK);
 const FACADE_TRIM_ALBEDO = linearColorGlsl(TRIM_WHITE);
 const FACADE_STONE_ALBEDO = linearColorGlsl(CONCRETE);
@@ -75,6 +81,166 @@ export const CURVED_BLUESTONE_COURSE_WIDTH_METERS = 0.62;
 export const CURVED_BLUESTONE_UNIT_LENGTH_METERS = 1.28;
 export const CURVED_BLUESTONE_JOINT_WIDTH_METERS = 0.010;
 const CURVED_BLUESTONE_BASE_ALBEDO = linearColorGlsl(CURVED_BLUESTONE_BASE_HEX);
+
+/** Exact-owner negative-red roles for the already existing concealed-bench-
+ * light recipient triangles. Green/blue use the same curved-walkway
+ * chainage/lateral metre convention as curved bluestone. The keys are far
+ * outside facade and central-paver metadata ranges and are decoded before the
+ * central-paver range so they cannot be misclassified as paving. */
+export const NEW_CABELL_BENCH_GRAVEL_METADATA_RED = -270000;
+export const NEW_CABELL_BENCH_UNDERSIDE_METADATA_RED = -280000;
+export const NEW_CABELL_BENCH_SUPPORT_METADATA_RED = -290000;
+
+/** Exact daytime albedo inputs owned by the recipient triangles before their
+ * vertex colors became metadata carriers. The shader reconstructs these same
+ * base-color × tint products rather than approximating a warm static recolor. */
+export const NEW_CABELL_BENCH_RECESSED_BASE_HEX = 0x343a3b;
+export const NEW_CABELL_BENCH_SUPPORT_BASE_HEX = 0xc9c1ae;
+export const NEW_CABELL_BENCH_GRAVEL_ALBEDO_TINT = 0.78;
+export const NEW_CABELL_BENCH_UNDERSIDE_ALBEDO_TINT = 0.92;
+export const NEW_CABELL_BENCH_SUPPORT_ALBEDO_TINT = 0.92;
+
+/** Concealed linear bench-lighting calibration. The chain endpoints are
+ * programmatically derived at module initialization from
+ * the owner's bench-domain start/end fractions and the measured curved-
+ * walkway profile owned by new-cabell-court-edge.ts; they update automatically
+ * with owner geometry. Lateral response, endpoint fade, warm-white color, and
+ * normalized irradiance are restrained design inference `[I]` from continuous
+ * concealed night wash evidence, not measured photometrics. */
+const [
+  newCabellBenchLightChainageStartMeters,
+  newCabellBenchLightChainageEndMeters,
+] = newCabellCourtEdgeChainageEndpointsMeters();
+
+export const NEW_CABELL_BENCH_LIGHTING = {
+  chainageStartMeters: newCabellBenchLightChainageStartMeters,
+  chainageEndMeters: newCabellBenchLightChainageEndMeters,
+  endpointFadeMeters: 0.48,
+  lateralCenterMeters: 1.75,
+  brightCoreHalfWidthMeters: 0.21,
+  walkingZeroOffsetMeters: 1.25,
+  plantingZeroOffsetMeters: 0.62,
+  walkingSpillStrength: 0.65,
+  peakIrradiance: 0.22,
+  maxIrradiance: 0.28,
+  undersideStrength: 0.62,
+  supportStrength: 0.38,
+  eveningAzimuthGateStart: 0.02,
+  eveningAzimuthGateEnd: 0.2,
+  warmWhiteHex: 0xffe0b0,
+} as const;
+
+export const NEW_CABELL_BENCH_LIGHT_ROLES = {
+  curvedBluestone: 1,
+  gravel: 2,
+  underside: 3,
+  support: 4,
+} as const;
+
+export type NewCabellBenchLightRole = typeof NEW_CABELL_BENCH_LIGHT_ROLES[keyof typeof NEW_CABELL_BENCH_LIGHT_ROLES] | 0;
+
+/** Continuous spatial mask mirrored by GLSL. A plateau covers the gravel core;
+ * the walking side falls smoothly to exactly zero 1.25 m below bench center,
+ * while the planting side uses a shorter 0.62 m falloff. Chainage is never
+ * modulated by support posts or cap joints. */
+export function newCabellBenchLightSpatialMask(chainageMeters: number, lateralMeters: number): number {
+  const c = NEW_CABELL_BENCH_LIGHTING;
+  const chainage = smoothstep01(c.chainageStartMeters, c.chainageStartMeters + c.endpointFadeMeters, chainageMeters)
+    * (1 - smoothstep01(c.chainageEndMeters - c.endpointFadeMeters, c.chainageEndMeters, chainageMeters));
+  const offset = lateralMeters - c.lateralCenterMeters;
+  const zeroOffset = offset < 0 ? c.walkingZeroOffsetMeters : c.plantingZeroOffsetMeters;
+  const lateralLinear = 1 - smoothstep01(c.brightCoreHalfWidthMeters, zeroOffset, Math.abs(offset));
+  // Nonlinear inference [I]: the exact quadratic is mirrored cheaply in GLSL;
+  // it keeps the exact zero reach while making the narrow gravel/under-bench
+  // core dominate instead of reading as a uniform pale carpet.
+  const lateral = lateralLinear * lateralLinear;
+  return chainage * lateral;
+}
+
+/** Continuous time-of-day ramp mirrored by GLSL: full response from night,
+ * plus evening-only low-sun response. The negative solar east component is
+ * evening in the owner solar frame, so positive-east morning low sun remains
+ * unlit; once nightAmount is full the ramp is full independent of azimuth. */
+export function newCabellBenchLightRamp(nightAmount: number, warmLightAmount: number, sunAzimuthX: number): number {
+  const c = NEW_CABELL_BENCH_LIGHTING;
+  const eveningGate = smoothstep01(c.eveningAzimuthGateStart, c.eveningAzimuthGateEnd, -sunAzimuthX);
+  return Math.max(clamp01(nightAmount), clamp01(warmLightAmount) * eveningGate);
+}
+
+export interface NewCabellBenchLightingInput {
+  chainageMeters: number;
+  lateralMeters: number;
+  normalY: number;
+  role: NewCabellBenchLightRole;
+  nightAmount: number;
+  warmLightAmount: number;
+  sunAzimuthX: number;
+}
+
+export interface NewCabellBenchLightingWeights {
+  spatialMask: number;
+  timeRamp: number;
+  upFacing: number;
+  downFacing: number;
+  verticalFacing: number;
+  roleStrength: number;
+  orientationWeight: number;
+  irradiance: number;
+}
+
+/** TypeScript twin of the additive indirect irradiance scalar. Upward ground
+ * and gravel are strongest, the down-facing underside is moderate, and vertical
+ * support faces are weaker. The scalar is normalized irradiance-equivalent
+ * before multiplication by the warm color and exact surface albedo. */
+export function newCabellBenchLightingWeights(input: NewCabellBenchLightingInput): NewCabellBenchLightingWeights {
+  const c = NEW_CABELL_BENCH_LIGHTING;
+  const spatialMask = newCabellBenchLightSpatialMask(input.chainageMeters, input.lateralMeters);
+  const timeRamp = newCabellBenchLightRamp(input.nightAmount, input.warmLightAmount, input.sunAzimuthX);
+  // Evaluate only the orientation term selected by the exact role. Recipient
+  // ownership is per-triangle, so the unselected weights never affect output
+  // and calculating all three would be avoidable shader cost.
+  let upFacing = 0;
+  let downFacing = 0;
+  let verticalFacing = 0;
+  let roleStrength = 0;
+  let orientationWeight = 0;
+  if (input.role === NEW_CABELL_BENCH_LIGHT_ROLES.curvedBluestone) {
+    upFacing = smoothstep01(0.55, 0.86, input.normalY);
+    roleStrength = c.walkingSpillStrength;
+    orientationWeight = upFacing;
+  } else if (input.role === NEW_CABELL_BENCH_LIGHT_ROLES.gravel) {
+    upFacing = smoothstep01(0.55, 0.86, input.normalY);
+    roleStrength = 1;
+    orientationWeight = upFacing;
+  } else if (input.role === NEW_CABELL_BENCH_LIGHT_ROLES.underside) {
+    downFacing = smoothstep01(0.18, 0.72, -input.normalY);
+    roleStrength = c.undersideStrength;
+    orientationWeight = downFacing;
+  } else if (input.role === NEW_CABELL_BENCH_LIGHT_ROLES.support) {
+    verticalFacing = 1 - smoothstep01(0.34, 0.78, Math.abs(input.normalY));
+    roleStrength = c.supportStrength;
+    orientationWeight = verticalFacing;
+  }
+  const irradiance = Math.min(
+    c.maxIrradiance,
+    spatialMask * timeRamp * orientationWeight * roleStrength * c.peakIrradiance,
+  );
+  return {
+    spatialMask,
+    timeRamp,
+    upFacing,
+    downFacing,
+    verticalFacing,
+    roleStrength,
+    orientationWeight,
+    irradiance,
+  };
+}
+
+const NEW_CABELL_BENCH_WARM_WHITE = linearColorGlsl(NEW_CABELL_BENCH_LIGHTING.warmWhiteHex);
+const NEW_CABELL_BENCH_GRAVEL_RECONSTRUCTED_ALBEDO = scaledLinearColorGlsl(NEW_CABELL_BENCH_RECESSED_BASE_HEX, NEW_CABELL_BENCH_GRAVEL_ALBEDO_TINT);
+const NEW_CABELL_BENCH_UNDERSIDE_RECONSTRUCTED_ALBEDO = scaledLinearColorGlsl(NEW_CABELL_BENCH_RECESSED_BASE_HEX, NEW_CABELL_BENCH_UNDERSIDE_ALBEDO_TINT);
+const NEW_CABELL_BENCH_SUPPORT_RECONSTRUCTED_ALBEDO = scaledLinearColorGlsl(NEW_CABELL_BENCH_SUPPORT_BASE_HEX, NEW_CABELL_BENCH_SUPPORT_ALBEDO_TINT);
 
 /**
  * Calibration constants for the shared two-tone material response. The split is
@@ -674,6 +840,48 @@ float uvaCoveredWalkStripMask = uvaCoveredWalkLongitudinal
 float uvaCoveredWalkDepth = clamp(uvaCoveredWalkAbsL - ${glslFloat(LAWN_COVERED_WALK_LIGHTING.depthOpenEdgeAbsL)}, 0.0, ${glslFloat(LAWN_COVERED_WALK_LIGHTING.depthMax)});
 float uvaCoveredWalkOpenEdge = 1.0 - smoothstep(${glslFloat(LAWN_COVERED_WALK_LIGHTING.edgeFadeStart)}, ${glslFloat(LAWN_COVERED_WALK_LIGHTING.edgeFadeEnd)}, uvaCoveredWalkDepth);
 float uvaCoveredWalkDistanceFade = 1.0 - smoothstep(${glslFloat(LAWN_COVERED_WALK_LIGHTING.cameraFadeStart)}, ${glslFloat(LAWN_COVERED_WALK_LIGHTING.cameraFadeEnd)}, uvaCoveredWalkCameraDistance);
+// Concealed New Cabell bench-light inputs are compile-safe in every surface
+// mode. This is a lighting-transport ownership decode, not procedural surface
+// detail, so full/simple/none all decode the same exact negative-red roles and
+// reconstruct the same daytime albedos. Unrelated vertices keep role zero and
+// skip every bench mask/orientation calculation in the outgoing-light branch.
+float uvaBenchLightRole = 0.0;
+vec2 uvaBenchLightPath = vec2(0.0);
+#if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )
+vec3 uvaInputColor = vColor.rgb;
+#else
+vec3 uvaInputColor = vec3(1.0);
+#endif
+float uvaCurvedBluestoneLane = 0.0;
+vec2 uvaCurvedBluestoneMetadataPath = vec2(0.0);
+// One high-magnitude negative-red range gate is only an exact-owner early-out,
+// never an ownership classification: positive ordinary albedos, facade metadata
+// below 8192, and central-paver metadata far below 200000 skip every curved/bench
+// comparison, while ownership inside the gate still requires the exact curved
+// or bench integer key. Inside exact-owner recipient triangles the red key is
+// uniform across all three vertices, so equality is exact and rasterization
+// cannot blend two different role keys within a triangle.
+if (uvaInputColor.r < -200000.0) {
+  uvaCurvedBluestoneLane = 1.0 - step(0.5, abs(uvaInputColor.r + 262144.0));
+  if (uvaCurvedBluestoneLane > 0.5) {
+    uvaCurvedBluestoneMetadataPath = uvaInputColor.gb;
+    uvaBenchLightRole = ${glslFloat(NEW_CABELL_BENCH_LIGHT_ROLES.curvedBluestone)};
+    uvaBenchLightPath = uvaInputColor.gb;
+    diffuseColor.rgb = ${CURVED_BLUESTONE_BASE_ALBEDO};
+  } else if (uvaInputColor.r == ${glslFloat(NEW_CABELL_BENCH_GRAVEL_METADATA_RED)}) {
+    uvaBenchLightRole = ${glslFloat(NEW_CABELL_BENCH_LIGHT_ROLES.gravel)};
+    uvaBenchLightPath = uvaInputColor.gb;
+    diffuseColor.rgb = ${NEW_CABELL_BENCH_GRAVEL_RECONSTRUCTED_ALBEDO};
+  } else if (uvaInputColor.r == ${glslFloat(NEW_CABELL_BENCH_UNDERSIDE_METADATA_RED)}) {
+    uvaBenchLightRole = ${glslFloat(NEW_CABELL_BENCH_LIGHT_ROLES.underside)};
+    uvaBenchLightPath = uvaInputColor.gb;
+    diffuseColor.rgb = ${NEW_CABELL_BENCH_UNDERSIDE_RECONSTRUCTED_ALBEDO};
+  } else if (uvaInputColor.r == ${glslFloat(NEW_CABELL_BENCH_SUPPORT_METADATA_RED)}) {
+    uvaBenchLightRole = ${glslFloat(NEW_CABELL_BENCH_LIGHT_ROLES.support)};
+    uvaBenchLightPath = uvaInputColor.gb;
+    diffuseColor.rgb = ${NEW_CABELL_BENCH_SUPPORT_RECONSTRUCTED_ALBEDO};
+  }
+}
 `;
 
 const STYLIZED_OUTGOING = /* glsl */ `
@@ -759,6 +967,52 @@ if (uvaCoveredWalkStripMask > 0.0001 && uvaCoveredWalkShade > 0.0001 && uvaCover
   uvaIndirect += uvaAlbedo * uvaCoveredWalkIrradiance * uvaCoveredWalkStrengthScale * uvaCoveredWalkStripMask * uvaCoveredWalkShade * uvaCoveredWalkDistanceFade * uvaCoveredWalkDaylight;
 }
 
+// Concealed New Cabell bench lighting [I]: not a luminaire or emissive strip,
+// but a continuous local indirect irradiance term on exact-owner recipient
+// metadata. Chainage is continuous through support posts and cap joints; the
+// asymmetric lateral core/spill uses the curved-walkway chain/lateral convention.
+if (uvaBenchLightRole > 0.5) {
+  float uvaBenchLateralOffset = uvaBenchLightPath.y - ${glslFloat(NEW_CABELL_BENCH_LIGHTING.lateralCenterMeters)};
+  float uvaBenchLateralZero = uvaBenchLateralOffset < 0.0 ? ${glslFloat(NEW_CABELL_BENCH_LIGHTING.walkingZeroOffsetMeters)} : ${glslFloat(NEW_CABELL_BENCH_LIGHTING.plantingZeroOffsetMeters)};
+  // Cheap exact-domain early-out: outside the open chain interval or beyond
+  // the asymmetric zero offsets the smoothed mask is mathematically zero, so
+  // broad curved-walkway recipients do not pay the smoothstep/orientation cost.
+  if (uvaBenchLightPath.x > ${glslFloat(NEW_CABELL_BENCH_LIGHTING.chainageStartMeters)}
+    && uvaBenchLightPath.x < ${glslFloat(NEW_CABELL_BENCH_LIGHTING.chainageEndMeters)}
+    && abs(uvaBenchLateralOffset) < uvaBenchLateralZero) {
+    float uvaBenchChainageMask = smoothstep(${glslFloat(NEW_CABELL_BENCH_LIGHTING.chainageStartMeters)}, ${glslFloat(NEW_CABELL_BENCH_LIGHTING.chainageStartMeters + NEW_CABELL_BENCH_LIGHTING.endpointFadeMeters)}, uvaBenchLightPath.x)
+      * (1.0 - smoothstep(${glslFloat(NEW_CABELL_BENCH_LIGHTING.chainageEndMeters - NEW_CABELL_BENCH_LIGHTING.endpointFadeMeters)}, ${glslFloat(NEW_CABELL_BENCH_LIGHTING.chainageEndMeters)}, uvaBenchLightPath.x));
+    float uvaBenchLateralMask = 1.0 - smoothstep(${glslFloat(NEW_CABELL_BENCH_LIGHTING.brightCoreHalfWidthMeters)}, uvaBenchLateralZero, abs(uvaBenchLateralOffset));
+    float uvaBenchSpatialMask = uvaBenchChainageMask * uvaBenchLateralMask * uvaBenchLateralMask;
+    float uvaBenchEveningGate = smoothstep(${glslFloat(NEW_CABELL_BENCH_LIGHTING.eveningAzimuthGateStart)}, ${glslFloat(NEW_CABELL_BENCH_LIGHTING.eveningAzimuthGateEnd)}, -uvaSunAzimuth.x);
+    float uvaBenchTimeRamp = max(clamp(uvaNightAmount, 0.0, 1.0), clamp(uvaWarmLightAmount, 0.0, 1.0) * uvaBenchEveningGate);
+    float uvaBenchRoleStrength = 0.0;
+    float uvaBenchOrientationWeight = 0.0;
+    if (uvaBenchLightRole < 1.5) {
+      float uvaBenchUpFacing = smoothstep(0.55, 0.86, uvaWorldNormal.y);
+      uvaBenchRoleStrength = ${glslFloat(NEW_CABELL_BENCH_LIGHTING.walkingSpillStrength)};
+      uvaBenchOrientationWeight = uvaBenchUpFacing;
+    } else if (uvaBenchLightRole < 2.5) {
+      float uvaBenchUpFacing = smoothstep(0.55, 0.86, uvaWorldNormal.y);
+      uvaBenchRoleStrength = 1.0;
+      uvaBenchOrientationWeight = uvaBenchUpFacing;
+    } else if (uvaBenchLightRole < 3.5) {
+      float uvaBenchDownFacing = smoothstep(0.18, 0.72, -uvaWorldNormal.y);
+      uvaBenchRoleStrength = ${glslFloat(NEW_CABELL_BENCH_LIGHTING.undersideStrength)};
+      uvaBenchOrientationWeight = uvaBenchDownFacing;
+    } else {
+      float uvaBenchVerticalFacing = 1.0 - smoothstep(0.34, 0.78, abs(uvaWorldNormal.y));
+      uvaBenchRoleStrength = ${glslFloat(NEW_CABELL_BENCH_LIGHTING.supportStrength)};
+      uvaBenchOrientationWeight = uvaBenchVerticalFacing;
+    }
+    float uvaBenchIrradiance = min(
+      ${glslFloat(NEW_CABELL_BENCH_LIGHTING.maxIrradiance)},
+      uvaBenchSpatialMask * uvaBenchTimeRamp * uvaBenchOrientationWeight * uvaBenchRoleStrength * ${glslFloat(NEW_CABELL_BENCH_LIGHTING.peakIrradiance)}
+    );
+    uvaIndirect += uvaAlbedo * ${NEW_CABELL_BENCH_WARM_WHITE} * uvaBenchIrradiance;
+  }
+}
+
 float uvaIndirectLum = dot(uvaIndirect, vec3(0.2126, 0.7152, 0.0722));
 float uvaBounceMask = pow(clamp(1.0 - abs(uvaWorldNormal.y), 0.0, 1.0), 1.6);
 uvaIndirect += uvaAlbedo * uvaBounceTint * uvaIndirectLum * uvaBounceMask * (0.2 + uvaGoldenAmount * 0.22);
@@ -799,11 +1053,6 @@ vec3 outgoingLight = uvaStylized + totalEmissiveRadiance;
 const SURFACE_DETAIL_COLOR = /* glsl */ `
 #include <color_fragment>
 ${COVERED_WALK_LIGHTING_INPUTS}
-#if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )
-vec3 uvaInputColor = vColor.rgb;
-#else
-vec3 uvaInputColor = vec3(1.0);
-#endif
 float uvaFacadeLane = 0.0;
 vec2 uvaFacadeUv = vec2(0.0);
 float uvaGeometricOpeningOwner = 0.0;
@@ -826,23 +1075,16 @@ float uvaCentralPaverRowCount = 0.0;
 float uvaCentralPaverRowWidth = 0.0;
 float uvaCentralPaverBrickLength = 0.0;
 float uvaCentralPaverFieldHalf = 0.0;
-float uvaCurvedBluestoneLane = 0.0;
-vec2 uvaCurvedBluestoneMetadataPath = vec2(0.0);
-// Curved-course bluestone ownership uses one exact negative-red key. Its
-// green/blue channels are deterministic terrace chainage/lateral metres. The
-// shader decodes those interpolated physical coordinates directly, preserving
-// the continuous exact-owner coordinate convention through terrain-conformance
-// subdivision without a per-fragment closest-point search.
-uvaCurvedBluestoneLane = 1.0 - step(0.5, abs(uvaInputColor.r + 262144.0));
-if (uvaCurvedBluestoneLane > 0.5) {
-  uvaCurvedBluestoneMetadataPath = uvaInputColor.gb;
-  diffuseColor.rgb = ${CURVED_BLUESTONE_BASE_ALBEDO};
-}
+// Curved-course bluestone and concealed bench-light ownership are decoded in
+// the shared mode-independent lighting input above. Full detail consumes the
+// same interpolated chainage/lateral coordinates for procedural mineral joints;
+// simple/none receive the lighting/albedo transport without receiving that
+// procedural detail.
 // Central paver metadata lives in a negative-red integer range far above the
 // facade range (facade magnitude <8192; paver magnitude >12288 plus row data).
 // Green/blue remain small affine physical coordinates, so ordinary vertex-color
 // interpolation preserves chainage/lateral through terrain-conformance splits.
-if (uvaInputColor.r < -10000.0 && uvaCurvedBluestoneLane < 0.5) {
+if (uvaInputColor.r < -10000.0 && uvaCurvedBluestoneLane < 0.5 && uvaBenchLightRole < 0.5) {
   float uvaCentralPaverPacked = floor(-uvaInputColor.r + 0.5) - 12288.0;
   uvaCentralPaverRowCount = floor(uvaCentralPaverPacked / 16384.0);
   float uvaCentralPaverBrickUnits = uvaCentralPaverPacked - uvaCentralPaverRowCount * 16384.0;
@@ -855,7 +1097,7 @@ if (uvaInputColor.r < -10000.0 && uvaCurvedBluestoneLane < 0.5) {
     diffuseColor.rgb = ${CENTRAL_UNIT_PAVER_BASE_ALBEDO};
   }
 }
-if (uvaInputColor.r < -0.5 && uvaCentralPaverLane < 0.5 && uvaCurvedBluestoneLane < 0.5) {
+if (uvaInputColor.r < -0.5 && uvaCentralPaverLane < 0.5 && uvaCurvedBluestoneLane < 0.5 && uvaBenchLightRole < 0.5) {
   uvaFacadeLane = 1.0;
   uvaFacadeUv = uvaInputColor.gb;
   // Facade metadata is split by numerical scale. The red channel carries only
@@ -1957,14 +2199,14 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
       .replace(FOG_INCLUDE, ATMOSPHERIC_FOG);
   };
   // Keep the established v15 material-response cache lineage explicit while
-  // adding the v16 covered-walk-fill shader revision; the composed key remains
-  // unique per shader generation and surface-detail mode.
-  material.customProgramCacheKey = () => `uva-stylized-lambert-v15-material-response-v16-covered-walk-fill-${surfaceDetailMode}`;
-  material.userData.uvaStylizedLightingVersion = 16;
+  // adding the v17 concealed-New-Cabell-bench-light revision; the composed key
+  // remains unique per shader generation and surface-detail mode.
+  material.customProgramCacheKey = () => `uva-stylized-lambert-v15-material-response-v17-ncbench-concealed-light-${surfaceDetailMode}`;
+  material.userData.uvaStylizedLightingVersion = 17;
 }
 
 export function hasStylizedLighting(material: THREE.MeshLambertMaterial): boolean {
-  return material.userData.uvaStylizedLightingVersion === 16 && Object.prototype.hasOwnProperty.call(material, "onBeforeCompile");
+  return material.userData.uvaStylizedLightingVersion === 17 && Object.prototype.hasOwnProperty.call(material, "onBeforeCompile");
 }
 
 export function applyStylizedLightingToObject(root: THREE.Object3D): void {

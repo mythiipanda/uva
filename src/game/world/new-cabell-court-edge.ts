@@ -68,6 +68,32 @@ function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
 }
 
+/** Exact measured curved-walkway centerline length in metres. This is the
+ * chainage convention already carried by curved-bluestone metadata; it is
+ * distinct from the slightly shorter piecewise-linear offset bench chord used
+ * for support spacing. */
+export function newCabellCurvedWalkwayTotalLengthMeters(): number {
+  let total = 0;
+  for (let index = 0; index < NEW_CABELL_CURVED_WALKWAY_PROFILE.length - 1; index += 1) {
+    const a = NEW_CABELL_CURVED_WALKWAY_PROFILE[index]!;
+    const b = NEW_CABELL_CURVED_WALKWAY_PROFILE[index + 1]!;
+    total += Math.hypot(b.x - a.x, b.z - a.z);
+  }
+  return total;
+}
+
+/** Programmatic owner derivation of the bench domain endpoints in curved-
+ * walkway chainage metres. Shader constants are allowed to compile these exact
+ * numeric values only because tests/proof compare them back to this owner
+ * derivation; they are not independent tuned constants. */
+export function newCabellCourtEdgeChainageEndpointsMeters(): readonly [number, number] {
+  const total = newCabellCurvedWalkwayTotalLengthMeters();
+  return [
+    NEW_CABELL_COURT_EDGE_START_FRACTION * total,
+    NEW_CABELL_COURT_EDGE_END_FRACTION * total,
+  ];
+}
+
 /** Sample the measured curved walkway chain at a chainage fraction. This is
  * the same deterministic piecewise-linear sampler the landmark has always
  * used; it is hoisted here so collision consumes identical frames. */

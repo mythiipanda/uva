@@ -141,7 +141,12 @@ describe("New Cabell curved bluestone unit ownership", () => {
 
   it("decodes only the exact negative-red owner and staggered interrupted transverse joints in the shader", () => {
     expect(materialsSource).toContain("abs(uvaInputColor.r + 262144.0)");
-    expect(materialsSource).not.toContain("uvaInputColor.r < -200000.0");
+    // The high-magnitude gate is a whole-scene early-out only; it cannot
+    // classify ownership by itself. Ownership still requires the exact curved
+    // integer key and assignment inside the gated exact-owner branch.
+    expect(materialsSource).toContain("if (uvaInputColor.r < -200000.0) {");
+    expect(materialsSource).toContain("uvaCurvedBluestoneLane = 1.0 - step(0.5, abs(uvaInputColor.r + 262144.0));");
+    expect(materialsSource).toContain("uvaCurvedBluestoneMetadataPath = uvaInputColor.gb;");
     expect(materialsSource).toContain("vec2 uvaCurvedPath = uvaCurvedBluestoneMetadataPath");
     expect(materialsSource).not.toContain("uvaNewCabellTerracePathCoordinate");
     expect(materialsSource).toContain("uvaCurvedStagger = mod(uvaCurvedCourseIndex + 1000.0, 2.0)");

@@ -53,7 +53,18 @@ describe("warm cast-concrete pavement material response", () => {
     expect(materialsSource).toContain("(1.0 - uvaAsphaltMask) * (1.0 - uvaSoilMask)");
     expect(materialsSource).not.toContain("-136.1");
     expect(materialsSource).not.toContain("333.1");
-    expect(materialsSource).not.toContain("NEW_CABELL");
+    // The anti-hack boundary belongs to the warm-cast mask computation itself:
+    // exact-owner concealed bench lighting elsewhere in the shared shader is
+    // intentional NCBENCHLIGHT1 scope, while this generalized pavement response
+    // must remain coordinate/ownership agnostic.
+    const warmCastMaskRegion = materialsSource.slice(
+      materialsSource.indexOf("float uvaWarmCastConcreteRedEdge"),
+      materialsSource.indexOf("float uvaEncodedPaintedTrimMask"),
+    );
+    expect(warmCastMaskRegion).toContain("float uvaWarmCastConcreteMask");
+    expect(warmCastMaskRegion).not.toContain("-136.1");
+    expect(warmCastMaskRegion).not.toContain("333.1");
+    expect(warmCastMaskRegion).not.toContain("NEW_CABELL");
   });
 
   it("keeps aggregate, sparse pores, binder tonal response, microrelief, and grazing restrained and faded", () => {
