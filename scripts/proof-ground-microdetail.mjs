@@ -75,6 +75,17 @@ function viewDefinition(id, note, playerT, playerL, targetT, targetL, pitch, sta
 }
 
 const views = [
+  {
+    id: "rectangular-turf-canonical",
+    note: "canonical rectangular-turf ownership view matching TURFPROBE1: lower near-carrier crop diagnostics plus upper heightfield control band",
+    axis: null,
+    x: -96,
+    z: 28,
+    targetX: -85,
+    targetZ: 15,
+    pitch: 0,
+    stabilityPair: true,
+  },
   viewDefinition(
     "lawn-close-grass",
     "walking-scale close Lawn grass: foreground should read as continuous mown turf with fine measured-scale tonal grain rather than flat plastic",
@@ -323,6 +334,20 @@ async function analyzeScreenshotPixels(analysisPage, screenshot) {
   }, base64);
 }
 
+function frameCostSummary(samples) {
+  const durations = samples.map((sample) => sample.durationMs).sort((a, b) => a - b);
+  const webgl = samples.map((sample) => sample.phases?.["webgl-render"] ?? 0).sort((a, b) => a - b);
+  const pick = (values, fraction) => values.length === 0 ? null : values[Math.min(values.length - 1, Math.floor((values.length - 1) * fraction))];
+  const sum = (values) => values.reduce((total, value) => total + value, 0);
+  return {
+    sampleCount: samples.length,
+    meanFrameMs: durations.length ? Number((sum(durations) / durations.length).toFixed(3)) : null,
+    p95FrameMs: pick(durations, 0.95),
+    meanWebglRenderMs: webgl.length ? Number((sum(webgl) / webgl.length).toFixed(3)) : null,
+    p95WebglRenderMs: pick(webgl, 0.95),
+  };
+}
+
 async function compareScreenshots(page, before, after) {
   return page.evaluate(async ([a64, b64]) => {
     const decode = async (pngBase64) => {
@@ -381,7 +406,8 @@ page.on("console", (msg) => {
 });
 page.on("pageerror", (error) => pageErrors.push(error.message));
 
-await page.addInitScript(() => {
+const proofDiscoveredLandmarkIds = (world.landmarks ?? []).map((landmark) => landmark.id);
+await page.addInitScript((landmarkIds) => {
   window.localStorage.setItem("uva-simulator:interface", JSON.stringify({
     version: 2,
     state: {
@@ -400,11 +426,20 @@ await page.addInitScript(() => {
         pantsColor: "#232D4B",
         hat: "cap",
       },
-      discoveredLandmarks: [],
+      discoveredLandmarks: landmarkIds,
       foundMarks: [],
     },
   }));
-});
+  // Surface proof captures are not first-discovery progression evidence. Seed
+  // the legitimate save shape so landmark-arrival toasts cannot contaminate
+  // fixed before/after pixels or temporal stability pairs.
+  window.localStorage.setItem("uva-simulator:save", JSON.stringify({
+    version: 5,
+    savedAt: "2026-01-01T00:00:00.000Z",
+    progress: { discoveredLandmarks: landmarkIds, betaBridgePaintIndex: 0 },
+    gameplay: { bucketCompleted: [], paintsApplied: 0, emotesUsed: [], eventsAttended: [], traditionsHonored: [] },
+  }));
+}, proofDiscoveredLandmarkIds);
 
 const webglBackend = await page.evaluate(() => {
   const canvas = globalThis.document.createElement("canvas");
@@ -431,7 +466,26 @@ await page.evaluate(() => {
   button.click();
 });
 await page.waitForFunction(() => Boolean(window.__UVA_PERF__?.getPlayer?.()), null, { timeout: 90000 });
+// World mounting intentionally re-teleports the controller to the initial spawn
+// when asset construction finishes. Waiting only for a pre-world controller can
+// therefore silently overwrite the first proof teleport; require mounted world
+// systems before any fixed-position capture begins.
+await page.waitForFunction(() => window.__UVA_PERF__?.getNavigationStatus?.().ready === true, null, { timeout: 90000 });
 await page.waitForTimeout(1800);
+await page.evaluate(() => {
+  // Browser-proof-only contamination control: preserve the WebGL canvas and
+  // its required ancestors while hiding transient controls/HUD chrome. This is
+  // capture hygiene only; production query flags above still govern avatar/NPC
+  // visibility and are asserted in every result.
+  const canvas = [...globalThis.document.querySelectorAll("canvas")]
+    .sort((a, b) => b.width * b.height - a.width * a.height)[0];
+  if (!canvas) throw new Error("primary WebGL canvas unavailable");
+  for (const element of globalThis.document.body.querySelectorAll("*")) {
+    if (element !== canvas && !element.contains(canvas) && !canvas.contains(element)) element.style.visibility = "hidden";
+  }
+  window.__UVA_PERF__?.configurePerfAttribution?.({ enabled: true, capacity: 240, userTiming: false });
+  window.__UVA_PERF__?.resetPerfAttribution?.();
+});
 
 let currentPitch = 0;
 async function setPitch(targetPitch) {
@@ -480,6 +534,7 @@ for (const [index, view] of views.entries()) {
   const yaw = yawToward(view.x, view.z, view.targetX, view.targetZ);
   await page.evaluate(({ x, z, yaw: nextYaw, groundY: nextGroundY }) => {
     window.__UVA_PERF__?.teleport(x, z, nextYaw, nextGroundY);
+    window.__UVA_PERF__?.resetPerfAttribution?.();
   }, { x: view.x, z: view.z, yaw, groundY });
   await setPitch(view.pitch);
   await page.waitForTimeout(900);
@@ -503,10 +558,20 @@ for (const [index, view] of views.entries()) {
     player: window.__UVA_PERF__?.getPlayer() ?? null,
     renderer: window.__UVA_PERF__?.getRendererInfo() ?? null,
     quality: window.__UVA_PERF__?.getQualityStatus?.() ?? null,
+    capture: window.__UVA_PERF__?.getProofCaptureState?.() ?? null,
+    frameSamples: window.__UVA_PERF__?.drainPerfAttributionSamples?.() ?? [],
   }));
   const placement = detail.samplePlacement(view.x, view.z);
   const circleHits = collision.resolveCircle(view.x, view.z, 0.62, groundY).map((hit) => hit.id);
   const capsuleHits = collision.resolveCapsule(view.x, view.z, 0.62, groundY + 0.03, groundY + 1.95).map((hit) => hit.id);
+  const fixedPositionViolation = !state.player
+    || Math.abs(state.player.x - view.x) > 0.01
+    || Math.abs(state.player.z - view.z) > 0.01
+    || Math.abs(state.player.yaw - yaw) > 0.0001;
+  const proofCaptureViolation = state.capture?.proofHideLocalAvatar !== true
+    || state.capture?.localAvatarGroupVisible !== false
+    || state.capture?.proofHideNpcs !== true
+    || state.capture?.npcGroupVisible !== false;
   results.push({
     id: view.id,
     note: view.note,
@@ -524,8 +589,12 @@ for (const [index, view] of views.entries()) {
     collisionCircleHits: circleHits,
     collisionCapsuleHits: capsuleHits,
     collisionViolation: circleHits.length > 0 || capsuleHits.length > 0,
+    fixedPositionViolation,
+    proofCaptureViolation,
+    proofCapture: state.capture,
     player: state.player,
     renderer: state.renderer,
+    frameCost: frameCostSummary(state.frameSamples ?? []),
     quality: state.quality,
     pixels,
     stability,
@@ -538,10 +607,12 @@ const summary = {
   label,
   generatedAt: new Date().toISOString(),
   url,
-  ok: consoleErrors.length === 0 && pageErrors.length === 0 && results.every((result) => !result.collisionViolation && result.visualFailures.length === 0),
+  ok: consoleErrors.length === 0 && pageErrors.length === 0 && results.every((result) => !result.collisionViolation && !result.fixedPositionViolation && !result.proofCaptureViolation && result.visualFailures.length === 0),
   totals: {
     views: results.length,
     collisionViolations: results.filter((result) => result.collisionViolation).length,
+    fixedPositionViolations: results.filter((result) => result.fixedPositionViolation).length,
+    proofCaptureViolations: results.filter((result) => result.proofCaptureViolation).length,
     visualFailures: results.reduce((sum, result) => sum + result.visualFailures.length, 0),
     consoleErrors: consoleErrors.length,
     pageErrors: pageErrors.length,

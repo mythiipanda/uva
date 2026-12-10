@@ -11,6 +11,7 @@ import {
   TURF_CLUMP_TRIANGLE_COUNT,
 } from "../src/game/world/groundCover";
 import { createGroundDetailLookup } from "../src/game/world/ground-detail";
+import { mulberry32 } from "../src/game/world/geo";
 import type { TerrainSampler } from "../src/game/world/terrain-sampler";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 import type { WorldSnapshot } from "../src/types/world";
@@ -51,6 +52,29 @@ function turfWorld(options: { path?: boolean; plaza?: boolean; sports?: boolean 
 
 function detailFor(world: WorldSnapshot) {
   return createGroundDetailLookup(world.areas, world.lines, world.points);
+}
+
+function legacyNearTurfCount(world: WorldSnapshot, centerX: number, centerZ: number): number {
+  const detail = detailFor(world);
+  const config = NEAR_TURF_QUALITY_CONFIG.high;
+  const cellX = Math.floor(centerX / NEAR_TURF_CELL_SIZE) * NEAR_TURF_CELL_SIZE + NEAR_TURF_CELL_SIZE / 2;
+  const cellZ = Math.floor(centerZ / NEAR_TURF_CELL_SIZE) * NEAR_TURF_CELL_SIZE + NEAR_TURF_CELL_SIZE / 2;
+  let count = 0;
+  for (let ix = Math.floor((cellX - config.radius) / config.spacing); ix <= Math.ceil((cellX + config.radius) / config.spacing); ix += 1) {
+    for (let iz = Math.floor((cellZ - config.radius) / config.spacing); iz <= Math.ceil((cellZ + config.radius) / config.spacing); iz += 1) {
+      const x = (ix + 0.5) * config.spacing;
+      const z = (iz + 0.5) * config.spacing;
+      if (Math.hypot(x - cellX, z - cellZ) > config.radius) continue;
+      const placement = detail.samplePlacement(x, z);
+      if (placement.regionKind === null || placement.hardscape || placement.corridor > 0) continue;
+      const gridSeed = (Math.imul(ix, 374761393) ^ Math.imul(iz, 668265263) ^ Math.imul(91, 1442695041)) >>> 0;
+      const seed = Math.floor(mulberry32(gridSeed)() * 0xffffffff) >>> 0;
+      const selectNoise = mulberry32(seed)();
+      const wearPenalty = placement.wear * 0.3;
+      if (selectNoise <= Math.max(0, Math.min(1, 1 - wearPenalty))) count += 1;
+    }
+  }
+  return count;
 }
 
 function nearEntries(world: WorldSnapshot, quality: "low" | "medium" | "high" = "high", centerX = 21, centerZ = 21) {
@@ -194,6 +218,83 @@ describe("near-field turf generation", () => {
     expect(entries.some((entry) => entry.x >= 10 && entry.x <= 24 && entry.z >= -10 && entry.z <= 10)).toBe(false);
     const nearPathEdge = entries.filter((entry) => Math.abs(entry.x) > 2.01 && Math.abs(entry.x) < 5.2);
     expect(nearPathEdge.length).toBeGreaterThan(20);
+  });
+
+  it("thins worn edge turf in spatially coherent runs instead of isolated carrier-cell dropout", () => {
+    const world = turfWorld({ path: true });
+    const detail = detailFor(world);
+    const entries = nearEntries(world, "high", 7, 21);
+    const config = NEAR_TURF_QUALITY_CONFIG.high;
+    const occupied = new Set(entries.map((entry) => `${Math.round(entry.x / config.spacing - 0.5)},${Math.round(entry.z / config.spacing - 0.5)}`));
+    const neighborOffsets = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+    let wornCells = 0;
+    let missingWornCells = 0;
+    let isolatedMissingWornCells = 0;
+    for (let ix = Math.floor((7 - config.radius) / config.spacing); ix <= Math.ceil((7 + config.radius) / config.spacing); ix += 1) {
+      for (let iz = Math.floor((21 - config.radius) / config.spacing); iz <= Math.ceil((21 + config.radius) / config.spacing); iz += 1) {
+        const x = (ix + 0.5) * config.spacing;
+        const z = (iz + 0.5) * config.spacing;
+        if (Math.hypot(x - 7, z - 21) > config.radius) continue;
+        const placement = detail.samplePlacement(x, z);
+        if (placement.regionKind === null || placement.hardscape || placement.corridor > 0 || placement.wear <= 0) continue;
+        wornCells += 1;
+        if (occupied.has(`${ix},${iz}`)) continue;
+        missingWornCells += 1;
+        const presentNeighbors = neighborOffsets
+          .filter(([dx, dz]) => occupied.has(`${ix + dx},${iz + dz}`)).length;
+        if (presentNeighbors >= 3) isolatedMissingWornCells += 1;
+      }
+    }
+    expect(wornCells).toBeGreaterThan(200);
+    expect(missingWornCells).toBeGreaterThan(0);
+    expect(isolatedMissingWornCells).toBeLessThanOrEqual(1);
+  });
+
+  it("keeps production worn-edge dropout dominated by coherent runs rather than isolated carrier cells", () => {
+    const productionWorld = JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
+    const detail = detailFor(productionWorld);
+    const entries = generateNearTurfEntries({ centerX: -96, centerZ: 28, quality: "high", detail });
+    const config = NEAR_TURF_QUALITY_CONFIG.high;
+    const key = (x: number, z: number) => `${x.toFixed(2)},${z.toFixed(2)}`;
+    const occupied = new Set(entries.map((entry) => key(entry.x, entry.z)));
+    const neighborOffsets = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+    const cellX = -95;
+    const cellZ = 29;
+    let wornCells = 0;
+    let missingWornCells = 0;
+    let isolatedMissingWornCells = 0;
+    for (let ix = Math.floor((cellX - config.radius) / config.spacing); ix <= Math.ceil((cellX + config.radius) / config.spacing); ix += 1) {
+      for (let iz = Math.floor((cellZ - config.radius) / config.spacing); iz <= Math.ceil((cellZ + config.radius) / config.spacing); iz += 1) {
+        const x = (ix + 0.5) * config.spacing;
+        const z = (iz + 0.5) * config.spacing;
+        if (Math.hypot(x - cellX, z - cellZ) > config.radius) continue;
+        const placement = detail.samplePlacement(x, z);
+        if (placement.regionKind === null || placement.hardscape || placement.corridor > 0 || placement.wear <= 0) continue;
+        wornCells += 1;
+        if (occupied.has(key(x, z))) continue;
+        missingWornCells += 1;
+        const presentNeighbors = neighborOffsets
+          .filter(([dx, dz]) => occupied.has(key(x + dx * config.spacing, z + dz * config.spacing))).length;
+        if (presentNeighbors >= 3) isolatedMissingWornCells += 1;
+      }
+    }
+    expect(wornCells).toBeGreaterThan(1000);
+    expect(missingWornCells).toBeGreaterThan(100);
+    // Independent per-cell dropout puts most missing worn-edge cells in
+    // isolated checkerboard holes (about 60% in the exact-base canonical
+    // reproduction). Coherent traffic thinning must make contiguous runs
+    // dominate instead; the threshold is deliberately far above numerical
+    // noise but far below white-dropout behavior.
+    expect(isolatedMissingWornCells / missingWornCells).toBeLessThan(0.15);
+  });
+
+  it("preserves exact legacy aggregate near-entry density at canonical, open Lawn, and ordinary grass positions", () => {
+    const productionWorld = JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
+    const detail = detailFor(productionWorld);
+    for (const [centerX, centerZ] of [[-96, 28], [-66, 150], [-78, 570]] as const) {
+      const entries = generateNearTurfEntries({ centerX, centerZ, quality: "high", detail });
+      expect(entries.length).toBe(legacyNearTurfCount(productionWorld, centerX, centerZ));
+    }
   });
 
   it("is deterministic for a quantized cell and scales radius and count by quality", () => {

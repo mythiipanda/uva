@@ -133,6 +133,31 @@ describe("walking-scale turf surface finish", () => {
     cover.dispose();
   });
 
+  it("keeps canonical near-carrier instance albedo narrow because continuous shader noise owns patch tone", () => {
+    const productionWorld = JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
+    const productionDetail = createGroundDetailLookup(productionWorld.areas, productionWorld.lines, productionWorld.points);
+    const cover = buildGroundCover(productionWorld, undefined, { groundDetail: productionDetail });
+    cover.updateView(-96, 28);
+    cover.setSeason("autumn");
+    const near = cover.group.getObjectByName("near-turf-clumps") as THREE.InstancedMesh;
+    const colors = near.instanceColor;
+    expect(colors).not.toBeNull();
+    expect(near.count).toBeGreaterThan(1000);
+    let minLuminance = Infinity;
+    let maxLuminance = 0;
+    for (let i = 0; i < near.count; i += 1) {
+      const luminance = colors!.getX(i) * 0.2126 + colors!.getY(i) * 0.7152 + colors!.getZ(i) * 0.0722;
+      minLuminance = Math.min(minLuminance, luminance);
+      maxLuminance = Math.max(maxLuminance, luminance);
+    }
+    // The remaining spread is only the wide semantic mowing-pass response.
+    // Redundant maintenance-noise, wear, and edge albedo must stay out of
+    // instance color because one constant color per axis-aligned carrier is
+    // exactly the rectangular quantization ownership proved by TURFPROBE1.
+    expect(maxLuminance - minLuminance).toBeLessThan(0.02);
+    cover.dispose();
+  });
+
   it("serializes browser proof ownership inside the proof command path", () => {
     const proof = readFileSync("scripts/proof-turf-surface.mjs", "utf8");
     expect(proof).toContain('PROOF_LOCK_OWNER = "groundcover-realism-v1"');
