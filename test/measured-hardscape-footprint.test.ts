@@ -85,6 +85,16 @@ function classifyColor(r: number, g: number, b: number, ny: number, nearGrade: b
   if (source === "terrain" && objectName.includes("heightfield")) return "terrain";
   if (!nearGrade || ny <= 0.22) return null;
   if ([0x355f32, 0x47743c, 0x587f47].some((hex) => colorClose(r, g, b, hex))) return "planting";
+  // NCPLANT1 deliberate bed ownership includes exact generated mulch plus
+  // restrained green/dormant low-planting color families. Restrict those ratio
+  // families to landmark geometry so bare terrain cannot be relabeled as a bed;
+  // unowned ground inside the court still fails the scan.
+  if (source === "landmark") {
+    const explicitMulch = ny > 0.75 && r < 0.17 && r > g * 1.35 && g > b * 1.25;
+    const mixedGreen = g > r * 1.08 && g > b * 1.35;
+    const dormantBrown = r > g * 1.08 && g > b * 1.3 && r >= 0.14;
+    if (explicitMulch || mixedGreen || dormantBrown) return "planting";
+  }
   const warmMineral = r > g * 1.04 && g > b * 1.04 && r > 0.28;
   const maximum = Math.max(r, g, b);
   const minimum = Math.min(r, g, b);
