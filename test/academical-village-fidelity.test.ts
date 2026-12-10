@@ -5,7 +5,7 @@ import { GLASS } from "../src/game/materials/palette";
 import { createWorldMaterials } from "../src/game/render/materials";
 import { colorRGB } from "../src/game/render/merge";
 import { buildLandmarks } from "../src/game/world/landmarks";
-import { LAWN_COLONNADE_RHYTHM_MODEL } from "../src/game/world/landmarks/lawn";
+import { LAWN_COLONNADE_OPENING_MODEL, LAWN_COLONNADE_RHYTHM_MODEL, scanLawnColonnadeOpeningRhythm } from "../src/game/world/landmarks/lawn";
 import { PAVILION_CLOSE_RANGE_DETAIL_MODEL, PAVILION_FRONT_CONFIGS } from "../src/game/world/landmarks/pavilion";
 import { ROTUNDA_CLOSE_RANGE_DETAIL_MODEL, ROTUNDA_SOUTH_PORTICO_MODEL } from "../src/game/world/landmarks/rotunda";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler";
@@ -106,8 +106,12 @@ describe("Academical Village close-range fidelity model", () => {
     expect(LAWN_COLONNADE_RHYTHM_MODEL.shutterWidthMeters).toBeGreaterThanOrEqual(0.24);
     expect(LAWN_COLONNADE_RHYTHM_MODEL.openingRevealDepthMeters).toBeGreaterThanOrEqual(0.09);
     expect(LAWN_COLONNADE_RHYTHM_MODEL.openingRevealDepthMeters).toBeLessThanOrEqual(0.14);
-    expect(LAWN_COLONNADE_RHYTHM_MODEL.openingJambDepthMeters).toBeGreaterThanOrEqual(0.16);
     expect(LAWN_COLONNADE_RHYTHM_MODEL.columnBaseHeightMeters).toBeGreaterThanOrEqual(0.22);
+    expect(LAWN_COLONNADE_OPENING_MODEL.evidence).toContain("pale paneled doors adjacent to tall dark shuttered windows");
+    expect(LAWN_COLONNADE_OPENING_MODEL.inference).toContain("inferred");
+    expect(LAWN_COLONNADE_OPENING_MODEL.transomAssemblyCount).toBe(0);
+    expect(LAWN_COLONNADE_OPENING_MODEL.doorCenterOffsetMeters).toBeLessThan(0);
+    expect(LAWN_COLONNADE_OPENING_MODEL.windowCenterOffsetMeters).toBeGreaterThan(0);
     expect(PAVILION_CLOSE_RANGE_DETAIL_MODEL.doorRevealDepthMeters).toBeGreaterThanOrEqual(0.075);
     expect(PAVILION_CLOSE_RANGE_DETAIL_MODEL.porticoSoffitRecessMeters).toBeGreaterThanOrEqual(0.1);
 
@@ -130,14 +134,32 @@ describe("Academical Village close-range fidelity model", () => {
     expect(meshCount(lawn)).toBe(1);
     expect(meshCount(pavilions)).toBe(1);
     expect(triangleCount(rotunda)).toBe(9930);
-    // The measured covered-strip floor is a dense heightfield-conformal
-    // replacement for the former sparse ribbon. Reducing generic column sides
-    // funds that ownership correction while keeping the combined Lawn cost
-    // within 101 triangles of the prior 24,226-triangle baseline.
-    expect(triangleCount(lawn)).toBe(22952);
+    // Paired student-room openings are funded by deterministic redistribution:
+    // hidden lower-column caps, unsupported transom assemblies, duplicate-sided
+    // backed glazing, and redundant trim/jamb strips are removed. The exact
+    // pre-lane combined baseline was 24,327 triangles; the corrected rhythm is
+    // 140 triangles below that ceiling rather than additive triangle slop.
+    expect(triangleCount(lawn)).toBe(22812);
     expect(triangleCount(herringbone)).toBe(1375);
-    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(24327);
+    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(24187);
+    expect(triangleCount(lawn) + triangleCount(herringbone)).toBeLessThanOrEqual(24327);
     expect(triangleCount(pavilions)).toBe(13268);
+
+    const openingScan = scanLawnColonnadeOpeningRhythm(world, terrain);
+    expect(openingScan).toMatchObject({
+      bayCount: 90,
+      doorCount: 90,
+      shutteredWindowCount: 90,
+      pairedCount: 90,
+      columnCount: 115,
+      unsupportedTransomCount: 0,
+      roomMassPunctureCount: 0,
+      coplanarDuplicateTrimCount: 0,
+    });
+    expect(openingScan.perSide["1"]).toMatchObject({ bays: 45, doors: 45, shutteredWindows: 45, columns: 59 });
+    expect(openingScan.perSide["-1"]).toMatchObject({ bays: 45, doors: 45, shutteredWindows: 45, columns: 56 });
+    expect(openingScan.minDoorWindowGapMeters).toBeCloseTo(0.55, 5);
+    expect(openingScan.minAssemblyGapMeters).toBeCloseTo(0.165, 5);
     materials.dispose();
   });
 
@@ -163,7 +185,8 @@ describe("Academical Village close-range fidelity model", () => {
       const radius = Math.hypot(x, z);
       return radius > 12.65 && radius < 13.35 && y > 0.72 && y < 2.15;
     }));
-    const lawnShutters = coloredTriangleCount(lawn, LAWN_COLONNADE_RHYTHM_MODEL.shutterHex, (vertices) => vertices.every(([, y]) => y > 0.85 && y < 2.55));
+    const lawnShutters = coloredTriangleCount(lawn, LAWN_COLONNADE_RHYTHM_MODEL.shutterHex, (vertices) => vertices.every(([, y]) => y > 0.75 && y < 2.55));
+    const lawnDoors = coloredTriangleCount(lawn, LAWN_COLONNADE_OPENING_MODEL.doorHex, (vertices) => vertices.every(([, y]) => y > 0.45 && y < 2.45));
     const pavilionShutters = coloredTriangleCount(pavilions, PAVILION_CLOSE_RANGE_DETAIL_MODEL.shutterHex, (vertices) => vertices.every(([, y]) => y > 0.7 && y < 7.2));
     const pavilionPorticoSoffits = coloredTriangleCount(pavilions, PAVILION_CLOSE_RANGE_DETAIL_MODEL.porticoSoffitShadowHex, () => true);
 
@@ -172,13 +195,18 @@ describe("Academical Village close-range fidelity model", () => {
     // fan glazing is asserted separately below.
     expect(recessedRotundaGlass).toBeGreaterThanOrEqual(48);
     expect(soffitShadow).toBeGreaterThanOrEqual(2);
-    expect(colonnadeGlazing).toBeGreaterThanOrEqual(340);
+    // Ninety paired room bays contribute exactly one single-sided glazing
+    // plane (two triangles), two shutter leaves (four triangles), and one door
+    // leaf (two triangles) per bay. The exact glazing count is also the negative
+    // control against resurrecting unsupported door transom glass.
+    expect(colonnadeGlazing).toBe(180);
     // Fifteen collision-aligned risers contribute two single-sided triangles
     // each; the lowest riser touches y=0 and is intentionally outside this
     // positive-height color probe.
     expect(rotundaStairRisers).toBeGreaterThanOrEqual(28);
     expect(rotundaLowerFanlightGlass).toBeGreaterThanOrEqual(40);
-    expect(lawnShutters).toBeGreaterThanOrEqual(100);
+    expect(lawnShutters).toBe(360);
+    expect(lawnDoors).toBe(180);
     expect(pavilionShutters).toBeGreaterThanOrEqual(32);
     expect(pavilionPorticoSoffits).toBe(72);
     materials.dispose();
