@@ -8,7 +8,7 @@ import process from "node:process";
 import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { createWorldMaterials } from "../src/game/render/materials.ts";
 import { buildLandmarks } from "../src/game/world/landmarks.ts";
-import { NEW_CABELL_COURT_CONCRETE, NEW_CABELL_COURT_JOINT, NEW_CABELL_COURT_JOINT_RECESS, NEW_CABELL_COURT_JOINT_U_STATIONS, NEW_CABELL_COURT_JOINT_V_STATIONS, NEW_CABELL_COURT_JOINT_WIDTH, NEW_CABELL_COURT_SURFACE_LIFT, newCabellMeasuredCourtFootprints, polygonDifferenceByVerticalDecomposition } from "../src/game/world/landmarks/new-cabell.ts";
+import { NEW_CABELL_COURT_CONCRETE, NEW_CABELL_COURT_JOINT, NEW_CABELL_COURT_JOINT_RECESS, NEW_CABELL_COURT_JOINT_U_STATIONS, NEW_CABELL_COURT_JOINT_V_STATIONS, NEW_CABELL_COURT_JOINT_WIDTH, NEW_CABELL_COURT_SURFACE_LIFT, newCabellMeasuredCourtFootprints, newCabellPlantingBedConstructions, polygonDifferenceByVerticalDecomposition } from "../src/game/world/landmarks/new-cabell.ts";
 import { NEW_CABELL_WALKWAY_CONCRETE, NEW_CABELL_WALKWAY_SURFACE_LIFT } from "../src/game/world/hardscape.ts";
 import { colorRGB } from "../src/game/render/merge.ts";
 import { emptyWorldSnapshot } from "./lib/world-schema.ts";
@@ -18,7 +18,7 @@ import { inferWebGLBackend, isKnownSoftwareRenderer, readWebGLProvenance } from 
 
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const OWNER_PATH = path.join(LOCK_DIR, "owner");
-const OWNER = `ncwalk1-hardscape`;
+const OWNER = `ncplant1-verge`;
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 
 const [outDir, label = "after", portText = "4451"] = process.argv.slice(2);
@@ -376,6 +376,80 @@ function measureCourtSeam(triangles, profile, fractions) {
   };
 }
 
+function pointInRingProof(point, ring) {
+  let inside = false;
+  for (let index = 0, before = ring.length - 1; index < ring.length; before = index, index += 1) {
+    const a = ring[index];
+    const b = ring[before];
+    if ((a[1] > point[1]) !== (b[1] > point[1]) && point[0] < (b[0] - a[0]) * (point[1] - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
+  }
+  return inside;
+}
+
+function measurePlantingBedProof(landmark) {
+  // NCPLANT1 scans generated triangles by world position, normal, and vertex
+  // color. It deliberately does not trust userData labels: dark upward brown
+  // triangles are explicit mulch/bed surface, restrained green/dormant brown
+  // triangles are type-level vegetation, and pale mineral/stone intrusions at
+  // the arris are reported separately rather than counted as planting cost.
+  const beds = newCabellPlantingBedConstructions(terrain);
+  const rows = [];
+  landmark.updateMatrixWorld(true);
+  landmark.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    const position = child.geometry.getAttribute("position");
+    const normal = child.geometry.getAttribute("normal");
+    const color = child.geometry.getAttribute("color");
+    if (!color) return;
+    for (let index = 0; index + 2 < position.count; index += 3) {
+      const points = [];
+      let r = 0, g = 0, b = 0, ny = 0;
+      for (let offset = 0; offset < 3; offset += 1) {
+        const vertexIndex = index + offset;
+        const point = new THREE.Vector3(position.getX(vertexIndex), position.getY(vertexIndex), position.getZ(vertexIndex)).applyMatrix4(child.matrixWorld);
+        points.push([point.x, point.y, point.z]);
+        r += color.getX(vertexIndex) / 3;
+        g += color.getY(vertexIndex) / 3;
+        b += color.getZ(vertexIndex) / 3;
+        ny += normal.getY(vertexIndex) / 3;
+      }
+      const cx = (points[0][0] + points[1][0] + points[2][0]) / 3;
+      const cz = (points[0][2] + points[1][2] + points[2][2]) / 3;
+      const bed = beds.find((candidate) => pointInRingProof([cx, cz], candidate.footprint));
+      if (!bed) continue;
+      let kind = "other";
+      if (ny > 0.75 && r < 0.17 && r > g * 1.35 && g > b * 1.25) kind = "mulch-bed-surface";
+      else if (g > r * 1.08 && g > b * 1.35) kind = "vegetation-green";
+      else if (r > g * 1.08 && g > b * 1.3 && r >= 0.14) kind = "vegetation-dormant";
+      rows.push({
+        bed: bed.spec.id,
+        kind,
+        colorKey: [r, g, b].map((value) => value.toFixed(3)).join(","),
+        maxHeightAboveTerrainMeters: Math.max(...points.map((point) => point[1] - terrain.sampleHeight(point[0], point[2]))),
+      });
+    }
+  });
+  const mulch = rows.filter((row) => row.kind === "mulch-bed-surface");
+  const green = rows.filter((row) => row.kind === "vegetation-green");
+  const dormant = rows.filter((row) => row.kind === "vegetation-dormant");
+  const vegetation = [...green, ...dormant];
+  return {
+    totalBedSurfaceAndPlantingTriangles: mulch.length + vegetation.length,
+    mulchTriangles: mulch.length,
+    greenVegetationTriangles: green.length,
+    dormantVegetationTriangles: dormant.length,
+    otherTrianglesInsideBedFootprints: rows.length - mulch.length - vegetation.length,
+    distinctGeneratedColorFamilies: new Set(rows.filter((row) => row.kind !== "other").map((row) => row.colorKey)).size,
+    maxVegetationHeightAboveTerrainMeters: vegetation.length ? Number(Math.max(...vegetation.map((row) => row.maxHeightAboveTerrainMeters)).toFixed(4)) : null,
+    gates: {
+      bedLocalTriangleCeiling120: mulch.length + vegetation.length <= 120,
+      explicitMulchPresent: mulch.length >= 30,
+      mixedGreenAndDormantFamilies: green.length >= 20 && dormant.length >= 12 && green.length / Math.max(1, vegetation.length) <= 0.75,
+      lowPlantingEnvelope: vegetation.length > 0 && Math.max(...vegetation.map((row) => row.maxHeightAboveTerrainMeters)) <= 0.46,
+    },
+  };
+}
+
 function measureCourtConstructionProof() {
   const materials = createWorldMaterials();
   const built = buildLandmarks(targetNewCabellWorld(), materials, terrain);
@@ -401,6 +475,7 @@ function measureCourtConstructionProof() {
     const after = pieces.reduce((sum, piece) => sum + planarArea(piece), 0);
     overlapAreaSquareMeters += Math.max(0, before - after);
   }
+  const plantingBedProof = measurePlantingBedProof(landmark);
   materials.dispose();
   const mineralFinish = (() => {
     const srgbChannels = (hex) => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255].map((value) => value / 255);
@@ -459,6 +534,7 @@ function measureCourtConstructionProof() {
     overlapAreaSquareMeters,
     duplicateCoplanarWalkingPlaneOverlap: overlapAreaSquareMeters > 0.0005,
     mineralFinish,
+    plantingBedProof,
     jointLayout: {
       uStations: [...NEW_CABELL_COURT_JOINT_U_STATIONS],
       vStations: [...NEW_CABELL_COURT_JOINT_V_STATIONS],
@@ -478,6 +554,7 @@ function measureCourtConstructionProof() {
       triangleCap3200: geometry.isolatedTriangles <= 3200,
       exactlyTwoMeshes: geometry.meshCount === 2,
       paleCastMineralFamily: mineralFinish.paleNeutralWarmHue && mineralFinish.existingNeutralMineralResponseActive,
+      plantingBedScans: Object.values(plantingBedProof.gates).every(Boolean),
     },
   };
 }
@@ -537,9 +614,14 @@ const machineSupport = {
 
 const backend = inferWebGLBackend(webgl?.renderer);
 const gpuAcceptable = backend === "vulkan" && !isKnownSoftwareRenderer(webgl?.renderer ?? "");
+const quietFrameEvidence = {
+  meanMs: results.every((result) => result.frameTiming.meanMs !== null && result.frameTiming.meanMs <= 10),
+  p95Ms: results.every((result) => result.frameTiming.p95Ms !== null && result.frameTiming.p95Ms <= 14),
+  perView: Object.fromEntries(results.map((result) => [result.id, { meanMs: result.frameTiming.meanMs, p95Ms: result.frameTiming.p95Ms }])),
+};
 const summary = {
   schemaVersion: 1,
-  lane: "ncwalk1-hardscape",
+  lane: "ncplant1-verge",
   label,
   generatedAt: new Date().toISOString(),
   url,
@@ -550,7 +632,8 @@ const summary = {
   webgl: { ...webgl, inferredBackend: backend, nvidiaVulkanAccepted: gpuAcceptable },
   machineSupport,
   courtConstructionProof,
-  ok: consoleErrors.length === 0 && pageErrors.length === 0 && gpuAcceptable && machineSupport.walkwaySupported && machineSupport.stairTreadsSupported && Object.values(courtConstructionProof.gates).every(Boolean) && results.every((result) => !result.collisionViolation && result.settleStable),
+  quietFrameEvidence,
+  ok: consoleErrors.length === 0 && pageErrors.length === 0 && gpuAcceptable && machineSupport.walkwaySupported && machineSupport.stairTreadsSupported && Object.values(courtConstructionProof.gates).every(Boolean) && quietFrameEvidence.meanMs && quietFrameEvidence.p95Ms && results.every((result) => !result.collisionViolation && result.settleStable),
   totals: {
     views: results.length,
     collisionViolations: results.filter((result) => result.collisionViolation).length,
