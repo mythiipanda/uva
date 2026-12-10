@@ -20,9 +20,13 @@ import {
   NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS,
   NEW_CABELL_COURT_EDGE_GRAVEL_STRIP_WIDTH_METERS,
   NEW_CABELL_COURT_EDGE_GRAVEL_SURFACE_LIFT_METERS,
+  NEW_CABELL_COURT_EDGE_CAP_JOINT_NORMAL_OFFSET_METERS,
+  NEW_CABELL_COURT_EDGE_CAP_UNIT_TARGET_PITCH_METERS,
+  NEW_CABELL_COURT_EDGE_CAP_JOINT_WIDTH_METERS,
   NEW_CABELL_COURT_EDGE_SUPPORT_POST_FACE_OFFSET_METERS,
   NEW_CABELL_COURT_EDGE_SUPPORT_POST_WIDTH_METERS,
   newCabellCourtEdgeBaseY,
+  newCabellCourtEdgeCapJointLayout,
   newCabellCourtEdgeCollisionRuns,
   newCabellCourtEdgeFrames,
   newCabellCourtEdgeMaxArrisDeviationMeters,
@@ -30,7 +34,8 @@ import {
   newCabellCourtEdgeSupportLayout,
   sampleNewCabellCourtEdgeFrame,
 } from "../src/game/world/new-cabell-court-edge";
-import { NEW_CABELL_COURT_SURFACE_LIFT } from "../src/game/world/landmarks/new-cabell";
+import { NEW_CABELL_COURT_CAP_JOINT_TINT, NEW_CABELL_COURT_CAP_STONE_HEX, NEW_CABELL_COURT_SURFACE_LIFT } from "../src/game/world/landmarks/new-cabell";
+import { colorRGB } from "../src/game/render/merge";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler";
 import type { WorldSnapshot } from "../src/types/world";
 
@@ -290,15 +295,15 @@ describe("New Cabell Hall measured massing", () => {
     const { materials, landmark } = buildNewCabell();
     const triangles = triangleCount(landmark);
 
-    // NCFRAME1 parent-approved bounded positive delta: reclaiming both
-    // continuous full-height dark base planes pays for the recessed underside
-    // closure and gravel strip, while the evidenced regular open-post rhythm
-    // intrinsically costs one walking-facing quad per post. The exact isolated
-    // count is 3,155: +94 over the post-PR94 3,061 baseline and below the
-    // lane's absolute 3,175-triangle ceiling.
-    expect(triangles).toBe(3155);
-    expect(triangles).toBeGreaterThan(3061);
-    expect(triangles).toBeLessThanOrEqual(3175);
+    // NCCAPJOINTS1 parent-approved bounded positive delta: the evidenced
+    // transverse cap-unit joint family adds exactly 31 joints × 3 ribbon quads
+    // × 2 triangles to the post-PR95 3,155-triangle bench landmark. This is
+    // the cheapest honest seam-shadow mechanism; true grooves or geometrically
+    // partitioned strips are intentionally rejected by the cost audit.
+    expect(triangles).toBe(3341);
+    expect(triangles).toBeGreaterThan(3155);
+    expect(triangles - 3155).toBe(186);
+    expect(triangles).toBeLessThanOrEqual(3345);
     let mergedMeshCount = 0;
     landmark.traverse((child) => {
       if (child instanceof THREE.Mesh) mergedMeshCount += 1;
@@ -781,6 +786,171 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
     };
   }
 
+  function benchCapJointSummary(triangles: readonly BenchTriangle[], terrainSampler: ReturnType<typeof createTerrainSampler>) {
+    const frames = newCabellCourtEdgeFrames();
+    const layout = newCabellCourtEdgeCapJointLayout();
+    const side = Math.sign(NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS) || 1;
+    const halfWidth = NEW_CABELL_COURT_EDGE_WIDTH_METERS / 2;
+    const inset = NEW_CABELL_COURT_EDGE_CAP_CROWN_INSET_METERS;
+    const [capR, capG, capB] = colorRGB(NEW_CABELL_COURT_CAP_STONE_HEX);
+    const colorMatches = (triangle: BenchTriangle) => Math.abs(triangle.r - capR * NEW_CABELL_COURT_CAP_JOINT_TINT) < 0.003
+      && Math.abs(triangle.g - capG * NEW_CABELL_COURT_CAP_JOINT_TINT) < 0.003
+      && Math.abs(triangle.b - capB * NEW_CABELL_COURT_CAP_JOINT_TINT) < 0.003;
+    const jointTriangles = triangles.filter(colorMatches);
+    const centroid = (triangle: BenchTriangle): readonly [number, number, number] => [
+      (triangle.points[0][0] + triangle.points[1][0] + triangle.points[2][0]) / 3,
+      (triangle.points[0][1] + triangle.points[1][1] + triangle.points[2][1]) / 3,
+      (triangle.points[0][2] + triangle.points[1][2] + triangle.points[2][2]) / 3,
+    ];
+    const buckets = layout.positions.map(() => [] as BenchTriangle[]);
+    for (const triangle of jointTriangles) {
+      const [cx, , cz] = centroid(triangle);
+      let nearest = 0;
+      let nearestDistance = Infinity;
+      for (const [index, joint] of layout.positions.entries()) {
+        const distance = Math.hypot(cx - joint.x, cz - joint.z);
+        if (distance < nearestDistance) {
+          nearest = index;
+          nearestDistance = distance;
+        }
+      }
+      buckets[nearest]!.push(triangle);
+    }
+    const cross3 = (a: readonly [number, number, number], b: readonly [number, number, number]): [number, number, number] => [
+      a[1] * b[2] - a[2] * b[1],
+      a[2] * b[0] - a[0] * b[2],
+      a[0] * b[1] - a[1] * b[0],
+    ];
+    const rows = layout.positions.map((joint, jointIndex) => {
+      const frameA = frames[joint.segmentIndex]!;
+      const frameB = frames[joint.segmentIndex + 1]!;
+      const ax = frameA.x + frameA.nx * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+      const az = frameA.z + frameA.nz * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+      const bx = frameB.x + frameB.nx * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+      const bz = frameB.z + frameB.nz * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+      const segmentLength = Math.max(1e-7, Math.hypot(bx - ax, bz - az));
+      const baseA = newCabellCourtEdgeBaseY(frameA, terrainSampler);
+      const baseB = newCabellCourtEdgeBaseY(frameB, terrainSampler);
+      const baseAtJoint = baseA + (baseB - baseA) * joint.segmentT;
+      const baseSlope = (baseB - baseA) / segmentLength;
+      const capBaseCenterY = baseAtJoint + NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS - NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS;
+      const topCenterY = baseAtJoint + NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS;
+      const grouped = { crown: [] as BenchTriangle[], walking: [] as BenchTriangle[], court: [] as BenchTriangle[] };
+      for (const triangle of buckets[jointIndex]!) {
+        const [cx, , cz] = centroid(triangle);
+        const across = (cx - joint.x) * joint.nx + (cz - joint.z) * joint.nz;
+        if (triangle.ny > 0.75) grouped.crown.push(triangle);
+        else if (across * side < 0) grouped.walking.push(triangle);
+        else grouped.court.push(triangle);
+      }
+      const measureFacet = (facet: "crown" | "walking" | "court", facetTriangles: readonly BenchTriangle[]) => {
+        const points: Array<BenchTriangle["points"][number]> = [];
+        for (const point of facetTriangles.flatMap((triangle) => [...triangle.points])) {
+          if (!points.some((existing) => Math.hypot(existing[0] - point[0], existing[1] - point[1], existing[2] - point[2]) < 1e-6)) {
+            points.push(point);
+          }
+        }
+        const local = points.map((point) => ({
+          point,
+          along: (point[0] - joint.x) * joint.dx + (point[2] - joint.z) * joint.dz,
+          across: (point[0] - joint.x) * joint.nx + (point[2] - joint.z) * joint.nz,
+        }));
+        const alongs = local.map((item) => item.along);
+        const acrosses = local.map((item) => item.across);
+        const edgeDiffs = [-1, 1].map((edgeSign) => {
+          const edge = local.filter((item) => item.along * edgeSign > 0).sort((a, b) => a.across - b.across);
+          const first = edge[0]?.point ?? [0, 0, 0];
+          const last = edge[edge.length - 1]?.point ?? [0, 0, 0];
+          return [
+            last[0] - first[0],
+            last[1] - first[1],
+            last[2] - first[2],
+          ] as [number, number, number];
+        });
+        const diff: [number, number, number] = [
+          (edgeDiffs[0]![0] + edgeDiffs[1]![0]) / 2,
+          (edgeDiffs[0]![1] + edgeDiffs[1]![1]) / 2,
+          (edgeDiffs[0]![2] + edgeDiffs[1]![2]) / 2,
+        ];
+        const horizontalLength = Math.max(1e-9, Math.hypot(diff[0], diff[2]));
+        let planeNormal: [number, number, number];
+        let reference: [number, number, number];
+        if (facet === "crown") {
+          const length = Math.hypot(baseSlope * joint.dx, 1, baseSlope * joint.dz);
+          planeNormal = [-baseSlope * joint.dx / length, 1 / length, -baseSlope * joint.dz / length];
+          reference = [joint.x, topCenterY, joint.z];
+        } else {
+          const lowerDelta = facet === "walking" ? -side * halfWidth : side * halfWidth;
+          const upperDelta = facet === "walking" ? lowerDelta + side * inset : lowerDelta - side * inset;
+          reference = [
+            joint.x + joint.nx * lowerDelta,
+            capBaseCenterY,
+            joint.z + joint.nz * lowerDelta,
+          ];
+          const crossVector: [number, number, number] = [
+            joint.nx * (upperDelta - lowerDelta),
+            NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS,
+            joint.nz * (upperDelta - lowerDelta),
+          ];
+          planeNormal = cross3([joint.dx, baseSlope, joint.dz], crossVector);
+          const outwardSign = facet === "walking" ? -1 : 1;
+          if ((planeNormal[0] * joint.nx + planeNormal[2] * joint.nz) * outwardSign < 0) {
+            planeNormal = [-planeNormal[0], -planeNormal[1], -planeNormal[2]];
+          }
+          const normalLength = Math.max(1e-9, Math.hypot(...planeNormal));
+          planeNormal = [planeNormal[0] / normalLength, planeNormal[1] / normalLength, planeNormal[2] / normalLength];
+        }
+        const clearances = points.map((point) => Math.abs(
+          (point[0] - reference![0]) * planeNormal![0]
+          + (point[1] - reference![1]) * planeNormal![1]
+          + (point[2] - reference![2]) * planeNormal![2],
+        ));
+        return {
+          triangleCount: facetTriangles.length,
+          widthMeters: alongs.length ? Math.max(...alongs) - Math.min(...alongs) : 0,
+          meanAlongMeters: alongs.reduce((sum, value) => sum + value, 0) / Math.max(1, alongs.length),
+          minAcrossMeters: acrosses.length ? Math.min(...acrosses) : 0,
+          maxAcrossMeters: acrosses.length ? Math.max(...acrosses) : 0,
+          orientationTangentDot: Math.abs((diff[0] * joint.dx + diff[2] * joint.dz) / horizontalLength),
+          crossSectionSpreadMeters: Math.abs(diff[0] * joint.nx + diff[2] * joint.nz),
+          verticalSpreadMeters: Math.abs(diff[1]),
+          minClearanceMeters: clearances.length ? Math.min(...clearances) : 0,
+          maxClearanceMeters: clearances.length ? Math.max(...clearances) : 0,
+        };
+      };
+      const crown = measureFacet("crown", grouped.crown);
+      const walking = measureFacet("walking", grouped.walking);
+      const court = measureFacet("court", grouped.court);
+      const innerArrisMismatchMeters = Math.abs(crown.minAcrossMeters - walking.maxAcrossMeters);
+      const outerArrisMismatchMeters = Math.abs(crown.maxAcrossMeters - court.minAcrossMeters);
+      return {
+        jointIndex,
+        chainageMeters: joint.chainageMeters,
+        fraction: joint.fraction,
+        triangleCount: buckets[jointIndex]!.length,
+        crown,
+        walking,
+        court,
+        arrisMismatchMeters: Math.max(innerArrisMismatchMeters, outerArrisMismatchMeters),
+      };
+    });
+    const pitches = layout.positions.slice(1).map((joint, index) => joint.chainageMeters - layout.positions[index]!.chainageMeters);
+    const tintErrors = jointTriangles.flatMap((triangle) => [
+      Math.abs(triangle.r / capR - NEW_CABELL_COURT_CAP_JOINT_TINT),
+      Math.abs(triangle.g / capG - NEW_CABELL_COURT_CAP_JOINT_TINT),
+      Math.abs(triangle.b / capB - NEW_CABELL_COURT_CAP_JOINT_TINT),
+    ]);
+    return {
+      layout,
+      jointTriangles: jointTriangles.length,
+      rows,
+      pitches,
+      maxPitchDeviationMeters: Math.max(0, ...pitches.map((pitch) => Math.abs(pitch - layout.pitchMeters))),
+      maxColorTintError: Math.max(0, ...tintErrors),
+      minJointRedChannel: jointTriangles.length ? Math.min(...jointTriangles.map((triangle) => triangle.r)) : 0,
+    };
+  }
+
   it("keeps the bench crown inside the 0.42-0.46 m bounded seat band above the finished adjacent surface at every owner frame with exact width", () => {
     const { materials, landmark } = buildNewCabell();
     const triangles = benchTriangles(landmark);
@@ -898,6 +1068,65 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
     expect(summary.maxGravelLiftErrorMeters).toBeLessThanOrEqual(0.018);
     expect(summary.openGapSamples).toBe(46);
     expect(summary.obstructedGapSamples).toBe(0);
+    materials.dispose();
+  });
+
+  it("builds 31 continuous transverse cap-unit joints as restrained three-facet seam-shadow ribbons", () => {
+    const { materials, landmark } = buildNewCabell();
+    const summary = benchCapJointSummary(benchTriangles(landmark), createTerrainSampler(world.terrain));
+    const { layout } = summary;
+
+    expect(layout.unitCount).toBe(32);
+    expect(layout.jointCount).toBe(31);
+    expect(layout.positions).toHaveLength(31);
+    expect(layout.pitchMeters).toBeGreaterThanOrEqual(1.0);
+    expect(layout.pitchMeters).toBeLessThanOrEqual(1.5);
+    expect(layout.pitchMeters).toBeCloseTo(1.2372931167313326, 8);
+    expect(layout.pitchMeters).toBeCloseTo(layout.totalLengthMeters / 32, 10);
+    expect(NEW_CABELL_COURT_EDGE_CAP_UNIT_TARGET_PITCH_METERS).toBeCloseTo(1.25, 8);
+    expect(NEW_CABELL_COURT_EDGE_CAP_JOINT_WIDTH_METERS).toBeCloseTo(0.008, 8);
+    expect(NEW_CABELL_COURT_EDGE_CAP_JOINT_NORMAL_OFFSET_METERS).toBeCloseTo(0.001, 8);
+    for (const [index, joint] of layout.positions.entries()) {
+      expect(joint.chainageMeters, `joint ${index} equal-chainage station`).toBeCloseTo((index + 1) * layout.pitchMeters, 8);
+      expect(joint.chainageMeters, `joint ${index} interior`).toBeGreaterThan(0);
+      expect(joint.chainageMeters, `joint ${index} inside chain end`).toBeLessThan(layout.totalLengthMeters);
+    }
+    expect(summary.pitches).toHaveLength(30);
+    expect(summary.maxPitchDeviationMeters).toBeLessThanOrEqual(1e-8);
+
+    expect(summary.jointTriangles).toBe(186);
+    expect(summary.rows).toHaveLength(31);
+    for (const row of summary.rows) {
+      expect(row.triangleCount, `joint ${row.jointIndex} ribbon triangles`).toBe(6);
+      expect(row.crown.triangleCount, `joint ${row.jointIndex} crown quad`).toBe(2);
+      expect(row.walking.triangleCount, `joint ${row.jointIndex} walking nose quad`).toBe(2);
+      expect(row.court.triangleCount, `joint ${row.jointIndex} court nose quad`).toBe(2);
+      for (const [facetName, facet] of [["crown", row.crown], ["walking", row.walking], ["court", row.court]] as const) {
+        expect(facet.widthMeters, `joint ${row.jointIndex} ${facetName} width`).toBeGreaterThanOrEqual(0.006);
+        expect(facet.widthMeters, `joint ${row.jointIndex} ${facetName} width`).toBeLessThanOrEqual(0.012);
+        expect(facet.widthMeters, `joint ${row.jointIndex} ${facetName} target width`).toBeCloseTo(NEW_CABELL_COURT_EDGE_CAP_JOINT_WIDTH_METERS, 4);
+        expect(Math.abs(facet.meanAlongMeters), `joint ${row.jointIndex} ${facetName} station centering`).toBeLessThanOrEqual(0.002);
+        expect(facet.orientationTangentDot, `joint ${row.jointIndex} ${facetName} transverse orientation`).toBeLessThanOrEqual(0.02);
+        expect(facet.minClearanceMeters, `joint ${row.jointIndex} ${facetName} minimum non-coplanar clearance`).toBeGreaterThanOrEqual(0.0005);
+        expect(facet.maxClearanceMeters, `joint ${row.jointIndex} ${facetName} maximum non-coplanar clearance`).toBeLessThanOrEqual(0.002);
+      }
+      expect(row.crown.crossSectionSpreadMeters, `joint ${row.jointIndex} crown width`).toBeGreaterThanOrEqual(0.23);
+      expect(row.crown.crossSectionSpreadMeters, `joint ${row.jointIndex} crown width`).toBeLessThanOrEqual(0.27);
+      expect(row.crown.verticalSpreadMeters, `joint ${row.jointIndex} horizontal crown`).toBeLessThanOrEqual(0.003);
+      for (const [facetName, facet] of [["walking", row.walking], ["court", row.court]] as const) {
+        expect(facet.crossSectionSpreadMeters, `joint ${row.jointIndex} ${facetName} nose horizontal run`).toBeGreaterThanOrEqual(0.03);
+        expect(facet.crossSectionSpreadMeters, `joint ${row.jointIndex} ${facetName} nose horizontal run`).toBeLessThanOrEqual(0.045);
+        expect(facet.verticalSpreadMeters, `joint ${row.jointIndex} ${facetName} nose vertical rise`).toBeGreaterThanOrEqual(0.08);
+        expect(facet.verticalSpreadMeters, `joint ${row.jointIndex} ${facetName} nose vertical rise`).toBeLessThanOrEqual(0.11);
+      }
+      expect(row.arrisMismatchMeters, `joint ${row.jointIndex} coherent crown/nose arrises`).toBeLessThanOrEqual(0.002);
+    }
+    expect(summary.maxColorTintError).toBeLessThanOrEqual(0.002);
+    expect(summary.minJointRedChannel).toBeGreaterThan(0.12);
+    expect(landmark.userData.features.courtyardBenchCapUnits).toBe(32);
+    expect(landmark.userData.features.courtyardBenchCapJointCount).toBe(31);
+    expect(landmark.userData.features.courtyardBenchCapUnitPitchMeters).toBeCloseTo(layout.pitchMeters, 8);
+    expect(landmark.userData.features.courtyardBenchCapJointWidthMeters).toBeCloseTo(0.008, 8);
     materials.dispose();
   });
 

@@ -29,9 +29,12 @@ import {
   NEW_CABELL_COURT_EDGE_WIDTH_METERS,
   NEW_CABELL_COURT_EDGE_GRAVEL_STRIP_WIDTH_METERS,
   NEW_CABELL_COURT_EDGE_GRAVEL_SURFACE_LIFT_METERS,
+  NEW_CABELL_COURT_EDGE_CAP_JOINT_NORMAL_OFFSET_METERS,
+  NEW_CABELL_COURT_EDGE_CAP_JOINT_WIDTH_METERS,
   NEW_CABELL_COURT_EDGE_SUPPORT_POST_FACE_OFFSET_METERS,
   NEW_CABELL_COURT_EDGE_SUPPORT_POST_WIDTH_METERS,
   newCabellCourtEdgeBaseY,
+  newCabellCourtEdgeCapJointLayout,
   newCabellCourtEdgeFrames,
   newCabellCourtEdgeSupportLayout,
 } from "../new-cabell-court-edge";
@@ -629,6 +632,8 @@ export const NEW_CABELL_COURT_JOINT = 0xb9b5ab;
 const COURTYARD_DARK_STEEL = 0x3f4648;
 const COURTYARD_RAIL_METAL = 0x252d2f;
 const COURTYARD_STONE_CAP = 0xc4cfcd;
+export const NEW_CABELL_COURT_CAP_STONE_HEX = COURTYARD_STONE_CAP;
+export const NEW_CABELL_COURT_CAP_JOINT_TINT = 0.42;
 const COURTYARD_STONE_FACE = 0xaaaead;
 const COURTYARD_STONE_RECESSED_BASE = 0x343a3b;
 const COURTYARD_PLANT_LOW = 0x3f4731;
@@ -835,6 +840,7 @@ function pushCurvedStoneEdge(
   const roundoverUpNormal = crownInset / roundoverLength;
   let segments = 0;
   const supportLayout = newCabellCourtEdgeSupportLayout();
+  const capJointLayout = newCabellCourtEdgeCapJointLayout();
   const pointAt = (frame: CourtyardPathFrame, lateral: number, y: number): [number, number, number] => [
     frame.x + frame.nx * lateral - cx,
     y,
@@ -949,6 +955,89 @@ function pushCurvedStoneEdge(
       );
     }
     segments += 1;
+  }
+
+  // NCCAPJOINTS1: regular transverse cap-unit end joints. Final daylight and
+  // construction photographs show narrow seams crossing the crown and wrapping
+  // both exposed sloped soapstone noses. Exact spacing/depth/registration are
+  // not surveyed; the deterministic owner layout closes the bounded chain with
+  // equal-chainage units inside the audited pitch band. These are surface-
+  // conforming seam-shadow ribbons, not grooves, bitmap decals, paint bands,
+  // mineral veining, or per-unit color patchwork. Each joint is exactly three
+  // quads: crown plus walking/court nose facets. A millimetric normal offset
+  // prevents coplanar shimmer without creating a readable raised rib.
+  const jointHalfWidth = NEW_CABELL_COURT_EDGE_CAP_JOINT_WIDTH_METERS / 2;
+  const jointOffset = NEW_CABELL_COURT_EDGE_CAP_JOINT_NORMAL_OFFSET_METERS;
+  for (const joint of capJointLayout.positions) {
+    const frameA = frames[joint.segmentIndex]!;
+    const frameB = frames[joint.segmentIndex + 1]!;
+    const baseAtA = (baseElevations?.[joint.segmentIndex] ?? frameA.y) - padBase;
+    const baseAtB = (baseElevations?.[joint.segmentIndex + 1] ?? frameB.y) - padBase;
+    const ax = frameA.x + frameA.nx * lateralCenter;
+    const az = frameA.z + frameA.nz * lateralCenter;
+    const bx = frameB.x + frameB.nx * lateralCenter;
+    const bz = frameB.z + frameB.nz * lateralCenter;
+    const segmentLength = Math.max(1e-7, Math.hypot(bx - ax, bz - az));
+    const baseAtJoint = baseAtA + (baseAtB - baseAtA) * joint.segmentT;
+    const baseSlope = (baseAtB - baseAtA) / segmentLength;
+    const capBaseCenterY = baseAtJoint + NEW_CABELL_STONE_EDGE_HEIGHT - NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS;
+    const topCenterY = baseAtJoint + NEW_CABELL_STONE_EDGE_HEIGHT;
+    const yAt = (centerY: number, alongOffset: number): number => centerY + baseSlope * alongOffset;
+    const pointOnJoint = (
+      alongOffset: number,
+      lateralDelta: number,
+      centerY: number,
+      normal: readonly [number, number, number],
+    ): [number, number, number] => [
+      joint.x + joint.dx * alongOffset + joint.nx * lateralDelta + normal[0] * jointOffset - cx,
+      yAt(centerY, alongOffset) + normal[1] * jointOffset,
+      joint.z + joint.dz * alongOffset + joint.nz * lateralDelta + normal[2] * jointOffset - cz,
+    ];
+    const crownNormal: readonly [number, number, number] = [0, 1, 0];
+    const walkingNoseNormal: readonly [number, number, number] = [
+      -joint.nx * side * roundoverHorizontalNormal,
+      roundoverUpNormal,
+      -joint.nz * side * roundoverHorizontalNormal,
+    ];
+    const courtNoseNormal: readonly [number, number, number] = [
+      joint.nx * side * roundoverHorizontalNormal,
+      roundoverUpNormal,
+      joint.nz * side * roundoverHorizontalNormal,
+    ];
+    const innerDelta = innerLateral - lateralCenter;
+    const outerDelta = outerLateral - lateralCenter;
+    const innerCrownDelta = innerCrownLateral - lateralCenter;
+    const outerCrownDelta = outerCrownLateral - lateralCenter;
+    pushOrientedQuad(
+      solid,
+      pointOnJoint(-jointHalfWidth, innerCrownDelta, topCenterY, crownNormal),
+      pointOnJoint(-jointHalfWidth, outerCrownDelta, topCenterY, crownNormal),
+      pointOnJoint(jointHalfWidth, outerCrownDelta, topCenterY, crownNormal),
+      pointOnJoint(jointHalfWidth, innerCrownDelta, topCenterY, crownNormal),
+      crownNormal,
+      COURTYARD_STONE_CAP,
+      NEW_CABELL_COURT_CAP_JOINT_TINT,
+    );
+    pushOrientedQuad(
+      solid,
+      pointOnJoint(-jointHalfWidth, innerDelta, capBaseCenterY, walkingNoseNormal),
+      pointOnJoint(jointHalfWidth, innerDelta, capBaseCenterY, walkingNoseNormal),
+      pointOnJoint(jointHalfWidth, innerCrownDelta, topCenterY, walkingNoseNormal),
+      pointOnJoint(-jointHalfWidth, innerCrownDelta, topCenterY, walkingNoseNormal),
+      walkingNoseNormal,
+      COURTYARD_STONE_CAP,
+      NEW_CABELL_COURT_CAP_JOINT_TINT,
+    );
+    pushOrientedQuad(
+      solid,
+      pointOnJoint(-jointHalfWidth, outerDelta, capBaseCenterY, courtNoseNormal),
+      pointOnJoint(jointHalfWidth, outerDelta, capBaseCenterY, courtNoseNormal),
+      pointOnJoint(jointHalfWidth, outerCrownDelta, topCenterY, courtNoseNormal),
+      pointOnJoint(-jointHalfWidth, outerCrownDelta, topCenterY, courtNoseNormal),
+      courtNoseNormal,
+      COURTYARD_STONE_CAP,
+      NEW_CABELL_COURT_CAP_JOINT_TINT,
+    );
   }
 
   // Silhouette-grade discrete support posts at one continuous regular rhythm
@@ -3433,6 +3522,7 @@ export function buildNewCabellLandmark(
 
   const courtyardLandscape = buildCourtyardLandscape(solid, cx, cz, pad.base, terrain);
   const courtyardBenchSupports = newCabellCourtEdgeSupportLayout();
+  const courtyardBenchCapJoints = newCabellCourtEdgeCapJointLayout();
   const courtyardFacadeBands = pushCourtyardFacadeBands(solid, glazing, cx, cz);
   const courtyardMasonry = pushCourtyardMasonryRelief(solid, cx, cz);
   const solidRouteMasonry = pushSolidRouteWallMasonry(solid, terrain, cx, cz, pad.base);
@@ -3489,6 +3579,10 @@ export function buildNewCabellLandmark(
     courtyardBenchSupportPitchMeters: courtyardBenchSupports.pitchMeters,
     courtyardBenchSupportPostWidthMeters: NEW_CABELL_COURT_EDGE_SUPPORT_POST_WIDTH_METERS,
     courtyardBenchGravelStripWidthMeters: NEW_CABELL_COURT_EDGE_GRAVEL_STRIP_WIDTH_METERS,
+    courtyardBenchCapUnits: courtyardBenchCapJoints.unitCount,
+    courtyardBenchCapUnitPitchMeters: courtyardBenchCapJoints.pitchMeters,
+    courtyardBenchCapJointCount: courtyardBenchCapJoints.jointCount,
+    courtyardBenchCapJointWidthMeters: NEW_CABELL_COURT_EDGE_CAP_JOINT_WIDTH_METERS,
     courtyardLayeredPlantingBeds: courtyardLandscape.plantingBeds,
     courtyardLayeredPlantingBedSegments: courtyardLandscape.plantingBedSegments,
     courtyardRoundedContinuousPlantingMasses: false,
@@ -3561,6 +3655,7 @@ export function buildNewCabellLandmark(
         "terrace rail and porch profiles are restrained representations of documented renovation elements",
         "the west/north open flat-bar stair rails, thin plate stringers, vertex uprights, and alternating metal tread tints are inferred industrial construction details bounded by the measured stair centerlines rather than surveyed member sizes; the east courtyard switchback instead uses broad pale closed mineral treads, flat width-derived landings, and deep closed edge cheeks inferred from the courtyard terrace evidence, while its measured handrail tag is not visually reconstructed because post spacing/member sizes and landing turns are unmeasured",
         "low segmented curved stone edge profile, continuous rounded planting-mass profiles/heights, recessed control-joint sizes, courtyard clerestory bay spacing, projecting clerestory reveals, full-height shallow masonry pilasters/string courses/plinths, sloped solid-route-wall foundation/pilaster/eave relief, and glass-stair portal surround sizes are inferred from renovation photography and bounded inside the measured courtyard circulation rather than surveyed dimensions; no unjointed monolithic concrete finish plate, duplicated walkway cheek ribbon, triangular shrub-sheet construction, broad decorative mulch sheet, continuous seat-height retaining wall, or window-by-window courtyard facade survey is claimed",
+        "regular transverse soapstone cap-unit joints are evidenced construction segmentation, but their 1.25 m target pitch, 8 mm seam-shadow abstraction, millimetric non-coplanar visualization offset, and lack of claimed support registration are bounded inference rather than surveyed spacing/depth/registration",
         "the east OSM eighteen-step tag is preserved as semantic evidence but treated as partial flight evidence because applying it to the whole six-metre measured rise would create non-walkable 343 mm risers",
       ],
       facadeRhythm: rhythm,
