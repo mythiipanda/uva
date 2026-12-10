@@ -166,7 +166,11 @@ try {
       hitTest: fallback,
     };
   }
-  await page.locator("[aria-label=\"Start menu\"]").waitFor({ state: "detached", timeout: 10000 });
+  // The click handler still has to share the software-WebGL main thread with
+  // the already-running world. Keep the strict detached requirement, but give
+  // CI enough time for the React state commit instead of treating scheduler
+  // starvation as a failed entry transition.
+  await page.locator("[aria-label=\"Start menu\"]").waitFor({ state: "detached", timeout: 30000 });
   await page.waitForTimeout(4000);
   await page.screenshot({ path: `${outDir}/shot-world.png` });
 
