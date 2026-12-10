@@ -18,7 +18,10 @@ import { createTerrainSampler } from "../src/game/world/terrain-sampler";
 import type { WorldSnapshot } from "../src/types/world";
 
 const world = worldJson as unknown as WorldSnapshot;
-const EXACT_BASE_COLLIDER_COUNT = 14_715;
+// The pre-rail world includes the eight bounded NCSEAT1 New Cabell bench
+// segments. Keep this exact count so unrelated collision growth remains a
+// deliberate review event rather than silent leakage.
+const EXACT_BASE_COLLIDER_COUNT = 14_723;
 const EXPECTED_BLOCKER_COUNT = 54;
 const PLAYER_RADIUS = 0.32;
 

@@ -21,6 +21,16 @@ import type { MeasuredStairFlight, MeasuredStairSupportCell } from "../measured-
 import { pushBeamBetween } from "./classical";
 import { newCabellBluestoneVertexColor } from "../ribbons";
 import {
+  NEW_CABELL_COURT_EDGE_BASE_RECESS_METERS,
+  NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS,
+  NEW_CABELL_COURT_EDGE_EMBED_METERS,
+  NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS,
+  NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS,
+  NEW_CABELL_COURT_EDGE_WIDTH_METERS,
+  newCabellCourtEdgeBaseY,
+  newCabellCourtEdgeFrames,
+} from "../new-cabell-court-edge";
+import {
   CURVED_BLUESTONE_COURSE_WIDTH_METERS,
   CURVED_BLUESTONE_JOINT_WIDTH_METERS,
   CURVED_BLUESTONE_UNIT_LENGTH_METERS,
@@ -622,9 +632,14 @@ const COURTYARD_PLANT_HIGH = 0x626248;
 const COURTYARD_PLANT_DORMANT = 0x9a7a52;
 const COURTYARD_MULCH = 0x6a432a;
 
-const NEW_CABELL_STONE_EDGE_WIDTH = 0.32;
-const NEW_CABELL_STONE_EDGE_HEIGHT = 0.14;
-const NEW_CABELL_STONE_EDGE_EMBED = 0.035;
+// NCSEAT1: the curved court edge is a seat-height soapstone bench wall. All
+// chain/lateral/cross-section dimensions are owned by the shared deterministic
+// court-edge module so collision and rendering agree exactly; the bench-wall
+// dimensions are bounded inference (documented inside the module), not
+// surveyed measurements. Width retains the existing 0.32 m owner dimension.
+const NEW_CABELL_STONE_EDGE_WIDTH = NEW_CABELL_COURT_EDGE_WIDTH_METERS;
+const NEW_CABELL_STONE_EDGE_HEIGHT = NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS;
+const NEW_CABELL_STONE_EDGE_EMBED = NEW_CABELL_COURT_EDGE_EMBED_METERS;
 
 // The court walking finish uses exactly the same thin mineral thickness above
 // authoritative terrain as the measured New Cabell footways. Bluestone unit
@@ -796,6 +811,7 @@ function pushCurvedStoneEdge(
   cz: number,
   padBase: number,
   lateralCenter: number,
+  baseElevations?: readonly number[],
 ): number {
   const halfWidth = NEW_CABELL_STONE_EDGE_WIDTH / 2;
   const side = Math.sign(lateralCenter) || 1;
@@ -808,18 +824,32 @@ function pushCurvedStoneEdge(
     frame.z + frame.nz * lateral - cz,
   ];
   for (let index = 0; index < frames.length - 1; index += 1) {
-    // Short stone units are butt-jointed. The reduced cross-section, unit
-    // breaks in the frame chain, and slight mineral tone alternation prevent a
-    // monolithic ribbon without spending triangles on hidden joint filler.
+    // NCSEAT1: seat-height soapstone bench wall. The evidence profile is a
+    // thick pale soapstone cap over a dark recessed base/shadow line
+    // (siteworks bench construction photo) with a seated person establishing
+    // scale (IMG_1599). The walking-facing base is recessed behind the cap
+    // arris; the front dark base plane rises the full height behind the cap
+    // cheek so the recess never opens a hollow slit, and the court-facing
+    // rear carries the same pale cap thickness band over a flush dark base
+    // because the seat-height wall is freestanding construction visible from
+    // the court. Heights are founded in the local wall-base terrain datum so
+    // the cap holds the documented seat band above the adjacent finished
+    // mineral surface everywhere along the chain. Cross-section dimensions
+    // are bounded inference owned by the shared court-edge module, not
+    // surveyed measurements.
     const a = frames[index]!;
     const b = frames[index + 1]!;
-    const bottomA = a.y - padBase - NEW_CABELL_STONE_EDGE_EMBED;
-    const bottomB = b.y - padBase - NEW_CABELL_STONE_EDGE_EMBED;
-    const topA = a.y - padBase + NEW_CABELL_STONE_EDGE_HEIGHT;
-    const topB = b.y - padBase + NEW_CABELL_STONE_EDGE_HEIGHT;
-    // Cap plus the path-facing low vertical cheek. The opposite cheek is
-    // embedded in the adjoining planting bed, so emitting it would spend hidden
-    // triangles; the end caps still close the stone units where the bed stops.
+    const baseA = (baseElevations?.[index] ?? a.y) - padBase;
+    const baseB = (baseElevations?.[index + 1] ?? b.y) - padBase;
+    const bottomA = baseA - NEW_CABELL_STONE_EDGE_EMBED;
+    const bottomB = baseB - NEW_CABELL_STONE_EDGE_EMBED;
+    const topA = baseA + NEW_CABELL_STONE_EDGE_HEIGHT;
+    const topB = baseB + NEW_CABELL_STONE_EDGE_HEIGHT;
+    const capBaseA = topA - NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS;
+    const capBaseB = topB - NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS;
+    const recess = NEW_CABELL_COURT_EDGE_BASE_RECESS_METERS;
+    const innerBaseLateral = innerLateral + side * recess;
+    // Pale cap seat surface, with slight per-unit mineral tone alternation.
     pushOrientedQuad(
       solid,
       pointAt(a, innerLateral, topA),
@@ -830,13 +860,7 @@ function pushCurvedStoneEdge(
       COURTYARD_STONE_CAP,
       index % 2 === 0 ? 0.955 : 1.0,
     );
-    // The evidence profile is a thick pale soapstone cap over a dark recessed
-    // base/shadow. Keep the existing low vertical envelope exactly unchanged
-    // (collision ownership is outside this lane), but split the visible cheek
-    // within that height so the material construction reads honestly instead
-    // of as one flat blue-gray plastic strip.
-    const capBaseA = topA - 0.072;
-    const capBaseB = topB - 0.072;
+    // Pale cap thickness cheek on the walking-facing arris.
     pushOrientedQuad(
       solid,
       pointAt(a, innerLateral, capBaseA),
@@ -847,15 +871,43 @@ function pushCurvedStoneEdge(
       COURTYARD_STONE_CAP,
       0.84,
     );
+    // Dark recessed base/shadow plane on the walking-facing side, rising the
+    // full height behind the cap cheek so the recess never opens a hollow gap.
     pushOrientedQuad(
       solid,
-      pointAt(a, innerLateral, bottomA),
-      pointAt(b, innerLateral, bottomB),
-      pointAt(b, innerLateral, capBaseB),
-      pointAt(a, innerLateral, capBaseA),
+      pointAt(a, innerBaseLateral, bottomA),
+      pointAt(b, innerBaseLateral, bottomB),
+      pointAt(b, innerBaseLateral, topB),
+      pointAt(a, innerBaseLateral, topA),
       [-a.nx * side, 0, -a.nz * side],
       COURTYARD_STONE_RECESSED_BASE,
       0.92,
+    );
+    // Court-facing rear construction: the same pale cap thickness band over a
+    // flush dark base, stacked in one plane so the band boundary is a shared
+    // edge with zero coplanar overlap. The planting beds sit a metre behind
+    // the bench and do not embed a seat-height wall, so this face is visible
+    // construction and must carry the cap arris honestly rather than running
+    // dark all the way to the top.
+    pushOrientedQuad(
+      solid,
+      pointAt(a, outerLateral, capBaseA),
+      pointAt(b, outerLateral, capBaseB),
+      pointAt(b, outerLateral, topB),
+      pointAt(a, outerLateral, topA),
+      [a.nx * side, 0, a.nz * side],
+      COURTYARD_STONE_CAP,
+      0.8,
+    );
+    pushOrientedQuad(
+      solid,
+      pointAt(a, outerLateral, bottomA),
+      pointAt(b, outerLateral, bottomB),
+      pointAt(b, outerLateral, capBaseB),
+      pointAt(a, outerLateral, capBaseA),
+      [a.nx * side, 0, a.nz * side],
+      COURTYARD_STONE_RECESSED_BASE,
+      0.88,
     );
     const endCaps: Array<readonly [CourtyardPathFrame, number, number, number]> = [];
     if (index === 0) endCaps.push([a, bottomA, topA, -1]);
@@ -2518,11 +2570,13 @@ function buildCourtyardLandscape(
     terrain,
     plantingBedConstructions.flatMap((bed) => bed.ownershipPieces),
   );
-  // Precast mineral edging is supplied in metre-scale units, not as a continuous
-  // ribbon; three long units preserve the bounded edge while recovering cost
-  // for the dense grade-conforming court surface.
-  const stoneEdgeFrames = sampleCourtyardPathFrames(0.04, 0.86, 4);
-  const stoneEdgeSegments = pushCurvedStoneEdge(solid, stoneEdgeFrames, cx, cz, padBase, 1.75);
+  // The seat-height soapstone bench wall consumes the shared deterministic
+  // court-edge owner chain so rendering and collision agree exactly; three
+  // long units preserve the bounded edge while recovering cost for the dense
+  // grade-conforming court surface.
+  const stoneEdgeFrames = newCabellCourtEdgeFrames();
+  const stoneEdgeBaseElevations = stoneEdgeFrames.map((frame) => terrain ? newCabellCourtEdgeBaseY(frame, terrain) : frame.y);
+  const stoneEdgeSegments = pushCurvedStoneEdge(solid, stoneEdgeFrames, cx, cz, padBase, NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS, stoneEdgeBaseElevations);
   // The measured hardscape already owns the footway arris and vertical edge
   // face. Repeating that construction here created a second seam ribbon and
   // cost over a hundred triangles without adding walked support.
@@ -3172,6 +3226,60 @@ function buildNewCabellMeasuredStairs(
   return { stairs, treadPlanes, retainingEdges: 2, eastStepCount, eastSemanticStepCount };
 }
 
+
+/** NCSEAT1 cost-by-redesign: drop generated triangles that are provably
+ * invisible because every vertex sits at least `marginMeters` below the
+ * authoritative terrain surface. The terrain surface is opaque and owns the
+ * grade everywhere the landmark stands, so a fully buried triangle can never
+ * contribute a single pixel; emitting it only spends the hard landmark
+ * triangle budget. This culls construction debris such as stair-stringer and
+ * plinth fragments swallowed by the graded slope — never partial triangles
+ * (a partly exposed triangle is retained whole, so no visible edge arris can
+ * open). Positions in the sink are stored in the building-pad frame, so the
+ * world comparison re-adds the pad base and landmark origin exactly. */
+function cullFullyBuriedSinkTriangles(
+  solid: ReturnType<typeof createSink>,
+  terrain: TerrainSampler,
+  cx: number,
+  cz: number,
+  padBase: number,
+  marginMeters: number,
+): number {
+  const positions = solid.positions;
+  const normals = solid.normals;
+  const colors = solid.colors;
+  const keptPositions: number[] = [];
+  const keptNormals: number[] = [];
+  const keptColors: number[] = [];
+  let culled = 0;
+  for (let index = 0; index + 8 < positions.length; index += 9) {
+    let minBurial = Infinity;
+    for (let vertex = 0; vertex < 3; vertex += 1) {
+      const offset = index + vertex * 3;
+      const worldX = positions[offset]! + cx;
+      const worldY = positions[offset + 1]! + padBase;
+      const worldZ = positions[offset + 2]! + cz;
+      minBurial = Math.min(minBurial, terrain.sampleHeight(worldX, worldZ) - worldY);
+    }
+    if (minBurial >= marginMeters) {
+      culled += 1;
+      continue;
+    }
+    for (let component = 0; component < 9; component += 1) {
+      keptPositions.push(positions[index + component]!);
+      keptNormals.push(normals[index + component]!);
+      keptColors.push(colors[index + component]!);
+    }
+  }
+  if (culled > 0) {
+    solid.positions = keptPositions;
+    solid.normals = keptNormals;
+    solid.colors = keptColors;
+    solid.triangleCount -= culled;
+  }
+  return culled;
+}
+
 export function buildNewCabellLandmark(
   group: THREE.Group,
   position: readonly [number, number],
@@ -3265,6 +3373,14 @@ export function buildNewCabellLandmark(
   const solidRouteMasonry = pushSolidRouteWallMasonry(solid, terrain, cx, cz, pad.base);
   const courtyardStairs = buildNewCabellMeasuredStairs(solid, terrain, cx, cz, pad.base);
 
+  // NCSEAT1: recover the curved bench-wall triangle cost by culling generated
+  // triangles that are provably invisible under the opaque terrain surface.
+  // The 0.1 m margin is deliberately conservative against heightfield
+  // interpolation; only whole triangles whose every vertex is buried deeper
+  // than the margin are dropped, so no visible arris or seam can open.
+  if (terrain) {
+    cullFullyBuriedSinkTriangles(solid, terrain, cx, cz, pad.base, 0.1);
+  }
   const punchedWindows = rhythm.reduce((sum, item) => sum + item.windows, 0);
   const projectingBayPiers = rhythm.reduce((sum, item) => sum + item.piers, 0);
   finishLandmark(group, "landmark-new-cabell-hall", cx, cz, solid, glazing, materials, {

@@ -11,6 +11,21 @@ import {
   pathSurfaceJointSpec,
 } from "../src/game/world/hardscape";
 import { collectMeasuredStairRuns } from "../src/game/world/steps";
+import { createCollisionSystem } from "../src/game/world/collision";
+import {
+  NEW_CABELL_COURT_EDGE_BASE_RECESS_METERS,
+  NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS,
+  NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS,
+  NEW_CABELL_COURT_EDGE_WIDTH_METERS,
+  NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS,
+  newCabellCourtEdgeBaseY,
+  newCabellCourtEdgeCollisionRuns,
+  newCabellCourtEdgeFrames,
+  newCabellCourtEdgeMaxArrisDeviationMeters,
+  newCabellCourtEdgeProbes,
+  sampleNewCabellCourtEdgeFrame,
+} from "../src/game/world/new-cabell-court-edge";
+import { NEW_CABELL_COURT_SURFACE_LIFT } from "../src/game/world/landmarks/new-cabell";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler";
 import type { WorldSnapshot } from "../src/types/world";
 
@@ -270,7 +285,10 @@ describe("New Cabell Hall measured massing", () => {
     const { materials, landmark } = buildNewCabell();
     const triangles = triangleCount(landmark);
 
-    expect(triangles).toBeLessThanOrEqual(3152);
+    // NCSEAT1 hard renderer ceiling: the isolated landmark must not exceed
+    // the 3085-triangle lane ceiling; the bench-wall reconstruction is required
+    // to recover any triangles it spends inside the same owner file.
+    expect(triangles).toBeLessThanOrEqual(3085);
     expect(triangles).toBeLessThanOrEqual(3200);
     let mergedMeshCount = 0;
     landmark.traverse((child) => {
@@ -311,7 +329,11 @@ describe("New Cabell Hall measured massing", () => {
     expect(features.courtyardNarrowMeasuredWalkwayFinish).toBe(true);
     expect(features.courtyardCurvedStoneEdgeSegments).toBeGreaterThanOrEqual(3);
     expect(features.courtyardCurvedStoneEdgeWidthMeters).toBeLessThanOrEqual(0.32);
-    expect(features.courtyardCurvedStoneEdgeHeightMeters).toBeLessThanOrEqual(0.14);
+    // NCSEAT1: the curved edge is a seat-height soapstone bench wall inside the
+    // documented 0.42-0.46 m bounded inference band rather than the former low
+    // 0.14 m edging strip.
+    expect(features.courtyardCurvedStoneEdgeHeightMeters).toBeGreaterThanOrEqual(0.42);
+    expect(features.courtyardCurvedStoneEdgeHeightMeters).toBeLessThanOrEqual(0.46);
     expect(features.courtyardLayeredPlantingBeds).toBe(3);
     // NCPLANT1 keeps the exact measured bed arrises but replaces the former
     // continuous extruded planting prisms with explicit mulch surface ownership
@@ -429,4 +451,295 @@ describe("New Cabell Hall measured massing", () => {
     materials.dispose();
   });
 
+});
+
+describe("NCSEAT1 curved soapstone bench wall", () => {
+  interface BenchTriangle {
+    points: [readonly [number, number, number], readonly [number, number, number], readonly [number, number, number]];
+    r: number;
+    g: number;
+    b: number;
+    ny: number;
+  }
+
+  function benchTriangles(object: THREE.Object3D): BenchTriangle[] {
+    const triangles: BenchTriangle[] = [];
+    object.updateMatrixWorld(true);
+    object.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      const position = child.geometry.getAttribute("position");
+      const normal = child.geometry.getAttribute("normal");
+      const color = child.geometry.getAttribute("color");
+      if (!color) return;
+      for (let index = 0; index + 2 < position.count; index += 3) {
+        const points = [] as unknown as BenchTriangle["points"];
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        let ny = 0;
+        for (let offset = 0; offset < 3; offset += 1) {
+          const vertex = new THREE.Vector3(position.getX(index + offset), position.getY(index + offset), position.getZ(index + offset)).applyMatrix4(child.matrixWorld);
+          points[offset] = [vertex.x, vertex.y, vertex.z];
+          r += color.getX(index + offset) / 3;
+          g += color.getY(index + offset) / 3;
+          b += color.getZ(index + offset) / 3;
+          ny += normal.getY(index + offset) / 3;
+        }
+        triangles.push({ points, r, g, b, ny });
+      }
+    });
+    return triangles;
+  }
+
+  function surfaceYAt(triangles: readonly BenchTriangle[], x: number, z: number, filter: (triangle: BenchTriangle) => boolean): number | null {
+    let best: number | null = null;
+    for (const triangle of triangles) {
+      if (!filter(triangle)) continue;
+      const [a, b, c] = triangle.points;
+      const denominator = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+      if (Math.abs(denominator) < 1e-10) continue;
+      const wa = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / denominator;
+      const wb = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / denominator;
+      const wc = 1 - wa - wb;
+      if (wa < -1e-7 || wb < -1e-7 || wc < -1e-7) continue;
+      const y = a[1] * wa + b[1] * wb + c[1] * wc;
+      if (best === null || y > best) best = y;
+    }
+    return best;
+  }
+
+  it("keeps the bench crown inside the 0.42-0.46 m bounded seat band above the finished adjacent surface at every owner frame with exact width", () => {
+    const { materials, landmark } = buildNewCabell();
+    const triangles = benchTriangles(landmark);
+    const terrainSampler = createTerrainSampler(world.terrain);
+    const probes = newCabellCourtEdgeProbes([0.04, 0.2, 0.313, 0.45, 0.587, 0.72, 0.86], terrainSampler);
+    const finishedHeights: number[] = [];
+    const rawTerrainHeights: number[] = [];
+    for (const probe of probes) {
+      // The pale soapstone cap seat surface is horizontal, pale, and upward.
+      const capY = surfaceYAt(triangles, probe.x, probe.z, (triangle) => triangle.ny > 0.9 && triangle.r > 0.5 && triangle.g > 0.5);
+      expect(capY, `cap present at fraction ${probe.fraction}`).not.toBeNull();
+      // Finished-surface datum: scan the rendered mesh for the highest upward
+      // mineral surface strictly below the cap at the inner arris position;
+      // fall back to the documented terrain-plus-lift court contract when the
+      // exact scan line lands on a joint. This is the adjacent court/walk
+      // finish a seated person actually stands on, not the bare centerline.
+      const finishedY = surfaceYAt(
+        triangles,
+        probe.innerX,
+        probe.innerZ,
+        (triangle) => triangle.ny > 0.9 && triangle.points.every((point) => point[1] < probe.topY - 0.05),
+      );
+      const rawTerrainY = terrainSampler.sampleHeight(probe.innerX, probe.innerZ);
+      const contractFinishedY = rawTerrainY + NEW_CABELL_COURT_SURFACE_LIFT;
+      const datumY = finishedY ?? contractFinishedY;
+      // The measured finished surface must stay within 25 mm of the documented
+      // terrain-plus-lift contract wherever the scan resolves it.
+      if (finishedY !== null) {
+        expect(Math.abs(finishedY - contractFinishedY), `finished surface contract at fraction ${probe.fraction}`).toBeLessThanOrEqual(0.025);
+      }
+      finishedHeights.push(capY! - datumY);
+      rawTerrainHeights.push(capY! - rawTerrainY);
+    }
+    for (const [index, height] of finishedHeights.entries()) {
+      expect(height, `seat height above finished surface at probe ${index}`).toBeGreaterThanOrEqual(0.42);
+      expect(height, `seat height above finished surface at probe ${index}`).toBeLessThanOrEqual(0.46);
+    }
+    for (const [index, height] of rawTerrainHeights.entries()) {
+      expect(height, `seat height above raw terrain at probe ${index}`).toBeGreaterThanOrEqual(0.4);
+      expect(height, `seat height above raw terrain at probe ${index}`).toBeLessThanOrEqual(0.47);
+    }
+    expect(NEW_CABELL_COURT_EDGE_WIDTH_METERS).toBeCloseTo(0.32, 8);
+    expect(NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS).toBeGreaterThanOrEqual(0.42);
+    expect(NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS).toBeLessThanOrEqual(0.47);
+    materials.dispose();
+  });
+
+  it("follows the measured curved walkway arris within walking-scale tolerance rather than flattening the curve", () => {
+    // Every interior owner boundary sits on a measured profile vertex, so the
+    // piecewise-linear owner chain reproduces the measured curve kinks. The
+    // residual deviation is the small end-span and offset-normal artifact only.
+    const deviation = newCabellCourtEdgeMaxArrisDeviationMeters();
+    expect(deviation).toBeLessThanOrEqual(0.1);
+  });
+
+  it("separates the pale cap from the dark recessed base with a real geometric recess and grounded end conditions", () => {
+    const { materials, landmark } = buildNewCabell();
+    const triangles = benchTriangles(landmark);
+    const terrainSampler2 = createTerrainSampler(world.terrain);
+    const probes = newCabellCourtEdgeProbes([0.1, 0.313, 0.5, 0.7, 0.84], terrainSampler2);
+    let paleCapTriangles = 0;
+    let darkBaseTriangles = 0;
+    for (const triangle of triangles) {
+      const cx = (triangle.points[0][0] + triangle.points[1][0] + triangle.points[2][0]) / 3;
+      const cz = (triangle.points[0][2] + triangle.points[1][2] + triangle.points[2][2]) / 3;
+      const cy = (triangle.points[0][1] + triangle.points[1][1] + triangle.points[2][1]) / 3;
+      const near = probes.some((probe) => Math.hypot(cx - probe.x, cz - probe.z) < 7.5 && Math.abs(cy - probe.frameY) < 0.75);
+      if (!near) continue;
+      if (triangle.ny > 0.9 && triangle.r > 0.5) paleCapTriangles += 1;
+      if (Math.abs(triangle.ny) < 0.35 && triangle.r < 0.12 && triangle.g < 0.12) darkBaseTriangles += 1;
+    }
+    // Per-segment arris verification: on every owner segment the court-facing
+    // rear arris must carry a pale vertical cap-thickness band just below the
+    // crown (not dark all the way to the top), and the walking-facing inner
+    // arris must carry the same pale cap cheek. Triangles are matched by
+    // perpendicular distance to the exact owner arris line rather than by a
+    // probe radius, because long units place triangle centroids metres along
+    // the track from any probe station.
+    const frames = newCabellCourtEdgeFrames();
+    const sideSign = Math.sign(NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS) || 1;
+    const halfWidth = NEW_CABELL_COURT_EDGE_WIDTH_METERS / 2;
+    for (const lateralOffset of [
+      NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS + sideSign * halfWidth,
+      NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS - sideSign * halfWidth,
+    ]) {
+      for (let segment = 0; segment < frames.length - 1; segment += 1) {
+        const a = frames[segment]!;
+        const b = frames[segment + 1]!;
+        const ax = a.x + a.nx * lateralOffset;
+        const az = a.z + a.nz * lateralOffset;
+        const bx = b.x + b.nx * lateralOffset;
+        const bz = b.z + b.nz * lateralOffset;
+        const length = Math.max(1e-7, Math.hypot(bx - ax, bz - az));
+        const dxl = (bx - ax) / length;
+        const dzl = (bz - az) / length;
+        const baseA = newCabellCourtEdgeBaseY(a, terrainSampler2);
+        const baseB = newCabellCourtEdgeBaseY(b, terrainSampler2);
+        const topMax = Math.max(baseA, baseB) + NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS;
+        const topMin = Math.min(baseA, baseB) + NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS;
+        const found = triangles.some((triangle) => {
+          const cx = (triangle.points[0][0] + triangle.points[1][0] + triangle.points[2][0]) / 3;
+          const cz = (triangle.points[0][2] + triangle.points[1][2] + triangle.points[2][2]) / 3;
+          const cy = (triangle.points[0][1] + triangle.points[1][1] + triangle.points[2][1]) / 3;
+          const perpendicular = Math.abs((cx - ax) * dzl - (cz - az) * dxl);
+          const along = (cx - ax) * dxl + (cz - az) * dzl;
+          return Math.abs(triangle.ny) < 0.35
+            && triangle.r > 0.3 && triangle.g > 0.3
+            && perpendicular < 0.25
+            && along > -0.6 && along < length + 0.6
+            && cy > topMin - NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS - 0.03
+            && cy < topMax + 0.02;
+        });
+        expect(found, `pale cap band at segment ${segment} lateral ${lateralOffset}`).toBe(true);
+      }
+    }
+    // The evidence construction is a thick pale cap over a dark recessed
+    // base/shadow line; both families must exist as distinct generated mineral
+    // colors rather than one flat blue-gray strip.
+    expect(paleCapTriangles).toBeGreaterThanOrEqual(6);
+    expect(darkBaseTriangles).toBeGreaterThanOrEqual(6);
+    expect(NEW_CABELL_COURT_EDGE_BASE_RECESS_METERS).toBeGreaterThanOrEqual(0.02);
+    expect(NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS).toBeGreaterThanOrEqual(0.06);
+    expect(NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS).toBeLessThanOrEqual(0.12);
+
+    // End condition: at both bounded chain ends the wall bottom is embedded in
+    // the local surface rather than floating or buried beyond the 65 mm gate.
+    const ends = newCabellCourtEdgeProbes([0.04, 0.86], terrainSampler2);
+    const terrainSampler = terrainSampler2;
+    for (const end of ends) {
+      const surfaceY = terrainSampler.sampleHeight(end.innerX, end.innerZ);
+      const embedDepth = surfaceY - end.bottomY;
+      expect(embedDepth, `end ${end.fraction} buried beyond 65 mm`).toBeLessThanOrEqual(0.065);
+      expect(embedDepth, `end ${end.fraction} floating`).toBeGreaterThanOrEqual(-0.005);
+    }
+    materials.dispose();
+  });
+
+  it("blocks lateral capsule entry only along the bounded curved-edge chain while the center walkway stays free", () => {
+    const collision = createCollisionSystem(world);
+    const terrainSampler3 = createTerrainSampler(world.terrain);
+    const probes = newCabellCourtEdgeProbes([0.1, 0.313, 0.5, 0.7, 0.84], terrainSampler3);
+    const runs = newCabellCourtEdgeCollisionRuns(terrainSampler3);
+    // Bounded collider count: exactly the rendered owner segments (one run per
+    // measured-profile-vertex span), not a dense resample or a widened skin.
+    expect(runs.length).toBeLessThanOrEqual(10);
+    expect(runs.length).toBeGreaterThanOrEqual(4);
+    let blocked = 0;
+    let free = 0;
+    for (const probe of probes) {
+      const feet = probe.baseY + 0.03;
+      const acrossX = probe.outerX - probe.innerX;
+      const acrossZ = probe.outerZ - probe.innerZ;
+      const acrossLength = Math.max(1e-7, Math.hypot(acrossX, acrossZ));
+      const ux = acrossX / acrossLength;
+      const uz = acrossZ / acrossLength;
+      const capsuleRadius = 0.35;
+      const clearanceMargin = 0.05;
+      const innerHits = collision.resolveCapsule(probe.innerX, probe.innerZ, capsuleRadius, feet, feet + 1.8).filter((hit) => hit.id.startsWith("new-cabell-court-edge"));
+      const outerHits = collision.resolveCapsule(probe.outerX, probe.outerZ, capsuleRadius, feet, feet + 1.8).filter((hit) => hit.id.startsWith("new-cabell-court-edge"));
+      expect(innerHits.length, `bench blocks walking-side arris at fraction ${probe.fraction}`).toBeGreaterThan(0);
+      expect(outerHits.length, `bench blocks court-side arris at fraction ${probe.fraction}`).toBeGreaterThan(0);
+      blocked += innerHits.length + outerHits.length;
+
+      // Non-tautological negative controls: once the capsule center is far
+      // enough beyond either arris that its 0.35 m radius cannot overlap the
+      // 0.32 m wall, the bench owner must not leak into circulation. Contact
+      // arrises are positive controls; these approach positions are free.
+      const clearOffset = capsuleRadius + clearanceMargin;
+      const innerClearX = probe.innerX - ux * clearOffset;
+      const innerClearZ = probe.innerZ - uz * clearOffset;
+      const outerClearX = probe.outerX + ux * clearOffset;
+      const outerClearZ = probe.outerZ + uz * clearOffset;
+      expect(
+        collision.resolveCapsule(innerClearX, innerClearZ, capsuleRadius, feet, feet + 1.8).filter((hit) => hit.id.startsWith("new-cabell-court-edge")),
+        `walking-side approach free at fraction ${probe.fraction}`,
+      ).toEqual([]);
+      expect(
+        collision.resolveCapsule(outerClearX, outerClearZ, capsuleRadius, feet, feet + 1.8).filter((hit) => hit.id.startsWith("new-cabell-court-edge")),
+        `court-side approach free at fraction ${probe.fraction}`,
+      ).toEqual([]);
+
+      const centerHits = collision.resolveCapsule(probe.centerWalkX, probe.centerWalkZ, capsuleRadius, feet, feet + 1.8).filter((hit) => hit.id.startsWith("new-cabell-court-edge"));
+      expect(centerHits, `center walkway free at fraction ${probe.fraction}`).toEqual([]);
+      free += 1;
+      // Walking support on the center walkway is unchanged by the bench owner:
+      // raycast support must remain the terrain-conforming mineral datum.
+      const support = collision.raycastDown(probe.centerWalkX, probe.centerWalkZ, probe.frameY + 1.2);
+      expect(support, `walk support fraction ${probe.fraction}`).not.toBeNull();
+      expect(Math.abs(support! - probe.frameY), `walk support delta fraction ${probe.fraction}`).toBeLessThanOrEqual(0.06);
+    }
+    expect(blocked).toBeGreaterThanOrEqual(probes.length * 2);
+    expect(free).toBe(probes.length);
+
+    // Longitudinal negative controls outside the bounded 0.04-0.86 chain: the
+    // bench collider must terminate with the visible wall rather than leaking
+    // along the circulation route. One metre-scale offsets are enough to be
+    // outside capsule-radius expansion while still probing the end condition.
+    for (const fraction of [0.01, 0.89]) {
+      const frame = sampleNewCabellCourtEdgeFrame(fraction);
+      const x = frame.x + frame.nx * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+      const z = frame.z + frame.nz * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+      const feet = terrainSampler3.sampleHeight(x, z) + 0.03;
+      expect(
+        collision.resolveCapsule(x, z, 0.35, feet, feet + 1.8).filter((hit) => hit.id.startsWith("new-cabell-court-edge")),
+        `beyond-end circulation free at fraction ${fraction}`,
+      ).toEqual([]);
+    }
+
+    // Explicit absolute vertical-datum contract: collision crowns use the
+    // measured chain elevation plus seat height with no pad-offset ambiguity.
+    // Segments carry constant elevation extents, so a collision crown is the
+    // maximum of its endpoints; it can never dip below the rendered sloped
+    // crown anywhere along the segment, and the over-span stays within 25 mm
+    // because chain elevations are nearly level across the bench run.
+    for (const [index, run] of runs.entries()) {
+      void index;
+      expect(run.topY - run.bottomY).toBeGreaterThanOrEqual(NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS);
+    }
+    const midProbes = newCabellCourtEdgeProbes([0.2, 0.52], terrainSampler3);
+    for (const probe of midProbes) {
+      const covering = runs.filter((run) => {
+        const minX = Math.min(run.ax, run.bx) - run.halfWidth - 0.01;
+        const maxX = Math.max(run.ax, run.bx) + run.halfWidth + 0.01;
+        const minZ = Math.min(run.az, run.bz) - run.halfWidth - 0.01;
+        const maxZ = Math.max(run.az, run.bz) + run.halfWidth + 0.01;
+        return probe.x >= minX && probe.x <= maxX && probe.z >= minZ && probe.z <= maxZ;
+      });
+      expect(covering.length, `collision cover at fraction ${probe.fraction}`).toBeGreaterThan(0);
+      for (const run of covering) {
+        expect(run.topY - probe.topY, `crown never below rendered crown at fraction ${probe.fraction}`).toBeGreaterThanOrEqual(-0.001);
+        expect(run.topY - probe.topY, `crown over-span bounded at fraction ${probe.fraction}`).toBeLessThanOrEqual(0.06);
+      }
+    }
+  });
 });
