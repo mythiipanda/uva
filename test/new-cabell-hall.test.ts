@@ -313,6 +313,7 @@ describe("New Cabell Hall measured massing", () => {
     const { materials, landmark } = buildNewCabell();
     const triangles = triangleCount(landmark);
 
+    expect(triangles).toBeLessThanOrEqual(3152);
     expect(triangles).toBeLessThanOrEqual(3200);
     let mergedMeshCount = 0;
     landmark.traverse((child) => {
@@ -355,12 +356,15 @@ describe("New Cabell Hall measured massing", () => {
     expect(features.courtyardCurvedStoneEdgeWidthMeters).toBeLessThanOrEqual(0.32);
     expect(features.courtyardCurvedStoneEdgeHeightMeters).toBeLessThanOrEqual(0.14);
     expect(features.courtyardLayeredPlantingBeds).toBe(3);
-    // NCPERIMETER3 replaces frame-keyed planting strips with exact edge-chain
-    // construction. Every measured walkway vertex is retained and collinear
-    // chainage stations are culled, yielding sixteen deliberate spans across
-    // the three beds without pointed end fins.
-    expect(features.courtyardLayeredPlantingBedSegments).toBe(16);
-    expect(features.courtyardRoundedContinuousPlantingMasses).toBe(true);
+    // NCPLANT1 keeps the exact measured bed arrises but replaces the former
+    // continuous extruded planting prisms with explicit mulch surface ownership
+    // and fragmented type-level low mixed planting clumps. Terrain-adaptive
+    // arris conformance yields seventeen deliberate bed spans.
+    expect(features.courtyardLayeredPlantingBedSegments).toBe(17);
+    expect(features.courtyardRoundedContinuousPlantingMasses).toBe(false);
+    expect(features.courtyardFragmentedMixedPlantingClumps).toBe(15);
+    expect(features.courtyardExposedMulchBedSurface).toBe(true);
+    expect(features.courtyardSpeciesLevelPlanting).toBe(false);
     expect(features.courtyardPlantingBedWidthMeters).toBeLessThanOrEqual(1.65);
     expect(features.courtyardFacadeClerestoryBays).toBeGreaterThanOrEqual(6);
     expect(features.courtyardClerestoryWalkingScaleReveals).toBe(features.courtyardFacadeClerestoryBays);

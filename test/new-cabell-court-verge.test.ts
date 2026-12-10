@@ -20,8 +20,8 @@ import type { WorldSnapshot } from "../src/types/world";
 
 type Vec2 = readonly [number, number];
 type Vec3 = readonly [number, number, number];
-type TriangleKind = "terrain" | "planting" | "mineral";
-type Ownership = "measured-footway-mineral" | "court-mineral" | "deliberate-planting" | "coherent-outside-court-terrain" | "unowned-bare-interior-transition";
+type TriangleKind = "terrain" | "planting" | "mulch" | "mineral";
+type Ownership = "measured-footway-mineral" | "court-mineral" | "deliberate-bed-vegetation" | "deliberate-mulch-bed-surface" | "coherent-outside-court-terrain" | "unowned-bare-interior-transition";
 
 const world = worldJson as unknown as WorldSnapshot;
 const terrain = createTerrainSampler(world.terrain);
@@ -77,7 +77,14 @@ function colorClose(r: number, g: number, b: number, hex: number, tintMin: numbe
 }
 
 function isPlantColor(r: number, g: number, b: number): boolean {
-  return [0x355f32, 0x47743c, 0x587f47].some((hex) => colorClose(r, g, b, hex, 0.78, 1.05));
+  // Actual generated vertex-color families: restrained mixed greens plus
+  // type-level dormant brown. This deliberately excludes the saturated terrain
+  // green and the much darker explicit mulch family below.
+  return [0x3f4731, 0x4e533a, 0x626248, 0x9a7a52].some((hex) => colorClose(r, g, b, hex, 0.72, 1.05));
+}
+
+function isMulchColor(r: number, g: number, b: number): boolean {
+  return colorClose(r, g, b, 0x6a432a, 0.6, 1.1);
 }
 
 function isCastMineralColor(r: number, g: number, b: number): boolean {
@@ -144,6 +151,7 @@ function collectTriangles(root: THREE.Object3D, source: CompositeTriangle["sourc
       let kind: TriangleKind | null = null;
       if (source === "terrain" && child.name.includes("heightfield")) kind = "terrain";
       else if (nearGrade && ny > 0.2 && isPlantColor(r, g, b)) kind = "planting";
+      else if (nearGrade && ny > 0.75 && isMulchColor(r, g, b)) kind = "mulch";
       else if (nearGrade && ny > 0.35 && isCastMineralColor(r, g, b)) kind = "mineral";
       if (!kind) continue;
       const courtMineral = kind === "mineral" && source === "landmark" && (colorClose(r, g, b, NEW_CABELL_COURT_CONCRETE, 0.982, 1.004) || colorClose(r, g, b, NEW_CABELL_COURT_JOINT, 0.978, 0.994));
@@ -252,6 +260,90 @@ function summarizeComponents(classes: Ownership[][], xs: readonly number[], zs: 
   return components.sort((a, b) => b.areaSquareMeters - a.areaSquareMeters);
 }
 
+function bedCenterlineChainages(bed: ReturnType<typeof newCabellPlantingBedConstructions>[number]): number[] {
+  const chainages = [0];
+  for (let index = 0; index < bed.centerline.length - 1; index += 1) {
+    const a = bed.centerline[index]!;
+    const b = bed.centerline[index + 1]!;
+    chainages.push(chainages[index]! + Math.hypot(b[0] - a[0], b[1] - a[1]));
+  }
+  return chainages;
+}
+
+function sampleBedLocalPoint(bed: ReturnType<typeof newCabellPlantingBedConstructions>[number], chainage: number, lateral: number): Vec2 {
+  const chainages = bedCenterlineChainages(bed);
+  const total = chainages[chainages.length - 1]!;
+  const clamped = Math.max(0, Math.min(total, chainage));
+  let segment = bed.centerline.length - 2;
+  for (let index = 0; index < chainages.length - 1; index += 1) {
+    if (clamped <= chainages[index + 1]! + 1e-7) {
+      segment = index;
+      break;
+    }
+  }
+  const a = bed.centerline[segment]!;
+  const b = bed.centerline[segment + 1]!;
+  const span = Math.max(1e-7, chainages[segment + 1]! - chainages[segment]!);
+  const t = Math.max(0, Math.min(1, (clamped - chainages[segment]!) / span));
+  const x = a[0] + (b[0] - a[0]) * t;
+  const z = a[1] + (b[1] - a[1]) * t;
+  const length = Math.max(1e-7, Math.hypot(b[0] - a[0], b[1] - a[1]));
+  const dx = (b[0] - a[0]) / length;
+  const dz = (b[1] - a[1]) / length;
+  return [x + dz * lateral, z - dx * lateral];
+}
+
+interface BedGeometryCensusRow {
+  readonly bed: string;
+  readonly kind: "vegetation-green" | "vegetation-dormant" | "mulch-bed-surface" | "other";
+  readonly colorKey: string;
+  readonly maxHeightAboveTerrainMeters: number;
+}
+
+function censusBedGeometry(landmark: THREE.Object3D, beds: ReturnType<typeof newCabellPlantingBedConstructions>): BedGeometryCensusRow[] {
+  const rows: BedGeometryCensusRow[] = [];
+  landmark.updateMatrixWorld(true);
+  landmark.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    const position = child.geometry.getAttribute("position");
+    const normal = child.geometry.getAttribute("normal");
+    const color = child.geometry.getAttribute("color");
+    if (!position || !normal || !color) return;
+    for (let index = 0; index + 2 < position.count; index += 3) {
+      const points: Vec3[] = [];
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let ny = 0;
+      for (let offset = 0; offset < 3; offset += 1) {
+        const vertexIndex = index + offset;
+        const point = new THREE.Vector3(position.getX(vertexIndex), position.getY(vertexIndex), position.getZ(vertexIndex)).applyMatrix4(child.matrixWorld);
+        points.push([point.x, point.y, point.z]);
+        r += color.getX(vertexIndex) / 3;
+        g += color.getY(vertexIndex) / 3;
+        b += color.getZ(vertexIndex) / 3;
+        ny += normal.getY(vertexIndex) / 3;
+      }
+      const cx = (points[0]![0] + points[1]![0] + points[2]![0]) / 3;
+      const cz = (points[0]![2] + points[1]![2] + points[2]![2]) / 3;
+      const bed = beds.find((candidate) => pointInRing([cx, cz], candidate.footprint));
+      if (!bed) continue;
+      let kind: BedGeometryCensusRow["kind"] = "other";
+      if (ny > 0.75 && r < 0.17 && r > g * 1.35 && g > b * 1.25) kind = "mulch-bed-surface";
+      else if (g > r * 1.08 && g > b * 1.35) kind = "vegetation-green";
+      else if (r > g * 1.08 && g > b * 1.3 && r >= 0.14) kind = "vegetation-dormant";
+      const maxHeightAboveTerrainMeters = Math.max(...points.map((point) => point[1] - terrain.sampleHeight(point[0], point[2])));
+      rows.push({
+        bed: bed.spec.id,
+        kind,
+        colorKey: `${r.toFixed(3)},${g.toFixed(3)},${b.toFixed(3)}`,
+        maxHeightAboveTerrainMeters,
+      });
+    }
+  });
+  return rows;
+}
+
 function interpolateEdgeY(edge: readonly Vec2[], terrainY: readonly number[], x: number, z: number, segmentIndex: number, t: number): number {
   return (terrainY[segmentIndex]! - 0.1) + ((terrainY[segmentIndex + 1]! - 0.1) - (terrainY[segmentIndex]! - 0.1)) * t;
 }
@@ -272,7 +364,8 @@ describe("New Cabell coherent planted corridor verges", () => {
     const counts: Record<Ownership, number> = {
       "measured-footway-mineral": 0,
       "court-mineral": 0,
-      "deliberate-planting": 0,
+      "deliberate-bed-vegetation": 0,
+      "deliberate-mulch-bed-surface": 0,
       "coherent-outside-court-terrain": 0,
       "unowned-bare-interior-transition": 0,
     };
@@ -294,13 +387,15 @@ describe("New Cabell coherent planted corridor verges", () => {
         const inCourt = pointInRing(point, courtRing);
         const mineral = hits.find((hit) => hit.triangle.kind === "mineral") ?? null;
         const courtMineral = hits.find((hit) => hit.triangle.courtMineral) ?? null;
-        const plantingHit = hits.find((hit) => hit.triangle.kind === "planting") ?? null;
-        if (inBed && courtMineral && (!plantingHit || Math.abs(courtMineral.y - plantingHit.y) <= 0.005 || courtMineral.y > plantingHit.y)) {
+        const bedOwnerHit = hits.find((hit) => hit.triangle.kind === "planting" || hit.triangle.kind === "mulch") ?? null;
+        if (inBed && courtMineral && (!bedOwnerHit || Math.abs(courtMineral.y - bedOwnerHit.y) <= 0.005 || courtMineral.y > bedOwnerHit.y)) {
           bedMineralOverlapSamples.push({ x, z, mineralY: courtMineral.y, top: top ? `${top.triangle.source}:${top.triangle.kind}` : "none" });
         }
         let classification: Ownership;
-        if (inBed && top && (top.triangle.kind === "planting" || top.triangle.kind === "terrain")) {
-          classification = "deliberate-planting";
+        if (inBed && top?.triangle.kind === "planting") {
+          classification = "deliberate-bed-vegetation";
+        } else if (inBed && top?.triangle.kind === "mulch") {
+          classification = "deliberate-mulch-bed-surface";
         } else if (!inBed && top?.triangle.kind === "planting") {
           classification = "unowned-bare-interior-transition";
         } else if (inFootway) {
@@ -321,10 +416,55 @@ describe("New Cabell coherent planted corridor verges", () => {
     }
 
     const components = summarizeComponents(classes, xs, zs);
+    const bedCoverage = beds.map((bed) => {
+      const chainages = bedCenterlineChainages(bed);
+      const total = chainages[chainages.length - 1]!;
+      const lateralSamples: number[] = [];
+      for (let lateral = -bed.spec.widthMeters / 2 + 0.14; lateral <= bed.spec.widthMeters / 2 - 0.14 + 1e-7; lateral += SCAN_STEP) {
+        lateralSamples.push(lateral);
+      }
+      let vegetation = 0;
+      let mulch = 0;
+      let other = 0;
+      let samples = 0;
+      let maxVegetationRunMeters = 0;
+      let currentRunSamples = 0;
+      for (let chainage = SCAN_STEP / 2; chainage < total; chainage += SCAN_STEP) {
+        let chainageHasVegetation = false;
+        for (const lateral of lateralSamples) {
+          const [x, z] = sampleBedLocalPoint(bed, chainage, lateral);
+          const top = surfacesAt(index, x, z)[0] ?? null;
+          samples += 1;
+          if (top?.triangle.kind === "planting") {
+            vegetation += 1;
+            chainageHasVegetation = true;
+          } else if (top?.triangle.kind === "mulch") {
+            mulch += 1;
+          } else {
+            other += 1;
+          }
+        }
+        if (chainageHasVegetation) {
+          currentRunSamples += 1;
+          maxVegetationRunMeters = Math.max(maxVegetationRunMeters, currentRunSamples * SCAN_STEP);
+        } else {
+          currentRunSamples = 0;
+        }
+      }
+      return {
+        id: bed.spec.id,
+        lengthMeters: Number(total.toFixed(3)),
+        samples,
+        vegetationCover: vegetation / Math.max(1, samples),
+        exposedMulchCover: mulch / Math.max(1, samples),
+        otherCover: other / Math.max(1, samples),
+        maxVegetationRunMeters: Number(maxVegetationRunMeters.toFixed(3)),
+      };
+    });
     const unownedFragments = components.filter((component) => component.classification === "unowned-bare-interior-transition");
-    const smallPlantingFragments = components.filter((component) => component.classification === "deliberate-planting" && component.areaSquareMeters < 0.5);
+    const smallPlantingFragments = components.filter((component) => component.classification === "deliberate-bed-vegetation" && component.areaSquareMeters < 0.5);
     const artifact = {
-      lane: "ncwalk1-hardscape",
+      lane: "ncplant1-verge",
       scanRegion: SCAN_REGION,
       sampleStepMeters: SCAN_STEP,
       lodCamera: LOD_CAMERA,
@@ -335,6 +475,7 @@ describe("New Cabell coherent planted corridor verges", () => {
         deliberateBeds: beds.map((bed) => ({ id: bed.spec.id, bounds: bed.bounds, footprintAreaSquareMeters: planarArea(bed.footprint), ownershipPieces: bed.ownershipPieces.length })),
       },
       counts,
+      bedCoverage,
       unscanned,
       components,
       unownedSamples: unownedSamples.slice(0, 80),
@@ -344,7 +485,7 @@ describe("New Cabell coherent planted corridor verges", () => {
     };
     mkdirSync(".artifacts", { recursive: true });
     writeFileSync(".artifacts/new-cabell-court-verge-composite-scan.json", `${JSON.stringify(artifact, null, 2)}\n`);
-    console.log("ncwalk1-composite-scan", JSON.stringify({ counts, unscanned, components: components.length, unowned: unownedSamples.length, missingFootway: missingMeasuredFootwaySamples.length, bedMineralOverlap: bedMineralOverlapSamples.length, scanTriangles: composite.triangles.length }));
+    console.log("ncplant1-composite-scan", JSON.stringify({ counts, unscanned, components: components.length, unowned: unownedSamples.length, missingFootway: missingMeasuredFootwaySamples.length, bedMineralOverlap: bedMineralOverlapSamples.length, scanTriangles: composite.triangles.length }));
 
     expect(unscanned).toBe(0);
     expect(missingMeasuredFootwaySamples).toEqual([]);
@@ -354,7 +495,15 @@ describe("New Cabell coherent planted corridor verges", () => {
     expect(bedMineralOverlapSamples).toEqual([]);
     expect(counts["measured-footway-mineral"]).toBeGreaterThan(100);
     expect(counts["court-mineral"]).toBeGreaterThan(1000);
-    expect(counts["deliberate-planting"]).toBeGreaterThan(100);
+    expect(counts["deliberate-bed-vegetation"]).toBeGreaterThan(100);
+    expect(counts["deliberate-mulch-bed-surface"]).toBeGreaterThan(250);
+    for (const coverage of bedCoverage) {
+      expect(coverage.vegetationCover, `${coverage.id} vegetation cover`).toBeGreaterThanOrEqual(0.25);
+      expect(coverage.vegetationCover, `${coverage.id} vegetation cover`).toBeLessThanOrEqual(0.65);
+      expect(coverage.exposedMulchCover, `${coverage.id} exposed mulch`).toBeGreaterThanOrEqual(0.3);
+      expect(coverage.maxVegetationRunMeters, `${coverage.id} continuous vegetation run`).toBeLessThanOrEqual(2.5);
+      expect(coverage.vegetationCover + coverage.exposedMulchCover, `${coverage.id} deliberate bed ownership`).toBeGreaterThan(0.95);
+    }
     composite.dispose();
   }, 30000);
 
@@ -363,9 +512,6 @@ describe("New Cabell coherent planted corridor verges", () => {
     const contact: Array<{ bed: string; side: string; maxPositiveGapMm: number; minimumEmbedMm: number; maxStationSpacingMeters: number }> = [];
     const arris: Array<{ bed: string; side: string; maxChordDeviationMm: number; probes: number }> = [];
     const endWidths: Array<{ bed: string; startWidthMeters: number; endWidthMeters: number }> = [];
-    let maxCrownHeightMeters = 0;
-    let minCrownHeightMeters = Infinity;
-
     for (const bed of beds) {
       for (const [sideName, edge] of [["positive", bed.positiveEdge], ["negative", bed.negativeEdge]] as const) {
         const edgeTerrain = edge.map(([x, z]) => terrain.sampleHeight(x, z));
@@ -405,19 +551,49 @@ describe("New Cabell coherent planted corridor verges", () => {
       }
       const widthAt = (index: number) => Math.hypot(bed.positiveEdge[index]![0] - bed.negativeEdge[index]![0], bed.positiveEdge[index]![1] - bed.negativeEdge[index]![1]);
       endWidths.push({ bed: bed.spec.id, startWidthMeters: widthAt(0), endWidthMeters: widthAt(bed.centerline.length - 1) });
-      for (let index = 0; index < bed.centerline.length; index += 1) {
-        const crownHeight = (0.425 + Math.sin(Math.abs(bed.spec.lateralCenterMeters) * 0.73 + 0.37 + index * 0.82) * 0.032) * bed.spec.heightScale;
-        maxCrownHeightMeters = Math.max(maxCrownHeightMeters, crownHeight);
-        minCrownHeightMeters = Math.min(minCrownHeightMeters, crownHeight);
-      }
     }
 
-    console.log("ncwalk1-hardscape-contact", JSON.stringify({ contact, arris, endWidths, crownHeightRangeMeters: [minCrownHeightMeters, maxCrownHeightMeters] }));
+    console.log("ncplant1-bed-contact", JSON.stringify({ contact, arris, endWidths }));
     expect(contact.every((row) => row.maxPositiveGapMm <= 5)).toBe(true);
     expect(contact.every((row) => row.minimumEmbedMm >= 20)).toBe(true);
     expect(arris.every((row) => row.maxChordDeviationMm <= 150)).toBe(true);
     expect(endWidths.every((row) => row.startWidthMeters >= 1.0 && row.endWidthMeters >= 1.0)).toBe(true);
-    expect(maxCrownHeightMeters).toBeLessThanOrEqual(0.46);
-    expect(minCrownHeightMeters).toBeGreaterThanOrEqual(0.3);
+  });
+
+  it("census proves fragmented mixed planting over explicit mulch within the bed triangle ceiling", () => {
+    const materials = createWorldMaterials();
+    const landmarkBuild = buildLandmarks(targetNewCabellWorld(), materials, terrain);
+    const landmark = landmarkBuild.group.getObjectByName("landmark-new-cabell-hall");
+    expect(landmark).toBeTruthy();
+    const beds = newCabellPlantingBedConstructions(terrain);
+    const rows = censusBedGeometry(landmark!, beds);
+    const ownedRows = rows.filter((row) => row.kind !== "other");
+    const mulchRows = rows.filter((row) => row.kind === "mulch-bed-surface");
+    const greenRows = rows.filter((row) => row.kind === "vegetation-green");
+    const dormantRows = rows.filter((row) => row.kind === "vegetation-dormant");
+    const vegetationRows = [...greenRows, ...dormantRows];
+    const distinctColors = new Set(ownedRows.map((row) => row.colorKey));
+    const maxHeight = Math.max(...vegetationRows.map((row) => row.maxHeightAboveTerrainMeters));
+    const summary = {
+      totalBedSurfaceAndPlantingTriangles: ownedRows.length,
+      mulchTriangles: mulchRows.length,
+      greenVegetationTriangles: greenRows.length,
+      dormantVegetationTriangles: dormantRows.length,
+      otherTrianglesInsideBedFootprints: rows.length - ownedRows.length,
+      distinctColorFamilies: distinctColors.size,
+      maxVegetationHeightAboveTerrainMeters: Number(maxHeight.toFixed(4)),
+    };
+    console.log("ncplant1-bed-geometry-census", JSON.stringify(summary));
+
+    expect(ownedRows.length).toBeLessThanOrEqual(120);
+    expect(ownedRows.length).toBeGreaterThanOrEqual(90);
+    expect(mulchRows.length).toBeGreaterThanOrEqual(30);
+    expect(vegetationRows.length).toBeGreaterThanOrEqual(60);
+    expect(greenRows.length).toBeGreaterThanOrEqual(20);
+    expect(dormantRows.length).toBeGreaterThanOrEqual(12);
+    expect(greenRows.length / vegetationRows.length).toBeLessThanOrEqual(0.75);
+    expect(distinctColors.size).toBeGreaterThanOrEqual(8);
+    expect(maxHeight).toBeLessThanOrEqual(0.46);
+    materials.dispose();
   });
 });

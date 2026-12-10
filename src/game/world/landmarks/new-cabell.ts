@@ -611,9 +611,11 @@ const COURTYARD_RAIL_METAL = 0x252d2f;
 const COURTYARD_STONE_CAP = 0xc4cfcd;
 const COURTYARD_STONE_FACE = 0xaaaead;
 const COURTYARD_STONE_RECESSED_BASE = 0x343a3b;
-const COURTYARD_PLANT_LOW = 0x355f32;
-const COURTYARD_PLANT_MID = 0x47743c;
-const COURTYARD_PLANT_HIGH = 0x587f47;
+const COURTYARD_PLANT_LOW = 0x3f4731;
+const COURTYARD_PLANT_MID = 0x4e533a;
+const COURTYARD_PLANT_HIGH = 0x626248;
+const COURTYARD_PLANT_DORMANT = 0x9a7a52;
+const COURTYARD_MULCH = 0x6a432a;
 
 const NEW_CABELL_STONE_EDGE_WIDTH = 0.32;
 const NEW_CABELL_STONE_EDGE_HEIGHT = 0.14;
@@ -872,14 +874,6 @@ function pushCurvedStoneEdge(
   return segments;
 }
 
-interface PlantingProfileStation {
-  readonly negativeBase: [number, number, number];
-  readonly negativeShoulder: [number, number, number];
-  readonly crown: [number, number, number];
-  readonly positiveShoulder: [number, number, number];
-  readonly positiveBase: [number, number, number];
-}
-
 function upwardSurfaceNormal(
   a: readonly [number, number, number],
   b: readonly [number, number, number],
@@ -904,12 +898,78 @@ function upwardSurfaceNormal(
   return [nx / length, ny / length, nz / length];
 }
 
-function plantingEndpointNormal(centerline: readonly Vec2[], atStart: boolean): [number, number, number] {
-  const a = atStart ? centerline[0]! : centerline[centerline.length - 2]!;
-  const b = atStart ? centerline[1]! : centerline[centerline.length - 1]!;
+interface BedCenterlineSample {
+  readonly x: number;
+  readonly z: number;
+  readonly dx: number;
+  readonly dz: number;
+  readonly nx: number;
+  readonly nz: number;
+  readonly frameY: number;
+}
+
+function bedCenterlineChainages(bed: NewCabellPlantingBedConstruction): number[] {
+  const chainages = [0];
+  for (let index = 0; index < bed.centerline.length - 1; index += 1) {
+    const a = bed.centerline[index]!;
+    const b = bed.centerline[index + 1]!;
+    chainages.push(chainages[index]! + Math.hypot(b[0] - a[0], b[1] - a[1]));
+  }
+  return chainages;
+}
+
+function sampleBedCenterline(bed: NewCabellPlantingBedConstruction, chainage: number): BedCenterlineSample {
+  const chainages = bedCenterlineChainages(bed);
+  const total = chainages[chainages.length - 1]!;
+  const clamped = clamp(chainage, 0, total);
+  let segment = bed.centerline.length - 2;
+  for (let index = 0; index < chainages.length - 1; index += 1) {
+    if (clamped <= chainages[index + 1]! + 1e-7) {
+      segment = index;
+      break;
+    }
+  }
+  const a = bed.centerline[segment]!;
+  const b = bed.centerline[segment + 1]!;
+  const span = Math.max(1e-7, chainages[segment + 1]! - chainages[segment]!);
+  const t = clamp((clamped - chainages[segment]!) / span, 0, 1);
+  const x = a[0] + (b[0] - a[0]) * t;
+  const z = a[1] + (b[1] - a[1]) * t;
   const length = Math.max(1e-7, Math.hypot(b[0] - a[0], b[1] - a[1]));
-  const sign = atStart ? -1 : 1;
-  return [(b[0] - a[0]) / length * sign, 0, (b[1] - a[1]) / length * sign];
+  const dx = (b[0] - a[0]) / length;
+  const dz = (b[1] - a[1]) / length;
+  const frame = bed.frames[segment]!;
+  return { x, z, dx, dz, nx: dz, nz: -dx, frameY: frame.y };
+}
+
+function pushVariedBedSurfaceQuad(
+  solid: ReturnType<typeof createSink>,
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+  c: readonly [number, number, number],
+  d: readonly [number, number, number],
+  hex: number,
+  tintA: number,
+  tintB: number,
+): void {
+  const abx = b[0] - a[0];
+  const aby = b[1] - a[1];
+  const abz = b[2] - a[2];
+  const acx = c[0] - a[0];
+  const acy = c[1] - a[1];
+  const acz = c[2] - a[2];
+  const crossX = aby * acz - abz * acy;
+  const crossY = abz * acx - abx * acz;
+  const crossZ = abx * acy - aby * acx;
+  const flip = crossY < 0;
+  const [r, g, bl] = colorRGB(hex);
+  if (flip) {
+    pushTri(solid, a[0], a[1], a[2], d[0], d[1], d[2], c[0], c[1], c[2], 0, 1, 0, r * tintA, g * tintA, bl * tintA);
+    pushTri(solid, a[0], a[1], a[2], c[0], c[1], c[2], b[0], b[1], b[2], 0, 1, 0, r * tintB, g * tintB, bl * tintB);
+  } else {
+    pushTri(solid, a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], 0, 1, 0, r * tintA, g * tintA, bl * tintA);
+    pushTri(solid, a[0], a[1], a[2], c[0], c[1], c[2], d[0], d[1], d[2], 0, 1, 0, r * tintB, g * tintB, bl * tintB);
+  }
 }
 
 function pushLayeredPlantingBed(
@@ -919,101 +979,105 @@ function pushLayeredPlantingBed(
   cz: number,
   padBase: number,
   terrain: TerrainSampler | undefined,
-): number {
-  // The exact mitered edge chains are shared with the court-mineral ownership
-  // footprint. The solid mass therefore meets the clipped mineral arris in
-  // plan instead of approximating that boundary with smoothed frame normals.
-  const sideEmbedMeters = 0.1;
-  const seed = Math.abs(bed.spec.lateralCenterMeters) * 0.73 + 0.37;
-  const stations: PlantingProfileStation[] = bed.centerline.map((point, index) => {
-    const positive = bed.positiveEdge[index]!;
-    const negative = bed.negativeEdge[index]!;
-    const fallbackY = bed.frames[index]!.y;
-    const positiveTerrain = terrain ? terrain.sampleHeight(positive[0], positive[1]) : fallbackY;
-    const negativeTerrain = terrain ? terrain.sampleHeight(negative[0], negative[1]) : fallbackY;
-    const centerTerrain = terrain ? terrain.sampleHeight(point[0], point[1]) : fallbackY;
-    const crownHeight = (0.425 + Math.sin(seed + index * 0.82) * 0.032) * bed.spec.heightScale;
-    // A high shoulder gives the narrow bed a broad planted top instead of a
-    // triangular fin: the crown remains a low continuous ridge, but most of
-    // the measured bed width is visibly occupied by foliage. The separate
-    // base row drops vertically below grade, so the contact condition is an
-    // embedded planted side wall rather than a surface feathered underneath
-    // adjoining terrain.
-    const edgeShoulderHeight = Math.max(0.24, crownHeight * 0.68);
-    return {
-      negativeBase: [negative[0] - cx, negativeTerrain - padBase - sideEmbedMeters, negative[1] - cz],
-      negativeShoulder: [negative[0] - cx, negativeTerrain - padBase + edgeShoulderHeight, negative[1] - cz],
-      crown: [point[0] - cx, centerTerrain - padBase + crownHeight, point[1] - cz],
-      positiveShoulder: [positive[0] - cx, positiveTerrain - padBase + edgeShoulderHeight, positive[1] - cz],
-      positiveBase: [positive[0] - cx, positiveTerrain - padBase - sideEmbedMeters, positive[1] - cz],
-    };
-  });
+): { bedSegments: number; plantingClumps: number } {
+  // Direct New Cabell photosphere evidence rejects the former continuous green
+  // extrusion. The same measured bed footprint is now owned first by an
+  // explicit low dark-brown mulch/bed surface; separate type-level low planting
+  // clumps sit in that surface with long exposed gaps. This is intentionally
+  // not species geometry, leaf detail, or a surveyed mature planting height.
+  const mulchLiftMeters = 0.08;
+  const baseEmbedLiftMeters = 0.078;
+  const terrainY = (x: number, z: number, fallback: number): number => terrain ? terrain.sampleHeight(x, z) : fallback;
+  const localSurfacePoint = (x: number, z: number, fallback: number, lift: number): [number, number, number] => [
+    x - cx,
+    terrainY(x, z, fallback) - padBase + lift,
+    z - cz,
+  ];
 
-  const outwardNormal = (crown: readonly [number, number, number], edge: readonly [number, number, number]): [number, number, number] => {
-    const dx = edge[0] - crown[0];
-    const dz = edge[2] - crown[2];
-    const length = Math.max(1e-7, Math.hypot(dx, dz));
-    return [dx / length, 0, dz / length];
-  };
-
-  for (let index = 0; index < stations.length - 1; index += 1) {
-    const a = stations[index]!;
-    const b = stations[index + 1]!;
-    const tint = 0.97;
-    pushOrientedQuad(
+  for (let index = 0; index < bed.centerline.length - 1; index += 1) {
+    const fallbackA = bed.frames[index]!.y;
+    const fallbackB = bed.frames[index + 1]!.y;
+    const negativeA = bed.negativeEdge[index]!;
+    const negativeB = bed.negativeEdge[index + 1]!;
+    const positiveA = bed.positiveEdge[index]!;
+    const positiveB = bed.positiveEdge[index + 1]!;
+    const pulse = Math.sin(index * 1.91 + bed.spec.lateralCenterMeters * 0.73);
+    pushVariedBedSurfaceQuad(
       solid,
-      a.negativeBase,
-      b.negativeBase,
-      b.negativeShoulder,
-      a.negativeShoulder,
-      outwardNormal(a.crown, a.negativeShoulder),
-      COURTYARD_PLANT_MID,
-      tint * 0.9,
-    );
-    pushOrientedQuad(
-      solid,
-      a.negativeShoulder,
-      b.negativeShoulder,
-      b.crown,
-      a.crown,
-      upwardSurfaceNormal(a.negativeShoulder, b.negativeShoulder, b.crown),
-      COURTYARD_PLANT_HIGH,
-      tint,
-    );
-    pushOrientedQuad(
-      solid,
-      a.crown,
-      b.crown,
-      b.positiveShoulder,
-      a.positiveShoulder,
-      upwardSurfaceNormal(a.crown, b.crown, b.positiveShoulder),
-      COURTYARD_PLANT_HIGH,
-      tint,
-    );
-    pushOrientedQuad(
-      solid,
-      a.positiveBase,
-      b.positiveBase,
-      b.positiveShoulder,
-      a.positiveShoulder,
-      outwardNormal(a.crown, a.positiveShoulder),
-      COURTYARD_PLANT_MID,
-      tint * 0.9,
+      localSurfacePoint(negativeA[0], negativeA[1], fallbackA, mulchLiftMeters),
+      localSurfacePoint(negativeB[0], negativeB[1], fallbackB, mulchLiftMeters),
+      localSurfacePoint(positiveB[0], positiveB[1], fallbackB, mulchLiftMeters),
+      localSurfacePoint(positiveA[0], positiveA[1], fallbackA, mulchLiftMeters),
+      COURTYARD_MULCH,
+      0.74 + pulse * 0.075,
+      1.0 - pulse * 0.065,
     );
   }
 
-  // Full-width pentagonal end walls are deliberate blunt bed terminations.
-  // Their lower corners use the same embedded arris elevations as the long
-  // edges; the bed never tapers to a zero-width planform fin.
-  const pushEndCap = (station: PlantingProfileStation, atStart: boolean): void => {
-    const normal = plantingEndpointNormal(bed.centerline, atStart);
-    pushOrientedTri(solid, station.crown, station.negativeShoulder, station.negativeBase, normal, COURTYARD_PLANT_MID, 0.98);
-    pushOrientedTri(solid, station.crown, station.negativeBase, station.positiveBase, normal, COURTYARD_PLANT_MID, 0.98);
-    pushOrientedTri(solid, station.crown, station.positiveBase, station.positiveShoulder, normal, COURTYARD_PLANT_MID, 0.98);
+  const chainages = bedCenterlineChainages(bed);
+  const totalLength = chainages[chainages.length - 1]!;
+  const phase = bed.spec.id === "north" ? 0 : bed.spec.id === "south-west" ? 0.48 : 0.18;
+  let clumpIndex = 0;
+  let plantingClumps = 0;
+  const pointAt = (chainage: number, lateral: number, lift: number): [number, number, number] => {
+    const sample = sampleBedCenterline(bed, chainage);
+    const x = sample.x + sample.nx * lateral;
+    const z = sample.z + sample.nz * lateral;
+    return [x - cx, terrainY(x, z, sample.frameY) - padBase + lift, z - cz];
   };
-  pushEndCap(stations[0]!, true);
-  pushEndCap(stations[stations.length - 1]!, false);
-  return stations.length - 1;
+  for (let start = 0.55 + phase; start + 1.1 < totalLength - 0.3; start += 4.0) {
+    const desiredLength = 1.75 + Math.sin(clumpIndex * 1.7 + phase * 3) * 0.15;
+    const end = Math.min(start + desiredLength, totalLength - 0.4);
+    const length = end - start;
+    if (length < 1.1) break;
+    const centerLateral = Math.sin(clumpIndex * 2.13 + phase) * 0.055;
+    const edgeReserve = 0.045 + (clumpIndex % 3) * 0.008;
+    const halfWidth = Math.max(0.3, bed.spec.widthMeters / 2 - edgeReserve);
+    const startHalfWidth = halfWidth * (0.92 + Math.sin(clumpIndex * 1.31) * 0.055);
+    const endHalfWidth = halfWidth * (0.92 + Math.cos(clumpIndex * 1.17) * 0.055);
+    // Five irregular sloped facets form each low clump. Unlike the former
+    // chainage-extruded ridge, there is no continuous crown line: the apex is
+    // off-center, the perimeter is asymmetric, and adjacent facets alternate
+    // restrained green with brown/dormant type-level material. The perimeter
+    // is embedded below the explicit mulch surface so the mass emerges from
+    // the bed rather than floating over it.
+    const apexChainage = start + length * (0.42 + Math.sin(clumpIndex * 1.19) * 0.07);
+    const apexLateral = centerLateral + Math.sin(clumpIndex * 1.53) * 0.09;
+    const height = (0.27 + Math.sin(clumpIndex * 1.37 + phase * 2.0) * 0.035) * bed.spec.heightScale;
+    const mirror = clumpIndex % 2 === 0 ? 1 : -1;
+    const perimeter = [
+      pointAt(start + 0.025, centerLateral - mirror * startHalfWidth * 0.82, baseEmbedLiftMeters),
+      pointAt(start + length * 0.08, centerLateral + mirror * startHalfWidth * 0.9, baseEmbedLiftMeters),
+      pointAt(start + length * 0.5, centerLateral + mirror * endHalfWidth * (0.94 + (clumpIndex % 2) * 0.04), baseEmbedLiftMeters),
+      pointAt(end - 0.03, centerLateral + mirror * endHalfWidth * (0.18 + Math.sin(clumpIndex * 1.07) * 0.08), baseEmbedLiftMeters),
+      pointAt(end - length * 0.08, centerLateral - mirror * endHalfWidth * (0.88 + Math.cos(clumpIndex * 1.23) * 0.05), baseEmbedLiftMeters),
+    ];
+    const apex = pointAt(apexChainage, apexLateral, height);
+    const facetPalettes: readonly (readonly number[])[] = [
+      [COURTYARD_PLANT_LOW, COURTYARD_PLANT_LOW, COURTYARD_PLANT_DORMANT, COURTYARD_PLANT_DORMANT, COURTYARD_PLANT_DORMANT],
+      [COURTYARD_PLANT_LOW, COURTYARD_PLANT_DORMANT, COURTYARD_PLANT_DORMANT, COURTYARD_PLANT_DORMANT, COURTYARD_PLANT_DORMANT],
+      [COURTYARD_PLANT_DORMANT, COURTYARD_PLANT_DORMANT, COURTYARD_PLANT_DORMANT, COURTYARD_PLANT_LOW, COURTYARD_PLANT_MID],
+    ];
+    const palette = facetPalettes[clumpIndex % facetPalettes.length]!;
+    const tint = 0.84 + (clumpIndex % 3) * 0.055;
+    for (let facet = 0; facet < perimeter.length; facet += 1) {
+      const a = perimeter[facet]!;
+      const b = perimeter[(facet + 1) % perimeter.length]!;
+      pushOrientedTri(
+        solid,
+        a,
+        b,
+        apex,
+        upwardSurfaceNormal(a, b, apex),
+        palette[facet]!,
+        tint * (0.88 + (facet % 2) * 0.08),
+      );
+    }
+    plantingClumps += 1;
+    clumpIndex += 1;
+  }
+
+  return { bedSegments: bed.centerline.length - 1, plantingClumps };
 }
 
 // Measured inner-U footprint edges. Courtyard facade treatment is bounded by
@@ -1653,7 +1717,7 @@ export function newCabellPlantingBedConstruction(spec: NewCabellPlantingBedSpec,
         const middleY = heightAt(middle, lateral);
         maximumError = Math.max(maximumError, Math.abs(middleY - (startY + endY) / 2));
       }
-      if (maximumError > 0.1 && end - start > 0.28 && depth < 7) {
+      if (maximumError > 0.05 && end - start > 0.28 && depth < 7) {
         refineSpan(start, middle, depth + 1, output);
         refineSpan(middle, end, depth + 1, output);
       } else {
@@ -2536,6 +2600,7 @@ function buildCourtyardLandscape(
   stoneEdgeSegments: number;
   walkwayEdgeCheekSegments: number;
   plantingBedSegments: number;
+  fragmentedPlantingClumps: number;
   plantingBeds: number;
   plantingBedWidthMeters: number;
 } {
@@ -2558,8 +2623,9 @@ function buildCourtyardLandscape(
   // cost over a hundred triangles without adding walked support.
   const walkwayEdgeCheekSegments = 0;
   let plantingBedSegments = 0;
+  let fragmentedPlantingClumps = 0;
   for (const bed of plantingBedConstructions) {
-    plantingBedSegments += pushLayeredPlantingBed(
+    const planting = pushLayeredPlantingBed(
       solid,
       bed,
       cx,
@@ -2567,6 +2633,8 @@ function buildCourtyardLandscape(
       padBase,
       terrain,
     );
+    plantingBedSegments += planting.bedSegments;
+    fragmentedPlantingClumps += planting.plantingClumps;
   }
   return {
     courtLandscape: true,
@@ -2581,6 +2649,7 @@ function buildCourtyardLandscape(
     stoneEdgeSegments,
     walkwayEdgeCheekSegments,
     plantingBedSegments,
+    fragmentedPlantingClumps,
     plantingBeds: 3,
     plantingBedWidthMeters: 1.22,
   };
@@ -3327,7 +3396,10 @@ export function buildNewCabellLandmark(
     courtyardCurvedStoneEdgeHeightMeters: NEW_CABELL_STONE_EDGE_HEIGHT,
     courtyardLayeredPlantingBeds: courtyardLandscape.plantingBeds,
     courtyardLayeredPlantingBedSegments: courtyardLandscape.plantingBedSegments,
-    courtyardRoundedContinuousPlantingMasses: true,
+    courtyardRoundedContinuousPlantingMasses: false,
+    courtyardFragmentedMixedPlantingClumps: courtyardLandscape.fragmentedPlantingClumps,
+    courtyardExposedMulchBedSurface: true,
+    courtyardSpeciesLevelPlanting: false,
     courtyardPlantingBedWidthMeters: courtyardLandscape.plantingBedWidthMeters,
     courtyardFacadeClerestorySegments: courtyardFacadeBands.segments,
     courtyardFacadeClerestoryBays: courtyardFacadeBands.bays,
