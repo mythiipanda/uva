@@ -1,3 +1,4 @@
+import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
 import { createWorldMaterials } from "../src/game/render/materials";
@@ -9,6 +10,7 @@ import {
   COMMERCE_COURTYARD_MASKS,
   COMMERCE_TERRACE_BUILDING_IDS,
   createCommerceTerraceModel,
+  distanceToRingBoundary,
 } from "../src/game/world/commerce-terrace-model";
 import { createSink } from "../src/game/render/merge";
 import { createTerrainSampler, sampleRawTerrainHeight } from "../src/game/world/terrain-sampler";
@@ -23,6 +25,100 @@ function makeModel() {
 
 function pointInAnyRing(x: number, z: number, rings: readonly (readonly Vec2[])[]): boolean {
   return rings.some((ring) => pointInPolygon(x, z, ring));
+}
+
+type ScanTriangle = [
+  readonly [number, number, number],
+  readonly [number, number, number],
+  readonly [number, number, number],
+];
+
+interface ScanEntry {
+  triangle: ScanTriangle;
+  red: number;
+  green: number;
+  blue: number;
+}
+
+function scanMeshTriangles(object: THREE.Object3D): ScanEntry[] {
+  const triangles: ScanEntry[] = [];
+  object.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    const position = child.geometry.getAttribute("position");
+    const color = child.geometry.getAttribute("color");
+    for (let index = 0; index + 2 < position.count; index += 3) {
+      triangles.push({
+        triangle: [
+          [position.getX(index), position.getY(index), position.getZ(index)],
+          [position.getX(index + 1), position.getY(index + 1), position.getZ(index + 1)],
+          [position.getX(index + 2), position.getY(index + 2), position.getZ(index + 2)],
+        ],
+        red: (color.getX(index) + color.getX(index + 1) + color.getX(index + 2)) / 3,
+        green: (color.getY(index) + color.getY(index + 1) + color.getY(index + 2)) / 3,
+        blue: (color.getZ(index) + color.getZ(index + 1) + color.getZ(index + 2)) / 3,
+      });
+    }
+  });
+  return triangles;
+}
+
+function scanCentroid(entry: ScanEntry): [number, number, number] {
+  const [a, b, c] = entry.triangle;
+  return [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3, (a[2] + b[2] + c[2]) / 3];
+}
+
+function scanNormal(triangle: ScanTriangle): [number, number, number] {
+  const [a, b, c] = triangle;
+  const ux = b[0] - a[0];
+  const uy = b[1] - a[1];
+  const uz = b[2] - a[2];
+  const vx = c[0] - a[0];
+  const vy = c[1] - a[1];
+  const vz = c[2] - a[2];
+  const nx = uy * vz - uz * vy;
+  const ny = uz * vx - ux * vz;
+  const nz = ux * vy - uy * vx;
+  const length = Math.hypot(nx, ny, nz) || 1;
+  return [nx / length, ny / length, nz / length];
+}
+
+function isPlantingColor(entry: ScanEntry): boolean {
+  const green = entry.green > entry.red * 1.18 && entry.green > entry.blue * 1.18 && entry.green < 0.18;
+  // The restrained woody brown is intentionally much darker than mulch/soil
+  // and much less red-dominant than brick. Position/connectedness scans below
+  // prevent this from becoming a metadata-only classification.
+  const woody = entry.red > entry.green * 1.25
+    && entry.red < 0.12
+    && entry.green > entry.blue * 1.35
+    && entry.blue < 0.045;
+  return green || woody;
+}
+
+function planarWeights(triangle: ScanTriangle, x: number, z: number): [number, number, number] | null {
+  const [a, b, c] = triangle;
+  const denominator = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+  if (Math.abs(denominator) < 1e-10) return null;
+  const wa = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / denominator;
+  const wb = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / denominator;
+  const wc = 1 - wa - wb;
+  return wa >= -1e-7 && wb >= -1e-7 && wc >= -1e-7 ? [wa, wb, wc] : null;
+}
+
+function buildCommerceScanLandmark() {
+  const materials = createWorldMaterials();
+  const terrain = createTerrainSampler(world.terrain);
+  const result = buildLandmarks(world, materials, terrain);
+  const landmark = result.group.getObjectByName("landmark-commerce-precinct");
+  if (!landmark) throw new Error("missing landmark-commerce-precinct");
+  return {
+    landmark,
+    dispose: () => {
+      result.group.traverse((object) => {
+        if (object instanceof THREE.Mesh) object.geometry.dispose();
+      });
+      materials.dispose();
+    },
+  };
 }
 
 describe("Commerce terrace public realm integration", () => {
@@ -160,6 +256,204 @@ describe("Commerce terrace public realm integration", () => {
       }
       // but the union mineral+bed coverage must still cover it (coherent closure)
       expect(pointInAnyRing(cx, cz, COMMERCE_COURTYARD_MASKS) || pointInAnyRing(cx, cz, model.contactBands as unknown as (readonly Vec2[])[])).toBe(true);
+    }
+  }, 120000);
+
+  it("scan 14: generated planting census is cost-neutral, connected, and free of single-apex crown control", () => {
+    const model = makeModel();
+    const { landmark, dispose } = buildCommerceScanLandmark();
+    try {
+      const ownershipRings = [
+        ...model.plantedBeds.map((bed) => bed.polygon),
+        ...model.plantedMargins.flatMap((margin) => margin.pieces),
+      ];
+      const insideOwnership = (x: number, z: number): boolean => ownershipRings.some((ring) => pointInPolygon(x, z, ring) || distanceToRingBoundary(x, z, ring) < 0.02);
+      const plantingTriangles = scanMeshTriangles(landmark).filter((entry) => {
+        const [cx, , cz] = scanCentroid(entry);
+        return insideOwnership(cx, cz) && isPlantingColor(entry);
+      });
+
+      const parent = plantingTriangles.map((_, index) => index);
+      const find = (index: number): number => (parent[index] === index ? index : (parent[index] = find(parent[index]!)));
+      const union = (a: number, b: number): void => {
+        const ra = find(a);
+        const rb = find(b);
+        if (ra !== rb) parent[rb] = ra;
+      };
+      const vertexOwner = new Map<string, number>();
+      plantingTriangles.forEach((entry, index) => {
+        for (const vertex of entry.triangle) {
+          const key = `${vertex[0].toFixed(4)},${vertex[1].toFixed(4)},${vertex[2].toFixed(4)}`;
+          const prior = vertexOwner.get(key);
+          if (prior === undefined) vertexOwner.set(key, index);
+          else union(index, prior);
+        }
+      });
+      const components = new Map<number, { entries: ScanEntry[]; indices: number[] }>();
+      plantingTriangles.forEach((entry, index) => {
+        const root = find(index);
+        const component = components.get(root) ?? { entries: [], indices: [] };
+        component.entries.push(entry);
+        component.indices.push(index);
+        components.set(root, component);
+      });
+
+      const componentSummaries: unknown[] = [];
+      const incidenceFailures: string[] = [];
+      const crownFailures: string[] = [];
+      for (const component of components.values()) {
+        const incidence = new Map<string, number>();
+        const vertexKeys = new Map<string, readonly [number, number, number]>();
+        for (const entry of component.entries) {
+          const seenInTriangle = new Set<string>();
+          for (const vertex of entry.triangle) {
+            const key = `${vertex[0].toFixed(4)},${vertex[1].toFixed(4)},${vertex[2].toFixed(4)}`;
+            vertexKeys.set(key, vertex);
+            if (!seenInTriangle.has(key)) {
+              incidence.set(key, (incidence.get(key) ?? 0) + 1);
+              seenInTriangle.add(key);
+            }
+          }
+        }
+        const maxIncidence = Math.max(...incidence.values());
+        const maxRatio = maxIncidence / component.entries.length;
+        const [cx, , cz] = scanCentroid(component.entries[0]!);
+        if (maxRatio > 0.35 + 1e-9) {
+          incidenceFailures.push(`${cx.toFixed(2)},${cz.toFixed(2)} ratio=${maxRatio.toFixed(3)}`);
+        }
+
+        const minY = Math.min(...component.entries.flatMap((entry) => entry.triangle.map((vertex) => vertex[1])));
+        const highPoints: [number, number, number][] = [];
+        for (const entry of component.entries) {
+          if (!(entry.green > entry.red * 1.18)) continue;
+          if (scanNormal(entry.triangle)[1] < 0.35) continue;
+          const centroid = scanCentroid(entry);
+          if (centroid[1] > minY + 0.13) highPoints.push(centroid);
+        }
+        const clusters: [number, number, number][][] = [];
+        for (const point of highPoints) {
+          const cluster = clusters.find((candidate) => {
+            const cc = candidate.reduce((sum, p) => [sum[0] + p[0] / candidate.length, sum[1] + p[1] / candidate.length, sum[2] + p[2] / candidate.length], [0, 0, 0] as [number, number, number]);
+            return Math.hypot(cc[0] - point[0], cc[2] - point[2]) < 0.07;
+          });
+          if (cluster) cluster.push(point);
+          else clusters.push([point]);
+        }
+        const centers = clusters.map((cluster) => cluster.reduce((sum, p) => [sum[0] + p[0] / cluster.length, sum[1] + p[1] / cluster.length, sum[2] + p[2] / cluster.length], [0, 0, 0] as [number, number, number]));
+        let maximumSeparation = 0;
+        let maximumVerticalSeparation = 0;
+        for (let a = 0; a < centers.length; a += 1) {
+          for (let b = a + 1; b < centers.length; b += 1) {
+            maximumSeparation = Math.max(maximumSeparation, Math.hypot(centers[a]![0] - centers[b]![0], centers[a]![2] - centers[b]![2]));
+            maximumVerticalSeparation = Math.max(maximumVerticalSeparation, Math.abs(centers[a]![1] - centers[b]![1]));
+          }
+        }
+        if (centers.length < 2 || (maximumSeparation < 0.12 && maximumVerticalSeparation < 0.03)) {
+          crownFailures.push(`${cx.toFixed(2)},${cz.toFixed(2)} centers=${centers.length} sep=${maximumSeparation.toFixed(3)} vsep=${maximumVerticalSeparation.toFixed(3)}`);
+        }
+        componentSummaries.push({
+          center: [Number(cx.toFixed(2)), Number(cz.toFixed(2))],
+          triangles: component.entries.length,
+          maxVertexIncidentRatio: Number(maxRatio.toFixed(3)),
+          crownFeatureClusters: centers.length,
+          crownFeatureSeparation: Number(maximumSeparation.toFixed(3)),
+          crownFeatureVerticalSeparation: Number(maximumVerticalSeparation.toFixed(3)),
+        });
+      }
+
+      console.log("scan14-planting-census", JSON.stringify({
+        triangles: plantingTriangles.length,
+        components: components.size,
+        componentSummaries,
+      }));
+      expect(plantingTriangles.length).toBe(147);
+      expect(components.size).toBe(7);
+      for (const component of components.values()) {
+        expect(component.entries.length).toBe(21);
+      }
+      expect(incidenceFailures, incidenceFailures.join(";")).toHaveLength(0);
+      expect(crownFailures, crownFailures.join(";")).toHaveLength(0);
+    } finally {
+      dispose();
+    }
+  }, 120000);
+
+  it("scan 15: upward-facing bed/margin sampling preserves exposed mulch soil instead of a continuous green blanket", () => {
+    const model = makeModel();
+    const { landmark, dispose } = buildCommerceScanLandmark();
+    try {
+      const triangles = scanMeshTriangles(landmark);
+      const upwardEntries = triangles.filter((entry) => scanNormal(entry.triangle)[1] > 0.42);
+      const ownershipRings = [
+        ...model.plantedBeds.map((bed) => bed.polygon),
+        ...model.plantedMargins.flatMap((margin) => margin.pieces),
+      ];
+      let samples = 0;
+      let vegetation = 0;
+      let exposedSoil = 0;
+      let otherSurface = 0;
+      const ringSummaries: unknown[] = [];
+      for (const ring of ownershipRings) {
+        const minX = Math.min(...ring.map((point) => point[0]));
+        const maxX = Math.max(...ring.map((point) => point[0]));
+        const minZ = Math.min(...ring.map((point) => point[1]));
+        const maxZ = Math.max(...ring.map((point) => point[1]));
+        let ringSamples = 0;
+        let ringVegetation = 0;
+        let ringSoil = 0;
+        for (let x = minX + 0.055; x <= maxX - 0.055 + 1e-9; x += 0.11) {
+          for (let z = minZ + 0.055; z <= maxZ - 0.055 + 1e-9; z += 0.11) {
+            if (!pointInPolygon(x, z, ring) || distanceToRingBoundary(x, z, ring) < 0.035) continue;
+            let bestY = -Infinity;
+            let best: ScanEntry | null = null;
+            for (const entry of upwardEntries) {
+              const weights = planarWeights(entry.triangle, x, z);
+              if (!weights) continue;
+              const y = weights[0] * entry.triangle[0][1] + weights[1] * entry.triangle[1][1] + weights[2] * entry.triangle[2][1];
+              if (y > bestY) {
+                bestY = y;
+                best = entry;
+              }
+            }
+            if (!best) continue;
+            samples += 1;
+            ringSamples += 1;
+            if (isPlantingColor(best)) {
+              vegetation += 1;
+              ringVegetation += 1;
+            } else if (best.red > 0.09 && best.red > best.green * 1.15 && best.green > best.blue * 1.2) {
+              exposedSoil += 1;
+              ringSoil += 1;
+            } else {
+              otherSurface += 1;
+            }
+          }
+        }
+        if (ringSamples > 0) {
+          ringSummaries.push({
+            samples: ringSamples,
+            vegetationCover: Number((ringVegetation / ringSamples).toFixed(3)),
+            exposedSoilCover: Number((ringSoil / ringSamples).toFixed(3)),
+          });
+        }
+      }
+      const vegetationCover = vegetation / samples;
+      const exposedSoilCover = exposedSoil / samples;
+      console.log("scan15-bed-surface-exposure", JSON.stringify({
+        samples,
+        vegetation,
+        vegetationCover: Number(vegetationCover.toFixed(3)),
+        exposedSoil,
+        exposedSoilCover: Number(exposedSoilCover.toFixed(3)),
+        otherSurface,
+        ringSummaries,
+      }));
+      expect(samples).toBeGreaterThan(120);
+      expect(vegetationCover).toBeGreaterThan(0.005);
+      expect(vegetationCover).toBeLessThan(0.35);
+      expect(exposedSoilCover).toBeGreaterThan(0.55);
+    } finally {
+      dispose();
     }
   }, 120000);
 
