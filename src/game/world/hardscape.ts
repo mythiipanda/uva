@@ -2,6 +2,8 @@ import type { Vec2, WorldLine, WorldLineSurface } from "@/types/world";
 import {
   BRICK,
   BRICK_DARK,
+  CENTRAL_UNIT_PAVER_FIELD_KEY,
+  CENTRAL_UNIT_PAVER_MORTAR_KEY,
   CONCRETE,
   PARKING,
   PATH,
@@ -16,7 +18,7 @@ import {
 } from "../materials/palette";
 import { colorRGB, pushQuad, type SinkResolver } from "../render/merge";
 import { appendRingCrossings, majorAxis, pointInPolygon } from "./geo";
-import { pushFlatRibbonSideBandsTo, pushFlatRibbonTo } from "./ribbons";
+import { brickPaverLatticeForWidth, pushFlatRibbonSideBandsTo, pushFlatRibbonTo } from "./ribbons";
 import { pushTerrainConformingHorizontalTriangle, type TerrainConformance } from "./terrain-conformance";
 
 export const CROSSWALK_PAINT = 0xd9d4c7;
@@ -49,9 +51,54 @@ const PAVER_EDGE_BASE_Y = 0.062;
 export const PAVER_EDGE_Y = 0.108;
 export const PAVER_JOINT_Y = 0.112;
 export const PAVER_TRANSVERSE_JOINT_Y = 0.14;
+// Flush mineral-joint family for the exact measured central unit-paver target.
+// The walking field is at y=0.078; these are only millimetre-scale anti-z-fighting
+// clearances rather than raised cords. Transverse ribbons sit 0.8 mm above the
+// longitudinal family so their crossings cannot coplanar-flicker.
+export const CENTRAL_PAVER_JOINT_Y = 0.081;
+export const CENTRAL_PAVER_TRANSVERSE_JOINT_Y = 0.0818;
+export const CENTRAL_PAVER_TRANSVERSE_JOINT_WIDTH = 0.012;
 // Shallow derived arris depth for walking-scale joint definition. These are
 // construction-visualization depths, not measured OSM vertical dimensions.
 const CONTROL_JOINT_RELIEF_DROP = 0.006;
+
+/**
+ * Conservative measured central footway inventory whose already emitted
+ * construction is the staggered unit-paver lattice. CENTWALKMAT1's broader
+ * candidate list is deliberately filtered here: paving-stones ways shorter than
+ * 24 m or longer than 130 m emit only sparse non-rhythmic transverse joints in
+ * the existing runtime, so there is no staggered lattice for metadata to align
+ * with. The zero-length degenerate compiled way w1027221130 is excluded rather
+ * than admitted by inheritance; it has no measurable walking surface in the
+ * compiled world. Colonnade strips, pale New Cabell concrete, Ruppel/Commerce
+ * replacement paving, concrete, asphalt, and plaza surfaces remain excluded.
+ */
+export const MEASURED_CENTRAL_UNIT_PAVER_LINE_IDS = Object.freeze([
+  "w1204081216",
+  "w1211958966",
+  "w267801636",
+  "w267801639",
+  "w267801642",
+  "w273581524",
+  "w326167076",
+  "w338428756",
+  "w338430109",
+  "w339379996",
+  "w339385987",
+  "w339392155",
+  "w343019798",
+  "w344866071",
+  "w344866072",
+  "w60325396",
+]);
+const MEASURED_CENTRAL_UNIT_PAVER_LINE_ID_SET = new Set<string>(MEASURED_CENTRAL_UNIT_PAVER_LINE_IDS);
+
+export function isMeasuredCentralUnitPaverTarget(line: WorldLine): boolean {
+  if (!MEASURED_CENTRAL_UNIT_PAVER_LINE_ID_SET.has(line.id)) return false;
+  const surface = line.circulation?.surface;
+  if (surface === "brick") return line.circulation?.feature === "footway";
+  return surface === "paving-stones" && line.circulation?.feature === "footway";
+}
 
 export const RUPPEL_DRIVE_COMMERCE_PEDESTRIAN_WAY_ID = "w19779353";
 export const RUPPEL_DRIVE_PEDESTRIAN_JOINT_SPACING = 1.42;
@@ -377,11 +424,13 @@ export function pathSurfaceColor(line: WorldLine): number {
     case "concrete":
       return CONCRETE;
     case "paving-stones":
-      return line.circulation?.feature === "footway" ? PAVER_SURFACE : PLAZA;
+      return line.circulation?.feature === "footway"
+        ? isMeasuredCentralUnitPaverTarget(line) ? CENTRAL_UNIT_PAVER_FIELD_KEY : PAVER_SURFACE
+        : PLAZA;
     case "paved":
       return PLAZA;
     case "brick":
-      return PAVER_SURFACE;
+      return isMeasuredCentralUnitPaverTarget(line) ? CENTRAL_UNIT_PAVER_FIELD_KEY : PAVER_SURFACE;
     case "gravel":
       return GRAVEL_PATH;
     case "unpaved":
@@ -455,7 +504,13 @@ export function pathSurfaceJointSpec(line: WorldLine): PathJointSpec | null {
   if (surface === "brick" || (surface === "paving-stones" && line.circulation?.feature === "footway")) {
     const length = polylineLength(line.points);
     const rhythmic = surface === "brick" || (length >= 24 && length <= 130);
-    return { spacing: 0.64, depth: 0.034, hex: PAVER_MORTAR, construction: "brick-pavers", rhythmic };
+    return {
+      spacing: 0.64,
+      depth: 0.034,
+      hex: isMeasuredCentralUnitPaverTarget(line) ? CENTRAL_UNIT_PAVER_MORTAR_KEY : PAVER_MORTAR,
+      construction: "brick-pavers",
+      rhythmic,
+    };
   }
   if (surface === "paving-stones" || surface === "paved") return { spacing: 1.38, depth: 0.026, hex: CONTROL_JOINT, construction: "control-joints" };
   if (surface !== undefined) return null;
@@ -705,14 +760,24 @@ function pushBrickPaverConstructionTo(
     return count;
   }
 
-  const rowCount = Math.max(4, Math.min(6, Math.round((fieldHalf * 2) / 0.34)));
-  const rowWidth = (fieldHalf * 2) / rowCount;
-  const brickLength = Math.max(0.56, rowWidth * 2);
+  const lattice = brickPaverLatticeForWidth(width);
+  if (!lattice) return count;
+  const { rowCount, rowWidth, brickLength } = lattice;
+  const targetCentral = spec.hex === CENTRAL_UNIT_PAVER_MORTAR_KEY;
   const longitudinalJointWidth = Math.min(spec.depth, 0.012);
-  const transverseJointWidth = spec.depth;
+  const transverseJointWidth = targetCentral ? CENTRAL_PAVER_TRANSVERSE_JOINT_WIDTH : spec.depth;
+  const longitudinalJointY = targetCentral ? CENTRAL_PAVER_JOINT_Y : PAVER_JOINT_Y;
+  const transverseJointY = targetCentral ? CENTRAL_PAVER_TRANSVERSE_JOINT_Y : PAVER_TRANSVERSE_JOINT_Y;
+  // The lower target joint lift would otherwise tighten terrain-conformance
+  // tolerance and subdivide the same physical ribbons into more triangles. Keep
+  // the exact inherited vertical-error budget while the nominal anti-z-fighting
+  // clearance itself remains only a few millimetres in the emitted positions.
+  const jointConformance = targetCentral && terrainConformance
+    ? { ...terrainConformance, minimumClearance: Math.min(terrainConformance.minimumClearance, 0.008) }
+    : terrainConformance;
   for (let boundary = 1; boundary < rowCount; boundary += 1) {
     const lateral = -fieldHalf + rowWidth * boundary;
-    pushFlatRibbonTo(offsetPathPoints(points, lateral), longitudinalJointWidth, PAVER_JOINT_Y, spec.hex, sinkFor, 0, 1, terrainConformance);
+    pushFlatRibbonTo(offsetPathPoints(points, lateral), longitudinalJointWidth, longitudinalJointY, spec.hex, sinkFor, 0, 1, jointConformance);
     count += 1;
   }
 
@@ -728,12 +793,12 @@ function pushBrickPaverConstructionTo(
           [frame.cx + frame.nx * outer, frame.cz + frame.nz * outer],
         ],
         transverseJointWidth,
-        PAVER_TRANSVERSE_JOINT_Y,
+        transverseJointY,
         spec.hex,
         sinkFor,
         0,
         1,
-        terrainConformance,
+        jointConformance,
       );
       count += 1;
     }
