@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { BRICK, CONCRETE, GLASS, GRASS, TRIM_WHITE, WATER } from "../materials/palette";
+import { BRICK, CENTRAL_UNIT_PAVER_MORTAR_KEY, CONCRETE, GLASS, GRASS, TRIM_WHITE, WATER } from "../materials/palette";
 import { FACADE_SHADER_OPENING_GRIDS } from "../world/architecture/profiles";
 
 /** Reserved positive-color signatures for the Cobb/Shumway court mineral
@@ -55,6 +55,12 @@ const FACADE_TRIM_ALBEDO = linearColorGlsl(TRIM_WHITE);
 const FACADE_STONE_ALBEDO = linearColorGlsl(CONCRETE);
 const FACADE_GLASS_ALBEDO = linearColorGlsl(GLASS);
 const TURF_REFERENCE_ALBEDO = linearColorGlsl(GRASS);
+// The stable albedo is exactly the legacy PAVER_SURFACE hex owned by
+// hardscape.ts (0x835147). Metadata vertices cannot use their negative-red
+// ownership channels as albedo; the unit-paver shader therefore recenters on
+// this unchanged base and adds only zero-mean cell-owned variation.
+const CENTRAL_UNIT_PAVER_BASE_ALBEDO = linearColorGlsl(0x835147);
+const CENTRAL_UNIT_PAVER_MORTAR_ALBEDO = linearColorGlsl(CENTRAL_UNIT_PAVER_MORTAR_KEY);
 
 /**
  * Calibration constants for the shared two-tone material response. The split is
@@ -734,7 +740,30 @@ float uvaRooflineIndex = 5.0;
 float uvaHeightQ = 0.0;
 float uvaOpeningGridIndex = 0.0;
 float uvaSeedUnit = 0.5;
-if (uvaInputColor.r < -0.5) {
+float uvaCentralPaverLane = 0.0;
+vec2 uvaCentralPaverPath = vec2(0.0);
+float uvaCentralPaverRowCount = 0.0;
+float uvaCentralPaverRowWidth = 0.0;
+float uvaCentralPaverBrickLength = 0.0;
+float uvaCentralPaverFieldHalf = 0.0;
+// Central paver metadata lives in a negative-red integer range far above the
+// facade range (facade magnitude <8192; paver magnitude >12288 plus row data).
+// Green/blue remain small affine physical coordinates, so ordinary vertex-color
+// interpolation preserves chainage/lateral through terrain-conformance splits.
+if (uvaInputColor.r < -10000.0) {
+  float uvaCentralPaverPacked = floor(-uvaInputColor.r + 0.5) - 12288.0;
+  uvaCentralPaverRowCount = floor(uvaCentralPaverPacked / 16384.0);
+  float uvaCentralPaverBrickUnits = uvaCentralPaverPacked - uvaCentralPaverRowCount * 16384.0;
+  if (uvaCentralPaverRowCount >= 3.5 && uvaCentralPaverRowCount <= 6.5 && uvaCentralPaverBrickUnits > 1000.0) {
+    uvaCentralPaverLane = 1.0;
+    uvaCentralPaverBrickLength = uvaCentralPaverBrickUnits / 10000.0;
+    uvaCentralPaverRowWidth = uvaCentralPaverBrickLength * 0.5;
+    uvaCentralPaverFieldHalf = uvaCentralPaverRowWidth * uvaCentralPaverRowCount * 0.5;
+    uvaCentralPaverPath = uvaInputColor.gb;
+    diffuseColor.rgb = ${CENTRAL_UNIT_PAVER_BASE_ALBEDO};
+  }
+}
+if (uvaInputColor.r < -0.5 && uvaCentralPaverLane < 0.5) {
   uvaFacadeLane = 1.0;
   uvaFacadeUv = uvaInputColor.gb;
   // Facade metadata is split by numerical scale. The red channel carries only
@@ -914,6 +943,12 @@ if (uvaSurfaceDetail > 0.001) {
   float uvaCommerceRetainingMask = uvaCommerceRetainingKey * uvaCommerceCourtRegion * uvaVertical;
   float uvaCommerceBrickMask = uvaCommerceBrickKey * uvaCommerceCourtRegion * uvaHardscapeUpFacing;
   float uvaCommerceSlabMask = uvaCommerceSlabKey * uvaCommerceCourtRegion * uvaHardscapeUpFacing;
+  // Positive exact-color ownership for the already emitted target mortar
+  // ribbons. Field ownership is stricter still: the negative-red affine metadata
+  // lane decoded before the facade branch. Neither key is a broad red-hue mask.
+  float uvaCentralPaverMortarKey = 1.0 - smoothstep(0.0024, 0.004, distance(uvaInputColor, ${CENTRAL_UNIT_PAVER_MORTAR_ALBEDO}));
+  float uvaCentralPaverMortarMask = uvaCentralPaverMortarKey * uvaHardscapeUpFacing * (1.0 - uvaFacadeLane) * (1.0 - uvaCentralPaverLane);
+  float uvaCentralPaverMicroRelief = 0.0;
   // Retaining arrises reuse the repository's existing brick-unit/mortar/course
   // response rather than adding geometric brick courses, another material, or
   // a barcode-like overlay. Exact color, court envelope, and vertical-normal
@@ -1223,9 +1258,54 @@ if (uvaSurfaceDetail > 0.001) {
   uvaDetailColor = mix(uvaDetailColor, uvaPaintedTrimColor, uvaPaintedTrimMask * 0.56);
   float uvaClayMask = smoothstep(0.055, 0.1, uvaRedEdge) * uvaBrickHue
     * (1.0 - smoothstep(0.18, 0.3, uvaChroma)) * uvaHardscapeUpFacing * (1.0 - uvaGlassMask);
+  // The exact metadata-owned central paver field must not inherit the shared
+  // continuous clay noise cascade. Its replacement below is cell-owned.
+  uvaClayMask *= 1.0 - uvaCentralPaverLane;
   vec3 uvaClayColor = uvaGray + (uvaDetailColor - uvaGray) * (0.92 + uvaDetailMiddle * 0.08);
   uvaClayColor *= 1.0 + uvaMiddleCentered * 0.03 + uvaFineCentered * 0.04 + uvaWalkingGrain * 0.105 + uvaPavementBinderCentered * 0.09 + uvaHardscapePore * 0.058;
   uvaDetailColor = mix(uvaDetailColor, uvaClayColor, uvaClayMask * 0.8);
+
+  if (uvaCentralPaverLane > 0.5) {
+    // Decode the same running-bond lattice emitted by pushBrickPaverConstructionTo:
+    // rows are owned across lateral metres and alternate rows offset their station
+    // cells by half a brick. This is not a second mortar lattice; no joint lines
+    // are drawn here. Only deterministic integer cell ownership is decoded, while
+    // the existing narrow geometric ribbons remain the boundary owner. Exact
+    // open-Lawn bond dimensions remain inferred runtime construction, not measured
+    // historic evidence.
+    float uvaCentralPaverRowCoordinate = uvaCentralPaverPath.y / max(uvaCentralPaverRowWidth, 0.0001);
+    float uvaCentralPaverRowIndex = clamp(floor(uvaCentralPaverRowCoordinate), 0.0, uvaCentralPaverRowCount - 1.0);
+    float uvaCentralPaverStagger = mod(uvaCentralPaverRowIndex + 1000.0, 2.0) * uvaCentralPaverBrickLength * 0.5;
+    float uvaCentralPaverUnitIndex = floor((uvaCentralPaverPath.x + uvaCentralPaverStagger) / max(uvaCentralPaverBrickLength, 0.0001));
+    vec2 uvaCentralPaverCell = vec2(uvaCentralPaverUnitIndex, uvaCentralPaverRowIndex);
+    float uvaCentralPaverToneSeed = uvaHash12(uvaCentralPaverCell * 1.618034 + vec2(6.7, 12.1));
+    float uvaCentralPaverWarmthSeed = uvaHash12(uvaCentralPaverCell.yx * 2.317 + vec2(17.3, 4.6));
+    vec2 uvaCentralPaverPathDx = dFdx(uvaCentralPaverPath);
+    vec2 uvaCentralPaverPathDy = dFdy(uvaCentralPaverPath);
+    float uvaCentralPaverPathPitch = sqrt(max(length(uvaCentralPaverPathDx) * length(uvaCentralPaverPathDy), 0.0000001));
+    float uvaCentralPaverUnitFade = (1.0 - smoothstep(0.09, 0.24, uvaCentralPaverPathPitch))
+      * (1.0 - smoothstep(70.0, 165.0, uvaDetailDistance));
+    float uvaCentralPaverTone = 0.92 + uvaCentralPaverToneSeed * 0.16;
+    float uvaCentralPaverWarmth = (uvaCentralPaverWarmthSeed - 0.5) * 0.08;
+    float uvaCentralPaverMicro = uvaWalkingGrain * 0.022 + uvaHardscapePore * 0.012;
+    vec3 uvaCentralPaverUnitColor = ${CENTRAL_UNIT_PAVER_BASE_ALBEDO} * vec3(
+      uvaCentralPaverTone * (1.0 + uvaCentralPaverWarmth),
+      uvaCentralPaverTone * (0.992 + uvaCentralPaverWarmthSeed * 0.014),
+      uvaCentralPaverTone * (0.988 - uvaCentralPaverWarmth * 0.58)
+    );
+    uvaCentralPaverUnitColor *= 1.0 + uvaCentralPaverMicro;
+    uvaDetailColor = mix(uvaDetailColor, uvaCentralPaverUnitColor, uvaCentralPaverUnitFade);
+    uvaCentralPaverMicroRelief += (uvaCentralPaverToneSeed - 0.5) * 0.026 * uvaCentralPaverUnitFade + uvaCentralPaverMicro * 0.3;
+  }
+  if (uvaCentralPaverMortarMask > 0.001) {
+    // Warm sand/lime mineral mortar, restrained rather than near-black. Only
+    // finite close aggregate/pore terms modulate it; no broad binder or cloudy
+    // weathering octave is layered into the exact target construction.
+    float uvaCentralPaverJointTone = uvaWalkingGrain * 0.036 + uvaHardscapePore * 0.022;
+    vec3 uvaCentralPaverJointColor = vec3(0.132, 0.092, 0.064) * (1.0 + uvaCentralPaverJointTone);
+    uvaDetailColor = mix(uvaDetailColor, uvaCentralPaverJointColor, uvaCentralPaverMortarMask);
+    uvaCentralPaverMicroRelief += uvaCentralPaverJointTone * 0.24 * uvaCentralPaverMortarMask;
+  }
   float uvaAsphaltGrain = uvaWalkingGrain * 1.05 + uvaFineCentered * 0.08;
   float uvaAsphaltWear = uvaMacroCentered * 0.2 + uvaMiddleCentered * 0.16;
   vec3 uvaAsphaltColor = uvaGray + (uvaDetailColor - uvaGray) * (0.93 + uvaDetailMiddle * 0.025);
@@ -1319,8 +1399,10 @@ if (uvaSurfaceDetail > 0.001) {
     uvaCommerceMicroRelief += (uvaSlabToneSeed - 0.5) * 0.022 * uvaSlabMaskStrength - uvaSlabHairline * 0.035;
   }
   float uvaBrickMortarRelief = max(uvaBrickMortarCoverage, uvaBrickMortarVerticalCoverage) * uvaBrickDetailFade;
-  float uvaReliefSignal = uvaMiddleCentered * 0.14 + uvaFineCentered * 0.08 + uvaWalkingGrain * 0.42 + uvaBrushCentered * 0.1 + uvaTurfFiberCentered * 0.28 + uvaMineralPore * 0.09 + uvaHardscapePore * 0.12 - uvaBrickMortarRelief * 0.038 + uvaCommerceMicroRelief;
-  float uvaReliefMask = clamp(uvaMineralMask * 0.72 + uvaWarmCastConcreteMask * 0.68 + uvaAsphaltMask * 0.86 + uvaBrickMask * 0.42 + uvaClayMask * 0.58 + uvaPaintedTrimMask * 0.54 + uvaVegetationMask * uvaGroundFacing * 0.45 + uvaSoilMask * 0.38 + uvaCommerceBrickMask * 0.74 + uvaCommerceSlabMask * 0.68, 0.0, 1.0);
+  float uvaCentralContinuousSuppress = max(uvaCentralPaverLane, uvaCentralPaverMortarMask);
+  float uvaSharedContinuousRelief = (uvaMiddleCentered * 0.14 + uvaFineCentered * 0.08 + uvaWalkingGrain * 0.42 + uvaBrushCentered * 0.1 + uvaTurfFiberCentered * 0.28 + uvaMineralPore * 0.09 + uvaHardscapePore * 0.12) * (1.0 - uvaCentralContinuousSuppress);
+  float uvaReliefSignal = uvaSharedContinuousRelief - uvaBrickMortarRelief * 0.038 + uvaCommerceMicroRelief + uvaCentralPaverMicroRelief;
+  float uvaReliefMask = clamp(uvaMineralMask * 0.72 + uvaWarmCastConcreteMask * 0.68 + uvaAsphaltMask * 0.86 + uvaBrickMask * 0.42 + uvaClayMask * 0.58 + uvaCentralPaverLane * 0.52 + uvaCentralPaverMortarMask * 0.38 + uvaPaintedTrimMask * 0.54 + uvaVegetationMask * uvaGroundFacing * 0.45 + uvaSoilMask * 0.38 + uvaCommerceBrickMask * 0.74 + uvaCommerceSlabMask * 0.68, 0.0, 1.0);
   float uvaWarmCastConcreteRelief = uvaWarmCastConcreteBinderCentered * 0.16 * uvaWarmCastConcreteMask;
   uvaSurfaceMicroRelief = clamp((uvaReliefSignal * uvaReliefMask + uvaWarmCastConcreteRelief) * uvaNearDetailFade, -0.16, 0.16);
   // Mineral and masonry retain only a weak grazing response, and that response
@@ -1328,7 +1410,7 @@ if (uvaSurfaceDetail > 0.001) {
   // plastic sheen over flat albedo.
   float uvaSheenTextureGate = clamp(0.68 + uvaWalkingGrain * 0.62 + uvaMiddleCentered * 0.18 + uvaTurfFiberCentered * 0.14 + uvaMineralPore * 0.18, 0.42, 1.0);
   uvaSurfaceGrazingSheen = (uvaMineralMask * 0.018 + uvaWarmCastConcreteMask * 0.014 + uvaAsphaltMask * 0.013 + uvaClayMask * 0.012 + uvaBrickMask * 0.006 + uvaPaintedTrimMask * 0.009) * uvaMicroDetailFade * uvaSheenTextureGate;
-  float uvaProceduralSurfaceHeight = uvaMiddleCentered * 0.16
+  float uvaSharedProceduralSurfaceHeight = (uvaMiddleCentered * 0.16
     + uvaFineCentered * 0.075
     + uvaBrushCentered * 0.065
     + uvaWalkingGrain * 0.04
@@ -1337,9 +1419,11 @@ if (uvaSurfaceDetail > 0.001) {
     + uvaPavementBinderCentered * 0.06
     + uvaWarmCastConcreteBinderCentered * 0.075
     + uvaMineralPore * 0.08
-    + uvaHardscapePore * 0.1
+    + uvaHardscapePore * 0.1) * (1.0 - uvaCentralContinuousSuppress);
+  float uvaProceduralSurfaceHeight = uvaSharedProceduralSurfaceHeight
     - uvaBrickMortarRelief * 0.13
     + uvaCommerceMicroRelief * 0.62
+    + uvaCentralPaverMicroRelief * 0.55
     - uvaCommerceJointCoverage * 0.035;
   uvaSurfaceBumpHeight = clamp(uvaProceduralSurfaceHeight, -0.09, 0.09);
   uvaSurfaceBumpStrength = uvaReliefMask * uvaNearDetailFade * ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.proceduralBumpStrength)};

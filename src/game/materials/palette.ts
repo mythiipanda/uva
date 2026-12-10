@@ -3,6 +3,12 @@ export const UVA_ORANGE = 0xe57200;
 
 export const BRICK = 0x955141;
 export const BRICK_DARK = 0x6a3c34;
+// Exact positive semantic routing keys for measured central unit-paved
+// footways. They remain close to the legacy paver family for any unkeyed
+// fallback, but the target field itself is replaced by negative-red path-local
+// metadata before shading; the mortar key identifies only target joint ribbons.
+export const CENTRAL_UNIT_PAVER_FIELD_KEY = 0x874f47;
+export const CENTRAL_UNIT_PAVER_MORTAR_KEY = 0x5e3c38;
 export const TRIM_WHITE = 0xe4dccf;
 export const COLUMN_WHITE = 0xebe3d4;
 export const CONCRETE = 0xa29e92;

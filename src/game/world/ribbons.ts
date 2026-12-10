@@ -1,4 +1,5 @@
 import type { Vec2 } from "@/types/world";
+import { CENTRAL_UNIT_PAVER_FIELD_KEY } from "../materials/palette";
 import { colorRGB, pushQuad, type GeometrySink, type SinkResolver } from "../render/merge";
 import { signedArea, valueNoise2 } from "./geo";
 import { pushTerrainConformingHorizontalTriangle, type TerrainConformance } from "./terrain-conformance";
@@ -16,6 +17,49 @@ interface RibbonVertex {
   leftZ: number;
   rightX: number;
   rightZ: number;
+}
+
+export interface BrickPaverLattice {
+  fieldHalf: number;
+  rowCount: number;
+  rowWidth: number;
+  brickLength: number;
+}
+
+/** Deterministic dimensions of the already emitted generic running-bond
+ * construction. They are runtime construction dimensions, not measured historic
+ * bond evidence. The shader reconstructs the same lattice from the encoded
+ * row count and brick length, so this helper is the single TypeScript source
+ * for both the geometric joints and the field metadata. */
+export function brickPaverLatticeForWidth(width: number): BrickPaverLattice | null {
+  const edgeBandWidth = Math.min(0.17, Math.max(0.11, width * 0.085));
+  const innerHalf = width / 2 - edgeBandWidth;
+  const fieldHalf = Math.max(0.2, innerHalf - 0.026);
+  if (!(fieldHalf > 0.2)) return null;
+  const rowCount = Math.max(4, Math.min(6, Math.round((fieldHalf * 2) / 0.34)));
+  const rowWidth = (fieldHalf * 2) / rowCount;
+  const brickLength = Math.max(0.56, rowWidth * 2);
+  return { fieldHalf, rowCount, rowWidth, brickLength };
+}
+
+export const CENTRAL_UNIT_PAVER_METADATA_BASE = 12288;
+export const CENTRAL_UNIT_PAVER_METADATA_ROW_STRIDE = 16384;
+export const CENTRAL_UNIT_PAVER_DIMENSION_SCALE = 10000;
+
+/** Negative-red metadata key, deliberately above the facade metadata magnitude
+ * range (<8192) and constant across a ribbon. The low field carries brick
+ * length in 0.1 mm units; the stride field carries row count. Because all
+ * current measured target footways use brickLength = rowWidth * 2, row width
+ * and field half are derivable exactly enough without another channel. */
+export function encodeCentralUnitPaverMetadataRed(lattice: BrickPaverLattice): number | null {
+  if (Math.abs(lattice.brickLength - lattice.rowWidth * 2) > 0.0002) return null;
+  const brickUnits = Math.round(lattice.brickLength * CENTRAL_UNIT_PAVER_DIMENSION_SCALE);
+  if (brickUnits <= 0 || brickUnits >= CENTRAL_UNIT_PAVER_METADATA_ROW_STRIDE) return null;
+  return -(
+    CENTRAL_UNIT_PAVER_METADATA_BASE
+    + lattice.rowCount * CENTRAL_UNIT_PAVER_METADATA_ROW_STRIDE
+    + brickUnits
+  );
 }
 
 function cleanPolyline(points: readonly Vec2[]): Vec2[] {
@@ -166,6 +210,63 @@ function pushHorizontalQuad(
   pushHorizontalTri(sink, ax, az, cx, cz, dx, dz, y, r, g, b, at, ct, dt, terrainConformance);
 }
 
+type VertexColor = readonly [number, number, number];
+
+function pushHorizontalTriVertexColors(
+  sink: GeometrySink,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  cx: number,
+  cz: number,
+  y: number,
+  ca: VertexColor,
+  cb: VertexColor,
+  cc: VertexColor,
+  terrainConformance?: TerrainConformance,
+): void {
+  const crossY = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+  if (terrainConformance) {
+    const av = { x: ax, z: az, r: ca[0], g: ca[1], b: ca[2] };
+    const bv = { x: bx, z: bz, r: cb[0], g: cb[1], b: cb[2] };
+    const cv = { x: cx, z: cz, r: cc[0], g: cc[1], b: cc[2] };
+    if (crossY >= 0) pushTerrainConformingHorizontalTriangle(sink, av, bv, cv, y, terrainConformance);
+    else pushTerrainConformingHorizontalTriangle(sink, av, cv, bv, y, terrainConformance);
+    return;
+  }
+  sink.normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+  if (crossY >= 0) {
+    sink.positions.push(ax, y, az, bx, y, bz, cx, y, cz);
+    sink.colors.push(...ca, ...cb, ...cc);
+  } else {
+    sink.positions.push(ax, y, az, cx, y, cz, bx, y, bz);
+    sink.colors.push(...ca, ...cc, ...cb);
+  }
+  sink.triangleCount += 1;
+}
+
+function pushHorizontalQuadVertexColors(
+  sink: GeometrySink,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  cx: number,
+  cz: number,
+  dx: number,
+  dz: number,
+  y: number,
+  ca: VertexColor,
+  cb: VertexColor,
+  cc: VertexColor,
+  cd: VertexColor,
+  terrainConformance?: TerrainConformance,
+): void {
+  pushHorizontalTriVertexColors(sink, ax, az, bx, bz, cx, cz, y, ca, cb, cc, terrainConformance);
+  pushHorizontalTriVertexColors(sink, ax, az, cx, cz, dx, dz, y, ca, cc, cd, terrainConformance);
+}
+
 export function pushFlatRibbon(
   sink: GeometrySink,
   points: readonly Vec2[],
@@ -217,6 +318,24 @@ export function pushFlatRibbonTo(
       rightTints[i] = tint(vertex.rightX, vertex.rightZ);
     }
   }
+
+  // Exact target-key branch for measured central unit-paver fields. Red is a
+  // constant negative metadata key; green/blue are affine chainage and lateral
+  // physical metres. No continuous vertex tint is applied to these vertices:
+  // the color channels are ownership coordinates, not albedo modulation.
+  const centralPaverLattice = hex === CENTRAL_UNIT_PAVER_FIELD_KEY ? brickPaverLatticeForWidth(width) : null;
+  const centralPaverRed = centralPaverLattice ? encodeCentralUnitPaverMetadataRed(centralPaverLattice) : null;
+  let centralPaverLeft: VertexColor[] | null = null;
+  let centralPaverRight: VertexColor[] | null = null;
+  if (centralPaverLattice && centralPaverRed !== null) {
+    const chainage = [0];
+    for (let i = 0; i < line.length - 1; i += 1) {
+      chainage.push(chainage[i]! + Math.hypot(line[i + 1]![0] - line[i]![0], line[i + 1]![1] - line[i]![1]));
+    }
+    centralPaverLeft = chainage.map((station) => [centralPaverRed, station, half + centralPaverLattice.fieldHalf]);
+    centralPaverRight = chainage.map((station) => [centralPaverRed, station, -half + centralPaverLattice.fieldHalf]);
+  }
+
   for (let i = 0; i < line.length - 1; i += 1) {
     const a = line[i]!;
     const c = line[i + 1]!;
@@ -224,6 +343,22 @@ export function pushFlatRibbonTo(
     const vc = vertices[i + 1]!;
     const mx = (a[0] + c[0]) / 2;
     const mz = (a[1] + c[1]) / 2;
+    if (centralPaverLeft && centralPaverRight) {
+      pushHorizontalQuadVertexColors(
+        sinkFor(mx, mz),
+        va.leftX, va.leftZ,
+        vc.leftX, vc.leftZ,
+        vc.rightX, vc.rightZ,
+        va.rightX, va.rightZ,
+        y,
+        centralPaverLeft[i]!,
+        centralPaverLeft[i + 1]!,
+        centralPaverRight[i + 1]!,
+        centralPaverRight[i]!,
+        terrainConformance,
+      );
+      continue;
+    }
     pushHorizontalQuad(
       sinkFor(mx, mz),
       va.leftX, va.leftZ,
