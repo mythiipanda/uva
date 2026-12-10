@@ -42,6 +42,9 @@ import {
   CURVED_BLUESTONE_COURSE_WIDTH_METERS,
   CURVED_BLUESTONE_JOINT_WIDTH_METERS,
   CURVED_BLUESTONE_UNIT_LENGTH_METERS,
+  NEW_CABELL_BENCH_GRAVEL_METADATA_RED,
+  NEW_CABELL_BENCH_SUPPORT_METADATA_RED,
+  NEW_CABELL_BENCH_UNDERSIDE_METADATA_RED,
 } from "../../render/materials";
 import {
   MEMGYM_GLASS,
@@ -318,6 +321,87 @@ function pushOrientedQuad(
       g * tint,
       bhex * tint,
     );
+  }
+}
+
+/** Exact-owner metadata carrier for existing concealed-bench-light recipient
+ * triangles. It reuses `newCabellBluestoneVertexColor` so green/blue are the
+ * same curved-walkway chainage/lateral metres as the hardscape ribbon; only the
+ * negative-red ownership key differs. No parallel lighting coordinate system is
+ * introduced. */
+function newCabellBenchLightVertexColor(metadataRed: number, x: number, z: number): readonly [number, number, number] {
+  const [, chainage, lateral] = newCabellBluestoneVertexColor(x, z);
+  return [metadataRed, chainage, lateral];
+}
+
+function pushPerVertexColorTri(
+  solid: ReturnType<typeof createSink>,
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+  c: readonly [number, number, number],
+  normal: readonly [number, number, number],
+  colorA: readonly [number, number, number],
+  colorB: readonly [number, number, number],
+  colorC: readonly [number, number, number],
+): void {
+  // Same positions/normals/winding/triangle count as pushTri, but with exact
+  // per-corner metadata colors. This direct local sink append is intentional:
+  // merge.ts remains untouched because uniform-color pushTri/pushQuad cannot
+  // represent the curved-walkway coordinate interpolation.
+  solid.positions.push(
+    a[0], a[1], a[2],
+    b[0], b[1], b[2],
+    c[0], c[1], c[2],
+  );
+  solid.normals.push(
+    normal[0], normal[1], normal[2],
+    normal[0], normal[1], normal[2],
+    normal[0], normal[1], normal[2],
+  );
+  solid.colors.push(
+    colorA[0], colorA[1], colorA[2],
+    colorB[0], colorB[1], colorB[2],
+    colorC[0], colorC[1], colorC[2],
+  );
+  solid.triangleCount += 1;
+}
+
+/** Local exact-owner replacement for the uniform-color oriented quads used by
+ * the bench recipients. It reproduces `pushOrientedQuad`/`pushQuad` winding
+ * exactly while assigning curved-walkway metadata independently per corner.
+ * Geometry positions, normals, orientation, triangle count, collision, support,
+ * cap, and end-embed behavior are unchanged because only color channels differ. */
+function pushNewCabellBenchLightQuad(
+  solid: ReturnType<typeof createSink>,
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+  c: readonly [number, number, number],
+  d: readonly [number, number, number],
+  normal: readonly [number, number, number],
+  metadataRed: number,
+  localOriginX: number,
+  localOriginZ: number,
+): void {
+  const abx = b[0] - a[0];
+  const aby = b[1] - a[1];
+  const abz = b[2] - a[2];
+  const acx = c[0] - a[0];
+  const acy = c[1] - a[1];
+  const acz = c[2] - a[2];
+  const crossX = aby * acz - abz * acy;
+  const crossY = abz * acx - abx * acz;
+  const crossZ = abx * acy - aby * acx;
+  const flip = crossX * normal[0] + crossY * normal[1] + crossZ * normal[2] < 0;
+  const colorA = newCabellBenchLightVertexColor(metadataRed, a[0] + localOriginX, a[2] + localOriginZ);
+  const colorB = newCabellBenchLightVertexColor(metadataRed, b[0] + localOriginX, b[2] + localOriginZ);
+  const colorC = newCabellBenchLightVertexColor(metadataRed, c[0] + localOriginX, c[2] + localOriginZ);
+  const colorD = newCabellBenchLightVertexColor(metadataRed, d[0] + localOriginX, d[2] + localOriginZ);
+  if (flip) {
+    pushPerVertexColorTri(solid, a, d, c, normal, colorA, colorD, colorC);
+    pushPerVertexColorTri(solid, a, c, b, normal, colorA, colorC, colorB);
+  } else {
+    pushPerVertexColorTri(solid, a, b, c, normal, colorA, colorB, colorC);
+    pushPerVertexColorTri(solid, a, c, d, normal, colorA, colorC, colorD);
   }
 }
 
@@ -899,15 +983,16 @@ function pushCurvedStoneEdge(
     // the cap underside. This closes the otherwise hollow soapstone shell when
     // looking through a bay, but because it is horizontal it cannot read as a
     // solid wall or fill the open vertical gaps between posts.
-    pushOrientedQuad(
+    pushNewCabellBenchLightQuad(
       solid,
       pointAt(a, innerLateral, capBaseA),
       pointAt(a, outerLateral, capBaseA),
       pointAt(b, outerLateral, capBaseB),
       pointAt(b, innerLateral, capBaseB),
       [0, -1, 0],
-      COURTYARD_STONE_RECESSED_BASE,
-      0.92,
+      NEW_CABELL_BENCH_UNDERSIDE_METADATA_RED,
+      cx,
+      cz,
     );
     // Dark-to-mid neutral gravel/pebble strip beneath the bench. It is a
     // little wider than the 0.32 m cap, terrain-datum sloped with the bench
@@ -916,15 +1001,16 @@ function pushCurvedStoneEdge(
     const gravelHalfWidth = NEW_CABELL_COURT_EDGE_GRAVEL_STRIP_WIDTH_METERS / 2;
     const gravelYA = baseA + NEW_CABELL_COURT_EDGE_GRAVEL_SURFACE_LIFT_METERS;
     const gravelYB = baseB + NEW_CABELL_COURT_EDGE_GRAVEL_SURFACE_LIFT_METERS;
-    pushOrientedQuad(
+    pushNewCabellBenchLightQuad(
       solid,
       pointAt(a, lateralCenter - side * gravelHalfWidth, gravelYA),
       pointAt(a, lateralCenter + side * gravelHalfWidth, gravelYA),
       pointAt(b, lateralCenter + side * gravelHalfWidth, gravelYB),
       pointAt(b, lateralCenter - side * gravelHalfWidth, gravelYB),
       [0, 1, 0],
-      COURTYARD_STONE_RECESSED_BASE,
-      0.78,
+      NEW_CABELL_BENCH_GRAVEL_METADATA_RED,
+      cx,
+      cz,
     );
     // Court-facing rear construction: the pale cap thickness band remains
     // continuous, while the former full-height dark rear wall is removed so
@@ -1068,15 +1154,16 @@ function pushCurvedStoneEdge(
     const startZ = faceCenterZ - support.dz * postHalfWidth - cz;
     const endX = faceCenterX + support.dx * postHalfWidth - cx;
     const endZ = faceCenterZ + support.dz * postHalfWidth - cz;
-    pushOrientedQuad(
+    pushNewCabellBenchLightQuad(
       solid,
       [startX, bottomY, startZ],
       [endX, bottomY, endZ],
       [endX, topY, endZ],
       [startX, topY, startZ],
       [-support.nx * side, 0, -support.nz * side],
-      COURTYARD_STAIR_EDGE,
-      0.92,
+      NEW_CABELL_BENCH_SUPPORT_METADATA_RED,
+      cx,
+      cz,
     );
   }
   return segments;
