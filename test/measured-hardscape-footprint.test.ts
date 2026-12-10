@@ -6,6 +6,7 @@ import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 import { createWorldMaterials } from "../src/game/render/materials";
 import { colorRGB } from "../src/game/render/merge";
 import { ChunkBuilder } from "../src/game/world/chunks";
+import { NEW_CABELL_WALKWAY_CONCRETE } from "../src/game/world/hardscape";
 import { buildTerrain, hardscapeEmissionCenterline, hardscapeEmissionLines } from "../src/game/world/terrain";
 import { buildLandmarks } from "../src/game/world/landmarks";
 import { newCabellMeasuredCourtFootprints } from "../src/game/world/landmarks/new-cabell";
@@ -84,7 +85,11 @@ function classifyColor(r: number, g: number, b: number, ny: number, nearGrade: b
   if (source === "terrain" && objectName.includes("heightfield")) return "terrain";
   if (!nearGrade || ny <= 0.22) return null;
   if ([0x355f32, 0x47743c, 0x587f47].some((hex) => colorClose(r, g, b, hex))) return "planting";
-  if (ny > 0.35 && r > g * 1.04 && g > b * 1.04 && r > 0.28) return "mineral";
+  const warmMineral = r > g * 1.04 && g > b * 1.04 && r > 0.28;
+  const maximum = Math.max(r, g, b);
+  const minimum = Math.min(r, g, b);
+  const neutralCastMineral = maximum - minimum < 0.17 && minimum > 0.24 && r / Math.max(g, 1e-9) > 0.94 && r / Math.max(g, 1e-9) < 1.13;
+  if (ny > 0.35 && (warmMineral || neutralCastMineral)) return "mineral";
   return null;
 }
 
@@ -130,7 +135,7 @@ function collect(root: THREE.Object3D, source: Tri["source"], out: Tri[]): void 
       const cy = (points[0]![1] + points[1]![1] + points[2]![1]) / 3;
       const kind = classifyColor(r, g, b, ny, cy - terrain.sampleHeight(cx, cz) < 0.85, source, child.name);
       if (!kind) continue;
-      out.push({ points: points as unknown as Tri["points"], minX, maxX, minZ, maxZ, kind, walkingSurface: kind === "mineral" && colorClose(r, g, b, 0xedc895), source });
+      out.push({ points: points as unknown as Tri["points"], minX, maxX, minZ, maxZ, kind, walkingSurface: kind === "mineral" && colorClose(r, g, b, NEW_CABELL_WALKWAY_CONCRETE), source });
     }
   });
 }
@@ -171,7 +176,7 @@ function exactHardscapeTriangles(chunks: ChunkBuilder): ExactHardscapeTriangle[]
         maxX: Math.max(xz[0][0], xz[1][0], xz[2][0]),
         minZ: Math.min(xz[0][1], xz[1][1], xz[2][1]),
         maxZ: Math.max(xz[0][1], xz[1][1], xz[2][1]),
-        walkingSurface: colorClose(r, g, b, 0xedc895),
+        walkingSurface: colorClose(r, g, b, NEW_CABELL_WALKWAY_CONCRETE),
       });
     }
   }

@@ -9,6 +9,8 @@ import { ChunkBuilder } from "../src/game/world/chunks";
 import { buildTerrain } from "../src/game/world/terrain";
 import { buildLandmarks } from "../src/game/world/landmarks";
 import {
+  NEW_CABELL_COURT_CONCRETE,
+  NEW_CABELL_COURT_JOINT,
   newCabellCourtSurfacePolygon,
   newCabellMeasuredCourtFootprints,
   newCabellPlantingBedConstructions,
@@ -78,8 +80,17 @@ function isPlantColor(r: number, g: number, b: number): boolean {
   return [0x355f32, 0x47743c, 0x587f47].some((hex) => colorClose(r, g, b, hex, 0.78, 1.05));
 }
 
-function isWarmMineralColor(r: number, g: number, b: number): boolean {
-  return r > g * 1.04 && g > b * 1.04 && r > 0.28;
+function isCastMineralColor(r: number, g: number, b: number): boolean {
+  // Measured New Cabell footways and the NCWALK1 court finish now share the
+  // pale nearly neutral cast-mineral family, while older warm mineral fragments
+  // can still appear in adjoining construction. Both are mineral ownership for
+  // scan classification; vegetation and dark
+  // soil remain excluded by chroma/luma ordering.
+  const warm = r > g * 1.04 && g > b * 1.04 && r > 0.28;
+  const maximum = Math.max(r, g, b);
+  const minimum = Math.min(r, g, b);
+  const neutralCast = maximum - minimum < 0.17 && minimum > 0.24 && r / Math.max(g, 1e-9) > 0.94 && r / Math.max(g, 1e-9) < 1.13;
+  return warm || neutralCast;
 }
 
 function interpolatedY(triangle: CompositeTriangle, x: number, z: number): number | null {
@@ -133,9 +144,9 @@ function collectTriangles(root: THREE.Object3D, source: CompositeTriangle["sourc
       let kind: TriangleKind | null = null;
       if (source === "terrain" && child.name.includes("heightfield")) kind = "terrain";
       else if (nearGrade && ny > 0.2 && isPlantColor(r, g, b)) kind = "planting";
-      else if (nearGrade && ny > 0.35 && isWarmMineralColor(r, g, b)) kind = "mineral";
+      else if (nearGrade && ny > 0.35 && isCastMineralColor(r, g, b)) kind = "mineral";
       if (!kind) continue;
-      const courtMineral = kind === "mineral" && source === "landmark" && (colorClose(r, g, b, 0xedc895, 0.982, 1.004) || colorClose(r, g, b, 0xbc9f79, 0.978, 0.994));
+      const courtMineral = kind === "mineral" && source === "landmark" && (colorClose(r, g, b, NEW_CABELL_COURT_CONCRETE, 0.982, 1.004) || colorClose(r, g, b, NEW_CABELL_COURT_JOINT, 0.978, 0.994));
       triangles.push({ points: points as unknown as CompositeTriangle["points"], minX, maxX, minZ, maxZ, kind, courtMineral, source });
     }
   });
@@ -313,7 +324,7 @@ describe("New Cabell coherent planted corridor verges", () => {
     const unownedFragments = components.filter((component) => component.classification === "unowned-bare-interior-transition");
     const smallPlantingFragments = components.filter((component) => component.classification === "deliberate-planting" && component.areaSquareMeters < 0.5);
     const artifact = {
-      lane: "ncperimeter3-verge",
+      lane: "ncwalk1-hardscape",
       scanRegion: SCAN_REGION,
       sampleStepMeters: SCAN_STEP,
       lodCamera: LOD_CAMERA,
@@ -333,7 +344,7 @@ describe("New Cabell coherent planted corridor verges", () => {
     };
     mkdirSync(".artifacts", { recursive: true });
     writeFileSync(".artifacts/new-cabell-court-verge-composite-scan.json", `${JSON.stringify(artifact, null, 2)}\n`);
-    console.log("ncperimeter3-composite-scan", JSON.stringify({ counts, unscanned, components: components.length, unowned: unownedSamples.length, missingFootway: missingMeasuredFootwaySamples.length, bedMineralOverlap: bedMineralOverlapSamples.length, scanTriangles: composite.triangles.length }));
+    console.log("ncwalk1-composite-scan", JSON.stringify({ counts, unscanned, components: components.length, unowned: unownedSamples.length, missingFootway: missingMeasuredFootwaySamples.length, bedMineralOverlap: bedMineralOverlapSamples.length, scanTriangles: composite.triangles.length }));
 
     expect(unscanned).toBe(0);
     expect(missingMeasuredFootwaySamples).toEqual([]);
@@ -401,7 +412,7 @@ describe("New Cabell coherent planted corridor verges", () => {
       }
     }
 
-    console.log("ncperimeter3-verge-contact", JSON.stringify({ contact, arris, endWidths, crownHeightRangeMeters: [minCrownHeightMeters, maxCrownHeightMeters] }));
+    console.log("ncwalk1-hardscape-contact", JSON.stringify({ contact, arris, endWidths, crownHeightRangeMeters: [minCrownHeightMeters, maxCrownHeightMeters] }));
     expect(contact.every((row) => row.maxPositiveGapMm <= 5)).toBe(true);
     expect(contact.every((row) => row.minimumEmbedMm >= 20)).toBe(true);
     expect(arris.every((row) => row.maxChordDeviationMm <= 150)).toBe(true);

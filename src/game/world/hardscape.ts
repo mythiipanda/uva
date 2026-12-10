@@ -352,10 +352,14 @@ export function describeCentralCornerHardscapeAdmission(lines: readonly WorldLin
 export const NEW_CABELL_WEST_STAIR_BARRIER_ID = "w879956823";
 
 export const NEW_CABELL_MEASURED_WALKWAY_IDS = Object.freeze(["w879956818", "w879956819", "w879956821", "w879956826", "w879956827"]);
-export const NEW_CABELL_WALKWAY_CONCRETE = 0xedc895;
-const NEW_CABELL_WALKWAY_EDGE = 0xd8b581;
-const NEW_CABELL_WALKWAY_EDGE_FACE = 0xb39066;
-const NEW_CABELL_WALKWAY_JOINT = 0xbb976c;
+// Direct Siteworks/Streetview walkway hue is nearly neutral even in mixed
+// evening light. Keep the measured footway field in the same pale warm-gray
+// cast-mineral family as the NCWALK1 court finish; geometry, spacing, width,
+// ownership, lift, and the separate recessed joint construction remain unchanged.
+export const NEW_CABELL_WALKWAY_CONCRETE = 0xd8d2c7;
+const NEW_CABELL_WALKWAY_EDGE = 0xcfcbc2;
+const NEW_CABELL_WALKWAY_EDGE_FACE = 0x9a9b94;
+const NEW_CABELL_WALKWAY_JOINT = 0xb9b5ab;
 export const NEW_CABELL_WALKWAY_SURFACE_LIFT = 0.028;
 export const NEW_CABELL_WALKWAY_EDGE_LIFT = 0.029;
 export const NEW_CABELL_WALKWAY_JOINT_LIFT = 0.031;

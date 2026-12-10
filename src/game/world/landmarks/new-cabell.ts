@@ -598,13 +598,19 @@ function pushSouthTerrace(
 const COURTYARD_STAIR_METAL = 0x4f5c60;
 const COURTYARD_STAIR_METAL_LIGHT = 0x657276;
 const COURTYARD_STAIR_EDGE = 0xc9c1ae;
-export const NEW_CABELL_COURT_CONCRETE = 0xedc895;
+// Direct Siteworks/Streetview walkway pixels are nearly neutral even in mixed
+// evening light; the former tan cast color was far too warm. Keep a slight
+// warm-gray bias so sunlit mineral response rather than blue paint owns the
+// finish, while the neutral-mineral shader lane supplies aggregate and pores.
+export const NEW_CABELL_COURT_CONCRETE = 0xd8d2c7;
 const COURTYARD_CONCRETE = NEW_CABELL_COURT_CONCRETE;
-const COURTYARD_JOINT = 0xbc9f79;
+export const NEW_CABELL_COURT_JOINT = 0xb9b5ab;
+const COURTYARD_JOINT = NEW_CABELL_COURT_JOINT;
 const COURTYARD_DARK_STEEL = 0x3f4648;
 const COURTYARD_RAIL_METAL = 0x252d2f;
-const COURTYARD_STONE_CAP = 0xf4ead6;
-const COURTYARD_STONE_FACE = 0xd0c6b4;
+const COURTYARD_STONE_CAP = 0xc4cfcd;
+const COURTYARD_STONE_FACE = 0xaaaead;
+const COURTYARD_STONE_RECESSED_BASE = 0x343a3b;
 const COURTYARD_PLANT_LOW = 0x355f32;
 const COURTYARD_PLANT_MID = 0x47743c;
 const COURTYARD_PLANT_HIGH = 0x587f47;
@@ -618,8 +624,13 @@ const NEW_CABELL_STONE_EDGE_EMBED = 0.035;
 // joints are real 3.2 mm recesses in that continuous mineral construction,
 // not dark coplanar paint or overlaid ribbons.
 export const NEW_CABELL_COURT_SURFACE_LIFT = 0.028;
-const NEW_CABELL_COURT_JOINT_WIDTH = 0.026;
-const NEW_CABELL_COURT_JOINT_RECESS = 0.0032;
+// Sawcut control joints are narrow closed mineral construction. Their layout
+// is sparse and nonuniform in the long court axis derived from the curved
+// circulation envelope; it is not a dense paver checkerboard.
+export const NEW_CABELL_COURT_JOINT_WIDTH = 0.010;
+export const NEW_CABELL_COURT_JOINT_RECESS = 0.0032;
+export const NEW_CABELL_COURT_JOINT_U_STATIONS: readonly number[] = Object.freeze([-10.4, -0.4, 9.4]);
+export const NEW_CABELL_COURT_JOINT_V_STATIONS: readonly number[] = Object.freeze([]);
 const NEW_CABELL_COURT_JOINT_LIFT = NEW_CABELL_COURT_SURFACE_LIFT - NEW_CABELL_COURT_JOINT_RECESS;
 const NEW_CABELL_COURT_CONFORMANCE_TOLERANCE = 0.06;
 
@@ -814,15 +825,32 @@ function pushCurvedStoneEdge(
       COURTYARD_STONE_CAP,
       index % 2 === 0 ? 0.955 : 1.0,
     );
+    // The evidence profile is a thick pale soapstone cap over a dark recessed
+    // base/shadow. Keep the existing low vertical envelope exactly unchanged
+    // (collision ownership is outside this lane), but split the visible cheek
+    // within that height so the material construction reads honestly instead
+    // of as one flat blue-gray plastic strip.
+    const capBaseA = topA - 0.072;
+    const capBaseB = topB - 0.072;
+    pushOrientedQuad(
+      solid,
+      pointAt(a, innerLateral, capBaseA),
+      pointAt(b, innerLateral, capBaseB),
+      pointAt(b, innerLateral, topB),
+      pointAt(a, innerLateral, topA),
+      [-a.nx * side, 0, -a.nz * side],
+      COURTYARD_STONE_CAP,
+      0.84,
+    );
     pushOrientedQuad(
       solid,
       pointAt(a, innerLateral, bottomA),
       pointAt(b, innerLateral, bottomB),
-      pointAt(b, innerLateral, topB),
-      pointAt(a, innerLateral, topA),
+      pointAt(b, innerLateral, capBaseB),
+      pointAt(a, innerLateral, capBaseA),
       [-a.nx * side, 0, -a.nz * side],
-      COURTYARD_STONE_FACE,
-      0.9,
+      COURTYARD_STONE_RECESSED_BASE,
+      0.92,
     );
     const endCaps: Array<readonly [CourtyardPathFrame, number, number, number]> = [];
     if (index === 0) endCaps.push([a, bottomA, topA, -1]);
@@ -2193,9 +2221,9 @@ function pushPavedCourtSurface(
   const minV = Math.min(...vs);
   const maxV = Math.max(...vs);
   const jointHalf = NEW_CABELL_COURT_JOINT_WIDTH / 2;
-  const uJointStations = [0]
+  const uJointStations = NEW_CABELL_COURT_JOINT_U_STATIONS
     .filter((station) => station > minU + 0.42 && station < maxU - 0.42);
-  const vJointStations: number[] = []
+  const vJointStations = NEW_CABELL_COURT_JOINT_V_STATIONS
     .filter((station) => station > minV + 0.42 && station < maxV - 0.42);
   const uBounds = [minU, ...uJointStations, maxU];
   const vBounds = [minV, ...vJointStations, maxV];
@@ -2211,14 +2239,15 @@ function pushPavedCourtSurface(
     lift: number,
     hex: number,
     tint: number,
+    additionalSubtractors: readonly Vec2[][] = [],
   ): number => {
     if (clippedUv.length < 3 || planarArea(clippedUv) < 0.00008) return 0;
-    // Mesh on the authoritative two-metre inner terrain lattice in world X/Z,
-    // not on the rotated joint UV lattice. Each lattice half-cell is exactly
-    // planar in the production terrain sampler, so clipped subtriangles carry
-    // connector/court relief with zero interpolation error while broad flat
-    // portions still share the same warm uninterrupted mineral finish.
+    // Mesh on the production terrain lattice in world X/Z, not on the rotated
+    // joint UV lattice. Broad planar cells remain coarse; nonlinear connector
+    // and court-edge transition cells recursively refine only until their
+    // piecewise-planar mineral surface meets the same conformance tolerance.
     const worldPanel = clippedUv.map(([u, v]) => courtXz(axis, u, v));
+    const surfaceSubtractors = additionalSubtractors.length === 0 ? walkwaySubtractors : [...walkwaySubtractors, ...additionalSubtractors];
     const panelXs = worldPanel.map((point) => point[0]);
     const panelZs = worldPanel.map((point) => point[1]);
     const latticeX0 = -1000;
@@ -2241,28 +2270,16 @@ function pushPavedCourtSurface(
       for (const terrainTriangle of terrainTriangles) {
         let cellPiece: Vec2[] = [...worldPanel];
         for (let edgeIndex = 0; edgeIndex < 3; edgeIndex += 1) {
-          cellPiece = clipConvexHalfPlane(
-            cellPiece,
-            terrainTriangle[edgeIndex]!,
-            terrainTriangle[(edgeIndex + 1) % 3]!,
-            true,
-          );
+          cellPiece = clipConvexHalfPlane(cellPiece, terrainTriangle[edgeIndex]!, terrainTriangle[(edgeIndex + 1) % 3]!, true);
           if (cellPiece.length < 3) break;
         }
         if (cellPiece.length < 3 || planarArea(cellPiece) < 0.00008) continue;
-        const fragments = subtractPolygonSet(cellPiece, walkwaySubtractors);
-        for (const fragment of fragments) {
-          const triangles = pushTerrainConformingCourtPolygon(
-            solid,
-            fragment,
-            cx,
-            cz,
-            padBase,
-            courtTerrain,
-            lift,
-            hex,
-            tint,
-          );
+        for (const fragment of subtractPolygonSet(cellPiece, surfaceSubtractors)) {
+          // Fine cells are already exact production-lattice triangles. Coarse
+          // cells are emitted only after the lattice-resolution planar scan below passes,
+          // and bounded adaptive subdivision remains enabled everywhere as a
+          // support check rather than as a cost shortcut across nonlinear grade.
+          const triangles = pushTerrainConformingCourtPolygon(solid, fragment, cx, cz, padBase, courtTerrain, lift, hex, tint);
           if (triangles > 0) {
             emittedFragments += 1;
             conformalTriangles += triangles;
@@ -2322,8 +2339,42 @@ function pushPavedCourtSurface(
   // Large-format mineral panels are planar partitions only in XY. Their top
   // vertices follow terrain, so the panel field is one continuous grade-
   // conforming cast mineral walking place rather than stacked flat sheets.
+  // Build the joint network as narrow negative ownership in one continuous
+  // court sheet rather than independently re-clipping every large panel.
+  // Geometrically the result is the same sparse panel field, but the monolithic
+  // ownership pass avoids duplicating measured-bed/walkway subtraction work at
+  // every artificial panel arris. If lateral joint stations are introduced,
+  // their strips remain segmented around the transverse strips so no recessed
+  // joint surface overlaps at crossings.
+  const jointStripsUv: Vec2[][] = [];
+  const uvStrip = (u0: number, v0: number, u1: number, v1: number): Vec2[] => [
+    [u0, v0],
+    [u1, v0],
+    [u1, v1],
+    [u0, v1],
+  ];
+  // Transverse control joints occupy the central large-panel band of the
+  // measured UV envelope. Their limits are proportional insets from that
+  // envelope rather than world-position constants, so court bounds, measured
+  // footway subtraction, and planting ownership continue to clip them exactly;
+  // the curved perimeter, footway seams, and planting arrises own the
+  // longitudinal sides of the resulting large rectangular panels.
+  const transverseJointLateralLimit = Math.min(Math.abs(minV), Math.abs(maxV)) * 0.29;
+  const longitudinalJointChainageLimit = Math.min(Math.abs(minU), Math.abs(maxU)) * 0.2;
+  for (const station of uJointStations) {
+    jointStripsUv.push(uvStrip(station - jointHalf, -transverseJointLateralLimit, station + jointHalf, transverseJointLateralLimit));
+  }
+  for (const station of vJointStations) {
+    for (let ui = 0; ui < uBounds.length - 1; ui += 1) {
+      const u0 = Math.max(uBounds[ui]! + (ui > 0 ? jointHalf : 0), -longitudinalJointChainageLimit + jointHalf);
+      const u1 = Math.min(uBounds[ui + 1]! - (ui < uBounds.length - 2 ? jointHalf : 0), longitudinalJointChainageLimit - jointHalf);
+      if (u1 - u0 < 0.18) continue;
+      jointStripsUv.push(uvStrip(u0, station - jointHalf, u1, station + jointHalf));
+    }
+  }
+  const jointSubtractors = jointStripsUv.map((strip) => strip.map(([u, v]) => courtXz(axis, u, v)));
+
   let castPanels = 0;
-  let castPanelFragments = 0;
   for (let ui = 0; ui < uBounds.length - 1; ui += 1) {
     for (let vi = 0; vi < vBounds.length - 1; vi += 1) {
       const u0 = uBounds[ui]! + (ui > 0 ? jointHalf : 0);
@@ -2332,38 +2383,19 @@ function pushPavedCourtSurface(
       const v1 = vBounds[vi + 1]! - (vi < vBounds.length - 2 ? jointHalf : 0);
       if (u1 - u0 < 0.18 || v1 - v0 < 0.18) continue;
       const clippedUv = clipUvRect(uvRing, u0, v0, u1, v1);
-      if (clippedUv.length < 3 || planarArea(clippedUv) < 0.025) continue;
-      // Panels share one continuous mineral finish. Construction joints provide
-      // the scale cue; per-fragment tonal variation would falsely read as
-      // triangular patchwork at walking scale.
-      const mineralTint = 1;
-      castPanelFragments += emitClippedUvPolygon(clippedUv, NEW_CABELL_COURT_SURFACE_LIFT, COURTYARD_CONCRETE, mineralTint);
-      castPanels += 1;
+      if (clippedUv.length >= 3 && planarArea(clippedUv) >= 0.025) castPanels += 1;
     }
   }
+  // Panels share one continuous mineral finish. Construction joints provide
+  // the scale cue; per-fragment tonal variation would falsely read as
+  // triangular patchwork at walking scale.
+  let castPanelFragments = emitClippedUvPolygon(uvRing, NEW_CABELL_COURT_SURFACE_LIFT, COURTYARD_CONCRETE, 1, jointSubtractors);
 
-  // Recessed joint filler occupies only the narrow negative spaces left between
-  // panels. Vertical runs own intersections; horizontal runs are segmented at
-  // panel intervals so no two joint ribbons overlap even at a crossing.
   let jointFragments = 0;
-  for (const station of uJointStations) {
-    const clippedUv = clipUvRect(uvRing, station - jointHalf, minV - 0.5, station + jointHalf, maxV + 0.5);
+  for (const strip of jointStripsUv) {
+    const [s0, s2] = [strip[0]!, strip[2]!];
+    const clippedUv = clipUvRect(uvRing, Math.min(s0[0], s2[0]), Math.min(s0[1], s2[1]), Math.max(s0[0], s2[0]), Math.max(s0[1], s2[1]));
     jointFragments += emitClippedUvPolygon(clippedUv, NEW_CABELL_COURT_JOINT_LIFT, COURTYARD_JOINT, 0.985);
-  }
-  for (const station of vJointStations) {
-    for (let ui = 0; ui < uBounds.length - 1; ui += 1) {
-      const u0 = uBounds[ui]! + (ui > 0 ? jointHalf : 0);
-      const u1 = uBounds[ui + 1]! - (ui < uBounds.length - 2 ? jointHalf : 0);
-      if (u1 - u0 < 0.18) continue;
-      const clippedUv = clipUvRect(
-        uvRing,
-        u0,
-        station - jointHalf,
-        u1,
-        station + jointHalf,
-      );
-      jointFragments += emitClippedUvPolygon(clippedUv, NEW_CABELL_COURT_JOINT_LIFT, COURTYARD_JOINT, 0.985);
-    }
   }
 
   let jointRuns = 0;
@@ -2374,10 +2406,10 @@ function pushPavedCourtSurface(
     }
   };
   for (const station of uJointStations) {
-    countJointLine(pointAt(station, minV - 2), pointAt(station, maxV + 2));
+    countJointLine(pointAt(station, -transverseJointLateralLimit), pointAt(station, transverseJointLateralLimit));
   }
   for (const lateral of vJointStations) {
-    countJointLine(pointAt(minU - 2, lateral), pointAt(maxU + 2, lateral));
+    countJointLine(pointAt(-longitudinalJointChainageLimit, lateral), pointAt(longitudinalJointChainageLimit, lateral));
   }
 
   const exposedEdgeIndices = [13, 0, 1, 2, 3, 4];

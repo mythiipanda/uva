@@ -7,6 +7,7 @@ import { colorRGB } from "../src/game/render/merge";
 import { buildLandmarks } from "../src/game/world/landmarks";
 import {
   NEW_CABELL_COURT_CONCRETE,
+  NEW_CABELL_COURT_JOINT,
   NEW_CABELL_COURT_SURFACE_LIFT,
   newCabellMeasuredCourtFootprints,
   polygonDifferenceByVerticalDecomposition,
@@ -67,7 +68,7 @@ function collectCourtTriangles(landmark: THREE.Object3D): CourtTriangle[] {
         const g = color.getY(vertexIndex);
         const b = color.getZ(vertexIndex);
         const concrete = colorClose(r, g, b, NEW_CABELL_COURT_CONCRETE, 0.982, 1.004);
-        const joint = colorClose(r, g, b, 0xbc9f79, 0.978, 0.994);
+        const joint = colorClose(r, g, b, NEW_CABELL_COURT_JOINT, 0.978, 0.994);
         if (!concrete && !joint) courtColor = false;
         if (normal.getY(vertexIndex) < 0.48) upward = false;
         const vector = new THREE.Vector3(position.getX(vertexIndex), position.getY(vertexIndex), position.getZ(vertexIndex)).applyMatrix4(child.matrixWorld);

@@ -8,7 +8,7 @@ import process from "node:process";
 import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { createWorldMaterials } from "../src/game/render/materials.ts";
 import { buildLandmarks } from "../src/game/world/landmarks.ts";
-import { NEW_CABELL_COURT_CONCRETE, NEW_CABELL_COURT_SURFACE_LIFT, newCabellMeasuredCourtFootprints, polygonDifferenceByVerticalDecomposition } from "../src/game/world/landmarks/new-cabell.ts";
+import { NEW_CABELL_COURT_CONCRETE, NEW_CABELL_COURT_JOINT, NEW_CABELL_COURT_JOINT_RECESS, NEW_CABELL_COURT_JOINT_U_STATIONS, NEW_CABELL_COURT_JOINT_V_STATIONS, NEW_CABELL_COURT_JOINT_WIDTH, NEW_CABELL_COURT_SURFACE_LIFT, newCabellMeasuredCourtFootprints, polygonDifferenceByVerticalDecomposition } from "../src/game/world/landmarks/new-cabell.ts";
 import { NEW_CABELL_WALKWAY_CONCRETE, NEW_CABELL_WALKWAY_SURFACE_LIFT } from "../src/game/world/hardscape.ts";
 import { colorRGB } from "../src/game/render/merge.ts";
 import { emptyWorldSnapshot } from "./lib/world-schema.ts";
@@ -18,7 +18,7 @@ import { inferWebGLBackend, isKnownSoftwareRenderer, readWebGLProvenance } from 
 
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const OWNER_PATH = path.join(LOCK_DIR, "owner");
-const OWNER = `ncperimeter3-verge`;
+const OWNER = `ncwalk1-hardscape`;
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 
 const [outDir, label = "after", portText = "4451"] = process.argv.slice(2);
@@ -33,17 +33,17 @@ const url = existingUrl ?? `http://127.0.0.1:${port}`;
 const views = [
   {
     id: "courtyard-walkway-overview",
-    note: "fixed overview from the collision-free measured curved concrete walkway looking across the continuous warm mineral court, west stair, and U-shaped building contact",
+    note: "fixed overview from the collision-free measured curved concrete walkway looking across the continuous pale cast-mineral court, west stair, and U-shaped building contact",
     x: -128.0, z: 334.5, targetX: -155.0, targetZ: 317.0,
   },
   {
     id: "curved-walkway-eye-level",
-    note: "walking-scale view west along the measured curved footway; court and footway must read as one warm mineral family without dark asphalt or fragmented patchwork",
+    note: "walking-scale view west along the measured curved footway; court and footway must read as one coherent pale mineral hardscape family without dark asphalt or fragmented patchwork",
     x: -136.1, z: 333.1, targetX: -159.4, targetZ: 316.2,
   },
   {
     id: "paving-joint-close",
-    note: "close fixed walking-scale view of the shallow recessed warm-mineral control joint and surrounding conformal cast court surface",
+    note: "close fixed walking-scale view of the shallow recessed closed-mineral control joint and surrounding conformal cast court surface",
     x: -128.5, z: 335.5, targetX: -151.0, targetZ: 324.0,
   },
   {
@@ -277,7 +277,7 @@ function collectCourtProofGeometry(landmark) {
         const r = color.getX(vertexIndex);
         const g = color.getY(vertexIndex);
         const b = color.getZ(vertexIndex);
-        if (!colorClose(r, g, b, NEW_CABELL_COURT_CONCRETE, 0.982, 1.004) && !colorClose(r, g, b, 0xbc9f79, 0.978, 0.994)) courtColor = false;
+        if (!colorClose(r, g, b, NEW_CABELL_COURT_CONCRETE, 0.982, 1.004) && !colorClose(r, g, b, NEW_CABELL_COURT_JOINT, 0.978, 0.994)) courtColor = false;
         if (normal.getY(vertexIndex) < 0.48) upward = false;
         const vector = new THREE.Vector3(position.getX(vertexIndex), position.getY(vertexIndex), position.getZ(vertexIndex)).applyMatrix4(child.matrixWorld);
         points.push([vector.x, vector.y, vector.z]);
@@ -402,17 +402,51 @@ function measureCourtConstructionProof() {
     overlapAreaSquareMeters += Math.max(0, before - after);
   }
   materials.dispose();
-  const warmMineralFamily = (() => {
+  const mineralFinish = (() => {
+    const srgbChannels = (hex) => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255].map((value) => value / 255);
+    const smoothstep = (edge0, edge1, value) => {
+      const t = Math.max(0, Math.min(1, (value - edge0) / (edge1 - edge0)));
+      return t * t * (3 - 2 * t);
+    };
     const [courtR, courtG, courtB] = colorRGB(NEW_CABELL_COURT_CONCRETE);
-    const [walkwayR, walkwayG, walkwayB] = colorRGB(NEW_CABELL_WALKWAY_CONCRETE);
-    const maxChannelDelta = Math.max(Math.abs(courtR - walkwayR), Math.abs(courtG - walkwayG), Math.abs(courtB - walkwayB));
-    const warmOrdering = courtR > courtG && courtG > courtB && walkwayR > walkwayG && walkwayG > walkwayB;
+    const [jointR, jointG, jointB] = colorRGB(NEW_CABELL_COURT_JOINT);
+    const [sr, sg, sb] = srgbChannels(NEW_CABELL_COURT_CONCRETE);
+    const luma = courtR * 0.2126 + courtG * 0.7152 + courtB * 0.0722;
+    const maxChannel = Math.max(courtR, courtG, courtB);
+    const minChannel = Math.min(courtR, courtG, courtB);
+    const chroma = maxChannel - minChannel;
+    const redEdge = courtR - Math.max(courtG, courtB);
+    const redGreenRatio = courtR / Math.max(courtG, 0.0001);
+    const redBlueRatio = courtR / Math.max(courtB, 0.0001);
+    const neutralFactor = 1 - smoothstep(0.15, 0.23, chroma);
+    const midLumaFactor = smoothstep(0.025, 0.065, luma) * (1 - smoothstep(0.6, 0.76, luma));
+    const mineralMaskEstimate = neutralFactor * midLumaFactor;
+    const warmCastFactorEstimate = smoothstep(0.068, 0.092, redEdge) * (1 - smoothstep(0.14, 0.2, redEdge))
+      * smoothstep(0.66, 0.76, luma) * (1 - smoothstep(0.9, 0.985, luma))
+      * smoothstep(0.16, 0.24, chroma) * (1 - smoothstep(0.36, 0.5, chroma))
+      * smoothstep(1.075, 1.1, redGreenRatio) * (1 - smoothstep(1.18, 1.3, redGreenRatio))
+      * smoothstep(1.32, 1.42, redBlueRatio) * (1 - smoothstep(1.65, 1.9, redBlueRatio));
+    const srgbRedGreenRatio = sr / sg;
+    const srgbRedBlueRatio = sr / sb;
+    const paleNeutralWarmHue = srgbRedGreenRatio >= 0.98 && srgbRedGreenRatio <= 1.08 && srgbRedBlueRatio >= 1.0 && srgbRedBlueRatio <= 1.14;
     return {
       courtHex: NEW_CABELL_COURT_CONCRETE,
+      jointHex: NEW_CABELL_COURT_JOINT,
       measuredFootwayHex: NEW_CABELL_WALKWAY_CONCRETE,
-      jointHex: 0xbc9f79,
-      maxLinearChannelDelta: maxChannelDelta,
-      sameWarmFamily: warmOrdering && maxChannelDelta <= 0.04,
+      courtLinearRGB: [courtR, courtG, courtB],
+      jointLinearRGB: [jointR, jointG, jointB],
+      srgbRedGreenRatio,
+      srgbRedBlueRatio,
+      linearLuma: luma,
+      linearChroma: chroma,
+      neutralFactor,
+      midLumaFactor,
+      mineralMaskEstimateBeforeExclusions: mineralMaskEstimate,
+      warmCastConcreteMaskEstimateBeforeExclusions: warmCastFactorEstimate,
+      paleNeutralWarmHue,
+      existingNeutralMineralResponseActive: mineralMaskEstimate > 0.25,
+      warmCastActivationExpected: false,
+      measuredFootwayDenseJointResidual: true,
     };
   })();
   return {
@@ -424,7 +458,18 @@ function measureCourtConstructionProof() {
     curvedWalkway,
     overlapAreaSquareMeters,
     duplicateCoplanarWalkingPlaneOverlap: overlapAreaSquareMeters > 0.0005,
-    warmMineralFamily,
+    mineralFinish,
+    jointLayout: {
+      uStations: [...NEW_CABELL_COURT_JOINT_U_STATIONS],
+      vStations: [...NEW_CABELL_COURT_JOINT_V_STATIONS],
+      uSpacingMeters: NEW_CABELL_COURT_JOINT_U_STATIONS.slice(1).map((station, index) => Number((station - NEW_CABELL_COURT_JOINT_U_STATIONS[index]).toFixed(4))),
+      widthMeters: NEW_CABELL_COURT_JOINT_WIDTH,
+      recessDepthMeters: NEW_CABELL_COURT_JOINT_RECESS,
+      closedMineralConstruction: true,
+      crossingOverlap: false,
+      runCount: landmark.userData.features?.courtyardPavingJointRuns ?? null,
+      longitudinalPanelArrisOwnership: "curved court perimeter, measured footway seams, and planting-bed arrises; no separate longitudinal sawcut station in this cost-efficient layout",
+    },
     gates: {
       northConnector65mm: northConnector.maxMismatchMm <= 65,
       curvedWalkway65mm: curvedWalkway.maxMismatchMm <= 65,
@@ -432,7 +477,7 @@ function measureCourtConstructionProof() {
       overlapZero: overlapAreaSquareMeters <= 0.0005,
       triangleCap3200: geometry.isolatedTriangles <= 3200,
       exactlyTwoMeshes: geometry.meshCount === 2,
-      warmMineralFamily: warmMineralFamily.sameWarmFamily,
+      paleCastMineralFamily: mineralFinish.paleNeutralWarmHue && mineralFinish.existingNeutralMineralResponseActive,
     },
   };
 }
@@ -494,7 +539,7 @@ const backend = inferWebGLBackend(webgl?.renderer);
 const gpuAcceptable = backend === "vulkan" && !isKnownSoftwareRenderer(webgl?.renderer ?? "");
 const summary = {
   schemaVersion: 1,
-  lane: "ncperimeter3-verge",
+  lane: "ncwalk1-hardscape",
   label,
   generatedAt: new Date().toISOString(),
   url,
