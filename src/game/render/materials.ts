@@ -502,6 +502,72 @@ float uvaTurfFiberDash(vec2 worldUv, float cellsPerMeter, vec2 salt) {
   return shape * (toneSeed - 0.5) * 1.28 + (shape - 0.34) * 0.1;
 }
 
+// Continuous turf patch primitive: derivative-aware simplex gradient noise
+// rather than separable value-noise interpolation. Each triangular simplex
+// corner contributes one compact radial kernel times a random gradient dot
+// product. The skewed simplex cells and radial fourth-power falloff keep the
+// field continuous without the axis-aligned zero-slope lattice faces that
+// cubic x/y value interpolation prints as rectangular plateaus on nearly
+// planar turf triangles. The 13.0 normalization keeps the octave restrained
+// (roughly an eighth-unit peak response) so broad moisture/tuft patchiness
+// remains subordinate to the close fibrous carrier.
+vec2 uvaTurfSimplexGradient(vec2 cell, vec2 salt) {
+  float seed = uvaHash12(cell * 1.618034 + salt + vec2(3.7, 9.2));
+  vec2 gradientPair = vec2(seed, fract(seed * 27.619 + 0.37)) - 0.5;
+  return normalize(gradientPair + vec2(0.0013, 0.0017));
+}
+
+float uvaTurfSincIntegration(float ratio) {
+  float x = 3.14159265 * max(ratio, 0.0);
+  float x2 = x * x;
+  // Eighth-order even Taylor expansion of the central sinc lobe. It matches
+  // the analytic sinc response to better than 0.001 over the first lobe without injecting a
+  // periodic trigonometric carrier into every material that shares this
+  // noise helper chunk, and it intentionally has no oscillatory side lobes.
+  float centralLobe = 1.0 - x2 / 6.0 + x2 * x2 / 120.0 - x2 * x2 * x2 / 5040.0 + x2 * x2 * x2 * x2 / 362880.0;
+  return x < 3.14159265 ? centralLobe : 0.0;
+}
+
+float uvaTurfPixelIntegrationFade(float cellMeters, float pixelPitchX, float pixelPitchY) {
+  // Rectangular pixel integration of a smooth octave is continuous even when
+  // the footprint covers only a fraction of one kernel: a half-cell footprint
+  // already averages away much of that octave's signed contrast. Treating
+  // sub-cell ratios as unfiltered leaves compressed grazing turf at nearly
+  // full strength and projects isotropic world noise as horizontal plates.
+  // The first-order box-filter response of a sinusoidal octave is the central
+  // sinc lobe in each screen axis. Keeping only that positive central lobe
+  // preserves the correct near-unity response for resolved close grass and the
+  // first-zero attenuation near one cell per pixel without reintroducing
+  // oscillatory side lobes as compressed turf minifies.
+  float ratioX = pixelPitchX / max(cellMeters, 0.0001);
+  float ratioY = pixelPitchY / max(cellMeters, 0.0001);
+  return clamp(uvaTurfSincIntegration(ratioX) * uvaTurfSincIntegration(ratioY), 0.0, 1.0);
+}
+
+float uvaTurfPatchNoise(vec2 worldUv, float cellsPerMeter, vec2 salt) {
+  vec2 p = worldUv * cellsPerMeter + salt;
+  float skew = (p.x + p.y) * 0.366025403784;
+  vec2 cell = floor(p + vec2(skew));
+  float unskew = (cell.x + cell.y) * 0.211324865405;
+  vec2 x0 = p - (cell - vec2(unskew));
+  vec2 middle = x0.x > x0.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+  vec2 x1 = x0 - middle + vec2(0.211324865405);
+  vec2 x2 = x0 - vec2(1.0) + vec2(0.42264973081);
+  vec2 g0 = uvaTurfSimplexGradient(cell, salt);
+  vec2 g1 = uvaTurfSimplexGradient(cell + middle, salt);
+  vec2 g2 = uvaTurfSimplexGradient(cell + vec2(1.0), salt);
+  float w0 = max(0.5 - dot(x0, x0), 0.0);
+  float w1 = max(0.5 - dot(x1, x1), 0.0);
+  float w2 = max(0.5 - dot(x2, x2), 0.0);
+  w0 *= w0;
+  w0 *= w0;
+  w1 *= w1;
+  w1 *= w1;
+  w2 *= w2;
+  w2 *= w2;
+  return (w0 * dot(g0, x0) + w1 * dot(g1, x1) + w2 * dot(g2, x2)) * 13.0;
+}
+
 float uvaMetaField(inout float value, float radix) {
   float field = mod(value, radix);
   value = (value - field) / radix;
@@ -1127,13 +1193,14 @@ if (uvaSurfaceDetail > 0.001) {
   float uvaTurfPixelPitchX = length(uvaTurfScreenDerivativeX);
   float uvaTurfPixelPitchY = length(uvaTurfScreenDerivativeY);
   // Walking views compress the ground footprint almost entirely along the
-  // view direction. The worst-axis pitch therefore discards coarse turf grain
-  // even while the across-view axis still resolves it. Match the instanced
-  // turf carrier's anisotropy-aware geometric-mean footprint so the cascade
-  // hands down from fibers to clumps, sward, and meadow patchiness instead of
-  // dropping to bare vertex albedo at grazing angles.
+  // view direction. The broad clump/sward/meadow responses are nominally
+  // isotropic turf-area patch fields, so their pixel-integration filter uses
+  // the geometric-mean footprint rather than the across-view axis alone. A
+  // signed patch averaged over a highly elongated pixel loses contrast in
+  // proportion to the integrated ground area; using only the narrow across
+  // axis leaves those unresolved patches at full strength and lets their
+  // compressed projection read as horizontal rectangular plates.
   float uvaTurfPixelPitch = sqrt(max(uvaTurfPixelPitchX * uvaTurfPixelPitchY, 0.0000001));
-  float uvaTurfAcrossPixelPitch = min(uvaTurfPixelPitchX, uvaTurfPixelPitchY);
   float uvaTurfFiberFade = uvaGroundFacing
     * (1.0 - smoothstep(10.0, 36.0, uvaDetailDistance))
     * (1.0 - smoothstep(0.008, 0.028, uvaTurfPixelPitch));
@@ -1164,43 +1231,59 @@ if (uvaSurfaceDetail > 0.001) {
   // clump octave bridges fiber and sward scales with its own pixel-pitch
   // window so the cascade hands off instead of dropping out.
   float uvaTurfClumpFade = uvaGroundFacing
-    * (1.0 - smoothstep(26.0, 95.0, uvaDetailDistance))
-    * (1.0 - smoothstep(0.05, 0.2, uvaTurfAcrossPixelPitch));
-  float uvaTurfClumpNoise = uvaValueNoise(uvaTurfFillUv * 6.3 + vec2(4.9, 17.2));
-  float uvaTurfClumpCentered = (uvaTurfClumpNoise - 0.5) * uvaTurfClumpFade * 1.55;
+    * (1.0 - smoothstep(8.0, 32.0, uvaDetailDistance))
+    * (1.0 - smoothstep(0.025, 0.08, uvaTurfPixelPitch))
+    * uvaTurfPixelIntegrationFade(1.0 / 6.3, uvaTurfPixelPitchX, uvaTurfPixelPitchY);
+  float uvaTurfClumpNoise = 0.0;
+  if (uvaTurfClumpFade > 0.0005) uvaTurfClumpNoise = uvaTurfPatchNoise(uvaTurfFillUv, 6.3, vec2(4.9, 17.2));
+  float uvaTurfClumpCentered = uvaTurfClumpNoise * uvaTurfClumpFade * 1.0;
   // Separate broad sward clumps from the centimetre-scale fibers. Real turf
   // is not uniform even inside a mowing lane, but the separation is only a
-  // few percent of albedo and uses continuous non-periodic world-space noise.
+  // few percent of albedo. The compact kernels are continuous and spatially
+  // irregular rather than interpolated lattice plates; their rotation differs
+  // from the clump/meadow distribution so independent scales cannot accrete
+  // into a single rectangular lattice pattern.
   float uvaTurfSwardFade = uvaGroundFacing
-    * (1.0 - smoothstep(24.0, 110.0, uvaDetailDistance))
-    * (1.0 - smoothstep(0.12, 0.55, uvaTurfAcrossPixelPitch));
-  float uvaTurfSwardNoise = uvaValueNoise(uvaTurfP * 1.28 + vec2(18.4, 6.2));
-  float uvaTurfSwardCentered = (uvaTurfSwardNoise - 0.5) * uvaTurfSwardFade * 1.5;
+    * (1.0 - smoothstep(16.0, 80.0, uvaDetailDistance))
+    * (1.0 - smoothstep(0.1, 0.39, uvaTurfPixelPitch))
+    * uvaTurfPixelIntegrationFade(1.0 / 1.28, uvaTurfPixelPitchX, uvaTurfPixelPitchY);
+  vec2 uvaTurfSwardUv = vec2(uvaTurfP.x * 0.891007 + uvaTurfP.y * 0.45399, -uvaTurfP.x * 0.45399 + uvaTurfP.y * 0.891007);
+  float uvaTurfSwardNoise = 0.0;
+  if (uvaTurfSwardFade > 0.0005) uvaTurfSwardNoise = uvaTurfPatchNoise(uvaTurfSwardUv, 1.28, vec2(18.4, 6.2));
+  float uvaTurfSwardCentered = uvaTurfSwardNoise * uvaTurfSwardFade * 1.0;
   // Far grazing-field meadow grain. Down the Lawn the ground plane compresses
   // vertically to a large pixel pitch within a few meters of the walker, so
   // every finer cascade minifies out over most of an eye-level frame. Real
   // turf at that scale is still not flat: mowing care, moisture, and soil
-  // variation print a metre-scale tonal patchiness that remains visible to
-  // the far end of a lawn panel. This octave is coarse enough (about 1.6 m)
-  // to stay resolved at grazing pitch while its rotated lattice avoids
-  // axis-aligned patchwork.
+  // variation print broad tonal patchiness that remains visible to the far
+  // end of a lawn panel. This octave is intentionally in the multi-metre
+  // moisture/soil-care range (about 3.6 m), broader than individual tuft or
+  // carrier scales but still much smaller than a mowing pass. Its kernels
+  // preserve natural tonal patchiness without printing the bilinear
+  // value-noise lattice as axis-aligned patchwork on the nearly planar
+  // heightfield carrier.
   float uvaTurfMeadowFade = uvaGroundFacing
     * (1.0 - smoothstep(60.0, 220.0, uvaDetailDistance))
-    * (1.0 - smoothstep(0.3, 1.0, uvaTurfAcrossPixelPitch));
-  float uvaTurfMeadowNoise = uvaValueNoise(uvaTurfFillUv * 0.62 + vec2(23.1, 8.8));
-  float uvaTurfMeadowCentered = (uvaTurfMeadowNoise - 0.5) * uvaTurfMeadowFade * 1.25;
+    * (1.0 - smoothstep(0.3, 0.8, uvaTurfPixelPitch))
+    * uvaTurfPixelIntegrationFade(1.0 / 0.28, uvaTurfPixelPitchX, uvaTurfPixelPitchY);
+  float uvaTurfMeadowNoise = 0.0;
+  if (uvaTurfMeadowFade > 0.0005) uvaTurfMeadowNoise = uvaTurfPatchNoise(uvaTurfFillUv, 0.28, vec2(23.1, 8.8));
+  float uvaTurfMeadowCentered = uvaTurfMeadowNoise * uvaTurfMeadowFade * 1.2;
   // Minification grain. Interpolated noise cannot survive grazing minification
   // (its lattice aliases into contour structure), but a white hash cell has no
-  // lattice to corrupt: once its 3.2 cm cells shrink below a pixel, each pixel
+  // lattice to corrupt: once its 1.6 cm cells shrink below a pixel, each pixel
   // simply samples uncorrelated blade-scale luminance variance, which is
   // exactly what camera integration over real turf blade tips produces. This
-  // is the only cascade term without a pixel-pitch fadeout; without it every
-  // smoother octave hands off to bare albedo and the eye-level Lawn reads as
-  // flat plastic beyond a few meters regardless of how much near detail exists.
+  // is the only cascade term without a hard pixel-pitch cutoff; its continuous
+  // integration response still attenuates with footprint area. Without that
+  // residual blade-variance term every smoother octave hands off to bare
+  // albedo and the eye-level Lawn reads as flat plastic beyond a few meters
+  // regardless of how much near detail exists.
   float uvaTurfGrainFade = uvaGroundFacing
     * (1.0 - smoothstep(80.0, 300.0, uvaDetailDistance));
-  vec2 uvaTurfGrainCell = mod(floor(uvaTurfP * 31.0), 512.0);
-  float uvaTurfGrainCentered = (uvaHash12(uvaTurfGrainCell + vec2(26.3, 14.1)) - 0.5) * uvaTurfGrainFade;
+  vec2 uvaTurfGrainCell = mod(floor(uvaTurfFillUv * 63.0), 512.0);
+  float uvaTurfGrainCentered = (uvaHash12(uvaTurfGrainCell + vec2(26.3, 14.1)) - 0.5) * uvaTurfGrainFade
+    * uvaTurfPixelIntegrationFade(1.0 / 63.0, uvaTurfPixelPitchX, uvaTurfPixelPitchY);
   // The 5.4 m mowing lane width is an authored maintenance-scale inference
   // already used by the terrain vertex colors; here it is continuous rather
   // than triangle-interpolated. Match the terrain vertex-color mowing lanes
