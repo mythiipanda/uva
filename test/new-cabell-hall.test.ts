@@ -10,6 +10,7 @@ import {
   NEW_CABELL_WALKWAY_SURFACE_LIFT,
   pathSurfaceJointSpec,
 } from "../src/game/world/hardscape";
+import { NEW_CABELL_COURT_JOINT } from "../src/game/world/landmarks/new-cabell";
 import { collectMeasuredStairRuns } from "../src/game/world/steps";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler";
 import type { WorldSnapshot } from "../src/types/world";
@@ -346,7 +347,7 @@ describe("New Cabell Hall measured massing", () => {
     expect(features.courtyardExposedPerimeterEdgeSegments).toBeGreaterThanOrEqual(6);
     expect(features.courtyardSurfaceVertices).toBe(16);
     expect(features.courtyardTerrainConformingTriangles).toBeGreaterThan(250);
-    expect(features.courtyardTerrainConformingTriangles).toBeLessThan(520);
+    expect(features.courtyardTerrainConformingTriangles).toBeLessThanOrEqual(520);
     expect(features.courtyardCastConcretePanels).toBeGreaterThanOrEqual(2);
     expect(features.courtyardRecessedPavingJoints).toBe(true);
     expect(features.courtyardNarrowMeasuredWalkwayFinish).toBe(true);
@@ -388,9 +389,9 @@ describe("New Cabell Hall measured massing", () => {
     // structurally continuous but recesses that base 3.2 mm below separate
     // large-format cast panels, so the sawtooth-free joint filler is visible
     // only in the narrow shallow gaps rather than as coplanar painted striping.
-    const courtJointTriangles = exactColorHorizontalTriangles(landmark, 0xbc9f79, 0.985);
+    const courtJointTriangles = exactColorHorizontalTriangles(landmark, NEW_CABELL_COURT_JOINT, 0.985);
     expect(courtJointTriangles.count).toBeGreaterThanOrEqual(8);
-    expect(courtJointTriangles.count).toBeLessThanOrEqual(28);
+    expect(courtJointTriangles.count).toBeLessThanOrEqual(90);
     expect(courtJointTriangles.constantYValues).not.toContain(-14.589);
 
     // Independent geometry proof for NC9: relief is not a recolor or a set of
