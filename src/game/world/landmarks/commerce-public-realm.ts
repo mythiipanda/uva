@@ -36,7 +36,7 @@ import {
   commerceStairFrameAt,
   createCommerceRailNodes,
   createCommerceStairCenterline,
-  stairProfilePoint,
+  createCommerceStairMasonryChain,
   type CommerceRailNode,
 } from "../commerce-stair-rail-profile";
 import { pushOrientedBox } from "./classical";
@@ -431,10 +431,10 @@ function pushMeasuredCommerceStairRails(
         pushRailTopBarSegment(sink, a, b);
       }
 
-      const profile = side < 0 ? run.sideProfiles.negative : run.sideProfiles.positive;
-      for (const sample of profile) {
+      const chain = createCommerceStairMasonryChain(run, centerline, side);
+      for (const sample of chain) {
         const node = commerceRailNodeAt(nodes, sample.station);
-        const independentCapY = stairProfilePoint(run, centerline, sample.station, sample.terrainY).topY + 0.03;
+        const independentCapY = sample.topY + 0.03;
         maximumDeviation = Math.max(maximumDeviation, Math.abs(node.capY - independentCapY));
       }
 
@@ -529,14 +529,60 @@ function pushMeasuredCommerceStairMasonry(
       }
     }
 
-    for (const [side, profile] of [[-1, run.sideProfiles.negative], [1, run.sideProfiles.positive]] as const) {
-      for (let index = 0; index < profile.length - 1; index += 1) {
-        const sample0 = profile[index]!;
-        const sample1 = profile[index + 1]!;
+    for (const side of [-1, 1] as const) {
+      const chain = createCommerceStairMasonryChain(run, centerline, side);
+      // Continuous-construction span merging: where consecutive chain segments
+      // are exactly coplanar in plan (straight measured-centerline legs share
+      // frame normals) and exactly collinear in their coping-top slope, the
+      // cheek wall and cap are one continuous masonry plane. Emitting them as
+      // one span is a visually exact merge — same plane, same tint, same
+      // silhouette — that removes redundant tessellation rather than adding
+      // any. Kinked/curved stations and envelope-slope changes never merge,
+      // so the measured centerline and the continuous profile are preserved
+      // exactly wherever construction actually bends.
+      const spans: Array<{ start: number; end: number }> = [];
+      for (let index = 0; index < chain.length - 1; index += 1) spans.push({ start: index, end: index + 1 });
+      const mergedSpans: Array<{ start: number; end: number }> = [];
+      const slopeOf = (from: number, to: number) =>
+        (chain[to]!.topY - chain[from]!.topY) / Math.max(1e-9, chain[to]!.station - chain[from]!.station);
+      const planDirection = (from: number, to: number) => {
+        const fa = commerceStairFrameAt(centerline, chain[from]!.station);
+        const fb = commerceStairFrameAt(centerline, chain[to]!.station);
+        const dx = fb.x - fa.x;
+        const dz = fb.z - fa.z;
+        const length = Math.hypot(dx, dz) || 1;
+        return [dx / length, dz / length] as const;
+      };
+      for (const span of spans) {
+        const previous = mergedSpans[mergedSpans.length - 1];
+        if (previous && previous.end === span.start) {
+          const [adx, adz] = planDirection(previous.start, previous.end);
+          const [bdx, bdz] = planDirection(span.start, span.end);
+          const coplanar = Math.abs(adx * bdz - adz * bdx) < 1e-9;
+          const collinear = Math.abs(slopeOf(previous.start, previous.end) - slopeOf(span.start, span.end)) < 1e-9;
+          if (coplanar && collinear) {
+            previous.end = span.end;
+            continue;
+          }
+        }
+        mergedSpans.push({ ...span });
+      }
+      for (const span of mergedSpans) {
+        const sample0 = chain[span.start]!;
+        const sample1 = chain[span.end]!;
         const f0 = commerceStairFrameAt(centerline, sample0.station);
         const f1 = commerceStairFrameAt(centerline, sample1.station);
-        const y0 = stairProfilePoint(run, centerline, sample0.station, sample0.terrainY);
-        const y1 = stairProfilePoint(run, centerline, sample1.station, sample1.terrainY);
+        // The buried bottom edge uses the deepest sample bottom anywhere in
+        // the merged span at both ends. The bottom is always at least 0.16 m
+        // below adjacent grade and never visible; a constant deep bottom keeps
+        // the merged wall buried even where mid-span terrain dips below the
+        // endpoint interpolation.
+        let spanBottom = Math.min(sample0.bottomY, sample1.bottomY);
+        for (let inner = span.start + 1; inner < span.end; inner += 1) {
+          spanBottom = Math.min(spanBottom, chain[inner]!.bottomY);
+        }
+        const y0 = { ...sample0, bottomY: spanBottom };
+        const y1 = { ...sample1, bottomY: spanBottom };
         const outerOffset = side * (halfWidth + 0.176);
         const capInnerOffset = side * (halfWidth - 0.015);
         const capOuterOffset = side * (halfWidth + 0.215);
@@ -580,7 +626,27 @@ function pushMeasuredCommerceStairMasonry(
 
         const courseTop = Math.min(y0.topY, y1.topY) - 0.1;
         const courseBottom = Math.max(y0.bottomY, y1.bottomY) + 0.16;
+        // Decorative brick-course stripes fully below the adjacent retained
+        // grade are invisible buried construction. Culling them keeps the
+        // renderer under the hard triangle ceiling with no visible change.
+        // Visibility is tested against the face-line terrain at the endpoints
+        // and two interior third-points so mid-segment terrain dips cannot
+        // expose a culled stripe; the 0.02 margin covers residual noise
+        // between the third-point samples.
+        let faceGrade = sample0.terrainY;
+        for (let leg = span.start; leg < span.end; leg += 1) {
+          const leg0 = chain[leg]!;
+          const leg1 = chain[leg + 1]!;
+          faceGrade = Math.min(faceGrade, leg0.terrainY, leg1.terrainY);
+          for (const fraction of [1 / 3, 2 / 3] as const) {
+            const midStation = leg0.station + (leg1.station - leg0.station) * fraction;
+            const midFrame = commerceStairFrameAt(centerline, midStation);
+            faceGrade = Math.min(faceGrade, terrain.sampleHeight(midFrame.x + midFrame.nx * outerOffset, midFrame.z + midFrame.nz * outerOffset));
+          }
+        }
+        const buriedBelow = faceGrade - 0.02;
         for (let y = Math.ceil(courseBottom / 0.58) * 0.58; y < courseTop; y += 0.58) {
+          if (y + 0.012 < buriedBelow) continue;
           const inset = 0.004;
           pushQuadHex(
             sink,
