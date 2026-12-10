@@ -24,6 +24,7 @@ import {
 import { collectStructuredCrossings, sampleStructuredCrossingPieceHeight } from "./structured-crossings";
 import { circulationCurbCollisionRuns, circulationSurfaceHeightOffset, circulationSurfacePatches, collectCirculationCrossSections } from "./circulation-cross-section";
 import { bicycleRackHoopOffsets, groundObjectYaw } from "./ground-object-layout";
+import { newCabellCourtEdgeCollisionRuns } from "./new-cabell-court-edge";
 import type { WorldConstructionObserver } from "./construction/observer";
 
 const CELL_SIZE = 32;
@@ -965,6 +966,28 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
           bottomY: Math.min(groundA + a.bottomOffset, groundB + b.bottomOffset),
         });
       }
+    }
+  }
+
+  // NCSEAT1: the seat-height curved soapstone bench wall along the New Cabell
+  // court edge is a lateral obstruction. Consume the exact shared deterministic
+  // owner chain consumed by the landmark emitter — same fractions, lateral
+  // offset, and width — so collision agrees with the visible stone arrises by
+  // construction. At 0.455 m above the adjacent walking surface the crown is
+  // far above the 0.14 m surface-clearance step-over band, so the segments
+  // block lateral capsule entry while the center walkway stays free.
+  if (world.landmarks.some((landmark) => landmark.id === "new-cabell-hall")) {
+    for (const run of newCabellCourtEdgeCollisionRuns(terrain)) {
+      insertSeg({
+        id: run.id,
+        ax: run.ax,
+        az: run.az,
+        bx: run.bx,
+        bz: run.bz,
+        halfWidth: run.halfWidth,
+        height: run.topY,
+        bottomY: run.bottomY,
+      });
     }
   }
 

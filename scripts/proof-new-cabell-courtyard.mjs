@@ -10,6 +10,16 @@ import { createWorldMaterials, CURVED_BLUESTONE_BASE_HEX, CURVED_BLUESTONE_COURS
 import { buildLandmarks } from "../src/game/world/landmarks.ts";
 import { NEW_CABELL_COURT_CONCRETE, NEW_CABELL_COURT_JOINT, NEW_CABELL_COURT_JOINT_RECESS, NEW_CABELL_COURT_JOINT_U_STATIONS, NEW_CABELL_COURT_JOINT_V_STATIONS, NEW_CABELL_COURT_JOINT_WIDTH, NEW_CABELL_COURT_SURFACE_LIFT, newCabellMeasuredCourtFootprints, newCabellPlantingBedConstructions, polygonDifferenceByVerticalDecomposition } from "../src/game/world/landmarks/new-cabell.ts";
 import { NEW_CABELL_WALKWAY_CONCRETE, NEW_CABELL_WALKWAY_SURFACE_LIFT } from "../src/game/world/hardscape.ts";
+import {
+  NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS,
+  NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS,
+  NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS,
+  NEW_CABELL_COURT_EDGE_WIDTH_METERS,
+  newCabellCourtEdgeCollisionRuns,
+  newCabellCourtEdgeMaxArrisDeviationMeters,
+  newCabellCourtEdgeProbes,
+  sampleNewCabellCourtEdgeFrame,
+} from "../src/game/world/new-cabell-court-edge.ts";
 import { colorRGB } from "../src/game/render/merge.ts";
 import { emptyWorldSnapshot } from "./lib/world-schema.ts";
 import { collectMeasuredStairRuns } from "../src/game/world/steps.ts";
@@ -18,7 +28,7 @@ import { inferWebGLBackend, isKnownSoftwareRenderer, readWebGLProvenance } from 
 
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const OWNER_PATH = path.join(LOCK_DIR, "owner");
-const OWNER = `ncwalkpave1-pavers`;
+const OWNER = `ncseat1-court-edge-bench`;
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 
 const [outDir, label = "after", portText = "4451"] = process.argv.slice(2);
@@ -60,6 +70,21 @@ const views = [
     id: "inner-court-built-composition",
     note: "collision-safe walking-scale composition showing the continuous curved footway, conformal lower court, restrained planting, and glass stair-bay entrance together",
     x: -145.7, z: 329.0, targetX: -132.5, targetZ: 337.0,
+  },
+  {
+    id: "bench-edge-eye-level",
+    note: "NCSEAT1: eye-level view along the curved seat-height soapstone bench wall from the collision-free measured walkway; thick pale cap over dark recessed base must read as a coherent curved bench rather than a low flat edging strip",
+    x: -136.3, z: 333.0, targetX: -155.0, targetZ: 321.0,
+  },
+  {
+    id: "bench-seated-height-glancing",
+    note: "NCSEAT1: close seated-height glancing view along the bench cap arris; cap/base shadow recess must remain stable without z-fighting, hollow slits, or floating segments",
+    x: -148.5, z: 328.7, targetX: -140.8, targetZ: 331.9,
+  },
+  {
+    id: "bench-walkway-approach",
+    note: "NCSEAT1: walking-scale approach along the measured curved footway covering the lateral bench obstruction and the collision-free center walkway together",
+    x: -125.0, z: 334.6, targetX: -145.7, targetZ: 329.0,
   },
 ];
 
@@ -589,7 +614,7 @@ function measureCourtConstructionProof() {
       curvedWalkway65mm: curvedWalkway.maxMismatchMm <= 65,
       visibleSupport65mm: visibleSupportMaxErrorMm <= 65,
       overlapZero: overlapAreaSquareMeters <= 0.0005,
-      triangleCap3200: geometry.isolatedTriangles <= 3200,
+      triangleCap3085: geometry.isolatedTriangles <= 3085,
       exactlyTwoMeshes: geometry.meshCount === 2,
       paleCastMineralFamily: mineralFinish.paleNeutralWarmHue && mineralFinish.existingNeutralMineralResponseActive,
       exactBluestoneMetadataPresent: geometry.metadata.exactOwnerVertices >= 750 && geometry.metadata.finiteAffineCoordinates,
@@ -646,11 +671,93 @@ for (const lineId of ["w879956822", "w879956820"]) {
     maxTreadSupportErrorMeters: maxError,
   });
 }
+// NCSEAT1: deterministic bench-wall probes from the shared court-edge owner.
+// Height probes compare the owner crown elevation against the measured chain
+// datum at each frame; collision probes prove lateral capsule entry is blocked
+// at the bench arris while the center walkway stays collision-free; end
+// condition probes bound floating/buried termination at both chain ends.
+const benchProbes = newCabellCourtEdgeProbes([0.04, 0.1, 0.313, 0.5, 0.7, 0.84, 0.86], terrain);
+const benchCollisionRuns = newCabellCourtEdgeCollisionRuns(terrain);
+const benchEdgeProbes = benchProbes.map((probe) => {
+  const feet = probe.baseY + 0.03;
+  const capsuleRadius = 0.35;
+  const acrossX = probe.outerX - probe.innerX;
+  const acrossZ = probe.outerZ - probe.innerZ;
+  const acrossLength = Math.max(1e-7, Math.hypot(acrossX, acrossZ));
+  const ux = acrossX / acrossLength;
+  const uz = acrossZ / acrossLength;
+  const clearOffset = capsuleRadius + 0.05;
+  const innerHits = collision.resolveCapsule(probe.innerX, probe.innerZ, capsuleRadius, feet, feet + 1.8).filter((hit) => hit.id.startsWith("new-cabell-court-edge"));
+  const outerHits = collision.resolveCapsule(probe.outerX, probe.outerZ, capsuleRadius, feet, feet + 1.8).filter((hit) => hit.id.startsWith("new-cabell-court-edge"));
+  const innerClearHits = collision.resolveCapsule(probe.innerX - ux * clearOffset, probe.innerZ - uz * clearOffset, capsuleRadius, feet, feet + 1.8).filter((hit) => hit.id.startsWith("new-cabell-court-edge"));
+  const outerClearHits = collision.resolveCapsule(probe.outerX + ux * clearOffset, probe.outerZ + uz * clearOffset, capsuleRadius, feet, feet + 1.8).filter((hit) => hit.id.startsWith("new-cabell-court-edge"));
+  const centerHits = collision.resolveCapsule(probe.centerWalkX, probe.centerWalkZ, capsuleRadius, feet, feet + 1.8).filter((hit) => hit.id.startsWith("new-cabell-court-edge"));
+  const walkSupport = collision.raycastDown(probe.centerWalkX, probe.centerWalkZ, probe.frameY + 1.2);
+  const rawTerrainY = terrain.sampleHeight(probe.innerX, probe.innerZ);
+  return {
+    fraction: probe.fraction,
+    seatHeightAboveFrameDatumMeters: Number((probe.topY - probe.frameY).toFixed(4)),
+    seatHeightAboveRawTerrainMeters: Number((probe.topY - rawTerrainY).toFixed(4)),
+    seatHeightAboveFinishedSurfaceMeters: Number((probe.topY - rawTerrainY - NEW_CABELL_COURT_SURFACE_LIFT).toFixed(4)),
+    innerArrisCapsuleHits: innerHits.map((hit) => hit.id),
+    outerArrisCapsuleHits: outerHits.map((hit) => hit.id),
+    innerApproachCapsuleHits: innerClearHits.map((hit) => hit.id),
+    outerApproachCapsuleHits: outerClearHits.map((hit) => hit.id),
+    centerWalkwayCapsuleHits: centerHits.map((hit) => hit.id),
+    walkSupportY: walkSupport,
+    walkSupportDeltaMeters: walkSupport === null ? null : Number(Math.abs(walkSupport - probe.frameY).toFixed(4)),
+    blocked: innerHits.length > 0 && outerHits.length > 0,
+    approachesFree: innerClearHits.length === 0 && outerClearHits.length === 0,
+    centerWalkwayFree: centerHits.length === 0,
+  };
+});
+const benchBeyondEndProbes = [0.01, 0.89].map((fraction) => {
+  const frame = sampleNewCabellCourtEdgeFrame(fraction);
+  const x = frame.x + frame.nx * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+  const z = frame.z + frame.nz * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+  const feet = terrain.sampleHeight(x, z) + 0.03;
+  const hits = collision.resolveCapsule(x, z, 0.35, feet, feet + 1.8).filter((hit) => hit.id.startsWith("new-cabell-court-edge"));
+  return { fraction, x, z, hits: hits.map((hit) => hit.id), free: hits.length === 0 };
+});
+const benchEndProbes = benchProbes.filter((probe) => probe.fraction === 0.04 || probe.fraction === 0.86).map((probe) => {
+  const surfaceY = terrain.sampleHeight(probe.innerX, probe.innerZ);
+  return {
+    fraction: probe.fraction,
+    bottomY: Number(probe.bottomY.toFixed(4)),
+    adjacentSurfaceY: Number(surfaceY.toFixed(4)),
+    embedDepthMeters: Number((surfaceY - probe.bottomY).toFixed(4)),
+  };
+});
+const benchProof = {
+  dimensionsEvidence: "bounded inference: seat height inside the documented 0.42-0.46 m band from the seated-person scale evidence and soapstone bench construction photo; width retains the existing 0.32 m owner dimension; not surveyed measurements",
+  widthMeters: NEW_CABELL_COURT_EDGE_WIDTH_METERS,
+  seatHeightMeters: NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS,
+  capThicknessMeters: NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS,
+  collisionRunCount: benchCollisionRuns.length,
+  maxArrisDeviationMeters: Number(newCabellCourtEdgeMaxArrisDeviationMeters().toFixed(4)),
+  probes: benchEdgeProbes,
+  endProbes: benchEndProbes,
+  beyondEndProbes: benchBeyondEndProbes,
+  gates: {
+    seatHeightBand: benchEdgeProbes.every((probe) => probe.seatHeightAboveFinishedSurfaceMeters >= 0.42 && probe.seatHeightAboveFinishedSurfaceMeters <= 0.46),
+    widthRetained: NEW_CABELL_COURT_EDGE_WIDTH_METERS <= 0.32 + 1e-9,
+    lateralBlocked: benchEdgeProbes.every((probe) => probe.blocked),
+    circulationBeyondWidthFree: benchEdgeProbes.every((probe) => probe.approachesFree),
+    circulationBeyondEndsFree: benchBeyondEndProbes.every((probe) => probe.free),
+    centerWalkwayFree: benchEdgeProbes.every((probe) => probe.centerWalkwayFree),
+    walkSupportUnchanged: benchEdgeProbes.every((probe) => probe.walkSupportDeltaMeters !== null && probe.walkSupportDeltaMeters <= 0.06),
+    colliderCountBounded: benchCollisionRuns.length >= 4 && benchCollisionRuns.length <= 10,
+    arrisDeviationBounded: newCabellCourtEdgeMaxArrisDeviationMeters() <= 0.1,
+    endConditions65mm: benchEndProbes.every((probe) => probe.embedDepthMeters <= 0.065 && probe.embedDepthMeters >= -0.005),
+  },
+};
+
 const machineSupport = {
   walkwayProbes: walkwaySupportProbes,
   stairProbes: stairSupportProbes,
   walkwaySupported: walkwaySupportProbes.every((probe) => probe.supportedByVisibleTerrainConformingMineral),
   stairTreadsSupported: stairSupportProbes.every((probe) => probe.present && probe.maxTreadSupportErrorMeters <= 0.001),
+  benchProof,
 };
 
 const backend = inferWebGLBackend(webgl?.renderer);
@@ -674,7 +781,7 @@ const summary = {
   machineSupport,
   courtConstructionProof,
   quietFrameEvidence,
-  ok: consoleErrors.length === 0 && pageErrors.length === 0 && gpuAcceptable && machineSupport.walkwaySupported && machineSupport.stairTreadsSupported && Object.values(courtConstructionProof.gates).every(Boolean) && quietFrameEvidence.meanMs && quietFrameEvidence.p95Ms && results.every((result) => !result.collisionViolation && result.settleStable),
+  ok: consoleErrors.length === 0 && pageErrors.length === 0 && gpuAcceptable && machineSupport.walkwaySupported && machineSupport.stairTreadsSupported && Object.values(courtConstructionProof.gates).every(Boolean) && Object.values(benchProof.gates).every(Boolean) && quietFrameEvidence.meanMs && quietFrameEvidence.p95Ms && results.every((result) => !result.collisionViolation && result.settleStable),
   totals: {
     views: results.length,
     collisionViolations: results.filter((result) => result.collisionViolation).length,
