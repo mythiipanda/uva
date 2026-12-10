@@ -6,6 +6,8 @@ import { execSync } from "node:child_process";
 import { createWorldMaterials } from "../src/game/render/materials.ts";
 import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { buildLandmarks } from "../src/game/world/landmarks.ts";
+import { buildCommercePublicRealm } from "../src/game/world/landmarks/commerce-public-realm.ts";
+import { createSink } from "../src/game/render/merge.ts";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
 
 const [url, outDir, label = "after", baselinePath = ""] = process.argv.slice(2);
@@ -13,18 +15,26 @@ if (!url || !outDir) {
   console.error("usage: tsx scripts/proof-commerce-public-realm.mjs <url> <out-dir> [label] [baseline-summary-json]");
   process.exit(2);
 }
+if (!url.includes("uvaProofHideLocalAvatar=1") || !url.includes("uvaProofHideNpcs=1")) {
+  console.error("proof url must include literal uvaProofHideLocalAvatar=1&uvaProofHideNpcs=1");
+  process.exit(2);
+}
 
-const LANE_ID = "commplant2-commerce-planting-realism";
+const LANE_ID = "commrail1-commerce-measured-stair-rails";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const MAX_SETTLE_DRIFT_METERS = 0.05;
 const EXACT_BASE_COMMERCE_ISOLATED_TRIANGLES = 14_179;
-const MAX_COMMERCE_TRIANGLES = 14_179;
+const MAX_COMMERCE_TRIANGLES = 16_050;
 const RENDERER_DELTA_BOUNDS = {
   maxAdditionalCallsPerView: 0,
-  maxAdditionalTrianglesPerView: 0,
-  targetApproximateTrianglesPerView: 0,
-  conservativeStressProjectionTrianglesPerView: 0,
+  maxAdditionalMeshesPerView: 0,
+  maxAdditionalGeometriesPerView: 0,
+  maxAdditionalTexturesPerView: 0,
+  maxAdditionalProgramsPerView: 0,
+  maxAdditionalTrianglesPerView: 1_200,
+  targetApproximateTrianglesPerView: 1_196,
+  conservativeStressProjectionTrianglesPerView: 1_200,
 };
 const FRAME_TIME_BOUNDS = {
   maxMeanFrameMs: 10,
@@ -146,6 +156,30 @@ const views = [
     targetX: 20.5,
     targetZ: 337.5,
   },
+  {
+    id: "stair-w341343974-close-rail",
+    note: "COMMRAIL1 close walking-scale view on the long measured w341343974 stair; black continuous rails should flank the measured treads and follow the masonry cheek/cap slope without blocking the centerline",
+    x: -25,
+    z: 342,
+    targetX: -32,
+    targetZ: 339,
+  },
+  {
+    id: "stair-w341343968-close-rail",
+    note: "COMMRAIL1 close walking-scale view on measured w341343968; rail vertical rhythm should sit on the pale cheek caps while the stair tread center remains open",
+    x: -30,
+    z: 362,
+    targetX: -28.2,
+    targetZ: 356.5,
+  },
+  {
+    id: "stair-w339366938-close-rail",
+    note: "COMMRAIL1 close walking-scale view on measured w339366938; the rail family should follow the rising measured stair profile rather than floating horizontally",
+    x: -36.1,
+    z: 382.5,
+    targetX: -36.3,
+    targetZ: 378.3,
+  },
 ];
 
 function yawToward(fromX, fromZ, toX, toZ) {
@@ -181,6 +215,32 @@ function landmarkCosts() {
   return { "landmark-commerce-precinct": commerce };
 }
 
+function commerceMeasuredRailScan() {
+  const cobb = world.buildings.find((building) => building.id === "w1290085119");
+  const shumway = world.buildings.find((building) => building.id === "w1290085120");
+  const stats = buildCommercePublicRealm(world, createSink(), createSink(), terrain, cobb, shumway);
+  const rails = stats.measuredStairRails ?? [];
+  return {
+    present: rails.length > 0,
+    totalRailTriangles: stats.measuredStairRailTriangles ?? 0,
+    rails: rails.map((scan) => ({
+      lineId: scan.lineId,
+      stairLengthMeters: scan.stairLengthMeters,
+      railLengthMeters: scan.railLengthMeters,
+      sideCount: scan.sideCount,
+      railSegments: scan.railSegments,
+      verticalCueCount: scan.verticalCueCount,
+      postCueCount: scan.postCueCount,
+      balusterCueCount: scan.balusterCueCount,
+      triangles: scan.triangles,
+      maximumCapProfileDeviationMeters: scan.maximumCapProfileDeviationMeters,
+      minimumCapMountClearanceMeters: scan.minimumCapMountClearanceMeters,
+      minimumMasonryFaceSeparationMeters: scan.minimumMasonryFaceSeparationMeters,
+      omissionReason: scan.omissionReason,
+    })),
+  };
+}
+
 function frameCostSummary(samples) {
   const durations = samples.map((sample) => sample.durationMs).sort((a, b) => a - b);
   const webgl = samples.map((sample) => sample.phases?.["webgl-render"] ?? 0).sort((a, b) => a - b);
@@ -209,8 +269,12 @@ function loadBaseline() {
 await mkdir(outDir, { recursive: true });
 const baseline = loadBaseline();
 const costs = landmarkCosts();
+const measuredRailScan = commerceMeasuredRailScan();
 const commerceCost = costs["landmark-commerce-precinct"];
-const commerceCostViolation = !commerceCost || commerceCost.meshes !== 2 || commerceCost.triangles > MAX_COMMERCE_TRIANGLES;
+const commerceCostViolation = !commerceCost
+  || commerceCost.meshes !== 2
+  || commerceCost.triangles > MAX_COMMERCE_TRIANGLES
+  || commerceCost.triangles - EXACT_BASE_COMMERCE_ISOLATED_TRIANGLES > 1_200;
 
 await acquireBrowserProofLock();
 const consoleErrors = [];
@@ -297,13 +361,19 @@ for (const [index, view] of views.entries()) {
   const rendererDelta = rendererBaseline && state.renderer ? {
     calls: state.renderer.calls - rendererBaseline.calls,
     triangles: state.renderer.triangles - rendererBaseline.triangles,
+    geometries: state.renderer.geometries - rendererBaseline.geometries,
+    textures: state.renderer.textures - rendererBaseline.textures,
+    programs: state.renderer.programs - rendererBaseline.programs,
   } : null;
   const frameCost = frameCostSummary(state.frameSamples);
   const frameTimeViolation = (frameCost.meanFrameMs ?? Infinity) > FRAME_TIME_BOUNDS.maxMeanFrameMs
     || (frameCost.p95FrameMs ?? Infinity) > FRAME_TIME_BOUNDS.maxP95FrameMs;
   const rendererCostViolation = rendererDelta === null
     ? false
-    : rendererDelta.calls > RENDERER_DELTA_BOUNDS.maxAdditionalCallsPerView
+    : rendererDelta.calls !== RENDERER_DELTA_BOUNDS.maxAdditionalCallsPerView
+      || rendererDelta.geometries !== RENDERER_DELTA_BOUNDS.maxAdditionalGeometriesPerView
+      || rendererDelta.textures !== RENDERER_DELTA_BOUNDS.maxAdditionalTexturesPerView
+      || rendererDelta.programs !== RENDERER_DELTA_BOUNDS.maxAdditionalProgramsPerView
       || rendererDelta.triangles > RENDERER_DELTA_BOUNDS.maxAdditionalTrianglesPerView;
   results.push({
     id: view.id,
@@ -349,7 +419,7 @@ const summary = {
   evidenceClassification: {
     measured: "OSM footprints/ways, committed entrance anchors, world terrain, and the measured w19779353 centerline/width/surface facts are used for placement.",
     qualitativeDesignEvidence: "RAMSA/Glave/OLIN/UVA evidence guides spatial organization only; no imagery is copied or vendored.",
-    inference: "paver-unit size, mortar joints, terrace curb heights, planting bed dimensions, mulch form, masonry cladding thickness, exact terrace edges, and type-level sparse heterogeneous low planting/young woody structure are inferred walking-scale construction; exact species and bed-by-bed planting positions remain unresolved.",
+    inference: "paver-unit size, mortar joints, terrace curb heights, planting bed dimensions, mulch form, masonry cladding thickness, exact terrace edges, sparse planting, rail height/profile, simplified rail vertical-cue spacing, and exact rail mount position are inferred walking-scale construction; direct final photography supports the black continuous-rail/vertical-rhythm family but not exact dimensions or spacing.",
   },
   browserProofLock: {
     path: LOCK_DIR,
@@ -361,6 +431,7 @@ const summary = {
   baselinePath: baselinePath || null,
   scanningProcess,
   landmarkCosts: costs,
+  measuredRailScan,
   commerceCostViolation,
   rendererDeltaBounds: RENDERER_DELTA_BOUNDS,
   frameTimeBounds: FRAME_TIME_BOUNDS,
@@ -374,6 +445,9 @@ const summary = {
     maxSettleDriftMeters: Math.max(...results.map((result) => result.settleDrift ?? Infinity)),
     maxAdditionalRendererCalls: results.some((result) => result.rendererDelta) ? Math.max(...results.map((result) => result.rendererDelta?.calls ?? -Infinity)) : null,
     maxAdditionalRendererTriangles: results.some((result) => result.rendererDelta) ? Math.max(...results.map((result) => result.rendererDelta?.triangles ?? -Infinity)) : null,
+    maxAdditionalRendererGeometries: results.some((result) => result.rendererDelta) ? Math.max(...results.map((result) => result.rendererDelta?.geometries ?? -Infinity)) : null,
+    maxAdditionalRendererTextures: results.some((result) => result.rendererDelta) ? Math.max(...results.map((result) => result.rendererDelta?.textures ?? -Infinity)) : null,
+    maxAdditionalRendererPrograms: results.some((result) => result.rendererDelta) ? Math.max(...results.map((result) => result.rendererDelta?.programs ?? -Infinity)) : null,
     consoleErrors: consoleErrors.length,
     pageErrors: pageErrors.length,
     rendererCalls: results.map((result) => result.renderer?.calls ?? 0),

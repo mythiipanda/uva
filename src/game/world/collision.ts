@@ -13,6 +13,14 @@ import { isOHillRetainingLine, OHILL_RETAINING_WALL_HEIGHT } from "./districts/o
 import { createBetaBridgeCollisionVolumes, createBetaBridgeLayout } from "./landmarks/beta-bridge-layout";
 import { BRANDON_RESIDENTIAL_BUILDING_IDS, bondPortalPoint, measureBondPortalModel } from "./landmarks/brandon-residential";
 import { collectMeasuredStairRuns, sampleMeasuredStairRampHeight } from "./steps";
+import {
+  COMMERCE_MEASURED_STAIR_RAIL_IDS,
+  COMMERCE_RAIL_HEIGHT_METERS,
+  COMMERCE_RAIL_MOUNT_CLEARANCE_METERS,
+  COMMERCE_RAIL_TOP_WIDTH_METERS,
+  createCommerceRailNodes,
+  createCommerceStairCenterline,
+} from "./commerce-stair-rail-profile";
 import { collectStructuredCrossings, sampleStructuredCrossingPieceHeight } from "./structured-crossings";
 import { circulationCurbCollisionRuns, circulationSurfaceHeightOffset, circulationSurfacePatches, collectCirculationCrossSections } from "./circulation-cross-section";
 import { bicycleRackHoopOffsets, groundObjectYaw } from "./ground-object-layout";
@@ -752,6 +760,36 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
         radius,
         heightAt: (x, z) => sampleMeasuredStairRampHeight(piece, x, z),
       });
+    }
+
+    // The three measured Commerce stair rail families are thin vertical edge
+    // controls, not widened stair skins. Reuse the exact shared centerline,
+    // side-profile stations, cap height arithmetic, lateral mount offset, rail
+    // width, and rail height consumed by the visual emitter. Collision segments
+    // therefore begin/end at the same plan stations as the rendered top bars;
+    // their vertical interval conservatively spans each sloped segment because
+    // this system's segment colliders have constant elevation extents.
+    if ((COMMERCE_MEASURED_STAIR_RAIL_IDS as readonly string[]).includes(stairRun.lineId)) {
+      const centerline = createCommerceStairCenterline(stairRun.centerline);
+      if (centerline) {
+        for (const side of [-1, 1] as const) {
+          const nodes = createCommerceRailNodes(stairRun, centerline, side);
+          for (let index = 0; index < nodes.length - 1; index += 1) {
+            const a = nodes[index]!;
+            const b = nodes[index + 1]!;
+            insertSeg({
+              id: `commerce-rail:${stairRun.lineId}:${side < 0 ? "negative" : "positive"}:${index}`,
+              ax: a.x,
+              az: a.z,
+              bx: b.x,
+              bz: b.z,
+              halfWidth: COMMERCE_RAIL_TOP_WIDTH_METERS / 2,
+              height: Math.max(a.capY, b.capY) + COMMERCE_RAIL_HEIGHT_METERS,
+              bottomY: Math.min(a.capY, b.capY) + COMMERCE_RAIL_MOUNT_CLEARANCE_METERS,
+            });
+          }
+        }
+      }
     }
   }
 

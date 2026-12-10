@@ -688,7 +688,7 @@ describe("Commerce terrace court mineral surface ownership", () => {
     }
   }, 120000);
 
-  it("scan 10: exact Commerce mesh/triangle cost budget (2 meshes, cap 14625, target net-zero)", () => {
+  it("scan 10: exact Commerce mesh/triangle cost budget (2 meshes, COMMRAIL1-bounded cap 15375)", () => {
     const { landmark, dispose } = buildCommerceLandmark();
     try {
       let meshes = 0;
@@ -699,9 +699,9 @@ describe("Commerce terrace court mineral surface ownership", () => {
           triangles += object.geometry.getAttribute("position").count / 3;
         }
       });
-      console.log("scan10-cost", JSON.stringify({ meshes, triangles, base: 14125, cap: 14625, delta: triangles - 14125 }));
+      console.log("scan10-cost", JSON.stringify({ meshes, triangles, base: 14179, cap: 15375, delta: triangles - 14179 }));
       expect(meshes).toBe(2);
-      expect(triangles).toBeLessThanOrEqual(14625);
+      expect(triangles).toBeLessThanOrEqual(15375);
     } finally {
       dispose();
     }

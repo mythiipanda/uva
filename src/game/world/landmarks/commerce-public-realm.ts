@@ -21,7 +21,24 @@ import {
   type CommerceTerraceModel,
   type ConvexPolygon,
 } from "../commerce-terrace-model";
-import { collectMeasuredStairRuns, type MeasuredStairRun } from "../steps";
+import { collectMeasuredStairRuns } from "../steps";
+import {
+  COMMERCE_MEASURED_STAIR_RAIL_IDS,
+  COMMERCE_MASONRY_FACE_FROM_HALF_WIDTH_METERS,
+  COMMERCE_RAIL_CENTER_FROM_HALF_WIDTH_METERS,
+  COMMERCE_RAIL_HEIGHT_METERS,
+  COMMERCE_RAIL_MOUNT_CLEARANCE_METERS,
+  COMMERCE_RAIL_TOP_THICKNESS_METERS,
+  COMMERCE_RAIL_TOP_WIDTH_METERS,
+  COMMERCE_RAIL_VERTICAL_CUE_SPACING_METERS,
+  COMMERCE_RAIL_VERTICAL_THICKNESS_OFFSET_METERS,
+  commerceRailNodeAt,
+  commerceStairFrameAt,
+  createCommerceRailNodes,
+  createCommerceStairCenterline,
+  stairProfilePoint,
+  type CommerceRailNode,
+} from "../commerce-stair-rail-profile";
 import { pushOrientedBox } from "./classical";
 import { facadeEdges, facadePoint, nearestEdge, projectAlong, pushFacadeBox, pushGlassGrid, type FacadeEdge } from "./fabric";
 
@@ -40,6 +57,7 @@ const CONNECTOR_JOINT = 0x7b766d;
 const COURTYARD_GLASS = 0x18272c;
 const PLANTING_GREEN = 0x334831;
 const PLANTING_LIGHT = 0x3e5135;
+export const COMMERCE_STAIR_RAIL_HEX = 0x111518;
 
 /**
  * Step-free evidence/probe chain authored from measured open space in the
@@ -93,6 +111,23 @@ export const COMMERCE_PUBLIC_REALM_SURFACE_PROBES = Object.freeze([
   { id: "cobb-terrace-walk", x: 30.0, z: 348.0, maximumClearance: 0.24 },
 ] as const);
 
+export interface CommerceMeasuredStairRailScan {
+  lineId: string;
+  stairLengthMeters: number;
+  railLengthMeters: number;
+  stairWidthMeters: number;
+  sideCount: number;
+  railSegments: number;
+  verticalCueCount: number;
+  postCueCount: number;
+  balusterCueCount: number;
+  triangles: number;
+  maximumCapProfileDeviationMeters: number;
+  minimumCapMountClearanceMeters: number;
+  minimumMasonryFaceSeparationMeters: number;
+  omissionReason: string | null;
+}
+
 export interface CommercePublicRealmStats {
   courtyardSurfaceTriangles: number;
   courtyardArrisEdges: number;
@@ -109,6 +144,8 @@ export interface CommercePublicRealmStats {
   courtyardThresholds: number;
   routeLengthMeters: number;
   routeElevationDropMeters: number;
+  measuredStairRailTriangles: number;
+  measuredStairRails: CommerceMeasuredStairRailScan[];
 }
 
 function terrainHeight(terrain: TerrainSampler | undefined, x: number, z: number): number {
@@ -247,74 +284,189 @@ function pointInsideAny(x: number, z: number, rings: readonly (readonly Vec2[])[
   return rings.some((ring) => pointInPolygon(x, z, ring));
 }
 
-interface CommerceStairCenterline {
-  points: Vec2[];
-  cumulative: number[];
-  length: number;
-}
-
-interface CommerceStairFrame {
-  x: number;
-  z: number;
-  nx: number;
-  nz: number;
-}
-
-function createCommerceStairCenterline(points: readonly Vec2[]): CommerceStairCenterline | null {
-  if (points.length < 2) return null;
-  const cumulative = [0];
-  let length = 0;
-  for (let index = 0; index < points.length - 1; index += 1) {
-    length += Math.hypot(points[index + 1]![0] - points[index]![0], points[index + 1]![1] - points[index]![1]);
-    cumulative.push(length);
+function pushRailTopBarSegment(sink: GeometrySink, a: CommerceRailNode, b: CommerceRailNode): void {
+  const halfWidth = COMMERCE_RAIL_TOP_WIDTH_METERS / 2;
+  const point = (node: CommerceRailNode, outwardScale: number, bottom: boolean): readonly [number, number, number] => {
+    const y = node.capY + COMMERCE_RAIL_HEIGHT_METERS - (bottom ? COMMERCE_RAIL_TOP_THICKNESS_METERS : 0);
+    return [
+      node.x + node.outwardX * outwardScale,
+      y,
+      node.z + node.outwardZ * outwardScale,
+    ];
+  };
+  // Sloped horizontal crown. This is the strong continuous evidence-visible
+  // black line; it is keyed to the same segmented cap profile as the masonry.
+  pushQuadHex(
+    sink,
+    point(a, -halfWidth, false),
+    point(a, halfWidth, false),
+    point(b, halfWidth, false),
+    point(b, -halfWidth, false),
+    [0, 1, 0],
+    COMMERCE_STAIR_RAIL_HEX,
+    0.92,
+  );
+  // Two thin planar side faces give the bar a real rectangular metal profile
+  // without cylindrical tube cost. End caps are omitted only because adjacent
+  // segments share exact nodes; exposed ends are visually negligible at 7 cm.
+  for (const side of [-1, 1] as const) {
+    const offset = side * halfWidth;
+    pushQuadHex(
+      sink,
+      point(a, offset, true),
+      point(b, offset, true),
+      point(b, offset, false),
+      point(a, offset, false),
+      [a.outwardX * side, 0, a.outwardZ * side],
+      COMMERCE_STAIR_RAIL_HEX,
+      side > 0 ? 0.86 : 0.72,
+    );
   }
-  return length > 1e-6 ? { points: [...points], cumulative, length } : null;
 }
 
-function commerceStairFrameAt(centerline: CommerceStairCenterline, station: number): CommerceStairFrame {
-  const clamped = Math.max(0, Math.min(centerline.length, station));
-  let index = 0;
-  while (index < centerline.cumulative.length - 2 && centerline.cumulative[index + 1]! < clamped) index += 1;
-  const a = centerline.points[index]!;
-  const b = centerline.points[index + 1]!;
-  const segmentStart = centerline.cumulative[index]!;
-  const segmentLength = Math.max(1e-7, centerline.cumulative[index + 1]! - segmentStart);
-  const t = (clamped - segmentStart) / segmentLength;
-  let dx = (b[0] - a[0]) / segmentLength;
-  let dz = (b[1] - a[1]) / segmentLength;
-  if (index > 0 && index < centerline.points.length - 1 && (clamped - segmentStart < 1e-6 || segmentLength - (clamped - segmentStart) < 1e-6)) {
-    const before = centerline.points[index - 1]!;
-    const at = centerline.points[clamped - segmentStart < 1e-6 ? index : index + 1]!;
-    const after = centerline.points[Math.min(centerline.points.length - 1, (clamped - segmentStart < 1e-6 ? index : index + 1) + 1)]!;
-    const bx = at[0] - before[0];
-    const bz = at[1] - before[1];
-    const cx = after[0] - at[0];
-    const cz = after[1] - at[1];
-    const bl = Math.hypot(bx, bz);
-    const cl = Math.hypot(cx, cz);
-    if (bl > 1e-7 && cl > 1e-7) {
-      dx = (bx / bl + cx / cl) * 0.5;
-      dz = (bz / bl + cz / cl) * 0.5;
-      const dl = Math.hypot(dx, dz) || 1;
-      dx /= dl;
-      dz /= dl;
+function pushRailVerticalCue(
+  sink: GeometrySink,
+  node: CommerceRailNode,
+  width: number,
+): void {
+  const halfWidth = width / 2;
+  const bottomCenterY = node.capY + COMMERCE_RAIL_MOUNT_CLEARANCE_METERS;
+  const topCenterY = node.capY + COMMERCE_RAIL_HEIGHT_METERS - COMMERCE_RAIL_TOP_THICKNESS_METERS;
+  const edgeY = (centerY: number, along: number) => centerY + node.capSlope * along;
+  for (const side of [-1, 1] as const) {
+    const outwardOffset = side * COMMERCE_RAIL_VERTICAL_THICKNESS_OFFSET_METERS;
+    const cx = node.x + node.outwardX * outwardOffset;
+    const cz = node.z + node.outwardZ * outwardOffset;
+    // Slope the short bottom/top edges with the local cap/rail profile. The
+    // cue remains vertical, but its finite width neither hovers above nor
+    // coplanar-z-fights the sloped masonry cap at steep stair sections.
+    pushQuadHex(
+      sink,
+      [cx - node.tx * halfWidth, edgeY(bottomCenterY, -halfWidth), cz - node.tz * halfWidth],
+      [cx + node.tx * halfWidth, edgeY(bottomCenterY, halfWidth), cz + node.tz * halfWidth],
+      [cx + node.tx * halfWidth, edgeY(topCenterY, halfWidth), cz + node.tz * halfWidth],
+      [cx - node.tx * halfWidth, edgeY(topCenterY, -halfWidth), cz - node.tz * halfWidth],
+      [node.outwardX * side, 0, node.outwardZ * side],
+      COMMERCE_STAIR_RAIL_HEX,
+      side > 0 ? 0.78 : 0.64,
+    );
+  }
+}
+
+/**
+ * Evidence-bounded dark metal guard/handrail family for the measured Commerce
+ * stairs. Direct final-project photography establishes black metal rails with
+ * a continuous top rail and vertical baluster/post rhythm [M]. Height,
+ * rectangular metal profile, 0.48 m simplified cue pitch, and exact mount
+ * position are restrained walking-scale inference [I]/[U], not measured facts.
+ * The geometry deliberately uses planar merged strips inside the existing
+ * solid sink: no cylinders, picket forest, extra mesh, material, or draw call.
+ */
+function pushMeasuredCommerceStairRails(
+  sink: GeometrySink,
+  world: WorldSnapshot,
+  terrain: TerrainSampler | undefined,
+): CommerceMeasuredStairRailScan[] {
+  const scans: CommerceMeasuredStairRailScan[] = [];
+  if (!terrain) {
+    for (const lineId of COMMERCE_MEASURED_STAIR_RAIL_IDS) {
+      scans.push({
+        lineId,
+        stairLengthMeters: 0,
+        railLengthMeters: 0,
+        stairWidthMeters: 0,
+        sideCount: 0,
+        railSegments: 0,
+        verticalCueCount: 0,
+        postCueCount: 0,
+        balusterCueCount: 0,
+        triangles: 0,
+        maximumCapProfileDeviationMeters: 0,
+        minimumCapMountClearanceMeters: 0,
+        minimumMasonryFaceSeparationMeters: 0,
+        omissionReason: "terrain-sampler-unavailable",
+      });
     }
+    return scans;
   }
-  return {
-    x: a[0] + (b[0] - a[0]) * t,
-    z: a[1] + (b[1] - a[1]) * t,
-    nx: dz,
-    nz: -dx,
-  };
-}
 
-function stairProfilePoint(run: MeasuredStairRun, centerline: CommerceStairCenterline, station: number, terrainY: number) {
-  const chord = run.startY + run.signedRise * (station / centerline.length);
-  const structuralDepth = Math.max(0.42, run.riserHeight * 1.5);
-  return {
-    topY: Math.max(chord + run.riserHeight * 0.5 + 0.018, terrainY + 0.025),
-    bottomY: Math.min(chord - structuralDepth, terrainY - 0.16),
-  };
+  const measured = collectMeasuredStairRuns(world, terrain).byLineId;
+  for (const lineId of COMMERCE_MEASURED_STAIR_RAIL_IDS) {
+    const run = measured.get(lineId);
+    const centerline = run ? createCommerceStairCenterline(run.centerline) : null;
+    if (!run || !centerline) {
+      scans.push({
+        lineId,
+        stairLengthMeters: 0,
+        railLengthMeters: 0,
+        stairWidthMeters: 0,
+        sideCount: 0,
+        railSegments: 0,
+        verticalCueCount: 0,
+        postCueCount: 0,
+        balusterCueCount: 0,
+        triangles: 0,
+        maximumCapProfileDeviationMeters: 0,
+        minimumCapMountClearanceMeters: 0,
+        minimumMasonryFaceSeparationMeters: 0,
+        omissionReason: run ? "invalid-measured-centerline" : "measured-stair-run-missing",
+      });
+      continue;
+    }
+
+    const runStartTriangles = sink.triangleCount;
+    let railLength = 0;
+    let railSegments = 0;
+    let verticalCueCount = 0;
+    let postCueCount = 0;
+    let maximumDeviation = 0;
+    for (const side of [-1, 1] as const) {
+      const nodes = createCommerceRailNodes(run, centerline, side);
+      for (let index = 0; index < nodes.length - 1; index += 1) {
+        const a = nodes[index]!;
+        const b = nodes[index + 1]!;
+        const horizontalLength = Math.hypot(b.x - a.x, b.z - a.z);
+        railLength += horizontalLength;
+        railSegments += 1;
+        pushRailTopBarSegment(sink, a, b);
+      }
+
+      const profile = side < 0 ? run.sideProfiles.negative : run.sideProfiles.positive;
+      for (const sample of profile) {
+        const node = commerceRailNodeAt(nodes, sample.station);
+        const independentCapY = stairProfilePoint(run, centerline, sample.station, sample.terrainY).topY + 0.03;
+        maximumDeviation = Math.max(maximumDeviation, Math.abs(node.capY - independentCapY));
+      }
+
+      const intervalCount = Math.max(1, Math.round(centerline.length / COMMERCE_RAIL_VERTICAL_CUE_SPACING_METERS));
+      for (let interval = 0; interval <= intervalCount; interval += 1) {
+        const station = (centerline.length * interval) / intervalCount;
+        const node = commerceRailNodeAt(nodes, station);
+        const isPostCue = interval === 0 || interval === intervalCount || interval % 4 === 0;
+        pushRailVerticalCue(sink, node, isPostCue ? 0.068 : 0.042);
+        verticalCueCount += 1;
+        if (isPostCue) postCueCount += 1;
+      }
+    }
+
+    scans.push({
+      lineId,
+      stairLengthMeters: Number(centerline.length.toFixed(3)),
+      railLengthMeters: Number(railLength.toFixed(3)),
+      stairWidthMeters: Number(run.width.toFixed(3)),
+      sideCount: 2,
+      railSegments,
+      verticalCueCount,
+      postCueCount,
+      balusterCueCount: verticalCueCount - postCueCount,
+      triangles: sink.triangleCount - runStartTriangles,
+      maximumCapProfileDeviationMeters: Number(maximumDeviation.toFixed(5)),
+      minimumCapMountClearanceMeters: COMMERCE_RAIL_MOUNT_CLEARANCE_METERS,
+      minimumMasonryFaceSeparationMeters: Number((COMMERCE_MASONRY_FACE_FROM_HALF_WIDTH_METERS - COMMERCE_RAIL_CENTER_FROM_HALF_WIDTH_METERS).toFixed(3)),
+      omissionReason: null,
+    });
+  }
+  return scans;
 }
 
 /**
@@ -331,7 +483,7 @@ function pushMeasuredCommerceStairMasonry(
   if (!terrain) return 0;
   const measured = collectMeasuredStairRuns(world, terrain).byLineId;
   let pieces = 0;
-  for (const id of ["w341343968", "w341343974", "w339366938"]) {
+  for (const id of COMMERCE_MEASURED_STAIR_RAIL_IDS) {
     const run = measured.get(id);
     if (!run) continue;
     const centerline = createCommerceStairCenterline(run.centerline);
@@ -1688,6 +1840,13 @@ export function buildCommercePublicRealm(
   const cobbThreshold = cobb ? decorateCobbThreshold(cobb, solid, glazing, terrain) : false;
   const atrium = shumway ? decorateShumwayCourtyardAtrium(shumway, solid, glazing, terrain) : { edges: 0, threshold: false };
 
+  // Keep this emitter strictly after all pre-existing Commerce public-realm
+  // geometry. Besides being the physically exposed outermost rail layer, that
+  // append-only ordering lets the focused zero-slop scan prove every baseline
+  // non-rail solid triangle remains byte-identical before the rail suffix.
+  const measuredStairRails = pushMeasuredCommerceStairRails(solid, world, terrain);
+  const measuredStairRailTriangles = measuredStairRails.reduce((sum, scan) => sum + scan.triangles, 0);
+
   const heights = COMMERCE_ACCESSIBLE_ROUTE_CHAIN.map((point) => terrainHeight(terrain, point[0], point[1]));
   const lowest = Math.min(...heights);
   const highest = Math.max(...heights);
@@ -1711,6 +1870,8 @@ export function buildCommercePublicRealm(
     courtyardThresholds: (cobbThreshold ? 1 : 0) + (atrium.threshold ? 1 : 0),
     routeLengthMeters: Number(polylineLength(COMMERCE_ACCESSIBLE_ROUTE_CHAIN).toFixed(2)),
     routeElevationDropMeters: Number((highest - lowest).toFixed(2)),
+    measuredStairRailTriangles,
+    measuredStairRails,
   };
 }
 
