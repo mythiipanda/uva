@@ -20,6 +20,9 @@ import { NEW_CABELL_CURVED_WALKWAY_PROFILE } from "./terrain-sampler";
 export const NEW_CABELL_COURT_EDGE_WIDTH_METERS = 0.32;
 export const NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS = 0.455;
 export const NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS = 0.1;
+// NCBULLNOSE1 bounded inference: one-facet low-poly abstraction of the rounded
+// soapstone nose. The value is a horizontal crown inset, not a surveyed radius.
+export const NEW_CABELL_COURT_EDGE_CAP_CROWN_INSET_METERS = 0.035;
 export const NEW_CABELL_COURT_EDGE_BASE_RECESS_METERS = 0.04;
 export const NEW_CABELL_COURT_EDGE_EMBED_METERS = 0.035;
 export const NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS = 1.75;

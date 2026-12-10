@@ -11,11 +11,14 @@ import { buildLandmarks } from "../src/game/world/landmarks.ts";
 import { NEW_CABELL_COURT_CONCRETE, NEW_CABELL_COURT_JOINT, NEW_CABELL_COURT_JOINT_RECESS, NEW_CABELL_COURT_JOINT_U_STATIONS, NEW_CABELL_COURT_JOINT_V_STATIONS, NEW_CABELL_COURT_JOINT_WIDTH, NEW_CABELL_COURT_SURFACE_LIFT, newCabellMeasuredCourtFootprints, newCabellPlantingBedConstructions, polygonDifferenceByVerticalDecomposition } from "../src/game/world/landmarks/new-cabell.ts";
 import { NEW_CABELL_WALKWAY_CONCRETE, NEW_CABELL_WALKWAY_SURFACE_LIFT } from "../src/game/world/hardscape.ts";
 import {
+  NEW_CABELL_COURT_EDGE_CAP_CROWN_INSET_METERS,
   NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS,
   NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS,
   NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS,
   NEW_CABELL_COURT_EDGE_WIDTH_METERS,
+  newCabellCourtEdgeBaseY,
   newCabellCourtEdgeCollisionRuns,
+  newCabellCourtEdgeFrames,
   newCabellCourtEdgeMaxArrisDeviationMeters,
   newCabellCourtEdgeProbes,
   sampleNewCabellCourtEdgeFrame,
@@ -28,7 +31,7 @@ import { inferWebGLBackend, isKnownSoftwareRenderer, readWebGLProvenance } from 
 
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const OWNER_PATH = path.join(LOCK_DIR, "owner");
-const OWNER = `ncseat1-court-edge-bench`;
+const OWNER = `ncbullnose1-court-edge-cap-profile`;
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 
 const [outDir, label = "after", portText = "4451"] = process.argv.slice(2);
@@ -505,6 +508,130 @@ function measurePlantingBedProof(landmark) {
   };
 }
 
+function measureBenchCapProfileProof(landmark) {
+  // NCBULLNOSE1 independent geometry scan: locate generated pale cap triangles
+  // in the owner segment frame rather than trusting userData. The horizontal
+  // crown must be inset at both long arrises, and both former vertical cheek
+  // families must now be sloped single-facet noses with the same quad/triangle
+  // population rather than added geometry.
+  const triangles = [];
+  landmark.updateMatrixWorld(true);
+  landmark.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    const position = child.geometry.getAttribute("position");
+    const normal = child.geometry.getAttribute("normal");
+    const color = child.geometry.getAttribute("color");
+    if (!color) return;
+    for (let index = 0; index + 2 < position.count; index += 3) {
+      const points = [];
+      let r = 0, g = 0, b = 0, nx = 0, ny = 0, nz = 0;
+      for (let offset = 0; offset < 3; offset += 1) {
+        const vertexIndex = index + offset;
+        const point = new THREE.Vector3(position.getX(vertexIndex), position.getY(vertexIndex), position.getZ(vertexIndex)).applyMatrix4(child.matrixWorld);
+        points.push([point.x, point.y, point.z]);
+        r += color.getX(vertexIndex) / 3;
+        g += color.getY(vertexIndex) / 3;
+        b += color.getZ(vertexIndex) / 3;
+        nx += normal.getX(vertexIndex) / 3;
+        ny += normal.getY(vertexIndex) / 3;
+        nz += normal.getZ(vertexIndex) / 3;
+      }
+      triangles.push({ points, r, g, b, nx, ny, nz });
+    }
+  });
+
+  const frames = newCabellCourtEdgeFrames();
+  const halfWidth = NEW_CABELL_COURT_EDGE_WIDTH_METERS / 2;
+  const inset = NEW_CABELL_COURT_EDGE_CAP_CROWN_INSET_METERS;
+  const expectedSlopeNy = inset / Math.hypot(NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS, inset);
+  const crownAcross = [];
+  let horizontalCapVertices = 0;
+  let walkingSlopeTriangles = 0;
+  let courtSlopeTriangles = 0;
+  let verticalLongCheekTriangles = 0;
+  for (let segment = 0; segment < frames.length - 1; segment += 1) {
+    const a = frames[segment];
+    const b = frames[segment + 1];
+    const ax = a.x + a.nx * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+    const az = a.z + a.nz * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+    const bx = b.x + b.nx * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+    const bz = b.z + b.nz * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+    const length = Math.max(1e-7, Math.hypot(bx - ax, bz - az));
+    const dxl = (bx - ax) / length;
+    const dzl = (bz - az) / length;
+    const cnx = dzl;
+    const cnz = -dxl;
+    const topA = newCabellCourtEdgeBaseY(a, terrain) + NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS;
+    const topB = newCabellCourtEdgeBaseY(b, terrain) + NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS;
+    const locate = (x, z) => ({
+      along: (x - ax) * dxl + (z - az) * dzl,
+      across: (x - ax) * cnx + (z - az) * cnz,
+    });
+    const topAt = (along) => topA + (topB - topA) * Math.min(1, Math.max(0, along / length));
+    for (const triangle of triangles) {
+      const pale = triangle.r > 0.3 && triangle.g > 0.3 && triangle.b > 0.25;
+      if (!pale) continue;
+      if (triangle.ny > 0.9) {
+        for (const point of triangle.points) {
+          const local = locate(point[0], point[2]);
+          if (local.along < -0.025 || local.along > length + 0.025 || Math.abs(local.across) > halfWidth + 0.02) continue;
+          if (Math.abs(point[1] - topAt(local.along)) <= 0.015) {
+            crownAcross.push(local.across);
+            horizontalCapVertices += 1;
+          }
+        }
+      }
+      const cx = (triangle.points[0][0] + triangle.points[1][0] + triangle.points[2][0]) / 3;
+      const cy = (triangle.points[0][1] + triangle.points[1][1] + triangle.points[2][1]) / 3;
+      const cz = (triangle.points[0][2] + triangle.points[1][2] + triangle.points[2][2]) / 3;
+      const center = locate(cx, cz);
+      if (center.along < -0.05 || center.along > length + 0.05 || Math.abs(center.across) < 0.1 || Math.abs(center.across) > halfWidth + 0.025) continue;
+      const top = topAt(center.along);
+      if (cy < top - NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS - 0.035 || cy > top + 0.02) continue;
+      if (Math.abs(triangle.ny) < 0.08) verticalLongCheekTriangles += 1;
+      if (Math.abs(triangle.ny - expectedSlopeNy) <= 0.06) {
+        const outwardSign = center.across < 0 ? -1 : 1;
+        const outwardDot = (triangle.nx * cnx + triangle.nz * cnz) * outwardSign;
+        if (outwardDot > 0.65) {
+          if (center.across < 0) walkingSlopeTriangles += 1;
+          else courtSlopeTriangles += 1;
+        }
+      }
+    }
+  }
+  const minAcross = Math.min(...crownAcross);
+  const maxAcross = Math.max(...crownAcross);
+  const innerInsetMeters = minAcross + halfWidth;
+  const outerInsetMeters = halfWidth - maxAcross;
+  const segmentCount = frames.length - 1;
+  return {
+    crownInsetMeters: inset,
+    insetEvidence: "bounded inference for a one-facet low-poly soapstone nose; horizontal crown inset, not a surveyed radius",
+    segmentCount,
+    horizontalCapVertices,
+    minAcrossMeters: Number(minAcross.toFixed(5)),
+    maxAcrossMeters: Number(maxAcross.toFixed(5)),
+    innerInsetMeters: Number(innerInsetMeters.toFixed(5)),
+    outerInsetMeters: Number(outerInsetMeters.toFixed(5)),
+    crownWidthMeters: Number((maxAcross - minAcross).toFixed(5)),
+    fullEnvelopeWidthMeters: NEW_CABELL_COURT_EDGE_WIDTH_METERS,
+    walkingSlopeTriangles,
+    courtSlopeTriangles,
+    verticalLongCheekTriangles,
+    expectedSlopeNormalY: Number(expectedSlopeNy.toFixed(5)),
+    gates: {
+      boundedCrownInset: inset >= 0.025 && inset <= 0.045,
+      innerCrownInsetMatches: Math.abs(innerInsetMeters - inset) <= 0.006,
+      outerCrownInsetMatches: Math.abs(outerInsetMeters - inset) <= 0.006,
+      crownInsetAtBothEdges: innerInsetMeters >= 0.025 && innerInsetMeters <= 0.045 && outerInsetMeters >= 0.025 && outerInsetMeters <= 0.045,
+      slopedArrisBothSides: walkingSlopeTriangles === segmentCount * 2 && courtSlopeTriangles === segmentCount * 2,
+      formerVerticalCheeksReplaced: verticalLongCheekTriangles === 0,
+      fullEnvelopeWidthRetained: NEW_CABELL_COURT_EDGE_WIDTH_METERS <= 0.32 + 1e-9,
+      crownIsNotMerelyFullWidthSharpCap: maxAcross - minAcross <= NEW_CABELL_COURT_EDGE_WIDTH_METERS - 2 * 0.025 + 0.006,
+    },
+  };
+}
+
 function measureCourtConstructionProof() {
   const materials = createWorldMaterials();
   const built = buildLandmarks(targetNewCabellWorld(), materials, terrain);
@@ -531,6 +658,7 @@ function measureCourtConstructionProof() {
     overlapAreaSquareMeters += Math.max(0, before - after);
   }
   const plantingBedProof = measurePlantingBedProof(landmark);
+  const benchCapProfileProof = measureBenchCapProfileProof(landmark);
   materials.dispose();
   const mineralFinish = (() => {
     const srgbChannels = (hex) => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255].map((value) => value / 255);
@@ -590,6 +718,7 @@ function measureCourtConstructionProof() {
     duplicateCoplanarWalkingPlaneOverlap: overlapAreaSquareMeters > 0.0005,
     mineralFinish,
     plantingBedProof,
+    benchCapProfileProof,
     bluestoneModule: {
       metadataRed: CURVED_BLUESTONE_METADATA_RED,
       courseWidthMeters: CURVED_BLUESTONE_COURSE_WIDTH_METERS,
@@ -615,7 +744,9 @@ function measureCourtConstructionProof() {
       visibleSupport65mm: visibleSupportMaxErrorMm <= 65,
       overlapZero: overlapAreaSquareMeters <= 0.0005,
       triangleCap3085: geometry.isolatedTriangles <= 3085,
+      triangleNeutralPostPR93: geometry.isolatedTriangles <= 3061,
       exactlyTwoMeshes: geometry.meshCount === 2,
+      benchCapProfile: Object.values(benchCapProfileProof.gates).every(Boolean),
       paleCastMineralFamily: mineralFinish.paleNeutralWarmHue && mineralFinish.existingNeutralMineralResponseActive,
       exactBluestoneMetadataPresent: geometry.metadata.exactOwnerVertices >= 750 && geometry.metadata.finiteAffineCoordinates,
       noPositiveCourtFieldOrGeometricJointVertices: geometry.metadata.positiveCourtColorVertices === 0 && geometry.metadata.geometricJointColorVertices === 0,
@@ -729,7 +860,7 @@ const benchEndProbes = benchProbes.filter((probe) => probe.fraction === 0.04 || 
   };
 });
 const benchProof = {
-  dimensionsEvidence: "bounded inference: seat height inside the documented 0.42-0.46 m band from the seated-person scale evidence and soapstone bench construction photo; width retains the existing 0.32 m owner dimension; not surveyed measurements",
+  dimensionsEvidence: "bounded inference: seat height inside the documented 0.42-0.46 m band from the seated-person scale evidence and soapstone bench construction photo; width retains the existing 0.32 m owner dimension; the one-facet cap nose uses a bounded horizontal crown inset, not a surveyed radius",
   widthMeters: NEW_CABELL_COURT_EDGE_WIDTH_METERS,
   seatHeightMeters: NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS,
   capThicknessMeters: NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS,
@@ -767,9 +898,40 @@ const quietFrameEvidence = {
   p95Ms: results.every((result) => result.frameTiming.p95Ms !== null && result.frameTiming.p95Ms <= 14),
   perView: Object.fromEntries(results.map((result) => [result.id, { meanMs: result.frameTiming.meanMs, p95Ms: result.frameTiming.p95Ms }])),
 };
+const rendererCostComparison = (() => {
+  const baselinePath = process.env.UVA_NCBULLNOSE_BASELINE_JSON;
+  if (!baselinePath || !existsSync(baselinePath)) return { provided: false, zeroOrNegativeGrowth: null, views: [] };
+  const baseline = JSON.parse(readFileSync(baselinePath, "utf8"));
+  const baselineViews = new Map((baseline.views ?? []).map((view) => [view.id, view.renderer]));
+  const rows = results.map((result) => {
+    const before = baselineViews.get(result.id);
+    const after = result.renderer;
+    if (!before || !after) return { id: result.id, missing: true, zeroOrNegativeGrowth: false };
+    const deltas = {
+      calls: after.calls - before.calls,
+      triangles: after.triangles - before.triangles,
+      geometries: after.geometries - before.geometries,
+      textures: after.textures - before.textures,
+      programs: after.programs - before.programs,
+    };
+    return {
+      id: result.id,
+      before,
+      after,
+      deltas,
+      zeroOrNegativeGrowth: Object.values(deltas).every((value) => value <= 0),
+    };
+  });
+  return {
+    provided: true,
+    baselinePath,
+    zeroOrNegativeGrowth: rows.length > 0 && rows.every((row) => row.zeroOrNegativeGrowth),
+    views: rows,
+  };
+})();
 const summary = {
   schemaVersion: 1,
-  lane: "ncwalkpave1-pavers",
+  lane: "ncbullnose1-cap-profile",
   label,
   generatedAt: new Date().toISOString(),
   url,
@@ -781,7 +943,8 @@ const summary = {
   machineSupport,
   courtConstructionProof,
   quietFrameEvidence,
-  ok: consoleErrors.length === 0 && pageErrors.length === 0 && gpuAcceptable && machineSupport.walkwaySupported && machineSupport.stairTreadsSupported && Object.values(courtConstructionProof.gates).every(Boolean) && Object.values(benchProof.gates).every(Boolean) && quietFrameEvidence.meanMs && quietFrameEvidence.p95Ms && results.every((result) => !result.collisionViolation && result.settleStable),
+  rendererCostComparison,
+  ok: consoleErrors.length === 0 && pageErrors.length === 0 && gpuAcceptable && machineSupport.walkwaySupported && machineSupport.stairTreadsSupported && Object.values(courtConstructionProof.gates).every(Boolean) && Object.values(benchProof.gates).every(Boolean) && quietFrameEvidence.meanMs && quietFrameEvidence.p95Ms && (rendererCostComparison.zeroOrNegativeGrowth !== false) && results.every((result) => !result.collisionViolation && result.settleStable),
   totals: {
     views: results.length,
     collisionViolations: results.filter((result) => result.collisionViolation).length,

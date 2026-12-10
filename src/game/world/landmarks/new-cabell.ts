@@ -22,6 +22,7 @@ import { pushBeamBetween } from "./classical";
 import { newCabellBluestoneVertexColor } from "../ribbons";
 import {
   NEW_CABELL_COURT_EDGE_BASE_RECESS_METERS,
+  NEW_CABELL_COURT_EDGE_CAP_CROWN_INSET_METERS,
   NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS,
   NEW_CABELL_COURT_EDGE_EMBED_METERS,
   NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS,
@@ -817,6 +818,17 @@ function pushCurvedStoneEdge(
   const side = Math.sign(lateralCenter) || 1;
   const innerLateral = lateralCenter - side * halfWidth;
   const outerLateral = lateralCenter + side * halfWidth;
+  // NCBULLNOSE1: the cap crown arrises are inset by a restrained bounded
+  // inference while the lower cap envelope retains the full owner width. Each
+  // former vertical cheek quad becomes one sloped roundover/chamfer facet, so
+  // the physical cross-section changes without any triangle growth. This is a
+  // low-poly soapstone-nose abstraction, not a surveyed circular radius.
+  const crownInset = NEW_CABELL_COURT_EDGE_CAP_CROWN_INSET_METERS;
+  const innerCrownLateral = innerLateral + side * crownInset;
+  const outerCrownLateral = outerLateral - side * crownInset;
+  const roundoverLength = Math.hypot(NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS, crownInset);
+  const roundoverHorizontalNormal = NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS / roundoverLength;
+  const roundoverUpNormal = crownInset / roundoverLength;
   let segments = 0;
   const pointAt = (frame: CourtyardPathFrame, lateral: number, y: number): [number, number, number] => [
     frame.x + frame.nx * lateral - cx,
@@ -850,24 +862,27 @@ function pushCurvedStoneEdge(
     const recess = NEW_CABELL_COURT_EDGE_BASE_RECESS_METERS;
     const innerBaseLateral = innerLateral + side * recess;
     // Pale cap seat surface, with slight per-unit mineral tone alternation.
+    // The horizontal crown stops at the inset arrises; the full 0.32 m envelope
+    // is retained only at the lower cap edge where the single-facet nose begins.
     pushOrientedQuad(
       solid,
-      pointAt(a, innerLateral, topA),
-      pointAt(a, outerLateral, topA),
-      pointAt(b, outerLateral, topB),
-      pointAt(b, innerLateral, topB),
+      pointAt(a, innerCrownLateral, topA),
+      pointAt(a, outerCrownLateral, topA),
+      pointAt(b, outerCrownLateral, topB),
+      pointAt(b, innerCrownLateral, topB),
       [0, 1, 0],
       COURTYARD_STONE_CAP,
       index % 2 === 0 ? 0.955 : 1.0,
     );
-    // Pale cap thickness cheek on the walking-facing arris.
+    // Walking-facing soapstone nose: the same quad count as the former cheek,
+    // physically sloped from the full-width lower cap edge to the inset crown.
     pushOrientedQuad(
       solid,
       pointAt(a, innerLateral, capBaseA),
       pointAt(b, innerLateral, capBaseB),
-      pointAt(b, innerLateral, topB),
-      pointAt(a, innerLateral, topA),
-      [-a.nx * side, 0, -a.nz * side],
+      pointAt(b, innerCrownLateral, topB),
+      pointAt(a, innerCrownLateral, topA),
+      [-a.nx * side * roundoverHorizontalNormal, roundoverUpNormal, -a.nz * side * roundoverHorizontalNormal],
       COURTYARD_STONE_CAP,
       0.84,
     );
@@ -893,9 +908,9 @@ function pushCurvedStoneEdge(
       solid,
       pointAt(a, outerLateral, capBaseA),
       pointAt(b, outerLateral, capBaseB),
-      pointAt(b, outerLateral, topB),
-      pointAt(a, outerLateral, topA),
-      [a.nx * side, 0, a.nz * side],
+      pointAt(b, outerCrownLateral, topB),
+      pointAt(a, outerCrownLateral, topA),
+      [a.nx * side * roundoverHorizontalNormal, roundoverUpNormal, a.nz * side * roundoverHorizontalNormal],
       COURTYARD_STONE_CAP,
       0.8,
     );

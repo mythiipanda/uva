@@ -14,6 +14,7 @@ import { collectMeasuredStairRuns } from "../src/game/world/steps";
 import { createCollisionSystem } from "../src/game/world/collision";
 import {
   NEW_CABELL_COURT_EDGE_BASE_RECESS_METERS,
+  NEW_CABELL_COURT_EDGE_CAP_CROWN_INSET_METERS,
   NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS,
   NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS,
   NEW_CABELL_COURT_EDGE_WIDTH_METERS,
@@ -288,6 +289,7 @@ describe("New Cabell Hall measured massing", () => {
     // NCSEAT1 hard renderer ceiling: the isolated landmark must not exceed
     // the 3085-triangle lane ceiling; the bench-wall reconstruction is required
     // to recover any triangles it spends inside the same owner file.
+    expect(triangles).toBe(3061);
     expect(triangles).toBeLessThanOrEqual(3085);
     expect(triangles).toBeLessThanOrEqual(3200);
     let mergedMeshCount = 0;
@@ -459,7 +461,9 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
     r: number;
     g: number;
     b: number;
+    nx: number;
     ny: number;
+    nz: number;
   }
 
   function benchTriangles(object: THREE.Object3D): BenchTriangle[] {
@@ -476,16 +480,20 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
         let r = 0;
         let g = 0;
         let b = 0;
+        let nx = 0;
         let ny = 0;
+        let nz = 0;
         for (let offset = 0; offset < 3; offset += 1) {
           const vertex = new THREE.Vector3(position.getX(index + offset), position.getY(index + offset), position.getZ(index + offset)).applyMatrix4(child.matrixWorld);
           points[offset] = [vertex.x, vertex.y, vertex.z];
           r += color.getX(index + offset) / 3;
           g += color.getY(index + offset) / 3;
           b += color.getZ(index + offset) / 3;
+          nx += normal.getX(index + offset) / 3;
           ny += normal.getY(index + offset) / 3;
+          nz += normal.getZ(index + offset) / 3;
         }
-        triangles.push({ points, r, g, b, ny });
+        triangles.push({ points, r, g, b, nx, ny, nz });
       }
     });
     return triangles;
@@ -501,11 +509,90 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
       const wa = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / denominator;
       const wb = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / denominator;
       const wc = 1 - wa - wb;
-      if (wa < -1e-7 || wb < -1e-7 || wc < -1e-7) continue;
+      // Owner probes include exact chain-end arris stations. Admit a very small
+      // barycentric epsilon for matrix-transform roundoff at those end edges;
+      // 1e-5 is sub-millimetre at bench scale and does not widen the geometry.
+      if (wa < -1e-5 || wb < -1e-5 || wc < -1e-5) continue;
       const y = a[1] * wa + b[1] * wb + c[1] * wc;
       if (best === null || y > best) best = y;
     }
     return best;
+  }
+
+  function benchCapProfileSummary(triangles: readonly BenchTriangle[], terrainSampler: ReturnType<typeof createTerrainSampler>) {
+    const frames = newCabellCourtEdgeFrames();
+    const halfWidth = NEW_CABELL_COURT_EDGE_WIDTH_METERS / 2;
+    const inset = NEW_CABELL_COURT_EDGE_CAP_CROWN_INSET_METERS;
+    const expectedSlopeNy = inset / Math.hypot(NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS, inset);
+    const crownAcross: number[] = [];
+    let horizontalCapVertices = 0;
+    let walkingSlopeTriangles = 0;
+    let courtSlopeTriangles = 0;
+    let verticalLongCheekTriangles = 0;
+    for (let segment = 0; segment < frames.length - 1; segment += 1) {
+      const a = frames[segment]!;
+      const b = frames[segment + 1]!;
+      const ax = a.x + a.nx * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+      const az = a.z + a.nz * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+      const bx = b.x + b.nx * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+      const bz = b.z + b.nz * NEW_CABELL_COURT_EDGE_LATERAL_CENTER_METERS;
+      const length = Math.max(1e-7, Math.hypot(bx - ax, bz - az));
+      const dxl = (bx - ax) / length;
+      const dzl = (bz - az) / length;
+      const cnx = dzl;
+      const cnz = -dxl;
+      const topA = newCabellCourtEdgeBaseY(a, terrainSampler) + NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS;
+      const topB = newCabellCourtEdgeBaseY(b, terrainSampler) + NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS;
+      const locate = (x: number, z: number) => ({
+        along: (x - ax) * dxl + (z - az) * dzl,
+        across: (x - ax) * cnx + (z - az) * cnz,
+      });
+      const topAt = (along: number) => topA + (topB - topA) * Math.min(1, Math.max(0, along / length));
+      for (const triangle of triangles) {
+        const pale = triangle.r > 0.3 && triangle.g > 0.3 && triangle.b > 0.25;
+        if (!pale) continue;
+        if (triangle.ny > 0.9) {
+          for (const point of triangle.points) {
+            const local = locate(point[0], point[2]);
+            if (local.along < -0.025 || local.along > length + 0.025 || Math.abs(local.across) > halfWidth + 0.02) continue;
+            if (Math.abs(point[1] - topAt(local.along)) <= 0.015) {
+              crownAcross.push(local.across);
+              horizontalCapVertices += 1;
+            }
+          }
+        }
+        const cx = (triangle.points[0][0] + triangle.points[1][0] + triangle.points[2][0]) / 3;
+        const cy = (triangle.points[0][1] + triangle.points[1][1] + triangle.points[2][1]) / 3;
+        const cz = (triangle.points[0][2] + triangle.points[1][2] + triangle.points[2][2]) / 3;
+        const center = locate(cx, cz);
+        if (center.along < -0.05 || center.along > length + 0.05 || Math.abs(center.across) < 0.1 || Math.abs(center.across) > halfWidth + 0.025) continue;
+        const top = topAt(center.along);
+        if (cy < top - NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS - 0.035 || cy > top + 0.02) continue;
+        if (Math.abs(triangle.ny) < 0.08) verticalLongCheekTriangles += 1;
+        if (Math.abs(triangle.ny - expectedSlopeNy) <= 0.06) {
+          const outwardSign = center.across < 0 ? -1 : 1;
+          const outwardDot = (triangle.nx * cnx + triangle.nz * cnz) * outwardSign;
+          if (outwardDot > 0.65) {
+            if (center.across < 0) walkingSlopeTriangles += 1;
+            else courtSlopeTriangles += 1;
+          }
+        }
+      }
+    }
+    const minAcross = Math.min(...crownAcross);
+    const maxAcross = Math.max(...crownAcross);
+    return {
+      segmentCount: frames.length - 1,
+      horizontalCapVertices,
+      minAcross,
+      maxAcross,
+      innerInsetMeters: minAcross + halfWidth,
+      outerInsetMeters: halfWidth - maxAcross,
+      walkingSlopeTriangles,
+      courtSlopeTriangles,
+      verticalLongCheekTriangles,
+      expectedSlopeNy,
+    };
   }
 
   it("keeps the bench crown inside the 0.42-0.46 m bounded seat band above the finished adjacent surface at every owner frame with exact width", () => {
@@ -552,6 +639,25 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
     expect(NEW_CABELL_COURT_EDGE_WIDTH_METERS).toBeCloseTo(0.32, 8);
     expect(NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS).toBeGreaterThanOrEqual(0.42);
     expect(NEW_CABELL_COURT_EDGE_SEAT_HEIGHT_METERS).toBeLessThanOrEqual(0.47);
+    materials.dispose();
+  });
+
+  it("re-profiles both exposed long cap edges as bounded single-facet soapstone noses without changing the envelope", () => {
+    const { materials, landmark } = buildNewCabell();
+    const summary = benchCapProfileSummary(benchTriangles(landmark), createTerrainSampler(world.terrain));
+
+    expect(NEW_CABELL_COURT_EDGE_CAP_CROWN_INSET_METERS).toBeGreaterThanOrEqual(0.025);
+    expect(NEW_CABELL_COURT_EDGE_CAP_CROWN_INSET_METERS).toBeLessThanOrEqual(0.045);
+    expect(summary.horizontalCapVertices).toBeGreaterThanOrEqual(summary.segmentCount * 4);
+    expect(summary.innerInsetMeters).toBeCloseTo(NEW_CABELL_COURT_EDGE_CAP_CROWN_INSET_METERS, 3);
+    expect(summary.outerInsetMeters).toBeCloseTo(NEW_CABELL_COURT_EDGE_CAP_CROWN_INSET_METERS, 3);
+    expect(Math.abs(summary.maxAcross - summary.minAcross)).toBeCloseTo(NEW_CABELL_COURT_EDGE_WIDTH_METERS - 2 * NEW_CABELL_COURT_EDGE_CAP_CROWN_INSET_METERS, 3);
+    expect(summary.walkingSlopeTriangles).toBe(summary.segmentCount * 2);
+    expect(summary.courtSlopeTriangles).toBe(summary.segmentCount * 2);
+    expect(summary.verticalLongCheekTriangles).toBe(0);
+    expect(summary.expectedSlopeNy).toBeGreaterThan(0.2);
+    expect(summary.expectedSlopeNy).toBeLessThan(0.55);
+    expect(NEW_CABELL_COURT_EDGE_WIDTH_METERS).toBeCloseTo(0.32, 8);
     materials.dispose();
   });
 
