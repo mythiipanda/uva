@@ -1,6 +1,6 @@
 import type { Vec2, WorldBuilding, WorldSnapshot } from "@/types/world";
 import { BRICK, BRICK_DARK, COLUMN_WHITE, STONE, TRIM_WHITE } from "../../materials/palette";
-import { COMMERCE_COURT_BRICK_HEX, COMMERCE_COURT_SLAB_HEX } from "../../render/materials";
+import { COMMERCE_COURT_BRICK_HEX, COMMERCE_COURT_SLAB_HEX, COMMERCE_RETAINING_BRICK_HEX } from "../../render/materials";
 import { colorRGB, pushQuad, pushQuadHex, pushTri, type GeometrySink } from "../../render/merge";
 import { pointInPolygon } from "../geo";
 import { createTerrainConformance, pushTerrainConformingHorizontalTriangle, type TerrainConformance } from "../terrain-conformance";
@@ -29,7 +29,7 @@ import { facadeEdges, facadePoint, nearestEdge, projectAlong, pushFacadeBox, pus
 // broad dark-red sheet at walking scale; the reconstructed court uses lighter
 // warm brick/sand mineral tones with shallow low-contrast control joints.
 const MORTAR = 0x8a705c;
-const COURT_ARRIS_HEX = 0x9b8d78;
+const COURT_ARRIS_HEX = COMMERCE_RETAINING_BRICK_HEX;
 const PAVER = 0xb08162;
 const PAVER_LIGHT = 0xc0926f;
 const SOIL = 0x766049;
@@ -492,6 +492,56 @@ function pushPlanarHorizontalPiece(
  * an intentional brick retaining face with a pale coping cap whose skirt is
  * buried below the graded terrain.
  */
+type TerraceBoundarySegment = CommerceTerraceModel["boundarySegments"][number];
+
+/**
+ * Merge adjacent exactly collinear retaining-boundary segments before
+ * emission. The deterministic model intentionally keeps short ownership
+ * segments for scans/grading, but emitting a separate wall and cap quad for
+ * every short scan segment wastes hundreds of triangles and makes the coping
+ * read as repeated patching. Merging is geometry-only: endpoints, plane,
+ * normal, top datum, and outside-terrain burial logic are unchanged, and runs
+ * are capped at walking scale so the buried bottom still follows grade in
+ * short steps.
+ */
+function mergeTerraceBoundarySegmentsForEmission(
+  segments: readonly TerraceBoundarySegment[],
+  maxLength = 6.4,
+): TerraceBoundarySegment[] {
+  const closePoint = (ax: number, az: number, bx: number, bz: number): boolean =>
+    Math.hypot(ax - bx, az - bz) < 1e-6;
+  const sameRun = (a: TerraceBoundarySegment, b: TerraceBoundarySegment): boolean =>
+    a.kind === b.kind && Math.abs(a.nx * b.nx + a.nz * b.nz - 1) < 1e-6;
+  const unused = [...segments];
+  const merged: TerraceBoundarySegment[] = [];
+  while (unused.length > 0) {
+    let current = unused.shift()!;
+    let extended = true;
+    while (extended) {
+      extended = false;
+      const currentLength = Math.hypot(current.bx - current.ax, current.bz - current.az);
+      for (let index = 0; index < unused.length; index += 1) {
+        const candidate = unused[index]!;
+        if (!sameRun(current, candidate)) continue;
+        const candidateLength = Math.hypot(candidate.bx - candidate.ax, candidate.bz - candidate.az);
+        if (currentLength + candidateLength > maxLength) continue;
+        if (closePoint(current.bx, current.bz, candidate.ax, candidate.az)) {
+          current = { ...current, bx: candidate.bx, bz: candidate.bz };
+        } else if (closePoint(candidate.bx, candidate.bz, current.ax, current.az)) {
+          current = { ...current, ax: candidate.ax, az: candidate.az };
+        } else {
+          continue;
+        }
+        unused.splice(index, 1);
+        extended = true;
+        break;
+      }
+    }
+    merged.push(current);
+  }
+  return merged;
+}
+
 function pushCourtyardPavers(
   sink: GeometrySink,
   world: WorldSnapshot,
@@ -561,10 +611,12 @@ function pushCourtyardPavers(
   let arrisEdges = 0;
   let copingSegments = 0;
   let retainingWallHeightMax = 0;
-  for (const segment of model.boundarySegments) {
+  for (const segment of mergeTerraceBoundarySegmentsForEmission(model.boundarySegments)) {
     if (segment.kind !== "retaining-edge") continue;
     let lowest = Infinity;
-    for (const station of [0, 0.25, 0.5, 0.75, 1]) {
+    const sampleCount = Math.max(5, Math.ceil(Math.hypot(segment.bx - segment.ax, segment.bz - segment.az) / 0.8) + 1);
+    for (let sampleIndex = 0; sampleIndex < sampleCount; sampleIndex += 1) {
+      const station = sampleIndex / (sampleCount - 1);
       const sx = segment.ax + (segment.bx - segment.ax) * station + segment.nx * 0.12;
       const sz = segment.az + (segment.bz - segment.az) * station + segment.nz * 0.12;
       lowest = Math.min(lowest, terrainHeight(terrain, sx, sz));
@@ -631,7 +683,7 @@ function pushTerracePlanterBed(
   sink: GeometrySink,
   bed: readonly Vec2[],
   datum: number,
-): void {
+): number {
   const soilY = datum + 0.16;
   const wallTop = datum + 0.3;
   const wallBase = datum - 0.02;
@@ -696,6 +748,46 @@ function pushTerracePlanterBed(
       capR2 * 0.96, capG2 * 0.96, capB2 * 0.96,
     );
   }
+
+  // Type-level evergreen/groundcover masses supported by the reference
+  // courtyard photography. They reuse the existing clipped-mass shrub
+  // mechanism, remain inside the raised soil rectangle, and leave visible
+  // mulch between plants rather than filling the bed with cartoon-dense
+  // foliage. Exact species/spacing are unresolved and deliberately not claimed.
+  let longestA = bed[0]!;
+  let longestB = bed[1]!;
+  let longestLength = 0;
+  for (let edgeIndex = 0; edgeIndex < bed.length; edgeIndex += 1) {
+    const a = bed[edgeIndex]!;
+    const b = bed[(edgeIndex + 1) % bed.length]!;
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (length > longestLength) {
+      longestLength = length;
+      longestA = a;
+      longestB = b;
+    }
+  }
+  const ux = longestLength > 1e-6 ? (longestB[0] - longestA[0]) / longestLength : 1;
+  const uz = longestLength > 1e-6 ? (longestB[1] - longestA[1]) / longestLength : 0;
+  const vx = -uz;
+  const vz = ux;
+  let planted = 0;
+  for (const [index, alongFraction] of [-0.31, -0.1, 0.12, 0.33].entries()) {
+    const across = (index % 2 === 0 ? -1 : 1) * (0.12 + (index % 3) * 0.025);
+    const x = cx + ux * alongFraction * longestLength + vx * across;
+    const z = cz + uz * alongFraction * longestLength + vz * across;
+    const turn = (index - 1.5) * 0.43;
+    const turnCos = Math.cos(turn);
+    const turnSin = Math.sin(turn);
+    const sux = ux * turnCos - uz * turnSin;
+    const suz = ux * turnSin + uz * turnCos;
+    const shrubLength = 0.66 + (index % 2) * 0.11 + index * 0.015;
+    const shrubWidth = 0.46 + (index % 3) * 0.045;
+    const height = 0.2 + (index % 3) * 0.035;
+    pushShrubMound(sink, x, z, sux, suz, shrubLength, shrubWidth, soilY, height, index % 3 === 0 ? PLANTING_LIGHT : PLANTING_GREEN);
+    planted += 1;
+  }
+  return planted;
 }
 
 interface WalkStation {
@@ -990,41 +1082,69 @@ function pushShrubMound(
   height: number,
   hex: number,
 ): void {
+  // Type-level low groundcover/clipped-mass geometry: a small irregular
+  // heptagonal mound embedded below the mulch surface. Deterministic radial
+  // asymmetry, an off-center crown, and per-face tonal variation avoid the
+  // repeated rectangular hedge-cuboid silhouette while staying far from
+  // species-level botanical detail or noisy per-leaf geometry.
   const vx = -uz;
   const vz = ux;
-  const point = (alongScale: number, acrossScale: number, y: number): [number, number, number] => [
-    x + ux * alongScale * length / 2 + vx * acrossScale * width / 2,
-    y,
-    z + uz * alongScale * length / 2 + vz * acrossScale * width / 2,
-  ];
+  const sides = 7;
+  const fract = (value: number): number => value - Math.floor(value);
+  const seed = fract(x * 0.317 + z * 0.173);
+  const angle0 = Math.atan2(uz, ux) + seed * 0.9;
+  const hash = (index: number, salt: number): number => fract((index + 1) * 0.61803398875 + seed * 0.731 + salt * 0.219);
   const baseY = groundY - 0.045;
-  const shoulderY = groundY + height * 0.68;
-  const topY = groundY + height;
-  const b00 = point(-1, -1, baseY);
-  const b10 = point(1, -0.92, baseY);
-  const b11 = point(0.94, 1, baseY);
-  const b01 = point(-0.92, 0.9, baseY);
-  const s00 = point(-0.9, -0.84, shoulderY);
-  const s10 = point(0.9, -0.78, shoulderY);
-  const s11 = point(0.86, 0.86, shoulderY);
-  const s01 = point(-0.92, 0.8, shoulderY);
-  const t00 = point(-0.68, -0.52, topY);
-  const t10 = point(0.7, -0.48, topY);
-  const t11 = point(0.64, 0.54, topY);
-  const t01 = point(-0.72, 0.5, topY);
-  const [r, g, b] = colorRGB(hex);
-  const quad = (a: readonly [number, number, number], c: readonly [number, number, number], d: readonly [number, number, number], e: readonly [number, number, number], normal: readonly [number, number, number], tint: number): void => {
-    pushQuad(sink, a[0], a[1], a[2], c[0], c[1], c[2], d[0], d[1], d[2], e[0], e[1], e[2], normal[0], normal[1], normal[2], r * tint, g * tint, b * tint);
+  const ringPoint = (index: number, scale: number, yScale: number, yBase: number): [number, number, number] => {
+    const angle = angle0 + (Math.PI * 2 * index) / sides;
+    const radial = scale * (0.84 + hash(index, yScale) * 0.26);
+    const along = Math.cos(angle) * length * 0.5 * radial;
+    const across = Math.sin(angle) * width * 0.5 * radial;
+    return [
+      x + ux * along + vx * across,
+      yBase + height * yScale,
+      z + uz * along + vz * across,
+    ];
   };
-  quad(b00, b10, s10, s00, [vx, 0.42, vz], 0.84);
-  quad(b10, b11, s11, s10, [ux, 0.38, uz], 0.9);
-  quad(b11, b01, s01, s11, [-vx, 0.42, -vz], 0.88);
-  quad(b01, b00, s00, s01, [-ux, 0.38, -uz], 0.8);
-  quad(s00, s10, t10, t00, [vx, 0.72, vz], 0.95);
-  quad(s10, s11, t11, t10, [ux, 0.68, uz], 1.0);
-  quad(s11, s01, t01, t11, [-vx, 0.72, -vz], 0.98);
-  quad(s01, s00, t00, t01, [-ux, 0.68, -uz], 0.9);
-  quad(t00, t10, t11, t01, [0, 1, 0], 1.04);
+  const base: [number, number, number][] = [];
+  const shoulder: [number, number, number][] = [];
+  for (let index = 0; index < sides; index += 1) {
+    base.push(ringPoint(index, 1, 0, baseY));
+    shoulder.push(ringPoint(index, 0.68, 0.58 + hash(index, 4) * 0.14, groundY));
+  }
+  const top: [number, number, number] = [
+    x + ux * length * (hash(2, 8) - 0.5) * 0.12 + vx * width * (hash(3, 8) - 0.5) * 0.12,
+    groundY + height,
+    z + uz * length * (hash(2, 8) - 0.5) * 0.12 + vz * width * (hash(3, 8) - 0.5) * 0.12,
+  ];
+  const [r, g, b] = colorRGB(hex);
+  for (let index = 0; index < sides; index += 1) {
+    const next = (index + 1) % sides;
+    const angle = angle0 + (Math.PI * 2 * (index + 0.5)) / sides;
+    const nx = Math.cos(angle) * ux + Math.sin(angle) * vx;
+    const nz = Math.cos(angle) * uz + Math.sin(angle) * vz;
+    const tint = 0.78 + hash(index, 2) * 0.2;
+    pushQuad(
+      sink,
+      base[index]![0], base[index]![1], base[index]![2],
+      base[next]![0], base[next]![1], base[next]![2],
+      shoulder[next]![0], shoulder[next]![1], shoulder[next]![2],
+      shoulder[index]![0], shoulder[index]![1], shoulder[index]![2],
+      nx, 0.42, nz,
+      r * tint, g * tint, b * tint,
+    );
+    const topTint = 0.9 + hash(index, 5) * 0.18;
+    // Angle order is clockwise when viewed from +Y in world x/z coordinates;
+    // center-next-current gives the upward crown fan orientation.
+    pushTri(
+      sink,
+      top[0], top[1], top[2],
+      shoulder[next]![0], shoulder[next]![1], shoulder[next]![2],
+      shoulder[index]![0], shoulder[index]![1], shoulder[index]![2],
+      nx * 0.18, 0.96, nz * 0.18,
+      r * topTint, g * topTint, b * topTint,
+    );
+  }
 }
 
 function pushPlantingRoom(
@@ -1087,6 +1207,132 @@ function pushPlantingRoom(
     planted += 1;
   }
   return planted;
+}
+
+/**
+ * Terrain-following planted margins in the narrow court-edge wedge left
+ * outside positive mineral coverage. The exact pieces come from the shared
+ * terrace model after mineral/building subtraction; soil cannot overlap the
+ * walking court. Sparse clipped masses are grounded into that soil, while
+ * narrow inset brick ribbons make the outer boundary read as an intentional
+ * planted margin rather than an unowned grass wedge.
+ */
+function pushTerracePlantingMargins(
+  sink: GeometrySink,
+  terrain: TerrainSampler | undefined,
+  model: CommerceTerraceModel,
+): { pieces: number; shrubs: number; edgingSegments: number } {
+  const soilLift = 0.052;
+  let pieces = 0;
+  let edgingSegments = 0;
+  let shrubs = 0;
+  const ux = 0.923;
+  const uz = 0.383;
+
+  for (const margin of model.plantedMargins) {
+    const edgeUse = new Map<string, number>();
+    const edgeKey = (a: Vec2, b: Vec2): string => {
+      const one = `${a[0].toFixed(5)},${a[1].toFixed(5)}`;
+      const two = `${b[0].toFixed(5)},${b[1].toFixed(5)}`;
+      return one < two ? `${one}|${two}` : `${two}|${one}`;
+    };
+    for (const piece of margin.pieces) {
+      for (let edgeIndex = 0; edgeIndex < piece.length; edgeIndex += 1) {
+        const key = edgeKey(piece[edgeIndex]!, piece[(edgeIndex + 1) % piece.length]!);
+        edgeUse.set(key, (edgeUse.get(key) ?? 0) + 1);
+      }
+    }
+    for (const piece of margin.pieces) {
+      pushDrapedPolygon(sink, piece, soilLift, SOIL, terrain, 0.9, false);
+      pieces += 1;
+      const area = Math.abs(signedPolygonArea(piece));
+      if (area < 0.05) continue;
+      const cx = piece.reduce((sum, point) => sum + point[0], 0) / piece.length;
+      const cz = piece.reduce((sum, point) => sum + point[1], 0) / piece.length;
+      for (let edgeIndex = 0; edgeIndex < piece.length; edgeIndex += 1) {
+        const a = piece[edgeIndex]!;
+        const b = piece[(edgeIndex + 1) % piece.length]!;
+        const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (length < 0.12) continue;
+        if ((edgeUse.get(edgeKey(a, b)) ?? 0) > 1) continue;
+        const tx = (b[0] - a[0]) / length;
+        const tz = (b[1] - a[1]) / length;
+        let ix = -tz;
+        let iz = tx;
+        const midX = (a[0] + b[0]) * 0.5;
+        const midZ = (a[1] + b[1]) * 0.5;
+        if ((cx - midX) * ix + (cz - midZ) * iz < 0) {
+          ix = -ix;
+          iz = -iz;
+        }
+        const shrink = Math.min(0.035, length * 0.18);
+        const inset = 0.045;
+        const width = Math.min(0.115, Math.max(0.055, area * 0.02));
+        const ax = a[0] + tx * shrink;
+        const az = a[1] + tz * shrink;
+        const bx = b[0] - tx * shrink;
+        const bz = b[1] - tz * shrink;
+        pushDrapedQuad(sink, [
+          [ax + ix * inset, az + iz * inset],
+          [bx + ix * inset, bz + iz * inset],
+          [bx + ix * (inset + width), bz + iz * (inset + width)],
+          [ax + ix * (inset + width), az + iz * (inset + width)],
+        ], soilLift + 0.018, BRICK_DARK, terrain, 0.88, false);
+        edgingSegments += 1;
+      }
+    }
+
+    // Deterministic walking-scale shrub anchors. They are selected only where
+    // the exact subtracted ownership is deep enough to contain a low mass;
+    // greedy minimum separation prevents dense cartoon bedding while still
+    // covering enough of the margin that it no longer reads as bare soil.
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const piece of margin.pieces) {
+      for (const [x, z] of piece) {
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x);
+        minZ = Math.min(minZ, z);
+        maxZ = Math.max(maxZ, z);
+      }
+    }
+    const candidates: { x: number; z: number; depth: number }[] = [];
+    for (let z = minZ + 0.18; z <= maxZ - 0.18 + 1e-9; z += 0.32) {
+      for (let x = minX + 0.18; x <= maxX - 0.18 + 1e-9; x += 0.32) {
+        let bestDepth = 0;
+        let inside = false;
+        for (const piece of margin.pieces) {
+          if (!pointInPolygon(x, z, piece)) continue;
+          inside = true;
+          bestDepth = Math.max(bestDepth, distanceToRingBoundary(x, z, piece));
+        }
+        if (inside && bestDepth >= 0.38) candidates.push({ x, z, depth: bestDepth });
+      }
+    }
+    candidates.sort((a, b) => (b.depth - a.depth) || (a.x - b.x) || (a.z - b.z));
+    const anchors: Vec2[] = [];
+    for (const candidate of candidates) {
+      if (anchors.some(([ax, az]) => Math.hypot(ax - candidate.x, az - candidate.z) < 0.9)) continue;
+      anchors.push([candidate.x, candidate.z]);
+      if (anchors.length >= 5) break;
+    }
+    for (const [index, [x, z]] of anchors.entries()) {
+      const groundY = terrainHeight(terrain, x, z) + soilLift;
+      const turn = (index % 2 === 0 ? -1 : 1) * (0.24 + index * 0.09);
+      const turnCos = Math.cos(turn);
+      const turnSin = Math.sin(turn);
+      const sux = ux * turnCos - uz * turnSin;
+      const suz = ux * turnSin + uz * turnCos;
+      const shrubLength = 0.64 + (index % 3) * 0.1;
+      const shrubWidth = 0.42 + (index % 2) * 0.07;
+      const height = 0.18 + (index % 3) * 0.04;
+      pushShrubMound(sink, x, z, sux, suz, shrubLength, shrubWidth, groundY, height, index % 3 === 1 ? PLANTING_LIGHT : PLANTING_GREEN);
+      shrubs += 1;
+    }
+  }
+  return { pieces, shrubs, edgingSegments };
 }
 
 function pushTerrainThreshold(
@@ -1224,6 +1470,7 @@ export function buildCommercePublicRealm(
     pushTerracePlanterBed(solid, bed.polygon, terraceModel.datum);
     courtBeds += 1;
   }
+  const plantedMargins = pushTerracePlantingMargins(solid, terrain, terraceModel);
   const westShrubs = pushPlantingRoom(solid, terrain, 4, 345.7, 1, 0.15, 4.4, 1.55, 0);
 
   const cobbThreshold = cobb ? decorateCobbThreshold(cobb, solid, glazing, terrain) : false;
@@ -1243,7 +1490,10 @@ export function buildCommercePublicRealm(
     walkwaySegments: walk.segments,
     terraceEdgeSegments: walk.edgeSegments,
     terraceLevelCount: 1,
-    gardenRoomCount: courtBeds + 1,
+    gardenRoomCount: courtBeds + terraceModel.plantedMargins.length + 1,
+    // Terrace-bed and facade-margin additions are low groundcover masses,
+    // not discrete inferred shrub specimens; keep the existing inferred-shrub
+    // provenance counter limited to the legacy west planting-room metadata.
     shrubCount: westShrubs,
     shumwayAtriumEdges: atrium.edges,
     courtyardThresholds: (cobbThreshold ? 1 : 0) + (atrium.threshold ? 1 : 0),

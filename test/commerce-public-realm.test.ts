@@ -114,6 +114,32 @@ describe("Commerce terrace public realm integration", () => {
     }
   }, 120000);
 
+  it("scan 6c: raised-bed and planted-margin collision is owned without degrading adjacent walking support", () => {
+    const model = makeModel();
+    const collision = createCollisionSystem(world);
+    const feet = model.datum + 0.02;
+    const head = model.datum + 1.75;
+    const bedHits = collision.resolveCapsule(34.6, 355.15, 0.32, feet, head).map((hit) => hit.id);
+    const marginHits = collision.resolveCapsule(42.3, 353.2, 0.32, feet, head).map((hit) => hit.id);
+    const adjacentA = collision.resolveCapsule(34.026, 356.534, 0.32, feet, head).map((hit) => hit.id);
+    const adjacentB = collision.resolveCapsule(35.174, 353.766, 0.32, feet, head).map((hit) => hit.id);
+    const walkingA = collision.raycastDown(34.026, 356.534, model.datum + 0.5);
+    const walkingB = collision.raycastDown(35.174, 353.766, model.datum + 0.5);
+    const routeProbes: [number, number][] = [[32, 359.5], [28, 345.5], [41, 360]];
+    const routeCollisions = routeProbes.map(([x, z]) => collision.resolveCapsule(x, z, 0.32, feet, head).map((hit) => hit.id));
+    console.log("scan6c-bed-margin-collision", JSON.stringify({ bedHits, marginHits, adjacentA, adjacentB, walkingA, walkingB, routeCollisions }));
+    expect(bedHits.some((id) => id.startsWith("commerce-terrace-raised-planter:"))).toBe(true);
+    expect(marginHits.some((id) => id.startsWith("commerce-terrace-planted-margin:"))).toBe(true);
+    expect(adjacentA).toHaveLength(0);
+    expect(adjacentB).toHaveLength(0);
+    expect(walkingA).not.toBeNull();
+    expect(walkingB).not.toBeNull();
+    expect(Math.abs(walkingA! - model.datum)).toBeLessThanOrEqual(0.02);
+    expect(Math.abs(walkingB! - model.datum)).toBeLessThanOrEqual(0.02);
+    expect(routeCollisions.every((hits) => hits.length === 0)).toBe(true);
+    collision.dispose();
+  }, 120000);
+
   it("scan 9: planted-bed boundaries are coherent owned construction inside the court", () => {
     const model = makeModel();
     expect(model.plantedBeds.length).toBeGreaterThan(0);

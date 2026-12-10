@@ -9,6 +9,11 @@ import { FACADE_SHADER_OPENING_GRIDS } from "../world/architecture/profiles";
  * horizontal clay or brick surfaces. */
 export const COMMERCE_COURT_BRICK_HEX = 0xa45139;
 export const COMMERCE_COURT_SLAB_HEX = 0xc7bca7;
+/** Reserved vertical masonry ownership key for Commerce terrace retaining
+ * arrises. The key is exact-color plus world-envelope plus vertical-normal
+ * gated, so the existing brick-course response is narrow to court retaining
+ * construction and cannot leak onto facades, caps, or horizontal paving. */
+export const COMMERCE_RETAINING_BRICK_HEX = 0x994a38;
 
 export interface WorldMaterials {
   solid: THREE.MeshLambertMaterial;
@@ -905,8 +910,15 @@ if (uvaSurfaceDetail > 0.001) {
     * (1.0 - smoothstep(364.7, 365.3, vUvaWorldPosition.z));
   float uvaCommerceBrickKey = 1.0 - smoothstep(0.004, 0.016, distance(uvaInputColor, ${linearColorGlsl(COMMERCE_COURT_BRICK_HEX)}));
   float uvaCommerceSlabKey = 1.0 - smoothstep(0.004, 0.016, distance(uvaInputColor, ${linearColorGlsl(COMMERCE_COURT_SLAB_HEX)}));
+  float uvaCommerceRetainingKey = 1.0 - smoothstep(0.004, 0.016, distance(uvaInputColor, ${linearColorGlsl(COMMERCE_RETAINING_BRICK_HEX)}));
+  float uvaCommerceRetainingMask = uvaCommerceRetainingKey * uvaCommerceCourtRegion * uvaVertical;
   float uvaCommerceBrickMask = uvaCommerceBrickKey * uvaCommerceCourtRegion * uvaHardscapeUpFacing;
   float uvaCommerceSlabMask = uvaCommerceSlabKey * uvaCommerceCourtRegion * uvaHardscapeUpFacing;
+  // Retaining arrises reuse the repository's existing brick-unit/mortar/course
+  // response rather than adding geometric brick courses, another material, or
+  // a barcode-like overlay. Exact color, court envelope, and vertical-normal
+  // ownership all gate the transfer into the general brick mask.
+  uvaBrickMask = max(uvaBrickMask, uvaCommerceRetainingMask);
   float uvaCommerceJointCoverage = 0.0;
   float uvaCommerceMicroRelief = 0.0;
 
@@ -1008,7 +1020,12 @@ if (uvaSurfaceDetail > 0.001) {
     uvaBrickMortarVerticalCoverage = uvaPeriodicBoxCoverage(uvaDetailUv.x + uvaBrickBondOffset, uvaBrickUnitLength, 0.005, uvaDetailPixelPitchX);
     float uvaBrickMortarHorizontal = clamp(uvaBrickMortarCoverage, 0.0, 1.0) * uvaBrickDetailFade;
     float uvaBrickMortarVertical = clamp(uvaBrickMortarVerticalCoverage, 0.0, 1.0) * uvaBrickVerticalDetailFade;
-    uvaBrickColor = mix(uvaBrickColor, vec3(0.34, 0.295, 0.235), uvaBrickMortarHorizontal * 0.065);
+    // Low retaining arrises are often seen in shade and have only a handful
+    // of courses; keep the same mortar color/scale as facades but retain a
+    // slightly stronger horizontal-course signal inside their exact owned
+    // mask. This is a narrow visibility correction, not a second masonry
+    // system or a barcode overlay.
+    uvaBrickColor = mix(uvaBrickColor, vec3(0.34, 0.295, 0.235), uvaBrickMortarHorizontal * (0.065 + uvaCommerceRetainingMask * 0.085));
     uvaBrickColor = mix(uvaBrickColor, vec3(0.34, 0.295, 0.235), uvaBrickMortarVertical * 0.22);
   }
   // Mid-range brick cascade octave. The close per-unit/mortar carrier above

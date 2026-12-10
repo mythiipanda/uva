@@ -839,6 +839,38 @@ export function createCollisionSystem(world: WorldSnapshot, options: CollisionOp
         });
       }
     }
+
+    // Raised planter beds and exact planted-margin fragments are planted
+    // construction, not ordinary promenade walking surface. Register them as
+    // low solid obstacle ownership rather than letting the shrub core behave
+    // like flat terrain; walking brick/slab plates remain the separate level
+    // surface colliders above and are not overlapped by these exact pieces.
+    for (const bed of terraceModel.plantedBeds) {
+      insertSimplePoly(
+        `commerce-terrace-raised-planter:${bed.id}`,
+        [...bed.polygon],
+        terraceModel.datum + 0.52,
+        terraceModel.datum - 0.04,
+      );
+    }
+    for (const margin of terraceModel.plantedMargins) {
+      for (const [index, piece] of margin.pieces.entries()) {
+        let bottom = Infinity;
+        let top = -Infinity;
+        for (const [x, z] of piece) {
+          const ground = terrain.sampleHeight(x, z);
+          bottom = Math.min(bottom, ground);
+          top = Math.max(top, ground);
+        }
+        if (!Number.isFinite(bottom) || !Number.isFinite(top)) continue;
+        insertSimplePoly(
+          `commerce-terrace-planted-margin:${margin.id}:${index + 1}`,
+          [...piece],
+          top + 0.48,
+          bottom - 0.18,
+        );
+      }
+    }
   }
 
   for (const crossing of collectStructuredCrossings(world, terrain).crossings) {

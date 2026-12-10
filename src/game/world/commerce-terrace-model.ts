@@ -330,6 +330,30 @@ export const COMMERCE_TERRACE_PLANTING_BEDS: readonly ConvexPolygon[] = Object.f
 ]);
 
 /**
+ * Evidence-shaped planted margin ownership for the narrow unbuilt wedge
+ * between the Cobb terrace walk, connector, crescent edge, and Shumway's
+ * east court facade. The source polygon is intentionally broader than the
+ * final ownership: `createCommerceTerraceModel` subtracts every exact mineral
+ * plate and measured building footprint, so only the otherwise unowned green
+ * wedge/strip fragments become planted surface. RAMSA/OLIN photographs support
+ * mulched planted beds beside these walks; exact bed dimensions, species, and
+ * spacing remain inferred rather than measured.
+ */
+export const COMMERCE_TERRACE_PLANTING_MARGIN_SOURCES: readonly { readonly id: string; readonly polygon: ConvexPolygon }[] = Object.freeze([
+  Object.freeze({
+    id: "cobb-crescent-east-planted-margin",
+    polygon: [
+      [39.5, 351.12] as Vec2,
+      [46.0, 353.85] as Vec2,
+      [47.24, 354.36] as Vec2,
+      [45.55, 356.05] as Vec2,
+      [42.55, 356.2] as Vec2,
+      [41.96, 354.02] as Vec2,
+    ],
+  }),
+]);
+
+/**
  * Inferred macroscopic pale large-format slab bands, rebuilt as a rectilinear
  * composition tied to the court geometry rather than the prior arbitrary
  * diagonal-center crossing. Band directions are either facade-parallel
@@ -429,8 +453,12 @@ export function commerceTerraceContactBands(
       const flush = (endAlong: number): void => {
         if (runStart === null) return;
         bands.push([
-          facadePoint(edge, runStart, 0.04),
-          facadePoint(edge, endAlong, 0.04),
+          // Embed the wall-proximal edge 3 cm into the measured facade/plinth
+          // plane. COMMTERRACE1 began the apron 4 cm outside the wall, which
+          // left a narrow raw-terrain raster strip at facade margins even
+          // though the court construction is intended to close at the wall.
+          facadePoint(edge, runStart, -0.03),
+          facadePoint(edge, endAlong, -0.03),
           facadePoint(edge, endAlong, runDepth),
           facadePoint(edge, runStart, runDepth),
         ]);
@@ -492,6 +520,16 @@ export interface CommerceTerracePlantedBed {
   readonly polygon: ConvexPolygon;
 }
 
+export interface CommerceTerracePlantedMargin {
+  readonly id: string;
+  /** Coherent authored margin source before exact mineral/building subtraction. */
+  readonly polygon: ConvexPolygon;
+  /** Exact planted-soil ownership fragments: outside all walkable mineral,
+   * measured building footprints, and raised bed ownership. Adjacent fragments
+   * tile the coherent margin without coplanar overlap. */
+  readonly pieces: readonly ConvexPolygon[];
+}
+
 export interface CommerceTerraceModel {
   /** Finished walkable mineral terrace elevation (level plate system). */
   readonly datum: number;
@@ -504,6 +542,7 @@ export interface CommerceTerraceModel {
   readonly controlJointRects: readonly ConvexPolygon[];
   readonly slabBands: readonly CommerceTerraceSlabBand[];
   readonly plantedBeds: readonly CommerceTerracePlantedBed[];
+  readonly plantedMargins: readonly CommerceTerracePlantedMargin[];
   readonly boundarySegments: readonly CommerceTerraceBoundarySegment[];
   /** Grading footprint: exact mineral coverage plus planted-bed ownership. */
   readonly gradingPieces: readonly ConvexPolygon[];
@@ -543,6 +582,23 @@ export function createCommerceTerraceModel(
   const negativeComponents: ConvexPolygon[] = [...COMMERCE_TERRACE_PLANTING_BEDS];
   for (const footprint of commerceFootprints) negativeComponents.push(...convexTrianglesFromPolygon(footprint));
   const coveragePieces = subtractConvexSet(positiveCoverage, negativeComponents);
+
+  // Planted margins own only terrain that is not already exact walkable
+  // mineral, measured building, or raised-bed construction. The authored
+  // source is coherent; the subtraction fragments are adjacent exact owners
+  // rather than overlapping overlays, so planting can never spill onto brick
+  // or slab walking pieces merely because the source polygon crosses a court
+  // arris.
+  const plantedMarginHoles: ConvexPolygon[] = [
+    ...coveragePieces,
+    ...negativeComponents,
+  ];
+  const plantedMargins: CommerceTerracePlantedMargin[] = COMMERCE_TERRACE_PLANTING_MARGIN_SOURCES.map((source) => ({
+    id: source.id,
+    polygon: source.polygon,
+    pieces: subtractConvexSet(convexTrianglesFromPolygon(source.polygon), plantedMarginHoles)
+      .filter((piece) => Math.abs(signedPolygonArea(piece)) > 0.0005),
+  })).filter((margin) => margin.pieces.length > 0);
 
   // Material ownership: pale slab bands intersected with coverage; the
   // remainder of the court is brick carpet. Sparse recessed control joints
@@ -675,6 +731,7 @@ export function createCommerceTerraceModel(
     controlJointRects,
     slabBands: COMMERCE_TERRACE_SLAB_BANDS,
     plantedBeds,
+    plantedMargins,
     boundarySegments,
     gradingPieces,
     contactBands,
