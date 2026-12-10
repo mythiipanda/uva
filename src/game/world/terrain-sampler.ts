@@ -1,5 +1,10 @@
 import type { Vec2, WorldHeightGrid, WorldInnerTerrain, WorldMeasuredStairEndpointContact, WorldTerrain } from "@/types/world";
 import { createTerrainHeightReader } from "./terrain-height-storage";
+import {
+  COMMERCE_COURTYARD_MASKS,
+  COMMERCE_TERRACE_GRADING_BANDS,
+  commerceTerraceDatum,
+} from "./commerce-terrace-model";
 
 /**
  * Runtime terrain sampler shared by rendering, placement and collision.
@@ -650,9 +655,156 @@ export function gradeNewCabellWalkwayTerrainHeight(x: number, z: number, rawHeig
   return evaluateNewCabellWalkwayTerrainGrading(x, z, rawHeight).gradedHeight;
 }
 
+/**
+ * Bounded Commerce court terrace construction grading.
+ *
+ * Evidence/contract classification:
+ * - derived: inside the shared terrace-model construction footprint (the
+ *   authored court masks plus the frozen measured-contact band zones), the
+ *   finished mineral plate is a level planar terrace at the shared datum.
+ *   Raw terrain is cut-only down to the construction subgrade so the lattice
+ *   can never pierce the plate; lower natural terrain is preserved exactly.
+ * - inferred: a narrow 1.2 m transition feather outside the footprint blends
+ *   the cut back to natural grade. This is not a broad landform rewrite: the
+ *   operator is bounded to the court construction locality and is cut-only.
+ *
+ * The datum is seeded deterministically from raw lattice probes by the shared
+ * terrace model, so there is no circular dependency on graded heights.
+ */
+export const COMMERCE_TERRACE_GRADING = {
+  subgradeDropMeters: 0.1,
+  transitionMeters: 1.2,
+  minX: 6,
+  maxX: 64,
+  minZ: 330,
+  maxZ: 372,
+} as const;
+
+interface CommerceGradingRingPrepared {
+  ring: readonly (readonly number[] | Vec2)[];
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+function prepareCommerceGradingRing(ring: readonly (readonly number[] | Vec2)[]): CommerceGradingRingPrepared {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const point of ring) {
+    minX = Math.min(minX, point[0]!);
+    maxX = Math.max(maxX, point[0]!);
+    minZ = Math.min(minZ, point[1]!);
+    maxZ = Math.max(maxZ, point[1]!);
+  }
+  return { ring, minX, maxX, minZ, maxZ };
+}
+
+const COMMERCE_GRADING_RINGS_PREPARED: readonly CommerceGradingRingPrepared[] = [
+  ...COMMERCE_COURTYARD_MASKS,
+  ...COMMERCE_TERRACE_GRADING_BANDS,
+].map((ring) => prepareCommerceGradingRing(ring as readonly (readonly number[] | Vec2)[]));
+
+function commerceTerraceFootprintWeight(x: number, z: number): number {
+  if (x < COMMERCE_TERRACE_GRADING.minX || x > COMMERCE_TERRACE_GRADING.maxX || z < COMMERCE_TERRACE_GRADING.minZ || z > COMMERCE_TERRACE_GRADING.maxZ) {
+    return 0;
+  }
+  let best = Infinity;
+  // Per-ring bounds reject nearly every ring before edge iteration; dilation
+  // and the transition feather never exceed 1.8 m.
+  const reach = COMMERCE_TERRACE_GRADING.transitionMeters + 0.6;
+  for (const prepared of COMMERCE_GRADING_RINGS_PREPARED) {
+    if (x < prepared.minX - reach || x > prepared.maxX + reach || z < prepared.minZ - reach || z > prepared.maxZ + reach) continue;
+    if (pointInCommerceGradingPolygon(x, z, prepared.ring)) return 1;
+    best = Math.min(best, distanceToCommerceGradingRing(x, z, prepared.ring));
+  }
+  if (!Number.isFinite(best)) return 0;
+  // Dilated ownership: lattice nodes within 0.6 m of the footprint are cut as
+  // interior nodes so narrow measured contact bands always contain cut nodes
+  // and triangulated interpolation cannot pull uncut high terrain under the
+  // plate. The outer transition feather still bounds grading to the footprint
+  // plus a narrow margin; the operator stays cut-only.
+  if (best < 0.6) return 1;
+  if (best >= COMMERCE_TERRACE_GRADING.transitionMeters + 0.6) return 0;
+  return 1 - smoothstep01((best - 0.6) / COMMERCE_TERRACE_GRADING.transitionMeters);
+}
+
+function pointInCommerceGradingPolygon(x: number, z: number, ring: readonly (readonly number[] | Vec2)[]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+    const a = ring[i]!;
+    const b = ring[j]!;
+    if ((a[1]! > z) !== (b[1]! > z) && x < ((b[0]! - a[0]!) * (z - a[1]!)) / (b[1]! - a[1]!) + a[0]!) inside = !inside;
+  }
+  return inside;
+}
+
+function distanceToCommerceGradingRing(x: number, z: number, ring: readonly (readonly number[] | Vec2)[]): number {
+  let best = Infinity;
+  for (let index = 0; index < ring.length; index += 1) {
+    const a = ring[index]!;
+    const b = ring[(index + 1) % ring.length]!;
+    const dx = b[0]! - a[0]!;
+    const dz = b[1]! - a[1]!;
+    const lengthSq = dx * dx + dz * dz;
+    const t = lengthSq < 1e-12 ? 0 : Math.max(0, Math.min(1, ((x - a[0]!) * dx + (z - a[1]!) * dz) / lengthSq));
+    best = Math.min(best, Math.hypot(x - (a[0]! + dx * t), z - (a[1]! + dz * t)));
+  }
+  return best;
+}
+
+export function gradeCommerceTerraceTerrainHeight(x: number, z: number, rawHeight: number, commerceDatum: number): number {
+  if (x < COMMERCE_TERRACE_GRADING.minX || x > COMMERCE_TERRACE_GRADING.maxX || z < COMMERCE_TERRACE_GRADING.minZ || z > COMMERCE_TERRACE_GRADING.maxZ) {
+    return rawHeight;
+  }
+  const weight = commerceTerraceFootprintWeight(x, z);
+  if (weight <= 0) return rawHeight;
+  // Cut-only construction grading: natural terrain already below the mineral
+  // subgrade is preserved exactly, including the severe outer slopes.
+  const subgrade = commerceDatum - COMMERCE_TERRACE_GRADING.subgradeDropMeters;
+  const desired = Math.min(rawHeight, subgrade);
+  return rawHeight + (desired - rawHeight) * weight;
+}
+
 /** Compose all bounded authored construction grading operators in one canonical order. */
-export function gradeAuthoredTerrainHeight(x: number, z: number, rawHeight: number, scottDatum: number): number {
-  return gradeNewCabellWalkwayTerrainHeight(x, z, gradeScottTerrainHeight(x, z, rawHeight, scottDatum));
+export function gradeAuthoredTerrainHeight(x: number, z: number, rawHeight: number, scottDatum: number, commerceDatum: number = Number.NaN): number {
+  const base = gradeNewCabellWalkwayTerrainHeight(x, z, gradeScottTerrainHeight(x, z, rawHeight, scottDatum));
+  if (!Number.isFinite(commerceDatum)) return base;
+  return gradeCommerceTerraceTerrainHeight(x, z, base, commerceDatum);
+}
+
+/**
+ * Deterministic Commerce court terrace datum seeded from the raw ungraded
+ * lattice. Every consumer (terrain grading, landmark emission, collision)
+ * derives the same value, so the shared terrace model stays consistent.
+ */
+export function commerceTerraceDatumFromRawTerrain(terrain: WorldTerrain | undefined): number {
+  if (!terrain || !validGrid(terrain)) return commerceTerraceDatum(() => 0);
+  return commerceTerraceDatum((x, z) => sampleRawTerrainHeight(terrain, x, z));
+}
+
+/**
+ * Raw ungraded triangulated lattice sampling. This mirrors the authoritative
+ * anti-diagonal triangulation exactly but deliberately skips every authored
+ * grading operator and measured-stair clearance; it exists so deterministic
+ * construction models can seed themselves from raw terrain without a circular
+ * dependency on the graded surface they help define.
+ */
+export function sampleRawTerrainHeight(terrain: WorldTerrain, x: number, z: number): number {
+  if (!validGrid(terrain)) return 0;
+  const inner = usableInnerGrid(terrain, terrain.inner) ? terrain.inner : undefined;
+  if (inner) {
+    const minX = inner.originX;
+    const minZ = inner.originZ;
+    const maxX = inner.originX + (inner.cols - 1) * inner.cellSize;
+    const maxZ = inner.originZ + (inner.rows - 1) * inner.cellSize;
+    if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) {
+      return sampleGridTriangulated(inner, x, z, createTerrainHeightReader(inner.heights));
+    }
+  }
+  return sampleGridTriangulated(terrain, x, z, createTerrainHeightReader(terrain.heights));
 }
 
 /** Raw datum at the stadium center, before applying the bounded grading operator. */
@@ -715,6 +867,7 @@ export function createBlendedInnerGrid(outer: WorldHeightGrid, inner: WorldInner
   }
   const readInnerHeight = createTerrainHeightReader(inner.heights);
   const readOuterHeight = createTerrainHeightReader(outer.heights);
+  const commerceDatum = commerceTerraceDatumFromRawTerrain(outer as unknown as WorldTerrain);
   // Use the raw fine-grid node at Scott's center when available. This is the
   // same pre-grading datum used to vertically anchor the landmark; sampling the
   // coarse outer fallback here would introduce a small cross-surface mismatch.
@@ -745,7 +898,7 @@ export function createBlendedInnerGrid(outer: WorldHeightGrid, inner: WorldInner
         const outerHeight = sampleGridTriangulated(outer, xs[gx]!, zs[gz]!, readOuterHeight);
         ungradedHeight = weight <= 0 ? outerHeight : outerHeight + (innerHeight - outerHeight) * weight;
       }
-      return gradeAuthoredTerrainHeight(xs[gx]!, zs[gz]!, ungradedHeight, gradingDatum);
+      return gradeAuthoredTerrainHeight(xs[gx]!, zs[gz]!, ungradedHeight, gradingDatum, commerceDatum);
     },
   };
   if (!outerCache) {
@@ -778,6 +931,7 @@ export function createTerrainSampler(terrain: WorldTerrain | undefined): Terrain
 
   const readOuterHeight = createTerrainHeightReader(terrain.heights);
   const gradingDatum = scottTerrainGradingDatum(terrain);
+  const commerceDatum = commerceTerraceDatumFromRawTerrain(terrain);
   const readGradedOuterHeight = (index: number): number | undefined => {
     const rawHeight = readOuterHeight(index);
     if (rawHeight === undefined) return undefined;
@@ -788,6 +942,7 @@ export function createTerrainSampler(terrain: WorldTerrain | undefined): Terrain
       terrain.originZ + gz * terrain.cellSize,
       rawHeight,
       gradingDatum,
+      commerceDatum,
     );
   };
   const sampleOuter = (x: number, z: number): number => sampleGridTriangulated(terrain, x, z, readGradedOuterHeight);

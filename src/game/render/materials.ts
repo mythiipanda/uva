@@ -2,6 +2,14 @@ import * as THREE from "three";
 import { BRICK, CONCRETE, GLASS, GRASS, TRIM_WHITE, WATER } from "../materials/palette";
 import { FACADE_SHADER_OPENING_GRIDS } from "../world/architecture/profiles";
 
+/** Reserved positive-color signatures for the Cobb/Shumway court mineral
+ * ownership regions. They are deliberately ordinary non-negative vertex colors
+ * (never facade metadata), but their exact narrow hue/luma combinations are
+ * unique shader keys so the herringbone response cannot leak onto unrelated
+ * horizontal clay or brick surfaces. */
+export const COMMERCE_COURT_BRICK_HEX = 0xa45139;
+export const COMMERCE_COURT_SLAB_HEX = 0xc7bca7;
+
 export interface WorldMaterials {
   solid: THREE.MeshLambertMaterial;
   water: THREE.MeshLambertMaterial;
@@ -331,6 +339,62 @@ ${FACADE_SHADER_OPENING_GRIDS.map((grid, index) => `  if (index < ${glslFloat(in
   return vec4(${glslFloat(FACADE_SHADER_OPENING_GRIDS[FACADE_SHADER_OPENING_GRIDS.length - 1]!.floorPitch)}, ${glslFloat(FACADE_SHADER_OPENING_GRIDS[FACADE_SHADER_OPENING_GRIDS.length - 1]!.bayPitch)}, ${glslFloat(FACADE_SHADER_OPENING_GRIDS[FACADE_SHADER_OPENING_GRIDS.length - 1]!.windowWidth)}, ${glslFloat(FACADE_SHADER_OPENING_GRIDS[FACADE_SHADER_OPENING_GRIDS.length - 1]!.windowHeight)});
 }
 `;
+
+export interface CommerceCourtHerringboneSample {
+  vertical: boolean;
+  unitU: number;
+  unitV: number;
+  localU: number;
+  localV: number;
+  unitIndexU: number;
+  unitIndexV: number;
+  bandIndex: number;
+}
+
+export const COMMERCE_COURT_BRICK_UNIT_LENGTH_METERS = 0.2;
+export const COMMERCE_COURT_BRICK_UNIT_THICKNESS_METERS = 0.1;
+
+function positiveModulo(value: number, period: number): number {
+  return ((value % period) + period) % period;
+}
+
+/**
+ * Deterministic TypeScript twin of the narrow Commerce shader herringbone
+ * ownership arithmetic. The rotated u/v frame makes the two brick orientations
+ * lie at +/-45 degrees in world XZ. Ownership is the exact domino herringbone
+ * tiling verified by exact cover: bricks are 1x2 cells on the thickness-unit
+ * lattice; residue m = mod(cellU - cellV, 4) classifies each cell as the lower
+ * or upper half of a vertical brick (m = 1/0) or the left or right half of a
+ * horizontal brick (m = 2/3). Every lattice vertex is a T-junction, which is
+ * the defining chevron-interlock signature of true herringbone.
+ */
+export function commerceCourtHerringboneSample(x: number, z: number): CommerceCourtHerringboneSample {
+  const inverseSqrt2 = Math.SQRT1_2;
+  const u = (x + z) * inverseSqrt2;
+  const v = (z - x) * inverseSqrt2;
+  const length = COMMERCE_COURT_BRICK_UNIT_LENGTH_METERS;
+  const thickness = COMMERCE_COURT_BRICK_UNIT_THICKNESS_METERS;
+  const cellU = Math.floor(u / thickness);
+  const cellV = Math.floor(v / thickness);
+  const residue = positiveModulo(cellU - cellV, 4);
+  const vertical = residue < 2;
+  const originCellU = vertical ? cellU : residue === 2 ? cellU : cellU - 1;
+  const originCellV = vertical ? (residue === 1 ? cellV : cellV - 1) : cellV;
+  const scaleU = vertical ? thickness : length;
+  const scaleV = vertical ? length : thickness;
+  const originU = originCellU * thickness;
+  const originV = originCellV * thickness;
+  return {
+    vertical,
+    unitU: originU,
+    unitV: originV,
+    localU: u - originU,
+    localV: v - originV,
+    unitIndexU: originCellU,
+    unitIndexV: originCellV,
+    bandIndex: Math.floor((cellU + cellV) / 4),
+  };
+}
 
 const TWO_TONE_LAMBERT_PARS = /* glsl */ `
 float uvaHash12(vec2 p) {
@@ -831,6 +895,21 @@ if (uvaSurfaceDetail > 0.001) {
     * (1.0 - max(max(uvaBrickMask, uvaVegetationMask), uvaGlassMask))
     * (1.0 - uvaAsphaltMask) * (1.0 - uvaSoilMask * 0.55);
 
+  // Narrow positive-color Commerce court ownership keys. The exact hex colors
+  // are reserved for this lane, and a conservative world-space court envelope
+  // is a second independent gate: even a future accidental hex reuse elsewhere
+  // cannot activate herringbone outside the Cobb/Shumway mineral court.
+  float uvaCommerceCourtRegion = smoothstep(15.2, 15.7, vUvaWorldPosition.x)
+    * (1.0 - smoothstep(56.2, 56.8, vUvaWorldPosition.x))
+    * smoothstep(335.7, 336.2, vUvaWorldPosition.z)
+    * (1.0 - smoothstep(364.7, 365.3, vUvaWorldPosition.z));
+  float uvaCommerceBrickKey = 1.0 - smoothstep(0.004, 0.016, distance(uvaInputColor, ${linearColorGlsl(COMMERCE_COURT_BRICK_HEX)}));
+  float uvaCommerceSlabKey = 1.0 - smoothstep(0.004, 0.016, distance(uvaInputColor, ${linearColorGlsl(COMMERCE_COURT_SLAB_HEX)}));
+  float uvaCommerceBrickMask = uvaCommerceBrickKey * uvaCommerceCourtRegion * uvaHardscapeUpFacing;
+  float uvaCommerceSlabMask = uvaCommerceSlabKey * uvaCommerceCourtRegion * uvaHardscapeUpFacing;
+  float uvaCommerceJointCoverage = 0.0;
+  float uvaCommerceMicroRelief = 0.0;
+
   // Derived from the measured OSM Lawn axis used by the world generator
   // (origin [-0.0388, 0.4449], direction [-0.3916, 0.9201]). The same axis
   // already owns the continuous mowing-lane response below; here it also
@@ -1135,9 +1214,96 @@ if (uvaSurfaceDetail > 0.001) {
   vec3 uvaAsphaltColor = uvaGray + (uvaDetailColor - uvaGray) * (0.93 + uvaDetailMiddle * 0.025);
   uvaAsphaltColor *= 1.0 + uvaAsphaltWear * 0.032 + uvaAsphaltGrain * 0.24 + uvaPavementBinderCentered * 0.18 + uvaHardscapePore * 0.11;
   uvaDetailColor = mix(uvaDetailColor, uvaAsphaltColor, uvaAsphaltMask);
+  // Cobb/Shumway hybrid mineral court: geometry owns only the continuous
+  // support, macro material boundaries, terraces, and sparse control joints.
+  // This keyed branch owns the inferred small-unit herringbone field and the
+  // subordinate hairlines inside pale slab bands. Brick-unit length is 0.2 m
+  // and thickness 0.1 m (exact 2:1 domino ratio), within the evidence-audit
+  // 0.1-0.3 m small-unit range but explicitly inferred rather than measured.
+  // Unit arithmetic is world-stable in horizontal XZ and implements the exact
+  // domino herringbone tiling verified by the TypeScript twin exact-cover scan.
+  vec2 uvaCommerceWorldP = vUvaWorldPosition.xz;
+  vec2 uvaCommerceDx = dFdx(uvaCommerceWorldP);
+  vec2 uvaCommerceDy = dFdy(uvaCommerceWorldP);
+  float uvaCommercePixelPitch = sqrt(max(length(uvaCommerceDx) * length(uvaCommerceDy), 0.0000001));
+  float uvaCommerceJointFade = (1.0 - smoothstep(0.018, 0.052, uvaCommercePixelPitch))
+    * (1.0 - smoothstep(42.0, 95.0, uvaDetailDistance));
+  float uvaCommerceUnitFade = (1.0 - smoothstep(0.06, 0.19, uvaCommercePixelPitch))
+    * (1.0 - smoothstep(105.0, 210.0, uvaDetailDistance));
+  if (uvaCommerceBrickMask * uvaCommerceUnitFade > 0.001) {
+    // 45-degree domino axes. Constants are exact algebraic rotation factors;
+    // orientation is a linear dot-product frame, not a trigonometric wave.
+    vec2 uvaCommerceRotated = vec2(
+      (uvaCommerceWorldP.x + uvaCommerceWorldP.y) * 0.70710678,
+      (uvaCommerceWorldP.y - uvaCommerceWorldP.x) * 0.70710678
+    );
+    float uvaCommerceUThick = 0.1;
+    float uvaCommerceCellU = floor(uvaCommerceRotated.x / uvaCommerceUThick);
+    float uvaCommerceCellV = floor(uvaCommerceRotated.y / uvaCommerceUThick);
+    float uvaCommerceResidue = mod(uvaCommerceCellU - uvaCommerceCellV, 4.0);
+    float uvaCommerceVertical = 1.0 - step(2.0, uvaCommerceResidue);
+    float uvaCommerceIsUpper = 1.0 - step(0.5, uvaCommerceResidue);
+    float uvaCommerceIsRight = step(2.5, uvaCommerceResidue);
+    float uvaCommerceOriginCellU = mix(uvaCommerceCellU - uvaCommerceIsRight, uvaCommerceCellU, uvaCommerceVertical);
+    float uvaCommerceOriginCellV = mix(uvaCommerceCellV, uvaCommerceCellV - uvaCommerceIsUpper, uvaCommerceVertical);
+    float uvaCommerceUnitU = uvaCommerceOriginCellU * uvaCommerceUThick;
+    float uvaCommerceUnitV = uvaCommerceOriginCellV * uvaCommerceUThick;
+    float uvaCommerceUnitScaleU = mix(uvaCommerceUThick * 2.0, uvaCommerceUThick, uvaCommerceVertical);
+    float uvaCommerceUnitScaleV = mix(uvaCommerceUThick, uvaCommerceUThick * 2.0, uvaCommerceVertical);
+    float uvaCommerceUnitIndexU = uvaCommerceOriginCellU;
+    float uvaCommerceUnitIndexV = uvaCommerceOriginCellV;
+    vec2 uvaCommerceUnitId = vec2(uvaCommerceUnitIndexU + uvaCommerceVertical * 19.0, uvaCommerceUnitIndexV - uvaCommerceVertical * 7.0);
+    float uvaCommerceToneSeed = uvaHash12(uvaCommerceUnitId * 1.618034 + vec2(4.2, 11.7));
+    float uvaCommerceWarmSeed = uvaHash12(uvaCommerceUnitId.yx * 2.317 + vec2(15.1, 3.9));
+    float uvaCommerceTone = 0.935 + uvaCommerceToneSeed * 0.13;
+    float uvaCommerceWarmth = (uvaCommerceWarmSeed - 0.5) * 0.075;
+    vec3 uvaCommerceBrickColor = uvaInputColor * vec3(
+      uvaCommerceTone * (1.0 + uvaCommerceWarmth),
+      uvaCommerceTone * (0.985 + uvaCommerceWarmSeed * 0.025),
+      uvaCommerceTone * (0.965 - uvaCommerceWarmth * 0.58)
+    );
+    float uvaCommerceMaskStrength = uvaCommerceBrickMask * uvaCommerceUnitFade;
+    uvaDetailColor = mix(uvaDetailColor, uvaCommerceBrickColor, uvaCommerceMaskStrength);
+    float uvaCommerceJointWidth = 0.008;
+    float uvaCommerceLocalU = uvaCommerceRotated.x - uvaCommerceUnitU;
+    float uvaCommerceLocalV = uvaCommerceRotated.y - uvaCommerceUnitV;
+    float uvaCommerceEdgeU = min(uvaCommerceLocalU, uvaCommerceUnitScaleU - uvaCommerceLocalU);
+    float uvaCommerceEdgeV = min(uvaCommerceLocalV, uvaCommerceUnitScaleV - uvaCommerceLocalV);
+    float uvaCommerceSeamU = 1.0 - smoothstep(uvaCommerceJointWidth * 0.45, uvaCommerceJointWidth, uvaCommerceEdgeU);
+    float uvaCommerceSeamV = 1.0 - smoothstep(uvaCommerceJointWidth * 0.45, uvaCommerceJointWidth, uvaCommerceEdgeV);
+    float uvaCommerceJoint = clamp(max(uvaCommerceSeamU, uvaCommerceSeamV), 0.0, 1.0)
+      * uvaCommerceBrickMask * uvaCommerceJointFade;
+    // Warm narrow sand/lime joints: deliberately not broad black stripes.
+    vec3 uvaCommerceJointColor = vec3(0.49, 0.405, 0.295) * (0.9 + uvaCommerceToneSeed * 0.16);
+    uvaDetailColor = mix(uvaDetailColor, uvaCommerceJointColor, uvaCommerceJoint * 0.62);
+    uvaCommerceJointCoverage += uvaCommerceJoint;
+    uvaCommerceMicroRelief += (uvaCommerceToneSeed - 0.5) * 0.045 * uvaCommerceMaskStrength - uvaCommerceJoint * 0.055;
+  }
+  if (uvaCommerceSlabMask * uvaCommerceUnitFade > 0.001) {
+    // Inferred large-format stone/slab hairlines at 0.72 m nominal spacing.
+    // These stay narrow and low contrast so they remain subordinate to the
+    // geometrically owned sparse control joints and macroscopic band edges.
+    float uvaSlabPitch = 0.72;
+    float uvaSlabJointWidth = 0.006;
+    vec2 uvaSlabCell = floor(uvaCommerceWorldP / uvaSlabPitch);
+    vec2 uvaSlabLocal = mod(uvaCommerceWorldP, vec2(uvaSlabPitch));
+    vec2 uvaSlabEdge = min(uvaSlabLocal, vec2(uvaSlabPitch) - uvaSlabLocal);
+    float uvaSlabToneSeed = uvaHash12(uvaSlabCell * 1.618034 + vec2(8.4, 5.9));
+    float uvaSlabTone = 0.965 + uvaSlabToneSeed * 0.055;
+    vec3 uvaSlabColor = uvaInputColor * vec3(uvaSlabTone * 1.005, uvaSlabTone, uvaSlabTone * 0.985);
+    float uvaSlabMaskStrength = uvaCommerceSlabMask * uvaCommerceUnitFade;
+    uvaDetailColor = mix(uvaDetailColor, uvaSlabColor, uvaSlabMaskStrength);
+    float uvaSlabHairline = clamp(max(
+      1.0 - smoothstep(uvaSlabJointWidth * 0.45, uvaSlabJointWidth, uvaSlabEdge.x),
+      1.0 - smoothstep(uvaSlabJointWidth * 0.45, uvaSlabJointWidth, uvaSlabEdge.y)
+    ), 0.0, 1.0) * uvaCommerceSlabMask * uvaCommerceJointFade;
+    uvaDetailColor = mix(uvaDetailColor, vec3(0.43, 0.395, 0.325), uvaSlabHairline * 0.34);
+    uvaCommerceJointCoverage += uvaSlabHairline * 0.65;
+    uvaCommerceMicroRelief += (uvaSlabToneSeed - 0.5) * 0.022 * uvaSlabMaskStrength - uvaSlabHairline * 0.035;
+  }
   float uvaBrickMortarRelief = max(uvaBrickMortarCoverage, uvaBrickMortarVerticalCoverage) * uvaBrickDetailFade;
-  float uvaReliefSignal = uvaMiddleCentered * 0.14 + uvaFineCentered * 0.08 + uvaWalkingGrain * 0.42 + uvaBrushCentered * 0.1 + uvaTurfFiberCentered * 0.28 + uvaMineralPore * 0.09 + uvaHardscapePore * 0.12 - uvaBrickMortarRelief * 0.038;
-  float uvaReliefMask = clamp(uvaMineralMask * 0.72 + uvaWarmCastConcreteMask * 0.68 + uvaAsphaltMask * 0.86 + uvaBrickMask * 0.42 + uvaClayMask * 0.58 + uvaPaintedTrimMask * 0.54 + uvaVegetationMask * uvaGroundFacing * 0.45 + uvaSoilMask * 0.38, 0.0, 1.0);
+  float uvaReliefSignal = uvaMiddleCentered * 0.14 + uvaFineCentered * 0.08 + uvaWalkingGrain * 0.42 + uvaBrushCentered * 0.1 + uvaTurfFiberCentered * 0.28 + uvaMineralPore * 0.09 + uvaHardscapePore * 0.12 - uvaBrickMortarRelief * 0.038 + uvaCommerceMicroRelief;
+  float uvaReliefMask = clamp(uvaMineralMask * 0.72 + uvaWarmCastConcreteMask * 0.68 + uvaAsphaltMask * 0.86 + uvaBrickMask * 0.42 + uvaClayMask * 0.58 + uvaPaintedTrimMask * 0.54 + uvaVegetationMask * uvaGroundFacing * 0.45 + uvaSoilMask * 0.38 + uvaCommerceBrickMask * 0.74 + uvaCommerceSlabMask * 0.68, 0.0, 1.0);
   float uvaWarmCastConcreteRelief = uvaWarmCastConcreteBinderCentered * 0.16 * uvaWarmCastConcreteMask;
   uvaSurfaceMicroRelief = clamp((uvaReliefSignal * uvaReliefMask + uvaWarmCastConcreteRelief) * uvaNearDetailFade, -0.16, 0.16);
   // Mineral and masonry retain only a weak grazing response, and that response
@@ -1155,7 +1321,9 @@ if (uvaSurfaceDetail > 0.001) {
     + uvaWarmCastConcreteBinderCentered * 0.075
     + uvaMineralPore * 0.08
     + uvaHardscapePore * 0.1
-    - uvaBrickMortarRelief * 0.13;
+    - uvaBrickMortarRelief * 0.13
+    + uvaCommerceMicroRelief * 0.62
+    - uvaCommerceJointCoverage * 0.035;
   uvaSurfaceBumpHeight = clamp(uvaProceduralSurfaceHeight, -0.09, 0.09);
   uvaSurfaceBumpStrength = uvaReliefMask * uvaNearDetailFade * ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.proceduralBumpStrength)};
 

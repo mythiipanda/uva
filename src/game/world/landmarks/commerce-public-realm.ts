@@ -1,9 +1,26 @@
 import type { Vec2, WorldBuilding, WorldSnapshot } from "@/types/world";
 import { BRICK, BRICK_DARK, COLUMN_WHITE, STONE, TRIM_WHITE } from "../../materials/palette";
+import { COMMERCE_COURT_BRICK_HEX, COMMERCE_COURT_SLAB_HEX } from "../../render/materials";
 import { colorRGB, pushQuad, pushQuadHex, pushTri, type GeometrySink } from "../../render/merge";
 import { pointInPolygon } from "../geo";
 import { createTerrainConformance, pushTerrainConformingHorizontalTriangle, type TerrainConformance } from "../terrain-conformance";
-import type { TerrainSampler } from "../terrain-sampler";
+import { sampleRawTerrainHeight, type TerrainSampler } from "../terrain-sampler";
+import {
+  COMMERCE_COURTYARD_MASKS,
+  commerceTerraceContactBands,
+  triangulateSimplePolygon,
+  convexTrianglesFromPolygon,
+  createCommerceTerraceModel,
+  intersectConvexPolygons,
+  normalizeConvexCCW,
+  orientedRectangle,
+  signedPolygonArea,
+  subtractConvexSet,
+  unionConvexComponents,
+  distanceToRingBoundary,
+  type CommerceTerraceModel,
+  type ConvexPolygon,
+} from "../commerce-terrace-model";
 import { collectMeasuredStairRuns, type MeasuredStairRun } from "../steps";
 import { pushOrientedBox } from "./classical";
 import { facadeEdges, facadePoint, nearestEdge, projectAlong, pushFacadeBox, pushGlassGrid, type FacadeEdge } from "./fabric";
@@ -12,6 +29,7 @@ import { facadeEdges, facadePoint, nearestEdge, projectAlong, pushFacadeBox, pus
 // broad dark-red sheet at walking scale; the reconstructed court uses lighter
 // warm brick/sand mineral tones with shallow low-contrast control joints.
 const MORTAR = 0x8a705c;
+const COURT_ARRIS_HEX = 0x9b8d78;
 const PAVER = 0xb08162;
 const PAVER_LIGHT = 0xc0926f;
 const SOIL = 0x766049;
@@ -53,159 +71,21 @@ export const COMMERCE_PUBLIC_REALM_ENTRANCE_ANCHORS = Object.freeze({
   shumway: Object.freeze([28.4, 386.9] as Vec2),
 });
 
-const COBB_TERRACE_WALK_MASK: readonly Vec2[] = Object.freeze([
-  [18.2, 336.55],
-  [55.13, 351.86],
-  [53.34, 356.9],
-  [16.41, 341.53],
-]);
-
-const SHUMWAY_CRESCENT_COURT_MASK: readonly Vec2[] = Object.freeze([
-  [26, 354],
-  [43, 354],
-  [41, 363],
-  [28, 364],
-  [26, 357],
-]);
-
-const COURT_CONNECTOR_MASK: readonly Vec2[] = Object.freeze([
-  [24, 343],
-  [35, 346],
-  [42, 354],
-  [29, 356],
-  [27, 350],
-  [22, 344],
-]);
-
-export const COMMERCE_COURTYARD_MASKS: readonly (readonly Vec2[])[] = Object.freeze([
-  COBB_TERRACE_WALK_MASK,
-  SHUMWAY_CRESCENT_COURT_MASK,
-  COURT_CONNECTOR_MASK,
-]);
-
-function distanceToPolygon(x: number, z: number, ring: readonly Vec2[]): number {
-  if (pointInPolygon(x, z, ring)) return 0;
-  let best = Infinity;
-  for (let index = 0; index < ring.length; index += 1) {
-    const a = ring[index]!;
-    const b = ring[(index + 1) % ring.length]!;
-    const dx = b[0] - a[0];
-    const dz = b[1] - a[1];
-    const lengthSq = dx * dx + dz * dz;
-    const t = lengthSq < 1e-12 ? 0 : Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / lengthSq));
-    best = Math.min(best, Math.hypot(x - (a[0] + dx * t), z - (a[1] + dz * t)));
-  }
-  return best;
-}
+export { COMMERCE_COURTYARD_MASKS };
 
 /**
- * Measured building-contact court bands. The authored courtyard masks are
- * labelled inferred negative-space boundaries; the measured Cobb/Shumway
- * footprint edges are the hard building-contact constraints. For every
- * court-facing measured facade edge this derives a shallow contact band from
- * the wall face outward, so the canonical court surface physically reaches
- * the measured facade instead of leaving an uncovered grass strip. The band
- * depth is inferred walking-scale construction, not a measured court edge.
+ * Adaptive measured building-contact court bands, delegated to the shared
+ * terrace model. See `commerceTerraceContactBands` in
+ * `../commerce-terrace-model` for the exact ownership/evidence contract.
  */
-export function commerceCourtContactBands(world: WorldSnapshot): Vec2[][] {
-  const bands: Vec2[][] = [];
-  const depth = 2.05;
-  for (const id of ["w1290085119", "w1290085120"]) {
-    const building = world.buildings.find((candidate) => candidate.id === id);
-    if (!building) continue;
-    for (const edge of facadeEdges(building.footprint)) {
-      if (edge.length < 0.5) continue;
-      const [mx, mz] = facadePoint(edge, 0, 1.0);
-      const nearCourt = COMMERCE_COURTYARD_MASKS.some((ring) => distanceToPolygon(mx, mz, ring) <= 2.8);
-      if (!nearCourt) continue;
-      const half = edge.length / 2 + 0.55;
-      bands.push([
-        facadePoint(edge, -half, 0.04),
-        facadePoint(edge, half, 0.04),
-        facadePoint(edge, half, depth),
-        facadePoint(edge, -half, depth),
-      ]);
-    }
-  }
-  return bands;
+export function commerceCourtContactBands(
+  world: WorldSnapshot,
+  rawHeightAt: (x: number, z: number) => number,
+  datum: number,
+): Vec2[][] {
+  return commerceTerraceContactBands(world, rawHeightAt, datum);
 }
 
-interface ExteriorClipper {
-  ax: number;
-  az: number;
-  ox: number;
-  oz: number;
-  minX: number;
-  maxX: number;
-  minZ: number;
-  maxZ: number;
-}
-
-/**
- * Exterior half-planes for measured footprint edges. Each clipper keeps the
- * side of the edge line outside the measured building. They are applied only
- * within a tight locality radius of each small court grid unit, where the
- * measured facades facing the court are long straight runs and the clip is
- * exact; residual corner error is bounded to centimetres and embedded inside
- * the solid wall contact.
- */
-function commerceFootprintExteriorClippers(footprints: readonly (readonly Vec2[])[]): ExteriorClipper[] {
-  const clippers: ExteriorClipper[] = [];
-  for (const ring of footprints) {
-    for (let index = 0; index < ring.length; index += 1) {
-      const a = ring[index]!;
-      const b = ring[(index + 1) % ring.length]!;
-      const dx = b[0] - a[0];
-      const dz = b[1] - a[1];
-      const length = Math.hypot(dx, dz);
-      if (length < 0.01) continue;
-      const mx = (a[0] + b[0]) / 2;
-      const mz = (a[1] + b[1]) / 2;
-      for (const sign of [1, -1]) {
-        const ox = (dz / length) * sign;
-        const oz = (-dx / length) * sign;
-        if (!pointInPolygon(mx + ox * 0.05, mz + oz * 0.05, ring)) {
-          clippers.push({
-            ax: a[0],
-            az: a[1],
-            ox,
-            oz,
-            minX: Math.min(a[0], b[0]) - 0.05,
-            maxX: Math.max(a[0], b[0]) + 0.05,
-            minZ: Math.min(a[1], b[1]) - 0.05,
-            maxZ: Math.max(a[1], b[1]) + 0.05,
-          });
-          break;
-        }
-      }
-    }
-  }
-  return clippers;
-}
-
-function clipConvexToExterior(points: readonly Vec2[], clipper: ExteriorClipper): Vec2[] {
-  const inside = (p: Vec2) => (p[0] - clipper.ax) * clipper.ox + (p[1] - clipper.az) * clipper.oz >= -1e-9;
-  const output: Vec2[] = [];
-  for (let index = 0; index < points.length; index += 1) {
-    const current = points[index]!;
-    const previous = points[(index + points.length - 1) % points.length]!;
-    const currentInside = inside(current);
-    const previousInside = inside(previous);
-    if (currentInside !== previousInside) {
-      const dx = current[0] - previous[0];
-      const dz = current[1] - previous[1];
-      const denominator = dx * clipper.ox + dz * clipper.oz;
-      if (Math.abs(denominator) > 1e-12) {
-        const t = Math.max(0, Math.min(1, -((previous[0] - clipper.ax) * clipper.ox + (previous[1] - clipper.az) * clipper.oz) / denominator));
-        output.push([previous[0] + dx * t, previous[1] + dz * t]);
-      }
-    }
-    if (currentInside) output.push(current);
-  }
-  return output;
-}
-
-/** Probe points deliberately placed inside paver cells, not in mortar joints. */
 export const COMMERCE_PUBLIC_REALM_SURFACE_PROBES = Object.freeze([
   { id: "west-terrace-walk", x: -4.0, z: 343.05, maximumClearance: 0.24 },
   { id: "middle-terrace-walk", x: 14.0, z: 340.55, maximumClearance: 0.24 },
@@ -214,7 +94,12 @@ export const COMMERCE_PUBLIC_REALM_SURFACE_PROBES = Object.freeze([
 ] as const);
 
 export interface CommercePublicRealmStats {
-  courtyardPaverCells: number;
+  courtyardSurfaceTriangles: number;
+  courtyardArrisEdges: number;
+  courtyardCopingSegments: number;
+  courtyardRetainingWallHeightMax: number;
+  courtyardTerraceDatum: number;
+  courtyardMaxWalkableSurfaceGradient: number;
   walkwaySegments: number;
   terraceEdgeSegments: number;
   terraceLevelCount: number;
@@ -258,117 +143,6 @@ function pushConformingTriangleDisplaced(
   }
 }
 
-
-function signedPolygonArea(points: readonly Vec2[]): number {
-  let area = 0;
-  for (let index = 0; index < points.length; index += 1) {
-    const a = points[index]!;
-    const b = points[(index + 1) % points.length]!;
-    area += a[0] * b[1] - b[0] * a[1];
-  }
-  return area / 2;
-}
-
-function pointInTriangle2D(point: Vec2, a: Vec2, b: Vec2, c: Vec2): boolean {
-  const cross = (u: Vec2, v: Vec2, w: Vec2) => (v[0] - u[0]) * (w[1] - u[1]) - (v[1] - u[1]) * (w[0] - u[0]);
-  const ab = cross(a, b, point);
-  const bc = cross(b, c, point);
-  const ca = cross(c, a, point);
-  const epsilon = -1e-8;
-  return ab >= epsilon && bc >= epsilon && ca >= epsilon;
-}
-
-/** Ear-clipping triangulation for the simple concave courtyard masks. Unlike
- * a fan from vertex zero, every emitted triangle remains inside the authored
- * polygon, including the concave connector mask. */
-function triangulateSimplePolygon(points: readonly Vec2[]): [number, number, number][] {
-  if (points.length < 3) return [];
-  const source = signedPolygonArea(points) >= 0 ? [...points] : [...points].reverse();
-  const remaining = source.map((_, index) => index);
-  const triangles: [number, number, number][] = [];
-  let guard = 0;
-  while (remaining.length > 3 && guard < 256) {
-    guard += 1;
-    let clipped = false;
-    for (let position = 0; position < remaining.length; position += 1) {
-      const previousIndex = remaining[(position + remaining.length - 1) % remaining.length]!;
-      const currentIndex = remaining[position]!;
-      const nextIndex = remaining[(position + 1) % remaining.length]!;
-      const a = source[previousIndex]!;
-      const b = source[currentIndex]!;
-      const c = source[nextIndex]!;
-      const cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-      if (cross <= 1e-9) continue;
-      let containsOtherPoint = false;
-      for (const candidateIndex of remaining) {
-        if (candidateIndex === previousIndex || candidateIndex === currentIndex || candidateIndex === nextIndex) continue;
-        if (pointInTriangle2D(source[candidateIndex]!, a, b, c)) {
-          containsOtherPoint = true;
-          break;
-        }
-      }
-      if (containsOtherPoint) continue;
-      triangles.push([previousIndex, currentIndex, nextIndex]);
-      remaining.splice(position, 1);
-      clipped = true;
-      break;
-    }
-    if (!clipped) break;
-  }
-  if (remaining.length === 3) triangles.push([remaining[0]!, remaining[1]!, remaining[2]!]);
-  return triangles;
-}
-
-
-function cross2D(a: Vec2, b: Vec2, c: Vec2): number {
-  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-}
-
-
-function isConvexPolygon(points: readonly Vec2[]): boolean {
-  if (points.length < 4) return true;
-  let sign = 0;
-  for (let index = 0; index < points.length; index += 1) {
-    const cross = cross2D(points[index]!, points[(index + 1) % points.length]!, points[(index + 2) % points.length]!);
-    if (Math.abs(cross) < 1e-9) continue;
-    const current = Math.sign(cross);
-    if (sign !== 0 && current !== sign) return false;
-    sign = current;
-  }
-  return true;
-}
-
-/** Clip a convex subject polygon to one convex CCW clipping polygon. Used for
- * axis-aligned paver cells against the ear triangles of the authored courtyard
- * masks, so mortar geometry cannot fan outside a concave mask. */
-function clipConvexPolygon(subject: readonly Vec2[], clip: readonly Vec2[]): Vec2[] {
-  let output = [...subject];
-  for (let edgeIndex = 0; edgeIndex < clip.length; edgeIndex += 1) {
-    const a = clip[edgeIndex]!;
-    const b = clip[(edgeIndex + 1) % clip.length]!;
-    const input = output;
-    output = [];
-    for (let index = 0; index < input.length; index += 1) {
-      const current = input[index]!;
-      const previous = input[(index + input.length - 1) % input.length]!;
-      const currentInside = cross2D(a, b, current) >= -1e-8;
-      const previousInside = cross2D(a, b, previous) >= -1e-8;
-      if (currentInside !== previousInside) {
-        const dx = current[0] - previous[0];
-        const dz = current[1] - previous[1];
-        const numerator = cross2D(a, b, previous);
-        const denominator = (b[0] - a[0]) * dz - (b[1] - a[1]) * dx;
-        if (Math.abs(denominator) > 1e-10) {
-          const t = Math.max(0, Math.min(1, -numerator / denominator));
-          output.push([previous[0] + dx * t, previous[1] + dz * t]);
-        }
-      }
-      if (currentInside) output.push(current);
-    }
-    if (output.length === 0) break;
-  }
-  return output;
-}
 
 function pushHorizontalDrapedTriangle(
   sink: GeometrySink,
@@ -674,285 +448,254 @@ function pushMeasuredCommerceStairMasonry(
   return pieces;
 }
 
+interface CourtSurfaceEmission {
+  supportTriangles: number;
+  arrisEdges: number;
+  copingSegments: number;
+  retainingWallHeightMax: number;
+  maxWalkableSurfaceGradient: number;
+}
+
+function pushPlanarHorizontalPiece(
+  sink: GeometrySink,
+  piece: readonly Vec2[],
+  elevation: number,
+  rgb: readonly [number, number, number],
+): number {
+  if (piece.length < 3) return 0;
+  let emitted = 0;
+  for (let index = 1; index < piece.length - 1; index += 1) {
+    const a = piece[0]!;
+    const b = piece[index]!;
+    const c = piece[index + 1]!;
+    // Positive-xz CCW plan winding is clockwise viewed from +Y in this world
+    // frame, so emit the reversed order for an upward-facing mineral surface.
+    pushTri(
+      sink,
+      a[0], elevation, a[1],
+      c[0], elevation, c[1],
+      b[0], elevation, b[1],
+      0, 1, 0,
+      rgb[0], rgb[1], rgb[2],
+    );
+    emitted += 1;
+  }
+  return emitted;
+}
+
+/**
+ * Terrace court construction emitter. Every walkable mineral surface is a
+ * planar plate owned by the shared terrace model; there is no terrain-keyed
+ * deletion or steep conversion anywhere. Vertical construction closes every
+ * arris: facade-contact edges are owned by the measured wall/plinth, bed
+ * edges by the raised planter construction, and every remaining outer edge is
+ * an intentional brick retaining face with a pale coping cap whose skirt is
+ * buried below the graded terrain.
+ */
 function pushCourtyardPavers(
   sink: GeometrySink,
   world: WorldSnapshot,
   terrain: TerrainSampler | undefined,
-  bands: readonly (readonly Vec2[])[],
-): number {
-  const minX = 15.5;
-  const maxX = 55.5;
-  const minZ = 336.5;
-  const maxZ = 364.5;
-  const cell = 1.42;
-  const commerceFootprints = world.buildings
-    .filter((building) => building.id === "w1290085119" || building.id === "w1290085120")
-    .map((building) => building.footprint);
-  const clippers = commerceFootprintExteriorClippers(commerceFootprints);
+  model: CommerceTerraceModel,
+): CourtSurfaceEmission {
+  void world;
+  const datum = model.datum;
+  const [brickR, brickG, brickB] = colorRGB(COMMERCE_COURT_BRICK_HEX);
+  const [slabR, slabG, slabB] = colorRGB(COMMERCE_COURT_SLAB_HEX);
 
-  // One canonical court surface ownership graph. Coverage is the union of
-  // the authored inferred negative-space masks and the measured-facade
-  // contact bands, minus the measured building footprints. Every walking
-  // surface inside the positive court is emitted exactly once from this
-  // shared-node grid: a continuous warm-mineral structural bed plus inset
-  // wearing units whose narrow gaps form shallow recessed control joints.
-  const insideFootprint = (x: number, z: number) => commerceFootprints.some((ring) => pointInPolygon(x, z, ring));
-  // The two retained authored planting beds are deliberate planting
-  // construction owned by pushPlantingRoom, not by the mineral court surface.
-  const plantingBeds = [
-    { cx: 4, cz: 345.7, ux: 1, uz: 0.15, width: 4.4, depth: 1.55 },
-    { cx: 34.6, cz: 355.15, ux: 0.923, uz: 0.384, width: 7.2, depth: 1.72 },
-  ].map((bed) => {
-    const length = Math.hypot(bed.ux, bed.uz) || 1;
-    return { ...bed, ux: bed.ux / length, uz: bed.uz / length };
+  let supportTriangles = 0;
+  for (const piece of model.brickPieces) {
+    supportTriangles += pushPlanarHorizontalPiece(sink, piece, datum, [brickR, brickG, brickB]);
+  }
+  for (const piece of model.slabPieces) {
+    supportTriangles += pushPlanarHorizontalPiece(sink, piece, datum, [slabR, slabG, slabB]);
+  }
+
+  // Recessed control-joint bottoms are closed mineral: planar recessed slab
+  // bottoms plus vertical side walls on every bottom-piece perimeter edge, so
+  // no sample inside a joint can ever expose terrain.
+  const jointRecess = 0.007;
+  for (const piece of model.jointBottomPieces) {
+    supportTriangles += pushPlanarHorizontalPiece(sink, piece, datum - jointRecess, [slabR * 0.82, slabG * 0.82, slabB * 0.82]);
+  }
+  const jointWallRgb = [slabR * 0.62, slabG * 0.62, slabB * 0.62] as const;
+  const jointWallKeys = new Set<string>();
+  for (const piece of model.jointBottomPieces) {
+    for (let edgeIndex = 0; edgeIndex < piece.length; edgeIndex += 1) {
+      const a = piece[edgeIndex]!;
+      const b = piece[(edgeIndex + 1) % piece.length]!;
+      const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (length < 0.005) continue;
+      const forwardKey = `${a[0].toFixed(3)},${a[1].toFixed(3)}|${b[0].toFixed(3)},${b[1].toFixed(3)}`;
+      const reverseKey = `${b[0].toFixed(3)},${b[1].toFixed(3)}|${a[0].toFixed(3)},${a[1].toFixed(3)}`;
+      const key = forwardKey < reverseKey ? forwardKey : reverseKey;
+      if (jointWallKeys.has(key)) continue;
+      jointWallKeys.add(key);
+      const nx = (b[1] - a[1]) / length;
+      const nz = -(b[0] - a[0]) / length;
+      // The wall must face INTO the recessed slot interior: viewers look into
+      // the joint from above/outside, so the visible face is the slot-facing
+      // one. Perimeter winding alone would face outward into the slab body and
+      // be backface-culled, reopening a visible slit. The reversed winding is
+      // deliberate single-sided inward-facing construction, not duplication.
+      pushQuad(
+        sink,
+        b[0], datum - jointRecess, b[1],
+        a[0], datum - jointRecess, a[1],
+        a[0], datum, a[1],
+        b[0], datum, b[1],
+        -nx, 0, -nz,
+        jointWallRgb[0], jointWallRgb[1], jointWallRgb[2],
+      );
+      supportTriangles += 2;
+    }
+  }
+
+  // Intentional vertical arris/retaining construction at every owned outer
+  // terrace boundary. The wall top is planar at the plate arris; the skirt
+  // bottom is horizontal at the lowest graded-terrain sample along the
+  // segment minus a burial depth, so the face remains planar cost-efficient
+  // construction while never leaving an open slit.
+  const [arrisR, arrisG, arrisB] = colorRGB(COURT_ARRIS_HEX);
+  const [capR, capG, capB] = colorRGB(COMMERCE_COURT_SLAB_HEX);
+  let arrisEdges = 0;
+  let copingSegments = 0;
+  let retainingWallHeightMax = 0;
+  for (const segment of model.boundarySegments) {
+    if (segment.kind !== "retaining-edge") continue;
+    let lowest = Infinity;
+    for (const station of [0, 0.25, 0.5, 0.75, 1]) {
+      const sx = segment.ax + (segment.bx - segment.ax) * station + segment.nx * 0.12;
+      const sz = segment.az + (segment.bz - segment.az) * station + segment.nz * 0.12;
+      lowest = Math.min(lowest, terrainHeight(terrain, sx, sz));
+    }
+    if (!Number.isFinite(lowest)) lowest = datum - 0.4;
+    const topY = datum - 0.003;
+    const bottomY = Math.min(lowest - 0.28, datum - 0.24);
+    retainingWallHeightMax = Math.max(retainingWallHeightMax, topY - bottomY);
+    pushQuad(
+      sink,
+      segment.ax, bottomY, segment.az,
+      segment.bx, bottomY, segment.bz,
+      segment.bx, topY, segment.bz,
+      segment.ax, topY, segment.az,
+      segment.nx, 0, segment.nz,
+      arrisR, arrisG, arrisB,
+    );
+    arrisEdges += 1;
+    // Pale coping cap: a thin horizontal strip straddling the arris line,
+    // slightly proud of the plate so it reads as the evidence-shaped pale
+    // terrace-edge cap rather than a z-fighting overlay.
+    const capY = datum + 0.008;
+    const innerOffset = 0.15;
+    const outerOffset = 0.09;
+    const iax = segment.ax - segment.nx * innerOffset;
+    const iaz = segment.az - segment.nz * innerOffset;
+    const ibx = segment.bx - segment.nx * innerOffset;
+    const ibz = segment.bz - segment.nz * innerOffset;
+    const oax = segment.ax + segment.nx * outerOffset;
+    const oaz = segment.az + segment.nz * outerOffset;
+    const obx = segment.bx + segment.nx * outerOffset;
+    const obz = segment.bz + segment.nz * outerOffset;
+    pushQuad(
+      sink,
+      iax, capY, iaz,
+      ibx, capY, ibz,
+      obx, capY, obz,
+      oax, capY, oaz,
+      0, 1, 0,
+      capR * 0.98, capG * 0.98, capB * 0.98,
+    );
+    copingSegments += 1;
+  }
+
+  return {
+    supportTriangles,
+    arrisEdges,
+    copingSegments,
+    retainingWallHeightMax: Number(retainingWallHeightMax.toFixed(3)),
+    // The terrace plate system is exactly level, so the finished walkable
+    // surface gradient is zero by construction; raw terrain steepness appears
+    // only as retaining/grading evidence, never as surface ownership.
+    maxWalkableSurfaceGradient: 0,
+  };
+}
+
+/**
+ * Raised evidence-shaped planter-bed construction tied to the terrace plate
+ * datum: brick retaining walls with pale caps closing the bed perimeter and a
+ * planar soil fill inside. The bed wall owns the plate boundary closure at
+ * bed edges, so no open vertical slit can exist there.
+ */
+function pushTerracePlanterBed(
+  sink: GeometrySink,
+  bed: readonly Vec2[],
+  datum: number,
+): void {
+  const soilY = datum + 0.16;
+  const wallTop = datum + 0.3;
+  const wallBase = datum - 0.02;
+  const [soilR, soilG, soilB] = colorRGB(SOIL);
+  const [brickR2, brickG2, brickB2] = colorRGB(BRICK_DARK);
+  const [capR2, capG2, capB2] = colorRGB(COMMERCE_COURT_SLAB_HEX);
+  // Planar soil fill inside the bed, slightly inset from the perimeter walls.
+  const inset = 0.09;
+  const cx = bed.reduce((sum, p) => sum + p[0], 0) / bed.length;
+  const cz = bed.reduce((sum, p) => sum + p[1], 0) / bed.length;
+  const soilPiece: Vec2[] = bed.map(([x, z]) => {
+    const dx = x - cx;
+    const dz = z - cz;
+    const length = Math.hypot(dx, dz) || 1;
+    return [x - (dx / length) * inset, z - (dz / length) * inset] as Vec2;
   });
-  const insidePlantingBed = (x: number, z: number): boolean => plantingBeds.some((bed) => {
-    const dx = x - bed.cx;
-    const dz = z - bed.cz;
-    const along = dx * bed.ux + dz * bed.uz;
-    const across = -dx * bed.uz + dz * bed.ux;
-    return Math.abs(along) <= bed.width / 2 + 0.02 && Math.abs(across) <= bed.depth / 2 + 0.02;
-  });
-  const covered = (x: number, z: number): boolean => {
-    if (insideFootprint(x, z)) return false;
-    if (insidePlantingBed(x, z)) return false;
-    if (pointInsideAny(x, z, COMMERCE_COURTYARD_MASKS)) return true;
-    return pointInsideAny(x, z, bands);
-  };
-
-  const half = cell / 2;
-  interface CellRecord { ix: number; iz: number; x0: number; z0: number }
-  const cells: CellRecord[] = [];
-  for (let ix = 0; minX + ix * cell < maxX; ix += 1) {
-    for (let iz = 0; minZ + iz * cell < maxZ; iz += 1) {
-      const x0 = minX + ix * cell;
-      const z0 = minZ + iz * cell;
-      // Coverage is tested at sub-cell centers AND corners rather than only
-      // the cell center: the measured facade contact must not leave a
-      // quantized grass fringe where the footprint or band boundary crosses
-      // a single grid unit. Overhang beyond the inferred negative-space
-      // masks is bounded to one sub-cell and terminated by the mineral arris.
-      let anyCoverage = false;
-      for (const dx of [0, half, cell]) {
-        for (const dz of [0, half, cell]) {
-          if (covered(x0 + Math.min(dx, cell - 0.001), z0 + Math.min(dz, cell - 0.001)) || covered(Math.min(x0 + dx, x0 + cell - 0.001), Math.min(z0 + dz, z0 + cell - 0.001))) {
-            anyCoverage = true;
-          }
-        }
-      }
-      if (!anyCoverage) continue;
-      cells.push({ ix, iz, x0, z0 });
+  pushPlanarHorizontalPiece(sink, soilPiece, soilY, [soilR * 0.92, soilG * 0.92, soilB * 0.92]);
+  for (let edgeIndex = 0; edgeIndex < bed.length; edgeIndex += 1) {
+    const a = bed[edgeIndex]!;
+    const b = bed[(edgeIndex + 1) % bed.length]!;
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (length < 0.01) continue;
+    // Outward normal in plan (away from bed interior).
+    let nx = (b[1] - a[1]) / length;
+    let nz = -(b[0] - a[0]) / length;
+    const midX = (a[0] + b[0]) / 2 + nx * 0.05;
+    const midZ = (a[1] + b[1]) / 2 + nz * 0.05;
+    if (pointInPolygon(midX, midZ, bed)) {
+      nx = -nx;
+      nz = -nz;
     }
+    // Outer brick retaining face, closing down onto the plate surface.
+    pushQuad(
+      sink,
+      a[0], wallBase, a[1],
+      b[0], wallBase, b[1],
+      b[0], wallTop, b[1],
+      a[0], wallTop, a[1],
+      nx, 0, nz,
+      brickR2, brickG2, brickB2,
+    );
+    // Inner face from the wall top down to the soil fill.
+    pushQuad(
+      sink,
+      b[0], soilY - 0.02, b[1],
+      a[0], soilY - 0.02, a[1],
+      a[0], wallTop, a[1],
+      b[0], wallTop, b[1],
+      -nx, 0, -nz,
+      brickR2 * 0.86, brickG2 * 0.86, brickB2 * 0.86,
+    );
+    // Pale cap strip straddling the wall crown.
+    const capY = wallTop + 0.012;
+    const halfCap = 0.13;
+    pushQuad(
+      sink,
+      a[0] - nx * halfCap, capY, a[1] - nz * halfCap,
+      b[0] - nx * halfCap, capY, b[1] - nz * halfCap,
+      b[0] + nx * halfCap, capY, b[1] + nz * halfCap,
+      a[0] + nx * halfCap, capY, a[1] + nz * halfCap,
+      0, 1, 0,
+      capR2 * 0.96, capG2 * 0.96, capB2 * 0.96,
+    );
   }
-
-  const paverLift = 0.061;
-  // The structural bed sits a constant 39 mm below the wearing course: both
-  // evaluate identical shared-node terrain heights, so the documented
-  // vertical construction separation never collapses into z-fighting even on
-  // the steep measured courtyard terrain.
-  const bedDrop = 0.024;
-  const jointInset = 0.018;
-  const [mr, mg, mb] = colorRGB(MORTAR);
-  const bedRgb = [mr * 0.92, mg * 0.92, mb * 0.92] as const;
-
-  const heightAt = (x: number, z: number, lift: number) => terrainHeight(terrain, x, z) + lift;
-
-  const clipToBuildings = (points: readonly Vec2[]): Vec2[] => {
-    let output = [...points];
-    // Half-plane clipping is only exact for the straight measured facade
-    // runs. The Shumway crescent is concave toward the court, so an infinite
-    // edge line there wrongly classifies genuinely exterior court units as
-    // interior. Clipping is therefore only applied to units that actually
-    // penetrate the measured footprint at at least one corner; fully exterior
-    // units keep their exact grid shape and arris-contact the wall line.
-    if (!output.some(([x, z]) => insideFootprint(x, z))) return output;
-    if (output.every(([x, z]) => insideFootprint(x, z))) return [];
-    const minXc = Math.min(...output.map((p) => p[0]));
-    const maxXc = Math.max(...output.map((p) => p[0]));
-    const minZc = Math.min(...output.map((p) => p[1]));
-    const maxZc = Math.max(...output.map((p) => p[1]));
-    for (const clipper of clippers) {
-      // Locality gate: only footprint edges actually crossing or touching the
-      // unit can clip it. The court-facing measured facades are long straight
-      // runs, so the half-plane clip is exact at the building contact. The
-      // margin is deliberately tight to the unit scale: the measured crescent
-      // footprints contain concave court-facing notches whose infinite
-      // half-planes must not shave genuinely exterior court units further
-      // away.
-      if (clipper.maxX < minXc - 0.42 || clipper.minX > maxXc + 0.42 || clipper.maxZ < minZc - 0.42 || clipper.minZ > maxZc + 0.42) continue;
-      const next = clipConvexToExterior(output, clipper);
-      if (next.length === output.length && output.every((p, i) => p[0] === next[i]![0] && p[1] === next[i]![1])) continue;
-      // Reject clips that shave the wrong side of a distant parallel edge:
-      // only accept when the clipped result still overlaps the original unit.
-      output = next;
-      if (output.length < 3) break;
-    }
-    return output;
-  };
-
-  const pushDrapedFan = (polygon: readonly Vec2[], lift: number, rgb: readonly [number, number, number]): void => {
-    if (polygon.length < 3) return;
-    if (Math.abs(signedPolygonArea(polygon)) < 0.004) return;
-    for (let index = 1; index < polygon.length - 1; index += 1) {
-      pushHorizontalDrapedTriangle(sink, polygon[0]!, polygon[index]!, polygon[index + 1]!, lift, rgb, terrain);
-    }
-  };
-
-  const emittedSubcells = new Set<string>();
-  interface ArrisEdge { ax: number; az: number; bx: number; bz: number }
-  const arrisEdges: ArrisEdge[] = [];
-
-  // First pass: decide exactly which wearing units exist. A unit is emitted
-  // when its center or any of its corners is covered; the measured building
-  // contact is then clipped exactly against the footprint lines.
-  interface UnitRecord { x0: number; z0: number; x1: number; z1: number; tint: number; cellX0: number; cellZ0: number }
-  const units: UnitRecord[] = [];
-  const cellHasUnits = new Set<string>();
-  for (const record of cells) {
-    for (const dx of [0, half]) {
-      for (const dz of [0, half]) {
-        const x0 = record.x0 + dx;
-        const z0 = record.z0 + dz;
-        const x1 = x0 + half;
-        const z1 = z0 + half;
-        const inset = 0.001;
-        // Emission samples the unit center, corners, and edge midpoints: the
-        // measured facades cross the shared grid diagonally, and corner-only
-        // sampling missed wall-adjacent units whose contact strip is the
-        // evidence-required closure of the building/ground junction.
-        const anyCovered = covered((x0 + x1) / 2, (z0 + z1) / 2)
-          || covered(x0 + inset, z0 + inset)
-          || covered(x1 - inset, z0 + inset)
-          || covered(x1 - inset, z1 - inset)
-          || covered(x0 + inset, z1 - inset)
-          || covered((x0 + x1) / 2, z0 + inset)
-          || covered((x0 + x1) / 2, z1 - inset)
-          || covered(x0 + inset, (z0 + z1) / 2)
-          || covered(x1 - inset, (z0 + z1) / 2);
-        if (!anyCovered) continue;
-        // Shallow unit paving cannot honestly drape down the steep measured
-        // hillside falloff at the court margins: where the terrain inside one
-        // unit drops faster than the unit thickness can mediate, the canonical
-        // court surface terminates instead of floating over the slope. The
-        // exposed rim is closed by the mineral arris edges below.
-        const cornerHeights = [
-          terrainHeight(terrain, x0, z0),
-          terrainHeight(terrain, x1, z0),
-          terrainHeight(terrain, x1, z1),
-          terrainHeight(terrain, x0, z1),
-          terrainHeight(terrain, (x0 + x1) / 2, (z0 + z1) / 2),
-        ];
-        // Shallow mineral unit construction mediates ordinary court grades,
-        // but the measured hillside falloff at the court margin drops faster
-        // than any honest wearing unit can follow; the surface terminates in
-        // arris edges there instead of diving below the uphill grade.
-        if (Math.max(...cornerHeights) - Math.min(...cornerHeights) > 0.32) continue;
-        const tint = 0.976 + ((record.x0 * 11 + record.z0 * 7 + dx * 3 + dz * 5) & 3) * 0.008;
-        units.push({ x0, z0, x1, z1, tint, cellX0: record.x0, cellZ0: record.z0 });
-        cellHasUnits.add(`${record.x0.toFixed(3)},${record.z0.toFixed(3)}`);
-      }
-    }
-  }
-
-  // The continuous structural bed is emitted once per 1.42 m cell rather
-  // than per wearing unit: it shares the same grid corner nodes, and the
-  // documented vertical separation is preserved by a small curvature-safe
-  // extra drop. This keeps bed cost bounded without opening any joint to
-  // terrain, and the bed exists beneath every emitted wearing unit.
-  for (const record of cells) {
-    if (!cellHasUnits.has(`${record.x0.toFixed(3)},${record.z0.toFixed(3)}`)) continue;
-    // The structural bed shares the wearing units' shallow-construction
-    // limit: on the steep measured hillside falloff the court terminates in
-    // arris edges rather than draping a hidden bed down the slope.
-    const cellCornerHeights = [
-      terrainHeight(terrain, record.x0, record.z0),
-      terrainHeight(terrain, record.x0 + cell, record.z0),
-      terrainHeight(terrain, record.x0 + cell, record.z0 + cell),
-      terrainHeight(terrain, record.x0, record.z0 + cell),
-    ];
-    if (Math.max(...cellCornerHeights) - Math.min(...cellCornerHeights) > 0.45) continue;
-    const cellBedRect: Vec2[] = [
-      [record.x0, record.z0],
-      [record.x0 + cell, record.z0],
-      [record.x0 + cell, record.z0 + cell],
-      [record.x0, record.z0 + cell],
-    ];
-    const clippedCellBed = clipToBuildings(cellBedRect);
-    if (clippedCellBed.length >= 3 && Math.abs(signedPolygonArea(clippedCellBed)) >= 0.004) {
-      pushDrapedFan(clippedCellBed, paverLift - bedDrop - 0.012, bedRgb);
-    }
-  }
-
-  for (const unit of units) {
-    const bedRect: Vec2[] = [
-      [unit.x0, unit.z0],
-      [unit.x1, unit.z0],
-      [unit.x1, unit.z1],
-      [unit.x0, unit.z1],
-    ];
-    const clippedBed = clipToBuildings(bedRect);
-    if (clippedBed.length < 3 || Math.abs(signedPolygonArea(clippedBed)) < 0.004) continue;
-    emittedSubcells.add(`${unit.x0.toFixed(3)},${unit.z0.toFixed(3)}`);
-    const paverRect: Vec2[] = [
-      [unit.x0 + jointInset, unit.z0 + jointInset],
-      [unit.x1 - jointInset, unit.z0 + jointInset],
-      [unit.x1 - jointInset, unit.z1 - jointInset],
-      [unit.x0 + jointInset, unit.z1 - jointInset],
-    ];
-    const clippedPaver = clipToBuildings(paverRect);
-    if (clippedPaver.length >= 3 && Math.abs(signedPolygonArea(clippedPaver)) >= 0.004) {
-      const [pr, pg, pb] = colorRGB(PAVER);
-      pushDrapedFan(clippedPaver, paverLift, [pr * unit.tint, pg * unit.tint, pb * unit.tint]);
-    }
-  }
-
-  // Bounded edge thickness: wherever an emitted unit borders unowned ground,
-  // close the court perimeter physically with a shallow warm-mineral arris
-  // face keyed into the terrain. These are edge faces of the same surface
-  // ownership, not independent floating ribbons or invented retaining walls.
-  const subcellCovered = (x0: number, z0: number): boolean => emittedSubcells.has(`${x0.toFixed(3)},${z0.toFixed(3)}`);
-  for (const record of cells) {
-    for (const dx of [0, half]) {
-      for (const dz of [0, half]) {
-        const x0 = record.x0 + dx;
-        const z0 = record.z0 + dz;
-        const x1 = x0 + half;
-        const z1 = z0 + half;
-        if (!subcellCovered(x0, z0)) continue;
-        const neighbors: { nx0: number; nz0: number; edge: ArrisEdge }[] = [
-          { nx0: x0 - half, nz0: z0, edge: { ax: x0, az: z1, bx: x0, bz: z0 } },
-          { nx0: x0 + half, nz0: z0, edge: { ax: x1, az: z0, bx: x1, bz: z1 } },
-          { nx0: x0, nz0: z0 - half, edge: { ax: x0, az: z0, bx: x1, bz: z0 } },
-          { nx0: x0, nz0: z0 + half, edge: { ax: x1, az: z1, bx: x0, bz: z1 } },
-        ];
-        for (const neighbor of neighbors) {
-          if (subcellCovered(neighbor.nx0, neighbor.nz0)) continue;
-          const midX = (neighbor.edge.ax + neighbor.edge.bx) / 2;
-          const midZ = (neighbor.edge.az + neighbor.edge.bz) / 2;
-          // No arris where the surface continues into the measured building
-          // contact or where coverage simply continues at a partial cell.
-          if (insideFootprint(midX, midZ)) continue;
-          if (covered(midX, midZ) && pointInsideAny(midX, midZ, bands)) continue;
-          arrisEdges.push(neighbor.edge);
-        }
-      }
-    }
-  }
-  const [er, eg, eb] = colorRGB(MORTAR);
-  for (const edge of arrisEdges) {
-    const topA = heightAt(edge.ax, edge.az, paverLift - 0.004);
-    const topB = heightAt(edge.bx, edge.bz, paverLift - 0.004);
-    const bottomA = heightAt(edge.ax, edge.az, -0.03);
-    const bottomB = heightAt(edge.bx, edge.bz, -0.03);
-    const dx = edge.bx - edge.ax;
-    const dz = edge.bz - edge.az;
-    // Outward-facing vertical quad; winding chosen so the face points away
-    // from the court interior using the downward terrain drop direction.
-    pushTri(sink, edge.ax, bottomA, edge.az, edge.bx, bottomB, edge.bz, edge.bx, topB, edge.bz, dz, 0, -dx, er * 0.8, eg * 0.8, eb * 0.8);
-    pushTri(sink, edge.ax, bottomA, edge.az, edge.bx, topB, edge.bz, edge.ax, topA, edge.az, dz, 0, -dx, er * 0.8, eg * 0.8, eb * 0.8);
-  }
-
-  return cells.length;
 }
 
 interface WalkStation {
@@ -1459,16 +1202,29 @@ export function buildCommercePublicRealm(
 ): CommercePublicRealmStats {
   pushMeasuredCommerceStairMasonry(solid, world, terrain);
   pushMeasuredConnectorWalkOverlay(solid, world, terrain);
-  const contactBands = commerceCourtContactBands(world);
-  const courtyardPaverCells = pushCourtyardPavers(solid, world, terrain, contactBands);
-  const walk = pushAccessibleTerraceWalk(solid, terrain, contactBands);
+  // The shared deterministic terrace model is the single source of truth for
+  // plate ownership/elevations, material regions, vertical-edge ownership,
+  // and planted beds. Its datum is seeded from the raw ungraded terrain
+  // lattice so terrain grading can consume the same model without a circular
+  // height dependency.
+  const rawHeightAt = (x: number, z: number): number =>
+    world.terrain ? sampleRawTerrainHeight(world.terrain, x, z) : 0;
+  const terraceModel = createCommerceTerraceModel(world, rawHeightAt);
+  const courtyardSurface = pushCourtyardPavers(solid, world, terrain, terraceModel);
+  const walk = pushAccessibleTerraceWalk(solid, terrain, terraceModel.contactBands);
 
-  // Keep only the ground-plane mulched planting rooms. The prior low-poly
-  // shrub/pergola cues read as unsupported blocky props at walking scale, and
-  // the evidence does not justify their exact geometry. Removing them is more
-  // restrained than reclassifying feature slop as architecture.
+  // In-court planting ownership is the raised evidence-shaped planter-bed
+  // construction tied to the terrace datum. The west walk bed remains the
+  // legacy ground-plane mulched room outside the court terrace footprint.
+  let courtBeds = 0;
+  for (const bed of terraceModel.plantedBeds) {
+    const intersectsCourt = terraceModel.mineralPieces.length > 0
+      && bed.polygon.some(([x, z]) => pointInsideAny(x, z, COMMERCE_COURTYARD_MASKS) || pointInsideAny(x, z, terraceModel.contactBands));
+    if (!intersectsCourt) continue;
+    pushTerracePlanterBed(solid, bed.polygon, terraceModel.datum);
+    courtBeds += 1;
+  }
   const westShrubs = pushPlantingRoom(solid, terrain, 4, 345.7, 1, 0.15, 4.4, 1.55, 0);
-  const courtShrubs = pushPlantingRoom(solid, terrain, 34.6, 355.15, 0.923, 0.384, 7.2, 1.72, 0);
 
   const cobbThreshold = cobb ? decorateCobbThreshold(cobb, solid, glazing, terrain) : false;
   const atrium = shumway ? decorateShumwayCourtyardAtrium(shumway, solid, glazing, terrain) : { edges: 0, threshold: false };
@@ -1478,12 +1234,17 @@ export function buildCommercePublicRealm(
   const highest = Math.max(...heights);
 
   return {
-    courtyardPaverCells,
+    courtyardSurfaceTriangles: courtyardSurface.supportTriangles,
+    courtyardArrisEdges: courtyardSurface.arrisEdges,
+    courtyardCopingSegments: courtyardSurface.copingSegments,
+    courtyardRetainingWallHeightMax: courtyardSurface.retainingWallHeightMax,
+    courtyardTerraceDatum: terraceModel.datum,
+    courtyardMaxWalkableSurfaceGradient: courtyardSurface.maxWalkableSurfaceGradient,
     walkwaySegments: walk.segments,
     terraceEdgeSegments: walk.edgeSegments,
-    terraceLevelCount: 2,
-    gardenRoomCount: 2,
-    shrubCount: westShrubs + courtShrubs,
+    terraceLevelCount: 1,
+    gardenRoomCount: courtBeds + 1,
+    shrubCount: westShrubs,
     shumwayAtriumEdges: atrium.edges,
     courtyardThresholds: (cobbThreshold ? 1 : 0) + (atrium.threshold ? 1 : 0),
     routeLengthMeters: Number(polylineLength(COMMERCE_ACCESSIBLE_ROUTE_CHAIN).toFixed(2)),

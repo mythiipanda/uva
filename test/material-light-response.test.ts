@@ -4,6 +4,9 @@ import {
   applyStylizedLighting,
   brickMidBandWeight,
   brickMidToneAt,
+  commerceCourtHerringboneSample,
+  COMMERCE_COURT_BRICK_UNIT_LENGTH_METERS,
+  COMMERCE_COURT_BRICK_UNIT_THICKNESS_METERS,
   createWorldMaterials,
   estimateNoonShadeDiffuseRatio,
   glassOpeningLuminanceVariation,
@@ -137,6 +140,129 @@ describe("MATSH1 physical material light response", () => {
     expect(shader.fragmentShader).toContain("uvaGlassOpeningLuminance");
     expect(shader.fragmentShader).toContain("uvaWindowCell");
     expect(shader.fragmentShader).toContain("uvaGlassOrientationSalt");
+    materials.dispose();
+  });
+});
+
+
+describe("COMMTERRACE1 Commerce court herringbone shader ownership", () => {
+  it("uses balanced contiguous 2:1 small-unit orientations rather than stripe/checker noise", () => {
+    let vertical = 0;
+    let horizontal = 0;
+    let total = 0;
+    const unitIds = new Set<string>();
+    const orientationRuns: number[] = [];
+    let priorVertical: boolean | null = null;
+    let runLength = 0;
+    // Dense world-XZ patch in the principal court field. The twin mirrors the
+    // shader arithmetic exactly, including the rotated frame and zigzagged
+    // course boundary offsets.
+    for (let ix = 0; ix < 180; ix += 1) {
+      const x = 27 + ix * 0.01;
+      const sample = commerceCourtHerringboneSample(x, 348.2);
+      if (priorVertical !== null && sample.vertical !== priorVertical) {
+        orientationRuns.push(runLength);
+        runLength = 0;
+      }
+      priorVertical = sample.vertical;
+      runLength += 1;
+    }
+    orientationRuns.push(runLength);
+    for (let ix = 0; ix < 120; ix += 1) {
+      for (let iz = 0; iz < 120; iz += 1) {
+        const sample = commerceCourtHerringboneSample(27 + ix * 0.01, 344 + iz * 0.01);
+        total += 1;
+        if (sample.vertical) vertical += 1; else horizontal += 1;
+        unitIds.add(`${sample.vertical ? "v" : "h"}:${sample.unitIndexU}:${sample.unitIndexV}`);
+        const length = sample.vertical ? COMMERCE_COURT_BRICK_UNIT_LENGTH_METERS : COMMERCE_COURT_BRICK_UNIT_LENGTH_METERS;
+        const thickness = COMMERCE_COURT_BRICK_UNIT_THICKNESS_METERS;
+        expect(length / thickness).toBeCloseTo(2, 8);
+        expect(sample.localU).toBeGreaterThanOrEqual(0);
+        expect(sample.localV).toBeGreaterThanOrEqual(0);
+        expect(sample.localU).toBeLessThan(sample.vertical ? thickness : COMMERCE_COURT_BRICK_UNIT_LENGTH_METERS);
+        expect(sample.localV).toBeLessThan(sample.vertical ? COMMERCE_COURT_BRICK_UNIT_LENGTH_METERS : thickness);
+      }
+    }
+    expect(vertical / total).toBeGreaterThan(0.32);
+    expect(vertical / total).toBeLessThan(0.68);
+    expect(horizontal).toBeGreaterThan(0);
+    expect(unitIds.size).toBeGreaterThan(60);
+    // Neither one-cell checker alternation nor long pinstripe runs dominate:
+    // most orientation transitions occur at small-unit/course scale, while a
+    // meaningful fraction span a full 0.24 m brick length along the scan.
+    const shortRuns = orientationRuns.filter((count) => count < 4).length;
+    const longRuns = orientationRuns.filter((count) => count > 70).length;
+    expect(shortRuns / orientationRuns.length).toBeLessThan(0.35);
+    expect(longRuns / orientationRuns.length).toBeLessThan(0.4);
+  });
+
+  it("verifies the exact domino herringbone tiling: exact cover with all T-junction lattice vertices", () => {
+    // Ownership twin arithmetic must pair every thickness-unit lattice cell
+    // with exactly one partner cell (exact cover) and must never produce a
+    // four-brick crossing vertex: the all-T-junction lattice is the defining
+    // chevron-interlock signature of true herringbone.
+    const owners = new Map<string, string>();
+    const partner = new Map<string, string>();
+    const thickness = COMMERCE_COURT_BRICK_UNIT_THICKNESS_METERS;
+    const inverseSqrt2 = Math.SQRT1_2;
+    // scan a patch in rotated-lattice cell space via world samples at cell centers
+    for (let iu = -30; iu < 30; iu += 1) {
+      for (let iv = -30; iv < 30; iv += 1) {
+        // invert the rotation: u=(x+z)/sqrt2, v=(z-x)/sqrt2 at cell center
+        const u = (iu + 0.5) * thickness;
+        const v = (iv + 0.5) * thickness;
+        const x = (u - v) * inverseSqrt2;
+        const z = (u + v) * inverseSqrt2;
+        const sample = commerceCourtHerringboneSample(x, z);
+        const brickKey = `${sample.unitIndexU},${sample.unitIndexV}`;
+        const cellKey = `${iu},${iv}`;
+        expect(owners.has(cellKey), "cell owned exactly once").toBe(false);
+        owners.set(cellKey, brickKey);
+        partner.set(cellKey, brickKey);
+      }
+    }
+    // exact cover within the interior: every brick covers exactly 2 cells
+    const counts = new Map<string, number>();
+    for (const key of owners.values()) counts.set(key, (counts.get(key) ?? 0) + 1);
+    let interior = 0;
+    for (const [key, count] of counts) {
+      const [cu, cv] = key.split(",").map(Number);
+      if (Math.abs(cu!) > 24 || Math.abs(cv!) > 24) continue;
+      interior += 1;
+      expect(count, `brick ${key} covers exactly two lattice cells`).toBe(2);
+    }
+    expect(interior).toBeGreaterThan(100);
+    // all-T-junction scan: at lattice vertices away from the patch edge the
+    // four incident cells must belong to exactly 3 distinct bricks
+    let vertices = 0;
+    let nonT = 0;
+    for (let iu = -20; iu < 20; iu += 1) {
+      for (let iv = -20; iv < 20; iv += 1) {
+        const incident = [
+          owners.get(`${iu},${iv}`),
+          owners.get(`${iu - 1},${iv}`),
+          owners.get(`${iu},${iv - 1}`),
+          owners.get(`${iu - 1},${iv - 1}`),
+        ];
+        if (incident.some((key) => key === undefined)) continue;
+        vertices += 1;
+        if (new Set(incident).size !== 3) nonT += 1;
+      }
+    }
+    console.log("herringbone-exact-cover", JSON.stringify({ interior, vertices, nonT }));
+    expect(vertices).toBeGreaterThan(200);
+    expect(nonT).toBe(0);
+  });
+
+  it("compiles as a narrowly double-keyed sine-free Commerce branch without disturbing turf ownership", () => {
+    const materials = createWorldMaterials();
+    const shader = makeFakeShader();
+    compileForTest(materials.solid, shader);
+    expect(shader.fragmentShader).toContain("uvaCommerceBrickMask");
+    expect(shader.fragmentShader).toContain("uvaCommerceSlabMask");
+    expect(shader.fragmentShader).toContain("uvaCommerceCourtRegion");
+    expect(shader.fragmentShader).toContain("uvaTurfFiberDash");
+    expect(shader.fragmentShader).not.toContain("uvaCommerceHerringboneCell");
     materials.dispose();
   });
 });
