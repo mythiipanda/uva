@@ -28,12 +28,14 @@ import { collectMeasuredStairRuns, type MeasuredStairRun } from "../steps";
 export { wallIsCentralSerpentine } from "./serpentine-walls";
 
 // CF-003 proves diagonal brick units and visible joints/wear, not exact paint
-// values. These restrained value shifts are authored material-response
-// calibration: keep the joint darker than the paver while preventing covered
-// shade from merging the whole bounded texture into one near-black red field.
-const BRICK_PAVER = 0x9f604c;
-const HERRINGBONE_MORTAR = 0x4a3931;
-const HERRINGBONE_BORDER = 0x83503f;
+// values. These warm tan/brown mineral tones are an inferred finish correction:
+// the joint stays subordinate and darker than the paver without becoming the
+// prior near-black contour line in covered shade.
+const BRICK_PAVER_DARK = 0x967355;
+const BRICK_PAVER_LIGHT = 0xc89b70;
+const HERRINGBONE_MORTAR = 0x695444;
+const HERRINGBONE_BORDER_DARK = 0x967350;
+const HERRINGBONE_BORDER_LIGHT = 0xbe9169;
 const SHUTTER_GREEN = 0x26362f;
 const STUDENT_DOOR_GREEN = 0x40594d;
 const SHUTTER_SHADOW = 0x1d2924;
@@ -46,8 +48,8 @@ export const LAWN_COLONNADE_HERRINGBONE_MODEL = {
   brickLengthMeters: 0.225,
   brickWidthMeters: 0.095,
   borderWidthMeters: 0.22,
-  mortarWidthMeters: 0.022,
-  construction: "single bounded procedural DataTexture on the replacement floor ribbon; no overlay polygons or coplanar joint geometry",
+  mortarWidthMeters: 0.012,
+  construction: "one replacement floor-ribbon mesh/material using a physical-meter procedural shader with the bounded DataTexture retained only as fallback/audit input; no overlay polygons or coplanar joint geometry",
 } as const;
 
 function hexBytes(hex: number): [number, number, number] {
@@ -58,53 +60,110 @@ function fraction(value: number): number {
   return value - Math.floor(value);
 }
 
-function patternHash(a: number, b: number): number {
-  let n = (a * 374761393 + b * 668265263) | 0;
-  n = (n ^ (n >>> 13)) * 1274126177;
-  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+function positiveModulo(value: number, divisor: number): number {
+  return ((value % divisor) + divisor) % divisor;
 }
 
-/** Rasterizes a restrained herringbone-like mortar/bond pattern in physical
- * meters. This is intentionally a bounded texture redesign rather than thousands
- * of overlaid joint ribbons: the diagonal unit scale is visible at walking
- * range while mipmapping, not stacked coplanar geometry, carries the detail.
- * The 0.225 x 0.095 m unit is an inferred standard brick-paver scale, not a
- * measurement: CF-003 proves the bond but not unit dimensions. */
-export function herringbonePaverPixel(xMeters: number, yMeters: number): [number, number, number] {
+/** Small exact-integer lattice hash shared by the TypeScript scanner and the
+ * injected paver branch. Multiplicative bitwise noise is deliberately avoided
+ * so the WebGL arithmetic remains deterministic without sin/cos or a texture
+ * noise sheet. */
+export function paverLatticeHash(a: number, b: number): number {
+  const ai = positiveModulo(Math.floor(a), 1024);
+  const bi = positiveModulo(Math.floor(b), 1024);
+  return positiveModulo(ai * 37 + bi * 91 + positiveModulo(ai + bi, 17) * 13, 101) / 100;
+}
+
+function mixHexChannel(darkHex: number, lightHex: number, tone: number, shift: number): [number, number, number] {
+  const dark = hexBytes(darkHex);
+  const light = hexBytes(lightHex);
+  return [
+    (dark[0] + (light[0] - dark[0]) * tone) * shift,
+    (dark[1] + (light[1] - dark[1]) * tone) * shift,
+    (dark[2] + (light[2] - dark[2]) * tone) * shift,
+  ];
+}
+
+export interface HerringbonePaverSample {
+  zone: "border" | "interior";
+  material: "brick" | "mortar";
+  orientation: "border" | "rising" | "falling" | "mortar";
+  brickU: number;
+  brickV: number;
+  color: [number, number, number];
+}
+
+/** Procedural herringbone twin in physical meters. `xMeters` is lateral
+ * distance from the measured front edge, `yMeters` is longitudinal Lawn
+ * chainage, and `stripWidthMeters` is the local measured strip width. The
+ * 0.225 x 0.095 m unit remains an inferred standard brick-paver scale: CF-003
+ * proves the bond and narrow dark joints but not exact unit dimensions. */
+export function herringbonePaverSample(xMeters: number, yMeters: number, stripWidthMeters: number = LAWN_COLONNADE_HERRINGBONE_MODEL.floorWidthMeters): HerringbonePaverSample {
   const model = LAWN_COLONNADE_HERRINGBONE_MODEL;
-  const width = model.floorWidthMeters;
-  const border = model.borderWidthMeters;
+  const width = Math.max(0.01, stripWidthMeters);
+  const border = Math.min(model.borderWidthMeters, width * 0.5);
   const mortar = model.mortarWidthMeters;
-  const brick = hexBytes(BRICK_PAVER);
-  const borderBrick = hexBytes(HERRINGBONE_BORDER);
   const joint = hexBytes(HERRINGBONE_MORTAR);
 
   if (xMeters < border || xMeters > width - border) {
     const jointAcross = fraction(yMeters / model.brickLengthMeters) * model.brickLengthMeters < mortar;
     const jointEdge = Math.min(xMeters, width - xMeters) < mortar * 0.7;
-    if (jointAcross || jointEdge) return joint;
-    const shade = 0.94 + patternHash(Math.floor(yMeters / model.brickLengthMeters), xMeters < border ? 0 : 1) * 0.1;
-    return [borderBrick[0] * shade, borderBrick[1] * shade, borderBrick[2] * shade];
+    if (jointAcross || jointEdge) {
+      return { zone: "border", material: "mortar", orientation: "mortar", brickU: 0, brickV: Math.floor(yMeters / model.brickLengthMeters), color: joint };
+    }
+    const brickV = Math.floor(yMeters / model.brickLengthMeters);
+    const side = xMeters < border ? 0 : 1;
+    const tone = 0.22 + paverLatticeHash(brickV, side + 19) * 0.56;
+    return {
+      zone: "border",
+      material: "brick",
+      orientation: "border",
+      brickU: side,
+      brickV,
+      color: mixHexChannel(HERRINGBONE_BORDER_DARK, HERRINGBONE_BORDER_LIGHT, tone, 0.985),
+    };
   }
 
-  // Alternating diagonal rectangular bonds. The coordinate swap makes the
-  // brick courses oppose one another in herringbone fashion while remaining
-  // periodic over the short texture tile.
+  // Alternating diagonal rectangular bonds. Starting the field at the inner
+  // border arris keeps the physical phase stable as measured strip width varies;
+  // the far edge is a naturally cut partial unit rather than a mirrored seam.
+  const interiorX = xMeters - border;
   const diagonalScale = Math.SQRT1_2;
-  const a = (xMeters + yMeters) * diagonalScale;
-  const b = (xMeters - yMeters) * diagonalScale;
+  const a = (interiorX + yMeters) * diagonalScale;
+  const b = (interiorX - yMeters) * diagonalScale;
   const blockA = Math.floor(a / model.brickLengthMeters);
   const blockB = Math.floor(b / model.brickLengthMeters);
-  const swap = ((blockA + blockB) % 2 + 2) % 2 === 1;
+  const swap = positiveModulo(blockA + blockB, 2) === 1;
   const u = swap ? b : a;
   const v = swap ? a : b;
   const fu = fraction(u / model.brickWidthMeters) * model.brickWidthMeters;
   const fv = fraction(v / model.brickLengthMeters) * model.brickLengthMeters;
-  if (fu < mortar || fv < mortar) return joint;
   const brickU = Math.floor(u / model.brickWidthMeters);
   const brickV = Math.floor(v / model.brickLengthMeters);
-  const shade = 0.93 + patternHash(brickU, brickV) * 0.12;
-  return [brick[0] * shade, brick[1] * shade, brick[2] * shade];
+  if (fu < mortar || fv < mortar) {
+    return { zone: "interior", material: "mortar", orientation: "mortar", brickU, brickV, color: joint };
+  }
+
+  // Restrained unit-to-unit mineral variation plus a few percent of broad
+  // center/edge tonal unevenness. This is deliberately not high-frequency
+  // speckle, grunge, stains, or bitmap noise.
+  const tone = 0.18 + paverLatticeHash(brickU, brickV) * 0.64;
+  const across = Math.max(0, Math.min(1, (fu - mortar) / Math.max(1e-6, model.brickWidthMeters - mortar)));
+  const along = Math.max(0, Math.min(1, (fv - mortar) / Math.max(1e-6, model.brickLengthMeters - mortar)));
+  const center = (1 - Math.abs(across * 2 - 1)) * (1 - Math.abs(along * 2 - 1));
+  const shade = 0.965 + center * 0.035;
+  return {
+    zone: "interior",
+    material: "brick",
+    orientation: swap ? "falling" : "rising",
+    brickU,
+    brickV,
+    color: mixHexChannel(BRICK_PAVER_DARK, BRICK_PAVER_LIGHT, tone, shade),
+  };
+}
+
+export function herringbonePaverPixel(xMeters: number, yMeters: number, stripWidthMeters: number = LAWN_COLONNADE_HERRINGBONE_MODEL.floorWidthMeters): [number, number, number] {
+  return herringbonePaverSample(xMeters, yMeters, stripWidthMeters).color;
 }
 
 let sharedHerringboneTexture: THREE.DataTexture | null = null;
@@ -386,15 +445,24 @@ function buildColonnadePavingGeometry(
   const normals: number[] = [];
   const colors: number[] = [];
   const uvs: number[] = [];
+  const paverData: number[] = [];
   const indices: number[] = [];
   const appendVertex = (point: AxisPlanPoint): number => {
     const [x, z] = axisPoint(section.axis, point.t, point.l);
     const edges = colonnadeStripEdgesAt(model, point.t);
-    const fraction = edges ? Math.max(0, Math.min(1, (point.l - edges.frontL) / Math.max(1e-6, edges.rearL - edges.frontL))) : 0.5;
+    const signedWidth = edges ? edges.rearL - edges.frontL : 0;
+    const fraction = edges && Math.abs(signedWidth) > 1e-6 ? (point.l - edges.frontL) / signedWidth : 0.5;
+    const stripWidth = edges ? Math.abs(signedWidth) : LAWN_COLONNADE_HERRINGBONE_MODEL.floorWidthMeters;
+    // Physical-unit paver data. `uv` remains a bounded repeating texture
+    // coordinate in meter-scaled tile units for the legacy DataTexture/bump
+    // path, while the shader reads exact lateral meters, Lawn chainage, and
+    // local measured width from this one small custom attribute.
+    const lateralMeters = fraction * stripWidth;
     positions.push(x, 0.105 + (terrain?.sampleHeight(x, z) ?? 0), z);
     normals.push(0, 1, 0);
     colors.push(1, 1, 1);
-    uvs.push(fraction, point.t / LAWN_COLONNADE_HERRINGBONE_MODEL.tileLengthMeters);
+    uvs.push(lateralMeters / LAWN_COLONNADE_HERRINGBONE_MODEL.floorWidthMeters, point.t / LAWN_COLONNADE_HERRINGBONE_MODEL.tileLengthMeters);
+    paverData.push(lateralMeters, point.t, stripWidth);
     return positions.length / 3 - 1;
   };
   const stairObstacles = stairPlanObstacles(world, section, model, terrain);
@@ -509,9 +577,138 @@ function buildColonnadePavingGeometry(
   geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
   geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setAttribute("paverData", new THREE.Float32BufferAttribute(paverData, 3));
   geometry.setIndex(indices);
   geometry.computeBoundingSphere();
   return geometry;
+}
+
+const PAVER_SHADER_CONSTANTS = {
+  brickLength: LAWN_COLONNADE_HERRINGBONE_MODEL.brickLengthMeters.toFixed(6),
+  brickWidth: LAWN_COLONNADE_HERRINGBONE_MODEL.brickWidthMeters.toFixed(6),
+  borderWidth: LAWN_COLONNADE_HERRINGBONE_MODEL.borderWidthMeters.toFixed(6),
+  mortarWidth: LAWN_COLONNADE_HERRINGBONE_MODEL.mortarWidthMeters.toFixed(6),
+  diagonalScale: Math.SQRT1_2.toFixed(8),
+} as const;
+
+const COLONNADE_PAVER_FRAGMENT_FUNCTIONS = /* glsl */ `
+varying vec3 vUvaPaverData;
+
+float uvaPaverPositiveModulo(float value, float divisor) {
+  return mod(mod(value, divisor) + divisor, divisor);
+}
+
+float uvaPaverLatticeHash(float a, float b) {
+  float ai = uvaPaverPositiveModulo(floor(a), 1024.0);
+  float bi = uvaPaverPositiveModulo(floor(b), 1024.0);
+  return uvaPaverPositiveModulo(ai * 37.0 + bi * 91.0 + uvaPaverPositiveModulo(ai + bi, 17.0) * 13.0, 101.0) / 100.0;
+}
+
+float uvaPaverJointCoverage(float position, float width, float period, float pitch) {
+  float footprint = max(pitch, 0.0001);
+  float halfPixel = footprint * 0.5;
+  float intervalStart = position - halfPixel;
+  float intervalEnd = position + halfPixel;
+  float covered = max(0.0, min(intervalEnd, width) - max(intervalStart, 0.0));
+  covered += max(0.0, min(intervalEnd, period + width) - max(intervalStart, period));
+  return clamp(covered / footprint, 0.0, 1.0);
+}
+
+vec3 uvaPaverProceduralColor(vec3 data) {
+  float xMeters = data.x;
+  float yMeters = data.y;
+  float width = max(data.z, 0.01);
+  float border = min(${PAVER_SHADER_CONSTANTS.borderWidth}, width * 0.5);
+  float mortar = ${PAVER_SHADER_CONSTANTS.mortarWidth};
+  vec3 mortarColor = vec3(0.141263, 0.088656, 0.057805);
+  if (xMeters < border || xMeters > width - border) {
+    float acrossPosition = fract(yMeters / ${PAVER_SHADER_CONSTANTS.brickLength}) * ${PAVER_SHADER_CONSTANTS.brickLength};
+    float edgePosition = min(xMeters, width - xMeters);
+    float jointCoverage = max(
+      uvaPaverJointCoverage(acrossPosition, mortar, ${PAVER_SHADER_CONSTANTS.brickLength}, fwidth(yMeters)),
+      uvaPaverJointCoverage(edgePosition, mortar * 0.7, 1000.0, fwidth(xMeters))
+    );
+    float brickV = floor(yMeters / ${PAVER_SHADER_CONSTANTS.brickLength});
+    float side = xMeters < border ? 0.0 : 1.0;
+    float tone = 0.22 + uvaPaverLatticeHash(brickV, side + 19.0) * 0.56;
+    vec3 borderBrick = mix(vec3(0.304987, 0.171441, 0.080220), vec3(0.514918, 0.283149, 0.141263), tone) * 0.985;
+    return mix(borderBrick, mortarColor, jointCoverage);
+  }
+
+  float interiorX = xMeters - border;
+  float a = (interiorX + yMeters) * ${PAVER_SHADER_CONSTANTS.diagonalScale};
+  float b = (interiorX - yMeters) * ${PAVER_SHADER_CONSTANTS.diagonalScale};
+  float blockA = floor(a / ${PAVER_SHADER_CONSTANTS.brickLength});
+  float blockB = floor(b / ${PAVER_SHADER_CONSTANTS.brickLength});
+  float swap = uvaPaverPositiveModulo(blockA + blockB, 2.0);
+  float u = swap > 0.5 ? b : a;
+  float v = swap > 0.5 ? a : b;
+  float fu = fract(u / ${PAVER_SHADER_CONSTANTS.brickWidth}) * ${PAVER_SHADER_CONSTANTS.brickWidth};
+  float fv = fract(v / ${PAVER_SHADER_CONSTANTS.brickLength}) * ${PAVER_SHADER_CONSTANTS.brickLength};
+  float brickU = floor(u / ${PAVER_SHADER_CONSTANTS.brickWidth});
+  float brickV = floor(v / ${PAVER_SHADER_CONSTANTS.brickLength});
+  // Filter each joint family against its own screen-space footprint. A single
+  // max() footprint over-fades both diagonal families in the compressed walking
+  // view even when the opposing family remains resolvable.
+  float jointCoverage = max(
+    uvaPaverJointCoverage(fu, mortar, ${PAVER_SHADER_CONSTANTS.brickWidth}, fwidth(u)),
+    uvaPaverJointCoverage(fv, mortar, ${PAVER_SHADER_CONSTANTS.brickLength}, fwidth(v))
+  );
+  float tone = 0.18 + uvaPaverLatticeHash(brickU, brickV) * 0.64;
+  float across = clamp((fu - mortar) / max(0.000001, ${PAVER_SHADER_CONSTANTS.brickWidth} - mortar), 0.0, 1.0);
+  float along = clamp((fv - mortar) / max(0.000001, ${PAVER_SHADER_CONSTANTS.brickLength} - mortar), 0.0, 1.0);
+  float center = (1.0 - abs(across * 2.0 - 1.0)) * (1.0 - abs(along * 2.0 - 1.0));
+  vec3 brick = mix(vec3(0.304987, 0.171441, 0.090842), vec3(0.577580, 0.327778, 0.162029), tone) * (0.965 + center * 0.035);
+  return mix(brick, mortarColor, jointCoverage);
+}
+`;
+
+/** Compose the local paver branch after the shared local lighting hook. The
+ * hook order matters: CENTLIGHT1 atmosphere/shade response is captured first,
+ * then only this material's albedo calculation is replaced with physical-unit
+ * herringbone arithmetic. No global material file or extra draw is involved. */
+function applyColonnadePaverLighting(material: THREE.MeshLambertMaterial): void {
+  applyStylizedLighting(material, "none");
+  // Texture bump amplified the former mortar into contour lines at glancing
+  // angles. The procedural branch now carries joint contrast with pixel-pitch
+  // fading, while the bounded DataTexture remains a deterministic fallback/
+  // audit artifact on the same single material.
+  material.bumpMap = null;
+  const stylizedHook = material.onBeforeCompile;
+  const stylizedCacheKey = material.customProgramCacheKey;
+  material.onBeforeCompile = (shader, renderer) => {
+    stylizedHook(shader, renderer);
+    shader.vertexShader = shader.vertexShader
+      .replace("#define LAMBERT", "#define LAMBERT\nattribute vec3 paverData;\nvarying vec3 vUvaPaverData;")
+      .replace(
+        "#include <uv_vertex>",
+        `#include <uv_vertex>
+        vUvaPaverData = paverData;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#define LAMBERT", `#define LAMBERT\n${COLONNADE_PAVER_FRAGMENT_FUNCTIONS}`)
+      .replace(
+        "#include <map_fragment>",
+        `diffuseColor.rgb = uvaPaverProceduralColor(vUvaPaverData);`,
+      )
+      .replace(
+        "vec3 outgoingLight = uvaStylized + totalEmissiveRadiance;",
+        `// CENTLIGHT1's hue-preserving shade floor deliberately uses a square-root
+        // albedo lift. That is right for broad mineral surfaces, but on this
+        // fine herringbone bond it compresses the already small brick/joint
+        // contrast into a flat red wash. Locally restore only the albedo-ratio
+        // contrast of this one material while leaving the shared lighting,
+        // shade tint, occlusion, fog, ceiling, columns, and open-edge fill
+        // calculations intact. Sunlit response is unchanged by the shade gate.
+        float uvaPaverFinalAlbedoLum = max(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.001);
+        float uvaPaverAlbedoRelation = clamp((uvaPaverFinalAlbedoLum - 0.27) / 0.27, -1.0, 1.0);
+        uvaStylized *= 1.0 + uvaPaverAlbedoRelation * 0.28 * uvaFullyShaded;
+        uvaStylized *= 1.0 + 0.055 * uvaFullyShaded;
+        vec3 outgoingLight = uvaStylized + totalEmissiveRadiance;`,
+      );
+  };
+  material.customProgramCacheKey = () => `${stylizedCacheKey()}-centfloor1-physical-paver-v2`;
+  material.userData.uvaColonnadePaverScale = "physical-meters-v1";
 }
 
 function buildColonnadePavingMesh(world: WorldSnapshot, section: LawnSection, terrain: TerrainSampler | undefined): THREE.Mesh | null {
@@ -524,7 +721,7 @@ function buildColonnadePavingMesh(world: WorldSnapshot, section: LawnSection, te
   if (geometries.length > 1) for (const part of geometries) part.dispose();
   const material = new THREE.MeshLambertMaterial({ map: colonnadeHerringboneTexture() });
   material.name = "lawn-colonnade-herringbone-material";
-  applyStylizedLighting(material, "none");
+  applyColonnadePaverLighting(material);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = "lawn-colonnade-herringbone-floors";
   mesh.receiveShadow = true;

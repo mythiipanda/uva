@@ -8,6 +8,7 @@ import { createWorldMaterials } from "../src/game/render/materials.ts";
 import { ChunkBuilder } from "../src/game/world/chunks.ts";
 import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { buildLandmarks } from "../src/game/world/landmarks.ts";
+import { herringbonePaverSample, LAWN_COLONNADE_HERRINGBONE_MODEL } from "../src/game/world/landmarks/lawn.ts";
 import { axisCoords, axisPoint, lawnAxis } from "../src/game/world/lawn.ts";
 import {
   buildLawnSection,
@@ -31,7 +32,7 @@ if (!url || !outDir) {
   process.exit(2);
 }
 
-const LANE_ID = "centlight1-walk-fill";
+const LANE_ID = "centfloor1-colonnade-paver";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const MAX_SETTLE_DRIFT_METERS = 0.05;
@@ -310,9 +311,16 @@ function brickConformanceProof() {
   const materials = createWorldMaterials();
   const result = buildLandmarks(world, materials, terrain);
   const mesh = result.group.getObjectByName("lawn-colonnade-herringbone-floors");
-  const conformance = { samples: 0, maxError: 0, violations: 0, triangles: mesh?.geometry.index ? mesh.geometry.index.count / 3 : 0 };
+  const conformance = {
+    samples: 0,
+    maxError: 0,
+    violations: 0,
+    triangles: mesh?.geometry.index ? mesh.geometry.index.count / 3 : 0,
+    paverInputs: { samples: 0, maxLateralError: 0, maxChainageError: 0, maxWidthError: 0, violations: 0 },
+  };
   if (mesh?.geometry.index) {
     const position = mesh.geometry.getAttribute("position");
+    const paverData = mesh.geometry.getAttribute("paverData");
     const index = mesh.geometry.index;
     for (let triangle = 0; triangle < index.count; triangle += 3) {
       const ids = [index.getX(triangle), index.getX(triangle + 1), index.getX(triangle + 2)];
@@ -327,10 +335,135 @@ function brickConformanceProof() {
         if (error > 0.02) conformance.violations += 1;
       }
     }
+    if (paverData) {
+      for (let vertex = 0; vertex < position.count; vertex += 1) {
+        const coord = axisCoords(section.axis, position.getX(vertex), position.getZ(vertex));
+        const side = coord.l >= 0 ? 1 : -1;
+        const model = section.colonnadeStrips[side];
+        if (!model) continue;
+        const clampedT = Math.min(model.maxT, Math.max(model.minT, coord.t));
+        const edges = colonnadeStripEdgesAt(model, clampedT);
+        if (!edges) continue;
+        const inward = side === 1 ? 1 : -1;
+        const expectedLateral = (coord.l - edges.frontL) * inward;
+        const expectedWidth = Math.abs(edges.rearL - edges.frontL);
+        const lateralError = Math.abs(paverData.getX(vertex) - expectedLateral);
+        const chainageError = Math.abs(paverData.getY(vertex) - coord.t);
+        const widthError = Math.abs(paverData.getZ(vertex) - expectedWidth);
+        conformance.paverInputs.samples += 1;
+        conformance.paverInputs.maxLateralError = Math.max(conformance.paverInputs.maxLateralError, lateralError);
+        conformance.paverInputs.maxChainageError = Math.max(conformance.paverInputs.maxChainageError, chainageError);
+        conformance.paverInputs.maxWidthError = Math.max(conformance.paverInputs.maxWidthError, widthError);
+        if (lateralError > 0.001 || chainageError > 0.001 || widthError > 0.001) conformance.paverInputs.violations += 1;
+      }
+    }
   }
   result.group.traverse((object) => { if (object.isMesh) object.geometry.dispose(); });
   materials.dispose();
   return conformance;
+}
+
+function paverPatternAndToneProof() {
+  const widths = [];
+  for (const side of [-1, 1]) {
+    const model = section.colonnadeStrips[side];
+    if (!model) continue;
+    for (const station of model.stations) widths.push(Math.abs(station.rearL - station.frontL));
+  }
+  widths.sort((a, b) => a - b);
+  const pick = (fraction) => widths[Math.min(widths.length - 1, Math.floor((widths.length - 1) * fraction))];
+  const widthStats = {
+    stations: widths.length,
+    min: widths[0] ?? null,
+    p10: pick(0.1),
+    median: pick(0.5),
+    p90: pick(0.9),
+    max: widths[widths.length - 1] ?? null,
+    over10PercentFromFixedWidth: widths.filter((width) => Math.abs(width / LAWN_COLONNADE_HERRINGBONE_MODEL.floorWidthMeters - 1) > 0.1).length,
+    over25PercentFromFixedWidth: widths.filter((width) => Math.abs(width / LAWN_COLONNADE_HERRINGBONE_MODEL.floorWidthMeters - 1) > 0.25).length,
+  };
+
+  const auditedWidths = [widths[0] ?? 1.800204, pick(0.5) ?? 3.063639, widths[widths.length - 1] ?? 4.477133];
+  const scale = { comparisons: 0, mismatches: 0, widths: auditedWidths };
+  for (const y of [31.11, 59.37, 103.19]) {
+    for (let x = LAWN_COLONNADE_HERRINGBONE_MODEL.borderWidthMeters + 0.012; x < 1.48; x += 0.037) {
+      const reference = herringbonePaverSample(x, y, auditedWidths[1]);
+      for (const width of auditedWidths) {
+        const sample = herringbonePaverSample(x, y, width);
+        scale.comparisons += 1;
+        if (sample.zone !== reference.zone || sample.material !== reference.material || sample.orientation !== reference.orientation || sample.brickU !== reference.brickU || sample.brickV !== reference.brickV) scale.mismatches += 1;
+      }
+    }
+  }
+
+  const counts = { samples: 0, finite: 0, border: 0, interior: 0, mortar: 0, brick: 0, rising: 0, falling: 0 };
+  const brickLuminances = [];
+  const mortarLuminances = [];
+  const brickColors = new Set();
+  const luminance = (color) => color[0] * 0.2126 + color[1] * 0.7152 + color[2] * 0.0722;
+  for (const width of auditedWidths) {
+    for (let x = 0.004; x < width - 0.002; x += 0.031) {
+      for (let y = 59.02; y < 62.8; y += 0.043) {
+        const sample = herringbonePaverSample(x, y, width);
+        counts.samples += 1;
+        if (sample.color.every((channel) => Number.isFinite(channel) && channel >= 0 && channel <= 255)) counts.finite += 1;
+        counts[sample.zone] += 1;
+        counts[sample.material] += 1;
+        if (sample.orientation === "rising") counts.rising += 1;
+        if (sample.orientation === "falling") counts.falling += 1;
+        if (sample.material === "brick") {
+          brickLuminances.push(luminance(sample.color));
+          brickColors.add(sample.color.map((channel) => channel.toFixed(1)).join(","));
+        } else {
+          mortarLuminances.push(luminance(sample.color));
+        }
+      }
+    }
+  }
+  const mean = (values) => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+  const tone = {
+    brickMeanLuminanceSrgb: mean(brickLuminances),
+    mortarMeanLuminanceSrgb: mean(mortarLuminances),
+    brickMinLuminanceSrgb: Math.min(...brickLuminances),
+    brickMaxLuminanceSrgb: Math.max(...brickLuminances),
+    distinctBrickColors: brickColors.size,
+    mortarBelowBrick: mean(mortarLuminances) < mean(brickLuminances),
+    mortarAbovePriorNearBlackRange: mean(mortarLuminances) > 78,
+    brickVariationRestrained: Math.max(...brickLuminances) - Math.min(...brickLuminances) < 70,
+  };
+  const orientationTotal = counts.rising + counts.falling;
+  const patternValid = counts.finite === counts.samples && counts.interior > counts.border && counts.mortar > 0 && counts.mortar < counts.brick * 0.45
+    && orientationTotal > 0 && counts.rising / orientationTotal > 0.3 && counts.rising / orientationTotal < 0.7;
+  return { widthStats, scale, counts, orientationBalance: orientationTotal ? counts.rising / orientationTotal : null, tone, patternValid };
+}
+
+function colonnadeEdgeRelationshipProof() {
+  const result = { stations: 0, columnInsetMin: Infinity, columnInsetMax: -Infinity, frontEdgeSamples: 0, projectedColumnCentersOutsideStrip: 0 };
+  for (const side of [-1, 1]) {
+    const model = section.colonnadeStrips[side];
+    if (!model) continue;
+    const inward = side === 1 ? 1 : -1;
+    for (const station of model.stations) {
+      const inset = (station.columnCenterL - station.frontL) * inward;
+      result.stations += 1;
+      result.columnInsetMin = Math.min(result.columnInsetMin, inset);
+      result.columnInsetMax = Math.max(result.columnInsetMax, inset);
+      if (inset < -0.001) result.projectedColumnCentersOutsideStrip += 1;
+    }
+    for (let t = Math.max(59, model.minT + 0.2); t < Math.min(176, model.maxT - 0.2); t += 0.75) {
+      const edges = colonnadeStripEdgesAt(model, t);
+      if (!edges) continue;
+      result.frontEdgeSamples += 1;
+      // Samples lawnward of this measured front edge are outside owned covered
+      // walking-floor construction. The existing zero-green scan above remains
+      // the intrusion gate inside ownership; this relationship scan only checks
+      // that the measured column line remains inside the brick datum.
+      if ((edges.columnCenterL - edges.frontL) * inward < -0.001) result.projectedColumnCentersOutsideStrip += 1;
+    }
+  }
+  if (!Number.isFinite(result.columnInsetMin)) result.columnInsetMin = null;
+  if (!Number.isFinite(result.columnInsetMax)) result.columnInsetMax = null;
+  return result;
 }
 
 // Canonical fixed Academical proof positions. The east interior pair uses the
@@ -377,7 +510,10 @@ const baseline = loadBaseline();
 const costs = lawnCosts();
 const machine = colonnadeMachineProof();
 const brickConformance = brickConformanceProof();
-const costViolation = costs.combinedTriangles > MAX_COMBINED_LAWN_TRIANGLES || costs.combinedMeshes !== 2 || costs.herringbone?.meshes !== 1;
+const paverProof = paverPatternAndToneProof();
+const edgeRelationship = colonnadeEdgeRelationshipProof();
+const costViolation = costs.combinedTriangles !== 24_327 || costs.lawn?.triangles !== 22_952 || costs.herringbone?.triangles !== 1_375
+  || costs.combinedTriangles > MAX_COMBINED_LAWN_TRIANGLES || costs.combinedMeshes !== 2 || costs.herringbone?.meshes !== 1 || costs.lawn?.meshes !== 1;
 
 await acquireBrowserProofLock();
 const consoleErrors = [];
@@ -483,7 +619,7 @@ await browser.close();
 releaseBrowserProofLock();
 
 const summary = {
-  schemaVersion: "centlight1-walk-fill-proof-v1",
+  schemaVersion: "centfloor1-colonnade-paver-proof-v1",
   lane: LANE_ID,
   label,
   generatedAt: new Date().toISOString(),
@@ -493,16 +629,20 @@ const summary = {
   ok: consoleErrors.length === 0 && pageErrors.length === 0 && !costViolation
     && machine.support.violations === 0 && machine.support.missing === 0
     && machine.green.green === 0 && machine.green.mixed === 0
-    && brickConformance.violations === 0
+    && brickConformance.violations === 0 && brickConformance.paverInputs.violations === 0
+    && paverProof.scale.mismatches === 0 && paverProof.patternValid
+    && paverProof.tone.mortarBelowBrick && paverProof.tone.mortarAbovePriorNearBlackRange && paverProof.tone.brickVariationRestrained
     && results.every((result) => !result.collisionViolation && !result.settlePositionViolation && !result.rendererCostViolation && !result.frameCostViolation),
   progressionNote: "The proof pre-seeds the legitimate v5 save only to suppress first-discovery celebration particles; production gameplay is unchanged.",
   browserProofLock: { path: LOCK_DIR, owner: LANE_ID, acquisition: "atomic directory creation", preview: "external strictPort production preview", vulkanArgs: VULKAN_ARGS },
   baselinePath: baselinePath || null,
   costs,
-  costBudget: { maxCombinedLawnTriangles: MAX_COMBINED_LAWN_TRIANGLES, expectedCombinedMeshes: 2, rendererDeltaBounds: RENDERER_DELTA_BOUNDS, frameTimeBounds: FRAME_TIME_BOUNDS },
+  costBudget: { maxCombinedLawnTriangles: MAX_COMBINED_LAWN_TRIANGLES, exactLawnTriangles: 22_952, exactHerringboneTriangles: 1_375, exactCombinedTriangles: 24_327, expectedCombinedMeshes: 2, rendererDeltaBounds: RENDERER_DELTA_BOUNDS, frameTimeBounds: FRAME_TIME_BOUNDS },
   costViolation,
   machine,
   brickConformance,
+  paverProof,
+  edgeRelationship,
   measuredEdges: Object.fromEntries([-1, 1].map((side) => [side, {
     stationCount: section.colonnadeStrips[side]?.stations.length ?? 0,
     rangeT: [section.colonnadeStrips[side]?.minT, section.colonnadeStrips[side]?.maxT],
@@ -524,6 +664,6 @@ const summary = {
   views: results,
 };
 await writeFile(path.join(outDir, "proof.json"), JSON.stringify(summary, null, 2));
-console.log(JSON.stringify({ outDir, label, ok: summary.ok, views: results.length, costs, machine, brickConformance, consoleErrors: consoleErrors.length, pageErrors: pageErrors.length }));
+console.log(JSON.stringify({ outDir, label, ok: summary.ok, views: results.length, costs, machine, brickConformance, paverProof, edgeRelationship, consoleErrors: consoleErrors.length, pageErrors: pageErrors.length }));
 collision.dispose();
 if (!summary.ok) process.exitCode = 1;
