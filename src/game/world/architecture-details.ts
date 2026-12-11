@@ -535,6 +535,103 @@ function pushQuadFacing(
   }
 }
 
+type QuadPoint = readonly [number, number, number];
+type RgbColor = readonly [number, number, number];
+
+function pushTriVertexColors(
+  sink: GeometrySink,
+  a: QuadPoint,
+  b: QuadPoint,
+  c: QuadPoint,
+  nx: number,
+  ny: number,
+  nz: number,
+  ca: RgbColor,
+  cb: RgbColor,
+  cc: RgbColor,
+): void {
+  sink.positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+  sink.normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+  sink.colors.push(ca[0], ca[1], ca[2], cb[0], cb[1], cb[2], cc[0], cc[1], cc[2]);
+  sink.triangleCount += 1;
+}
+
+function pushQuadVertexColors(
+  sink: GeometrySink,
+  a: QuadPoint,
+  b: QuadPoint,
+  c: QuadPoint,
+  d: QuadPoint,
+  nx: number,
+  ny: number,
+  nz: number,
+  ca: RgbColor,
+  cb: RgbColor,
+  cc: RgbColor,
+  cd: RgbColor,
+): void {
+  const abx = b[0] - a[0];
+  const aby = b[1] - a[1];
+  const abz = b[2] - a[2];
+  const acx = c[0] - a[0];
+  const acy = c[1] - a[1];
+  const acz = c[2] - a[2];
+  const geometricX = aby * acz - abz * acy;
+  const geometricY = abz * acx - abx * acz;
+  const geometricZ = abx * acy - aby * acx;
+  const facesNormal = geometricX * nx + geometricY * ny + geometricZ * nz >= 0;
+  if (facesNormal) {
+    pushTriVertexColors(sink, a, b, c, nx, ny, nz, ca, cb, cc);
+    pushTriVertexColors(sink, a, c, d, nx, ny, nz, ca, cc, cd);
+  } else {
+    pushTriVertexColors(sink, a, d, c, nx, ny, nz, ca, cd, cc);
+    pushTriVertexColors(sink, a, c, b, nx, ny, nz, ca, cc, cb);
+  }
+}
+
+/**
+ * Vertex-color variant of pushQuadFacing used only where a planar reveal needs
+ * an affine inner-to-outer occlusion gradient. The winding correction exactly
+ * mirrors pushQuadFacing, while matching vertex colors across the shared
+ * diagonal makes both triangles sample the same affine depth field.
+ */
+function pushQuadFacingVertexTints(
+  sink: GeometrySink,
+  a: QuadPoint,
+  b: QuadPoint,
+  c: QuadPoint,
+  d: QuadPoint,
+  nx: number,
+  ny: number,
+  nz: number,
+  hex: number,
+  tintA: number,
+  tintB: number,
+  tintC: number,
+  tintD: number,
+): void {
+  const abx = b[0] - a[0];
+  const aby = b[1] - a[1];
+  const abz = b[2] - a[2];
+  const acx = c[0] - a[0];
+  const acy = c[1] - a[1];
+  const acz = c[2] - a[2];
+  const crossX = aby * acz - abz * acy;
+  const crossY = abz * acx - abx * acz;
+  const crossZ = abx * acy - aby * acx;
+  const flip = crossX * nx + crossY * ny + crossZ * nz < 0;
+  const [r, g, blue] = colorRGB(hex);
+  const ca: RgbColor = [r * tintA, g * tintA, blue * tintA];
+  const cb: RgbColor = [r * tintB, g * tintB, blue * tintB];
+  const cc: RgbColor = [r * tintC, g * tintC, blue * tintC];
+  const cd: RgbColor = [r * tintD, g * tintD, blue * tintD];
+  if (flip) {
+    pushQuadVertexColors(sink, a, d, c, b, nx, ny, nz, ca, cd, cc, cb);
+  } else {
+    pushQuadVertexColors(sink, a, b, c, d, nx, ny, nz, ca, cb, cc, cd);
+  }
+}
+
 function pushTriFacing(
   sink: GeometrySink,
   ax: number, ay: number, az: number,
@@ -1671,65 +1768,100 @@ export function pushSelectiveDepthOpening(
   const inner = opening.glassPlaneMeters;
   const depthTint = opening.kind === "punched" ? 0.78 : opening.kind === "entrance" ? 0.68 : 0.72;
   const returnHex = opening.kind === "punched" ? WINDOW_REVEAL : 0x252d31;
+  // Continuous contact/occlusion cueing inside the true reveal depth.
+  // Heads/jambs receive a deeper inner-to-outer gradient than sky-facing
+  // sills. Because inner/outer values are constant along each planar quad,
+  // the interpolation is affine and the shared triangle diagonal is seamless.
+  const gradient = opening.kind === "punched"
+    ? { jamb: 0.18, head: 0.19, sill: 0.1 }
+    : opening.kind === "entrance"
+      ? { jamb: 0.2, head: 0.22, sill: 0.11 }
+      : { jamb: 0.17, head: 0.18, sill: 0.09 };
+  // The former flat reveal tint is so dark that a restrained inner/outer
+  // ratio quantizes away entirely on shaded masonry. Lift the whole reveal
+  // response while preserving that modest ratio: the recess remains dark
+  // masonry shadow, but its exterior arris is legible instead of merging
+  // with the pane as one flat black rectangle.
+  const revealLift = 2;
+  const edgeTints = (base: number, strength: number): readonly [number, number] => [
+    base * revealLift * (1 - strength / 2),
+    base * revealLift * (1 + strength / 2),
+  ];
+  const leftTints = edgeTints(depthTint, gradient.jamb);
+  const rightTints = edgeTints(depthTint * 0.94, gradient.jamb);
+  const headTints = edgeTints(depthTint * 0.82, gradient.head);
+  const sillTints = edgeTints(depthTint * 0.9, gradient.sill);
 
   const li0 = facadePoint3(edge, left, inner, y0);
   const lo0 = facadePoint3(edge, left, outer, y0);
   const lo1 = facadePoint3(edge, left, outer, y1);
   const li1 = facadePoint3(edge, left, inner, y1);
-  pushQuadFacing(
+  pushQuadFacingVertexTints(
     solid,
-    li0[0], li0[1], li0[2],
-    lo0[0], lo0[1], lo0[2],
-    lo1[0], lo1[1], lo1[2],
-    li1[0], li1[1], li1[2],
+    li0,
+    lo0,
+    lo1,
+    li1,
     edge.ux, 0, edge.uz,
     returnHex,
-    depthTint,
+    leftTints[0],
+    leftTints[1],
+    leftTints[1],
+    leftTints[0],
   );
 
   const ri0 = facadePoint3(edge, right, inner, y0);
   const ro0 = facadePoint3(edge, right, outer, y0);
   const ro1 = facadePoint3(edge, right, outer, y1);
   const ri1 = facadePoint3(edge, right, inner, y1);
-  pushQuadFacing(
+  pushQuadFacingVertexTints(
     solid,
-    ri0[0], ri0[1], ri0[2],
-    ri1[0], ri1[1], ri1[2],
-    ro1[0], ro1[1], ro1[2],
-    ro0[0], ro0[1], ro0[2],
+    ri0,
+    ri1,
+    ro1,
+    ro0,
     -edge.ux, 0, -edge.uz,
     returnHex,
-    depthTint * 0.94,
+    rightTints[0],
+    rightTints[0],
+    rightTints[1],
+    rightTints[1],
   );
 
   const hli = facadePoint3(edge, left, inner, y1);
   const hri = facadePoint3(edge, right, inner, y1);
   const hro = facadePoint3(edge, right, outer, y1);
   const hlo = facadePoint3(edge, left, outer, y1);
-  pushQuadFacing(
+  pushQuadFacingVertexTints(
     solid,
-    hli[0], hli[1], hli[2],
-    hri[0], hri[1], hri[2],
-    hro[0], hro[1], hro[2],
-    hlo[0], hlo[1], hlo[2],
+    hli,
+    hri,
+    hro,
+    hlo,
     0, -1, 0,
     returnHex,
-    depthTint * 0.82,
+    headTints[0],
+    headTints[0],
+    headTints[1],
+    headTints[1],
   );
 
   const sli = facadePoint3(edge, left, inner, y0);
   const slo = facadePoint3(edge, left, outer, y0);
   const sro = facadePoint3(edge, right, outer, y0);
   const sri = facadePoint3(edge, right, inner, y0);
-  pushQuadFacing(
+  pushQuadFacingVertexTints(
     solid,
-    sli[0], sli[1], sli[2],
-    slo[0], slo[1], slo[2],
-    sro[0], sro[1], sro[2],
-    sri[0], sri[1], sri[2],
+    sli,
+    slo,
+    sro,
+    sri,
     0, 1, 0,
     returnHex,
-    depthTint * 0.9,
+    sillTints[0],
+    sillTints[1],
+    sillTints[1],
+    sillTints[0],
   );
 
   if (opening.frameTriangles > 0) {

@@ -9,6 +9,7 @@ import { createFrontageIndex } from "../src/game/world/frontage.ts";
 import { ensureCCW, simplifyRing } from "../src/game/world/geo.ts";
 import { resolveBuildingHeight } from "../src/game/world/massing.ts";
 import * as ordinaryFabricDetails from "../src/game/world/architecture-details.ts";
+import { UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM, UVA_PROOF_HIDE_NPCS_QUERY_PARAM } from "../src/lib/interface.ts";
 
 const LANE_ID = "ordinary-fabric-corrective-v3";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
@@ -75,6 +76,8 @@ for (const building of world.buildings) {
 }
 
 const views = [
+  { id: "w44528648-close-selective-reveal", purpose: "close oblique manual terrace-range selective-depth exemplar: the deep entrance reveal should read as continuous recessed masonry construction rather than a flat dark hole", x: 23, z: 222, targetX: 25.84, targetZ: 229.43 },
+  { id: "w377820721-close-punched-reveal", purpose: "close oblique exact-owner small-house ground-floor punched window: the shallow masonry reveal should read as a continuous recessed surface at walking scale without a painted outline", x: -572.5, z: 1057.5, targetX: -571.7, targetZ: 1064.63 },
   { id: "central-academic-backdrop", purpose: "central academic backdrop: ordinary classical masonry should retain the punched-window rhythm while gaining recessed sash depth, headers/sills, floor courses, and roofline construction", x: 49.4, z: 118, targetX: 66.6, targetZ: 133.7 },
   { id: "madison-perimeter-residential", purpose: "Madison Bowl/perimeter residential context: background brick fabric should retain measured massing and opening rhythm while reading as constructed masonry at walking scale", x: 42, z: -121.4, targetX: 57.7, targetZ: -138.6 },
   { id: "corner-wertland-fabric", purpose: "Corner/Wertland fabric: domestic punched openings, entry thresholds/steps, narrow-lot rhythm, and masonry reveals rather than flat wall decals", x: 331.6, z: 92.9, targetX: 345.7, targetZ: 74.1 },
@@ -121,24 +124,34 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on("console", (message) => { if (message.type() === "error") consoleErrors.push(message.text()); });
   page.on("pageerror", (error) => pageErrors.push(error.message));
-  await page.addInitScript(() => {
+  const discoveredLandmarks = world.landmarks.map((landmark) => landmark.id);
+  await page.addInitScript((landmarkIds) => {
     globalThis.localStorage.setItem("uva-simulator:interface", JSON.stringify({
       version: 2,
       state: {
         settings: { qualityPreference: "high", season: "autumn", timeOfDay: "day", sound: false, reducedMotion: true, firstPerson: true },
         customization: { displayName: "Proof", skinTone: "#C68642", shirtColor: "#E57200", pantsColor: "#232D4B", hat: "cap" },
-        discoveredLandmarks: [],
+        discoveredLandmarks: landmarkIds,
         foundMarks: [],
       },
     }));
-  });
-  await page.goto(url, { waitUntil: "domcontentloaded" });
+  }, discoveredLandmarks);
+  const captureUrl = new URL(url);
+  captureUrl.searchParams.set(UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM, "1");
+  captureUrl.searchParams.set(UVA_PROOF_HIDE_NPCS_QUERY_PARAM, "1");
+  await page.goto(captureUrl.toString(), { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: /enter the grounds/i }).first().click({ timeout: 60000 });
   await page.waitForFunction(() => typeof globalThis.__UVA_PERF__?.teleport === "function", undefined, { timeout: 90000 });
   await page.getByRole("button", { name: /^pause$/i }).first().click({ timeout: 60000 });
   await page.evaluate(() => {
-    const main = document.querySelector("main");
-    if (main) [...main.children].forEach((child, index) => { if (index > 0 && child instanceof HTMLElement) child.style.display = "none"; });
+    const gameCanvas = document.querySelector("main canvas");
+    if (gameCanvas instanceof HTMLCanvasElement) gameCanvas.dataset.proofGameCanvas = "true";
+    const style = document.createElement("style");
+    style.id = "proof-clean-canvas";
+    style.textContent = "body *{visibility:hidden!important} [data-proof-game-canvas='true']{visibility:visible!important}";
+    document.head.appendChild(style);
+    globalThis.__UVA_PERF__?.setPerfAttributionEnabled?.(true);
+    globalThis.__UVA_PERF__?.resetPerfAttribution?.();
   });
   await page.waitForTimeout(2200);
 
@@ -155,14 +168,36 @@ try {
     const collisionViolation = raycastGroundY === null || Math.abs(roofDelta) > 0.03 || circleHits > 0 || capsuleHits > 0;
     await page.evaluate(({ x, z, yaw: nextYaw, groundY: nextGroundY }) => {
       globalThis.__UVA_PERF__?.teleport(x, z, nextYaw, nextGroundY);
+      globalThis.__UVA_PERF__?.resetPerfAttribution?.();
     }, { x: view.x, z: view.z, yaw, groundY });
     await page.waitForTimeout(1450);
     const screenshotName = `${String(index + 1).padStart(2, "0")}-${view.id}.png`;
     await page.screenshot({ path: path.join(outDir, screenshotName), timeout: 60000 });
-    const state = await page.evaluate(() => ({
-      player: globalThis.__UVA_PERF__?.getPlayer() ?? null,
-      renderer: globalThis.__UVA_PERF__?.getRendererInfo() ?? null,
-    }));
+    const state = await page.evaluate(() => {
+      const samples = globalThis.__UVA_PERF__?.drainPerfAttributionSamples?.() ?? [];
+      const stats = (values) => values.length ? {
+        count: values.length,
+        mean: Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(4)),
+        p50: Number(values[Math.min(values.length - 1, Math.floor(values.length * 0.5))].toFixed(4)),
+        p95: Number(values[Math.min(values.length - 1, Math.floor(values.length * 0.95))].toFixed(4)),
+      } : { count: 0, mean: null, p50: null, p95: null };
+      const frames = samples.map((sample) => sample.durationMs).sort((a, b) => a - b);
+      const webgl = samples.map((sample) => sample.phases?.["webgl-render"] ?? 0).filter((value) => value > 0).sort((a, b) => a - b);
+      let gpu = null;
+      try {
+        const canvas = document.createElement("canvas");
+        const gl = canvas.getContext("webgl2") || canvas.getContext("webgl");
+        const debug = gl?.getExtension("WEBGL_debug_renderer_info");
+        gpu = debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl?.getParameter(gl.RENDERER) ?? null;
+      } catch { gpu = null; }
+      return {
+        player: globalThis.__UVA_PERF__?.getPlayer() ?? null,
+        renderer: globalThis.__UVA_PERF__?.getRendererInfo() ?? null,
+        frame: stats(frames),
+        webglRender: stats(webgl),
+        gpu,
+      };
+    });
     const viewConsoleErrors = consoleErrors.slice(consoleStart);
     const viewPageErrors = pageErrors.slice(pageStart);
     results.push({
@@ -174,6 +209,9 @@ try {
       collision: { violation: collisionViolation, roofDelta: roofDelta === null ? null : round(roofDelta), circleHits, capsuleHits },
       player: state.player,
       renderer: state.renderer,
+      frame: state.frame,
+      webglRender: state.webglRender,
+      gpu: state.gpu,
       errors: { console: viewConsoleErrors, page: viewPageErrors },
     });
   }
@@ -195,6 +233,13 @@ const report = {
     inference: "mullion pattern, shallow applied-reveal depth on secondary facades, and restrained masonry tonal response are authored visual inference, not new measured evidence",
   },
   fabricStats,
+  frameEvidence: {
+    gpuRenderers: [...new Set(results.map((view) => view.gpu).filter(Boolean))],
+    meanFrameP50Ms: results.length ? Number((results.reduce((sum, view) => sum + (view.frame?.p50 ?? 0), 0) / results.length).toFixed(4)) : null,
+    meanFrameP95Ms: results.length ? Number((results.reduce((sum, view) => sum + (view.frame?.p95 ?? 0), 0) / results.length).toFixed(4)) : null,
+    meanWebglP50Ms: results.length ? Number((results.reduce((sum, view) => sum + (view.webglRender?.p50 ?? 0), 0) / results.length).toFixed(4)) : null,
+    meanWebglP95Ms: results.length ? Number((results.reduce((sum, view) => sum + (view.webglRender?.p95 ?? 0), 0) / results.length).toFixed(4)) : null,
+  },
   zeroConsoleErrors: consoleErrors.length === 0,
   zeroPageErrors: pageErrors.length === 0,
   zeroCollisionViolations: results.every((view) => !view.collision.violation),
@@ -218,6 +263,7 @@ console.log(JSON.stringify({
   zeroPageErrors: report.zeroPageErrors,
   zeroCollisionViolations: report.zeroCollisionViolations,
   totals: report.totals,
+  frameEvidence: report.frameEvidence,
   fabricStats,
   views: results.map((view) => ({ id: view.id, screenshot: view.screenshot, calls: view.renderer?.calls, triangles: view.renderer?.triangles, collisionViolation: view.collision.violation })),
 }, null, 2));
