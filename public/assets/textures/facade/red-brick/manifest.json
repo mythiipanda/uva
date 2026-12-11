@@ -1,0 +1,167 @@
+{
+  "id": "polyhaven-red_brick-facade-interior-v1",
+  "sourcePage": "https://polyhaven.com/a/red_brick",
+  "license": "CC0/public domain (Poly Haven); provenance retained voluntarily",
+  "licenseUrl": "https://polyhaven.com/license",
+  "sourcePhysicalSizeMeters": [
+    1.4,
+    1.4
+  ],
+  "sourceUse": "vertical outdoor weathered wall brick photogrammetry; only clean brick interiors are extracted",
+  "sources": {
+    "diffuse": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick/red_brick_diff_1k.jpg",
+      "sha256": "6dea3a2b5a3185ff48d299d182c405a9f787129d79677792db6de4afd81c47f6",
+      "bytes": 766044,
+      "md5": "269e69449755abd1ede473e634b670e7"
+    },
+    "normal_gl": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick/red_brick_nor_gl_1k.jpg",
+      "sha256": "99bd2c60dfdb02b011cc3551bd9ab51d9b0be2807e3ba8f7a53c8a4c945b2f87",
+      "bytes": 1052038,
+      "md5": "3a49f27fb909b2db794f60bf1ce6659f"
+    },
+    "roughness": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick/red_brick_rough_1k.jpg",
+      "sha256": "9bc9ece8264eb53d6f290bd2950ece5e462f83ce9e65b945fb1caf9972973ab9",
+      "bytes": 178614,
+      "md5": "7ffbf7a7d2e0cff0a9c5f8848f9fada2"
+    },
+    "ao": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick/red_brick_ao_1k.jpg",
+      "sha256": "cce94207a108753618c7b44fd8298eef0390764235529c8fbff3d92f2075d48b",
+      "bytes": 749544,
+      "md5": "bd029dea6dbd513dc165eb2502fb4816"
+    }
+  },
+  "checksumNote": "SHA256 values are the verified bytes fetched from the current Poly Haven CDN endpoints during lane generation. Current Poly Haven API md5/size metadata matches these files; the older audit diffuse SHA256 did not match the current CDN object.",
+  "generationScript": "scripts/build-redbrick-facade-texture.py",
+  "cropRectanglesXYXY": [
+    [
+      60,
+      7,
+      184,
+      41
+    ],
+    [
+      140,
+      59,
+      264,
+      93
+    ],
+    [
+      400,
+      111,
+      520,
+      145
+    ],
+    [
+      900,
+      214,
+      1020,
+      248
+    ],
+    [
+      315,
+      265,
+      435,
+      299
+    ],
+    [
+      232,
+      316,
+      352,
+      350
+    ],
+    [
+      392,
+      419,
+      512,
+      453
+    ],
+    [
+      312,
+      470,
+      432,
+      504
+    ],
+    [
+      230,
+      521,
+      350,
+      555
+    ],
+    [
+      482,
+      572,
+      598,
+      606
+    ],
+    [
+      232,
+      623,
+      352,
+      657
+    ],
+    [
+      226,
+      725,
+      346,
+      759
+    ],
+    [
+      314,
+      776,
+      434,
+      810
+    ],
+    [
+      400,
+      878,
+      520,
+      912
+    ],
+    [
+      560,
+      929,
+      680,
+      963
+    ],
+    [
+      318,
+      980,
+      438,
+      1014
+    ]
+  ],
+  "grading": {
+    "targetSrgbMeanHex": "955141",
+    "perCellMeanScaleClamp": [
+      0.72,
+      1.38
+    ],
+    "yellowGreenOutlierSuppression": "strongly saturated yellow/green pixels moved toward iron-oxide red",
+    "highlightCompressionThreshold01": 0.82,
+    "normalTangentXySoftClip": 0.26
+  },
+  "outputAtlas": {
+    "file": "red-brick-packed-atlas.webp",
+    "sha256": "3d246237ad216dbc2528431a0b5726f0ab140aa90e53a361be906c7f2f877e32",
+    "bytes": 144760,
+    "dimensions": [
+      1024,
+      256
+    ],
+    "layout": "4x4 cells in each 512x256 half; every cell 128x64 px; left half RGB=sRGB albedo detail/A=linear roughness, right half RGB=linear OpenGL tangent normal/A=linear AO",
+    "runtimeBrickMeters": {
+      "unitLength": 0.24,
+      "courseHeight": 0.082,
+      "mortarHalfWidth": 0.005
+    },
+    "textureColorSpace": "NoColorSpace; shader manually decodes only left-half albedo"
+  },
+  "estimatedGpuMemoryBytesIncludingMipmaps": {
+    "packedRgba8": 1398101,
+    "total": 1398101
+  }
+}
