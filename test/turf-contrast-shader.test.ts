@@ -68,7 +68,9 @@ describe("continuous turf contrast shader ownership", () => {
 
   it("compiles inside the shared material without disturbing exact non-turf owner branches", () => {
     const materials = createWorldMaterials();
-    expect(materials.all).toHaveLength(6);
+    // NCMESH2 deliberately adds exactly one opt-in aggregate metal-mesh-fill
+    // material; turf ownership remains inside the shared solid material.
+    expect(materials.all).toHaveLength(7);
     const shader = makeFakeShader();
     (materials.solid.onBeforeCompile as unknown as (parameters: FakeShader, renderer: null) => void)(shader, null);
     expect(shader.fragmentShader).toContain("uvaTurfPatchNoise");

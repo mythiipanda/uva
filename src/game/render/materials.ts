@@ -36,6 +36,8 @@ export interface WorldMaterials {
   water: THREE.MeshLambertMaterial;
   window: THREE.MeshLambertMaterial;
   curtainGlass: THREE.MeshLambertMaterial;
+  /** Aggregate subpixel metal-mesh fill for measured New Cabell guards. */
+  meshGuard: THREE.MeshLambertMaterial;
   glow: THREE.MeshBasicMaterial;
   accent: THREE.MeshLambertMaterial;
   waterTime: { value: number };
@@ -2785,6 +2787,22 @@ export function createWorldMaterials(): WorldMaterials {
     opacity: 0.32,
     depthWrite: false,
   });
+  // NCMESH2 aggregate transparent metal-mesh fill. This is deliberately a
+  // plain matte Lambert material: no curtain-glass reflection/glow shader,
+  // alpha texture, perforation texture, emissive term, or image carrier. The
+  // 0.28 opacity is a bounded subpixel-openness representation, not a surveyed
+  // optical measurement; DoubleSide is required because thin guard panels are
+  // walked past from both sides, and forceSinglePass keeps that one merged
+  // object to one transparent draw call instead of three.js' default
+  // two-pass double-sided transparent submission.
+  const meshGuard = new THREE.MeshLambertMaterial({
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.28,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    forceSinglePass: true,
+  });
   const glow = new THREE.MeshBasicMaterial({ color: 0xffd9a0 });
   const accent = new THREE.MeshLambertMaterial({ vertexColors: true });
   const waterTime = { value: 0 };
@@ -2803,12 +2821,13 @@ export function createWorldMaterials(): WorldMaterials {
   // here because this landmark already emits the real structural frame grid.
   applyGlassReflection(curtainGlass, 10.0, false);
   applyStylizedLighting(accent, "simple");
-  const all: THREE.Material[] = [solid, water, window, curtainGlass, glow, accent];
+  const all: THREE.Material[] = [solid, water, window, curtainGlass, meshGuard, glow, accent];
   return {
     solid,
     water,
     window,
     curtainGlass,
+    meshGuard,
     glow,
     accent,
     waterTime,

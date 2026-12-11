@@ -633,6 +633,10 @@ export interface FinishLandmarkOptions {
    * transparent curtain glass. This is deliberately opt-in so the shared opaque
    * punched-window material and all other landmark call sites remain unchanged. */
   transparentGlazing?: Sink;
+  /** Optional dedicated merged sink for matte transparent aggregate metal
+   * mesh. Kept separate from curtain glass so guard mesh cannot inherit
+   * window reflection or warm interior-glow shader behavior. */
+  transparentMeshGuard?: Sink;
 }
 
 export function finishLandmark(
@@ -669,6 +673,14 @@ export function finishLandmark(
     curtainGlass.receiveShadow = false;
     landmark.add(curtainGlass);
   }
+  const transparentMeshGuard = options.transparentMeshGuard;
+  if (transparentMeshGuard && transparentMeshGuard.triangleCount > 0) {
+    const meshGuard = new THREE.Mesh(buildGeometry(transparentMeshGuard), materials.meshGuard);
+    meshGuard.name = `${name}-transparent-mesh-guard`;
+    meshGuard.castShadow = false;
+    meshGuard.receiveShadow = false;
+    landmark.add(meshGuard);
+  }
   landmark.userData.features = features;
   landmark.userData.evidenceQuality = options.evidenceQuality ?? "curated-public-evidence-inferred-dimensions";
   landmark.userData.evidenceSources = [...evidenceSources];
@@ -678,7 +690,8 @@ export function finishLandmark(
       solid: solid.triangleCount,
       glazing: glazing.triangleCount,
       transparentGlazing: transparentGlazing?.triangleCount ?? 0,
-      total: solid.triangleCount + glazing.triangleCount + (transparentGlazing?.triangleCount ?? 0),
+      transparentMeshGuard: transparentMeshGuard?.triangleCount ?? 0,
+      total: solid.triangleCount + glazing.triangleCount + (transparentGlazing?.triangleCount ?? 0) + (transparentMeshGuard?.triangleCount ?? 0),
     };
   }
   landmark.position.set(cx, 0, cz);

@@ -753,8 +753,9 @@ function pushSouthTerrace(
   }
 }
 
-const COURTYARD_STAIR_METAL = 0x4f5c60;
-const COURTYARD_STAIR_METAL_LIGHT = 0x657276;
+const COURTYARD_STAIR_BLUESTONE = 0xc3cfcc;
+const COURTYARD_GALVANIZED_STEEL = 0x9aa5a4;
+const COURTYARD_MESH_FILL = 0x3f4b4b;
 const COURTYARD_STAIR_EDGE = 0xc9c1ae;
 // Direct Siteworks/Streetview walkway pixels are nearly neutral even in mixed
 // evening light; the former tan cast color was far too warm. Keep a slight
@@ -763,8 +764,6 @@ const COURTYARD_STAIR_EDGE = 0xc9c1ae;
 export const NEW_CABELL_COURT_CONCRETE = 0xd8d2c7;
 const COURTYARD_CONCRETE = NEW_CABELL_COURT_CONCRETE;
 export const NEW_CABELL_COURT_JOINT = 0xb9b5ab;
-const COURTYARD_DARK_STEEL = 0x3f4648;
-const COURTYARD_RAIL_METAL = 0x252d2f;
 const COURTYARD_STONE_CAP = 0xc4cfcd;
 export const NEW_CABELL_COURT_CAP_STONE_HEX = COURTYARD_STONE_CAP;
 export const NEW_CABELL_COURT_CAP_JOINT_TINT = 0.42;
@@ -3358,6 +3357,32 @@ const NEW_CABELL_EAST_STAIR_LINE: WorldLine = {
   },
 };
 
+const NEW_CABELL_WEST_MESH_GUARD_LINE: WorldLine = {
+  id: "w879956823",
+  kind: "barrier",
+  width: 0.4,
+  points: [
+    [-155.3, 303.3],
+    [-160.1, 314.6],
+    [-169.9, 310.4],
+  ],
+  circulation: { feature: "barrier" },
+};
+
+const NEW_CABELL_GLAZED_ENTRY_STAIR_LINE: WorldLine = {
+  id: "w879956817",
+  kind: "path",
+  width: 2.5,
+  points: [
+    [-143.0, 337.9],
+    [-141.5, 333.7],
+  ],
+  circulation: {
+    feature: "steps",
+    stairs: { incline: "down", handrail: true, ramp: "no" },
+  },
+};
+
 function stairChainages(points: readonly Vec2[]): number[] {
   const cumulative = [0];
   for (let index = 0; index < points.length - 1; index += 1) {
@@ -3409,13 +3434,104 @@ function pushDoubleSidedVerticalQuad(
   pushOrientedQuad(solid, aTop, bTop, bBottom, aBottom, [-normal[0], -normal[1], -normal[2]], hex, tint);
 }
 
+type GuardVector3 = readonly [number, number, number];
+
+function normalizeGuardVector(v: GuardVector3): [number, number, number] {
+  const length = Math.hypot(v[0], v[1], v[2]);
+  return length < 1e-8 ? [0, 0, 0] : [v[0] / length, v[1] / length, v[2] / length];
+}
+
+function crossGuardVector(a: GuardVector3, b: GuardVector3): [number, number, number] {
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+}
+
+/** Four-side uncapped rectangular tube between arbitrary endpoints. End caps
+ * are intentionally omitted because every use is continuously buried into a
+ * post/rail junction; this preserves the square-tube silhouette at walking
+ * scale without spending hidden triangles. */
+function pushUncappedRectangularBeam(
+  solid: ReturnType<typeof createSink>,
+  a: GuardVector3,
+  b: GuardVector3,
+  thickness: number,
+  hex: number,
+  tint = 1,
+): void {
+  const axis = normalizeGuardVector([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
+  if (axis[0] === 0 && axis[1] === 0 && axis[2] === 0) return;
+  let side = normalizeGuardVector([axis[2], 0, -axis[0]]);
+  if (side[0] === 0 && side[1] === 0 && side[2] === 0) side = [1, 0, 0];
+  const up = normalizeGuardVector(crossGuardVector(axis, side));
+  const half = thickness / 2;
+  const corner = (point: GuardVector3, sideSign: number, upSign: number): [number, number, number] => [
+    point[0] + side[0] * sideSign * half + up[0] * upSign * half,
+    point[1] + side[1] * sideSign * half + up[1] * upSign * half,
+    point[2] + side[2] * sideSign * half + up[2] * upSign * half,
+  ];
+  const a00 = corner(a, -1, -1);
+  const a01 = corner(a, -1, 1);
+  const a10 = corner(a, 1, -1);
+  const a11 = corner(a, 1, 1);
+  const b00 = corner(b, -1, -1);
+  const b01 = corner(b, -1, 1);
+  const b10 = corner(b, 1, -1);
+  const b11 = corner(b, 1, 1);
+  pushOrientedQuad(solid, a00, b00, b10, a10, [-up[0], -up[1], -up[2]], hex, tint);
+  pushOrientedQuad(solid, a01, a11, b11, b01, up, hex, tint);
+  pushOrientedQuad(solid, a00, a01, b01, b00, [-side[0], -side[1], -side[2]], hex, tint);
+  pushOrientedQuad(solid, a10, b10, b11, a11, side, hex, tint);
+}
+
+/** Six-sided uncapped pipe prism. It is the lowest-cost round-reading rail
+ * section allowed for the measured glazed-entry stair; no chrome shader,
+ * torus/curve mesh, or high-resolution cylinder is introduced. */
+function pushHexPipeBetween(
+  solid: ReturnType<typeof createSink>,
+  a: GuardVector3,
+  b: GuardVector3,
+  diameter: number,
+  hex: number,
+): void {
+  const axis = normalizeGuardVector([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
+  if (axis[0] === 0 && axis[1] === 0 && axis[2] === 0) return;
+  let u = normalizeGuardVector([axis[2], 0, -axis[0]]);
+  if (u[0] === 0 && u[1] === 0 && u[2] === 0) u = [1, 0, 0];
+  const v = normalizeGuardVector(crossGuardVector(axis, u));
+  const radius = diameter / 2;
+  const pointAt = (origin: GuardVector3, index: number): [number, number, number] => {
+    const angle = index * Math.PI / 3;
+    const cu = Math.cos(angle) * radius;
+    const cv = Math.sin(angle) * radius;
+    return [origin[0] + u[0] * cu + v[0] * cv, origin[1] + u[1] * cu + v[1] * cv, origin[2] + u[2] * cu + v[2] * cv];
+  };
+  for (let index = 0; index < 6; index += 1) {
+    const next = (index + 1) % 6;
+    const a0 = pointAt(a, index);
+    const a1 = pointAt(a, next);
+    const b0 = pointAt(b, index);
+    const b1 = pointAt(b, next);
+    const angle = (index + 0.5) * Math.PI / 3;
+    const normal = normalizeGuardVector([
+      u[0] * Math.cos(angle) + v[0] * Math.sin(angle),
+      u[1] * Math.cos(angle) + v[1] * Math.sin(angle),
+      u[2] * Math.cos(angle) + v[2] * Math.sin(angle),
+    ]);
+    pushOrientedQuad(solid, a0, b0, b1, a1, normal, hex, 1.0);
+  }
+}
+
 /**
  * Emits the measured stair as an open industrial flight while preserving the
  * exact horizontal tread-top planes used by the production collision model.
  * The visual treads are individual thin planar surfaces with open risers;
- * continuous flat-bar side stringers and handrails follow the measured
- * centerline, including the east switchbacks. No solid stair mass or terrain-
- * draped zigzag ribbon is created.
+ * galvanized side stringers follow the measured centerline; unsupported dark
+ * flat-bar handrail strokes are removed because measured mesh ownership sits
+ * on w879956823 rather than duplicated stair-edge lines. No solid stair mass
+ * or terrain-draped zigzag ribbon is created.
  */
 function pushOpenMeasuredStairConstruction(
   solid: ReturnType<typeof createSink>,
@@ -3432,7 +3548,7 @@ function pushOpenMeasuredStairConstruction(
   // burying the open stair one pad-datum below the courtyard.
   const localY = (absoluteY: number): number => absoluteY - _padBase;
 
-  for (const [index, tread] of run.treads.entries()) {
+  for (const tread of run.treads) {
     // Collision inserts a walkable surface at tread.topY over exactly this
     // polygon. Keeping the visible cap coplanar makes the machine support and
     // the visible stepping surface the same construction rather than separated
@@ -3442,21 +3558,12 @@ function pushOpenMeasuredStairConstruction(
       localRing(tread.points),
       undefined,
       localY(tread.topY),
-      index % 2 === 0 ? COURTYARD_STAIR_METAL_LIGHT : COURTYARD_STAIR_METAL,
+      COURTYARD_STAIR_BLUESTONE,
     );
   }
 
   const points = run.centerline;
   const chainages = stairChainages(points);
-  const frameAtVertex = (index: number): { dx: number; dz: number; nx: number; nz: number } => {
-    const before = points[Math.max(0, index - 1)]!;
-    const after = points[Math.min(points.length - 1, index + 1)]!;
-    const length = Math.max(1e-7, Math.hypot(after[0] - before[0], after[1] - before[1]));
-    const dx = (after[0] - before[0]) / length;
-    const dz = (after[1] - before[1]) / length;
-    return { dx, dz, nx: dz, nz: -dx };
-  };
-
   for (let segment = 0; segment < points.length - 1; segment += 1) {
     const a = points[segment]!;
     const b = points[segment + 1]!;
@@ -3483,80 +3590,8 @@ function pushOpenMeasuredStairConstruction(
         [bx, localY(yb + 0.006), bz],
         [ax, localY(ya + 0.006), az],
         [nx * side, 0, nz * side],
-        COURTYARD_DARK_STEEL,
+        COURTYARD_GALVANIZED_STEEL,
         0.92,
-      );
-
-      const railOffset = side * run.width * 0.53;
-      const rax = a[0] + nx * railOffset - cx;
-      const raz = a[1] + nz * railOffset - cz;
-      const rbx = b[0] + nx * railOffset - cx;
-      const rbz = b[1] + nz * railOffset - cz;
-      const rya = localY(ya + 0.91);
-      const ryb = localY(yb + 0.91);
-      // A continuous flat-bar handrail. Its sloping top plane is visible from
-      // walking height and reads as a thin steel bar without round-pipe cost.
-      const railHalfWidth = 0.018;
-      pushOrientedQuad(
-        solid,
-        [rax - nx * railHalfWidth, rya, raz - nz * railHalfWidth],
-        [rax + nx * railHalfWidth, rya, raz + nz * railHalfWidth],
-        [rbx + nx * railHalfWidth, ryb, rbz + nz * railHalfWidth],
-        [rbx - nx * railHalfWidth, ryb, rbz - nz * railHalfWidth],
-        [0, 1, 0],
-        COURTYARD_RAIL_METAL,
-        1.02,
-      );
-    }
-  }
-
-  // Uprights at close walking-scale intervals tie the continuous handrail back
-  // to the stair chord. Measured switchback vertices are always included, and
-  // long flights receive intermediate posts so the dark rails read as attached
-  // stair construction rather than unsupported sky-crossing beams.
-  const postChainages = new Set<number>();
-  for (const chainage of chainages) postChainages.add(Number(chainage.toFixed(5)));
-  const totalChainage = chainages[chainages.length - 1] ?? 0;
-  for (let station = 2.35; station < totalChainage - 0.25; station += 2.35) {
-    postChainages.add(Number(station.toFixed(5)));
-  }
-  const frameAtChainage = (chainage: number): { x: number; z: number; dx: number; dz: number; nx: number; nz: number } => {
-    let segment = 0;
-    while (segment < chainages.length - 2 && chainages[segment + 1]! < chainage) segment += 1;
-    const a = points[segment]!;
-    const b = points[Math.min(points.length - 1, segment + 1)]!;
-    const segmentStart = chainages[segment] ?? 0;
-    const segmentEnd = chainages[Math.min(chainages.length - 1, segment + 1)] ?? segmentStart + 1;
-    const t = clamp((chainage - segmentStart) / Math.max(1e-7, segmentEnd - segmentStart), 0, 1);
-    const frame = frameAtVertex(segment);
-    return {
-      x: a[0] + (b[0] - a[0]) * t,
-      z: a[1] + (b[1] - a[1]) * t,
-      dx: frame.dx,
-      dz: frame.dz,
-      nx: frame.nx,
-      nz: frame.nz,
-    };
-  };
-  for (const chainage of [...postChainages].sort((a, b) => a - b)) {
-    const frame = frameAtChainage(chainage);
-    const chord = stairChordHeight(run, chainage);
-    for (const side of [-1, 1] as const) {
-      const offset = side * run.width * 0.53;
-      const px = frame.x + frame.nx * offset - cx;
-      const pz = frame.z + frame.nz * offset - cz;
-      const halfWidth = 0.02;
-      const tangentX = frame.dx * halfWidth;
-      const tangentZ = frame.dz * halfWidth;
-      pushOrientedQuad(
-        solid,
-        [px - tangentX, localY(chord + 0.02), pz - tangentZ],
-        [px + tangentX, localY(chord + 0.02), pz + tangentZ],
-        [px + tangentX, localY(chord + 0.89), pz + tangentZ],
-        [px - tangentX, localY(chord + 0.89), pz - tangentZ],
-        [frame.nx * side, 0, frame.nz * side],
-        COURTYARD_RAIL_METAL,
-        0.96,
       );
     }
   }
@@ -4123,6 +4158,245 @@ function pushNewCabellGlazedStairBay(
   return { bayCount, continuousGlassSheets: 1, interiorDepthMeters: interiorDepth };
 }
 
+interface NewCabellMeshGuardSummary {
+  panels: number;
+  posts: number;
+  frameUprights: number;
+  solidTriangles: number;
+  meshTriangles: number;
+  pipeRails: number;
+  pipePosts: number;
+  pipeRailTriangles: number;
+  measuredLineVertices: number;
+  panelPitchMeters: number;
+}
+
+function interpolateVec2(a: Vec2, b: Vec2, t: number): Vec2 {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+}
+
+/** Measured west stair/terrace guard w879956823. The centerline and corner are
+ * hard measured anchors; only the 1.75 m-class panel division, small member
+ * sizes, and aggregate fill opacity are bounded photographic inference. The
+ * visual guard remains centered in the existing 0.4 m generic barrier collision
+ * envelope and creates no collision owner of its own. */
+function pushMeasuredWestMeshGuard(
+  solid: ReturnType<typeof createSink>,
+  mesh: ReturnType<typeof createSink>,
+  terrain: TerrainSampler,
+  cx: number,
+  cz: number,
+  padBase: number,
+): Omit<NewCabellMeshGuardSummary, "pipeRails" | "pipePosts" | "pipeRailTriangles"> {
+  const points = NEW_CABELL_WEST_MESH_GUARD_LINE.points;
+  const segmentSpecs = [
+    { a: points[0]!, b: points[1]!, bays: 7 },
+    { a: points[1]!, b: points[2]!, bays: 6 },
+  ];
+  interface Boundary {
+    x: number;
+    z: number;
+    ground: number;
+    dx: number;
+    dz: number;
+    structural: boolean;
+  }
+  const boundaries = new Map<string, Boundary>();
+  const panels: Array<{ a: Vec2; b: Vec2; groundA: number; groundB: number; dx: number; dz: number }> = [];
+  let pitchSum = 0;
+  let pitchCount = 0;
+
+  for (const spec of segmentSpecs) {
+    const length = Math.max(1e-7, Math.hypot(spec.b[0] - spec.a[0], spec.b[1] - spec.a[1]));
+    const dx = (spec.b[0] - spec.a[0]) / length;
+    const dz = (spec.b[1] - spec.a[1]) / length;
+    pitchSum += length / spec.bays;
+    pitchCount += 1;
+    for (let boundaryIndex = 0; boundaryIndex <= spec.bays; boundaryIndex += 1) {
+      const t = boundaryIndex / spec.bays;
+      const [x, z] = interpolateVec2(spec.a, spec.b, t);
+      const key = `${x.toFixed(5)}:${z.toFixed(5)}`;
+      const structural = boundaryIndex === 0 || boundaryIndex === spec.bays || boundaryIndex === Math.round(spec.bays / 2);
+      const existing = boundaries.get(key);
+      if (existing) existing.structural = existing.structural || structural;
+      else boundaries.set(key, { x, z, ground: terrain.sampleHeight(x, z), dx, dz, structural });
+    }
+    for (let bay = 0; bay < spec.bays; bay += 1) {
+      const t0 = bay / spec.bays;
+      const t1 = (bay + 1) / spec.bays;
+      const a = interpolateVec2(spec.a, spec.b, t0);
+      const b = interpolateVec2(spec.a, spec.b, t1);
+      panels.push({ a, b, groundA: terrain.sampleHeight(a[0], a[1]), groundB: terrain.sampleHeight(b[0], b[1]), dx, dz });
+    }
+  }
+
+  const localX = (x: number): number => x - cx;
+  const localZ = (z: number): number => z - cz;
+  const localY = (y: number): number => y - padBase;
+  let posts = 0;
+  let frameUprights = 0;
+  let solidTriangles = 0;
+
+  // Deeper square tube posts occur at the measured endpoints/corner and the
+  // midpoint of each measured straight run. The narrower intermediate uprights
+  // are panel perimeter frames, preserving the photographed fine rhythmic mesh
+  // bays without pretending that unsurveyed spacing is a post-by-post survey.
+  for (const boundary of boundaries.values()) {
+    const x = localX(boundary.x);
+    const z = localZ(boundary.z);
+    if (boundary.structural) {
+      pushUncappedRectangularBeam(
+        solid,
+        [x, localY(boundary.ground - 0.04), z],
+        [x, localY(boundary.ground + 0.96), z],
+        0.055,
+        COURTYARD_GALVANIZED_STEEL,
+        1.02,
+      );
+      posts += 1;
+      solidTriangles += 8;
+    } else {
+      const halfWidth = 0.028;
+      const ax = x - boundary.dx * halfWidth;
+      const az = z - boundary.dz * halfWidth;
+      const bx = x + boundary.dx * halfWidth;
+      const bz = z + boundary.dz * halfWidth;
+      pushDoubleSidedVerticalQuad(
+        solid,
+        [ax, localY(boundary.ground + 0.11), az],
+        [bx, localY(boundary.ground + 0.11), bz],
+        [ax, localY(boundary.ground + 0.89), az],
+        [bx, localY(boundary.ground + 0.89), bz],
+        [boundary.dz, 0, -boundary.dx],
+        COURTYARD_GALVANIZED_STEEL,
+        0.95,
+      );
+      frameUprights += 1;
+      solidTriangles += 4;
+    }
+  }
+
+  // Continuous square-tube cap and lower ledger. Each is centered exactly on
+  // the measured centerline; even the largest 70 mm cap thickness is well inside
+  // the existing 400 mm generic barrier collision envelope.
+  for (const spec of segmentSpecs) {
+    const ga = terrain.sampleHeight(spec.a[0], spec.a[1]);
+    const gb = terrain.sampleHeight(spec.b[0], spec.b[1]);
+    for (const [height, thickness] of [[0.955, 0.07], [0.13, 0.045]] as const) {
+      pushUncappedRectangularBeam(
+        solid,
+        [localX(spec.a[0]), localY(ga + height), localZ(spec.a[1])],
+        [localX(spec.b[0]), localY(gb + height), localZ(spec.b[1])],
+        thickness,
+        COURTYARD_GALVANIZED_STEEL,
+        height > 0.5 ? 1.04 : 0.9,
+      );
+      solidTriangles += 8;
+    }
+  }
+
+  // One flat transparent quad per framed bay. The Lambert mesh material is
+  // double-sided, so these remain two triangles per bay rather than duplicated
+  // coplanar cards; horizontal/vertical insets keep the fill inside the opaque
+  // perimeter frame and avoid z-fighting the posts, cap, or ledger.
+  for (const panel of panels) {
+    const inset = 0.04;
+    const ax = panel.a[0] + panel.dx * inset;
+    const az = panel.a[1] + panel.dz * inset;
+    const bx = panel.b[0] - panel.dx * inset;
+    const bz = panel.b[1] - panel.dz * inset;
+    pushOrientedQuad(
+      mesh,
+      [localX(ax), localY(panel.groundA + 0.17), localZ(az)],
+      [localX(bx), localY(panel.groundB + 0.17), localZ(bz)],
+      [localX(bx), localY(panel.groundB + 0.875), localZ(bz)],
+      [localX(ax), localY(panel.groundA + 0.875), localZ(az)],
+      [panel.dz, 0, -panel.dx],
+      COURTYARD_MESH_FILL,
+      1.0,
+    );
+  }
+
+  return {
+    panels: panels.length,
+    posts,
+    frameUprights,
+    solidTriangles,
+    meshTriangles: panels.length * 2,
+    measuredLineVertices: points.length,
+    panelPitchMeters: pitchSum / Math.max(1, pitchCount),
+  };
+}
+
+/** Bounded pipe handrails for measured glazed-entry stair w879956817. The
+ * generic closed-mineral stair walking surface remains owned by terrain/steps;
+ * these rails are visual-only because exact post continuity and turns are not
+ * surveyed. Rail centers sit outside the measured 1.25 m half-width. */
+function pushGlazedEntryPipeHandrails(
+  solid: ReturnType<typeof createSink>,
+  terrain: TerrainSampler,
+  cx: number,
+  cz: number,
+  padBase: number,
+): { pipeRails: number; pipePosts: number; pipeRailTriangles: number } {
+  const measured = measureStairLine(NEW_CABELL_GLAZED_ENTRY_STAIR_LINE, terrain);
+  if (!measured || "reason" in measured) return { pipeRails: 0, pipePosts: 0, pipeRailTriangles: 0 };
+  const a = measured.centerline[0]!;
+  const b = measured.centerline[measured.centerline.length - 1]!;
+  const length = Math.max(1e-7, Math.hypot(b[0] - a[0], b[1] - a[1]));
+  const dx = (b[0] - a[0]) / length;
+  const dz = (b[1] - a[1]) / length;
+  const nx = dz;
+  const nz = -dx;
+  const localY = (y: number): number => y - padBase;
+  let triangles = 0;
+  for (const side of [-1, 1] as const) {
+    const lateral = side * (measured.width * 0.5 + 0.065);
+    const ax = a[0] + nx * lateral - cx;
+    const az = a[1] + nz * lateral - cz;
+    const bx = b[0] + nx * lateral - cx;
+    const bz = b[1] + nz * lateral - cz;
+    const ya = measured.startY;
+    const yb = measured.endY;
+    pushHexPipeBetween(
+      solid,
+      [ax, localY(ya + 0.9), az],
+      [bx, localY(yb + 0.9), bz],
+      0.045,
+      COURTYARD_GALVANIZED_STEEL,
+    );
+    triangles += 12;
+    for (const [x, z, y] of [[ax, az, ya], [bx, bz, yb]] as const) {
+      pushUncappedRectangularBeam(
+        solid,
+        [x, localY(y + 0.025), z],
+        [x, localY(y + 0.875), z],
+        0.035,
+        COURTYARD_GALVANIZED_STEEL,
+        0.94,
+      );
+      triangles += 8;
+    }
+  }
+  return { pipeRails: 2, pipePosts: 4, pipeRailTriangles: triangles };
+}
+
+function buildNewCabellMeshGuardSystems(
+  solid: ReturnType<typeof createSink>,
+  mesh: ReturnType<typeof createSink>,
+  terrain: TerrainSampler | undefined,
+  cx: number,
+  cz: number,
+  padBase: number,
+): NewCabellMeshGuardSummary {
+  if (!terrain) {
+    return { panels: 0, posts: 0, frameUprights: 0, solidTriangles: 0, meshTriangles: 0, pipeRails: 0, pipePosts: 0, pipeRailTriangles: 0, measuredLineVertices: 0, panelPitchMeters: 0 };
+  }
+  const west = pushMeasuredWestMeshGuard(solid, mesh, terrain, cx, cz, padBase);
+  const entry = pushGlazedEntryPipeHandrails(solid, terrain, cx, cz, padBase);
+  return { ...west, ...entry };
+}
+
 function buildNewCabellMeasuredStairs(
   solid: ReturnType<typeof createSink>,
   terrain: TerrainSampler | undefined,
@@ -4219,6 +4493,7 @@ export function buildNewCabellLandmark(
   const solid = createSink();
   const glazing = createSink();
   const transparentCurtainGlazing = createSink();
+  const transparentMeshGuard = createSink();
 
   const allSegments = classifySegments(ring, plan);
   const frontThreshold = plan.minV + (plan.maxV - plan.minV) * 0.72;
@@ -4308,6 +4583,7 @@ export function buildNewCabellLandmark(
   const endWallFenestration = pushEndWallFenestration(solid, glazing, cx, cz);
   const endWallFenestrationTriangles = solid.triangleCount + glazing.triangleCount + transparentCurtainGlazing.triangleCount - beforeEndWallFenestrationTriangles;
   const courtyardStairs = buildNewCabellMeasuredStairs(solid, terrain, cx, cz, pad.base);
+  const meshGuardSystems = buildNewCabellMeshGuardSystems(solid, transparentMeshGuard, terrain, cx, cz, pad.base);
 
   // NCSEAT1: recover the curved bench-wall triangle cost by culling generated
   // triangles that are provably invisible under the opaque terrain surface.
@@ -4347,6 +4623,20 @@ export function buildNewCabellLandmark(
     courtyardEastHumanScaleStepCount: courtyardStairs.eastStepCount ?? 0,
     duplicateMonolithicExteriorStairMass: false,
     courtyardNorthConnectorRetainingEdges: courtyardStairs.retainingEdges,
+    courtyardWestMeshGuardMeasuredLine: "w879956823",
+    courtyardWestMeshGuardPanels: meshGuardSystems.panels,
+    courtyardWestMeshGuardPosts: meshGuardSystems.posts,
+    courtyardWestMeshGuardFrameUprights: meshGuardSystems.frameUprights,
+    courtyardWestMeshGuardPanelPitchMeters: meshGuardSystems.panelPitchMeters,
+    courtyardWestMeshGuardSolidTriangles: meshGuardSystems.solidTriangles,
+    courtyardWestMeshGuardTransparentTriangles: meshGuardSystems.meshTriangles,
+    courtyardWestMeshGuardCollisionOwnersAdded: 0,
+    courtyardWestFlatBarRailTrianglesRemoved: 36,
+    glazedEntryPipeHandrails: meshGuardSystems.pipeRails,
+    glazedEntryPipeHandrailPosts: meshGuardSystems.pipePosts,
+    glazedEntryPipeHandrailTriangles: meshGuardSystems.pipeRailTriangles,
+    glazedEntryPipeHandrailCollisionOwnersAdded: 0,
+    eastSwitchbackMeshGuardExcluded: true,
     courtyardBuiltLowerCourt: courtyardLandscape.courtLandscape,
     courtyardMonolithicConcretePlate: false,
     courtyardCoherentPavedGroundPlane: true,
@@ -4458,6 +4748,7 @@ export function buildNewCabellLandmark(
     evidenceQuality: "lidar-measured-massing-curated-public-evidence-inferred-details",
     includeTriangleBudget: true,
     transparentGlazing: transparentCurtainGlazing,
+    transparentMeshGuard,
     provenance: {
       lidar: {
         buildingId: "w339366929",
@@ -4473,13 +4764,14 @@ export function buildNewCabellLandmark(
         "courtyard stair centerlines/widths preserve OSM ways w879956820 and w879956822; w879956820 keeps its measured switchback vertices",
         "short north footway connector w879956818 preserves both measured vertices and uses a narrow retained construction profile into the curved walkway junction",
         "west upper footway connectors w879956826 and w879956827 preserve their measured vertices as narrow stair-landing walking links",
+        "west guard mesh/frame centerline preserves all three measured vertices of barrier w879956823 inside its existing 0.4 m collision envelope; glazed-entry handrail centerlines/endpoints preserve measured stair w879956817 width and straight run without transferring walking-surface ownership",
       ],
       inferred: [
         "roof partition lines are inferred from the concave OSM footprint rather than a surveyed roof plan",
         "punched-window rhythm is a regularized six-tier inferred bay system, not a window-by-window survey",
         "full-height shallow brick bay piers are inferred masonry depth structure; their 0.22 m projection is a walking-scale design derivation, not a surveyed dimension",
         "terrace rail and porch profiles are restrained representations of documented renovation elements",
-        "the west/north open flat-bar stair rails, thin plate stringers, vertex uprights, and alternating metal tread tints are inferred industrial construction details bounded by the measured stair centerlines rather than surveyed member sizes; the east courtyard switchback instead uses broad pale closed mineral treads, flat width-derived landings, and deep closed edge cheeks inferred from the courtyard terrace evidence, while its measured handrail tag is not visually reconstructed because post spacing/member sizes and landing turns are unmeasured",
+        "the west open stair now uses pale bluestone/mineral tread planes, open risers, and thin galvanized plate stringers bounded by measured centerline w879956822; its former alternating bare-metal tread tints, dark flat-bar rails, and sparse invented uprights are removed rather than duplicated because w879956823 owns the adjacent measured guard edge. Mesh panel division, small square-tube/frame sizes, pipe diameter/post sizing, and the 0.28 aggregate subpixel mesh opacity are bounded photographic inference rather than surveyed product dimensions; the east courtyard switchback instead uses broad pale closed mineral treads, flat width-derived landings, and deep closed edge cheeks inferred from the courtyard terrace evidence, while its measured handrail tag is not visually reconstructed because post spacing/member sizes and landing turns are unmeasured",
         "low segmented curved stone edge profile, asymmetric dense-mature/sparse-young planting-mass profiles/heights, recessed control-joint sizes, courtyard punched-window dimensions/vertical pitch/casing/reveal/sill/roofline profiles, and sloped solid-route-wall foundation/pale-roofline relief are inferred from renovation photography and bounded inside the measured courtyard circulation rather than surveyed dimensions; the inner-court six-bay/four-large-row rhythm is registered to measured 29.585 m wall segments but is regularized evidence-bounded fenestration, not a window-by-window survey; no unjointed monolithic concrete finish plate, duplicated walkway cheek ribbon, triangular shrub-sheet construction, broad decorative mulch sheet, continuous seat-height retaining wall, fabricated solid-route pilaster/string-course grid, or measured courtyard window survey is claimed",
         "the courtyard glazed-stair clear width uses nearly all of the measured connector edge with narrow equal end clearances, while its exact clear width, 1.02 m base transition, 18.42 m eave-height head, 1.52 m interior depth, five broad structural bays with equalized spacing, dense transom rhythm, continuous transparent sheet tint/opacity/reflection calibration, paired-door frame sizes, and one subdued interior landing mass are bounded visual inference rather than surveyed dimensions; the sheet represents continuous physical glass rather than missing or selectively opaque panes, diagonal stair ribbons were rejected as unsupported visual artifacts, and exact stair flight positions or riser counts are not claimed",
         "regular transverse soapstone cap-unit joints are evidenced construction segmentation, but their 1.25 m target pitch, 8 mm seam-shadow abstraction, millimetric non-coplanar visualization offset, and lack of claimed support registration are bounded inference rather than surveyed spacing/depth/registration",

@@ -323,8 +323,9 @@ describe("designed atmosphere", () => {
     };
     compileForTest(materials.window, shader);
     // NCGLAZE1 deliberately adds one opt-in transparent curtain-glass material
-    // while leaving the shared opaque punched-window material unchanged.
-    expect(materials.all).toHaveLength(6);
+    // while leaving the shared opaque punched-window material unchanged; NCMESH2
+    // adds exactly one separate matte aggregate mesh-fill material.
+    expect(materials.all).toHaveLength(7);
     expect(materials.solid.customProgramCacheKey()).toContain("full");
     expect(materials.window.customProgramCacheKey()).toContain("none");
     expect(materials.water.customProgramCacheKey()).toContain("none");
