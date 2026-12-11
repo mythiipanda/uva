@@ -11,8 +11,8 @@ import {
   TRIM_WHITE,
 } from "../../materials/palette";
 import type { WorldMaterials } from "../../render/materials";
-import { buildGeometry, createSink, pushQuadHex } from "../../render/merge";
-import { pushHipRoof } from "../extrude";
+import { buildGeometry, colorRGB, createSink, pushQuadHex } from "../../render/merge";
+import { pushHipRoof, pushPolygonCap } from "../extrude";
 import { axisYaw, lawnAxis } from "../lawn";
 import {
   pushBeamBetween,
@@ -193,6 +193,317 @@ function pushCabellRecessedWindow(
   pushFrontRect(sink, x, sillZ1, sillWidth, sillY0, sillY1, STONE, 0.92);
 }
 
+export const CABELL_CURVED_APSE = {
+  planEvidence: "measured OSM footprint w339366928: curved rear arc endpoints within 0.25 m of ±18 m at local z=-4 and rearmost z=-22",
+  photoEvidence: "Siteworks/Goody Clancy courtyard photography: curved irregular stone lower auditorium wall, pale upper drum, narrow vertical sash windows",
+  radiusMeters: 18,
+  centerZ: -4,
+  stoneBaseY: -8.9,
+  stoneTopY: 0.4,
+  drumTopY: 7.35,
+  angularSegments: 48,
+  stoneRows: 12,
+  windowCentersDegrees: [-55, -27, 0, 27, 55],
+  windowWidthMeters: 1.05,
+  windowBottomY: -4.5,
+  windowTopY: -1.4,
+} as const;
+
+const APSE_STONE_DARK = 0x5b5147;
+const APSE_STONE_TILES = [0xa08d70, 0x8d7b64, 0xb09a78, 0x7d7060, 0x97836a, 0x6f665c] as const;
+
+function apsePoint(radius: number, theta: number, y: number): [number, number, number] {
+  return [radius * Math.sin(theta), y, CABELL_CURVED_APSE.centerZ - radius * Math.cos(theta)];
+}
+
+function pushSmoothQuadHex(
+  sink: CabellSink,
+  a: readonly number[],
+  b: readonly number[],
+  c: readonly number[],
+  d: readonly number[],
+  normalA: readonly number[],
+  normalB: readonly number[],
+  normalC: readonly number[],
+  normalD: readonly number[],
+  hex: number,
+  tint = 1,
+): void {
+  const [r, g, bl] = colorRGB(hex);
+  sink.positions.push(
+    a[0]!, a[1]!, a[2]!,
+    b[0]!, b[1]!, b[2]!,
+    c[0]!, c[1]!, c[2]!,
+    a[0]!, a[1]!, a[2]!,
+    c[0]!, c[1]!, c[2]!,
+    d[0]!, d[1]!, d[2]!,
+  );
+  sink.normals.push(
+    normalA[0]!, normalA[1]!, normalA[2]!,
+    normalB[0]!, normalB[1]!, normalB[2]!,
+    normalC[0]!, normalC[1]!, normalC[2]!,
+    normalA[0]!, normalA[1]!, normalA[2]!,
+    normalC[0]!, normalC[1]!, normalC[2]!,
+    normalD[0]!, normalD[1]!, normalD[2]!,
+  );
+  for (let index = 0; index < 6; index += 1) sink.colors.push(r * tint, g * tint, bl * tint);
+  sink.triangleCount += 2;
+}
+
+function apseRadialNormal(theta: number): [number, number, number] {
+  return [Math.sin(theta), 0, -Math.cos(theta)];
+}
+
+function apseStoneFaceNormal(theta: number, row: number, tileIndex: number): [number, number, number] {
+  const radialX = Math.sin(theta);
+  const radialZ = -Math.cos(theta);
+  const tangentX = Math.cos(theta);
+  const tangentZ = Math.sin(theta);
+  const tangentTilt = (((row * 31 + tileIndex * 7) % 9) - 4) * 0.012;
+  const verticalTilt = (((row * 17 + tileIndex * 23) % 7) - 3) * 0.01;
+  const x = radialX + tangentX * tangentTilt;
+  const y = verticalTilt;
+  const z = radialZ + tangentZ * tangentTilt;
+  const length = Math.hypot(x, y, z);
+  return [x / length, y / length, z / length];
+}
+
+function pushApseCurvedRect(
+  sink: CabellSink,
+  radius: number,
+  centerTheta: number,
+  widthMeters: number,
+  y0: number,
+  y1: number,
+  hex: number,
+  tint = 1,
+  segments = 3,
+): void {
+  const halfAngle = widthMeters / CABELL_CURVED_APSE.radiusMeters / 2;
+  for (let index = 0; index < segments; index += 1) {
+    const theta0 = centerTheta - halfAngle + (index / segments) * halfAngle * 2;
+    const theta1 = centerTheta - halfAngle + ((index + 1) / segments) * halfAngle * 2;
+    const normalTheta = (theta0 + theta1) / 2;
+    pushQuadHex(
+      sink,
+      apsePoint(radius, theta0, y0),
+      apsePoint(radius, theta0, y1),
+      apsePoint(radius, theta1, y1),
+      apsePoint(radius, theta1, y0),
+      [Math.sin(normalTheta), 0, -Math.cos(normalTheta)],
+      hex,
+      tint,
+    );
+  }
+}
+
+function pushCurvedAuditoriumApse(sink: CabellSink): { stoneTiles: number; windowOpenings: number; drumSegments: number } {
+  const spec = CABELL_CURVED_APSE;
+  const minTheta = -Math.PI / 2;
+  const maxTheta = Math.PI / 2;
+  const dTheta = (maxTheta - minTheta) / spec.angularSegments;
+  const rowHeight = (spec.stoneTopY - spec.stoneBaseY) / spec.stoneRows;
+  let stoneTiles = 0;
+
+  // Rough-coursed ashlar: each row has its own deterministic width sequence
+  // instead of a uniform manufactured grid. Units average about 1.3 m wide by
+  // 0.78 m high, with centimetre-scale projection variation and tight mortar
+  // shadow gaps backed by the continuous dark interior/mortar plane.
+  const arcLength = Math.PI * spec.radiusMeters;
+  for (let row = 0; row < spec.stoneRows; row += 1) {
+    const y0 = spec.stoneBaseY + row * rowHeight + 0.011;
+    const y1 = spec.stoneBaseY + (row + 1) * rowHeight - 0.011;
+    let cursor = row % 2 === 0 ? 0 : -0.42;
+    let tileIndex = 0;
+    while (cursor < arcLength) {
+      const widthSeed = (row * 37 + tileIndex * 17) % 11;
+      const nominalWidth = 0.86 + widthSeed * 0.055;
+      const s0 = Math.max(0, cursor);
+      const s1 = Math.min(arcLength, cursor + nominalWidth);
+      cursor += nominalWidth;
+      tileIndex += 1;
+      if (s1 - s0 < 0.28) continue;
+      const joint = 0.008;
+      const theta0 = minTheta + (s0 + joint) / spec.radiusMeters;
+      const theta1 = minTheta + (s1 - joint) / spec.radiusMeters;
+      if (theta1 <= theta0) continue;
+      const normalTheta = (theta0 + theta1) / 2;
+      const reliefSeed = (row * 29 + tileIndex * 13) % 7;
+      const radialOffset = 0.02 + reliefSeed * 0.006;
+      const cornerRelief = ((row * 19 + tileIndex * 23) % 5) * 0.004;
+      const hex = APSE_STONE_TILES[(row * 5 + tileIndex * 3 + (row + tileIndex) % 2) % APSE_STONE_TILES.length]!;
+      pushQuadHex(
+        sink,
+        apsePoint(spec.radiusMeters + radialOffset, theta0, y0),
+        apsePoint(spec.radiusMeters + radialOffset + cornerRelief * 0.4, theta0, y1),
+        apsePoint(spec.radiusMeters + radialOffset + cornerRelief, theta1, y1),
+        apsePoint(spec.radiusMeters + radialOffset - cornerRelief * 0.35, theta1, y0),
+        apseStoneFaceNormal(normalTheta, row, tileIndex),
+        hex,
+        0.82 + ((row * 13 + tileIndex * 17) % 11) * 0.032,
+      );
+      stoneTiles += 1;
+    }
+  }
+
+  // Dark continuous backing is both the shadowed mortar/interior plane and the
+  // visual depth behind recessed sash planes. It is emitted after the stones so
+  // early depth rejection can discard the hidden majority instead of shading
+  // the full wall twice. Individual irregular ashlar
+  // tiles sit proud of it by centimetre-scale deterministic offsets; this is
+  // type-level rough-coursed stone construction, not a stone-by-stone survey.
+  for (let segment = 0; segment < spec.angularSegments; segment += 1) {
+    const theta0 = minTheta + segment * dTheta;
+    const theta1 = theta0 + dTheta;
+    const normalTheta = (theta0 + theta1) / 2;
+    pushQuadHex(
+      sink,
+      apsePoint(spec.radiusMeters - 0.035, theta0, spec.stoneBaseY),
+      apsePoint(spec.radiusMeters - 0.035, theta0, spec.stoneTopY),
+      apsePoint(spec.radiusMeters - 0.035, theta1, spec.stoneTopY),
+      apsePoint(spec.radiusMeters - 0.035, theta1, spec.stoneBaseY),
+      [Math.sin(normalTheta), 0, -Math.cos(normalTheta)],
+      APSE_STONE_DARK,
+      0.92,
+    );
+  }
+
+  // Narrow vertical sash windows follow the host arc rather than straight
+  // chords. Glass remains close behind the irregular arris envelope while
+  // staying visible; pale swept casings and sills carry the walking-scale edge
+  // without claiming surveyed joinery.
+  let windowOpenings = 0;
+  for (const degrees of spec.windowCentersDegrees) {
+    const theta = degrees * Math.PI / 180;
+    pushApseCurvedRect(sink, spec.radiusMeters + 0.058, theta, spec.windowWidthMeters, spec.windowBottomY, spec.windowTopY, GLASS, 0.72, 4);
+    for (const side of [-1, 1]) {
+      pushApseCurvedRect(
+        sink,
+        spec.radiusMeters + 0.078,
+        theta + side * (spec.windowWidthMeters / 2 + 0.04) / spec.radiusMeters,
+        0.08,
+        spec.windowBottomY - 0.04,
+        spec.windowTopY + 0.04,
+        TRIM_WHITE,
+        0.86,
+        1,
+      );
+    }
+    pushApseCurvedRect(sink, spec.radiusMeters + 0.08, theta, spec.windowWidthMeters + 0.22, spec.windowTopY, spec.windowTopY + 0.11, TRIM_WHITE, 0.92, 3);
+    pushApseCurvedRect(sink, spec.radiusMeters + 0.092, theta, spec.windowWidthMeters + 0.28, spec.windowBottomY - 0.12, spec.windowBottomY - 0.02, STONE, 0.96, 3);
+    // A restrained center muntin is visible in the courtyard evidence; it is
+    // a sash division marker only, not a claimed full muntin survey.
+    pushApseCurvedRect(sink, spec.radiusMeters + 0.07, theta, 0.04, spec.windowBottomY + 0.06, spec.windowTopY - 0.06, TRIM_WHITE, 0.82, 1);
+    for (const fraction of [0.34, 0.67]) {
+      const railY = spec.windowBottomY + (spec.windowTopY - spec.windowBottomY) * fraction;
+      pushApseCurvedRect(sink, spec.radiusMeters + 0.071, theta, spec.windowWidthMeters - 0.08, railY - 0.025, railY + 0.025, TRIM_WHITE, 0.84, 3);
+    }
+    windowOpenings += 1;
+  }
+
+  // Low narrow ventilation slits are visible in the courtyard photographs and
+  // overview model. They stay small and unadorned: dark recessed openings in
+  // the stone rather than invented full sash units at grade.
+  for (const degrees of spec.windowCentersDegrees) {
+    const theta = degrees * Math.PI / 180;
+    pushApseCurvedRect(sink, spec.radiusMeters + 0.058, theta, 0.32, -7.55, -6.42, OPENING_DARK, 0.72, 1);
+  }
+
+  // Smooth pale upper drum and swept horizontal cornice lines. These bands
+  // use the same angular segmentation as the host wall, avoiding triangular
+  // chord wedges at the curved transition.
+  let drumSegments = 0;
+  for (let segment = 0; segment < spec.angularSegments; segment += 1) {
+    const theta0 = minTheta + segment * dTheta;
+    const theta1 = theta0 + dTheta;
+    const normalTheta = (theta0 + theta1) / 2;
+    pushSmoothQuadHex(
+      sink,
+      apsePoint(spec.radiusMeters + 0.005, theta0, spec.stoneTopY),
+      apsePoint(spec.radiusMeters + 0.005, theta0, spec.drumTopY),
+      apsePoint(spec.radiusMeters + 0.005, theta1, spec.drumTopY),
+      apsePoint(spec.radiusMeters + 0.005, theta1, spec.stoneTopY),
+      apseRadialNormal(theta0),
+      apseRadialNormal(theta0),
+      apseRadialNormal(theta1),
+      apseRadialNormal(theta1),
+      COLUMN_WHITE,
+      0.9,
+    );
+    drumSegments += 1;
+    for (const [y0, y1, radius, tint] of [
+      [spec.stoneTopY - 0.1, spec.stoneTopY + 0.16, spec.radiusMeters + 0.14, 0.95],
+      [spec.drumTopY - 0.34, spec.drumTopY, spec.radiusMeters + 0.13, 0.98],
+    ] as const) {
+      pushSmoothQuadHex(
+        sink,
+        apsePoint(radius, theta0, y0),
+        apsePoint(radius, theta0, y1),
+        apsePoint(radius, theta1, y1),
+        apsePoint(radius, theta1, y0),
+        apseRadialNormal(theta0),
+        apseRadialNormal(theta0),
+        apseRadialNormal(theta1),
+        apseRadialNormal(theta1),
+        TRIM_WHITE,
+        tint,
+      );
+      // Projecting cornice courses are collars, not floating vertical stripes:
+      // connect their underside and top surface back to the drum so grazing
+      // views show a shadowed horizontal construction edge.
+      const hostRadius = spec.radiusMeters + 0.005;
+      for (const [capY, capNormal] of [[y0, [0, -1, 0]], [y1, [0, 1, 0]]] as const) {
+        pushQuadHex(
+          sink,
+          apsePoint(hostRadius, theta0, capY),
+          apsePoint(radius, theta0, capY),
+          apsePoint(radius, theta1, capY),
+          apsePoint(hostRadius, theta1, capY),
+          capNormal,
+          TRIM_WHITE,
+          tint * 0.9,
+        );
+      }
+    }
+  }
+
+  // Shallow semi-conical slate roof: swept sloped strips rise from the drum
+  // eave toward a small cap, replacing the former rectangular hip-block
+  // silhouette while staying within the measured half-drum footprint.
+  const roofInnerRadius = 4;
+  const roofApexY = spec.drumTopY + 1.85;
+  for (let segment = 0; segment < spec.angularSegments; segment += 1) {
+    const theta0 = minTheta + segment * dTheta;
+    const theta1 = theta0 + dTheta;
+    const normalTheta = (theta0 + theta1) / 2;
+    const slopeNormal: [number, number, number] = [
+      Math.sin(normalTheta) * 0.32,
+      0.95,
+      -Math.cos(normalTheta) * 0.32,
+    ];
+    pushQuadHex(
+      sink,
+      apsePoint(spec.radiusMeters + 0.12, theta0, spec.drumTopY - 0.02),
+      apsePoint(roofInnerRadius, theta0, roofApexY),
+      apsePoint(roofInnerRadius, theta1, roofApexY),
+      apsePoint(spec.radiusMeters + 0.12, theta1, spec.drumTopY - 0.02),
+      slopeNormal,
+      ROOF_SLATE,
+      0.9,
+    );
+  }
+  const roofCapOutline: [number, number][] = [[-roofInnerRadius, spec.centerZ]];
+  for (let segment = 0; segment <= spec.angularSegments; segment += 1) {
+    const theta = minTheta + segment * dTheta;
+    const [, , z] = apsePoint(roofInnerRadius, theta, roofApexY);
+    roofCapOutline.push([roofInnerRadius * Math.sin(theta), z]);
+  }
+  roofCapOutline.push([roofInnerRadius, spec.centerZ]);
+  pushPolygonCap(sink, roofCapOutline, undefined, roofApexY, ROOF_SLATE);
+
+  return { stoneTiles, windowOpenings, drumSegments };
+}
+
 function pushCabellPortalReveals(
   sink: CabellSink,
   x: number,
@@ -314,8 +625,10 @@ export function buildCabellLandmark(
 
   // Plinth, central auditorium/front block, lower side wings, and a rear mass
   // that acknowledges the deep OSM footprint without letting it dominate the facade.
-  pushBox(sink, 0, -0.4, 68, 19.5, 0, 0.62, STONE);
-  pushBox(sink, 0, 0, coreW, coreD, 0.55, coreH, BRICK);
+  pushBox(sink, 0, 2.5, 68, 13.5, 0, 0.62, STONE);
+  // The rectangular front range stops at the curved auditorium chord; the
+  // measured rear drum owns everything behind z=-4 rather than a deep brick box.
+  pushBox(sink, 0, 2.5, coreW, 13, 0.55, coreH, BRICK);
   for (const side of [-1, 1]) {
     const x = side * (coreW / 2 + wingW / 2 - 0.35);
     pushBox(sink, x, wingCenterZ, wingW, wingD, 0.55, 7.15, BRICK);
@@ -329,8 +642,7 @@ export function buildCabellLandmark(
     pushBox(sink, side * (coreW / 2 - 0.42), frontZ + 0.03, 0.55, 0.22, 0.6, coreH - 0.7, TRIM_WHITE);
     pushBox(sink, side * (coreW / 2 + wingW - 1.0), wingFrontZ + 0.02, 0.42, 0.2, 0.62, 6.75, TRIM_WHITE);
   }
-  pushBox(sink, 0, -18.3, 35, 23, 0.55, 13.0, BRICK_DARK);
-  pushHipRoof(sink, [[-17.5, -29.8], [17.5, -29.8], [17.5, -6.8], [-17.5, -6.8]], 13.0, 2.0, ROOF_SLATE);
+  const curvedApse = pushCurvedAuditoriumApse(sink);
 
   // Horizontal white ordering: water table, piano nobile band, fascia and the
   // strong continuous architrave beneath the pediment.
@@ -448,6 +760,12 @@ export function buildCabellLandmark(
     recessedPortalLeaves: true,
     windowRevealDepthMeters: CABELL_FACADE_DEPTH_CONSTRUCTION.windowRevealDepthMeters,
     bronzeDoorMaterial: "existing-dark-bronze-palette",
+    curvedRearAuditoriumApse: true,
+    curvedApseRadiusMeters: CABELL_CURVED_APSE.radiusMeters,
+    curvedApseStoneTiles: curvedApse.stoneTiles,
+    curvedApseWindowOpenings: curvedApse.windowOpenings,
+    curvedApseDrumSegments: curvedApse.drumSegments,
+    rectangularRearAuditoriumBox: false,
   };
   cabell.userData.provenance = {
     openingConstruction: {
@@ -455,6 +773,7 @@ export function buildCabellLandmark(
       evidence: CABELL_FRONT_ELEVATION_EVIDENCE.source,
       jambDepth: "derived 100-200 mm walking-scale masonry construction range; not surveyed joinery",
       ornament: "no invented voussoirs, carving, or decorative trim precision",
+      curvedRearApse: `${CABELL_CURVED_APSE.planEvidence}; ${CABELL_CURVED_APSE.photoEvidence}; stone tile sizes/projection depths and exact sash joinery are bounded regularized inference rather than surveyed masonry`,
     },
   };
   cabell.add(body);

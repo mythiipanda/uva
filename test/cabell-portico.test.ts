@@ -8,6 +8,7 @@ import {
   CABELL_FRONT_ELEVATION_EVIDENCE,
   CABELL_OPENING_HIERARCHY,
   CABELL_TEMPLE_FRONT,
+  CABELL_CURVED_APSE,
 } from "../src/game/world/landmarks/cabell";
 import type { WorldSnapshot } from "../src/types/world";
 
@@ -126,6 +127,37 @@ describe("Old Cabell temple-front fidelity", () => {
     expect(hasVertex(stats.positions, openings.sidePortalX, 5.08, 9.37)).toBe(true);
   });
 
+  it("replaces the rectangular rear auditorium box with the measured curved stone drum", () => {
+    const materials = createWorldMaterials();
+    const group = new THREE.Group();
+    buildCabellLandmark(group, [0, 0], world, materials);
+    const cabell = group.getObjectByName("landmark-old-cabell-hall")!;
+    const stats = measureCabell();
+    const spec = CABELL_CURVED_APSE;
+    const curvedWallRadii = stats.positions
+      .filter(([, y, z]) => z < -9 && y >= spec.stoneBaseY - 0.01 && y <= spec.drumTopY + 0.01)
+      .map(([x, , z]) => Math.hypot(x, z - spec.centerZ));
+
+    expect(cabell.userData.features).toMatchObject({
+      curvedRearAuditoriumApse: true,
+      curvedApseRadiusMeters: 18,
+      curvedApseStoneTiles: 604,
+      curvedApseWindowOpenings: 5,
+      curvedApseDrumSegments: 48,
+      rectangularRearAuditoriumBox: false,
+    });
+    expect(curvedWallRadii.length).toBeGreaterThan(2500);
+    expect(Math.min(...curvedWallRadii)).toBeGreaterThan(17.9);
+    expect(Math.max(...curvedWallRadii)).toBeLessThan(18.2);
+    expect(Math.min(...stats.positions.map(([, , z]) => z))).toBeGreaterThan(-22.2);
+    expect(Math.min(...stats.positions.map(([, , z]) => z))).toBeLessThan(-21.9);
+    expect(hasVertex(stats.positions, 0, spec.stoneBaseY, spec.centerZ - (spec.radiusMeters - 0.035))).toBe(true);
+    expect(hasVertex(stats.positions, -(spec.radiusMeters - 0.035), spec.stoneBaseY, spec.centerZ)).toBe(true);
+    expect(hasVertex(stats.positions, spec.radiusMeters - 0.035, spec.stoneBaseY, spec.centerZ)).toBe(true);
+    expect(stats.positions.some(([, , z]) => z < -23)).toBe(false);
+    materials.dispose();
+  });
+
   it("annotates aperture construction and bronze response without invented ornament", () => {
     const materials = createWorldMaterials();
     const group = new THREE.Group();
@@ -152,7 +184,10 @@ describe("Old Cabell temple-front fidelity", () => {
     expect(Math.max(...forwardPorticoXs)).toBeLessThan(9.5);
     expect(stats.meshCount).toBe(1);
     expect(stats.vertexColored).toBe(true);
-    expect(stats.triangles).toBe(3070);
-    expect(stats.triangles).toBeLessThan(3400);
+    // The irregular 604-unit curved ashlar drum deliberately raises the
+    // exact local budget while remaining one merged vertex-colored mesh;
+    // that cost buys the dominant rear elevation rather than invisible filler.
+    expect(stats.triangles).toBe(5373);
+    expect(stats.triangles).toBeLessThan(5600);
   });
 });
