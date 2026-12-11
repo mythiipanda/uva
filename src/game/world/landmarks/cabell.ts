@@ -11,7 +11,7 @@ import {
   TRIM_WHITE,
 } from "../../materials/palette";
 import type { WorldMaterials } from "../../render/materials";
-import { buildGeometry, colorRGB, createSink, pushQuadHex } from "../../render/merge";
+import { buildGeometry, colorRGB, createSink, pushQuadHex, pushTri } from "../../render/merge";
 import { pushHipRoof, pushPolygonCap } from "../extrude";
 import { axisYaw, lawnAxis } from "../lawn";
 import {
@@ -202,15 +202,24 @@ export const CABELL_CURVED_APSE = {
   stoneTopY: 0.4,
   drumTopY: 7.35,
   angularSegments: 48,
-  stoneRows: 12,
+  stoneRows: 24,
   windowCentersDegrees: [-55, -27, 0, 27, 55],
   windowWidthMeters: 1.05,
   windowBottomY: -4.5,
   windowTopY: -1.4,
 } as const;
 
-const APSE_STONE_DARK = 0x5b5147;
-const APSE_STONE_TILES = [0xa08d70, 0x8d7b64, 0xb09a78, 0x7d7060, 0x97836a, 0x6f665c] as const;
+const APSE_STONE_DARK = 0x817262;
+const APSE_STONE_TILES = [
+  0xc2b9a4,
+  0xb5ac97,
+  0xcec4ae,
+  0xa89f8d,
+  0xbfb49e,
+  0x9d9687,
+  0xc8bda2,
+  0xb0a58f,
+] as const;
 
 function apsePoint(radius: number, theta: number, y: number): [number, number, number] {
   return [radius * Math.sin(theta), y, CABELL_CURVED_APSE.centerZ - radius * Math.cos(theta)];
@@ -297,53 +306,148 @@ function pushApseCurvedRect(
   }
 }
 
+function apseTriangleNormal(
+  a: readonly number[],
+  b: readonly number[],
+  c: readonly number[],
+  outward: readonly number[],
+): [number, number, number] {
+  const abx = b[0]! - a[0]!;
+  const aby = b[1]! - a[1]!;
+  const abz = b[2]! - a[2]!;
+  const acx = c[0]! - a[0]!;
+  const acy = c[1]! - a[1]!;
+  const acz = c[2]! - a[2]!;
+  let x = aby * acz - abz * acy;
+  let y = abz * acx - abx * acz;
+  let z = abx * acy - aby * acx;
+  if (x * outward[0]! + y * outward[1]! + z * outward[2]! < 0) {
+    x = -x;
+    y = -y;
+    z = -z;
+  }
+  const length = Math.hypot(x, y, z) || 1;
+  return [x / length, y / length, z / length];
+}
+
+function pushApseStoneQuad(
+  sink: CabellSink,
+  a: readonly number[],
+  b: readonly number[],
+  c: readonly number[],
+  d: readonly number[],
+  outward: readonly number[],
+  hex: number,
+  tint: number,
+): void {
+  // The two triangles intentionally carry their own geometric normals. Small
+  // noncoplanar arris offsets therefore read as a subtly folded rough stone
+  // face rather than as a perfectly flat rectangular tile; no extra triangles,
+  // textures, or noise passes are introduced.
+  const [r, g, bl] = colorRGB(hex);
+  const tintR = r * tint;
+  const tintG = g * tint;
+  const tintB = bl * tint;
+  const firstNormal = apseTriangleNormal(a, b, c, outward);
+  pushTri(sink, a[0]!, a[1]!, a[2]!, b[0]!, b[1]!, b[2]!, c[0]!, c[1]!, c[2]!, firstNormal[0], firstNormal[1], firstNormal[2], tintR, tintG, tintB);
+  const secondNormal = apseTriangleNormal(a, c, d, outward);
+  pushTri(sink, a[0]!, a[1]!, a[2]!, c[0]!, c[1]!, c[2]!, d[0]!, d[1]!, d[2]!, secondNormal[0], secondNormal[1], secondNormal[2], tintR, tintG, tintB);
+}
+
 function pushCurvedAuditoriumApse(sink: CabellSink): { stoneTiles: number; windowOpenings: number; drumSegments: number } {
   const spec = CABELL_CURVED_APSE;
   const minTheta = -Math.PI / 2;
   const maxTheta = Math.PI / 2;
   const dTheta = (maxTheta - minTheta) / spec.angularSegments;
-  const rowHeight = (spec.stoneTopY - spec.stoneBaseY) / spec.stoneRows;
   let stoneTiles = 0;
 
-  // Rough-coursed ashlar: each row has its own deterministic width sequence
-  // instead of a uniform manufactured grid. Units average about 1.3 m wide by
-  // 0.78 m high, with centimetre-scale projection variation and tight mortar
-  // shadow gaps backed by the continuous dark interior/mortar plane.
+  // Pale buff-gray rough-coursed ashlar/rubble: low irregular courses and smaller,
+  // vertically uneven units replace the former large rectangular block grid.
+  // Deterministic width, arris, projection, and buff-tone variation follows
+  // the daytime courtyard photographs' physical scale and construction while staying
+  // type-level masonry rather than a claimed stone-by-stone survey. Mortar is
+  // a thin warm-brown shadow reveal in the recessed backing, not a black grid.
   const arcLength = Math.PI * spec.radiusMeters;
+  const courseWeights = Array.from({ length: spec.stoneRows }, (_, row) => 0.58 + ((row * 23 + 5) % 10) * 0.082);
+  const courseWeightTotal = courseWeights.reduce((sum, weight) => sum + weight, 0);
+  let courseBaseY: number = spec.stoneBaseY;
   for (let row = 0; row < spec.stoneRows; row += 1) {
-    const y0 = spec.stoneBaseY + row * rowHeight + 0.011;
-    const y1 = spec.stoneBaseY + (row + 1) * rowHeight - 0.011;
-    let cursor = row % 2 === 0 ? 0 : -0.42;
+    const rowHeight = (spec.stoneTopY - spec.stoneBaseY) * courseWeights[row]! / courseWeightTotal;
+    const courseTopY = row === spec.stoneRows - 1 ? spec.stoneTopY : courseBaseY + rowHeight;
+    const y0 = courseBaseY + 0.0045;
+    const y1 = courseTopY - 0.0045;
+    let cursor = row % 2 === 0 ? -0.18 : -0.49;
     let tileIndex = 0;
+    let leftBoundaryBottom = (((row * 13 + 2) % 7) - 3) * 0.0055;
+    let leftBoundaryTop = (((row * 17 + 4) % 7) - 3) * 0.0055;
     while (cursor < arcLength) {
-      const widthSeed = (row * 37 + tileIndex * 17) % 11;
-      const nominalWidth = 0.86 + widthSeed * 0.055;
+      const widthSeed = (row * 41 + tileIndex * 19 + ((row + tileIndex) % 5) * 7) % 10;
+      const widthCore = widthSeed === 0 ? 0.38 : widthSeed === 1 ? 0.48 : 0.54 + widthSeed * 0.085;
+      const nominalWidth = widthCore + ((row * 11 + tileIndex * 5) % 3) * 0.025;
       const s0 = Math.max(0, cursor);
       const s1 = Math.min(arcLength, cursor + nominalWidth);
       cursor += nominalWidth;
       tileIndex += 1;
-      if (s1 - s0 < 0.28) continue;
-      const joint = 0.008;
-      const theta0 = minTheta + (s0 + joint) / spec.radiusMeters;
-      const theta1 = minTheta + (s1 - joint) / spec.radiusMeters;
-      if (theta1 <= theta0) continue;
-      const normalTheta = (theta0 + theta1) / 2;
-      const reliefSeed = (row * 29 + tileIndex * 13) % 7;
-      const radialOffset = 0.02 + reliefSeed * 0.006;
-      const cornerRelief = ((row * 19 + tileIndex * 23) % 5) * 0.004;
-      const hex = APSE_STONE_TILES[(row * 5 + tileIndex * 3 + (row + tileIndex) % 2) % APSE_STONE_TILES.length]!;
-      pushQuadHex(
+      if (s1 - s0 < 0.24) continue;
+      const joint = 0.004;
+      // Adjacent stones in a course share each slanted arris boundary. This
+      // keeps vertical mortar shadows thin and construction-like while still
+      // avoiding the manufactured rectangular grid of the prior tile wall.
+      const rightBoundaryBottom = (((row * 13 + tileIndex * 7 + 2) % 7) - 3) * 0.0055;
+      const rightBoundaryTop = (((row * 17 + tileIndex * 11 + 4) % 7) - 3) * 0.0055;
+      const theta0Bottom = minTheta + (s0 + joint + leftBoundaryBottom) / spec.radiusMeters;
+      const theta0Top = minTheta + (s0 + joint + leftBoundaryTop) / spec.radiusMeters;
+      const theta1Top = minTheta + (s1 - joint + rightBoundaryTop) / spec.radiusMeters;
+      const theta1Bottom = minTheta + (s1 - joint + rightBoundaryBottom) / spec.radiusMeters;
+      leftBoundaryBottom = rightBoundaryBottom;
+      leftBoundaryTop = rightBoundaryTop;
+      if (theta1Bottom <= theta0Bottom || theta1Top <= theta0Top) continue;
+      const normalTheta = (theta0Bottom + theta1Bottom + theta0Top + theta1Top) / 4;
+      const reliefSeed = (row * 31 + tileIndex * 13) % 7;
+      const radialOffset = 0.012 + reliefSeed * 0.004;
+      const arrisSeed = (row * 19 + tileIndex * 23) % 6;
+      const cornerRelief = arrisSeed * 0.0068;
+      const tileWidthMeters = s1 - s0;
+      const verticalWindowOverlap = y1 > spec.windowBottomY - 0.12 && y0 < spec.windowTopY + 0.12;
+      const overlapsWindow = verticalWindowOverlap && spec.windowCentersDegrees.some((degrees) => {
+        const windowTheta = degrees * Math.PI / 180;
+        return Math.abs(normalTheta - windowTheta) * spec.radiusMeters < tileWidthMeters / 2 + spec.windowWidthMeters / 2 + 0.16;
+      });
+      // Rough stones may project several centimetres in plain wall, but the
+      // unclipped type-level wall keeps sash planes readable by using a lower
+      // arris envelope behind openings. Pale casings remain the outermost edge.
+      const maxRelief = overlapsWindow ? 0.052 : 0.07;
+      const highOppositeArris = arrisSeed % 2 === 0;
+      const r00 = Math.min(maxRelief, radialOffset + cornerRelief * (highOppositeArris ? 0.16 : 0.72));
+      const r01 = Math.min(maxRelief, radialOffset + cornerRelief * (highOppositeArris ? 0.94 : 0.2));
+      const r11 = Math.min(maxRelief, radialOffset + cornerRelief * (highOppositeArris ? 0.24 : 0.9));
+      const r10 = Math.min(maxRelief, radialOffset + cornerRelief * (highOppositeArris ? 0.86 : 0.3));
+      const verticalSeed = row * 29 + tileIndex * 17;
+      // Heights vary within each rough course: some units shoulder slightly
+      // into the next bed while others sit short, breaking the manufactured
+      // constant-height ashlar grid without pretending to survey individual stones.
+      const courseBottomAdjust = ((verticalSeed % 7) - 3) * 0.005;
+      const courseTopAdjust = (((verticalSeed + 4) % 7) - 3) * 0.005;
+      const stoneBottom = Math.max(spec.stoneBaseY + 0.004, y0 - courseBottomAdjust);
+      const stoneTop = Math.min(spec.stoneTopY - 0.004, y1 + courseTopAdjust);
+      const bottomLift0 = ((verticalSeed % 5) - 2) * 0.012;
+      const bottomLift1 = (((verticalSeed + 2) % 5) - 2) * 0.012;
+      const topDrop1 = (((verticalSeed + 3) % 5) - 2) * 0.012;
+      const topDrop0 = (((verticalSeed + 1) % 5) - 2) * 0.012;
+      const hex = APSE_STONE_TILES[(row * 5 + tileIndex * 3 + (row + tileIndex) % 3) % APSE_STONE_TILES.length]!;
+      pushApseStoneQuad(
         sink,
-        apsePoint(spec.radiusMeters + radialOffset, theta0, y0),
-        apsePoint(spec.radiusMeters + radialOffset + cornerRelief * 0.4, theta0, y1),
-        apsePoint(spec.radiusMeters + radialOffset + cornerRelief, theta1, y1),
-        apsePoint(spec.radiusMeters + radialOffset - cornerRelief * 0.35, theta1, y0),
+        apsePoint(spec.radiusMeters + r00, theta0Bottom, stoneBottom + bottomLift0),
+        apsePoint(spec.radiusMeters + r01, theta0Top, stoneTop + topDrop0),
+        apsePoint(spec.radiusMeters + r11, theta1Top, stoneTop + topDrop1),
+        apsePoint(spec.radiusMeters + r10, theta1Bottom, stoneBottom + bottomLift1),
         apseStoneFaceNormal(normalTheta, row, tileIndex),
         hex,
-        0.82 + ((row * 13 + tileIndex * 17) % 11) * 0.032,
+        0.9 + ((row * 13 + tileIndex * 17) % 9) * 0.018,
       );
       stoneTiles += 1;
     }
+    courseBaseY = courseTopY;
   }
 
   // Dark continuous backing is both the shadowed mortar/interior plane and the
@@ -364,7 +468,7 @@ function pushCurvedAuditoriumApse(sink: CabellSink): { stoneTiles: number; windo
       apsePoint(spec.radiusMeters - 0.035, theta1, spec.stoneBaseY),
       [Math.sin(normalTheta), 0, -Math.cos(normalTheta)],
       APSE_STONE_DARK,
-      0.92,
+      1.04,
     );
   }
 
