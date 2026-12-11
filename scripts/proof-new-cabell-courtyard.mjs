@@ -1640,12 +1640,13 @@ const rendererCostComparison = (() => {
     const exactZeroNonTriangleResourceDeltas = deltas.calls === 0 && deltas.geometries === 0 && deltas.textures === 0 && deltas.programs === 0;
     const isBenchView = result.id.startsWith("bench-");
     const isControlView = result.id === "non-nc-rotunda-control";
-    // NCWINDOW1 deliberately adds exactly 480 New-Cabell triangles. They are
-    // part of the two merged landmark meshes, so every New-Cabell view submits
-    // them when that mesh is visible; the non-New-Cabell control must remain
-    // exactly zero. Draw calls, geometries, textures, and programs never change.
-    const expectedTriangleDelta = isControlView ? 0 : 480;
-    const triangleDeltaWithinNcwindowContract = deltas.triangles === expectedTriangleDelta;
+    // NCWINDOW1 deliberately adds exactly 480 New-Cabell triangles and
+    // OLDCABELLSTONE1 deliberately adds exactly 1,776 Cabell triangles. Both are
+    // part of merged landmark meshes, so every courtyard view submits them when
+    // those meshes are visible; the non-New-Cabell control must remain exactly
+    // zero. Draw calls, geometries, textures, and programs never change.
+    const expectedTriangleDelta = isControlView ? 0 : 2256;
+    const triangleDeltaWithinIntegratedContract = deltas.triangles === expectedTriangleDelta;
     // NCBENCHLIGHT1 hard contract: repeated identical frames in bench views may
     // not regress >+0.05 ms mean or >+0.10 ms p95 in either total frame or the
     // webgl-render phase. The non-New-Cabell control is a strict mean-only
@@ -1666,7 +1667,7 @@ const rendererCostComparison = (() => {
       afterWebglRenderTiming: result.webglRenderTiming,
       frameDeltaMs,
       exactZeroNonTriangleResourceDeltas,
-      triangleDeltaWithinNcwindowContract,
+      triangleDeltaWithinIntegratedContract,
       frameCostWithinCeilings,
     };
   });
@@ -1676,7 +1677,7 @@ const rendererCostComparison = (() => {
     baselineUseDisclosure: "baseline JSON must come from the preserved exact pre-edit production bundle for the current integration commit; Node-side scans inside that baseline artifact are not base-source evidence and are used only for browser renderer/frame/visual comparison",
     frameTimingMethodology: "production strict-port preview, real NVIDIA Vulkan, deterministic hidden avatar/NPC flags, quiet serialized run; after each teleport the first 350 ms of settle/view-first-use frames are discarded, then repeated identical frames are measured for 1500 ms; no statistical outlier trimming, hidden compile, or concurrent build is allowed",
     exactZeroNonTriangleResourceDeltas: rows.length > 0 && rows.every((row) => row.exactZeroNonTriangleResourceDeltas),
-    triangleDeltaWithinNcwindowContract: rows.length > 0 && rows.every((row) => row.triangleDeltaWithinNcwindowContract),
+    triangleDeltaWithinIntegratedContract: rows.length > 0 && rows.every((row) => row.triangleDeltaWithinIntegratedContract),
     frameCostWithinCeilings: rows.length > 0 && rows.every((row) => row.frameCostWithinCeilings),
     views: rows,
   };
@@ -1700,7 +1701,7 @@ const summary = {
   courtConstructionProof,
   quietFrameEvidence,
   rendererCostComparison,
-  ok: consoleErrors.length === 0 && pageErrors.length === 0 && gpuAcceptable && machineSupport.walkwaySupported && machineSupport.stairTreadsSupported && Object.values(courtConstructionProof.gates).every(Boolean) && Object.values(benchProof.gates).every(Boolean) && quietFrameEvidence.meanMs && quietFrameEvidence.p95Ms && (rendererCostComparison.exactZeroNonTriangleResourceDeltas !== false) && (rendererCostComparison.triangleDeltaWithinNcwindowContract !== false) && (rendererCostComparison.frameCostWithinCeilings !== false) && results.every((result) => !result.collisionViolation && result.settleStable),
+  ok: consoleErrors.length === 0 && pageErrors.length === 0 && gpuAcceptable && machineSupport.walkwaySupported && machineSupport.stairTreadsSupported && Object.values(courtConstructionProof.gates).every(Boolean) && Object.values(benchProof.gates).every(Boolean) && quietFrameEvidence.meanMs && quietFrameEvidence.p95Ms && (rendererCostComparison.exactZeroNonTriangleResourceDeltas !== false) && (rendererCostComparison.triangleDeltaWithinIntegratedContract !== false) && (rendererCostComparison.frameCostWithinCeilings !== false) && results.every((result) => !result.collisionViolation && result.settleStable),
   totals: {
     views: results.length,
     collisionViolations: results.filter((result) => result.collisionViolation).length,
