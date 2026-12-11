@@ -409,6 +409,51 @@ function pushNewCabellBenchLightQuad(
   }
 }
 
+function pushVerticalTonePanel(
+  solid: ReturnType<typeof createSink>,
+  frame: FacadeFrame,
+  along: number,
+  centerY: number,
+  width: number,
+  height: number,
+  outward: number,
+  hex: number,
+  bottomTint: number,
+  topTint: number,
+): void {
+  // Same two-triangle cost as pushPanel, but exact vertical corner colors keep
+  // large linen blind planes from reading as uniform boards. Because both
+  // bottom vertices and both top vertices share a tone, interpolation is purely
+  // vertical and independent of the diagonal triangulation.
+  const y0 = centerY - height / 2;
+  const y1 = centerY + height / 2;
+  const a = facadePoint3(frame, along - width / 2, outward, y0);
+  const b = facadePoint3(frame, along + width / 2, outward, y0);
+  const c = facadePoint3(frame, along + width / 2, outward, y1);
+  const d = facadePoint3(frame, along - width / 2, outward, y1);
+  const normal: readonly [number, number, number] = [frame.nx, 0, frame.nz];
+  const abx = b[0] - a[0];
+  const aby = b[1] - a[1];
+  const abz = b[2] - a[2];
+  const acx = c[0] - a[0];
+  const acy = c[1] - a[1];
+  const acz = c[2] - a[2];
+  const crossX = aby * acz - abz * acy;
+  const crossY = abz * acx - abx * acz;
+  const crossZ = abx * acy - aby * acx;
+  const flip = crossX * normal[0] + crossZ * normal[2] < 0;
+  const [r, g, bl] = colorRGB(hex);
+  const bottom: readonly [number, number, number] = [r * bottomTint, g * bottomTint, bl * bottomTint];
+  const top: readonly [number, number, number] = [r * topTint, g * topTint, bl * topTint];
+  if (flip) {
+    pushPerVertexColorTri(solid, a, d, c, normal, bottom, top, top);
+    pushPerVertexColorTri(solid, a, c, b, normal, bottom, top, bottom);
+  } else {
+    pushPerVertexColorTri(solid, a, b, c, normal, bottom, bottom, top);
+    pushPerVertexColorTri(solid, a, c, d, normal, bottom, top, top);
+  }
+}
+
 function pushOrientedTri(
   solid: ReturnType<typeof createSink>,
   a: readonly [number, number, number],
@@ -1718,10 +1763,13 @@ function pushCourtyardPier(
 const COURTYARD_LONG_WALL_BAYS = 6;
 const COURTYARD_LARGE_WINDOW_ROWS = 4;
 const COURTYARD_WINDOW_VERTICAL_PITCH = 3.4;
-const COURTYARD_LARGE_WINDOW_WIDTH = 3.2;
-const COURTYARD_LARGE_WINDOW_HEIGHT = 2.25;
+const COURTYARD_LARGE_WINDOW_WIDTH_NARROW = 2.35;
+const COURTYARD_LARGE_WINDOW_WIDTH_WIDE = 2.85;
+const COURTYARD_LARGE_WINDOW_HEIGHT = 2.05;
 const COURTYARD_WINDOW_CASING = 0.11;
 const COURTYARD_WINDOW_GLASS_OUTWARD = 0.055;
+const COURTYARD_WINDOW_BLIND_OUTWARD = 0.067;
+const COURTYARD_WINDOW_SASH_OUTWARD = 0.091;
 const COURTYARD_WINDOW_CASING_OUTWARD = 0.18;
 const COURTYARD_WINDOW_SILL_OUTWARD = 0.25;
 const COURTYARD_FIRST_LARGE_WINDOW_CENTER_Y = 3.55;
@@ -1735,13 +1783,50 @@ interface CourtyardPunchedRhythmSummary {
   readonly largeOpenings: number;
   readonly upperOpenings: number;
   readonly bayPitchMeters: number;
-  readonly largeWindowWidthMeters: number;
+  readonly narrowLargeWindowWidthMeters: number;
+  readonly wideLargeWindowWidthMeters: number;
   readonly largeWindowHeightMeters: number;
   readonly verticalPitchMeters: number;
   readonly casingMeters: number;
   readonly revealDepthMeters: number;
   readonly sillProjectionMeters: number;
   readonly walkingScaleReveals: number;
+}
+
+function pushBeveledCourtyardCasingSide(
+  solid: ReturnType<typeof createSink>,
+  frame: FacadeFrame,
+  along: number,
+  side: number,
+  windowWidth: number,
+  y0: number,
+  y1: number,
+): void {
+  // Replacement-first depth construction: this one sheared quad is both the
+  // slim pale exterior casing and the masonry reveal. Its inner arris meets the
+  // punched opening at the recessed glass plane while its outer arris reaches
+  // the proud casing plane, avoiding the former floating front-only strip.
+  const half = windowWidth / 2;
+  const innerAlong = along + side * half;
+  const outerAlong = along + side * (half + COURTYARD_WINDOW_CASING);
+  const inner = COURTYARD_WINDOW_GLASS_OUTWARD;
+  const outer = COURTYARD_WINDOW_CASING_OUTWARD;
+  const depth = outer - inner;
+  const normalLength = Math.hypot(depth, COURTYARD_WINDOW_CASING);
+  pushOrientedQuad(
+    solid,
+    facadePoint3(frame, innerAlong, inner, y0),
+    facadePoint3(frame, outerAlong, outer, y0),
+    facadePoint3(frame, outerAlong, outer, y1),
+    facadePoint3(frame, innerAlong, inner, y1),
+    [
+      (frame.nx * COURTYARD_WINDOW_CASING - frame.tx * side * depth) / normalLength,
+      0,
+      (frame.nz * COURTYARD_WINDOW_CASING - frame.tz * side * depth) / normalLength,
+    ],
+    TRIM_WHITE,
+    side < 0 ? 0.76 : 0.84,
+  );
 }
 
 function pushContinuousPunchedWindowCourses(
@@ -1777,8 +1862,16 @@ function pushContinuousPunchedWindowCourses(
 }
 
 /** Evidence-bounded inner-court punched-window rhythm on the two measured
- * 29.585 m long walls only. Counts and wall registration are direct/derived;
- * dimensions are bounded regularized inference, not a measured window survey. */
+ * 29.585 m long walls only. Counts and wall registration are direct/derived.
+ * Daylight and dusk courtyard evidence shows two related punched-window
+ * families rather than one identical sheet: the west/receding long wall reads
+ * materially narrower, while the east/right long wall carries broader composite
+ * openings with cream lined shades above a lower three-lite sash. Separate
+ * narrow end-wall double-hung evidence confirms that the courtyard is not a
+ * single-width system, but that end-wall family is not extrapolated onto these
+ * long walls. Exact surveyed dimensions are unresolved; 2.35/2.85 x 2.05 m is
+ * restrained bounded inference from the brick module and visible sash
+ * proportions, not a window-by-window survey. */
 function pushCourtyardFacadeBands(
   solid: ReturnType<typeof createSink>,
   glazing: ReturnType<typeof createSink>,
@@ -1793,9 +1886,11 @@ function pushCourtyardFacadeBands(
   for (const spec of courtyardWallSpecs(cx, cz)) {
     if (spec.length < 15) continue;
     longSegments += 1;
+    const wallIndex = longSegments - 1;
+    const largeWindowWidth = wallIndex === 0 ? COURTYARD_LARGE_WINDOW_WIDTH_NARROW : COURTYARD_LARGE_WINDOW_WIDTH_WIDE;
     bayPitchMeters = spec.length / COURTYARD_LONG_WALL_BAYS;
     const firstCenterAlong = -spec.length / 2 + bayPitchMeters / 2;
-    const rhythmWidth = (COURTYARD_LONG_WALL_BAYS - 1) * bayPitchMeters + COURTYARD_LARGE_WINDOW_WIDTH + COURTYARD_WINDOW_CASING * 2;
+    const rhythmWidth = (COURTYARD_LONG_WALL_BAYS - 1) * bayPitchMeters + largeWindowWidth + COURTYARD_WINDOW_CASING * 2;
     walkingScaleReveals += 1;
     for (let row = 0; row < COURTYARD_LARGE_WINDOW_ROWS; row += 1) {
       const centerY = COURTYARD_FIRST_LARGE_WINDOW_CENTER_Y + row * COURTYARD_WINDOW_VERTICAL_PITCH;
@@ -1803,28 +1898,64 @@ function pushCourtyardFacadeBands(
       const y1 = centerY + COURTYARD_LARGE_WINDOW_HEIGHT / 2;
       pushContinuousPunchedWindowCourses(solid, spec.frame, rhythmWidth, y0, y1, row === 0);
       const lowerHeight = COURTYARD_LARGE_WINDOW_HEIGHT * 0.4;
-      const upperHeight = COURTYARD_LARGE_WINDOW_HEIGHT - lowerHeight;
       const divisionY = y0 + lowerHeight;
       for (let bay = 0; bay < COURTYARD_LONG_WALL_BAYS; bay += 1) {
         const along = firstCenterAlong + bay * bayPitchMeters;
-        const glassWidth = COURTYARD_LARGE_WINDOW_WIDTH - 0.04;
-        // The composite opening is split at 40/60 percent: a lower darker sash
-        // band and a visibly larger upper translucent field. Exact muntin sizes
-        // are unresolved, so restrained separated planes carry the division.
-        pushPanel(glazing, spec.frame, along, (y0 + divisionY) / 2, glassWidth, lowerHeight, COURTYARD_WINDOW_GLASS_OUTWARD, MEMGYM_GLASS, 0.48);
-        pushPanel(glazing, spec.frame, along, (divisionY + y1) / 2, glassWidth, upperHeight, COURTYARD_WINDOW_GLASS_OUTWARD, GLASS, 1.35);
-        for (const side of [-1, 1]) {
+        const glassWidth = largeWindowWidth - 0.04;
+        // Courtyard evidence is a repeatable physical sash hierarchy rather
+        // than a uniform glass sheet: a dark lower three-lite sliding/open
+        // band, a thick pale transom rail, and cream lined shades above it.
+        // The same photograph also shows minority full-drop and raised-shade
+        // states. Those two documented states are distributed as a stable
+        // row/bay pattern; no warm dusk emission or per-window novel detail is
+        // invented. Exact slat spacing and sash profiles remain bounded
+        // inference, so the strips are deliberately broad and restrained.
+        const fullDrop = (row + bay * 2 + wallIndex) % 7 === 0;
+        const raisedDrop = !fullDrop && (row * 2 + bay + wallIndex) % 5 === 0;
+        const blindDrop = fullDrop ? 0.86 : raisedDrop ? 0.52 : 0.6;
+        const blindBottomY = y1 - COURTYARD_LARGE_WINDOW_HEIGHT * blindDrop;
+        const blindHeight = y1 - blindBottomY;
+        pushPanel(glazing, spec.frame, along, (y0 + divisionY) / 2, glassWidth, lowerHeight, COURTYARD_WINDOW_GLASS_OUTWARD, MEMGYM_GLASS, 0.42);
+        // Three coplanar-but-nonoverlapping tonal bands cost exactly the same
+        // six triangles as one blind card plus two raised slat strips. Resetting
+        // the vertical tone at each band boundary gives a restrained linen/
+        // venetian line rhythm at walking scale without boarded-up blank cards,
+        // barcode striping, textures, or extra draw ownership.
+        for (let band = 0; band < 3; band += 1) {
+          const bandTopY = y1 - blindHeight * (band / 3);
+          const bandBottomY = y1 - blindHeight * ((band + 1) / 3);
+          pushVerticalTonePanel(
+            solid,
+            spec.frame,
+            along,
+            (bandBottomY + bandTopY) / 2,
+            glassWidth,
+            bandTopY - bandBottomY,
+            COURTYARD_WINDOW_BLIND_OUTWARD,
+            TRIM_WHITE,
+            fullDrop ? 0.68 : 0.74,
+            fullDrop ? 0.8 : 0.87,
+          );
+        }
+        // The lower band is a three-lite sash in the close courtyard evidence.
+        // Two interior meeting stiles plus the continuous sill/head courses
+        // carry that division without a coplanar applique grid.
+        pushPanel(solid, spec.frame, along, divisionY, glassWidth + 0.02, 0.095, COURTYARD_WINDOW_SASH_OUTWARD, TRIM_WHITE, 0.94);
+        for (const muntinOffset of [-glassWidth / 6, glassWidth / 6]) {
           pushPanel(
             solid,
             spec.frame,
-            along + side * (COURTYARD_LARGE_WINDOW_WIDTH / 2 + COURTYARD_WINDOW_CASING / 2),
-            centerY,
-            COURTYARD_WINDOW_CASING,
-            COURTYARD_LARGE_WINDOW_HEIGHT,
-            COURTYARD_WINDOW_CASING_OUTWARD,
-            COURTYARD_STONE_FACE,
-            side < 0 ? 0.82 : 0.9,
+            along + muntinOffset,
+            (y0 + divisionY) / 2,
+            0.085,
+            lowerHeight - 0.1,
+            COURTYARD_WINDOW_SASH_OUTWARD,
+            TRIM_WHITE,
+            0.9,
           );
+        }
+        for (const side of [-1, 1]) {
+          pushBeveledCourtyardCasingSide(solid, spec.frame, along, side, largeWindowWidth, y0, y1);
         }
         largeOpenings += 1;
       }
@@ -1837,9 +1968,23 @@ function pushCourtyardFacadeBands(
     pushContinuousPunchedWindowCourses(solid, spec.frame, upperRhythmWidth, upperY0, upperY1, false);
     for (let bay = 0; bay < COURTYARD_LONG_WALL_BAYS; bay += 1) {
       const along = firstCenterAlong + bay * bayPitchMeters;
-      // One simplified smaller upper sash row is direct visible evidence. Its
-      // exact width/height and internal sash sizes remain bounded inference.
-      pushPanel(glazing, spec.frame, along, upperCenterY, COURTYARD_UPPER_WINDOW_WIDTH, COURTYARD_UPPER_WINDOW_HEIGHT, COURTYARD_WINDOW_GLASS_OUTWARD, GLASS, 0.92);
+      // One simplified smaller upper opening row is direct visible evidence.
+      // Exact sash sizes remain bounded inference. A cost-neutral vertical tone
+      // card replaces the former cyan sticker: darker toward the lower sash and
+      // pale linen above, consistent with the same shaded punched-window family
+      // but without spending large-opening transom/stile triangles at roofline.
+      pushVerticalTonePanel(
+        solid,
+        spec.frame,
+        along,
+        upperCenterY,
+        COURTYARD_UPPER_WINDOW_WIDTH,
+        COURTYARD_UPPER_WINDOW_HEIGHT,
+        COURTYARD_WINDOW_BLIND_OUTWARD,
+        TRIM_WHITE,
+        0.42,
+        0.82,
+      );
       upperOpenings += 1;
     }
   }
@@ -1850,7 +1995,8 @@ function pushCourtyardFacadeBands(
     largeOpenings,
     upperOpenings,
     bayPitchMeters,
-    largeWindowWidthMeters: COURTYARD_LARGE_WINDOW_WIDTH,
+    narrowLargeWindowWidthMeters: COURTYARD_LARGE_WINDOW_WIDTH_NARROW,
+    wideLargeWindowWidthMeters: COURTYARD_LARGE_WINDOW_WIDTH_WIDE,
     largeWindowHeightMeters: COURTYARD_LARGE_WINDOW_HEIGHT,
     verticalPitchMeters: COURTYARD_WINDOW_VERTICAL_PITCH,
     casingMeters: COURTYARD_WINDOW_CASING,
@@ -3896,7 +4042,8 @@ export function buildNewCabellLandmark(
     courtyardPunchedWindowLargeOpenings: courtyardFacadeBands.largeOpenings,
     courtyardPunchedWindowUpperOpenings: courtyardFacadeBands.upperOpenings,
     courtyardPunchedWindowBayPitchMeters: courtyardFacadeBands.bayPitchMeters,
-    courtyardPunchedWindowLargeWidthMeters: courtyardFacadeBands.largeWindowWidthMeters,
+    courtyardPunchedWindowNarrowLargeWidthMeters: courtyardFacadeBands.narrowLargeWindowWidthMeters,
+    courtyardPunchedWindowWideLargeWidthMeters: courtyardFacadeBands.wideLargeWindowWidthMeters,
     courtyardPunchedWindowLargeHeightMeters: courtyardFacadeBands.largeWindowHeightMeters,
     courtyardPunchedWindowVerticalPitchMeters: courtyardFacadeBands.verticalPitchMeters,
     courtyardPunchedWindowCasingMeters: courtyardFacadeBands.casingMeters,

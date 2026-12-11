@@ -183,7 +183,7 @@ function courtyardPunchedWindowGeometrySummary(object: THREE.Object3D): Courtyar
         }
         if (!blueGlassVertex) {
           if (outward >= 0.17) minimumCasingOutward = Math.min(minimumCasingOutward, outward);
-          if (Math.abs(y - 4.675) <= 0.006 && outward >= 0.05 && outward <= 0.19) lowestHeadRevealVertices += 1;
+          if (Math.abs(y - 4.575) <= 0.006 && outward >= 0.05 && outward <= 0.19) lowestHeadRevealVertices += 1;
         }
       }
     }
@@ -337,16 +337,17 @@ describe("New Cabell Hall measured massing", () => {
 
     // The exact pre-planting total was 3,868 triangles. The courtyard
     // planting reconstruction deliberately adds 1,100 triangles for 56
-    // compound eight-sided/three-crown shrub mounds: continuous mature
-    // planting along the bench/stone-side bed and sparse young planting over
-    // facade-side mulch. That visible walking-scale silhouette is the lane's
-    // product cost, not hidden filler; the result still uses only two merged
-    // meshes and adds no material, texture, program, light, collision, mesh
-    // bucket, or draw-call owner.
-    expect(triangles).toBe(4968);
+    // compound eight-sided/three-crown shrub mounds. NCWINDOW1 then adds 480
+    // triangles across 48 long-wall openings: three tonal blind bands replace
+    // the upper flat glass quad with only four net triangles per opening, and
+    // one thick transom rail plus two lower meeting stiles add six more. That visible
+    // walking-scale sash/blind construction is the lane's product cost, not hidden filler; the result still uses only
+    // two merged meshes and adds no material, texture, program, light,
+    // collision, mesh bucket, or draw-call owner.
+    expect(triangles).toBe(5448);
     expect(triangles).toBeGreaterThan(4900);
-    expect(triangles - 3868).toBe(1100);
-    expect(triangles).toBeLessThanOrEqual(5000);
+    expect(triangles - 3868).toBe(1580);
+    expect(triangles).toBeLessThanOrEqual(5468);
     let mergedMeshCount = 0;
     landmark.traverse((child) => {
       if (child instanceof THREE.Mesh) mergedMeshCount += 1;
@@ -423,10 +424,13 @@ describe("New Cabell Hall measured massing", () => {
     expect(features.courtyardPunchedWindowLargeOpenings).toBe(48);
     expect(features.courtyardPunchedWindowUpperOpenings).toBe(12);
     expect(features.courtyardPunchedWindowBayPitchMeters).toBeCloseTo(29.58462438497403 / 6, 5);
-    expect(features.courtyardPunchedWindowLargeWidthMeters).toBeGreaterThanOrEqual(3.0);
-    expect(features.courtyardPunchedWindowLargeWidthMeters).toBeLessThanOrEqual(3.4);
-    expect(features.courtyardPunchedWindowLargeHeightMeters).toBeGreaterThanOrEqual(2.0);
-    expect(features.courtyardPunchedWindowLargeHeightMeters).toBeLessThanOrEqual(2.4);
+    // NCWINDOW1 deliberately corrects the overscaled uniform 3.2 m sheets.
+    // Daylight/dusk courtyard evidence supports narrower near-square openings on
+    // the west/receding wall and broader composite sash openings on the east/right
+    // wall; exact dimensions remain bounded inference rather than a survey.
+    expect(features.courtyardPunchedWindowNarrowLargeWidthMeters).toBeCloseTo(2.35, 5);
+    expect(features.courtyardPunchedWindowWideLargeWidthMeters).toBeCloseTo(2.85, 5);
+    expect(features.courtyardPunchedWindowLargeHeightMeters).toBeCloseTo(2.05, 5);
     expect(features.courtyardPunchedWindowVerticalPitchMeters).toBeGreaterThanOrEqual(3.3);
     expect(features.courtyardPunchedWindowVerticalPitchMeters).toBeLessThanOrEqual(3.5);
     expect(features.courtyardPunchedWindowCasingMeters).toBeGreaterThanOrEqual(0.08);
@@ -481,13 +485,15 @@ describe("New Cabell Hall measured massing", () => {
     // Independent geometry proof for NCFACADE2: the long-wall punched rhythm
     // is real separated geometry rather than coplanar window stickers. The
     // triangle-soup vertex counts are exact consequences of 48 composite large
-    // openings (two glazing quads each) and 12 simplified upper sashes (one
-    // glazing quad each). Twelve vertical glass edge columns per long wall are
+    // openings (one lower open-glazing quad each; the upper field is now the
+    // opaque lined blind rather than a second cyan sheet) and 12 simplified
+    // upper roofline openings are now cost-neutral toned shade/sash cards with
+    // zero cyan glazing quads. Twelve vertical glass edge columns per long wall are
     // the paired edges of the six regular bays. The lowest continuous head
     // reveal retains a physical underside surface spanning from glass to casing.
     const punched = courtyardPunchedWindowGeometrySummary(landmark);
-    expect(punched.largeGlassVertices).toBe(48 * 12);
-    expect(punched.upperGlassVertices).toBe(12 * 6);
+    expect(punched.largeGlassVertices).toBe(48 * 6);
+    expect(punched.upperGlassVertices).toBe(0);
     expect(punched.rowCount).toBe(4);
     expect(punched.glassEdgeColumnCount).toBe(24);
     expect(punched.lowestHeadRevealVertices).toBeGreaterThanOrEqual(12);
@@ -1199,7 +1205,10 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
     expect(support).toHaveLength(94);
     // The metadata recipients are unchanged; only the lane-local continuous
     // planting/mulch construction raises the non-recipient landmark total.
-    expect(triangles.filter((triangle) => triangle.benchLightRole === null)).toHaveLength(4968 - 126);
+    // NCWINDOW1 exact-owner update: the 480 added sash/blind triangles are not
+    // concealed-bench-light recipients, so the non-recipient count rises with
+    // the deliberate New-Cabell window construction total.
+    expect(triangles.filter((triangle) => triangle.benchLightRole === null)).toHaveLength(5448 - 126);
 
     const recipients = [...gravel, ...underside, ...support];
     for (const triangle of recipients) {

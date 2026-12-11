@@ -1393,14 +1393,19 @@ function measureCourtConstructionProof() {
       visibleSupport65mm: visibleSupportMaxErrorMm <= 65,
       overlapZero: overlapAreaSquareMeters <= 0.0005,
       trianglePositiveDeltaRequired: geometry.isolatedTriangles > 3155,
-      triangleExactLayeredPlantingContract4968: geometry.isolatedTriangles === 4968,
-      triangleDeltaInsideApproved1100: geometry.isolatedTriangles - 3868 === 1100,
-      triangleHardCeiling5000: geometry.isolatedTriangles <= 5000,
-      exactVertexMemoryContract: geometry.vertexCount === 14904
-        && geometry.attributeBytes.position === 178848
-        && geometry.attributeBytes.normal === 178848
-        && geometry.attributeBytes.color === 178848
-        && geometry.attributeBytes.total === 536544,
+      // NCWINDOW1 exact-owner redesign: 48 long-wall composite openings add
+      // ten net triangles each (480 total): three tonal blind bands cost four
+      // net triangles per opening after replacing the upper cyan glass quad,
+      // while the transom and lower sash stiles add six. The prior 4,968 planting
+      // exact contract is therefore intentionally superseded only inside this New-Cabell proof.
+      triangleExactNcwindowSashContract5448: geometry.isolatedTriangles === 5448,
+      triangleDeltaInsideApproved1580: geometry.isolatedTriangles - 3868 === 1580,
+      triangleHardCeiling5468: geometry.isolatedTriangles <= 5468,
+      exactVertexMemoryContract: geometry.vertexCount === 16344
+        && geometry.attributeBytes.position === 196128
+        && geometry.attributeBytes.normal === 196128
+        && geometry.attributeBytes.color === 196128
+        && geometry.attributeBytes.total === 588384,
       exactlyTwoMeshes: geometry.meshCount === 2,
       exactlyTwoLandmarkMaterials: geometry.materialCount === 2,
       noLandmarkMaterialTexturesAdded: geometry.materialTextureCount === 0,
@@ -1632,9 +1637,15 @@ const rendererCostComparison = (() => {
       webglMean: Number((result.webglRenderTiming.meanMs - (beforeView.webglRenderTiming?.meanMs ?? NaN)).toFixed(4)),
       webglP95: Number((result.webglRenderTiming.p95Ms - (beforeView.webglRenderTiming?.p95Ms ?? NaN)).toFixed(4)),
     };
-    const exactZeroResourceDeltas = Object.values(deltas).every((value) => value === 0);
+    const exactZeroNonTriangleResourceDeltas = deltas.calls === 0 && deltas.geometries === 0 && deltas.textures === 0 && deltas.programs === 0;
     const isBenchView = result.id.startsWith("bench-");
     const isControlView = result.id === "non-nc-rotunda-control";
+    // NCWINDOW1 deliberately adds exactly 480 New-Cabell triangles. They are
+    // part of the two merged landmark meshes, so every New-Cabell view submits
+    // them when that mesh is visible; the non-New-Cabell control must remain
+    // exactly zero. Draw calls, geometries, textures, and programs never change.
+    const expectedTriangleDelta = isControlView ? 0 : 480;
+    const triangleDeltaWithinNcwindowContract = deltas.triangles === expectedTriangleDelta;
     // NCBENCHLIGHT1 hard contract: repeated identical frames in bench views may
     // not regress >+0.05 ms mean or >+0.10 ms p95 in either total frame or the
     // webgl-render phase. The non-New-Cabell control is a strict mean-only
@@ -1654,16 +1665,18 @@ const rendererCostComparison = (() => {
       beforeWebglRenderTiming: beforeView.webglRenderTiming ?? null,
       afterWebglRenderTiming: result.webglRenderTiming,
       frameDeltaMs,
-      exactZeroResourceDeltas,
+      exactZeroNonTriangleResourceDeltas,
+      triangleDeltaWithinNcwindowContract,
       frameCostWithinCeilings,
     };
   });
   return {
     provided: true,
     baselinePath,
-    baselineUseDisclosure: "baseline JSON must come from the preserved exact pre-edit PR96 production bundle; Node-side scans inside that baseline artifact are not base-source evidence and are used only for browser renderer/frame/visual comparison",
+    baselineUseDisclosure: "baseline JSON must come from the preserved exact pre-edit production bundle for the current integration commit; Node-side scans inside that baseline artifact are not base-source evidence and are used only for browser renderer/frame/visual comparison",
     frameTimingMethodology: "production strict-port preview, real NVIDIA Vulkan, deterministic hidden avatar/NPC flags, quiet serialized run; after each teleport the first 350 ms of settle/view-first-use frames are discarded, then repeated identical frames are measured for 1500 ms; no statistical outlier trimming, hidden compile, or concurrent build is allowed",
-    exactZeroResourceDeltas: rows.length > 0 && rows.every((row) => row.exactZeroResourceDeltas),
+    exactZeroNonTriangleResourceDeltas: rows.length > 0 && rows.every((row) => row.exactZeroNonTriangleResourceDeltas),
+    triangleDeltaWithinNcwindowContract: rows.length > 0 && rows.every((row) => row.triangleDeltaWithinNcwindowContract),
     frameCostWithinCeilings: rows.length > 0 && rows.every((row) => row.frameCostWithinCeilings),
     views: rows,
   };
@@ -1687,7 +1700,7 @@ const summary = {
   courtConstructionProof,
   quietFrameEvidence,
   rendererCostComparison,
-  ok: consoleErrors.length === 0 && pageErrors.length === 0 && gpuAcceptable && machineSupport.walkwaySupported && machineSupport.stairTreadsSupported && Object.values(courtConstructionProof.gates).every(Boolean) && Object.values(benchProof.gates).every(Boolean) && quietFrameEvidence.meanMs && quietFrameEvidence.p95Ms && (rendererCostComparison.exactZeroResourceDeltas !== false) && (rendererCostComparison.frameCostWithinCeilings !== false) && results.every((result) => !result.collisionViolation && result.settleStable),
+  ok: consoleErrors.length === 0 && pageErrors.length === 0 && gpuAcceptable && machineSupport.walkwaySupported && machineSupport.stairTreadsSupported && Object.values(courtConstructionProof.gates).every(Boolean) && Object.values(benchProof.gates).every(Boolean) && quietFrameEvidence.meanMs && quietFrameEvidence.p95Ms && (rendererCostComparison.exactZeroNonTriangleResourceDeltas !== false) && (rendererCostComparison.triangleDeltaWithinNcwindowContract !== false) && (rendererCostComparison.frameCostWithinCeilings !== false) && results.every((result) => !result.collisionViolation && result.settleStable),
   totals: {
     views: results.length,
     collisionViolations: results.filter((result) => result.collisionViolation).length,
