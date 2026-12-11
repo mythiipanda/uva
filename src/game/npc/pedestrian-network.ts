@@ -118,6 +118,8 @@ export interface PedestrianNetwork {
     existing?: PedestrianPriorityConstraints,
   ): PedestrianSpawn[];
   spawnNear(x: number, z: number, radius: number, rng: () => number): PedestrianSpawn | null;
+  closestPathDistance(pathId: string, x: number, z: number): number | null;
+  pathDirectionToward(pathId: string, distance: number, x: number, z: number): 1 | -1 | null;
   advanceOnPath(
     pathId: string,
     distance: number,
@@ -133,6 +135,7 @@ interface PathRecord {
   points: Vec2[];
   width: number;
   cumulative: number[];
+  vertexAngles: number[];
   length: number;
   minX: number;
   maxX: number;
@@ -176,14 +179,36 @@ function makePath(id: string, sourcePoints: readonly Vec2[], width: number): Pat
     minZ = Math.min(minZ, point[1]);
     maxZ = Math.max(maxZ, point[1]);
   }
+  const segmentAngles: number[] = [];
   for (let i = 0; i < points.length - 1; i += 1) {
     const a = points[i]!;
     const b = points[i + 1]!;
-    cumulative.push(cumulative[i]! + Math.hypot(b[0] - a[0], b[1] - a[1]));
+    const segmentLength = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    cumulative.push(cumulative[i]! + segmentLength);
+    segmentAngles.push(Math.atan2((b[1] - a[1]) / segmentLength, (b[0] - a[0]) / segmentLength));
   }
   const length = cumulative[cumulative.length - 1] ?? 0;
   if (length < MIN_PATH_LENGTH) return null;
-  return { id, points, width, cumulative, length, minX, maxX, minZ, maxZ };
+
+  // Build a continuous tangent field at polyline vertices. Lateral pedestrian
+  // offsets use this field instead of the hard per-segment normal, preventing
+  // sub-meter sideways jumps when a walker crosses a path vertex. Angles are
+  // unwrapped before linear interpolation so a frame never spins the long way
+  // around at a sharp corner.
+  const vertexAngles: number[] = [segmentAngles[0] ?? 0];
+  for (let i = 1; i < points.length - 1; i += 1) {
+    const incoming = segmentAngles[i - 1]!;
+    const outgoing = segmentAngles[i]!;
+    const x = Math.cos(incoming) + Math.cos(outgoing);
+    const z = Math.sin(incoming) + Math.sin(outgoing);
+    vertexAngles.push(Math.hypot(x, z) > 0.001 ? Math.atan2(z, x) : outgoing);
+  }
+  vertexAngles.push(segmentAngles[segmentAngles.length - 1] ?? 0);
+  for (let i = 1; i < vertexAngles.length; i += 1) {
+    while (vertexAngles[i]! - vertexAngles[i - 1]! > Math.PI) vertexAngles[i] = vertexAngles[i]! - Math.PI * 2;
+    while (vertexAngles[i]! - vertexAngles[i - 1]! < -Math.PI) vertexAngles[i] = vertexAngles[i]! + Math.PI * 2;
+  }
+  return { id, points, width, cumulative, vertexAngles, length, minX, maxX, minZ, maxZ };
 }
 
 function makePlaza(id: string, outline: readonly Vec2[], holes: readonly (readonly Vec2[])[] | undefined): PlazaRecord | null {
@@ -240,8 +265,9 @@ function poseOnPath(path: PathRecord, distance: number, direction: 1 | -1, later
   const segmentStart = path.cumulative[segment]!;
   const segmentLength = Math.max(0.0001, (path.cumulative[segment + 1]! ?? segmentStart) - segmentStart);
   const t = Math.min(Math.max((clamped - segmentStart) / segmentLength, 0), 1);
-  const tangentX = (b[0] - a[0]) / segmentLength;
-  const tangentZ = (b[1] - a[1]) / segmentLength;
+  const angle = path.vertexAngles[segment]! + (path.vertexAngles[segment + 1]! - path.vertexAngles[segment]!) * t;
+  const tangentX = Math.cos(angle);
+  const tangentZ = Math.sin(angle);
   const normalX = -tangentZ;
   const normalZ = tangentX;
   return {
@@ -453,6 +479,38 @@ export function createPedestrianNetwork(world: GameplayWorld, options: Pedestria
     return chosen;
   }
 
+  function closestPathDistance(pathId: string, x: number, z: number): number | null {
+    const path = pathById.get(pathId);
+    return path ? polylineDistanceToPoint(path, x, z) : null;
+  }
+
+  function scanPathDirection(path: PathRecord, distance: number, direction: 1 | -1, x: number, z: number): number {
+    // Sample the centerline only up to the first endpoint in one direction.
+    // This deliberately ignores ping-pong reversal: a replacement walker should
+    // be committed to the side of its current station that physically approaches
+    // the player before it is allowed to reverse at a terminus.
+    let best = Math.hypot(poseOnPath(path, distance, direction, 0).x - x, poseOnPath(path, distance, direction, 0).z - z);
+    const end = direction === 1 ? path.length : 0;
+    const step = 3;
+    for (let sampleDistance = distance; direction === 1 ? sampleDistance < end : sampleDistance > end; sampleDistance += direction * step) {
+      const clamped = direction === 1 ? Math.min(end, sampleDistance + direction * step) : Math.max(end, sampleDistance + direction * step);
+      const pose = poseOnPath(path, clamped, direction, 0);
+      best = Math.min(best, Math.hypot(pose.x - x, pose.z - z));
+      if (clamped === end) break;
+    }
+    return best;
+  }
+
+  function pathDirectionToward(pathId: string, distance: number, x: number, z: number): 1 | -1 | null {
+    const path = pathById.get(pathId);
+    if (!path) return null;
+    const increasing = scanPathDirection(path, distance, 1, x, z);
+    const decreasing = scanPathDirection(path, distance, -1, x, z);
+    if (increasing + 0.05 < decreasing) return 1;
+    if (decreasing + 0.05 < increasing) return -1;
+    return null;
+  }
+
   return {
     hasAuthoredData: authoredPaths.length > 0 || authoredPlazas.length > 0,
     pathCount: paths.length,
@@ -465,6 +523,8 @@ export function createPedestrianNetwork(world: GameplayWorld, options: Pedestria
     spawnCandidatesNear,
     spawnFromCandidates,
     selectPrioritySpawns,
+    closestPathDistance,
+    pathDirectionToward,
 
     spawnNear(x, z, radius, rng) {
       return spawnFromCandidates(spawnCandidatesNear(x, z, radius), rng);
