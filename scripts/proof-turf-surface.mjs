@@ -179,6 +179,11 @@ const TURF_DETAIL_COMPARISON_VIEWS = new Set([
   "colonnade-edge-context",
   "ordinary-grass-control",
 ]);
+const TARGET_LAWN_VIEWS = new Set([
+  "central-lawn-eye-level",
+  "close-turf-glancing",
+  "colonnade-edge-context",
+]);
 
 function compareAgainstBaseline(afterViews, beforeProof) {
   if (!beforeProof) return { comparisons: [], failures: [] };
@@ -204,18 +209,33 @@ function compareAgainstBaseline(afterViews, beforeProof) {
     const b = before.pixels;
     const rgbDelta = a.greenMeanRgb.map((value, index) => value - (b.greenMeanRgb?.[index] ?? value));
     const maxAbsRgbDelta = Math.max(...rgbDelta.map((value) => Math.abs(value)));
+    const hueDeltaRaw = Math.abs((a.greenCircularHueDeg ?? 0) - (b.greenCircularHueDeg ?? 0));
+    const circularHueDeltaDeg = Math.min(hueDeltaRaw, 360 - hueDeltaRaw);
+    const saturationDelta = (a.greenMeanSaturation ?? 0) - (b.greenMeanSaturation ?? 0);
     const comparison = {
       id: after.id,
       residualDelta: round(a.lowerHalfHighFrequencyResidualMean - b.lowerHalfHighFrequencyResidualMean),
       residualRatio: round(a.lowerHalfHighFrequencyResidualMean / Math.max(b.lowerHalfHighFrequencyResidualMean, 0.00001), 4),
+      closeCropHighPassRmsBefore: b.closeCropHighPassRms9px ?? null,
+      closeCropHighPassRmsAfter: a.closeCropHighPassRms9px ?? null,
+      closeCropHighPassRmsRatio: round((a.closeCropHighPassRms9px ?? 0) / Math.max(b.closeCropHighPassRms9px ?? 0, 0.00001), 4),
+      closeCropP50OverP10Before: b.closeCropLinearLumaP50OverP10 ?? null,
+      closeCropP50OverP10After: a.closeCropLinearLumaP50OverP10 ?? null,
+      closeCropP90OverP50Before: b.closeCropLinearLumaP90OverP50 ?? null,
+      closeCropP90OverP50After: a.closeCropLinearLumaP90OverP50 ?? null,
+      closeCropMaxAutocorrelationPeakAfter: a.closeCropMaxAutocorrelationPeakAfterLag4 ?? null,
       gradientDelta: round(a.lowerHalfGradientMean - b.lowerHalfGradientMean),
       localContrastDelta: round(a.lowerHalfLocalContrastMean - b.lowerHalfLocalContrastMean),
       broadContrastDelta32: round(a.lowerHalfBroadContrastMean32 - b.lowerHalfBroadContrastMean32),
       broadContrastRatio32: round(a.lowerHalfBroadContrastMean32 / Math.max(b.lowerHalfBroadContrastMean32, 0.00001), 4),
       greenMeanRgbDelta: rgbDelta.map((value) => round(value)),
       maxAbsGreenMeanRgbDelta: round(maxAbsRgbDelta),
+      circularHueDeltaDeg: round(circularHueDeltaDeg),
+      saturationDelta: round(saturationDelta),
       drawCallDelta: (after.renderer?.calls ?? 0) - (before.renderer?.calls ?? 0),
       triangleDelta: (after.renderer?.triangles ?? 0) - (before.renderer?.triangles ?? 0),
+      textureDelta: (after.renderer?.textures ?? 0) - (before.renderer?.textures ?? 0),
+      programDelta: (after.renderer?.programs ?? 0) - (before.renderer?.programs ?? 0),
       // Ambient actors can move one two-triangle impostor across a shadow or
       // view boundary between independent production captures. The lane cost
       // gate remains exact through isolatedTurfCost and draw calls; whole-scene
@@ -225,7 +245,11 @@ function compareAgainstBaseline(afterViews, beforeProof) {
       beforeTriangleObservations: before.renderer?.triangleObservations ?? null,
       afterTriangleObservations: after.renderer?.triangleObservations ?? null,
       meanFrameMsDelta: round((after.frameCost?.meanFrameMs ?? 0) - (before.frameCost?.meanFrameMs ?? 0), 4),
+      p50FrameMsDelta: round((after.frameCost?.p50FrameMs ?? 0) - (before.frameCost?.p50FrameMs ?? 0), 4),
+      p95FrameMsDelta: round((after.frameCost?.p95FrameMs ?? 0) - (before.frameCost?.p95FrameMs ?? 0), 4),
       meanWebglRenderMsDelta: round((after.frameCost?.meanWebglRenderMs ?? 0) - (before.frameCost?.meanWebglRenderMs ?? 0), 4),
+      p50WebglRenderMsDelta: round((after.frameCost?.p50WebglRenderMs ?? 0) - (before.frameCost?.p50WebglRenderMs ?? 0), 4),
+      p95WebglRenderMsDelta: round((after.frameCost?.p95WebglRenderMs ?? 0) - (before.frameCost?.p95WebglRenderMs ?? 0), 4),
     };
     comparisons.push(comparison);
     if (TURF_DETAIL_COMPARISON_VIEWS.has(after.id)) {
@@ -234,15 +258,38 @@ function compareAgainstBaseline(afterViews, beforeProof) {
         failures.push(`${after.id}: high-frequency residual did not increase (${a.lowerHalfHighFrequencyResidualMean} < ${requiredResidual.toFixed(5)})`);
       }
     }
-    if (maxAbsRgbDelta > 0.028) failures.push(`${after.id}: mean green RGB shift ${maxAbsRgbDelta.toFixed(5)} > 0.028`);
+    const rgbGate = TARGET_LAWN_VIEWS.has(after.id) ? 0.015 : 0.008;
+    if (maxAbsRgbDelta > rgbGate) failures.push(`${after.id}: mean green RGB shift ${maxAbsRgbDelta.toFixed(5)} > ${rgbGate}`);
+    if (TARGET_LAWN_VIEWS.has(after.id)) {
+      if (circularHueDeltaDeg > 3) failures.push(`${after.id}: circular hue shift ${circularHueDeltaDeg.toFixed(3)}deg > 3deg`);
+      if (Math.abs(saturationDelta) > 0.04) failures.push(`${after.id}: saturation shift ${saturationDelta.toFixed(5)} exceeds ±0.04`);
+    }
+    if (after.id === "close-turf-glancing") {
+      if ((a.closeCropHighPassRms9px ?? 0) < 0.08 || (a.closeCropHighPassRms9px ?? 0) > 0.22) {
+        failures.push(`${after.id}: close-crop high-pass RMS ${a.closeCropHighPassRms9px} outside 0.08-0.22`);
+      }
+      if (comparison.closeCropHighPassRmsRatio < 1.6 || comparison.closeCropHighPassRmsRatio > 3.2) {
+        failures.push(`${after.id}: close-crop high-pass RMS ratio ${comparison.closeCropHighPassRmsRatio} outside 1.6-3.2x`);
+      }
+      if ((a.closeCropLinearLumaP50OverP10 ?? 0) < 1.15) failures.push(`${after.id}: p50/p10 ${a.closeCropLinearLumaP50OverP10} < 1.15`);
+      if ((a.closeCropLinearLumaP90OverP50 ?? 0) < 1.12) failures.push(`${after.id}: p90/p50 ${a.closeCropLinearLumaP90OverP50} < 1.12`);
+      if ((a.closeCropMaxAutocorrelationPeakAfterLag4 ?? 0) > 0.15) failures.push(`${after.id}: autocorrelation peak ${a.closeCropMaxAutocorrelationPeakAfterLag4} > 0.15`);
+    }
     if (comparison.broadContrastDelta32 > 0.022 || comparison.broadContrastRatio32 > 1.38) {
       failures.push(`${after.id}: broad patch contrast increased too much (${comparison.broadContrastDelta32}, ratio ${comparison.broadContrastRatio32})`);
     }
     if (comparison.drawCallDelta !== 0) failures.push(`${after.id}: scene draw-call delta ${comparison.drawCallDelta} !== 0`);
+    if (comparison.textureDelta !== 0) failures.push(`${after.id}: texture-object delta ${comparison.textureDelta} !== 0`);
     if (Math.abs(comparison.triangleDelta) > comparison.sceneTriangleNoiseTolerance) failures.push(`${after.id}: scene triangle delta ${comparison.triangleDelta} exceeds bounded repeated-capture noise ±${comparison.sceneTriangleNoiseTolerance}`);
     if ((after.frameCost?.sampleCount ?? 0) < 8) failures.push(`${after.id}: frame-cost sampleCount ${after.frameCost?.sampleCount ?? 0} < 8`);
-    if (comparison.meanFrameMsDelta > 2.0 || comparison.meanWebglRenderMsDelta > 1.5) {
-      failures.push(`${after.id}: frame cost bound exceeded (frame +${comparison.meanFrameMsDelta}ms, webgl +${comparison.meanWebglRenderMsDelta}ms)`);
+    const meanBefore = Math.max(before.frameCost?.meanFrameMs ?? 0, 0.0001);
+    const p50Before = Math.max(before.frameCost?.p50FrameMs ?? 0, 0.0001);
+    const p95Before = Math.max(before.frameCost?.p95FrameMs ?? 0, 0.0001);
+    const meanRatio = (after.frameCost?.meanFrameMs ?? 0) / meanBefore;
+    const p50Ratio = (after.frameCost?.p50FrameMs ?? 0) / p50Before;
+    const p95Ratio = (after.frameCost?.p95FrameMs ?? 0) / p95Before;
+    if (comparison.meanFrameMsDelta > 0.25 || meanRatio > 1.05 || comparison.p50FrameMsDelta > 0.25 || p50Ratio > 1.05 || comparison.p95FrameMsDelta > 0.4 || p95Ratio > 1.08) {
+      failures.push(`${after.id}: frame ceiling exceeded (mean +${comparison.meanFrameMsDelta}ms/${meanRatio.toFixed(3)}x, p50 +${comparison.p50FrameMsDelta}ms/${p50Ratio.toFixed(3)}x, p95 +${comparison.p95FrameMsDelta}ms/${p95Ratio.toFixed(3)}x)`);
     }
   }
   return { comparisons, failures };
@@ -275,6 +322,11 @@ async function analyzeScreenshotPixels(analysisPage, screenshot) {
     let blueSum = 0;
     let greenChrominanceSum = 0;
     const luminance = new Float32Array(width * height);
+    const linearLuminance = new Float32Array(width * height);
+    const srgbToLinear = (value) => value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
+    let hueXSum = 0;
+    let hueYSum = 0;
+    let saturationSum = 0;
     for (let y = 0; y < height; y += 1) {
       for (let x = 0; x < width; x += 1) {
         const offset = (y * width + x) * 4;
@@ -282,11 +334,25 @@ async function analyzeScreenshotPixels(analysisPage, screenshot) {
         const g = (data[offset + 1] ?? 0) / 255;
         const b = (data[offset + 2] ?? 0) / 255;
         luminance[y * width + x] = r * 0.2126 + g * 0.7152 + b * 0.0722;
+        linearLuminance[y * width + x] = srgbToLinear(r) * 0.2126 + srgbToLinear(g) * 0.7152 + srgbToLinear(b) * 0.0722;
         if (y < lowerY0) continue;
         samples += 1;
         const greenish = g > r * 1.03 && g > b * 1.08;
         if (!greenish) continue;
         greenSamples += 1;
+        const maxChannel = Math.max(r, g, b);
+        const minChannel = Math.min(r, g, b);
+        const chroma = maxChannel - minChannel;
+        if (chroma > 0.00001) {
+          let hue = 0;
+          if (maxChannel === r) hue = 60 * (((g - b) / chroma) % 6);
+          else if (maxChannel === g) hue = 60 * ((b - r) / chroma + 2);
+          else hue = 60 * ((r - g) / chroma + 4);
+          const hueRadians = hue * Math.PI / 180;
+          hueXSum += Math.cos(hueRadians);
+          hueYSum += Math.sin(hueRadians);
+        }
+        saturationSum += maxChannel <= 0.00001 ? 0 : chroma / maxChannel;
         const lum = luminance[y * width + x] ?? 0;
         luminanceSum += lum;
         redSum += r;
@@ -322,13 +388,16 @@ async function analyzeScreenshotPixels(analysisPage, screenshot) {
       };
     };
     const blocks8 = measureBlocks(8);
-    // Broad sward/patch measurement must not count millimetre-scale fiber as a
-    // blotch merely because perspective compresses several blades into one
-    // 32 px block. Average 4 px subcells before taking the 32 px min/max so
-    // fine grain is low-passed while metre-scale moisture/wear variation remains.
+    // Broad sward/patch measurement must not count millimetre-to-leaf-scale
+    // fiber as a blotch merely because perspective compresses several blades
+    // into one 32 px block. Average 16 px subcells before taking the 32 px
+    // min/max: at the close end of the fixed turf views this integrates roughly
+    // leaf/tuft-scale detail, while moisture/wear and mowing-scale variation
+    // remains. A 4 px subcell was appropriate before the 5.56 mm filler octave
+    // but aliases that intended close fiber into false broad patchwork.
     const measureLowpassBlocks32 = () => {
       const blockSize = 32;
-      const subcell = 4;
+      const subcell = 16;
       const values = [];
       for (let blockY = lowerY0; blockY + blockSize <= height; blockY += blockSize) {
         for (let blockX = 0; blockX + blockSize <= width; blockX += blockSize) {
@@ -378,6 +447,96 @@ async function analyzeScreenshotPixels(analysisPage, screenshot) {
     }
     gradients.sort((a, b) => a - b);
     const gradientP95 = gradients.length === 0 ? 0 : gradients[Math.min(gradients.length - 1, Math.floor((gradients.length - 1) * 0.95))] ?? 0;
+    // Fixed close grass crop used by the turf statistical contract. It avoids
+    // the outermost frame edges and transient UI while retaining the walking-
+    // scale foreground where the exact near carrier dominates. Linear luminance
+    // is mandatory here; encoded sRGB luminance compresses dark interstices.
+    const cropX0 = Math.floor(width * 0.20);
+    const cropX1 = Math.floor(width * 0.80);
+    const cropY0 = Math.floor(height * 0.70);
+    const cropY1 = Math.floor(height * 0.95);
+    const cropWidth = cropX1 - cropX0;
+    const cropHeight = cropY1 - cropY0;
+    const cropValues = [];
+    const cropGreenValues = [];
+    for (let y = cropY0; y < cropY1; y += 1) {
+      for (let x = cropX0; x < cropX1; x += 1) {
+        const offset = (y * width + x) * 4;
+        const r = (data[offset] ?? 0) / 255;
+        const g = (data[offset + 1] ?? 0) / 255;
+        const b = (data[offset + 2] ?? 0) / 255;
+        const lum = linearLuminance[y * width + x] ?? 0;
+        cropValues.push(lum);
+        if (g > r * 1.03 && g > b * 1.08) cropGreenValues.push(lum);
+      }
+    }
+    const sortedQuantile = (values, fraction) => {
+      if (values.length === 0) return 0;
+      const sorted = [...values].sort((a, b) => a - b);
+      return sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * fraction))] ?? 0;
+    };
+    const cropQ10 = sortedQuantile(cropGreenValues, 0.1);
+    const cropQ50 = sortedQuantile(cropGreenValues, 0.5);
+    const cropQ90 = sortedQuantile(cropGreenValues, 0.9);
+    // Summed-area table gives a fixed 9 px square detrending kernel without
+    // making the analysis cost dependent on kernel size.
+    const integralWidth = width + 1;
+    const integral = new Float64Array((width + 1) * (height + 1));
+    for (let y = 0; y < height; y += 1) {
+      let rowSum = 0;
+      for (let x = 0; x < width; x += 1) {
+        rowSum += linearLuminance[y * width + x] ?? 0;
+        integral[(y + 1) * integralWidth + x + 1] = (integral[y * integralWidth + x + 1] ?? 0) + rowSum;
+      }
+    }
+    const boxMean = (cx, cy, radius) => {
+      const x0 = Math.max(0, cx - radius);
+      const x1 = Math.min(width - 1, cx + radius);
+      const y0 = Math.max(0, cy - radius);
+      const y1 = Math.min(height - 1, cy + radius);
+      const sum = (integral[(y1 + 1) * integralWidth + x1 + 1] ?? 0)
+        - (integral[y0 * integralWidth + x1 + 1] ?? 0)
+        - (integral[(y1 + 1) * integralWidth + x0] ?? 0)
+        + (integral[y0 * integralWidth + x0] ?? 0);
+      return sum / ((x1 - x0 + 1) * (y1 - y0 + 1));
+    };
+    const detrended = new Float32Array(cropWidth * cropHeight);
+    let detrendedSquareSum = 0;
+    for (let y = cropY0; y < cropY1; y += 1) {
+      for (let x = cropX0; x < cropX1; x += 1) {
+        const value = (linearLuminance[y * width + x] ?? 0) - boxMean(x, y, 4);
+        detrended[(y - cropY0) * cropWidth + x - cropX0] = value;
+        detrendedSquareSum += value * value;
+      }
+    }
+    const cropMedian = sortedQuantile(cropValues, 0.5);
+    const highPassRms = Math.sqrt(detrendedSquareSum / Math.max(1, detrended.length)) / Math.max(cropMedian, 0.00001);
+    // Screen-space autocorrelation is a repetition diagnostic, not a physical
+    // scale claim: perspective changes ground metres per pixel across the crop.
+    const detrendedMean = detrended.reduce((sum, value) => sum + value, 0) / Math.max(1, detrended.length);
+    let autocorrelationVariance = 0;
+    for (const value of detrended) autocorrelationVariance += (value - detrendedMean) * (value - detrendedMean);
+    autocorrelationVariance /= Math.max(1, detrended.length);
+    const autocorrelation = [];
+    for (let lag = 1; lag <= 64; lag += 1) {
+      let sum = 0;
+      let count = 0;
+      for (let y = 0; y < cropHeight; y += 1) {
+        for (let x = 0; x + lag < cropWidth; x += 1) {
+          sum += (detrended[y * cropWidth + x] - detrendedMean) * (detrended[y * cropWidth + x + lag] - detrendedMean);
+          count += 1;
+        }
+      }
+      autocorrelation.push(count === 0 || autocorrelationVariance <= 0 ? 0 : sum / count / autocorrelationVariance);
+    }
+    let maxAutocorrelationPeakAfterLag4 = 0;
+    for (let lag = 5; lag < 63; lag += 1) {
+      const value = autocorrelation[lag - 1] ?? 0;
+      if (value > (autocorrelation[lag - 2] ?? 0) && value >= (autocorrelation[lag] ?? 0)) {
+        maxAutocorrelationPeakAfterLag4 = Math.max(maxAutocorrelationPeakAfterLag4, value);
+      }
+    }
+    const hueDegrees = hueXSum === 0 && hueYSum === 0 ? 0 : (Math.atan2(hueYSum, hueXSum) * 180 / Math.PI + 360) % 360;
     const round = (value) => Number(value.toFixed(5));
     return {
       width,
@@ -386,6 +545,15 @@ async function analyzeScreenshotPixels(analysisPage, screenshot) {
       greenMeanLuminance: round(greenSamples === 0 ? 0 : luminanceSum / greenSamples),
       greenMeanRgb: greenSamples === 0 ? [0, 0, 0] : [round(redSum / greenSamples), round(greenSum / greenSamples), round(blueSum / greenSamples)],
       greenMeanChrominance: round(greenSamples === 0 ? 0 : greenChrominanceSum / greenSamples),
+      greenCircularHueDeg: round(hueDegrees),
+      greenMeanSaturation: round(greenSamples === 0 ? 0 : saturationSum / greenSamples),
+      closeCropLinearLumaQ10: round(cropQ10),
+      closeCropLinearLumaQ50: round(cropQ50),
+      closeCropLinearLumaQ90: round(cropQ90),
+      closeCropLinearLumaP50OverP10: round(cropQ50 / Math.max(cropQ10, 0.00001)),
+      closeCropLinearLumaP90OverP50: round(cropQ90 / Math.max(cropQ50, 0.00001)),
+      closeCropHighPassRms9px: round(highPassRms),
+      closeCropMaxAutocorrelationPeakAfterLag4: round(maxAutocorrelationPeakAfterLag4),
       darkGreenShare: round(greenSamples === 0 ? 0 : darkGreenSamples / greenSamples),
       veryDarkGreenShare: round(greenSamples === 0 ? 0 : lowLuminanceGreenSamples / greenSamples),
       paleGreenShare: round(greenSamples === 0 ? 0 : paleGreenSamples / greenSamples),
@@ -507,6 +675,14 @@ const webglBackend = await page.evaluate(() => {
 await page.goto(url, { waitUntil: "domcontentloaded" });
 const menuButton = page.getByRole("button", { name: /enter the grounds/i }).first();
 await menuButton.waitFor({ state: "visible", timeout: 90000 });
+// Entry remains disabled until the complete production world and collision are
+// ready. Clicking the visible disabled button leaves the menu veil over every
+// supposed proof view, so readiness and actual menu exit are hard preconditions.
+await page.waitForFunction(() => {
+  const button = [...globalThis.document.querySelectorAll("button")]
+    .find((candidate) => /enter the grounds/i.test(candidate.textContent ?? ""));
+  return Boolean(button && !button.disabled && /^enter the grounds$/i.test((button.textContent ?? "").trim()));
+}, null, { timeout: 90000 });
 // Playwright's physical mouse click can wait indefinitely once the game canvas
 // requests pointer lock in headless Chromium. Dispatch the same user-facing
 // button click in-page; subsequent canvas pointer movement remains event-based.
@@ -516,7 +692,7 @@ await page.evaluate(() => {
   if (!button) throw new Error("Enter the Grounds button unavailable");
   button.click();
 });
-await page.waitForFunction(() => Boolean(window.__UVA_PERF__?.getPlayer?.()), null, { timeout: 90000 });
+await page.waitForFunction(() => Boolean(window.__UVA_PERF__?.getPlayer?.()) && !globalThis.document.querySelector(".menu-veil"), null, { timeout: 90000 });
 await page.waitForTimeout(1800);
 
 let currentPitch = 0;
@@ -577,9 +753,13 @@ async function measureFrameCost() {
     return {
       sampleCount: samples.length,
       meanFrameMs: round(mean(durations)),
+      p50FrameMs: round(percentile(durations, 0.5)),
       p90FrameMs: round(percentile(durations, 0.9)),
+      p95FrameMs: round(percentile(durations, 0.95)),
       meanWebglRenderMs: round(mean(renderDurations)),
+      p50WebglRenderMs: round(percentile(renderDurations, 0.5)),
       p90WebglRenderMs: round(percentile(renderDurations, 0.9)),
+      p95WebglRenderMs: round(percentile(renderDurations, 0.95)),
     };
   });
 }

@@ -1583,17 +1583,18 @@ if (uvaSurfaceDetail > 0.001) {
   // minified into diagonal corduroy. These finite jittered dashes use the same
   // clump scale as the near turf carrier but have random cell orientation.
   // Two decorrelated dash scales plus a rotated-lattice filler octave. The
-  // single 10.5 cells/m dash layer covered only a few percent of the ground
-  // plane, so most close pixels received zero fiber signal and the turf read
-  // as flat plastic within arm's reach. Mown grass is instead near-complete
-  // overlapping blade coverage; the second finer layer and the filler octave
+  // sparse low-frequency dash coverage leaves most close pixels at zero fiber
+  // signal and lets turf read as flat plastic within arm's reach. The 27-48
+  // cells/m scales hand off directly to the exact-owned near carrier. Mown
+  // grass instead has near-complete overlapping blade coverage; the second
+  // finer layer and the filler octave
   // supply that continuous grain while the dash layers keep the fibrous
   // directionality. The filler's rotated lattice breaks the axis-aligned
   // diamond patchwork a single value-noise octave would print on flat ground.
-  float uvaTurfFiberA = uvaTurfFiberDash(uvaTurfP, 10.5, vec2(4.1, 9.3));
-  float uvaTurfFiberB = uvaTurfFiberDash(uvaTurfP, 16.5, vec2(11.7, 3.4));
+  float uvaTurfFiberA = uvaTurfFiberDash(uvaTurfP, 27.0, vec2(4.1, 9.3));
+  float uvaTurfFiberB = uvaTurfFiberDash(uvaTurfP, 37.5, vec2(11.7, 3.4));
   vec2 uvaTurfFillUv = vec2(uvaTurfP.x * 0.866 - uvaTurfP.y * 0.5, uvaTurfP.x * 0.5 + uvaTurfP.y * 0.866);
-  float uvaTurfFill = uvaValueNoise(uvaTurfFillUv * 21.0 + vec2(9.4, 2.2)) - 0.5;
+  float uvaTurfFill = uvaValueNoise(uvaTurfFillUv * 48.0 + vec2(9.4, 2.2)) - 0.5;
   float uvaTurfFiberCentered = (uvaTurfFiberA + uvaTurfFiberB * 0.72 + uvaTurfFill * 0.5) * uvaTurfFiberFade;
   // Scale-cascaded clump grain. At glancing walking angles the centimetre
   // fiber carrier correctly minifies away within a few meters (its dashes
@@ -1685,7 +1686,7 @@ if (uvaSurfaceDetail > 0.001) {
   float uvaTurfCompressionDistance = smoothstep(6.0, 24.0, uvaDetailDistance);
   float uvaTurfCompression = mix(uvaTurfCompressionNear, uvaTurfCompressionFar, uvaTurfCompressionDistance);
   uvaVegetationColor = mix(uvaVegetationColor, ${TURF_REFERENCE_ALBEDO}, uvaTurfCompression);
-  uvaVegetationColor *= vec3(1.0 + uvaLawnMowing * 0.058, 1.0 + uvaLawnMowing * 0.05, 1.0 + uvaLawnMowing * 0.034);
+  uvaVegetationColor *= vec3(1.0 + uvaLawnMowing * 0.046, 1.0 + uvaLawnMowing * 0.04, 1.0 + uvaLawnMowing * 0.027);
   // Leaf-cluster finish for the exactly owned New Cabell shrub layer. The
   // response uses two independent 3D-position-projected noise scales rather
   // than turf dashes, fades before minification, and preserves the authored
