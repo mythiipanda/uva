@@ -123,9 +123,9 @@ describe("MATSH1 physical material light response", () => {
   });
 
   it("uses deterministic restrained per-opening glass luminance and reflectance variation", () => {
-    expect(glassOpeningLuminanceVariation(0)).toBeCloseTo(0.92, 8);
+    expect(glassOpeningLuminanceVariation(0)).toBeCloseTo(0.86, 8);
     expect(glassOpeningLuminanceVariation(0.5)).toBeCloseTo(1, 8);
-    expect(glassOpeningLuminanceVariation(1)).toBeCloseTo(1.08, 8);
+    expect(glassOpeningLuminanceVariation(1)).toBeCloseTo(1.14, 8);
     expect(glassOpeningLuminanceVariation(0.37)).toBe(glassOpeningLuminanceVariation(0.37));
     expect(glassOpeningLuminanceVariation(0.37)).not.toBe(glassOpeningLuminanceVariation(0.38));
     let mean = 0;
