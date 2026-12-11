@@ -335,17 +335,16 @@ describe("New Cabell Hall measured massing", () => {
     const { materials, landmark } = buildNewCabell();
     const triangles = triangleCount(landmark);
 
-    // NCFACADE2 replacement-first positive delta: the exact post-planting
-    // pre-lane total was 3,804 triangles. Removing the unsupported inner-U
-    // clerestory strips, fabricated full-height piers, and dark floor-by-floor
-    // string courses funds most of the measured-wall-registered punched-window
-    // rhythm; the exact net is +156 triangles. Aggregated head/sill strips and
-    // restrained separated planes are deliberate cost-by-redesign, keeping the
-    // parent target <=3,965 and hard ceiling <=4,050 with no added material,
-    // texture, program, light, collision, mesh bucket, or draw-call owner.
-    expect(triangles).toBe(3960);
+    // NCSOLIDWALL replacement-first reduction: the exact post-facade total
+    // was 3,960 triangles. Removing the unsupported solid-route dark
+    // pilaster/string-course grid while retaining grounded plinths and adding
+    // only pale roofline trim saves 92 triangles. The cumulative post-planting
+    // cost remains just +64 while preserving two merged meshes; no material,
+    // texture, program, light, collision, mesh bucket, or draw-call owner is
+    // added.
+    expect(triangles).toBe(3868);
     expect(triangles).toBeGreaterThan(3804);
-    expect(triangles - 3804).toBe(156);
+    expect(triangles - 3960).toBe(-92);
     expect(triangles).toBeLessThanOrEqual(3965);
     let mergedMeshCount = 0;
     landmark.traverse((child) => {
@@ -440,8 +439,12 @@ describe("New Cabell Hall measured massing", () => {
     expect(features.solidRouteWallMasonrySegments).toBe(4);
     expect(features.solidRouteWallSlopedPlinthSegments).toBe(3);
     expect(features.solidRouteWallCourtPlinthSegments).toBe(1);
-    expect(features.solidRouteWallStringCourses).toBeGreaterThanOrEqual(12);
-    expect(features.solidRouteWallMasonryPiers).toBeGreaterThanOrEqual(10);
+    // NCSOLIDWALL: direct evidence supports ordinary brick service/stair
+    // planes with pale roofline edges. Fabricated dark string courses and
+    // full-height pilasters are exactly zero instead of merely reduced.
+    expect(features.solidRouteWallStringCourses).toBe(0);
+    expect(features.solidRouteWallMasonryPiers).toBe(0);
+    expect(features.solidRouteWallPaleRooflineTrimSegments).toBe(4);
     expect(features.courtyardRecessedEntryPortals).toBe(1);
     expect(features.courtyardWalkwayEdgeCheekSegments).toBe(0);
     expect(features.courtyardGlassStairEntranceDoors).toBe(2);
@@ -1192,7 +1195,7 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
     expect(support).toHaveLength(94);
     // The metadata recipients are unchanged; only the lane-local continuous
     // planting/mulch construction raises the non-recipient landmark total.
-    expect(triangles.filter((triangle) => triangle.benchLightRole === null)).toHaveLength(3960 - 126);
+    expect(triangles.filter((triangle) => triangle.benchLightRole === null)).toHaveLength(3868 - 126);
 
     const recipients = [...gravel, ...underside, ...support];
     for (const triangle of recipients) {

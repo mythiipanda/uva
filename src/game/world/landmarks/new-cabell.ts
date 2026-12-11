@@ -1522,8 +1522,9 @@ const NEW_CABELL_COURT_WALL_SEGMENTS: readonly (readonly [Vec2, Vec2])[] = [
 // Additional measured footprint walls that dominate the curved-walkway and
 // west-stair eye-level route. They are treated only as solid masonry planes:
 // the evidence does not justify punching a repetitive window survey into these
-// service/stair masses, but measured wall length/height does justify shallow
-// pilaster, plinth, string-course, and eave relief. Endpoint order is chosen
+// service/stair masses. Measured wall length/height justifies only the
+// grounded base and pale roofline edge; fabricated pilaster/string-course
+// relief is deliberately omitted. Endpoint order is chosen
 // so the frame normal faces the walking route rather than the building core.
 const NEW_CABELL_SOLID_ROUTE_WALL_SEGMENTS: readonly (readonly [Vec2, Vec2])[] = [
   [[-176.3, 326.0], [-169.9, 310.4]],
@@ -1534,7 +1535,7 @@ const NEW_CABELL_SOLID_ROUTE_WALL_SEGMENTS: readonly (readonly [Vec2, Vec2])[] =
 // Measured solid return from the east inner-U wall back toward the outer east
 // range. In the fixed inner-court composition this is the large central blank
 // plane; it remains solid masonry (no invented fenestration) but must carry
-// the same base, pilaster, string-course, and eave depth as the other walls.
+// a grounded base and pale roofline edge, without fabricated grid relief.
 const NEW_CABELL_COURT_SOLID_RETURN_WALL_SEGMENTS: readonly (readonly [Vec2, Vec2])[] = [
   [[-110.5, 353.4], [-104.1, 338.1]],
 ];
@@ -1884,13 +1885,14 @@ function pushSolidRouteWallMasonry(
   cx: number,
   cz: number,
   padBase: number,
-): { wallSegments: number; slopedPlinthSegments: number; courtPlinthSegments: number; stringCourses: number; piers: number } {
-  if (!terrain) return { wallSegments: 0, slopedPlinthSegments: 0, courtPlinthSegments: 0, stringCourses: 0, piers: 0 };
+): { wallSegments: number; slopedPlinthSegments: number; courtPlinthSegments: number; stringCourses: number; piers: number; paleRooflineTrimSegments: number } {
+  if (!terrain) return { wallSegments: 0, slopedPlinthSegments: 0, courtPlinthSegments: 0, stringCourses: 0, piers: 0, paleRooflineTrimSegments: 0 };
   let wallSegments = 0;
   let slopedPlinthSegments = 0;
   let courtPlinthSegments = 0;
-  let stringCourses = 0;
-  let piers = 0;
+  const stringCourses = 0;
+  const piers = 0;
+  let paleRooflineTrimSegments = 0;
   const masonrySpecs = [
     ...solidRouteWallSpecs(cx, cz).map((spec) => ({ spec, courtContact: false })),
     ...courtSolidReturnWallSpecs(cx, cz).map((spec) => ({ spec, courtContact: true })),
@@ -1906,32 +1908,16 @@ function pushSolidRouteWallMasonry(
       pushSlopedRoutePlinth(solid, spec.frame, terrain, cx, cz, padBase);
       slopedPlinthSegments += 1;
     }
-    // Restrained horizontal relief on solid service/stair masses: two
-    // intermediate courses plus a deepened eave shadow line. No window rhythm
-    // is invented on these measured but otherwise blank wall planes.
-    for (const y of [6.76, 11.9, 18.12]) {
-      const eaveCourse = y > 17;
-      pushProjectingHorizontalCourse(solid, spec.frame, y, eaveCourse ? 0.3 : 0.24, eaveCourse ? 0.34 : 0.25, BRICK_DARK, eaveCourse ? 0.94 : 0.88);
-      stringCourses += 1;
-    }
-
-    let pierBaseY = 1.22;
-    if (!courtContact) {
-      const half = spec.length / 2 - 0.24;
-      const endpointLocalY = [-half, half].map((along) => {
-        const local = facadePoint3(spec.frame, along, 0, 0);
-        return terrain.sampleHeight(local[0] + cx, local[2] + cz) - padBase;
-      });
-      pierBaseY = Math.min(...endpointLocalY) - 0.05;
-    }
-    const fractions = spec.length > 15 ? [1 / 4, 1 / 2, 3 / 4] : spec.length > 12 ? [1 / 3, 2 / 3] : [0.5];
-    for (const fraction of fractions) {
-      pushCourtyardPier(solid, spec.frame, -spec.usable / 2 + fraction * spec.usable, pierBaseY, 0.82, 0.48);
-      piers += 1;
-    }
+    // Direct renovation evidence shows these service/stair masses as ordinary
+    // brick planes with a pale roofline edge, not fabricated full-height
+    // pilasters or dark floor-by-floor string courses. Keep the physically
+    // grounded base and replace the invented grid with one shallow pale trim
+    // course; no window rhythm is invented on these unresolved wall planes.
+    pushProjectingHorizontalCourse(solid, spec.frame, 18.12, 0.24, 0.24, COURTYARD_STONE_CAP, 0.96);
+    paleRooflineTrimSegments += 1;
     wallSegments += 1;
   }
-  return { wallSegments, slopedPlinthSegments, courtPlinthSegments, stringCourses, piers };
+  return { wallSegments, slopedPlinthSegments, courtPlinthSegments, stringCourses, piers, paleRooflineTrimSegments };
 }
 
 type CourtAxis = ReturnType<typeof majorAxis>;
@@ -3875,6 +3861,7 @@ export function buildNewCabellLandmark(
     solidRouteWallCourtPlinthSegments: solidRouteMasonry.courtPlinthSegments,
     solidRouteWallStringCourses: solidRouteMasonry.stringCourses,
     solidRouteWallMasonryPiers: solidRouteMasonry.piers,
+    solidRouteWallPaleRooflineTrimSegments: solidRouteMasonry.paleRooflineTrimSegments,
     courtyardRecessedEntryPortals,
     courtyardWalkwayEdgeCheekSegments: courtyardLandscape.walkwayEdgeCheekSegments,
     courtyardGlassStairEntranceDoors: 2,
@@ -3928,7 +3915,7 @@ export function buildNewCabellLandmark(
         "full-height shallow brick bay piers are inferred masonry depth structure; their 0.22 m projection is a walking-scale design derivation, not a surveyed dimension",
         "terrace rail and porch profiles are restrained representations of documented renovation elements",
         "the west/north open flat-bar stair rails, thin plate stringers, vertex uprights, and alternating metal tread tints are inferred industrial construction details bounded by the measured stair centerlines rather than surveyed member sizes; the east courtyard switchback instead uses broad pale closed mineral treads, flat width-derived landings, and deep closed edge cheeks inferred from the courtyard terrace evidence, while its measured handrail tag is not visually reconstructed because post spacing/member sizes and landing turns are unmeasured",
-        "low segmented curved stone edge profile, continuous rounded planting-mass profiles/heights, recessed control-joint sizes, courtyard punched-window dimensions/vertical pitch/casing/reveal/sill/roofline profiles, sloped solid-route-wall foundation/pilaster/eave relief, and glass-stair portal surround sizes are inferred from renovation photography and bounded inside the measured courtyard circulation rather than surveyed dimensions; the inner-court six-bay/four-large-row rhythm is registered to measured 29.585 m wall segments but is regularized evidence-bounded fenestration, not a window-by-window survey; no unjointed monolithic concrete finish plate, duplicated walkway cheek ribbon, triangular shrub-sheet construction, broad decorative mulch sheet, continuous seat-height retaining wall, or measured courtyard window survey is claimed",
+        "low segmented curved stone edge profile, continuous rounded planting-mass profiles/heights, recessed control-joint sizes, courtyard punched-window dimensions/vertical pitch/casing/reveal/sill/roofline profiles, sloped solid-route-wall foundation/pale-roofline relief, and glass-stair portal surround sizes are inferred from renovation photography and bounded inside the measured courtyard circulation rather than surveyed dimensions; the inner-court six-bay/four-large-row rhythm is registered to measured 29.585 m wall segments but is regularized evidence-bounded fenestration, not a window-by-window survey; no unjointed monolithic concrete finish plate, duplicated walkway cheek ribbon, triangular shrub-sheet construction, broad decorative mulch sheet, continuous seat-height retaining wall, fabricated solid-route pilaster/string-course grid, or measured courtyard window survey is claimed",
         "regular transverse soapstone cap-unit joints are evidenced construction segmentation, but their 1.25 m target pitch, 8 mm seam-shadow abstraction, millimetric non-coplanar visualization offset, and lack of claimed support registration are bounded inference rather than surveyed spacing/depth/registration",
         "the east OSM eighteen-step tag is preserved as semantic evidence but treated as partial flight evidence because applying it to the whole six-metre measured rise would create non-walkable 343 mm risers",
       ],
