@@ -62,12 +62,13 @@ describe("Central Grounds academic landmark reconstruction", () => {
     expect(triangleCount(newCabell)).toBeGreaterThan(1200);
     // Cross-lane budget reconciliation: heterogeneous volumetric courtyard
     // planting deliberately adds 1,100 triangles for 56 compound shrub mounds
-    // inside the measured bed envelopes. In this simplified target-world
-    // assembly the New Cabell total is exactly 4,371 triangles; retain both the
-    // exact cost contract and a small regression ceiling rather than reviving
-    // the stale pre-planting cap.
-    expect(triangleCount(newCabell)).toBe(4371);
-    expect(triangleCount(newCabell)).toBeLessThanOrEqual(4400);
+    // inside the measured bed envelopes, and NCWINDOW1 adds 480 triangles for
+    // the evidence-bounded recessed sash/blind construction. In this simplified
+    // target-world assembly the New Cabell total is exactly 4,851 triangles;
+    // retain both the exact cost contract and a small regression ceiling rather
+    // than reviving the stale pre-detail cap.
+    expect(triangleCount(newCabell)).toBe(4851);
+    expect(triangleCount(newCabell)).toBeLessThanOrEqual(4880);
     expect(triangleCount(fralin)).toBeGreaterThan(500);
     expect(triangleCount(fralin)).toBeLessThan(1200);
 

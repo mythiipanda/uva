@@ -141,7 +141,7 @@ describe("Old Cabell temple-front fidelity", () => {
     expect(cabell.userData.features).toMatchObject({
       curvedRearAuditoriumApse: true,
       curvedApseRadiusMeters: 18,
-      curvedApseStoneTiles: 604,
+      curvedApseStoneTiles: 1492,
       curvedApseWindowOpenings: 5,
       curvedApseDrumSegments: 48,
       rectangularRearAuditoriumBox: false,
@@ -184,10 +184,11 @@ describe("Old Cabell temple-front fidelity", () => {
     expect(Math.max(...forwardPorticoXs)).toBeLessThan(9.5);
     expect(stats.meshCount).toBe(1);
     expect(stats.vertexColored).toBe(true);
-    // The irregular 604-unit curved ashlar drum deliberately raises the
-    // exact local budget while remaining one merged vertex-colored mesh;
-    // that cost buys the dominant rear elevation rather than invisible filler.
-    expect(stats.triangles).toBe(5373);
-    expect(stats.triangles).toBeLessThan(5600);
+    // The redesigned 1,492-unit curved rough-coursed ashlar drum deliberately
+    // raises the exact local budget by 1,776 triangles over post-PR103 main
+    // (5,373). That remains inside the lane cap of +1,800 for smaller irregular
+    // walking-scale units while preserving one merged vertex-colored mesh.
+    expect(stats.triangles).toBe(7149);
+    expect(stats.triangles).toBeLessThanOrEqual(5373 + 1800);
   });
 });
