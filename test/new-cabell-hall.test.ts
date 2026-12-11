@@ -346,14 +346,20 @@ describe("New Cabell Hall measured massing", () => {
     // removed unsupported diagonal ribbons and the physically false opaque
     // checkerboard panes, then corrected the grid to the photographed five broad
     // structural bays. The deliberate net increase over the 5,448-triangle
-    // pre-NCGLAZE1 base is therefore exactly 40 triangles; the result uses
-    // exactly three merged meshes because the transparent sheet requires one
-    // dedicated material/mesh, while textures, lights, and collision owners
-    // remain unchanged.
-    expect(triangles).toBe(5488);
+    // pre-NCGLAZE1 base is therefore exactly 40 triangles. NCENDWALL1 then
+    // adds exactly 200 triangles for the two primary bar end walls: 32
+    // upper-floor pale-cased punched windows at four triangles each, seven
+    // walking-scale ground-floor windows at eight triangles each, one
+    // eight-triangle narrow door continuation through the court-contact
+    // plinth, and four conservative two-triangle horizontal attic slit/vent
+    // panels on the directly evidenced east end only. The result uses exactly
+    // three merged meshes because the transparent sheet
+    // requires one dedicated material/mesh, while textures, lights, and
+    // collision owners remain unchanged.
+    expect(triangles).toBe(5688);
     expect(triangles).toBeGreaterThan(4900);
-    expect(triangles - 3868).toBe(1620);
-    expect(triangles).toBeLessThanOrEqual(5608);
+    expect(triangles - 3868).toBe(1820);
+    expect(triangles).toBeLessThanOrEqual(5688);
     let mergedMeshCount = 0;
     landmark.traverse((child) => {
       if (child instanceof THREE.Mesh) mergedMeshCount += 1;
@@ -484,6 +490,15 @@ describe("New Cabell Hall measured massing", () => {
     expect(features.solidRouteWallStringCourses).toBe(0);
     expect(features.solidRouteWallMasonryPiers).toBe(0);
     expect(features.solidRouteWallPaleRooflineTrimSegments).toBe(4);
+    expect(features.endWallPunchedWindowSegments).toBe(2);
+    expect(features.endWallPunchedWindowColumnsPerSegment).toBe(4);
+    expect(features.endWallPunchedWindowRowsPerSegment).toBe(5);
+    expect(features.endWallPunchedWindowOpenings).toBe(39);
+    expect(features.endWallPunchedWindowWalkingScaleReveals).toBe(7);
+    expect(features.endWallDoorOpenings).toBe(1);
+    expect(features.endWallAtticSlitOpenings).toBe(4);
+    expect(features.endWallFurtherWestServiceMassesLeftSolid).toBe(2);
+    expect(features.endWallFenestrationTriangles).toBe(200);
     expect(features.courtyardRecessedEntryPortals).toBe(1);
     expect(features.courtyardWalkwayEdgeCheekSegments).toBe(0);
     expect(features.courtyardGlassStairEntranceDoors).toBe(2);
@@ -1238,10 +1253,12 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
     // planting/mulch construction raises the non-recipient landmark total.
     // NCWINDOW1 exact-owner update: the 480 added sash/blind triangles are not
     // concealed-bench-light recipients. NCGLAZE1's additional net 40
-    // curtain-wall/aperture triangles are likewise ordinary non-recipients, so
-    // the exact recipient set remains unchanged while the non-recipient count
-    // rises with the deliberate 5,488-triangle New-Cabell total.
-    expect(triangles.filter((triangle) => triangle.benchLightRole === null)).toHaveLength(5488 - 126);
+    // curtain-wall/aperture triangles and NCENDWALL1's 200 end-wall casing,
+    // glass, reveal, slit, and door triangles are likewise ordinary
+    // non-recipients, so the exact recipient set remains unchanged while the
+    // non-recipient count rises with the deliberate 5,688-triangle New-Cabell
+    // total.
+    expect(triangles.filter((triangle) => triangle.benchLightRole === null)).toHaveLength(5688 - 126);
 
     const recipients = [...gravel, ...underside, ...support];
     for (const triangle of recipients) {
