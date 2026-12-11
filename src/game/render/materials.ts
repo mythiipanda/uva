@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import {
   BRICK,
+  BRICK_DARK,
   CENTRAL_UNIT_PAVER_MORTAR_KEY,
   CONCRETE,
   GLASS,
@@ -69,6 +70,7 @@ function scaledLinearColorGlsl(hex: number, scale: number): string {
 }
 
 const FACADE_BRICK_ALBEDO = linearColorGlsl(BRICK);
+const FACADE_BRICK_DARK_ALBEDO = linearColorGlsl(BRICK_DARK);
 const FACADE_TRIM_ALBEDO = linearColorGlsl(TRIM_WHITE);
 const FACADE_STONE_ALBEDO = linearColorGlsl(CONCRETE);
 const FACADE_GLASS_ALBEDO = linearColorGlsl(GLASS);
@@ -1234,8 +1236,20 @@ if (uvaSurfaceDetail > 0.001) {
   float uvaRedGreenRatio = uvaBase.r / max(uvaBase.g, 0.0001);
   float uvaBrickHue = smoothstep(2.5, 3.3, uvaRedGreenRatio)
     * (1.0 - smoothstep(5.2, 6.2, uvaRedGreenRatio));
-  float uvaBrickMask = smoothstep(0.1, 0.18, uvaRedEdge) * uvaBrickHue
-    * (1.0 - smoothstep(0.27, 0.36, uvaChroma)) * uvaVertical;
+  // Fired-clay ownership is hue-direction keyed to the exact brick palette
+  // rather than absolute red-edge/chroma magnitude. Uniform face tints scale
+  // all channels together and previously erased ownership on shaded masonry;
+  // normalized hue directions are invariant to that physical tinting while
+  // remaining far from mulch/soil hues. A red/green ratio guard is a second
+  // independent soil/autumn-leaf exclusion.
+  vec3 uvaBaseHueDirection = uvaBase / max(length(uvaBase), 0.0001);
+  float uvaBrickPaletteDistance = min(
+    distance(uvaBaseHueDirection, normalize(${FACADE_BRICK_ALBEDO})),
+    distance(uvaBaseHueDirection, normalize(${FACADE_BRICK_DARK_ALBEDO}))
+  );
+  float uvaBrickPaletteKey = 1.0 - smoothstep(0.025, 0.055, uvaBrickPaletteDistance);
+  float uvaBrickRatioGuard = smoothstep(2.35, 2.65, uvaRedGreenRatio) * (1.0 - smoothstep(5.1, 6.1, uvaRedGreenRatio));
+  float uvaBrickMask = uvaBrickPaletteKey * uvaBrickRatioGuard * uvaVertical;
   float uvaVegetationMask = smoothstep(0.04, 0.16, uvaGreenRatio) * (0.35 + 0.65 * smoothstep(0.25, 0.75, uvaDetailNormal.y));
   // New Cabell's courtyard shrubs are woody/leafy planting, not mown turf.
   // Exact positive color-family keys plus the tight court envelope keep this
@@ -1392,14 +1406,23 @@ if (uvaSurfaceDetail > 0.001) {
   // distant corduroy or broad facade darkening.
   float uvaBrickCourseHeight = 0.082;
   float uvaBrickUnitLength = 0.24;
-  float uvaBrickDetailFade = uvaBrickMask * uvaMicroDetailFade * (1.0 - smoothstep(0.018, 0.065, uvaDetailPixelPitch));
+  // Horizontal bed joints and stretcher-length vertical joints resolve
+  // independently on oblique facades. Using the max pixel pitch for every term
+  // incorrectly erases still-legible horizontal courses as soon as the wall
+  // turns away from the walker, which is why courtyard brick read as flat
+  // orange despite measured-course machinery. Unit-tone ownership uses the
+  // pixel-area pitch so compressed but still visible bricks keep restrained
+  // tonal separation; bed-course ownership depends on vertical pitch alone.
+  float uvaBrickDetailAreaPitch = sqrt(max(uvaDetailPixelPitchX * uvaDetailPixelPitchY, 0.0000001));
+  float uvaBrickDetailFade = uvaBrickMask * uvaMicroDetailFade * (1.0 - smoothstep(0.018, 0.065, uvaBrickDetailAreaPitch));
+  float uvaBrickCourseDetailFade = uvaBrickMask * uvaMicroDetailFade * (1.0 - smoothstep(0.018, 0.055, uvaDetailPixelPitchY));
   // Stretcher-length vertical joints alias into continuous barcode columns
   // well before the 82 mm bed courses do. Fade that directional term earlier;
   // the horizontal courses and near-field running-bond units remain intact.
   float uvaBrickVerticalDetailFade = uvaBrickMask * uvaMicroDetailFade * (1.0 - smoothstep(0.012, 0.038, uvaDetailPixelPitchX));
   float uvaBrickMortarCoverage = 0.0;
   float uvaBrickMortarVerticalCoverage = 0.0;
-  if (uvaBrickDetailFade > 0.001) {
+  if (max(uvaBrickDetailFade, max(uvaBrickCourseDetailFade, uvaBrickVerticalDetailFade)) > 0.001) {
     vec2 uvaBrickOrientationSalt = abs(uvaDetailNormal.x) > abs(uvaDetailNormal.z) ? vec2(3.7, 11.2) : vec2(17.1, 5.3);
     float uvaBrickCourseCoordinate = uvaDetailUv.y / uvaBrickCourseHeight;
     float uvaBrickCourseIndex = floor(uvaBrickCourseCoordinate);
@@ -1419,27 +1442,33 @@ if (uvaSurfaceDetail > 0.001) {
     uvaBrickColor = mix(uvaBrickColor, uvaBrickUnitColor, uvaBrickDetailFade);
     uvaBrickMortarCoverage = uvaPeriodicBoxCoverage(uvaDetailUv.y, uvaBrickCourseHeight, 0.005, uvaDetailPixelPitchY);
     uvaBrickMortarVerticalCoverage = uvaPeriodicBoxCoverage(uvaDetailUv.x + uvaBrickBondOffset, uvaBrickUnitLength, 0.005, uvaDetailPixelPitchX);
-    float uvaBrickMortarHorizontal = clamp(uvaBrickMortarCoverage, 0.0, 1.0) * uvaBrickDetailFade;
+    float uvaBrickMortarHorizontal = clamp(uvaBrickMortarCoverage, 0.0, 1.0) * uvaBrickCourseDetailFade;
     float uvaBrickMortarVertical = clamp(uvaBrickMortarVerticalCoverage, 0.0, 1.0) * uvaBrickVerticalDetailFade;
     // Low retaining arrises are often seen in shade and have only a handful
     // of courses; keep the same mortar color/scale as facades but retain a
     // slightly stronger horizontal-course signal inside their exact owned
     // mask. This is a narrow visibility correction, not a second masonry
     // system or a barcode overlay.
-    uvaBrickColor = mix(uvaBrickColor, vec3(0.34, 0.295, 0.235), uvaBrickMortarHorizontal * (0.065 + uvaCommerceRetainingMask * 0.085));
-    uvaBrickColor = mix(uvaBrickColor, vec3(0.34, 0.295, 0.235), uvaBrickMortarVertical * 0.22);
+    uvaBrickColor = mix(uvaBrickColor, vec3(0.34, 0.295, 0.235), uvaBrickMortarHorizontal * (0.24 + uvaCommerceRetainingMask * 0.08));
+    uvaBrickColor = mix(uvaBrickColor, vec3(0.34, 0.295, 0.235), uvaBrickMortarVertical * 0.2);
   }
   // Mid-range brick cascade octave. The close per-unit/mortar carrier above
   // correctly minifies away, but real fired-clay facades retain restrained
   // course-group shadowing and multi-unit tonal clustering at walking
-  // distances. This term is deliberately albedo-zero-mean: sinusoidal course
-  // modulation integrates to zero over its period and the cluster hashes are
-  // centered rather than added as a darkening wash. Its smoothstep enclosure
-  // is exactly zero outside the pixel-pitch band mirrored by brickMidBandWeight.
-  float uvaBrickMidBandWeight = smoothstep(0.02, ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.brickMidBandInnerPixelPitch)}, uvaDetailPixelPitch)
-    * (1.0 - smoothstep(${glslFloat(MATERIAL_RESPONSE_CALIBRATION.brickMidBandOuterPixelPitch)}, ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.brickMidBandZeroPixelPitch)}, uvaDetailPixelPitch));
-  float uvaBrickMidBandFade = uvaBrickMask * uvaBrickMidBandWeight * (1.0 - smoothstep(42.0, 95.0, uvaDetailDistance));
-  if (uvaBrickMidBandFade > 0.001) {
+  // distances. Horizontal course rhythm resolves with vertical pixel pitch,
+  // while two-dimensional tone clustering integrates over the pixel area;
+  // using the maximum pitch for both would erase the entire cascade on the
+  // oblique courtyard walls. Every component remains albedo-zero-mean and is
+  // exactly zero outside the pixel-pitch band mirrored by brickMidBandWeight.
+  float uvaBrickMidCourseWeight = smoothstep(0.02, ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.brickMidBandInnerPixelPitch)}, uvaDetailPixelPitchY)
+    * (1.0 - smoothstep(${glslFloat(MATERIAL_RESPONSE_CALIBRATION.brickMidBandOuterPixelPitch)}, ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.brickMidBandZeroPixelPitch)}, uvaDetailPixelPitchY));
+  float uvaBrickMidAreaPitch = sqrt(max(uvaDetailPixelPitchX * uvaDetailPixelPitchY, 0.0000001));
+  float uvaBrickMidClusterWeight = smoothstep(0.02, ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.brickMidBandInnerPixelPitch)}, uvaBrickMidAreaPitch)
+    * (1.0 - smoothstep(${glslFloat(MATERIAL_RESPONSE_CALIBRATION.brickMidBandOuterPixelPitch)}, ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.brickMidBandZeroPixelPitch)}, uvaBrickMidAreaPitch));
+  float uvaBrickMidDistanceFade = 1.0 - smoothstep(42.0, 95.0, uvaDetailDistance);
+  float uvaBrickMidCourseFade = uvaBrickMask * uvaBrickMidCourseWeight * uvaBrickMidDistanceFade;
+  float uvaBrickMidClusterFade = uvaBrickMask * uvaBrickMidClusterWeight * uvaBrickMidDistanceFade;
+  if (max(uvaBrickMidCourseFade, uvaBrickMidClusterFade) > 0.001) {
     vec2 uvaBrickMidOrientationSalt = abs(uvaDetailNormal.x) > abs(uvaDetailNormal.z) ? vec2(23.7, 9.2) : vec2(7.1, 19.3);
     float uvaBrickMidCourseCoordinate = uvaDetailUv.y / (uvaBrickCourseHeight * 3.0);
     float uvaBrickMidCourseIndex = floor(uvaBrickMidCourseCoordinate);
@@ -1450,13 +1479,15 @@ if (uvaSurfaceDetail > 0.001) {
     float uvaBrickMidClusterWarmth = uvaHash12(uvaBrickMidCell.yx * 2.317 + vec2(15.6, 6.8)) - 0.5;
     float uvaBrickMidCourseWave = sin(6.2831853 * fract(uvaBrickMidCourseCoordinate));
     float uvaBrickMidUnitWave = sin(6.2831853 * fract(uvaBrickMidUnitCoordinate) + uvaBrickMidClusterWarmth * 0.7);
-    float uvaBrickMidTone = uvaBrickMidClusterTone * 0.072 + uvaBrickMidCourseWave * 0.022 + uvaBrickMidUnitWave * 0.014;
-    vec3 uvaBrickMidColor = uvaBrickColor * vec3(
-      1.0 + uvaBrickMidTone + uvaBrickMidClusterWarmth * 0.038,
+    float uvaBrickMidCourseTone = uvaBrickMidCourseWave * 0.022 * uvaBrickMidCourseFade;
+    float uvaBrickMidClusterToneScaled = (uvaBrickMidClusterTone * 0.072 + uvaBrickMidUnitWave * 0.014) * uvaBrickMidClusterFade;
+    float uvaBrickMidWarmthTone = uvaBrickMidClusterWarmth * uvaBrickMidClusterFade;
+    float uvaBrickMidTone = uvaBrickMidCourseTone + uvaBrickMidClusterToneScaled;
+    uvaBrickColor *= vec3(
+      1.0 + uvaBrickMidTone + uvaBrickMidWarmthTone * 0.038,
       1.0 + uvaBrickMidTone * 0.92,
-      1.0 + uvaBrickMidTone * 0.84 - uvaBrickMidClusterWarmth * 0.026
+      1.0 + uvaBrickMidTone * 0.84 - uvaBrickMidWarmthTone * 0.026
     );
-    uvaBrickColor = mix(uvaBrickColor, uvaBrickMidColor, uvaBrickMidBandFade);
   }
   uvaDetailColor = mix(uvaDetailColor, uvaBrickColor, uvaBrickMask);
   float uvaVegetationTone = uvaMacroCentered * 0.72 + uvaMiddleCentered * 0.42 + uvaFineCentered * 0.14;
@@ -2254,14 +2285,14 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
       .replace(FOG_INCLUDE, ATMOSPHERIC_FOG);
   };
   // Keep the established v15 material-response cache lineage explicit while
-  // adding the v17 concealed-New-Cabell-bench-light revision; the composed key
-  // remains unique per shader generation and surface-detail mode.
-  material.customProgramCacheKey = () => `uva-stylized-lambert-v15-material-response-v17-ncbench-concealed-light-${surfaceDetailMode}`;
-  material.userData.uvaStylizedLightingVersion = 17;
+  // adding the v18 oblique-brick-course revision; the composed key remains
+  // unique per shader generation and surface-detail mode.
+  material.customProgramCacheKey = () => `uva-stylized-lambert-v15-material-response-v18-brick-oblique-courses-${surfaceDetailMode}`;
+  material.userData.uvaStylizedLightingVersion = 18;
 }
 
 export function hasStylizedLighting(material: THREE.MeshLambertMaterial): boolean {
-  return material.userData.uvaStylizedLightingVersion === 17 && Object.prototype.hasOwnProperty.call(material, "onBeforeCompile");
+  return material.userData.uvaStylizedLightingVersion === 18 && Object.prototype.hasOwnProperty.call(material, "onBeforeCompile");
 }
 
 export function applyStylizedLightingToObject(root: THREE.Object3D): void {

@@ -11,6 +11,13 @@ describe("material realism shader mechanism", () => {
     expect(materialsSource).toContain("uvaBrickUnitTone");
     expect(materialsSource).toContain("uvaBrickMortarCoverage");
     expect(materialsSource).toContain("uvaBrickMortarVerticalCoverage");
+    expect(materialsSource).toContain("uvaBrickCourseDetailFade");
+    expect(materialsSource).toContain("uvaBrickCourseDetailFade = uvaBrickMask * uvaMicroDetailFade");
+    expect(materialsSource).toContain("uvaBrickPaletteKey");
+    expect(materialsSource).toContain("normalize(${FACADE_BRICK_ALBEDO})");
+    expect(materialsSource).toContain("uvaBrickDetailAreaPitch");
+    expect(materialsSource).toContain("uvaBrickMidCourseWeight");
+    expect(materialsSource).toContain("uvaBrickMidClusterWeight");
     expect(materialsSource).toContain("uvaBrickUnitWarmth");
     expect(materialsSource).toContain("uva-stylized-lambert-v15-");
   });
@@ -55,6 +62,8 @@ describe("material realism shader mechanism", () => {
     expect(proofSource).toContain("paleTrimShareLossAtMost");
     expect(proofSource).toContain("rendererTriangleDeltaByView");
     expect(proofSource).toContain("Math.abs(value) <= 256");
+    expect(proofSource).toContain("UVA_PROOF_HIDE_NPCS_QUERY_PARAM");
+    expect(proofSource).toContain("await enter.click");
     expect(proofSource).toContain("meanWebglP50Increase");
   });
 });

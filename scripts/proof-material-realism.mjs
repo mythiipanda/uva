@@ -4,7 +4,7 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
-import { UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM } from "../src/lib/interface.ts";
+import { UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM, UVA_PROOF_HIDE_NPCS_QUERY_PARAM } from "../src/lib/interface.ts";
 
 const LANE_ID = "material-realism-v1";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
@@ -345,10 +345,17 @@ async function captureMode(captureArgs) {
         foundMarks: [],
       },
     }));
+    window.localStorage.setItem("uva-simulator:save", JSON.stringify({
+      version: 5,
+      savedAt: "2026-01-01T00:00:00.000Z",
+      progress: { discoveredLandmarks, betaBridgePaintIndex: 0 },
+      gameplay: { bucketCompleted: [], paintsApplied: 0, emotesUsed: [], eventsAttended: [], traditionsHonored: [] },
+    }));
   }, landmarkIds);
 
   const proofUrl = new URL(rawUrl);
   proofUrl.searchParams.set(UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM, "1");
+  proofUrl.searchParams.set(UVA_PROOF_HIDE_NPCS_QUERY_PARAM, "1");
   proofUrl.searchParams.set("uvaPerfAttrib", "ring");
   proofUrl.searchParams.set("uvaPerfAttribCapacity", "240");
   const webglBackend = await page.evaluate(() => {
@@ -363,14 +370,11 @@ async function captureMode(captureArgs) {
     };
   });
   await page.goto(proofUrl.toString(), { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: /enter the grounds/i }).first().waitFor({ state: "visible", timeout: 90000 });
-  await page.evaluate(() => {
-    const button = [...globalThis.document.querySelectorAll("button")].find((candidate) => /enter the grounds/i.test(candidate.textContent ?? ""));
-    if (!button) throw new Error("Enter the Grounds button unavailable");
-    button.click();
-  });
+  const enter = page.getByRole("button", { name: /enter the grounds/i }).first();
+  await enter.waitFor({ state: "visible", timeout: 90000 });
+  await enter.click({ timeout: 60000 });
   await page.waitForFunction(() => Boolean(window.__UVA_PERF__?.getPlayer?.()), null, { timeout: 90000 });
-  await page.waitForTimeout(1800);
+  await page.waitForTimeout(2500);
   await page.evaluate(() => {
     window.__UVA_PERF__?.configurePerfAttribution?.({ enabled: true, capacity: 240 });
     window.__UVA_PERF__?.setPerfAttributionEnabled?.(true);
