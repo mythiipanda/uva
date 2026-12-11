@@ -7,20 +7,36 @@ import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
 import { UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM } from "../src/lib/interface.ts";
 
-const LANE_ID = "r6npcvol1-ambient-population-proof";
+const LANE_ID = "r6proofcomp1-npc-frustum-composition-proof";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
-const VIEWS = [
-  { id: "rotunda-arrival", x: -17.121, z: 64.196, yaw: -0.214 },
-  { id: "lawn-axis", x: -66.114, z: 156.073, yaw: -0.402 },
-  { id: "commerce-cobb-walk", x: 28, z: 345.5, targetX: 49, targetZ: 351 },
-  { id: "new-cabell-arrival", x: -196.526, z: 389.141, yaw: -0.587 },
-  { id: "engineering-mae-east", x: -648, z: 337, targetX: -657, targetZ: 341 },
+const PRODUCTION_SEED = 1819;
+const ROBUSTNESS_SEEDS = [1, 3, 5, 7, 9];
+const SIMULATION_SEEDS = [PRODUCTION_SEED, ...ROBUSTNESS_SEEDS];
+const SIMULATION_SECONDS = 180;
+const SIMULATION_HZ = 10;
+const CONE_HALF_ANGLE_DEG = 35;
+const PRIMARY_MIN_DISTANCE_M = 8;
+const PRIMARY_MAX_DISTANCE_M = 45;
+const BANDS = [
+  { id: "near-detail-8-15m", minDistanceM: 8, maxDistanceM: 15 },
+  { id: "walking-scale-15-45m", minDistanceM: 15, maxDistanceM: 45 },
+  { id: "silhouette-control-45-135m", minDistanceM: 45, maxDistanceM: 135 },
 ];
-
-function yawToward(fromX, fromZ, toX, toZ) {
-  return Math.atan2(-(toX - fromX), -(toZ - fromZ));
-}
+const VIEWS = [
+  { id: "rotunda-east-colonnade-life", x: -17.121, z: 64.196, yaw: -1.308997 },
+  { id: "lawn-crossing-corridor", x: -66.114, z: 156.073, yaw: -2.356194 },
+  { id: "commerce-cobb-actual-walk", x: 25, z: 317, yaw: -1.123479 },
+  { id: "new-cabell-west-circulation", x: -204, z: 345, yaw: 0.587393 },
+  { id: "engineering-mae-corridor", x: -648, z: 337, yaw: -1.047198 },
+];
+const MACHINE_GATES = {
+  "rotunda-east-colonnade-life": { productionMean: 1.5, productionAnyPct: 95, robustMean: 1.0, robustAnyPct: 95 },
+  "lawn-crossing-corridor": { productionMean: 2.0, productionAnyPct: 95, robustMean: 2.0, robustAnyPct: 95 },
+  "commerce-cobb-actual-walk": { productionMean: 2.5, productionAnyPct: 95, robustMean: 1.2, robustAnyPct: 90 },
+  "new-cabell-west-circulation": { productionMean: 0.8, productionAnyPct: 75, robustMean: 0.8, robustAnyPct: 70, robustWorstEmptySeconds: 10 },
+  "engineering-mae-corridor": { productionMean: 0.8, productionAnyPct: 70, productionWorstEmptySeconds: 35, robustMean: 0.8, robustAnyPct: 50, robustWorstEmptySeconds: 35 },
+};
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -250,49 +266,234 @@ async function measureIncrementalTenWalkerCpu(root) {
   };
 }
 
+function signedAngleDeg(view, x, z) {
+  const forwardX = -Math.sin(view.yaw);
+  const forwardZ = -Math.cos(view.yaw);
+  const vectorX = x - view.x;
+  const vectorZ = z - view.z;
+  return Math.atan2(forwardX * vectorZ - forwardZ * vectorX, forwardX * vectorX + forwardZ * vectorZ) * 180 / Math.PI;
+}
+
+function makeConeAccumulator(id, minDistanceM, maxDistanceM) {
+  return {
+    id,
+    minDistanceM,
+    maxDistanceM,
+    halfAngleDeg: CONE_HALF_ANGLE_DEG,
+    samples: 0,
+    walkerSamples: 0,
+    countSum: 0,
+    occupiedSamples: 0,
+    maxEmptyStreakSeconds: 0,
+    currentEmptySeconds: 0,
+    maxCount: 0,
+    maxForegroundWithin15m: 0,
+    owners: new Map(),
+  };
+}
+
+function ownerKey(walker) {
+  if (walker.pathId) return `path:${walker.pathId}`;
+  if (walker.plazaId) return `plaza:${walker.plazaId}`;
+  return "unowned";
+}
+
+function addOwnerObservation(accumulator, walker, angleDeg, distanceM) {
+  const key = ownerKey(walker);
+  let owner = accumulator.owners.get(key);
+  if (!owner) {
+    owner = {
+      owner: key,
+      walkerSamples: 0,
+      minSignedAngleDeg: angleDeg,
+      maxSignedAngleDeg: angleDeg,
+      signedAngleSumDeg: 0,
+      minDistanceM: distanceM,
+      maxDistanceM: distanceM,
+      distanceSumM: 0,
+    };
+    accumulator.owners.set(key, owner);
+  }
+  owner.walkerSamples += 1;
+  owner.minSignedAngleDeg = Math.min(owner.minSignedAngleDeg, angleDeg);
+  owner.maxSignedAngleDeg = Math.max(owner.maxSignedAngleDeg, angleDeg);
+  owner.signedAngleSumDeg += angleDeg;
+  owner.minDistanceM = Math.min(owner.minDistanceM, distanceM);
+  owner.maxDistanceM = Math.max(owner.maxDistanceM, distanceM);
+  owner.distanceSumM += distanceM;
+}
+
+function finishConeSample(accumulator, count, foregroundCount) {
+  accumulator.samples += 1;
+  accumulator.walkerSamples += count;
+  accumulator.countSum += count;
+  accumulator.maxCount = Math.max(accumulator.maxCount, count);
+  accumulator.maxForegroundWithin15m = Math.max(accumulator.maxForegroundWithin15m, foregroundCount);
+  if (count > 0) {
+    accumulator.occupiedSamples += 1;
+    accumulator.currentEmptySeconds = 0;
+  } else {
+    accumulator.currentEmptySeconds += 1 / SIMULATION_HZ;
+    accumulator.maxEmptyStreakSeconds = Math.max(accumulator.maxEmptyStreakSeconds, accumulator.currentEmptySeconds);
+  }
+}
+
+function serializeConeAccumulator(accumulator) {
+  const owners = [...accumulator.owners.values()]
+    .sort((a, b) => b.walkerSamples - a.walkerSamples)
+    .map((owner) => ({
+      owner: owner.owner,
+      walkerSamples: owner.walkerSamples,
+      minSignedAngleDeg: round(owner.minSignedAngleDeg, 3),
+      maxSignedAngleDeg: round(owner.maxSignedAngleDeg, 3),
+      meanSignedAngleDeg: round(owner.signedAngleSumDeg / owner.walkerSamples, 3),
+      minDistanceM: round(owner.minDistanceM, 3),
+      maxDistanceM: round(owner.maxDistanceM, 3),
+      meanDistanceM: round(owner.distanceSumM / owner.walkerSamples, 3),
+    }));
+  return {
+    id: accumulator.id,
+    minDistanceM: accumulator.minDistanceM,
+    maxDistanceM: accumulator.maxDistanceM,
+    halfAngleDeg: accumulator.halfAngleDeg,
+    samples: accumulator.samples,
+    meanCount: round(accumulator.countSum / accumulator.samples, 4),
+    timeWithAnyPct: round((100 * accumulator.occupiedSamples) / accumulator.samples, 2),
+    maxEmptyStreakSeconds: round(accumulator.maxEmptyStreakSeconds, 2),
+    maxCount: accumulator.maxCount,
+    maxForegroundWithin15m: accumulator.maxForegroundWithin15m,
+    owners,
+  };
+}
+
+function evaluateCompositionGates(view, seedResults) {
+  const gate = MACHINE_GATES[view.id];
+  const production = seedResults.find((row) => row.seed === PRODUCTION_SEED)?.primaryGate;
+  const robustRows = seedResults.filter((row) => row.seed !== PRODUCTION_SEED).map((row) => row.primaryGate);
+  const robustness = {
+    seeds: ROBUSTNESS_SEEDS,
+    minMeanCount: round(Math.min(...robustRows.map((row) => row.meanCount)), 4),
+    minTimeWithAnyPct: round(Math.min(...robustRows.map((row) => row.timeWithAnyPct)), 2),
+    worstEmptyStreakSeconds: round(Math.max(...robustRows.map((row) => row.maxEmptyStreakSeconds)), 2),
+  };
+  const violations = [];
+  if (!production) violations.push(`${view.id}: missing production seed ${PRODUCTION_SEED}`);
+  else {
+    if (production.meanCount < gate.productionMean) violations.push(`${view.id}: production mean ${production.meanCount} < ${gate.productionMean}`);
+    if (production.timeWithAnyPct < gate.productionAnyPct) violations.push(`${view.id}: production any ${production.timeWithAnyPct}% < ${gate.productionAnyPct}%`);
+    if (gate.productionWorstEmptySeconds !== undefined && production.maxEmptyStreakSeconds > gate.productionWorstEmptySeconds) {
+      violations.push(`${view.id}: production worst empty ${production.maxEmptyStreakSeconds}s > ${gate.productionWorstEmptySeconds}s`);
+    }
+  }
+  if (robustness.minMeanCount < gate.robustMean) violations.push(`${view.id}: robust seed-min mean ${robustness.minMeanCount} < ${gate.robustMean}`);
+  if (robustness.minTimeWithAnyPct < gate.robustAnyPct) violations.push(`${view.id}: robust seed-min any ${robustness.minTimeWithAnyPct}% < ${gate.robustAnyPct}%`);
+  if (gate.robustWorstEmptySeconds !== undefined && robustness.worstEmptyStreakSeconds > gate.robustWorstEmptySeconds) {
+    violations.push(`${view.id}: robust worst empty ${robustness.worstEmptyStreakSeconds}s > ${gate.robustWorstEmptySeconds}s`);
+  }
+  const maxForeground = Math.max(...seedResults.map((row) => row.maxForegroundWithin15m));
+  if (maxForeground > 3) violations.push(`${view.id}: ${maxForeground} walkers inside 15m foreground`);
+  return { requirements: gate, productionPassed: violations.length === 0, robustness, violations };
+}
+
 async function simulatePopulationProof(root) {
   const world = JSON.parse(await readFile(path.join(root, "public/data/world.json"), "utf8"));
   const { createNpcSystem } = await importTs(root, "src/game/npc/system.ts");
   const { createSeededRng } = await importTs(root, "src/game/npc/schedule.ts");
   const rows = [];
+  const totalFrames = SIMULATION_SECONDS * SIMULATION_HZ;
   for (const view of VIEWS) {
-    const system = createNpcSystem(world, { rng: createSeededRng(1819) });
-    const ctx = { playerX: view.x, playerZ: view.z, clock: { hourOfDay: 12, season: "autumn" } };
-    system.update(0, ctx);
-    const walkerCount = () => system.npcs.filter((npc) => npc.kind === "walker").length;
-    const within45 = () => system.npcs.filter((npc) => npc.kind === "walker" && Math.hypot(npc.x - view.x, npc.z - view.z) <= 45).length;
-    const initialTotal = walkerCount();
-    const initialWithin45 = within45();
-    let sum = 0;
-    let samples = 0;
-    let maximum = 0;
-    let closePopIns = 0;
-    let finiteViolations = 0;
-    let previousIds = new Set(system.npcs.filter((npc) => npc.kind === "walker").map((npc) => npc.id));
-    for (let frame = 1; frame <= 180 * 10; frame += 1) {
-      system.update(1 / 10, ctx);
-      const current = system.npcs.filter((npc) => npc.kind === "walker");
-      for (const walker of current) {
-        if (!Number.isFinite(walker.x) || !Number.isFinite(walker.z) || !Number.isFinite(walker.heading)) finiteViolations += 1;
-        if (!previousIds.has(walker.id) && Math.hypot(walker.x - view.x, walker.z - view.z) < 30) closePopIns += 1;
+    const seedResults = [];
+    for (const seed of SIMULATION_SEEDS) {
+      const system = createNpcSystem(world, { rng: createSeededRng(seed) });
+      const ctx = { playerX: view.x, playerZ: view.z, clock: { hourOfDay: 12, season: "autumn" } };
+      system.update(0, ctx);
+      const walkerCount = () => system.npcs.filter((npc) => npc.kind === "walker").length;
+      const initialTotal = walkerCount();
+      const initialWithin45 = system.npcs.filter((npc) => npc.kind === "walker" && Math.hypot(npc.x - view.x, npc.z - view.z) <= 45).length;
+      const primary = makeConeAccumulator("primary-gate-8-45m", PRIMARY_MIN_DISTANCE_M, PRIMARY_MAX_DISTANCE_M);
+      const bands = BANDS.map((band) => makeConeAccumulator(band.id, band.minDistanceM, band.maxDistanceM));
+      let radialCountSum = 0;
+      let radialMax = 0;
+      let closePopIns = 0;
+      let radialClosePopIns = 0;
+      let finiteViolations = 0;
+      let maxForegroundWithin15m = 0;
+      let previousIds = new Set(system.npcs.filter((npc) => npc.kind === "walker").map((npc) => npc.id));
+
+      for (let frame = 0; frame < totalFrames; frame += 1) {
+        if (frame > 0) system.update(1 / SIMULATION_HZ, ctx);
+        const current = system.npcs.filter((npc) => npc.kind === "walker");
+        for (const walker of current) {
+          if (!Number.isFinite(walker.x) || !Number.isFinite(walker.z) || !Number.isFinite(walker.heading)) finiteViolations += 1;
+          if (!previousIds.has(walker.id) && Math.hypot(walker.x - view.x, walker.z - view.z) < 30) {
+            radialClosePopIns += 1;
+            if (Math.abs(signedAngleDeg(view, walker.x, walker.z)) <= CONE_HALF_ANGLE_DEG) closePopIns += 1;
+          }
+        }
+        previousIds = new Set(current.map((npc) => npc.id));
+
+        const bandCounts = new Map(bands.map((band) => [band, 0]));
+        let primaryCount = 0;
+        let radialWithin45 = 0;
+        let foregroundCount = 0;
+        for (const walker of current) {
+          const distanceM = Math.hypot(walker.x - view.x, walker.z - view.z);
+          if (distanceM <= 45) radialWithin45 += 1;
+          const angleDeg = signedAngleDeg(view, walker.x, walker.z);
+          if (Math.abs(angleDeg) > CONE_HALF_ANGLE_DEG) continue;
+          if (distanceM <= 15) foregroundCount += 1;
+          if (distanceM >= PRIMARY_MIN_DISTANCE_M && distanceM <= PRIMARY_MAX_DISTANCE_M) {
+            primaryCount += 1;
+            addOwnerObservation(primary, walker, angleDeg, distanceM);
+          }
+          for (const band of bands) {
+            const inBand = distanceM >= band.minDistanceM
+              && (band.maxDistanceM === 135 ? distanceM <= band.maxDistanceM : distanceM < band.maxDistanceM);
+            if (!inBand) continue;
+            bandCounts.set(band, (bandCounts.get(band) ?? 0) + 1);
+            addOwnerObservation(band, walker, angleDeg, distanceM);
+          }
+        }
+        finishConeSample(primary, primaryCount, foregroundCount);
+        for (const band of bands) finishConeSample(band, bandCounts.get(band) ?? 0, foregroundCount);
+        radialCountSum += radialWithin45;
+        radialMax = Math.max(radialMax, radialWithin45);
+        maxForegroundWithin15m = Math.max(maxForegroundWithin15m, foregroundCount);
       }
-      previousIds = new Set(current.map((npc) => npc.id));
-      if (frame % 10 === 0) {
-        const count = within45();
-        sum += count;
-        samples += 1;
-        maximum = Math.max(maximum, count);
-      }
+
+      seedResults.push({
+        seed,
+        initialTotal,
+        finalTotal: walkerCount(),
+        initialWithin45,
+        meanWithin45: round(radialCountSum / totalFrames, 4),
+        maxWithin45: radialMax,
+        closePopInsWithin30m: closePopIns,
+        radialClosePopInsWithin30m: radialClosePopIns,
+        finiteViolations,
+        maxForegroundWithin15m,
+        primaryGate: serializeConeAccumulator(primary),
+        bands: bands.map(serializeConeAccumulator),
+      });
     }
+    const production = seedResults[0];
     rows.push({
       id: view.id,
-      initialTotal,
-      finalTotal: walkerCount(),
-      initialWithin45,
-      meanWithin45: round(sum / samples, 4),
-      maxWithin45: maximum,
-      closePopInsWithin30m: closePopIns,
-      finiteViolations,
+      x: view.x,
+      z: view.z,
+      yaw: view.yaw,
+      simulation: { hz: SIMULATION_HZ, seconds: SIMULATION_SECONDS, hourOfDay: 12, season: "autumn" },
+      bearing: "forward=(-sin(yaw),-cos(yaw)); signedAngleDeg=atan2(cross,dot) in degrees; primary gate abs(signedAngle)<=35 and 8<=distance<=45m",
+      initialTotal: production.initialTotal,
+      finalTotal: production.finalTotal,
+      initialWithin45: production.initialWithin45,
+      meanWithin45: production.meanWithin45,
+      maxWithin45: production.maxWithin45,
+      closePopInsWithin30m: seedResults.reduce((sum, row) => sum + row.closePopInsWithin30m, 0),
+      finiteViolations: seedResults.reduce((sum, row) => sum + row.finiteViolations, 0),
+      production,
+      robustSeeds: seedResults.slice(1),
+      gates: evaluateCompositionGates(view, seedResults),
     });
   }
   return rows;
@@ -336,6 +537,7 @@ try {
   const menuButton = page.getByRole("button", { name: /enter the grounds/i }).first();
   await menuButton.waitFor({ state: "visible", timeout: 90000 });
   await menuButton.click({ timeout: 60000 });
+  await page.waitForFunction(() => window.__UVA_PERF__?.getWorldLoading?.().phase === "ready", undefined, { timeout: 90000 });
   await page.waitForTimeout(2500);
   await page.evaluate(() => {
     const main = document.querySelector("main");
@@ -356,37 +558,82 @@ try {
   });
 
   const results = [];
+  const poseViolations = [];
+  const captureViolations = [];
   for (const [index, view] of VIEWS.entries()) {
-    const yaw = view.yaw ?? yawToward(view.x, view.z, view.targetX, view.targetZ);
+    const yaw = view.yaw;
     const groundY = terrain.sampleHeight(view.x, view.z);
+    const viewStartedAt = Date.now();
     await page.evaluate(({ x, z, yaw: nextYaw, groundY: nextGroundY }) => {
       window.__UVA_PERF__?.teleport(x, z, nextYaw, nextGroundY);
       window.__UVA_PERF__?.resetPerfAttribution();
     }, { x: view.x, z: view.z, yaw, groundY });
     await page.waitForTimeout(1100);
+    await page.waitForFunction(() => (window.__UVA_PERF__?.getRendererInfo?.().triangles ?? 0) > 0, undefined, { timeout: 30000 });
     await page.evaluate(() => window.__UVA_PERF__?.drainPerfAttributionSamples() ?? []);
     await page.evaluate(() => window.__UVA_PERF__?.resetPerfAttribution());
-    await page.waitForTimeout(1800);
-    const filename = `${String(index + 1).padStart(2, "0")}-${label}-${view.id}.png`;
-    await page.screenshot({ path: path.join(outDir, filename), timeout: 60000 });
+
+    const screenshots = {};
+    const captureStates = {};
+    const playerStates = {};
+    const captureElapsedMs = {};
+    const allSamples = [];
+    const captureAt = async (labelSuffix, targetElapsedMs) => {
+      await page.waitForTimeout(Math.max(0, targetElapsedMs - (Date.now() - viewStartedAt)));
+      captureElapsedMs[labelSuffix] = Date.now() - viewStartedAt;
+      const filename = `${String(index + 1).padStart(2, "0")}-${label}-${view.id}-${labelSuffix}.png`;
+      await page.screenshot({ path: path.join(outDir, filename), timeout: 60000 });
+      const state = await page.evaluate(() => ({
+        player: window.__UVA_PERF__?.getPlayer() ?? null,
+        capture: window.__UVA_PERF__?.getProofCaptureState?.() ?? null,
+        samples: window.__UVA_PERF__?.drainPerfAttributionSamples() ?? [],
+      }));
+      screenshots[labelSuffix] = filename;
+      captureStates[labelSuffix] = state.capture;
+      playerStates[labelSuffix] = state.player;
+      allSamples.push(...state.samples);
+      if (!state.player) poseViolations.push(`${view.id}/${labelSuffix}: missing player state`);
+      else {
+        if (Math.abs(state.player.x - view.x) > 0.001 || Math.abs(state.player.z - view.z) > 0.001) {
+          poseViolations.push(`${view.id}/${labelSuffix}: position (${state.player.x},${state.player.z}) != (${view.x},${view.z})`);
+        }
+        if (Math.abs(state.player.yaw - yaw) > 0.000001) {
+          poseViolations.push(`${view.id}/${labelSuffix}: yaw ${state.player.yaw} != ${yaw}`);
+        }
+      }
+      if (state.capture?.proofHideLocalAvatar !== true || state.capture?.localAvatarGroupVisible !== false) {
+        captureViolations.push(`${view.id}/${labelSuffix}: local avatar hide state invalid ${JSON.stringify(state.capture)}`);
+      }
+      if (state.capture?.proofHideNpcs !== false || state.capture?.npcGroupVisible !== true) {
+        captureViolations.push(`${view.id}/${labelSuffix}: NPC visibility state invalid ${JSON.stringify(state.capture)}`);
+      }
+    };
+
+    // The teleport happens at t00. Renderer stabilization consumes about one
+    // second, then these waits put the captures at the required t05/t20/t35
+    // rather than selecting one lucky frame.
+    await captureAt("t05", 5000);
+    await captureAt("t20", 20000);
+    await captureAt("t35", 35000);
+
     const state = await page.evaluate(() => ({
-      player: window.__UVA_PERF__?.getPlayer() ?? null,
       renderer: window.__UVA_PERF__?.getRendererInfo() ?? null,
-      capture: window.__UVA_PERF__?.getProofCaptureState?.() ?? null,
-      samples: window.__UVA_PERF__?.drainPerfAttributionSamples() ?? [],
     }));
     const circleHits = collision.resolveCircle(view.x, view.z, 0.62, groundY).length;
     const capsuleHits = collision.resolveCapsule(view.x, view.z, 0.62, groundY + 0.03, groundY + 1.95).length;
     results.push({
       id: view.id,
-      screenshot: filename,
+      screenshot: screenshots.t05,
+      screenshots,
+      captureStates,
+      playerStates,
+      captureElapsedMs,
       x: view.x,
       z: view.z,
       yaw: round(yaw, 6),
-      player: state.player,
       renderer: state.renderer,
-      capture: state.capture,
-      perf: perfSummary(state.samples),
+      capture: captureStates.t35,
+      perf: perfSummary(allSamples),
       collision: { circleHits, capsuleHits },
     });
   }
@@ -433,25 +680,36 @@ try {
     costViolations.push(`exact detail-sync p95 regression ${detailCpu.worstP95RegressionMs}ms > +0.15ms`);
   }
 
+  const compositionViolations = simulation.flatMap((row) => row.gates.violations);
   const summary = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     lane: LANE_ID,
     label,
     generatedAt: new Date().toISOString(),
     url,
+    proofComposition: {
+      method: "deterministic 10Hz/180s hour-12 autumn frustum census, production seed 1819 plus robustness seeds 1/3/5/7/9; browser proof captures each collision-free corrected view at t05/t20/t35 after world-ready and renderer stabilization",
+      runtimeCostCeiling: "exact zero by construction: this lane changes no runtime source, NPC population, geometry, texture, program, or per-frame runtime code; inherited PR116 renderer/cost comparisons are evidence-only and never justify runtime edits",
+    },
     webglRendererString,
     hardwareAcceleration: !/swiftshader|llvmpipe|unavailable/i.test(webglRendererString),
     results,
     simulation,
+    compositionViolations,
     incrementalCpu,
     detailCpu,
     cpuGate: "browser npc-sync attribution and a conservative ground-inclusive paired object-count measurement are reported; the hard CPU gate is the exact base-to-lane detail/silhouette sync regression, matching the blackboard sub-microsecond-per-NPC cost unit and excluding pre-existing collision ground-query work",
     comparisons,
     costViolations,
+    poseViolations,
+    captureViolations,
     totals: {
       consoleErrors: consoleErrors.length,
       pageErrors: pageErrors.length,
       collisionHits: results.reduce((sum, result) => sum + result.collision.circleHits + result.collision.capsuleHits, 0),
+      compositionViolations: compositionViolations.length,
+      poseViolations: poseViolations.length,
+      captureViolations: captureViolations.length,
     },
     consoleErrors,
     pageErrors,
@@ -461,6 +719,9 @@ try {
     && pageErrors.length === 0
     && summary.totals.collisionHits === 0
     && costViolations.length === 0
+    && compositionViolations.length === 0
+    && poseViolations.length === 0
+    && captureViolations.length === 0
     && simulation.every((row) => row.closePopInsWithin30m === 0 && row.finiteViolations === 0);
   await writeFile(path.join(outDir, "npc-population-volume-proof.json"), `${JSON.stringify(summary, null, 2)}\n`);
   process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);

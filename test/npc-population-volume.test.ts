@@ -59,15 +59,16 @@ describe("bounded ambient walker population volume", () => {
     expect(targetWalkers({ ...clock, hourOfDay: 12 }) + RUSH_WALKER_BONUS).toBe(30);
   });
 
-  it("keeps the canonical 180s class-rush census valid while materially improving core presence", () => {
+  it("keeps the canonical 180s class-rush census bounded, persistent, and walkable", () => {
+    // Radial census is deliberately not a visibility/life acceptance gate: the
+    // R6 audit showed that a blind cone can contain no admitted circulation.
+    // Frustum-aware acceptance lives in npc-frustum-composition.test.ts.
     const probes = [
-      // Base cohort-20 production-seed means measured before this lane were
-      // Rotunda 3.02, Lawn 3.56, Commerce 3.62, New Cabell 1.89, Engineering 1.72.
-      { name: "Rotunda arrival", x: -17.121, z: 64.196, outer: false, minMean: 5.5 },
-      { name: "Lawn axis", x: -66.114, z: 156.073, outer: false, minMean: 4.5 },
-      { name: "Commerce Cobb walk", x: 28, z: 345.5, outer: false, minMean: 4.5 },
-      { name: "New Cabell arrival", x: -196.526, z: 389.141, outer: true, minMean: 2.0 },
-      { name: "Engineering MAE east", x: -648, z: 337, outer: true, minMean: 2.0 },
+      { name: "Rotunda arrival", x: -17.121, z: 64.196, outer: false },
+      { name: "Lawn axis", x: -66.114, z: 156.073, outer: false },
+      { name: "Commerce Cobb walk", x: 28, z: 345.5, outer: false },
+      { name: "New Cabell arrival", x: -196.526, z: 389.141, outer: true },
+      { name: "Engineering MAE east", x: -648, z: 337, outer: true },
     ];
 
     for (const probe of probes) {
@@ -86,7 +87,6 @@ describe("bounded ambient walker population volume", () => {
         expect(count, `${probe.name} initial surface ${surface}`).toBeLessThanOrEqual(2);
       }
 
-      let presenceSamples = 0;
       let closeReplacementSpawns = 0;
       let maxForeground = 0;
       let previousIds = new Set(walkers(system).map((walker) => walker.id));
@@ -105,13 +105,10 @@ describe("bounded ambient walker population volume", () => {
         if (frame % 10 === 0) {
           for (const walker of current) expectValidWalker(walker);
           const near = current.filter((walker) => Math.hypot(walker.x - probe.x, walker.z - probe.z) <= 45);
-          presenceSamples += near.length;
           maxForeground = Math.max(maxForeground, near.filter((walker) => Math.hypot(walker.x - probe.x, walker.z - probe.z) <= 15).length);
         }
       }
 
-      const meanWithin45 = presenceSamples / 180;
-      expect(meanWithin45, `${probe.name} mean walkers within 45m`).toBeGreaterThanOrEqual(probe.minMean);
       expect(closeReplacementSpawns, `${probe.name} close pop-in count`).toBe(0);
       // Three people inside a 15 m radius is still sparse walking-scale
       // seasoning (one per 235 m²); more risks foreground blockage.
