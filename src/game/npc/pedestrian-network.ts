@@ -52,6 +52,13 @@ const BOUNDED_RESIDENTIAL_CONNECTOR_PATH_IDS = new Set([
   "w925524214",
 ]);
 
+/**
+ * The single validated Engineering Way circulation spine admitted by the
+ * circulation-presence pilot. The nearby w338431171 branch is deliberately not
+ * admitted here: its middle section closely parallels/overlaps this spine.
+ */
+const ENGINEERING_WAY_SPINE_PATH_IDS = new Set(["w338428766"]);
+
 export interface PedestrianNetworkOptions {
   coreCenter?: Vec2;
   coreRadius?: number;
@@ -69,6 +76,15 @@ export type PedestrianSpawn =
     }
   | { surface: "plaza"; plazaId: string; x: number; z: number };
 
+/**
+ * Opaque reusable spawn candidate. Candidates are cheap references into the
+ * admitted network so one full-network scan can seed both priority allocation
+ * and the ordinary random fill instead of repeating that scan for every walker.
+ */
+export type PedestrianSpawnCandidate =
+  | { readonly kind: "path"; readonly weight: number; readonly x: number; readonly z: number; readonly path: PathRecord; readonly distance: number }
+  | { readonly kind: "plaza"; readonly weight: number; readonly plaza: PlazaRecord };
+
 export interface PathPose {
   x: number;
   z: number;
@@ -77,11 +93,30 @@ export interface PathPose {
   direction: 1 | -1;
 }
 
+export interface PedestrianPriorityConstraints {
+  /** Current walker positions used to keep a new priority batch from stacking on existing pedestrians. */
+  positions: readonly Vec2[];
+  /** Current per-surface walker counts in the priority band. */
+  surfaceCounts: ReadonlyMap<string, number>;
+}
+
 export interface PedestrianNetwork {
   readonly hasAuthoredData: boolean;
   readonly pathCount: number;
   readonly plazaCount: number;
   inCore(x: number, z: number): boolean;
+  spawnCandidatesNear(x: number, z: number, radius: number): readonly PedestrianSpawnCandidate[];
+  spawnFromCandidates(candidates: readonly PedestrianSpawnCandidate[], rng: () => number): PedestrianSpawn | null;
+  selectPrioritySpawns(
+    candidates: readonly PedestrianSpawnCandidate[],
+    x: number,
+    z: number,
+    minRadius: number,
+    maxRadius: number,
+    maxCount: number,
+    rng: () => number,
+    existing?: PedestrianPriorityConstraints,
+  ): PedestrianSpawn[];
   spawnNear(x: number, z: number, radius: number, rng: () => number): PedestrianSpawn | null;
   advanceOnPath(
     pathId: string,
@@ -249,13 +284,17 @@ export function createPedestrianNetwork(world: GameplayWorld, options: Pedestria
   const coreRadius = options.coreRadius ?? DEFAULT_CORE_RADIUS;
   const authoredPaths = (world.lines ?? []).filter((line) => line.kind === "path" && line.points.length >= 2);
   const authoredPlazas = world.areas.filter((area) => area.kind === "plaza" && area.outline.length >= 3);
-
   const paths: PathRecord[] = [];
   for (const line of authoredPaths) {
     const path = makePath(line.id, line.points, line.width);
     if (!path) continue;
     const corePath = polylineDistanceToPoint(path, coreCenter[0], coreCenter[1]) <= coreRadius;
-    if (corePath || OUTER_CORRIDOR_PATH_IDS.has(line.id) || BOUNDED_RESIDENTIAL_CONNECTOR_PATH_IDS.has(line.id)) {
+    if (
+      corePath ||
+      OUTER_CORRIDOR_PATH_IDS.has(line.id) ||
+      BOUNDED_RESIDENTIAL_CONNECTOR_PATH_IDS.has(line.id) ||
+      ENGINEERING_WAY_SPINE_PATH_IDS.has(line.id)
+    ) {
       paths.push(path);
     }
   }
@@ -280,6 +319,140 @@ export function createPedestrianNetwork(world: GameplayWorld, options: Pedestria
     return null;
   }
 
+  function spawnCandidatesNear(x: number, z: number, radius: number): readonly PedestrianSpawnCandidate[] {
+    const candidates: PedestrianSpawnCandidate[] = [];
+    for (const path of paths) {
+      if (x + radius < path.minX || x - radius > path.maxX || z + radius < path.minZ || z - radius > path.maxZ) continue;
+      for (let segment = 0; segment < path.points.length - 1; segment += 1) {
+        const a = path.points[segment]!;
+        const b = path.points[segment + 1]!;
+        const segmentLength = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        const divisions = Math.max(1, Math.ceil(segmentLength / PATH_STATION_SPACING));
+        for (let division = 0; division <= divisions; division += 1) {
+          const t = division / divisions;
+          const px = a[0] + (b[0] - a[0]) * t;
+          const pz = a[1] + (b[1] - a[1]) * t;
+          if (Math.hypot(px - x, pz - z) > radius) continue;
+          candidates.push({
+            kind: "path",
+            path,
+            distance: path.cumulative[segment]! + segmentLength * t,
+            x: px,
+            z: pz,
+            weight: 1,
+          });
+        }
+      }
+    }
+    for (const plaza of plazas) {
+      if (Math.hypot(plaza.cx - x, plaza.cz - z) - plaza.radius <= radius) {
+        candidates.push({ kind: "plaza", plaza, weight: PLAZA_CANDIDATE_WEIGHT });
+      }
+    }
+    return candidates;
+  }
+
+  function spawnFromCandidate(candidate: PedestrianSpawnCandidate, rng: () => number): PedestrianSpawn | null {
+    if (candidate.kind === "plaza") {
+      const point = samplePlazaPoint(candidate.plaza, rng);
+      return point ? { surface: "plaza", plazaId: candidate.plaza.id, x: point[0], z: point[1] } : null;
+    }
+    const lateralRoom = Math.max(0, Math.min(candidate.path.width / 2 - 0.25, 0.9));
+    const lateral = lateralRoom === 0 ? 0 : (rng() * 2 - 1) * lateralRoom;
+    const direction = rng() < 0.5 ? -1 : 1;
+    const pose = poseOnPath(candidate.path, candidate.distance, direction, lateral);
+    return {
+      surface: "path",
+      pathId: candidate.path.id,
+      distance: candidate.distance,
+      direction,
+      lateral,
+      x: pose.x,
+      z: pose.z,
+    };
+  }
+
+  function spawnFromCandidates(candidates: readonly PedestrianSpawnCandidate[], rng: () => number): PedestrianSpawn | null {
+    if (candidates.length === 0) return null;
+    const totalWeight = candidates.reduce((sum, candidate) => sum + candidate.weight, 0);
+    let pick = rng() * totalWeight;
+    let chosen = candidates[candidates.length - 1]!;
+    for (const candidate of candidates) {
+      pick -= candidate.weight;
+      if (pick <= 0) {
+        chosen = candidate;
+        break;
+      }
+    }
+    return spawnFromCandidate(chosen, rng);
+  }
+
+  function plazaCanIntersectBand(plaza: PlazaRecord, x: number, z: number, minRadius: number, maxRadius: number): boolean {
+    const centerDistance = Math.hypot(plaza.cx - x, plaza.cz - z);
+    return centerDistance - plaza.radius <= maxRadius && centerDistance + plaza.radius >= minRadius;
+  }
+
+  function selectPrioritySpawns(
+    candidates: readonly PedestrianSpawnCandidate[],
+    x: number,
+    z: number,
+    minRadius: number,
+    maxRadius: number,
+    maxCount: number,
+    rng: () => number,
+    existing?: PedestrianPriorityConstraints,
+  ): PedestrianSpawn[] {
+    const eligible = candidates.filter((candidate) => {
+      if (candidate.kind === "plaza") return plazaCanIntersectBand(candidate.plaza, x, z, minRadius, maxRadius);
+      const distance = Math.hypot(candidate.x - x, candidate.z - z);
+      return distance >= minRadius - 1 && distance <= maxRadius + 1;
+    });
+
+    // Deterministically shuffle only the annulus-relevant candidates. The scan
+    // itself is reused by the caller; no network-wide rescan happens here.
+    for (let index = eligible.length - 1; index > 0; index -= 1) {
+      const swap = Math.floor(rng() * (index + 1));
+      const current = eligible[index]!;
+      eligible[index] = eligible[swap]!;
+      eligible[swap] = current;
+    }
+
+    const chosen: PedestrianSpawn[] = [];
+    const surfaceCounts = new Map<string, number>(existing?.surfaceCounts ?? []);
+    // Prefer the 8-45 m walking-scale core of the permitted 8-55 m band when
+    // candidates exist there; the outer 45-55 m ring remains a fallback rather
+    // than being categorically excluded. Within each radius tier, prefer one
+    // walker per distinct walking surface before allowing a bounded second.
+    const tightBandSurfaces = new Set(
+      eligible
+        .filter((candidate) => candidate.kind === "path" && Math.hypot(candidate.x - x, candidate.z - z) <= 45)
+        .map((candidate) => (candidate.kind === "path" ? candidate.path.id : candidate.plaza.id)),
+    );
+    // Isolated outer corridors need the full permitted annulus so the small
+    // outer population is spread along the spine rather than concentrated in
+    // one short moving cluster. Where multiple nearby corridors exist, prefer
+    // the tighter walking-scale core before falling back to the outer ring.
+    const radiusTiers = maxRadius > 45 && tightBandSurfaces.size > 1 ? [45, maxRadius] : [maxRadius];
+    for (const tierMaxRadius of radiusTiers) {
+      for (const perSurfaceLimit of [1, 2]) {
+        for (const candidate of eligible) {
+          if (chosen.length >= maxCount) return chosen;
+          const surfaceId = candidate.kind === "path" ? `path:${candidate.path.id}` : `plaza:${candidate.plaza.id}`;
+          if ((surfaceCounts.get(surfaceId) ?? 0) >= perSurfaceLimit) continue;
+          const spawn = spawnFromCandidate(candidate, rng);
+          if (!spawn) continue;
+          const radialDistance = Math.hypot(spawn.x - x, spawn.z - z);
+          if (radialDistance < minRadius || radialDistance > tierMaxRadius) continue;
+          if (chosen.some((other) => Math.hypot(other.x - spawn.x, other.z - spawn.z) < 6)) continue;
+          if (existing?.positions.some((point) => Math.hypot(point[0] - spawn.x, point[1] - spawn.z) < 6)) continue;
+          surfaceCounts.set(surfaceId, (surfaceCounts.get(surfaceId) ?? 0) + 1);
+          chosen.push(spawn);
+        }
+      }
+    }
+    return chosen;
+  }
+
   return {
     hasAuthoredData: authoredPaths.length > 0 || authoredPlazas.length > 0,
     pathCount: paths.length,
@@ -289,67 +462,12 @@ export function createPedestrianNetwork(world: GameplayWorld, options: Pedestria
       return Math.hypot(x - coreCenter[0], z - coreCenter[1]) <= coreRadius;
     },
 
+    spawnCandidatesNear,
+    spawnFromCandidates,
+    selectPrioritySpawns,
+
     spawnNear(x, z, radius, rng) {
-      type Candidate =
-        | { kind: "path"; path: PathRecord; distance: number; x: number; z: number; weight: number }
-        | { kind: "plaza"; plaza: PlazaRecord; weight: number };
-      const candidates: Candidate[] = [];
-      for (const path of paths) {
-        if (x + radius < path.minX || x - radius > path.maxX || z + radius < path.minZ || z - radius > path.maxZ) continue;
-        for (let segment = 0; segment < path.points.length - 1; segment += 1) {
-          const a = path.points[segment]!;
-          const b = path.points[segment + 1]!;
-          const segmentLength = Math.hypot(b[0] - a[0], b[1] - a[1]);
-          const divisions = Math.max(1, Math.ceil(segmentLength / PATH_STATION_SPACING));
-          for (let division = 0; division <= divisions; division += 1) {
-            const t = division / divisions;
-            const px = a[0] + (b[0] - a[0]) * t;
-            const pz = a[1] + (b[1] - a[1]) * t;
-            if (Math.hypot(px - x, pz - z) > radius) continue;
-            candidates.push({
-              kind: "path",
-              path,
-              distance: path.cumulative[segment]! + segmentLength * t,
-              x: px,
-              z: pz,
-              weight: 1,
-            });
-          }
-        }
-      }
-      for (const plaza of plazas) {
-        if (Math.hypot(plaza.cx - x, plaza.cz - z) - plaza.radius <= radius) {
-          candidates.push({ kind: "plaza", plaza, weight: PLAZA_CANDIDATE_WEIGHT });
-        }
-      }
-      if (candidates.length === 0) return null;
-      const totalWeight = candidates.reduce((sum, candidate) => sum + candidate.weight, 0);
-      let pick = rng() * totalWeight;
-      let chosen = candidates[candidates.length - 1]!;
-      for (const candidate of candidates) {
-        pick -= candidate.weight;
-        if (pick <= 0) {
-          chosen = candidate;
-          break;
-        }
-      }
-      if (chosen.kind === "plaza") {
-        const point = samplePlazaPoint(chosen.plaza, rng);
-        return point ? { surface: "plaza", plazaId: chosen.plaza.id, x: point[0], z: point[1] } : null;
-      }
-      const lateralRoom = Math.max(0, Math.min(chosen.path.width / 2 - 0.25, 0.9));
-      const lateral = lateralRoom === 0 ? 0 : (rng() * 2 - 1) * lateralRoom;
-      const direction = rng() < 0.5 ? -1 : 1;
-      const pose = poseOnPath(chosen.path, chosen.distance, direction, lateral);
-      return {
-        surface: "path",
-        pathId: chosen.path.id,
-        distance: chosen.distance,
-        direction,
-        lateral,
-        x: pose.x,
-        z: pose.z,
-      };
+      return spawnFromCandidates(spawnCandidatesNear(x, z, radius), rng);
     },
 
     advanceOnPath(pathId, distance, direction, lateral, step) {

@@ -22,7 +22,7 @@ import {
   sittersEnabled,
   targetWalkers,
 } from "./schedule";
-import { createPedestrianNetwork } from "./pedestrian-network";
+import { createPedestrianNetwork, type PedestrianSpawn, type PedestrianSpawnCandidate } from "./pedestrian-network";
 import type { DiscState, NpcContext, NpcKind, NpcState, NpcSystem, NpcSystemOptions } from "./types";
 
 interface InternalNpc extends NpcState {
@@ -170,6 +170,10 @@ const SITTER_COUNT = 6;
 const SINGER_COUNT = 5;
 const OUTER_WALKER_DENSITY_SCALE = 0.2;
 const OUTER_WALKER_CAP = 4;
+const PRIORITY_SPAWN_MIN_RADIUS = 8;
+const PRIORITY_SPAWN_MAX_RADIUS = 55;
+const PRIORITY_CORE_WALKER_CAP = 4;
+const PRIORITY_OUTER_WALKER_CAP = 2;
 
 function anchor(world: GameplayWorld, id: string, fallback: { position: Vec2; radius: number }) {
   const landmark = world.landmarks.find((l) => l.id === id);
@@ -258,26 +262,31 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
     return distance2D(point[0], point[1], ctx.playerX, ctx.playerZ) <= radius;
   }
 
-  function spawnWalker(ctx: NpcContext): boolean {
-    if (pedestrianNetwork.hasAuthoredData) {
-      const spawn = pedestrianNetwork.spawnNear(ctx.playerX, ctx.playerZ, spawnRadius, rng);
-      if (!spawn) return false;
-      const speed = WALKER_SPEED_MIN + rng() * (WALKER_SPEED_MAX - WALKER_SPEED_MIN);
-      const npc = makeNpc("walker", spawn.x, spawn.z, 0, speed, "walking");
-      if (spawn.surface === "path") {
-        npc.pathId = spawn.pathId;
-        npc.pathDistance = spawn.distance;
-        npc.pathDirection = spawn.direction;
-        npc.pathLateral = spawn.lateral;
-      } else {
-        npc.plazaId = spawn.plazaId;
-        const target = pedestrianNetwork.randomPlazaTarget(spawn.plazaId, spawn.x, spawn.z, rng);
-        if (target) {
-          npc.targetX = target[0];
-          npc.targetZ = target[1];
-        }
+  function spawnWalkerOnSurface(spawn: PedestrianSpawn): boolean {
+    const speed = WALKER_SPEED_MIN + rng() * (WALKER_SPEED_MAX - WALKER_SPEED_MIN);
+    const npc = makeNpc("walker", spawn.x, spawn.z, 0, speed, "walking");
+    if (spawn.surface === "path") {
+      npc.pathId = spawn.pathId;
+      npc.pathDistance = spawn.distance;
+      npc.pathDirection = spawn.direction;
+      npc.pathLateral = spawn.lateral;
+    } else {
+      npc.plazaId = spawn.plazaId;
+      const target = pedestrianNetwork.randomPlazaTarget(spawn.plazaId, spawn.x, spawn.z, rng);
+      if (target) {
+        npc.targetX = target[0];
+        npc.targetZ = target[1];
       }
-      return true;
+    }
+    return true;
+  }
+
+  function spawnWalker(ctx: NpcContext, candidates?: readonly PedestrianSpawnCandidate[]): boolean {
+    if (pedestrianNetwork.hasAuthoredData) {
+      const spawn = candidates
+        ? pedestrianNetwork.spawnFromCandidates(candidates, rng)
+        : pedestrianNetwork.spawnNear(ctx.playerX, ctx.playerZ, spawnRadius, rng);
+      return spawn ? spawnWalkerOnSurface(spawn) : false;
     }
 
     const speed = WALKER_SPEED_MIN + rng() * (WALKER_SPEED_MAX - WALKER_SPEED_MIN);
@@ -290,6 +299,102 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
     npc.targetX = target[0];
     npc.targetZ = target[1];
     return true;
+  }
+
+  function walkerSurfaceId(npc: InternalNpc): string | null {
+    if (npc.pathId !== undefined) return `path:${npc.pathId}`;
+    if (npc.plazaId !== undefined) return `plaza:${npc.plazaId}`;
+    return null;
+  }
+
+  function spawnSurfaceId(spawn: PedestrianSpawn): string {
+    return spawn.surface === "path" ? `path:${spawn.pathId}` : `plaza:${spawn.plazaId}`;
+  }
+
+  function currentWalkerConstraints(ctx: NpcContext): { positions: Vec2[]; surfaceCounts: Map<string, number> } {
+    const positions: Vec2[] = [];
+    const surfaceCounts = new Map<string, number>();
+    for (const npc of npcs) {
+      if (npc.kind !== "walker") continue;
+      const radialDistance = distance2D(npc.x, npc.z, ctx.playerX, ctx.playerZ);
+      if (radialDistance <= PRIORITY_SPAWN_MAX_RADIUS + 6) positions.push([npc.x, npc.z]);
+      const surfaceId = walkerSurfaceId(npc);
+      if (surfaceId && radialDistance <= PRIORITY_SPAWN_MAX_RADIUS) {
+        surfaceCounts.set(surfaceId, (surfaceCounts.get(surfaceId) ?? 0) + 1);
+      }
+    }
+    return { positions, surfaceCounts };
+  }
+
+  function noteBandSpawn(ctx: NpcContext, spawn: PedestrianSpawn, surfaceCounts: Map<string, number>): void {
+    if (distance2D(spawn.x, spawn.z, ctx.playerX, ctx.playerZ) > PRIORITY_SPAWN_MAX_RADIUS) return;
+    const surfaceId = spawnSurfaceId(spawn);
+    surfaceCounts.set(surfaceId, (surfaceCounts.get(surfaceId) ?? 0) + 1);
+  }
+
+  function spawnRandomBandConstrainedWalker(
+    ctx: NpcContext,
+    candidates: readonly PedestrianSpawnCandidate[],
+    surfaceCounts: Map<string, number>,
+  ): boolean {
+    // Preserve weighted random placement among valid authored candidates, but
+    // bounded-retry rejects draws that would stack a third walker on one small
+    // corridor segment. This keeps replenishment sparse without rescanning or
+    // looping forever on a single-corridor network.
+    for (let attempt = 0; attempt < 16; attempt += 1) {
+      const spawn = pedestrianNetwork.spawnFromCandidates(candidates, rng);
+      if (!spawn) return false;
+      const surfaceId = spawnSurfaceId(spawn);
+      const inPriorityBand = distance2D(spawn.x, spawn.z, ctx.playerX, ctx.playerZ) <= PRIORITY_SPAWN_MAX_RADIUS;
+      if (inPriorityBand && (surfaceCounts.get(surfaceId) ?? 0) >= 2) continue;
+      const spawned = spawnWalkerOnSurface(spawn);
+      if (spawned && inPriorityBand) noteBandSpawn(ctx, spawn, surfaceCounts);
+      return spawned;
+    }
+    return false;
+  }
+
+  function fillWalkers(ctx: NpcContext, desiredWalkers: number): void {
+    let walkers = npcs.filter((n) => n.kind === "walker").length;
+    if (walkers >= desiredWalkers) return;
+
+    if (!pedestrianNetwork.hasAuthoredData) {
+      while (walkers < desiredWalkers && spawnWalker(ctx)) walkers += 1;
+      return;
+    }
+
+    // Scan the admitted walking network once for this fill batch. Pass A reuses
+    // those candidates for bounded walking-scale allocation; pass B reuses the
+    // same array for the pre-existing weighted random spawn behavior.
+    const candidates = pedestrianNetwork.spawnCandidatesNear(ctx.playerX, ctx.playerZ, spawnRadius);
+    const constraints = currentWalkerConstraints(ctx);
+    const bandSurfaceCounts = new Map(constraints.surfaceCounts);
+    const priorityCap = pedestrianNetwork.inCore(ctx.playerX, ctx.playerZ)
+      ? PRIORITY_CORE_WALKER_CAP
+      : PRIORITY_OUTER_WALKER_CAP;
+    const prioritySpawns = pedestrianNetwork.selectPrioritySpawns(
+      candidates,
+      ctx.playerX,
+      ctx.playerZ,
+      PRIORITY_SPAWN_MIN_RADIUS,
+      PRIORITY_SPAWN_MAX_RADIUS,
+      priorityCap,
+      rng,
+      constraints,
+    );
+    let priorityIndex = 0;
+    while (walkers < desiredWalkers) {
+      let spawned = false;
+      if (priorityIndex < prioritySpawns.length) {
+        const spawn = prioritySpawns[priorityIndex++]!;
+        spawned = spawnWalkerOnSurface(spawn);
+        if (spawned) noteBandSpawn(ctx, spawn, bandSurfaceCounts);
+      } else {
+        spawned = spawnRandomBandConstrainedWalker(ctx, candidates, bandSurfaceCounts);
+      }
+      if (!spawned) break;
+      walkers += 1;
+    }
   }
 
   function spawnSitters(ctx: NpcContext): void {
@@ -531,10 +636,7 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
   function update(dt: number, ctx: NpcContext): void {
     const walkerSpeed = classRush(ctx.clock) ? RUSH_SPEED_FACTOR : 1;
     const desiredWalkers = desiredWalkerCountForContext(ctx);
-    let walkers = npcs.filter((n) => n.kind === "walker").length;
-    while (walkers < desiredWalkers && spawnWalker(ctx)) {
-      walkers += 1;
-    }
+    fillWalkers(ctx, desiredWalkers);
     if (sittersEnabled(ctx.clock)) spawnSitters(ctx);
     if (frisbeeEnabled(ctx.clock)) spawnFrisbee(ctx);
     if (singersEnabled(ctx.clock)) spawnSingers(ctx);
