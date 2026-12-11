@@ -7,6 +7,7 @@ import { createAvatar, createFlatCollision, createInteractionRegistry, createPla
 import { BETA_BRIDGE_PAINTS, type GameplayEvent, type QuestContext, type QuestStateView } from "@/game/quests";
 import { createWorldRuntime, type WorldRuntime, type WorldRuntimeMount } from "@/game/world/runtime";
 import { colonnadePaverTextureStatus, preloadColonnadePaverTextures } from "@/game/world/landmarks/lawn";
+import { centralPaverPackedAtlasTexture, centralPaverTextureDiagnostics } from "@/game/render/central-paver-texture";
 import { facadeBrickPackedAtlasTexture, facadeBrickTextureDiagnostics } from "@/game/render/facade-brick-texture";
 import { leafset027ClusterAtlasTexture, leafset027TextureDiagnostics } from "@/game/world/vegetation-leaf-photo-texture";
 import { createTeleportPlanner, type TeleportPlanner } from "@/game/world/teleport";
@@ -538,9 +539,11 @@ export class GameEngine {
         getWorldInfo: () => { parseMs: number; loadMs: number; bytes: number; buildings: number; landmarks: number };
         getWorldLoading: () => WorldLoadingState;
         getRendererInfo: () => { calls: number; triangles: number; geometries: number; textures: number; programs: number };
+        getGeometryOwnerProofStatus: () => Record<string, unknown>;
         getPaverProofStatus: () => Record<string, unknown> | null;
         getFacadeBrickProofStatus: () => Record<string, unknown>;
         getLeafsetPhotoProofStatus: () => Record<string, unknown>;
+        getCentralPaverProofStatus: () => Record<string, unknown>;
         getQualityStatus: () => Readonly<QualityStatus>;
         getPlayer: () => { x: number; y: number; z: number; yaw: number } | null;
         getNavigationStatus: () => { ready: boolean };
@@ -576,6 +579,44 @@ export class GameEngine {
         textures: this.renderer?.info.memory.textures ?? 0,
         programs: this.renderer?.info.programs?.length ?? 0,
       }),
+      // Diagnostic-only scene/resource census used to distinguish a real
+      // geometry ownership leak from asynchronous renderer-memory residency in
+      // proof captures. It does not alter runtime behavior or expose controls.
+      getGeometryOwnerProofStatus: () => {
+        const meshCountByOwner: Record<string, number> = {};
+        const terrainGeometryIdsByName: Record<string, number> = {};
+        const uniqueGeometryIds = new Set<number>();
+        let meshCount = 0;
+        let visibleMeshCount = 0;
+        this.scene?.traverse((object) => {
+          const mesh = object as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          meshCount += 1;
+          if (mesh.visible) visibleMeshCount += 1;
+          const geometry = mesh.geometry as THREE.BufferGeometry | undefined;
+          if (geometry) uniqueGeometryIds.add(geometry.id);
+          const name = mesh.name || "(unnamed)";
+          const owner = name.startsWith("terrain-inner-heightfield-") ? "terrain-inner-heightfield"
+            : name.startsWith("terrain-heightfield-") ? "terrain-outer-heightfield"
+              : name.includes("terrain") ? "terrain-other"
+                : name.includes("npc") ? "npc"
+                  : name.includes("avatar") ? "avatar"
+                    : name.includes("lawn-colonnade-herringbone") ? "colonnade-herringbone"
+                      : name ? "named-static-or-merged" : "unnamed-static-or-merged";
+          meshCountByOwner[owner] = (meshCountByOwner[owner] ?? 0) + 1;
+          if ((owner === "terrain-inner-heightfield" || owner === "terrain-outer-heightfield") && geometry) {
+            terrainGeometryIdsByName[name] = geometry.id;
+          }
+        });
+        return {
+          meshCount,
+          visibleMeshCount,
+          sceneUniqueGeometryCount: uniqueGeometryIds.size,
+          rendererMemoryGeometryCount: this.renderer?.info.memory.geometries ?? 0,
+          meshCountByOwner,
+          terrainGeometryIdsByName,
+        };
+      },
       getPaverProofStatus: () => {
         const mesh = this.scene?.getObjectByName("lawn-colonnade-herringbone-floors") as THREE.Mesh | undefined;
         const material = mesh?.material as THREE.MeshStandardMaterial | undefined;
@@ -639,6 +680,26 @@ export class GameEngine {
             colorSpace: texture.colorSpace,
             generateMipmaps: texture.generateMipmaps,
             minFilter: texture.minFilter,
+            anisotropy: texture.anisotropy,
+          },
+        };
+      },
+      getCentralPaverProofStatus: () => {
+        const texture = centralPaverPackedAtlasTexture();
+        const image = texture.image as { width?: number; height?: number; complete?: boolean } | undefined;
+        return {
+          ...centralPaverTextureDiagnostics(),
+          texture: {
+            name: texture.name,
+            width: image?.width ?? 0,
+            height: image?.height ?? 0,
+            complete: image?.complete ?? true,
+            colorSpace: texture.colorSpace,
+            generateMipmaps: texture.generateMipmaps,
+            minFilter: texture.minFilter,
+            magFilter: texture.magFilter,
+            wrapS: texture.wrapS,
+            wrapT: texture.wrapT,
             anisotropy: texture.anisotropy,
           },
         };

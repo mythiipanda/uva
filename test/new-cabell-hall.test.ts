@@ -1381,7 +1381,8 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
       if (mode !== "full") {
         expect(shader.fragmentShader).not.toContain("uvaAggregateSpeckle(uvaDetailUv");
       }
-      expect(material.userData.uvaStylizedLightingVersion).toBe(19);
+      // Version 20 intentionally invalidates v19 programs because the shared Lambert shader now includes the central-paver atlas response.
+    expect(material.userData.uvaStylizedLightingVersion).toBe(20);
       material.dispose();
     }
   });

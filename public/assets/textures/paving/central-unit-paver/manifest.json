@@ -1,0 +1,1571 @@
+{
+  "id": "polyhaven-stone_pavers-central-unit-interior-residual-v1",
+  "sourcePage": "https://polyhaven.com/a/stone_pavers",
+  "license": "CC0/public domain (Poly Haven); provenance retained voluntarily",
+  "licenseUrl": "https://polyhaven.com/license",
+  "sourcePhysicalSizeMeters": [
+    2.0,
+    2.0
+  ],
+  "sourceUse": "outdoor weathered mineral paver photogrammetry; only pore/aggregate/meso-relief residual is extracted inside donor interiors",
+  "materialUncertainty": "Exact open-Lawn unit material composition, bond, dimensions, and mortar width remain unresolved/inferred; this donor does not claim clay/concrete/stone species or exact unit composition.",
+  "sources": {
+    "diffuse": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/stone_pavers/stone_pavers_diff_1k.jpg",
+      "md5": "f4105e343506abd2fbeca014fe62c22a",
+      "bytes": 772390
+    },
+    "normal_gl": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/stone_pavers/stone_pavers_nor_gl_1k.jpg",
+      "md5": "bcc54ee7f372d58789b28fbc56c0f417",
+      "bytes": 910668
+    },
+    "roughness": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/stone_pavers/stone_pavers_rough_1k.jpg",
+      "md5": "6f3da8f919c76cc62e8796dd39e2aba5",
+      "bytes": 425066
+    },
+    "ao": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/stone_pavers/stone_pavers_ao_1k.jpg",
+      "md5": "735690d7bb4ffe213b246793aa9bbdf6",
+      "bytes": 711871
+    }
+  },
+  "generationScript": "scripts/build-central-unit-paver-texture.py",
+  "cropRectangles": [
+    {
+      "variant": 0,
+      "origin": [
+        140,
+        35
+      ],
+      "auditCandidate": [
+        140,
+        35
+      ],
+      "size": [
+        320,
+        160
+      ]
+    },
+    {
+      "variant": 1,
+      "origin": [
+        480,
+        35
+      ],
+      "auditCandidate": [
+        480,
+        35
+      ],
+      "size": [
+        320,
+        160
+      ]
+    },
+    {
+      "variant": 2,
+      "origin": [
+        156,
+        96
+      ],
+      "auditCandidate": [
+        140,
+        80
+      ],
+      "move": [
+        16,
+        16
+      ],
+      "moveReason": "reduce overlap with paired upper crop while remaining inside the same donor interior",
+      "size": [
+        320,
+        160
+      ]
+    },
+    {
+      "variant": 3,
+      "origin": [
+        464,
+        96
+      ],
+      "auditCandidate": [
+        480,
+        80
+      ],
+      "move": [
+        -16,
+        16
+      ],
+      "moveReason": "reduce overlap with paired upper crop while remaining inside the same donor interior",
+      "size": [
+        320,
+        160
+      ]
+    },
+    {
+      "variant": 4,
+      "origin": [
+        300,
+        300
+      ],
+      "auditCandidate": [
+        300,
+        300
+      ],
+      "size": [
+        320,
+        160
+      ]
+    },
+    {
+      "variant": 5,
+      "origin": [
+        625,
+        300
+      ],
+      "auditCandidate": [
+        625,
+        300
+      ],
+      "size": [
+        320,
+        160
+      ]
+    },
+    {
+      "variant": 6,
+      "origin": [
+        316,
+        366
+      ],
+      "auditCandidate": [
+        300,
+        350
+      ],
+      "move": [
+        16,
+        16
+      ],
+      "moveReason": "reduce overlap with paired upper crop while remaining inside the same donor interior",
+      "size": [
+        320,
+        160
+      ]
+    },
+    {
+      "variant": 7,
+      "origin": [
+        609,
+        366
+      ],
+      "auditCandidate": [
+        625,
+        350
+      ],
+      "move": [
+        -16,
+        16
+      ],
+      "moveReason": "reduce overlap with paired upper crop while remaining inside the same donor interior",
+      "size": [
+        320,
+        160
+      ]
+    },
+    {
+      "variant": 8,
+      "origin": [
+        120,
+        550
+      ],
+      "auditCandidate": [
+        120,
+        550
+      ],
+      "size": [
+        320,
+        160
+      ]
+    },
+    {
+      "variant": 9,
+      "origin": [
+        460,
+        550
+      ],
+      "auditCandidate": [
+        460,
+        550
+      ],
+      "size": [
+        320,
+        160
+      ]
+    },
+    {
+      "variant": 10,
+      "origin": [
+        136,
+        616
+      ],
+      "auditCandidate": [
+        120,
+        600
+      ],
+      "move": [
+        16,
+        16
+      ],
+      "moveReason": "reduce overlap with paired upper crop while remaining inside the same donor interior",
+      "size": [
+        320,
+        160
+      ]
+    },
+    {
+      "variant": 11,
+      "origin": [
+        444,
+        616
+      ],
+      "auditCandidate": [
+        460,
+        600
+      ],
+      "move": [
+        -16,
+        16
+      ],
+      "moveReason": "reduce overlap with paired upper crop while remaining inside the same donor interior",
+      "size": [
+        320,
+        160
+      ]
+    },
+    {
+      "variant": 12,
+      "origin": [
+        148,
+        43
+      ],
+      "derivedFrom": 0,
+      "mirror": "x",
+      "note": "horizontal mirrored and +8px offset derivative; tangent-normal x inverted offline",
+      "size": [
+        320,
+        160
+      ]
+    },
+    {
+      "variant": 13,
+      "origin": [
+        472,
+        88
+      ],
+      "derivedFrom": 3,
+      "mirror": "y",
+      "note": "vertical mirrored and +8/-8px offset derivative; tangent-normal y inverted offline",
+      "size": [
+        320,
+        160
+      ]
+    },
+    {
+      "variant": 14,
+      "origin": [
+        308,
+        358
+      ],
+      "derivedFrom": 6,
+      "mirror": "xy",
+      "note": "both-axis mirrored and -8/-8px offset derivative; tangent-normal x/y inverted offline",
+      "size": [
+        320,
+        160
+      ]
+    },
+    {
+      "variant": 15,
+      "origin": [
+        452,
+        608
+      ],
+      "derivedFrom": 11,
+      "mirror": "x",
+      "note": "horizontal mirrored and +8/-8px offset derivative; tangent-normal x inverted offline",
+      "size": [
+        320,
+        160
+      ]
+    }
+  ],
+  "rejectedAuditCandidates": [
+    {
+      "origin": [
+        20,
+        830
+      ],
+      "reason": "continuous vertical donor joint/arris inside crop"
+    },
+    {
+      "origin": [
+        350,
+        830
+      ],
+      "reason": "continuous vertical donor joint/arris and bottom-row bevel risk inside crop"
+    },
+    {
+      "origin": [
+        680,
+        830
+      ],
+      "reason": "continuous vertical donor joint/arris inside crop"
+    },
+    {
+      "origin": [
+        190,
+        850
+      ],
+      "reason": "bottom-row edge/bevel and vertical joint risk inside crop"
+    }
+  ],
+  "physicalCropSizeMeters": [
+    0.625,
+    0.3125
+  ],
+  "runtimeTargetCellInteriorMeters": [
+    0.6432,
+    0.3216
+  ],
+  "uniformScaleCorrectionPercent": 102.912,
+  "cellOrdering": "variant = row-major 4x4 cell in each logical 512x256 half; x along chainage/brick length, y across row width",
+  "grading": {
+    "targetLinearMean": [
+      0.2269659,
+      0.0822827,
+      0.06301
+    ],
+    "targetLinearLuminance": 0.1116509,
+    "perCellMeanScaleClamp": [
+      0.62,
+      1.9
+    ],
+    "broadWeatheringLowPassBlurPixels": 4.0,
+    "broadWeatheringAttenuation": 0.55,
+    "mesoReliefBoost": 1.12,
+    "microNoiseRetention": 0.25,
+    "mesoBlurPixels": 0.9,
+    "highlightCompressionThresholdLinear": 0.62,
+    "highlightCompressionSlope": 0.42,
+    "luminanceResidualCap": [
+      0.82,
+      1.18
+    ],
+    "normalTangentXySoftClip": 0.32,
+    "roughnessTargetMean": 0.9,
+    "aoTargetMean": 0.94,
+    "albedoCells": [
+      {
+        "linearMeanBefore": [
+          0.1301616,
+          0.0957911,
+          0.0707872
+        ],
+        "linearMeanScale": [
+          1.7437236,
+          0.8589803,
+          0.8901327
+        ],
+        "luminanceResidualMin": 0.827003,
+        "luminanceResidualMax": 1.18,
+        "luminanceResidualMean": 0.998748
+      },
+      {
+        "linearMeanBefore": [
+          0.124682,
+          0.0914457,
+          0.0684216
+        ],
+        "linearMeanScale": [
+          1.8203577,
+          0.8997986,
+          0.9209083
+        ],
+        "luminanceResidualMin": 0.82924,
+        "luminanceResidualMax": 1.18,
+        "luminanceResidualMean": 0.9986
+      },
+      {
+        "linearMeanBefore": [
+          0.1395479,
+          0.1029103,
+          0.0756967
+        ],
+        "linearMeanScale": [
+          1.6264375,
+          0.7995577,
+          0.8324013
+        ],
+        "luminanceResidualMin": 0.825568,
+        "luminanceResidualMax": 1.18,
+        "luminanceResidualMean": 0.998707
+      },
+      {
+        "linearMeanBefore": [
+          0.13015,
+          0.0958297,
+          0.0715121
+        ],
+        "linearMeanScale": [
+          1.7438796,
+          0.8586343,
+          0.8811104
+        ],
+        "luminanceResidualMin": 0.827473,
+        "luminanceResidualMax": 1.18,
+        "luminanceResidualMean": 0.998879
+      },
+      {
+        "linearMeanBefore": [
+          0.1289391,
+          0.0955222,
+          0.0720562
+        ],
+        "linearMeanScale": [
+          1.7602559,
+          0.8613987,
+          0.874457
+        ],
+        "luminanceResidualMin": 0.824298,
+        "luminanceResidualMax": 1.18,
+        "luminanceResidualMean": 0.999487
+      },
+      {
+        "linearMeanBefore": [
+          0.1296917,
+          0.0955682,
+          0.0716914
+        ],
+        "linearMeanScale": [
+          1.7500411,
+          0.8609838,
+          0.8789067
+        ],
+        "luminanceResidualMin": 0.827465,
+        "luminanceResidualMax": 1.18,
+        "luminanceResidualMean": 0.999015
+      },
+      {
+        "linearMeanBefore": [
+          0.1314862,
+          0.0977659,
+          0.0735956
+        ],
+        "linearMeanScale": [
+          1.7261569,
+          0.8416299,
+          0.8561652
+        ],
+        "luminanceResidualMin": 0.823456,
+        "luminanceResidualMax": 1.18,
+        "luminanceResidualMean": 0.999581
+      },
+      {
+        "linearMeanBefore": [
+          0.1348152,
+          0.0996986,
+          0.0744553
+        ],
+        "linearMeanScale": [
+          1.6835337,
+          0.8253142,
+          0.84628
+        ],
+        "luminanceResidualMin": 0.824164,
+        "luminanceResidualMax": 1.18,
+        "luminanceResidualMean": 0.999465
+      },
+      {
+        "linearMeanBefore": [
+          0.1330574,
+          0.0979369,
+          0.0733025
+        ],
+        "linearMeanScale": [
+          1.7057739,
+          0.8401607,
+          0.8595887
+        ],
+        "luminanceResidualMin": 0.820437,
+        "luminanceResidualMax": 1.18,
+        "luminanceResidualMean": 0.999981
+      },
+      {
+        "linearMeanBefore": [
+          0.1285539,
+          0.0941967,
+          0.0702372
+        ],
+        "linearMeanScale": [
+          1.7655305,
+          0.8735203,
+          0.8971034
+        ],
+        "luminanceResidualMin": 0.820136,
+        "luminanceResidualMax": 1.18,
+        "luminanceResidualMean": 0.999998
+      },
+      {
+        "linearMeanBefore": [
+          0.1322459,
+          0.0977272,
+          0.0730298
+        ],
+        "linearMeanScale": [
+          1.7162417,
+          0.8419634,
+          0.8627984
+        ],
+        "luminanceResidualMin": 0.82312,
+        "luminanceResidualMax": 1.18,
+        "luminanceResidualMean": 0.999824
+      },
+      {
+        "linearMeanBefore": [
+          0.1301092,
+          0.0956102,
+          0.0712706
+        ],
+        "linearMeanScale": [
+          1.7444258,
+          0.8606058,
+          0.8840955
+        ],
+        "luminanceResidualMin": 0.822719,
+        "luminanceResidualMax": 1.18,
+        "luminanceResidualMean": 0.999861
+      },
+      {
+        "linearMeanBefore": [
+          0.1316134,
+          0.0969292,
+          0.0716312
+        ],
+        "linearMeanScale": [
+          1.7244895,
+          0.8488947,
+          0.879645
+        ],
+        "luminanceResidualMin": 0.829399,
+        "luminanceResidualMax": 1.18,
+        "luminanceResidualMean": 0.99818
+      },
+      {
+        "linearMeanBefore": [
+          0.128576,
+          0.0945073,
+          0.0705666
+        ],
+        "linearMeanScale": [
+          1.7652272,
+          0.8706488,
+          0.8929152
+        ],
+        "luminanceResidualMin": 0.828867,
+        "luminanceResidualMax": 1.18,
+        "luminanceResidualMean": 0.998684
+      },
+      {
+        "linearMeanBefore": [
+          0.1297829,
+          0.0965638,
+          0.0727535
+        ],
+        "linearMeanScale": [
+          1.7488112,
+          0.8521068,
+          0.8660757
+        ],
+        "luminanceResidualMin": 0.82575,
+        "luminanceResidualMax": 1.18,
+        "luminanceResidualMean": 0.999333
+      },
+      {
+        "linearMeanBefore": [
+          0.1288424,
+          0.0944939,
+          0.0703789
+        ],
+        "linearMeanScale": [
+          1.7615771,
+          0.8707727,
+          0.8952969
+        ],
+        "luminanceResidualMin": 0.821986,
+        "luminanceResidualMax": 1.18,
+        "luminanceResidualMean": 0.99995
+      }
+    ],
+    "roughnessCells": [
+      {
+        "sourceMean": 0.901192,
+        "targetMean": 0.9,
+        "outputMin": 0.85371,
+        "outputMax": 0.932141
+      },
+      {
+        "sourceMean": 0.901251,
+        "targetMean": 0.9,
+        "outputMin": 0.841886,
+        "outputMax": 0.932083
+      },
+      {
+        "sourceMean": 0.898328,
+        "targetMean": 0.9,
+        "outputMin": 0.856574,
+        "outputMax": 0.94677
+      },
+      {
+        "sourceMean": 0.898833,
+        "targetMean": 0.9,
+        "outputMin": 0.852148,
+        "outputMax": 0.946265
+      },
+      {
+        "sourceMean": 0.89539,
+        "targetMean": 0.9,
+        "outputMin": 0.863434,
+        "outputMax": 0.934022
+      },
+      {
+        "sourceMean": 0.897896,
+        "targetMean": 0.9,
+        "outputMin": 0.853084,
+        "outputMax": 0.935437
+      },
+      {
+        "sourceMean": 0.894492,
+        "targetMean": 0.9,
+        "outputMin": 0.856488,
+        "outputMax": 0.942763
+      },
+      {
+        "sourceMean": 0.896041,
+        "targetMean": 0.9,
+        "outputMin": 0.858861,
+        "outputMax": 0.949057
+      },
+      {
+        "sourceMean": 0.898285,
+        "targetMean": 0.9,
+        "outputMin": 0.860538,
+        "outputMax": 0.935048
+      },
+      {
+        "sourceMean": 0.900071,
+        "targetMean": 0.9,
+        "outputMin": 0.858752,
+        "outputMax": 0.929341
+      },
+      {
+        "sourceMean": 0.899522,
+        "targetMean": 0.9,
+        "outputMin": 0.863223,
+        "outputMax": 0.961263
+      },
+      {
+        "sourceMean": 0.899801,
+        "targetMean": 0.9,
+        "outputMin": 0.859022,
+        "outputMax": 0.957061
+      },
+      {
+        "sourceMean": 0.90086,
+        "targetMean": 0.9,
+        "outputMin": 0.846199,
+        "outputMax": 0.932474
+      },
+      {
+        "sourceMean": 0.899704,
+        "targetMean": 0.9,
+        "outputMin": 0.851277,
+        "outputMax": 0.929708
+      },
+      {
+        "sourceMean": 0.895031,
+        "targetMean": 0.9,
+        "outputMin": 0.855949,
+        "outputMax": 0.950067
+      },
+      {
+        "sourceMean": 0.900099,
+        "targetMean": 0.9,
+        "outputMin": 0.854803,
+        "outputMax": 0.941077
+      }
+    ],
+    "aoCells": [
+      {
+        "sourceMean": 0.859231,
+        "targetMean": 0.94,
+        "outputMin": 0.72,
+        "outputMax": 1.0
+      },
+      {
+        "sourceMean": 0.881287,
+        "targetMean": 0.94,
+        "outputMin": 0.72,
+        "outputMax": 1.0
+      },
+      {
+        "sourceMean": 0.861939,
+        "targetMean": 0.94,
+        "outputMin": 0.72,
+        "outputMax": 1.0
+      },
+      {
+        "sourceMean": 0.887278,
+        "targetMean": 0.94,
+        "outputMin": 0.72,
+        "outputMax": 1.0
+      },
+      {
+        "sourceMean": 0.932974,
+        "targetMean": 0.94,
+        "outputMin": 0.72,
+        "outputMax": 0.991339
+      },
+      {
+        "sourceMean": 0.900541,
+        "targetMean": 0.94,
+        "outputMin": 0.72,
+        "outputMax": 1.0
+      },
+      {
+        "sourceMean": 0.93237,
+        "targetMean": 0.94,
+        "outputMin": 0.72,
+        "outputMax": 0.995866
+      },
+      {
+        "sourceMean": 0.902569,
+        "targetMean": 0.94,
+        "outputMin": 0.72,
+        "outputMax": 1.0
+      },
+      {
+        "sourceMean": 0.876458,
+        "targetMean": 0.94,
+        "outputMin": 0.72,
+        "outputMax": 1.0
+      },
+      {
+        "sourceMean": 0.874011,
+        "targetMean": 0.94,
+        "outputMin": 0.72,
+        "outputMax": 1.0
+      },
+      {
+        "sourceMean": 0.861834,
+        "targetMean": 0.94,
+        "outputMin": 0.72,
+        "outputMax": 1.0
+      },
+      {
+        "sourceMean": 0.869747,
+        "targetMean": 0.94,
+        "outputMin": 0.72,
+        "outputMax": 1.0
+      },
+      {
+        "sourceMean": 0.857878,
+        "targetMean": 0.94,
+        "outputMin": 0.72,
+        "outputMax": 1.0
+      },
+      {
+        "sourceMean": 0.883299,
+        "targetMean": 0.94,
+        "outputMin": 0.72,
+        "outputMax": 1.0
+      },
+      {
+        "sourceMean": 0.932147,
+        "targetMean": 0.94,
+        "outputMin": 0.72,
+        "outputMax": 0.996089
+      },
+      {
+        "sourceMean": 0.871899,
+        "targetMean": 0.94,
+        "outputMin": 0.72,
+        "outputMax": 1.0
+      }
+    ]
+  },
+  "atlasCellCorrelation": {
+    "pairs": [
+      {
+        "a": 0,
+        "b": 1,
+        "correlation": 0.037034,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 0,
+        "b": 2,
+        "correlation": 0.003553,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 0,
+        "b": 3,
+        "correlation": 0.007866,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 0,
+        "b": 4,
+        "correlation": -0.032091,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 0,
+        "b": 5,
+        "correlation": 0.026028,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 0,
+        "b": 6,
+        "correlation": -0.021059,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 0,
+        "b": 7,
+        "correlation": -0.024355,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 0,
+        "b": 8,
+        "correlation": -0.013244,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 0,
+        "b": 9,
+        "correlation": -0.009869,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 0,
+        "b": 10,
+        "correlation": -0.011063,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 0,
+        "b": 11,
+        "correlation": 0.037071,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 0,
+        "b": 12,
+        "correlation": 0.042993,
+        "intentionalMirrorPair": true
+      },
+      {
+        "a": 0,
+        "b": 13,
+        "correlation": -0.079377,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 0,
+        "b": 14,
+        "correlation": 0.02076,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 0,
+        "b": 15,
+        "correlation": 0.022314,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 1,
+        "b": 2,
+        "correlation": 0.081844,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 1,
+        "b": 3,
+        "correlation": 0.025087,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 1,
+        "b": 4,
+        "correlation": 0.035332,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 1,
+        "b": 5,
+        "correlation": 0.044316,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 1,
+        "b": 6,
+        "correlation": -0.04883,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 1,
+        "b": 7,
+        "correlation": 0.033371,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 1,
+        "b": 8,
+        "correlation": -0.011281,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 1,
+        "b": 9,
+        "correlation": -0.018766,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 1,
+        "b": 10,
+        "correlation": 0.03141,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 1,
+        "b": 11,
+        "correlation": 0.010345,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 1,
+        "b": 12,
+        "correlation": 0.118191,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 1,
+        "b": 13,
+        "correlation": -0.004755,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 1,
+        "b": 14,
+        "correlation": 0.023122,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 1,
+        "b": 15,
+        "correlation": 0.018742,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 2,
+        "b": 3,
+        "correlation": 0.025661,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 2,
+        "b": 4,
+        "correlation": 0.005273,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 2,
+        "b": 5,
+        "correlation": 0.03356,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 2,
+        "b": 6,
+        "correlation": -0.041653,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 2,
+        "b": 7,
+        "correlation": 0.042714,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 2,
+        "b": 8,
+        "correlation": -0.049897,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 2,
+        "b": 9,
+        "correlation": -0.011374,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 2,
+        "b": 10,
+        "correlation": 0.091121,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 2,
+        "b": 11,
+        "correlation": 0.003609,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 2,
+        "b": 12,
+        "correlation": 0.05436,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 2,
+        "b": 13,
+        "correlation": -0.008751,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 2,
+        "b": 14,
+        "correlation": 0.0478,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 2,
+        "b": 15,
+        "correlation": -0.013583,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 3,
+        "b": 4,
+        "correlation": -0.006108,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 3,
+        "b": 5,
+        "correlation": -0.027077,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 3,
+        "b": 6,
+        "correlation": 0.015351,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 3,
+        "b": 7,
+        "correlation": 0.039949,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 3,
+        "b": 8,
+        "correlation": 0.052475,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 3,
+        "b": 9,
+        "correlation": 0.050598,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 3,
+        "b": 10,
+        "correlation": 0.010692,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 3,
+        "b": 11,
+        "correlation": 0.099573,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 3,
+        "b": 12,
+        "correlation": -0.037526,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 3,
+        "b": 13,
+        "correlation": 0.115281,
+        "intentionalMirrorPair": true
+      },
+      {
+        "a": 3,
+        "b": 14,
+        "correlation": -0.000989,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 3,
+        "b": 15,
+        "correlation": -0.044577,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 4,
+        "b": 5,
+        "correlation": 0.009754,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 4,
+        "b": 6,
+        "correlation": -0.017007,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 4,
+        "b": 7,
+        "correlation": 0.014501,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 4,
+        "b": 8,
+        "correlation": -0.00938,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 4,
+        "b": 9,
+        "correlation": 0.033253,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 4,
+        "b": 10,
+        "correlation": -0.025388,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 4,
+        "b": 11,
+        "correlation": -0.003243,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 4,
+        "b": 12,
+        "correlation": 0.008851,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 4,
+        "b": 13,
+        "correlation": -0.039801,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 4,
+        "b": 14,
+        "correlation": -0.00385,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 4,
+        "b": 15,
+        "correlation": 0.032069,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 5,
+        "b": 6,
+        "correlation": -0.039263,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 5,
+        "b": 7,
+        "correlation": 0.024151,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 5,
+        "b": 8,
+        "correlation": 0.020117,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 5,
+        "b": 9,
+        "correlation": -0.047132,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 5,
+        "b": 10,
+        "correlation": -0.009017,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 5,
+        "b": 11,
+        "correlation": 0.007563,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 5,
+        "b": 12,
+        "correlation": 0.059935,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 5,
+        "b": 13,
+        "correlation": -0.03404,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 5,
+        "b": 14,
+        "correlation": -0.011562,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 5,
+        "b": 15,
+        "correlation": -0.01122,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 6,
+        "b": 7,
+        "correlation": 0.043264,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 6,
+        "b": 8,
+        "correlation": -0.016512,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 6,
+        "b": 9,
+        "correlation": -0.022298,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 6,
+        "b": 10,
+        "correlation": -0.004154,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 6,
+        "b": 11,
+        "correlation": 0.006706,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 6,
+        "b": 12,
+        "correlation": -0.001783,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 6,
+        "b": 13,
+        "correlation": -0.050633,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 6,
+        "b": 14,
+        "correlation": 0.01122,
+        "intentionalMirrorPair": true
+      },
+      {
+        "a": 6,
+        "b": 15,
+        "correlation": 0.008571,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 7,
+        "b": 8,
+        "correlation": -0.001629,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 7,
+        "b": 9,
+        "correlation": 0.019075,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 7,
+        "b": 10,
+        "correlation": 0.057724,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 7,
+        "b": 11,
+        "correlation": 0.045991,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 7,
+        "b": 12,
+        "correlation": 0.022204,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 7,
+        "b": 13,
+        "correlation": 0.0382,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 7,
+        "b": 14,
+        "correlation": 0.01852,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 7,
+        "b": 15,
+        "correlation": -0.030309,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 8,
+        "b": 9,
+        "correlation": -0.0022,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 8,
+        "b": 10,
+        "correlation": -0.00436,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 8,
+        "b": 11,
+        "correlation": 0.003377,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 8,
+        "b": 12,
+        "correlation": 0.007169,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 8,
+        "b": 13,
+        "correlation": 0.013416,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 8,
+        "b": 14,
+        "correlation": 0.010528,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 8,
+        "b": 15,
+        "correlation": -0.005351,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 9,
+        "b": 10,
+        "correlation": -0.033362,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 9,
+        "b": 11,
+        "correlation": 0.012964,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 9,
+        "b": 12,
+        "correlation": -0.038174,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 9,
+        "b": 13,
+        "correlation": 0.00231,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 9,
+        "b": 14,
+        "correlation": -0.001454,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 9,
+        "b": 15,
+        "correlation": -0.014318,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 10,
+        "b": 11,
+        "correlation": 0.084769,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 10,
+        "b": 12,
+        "correlation": -0.007486,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 10,
+        "b": 13,
+        "correlation": 0.049718,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 10,
+        "b": 14,
+        "correlation": 0.017482,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 10,
+        "b": 15,
+        "correlation": 0.004405,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 11,
+        "b": 12,
+        "correlation": 0.035632,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 11,
+        "b": 13,
+        "correlation": -0.001701,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 11,
+        "b": 14,
+        "correlation": -0.027418,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 11,
+        "b": 15,
+        "correlation": -0.01597,
+        "intentionalMirrorPair": true
+      },
+      {
+        "a": 12,
+        "b": 13,
+        "correlation": -0.072001,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 12,
+        "b": 14,
+        "correlation": -0.005639,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 12,
+        "b": 15,
+        "correlation": 0.0165,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 13,
+        "b": 14,
+        "correlation": 0.033838,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 13,
+        "b": 15,
+        "correlation": -0.039536,
+        "intentionalMirrorPair": false
+      },
+      {
+        "a": 14,
+        "b": 15,
+        "correlation": -0.003283,
+        "intentionalMirrorPair": false
+      }
+    ],
+    "ordinaryMedian": 0.004007,
+    "ordinaryMax": 0.118191,
+    "ordinaryMin": -0.079377,
+    "intentionalMirrorPairs": [
+      [
+        0,
+        12
+      ],
+      [
+        3,
+        13
+      ],
+      [
+        6,
+        14
+      ],
+      [
+        11,
+        15
+      ]
+    ]
+  },
+  "outputAtlas": {
+    "file": "central-unit-paver-packed-atlas.webp",
+    "sha256": "592d1a920a71181d6c559293f8bf70a6ab03e512deea924b89c70d727e478a64",
+    "bytes": 189728,
+    "dimensions": [
+      1024,
+      256
+    ],
+    "format": "RGBA8 WebP quality 92 method 6",
+    "layout": "two logical 512x256 halves; left RGB=sRGB albedo residual/A=linear roughness-like scalar, right RGB=linear OpenGL tangent normal/A=linear AO; 4x4 cells per half, each 128x64 px",
+    "textureColorSpace": "NoColorSpace; shader manually decodes only left-half albedo",
+    "wrap": "clamp-to-edge",
+    "minification": "mipmapped linear",
+    "anisotropy": 4
+  },
+  "estimatedGpuMemoryBytesIncludingMipmaps": {
+    "packedRgba8": 1398101,
+    "total": 1398101
+  }
+}
