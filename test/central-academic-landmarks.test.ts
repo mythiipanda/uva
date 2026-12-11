@@ -55,7 +55,9 @@ describe("Central Grounds academic landmark reconstruction", () => {
     expect(fralin).toBeTruthy();
     expect(memorialGym).toBeTruthy();
     expect(mcintire).toBeTruthy();
-    expect(meshCount(newCabell)).toBe(2);
+    // NCGLAZE1 deliberately uses one additional merged mesh for continuous
+    // transparent curtain glass; all other landmark mesh counts are unchanged.
+    expect(meshCount(newCabell)).toBe(3);
     expect(meshCount(fralin)).toBe(2);
     expect(meshCount(memorialGym)).toBe(2);
     expect(meshCount(mcintire)).toBe(1);
@@ -66,9 +68,12 @@ describe("Central Grounds academic landmark reconstruction", () => {
     // the evidence-bounded recessed sash/blind construction. In this simplified
     // target-world assembly the New Cabell total is exactly 4,851 triangles;
     // retain both the exact cost contract and a small regression ceiling rather
-    // than reviving the stale pre-detail cap.
-    expect(triangleCount(newCabell)).toBe(4851);
-    expect(triangleCount(newCabell)).toBeLessThanOrEqual(4880);
+    // than reviving the stale pre-detail cap. NCGLAZE1 adds exactly 40 net
+    // triangles (80 replacement curtain/interior triangles plus six shell-split
+    // triangles, replacing the former 46-triangle opaque sticker), so this
+    // simplified target-world assembly is exactly 4,891 triangles.
+    expect(triangleCount(newCabell)).toBe(4891);
+    expect(triangleCount(newCabell)).toBeLessThanOrEqual(4920);
     expect(triangleCount(fralin)).toBeGreaterThan(500);
     expect(triangleCount(fralin)).toBeLessThan(1200);
 

@@ -33,6 +33,7 @@ export interface WorldMaterials {
   solid: THREE.MeshLambertMaterial;
   water: THREE.MeshLambertMaterial;
   window: THREE.MeshLambertMaterial;
+  curtainGlass: THREE.MeshLambertMaterial;
   glow: THREE.MeshBasicMaterial;
   accent: THREE.MeshLambertMaterial;
   waterTime: { value: number };
@@ -2305,9 +2306,12 @@ export function applyStylizedLightingToObject(root: THREE.Object3D): void {
   });
 }
 
-function applyGlassReflection(material: THREE.MeshLambertMaterial): void {
+function applyGlassReflection(material: THREE.MeshLambertMaterial, reflectionScale = 1, includeMuntins = true): void {
   const baseOnBeforeCompile = material.onBeforeCompile;
   const baseCacheKey = material.customProgramCacheKey;
+  const muntinDetailExpression = includeMuntins
+    ? "smoothstep(0.85, 1.0, uvaSurfaceDetail) * (1.0 - smoothstep(70.0, 220.0, length(cameraPosition - vUvaWorldPosition)))"
+    : "0.0";
   material.onBeforeCompile = (shader, renderer) => {
     baseOnBeforeCompile(shader, renderer);
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -2336,12 +2340,12 @@ function applyGlassReflection(material: THREE.MeshLambertMaterial): void {
       float uvaGlassOpeningLuminance = 0.92 + uvaGlassOpeningSeed * 0.16;
       float uvaGlassOpeningReflectance = 0.92 + uvaGlassReflectSeed * 0.16;
       uvaGlassTint *= uvaGlassOpeningLuminance;
-      float uvaMuntinDetail = smoothstep(0.85, 1.0, uvaSurfaceDetail) * (1.0 - smoothstep(70.0, 220.0, length(cameraPosition - vUvaWorldPosition)));
+      float uvaMuntinDetail = ${muntinDetailExpression};
       float uvaMullionX = smoothstep(0.86, 0.97, abs(fract(uvaGlassDetailUv.x * 1.9) - 0.5) * 2.0);
       float uvaMullionY = smoothstep(0.88, 0.98, abs(fract(uvaGlassDetailUv.y * 1.35) - 0.5) * 2.0);
       float uvaMuntin = max(uvaMullionX, uvaMullionY * 0.65) * uvaMuntinDetail * uvaGlassVertical;
       vec3 uvaGlassReflection = uvaGlassTint * uvaGlassVertical * (0.22 + uvaGlassGrazing * 0.78) * (0.45 + uvaGlassSunward * 0.55) * (1.0 - uvaNightAmount * 0.58);
-      uvaGlassReflection *= uvaGlassOpeningReflectance;
+      uvaGlassReflection *= uvaGlassOpeningReflectance * ${reflectionScale.toFixed(2)};
       uvaGlassReflection *= 1.0 - uvaMuntin * 0.22;
       float uvaWindowRandom = uvaHash12(uvaWindowCell + vec2(17.0, 31.0));
       float uvaWindowBrightness = uvaHash12(uvaWindowCell.yx + vec2(13.0, 7.0));
@@ -2350,7 +2354,7 @@ function applyGlassReflection(material: THREE.MeshLambertMaterial): void {
       vec3 outgoingLight = uvaStylized * (1.0 - uvaMuntin * 0.08) + uvaGlassReflection + totalEmissiveRadiance * uvaWindowLit + uvaWindowGlow;`,
     );
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-glass-v10`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-glass-v10-r${reflectionScale}${includeMuntins ? "" : "-structural"}`;
 }
 
 function applyWaterShimmer(material: THREE.MeshLambertMaterial, waterTime: { value: number }): void {
@@ -2396,6 +2400,15 @@ export function createWorldMaterials(): WorldMaterials {
     emissive: new THREE.Color(0xffb44d),
     emissiveIntensity: 0,
   });
+  // NCGLAZE1 opt-in continuous curtain-wall glazing. The shared opaque window
+  // material remains unchanged for punched windows; this dedicated material is
+  // only attached when a landmark explicitly emits a transparent glazing sink.
+  const curtainGlass = new THREE.MeshLambertMaterial({
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.32,
+    depthWrite: false,
+  });
   const glow = new THREE.MeshBasicMaterial({ color: 0xffd9a0 });
   const accent = new THREE.MeshLambertMaterial({ vertexColors: true });
   const waterTime = { value: 0 };
@@ -2404,12 +2417,22 @@ export function createWorldMaterials(): WorldMaterials {
   applyWaterShimmer(water, waterTime);
   applyStylizedLighting(window, "none");
   applyGlassReflection(window);
+  applyStylizedLighting(curtainGlass, "none");
+  // Continuous architectural glass reflects a broad sky field, unlike small
+  // punched panes. Because ordinary transparent blending attenuates the whole
+  // fragment by the transmission alpha, the curtain-wall reflection term is
+  // scaled up as a bounded stylization so floor slabs remain visible through
+  // the sheet without the enclosure collapsing back into a flat navy sticker.
+  // The punched-window shader's procedural muntin approximation is disabled
+  // here because this landmark already emits the real structural frame grid.
+  applyGlassReflection(curtainGlass, 10.0, false);
   applyStylizedLighting(accent, "simple");
-  const all: THREE.Material[] = [solid, water, window, glow, accent];
+  const all: THREE.Material[] = [solid, water, window, curtainGlass, glow, accent];
   return {
     solid,
     water,
     window,
+    curtainGlass,
     glow,
     accent,
     waterTime,

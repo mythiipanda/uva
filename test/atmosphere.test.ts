@@ -300,7 +300,9 @@ describe("designed atmosphere", () => {
       ].join("\n"),
     };
     compileForTest(materials.window, shader);
-    expect(materials.all).toHaveLength(5);
+    // NCGLAZE1 deliberately adds one opt-in transparent curtain-glass material
+    // while leaving the shared opaque punched-window material unchanged.
+    expect(materials.all).toHaveLength(6);
     expect(materials.solid.customProgramCacheKey()).toContain("full");
     expect(materials.window.customProgramCacheKey()).toContain("none");
     expect(materials.water.customProgramCacheKey()).toContain("none");
@@ -317,6 +319,22 @@ describe("designed atmosphere", () => {
     expect(shader.fragmentShader).toContain("uvaWindowGlow");
     expect(shader.fragmentShader).toContain("uvaWarmLightAmount * uvaGlassVertical");
     expect(shader.fragmentShader).toContain("70.0, 220.0");
+    expect(materials.curtainGlass.transparent).toBe(true);
+    expect(materials.curtainGlass.depthWrite).toBe(false);
+    expect(materials.curtainGlass.customProgramCacheKey()).not.toBe(materials.window.customProgramCacheKey());
+    const curtainShader: FakeShader = {
+      uniforms: {},
+      vertexShader: "#define LAMBERT\n#include <project_vertex>",
+      fragmentShader: [
+        "#define LAMBERT",
+        "#include <lights_lambert_pars_fragment>",
+        "vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;",
+        "#include <fog_fragment>",
+      ].join("\n"),
+    };
+    compileForTest(materials.curtainGlass, curtainShader);
+    expect(curtainShader.fragmentShader).toContain("float uvaMuntinDetail = 0.0;");
+    expect(curtainShader.fragmentShader).toContain("uvaGlassOpeningReflectance * 10.00");
     materials.dispose();
   });
 

@@ -338,21 +338,38 @@ describe("New Cabell Hall measured massing", () => {
     // The exact pre-planting total was 3,868 triangles. The courtyard
     // planting reconstruction deliberately adds 1,100 triangles for 56
     // compound eight-sided/three-crown shrub mounds. NCWINDOW1 then adds 480
-    // triangles across 48 long-wall openings: three tonal blind bands replace
-    // the upper flat glass quad with only four net triangles per opening, and
-    // one thick transom rail plus two lower meeting stiles add six more. That visible
-    // walking-scale sash/blind construction is the lane's product cost, not hidden filler; the result still uses only
-    // two merged meshes and adds no material, texture, program, light,
-    // collision, mesh bucket, or draw-call owner.
-    expect(triangles).toBe(5448);
+    // triangles across 48 long-wall openings. NCGLAZE1 replaces the former
+    // 46-triangle flat opaque stair sticker/portal with an 80-triangle broad
+    // five-bay curtain-wall system (one continuous transparent sheet, dark grid,
+    // interior planes, slab edges, one subdued landing mass, and paired door
+    // frames) plus six net shell-aperture split triangles. Visual review
+    // removed unsupported diagonal ribbons and the physically false opaque
+    // checkerboard panes, then corrected the grid to the photographed five broad
+    // structural bays. The deliberate net increase over the 5,448-triangle
+    // pre-NCGLAZE1 base is therefore exactly 40 triangles; the result uses
+    // exactly three merged meshes because the transparent sheet requires one
+    // dedicated material/mesh, while textures, lights, and collision owners
+    // remain unchanged.
+    expect(triangles).toBe(5488);
     expect(triangles).toBeGreaterThan(4900);
-    expect(triangles - 3868).toBe(1580);
-    expect(triangles).toBeLessThanOrEqual(5468);
+    expect(triangles - 3868).toBe(1620);
+    expect(triangles).toBeLessThanOrEqual(5608);
     let mergedMeshCount = 0;
     landmark.traverse((child) => {
       if (child instanceof THREE.Mesh) mergedMeshCount += 1;
     });
-    expect(mergedMeshCount).toBe(2);
+    expect(mergedMeshCount).toBe(3);
+    const transparentCurtains: THREE.Mesh[] = [];
+    landmark.traverse((child) => {
+      if (child instanceof THREE.Mesh && child.material === materials.curtainGlass) transparentCurtains.push(child);
+    });
+    expect(transparentCurtains).toHaveLength(1);
+    const transparentCurtain = transparentCurtains[0];
+    expect(materials.curtainGlass.transparent).toBe(true);
+    expect(materials.curtainGlass.opacity).toBeGreaterThanOrEqual(0.24);
+    expect(materials.curtainGlass.opacity).toBeLessThanOrEqual(0.38);
+    expect(materials.curtainGlass.depthWrite).toBe(false);
+    expect(triangleCount(transparentCurtain as THREE.Mesh)).toBe(2);
     expect(landmark.userData.triangleBudget.total).toBe(triangles);
     expect(landmark.userData.features.measuredFacade).toBe(false);
     expect(landmark.userData.features.inferredFenestrationRegularized).toBe(true);
@@ -361,6 +378,20 @@ describe("New Cabell Hall measured massing", () => {
     expect(landmark.userData.provenance.inferred.join(" ")).toContain("not a window-by-window survey");
     expect(landmark.userData.provenance.inferred.join(" ")).toContain("restrained representations");
     expect(landmark.userData.provenance.inferred.join(" ")).toContain("not a surveyed dimension");
+    expect(landmark.userData.provenance.inferred.join(" ")).toContain("continuous physical glass rather than missing or selectively opaque panes");
+    expect(landmark.userData.features).toMatchObject({
+      courtyardGlazedStairShellOpeningMatched: true,
+      courtyardGlazedStairBayCount: 5,
+      courtyardGlazedStairContinuousGlassSheets: 1,
+      courtyardGlazedStairCurtainSystemTriangles: 80,
+      courtyardGlazedStairShellOpeningAdditionalTriangles: 6,
+      courtyardGlazedStairTransparentMaterial: true,
+      courtyardGlazedStairExactFlightPositions: false,
+    });
+    expect(landmark.userData.features.courtyardGlazedStairBayWidthMeters).toBeGreaterThan(11.3);
+    expect(landmark.userData.features.courtyardGlazedStairBayWidthMeters).toBeLessThan(11.5);
+    expect(landmark.userData.features.courtyardGlazedStairBayHeadMeters).toBeCloseTo(18.42, 5);
+    expect(landmark.userData.features.courtyardGlazedStairInteriorDepthMeters).toBeCloseTo(1.52, 5);
     expect(landmark.userData.features.projectingFacadeBayPiers).toBe(
       (landmark.userData.provenance.facadeRhythm as RhythmSummary[]).reduce((sum, item) => sum + item.piers, 0),
     );
@@ -1206,9 +1237,11 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
     // The metadata recipients are unchanged; only the lane-local continuous
     // planting/mulch construction raises the non-recipient landmark total.
     // NCWINDOW1 exact-owner update: the 480 added sash/blind triangles are not
-    // concealed-bench-light recipients, so the non-recipient count rises with
-    // the deliberate New-Cabell window construction total.
-    expect(triangles.filter((triangle) => triangle.benchLightRole === null)).toHaveLength(5448 - 126);
+    // concealed-bench-light recipients. NCGLAZE1's additional net 40
+    // curtain-wall/aperture triangles are likewise ordinary non-recipients, so
+    // the exact recipient set remains unchanged while the non-recipient count
+    // rises with the deliberate 5,488-triangle New-Cabell total.
+    expect(triangles.filter((triangle) => triangle.benchLightRole === null)).toHaveLength(5488 - 126);
 
     const recipients = [...gravel, ...underside, ...support];
     for (const triangle of recipients) {
