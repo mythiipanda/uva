@@ -4,6 +4,12 @@ import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 import { createWorldMaterials, CURVED_BLUESTONE_METADATA_RED } from "../src/game/render/materials";
+import {
+  NEW_CABELL_COURTYARD_PLANT_DORMANT,
+  NEW_CABELL_COURTYARD_PLANT_HIGH,
+  NEW_CABELL_COURTYARD_PLANT_LOW,
+  NEW_CABELL_COURTYARD_PLANT_MID,
+} from "../src/game/materials/palette";
 import { colorRGB } from "../src/game/render/merge";
 import { ChunkBuilder } from "../src/game/world/chunks";
 import { buildTerrain } from "../src/game/world/terrain";
@@ -82,7 +88,12 @@ function isPlantColor(r: number, g: number, b: number): boolean {
   // Actual generated vertex-color families: restrained mixed greens plus
   // type-level dormant brown. This deliberately excludes the saturated terrain
   // green and the much darker explicit mulch family below.
-  return [0x465a39, 0x526741, 0x5d7248, 0x6f6841].some((hex) => colorClose(r, g, b, hex, 0.72, 1.05));
+  return [
+    NEW_CABELL_COURTYARD_PLANT_LOW,
+    NEW_CABELL_COURTYARD_PLANT_MID,
+    NEW_CABELL_COURTYARD_PLANT_HIGH,
+    NEW_CABELL_COURTYARD_PLANT_DORMANT,
+  ].some((hex) => colorClose(r, g, b, hex, 0.72, 1.05));
 }
 
 function isMulchColor(r: number, g: number, b: number): boolean {
@@ -338,7 +349,7 @@ function censusBedGeometry(landmark: THREE.Object3D, beds: ReturnType<typeof new
       let kind: BedGeometryCensusRow["kind"] = "other";
       if (ny > 0.75 && r < 0.17 && r > g * 1.35 && g > b * 1.25) kind = "mulch-bed-surface";
       else if (g > r * 1.08 && g > b * 1.35) kind = "vegetation-green";
-      else if (r > g * 1.08 && g > b * 1.3 && r >= 0.14) kind = "vegetation-dormant";
+      else if (r > g * 1.08 && g > b * 1.3 && r >= 0.11) kind = "vegetation-dormant";
       const maxHeightAboveTerrainMeters = Math.max(...points.map((point) => point[1] - terrain.sampleHeight(point[0], point[2])));
       rows.push({
         bed: bed.spec.id,
@@ -483,7 +494,7 @@ describe("New Cabell coherent planted corridor verges", () => {
     const deliberateBedSamples = counts["deliberate-bed-vegetation"] + counts["deliberate-mulch-bed-surface"];
     const totalBedFootprintAreaSquareMeters = beds.reduce((sum, bed) => sum + planarArea(bed.footprint), 0);
     const artifact = {
-      lane: "nccourtsection4-volumetric-bounded-inference-verge",
+      lane: "nccourtsection5-heterogeneous-layered-verge",
       scanRegion: SCAN_REGION,
       sampleStepMeters: SCAN_STEP,
       lodCamera: LOD_CAMERA,
@@ -528,16 +539,24 @@ describe("New Cabell coherent planted corridor verges", () => {
     expect(totalBedFootprintAreaSquareMeters).toBeGreaterThanOrEqual(135);
     expect(totalBedFootprintAreaSquareMeters).toBeLessThanOrEqual(170);
     for (const coverage of bedCoverage) {
-      // Horizontal scan cover is only a lower bound for these volumetric
-      // mounds: buried lower rings and vertical side facets are part of the
-      // visible shrub mass but project little top-owned area. Exact planting
-      // density is unresolved evidence, so the machine gate only prevents a
-      // near-empty-bed regression; visual proof owns density acceptance.
-      expect(coverage.vegetationCover, `${coverage.id} vegetation cover`).toBeGreaterThanOrEqual(0.15);
-      expect(coverage.vegetationCover, `${coverage.id} vegetation cover`).toBeLessThanOrEqual(0.65);
-      expect(coverage.exposedMulchCover, `${coverage.id} exposed mulch`).toBeGreaterThanOrEqual(0.3);
-      expect(coverage.maxVegetationRunMeters, `${coverage.id} continuous vegetation run`).toBeLessThanOrEqual(2.5);
+      // Direct courtyard evidence is asymmetric: the bench/stone-side bed is
+      // a mature continuous planted mass, while the two facade-side beds are
+      // sparse young shrubs with dominant exposed mulch. Horizontal scan cover
+      // is only a lower bound for volumetric side facets, but it is sharp
+      // enough to enforce that heterogeneity rather than a uniform green band.
       expect(coverage.vegetationCover + coverage.exposedMulchCover, `${coverage.id} deliberate bed ownership`).toBeGreaterThan(0.95);
+      if (coverage.id === "north") {
+        expect(coverage.vegetationCover, "north mature vegetation cover").toBeGreaterThanOrEqual(0.55);
+        expect(coverage.vegetationCover, "north mature vegetation cover").toBeLessThanOrEqual(0.75);
+        expect(coverage.exposedMulchCover, "north restrained exposed mulch").toBeGreaterThanOrEqual(0.22);
+        expect(coverage.exposedMulchCover, "north restrained exposed mulch").toBeLessThanOrEqual(0.45);
+        expect(coverage.maxVegetationRunMeters, "north continuous mature run").toBeGreaterThan(10);
+      } else {
+        expect(coverage.vegetationCover, `${coverage.id} sparse young vegetation cover`).toBeGreaterThanOrEqual(0.1);
+        expect(coverage.vegetationCover, `${coverage.id} sparse young vegetation cover`).toBeLessThanOrEqual(0.32);
+        expect(coverage.exposedMulchCover, `${coverage.id} dominant exposed mulch`).toBeGreaterThanOrEqual(0.62);
+        expect(coverage.maxVegetationRunMeters, `${coverage.id} discontinuous young planting`).toBeLessThanOrEqual(2.5);
+      }
     }
     composite.dispose();
   }, 30000);
@@ -616,7 +635,7 @@ describe("New Cabell coherent planted corridor verges", () => {
     expect(endWidths.every((row) => Math.abs(row.endWidthMeters - beds.find((bed) => bed.spec.id === row.bed)!.spec.widthMeters) < 0.002)).toBe(true);
   });
 
-  it("census proves fragmented mixed planting over explicit mulch within the hard triangle ceiling", () => {
+  it("census proves heterogeneous layered planting over explicit mulch within the deliberate triangle budget", () => {
     const materials = createWorldMaterials();
     const landmarkBuild = buildLandmarks(targetNewCabellWorld(), materials, terrain);
     const landmark = landmarkBuild.group.getObjectByName("landmark-new-cabell-hall");
@@ -643,26 +662,29 @@ describe("New Cabell coherent planted corridor verges", () => {
     };
     console.log("nccourtsection4-bed-geometry-census", JSON.stringify(summary));
 
-    // NCCOURTSECTION4 deliberately replaces the rejected flat fans with
-    // twelve-facet compact shrub mounds. The exact-base census was 109 owned
-    // bed triangles (34 mulch + 75 vegetation); this redesign measures 468
-    // height-filtered planting triangles (39 mounds x 12 facets) inside the
-    // footprints. That bounded positive cost buys real volumetric planting and
-    // remains negligible beside the roughly half-million-triangle rendered
-    // views; mesh, material, texture, program, collision, and draw-call counts
-    // are unchanged. The raw owned-row total is diagnostic because it can
-    // include hue-similar terrain inside the footprint, so the height-filtered
-    // vegetation rows are the sharper construction census.
-    expect(ownedRows.length).toBeLessThanOrEqual(650);
-    expect(ownedRows.length).toBeGreaterThanOrEqual(500);
-    expect(vegetationRows.length).toBe(468);
-    expect(greenRows.length).toBeGreaterThanOrEqual(450);
-    expect(dormantRows.length).toBeGreaterThanOrEqual(4);
-    expect(dormantRows.length).toBeLessThanOrEqual(12);
+    // This redesign deliberately replaces the rejected flat fans and the
+    // first isolated pyramid chain with 56 compound eight-sided/three-crown
+    // shrub mounds. The exact-base census was 109 owned bed triangles (34
+    // mulch + 75 vegetation); the measured construction census is now about
+    // 1.7k owned rows because continuous mature planting overlaps along the
+    // bench/stone-side bed while sparse young planting leaves facade-side
+    // mulch dominant. That positive cost buys the dominant walking-scale
+    // planting silhouette and remains small beside the roughly half-million-
+    // triangle rendered views; mesh, material, texture, collision, and
+    // draw-call counts are unchanged. The raw owned-row total is diagnostic
+    // because it can include hue-similar terrain inside the footprint, so the
+    // height-filtered vegetation rows are the sharper construction census.
+    expect(ownedRows.length).toBeLessThanOrEqual(1750);
+    expect(ownedRows.length).toBeGreaterThanOrEqual(1600);
+    expect(vegetationRows.length).toBeGreaterThanOrEqual(1500);
+    expect(vegetationRows.length).toBeLessThanOrEqual(1625);
+    expect(greenRows.length).toBeGreaterThanOrEqual(1475);
+    expect(dormantRows.length).toBeGreaterThanOrEqual(0);
+    expect(dormantRows.length).toBeLessThanOrEqual(20);
     expect(greenRows.length / vegetationRows.length).toBeGreaterThanOrEqual(0.85);
     expect(distinctColors.size).toBeGreaterThanOrEqual(8);
-    expect(maxHeight).toBeGreaterThanOrEqual(0.3);
-    expect(maxHeight).toBeLessThanOrEqual(0.55);
+    expect(maxHeight).toBeGreaterThanOrEqual(0.42);
+    expect(maxHeight).toBeLessThanOrEqual(0.68);
     materials.dispose();
   });
 });

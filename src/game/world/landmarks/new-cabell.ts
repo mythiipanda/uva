@@ -6,6 +6,10 @@ import {
   BRICK_DARK,
   COLUMN_WHITE,
   GLASS,
+  NEW_CABELL_COURTYARD_PLANT_DORMANT,
+  NEW_CABELL_COURTYARD_PLANT_HIGH,
+  NEW_CABELL_COURTYARD_PLANT_LOW,
+  NEW_CABELL_COURTYARD_PLANT_MID,
   ROOF_DARK,
   ROOF_SLATE,
   STONE,
@@ -720,10 +724,10 @@ export const NEW_CABELL_COURT_CAP_STONE_HEX = COURTYARD_STONE_CAP;
 export const NEW_CABELL_COURT_CAP_JOINT_TINT = 0.42;
 const COURTYARD_STONE_FACE = 0xaaaead;
 const COURTYARD_STONE_RECESSED_BASE = 0x343a3b;
-const COURTYARD_PLANT_LOW = 0x465a39;
-const COURTYARD_PLANT_MID = 0x526741;
-const COURTYARD_PLANT_HIGH = 0x5d7248;
-const COURTYARD_PLANT_DORMANT = 0x6f6841;
+const COURTYARD_PLANT_LOW = NEW_CABELL_COURTYARD_PLANT_LOW;
+const COURTYARD_PLANT_MID = NEW_CABELL_COURTYARD_PLANT_MID;
+const COURTYARD_PLANT_HIGH = NEW_CABELL_COURTYARD_PLANT_HIGH;
+const COURTYARD_PLANT_DORMANT = NEW_CABELL_COURTYARD_PLANT_DORMANT;
 const COURTYARD_MULCH = 0x765033;
 
 // NCSEAT1: the curved court edge is a seat-height soapstone bench wall. All
@@ -836,10 +840,11 @@ export interface NewCabellPlantingBedSpec {
   readonly maxStationSpacingMeters: number;
 }
 
-// Continuous near-walk planting ownership is bounded inference from the
+// Heterogeneous near-walk planting ownership is bounded inference from the
 // recovered courtyard plan and photographs, not measured survey. The evidence
-// proves continuous mulched/planted masses immediately outside the curved
-// terrace edge system, interrupted on the south side at the central access.
+// proves a mature continuous mass beside the curved bench/stone edge and
+// sparser young facade-side planting over exposed mulch, interrupted on the
+// south side at the central access.
 // These rounded constant-width envelopes reserve the mineral/bench corridor
 // out to about ±2.35 m from the measured walkway centerline; they do not claim
 // the chainage-varying architectural outer bed boundaries. The north bed keeps
@@ -851,9 +856,9 @@ export interface NewCabellPlantingBedSpec {
 export const NEW_CABELL_PLANTING_BED_MULCH_LIFT_METERS = 0.11;
 
 export const NEW_CABELL_PLANTING_BED_SPECS: readonly NewCabellPlantingBedSpec[] = Object.freeze([
-  { id: "north", startFraction: 0.04 + 0.82 / 14, endFraction: 0.78, lateralCenterMeters: 3.65, widthMeters: 2.6, heightScale: 0.9, maxStationSpacingMeters: 99 },
-  { id: "south-west", startFraction: 0.04 + 0.82 * 2 / 14, endFraction: 0.04 + 0.82 * 8 / 14, lateralCenterMeters: -3.55, widthMeters: 2.4, heightScale: 1.0, maxStationSpacingMeters: 99 },
-  { id: "south-east", startFraction: 0.04 + 0.82 * 9 / 14, endFraction: 0.04 + 0.82, lateralCenterMeters: -3.55, widthMeters: 2.4, heightScale: 0.82, maxStationSpacingMeters: 99 },
+  { id: "north", startFraction: 0.04 + 0.82 / 14, endFraction: 0.78, lateralCenterMeters: 3.65, widthMeters: 2.6, heightScale: 1.05, maxStationSpacingMeters: 99 },
+  { id: "south-west", startFraction: 0.04 + 0.82 * 2 / 14, endFraction: 0.04 + 0.82 * 8 / 14, lateralCenterMeters: -3.55, widthMeters: 2.4, heightScale: 0.9, maxStationSpacingMeters: 99 },
+  { id: "south-east", startFraction: 0.04 + 0.82 * 9 / 14, endFraction: 0.04 + 0.82, lateralCenterMeters: -3.55, widthMeters: 2.4, heightScale: 0.78, maxStationSpacingMeters: 99 },
 ]);
 
 interface CurvedWalkwayChainageSample extends CourtyardPathFrame {
@@ -1413,14 +1418,16 @@ function pushLayeredPlantingBed(
     const z = sample.z + sample.nz * lateral;
     return [x - cx, terrainY(x, z, sample.frameY) - padBase + lift, z - cz];
   };
-  // Each walking-scale planting mass is a compact irregular four-sided mound,
-  // not an elongated planar shard. The lower ring is buried below the mulch
-  // surface, the upper ring is inset, and the blunt offset crown keeps the
-  // silhouette faceted but shrub-like at the simulator's low-poly scale.
-  // Adjacent mounds alternate slightly across the bed while leaving exposed
-  // mulch edges and narrow chainage breaks. This adapts the proven multi-facet
-  // shrub-mound principle used elsewhere in the world to the New Cabell chain
-  // frame; it makes no species claim and uses no runtime randomness.
+  // Direct courtyard evidence is heterogeneous rather than either isolated
+  // identical specimens or a flat green carpet: mature planting beside the
+  // curved bench/stone edge overlaps into a continuous lumpy layer, while the
+  // facade-side beds remain sparse young shrubs over dominant exposed mulch.
+  // Each walking-scale mass is a compact irregular eight-sided mound. Lower
+  // rings are buried below the explicit mulch surface, upper rings are inset,
+  // and blunt offset crowns keep the silhouette faceted but shrub-like at the
+  // simulator's low-poly scale. This adapts the proven multi-facet shrub-mound
+  // principle used elsewhere in the world to the New Cabell chain frame; it
+  // makes no species claim and uses no runtime randomness.
   const baseLift = mulchLiftMeters - 0.025;
   const pushPlantingMound = (
     center: number,
@@ -1431,7 +1438,7 @@ function pushLayeredPlantingBed(
     seed: number,
     dormantAccent: boolean,
   ): void => {
-    const sides = 4;
+    const sides = 8;
     const lower: [number, number, number][] = [];
     const upper: [number, number, number][] = [];
     for (let side = 0; side < sides; side += 1) {
@@ -1448,13 +1455,23 @@ function pushLayeredPlantingBed(
         mulchLiftMeters + heightAboveMulch * 0.78,
       ));
     }
-    const crownShiftAlong = Math.sin(seed * 1.31) * radiusAlong * 0.12;
-    const crownShiftAcross = Math.cos(seed * 1.17) * radiusAcross * 0.14;
-    const crown = pointAt(
-      center + crownShiftAlong,
-      centerLateral + crownShiftAcross,
-      mulchLiftMeters + heightAboveMulch,
-    );
+    // A single centered apex makes even a dense shrub chain read as repeated
+    // crystals. Three offset crown lobes at unequal heights keep the same
+    // bounded mound envelope while producing the compound silhouette of a
+    // woody/leafy mass; connector triangles close the sector boundaries, so
+    // this remains one continuous volume rather than intersecting filler.
+    const crowns = [0, 1, 2].map((lobe) => {
+      const lobeHash = (((seed * 13 + lobe * 5) % 11) + 11) % 11 / 10;
+      const angle = seed * 0.37 + lobe * Math.PI * 2 / 3 + Math.PI / 3 + Math.sin(seed * 0.71) * 0.08;
+      const crownAlong = Math.cos(angle) * radiusAlong * (0.19 + lobeHash * 0.075);
+      const crownAcross = Math.sin(angle) * radiusAcross * (0.21 + (1 - lobeHash) * 0.07);
+      const peakFactor = [1.06, 0.84, 0.94][lobe]! + (lobeHash - 0.5) * 0.075;
+      return pointAt(
+        center + crownAlong,
+        centerLateral + crownAcross,
+        mulchLiftMeters + heightAboveMulch * peakFactor,
+      );
+    });
     for (let side = 0; side < sides; side += 1) {
       const next = (side + 1) % sides;
       const lowerHex = dormantAccent && side === seed % sides ? COURTYARD_PLANT_DORMANT : COURTYARD_PLANT_LOW;
@@ -1479,6 +1496,7 @@ function pushLayeredPlantingBed(
         COURTYARD_PLANT_MID,
         upperTint,
       );
+      const crown = crowns[side < 3 ? 0 : side < 6 ? 1 : 2]!;
       pushOrientedTri(
         solid,
         upper[side]!,
@@ -1489,21 +1507,52 @@ function pushLayeredPlantingBed(
         crownTint,
       );
     }
+    for (const [boundaryVertex, firstCrown, secondCrown] of [[3, 0, 1], [6, 1, 2], [0, 2, 0]] as const) {
+      pushOrientedTri(
+        solid,
+        upper[boundaryVertex]!,
+        crowns[firstCrown]!,
+        crowns[secondCrown]!,
+        upwardSurfaceNormal(upper[boundaryVertex]!, crowns[firstCrown]!, crowns[secondCrown]!),
+        COURTYARD_PLANT_MID,
+        0.96,
+      );
+    }
+    pushOrientedTri(
+      solid,
+      crowns[0]!,
+      crowns[1]!,
+      crowns[2]!,
+      upwardSurfaceNormal(crowns[0]!, crowns[1]!, crowns[2]!),
+      COURTYARD_PLANT_HIGH,
+      0.98,
+    );
   };
 
-  for (let center = 0.88 + phase; center < totalLength - 0.68; center += 1.6) {
-    const edgeReserve = 0.075 + (clumpIndex % 3) * 0.008;
+  const hashUnit = (value: number): number => {
+    const raw = Math.sin(value) * 43758.5453123;
+    return raw - Math.floor(raw);
+  };
+  let center = 0.68 + phase * 0.25;
+  while (center < totalLength - 0.52) {
+    const clumpHash = hashUnit(clumpIndex * 17.731 + phase * 29.17 + 3.1);
+    const matureDenseBed = bed.spec.id === "north";
+    const edgeReserve = 0.055 + (clumpIndex % 3) * 0.006;
     const availableHalfWidth = Math.max(0.3, bed.spec.widthMeters / 2 - edgeReserve);
-    const northWidthFactor = bed.spec.id === "north" ? 1.05 : 1;
-    const radiusAcross = Math.min(availableHalfWidth * 0.56, (0.6 + (clumpIndex % 3) * 0.018) * northWidthFactor);
-    const centerDrift = Math.max(0, availableHalfWidth - radiusAcross - 0.025);
-    const alternatingDrift = (clumpIndex % 2 === 0 ? -1 : 1) * centerDrift * 0.75;
-    const centerLateral = alternatingDrift + Math.sin(clumpIndex * 2.13 + phase) * centerDrift * 0.2;
-    const radiusAlong = 0.74 + Math.sin(clumpIndex * 1.41 + phase) * 0.07;
-    const heightAboveMulch = (0.26 + Math.sin(clumpIndex * 1.37 + phase * 2.0) * 0.04) * bed.spec.heightScale;
+    const northWidthFactor = bed.spec.id === "north" ? 1.02 : 1;
+    const radiusAcross = Math.min(
+      availableHalfWidth * (matureDenseBed ? 0.76 : 0.5),
+      ((matureDenseBed ? 0.75 : 0.43) + (clumpIndex % 3) * 0.024 + clumpHash * (matureDenseBed ? 0.045 : 0.028)) * northWidthFactor,
+    );
+    const centerDrift = Math.max(0, availableHalfWidth - radiusAcross - 0.014);
+    const alternatingDrift = (clumpIndex % 2 === 0 ? -1 : 1) * centerDrift * 0.58;
+    const centerLateral = alternatingDrift + Math.sin(clumpIndex * 2.13 + phase) * centerDrift * 0.28;
+    const radiusAlong = (matureDenseBed ? 1.0 : 0.56) + Math.sin(clumpIndex * 1.41 + phase) * (matureDenseBed ? 0.07 : 0.045) + clumpHash * (matureDenseBed ? 0.075 : 0.04);
+    const heightAboveMulch = ((matureDenseBed ? 0.36 : 0.25) + Math.sin(clumpIndex * 1.37 + phase * 2.0) * (matureDenseBed ? 0.052 : 0.034) + clumpHash * (matureDenseBed ? 0.028 : 0.02)) * bed.spec.heightScale;
     pushPlantingMound(center, centerLateral, radiusAlong, radiusAcross, heightAboveMulch, clumpIndex * 2 + 1, clumpIndex % 6 === 2);
     plantingClumps += 1;
     clumpIndex += 1;
+    center += matureDenseBed ? 0.78 + clumpHash * 0.14 : 1.52 + clumpHash * 0.46;
   }
 
   return { bedSegments: bed.centerline.length - 1, plantingClumps };
@@ -2953,7 +3002,7 @@ function buildCourtyardLandscape(
   stoneEdgeSegments: number;
   walkwayEdgeCheekSegments: number;
   plantingBedSegments: number;
-  fragmentedPlantingClumps: number;
+  plantingMounds: number;
   plantingBeds: number;
   plantingBedWidthMeters: number;
 } {
@@ -2978,7 +3027,7 @@ function buildCourtyardLandscape(
   // cost over a hundred triangles without adding walked support.
   const walkwayEdgeCheekSegments = 0;
   let plantingBedSegments = 0;
-  let fragmentedPlantingClumps = 0;
+  let plantingMounds = 0;
   for (const bed of plantingBedConstructions) {
     const planting = pushLayeredPlantingBed(
       solid,
@@ -2989,7 +3038,7 @@ function buildCourtyardLandscape(
       terrain,
     );
     plantingBedSegments += planting.bedSegments;
-    fragmentedPlantingClumps += planting.plantingClumps;
+    plantingMounds += planting.plantingClumps;
   }
   return {
     courtLandscape: true,
@@ -3004,7 +3053,7 @@ function buildCourtyardLandscape(
     stoneEdgeSegments,
     walkwayEdgeCheekSegments,
     plantingBedSegments,
-    fragmentedPlantingClumps,
+    plantingMounds,
     plantingBeds: 3,
     plantingBedWidthMeters: Math.max(...NEW_CABELL_PLANTING_BED_SPECS.map((spec) => spec.widthMeters)),
   };
@@ -3828,8 +3877,10 @@ export function buildNewCabellLandmark(
     courtyardBenchCapJointWidthMeters: NEW_CABELL_COURT_EDGE_CAP_JOINT_WIDTH_METERS,
     courtyardLayeredPlantingBeds: courtyardLandscape.plantingBeds,
     courtyardLayeredPlantingBedSegments: courtyardLandscape.plantingBedSegments,
-    courtyardRoundedContinuousPlantingMasses: false,
-    courtyardFragmentedMixedPlantingClumps: courtyardLandscape.fragmentedPlantingClumps,
+    courtyardHeterogeneousLayeredPlanting: true,
+    courtyardContinuousMaturePlantingBed: "north",
+    courtyardSparseYoungPlantingBeds: 2,
+    courtyardLayeredPlantingMounds: courtyardLandscape.plantingMounds,
     courtyardExposedMulchBedSurface: true,
     courtyardSpeciesLevelPlanting: false,
     courtyardPlantingBedWidthMeters: courtyardLandscape.plantingBedWidthMeters,
@@ -3915,7 +3966,7 @@ export function buildNewCabellLandmark(
         "full-height shallow brick bay piers are inferred masonry depth structure; their 0.22 m projection is a walking-scale design derivation, not a surveyed dimension",
         "terrace rail and porch profiles are restrained representations of documented renovation elements",
         "the west/north open flat-bar stair rails, thin plate stringers, vertex uprights, and alternating metal tread tints are inferred industrial construction details bounded by the measured stair centerlines rather than surveyed member sizes; the east courtyard switchback instead uses broad pale closed mineral treads, flat width-derived landings, and deep closed edge cheeks inferred from the courtyard terrace evidence, while its measured handrail tag is not visually reconstructed because post spacing/member sizes and landing turns are unmeasured",
-        "low segmented curved stone edge profile, continuous rounded planting-mass profiles/heights, recessed control-joint sizes, courtyard punched-window dimensions/vertical pitch/casing/reveal/sill/roofline profiles, sloped solid-route-wall foundation/pale-roofline relief, and glass-stair portal surround sizes are inferred from renovation photography and bounded inside the measured courtyard circulation rather than surveyed dimensions; the inner-court six-bay/four-large-row rhythm is registered to measured 29.585 m wall segments but is regularized evidence-bounded fenestration, not a window-by-window survey; no unjointed monolithic concrete finish plate, duplicated walkway cheek ribbon, triangular shrub-sheet construction, broad decorative mulch sheet, continuous seat-height retaining wall, fabricated solid-route pilaster/string-course grid, or measured courtyard window survey is claimed",
+        "low segmented curved stone edge profile, asymmetric dense-mature/sparse-young planting-mass profiles/heights, recessed control-joint sizes, courtyard punched-window dimensions/vertical pitch/casing/reveal/sill/roofline profiles, sloped solid-route-wall foundation/pale-roofline relief, and glass-stair portal surround sizes are inferred from renovation photography and bounded inside the measured courtyard circulation rather than surveyed dimensions; the inner-court six-bay/four-large-row rhythm is registered to measured 29.585 m wall segments but is regularized evidence-bounded fenestration, not a window-by-window survey; no unjointed monolithic concrete finish plate, duplicated walkway cheek ribbon, triangular shrub-sheet construction, broad decorative mulch sheet, continuous seat-height retaining wall, fabricated solid-route pilaster/string-course grid, or measured courtyard window survey is claimed",
         "regular transverse soapstone cap-unit joints are evidenced construction segmentation, but their 1.25 m target pitch, 8 mm seam-shadow abstraction, millimetric non-coplanar visualization offset, and lack of claimed support registration are bounded inference rather than surveyed spacing/depth/registration",
         "the east OSM eighteen-step tag is preserved as semantic evidence but treated as partial flight evidence because applying it to the whole six-metre measured rise would create non-walkable 343 mm risers",
       ],
