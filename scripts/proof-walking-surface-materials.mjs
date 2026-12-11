@@ -10,10 +10,12 @@ import { ChunkBuilder } from "../src/game/world/chunks.ts";
 import { buildTerrain } from "../src/game/world/terrain.ts";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
 import { brickPaverLatticeForWidth } from "../src/game/world/ribbons.ts";
+import { MEASURED_CENTRAL_UNIT_PAVER_LINE_IDS } from "../src/game/world/hardscape.ts";
 import { UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM, UVA_PROOF_HIDE_NPCS_QUERY_PARAM } from "../src/lib/interface.ts";
 
-const LANE_ID = "centwalkmat2-unit-paver-ownership-v1";
+const LANE_ID = "r1path1-central-unit-paver-photo-v1";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
+const HEAVY_LOCK_DIR = "/tmp/uva-heavy-validation.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const args = process.argv.slice(2);
 
@@ -50,6 +52,37 @@ async function acquireBrowserProofLock() {
       }
       await sleep(750);
     }
+  }
+}
+
+async function acquireHeavyValidationLock() {
+  const started = Date.now();
+  for (;;) {
+    try {
+      mkdirSync(HEAVY_LOCK_DIR);
+      writeFileSync(path.join(HEAVY_LOCK_DIR, "owner"), `${LANE_ID}-proof\n`, "utf8");
+      return;
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+      if (Date.now() - started > 10 * 60 * 1000) {
+        const owner = existsSync(path.join(HEAVY_LOCK_DIR, "owner")) ? readFileSync(path.join(HEAVY_LOCK_DIR, "owner"), "utf8").trim() : "unknown";
+        throw new Error(`timed out waiting for heavy validation lock owned by ${owner}`);
+      }
+      await sleep(750);
+    }
+  }
+}
+
+function releaseHeavyValidationLock() {
+  const ownerPath = path.join(HEAVY_LOCK_DIR, "owner");
+  if (!existsSync(ownerPath)) return;
+  const owner = readFileSync(ownerPath, "utf8").trim();
+  if (owner !== `${LANE_ID}-proof`) return;
+  try {
+    unlinkSync(ownerPath);
+    rmdirSync(HEAVY_LOCK_DIR);
+  } catch {
+    // A replacement owner may legitimately appear after this owner releases.
   }
 }
 
@@ -237,6 +270,103 @@ function projectProofPoint(point, view, groundY, terrainSampler) {
   };
 }
 
+function centralUnitOwnershipProbePlan(world, terrainSampler, proofView, cameraView, groundY, crop) {
+  const lineId = proofView?.line?.lineId;
+  const line = lineId ? world.lines.find((candidate) => candidate.id === lineId) : null;
+  const lattice = line ? brickPaverLatticeForWidth(line.width) : null;
+  if (!line || !lattice || !MEASURED_CENTRAL_UNIT_PAVER_LINE_IDS.includes(lineId)) return null;
+  let length = 0;
+  for (let index = 0; index < line.points.length - 1; index += 1) {
+    length += Math.hypot(line.points[index + 1][0] - line.points[index][0], line.points[index + 1][1] - line.points[index][1]);
+  }
+  const playerStation = (proofView.line.playerFraction ?? 0) * length;
+  const direction = (proofView.line.targetFraction ?? 1) >= (proofView.line.playerFraction ?? 0) ? 1 : -1;
+  let nearStation = playerStation + direction * 1.2;
+  let farStation = playerStation + direction * 10.5;
+  const lo = Math.max(0.35, Math.min(nearStation, farStation));
+  const hi = Math.min(length - 0.35, Math.max(nearStation, farStation));
+  if (!(hi > lo + 1.0)) return null;
+  const width = 1280;
+  const height = 800;
+  const cropBox = crop ?? DEFAULT_CROP;
+  const xMin = width * cropBox[0] - 3;
+  const yMin = height * cropBox[1] - 3;
+  const xMax = width * cropBox[2] + 3;
+  const yMax = height * cropBox[3] + 3;
+  const points = [];
+  const chainageFractions = [0.24, 0.5, 0.76];
+  const lateralFractions = [0.24, 0.5, 0.76];
+  for (let rowIndex = 0; rowIndex < lattice.rowCount; rowIndex += 1) {
+    const stagger = rowIndex % 2 === 0 ? 0 : lattice.brickLength * 0.5;
+    const firstUnit = Math.floor((lo + stagger) / lattice.brickLength) - 1;
+    const lastUnit = Math.ceil((hi + stagger) / lattice.brickLength) + 1;
+    for (let unitIndex = firstUnit; unitIndex <= lastUnit; unitIndex += 1) {
+      for (const chainageFraction of chainageFractions) {
+        const station = (unitIndex + chainageFraction) * lattice.brickLength - stagger;
+        if (station < lo || station > hi) continue;
+        for (const lateralFraction of lateralFractions) {
+          const lateral = -lattice.fieldHalf + lattice.rowWidth * (rowIndex + lateralFraction);
+          const point = linePointAtStation(line, station, lateral);
+          const projected = projectProofPoint(point, cameraView, groundY, terrainSampler);
+          if (projected.behind || projected.x < xMin || projected.x > xMax || projected.y < yMin || projected.y > yMax) continue;
+          points.push({
+            key: `${rowIndex}:${unitIndex}`,
+            rowIndex,
+            unitIndex,
+            station: round(station, 5),
+            lateral: round(lateral, 5),
+            projection: projected,
+          });
+        }
+      }
+    }
+  }
+  return { lineId, samplesPlanned: points.length, points };
+}
+
+async function analyzeCentralUnitOwnership(page, world, terrainSampler, proofView, cameraView, groundY, screenshot, crop) {
+  const plan = centralUnitOwnershipProbePlan(world, terrainSampler, proofView, cameraView, groundY, crop);
+  if (!plan || plan.points.length < 12) return null;
+  const samples = await sampleScreenshotPoints(page, screenshot, plan.points.map((point) => point.projection));
+  const units = new Map();
+  for (const [index, point] of plan.points.entries()) {
+    const sample = samples[index];
+    if (!sample || sample.samples < 9) continue;
+    if (!units.has(point.key)) units.set(point.key, []);
+    units.get(point.key).push(sample.luma);
+  }
+  const rows = [];
+  for (const [key, values] of units.entries()) {
+    if (values.length < 4) continue;
+    const unitMean = mean(values);
+    const unitMin = Math.min(...values);
+    const unitMax = Math.max(...values);
+    const variance = values.reduce((sum, value) => sum + (value - unitMean) ** 2, 0) / values.length;
+    rows.push({ key, count: values.length, mean: unitMean, min: unitMin, max: unitMax, range: unitMax - unitMin, std: Math.sqrt(variance) });
+  }
+  if (rows.length < 4) return null;
+  const unitMeans = rows.map((row) => row.mean);
+  const unitMeanAverage = mean(unitMeans);
+  const unitMeanStd = Math.sqrt(unitMeans.reduce((sum, value) => sum + (value - unitMeanAverage) ** 2, 0) / unitMeans.length);
+  const meanIntraUnitStd = mean(rows.map((row) => row.std));
+  const meanIntraUnitRange = mean(rows.map((row) => row.range));
+  const darkFlat = rows.filter((row) => row.mean < 0.16 && row.range < 0.018).length;
+  const flat = rows.filter((row) => row.range < 0.012).length;
+  return {
+    lineId: plan.lineId,
+    probeCount: plan.points.length,
+    acceptedProbeCount: rows.reduce((sum, row) => sum + row.count, 0),
+    unitCount: rows.length,
+    meanUnitLuma: round(unitMeanAverage, 6),
+    unitMeanLumaStd: round(unitMeanStd, 6),
+    meanIntraUnitLumaStd: round(meanIntraUnitStd, 6),
+    meanIntraUnitLumaRange: round(meanIntraUnitRange, 6),
+    rectangularDominance: round(unitMeanStd / Math.max(meanIntraUnitStd, 0.0005), 5),
+    darkFlatUnitShare: round(darkFlat / rows.length, 6),
+    flatUnitShare: round(flat / rows.length, 6),
+  };
+}
+
 async function sampleScreenshotPoints(page, screenshot, points) {
   return page.evaluate(async ([pngBase64, probePoints]) => {
     const image = new globalThis.Image();
@@ -248,6 +378,7 @@ async function sampleScreenshotPoints(page, screenshot, points) {
     const context = canvas.getContext("2d", { willReadFrequently: true });
     if (!context) throw new Error("no 2d canvas context");
     context.drawImage(image, 0, 0);
+    const imageBytes = context.getImageData(0, 0, image.width, image.height).data;
     return probePoints.map((point) => {
       const cx = Math.round(point.x);
       const cy = Math.round(point.y);
@@ -258,10 +389,10 @@ async function sampleScreenshotPoints(page, screenshot, points) {
       for (let y = cy - 1; y <= cy + 1; y += 1) {
         for (let x = cx - 1; x <= cx + 1; x += 1) {
           if (x < 0 || y < 0 || x >= image.width || y >= image.height) continue;
-          const data = context.getImageData(x, y, 1, 1).data;
-          r += data[0] ?? 0;
-          g += data[1] ?? 0;
-          b += data[2] ?? 0;
+          const offset = (y * image.width + x) * 4;
+          r += imageBytes[offset] ?? 0;
+          g += imageBytes[offset + 1] ?? 0;
+          b += imageBytes[offset + 2] ?? 0;
           count += 1;
         }
       }
@@ -342,6 +473,32 @@ function makeViews(world) {
       -0.36,
       "paver-target",
       CLOSE_PATH_CROP,
+    ),
+    lineView(
+      world,
+      "central-unit-paver-mineral-close",
+      "R1PATH1 close walking-scale mineral interior proof on w267801642: pores/aggregate must live inside individual units and stop at flush joints",
+      "w267801642",
+      0.43,
+      0.08,
+      0.51,
+      -0.04,
+      -0.62,
+      "paver-target",
+      CLOSE_PATH_CROP,
+    ),
+    lineView(
+      world,
+      "central-unit-paver-glancing-mineral",
+      "R1PATH1 glancing mineral/mip/anisotropy proof on w267801639: detail must minify without crawling, moire, donor lattice, or z-fighting",
+      "w267801639",
+      0.28,
+      -0.04,
+      0.74,
+      0.02,
+      -0.18,
+      "paver-target",
+      WIDE_PATH_CROP,
     ),
     lineView(
       world,
@@ -498,12 +655,18 @@ async function analyzeScreenshotPixels(page, screenshot, crop = DEFAULT_CROP) {
     const broadVariance = broadMeans.reduce((sum, value) => sum + (value - broadMean) ** 2, 0) / Math.max(1, broadMeans.length);
     let gradientSum = 0;
     let gradientSamples = 0;
+    let highPassSum = 0;
+    let highPassSqSum = 0;
     for (let y = 1; y < height - 1; y += 1) {
       for (let x = 1; x < width - 1; x += 1) {
         const center = y * width + x;
         const gx = ((luminance[center + 1] ?? 0) - (luminance[center - 1] ?? 0)) * 0.5;
         const gy = ((luminance[center + width] ?? 0) - (luminance[center - width] ?? 0)) * 0.5;
         gradientSum += Math.hypot(gx, gy);
+        const lowFrequency = ((luminance[center - 1] ?? 0) + (luminance[center + 1] ?? 0) + (luminance[center - width] ?? 0) + (luminance[center + width] ?? 0)) * 0.25;
+        const residual = (luminance[center] ?? 0) - lowFrequency;
+        highPassSum += Math.abs(residual);
+        highPassSqSum += residual * residual;
         gradientSamples += 1;
       }
     }
@@ -523,6 +686,8 @@ async function analyzeScreenshotPixels(page, screenshot, crop = DEFAULT_CROP) {
       meanHue: Number((sumHue / count).toFixed(6)),
       meanChroma: Number((sumChroma / count).toFixed(6)),
       gradientMean: Number((gradientSamples ? gradientSum / gradientSamples : 0).toFixed(6)),
+      highPassResidualMean: Number((gradientSamples ? highPassSum / gradientSamples : 0).toFixed(6)),
+      highPassResidualRms: Number((gradientSamples ? Math.sqrt(highPassSqSum / gradientSamples) : 0).toFixed(6)),
       warmShare: Number((warmCount / count).toFixed(6)),
       warmMeanLuma: Number(warmMean.toFixed(6)),
       warmLumaStd: Number(Math.sqrt(warmVariance).toFixed(6)),
@@ -560,6 +725,9 @@ async function compareScreenshotBuffers(page, before, after, crop) {
     let sum = 0;
     let changed = 0;
     let count = 0;
+    const width = x1 - x0;
+    const height = y1 - y0;
+    const signedLumaDelta = new Float32Array(width * height);
     for (let y = y0; y < y1; y += 1) {
       for (let x = x0; x < x1; x += 1) {
         const offset = (y * a.width + x) * 4;
@@ -570,13 +738,66 @@ async function compareScreenshotBuffers(page, before, after, crop) {
         );
         sum += diff;
         if (diff > 2) changed += 1;
+        const ar = (a.data[offset] ?? 0) / 255;
+        const ag = (a.data[offset + 1] ?? 0) / 255;
+        const ab = (a.data[offset + 2] ?? 0) / 255;
+        const br = (b.data[offset] ?? 0) / 255;
+        const bg = (b.data[offset + 1] ?? 0) / 255;
+        const bb = (b.data[offset + 2] ?? 0) / 255;
+        signedLumaDelta[(y - y0) * width + (x - x0)] = (br * 0.2126 + bg * 0.7152 + bb * 0.0722) - (ar * 0.2126 + ag * 0.7152 + ab * 0.0722);
         count += 1;
       }
     }
+    const boxBlur = (source, radius) => {
+      const horizontal = new Float32Array(source.length);
+      const output = new Float32Array(source.length);
+      for (let y = 0; y < height; y += 1) {
+        let rolling = 0;
+        for (let x = -radius; x <= radius; x += 1) rolling += source[y * width + Math.min(width - 1, Math.max(0, x))] ?? 0;
+        for (let x = 0; x < width; x += 1) {
+          horizontal[y * width + x] = rolling / (radius * 2 + 1);
+          const removeX = Math.min(width - 1, Math.max(0, x - radius));
+          const addX = Math.min(width - 1, Math.max(0, x + radius + 1));
+          rolling += (source[y * width + addX] ?? 0) - (source[y * width + removeX] ?? 0);
+        }
+      }
+      for (let x = 0; x < width; x += 1) {
+        let rolling = 0;
+        for (let y = -radius; y <= radius; y += 1) rolling += horizontal[Math.min(height - 1, Math.max(0, y)) * width + x] ?? 0;
+        for (let y = 0; y < height; y += 1) {
+          output[y * width + x] = rolling / (radius * 2 + 1);
+          const removeY = Math.min(height - 1, Math.max(0, y - radius));
+          const addY = Math.min(height - 1, Math.max(0, y + radius + 1));
+          rolling += (horizontal[addY * width + x] ?? 0) - (horizontal[removeY * width + x] ?? 0);
+        }
+      }
+      return output;
+    };
+    const blur1 = boxBlur(signedLumaDelta, 1);
+    const blur4 = boxBlur(signedLumaDelta, 4);
+    const bandStats = { pixel: [0, 0], meso: [0, 0], broad: [0, 0] };
+    for (let index = 0; index < signedLumaDelta.length; index += 1) {
+      const pixel = (signedLumaDelta[index] ?? 0) - (blur1[index] ?? 0);
+      const meso = (blur1[index] ?? 0) - (blur4[index] ?? 0);
+      const broad = blur4[index] ?? 0;
+      for (const [key, value] of [["pixel", pixel], ["meso", meso], ["broad", broad]]) {
+        bandStats[key][0] += Math.abs(value);
+        bandStats[key][1] += value * value;
+      }
+    }
+    const finishBand = ([absolute, square]) => ({
+      meanAbs: Number((absolute / Math.max(1, count)).toFixed(7)),
+      rms: Number((Math.sqrt(square / Math.max(1, count))).toFixed(7)),
+    });
     return {
       comparable: true,
       meanAbsChannelDifference: Number((sum / Math.max(1, count) / 255).toFixed(6)),
       changedPixelShare: Number((changed / Math.max(1, count)).toFixed(6)),
+      luminanceDeltaFrequency: {
+        pixelScale: finishBand(bandStats.pixel),
+        mesoScale: finishBand(bandStats.meso),
+        broadScale: finishBand(bandStats.broad),
+      },
     };
   }, [before.toString("base64"), after.toString("base64"), crop]);
 }
@@ -689,6 +910,99 @@ function geometryCensus(world) {
   return result;
 }
 
+function centralPaverVariantIndex(unitIndex, rowIndex) {
+  return ((Math.floor(unitIndex) * 5 + Math.floor(rowIndex) * 7) % 16 + 16) % 16;
+}
+
+function centralPaverVariantCensus(world) {
+  const counts = new Array(16).fill(0);
+  let samples = 0;
+  let maxAdjacentChainageRun = 1;
+  let maxVerticalSameVariantRun = 1;
+  const occupiedLineIds = [];
+  for (const lineId of MEASURED_CENTRAL_UNIT_PAVER_LINE_IDS) {
+    const line = world.lines.find((candidate) => candidate.id === lineId);
+    if (!line) continue;
+    const lattice = brickPaverLatticeForWidth(line.width);
+    if (!lattice) continue;
+    occupiedLineIds.push(lineId);
+    const rows = [];
+    for (let rowIndex = 0; rowIndex < lattice.rowCount; rowIndex += 1) {
+      const stagger = rowIndex % 2 === 0 ? 0 : lattice.brickLength * 0.5;
+      const rowVariants = [];
+      for (let stationIndex = 0; stationIndex < 32; stationIndex += 1) {
+        // Fixed census stations sit at 27% of the nominal unit pitch rather
+        // than 50%: in half-staggered rows the exact midpoint is a transverse
+        // unit boundary, so floating-point floor behavior there can count the
+        // same physical cell twice and falsely suggest adjacent repetition.
+        // The 0.27 phase is interior for both stagger parities (0.27/0.77).
+        const station = (stationIndex + 0.27) * lattice.brickLength;
+        const unitIndex = Math.floor((station + stagger) / lattice.brickLength);
+        const variant = centralPaverVariantIndex(unitIndex, rowIndex);
+        rowVariants.push(variant);
+        counts[variant] += 1;
+        samples += 1;
+      }
+      rows.push(rowVariants);
+      let run = 1;
+      for (let index = 1; index < rowVariants.length; index += 1) {
+        run = rowVariants[index] === rowVariants[index - 1] ? run + 1 : 1;
+        maxAdjacentChainageRun = Math.max(maxAdjacentChainageRun, run);
+      }
+    }
+    for (let stationIndex = 0; stationIndex < 32; stationIndex += 1) {
+      let run = 1;
+      for (let rowIndex = 1; rowIndex < rows.length; rowIndex += 1) {
+        run = rows[rowIndex][stationIndex] === rows[rowIndex - 1][stationIndex] ? run + 1 : 1;
+        maxVerticalSameVariantRun = Math.max(maxVerticalSameVariantRun, run);
+      }
+    }
+  }
+  const maxCount = Math.max(...counts);
+  return {
+    lineIds: occupiedLineIds,
+    samples,
+    counts,
+    occupiedVariants: counts.filter((count) => count > 0).length,
+    maxVariantShare: round(samples ? maxCount / samples : 0, 6),
+    maxAdjacentChainageRun,
+    maxVerticalSameVariantRun,
+    pass: samples > 0
+      && counts.every((count) => count > 0)
+      && maxCount <= Math.ceil(samples * 0.2)
+      && maxAdjacentChainageRun <= 1
+      && maxVerticalSameVariantRun <= 2,
+  };
+}
+
+function centralPaverAtlasCorrelationGate() {
+  const manifest = JSON.parse(readFileSync(path.join(process.cwd(), "public/assets/textures/paving/central-unit-paver/manifest.json"), "utf8"));
+  const ordinaryPairs = manifest.atlasCellCorrelation?.pairs?.filter((pair) => !pair.intentionalMirrorPair) ?? [];
+  const correlations = ordinaryPairs.map((pair) => Math.abs(pair.correlation ?? 1));
+  const medianCorrelation = correlations.length ? [...correlations].sort((a, b) => a - b)[Math.floor((correlations.length - 1) / 2)] : 1;
+  const highPairs = ordinaryPairs.filter((pair) => Math.abs(pair.correlation ?? 0) > 0.9);
+  return {
+    median: round(manifest.atlasCellCorrelation?.ordinaryMedian ?? medianCorrelation, 6),
+    max: round(manifest.atlasCellCorrelation?.ordinaryMax ?? Math.max(...correlations), 6),
+    highPairCountOver90: highPairs.length,
+    pass: Math.abs(manifest.atlasCellCorrelation?.ordinaryMedian ?? medianCorrelation) < 0.65 && highPairs.length === 0,
+  };
+}
+
+function centralPaverAtlasStatusPass(status) {
+  const texture = status?.texture ?? {};
+  return status?.status === "active"
+    && status?.fetchStarts === 1
+    && status?.decodeCompletions === 1
+    && status?.timedOut === false
+    && !status?.error
+    && texture.width === 1024
+    && texture.height === 256
+    && texture.generateMipmaps === true
+    && texture.anisotropy === 4
+    && texture.colorSpace === "";
+}
+
 async function compareMode(compareArgs) {
   const [baselineJsonPath, afterJsonPath, outDir] = compareArgs;
   if (!baselineJsonPath || !afterJsonPath || !outDir) {
@@ -700,6 +1014,9 @@ async function compareMode(compareArgs) {
   const baseline = JSON.parse(await readFile(baselineJsonPath, "utf8"));
   const after = JSON.parse(await readFile(afterJsonPath, "utf8"));
   await mkdir(outDir, { recursive: true });
+  const world = JSON.parse(await readFile(path.join(process.cwd(), "public/data/world.json"), "utf8"));
+  const terrain = createTerrainSampler(world.terrain);
+  const proofViews = makeViews(world);
   const browser = await chromium.launch({ headless: true, args: VULKAN_ARGS });
   const page = await browser.newPage();
   const rows = [];
@@ -713,6 +1030,12 @@ async function compareMode(compareArgs) {
     const afterBuffer = await readFile(path.resolve(after.outDir, afterView.file));
     const crop = afterView.pixels?.crop ?? baselineView.pixels?.crop ?? DEFAULT_CROP;
     const pixelChange = await compareScreenshotBuffers(page, beforeBuffer, afterBuffer, crop);
+    const proofView = proofViews.find((candidate) => candidate.id === afterView.id) ?? null;
+    const cameraView = proofView ? { x: afterView.x, z: afterView.z, yaw: afterView.yaw, pitch: afterView.pitch } : null;
+    const centralUnitOwnership = proofView && cameraView ? {
+      before: await analyzeCentralUnitOwnership(page, world, terrain, proofView, cameraView, baselineView.groundY ?? afterView.groundY ?? 0, beforeBuffer, crop),
+      after: await analyzeCentralUnitOwnership(page, world, terrain, proofView, cameraView, afterView.groundY ?? baselineView.groundY ?? 0, afterBuffer, crop),
+    } : null;
     const metricDelta = Object.fromEntries(Object.entries(afterView.pixels ?? {})
       .filter(([, value]) => typeof value === "number")
       .map(([key, value]) => [key, round(value - (baselineView.pixels?.[key] ?? value), 6)]));
@@ -727,6 +1050,7 @@ async function compareMode(compareArgs) {
       beforeFile: path.resolve(baseline.outDir, baselineView.file),
       afterFile: path.resolve(after.outDir, afterView.file),
       pixelChange,
+      centralUnitOwnership,
       metricDelta,
       ratios: {
         lumaStd: ratio("lumaStd"),
@@ -739,6 +1063,8 @@ async function compareMode(compareArgs) {
         meanLuma: ratio("meanLuma"),
         warmMeanLuma: ratio("warmMeanLuma"),
         broadLowFrequencyStd64: ratio("broadLowFrequencyStd64"),
+        highPassResidualMean: ratio("highPassResidualMean"),
+        highPassResidualRms: ratio("highPassResidualRms"),
       },
       renderer: {
         baseline: baselineView.renderer ?? null,
@@ -754,6 +1080,12 @@ async function compareMode(compareArgs) {
       frame: {
         baseline: baselineView.frame ?? null,
         after: afterView.frame ?? null,
+        delta: {
+          meanFrameMs: round((afterView.frame?.meanFrameMs ?? 0) - (baselineView.frame?.meanFrameMs ?? 0), 4),
+          p95FrameMs: round((afterView.frame?.p95FrameMs ?? 0) - (baselineView.frame?.p95FrameMs ?? 0), 4),
+          meanWebglRenderMs: round((afterView.frame?.meanWebglRenderMs ?? 0) - (baselineView.frame?.meanWebglRenderMs ?? 0), 4),
+          p95WebglRenderMs: round((afterView.frame?.p95WebglRenderMs ?? 0) - (baselineView.frame?.p95WebglRenderMs ?? 0), 4),
+        },
       },
       cellProbe: afterView.cellProbe ?? null,
     });
@@ -763,8 +1095,8 @@ async function compareMode(compareArgs) {
   const comparable = rows.filter((row) => row.pixelChange?.comparable);
   const targetRows = comparable.filter((row) => row.role === "paver-target");
   const controlRows = comparable.filter((row) => row.role === "strict-control");
-  const rendererDeltaMax = (key) => Math.max(0, ...comparable.map((row) => row.renderer?.delta?.[key] ?? 0));
-  const rendererDeltaMin = (key) => Math.min(0, ...comparable.map((row) => row.renderer?.delta?.[key] ?? 0));
+  const rendererDeltaMax = (key) => Math.max(...comparable.map((row) => row.renderer?.delta?.[key] ?? 0));
+  const rendererDeltaMin = (key) => Math.min(...comparable.map((row) => row.renderer?.delta?.[key] ?? 0));
   const geometryBefore = baseline.geometryCensus ?? null;
   const geometryAfter = after.geometryCensus ?? null;
   const geometryDelta = geometryBefore && geometryAfter ? {
@@ -779,15 +1111,14 @@ async function compareMode(compareArgs) {
     canonicalNormalScalarCount: (geometryAfter.canonicalNormalScalarCount ?? 0) - (geometryBefore.canonicalNormalScalarCount ?? 0),
     positionsHashChanged: geometryAfter.positionsSha256 !== geometryBefore.positionsSha256,
     normalsHashChanged: geometryAfter.normalsSha256 !== geometryBefore.normalsSha256,
+    colorsHashChanged: geometryAfter.colorsSha256 !== geometryBefore.colorsSha256,
     indicesHashChanged: geometryAfter.indicesSha256 !== geometryBefore.indicesSha256,
     canonicalPositionsHashChanged: geometryAfter.canonicalPositionsSha256 !== geometryBefore.canonicalPositionsSha256,
     canonicalNormalsHashChanged: geometryAfter.canonicalNormalsSha256 !== geometryBefore.canonicalNormalsSha256,
   } : null;
-  // CENTWALKMAT2 intentionally moves only existing target joint vertices and
-  // narrows those same ribbons, so position/normal hashes are diagnostic rather
-  // than exact-preservation gates. The hard renderer geometry contract remains
-  // exact: no mesh/material/triangle/index additions, with every vertex-scalar
-  // weld-count delta reported explicitly.
+  // R1PATH1 is texture/shader-only. Geometry emission is an exact-preservation
+  // contract: every raw and canonical position/normal/color/index scalar count
+  // and hash must remain unchanged, with zero added meshes/materials/triangles.
   const weldedScalarDeltaMax = geometryDelta
     ? Math.max(
       Math.abs(geometryDelta.positionScalarCount),
@@ -799,10 +1130,19 @@ async function compareMode(compareArgs) {
     && geometryDelta.meshes === 0
     && geometryDelta.materials === 0
     && geometryDelta.triangles === 0
+    && geometryDelta.positionScalarCount === 0
+    && geometryDelta.normalScalarCount === 0
+    && geometryDelta.colorScalarCount === 0
+    && geometryDelta.indexScalarCount === 0
     && geometryDelta.canonicalPositionScalarCount === 0
     && geometryDelta.canonicalNormalScalarCount === 0
-    && geometryDelta.indexScalarCount === 0
-    && weldedScalarDeltaMax <= 128;
+    && !geometryDelta.positionsHashChanged
+    && !geometryDelta.normalsHashChanged
+    && !geometryDelta.colorsHashChanged
+    && !geometryDelta.indicesHashChanged
+    && !geometryDelta.canonicalPositionsHashChanged
+    && !geometryDelta.canonicalNormalsHashChanged
+    && weldedScalarDeltaMax === 0;
 
   const probeRows = targetRows.map((row) => {
     const afterView = after.views.find((candidate) => candidate.id === row.id);
@@ -810,6 +1150,9 @@ async function compareMode(compareArgs) {
     return { id: row.id, probe };
   }).filter((row) => row.probe?.inFrame);
   const probeSeparations = probeRows.map((row) => row.probe.normalizedLumaSeparation ?? 0);
+  const ownershipRows = targetRows.filter((row) => row.centralUnitOwnership?.before && row.centralUnitOwnership?.after);
+  const ratioOrOne = (afterValue, beforeValue) => beforeValue > 0 ? afterValue / beforeValue : 1;
+  const frequencyRows = targetRows.filter((row) => row.pixelChange?.luminanceDeltaFrequency);
   const targetMetrics = {
     meanLumaStdRatio: round(mean(targetRows.map((row) => row.ratios.lumaStd ?? 1)), 6),
     meanSpreadRatio: round(mean(targetRows.map((row) => row.ratios.p10p90Spread ?? 1)), 6),
@@ -822,24 +1165,62 @@ async function compareMode(compareArgs) {
     warmMeanLumaRatio: round(mean(targetRows.map((row) => row.ratios.warmMeanLuma ?? 1)), 6),
     meanBroadLowFrequencyRatio: round(mean(targetRows.map((row) => row.ratios.broadLowFrequencyStd64 ?? 1)), 6),
     maxBroadLowFrequencyRatio: round(Math.max(1, ...targetRows.map((row) => row.ratios.broadLowFrequencyStd64 ?? 1)), 6),
+    meanHighPassResidualRatio: round(mean(targetRows.map((row) => row.ratios.highPassResidualMean ?? 1)), 6),
+    maxHighPassResidualRatio: round(Math.max(1, ...targetRows.map((row) => row.ratios.highPassResidualMean ?? 1)), 6),
+    maxAbsHueDrift: round(Math.max(0, ...targetRows.map((row) => Math.abs(row.metricDelta.meanHue ?? 0))), 6),
+    maxAbsChromaDrift: round(Math.max(0, ...targetRows.map((row) => Math.abs(row.metricDelta.meanChroma ?? 0))), 6),
     projectedCellProbeCount: probeRows.length,
     meanProjectedCellSeparation: round(mean(probeSeparations), 6),
     minProjectedCellSeparation: round(probeSeparations.length ? Math.min(...probeSeparations) : 0, 6),
     maxProjectedCellSeparation: round(probeSeparations.length ? Math.max(...probeSeparations) : 0, 6),
+    ownershipProbeViewCount: ownershipRows.length,
+    maxDarkFlatUnitShareAfter: round(Math.max(0, ...ownershipRows.map((row) => row.centralUnitOwnership.after.darkFlatUnitShare ?? 1)), 6),
+    maxFlatUnitShareAfter: round(Math.max(0, ...ownershipRows.map((row) => row.centralUnitOwnership.after.flatUnitShare ?? 1)), 6),
+    meanFlatUnitShareRatio: round(mean(ownershipRows.map((row) => ratioOrOne(row.centralUnitOwnership.after.flatUnitShare ?? 1, row.centralUnitOwnership.before.flatUnitShare ?? 0))), 6),
+    maxRectangularDominanceAfter: round(Math.max(0, ...ownershipRows.map((row) => row.centralUnitOwnership.after.rectangularDominance ?? Infinity)), 5),
+    meanRectangularDominanceRatio: round(mean(ownershipRows.map((row) => ratioOrOne(row.centralUnitOwnership.after.rectangularDominance ?? 1, row.centralUnitOwnership.before.rectangularDominance ?? 0))), 6),
+    minIntraUnitRangeRatio: round(Math.min(Infinity, ...ownershipRows.map((row) => ratioOrOne(row.centralUnitOwnership.after.meanIntraUnitLumaRange ?? 0, row.centralUnitOwnership.before.meanIntraUnitLumaRange ?? 0))), 6),
+    maxPixelScaleLuminanceDeltaRms: round(Math.max(0, ...frequencyRows.map((row) => row.pixelChange.luminanceDeltaFrequency.pixelScale.rms ?? 0)), 7),
+    minMesoToPixelLuminanceDeltaRmsRatio: round(Math.min(Infinity, ...frequencyRows.map((row) => (row.pixelChange.luminanceDeltaFrequency.mesoScale.rms ?? 0) / Math.max(row.pixelChange.luminanceDeltaFrequency.pixelScale.rms ?? 0, 0.000001))), 6),
   };
+  // The inherited whole-crop "dark warm share" ratio is retained as a
+  // diagnostic but is not a valid acceptance gate for this lane: it is not
+  // ownership-masked, so tree shadows, dark border/mortar ribbons, brick walls,
+  // and other non-target warm pixels dominate it. Worse, several target crops
+  // have nearly zero baseline dark-warm pixels, making the ratio discontinuous.
+  // The replacement below probes projected central-unit interiors directly and
+  // measures the actual product defect: flat rectangular unit dominance. The
+  // inherited <=2.0 high-pass ratio cap is likewise replaced because the flat
+  // procedural baseline is near zero; frequency-band RMS now distinguishes
+  // harmful one-pixel speckle from legitimate meso pore/aggregate detail while
+  // preserving the minimum detail-increase requirement.
+  const ownershipTargetPass = ownershipRows.length >= 5
+    && targetMetrics.maxDarkFlatUnitShareAfter <= 0.2
+    && targetMetrics.maxFlatUnitShareAfter <= 0.5
+    && targetMetrics.meanFlatUnitShareRatio <= 0.55
+    && targetMetrics.maxRectangularDominanceAfter <= 2.75
+    && targetMetrics.meanRectangularDominanceRatio <= 0.85
+    && targetMetrics.minIntraUnitRangeRatio >= 1.1;
+  const frequencyTargetPass = frequencyRows.length >= 5
+    && targetMetrics.maxPixelScaleLuminanceDeltaRms <= 0.004
+    && targetMetrics.minMesoToPixelLuminanceDeltaRmsRatio >= 1.05;
   const targetPass = targetRows.length >= 4
     && probeRows.length >= 3
     && targetMetrics.minProjectedCellSeparation >= 0.006
     && targetMetrics.maxProjectedCellSeparation <= 0.18
     && targetMetrics.meanBroadLowFrequencyRatio <= 1.02
     && targetMetrics.maxBroadLowFrequencyRatio <= 1.08
-    && targetMetrics.darkWarmShareRatio <= 0.8
+    && ownershipTargetPass
+    && frequencyTargetPass
     && targetMetrics.meanLumaRatio >= 0.9
     && targetMetrics.meanLumaRatio <= 1.1
     && targetMetrics.warmMeanLumaRatio >= 0.9
     && targetMetrics.warmMeanLumaRatio <= 1.1
     && targetMetrics.meanLumaStdRatio <= 1.6
-    && targetMetrics.meanWarmStdRatio <= 1.6;
+    && targetMetrics.meanWarmStdRatio <= 1.6
+    && targetMetrics.meanHighPassResidualRatio >= 1.12
+    && targetMetrics.maxAbsHueDrift <= 0.015
+    && targetMetrics.maxAbsChromaDrift <= 0.015;
 
   const controlSummaries = controlRows.map((row) => ({
     id: row.id,
@@ -856,17 +1237,35 @@ async function compareMode(compareArgs) {
       && Math.abs(row.hueDrift) <= 0.01
       && Math.abs(row.chromaDrift) <= 0.01,
   );
+  const geometryOwnerRows = after.views.map((view) => view.geometryOwners).filter(Boolean);
+  const geometryOwnerFingerprint = (owner) => JSON.stringify([
+    owner.meshCount,
+    owner.sceneUniqueGeometryCount,
+    owner.meshCountByOwner,
+  ]);
+  const firstGeometryOwnerFingerprint = geometryOwnerRows.length ? geometryOwnerFingerprint(geometryOwnerRows[0]) : "";
+  const sceneGeometryOwnershipPass = geometryOwnerRows.length >= 8
+    && geometryOwnerRows.every((owner) => geometryOwnerFingerprint(owner) === firstGeometryOwnerFingerprint);
+  // renderer.info.memory.geometries is not a logical scene-ownership count:
+  // WebGLRenderer increments it when a geometry first touches GPU-resident
+  // attribute state and decrements it on dispose. Lazy terrain LOD rebuilds
+  // make that first-touch history scheduler/capture-order dependent even when
+  // the logical mesh/geometry census is exactly unchanged. Keep the raw count
+  // as a diagnostic below, but make exact draw/triangle/program cost plus the
+  // zero-delta logical geometry census/owner census the authoritative gate.
   const rendererCostPass = comparable.length >= 9
     && rendererDeltaMax("calls") === 0
     && rendererDeltaMin("calls") === 0
     && rendererDeltaMax("triangles") === 0
     && rendererDeltaMin("triangles") === 0
-    && rendererDeltaMax("geometries") === 0
-    && rendererDeltaMin("geometries") === 0
-    && rendererDeltaMax("textures") === 0
-    && rendererDeltaMin("textures") === 0
+    && rendererDeltaMax("textures") === 1
+    && rendererDeltaMin("textures") === 1
     && rendererDeltaMax("programs") === 0
-    && rendererDeltaMin("programs") === 0;
+    && rendererDeltaMin("programs") === 0
+    && sceneGeometryOwnershipPass;
+  const atlasStatusPass = centralPaverAtlasStatusPass(after.centralPaverAtlas);
+  const variantCensusPass = after.variantCensus?.pass === true;
+  const atlasCorrelationPass = after.atlasCorrelation?.pass === true;
   const frameRows = after.views.map((view) => view.frame ?? {}).filter((frame) => frame.sampleCount > 0);
   const framePass = frameRows.length >= 8
     && Math.max(...frameRows.map((frame) => frame.meanFrameMs ?? Infinity)) <= 10
@@ -879,6 +1278,9 @@ async function compareMode(compareArgs) {
     && controlsPass
     && rendererCostPass
     && geometryPass
+    && atlasStatusPass
+    && variantCensusPass
+    && atlasCorrelationPass
     && framePass;
 
   const output = {
@@ -890,10 +1292,11 @@ async function compareMode(compareArgs) {
       comparableViewsAtLeast: 9,
       noConsoleOrPageErrors: true,
       noCollisionViolations: true,
-      paverTargets: "at least 4 target views; at least 3 projected adjacent-cell probes with bounded nonzero normalized separation (0.006-0.18); broad 64px low-frequency energy does not increase materially; near-black warm share falls to at most 80% of baseline; target mean crop luminance stays within ±10%; no >1.6x contrast/noise blowup",
+      paverTargets: "at least 4 target views; at least 3 projected adjacent-cell probes with bounded nonzero normalized separation (0.006-0.18); broad 64px low-frequency energy mean/max ratios <=1.02/1.08; fixed intra-cell high-pass residual mean ratio >=1.12; hue/chroma drift <=0.015; ownership-masked projected unit interiors must reduce flat rectangular dominance (dark-flat share <=0.2, max flat share <=0.5, mean flat-share ratio <=0.55, dominance ratio mean <=0.85/max <=2.75, intra-unit range ratio >=1.1); pixel-scale luminance-delta RMS <=0.004 with meso/pixel RMS ratio >=1.05; target mean crop luminance stays within ±10%; no >1.6x contrast/noise blowup",
       strictControls: "at least 5; crop meanAbsChannelDifference <=0.0015, changedPixelShare <=0.025, mean luma drift <=1.5%, hue/chroma drift <=0.01",
-      rendererCost: "per-view draw calls, triangles, geometries, textures, and programs exactly unchanged; static mesh/material census exactly unchanged and no lighting files or scene-light construction are touched",
-      geometryCensus: "mesh/material/triangle/index-scalar counts exactly unchanged; position/normal/color weld scalar deltas explicitly reported and bounded to <=128 floats per attribute (the observed metadata-only +84 floats = 28 extra welded vertices, about 1KiB across three attributes, while joint-only geometry is -6 floats); position/normal hash changes from intentional target joint edits are diagnostic",
+      rendererCost: "per-view draw calls, triangles, and programs exactly unchanged; textures exactly +1 active central atlas; logical scene mesh/geometry ownership census invariant; renderer.info.memory.geometries retained only as first-touch GPU-residency diagnostic because lazy terrain LOD first-use/dispose history is scheduler-dependent; static mesh/material census exactly unchanged and no lighting files or scene-light construction are touched",
+      geometryCensus: "texture/shader-only exactness: mesh/material/triangle/index-scalar counts and all position/normal/color/index raw and canonical hashes exactly unchanged with zero deltas",
+      atlasAndVariants: "central atlas active before capture with one fetch/decode, no timeout/error, 1024x256 mipmapped anisotropy-4 NoColorSpace texture; all 16 variants occupied, none >20%, adjacent chainage run <=1, vertical same-variant run <=2, ordinary atlas-cell correlation median <0.65 and no pair >0.9",
       frameCost: "captured-view mean <=10ms and p95 <=14ms",
     },
     totals: {
@@ -907,20 +1310,34 @@ async function compareMode(compareArgs) {
       rendererCallDeltaMax: rendererDeltaMax("calls"),
       rendererTriangleDeltaMax: rendererDeltaMax("triangles"),
       rendererGeometryDeltaMax: rendererDeltaMax("geometries"),
+      rendererGeometryResidencyDeltaMin: rendererDeltaMin("geometries"),
+      rendererGeometryResidencyDeltaMax: rendererDeltaMax("geometries"),
+      sceneGeometryOwnershipPass,
       rendererTextureDeltaMax: rendererDeltaMax("textures"),
       frameMeanMsMax: round(Math.max(0, ...frameRows.map((frame) => frame.meanFrameMs ?? 0)), 4),
       frameP95MsMax: round(Math.max(0, ...frameRows.map((frame) => frame.p95FrameMs ?? 0)), 4),
+      meanFrameDeltaMs: round(mean(comparable.map((row) => row.frame?.delta?.meanFrameMs ?? 0)), 4),
+      meanWebglRenderDeltaMs: round(mean(comparable.map((row) => row.frame?.delta?.meanWebglRenderMs ?? 0)), 4),
+      maxWebglRenderDeltaMs: round(Math.max(0, ...comparable.map((row) => row.frame?.delta?.meanWebglRenderMs ?? 0)), 4),
       geometryDelta,
       weldedScalarDeltaMax,
+      atlasStatusPass,
+      variantCensusPass,
+      atlasCorrelationPass,
     },
     gateResults: {
       targetPass,
+      ownershipTargetPass,
+      frequencyTargetPass,
       controlsPass,
       rendererCostPass,
+      sceneGeometryOwnershipPass,
       geometryPass,
+      atlasStatusPass,
+      variantCensusPass,
+      atlasCorrelationPass,
       framePass,
     },
-    weldedVertexScalarExplanation: "Affine paver metadata is intentionally nonconstant vertex color, so float interpolation order can defeat the pre-existing color-aware weld at a small number of terrain-conformance seam vertices. Variant census isolates the cause: metadata-only +84 scalars per position/normal/color attribute (28 vertices, about 1KiB total across the three arrays); joint-width/lift-only is -6 scalars. Triangles, indices, meshes, materials, and canonical triangle-order scalar counts remain exactly unchanged.",
     controls: controlSummaries,
     views: rows,
   };
@@ -949,6 +1366,10 @@ async function captureMode(captureArgs) {
     console.error("usage: tsx scripts/proof-walking-surface-materials.mjs <url> <out-dir> [label]");
     process.exit(2);
   }
+  if (process.env.UVA_HEAVY_VALIDATION_LOCK_HELD !== "1") {
+    await acquireHeavyValidationLock();
+    process.once("exit", releaseHeavyValidationLock);
+  }
   await acquireBrowserProofLock();
   process.once("exit", releaseBrowserProofLock);
   const world = JSON.parse(await readFile(path.join(process.cwd(), "public/data/world.json"), "utf8"));
@@ -956,6 +1377,8 @@ async function captureMode(captureArgs) {
   const terrain = createTerrainSampler(world.terrain);
   const views = makeViews(world);
   const census = geometryCensus(world);
+  const variantCensus = centralPaverVariantCensus(world);
+  const atlasCorrelation = centralPaverAtlasCorrelationGate();
 
   await mkdir(outDir, { recursive: true });
   const consoleErrors = [];
@@ -1021,6 +1444,7 @@ async function captureMode(captureArgs) {
     window.__UVA_PERF__?.configurePerfAttribution({ enabled: true, capacity: 300, userTiming: false });
     window.__UVA_PERF__?.resetPerfAttribution();
   });
+  const centralPaverAtlas = await page.evaluate(() => window.__UVA_PERF__?.getCentralPaverProofStatus?.() ?? null);
 
   let currentPitch = 0;
   async function setPitch(targetPitch) {
@@ -1053,8 +1477,20 @@ async function captureMode(captureArgs) {
     }, { x: view.x, z: view.z, yaw, groundY });
     await setPitch(view.pitch);
     // Let teleport-triggered lazy terrain/collision/compile work settle before
-    // measuring the steady walking-frame cost. The screenshot is taken from the
-    // same settled interval, so visual and frame evidence describe one state.
+    // measuring the steady walking-frame cost. Geometry memory is additionally
+    // polled to a fixed point because worker chunk/avatar resource completion is
+    // asynchronous; comparing a transient 403-vs-404 count would misattribute
+    // scheduler timing to this texture-only lane. This fixed-point wait reduces
+    // transient scheduler noise, but the raw count remains a first-touch
+    // residency diagnostic rather than logical geometry ownership evidence.
+    let previousGeometryCount = -1;
+    let stableGeometryReads = 0;
+    for (let attempt = 0; attempt < 12 && stableGeometryReads < 2; attempt += 1) {
+      await page.waitForTimeout(180);
+      const geometryCount = await page.evaluate(() => window.__UVA_PERF__?.getRendererInfo?.().geometries ?? -1);
+      stableGeometryReads = geometryCount === previousGeometryCount ? stableGeometryReads + 1 : 0;
+      previousGeometryCount = geometryCount;
+    }
     await page.waitForTimeout(900);
     await page.evaluate(() => window.__UVA_PERF__?.resetPerfAttribution());
     await page.waitForTimeout(850);
@@ -1062,9 +1498,19 @@ async function captureMode(captureArgs) {
     const screenshot = await page.screenshot({ path: path.join(outDir, filename), timeout: 60000 });
     const fileStats = await stat(path.join(outDir, filename));
     const pixels = await analyzeScreenshotPixels(analysisPage, screenshot, view.crop ?? DEFAULT_CROP);
+    let frameToFrame = null;
+    if (view.id === "central-unit-paver-mineral-close" || view.id === "central-unit-paver-glancing-mineral") {
+      await page.waitForTimeout(160);
+      const frame2Filename = filename.replace(/\.png$/, "-frame2.png");
+      const frame2 = await page.screenshot({ path: path.join(outDir, frame2Filename), timeout: 60000 });
+      frameToFrame = {
+        file: frame2Filename,
+        ...(await compareScreenshotBuffers(analysisPage, screenshot, frame2, view.crop ?? DEFAULT_CROP)),
+      };
+    }
     let cellProbe = null;
     if (view.role === "paver-target" && view.line?.lineId) {
-      const spec = chooseCentralPaverCellProbe(world, view.line.lineId, Math.min(0.68, (view.line.playerFraction ?? view.line.targetFraction) + 0.08));
+      const spec = chooseCentralPaverCellProbe(world, view.line.lineId, Math.min(0.68, (view.line.playerFraction ?? view.line.targetFraction) + 0.045));
       if (spec) {
         const cameraView = { x: view.x, z: view.z, yaw, pitch: view.pitch };
         const beforeProjection = projectProofPoint(spec.before, cameraView, groundY, terrain);
@@ -1076,6 +1522,8 @@ async function captureMode(captureArgs) {
         const meanPairLuma = beforeSample && afterSample ? (afterSample.luma + beforeSample.luma) * 0.5 : 0;
         cellProbe = {
           ...spec,
+          beforeVariant: centralPaverVariantIndex(spec.beforeUnit, spec.rowIndex),
+          afterVariant: centralPaverVariantIndex(spec.afterUnit, spec.rowIndex),
           beforeProjection,
           afterProjection,
           beforeSample,
@@ -1089,6 +1537,7 @@ async function captureMode(captureArgs) {
     const state = await page.evaluate(() => ({
       player: window.__UVA_PERF__?.getPlayer() ?? null,
       renderer: window.__UVA_PERF__?.getRendererInfo() ?? null,
+      geometryOwners: window.__UVA_PERF__?.getGeometryOwnerProofStatus?.() ?? null,
       quality: window.__UVA_PERF__?.getQualityStatus?.() ?? null,
       capture: window.__UVA_PERF__?.getProofCaptureState?.() ?? null,
       frameSamples: window.__UVA_PERF__?.drainPerfAttributionSamples() ?? [],
@@ -1114,10 +1563,12 @@ async function captureMode(captureArgs) {
       collisionViolation: circleHits.length > 0 || capsuleHits.length > 0,
       player: state.player,
       renderer: state.renderer,
+      geometryOwners: state.geometryOwners,
       quality: state.quality,
       capture: state.capture,
       frame: frameCostSummary(state.frameSamples),
       pixels,
+      frameToFrame,
       cellProbe,
     });
   }
@@ -1134,6 +1585,9 @@ async function captureMode(captureArgs) {
     consoleErrors,
     pageErrors,
     geometryCensus: census,
+    centralPaverAtlas,
+    variantCensus,
+    atlasCorrelation,
     totals: {
       views: results.length,
       collisionViolations: results.filter((result) => result.collisionViolation).length,

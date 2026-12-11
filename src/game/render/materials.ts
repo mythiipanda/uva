@@ -15,6 +15,7 @@ import {
 } from "../materials/palette";
 import { FACADE_SHADER_OPENING_GRIDS } from "../world/architecture/profiles";
 import { newCabellCourtEdgeChainageEndpointsMeters } from "../world/new-cabell-court-edge";
+import { centralPaverPackedAtlasTexture, centralPaverTextureActiveUniform } from "./central-paver-texture";
 import { facadeBrickPackedAtlasTexture, facadeBrickTextureActiveUniform } from "./facade-brick-texture";
 
 /** Reserved positive-color signatures for the Cobb/Shumway court mineral
@@ -1033,6 +1034,7 @@ uvaIndirect *= 1.0 + uvaFullyShaded * uvaShadeResponse * (0.25 + uvaDarkMaterial
 vec3 uvaAlbedoLift = mix(uvaAlbedo, sqrt(uvaAlbedo), ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.shadeAlbedoSqrtMix)});
 uvaIndirect += uvaAlbedoLift * uvaIndirectTint * uvaFullyShaded * uvaDarkMaterialNeed * uvaShadeResponse * ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.shadeFloor)} * uvaShadeDaylight;
 uvaIndirect *= 1.0 - uvaSkyOcclusion;
+uvaIndirect *= 1.0 + uvaCentralPaverIndirectResidual;
 
 // Covered-walk open-edge sky/interreflection correction. It is intentionally
 // evaluated after the existing rearward sky-occlusion gradient, so that
@@ -1194,6 +1196,11 @@ vec3 uvaFacadeBrickTangentNormal = vec3(0.0, 0.0, 1.0);
 float uvaFacadeBrickNormalWeight = 0.0;
 float uvaFacadeBrickDetailWeight = 0.0;
 float uvaFacadeBrickRoughness = 0.9;
+vec3 uvaCentralPaverTangentNormal = vec3(0.0, 0.0, 1.0);
+vec3 uvaCentralPaverWorldTangent = vec3(1.0, 0.0, 0.0);
+vec3 uvaCentralPaverWorldBitangent = vec3(0.0, 0.0, 1.0);
+float uvaCentralPaverNormalWeight = 0.0;
+float uvaCentralPaverIndirectResidual = 0.0;
 float uvaBackingGlassMask = 0.0;
 float uvaBackingGlassReflectSeed = 0.5;
 float uvaOpeningIndex = 0.0;
@@ -1947,7 +1954,9 @@ if (uvaSurfaceDetail > 0.001) {
     float uvaCentralPaverRowCoordinate = uvaCentralPaverPath.y / max(uvaCentralPaverRowWidth, 0.0001);
     float uvaCentralPaverRowIndex = clamp(floor(uvaCentralPaverRowCoordinate), 0.0, uvaCentralPaverRowCount - 1.0);
     float uvaCentralPaverStagger = mod(uvaCentralPaverRowIndex + 1000.0, 2.0) * uvaCentralPaverBrickLength * 0.5;
-    float uvaCentralPaverUnitIndex = floor((uvaCentralPaverPath.x + uvaCentralPaverStagger) / max(uvaCentralPaverBrickLength, 0.0001));
+    float uvaCentralPaverUnitCoordinate = (uvaCentralPaverPath.x + uvaCentralPaverStagger) / max(uvaCentralPaverBrickLength, 0.0001);
+    float uvaCentralPaverUnitIndex = floor(uvaCentralPaverUnitCoordinate);
+    vec2 uvaCentralPaverUnitLocal = vec2(fract(uvaCentralPaverUnitCoordinate), fract(uvaCentralPaverRowCoordinate));
     vec2 uvaCentralPaverCell = vec2(uvaCentralPaverUnitIndex, uvaCentralPaverRowIndex);
     float uvaCentralPaverToneSeed = uvaHash12(uvaCentralPaverCell * 1.618034 + vec2(6.7, 12.1));
     float uvaCentralPaverWarmthSeed = uvaHash12(uvaCentralPaverCell.yx * 2.317 + vec2(17.3, 4.6));
@@ -1956,8 +1965,12 @@ if (uvaSurfaceDetail > 0.001) {
     float uvaCentralPaverPathPitch = sqrt(max(length(uvaCentralPaverPathDx) * length(uvaCentralPaverPathDy), 0.0000001));
     float uvaCentralPaverUnitFade = (1.0 - smoothstep(0.09, 0.24, uvaCentralPaverPathPitch))
       * (1.0 - smoothstep(70.0, 165.0, uvaDetailDistance));
-    float uvaCentralPaverTone = 0.92 + uvaCentralPaverToneSeed * 0.16;
-    float uvaCentralPaverWarmth = (uvaCentralPaverWarmthSeed - 0.5) * 0.08;
+    // Keep deterministic unit identity, but halve the synthetic unit-level
+    // luminance/warmth spread so broad red rectangles no longer overpower the
+    // restrained interior mineral residual. Ownership and hash positions are
+    // unchanged; only their tonal amplitude is harmonized.
+    float uvaCentralPaverTone = 0.96 + uvaCentralPaverToneSeed * 0.08;
+    float uvaCentralPaverWarmth = (uvaCentralPaverWarmthSeed - 0.5) * 0.04;
     float uvaCentralPaverMicro = uvaWalkingGrain * 0.022 + uvaHardscapePore * 0.012;
     vec3 uvaCentralPaverUnitColor = ${CENTRAL_UNIT_PAVER_BASE_ALBEDO} * vec3(
       uvaCentralPaverTone * (1.0 + uvaCentralPaverWarmth),
@@ -1965,8 +1978,64 @@ if (uvaSurfaceDetail > 0.001) {
       uvaCentralPaverTone * (0.988 - uvaCentralPaverWarmth * 0.58)
     );
     uvaCentralPaverUnitColor *= 1.0 + uvaCentralPaverMicro;
+
+    // R1PATH1 exact-owner photographic mineral interior residual. The donor
+    // cells are mortar-free interiors and this inset only avoids bilinear bleed
+    // between variants; it does not draw a donor lattice or alter the physical
+    // lattice scale. Luminance/chroma are bounded residuals over the existing
+    // deterministic warm unit color, never species/palette replacement.
+    float uvaCentralPaverAtlasPitchFade = 1.0 - smoothstep(0.018, 0.06, uvaCentralPaverPathPitch);
+    float uvaCentralPaverAtlasMask = uvaCentralPaverLane
+      * uvaCentralPaverAtlasActive
+      * smoothstep(0.72, 0.94, uvaDetailNormal.y)
+      * smoothstep(0.82, 0.96, uvaSurfaceDetail)
+      * uvaCentralPaverAtlasPitchFade;
+    if (uvaCentralPaverAtlasMask > 0.0005) {
+      float uvaCentralPaverVariant = mod(uvaCentralPaverUnitIndex * 5.0 + uvaCentralPaverRowIndex * 7.0, 16.0);
+      vec2 uvaCentralPaverVariantCell = vec2(mod(uvaCentralPaverVariant, 4.0), floor(uvaCentralPaverVariant / 4.0));
+      vec2 uvaCentralPaverDonorLocal = vec2(0.018, 0.028) + uvaCentralPaverUnitLocal * vec2(0.964, 0.944);
+      vec2 uvaCentralPaverAtlasUv = (uvaCentralPaverVariantCell * vec2(128.0, 64.0) + uvaCentralPaverDonorLocal * vec2(128.0, 64.0)) / vec2(1024.0, 256.0);
+      vec4 uvaCentralPaverColorSample = texture2D(uvaCentralPaverPackedAtlas, uvaCentralPaverAtlasUv);
+      vec4 uvaCentralPaverNormalAoSample = texture2D(uvaCentralPaverPackedAtlas, uvaCentralPaverAtlasUv + vec2(0.5, 0.0));
+      vec3 uvaCentralPaverPhoto = uvaDecodeSrgb(uvaCentralPaverColorSample.rgb);
+      float uvaCentralPaverPhotoLum = max(dot(uvaCentralPaverPhoto, vec3(0.2126, 0.7152, 0.0722)), 0.025);
+      float uvaCentralPaverLumRatio = clamp(1.0 + (uvaCentralPaverPhotoLum / 0.1116509 - 1.0) * 0.65, 0.88, 1.12);
+      vec3 uvaCentralPaverChromaRatio = clamp(uvaCentralPaverPhoto / vec3(0.2269659, 0.0822827, 0.0630100), 0.88, 1.12);
+      vec3 uvaCentralPaverModulation = mix(vec3(uvaCentralPaverLumRatio), uvaCentralPaverChromaRatio, 0.2);
+      vec3 uvaCentralPaverPhotographicColor = uvaCentralPaverUnitColor * uvaCentralPaverModulation;
+      uvaCentralPaverUnitColor = mix(uvaCentralPaverUnitColor, uvaCentralPaverPhotographicColor, uvaCentralPaverAtlasMask);
+      vec3 uvaCentralPaverSampleNormal = uvaCentralPaverNormalAoSample.rgb * 2.0 - 1.0;
+      uvaCentralPaverTangentNormal = normalize(vec3(uvaCentralPaverSampleNormal.xy * 0.22, max(uvaCentralPaverSampleNormal.z, 0.5)));
+      uvaCentralPaverNormalWeight = uvaCentralPaverAtlasMask;
+      // AO is indirect-only signed microocclusion, not a direct albedo stain;
+      // the signed response is hard-capped at ±5% after attenuation.
+      uvaCentralPaverIndirectResidual = clamp((uvaCentralPaverNormalAoSample.a - 0.94) * 0.28, -0.05, 0.05) * uvaCentralPaverAtlasMask;
+      // Lambert has no roughness channel. The scalar only modulates the
+      // existing microrelief response weakly and inversely; there is no
+      // specular/PBR split.
+      float uvaCentralPaverPhotoResidual = uvaCentralPaverLumRatio - 1.0;
+      float uvaCentralPaverRoughnessResidual = uvaCentralPaverColorSample.a - 0.9;
+      uvaCentralPaverMicroRelief += (uvaCentralPaverPhotoResidual * 0.025 - uvaCentralPaverRoughnessResidual * 0.018) * uvaCentralPaverAtlasMask;
+      // Chainage/lateral tangent frame from the same interpolated physical
+      // coordinates. On horizontal walk ribbons this frame is stable; the
+      // normal weight remains weak so derivative noise cannot dominate joints.
+      vec3 uvaCentralPaverWorldDx = dFdx(vUvaWorldPosition);
+      vec3 uvaCentralPaverWorldDy = dFdy(vUvaWorldPosition);
+      float uvaCentralPaverFrameDet = uvaCentralPaverPathDx.x * uvaCentralPaverPathDy.y - uvaCentralPaverPathDy.x * uvaCentralPaverPathDx.y;
+      if (abs(uvaCentralPaverFrameDet) > 0.00000001) {
+        vec3 uvaCentralPaverTangentWorld = (uvaCentralPaverWorldDx * uvaCentralPaverPathDy.y - uvaCentralPaverWorldDy * uvaCentralPaverPathDx.y) / uvaCentralPaverFrameDet;
+        vec3 uvaCentralPaverBitangentWorld = (-uvaCentralPaverWorldDx * uvaCentralPaverPathDy.x + uvaCentralPaverWorldDy * uvaCentralPaverPathDx.x) / uvaCentralPaverFrameDet;
+        vec3 uvaCentralPaverGeometricWorldNormal = normalize(vUvaWorldNormal);
+        uvaCentralPaverTangentWorld -= uvaCentralPaverGeometricWorldNormal * dot(uvaCentralPaverTangentWorld, uvaCentralPaverGeometricWorldNormal);
+        uvaCentralPaverBitangentWorld -= uvaCentralPaverGeometricWorldNormal * dot(uvaCentralPaverBitangentWorld, uvaCentralPaverGeometricWorldNormal);
+        if (dot(uvaCentralPaverTangentWorld, uvaCentralPaverTangentWorld) > 0.000001 && dot(uvaCentralPaverBitangentWorld, uvaCentralPaverBitangentWorld) > 0.000001) {
+          uvaCentralPaverWorldTangent = normalize(uvaCentralPaverTangentWorld);
+          uvaCentralPaverWorldBitangent = normalize(uvaCentralPaverBitangentWorld);
+        }
+      }
+    }
     uvaDetailColor = mix(uvaDetailColor, uvaCentralPaverUnitColor, uvaCentralPaverUnitFade);
-    uvaCentralPaverMicroRelief += (uvaCentralPaverToneSeed - 0.5) * 0.026 * uvaCentralPaverUnitFade + uvaCentralPaverMicro * 0.3;
+    uvaCentralPaverMicroRelief += (uvaCentralPaverToneSeed - 0.5) * 0.013 * uvaCentralPaverUnitFade + uvaCentralPaverMicro * 0.3;
   }
   if (uvaCentralPaverMortarMask > 0.001) {
     // Warm sand/lime mineral mortar, restrained rather than near-black. Only
@@ -2300,6 +2369,11 @@ float uvaSurfaceBumpStrength = 0.0;
 float uvaSkyOcclusion = 0.0;
 vec3 uvaFacadeBrickTangentNormal = vec3(0.0, 0.0, 1.0);
 float uvaFacadeBrickNormalWeight = 0.0;
+vec3 uvaCentralPaverTangentNormal = vec3(0.0, 0.0, 1.0);
+vec3 uvaCentralPaverWorldTangent = vec3(1.0, 0.0, 0.0);
+vec3 uvaCentralPaverWorldBitangent = vec3(0.0, 0.0, 1.0);
+float uvaCentralPaverNormalWeight = 0.0;
+float uvaCentralPaverIndirectResidual = 0.0;
 if (uvaSurfaceDetail > 0.001) {
   vec3 uvaDetailNormal = normalize(vUvaWorldNormal);
   vec2 uvaDetailUv = abs(uvaDetailNormal.y) > 0.55
@@ -2332,6 +2406,11 @@ float uvaSurfaceBumpStrength = 0.0;
 float uvaSkyOcclusion = 0.0;
 vec3 uvaFacadeBrickTangentNormal = vec3(0.0, 0.0, 1.0);
 float uvaFacadeBrickNormalWeight = 0.0;
+vec3 uvaCentralPaverTangentNormal = vec3(0.0, 0.0, 1.0);
+vec3 uvaCentralPaverWorldTangent = vec3(1.0, 0.0, 0.0);
+vec3 uvaCentralPaverWorldBitangent = vec3(0.0, 0.0, 1.0);
+float uvaCentralPaverNormalWeight = 0.0;
+float uvaCentralPaverIndirectResidual = 0.0;
 `;
 
 const ATMOSPHERIC_FOG = /* glsl */ `
@@ -2393,6 +2472,8 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
     shader.uniforms.uvaLotlWashAmount = ATMOSPHERE_UNIFORMS.lotlWashAmount;
     shader.uniforms.uvaFacadeBrickPackedAtlas = { value: facadeBrickPackedAtlasTexture() };
     shader.uniforms.uvaFacadeBrickAtlasActive = facadeBrickTextureActiveUniform();
+    shader.uniforms.uvaCentralPaverPackedAtlas = { value: centralPaverPackedAtlasTexture() };
+    shader.uniforms.uvaCentralPaverAtlasActive = centralPaverTextureActiveUniform();
     shader.vertexShader = shader.vertexShader
       .replace("#define LAMBERT", "#define LAMBERT\nvarying vec3 vUvaWorldPosition;\nvarying vec3 vUvaWorldNormal;")
       .replace(
@@ -2449,7 +2530,9 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
         uniform float uvaNightAmount;
         uniform float uvaLotlWashAmount;
         uniform sampler2D uvaFacadeBrickPackedAtlas;
-        uniform float uvaFacadeBrickAtlasActive;`,
+        uniform float uvaFacadeBrickAtlasActive;
+        uniform sampler2D uvaCentralPaverPackedAtlas;
+        uniform float uvaCentralPaverAtlasActive;`,
       )
       .replace(LAMBERT_PARS_INCLUDE, TWO_TONE_LAMBERT_PARS)
       .replace(
@@ -2474,6 +2557,16 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
             + normal * max(uvaFacadeBrickTangentNormal.z, 0.35)
           );
           normal = normalize(mix(normal, uvaFacadeBrickNormalView, clamp(uvaFacadeBrickNormalWeight * 0.8, 0.0, 0.8)));
+        }
+        if (uvaCentralPaverNormalWeight > 0.0001) {
+          vec3 uvaCentralPaverTangentView = normalize(mat3(viewMatrix) * uvaCentralPaverWorldTangent);
+          vec3 uvaCentralPaverBitangentView = normalize(mat3(viewMatrix) * uvaCentralPaverWorldBitangent);
+          vec3 uvaCentralPaverNormalView = normalize(
+            uvaCentralPaverTangentView * uvaCentralPaverTangentNormal.x
+            + uvaCentralPaverBitangentView * uvaCentralPaverTangentNormal.y
+            + normal * max(uvaCentralPaverTangentNormal.z, 0.5)
+          );
+          normal = normalize(mix(normal, uvaCentralPaverNormalView, clamp(uvaCentralPaverNormalWeight * 0.35, 0.0, 0.35)));
         }`,
       )
       .replace(
@@ -2488,14 +2581,14 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
       .replace(FOG_INCLUDE, ATMOSPHERIC_FOG);
   };
   // Keep the established material-response cache lineage explicit while adding
-  // the v20 coordinated punched-glass/backing response; the composed key
+  // the v21 central-paver photographic residual response; the composed key
   // remains unique per shader generation and surface-detail mode.
-  material.customProgramCacheKey = () => `uva-stylized-lambert-v15-material-response-v20-facade-glass-response-${surfaceDetailMode}`;
-  material.userData.uvaStylizedLightingVersion = 19;
+  material.customProgramCacheKey = () => `uva-stylized-lambert-v15-material-response-v21-central-paver-photo-${surfaceDetailMode}`;
+  material.userData.uvaStylizedLightingVersion = 20;
 }
 
 export function hasStylizedLighting(material: THREE.MeshLambertMaterial): boolean {
-  return material.userData.uvaStylizedLightingVersion === 19 && Object.prototype.hasOwnProperty.call(material, "onBeforeCompile");
+  return material.userData.uvaStylizedLightingVersion === 20 && Object.prototype.hasOwnProperty.call(material, "onBeforeCompile");
 }
 
 export function applyStylizedLightingToObject(root: THREE.Object3D): void {

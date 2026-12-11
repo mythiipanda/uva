@@ -1,7 +1,9 @@
 import type * as THREE from "three";
 import type { WorldSystems } from "@/game/core/systems";
 import { createCollisionSystem, createWorldRendererParallel, type WorldCollisionSystem, type WorldRenderer } from "@/game/world";
+import { preloadCentralPaverTexture } from "@/game/render/central-paver-texture";
 import { preloadFacadeBrickTexture } from "@/game/render/facade-brick-texture";
+import { preloadLeafset027Texture } from "@/game/world/vegetation-leaf-photo-texture";
 import { measuredCanopyPilotEnabled } from "@/game/world/measured-canopy-pilot-toggle";
 import { gradeTerrainForMeasuredStairs } from "@/game/world/steps";
 import { loadWorldData } from "@/lib/world-data";
@@ -72,6 +74,8 @@ export function createWorldRuntime(): WorldRuntime {
       // The runtime's original presented-frame gate still releases the heavy
       // main-thread assembly stages behind the boot veil.
       const facadeBrickTextureReady = preloadFacadeBrickTexture();
+      const leafset027TextureReady = preloadLeafset027Texture();
+      const centralPaverTextureReady = preloadCentralPaverTexture();
       const renderPromise = createWorldRendererParallel(world, {
         scene: options.scene,
         shadows: true,
@@ -94,7 +98,7 @@ export function createWorldRuntime(): WorldRuntime {
       // readiness still means collision is complete, never proxied or partial.
       const collision = createCollisionSystem(world);
       const render = await renderPromise;
-      await facadeBrickTextureReady;
+      await Promise.all([facadeBrickTextureReady, leafset027TextureReady, centralPaverTextureReady]);
       if (disposed) {
         render.dispose();
         collision.dispose();

@@ -1,0 +1,8 @@
+ambientCG LeafSet027
+Source: https://ambientcg.com/get?file=LeafSet027_1K-JPG.zip
+License: Creative Commons CC0 1.0 Universal
+The donor zip and JPEGs are not committed. This generated derivative atlas
+uses donor color and opacity only as leaf silhouette/relief structure; UVA
+Simulator runtime geometry, scale, seasonal color, and lighting remain
+owned by the simulator. Credit retained voluntarily even though CC0 does
+not require attribution.

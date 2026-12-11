@@ -156,6 +156,10 @@ describe("central walking-surface unit-paver ownership", () => {
     expect(materialsSource).not.toContain("uvaPavementBinderCentered * 0.42");
     expect(materialsSource).toContain("vec3(0.132, 0.092, 0.064)");
     expect(materialsSource).toContain("not a second mortar lattice");
+    expect(materialsSource).toContain("uvaCentralPaverPackedAtlas");
+    expect(materialsSource).toContain("uvaCentralPaverAtlasActive");
+    expect(materialsSource).toContain("mod(uvaCentralPaverUnitIndex * 5.0 + uvaCentralPaverRowIndex * 7.0, 16.0)");
+    expect(materialsSource).toContain("vec2(0.018, 0.028) + uvaCentralPaverUnitLocal * vec2(0.964, 0.944)");
   });
 
   it("captures the required matched proof family with serialized Vulkan browser ownership", () => {
@@ -164,6 +168,8 @@ describe("central walking-surface unit-paver ownership", () => {
       "central-crosswalk-brick-pavers",
       "close-turf-path-edge",
       "south-lawn-chain-paver-field",
+      "central-unit-paver-mineral-close",
+      "central-unit-paver-glancing-mineral",
       "central-concrete-control-w223462140",
       "new-cabell-pale-concrete-control",
       "commerce-ruppel-replacement-control",
@@ -174,6 +180,7 @@ describe("central walking-surface unit-paver ownership", () => {
       expect(proofSource).toContain(`\"${id}\"`);
     }
     expect(proofSource).toContain('LOCK_DIR = "/tmp/uva-browser-proof.lock"');
+    expect(proofSource).toContain('HEAVY_LOCK_DIR = "/tmp/uva-heavy-validation.lock"');
     expect(proofSource).toContain('"--use-angle=vulkan"');
     expect(proofSource).toContain('"--enable-features=Vulkan"');
     expect(proofSource).toContain('"--ignore-gpu-blocklist"');
@@ -190,8 +197,17 @@ describe("central walking-surface unit-paver ownership", () => {
     expect(proofSource).toContain("rendererCostPass");
     expect(proofSource).toContain("geometryPass");
     expect(proofSource).toContain("framePass");
-    expect(proofSource).toContain("weldedScalarDeltaMax <= 128");
-    expect(proofSource).toContain("weldedVertexScalarExplanation");
-    expect(proofSource).toContain("metadata-only +84 scalars");
+    expect(proofSource).toContain("r1path1-central-unit-paver-photo-v1");
+    expect(proofSource).toContain("textures exactly +1 active central atlas");
+    expect(proofSource).toContain("centralPaverAtlasStatusPass");
+    expect(proofSource).toContain("variantCensusPass");
+    expect(proofSource).toContain("atlasCorrelationPass");
+    expect(proofSource).toContain("meanHighPassResidualRatio >= 1.12");
+    expect(proofSource).toContain("ownershipTargetPass");
+    expect(proofSource).toContain("frequencyTargetPass");
+    expect(proofSource).toContain("maxPixelScaleLuminanceDeltaRms <= 0.004");
+    expect(proofSource).toContain("minMesoToPixelLuminanceDeltaRmsRatio >= 1.05");
+    expect(proofSource).toContain("meanFlatUnitShareRatio <= 0.55");
+    expect(proofSource).toContain("rendererDeltaMax(\"textures\") === 1");
   });
 });

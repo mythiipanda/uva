@@ -12,6 +12,12 @@ export const LEAF_CANOPY_UNIFORMS = {
   viewPosition: { value: new THREE.Vector3(0, 1.55, 0) },
   shapeAtlas: { value: null as THREE.DataTexture | null },
   shapeDetailOffset: { value: 0 },
+  photoAtlas: { value: null as THREE.Texture | null },
+  photoActive: { value: 0 },
+  // x/z are live tree-center world coordinates, z is the live measured crown
+  // radius retained as diagnostic evidence only (never ownership), and w is 1
+  // for a resolved pilot. Ownership uses tight center equality in the vertex shader.
+  photoPilotTargets: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },
 };
 
 export interface LeafCanopyQualitySettings {
@@ -59,6 +65,15 @@ export function setLeafCanopyTime(elapsedSeconds: number): void {
   LEAF_CANOPY_UNIFORMS.time.value = elapsedSeconds;
 }
 
+export function setLeafCanopyPhotoPilotTargets(targets: readonly { x: number; z: number; crownRadiusMeters: number }[]): void {
+  const values = LEAF_CANOPY_UNIFORMS.photoPilotTargets.value;
+  for (let index = 0; index < values.length; index += 1) {
+    const target = targets[index];
+    if (target) values[index]!.set(target.x, target.z, Math.max(0.5, target.crownRadiusMeters), 1);
+    else values[index]!.set(0, 0, 0, 0);
+  }
+}
+
 /** Copies the main camera position into the shared canopy uniforms immediately
  * before a baked shadow pass. Shadow cameras replace the built-in
  * cameraPosition uniform, so depth shaders need this explicit main-view copy
@@ -69,35 +84,53 @@ export function syncLeafCanopyShadowView(camera: THREE.Camera): void {
 
 const LEAF_MAP_FRAGMENT = /* glsl */ `
 #ifdef USE_MAP
-  vec4 uvaMacroLeaf = texture2D( map, vMapUv );
   // aLeafCenter.w is the world-scale card radius after instance scaling. Use
-  // it to repeat the procedural cluster detail at an approximately constant
-  // walking-scale leaf size instead of stretching one cluster across a 3–5 m
-  // measured-crown card.
+  // it to repeat cluster detail at an approximately constant walking-scale leaf
+  // size instead of stretching one cluster across a 3–5 m measured-crown card.
   // Keep the repeat scale at branchlet/clump size rather than individual
   // leaf-particle size. Excess tiling was legible as high-frequency confetti
   // on large measured crown cards even though the texture itself is smooth.
   float uvaLeafTileCount = clamp( floor( vUvaLeafCenter.w * 1.15 + 0.5 ), 1.0, 4.0 );
   vec2 uvaLeafDetailUv = fract( vMapUv * uvaLeafTileCount + vec2( abs( vUvaLeaf.x ) * 0.373, abs( vUvaLeaf.x ) * 0.191 ) );
-  vec4 uvaDetailLeaf = texture2D( map, uvaLeafDetailUv );
   float uvaCardEdge = max( abs( vMapUv.x - 0.5 ), abs( vMapUv.y - 0.5 ) ) * 2.0;
-  float uvaEdgeFeather = smoothstep( 0.48, 0.92, uvaCardEdge );
-  float uvaDetailCut = smoothstep( 0.2, 0.68, uvaDetailLeaf.a );
-  // Repeated leaf-cluster detail participates in the interior as well as
-  // the rim. Without this the backing alpha still reads as one continuous
-  // construction-paper sheet at walking distance; clustered cutouts let
-  // overlapping cards show depth while the dark recessed core prevents sky
-  // pinholes from becoming noise.
-  // Shell foliage uses the repeated cutout strongly through the card interior,
-  // not only at the rim. The recessed backing remains visible through those
-  // separations, so hidden mass is not redrawn at full density on every
-  // overlapping card.
-  float uvaDetailAlphaWeight = 0.84 + uvaEdgeFeather * 0.12;
-  float uvaLeafAlpha = uvaMacroLeaf.a * mix( 1.0, uvaDetailCut, uvaDetailAlphaWeight );
-  // The green channel is a close luminance proxy for this green-biased
-  // procedural texture. A constant mean-normalized detail multiplier preserves
-  // leaf-scale value grain without a variable reciprocal for every canopy texel.
-  vec3 uvaLeafRgb = uvaMacroLeaf.rgb * (0.548 + uvaDetailLeaf.g * 0.55);
+  float uvaLeafAlpha = 0.0;
+  vec3 uvaLeafRgb = vec3(0.0);
+  if (uvaLeafPhotoActive > 0.5 && vUvaPhotoPilot > 0.5) {
+    // LeafSet027 supplies coherent photographic silhouettes. The donor alpha
+    // is the sole cutout owner here: tile repetition below preserves walking
+    // scale, but no independently offset detail field is multiplied into alpha.
+    // Repeat the complete cluster at the same walking-scale cadence previously
+    // established for the procedural texture. Without this repeat a measured
+    // 3-5 m crown card stretches each donor leaf into a cabbage/plate motif.
+    vec2 uvaPhotoMacroLocalUv = uvaLeafDetailUv;
+    vec2 uvaPhotoUv = vUvaPhotoTile + uvaPhotoMacroLocalUv * 0.5;
+    vec4 uvaPhotoLeaf = texture2D(uvaLeafPhotoAtlas, uvaPhotoUv);
+    // One fetch replaces both procedural fetches on pilot fragments: the donor's
+    // own vein/edge luminance already carries relief, and no second independently
+    // offset field may erode or re-cut this coherent silhouette.
+    uvaLeafAlpha = uvaPhotoLeaf.a;
+    uvaLeafRgb = uvaPhotoLeaf.rgb;
+  } else {
+    vec4 uvaMacroLeaf = texture2D( map, vMapUv );
+    vec4 uvaDetailLeaf = texture2D( map, uvaLeafDetailUv );
+    float uvaEdgeFeather = smoothstep( 0.48, 0.92, uvaCardEdge );
+    float uvaDetailCut = smoothstep( 0.2, 0.68, uvaDetailLeaf.a );
+    // Repeated leaf-cluster detail participates in the interior as well as
+    // the rim. Without this the backing alpha still reads as one continuous
+    // construction-paper sheet at walking distance; clustered cutouts let
+    // overlapping cards show depth while the dark recessed core prevents sky
+    // pinholes from becoming noise.
+    // Shell foliage uses the repeated cutout strongly through the card interior,
+    // not only at the rim. The recessed backing remains visible through those
+    // separations, so hidden mass is not redrawn at full density on every
+    // overlapping card.
+    float uvaDetailAlphaWeight = 0.84 + uvaEdgeFeather * 0.12;
+    uvaLeafAlpha = uvaMacroLeaf.a * mix( 1.0, uvaDetailCut, uvaDetailAlphaWeight );
+    // The green channel is a close luminance proxy for this green-biased
+    // procedural texture. A constant mean-normalized detail multiplier preserves
+    // leaf-scale value grain without a variable reciprocal for every canopy texel.
+    uvaLeafRgb = uvaMacroLeaf.rgb * (0.548 + uvaDetailLeaf.g * 0.55);
+  }
   // Crown-volume ambient occlusion: recessed and card-center foliage loses
   // value while outer lobes keep a narrow sunlit rim. This is intentionally
   // smooth and card-coherent rather than per-pixel noise, so the result reads
@@ -155,6 +188,9 @@ attribute vec3 aLeafNormal;
 varying vec4 vUvaLeaf;
 varying vec4 vUvaLeafCenter;
 varying vec3 vUvaLeafNormal;
+varying float vUvaPhotoPilot;
+varying vec2 vUvaPhotoTile;
+uniform vec4 uvaLeafPhotoPilots[3];
 #ifdef USE_INSTANCING
 float uvaCanopyHash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -270,7 +306,21 @@ uvaLeafNormal = uvaCanopyMorphLeafNormal(uvaLeafNormal);
 uvaLeafCenterAttribute = uvaCanopyMorphLeafCenter(uvaLeafCenterAttribute);
 #endif
 vUvaLeaf = uvaLeafAttribute;
+vUvaPhotoPilot = 0.0;
+float uvaPhotoVariant = floor(mod(abs(uvaLeafAttribute.x) * 4.0, 4.0));
+vUvaPhotoTile = vec2(mod(uvaPhotoVariant, 2.0), floor(uvaPhotoVariant / 2.0)) * 0.5;
 #ifdef USE_INSTANCING
+{
+  vec2 uvaTreeBaseCenter = instanceMatrix[3].xz;
+  for (int uvaPilotIndex = 0; uvaPilotIndex < 3; uvaPilotIndex++) {
+    vec4 uvaPilot = uvaLeafPhotoPilots[uvaPilotIndex];
+    // instanceMatrix translation is the exact tree base center shared by every
+    // card in that tree. Ownership is a tight center-equality tolerance, never
+    // a crown-radius volume that could capture neighboring trees.
+    float uvaPilotInside = (1.0 - step(0.031, distance(uvaTreeBaseCenter, uvaPilot.xy))) * uvaPilot.w;
+    vUvaPhotoPilot = max(vUvaPhotoPilot, uvaPilotInside);
+  }
+}
 {
   mat3 uvaLeafInstanceNormalMatrix = mat3(instanceMatrix);
   uvaLeafNormal /= vec3(
@@ -318,6 +368,9 @@ export function applyLeafCanopyMaterial(material: THREE.MeshLambertMaterial): vo
     shader.uniforms.uvaLeafCloseEnd = LEAF_CANOPY_UNIFORMS.closeEnd;
     shader.uniforms.uvaCanopyShapeAtlas = LEAF_CANOPY_UNIFORMS.shapeAtlas;
     shader.uniforms.uvaCanopyShapeDetailOffset = LEAF_CANOPY_UNIFORMS.shapeDetailOffset;
+    shader.uniforms.uvaLeafPhotoAtlas = LEAF_CANOPY_UNIFORMS.photoAtlas;
+    shader.uniforms.uvaLeafPhotoActive = LEAF_CANOPY_UNIFORMS.photoActive;
+    shader.uniforms.uvaLeafPhotoPilots = LEAF_CANOPY_UNIFORMS.photoPilotTargets;
     shader.vertexShader = shader.vertexShader
       .replace(
         "#define LAMBERT",
@@ -382,6 +435,10 @@ export function applyLeafCanopyMaterial(material: THREE.MeshLambertMaterial): vo
       varying vec4 vUvaLeaf;
       varying vec4 vUvaLeafCenter;
       varying vec3 vUvaLeafNormal;
+      varying float vUvaPhotoPilot;
+      varying vec2 vUvaPhotoTile;
+      uniform sampler2D uvaLeafPhotoAtlas;
+      uniform float uvaLeafPhotoActive;
       uniform float uvaLeafThinStart;
       uniform float uvaLeafThinEnd;
       uniform float uvaLeafCloseStart;
@@ -431,10 +488,20 @@ uvaCanopyLit += uvaCanopyAlbedo * vec3(1.0, 0.42, 0.08) * uvaLotlWashAmount * (0
 vec3 outgoingLight = uvaCanopyLit + totalEmissiveRadiance;`,
     );
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-leaf-canopy-instanced-v6`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-leaf-canopy-instanced-v9`;
 }
 
 const LEAF_DEPTH_FRAGMENT_CONSISTENCY = /* glsl */ `
+#ifdef USE_MAP
+// LEAF_MAP_FRAGMENT is shared verbatim with the color pass, so uvaLeafAlpha is
+// already the same coherent donor alpha on pilot fragments and procedural alpha
+// elsewhere. Reassign it after the built-in alphamap chunk (a no-op for this
+// material) and before the shared thinning multipliers/alpha test so depth can
+// never fall back to the procedural silhouette for a photographic pilot leaf.
+if (uvaLeafPhotoActive > 0.5 && vUvaPhotoPilot > 0.5) {
+  diffuseColor.a = uvaLeafAlpha;
+}
+#endif
 {
   float uvaLeafDistance = length(vUvaLeafCenter.xyz - uvaLeafViewPosition);
   float uvaLodDensity = 1.0 - smoothstep(uvaLeafThinStart, uvaLeafThinEnd, uvaLeafDistance);
@@ -488,6 +555,9 @@ export function createLeafCanopyDepthMaterial(map: THREE.Texture, alphaTest: num
     shader.uniforms.uvaLeafCloseEnd = LEAF_CANOPY_UNIFORMS.closeEnd;
     shader.uniforms.uvaCanopyShapeAtlas = LEAF_CANOPY_UNIFORMS.shapeAtlas;
     shader.uniforms.uvaCanopyShapeDetailOffset = LEAF_CANOPY_UNIFORMS.shapeDetailOffset;
+    shader.uniforms.uvaLeafPhotoAtlas = LEAF_CANOPY_UNIFORMS.photoAtlas;
+    shader.uniforms.uvaLeafPhotoActive = LEAF_CANOPY_UNIFORMS.photoActive;
+    shader.uniforms.uvaLeafPhotoPilots = LEAF_CANOPY_UNIFORMS.photoPilotTargets;
     shader.uniforms.uvaLeafViewPosition = LEAF_CANOPY_UNIFORMS.viewPosition;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", `#include <common>\n${LEAF_VERTEX_ATTRIBUTES}`)
@@ -517,6 +587,10 @@ export function createLeafCanopyDepthMaterial(map: THREE.Texture, alphaTest: num
         varying vec4 vUvaLeaf;
         varying vec4 vUvaLeafCenter;
         varying vec3 vUvaLeafNormal;
+        varying float vUvaPhotoPilot;
+        varying vec2 vUvaPhotoTile;
+        uniform sampler2D uvaLeafPhotoAtlas;
+        uniform float uvaLeafPhotoActive;
         uniform float uvaLeafThinStart;
         uniform float uvaLeafThinEnd;
         uniform float uvaLeafCloseStart;
@@ -527,6 +601,6 @@ export function createLeafCanopyDepthMaterial(map: THREE.Texture, alphaTest: num
       .replace("#include <alphatest_fragment>", `${LEAF_DEPTH_FRAGMENT_CONSISTENCY}
       #include <alphatest_fragment>`);
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-leaf-canopy-depth-v3`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-leaf-canopy-depth-v6`;
   return material;
 }
