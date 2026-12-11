@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { describe, expect, it, vi } from "vitest";
 import { AUTUMN_FOLIAGE, BRICK, COLUMN_WHITE, CONCRETE, GLASS, GRASS, GRASS_DARK, PARKING, PATH, PATH_BLEND, PATH_EDGE, ROAD, ROOF_DARK, ROOF_SLATE, SKY_PRESETS, TRIM_WHITE } from "../src/game/materials/palette";
-import { applyStylizedLighting, ATMOSPHERE_UNIFORMS, createWorldMaterials } from "../src/game/render/materials";
+import { aerialHeightDensityMultiplier, aerialPerspectiveFogFactor, applyStylizedLighting, ATMOSPHERE_UNIFORMS, createWorldMaterials } from "../src/game/render/materials";
 import { QUALITY_PROFILES, shadowNormalBias } from "../src/game/render/quality";
 import { directionalShadowBasis, directionalShadowNormalBiasScale, directionalShadowSoftnessScale, projectOntoShadowBasis } from "../src/game/render/shadows";
 import { atmosphereFogDistances, EVENING_ARTIFICIAL_LIGHT_GOLDEN_SCALE, SkyRig } from "../src/game/world/sky";
@@ -47,8 +47,16 @@ function linearGlslOfHex(hex: number): string {
   return `vec3(${color.r.toFixed(5)}, ${color.g.toFixed(5)}, ${color.b.toFixed(5)})`;
 }
 
-function fogFactorAtDistance(distance: number, density: number, maximum: number): number {
-  return Math.min(1 - Math.exp(-density * density * distance * distance), maximum);
+function fogFactorAtDistance(distance: number, distanceDensity: number, heightDensity: number, maximum: number): number {
+  return aerialPerspectiveFogFactor({
+    distanceMeters: distance,
+    cameraY: 0,
+    worldY: 0,
+    aerialDistanceDensity: distanceDensity,
+    aerialHeightDensity: heightDensity,
+    fogHeightFalloff: 0.011,
+    fogMax: maximum,
+  });
 }
 
 function findSun(rig: SkyRig): THREE.DirectionalLight {
@@ -101,6 +109,14 @@ function firstCanopyScale(treeCount: number): THREE.Vector3 {
 }
 
 describe("designed atmosphere", () => {
+  it("matches the analytic height-density integral and preserves its horizontal/clamped limits", () => {
+    expect(aerialHeightDensityMultiplier(10, 20, 0.011)).toBeCloseTo(0.8483212485, 8);
+    expect(aerialHeightDensityMultiplier(10, 0, 0.011)).toBeCloseTo(0.9469624064, 8);
+    expect(aerialHeightDensityMultiplier(10, 10, 0.011)).toBeCloseTo(Math.exp(-0.11), 8);
+    expect(aerialHeightDensityMultiplier(-1000, -1000, 0.011)).toBe(1.35);
+    expect(aerialHeightDensityMultiplier(1000, 1000, 0.011)).toBe(0.55);
+  });
+
   it("keeps the material palette aligned to the UVA design language", () => {
     const luminance = (hex: number) => {
       const color = new THREE.Color(hex);
@@ -242,7 +258,11 @@ describe("designed atmosphere", () => {
     expect(shader.uniforms.uvaSurfaceDetail).toBe(ATMOSPHERE_UNIFORMS.surfaceDetail);
     expect(shader.uniforms.uvaWarmLightAmount).toBe(ATMOSPHERE_UNIFORMS.warmLightAmount);
     expect(shader.fragmentShader).toContain("uvaHorizonAway");
-    expect(shader.fragmentShader).toContain("1.0 - exp(-uvaFogDensity * uvaFogDensity * uvaDistance * uvaDistance * uvaHeightDensity)");
+    expect(shader.fragmentShader).toContain("uvaUniformDistanceOD = uvaAerialDistanceDensity * uvaDistance");
+    expect(shader.fragmentShader).toContain("uvaAnalyticHeightIntegral = uvaDistance * uvaHeightDensity");
+    expect(shader.fragmentShader).toContain("uvaLowLevelOD = uvaAerialHeightDensity * uvaAnalyticHeightIntegral");
+    expect(shader.fragmentShader).toContain("min(1.0 - exp(-(uvaUniformDistanceOD + uvaLowLevelOD)), uvaFogMax)");
+    expect(shader.fragmentShader).not.toContain("uvaFogDensity * uvaFogDensity * uvaDistance * uvaDistance");
     expect(shader.fragmentShader).toContain("uvaFogHeightFalloff");
     expect(shader.fragmentShader).toContain("#ifdef USE_FOG");
     expect(shader.fragmentShader).toContain("uvaFogDesat * uvaFogFactor");
@@ -250,6 +270,8 @@ describe("designed atmosphere", () => {
     expect(shader.fragmentShader).toContain("linearToOutputTexel(vec4(uvaHorizonOutput, 1.0))");
     expect(shader.uniforms.uvaHorizonAway).toBe(ATMOSPHERE_UNIFORMS.horizonAway);
     expect(shader.uniforms.uvaFogHeightFalloff).toBe(ATMOSPHERE_UNIFORMS.fogHeightFalloff);
+    expect(shader.uniforms.uvaAerialDistanceDensity).toBe(ATMOSPHERE_UNIFORMS.aerialDistanceDensity);
+    expect(shader.uniforms.uvaAerialHeightDensity).toBe(ATMOSPHERE_UNIFORMS.aerialHeightDensity);
     material.dispose();
   });
 
@@ -522,16 +544,24 @@ describe("designed atmosphere", () => {
     rig.setTimeOfDay(12);
     const fog = scene.fog as THREE.FogExp2;
     const density = fog.density;
+    const distanceDensity = ATMOSPHERE_UNIFORMS.aerialDistanceDensity.value;
+    const heightDensity = ATMOSPHERE_UNIFORMS.aerialHeightDensity.value;
     const maximum = ATMOSPHERE_UNIFORMS.fogMax.value;
     expect(density).toBeGreaterThan(0.00056);
     expect(density).toBeLessThan(0.0007);
-    expect(fogFactorAtDistance(120, density, maximum)).toBeLessThan(0.01);
-    expect(fogFactorAtDistance(400, density, maximum)).toBeGreaterThan(0.05);
-    expect(fogFactorAtDistance(400, density, maximum)).toBeLessThan(0.085);
-    expect(fogFactorAtDistance(800, density, maximum)).toBeGreaterThan(0.19);
-    expect(fogFactorAtDistance(800, density, maximum)).toBeLessThan(0.29);
-    expect(fogFactorAtDistance(1200, density, maximum)).toBeGreaterThan(0.42);
-    expect(fogFactorAtDistance(1200, density, maximum)).toBeLessThan(0.52);
+    expect(distanceDensity).toBeCloseTo(0.00022 * 0.98, 8);
+    expect(heightDensity).toBeCloseTo(0.00015 * 0.98, 8);
+    expect(fogFactorAtDistance(50, distanceDensity, heightDensity, maximum)).toBeGreaterThanOrEqual(0.012);
+    expect(fogFactorAtDistance(50, distanceDensity, heightDensity, maximum)).toBeLessThanOrEqual(0.024);
+    expect(fogFactorAtDistance(170, distanceDensity, heightDensity, maximum)).toBeGreaterThanOrEqual(0.05);
+    expect(fogFactorAtDistance(170, distanceDensity, heightDensity, maximum)).toBeLessThanOrEqual(0.075);
+    expect(fogFactorAtDistance(300, distanceDensity, heightDensity, maximum)).toBeGreaterThanOrEqual(0.09);
+    expect(fogFactorAtDistance(300, distanceDensity, heightDensity, maximum)).toBeLessThanOrEqual(0.125);
+    expect(fogFactorAtDistance(800, distanceDensity, heightDensity, maximum)).toBeGreaterThanOrEqual(0.22);
+    expect(fogFactorAtDistance(800, distanceDensity, heightDensity, maximum)).toBeLessThanOrEqual(0.3);
+    expect(fogFactorAtDistance(1200, distanceDensity, heightDensity, maximum)).toBeGreaterThanOrEqual(0.32);
+    expect(fogFactorAtDistance(1200, distanceDensity, heightDensity, maximum)).toBeLessThanOrEqual(0.42);
+    expect(fogFactorAtDistance(1200, distanceDensity, heightDensity, maximum)).toBeLessThan(maximum);
     expect(maximum).toBeGreaterThanOrEqual(0.66);
     expect(maximum).toBeLessThanOrEqual(0.72);
     expect(ATMOSPHERE_UNIFORMS.fogDesat.value).toBeCloseTo(0.19, 5);

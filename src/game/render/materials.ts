@@ -51,6 +51,8 @@ export const ATMOSPHERE_UNIFORMS = {
   shadeTint: { value: new THREE.Color(0xa8b7c6) },
   bounceTint: { value: new THREE.Color(0xb98a5e) },
   fogDensity: { value: 0.00042 },
+  aerialDistanceDensity: { value: 0.00022 },
+  aerialHeightDensity: { value: 0.00015 },
   fogMax: { value: 0.8 },
   fogDesat: { value: 0.16 },
   fogHeightFalloff: { value: 0.014 },
@@ -2413,9 +2415,68 @@ float uvaCentralPaverNormalWeight = 0.0;
 float uvaCentralPaverIndirectResidual = 0.0;
 `;
 
-const ATMOSPHERIC_FOG = /* glsl */ `
+export interface AerialPerspectiveFogSample {
+  distanceMeters: number;
+  cameraY: number;
+  worldY: number;
+  aerialDistanceDensity: number;
+  aerialHeightDensity: number;
+  fogHeightFalloff: number;
+  fogMax: number;
+}
+
+/** TypeScript twin of the analytic density multiplier in the shared GLSL fog
+ * chunk. The multiplier is dimensionless; multiplying it by ray length gives
+ * the low-level optical-path integral in meters. */
+export function aerialHeightDensityMultiplier(cameraY: number, worldY: number, fogHeightFalloff: number): number {
+  const falloff = Math.max(fogHeightFalloff, 0.0001);
+  const rayRise = worldY - cameraY;
+  const density = Math.abs(rayRise) < 0.001
+    ? Math.exp(-falloff * cameraY)
+    : (Math.exp(-falloff * cameraY) - Math.exp(-falloff * worldY)) / (falloff * rayRise);
+  return Math.min(1.35, Math.max(0.55, density));
+}
+
+/** Deterministic twin of the custom material extinction curve: uniform
+ * distance optical depth plus the height-integrated low-level optical depth. */
+export function aerialPerspectiveFogFactor(sample: AerialPerspectiveFogSample): number {
+  const uniformDistanceOD = sample.aerialDistanceDensity * sample.distanceMeters;
+  const analyticHeightIntegral = sample.distanceMeters * aerialHeightDensityMultiplier(sample.cameraY, sample.worldY, sample.fogHeightFalloff);
+  const lowLevelOD = sample.aerialHeightDensity * analyticHeightIntegral;
+  return Math.min(1 - Math.exp(-(uniformDistanceOD + lowLevelOD)), sample.fogMax);
+}
+
+export const ATMOSPHERIC_FOG_UNIFORM_DECLARATIONS = /* glsl */ `
+uniform vec3 uvaHorizonAway;
+uniform vec3 uvaHorizonSun;
+uniform vec2 uvaSunAzimuth;
+uniform float uvaFogDensity;
+uniform float uvaAerialDistanceDensity;
+uniform float uvaAerialHeightDensity;
+uniform float uvaFogMax;
+uniform float uvaFogDesat;
+uniform float uvaFogHeightFalloff;
+`;
+
+export function bindAtmosphericFogUniforms(uniforms: Record<string, THREE.IUniform>): void {
+  uniforms.uvaHorizonAway = ATMOSPHERE_UNIFORMS.horizonAway;
+  uniforms.uvaHorizonSun = ATMOSPHERE_UNIFORMS.horizonSun;
+  uniforms.uvaSunAzimuth = ATMOSPHERE_UNIFORMS.sunAzimuth;
+  uniforms.uvaFogDensity = ATMOSPHERE_UNIFORMS.fogDensity;
+  uniforms.uvaAerialDistanceDensity = ATMOSPHERE_UNIFORMS.aerialDistanceDensity;
+  uniforms.uvaAerialHeightDensity = ATMOSPHERE_UNIFORMS.aerialHeightDensity;
+  uniforms.uvaFogMax = ATMOSPHERE_UNIFORMS.fogMax;
+  uniforms.uvaFogDesat = ATMOSPHERE_UNIFORMS.fogDesat;
+  uniforms.uvaFogHeightFalloff = ATMOSPHERE_UNIFORMS.fogHeightFalloff;
+}
+
+/** Shared directional aerial-extinction chunk. The world-position expression
+ * is the only material-local input so Lambert world materials and the
+ * photographic colonnade paver cannot drift into separate fog models. */
+export function createAtmosphericFogChunk(worldPositionExpression: string): string {
+  return /* glsl */ `
 #ifdef USE_FOG
-vec3 uvaRay = vUvaWorldPosition - cameraPosition;
+vec3 uvaRay = ${worldPositionExpression} - cameraPosition;
 float uvaDistance = length(uvaRay);
 if (uvaDistance > 0.001) {
   vec3 uvaDir = uvaRay / uvaDistance;
@@ -2424,17 +2485,19 @@ if (uvaDistance > 0.001) {
   float uvaToSun = max(dot(uvaFlatDir, uvaSunAzimuth), 0.0);
   uvaToSun = uvaToSun * uvaToSun * uvaToSun;
   vec3 uvaHorizon = mix(uvaHorizonAway, uvaHorizonSun, uvaToSun);
-  float uvaRayRise = vUvaWorldPosition.y - cameraPosition.y;
+  float uvaRayRise = ${worldPositionExpression}.y - cameraPosition.y;
   float uvaFalloff = max(uvaFogHeightFalloff, 0.0001);
   float uvaHeightDensity;
   if (abs(uvaRayRise) < 0.001) {
     uvaHeightDensity = exp(-uvaFalloff * cameraPosition.y);
   } else {
-    uvaHeightDensity = (exp(-uvaFalloff * cameraPosition.y) - exp(-uvaFalloff * vUvaWorldPosition.y)) / (uvaFalloff * uvaRayRise);
+    uvaHeightDensity = (exp(-uvaFalloff * cameraPosition.y) - exp(-uvaFalloff * ${worldPositionExpression}.y)) / (uvaFalloff * uvaRayRise);
   }
   uvaHeightDensity = clamp(uvaHeightDensity, 0.55, 1.35);
-  float uvaDistanceFog = 1.0 - exp(-uvaFogDensity * uvaFogDensity * uvaDistance * uvaDistance * uvaHeightDensity);
-  float uvaFogFactor = min(uvaDistanceFog, uvaFogMax);
+  float uvaUniformDistanceOD = uvaAerialDistanceDensity * uvaDistance;
+  float uvaAnalyticHeightIntegral = uvaDistance * uvaHeightDensity;
+  float uvaLowLevelOD = uvaAerialHeightDensity * uvaAnalyticHeightIntegral;
+  float uvaFogFactor = min(1.0 - exp(-(uvaUniformDistanceOD + uvaLowLevelOD)), uvaFogMax);
   vec3 uvaHorizonOutput = uvaHorizon;
 #if defined( TONE_MAPPING )
   uvaHorizonOutput = toneMapping(uvaHorizonOutput);
@@ -2446,6 +2509,9 @@ if (uvaDistance > 0.001) {
 }
 #endif
 `;
+}
+
+export const ATMOSPHERIC_FOG = createAtmosphericFogChunk("vUvaWorldPosition");
 
 export type StylizedSurfaceDetailMode = "full" | "simple" | "none";
 
@@ -2455,16 +2521,10 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
     material.bumpScale = MATERIAL_RESPONSE_CALIBRATION.textureBumpScale;
   }
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.uvaHorizonAway = ATMOSPHERE_UNIFORMS.horizonAway;
-    shader.uniforms.uvaHorizonSun = ATMOSPHERE_UNIFORMS.horizonSun;
-    shader.uniforms.uvaSunAzimuth = ATMOSPHERE_UNIFORMS.sunAzimuth;
+    bindAtmosphericFogUniforms(shader.uniforms);
     shader.uniforms.uvaSunTint = ATMOSPHERE_UNIFORMS.sunTint;
     shader.uniforms.uvaShadeTint = ATMOSPHERE_UNIFORMS.shadeTint;
     shader.uniforms.uvaBounceTint = ATMOSPHERE_UNIFORMS.bounceTint;
-    shader.uniforms.uvaFogDensity = ATMOSPHERE_UNIFORMS.fogDensity;
-    shader.uniforms.uvaFogMax = ATMOSPHERE_UNIFORMS.fogMax;
-    shader.uniforms.uvaFogDesat = ATMOSPHERE_UNIFORMS.fogDesat;
-    shader.uniforms.uvaFogHeightFalloff = ATMOSPHERE_UNIFORMS.fogHeightFalloff;
     shader.uniforms.uvaSurfaceDetail = ATMOSPHERE_UNIFORMS.surfaceDetail;
     shader.uniforms.uvaGoldenAmount = ATMOSPHERE_UNIFORMS.goldenAmount;
     shader.uniforms.uvaWarmLightAmount = ATMOSPHERE_UNIFORMS.warmLightAmount;
@@ -2514,16 +2574,10 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
         `#define LAMBERT
         varying vec3 vUvaWorldPosition;
         varying vec3 vUvaWorldNormal;
-        uniform vec3 uvaHorizonAway;
-        uniform vec3 uvaHorizonSun;
-        uniform vec2 uvaSunAzimuth;
+        ${ATMOSPHERIC_FOG_UNIFORM_DECLARATIONS}
         uniform vec3 uvaSunTint;
         uniform vec3 uvaShadeTint;
         uniform vec3 uvaBounceTint;
-        uniform float uvaFogDensity;
-        uniform float uvaFogMax;
-        uniform float uvaFogDesat;
-        uniform float uvaFogHeightFalloff;
         uniform float uvaSurfaceDetail;
         uniform float uvaGoldenAmount;
         uniform float uvaWarmLightAmount;
@@ -2583,7 +2637,7 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
   // Keep the established material-response cache lineage explicit while adding
   // the v21 central-paver photographic residual response; the composed key
   // remains unique per shader generation and surface-detail mode.
-  material.customProgramCacheKey = () => `uva-stylized-lambert-v15-material-response-v21-central-paver-photo-${surfaceDetailMode}`;
+  material.customProgramCacheKey = () => `uva-stylized-lambert-v15-material-response-v21-central-paver-photo-r4atm1-aerial-${surfaceDetailMode}`;
   material.userData.uvaStylizedLightingVersion = 20;
 }
 

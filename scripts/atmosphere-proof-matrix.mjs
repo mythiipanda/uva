@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { performance } from "node:perf_hooks";
 import process from "node:process";
 import { URL } from "node:url";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -24,6 +24,78 @@ const MIME_TYPES = new Map([
   [".woff2", "font/woff2"],
   [".map", "application/json; charset=utf-8"],
 ]);
+
+const LANE_ID = "atmosphere-proof-matrix";
+const LOCK_DIR = "/tmp/uva-browser-proof.lock";
+const HEAVY_LOCK_DIR = "/tmp/uva-heavy-validation.lock";
+const LOCK_OWNER = `${LANE_ID}:${process.pid}`;
+const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
+
+async function acquireBrowserProofLock() {
+  for (;;) {
+    try {
+      mkdirSync(LOCK_DIR);
+      writeFileSync(path.join(LOCK_DIR, "owner"), `${LOCK_OWNER}\n`, "utf8");
+      return;
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+}
+
+async function acquireHeavyValidationLock() {
+  for (;;) {
+    try {
+      mkdirSync(HEAVY_LOCK_DIR);
+      writeFileSync(path.join(HEAVY_LOCK_DIR, "owner"), `${LOCK_OWNER}\n`, "utf8");
+      return;
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+}
+
+function releaseOwnedLock(lockDir) {
+  const ownerPath = path.join(lockDir, "owner");
+  try {
+    if (!existsSync(ownerPath)) return;
+    const owner = readFileSync(ownerPath, "utf8").trim();
+    if (owner !== LOCK_OWNER && owner !== LANE_ID) return;
+    unlinkSync(ownerPath);
+    rmdirSync(lockDir);
+  } catch {}
+}
+
+function releaseBrowserProofLock() {
+  releaseOwnedLock(LOCK_DIR);
+}
+
+function releaseHeavyValidationLock() {
+  releaseOwnedLock(HEAVY_LOCK_DIR);
+}
+
+function releaseProofLocks() {
+  releaseBrowserProofLock();
+  releaseHeavyValidationLock();
+}
+process.on("exit", releaseProofLocks);
+
+function assertProofLocksHeld() {
+  for (const lockDir of [HEAVY_LOCK_DIR, LOCK_DIR]) {
+    const ownerPath = path.join(lockDir, "owner");
+    if (!existsSync(ownerPath) || readFileSync(ownerPath, "utf8").trim() !== LOCK_OWNER) {
+      throw new Error(`proof serialization lock lost during capture: ${lockDir}`);
+    }
+  }
+}
+
+async function captureWorldCanvas(page, pathOrOptions) {
+  const canvas = page.locator('div[aria-label="Walkable UVA Grounds canvas"] canvas').first();
+  await canvas.waitFor({ state: "visible", timeout: 30000 });
+  return canvas.screenshot(pathOrOptions);
+}
 
 const SCENARIOS = [
   {
@@ -46,7 +118,7 @@ const SCENARIOS = [
   { id: "autumn-sunset-high", season: "autumn", timeOfDay: "sunset", role: "evening-register", compareBaseline: false },
   { id: "winter-sunset-high", season: "winter", timeOfDay: "sunset", role: "seasonal-evening-control", compareBaseline: true, compareCost: false, inspectionViewpoints: [{ id: "rotunda-close", x: -15.7042, z: 37.2497, yaw: -0.40241 }] },
   { id: "winter-sunset-sunward-high", season: "winter", timeOfDay: "sunset", role: "raking-light-control", compareBaseline: false, viewpoint: { x: -25, z: 90, yaw: 2.11897 } },
-  { id: "winter-night-lotl-high", season: "winter", timeOfDay: "night", role: "lotl-special-installation", compareBaseline: false, inspectionViewpoints: [{ id: "rotunda-close", x: -15.7042, z: 37.2497, yaw: -0.40241 }] },
+  { id: "winter-night-lotl-high", season: "winter", timeOfDay: "night", role: "lotl-special-installation", compareBaseline: true, compareCost: false, inspectionViewpoints: [{ id: "rotunda-close", x: -15.7042, z: 37.2497, yaw: -0.40241 }] },
   { id: "summer-night-lotl-negative-high", season: "summer", timeOfDay: "night", role: "lotl-seasonal-negative-control", compareBaseline: false, inspectionViewpoints: [{ id: "rotunda-close", x: -15.7042, z: 37.2497, yaw: -0.40241 }] },
   { id: "summer-dawn-high", season: "summer", timeOfDay: "dawn", role: "seasonal-dawn-control", compareBaseline: false },
 ];
@@ -179,6 +251,8 @@ async function analyzeScreenshot(page, screenshot) {
       let b = 0;
       let count = 0;
       let warmBrightCount = 0;
+      let blownCount = 0;
+      let crushedCount = 0;
       const luminances = [];
       for (let i = 0; i < data.length; i += 16) {
         const pr = data[i] ?? 0;
@@ -187,8 +261,11 @@ async function analyzeScreenshot(page, screenshot) {
         r += pr;
         g += pg;
         b += pb;
-        luminances.push((pr * 0.2126 + pg * 0.7152 + pb * 0.0722) / 255);
+        const luminance01 = (pr * 0.2126 + pg * 0.7152 + pb * 0.0722) / 255;
+        luminances.push(luminance01);
         if (pr >= 80 && pr - pg >= 15 && pg - pb >= 20 && pb <= 80) warmBrightCount += 1;
+        if (luminance01 >= 0.965) blownCount += 1;
+        if (luminance01 <= 0.025) crushedCount += 1;
         count += 1;
       }
       r /= count;
@@ -208,6 +285,8 @@ async function analyzeScreenshot(page, screenshot) {
         warmth: Number(((r - b) / 255).toFixed(4)),
         warmBrightCount,
         warmBrightShare: Number((warmBrightCount / count).toFixed(6)),
+        blownShare: Number((blownCount / count).toFixed(6)),
+        crushedShare: Number((crushedCount / count).toFixed(6)),
       };
     };
     const w = image.width;
@@ -238,10 +317,19 @@ async function captureScenario(browser, targetUrl, targetLabel, scenario, outDir
   }
 
   const startedAt = performance.now();
-  await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: ENTER_TIMEOUT_MS });
+  const proofUrl = new URL(targetUrl);
+  proofUrl.searchParams.set("uvaProofHideLocalAvatar", "1");
+  proofUrl.searchParams.set("uvaProofHideNpcs", "1");
+  await page.goto(proofUrl.toString(), { waitUntil: "domcontentloaded", timeout: ENTER_TIMEOUT_MS });
   const enter = page.getByRole("button", { name: /enter the grounds/i }).first();
   await enter.waitFor({ state: "visible", timeout: ENTER_TIMEOUT_MS });
   await enter.click({ timeout: ENTER_TIMEOUT_MS });
+  await page.evaluate(() => {
+    const style = globalThis.document.createElement("style");
+    style.id = "uva-proof-hide-ui";
+    style.textContent = "main > *:not(:first-child){display:none!important} body > canvas{display:none!important}";
+    globalThis.document.head.appendChild(style);
+  });
   await page.waitForFunction(() => {
     const info = globalThis.__UVA_PERF__?.getRendererInfo?.();
     return info && info.triangles > 100000 && info.calls > 0;
@@ -252,9 +340,10 @@ async function captureScenario(browser, targetUrl, targetLabel, scenario, outDir
   }, viewpoint);
   await page.waitForTimeout(1800);
 
+  assertProofLocksHeld();
   const filename = `${targetLabel}-${scenario.id}.png`;
   const screenshotPath = path.join(outDir, filename);
-  const screenshot = await page.screenshot({ path: screenshotPath, timeout: 60000 });
+  const screenshot = await captureWorldCanvas(page, { path: screenshotPath, timeout: 60000 });
   const renderer = await page.evaluate(() => globalThis.__UVA_PERF__?.getRendererInfo?.() ?? null);
   const quality = await page.evaluate(() => globalThis.__UVA_PERF__?.getQualityStatus?.() ?? null);
   const player = await page.evaluate(() => globalThis.__UVA_PERF__?.getPlayer?.() ?? null);
@@ -268,7 +357,7 @@ async function captureScenario(browser, targetUrl, targetLabel, scenario, outDir
     await page.waitForTimeout(900);
     const inspectionFilename = `${targetLabel}-${scenario.id}-${inspection.id}.png`;
     const inspectionPath = path.join(outDir, inspectionFilename);
-    const inspectionScreenshot = await page.screenshot({ path: inspectionPath, timeout: 60000 });
+    const inspectionScreenshot = await captureWorldCanvas(page, { path: inspectionPath, timeout: 60000 });
     const inspectionStats = await stat(inspectionPath);
     inspectionCaptures.push({
       id: inspection.id,
@@ -394,7 +483,9 @@ const outDir = path.resolve(outDirArgument);
 await mkdir(outDir, { recursive: true });
 const target = await resolveTarget(targetArgument);
 const baseline = baselineArgument ? await resolveTarget(baselineArgument) : null;
-const browser = await chromium.launch({ headless: true });
+await acquireHeavyValidationLock();
+await acquireBrowserProofLock();
+const browser = await chromium.launch({ headless: true, args: VULKAN_ARGS });
 const generatedAt = new Date().toISOString();
 const candidateResults = [];
 const baselineResults = [];
@@ -410,6 +501,8 @@ try {
   }
 } finally {
   await browser.close();
+  releaseBrowserProofLock();
+  releaseHeavyValidationLock();
   if (target.close) await target.close();
   if (baseline?.close) await baseline.close();
 }
@@ -449,6 +542,32 @@ for (const baselineResult of baselineResults) {
   });
 }
 
+const winterNightCandidate = candidateResults.find((result) => result.id === "winter-night-lotl-high");
+const winterNightBaseline = baselineResults.find((result) => result.id === "winter-night-lotl-high");
+let winterNightControl = null;
+if (winterNightCandidate && winterNightBaseline) {
+  const candidateWarm = winterNightCandidate.pixels.horizon.warmBrightCount ?? 0;
+  const baselineWarm = winterNightBaseline.pixels.horizon.warmBrightCount ?? 0;
+  const warmRetention = baselineWarm > 0 ? candidateWarm / baselineWarm : null;
+  const blownDelta = (winterNightCandidate.pixels.sky.blownShare ?? 0) - (winterNightBaseline.pixels.sky.blownShare ?? 0);
+  const crushedDelta = (winterNightCandidate.pixels.sky.crushedShare ?? 0) - (winterNightBaseline.pixels.sky.crushedShare ?? 0);
+  winterNightControl = {
+    candidateWarmBrightCount: candidateWarm,
+    baselineWarmBrightCount: baselineWarm,
+    warmBrightRetention: warmRetention === null ? null : Number(warmRetention.toFixed(5)),
+    skyBlownShareDelta: Number(blownDelta.toFixed(6)),
+    skyCrushedShareDelta: Number(crushedDelta.toFixed(6)),
+  };
+  if (warmRetention === null || warmRetention < 0.95) {
+    failures.push(`winter-night LOTL warm-bright pixel retention failed: candidate ${candidateWarm}, baseline ${baselineWarm}`);
+  }
+  if (blownDelta > 0 || crushedDelta > 0) {
+    failures.push(`winter-night sky blown/crushed shares regressed: blown delta ${blownDelta}, crushed delta ${crushedDelta}`);
+  }
+} else if (baselineArgument) {
+  failures.push("missing paired winter-night LOTL baseline/candidate control");
+}
+
 const summary = {
   schemaVersion: 2,
   generatedAt,
@@ -457,6 +576,7 @@ const summary = {
   baseline: baseline?.url ?? null,
   environment: {
     viewport: { width: 1280, height: 800 },
+    chromiumArgs: VULKAN_ARGS,
     controlledScenarios: {
       qualityPreference: "high",
       firstPerson: true,
@@ -469,6 +589,7 @@ const summary = {
   scenarios: candidateResults,
   baselineScenarios: baselineResults,
   comparisons,
+  winterNightControl,
   totals: {
     scenarios: candidateResults.length,
     baselineScenarios: baselineResults.length,
