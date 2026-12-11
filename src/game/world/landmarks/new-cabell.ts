@@ -1509,9 +1509,9 @@ function pushLayeredPlantingBed(
   return { bedSegments: bed.centerline.length - 1, plantingClumps };
 }
 
-// Measured inner-U footprint edges. Courtyard facade treatment is bounded by
-// these wall planes; it is masonry depth and a restrained clerestory rhythm,
-// not an invented window-by-window survey of the renovation.
+// Measured inner-U footprint edges. Courtyard fenestration is registered to
+// these wall planes; counts are evidence-bounded while dimensions/profiles are
+// regularized inference, not an invented window-by-window measured survey.
 const NEW_CABELL_COURT_WALL_SEGMENTS: readonly (readonly [Vec2, Vec2])[] = [
   [[-176.3, 326.0], [-149.0, 337.4]],
   [[-148.3, 335.7], [-143.0, 337.9]],
@@ -1665,136 +1665,172 @@ function pushCourtyardPier(
   }
 }
 
-function pushClerestoryReveal(
-  solid: ReturnType<typeof createSink>,
-  frame: FacadeFrame,
-  along: number,
-  width: number,
-): void {
-  const centerY = 2.18;
-  const height = 1.08;
-  const y0 = centerY - height / 2;
-  const y1 = centerY + height / 2;
-  const glassOutward = 0.052;
-  const casingOutward = 0.28;
-  const strip = 0.17;
+const COURTYARD_LONG_WALL_BAYS = 6;
+const COURTYARD_LARGE_WINDOW_ROWS = 4;
+const COURTYARD_WINDOW_VERTICAL_PITCH = 3.4;
+const COURTYARD_LARGE_WINDOW_WIDTH = 3.2;
+const COURTYARD_LARGE_WINDOW_HEIGHT = 2.25;
+const COURTYARD_WINDOW_CASING = 0.11;
+const COURTYARD_WINDOW_GLASS_OUTWARD = 0.055;
+const COURTYARD_WINDOW_CASING_OUTWARD = 0.18;
+const COURTYARD_WINDOW_SILL_OUTWARD = 0.25;
+const COURTYARD_FIRST_LARGE_WINDOW_CENTER_Y = 3.55;
+const COURTYARD_UPPER_WINDOW_WIDTH = 2.1;
+const COURTYARD_UPPER_WINDOW_HEIGHT = 1.18;
 
-  // Vertical arrises and returns make each clerestory pane read as set into
-  // masonry. Horizontal head/sill construction is emitted once per wall in
-  // pushContinuousClerestoryCourses instead of being duplicated bay by bay;
-  // that replacement is both cheaper and closer to a continuous cast course.
-  for (const side of [-1, 1]) {
-    const stripAlong = along + side * (width / 2 + strip / 2);
-    pushPanel(solid, frame, stripAlong, centerY, strip, height, casingOutward, COURTYARD_STONE_FACE, 0.9);
-    pushFacadeDepthQuad(
-      solid,
-      frame,
-      along + side * width / 2,
-      y0,
-      y1,
-      glassOutward,
-      casingOutward,
-      -side,
-      COURTYARD_STONE_FACE,
-      side < 0 ? 0.68 : 0.76,
-    );
-  }
+interface CourtyardPunchedRhythmSummary {
+  readonly longSegments: number;
+  readonly baysPerSegment: number;
+  readonly largeRowsPerSegment: number;
+  readonly largeOpenings: number;
+  readonly upperOpenings: number;
+  readonly bayPitchMeters: number;
+  readonly largeWindowWidthMeters: number;
+  readonly largeWindowHeightMeters: number;
+  readonly verticalPitchMeters: number;
+  readonly casingMeters: number;
+  readonly revealDepthMeters: number;
+  readonly sillProjectionMeters: number;
+  readonly walkingScaleReveals: number;
 }
 
-function pushContinuousClerestoryCourses(
+function pushContinuousPunchedWindowCourses(
   solid: ReturnType<typeof createSink>,
   frame: FacadeFrame,
-  usableWidth: number,
+  courseWidth: number,
+  y0: number,
+  y1: number,
+  includeHeadReveal: boolean,
 ): void {
-  const centerY = 2.18;
-  const height = 1.08;
-  const y0 = centerY - height / 2;
-  const y1 = centerY + height / 2;
-  const glassOutward = 0.052;
-  const casingOutward = 0.28;
-  const strip = 0.17;
-  const faceWidth = usableWidth + strip * 2;
-  const revealWidth = usableWidth;
-  const half = revealWidth / 2;
-
-  // Continuous cast head and sill courses cross the small masonry gaps between
-  // panes. They pass behind the deeper brick pilasters, creating one coherent
-  // horizontal shadow line rather than a row of separate appliqué frames.
-  pushPanel(solid, frame, 0, y1 + strip / 2, faceWidth, strip, casingOutward, COURTYARD_STONE_FACE, 0.94);
-  pushPanel(solid, frame, 0, y0 - strip / 2, faceWidth, strip, casingOutward, COURTYARD_STONE_CAP, 0.98);
+  const half = courseWidth / 2;
+  // Aggregated pale head/sill faces are deliberate cost-by-redesign construction:
+  // one continuous narrow cast strip serves all six aligned punched openings in
+  // a row instead of paying for four separate applique frame rectangles around
+  // every opening. They remain shallow mineral casing/sill pieces, not dark
+  // floor-by-floor brick string courses.
+  pushPanel(solid, frame, 0, y1 + COURTYARD_WINDOW_CASING / 2, courseWidth, COURTYARD_WINDOW_CASING, COURTYARD_WINDOW_CASING_OUTWARD, COURTYARD_STONE_FACE, 0.92);
+  pushPanel(solid, frame, 0, y0 - COURTYARD_WINDOW_CASING / 2, courseWidth, COURTYARD_WINDOW_CASING, COURTYARD_WINDOW_SILL_OUTWARD, COURTYARD_STONE_CAP, 0.98);
+  // The underside of the head strip is the principal walking-scale reveal: it
+  // physically spans from the separated glazing plane to the deeper casing face,
+  // so the rhythm reads as punched construction rather than coplanar decoration.
+  if (!includeHeadReveal) return;
   pushOrientedQuad(
     solid,
-    facadePoint3(frame, -half, glassOutward, y1),
-    facadePoint3(frame, half, glassOutward, y1),
-    facadePoint3(frame, half, casingOutward, y1),
-    facadePoint3(frame, -half, casingOutward, y1),
+    facadePoint3(frame, -half, COURTYARD_WINDOW_GLASS_OUTWARD, y1),
+    facadePoint3(frame, half, COURTYARD_WINDOW_GLASS_OUTWARD, y1),
+    facadePoint3(frame, half, COURTYARD_WINDOW_CASING_OUTWARD, y1),
+    facadePoint3(frame, -half, COURTYARD_WINDOW_CASING_OUTWARD, y1),
     [0, -1, 0],
     COURTYARD_STONE_FACE,
     0.62,
   );
-  pushOrientedQuad(
-    solid,
-    facadePoint3(frame, -half, glassOutward, y0),
-    facadePoint3(frame, half, glassOutward, y0),
-    facadePoint3(frame, half, casingOutward, y0),
-    facadePoint3(frame, -half, casingOutward, y0),
-    [0, 1, 0],
-    COURTYARD_STONE_CAP,
-    0.96,
-  );
 }
 
+/** Evidence-bounded inner-court punched-window rhythm on the two measured
+ * 29.585 m long walls only. Counts and wall registration are direct/derived;
+ * dimensions are bounded regularized inference, not a measured window survey. */
 function pushCourtyardFacadeBands(
   solid: ReturnType<typeof createSink>,
   glazing: ReturnType<typeof createSink>,
   cx: number,
   cz: number,
-): { segments: number; bays: number; reveals: number } {
-  let segments = 0;
-  let bays = 0;
-  let reveals = 0;
+): CourtyardPunchedRhythmSummary {
+  let longSegments = 0;
+  let largeOpenings = 0;
+  let upperOpenings = 0;
+  let walkingScaleReveals = 0;
+  let bayPitchMeters = 0;
   for (const spec of courtyardWallSpecs(cx, cz)) {
-    pushContinuousClerestoryCourses(solid, spec.frame, spec.usable);
-    for (let bay = 0; bay < spec.bayCount; bay += 1) {
-      const along = -spec.usable / 2 + (bay + 0.5) * (spec.usable / spec.bayCount);
-      const width = Math.max(0.8, spec.usable / spec.bayCount - 0.5);
-      pushPanel(glazing, spec.frame, along, 2.18, width, 1.08, 0.052, GLASS, 0.54);
-      pushClerestoryReveal(solid, spec.frame, along, width);
-      bays += 1;
-      reveals += 1;
+    if (spec.length < 15) continue;
+    longSegments += 1;
+    bayPitchMeters = spec.length / COURTYARD_LONG_WALL_BAYS;
+    const firstCenterAlong = -spec.length / 2 + bayPitchMeters / 2;
+    const rhythmWidth = (COURTYARD_LONG_WALL_BAYS - 1) * bayPitchMeters + COURTYARD_LARGE_WINDOW_WIDTH + COURTYARD_WINDOW_CASING * 2;
+    walkingScaleReveals += 1;
+    for (let row = 0; row < COURTYARD_LARGE_WINDOW_ROWS; row += 1) {
+      const centerY = COURTYARD_FIRST_LARGE_WINDOW_CENTER_Y + row * COURTYARD_WINDOW_VERTICAL_PITCH;
+      const y0 = centerY - COURTYARD_LARGE_WINDOW_HEIGHT / 2;
+      const y1 = centerY + COURTYARD_LARGE_WINDOW_HEIGHT / 2;
+      pushContinuousPunchedWindowCourses(solid, spec.frame, rhythmWidth, y0, y1, row === 0);
+      const lowerHeight = COURTYARD_LARGE_WINDOW_HEIGHT * 0.4;
+      const upperHeight = COURTYARD_LARGE_WINDOW_HEIGHT - lowerHeight;
+      const divisionY = y0 + lowerHeight;
+      for (let bay = 0; bay < COURTYARD_LONG_WALL_BAYS; bay += 1) {
+        const along = firstCenterAlong + bay * bayPitchMeters;
+        const glassWidth = COURTYARD_LARGE_WINDOW_WIDTH - 0.04;
+        // The composite opening is split at 40/60 percent: a lower darker sash
+        // band and a visibly larger upper translucent field. Exact muntin sizes
+        // are unresolved, so restrained separated planes carry the division.
+        pushPanel(glazing, spec.frame, along, (y0 + divisionY) / 2, glassWidth, lowerHeight, COURTYARD_WINDOW_GLASS_OUTWARD, MEMGYM_GLASS, 0.48);
+        pushPanel(glazing, spec.frame, along, (divisionY + y1) / 2, glassWidth, upperHeight, COURTYARD_WINDOW_GLASS_OUTWARD, GLASS, 1.35);
+        for (const side of [-1, 1]) {
+          pushPanel(
+            solid,
+            spec.frame,
+            along + side * (COURTYARD_LARGE_WINDOW_WIDTH / 2 + COURTYARD_WINDOW_CASING / 2),
+            centerY,
+            COURTYARD_WINDOW_CASING,
+            COURTYARD_LARGE_WINDOW_HEIGHT,
+            COURTYARD_WINDOW_CASING_OUTWARD,
+            COURTYARD_STONE_FACE,
+            side < 0 ? 0.82 : 0.9,
+          );
+        }
+        largeOpenings += 1;
+      }
     }
-    segments += 1;
+
+    const upperCenterY = COURTYARD_FIRST_LARGE_WINDOW_CENTER_Y + COURTYARD_LARGE_WINDOW_ROWS * COURTYARD_WINDOW_VERTICAL_PITCH;
+    const upperY0 = upperCenterY - COURTYARD_UPPER_WINDOW_HEIGHT / 2;
+    const upperY1 = upperCenterY + COURTYARD_UPPER_WINDOW_HEIGHT / 2;
+    const upperRhythmWidth = (COURTYARD_LONG_WALL_BAYS - 1) * bayPitchMeters + COURTYARD_UPPER_WINDOW_WIDTH + COURTYARD_WINDOW_CASING * 2;
+    pushContinuousPunchedWindowCourses(solid, spec.frame, upperRhythmWidth, upperY0, upperY1, false);
+    for (let bay = 0; bay < COURTYARD_LONG_WALL_BAYS; bay += 1) {
+      const along = firstCenterAlong + bay * bayPitchMeters;
+      // One simplified smaller upper sash row is direct visible evidence. Its
+      // exact width/height and internal sash sizes remain bounded inference.
+      pushPanel(glazing, spec.frame, along, upperCenterY, COURTYARD_UPPER_WINDOW_WIDTH, COURTYARD_UPPER_WINDOW_HEIGHT, COURTYARD_WINDOW_GLASS_OUTWARD, GLASS, 0.92);
+      upperOpenings += 1;
+    }
   }
-  return { segments, bays, reveals };
+  return {
+    longSegments,
+    baysPerSegment: COURTYARD_LONG_WALL_BAYS,
+    largeRowsPerSegment: COURTYARD_LARGE_WINDOW_ROWS,
+    largeOpenings,
+    upperOpenings,
+    bayPitchMeters,
+    largeWindowWidthMeters: COURTYARD_LARGE_WINDOW_WIDTH,
+    largeWindowHeightMeters: COURTYARD_LARGE_WINDOW_HEIGHT,
+    verticalPitchMeters: COURTYARD_WINDOW_VERTICAL_PITCH,
+    casingMeters: COURTYARD_WINDOW_CASING,
+    revealDepthMeters: COURTYARD_WINDOW_CASING_OUTWARD - COURTYARD_WINDOW_GLASS_OUTWARD,
+    sillProjectionMeters: COURTYARD_WINDOW_SILL_OUTWARD - COURTYARD_WINDOW_CASING_OUTWARD,
+    walkingScaleReveals,
+  };
 }
 
 function pushCourtyardMasonryRelief(
   solid: ReturnType<typeof createSink>,
   cx: number,
   cz: number,
-): { plinthSegments: number; stringCourses: number; piers: number } {
+): { plinthSegments: number; rooflineTrimSegments: number; stringCourses: number; piers: number } {
   let plinthSegments = 0;
-  let stringCourses = 0;
-  let piers = 0;
+  let rooflineTrimSegments = 0;
   for (const spec of courtyardWallSpecs(cx, cz)) {
     // The lower court finish is about 1.2 m above the building pad datum, so
     // the original buried base band is replaced visually by a court-contact
     // plinth and a projecting water-table course at the measured wall plane.
-    pushProjectingHorizontalCourse(solid, spec.frame, 1.62, 0.82, 0.25, BRICK_DARK, 0.92);
+    pushPanel(solid, spec.frame, 0, 1.62, Math.max(0.5, spec.frame.length - 0.42), 0.82, 0.25, BRICK_DARK, 0.92);
     plinthSegments += 1;
-    for (const y of [3.34, 6.76, 10.18, 13.6, 18.12]) {
-      const eaveCourse = y > 17;
-      pushProjectingHorizontalCourse(solid, spec.frame, y, eaveCourse ? 0.24 : 0.18, eaveCourse ? 0.26 : 0.19, BRICK_DARK, eaveCourse ? 0.98 : 0.94);
-      stringCourses += 1;
-    }
-    const bayWidth = spec.usable / spec.bayCount;
-    for (let boundary = 0; boundary <= spec.bayCount; boundary += 1) {
-      const along = -spec.usable / 2 + boundary * bayWidth;
-      pushCourtyardPier(solid, spec.frame, along);
-      piers += 1;
-    }
+    // Replacement-first ownership: the unsupported dark floor-by-floor string
+    // grid and fabricated full-height pilasters are gone. Only the shallow pale
+    // roofline trim visible in the renovation evidence remains; its exact
+    // profile is unresolved bounded inference rather than a measured cornice.
+    pushPanel(solid, spec.frame, 0, 18.12, Math.max(0.5, spec.frame.length - 0.42), 0.24, 0.24, COURTYARD_STONE_CAP, 0.96);
+    rooflineTrimSegments += 1;
   }
-  return { plinthSegments, stringCourses, piers };
+  return { plinthSegments, rooflineTrimSegments, stringCourses: 0, piers: 0 };
 }
 
 function pushSlopedRoutePlinth(
@@ -3811,10 +3847,27 @@ export function buildNewCabellLandmark(
     courtyardExposedMulchBedSurface: true,
     courtyardSpeciesLevelPlanting: false,
     courtyardPlantingBedWidthMeters: courtyardLandscape.plantingBedWidthMeters,
-    courtyardFacadeClerestorySegments: courtyardFacadeBands.segments,
-    courtyardFacadeClerestoryBays: courtyardFacadeBands.bays,
-    courtyardClerestoryWalkingScaleReveals: courtyardFacadeBands.reveals,
+    courtyardFacadeClerestorySegments: 0,
+    courtyardFacadeClerestoryBays: 0,
+    courtyardClerestoryWalkingScaleReveals: 0,
+    courtyardUnsupportedLowClerestoryStrips: 0,
+    courtyardFabricatedFullHeightMasonryPiers: 0,
+    courtyardDarkFloorStringCourses: 0,
+    courtyardPunchedWindowLongWallSegments: courtyardFacadeBands.longSegments,
+    courtyardPunchedWindowBaysPerLongSegment: courtyardFacadeBands.baysPerSegment,
+    courtyardPunchedWindowLargeRowsPerLongSegment: courtyardFacadeBands.largeRowsPerSegment,
+    courtyardPunchedWindowLargeOpenings: courtyardFacadeBands.largeOpenings,
+    courtyardPunchedWindowUpperOpenings: courtyardFacadeBands.upperOpenings,
+    courtyardPunchedWindowBayPitchMeters: courtyardFacadeBands.bayPitchMeters,
+    courtyardPunchedWindowLargeWidthMeters: courtyardFacadeBands.largeWindowWidthMeters,
+    courtyardPunchedWindowLargeHeightMeters: courtyardFacadeBands.largeWindowHeightMeters,
+    courtyardPunchedWindowVerticalPitchMeters: courtyardFacadeBands.verticalPitchMeters,
+    courtyardPunchedWindowCasingMeters: courtyardFacadeBands.casingMeters,
+    courtyardPunchedWindowRevealDepthMeters: courtyardFacadeBands.revealDepthMeters,
+    courtyardPunchedWindowSillProjectionMeters: courtyardFacadeBands.sillProjectionMeters,
+    courtyardPunchedWindowWalkingScaleReveals: courtyardFacadeBands.walkingScaleReveals,
     courtyardMasonryPlinthSegments: courtyardMasonry.plinthSegments,
+    courtyardPaleRooflineTrimSegments: courtyardMasonry.rooflineTrimSegments,
     courtyardProjectingStringCourses: courtyardMasonry.stringCourses,
     courtyardFullHeightMasonryPiers: courtyardMasonry.piers,
     solidRouteWallMasonrySegments: solidRouteMasonry.wallSegments,
@@ -3875,7 +3928,7 @@ export function buildNewCabellLandmark(
         "full-height shallow brick bay piers are inferred masonry depth structure; their 0.22 m projection is a walking-scale design derivation, not a surveyed dimension",
         "terrace rail and porch profiles are restrained representations of documented renovation elements",
         "the west/north open flat-bar stair rails, thin plate stringers, vertex uprights, and alternating metal tread tints are inferred industrial construction details bounded by the measured stair centerlines rather than surveyed member sizes; the east courtyard switchback instead uses broad pale closed mineral treads, flat width-derived landings, and deep closed edge cheeks inferred from the courtyard terrace evidence, while its measured handrail tag is not visually reconstructed because post spacing/member sizes and landing turns are unmeasured",
-        "low segmented curved stone edge profile, continuous rounded planting-mass profiles/heights, recessed control-joint sizes, courtyard clerestory bay spacing, projecting clerestory reveals, full-height shallow masonry pilasters/string courses/plinths, sloped solid-route-wall foundation/pilaster/eave relief, and glass-stair portal surround sizes are inferred from renovation photography and bounded inside the measured courtyard circulation rather than surveyed dimensions; no unjointed monolithic concrete finish plate, duplicated walkway cheek ribbon, triangular shrub-sheet construction, broad decorative mulch sheet, continuous seat-height retaining wall, or window-by-window courtyard facade survey is claimed",
+        "low segmented curved stone edge profile, continuous rounded planting-mass profiles/heights, recessed control-joint sizes, courtyard punched-window dimensions/vertical pitch/casing/reveal/sill/roofline profiles, sloped solid-route-wall foundation/pilaster/eave relief, and glass-stair portal surround sizes are inferred from renovation photography and bounded inside the measured courtyard circulation rather than surveyed dimensions; the inner-court six-bay/four-large-row rhythm is registered to measured 29.585 m wall segments but is regularized evidence-bounded fenestration, not a window-by-window survey; no unjointed monolithic concrete finish plate, duplicated walkway cheek ribbon, triangular shrub-sheet construction, broad decorative mulch sheet, continuous seat-height retaining wall, or measured courtyard window survey is claimed",
         "regular transverse soapstone cap-unit joints are evidenced construction segmentation, but their 1.25 m target pitch, 8 mm seam-shadow abstraction, millimetric non-coplanar visualization offset, and lack of claimed support registration are bounded inference rather than surveyed spacing/depth/registration",
         "the east OSM eighteen-step tag is preserved as semantic evidence but treated as partial flight evidence because applying it to the whole six-metre measured rise would create non-walkable 343 mm risers",
       ],

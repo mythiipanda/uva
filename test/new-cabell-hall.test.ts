@@ -123,43 +123,40 @@ function horizontalTrianglesAt(object: THREE.Object3D, targetY: number, toleranc
   return count;
 }
 
-interface CourtyardReliefGeometrySummary {
-  protrudingVertices: number;
-  wallAttachmentVertices: number;
-  lowReliefVertices: number;
-  clerestoryRevealVertices: number;
-  minimumContactReliefY: number;
-  maximumContactReliefY: number;
+interface CourtyardPunchedWindowGeometrySummary {
+  largeGlassVertices: number;
+  upperGlassVertices: number;
+  rowCount: number;
+  glassEdgeColumnCount: number;
+  lowestHeadRevealVertices: number;
+  minimumGlassOutward: number;
+  maximumGlassOutward: number;
+  minimumCasingOutward: number;
 }
 
-function courtyardReliefGeometrySummary(object: THREE.Object3D): CourtyardReliefGeometrySummary {
-  // Same measured inner-U wall controls used by the landmark, plus the solid
-  // east return that dominates the fixed inner-court view. The test
-  // independently verifies that the emitted walking-scale relief is attached
-  // to those wall planes and grounded at the lower-court finish rather than
-  // floating as decorative cards.
-  const wallSegments: readonly (readonly [readonly [number, number], readonly [number, number]])[] = [
+function courtyardPunchedWindowGeometrySummary(object: THREE.Object3D): CourtyardPunchedWindowGeometrySummary {
+  const longWalls: readonly (readonly [readonly [number, number], readonly [number, number]])[] = [
     [[-176.3, 326.0], [-149.0, 337.4]],
-    [[-148.3, 335.7], [-143.0, 337.9]],
-    [[-143.0, 337.9], [-137.1, 340.3]],
     [[-137.8, 342.0], [-110.5, 353.4]],
-    [[-110.5, 353.4], [-104.1, 338.1]],
   ];
-  const courtFloorLocalY = -14.62 - object.position.y;
-  let protrudingVertices = 0;
-  let wallAttachmentVertices = 0;
-  let lowReliefVertices = 0;
-  let clerestoryRevealVertices = 0;
-  let minimumContactReliefY = Infinity;
-  let maximumContactReliefY = -Infinity;
+  const rowCenters = [3.55, 6.95, 10.35, 13.75];
+  const rowHits = new Set<number>();
+  const edgeColumns = new Set<string>();
+  let largeGlassVertices = 0;
+  let upperGlassVertices = 0;
+  let lowestHeadRevealVertices = 0;
+  let minimumGlassOutward = Infinity;
+  let maximumGlassOutward = -Infinity;
+  let minimumCasingOutward = Infinity;
   object.traverse((child) => {
     if (!(child instanceof THREE.Mesh)) return;
     const position = child.geometry.getAttribute("position");
+    const color = child.geometry.getAttribute("color");
     for (let index = 0; index < position.count; index += 1) {
       const x = position.getX(index);
       const y = position.getY(index);
       const z = position.getZ(index);
-      for (const [a, b] of wallSegments) {
+      for (const [wallIndex, [a, b]] of longWalls.entries()) {
         const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
         const tx = (b[0] - a[0]) / length;
         const tz = (b[1] - a[1]) / length;
@@ -169,30 +166,37 @@ function courtyardReliefGeometrySummary(object: THREE.Object3D): CourtyardRelief
         const mz = (a[1] + b[1]) / 2 - object.position.z;
         const along = (x - mx) * tx + (z - mz) * tz;
         const outward = (x - mx) * nx + (z - mz) * nz;
-        if (Math.abs(along) > length / 2 + 0.25 || outward < -0.012 || outward > 0.52) continue;
-        // The horizontal projection ledges and reveal/pier return planes all
-        // retain inner vertices within 22 mm of the measured wall plane. Those
-        // vertices are the physical attachment condition that rules out
-        // unsupported floating decoration.
-        if (outward >= 0.005 && outward <= 0.022) wallAttachmentVertices += 1;
-        if (outward < 0.04) continue;
-        protrudingVertices += 1;
-        if (y < courtFloorLocalY + 1) lowReliefVertices += 1;
-        if (y >= courtFloorLocalY + 0.35 && y <= courtFloorLocalY + 1.7) clerestoryRevealVertices += 1;
-        if (Math.abs(y - courtFloorLocalY) < 0.09) {
-          minimumContactReliefY = Math.min(minimumContactReliefY, y);
-          maximumContactReliefY = Math.max(maximumContactReliefY, y);
+        if (Math.abs(along) > length / 2 + 0.05 || outward < -0.01 || outward > 0.32) continue;
+        const blueGlassVertex = color && color.getZ(index) > color.getX(index) + 0.025;
+        if (blueGlassVertex && outward > 0.045 && outward < 0.065) {
+          minimumGlassOutward = Math.min(minimumGlassOutward, outward);
+          maximumGlassOutward = Math.max(maximumGlassOutward, outward);
+          for (const [rowIndex, centerY] of rowCenters.entries()) {
+            if (Math.abs(y - centerY) <= 1.13) {
+              rowHits.add(rowIndex);
+              largeGlassVertices += 1;
+              edgeColumns.add(`${wallIndex}:${Math.round(along * 50) / 50}`);
+              break;
+            }
+          }
+          if (Math.abs(y - 17.15) <= 0.6) upperGlassVertices += 1;
+        }
+        if (!blueGlassVertex) {
+          if (outward >= 0.17) minimumCasingOutward = Math.min(minimumCasingOutward, outward);
+          if (Math.abs(y - 4.675) <= 0.006 && outward >= 0.05 && outward <= 0.19) lowestHeadRevealVertices += 1;
         }
       }
     }
   });
   return {
-    protrudingVertices,
-    wallAttachmentVertices,
-    lowReliefVertices,
-    clerestoryRevealVertices,
-    minimumContactReliefY,
-    maximumContactReliefY,
+    largeGlassVertices,
+    upperGlassVertices,
+    rowCount: rowHits.size,
+    glassEdgeColumnCount: edgeColumns.size,
+    lowestHeadRevealVertices,
+    minimumGlassOutward,
+    maximumGlassOutward,
+    minimumCasingOutward,
   };
 }
 
@@ -309,21 +313,40 @@ describe("New Cabell Hall measured massing", () => {
     materials.dispose();
   });
 
+  it("is deterministic across repeated isolated constructions", () => {
+    const first = buildNewCabell();
+    const second = buildNewCabell();
+    const positions = (object: THREE.Object3D): number[] => {
+      const values: number[] = [];
+      object.traverse((child) => {
+        if (!(child instanceof THREE.Mesh)) return;
+        const position = child.geometry.getAttribute("position");
+        for (let index = 0; index < position.count; index += 1) values.push(position.getX(index), position.getY(index), position.getZ(index));
+      });
+      return values;
+    };
+    expect(triangleCount(second.landmark)).toBe(triangleCount(first.landmark));
+    expect(positions(second.landmark)).toEqual(positions(first.landmark));
+    first.materials.dispose();
+    second.materials.dispose();
+  });
+
   it("stays within the landmark triangle budget and labels inferred details honestly", () => {
     const { materials, landmark } = buildNewCabell();
     const triangles = triangleCount(landmark);
 
-    // NCCOURTSECTION4 parent-approved positive delta: the exact pre-lane
-    // total was 3,341 triangles. Continuous widened bed ownership, scan-proved
-    // south mulch rails, and 39 twelve-facet volumetric shrub mounds add 463
-    // triangles while preserving two merged meshes. That cost is deliberate
-    // quality spend, still negligible beside the roughly half-million-triangle
-    // rendered views; no material, texture, program, light, collision, or
-    // draw-call bucket is added.
-    expect(triangles).toBe(3804);
-    expect(triangles).toBeGreaterThan(3341);
-    expect(triangles - 3341).toBe(463);
-    expect(triangles).toBeLessThanOrEqual(3900);
+    // NCFACADE2 replacement-first positive delta: the exact post-planting
+    // pre-lane total was 3,804 triangles. Removing the unsupported inner-U
+    // clerestory strips, fabricated full-height piers, and dark floor-by-floor
+    // string courses funds most of the measured-wall-registered punched-window
+    // rhythm; the exact net is +156 triangles. Aggregated head/sill strips and
+    // restrained separated planes are deliberate cost-by-redesign, keeping the
+    // parent target <=3,965 and hard ceiling <=4,050 with no added material,
+    // texture, program, light, collision, mesh bucket, or draw-call owner.
+    expect(triangles).toBe(3960);
+    expect(triangles).toBeGreaterThan(3804);
+    expect(triangles - 3804).toBe(156);
+    expect(triangles).toBeLessThanOrEqual(3965);
     let mergedMeshCount = 0;
     landmark.traverse((child) => {
       if (child instanceof THREE.Mesh) mergedMeshCount += 1;
@@ -380,11 +403,40 @@ describe("New Cabell Hall measured massing", () => {
     expect(features.courtyardExposedMulchBedSurface).toBe(true);
     expect(features.courtyardSpeciesLevelPlanting).toBe(false);
     expect(features.courtyardPlantingBedWidthMeters).toBeLessThanOrEqual(2.6);
-    expect(features.courtyardFacadeClerestoryBays).toBeGreaterThanOrEqual(6);
-    expect(features.courtyardClerestoryWalkingScaleReveals).toBe(features.courtyardFacadeClerestoryBays);
+    // NCFACADE2: the false low clerestory/grid ownership is exactly zero.
+    // Six regularized bays and four large composite rows are explicit on each
+    // of the two measured 29.585 m long inner-U walls, plus one simplified
+    // smaller upper opening per bay. Dimensions are bounded inference, not a
+    // measured window survey.
+    expect(features.courtyardFacadeClerestorySegments).toBe(0);
+    expect(features.courtyardFacadeClerestoryBays).toBe(0);
+    expect(features.courtyardClerestoryWalkingScaleReveals).toBe(0);
+    expect(features.courtyardUnsupportedLowClerestoryStrips).toBe(0);
+    expect(features.courtyardFabricatedFullHeightMasonryPiers).toBe(0);
+    expect(features.courtyardDarkFloorStringCourses).toBe(0);
+    expect(features.courtyardPunchedWindowLongWallSegments).toBe(2);
+    expect(features.courtyardPunchedWindowBaysPerLongSegment).toBe(6);
+    expect(features.courtyardPunchedWindowLargeRowsPerLongSegment).toBe(4);
+    expect(features.courtyardPunchedWindowLargeOpenings).toBe(48);
+    expect(features.courtyardPunchedWindowUpperOpenings).toBe(12);
+    expect(features.courtyardPunchedWindowBayPitchMeters).toBeCloseTo(29.58462438497403 / 6, 5);
+    expect(features.courtyardPunchedWindowLargeWidthMeters).toBeGreaterThanOrEqual(3.0);
+    expect(features.courtyardPunchedWindowLargeWidthMeters).toBeLessThanOrEqual(3.4);
+    expect(features.courtyardPunchedWindowLargeHeightMeters).toBeGreaterThanOrEqual(2.0);
+    expect(features.courtyardPunchedWindowLargeHeightMeters).toBeLessThanOrEqual(2.4);
+    expect(features.courtyardPunchedWindowVerticalPitchMeters).toBeGreaterThanOrEqual(3.3);
+    expect(features.courtyardPunchedWindowVerticalPitchMeters).toBeLessThanOrEqual(3.5);
+    expect(features.courtyardPunchedWindowCasingMeters).toBeGreaterThanOrEqual(0.08);
+    expect(features.courtyardPunchedWindowCasingMeters).toBeLessThanOrEqual(0.15);
+    expect(features.courtyardPunchedWindowRevealDepthMeters).toBeGreaterThanOrEqual(0.08);
+    expect(features.courtyardPunchedWindowRevealDepthMeters).toBeLessThanOrEqual(0.14);
+    expect(features.courtyardPunchedWindowSillProjectionMeters).toBeGreaterThanOrEqual(0.06);
+    expect(features.courtyardPunchedWindowSillProjectionMeters).toBeLessThanOrEqual(0.12);
+    expect(features.courtyardPunchedWindowWalkingScaleReveals).toBe(2);
+    expect(features.courtyardPaleRooflineTrimSegments).toBe(4);
     expect(features.courtyardMasonryPlinthSegments).toBeGreaterThanOrEqual(4);
-    expect(features.courtyardProjectingStringCourses).toBeGreaterThanOrEqual(16);
-    expect(features.courtyardFullHeightMasonryPiers).toBeGreaterThanOrEqual(14);
+    expect(features.courtyardProjectingStringCourses).toBe(0);
+    expect(features.courtyardFullHeightMasonryPiers).toBe(0);
     expect(features.solidRouteWallMasonrySegments).toBe(4);
     expect(features.solidRouteWallSlopedPlinthSegments).toBe(3);
     expect(features.solidRouteWallCourtPlinthSegments).toBe(1);
@@ -419,20 +471,22 @@ describe("New Cabell Hall measured massing", () => {
     });
     expect(courtMetadataTriangles).toBeGreaterThan(250);
 
-    // Independent geometry proof for NC9: relief is not a recolor or a set of
-    // hovering cards. Many vertices project 40-480 mm from the measured inner-U
-    // wall planes; separate inner vertices remain within 22 mm as attachment/
-    // return geometry, and the lowest protruding plinth/pier vertices meet the
-    // lower-court finish within 45 mm rather than floating above it.
-    const relief = courtyardReliefGeometrySummary(landmark);
-    const courtFloorLocalY = -14.62 - landmark.position.y;
-    expect(relief.protrudingVertices).toBeGreaterThan(700);
-    expect(relief.wallAttachmentVertices).toBeGreaterThan(100);
-    expect(relief.lowReliefVertices).toBeGreaterThan(250);
-    expect(relief.clerestoryRevealVertices).toBeGreaterThan(300);
-    expect(relief.minimumContactReliefY - courtFloorLocalY).toBeGreaterThanOrEqual(0.005);
-    expect(relief.minimumContactReliefY - courtFloorLocalY).toBeLessThanOrEqual(0.045);
-    expect(relief.maximumContactReliefY - courtFloorLocalY).toBeLessThanOrEqual(0.12);
+    // Independent geometry proof for NCFACADE2: the long-wall punched rhythm
+    // is real separated geometry rather than coplanar window stickers. The
+    // triangle-soup vertex counts are exact consequences of 48 composite large
+    // openings (two glazing quads each) and 12 simplified upper sashes (one
+    // glazing quad each). Twelve vertical glass edge columns per long wall are
+    // the paired edges of the six regular bays. The lowest continuous head
+    // reveal retains a physical underside surface spanning from glass to casing.
+    const punched = courtyardPunchedWindowGeometrySummary(landmark);
+    expect(punched.largeGlassVertices).toBe(48 * 12);
+    expect(punched.upperGlassVertices).toBe(12 * 6);
+    expect(punched.rowCount).toBe(4);
+    expect(punched.glassEdgeColumnCount).toBe(24);
+    expect(punched.lowestHeadRevealVertices).toBeGreaterThanOrEqual(12);
+    expect(punched.minimumGlassOutward).toBeGreaterThan(0.04);
+    expect(punched.maximumGlassOutward).toBeLessThan(0.07);
+    expect(punched.minimumCasingOutward).toBeGreaterThanOrEqual(0.16);
 
     const routeRelief = solidRouteReliefGeometrySummary(landmark);
     expect(routeRelief.protrudingVertices).toBeGreaterThan(150);
@@ -1138,7 +1192,7 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
     expect(support).toHaveLength(94);
     // The metadata recipients are unchanged; only the lane-local continuous
     // planting/mulch construction raises the non-recipient landmark total.
-    expect(triangles.filter((triangle) => triangle.benchLightRole === null)).toHaveLength(3804 - 126);
+    expect(triangles.filter((triangle) => triangle.benchLightRole === null)).toHaveLength(3960 - 126);
 
     const recipients = [...gravel, ...underside, ...support];
     for (const triangle of recipients) {
