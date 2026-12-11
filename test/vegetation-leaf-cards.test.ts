@@ -593,12 +593,12 @@ describe("instanced leaf-card vegetation", () => {
     expect(depth.map).toBe(color.map);
     expect(depth.alphaTest).toBeCloseTo(color.alphaTest, 5);
     expect(depth.side).toBe(THREE.DoubleSide);
-    expect(depth.customProgramCacheKey()).toContain("leaf-canopy-depth-v3");
+    expect(depth.customProgramCacheKey()).toContain("leaf-canopy-depth-v6");
 
     const shader = {
       uniforms: {} as Record<string, unknown>,
       vertexShader: "#include <common>\n#include <uv_vertex>\n#include <begin_vertex>\n#include <project_vertex>",
-      fragmentShader: "#include <common>\n#include <map_fragment>\n#include <alphatest_fragment>\n#include <alphahash_fragment>",
+      fragmentShader: "#include <common>\n#include <map_fragment>\n#include <alphamap_fragment>\n#include <alphatest_fragment>\n#include <alphahash_fragment>",
     };
     (depth.onBeforeCompile as unknown as (target: typeof shader, renderer: null) => void)(shader, null);
     expect(shader.uniforms.uvaLeafThinStart).toBe(LEAF_CANOPY_UNIFORMS.thinStart);
@@ -606,6 +606,11 @@ describe("instanced leaf-card vegetation", () => {
     expect(shader.uniforms.uvaLeafCloseStart).toBe(LEAF_CANOPY_UNIFORMS.closeStart);
     expect(shader.uniforms.uvaLeafCloseEnd).toBe(LEAF_CANOPY_UNIFORMS.closeEnd);
     expect(shader.uniforms.uvaLeafViewPosition).toBe(LEAF_CANOPY_UNIFORMS.viewPosition);
+    expect(shader.fragmentShader).toContain("uvaLeafAlpha = uvaPhotoLeaf.a");
+    expect(shader.fragmentShader).toContain("diffuseColor.a = uvaLeafAlpha");
+    expect(shader.fragmentShader.indexOf("uvaLeafAlpha = uvaPhotoLeaf.a")).toBeLessThan(shader.fragmentShader.indexOf("diffuseColor.a = uvaLeafAlpha"));
+    expect(shader.fragmentShader.indexOf("diffuseColor.a = uvaLeafAlpha")).toBeGreaterThan(shader.fragmentShader.indexOf("#include <alphamap_fragment>"));
+    expect(shader.fragmentShader.indexOf("diffuseColor.a = uvaLeafAlpha")).toBeLessThan(shader.fragmentShader.indexOf("#include <alphatest_fragment>"));
 
     expect(shader.vertexShader).toContain("attribute vec3 aLeafNormal");
     expect(shader.vertexShader).toContain("uvaScallop");
@@ -821,7 +826,7 @@ describe("instanced leaf-card vegetation", () => {
     expect(shader.fragmentShader).toContain("uvaCanopyGrazingEdge");
     expect(shader.fragmentShader).toContain("uvaLotlWashAmount * (0.24 + uvaCanopyUpFill");
     expect(shader.fragmentShader).not.toContain("vec3 outgoingLight = uvaStylized + totalEmissiveRadiance;");
-    expect(material.customProgramCacheKey()).toContain("leaf-canopy-instanced-v6");
+    expect(material.customProgramCacheKey()).toContain("leaf-canopy-instanced-v9");
     vegetation.dispose();
   });
 

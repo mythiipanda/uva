@@ -8,6 +8,7 @@ import { BETA_BRIDGE_PAINTS, type GameplayEvent, type QuestContext, type QuestSt
 import { createWorldRuntime, type WorldRuntime, type WorldRuntimeMount } from "@/game/world/runtime";
 import { colonnadePaverTextureStatus, preloadColonnadePaverTextures } from "@/game/world/landmarks/lawn";
 import { facadeBrickPackedAtlasTexture, facadeBrickTextureDiagnostics } from "@/game/render/facade-brick-texture";
+import { leafset027ClusterAtlasTexture, leafset027TextureDiagnostics } from "@/game/world/vegetation-leaf-photo-texture";
 import { createTeleportPlanner, type TeleportPlanner } from "@/game/world/teleport";
 import { createPlaceIndex, createPlaceResolutionTarget, type PlaceIndex } from "@/game/world/place-index";
 import {
@@ -539,6 +540,7 @@ export class GameEngine {
         getRendererInfo: () => { calls: number; triangles: number; geometries: number; textures: number; programs: number };
         getPaverProofStatus: () => Record<string, unknown> | null;
         getFacadeBrickProofStatus: () => Record<string, unknown>;
+        getLeafsetPhotoProofStatus: () => Record<string, unknown>;
         getQualityStatus: () => Readonly<QualityStatus>;
         getPlayer: () => { x: number; y: number; z: number; yaw: number } | null;
         getNavigationStatus: () => { ready: boolean };
@@ -607,6 +609,28 @@ export class GameEngine {
         const image = texture.image as { width?: number; height?: number; complete?: boolean } | undefined;
         return {
           ...facadeBrickTextureDiagnostics(),
+          texture: {
+            name: texture.name,
+            width: image?.width ?? 0,
+            height: image?.height ?? 0,
+            complete: image?.complete ?? true,
+            colorSpace: texture.colorSpace,
+            generateMipmaps: texture.generateMipmaps,
+            minFilter: texture.minFilter,
+            anisotropy: texture.anisotropy,
+          },
+        };
+      },
+      getLeafsetPhotoProofStatus: () => {
+        const texture = leafset027ClusterAtlasTexture();
+        const image = texture.image as { width?: number; height?: number; complete?: boolean } | undefined;
+        let sceneLightCount = 0;
+        this.scene?.traverse((object) => {
+          if ((object as THREE.Light).isLight) sceneLightCount += 1;
+        });
+        return {
+          ...leafset027TextureDiagnostics(),
+          sceneLightCount,
           texture: {
             name: texture.name,
             width: image?.width ?? 0,

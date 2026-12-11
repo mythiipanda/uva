@@ -1,0 +1,3504 @@
+{
+  "name": "leafset027-cluster-atlas",
+  "output": {
+    "file": "leafset027-cluster-atlas.webp",
+    "format": "RGBA WebP",
+    "gpuBytesIncludingMipmaps": 1398101,
+    "height": 512,
+    "networkBytes": 43400,
+    "sha256": "811c5953888b5306592f55cbf7d7022073d054d0e61c86f89edc75f86471ffa7",
+    "width": 512
+  },
+  "source": {
+    "license": "ambientCG CC0",
+    "url": "https://ambientcg.com/get?file=LeafSet027_1K-JPG.zip",
+    "zipBytes": 4685585,
+    "zipSha256": "d11ec35227d921e422b69279a12b94dfbe65d2f168511d472fc97e530d961f0e"
+  },
+  "tiles": [
+    {
+      "alphaAtLeast87Coverage": 0.439331,
+      "alphaGreaterThan180Coverage": 0.433929,
+      "binaryishAlphaCoverage": 0.986465,
+      "maxPlacedLeafWidthTileWidths": 0.23745,
+      "medianPlacedLeafWidthTileWidths": 0.20113,
+      "outerSixteenthTransparency": 1.0,
+      "placedLeaves": 85,
+      "placements": [
+        {
+          "center": [
+            0.75901,
+            0.58968
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.24594,
+          "rotationDegrees": 338.7277,
+          "widthTileWidths": 0.2187
+        },
+        {
+          "center": [
+            0.30826,
+            0.67692
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.29247,
+          "rotationDegrees": 6.0796,
+          "widthTileWidths": 0.23437
+        },
+        {
+          "center": [
+            0.55267,
+            0.40841
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.18134,
+          "rotationDegrees": 72.6924,
+          "widthTileWidths": 0.16703
+        },
+        {
+          "center": [
+            0.58866,
+            0.73238
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.20953,
+          "rotationDegrees": 91.2875,
+          "widthTileWidths": 0.1687
+        },
+        {
+          "center": [
+            0.24194,
+            0.50962
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.28454,
+          "rotationDegrees": 282.0814,
+          "widthTileWidths": 0.22555
+        },
+        {
+          "center": [
+            0.70081,
+            0.54317
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.2427,
+          "rotationDegrees": 28.4834,
+          "widthTileWidths": 0.18541
+        },
+        {
+          "center": [
+            0.29348,
+            0.71285
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.27614,
+          "rotationDegrees": 53.5005,
+          "widthTileWidths": 0.21228
+        },
+        {
+          "center": [
+            0.47211,
+            0.41894
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.25379,
+          "rotationDegrees": 339.6352,
+          "widthTileWidths": 0.18633
+        },
+        {
+          "center": [
+            0.71862,
+            0.60886
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.293,
+          "rotationDegrees": 29.1139,
+          "widthTileWidths": 0.19823
+        },
+        {
+          "center": [
+            0.22852,
+            0.44134
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.25228,
+          "rotationDegrees": 162.408,
+          "widthTileWidths": 0.22434
+        },
+        {
+          "center": [
+            0.713,
+            0.26492
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.22731,
+          "rotationDegrees": 31.5781,
+          "widthTileWidths": 0.18215
+        },
+        {
+          "center": [
+            0.42973,
+            0.72274
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.18892,
+          "rotationDegrees": 344.5267,
+          "widthTileWidths": 0.174
+        },
+        {
+          "center": [
+            0.40296,
+            0.43313
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.21357,
+          "rotationDegrees": 347.6843,
+          "widthTileWidths": 0.17195
+        },
+        {
+          "center": [
+            0.80469,
+            0.55643
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.21937,
+          "rotationDegrees": 189.5235,
+          "widthTileWidths": 0.17389
+        },
+        {
+          "center": [
+            0.33616,
+            0.60689
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.28847,
+          "rotationDegrees": 87.7705,
+          "widthTileWidths": 0.22037
+        },
+        {
+          "center": [
+            0.67064,
+            0.29412
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.24905,
+          "rotationDegrees": 267.7216,
+          "widthTileWidths": 0.19146
+        },
+        {
+          "center": [
+            0.60176,
+            0.66118
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.23764,
+          "rotationDegrees": 286.5556,
+          "widthTileWidths": 0.17447
+        },
+        {
+          "center": [
+            0.26894,
+            0.43769
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.25907,
+          "rotationDegrees": 176.7825,
+          "widthTileWidths": 0.17528
+        },
+        {
+          "center": [
+            0.68379,
+            0.40161
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.23126,
+          "rotationDegrees": 207.3105,
+          "widthTileWidths": 0.20565
+        },
+        {
+          "center": [
+            0.35494,
+            0.74631
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.26035,
+          "rotationDegrees": 331.5451,
+          "widthTileWidths": 0.20863
+        },
+        {
+          "center": [
+            0.41124,
+            0.39378
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.22991,
+          "rotationDegrees": 164.8854,
+          "widthTileWidths": 0.21176
+        },
+        {
+          "center": [
+            0.74219,
+            0.58561
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.29091,
+          "rotationDegrees": 317.2789,
+          "widthTileWidths": 0.23421
+        },
+        {
+          "center": [
+            0.3827,
+            0.54999
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.20692,
+          "rotationDegrees": 160.8428,
+          "widthTileWidths": 0.16402
+        },
+        {
+          "center": [
+            0.65643,
+            0.42081
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.25451,
+          "rotationDegrees": 68.6021,
+          "widthTileWidths": 0.19443
+        },
+        {
+          "center": [
+            0.64157,
+            0.76758
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.26779,
+          "rotationDegrees": 17.1316,
+          "widthTileWidths": 0.20587
+        },
+        {
+          "center": [
+            0.23047,
+            0.41146
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.26547,
+          "rotationDegrees": 202.351,
+          "widthTileWidths": 0.1949
+        },
+        {
+          "center": [
+            0.69222,
+            0.54553
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.25131,
+          "rotationDegrees": 15.137,
+          "widthTileWidths": 0.17003
+        },
+        {
+          "center": [
+            0.22809,
+            0.68056
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.24331,
+          "rotationDegrees": 261.9068,
+          "widthTileWidths": 0.21636
+        },
+        {
+          "center": [
+            0.52646,
+            0.31839
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.29207,
+          "rotationDegrees": 88.1993,
+          "widthTileWidths": 0.23404
+        },
+        {
+          "center": [
+            0.66586,
+            0.80552
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.18003,
+          "rotationDegrees": 81.5284,
+          "widthTileWidths": 0.16582
+        },
+        {
+          "center": [
+            0.35097,
+            0.52413
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.2692,
+          "rotationDegrees": 55.87,
+          "widthTileWidths": 0.21673
+        },
+        {
+          "center": [
+            0.64673,
+            0.50939
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.21569,
+          "rotationDegrees": 5.9501,
+          "widthTileWidths": 0.17098
+        },
+        {
+          "center": [
+            0.39367,
+            0.73438
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.30916,
+          "rotationDegrees": 308.9693,
+          "widthTileWidths": 0.23618
+        },
+        {
+          "center": [
+            0.43306,
+            0.49929
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.22006,
+          "rotationDegrees": 121.0113,
+          "widthTileWidths": 0.16917
+        },
+        {
+          "center": [
+            0.76758,
+            0.64805
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.2612,
+          "rotationDegrees": 326.0193,
+          "widthTileWidths": 0.19177
+        },
+        {
+          "center": [
+            0.25977,
+            0.56936
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.32924,
+          "rotationDegrees": 254.2733,
+          "widthTileWidths": 0.22275
+        },
+        {
+          "center": [
+            0.57775,
+            0.21811
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.20715,
+          "rotationDegrees": 0.5345,
+          "widthTileWidths": 0.18421
+        },
+        {
+          "center": [
+            0.52657,
+            0.63833
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.20001,
+          "rotationDegrees": 124.4136,
+          "widthTileWidths": 0.16027
+        },
+        {
+          "center": [
+            0.30764,
+            0.47965
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.23979,
+          "rotationDegrees": 172.1998,
+          "widthTileWidths": 0.22086
+        },
+        {
+          "center": [
+            0.57067,
+            0.52069
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.23186,
+          "rotationDegrees": 357.5512,
+          "widthTileWidths": 0.18667
+        },
+        {
+          "center": [
+            0.32568,
+            0.71071
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.22375,
+          "rotationDegrees": 197.5245,
+          "widthTileWidths": 0.17736
+        },
+        {
+          "center": [
+            0.42548,
+            0.25586
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.29259,
+          "rotationDegrees": 28.3715,
+          "widthTileWidths": 0.22352
+        },
+        {
+          "center": [
+            0.73435,
+            0.66737
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.25864,
+          "rotationDegrees": 323.5606,
+          "widthTileWidths": 0.19883
+        },
+        {
+          "center": [
+            0.23047,
+            0.5026
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.31711,
+          "rotationDegrees": 269.2325,
+          "widthTileWidths": 0.23282
+        },
+        {
+          "center": [
+            0.70257,
+            0.34445
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.33306,
+          "rotationDegrees": 257.9612,
+          "widthTileWidths": 0.22534
+        },
+        {
+          "center": [
+            0.55128,
+            0.80664
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.20609,
+          "rotationDegrees": 102.5698,
+          "widthTileWidths": 0.18327
+        },
+        {
+          "center": [
+            0.37472,
+            0.35284
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.29632,
+          "rotationDegrees": 45.9301,
+          "widthTileWidths": 0.23745
+        },
+        {
+          "center": [
+            0.67204,
+            0.57989
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.17405,
+          "rotationDegrees": 183.3642,
+          "widthTileWidths": 0.16031
+        },
+        {
+          "center": [
+            0.42117,
+            0.58369
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.2406,
+          "rotationDegrees": 178.6466,
+          "widthTileWidths": 0.19371
+        },
+        {
+          "center": [
+            0.62672,
+            0.21105
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.21282,
+          "rotationDegrees": 151.4725,
+          "widthTileWidths": 0.1687
+        },
+        {
+          "center": [
+            0.68726,
+            0.77707
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.21018,
+          "rotationDegrees": 173.1187,
+          "widthTileWidths": 0.16057
+        },
+        {
+          "center": [
+            0.25391,
+            0.38877
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.29288,
+          "rotationDegrees": 295.9746,
+          "widthTileWidths": 0.22515
+        },
+        {
+          "center": [
+            0.75781,
+            0.41697
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.282,
+          "rotationDegrees": 158.3002,
+          "widthTileWidths": 0.20704
+        },
+        {
+          "center": [
+            0.46818,
+            0.75977
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.27865,
+          "rotationDegrees": 34.4031,
+          "widthTileWidths": 0.18853
+        },
+        {
+          "center": [
+            0.34281,
+            0.25006
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.25412,
+          "rotationDegrees": 230.7148,
+          "widthTileWidths": 0.22598
+        },
+        {
+          "center": [
+            0.76953,
+            0.61298
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.25399,
+          "rotationDegrees": 113.4886,
+          "widthTileWidths": 0.20353
+        },
+        {
+          "center": [
+            0.27075,
+            0.52211
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.17761,
+          "rotationDegrees": 28.5611,
+          "widthTileWidths": 0.16359
+        },
+        {
+          "center": [
+            0.591,
+            0.25164
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.2372,
+          "rotationDegrees": 278.8404,
+          "widthTileWidths": 0.19097
+        },
+        {
+          "center": [
+            0.49389,
+            0.75391
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.27735,
+          "rotationDegrees": 299.855,
+          "widthTileWidths": 0.21985
+        },
+        {
+          "center": [
+            0.25586,
+            0.38394
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.29053,
+          "rotationDegrees": 302.8167,
+          "widthTileWidths": 0.22195
+        },
+        {
+          "center": [
+            0.69773,
+            0.57345
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.3017,
+          "rotationDegrees": 174.9436,
+          "widthTileWidths": 0.23193
+        },
+        {
+          "center": [
+            0.30647,
+            0.71383
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.29316,
+          "rotationDegrees": 290.0297,
+          "widthTileWidths": 0.21523
+        },
+        {
+          "center": [
+            0.49831,
+            0.35363
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.31217,
+          "rotationDegrees": 135.6507,
+          "widthTileWidths": 0.2112
+        },
+        {
+          "center": [
+            0.79883,
+            0.6885
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.25269,
+          "rotationDegrees": 358.9697,
+          "widthTileWidths": 0.2247
+        },
+        {
+          "center": [
+            0.2518,
+            0.4616
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.23672,
+          "rotationDegrees": 232.827,
+          "widthTileWidths": 0.18969
+        },
+        {
+          "center": [
+            0.65199,
+            0.26182
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.22788,
+          "rotationDegrees": 269.2747,
+          "widthTileWidths": 0.20989
+        },
+        {
+          "center": [
+            0.52769,
+            0.74694
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.25516,
+          "rotationDegrees": 83.9804,
+          "widthTileWidths": 0.20543
+        },
+        {
+          "center": [
+            0.32386,
+            0.24218
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.24973,
+          "rotationDegrees": 332.8728,
+          "widthTileWidths": 0.19796
+        },
+        {
+          "center": [
+            0.7832,
+            0.52876
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.25561,
+          "rotationDegrees": 169.0395,
+          "widthTileWidths": 0.19527
+        },
+        {
+          "center": [
+            0.27369,
+            0.57825
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.26821,
+          "rotationDegrees": 211.2272,
+          "widthTileWidths": 0.20618
+        },
+        {
+          "center": [
+            0.68915,
+            0.23958
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.22877,
+          "rotationDegrees": 93.2528,
+          "widthTileWidths": 0.16796
+        },
+        {
+          "center": [
+            0.57697,
+            0.69909
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.30064,
+          "rotationDegrees": 253.7939,
+          "widthTileWidths": 0.2034
+        },
+        {
+          "center": [
+            0.38833,
+            0.51527
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.23851,
+          "rotationDegrees": 74.8237,
+          "widthTileWidths": 0.21209
+        },
+        {
+          "center": [
+            0.76367,
+            0.38076
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.25516,
+          "rotationDegrees": 218.1123,
+          "widthTileWidths": 0.20447
+        },
+        {
+          "center": [
+            0.3693,
+            0.77576
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.19744,
+          "rotationDegrees": 182.4102,
+          "widthTileWidths": 0.18185
+        },
+        {
+          "center": [
+            0.45225,
+            0.2132
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.23851,
+          "rotationDegrees": 266.7359,
+          "widthTileWidths": 0.19203
+        },
+        {
+          "center": [
+            0.75,
+            0.548
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.2794,
+          "rotationDegrees": 141.3238,
+          "widthTileWidths": 0.22148
+        },
+        {
+          "center": [
+            0.2207,
+            0.70797
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.26328,
+          "rotationDegrees": 77.3164,
+          "widthTileWidths": 0.20113
+        },
+        {
+          "center": [
+            0.75043,
+            0.34479
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.22813,
+          "rotationDegrees": 349.9856,
+          "widthTileWidths": 0.17538
+        },
+        {
+          "center": [
+            0.59411,
+            0.74219
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.29839,
+          "rotationDegrees": 324.5319,
+          "widthTileWidths": 0.21907
+        },
+        {
+          "center": [
+            0.2546,
+            0.38994
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.26846,
+          "rotationDegrees": 260.8141,
+          "widthTileWidths": 0.18163
+        },
+        {
+          "center": [
+            0.55133,
+            0.53771
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.25027,
+          "rotationDegrees": 13.3989,
+          "widthTileWidths": 0.22255
+        },
+        {
+          "center": [
+            0.34667,
+            0.7417
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.26789,
+          "rotationDegrees": 118.2523,
+          "widthTileWidths": 0.21467
+        },
+        {
+          "center": [
+            0.56344,
+            0.32973
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.22368,
+          "rotationDegrees": 256.4258,
+          "widthTileWidths": 0.20602
+        },
+        {
+          "center": [
+            0.67794,
+            0.66347
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.20941,
+          "rotationDegrees": 73.5219,
+          "widthTileWidths": 0.1686
+        }
+      ],
+      "transparentPaddingMeanRgb": [
+        159.4575,
+        160.6942,
+        167.3183
+      ]
+    },
+    {
+      "alphaAtLeast87Coverage": 0.458618,
+      "alphaGreaterThan180Coverage": 0.454041,
+      "binaryishAlphaCoverage": 0.988953,
+      "maxPlacedLeafWidthTileWidths": 0.23738,
+      "medianPlacedLeafWidthTileWidths": 0.19599,
+      "outerSixteenthTransparency": 1.0,
+      "placedLeaves": 86,
+      "placements": [
+        {
+          "center": [
+            0.73326,
+            0.47712
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.21251,
+          "rotationDegrees": 54.4765,
+          "widthTileWidths": 0.16234
+        },
+        {
+          "center": [
+            0.35994,
+            0.74609
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.28475,
+          "rotationDegrees": 129.1416,
+          "widthTileWidths": 0.22572
+        },
+        {
+          "center": [
+            0.22266,
+            0.32161
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.23544,
+          "rotationDegrees": 206.639,
+          "widthTileWidths": 0.20937
+        },
+        {
+          "center": [
+            0.59736,
+            0.59163
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.24242,
+          "rotationDegrees": 355.0205,
+          "widthTileWidths": 0.18636
+        },
+        {
+          "center": [
+            0.22656,
+            0.67388
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.29684,
+          "rotationDegrees": 85.8132,
+          "widthTileWidths": 0.21793
+        },
+        {
+          "center": [
+            0.73288,
+            0.32002
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.2592,
+          "rotationDegrees": 252.8671,
+          "widthTileWidths": 0.20869
+        },
+        {
+          "center": [
+            0.63759,
+            0.77043
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.23521,
+          "rotationDegrees": 169.4819,
+          "widthTileWidths": 0.18848
+        },
+        {
+          "center": [
+            0.38046,
+            0.51485
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.24811,
+          "rotationDegrees": 302.8275,
+          "widthTileWidths": 0.16786
+        },
+        {
+          "center": [
+            0.64364,
+            0.50697
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.23964,
+          "rotationDegrees": 307.7945,
+          "widthTileWidths": 0.22072
+        },
+        {
+          "center": [
+            0.51097,
+            0.60182
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.24959,
+          "rotationDegrees": 69.0811,
+          "widthTileWidths": 0.19067
+        },
+        {
+          "center": [
+            0.55465,
+            0.37179
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.21092,
+          "rotationDegrees": 50.2176,
+          "widthTileWidths": 0.16719
+        },
+        {
+          "center": [
+            0.60043,
+            0.6565
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.23061,
+          "rotationDegrees": 149.4363,
+          "widthTileWidths": 0.20507
+        },
+        {
+          "center": [
+            0.22618,
+            0.5905
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.22038,
+          "rotationDegrees": 285.6157,
+          "widthTileWidths": 0.16942
+        },
+        {
+          "center": [
+            0.70137,
+            0.2726
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.30763,
+          "rotationDegrees": 116.8669,
+          "widthTileWidths": 0.22585
+        },
+        {
+          "center": [
+            0.3651,
+            0.78375
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.23856,
+          "rotationDegrees": 344.8685,
+          "widthTileWidths": 0.19207
+        },
+        {
+          "center": [
+            0.34112,
+            0.31983
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.2663,
+          "rotationDegrees": 239.6945,
+          "widthTileWidths": 0.21339
+        },
+        {
+          "center": [
+            0.77252,
+            0.53622
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.25951,
+          "rotationDegrees": 195.2551,
+          "widthTileWidths": 0.17557
+        },
+        {
+          "center": [
+            0.22784,
+            0.66993
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.21916,
+          "rotationDegrees": 33.3531,
+          "widthTileWidths": 0.20186
+        },
+        {
+          "center": [
+            0.64767,
+            0.25237
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.28533,
+          "rotationDegrees": 100.4319,
+          "widthTileWidths": 0.21797
+        },
+        {
+          "center": [
+            0.72692,
+            0.76261
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.22403,
+          "rotationDegrees": 207.3852,
+          "widthTileWidths": 0.17758
+        },
+        {
+          "center": [
+            0.19531,
+            0.42976
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.21802,
+          "rotationDegrees": 10.2441,
+          "widthTileWidths": 0.19387
+        },
+        {
+          "center": [
+            0.69607,
+            0.45171
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.2528,
+          "rotationDegrees": 17.5248,
+          "widthTileWidths": 0.19434
+        },
+        {
+          "center": [
+            0.46735,
+            0.6626
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.23203,
+          "rotationDegrees": 173.9746,
+          "widthTileWidths": 0.17035
+        },
+        {
+          "center": [
+            0.45413,
+            0.47874
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.2477,
+          "rotationDegrees": 51.4094,
+          "widthTileWidths": 0.19943
+        },
+        {
+          "center": [
+            0.75038,
+            0.68612
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.2285,
+          "rotationDegrees": 199.4064,
+          "widthTileWidths": 0.1831
+        },
+        {
+          "center": [
+            0.25586,
+            0.63309
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.31701,
+          "rotationDegrees": 197.9655,
+          "widthTileWidths": 0.21448
+        },
+        {
+          "center": [
+            0.71006,
+            0.32625
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.17449,
+          "rotationDegrees": 243.127,
+          "widthTileWidths": 0.16071
+        },
+        {
+          "center": [
+            0.52681,
+            0.75
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.28847,
+          "rotationDegrees": 205.3214,
+          "widthTileWidths": 0.22037
+        },
+        {
+          "center": [
+            0.27615,
+            0.38779
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.23189,
+          "rotationDegrees": 97.2835,
+          "widthTileWidths": 0.18382
+        },
+        {
+          "center": [
+            0.62781,
+            0.50131
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.25146,
+          "rotationDegrees": 167.6007,
+          "widthTileWidths": 0.22361
+        },
+        {
+          "center": [
+            0.2959,
+            0.81641
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.21186,
+          "rotationDegrees": 95.4799,
+          "widthTileWidths": 0.16287
+        },
+        {
+          "center": [
+            0.52569,
+            0.24414
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.32333,
+          "rotationDegrees": 4.8823,
+          "widthTileWidths": 0.23738
+        },
+        {
+          "center": [
+            0.69581,
+            0.68567
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.24909,
+          "rotationDegrees": 112.4804,
+          "widthTileWidths": 0.20055
+        },
+        {
+          "center": [
+            0.23828,
+            0.42907
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.25944,
+          "rotationDegrees": 36.9179,
+          "widthTileWidths": 0.2079
+        },
+        {
+          "center": [
+            0.66093,
+            0.3592
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.24995,
+          "rotationDegrees": 219.6931,
+          "widthTileWidths": 0.1691
+        },
+        {
+          "center": [
+            0.50058,
+            0.64047
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.21824,
+          "rotationDegrees": 355.3644,
+          "widthTileWidths": 0.20101
+        },
+        {
+          "center": [
+            0.37127,
+            0.40099
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.2853,
+          "rotationDegrees": 323.7893,
+          "widthTileWidths": 0.21795
+        },
+        {
+          "center": [
+            0.69871,
+            0.59576
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.22221,
+          "rotationDegrees": 282.0795,
+          "widthTileWidths": 0.17614
+        },
+        {
+          "center": [
+            0.48224,
+            0.56056
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.26235,
+          "rotationDegrees": 185.7117,
+          "widthTileWidths": 0.2333
+        },
+        {
+          "center": [
+            0.55012,
+            0.23438
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.27318,
+          "rotationDegrees": 287.5062,
+          "widthTileWidths": 0.21
+        },
+        {
+          "center": [
+            0.52512,
+            0.75781
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.27466,
+          "rotationDegrees": 236.8533,
+          "widthTileWidths": 0.20165
+        },
+        {
+          "center": [
+            0.358,
+            0.52222
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.23919,
+          "rotationDegrees": 93.4572,
+          "widthTileWidths": 0.19257
+        },
+        {
+          "center": [
+            0.76367,
+            0.46937
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.25646,
+          "rotationDegrees": 240.7685,
+          "widthTileWidths": 0.20551
+        },
+        {
+          "center": [
+            0.23812,
+            0.71717
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.2568,
+          "rotationDegrees": 229.7273,
+          "widthTileWidths": 0.17374
+        },
+        {
+          "center": [
+            0.4182,
+            0.28692
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.20718,
+          "rotationDegrees": 274.722,
+          "widthTileWidths": 0.19082
+        },
+        {
+          "center": [
+            0.74609,
+            0.74364
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.3033,
+          "rotationDegrees": 160.0246,
+          "widthTileWidths": 0.2317
+        },
+        {
+          "center": [
+            0.26624,
+            0.55668
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.24369,
+          "rotationDegrees": 121.0446,
+          "widthTileWidths": 0.19317
+        },
+        {
+          "center": [
+            0.57589,
+            0.44997
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.20448,
+          "rotationDegrees": 341.6244,
+          "widthTileWidths": 0.18183
+        },
+        {
+          "center": [
+            0.50584,
+            0.67017
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.26447,
+          "rotationDegrees": 182.8238,
+          "widthTileWidths": 0.20331
+        },
+        {
+          "center": [
+            0.4699,
+            0.50377
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.29386,
+          "rotationDegrees": 262.2272,
+          "widthTileWidths": 0.21574
+        },
+        {
+          "center": [
+            0.66949,
+            0.51074
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.20165,
+          "rotationDegrees": 270.7356,
+          "widthTileWidths": 0.16235
+        },
+        {
+          "center": [
+            0.39809,
+            0.61506
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.28012,
+          "rotationDegrees": 296.1466,
+          "widthTileWidths": 0.22446
+        },
+        {
+          "center": [
+            0.52618,
+            0.3068
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.24283,
+          "rotationDegrees": 46.9215,
+          "widthTileWidths": 0.16429
+        },
+        {
+          "center": [
+            0.65629,
+            0.64643
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.23638,
+          "rotationDegrees": 75.1277,
+          "widthTileWidths": 0.21772
+        },
+        {
+          "center": [
+            0.23633,
+            0.39666
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.26143,
+          "rotationDegrees": 145.1578,
+          "widthTileWidths": 0.19971
+        },
+        {
+          "center": [
+            0.76423,
+            0.40968
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.25182,
+          "rotationDegrees": 311.5858,
+          "widthTileWidths": 0.19961
+        },
+        {
+          "center": [
+            0.45157,
+            0.68366
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.2535,
+          "rotationDegrees": 101.3432,
+          "widthTileWidths": 0.22543
+        },
+        {
+          "center": [
+            0.3681,
+            0.29095
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.29959,
+          "rotationDegrees": 344.0739,
+          "widthTileWidths": 0.23031
+        },
+        {
+          "center": [
+            0.60095,
+            0.58887
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.24799,
+          "rotationDegrees": 126.3526,
+          "widthTileWidths": 0.18207
+        },
+        {
+          "center": [
+            0.35931,
+            0.54446
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.21713,
+          "rotationDegrees": 199.7888,
+          "widthTileWidths": 0.17481
+        },
+        {
+          "center": [
+            0.57295,
+            0.23047
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.24584,
+          "rotationDegrees": 230.1571,
+          "widthTileWidths": 0.197
+        },
+        {
+          "center": [
+            0.52046,
+            0.72656
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.33525,
+          "rotationDegrees": 299.5218,
+          "widthTileWidths": 0.22681
+        },
+        {
+          "center": [
+            0.21201,
+            0.32181
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.17573,
+          "rotationDegrees": 209.3667,
+          "widthTileWidths": 0.16186
+        },
+        {
+          "center": [
+            0.65104,
+            0.51822
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.2722,
+          "rotationDegrees": 139.4376,
+          "widthTileWidths": 0.20794
+        },
+        {
+          "center": [
+            0.37833,
+            0.65408
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.23231,
+          "rotationDegrees": 81.1833,
+          "widthTileWidths": 0.18415
+        },
+        {
+          "center": [
+            0.54451,
+            0.3876
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.20409,
+          "rotationDegrees": 94.1337,
+          "widthTileWidths": 0.18148
+        },
+        {
+          "center": [
+            0.6173,
+            0.67636
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.23878,
+          "rotationDegrees": 133.4654,
+          "widthTileWidths": 0.18356
+        },
+        {
+          "center": [
+            0.38268,
+            0.58517
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.22417,
+          "rotationDegrees": 87.4262,
+          "widthTileWidths": 0.16458
+        },
+        {
+          "center": [
+            0.65667,
+            0.30035
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.2361,
+          "rotationDegrees": 313.2758,
+          "widthTileWidths": 0.19008
+        },
+        {
+          "center": [
+            0.46123,
+            0.67717
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.25063,
+          "rotationDegrees": 272.4698,
+          "widthTileWidths": 0.20084
+        },
+        {
+          "center": [
+            0.33912,
+            0.34939
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.31606,
+          "rotationDegrees": 12.3445,
+          "widthTileWidths": 0.21383
+        },
+        {
+          "center": [
+            0.59279,
+            0.56611
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.19658,
+          "rotationDegrees": 14.8988,
+          "widthTileWidths": 0.18106
+        },
+        {
+          "center": [
+            0.29766,
+            0.62926
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.30851,
+          "rotationDegrees": 338.6464,
+          "widthTileWidths": 0.23568
+        },
+        {
+          "center": [
+            0.49787,
+            0.37688
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.24597,
+          "rotationDegrees": 339.1643,
+          "widthTileWidths": 0.19498
+        },
+        {
+          "center": [
+            0.54282,
+            0.78233
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.20195,
+          "rotationDegrees": 127.2387,
+          "widthTileWidths": 0.17958
+        },
+        {
+          "center": [
+            0.25855,
+            0.43987
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.22211,
+          "rotationDegrees": 43.5567,
+          "widthTileWidths": 0.17075
+        },
+        {
+          "center": [
+            0.59954,
+            0.44084
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.26425,
+          "rotationDegrees": 40.8018,
+          "widthTileWidths": 0.194
+        },
+        {
+          "center": [
+            0.39897,
+            0.79688
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.21576,
+          "rotationDegrees": 289.2163,
+          "widthTileWidths": 0.17371
+        },
+        {
+          "center": [
+            0.40962,
+            0.42032
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.27853,
+          "rotationDegrees": 313.2817,
+          "widthTileWidths": 0.22319
+        },
+        {
+          "center": [
+            0.71885,
+            0.53322
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.28651,
+          "rotationDegrees": 51.0875,
+          "widthTileWidths": 0.19384
+        },
+        {
+          "center": [
+            0.23438,
+            0.62717
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.23638,
+          "rotationDegrees": 51.2229,
+          "widthTileWidths": 0.21772
+        },
+        {
+          "center": [
+            0.67121,
+            0.32214
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.2165,
+          "rotationDegrees": 33.2549,
+          "widthTileWidths": 0.16539
+        },
+        {
+          "center": [
+            0.52829,
+            0.77148
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.28042,
+          "rotationDegrees": 81.2777,
+          "widthTileWidths": 0.22228
+        },
+        {
+          "center": [
+            0.30879,
+            0.43612
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.19307,
+          "rotationDegrees": 184.9722,
+          "widthTileWidths": 0.17168
+        },
+        {
+          "center": [
+            0.7793,
+            0.60222
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.26861,
+          "rotationDegrees": 81.173,
+          "widthTileWidths": 0.20649
+        },
+        {
+          "center": [
+            0.25391,
+            0.7352
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.29858,
+          "rotationDegrees": 242.6492,
+          "widthTileWidths": 0.21921
+        }
+      ],
+      "transparentPaddingMeanRgb": [
+        155.8746,
+        156.8931,
+        164.8422
+      ]
+    },
+    {
+      "alphaAtLeast87Coverage": 0.46463,
+      "alphaGreaterThan180Coverage": 0.459656,
+      "binaryishAlphaCoverage": 0.98732,
+      "maxPlacedLeafWidthTileWidths": 0.2364,
+      "medianPlacedLeafWidthTileWidths": 0.20316,
+      "outerSixteenthTransparency": 1.0,
+      "placedLeaves": 85,
+      "placements": [
+        {
+          "center": [
+            0.54553,
+            0.32238
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.21331,
+          "rotationDegrees": 359.7284,
+          "widthTileWidths": 0.17093
+        },
+        {
+          "center": [
+            0.6341,
+            0.75781
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.24818,
+          "rotationDegrees": 41.4731,
+          "widthTileWidths": 0.22859
+        },
+        {
+          "center": [
+            0.27968,
+            0.34425
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.29787,
+          "rotationDegrees": 3.6205,
+          "widthTileWidths": 0.21869
+        },
+        {
+          "center": [
+            0.70613,
+            0.55924
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.26104,
+          "rotationDegrees": 175.8107,
+          "widthTileWidths": 0.17661
+        },
+        {
+          "center": [
+            0.45409,
+            0.7107
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.24939,
+          "rotationDegrees": 248.1778,
+          "widthTileWidths": 0.19172
+        },
+        {
+          "center": [
+            0.44377,
+            0.24805
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.2818,
+          "rotationDegrees": 63.6576,
+          "widthTileWidths": 0.22337
+        },
+        {
+          "center": [
+            0.75727,
+            0.64478
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.21799,
+          "rotationDegrees": 284.9074,
+          "widthTileWidths": 0.16653
+        },
+        {
+          "center": [
+            0.23047,
+            0.61485
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.24525,
+          "rotationDegrees": 294.1218,
+          "widthTileWidths": 0.21809
+        },
+        {
+          "center": [
+            0.65472,
+            0.3975
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.27134,
+          "rotationDegrees": 125.129,
+          "widthTileWidths": 0.21846
+        },
+        {
+          "center": [
+            0.52823,
+            0.6221
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.27435,
+          "rotationDegrees": 162.6248,
+          "widthTileWidths": 0.21984
+        },
+        {
+          "center": [
+            0.22461,
+            0.37016
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.23347,
+          "rotationDegrees": 294.5528,
+          "widthTileWidths": 0.21504
+        },
+        {
+          "center": [
+            0.74419,
+            0.5264
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.22942,
+          "rotationDegrees": 10.7348,
+          "widthTileWidths": 0.16843
+        },
+        {
+          "center": [
+            0.27539,
+            0.65661
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.34083,
+          "rotationDegrees": 294.7667,
+          "widthTileWidths": 0.23059
+        },
+        {
+          "center": [
+            0.44929,
+            0.22266
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.24521,
+          "rotationDegrees": 69.013,
+          "widthTileWidths": 0.18851
+        },
+        {
+          "center": [
+            0.75586,
+            0.75586
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.29232,
+          "rotationDegrees": 16.8639,
+          "widthTileWidths": 0.23172
+        },
+        {
+          "center": [
+            0.21094,
+            0.57057
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.21978,
+          "rotationDegrees": 147.5195,
+          "widthTileWidths": 0.1679
+        },
+        {
+          "center": [
+            0.68582,
+            0.44412
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.23305,
+          "rotationDegrees": 173.2532,
+          "widthTileWidths": 0.20724
+        },
+        {
+          "center": [
+            0.32279,
+            0.80078
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.22402,
+          "rotationDegrees": 100.3939,
+          "widthTileWidths": 0.18036
+        },
+        {
+          "center": [
+            0.34424,
+            0.36368
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.22769,
+          "rotationDegrees": 62.8972,
+          "widthTileWidths": 0.18246
+        },
+        {
+          "center": [
+            0.76758,
+            0.59702
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.2369,
+          "rotationDegrees": 39.0305,
+          "widthTileWidths": 0.2182
+        },
+        {
+          "center": [
+            0.22852,
+            0.64753
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.2605,
+          "rotationDegrees": 340.9763,
+          "widthTileWidths": 0.19125
+        },
+        {
+          "center": [
+            0.73294,
+            0.28412
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.31827,
+          "rotationDegrees": 34.342,
+          "widthTileWidths": 0.21533
+        },
+        {
+          "center": [
+            0.48359,
+            0.74412
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.21938,
+          "rotationDegrees": 353.1178,
+          "widthTileWidths": 0.16865
+        },
+        {
+          "center": [
+            0.2223,
+            0.33235
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.2058,
+          "rotationDegrees": 293.3647,
+          "widthTileWidths": 0.16314
+        },
+        {
+          "center": [
+            0.79102,
+            0.58854
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.2319,
+          "rotationDegrees": 343.5587,
+          "widthTileWidths": 0.17715
+        },
+        {
+          "center": [
+            0.25858,
+            0.68239
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.18393,
+          "rotationDegrees": 49.9324,
+          "widthTileWidths": 0.16356
+        },
+        {
+          "center": [
+            0.58831,
+            0.26752
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.21181,
+          "rotationDegrees": 265.8476,
+          "widthTileWidths": 0.17053
+        },
+        {
+          "center": [
+            0.72308,
+            0.71236
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.23776,
+          "rotationDegrees": 40.2597,
+          "widthTileWidths": 0.19052
+        },
+        {
+          "center": [
+            0.30819,
+            0.55678
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.21675,
+          "rotationDegrees": 235.3516,
+          "widthTileWidths": 0.19964
+        },
+        {
+          "center": [
+            0.61404,
+            0.4296
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.28227,
+          "rotationDegrees": 63.9088,
+          "widthTileWidths": 0.20724
+        },
+        {
+          "center": [
+            0.49262,
+            0.67342
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.31731,
+          "rotationDegrees": 145.4951,
+          "widthTileWidths": 0.21468
+        },
+        {
+          "center": [
+            0.34851,
+            0.42041
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.21224,
+          "rotationDegrees": 228.7768,
+          "widthTileWidths": 0.16316
+        },
+        {
+          "center": [
+            0.76562,
+            0.58586
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.25654,
+          "rotationDegrees": 130.5728,
+          "widthTileWidths": 0.20335
+        },
+        {
+          "center": [
+            0.30894,
+            0.62147
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.22575,
+          "rotationDegrees": 277.4515,
+          "widthTileWidths": 0.17246
+        },
+        {
+          "center": [
+            0.50631,
+            0.31525
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.25478,
+          "rotationDegrees": 57.7765,
+          "widthTileWidths": 0.22656
+        },
+        {
+          "center": [
+            0.55914,
+            0.61754
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.24221,
+          "rotationDegrees": 92.5318,
+          "widthTileWidths": 0.195
+        },
+        {
+          "center": [
+            0.42131,
+            0.5141
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.23767,
+          "rotationDegrees": 342.9083,
+          "widthTileWidths": 0.19045
+        },
+        {
+          "center": [
+            0.74017,
+            0.42722
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.23875,
+          "rotationDegrees": 183.6348,
+          "widthTileWidths": 0.2199
+        },
+        {
+          "center": [
+            0.34754,
+            0.67383
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.28183,
+          "rotationDegrees": 143.133,
+          "widthTileWidths": 0.20691
+        },
+        {
+          "center": [
+            0.41627,
+            0.33677
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.3233,
+          "rotationDegrees": 311.5566,
+          "widthTileWidths": 0.21873
+        },
+        {
+          "center": [
+            0.69989,
+            0.68793
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.2693,
+          "rotationDegrees": 230.0168,
+          "widthTileWidths": 0.20702
+        },
+        {
+          "center": [
+            0.23438,
+            0.59058
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.25588,
+          "rotationDegrees": 210.9988,
+          "widthTileWidths": 0.20283
+        },
+        {
+          "center": [
+            0.71291,
+            0.26904
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.30258,
+          "rotationDegrees": 227.6779,
+          "widthTileWidths": 0.23115
+        },
+        {
+          "center": [
+            0.50799,
+            0.76172
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.26584,
+          "rotationDegrees": 159.6955,
+          "widthTileWidths": 0.2364
+        },
+        {
+          "center": [
+            0.20508,
+            0.37903
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.25719,
+          "rotationDegrees": 87.9674,
+          "widthTileWidths": 0.20706
+        },
+        {
+          "center": [
+            0.5919,
+            0.51849
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.24592,
+          "rotationDegrees": 90.2955,
+          "widthTileWidths": 0.19706
+        },
+        {
+          "center": [
+            0.25653,
+            0.73137
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.24485,
+          "rotationDegrees": 0.7056,
+          "widthTileWidths": 0.22552
+        },
+        {
+          "center": [
+            0.50263,
+            0.26758
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.31704,
+          "rotationDegrees": 145.7001,
+          "widthTileWidths": 0.23277
+        },
+        {
+          "center": [
+            0.70912,
+            0.63713
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.2829,
+          "rotationDegrees": 267.4941,
+          "widthTileWidths": 0.1914
+        },
+        {
+          "center": [
+            0.31226,
+            0.44584
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.29692,
+          "rotationDegrees": 76.4088,
+          "widthTileWidths": 0.22826
+        },
+        {
+          "center": [
+            0.62744,
+            0.41219
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.27488,
+          "rotationDegrees": 35.0775,
+          "widthTileWidths": 0.21789
+        },
+        {
+          "center": [
+            0.41286,
+            0.75977
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.30122,
+          "rotationDegrees": 260.2656,
+          "widthTileWidths": 0.23011
+        },
+        {
+          "center": [
+            0.35414,
+            0.32833
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.23438,
+          "rotationDegrees": 349.5229,
+          "widthTileWidths": 0.20842
+        },
+        {
+          "center": [
+            0.7376,
+            0.57787
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.28651,
+          "rotationDegrees": 274.9889,
+          "widthTileWidths": 0.23068
+        },
+        {
+          "center": [
+            0.26019,
+            0.66832
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.293,
+          "rotationDegrees": 247.1737,
+          "widthTileWidths": 0.23478
+        },
+        {
+          "center": [
+            0.51813,
+            0.40227
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.21804,
+          "rotationDegrees": 54.9348,
+          "widthTileWidths": 0.20083
+        },
+        {
+          "center": [
+            0.72949,
+            0.75471
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.26918,
+          "rotationDegrees": 143.4532,
+          "widthTileWidths": 0.19763
+        },
+        {
+          "center": [
+            0.26562,
+            0.45404
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.32178,
+          "rotationDegrees": 228.0485,
+          "widthTileWidths": 0.2177
+        },
+        {
+          "center": [
+            0.67289,
+            0.49677
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.24956,
+          "rotationDegrees": 51.5431,
+          "widthTileWidths": 0.19185
+        },
+        {
+          "center": [
+            0.35249,
+            0.76314
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.26902,
+          "rotationDegrees": 180.2941,
+          "widthTileWidths": 0.21325
+        },
+        {
+          "center": [
+            0.34932,
+            0.20079
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.23063,
+          "rotationDegrees": 96.3813,
+          "widthTileWidths": 0.17619
+        },
+        {
+          "center": [
+            0.80664,
+            0.67101
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.2224,
+          "rotationDegrees": 175.0948,
+          "widthTileWidths": 0.19777
+        },
+        {
+          "center": [
+            0.26896,
+            0.58048
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.21714,
+          "rotationDegrees": 234.2687,
+          "widthTileWidths": 0.17482
+        },
+        {
+          "center": [
+            0.63575,
+            0.32278
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.21091,
+          "rotationDegrees": 163.7371,
+          "widthTileWidths": 0.16901
+        },
+        {
+          "center": [
+            0.43044,
+            0.72146
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.21426,
+          "rotationDegrees": 174.2217,
+          "widthTileWidths": 0.19734
+        },
+        {
+          "center": [
+            0.42157,
+            0.4681
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.30268,
+          "rotationDegrees": 49.8325,
+          "widthTileWidths": 0.22222
+        },
+        {
+          "center": [
+            0.78125,
+            0.57994
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.244,
+          "rotationDegrees": 236.8826,
+          "widthTileWidths": 0.16508
+        },
+        {
+          "center": [
+            0.24847,
+            0.61517
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.24012,
+          "rotationDegrees": 208.7757,
+          "widthTileWidths": 0.1846
+        },
+        {
+          "center": [
+            0.59677,
+            0.25706
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.27113,
+          "rotationDegrees": 57.0368,
+          "widthTileWidths": 0.21492
+        },
+        {
+          "center": [
+            0.60668,
+            0.70582
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.29844,
+          "rotationDegrees": 335.5563,
+          "widthTileWidths": 0.22799
+        },
+        {
+          "center": [
+            0.2168,
+            0.51706
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.23068,
+          "rotationDegrees": 160.4292,
+          "widthTileWidths": 0.20513
+        },
+        {
+          "center": [
+            0.64853,
+            0.38919
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.25234,
+          "rotationDegrees": 66.7347,
+          "widthTileWidths": 0.20316
+        },
+        {
+          "center": [
+            0.27707,
+            0.73741
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.2591,
+          "rotationDegrees": 62.6553,
+          "widthTileWidths": 0.20762
+        },
+        {
+          "center": [
+            0.47638,
+            0.42058
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.18007,
+          "rotationDegrees": 159.1672,
+          "widthTileWidths": 0.16586
+        },
+        {
+          "center": [
+            0.6231,
+            0.59325
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.24706,
+          "rotationDegrees": 33.2876,
+          "widthTileWidths": 0.18139
+        },
+        {
+          "center": [
+            0.22852,
+            0.59884
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.26046,
+          "rotationDegrees": 154.848,
+          "widthTileWidths": 0.17622
+        },
+        {
+          "center": [
+            0.61005,
+            0.23633
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.28966,
+          "rotationDegrees": 77.3489,
+          "widthTileWidths": 0.22268
+        },
+        {
+          "center": [
+            0.62761,
+            0.6692
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.27111,
+          "rotationDegrees": 313.1206,
+          "widthTileWidths": 0.2149
+        },
+        {
+          "center": [
+            0.34729,
+            0.48481
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.21355,
+          "rotationDegrees": 315.9952,
+          "widthTileWidths": 0.16314
+        },
+        {
+          "center": [
+            0.73033,
+            0.46904
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.20489,
+          "rotationDegrees": 261.1308,
+          "widthTileWidths": 0.1822
+        },
+        {
+          "center": [
+            0.30907,
+            0.6355
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.28525,
+          "rotationDegrees": 182.0785,
+          "widthTileWidths": 0.22966
+        },
+        {
+          "center": [
+            0.52329,
+            0.36185
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.20477,
+          "rotationDegrees": 205.4279,
+          "widthTileWidths": 0.16409
+        },
+        {
+          "center": [
+            0.724,
+            0.72275
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.20817,
+          "rotationDegrees": 240.5711,
+          "widthTileWidths": 0.19174
+        },
+        {
+          "center": [
+            0.35514,
+            0.56273
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.28246,
+          "rotationDegrees": 345.4011,
+          "widthTileWidths": 0.20738
+        },
+        {
+          "center": [
+            0.77148,
+            0.31446
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.27394,
+          "rotationDegrees": 74.599,
+          "widthTileWidths": 0.18534
+        }
+      ],
+      "transparentPaddingMeanRgb": [
+        154.0686,
+        155.1415,
+        162.9282
+      ]
+    },
+    {
+      "alphaAtLeast87Coverage": 0.421982,
+      "alphaGreaterThan180Coverage": 0.417038,
+      "binaryishAlphaCoverage": 0.988052,
+      "maxPlacedLeafWidthTileWidths": 0.23758,
+      "medianPlacedLeafWidthTileWidths": 0.198135,
+      "outerSixteenthTransparency": 1.0,
+      "placedLeaves": 86,
+      "placements": [
+        {
+          "center": [
+            0.78817,
+            0.58139
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.1954,
+          "rotationDegrees": 182.3778,
+          "widthTileWidths": 0.17997
+        },
+        {
+          "center": [
+            0.36286,
+            0.57343
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.22723,
+          "rotationDegrees": 111.6367,
+          "widthTileWidths": 0.18012
+        },
+        {
+          "center": [
+            0.55018,
+            0.21614
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.1846,
+          "rotationDegrees": 52.4959,
+          "widthTileWidths": 0.16416
+        },
+        {
+          "center": [
+            0.70968,
+            0.76758
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.29448,
+          "rotationDegrees": 261.8567,
+          "widthTileWidths": 0.19923
+        },
+        {
+          "center": [
+            0.24414,
+            0.46594
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.28014,
+          "rotationDegrees": 66.0593,
+          "widthTileWidths": 0.21401
+        },
+        {
+          "center": [
+            0.7793,
+            0.51881
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.23961,
+          "rotationDegrees": 62.0107,
+          "widthTileWidths": 0.19291
+        },
+        {
+          "center": [
+            0.40695,
+            0.80859
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.20667,
+          "rotationDegrees": 258.5236,
+          "widthTileWidths": 0.16561
+        },
+        {
+          "center": [
+            0.49521,
+            0.29292
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.23416,
+          "rotationDegrees": 64.7134,
+          "widthTileWidths": 0.18001
+        },
+        {
+          "center": [
+            0.55554,
+            0.50502
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.24059,
+          "rotationDegrees": 178.265,
+          "widthTileWidths": 0.17664
+        },
+        {
+          "center": [
+            0.27465,
+            0.66028
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.25224,
+          "rotationDegrees": 330.6126,
+          "widthTileWidths": 0.23232
+        },
+        {
+          "center": [
+            0.65931,
+            0.41087
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.22548,
+          "rotationDegrees": 147.7577,
+          "widthTileWidths": 0.17874
+        },
+        {
+          "center": [
+            0.56493,
+            0.75637
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.18914,
+          "rotationDegrees": 142.3386,
+          "widthTileWidths": 0.16819
+        },
+        {
+          "center": [
+            0.34356,
+            0.38728
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.33439,
+          "rotationDegrees": 65.1436,
+          "widthTileWidths": 0.22623
+        },
+        {
+          "center": [
+            0.7387,
+            0.53578
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.27022,
+          "rotationDegrees": 227.3244,
+          "widthTileWidths": 0.20643
+        },
+        {
+          "center": [
+            0.25939,
+            0.60335
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.27045,
+          "rotationDegrees": 204.0537,
+          "widthTileWidths": 0.21774
+        },
+        {
+          "center": [
+            0.4947,
+            0.41717
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.28202,
+          "rotationDegrees": 15.2208,
+          "widthTileWidths": 0.22599
+        },
+        {
+          "center": [
+            0.67449,
+            0.7326
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.28308,
+          "rotationDegrees": 200.7265,
+          "widthTileWidths": 0.21762
+        },
+        {
+          "center": [
+            0.27668,
+            0.48322
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.30829,
+          "rotationDegrees": 288.549,
+          "widthTileWidths": 0.22634
+        },
+        {
+          "center": [
+            0.54929,
+            0.48113
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.24109,
+          "rotationDegrees": 338.6141,
+          "widthTileWidths": 0.22206
+        },
+        {
+          "center": [
+            0.4993,
+            0.76562
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.29646,
+          "rotationDegrees": 277.2367,
+          "widthTileWidths": 0.23499
+        },
+        {
+          "center": [
+            0.36775,
+            0.27765
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.23975,
+          "rotationDegrees": 62.994,
+          "widthTileWidths": 0.2132
+        },
+        {
+          "center": [
+            0.77539,
+            0.61905
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.26884,
+          "rotationDegrees": 166.1546,
+          "widthTileWidths": 0.18189
+        },
+        {
+          "center": [
+            0.2168,
+            0.5697
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.25549,
+          "rotationDegrees": 167.4056,
+          "widthTileWidths": 0.19518
+        },
+        {
+          "center": [
+            0.54032,
+            0.24414
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.28579,
+          "rotationDegrees": 343.0236,
+          "widthTileWidths": 0.23009
+        },
+        {
+          "center": [
+            0.48243,
+            0.72982
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.2053,
+          "rotationDegrees": 140.2287,
+          "widthTileWidths": 0.16451
+        },
+        {
+          "center": [
+            0.27431,
+            0.37872
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.21133,
+          "rotationDegrees": 5.2117,
+          "widthTileWidths": 0.16246
+        },
+        {
+          "center": [
+            0.79297,
+            0.42246
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.26512,
+          "rotationDegrees": 91.5936,
+          "widthTileWidths": 0.19464
+        },
+        {
+          "center": [
+            0.20684,
+            0.69727
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.2024,
+          "rotationDegrees": 264.2557,
+          "widthTileWidths": 0.18642
+        },
+        {
+          "center": [
+            0.50378,
+            0.32767
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.24098,
+          "rotationDegrees": 308.2769,
+          "widthTileWidths": 0.19102
+        },
+        {
+          "center": [
+            0.66286,
+            0.6929
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.26316,
+          "rotationDegrees": 311.8901,
+          "widthTileWidths": 0.23402
+        },
+        {
+          "center": [
+            0.36051,
+            0.55222
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.28381,
+          "rotationDegrees": 191.5506,
+          "widthTileWidths": 0.19201
+        },
+        {
+          "center": [
+            0.78848,
+            0.37908
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.26224,
+          "rotationDegrees": 268.0483,
+          "widthTileWidths": 0.20033
+        },
+        {
+          "center": [
+            0.50992,
+            0.6922
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.23346,
+          "rotationDegrees": 169.8525,
+          "widthTileWidths": 0.18796
+        },
+        {
+          "center": [
+            0.43252,
+            0.45058
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.26123,
+          "rotationDegrees": 113.5753,
+          "widthTileWidths": 0.20933
+        },
+        {
+          "center": [
+            0.77539,
+            0.48576
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.23656,
+          "rotationDegrees": 127.8245,
+          "widthTileWidths": 0.18185
+        },
+        {
+          "center": [
+            0.41572,
+            0.5989
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.29338,
+          "rotationDegrees": 50.0155,
+          "widthTileWidths": 0.21539
+        },
+        {
+          "center": [
+            0.55826,
+            0.3236
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.21536,
+          "rotationDegrees": 49.6608,
+          "widthTileWidths": 0.19836
+        },
+        {
+          "center": [
+            0.71402,
+            0.78019
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.23871,
+          "rotationDegrees": 291.1464,
+          "widthTileWidths": 0.18922
+        },
+        {
+          "center": [
+            0.41231,
+            0.50802
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.26716,
+          "rotationDegrees": 312.2967,
+          "widthTileWidths": 0.23758
+        },
+        {
+          "center": [
+            0.61272,
+            0.45527
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.23835,
+          "rotationDegrees": 62.7931,
+          "widthTileWidths": 0.16126
+        },
+        {
+          "center": [
+            0.43718,
+            0.75195
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.30789,
+          "rotationDegrees": 13.0034,
+          "widthTileWidths": 0.23521
+        },
+        {
+          "center": [
+            0.39428,
+            0.24805
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.27741,
+          "rotationDegrees": 223.2377,
+          "widthTileWidths": 0.22335
+        },
+        {
+          "center": [
+            0.60129,
+            0.62317
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.2805,
+          "rotationDegrees": 237.5646,
+          "widthTileWidths": 0.22477
+        },
+        {
+          "center": [
+            0.24414,
+            0.66322
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.2872,
+          "rotationDegrees": 286.4285,
+          "widthTileWidths": 0.22079
+        },
+        {
+          "center": [
+            0.62518,
+            0.23672
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.24187,
+          "rotationDegrees": 0.3908,
+          "widthTileWidths": 0.17758
+        },
+        {
+          "center": [
+            0.47719,
+            0.79492
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.19885,
+          "rotationDegrees": 209.7169,
+          "widthTileWidths": 0.18315
+        },
+        {
+          "center": [
+            0.27307,
+            0.38674
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.25883,
+          "rotationDegrees": 48.703,
+          "widthTileWidths": 0.20517
+        },
+        {
+          "center": [
+            0.67606,
+            0.50396
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.20655,
+          "rotationDegrees": 132.4406,
+          "widthTileWidths": 0.18367
+        },
+        {
+          "center": [
+            0.39653,
+            0.69251
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.33662,
+          "rotationDegrees": 54.7441,
+          "widthTileWidths": 0.22775
+        },
+        {
+          "center": [
+            0.40741,
+            0.34337
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.25108,
+          "rotationDegrees": 198.8235,
+          "widthTileWidths": 0.19181
+        },
+        {
+          "center": [
+            0.61246,
+            0.6012
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.25978,
+          "rotationDegrees": 76.1333,
+          "widthTileWidths": 0.20915
+        },
+        {
+          "center": [
+            0.32268,
+            0.52453
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.21885,
+          "rotationDegrees": 218.8692,
+          "widthTileWidths": 0.17537
+        },
+        {
+          "center": [
+            0.72651,
+            0.43997
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.2833,
+          "rotationDegrees": 178.083,
+          "widthTileWidths": 0.21779
+        },
+        {
+          "center": [
+            0.57122,
+            0.74023
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.30421,
+          "rotationDegrees": 53.9173,
+          "widthTileWidths": 0.22334
+        },
+        {
+          "center": [
+            0.46001,
+            0.40437
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.19301,
+          "rotationDegrees": 261.7241,
+          "widthTileWidths": 0.17777
+        },
+        {
+          "center": [
+            0.76367,
+            0.72813
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.28221,
+          "rotationDegrees": 75.2867,
+          "widthTileWidths": 0.2237
+        },
+        {
+          "center": [
+            0.35526,
+            0.58816
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.23685,
+          "rotationDegrees": 332.8678,
+          "widthTileWidths": 0.21062
+        },
+        {
+          "center": [
+            0.50388,
+            0.47439
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.30708,
+          "rotationDegrees": 324.8912,
+          "widthTileWidths": 0.20776
+        },
+        {
+          "center": [
+            0.6078,
+            0.76744
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.25907,
+          "rotationDegrees": 291.0168,
+          "widthTileWidths": 0.19791
+        },
+        {
+          "center": [
+            0.36944,
+            0.41999
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.21937,
+          "rotationDegrees": 76.4133,
+          "widthTileWidths": 0.17662
+        },
+        {
+          "center": [
+            0.55125,
+            0.53795
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.28041,
+          "rotationDegrees": 341.4891,
+          "widthTileWidths": 0.2247
+        },
+        {
+          "center": [
+            0.34997,
+            0.63297
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.2718,
+          "rotationDegrees": 340.8926,
+          "widthTileWidths": 0.20894
+        },
+        {
+          "center": [
+            0.33555,
+            0.23451
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.28568,
+          "rotationDegrees": 188.5731,
+          "widthTileWidths": 0.20974
+        },
+        {
+          "center": [
+            0.7172,
+            0.702
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.18123,
+          "rotationDegrees": 18.0872,
+          "widthTileWidths": 0.16693
+        },
+        {
+          "center": [
+            0.33938,
+            0.60529
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.2157,
+          "rotationDegrees": 207.0024,
+          "widthTileWidths": 0.17098
+        },
+        {
+          "center": [
+            0.65485,
+            0.39786
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.18299,
+          "rotationDegrees": 163.7825,
+          "widthTileWidths": 0.16273
+        },
+        {
+          "center": [
+            0.55871,
+            0.76562
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.3016,
+          "rotationDegrees": 278.2013,
+          "widthTileWidths": 0.20405
+        },
+        {
+          "center": [
+            0.36094,
+            0.31927
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.24822,
+          "rotationDegrees": 318.3536,
+          "widthTileWidths": 0.18962
+        },
+        {
+          "center": [
+            0.5474,
+            0.50811
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.20181,
+          "rotationDegrees": 342.621,
+          "widthTileWidths": 0.16248
+        },
+        {
+          "center": [
+            0.45632,
+            0.5708
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.27831,
+          "rotationDegrees": 83.0103,
+          "widthTileWidths": 0.22301
+        },
+        {
+          "center": [
+            0.43479,
+            0.24501
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.22881,
+          "rotationDegrees": 3.9025,
+          "widthTileWidths": 0.1759
+        },
+        {
+          "center": [
+            0.5539,
+            0.58762
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.28536,
+          "rotationDegrees": 104.2628,
+          "widthTileWidths": 0.20951
+        },
+        {
+          "center": [
+            0.23633,
+            0.42877
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.24233,
+          "rotationDegrees": 55.4807,
+          "widthTileWidths": 0.2232
+        },
+        {
+          "center": [
+            0.57418,
+            0.47254
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.21813,
+          "rotationDegrees": 152.6984,
+          "widthTileWidths": 0.1729
+        },
+        {
+          "center": [
+            0.42649,
+            0.77734
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.25042,
+          "rotationDegrees": 345.2841,
+          "widthTileWidths": 0.22268
+        },
+        {
+          "center": [
+            0.41554,
+            0.39577
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.34027,
+          "rotationDegrees": 70.2085,
+          "widthTileWidths": 0.23021
+        },
+        {
+          "center": [
+            0.78516,
+            0.62508
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.22554,
+          "rotationDegrees": 127.8684,
+          "widthTileWidths": 0.1723
+        },
+        {
+          "center": [
+            0.21094,
+            0.56409
+          ],
+          "donorLeaf": 0,
+          "heightTileWidths": 0.2267,
+          "rotationDegrees": 21.6148,
+          "widthTileWidths": 0.18252
+        },
+        {
+          "center": [
+            0.58435,
+            0.3044
+          ],
+          "donorLeaf": 2,
+          "heightTileWidths": 0.26639,
+          "rotationDegrees": 353.0304,
+          "widthTileWidths": 0.21347
+        },
+        {
+          "center": [
+            0.64492,
+            0.74947
+          ],
+          "donorLeaf": 6,
+          "heightTileWidths": 0.21118,
+          "rotationDegrees": 92.6678,
+          "widthTileWidths": 0.16234
+        },
+        {
+          "center": [
+            0.25488,
+            0.46766
+          ],
+          "donorLeaf": 7,
+          "heightTileWidths": 0.24057,
+          "rotationDegrees": 63.1733,
+          "widthTileWidths": 0.17662
+        },
+        {
+          "center": [
+            0.65487,
+            0.52097
+          ],
+          "donorLeaf": 3,
+          "heightTileWidths": 0.19155,
+          "rotationDegrees": 67.0418,
+          "widthTileWidths": 0.17643
+        },
+        {
+          "center": [
+            0.43328,
+            0.57372
+          ],
+          "donorLeaf": 5,
+          "heightTileWidths": 0.23318,
+          "rotationDegrees": 296.806,
+          "widthTileWidths": 0.18484
+        },
+        {
+          "center": [
+            0.46244,
+            0.32492
+          ],
+          "donorLeaf": 1,
+          "heightTileWidths": 0.2378,
+          "rotationDegrees": 243.7698,
+          "widthTileWidths": 0.21147
+        },
+        {
+          "center": [
+            0.61656,
+            0.64077
+          ],
+          "donorLeaf": 8,
+          "heightTileWidths": 0.29492,
+          "rotationDegrees": 315.9644,
+          "widthTileWidths": 0.19953
+        },
+        {
+          "center": [
+            0.43325,
+            0.53085
+          ],
+          "donorLeaf": 4,
+          "heightTileWidths": 0.25669,
+          "rotationDegrees": 219.0965,
+          "widthTileWidths": 0.19609
+        }
+      ],
+      "transparentPaddingMeanRgb": [
+        154.9986,
+        156.4447,
+        161.715
+      ]
+    }
+  ]
+}

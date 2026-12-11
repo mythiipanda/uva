@@ -21,9 +21,14 @@ import {
   configureLeafCanopyQuality,
   LEAF_CANOPY_UNIFORMS,
   createLeafCanopyDepthMaterial,
+  setLeafCanopyPhotoPilotTargets,
   setLeafCanopyTime,
   syncLeafCanopyShadowView,
 } from "./vegetation-leaf-material";
+import {
+  leafset027ClusterAtlasTexture,
+  leafset027TextureActiveUniform,
+} from "./vegetation-leaf-photo-texture";
 import { createLeafClusterTexture } from "./vegetation-leaf-texture";
 import type { TerrainSampler } from "./terrain-sampler";
 import {
@@ -88,6 +93,11 @@ const CONSOLIDATED_CANOPY_SHAPE_CODES: Record<CanopyArchetype, number> = {
   rounded: 2,
   upright: 3,
 };
+// Wolf Josey / UVA Lawn Tree Framework Plan species evidence aligns only
+// n3465657217 with the red-maple circle in this ordered pilot sequence.  The
+// neighboring ash-aligned trees remain procedural rather than receiving an
+// invented maple silhouette.
+export const LEAFSET027_PHOTO_PILOT_TREE_IDS = ["n3465657217"] as const;
 
 type TreeBand = 0 | 1 | 2 | 3;
 
@@ -942,6 +952,15 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
   });
   const osmTreeIds = new Set(osmTrees.map((tree) => tree.id));
   const treeDensity = buildTreeDensity(trees.filter((tree) => osmTreeIds.has(tree.id)));
+  // Resolve photographic-pilot ownership from live placements and render
+  // plans.  Only the stable tree ids are fixed; no world position or measured
+  // radius is compiled into the shader as a constant.
+  setLeafCanopyPhotoPilotTargets(LEAFSET027_PHOTO_PILOT_TREE_IDS.flatMap((treeId) => {
+    const tree = trees.find((candidate) => candidate.id === treeId);
+    if (!tree) return [];
+    const plan = planTreeRender(tree, treeDensity.get(tree.id) ?? 0, placements.get(tree.id));
+    return [{ x: plan.x, z: plan.z, crownRadiusMeters: plan.targetCrownRadiusMeters }];
+  }));
   const lamps = world.points.filter((p) => p.kind === "lamp");
 
   const treeCells: TreeCell[] = [];
@@ -1013,6 +1032,8 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
     );
 
     const leafClusterTexture = createLeafClusterTexture();
+    LEAF_CANOPY_UNIFORMS.photoAtlas.value = leafset027ClusterAtlasTexture();
+    LEAF_CANOPY_UNIFORMS.photoActive = leafset027TextureActiveUniform();
     const trunkMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
     const branchMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide });
     const canopyMaterial = new THREE.MeshLambertMaterial({
