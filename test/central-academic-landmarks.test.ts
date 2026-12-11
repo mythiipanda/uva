@@ -70,10 +70,15 @@ describe("Central Grounds academic landmark reconstruction", () => {
     // retain both the exact cost contract and a small regression ceiling rather
     // than reviving the stale pre-detail cap. NCGLAZE1 adds exactly 40 net
     // triangles (80 replacement curtain/interior triangles plus six shell-split
-    // triangles, replacing the former 46-triangle opaque sticker), so this
-    // simplified target-world assembly is exactly 4,891 triangles.
-    expect(triangleCount(newCabell)).toBe(4891);
-    expect(triangleCount(newCabell)).toBeLessThanOrEqual(4920);
+    // triangles, replacing the former 46-triangle opaque sticker), so the
+    // pre-end-wall simplified target-world assembly was exactly 4,891
+    // triangles. NCENDWALL1 adds exactly 200 triangles for pale-cased punched
+    // grids on the two primary bar end walls (39 windows, walking-scale depth
+    // only at ground level, one narrow east door, and four conservative
+    // east-only attic slit panels), bringing this assembly to exactly 5,091
+    // triangles at the lane's +200 hard cap.
+    expect(triangleCount(newCabell)).toBe(5091);
+    expect(triangleCount(newCabell)).toBeLessThanOrEqual(5091);
     expect(triangleCount(fralin)).toBeGreaterThan(500);
     expect(triangleCount(fralin)).toBeLessThan(1200);
 

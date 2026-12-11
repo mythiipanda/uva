@@ -510,15 +510,18 @@ function pushPunchedWindow(
   along: number,
   centerY: number,
   walkingScaleReveal: boolean,
+  paleCasing = walkingScaleReveal,
+  paleCasingMargin = 0.09,
+  paleCasingTint = 0.88,
 ): void {
-  // Cost-aware depth redesign: distant repetitive sashes are a single dark
-  // glass plane. The former individual pale backing cards were nearly hidden
-  // behind that glass and cost almost five hundred triangles across the six
-  // floors without creating inspectable depth. The saved budget is spent where
-  // people walk: ground-floor windows keep a pale casing plus true side/head
+  // Cost-aware depth redesign: distant repetitive sashes are ordinarily a
+  // single dark glass plane. The end-wall evidence is different: pale casings
+  // are visible on every floor, so callers can opt into the thin backing card
+  // without paying for full depth reveals everywhere. The saved budget is
+  // still spent where people walk: ground-floor windows keep true side/head
   // reveal planes, while the courtyard receives physical masonry relief below.
-  if (walkingScaleReveal) {
-    pushPanel(solid, frame, along, centerY, WINDOW_WIDTH + 0.18, WINDOW_HEIGHT + 0.18, 0.018, TRIM_WHITE, 0.88);
+  if (paleCasing) {
+    pushPanel(solid, frame, along, centerY, WINDOW_WIDTH + paleCasingMargin * 2, WINDOW_HEIGHT + paleCasingMargin * 2, 0.018, TRIM_WHITE, paleCasingTint);
   }
   pushPanel(glazing, frame, along, centerY, WINDOW_WIDTH, WINDOW_HEIGHT, 0.034, MEMGYM_GLASS, 0.95);
   if (!walkingScaleReveal) return;
@@ -1612,12 +1615,15 @@ const NEW_CABELL_COURT_WALL_SEGMENTS: readonly (readonly [Vec2, Vec2])[] = [
 ];
 
 // Additional measured footprint walls that dominate the curved-walkway and
-// west-stair eye-level route. They are treated only as solid masonry planes:
-// the evidence does not justify punching a repetitive window survey into these
-// service/stair masses. Measured wall length/height justifies only the
-// grounded base and pale roofline edge; fabricated pilaster/string-course
-// relief is deliberately omitted. Endpoint order is chosen
-// so the frame normal faces the walking route rather than the building core.
+// west-stair eye-level route. Segment 0 is the west end of the same modernist
+// bar whose east end is directly photographed with punched windows, so it
+// receives the matching restrained grid as derived/inferred evidence. The
+// further-west service/stair masses remain solid: their fenestration evidence
+// is unresolved and they are secondary in the proof composition. Measured wall
+// length/height still justifies the grounded base and pale roofline edge;
+// fabricated pilaster/string-course relief is deliberately omitted. Endpoint
+// order is preserved as measured; the end-wall fenestration explicitly selects
+// the courtyard/proof-visible face rather than relying on endpoint winding.
 const NEW_CABELL_SOLID_ROUTE_WALL_SEGMENTS: readonly (readonly [Vec2, Vec2])[] = [
   [[-176.3, 326.0], [-169.9, 310.4]],
   [[-186.5, 321.7], [-179.7, 305.6]],
@@ -1625,9 +1631,11 @@ const NEW_CABELL_SOLID_ROUTE_WALL_SEGMENTS: readonly (readonly [Vec2, Vec2])[] =
 ];
 
 // Measured solid return from the east inner-U wall back toward the outer east
-// range. In the fixed inner-court composition this is the large central blank
-// plane; it remains solid masonry (no invented fenestration) but must carry
-// a grounded base and pale roofline edge, without fabricated grid relief.
+// range. In the fixed inner-court composition this is the large central end
+// plane. Direct eye-level renovation evidence (notably IMG_1641) shows a
+// regular punched double-hung window grid and one narrow ground-floor door
+// here, so the wall is fenestrated rather than treated as an invented blank
+// fire wall; plinth/roofline construction remains unchanged.
 const NEW_CABELL_COURT_SOLID_RETURN_WALL_SEGMENTS: readonly (readonly [Vec2, Vec2])[] = [
   [[-110.5, 353.4], [-104.1, 338.1]],
 ];
@@ -1691,6 +1699,121 @@ function courtSolidReturnWallSpecs(cx: number, cz: number): CourtyardWallSpec[] 
     if (spec) specs.push(spec);
   }
   return specs;
+}
+
+const END_WALL_WINDOW_COLUMNS = 4;
+const END_WALL_WINDOW_ROWS = 5;
+const END_WALL_WINDOW_BAY_PITCH = 3.8;
+const END_WALL_FIRST_WINDOW_CENTER_Y = 2.82;
+const END_WALL_DOOR_WIDTH = 0.98;
+const END_WALL_DOOR_BOTTOM_Y = 1.22;
+const END_WALL_DOOR_TOP_Y = 3.58;
+const END_WALL_DOOR_PLINTH_TOP_Y = 2.03;
+const END_WALL_ATTIC_SLIT_WIDTH = 0.88;
+const END_WALL_ATTIC_SLIT_HEIGHT = 0.22;
+const END_WALL_ATTIC_SLIT_CENTER_Y = 17.68;
+
+interface EndWallFenestrationSummary {
+  readonly segments: number;
+  readonly columnsPerSegment: number;
+  readonly rowsPerSegment: number;
+  readonly punchedWindows: number;
+  readonly walkingScaleReveals: number;
+  readonly doorOpenings: number;
+  readonly atticSlitOpenings: number;
+  readonly serviceMassesLeftSolid: number;
+}
+
+/** Bounded punched-window treatment for the two primary bar end walls only.
+ * IMG_1641 directly shows the east return carrying four columns and five rows
+ * of pale-cased multi-light double-hung openings, with the lower opening in
+ * the second column from the court-view left replaced by one narrow door. The
+ * west bar end is the matching end condition and is therefore derived/inferred,
+ * not surveyed. The horizontal rhythm uses a restrained 3.8 m visual bay pitch;
+ * the vertical rhythm keeps the existing floor pitch and window proportions.
+ * Narrow horizontal attic slit/vents are visible in the night evidence. Four
+ * simple dark rectangles are included east-only with the exact remaining eight
+ * triangles because that wall is directly evidenced; their shape/placement is
+ * still bounded inference, and the weaker-evidence west end omits them rather
+ * than inventing a matching surveyed attic floor. */
+function pushEndWallFenestration(
+  solid: ReturnType<typeof createSink>,
+  glazing: ReturnType<typeof createSink>,
+  cx: number,
+  cz: number,
+): EndWallFenestrationSummary {
+  const westPrimaryEnd = solidRouteWallSpecs(cx, cz)[0];
+  const eastPrimaryEnd = courtSolidReturnWallSpecs(cx, cz)[0];
+  const walls = [
+    { spec: westPrimaryEnd, door: false },
+    { spec: eastPrimaryEnd, door: true },
+  ];
+  let segments = 0;
+  let punchedWindows = 0;
+  let walkingScaleReveals = 0;
+  let doorOpenings = 0;
+  let atticSlitOpenings = 0;
+  for (const { spec, door } of walls) {
+    if (!spec) continue;
+    const bayPitch = Math.min(END_WALL_WINDOW_BAY_PITCH, (spec.length - 2.6) / (END_WALL_WINDOW_COLUMNS - 1));
+    if ((END_WALL_WINDOW_COLUMNS - 1) * bayPitch + WINDOW_WIDTH + 0.5 > spec.length) continue;
+    segments += 1;
+    const firstAlong = -bayPitch * (END_WALL_WINDOW_COLUMNS - 1) / 2;
+    // The measured west segment's endpoint-derived normal points away from
+    // the curved-walkway/courtyard side visible in the fixed proof. Reverse
+    // only that local facade frame so the inferred west grid is emitted on the
+    // same physical courtyard-facing end plane as the east evidence; measured
+    // wall geometry, plinths, and collision ownership are unchanged.
+    const facadeFrame = door ? spec.frame : { ...spec.frame, nx: -spec.frame.nx, nz: -spec.frame.nz };
+    for (let column = 0; column < END_WALL_WINDOW_COLUMNS; column += 1) {
+      const along = firstAlong + column * bayPitch;
+      const doorReplacesThisOpening = door && column === 1;
+      for (let row = 0; row < END_WALL_WINDOW_ROWS; row += 1) {
+        if (doorReplacesThisOpening && row === 0) continue;
+        const centerY = END_WALL_FIRST_WINDOW_CENTER_Y + row * FLOOR_PITCH;
+        // End-wall photography keeps a clear white frame on every floor. Use
+        // a bounded 0.14 m casing margin and full pale trim tint here only;
+        // the shared/global punched-window calibration remains unchanged.
+        pushPunchedWindow(solid, glazing, facadeFrame, along, centerY, row === 0, true, 0.14, 1.0);
+        punchedWindows += 1;
+        if (row === 0) walkingScaleReveals += 1;
+      }
+      if (door) {
+        // Conservative east-only horizontal attic slit/vent read: one plain
+        // narrow dark panel per bay, with no casing/depth or square-window
+        // fiction. It stays below the unchanged pale roofline trim.
+        pushPanel(solid, facadeFrame, along, END_WALL_ATTIC_SLIT_CENTER_Y, END_WALL_ATTIC_SLIT_WIDTH, END_WALL_ATTIC_SLIT_HEIGHT, 0.026, WINDOW_DARK, 0.72);
+        atticSlitOpenings += 1;
+      }
+      if (!doorReplacesThisOpening) continue;
+
+      // One narrow door-scale dark opening, not a storefront. The upper card
+      // uses the same visually recessed plane as the punched windows. Because
+      // the unchanged court-contact plinth projects 0.25 m across the lowest
+      // band, a second exactly aligned narrow casing/glass pair continues the
+      // opening across only that plinth band; this is a visual aperture
+      // continuation, not hardware, stairs, rails, signage, or extra width.
+      const doorHeight = END_WALL_DOOR_TOP_Y - END_WALL_DOOR_BOTTOM_Y;
+      const doorCenterY = (END_WALL_DOOR_TOP_Y + END_WALL_DOOR_BOTTOM_Y) / 2;
+      pushPanel(solid, facadeFrame, along, doorCenterY, END_WALL_DOOR_WIDTH + 0.28, doorHeight + 0.28, 0.018, TRIM_WHITE, 1.0);
+      pushPanel(glazing, facadeFrame, along, doorCenterY, END_WALL_DOOR_WIDTH, doorHeight, 0.034, MEMGYM_GLASS, 0.48);
+      const plinthHeight = END_WALL_DOOR_PLINTH_TOP_Y - END_WALL_DOOR_BOTTOM_Y;
+      const plinthCenterY = (END_WALL_DOOR_PLINTH_TOP_Y + END_WALL_DOOR_BOTTOM_Y) / 2;
+      pushPanel(solid, facadeFrame, along, plinthCenterY, END_WALL_DOOR_WIDTH + 0.28, plinthHeight, 0.258, TRIM_WHITE, 0.94);
+      pushPanel(glazing, facadeFrame, along, plinthCenterY, END_WALL_DOOR_WIDTH, plinthHeight, 0.272, MEMGYM_GLASS, 0.42);
+      doorOpenings += 1;
+    }
+  }
+  return {
+    segments,
+    columnsPerSegment: END_WALL_WINDOW_COLUMNS,
+    rowsPerSegment: END_WALL_WINDOW_ROWS,
+    punchedWindows,
+    walkingScaleReveals,
+    doorOpenings,
+    atticSlitOpenings,
+    serviceMassesLeftSolid: Math.max(0, NEW_CABELL_SOLID_ROUTE_WALL_SEGMENTS.length - 1),
+  };
 }
 
 function pushProjectingHorizontalCourse(
@@ -2092,7 +2215,7 @@ function pushSolidRouteWallMasonry(
   ];
   for (const { spec, courtContact } of masonrySpecs) {
     if (courtContact) {
-      // The east solid return is the central blank wall in the fixed inner-
+      // The east solid return is the central end wall in the fixed inner-
       // court view. Its walking surface is the lower court, not exterior grade,
       // so its base is a true court-contact plinth rather than a terrain strip.
       pushProjectingHorizontalCourse(solid, spec.frame, 1.62, 0.82, 0.25, BRICK_DARK, 0.92);
@@ -2101,11 +2224,12 @@ function pushSolidRouteWallMasonry(
       pushSlopedRoutePlinth(solid, spec.frame, terrain, cx, cz, padBase);
       slopedPlinthSegments += 1;
     }
-    // Direct renovation evidence shows these service/stair masses as ordinary
-    // brick planes with a pale roofline edge, not fabricated full-height
-    // pilasters or dark floor-by-floor string courses. Keep the physically
-    // grounded base and replace the invented grid with one shallow pale trim
-    // course; no window rhythm is invented on these unresolved wall planes.
+    // The primary bar end walls receive their evidence-bounded punched grids
+    // separately below. This masonry pass remains limited to the physically
+    // grounded base and one shallow pale roofline trim course; the unresolved
+    // further-west service/stair masses stay otherwise plain, with no
+    // fabricated full-height pilasters, dark floor-by-floor string courses, or
+    // invented ornamental grid relief.
     pushProjectingHorizontalCourse(solid, spec.frame, 18.12, 0.24, 0.24, COURTYARD_STONE_CAP, 0.96);
     paleRooflineTrimSegments += 1;
     wallSegments += 1;
@@ -4180,6 +4304,9 @@ export function buildNewCabellLandmark(
   const courtyardFacadeBands = pushCourtyardFacadeBands(solid, glazing, cx, cz);
   const courtyardMasonry = pushCourtyardMasonryRelief(solid, cx, cz);
   const solidRouteMasonry = pushSolidRouteWallMasonry(solid, terrain, cx, cz, pad.base);
+  const beforeEndWallFenestrationTriangles = solid.triangleCount + glazing.triangleCount + transparentCurtainGlazing.triangleCount;
+  const endWallFenestration = pushEndWallFenestration(solid, glazing, cx, cz);
+  const endWallFenestrationTriangles = solid.triangleCount + glazing.triangleCount + transparentCurtainGlazing.triangleCount - beforeEndWallFenestrationTriangles;
   const courtyardStairs = buildNewCabellMeasuredStairs(solid, terrain, cx, cz, pad.base);
 
   // NCSEAT1: recover the curved bench-wall triangle cost by culling generated
@@ -4288,6 +4415,15 @@ export function buildNewCabellLandmark(
     solidRouteWallStringCourses: solidRouteMasonry.stringCourses,
     solidRouteWallMasonryPiers: solidRouteMasonry.piers,
     solidRouteWallPaleRooflineTrimSegments: solidRouteMasonry.paleRooflineTrimSegments,
+    endWallPunchedWindowSegments: endWallFenestration.segments,
+    endWallPunchedWindowColumnsPerSegment: endWallFenestration.columnsPerSegment,
+    endWallPunchedWindowRowsPerSegment: endWallFenestration.rowsPerSegment,
+    endWallPunchedWindowOpenings: endWallFenestration.punchedWindows,
+    endWallPunchedWindowWalkingScaleReveals: endWallFenestration.walkingScaleReveals,
+    endWallDoorOpenings: endWallFenestration.doorOpenings,
+    endWallAtticSlitOpenings: endWallFenestration.atticSlitOpenings,
+    endWallFurtherWestServiceMassesLeftSolid: endWallFenestration.serviceMassesLeftSolid,
+    endWallFenestrationTriangles,
     courtyardRecessedEntryPortals,
     courtyardWalkwayEdgeCheekSegments: courtyardLandscape.walkwayEdgeCheekSegments,
     courtyardGlassStairEntranceDoors: 2,
@@ -4316,6 +4452,8 @@ export function buildNewCabellLandmark(
     "https://as.virginia.edu/news/after-four-years-facelift-complete-new-cabell-hall",
     "https://www.goodyclancy.com/project/new-cabell-hall/",
     "https://facilities.virginia.edu/centennial/projects/new-cabell-hall-renovation",
+    "local-evidence:new-cabell-hall-courtyard-12-IMG_1641.jpg",
+    "local-evidence:new-call-hall-live-06-UVa_New_Cabel_Panorama_15.jpg",
   ], {
     evidenceQuality: "lidar-measured-massing-curated-public-evidence-inferred-details",
     includeTriangleBudget: true,
@@ -4346,6 +4484,7 @@ export function buildNewCabellLandmark(
         "the courtyard glazed-stair clear width uses nearly all of the measured connector edge with narrow equal end clearances, while its exact clear width, 1.02 m base transition, 18.42 m eave-height head, 1.52 m interior depth, five broad structural bays with equalized spacing, dense transom rhythm, continuous transparent sheet tint/opacity/reflection calibration, paired-door frame sizes, and one subdued interior landing mass are bounded visual inference rather than surveyed dimensions; the sheet represents continuous physical glass rather than missing or selectively opaque panes, diagonal stair ribbons were rejected as unsupported visual artifacts, and exact stair flight positions or riser counts are not claimed",
         "regular transverse soapstone cap-unit joints are evidenced construction segmentation, but their 1.25 m target pitch, 8 mm seam-shadow abstraction, millimetric non-coplanar visualization offset, and lack of claimed support registration are bounded inference rather than surveyed spacing/depth/registration",
         "the east OSM eighteen-step tag is preserved as semantic evidence but treated as partial flight evidence because applying it to the whole six-metre measured rise would create non-walkable 343 mm risers",
+        "the east bar end-wall punched-grid presence and door replacement are direct visual evidence in IMG_1641, while the matching west end-wall treatment, exact 4-column/5-row regularization, 3.8 m visual bay pitch, casing profile, and door position remain bounded derived/inferred visual reads rather than a measured window survey; four narrow horizontal attic slit/vent panels are included east-only as conservative dark rectangles within the exact +200-triangle end-wall cap, their shape/placement remains inferred rather than surveyed, the weaker-evidence west end omits them, and the further-west service masses remain solid because their fenestration evidence is unresolved and they are secondary in the proof composition",
       ],
       facadeRhythm: rhythm,
     },
