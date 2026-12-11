@@ -1,0 +1,34 @@
+{
+  "id": "PavingStones114",
+  "sourcePage": "https://ambientcg.com/view?id=PavingStones114",
+  "sourcePackage": "https://ambientcg.com/get?file=PavingStones114_1K-JPG.zip",
+  "license": "CC0 1.0 Universal (ambientCG); no attribution required, provenance retained voluntarily",
+  "sourceSha256": "fd41cca7d0e7e41fa8570dd38e6b254044942af3f45971b0cd81e4fecc9a0e35",
+  "sourcePhysicalSizeMeters": [
+    1.6,
+    1.6
+  ],
+  "generationScript": "scripts/build-pavingstones114-texture.py",
+  "outputAtlas": {
+    "layout": "4x4 brick cells in each half; all cells 128x64 px in matching logical 512x256 half-atlases packed side by side into one 1024x256 texture; x follows brick length and y follows brick width",
+    "units": "sixteen manually selected clean whole brick units from the source tile; moss hue graded toward brown mineral; leaves/damaged source units excluded",
+    "runtimeBrickMeters": {
+      "length": 0.225,
+      "width": 0.095
+    },
+    "channels": {
+      "leftHalf": "RGB=sRGB-encoded albedo detail, A=linear roughness",
+      "rightHalf": "RGB=linear OpenGL tangent-space normal, A=linear ambient occlusion",
+      "note": "one logical 1024x256 texture; the runtime shader manually decodes only the left-half color because the texture object must remain linear for normal/AO/roughness channels"
+    },
+    "files": {
+      "brick-packed-atlas.webp": {
+        "bytes": 204766
+      }
+    }
+  },
+  "estimatedGpuMemoryBytesIncludingMipmaps": {
+    "packedRgba8": 1398101,
+    "total": 1398101
+  }
+}
