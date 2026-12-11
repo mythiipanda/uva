@@ -6,6 +6,7 @@ import { createDiscObject, createNpcObject, npcVisualLod, sampleNpcGround, sampl
 import { createAvatar, createFlatCollision, createInteractionRegistry, createPlayerController, type AvatarHandle, type PlayerController } from "@/game/player";
 import { BETA_BRIDGE_PAINTS, type GameplayEvent, type QuestContext, type QuestStateView } from "@/game/quests";
 import { createWorldRuntime, type WorldRuntime, type WorldRuntimeMount } from "@/game/world/runtime";
+import { colonnadePaverTextureStatus, preloadColonnadePaverTextures } from "@/game/world/landmarks/lawn";
 import { createTeleportPlanner, type TeleportPlanner } from "@/game/world/teleport";
 import { createPlaceIndex, createPlaceResolutionTarget, type PlaceIndex } from "@/game/world/place-index";
 import {
@@ -535,6 +536,7 @@ export class GameEngine {
         getWorldInfo: () => { parseMs: number; loadMs: number; bytes: number; buildings: number; landmarks: number };
         getWorldLoading: () => WorldLoadingState;
         getRendererInfo: () => { calls: number; triangles: number; geometries: number; textures: number; programs: number };
+        getPaverProofStatus: () => Record<string, unknown> | null;
         getQualityStatus: () => Readonly<QualityStatus>;
         getPlayer: () => { x: number; y: number; z: number; yaw: number } | null;
         getNavigationStatus: () => { ready: boolean };
@@ -570,6 +572,32 @@ export class GameEngine {
         textures: this.renderer?.info.memory.textures ?? 0,
         programs: this.renderer?.info.programs?.length ?? 0,
       }),
+      getPaverProofStatus: () => {
+        const mesh = this.scene?.getObjectByName("lawn-colonnade-herringbone-floors") as THREE.Mesh | undefined;
+        const material = mesh?.material as THREE.MeshStandardMaterial | undefined;
+        if (!mesh || !material) return null;
+        const textureStatus = (texture: THREE.Texture | undefined) => {
+          const image = texture?.image as { width?: number; height?: number; complete?: boolean } | undefined;
+          return texture ? {
+            name: texture.name,
+            width: image?.width ?? 0,
+            height: image?.height ?? 0,
+            complete: image?.complete ?? true,
+            colorSpace: texture.colorSpace,
+            generateMipmaps: texture.generateMipmaps,
+            minFilter: texture.minFilter,
+            anisotropy: texture.anisotropy,
+          } : null;
+        };
+        return {
+          meshName: mesh.name,
+          materialType: material.type,
+          metalness: material.metalness,
+          scaleVersion: material.userData.uvaColonnadePaverScale ?? null,
+          textureState: colonnadePaverTextureStatus(),
+          packedAtlas: textureStatus(material.userData.uvaPaverPackedAtlas as THREE.Texture | undefined),
+        };
+      },
       getQualityStatus: () => ({ ...this.qualityGovernor.status }),
       getPlayer: () => {
         if (!this.controller) return null;
@@ -622,6 +650,7 @@ export class GameEngine {
     this.worldLoadInFlight = true;
     this.worldLoadFailed = false;
     try {
+      await preloadColonnadePaverTextures();
       const runtime = createWorldRuntime();
       this.worldRuntime = runtime;
       const mounted = await runtime.mount({

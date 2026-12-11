@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
-import { createWorldMaterials, hasStylizedLighting } from "../src/game/render/materials";
+import { createWorldMaterials } from "../src/game/render/materials";
 import { buildLandmarks } from "../src/game/world/landmarks";
 import {
   herringbonePaverSample,
@@ -87,10 +87,11 @@ describe("colonnade paver physical scale", () => {
     expect(maxChainageError).toBeLessThanOrEqual(0.001);
     expect(maxWidthError).toBeLessThanOrEqual(0.001);
 
-    const material = mesh.material as THREE.MeshLambertMaterial;
-    expect(hasStylizedLighting(material)).toBe(true);
-    expect(material.userData.uvaColonnadePaverScale).toBe("physical-meters-v1");
-    expect(material.customProgramCacheKey()).toContain("centfloor1-physical-paver");
+    const material = mesh.material as THREE.MeshStandardMaterial;
+    expect(material.metalness).toBe(0);
+    expect(Object.prototype.hasOwnProperty.call(material, "onBeforeCompile")).toBe(true);
+    expect(material.userData.uvaColonnadePaverScale).toBe("physical-meters-photographic-atlas-v1");
+    expect(material.customProgramCacheKey()).toContain("uva-r1brick1-standard-photographic-paver");
     expect(material.bumpMap).toBeNull();
     materials.dispose();
   });

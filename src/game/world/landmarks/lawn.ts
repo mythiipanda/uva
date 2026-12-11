@@ -10,7 +10,7 @@ import {
   STONE,
   TRIM_WHITE,
 } from "../../materials/palette";
-import { applyStylizedLighting, type WorldMaterials } from "../../render/materials";
+import { ATMOSPHERE_UNIFORMS, type WorldMaterials } from "../../render/materials";
 import { buildGeometry, colorRGB, createSink, pushQuad, type GeometrySink } from "../../render/merge";
 import type { TerrainSampler } from "../terrain-sampler";
 import { pushFlatRibbon, pushWallStrip } from "../ribbons";
@@ -53,7 +53,7 @@ export const LAWN_COLONNADE_HERRINGBONE_MODEL = {
   brickWidthMeters: 0.095,
   borderWidthMeters: 0.22,
   mortarWidthMeters: 0.012,
-  construction: "one replacement floor-ribbon mesh/material using a physical-meter procedural shader with the bounded DataTexture retained only as fallback/audit input; no overlay polygons or coplanar joint geometry",
+  construction: "one replacement floor-ribbon mesh/material using exact physical-meter procedural brick ownership and a cropped CC0 photographic brick-detail atlas for albedo grain, normal, roughness, and bounded AO; no overlay polygons or coplanar joint geometry",
 } as const;
 
 function hexBytes(hex: number): [number, number, number] {
@@ -168,39 +168,6 @@ export function herringbonePaverSample(xMeters: number, yMeters: number, stripWi
 
 export function herringbonePaverPixel(xMeters: number, yMeters: number, stripWidthMeters: number = LAWN_COLONNADE_HERRINGBONE_MODEL.floorWidthMeters): [number, number, number] {
   return herringbonePaverSample(xMeters, yMeters, stripWidthMeters).color;
-}
-
-let sharedHerringboneTexture: THREE.DataTexture | null = null;
-
-export function colonnadeHerringboneTexture(): THREE.DataTexture {
-  if (sharedHerringboneTexture) return sharedHerringboneTexture;
-  const size = 256;
-  const data = new Uint8Array(size * size * 4);
-  const model = LAWN_COLONNADE_HERRINGBONE_MODEL;
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      const xm = ((x + 0.5) / size) * model.floorWidthMeters;
-      const ym = ((y + 0.5) / size) * model.tileLengthMeters;
-      const [r, g, b] = herringbonePaverPixel(xm, ym);
-      const offset = (y * size + x) * 4;
-      data[offset] = Math.max(0, Math.min(255, Math.round(r)));
-      data[offset + 1] = Math.max(0, Math.min(255, Math.round(g)));
-      data[offset + 2] = Math.max(0, Math.min(255, Math.round(b)));
-      data[offset + 3] = 255;
-    }
-  }
-  const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.magFilter = THREE.LinearFilter;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.generateMipmaps = true;
-  texture.anisotropy = 8;
-  texture.needsUpdate = true;
-  texture.name = "lawn-colonnade-herringbone-brick";
-  sharedHerringboneTexture = texture;
-  return texture;
 }
 
 function pushUpTriangleIndices(indices: number[], positions: readonly number[], a: number, b: number, c: number): void {
@@ -597,6 +564,25 @@ const PAVER_SHADER_CONSTANTS = {
 
 const COLONNADE_PAVER_FRAGMENT_FUNCTIONS = /* glsl */ `
 varying vec3 vUvaPaverData;
+varying vec3 vUvaPaverWorldPosition;
+varying vec3 vUvaPaverWorldNormal;
+uniform sampler2D uvaPaverPackedAtlas;
+uniform float uvaPaverTextureActive;
+uniform vec3 uvaHorizonAway;
+uniform vec3 uvaHorizonSun;
+uniform vec2 uvaSunAzimuth;
+uniform vec3 uvaSunTint;
+uniform vec3 uvaShadeTint;
+uniform vec3 uvaBounceTint;
+uniform float uvaFogDensity;
+uniform float uvaFogMax;
+uniform float uvaFogDesat;
+uniform float uvaFogHeightFalloff;
+uniform float uvaGoldenAmount;
+uniform float uvaWarmLightAmount;
+uniform float uvaNightAmount;
+uniform vec2 uvaPaverAxisOrigin;
+uniform vec2 uvaPaverAxisDirection;
 
 float uvaPaverPositiveModulo(float value, float divisor) {
   return mod(mod(value, divisor) + divisor, divisor);
@@ -618,101 +604,332 @@ float uvaPaverJointCoverage(float position, float width, float period, float pit
   return clamp(covered / footprint, 0.0, 1.0);
 }
 
-vec3 uvaPaverProceduralColor(vec3 data) {
+vec3 uvaPaverDecodeSrgb(vec3 encoded) {
+  vec3 low = encoded / 12.92;
+  vec3 high = pow((encoded + 0.055) / 1.055, vec3(2.4));
+  return mix(low, high, step(vec3(0.04045), encoded));
+}
+
+/** Exact physical brick ownership inherited from the procedural model. The
+ * photographic atlas supplies only inside-brick mineral detail; this function
+ * still owns joints, borders, dimensions, orientation, and anti-aliased joint
+ * coverage so bitmap seams cannot redefine the measured herringbone bond. */
+void uvaPaverComputeSurface(vec3 data, out vec4 info, out vec2 brickIndex, out vec2 lengthDirection, out vec2 acrossDirection) {
   float xMeters = data.x;
   float yMeters = data.y;
   float width = max(data.z, 0.01);
   float border = min(${PAVER_SHADER_CONSTANTS.borderWidth}, width * 0.5);
   float mortar = ${PAVER_SHADER_CONSTANTS.mortarWidth};
-  vec3 mortarColor = vec3(0.141263, 0.088656, 0.057805);
-  if (xMeters < border || xMeters > width - border) {
-    float acrossPosition = fract(yMeters / ${PAVER_SHADER_CONSTANTS.brickLength}) * ${PAVER_SHADER_CONSTANTS.brickLength};
+  float jointCoverage;
+  float across;
+  float along;
+  float brickU;
+  float brickV;
+  bool borderUnit = xMeters < border || xMeters > width - border;
+  vec2 chainageDirection = normalize(uvaPaverAxisDirection);
+  vec2 lateralDirection = vec2(-chainageDirection.y, chainageDirection.x);
+  if (borderUnit) {
+    float side = xMeters < border ? 0.0 : 1.0;
     float edgePosition = min(xMeters, width - xMeters);
-    float jointCoverage = max(
+    float acrossPosition = fract(yMeters / ${PAVER_SHADER_CONSTANTS.brickLength}) * ${PAVER_SHADER_CONSTANTS.brickLength};
+    jointCoverage = max(
       uvaPaverJointCoverage(acrossPosition, mortar, ${PAVER_SHADER_CONSTANTS.brickLength}, fwidth(yMeters)),
       uvaPaverJointCoverage(edgePosition, mortar * 0.7, 1000.0, fwidth(xMeters))
     );
-    float brickV = floor(yMeters / ${PAVER_SHADER_CONSTANTS.brickLength});
-    float side = xMeters < border ? 0.0 : 1.0;
-    float tone = 0.22 + uvaPaverLatticeHash(brickV, side + 19.0) * 0.56;
-    vec3 borderBrick = mix(vec3(0.304987, 0.171441, 0.080220), vec3(0.514918, 0.283149, 0.141263), tone) * 0.985;
-    return mix(borderBrick, mortarColor, jointCoverage);
+    brickU = side;
+    brickV = floor(yMeters / ${PAVER_SHADER_CONSTANTS.brickLength});
+    across = clamp(edgePosition / max(border, 0.000001), 0.0, 1.0);
+    along = acrossPosition / ${PAVER_SHADER_CONSTANTS.brickLength};
+    lengthDirection = chainageDirection;
+    acrossDirection = lateralDirection * (side < 0.5 ? 1.0 : -1.0);
+  } else {
+    float interiorX = xMeters - border;
+    float a = (interiorX + yMeters) * ${PAVER_SHADER_CONSTANTS.diagonalScale};
+    float b = (interiorX - yMeters) * ${PAVER_SHADER_CONSTANTS.diagonalScale};
+    float blockA = floor(a / ${PAVER_SHADER_CONSTANTS.brickLength});
+    float blockB = floor(b / ${PAVER_SHADER_CONSTANTS.brickLength});
+    float swap = uvaPaverPositiveModulo(blockA + blockB, 2.0);
+    float u = swap > 0.5 ? b : a;
+    float v = swap > 0.5 ? a : b;
+    float fu = fract(u / ${PAVER_SHADER_CONSTANTS.brickWidth}) * ${PAVER_SHADER_CONSTANTS.brickWidth};
+    float fv = fract(v / ${PAVER_SHADER_CONSTANTS.brickLength}) * ${PAVER_SHADER_CONSTANTS.brickLength};
+    brickU = floor(u / ${PAVER_SHADER_CONSTANTS.brickWidth});
+    brickV = floor(v / ${PAVER_SHADER_CONSTANTS.brickLength});
+    jointCoverage = max(
+      uvaPaverJointCoverage(fu, mortar, ${PAVER_SHADER_CONSTANTS.brickWidth}, fwidth(u)),
+      uvaPaverJointCoverage(fv, mortar, ${PAVER_SHADER_CONSTANTS.brickLength}, fwidth(v))
+    );
+    across = clamp((fu - mortar) / max(0.000001, ${PAVER_SHADER_CONSTANTS.brickWidth} - mortar), 0.0, 1.0);
+    along = clamp((fv - mortar) / max(0.000001, ${PAVER_SHADER_CONSTANTS.brickLength} - mortar), 0.0, 1.0);
+    vec2 diagonalA = normalize(lateralDirection + chainageDirection);
+    vec2 diagonalB = normalize(lateralDirection - chainageDirection);
+    lengthDirection = swap > 0.5 ? diagonalA : diagonalB;
+    acrossDirection = swap > 0.5 ? diagonalB : diagonalA;
   }
-
-  float interiorX = xMeters - border;
-  float a = (interiorX + yMeters) * ${PAVER_SHADER_CONSTANTS.diagonalScale};
-  float b = (interiorX - yMeters) * ${PAVER_SHADER_CONSTANTS.diagonalScale};
-  float blockA = floor(a / ${PAVER_SHADER_CONSTANTS.brickLength});
-  float blockB = floor(b / ${PAVER_SHADER_CONSTANTS.brickLength});
-  float swap = uvaPaverPositiveModulo(blockA + blockB, 2.0);
-  float u = swap > 0.5 ? b : a;
-  float v = swap > 0.5 ? a : b;
-  float fu = fract(u / ${PAVER_SHADER_CONSTANTS.brickWidth}) * ${PAVER_SHADER_CONSTANTS.brickWidth};
-  float fv = fract(v / ${PAVER_SHADER_CONSTANTS.brickLength}) * ${PAVER_SHADER_CONSTANTS.brickLength};
-  float brickU = floor(u / ${PAVER_SHADER_CONSTANTS.brickWidth});
-  float brickV = floor(v / ${PAVER_SHADER_CONSTANTS.brickLength});
-  // Filter each joint family against its own screen-space footprint. A single
-  // max() footprint over-fades both diagonal families in the compressed walking
-  // view even when the opposing family remains resolvable.
-  float jointCoverage = max(
-    uvaPaverJointCoverage(fu, mortar, ${PAVER_SHADER_CONSTANTS.brickWidth}, fwidth(u)),
-    uvaPaverJointCoverage(fv, mortar, ${PAVER_SHADER_CONSTANTS.brickLength}, fwidth(v))
-  );
-  float tone = 0.18 + uvaPaverLatticeHash(brickU, brickV) * 0.64;
-  float across = clamp((fu - mortar) / max(0.000001, ${PAVER_SHADER_CONSTANTS.brickWidth} - mortar), 0.0, 1.0);
-  float along = clamp((fv - mortar) / max(0.000001, ${PAVER_SHADER_CONSTANTS.brickLength} - mortar), 0.0, 1.0);
-  float center = (1.0 - abs(across * 2.0 - 1.0)) * (1.0 - abs(along * 2.0 - 1.0));
-  vec3 brick = mix(vec3(0.304987, 0.171441, 0.090842), vec3(0.577580, 0.327778, 0.162029), tone) * (0.965 + center * 0.035);
-  return mix(brick, mortarColor, jointCoverage);
+  float variant = floor(uvaPaverPositiveModulo(brickU * 5.0 + brickV * 11.0 + (borderUnit ? 3.0 : 0.0), 16.0));
+  info = vec4(jointCoverage, across, along, variant);
+  brickIndex = vec2(brickU, brickV);
 }
+
+vec2 uvaPaverAtlasUv(vec4 info) {
+  float variant = info.w;
+  vec2 cell = vec2(mod(variant, 4.0), floor(variant / 4.0));
+  // Stay inside the clean extracted interior. This inset is also the gutter
+  // policy: adjacent atlas cells are unrelated, so neither bilinear sampling
+  // nor useful mip levels may pull a neighboring brick into this brick.
+  vec2 local = mix(vec2(0.075), vec2(0.925), vec2(info.z, info.y));
+  return (cell + local) * 0.25;
+}
+
 `;
 
-/** Compose the local paver branch after the shared local lighting hook. The
- * hook order matters: CENTLIGHT1 atmosphere/shade response is captured first,
- * then only this material's albedo calculation is replaced with physical-unit
- * herringbone arithmetic. No global material file or extra draw is involved. */
-function applyColonnadePaverLighting(material: THREE.MeshLambertMaterial): void {
-  applyStylizedLighting(material, "none");
-  // Texture bump amplified the former mortar into contour lines at glancing
-  // angles. The procedural branch now carries joint contrast with pixel-pitch
-  // fading, while the bounded DataTexture remains a deterministic fallback/
-  // audit artifact on the same single material.
-  material.bumpMap = null;
-  const stylizedHook = material.onBeforeCompile;
-  const stylizedCacheKey = material.customProgramCacheKey;
-  material.onBeforeCompile = (shader, renderer) => {
-    stylizedHook(shader, renderer);
+/** R1 photographic-brick proof material. The original Lambert procedural
+ * branch is intentionally not ported: measured brick ownership remains, but
+ * albedo/roughness/AO/normal microstructure now come from a cropped CC0
+ * photogrammetry atlas. The lighting adaptation below is local to this one
+ * Standard material: it tints real direct/indirect transport with the scene's
+ * time-of-day uniforms and adds the measured covered-walk diffuse floor fill,
+ * while leaving specular transport and the global renderer architecture alone. */
+function applyColonnadePaverLighting(material: THREE.MeshStandardMaterial, axis: LawnAxis): void {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uvaPaverPackedAtlas = { value: material.userData.uvaPaverPackedAtlas };
+    shader.uniforms.uvaPaverTextureActive = material.userData.uvaPaverTextureActiveUniform;
+    shader.uniforms.uvaHorizonAway = ATMOSPHERE_UNIFORMS.horizonAway;
+    shader.uniforms.uvaHorizonSun = ATMOSPHERE_UNIFORMS.horizonSun;
+    shader.uniforms.uvaSunAzimuth = ATMOSPHERE_UNIFORMS.sunAzimuth;
+    shader.uniforms.uvaSunTint = ATMOSPHERE_UNIFORMS.sunTint;
+    shader.uniforms.uvaShadeTint = ATMOSPHERE_UNIFORMS.shadeTint;
+    shader.uniforms.uvaBounceTint = ATMOSPHERE_UNIFORMS.bounceTint;
+    shader.uniforms.uvaFogDensity = ATMOSPHERE_UNIFORMS.fogDensity;
+    shader.uniforms.uvaFogMax = ATMOSPHERE_UNIFORMS.fogMax;
+    shader.uniforms.uvaFogDesat = ATMOSPHERE_UNIFORMS.fogDesat;
+    shader.uniforms.uvaFogHeightFalloff = ATMOSPHERE_UNIFORMS.fogHeightFalloff;
+    shader.uniforms.uvaGoldenAmount = ATMOSPHERE_UNIFORMS.goldenAmount;
+    shader.uniforms.uvaWarmLightAmount = ATMOSPHERE_UNIFORMS.warmLightAmount;
+    shader.uniforms.uvaNightAmount = ATMOSPHERE_UNIFORMS.nightAmount;
+    shader.uniforms.uvaPaverAxisOrigin = { value: new THREE.Vector2(axis.ox, axis.oz) };
+    shader.uniforms.uvaPaverAxisDirection = { value: new THREE.Vector2(axis.dx, axis.dz) };
     shader.vertexShader = shader.vertexShader
-      .replace("#define LAMBERT", "#define LAMBERT\nattribute vec3 paverData;\nvarying vec3 vUvaPaverData;")
+      .replace("#define STANDARD", "#define STANDARD\nattribute vec3 paverData;\nvarying vec3 vUvaPaverData;\nvarying vec3 vUvaPaverWorldPosition;\nvarying vec3 vUvaPaverWorldNormal;")
       .replace(
-        "#include <uv_vertex>",
-        `#include <uv_vertex>
-        vUvaPaverData = paverData;`,
-      );
-    shader.fragmentShader = shader.fragmentShader
-      .replace("#define LAMBERT", `#define LAMBERT\n${COLONNADE_PAVER_FRAGMENT_FUNCTIONS}`)
-      .replace(
-        "#include <map_fragment>",
-        `diffuseColor.rgb = uvaPaverProceduralColor(vUvaPaverData);`,
+        "#include <defaultnormal_vertex>",
+        `#include <defaultnormal_vertex>
+        {
+          vec3 uvaPaverObjectNormal = objectNormal;
+          vUvaPaverWorldNormal = normalize(mat3(modelMatrix) * uvaPaverObjectNormal);
+        }`,
       )
       .replace(
-        "vec3 outgoingLight = uvaStylized + totalEmissiveRadiance;",
-        `// CENTLIGHT1's hue-preserving shade floor deliberately uses a square-root
-        // albedo lift. That is right for broad mineral surfaces, but on this
-        // fine herringbone bond it compresses the already small brick/joint
-        // contrast into a flat red wash. Locally restore only the albedo-ratio
-        // contrast of this one material while leaving the shared lighting,
-        // shade tint, occlusion, fog, ceiling, columns, and open-edge fill
-        // calculations intact. Sunlit response is unchanged by the shade gate.
-        float uvaPaverFinalAlbedoLum = max(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.001);
-        float uvaPaverAlbedoRelation = clamp((uvaPaverFinalAlbedoLum - 0.27) / 0.27, -1.0, 1.0);
-        uvaStylized *= 1.0 + uvaPaverAlbedoRelation * 0.28 * uvaFullyShaded;
-        uvaStylized *= 1.0 + 0.055 * uvaFullyShaded;
-        vec3 outgoingLight = uvaStylized + totalEmissiveRadiance;`,
+        "#include <project_vertex>",
+        `#include <project_vertex>
+        vUvaPaverData = paverData;
+        vUvaPaverWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#define STANDARD", `#define STANDARD\n${COLONNADE_PAVER_FRAGMENT_FUNCTIONS}`)
+      .replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+        vec2 uvaPaverLengthDirection;
+        vec2 uvaPaverAcrossDirection;
+        vec2 uvaPaverBrickIndex;
+        vec4 uvaPaverInfo;
+        uvaPaverComputeSurface(vUvaPaverData, uvaPaverInfo, uvaPaverBrickIndex, uvaPaverLengthDirection, uvaPaverAcrossDirection);
+        vec2 uvaPaverDetailUv = uvaPaverAtlasUv(uvaPaverInfo);
+        vec4 uvaPaverColorSample = texture2D(uvaPaverPackedAtlas, vec2(uvaPaverDetailUv.x * 0.5, uvaPaverDetailUv.y));
+        vec3 uvaPaverPhoto = uvaPaverDecodeSrgb(uvaPaverColorSample.rgb);
+        vec4 uvaPaverNormalAoSample = texture2D(uvaPaverPackedAtlas, vec2(0.5 + uvaPaverDetailUv.x * 0.5, uvaPaverDetailUv.y));
+        float uvaPaverPhotoLum = max(dot(uvaPaverPhoto, vec3(0.2126, 0.7152, 0.0722)), 0.025);
+        vec3 uvaPaverPhotoChroma = uvaPaverPhoto / uvaPaverPhotoLum;
+        float uvaPaverTone = 0.18 + uvaPaverLatticeHash(uvaPaverBrickIndex.x, uvaPaverBrickIndex.y) * 0.64;
+        vec3 uvaPaverBrickDark = vec3(0.304987, 0.171441, 0.090842);
+        vec3 uvaPaverBrickLight = vec3(0.577580, 0.327778, 0.162029);
+        vec3 uvaPaverUnitAlbedo = mix(uvaPaverBrickDark, uvaPaverBrickLight, uvaPaverTone);
+        float uvaPaverUnitLum = dot(uvaPaverUnitAlbedo, vec3(0.2126, 0.7152, 0.0722));
+        uvaPaverUnitAlbedo = mix(vec3(uvaPaverUnitLum), uvaPaverUnitAlbedo, 0.95);
+        // Photogrammetry contributes luminance grain and restrained chromatic
+        // mineral variation, while the UVA-owned palette prevents moss, purple
+        // outdoor units, or salmon source hue from overriding the colonnade.
+        vec3 uvaPaverPhotographicBrick = uvaPaverUnitAlbedo * (0.98 + (uvaPaverPhotoLum - 0.23) * 1.45) * mix(vec3(1.0), uvaPaverPhotoChroma, 0.05);
+        float uvaPaverCenter = (1.0 - abs(uvaPaverInfo.y * 2.0 - 1.0)) * (1.0 - abs(uvaPaverInfo.z * 2.0 - 1.0));
+        vec3 uvaPaverProceduralBrick = uvaPaverUnitAlbedo * (0.965 + uvaPaverCenter * 0.035);
+        vec3 uvaPaverBrick = mix(uvaPaverProceduralBrick, uvaPaverPhotographicBrick, uvaPaverTextureActive);
+        vec3 uvaPaverMortar = vec3(0.141263, 0.088656, 0.057805) * mix(1.0, 0.88 + uvaPaverPhotoLum * 0.2, uvaPaverTextureActive);
+        diffuseColor.rgb = mix(uvaPaverBrick, uvaPaverMortar, uvaPaverInfo.x);`,
+      )
+      .replace(
+        "#include <roughnessmap_fragment>",
+        `float roughnessFactor = mix(0.86, clamp(0.58 + uvaPaverColorSample.a * 0.34 + uvaPaverInfo.x * 0.06, 0.62, 0.96), uvaPaverTextureActive);`,
+      )
+      .replace(
+        "#include <normal_fragment_maps>",
+        `{
+          vec3 uvaPaverTangentNormal = uvaPaverNormalAoSample.xyz * 2.0 - 1.0;
+          uvaPaverTangentNormal.xy *= (1.0 - uvaPaverInfo.x) * 0.36 * uvaPaverTextureActive;
+          vec3 uvaPaverWorldUp = normalize(vUvaPaverWorldNormal);
+          vec3 uvaPaverLength3 = normalize(vec3(uvaPaverLengthDirection.x, 0.0, uvaPaverLengthDirection.y));
+          vec3 uvaPaverAcross3 = normalize(cross(uvaPaverWorldUp, uvaPaverLength3));
+          vec3 uvaPaverPerturbedWorld = normalize(
+            uvaPaverWorldUp * max(0.35, uvaPaverTangentNormal.z) +
+            uvaPaverLength3 * uvaPaverTangentNormal.x +
+            uvaPaverAcross3 * uvaPaverTangentNormal.y
+          );
+          normal = normalize((viewMatrix * vec4(uvaPaverPerturbedWorld, 0.0)).xyz);
+        }`,
+      )
+      .replace(
+        "#include <aomap_fragment>",
+        `float uvaPaverAmbientOcclusion = mix(0.78, 1.0, uvaPaverNormalAoSample.a);
+        uvaPaverAmbientOcclusion *= 1.0 - uvaPaverInfo.x * 0.16;
+        reflectedLight.indirectDiffuse *= mix(1.0, uvaPaverAmbientOcclusion, 0.42 * uvaPaverTextureActive);`,
+      )
+      .replace(
+        "vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;",
+        `vec3 uvaPaverWorldNormal = normalize(vUvaPaverWorldNormal);
+        vec3 uvaPaverIndirectTint = mix(uvaBounceTint, uvaShadeTint, clamp(uvaPaverWorldNormal.y * 0.5 + 0.5, 0.0, 1.0));
+        uvaPaverIndirectTint = mix(vec3(1.0), uvaPaverIndirectTint, 0.34 + uvaNightAmount * 0.12);
+        vec3 uvaPaverDirectTint = mix(vec3(1.0), uvaSunTint, 0.18 + uvaGoldenAmount * 0.2);
+        vec3 uvaPaverDirect = reflectedLight.directDiffuse * uvaPaverDirectTint * (1.02 + uvaGoldenAmount * 0.08);
+        vec3 uvaPaverIndirect = reflectedLight.indirectDiffuse * uvaPaverIndirectTint;
+        vec3 uvaPaverAlbedo = max(diffuseColor.rgb, vec3(0.0));
+        float uvaPaverAlbedoLum = max(dot(uvaPaverAlbedo, vec3(0.2126, 0.7152, 0.0722)), 0.045);
+        float uvaPaverDirectInputLum = dot(reflectedLight.directDiffuse, vec3(0.2126, 0.7152, 0.0722));
+        float uvaPaverFullyShaded = 1.0 - smoothstep(0.012, 0.085, uvaPaverDirectInputLum);
+        float uvaPaverShadeDaylight = 1.0 - uvaNightAmount * 0.82;
+        uvaPaverIndirect *= 1.0 + uvaPaverFullyShaded * 0.34 * (0.24 + uvaGoldenAmount * 0.05) * uvaPaverShadeDaylight;
+        vec3 uvaPaverAlbedoLift = mix(uvaPaverAlbedo, sqrt(uvaPaverAlbedo), 0.32);
+        uvaPaverIndirect += uvaPaverAlbedoLift * uvaPaverIndirectTint * uvaPaverFullyShaded * 0.04 * uvaPaverShadeDaylight;
+        // Measured covered-walk floor fill, reduced to the floor orientation
+        // only. Deep strip remains dimmer than the open edge but never collapses
+        // to the black response of an unmodified exterior PBR material.
+        vec2 uvaPaverShaderAxisDirection = normalize(uvaPaverAxisDirection);
+        vec2 uvaPaverLateralDirection = vec2(-uvaPaverShaderAxisDirection.y, uvaPaverShaderAxisDirection.x);
+        vec2 uvaPaverRelative = vUvaPaverWorldPosition.xz - uvaPaverAxisOrigin;
+        float uvaPaverAbsL = abs(dot(uvaPaverRelative, uvaPaverLateralDirection));
+        float uvaPaverDepth = clamp(uvaPaverAbsL - 29.45, 0.0, 3.0);
+        float uvaPaverOpenEdge = 1.0 - smoothstep(0.15, 2.65, uvaPaverDepth);
+        float uvaPaverCoveredFill = mix(0.37, 0.51, uvaPaverOpenEdge) * uvaPaverFullyShaded * uvaPaverShadeDaylight;
+        vec3 uvaPaverCoveredTint = mix(mix(vec3(1.0), uvaShadeTint, 0.46), uvaBounceTint * 1.25, 0.2);
+        uvaPaverIndirect += uvaPaverAlbedo * uvaPaverCoveredTint * uvaPaverCoveredFill;
+        vec3 outgoingLight = uvaPaverDirect + uvaPaverIndirect + totalSpecular + totalEmissiveRadiance;`,
+      )
+      .replace(
+        "#include <fog_fragment>",
+        `#ifdef USE_FOG
+        vec3 uvaPaverRay = vUvaPaverWorldPosition - cameraPosition;
+        float uvaPaverDistance = length(uvaPaverRay);
+        if (uvaPaverDistance > 0.001) {
+          vec3 uvaPaverDir = uvaPaverRay / uvaPaverDistance;
+          float uvaPaverFlatLength = max(length(uvaPaverDir.xz), 0.0001);
+          vec2 uvaPaverFlatDir = uvaPaverDir.xz / uvaPaverFlatLength;
+          float uvaPaverToSun = max(dot(uvaPaverFlatDir, uvaSunAzimuth), 0.0);
+          uvaPaverToSun = uvaPaverToSun * uvaPaverToSun * uvaPaverToSun;
+          vec3 uvaPaverHorizon = mix(uvaHorizonAway, uvaHorizonSun, uvaPaverToSun);
+          float uvaPaverRayRise = vUvaPaverWorldPosition.y - cameraPosition.y;
+          float uvaPaverHeightDensity;
+          if (abs(uvaPaverRayRise) < 0.001) {
+            uvaPaverHeightDensity = exp(-uvaFogHeightFalloff * cameraPosition.y);
+          } else {
+            uvaPaverHeightDensity = (exp(-uvaFogHeightFalloff * cameraPosition.y) - exp(-uvaFogHeightFalloff * vUvaPaverWorldPosition.y)) / (uvaFogHeightFalloff * uvaPaverRayRise);
+          }
+          uvaPaverHeightDensity = clamp(uvaPaverHeightDensity, 0.55, 1.35);
+          float uvaPaverDistanceFog = 1.0 - exp(-uvaFogDensity * uvaFogDensity * uvaPaverDistance * uvaPaverDistance * uvaPaverHeightDensity);
+          float uvaPaverFogFactor = min(uvaPaverDistanceFog, uvaFogMax);
+          vec3 uvaPaverHorizonOutput = uvaPaverHorizon;
+          #if defined( TONE_MAPPING )
+            uvaPaverHorizonOutput = toneMapping(uvaPaverHorizonOutput);
+          #endif
+          uvaPaverHorizonOutput = linearToOutputTexel(vec4(uvaPaverHorizonOutput, 1.0)).rgb;
+          vec3 uvaPaverGrey = vec3(dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114)));
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, uvaPaverGrey, uvaFogDesat * uvaPaverFogFactor);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, uvaPaverHorizonOutput, uvaPaverFogFactor);
+        }
+        #endif`,
       );
   };
-  material.customProgramCacheKey = () => `${stylizedCacheKey()}-centfloor1-physical-paver-v2`;
-  material.userData.uvaColonnadePaverScale = "physical-meters-v1";
+  material.customProgramCacheKey = () => "uva-r1brick1-standard-photographic-paver-v1";
+  material.userData.uvaColonnadePaverScale = "physical-meters-photographic-atlas-v1";
+}
+
+let sharedPaverPackedAtlas: THREE.Texture | null = null;
+let sharedPaverTextureLoadPromise: Promise<"active" | "fallback"> | null = null;
+let sharedPaverTextureStatus: "unstarted" | "loading" | "active" | "fallback" = "unstarted";
+const sharedPaverTextureActiveUniform = { value: 0 };
+
+export function colonnadePaverTextureStatus(): "unstarted" | "loading" | "active" | "fallback" {
+  return sharedPaverTextureStatus;
+}
+
+function updatePaverTextureActiveUniforms(): void {
+  sharedPaverTextureActiveUniform.value = sharedPaverTextureStatus === "active" ? 1 : 0;
+}
+
+function configurePaverAtlasTexture(texture: THREE.Texture, name: string, colorSpace: THREE.ColorSpace): void {
+  texture.name = name;
+  texture.colorSpace = colorSpace;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = 8;
+}
+
+function nodePaverTexturePlaceholder(name: string): THREE.Texture {
+  const placeholder = new THREE.Texture();
+  placeholder.name = `${name}-node-placeholder`;
+  return placeholder;
+}
+
+/** Start the packed atlas decode and expose one atomic readiness promise.
+ * Texture objects are assigned synchronously inside the loader callbacks'
+ * creation path, so world construction can reference them while GameEngine
+ * awaits actual browser decode before mounting the world. */
+export function preloadColonnadePaverTextures(): Promise<"active" | "fallback"> {
+  if (!("window" in globalThis)) return Promise.resolve("fallback");
+  if (sharedPaverTextureLoadPromise) return sharedPaverTextureLoadPromise;
+  sharedPaverTextureStatus = "loading";
+  updatePaverTextureActiveUniforms();
+  const loader = new THREE.TextureLoader();
+  const loadOne = (path: string, name: string, colorSpace: THREE.ColorSpace, assign: (texture: THREE.Texture) => void): Promise<void> => new Promise((resolve, reject) => {
+    const texture = loader.load(
+      path,
+      () => {
+        const image = texture.image as { decode?: () => Promise<void> } | undefined;
+        if (image && typeof image.decode === "function") image.decode().then(() => resolve(), () => resolve());
+        else resolve();
+      },
+      undefined,
+      () => reject(new Error(`Unable to load ${path}`)),
+    );
+    configurePaverAtlasTexture(texture, name, colorSpace);
+    assign(texture);
+  });
+  const decodeAll = loadOne("/assets/textures/paving/pavingstones114/brick-packed-atlas.webp", "pavingstones114-brick-packed-atlas", THREE.NoColorSpace, (texture) => {
+    sharedPaverPackedAtlas = texture;
+  });
+  const boundedDecode = Promise.race([
+    decodeAll.then(() => "active" as const),
+    new Promise<"fallback">((resolve) => globalThis.setTimeout(() => resolve("fallback"), 2500)),
+  ]);
+  sharedPaverTextureLoadPromise = boundedDecode.then((status) => {
+    sharedPaverTextureStatus = status;
+    updatePaverTextureActiveUniforms();
+    return status;
+  }).catch(() => {
+    sharedPaverTextureStatus = "fallback";
+    updatePaverTextureActiveUniforms();
+    return "fallback" as const;
+  });
+  return sharedPaverTextureLoadPromise;
+}
+
+function colonnadePaverPackedAtlasTexture(): THREE.Texture {
+  if (!sharedPaverPackedAtlas) {
+    if ("window" in globalThis) void preloadColonnadePaverTextures();
+    if (!sharedPaverPackedAtlas) sharedPaverPackedAtlas = nodePaverTexturePlaceholder("pavingstones114-brick-packed-atlas");
+  }
+  return sharedPaverPackedAtlas;
 }
 
 function buildColonnadePavingMesh(world: WorldSnapshot, section: LawnSection, terrain: TerrainSampler | undefined): THREE.Mesh | null {
@@ -723,9 +940,19 @@ function buildColonnadePavingMesh(world: WorldSnapshot, section: LawnSection, te
   if (geometries.length === 0) return null;
   const geometry = geometries.length === 1 ? geometries[0]! : mergeGeometries(geometries, false);
   if (geometries.length > 1) for (const part of geometries) part.dispose();
-  const material = new THREE.MeshLambertMaterial({ map: colonnadeHerringboneTexture() });
+  const material = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    metalness: 0,
+    roughness: 0.86,
+  });
   material.name = "lawn-colonnade-herringbone-material";
-  applyColonnadePaverLighting(material);
+  // Start image decode at material construction rather than first shader
+  // compile. In the browser module preload below normally starts even earlier;
+  // these same texture objects are then reused by the program uniforms.
+  material.userData.uvaPaverPackedAtlas = colonnadePaverPackedAtlasTexture();
+  sharedPaverTextureActiveUniform.value = sharedPaverTextureStatus === "active" ? 1 : 0;
+  material.userData.uvaPaverTextureActiveUniform = sharedPaverTextureActiveUniform;
+  applyColonnadePaverLighting(material, section.axis);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = "lawn-colonnade-herringbone-floors";
   mesh.receiveShadow = true;

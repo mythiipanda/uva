@@ -1,11 +1,10 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
-import { createWorldMaterials, hasStylizedLighting } from "../src/game/render/materials";
+import { createWorldMaterials } from "../src/game/render/materials";
 import { buildLandmarks } from "../src/game/world/landmarks";
 import { pathSurfaceJointSpec } from "../src/game/world/hardscape";
 import {
-  colonnadeHerringboneTexture,
   colonnadeStripSimplifiedPanelTimes,
   herringbonePaverPixel,
   LAWN_COLONNADE_HERRINGBONE_MODEL,
@@ -59,12 +58,6 @@ describe("circulation-core bounded colonnade herringbone", () => {
     expect(new Set(interior).size).toBeGreaterThan(5);
     expect(herringbonePaverPixel(0.008, 0.2)).not.toEqual(herringbonePaverPixel(width * 0.5, 0.2));
     expect(herringbonePaverPixel(width - 0.008, 0.2)).not.toEqual(herringbonePaverPixel(width * 0.5, 0.2));
-
-    const texture = colonnadeHerringboneTexture();
-    expect(texture.image.width).toBe(256);
-    expect(texture.image.height).toBe(256);
-    expect(texture.generateMipmaps).toBe(true);
-    expect(texture.anisotropy).toBeGreaterThanOrEqual(4);
   });
 
   it("reuses the coarse replacement floor ribbon rather than adding coplanar joint geometry", () => {
@@ -74,14 +67,15 @@ describe("circulation-core bounded colonnade herringbone", () => {
     expect(lawn).toBeTruthy();
     let mesh: THREE.Mesh | undefined;
     result.group.traverse((object) => {
-      if (object instanceof THREE.Mesh && !Array.isArray(object.material) && (object.material as THREE.MeshLambertMaterial).map === colonnadeHerringboneTexture()) mesh = object;
+      if (object instanceof THREE.Mesh && object.name === "lawn-colonnade-herringbone-floors") mesh = object;
     });
     expect(mesh).toBeTruthy();
     if (!mesh) throw new Error("missing herringbone paving mesh");
-    expect(mesh.material).toBeInstanceOf(THREE.MeshLambertMaterial);
-    const material = mesh.material as THREE.MeshLambertMaterial;
-    expect(material.map).toBe(colonnadeHerringboneTexture());
-    expect(hasStylizedLighting(material)).toBe(true);
+    expect(mesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
+    const material = mesh.material as THREE.MeshStandardMaterial;
+    expect(material.metalness).toBe(0);
+    expect(material.userData.uvaPaverPackedAtlas).toBeTruthy();
+    expect(Object.prototype.hasOwnProperty.call(material, "onBeforeCompile")).toBe(true);
     expect(mesh.castShadow).toBe(false);
     expect(mesh.receiveShadow).toBe(true);
 
