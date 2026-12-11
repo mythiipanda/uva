@@ -335,17 +335,18 @@ describe("New Cabell Hall measured massing", () => {
     const { materials, landmark } = buildNewCabell();
     const triangles = triangleCount(landmark);
 
-    // NCSOLIDWALL replacement-first reduction: the exact post-facade total
-    // was 3,960 triangles. Removing the unsupported solid-route dark
-    // pilaster/string-course grid while retaining grounded plinths and adding
-    // only pale roofline trim saves 92 triangles. The cumulative post-planting
-    // cost remains just +64 while preserving two merged meshes; no material,
-    // texture, program, light, collision, mesh bucket, or draw-call owner is
-    // added.
-    expect(triangles).toBe(3868);
-    expect(triangles).toBeGreaterThan(3804);
-    expect(triangles - 3960).toBe(-92);
-    expect(triangles).toBeLessThanOrEqual(3965);
+    // The exact pre-planting total was 3,868 triangles. The courtyard
+    // planting reconstruction deliberately adds 1,100 triangles for 56
+    // compound eight-sided/three-crown shrub mounds: continuous mature
+    // planting along the bench/stone-side bed and sparse young planting over
+    // facade-side mulch. That visible walking-scale silhouette is the lane's
+    // product cost, not hidden filler; the result still uses only two merged
+    // meshes and adds no material, texture, program, light, collision, mesh
+    // bucket, or draw-call owner.
+    expect(triangles).toBe(4968);
+    expect(triangles).toBeGreaterThan(4900);
+    expect(triangles - 3868).toBe(1100);
+    expect(triangles).toBeLessThanOrEqual(5000);
     let mergedMeshCount = 0;
     landmark.traverse((child) => {
       if (child instanceof THREE.Mesh) mergedMeshCount += 1;
@@ -391,14 +392,17 @@ describe("New Cabell Hall measured massing", () => {
     expect(features.courtyardCurvedStoneEdgeHeightMeters).toBeGreaterThanOrEqual(0.42);
     expect(features.courtyardCurvedStoneEdgeHeightMeters).toBeLessThanOrEqual(0.46);
     expect(features.courtyardLayeredPlantingBeds).toBe(3);
-    // NCCOURTSECTION4 continuous bounded-inference envelopes replace the
-    // former narrow ribbons. Terrain-adaptive arris conformance now yields 41
-    // deliberate bed spans; 39 compact volumetric shrub mounds sit in explicit mulch
-    // with enforced small continuity breaks. These counters are exact lane
+    // Continuous bounded-inference envelopes replace the former narrow
+    // ribbons. Terrain-adaptive arris conformance yields 41 deliberate bed
+    // spans; 56 compound shrub mounds create the evidence-backed asymmetry of
+    // a continuous mature bench/stone-side bed plus sparse young facade-side
+    // planting over dominant exposed mulch. These counters are exact lane
     // consequences, not a species or outer-boundary survey claim.
     expect(features.courtyardLayeredPlantingBedSegments).toBe(41);
-    expect(features.courtyardRoundedContinuousPlantingMasses).toBe(false);
-    expect(features.courtyardFragmentedMixedPlantingClumps).toBe(39);
+    expect(features.courtyardHeterogeneousLayeredPlanting).toBe(true);
+    expect(features.courtyardContinuousMaturePlantingBed).toBe("north");
+    expect(features.courtyardSparseYoungPlantingBeds).toBe(2);
+    expect(features.courtyardLayeredPlantingMounds).toBe(56);
     expect(features.courtyardExposedMulchBedSurface).toBe(true);
     expect(features.courtyardSpeciesLevelPlanting).toBe(false);
     expect(features.courtyardPlantingBedWidthMeters).toBeLessThanOrEqual(2.6);
@@ -1195,7 +1199,7 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
     expect(support).toHaveLength(94);
     // The metadata recipients are unchanged; only the lane-local continuous
     // planting/mulch construction raises the non-recipient landmark total.
-    expect(triangles.filter((triangle) => triangle.benchLightRole === null)).toHaveLength(3868 - 126);
+    expect(triangles.filter((triangle) => triangle.benchLightRole === null)).toHaveLength(4968 - 126);
 
     const recipients = [...gravel, ...underside, ...support];
     for (const triangle of recipients) {

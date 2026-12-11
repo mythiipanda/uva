@@ -21,6 +21,14 @@ export const BRONZE = 0x463d33;
 export const GRASS = 0x6f9a4a;
 export const GRASS_DARK = 0x4f713f;
 export const GRASS_DRY = 0x858a55;
+// Exact positive semantic keys for the New Cabell courtyard shrub layer.
+// These are deliberately darker/olive than the mown-turf family so the shader
+// can exclude woody planting from turf compression and apply leaf-cluster
+// detail only inside the courtyard envelope.
+export const NEW_CABELL_COURTYARD_PLANT_LOW = 0x435635;
+export const NEW_CABELL_COURTYARD_PLANT_MID = 0x4c603b;
+export const NEW_CABELL_COURTYARD_PLANT_HIGH = 0x576a43;
+export const NEW_CABELL_COURTYARD_PLANT_DORMANT = 0x6a633f;
 export const PLAZA = 0xaea593;
 export const ROAD = 0x484e55;
 export const ROAD_EDGE = 0x3f464d;

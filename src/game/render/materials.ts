@@ -1,5 +1,17 @@
 import * as THREE from "three";
-import { BRICK, CENTRAL_UNIT_PAVER_MORTAR_KEY, CONCRETE, GLASS, GRASS, TRIM_WHITE, WATER } from "../materials/palette";
+import {
+  BRICK,
+  CENTRAL_UNIT_PAVER_MORTAR_KEY,
+  CONCRETE,
+  GLASS,
+  GRASS,
+  NEW_CABELL_COURTYARD_PLANT_DORMANT,
+  NEW_CABELL_COURTYARD_PLANT_HIGH,
+  NEW_CABELL_COURTYARD_PLANT_LOW,
+  NEW_CABELL_COURTYARD_PLANT_MID,
+  TRIM_WHITE,
+  WATER,
+} from "../materials/palette";
 import { FACADE_SHADER_OPENING_GRIDS } from "../world/architecture/profiles";
 import { newCabellCourtEdgeChainageEndpointsMeters } from "../world/new-cabell-court-edge";
 
@@ -61,6 +73,10 @@ const FACADE_TRIM_ALBEDO = linearColorGlsl(TRIM_WHITE);
 const FACADE_STONE_ALBEDO = linearColorGlsl(CONCRETE);
 const FACADE_GLASS_ALBEDO = linearColorGlsl(GLASS);
 const TURF_REFERENCE_ALBEDO = linearColorGlsl(GRASS);
+const NEW_CABELL_COURTYARD_PLANT_LOW_ALBEDO = linearColorGlsl(NEW_CABELL_COURTYARD_PLANT_LOW);
+const NEW_CABELL_COURTYARD_PLANT_MID_ALBEDO = linearColorGlsl(NEW_CABELL_COURTYARD_PLANT_MID);
+const NEW_CABELL_COURTYARD_PLANT_HIGH_ALBEDO = linearColorGlsl(NEW_CABELL_COURTYARD_PLANT_HIGH);
+const NEW_CABELL_COURTYARD_PLANT_DORMANT_ALBEDO = linearColorGlsl(NEW_CABELL_COURTYARD_PLANT_DORMANT);
 // The stable albedo is exactly the legacy PAVER_SURFACE hex owned by
 // hardscape.ts (0x835147). Metadata vertices cannot use their negative-red
 // ownership channels as albedo; the unit-paver shader therefore recenters on
@@ -1221,6 +1237,21 @@ if (uvaSurfaceDetail > 0.001) {
   float uvaBrickMask = smoothstep(0.1, 0.18, uvaRedEdge) * uvaBrickHue
     * (1.0 - smoothstep(0.27, 0.36, uvaChroma)) * uvaVertical;
   float uvaVegetationMask = smoothstep(0.04, 0.16, uvaGreenRatio) * (0.35 + 0.65 * smoothstep(0.25, 0.75, uvaDetailNormal.y));
+  // New Cabell's courtyard shrubs are woody/leafy planting, not mown turf.
+  // Exact positive color-family keys plus the tight court envelope keep this
+  // ownership narrow despite the deterministic tint variation on individual
+  // mound facets. The mask preserves the shrub albedo family while excluding
+  // it from the turf-color compression/cascade below.
+  float uvaNewCabellCourtRegion = smoothstep(-162.2, -161.7, vUvaWorldPosition.x)
+    * (1.0 - smoothstep(-116.8, -116.3, vUvaWorldPosition.x))
+    * smoothstep(315.3, 315.8, vUvaWorldPosition.z)
+    * (1.0 - smoothstep(339.7, 340.2, vUvaWorldPosition.z));
+  float uvaNewCabellPlantNearestKey = min(
+    min(distance(uvaInputColor, ${NEW_CABELL_COURTYARD_PLANT_LOW_ALBEDO}), distance(uvaInputColor, ${NEW_CABELL_COURTYARD_PLANT_MID_ALBEDO})),
+    min(distance(uvaInputColor, ${NEW_CABELL_COURTYARD_PLANT_HIGH_ALBEDO}), distance(uvaInputColor, ${NEW_CABELL_COURTYARD_PLANT_DORMANT_ALBEDO}))
+  );
+  float uvaNewCabellPlantKey = 1.0 - smoothstep(0.026, 0.052, uvaNewCabellPlantNearestKey);
+  float uvaNewCabellPlantingMask = uvaNewCabellPlantKey * uvaNewCabellCourtRegion * uvaVegetationMask;
   float uvaGlassMask = smoothstep(0.018, 0.04, uvaBlueEdge);
   float uvaNeutral = 1.0 - smoothstep(0.15, 0.23, uvaChroma);
   float uvaMidLuma = smoothstep(0.025, 0.065, uvaLuma) * (1.0 - smoothstep(0.6, 0.76, uvaLuma));
@@ -1548,25 +1579,49 @@ if (uvaSurfaceDetail > 0.001) {
   // handoff the baked mowing lanes, wear, and hue noise are the very
   // mid-distance structure the walker needs, and flattening them to reference
   // albedo reads as plastic.
-  float uvaTurfCompressionNear = mix(${glslFloat(MATERIAL_RESPONSE_CALIBRATION.turfCompressionOffLawn)} * uvaVegetationMask * uvaGroundFacing, ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.turfCompressionLawn)}, uvaLawnMask);
-  float uvaTurfCompressionFar = mix(0.08 * uvaVegetationMask * uvaGroundFacing, 0.18, uvaLawnMask);
+  float uvaTurfCompressionNear = mix(${glslFloat(MATERIAL_RESPONSE_CALIBRATION.turfCompressionOffLawn)} * uvaVegetationMask * uvaGroundFacing * (1.0 - uvaNewCabellPlantingMask), ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.turfCompressionLawn)}, uvaLawnMask);
+  float uvaTurfCompressionFar = mix(0.08 * uvaVegetationMask * uvaGroundFacing * (1.0 - uvaNewCabellPlantingMask), 0.18, uvaLawnMask);
   float uvaTurfCompressionDistance = smoothstep(6.0, 24.0, uvaDetailDistance);
   float uvaTurfCompression = mix(uvaTurfCompressionNear, uvaTurfCompressionFar, uvaTurfCompressionDistance);
   uvaVegetationColor = mix(uvaVegetationColor, ${TURF_REFERENCE_ALBEDO}, uvaTurfCompression);
   uvaVegetationColor *= vec3(1.0 + uvaLawnMowing * 0.058, 1.0 + uvaLawnMowing * 0.05, 1.0 + uvaLawnMowing * 0.034);
+  // Leaf-cluster finish for the exactly owned New Cabell shrub layer. The
+  // response uses two independent 3D-position-projected noise scales rather
+  // than turf dashes, fades before minification, and preserves the authored
+  // olive/dormant hue family. It is zero outside the courtyard key/envelope.
+  float uvaShrubLeafFade = uvaNewCabellPlantingMask
+    * (1.0 - smoothstep(8.0, 28.0, uvaDetailDistance))
+    * (1.0 - smoothstep(0.012, 0.045, uvaDetailPixelPitch));
+  float uvaShrubLeafClump = 0.0;
+  float uvaShrubLeafFine = 0.0;
+  if (uvaShrubLeafFade > 0.0005) {
+    vec2 uvaShrubLeafUv = vec2(
+      vUvaWorldPosition.x * 0.82 + vUvaWorldPosition.y * 0.57,
+      vUvaWorldPosition.z * 0.82 - vUvaWorldPosition.y * 0.45
+    );
+    uvaShrubLeafClump = uvaValueNoise(uvaShrubLeafUv * 7.5 + vec2(4.7, 13.1)) - 0.5;
+    uvaShrubLeafFine = uvaValueNoise(uvaShrubLeafUv * 17.0 + vec2(18.2, 6.4)) - 0.5;
+  }
+  vec3 uvaShrubColor = uvaGray + (uvaBase - uvaGray) * (0.96 + uvaDetailMiddle * 0.035);
+  uvaShrubColor *= 1.0 + uvaShrubLeafFade * (uvaShrubLeafClump * 0.3 + uvaShrubLeafFine * 0.14) + uvaMacroCentered * 0.035;
+  uvaShrubColor.r *= 1.0 + uvaShrubLeafFade * uvaShrubLeafClump * 0.065;
+  uvaShrubColor.g *= 1.0 + uvaShrubLeafFade * uvaShrubLeafFine * 0.046;
+  uvaShrubColor.b *= 1.0 - uvaShrubLeafFade * uvaShrubLeafClump * 0.06;
+  uvaVegetationColor = mix(uvaVegetationColor, uvaShrubColor, uvaNewCabellPlantingMask);
+  float uvaTurfCascadeOwner = 1.0 - uvaNewCabellPlantingMask;
   // Walking-scale ground finish: maintained turf is never albedo-flat over
   // 2-12 m because mowing care, moisture, and soil depth vary continuously.
   // The continuous world-space macro/middle noise already computed above is
   // non-periodic (no tiling/corduroy mechanism) and distance-faded; lifting
   // its restrained amplitude only on ground-facing turf keeps tree canopy and
   // the distant field unchanged while removing the flat-plastic mid-field.
-  uvaVegetationColor *= 1.0 + uvaVegetationTone * (0.1 + uvaGroundFacing * 0.07) + uvaBrushCentered * uvaGroundFacing * 0.012 + uvaTurfFiberCentered * 0.17 + uvaTurfClumpCentered * 0.16 + uvaTurfSwardCentered * 0.095 + uvaTurfMeadowCentered * 0.082 + uvaTurfGrainCentered * 0.076;
+  uvaVegetationColor *= 1.0 + uvaVegetationTone * (0.1 + uvaGroundFacing * 0.07) + uvaBrushCentered * uvaGroundFacing * 0.012 + (uvaTurfFiberCentered * 0.17 + uvaTurfClumpCentered * 0.16 + uvaTurfSwardCentered * 0.095 + uvaTurfMeadowCentered * 0.082 + uvaTurfGrainCentered * 0.076) * uvaTurfCascadeOwner;
   float uvaVegetationPatchNoise = (uvaMacroCentered * 0.68 + uvaMiddleCentered * 0.44) * uvaGroundFacing;
   float uvaVegetationHueNoise = (uvaFineCentered * 0.7 + uvaBrushCentered * 0.12) * uvaGroundFacing;
-  uvaVegetationColor.r *= 1.0 + uvaVegetationPatchNoise * 0.046 + uvaVegetationHueNoise * 0.038 + uvaTurfFiberCentered * 0.055 + uvaTurfClumpCentered * 0.044 + uvaTurfSwardCentered * 0.064 + uvaTurfMeadowCentered * 0.05 + uvaTurfGrainCentered * 0.018;
-  uvaVegetationColor.g *= 1.0 + uvaVegetationPatchNoise * 0.03 + uvaTurfFiberCentered * 0.025 + uvaTurfClumpCentered * 0.02 + uvaTurfSwardCentered * 0.031 + uvaTurfMeadowCentered * 0.022 + uvaTurfGrainCentered * 0.01;
-  uvaVegetationColor.b *= 1.0 - uvaVegetationPatchNoise * 0.046 - uvaVegetationHueNoise * 0.038 - uvaTurfFiberCentered * 0.045 - uvaTurfClumpCentered * 0.036 - uvaTurfSwardCentered * 0.056 - uvaTurfMeadowCentered * 0.044 - uvaTurfGrainCentered * 0.016;
-  float uvaDryPatch = smoothstep(0.12, 0.32, uvaMacroCentered + uvaMiddleCentered * 0.28) * uvaGroundFacing;
+  uvaVegetationColor.r *= 1.0 + uvaVegetationPatchNoise * 0.046 + uvaVegetationHueNoise * 0.038 + (uvaTurfFiberCentered * 0.055 + uvaTurfClumpCentered * 0.044 + uvaTurfSwardCentered * 0.064 + uvaTurfMeadowCentered * 0.05 + uvaTurfGrainCentered * 0.018) * uvaTurfCascadeOwner;
+  uvaVegetationColor.g *= 1.0 + uvaVegetationPatchNoise * 0.03 + (uvaTurfFiberCentered * 0.025 + uvaTurfClumpCentered * 0.02 + uvaTurfSwardCentered * 0.031 + uvaTurfMeadowCentered * 0.022 + uvaTurfGrainCentered * 0.01) * uvaTurfCascadeOwner;
+  uvaVegetationColor.b *= 1.0 - uvaVegetationPatchNoise * 0.046 - uvaVegetationHueNoise * 0.038 - (uvaTurfFiberCentered * 0.045 + uvaTurfClumpCentered * 0.036 + uvaTurfSwardCentered * 0.056 + uvaTurfMeadowCentered * 0.044 + uvaTurfGrainCentered * 0.016) * uvaTurfCascadeOwner;
+  float uvaDryPatch = smoothstep(0.12, 0.32, uvaMacroCentered + uvaMiddleCentered * 0.28) * uvaGroundFacing * uvaTurfCascadeOwner;
   uvaVegetationColor = mix(uvaVegetationColor, uvaVegetationColor * vec3(1.1, 1.015, 0.76), uvaDryPatch * mix(0.18, 0.055, uvaLawnMask));
   uvaDetailColor = mix(uvaDetailColor, uvaVegetationColor, uvaVegetationMask * (1.0 - uvaBrickMask));
   float uvaSoilTone = uvaMacroCentered * 0.45 + uvaMiddleCentered * 0.32 + uvaFineCentered * 0.18 + uvaBrushCentered * 0.12;

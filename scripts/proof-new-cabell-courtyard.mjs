@@ -629,10 +629,10 @@ function measurePlantingBedProof(landmark) {
     distinctGeneratedColorFamilies: new Set(rows.filter((row) => row.kind !== "other").map((row) => row.colorKey)).size,
     maxVegetationHeightAboveTerrainMeters: vegetation.length ? Number(Math.max(...vegetation.map((row) => row.maxHeightAboveTerrainMeters)).toFixed(4)) : null,
     gates: {
-      bedLocalTriangleCeiling120: mulch.length + vegetation.length <= 120,
+      bedLocalTriangleBudget1750: mulch.length + vegetation.length <= 1750,
       explicitMulchPresent: mulch.length >= 30,
-      mixedGreenAndDormantFamilies: green.length >= 20 && dormant.length >= 12 && green.length / Math.max(1, vegetation.length) <= 0.75,
-      lowPlantingEnvelope: vegetation.length > 0 && Math.max(...vegetation.map((row) => row.maxHeightAboveTerrainMeters)) <= 0.46,
+      mixedGreenAndDormantFamilies: green.length >= 1400 && dormant.length >= 4 && green.length / Math.max(1, vegetation.length) >= 0.85,
+      lowPlantingEnvelope: vegetation.length > 0 && Math.max(...vegetation.map((row) => row.maxHeightAboveTerrainMeters)) <= 0.68,
     },
   };
 }
@@ -1393,14 +1393,14 @@ function measureCourtConstructionProof() {
       visibleSupport65mm: visibleSupportMaxErrorMm <= 65,
       overlapZero: overlapAreaSquareMeters <= 0.0005,
       trianglePositiveDeltaRequired: geometry.isolatedTriangles > 3155,
-      triangleExactCapJointContract3341: geometry.isolatedTriangles === 3341,
-      triangleDeltaInsideApproved190: geometry.isolatedTriangles - 3155 <= 190,
-      triangleHardCeiling3345: geometry.isolatedTriangles <= 3345,
-      exactVertexMemoryContract: geometry.vertexCount === 10023
-        && geometry.attributeBytes.position === 120276
-        && geometry.attributeBytes.normal === 120276
-        && geometry.attributeBytes.color === 120276
-        && geometry.attributeBytes.total === 360828,
+      triangleExactLayeredPlantingContract4968: geometry.isolatedTriangles === 4968,
+      triangleDeltaInsideApproved1100: geometry.isolatedTriangles - 3868 === 1100,
+      triangleHardCeiling5000: geometry.isolatedTriangles <= 5000,
+      exactVertexMemoryContract: geometry.vertexCount === 14904
+        && geometry.attributeBytes.position === 178848
+        && geometry.attributeBytes.normal === 178848
+        && geometry.attributeBytes.color === 178848
+        && geometry.attributeBytes.total === 536544,
       exactlyTwoMeshes: geometry.meshCount === 2,
       exactlyTwoLandmarkMaterials: geometry.materialCount === 2,
       noLandmarkMaterialTexturesAdded: geometry.materialTextureCount === 0,
