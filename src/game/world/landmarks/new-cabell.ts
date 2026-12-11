@@ -59,9 +59,7 @@ import {
   facadePoint3,
   finishLandmark,
   localRing,
-  pushBaseShell,
   pushBoxFrame,
-  pushGlassStairBay,
   pushOrientedPediment,
   pushOrientedSteps,
   pushPanel,
@@ -3740,53 +3738,265 @@ function pushNorthConnectorRetainingEdges(
   }
 }
 
-function pushRecessedPortalFrame(
+interface NewCabellGlazedBayControls {
+  width: number;
+  y0: number;
+  y1: number;
+  endClearance: number;
+}
+
+/** Bounded-inference envelope for the courtyard curtain wall. The measured
+ * connector edge is the only hard horizontal control; the narrow equal end
+ * clearances, 1.02 m sill/base transition, 18.42 m head, 1.52 m interior
+ * depth, transom rhythm, and restrained interior landing mass are inferred from
+ * the renovation photographs rather than surveyed dimensions. */
+function newCabellGlazedBayControls(frame: FacadeFrame): NewCabellGlazedBayControls {
+  const endClearance = 0.36;
+  return {
+    width: Math.max(4.8, frame.length - endClearance * 2),
+    y0: 1.02,
+    y1: LIDAR_EAVE_HEIGHT - 0.1,
+    endClearance,
+  };
+}
+
+function pushShellEdgeQuad(
+  solid: ReturnType<typeof createSink>,
+  ax: number,
+  az: number,
+  cx: number,
+  cz: number,
+  y0: number,
+  y1: number,
+  hex: number,
+  inset = 0,
+): void {
+  const length = Math.hypot(cx - ax, cz - az);
+  if (length < 1e-6 || y1 <= y0) return;
+  const nx = (cz - az) / length;
+  const nz = -(cx - ax) / length;
+  const ox = -nx * inset;
+  const oz = -nz * inset;
+  pushOrientedQuad(
+    solid,
+    [ax + ox, y0, az + oz],
+    [ax + ox, y1, az + oz],
+    [cx + ox, y1, cz + oz],
+    [cx + ox, y0, cz + oz],
+    [nx, 0, nz],
+    hex,
+  );
+}
+
+/** New-Cabell-local base shell replacement. It preserves the shared shell's
+ * brick wall, continuous dark base band, skirt depth, and roof-cap behavior on
+ * every edge, but cuts the one measured courtyard connector edge into masonry
+ * end returns plus bottom/head masonry around a real vertical aperture. Edge
+ * matching uses midpoint/length geometry rather than mutable array order. */
+function pushNewCabellBaseShellWithStairOpening(
+  solid: ReturnType<typeof createSink>,
+  ring: readonly Vec2[],
+  wallHeight: number,
+  skirtDepth: number,
+  openingFrame: FacadeFrame | undefined,
+  opening: NewCabellGlazedBayControls | undefined,
+): { openingMatched: boolean; openingAdditionalTriangles: number } {
+  const shellRing = ensureCCW(ring);
+  let openingMatched = false;
+  for (let index = 0; index < shellRing.length; index += 1) {
+    const a = shellRing[index]!;
+    const c = shellRing[(index + 1) % shellRing.length]!;
+    const length = Math.hypot(c[0] - a[0], c[1] - a[1]);
+    if (length < 1e-6) continue;
+    const midpointX = (a[0] + c[0]) / 2;
+    const midpointZ = (a[1] + c[1]) / 2;
+    const isOpening = openingFrame !== undefined && opening !== undefined
+      && Math.hypot(midpointX - openingFrame.x, midpointZ - openingFrame.z) <= 0.08
+      && Math.abs(length - openingFrame.length) <= 0.08;
+
+    if (!isOpening) {
+      pushShellEdgeQuad(solid, a[0], a[1], c[0], c[1], -skirtDepth, wallHeight, BRICK);
+      pushShellEdgeQuad(solid, a[0], a[1], c[0], c[1], -skirtDepth, 0.62, BRICK_DARK, -0.045);
+      continue;
+    }
+
+    openingMatched = true;
+    const ux = (c[0] - a[0]) / length;
+    const uz = (c[1] - a[1]) / length;
+    const halfWidth = Math.min(opening.width / 2, length / 2 - 0.08);
+    const openAx = midpointX - ux * halfWidth;
+    const openAz = midpointZ - uz * halfWidth;
+    const openCx = midpointX + ux * halfWidth;
+    const openCz = midpointZ + uz * halfWidth;
+    // Narrow full-height masonry returns survive at both ends. Between them the
+    // connector wall is genuinely open from the sill/base transition to the
+    // eave-height head; only low masonry and the head band remain in the plane.
+    pushShellEdgeQuad(solid, a[0], a[1], openAx, openAz, -skirtDepth, wallHeight, BRICK);
+    pushShellEdgeQuad(solid, openCx, openCz, c[0], c[1], -skirtDepth, wallHeight, BRICK);
+    pushShellEdgeQuad(solid, openAx, openAz, openCx, openCz, -skirtDepth, opening.y0, BRICK);
+    pushShellEdgeQuad(solid, openAx, openAz, openCx, openCz, opening.y1, wallHeight, BRICK);
+    // The existing darker base band remains continuous because the aperture
+    // starts above it; it is outward-offset exactly as in the shared shell.
+    pushShellEdgeQuad(solid, a[0], a[1], c[0], c[1], -skirtDepth, 0.62, BRICK_DARK, -0.045);
+  }
+  pushPolygonCap(solid, shellRing, undefined, wallHeight + 0.015, ROOF_MEMBRANE);
+  return { openingMatched, openingAdditionalTriangles: openingMatched ? 6 : 0 };
+}
+
+function pushInteriorFloorPlate(
   solid: ReturnType<typeof createSink>,
   frame: FacadeFrame,
   width: number,
-  y0: number,
-  y1: number,
+  y: number,
+  frontOutward: number,
+  rearOutward: number,
+  upward: boolean,
 ): void {
-  // Physical portal surround for the existing court-level pair of glass door
-  // leaves. It does not create a new opening: the dark recessed door planes
-  // remain the same size and position, while these jambs/head explain how the
-  // leaves are built into the masonry stair bay.
-  const glassOutward = 0.086;
-  const casingOutward = 0.235;
-  const strip = 0.16;
-  const centerY = (y0 + y1) / 2;
+  pushOrientedQuad(
+    solid,
+    facadePoint3(frame, -width / 2, frontOutward, y),
+    facadePoint3(frame, width / 2, frontOutward, y),
+    facadePoint3(frame, width / 2, rearOutward, y),
+    facadePoint3(frame, -width / 2, rearOutward, y),
+    [0, upward ? 1 : -1, 0],
+    TRIM_WHITE,
+    upward ? 0.72 : 0.95,
+  );
+}
+
+function pushInferredStairRibbon(
+  solid: ReturnType<typeof createSink>,
+  frame: FacadeFrame,
+  along0: number,
+  y0: number,
+  along1: number,
+  y1: number,
+  ribbonWidth: number,
+  outward: number,
+): void {
+  const deltaAlong = along1 - along0;
+  const deltaY = y1 - y0;
+  const length = Math.max(1e-6, Math.hypot(deltaAlong, deltaY));
+  const offsetAlong = (-deltaY / length) * ribbonWidth / 2;
+  const offsetY = (deltaAlong / length) * ribbonWidth / 2;
+  pushOrientedQuad(
+    solid,
+    facadePoint3(frame, along0 + offsetAlong, outward, y0 + offsetY),
+    facadePoint3(frame, along1 + offsetAlong, outward, y1 + offsetY),
+    facadePoint3(frame, along1 - offsetAlong, outward, y1 - offsetY),
+    facadePoint3(frame, along0 - offsetAlong, outward, y0 - offsetY),
+    [frame.nx, 0, frame.nz],
+    COURTYARD_STONE_FACE,
+    0.18,
+  );
+}
+
+/** Evidence-bounded New Cabell curtain-wall/stair volume. Direct daytime and
+ * architectural evidence reads as continuous transparent glass with pale floor
+ * slabs and interior mass visible through every pane, so this lane uses the
+ * dedicated opt-in transparent curtain-glass material rather than the shared
+ * opaque punched-window material. The dark aluminum frame grid remains opaque
+ * and proud of the single continuous glass sheet. */
+function pushNewCabellGlazedStairBay(
+  solid: ReturnType<typeof createSink>,
+  transparentGlazing: ReturnType<typeof createSink>,
+  frame: FacadeFrame,
+  controls: NewCabellGlazedBayControls,
+  floorPitch: number,
+): { bayCount: number; continuousGlassSheets: number; interiorDepthMeters: number } {
+  const { width, y0, y1 } = controls;
   const height = y1 - y0;
+  const centerY = (y0 + y1) / 2;
+  const frameOutward = 0.052;
+  const glassOutward = 0.027;
+  const perimeter = 0.13;
+  // Direct courtyard photography shows five broad structural bays across the
+  // measured connector width (roughly 2.2-2.4 m each), not a dense narrow
+  // storefront rhythm. Keep the rounding explicit because the measured width is
+  // the hard control while exact mullion spacing is bounded visual inference.
+  const bayCount = Math.max(5, Math.round(width / 2.28));
+  const cellWidth = width / bayCount;
+
+  // Continuous dark bronze/black aluminum perimeter frame.
   for (const side of [-1, 1]) {
-    const stripAlong = side * (width / 2 + strip / 2);
-    pushPanel(solid, frame, stripAlong, centerY, strip, height, casingOutward, COURTYARD_STONE_FACE, 0.9);
+    pushPanel(solid, frame, side * (width / 2 - perimeter / 2), centerY, perimeter, height, frameOutward, WINDOW_DARK, 0.98);
+  }
+  pushPanel(solid, frame, 0, y0 + perimeter / 2, width, perimeter, frameOutward, WINDOW_DARK, 0.98);
+  pushPanel(solid, frame, 0, y1 - perimeter / 2, width, perimeter, frameOutward, WINDOW_DARK, 0.98);
+
+  // Equal vertical divisions target the photographed broad structural bay
+  // rhythm; exact spacing/profile dimensions remain bounded inference.
+  for (let bay = 1; bay < bayCount; bay += 1) {
+    const along = -width / 2 + bay * cellWidth;
+    pushPanel(solid, frame, along, centerY, 0.075, height - perimeter * 2, frameOutward + 0.006, WINDOW_DARK, 0.96);
+  }
+
+  const primaryLevels: number[] = [];
+  for (let y = y0 + floorPitch; y < y1 - 0.18; y += floorPitch) primaryLevels.push(y);
+  const intermediateLevels = primaryLevels.map((y) => y - floorPitch / 2).filter((y) => y > y0 + 0.34 && y < y1 - 0.3);
+  for (const y of primaryLevels) {
+    pushPanel(solid, frame, 0, y, width - perimeter * 2, 0.11, frameOutward + 0.007, WINDOW_DARK, 0.98);
+  }
+  for (const y of intermediateLevels) {
+    pushPanel(solid, frame, 0, y, width - perimeter * 2, 0.048, frameOutward + 0.005, WINDOW_DARK, 0.9);
+  }
+
+  // One continuous transparent sheet sits just behind the opaque frame grid.
+  // It intentionally spans mullions/transoms and the door leaves as a single
+  // physical enclosure; the dark metal geometry in front supplies the visual
+  // subdivision, so there are no missing/checkerboard panes and no coplanar
+  // transparent layers.
+  pushPanel(transparentGlazing, frame, 0, centerY, width - 0.14, height - 0.14, glassOutward, GLASS, 0.92);
+
+  // Shallow interior volume: rear plane, side cheeks, slab edges, and partial
+  // floor plates. The 1.52 m depth is a bounded visual inference, not a
+  // surveyed building section.
+  const interiorDepth = 1.52;
+  const rearOutward = -interiorDepth;
+  pushPanel(solid, frame, 0, centerY, width - 0.36, height - 0.28, rearOutward, TRIM_WHITE, 0.68);
+  for (const side of [-1, 1]) {
     pushFacadeDepthQuad(
       solid,
       frame,
-      side * width / 2,
-      y0,
-      y1,
-      glassOutward,
-      casingOutward,
-      -side,
-      COURTYARD_STONE_FACE,
-      side < 0 ? 0.64 : 0.72,
+      side * (width / 2 - 0.08),
+      y0 + 0.06,
+      y1 - 0.06,
+      rearOutward,
+      -0.015,
+      side < 0 ? 1 : -1,
+      TRIM_WHITE,
+      side < 0 ? 0.58 : 0.68,
     );
   }
-  pushPanel(solid, frame, 0, y1 + strip / 2, width + strip * 2, strip, casingOutward, COURTYARD_STONE_CAP, 0.94);
-  pushOrientedQuad(
-    solid,
-    facadePoint3(frame, -width / 2, glassOutward, y1),
-    facadePoint3(frame, width / 2, glassOutward, y1),
-    facadePoint3(frame, width / 2, casingOutward, y1),
-    facadePoint3(frame, -width / 2, casingOutward, y1),
-    [0, -1, 0],
-    COURTYARD_STONE_FACE,
-    0.58,
-  );
-  // A recessed dark throat behind the paired leaves keeps the entrance reading
-  // as a shaded opening rather than a blue sticker on the wall. It is inset
-  // within the existing documented stair bay, not an additional punched door.
-  pushPanel(solid, frame, 0, centerY, width - 0.08, height - 0.08, glassOutward - 0.018, WINDOW_DARK, 0.5);
+  const slabLevels = primaryLevels.slice(0, 5);
+  for (const y of slabLevels) {
+    pushPanel(solid, frame, 0, y, width - 0.34, 0.14, -0.18, TRIM_WHITE, 0.9);
+    // Walking-scale courtyard cameras sit below all slab levels here, so the
+    // downward-facing pale soffit plane is the visible interior surface.
+    pushInteriorFloorPlate(solid, frame, width - 0.42, y, -0.2, rearOutward + 0.04, false);
+  }
+
+  // Restrained schematic landing mass. Stair use is evidence-backed, but exact
+  // flight positions, turn locations, riser counts, and landing dimensions are
+  // not; visual review rejected diagonal ribbons as unsupported/artifact-like,
+  // so only one subdued horizontal interior mass remains behind the continuous transparent enclosure.
+  pushInferredStairRibbon(solid, frame, -0.9, y0 + 2.82, 0.95, y0 + 2.82, 0.42, -1.04);
+
+  // Paired dark-metal glazed entry doors occupy approximately the center
+  // structural bay in the direct daytime evidence, not a four-metre storefront
+  // opening. Existing exterior steps/rails are outside this helper and unchanged.
+  const doorWidth = Math.min(cellWidth - 0.28, 2.05);
+  const doorY0 = y0 + 0.04;
+  const doorY1 = y0 + 2.5;
+  const doorHeight = doorY1 - doorY0;
+  const doorCenterY = (doorY0 + doorY1) / 2;
+  for (const along of [-doorWidth / 2 + 0.04, 0, doorWidth / 2 - 0.04]) {
+    pushPanel(solid, frame, along, doorCenterY, 0.08, doorHeight, 0.083, WINDOW_DARK, 1.0);
+  }
+  pushPanel(solid, frame, 0, doorY1 - 0.045, doorWidth, 0.09, 0.084, WINDOW_DARK, 1.0);
+  pushPanel(solid, frame, 0, doorY0 + 0.035, doorWidth, 0.07, 0.084, WINDOW_DARK, 0.92);
+
+  return { bayCount, continuousGlassSheets: 1, interiorDepthMeters: interiorDepth };
 }
 
 function buildNewCabellMeasuredStairs(
@@ -3884,8 +4094,7 @@ export function buildNewCabellLandmark(
   const pad = terrain && building ? measureTerrainPad(terrain, building.footprint) : { base: 0, skirtDepth: 1.8 };
   const solid = createSink();
   const glazing = createSink();
-
-  pushBaseShell(solid, ring, LIDAR_EAVE_HEIGHT, Math.max(1.8, pad.skirtDepth));
+  const transparentCurtainGlazing = createSink();
 
   const allSegments = classifySegments(ring, plan);
   const frontThreshold = plan.minV + (plan.maxV - plan.minV) * 0.72;
@@ -3903,6 +4112,26 @@ export function buildNewCabellLandmark(
   const entranceU = entranceSegment?.u ?? 0;
   const terraceWestU = entranceU - 18.2;
   const terraceEastU = entranceU + 18.2;
+
+  // Keep the existing measured connector-plane discovery. The shell is built
+  // only after that plane is known so the connector can carry a true vertical
+  // aperture instead of hiding a brick wall behind the glazing system.
+  const courtyardHorizontal = allSegments.filter((segment) =>
+    segment.orientation === "horizontal" && segment.outward < 0 && segment.length > 8 && segment.start < entranceU && segment.end > entranceU
+  );
+  const northStairSegment = [...courtyardHorizontal].sort((a, b) => a.plane - b.plane)[0];
+  const stairFrame = northStairSegment ? frameForSegment(plan, northStairSegment) : undefined;
+  const glazedBayControls = stairFrame ? newCabellGlazedBayControls(stairFrame) : undefined;
+  const shellConstruction = pushNewCabellBaseShellWithStairOpening(
+    solid,
+    ring,
+    LIDAR_EAVE_HEIGHT,
+    Math.max(1.8, pad.skirtDepth),
+    stairFrame,
+    glazedBayControls,
+  );
+  let glazedBay = { bayCount: 0, continuousGlassSheets: 0, interiorDepthMeters: 0 };
+  let glazedBayTriangles = 0;
 
   pushBaseAndEaveBands(solid, plan, rhythmSegments);
   const rhythm = pushContinuousBayRhythm(solid, glazing, plan, rhythmSegments, entranceU, (segment, coordinate, floor) => {
@@ -3925,24 +4154,11 @@ export function buildNewCabellLandmark(
     pushSouthTerrace(solid, glazing, horizontalFrame(plan, terraceEastU, frontBasePlane, 5.8, 1));
   }
 
-  const courtyardHorizontal = allSegments.filter((segment) =>
-    segment.orientation === "horizontal" && segment.outward < 0 && segment.length > 8 && segment.start < entranceU && segment.end > entranceU
-  );
-  const northStairSegment = [...courtyardHorizontal].sort((a, b) => a.plane - b.plane)[0];
   let courtyardRecessedEntryPortals = 0;
-  if (northStairSegment) {
-    const stairFrame = frameForSegment(plan, northStairSegment);
-    const stairBayWidth = clamp(stairFrame.length * 0.46, 4.8, 6.2);
-    pushGlassStairBay(solid, glazing, stairFrame, stairBayWidth, 1.0, LIDAR_ROOF_Q80_HEIGHT - 0.34, FLOOR_PITCH);
-    // Court-level entrance doors are legible as darker recessed glass leaves
-    // within the documented full-height stair bay; no extra doorway or signage
-    // is invented beyond the measured central stair volume.
-    for (const along of [-0.48, 0.48]) {
-      pushPanel(glazing, stairFrame, along, 2.38, 0.86, 2.18, 0.086, GLASS, 0.46);
-    }
-    pushPanel(solid, stairFrame, 0, 2.38, 0.07, 2.24, 0.105, TRIM_WHITE, 0.92);
-    pushPanel(solid, stairFrame, 0, 1.32, Math.min(2.1, stairBayWidth - 0.6), 0.075, 0.108, TRIM_WHITE, 0.86);
-    pushRecessedPortalFrame(solid, stairFrame, 2.05, 1.25, 3.48);
+  if (northStairSegment && stairFrame && glazedBayControls) {
+    const beforeGlazedBayTriangles = solid.triangleCount + glazing.triangleCount + transparentCurtainGlazing.triangleCount;
+    glazedBay = pushNewCabellGlazedStairBay(solid, transparentCurtainGlazing, stairFrame, glazedBayControls, FLOOR_PITCH);
+    glazedBayTriangles = solid.triangleCount + glazing.triangleCount + transparentCurtainGlazing.triangleCount - beforeGlazedBayTriangles;
     courtyardRecessedEntryPortals = 1;
 
     const penthouseWidth = 6.4;
@@ -3979,6 +4195,18 @@ export function buildNewCabellLandmark(
   finishLandmark(group, "landmark-new-cabell-hall", cx, cz, solid, glazing, materials, {
     sixStoryBrickClassroomMass: true,
     northGlassCentralStair: true,
+    courtyardGlazedStairShellOpeningMatched: shellConstruction.openingMatched,
+    courtyardGlazedStairBayWidthMeters: glazedBayControls?.width ?? 0,
+    courtyardGlazedStairBayEndClearanceMeters: glazedBayControls?.endClearance ?? 0,
+    courtyardGlazedStairBayBottomMeters: glazedBayControls?.y0 ?? 0,
+    courtyardGlazedStairBayHeadMeters: glazedBayControls?.y1 ?? 0,
+    courtyardGlazedStairBayCount: glazedBay.bayCount,
+    courtyardGlazedStairContinuousGlassSheets: glazedBay.continuousGlassSheets,
+    courtyardGlazedStairInteriorDepthMeters: glazedBay.interiorDepthMeters,
+    courtyardGlazedStairCurtainSystemTriangles: glazedBayTriangles,
+    courtyardGlazedStairShellOpeningAdditionalTriangles: shellConstruction.openingAdditionalTriangles,
+    courtyardGlazedStairTransparentMaterial: true,
+    courtyardGlazedStairExactFlightPositions: false,
     southEntryPorch: true,
     southMonumentalStairWidthMeters: 10.8,
     southCenterPedimentedBay: true,
@@ -4091,6 +4319,7 @@ export function buildNewCabellLandmark(
   ], {
     evidenceQuality: "lidar-measured-massing-curated-public-evidence-inferred-details",
     includeTriangleBudget: true,
+    transparentGlazing: transparentCurtainGlazing,
     provenance: {
       lidar: {
         buildingId: "w339366929",
@@ -4113,7 +4342,8 @@ export function buildNewCabellLandmark(
         "full-height shallow brick bay piers are inferred masonry depth structure; their 0.22 m projection is a walking-scale design derivation, not a surveyed dimension",
         "terrace rail and porch profiles are restrained representations of documented renovation elements",
         "the west/north open flat-bar stair rails, thin plate stringers, vertex uprights, and alternating metal tread tints are inferred industrial construction details bounded by the measured stair centerlines rather than surveyed member sizes; the east courtyard switchback instead uses broad pale closed mineral treads, flat width-derived landings, and deep closed edge cheeks inferred from the courtyard terrace evidence, while its measured handrail tag is not visually reconstructed because post spacing/member sizes and landing turns are unmeasured",
-        "low segmented curved stone edge profile, asymmetric dense-mature/sparse-young planting-mass profiles/heights, recessed control-joint sizes, courtyard punched-window dimensions/vertical pitch/casing/reveal/sill/roofline profiles, sloped solid-route-wall foundation/pale-roofline relief, and glass-stair portal surround sizes are inferred from renovation photography and bounded inside the measured courtyard circulation rather than surveyed dimensions; the inner-court six-bay/four-large-row rhythm is registered to measured 29.585 m wall segments but is regularized evidence-bounded fenestration, not a window-by-window survey; no unjointed monolithic concrete finish plate, duplicated walkway cheek ribbon, triangular shrub-sheet construction, broad decorative mulch sheet, continuous seat-height retaining wall, fabricated solid-route pilaster/string-course grid, or measured courtyard window survey is claimed",
+        "low segmented curved stone edge profile, asymmetric dense-mature/sparse-young planting-mass profiles/heights, recessed control-joint sizes, courtyard punched-window dimensions/vertical pitch/casing/reveal/sill/roofline profiles, and sloped solid-route-wall foundation/pale-roofline relief are inferred from renovation photography and bounded inside the measured courtyard circulation rather than surveyed dimensions; the inner-court six-bay/four-large-row rhythm is registered to measured 29.585 m wall segments but is regularized evidence-bounded fenestration, not a window-by-window survey; no unjointed monolithic concrete finish plate, duplicated walkway cheek ribbon, triangular shrub-sheet construction, broad decorative mulch sheet, continuous seat-height retaining wall, fabricated solid-route pilaster/string-course grid, or measured courtyard window survey is claimed",
+        "the courtyard glazed-stair clear width uses nearly all of the measured connector edge with narrow equal end clearances, while its exact clear width, 1.02 m base transition, 18.42 m eave-height head, 1.52 m interior depth, five broad structural bays with equalized spacing, dense transom rhythm, continuous transparent sheet tint/opacity/reflection calibration, paired-door frame sizes, and one subdued interior landing mass are bounded visual inference rather than surveyed dimensions; the sheet represents continuous physical glass rather than missing or selectively opaque panes, diagonal stair ribbons were rejected as unsupported visual artifacts, and exact stair flight positions or riser counts are not claimed",
         "regular transverse soapstone cap-unit joints are evidenced construction segmentation, but their 1.25 m target pitch, 8 mm seam-shadow abstraction, millimetric non-coplanar visualization offset, and lack of claimed support registration are bounded inference rather than surveyed spacing/depth/registration",
         "the east OSM eighteen-step tag is preserved as semantic evidence but treated as partial flight evidence because applying it to the whole six-metre measured rise would create non-walkable 343 mm risers",
       ],

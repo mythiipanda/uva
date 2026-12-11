@@ -629,6 +629,10 @@ export interface FinishLandmarkOptions {
   evidenceQuality?: string;
   provenance?: Record<string, unknown>;
   includeTriangleBudget?: boolean;
+  /** Optional third merged sink for landmarks that evidence continuous modern
+   * transparent curtain glass. This is deliberately opt-in so the shared opaque
+   * punched-window material and all other landmark call sites remain unchanged. */
+  transparentGlazing?: Sink;
 }
 
 export function finishLandmark(
@@ -657,6 +661,14 @@ export function finishLandmark(
     glass.receiveShadow = true;
     landmark.add(glass);
   }
+  const transparentGlazing = options.transparentGlazing;
+  if (transparentGlazing && transparentGlazing.triangleCount > 0) {
+    const curtainGlass = new THREE.Mesh(buildGeometry(transparentGlazing), materials.curtainGlass);
+    curtainGlass.name = `${name}-transparent-curtain-glass`;
+    curtainGlass.castShadow = false;
+    curtainGlass.receiveShadow = false;
+    landmark.add(curtainGlass);
+  }
   landmark.userData.features = features;
   landmark.userData.evidenceQuality = options.evidenceQuality ?? "curated-public-evidence-inferred-dimensions";
   landmark.userData.evidenceSources = [...evidenceSources];
@@ -665,7 +677,8 @@ export function finishLandmark(
     landmark.userData.triangleBudget = {
       solid: solid.triangleCount,
       glazing: glazing.triangleCount,
-      total: solid.triangleCount + glazing.triangleCount,
+      transparentGlazing: transparentGlazing?.triangleCount ?? 0,
+      total: solid.triangleCount + glazing.triangleCount + (transparentGlazing?.triangleCount ?? 0),
     };
   }
   landmark.position.set(cx, 0, cz);
