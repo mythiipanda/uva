@@ -60,13 +60,15 @@ describe("continuous turf contrast shader ownership", () => {
 
   it("preserves the authored 5.4 m mowing-pass response and near-carrier division of ownership", () => {
     expect(materialsSource).toContain("/ 5.4 + mod(uvaLawnPanelIndex, 2.0) * 0.5");
-    expect(materialsSource).toContain("uvaVegetationColor *= vec3(1.0 + uvaLawnMowing * 0.058, 1.0 + uvaLawnMowing * 0.05, 1.0 + uvaLawnMowing * 0.034)");
-    expect(materialsSource).toContain("uvaTurfFiberDash(uvaTurfP, 10.5, vec2(4.1, 9.3))");
-    expect(materialsSource).toContain("uvaTurfFiberDash(uvaTurfP, 16.5, vec2(11.7, 3.4))");
+    expect(materialsSource).toContain("uvaVegetationColor *= vec3(1.0 + uvaLawnMowing * 0.046, 1.0 + uvaLawnMowing * 0.04, 1.0 + uvaLawnMowing * 0.027)");
+    expect(materialsSource).toContain("uvaTurfFiberDash(uvaTurfP, 27.0, vec2(4.1, 9.3))");
+    expect(materialsSource).toContain("uvaTurfFiberDash(uvaTurfP, 37.5, vec2(11.7, 3.4))");
+    expect(materialsSource).toContain("uvaValueNoise(uvaTurfFillUv * 48.0 + vec2(9.4, 2.2))");
   });
 
   it("compiles inside the shared material without disturbing exact non-turf owner branches", () => {
     const materials = createWorldMaterials();
+    expect(materials.all).toHaveLength(6);
     const shader = makeFakeShader();
     (materials.solid.onBeforeCompile as unknown as (parameters: FakeShader, renderer: null) => void)(shader, null);
     expect(shader.fragmentShader).toContain("uvaTurfPatchNoise");

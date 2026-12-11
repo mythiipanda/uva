@@ -631,7 +631,7 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         // tips share locally varying lay/swirl directions from growth and the
         // mower. A single low-frequency non-periodic flow field softly biases
         // every hierarchical layer while each cell retains its own variation.
-        float uvaTurfLayNoise = uvaValueNoise(uvaTurfP * 2.7 + vec2(2.8, 7.4));
+        float uvaTurfLayNoise = uvaValueNoise(uvaTurfP * 1.45 + vec2(2.8, 7.4));
         float uvaTurfLayAngle = uvaTurfLayNoise * 6.2831853;
         vec2 uvaTurfLayDirection = vec2(cos(uvaTurfLayAngle), sin(uvaTurfLayAngle));
         // Living turf density is patchy rather than a uniform textured carpet:
@@ -640,7 +640,27 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         // but let fiber coverage breathe instead of laying down identical
         // wormlike marks everywhere.
         float uvaTurfDensityNoise = uvaValueNoise(uvaTurfP * 0.85 + vec2(9.4, 3.6));
-        float uvaTurfDensity = 0.62 + smoothstep(0.18, 0.86, uvaTurfDensityNoise) * 0.38;
+        float uvaTurfDensity = 0.72 + smoothstep(0.18, 0.86, uvaTurfDensityNoise) * 0.28;
+        // Continuous millimetre-scale leaf-tip/occlusion filler. The finite
+        // dash lattices intentionally leave gaps between individual blade
+        // marks, but dense maintained turf never exposes a constant flat
+        // baseline there: narrow shadowed interstices and intermittent lit
+        // tips continue below the blade-carrier scale. This rotated 5.56 mm
+        // value-noise octave is nonlinear and asymmetric so gaps may be deeper
+        // than tips are bright, while the small recentering term keeps mean
+        // palette drift bounded. It is statistical shading only: no texture,
+        // geometry, material, draw call, or additional seasonal ownership.
+        vec2 uvaTurfFillUv = vec2(
+          uvaTurfP.x * 0.8660254 - uvaTurfP.y * 0.5,
+          uvaTurfP.x * 0.5 + uvaTurfP.y * 0.8660254
+        );
+        float uvaTurfFillNoise = uvaValueNoise(uvaTurfFillUv * 180.0 + vec2(31.7, 9.2));
+        float uvaTurfFillFade = (1.0 - smoothstep(0.0035, 0.0140, uvaTurfPixelPitch))
+          * (1.0 - smoothstep(4.0, 11.0, uvaTurfDistance));
+        float uvaTurfFillTips = smoothstep(0.50, 0.95, uvaTurfFillNoise);
+        float uvaTurfFillGaps = 1.0 - smoothstep(0.05, 0.50, uvaTurfFillNoise);
+        float uvaTurfFillCentered =
+          (uvaTurfFillTips * 0.62 - uvaTurfFillGaps * 0.82 + 0.045) * uvaTurfFillFade;
         for (int uvaTurfLayer = 0; uvaTurfLayer < 3; uvaTurfLayer += 1) {
           vec2 uvaTurfSeedOffset = vec2(17.1, 3.7);
           float uvaTurfLayerWeight = 0.46;
@@ -690,7 +710,7 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
           // directions before blending so the local lay bias cannot cancel to
           // a zero vector or create a preferred global stripe direction.
           vec2 uvaTurfAlignedDirection = dot(uvaTurfRandomDirection, uvaTurfLayDirection) < 0.0 ? -uvaTurfRandomDirection : uvaTurfRandomDirection;
-          vec2 uvaTurfDirection = normalize(mix(uvaTurfAlignedDirection, uvaTurfLayDirection, 0.38) + vec2(0.00001, 0.0));
+          vec2 uvaTurfDirection = normalize(mix(uvaTurfAlignedDirection, uvaTurfLayDirection, 0.30) + vec2(0.00001, 0.0));
           vec2 uvaTurfAcross = vec2(-uvaTurfDirection.y, uvaTurfDirection.x);
           vec2 uvaTurfLocal = vec2(dot(uvaTurfFiberUv, uvaTurfDirection), dot(uvaTurfFiberUv, uvaTurfAcross));
           float uvaTurfBladeHalfLength = 0.28 + uvaTurfFormSeed * 0.14;
@@ -729,7 +749,7 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         // interstices plus intermittent sunlit leaf tips; making every blade
         // equally light or dark produces the uniform worm/coral noise rejected
         // in review.
-        float uvaTurfFiberContrast = uvaTurfFiberSigned * 1.05 + (uvaTurfFiberCoverage - 0.15) * 0.52;
+        float uvaTurfFiberContrast = uvaTurfFiberSigned * 0.88 + (uvaTurfFiberCoverage - 0.18) * 0.68;
         float uvaTurfFiberCentered = clamp(uvaTurfFiberContrast, -0.68, 0.68) * uvaTurfDetailFade;
         // Restrained broad tonal variation: low-frequency enough to read as
         // maintained turf rather than noise, and luminance-led so it does not
@@ -747,24 +767,24 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         // patchwork or erasing the measured green Lawn identity.
         float uvaTurfDryBroad = uvaValueNoise(uvaTurfP * 0.21 + vec2(12.7, 4.4));
         float uvaTurfDryClose = uvaValueNoise(uvaTurfP * 1.05 + vec2(4.8, 11.6));
-        float uvaTurfDryCentered = clamp(((uvaTurfDryBroad - 0.5) * 0.55 + (uvaTurfDryClose - 0.5) * 0.45) * 2.8, -0.38, 0.38) * (1.0 - smoothstep(24.0, 48.0, uvaTurfDistance));
+        float uvaTurfDryCentered = clamp(((uvaTurfDryBroad - 0.5) * 0.55 + (uvaTurfDryClose - 0.5) * 0.45) * 1.9, -0.24, 0.24) * (1.0 - smoothstep(24.0, 48.0, uvaTurfDistance));
         float uvaTurfSparseCentered = 0.81 - uvaTurfDensity;
-        diffuseColor.rgb *= 1.0 + uvaTurfFiberCentered * 0.72 + uvaTurfToneCentered * 0.16 + uvaTurfDryCentered * 0.14 - uvaTurfSparseCentered * 0.035;
-        diffuseColor.r *= 1.08 + uvaTurfDryCentered * 0.28 + uvaTurfSparseCentered * 0.14;
-        diffuseColor.g *= 0.948 - uvaTurfDryCentered * 0.08 - uvaTurfSparseCentered * 0.055;
-        diffuseColor.b *= 0.91 - uvaTurfDryCentered * 0.38 - uvaTurfSparseCentered * 0.21;
+        diffuseColor.rgb *= 1.0 + uvaTurfFiberCentered * 0.72 + uvaTurfFillCentered * 0.42 + uvaTurfToneCentered * 0.16 + uvaTurfDryCentered * 0.14 - uvaTurfSparseCentered * 0.035;
+        diffuseColor.r *= 1.08 + uvaTurfDryCentered * 0.28 + uvaTurfSparseCentered * 0.06;
+        diffuseColor.g *= 0.948 - uvaTurfDryCentered * 0.08 - uvaTurfSparseCentered * 0.035;
+        diffuseColor.b *= 0.91 - uvaTurfDryCentered * 0.38 - uvaTurfSparseCentered * 0.16;
         // Living turf is never perfectly hue-flat at walking scale: brighter
         // fibre/patch marks lean slightly warm-yellow (more leaf surface lit
         // by the sun) while darker marks lean cool (shadowed soil-side
         // blades). Kept far below the dry-patch response so the Lawn still
         // reads as one maintained sward rather than patchwork.
-        diffuseColor.r *= 1.0 + uvaTurfToneCentered * 0.03 + uvaTurfFiberCentered * 0.038;
-        diffuseColor.b *= 1.0 - uvaTurfToneCentered * 0.034 - uvaTurfFiberCentered * 0.046;
+        diffuseColor.r *= (1.0 + uvaTurfToneCentered * 0.03 + uvaTurfFiberCentered * 0.038) * (1.0 + uvaTurfFillCentered * 0.035);
+        diffuseColor.b *= (1.0 - uvaTurfToneCentered * 0.034 - uvaTurfFiberCentered * 0.046) * (1.0 - uvaTurfFillCentered * 0.045);
         diffuseColor.rgb += vec3(0.019, 0.034, 0.0016) * uvaTurfFiberCentered;
-        float uvaSurfaceMicroRelief = clamp(uvaTurfFiberCentered * 0.115 + uvaTurfToneCentered * 0.012, -0.08, 0.08);`,
+        float uvaSurfaceMicroRelief = clamp(uvaTurfFiberCentered * 0.115 + uvaTurfFillCentered * 0.08 + uvaTurfToneCentered * 0.012, -0.08, 0.08);`,
       );
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-turf-distance-fade-v21`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-turf-distance-fade-v22`;
 }
 
 export interface GroundCoverOptions {
