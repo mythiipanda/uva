@@ -19,6 +19,14 @@ jobs:
       - run: npm ci
       - run: npm run verify
       - run: node scripts/verify-realtime.mjs
-      - run: npx playwright install chromium --with-deps
+      - name: Install Playwright Chromium
+        run: |
+          # Some runner images carry a packages.microsoft.com apt source that
+          # intermittently returns 403 and makes the whole apt transaction fail
+          # before Playwright can install its browser dependencies. CI only
+          # needs Ubuntu archive packages, so disable that third-party source
+          # for the lifetime of this ephemeral runner.
+          while IFS= read -r source_file; do sudo rm -f "$source_file"; done < <(grep -rl packages.microsoft.com /etc/apt/sources.list.d 2>/dev/null || true)
+          npx playwright install chromium --with-deps
       - run: npx vite preview --host 127.0.0.1 --port 4173 --strictPort > /tmp/uva-preview.log 2>&1 &
       - run: node scripts/smoke-shots.mjs http://127.0.0.1:4173 .artifacts/ci-smoke
