@@ -10,7 +10,13 @@ import {
   STONE,
   TRIM_WHITE,
 } from "../../materials/palette";
-import { ATMOSPHERE_UNIFORMS, type WorldMaterials } from "../../render/materials";
+import {
+  ATMOSPHERE_UNIFORMS,
+  ATMOSPHERIC_FOG_UNIFORM_DECLARATIONS,
+  bindAtmosphericFogUniforms,
+  createAtmosphericFogChunk,
+  type WorldMaterials,
+} from "../../render/materials";
 import { buildGeometry, colorRGB, createSink, pushQuad, type GeometrySink } from "../../render/merge";
 import type { TerrainSampler } from "../terrain-sampler";
 import { pushFlatRibbon, pushWallStrip } from "../ribbons";
@@ -570,16 +576,10 @@ varying vec3 vUvaPaverWorldNormal;
 uniform sampler2D uvaPaverPackedAtlas;
 uniform sampler2D uvaPaverContactTable;
 uniform float uvaPaverTextureActive;
-uniform vec3 uvaHorizonAway;
-uniform vec3 uvaHorizonSun;
-uniform vec2 uvaSunAzimuth;
+${ATMOSPHERIC_FOG_UNIFORM_DECLARATIONS}
 uniform vec3 uvaSunTint;
 uniform vec3 uvaShadeTint;
 uniform vec3 uvaBounceTint;
-uniform float uvaFogDensity;
-uniform float uvaFogMax;
-uniform float uvaFogDesat;
-uniform float uvaFogHeightFalloff;
 uniform float uvaGoldenAmount;
 uniform float uvaWarmLightAmount;
 uniform float uvaNightAmount;
@@ -741,16 +741,10 @@ function applyColonnadePaverLighting(material: THREE.MeshStandardMaterial, axis:
     shader.uniforms.uvaPaverPackedAtlas = { value: material.userData.uvaPaverPackedAtlas };
     shader.uniforms.uvaPaverContactTable = { value: contactTexture };
     shader.uniforms.uvaPaverTextureActive = material.userData.uvaPaverTextureActiveUniform;
-    shader.uniforms.uvaHorizonAway = ATMOSPHERE_UNIFORMS.horizonAway;
-    shader.uniforms.uvaHorizonSun = ATMOSPHERE_UNIFORMS.horizonSun;
-    shader.uniforms.uvaSunAzimuth = ATMOSPHERE_UNIFORMS.sunAzimuth;
+    bindAtmosphericFogUniforms(shader.uniforms);
     shader.uniforms.uvaSunTint = ATMOSPHERE_UNIFORMS.sunTint;
     shader.uniforms.uvaShadeTint = ATMOSPHERE_UNIFORMS.shadeTint;
     shader.uniforms.uvaBounceTint = ATMOSPHERE_UNIFORMS.bounceTint;
-    shader.uniforms.uvaFogDensity = ATMOSPHERE_UNIFORMS.fogDensity;
-    shader.uniforms.uvaFogMax = ATMOSPHERE_UNIFORMS.fogMax;
-    shader.uniforms.uvaFogDesat = ATMOSPHERE_UNIFORMS.fogDesat;
-    shader.uniforms.uvaFogHeightFalloff = ATMOSPHERE_UNIFORMS.fogHeightFalloff;
     shader.uniforms.uvaGoldenAmount = ATMOSPHERE_UNIFORMS.goldenAmount;
     shader.uniforms.uvaWarmLightAmount = ATMOSPHERE_UNIFORMS.warmLightAmount;
     shader.uniforms.uvaNightAmount = ATMOSPHERE_UNIFORMS.nightAmount;
@@ -862,41 +856,9 @@ function applyColonnadePaverLighting(material: THREE.MeshStandardMaterial, axis:
         uvaPaverIndirect *= 1.0 - uvaPaverContactOcclusionAmount;
         vec3 outgoingLight = uvaPaverDirect + uvaPaverIndirect + totalSpecular + totalEmissiveRadiance;`,
       )
-      .replace(
-        "#include <fog_fragment>",
-        `#ifdef USE_FOG
-        vec3 uvaPaverRay = vUvaPaverWorldPosition - cameraPosition;
-        float uvaPaverDistance = length(uvaPaverRay);
-        if (uvaPaverDistance > 0.001) {
-          vec3 uvaPaverDir = uvaPaverRay / uvaPaverDistance;
-          float uvaPaverFlatLength = max(length(uvaPaverDir.xz), 0.0001);
-          vec2 uvaPaverFlatDir = uvaPaverDir.xz / uvaPaverFlatLength;
-          float uvaPaverToSun = max(dot(uvaPaverFlatDir, uvaSunAzimuth), 0.0);
-          uvaPaverToSun = uvaPaverToSun * uvaPaverToSun * uvaPaverToSun;
-          vec3 uvaPaverHorizon = mix(uvaHorizonAway, uvaHorizonSun, uvaPaverToSun);
-          float uvaPaverRayRise = vUvaPaverWorldPosition.y - cameraPosition.y;
-          float uvaPaverHeightDensity;
-          if (abs(uvaPaverRayRise) < 0.001) {
-            uvaPaverHeightDensity = exp(-uvaFogHeightFalloff * cameraPosition.y);
-          } else {
-            uvaPaverHeightDensity = (exp(-uvaFogHeightFalloff * cameraPosition.y) - exp(-uvaFogHeightFalloff * vUvaPaverWorldPosition.y)) / (uvaFogHeightFalloff * uvaPaverRayRise);
-          }
-          uvaPaverHeightDensity = clamp(uvaPaverHeightDensity, 0.55, 1.35);
-          float uvaPaverDistanceFog = 1.0 - exp(-uvaFogDensity * uvaFogDensity * uvaPaverDistance * uvaPaverDistance * uvaPaverHeightDensity);
-          float uvaPaverFogFactor = min(uvaPaverDistanceFog, uvaFogMax);
-          vec3 uvaPaverHorizonOutput = uvaPaverHorizon;
-          #if defined( TONE_MAPPING )
-            uvaPaverHorizonOutput = toneMapping(uvaPaverHorizonOutput);
-          #endif
-          uvaPaverHorizonOutput = linearToOutputTexel(vec4(uvaPaverHorizonOutput, 1.0)).rgb;
-          vec3 uvaPaverGrey = vec3(dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114)));
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, uvaPaverGrey, uvaFogDesat * uvaPaverFogFactor);
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, uvaPaverHorizonOutput, uvaPaverFogFactor);
-        }
-        #endif`,
-      );
+      .replace("#include <fog_fragment>", createAtmosphericFogChunk("vUvaPaverWorldPosition"));
   };
-  material.customProgramCacheKey = () => "uva-r1brick1-standard-photographic-paver-v1-r2contact-v1";
+  material.customProgramCacheKey = () => "uva-r1brick1-standard-photographic-paver-v1-r2contact-v1-r4atm1-aerial";
   material.userData.uvaColonnadePaverScale = "physical-meters-photographic-atlas-v1";
 }
 

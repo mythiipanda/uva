@@ -720,6 +720,8 @@ export class SkyRig {
     ATMOSPHERE_UNIFORMS.fogMax.value = s.fogMax * seasonal.fogMaxScale;
     ATMOSPHERE_UNIFORMS.fogDesat.value = 0.19 - s.night * 0.09;
     const hazeScale = (s.haze / SKY_PRESETS.day.haze) * seasonal.visibilityScale;
+    ATMOSPHERE_UNIFORMS.aerialDistanceDensity.value = 0.00022 * hazeScale;
+    ATMOSPHERE_UNIFORMS.aerialHeightDensity.value = 0.00015 * hazeScale;
     ATMOSPHERE_UNIFORMS.fogHeightFalloff.value = 0.011 + s.night * 0.004 + Math.max(0, hazeScale - 1) * 0.006;
     const visibilityDistance = Math.max(1050, this.fogFar * 1.05 + this.fogNear * 0.2);
     const longRangeAnchor = visibilityDistance * 0.601;
