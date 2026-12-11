@@ -37,7 +37,10 @@ const views = [
   {
     id: "west-stair-close",
     note: "close fixed view from the measured lower stair contact looking up the open switchback flight toward the measured west open industrial stair, continuous stringers, and rails",
-    x: -148.0, z: 326.0, targetX: -156.0, targetZ: 313.0,
+    // Keep the fixed camera on the measured walkway centerline side of the
+    // seat-height bench wall; the former z=326.0 point predates that collider
+    // and now starts inside the bench-edge capsule.
+    x: -148.0, z: 328.0, targetX: -156.0, targetZ: 313.0,
   },
   {
     id: "east-connector-view",
