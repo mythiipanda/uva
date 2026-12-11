@@ -1381,7 +1381,7 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
       if (mode !== "full") {
         expect(shader.fragmentShader).not.toContain("uvaAggregateSpeckle(uvaDetailUv");
       }
-      expect(material.userData.uvaStylizedLightingVersion).toBe(18);
+      expect(material.userData.uvaStylizedLightingVersion).toBe(19);
       material.dispose();
     }
   });

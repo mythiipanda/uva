@@ -24,6 +24,7 @@ import {
 import { appendGeometrySink, pushAcademicalRailLattice, pushSingleSidedVerticalPanel, verticalPanelNormalSign } from "./academical-order";
 import { emitSerpentineWalls } from "./serpentine-walls";
 import { collectMeasuredStairRuns, type MeasuredStairRun } from "../steps";
+import { createColonnadeContactTexture, LAWN_COLONNADE_CONTACT_MODEL } from "./lawn-colonnade-contact";
 
 export { wallIsCentralSerpentine } from "./serpentine-walls";
 
@@ -567,6 +568,7 @@ varying vec3 vUvaPaverData;
 varying vec3 vUvaPaverWorldPosition;
 varying vec3 vUvaPaverWorldNormal;
 uniform sampler2D uvaPaverPackedAtlas;
+uniform sampler2D uvaPaverContactTable;
 uniform float uvaPaverTextureActive;
 uniform vec3 uvaHorizonAway;
 uniform vec3 uvaHorizonSun;
@@ -671,6 +673,50 @@ void uvaPaverComputeSurface(vec3 data, out vec4 info, out vec2 brickIndex, out v
   brickIndex = vec2(brickU, brickV);
 }
 
+/** Exact floor-only geometric contact visibility. Paver ownership supplies
+ * lateral meters, chainage, and measured strip width; the tiny generated table
+ * supplies only whether the exact 1.92 m column lattice slot survived pavilion
+ * interruption filtering plus that generated column center. This is indirect
+ * sky/ambient occlusion only: albedo and direct sunlight are deliberately not
+ * multiplied here. */
+float uvaPaverContactOcclusion(vec3 data, vec3 worldPosition) {
+  vec2 chainageDirection = normalize(uvaPaverAxisDirection);
+  vec2 lawnLateralDirection = vec2(chainageDirection.y, -chainageDirection.x);
+  vec2 relative = worldPosition.xz - uvaPaverAxisOrigin;
+  float signedLawnL = dot(relative, lawnLateralDirection);
+  int row = signedLawnL >= 0.0 ? 1 : 0;
+  float latticePosition = (data.y - 12.0) / 1.92;
+  float latticeIndexFloat = floor(latticePosition + 0.5);
+  if (latticeIndexFloat < 0.0 || latticeIndexFloat > 127.0) return 0.0;
+  vec4 column = texelFetch(uvaPaverContactTable, ivec2(int(latticeIndexFloat), row), 0);
+
+  float wallDistance = data.z - data.x;
+  // The wall term is a soft decimetre band whose plateau starts just outside
+  // the exact seam. The seam itself is usually occluded by the zero-thickness
+  // wall face; making 0.12-0.35 m the strongest visible range avoids a flat
+  // contour stripe while still grounding the wall.
+  float rearWallShape = smoothstep(0.02, 0.12, wallDistance) * (1.0 - smoothstep(0.35, 0.70, wallDistance));
+  float columnFootShape = 0.0;
+  float columnRadial = 1000.0;
+  if (column.x > 0.5) {
+    vec2 columnDelta = vec2(data.y - column.z, data.x - column.y);
+    columnRadial = length(columnDelta);
+    columnFootShape = 1.0 - smoothstep(0.21, 0.62, columnRadial);
+  }
+
+  // Footprint fades are anisotropic and term-local. A down-corridor glancing
+  // view can have a large chainage footprint while still resolving the lateral
+  // wall gradient perfectly; using the maximum paver footprint for both terms
+  // would incorrectly erase rear-wall contact in exactly those hero views.
+  float wallPixelFade = 1.0 - smoothstep(0.16, 0.42, fwidth(wallDistance));
+  float columnPixelFade = 1.0 - smoothstep(0.16, 0.42, fwidth(columnRadial));
+  float cameraDistance = length(worldPosition - cameraPosition);
+  float distanceFade = 1.0 - smoothstep(45.0, 120.0, cameraDistance);
+  float rearWall = 0.22 * rearWallShape * wallPixelFade;
+  float columnFoot = 0.18 * columnFootShape * columnPixelFade;
+  return min(0.30, rearWall + columnFoot) * distanceFade;
+}
+
 vec2 uvaPaverAtlasUv(vec4 info) {
   float variant = info.w;
   vec2 cell = vec2(mod(variant, 4.0), floor(variant / 4.0));
@@ -690,9 +736,10 @@ vec2 uvaPaverAtlasUv(vec4 info) {
  * Standard material: it tints real direct/indirect transport with the scene's
  * time-of-day uniforms and adds the measured covered-walk diffuse floor fill,
  * while leaving specular transport and the global renderer architecture alone. */
-function applyColonnadePaverLighting(material: THREE.MeshStandardMaterial, axis: LawnAxis): void {
+function applyColonnadePaverLighting(material: THREE.MeshStandardMaterial, axis: LawnAxis, contactTexture: THREE.DataTexture): void {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uvaPaverPackedAtlas = { value: material.userData.uvaPaverPackedAtlas };
+    shader.uniforms.uvaPaverContactTable = { value: contactTexture };
     shader.uniforms.uvaPaverTextureActive = material.userData.uvaPaverTextureActiveUniform;
     shader.uniforms.uvaHorizonAway = ATMOSPHERE_UNIFORMS.horizonAway;
     shader.uniforms.uvaHorizonSun = ATMOSPHERE_UNIFORMS.horizonSun;
@@ -811,6 +858,8 @@ function applyColonnadePaverLighting(material: THREE.MeshStandardMaterial, axis:
         float uvaPaverCoveredFill = mix(0.37, 0.51, uvaPaverOpenEdge) * uvaPaverFullyShaded * uvaPaverShadeDaylight;
         vec3 uvaPaverCoveredTint = mix(mix(vec3(1.0), uvaShadeTint, 0.46), uvaBounceTint * 1.25, 0.2);
         uvaPaverIndirect += uvaPaverAlbedo * uvaPaverCoveredTint * uvaPaverCoveredFill;
+        float uvaPaverContactOcclusionAmount = uvaPaverContactOcclusion(vUvaPaverData, vUvaPaverWorldPosition);
+        uvaPaverIndirect *= 1.0 - uvaPaverContactOcclusionAmount;
         vec3 outgoingLight = uvaPaverDirect + uvaPaverIndirect + totalSpecular + totalEmissiveRadiance;`,
       )
       .replace(
@@ -847,7 +896,7 @@ function applyColonnadePaverLighting(material: THREE.MeshStandardMaterial, axis:
         #endif`,
       );
   };
-  material.customProgramCacheKey = () => "uva-r1brick1-standard-photographic-paver-v1";
+  material.customProgramCacheKey = () => "uva-r1brick1-standard-photographic-paver-v1-r2contact-v1";
   material.userData.uvaColonnadePaverScale = "physical-meters-photographic-atlas-v1";
 }
 
@@ -952,7 +1001,17 @@ function buildColonnadePavingMesh(world: WorldSnapshot, section: LawnSection, te
   material.userData.uvaPaverPackedAtlas = colonnadePaverPackedAtlasTexture();
   sharedPaverTextureActiveUniform.value = sharedPaverTextureStatus === "active" ? 1 : 0;
   material.userData.uvaPaverTextureActiveUniform = sharedPaverTextureActiveUniform;
-  applyColonnadePaverLighting(material, section.axis);
+  const contactTexture = createColonnadeContactTexture(section);
+  material.userData.uvaPaverContactTable = contactTexture;
+  material.userData.uvaPaverContactProof = {
+    tableWidth: LAWN_COLONNADE_CONTACT_MODEL.tableWidth,
+    tableRows: LAWN_COLONNADE_CONTACT_MODEL.tableRows,
+    gpuBytes: LAWN_COLONNADE_CONTACT_MODEL.tableWidth * LAWN_COLONNADE_CONTACT_MODEL.tableRows * 4 * 4,
+    rearWallCap: LAWN_COLONNADE_CONTACT_MODEL.rearWallCap,
+    columnFootCap: LAWN_COLONNADE_CONTACT_MODEL.columnFootCap,
+    combinedCap: LAWN_COLONNADE_CONTACT_MODEL.combinedCap,
+  };
+  applyColonnadePaverLighting(material, section.axis, contactTexture);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = "lawn-colonnade-herringbone-floors";
   mesh.receiveShadow = true;

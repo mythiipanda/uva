@@ -15,6 +15,7 @@ import {
 } from "../materials/palette";
 import { FACADE_SHADER_OPENING_GRIDS } from "../world/architecture/profiles";
 import { newCabellCourtEdgeChainageEndpointsMeters } from "../world/new-cabell-court-edge";
+import { facadeBrickPackedAtlasTexture, facadeBrickTextureActiveUniform } from "./facade-brick-texture";
 
 /** Reserved positive-color signatures for the Cobb/Shumway court mineral
  * ownership regions. They are deliberately ordinary non-negative vertex colors
@@ -613,6 +614,12 @@ float uvaHash12(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
+vec3 uvaDecodeSrgb(vec3 encoded) {
+  vec3 low = encoded / 12.92;
+  vec3 high = pow((encoded + 0.055) / 1.055, vec3(2.4));
+  return mix(low, high, step(vec3(0.04045), encoded));
+}
+
 float uvaValueNoise(vec2 p) {
   vec2 i = floor(p);
   vec2 f = fract(p);
@@ -1081,6 +1088,10 @@ float uvaSurfaceGrazingSheen = 0.0;
 float uvaSurfaceBumpHeight = 0.0;
 float uvaSurfaceBumpStrength = 0.0;
 float uvaSkyOcclusion = 0.0;
+vec3 uvaFacadeBrickTangentNormal = vec3(0.0, 0.0, 1.0);
+float uvaFacadeBrickNormalWeight = 0.0;
+float uvaFacadeBrickDetailWeight = 0.0;
+float uvaFacadeBrickRoughness = 0.9;
 float uvaOpeningIndex = 0.0;
 float uvaMaterialIndex = 2.0;
 float uvaConfidenceIndex = 3.0;
@@ -1423,7 +1434,22 @@ if (uvaSurfaceDetail > 0.001) {
   float uvaBrickVerticalDetailFade = uvaBrickMask * uvaMicroDetailFade * (1.0 - smoothstep(0.012, 0.038, uvaDetailPixelPitchX));
   float uvaBrickMortarCoverage = 0.0;
   float uvaBrickMortarVerticalCoverage = 0.0;
-  if (max(uvaBrickDetailFade, max(uvaBrickCourseDetailFade, uvaBrickVerticalDetailFade)) > 0.001) {
+  // Exact metadata ownership for the photographic donor is independent of
+  // positive-color hue inference. It is computed before the procedural brick
+  // branch so an encoded brick facade cannot lose donor ownership merely
+  // because a future palette/confidence term moves outside the hue heuristic.
+  float uvaEncodedBrickVertical = 1.0 - smoothstep(0.24, 0.48, abs(uvaDetailNormal.y));
+  float uvaEncodedFacadeBrick = uvaFacadeLane
+    * (1.0 - step(0.5, uvaMaterialIndex))
+    * uvaEncodedBrickVertical
+    * uvaFacadeBrickAtlasActive;
+  float uvaFacadeBrickEvidenceScale = uvaConfidenceIndex < 1.5 ? 1.0 : (uvaConfidenceIndex < 2.5 ? 0.62 : 0.18);
+  float uvaFacadeBrickTextureFade = uvaEncodedFacadeBrick
+    * uvaFacadeBrickEvidenceScale
+    * smoothstep(0.38, 0.68, uvaSurfaceDetail)
+    * uvaMicroDetailFade
+    * (1.0 - smoothstep(0.016, 0.058, uvaBrickDetailAreaPitch));
+  if (max(uvaFacadeBrickTextureFade, max(uvaBrickDetailFade, max(uvaBrickCourseDetailFade, uvaBrickVerticalDetailFade))) > 0.001) {
     vec2 uvaBrickOrientationSalt = abs(uvaDetailNormal.x) > abs(uvaDetailNormal.z) ? vec2(3.7, 11.2) : vec2(17.1, 5.3);
     float uvaBrickCourseCoordinate = uvaDetailUv.y / uvaBrickCourseHeight;
     float uvaBrickCourseIndex = floor(uvaBrickCourseCoordinate);
@@ -1452,6 +1478,49 @@ if (uvaSurfaceDetail > 0.001) {
     // system or a barcode overlay.
     uvaBrickColor = mix(uvaBrickColor, vec3(0.34, 0.295, 0.235), uvaBrickMortarHorizontal * (0.24 + uvaCommerceRetainingMask * 0.08));
     uvaBrickColor = mix(uvaBrickColor, vec3(0.34, 0.295, 0.235), uvaBrickMortarVertical * 0.2);
+
+    // R1FACADE2 exact-owner photographic mineral detail. Ownership is the
+    // decoded negative-red facade lane plus material index zero plus a vertical
+    // facade normal; the positive-hue brick mask remains only the procedural
+    // ownership path and is never used to opt other brick into the donor. The
+    // donor is sampled inside the already computed 0.240 m x 0.082 m running-
+    // bond cell, so it cannot introduce a second wall-scale lattice.
+    if (uvaFacadeBrickTextureFade > 0.0005) {
+      float uvaFacadeVariantOffset = floor(uvaSeedUnit * 15.999)
+        + uvaOpeningGridIndex * 3.0
+        + (abs(uvaDetailNormal.x) > abs(uvaDetailNormal.z) ? 5.0 : 11.0);
+      float uvaFacadeBrickVariant = mod(uvaBrickUnitIndex * 5.0 + uvaBrickCourseIndex * 7.0 + uvaFacadeVariantOffset, 16.0);
+      vec2 uvaFacadeBrickCell = vec2(mod(uvaFacadeBrickVariant, 4.0), floor(uvaFacadeBrickVariant / 4.0));
+      vec2 uvaFacadeBrickLocal = vec2(fract(uvaBrickUnitCoordinate), fract(uvaBrickCourseCoordinate));
+      // The atlas cells are already mortar-free brick interiors. A fixed
+      // interior inset keeps bilinear samples away from unrelated neighboring
+      // variants while still spanning essentially the full procedural unit;
+      // donor texel edges therefore never become masonry joints.
+      vec2 uvaFacadeBrickDonorLocal = vec2(0.035, 0.055) + uvaFacadeBrickLocal * vec2(0.93, 0.89);
+      vec2 uvaFacadeBrickAtlasUv = (uvaFacadeBrickCell * vec2(128.0, 64.0) + uvaFacadeBrickDonorLocal * vec2(128.0, 64.0)) / vec2(1024.0, 256.0);
+      vec4 uvaFacadeBrickColorSample = texture2D(uvaFacadeBrickPackedAtlas, uvaFacadeBrickAtlasUv);
+      vec4 uvaFacadeBrickNormalAoSample = texture2D(uvaFacadeBrickPackedAtlas, uvaFacadeBrickAtlasUv + vec2(0.5, 0.0));
+      vec3 uvaFacadeBrickPhoto = uvaDecodeSrgb(uvaFacadeBrickColorSample.rgb);
+      float uvaFacadeBrickPhotoLum = max(dot(uvaFacadeBrickPhoto, vec3(0.2126, 0.7152, 0.0722)), 0.025);
+      // Offline grading mean-normalizes donor interiors to the UVA brick
+      // family. Divide by that measured mean so the donor contributes signed
+      // mineral luminance/chroma residual rather than palette, exposure, or
+      // wall-scale staining; existing deterministic unit tone and warmth stay
+      // authoritative underneath it.
+      float uvaFacadeBrickLumRatio = clamp(1.0 + (uvaFacadeBrickPhotoLum / 0.1257 - 1.0) * 1.9, 0.78, 1.22);
+      vec3 uvaFacadeBrickChromaRatio = clamp(uvaFacadeBrickPhoto / vec3(0.2986, 0.0817, 0.0521), 0.84, 1.16);
+      vec3 uvaFacadeBrickModulation = mix(vec3(uvaFacadeBrickLumRatio), uvaFacadeBrickChromaRatio, 0.32);
+      float uvaFacadeBrickMortarInterior = 1.0 - clamp(max(uvaBrickMortarCoverage, uvaBrickMortarVerticalCoverage) * 1.65, 0.0, 1.0);
+      float uvaFacadeBrickDetailMask = uvaFacadeBrickTextureFade * uvaFacadeBrickMortarInterior;
+      float uvaFacadeBrickAoRatio = clamp(1.0 + (uvaFacadeBrickNormalAoSample.a - 0.956) * 0.65, 0.92, 1.05);
+      vec3 uvaFacadeBrickPhotographicColor = uvaBrickColor * uvaFacadeBrickModulation * uvaFacadeBrickAoRatio;
+      uvaBrickColor = mix(uvaBrickColor, uvaFacadeBrickPhotographicColor, uvaFacadeBrickDetailMask);
+      vec3 uvaFacadeBrickSampleNormal = uvaFacadeBrickNormalAoSample.rgb * 2.0 - 1.0;
+      uvaFacadeBrickTangentNormal = normalize(vec3(uvaFacadeBrickSampleNormal.xy * 0.42, max(uvaFacadeBrickSampleNormal.z, 0.42)));
+      uvaFacadeBrickNormalWeight = uvaFacadeBrickDetailMask;
+      uvaFacadeBrickDetailWeight = uvaFacadeBrickDetailMask;
+      uvaFacadeBrickRoughness = uvaFacadeBrickColorSample.a;
+    }
   }
   // Mid-range brick cascade octave. The close per-unit/mortar carrier above
   // correctly minifies away, but real fired-clay facades retain restrained
@@ -1906,7 +1975,8 @@ if (uvaSurfaceDetail > 0.001) {
   // is gated by the same micro-surface signal rather than applied as a uniform
   // plastic sheen over flat albedo.
   float uvaSheenTextureGate = clamp(0.68 + uvaWalkingGrain * 0.62 + uvaMiddleCentered * 0.18 + uvaTurfFiberCentered * 0.14 + uvaMineralPore * 0.18, 0.42, 1.0);
-  uvaSurfaceGrazingSheen = (uvaMineralMask * 0.018 + uvaWarmCastConcreteMask * 0.014 + uvaAsphaltMask * 0.013 + uvaClayMask * 0.012 + uvaBrickMask * 0.006 + uvaPaintedTrimMask * 0.009) * uvaMicroDetailFade * uvaSheenTextureGate;
+  float uvaFacadeBrickRoughnessResponse = mix(1.0, clamp(1.08 - uvaFacadeBrickRoughness * 0.24, 0.82, 1.04), uvaFacadeBrickDetailWeight);
+  uvaSurfaceGrazingSheen = (uvaMineralMask * 0.018 + uvaWarmCastConcreteMask * 0.014 + uvaAsphaltMask * 0.013 + uvaClayMask * 0.012 + uvaBrickMask * 0.006 * uvaFacadeBrickRoughnessResponse + uvaPaintedTrimMask * 0.009) * uvaMicroDetailFade * uvaSheenTextureGate;
   float uvaSharedProceduralSurfaceHeight = (uvaMiddleCentered * 0.16
     + uvaFineCentered * 0.075
     + uvaBrushCentered * 0.065
@@ -2117,6 +2187,8 @@ float uvaSurfaceGrazingSheen = 0.0;
 float uvaSurfaceBumpHeight = 0.0;
 float uvaSurfaceBumpStrength = 0.0;
 float uvaSkyOcclusion = 0.0;
+vec3 uvaFacadeBrickTangentNormal = vec3(0.0, 0.0, 1.0);
+float uvaFacadeBrickNormalWeight = 0.0;
 if (uvaSurfaceDetail > 0.001) {
   vec3 uvaDetailNormal = normalize(vUvaWorldNormal);
   vec2 uvaDetailUv = abs(uvaDetailNormal.y) > 0.55
@@ -2147,6 +2219,8 @@ float uvaSurfaceGrazingSheen = 0.0;
 float uvaSurfaceBumpHeight = 0.0;
 float uvaSurfaceBumpStrength = 0.0;
 float uvaSkyOcclusion = 0.0;
+vec3 uvaFacadeBrickTangentNormal = vec3(0.0, 0.0, 1.0);
+float uvaFacadeBrickNormalWeight = 0.0;
 `;
 
 const ATMOSPHERIC_FOG = /* glsl */ `
@@ -2206,6 +2280,8 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
     shader.uniforms.uvaWarmLightAmount = ATMOSPHERE_UNIFORMS.warmLightAmount;
     shader.uniforms.uvaNightAmount = ATMOSPHERE_UNIFORMS.nightAmount;
     shader.uniforms.uvaLotlWashAmount = ATMOSPHERE_UNIFORMS.lotlWashAmount;
+    shader.uniforms.uvaFacadeBrickPackedAtlas = { value: facadeBrickPackedAtlasTexture() };
+    shader.uniforms.uvaFacadeBrickAtlasActive = facadeBrickTextureActiveUniform();
     shader.vertexShader = shader.vertexShader
       .replace("#define LAMBERT", "#define LAMBERT\nvarying vec3 vUvaWorldPosition;\nvarying vec3 vUvaWorldNormal;")
       .replace(
@@ -2260,7 +2336,9 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
         uniform float uvaGoldenAmount;
         uniform float uvaWarmLightAmount;
         uniform float uvaNightAmount;
-        uniform float uvaLotlWashAmount;`,
+        uniform float uvaLotlWashAmount;
+        uniform sampler2D uvaFacadeBrickPackedAtlas;
+        uniform float uvaFacadeBrickAtlasActive;`,
       )
       .replace(LAMBERT_PARS_INCLUDE, TWO_TONE_LAMBERT_PARS)
       .replace(
@@ -2272,7 +2350,20 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
           vec2(-${glslFloat(MATERIAL_RESPONSE_CALIBRATION.proceduralBumpMaxDerivative)}),
           vec2(${glslFloat(MATERIAL_RESPONSE_CALIBRATION.proceduralBumpMaxDerivative)})
         );
-        normal = uvaPerturbNormalArb(-vViewPosition, normal, uvaProceduralBumpDerivative, faceDirection);`,
+        normal = uvaPerturbNormalArb(-vViewPosition, normal, uvaProceduralBumpDerivative, faceDirection);
+        if (uvaFacadeBrickNormalWeight > 0.0001) {
+          vec3 uvaFacadeBrickWorldNormal = normalize(vUvaWorldNormal) * faceDirection;
+          vec3 uvaFacadeBrickWorldTangent = normalize(cross(vec3(0.0, 1.0, 0.0), uvaFacadeBrickWorldNormal));
+          vec3 uvaFacadeBrickWorldBitangent = normalize(cross(uvaFacadeBrickWorldNormal, uvaFacadeBrickWorldTangent));
+          vec3 uvaFacadeBrickTangentView = normalize(mat3(viewMatrix) * uvaFacadeBrickWorldTangent);
+          vec3 uvaFacadeBrickBitangentView = normalize(mat3(viewMatrix) * uvaFacadeBrickWorldBitangent);
+          vec3 uvaFacadeBrickNormalView = normalize(
+            uvaFacadeBrickTangentView * uvaFacadeBrickTangentNormal.x
+            + uvaFacadeBrickBitangentView * uvaFacadeBrickTangentNormal.y
+            + normal * max(uvaFacadeBrickTangentNormal.z, 0.35)
+          );
+          normal = normalize(mix(normal, uvaFacadeBrickNormalView, clamp(uvaFacadeBrickNormalWeight * 0.8, 0.0, 0.8)));
+        }`,
       )
       .replace(
         "#include <color_fragment>",
@@ -2286,14 +2377,14 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
       .replace(FOG_INCLUDE, ATMOSPHERIC_FOG);
   };
   // Keep the established v15 material-response cache lineage explicit while
-  // adding the v18 oblique-brick-course revision; the composed key remains
-  // unique per shader generation and surface-detail mode.
-  material.customProgramCacheKey = () => `uva-stylized-lambert-v15-material-response-v18-brick-oblique-courses-${surfaceDetailMode}`;
-  material.userData.uvaStylizedLightingVersion = 18;
+  // adding the v19 exact-encoded facade photographic brick revision; the
+  // composed key remains unique per shader generation and surface-detail mode.
+  material.customProgramCacheKey = () => `uva-stylized-lambert-v15-material-response-v19-facade-encoded-brick-${surfaceDetailMode}`;
+  material.userData.uvaStylizedLightingVersion = 19;
 }
 
 export function hasStylizedLighting(material: THREE.MeshLambertMaterial): boolean {
-  return material.userData.uvaStylizedLightingVersion === 18 && Object.prototype.hasOwnProperty.call(material, "onBeforeCompile");
+  return material.userData.uvaStylizedLightingVersion === 19 && Object.prototype.hasOwnProperty.call(material, "onBeforeCompile");
 }
 
 export function applyStylizedLightingToObject(root: THREE.Object3D): void {

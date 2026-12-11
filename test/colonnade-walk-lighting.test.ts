@@ -124,7 +124,7 @@ describe("CENTLIGHT1 covered-walk interreflection", () => {
     expect(shader.fragmentShader).toContain("uvaCoveredWalkShade * uvaCoveredWalkDistanceFade");
     expect(shader.fragmentShader).not.toContain("uvaDetailNoise =");
     expect(shader.fragmentShader).not.toContain("uvaAggregateSpeckle(uvaDetailUv");
-    expect(material.userData.uvaStylizedLightingVersion).toBe(18);
+    expect(material.userData.uvaStylizedLightingVersion).toBe(19);
     material.dispose();
   });
 

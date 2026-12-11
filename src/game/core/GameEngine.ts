@@ -7,6 +7,7 @@ import { createAvatar, createFlatCollision, createInteractionRegistry, createPla
 import { BETA_BRIDGE_PAINTS, type GameplayEvent, type QuestContext, type QuestStateView } from "@/game/quests";
 import { createWorldRuntime, type WorldRuntime, type WorldRuntimeMount } from "@/game/world/runtime";
 import { colonnadePaverTextureStatus, preloadColonnadePaverTextures } from "@/game/world/landmarks/lawn";
+import { facadeBrickPackedAtlasTexture, facadeBrickTextureDiagnostics } from "@/game/render/facade-brick-texture";
 import { createTeleportPlanner, type TeleportPlanner } from "@/game/world/teleport";
 import { createPlaceIndex, createPlaceResolutionTarget, type PlaceIndex } from "@/game/world/place-index";
 import {
@@ -537,6 +538,7 @@ export class GameEngine {
         getWorldLoading: () => WorldLoadingState;
         getRendererInfo: () => { calls: number; triangles: number; geometries: number; textures: number; programs: number };
         getPaverProofStatus: () => Record<string, unknown> | null;
+        getFacadeBrickProofStatus: () => Record<string, unknown>;
         getQualityStatus: () => Readonly<QualityStatus>;
         getPlayer: () => { x: number; y: number; z: number; yaw: number } | null;
         getNavigationStatus: () => { ready: boolean };
@@ -596,6 +598,25 @@ export class GameEngine {
           scaleVersion: material.userData.uvaColonnadePaverScale ?? null,
           textureState: colonnadePaverTextureStatus(),
           packedAtlas: textureStatus(material.userData.uvaPaverPackedAtlas as THREE.Texture | undefined),
+          contactTable: textureStatus(material.userData.uvaPaverContactTable as THREE.Texture | undefined),
+          contactProof: material.userData.uvaPaverContactProof ?? null,
+        };
+      },
+      getFacadeBrickProofStatus: () => {
+        const texture = facadeBrickPackedAtlasTexture();
+        const image = texture.image as { width?: number; height?: number; complete?: boolean } | undefined;
+        return {
+          ...facadeBrickTextureDiagnostics(),
+          texture: {
+            name: texture.name,
+            width: image?.width ?? 0,
+            height: image?.height ?? 0,
+            complete: image?.complete ?? true,
+            colorSpace: texture.colorSpace,
+            generateMipmaps: texture.generateMipmaps,
+            minFilter: texture.minFilter,
+            anisotropy: texture.anisotropy,
+          },
         };
       },
       getQualityStatus: () => ({ ...this.qualityGovernor.status }),
