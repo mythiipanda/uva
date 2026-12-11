@@ -598,6 +598,8 @@ export class GameEngine {
           scaleVersion: material.userData.uvaColonnadePaverScale ?? null,
           textureState: colonnadePaverTextureStatus(),
           packedAtlas: textureStatus(material.userData.uvaPaverPackedAtlas as THREE.Texture | undefined),
+          contactTable: textureStatus(material.userData.uvaPaverContactTable as THREE.Texture | undefined),
+          contactProof: material.userData.uvaPaverContactProof ?? null,
         };
       },
       getFacadeBrickProofStatus: () => {
