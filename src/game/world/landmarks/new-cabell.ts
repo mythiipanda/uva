@@ -720,11 +720,11 @@ export const NEW_CABELL_COURT_CAP_STONE_HEX = COURTYARD_STONE_CAP;
 export const NEW_CABELL_COURT_CAP_JOINT_TINT = 0.42;
 const COURTYARD_STONE_FACE = 0xaaaead;
 const COURTYARD_STONE_RECESSED_BASE = 0x343a3b;
-const COURTYARD_PLANT_LOW = 0x3f4731;
-const COURTYARD_PLANT_MID = 0x4e533a;
-const COURTYARD_PLANT_HIGH = 0x626248;
-const COURTYARD_PLANT_DORMANT = 0x9a7a52;
-const COURTYARD_MULCH = 0x6a432a;
+const COURTYARD_PLANT_LOW = 0x465a39;
+const COURTYARD_PLANT_MID = 0x526741;
+const COURTYARD_PLANT_HIGH = 0x5d7248;
+const COURTYARD_PLANT_DORMANT = 0x6f6841;
+const COURTYARD_MULCH = 0x765033;
 
 // NCSEAT1: the curved court edge is a seat-height soapstone bench wall. All
 // chain/lateral/cross-section dimensions are owned by the shared deterministic
@@ -836,14 +836,24 @@ export interface NewCabellPlantingBedSpec {
   readonly maxStationSpacingMeters: number;
 }
 
-// The bed extents are the existing narrow corridor-bed family. Their stations
-// are chainage/vertex adaptive rather than every-other-frame slices: measured
-// walkway vertices are explicit stations, and the remaining spacing is dense
-// enough that parallel bed edges cannot chord into isolated triangular fins.
+// Continuous near-walk planting ownership is bounded inference from the
+// recovered courtyard plan and photographs, not measured survey. The evidence
+// proves continuous mulched/planted masses immediately outside the curved
+// terrace edge system, interrupted on the south side at the central access.
+// These rounded constant-width envelopes reserve the mineral/bench corridor
+// out to about ±2.35 m from the measured walkway centerline; they do not claim
+// the chainage-varying architectural outer bed boundaries. The north bed keeps
+// its conservative western start because end-connector registration remains
+// unresolved, and extends only to fraction 0.78 as the bounded first increment.
+// Stations remain chainage/vertex adaptive rather than every-other-frame
+// slices: measured walkway vertices are explicit arris stations, and nonlinear
+// terrain spans refine only enough for the bed surface to track grade.
+export const NEW_CABELL_PLANTING_BED_MULCH_LIFT_METERS = 0.11;
+
 export const NEW_CABELL_PLANTING_BED_SPECS: readonly NewCabellPlantingBedSpec[] = Object.freeze([
-  { id: "north", startFraction: 0.04 + 0.82 / 14, endFraction: 0.04 + 0.82 * 10 / 14, lateralCenterMeters: 3.45, widthMeters: 1.16, heightScale: 0.9, maxStationSpacingMeters: 99 },
-  { id: "south-west", startFraction: 0.04 + 0.82 * 2 / 14, endFraction: 0.04 + 0.82 * 8 / 14, lateralCenterMeters: -3.25, widthMeters: 1.22, heightScale: 1.0, maxStationSpacingMeters: 99 },
-  { id: "south-east", startFraction: 0.04 + 0.82 * 9 / 14, endFraction: 0.04 + 0.82, lateralCenterMeters: -3.2, widthMeters: 1.1, heightScale: 0.82, maxStationSpacingMeters: 99 },
+  { id: "north", startFraction: 0.04 + 0.82 / 14, endFraction: 0.78, lateralCenterMeters: 3.65, widthMeters: 2.6, heightScale: 0.9, maxStationSpacingMeters: 99 },
+  { id: "south-west", startFraction: 0.04 + 0.82 * 2 / 14, endFraction: 0.04 + 0.82 * 8 / 14, lateralCenterMeters: -3.55, widthMeters: 2.4, heightScale: 1.0, maxStationSpacingMeters: 99 },
+  { id: "south-east", startFraction: 0.04 + 0.82 * 9 / 14, endFraction: 0.04 + 0.82, lateralCenterMeters: -3.55, widthMeters: 2.4, heightScale: 0.82, maxStationSpacingMeters: 99 },
 ]);
 
 interface CurvedWalkwayChainageSample extends CourtyardPathFrame {
@@ -1246,6 +1256,7 @@ function pushVariedBedSurfaceQuad(
   hex: number,
   tintA: number,
   tintB: number,
+  alternateDiagonal = false,
 ): void {
   const abx = b[0] - a[0];
   const aby = b[1] - a[1];
@@ -1258,7 +1269,15 @@ function pushVariedBedSurfaceQuad(
   const crossZ = abx * acy - aby * acx;
   const flip = crossY < 0;
   const [r, g, bl] = colorRGB(hex);
-  if (flip) {
+  if (alternateDiagonal) {
+    if (flip) {
+      pushTri(solid, a[0], a[1], a[2], d[0], d[1], d[2], b[0], b[1], b[2], 0, 1, 0, r * tintA, g * tintA, bl * tintA);
+      pushTri(solid, b[0], b[1], b[2], d[0], d[1], d[2], c[0], c[1], c[2], 0, 1, 0, r * tintB, g * tintB, bl * tintB);
+    } else {
+      pushTri(solid, a[0], a[1], a[2], b[0], b[1], b[2], d[0], d[1], d[2], 0, 1, 0, r * tintA, g * tintA, bl * tintA);
+      pushTri(solid, b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2], 0, 1, 0, r * tintB, g * tintB, bl * tintB);
+    }
+  } else if (flip) {
     pushTri(solid, a[0], a[1], a[2], d[0], d[1], d[2], c[0], c[1], c[2], 0, 1, 0, r * tintA, g * tintA, bl * tintA);
     pushTri(solid, a[0], a[1], a[2], c[0], c[1], c[2], b[0], b[1], b[2], 0, 1, 0, r * tintB, g * tintB, bl * tintB);
   } else {
@@ -1275,13 +1294,16 @@ function pushLayeredPlantingBed(
   padBase: number,
   terrain: TerrainSampler | undefined,
 ): { bedSegments: number; plantingClumps: number } {
-  // Direct New Cabell photosphere evidence rejects the former continuous green
-  // extrusion. The same measured bed footprint is now owned first by an
-  // explicit low dark-brown mulch/bed surface; separate type-level low planting
-  // clumps sit in that surface with long exposed gaps. This is intentionally
-  // not species geometry, leaf detail, or a surveyed mature planting height.
-  const mulchLiftMeters = 0.08;
-  const baseEmbedLiftMeters = 0.078;
+  // Direct New Cabell photographic evidence rejects both the former continuous
+  // green extrusion and the widened flat-shard experiment. The bounded-inference
+  // bed footprint is owned first by an explicit dark-brown mulch/bed surface;
+  // separate type-level volumetric planting masses emerge from that surface with
+  // restrained exposed mulch gaps. The 0.11 m lift is bounded built-up
+  // mulch/planting depth and a disclosed numerical conformance allowance for the
+  // sharply breaking courtyard grade, not a surveyed bed datum or a hidden
+  // substitute for the lateral rails below. This is intentionally not species
+  // geometry, leaf detail, bitmap texture, or a surveyed mature planting height.
+  const mulchLiftMeters = NEW_CABELL_PLANTING_BED_MULCH_LIFT_METERS;
   const terrainY = (x: number, z: number, fallback: number): number => terrain ? terrain.sampleHeight(x, z) : fallback;
   const localSurfacePoint = (x: number, z: number, fallback: number, lift: number): [number, number, number] => [
     x - cx,
@@ -1289,6 +1311,15 @@ function pushLayeredPlantingBed(
     z - cz,
   ];
 
+  // The widened south envelopes cross the courtyard-floor-to-slope terrain
+  // break. A single interior triangulation rail, held constant along each of
+  // those beds so no cross-station cracks open, lets the explicit mulch sheet
+  // follow that sharp authoritative grade transition. The mostly level north
+  // envelope does not carry that blanket cost. Rail positions are numerical
+  // terrain-conformance stabilizers only; they are not architectural boundary
+  // evidence.
+  const interiorSurfaceRailT = bed.spec.id === "south-west" ? 0.15 : bed.spec.id === "south-east" ? 0.4 : 0.15;
+  const lateralSurfaceRails = bed.spec.id === "north" ? [0, 1] : [0, interiorSurfaceRailT, 1];
   for (let index = 0; index < bed.centerline.length - 1; index += 1) {
     const fallbackA = bed.frames[index]!.y;
     const fallbackB = bed.frames[index + 1]!.y;
@@ -1296,17 +1327,79 @@ function pushLayeredPlantingBed(
     const negativeB = bed.negativeEdge[index + 1]!;
     const positiveA = bed.positiveEdge[index]!;
     const positiveB = bed.positiveEdge[index + 1]!;
+    const pointAtSection = (chainageT: number, lateralT: number): [number, number] => {
+      const negativeX = negativeA[0] + (negativeB[0] - negativeA[0]) * chainageT;
+      const negativeZ = negativeA[1] + (negativeB[1] - negativeA[1]) * chainageT;
+      const positiveX = positiveA[0] + (positiveB[0] - positiveA[0]) * chainageT;
+      const positiveZ = positiveA[1] + (positiveB[1] - positiveA[1]) * chainageT;
+      return [
+        negativeX + (positiveX - negativeX) * lateralT,
+        negativeZ + (positiveZ - negativeZ) * lateralT,
+      ];
+    };
     const pulse = Math.sin(index * 1.91 + bed.spec.lateralCenterMeters * 0.73);
-    pushVariedBedSurfaceQuad(
-      solid,
-      localSurfacePoint(negativeA[0], negativeA[1], fallbackA, mulchLiftMeters),
-      localSurfacePoint(negativeB[0], negativeB[1], fallbackB, mulchLiftMeters),
-      localSurfacePoint(positiveB[0], positiveB[1], fallbackB, mulchLiftMeters),
-      localSurfacePoint(positiveA[0], positiveA[1], fallbackA, mulchLiftMeters),
-      COURTYARD_MULCH,
-      0.74 + pulse * 0.075,
-      1.0 - pulse * 0.065,
-    );
+    for (let subdivision = 0; subdivision < lateralSurfaceRails.length - 1; subdivision += 1) {
+      const startLateral = lateralSurfaceRails[subdivision]!;
+      const endLateral = lateralSurfaceRails[subdivision + 1]!;
+      const negativeStart = pointAtSection(0, startLateral);
+      const negativeEnd = pointAtSection(1, startLateral);
+      const positiveEnd = pointAtSection(1, endLateral);
+      const positiveStart = pointAtSection(0, endLateral);
+      const a = localSurfacePoint(negativeStart[0], negativeStart[1], fallbackA, mulchLiftMeters);
+      const b = localSurfacePoint(negativeEnd[0], negativeEnd[1], fallbackB, mulchLiftMeters);
+      const c = localSurfacePoint(positiveEnd[0], positiveEnd[1], fallbackB, mulchLiftMeters);
+      const d = localSurfacePoint(positiveStart[0], positiveStart[1], fallbackA, mulchLiftMeters);
+      const triangleY = (ta: readonly [number, number, number], tb: readonly [number, number, number], tc: readonly [number, number, number], x: number, z: number): number | null => {
+        const denominator = (tb[2] - tc[2]) * (ta[0] - tc[0]) + (tc[0] - tb[0]) * (ta[2] - tc[2]);
+        if (Math.abs(denominator) < 1e-9) return null;
+        const wa = ((tb[2] - tc[2]) * (x - tc[0]) + (tc[0] - tb[0]) * (z - tc[2])) / denominator;
+        const wb = ((tc[2] - ta[2]) * (x - tc[0]) + (ta[0] - tc[0]) * (z - tc[2])) / denominator;
+        const wc = 1 - wa - wb;
+        if (wa < -1e-7 || wb < -1e-7 || wc < -1e-7) return null;
+        return ta[1] * wa + tb[1] * wb + tc[1] * wc;
+      };
+      const positiveTerrainReveal = (alternateDiagonal: boolean): number => {
+        if (!terrain) return 0;
+        let maximum = 0;
+        for (const chainageT of [0.25, 0.5, 0.75]) {
+          for (const lateralT of [0.25, 0.5, 0.75]) {
+            const x = a[0] + (b[0] - a[0]) * chainageT + (d[0] - a[0]) * lateralT + (a[0] - b[0] + c[0] - d[0]) * chainageT * lateralT;
+            const z = a[2] + (b[2] - a[2]) * chainageT + (d[2] - a[2]) * lateralT + (a[2] - b[2] + c[2] - d[2]) * chainageT * lateralT;
+            const triangles = alternateDiagonal
+              ? [[a, b, d], [b, c, d]] as const
+              : [[a, b, c], [a, c, d]] as const;
+            let surfaceY: number | null = null;
+            for (const triangle of triangles) {
+              surfaceY = triangleY(triangle[0], triangle[1], triangle[2], x, z);
+              if (surfaceY !== null) break;
+            }
+            if (surfaceY !== null) {
+              const terrainSurfaceY = terrain.sampleHeight(x + cx, z + cz) - padBase + mulchLiftMeters;
+              maximum = Math.max(maximum, terrainSurfaceY - surfaceY);
+            }
+          }
+        }
+        return maximum;
+      };
+      // Quad diagonal choice is a zero-triangle-cost conformance control:
+      // where the authoritative heightfield folds across a quad, choose the
+      // diagonal whose two planes reveal less terrain. This does not replace
+      // needed spatial refinement, and residual positive reveal is reported by
+      // the composite ownership scan rather than hidden by extra lift.
+      const primaryReveal = positiveTerrainReveal(false);
+      const alternateReveal = positiveTerrainReveal(true);
+      pushVariedBedSurfaceQuad(
+        solid,
+        a,
+        b,
+        c,
+        d,
+        COURTYARD_MULCH,
+        0.88 + pulse * 0.045,
+        1.04 - pulse * 0.04,
+        alternateReveal < primaryReveal - 0.0005,
+      );
+    }
   }
 
   const chainages = bedCenterlineChainages(bed);
@@ -1320,54 +1413,95 @@ function pushLayeredPlantingBed(
     const z = sample.z + sample.nz * lateral;
     return [x - cx, terrainY(x, z, sample.frameY) - padBase + lift, z - cz];
   };
-  for (let start = 0.55 + phase; start + 1.1 < totalLength - 0.3; start += 4.0) {
-    const desiredLength = 1.75 + Math.sin(clumpIndex * 1.7 + phase * 3) * 0.15;
-    const end = Math.min(start + desiredLength, totalLength - 0.4);
-    const length = end - start;
-    if (length < 1.1) break;
-    const centerLateral = Math.sin(clumpIndex * 2.13 + phase) * 0.055;
-    const edgeReserve = 0.045 + (clumpIndex % 3) * 0.008;
-    const halfWidth = Math.max(0.3, bed.spec.widthMeters / 2 - edgeReserve);
-    const startHalfWidth = halfWidth * (0.92 + Math.sin(clumpIndex * 1.31) * 0.055);
-    const endHalfWidth = halfWidth * (0.92 + Math.cos(clumpIndex * 1.17) * 0.055);
-    // Five irregular sloped facets form each low clump. Unlike the former
-    // chainage-extruded ridge, there is no continuous crown line: the apex is
-    // off-center, the perimeter is asymmetric, and adjacent facets alternate
-    // restrained green with brown/dormant type-level material. The perimeter
-    // is embedded below the explicit mulch surface so the mass emerges from
-    // the bed rather than floating over it.
-    const apexChainage = start + length * (0.42 + Math.sin(clumpIndex * 1.19) * 0.07);
-    const apexLateral = centerLateral + Math.sin(clumpIndex * 1.53) * 0.09;
-    const height = (0.27 + Math.sin(clumpIndex * 1.37 + phase * 2.0) * 0.035) * bed.spec.heightScale;
-    const mirror = clumpIndex % 2 === 0 ? 1 : -1;
-    const perimeter = [
-      pointAt(start + 0.025, centerLateral - mirror * startHalfWidth * 0.82, baseEmbedLiftMeters),
-      pointAt(start + length * 0.08, centerLateral + mirror * startHalfWidth * 0.9, baseEmbedLiftMeters),
-      pointAt(start + length * 0.5, centerLateral + mirror * endHalfWidth * (0.94 + (clumpIndex % 2) * 0.04), baseEmbedLiftMeters),
-      pointAt(end - 0.03, centerLateral + mirror * endHalfWidth * (0.18 + Math.sin(clumpIndex * 1.07) * 0.08), baseEmbedLiftMeters),
-      pointAt(end - length * 0.08, centerLateral - mirror * endHalfWidth * (0.88 + Math.cos(clumpIndex * 1.23) * 0.05), baseEmbedLiftMeters),
-    ];
-    const apex = pointAt(apexChainage, apexLateral, height);
-    const facetPalettes: readonly (readonly number[])[] = [
-      [COURTYARD_PLANT_LOW, COURTYARD_PLANT_LOW, COURTYARD_PLANT_DORMANT, COURTYARD_PLANT_DORMANT, COURTYARD_PLANT_DORMANT],
-      [COURTYARD_PLANT_LOW, COURTYARD_PLANT_DORMANT, COURTYARD_PLANT_DORMANT, COURTYARD_PLANT_DORMANT, COURTYARD_PLANT_DORMANT],
-      [COURTYARD_PLANT_DORMANT, COURTYARD_PLANT_DORMANT, COURTYARD_PLANT_DORMANT, COURTYARD_PLANT_LOW, COURTYARD_PLANT_MID],
-    ];
-    const palette = facetPalettes[clumpIndex % facetPalettes.length]!;
-    const tint = 0.84 + (clumpIndex % 3) * 0.055;
-    for (let facet = 0; facet < perimeter.length; facet += 1) {
-      const a = perimeter[facet]!;
-      const b = perimeter[(facet + 1) % perimeter.length]!;
+  // Each walking-scale planting mass is a compact irregular four-sided mound,
+  // not an elongated planar shard. The lower ring is buried below the mulch
+  // surface, the upper ring is inset, and the blunt offset crown keeps the
+  // silhouette faceted but shrub-like at the simulator's low-poly scale.
+  // Adjacent mounds alternate slightly across the bed while leaving exposed
+  // mulch edges and narrow chainage breaks. This adapts the proven multi-facet
+  // shrub-mound principle used elsewhere in the world to the New Cabell chain
+  // frame; it makes no species claim and uses no runtime randomness.
+  const baseLift = mulchLiftMeters - 0.025;
+  const pushPlantingMound = (
+    center: number,
+    centerLateral: number,
+    radiusAlong: number,
+    radiusAcross: number,
+    heightAboveMulch: number,
+    seed: number,
+    dormantAccent: boolean,
+  ): void => {
+    const sides = 4;
+    const lower: [number, number, number][] = [];
+    const upper: [number, number, number][] = [];
+    for (let side = 0; side < sides; side += 1) {
+      const angle = seed * 0.37 + (side / sides) * Math.PI * 2;
+      const irregular = 0.84 + (((seed * 17 + side * 11) % 7) / 6) * 0.22;
+      const alongRadius = radiusAlong * irregular * (1 + ((seed + side) % 3) * 0.045);
+      const acrossRadius = radiusAcross * (1.04 - ((seed + side * 2) % 3) * 0.04) * irregular;
+      const along = Math.cos(angle) * alongRadius;
+      const across = Math.sin(angle) * acrossRadius;
+      lower.push(pointAt(center + along, centerLateral + across, baseLift));
+      upper.push(pointAt(
+        center + along * 0.68,
+        centerLateral + across * 0.68,
+        mulchLiftMeters + heightAboveMulch * 0.78,
+      ));
+    }
+    const crownShiftAlong = Math.sin(seed * 1.31) * radiusAlong * 0.12;
+    const crownShiftAcross = Math.cos(seed * 1.17) * radiusAcross * 0.14;
+    const crown = pointAt(
+      center + crownShiftAlong,
+      centerLateral + crownShiftAcross,
+      mulchLiftMeters + heightAboveMulch,
+    );
+    for (let side = 0; side < sides; side += 1) {
+      const next = (side + 1) % sides;
+      const lowerHex = dormantAccent && side === seed % sides ? COURTYARD_PLANT_DORMANT : COURTYARD_PLANT_LOW;
+      const lowerTint = 0.9 + (side % 2) * 0.035;
+      const upperTint = 0.96 + ((seed + side) % 3) * 0.02;
+      const crownTint = 1.0 + (side % 2) * 0.018;
       pushOrientedTri(
         solid,
-        a,
-        b,
-        apex,
-        upwardSurfaceNormal(a, b, apex),
-        palette[facet]!,
-        tint * (0.88 + (facet % 2) * 0.08),
+        lower[side]!,
+        lower[next]!,
+        upper[next]!,
+        upwardSurfaceNormal(lower[side]!, lower[next]!, upper[next]!),
+        lowerHex,
+        lowerTint,
+      );
+      pushOrientedTri(
+        solid,
+        lower[side]!,
+        upper[next]!,
+        upper[side]!,
+        upwardSurfaceNormal(lower[side]!, upper[next]!, upper[side]!),
+        COURTYARD_PLANT_MID,
+        upperTint,
+      );
+      pushOrientedTri(
+        solid,
+        upper[side]!,
+        upper[next]!,
+        crown,
+        upwardSurfaceNormal(upper[side]!, upper[next]!, crown),
+        side % 2 === 0 ? COURTYARD_PLANT_HIGH : COURTYARD_PLANT_MID,
+        crownTint,
       );
     }
+  };
+
+  for (let center = 0.88 + phase; center < totalLength - 0.68; center += 1.6) {
+    const edgeReserve = 0.075 + (clumpIndex % 3) * 0.008;
+    const availableHalfWidth = Math.max(0.3, bed.spec.widthMeters / 2 - edgeReserve);
+    const northWidthFactor = bed.spec.id === "north" ? 1.05 : 1;
+    const radiusAcross = Math.min(availableHalfWidth * 0.56, (0.6 + (clumpIndex % 3) * 0.018) * northWidthFactor);
+    const centerDrift = Math.max(0, availableHalfWidth - radiusAcross - 0.025);
+    const alternatingDrift = (clumpIndex % 2 === 0 ? -1 : 1) * centerDrift * 0.75;
+    const centerLateral = alternatingDrift + Math.sin(clumpIndex * 2.13 + phase) * centerDrift * 0.2;
+    const radiusAlong = 0.74 + Math.sin(clumpIndex * 1.41 + phase) * 0.07;
+    const heightAboveMulch = (0.26 + Math.sin(clumpIndex * 1.37 + phase * 2.0) * 0.04) * bed.spec.heightScale;
+    pushPlantingMound(center, centerLateral, radiusAlong, radiusAcross, heightAboveMulch, clumpIndex * 2 + 1, clumpIndex % 6 === 2);
     plantingClumps += 1;
     clumpIndex += 1;
   }
@@ -1992,7 +2126,7 @@ export function newCabellPlantingBedConstruction(spec: NewCabellPlantingBedSpec,
         const middleY = heightAt(middle, lateral);
         maximumError = Math.max(maximumError, Math.abs(middleY - (startY + endY) / 2));
       }
-      if (maximumError > 0.05 && end - start > 0.28 && depth < 7) {
+      if (maximumError > 0.025 && end - start > 0.28 && depth < 7) {
         refineSpan(start, middle, depth + 1, output);
         refineSpan(middle, end, depth + 1, output);
       } else {
@@ -2850,7 +2984,7 @@ function buildCourtyardLandscape(
     plantingBedSegments,
     fragmentedPlantingClumps,
     plantingBeds: 3,
-    plantingBedWidthMeters: 1.22,
+    plantingBedWidthMeters: Math.max(...NEW_CABELL_PLANTING_BED_SPECS.map((spec) => spec.widthMeters)),
   };
 }
 

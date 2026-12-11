@@ -313,15 +313,17 @@ describe("New Cabell Hall measured massing", () => {
     const { materials, landmark } = buildNewCabell();
     const triangles = triangleCount(landmark);
 
-    // NCCAPJOINTS1 parent-approved bounded positive delta: the evidenced
-    // transverse cap-unit joint family adds exactly 31 joints × 3 ribbon quads
-    // × 2 triangles to the post-PR95 3,155-triangle bench landmark. This is
-    // the cheapest honest seam-shadow mechanism; true grooves or geometrically
-    // partitioned strips are intentionally rejected by the cost audit.
-    expect(triangles).toBe(3341);
-    expect(triangles).toBeGreaterThan(3155);
-    expect(triangles - 3155).toBe(186);
-    expect(triangles).toBeLessThanOrEqual(3345);
+    // NCCOURTSECTION4 parent-approved positive delta: the exact pre-lane
+    // total was 3,341 triangles. Continuous widened bed ownership, scan-proved
+    // south mulch rails, and 39 twelve-facet volumetric shrub mounds add 463
+    // triangles while preserving two merged meshes. That cost is deliberate
+    // quality spend, still negligible beside the roughly half-million-triangle
+    // rendered views; no material, texture, program, light, collision, or
+    // draw-call bucket is added.
+    expect(triangles).toBe(3804);
+    expect(triangles).toBeGreaterThan(3341);
+    expect(triangles - 3341).toBe(463);
+    expect(triangles).toBeLessThanOrEqual(3900);
     let mergedMeshCount = 0;
     landmark.traverse((child) => {
       if (child instanceof THREE.Mesh) mergedMeshCount += 1;
@@ -367,16 +369,17 @@ describe("New Cabell Hall measured massing", () => {
     expect(features.courtyardCurvedStoneEdgeHeightMeters).toBeGreaterThanOrEqual(0.42);
     expect(features.courtyardCurvedStoneEdgeHeightMeters).toBeLessThanOrEqual(0.46);
     expect(features.courtyardLayeredPlantingBeds).toBe(3);
-    // NCPLANT1 keeps the exact measured bed arrises but replaces the former
-    // continuous extruded planting prisms with explicit mulch surface ownership
-    // and fragmented type-level low mixed planting clumps. Terrain-adaptive
-    // arris conformance yields seventeen deliberate bed spans.
-    expect(features.courtyardLayeredPlantingBedSegments).toBe(17);
+    // NCCOURTSECTION4 continuous bounded-inference envelopes replace the
+    // former narrow ribbons. Terrain-adaptive arris conformance now yields 41
+    // deliberate bed spans; 39 compact volumetric shrub mounds sit in explicit mulch
+    // with enforced small continuity breaks. These counters are exact lane
+    // consequences, not a species or outer-boundary survey claim.
+    expect(features.courtyardLayeredPlantingBedSegments).toBe(41);
     expect(features.courtyardRoundedContinuousPlantingMasses).toBe(false);
-    expect(features.courtyardFragmentedMixedPlantingClumps).toBe(15);
+    expect(features.courtyardFragmentedMixedPlantingClumps).toBe(39);
     expect(features.courtyardExposedMulchBedSurface).toBe(true);
     expect(features.courtyardSpeciesLevelPlanting).toBe(false);
-    expect(features.courtyardPlantingBedWidthMeters).toBeLessThanOrEqual(1.65);
+    expect(features.courtyardPlantingBedWidthMeters).toBeLessThanOrEqual(2.6);
     expect(features.courtyardFacadeClerestoryBays).toBeGreaterThanOrEqual(6);
     expect(features.courtyardClerestoryWalkingScaleReveals).toBe(features.courtyardFacadeClerestoryBays);
     expect(features.courtyardMasonryPlinthSegments).toBeGreaterThanOrEqual(4);
@@ -1133,7 +1136,9 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
     expect(gravel).toHaveLength(16);
     expect(underside).toHaveLength(16);
     expect(support).toHaveLength(94);
-    expect(triangles.filter((triangle) => triangle.benchLightRole === null)).toHaveLength(3341 - 126);
+    // The metadata recipients are unchanged; only the lane-local continuous
+    // planting/mulch construction raises the non-recipient landmark total.
+    expect(triangles.filter((triangle) => triangle.benchLightRole === null)).toHaveLength(3804 - 126);
 
     const recipients = [...gravel, ...underside, ...support];
     for (const triangle of recipients) {
