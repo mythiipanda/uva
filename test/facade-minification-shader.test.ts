@@ -30,12 +30,14 @@ describe("facade opening ownership shader contract", () => {
 
   it("uses one exact aperture center and subdued backing/casing rather than saturated cyan slits", () => {
     expect(materialsSource).toContain("float uvaCenterY = 1.76;");
-    expect(materialsSource).toContain("uvaBackingGlass = vec3(0.064, 0.102, 0.118)");
+    expect(materialsSource).toContain("uvaBackingInteriorBase = vec3(");
+    expect(materialsSource).toContain("GLASS_RESPONSE_CALIBRATION.backingInteriorRed");
+    expect(materialsSource).toContain("uvaBackingEdgeFade");
     expect(materialsSource).toContain("uvaCasingColor");
     expect(materialsSource).toContain("(1.0 - uvaGeometricOpeningOwner)");
     expect(materialsSource).not.toContain("vec3(0.018, 0.05, 0.072)");
     expect(materialsSource).toContain("uvaOpeningFill * uvaShaderOpeningScale");
-    expect(materialsSource).toContain("uvaWindowLines * 0.065 * uvaOpeningActive * uvaShaderOpeningScale");
+    expect(materialsSource).not.toContain("uvaWindowLines * 0.065 * uvaOpeningActive * uvaShaderOpeningScale");
   });
 
   it("captures the fixed MAT6 acceptance coordinates, crop metrics, Vulkan lane, and ownership cost gates", () => {

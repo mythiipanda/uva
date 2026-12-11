@@ -522,11 +522,71 @@ export function turfCompressionAmount(vegetationMask: number, groundFacing: numb
   return offLawn + (MATERIAL_RESPONSE_CALIBRATION.turfCompressionLawn - offLawn) * lawnMask;
 }
 
+/** Bounded punched-glazing response calibration. These are restrained
+ * rendering constants, not measured radiometry; the GLSL paths below mirror
+ * this TypeScript exactly so deterministic tests can pin the contract. */
+export const GLASS_RESPONSE_CALIBRATION = {
+  normalReflectance: 0.035,
+  grazingReflectanceCap: 0.12,
+  grazingCurveExponent: 2.2,
+  grazingContribution: 0.3,
+  sunwardBase: 0.72,
+  sunwardRange: 0.28,
+  nightReflectionLoss: 0.58,
+  openingVariationBase: 0.86,
+  openingVariationRange: 0.28,
+  backingEdgeSideMax: 0.13,
+  backingEdgeHeadMax: 0.19,
+  backingEdgeCombinedMax: 0.32,
+  backingEdgeFadeStartMeters: 0.018,
+  backingEdgeFadeEndMeters: 0.085,
+  backingInteriorRed: 0.042,
+  backingInteriorGreen: 0.050,
+  backingInteriorBlue: 0.055,
+  backingNeutralMix: 0.925,
+  punchedNeutralMix: 0.94,
+  interiorCoolBias: 0.01,
+} as const;
+
+/** Bounded opaque punched-glass reflectance. Normal incidence remains small,
+ * grazing incidence asymptotes to the hard cap, sun-facing panes receive a
+ * restrained boost, and night response is explicitly reduced. */
+export function glassReflectance(facing: number, sunward: number, nightAmount: number): number {
+  const grazingContribution = GLASS_RESPONSE_CALIBRATION.grazingContribution
+    * Math.pow(clamp01(1 - facing), GLASS_RESPONSE_CALIBRATION.grazingCurveExponent);
+  const incidence = Math.min(
+    GLASS_RESPONSE_CALIBRATION.grazingReflectanceCap,
+    GLASS_RESPONSE_CALIBRATION.normalReflectance + grazingContribution,
+  );
+  return incidence
+    * (GLASS_RESPONSE_CALIBRATION.sunwardBase + GLASS_RESPONSE_CALIBRATION.sunwardRange * clamp01(sunward))
+    * (1 - clamp01(nightAmount) * GLASS_RESPONSE_CALIBRATION.nightReflectionLoss);
+}
+
 /** Deterministic restrained per-opening glazing multiplier mirrored by the
- * window shader hash. It is luminance/reflectance variation only, not dirt or
- * a bitmap texture. */
+ * opaque punched-window and encoded-backing shader hashes. It is luminance/
+ * reflectance variation only, not dirt, divisions, furniture, or a bitmap
+ * texture. The excluded legacy curtain path keeps its prior inline response. */
 export function glassOpeningLuminanceVariation(openingSeed: number): number {
-  return 0.92 + Math.min(1, Math.max(0, openingSeed)) * 0.16;
+  return GLASS_RESPONSE_CALIBRATION.openingVariationBase
+    + clamp01(openingSeed) * GLASS_RESPONSE_CALIBRATION.openingVariationRange;
+}
+
+/** Interior-backing recess shading for shader-owned apertures. Distances are
+ * positive inward from the nearest side or the head; the response begins at
+ * the aperture edge and fades fully by 85 mm, approximating the real shallow
+ * reveal shadow without altering masonry, casing, lintel, or sill. */
+export function facadeBackingEdgeShading(sideDistanceMeters: number, headDistanceMeters: number): number {
+  const fade = (distance: number) => 1 - smoothstep01(
+    GLASS_RESPONSE_CALIBRATION.backingEdgeFadeStartMeters,
+    GLASS_RESPONSE_CALIBRATION.backingEdgeFadeEndMeters,
+    Math.max(0, distance),
+  );
+  return Math.min(
+    GLASS_RESPONSE_CALIBRATION.backingEdgeCombinedMax,
+    GLASS_RESPONSE_CALIBRATION.backingEdgeSideMax * fade(sideDistanceMeters)
+      + GLASS_RESPONSE_CALIBRATION.backingEdgeHeadMax * fade(headDistanceMeters),
+  );
 }
 
 const LOTL_WASH_COLOR = linearColorGlsl(MATERIAL_RESPONSE_CALIBRATION.lotlWashColorHex);
@@ -612,6 +672,26 @@ float uvaHash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.x + p3.y) * p3.z);
+}
+
+float uvaGlassReflectance(float facing, float sunward, float nightAmount) {
+  float grazingContribution = ${glslFloat(GLASS_RESPONSE_CALIBRATION.grazingContribution)}
+    * pow(clamp(1.0 - facing, 0.0, 1.0), ${glslFloat(GLASS_RESPONSE_CALIBRATION.grazingCurveExponent)});
+  float incidence = min(
+    ${glslFloat(GLASS_RESPONSE_CALIBRATION.grazingReflectanceCap)},
+    ${glslFloat(GLASS_RESPONSE_CALIBRATION.normalReflectance)} + grazingContribution
+  );
+  return incidence
+    * (${glslFloat(GLASS_RESPONSE_CALIBRATION.sunwardBase)} + ${glslFloat(GLASS_RESPONSE_CALIBRATION.sunwardRange)} * clamp(sunward, 0.0, 1.0))
+    * (1.0 - clamp(nightAmount, 0.0, 1.0) * ${glslFloat(GLASS_RESPONSE_CALIBRATION.nightReflectionLoss)});
+}
+
+float uvaBackingEdgeFade(float distanceMeters) {
+  return 1.0 - smoothstep(
+    ${glslFloat(GLASS_RESPONSE_CALIBRATION.backingEdgeFadeStartMeters)},
+    ${glslFloat(GLASS_RESPONSE_CALIBRATION.backingEdgeFadeEndMeters)},
+    max(distanceMeters, 0.0)
+  );
 }
 
 vec3 uvaDecodeSrgb(vec3 encoded) {
@@ -1076,6 +1156,28 @@ uvaStylized += uvaSheenTint * uvaSheenAmount * (0.35 + uvaAlbedoLum * 0.65);
 vec3 outgoingLight = uvaStylized + totalEmissiveRadiance;
 `;
 
+// Full facade solid is the only owner that can contain encoded shader-backing
+// apertures. Keep the expensive view-dependent backing response out of the
+// shared simple/minimal lighting path used by vegetation, water, props, and
+// geometric panes; outside exact backing fragments the dynamic branch is cold.
+const STYLIZED_OUTGOING_WITH_BACKING = STYLIZED_OUTGOING.replace(
+  "vec3 outgoingLight = uvaStylized + totalEmissiveRadiance;",
+  `vec3 uvaBackingReflection = vec3(0.0);
+if (uvaBackingGlassMask > 0.0001) {
+  vec3 uvaBackingView = normalize(cameraPosition - vUvaWorldPosition);
+  float uvaBackingFacing = abs(dot(uvaWorldNormal, uvaBackingView));
+  vec2 uvaBackingAzimuth = uvaWorldNormal.xz / max(length(uvaWorldNormal.xz), 0.001);
+  float uvaBackingSunward = max(dot(uvaBackingAzimuth, uvaSunAzimuth), 0.0);
+  float uvaBackingVertical = 1.0 - smoothstep(0.35, 0.75, abs(uvaWorldNormal.y));
+  float uvaBackingReflectance = uvaGlassReflectance(uvaBackingFacing, uvaBackingSunward, uvaNightAmount);
+  float uvaBackingReflectVariation = ${glslFloat(GLASS_RESPONSE_CALIBRATION.openingVariationBase)} + uvaBackingGlassReflectSeed * ${glslFloat(GLASS_RESPONSE_CALIBRATION.openingVariationRange)};
+  vec3 uvaBackingReflectionTint = mix(uvaShadeTint, uvaHorizonSun, clamp(uvaBackingSunward * 0.38 + uvaGoldenAmount * 0.12, 0.0, 1.0));
+  uvaBackingReflection = uvaBackingReflectionTint * uvaBackingReflectance * uvaBackingReflectVariation * uvaBackingVertical * uvaBackingGlassMask;
+}
+uvaStylized += uvaBackingReflection;
+vec3 outgoingLight = uvaStylized + totalEmissiveRadiance;`,
+);
+
 const SURFACE_DETAIL_COLOR = /* glsl */ `
 #include <color_fragment>
 ${COVERED_WALK_LIGHTING_INPUTS}
@@ -1092,6 +1194,8 @@ vec3 uvaFacadeBrickTangentNormal = vec3(0.0, 0.0, 1.0);
 float uvaFacadeBrickNormalWeight = 0.0;
 float uvaFacadeBrickDetailWeight = 0.0;
 float uvaFacadeBrickRoughness = 0.9;
+float uvaBackingGlassMask = 0.0;
+float uvaBackingGlassReflectSeed = 0.5;
 float uvaOpeningIndex = 0.0;
 float uvaMaterialIndex = 2.0;
 float uvaConfidenceIndex = 3.0;
@@ -2093,12 +2197,26 @@ if (uvaSurfaceDetail > 0.001) {
     float uvaAppliedOpeningDetail = 1.0;
     float uvaBayIndex = floor(uvaFacadeUv.x / uvaBayPitch + 0.5);
     float uvaOpeningCellSeed = uvaHash12(vec2(uvaBayIndex * 1.71 + uvaOpeningGridIndex * 5.13, uvaFloorIndex * 3.37 + uvaSeedUnit * 11.0));
-    // Shader-only openings are masonry backing/casing, not a competing black
-    // cyan window system. The glass/backing core is desaturated daylight blue-
-    // gray with restrained per-cell luminance variation; geometric-owner
-    // rectangles multiply every term here to zero through uvaShaderOpeningScale.
-    vec3 uvaBackingGlass = vec3(0.064, 0.102, 0.118) * (0.9 + uvaOpeningCellSeed * 0.16);
+    // Shader-only openings are opaque interior backing with the same restrained
+    // reflectance language as geometric punched panes. The base starts at the
+    // bounded dark interior calibration, then is compressed toward luminance so
+    // the shaded opening reads dark/neutral rather than as a cyan sticker.
+    float uvaBackingOpeningVariation = ${glslFloat(GLASS_RESPONSE_CALIBRATION.openingVariationBase)} + uvaOpeningCellSeed * ${glslFloat(GLASS_RESPONSE_CALIBRATION.openingVariationRange)};
+    vec3 uvaBackingInteriorBase = vec3(${glslFloat(GLASS_RESPONSE_CALIBRATION.backingInteriorRed)}, ${glslFloat(GLASS_RESPONSE_CALIBRATION.backingInteriorGreen)}, ${glslFloat(GLASS_RESPONSE_CALIBRATION.backingInteriorBlue)}) * uvaBackingOpeningVariation;
+    float uvaBackingInteriorLuminance = dot(uvaBackingInteriorBase, vec3(0.2126, 0.7152, 0.0722));
+    vec3 uvaBackingNeutralInterior = vec3(uvaBackingInteriorLuminance) * vec3(${glslFloat(1 - GLASS_RESPONSE_CALIBRATION.interiorCoolBias)}, 1.0, ${glslFloat(1 + GLASS_RESPONSE_CALIBRATION.interiorCoolBias)});
+    vec3 uvaBackingGlass = mix(uvaBackingInteriorBase, uvaBackingNeutralInterior, ${glslFloat(GLASS_RESPONSE_CALIBRATION.backingNeutralMix)});
+    float uvaBackingSideDistance = max(uvaOpeningWidth * 0.5 - abs(uvaXInBay), 0.0);
+    float uvaBackingHeadDistance = max(uvaOpeningHeight * 0.5 - uvaYFromCenter, 0.0);
+    float uvaBackingEdgeShade = min(
+      ${glslFloat(GLASS_RESPONSE_CALIBRATION.backingEdgeCombinedMax)},
+      ${glslFloat(GLASS_RESPONSE_CALIBRATION.backingEdgeSideMax)} * uvaBackingEdgeFade(uvaBackingSideDistance)
+        + ${glslFloat(GLASS_RESPONSE_CALIBRATION.backingEdgeHeadMax)} * uvaBackingEdgeFade(uvaBackingHeadDistance)
+    );
+    uvaBackingGlass *= 1.0 - uvaBackingEdgeShade;
     float uvaBackingFill = clamp(uvaWindowFill * uvaApertureContrast * 3.5, 0.0, 0.98);
+    uvaBackingGlassMask = uvaBackingFill;
+    uvaBackingGlassReflectSeed = uvaHash12(vec2(uvaFloorIndex * 4.73 + uvaOpeningGridIndex * 2.19, uvaBayIndex * 1.37 + uvaSeedUnit * 17.0));
     uvaDetailColor = mix(uvaDetailColor, uvaBackingGlass, uvaBackingFill);
     float uvaFacadeLitRandom = uvaHash12(vec2(uvaBayIndex + uvaSeedUnit * 19.0 + uvaOpeningGridIndex * 3.0, uvaFloorIndex * 7.0 + uvaSeedUnit * 31.0));
     float uvaFacadeLitBrightness = uvaHash12(vec2(uvaFloorIndex * 11.0 + uvaSeedUnit * 13.0, uvaBayIndex * 3.0 + uvaSeedUnit * 23.0 + uvaOpeningGridIndex));
@@ -2117,14 +2235,6 @@ if (uvaSurfaceDetail > 0.001) {
     uvaDetailColor *= 1.0 - uvaLintel * 0.06 * uvaOpeningActive * uvaShaderOpeningScale * uvaNearDetailFade * uvaOpeningLineFadeY * uvaAppliedOpeningDetail * uvaApertureContrast;
     uvaDetailColor *= 1.0 + uvaSill * 0.04 * uvaOpeningActive * uvaShaderOpeningScale * uvaNearDetailFade * uvaOpeningLineFadeY * uvaAppliedOpeningDetail * uvaApertureContrast;
 
-    float uvaMullion = uvaPeriodicBoxCoverage(uvaWindowCoordinateX, uvaBayPitch, 0.034, uvaOpeningPixelPitchX);
-    if (uvaOpeningIndex > 1.5 && uvaOpeningIndex < 3.5) {
-      float uvaMullionPitch = uvaOpeningIndex < 2.5 ? 0.95 : 1.15;
-      uvaMullion = uvaPeriodicBoxCoverage(uvaXInBay, uvaMullionPitch, 0.0315, uvaOpeningPixelPitchX);
-    }
-    float uvaTransom = uvaPixelBoxCoverage(uvaYFromCenter - uvaOpeningHeight * 0.18, 0.0315, uvaOpeningPixelPitchY);
-    float uvaWindowLines = max(uvaMullion * uvaOpeningLineFadeX, uvaTransom * 0.7 * uvaOpeningLineFadeY) * uvaWindowCore;
-    uvaDetailColor *= 1.0 - uvaWindowLines * 0.065 * uvaOpeningActive * uvaShaderOpeningScale * uvaNearDetailFade * uvaAppliedOpeningDetail * uvaApertureContrast;
 
     float uvaContact = (1.0 - smoothstep(0.02, 0.72, uvaFacadeUv.y)) * step(-0.25, uvaFacadeUv.y);
     float uvaPlinthCap = 1.0 - smoothstep(0.025, 0.07, abs(uvaFacadeUv.y - 0.72));
@@ -2374,13 +2484,13 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
             ? SIMPLE_SURFACE_DETAIL_COLOR
             : MINIMAL_SURFACE_DETAIL_COLOR,
       )
-      .replace(LAMBERT_OUTGOING, STYLIZED_OUTGOING)
+      .replace(LAMBERT_OUTGOING, surfaceDetailMode === "full" ? STYLIZED_OUTGOING_WITH_BACKING : STYLIZED_OUTGOING)
       .replace(FOG_INCLUDE, ATMOSPHERIC_FOG);
   };
-  // Keep the established v15 material-response cache lineage explicit while
-  // adding the v19 exact-encoded facade photographic brick revision; the
-  // composed key remains unique per shader generation and surface-detail mode.
-  material.customProgramCacheKey = () => `uva-stylized-lambert-v15-material-response-v19-facade-encoded-brick-${surfaceDetailMode}`;
+  // Keep the established material-response cache lineage explicit while adding
+  // the v20 coordinated punched-glass/backing response; the composed key
+  // remains unique per shader generation and surface-detail mode.
+  material.customProgramCacheKey = () => `uva-stylized-lambert-v15-material-response-v20-facade-glass-response-${surfaceDetailMode}`;
   material.userData.uvaStylizedLightingVersion = 19;
 }
 
@@ -2401,9 +2511,42 @@ export function applyStylizedLightingToObject(root: THREE.Object3D): void {
 function applyGlassReflection(material: THREE.MeshLambertMaterial, reflectionScale = 1, includeMuntins = true): void {
   const baseOnBeforeCompile = material.onBeforeCompile;
   const baseCacheKey = material.customProgramCacheKey;
+  // Opaque punched panes neutralize their diffuse interior toward luminance.
+  // Continuous curtain glass is explicitly outside this pilot: reflectionScale
+  // other than one preserves the prior legacy response/math exactly rather than
+  // retuning that separate transparent owner through the punched-glass pilot.
+  const punchedInteriorResponse = reflectionScale === 1;
+  const openingLuminanceExpression = punchedInteriorResponse
+    ? `${glslFloat(GLASS_RESPONSE_CALIBRATION.openingVariationBase)} + uvaGlassOpeningSeed * ${glslFloat(GLASS_RESPONSE_CALIBRATION.openingVariationRange)}`
+    : "0.92 + uvaGlassOpeningSeed * 0.16";
+  const openingReflectanceExpression = punchedInteriorResponse
+    ? `${glslFloat(GLASS_RESPONSE_CALIBRATION.openingVariationBase)} + uvaGlassReflectSeed * ${glslFloat(GLASS_RESPONSE_CALIBRATION.openingVariationRange)}`
+    : "0.92 + uvaGlassReflectSeed * 0.16";
   const muntinDetailExpression = includeMuntins
     ? "smoothstep(0.85, 1.0, uvaSurfaceDetail) * (1.0 - smoothstep(70.0, 220.0, length(cameraPosition - vUvaWorldPosition)))"
     : "0.0";
+  const interiorResponse = punchedInteriorResponse
+    ? `float uvaGlassInteriorLuminance = dot(uvaStylized, vec3(0.2126, 0.7152, 0.0722));
+      vec3 uvaGlassNeutralInterior = vec3(uvaGlassInteriorLuminance) * vec3(${glslFloat(1 - GLASS_RESPONSE_CALIBRATION.interiorCoolBias)}, 1.0, ${glslFloat(1 + GLASS_RESPONSE_CALIBRATION.interiorCoolBias)});
+      vec3 uvaGlassInterior = mix(uvaStylized, uvaGlassNeutralInterior, ${glslFloat(GLASS_RESPONSE_CALIBRATION.punchedNeutralMix)}) * uvaGlassOpeningLuminance;`
+    : "vec3 uvaGlassInterior = uvaStylized * (1.0 - uvaMuntin * 0.08);";
+  const legacyReflectionPrelude = punchedInteriorResponse
+    ? ""
+    : `float uvaGlassGrazing = pow(clamp(1.0 - uvaGlassFacing, 0.0, 1.0), 1.45);
+      vec3 uvaGlassTint = mix(vec3(0.045, 0.085, 0.105), vec3(0.12, 0.15, 0.15), uvaGlassSunward);
+      uvaGlassTint *= uvaGlassOpeningLuminance;
+      float uvaMuntinDetail = ${muntinDetailExpression};
+      float uvaMullionX = smoothstep(0.86, 0.97, abs(fract(uvaGlassDetailUv.x * 1.9) - 0.5) * 2.0);
+      float uvaMullionY = smoothstep(0.88, 0.98, abs(fract(uvaGlassDetailUv.y * 1.35) - 0.5) * 2.0);
+      float uvaMuntin = max(uvaMullionX, uvaMullionY * 0.65) * uvaMuntinDetail * uvaGlassVertical;`;
+  const reflectionResponse = punchedInteriorResponse
+    ? `float uvaGlassReflectanceAmount = uvaGlassReflectance(uvaGlassFacing, uvaGlassSunward, uvaNightAmount);
+      vec3 uvaGlassReflectionTint = mix(uvaShadeTint, uvaHorizonSun, clamp(uvaGlassSunward * 0.38 + uvaGoldenAmount * 0.12, 0.0, 1.0));
+      vec3 uvaGlassReflection = uvaGlassReflectionTint * uvaGlassReflectanceAmount * uvaGlassVertical * uvaGlassOpeningReflectance * ${reflectionScale.toFixed(2)};`
+    : `vec3 uvaGlassReflection = uvaGlassTint * uvaGlassVertical * (0.22 + uvaGlassGrazing * 0.78) * (0.45 + uvaGlassSunward * 0.55) * (1.0 - uvaNightAmount * 0.58);
+      uvaGlassReflection *= uvaGlassOpeningReflectance * ${reflectionScale.toFixed(2)};
+      uvaGlassReflection *= 1.0 - uvaMuntin * 0.22;`;
+  const litThreshold = punchedInteriorResponse ? "0.82" : "0.58";
   material.onBeforeCompile = (shader, renderer) => {
     baseOnBeforeCompile(shader, renderer);
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -2413,9 +2556,7 @@ function applyGlassReflection(material: THREE.MeshLambertMaterial, reflectionSca
       float uvaGlassFacing = abs(dot(uvaGlassNormal, uvaGlassView));
       vec2 uvaGlassAzimuth = uvaGlassNormal.xz / max(length(uvaGlassNormal.xz), 0.001);
       float uvaGlassSunward = max(dot(uvaGlassAzimuth, uvaSunAzimuth), 0.0);
-      float uvaGlassGrazing = pow(clamp(1.0 - uvaGlassFacing, 0.0, 1.0), 1.45);
       float uvaGlassVertical = 1.0 - smoothstep(0.35, 0.75, abs(uvaGlassNormal.y));
-      vec3 uvaGlassTint = mix(vec3(0.045, 0.085, 0.105), vec3(0.12, 0.15, 0.15), uvaGlassSunward);
       vec2 uvaGlassDetailUv = abs(uvaGlassNormal.y) > 0.55
         ? vUvaWorldPosition.xz
         : (abs(uvaGlassNormal.x) > abs(uvaGlassNormal.z) ? vec2(vUvaWorldPosition.z, vUvaWorldPosition.y) : vec2(vUvaWorldPosition.x, vUvaWorldPosition.y));
@@ -2423,30 +2564,26 @@ function applyGlassReflection(material: THREE.MeshLambertMaterial, reflectionSca
       // this material. Use a coarse stable world/projection cell instead: the
       // cell is large enough that one sash normally owns one identity, small
       // enough that adjacent bays usually differ, and salted by orientation so
-      // parallel facades do not share one canonical blue. This is restrained
-      // luminance/reflectance variation only; no grime or texture carrier.
+      // parallel facades do not share one response. This is restrained
+      // luminance/reflectance variation only; no divisions, grime, interiors,
+      // or texture carrier are invented.
       float uvaGlassOrientationSalt = abs(uvaGlassNormal.x) > abs(uvaGlassNormal.z) ? 3.1 : 7.7;
       vec2 uvaWindowCell = floor(uvaGlassDetailUv * vec2(0.46, 0.58) + vec2(19.7, 7.3) + vec2(uvaGlassOrientationSalt));
       float uvaGlassOpeningSeed = uvaHash12(uvaWindowCell * vec2(1.317, 2.119) + vec2(41.2, 5.7));
       float uvaGlassReflectSeed = uvaHash12(uvaWindowCell.yx * vec2(2.113, 1.571) + vec2(9.4, 27.6));
-      float uvaGlassOpeningLuminance = 0.92 + uvaGlassOpeningSeed * 0.16;
-      float uvaGlassOpeningReflectance = 0.92 + uvaGlassReflectSeed * 0.16;
-      uvaGlassTint *= uvaGlassOpeningLuminance;
-      float uvaMuntinDetail = ${muntinDetailExpression};
-      float uvaMullionX = smoothstep(0.86, 0.97, abs(fract(uvaGlassDetailUv.x * 1.9) - 0.5) * 2.0);
-      float uvaMullionY = smoothstep(0.88, 0.98, abs(fract(uvaGlassDetailUv.y * 1.35) - 0.5) * 2.0);
-      float uvaMuntin = max(uvaMullionX, uvaMullionY * 0.65) * uvaMuntinDetail * uvaGlassVertical;
-      vec3 uvaGlassReflection = uvaGlassTint * uvaGlassVertical * (0.22 + uvaGlassGrazing * 0.78) * (0.45 + uvaGlassSunward * 0.55) * (1.0 - uvaNightAmount * 0.58);
-      uvaGlassReflection *= uvaGlassOpeningReflectance * ${reflectionScale.toFixed(2)};
-      uvaGlassReflection *= 1.0 - uvaMuntin * 0.22;
+      float uvaGlassOpeningLuminance = ${openingLuminanceExpression};
+      float uvaGlassOpeningReflectance = ${openingReflectanceExpression};
+      ${legacyReflectionPrelude}
+      ${interiorResponse}
+      ${reflectionResponse}
       float uvaWindowRandom = uvaHash12(uvaWindowCell + vec2(17.0, 31.0));
       float uvaWindowBrightness = uvaHash12(uvaWindowCell.yx + vec2(13.0, 7.0));
-      float uvaWindowLit = step(0.58, uvaWindowRandom) * (0.52 + uvaWindowBrightness * 0.48) * uvaWarmLightAmount * uvaGlassVertical;
+      float uvaWindowLit = step(${litThreshold}, uvaWindowRandom) * (0.52 + uvaWindowBrightness * 0.48) * uvaWarmLightAmount * uvaGlassVertical;
       vec3 uvaWindowGlow = vec3(0.62, 0.22, 0.035) * uvaWindowLit * (0.42 + uvaNightAmount * 0.18);
-      vec3 outgoingLight = uvaStylized * (1.0 - uvaMuntin * 0.08) + uvaGlassReflection + totalEmissiveRadiance * uvaWindowLit + uvaWindowGlow;`,
+      vec3 outgoingLight = uvaGlassInterior + uvaGlassReflection + totalEmissiveRadiance * uvaWindowLit + uvaWindowGlow;`,
     );
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-glass-v10-r${reflectionScale}${includeMuntins ? "" : "-structural"}`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-glass-v11-r${reflectionScale}${includeMuntins ? "" : "-structural"}`;
 }
 
 function applyWaterShimmer(material: THREE.MeshLambertMaterial, waterTime: { value: number }): void {
@@ -2508,7 +2645,7 @@ export function createWorldMaterials(): WorldMaterials {
   applyStylizedLighting(water, "none");
   applyWaterShimmer(water, waterTime);
   applyStylizedLighting(window, "none");
-  applyGlassReflection(window);
+  applyGlassReflection(window, 1, false);
   applyStylizedLighting(curtainGlass, "none");
   // Continuous architectural glass reflects a broad sky field, unlike small
   // punched panes. Because ordinary transparent blending attenuates the whole
