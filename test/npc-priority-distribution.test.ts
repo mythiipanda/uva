@@ -80,7 +80,7 @@ describe("circulation-presence redistribution pilot", () => {
       { name: "Commerce/Ruppel", x: 28, z: 345.5, outer: false, minInitial: 2, minAfter: 2 },
       { name: "New Cabell arrival", x: -196.526, z: 389.141, outer: true, minInitial: 1, minAfter: 1, twoAtOneSample: true },
       { name: "Engineering/MAE", x: -648, z: 337, outer: true, minInitial: 1, minAfter: 1 },
-      { name: "McIntire positive control", x: -212, z: 183, outer: false, minInitial: 3, minAfter: 3, max: 8 },
+      { name: "McIntire positive control", x: -212, z: 183, outer: false, minInitial: 3, minAfter: 3, max: 12 },
     ];
 
     for (const probe of probes) {
@@ -90,15 +90,19 @@ describe("circulation-presence redistribution pilot", () => {
 
       const initialCount = walkerCountWithin(system, probe.x, probe.z, 45);
       const initialWalkers = walkers(system);
-      const expectedTotal = probe.outer ? 4 : 20;
+      const expectedTotal = probe.outer ? 6 : 30;
       expect(initialWalkers, `${probe.name} initial population`).toHaveLength(expectedTotal);
       expect(initialCount, `${probe.name} initial census`).toBeGreaterThanOrEqual(probe.minInitial);
+      // McIntire was already the dense positive control. The +50% walker
+      // population may scale its absolute census proportionally (seed-42 base
+      // 6 -> lane 11; the old max 8 scaled by the 1.5x cohort is 12), while
+      // the per-surface initial cap below still prevents a corridor line or ring.
       if (probe.max !== undefined) expect(initialCount, probe.name).toBeLessThanOrEqual(probe.max);
       expectValidWalkerState(system);
 
       // The first walkers in a fresh fill are the Pass-A allocation. They must
       // be separated and inside the 8-55 m walking-scale band.
-      const priorityCount = probe.outer ? 2 : 4;
+      const priorityCount = probe.outer ? 2 : 6;
       const priority = initialWalkers.slice(0, priorityCount);
       expect(priority, `${probe.name} Pass-A count`).toHaveLength(priorityCount);
       const prioritySurfaceCounts = new Map<string, number>();
