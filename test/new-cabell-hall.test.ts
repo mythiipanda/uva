@@ -353,18 +353,21 @@ describe("New Cabell Hall measured massing", () => {
     // eight-triangle narrow door continuation through the court-contact
     // plinth, and four conservative two-triangle horizontal attic slit/vent
     // panels on the directly evidenced east end only. The result uses exactly
-    // three merged meshes because the transparent sheet
-    // requires one dedicated material/mesh, while textures, lights, and
-    // collision owners remain unchanged.
-    expect(triangles).toBe(5688);
+    // four merged meshes because the transparent curtain sheet and NCMESH2
+    // aggregate metal-mesh fill each require one dedicated material/mesh.
+    // NCMESH2 adds exactly 190 gross west-guard/entry-rail triangles and
+    // removes exactly 36 incorrect west flat-bar rail/upright triangles,
+    // producing a +154 landmark delta while the separate 296-triangle terrain
+    // guardrail visual is removed for a negative whole-scene cost.
+    expect(triangles).toBe(5842);
     expect(triangles).toBeGreaterThan(4900);
-    expect(triangles - 3868).toBe(1820);
-    expect(triangles).toBeLessThanOrEqual(5688);
+    expect(triangles - 3868).toBe(1974);
+    expect(triangles).toBeLessThanOrEqual(5848);
     let mergedMeshCount = 0;
     landmark.traverse((child) => {
       if (child instanceof THREE.Mesh) mergedMeshCount += 1;
     });
-    expect(mergedMeshCount).toBe(3);
+    expect(mergedMeshCount).toBe(4);
     const transparentCurtains: THREE.Mesh[] = [];
     landmark.traverse((child) => {
       if (child instanceof THREE.Mesh && child.material === materials.curtainGlass) transparentCurtains.push(child);
@@ -376,6 +379,21 @@ describe("New Cabell Hall measured massing", () => {
     expect(materials.curtainGlass.opacity).toBeLessThanOrEqual(0.38);
     expect(materials.curtainGlass.depthWrite).toBe(false);
     expect(triangleCount(transparentCurtain as THREE.Mesh)).toBe(2);
+    const meshGuards: THREE.Mesh[] = [];
+    landmark.traverse((child) => {
+      if (child instanceof THREE.Mesh && child.material === materials.meshGuard) meshGuards.push(child);
+    });
+    expect(meshGuards).toHaveLength(1);
+    expect(triangleCount(meshGuards[0]!)).toBe(26);
+    expect(materials.meshGuard).not.toBe(materials.curtainGlass);
+    expect(materials.meshGuard.transparent).toBe(true);
+    expect(materials.meshGuard.opacity).toBeGreaterThanOrEqual(0.28);
+    expect(materials.meshGuard.opacity).toBeLessThanOrEqual(0.42);
+    expect(materials.meshGuard.depthWrite).toBe(false);
+    expect(materials.meshGuard.side).toBe(THREE.DoubleSide);
+    expect(materials.meshGuard.map).toBeNull();
+    expect(materials.meshGuard.alphaMap).toBeNull();
+    expect(materials.meshGuard.emissive.getHex()).toBe(0);
     expect(landmark.userData.triangleBudget.total).toBe(triangles);
     expect(landmark.userData.features.measuredFacade).toBe(false);
     expect(landmark.userData.features.inferredFenestrationRegularized).toBe(true);
@@ -1258,7 +1276,7 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
     // non-recipients, so the exact recipient set remains unchanged while the
     // non-recipient count rises with the deliberate 5,688-triangle New-Cabell
     // total.
-    expect(triangles.filter((triangle) => triangle.benchLightRole === null)).toHaveLength(5688 - 126);
+    expect(triangles.filter((triangle) => triangle.benchLightRole === null)).toHaveLength(5842 - 126);
 
     const recipients = [...gravel, ...underside, ...support];
     for (const triangle of recipients) {

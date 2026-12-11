@@ -63,7 +63,7 @@ import { semanticSolarHour, solarPosition } from "../src/game/world/solar.ts";
 
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const OWNER_PATH = path.join(LOCK_DIR, "owner");
-const OWNER = `ncendwall1-punched-end-wall-grid`;
+const OWNER = `ncmesh2-west-mesh-entry-rails`;
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 
 const [outDir, label = "after", portText = "4451"] = process.argv.slice(2);
@@ -89,13 +89,31 @@ const views = [
     x: -136.1, z: 333.1, targetX: -159.4, targetZ: 316.2,
   },
   {
+    id: "west-mesh-grazing",
+    note: "NCMESH2: validated collision-free close glancing view along measured w879956823; aggregate transparent mesh must read as a continuous fine metal screen inside matte galvanized frames without z-fighting, opaque plates, sparse fence slats, chrome rails, or blue-glass/window glow",
+    // Adjusted 0.94 m southwest from the proposed (-149.0,322.0) after the
+    // baseline capture showed the foreground courtyard shrub occluding the mesh;
+    // the adjusted camera remains collision-free at walking eye height.
+    x: -149.5, z: 321.2, targetX: -160.1, targetZ: 314.6,
+  },
+  {
+    id: "west-mesh-close-frontal",
+    note: "NCMESH2: validated collision-free close frontal walking-scale control for the first measured w879956823 run; continuous aggregate mesh fill must remain visibly translucent rather than invisible, opaque, blue glass, sparse fence slats, or geometrically perforated microstructure",
+    x: -154.0, z: 310.5, targetX: -157.7, targetZ: 308.95,
+  },
+  {
     id: "paving-joint-close",
     note: "close fixed walking-scale view of the close staggered bluestone course joints and surrounding conformal mineral court surface",
     x: -128.5, z: 335.5, targetX: -151.0, targetZ: 324.0,
   },
   {
+    id: "glazed-entry-rail-close",
+    note: "NCMESH2: validated collision-free close walking-scale view of measured w879956817; simple round six-sided pipe-like galvanized handrails must remain outside the measured 2.5 m stair width and must not extend into unmeasured facade/retaining runs",
+    x: -146.0, z: 330.5, targetX: -141.8, targetZ: 335.8,
+  },
+  {
     id: "east-connector-view",
-    note: "fixed walking-scale view toward the measured east switchback stair connector and its lower walking-surface contact",
+    note: "fixed walking-scale negative-control view toward the measured east switchback stair connector and its lower walking-surface contact; excluded w879956820 must remain visually unchanged with no invented mesh/rail system",
     x: -98.9, z: 325.5, targetX: -116.4, targetZ: 332.1,
   },
   {
@@ -243,11 +261,14 @@ views.push({
 });
 const timingViewsOnly = process.env.UVA_NCBENCHLIGHT1_TIMING_VIEWS_ONLY === "1";
 const glassViewsOnly = process.env.UVA_NCGLAZE1_GLASS_VIEWS_ONLY === "1";
-const proofViews = glassViewsOnly
-  ? views.filter((view) => view.id.startsWith("glass-stair-") || view.id === "inner-court-built-composition" || view.id === "non-nc-rotunda-control")
-  : timingViewsOnly
-    ? views.filter((view) => view.id.startsWith("bench-") || view.id === "non-nc-rotunda-control")
-    : views;
+const meshViewsOnly = process.env.UVA_NCMESH2_MESH_VIEWS_ONLY === "1";
+const proofViews = meshViewsOnly
+  ? views.filter((view) => view.id === "west-mesh-grazing" || view.id === "west-mesh-close-frontal" || view.id === "glazed-entry-rail-close" || view.id === "non-nc-rotunda-control")
+  : glassViewsOnly
+    ? views.filter((view) => view.id.startsWith("glass-stair-") || view.id === "inner-court-built-composition" || view.id === "non-nc-rotunda-control")
+    : timingViewsOnly
+      ? views.filter((view) => view.id.startsWith("bench-") || view.id === "non-nc-rotunda-control")
+      : views;
 const collision = createCollisionSystem(world);
 const measuredStairs = collectMeasuredStairRuns(world, terrain);
 await mkdir(outDir, { recursive: true });
@@ -296,6 +317,21 @@ try {
   await enter.waitFor({ state: "visible", timeout: 90000 });
   await enter.click({ timeout: 60000 });
   await page.waitForTimeout(2500);
+  await page.evaluate(() => {
+    // Clean-canvas proof capture hygiene: HUD, chat, map, and status chrome are
+    // DOM interface layers, not world material response. Hide every element
+    // that is neither the primary canvas nor one of its ancestors/descendants;
+    // visibility preserves layout while removing overlay pixels from captures.
+    const canvas = [...globalThis.document.querySelectorAll("canvas")]
+      .sort((a, b) => b.width * b.height - a.width * a.height)[0];
+    if (!canvas) throw new Error("primary WebGL canvas unavailable");
+    canvas.setAttribute("data-uva-proof-primary-canvas", "1");
+    for (const element of globalThis.document.body.querySelectorAll("*")) {
+      if (element !== canvas && !element.contains(canvas) && !canvas.contains(element)) {
+        element.style.visibility = "hidden";
+      }
+    }
+  });
   webgl = await readWebGLProvenance(page);
   await page.evaluate(() => {
     window.__UVA_PERF__?.configurePerfAttribution?.({ enabled: true, capacity: 900, userTiming: false });
@@ -347,7 +383,7 @@ try {
       renderer: window.__UVA_PERF__?.getRendererInfo() ?? null,
       perfSamples: window.__UVA_PERF__?.drainPerfAttributionSamples?.() ?? [],
     }));
-    await page.screenshot({ path: path.join(outDir, filename), timeout: 60000, fullPage: false });
+    await page.locator("canvas[data-uva-proof-primary-canvas=\"1\"]").screenshot({ path: path.join(outDir, filename), timeout: 60000 });
     const circleHits = collision.resolveCircle(view.x, view.z, 0.62, groundY).map((hit) => hit.id);
     const capsuleHits = collision.resolveCapsule(view.x, view.z, 0.62, groundY + 0.03, groundY + 1.95).map((hit) => hit.id);
     const player = state.player;
@@ -1434,25 +1470,24 @@ function measureCourtConstructionProof() {
       visibleSupport65mm: visibleSupportMaxErrorMm <= 65,
       overlapZero: overlapAreaSquareMeters <= 0.0005,
       trianglePositiveDeltaRequired: geometry.isolatedTriangles > 3155,
-      // Integrated object-cost contract: NCGLAZE1's 5,448-triangle base is
-      // preserved, and NCENDWALL1 deliberately adds exactly 200 triangles inside
-      // the existing merged solid/glazing sinks (39 pale-cased end-wall windows,
-      // seven walking-scale ground-floor reveals, one narrow east door, and four
-      // conservative east-only horizontal attic slit panels). The exact total is
-      // therefore 5,688 triangles, 1,820 over the old 3,868 reference and exactly
-      // at the approved hard cap. The geometry is nonindexed triangle soup, so
-      // the exact vertex/memory consequences are 17,064 vertices and 204,768
-      // bytes in each position/normal/color attribute (614,304 bytes total).
-      triangleExactNcendwallEndWallContract5688: geometry.isolatedTriangles === 5688,
-      triangleDeltaInsideApproved1820: geometry.isolatedTriangles - 3868 === 1820,
-      triangleHardCeiling5688: geometry.isolatedTriangles <= 5688,
-      exactVertexMemoryContract: geometry.vertexCount === 17064
-        && geometry.attributeBytes.position === 204768
-        && geometry.attributeBytes.normal === 204768
-        && geometry.attributeBytes.color === 204768
-        && geometry.attributeBytes.total === 614304,
-      exactlyThreeMeshesWithTransparentCurtainGlass: geometry.meshCount === 3,
-      exactlyThreeLandmarkMaterialsWithTransparentCurtainGlass: geometry.materialCount === 3,
+      // Integrated object-cost contract: the pre-NCMESH2 landmark base was
+      // exactly 5,688 triangles. NCMESH2 adds exactly 190 gross measured west
+      // mesh/entry-rail triangles and removes exactly 36 incorrect west
+      // flat-bar rail/upright strokes, giving 5,842 triangles (net +154, under
+      // the +160 hard ceiling). The separate 296-triangle terrain guard visual
+      // is removed, so whole-scene ownership is -142. Nonindexed triangle soup
+      // memory is 17,526 vertices and 210,312 bytes per position/normal/color
+      // attribute (630,936 bytes total).
+      triangleExactNcmesh2Contract5842: geometry.isolatedTriangles === 5842,
+      triangleDeltaInsideApproved1974: geometry.isolatedTriangles - 3868 === 1974,
+      triangleHardCeiling5848: geometry.isolatedTriangles <= 5848,
+      exactVertexMemoryContract: geometry.vertexCount === 17526
+        && geometry.attributeBytes.position === 210312
+        && geometry.attributeBytes.normal === 210312
+        && geometry.attributeBytes.color === 210312
+        && geometry.attributeBytes.total === 630936,
+      exactlyFourMeshesWithTransparentCurtainAndMeshGuard: geometry.meshCount === 4,
+      exactlyFourLandmarkMaterialsWithTransparentMeshGuard: geometry.materialCount === 4,
       noLandmarkMaterialTexturesAdded: geometry.materialTextureCount === 0,
       noLandmarkLightsAdded: geometry.lightCount === 0,
       benchCapProfile: Object.values(benchCapProfileProof.gates).every(Boolean),
@@ -1460,6 +1495,14 @@ function measureCourtConstructionProof() {
       benchCapUnitJoints: Object.values(benchCapJointProof.gates).every(Boolean),
       benchConcealedLighting: Object.values(benchConcealedLightingProof.gates).every(Boolean),
       glazedStairBay: Object.values(glazedStairBayProof.gates).every(Boolean),
+      westMeshGuardMeasuredOwnership: landmark.userData.features?.courtyardWestMeshGuardMeasuredLine === "w879956823"
+        && landmark.userData.features?.courtyardWestMeshGuardPanels === 13
+        && landmark.userData.features?.courtyardWestMeshGuardTransparentTriangles === 26
+        && landmark.userData.features?.courtyardWestMeshGuardCollisionOwnersAdded === 0,
+      glazedEntryPipeHandrailOwnership: landmark.userData.features?.glazedEntryPipeHandrails === 2
+        && landmark.userData.features?.glazedEntryPipeHandrailPosts === 4
+        && landmark.userData.features?.glazedEntryPipeHandrailCollisionOwnersAdded === 0,
+      eastSwitchbackMeshExcluded: landmark.userData.features?.eastSwitchbackMeshGuardExcluded === true,
       paleCastMineralFamily: mineralFinish.paleNeutralWarmHue && mineralFinish.existingNeutralMineralResponseActive,
       exactBluestoneMetadataPresent: geometry.metadata.exactOwnerVertices >= 750 && geometry.metadata.finiteAffineCoordinates,
       noPositiveCourtFieldOrGeometricJointVertices: geometry.metadata.positiveCourtColorVertices === 0 && geometry.metadata.geometricJointColorVertices === 0,
@@ -1661,7 +1704,7 @@ const quietFrameEvidence = {
   perView: Object.fromEntries(results.map((result) => [result.id, { meanMs: result.frameTiming.meanMs, p95Ms: result.frameTiming.p95Ms }])),
 };
 const rendererCostComparison = (() => {
-  const baselinePath = process.env.UVA_NCENDWALL1_BASELINE_JSON ?? process.env.UVA_NCGLAZE1_BASELINE_JSON ?? process.env.UVA_NCBENCHLIGHT1_BASELINE_JSON;
+  const baselinePath = process.env.UVA_NCMESH2_BASELINE_JSON ?? process.env.UVA_NCENDWALL1_BASELINE_JSON ?? process.env.UVA_NCGLAZE1_BASELINE_JSON ?? process.env.UVA_NCBENCHLIGHT1_BASELINE_JSON;
   if (!baselinePath || !existsSync(baselinePath)) return { provided: false, endWallMergedMeshResourceDeltasWithinContract: null, endWallTriangleDeltaWithinContract: null, noSevereFrameRegressionDetected: null, severeFrameRegressionDetected: null, frameEvidenceStatus: "missing-baseline", views: [] };
   const baseline = JSON.parse(readFileSync(baselinePath, "utf8"));
   const baselineViews = new Map((baseline.views ?? []).map((view) => [view.id, view]));
@@ -1692,19 +1735,28 @@ const rendererCostComparison = (() => {
       webglP95: Number((result.webglRenderTiming.p95Ms - (beforeView.webglRenderTiming?.p95Ms ?? NaN)).toFixed(4)),
     };
     const isControlView = result.id === "non-nc-rotunda-control";
-    // NCENDWALL1 deliberately adds exactly 200 triangles inside the existing
-    // merged New-Cabell solid/glazing meshes. Because the landmark is submitted
-    // as a whole whenever any of it is visible, every New-Cabell view must show
-    // exactly +200 submitted triangles with zero added draw calls, geometries,
-    // textures, or programs. The simultaneous non-New-Cabell control must show
-    // exactly zero resource delta; unlike NCGLAZE1 there is no new transparent
-    // curtain mesh or material variant in this lane.
-    const expectedTriangleDelta = isControlView ? 0 : 200;
-    const endWallMergedMeshResourceDeltasWithinContract = deltas.calls === 0
-      && deltas.geometries === 0
-      && deltas.textures === 0
-      && deltas.programs === 0;
-    const endWallTriangleDeltaWithinContract = deltas.triangles === expectedTriangleDelta;
+    // NCMESH2 deliberately adds one merged transparent mesh object, forced to
+    // one single-pass transparent draw submission when frustum-visible. Draw
+    // calls are per-frame visibility evidence; geometries/programs are global
+    // renderer resource counts, so even the non-New-Cabell control carries the
+    // exact +1 geometry/+1 program resource census after earlier views compile
+    // the mesh material. Landmark-local accounting is exact: +190 gross
+    // reconstruction triangles, -36 removed incorrect west rail/upright
+    // strokes. The solid landmark mesh therefore contributes +128 in every
+    // New-Cabell view, while the separate transparent mesh object contributes
+    // its +26 only when visible. When the old 296-triangle terrain guardrail
+    // chunks are inside the same frustum, submitted triangles drop by 296;
+    // because those chunks are broad merged terrain geometry they remain
+    // submitted in every fixed New-Cabell view here. Thus the exact visible
+    // rows are -142 (+154-296) and the exact mesh-culled rows are -168
+    // (+128-296); the positive counterparts are retained for completeness if
+    // future chunking culls that terrain geometry.
+    const meshObjectVisible = deltas.calls === 1;
+    const expectedTriangleDeltas = isControlView ? [0] : meshObjectVisible ? [154, -142] : [128, -168];
+    const endWallMergedMeshResourceDeltasWithinContract = isControlView
+      ? deltas.calls === 0 && deltas.geometries === 1 && deltas.textures === 0 && deltas.programs === 1
+      : (deltas.calls === 0 || deltas.calls === 1) && deltas.geometries === 1 && deltas.textures === 0 && deltas.programs === 1;
+    const endWallTriangleDeltaWithinContract = expectedTriangleDeltas.includes(deltas.triangles);
     // Static-geometry frame cost is evaluated directly in this day proof; it
     // is not a vacuous night-only lighting gate. Raw deltas are preserved, and
     // difference-in-differences subtracts the simultaneous non-New-Cabell
@@ -1716,7 +1768,7 @@ const rendererCostComparison = (() => {
       webglMean: Number((frameDeltaMs.webglMean - controlFrameShiftMs.webglMean).toFixed(4)),
       webglP95: Number((frameDeltaMs.webglP95 - controlFrameShiftMs.webglP95).toFixed(4)),
     };
-    const controlNoiseDominated = Math.abs(controlFrameShiftMs.mean) > 0.25 || Math.abs(controlFrameShiftMs.webglMean) > 0.25;
+    const controlNoiseDominated = Math.abs(controlFrameShiftMs.mean) > 0.25 || Math.abs(controlFrameShiftMs.p95) > 0.25 || Math.abs(controlFrameShiftMs.webglMean) > 0.25 || Math.abs(controlFrameShiftMs.webglP95) > 0.25;
     const rawDeltaHasSevereRegression = frameDeltaMs.mean > 0.25 || frameDeltaMs.p95 > 0.4 || frameDeltaMs.webglMean > 0.25 || frameDeltaMs.webglP95 > 0.4;
     const rawDeltaWithinCeilings = frameDeltaMs.mean <= 0.05 && frameDeltaMs.p95 <= 0.1 && frameDeltaMs.webglMean <= 0.05 && frameDeltaMs.webglP95 <= 0.1;
     const differenceInDifferencesHasSevereRegression = differenceInDifferencesFrameDeltaMs.mean > 0.25
@@ -1795,7 +1847,7 @@ const rendererCostComparison = (() => {
 })();
 const summary = {
   schemaVersion: 1,
-  lane: "ncendwall1-punched-end-wall-grid",
+  lane: "ncmesh2-west-mesh-entry-rails",
   label,
   proofTimeOfDay,
   timingViewsOnly,

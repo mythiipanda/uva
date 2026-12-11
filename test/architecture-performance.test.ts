@@ -69,10 +69,11 @@ describe("ordinary building architecture budgets", () => {
     expect(groundObjectStats.drawCalls).toBeLessThanOrEqual(5);
     expect(groundObjectStats.triangles).toBeLessThanOrEqual(20_000);
     // NCGLAZE1 deliberately adds one dedicated opt-in transparent curtain-glass
-    // material for the evidence-backed New Cabell enclosure. It does not change
+    // material for the evidence-backed New Cabell enclosure, and NCMESH2 adds
+    // exactly one dedicated opt-in matte mesh-fill material. Neither changes
     // ordinary-building mesh submission; renderer draw-call cost occurs only in
-    // views where that single landmark mesh is frustum-visible.
-    expect(materialCount).toBe(6);
+    // views where those single landmark meshes are frustum-visible.
+    expect(materialCount).toBe(7);
   }, 90_000);
 });
 
