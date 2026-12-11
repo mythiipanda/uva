@@ -143,7 +143,7 @@ describe("pedestrian surface constraints", () => {
     const npcs = createNpcSystem(surfacedWorld(), { rng: createSeededRng(42) });
     npcs.update(0.016, npcCtx(0, 0));
 
-    expect(npcs.npcs.filter((npc) => npc.kind === "walker")).toHaveLength(14);
+    expect(npcs.npcs.filter((npc) => npc.kind === "walker")).toHaveLength(20);
   });
 
   it("keeps Lawn sitters and frisbee players inside clear grass panels rather than footways or terrace hazard bands", () => {

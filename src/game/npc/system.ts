@@ -169,10 +169,19 @@ const DISC_FLIGHT_SECONDS = 1.6;
 const SITTER_COUNT = 6;
 const SINGER_COUNT = 5;
 const OUTER_WALKER_DENSITY_SCALE = 0.2;
-const OUTER_WALKER_CAP = 4;
+// Keep the outer scale proportional to the reconciled 30-walker rush cohort:
+// round(30 * 0.2) is 6, so the former cap of 4 silently nullified the scale.
+const OUTER_WALKER_CAP = 6;
 const PRIORITY_SPAWN_MIN_RADIUS = 8;
 const PRIORITY_SPAWN_MAX_RADIUS = 55;
-const PRIORITY_CORE_WALKER_CAP = 4;
+// Six priority placements are one fifth of the 30-walker rush cohort, the
+// same proportion that four placements were for the former 20-walker cohort.
+// The per-surface/separation constraints below remain the anti-crowd bound.
+const PRIORITY_CORE_WALKER_CAP = 6;
+// Keep the outer priority allocation sparse: several outer corridors are a
+// single validated spine, where the per-surface maximum of two is the real
+// anti-line bound. The larger outer volume is filled without relaxing that
+// placement discipline; routine replacements remain outside 55 m.
 const PRIORITY_OUTER_WALKER_CAP = 2;
 // Humanoid rendering hides walkers at 135 m of camera distance. The
 // simulation only knows player position, so use a conservative player-space

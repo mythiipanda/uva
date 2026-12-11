@@ -17,9 +17,9 @@ export function createSeededRng(seed: number): () => number {
 export function targetWalkers(clock: GameClock): number {
   const h = clock.hourOfDay;
   if (inHourRange(h, 23, 6)) return 2;
-  if (inHourRange(h, 6, 9)) return 8;
-  if (inHourRange(h, 9, 17)) return 14;
-  if (inHourRange(h, 17, 22)) return 8;
+  if (inHourRange(h, 6, 9)) return 10;
+  if (inHourRange(h, 9, 17)) return 20;
+  if (inHourRange(h, 17, 22)) return 10;
   return 4;
 }
 
@@ -60,7 +60,7 @@ export function classRush(clock: GameClock): boolean {
 }
 
 /** Extra walkers on Grounds during a class rush. */
-export const RUSH_WALKER_BONUS = 6;
+export const RUSH_WALKER_BONUS = 10;
 
 /** Walkers move this much faster while rushing between classes. */
 export const RUSH_SPEED_FACTOR = 1.35;
