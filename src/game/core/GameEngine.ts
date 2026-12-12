@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { createCameraRig, type CameraRig } from "@/game/camera";
 import type { GameClock } from "@/game/events";
 import { createKeyboardMouseInput, createInputFrame, createVirtualJoystick, type KeyboardMouseInput, type VirtualJoystick } from "@/game/input";
-import { createDiscObject, createNpcObject, npcVisualLod, sampleNpcGround, sampleVehicleGround, syncNpcObject, type NpcContext, type NpcState } from "@/game/npc";
+import { createDiscObject, createNpcObject, npcVisualLod, sampleNpcGround, sampleVehicleGround, setNpcDressSeason, syncNpcObject, type NpcContext, type NpcState } from "@/game/npc";
 import { createAvatar, createFlatCollision, createInteractionRegistry, createPlayerController, type AvatarHandle, type PlayerController } from "@/game/player";
 import { BETA_BRIDGE_PAINTS, type GameplayEvent, type QuestContext, type QuestStateView } from "@/game/quests";
 import { createWorldRuntime, type WorldRuntime, type WorldRuntimeMount } from "@/game/world/runtime";
@@ -991,6 +991,10 @@ export class GameEngine {
   }
 
   private applySettings(): void {
+    // The NPC dress cache is module-level and may exist before asynchronous
+    // world systems finish mounting, so the season bridge must not be gated on
+    // runtime construction.
+    setNpcDressSeason(this.settings.season);
     if (!this.systems) return;
     this.systems.render.setSeason(this.settings.season);
     this.systems.render.setTimeOfDay(this.timeOfDayHours());
@@ -1368,7 +1372,9 @@ export class GameEngine {
     if (this.avatar && this.controller) {
       this.avatar.update(simulationDt, this.controller.transform, this.controller.state.facingYaw, this.controller.state);
       const playerGround = collision.raycastDown(this.controller.transform.x, this.controller.transform.z, this.controller.transform.y + 0.5) ?? 0;
-      this.blobShadows?.add(this.controller.transform.x, this.controller.transform.z, 0.6, playerGround);
+      if (this.engineOptions.proofHideLocalAvatar !== true) {
+        this.blobShadows?.add(this.controller.transform.x, this.controller.transform.z, 0.6, playerGround);
+      }
     }
     this.remotePlayers?.update(dt);
     this.remotePlayers?.forEachTransform((t) => {

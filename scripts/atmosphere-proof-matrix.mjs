@@ -6,7 +6,7 @@ import process from "node:process";
 import { URL } from "node:url";
 import { existsSync, mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const MIME_TYPES = new Map([
@@ -99,6 +99,28 @@ async function captureWorldCanvas(page, pathOrOptions) {
   return canvas.screenshot(pathOrOptions);
 }
 
+const CLOSE_EAST_COLONNADE_INSPECTION = {
+  id: "close-east-colonnade",
+  x: -20.12,
+  z: 111.45,
+  yaw: -1.96,
+  // Radians of upward first-person pitch applied through the ordinary
+  // drag-look input path. The level audit pose kept the string hidden behind
+  // the rail/entablature at this walking-scale distance; pitching up keeps
+  // the same outdoor collision-free position but puts the actual bulb row in
+  // frame without the nearby lawn-tree trunk occluding it.
+  pitch: 0.45,
+  metricRegions: {
+    // Fixed normalized crop centered on the frontal railing light string.
+    // Locally contrastive warmBrightPixel rows are the saturated-warm-bulb
+    // proxy used by the LOTL kernel regression gate. The crop is tight around
+    // the visible bulb row/dark backing and intentionally fixed for exact
+    // pre/post comparison rather than auto-fitted to brightness.
+    closeRail: [0.02, 0.405, 0.98, 0.435],
+    nearFieldControl: [0.12, 0.70, 0.88, 0.95],
+  },
+};
+
 const SCENARIOS = [
   {
     id: "first-load-default-high",
@@ -139,7 +161,25 @@ const SCENARIOS = [
       midDistanceLawn: [0.20, 0.50, 0.80, 0.67],
       nearFieldControl: [0.18, 0.72, 0.82, 0.95],
     },
-    inspectionViewpoints: [{ id: "rotunda-close", x: -15.7042, z: 37.2497, yaw: -0.40241 }],
+    inspectionViewpoints: [
+      { id: "rotunda-close", x: -15.7042, z: 37.2497, yaw: -0.40241 },
+      CLOSE_EAST_COLONNADE_INSPECTION,
+    ],
+  },
+  {
+    id: "winter-sunset-lotl-defect-avatar-high",
+    season: "winter",
+    timeOfDay: "sunset",
+    role: "lotl-close-overlap-defect-reproduction",
+    compareBaseline: true,
+    compareCost: false,
+    viewpoint: { x: -70, z: 130, yaw: 2.93 },
+    firstPerson: false,
+    showLocalAvatar: true,
+    metricRegions: {
+      colonnadeBand: [0.08, 0.25, 0.92, 0.60],
+      nearFieldControl: [0.18, 0.72, 0.82, 0.95],
+    },
   },
   {
     id: "winter-sunset-sunward-high",
@@ -213,7 +253,10 @@ const SCENARIOS = [
       // used as a zero-delta sky-control gate for a material-fog change.
       openSky: [0.38, 0.03, 0.62, 0.23],
     },
-    inspectionViewpoints: [{ id: "rotunda-close", x: -15.7042, z: 37.2497, yaw: -0.40241 }],
+    inspectionViewpoints: [
+      { id: "rotunda-close", x: -15.7042, z: 37.2497, yaw: -0.40241 },
+      CLOSE_EAST_COLONNADE_INSPECTION,
+    ],
   },
   { id: "summer-night-lotl-negative-high", season: "summer", timeOfDay: "night", role: "lotl-seasonal-negative-control", compareBaseline: false, inspectionViewpoints: [{ id: "rotunda-close", x: -15.7042, z: 37.2497, yaw: -0.40241 }] },
   { id: "summer-dawn-high", season: "summer", timeOfDay: "dawn", role: "seasonal-dawn-control", compareBaseline: false },
@@ -252,6 +295,8 @@ const CANONICAL_CONTRACT = {
     "same-location winter evening toward/away/side distant-material response is directionally legible on surface-targeted crops",
     "close material control preserves near-field luminance/contrast and candidate horizon/sky blown-pixel share does not materially increase",
     "interleaved paired frame-cost evidence is emitted with static shader arithmetic and steady-state production frame deltas",
+    "fixed close-east-colonnade saturated warm bulb pixels regress at winter sunset while winter-night event pixels remain materially present",
+    "LOTL frame-cost regression remains inside the fixed high-quality P50/P95 envelope",
   ],
 };
 
@@ -300,11 +345,53 @@ async function serveStatic(root) {
   return { url: `http://127.0.0.1:${address.port}/`, close: () => new Promise((resolve) => server.close(resolve)) };
 }
 
+
+async function bundleProvenance(input) {
+  if (isUrl(input)) return { kind: "url", input };
+  const root = path.resolve(input);
+  const provenance = { kind: "directory", input, root };
+  const indexPath = path.join(root, "index.html");
+  if (!existsSync(indexPath)) return { ...provenance, error: "missing index.html" };
+  const indexBody = await readFile(indexPath);
+  provenance.index = {
+    file: "index.html",
+    bytes: indexBody.length,
+    sha256: createHash("sha256").update(indexBody).digest("hex"),
+  };
+  const assetsDir = path.join(root, "assets");
+  if (!existsSync(assetsDir)) return provenance;
+  const assetNames = (await readdir(assetsDir)).filter((name) => !name.startsWith(".")).sort();
+  provenance.assetCount = assetNames.length;
+  provenance.gameEngineBundles = [];
+  let assetBytes = 0;
+  for (const name of assetNames) {
+    const filePath = path.join(assetsDir, name);
+    const fileStat = await stat(filePath);
+    if (!fileStat.isFile()) continue;
+    assetBytes += fileStat.size;
+    if (!/^GameEngine-.*\.js$/.test(name)) continue;
+    const body = await readFile(filePath);
+    const text = body.toString("utf8");
+    provenance.gameEngineBundles.push({
+      file: `assets/${name}`,
+      bytes: body.length,
+      sha256: createHash("sha256").update(body).digest("hex"),
+      lotlHaloRadiusSquared036: text.includes("smoothstep(0.03, 0.36, radius2)"),
+      lotlLegacyHaloRadiusSquared1: text.includes("smoothstep(0.03, 1.0, radius2)"),
+      lotlHaloCoefficient024: text.includes("halo * 0.24"),
+      lotlLegacyHaloCoefficient034: text.includes("halo * 0.34"),
+    });
+  }
+  provenance.assetBytes = assetBytes;
+  return provenance;
+}
+
 async function resolveTarget(value) {
-  if (isUrl(value)) return { url: value, close: null, served: false };
+  const provenance = await bundleProvenance(value);
+  if (isUrl(value)) return { url: value, close: null, served: false, provenance };
   if (!existsSync(value)) throw new Error(`target is neither a URL nor an existing directory: ${value}`);
   const server = await serveStatic(value);
-  return { url: server.url, close: server.close, served: true };
+  return { url: server.url, close: server.close, served: true, provenance };
 }
 
 function persistedState(scenario) {
@@ -317,7 +404,7 @@ function persistedState(scenario) {
         timeOfDay: scenario.timeOfDay,
         sound: false,
         reducedMotion: true,
-        firstPerson: true,
+        firstPerson: scenario.firstPerson ?? true,
       },
       customization: {
         displayName: "Proof",
@@ -348,12 +435,19 @@ async function analyzeScreenshot(page, screenshot, metricRegions = {}) {
     if (!context) throw new Error("no 2d canvas context");
     context.drawImage(image, 0, 0);
     const measure = (x0, y0, x1, y1) => {
-      const data = context.getImageData(Math.floor(x0), Math.floor(y0), Math.ceil(x1 - x0), Math.ceil(y1 - y0)).data;
+      const regionX = Math.floor(x0);
+      const regionY = Math.floor(y0);
+      const regionWidth = Math.ceil(x1 - x0);
+      const regionHeight = Math.ceil(y1 - y0);
+      const data = context.getImageData(regionX, regionY, regionWidth, regionHeight).data;
       let r = 0;
       let g = 0;
       let b = 0;
       let count = 0;
       let warmBrightCount = 0;
+      let warmBandCount = 0;
+      let warmBlobCount = 0;
+      let warmBandContrastSum = 0;
       let blownCount = 0;
       let crushedCount = 0;
       const luminances = [];
@@ -370,6 +464,40 @@ async function analyzeScreenshot(page, screenshot, metricRegions = {}) {
         if (luminance01 >= 0.965) blownCount += 1;
         if (luminance01 <= 0.025) crushedCount += 1;
         count += 1;
+      }
+      // High-frequency warm-pixel isolation for the close LOTL rail crop.
+      // Broad sunset-lit brick/wood is warm across large areas, while the
+      // bulb string is a thin horizontal luminous structure. The saturated
+      // bulb/event hue intentionally admits bright core blue values that the
+      // broader legacy warmBrightPixel control rejects; a pixel is counted as
+      // part of the bulb band only when it is locally brighter than pixels
+      // five pixels above/below it. Horizontal local contrast is reported
+      // separately as a dotted-blob structure cue. These are proof metrics,
+      // not a claim that every counted pixel is literally a bulb.
+      const lumAt = (x, y) => {
+        const index = (y * regionWidth + x) * 4;
+        return ((data[index] ?? 0) * 0.2126 + (data[index + 1] ?? 0) * 0.7152 + (data[index + 2] ?? 0) * 0.0722) / 255;
+      };
+      const warmAt = (x, y) => {
+        const index = (y * regionWidth + x) * 4;
+        const pr = data[index] ?? 0;
+        const pg = data[index + 1] ?? 0;
+        const pb = data[index + 2] ?? 0;
+        return pr >= 120 && pr - pg >= 10 && pg - pb >= 5 && pb <= 190;
+      };
+      const localOffset = 5;
+      for (let y = localOffset; y < regionHeight - localOffset; y += 1) {
+        for (let x = localOffset; x < regionWidth - localOffset; x += 1) {
+          if (!warmAt(x, y)) continue;
+          const luminance01 = lumAt(x, y);
+          const verticalBackground = (lumAt(x, y - localOffset) + lumAt(x, y + localOffset)) * 0.5;
+          const verticalExcess = luminance01 - verticalBackground;
+          if (verticalExcess < 0.005) continue;
+          warmBandCount += 1;
+          warmBandContrastSum += verticalExcess;
+          const horizontalBackground = (lumAt(x - localOffset, y) + lumAt(x + localOffset, y)) * 0.5;
+          if (luminance01 - horizontalBackground >= 0.018) warmBlobCount += 1;
+        }
       }
       r /= count;
       g /= count;
@@ -388,6 +516,10 @@ async function analyzeScreenshot(page, screenshot, metricRegions = {}) {
         warmth: Number(((r - b) / 255).toFixed(4)),
         warmBrightCount,
         warmBrightShare: Number((warmBrightCount / count).toFixed(6)),
+        warmBandCount,
+        warmBandShare: Number((warmBandCount / count).toFixed(6)),
+        warmBlobCount,
+        meanWarmBandContrast: warmBandCount > 0 ? Number((warmBandContrastSum / warmBandCount).toFixed(4)) : 0,
         blownShare: Number((blownCount / count).toFixed(6)),
         crushedShare: Number((crushedCount / count).toFixed(6)),
       };
@@ -409,6 +541,31 @@ async function analyzeScreenshot(page, screenshot, metricRegions = {}) {
   }, { pngBase64: base64, regions: metricRegions });
 }
 
+
+async function applyProofPitch(page, pitch) {
+  if (!pitch) return;
+  await page.evaluate((targetPitch) => {
+    const canvas = globalThis.document.querySelector('div[aria-label="Walkable UVA Grounds canvas"] canvas');
+    if (!canvas) throw new Error("missing world canvas for proof pitch control");
+    // PlayerController uses 0.0024 radians per drag pixel. Synthetic pointer
+    // events intentionally use the same drag-look path as an ordinary user;
+    // untrusted events do not enter pointer lock, so drag state remains
+    // deterministic in headless proof captures.
+    const dragPixels = targetPitch / 0.0024;
+    const base = { pointerId: 77, pointerType: "mouse", button: 0, buttons: 1, clientX: 640, clientY: 400, bubbles: true, cancelable: true };
+    // Prevent even a synthetic-click pointer-lock request in headless Chromium;
+    // otherwise the input reader uses movementX/Y instead of drag client
+    // coordinates and small viewport differences can contaminate yaw/pitch.
+    const originalRequestPointerLock = canvas.requestPointerLock;
+    canvas.requestPointerLock = () => Promise.resolve();
+    canvas.dispatchEvent(new PointerEvent("pointerdown", base));
+    globalThis.window.dispatchEvent(new PointerEvent("pointermove", { ...base, clientY: 400 - dragPixels, movementX: 0, movementY: -dragPixels }));
+    globalThis.window.dispatchEvent(new PointerEvent("pointerup", { ...base, clientY: 400 - dragPixels, buttons: 0, movementX: 0, movementY: 0 }));
+    canvas.requestPointerLock = originalRequestPointerLock;
+  }, pitch);
+  await page.waitForTimeout(120);
+}
+
 async function captureScenario(browser, targetUrl, targetLabel, scenario, outDir) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const consoleErrors = [];
@@ -425,7 +582,7 @@ async function captureScenario(browser, targetUrl, targetLabel, scenario, outDir
 
   const startedAt = performance.now();
   const proofUrl = new URL(targetUrl);
-  proofUrl.searchParams.set("uvaProofHideLocalAvatar", "1");
+  if (!scenario.showLocalAvatar) proofUrl.searchParams.set("uvaProofHideLocalAvatar", "1");
   proofUrl.searchParams.set("uvaProofHideNpcs", "1");
   proofUrl.searchParams.set("uvaPerfAttrib", "ring");
   proofUrl.searchParams.set("uvaPerfAttribCapacity", "240");
@@ -465,6 +622,7 @@ async function captureScenario(browser, targetUrl, targetLabel, scenario, outDir
     await page.evaluate((targetViewpoint) => {
       globalThis.__UVA_PERF__?.teleport(targetViewpoint.x, targetViewpoint.z, targetViewpoint.yaw, targetViewpoint.groundY);
     }, inspection);
+    await applyProofPitch(page, inspection.pitch ?? 0);
     await page.waitForTimeout(900);
     const inspectionFilename = `${targetLabel}-${scenario.id}-${inspection.id}.png`;
     const inspectionPath = path.join(outDir, inspectionFilename);
@@ -472,7 +630,7 @@ async function captureScenario(browser, targetUrl, targetLabel, scenario, outDir
     const inspectionStats = await stat(inspectionPath);
     inspectionCaptures.push({
       id: inspection.id,
-      viewpoint: { x: inspection.x, z: inspection.z, yaw: inspection.yaw, groundY: inspection.groundY ?? null },
+      viewpoint: { x: inspection.x, z: inspection.z, yaw: inspection.yaw, pitch: inspection.pitch ?? 0, groundY: inspection.groundY ?? null },
       player: await page.evaluate(() => globalThis.__UVA_PERF__?.getPlayer?.() ?? null),
       screenshot: {
         file: inspectionFilename,
@@ -524,6 +682,8 @@ function distributionStats(values) {
     mean: Number(mean.toFixed(4)),
     median: Number(percentile(finite, 0.5).toFixed(4)),
     p90: Number(percentile(finite, 0.9).toFixed(4)),
+    p95: Number(percentile(finite, 0.95).toFixed(4)),
+    max: Number(finite[finite.length - 1].toFixed(4)),
   };
 }
 
@@ -559,7 +719,7 @@ function frameCostDelta(candidate, baseline) {
   const delta = {};
   for (const key of ["durationMs", "webglRenderMs", "frameIntervalMs"]) {
     delta[key] = {};
-    for (const stat of ["mean", "median", "p90"]) {
+    for (const stat of ["mean", "median", "p90", "p95", "max"]) {
       const candidateValue = candidate.frameCost[key]?.[stat];
       const baselineValue = baseline.frameCost[key]?.[stat];
       delta[key][stat] = candidateValue === null || candidateValue === undefined || baselineValue === null || baselineValue === undefined
@@ -845,6 +1005,144 @@ function evaluateDirectionalAtmosphere(comparisons) {
   };
 }
 
+
+function closeColonnadeComparison(comparison) {
+  return comparison?.inspectionComparisons?.find((capture) => capture.id === "close-east-colonnade") ?? null;
+}
+
+function playerMatchesViewpoint(player, viewpoint) {
+  if (!player || !viewpoint) return { ok: false, planarError: null };
+  const planarError = Math.hypot((player.x ?? 0) - viewpoint.x, (player.z ?? 0) - viewpoint.z);
+  return { ok: planarError <= 0.05, planarError: Number(planarError.toFixed(5)) };
+}
+
+function evaluateLotlKernelRegression(comparisons) {
+  const failures = [];
+  const metrics = {};
+  const specs = [
+    {
+      scenarioId: "winter-sunset-high",
+      key: "winterSunsetCloseRail",
+      maximumRatio: 0.70,
+      minimumRatio: null,
+      label: "sunset saturated warm bulb regression",
+    },
+    {
+      scenarioId: "winter-night-lotl-high",
+      key: "winterNightCloseRail",
+      maximumRatio: null,
+      minimumRatio: 0.60,
+      label: "night warm event retention",
+    },
+  ];
+
+  for (const spec of specs) {
+    const comparison = comparisons.find((entry) => entry.id === spec.scenarioId);
+    const close = closeColonnadeComparison(comparison);
+    if (!close) {
+      failures.push(`${spec.scenarioId}: missing fixed close-east-colonnade regression comparison`);
+      continue;
+    }
+    const candidateCount = close.candidate?.closeRail?.warmBandCount ?? 0;
+    const baselineCount = close.baseline?.closeRail?.warmBandCount ?? 0;
+    const ratio = baselineCount > 0 ? candidateCount / baselineCount : null;
+    const candidateGrounding = playerMatchesViewpoint(close.candidatePlayer, close.viewpoint);
+    const baselineGrounding = playerMatchesViewpoint(close.baselinePlayer, close.viewpoint);
+    metrics[spec.key] = {
+      crop: "closeRail",
+      saturatedWarmPixelProxy: "locally vertical-contrasting warmBrightPixel band in a tight bulb-string crop",
+      candidateCount,
+      baselineCount,
+      candidateBlobCount: close.candidate?.closeRail?.warmBlobCount ?? 0,
+      baselineBlobCount: close.baseline?.closeRail?.warmBlobCount ?? 0,
+      candidateBroadWarmCount: close.candidate?.closeRail?.warmBrightCount ?? 0,
+      baselineBroadWarmCount: close.baseline?.closeRail?.warmBrightCount ?? 0,
+      ratio: ratio === null ? null : Number(ratio.toFixed(5)),
+      candidatePose: close.candidatePlayer,
+      baselinePose: close.baselinePlayer,
+      requestedPose: close.viewpoint,
+      candidateCollisionFreeEvidence: candidateGrounding,
+      baselineCollisionFreeEvidence: baselineGrounding,
+    };
+    if (!candidateGrounding.ok || !baselineGrounding.ok) {
+      failures.push(`${spec.scenarioId}: close-east-colonnade teleport did not remain at the requested collision-free planar pose`);
+    }
+    if (baselineCount <= 0 || ratio === null) {
+      failures.push(`${spec.scenarioId}: close-east-colonnade baseline has no measurable saturated warm bulb pixels`);
+      continue;
+    }
+    if (spec.maximumRatio !== null && ratio > spec.maximumRatio) {
+      failures.push(`${spec.scenarioId}: ${spec.label} failed, candidate/baseline warm pixel ratio ${ratio.toFixed(3)} exceeds ${spec.maximumRatio}`);
+    }
+    if (spec.minimumRatio !== null && ratio < spec.minimumRatio) {
+      failures.push(`${spec.scenarioId}: ${spec.label} failed, candidate/baseline warm pixel ratio ${ratio.toFixed(3)} is below ${spec.minimumRatio}`);
+    }
+    if (spec.scenarioId === "winter-sunset-high" && candidateCount < 8) {
+      failures.push(`${spec.scenarioId}: close-east-colonnade sunset bulbs are not clearly present after recalibration (${candidateCount} sampled warm pixels)`);
+    }
+  }
+  return { metrics, failures };
+}
+
+function frameDeltaWithin(candidateValue, baselineValue, absoluteMs, relativeFraction) {
+  if (!Number.isFinite(candidateValue) || !Number.isFinite(baselineValue)) return { delta: null, allowed: null, pass: false };
+  const delta = candidateValue - baselineValue;
+  const allowed = Math.max(absoluteMs, baselineValue * relativeFraction);
+  return { delta: Number(delta.toFixed(4)), allowed: Number(allowed.toFixed(4)), pass: delta <= allowed };
+}
+
+function evaluateLotlFrameGates(comparisons) {
+  const failures = [];
+  const focusedIds = [
+    "winter-sunset-high",
+    "winter-sunset-lotl-defect-avatar-high",
+    "winter-night-lotl-high",
+  ];
+  const scenarios = {};
+  let worstCandidateWallP95 = null;
+  let worstCandidateWallMax = null;
+
+  for (const id of focusedIds) {
+    const comparison = comparisons.find((entry) => entry.id === id);
+    const candidateCost = comparison?.candidateFrameCost;
+    const baselineCost = comparison?.baselineFrameCost;
+    if (!candidateCost || !baselineCost) {
+      failures.push(`${id}: missing paired LOTL frame-cost evidence`);
+      continue;
+    }
+    const frameP50 = frameDeltaWithin(candidateCost.durationMs?.median, baselineCost.durationMs?.median, 0.35, 0.08);
+    const webglP50 = frameDeltaWithin(candidateCost.webglRenderMs?.median, baselineCost.webglRenderMs?.median, 0.35, 0.08);
+    const wallP95 = frameDeltaWithin(candidateCost.frameIntervalMs?.p95, baselineCost.frameIntervalMs?.p95, 0.6, 0.05);
+    scenarios[id] = {
+      frameP50,
+      webglP50,
+      wallP95,
+      candidateFrameIntervalP95Ms: candidateCost.frameIntervalMs?.p95 ?? null,
+      candidateFrameIntervalMaxMs: candidateCost.frameIntervalMs?.max ?? null,
+      candidateSteadySamples: candidateCost.steadySamples,
+      baselineSteadySamples: baselineCost.steadySamples,
+    };
+    if (!frameP50.pass) failures.push(`${id}: frame duration P50 regression ${frameP50.delta}ms exceeds ${frameP50.allowed}ms`);
+    if (!webglP50.pass) failures.push(`${id}: WebGL render P50 regression ${webglP50.delta}ms exceeds ${webglP50.allowed}ms`);
+    if (!wallP95.pass) failures.push(`${id}: wall frame P95 regression ${wallP95.delta}ms exceeds ${wallP95.allowed}ms`);
+    const candidateP95 = candidateCost.frameIntervalMs?.p95;
+    const candidateMax = candidateCost.frameIntervalMs?.max;
+    if (Number.isFinite(candidateP95)) worstCandidateWallP95 = worstCandidateWallP95 === null ? candidateP95 : Math.max(worstCandidateWallP95, candidateP95);
+    if (Number.isFinite(candidateMax)) worstCandidateWallMax = worstCandidateWallMax === null ? candidateMax : Math.max(worstCandidateWallMax, candidateMax);
+  }
+
+  const fixedHigh = {
+    worstCandidateWallP95Ms: worstCandidateWallP95,
+    worstCandidateWallMaxMs: worstCandidateWallMax,
+    within17ms: worstCandidateWallP95 !== null && worstCandidateWallP95 <= 17,
+    zeroSteadyFramesOver33ms: worstCandidateWallMax !== null && worstCandidateWallMax <= 33,
+    scope: "steady-state paired frame intervals in the three focused LOTL proof scenarios; post-teleport startup, shadow-refresh, and terrain-rebuild frames are excluded by the existing matrix methodology",
+  };
+  if (!fixedHigh.within17ms) failures.push(`fixed-high LOTL wall frame P95 ${worstCandidateWallP95}ms exceeds 17ms`);
+  if (!fixedHigh.zeroSteadyFramesOver33ms) failures.push(`fixed-high LOTL proof has a steady frame interval over 33ms (max ${worstCandidateWallMax}ms)`);
+  return { metrics: { scenarios, fixedHigh }, failures };
+}
+
 const [targetArgument, outDirArgument, baselineArgument] = process.argv.slice(2);
 if (!targetArgument || !outDirArgument) {
   console.error(usage());
@@ -919,6 +1217,8 @@ for (const baselineResult of baselineResults) {
     delta,
     pixelDelta: pixelDelta(candidate, baselineResult),
     frameCostDelta: frameCostDelta(candidate, baselineResult),
+    candidateFrameCost: candidate.frameCost,
+    baselineFrameCost: baselineResult.frameCost,
     inspectionComparisons: inspectionPixelComparisons(candidate, baselineResult),
     costComparison: compareCost,
     costBudget: compareCost ? costBudget : null,
@@ -929,6 +1229,10 @@ for (const baselineResult of baselineResults) {
 
 const directionalAtmosphere = evaluateDirectionalAtmosphere(comparisons);
 failures.push(...directionalAtmosphere.failures);
+const lotlKernelRegression = evaluateLotlKernelRegression(comparisons);
+failures.push(...lotlKernelRegression.failures);
+const lotlFrameGates = evaluateLotlFrameGates(comparisons);
+failures.push(...lotlFrameGates.failures);
 const frameCostMatrix = frameCostMatrixSummary(comparisons);
 
 const winterNightCandidate = candidateResults.find((result) => result.id === "winter-night-lotl-high");
@@ -970,6 +1274,8 @@ const summary = {
   canonicalContract: CANONICAL_CONTRACT,
   target: target.url,
   baseline: baseline?.url ?? null,
+  targetProvenance: target.provenance ?? null,
+  baselineProvenance: baseline?.provenance ?? null,
   environment: {
     viewport: { width: 1280, height: 800 },
     chromiumArgs: VULKAN_ARGS,
@@ -988,6 +1294,8 @@ const summary = {
   baselineScenarios: baselineResults,
   comparisons,
   directionalAtmosphere,
+  lotlKernelRegression,
+  lotlFrameGates,
   frameCostMatrix,
   winterNightControl,
   totals: {

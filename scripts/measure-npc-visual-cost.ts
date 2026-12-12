@@ -197,6 +197,7 @@ const zeroCostRegressionCeilings = {
   silhouetteGeometryCacheEntries: 21,
   strideFrameCacheEntries: 4,
   estimatedAttributeBytes: 2276424,
+  dressMetadataBytes: 128 * 1024,
   syncMicrosecondsPerNpcFrame: 0.55,
 } as const;
 
@@ -225,6 +226,9 @@ if (report.sharedCacheAfterWorstCase.strideFrames > zeroCostRegressionCeilings.s
 }
 if (report.sharedCacheAfterWorstCase.estimatedAttributeBytes > zeroCostRegressionCeilings.estimatedAttributeBytes) {
   zeroCostRegressionViolations.push(`shared attribute bytes ${report.sharedCacheAfterWorstCase.estimatedAttributeBytes} exceed ${zeroCostRegressionCeilings.estimatedAttributeBytes}`);
+}
+if (report.sharedCacheAfterWorstCase.dressMetadataBytes > zeroCostRegressionCeilings.dressMetadataBytes) {
+  zeroCostRegressionViolations.push(`dress metadata bytes ${report.sharedCacheAfterWorstCase.dressMetadataBytes} exceed ${zeroCostRegressionCeilings.dressMetadataBytes}`);
 }
 if (report.ambientCoreDetailSyncCpu.microsecondsPerNpcFrame > zeroCostRegressionCeilings.syncMicrosecondsPerNpcFrame) {
   zeroCostRegressionViolations.push(`NPC sync cost ${report.ambientCoreDetailSyncCpu.microsecondsPerNpcFrame}us/NPC/frame exceeds ${zeroCostRegressionCeilings.syncMicrosecondsPerNpcFrame}`);
