@@ -477,15 +477,13 @@ describe("designed atmosphere", () => {
     rig.dispose();
   });
 
-  it("routes custom sky and cloud shaders through renderer tone mapping and color space", () => {
+  it("routes the custom sky shader through renderer tone mapping and color space", () => {
     const rig = new SkyRig({ center: { x: 0, z: 0 } });
-    const dome = rig.group.getObjectByName("sky-dome") as THREE.Mesh;
-    const clouds = rig.group.getObjectByName("clouds") as THREE.InstancedMesh;
-    for (const material of [dome.material, clouds.material] as THREE.ShaderMaterial[]) {
-      expect(material.fragmentShader).toContain("#include <tonemapping_fragment>");
-      expect(material.fragmentShader).toContain("#include <colorspace_fragment>");
-      expect(material.fragmentShader.indexOf("#include <tonemapping_fragment>")).toBeLessThan(material.fragmentShader.indexOf("#include <colorspace_fragment>"));
-    }
+    const dome = rig.group.getObjectByName("sky-dome") as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    expect(rig.group.getObjectByName("clouds")).toBeUndefined();
+    expect(dome.material.fragmentShader).toContain("#include <tonemapping_fragment>");
+    expect(dome.material.fragmentShader).toContain("#include <colorspace_fragment>");
+    expect(dome.material.fragmentShader.indexOf("#include <tonemapping_fragment>")).toBeLessThan(dome.material.fragmentShader.indexOf("#include <colorspace_fragment>"));
     rig.dispose();
   });
 
@@ -705,55 +703,37 @@ describe("designed atmosphere", () => {
     rig.dispose();
   });
 
-  it("gives clouds irregular seeded silhouettes, shaded undersides, warm sunward edges, and quieter nights", () => {
+  it("integrates irregular clouds into the sky dome with warm sun response and quieter nights", () => {
     const rig = new SkyRig();
-    const clouds = rig.group.getObjectByName("clouds") as THREE.InstancedMesh;
-    const material = clouds.material as THREE.ShaderMaterial;
-    expect(clouds.count).toBeGreaterThanOrEqual(14);
-    expect(clouds.count).toBeLessThanOrEqual(16);
-    expect(material.fragmentShader).toContain("cloudNoise");
-    expect(material.fragmentShader).toContain("lowWarp");
-    expect(material.fragmentShader).toContain("edgeNoise");
-    expect(material.fragmentShader).toContain("underside");
-    expect(material.fragmentShader).toContain("sunwardEdge");
-    expect(material.fragmentShader).toContain("warmLight");
-    expect(material.vertexShader).toContain("vSeed");
-    expect(material.vertexShader).toContain("vSunward");
-
-    const matrix = new THREE.Matrix4();
-    const position = new THREE.Vector3();
-    const quaternion = new THREE.Quaternion();
-    const scale = new THREE.Vector3();
-    const aspects: number[] = [];
-    for (let i = 0; i < clouds.count; i += 1) {
-      clouds.getMatrixAt(i, matrix);
-      matrix.decompose(position, quaternion, scale);
-      aspects.push(scale.x / scale.y);
-    }
-    expect(Math.min(...aspects)).toBeLessThan(0.95);
-    expect(Math.max(...aspects)).toBeGreaterThan(1.15);
+    expect(rig.group.getObjectByName("clouds")).toBeUndefined();
+    const dome = rig.group.getObjectByName("sky-dome") as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    const material = dome.material;
+    expect(material.fragmentShader).toContain("cloudPanorama");
+    expect(material.fragmentShader).toContain("cloudTexel");
+    expect(material.fragmentShader).toContain("altitudeEnvelope");
+    expect(material.fragmentShader).toContain("skyDerivedCloud");
+    expect(material.fragmentShader).toContain("horizonSunColor");
+    expect(material.fragmentShader).toContain("sunwardCloud");
+    expect(material.uniforms.cloudPanorama?.value).toBeInstanceOf(THREE.DataTexture);
 
     rig.setTimeOfDay(12);
-    const dayOpacity = material.uniforms.opacity!.value as number;
+    const dayVisibility = material.uniforms.cloudVisibility!.value as number;
     rig.setTimeOfDay(0);
-    const nightOpacity = material.uniforms.opacity!.value as number;
-    expect(nightOpacity).toBeLessThan(dayOpacity * 0.35);
+    const nightVisibility = material.uniforms.cloudVisibility!.value as number;
+    expect(dayVisibility).toBeGreaterThan(0.4);
+    expect(nightVisibility).toBeLessThan(dayVisibility * 0.2);
     rig.dispose();
   });
 
-  it("keeps cloud matrix uploads on the existing quarter-second cadence", () => {
+  it("keeps panoramic clouds stable without per-frame matrix uploads", () => {
     const rig = new SkyRig();
-    const clouds = rig.group.getObjectByName("clouds") as THREE.InstancedMesh;
-    const matrix = new THREE.Matrix4();
+    const dome = rig.group.getObjectByName("sky-dome") as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    const visibility = dome.material.uniforms.cloudVisibility!.value as number;
+    expect(rig.group.getObjectByName("clouds")).toBeUndefined();
     rig.update(0);
-    clouds.getMatrixAt(0, matrix);
-    const initialX = matrix.elements[12]!;
     rig.update(0.1);
-    clouds.getMatrixAt(0, matrix);
-    expect(matrix.elements[12]).toBeCloseTo(initialX, 8);
     rig.update(0.25);
-    clouds.getMatrixAt(0, matrix);
-    expect(matrix.elements[12]).not.toBeCloseTo(initialX, 8);
+    expect(dome.material.uniforms.cloudVisibility!.value).toBe(visibility);
     rig.dispose();
   });
 
@@ -773,9 +753,9 @@ describe("designed atmosphere", () => {
         pointsObjects += 1;
       }
     });
-    expect(meshObjects).toBe(2);
+    expect(meshObjects).toBe(1);
     expect(pointsObjects).toBe(2);
-    expect(triangles).toBe(556);
+    expect(triangles).toBe(528);
     rig.dispose();
   });
 
