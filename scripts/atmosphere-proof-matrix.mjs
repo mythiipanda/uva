@@ -25,7 +25,9 @@ const MIME_TYPES = new Map([
   [".map", "application/json; charset=utf-8"],
 ]);
 
-const LANE_ID = "atmosphere-proof-matrix";
+const PROOF_WORLD_LANDMARK_IDS = JSON.parse(readFileSync(new URL("../public/data/world.json", import.meta.url), "utf8")).landmarks.map((landmark) => landmark.id);
+
+const LANE_ID = process.env.UVA_PROOF_LANE_ID ?? "atmosphere-proof-matrix";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const HEAVY_LOCK_DIR = "/tmp/uva-heavy-validation.lock";
 const LOCK_OWNER = `${LANE_ID}:${process.pid}`;
@@ -113,12 +115,106 @@ const SCENARIOS = [
     compareBaseline: true,
     costBudget: { calls: 8, triangles: 1200, programs: 1, textures: 0 },
     costAttribution: "Constrained Lawn sitters/frisbee players and the disc are intentionally visible in this central-Lawn daylight proof. They reuse the existing low-poly NPC system, but the baseline's invalid placement often put those small meshes outside the frustum; this explicit ceiling budgets that visibility cost instead of silently raising the renderer gate.",
-    inspectionViewpoints: [{ id: "rotunda-close", x: -15.7042, z: 37.2497, yaw: -0.40241 }],
+    inspectionViewpoints: [{
+      id: "rotunda-close",
+      x: -15.7042,
+      z: 37.2497,
+      yaw: -0.40241,
+      metricRegions: {
+        closeArchitecture: [0.25, 0.03, 0.75, 0.62],
+        nearFieldControl: [0.05, 0.66, 0.95, 0.95],
+      },
+    }],
   },
   { id: "autumn-sunset-high", season: "autumn", timeOfDay: "sunset", role: "evening-register", compareBaseline: false },
-  { id: "winter-sunset-high", season: "winter", timeOfDay: "sunset", role: "seasonal-evening-control", compareBaseline: true, compareCost: false, inspectionViewpoints: [{ id: "rotunda-close", x: -15.7042, z: 37.2497, yaw: -0.40241 }] },
-  { id: "winter-sunset-sunward-high", season: "winter", timeOfDay: "sunset", role: "raking-light-control", compareBaseline: false, viewpoint: { x: -25, z: 90, yaw: 2.11897 } },
-  { id: "winter-night-lotl-high", season: "winter", timeOfDay: "night", role: "lotl-special-installation", compareBaseline: true, compareCost: false, inspectionViewpoints: [{ id: "rotunda-close", x: -15.7042, z: 37.2497, yaw: -0.40241 }] },
+  {
+    id: "winter-sunset-high",
+    season: "winter",
+    timeOfDay: "sunset",
+    role: "seasonal-evening-control",
+    compareBaseline: true,
+    compareCost: false,
+    metricRegions: {
+      distanceSurfaces: [0.34, 0.27, 0.72, 0.53],
+      midDistanceLawn: [0.20, 0.50, 0.80, 0.67],
+      nearFieldControl: [0.18, 0.72, 0.82, 0.95],
+    },
+    inspectionViewpoints: [{ id: "rotunda-close", x: -15.7042, z: 37.2497, yaw: -0.40241 }],
+  },
+  {
+    id: "winter-sunset-sunward-high",
+    season: "winter",
+    timeOfDay: "sunset",
+    role: "winter-evening-toward-sun",
+    compareBaseline: true,
+    viewpoint: { x: -25, z: 90, yaw: 2.11897 },
+    metricRegions: {
+      distanceSurfaces: [0.02, 0.35, 0.48, 0.57],
+      midDistanceLawn: [0.18, 0.50, 0.82, 0.67],
+      nearFieldControl: [0.18, 0.70, 0.82, 0.95],
+    },
+    inspectionViewpoints: [
+      {
+        id: "away-sun",
+        x: -25,
+        z: 90,
+        yaw: 5.26057,
+        metricRegions: {
+          distanceSurfaces: [0.0, 0.27, 0.32, 0.54],
+          midDistanceLawn: [0.05, 0.54, 0.75, 0.72],
+          nearFieldControl: [0.18, 0.72, 0.82, 0.95],
+        },
+      },
+      {
+        id: "side-sun",
+        x: -25,
+        z: 90,
+        yaw: 0.54807,
+        metricRegions: {
+          distanceSurfaces: [0.45, 0.27, 0.98, 0.52],
+          midDistanceLawn: [0.16, 0.52, 0.84, 0.70],
+          nearFieldControl: [0.18, 0.72, 0.82, 0.95],
+        },
+      },
+      {
+        id: "horizon-ohill-toward-sun",
+        x: -1700,
+        z: 355,
+        yaw: 2.11897,
+        groundY: 86.8,
+        metricRegions: {
+          farTerrainHorizon: [0.16, 0.57, 0.98, 0.69],
+          nearFieldControl: [0.12, 0.73, 0.88, 0.95],
+        },
+      },
+      {
+        id: "horizon-ohill-away-sun",
+        x: -1673.04,
+        z: 338.48,
+        yaw: 5.26057,
+        groundY: 87.75,
+        metricRegions: {
+          farTerrainHorizon: [0.62, 0.53, 1.0, 0.67],
+          nearFieldControl: [0.10, 0.73, 0.78, 0.95],
+        },
+      },
+    ],
+  },
+  {
+    id: "winter-night-lotl-high",
+    season: "winter",
+    timeOfDay: "night",
+    role: "lotl-special-installation",
+    compareBaseline: true,
+    compareCost: false,
+    metricRegions: {
+      // Bare-sky control: the generic sky band intentionally remains in the
+      // summary, but it contains winter branches/architecture and cannot be
+      // used as a zero-delta sky-control gate for a material-fog change.
+      openSky: [0.38, 0.03, 0.62, 0.23],
+    },
+    inspectionViewpoints: [{ id: "rotunda-close", x: -15.7042, z: 37.2497, yaw: -0.40241 }],
+  },
   { id: "summer-night-lotl-negative-high", season: "summer", timeOfDay: "night", role: "lotl-seasonal-negative-control", compareBaseline: false, inspectionViewpoints: [{ id: "rotunda-close", x: -15.7042, z: 37.2497, yaw: -0.40241 }] },
   { id: "summer-dawn-high", season: "summer", timeOfDay: "dawn", role: "seasonal-dawn-control", compareBaseline: false },
 ];
@@ -130,6 +226,7 @@ const CANONICAL_CONTRACT = {
   viewport: { width: 1280, height: 800 },
   qualityPreference: "high",
   defaultViewpoint: { x: -61.56, z: 144.46, yaw: -0.35009 },
+  // Region rectangles are normalized [x0, y0, x1, y1] endpoints.
   pixelRegions: {
     sky: [0.18, 0.04, 0.82, 0.28],
     horizon: [0.12, 0.3, 0.88, 0.58],
@@ -152,6 +249,9 @@ const CANONICAL_CONTRACT = {
     "winter night Rotunda-close architecture is warmer and brighter than the summer night negative control, evidencing broad material wash rather than isolated bulb pixels only",
     "fixed Rotunda-close inspection captures accompany daylight, winter evening, and winter night scenarios",
     "candidate-vs-baseline renderer deltas remain inside the default calls/programs/textures budget or an explicit per-scenario attributed cost ceiling where cost comparison is enabled",
+    "same-location winter evening toward/away/side distant-material response is directionally legible on surface-targeted crops",
+    "close material control preserves near-field luminance/contrast and candidate horizon/sky blown-pixel share does not materially increase",
+    "interleaved paired frame-cost evidence is emitted with static shader arithmetic and steady-state production frame deltas",
   ],
 };
 
@@ -226,15 +326,18 @@ function persistedState(scenario) {
         pantsColor: "#232D4B",
         hat: "cap",
       },
-      discoveredLandmarks: [],
+      // Seed discovery state for fixed scenario captures so teleport-induced
+      // landmark toast overlays never contaminate atmosphere pixels. The
+      // first-load scenario intentionally bypasses this persisted state.
+      discoveredLandmarks: PROOF_WORLD_LANDMARK_IDS,
       foundMarks: [],
     },
   };
 }
 
-async function analyzeScreenshot(page, screenshot) {
+async function analyzeScreenshot(page, screenshot, metricRegions = {}) {
   const base64 = screenshot.toString("base64");
-  return page.evaluate(async (pngBase64) => {
+  return page.evaluate(async ({ pngBase64, regions }) => {
     const image = new globalThis.Image();
     image.src = `data:image/png;base64,${pngBase64}`;
     await image.decode();
@@ -298,8 +401,12 @@ async function analyzeScreenshot(page, screenshot) {
       horizon: measure(w * 0.12, h * 0.3, w * 0.88, h * 0.58),
       nearField: measure(w * 0.2, h * 0.66, w * 0.8, h * 0.94),
       architecture: measure(w * 0.27, h * 0.08, w * 0.72, h * 0.62),
+      ...Object.fromEntries(Object.entries(regions).map(([id, region]) => [
+        id,
+        measure(w * region[0], h * region[1], w * region[2], h * region[3]),
+      ])),
     };
-  }, base64);
+  }, { pngBase64: base64, regions: metricRegions });
 }
 
 async function captureScenario(browser, targetUrl, targetLabel, scenario, outDir) {
@@ -320,6 +427,8 @@ async function captureScenario(browser, targetUrl, targetLabel, scenario, outDir
   const proofUrl = new URL(targetUrl);
   proofUrl.searchParams.set("uvaProofHideLocalAvatar", "1");
   proofUrl.searchParams.set("uvaProofHideNpcs", "1");
+  proofUrl.searchParams.set("uvaPerfAttrib", "ring");
+  proofUrl.searchParams.set("uvaPerfAttribCapacity", "240");
   await page.goto(proofUrl.toString(), { waitUntil: "domcontentloaded", timeout: ENTER_TIMEOUT_MS });
   const enter = page.getByRole("button", { name: /enter the grounds/i }).first();
   await enter.waitFor({ state: "visible", timeout: ENTER_TIMEOUT_MS });
@@ -336,11 +445,13 @@ async function captureScenario(browser, targetUrl, targetLabel, scenario, outDir
   }, undefined, { timeout: WORLD_TIMEOUT_MS });
   const viewpoint = scenario.viewpoint ?? VIEWPOINT;
   await page.evaluate((targetViewpoint) => {
-    globalThis.__UVA_PERF__?.teleport(targetViewpoint.x, targetViewpoint.z, targetViewpoint.yaw);
+    globalThis.__UVA_PERF__?.teleport(targetViewpoint.x, targetViewpoint.z, targetViewpoint.yaw, targetViewpoint.groundY);
+    globalThis.__UVA_PERF__?.resetPerfAttribution?.();
   }, viewpoint);
   await page.waitForTimeout(1800);
 
   assertProofLocksHeld();
+  const perfAttribution = await page.evaluate(() => globalThis.__UVA_PERF__?.getPerfAttribution?.() ?? null);
   const filename = `${targetLabel}-${scenario.id}.png`;
   const screenshotPath = path.join(outDir, filename);
   const screenshot = await captureWorldCanvas(page, { path: screenshotPath, timeout: 60000 });
@@ -348,11 +459,11 @@ async function captureScenario(browser, targetUrl, targetLabel, scenario, outDir
   const quality = await page.evaluate(() => globalThis.__UVA_PERF__?.getQualityStatus?.() ?? null);
   const player = await page.evaluate(() => globalThis.__UVA_PERF__?.getPlayer?.() ?? null);
   const screenshotStats = await stat(screenshotPath);
-  const pixels = await analyzeScreenshot(page, screenshot);
+  const pixels = await analyzeScreenshot(page, screenshot, scenario.metricRegions ?? {});
   const inspectionCaptures = [];
   for (const inspection of scenario.inspectionViewpoints ?? []) {
     await page.evaluate((targetViewpoint) => {
-      globalThis.__UVA_PERF__?.teleport(targetViewpoint.x, targetViewpoint.z, targetViewpoint.yaw);
+      globalThis.__UVA_PERF__?.teleport(targetViewpoint.x, targetViewpoint.z, targetViewpoint.yaw, targetViewpoint.groundY);
     }, inspection);
     await page.waitForTimeout(900);
     const inspectionFilename = `${targetLabel}-${scenario.id}-${inspection.id}.png`;
@@ -361,13 +472,14 @@ async function captureScenario(browser, targetUrl, targetLabel, scenario, outDir
     const inspectionStats = await stat(inspectionPath);
     inspectionCaptures.push({
       id: inspection.id,
-      viewpoint: { x: inspection.x, z: inspection.z, yaw: inspection.yaw },
+      viewpoint: { x: inspection.x, z: inspection.z, yaw: inspection.yaw, groundY: inspection.groundY ?? null },
+      player: await page.evaluate(() => globalThis.__UVA_PERF__?.getPlayer?.() ?? null),
       screenshot: {
         file: inspectionFilename,
         bytes: inspectionStats.size,
         sha256: createHash("sha256").update(inspectionScreenshot).digest("hex"),
       },
-      pixels: await analyzeScreenshot(page, inspectionScreenshot),
+      pixels: await analyzeScreenshot(page, inspectionScreenshot, inspection.metricRegions ?? {}),
     });
   }
   await page.close();
@@ -385,6 +497,7 @@ async function captureScenario(browser, targetUrl, targetLabel, scenario, outDir
       sha256: createHash("sha256").update(screenshot).digest("hex"),
     },
     renderer,
+    frameCost: summarizeFrameCost(perfAttribution),
     quality,
     player,
     viewpoint,
@@ -394,6 +507,70 @@ async function captureScenario(browser, targetUrl, targetLabel, scenario, outDir
       console: { count: consoleErrors.length, messages: consoleErrors },
       page: { count: pageErrors.length, messages: pageErrors },
     },
+  };
+}
+
+function percentile(sorted, p) {
+  if (sorted.length === 0) return null;
+  return sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * p))];
+}
+
+function distributionStats(values) {
+  const finite = values.filter((value) => Number.isFinite(value)).sort((a, b) => a - b);
+  if (finite.length === 0) return null;
+  const mean = finite.reduce((sum, value) => sum + value, 0) / finite.length;
+  return {
+    count: finite.length,
+    mean: Number(mean.toFixed(4)),
+    median: Number(percentile(finite, 0.5).toFixed(4)),
+    p90: Number(percentile(finite, 0.9).toFixed(4)),
+  };
+}
+
+/** Steady-state production frame-cost summary. The first frames after the
+ * teleport and frames containing shadow-map or terrain rebuild work are
+ * excluded so the candidate/baseline matrix measures the static shader/view
+ * cost rather than one-time streaming noise. Frame intervals remain visible
+ * alongside CPU/main-thread duration because GPU timer queries are not exposed
+ * by this WebGL runtime. */
+function summarizeFrameCost(snapshot) {
+  const samples = snapshot?.samples ?? [];
+  const sliced = samples.slice(12);
+  const steady = sliced.filter((sample) => !sample.shadowRenderIncluded && (sample.counters?.terrainTileRebuilds ?? 0) === 0);
+  const intervals = [];
+  for (let index = 1; index < steady.length; index += 1) {
+    intervals.push(steady[index].rafTimestampMs - steady[index - 1].rafTimestampMs);
+  }
+  return {
+    enabled: snapshot?.enabled === true,
+    rawSamples: samples.length,
+    steadySamples: steady.length,
+    excludedSamples: sliced.length - steady.length,
+    durationMs: distributionStats(steady.map((sample) => sample.durationMs)),
+    webglRenderMs: distributionStats(steady.map((sample) => sample.phases?.["webgl-render"]).filter((value) => value !== undefined)),
+    frameIntervalMs: distributionStats(intervals),
+    shadowRenderIncludedSamples: sliced.filter((sample) => sample.shadowRenderIncluded).length,
+    terrainRebuildSamples: sliced.filter((sample) => (sample.counters?.terrainTileRebuilds ?? 0) > 0).length,
+  };
+}
+
+function frameCostDelta(candidate, baseline) {
+  if (!candidate?.frameCost || !baseline?.frameCost) return null;
+  const delta = {};
+  for (const key of ["durationMs", "webglRenderMs", "frameIntervalMs"]) {
+    delta[key] = {};
+    for (const stat of ["mean", "median", "p90"]) {
+      const candidateValue = candidate.frameCost[key]?.[stat];
+      const baselineValue = baseline.frameCost[key]?.[stat];
+      delta[key][stat] = candidateValue === null || candidateValue === undefined || baselineValue === null || baselineValue === undefined
+        ? null
+        : Number((candidateValue - baselineValue).toFixed(4));
+    }
+  }
+  return {
+    candidateSteadySamples: candidate.frameCost.steadySamples,
+    baselineSteadySamples: baseline.frameCost.steadySamples,
+    ...delta,
   };
 }
 
@@ -409,13 +586,76 @@ function rendererDelta(candidate, baseline) {
 function pixelDelta(candidate, baseline) {
   if (!candidate?.pixels || !baseline?.pixels) return null;
   const delta = {};
-  for (const region of ["sky", "horizon", "nearField"]) {
+  const regions = new Set([...Object.keys(candidate.pixels), ...Object.keys(baseline.pixels)]);
+  regions.delete("width");
+  regions.delete("height");
+  for (const region of regions) {
     delta[region] = {};
-    for (const key of ["luminance", "luminanceP10", "luminanceP90", "luminanceContrast", "warmth"]) {
+    for (const key of ["luminance", "luminanceP10", "luminanceP90", "luminanceContrast", "warmth", "blownShare", "crushedShare", "warmBrightShare"]) {
       delta[region][key] = Number(((candidate.pixels[region]?.[key] ?? 0) - (baseline.pixels[region]?.[key] ?? 0)).toFixed(4));
     }
   }
   return delta;
+}
+
+function median(values) {
+  const finite = values.filter((value) => Number.isFinite(value)).sort((a, b) => a - b);
+  return finite.length === 0 ? null : percentile(finite, 0.5);
+}
+
+function frameCostMatrixSummary(comparisons) {
+  const paired = comparisons
+    .map((comparison) => ({ id: comparison.id, delta: comparison.frameCostDelta }))
+    .filter((comparison) => comparison.delta?.webglRenderMs?.median !== null && comparison.delta?.webglRenderMs?.median !== undefined);
+  const webglMedianDeltas = paired.map((comparison) => comparison.delta.webglRenderMs.median);
+  const webglP90Deltas = paired.map((comparison) => comparison.delta.webglRenderMs.p90).filter((value) => value !== null);
+  const durationMedianDeltas = paired.map((comparison) => comparison.delta.durationMs.median).filter((value) => value !== null);
+  const intervalMedianDeltas = paired.map((comparison) => comparison.delta.frameIntervalMs.median).filter((value) => value !== null);
+  return {
+    method: "immediate candidate/baseline pairing for every fixed scenario, alternating target order at scenario granularity; per-view steady samples exclude post-teleport startup, shadow-refresh frames, and terrain rebuild frames",
+    pairedScenarioCount: paired.length,
+    pairIds: paired.map((comparison) => comparison.id),
+    medianScenarioWebglRenderMedianDeltaMs: median(webglMedianDeltas),
+    medianScenarioWebglRenderP90DeltaMs: median(webglP90Deltas),
+    medianScenarioDurationMedianDeltaMs: median(durationMedianDeltas),
+    medianScenarioFrameIntervalMedianDeltaMs: median(intervalMedianDeltas),
+    maxScenarioWebglRenderMedianDeltaMs: webglMedianDeltas.length ? Number(Math.max(...webglMedianDeltas).toFixed(4)) : null,
+    staticShaderArithmeticEstimate: {
+      sceneLinearAddedScalarInstructionSlotsPerFoggedFragmentEstimate: 29,
+      postOutputAdapterAdditionalScalarInstructionSlotsVersusSceneLinearEstimate: 48,
+      postOutputAdapterIncrementalDecodeSlotsVersusBaselineEstimate: 24,
+      sceneLinearPowerOperations: 0,
+      postOutputAdapterDecodePowerOperations: 3,
+      postOutputAdapterEncodePowerOperations: 3,
+      scalarExponentialLanesIncludedInEstimate: 3,
+      squareRoots: 1,
+      divisions: 2,
+      addedTextures: 0,
+      addedDrawCalls: 0,
+      addedGeometry: 0,
+      dominantSurfaceAdapter: "scene-linear before tone mapping/output encoding for the owned Lambert world materials",
+      compatibilityAdapter: "post-output decode/encode only where the externally owned photographic paver already invokes the shared chunk at fog_fragment",
+      basis: "static instruction-slot count of additive directional/inscatter and spectral arithmetic in createAtmosphericFogChunk by source inspection; vectorized exp/pow lane counts are broken out because implementation cost is backend-dependent; scene-linear integration also removes the baseline's separate horizon tone-map/output-encode evaluation",
+    },
+  };
+}
+
+function inspectionPixelComparisons(candidate, baselineResult) {
+  const output = [];
+  for (const candidateCapture of candidate.inspectionCaptures ?? []) {
+    const baselineCapture = baselineResult.inspectionCaptures?.find((capture) => capture.id === candidateCapture.id);
+    if (!baselineCapture) continue;
+    output.push({
+      id: candidateCapture.id,
+      viewpoint: candidateCapture.viewpoint,
+      pixelDelta: pixelDelta({ pixels: candidateCapture.pixels }, { pixels: baselineCapture.pixels }),
+      candidate: candidateCapture.pixels,
+      baseline: baselineCapture.pixels,
+      candidatePlayer: candidateCapture.player ?? null,
+      baselinePlayer: baselineCapture.player ?? null,
+    });
+  }
+  return output;
 }
 
 function evaluateCanonicalAtmosphere(candidateResults) {
@@ -473,6 +713,138 @@ function evaluateCanonicalAtmosphere(candidateResults) {
   return failures;
 }
 
+function evaluateDirectionalAtmosphere(comparisons) {
+  const failures = [];
+  const byId = new Map(comparisons.map((comparison) => [comparison.id, comparison]));
+  const comparison = (id) => byId.get(id);
+  const inspectionComparison = (id, inspectionId) => comparison(id)?.inspectionComparisons?.find((entry) => entry.id === inspectionId) ?? null;
+  const inspectionDelta = (id, inspectionId) => inspectionComparison(id, inspectionId)?.pixelDelta ?? null;
+  const metric = (delta, region, key) => delta?.[region]?.[key] ?? null;
+
+  const sunward = comparison("winter-sunset-sunward-high")?.pixelDelta ?? null;
+  const toward = metric(sunward, "distanceSurfaces", "luminance");
+  const towardWarmth = metric(sunward, "distanceSurfaces", "warmth");
+  const towardMidLawn = metric(sunward, "midDistanceLawn", "luminance");
+  const away = metric(inspectionDelta("winter-sunset-sunward-high", "away-sun"), "distanceSurfaces", "luminance");
+  const awayWarmth = metric(inspectionDelta("winter-sunset-sunward-high", "away-sun"), "distanceSurfaces", "warmth");
+  const side = metric(inspectionDelta("winter-sunset-sunward-high", "side-sun"), "distanceSurfaces", "luminance");
+  const sideWarmth = metric(inspectionDelta("winter-sunset-sunward-high", "side-sun"), "distanceSurfaces", "warmth");
+  const ohillToward = metric(inspectionDelta("winter-sunset-sunward-high", "horizon-ohill-toward-sun"), "farTerrainHorizon", "luminance");
+  const ohillAway = metric(inspectionDelta("winter-sunset-sunward-high", "horizon-ohill-away-sun"), "farTerrainHorizon", "luminance");
+  const ohillTowardWarmth = metric(inspectionDelta("winter-sunset-sunward-high", "horizon-ohill-toward-sun"), "farTerrainHorizon", "warmth");
+  const ohillAwayWarmth = metric(inspectionDelta("winter-sunset-sunward-high", "horizon-ohill-away-sun"), "farTerrainHorizon", "warmth");
+  const lawnDistance = metric(comparison("winter-sunset-high")?.pixelDelta, "distanceSurfaces", "luminance");
+  const lawnDistanceWarmth = metric(comparison("winter-sunset-high")?.pixelDelta, "distanceSurfaces", "warmth");
+  const lawnMidDistance = metric(comparison("winter-sunset-high")?.pixelDelta, "midDistanceLawn", "luminance");
+
+  const directionalDifferential = toward !== null && away !== null ? Number((toward - away).toFixed(4)) : null;
+  const warmthDifferential = towardWarmth !== null && awayWarmth !== null ? Number((towardWarmth - awayWarmth).toFixed(4)) : null;
+  const ohillDifferential = ohillToward !== null && ohillAway !== null ? Number((ohillToward - ohillAway).toFixed(4)) : null;
+  const ohillWarmthDifferential = ohillTowardWarmth !== null && ohillAwayWarmth !== null ? Number((ohillTowardWarmth - ohillAwayWarmth).toFixed(4)) : null;
+
+  if (toward === null || away === null || side === null || ohillToward === null || ohillAway === null) {
+    failures.push("missing fixed toward/away/side or OHill directional acceptance captures");
+  }
+  if (toward !== null && toward < 0.004) {
+    failures.push(`toward-sun distant-surface luminance response ${toward} is below 0.004`);
+  }
+  if (directionalDifferential !== null && directionalDifferential < 0.003) {
+    failures.push(`toward-minus-away distant-surface luminance differential ${directionalDifferential} is below 0.003`);
+  }
+  if (warmthDifferential !== null && warmthDifferential < 0.0005) {
+    failures.push(`toward-minus-away distant-surface warmth differential ${warmthDifferential} is below 0.0005`);
+  }
+  if (ohillToward !== null && ohillToward < 0.003) {
+    failures.push(`OHill toward-sun far-terrain horizon response ${ohillToward} is below 0.003`);
+  }
+  if (ohillDifferential !== null && ohillDifferential < 0.002) {
+    failures.push(`OHill toward-minus-away far-terrain horizon differential ${ohillDifferential} is below 0.002`);
+  }
+  if (towardMidLawn !== null && towardMidLawn < 0.004) {
+    failures.push(`toward-sun mid-distance Lawn aerial-depth response ${towardMidLawn} is below 0.004`);
+  }
+  if (lawnDistance !== null && lawnDistance < 0) {
+    failures.push(`canonical side/away mid-distance Lawn architecture regressed by ${lawnDistance}`);
+  }
+
+  const close = inspectionComparison("autumn-day-high", "rotunda-close");
+  const closeNearLuminanceDelta = close?.pixelDelta?.nearFieldControl?.luminance ?? null;
+  const closeNearContrastDelta = close?.pixelDelta?.nearFieldControl?.luminanceContrast ?? null;
+  const closeNearContrastRatio = close?.candidate?.nearFieldControl?.luminanceContrast && close?.baseline?.nearFieldControl?.luminanceContrast
+    ? Number((close.candidate.nearFieldControl.luminanceContrast / close.baseline.nearFieldControl.luminanceContrast).toFixed(4))
+    : null;
+  const closeArchitectureLuminanceDelta = close?.pixelDelta?.closeArchitecture?.luminance ?? null;
+  if (!close) {
+    failures.push("missing fixed close material control comparison");
+  }
+  if (closeNearLuminanceDelta !== null && Math.abs(closeNearLuminanceDelta) > 0.01) {
+    failures.push(`close material near-field luminance shift ${closeNearLuminanceDelta} exceeds ±0.01`);
+  }
+  if (closeArchitectureLuminanceDelta !== null && Math.abs(closeArchitectureLuminanceDelta) > 0.01) {
+    failures.push(`close architecture luminance shift ${closeArchitectureLuminanceDelta} exceeds ±0.01`);
+  }
+  if (closeNearContrastRatio !== null && closeNearContrastRatio < 0.95) {
+    failures.push(`close material near-field contrast ratio ${closeNearContrastRatio} is below 0.95`);
+  }
+
+  for (const entry of comparisons) {
+    for (const capture of entry.inspectionComparisons ?? []) {
+      if (!capture.id.startsWith("horizon-ohill-") || capture.viewpoint?.groundY === null || capture.viewpoint?.groundY === undefined) continue;
+      for (const [label, player] of [["candidate", capture.candidatePlayer], ["baseline", capture.baselinePlayer]]) {
+        if (!player) {
+          failures.push(`${entry.id}/${capture.id}: missing ${label} player grounding state`);
+          continue;
+        }
+        const planarError = Math.hypot((player.x ?? 0) - capture.viewpoint.x, (player.z ?? 0) - capture.viewpoint.z);
+        const groundError = Math.abs((player.y ?? 0) - capture.viewpoint.groundY);
+        if (planarError > 0.05 || groundError > 0.35) {
+          failures.push(`${entry.id}/${capture.id}: ${label} grounding failed planar ${planarError.toFixed(4)}m vertical ${groundError.toFixed(4)}m`);
+        }
+      }
+    }
+  }
+
+  let maxBlownDelta = null;
+  for (const entry of comparisons) {
+    for (const region of ["sky", "horizon"]) {
+      const delta = entry.pixelDelta?.[region]?.blownShare;
+      if (typeof delta === "number") maxBlownDelta = maxBlownDelta === null ? delta : Math.max(maxBlownDelta, delta);
+    }
+  }
+  if (maxBlownDelta !== null && maxBlownDelta > 0.001) {
+    failures.push(`maximum sky/horizon blown-pixel share delta ${maxBlownDelta} exceeds 0.001`);
+  }
+
+  return {
+    metrics: {
+      winterEveningTowardDistanceLuminanceDelta: toward,
+      winterEveningAwayDistanceLuminanceDelta: away,
+      winterEveningSideDistanceLuminanceDelta: side,
+      winterEveningTowardMinusAwayDistanceLuminanceDelta: directionalDifferential,
+      winterEveningTowardDistanceWarmthDelta: towardWarmth,
+      winterEveningAwayDistanceWarmthDelta: awayWarmth,
+      winterEveningSideDistanceWarmthDelta: sideWarmth,
+      winterEveningTowardMinusAwayDistanceWarmthDelta: warmthDifferential,
+      winterEveningTowardMidDistanceLawnLuminanceDelta: towardMidLawn,
+      winterEveningOHillTowardFarTerrainLuminanceDelta: ohillToward,
+      winterEveningOHillAwayFarTerrainLuminanceDelta: ohillAway,
+      winterEveningOHillTowardMinusAwayFarTerrainLuminanceDelta: ohillDifferential,
+      winterEveningOHillTowardFarTerrainWarmthDelta: ohillTowardWarmth,
+      winterEveningOHillAwayFarTerrainWarmthDelta: ohillAwayWarmth,
+      winterEveningOHillTowardMinusAwayFarTerrainWarmthDelta: ohillWarmthDifferential,
+      midLawnDistanceArchitectureLuminanceDelta: lawnDistance,
+      midLawnDistanceArchitectureWarmthDelta: lawnDistanceWarmth,
+      midLawnLawnLuminanceDelta: lawnMidDistance,
+      closeMaterialNearFieldLuminanceDelta: closeNearLuminanceDelta,
+      closeMaterialNearFieldContrastDelta: closeNearContrastDelta,
+      closeMaterialNearFieldContrastRatio: closeNearContrastRatio,
+      closeArchitectureLuminanceDelta,
+      maxSkyHorizonBlownShareDelta: maxBlownDelta,
+    },
+    failures,
+  };
+}
+
 const [targetArgument, outDirArgument, baselineArgument] = process.argv.slice(2);
 if (!targetArgument || !outDirArgument) {
   console.error(usage());
@@ -492,11 +864,22 @@ const baselineResults = [];
 const failures = [];
 
 try {
-  for (const scenario of SCENARIOS) {
-    const result = await captureScenario(browser, target.url, "candidate", scenario, outDir);
-    candidateResults.push(result);
-    if (scenario.compareBaseline && baseline) {
-      baselineResults.push(await captureScenario(browser, baseline.url, "baseline", scenario, outDir));
+  for (const [scenarioIndex, scenario] of SCENARIOS.entries()) {
+    const captureCandidate = async () => {
+      const result = await captureScenario(browser, target.url, "candidate", scenario, outDir);
+      candidateResults.push(result);
+    };
+    const captureBaseline = async () => {
+      if (scenario.compareBaseline && baseline) {
+        baselineResults.push(await captureScenario(browser, baseline.url, "baseline", scenario, outDir));
+      }
+    };
+    if (scenarioIndex % 2 === 0) {
+      await captureCandidate();
+      await captureBaseline();
+    } else {
+      await captureBaseline();
+      await captureCandidate();
     }
   }
 } finally {
@@ -535,12 +918,18 @@ for (const baselineResult of baselineResults) {
     baseline: baselineResult.renderer,
     delta,
     pixelDelta: pixelDelta(candidate, baselineResult),
+    frameCostDelta: frameCostDelta(candidate, baselineResult),
+    inspectionComparisons: inspectionPixelComparisons(candidate, baselineResult),
     costComparison: compareCost,
     costBudget: compareCost ? costBudget : null,
     costAttribution: compareCost ? scenario?.costAttribution ?? null : null,
     costPass,
   });
 }
+
+const directionalAtmosphere = evaluateDirectionalAtmosphere(comparisons);
+failures.push(...directionalAtmosphere.failures);
+const frameCostMatrix = frameCostMatrixSummary(comparisons);
 
 const winterNightCandidate = candidateResults.find((result) => result.id === "winter-night-lotl-high");
 const winterNightBaseline = baselineResults.find((result) => result.id === "winter-night-lotl-high");
@@ -551,18 +940,25 @@ if (winterNightCandidate && winterNightBaseline) {
   const warmRetention = baselineWarm > 0 ? candidateWarm / baselineWarm : null;
   const blownDelta = (winterNightCandidate.pixels.sky.blownShare ?? 0) - (winterNightBaseline.pixels.sky.blownShare ?? 0);
   const crushedDelta = (winterNightCandidate.pixels.sky.crushedShare ?? 0) - (winterNightBaseline.pixels.sky.crushedShare ?? 0);
+  const openSkyBlownDelta = (winterNightCandidate.pixels.openSky?.blownShare ?? 0) - (winterNightBaseline.pixels.openSky?.blownShare ?? 0);
+  const openSkyCrushedDelta = (winterNightCandidate.pixels.openSky?.crushedShare ?? 0) - (winterNightBaseline.pixels.openSky?.crushedShare ?? 0);
   winterNightControl = {
     candidateWarmBrightCount: candidateWarm,
     baselineWarmBrightCount: baselineWarm,
     warmBrightRetention: warmRetention === null ? null : Number(warmRetention.toFixed(5)),
+    // Raw broad-band deltas are retained for transparency even though that
+    // band is foreground-occluder-contaminated; the zero-delta gate uses the
+    // bare open-sky rectangle instead.
     skyBlownShareDelta: Number(blownDelta.toFixed(6)),
     skyCrushedShareDelta: Number(crushedDelta.toFixed(6)),
+    openSkyBlownShareDelta: Number(openSkyBlownDelta.toFixed(6)),
+    openSkyCrushedShareDelta: Number(openSkyCrushedDelta.toFixed(6)),
   };
   if (warmRetention === null || warmRetention < 0.95) {
     failures.push(`winter-night LOTL warm-bright pixel retention failed: candidate ${candidateWarm}, baseline ${baselineWarm}`);
   }
-  if (blownDelta > 0 || crushedDelta > 0) {
-    failures.push(`winter-night sky blown/crushed shares regressed: blown delta ${blownDelta}, crushed delta ${crushedDelta}`);
+  if (openSkyBlownDelta > 0 || openSkyCrushedDelta > 0) {
+    failures.push(`winter-night open-sky blown/crushed shares regressed: blown delta ${openSkyBlownDelta}, crushed delta ${openSkyCrushedDelta}`);
   }
 } else if (baselineArgument) {
   failures.push("missing paired winter-night LOTL baseline/candidate control");
@@ -577,6 +973,8 @@ const summary = {
   environment: {
     viewport: { width: 1280, height: 800 },
     chromiumArgs: VULKAN_ARGS,
+    proofLaneId: LANE_ID,
+    proofSerialization: "heavy-validation and browser-proof locks held",
     controlledScenarios: {
       qualityPreference: "high",
       firstPerson: true,
@@ -589,6 +987,8 @@ const summary = {
   scenarios: candidateResults,
   baselineScenarios: baselineResults,
   comparisons,
+  directionalAtmosphere,
+  frameCostMatrix,
   winterNightControl,
   totals: {
     scenarios: candidateResults.length,

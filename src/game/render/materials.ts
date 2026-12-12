@@ -56,6 +56,12 @@ export const ATMOSPHERE_UNIFORMS = {
   fogDensity: { value: 0.00042 },
   aerialDistanceDensity: { value: 0.00022 },
   aerialHeightDensity: { value: 0.00015 },
+  // Authored atmospheric-composition inference bounded by the clear/hazy
+  // presets: aerosol forward scatter is a fraction of the already-computed
+  // inscattered radiance, while the spectral term is the small wavelength-
+  // dependent portion of extinction rather than a global exposure control.
+  aerialForwardScatter: { value: 0.5 },
+  aerialSpectralExtinction: { value: 0.22 },
   fogMax: { value: 0.8 },
   fogDesat: { value: 0.16 },
   fogHeightFalloff: { value: 0.014 },
@@ -2544,6 +2550,46 @@ export function aerialPerspectiveFogFactor(sample: AerialPerspectiveFogSample): 
   return Math.min(1 - Math.exp(-(uniformDistanceOD + lowLevelOD)), sample.fogMax);
 }
 
+/** Zero-mean Rayleigh slope coefficients for representative red/green/blue
+ * wavelengths (650/530/470 nm), normalized against green and then mean-
+ * centered. Their exact sum is zero, so the spectral transmission redistributes
+ * chromatic extinction around the PR114 scalar optical depth rather than adding
+ * an exposure control. */
+export const AERIAL_SPECTRAL_EXTINCTION_COEFFICIENTS = [-0.57765033, -0.01967861, 0.59732894] as const;
+
+/** Dimensionless sun-relative single-scatter scale mirrored exactly in GLSL.
+ * Extinction remains direction independent; this term only apportions the
+ * radiance scattered into the view ray. The approximation combines the
+ * symmetric Rayleigh `(1 + cos²θ)` lobe with a moderate aerosol
+ * Henyey-Greenstein lobe (`g = 0.5`, 75% aerosol weight chosen for the hazy
+ * UVA preset range). Both phase lobes omit the same positive normalization
+ * factor, which cancels when the mixture is normalized to exactly one at side
+ * scatter, thereby preserving PR114's perpendicular/near-field calibration. The finite clamp is
+ * a whiteout guard for exact sun alignment rather than a distance retune. */
+export function aerialDirectionalInscatterScale(sunwardDot: number, forwardScatterAmount: number): number {
+  const cosTheta = Math.max(-1, Math.min(1, sunwardDot));
+  const aerosolG = 0.5;
+  const aerosolWeight = 0.75;
+  const rayleighWeight = 1 - aerosolWeight;
+  const gg = aerosolG * aerosolG;
+  const denominator = 1 + gg - 2 * aerosolG * cosTheta;
+  const aerosolPhase = (1 - gg) / (denominator * Math.sqrt(denominator));
+  const rayleighPhase = 0.75 * (1 + cosTheta * cosTheta);
+  const sideDenominator = 1 + gg;
+  const sideAerosolPhase = (1 - gg) / (sideDenominator * Math.sqrt(sideDenominator));
+  const sidePhase = rayleighWeight * 0.75 + aerosolWeight * sideAerosolPhase;
+  const normalizedPhase = (rayleighWeight * rayleighPhase + aerosolWeight * aerosolPhase) / sidePhase;
+  return Math.max(0.86, Math.min(1.58, 1 + forwardScatterAmount * (normalizedPhase - 1)));
+}
+
+/** Spectrally dependent surface-transmission multiplier relative to the
+ * scalar PR114 extinction partition. Positive coefficients extinct more
+ * strongly; the coefficient vector above is zero-mean, making the multiplier
+ * exactly one at zero optical depth and preventing a systematic exposure shift. */
+export function aerialSpectralTransmissionMultiplier(totalOpticalDepth: number, spectralCoefficient: number, spectralExtinction: number): number {
+  return Math.exp(-totalOpticalDepth * spectralExtinction * spectralCoefficient);
+}
+
 export const ATMOSPHERIC_FOG_UNIFORM_DECLARATIONS = /* glsl */ `
 uniform vec3 uvaHorizonAway;
 uniform vec3 uvaHorizonSun;
@@ -2551,6 +2597,8 @@ uniform vec2 uvaSunAzimuth;
 uniform float uvaFogDensity;
 uniform float uvaAerialDistanceDensity;
 uniform float uvaAerialHeightDensity;
+uniform float uvaAerialForwardScatter;
+uniform float uvaAerialSpectralExtinction;
 uniform float uvaFogMax;
 uniform float uvaFogDesat;
 uniform float uvaFogHeightFalloff;
@@ -2563,6 +2611,8 @@ export function bindAtmosphericFogUniforms(uniforms: Record<string, THREE.IUnifo
   uniforms.uvaFogDensity = ATMOSPHERE_UNIFORMS.fogDensity;
   uniforms.uvaAerialDistanceDensity = ATMOSPHERE_UNIFORMS.aerialDistanceDensity;
   uniforms.uvaAerialHeightDensity = ATMOSPHERE_UNIFORMS.aerialHeightDensity;
+  uniforms.uvaAerialForwardScatter = ATMOSPHERE_UNIFORMS.aerialForwardScatter;
+  uniforms.uvaAerialSpectralExtinction = ATMOSPHERE_UNIFORMS.aerialSpectralExtinction;
   uniforms.uvaFogMax = ATMOSPHERE_UNIFORMS.fogMax;
   uniforms.uvaFogDesat = ATMOSPHERE_UNIFORMS.fogDesat;
   uniforms.uvaFogHeightFalloff = ATMOSPHERE_UNIFORMS.fogHeightFalloff;
@@ -2570,8 +2620,24 @@ export function bindAtmosphericFogUniforms(uniforms: Record<string, THREE.IUnifo
 
 /** Shared directional aerial-extinction chunk. The world-position expression
  * is the only material-local input so Lambert world materials and the
- * photographic colonnade paver cannot drift into separate fog models. */
-export function createAtmosphericFogChunk(worldPositionExpression: string): string {
+ * photographic colonnade paver cannot drift into separate fog models. The
+ * scene-linear adapter is used by the owned Lambert materials before tone
+ * mapping; the post-output adapter is retained for the photographic paver
+ * integration point. Both adapters evaluate the same optical depth, spectral
+ * extinction, desaturation, and inscatter model. */
+export function createAtmosphericFogChunk(worldPositionExpression: string, transferAdapter: "scene-linear" | "post-output" = "post-output"): string {
+  const decodeSurface = transferAdapter === "scene-linear"
+    ? "vec3 uvaSurfaceLinear = gl_FragColor.rgb;"
+    : "vec3 uvaSurfaceLinear = sRGBTransferEOTF(vec4(gl_FragColor.rgb, 1.0)).rgb;";
+  const toneMapHorizon = transferAdapter === "scene-linear"
+    ? ""
+    : `#if defined( TONE_MAPPING )
+  uvaHorizonLinear = toneMapping(uvaHorizonLinear);
+#endif`;
+  const encodeOutput = transferAdapter === "scene-linear"
+    ? "gl_FragColor.rgb = uvaFoggedLinear;"
+    : "gl_FragColor.rgb = sRGBTransferOETF(vec4(uvaFoggedLinear, 1.0)).rgb;";
+  const spectralTransmissionCoefficients = AERIAL_SPECTRAL_EXTINCTION_COEFFICIENTS.map((coefficient) => glslFloat(-coefficient)).join(", ");
   return /* glsl */ `
 #ifdef USE_FOG
 vec3 uvaRay = ${worldPositionExpression} - cameraPosition;
@@ -2580,9 +2646,15 @@ if (uvaDistance > 0.001) {
   vec3 uvaDir = uvaRay / uvaDistance;
   float uvaFlatLength = max(length(uvaDir.xz), 0.0001);
   vec2 uvaFlatDir = uvaDir.xz / uvaFlatLength;
-  float uvaToSun = max(dot(uvaFlatDir, uvaSunAzimuth), 0.0);
+  float uvaSunwardDot = clamp(dot(uvaFlatDir, uvaSunAzimuth), -1.0, 1.0);
+  float uvaToSun = max(uvaSunwardDot, 0.0);
   uvaToSun = uvaToSun * uvaToSun * uvaToSun;
   vec3 uvaHorizon = mix(uvaHorizonAway, uvaHorizonSun, uvaToSun);
+  float uvaAerosolDenominator = 1.25 - uvaSunwardDot;
+  float uvaAerosolPhase = 0.75 / (uvaAerosolDenominator * sqrt(uvaAerosolDenominator));
+  float uvaRayleighPhase = 0.75 * (1.0 + uvaSunwardDot * uvaSunwardDot);
+  float uvaScatterPhase = (0.25 * uvaRayleighPhase + 0.75 * uvaAerosolPhase) / 0.5899922359;
+  float uvaInscatterScale = clamp(1.0 + uvaAerialForwardScatter * (uvaScatterPhase - 1.0), 0.86, 1.58);
   float uvaRayRise = ${worldPositionExpression}.y - cameraPosition.y;
   float uvaFalloff = max(uvaFogHeightFalloff, 0.0001);
   float uvaHeightDensity;
@@ -2595,21 +2667,27 @@ if (uvaDistance > 0.001) {
   float uvaUniformDistanceOD = uvaAerialDistanceDensity * uvaDistance;
   float uvaAnalyticHeightIntegral = uvaDistance * uvaHeightDensity;
   float uvaLowLevelOD = uvaAerialHeightDensity * uvaAnalyticHeightIntegral;
-  float uvaFogFactor = min(1.0 - exp(-(uvaUniformDistanceOD + uvaLowLevelOD)), uvaFogMax);
-  vec3 uvaHorizonOutput = uvaHorizon;
-#if defined( TONE_MAPPING )
-  uvaHorizonOutput = toneMapping(uvaHorizonOutput);
-#endif
-  uvaHorizonOutput = linearToOutputTexel(vec4(uvaHorizonOutput, 1.0)).rgb;
-  vec3 uvaGrey = vec3(dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114)));
-  gl_FragColor.rgb = mix(gl_FragColor.rgb, uvaGrey, uvaFogDesat * uvaFogFactor);
-  gl_FragColor.rgb = mix(gl_FragColor.rgb, uvaHorizonOutput, uvaFogFactor);
+  float uvaTotalOpticalDepth = uvaUniformDistanceOD + uvaLowLevelOD;
+  float uvaFogFactor = min(1.0 - exp(-uvaTotalOpticalDepth), uvaFogMax);
+  // Apply zero-mean spectral transmission and mix transmitted surface radiance
+  // against directionally scaled inscatter in linear light. Lambert materials
+  // invoke this before tone mapping; the paver's fixed integration point uses
+  // the post-output adapter rather than adding a pass.
+  ${decodeSurface}
+  vec3 uvaTransmission = exp(vec3(${spectralTransmissionCoefficients}) * (uvaTotalOpticalDepth * uvaAerialSpectralExtinction));
+  uvaSurfaceLinear *= uvaTransmission;
+  vec3 uvaHorizonLinear = uvaHorizon * uvaInscatterScale;
+${toneMapHorizon}
+  vec3 uvaGrey = vec3(dot(uvaSurfaceLinear, vec3(0.2126, 0.7152, 0.0722)));
+  uvaSurfaceLinear = mix(uvaSurfaceLinear, uvaGrey, uvaFogDesat * uvaFogFactor);
+  vec3 uvaFoggedLinear = mix(uvaSurfaceLinear, uvaHorizonLinear, uvaFogFactor);
+  ${encodeOutput}
 }
 #endif
 `;
 }
 
-export const ATMOSPHERIC_FOG = createAtmosphericFogChunk("vUvaWorldPosition");
+export const ATMOSPHERIC_FOG = createAtmosphericFogChunk("vUvaWorldPosition", "scene-linear");
 
 export type StylizedSurfaceDetailMode = "full" | "simple" | "none";
 
@@ -2735,12 +2813,14 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
             : MINIMAL_SURFACE_DETAIL_COLOR,
       )
       .replace(LAMBERT_OUTGOING, surfaceDetailMode === "full" ? STYLIZED_OUTGOING_WITH_BACKING : STYLIZED_OUTGOING)
-      .replace(FOG_INCLUDE, ATMOSPHERIC_FOG);
+      .replace("#include <tonemapping_fragment>", `${ATMOSPHERIC_FOG}
+        #include <tonemapping_fragment>`)
+      .replace(FOG_INCLUDE, "");
   };
   // Keep the established material-response cache lineage explicit while adding
   // the v21 central-paver photographic residual response; the composed key
   // remains unique per shader generation and surface-detail mode.
-  material.customProgramCacheKey = () => `uva-stylized-lambert-v15-material-response-v23-curved-bluestone-single-fetch-r4atm1-aerial-${surfaceDetailMode}`;
+  material.customProgramCacheKey = () => `uva-stylized-lambert-v15-material-response-v23-curved-bluestone-single-fetch-r4atm2c-scene-linear-spectral-inscatter-${surfaceDetailMode}`;
   material.userData.uvaStylizedLightingVersion = 20;
 }
 

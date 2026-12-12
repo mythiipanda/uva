@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { describe, expect, it, vi } from "vitest";
 import { AUTUMN_FOLIAGE, BRICK, COLUMN_WHITE, CONCRETE, GLASS, GRASS, GRASS_DARK, PARKING, PATH, PATH_BLEND, PATH_EDGE, ROAD, ROOF_DARK, ROOF_SLATE, SKY_PRESETS, TRIM_WHITE } from "../src/game/materials/palette";
-import { aerialHeightDensityMultiplier, aerialPerspectiveFogFactor, applyStylizedLighting, ATMOSPHERE_UNIFORMS, createWorldMaterials } from "../src/game/render/materials";
+import { AERIAL_SPECTRAL_EXTINCTION_COEFFICIENTS, aerialDirectionalInscatterScale, aerialHeightDensityMultiplier, aerialPerspectiveFogFactor, aerialSpectralTransmissionMultiplier, applyStylizedLighting, ATMOSPHERE_UNIFORMS, createAtmosphericFogChunk, createWorldMaterials } from "../src/game/render/materials";
 import { QUALITY_PROFILES, shadowNormalBias } from "../src/game/render/quality";
 import { directionalShadowBasis, directionalShadowNormalBiasScale, directionalShadowSoftnessScale, projectOntoShadowBasis } from "../src/game/render/shadows";
 import { atmosphereFogDistances, EVENING_ARTIFICIAL_LIGHT_GOLDEN_SCALE, SkyRig } from "../src/game/world/sky";
@@ -117,6 +117,43 @@ describe("designed atmosphere", () => {
     expect(aerialHeightDensityMultiplier(1000, 1000, 0.011)).toBe(0.55);
   });
 
+  it("keeps sun-relative inscatter normalized at side scatter and bounded in forward/backscatter", () => {
+    const strength = ATMOSPHERE_UNIFORMS.aerialForwardScatter.value;
+    expect(strength).toBeCloseTo(0.5, 8);
+    expect(aerialDirectionalInscatterScale(0, strength)).toBeCloseTo(1, 8);
+    expect(aerialDirectionalInscatterScale(1, strength)).toBeCloseTo(1.58, 8);
+    expect(aerialDirectionalInscatterScale(0.5, strength)).toBeCloseTo(1.432554987, 8);
+    expect(aerialDirectionalInscatterScale(-0.5, strength)).toBeCloseTo(0.9045410534, 8);
+    expect(aerialDirectionalInscatterScale(-1, strength)).toBeCloseTo(0.9590455888, 8);
+    expect(aerialDirectionalInscatterScale(1, strength)).toBeGreaterThan(aerialDirectionalInscatterScale(0, strength));
+    expect(aerialDirectionalInscatterScale(0, strength)).toBeGreaterThan(aerialDirectionalInscatterScale(-0.5, strength));
+    for (const dot of [-1, -0.5, 0, 0.5, 1]) expect(aerialDirectionalInscatterScale(dot, 0)).toBe(1);
+    expect(aerialDirectionalInscatterScale(2, strength)).toBe(aerialDirectionalInscatterScale(1, strength));
+  });
+
+  it("keeps spectral transmission Rayleigh-derived, zero-mean, and identity at zero optical depth", () => {
+    const coefficients = AERIAL_SPECTRAL_EXTINCTION_COEFFICIENTS;
+    expect(coefficients[0] + coefficients[1] + coefficients[2]).toBeCloseTo(0, 12);
+    expect(coefficients[0]).toBeCloseTo(-0.5776503312, 8);
+    expect(coefficients[1]).toBeCloseTo(-0.0196786075, 8);
+    expect(coefficients[2]).toBeCloseTo(0.5973289387, 8);
+    const opticalDepth = 0.5;
+    const extinction = ATMOSPHERE_UNIFORMS.aerialSpectralExtinction.value;
+    expect(extinction).toBeCloseTo(0.22, 8);
+    const red = aerialSpectralTransmissionMultiplier(opticalDepth, coefficients[0], extinction);
+    const green = aerialSpectralTransmissionMultiplier(opticalDepth, coefficients[1], extinction);
+    const blue = aerialSpectralTransmissionMultiplier(opticalDepth, coefficients[2], extinction);
+    expect(red).toBeCloseTo(1.0656037463, 8);
+    expect(green).toBeCloseTo(1.0021669914, 8);
+    expect(blue).toBeCloseTo(0.9364059556, 8);
+    expect(red * green * blue).toBeCloseTo(1, 10);
+    expect(red).toBeGreaterThan(green);
+    expect(green).toBeGreaterThan(blue);
+    for (const coefficient of coefficients) {
+      expect(aerialSpectralTransmissionMultiplier(0, coefficient, extinction)).toBe(1);
+    }
+  });
+
   it("keeps the material palette aligned to the UVA design language", () => {
     const luminance = (hex: number) => {
       const color = new THREE.Color(hex);
@@ -189,6 +226,7 @@ describe("designed atmosphere", () => {
         "#include <lights_lambert_pars_fragment>",
         "#include <color_fragment>",
         "vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;",
+        "#include <tonemapping_fragment>",
         "#include <fog_fragment>",
       ].join("\n"),
     };
@@ -261,18 +299,45 @@ describe("designed atmosphere", () => {
     expect(shader.fragmentShader).toContain("uvaUniformDistanceOD = uvaAerialDistanceDensity * uvaDistance");
     expect(shader.fragmentShader).toContain("uvaAnalyticHeightIntegral = uvaDistance * uvaHeightDensity");
     expect(shader.fragmentShader).toContain("uvaLowLevelOD = uvaAerialHeightDensity * uvaAnalyticHeightIntegral");
-    expect(shader.fragmentShader).toContain("min(1.0 - exp(-(uvaUniformDistanceOD + uvaLowLevelOD)), uvaFogMax)");
+    expect(shader.fragmentShader).toContain("uvaTotalOpticalDepth = uvaUniformDistanceOD + uvaLowLevelOD");
+    expect(shader.fragmentShader).toContain("min(1.0 - exp(-uvaTotalOpticalDepth), uvaFogMax)");
     expect(shader.fragmentShader).not.toContain("uvaFogDensity * uvaFogDensity * uvaDistance * uvaDistance");
     expect(shader.fragmentShader).toContain("uvaFogHeightFalloff");
     expect(shader.fragmentShader).toContain("#ifdef USE_FOG");
     expect(shader.fragmentShader).toContain("uvaFogDesat * uvaFogFactor");
-    expect(shader.fragmentShader).toContain("toneMapping(uvaHorizonOutput)");
-    expect(shader.fragmentShader).toContain("linearToOutputTexel(vec4(uvaHorizonOutput, 1.0))");
+    expect(shader.fragmentShader).toContain("uvaSunwardDot = clamp(dot(uvaFlatDir, uvaSunAzimuth), -1.0, 1.0)");
+    expect(shader.fragmentShader).toContain("uvaAerosolDenominator = 1.25 - uvaSunwardDot");
+    expect(shader.fragmentShader).toContain("uvaScatterPhase = (0.25 * uvaRayleighPhase + 0.75 * uvaAerosolPhase) / 0.5899922359");
+    expect(shader.fragmentShader).toContain("clamp(1.0 + uvaAerialForwardScatter * (uvaScatterPhase - 1.0), 0.86, 1.58)");
+    expect(shader.fragmentShader).toContain("uvaHorizonLinear = uvaHorizon * uvaInscatterScale");
+    expect(shader.fragmentShader).toContain("vec3 uvaSurfaceLinear = gl_FragColor.rgb;");
+    expect(shader.fragmentShader).not.toContain("sRGBTransferEOTF(vec4(gl_FragColor.rgb, 1.0)).rgb");
+    expect(shader.fragmentShader).toContain("exp(vec3(0.57765033, 0.01967861, -0.59732894) * (uvaTotalOpticalDepth * uvaAerialSpectralExtinction))");
+    expect(shader.fragmentShader).toContain("uvaSurfaceLinear *= uvaTransmission");
+    expect(shader.fragmentShader).toContain("dot(uvaSurfaceLinear, vec3(0.2126, 0.7152, 0.0722))");
+    expect(shader.fragmentShader).toContain("gl_FragColor.rgb = uvaFoggedLinear;");
+    expect(shader.fragmentShader).not.toContain("sRGBTransferOETF(vec4(uvaFoggedLinear, 1.0)).rgb");
+    expect(shader.fragmentShader).not.toContain("toneMapping(uvaHorizonLinear)");
+    expect(shader.fragmentShader.indexOf("#ifdef USE_FOG")).toBeGreaterThanOrEqual(0);
+    expect(shader.fragmentShader.indexOf("#ifdef USE_FOG")).toBeLessThan(shader.fragmentShader.indexOf("#include <tonemapping_fragment>"));
+    expect(shader.fragmentShader).not.toContain("#include <fog_fragment>");
     expect(shader.uniforms.uvaHorizonAway).toBe(ATMOSPHERE_UNIFORMS.horizonAway);
     expect(shader.uniforms.uvaFogHeightFalloff).toBe(ATMOSPHERE_UNIFORMS.fogHeightFalloff);
     expect(shader.uniforms.uvaAerialDistanceDensity).toBe(ATMOSPHERE_UNIFORMS.aerialDistanceDensity);
     expect(shader.uniforms.uvaAerialHeightDensity).toBe(ATMOSPHERE_UNIFORMS.aerialHeightDensity);
+    expect(shader.uniforms.uvaAerialForwardScatter).toBe(ATMOSPHERE_UNIFORMS.aerialForwardScatter);
+    expect(shader.uniforms.uvaAerialSpectralExtinction).toBe(ATMOSPHERE_UNIFORMS.aerialSpectralExtinction);
     material.dispose();
+  });
+
+
+  it("keeps the paver post-output adapter explicit while sharing the same transport math", () => {
+    const chunk = createAtmosphericFogChunk("vUvaPaverWorldPosition");
+    expect(chunk).toContain("uvaTotalOpticalDepth = uvaUniformDistanceOD + uvaLowLevelOD");
+    expect(chunk).toContain("uvaHorizonLinear = uvaHorizon * uvaInscatterScale");
+    expect(chunk).toContain("sRGBTransferEOTF(vec4(gl_FragColor.rgb, 1.0)).rgb");
+    expect(chunk).toContain("toneMapping(uvaHorizonLinear)");
+    expect(chunk).toContain("sRGBTransferOETF(vec4(uvaFoggedLinear, 1.0)).rgb");
   });
 
   it("uses stable shadow filtering while preserving compression-adaptive aperture guards", () => {

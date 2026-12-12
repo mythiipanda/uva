@@ -102,7 +102,9 @@ describe("R1TURFTEX1 Grass001 turf microtexture residual atlas", () => {
     expect(groundCoverSource).toContain("texture2D(uvaTurfMicrotextureAtlas, uvaTurfPhotoUvB, uvaTurfPhotoLodBias)");
     expect(groundCoverSource.match(/texture2D\(uvaTurfMicrotextureAtlas/g) ?? []).toHaveLength(TURF_MICROTEXTURE_MAX_SHADER_READS_PER_FRAGMENT);
     expect(groundCoverSource).toContain("never donor albedo");
-    expect(groundCoverSource).toContain("turf-distance-fade-v23-turfphoto1");
+    expect(groundCoverSource).toContain("uvaTurfPhotoDomainWarp");
+    expect(groundCoverSource).toContain("uvaTurfPhotoSample.b * 2.0 - 1.0) * 0.08");
+    expect(groundCoverSource).toContain("turf-distance-fade-v24-turfgrade1");
     expect(manifest.runtimeUse.maximumTextureReadsPerFragment).toBe(2);
     expect(manifest.runtimeUse.ownership).toContain("instanced turf color cascade");
   });
