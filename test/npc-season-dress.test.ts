@@ -216,7 +216,7 @@ describe("NPC seasonal dress", () => {
     const fs = await import("node:fs/promises");
     const source = await fs.readFile(new URL("../src/game/core/GameEngine.ts", import.meta.url), "utf8");
     expect(source).toContain("if (this.engineOptions.proofHideLocalAvatar !== true) {");
-    expect(source).toContain("this.blobShadows?.add(this.controller.transform.x, this.controller.transform.z, 0.6, playerGround);");
+    expect(source).toContain("this.blobShadows?.add(this.controller.transform.x, this.controller.transform.z, 0.6, playerGround, this.controller.state.facingYaw, \"humanoid\");");
     const bridgeIndex = source.indexOf("setNpcDressSeason(this.settings.season);");
     const runtimeGuardIndex = source.indexOf("if (!this.systems) return;", bridgeIndex);
     expect(bridgeIndex).toBeGreaterThanOrEqual(0);
