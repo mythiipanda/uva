@@ -26,7 +26,6 @@ import {
   pushBeamBetween,
   pushBox,
   pushClassicalColumn,
-  pushDome,
   pushOrientedVerticalPanel,
   pushPediment,
   pushPrism,
@@ -51,11 +50,33 @@ export const ROTUNDA_ARCHITECTURAL_HEIGHT_EVIDENCE = {
   porticoColumnShaftMeters: 7.163,
 } as const;
 
+export const ROTUNDA_HABS_MEASURED_ELEVATION_EVIDENCE = {
+  source: "Historic American Buildings Survey, University of Virginia Rotunda, HABS VA-193-A sheet 1 south facade elevation",
+  columnHeightMeters: 28.5 * 0.3048,
+  entablatureHeightMeters: (5 + 4 / 12) * 0.3048,
+  // The sheet does not print a numeric pediment rise. This value is the
+  // existing measured-elevation reading: the drawn triangular rise is about
+  // 0.45 of the pediment half-span, and it is retained only as a proportioned
+  // elevation correction rather than joinery-level evidence.
+  derivedPedimentRiseMeters: 3.8,
+  // The same sheet labels the columns as three feet in diameter. The visual
+  // radius remains collision-preserving below because the shared collision
+  // contract is outside this lane's ownership.
+  columnDiameterMeters: 3 * 0.3048,
+} as const;
+
+export const ROTUNDA_MEASURED_TERRAIN_GROUNDING = {
+  source: "USGS VA_Central_D24 terrain sampler plus shipped Lawn physical section; north/rear grade is lower than the south stair-bottom reference",
+  podiumBottomY: -2.05,
+  rearMassingBottomY: -4.25,
+  annotation: "Extends existing basement/retaining masses down into measured lower north and side grades without changing footprint, collision polygons, terrace elevations, or above-grade massing. The deeper rear value follows the measured northeast/northwest slope at the rear-wing outer corners. Exact exposed north-face basement fenestration is not evidenced in the south-elevation sheet and is therefore not invented.",
+} as const;
+
 const SOFFIT_SHADOW = 0xb0a696;
 const STAIR_RISER_SHADOW = 0x8f887d;
 const STAIR_SIDE_STONE = 0xd0c8ba;
 const podiumTerraceY = 2.1;
-const porticoColumnHeight = 8.7;
+const porticoColumnHeight = ROTUNDA_HABS_MEASURED_ELEVATION_EVIDENCE.columnHeightMeters;
 
 export const ROTUNDA_SOUTH_PORTICO_MODEL = {
   z: 12.55,
@@ -93,7 +114,8 @@ export const ROTUNDA_CLOSE_RANGE_DETAIL_MODEL = {
 } as const;
 
 const entablatureBaseY = podiumTerraceY + porticoColumnHeight;
-const entablatureTopY = 13.05;
+const entablatureTopY = entablatureBaseY + ROTUNDA_HABS_MEASURED_ELEVATION_EVIDENCE.entablatureHeightMeters;
+const pedimentApexY = entablatureTopY + ROTUNDA_HABS_MEASURED_ELEVATION_EVIDENCE.derivedPedimentRiseMeters;
 const domeSpringingY = ROTUNDA_ARCHITECTURAL_HEIGHT_EVIDENCE.wallBeforeDomeMeters;
 const domeCrownY = domeSpringingY + ROTUNDA_ARCHITECTURAL_HEIGHT_EVIDENCE.domeRiseMeters;
 
@@ -110,7 +132,7 @@ export const ROTUNDA_VERTICAL_PROPORTIONS = {
     columnHeight: porticoColumnHeight,
     entablatureBaseY,
     entablatureTopY,
-    pedimentApexY: 16.85,
+    pedimentApexY,
     southDepth: 6.2,
     northDepth: 3.15,
   },
@@ -174,6 +196,9 @@ function pushShallowRotundaDome(
     a: ReturnType<typeof point>,
     c: ReturnType<typeof point>,
     d: ReturnType<typeof point>,
+    ta: number,
+    tc: number,
+    td: number,
   ): void => {
     sink.positions.push(
       a.position[0], a.position[1], a.position[2],
@@ -185,7 +210,7 @@ function pushShallowRotundaDome(
       c.normal[0], c.normal[1], c.normal[2],
       d.normal[0], d.normal[1], d.normal[2],
     );
-    sink.colors.push(r, g, b, r, g, b, r, g, b);
+    sink.colors.push(r * ta, g * ta, b * ta, r * tc, g * tc, b * tc, r * td, g * td, b * td);
     sink.triangleCount += 1;
   };
   // Use the same outer-to-inner ring triangulation as the proven shared dome
@@ -201,8 +226,15 @@ function pushShallowRotundaDome(
       const p01 = point(a1, q0);
       const p11 = point(a1, q1);
       const p10 = point(a0, q1);
-      emit(p00, p01, p11);
-      if (band < rings - 1) emit(p00, p11, p10);
+      // The HABS south elevation and photographic evidence show horizontal
+      // metal course lines rather than a blank balloon. Each existing ring
+      // boundary carries a restrained lower-edge shadow and upper-edge lift,
+      // so the course reading costs zero added triangles and does not invent
+      // radial seam spacing or panel dimensions.
+      const lowerCourseEdgeTint = 0.93;
+      const upperCourseEdgeTint = 1.0;
+      emit(p00, p01, p11, lowerCourseEdgeTint, lowerCourseEdgeTint, upperCourseEdgeTint);
+      if (band < rings - 1) emit(p00, p11, p10, lowerCourseEdgeTint, upperCourseEdgeTint, upperCourseEdgeTint);
     }
   }
 }
@@ -446,6 +478,104 @@ function pushArchedFanlightAssembly(
   }
 }
 
+/** Additional Rotunda-specific sash divisions over the shared single-meeting-
+ * rail aperture. The HABS elevation and photographic reference read as a
+ * four-lite-wide, five-row sash rhythm at walking distance. This adds only
+ * the restrained interior bars; exact historic putty profiles and sash joinery
+ * are not claimed. */
+function pushRotundaSashGrid(
+  sink: ReturnType<typeof createSink>,
+  frame: VerticalPlaneFrame,
+  centerY: number,
+  width: number,
+  height: number,
+  outwardOffset: number,
+): void {
+  const y0 = centerY - height / 2 + 0.045;
+  const y1 = centerY + height / 2 - 0.045;
+  const half = width / 2 - 0.04;
+  for (const h of [-width / 6, 0, width / 6]) {
+    pushPlaneStrip(sink, frame, h, y0, h, y1, 0.038, outwardOffset, TRIM_WHITE, true);
+  }
+  for (const fraction of [1 / 5, 2 / 5, 3 / 5, 4 / 5]) {
+    const y = centerY - height / 2 + height * fraction;
+    pushPlaneStrip(sink, frame, -half, y, half, y, 0.036, outwardOffset, TRIM_WHITE, true);
+  }
+}
+
+/** Restrained planar pedimented head used only where the measured HABS south
+ * elevation shows triangular caps over the first-floor door and flanking sash
+ * windows. The pieces are thin walking-scale construction cues layered proud
+ * of the already physical lintels, not carved ornament. */
+function pushPlanarPedimentedHead(
+  sink: ReturnType<typeof createSink>,
+  frame: VerticalPlaneFrame,
+  baseY: number,
+  width: number,
+  rise: number,
+  outwardOffset: number,
+): void {
+  const half = width / 2;
+  const trim = Math.min(0.105, width * 0.04);
+  const innerHalf = half - trim * 0.75;
+  const panelBaseY = baseY + trim * 0.42;
+  const apexY = baseY + rise;
+  const panelApexY = apexY - trim * 0.85;
+  pushPlaneTriangleDouble(
+    sink,
+    planePoint(frame, -innerHalf, panelBaseY, outwardOffset - 0.008),
+    planePoint(frame, innerHalf, panelBaseY, outwardOffset - 0.008),
+    planePoint(frame, 0, panelApexY, outwardOffset - 0.008),
+    frame,
+    TRIM_WHITE,
+    true,
+  );
+  pushPlaneStrip(sink, frame, -half, baseY, half, baseY, trim, outwardOffset, TRIM_WHITE, true);
+  pushPlaneStrip(sink, frame, -half, baseY, 0, apexY, trim, outwardOffset, TRIM_WHITE, true);
+  pushPlaneStrip(sink, frame, 0, apexY, half, baseY, trim, outwardOffset, TRIM_WHITE, true);
+}
+
+/** Larger arched lower-terrace doorway bay. HABS/photographic evidence shows
+ * dark arched doorways beside the broad stair within the same fanlight arcade
+ * family. Dimensions are compressed to the existing five-bay terrace rhythm;
+ * no interior plan or door joinery is invented. */
+function pushArchedPassageAssembly(
+  sink: ReturnType<typeof createSink>,
+  frame: VerticalPlaneFrame,
+  y0: number,
+  width: number,
+  height: number,
+): void {
+  const radius = width * 0.5;
+  const rectangularHeight = Math.max(0.18, height - radius);
+  const springY = y0 + rectangularHeight;
+  const planes = pushArchedApertureRelief(sink, sink, frame, y0, width, rectangularHeight, {
+    masonryHex: STONE,
+    revealHex: TRIM_WHITE,
+    trimHex: TRIM_WHITE,
+    glassHex: LAMP_DARK,
+    glassTint: 0.72,
+    trimWidthMeters: 0.13,
+    archSegments: ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.lowerFanlightArchSegments,
+    revealDepthMeters: OPENING_RECESS_EVIDENCE.revealDepthMeters,
+    physicalSill: false,
+  });
+  // A single transom bar separates the dark doorway portion from the arched
+  // fanlight zone without inventing panel or hinge-level joinery.
+  pushPlaneStrip(
+    sink,
+    frame,
+    -width / 2 + 0.05,
+    springY,
+    width / 2 - 0.05,
+    springY,
+    0.07,
+    planes.sashFaceOffsetMeters + 0.006,
+    TRIM_WHITE,
+    true,
+  );
+}
+
 function archPanel(
   sink: ReturnType<typeof createSink>,
   angle: number,
@@ -613,7 +743,7 @@ export function buildRotundaLandmark(
   // framed openings that read strongly from the Lawn and the southeast approach.
   pushPrism(sink, 0, 0, 14.1, 14.1, 0, 0.36, 32, STONE, true, true);
   pushPrism(sink, 0, 0, 13.55, 13.55, 0.34, 0.72, 32, STONE, true, true);
-  pushPrism(sink, 0, 0, 12.95, 12.95, 0.7, terraceY, 32, BRICK_DARK, false, true);
+  pushPrism(sink, 0, 0, 12.95, 12.95, ROTUNDA_MEASURED_TERRAIN_GROUNDING.podiumBottomY, terraceY, 32, BRICK_DARK, false, true);
   for (let i = 0; i < 12; i += 1) {
     const angle = -Math.PI * 0.82 + (i / 11) * Math.PI * 1.64;
     if (Math.abs(angle) < 0.32) continue;
@@ -629,7 +759,7 @@ export function buildRotundaLandmark(
     const wingZ = ROTUNDA_WINGS.centerT;
     const wingWidth = ROTUNDA_WINGS.width;
     const wingDepth = ROTUNDA_WINGS.depth;
-    pushBox(sink, wingX, wingZ, wingWidth, wingDepth, -0.65, terraceY - 0.08, BRICK_DARK);
+    pushBox(sink, wingX, wingZ, wingWidth, wingDepth, ROTUNDA_MEASURED_TERRAIN_GROUNDING.podiumBottomY, terraceY - 0.08, BRICK_DARK);
     pushBox(sink, wingX, wingZ, wingWidth + 0.3, wingDepth + 0.3, terraceY - 0.1, terraceY + 0.1, STONE);
     const bayWidth = wingWidth / ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.lowerWingFanlightBaysPerWing;
     const southFaceZ = wingZ + wingDepth / 2;
@@ -639,14 +769,22 @@ export function buildRotundaLandmark(
       // Five wider bays are a bounded walking-scale compression of the wing
       // rhythm rather than a surveyed opening count; this avoids the prior
       // toylike nine-arch repeat while retaining the evidenced arched type.
-      pushArchedFanlightAssembly(
-        sink,
-        { cx: x, cz: southFaceZ, ux: 1, uz: 0, nx: 0, nz: 1 },
-        0.34,
-        bayWidth * 0.48,
-        1.18,
-        LAMP_DARK,
-      );
+      const frame = { cx: x, cz: southFaceZ, ux: 1, uz: 0, nx: 0, nz: 1 };
+      const innermostTowardStair = side < 0
+        ? bay === ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.lowerWingFanlightBaysPerWing - 1
+        : bay === 0;
+      if (innermostTowardStair) {
+        pushArchedPassageAssembly(sink, frame, 0.2, Math.min(1.86, bayWidth * 0.42), 1.78);
+      } else {
+        pushArchedFanlightAssembly(
+          sink,
+          frame,
+          0.34,
+          bayWidth * 0.48,
+          1.18,
+          LAMP_DARK,
+        );
+      }
     }
     const outerFaceX = wingX + side * wingWidth / 2;
     const endBayDepth = wingDepth / 3;
@@ -689,7 +827,16 @@ export function buildRotundaLandmark(
     for (let i = 0; i < 16; i += 1) {
       const angle = (i / 16) * Math.PI * 2;
       const wrapped = Math.atan2(Math.sin(angle), Math.cos(angle));
-      if (Math.abs(wrapped) < 0.58) continue;
+      const frontPorticoSector = Math.abs(wrapped) < 0.58;
+      // The measured HABS south elevation directly supports the central bays
+      // behind the portico plus two curved side bays on either side. Rear/north
+      // fenestration is not extrapolated from that south-only sheet.
+      const southElevationSector = Math.abs(wrapped) < 1.25;
+      // The measured HABS south elevation shows three upper sash windows in
+      // the brick wall visible between/behind the portico columns. Only the
+      // lower row stays suppressed here because that zone is owned by the door
+      // and flanking first-floor window construction below.
+      if (row === 0 && frontPorticoSector) continue;
       // Physical punched-sash construction: the annulus is proud of the drum,
       // reveal planes return through the evidence-bounded depth, and glazing
       // remains strictly behind that exterior masonry plane. The wall radius is
@@ -697,17 +844,18 @@ export function buildRotundaLandmark(
       // claimed.
       const radialX = Math.sin(angle);
       const radialZ = Math.cos(angle);
-      pushRectangularApertureRelief(
+      const frame = {
+        cx: radialX * (drumR + 0.12),
+        cz: radialZ * (drumR + 0.12),
+        ux: Math.cos(angle),
+        uz: -Math.sin(angle),
+        nx: radialX,
+        nz: radialZ,
+      };
+      const planes = pushRectangularApertureRelief(
         sink,
         sink,
-        {
-          cx: radialX * (drumR + 0.12),
-          cz: radialZ * (drumR + 0.12),
-          ux: Math.cos(angle),
-          uz: -Math.sin(angle),
-          nx: radialX,
-          nz: radialZ,
-        },
+        frame,
         centerY,
         0.98,
         height,
@@ -716,10 +864,20 @@ export function buildRotundaLandmark(
           revealHex: TRIM_WHITE,
           trimHex: TRIM_WHITE,
           glassHex: GLASS,
+          sashBars: !southElevationSector,
           trimWidthMeters: 0.12,
           revealDepthMeters: ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.drumWindowRevealMeters,
         },
       );
+      if (row === 0 && southElevationSector) {
+        // The HABS south elevation carries triangular lower-window heads on
+        // the two curved side bays visible outside each edge of the portico.
+        // This is a silhouette cue only, not carved ornament.
+        pushPlanarPedimentedHead(sink, frame, centerY + height / 2 + 0.13, 1.44, 0.42, 0.265);
+      }
+      if (southElevationSector) {
+        pushRotundaSashGrid(sink, frame, centerY, 0.98, height, planes.sashFaceOffsetMeters + 0.004);
+      }
     }
   }
 
@@ -736,15 +894,18 @@ export function buildRotundaLandmark(
   pushShallowRotundaDome(sink, 0, 0, proportions.dome.radius, domeSpringingY, domeCrownY - domeSpringingY, 40, 11, COLUMN_WHITE);
 
   const capBaseY = domeCrownY - 0.04;
+  // HABS elevation and photographs show a low, dark, faceted crown skylight
+  // seated on a white curb, not a white miniature dome with a thin finial.
+  // The measured overall peak remains unchanged; only the cap construction
+  // reading is corrected, and the simpler frustum costs fewer triangles than
+  // the former stacked ornament.
   pushPrism(sink, 0, 0, 1.34, 1.46, capBaseY, capBaseY + 0.18, 16, COLUMN_WHITE, true, true);
-  pushPrism(sink, 0, 0, 1.08, 1.18, capBaseY + 0.16, capBaseY + 0.4, 16, COLUMN_WHITE, false, true);
-  pushDome(sink, 0, 0, 1.06, capBaseY + 0.38, 0.24, 16, 4, COLUMN_WHITE);
-  pushPrism(sink, 0, 0, 0.12, 0.04, capBaseY + 0.58, proportions.cap.peakY, 8, COLUMN_WHITE, true, true);
+  pushPrism(sink, 0, 0, 1.14, 0.44, capBaseY + 0.16, proportions.cap.peakY, 16, GLASS, true, true);
 
   const rear = proportions.rearMassing;
   for (const side of [-1, 1]) {
     const x = side * rear.wingCenterX;
-    pushBox(sink, x, rear.wingCenterZ, rear.wingWidth, rear.wingDepth, 0, rear.wallY, BRICK);
+    pushBox(sink, x, rear.wingCenterZ, rear.wingWidth, rear.wingDepth, ROTUNDA_MEASURED_TERRAIN_GROUNDING.rearMassingBottomY, rear.wallY, BRICK);
     pushBox(sink, x, rear.wingCenterZ, rear.wingWidth + 0.35, rear.wingDepth + 0.22, rear.wallY, rear.wallY + 0.18, TRIM_WHITE);
     pushBox(sink, x, rear.wingCenterZ, rear.wingWidth + 0.1, rear.wingDepth, rear.wallY + 0.18, rear.roofY, ROOF_SLATE);
   }
@@ -767,8 +928,12 @@ export function buildRotundaLandmark(
   pushBox(sink, 0, northZ, 17.0, northDepth - 0.15, proportions.portico.entablatureBaseY, proportions.portico.entablatureBaseY + 0.52, COLUMN_WHITE);
   pushBox(sink, 0, northZ, 17.18, northDepth, proportions.portico.entablatureBaseY + 0.5, proportions.portico.entablatureBaseY + 1.46, TRIM_WHITE);
   pushBox(sink, 0, northZ, 17.35, northDepth + 0.15, proportions.portico.entablatureBaseY + 1.42, proportions.portico.entablatureTopY, COLUMN_WHITE);
+  // Dentils read only when their gaps are shadowed. One restrained warm-gray
+  // backing strip sits just proud of each fascia while the white teeth project
+  // farther forward, avoiding hundreds of modeled tooth side faces.
+  pushBox(sink, 0, northFrontZ - 0.082, 15.0, 0.018, proportions.portico.entablatureBaseY + 1.13, proportions.portico.entablatureBaseY + 1.43, SOFFIT_SHADOW);
   for (let i = 0; i < 27; i += 1) {
-    pushBox(sink, -7.28 + i * 0.56, northFrontZ - 0.02, 0.24, 0.16, proportions.portico.entablatureBaseY + 1.14, proportions.portico.entablatureBaseY + 1.42, COLUMN_WHITE);
+    pushBox(sink, -7.28 + i * 0.56, northFrontZ - 0.13, 0.24, 0.11, proportions.portico.entablatureBaseY + 1.14, proportions.portico.entablatureBaseY + 1.42, COLUMN_WHITE);
   }
   // The shared recessed-pediment helper is south-facing; keep the north
   // tympanum as a simple prism rather than putting its recession on the wrong face.
@@ -777,7 +942,7 @@ export function buildRotundaLandmark(
   const northStepDepth = 4.9 / northStepCount;
   for (let i = 0; i < northStepCount; i += 1) {
     const stepY = Math.max(0.08, terraceY - (i / northStepCount) * terraceY);
-    pushBox(sink, 0, northFrontZ - northStepDepth * (i + 0.5), 15.4 + i * 0.32, northStepDepth + 0.04, 0, stepY, STONE);
+    pushBox(sink, 0, northFrontZ - northStepDepth * (i + 0.5), 15.4 + i * 0.32, northStepDepth + 0.04, ROTUNDA_MEASURED_TERRAIN_GROUNDING.podiumBottomY, stepY, STONE);
   }
 
   // Deep hexastyle south portico. Side return columns and a continuous ceiling
@@ -806,8 +971,9 @@ export function buildRotundaLandmark(
   pushBox(sink, 0, porticoZ - 0.02, 17.0, 6.05, entablatureBaseY, entablatureBaseY + 0.52, COLUMN_WHITE);
   pushBox(sink, 0, porticoZ + 0.01, 17.18, 6.2, entablatureBaseY + 0.5, entablatureBaseY + 1.46, TRIM_WHITE);
   pushBox(sink, 0, porticoZ + 0.04, 17.35, 6.35, entablatureBaseY + 1.42, entablatureTopY, COLUMN_WHITE);
+  pushBox(sink, 0, porticoZ + 3.223, 15.0, 0.018, entablatureBaseY + 1.13, entablatureBaseY + 1.43, SOFFIT_SHADOW);
   for (let i = 0; i < 27; i += 1) {
-    pushBox(sink, -7.28 + i * 0.56, porticoZ + 3.09, 0.24, 0.16, entablatureBaseY + 1.14, entablatureBaseY + 1.42, COLUMN_WHITE);
+    pushBox(sink, -7.28 + i * 0.56, porticoZ + 3.272, 0.24, 0.11, entablatureBaseY + 1.14, entablatureBaseY + 1.42, COLUMN_WHITE);
   }
   pushRecessedPediment(sink, 0, porticoZ + 0.03, 16.7, 5.8, entablatureTopY, proportions.portico.pedimentApexY, COLUMN_WHITE, {
     rakingCornice: 0.18,
@@ -878,22 +1044,30 @@ export function buildRotundaLandmark(
   pushBox(sink, -2.28, drumR + 0.17, 0.32, 0.18, terraceY, terraceY + 4.75, TRIM_WHITE);
   pushBox(sink, 2.28, drumR + 0.17, 0.32, 0.18, terraceY, terraceY + 4.75, TRIM_WHITE);
   pushBox(sink, 0, drumR + 0.18, 4.9, 0.2, terraceY + 4.58, terraceY + 4.92, TRIM_WHITE);
+  pushPlanarPedimentedHead(sink, frontFrame(0), terraceY + 4.98, 3.58, 0.54, 0.265);
   for (const x of [-4.35, 4.35]) {
-    pushRectangularApertureRelief(
+    const frame = frontFrame(x);
+    const windowCenterY = terraceY + 2.2;
+    const windowWidth = 0.94;
+    const windowHeight = 2.08;
+    const planes = pushRectangularApertureRelief(
       sink,
       sink,
-      frontFrame(x),
-      terraceY + 2.2,
-      0.94,
-      2.08,
+      frame,
+      windowCenterY,
+      windowWidth,
+      windowHeight,
       {
         masonryHex: STONE,
         revealHex: TRIM_WHITE,
         trimHex: TRIM_WHITE,
         glassHex: GLASS,
+        sashBars: false,
         trimWidthMeters: 0.13,
       },
     );
+    pushRotundaSashGrid(sink, frame, windowCenterY, windowWidth, windowHeight, planes.sashFaceOffsetMeters + 0.004);
+    pushPlanarPedimentedHead(sink, frame, windowCenterY + windowHeight / 2 + 0.13, 1.44, 0.42, 0.265);
   }
   pushSouthStairConstruction(sink, terraceY);
   pushSouthStairHandrails(sink, terraceY);
@@ -920,6 +1094,14 @@ export function buildRotundaLandmark(
   rotunda.name = "landmark-rotunda";
   rotunda.userData.features = {
     measuredHeightEvidence: true,
+    habsPorticoEntablatureHeight: true,
+    frontUpperSashOpenings: true,
+    pedimentedLowerFrontOpenings: true,
+    lowerPassageArches: true,
+    horizontalDomeCourseTinting: true,
+    darkCrownSkylight: true,
+    dentilShadowBacking: true,
+    terrainGroundedBasementMasses: true,
     recessedDrumWindowApertures: true,
     recessedLowerArchedOpenings: true,
     recessedPorticoDoorLeaves: true,
@@ -932,6 +1114,23 @@ export function buildRotundaLandmark(
       evidence: ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.source,
       revealDepthRangeMeters: ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.openingRevealEvidenceMeters,
       annotation: OPENING_RECESS_EVIDENCE.annotation,
+    },
+    porticoElevation: {
+      classification: "measured/derived",
+      evidence: ROTUNDA_HABS_MEASURED_ELEVATION_EVIDENCE.source,
+      columnHeightMeters: ROTUNDA_HABS_MEASURED_ELEVATION_EVIDENCE.columnHeightMeters,
+      entablatureHeightMeters: ROTUNDA_HABS_MEASURED_ELEVATION_EVIDENCE.entablatureHeightMeters,
+      pedimentRiseMeters: ROTUNDA_HABS_MEASURED_ELEVATION_EVIDENCE.derivedPedimentRiseMeters,
+    },
+    facadeReading: {
+      classification: "photo-backed/inferred",
+      evidence: "HABS south facade elevation and full-size Rotunda photograph reviewed in .artifacts/r3rotunda1/reference/",
+      annotation: "Upper front sash rhythm, pedimented lower opening heads, passage arches, horizontal dome courses, dentil shadowing, and dark low crown skylight are restrained walking-scale readings. Exact joinery spacing and north basement fenestration are not evidenced and are not claimed.",
+    },
+    terrainGrounding: {
+      classification: "measured/derived",
+      evidence: ROTUNDA_MEASURED_TERRAIN_GROUNDING.source,
+      annotation: ROTUNDA_MEASURED_TERRAIN_GROUNDING.annotation,
     },
   };
   rotunda.add(body);
