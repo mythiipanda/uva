@@ -50,13 +50,13 @@ describe("bounded ambient walker population volume", () => {
   it("encodes the exact modest schedule correction without changing night density", () => {
     const clock = { hourOfDay: 0, season: "autumn" as const };
     expect(targetWalkers({ ...clock, hourOfDay: 2 })).toBe(2);
-    expect(targetWalkers({ ...clock, hourOfDay: 8 })).toBe(10);
-    expect(targetWalkers({ ...clock, hourOfDay: 12.5 })).toBe(20);
-    expect(targetWalkers({ ...clock, hourOfDay: 18 })).toBe(10);
+    expect(targetWalkers({ ...clock, hourOfDay: 8 })).toBe(15);
+    expect(targetWalkers({ ...clock, hourOfDay: 12.5 })).toBe(30);
+    expect(targetWalkers({ ...clock, hourOfDay: 18 })).toBe(15);
     expect(targetWalkers({ ...clock, hourOfDay: 22.5 })).toBe(4);
-    expect(RUSH_WALKER_BONUS).toBe(10);
+    expect(RUSH_WALKER_BONUS).toBe(20);
     expect(classRush({ ...clock, hourOfDay: 12 })).toBe(true);
-    expect(targetWalkers({ ...clock, hourOfDay: 12 }) + RUSH_WALKER_BONUS).toBe(30);
+    expect(targetWalkers({ ...clock, hourOfDay: 12 }) + RUSH_WALKER_BONUS).toBe(50);
   });
 
   it("keeps the canonical 180s class-rush census bounded, persistent, and walkable", () => {
@@ -75,7 +75,7 @@ describe("bounded ambient walker population volume", () => {
       const system = createNpcSystem(world, { rng: createSeededRng(1819) });
       const ctx = npcCtx(probe.x, probe.z);
       system.update(0, ctx);
-      expect(walkers(system), `${probe.name} initial census`).toHaveLength(probe.outer ? 6 : 30);
+      expect(walkers(system), `${probe.name} initial census`).toHaveLength(probe.outer ? 10 : 50);
 
       const initialSurfaceCounts = new Map<string, number>();
       for (const walker of walkers(system)) {
@@ -113,7 +113,7 @@ describe("bounded ambient walker population volume", () => {
       // Three people inside a 15 m radius is still sparse walking-scale
       // seasoning (one per 235 m²); more risks foreground blockage.
       expect(maxForeground, `${probe.name} foreground concentration`).toBeLessThanOrEqual(3);
-      expect(walkers(system), `${probe.name} final census`).toHaveLength(probe.outer ? 6 : 30);
+      expect(walkers(system), `${probe.name} final census`).toHaveLength(probe.outer ? 10 : 50);
     }
   });
 });

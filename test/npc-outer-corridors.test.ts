@@ -91,7 +91,7 @@ describe("outer-corridor pedestrian presence", () => {
       const system = createNpcSystem(world, { rng: createSeededRng(42) });
       system.update(1 / 60, npcCtx(probe.x, probe.z));
       const walkers = system.npcs.filter((npc) => npc.kind === "walker");
-      expect(walkers, probe.name).toHaveLength(4);
+      expect(walkers, probe.name).toHaveLength(6);
 
       for (let frame = 0; frame < 150; frame += 1) system.update(1 / 30, npcCtx(probe.x, probe.z));
       for (const walker of system.npcs.filter((npc) => npc.kind === "walker")) {
@@ -104,7 +104,7 @@ describe("outer-corridor pedestrian presence", () => {
 
     const core = createNpcSystem(world, { rng: createSeededRng(42) });
     core.update(1 / 60, npcCtx(0, 0));
-    expect(core.npcs.filter((npc) => npc.kind === "walker")).toHaveLength(20);
+    expect(core.npcs.filter((npc) => npc.kind === "walker")).toHaveLength(30);
   });
 
   it("keeps class-rush outer presence sparse while preserving the existing speed schedule", () => {
@@ -112,7 +112,7 @@ describe("outer-corridor pedestrian presence", () => {
     system.update(1 / 60, npcCtx(-300, -1100, 12));
     const walkers = system.npcs.filter((npc) => npc.kind === "walker");
     expect(walkers.length).toBeGreaterThan(0);
-    expect(walkers.length).toBeLessThanOrEqual(6);
+    expect(walkers.length).toBeLessThanOrEqual(10);
     for (const walker of walkers) {
       expect(walker.speed).toBeGreaterThanOrEqual(1.3);
       expect(walker.speed).toBeLessThanOrEqual(2.1);

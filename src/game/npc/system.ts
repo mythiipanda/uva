@@ -169,20 +169,19 @@ const DISC_FLIGHT_SECONDS = 1.6;
 const SITTER_COUNT = 6;
 const SINGER_COUNT = 5;
 const OUTER_WALKER_DENSITY_SCALE = 0.2;
-// Keep the outer scale proportional to the reconciled 30-walker rush cohort:
-// round(30 * 0.2) is 6, so the former cap of 4 silently nullified the scale.
-const OUTER_WALKER_CAP = 6;
+// Keep the outer scale proportional to the exact 50-walker class-rush cohort:
+// round(50 * 0.2) is the bounded outer-corridor presence.
+const OUTER_WALKER_CAP = 10;
 const PRIORITY_SPAWN_MIN_RADIUS = 8;
 const PRIORITY_SPAWN_MAX_RADIUS = 55;
-// Six priority placements are one fifth of the 30-walker rush cohort, the
-// same proportion that four placements were for the former 20-walker cohort.
+// Ten priority placements are one fifth of the exact 50-walker rush cohort.
 // The per-surface/separation constraints below remain the anti-crowd bound.
-const PRIORITY_CORE_WALKER_CAP = 6;
+const PRIORITY_CORE_WALKER_CAP = 10;
 // Keep the outer priority allocation sparse: several outer corridors are a
 // single validated spine, where the per-surface maximum of two is the real
 // anti-line bound. The larger outer volume is filled without relaxing that
 // placement discipline; routine replacements remain outside 55 m.
-const PRIORITY_OUTER_WALKER_CAP = 2;
+const PRIORITY_OUTER_WALKER_CAP = 3;
 // Humanoid rendering hides walkers at 135 m of camera distance. The
 // simulation only knows player position, so use a conservative player-space
 // radius covering the maximum third-person camera boom plus motion margin.
@@ -192,6 +191,15 @@ const WALKER_HIDDEN_RECYCLE_RADIUS = 145;
 // establishment; otherwise replacement spawning can read as foreground pop-in.
 const REPLENISHMENT_MIN_RADIUS = 55;
 const FRESH_COHORT_PLAYER_JUMP_RADIUS = 30;
+// Walking-scale circulation constraints are continuous invariants, not merely
+// spawn-time placement rules. The radial limits mirror the proof contract:
+// no more than two people from one authored surface in the 45 m walking-scale
+// neighborhood, and no more than three total in the 15 m foreground.
+const SURFACE_CIRCULATION_RADIUS = 45;
+const FOREGROUND_CIRCULATION_RADIUS = 15;
+const MAX_PER_SURFACE_IN_WALKING_SCALE = 2;
+const MAX_FOREGROUND_WALKERS = 3;
+const SAME_DIRECTION_SPACING = 7;
 
 function anchor(world: GameplayWorld, id: string, fallback: { position: Vec2; radius: number }) {
   const landmark = world.landmarks.find((l) => l.id === id);
@@ -379,6 +387,7 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
     for (let attempt = 0; attempt < 16; attempt += 1) {
       const spawn = pedestrianNetwork.spawnFromCandidates(candidates, rng);
       if (!spawn) return false;
+      if (!spawnPreservesCirculationInvariants(ctx, spawn)) continue;
       const surfaceId = spawnSurfaceId(spawn);
       const inPriorityBand = distance2D(spawn.x, spawn.z, ctx.playerX, ctx.playerZ) <= PRIORITY_SPAWN_MAX_RADIUS;
       if (inPriorityBand && (surfaceCounts.get(surfaceId) ?? 0) >= 2) continue;
@@ -387,6 +396,91 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
       return spawned;
     }
     return false;
+  }
+
+  function countWalkersWithin(ctx: NpcContext, radius: number, excludeId?: string): number {
+    let count = 0;
+    for (const npc of npcs) {
+      if (npc.kind !== "walker" || npc.id === excludeId) continue;
+      if (distance2D(npc.x, npc.z, ctx.playerX, ctx.playerZ) <= radius) count += 1;
+    }
+    return count;
+  }
+
+  function countSurfaceWithin(ctx: NpcContext, surfaceId: string, radius: number, excludeId?: string): number {
+    let count = 0;
+    for (const npc of npcs) {
+      if (npc.kind !== "walker" || npc.id === excludeId || walkerSurfaceId(npc) !== surfaceId) continue;
+      if (distance2D(npc.x, npc.z, ctx.playerX, ctx.playerZ) <= radius) count += 1;
+    }
+    return count;
+  }
+
+  function spawnPreservesCirculationInvariants(ctx: NpcContext, spawn: PedestrianSpawn): boolean {
+    const radialDistance = distance2D(spawn.x, spawn.z, ctx.playerX, ctx.playerZ);
+    if (radialDistance <= FOREGROUND_CIRCULATION_RADIUS && countWalkersWithin(ctx, FOREGROUND_CIRCULATION_RADIUS) >= MAX_FOREGROUND_WALKERS) {
+      return false;
+    }
+    if (
+      radialDistance <= SURFACE_CIRCULATION_RADIUS &&
+      countSurfaceWithin(ctx, spawnSurfaceId(spawn), SURFACE_CIRCULATION_RADIUS) >= MAX_PER_SURFACE_IN_WALKING_SCALE
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  function circulationEntryBlocked(npc: InternalNpc, nextX: number, nextZ: number, ctx: NpcContext): boolean {
+    const currentDistance = distance2D(npc.x, npc.z, ctx.playerX, ctx.playerZ);
+    const nextDistance = distance2D(nextX, nextZ, ctx.playerX, ctx.playerZ);
+    const surfaceId = walkerSurfaceId(npc);
+    if (
+      surfaceId &&
+      currentDistance > SURFACE_CIRCULATION_RADIUS &&
+      nextDistance <= SURFACE_CIRCULATION_RADIUS &&
+      countSurfaceWithin(ctx, surfaceId, SURFACE_CIRCULATION_RADIUS, npc.id) >= MAX_PER_SURFACE_IN_WALKING_SCALE
+    ) {
+      return true;
+    }
+    return (
+      currentDistance > FOREGROUND_CIRCULATION_RADIUS &&
+      nextDistance <= FOREGROUND_CIRCULATION_RADIUS &&
+      countWalkersWithin(ctx, FOREGROUND_CIRCULATION_RADIUS, npc.id) >= MAX_FOREGROUND_WALKERS
+    );
+  }
+
+  function computeSameDirectionSpacingScales(): Map<string, number> {
+    // Spacing is a per-frame traffic decision, so build it once from the frame's
+    // starting cohort instead of scanning the full population for every walker.
+    // Sorting each authored-path direction lane preserves the same nearest-ahead
+    // semantics while keeping the larger class-rush census out of an O(n²) loop.
+    const scales = new Map<string, number>();
+    const lanes = new Map<string, InternalNpc[]>();
+    for (const npc of npcs) {
+      if (npc.kind !== "walker" || npc.pathId === undefined || npc.pathDistance === undefined || npc.pathDirection === undefined) continue;
+      const key = `${npc.pathId}:${npc.pathDirection}`;
+      const lane = lanes.get(key);
+      if (lane) lane.push(npc);
+      else lanes.set(key, [npc]);
+    }
+    for (const [key, lane] of lanes) {
+      const direction = key.endsWith(":1") ? 1 : -1;
+      lane.sort((a, b) => (a.pathDistance ?? 0) - (b.pathDistance ?? 0));
+      for (const [index, npc] of lane.entries()) {
+        let scale = 1;
+        for (let otherIndex = index + direction; otherIndex >= 0 && otherIndex < lane.length; otherIndex += direction) {
+          const other = lane[otherIndex]!;
+          const ahead = ((other.pathDistance ?? 0) - (npc.pathDistance ?? 0)) * direction;
+          if (ahead <= 0) continue;
+          if (ahead >= SAME_DIRECTION_SPACING) break;
+          // A faster trailing walker is allowed to overtake rather than forming a
+          // queue; an equal/slower one yields speed until separation reopens.
+          scale = Math.min(scale, npc.speed > other.speed + 0.08 ? 1.18 : 0.52);
+        }
+        scales.set(npc.id, scale);
+      }
+    }
+    return scales;
   }
 
   function candidateCanApproachCensusBand(ctx: NpcContext, candidate: PedestrianSpawnCandidate): boolean {
@@ -421,7 +515,11 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
       if (radialDistance < REPLENISHMENT_MIN_RADIUS) continue;
       const surfaceId = spawnSurfaceId(spawn);
       if (radialDistance <= PRIORITY_SPAWN_MAX_RADIUS && (surfaceCounts.get(surfaceId) ?? 0) >= 2) continue;
-      const spawned = spawnWalkerOnSurface(spawn, [ctx.playerX, ctx.playerZ]);
+      if (!spawnPreservesCirculationInvariants(ctx, spawn)) continue;
+      // Replenishment keeps the authored two-way direction mix. Direction is a
+      // circulation property, while admission distance already prevents close
+      // pop-in; forcing every replacement toward the player creates queues.
+      const spawned = spawnWalkerOnSurface(spawn);
       if (spawned) noteBandSpawn(ctx, spawn, surfaceCounts);
       return spawned;
     }
@@ -446,30 +544,37 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
     const outerCorridor = !pedestrianNetwork.inCore(ctx.playerX, ctx.playerZ);
     const priorityCap = outerCorridor ? PRIORITY_OUTER_WALKER_CAP : PRIORITY_CORE_WALKER_CAP;
 
+    // Close walking-scale placement is only for a genuine fresh cohort (initial
+    // entry or a teleport discontinuity). Once any cohort exists, routine
+    // replacements enter outside 55 m in both core and outer corridors; a new
+    // person materializing inside the close annulus is indistinguishable from
+    // pop-in even when it preserves the fixed census.
+    const freshCohort = !walkerCohortEstablished;
+
     if (!outerCorridor) {
-      // Core behavior remains the PR112 placement algorithm exactly. Its larger
-      // 20-walker cohort already has strong continuous coverage; changing its
-      // replacement geometry would risk either visible close pop-in or artificial
-      // convergence on the player.
-      const prioritySpawns = pedestrianNetwork.selectPrioritySpawns(
-        candidates,
-        ctx.playerX,
-        ctx.playerZ,
-        PRIORITY_SPAWN_MIN_RADIUS,
-        PRIORITY_SPAWN_MAX_RADIUS,
-        priorityCap,
-        rng,
-        constraints,
-      );
+      const prioritySpawns = freshCohort
+        ? pedestrianNetwork.selectPrioritySpawns(
+            candidates,
+            ctx.playerX,
+            ctx.playerZ,
+            PRIORITY_SPAWN_MIN_RADIUS,
+            PRIORITY_SPAWN_MAX_RADIUS,
+            priorityCap,
+            rng,
+            constraints,
+          )
+        : [];
       let priorityIndex = 0;
       while (walkers < desiredWalkers) {
         let spawned = false;
         if (priorityIndex < prioritySpawns.length) {
           const spawn = prioritySpawns[priorityIndex++]!;
-          spawned = spawnWalkerOnSurface(spawn);
+          spawned = spawnPreservesCirculationInvariants(ctx, spawn) ? spawnWalkerOnSurface(spawn) : false;
           if (spawned) noteBandSpawn(ctx, spawn, bandSurfaceCounts);
-        } else {
+        } else if (freshCohort) {
           spawned = spawnRandomBandConstrainedWalker(ctx, candidates, bandSurfaceCounts);
+        } else {
+          spawned = spawnReplenishmentWalker(ctx, candidates, bandSurfaceCounts);
         }
         if (!spawned) break;
         walkers += 1;
@@ -477,10 +582,9 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
       return;
     }
 
-    // In outer corridors the tiny fixed cohort is vulnerable to invisible-slot
-    // starvation. A fresh cohort may use the PR112 close priority allocation;
-    // once established, replacements must enter from the outer bubble instead.
-    const freshCohort = !walkerCohortEstablished;
+    // In outer corridors the fixed cohort is vulnerable to invisible-slot
+    // starvation. Fresh cohorts may use close priority allocation; once
+    // established, replacements enter from the outer bubble instead.
     const prioritySpawns = freshCohort
       ? pedestrianNetwork.selectPrioritySpawns(
           candidates,
@@ -498,20 +602,23 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
       let spawned = false;
       if (priorityIndex < prioritySpawns.length) {
         const spawn = prioritySpawns[priorityIndex++]!;
-        spawned = spawnWalkerOnSurface(spawn, [ctx.playerX, ctx.playerZ]);
+        // Keep the sampler's ordinary two-way direction. Forcing a fresh outer
+        // cohort inbound turns one validated spine into a visible pulse; sparse
+        // mixed-direction circulation is the anti-platoon behavior.
+        spawned = spawnPreservesCirculationInvariants(ctx, spawn) ? spawnWalkerOnSurface(spawn) : false;
         if (spawned) noteBandSpawn(ctx, spawn, bandSurfaceCounts);
       } else if (freshCohort) {
         // The whole tiny outer cohort must be able to reach the player's
         // walking-scale band; disconnected ping-pong stubs otherwise consume
         // slots indefinitely without ever becoming local presence.
         const freshCandidates = candidates.filter((candidate) => candidateCanApproachCensusBand(ctx, candidate));
-        spawned = spawnRandomBandConstrainedWalker(ctx, freshCandidates, bandSurfaceCounts, [ctx.playerX, ctx.playerZ]);
+        spawned = spawnRandomBandConstrainedWalker(ctx, freshCandidates, bandSurfaceCounts);
         if (!spawned) {
           // Sparse bounded connectors can have too few approach-capable stations
           // to satisfy separation/per-surface constraints. Fall back to the
           // ordinary authored candidate set rather than under-populating the
           // fixed schedule cohort.
-          spawned = spawnRandomBandConstrainedWalker(ctx, candidates, bandSurfaceCounts, [ctx.playerX, ctx.playerZ]);
+          spawned = spawnRandomBandConstrainedWalker(ctx, candidates, bandSurfaceCounts);
         }
       } else {
         spawned = spawnReplenishmentWalker(ctx, candidates, bandSurfaceCounts);
@@ -614,16 +721,43 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
     return dist <= 0.6;
   }
 
-  function updateWalker(npc: InternalNpc, dt: number, speedScale: number): void {
+  function updateWalker(npc: InternalNpc, dt: number, speedScale: number, ctx: NpcContext, spacingScales: ReadonlyMap<string, number>): void {
     if (npc.pathId !== undefined) {
+      const direction = npc.pathDirection ?? 1;
+      const step = npc.speed * speedScale * (spacingScales.get(npc.id) ?? 1) * dt;
       const pose = pedestrianNetwork.advanceOnPath(
         npc.pathId,
         npc.pathDistance ?? 0,
-        npc.pathDirection ?? 1,
+        direction,
         npc.pathLateral ?? 0,
-        npc.speed * speedScale * dt,
+        step,
       );
       if (pose) {
+        if (circulationEntryBlocked(npc, pose.x, pose.z, ctx)) {
+          // Admission control is continuous: a third walker for one surface (or
+          // a fourth foreground walker) never crosses into the protected walking
+          // scene. The blocked pedestrian chooses the reverse direction outside
+          // the close view instead of stopping in a queue. This uses ordinary
+          // path ownership and preserves the fixed census without teleporting.
+          const reversePose = pedestrianNetwork.advanceOnPath(
+            npc.pathId,
+            npc.pathDistance ?? 0,
+            direction === 1 ? -1 : 1,
+            npc.pathLateral ?? 0,
+            step,
+          );
+          if (reversePose && !circulationEntryBlocked(npc, reversePose.x, reversePose.z, ctx)) {
+            npc.x = reversePose.x;
+            npc.z = reversePose.z;
+            npc.heading = reversePose.heading;
+            npc.pathDistance = reversePose.distance;
+            npc.pathDirection = reversePose.direction;
+            npc.phase += dt * 4 * speedScale;
+          } else {
+            npc.phase += dt * 0.5;
+          }
+          return;
+        }
         npc.x = pose.x;
         npc.z = pose.z;
         npc.heading = pose.heading;
@@ -636,6 +770,33 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
 
     if (npc.plazaId !== undefined) {
       if (npc.targetX !== undefined && npc.targetZ !== undefined) {
+        const dx = npc.targetX - npc.x;
+        const dz = npc.targetZ - npc.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist >= 0.05) {
+          const step = Math.min(dist, npc.speed * speedScale * dt);
+          const nextX = npc.x + (dx / dist) * step;
+          const nextZ = npc.z + (dz / dist) * step;
+          if (circulationEntryBlocked(npc, nextX, nextZ, ctx)) {
+            // Pick another in-plaza destination rather than crossing into an
+            // already occupied foreground. A few bounded samples keep this a
+            // direction choice, not a teleport or a static crowd member.
+            let redirected = false;
+            for (let attempt = 0; attempt < 8; attempt += 1) {
+              const alternative = pedestrianNetwork.randomPlazaTarget(npc.plazaId, npc.x, npc.z, rng);
+              if (!alternative) break;
+              const alternativeDistance = distance2D(alternative[0], alternative[1], ctx.playerX, ctx.playerZ);
+              if (alternativeDistance > distance2D(npc.x, npc.z, ctx.playerX, ctx.playerZ) + 2) {
+                npc.targetX = alternative[0];
+                npc.targetZ = alternative[1];
+                redirected = true;
+                break;
+              }
+            }
+            if (!redirected) npc.phase += dt * 0.5;
+            return;
+          }
+        }
         if (!moveToward(npc, npc.targetX, npc.targetZ, dt, speedScale)) return;
         delete npc.targetX;
         delete npc.targetZ;
@@ -780,6 +941,11 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
       // state, hidden recycling of the last walker would re-enable close pop-in
       // on the very next frame.
       walkerCohortEstablished = false;
+      // Cull against the new pose before filling. Existing local survivors are
+      // preserved (there is no teleport reset), but walkers left hundreds of
+      // meters behind do not consume the fixed census while the fresh local
+      // cohort is established.
+      cullAndCap(ctx);
     }
     fillWalkers(ctx, desiredWalkers);
     if (npcs.some((npc) => npc.kind === "walker")) walkerCohortEstablished = true;
@@ -789,8 +955,9 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
     if (joggersEnabled(ctx.clock)) spawnJoggers(ctx);
     spawnShuttle();
 
+    const spacingScales = computeSameDirectionSpacingScales();
     for (const npc of npcs) {
-      if (npc.kind === "walker") updateWalker(npc, dt, walkerSpeed);
+      if (npc.kind === "walker") updateWalker(npc, dt, walkerSpeed, ctx, spacingScales);
       else if (npc.kind === "jogger") updateJogger(npc, dt);
       else if (npc.kind === "shuttle") updateShuttle(npc, dt, ctx);
       else npc.phase += dt;

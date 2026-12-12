@@ -57,7 +57,7 @@ describe("outer walker persistence and recycling", () => {
     const system = createNpcSystem(world, { rng: createSeededRng(77) });
     const ctx = npcCtx(-196.526, 389.141);
     system.update(0, ctx);
-    expect(walkers(system)).toHaveLength(6);
+    expect(walkers(system)).toHaveLength(10);
 
     // Put an existing authored-path walker at the far end of a real admitted
     // New Cabell corridor. w341343966 distance zero is about 165 m from the
@@ -77,14 +77,14 @@ describe("outer walker persistence and recycling", () => {
     // so the hidden-range recycler must not remove it merely for being outside
     // the 45 m walking-scale census band.
     expect(walkers(system).some((walker) => walker.id === stillVisibleId)).toBe(true);
-    expect(walkers(system)).toHaveLength(5);
+    expect(walkers(system)).toHaveLength(9);
 
     const survivorIds = new Set(walkers(system).map((walker) => walker.id));
     // dt=0 isolates the spawn position itself; otherwise a legal 55 m spawn
     // would take one ordinary walking step before the test could observe it.
     system.update(0, ctx);
     const replenished = walkers(system);
-    expect(replenished).toHaveLength(6);
+    expect(replenished).toHaveLength(10);
     const replacement = replenished.find((walker) => !survivorIds.has(walker.id));
     expect(replacement).toBeDefined();
     expect(replacement!.pathId, "replacement must belong to an authored path").toBeDefined();
@@ -123,7 +123,7 @@ describe("outer walker persistence and recycling", () => {
     const system = createNpcSystem(world, { rng: createSeededRng(91) });
     const ctx = npcCtx(-196.526, 389.141);
     system.update(0, ctx);
-    expect(walkers(system)).toHaveLength(6);
+    expect(walkers(system)).toHaveLength(10);
     const initialIds = new Set(walkers(system).map((walker) => walker.id));
 
     for (const walker of walkers(system)) {
@@ -135,7 +135,7 @@ describe("outer walker persistence and recycling", () => {
 
     system.update(0, ctx);
     const replacements = walkers(system);
-    expect(replacements).toHaveLength(6);
+    expect(replacements).toHaveLength(10);
     for (const replacement of replacements) {
       expect(initialIds.has(replacement.id)).toBe(false);
       const radial = Math.hypot(replacement.x - ctx.playerX, replacement.z - ctx.playerZ);
@@ -154,13 +154,13 @@ describe("outer walker persistence and recycling", () => {
     expect(newCabellMean).toBeGreaterThanOrEqual(0.94);
     expect(Math.min(...newCabellRows.map((row) => row.presenceFraction))).toBeGreaterThanOrEqual(0.7);
     expect(newCabellRows.reduce((sum, row) => sum + row.closeReplacementSpawns, 0)).toBe(0);
-    for (const row of newCabellRows) expect(row.total).toBe(6);
+    for (const row of newCabellRows) expect(row.total).toBe(10);
 
     const engineeringRows = seeds.map((seed) => presenceRow(seed, -648, 337, 1));
     const engineeringMean = engineeringRows.reduce((sum, row) => sum + row.presenceFraction, 0) / engineeringRows.length;
     expect(engineeringMean).toBeGreaterThanOrEqual(0.85);
     expect(Math.min(...engineeringRows.map((row) => row.presenceFraction))).toBeGreaterThanOrEqual(0.65);
     expect(engineeringRows.reduce((sum, row) => sum + row.closeReplacementSpawns, 0)).toBe(0);
-    for (const row of engineeringRows) expect(row.total).toBe(6);
+    for (const row of engineeringRows) expect(row.total).toBe(10);
   });
 });

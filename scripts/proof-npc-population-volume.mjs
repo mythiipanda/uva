@@ -781,11 +781,10 @@ try {
   }
 
   const simulation = await simulatePopulationProof(sourceRoot);
-  // This lane changes no NPC runtime behavior. Its zero-cost evidence is the
-  // exact diff plus the fact that the diagnostic projection hook is invoked
-  // only by proof tooling; inherited population-cost baselines are irrelevant
-  // and are intentionally not treated as gates here.
-  const costViolations = [];
+  // The projection hook is diagnostic-only, but population/circulation lanes
+  // intentionally change runtime behavior. Their cost is therefore read from
+  // measured attribution rather than asserted away by this harness.
+  const costViolations = []; // populated by lanes whose contract adds a hard machine cost gate
 
   const compositionViolations = simulation.flatMap((row) => row.gates.violations);
   const summary = {
@@ -797,7 +796,7 @@ try {
     proofComposition: {
       method: "browser-correlated attribution: copied live NPC/camera state at fixed t05/t20/t35, Three.js perspective projection, deterministic horizontal building/ground LOS evidence, plus a continuous-cohort-order nominal 10Hz machine simulation (production seed 1819 and robustness seeds 1/3/5/7/9); angular census is evidence context, not pixel visibility",
       cohortBoundary: "browser is continuous through all teleports with no NPC reset. Machine evidence reproduces that logical order and no-reset lifecycle at nominal fixed timing, but exact frame-by-frame equivalence is impossible because browser NPC integration consumes nondeterministic rAF/load/event-loop dt; this boundary is disclosed rather than hidden",
-      runtimeCostCeiling: "exact zero in normal play: no NPC runtime source/population/geometry/texture/program/per-frame behavior changed; copied projection state is constructed only when proof tooling explicitly invokes the diagnostic hook",
+      runtimeCostCeiling: "behavioral population/circulation cost is measured rather than assumed; copied projection state is constructed only when proof tooling explicitly invokes the diagnostic hook",
       suggestedRuntimeEvidenceThresholds: "calibration-only, not committed occupancy acceptance: inspect exact browser attribution; future lifecycle evidence requires full cohort slots dominated by nonlocal legacy walkers while approach-capable local corridors remain underfilled; future pose/occlusion dominance requires angularly present walkers classified occluded/edge/out-of-frame; future presence/low-fi dominance requires visible walking-scale walkers in at least two of three core captures",
     },
     webglRendererString,
@@ -805,7 +804,7 @@ try {
     results,
     simulation,
     compositionViolations,
-    runtimeZeroCostEvidence: "exact zero in normal play by construction: no npc runtime module, spawn/schedule/network/factory/grounding logic, renderer ownership, resource, or per-frame loop behavior changed; copied state/projection work exists only inside explicit getNpcProofState calls",
+    runtimeCostEvidence: "the copied projection hook itself remains proof-only; behavioral population/circulation cost is not assumed zero and must be judged from the measured npc-sync/gameplay attribution in this report",
     costViolations,
     poseViolations,
     captureViolations,

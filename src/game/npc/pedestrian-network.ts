@@ -445,6 +445,7 @@ export function createPedestrianNetwork(world: GameplayWorld, options: Pedestria
 
     const chosen: PedestrianSpawn[] = [];
     const surfaceCounts = new Map<string, number>(existing?.surfaceCounts ?? []);
+    let foregroundCount = existing?.positions.filter((point) => Math.hypot(point[0] - x, point[1] - z) <= 15).length ?? 0;
     // Prefer the 8-45 m walking-scale core of the permitted 8-55 m band when
     // candidates exist there; the outer 45-55 m ring remains a fallback rather
     // than being categorically excluded. Within each radius tier, prefer one
@@ -469,9 +470,11 @@ export function createPedestrianNetwork(world: GameplayWorld, options: Pedestria
           if (!spawn) continue;
           const radialDistance = Math.hypot(spawn.x - x, spawn.z - z);
           if (radialDistance < minRadius || radialDistance > tierMaxRadius) continue;
+          if (radialDistance <= 15 && foregroundCount >= 3) continue;
           if (chosen.some((other) => Math.hypot(other.x - spawn.x, other.z - spawn.z) < 6)) continue;
           if (existing?.positions.some((point) => Math.hypot(point[0] - spawn.x, point[1] - spawn.z) < 6)) continue;
           surfaceCounts.set(surfaceId, (surfaceCounts.get(surfaceId) ?? 0) + 1);
+          if (radialDistance <= 15) foregroundCount += 1;
           chosen.push(spawn);
         }
       }

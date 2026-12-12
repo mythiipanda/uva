@@ -225,7 +225,7 @@ describe("NPC live-proof attribution instrumentation model", () => {
   it("records aligned continuous-cohort exact captures, owner attribution, finite state, and angular consistency", () => {
     for (const seed of [PRODUCTION_SEED, ...ROBUSTNESS_SEEDS]) {
       const measured = measureContinuousBrowserOrder(seed);
-      expect(measured.initialTotal, `seed ${seed} initial class-rush cohort`).toBe(30);
+      expect(measured.initialTotal, `seed ${seed} initial class-rush cohort`).toBe(50);
       expect(measured.finalTotal, `seed ${seed} final cohort remains populated`).toBeGreaterThan(0);
       expect(measured.finiteViolations, `seed ${seed} finite walker state`).toBe(0);
       expect(measured.rows.map((row) => row.view.id)).toEqual(VIEWS.map((view) => view.id));
