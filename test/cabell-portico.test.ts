@@ -141,11 +141,22 @@ describe("Old Cabell temple-front fidelity", () => {
     expect(cabell.userData.features).toMatchObject({
       curvedRearAuditoriumApse: true,
       curvedApseRadiusMeters: 18,
-      curvedApseStoneTiles: 1492,
+      curvedApseStoneTiles: 2606,
       curvedApseWindowOpenings: 5,
       curvedApseDrumSegments: 48,
       rectangularRearAuditoriumBox: false,
     });
+    const diagnostics = cabell.userData.features.curvedApseStoneUnitDiagnostics;
+    // The declared width band describes ordinary uncut ashlar units. Clipped
+    // course-end pieces can be narrower, so the machine contract checks the
+    // mean/maximum width and the full course-height distribution rather than
+    // pretending every boundary offcut is a full masonry unit.
+    expect(diagnostics.widthMeanMeters).toBeGreaterThan(spec.stoneUnitWidthRangeMeters[0]);
+    expect(diagnostics.widthMeanMeters).toBeLessThan(spec.stoneUnitWidthRangeMeters[1]);
+    expect(diagnostics.widthMaxMeters).toBeLessThanOrEqual(spec.stoneUnitWidthRangeMeters[1] + 0.001);
+    expect(diagnostics.heightMinMeters).toBeGreaterThanOrEqual(spec.stoneCourseHeightRangeMeters[0] - 0.001);
+    expect(diagnostics.heightMaxMeters).toBeLessThanOrEqual(spec.stoneCourseHeightRangeMeters[1] + 0.001);
+    expect(cabell.userData.features.curvedApseMortarJointWidthMeters).toBeCloseTo(0.014, 5);
     expect(curvedWallRadii.length).toBeGreaterThan(2500);
     expect(Math.min(...curvedWallRadii)).toBeGreaterThan(17.9);
     expect(Math.max(...curvedWallRadii)).toBeLessThan(18.2);
@@ -184,11 +195,12 @@ describe("Old Cabell temple-front fidelity", () => {
     expect(Math.max(...forwardPorticoXs)).toBeLessThan(9.5);
     expect(stats.meshCount).toBe(1);
     expect(stats.vertexColored).toBe(true);
-    // The redesigned 1,492-unit curved rough-coursed ashlar drum deliberately
-    // raises the exact local budget by 1,776 triangles over post-PR103 main
-    // (5,373). That remains inside the lane cap of +1,800 for smaller irregular
-    // walking-scale units while preserving one merged vertex-colored mesh.
-    expect(stats.triangles).toBe(7149);
-    expect(stats.triangles).toBeLessThanOrEqual(5373 + 1800);
+    // The redesigned 2,606-unit curved rough-coursed ashlar drum deliberately
+    // adds exactly 2,228 triangles over post-PR121 main (7,149) so the stones
+    // read as hand-set walking-scale ashlar rather than oversized blocks. That
+    // remains inside this lane's explicit +2,500 cap while preserving one
+    // merged vertex-colored mesh.
+    expect(stats.triangles).toBe(9377);
+    expect(stats.triangles).toBeLessThanOrEqual(7149 + 2500);
   });
 });

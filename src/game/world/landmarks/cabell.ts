@@ -202,14 +202,22 @@ export const CABELL_CURVED_APSE = {
   stoneTopY: 0.4,
   drumTopY: 7.35,
   angularSegments: 48,
-  stoneRows: 24,
+  stoneRows: 29,
+  // No calibrated stone-by-stone dimension sheet exists in the repository. The
+  // bounds below are therefore explicit type-level inference from the cited
+  // courtyard photographs: rough-coursed ashlar small enough to read as hand-set
+  // walling at walking distance, but not rubble speckle or brick-scale coursing.
+  stoneUnitSizeEvidence: "bounded inference from Siteworks/Goody Clancy courtyard photography; no calibrated masonry unit dimensions available in repo",
+  stoneUnitWidthRangeMeters: [0.42, 0.88],
+  stoneCourseHeightRangeMeters: [0.25, 0.4],
+  mortarJointWidthMeters: 0.014,
   windowCentersDegrees: [-55, -27, 0, 27, 55],
   windowWidthMeters: 1.05,
   windowBottomY: -4.5,
   windowTopY: -1.4,
 } as const;
 
-const APSE_STONE_DARK = 0x817262;
+const APSE_MORTAR_RECESS = 0x6f675c;
 const APSE_STONE_TILES = [
   0xc2b9a4,
   0xb5ac97,
@@ -263,13 +271,27 @@ function apseRadialNormal(theta: number): [number, number, number] {
   return [Math.sin(theta), 0, -Math.cos(theta)];
 }
 
+function apseHash01(row: number, tileIndex: number, salt: number): number {
+  // Integer-mixing hash: deterministic across browsers and builds, with no
+  // per-frame randomness or texture/noise-table ownership.
+  let hash = Math.imul(row + 0x9e3779b9, 0x85ebca6b);
+  hash ^= Math.imul(tileIndex + 0xc2b2ae35, 0x27d4eb2f);
+  hash ^= Math.imul(salt + 0x165667b1, 0x9e3779b1);
+  hash ^= hash >>> 16;
+  hash = Math.imul(hash, 0x7feb352d);
+  hash ^= hash >>> 15;
+  hash = Math.imul(hash, 0x846ca68b);
+  hash ^= hash >>> 16;
+  return (hash >>> 0) / 4294967296;
+}
+
 function apseStoneFaceNormal(theta: number, row: number, tileIndex: number): [number, number, number] {
   const radialX = Math.sin(theta);
   const radialZ = -Math.cos(theta);
   const tangentX = Math.cos(theta);
   const tangentZ = Math.sin(theta);
-  const tangentTilt = (((row * 31 + tileIndex * 7) % 9) - 4) * 0.012;
-  const verticalTilt = (((row * 17 + tileIndex * 23) % 7) - 3) * 0.01;
+  const tangentTilt = (apseHash01(row, tileIndex, 41) - 0.5) * 0.042;
+  const verticalTilt = (apseHash01(row, tileIndex, 42) - 0.5) * 0.03;
   const x = radialX + tangentX * tangentTilt;
   const y = verticalTilt;
   const z = radialZ + tangentZ * tangentTilt;
@@ -354,87 +376,108 @@ function pushApseStoneQuad(
   pushTri(sink, a[0]!, a[1]!, a[2]!, c[0]!, c[1]!, c[2]!, d[0]!, d[1]!, d[2]!, secondNormal[0], secondNormal[1], secondNormal[2], tintR, tintG, tintB);
 }
 
-function pushCurvedAuditoriumApse(sink: CabellSink): { stoneTiles: number; windowOpenings: number; drumSegments: number } {
+function pushCurvedAuditoriumApse(sink: CabellSink): {
+  stoneTiles: number;
+  windowOpenings: number;
+  drumSegments: number;
+  stoneUnitDiagnostics: {
+    widthMinMeters: number;
+    widthMeanMeters: number;
+    widthMaxMeters: number;
+    heightMinMeters: number;
+    heightMeanMeters: number;
+    heightMaxMeters: number;
+  };
+} {
   const spec = CABELL_CURVED_APSE;
   const minTheta = -Math.PI / 2;
   const maxTheta = Math.PI / 2;
   const dTheta = (maxTheta - minTheta) / spec.angularSegments;
   let stoneTiles = 0;
 
-  // Pale buff-gray rough-coursed ashlar/rubble: low irregular courses and smaller,
-  // vertically uneven units replace the former large rectangular block grid.
-  // Deterministic width, arris, projection, and buff-tone variation follows
-  // the daytime courtyard photographs' physical scale and construction while staying
-  // type-level masonry rather than a claimed stone-by-stone survey. Mortar is
-  // a thin warm-brown shadow reveal in the recessed backing, not a black grid.
+  // Pale buff-gray rough-coursed ashlar: smaller hand-set units, thin recessed
+  // beds, and shared slanted vertical arrises replace the former coarse block
+  // grid. No calibrated masonry-unit sheet exists in the repository evidence,
+  // so the bounded width/course ranges declared on CABELL_CURVED_APSE are
+  // conservative type-level inference from the courtyard photographs rather
+  // than a claimed stone-by-stone survey. All variation is integer-hashed at
+  // build time; there are no textures, noise passes, or frame-time randomness.
   const arcLength = Math.PI * spec.radiusMeters;
-  const courseWeights = Array.from({ length: spec.stoneRows }, (_, row) => 0.58 + ((row * 23 + 5) % 10) * 0.082);
+  const halfMortarJoint = spec.mortarJointWidthMeters / 2;
+  const courseWeights = Array.from({ length: spec.stoneRows }, (_, row) => 0.3 + (apseHash01(row, 0, 3) - 0.5) * 0.07);
   const courseWeightTotal = courseWeights.reduce((sum, weight) => sum + weight, 0);
   let courseBaseY: number = spec.stoneBaseY;
+  let widthSum = 0;
+  let heightSum = 0;
+  let widthMin = Infinity;
+  let widthMax = 0;
+  let heightMin = Infinity;
+  let heightMax = 0;
   for (let row = 0; row < spec.stoneRows; row += 1) {
     const rowHeight = (spec.stoneTopY - spec.stoneBaseY) * courseWeights[row]! / courseWeightTotal;
     const courseTopY = row === spec.stoneRows - 1 ? spec.stoneTopY : courseBaseY + rowHeight;
-    const y0 = courseBaseY + 0.0045;
-    const y1 = courseTopY - 0.0045;
-    let cursor = row % 2 === 0 ? -0.18 : -0.49;
+    const y0 = courseBaseY + halfMortarJoint;
+    const y1 = courseTopY - halfMortarJoint;
+    // Each course starts at a different deterministic negative offset. Because
+    // unit widths also vary, vertical arrises are staggered rather than merely
+    // alternating between two repeatable brick-like grids.
+    let cursor = -(0.06 + apseHash01(row, 0, 4) * 0.46);
     let tileIndex = 0;
-    let leftBoundaryBottom = (((row * 13 + 2) % 7) - 3) * 0.0055;
-    let leftBoundaryTop = (((row * 17 + 4) % 7) - 3) * 0.0055;
+    let leftBoundaryBottom = (apseHash01(row, tileIndex, 5) - 0.5) * 0.03;
+    let leftBoundaryTop = (apseHash01(row, tileIndex, 6) - 0.5) * 0.03;
     while (cursor < arcLength) {
-      const widthSeed = (row * 41 + tileIndex * 19 + ((row + tileIndex) % 5) * 7) % 10;
-      const widthCore = widthSeed === 0 ? 0.38 : widthSeed === 1 ? 0.48 : 0.54 + widthSeed * 0.085;
-      const nominalWidth = widthCore + ((row * 11 + tileIndex * 5) % 3) * 0.025;
+      const widthNoise = apseHash01(row, tileIndex, 7);
+      const sizeClass = apseHash01(row, tileIndex, 8);
+      let nominalWidth = 0.48 + widthNoise * 0.31;
+      if (sizeClass < 0.16) nominalWidth -= 0.04 + apseHash01(row, tileIndex, 9) * 0.04;
+      if (sizeClass > 0.86) nominalWidth += 0.04 + apseHash01(row, tileIndex, 10) * 0.05;
+      nominalWidth = Math.min(spec.stoneUnitWidthRangeMeters[1], Math.max(spec.stoneUnitWidthRangeMeters[0], nominalWidth));
       const s0 = Math.max(0, cursor);
       const s1 = Math.min(arcLength, cursor + nominalWidth);
       cursor += nominalWidth;
       tileIndex += 1;
-      if (s1 - s0 < 0.24) continue;
-      const joint = 0.004;
-      // Adjacent stones in a course share each slanted arris boundary. This
-      // keeps vertical mortar shadows thin and construction-like while still
-      // avoiding the manufactured rectangular grid of the prior tile wall.
-      const rightBoundaryBottom = (((row * 13 + tileIndex * 7 + 2) % 7) - 3) * 0.0055;
-      const rightBoundaryTop = (((row * 17 + tileIndex * 11 + 4) % 7) - 3) * 0.0055;
-      const theta0Bottom = minTheta + (s0 + joint + leftBoundaryBottom) / spec.radiusMeters;
-      const theta0Top = minTheta + (s0 + joint + leftBoundaryTop) / spec.radiusMeters;
-      const theta1Top = minTheta + (s1 - joint + rightBoundaryTop) / spec.radiusMeters;
-      const theta1Bottom = minTheta + (s1 - joint + rightBoundaryBottom) / spec.radiusMeters;
+      if (s1 - s0 < 0.12) continue;
+      // Adjacent stones in a course share each slanted arris boundary. The
+      // 14 mm open joints expose the recessed backing as physical mortar
+      // shadow; edge color remains owned by stone vertices, not a bitmap.
+      const rightBoundaryBottom = (apseHash01(row, tileIndex, 5) - 0.5) * 0.03;
+      const rightBoundaryTop = (apseHash01(row, tileIndex, 6) - 0.5) * 0.03;
+      const theta0Bottom = minTheta + (s0 + halfMortarJoint + leftBoundaryBottom) / spec.radiusMeters;
+      const theta0Top = minTheta + (s0 + halfMortarJoint + leftBoundaryTop) / spec.radiusMeters;
+      const theta1Top = minTheta + (s1 - halfMortarJoint + rightBoundaryTop) / spec.radiusMeters;
+      const theta1Bottom = minTheta + (s1 - halfMortarJoint + rightBoundaryBottom) / spec.radiusMeters;
       leftBoundaryBottom = rightBoundaryBottom;
       leftBoundaryTop = rightBoundaryTop;
       if (theta1Bottom <= theta0Bottom || theta1Top <= theta0Top) continue;
       const normalTheta = (theta0Bottom + theta1Bottom + theta0Top + theta1Top) / 4;
-      const reliefSeed = (row * 31 + tileIndex * 13) % 7;
-      const radialOffset = 0.012 + reliefSeed * 0.004;
-      const arrisSeed = (row * 19 + tileIndex * 23) % 6;
-      const cornerRelief = arrisSeed * 0.0068;
+      const radialOffset = 0.012 + apseHash01(row, tileIndex, 11) * 0.014;
+      const cornerRelief = 0.004 + apseHash01(row, tileIndex, 12) * 0.026;
       const tileWidthMeters = s1 - s0;
       const verticalWindowOverlap = y1 > spec.windowBottomY - 0.12 && y0 < spec.windowTopY + 0.12;
       const overlapsWindow = verticalWindowOverlap && spec.windowCentersDegrees.some((degrees) => {
         const windowTheta = degrees * Math.PI / 180;
         return Math.abs(normalTheta - windowTheta) * spec.radiusMeters < tileWidthMeters / 2 + spec.windowWidthMeters / 2 + 0.16;
       });
-      // Rough stones may project several centimetres in plain wall, but the
-      // unclipped type-level wall keeps sash planes readable by using a lower
-      // arris envelope behind openings. Pale casings remain the outermost edge.
-      const maxRelief = overlapsWindow ? 0.052 : 0.07;
-      const highOppositeArris = arrisSeed % 2 === 0;
-      const r00 = Math.min(maxRelief, radialOffset + cornerRelief * (highOppositeArris ? 0.16 : 0.72));
-      const r01 = Math.min(maxRelief, radialOffset + cornerRelief * (highOppositeArris ? 0.94 : 0.2));
-      const r11 = Math.min(maxRelief, radialOffset + cornerRelief * (highOppositeArris ? 0.24 : 0.9));
-      const r10 = Math.min(maxRelief, radialOffset + cornerRelief * (highOppositeArris ? 0.86 : 0.3));
-      const verticalSeed = row * 29 + tileIndex * 17;
-      // Heights vary within each rough course: some units shoulder slightly
-      // into the next bed while others sit short, breaking the manufactured
-      // constant-height ashlar grid without pretending to survey individual stones.
-      const courseBottomAdjust = ((verticalSeed % 7) - 3) * 0.005;
-      const courseTopAdjust = (((verticalSeed + 4) % 7) - 3) * 0.005;
-      const stoneBottom = Math.max(spec.stoneBaseY + 0.004, y0 - courseBottomAdjust);
-      const stoneTop = Math.min(spec.stoneTopY - 0.004, y1 + courseTopAdjust);
-      const bottomLift0 = ((verticalSeed % 5) - 2) * 0.012;
-      const bottomLift1 = (((verticalSeed + 2) % 5) - 2) * 0.012;
-      const topDrop1 = (((verticalSeed + 3) % 5) - 2) * 0.012;
-      const topDrop0 = (((verticalSeed + 1) % 5) - 2) * 0.012;
-      const hex = APSE_STONE_TILES[(row * 5 + tileIndex * 3 + (row + tileIndex) % 3) % APSE_STONE_TILES.length]!;
+      // Rough stones project only a few centimetres. The lower arris envelope
+      // behind windows keeps sash planes readable; pale casings remain the
+      // outermost construction at every opening.
+      const maxRelief = overlapsWindow ? 0.052 : 0.064;
+      const r00 = Math.min(maxRelief, radialOffset + cornerRelief * (0.1 + apseHash01(row, tileIndex, 13) * 0.72));
+      const r01 = Math.min(maxRelief, radialOffset + cornerRelief * (0.1 + apseHash01(row, tileIndex, 14) * 0.72));
+      const r11 = Math.min(maxRelief, radialOffset + cornerRelief * (0.1 + apseHash01(row, tileIndex, 15) * 0.72));
+      const r10 = Math.min(maxRelief, radialOffset + cornerRelief * (0.1 + apseHash01(row, tileIndex, 16) * 0.72));
+      // Beds are uneven at centimetre scale, but restrained enough that the
+      // wall remains rough-coursed ashlar rather than rubble or pillow-faced
+      // blocks. Small backing gaps are intentional recessed mortar shadow.
+      const stoneBottom = Math.max(spec.stoneBaseY + halfMortarJoint, y0 + (apseHash01(row, tileIndex, 17) - 0.5) * 0.014);
+      const stoneTop = Math.min(spec.stoneTopY - halfMortarJoint, y1 + (apseHash01(row, tileIndex, 18) - 0.5) * 0.014);
+      const bottomLift0 = (apseHash01(row, tileIndex, 19) - 0.5) * 0.018;
+      const bottomLift1 = (apseHash01(row, tileIndex, 20) - 0.5) * 0.018;
+      const topDrop1 = (apseHash01(row, tileIndex, 21) - 0.5) * 0.018;
+      const topDrop0 = (apseHash01(row, tileIndex, 22) - 0.5) * 0.018;
+      const faceHeight = (stoneTop + (topDrop0 + topDrop1) / 2) - (stoneBottom + (bottomLift0 + bottomLift1) / 2);
+      const hexIndex = Math.floor(apseHash01(row, tileIndex, 23) * APSE_STONE_TILES.length) % APSE_STONE_TILES.length;
+      const hex = APSE_STONE_TILES[hexIndex]!;
       pushApseStoneQuad(
         sink,
         apsePoint(spec.radiusMeters + r00, theta0Bottom, stoneBottom + bottomLift0),
@@ -443,12 +486,28 @@ function pushCurvedAuditoriumApse(sink: CabellSink): { stoneTiles: number; windo
         apsePoint(spec.radiusMeters + r10, theta1Bottom, stoneBottom + bottomLift1),
         apseStoneFaceNormal(normalTheta, row, tileIndex),
         hex,
-        0.9 + ((row * 13 + tileIndex * 17) % 9) * 0.018,
+        0.94 + apseHash01(row, tileIndex, 24) * 0.075,
       );
       stoneTiles += 1;
+      widthSum += tileWidthMeters;
+      heightSum += faceHeight;
+      widthMin = Math.min(widthMin, tileWidthMeters);
+      widthMax = Math.max(widthMax, tileWidthMeters);
+      heightMin = Math.min(heightMin, faceHeight);
+      heightMax = Math.max(heightMax, faceHeight);
     }
     courseBaseY = courseTopY;
   }
+
+  const stoneUnitDiagnostics = {
+    widthMinMeters: Number(widthMin.toFixed(4)),
+    widthMeanMeters: Number((widthSum / Math.max(1, stoneTiles)).toFixed(4)),
+    widthMaxMeters: Number(widthMax.toFixed(4)),
+    heightMinMeters: Number(heightMin.toFixed(4)),
+    heightMeanMeters: Number((heightSum / Math.max(1, stoneTiles)).toFixed(4)),
+    heightMaxMeters: Number(heightMax.toFixed(4)),
+  };
+
 
   // Dark continuous backing is both the shadowed mortar/interior plane and the
   // visual depth behind recessed sash planes. It is emitted after the stones so
@@ -467,8 +526,8 @@ function pushCurvedAuditoriumApse(sink: CabellSink): { stoneTiles: number; windo
       apsePoint(spec.radiusMeters - 0.035, theta1, spec.stoneTopY),
       apsePoint(spec.radiusMeters - 0.035, theta1, spec.stoneBaseY),
       [Math.sin(normalTheta), 0, -Math.cos(normalTheta)],
-      APSE_STONE_DARK,
-      1.04,
+      APSE_MORTAR_RECESS,
+      0.78,
     );
   }
 
@@ -605,7 +664,7 @@ function pushCurvedAuditoriumApse(sink: CabellSink): { stoneTiles: number; windo
   roofCapOutline.push([roofInnerRadius, spec.centerZ]);
   pushPolygonCap(sink, roofCapOutline, undefined, roofApexY, ROOF_SLATE);
 
-  return { stoneTiles, windowOpenings, drumSegments };
+  return { stoneTiles, windowOpenings, drumSegments, stoneUnitDiagnostics };
 }
 
 function pushCabellPortalReveals(
@@ -867,6 +926,10 @@ export function buildCabellLandmark(
     curvedRearAuditoriumApse: true,
     curvedApseRadiusMeters: CABELL_CURVED_APSE.radiusMeters,
     curvedApseStoneTiles: curvedApse.stoneTiles,
+    curvedApseStoneUnitDiagnostics: curvedApse.stoneUnitDiagnostics,
+    curvedApseStoneUnitWidthRangeMeters: [...CABELL_CURVED_APSE.stoneUnitWidthRangeMeters],
+    curvedApseStoneCourseHeightRangeMeters: [...CABELL_CURVED_APSE.stoneCourseHeightRangeMeters],
+    curvedApseMortarJointWidthMeters: CABELL_CURVED_APSE.mortarJointWidthMeters,
     curvedApseWindowOpenings: curvedApse.windowOpenings,
     curvedApseDrumSegments: curvedApse.drumSegments,
     rectangularRearAuditoriumBox: false,
@@ -877,7 +940,7 @@ export function buildCabellLandmark(
       evidence: CABELL_FRONT_ELEVATION_EVIDENCE.source,
       jambDepth: "derived 100-200 mm walking-scale masonry construction range; not surveyed joinery",
       ornament: "no invented voussoirs, carving, or decorative trim precision",
-      curvedRearApse: `${CABELL_CURVED_APSE.planEvidence}; ${CABELL_CURVED_APSE.photoEvidence}; stone tile sizes/projection depths and exact sash joinery are bounded regularized inference rather than surveyed masonry`,
+      curvedRearApse: `${CABELL_CURVED_APSE.planEvidence}; ${CABELL_CURVED_APSE.photoEvidence}; stone tile sizes/projection depths and exact sash joinery are bounded regularized inference rather than surveyed masonry; unit width/height bounds are explicitly inferred because no calibrated masonry dimension sheet is present`,
     },
   };
   cabell.add(body);

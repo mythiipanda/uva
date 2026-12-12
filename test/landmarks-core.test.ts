@@ -123,7 +123,10 @@ describe("photo-informed core landmarks", () => {
     expect(counts.rotunda).toBeGreaterThan(1200);
     expect(counts.rotunda).toBeLessThan(10100);
     expect(counts.cabell).toBeGreaterThan(900);
-    expect(counts.cabell).toBeLessThan(8000);
+    // The curved rear apse's smaller hand-set ashlar units are an intentional
+    // +2,228-triangle local realism investment inside its lane cap; keep the
+    // broad regression ceiling just above that exact construction.
+    expect(counts.cabell).toBeLessThan(9600);
     expect(counts.lawn).toBeGreaterThan(14000);
     expect(counts.lawn).toBeLessThan(24500);
     expect(counts.pavilions).toBeGreaterThan(5000);
