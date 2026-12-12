@@ -21,8 +21,6 @@ import {
 } from "./ground-detail";
 
 export interface GroundCoverStats {
-  nearRegenerations: number;
-  nearEntries: number;
   staticEntries: number;
 }
 
@@ -58,17 +56,11 @@ export interface CoverEntry {
 
 export const STATIC_TURF_TARGET = 320;
 export const TURF_CLUMP_TRIANGLE_COUNT = 2;
-export const NEAR_TURF_CELL_SIZE = 2;
-export const NEAR_TURF_QUALITY_CONFIG: Record<QualityLevel, { radius: number; spacing: number; budget: number }> = {
-  low: { radius: 9.2, spacing: 0.5, budget: 1000 },
-  medium: { radius: 10.2, spacing: 0.35, budget: 2700 },
-  high: { radius: 12, spacing: 0.3, budget: 5200 },
-};
 
-// Inferred visual canopy contact heights (not measured terrain offsets):
-// close carriers sit at low-mown grass height so the coarser designed Lawn cap
-// cannot interpolate through them, while remaining within ordinary 2-4 cm turf.
-const TURF_SURFACE_LIFT = 0.026;
+// Inferred visual canopy contact height (not a measured terrain offset):
+// sparse static carriers sit at low-mown grass height so the coarser designed
+// Lawn cap cannot interpolate through them, while remaining within ordinary
+// 2-4 cm turf.
 const STATIC_TURF_SURFACE_LIFT = 0.018;
 const COVER_DISTANCE_HYSTERESIS = 64;
 
@@ -87,11 +79,6 @@ function clamp01(value: number): number {
 function smoothstep(edge0: number, edge1: number, value: number): number {
   const t = clamp01((value - edge0) / (edge1 - edge0));
   return t * t * (3 - 2 * t);
-}
-
-function gridRandom(ix: number, iz: number, salt: number): number {
-  const seed = (Math.imul(ix, 374761393) ^ Math.imul(iz, 668265263) ^ Math.imul(salt, 1442695041)) >>> 0;
-  return mulberry32(seed)();
 }
 
 export function buildTurfClumpGeometry(instanceCapacity = 1): THREE.BufferGeometry {
@@ -171,7 +158,7 @@ function grassColor(season: Season, a: number, b: number, kind: TurfKind, out: T
   else out.setHSL(0.105 + a * 0.03, 0.15 + b * 0.06, 0.21 + a * 0.055);
 }
 
-function writeInstanceColors(mesh: THREE.InstancedMesh, entries: readonly CoverEntry[], season: Season, leaf: boolean, continuousNearTone = false): void {
+function writeInstanceColors(mesh: THREE.InstancedMesh, entries: readonly CoverEntry[], season: Season, leaf: boolean): void {
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i]!;
     const rng = mulberry32(entry.seed);
@@ -184,49 +171,30 @@ function writeInstanceColors(mesh: THREE.InstancedMesh, entries: readonly CoverE
       // carpet green. The prior kind-specific autumn hue read as dry khaki
       // even on irrigated residential greens and mismatched the terrain color.
       writeTurfCarpetColor(scratchColor, season);
-      if (continuousNearTone) {
-        // Near-carrier tonal patchiness and wear discoloration are owned outside
-        // per-instance albedo. Quantizing those continuous spatial signals into
-        // one color per square carrier made every 20-35 cm tile boundary read as
-        // a crisp rectangular step at glancing angle. The near carpet represents
-        // the living grass leaf surface: broad moisture, fiber, and clump tone
-        // remain continuous in the world-space fragment shader, while traffic
-        // wear appears as coherent thinning that exposes the already-worn
-        // terrain color underneath. Only the wide mowing-pass response remains;
-        // its 5.4 m lanes are intentional maintenance structure rather than
-        // carrier-scale noise. Sparse static carriers retain the legacy color
-        // model because they are outside this lane's proven ownership.
-        // Continuous pass structure is evaluated in world space in the shader;
-        // do not quantize it into one albedo step per 20-35 cm carrier. Keep a
-        // very small legacy instance response only as cross-fade continuity for
-        // sparse static carriers sharing this material.
-        scratchColor.multiplyScalar(Math.max(0.9, 1 + entry.mowing * 0.012));
-      } else {
-        const wear = clamp01(entry.wear);
-        const edge = clamp01(entry.edge);
-        if (wear > 0) scratchColor.lerp(turfWornColor, Math.min(0.16, wear * 0.14));
-        // Inferred maintenance-scale patchiness: coherent world-space noise at
-        // roughly 8-12 m (seasonal moisture/mowing care patches) and 1.5-2.5 m
-        // (clump-scale tone) so adjacent carriers co-vary instead of reading as
-        // per-tile confetti. The Lawn is irrigated and closely maintained, so
-        // its amplitude is compressed; ordinary grass keeps the full restrained
-        // signal. Amplitudes are authored calibration, not measured albedo.
-        const patchNoise = valueNoise2(entry.x * 0.085 + 3.1, entry.z * 0.085 - 6.8);
-        const clumpNoise = valueNoise2(entry.x * 0.52 + 9.2, entry.z * 0.52 + 1.4);
-        const patchCentered = patchNoise - 0.5;
-        const clumpCentered = clumpNoise - 0.5;
-        const maintenance = entry.kind === "lawn" ? 0.62 : 1;
-        const tonalNoise = (patchCentered * 0.068 + clumpCentered * 0.044) * maintenance;
-        const tonalCompression = (1 + entry.mowing * 0.042) * (1 - edge * 0.008) * (1 - wear * 0.015);
-        scratchColor.multiplyScalar(Math.max(0.86, tonalCompression * (1 + tonalNoise)));
-        // Seasonal moisture patchiness: in summer/autumn the same broad patches
-        // lean very slightly toward the dry turf palette on ordinary grass. The
-        // effect stays below the wear response so maintained greens do not read
-        // as scorched, and winter already carries a uniform dormant cast.
-        if (entry.kind !== "lawn" && (season === "summer" || season === "autumn")) {
-          const dryAmount = Math.max(0, patchCentered) * (season === "autumn" ? 0.09 : 0.06) * (1 - wear * 0.5);
-          if (dryAmount > 0.004) scratchColor.lerp(turfWornColor, dryAmount);
-        }
+      const wear = clamp01(entry.wear);
+      const edge = clamp01(entry.edge);
+      if (wear > 0) scratchColor.lerp(turfWornColor, Math.min(0.16, wear * 0.14));
+      // Inferred maintenance-scale patchiness: coherent world-space noise at
+      // roughly 8-12 m (seasonal moisture/mowing care patches) and 1.5-2.5 m
+      // (clump-scale tone) so adjacent carriers co-vary instead of reading as
+      // per-tile confetti. The Lawn is irrigated and closely maintained, so
+      // its amplitude is compressed; ordinary grass keeps the full restrained
+      // signal. Amplitudes are authored calibration, not measured albedo.
+      const patchNoise = valueNoise2(entry.x * 0.085 + 3.1, entry.z * 0.085 - 6.8);
+      const clumpNoise = valueNoise2(entry.x * 0.52 + 9.2, entry.z * 0.52 + 1.4);
+      const patchCentered = patchNoise - 0.5;
+      const clumpCentered = clumpNoise - 0.5;
+      const maintenance = entry.kind === "lawn" ? 0.62 : 1;
+      const tonalNoise = (patchCentered * 0.068 + clumpCentered * 0.044) * maintenance;
+      const tonalCompression = (1 + entry.mowing * 0.042) * (1 - edge * 0.008) * (1 - wear * 0.015);
+      scratchColor.multiplyScalar(Math.max(0.86, tonalCompression * (1 + tonalNoise)));
+      // Seasonal moisture patchiness: in summer/autumn the same broad patches
+      // lean very slightly toward the dry turf palette on ordinary grass. The
+      // effect stays below the wear response so maintained greens do not read
+      // as scorched, and winter already carries a uniform dormant cast.
+      if (entry.kind !== "lawn" && (season === "summer" || season === "autumn")) {
+        const dryAmount = Math.max(0, patchCentered) * (season === "autumn" ? 0.09 : 0.06) * (1 - wear * 0.5);
+        if (dryAmount > 0.004) scratchColor.lerp(turfWornColor, dryAmount);
       }
     }
     mesh.setColorAt(i, scratchColor);
@@ -408,110 +376,6 @@ function collectGrassEntries(
         if (entries.length >= STATIC_TURF_TARGET) return entries;
       }
     }
-  }
-  return entries;
-}
-
-export interface NearTurfGenerationOptions {
-  centerX: number;
-  centerZ: number;
-  quality: QualityLevel;
-  detail: GroundDetailLookup;
-  lawnAreaId?: string | null;
-  axis?: LawnAxis | null;
-  lawnLayout?: LawnPanelLayout | null;
-}
-
-export function generateNearTurfEntries(options: NearTurfGenerationOptions): CoverEntry[] {
-  const config = NEAR_TURF_QUALITY_CONFIG[options.quality];
-  const cellX = Math.floor(options.centerX / NEAR_TURF_CELL_SIZE) * NEAR_TURF_CELL_SIZE + NEAR_TURF_CELL_SIZE / 2;
-  const cellZ = Math.floor(options.centerZ / NEAR_TURF_CELL_SIZE) * NEAR_TURF_CELL_SIZE + NEAR_TURF_CELL_SIZE / 2;
-  const candidateEntries: CoverEntry[] = [];
-  const wearPenalties: number[] = [];
-  const removalScores: number[] = [];
-  const minX = Math.floor((cellX - config.radius) / config.spacing);
-  const maxX = Math.ceil((cellX + config.radius) / config.spacing);
-  const minZ = Math.floor((cellZ - config.radius) / config.spacing);
-  const maxZ = Math.ceil((cellZ + config.radius) / config.spacing);
-  let legacyWearRemovals = 0;
-  for (let ix = minX; ix <= maxX; ix += 1) {
-    for (let iz = minZ; iz <= maxZ; iz += 1) {
-      const x = (ix + 0.5) * config.spacing;
-      const z = (iz + 0.5) * config.spacing;
-      const distance = Math.hypot(x - cellX, z - cellZ);
-      if (distance > config.radius) continue;
-      const placement = options.detail.samplePlacement(x, z);
-      if (!plantablePlacement(placement)) continue;
-      const kind = turfKindFor(placement.regionKind, placement.regionId, options.lawnAreaId ?? null);
-      if (!kind) continue;
-      const seed = Math.floor(gridRandom(ix, iz, 91) * 0xffffffff) >>> 0;
-      const rng = mulberry32(seed);
-      const selectNoise = rng();
-      const heightNoise = rng();
-      const wearPenalty = placement.wear * (kind === "lawn" ? 0.18 : 0.3);
-      if (wearPenalty > 0 && selectNoise > clamp01(1 - wearPenalty)) legacyWearRemovals += 1;
-      let wearSusceptibility = 0;
-      if (wearPenalty > 0) {
-        // Traffic susceptibility is a continuous rotated field: nearby turf
-        // shares root moisture, soil compaction, and trampling pressure instead
-        // of failing independently every 20-35 cm. The square carrier lattice
-        // is only a sampling substrate here; the two finite noise octaves are rotated away
-        // from it and have no repeated tile or global stripe direction.
-        const wearNoiseX = x * 0.8660254 - z * 0.5;
-        const wearNoiseZ = x * 0.5 + z * 0.8660254;
-        const broadSusceptibility = valueNoise2(wearNoiseX * 0.72 + 4.7, wearNoiseZ * 0.72 - 8.1);
-        const closeSusceptibility = valueNoise2(wearNoiseX * 1.9 - 2.2, wearNoiseZ * 1.9 + 5.6);
-        wearSusceptibility = broadSusceptibility * 0.85 + closeSusceptibility * 0.15;
-      }
-      const mowingParams = coverMowingParams(kind, placement, options.lawnLayout ?? null, x, z);
-      candidateEntries.push({
-        x,
-        z,
-        seed,
-        scaleXZ: config.spacing,
-        scaleY: heightForKind(kind, heightNoise),
-        yaw: 0,
-        kind,
-        edge: placement.edge,
-        wear: placement.wear,
-        mowing: kind === "lawn" ? lawnMowingTone(options.lawnLayout ?? null, x, z) : 0,
-        mowingAxisX: mowingParams.axisX,
-        mowingAxisZ: mowingParams.axisZ,
-        mowingStrength: mowingParams.strength,
-        mowingCoordinateOffset: mowingParams.coordinateOffset,
-        mowingBandWidth: mowingParams.bandWidth,
-        ringScale: 1 - smoothstep(config.radius * 0.9, config.radius, distance) * 0.12,
-      });
-      wearPenalties.push(wearPenalty);
-      removalScores.push(wearSusceptibility + wearPenalty);
-    }
-  }
-
-  // Preserve the exact legacy density realization while changing only where
-  // wear thinning happens. The old independent selectNoise pass determines how
-  // many carriers would have been culled in this generation cell; the same
-  // number of most susceptible worn candidates is then culled contiguously. This
-  // is not a coverage reduction: pristine turf is untouched, total entry count
-  // and triangles remain exactly at the legacy budget realization, and worn
-  // edge turf opens as coherent trampled/gap runs instead of isolated square
-  // holes that read as an axis-aligned checkerboard.
-  const wearCandidateIndexes: number[] = [];
-  for (let i = 0; i < candidateEntries.length; i += 1) {
-    if (wearPenalties[i]! > 0) wearCandidateIndexes.push(i);
-  }
-  wearCandidateIndexes.sort((a, b) => (removalScores[b]! - removalScores[a]!)
-    || (candidateEntries[a]!.seed - candidateEntries[b]!.seed));
-  const removedIndexes = new Set<number>();
-  for (let i = 0; i < Math.min(legacyWearRemovals, wearCandidateIndexes.length); i += 1) {
-    removedIndexes.add(wearCandidateIndexes[i]!);
-  }
-  const entries: CoverEntry[] = [];
-  for (let i = 0; i < candidateEntries.length; i += 1) {
-    if (!removedIndexes.has(i)) entries.push(candidateEntries[i]!);
-  }
-  if (entries.length > config.budget) {
-    entries.sort((a, b) => a.seed - b.seed);
-    entries.length = config.budget;
   }
   return entries;
 }
@@ -1108,19 +972,7 @@ export function buildGroundCover(world: WorldSnapshot, terrain?: TerrainSampler,
   writeInstanceColors(grass, grassEntries, "summer", false);
   group.add(grass);
 
-  const nearCapacity = Math.max(...Object.values(NEAR_TURF_QUALITY_CONFIG).map((config) => config.budget));
-  const nearTurfGeometry = buildTurfClumpGeometry(nearCapacity);
-  for (const attributeName of ["uvaTurfCornerHeights", "uvaTurfCornerNormalX", "uvaTurfCornerNormalY", "uvaTurfCornerNormalZ", "uvaTurfCornerWear", "uvaTurfMowingParams"]) {
-    (nearTurfGeometry.getAttribute(attributeName) as THREE.InstancedBufferAttribute).setUsage(THREE.DynamicDrawUsage);
-  }
-  const near = new THREE.InstancedMesh(nearTurfGeometry, turfMaterial, nearCapacity);
-  near.name = "near-turf-clumps";
-  near.count = 0;
-  near.receiveShadow = true;
-  near.frustumCulled = false;
-  near.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  group.add(near);
-  disposables.push(staticTurfGeometry, nearTurfGeometry, turfMaterial);
+  disposables.push(staticTurfGeometry, turfMaterial);
 
   const leafGeometry = buildLeafLitterGeometry();
   const leafMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
@@ -1140,12 +992,7 @@ export function buildGroundCover(world: WorldSnapshot, terrain?: TerrainSampler,
   let inRange = true;
   let viewX: number | null = null;
   let viewZ: number | null = null;
-  let generationCellX: number | null = null;
-  let generationCellZ: number | null = null;
-  let nearEntries: CoverEntry[] = [];
   const stats: GroundCoverStats = {
-    nearRegenerations: 0,
-    nearEntries: 0,
     staticEntries: grassEntries.length,
   };
 
@@ -1164,34 +1011,6 @@ export function buildGroundCover(world: WorldSnapshot, terrain?: TerrainSampler,
     inRange = inRange ? d < limit + COVER_DISTANCE_HYSTERESIS : d < limit - COVER_DISTANCE_HYSTERESIS;
     group.visible = inRange;
   };
-  const regenerateNear = () => {
-    if (viewX === null || viewZ === null) return;
-    nearEntries = generateNearTurfEntries({
-      centerX: viewX,
-      centerZ: viewZ,
-      quality,
-      detail,
-      lawnAreaId,
-      axis,
-      lawnLayout,
-    });
-    fillInstances(near, nearEntries, TURF_SURFACE_LIFT, terrain, 0, detail);
-    writeInstanceColors(near, nearEntries, season, false, true);
-    if (near.instanceColor) near.instanceColor.setUsage(THREE.DynamicDrawUsage);
-    near.count = nearEntries.length;
-    stats.nearEntries = nearEntries.length;
-    stats.nearRegenerations += 1;
-  };
-  const updateNearCell = (force = false) => {
-    if (viewX === null || viewZ === null) return;
-    const cellX = Math.floor(viewX / NEAR_TURF_CELL_SIZE);
-    const cellZ = Math.floor(viewZ / NEAR_TURF_CELL_SIZE);
-    if (!force && cellX === generationCellX && cellZ === generationCellZ) return;
-    generationCellX = cellX;
-    generationCellZ = cellZ;
-    regenerateNear();
-  };
-
   return {
     group,
     stats,
@@ -1199,21 +1018,18 @@ export function buildGroundCover(world: WorldSnapshot, terrain?: TerrainSampler,
       viewX = x;
       viewZ = z;
       applyRange();
-      updateNearCell();
     },
     setQuality(next: QualityLevel) {
       if (quality === next) return;
       quality = next;
       applyCounts();
       applyRange();
-      updateNearCell(true);
     },
     setSeason(next: Season) {
       if (season === next) return;
       season = next;
       writeTurfCarpetColor(turfCarpetColor.value, season);
       writeInstanceColors(grass, grassEntries, next, false);
-      writeInstanceColors(near, nearEntries, next, false, true);
       writeInstanceColors(leaves, leafEntries, next, true);
       leaves.visible = next === "autumn" || next === "winter";
       applyCounts();

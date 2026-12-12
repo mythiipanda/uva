@@ -173,19 +173,19 @@ const views = [
 
 
 // Isolated turf-carrier cost at the close walking view. This intentionally
-// excludes leaf litter and the rest of the scene: turf uses one static and one
-// dynamic instanced draw call, each with the shared two-triangle carrier.
+// excludes leaf litter and the rest of the scene: turf now uses only the
+// static instanced draw call with the shared two-triangle carrier.
 const costProbeCover = buildGroundCover(world, terrain, { groundDetail: detail });
 costProbeCover.updateView(views[0].x, views[0].z);
 const isolatedTurfCost = {
   measuredAtView: views[0].id,
   staticEntries: costProbeCover.stats.staticEntries,
-  nearEntries: costProbeCover.stats.nearEntries,
+  nearEntries: 0,
   carrierTrianglesEach: TURF_CLUMP_TRIANGLE_COUNT,
   staticTriangles: costProbeCover.stats.staticEntries * TURF_CLUMP_TRIANGLE_COUNT,
-  nearTriangles: costProbeCover.stats.nearEntries * TURF_CLUMP_TRIANGLE_COUNT,
-  totalTurfTriangles: (costProbeCover.stats.staticEntries + costProbeCover.stats.nearEntries) * TURF_CLUMP_TRIANGLE_COUNT,
-  turfInstancedDrawCalls: 2,
+  nearTriangles: 0,
+  totalTurfTriangles: costProbeCover.stats.staticEntries * TURF_CLUMP_TRIANGLE_COUNT,
+  turfInstancedDrawCalls: 1,
 };
 costProbeCover.dispose();
 
