@@ -783,7 +783,12 @@ export const WINTER_LOD_NEAR_DISTANCE_METERS = 42;
 export const WINTER_LOD_MID_DISTANCE_METERS = 150;
 export const WINTER_LOD_HYSTERESIS_METERS = 12;
 
-export const WINTER_PRIMARY_EMERGENCE_AZIMUTHS_DEGREES = [-5, 47, 101, 143, 188, 236, 287, 333] as const;
+export const WINTER_PRIMARY_EMERGENCE_AZIMUTHS_DEGREES = [-22, 52, 126, 198, 292, 88, 254] as const;
+export const WINTER_DOMINANT_PRIMARY_COUNT = 5;
+
+type WinterBranchOrder = 1 | 2 | 3 | 4;
+type WinterBranchComponent = "structural" | "twig";
+type WinterChainRole = "transition" | "scaffold" | "secondary" | "interior" | "twig" | "twigTip";
 
 interface WinterBranchSegmentSpec {
   start: BranchVec3;
@@ -791,18 +796,40 @@ interface WinterBranchSegmentSpec {
   radiusStart: number;
   radiusEnd: number;
   radialSides: 3 | 4;
-  order: 1 | 2 | 3 | 4;
+  order: WinterBranchOrder;
   primaryIndex: number;
-  component: "structural" | "twig";
+  component: WinterBranchComponent;
   phase: number;
+  chainId: string;
+  spanIndex: number;
+  parentChainId: string | null;
+  parentT: number | null;
+  parentRadiusAtAttachment: number | null;
+}
+
+export interface WinterChainSpec {
+  id: string;
+  role: WinterChainRole;
+  order: WinterBranchOrder;
+  primaryIndex: number;
+  component: WinterBranchComponent;
+  parentId: string | null;
+  parentT: number | null;
+  parentRadiusAtAttachment: number | null;
+  dominant: boolean;
+  points: BranchVec3[];
+  radii: number[];
 }
 
 export interface WinterBranchSkeleton {
   segments: WinterBranchSegmentSpec[];
+  chains: WinterChainSpec[];
   terminalTips: BranchVec3[];
   primaryAzimuthsDegrees: readonly number[];
   maximumAzimuthGapDegrees: number;
-  branchingOrders: 4;
+  dominantPrimaryCount: number;
+  subordinateLeaderCount: number;
+  branchingOrders: 3 | 4;
 }
 
 function branchAdd(a: BranchVec3, b: BranchVec3): BranchVec3 {
@@ -811,6 +838,10 @@ function branchAdd(a: BranchVec3, b: BranchVec3): BranchVec3 {
 
 function branchScale(v: BranchVec3, scale: number): BranchVec3 {
   return [v[0] * scale, v[1] * scale, v[2] * scale];
+}
+
+function branchDistance(a: BranchVec3, b: BranchVec3): number {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 }
 
 function winterPolar(radius: number, azimuthDegrees: number, y: number): BranchVec3 {
@@ -834,7 +865,7 @@ function winterClampCrown(point: BranchVec3): BranchVec3 {
   // variation keeps the crown apex uneven rather than a flat clipped rim.
   let y = point[1];
   if (y > 5.08) {
-    const compression = 0.23 + (Math.abs(point[0] * 7.13 + point[2] * 11.17) % 1) * 0.08;
+    const compression = 0.23 + (0.5 + 0.5 * Math.sin(point[0] * 7.13 + point[2] * 11.17 + point[1] * 1.91)) * 0.08;
     y = 5.08 + (y - 5.08) * compression;
   }
   y = clamp(y, 0.72, 5.48);
@@ -853,7 +884,7 @@ function winterClampCrown(point: BranchVec3): BranchVec3 {
   const crownRadiusAtHeight = 1.9 * Math.pow(Math.max(0.08, 1 - vertical01 ** 4), 0.25);
   const unrestrainedRadius = crownRadiusAtHeight * 0.84;
   if (horizontal > unrestrainedRadius) {
-    const compression = 0.34 + (Math.abs(point[0] * 5.71 + point[2] * 9.37 + y * 2.17) % 1) * 0.14;
+    const compression = 0.34 + (0.5 + 0.5 * Math.sin(point[0] * 5.71 + point[2] * 9.37 + y * 2.17)) * 0.14;
     const compressedRadius = unrestrainedRadius + (horizontal - unrestrainedRadius) * compression;
     radiusScale = Math.min(radiusScale, compressedRadius / horizontal);
   }
@@ -870,6 +901,149 @@ function winterOffsetPoint(origin: BranchVec3, azimuthDegrees: number, outward: 
   ]);
 }
 
+function winterCubicPoint(a: BranchVec3, b: BranchVec3, c: BranchVec3, d: BranchVec3, t: number): BranchVec3 {
+  const u = 1 - t;
+  const u2 = u * u;
+  const t2 = t * t;
+  const wa = u2 * u;
+  const wb = 3 * u2 * t;
+  const wc = 3 * u * t2;
+  const wd = t2 * t;
+  return [
+    a[0] * wa + b[0] * wb + c[0] * wc + d[0] * wd,
+    a[1] * wa + b[1] * wb + c[1] * wc + d[1] * wd,
+    a[2] * wa + b[2] * wb + c[2] * wc + d[2] * wd,
+  ];
+}
+
+interface WinterChainSample {
+  point: BranchVec3;
+  radius: number;
+  tangent: BranchVec3;
+  spanIndex: number;
+  spanT: number;
+}
+
+function winterChainSample(chain: WinterChainSpec, t: number): WinterChainSample {
+  const spanCount = chain.points.length - 1;
+  const clampedT = clamp(t, 0, 1);
+  const scaled = clampedT * spanCount;
+  const spanIndex = Math.min(spanCount - 1, Math.floor(scaled));
+  const spanT = clampedT === 1 ? 1 : scaled - spanIndex;
+  const a = chain.points[spanIndex]!;
+  const b = chain.points[spanIndex + 1]!;
+  const radiusA = chain.radii[spanIndex]!;
+  const radiusB = chain.radii[spanIndex + 1]!;
+  return {
+    point: branchMix(a, b, spanT),
+    radius: radiusA + (radiusB - radiusA) * spanT,
+    tangent: branchNormalize(branchSubtract(b, a), [0, 1, 0]),
+    spanIndex,
+    spanT,
+  };
+}
+
+function winterMakeChain(options: {
+  id: string;
+  role: WinterChainRole;
+  order: WinterBranchOrder;
+  primaryIndex: number;
+  component: WinterBranchComponent;
+  parent: WinterChainSpec | null;
+  parentT: number | null;
+  dominant: boolean;
+  controls: readonly [BranchVec3, BranchVec3, BranchVec3, BranchVec3];
+  radiusStart: number;
+  radiusEnd: number;
+  spanCount: number;
+}): WinterChainSpec {
+  const points: BranchVec3[] = [];
+  const radii: number[] = [];
+  for (let index = 0; index <= options.spanCount; index += 1) {
+    const t = index / options.spanCount;
+    const curved = winterCubicPoint(options.controls[0], options.controls[1], options.controls[2], options.controls[3], t);
+    // The first point is the exact parent attachment sample. Do not requantize
+    // it through the crown envelope: order>=2 connectivity is bit-for-bit
+    // auditable against the parent polyline at 1e-6 normalized units.
+    points.push(index === 0 ? options.controls[0] : winterClampCrown(curved));
+    radii.push(options.radiusStart + (options.radiusEnd - options.radiusStart) * t);
+  }
+  const attachment = options.parent && options.parentT !== null ? winterChainSample(options.parent, options.parentT) : null;
+  return {
+    id: options.id,
+    role: options.role,
+    order: options.order,
+    primaryIndex: options.primaryIndex,
+    component: options.component,
+    parentId: options.parent?.id ?? null,
+    parentT: options.parentT,
+    parentRadiusAtAttachment: attachment?.radius ?? null,
+    dominant: options.dominant,
+    points,
+    radii,
+  };
+}
+
+function winterScaffoldControls(
+  start: BranchVec3,
+  end: BranchVec3,
+  azimuthDegrees: number,
+  spec: {
+    initialRise: number;
+    initialOutward: number;
+    initialSide: number;
+    terminalDrop: number;
+    terminalBack: number;
+    terminalSide: number;
+    driftDegrees: number;
+  },
+): [BranchVec3, BranchVec3, BranchVec3, BranchVec3] {
+  const radial = winterRadial(azimuthDegrees + spec.driftDegrees * 0.35);
+  const tangent = winterTangent(azimuthDegrees + spec.driftDegrees * 0.35);
+  const c1: BranchVec3 = [
+    start[0] + radial[0] * spec.initialOutward * 4.0 + tangent[0] * spec.initialSide * 2.1,
+    start[1] + spec.initialRise * 0.45,
+    start[2] + radial[2] * spec.initialOutward * 4.0 + tangent[2] * spec.initialSide * 2.1,
+  ];
+  const c2: BranchVec3 = [
+    end[0] - radial[0] * spec.terminalBack * 1.1 + tangent[0] * spec.terminalSide * 2.1,
+    end[1] - spec.terminalDrop * 0.75,
+    end[2] - radial[2] * spec.terminalBack * 1.1 + tangent[2] * spec.terminalSide * 2.1,
+  ];
+  return [start, c1, c2, end];
+}
+
+function winterLateralControls(
+  start: BranchVec3,
+  end: BranchVec3,
+  azimuthDegrees: number,
+  seed: number,
+  initialBias: BranchVec3,
+  interior: boolean,
+): [BranchVec3, BranchVec3, BranchVec3, BranchVec3] {
+  const chord = branchSubtract(end, start);
+  const radial = winterRadial(azimuthDegrees);
+  const tangent = winterTangent(azimuthDegrees);
+  const sign = seed % 2 === 0 ? 1 : -1;
+  const v1 = (interior ? 0.055 : 0.025) + (seed % 5) * 0.013;
+  const v2 = (interior ? 0.004 : 0.018) + ((seed + 2) % 5) * 0.009;
+  const side1 = sign * (0.045 + ((seed + 1) % 6) * 0.012);
+  const side2 = sign * (interior ? 0.018 + ((seed + 4) % 6) * 0.008 : -(0.065 + ((seed + 4) % 6) * 0.014));
+  const out1 = (interior ? 0.0 : 0.028) + ((seed + 3) % 4) * 0.008;
+  const out2 = (interior ? 0.016 : 0.018) + ((seed + 5) % 4) * 0.007;
+  const c1 = winterClampCrown([
+    start[0] + chord[0] * 0.22 + initialBias[0] * 0.11 + radial[0] * out1 + tangent[0] * side1,
+    start[1] + chord[1] * 0.22 + initialBias[1] * 0.11 + v1,
+    start[2] + chord[2] * 0.22 + initialBias[2] * 0.11 + radial[2] * out1 + tangent[2] * side1,
+  ]);
+  const c2 = winterClampCrown([
+    start[0] + chord[0] * 0.76 + radial[0] * out2 + tangent[0] * side2,
+    start[1] + chord[1] * 0.76 + v2,
+    start[2] + chord[2] * 0.76 + radial[2] * out2 + tangent[2] * side2,
+  ]);
+  return [start, c1, c2, end];
+}
+
 function pushWinterSegment(
   segments: WinterBranchSegmentSpec[],
   start: BranchVec3,
@@ -877,225 +1051,295 @@ function pushWinterSegment(
   radiusStart: number,
   radiusEnd: number,
   radialSides: 3 | 4,
-  order: 1 | 2 | 3 | 4,
+  order: WinterBranchOrder,
   primaryIndex: number,
-  component: "structural" | "twig",
+  component: WinterBranchComponent,
   phase: number,
+  chain: WinterChainSpec,
+  spanIndex: number,
 ): void {
   const length = Math.hypot(end[0] - start[0], end[1] - start[1], end[2] - start[2]);
   if (length < 0.015) return;
-  // Crown-fill measurements exposed that the inherited structural members
-  // were at the thin end of mature broadleaf scale once their measured crowns
-  // were filled. Calibrate structural wood only by a bounded 18% factor; fine
-  // order-3/4 twig radii are deliberately unchanged so close twigs do not
-  // become ropes. The dominant realism gain still comes from the added
-  // ramification, crown envelope correction, and mid-tier terminal retention.
-  const structuralWidthScale = component === "structural" ? 1.18 : 1;
-  segments.push({ start, end, radiusStart: radiusStart * structuralWidthScale, radiusEnd: radiusEnd * structuralWidthScale, radialSides, order, primaryIndex, component, phase });
+  segments.push({
+    start,
+    end,
+    radiusStart,
+    radiusEnd,
+    radialSides,
+    order,
+    primaryIndex,
+    component,
+    phase,
+    chainId: chain.id,
+    spanIndex,
+    parentChainId: chain.parentId,
+    parentT: chain.parentT,
+    parentRadiusAtAttachment: chain.parentRadiusAtAttachment,
+  });
 }
 
-/** The full winter hierarchy is a deterministic eight-primary, four-order
- * species-neutral broadleaf skeleton. Emergence azimuths are deliberately
- * uneven but bounded, while every primary follows a curved three-piece path
- * rather than a straight candelabra spoke. Four to six articulated
- * secondaries fork from each primary in the near tier; each secondary
- * terminates in two distal third-order twigs, and exactly three third-order
- * twigs per primary bifurcate once more, yielding ninety-eight connected
- * terminal tips. The mid tier compresses the same family into curved primary
- * chains, one reduced secondary per primary, and one coarse structural
- * continuation per primary, yielding sixteen terminals in the existing mesh.
- * The data is topology only: instancing supplies measured height/crown scale,
- * yaw, lean, and deterministic mirroring. No species-specific habit is
- * encoded or claimed. */
+function winterSegmentRadialSides(chain: WinterChainSpec, spanIndex: number, tier: "near" | "mid"): 3 | 4 {
+  if (tier === "mid") return 3;
+  if (chain.role === "transition" && spanIndex < 2) return 4;
+  if (chain.role === "scaffold" && ((chain.dominant && spanIndex < 2) || (!chain.dominant && spanIndex === 0))) return 4;
+  // Exactly five heavy lower-secondary bases keep four-sided close-range
+  // sections. Together with transition and scaffold sections this is nineteen
+  // four-sided spans: 137 structural spans therefore cost exactly 860 triangles.
+  if (chain.role === "secondary" && chain.dominant && spanIndex === 0 && chain.id.endsWith("-0")) return 4;
+  return 3;
+}
+
+/** Species-neutral winter wood is organized as a continuous asymmetric
+ * scaffold, not as eight equal radial spokes. Five dominant curved limbs and
+ * two subordinate leaders emerge at uneven heights from a winter-only central
+ * bole transition. Every order>=2 chain starts at an exact sampled point on
+ * its parent polyline and derives its base radius from the parent's local
+ * radius there. Cubic control polygons are sampled into short closed-prism
+ * spans; the controls themselves are curved, so curvature is intrinsic rather
+ * than a collinear subdivision. Near tier reallocates PR133's fine-hairline
+ * budget into 137 structural spans (860 triangles) and 82 order-three twig
+ * spans (492 triangles), eliminating order-four hairlines. Mid keeps the
+ * same scaffold and lower-interior architecture in the exact legacy 32
+ * triangular-prism spans. Instancing, mirroring, LOD cell
+ * ownership, and measured envelope scaling remain outside this topology. */
 export function buildWinterBranchSkeleton(tier: "near" | "mid" = "near"): WinterBranchSkeleton {
-  const segments: WinterBranchSegmentSpec[] = [];
-  const terminalTips: BranchVec3[] = [];
-  const rootY = [0.92, 1.15, 0.98, 1.29, 1.07, 1.38, 1.21, 1.03];
-  const rootRadius = [0.1, 0.07, 0.12, 0.085, 0.11, 0.075, 0.095, 0.082];
-  const node1Radius = [0.42, 0.52, 0.47, 0.39, 0.56, 0.45, 0.5, 0.48];
-  const node1Rise = [0.72, 0.84, 0.66, 0.9, 0.76, 0.7, 0.82, 0.79];
-  const node1Drift = [12, -15, 18, -10, 16, -20, 9, -14];
-  const node2Radius = [1.08, 0.96, 1.2, 1.0, 1.15, 1.04, 1.12, 1.06];
-  const node2Y = [2.82, 3.04, 2.72, 3.18, 2.9, 3.1, 2.98, 2.86];
-  const node2Drift = [22, -26, 28, -20, 25, -30, 18, -24];
-  const tipRadius = [1.52, 1.38, 1.66, 1.44, 1.6, 1.48, 1.7, 1.55];
-  const tipY = [4.86, 4.58, 5.16, 4.72, 5.02, 4.82, 5.24, 4.94];
-  const tipDrift = [30, -33, 35, -27, 32, -36, 25, -31];
-  const primaryWidths = [0.112, 0.102, 0.112, 0.096, 0.112, 0.106, 0.112, 0.109];
+  const chains: WinterChainSpec[] = [];
+  const transitionControls: [BranchVec3, BranchVec3, BranchVec3, BranchVec3] = [
+    [0, 0.34, 0],
+    [0.024, 0.62, -0.018],
+    [-0.034, 1.02, 0.024],
+    [0.012, 1.42, -0.006],
+  ];
+  const transition = winterMakeChain({
+    id: "central-transition",
+    role: "transition",
+    order: 1,
+    primaryIndex: -1,
+    component: "structural",
+    parent: null,
+    parentT: null,
+    dominant: true,
+    controls: transitionControls,
+    radiusStart: 0.067,
+    radiusEnd: 0.041,
+    spanCount: tier === "near" ? 4 : 2,
+  });
+  chains.push(transition);
 
-  for (let primary = 0; primary < WINTER_PRIMARY_EMERGENCE_AZIMUTHS_DEGREES.length; primary += 1) {
-    const azimuth = WINTER_PRIMARY_EMERGENCE_AZIMUTHS_DEGREES[primary]!;
-    const root = winterPolar(rootRadius[primary]!, azimuth, rootY[primary]!);
-    const node1 = winterPolar(node1Radius[primary]!, azimuth + node1Drift[primary]!, rootY[primary]! + node1Rise[primary]!);
-    const node2 = winterPolar(node2Radius[primary]!, azimuth + node2Drift[primary]!, node2Y[primary]!);
-    const tip = winterPolar(tipRadius[primary]!, azimuth + tipDrift[primary]!, tipY[primary]!);
-    // Widths here are radial skeleton units, not ribbon full-widths. The
-    // measured pilot's horizontal instance scale is about 4.4, so this factor
-    // produces lower-primary physical diameters of roughly 0.12-0.18m rather
-    // than trunk-sized limbs; distal primary tips taper to roughly 0.03-0.04m.
-    const width = primaryWidths[primary]! * 0.18;
-    if (tier === "near") {
-      pushWinterSegment(segments, root, node1, width, width * 0.78, 4, 1, primary, "structural", primary * 0.37);
-      pushWinterSegment(segments, node1, node2, width * 0.78, width * 0.56, 4, 1, primary, "structural", primary * 0.37 + 0.19);
-      pushWinterSegment(segments, node2, tip, width * 0.56, width * 0.32, 3, 1, primary, "structural", primary * 0.37 + 0.31);
-    } else {
-      // Mid-tier wood preserves the same curved primary chain in compressed
-      // form. Two articulated pieces per primary retain the sinuous lower
-      // silhouette without paying near-tier distal density.
-      pushWinterSegment(segments, root, node1, width * 0.9, width * 0.66, 3, 1, primary, "structural", primary * 0.37);
-      pushWinterSegment(segments, node1, node2, width * 0.66, width * 0.42, 3, 1, primary, "structural", primary * 0.37 + 0.19);
+  const scaffoldSpecs = [
+    { azimuth: -22, attachT: 0.38, endRadius: 1.48, endY: 4.92, driftDegrees: 18, initialRise: 0.48, initialOutward: 0.09, initialSide: 0.04, terminalDrop: 0.58, terminalBack: 0.18, terminalSide: 0.12, radiusRatio: 0.57, tipRatio: 0.34, dominant: true },
+    { azimuth: 52, attachT: 0.5, endRadius: 1.62, endY: 3.78, driftDegrees: -16, initialRise: 0.42, initialOutward: 0.07, initialSide: -0.07, terminalDrop: 0.42, terminalBack: 0.12, terminalSide: -0.16, radiusRatio: 0.52, tipRatio: 0.38, dominant: true },
+    { azimuth: 126, attachT: 0.61, endRadius: 1.62, endY: 5.22, driftDegrees: 14, initialRise: 0.52, initialOutward: 0.11, initialSide: 0.05, terminalDrop: 0.66, terminalBack: 0.22, terminalSide: 0.14, radiusRatio: 0.62, tipRatio: 0.32, dominant: true },
+    { azimuth: 198, attachT: 0.72, endRadius: 1.56, endY: 3.66, driftDegrees: 24, initialRise: 0.38, initialOutward: 0.06, initialSide: -0.04, terminalDrop: 0.36, terminalBack: 0.14, terminalSide: -0.12, radiusRatio: 0.48, tipRatio: 0.4, dominant: true },
+    { azimuth: 292, attachT: 0.84, endRadius: 1.5, endY: 4.76, driftDegrees: -22, initialRise: 0.44, initialOutward: 0.08, initialSide: 0.06, terminalDrop: 0.52, terminalBack: 0.16, terminalSide: -0.14, radiusRatio: 0.55, tipRatio: 0.35, dominant: true },
+    { azimuth: 88, attachT: 0.3, endRadius: 0.92, endY: 3.32, driftDegrees: 20, initialRise: 0.3, initialOutward: 0.055, initialSide: -0.045, terminalDrop: 0.34, terminalBack: 0.1, terminalSide: 0.1, radiusRatio: 0.42, tipRatio: 0.45, dominant: false },
+    { azimuth: 254, attachT: 1, endRadius: 1.04, endY: 3.72, driftDegrees: -18, initialRise: 0.34, initialOutward: 0.06, initialSide: 0.05, terminalDrop: 0.38, terminalBack: 0.11, terminalSide: -0.09, radiusRatio: 0.46, tipRatio: 0.42, dominant: false },
+  ] as const;
+
+  const scaffoldChains: WinterChainSpec[] = [];
+  for (const [primaryIndex, spec] of scaffoldSpecs.entries()) {
+    const attachment = winterChainSample(transition, spec.attachT);
+    const end = winterClampCrown(winterPolar(spec.endRadius, spec.azimuth + spec.driftDegrees, spec.endY));
+    const chain = winterMakeChain({
+      id: `scaffold-${primaryIndex}`,
+      role: "scaffold",
+      order: 1,
+      primaryIndex,
+      component: "structural",
+      parent: transition,
+      parentT: spec.attachT,
+      dominant: spec.dominant,
+      controls: winterScaffoldControls(attachment.point, end, spec.azimuth, spec),
+      radiusStart: attachment.radius * spec.radiusRatio,
+      radiusEnd: attachment.radius * spec.radiusRatio * spec.tipRatio,
+      spanCount: tier === "near" ? (spec.dominant ? 5 : 4) : (spec.dominant && primaryIndex !== 3 ? 3 : 2),
+    });
+    scaffoldChains.push(chain);
+    chains.push(chain);
+  }
+
+  const secondaryCounts = tier === "near" ? [5, 3, 5, 3, 4, 1, 1] : [1, 1, 1, 0, 0, 0, 0];
+  const secondaryChains: WinterChainSpec[] = [];
+  for (const [primaryIndex, parent] of scaffoldChains.entries()) {
+    const count = secondaryCounts[primaryIndex]!;
+    const scaffoldAzimuth = scaffoldSpecs[primaryIndex]!.azimuth;
+    for (let secondaryIndex = 0; secondaryIndex < count; secondaryIndex += 1) {
+      const variation = (primaryIndex * 11 + secondaryIndex * 7) % 9;
+      const attachT = clamp(0.34 + secondaryIndex * 0.13 + ((primaryIndex * 5 + secondaryIndex * 3) % 4) * 0.035, 0.32, 0.88);
+      const attachment = winterChainSample(parent, attachT);
+      const sign = (primaryIndex + secondaryIndex) % 2 === 0 ? 1 : -1;
+      const forkAzimuth = scaffoldAzimuth + sign * (38 + ((primaryIndex * 13 + secondaryIndex * 17) % 53)) + (secondaryIndex - 1) * 4;
+      const interior = secondaryIndex === 0;
+      const outward = interior
+        ? 0.1 + variation * 0.03
+        : 0.48 + variation * 0.04 + (secondaryIndex === count - 1 ? 0.12 : 0);
+      const sideways = sign * ((interior ? 0.28 : 0.24) + ((primaryIndex * 3 + secondaryIndex * 5) % 6) * 0.04);
+      const upward = interior
+        ? 0.28 + ((primaryIndex * 2 + secondaryIndex) % 5) * 0.05
+        : 0.34 + ((primaryIndex * 2 + secondaryIndex * 3) % 6) * 0.072 + secondaryIndex * 0.025;
+      const end = winterOffsetPoint(attachment.point, forkAzimuth, outward, sideways, upward);
+      const radiusRatio = (interior ? 0.62 : 0.66) + ((primaryIndex + secondaryIndex * 2) % 5) * 0.015;
+      const tipRatio = tier === "mid"
+        ? 0.2 + ((primaryIndex * 3 + secondaryIndex) % 5) * 0.018
+        : 0.43 + ((primaryIndex * 3 + secondaryIndex) % 5) * 0.021;
+      const chain = winterMakeChain({
+        id: `secondary-${primaryIndex}-${secondaryIndex}`,
+        role: "secondary",
+        order: 2,
+        primaryIndex,
+        component: "structural",
+        parent,
+        parentT: attachT,
+        dominant: parent.dominant,
+        controls: winterLateralControls(attachment.point, end, forkAzimuth, primaryIndex * 17 + secondaryIndex * 5, attachment.tangent, interior),
+        radiusStart: attachment.radius * radiusRatio,
+        radiusEnd: attachment.radius * radiusRatio * tipRatio,
+        spanCount: tier === "near" ? 3 : 2,
+      });
+      secondaryChains.push(chain);
+      chains.push(chain);
     }
+  }
 
-    const secondaryCount = tier === "near" ? 4 + (primary % 3 === 0 ? 1 : 0) + (primary % 4 === 0 ? 1 : 0) : 1;
-    for (let secondaryIndex = 0; secondaryIndex < secondaryCount; secondaryIndex += 1) {
-      const first = secondaryIndex === 0;
-      const attachT = first
-        ? 0.5 + (primary % 3) * 0.055
-        : clamp(0.24 + secondaryIndex * 0.15 + ((primary + secondaryIndex) % 3) * 0.025, 0.3, 0.88);
-      const attach = tier === "mid"
-        ? branchMix(node1, node2, 0.34 + (primary % 3) * 0.12)
-        : first
-          ? branchMix(node1, node2, attachT)
-          : branchMix(node2, tip, attachT);
-      const sign = (primary + secondaryIndex) % 2 === 0 ? 1 : -1;
-      const forkAzimuth = azimuth + sign * (18 + ((primary * 7 + secondaryIndex * 11) % 43)) + (first ? -4 : secondaryIndex === 1 ? 9 : -13);
-      const outward = (0.52 + ((primary * 5 + secondaryIndex * 3) % 7) * 0.034 + (first ? 0.02 : 0.16)) * (secondaryIndex === 2 ? 1.0 : 1.12);
-      const sideways = sign * (0.11 + ((primary * 3 + secondaryIndex * 5) % 5) * 0.028) * 1.65 + (first ? 0.025 : secondaryIndex === 1 ? -0.035 : 0.045);
-      const upward = (first ? 0.28 : 0.58) + ((primary * 2 + secondaryIndex * 3) % 6) * (first ? 0.035 : 0.075) + (first ? 0 : secondaryIndex * 0.055);
-      const elbow = winterOffsetPoint(attach, forkAzimuth, outward * 0.46, sideways * 0.64, upward * (first ? 0.4 : 0.3 + (primary % 2) * 0.04));
-      const end = winterOffsetPoint(attach, forkAzimuth + sign * (5 + (primary % 4) * 2), outward, sideways, upward);
-      const baseWidth = width * (first ? 0.34 : 0.27);
-      if (tier === "near") {
-        pushWinterSegment(segments, attach, elbow, baseWidth, baseWidth * 0.63, 3, 2, primary, "structural", primary * 0.53 + secondaryIndex * 0.17);
-        pushWinterSegment(segments, elbow, end, baseWidth * 0.62, baseWidth * 0.34, 3, 2, primary, "structural", primary * 0.53 + secondaryIndex * 0.17 + 0.11);
-      } else {
-        pushWinterSegment(segments, attach, end, baseWidth * 0.9, baseWidth * 0.34, 3, 2, primary, "structural", primary * 0.53 + secondaryIndex * 0.17);
-        terminalTips.push(end);
-      }
-
-      if (tier === "near") {
-        const continuation = branchNormalize(branchSubtract(end, elbow), winterRadial(forkAzimuth));
-        const radial = winterRadial(forkAzimuth);
-        const tangent = winterTangent(forkAzimuth);
-        for (let fork = 0; fork < 2; fork += 1) {
-          const forkSign = fork === 0 ? 1 : -1;
-          const length = (secondaryIndex === 0 ? 0.19 : 0.28) + ((primary * 3 + secondaryIndex * 5 + fork * 2) % 6) * 0.027;
-          const splay = forkSign * (0.045 + ((primary + fork * 3) % 4) * 0.012) + (secondaryIndex === 0 ? 0.012 : -0.014);
-          const lift = (secondaryIndex === 0 ? 0.04 : 0.12) + ((primary * 5 + fork) % 5) * (secondaryIndex === 0 ? 0.016 : 0.028);
-          const forkEnd = winterClampCrown([
-            end[0] + continuation[0] * length * 0.52 + radial[0] * length * 0.42 + tangent[0] * splay,
-            end[1] + continuation[1] * length * 0.35 + lift,
-            end[2] + continuation[2] * length * 0.52 + radial[2] * length * 0.42 + tangent[2] * splay,
-          ]);
-          pushWinterSegment(
-            segments,
-            end,
-            forkEnd,
-            0.0018 + (primary % 3) * 0.00025,
-            0.00075,
-            3,
-            3,
-            primary,
-            "twig",
-            primary * 0.29 + secondaryIndex * 0.13 + fork * 0.07,
-          );
-          terminalTips.push(forkEnd);
-        }
-      }
-    }
-
-    if (tier === "mid") {
-      // Eight coarse order-three continuations stay in the existing
-      // structural mesh. Together with the eight terminal secondary ends they
-      // yield sixteen coarse mid terminals without introducing a separate
-      // per-cell twig mesh, material, or draw call.
-      const tertiaryCount = 1;
-      for (let tertiaryIndex = 0; tertiaryIndex < tertiaryCount; tertiaryIndex += 1) {
-        const upper = tertiaryIndex === tertiaryCount - 1;
-        const attachT = clamp(0.56 + tertiaryIndex * 0.24 + (primary % 3) * 0.045, 0.52, 0.92);
-        const attach = upper ? node2 : branchMix(node1, node2, attachT);
-        const terminalAzimuth = azimuth + (tertiaryIndex === 0 ? 1 : -1) * (18 + ((primary * 13 + tertiaryIndex * 7) % 23));
-        const outward = (upper ? 0.86 : 0.48) + ((primary * 5 + tertiaryIndex * 3) % 6) * (upper ? 0.055 : 0.04);
-        const sideways = (tertiaryIndex === 0 ? 1 : -1) * (0.08 + ((primary * 3 + tertiaryIndex) % 5) * 0.026);
-        const upward = (upper ? 0.94 : 0.44) + ((primary * 2 + tertiaryIndex * 5) % 6) * (upper ? 0.17 : 0.06);
-        const end = winterOffsetPoint(attach, terminalAzimuth, outward, sideways, upward);
-        const baseWidth = width * (0.22 - tertiaryIndex * 0.025);
-        pushWinterSegment(
-          segments,
-          attach,
-          end,
-          baseWidth,
-          baseWidth * 0.32,
-          3,
-          3,
-          primary,
-          "structural",
-          primary * 0.41 + tertiaryIndex * 0.23,
+  const interiorChains: WinterChainSpec[] = [];
+  // Curved interior leaders redistribute mass from the old outer hairline
+  // shell into the lower and middle crown. Near uses uneven ownership
+  // ([3,2,4,1,3,1,3]); mid keeps three representative direct scaffold
+  // laterals inside its fixed span budget. Both avoid a repeating radial fan.
+  const interiorCounts = tier === "near" ? [3, 2, 4, 1, 3, 1, 3] : [1, 0, 1, 0, 1, 0, 0];
+  for (const [primaryIndex, count] of interiorCounts.entries()) {
+    const ownedSecondaries = secondaryChains.filter((chain) => chain.primaryIndex === primaryIndex);
+    for (let interiorIndex = 0; interiorIndex < count; interiorIndex += 1) {
+      const directScaffoldLateral = interiorIndex < 2 || interiorIndex === 3;
+      const parent = directScaffoldLateral || ownedSecondaries.length === 0
+        ? scaffoldChains[primaryIndex]!
+        : ownedSecondaries[(interiorIndex * 2 + primaryIndex) % ownedSecondaries.length]!;
+      const attachT = directScaffoldLateral
+        ? clamp(0.42 + interiorIndex * 0.13 + ((primaryIndex + interiorIndex * 3) % 4) * 0.04, 0.38, 0.82)
+        : clamp(0.46 + interiorIndex * 0.19 + ((primaryIndex + interiorIndex * 3) % 4) * 0.045, 0.42, 0.9);
+      const attachment = winterChainSample(parent, attachT);
+      const sign = (primaryIndex + interiorIndex) % 2 === 0 ? 1 : -1;
+      const branchAzimuth = directScaffoldLateral
+        ? scaffoldSpecs[primaryIndex]!.azimuth + sign * (64 + ((primaryIndex * 9 + interiorIndex * 13) % 39))
+        : scaffoldSpecs[primaryIndex]!.azimuth + 180 + sign * (18 + ((primaryIndex * 7 + interiorIndex * 11) % 29));
+      const end = directScaffoldLateral
+        ? winterOffsetPoint(
+          attachment.point,
+          branchAzimuth,
+          0.66 + ((primaryIndex * 5 + interiorIndex * 3) % 6) * 0.052,
+          sign * (0.335 + ((primaryIndex + interiorIndex * 5) % 5) * 0.046),
+          0.24 + ((primaryIndex * 2 + interiorIndex * 3) % 5) * 0.068,
+        )
+        : winterOffsetPoint(
+          attachment.point,
+          branchAzimuth,
+          0.32 + ((primaryIndex * 5 + interiorIndex * 3) % 6) * 0.045,
+          sign * (0.18 + ((primaryIndex + interiorIndex * 5) % 5) * 0.038),
+          0.34 + ((primaryIndex * 2 + interiorIndex * 3) % 5) * 0.072,
         );
-        terminalTips.push(end);
-      }
+      const radiusRatio = directScaffoldLateral
+        ? 0.5 + ((primaryIndex + interiorIndex) % 4) * 0.024
+        : 0.6 + ((primaryIndex + interiorIndex) % 4) * 0.02;
+      const chain = winterMakeChain({
+        id: `interior-${primaryIndex}-${interiorIndex}`,
+        role: "interior",
+        order: directScaffoldLateral ? 2 : 3,
+        primaryIndex,
+        component: "structural",
+        parent,
+        parentT: attachT,
+        dominant: parent.dominant,
+        controls: winterLateralControls(attachment.point, end, branchAzimuth, 71 + primaryIndex * 13 + interiorIndex * 7, attachment.tangent, true),
+        radiusStart: attachment.radius * radiusRatio,
+        radiusEnd: attachment.radius * radiusRatio * (tier === "mid" ? 0.2 + ((primaryIndex + interiorIndex * 2) % 4) * 0.02 : 0.48 + ((primaryIndex + interiorIndex * 2) % 4) * 0.023),
+        spanCount: 2,
+      });
+      interiorChains.push(chain);
+      chains.push(chain);
     }
   }
 
   if (tier === "near") {
-    // Select exactly three existing third-order twigs per primary—the lowest
-    // interior candidate, the height-ranked middle candidate, and the upper
-    // candidate. This is a structural lower/middle/upper partition rather than
-    // a species-specific or primary-specific exception.
-    // Each selected parent is bifurcated once. Every selection contributes one
-    // net terminal tip, so the original seventy-four tips become ninety-eight
-    // exactly. The forty-eight added triangular prisms use the complete
-    // remaining near-twig triangle budget (288 triangles) without a new mesh
-    // family.
-    for (let primary = 0; primary < WINTER_PRIMARY_EMERGENCE_AZIMUTHS_DEGREES.length; primary += 1) {
-      const candidates = segments
-        .filter((segment) => segment.order === 3 && segment.primaryIndex === primary)
-        .sort((a, b) => (a.end[1] - b.end[1]) || (a.end[0] - b.end[0]) || (a.end[2] - b.end[2]));
-      const selectedIndexes = [0, Math.floor((candidates.length - 1) / 2), candidates.length - 1]
-        .filter((index, indexIndex, indexes) => indexes.indexOf(index) === indexIndex)
-        .slice(0, 3);
-      for (const [choiceIndex, candidateIndex] of selectedIndexes.entries()) {
-        const parent = candidates[candidateIndex]!;
-        const terminalIndex = terminalTips.indexOf(parent.end);
-        if (terminalIndex >= 0) terminalTips.splice(terminalIndex, 1);
-        const continuation = branchNormalize(branchSubtract(parent.end, parent.start), winterRadial(primary * 41));
-        const parentAzimuth = (Math.atan2(parent.end[2], parent.end[0]) * 180) / Math.PI;
-        const radial = winterRadial(parentAzimuth);
-        const tangent = winterTangent(parentAzimuth);
-        for (let fork = 0; fork < 2; fork += 1) {
-          const forkSign = fork === 0 ? 1 : -1;
-          const length = 0.115 + ((primary * 7 + choiceIndex * 5 + fork * 3) % 7) * 0.014;
-          const splay = forkSign * (0.032 + ((primary + choiceIndex * 2 + fork) % 4) * 0.009);
-          const baseLift = (choiceIndex === 0 ? -0.008 : 0.025) + ((primary * 3 + choiceIndex + fork * 2) % 5) * 0.014;
-          let radialScale = fork === 0 ? 0.18 : -0.12;
-          let lift = baseLift;
-          let fourthEnd: BranchVec3 = parent.end;
-          for (let attempt = 0; attempt < 4; attempt += 1) {
-            fourthEnd = winterClampCrown([
-              parent.end[0] + continuation[0] * length * 0.52 + radial[0] * length * radialScale + tangent[0] * splay,
-              parent.end[1] + continuation[1] * length * 0.34 + lift,
-              parent.end[2] + continuation[2] * length * 0.52 + radial[2] * length * radialScale + tangent[2] * splay,
-            ]);
-            const separation = branchSubtract(fourthEnd, parent.end);
-            if (Math.hypot(separation[0], separation[1], separation[2]) >= 0.015) break;
-            radialScale -= 0.18;
-            lift += 0.035;
-          }
-          pushWinterSegment(
-            segments,
-            parent.end,
-            fourthEnd,
-            0.00068,
-            0.00032,
-            3,
-            4,
-            primary,
-            "twig",
-            primary * 0.31 + choiceIndex * 0.17 + fork * 0.11,
-          );
-          terminalTips.push(fourthEnd);
-        }
-      }
+    // Twenty-two secondary terminals and seventeen interior leaders each
+    // receive one continuous two-span order-three branchlet chain; two dominant
+    // scaffold tips do likewise, for exactly forty-one twig chains. The former
+    // order-four hairline tier is removed rather than merely thinned.
+    const twigParents: Array<{ parent: WinterChainSpec; attachT: number; seed: number }> = [];
+    for (const [index, parent] of secondaryChains.entries()) {
+      twigParents.push({ parent, attachT: 0.82 + (index % 4) * 0.045, seed: index * 3 + 1 });
+    }
+    for (const [index, parent] of interiorChains.entries()) {
+      twigParents.push({ parent, attachT: 0.84 + (index % 3) * 0.05, seed: 101 + index * 5 });
+    }
+    // Only two dominant scaffold tips need fine order-three continuation; the
+    // remaining structural ends are already readable coarse terminals. This
+    // chooses forty-one continuous two-span twig chains (82 triangular
+    // prisms) and eliminates the visually insignificant order-four hairline
+    // tier rather than merely thinning it.
+    for (let index = 0; index < 2; index += 1) {
+      twigParents.push({ parent: scaffoldChains[index]!, attachT: 0.9 + (index % 2) * 0.055, seed: 211 + index * 7 });
+    }
+
+    for (const [twigIndex, spec] of twigParents.entries()) {
+      const attachment = winterChainSample(spec.parent, clamp(spec.attachT, 0, 0.98));
+      const parentAzimuth = (Math.atan2(attachment.point[2], attachment.point[0]) * 180) / Math.PI;
+      const sign = twigIndex % 2 === 0 ? 1 : -1;
+      const twigAzimuth = parentAzimuth + sign * (16 + ((spec.seed * 7) % 37));
+      const attachmentHorizontalRatio = Math.hypot(attachment.point[0], attachment.point[2]) / 1.86;
+      const thirdOutward = (attachmentHorizontalRatio > 0.68 ? -1 : 1) * (0.12 + (spec.seed % 7) * 0.022);
+      const thirdEnd = winterOffsetPoint(
+        attachment.point,
+        twigAzimuth,
+        thirdOutward,
+        sign * (0.045 + ((spec.seed + 3) % 6) * 0.014),
+        0.09 + ((spec.seed + 1) % 6) * 0.034,
+      );
+      const radiusRatio = 0.32 + (spec.seed % 5) * 0.02;
+      const thirdOrder = winterMakeChain({
+        id: `twig-${twigIndex}`,
+        role: "twig",
+        order: 3,
+        primaryIndex: spec.parent.primaryIndex,
+        component: "twig",
+        parent: spec.parent,
+        parentT: clamp(spec.attachT, 0, 0.98),
+        dominant: spec.parent.dominant,
+        controls: winterLateralControls(attachment.point, thirdEnd, twigAzimuth, spec.seed, attachment.tangent, false),
+        radiusStart: attachment.radius * radiusRatio,
+        radiusEnd: attachment.radius * radiusRatio * 0.42,
+        spanCount: 2,
+      });
+      chains.push(thirdOrder);
+    }
+  }
+
+  const terminalTips: BranchVec3[] = [];
+  const hasChildAtEnd = new Set<string>();
+  for (const chain of chains) {
+    if (chain.parentId !== null && chain.parentT !== null && chain.parentT >= 0.999) hasChildAtEnd.add(chain.parentId);
+  }
+  for (const chain of chains) {
+    if (chain.role === "transition" || hasChildAtEnd.has(chain.id)) continue;
+    terminalTips.push(chain.points[chain.points.length - 1]!);
+  }
+
+  const segments: WinterBranchSegmentSpec[] = [];
+  for (const chain of chains) {
+    for (let spanIndex = 0; spanIndex < chain.points.length - 1; spanIndex += 1) {
+      pushWinterSegment(
+        segments,
+        chain.points[spanIndex]!,
+        chain.points[spanIndex + 1]!,
+        chain.radii[spanIndex]!,
+        chain.radii[spanIndex + 1]!,
+        winterSegmentRadialSides(chain, spanIndex, tier),
+        chain.order,
+        chain.primaryIndex,
+        chain.component,
+        chain.primaryIndex * 0.37 + spanIndex * 0.19 + chain.order * 0.11,
+        chain,
+        spanIndex,
+      );
     }
   }
 
@@ -1106,10 +1350,13 @@ export function buildWinterBranchSkeleton(tier: "near" | "mid" = "near"): Winter
   }
   return {
     segments,
+    chains,
     terminalTips,
     primaryAzimuthsDegrees: WINTER_PRIMARY_EMERGENCE_AZIMUTHS_DEGREES,
     maximumAzimuthGapDegrees,
-    branchingOrders: 4,
+    dominantPrimaryCount: WINTER_DOMINANT_PRIMARY_COUNT,
+    subordinateLeaderCount: WINTER_PRIMARY_EMERGENCE_AZIMUTHS_DEGREES.length - WINTER_DOMINANT_PRIMARY_COUNT,
+    branchingOrders: 3,
   };
 }
 

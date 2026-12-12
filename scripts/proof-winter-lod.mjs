@@ -16,7 +16,7 @@ import {
 } from "../src/game/world/vegetation.ts";
 import { treePlacement } from "../src/game/world/tree-evidence.ts";
 
-const LANE_ID = "r1winterform1-winter-form";
+const LANE_ID = "r1winterform2-winter-form";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const HEAVY_VALIDATION_LOCK_DIR = "/tmp/uva-heavy-validation.lock";
 const LOCK_OWNER = path.join(LOCK_DIR, "owner");
@@ -106,6 +106,7 @@ const winterTopology = (() => {
   const scaleX = (plan.targetCrownRadiusMeters / 1.9) * (plan.canopyXScale / crownScaleBase);
   const scaleZ = (plan.targetCrownRadiusMeters / 1.9) * (plan.canopyZScale / crownScaleBase);
   const diameterRange = (segments, radiusKey) => {
+    if (segments.length === 0) return { present: false, note: "order intentionally absent in this redistribution" };
     const axisRange = (scale) => {
       const values = segments.map((segment) => segment[radiusKey] * 2 * scale);
       return {
@@ -120,12 +121,9 @@ const winterTopology = (() => {
       note: "exact pilot post-instance horizontal elliptical bounds; source skeleton values are true radial units, not legacy ribbon full-widths",
     };
   };
-  const lowerRootSegments = [];
-  for (const primary of new Set(skeleton.segments.filter((segment) => segment.order === 1).map((segment) => segment.primaryIndex))) {
-    lowerRootSegments.push(skeleton.segments
-      .filter((segment) => segment.order === 1 && segment.primaryIndex === primary)
-      .reduce(( widest, segment) => (segment.radiusStart > widest.radiusStart ? segment : widest)));
-  }
+  const lowerRootSegments = skeleton.chains
+    .filter((chain) => chain.role === "scaffold")
+    .map((chain) => ({ radiusStart: chain.radii[0], radiusEnd: chain.radii[chain.radii.length - 1] }));
   const result = {
     primaryCount: skeleton.primaryAzimuthsDegrees.length,
     branchingOrders: skeleton.branchingOrders,
@@ -281,14 +279,31 @@ async function installCleanCanvasCapture(page) {
   });
 }
 
+async function fixedOverlayCanvasCount(page) {
+  return page.evaluate(() => {
+    const canvases = [...document.querySelectorAll("canvas")];
+    const primary = [...canvases].sort((a, b) => b.width * b.height - a.width * a.height)[0] ?? null;
+    return canvases.filter((canvas) => {
+      if (canvas === primary) return false;
+      const style = getComputedStyle(canvas);
+      const rect = canvas.getBoundingClientRect();
+      return style.position === "fixed"
+        && style.visibility !== "hidden"
+        && style.display !== "none"
+        && rect.width >= window.innerWidth * 0.9
+        && rect.height >= window.innerHeight * 0.9;
+    }).length;
+  });
+}
+
 async function preparePage(browser, season, consoleErrors, pageErrors) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" });
   const page = await context.newPage();
   page.on("console", (msg) => {
     if (msg.type() === "error") consoleErrors.push(`[${season}] ${msg.text()}`);
   });
   page.on("pageerror", (error) => pageErrors.push(`[${season}] ${error.message}`));
-  await page.addInitScript((nextSeason) => {
+  await page.addInitScript(({ nextSeason, landmarkIds }) => {
     window.localStorage.setItem("uva-simulator:interface", JSON.stringify({
       version: 2,
       state: {
@@ -307,11 +322,17 @@ async function preparePage(browser, season, consoleErrors, pageErrors) {
           pantsColor: "#232D4B",
           hat: "cap",
         },
-        discoveredLandmarks: [],
+        discoveredLandmarks: landmarkIds,
         foundMarks: [],
       },
     }));
-  }, season);
+    window.localStorage.setItem("uva-simulator:save", JSON.stringify({
+      version: 5,
+      savedAt: "2026-01-01T00:00:00.000Z",
+      progress: { discoveredLandmarks: landmarkIds, betaBridgePaintIndex: 0 },
+      gameplay: { bucketCompleted: [], paintsApplied: 0, emotesUsed: [], eventsAttended: [], traditionsHonored: [] },
+    }));
+  }, { nextSeason: season, landmarkIds: world.landmarks.map((landmark) => landmark.id) });
   const proofUrl = new URL(url);
   proofUrl.searchParams.set("uvaProofHideLocalAvatar", "1");
   proofUrl.searchParams.set("uvaProofHideNpcs", "1");
@@ -327,13 +348,29 @@ async function preparePage(browser, season, consoleErrors, pageErrors) {
   return { context, page };
 }
 
-async function captureDefaultStart(browser, outDir, consoleErrors, pageErrors) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+async function captureDefaultStart(browser, outDir, consoleErrors, pageErrors, seasonOverride = null) {
+  const seasonId = seasonOverride ?? "winter";
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" });
   const page = await context.newPage();
   page.on("console", (msg) => {
     if (msg.type() === "error") consoleErrors.push(`[default-start] ${msg.text()}`);
   });
   page.on("pageerror", (error) => pageErrors.push(`[default-start] ${error.message}`));
+  await page.addInitScript(({ landmarkIds, season }) => {
+    // Preserve product-default season/quality/camera settings while making
+    // celebration state deterministic: every landmark is already discovered,
+    // so teleporting cannot create a first-discovery confetti canvas.
+    window.localStorage.setItem("uva-simulator:interface", JSON.stringify({
+      version: 2,
+      state: { discoveredLandmarks: landmarkIds, foundMarks: [], settings: season ? { season } : {} },
+    }));
+    window.localStorage.setItem("uva-simulator:save", JSON.stringify({
+      version: 5,
+      savedAt: "2026-01-01T00:00:00.000Z",
+      progress: { discoveredLandmarks: landmarkIds, betaBridgePaintIndex: 0 },
+      gameplay: { bucketCompleted: [], paintsApplied: 0, emotesUsed: [], eventsAttended: [], traditionsHonored: [] },
+    }));
+  }, { landmarkIds: world.landmarks.map((landmark) => landmark.id), season: seasonOverride });
   const proofUrl = new URL(url);
   proofUrl.searchParams.set("uvaPerfAttrib", "ring");
   proofUrl.searchParams.set("uvaPerfAttribCapacity", "240");
@@ -348,11 +385,11 @@ async function captureDefaultStart(browser, outDir, consoleErrors, pageErrors) {
     const remaining = elapsedMs - (Date.now() - enteredAt);
     if (remaining > 0) await page.waitForTimeout(remaining);
   };
-  const startDir = path.join(outDir, "default-start");
+  const startDir = path.join(outDir, `default-start-${seasonId}`);
   await mkdir(startDir, { recursive: true });
 
   await waitUntilElapsed(1000);
-  const file1 = path.join(startDir, `01-${label}-default-start-winter-1s-ui.png`);
+  const file1 = path.join(startDir, `01-${label}-default-start-${seasonId}-1s-ui.png`);
   await page.screenshot({ path: file1, timeout: 60000 });
   const state1 = await page.evaluate(() => ({
     player: window.__UVA_PERF__?.getPlayer?.() ?? null,
@@ -362,11 +399,12 @@ async function captureDefaultStart(browser, outDir, consoleErrors, pageErrors) {
   }));
 
   await waitUntilElapsed(5000);
-  const file5 = path.join(startDir, `02-${label}-default-start-winter-5s-ui.png`);
+  const file5 = path.join(startDir, `02-${label}-default-start-${seasonId}-5s-ui.png`);
   await page.screenshot({ path: file5, timeout: 60000 });
   await installCleanCanvasCapture(page);
-  const file5Canvas = path.join(startDir, `03-${label}-default-start-winter-5s-canvas.png`);
+  const file5Canvas = path.join(startDir, `03-${label}-default-start-${seasonId}-5s-canvas.png`);
   await page.screenshot({ path: file5Canvas, timeout: 60000 });
+  const overlayCanvasCount = await fixedOverlayCanvasCount(page);
   const state5 = await page.evaluate(() => ({
     player: window.__UVA_PERF__?.getPlayer?.() ?? null,
     renderer: window.__UVA_PERF__?.getRendererInfo?.() ?? null,
@@ -382,19 +420,23 @@ async function captureDefaultStart(browser, outDir, consoleErrors, pageErrors) {
   })() : null;
   await context.close();
   return {
-    id: "default-start-winter-real-menu-entry",
+    id: `default-start-${seasonId}-real-menu-entry`,
     files: {
-      winter1sUi: `default-start/${path.basename(file1)}`,
-      winter5sUi: `default-start/${path.basename(file5)}`,
-      winter5sCanvasOnly: `default-start/${path.basename(file5Canvas)}`,
+      first1sUi: `default-start-${seasonId}/${path.basename(file1)}`,
+      first5sUi: `default-start-${seasonId}/${path.basename(file5)}`,
+      first5sCanvasOnly: `default-start-${seasonId}/${path.basename(file5Canvas)}`,
     },
-    settings: "fresh browser context with no injected settings: product default winter/sunset/auto-quality/third-person path",
+    settings: seasonOverride
+      ? `fresh browser context with only season=${seasonOverride} injected; otherwise product-default first-screen composition and auto-quality path`
+      : "fresh browser context with no injected settings: product default winter/sunset/auto-quality/third-person path",
     clickedAt: new Date(clickedAt).toISOString(),
     enteredAt: new Date(enteredAt).toISOString(),
     state1,
     state5,
     collision: collisionReport,
     collisionViolation: collisionReport ? collisionReport.circleHits.length > 0 || collisionReport.capsuleHits.length > 0 : true,
+    fixedOverlayCanvasCount: overlayCanvasCount,
+    overlayCanvasViolation: overlayCanvasCount !== 0,
   };
 }
 
@@ -417,6 +459,7 @@ async function captureView(page, view, outSeasonDir, index, consoleErrors, pageE
   });
   const temporalKeys = temporal.map((info) => `${info?.calls}/${info?.triangles}/${info?.programs}/${info?.textures}`);
 
+  const overlayCanvasCount = await fixedOverlayCanvasCount(page);
   const filename = `${String(index).padStart(2, "0")}-${label}-${view.id}.png`;
   await page.screenshot({ path: path.join(outSeasonDir, filename), timeout: 60000 });
   const state = await page.evaluate(() => ({
@@ -451,6 +494,8 @@ async function captureView(page, view, outSeasonDir, index, consoleErrors, pageE
     exactPoseViolation: poseError === null || poseError > 0.002,
     temporalRendererKeys: [...new Set(temporalKeys)],
     temporalPopViolation: new Set(temporalKeys).size !== 1,
+    fixedOverlayCanvasCount: overlayCanvasCount,
+    overlayCanvasViolation: overlayCanvasCount !== 0,
     player: state.player,
     renderer: state.renderer,
     quality: state.quality,
@@ -543,6 +588,8 @@ try {
   await winter.context.close();
 
   const defaultStart = await captureDefaultStart(browser, outDir, consoleErrors, pageErrors);
+  const summerFirstStart = await captureDefaultStart(browser, outDir, consoleErrors, pageErrors, "summer");
+  const autumnFirstStart = await captureDefaultStart(browser, outDir, consoleErrors, pageErrors, "autumn");
 
   const autumn = await preparePage(browser, "autumn", consoleErrors, pageErrors);
   const autumnDir = path.join(outDir, "autumn");
@@ -552,15 +599,16 @@ try {
 
   summary = {
     schemaVersion: 1,
-    artifact: "r1winterform1-winter-form-proof",
+    artifact: "r1winterform2-winter-form-proof",
     laneId: LANE_ID,
     label,
     generatedAt: new Date().toISOString(),
     url,
-    ok: consoleErrors.length === 0 && pageErrors.length === 0 && !lodTransition.temporalPopViolation && !lodTransition.collisionViolation && !defaultStart.collisionViolation && results.every((result) => (
+    ok: consoleErrors.length === 0 && pageErrors.length === 0 && !lodTransition.temporalPopViolation && !lodTransition.collisionViolation && !defaultStart.collisionViolation && !defaultStart.overlayCanvasViolation && !summerFirstStart.collisionViolation && !summerFirstStart.overlayCanvasViolation && !autumnFirstStart.collisionViolation && !autumnFirstStart.overlayCanvasViolation && results.every((result) => (
       !result.collisionViolation
       && !result.exactPoseViolation
       && !result.temporalPopViolation
+      && !result.overlayCanvasViolation
       && result.consoleErrors.length === 0
       && result.pageErrors.length === 0
     )),
@@ -570,7 +618,7 @@ try {
       nearMeters: WINTER_LOD_NEAR_DISTANCE_METERS,
       midMeters: WINTER_LOD_MID_DISTANCE_METERS,
       hysteresisMeters: WINTER_LOD_HYSTERESIS_METERS,
-      construction: "near full volumetric hierarchy plus bounded order-4 volumetric twigs; mid curved structural hierarchy with coarse terminals in the same mesh; far exact legacy scaffold",
+      construction: "near continuous curved structural hierarchy plus bounded order-3 volumetric twigs with order-4 hairlines eliminated; mid curved scaffold/interior hierarchy with coarse terminals in the same mesh; far exact legacy scaffold",
     },
     lockOwnership: {
       browserLock: LOCK_DIR,
@@ -584,10 +632,10 @@ try {
       timeOfDay: "day",
       firstPerson: true,
       chromiumArgs: CHROMIUM_ARGS,
-      captureHygiene: "only the primary WebGL canvas and its ancestor chain remain visible; html/body forced black",
+      captureHygiene: "all landmark discoveries preseeded and browser reduced-motion emulation enabled; only the primary WebGL canvas and its ancestor chain remain visible; html/body forced black",
     },
     acceptance: {
-      poses: "exact audit winter poses plus exact autumn nonwinter regression control",
+      poses: "exact audit winter poses plus exact autumn close regression control and matching summer/autumn first-screen nonwinter controls",
       collision: "zero circle/capsule hits and terrain support within 0.03m",
       errors: "zero console/page errors",
       temporal: "renderer call/triangle/program/texture key stable for twelve frames at every fixed pose",
@@ -598,6 +646,7 @@ try {
       collisionViolations: results.filter((result) => result.collisionViolation).length,
       exactPoseViolations: results.filter((result) => result.exactPoseViolation).length,
       temporalPopViolations: results.filter((result) => result.temporalPopViolation).length + (lodTransition.temporalPopViolation ? 1 : 0),
+      overlayCanvasViolations: results.filter((result) => result.overlayCanvasViolation).length + (defaultStart.overlayCanvasViolation ? 1 : 0) + (summerFirstStart.overlayCanvasViolation ? 1 : 0) + (autumnFirstStart.overlayCanvasViolation ? 1 : 0),
       consoleErrors: consoleErrors.length,
       pageErrors: pageErrors.length,
       rendererCalls: results.map((result) => result.renderer?.calls ?? 0),
@@ -609,6 +658,8 @@ try {
     frameTimes,
     lodTransition,
     defaultStart,
+    summerFirstStart,
+    autumnFirstStart,
     views: results,
     consoleErrors,
     pageErrors,

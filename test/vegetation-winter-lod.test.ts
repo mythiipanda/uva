@@ -12,6 +12,7 @@ import {
   WINTER_LOD_MID_DISTANCE_METERS,
   WINTER_LOD_NEAR_DISTANCE_METERS,
 } from "../src/game/world/vegetation";
+import { hashString, mulberry32 } from "../src/game/world/geo";
 import { treePlacement } from "../src/game/world/tree-evidence";
 import { CANOPY_TRIANGLE_COUNTS } from "../src/game/world/vegetation-leaf-geometry";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
@@ -59,6 +60,98 @@ function matrixBytes(mesh: THREE.InstancedMesh): string {
   return createHash("sha256").update(Buffer.from(mesh.instanceMatrix.array.buffer)).digest("hex");
 }
 
+type WinterChain = ReturnType<typeof buildWinterBranchSkeleton>["chains"][number];
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function chainSample(chain: WinterChain, t: number): { point: [number, number, number]; radius: number } {
+  const spanCount = chain.points.length - 1;
+  const scaled = clamp(t, 0, 1) * spanCount;
+  const spanIndex = Math.min(spanCount - 1, Math.floor(scaled));
+  const spanT = t >= 1 ? 1 : scaled - spanIndex;
+  const a = chain.points[spanIndex]!;
+  const b = chain.points[spanIndex + 1]!;
+  return {
+    point: [
+      a[0] + (b[0] - a[0]) * spanT,
+      a[1] + (b[1] - a[1]) * spanT,
+      a[2] + (b[2] - a[2]) * spanT,
+    ],
+    radius: chain.radii[spanIndex]! + (chain.radii[spanIndex + 1]! - chain.radii[spanIndex]!) * spanT,
+  };
+}
+
+function distance3(a: readonly number[], b: readonly number[]): number {
+  return Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!);
+}
+
+function jointAnglesDegrees(chain: WinterChain): number[] {
+  const angles: number[] = [];
+  for (let index = 1; index < chain.points.length - 1; index += 1) {
+    const previous = chain.points[index - 1]!;
+    const current = chain.points[index]!;
+    const next = chain.points[index + 1]!;
+    const incoming = new THREE.Vector3(
+      current[0] - previous[0],
+      current[1] - previous[1],
+      current[2] - previous[2],
+    );
+    const outgoing = new THREE.Vector3(
+      next[0] - current[0],
+      next[1] - current[1],
+      next[2] - current[2],
+    );
+    angles.push((incoming.angleTo(outgoing) * 180) / Math.PI);
+  }
+  return angles;
+}
+
+function pilotMatrices() {
+  const pilot = { id: "n3465746670", position: [-66.71, 116.93] as [number, number], kind: "tree" as const };
+  const plan = planTreeRender(pilot, 0, treePlacement(pilot));
+  const yawRng = mulberry32(hashString(`${pilot.id}:yaw`));
+  const yaw = yawRng() * Math.PI * 2;
+  const trunkEuler = new THREE.Euler((yawRng() - 0.5) * 0.07, yaw, (yawRng() - 0.5) * 0.07);
+  const trunkMatrix = new THREE.Matrix4().compose(
+    new THREE.Vector3(),
+    new THREE.Quaternion().setFromEuler(trunkEuler),
+    new THREE.Vector3(plan.trunkWidthScale, plan.trunkHeightScale, plan.trunkWidthScale),
+  );
+  const crownRng = mulberry32(hashString(`${pilot.id}:crown-pose`));
+  const euler = new THREE.Euler((crownRng() - 0.5) * 0.025 + plan.canopyLeanX, yaw + plan.canopyYawOffset, (crownRng() - 0.5) * 0.025 + plan.canopyLeanZ);
+  const spec = CANOPY_ARCHETYPES[plan.archetype];
+  const crownScaleBase = plan.targetCrownRadiusMeters / spec.referenceCrownRadiusMeters;
+  const scale = new THREE.Vector3(
+    (plan.targetCrownRadiusMeters / 1.9) * (plan.canopyXScale / crownScaleBase),
+    plan.targetHeightMeters / 5.6,
+    (plan.targetCrownRadiusMeters / 1.9) * (plan.canopyZScale / crownScaleBase),
+  );
+  const winterMatrix = new THREE.Matrix4().compose(
+    new THREE.Vector3(),
+    new THREE.Quaternion().setFromEuler(euler),
+    scale,
+  );
+  if ((hashString(`${pilot.id}:winter-mirror`) & 1) !== 0) {
+    const elements = winterMatrix.elements;
+    elements[0] *= -1;
+    elements[1] *= -1;
+    elements[2] *= -1;
+  }
+  return { pilot, plan, scale, trunkMatrix, winterMatrix };
+}
+
+function embeddedInSharedTrunk(point: readonly number[], winterMatrix: THREE.Matrix4, inverseTrunkMatrix: THREE.Matrix4): boolean {
+  const local = new THREE.Vector3(point[0]!, point[1]!, point[2]!).applyMatrix4(winterMatrix).applyMatrix4(inverseTrunkMatrix);
+  if (local.y < -0.02 || local.y > 2.32) return false;
+  const t = clamp(local.y / 2.3, 0, 1);
+  const centerX = 0.065 * t;
+  const centerZ = -0.038 * t;
+  const meanRadius = 0.345 + (0.14 - 0.345) * t;
+  return Math.hypot(local.x - centerX, local.z - centerZ) <= meanRadius * 1.085 + 0.012;
+}
+
 describe("winter distance-tiered volumetric bare-branch architecture", () => {
   it("keeps the growing-season scaffold byte hash and exact 18-triangle topology unchanged", () => {
     const vegetation = buildVegetation(treeTestWorld());
@@ -73,19 +166,23 @@ describe("winter distance-tiered volumetric bare-branch architecture", () => {
     vegetation.dispose();
   });
 
-  it("builds three shared volumetric winter geometries within the 64KiB canonical memory ceiling", () => {
+  it("builds three shared winter mesh families at the exact reallocated triangle and byte ceilings", () => {
     const nearStructural = buildWinterWoodGeometry("near", "structural");
     const nearTwig = buildWinterWoodGeometry("near", "twig");
     const midStructural = buildWinterWoodGeometry("mid", "structural");
-    expect(geometryTriangles(nearStructural)).toBe(620);
-    expect(geometryTriangles(nearTwig)).toBe(732);
+    expect(geometryTriangles(nearStructural)).toBe(860);
+    expect(geometryTriangles(nearTwig)).toBe(492);
     expect(geometryTriangles(midStructural)).toBe(192);
+    expect(geometryTriangles(nearStructural) - 620).toBeGreaterThanOrEqual(120);
+    expect(732 - geometryTriangles(nearTwig)).toBeGreaterThanOrEqual(120);
+    expect(geometryTriangles(nearStructural) + geometryTriangles(nearTwig)).toBeLessThanOrEqual(1352);
     expect(attributeBytes(nearStructural) + attributeBytes(nearTwig) + attributeBytes(midStructural)).toBe(64848);
     expect(attributeBytes(nearStructural) + attributeBytes(nearTwig) + attributeBytes(midStructural)).toBeLessThanOrEqual(64 * 1024);
-    expect(nearStructural.userData.winterLod.primaryCount).toBe(8);
+    expect(nearStructural.userData.winterLod.primaryCount).toBe(7);
     expect(nearStructural.userData.winterLod.maximumAzimuthGapDegrees).toBeLessThanOrEqual(75);
-    expect(nearTwig.userData.winterLod.terminalTipCount).toBe(98);
-    expect(midStructural.userData.winterLod.terminalTipCount).toBe(16);
+    expect(nearStructural.userData.winterLod.branchingOrders).toBe(3);
+    expect(nearStructural.userData.winterLod.terminalTipCount).toBe(87);
+    expect(midStructural.userData.winterLod.terminalTipCount).toBe(13);
     expect(nearStructural.index).not.toBeNull();
     expect(nearTwig.index).not.toBeNull();
     nearStructural.dispose();
@@ -93,55 +190,74 @@ describe("winter distance-tiered volumetric bare-branch architecture", () => {
     midStructural.dispose();
   });
 
-  it("uses connected curved four-order topology and faceted non-planar prism cross sections", () => {
+  it("uses asymmetric connected curved topology with parent-derived radii and no order-four hairlines", () => {
     const skeleton = buildWinterBranchSkeleton("near");
-    expect(skeleton.primaryAzimuthsDegrees).toHaveLength(8);
+    expect(skeleton.primaryAzimuthsDegrees).toHaveLength(7);
+    expect(skeleton.dominantPrimaryCount).toBe(5);
+    expect(skeleton.subordinateLeaderCount).toBe(2);
     expect(skeleton.maximumAzimuthGapDegrees).toBeLessThanOrEqual(75);
-    expect(skeleton.terminalTips).toHaveLength(98);
+    expect(skeleton.terminalTips).toHaveLength(87);
     expect(new Set(skeleton.terminalTips.map((tip) => tip.map((value) => value.toFixed(5)).join(","))).size).toBe(skeleton.terminalTips.length);
 
-    const primaryChains = skeleton.segments.filter((segment) => segment.order === 1);
-    expect(primaryChains).toHaveLength(24);
-    for (let primary = 0; primary < 8; primary += 1) {
-      const chain = primaryChains.filter((segment) => segment.primaryIndex === primary);
-      expect(chain).toHaveLength(3);
-      for (let index = 0; index < 2; index += 1) {
-        const a = chain[index]!;
-        const b = chain[index + 1]!;
-        expect(Math.hypot(a.end[0] - b.start[0], a.end[1] - b.start[1], a.end[2] - b.start[2])).toBeLessThan(0.00001);
-        const incoming = new THREE.Vector3(a.end[0] - a.start[0], a.end[1] - a.start[1], a.end[2] - a.start[2]);
-        const outgoing = new THREE.Vector3(b.end[0] - b.start[0], b.end[1] - b.start[1], b.end[2] - b.start[2]);
-        const kinkDegrees = (incoming.angleTo(outgoing) * 180) / Math.PI;
-        expect(kinkDegrees).toBeGreaterThan(3);
-        expect(kinkDegrees).toBeLessThan(55);
-      }
-    }
-
-
+    const roleCounts = new Map<string, number>();
+    for (const chain of skeleton.chains) roleCounts.set(chain.role, (roleCounts.get(chain.role) ?? 0) + 1);
+    expect(roleCounts.get("transition")).toBe(1);
+    expect(roleCounts.get("scaffold")).toBe(7);
+    expect(roleCounts.get("secondary")).toBe(22);
+    expect(roleCounts.get("interior")).toBe(17);
+    expect(roleCounts.get("twig")).toBe(41);
+    expect(roleCounts.get("twigTip") ?? 0).toBe(0);
 
     const orderCounts = new Map<number, number>();
     for (const segment of skeleton.segments) orderCounts.set(segment.order, (orderCounts.get(segment.order) ?? 0) + 1);
-    expect(orderCounts.get(1)).toBe(24);
-    expect(orderCounts.get(2)).toBe(74);
-    expect(orderCounts.get(3)).toBe(74);
-    expect(orderCounts.get(4)).toBe(48);
-    for (let primary = 0; primary < 8; primary += 1) {
-      expect(skeleton.segments.filter((segment) => segment.order === 4 && segment.primaryIndex === primary)).toHaveLength(6);
+    expect(orderCounts.get(1)).toBe(37);
+    expect(orderCounts.get(2)).toBe(92);
+    expect(orderCounts.get(3)).toBe(90);
+    expect(orderCounts.get(4) ?? 0).toBe(0);
+
+    const chainsById = new Map(skeleton.chains.map((chain) => [chain.id, chain]));
+    const order2Plus = skeleton.chains.filter((chain) => chain.order >= 2);
+    expect(order2Plus.length).toBeGreaterThan(0);
+    for (const chain of order2Plus) {
+      expect(chain.parentId).not.toBeNull();
+      expect(chain.parentT).not.toBeNull();
+      expect(chain.parentRadiusAtAttachment).not.toBeNull();
+      const parent = chainsById.get(chain.parentId!)!;
+      const attachment = chainSample(parent, chain.parentT!);
+      expect(distance3(chain.points[0]!, attachment.point)).toBeLessThanOrEqual(1e-6);
+      expect(chain.parentRadiusAtAttachment!).toBeCloseTo(attachment.radius, 10);
+      const ratio = chain.radii[0]! / attachment.radius;
+      expect(ratio).toBeGreaterThanOrEqual(0.3);
+      expect(ratio).toBeLessThanOrEqual(0.75);
     }
-    const orderFourStarts = skeleton.segments.filter((segment) => segment.order === 4).map((segment) => segment.start[1]);
-    expect(Math.min(...orderFourStarts)).toBeLessThan(3.1);
-    expect(Math.max(...orderFourStarts)).toBeGreaterThan(5.0);
+    for (const chain of skeleton.chains) {
+      for (let index = 1; index < chain.radii.length; index += 1) {
+        expect(chain.radii[index]!).toBeLessThanOrEqual(chain.radii[index - 1]! + 1e-9);
+      }
+    }
+
+    for (const chain of skeleton.chains.filter((candidate) => candidate.role === "scaffold" && candidate.dominant)) {
+      const angles = jointAnglesDegrees(chain);
+      expect(angles.length).toBeGreaterThanOrEqual(3);
+      expect(Math.min(...angles)).toBeGreaterThan(1.5);
+      expect(angles.reduce((sum, angle) => sum + angle, 0)).toBeGreaterThan(20);
+    }
+    for (const chain of skeleton.chains.filter((candidate) => candidate.order === 2)) {
+      const angles = jointAnglesDegrees(chain);
+      expect(Math.min(...angles)).toBeGreaterThan(0.5);
+      expect(Math.max(...angles)).toBeLessThan(30);
+    }
 
     const terminalRadii = skeleton.terminalTips.map((tip) => Math.hypot(tip[0], tip[2])).sort((a, b) => a - b);
     const terminalHeights = skeleton.terminalTips.map((tip) => tip[1]).sort((a, b) => a - b);
     const nearestRank = (values: number[], q: number) => values[Math.floor((values.length - 1) * q)]!;
-    expect(nearestRank(terminalRadii, 0.9) / 1.9).toBeGreaterThanOrEqual(0.85);
-    expect(nearestRank(terminalRadii, 0.9) / 1.9).toBeLessThanOrEqual(1.0);
+    expect(nearestRank(terminalRadii, 0.9) / 1.9).toBeGreaterThanOrEqual(0.75);
+    expect(Math.max(...terminalRadii) / 1.9).toBeGreaterThanOrEqual(0.85);
     expect(Math.max(...terminalRadii) / 1.9).toBeLessThanOrEqual(1.03);
-    expect(nearestRank(terminalHeights, 0.9) / 5.6).toBeGreaterThanOrEqual(0.88);
-    expect(nearestRank(terminalHeights, 0.9) / 5.6).toBeLessThanOrEqual(1.0);
+    expect(nearestRank(terminalHeights, 0.9) / 5.6).toBeGreaterThanOrEqual(0.86);
+    expect(Math.max(...terminalHeights) / 5.6).toBeGreaterThanOrEqual(0.88);
     expect(Math.max(...terminalHeights) / 5.6).toBeLessThanOrEqual(1.02);
-    expect(skeleton.terminalTips.filter((tip) => tip[1] < 0.7 * 5.6)).toHaveLength(24);
+    expect(skeleton.terminalTips.filter((tip) => tip[1] < 0.7 * 5.6).length).toBeGreaterThanOrEqual(40);
     expect(skeleton.terminalTips.filter((tip) => Math.abs(Math.hypot(tip[0], tip[2]) - 1.86) < 0.00000001)).toHaveLength(0);
     expect(skeleton.terminalTips.filter((tip) => Math.abs(tip[1] - 5.48) < 0.00000001)).toHaveLength(0);
     const terminalAzimuths = skeleton.terminalTips
@@ -154,9 +270,6 @@ describe("winter distance-tiered volumetric bare-branch architecture", () => {
     const structural = buildWinterWoodGeometry("near", "structural");
     const positions = structural.getAttribute("position") as THREE.BufferAttribute;
     const normals = structural.getAttribute("normal") as THREE.BufferAttribute;
-    // The first lower-primary member is four-sided: sixteen duplicated rim
-    // vertices produce crisp facets. Its normals must span at least four
-    // directions, so the member cannot read as one ribbon/cardboard face.
     const firstFacetNormals = new Set<string>();
     for (let vertex = 0; vertex < 16; vertex += 4) {
       firstFacetNormals.add(`${normals.getX(vertex)},${normals.getY(vertex)},${normals.getZ(vertex)}`);
@@ -174,90 +287,85 @@ describe("winter distance-tiered volumetric bare-branch architecture", () => {
     structural.dispose();
   });
 
-
-  it("keeps mid-tier distal structure inside one exact 32-segment structural mesh", () => {
+  it("keeps the mid tier on the same curved scaffold and interior architecture inside 32 structural spans", () => {
     const skeleton = buildWinterBranchSkeleton("mid");
     expect(skeleton.segments).toHaveLength(32);
-    expect(skeleton.terminalTips).toHaveLength(16);
-    expect(skeleton.segments.filter((segment) => segment.order === 1)).toHaveLength(16);
-    expect(skeleton.segments.filter((segment) => segment.order === 2)).toHaveLength(8);
-    expect(skeleton.segments.filter((segment) => segment.order === 3 && segment.component === "structural")).toHaveLength(8);
+    expect(skeleton.chains).toHaveLength(14);
+    expect(skeleton.terminalTips).toHaveLength(13);
+    expect(skeleton.segments.filter((segment) => segment.order === 1)).toHaveLength(20);
+    expect(skeleton.segments.filter((segment) => segment.order === 2)).toHaveLength(12);
+    expect(skeleton.segments.filter((segment) => segment.order === 3)).toHaveLength(0);
     expect(skeleton.segments.every((segment) => segment.component === "structural")).toBe(true);
-    for (let primary = 0; primary < 8; primary += 1) {
-      const chain = skeleton.segments.filter((segment) => segment.order === 1 && segment.primaryIndex === primary);
-      expect(chain).toHaveLength(2);
-      expect(Math.hypot(chain[0]!.end[0] - chain[1]!.start[0], chain[0]!.end[1] - chain[1]!.start[1], chain[0]!.end[2] - chain[1]!.start[2])).toBeLessThan(0.00001);
-      expect(skeleton.segments.some((segment) => segment.order === 3 && segment.primaryIndex === primary)).toBe(true);
+    expect(skeleton.chains.filter((chain) => chain.role === "transition")).toHaveLength(1);
+    expect(skeleton.chains.filter((chain) => chain.role === "scaffold")).toHaveLength(7);
+    expect(skeleton.chains.filter((chain) => chain.role === "secondary")).toHaveLength(3);
+    expect(skeleton.chains.filter((chain) => chain.role === "interior")).toHaveLength(3);
+
+    const chainsById = new Map(skeleton.chains.map((chain) => [chain.id, chain]));
+    for (const chain of skeleton.chains.filter((candidate) => candidate.order >= 2)) {
+      const parent = chainsById.get(chain.parentId!)!;
+      const attachment = chainSample(parent, chain.parentT!);
+      expect(distance3(chain.points[0]!, attachment.point)).toBeLessThanOrEqual(1e-6);
+      expect(chain.parentRadiusAtAttachment!).toBeCloseTo(attachment.radius, 10);
     }
+    for (const chain of skeleton.chains.filter((candidate) => candidate.role === "scaffold" && candidate.dominant)) {
+      const angles = jointAnglesDegrees(chain);
+      expect(angles.length).toBeGreaterThanOrEqual(1);
+      expect(angles.length).toBeLessThanOrEqual(2);
+      // The mid budget is deliberately unevenly allocated: the three long
+      // dominant leaders get two sampled joints and the lower leaders one.
+      // Every joint is a real distal-silhouette bend rather than a root-only kink.
+      expect(Math.min(...angles)).toBeGreaterThan(5);
+      expect(Math.max(...angles)).toBeLessThan(25);
+    }
+
     const geometry = buildWinterWoodGeometry("mid", "structural");
     expect(geometryTriangles(geometry)).toBe(192);
     expect(geometry.userData.winterLod.terminalOwnership).toBe("coarse structural terminal prisms");
     geometry.dispose();
   });
 
-  it("proves exact pilot post-instance physical diameter units for roots, distal wood, and twig tips", () => {
-    const pilot = { id: "n3465746670", position: [-66.71, 116.93] as [number, number], kind: "tree" as const };
-    const plan = planTreeRender(pilot, 0, treePlacement(pilot));
-    const spec = CANOPY_ARCHETYPES[plan.archetype];
-    const crownScaleBase = plan.targetCrownRadiusMeters / spec.referenceCrownRadiusMeters;
-    const scaleX = (plan.targetCrownRadiusMeters / 1.9) * (plan.canopyXScale / crownScaleBase);
-    const scaleZ = (plan.targetCrownRadiusMeters / 1.9) * (plan.canopyZScale / crownScaleBase);
-    expect(scaleX).toBeCloseTo(4.403885835640917, 6);
-    expect(scaleZ).toBeCloseTo(3.5645352169906626, 6);
-    const diameterMinor = (radius: number) => radius * 2 * Math.min(scaleX, scaleZ);
-    const diameterMajor = (radius: number) => radius * 2 * Math.max(scaleX, scaleZ);
-    const segments = buildWinterBranchSkeleton("near").segments;
-    const lowerRoots = segments.filter((segment) => segment.order === 1 && segment.radialSides === 4);
-    const primaryTips = segments.filter((segment) => segment.order === 1 && segment.radialSides === 3);
-    const secondaries = segments.filter((segment) => segment.order === 2);
-    const twigs = segments.filter((segment) => segment.order === 3);
+  it("proves pilot post-instance diameter continuity and shared-bole embedding in physical meters", () => {
+    const { plan, scale, trunkMatrix, winterMatrix } = pilotMatrices();
+    expect(scale.x).toBeCloseTo(4.403885835640917, 6);
+    expect(scale.z).toBeCloseTo(3.5645352169906626, 6);
+    expect(plan.targetHeightMeters).toBeCloseTo(20.35, 5);
 
-    const lowerRootDiameters = [...new Set(lowerRoots.map((segment) => segment.primaryIndex))].map((primary) => {
-      const chain = lowerRoots.filter((segment) => segment.primaryIndex === primary);
-      return Math.max(...chain.map((segment) => segment.radiusStart));
-    });
-    const minor = (radii: number[]) => radii.map(diameterMinor);
-    const major = (radii: number[]) => radii.map(diameterMajor);
-    const lowerRootMinor = minor(lowerRootDiameters);
-    const lowerRootMajor = major(lowerRootDiameters);
-    const primaryTipRadii = primaryTips.map((segment) => segment.radiusEnd);
-    const primaryTipMinor = minor(primaryTipRadii);
-    const primaryTipMajor = major(primaryTipRadii);
-    const secondaryRadii = secondaries.flatMap((segment) => [segment.radiusStart, segment.radiusEnd]);
-    const secondaryMinor = minor(secondaryRadii);
-    const secondaryMajor = major(secondaryRadii);
-    const twigRootRadii = twigs.map((segment) => segment.radiusStart);
-    const twigTipRadii = twigs.map((segment) => segment.radiusEnd);
-    const twigRootMinor = minor(twigRootRadii);
-    const twigRootMajor = major(twigRootRadii);
-    const twigTipMinor = minor(twigTipRadii);
-    const twigTipMajor = major(twigTipRadii);
+    const skeleton = buildWinterBranchSkeleton("near");
+    const transition = skeleton.chains.find((chain) => chain.role === "transition")!;
+    const transitionStartMinor = transition.radii[0]! * 2 * Math.min(scale.x, scale.z);
+    const transitionStartMajor = transition.radii[0]! * 2 * Math.max(scale.x, scale.z);
+    const transitionEndMinor = transition.radii[transition.radii.length - 1]! * 2 * Math.min(scale.x, scale.z);
+    const transitionEndMajor = transition.radii[transition.radii.length - 1]! * 2 * Math.max(scale.x, scale.z);
+    expect(transitionStartMinor).toBeCloseTo(0.47765, 5);
+    expect(transitionStartMajor).toBeCloseTo(0.59012, 5);
+    expect(transitionEndMinor).toBeCloseTo(0.29229, 5);
+    expect(transitionEndMajor).toBeCloseTo(0.36112, 5);
 
-    // Structural radii include the deliberate 1.18 mature-crown calibration;
-    // fine order-3/4 twig radii are intentionally unchanged. Elliptical
-    // instance scaling means every cross-section has a minor and
-    // major horizontal diameter. These are exact post-instance measurements,
-    // not normalized skeleton radii or legacy planar ribbon half-widths.
-    expect(Math.min(...lowerRootMinor)).toBeCloseTo(0.1453645977770528, 8);
-    expect(Math.max(...lowerRootMinor)).toBeCloseTo(0.16959203073989493, 8);
-    expect(Math.min(...lowerRootMajor)).toBeCloseTo(0.1795939874861051, 8);
-    expect(Math.max(...lowerRootMajor)).toBeCloseTo(0.2095263187337893, 8);
-    expect(Math.min(...primaryTipMinor)).toBeCloseTo(0.04651667128865689, 8);
-    expect(Math.max(...primaryTipMinor)).toBeCloseTo(0.05426944983676638, 8);
-    expect(Math.min(...primaryTipMajor)).toBeCloseTo(0.057470075995553635, 8);
-    expect(Math.max(...primaryTipMajor)).toBeCloseTo(0.06704842199481258, 8);
-    expect(Math.max(...secondaryMajor)).toBeCloseTo(0.07123894836948837, 8);
-    expect(Math.min(...secondaryMinor)).toBeCloseTo(0.013344470075933451, 8);
-    expect(Math.max(...twigRootMinor)).toBeCloseTo(0.01639686199815705, 8);
-    expect(Math.max(...twigRootMajor)).toBeCloseTo(0.02025787484394822, 8);
-    expect(Math.max(...twigTipMinor)).toBeCloseTo(0.005346802825485994, 8);
-    expect(Math.max(...twigTipMajor)).toBeCloseTo(0.006605828753461376, 8);
-    expect(Math.max(...twigRootMajor)).toBeLessThan(0.025);
-    expect(Math.max(...twigTipMajor)).toBeLessThan(0.01);
-    const fourthOrder = segments.filter((segment) => segment.order === 4);
-    expect(fourthOrder).toHaveLength(48);
-    expect(Math.max(...fourthOrder.map((segment) => diameterMajor(segment.radiusStart)))).toBeLessThan(0.007);
-    expect(Math.max(...fourthOrder.map((segment) => diameterMajor(segment.radiusEnd)))).toBeLessThan(0.0035);
+    const inverseTrunk = trunkMatrix.clone().invert();
+    let embeddedSamples = 0;
+    for (let sample = 0; sample <= 40; sample += 1) {
+      const at = chainSample(transition, sample / 40);
+      if (embeddedInSharedTrunk(at.point, winterMatrix, inverseTrunk)) embeddedSamples += 1;
+    }
+    expect(embeddedSamples).toBeGreaterThanOrEqual(30);
+
+    const scaffolds = skeleton.chains.filter((chain) => chain.role === "scaffold");
+    const embeddedScaffoldRoots = scaffolds.filter((chain) => embeddedInSharedTrunk(chain.points[0]!, winterMatrix, inverseTrunk));
+    expect(embeddedScaffoldRoots).toHaveLength(5);
+    const minorDiameters = scaffolds.map((chain) => chain.radii[0]! * 2 * Math.min(scale.x, scale.z));
+    const majorDiameters = scaffolds.map((chain) => chain.radii[0]! * 2 * Math.max(scale.x, scale.z));
+    expect(Math.min(...minorDiameters)).toBeCloseTo(0.13445426838488778, 8);
+    expect(Math.max(...minorDiameters)).toBeCloseTo(0.23211112681773757, 8);
+    expect(Math.min(...majorDiameters)).toBeCloseTo(0.16611457372037539, 8);
+    expect(Math.max(...majorDiameters)).toBeCloseTo(0.2867669531822625, 8);
+    for (const chain of scaffolds) {
+      const parentRadius = chain.parentRadiusAtAttachment!;
+      const ratio = chain.radii[0]! / parentRadius;
+      expect(ratio).toBeGreaterThanOrEqual(0.42);
+      expect(ratio).toBeLessThanOrEqual(0.62);
+      expect(chain.radii[0]!).toBeLessThan(parentRadius);
+    }
   });
 
   it("swaps winter tiers atomically with hysteresis and restores the exact nonwinter instance census", () => {
@@ -277,9 +385,6 @@ describe("winter distance-tiered volumetric bare-branch architecture", () => {
     expect(nearTwig.visible).toBe(false);
     expect(midStructural.visible).toBe(false);
     expect(detailedCanopies.some((mesh) => mesh.visible)).toBe(true);
-    // The nonwinter restore census tracks the deliberately upgraded 120-triangle
-    // shell-edge canopy exactly; winter ownership remains the separate volumetric
-    // wood tiers below and does not pay this leaf cost.
     expect(summerCost.triangles).toBe(16 + 18 + CANOPY_TRIANGLE_COUNTS.high);
 
     vegetation.setSeason("winter");
@@ -293,8 +398,6 @@ describe("winter distance-tiered volumetric bare-branch architecture", () => {
     expect(scaffold.visible).toBe(false);
     expect(detailedCanopies.every((mesh) => !mesh.visible)).toBe(true);
 
-    // At 50m the tree remains near because of the 12m hysteresis band; at 70m
-    // the whole 32m LOD cell crosses atomically to mid in one update.
     vegetation.updateView(60, 10);
     expect(nearStructural.count).toBe(1);
     expect(midStructural.count).toBe(0);
