@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { QualityLevel, Season } from "@/types/game";
 import { SKY_PRESETS, type SkyPresetName } from "../materials/palette";
 import { ATMOSPHERE_UNIFORMS } from "../render/materials";
-import { QUALITY_PROFILES, shadowNormalBias } from "../render/quality";
+import { QUALITY_PROFILES, seasonalShadowProfile, shadowNormalBias } from "../render/quality";
 import { directionalShadowNormalBiasScale, directionalShadowSoftnessScale, nearestShadowLatticeIndex, projectOntoShadowBasis, shadowLatticeCellExited, snapDirectionalShadowFocus } from "../render/shadows";
 import { mulberry32 } from "./geo";
 import { lotlIllumination } from "./lotl-installation";
@@ -15,6 +15,7 @@ export interface SkyRigOptions {
   fogNear?: number;
   fogFar?: number;
   center?: { x: number; z: number };
+  season?: Season;
 }
 
 interface SkySample {
@@ -228,6 +229,7 @@ export class SkyRig {
     this.fogNear = options.fogNear ?? 120;
     this.fogFar = options.fogFar ?? 850;
     this.center = options.center ?? { x: 0, z: 0 };
+    this.season = options.season ?? "autumn";
     this.desiredShadowFocus.x = this.center.x;
     this.desiredShadowFocus.z = this.center.z;
     this.shadowFocus.set(this.center.x, 0, this.center.z);
@@ -338,17 +340,18 @@ export class SkyRig {
     this.sun = new THREE.DirectionalLight(SKY_PRESETS.day.sun, SKY_PRESETS.day.sunIntensity);
     this.sun.castShadow = this.shadows;
     this.sun.shadow.autoUpdate = false;
-    this.sun.shadow.mapSize.set(2048, 2048);
-    this.sun.shadow.camera.left = -190;
-    this.sun.shadow.camera.right = 190;
-    this.sun.shadow.camera.top = 190;
-    this.sun.shadow.camera.bottom = -190;
+    const initialShadowProfile = seasonalShadowProfile(this.quality, this.season);
+    this.sun.shadow.mapSize.set(initialShadowProfile.mapSize, initialShadowProfile.mapSize);
+    this.sun.shadow.camera.left = -initialShadowProfile.extent;
+    this.sun.shadow.camera.right = initialShadowProfile.extent;
+    this.sun.shadow.camera.top = initialShadowProfile.extent;
+    this.sun.shadow.camera.bottom = -initialShadowProfile.extent;
     this.sun.shadow.camera.near = 10;
     this.sun.shadow.camera.far = 900;
     this.sun.shadow.camera.updateProjectionMatrix();
     this.sun.shadow.bias = SHADOW_DEPTH_BIAS;
-    this.sun.shadow.normalBias = shadowNormalBias(QUALITY_PROFILES[this.quality].shadows);
-    this.sun.shadow.radius = QUALITY_PROFILES[this.quality].shadows.radius;
+    this.sun.shadow.normalBias = shadowNormalBias(initialShadowProfile);
+    this.sun.shadow.radius = initialShadowProfile.radius;
     this.sun.target.position.set(this.center.x, 0, this.center.z);
     this.group.add(this.sun, this.sun.target);
 
@@ -406,23 +409,7 @@ export class SkyRig {
     if (quality === this.quality) return;
     this.quality = quality;
     const profile = QUALITY_PROFILES[quality];
-    this.sun.shadow.normalBias = shadowNormalBias(profile.shadows);
-    this.sun.shadow.radius = profile.shadows.radius;
-    const mapSize = profile.shadows.mapSize;
-    if (this.sun.shadow.mapSize.x !== mapSize) {
-      this.sun.shadow.mapSize.set(mapSize, mapSize);
-      this.sun.shadow.map?.dispose();
-      this.sun.shadow.map = null;
-    }
-    const extent = profile.shadows.extent;
-    const camera = this.sun.shadow.camera;
-    if (camera.right !== extent) {
-      camera.left = -extent;
-      camera.right = extent;
-      camera.top = extent;
-      camera.bottom = -extent;
-      camera.updateProjectionMatrix();
-    }
+    this.applyShadowProfile();
     this.applyTimeOfDay();
     this.stars.visible = profile.stars;
     this.fireflies.visible = profile.fireflies;
@@ -431,7 +418,29 @@ export class SkyRig {
   setSeason(season: Season): void {
     if (season === this.season) return;
     this.season = season;
+    this.applyShadowProfile();
     this.applyTimeOfDay();
+  }
+
+  private applyShadowProfile(): void {
+    const shadowProfile = seasonalShadowProfile(this.quality, this.season);
+    this.sun.shadow.normalBias = shadowNormalBias(shadowProfile);
+    this.sun.shadow.radius = shadowProfile.radius;
+    const mapSize = shadowProfile.mapSize;
+    if (this.sun.shadow.mapSize.x !== mapSize) {
+      this.sun.shadow.mapSize.set(mapSize, mapSize);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+    }
+    const extent = shadowProfile.extent;
+    const camera = this.sun.shadow.camera;
+    if (camera.right !== extent) {
+      camera.left = -extent;
+      camera.right = extent;
+      camera.top = extent;
+      camera.bottom = -extent;
+      camera.updateProjectionMatrix();
+    }
   }
 
   /** Mark the baked sun shadow map for re-rendering on the next frame. */
@@ -517,7 +526,7 @@ export class SkyRig {
   }
 
   private updateSnappedShadowFocus(force: boolean): boolean {
-    const shadowProfile = QUALITY_PROFILES[this.quality].shadows;
+    const shadowProfile = seasonalShadowProfile(this.quality, this.season);
     const snapped = snapDirectionalShadowFocus({
       focusX: this.desiredShadowFocus.x,
       focusZ: this.desiredShadowFocus.z,
@@ -602,8 +611,8 @@ export class SkyRig {
     this.sun.intensity = s.sunIntensity * (0.15 + daylight * 0.85);
     this.sun.color.copy(s.sunColor);
     this.sun.visible = solar.elevationDeg > -0.75;
-    this.sun.castShadow = this.shadows && QUALITY_PROFILES[this.quality].shadows.enabled && solar.elevationDeg > 1.25;
-    const shadowProfile = QUALITY_PROFILES[this.quality].shadows;
+    const shadowProfile = seasonalShadowProfile(this.quality, this.season);
+    this.sun.castShadow = this.shadows && shadowProfile.enabled && solar.elevationDeg > 1.25;
     this.sun.shadow.radius = shadowProfile.radius * directionalShadowSoftnessScale(goldenAmount);
     this.sun.shadow.normalBias = shadowNormalBias(shadowProfile) * directionalShadowNormalBiasScale(goldenAmount);
     this.refreshShadows();
