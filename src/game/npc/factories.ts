@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { colorRGB, mergeStaticGeometries } from "@/game/render/merge";
+import type { Season } from "@/types/game";
 import type { NpcState } from "./types";
 
 const UVA_ORANGE = 0xe57200;
@@ -64,6 +65,34 @@ interface NpcVisualState {
 const GAIT_FRAME_COUNT = 4;
 const TAU = Math.PI * 2;
 
+export const NPC_DRESS_ROLE = {
+  other: 0,
+  shirt: 1,
+  forearmSkin: 2,
+  handSkin: 3,
+  neckSkin: 4,
+  headSkin: 5,
+  hair: 6,
+  accent: 7,
+} as const;
+
+type NpcDressRole = (typeof NPC_DRESS_ROLE)[keyof typeof NPC_DRESS_ROLE];
+
+interface NpcDressMetadata {
+  spanStarts: Uint32Array;
+  spanCounts: Uint32Array;
+  spanRoles: Uint8Array;
+  canonicalShirt: number;
+  canonicalSkin: number;
+}
+
+let npcDressSeason: Season = "spring";
+
+function tagPartRole(geometry: THREE.BufferGeometry, role: NpcDressRole): THREE.BufferGeometry {
+  geometry.userData.npcDressRole = role;
+  return geometry;
+}
+
 const NPC_VERTEX_MATERIAL = new THREE.MeshStandardMaterial({
   vertexColors: true,
   roughness: 0.82,
@@ -117,12 +146,13 @@ function part(
   rx = 0,
   ry = 0,
   rz = 0,
+  role: NpcDressRole = NPC_DRESS_ROLE.other,
 ): THREE.BufferGeometry {
   const matrix = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, rz));
   matrix.setPosition(x, y, z);
   geometry.applyMatrix4(matrix);
   colorGeometry(geometry, hex);
-  return geometry;
+  return tagPartRole(geometry, role);
 }
 
 function box(width: number, height: number, depth: number): THREE.BoxGeometry {
@@ -216,12 +246,13 @@ function segmentPart(
   end: Vec3Tuple,
   hex: number,
   radialSegments = 6,
+  role: NpcDressRole = NPC_DRESS_ROLE.other,
 ): THREE.BufferGeometry {
   const length = Math.hypot(end[0] - start[0], end[1] - start[1], end[2] - start[2]);
   const geometry = taperedPrism(widthAtStart, widthAtEnd, length, depthAtStart, depthAtEnd, radialSegments);
   orientGeometryAlongSegment(geometry, start, end);
   colorGeometry(geometry, hex);
-  return geometry;
+  return tagPartRole(geometry, role);
 }
 
 function addHeadParts(
@@ -233,29 +264,33 @@ function addHeadParts(
   ry = 0,
 ): void {
   const paint = (hex: number) => options.overrideColor ?? hex;
-  const push = (geometry: THREE.BufferGeometry, hex: number, x: number, y: number, z: number, rx = 0, partRy = ry, rz = 0) => {
-    parts.push(part(geometry, paint(hex), x, y, z, rx, partRy, rz));
+  const push = (geometry: THREE.BufferGeometry, hex: number, x: number, y: number, z: number, rx = 0, partRy = ry, rz = 0, role: NpcDressRole = NPC_DRESS_ROLE.other) => {
+    parts.push(part(geometry, paint(hex), x, y, z, rx, partRy, rz, role));
   };
   const variant = palette.variant ?? 0;
   const wearsCap = variant % 4 === 1;
-  push(headGeometry(options.detail), palette.skin, 0, centerY, centerZ);
+  push(headGeometry(options.detail), palette.skin, 0, centerY, centerZ, 0, ry, 0, NPC_DRESS_ROLE.headSkin);
   // At silhouette range the scalp/hat color separation is intentionally
   // absent; one ellipsoid cranium keeps the distant shape honest without
   // spending the detail budget on unreadable accessories.
   if (!options.detail) return;
   if (wearsCap) {
-    push(capCrownGeometry(), palette.accent, 0, centerY + 0.012, centerZ - 0.004);
-    push(capBrimGeometry(), palette.accent, 0, centerY + 0.045, centerZ + 0.135, -0.05);
-    push(taperedPrism(0.2, 0.24, 0.12, 0.04, 0.055, 5), palette.hair, 0, centerY - 0.03, centerZ - 0.142);
+    push(capCrownGeometry(), palette.accent, 0, centerY + 0.012, centerZ - 0.004, 0, ry, 0, NPC_DRESS_ROLE.accent);
+    push(capBrimGeometry(), palette.accent, 0, centerY + 0.045, centerZ + 0.135, -0.05, ry, 0, NPC_DRESS_ROLE.accent);
+    push(taperedPrism(0.2, 0.24, 0.12, 0.04, 0.055, 5), palette.hair, 0, centerY - 0.03, centerZ - 0.142, 0, ry, 0, NPC_DRESS_ROLE.hair);
   } else {
     const longHair = variant % 3 === 0;
-    push(hairCapGeometry(options.detail), palette.hair, 0, centerY, centerZ - 0.005);
+    push(hairCapGeometry(options.detail), palette.hair, 0, centerY, centerZ - 0.005, 0, ry, 0, NPC_DRESS_ROLE.hair);
     push(
       taperedPrism(0.2, 0.27, longHair ? 0.27 : 0.18, 0.04, 0.055, 5),
       palette.hair,
       0,
       centerY - (longHair ? 0.065 : 0.025),
       centerZ - 0.142,
+      0,
+      ry,
+      0,
+      NPC_DRESS_ROLE.hair,
     );
   }
   push(new THREE.PlaneGeometry(0.026, 0.022), 0x1c1712, -0.058, centerY + 0.005, centerZ + 0.154);
@@ -339,8 +374,9 @@ function addStandingParts(
     rx = 0,
     ry = 0,
     rz = 0,
+    role: NpcDressRole = NPC_DRESS_ROLE.other,
   ) => {
-    parts.push(part(geometry, paint(hex), x, y, z, rx, ry, rz));
+    parts.push(part(geometry, paint(hex), x, y, z, rx, ry, rz, role));
   };
   const addSegment = (
     widthAtStart: number,
@@ -349,8 +385,9 @@ function addStandingParts(
     end: Vec3Tuple,
     hex: number,
     radialSegments = 6,
+    role: NpcDressRole = NPC_DRESS_ROLE.other,
   ) => {
-    parts.push(segmentPart(widthAtStart, widthAtEnd, widthAtStart, widthAtEnd, start, end, paint(hex), radialSegments));
+    parts.push(segmentPart(widthAtStart, widthAtEnd, widthAtStart, widthAtEnd, start, end, paint(hex), radialSegments, role));
   };
 
   const leg = (side: -1 | 1, footZ: number, footLift: number, segmented: boolean): void => {
@@ -376,19 +413,19 @@ function addStandingParts(
     leg(-1, stride, leftFootLift, true);
     leg(1, -stride, rightFootLift, true);
     add(taperedPrism(0.31, 0.35, 0.25, 0.18, 0.21), palette.pants, 0, 0.825, 0, 0, -torsoTwist * 0.45);
-    add(taperedPrism(0.34, 0.46, 0.56, 0.2, 0.24), palette.shirt, 0, 1.19, 0, 0, torsoTwist);
+    add(taperedPrism(0.34, 0.46, 0.56, 0.2, 0.24), palette.shirt, 0, 1.19, 0, 0, torsoTwist, 0, NPC_DRESS_ROLE.shirt);
     add(new THREE.PlaneGeometry(0.055, 0.34), palette.accent, 0, 1.205, 0.123, 0, torsoTwist);
     add(taperedPrism(0.19, 0.23, 0.075, 0.14, 0.16), palette.accent, 0, 1.465, 0, 0, torsoTwist);
-    addSegment(0.105, 0.095, [0, 1.455, 0], [0, 1.585, 0], palette.skin);
+    addSegment(0.105, 0.095, [0, 1.455, 0], [0, 1.585, 0], palette.skin, 6, NPC_DRESS_ROLE.neckSkin);
 
     const arm = (side: -1 | 1, swing: number): void => {
       const shoulder: Vec3Tuple = [side * 0.235, 1.415, 0];
       const elbow: Vec3Tuple = [side * 0.282, 1.165, swing * 0.58 - 0.012];
       const wrist: Vec3Tuple = [side * 0.252, 0.955, swing * 1.04 - 0.018];
       const fingertip: Vec3Tuple = [side * 0.242, 0.885, swing * 1.08 - 0.005];
-      addSegment(0.115, 0.095, shoulder, elbow, palette.shirt);
-      addSegment(0.09, 0.071, elbow, wrist, palette.skin);
-      addSegment(0.071, 0.062, wrist, fingertip, palette.skin, 5);
+      addSegment(0.115, 0.095, shoulder, elbow, palette.shirt, 6, NPC_DRESS_ROLE.shirt);
+      addSegment(0.09, 0.071, elbow, wrist, palette.skin, 6, NPC_DRESS_ROLE.forearmSkin);
+      addSegment(0.071, 0.062, wrist, fingertip, palette.skin, 5, NPC_DRESS_ROLE.handSkin);
     };
     arm(-1, -armStride);
     arm(1, armStride);
@@ -420,8 +457,9 @@ function addSittingParts(
     rx = 0,
     ry = 0,
     rz = 0,
+    role: NpcDressRole = NPC_DRESS_ROLE.other,
   ) => {
-    parts.push(part(geometry, paint(hex), x, y, z, rx, ry, rz));
+    parts.push(part(geometry, paint(hex), x, y, z, rx, ry, rz, role));
   };
   const addSegment = (
     widthAtStart: number,
@@ -430,8 +468,9 @@ function addSittingParts(
     end: Vec3Tuple,
     hex: number,
     radialSegments = 6,
+    role: NpcDressRole = NPC_DRESS_ROLE.other,
   ) => {
-    parts.push(segmentPart(widthAtStart, widthAtEnd, widthAtStart, widthAtEnd, start, end, paint(hex), radialSegments));
+    parts.push(segmentPart(widthAtStart, widthAtEnd, widthAtStart, widthAtEnd, start, end, paint(hex), radialSegments, role));
   };
 
   if (!options.detail) {
@@ -461,19 +500,19 @@ function addSittingParts(
   seatedLeg(-1);
   seatedLeg(1);
   add(taperedPrism(0.32, 0.36, 0.24, 0.18, 0.21), palette.pants, 0, 0.22, 0);
-  add(taperedPrism(0.34, 0.46, 0.55, 0.2, 0.24), palette.shirt, 0, 0.59, 0);
+  add(taperedPrism(0.34, 0.46, 0.55, 0.2, 0.24), palette.shirt, 0, 0.59, 0, 0, 0, 0, NPC_DRESS_ROLE.shirt);
   add(new THREE.PlaneGeometry(0.055, 0.3), palette.accent, 0, 0.6, 0.123);
   add(taperedPrism(0.19, 0.23, 0.07, 0.14, 0.16), palette.accent, 0, 0.845, 0.005);
-  addSegment(0.105, 0.095, [0, 0.84, 0], [0, 0.96, 0], palette.skin);
+  addSegment(0.105, 0.095, [0, 0.84, 0], [0, 0.96, 0], palette.skin, 6, NPC_DRESS_ROLE.neckSkin);
 
   const seatedArm = (side: -1 | 1): void => {
     const shoulder: Vec3Tuple = [side * 0.235, 0.79, 0.01];
     const elbow: Vec3Tuple = [side * 0.278, 0.55, 0.1];
     const wrist: Vec3Tuple = [side * 0.22, 0.27, 0.3];
     const fingertip: Vec3Tuple = [side * 0.2, 0.2, 0.43];
-    addSegment(0.11, 0.092, shoulder, elbow, palette.shirt);
-    addSegment(0.087, 0.07, elbow, wrist, palette.skin);
-    addSegment(0.07, 0.06, wrist, fingertip, palette.skin, 5);
+    addSegment(0.11, 0.092, shoulder, elbow, palette.shirt, 6, NPC_DRESS_ROLE.shirt);
+    addSegment(0.087, 0.07, elbow, wrist, palette.skin, 6, NPC_DRESS_ROLE.forearmSkin);
+    addSegment(0.07, 0.06, wrist, fingertip, palette.skin, 5, NPC_DRESS_ROLE.handSkin);
   };
   seatedArm(-1);
   seatedArm(1);
@@ -486,8 +525,60 @@ function buildHumanGeometry(pose: HumanPose, palette: HumanPalette, options: Hum
   else addStandingParts(parts, palette, pose, options);
 
   const merged = mergeStaticGeometries(parts, true);
+  if (options.detail) {
+    const drafts: { start: number; count: number; role: NpcDressRole }[] = [];
+    let cursor = 0;
+    for (const piece of parts) {
+      const count = piece.index ? piece.index.count : piece.getAttribute("position").count;
+      const role = (piece.userData.npcDressRole ?? NPC_DRESS_ROLE.other) as NpcDressRole;
+      const previous = drafts[drafts.length - 1];
+      if (previous && previous.role === role && previous.start + previous.count === cursor) previous.count += count;
+      else drafts.push({ start: cursor, count, role });
+      cursor += count;
+    }
+    const spanStarts = new Uint32Array(drafts.length);
+    const spanCounts = new Uint32Array(drafts.length);
+    const spanRoles = new Uint8Array(drafts.length);
+    drafts.forEach((span, index) => {
+      spanStarts[index] = span.start;
+      spanCounts[index] = span.count;
+      spanRoles[index] = span.role;
+    });
+    merged.userData.npcDress = {
+      spanStarts,
+      spanCounts,
+      spanRoles,
+      canonicalShirt: palette.shirt,
+      canonicalSkin: palette.skin,
+    } satisfies NpcDressMetadata;
+    applyNpcDressToGeometry(merged, npcDressSeason);
+  }
   for (const piece of parts) piece.dispose();
   return merged;
+}
+
+function applyNpcDressToGeometry(geometry: THREE.BufferGeometry, season: Season): void {
+  const metadata = geometry.userData.npcDress as NpcDressMetadata | undefined;
+  const color = geometry.getAttribute("color") as THREE.BufferAttribute | undefined;
+  if (!metadata || !color) return;
+  const hex = season === "winter" ? metadata.canonicalShirt : metadata.canonicalSkin;
+  const [r, g, b] = colorRGB(hex);
+  for (let span = 0; span < metadata.spanRoles.length; span += 1) {
+    if (metadata.spanRoles[span] !== NPC_DRESS_ROLE.forearmSkin) continue;
+    const start = metadata.spanStarts[span]!;
+    const end = start + metadata.spanCounts[span]!;
+    for (let vertex = start; vertex < end; vertex += 1) color.setXYZ(vertex, r, g, b);
+  }
+  color.needsUpdate = true;
+}
+
+/** Rare event-driven seasonal dress update for all cached detailed NPC humans.
+ * Warm seasons are the canonical construction colors; winter recolors only the
+ * semantically tagged forearm pieces to the existing shirt color in place. */
+export function setNpcDressSeason(season: Season): void {
+  if (season === npcDressSeason) return;
+  npcDressSeason = season;
+  for (const geometry of npcDetailGeometryCache.values()) applyNpcDressToGeometry(geometry, season);
 }
 
 function detailGeometry(npc: NpcState, frame: number): THREE.BufferGeometry {
@@ -543,6 +634,7 @@ export interface NpcVisualAssetStats {
   silhouetteGeometries: number;
   strideFrames: number;
   estimatedAttributeBytes: number;
+  dressMetadataBytes: number;
 }
 
 function estimatedGeometryAttributeBytes(geometry: THREE.BufferGeometry): number {
@@ -554,15 +646,29 @@ function estimatedGeometryAttributeBytes(geometry: THREE.BufferGeometry): number
   return bytes;
 }
 
+function estimatedDressMetadataBytes(geometry: THREE.BufferGeometry): number {
+  const metadata = geometry.userData.npcDress as NpcDressMetadata | undefined;
+  if (!metadata) return 0;
+  // Backing stores plus a conservative small-object allowance for the three
+  // typed-array views and metadata record. This is CPU-side metadata only; it
+  // is not a GPU vertex attribute and is not included in estimatedAttributeBytes.
+  return metadata.spanStarts.byteLength + metadata.spanCounts.byteLength + metadata.spanRoles.byteLength + 256;
+}
+
 export function npcVisualAssetStats(): NpcVisualAssetStats {
   let estimatedAttributeBytes = 0;
-  for (const geometry of npcDetailGeometryCache.values()) estimatedAttributeBytes += estimatedGeometryAttributeBytes(geometry);
+  let dressMetadataBytes = 0;
+  for (const geometry of npcDetailGeometryCache.values()) {
+    estimatedAttributeBytes += estimatedGeometryAttributeBytes(geometry);
+    dressMetadataBytes += estimatedDressMetadataBytes(geometry);
+  }
   for (const geometry of npcSilhouetteGeometryCache.values()) estimatedAttributeBytes += estimatedGeometryAttributeBytes(geometry);
   return {
     detailGeometries: npcDetailGeometryCache.size,
     silhouetteGeometries: npcSilhouetteGeometryCache.size,
     strideFrames: GAIT_FRAME_COUNT,
     estimatedAttributeBytes,
+    dressMetadataBytes,
   };
 }
 
