@@ -1228,7 +1228,10 @@ export class GameEngine {
         }
       }
       syncNpcObject(object, npc, elapsed, groundY, cameraDistance);
-      if (lod !== "hidden") this.blobShadows?.add(npc.x, npc.z, npc.kind === "shuttle" ? 2.1 : 0.55, groundY);
+      if (lod !== "hidden") {
+        if (npc.kind === "shuttle") this.blobShadows?.add(npc.x, npc.z, 2.1, groundY);
+        else this.blobShadows?.add(npc.x, npc.z, 0.55, groundY, npc.heading, "humanoid");
+      }
     }
     for (const [id, object] of this.npcObjects) {
       if (!live.has(id)) {
@@ -1373,13 +1376,13 @@ export class GameEngine {
       this.avatar.update(simulationDt, this.controller.transform, this.controller.state.facingYaw, this.controller.state);
       const playerGround = collision.raycastDown(this.controller.transform.x, this.controller.transform.z, this.controller.transform.y + 0.5) ?? 0;
       if (this.engineOptions.proofHideLocalAvatar !== true) {
-        this.blobShadows?.add(this.controller.transform.x, this.controller.transform.z, 0.6, playerGround);
+        this.blobShadows?.add(this.controller.transform.x, this.controller.transform.z, 0.6, playerGround, this.controller.state.facingYaw, "humanoid");
       }
     }
     this.remotePlayers?.update(dt);
     this.remotePlayers?.forEachTransform((t) => {
       const remoteGround = collision.raycastDown(t.x, t.z, t.y + 0.5) ?? 0;
-      this.blobShadows?.add(t.x, t.z, 0.6, remoteGround);
+      this.blobShadows?.add(t.x, t.z, 0.6, remoteGround, t.yaw, "humanoid");
     });
     if (perfOn) perfAttribution.endPhase("avatar-remote-update");
     if (this.rig && this.controller) {
