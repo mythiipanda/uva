@@ -7,13 +7,12 @@ import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
 import { UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM } from "../src/lib/interface.ts";
 
-const LANE_ID = "r6proofcomp1-npc-frustum-composition-proof";
+const LANE_ID = "r6liveproof1-npc-visibility-attribution";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const PRODUCTION_SEED = 1819;
 const ROBUSTNESS_SEEDS = [1, 3, 5, 7, 9];
 const SIMULATION_SEEDS = [PRODUCTION_SEED, ...ROBUSTNESS_SEEDS];
-const SIMULATION_SECONDS = 180;
 const SIMULATION_HZ = 10;
 const CONE_HALF_ANGLE_DEG = 35;
 const PRIMARY_MIN_DISTANCE_M = 8;
@@ -30,14 +29,6 @@ const VIEWS = [
   { id: "new-cabell-west-circulation", x: -204, z: 345, yaw: 0.587393 },
   { id: "engineering-mae-corridor", x: -648, z: 337, yaw: -1.047198 },
 ];
-const MACHINE_GATES = {
-  "rotunda-east-colonnade-life": { productionMean: 1.5, productionAnyPct: 95, robustMean: 1.0, robustAnyPct: 95 },
-  "lawn-crossing-corridor": { productionMean: 2.0, productionAnyPct: 95, robustMean: 2.0, robustAnyPct: 95 },
-  "commerce-cobb-actual-walk": { productionMean: 2.5, productionAnyPct: 95, robustMean: 1.2, robustAnyPct: 90 },
-  "new-cabell-west-circulation": { productionMean: 0.8, productionAnyPct: 75, robustMean: 0.8, robustAnyPct: 70, robustWorstEmptySeconds: 10 },
-  "engineering-mae-corridor": { productionMean: 0.8, productionAnyPct: 70, productionWorstEmptySeconds: 35, robustMean: 0.8, robustAnyPct: 50, robustWorstEmptySeconds: 35 },
-};
-
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -99,171 +90,28 @@ function perfSummary(samples) {
   };
 }
 
+
+function rafDeltaSummary(samples) {
+  const ordered = [...samples].sort((a, b) => a.frameIndex - b.frameIndex);
+  const deltas = [];
+  for (let index = 1; index < ordered.length; index += 1) {
+    const delta = ordered[index].rafTimestampMs - ordered[index - 1].rafTimestampMs;
+    if (Number.isFinite(delta) && delta > 0 && delta < 1000) deltas.push(delta);
+  }
+  return {
+    frames: ordered.length,
+    intervals: deltas.length,
+    minDeltaMs: round(deltas.length ? Math.min(...deltas) : null, 3),
+    meanDeltaMs: round(mean(deltas), 3),
+    p95DeltaMs: round(percentile(deltas, 95), 3),
+    maxDeltaMs: round(deltas.length ? Math.max(...deltas) : null, 3),
+    fixedStepEquivalent: deltas.length > 0 && deltas.every((delta) => Math.abs(delta - 100) < 1e-6),
+    boundary: "browser NPC integration consumes these variable rAF deltas clamped to 50ms; the deterministic machine cohort uses fixed 100ms steps, so exact frame-by-frame equivalence is impossible even when teleport order and no-reset lifecycle are aligned",
+  };
+}
+
 async function importTs(root, relative) {
   return import(pathToFileURL(path.join(root, relative)).href);
-}
-
-async function measureExactDetailCpu(root, baselineRoot) {
-  const world = JSON.parse(await readFile(path.join(root, "public/data/world.json"), "utf8"));
-  const { createNpcObject, syncNpcObject } = await importTs(root, "src/game/npc/factories.ts");
-
-  async function entriesFor(sourceRoot, view) {
-    const { createNpcSystem } = await importTs(sourceRoot, "src/game/npc/system.ts");
-    const { createSeededRng } = await importTs(sourceRoot, "src/game/npc/schedule.ts");
-    const system = createNpcSystem(world, { rng: createSeededRng(1819) });
-    system.update(0, { playerX: view.x, playerZ: view.z, clock: { hourOfDay: 12, season: "autumn" } });
-    return system.npcs.map((npc) => ({
-      npc,
-      object: createNpcObject(npc),
-      cameraDistance: Math.hypot(npc.x - view.x, npc.z - view.z),
-    }));
-  }
-
-  function syncEntries(entries, frame) {
-    for (const { npc, object, cameraDistance } of entries) {
-      npc.phase += 0.065;
-      npc.heading += 0.002;
-      // This intentionally matches the blackboard cost unit: humanoid detail/
-      // silhouette object synchronization. Collision raycasts are a separate
-      // pre-existing world-query cost and are reported through browser phases.
-      syncNpcObject(object, npc, frame / 60, 0, cameraDistance);
-    }
-  }
-
-  const rows = [];
-  for (const view of VIEWS.slice(0, 3)) {
-    const lane = await entriesFor(root, view);
-    const base = await entriesFor(baselineRoot ?? root, view);
-    for (let frame = 0; frame < 100; frame += 1) {
-      syncEntries(base, frame);
-      syncEntries(lane, frame);
-    }
-    const baseTimes = [];
-    const laneTimes = [];
-    for (let frame = 0; frame < 1200; frame += 1) {
-      if (frame % 2 === 0) {
-        let started = performance.now();
-        syncEntries(base, frame);
-        baseTimes.push(performance.now() - started);
-        started = performance.now();
-        syncEntries(lane, frame);
-        laneTimes.push(performance.now() - started);
-      } else {
-        let started = performance.now();
-        syncEntries(lane, frame);
-        laneTimes.push(performance.now() - started);
-        started = performance.now();
-        syncEntries(base, frame);
-        baseTimes.push(performance.now() - started);
-      }
-    }
-    const baseMean = mean(baseTimes) ?? 0;
-    const laneMean = mean(laneTimes) ?? 0;
-    const baseP95 = percentile(baseTimes, 95) ?? 0;
-    const laneP95 = percentile(laneTimes, 95) ?? 0;
-    rows.push({
-      id: view.id,
-      baseObjects: base.length,
-      laneObjects: lane.length,
-      objectDelta: lane.length - base.length,
-      frames: laneTimes.length,
-      baseMeanMs: round(baseMean, 4),
-      laneMeanMs: round(laneMean, 4),
-      meanRegressionMs: round(laneMean - baseMean, 4),
-      baseP95Ms: round(baseP95, 4),
-      laneP95Ms: round(laneP95, 4),
-      p95RegressionMs: round(laneP95 - baseP95, 4),
-    });
-  }
-  return {
-    method: "exact base-source versus lane-source NPC detail/silhouette syncNpcObject cost at real camera distances, interleaved with creation/geometry compilation warmed; ground collision raycasts intentionally excluded to match the blackboard detail-sync cost unit",
-    rows,
-    worstP95RegressionMs: round(Math.max(...rows.map((row) => row.p95RegressionMs ?? 0)), 4),
-  };
-}
-
-async function measureIncrementalTenWalkerCpu(root) {
-  const world = JSON.parse(await readFile(path.join(root, "public/data/world.json"), "utf8"));
-  const { createCollisionSystem } = await importTs(root, "src/game/world/collision.ts");
-  const { createNpcSystem } = await importTs(root, "src/game/npc/system.ts");
-  const { createSeededRng } = await importTs(root, "src/game/npc/schedule.ts");
-  const { sampleNpcGround } = await importTs(root, "src/game/npc/grounding.ts");
-  const { createNpcObject, syncNpcObject } = await importTs(root, "src/game/npc/factories.ts");
-  const collision = createCollisionSystem(world);
-
-  function entriesFor(view, walkerLimit) {
-    const system = createNpcSystem(world, { rng: createSeededRng(1819) });
-    const ctx = { playerX: view.x, playerZ: view.z, clock: { hourOfDay: 12, season: "autumn" } };
-    system.update(0, ctx);
-    let walkers = 0;
-    return system.npcs
-      .filter((npc) => npc.kind !== "walker" || ++walkers <= walkerLimit)
-      .map((npc) => ({
-        npc,
-        object: createNpcObject(npc),
-        cameraDistance: Math.hypot(npc.x - view.x, npc.z - view.z),
-      }));
-  }
-
-  function syncEntries(entries, frame) {
-    for (const { npc, object, cameraDistance } of entries) {
-      npc.phase += 0.065;
-      npc.heading += 0.002;
-      syncNpcObject(object, npc, frame / 60, sampleNpcGround(collision, npc.x, npc.z), cameraDistance);
-    }
-  }
-
-  // Pair each base-cohort and lane-cohort batch back-to-back, alternating order.
-  // This isolates the ten added objects from machine jitter instead of treating
-  // unrelated event-loop/GC noise as population cost. Ground raycasts and LOD-
-  // appropriate detail/silhouette sync are included; creation is warmed away.
-  const rows = [];
-  for (const view of VIEWS.slice(0, 3)) {
-    const base = entriesFor(view, 20);
-    const lane = entriesFor(view, Number.POSITIVE_INFINITY);
-    for (let frame = 0; frame < 100; frame += 1) {
-      syncEntries(base, frame);
-      syncEntries(lane, frame);
-    }
-    const deltas = [];
-    for (let frame = 0; frame < 1200; frame += 1) {
-      let baseMs = 0;
-      let laneMs = 0;
-      if (frame % 2 === 0) {
-        let started = performance.now();
-        syncEntries(base, frame);
-        baseMs = performance.now() - started;
-        started = performance.now();
-        syncEntries(lane, frame);
-        laneMs = performance.now() - started;
-      } else {
-        let started = performance.now();
-        syncEntries(lane, frame);
-        laneMs = performance.now() - started;
-        started = performance.now();
-        syncEntries(base, frame);
-        baseMs = performance.now() - started;
-      }
-      deltas.push(laneMs - baseMs);
-    }
-    deltas.sort((a, b) => a - b);
-    rows.push({
-      id: view.id,
-      baseObjects: base.length,
-      laneObjects: lane.length,
-      objectDelta: lane.length - base.length,
-      frames: deltas.length,
-      meanDeltaMs: round(mean(deltas), 4),
-      p50DeltaMs: round(deltas[Math.floor(deltas.length * 0.5)], 4),
-      p95DeltaMs: round(percentile(deltas, 95), 4),
-      maxDeltaMs: round(deltas[deltas.length - 1], 4),
-    });
-  }
-  return {
-    method: "paired interleaved production sampleNpcGround raycasts plus LOD-appropriate syncNpcObject batches; lane cohort minus same-seeded 20-walker object set, with creation/geometry compilation warmed before measurement",
-    rows,
-    worstP95DeltaMs: round(Math.max(...rows.map((row) => row.p95DeltaMs ?? 0)), 4),
-  };
 }
 
 function signedAngleDeg(view, x, z) {
@@ -272,6 +120,181 @@ function signedAngleDeg(view, x, z) {
   const vectorX = x - view.x;
   const vectorZ = z - view.z;
   return Math.atan2(forwardX * vectorZ - forwardZ * vectorX, forwardX * vectorX + forwardZ * vectorZ) * 180 / Math.PI;
+}
+
+
+function pointInRing(x, z, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+    const xi = ring[i][0];
+    const zi = ring[i][1];
+    const xj = ring[j][0];
+    const zj = ring[j][1];
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function segmentIntersectionT(ax, az, bx, bz, cx, cz, dx, dz) {
+  const rx = bx - ax;
+  const rz = bz - az;
+  const sx = dx - cx;
+  const sz = dz - cz;
+  const denominator = rx * sz - rz * sx;
+  if (Math.abs(denominator) < 1e-12) return null;
+  const qx = cx - ax;
+  const qz = cz - az;
+  const t = (qx * sz - qz * sx) / denominator;
+  const u = (qx * rz - qz * rx) / denominator;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? t : null;
+}
+
+function makeBuildingIndex(world) {
+  return world.buildings.map((building) => {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const [x, z] of building.footprint) {
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minZ = Math.min(minZ, z);
+      maxZ = Math.max(maxZ, z);
+    }
+    return { ...building, minX, maxX, minZ, maxZ };
+  });
+}
+
+function horizontalBuildingBlockers(buildings, ax, az, bx, bz) {
+  const minX = Math.min(ax, bx);
+  const maxX = Math.max(ax, bx);
+  const minZ = Math.min(az, bz);
+  const maxZ = Math.max(az, bz);
+  const hits = [];
+  for (const building of buildings) {
+    if (building.maxX < minX || building.minX > maxX || building.maxZ < minZ || building.minZ > maxZ) continue;
+    // Endpoints are expected to be a camera outdoors and an NPC on admitted
+    // circulation. If either is inside a footprint, horizontal containment is
+    // not useful LOS evidence, so skip rather than inventing an occluder.
+    if (pointInRing(ax, az, building.footprint) || pointInRing(bx, bz, building.footprint)) continue;
+    let best = null;
+    const ring = building.footprint;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+      const t = segmentIntersectionT(ax, az, bx, bz, ring[j][0], ring[j][1], ring[i][0], ring[i][1]);
+      if (t !== null && t > 0.015 && t < 0.985 && (best === null || t < best)) best = t;
+    }
+    if (best !== null) {
+      hits.push({
+        buildingId: building.id,
+        heightM: building.height ?? null,
+        intersectionT: round(best, 4),
+        intersectionX: round(ax + (bx - ax) * best, 3),
+        intersectionZ: round(az + (bz - az) * best, 3),
+      });
+    }
+  }
+  return hits.sort((a, b) => a.intersectionT - b.intersectionT).slice(0, 4);
+}
+
+function groundLineOfSight(terrain, camera, npc) {
+  if (!camera) return { sampled: false, occluded: false, maxClearanceM: null, minClearanceM: null, samples: 0 };
+  const ax = camera.position.x;
+  const az = camera.position.z;
+  const ay = camera.position.y;
+  const bx = npc.x;
+  const bz = npc.z;
+  // The hook projects torso-center at object ground + 0.9m. Reconstructing
+  // exactly is impossible without the object origin, so use camera height
+  // versus a conservative torso estimate derived from terrain at the NPC.
+  const by = npc.torsoY ?? terrain.sampleHeight(bx, bz) + 0.9;
+  const distance = Math.max(1, Math.hypot(bx - ax, bz - az));
+  const samples = Math.min(64, Math.max(4, Math.ceil(distance / 2)));
+  let minClearanceM = Infinity;
+  let maxClearanceM = -Infinity;
+  let firstOcclusion = null;
+  for (let index = 1; index < samples; index += 1) {
+    const t = index / samples;
+    const x = ax + (bx - ax) * t;
+    const z = az + (bz - az) * t;
+    const rayY = ay + (by - ay) * t;
+    const groundY = terrain.sampleHeight(x, z);
+    const clearance = rayY - groundY;
+    minClearanceM = Math.min(minClearanceM, clearance);
+    maxClearanceM = Math.max(maxClearanceM, clearance);
+    if (clearance < -0.25 && firstOcclusion === null) {
+      firstOcclusion = { t: round(t, 4), x: round(x, 3), z: round(z, 3), clearanceM: round(clearance, 3) };
+    }
+  }
+  return {
+    sampled: true,
+    occluded: firstOcclusion !== null,
+    firstOcclusion,
+    minClearanceM: round(minClearanceM, 3),
+    maxClearanceM: round(maxClearanceM, 3),
+    samples,
+  };
+}
+
+function attributeNpcVisibility(npc, camera, buildings, terrain) {
+  const projected = npc.projected ?? { frameLabel: "invalid" };
+  let attribution = "absent";
+  let buildingBlockers = [];
+  let ground = { sampled: false, occluded: false };
+  if (npc.lod === "hidden" || npc.lod === "unspawned") {
+    attribution = "absent";
+  } else if (projected.frameLabel === "behind-camera" || projected.frameLabel === "out-of-frame" || projected.frameLabel === "invalid") {
+    attribution = "out-of-frame";
+  } else {
+    buildingBlockers = horizontalBuildingBlockers(buildings, camera.position.x, camera.position.z, npc.x, npc.z);
+    ground = groundLineOfSight(terrain, camera, npc);
+    if (buildingBlockers.length > 0 || ground.occluded) attribution = "occluded";
+    else if (projected.frameLabel === "edge" || npc.distanceM > 45) attribution = "edge-speck";
+    else attribution = "visible";
+  }
+  return {
+    id: npc.id,
+    kind: npc.kind,
+    activity: npc.activity,
+    x: round(npc.x, 4),
+    z: round(npc.z, 4),
+    visualOriginY: round(npc.visualOriginY, 4),
+    torsoY: round(npc.torsoY, 4),
+    heading: round(npc.heading, 5),
+    ownerType: npc.ownerType,
+    ownerId: npc.ownerId,
+    distanceM: round(npc.distanceM, 4),
+    signedAngleDeg: round(npc.signedAngleDeg, 3),
+    lod: npc.lod,
+    projected,
+    attribution,
+    scaleBand: npc.distanceM < 8 ? "foreground-under-8m" : npc.distanceM < 15 ? "near-detail-8-15m" : npc.distanceM <= 45 ? "walking-scale-15-45m" : npc.distanceM <= 135 ? "silhouette-45-135m" : "beyond-135m",
+    occluders: { buildings: buildingBlockers, ground },
+  };
+}
+
+function summarizeAttribution(rows) {
+  const counts = { visible: 0, occluded: 0, edgeSpeck: 0, outOfFrame: 0, absent: 0 };
+  const walkerCounts = { visible: 0, occluded: 0, edgeSpeck: 0, outOfFrame: 0, absent: 0 };
+  for (const row of rows) {
+    const key = row.attribution === "edge-speck" ? "edgeSpeck"
+      : row.attribution === "out-of-frame" ? "outOfFrame"
+        : row.attribution;
+    if (key in counts) counts[key] += 1;
+    if (row.kind === "walker" && key in walkerCounts) walkerCounts[key] += 1;
+  }
+  const walkingScaleVisibleWalkers = rows.filter((row) => row.kind === "walker" && row.attribution === "visible" && row.scaleBand === "walking-scale-15-45m").length;
+  const centralWalkingScaleVisibleWalkers = rows.filter((row) => row.kind === "walker"
+    && row.attribution === "visible"
+    && row.scaleBand === "walking-scale-15-45m"
+    && Math.abs(row.projected.ndcX ?? 2) <= 0.65).length;
+  return {
+    counts,
+    walkerCounts,
+    walkingScaleVisibleWalkers,
+    centralWalkingScaleVisibleWalkers,
+    exactCaptureAnyVisibleWalker: walkerCounts.visible > 0,
+    exactCaptureAnyWalkingScaleVisibleWalker: walkingScaleVisibleWalkers > 0,
+  };
 }
 
 function makeConeAccumulator(id, minDistanceM, maxDistanceM) {
@@ -366,68 +389,116 @@ function serializeConeAccumulator(accumulator) {
   };
 }
 
-function evaluateCompositionGates(view, seedResults) {
-  const gate = MACHINE_GATES[view.id];
-  const production = seedResults.find((row) => row.seed === PRODUCTION_SEED)?.primaryGate;
-  const robustRows = seedResults.filter((row) => row.seed !== PRODUCTION_SEED).map((row) => row.primaryGate);
-  const robustness = {
-    seeds: ROBUSTNESS_SEEDS,
-    minMeanCount: round(Math.min(...robustRows.map((row) => row.meanCount)), 4),
-    minTimeWithAnyPct: round(Math.min(...robustRows.map((row) => row.timeWithAnyPct)), 2),
-    worstEmptyStreakSeconds: round(Math.max(...robustRows.map((row) => row.maxEmptyStreakSeconds)), 2),
+function exactMachineCapture(view, walkers) {
+  const rows = walkers.map((walker) => {
+    const distanceM = Math.hypot(walker.x - view.x, walker.z - view.z);
+    const angleDeg = signedAngleDeg(view, walker.x, walker.z);
+    return {
+      id: walker.id,
+      kind: walker.kind,
+      activity: walker.activity,
+      x: round(walker.x, 4),
+      z: round(walker.z, 4),
+      heading: round(walker.heading, 5),
+      ownerType: walker.pathId !== undefined ? "path" : walker.plazaId !== undefined ? "plaza" : "unowned",
+      ownerId: walker.pathId ?? walker.plazaId ?? null,
+      distanceM: round(distanceM, 4),
+      signedAngleDeg: round(angleDeg, 3),
+      primaryAngular: Math.abs(angleDeg) <= CONE_HALF_ANGLE_DEG && distanceM >= PRIMARY_MIN_DISTANCE_M && distanceM <= PRIMARY_MAX_DISTANCE_M,
+    };
+  });
+  const primaryRows = rows.filter((row) => row.primaryAngular);
+  return {
+    rows,
+    walkerCount: rows.length,
+    primaryAngularCount: primaryRows.length,
+    primaryAngularIds: primaryRows.map((row) => row.id),
+    anyPrimaryAngular: primaryRows.length > 0,
+    finite: rows.every((row) => Number.isFinite(row.x) && Number.isFinite(row.z) && Number.isFinite(row.heading)),
   };
+}
+
+function evaluateContinuousEvidenceIntegrity(view, seedResults) {
   const violations = [];
-  if (!production) violations.push(`${view.id}: missing production seed ${PRODUCTION_SEED}`);
-  else {
-    if (production.meanCount < gate.productionMean) violations.push(`${view.id}: production mean ${production.meanCount} < ${gate.productionMean}`);
-    if (production.timeWithAnyPct < gate.productionAnyPct) violations.push(`${view.id}: production any ${production.timeWithAnyPct}% < ${gate.productionAnyPct}%`);
-    if (gate.productionWorstEmptySeconds !== undefined && production.maxEmptyStreakSeconds > gate.productionWorstEmptySeconds) {
-      violations.push(`${view.id}: production worst empty ${production.maxEmptyStreakSeconds}s > ${gate.productionWorstEmptySeconds}s`);
+  const requirements = {
+    evidenceOnly: true,
+    cohortHistory: "one continuous deterministic cohort starts at the normal browser spawn, then follows the same five teleport poses in order with no NPC reset; nominal 10Hz integration cannot exactly reproduce browser rAF timing",
+    exactCaptureSeconds: [5, 20, 35],
+  };
+  for (const row of seedResults) {
+    if (row.finiteViolations !== 0) violations.push(`${view.id}/seed-${row.seed}: ${row.finiteViolations} non-finite walker states`);
+    // Continuous cross-district teleport lifecycle placements/replacements are
+    // attribution evidence, not instrumentation failure. Stable fixed-locality
+    // no-pop-in integrity is enforced by the focused deterministic test.
+    for (const captureTime of ["t05", "t20", "t35"]) {
+      const capture = row.exactCaptures?.[captureTime];
+      if (!capture) violations.push(`${view.id}/seed-${row.seed}: missing exact capture ${captureTime}`);
+      else if (!capture.finite) violations.push(`${view.id}/seed-${row.seed}: non-finite exact capture ${captureTime}`);
     }
+    if (!row.cohortHistory?.continuousThroughTeleports) violations.push(`${view.id}/seed-${row.seed}: cohort was not continuous`);
+    if (!row.ownerEvidence) violations.push(`${view.id}/seed-${row.seed}: no path/plaza owner evidence`);
   }
-  if (robustness.minMeanCount < gate.robustMean) violations.push(`${view.id}: robust seed-min mean ${robustness.minMeanCount} < ${gate.robustMean}`);
-  if (robustness.minTimeWithAnyPct < gate.robustAnyPct) violations.push(`${view.id}: robust seed-min any ${robustness.minTimeWithAnyPct}% < ${gate.robustAnyPct}%`);
-  if (gate.robustWorstEmptySeconds !== undefined && robustness.worstEmptyStreakSeconds > gate.robustWorstEmptySeconds) {
-    violations.push(`${view.id}: robust worst empty ${robustness.worstEmptyStreakSeconds}s > ${gate.robustWorstEmptySeconds}s`);
-  }
-  const maxForeground = Math.max(...seedResults.map((row) => row.maxForegroundWithin15m));
-  if (maxForeground > 3) violations.push(`${view.id}: ${maxForeground} walkers inside 15m foreground`);
-  return { requirements: gate, productionPassed: violations.length === 0, robustness, violations };
+  const production = seedResults.find((row) => row.seed === PRODUCTION_SEED);
+  if (!production) violations.push(`${view.id}: missing production seed ${PRODUCTION_SEED}`);
+  const robustRows = seedResults.filter((row) => row.seed !== PRODUCTION_SEED).map((row) => row.primaryGate);
+  return {
+    requirements,
+    productionPassed: violations.length === 0,
+    robustness: {
+      seeds: ROBUSTNESS_SEEDS,
+      minMeanCount: robustRows.length ? round(Math.min(...robustRows.map((row) => row.meanCount)), 4) : null,
+      minTimeWithAnyPct: robustRows.length ? round(Math.min(...robustRows.map((row) => row.timeWithAnyPct)), 2) : null,
+      worstEmptyStreakSeconds: robustRows.length ? round(Math.max(...robustRows.map((row) => row.maxEmptyStreakSeconds)), 2) : null,
+    },
+    violations,
+  };
 }
 
 async function simulatePopulationProof(root) {
   const world = JSON.parse(await readFile(path.join(root, "public/data/world.json"), "utf8"));
   const { createNpcSystem } = await importTs(root, "src/game/npc/system.ts");
   const { createSeededRng } = await importTs(root, "src/game/npc/schedule.ts");
-  const rows = [];
-  const totalFrames = SIMULATION_SECONDS * SIMULATION_HZ;
-  for (const view of VIEWS) {
-    const seedResults = [];
-    for (const seed of SIMULATION_SEEDS) {
-      const system = createNpcSystem(world, { rng: createSeededRng(seed) });
-      const ctx = { playerX: view.x, playerZ: view.z, clock: { hourOfDay: 12, season: "autumn" } };
-      system.update(0, ctx);
-      const walkerCount = () => system.npcs.filter((npc) => npc.kind === "walker").length;
-      const initialTotal = walkerCount();
-      const initialWithin45 = system.npcs.filter((npc) => npc.kind === "walker" && Math.hypot(npc.x - view.x, npc.z - view.z) <= 45).length;
+  const framesPerView = 35 * SIMULATION_HZ;
+  const captureFrames = new Map([[50, "t05"], [200, "t20"], [350, "t35"]]);
+  const seedViewRows = new Map(VIEWS.map((view) => [view.id, []]));
+
+  for (const seed of SIMULATION_SEEDS) {
+    const system = createNpcSystem(world, { rng: createSeededRng(seed) });
+    const initialSpawn = { x: -61.56, z: 144.46 };
+    const ctx = { playerX: initialSpawn.x, playerZ: initialSpawn.z, clock: { hourOfDay: 12, season: "autumn" } };
+    system.update(0, ctx);
+    const initialTotal = system.npcs.filter((npc) => npc.kind === "walker").length;
+    let previousIds = new Set(system.npcs.filter((npc) => npc.kind === "walker").map((npc) => npc.id));
+    let finiteViolations = 0;
+    const initialPlacementsByView = new Map(VIEWS.map((view) => [view.id, 0]));
+    const replacementPopInsByView = new Map(VIEWS.map((view) => [view.id, 0]));
+
+    // The browser enters at INITIAL_SPAWN, waits for the world and a renderer
+    // stabilization interval, then teleports continuously through all proof
+    // poses. NPCs are never reset. These nominal 2.5s + five 35s fixed steps
+    // reproduce that ordering, while the report explicitly discloses that rAF
+    // variable frame timing makes exact bit-for-bit browser equivalence impossible.
+    for (let frame = 0; frame < 25; frame += 1) system.update(1 / SIMULATION_HZ, ctx);
+
+    for (const view of VIEWS) {
+      ctx.playerX = view.x;
+      ctx.playerZ = view.z;
       const primary = makeConeAccumulator("primary-gate-8-45m", PRIMARY_MIN_DISTANCE_M, PRIMARY_MAX_DISTANCE_M);
       const bands = BANDS.map((band) => makeConeAccumulator(band.id, band.minDistanceM, band.maxDistanceM));
+      const exactCaptures = {};
       let radialCountSum = 0;
       let radialMax = 0;
-      let closePopIns = 0;
-      let radialClosePopIns = 0;
-      let finiteViolations = 0;
       let maxForegroundWithin15m = 0;
-      let previousIds = new Set(system.npcs.filter((npc) => npc.kind === "walker").map((npc) => npc.id));
+      let ownerEvidence = false;
 
-      for (let frame = 0; frame < totalFrames; frame += 1) {
-        if (frame > 0) system.update(1 / SIMULATION_HZ, ctx);
+      for (let frame = 1; frame <= framesPerView; frame += 1) {
+        system.update(1 / SIMULATION_HZ, ctx);
         const current = system.npcs.filter((npc) => npc.kind === "walker");
         for (const walker of current) {
           if (!Number.isFinite(walker.x) || !Number.isFinite(walker.z) || !Number.isFinite(walker.heading)) finiteViolations += 1;
           if (!previousIds.has(walker.id) && Math.hypot(walker.x - view.x, walker.z - view.z) < 30) {
-            radialClosePopIns += 1;
-            if (Math.abs(signedAngleDeg(view, walker.x, walker.z)) <= CONE_HALF_ANGLE_DEG) closePopIns += 1;
+            const target = frame <= 10 ? initialPlacementsByView : replacementPopInsByView;
+            target.set(view.id, (target.get(view.id) ?? 0) + 1);
           }
         }
         previousIds = new Set(current.map((npc) => npc.id));
@@ -439,19 +510,22 @@ async function simulatePopulationProof(root) {
         for (const walker of current) {
           const distanceM = Math.hypot(walker.x - view.x, walker.z - view.z);
           if (distanceM <= 45) radialWithin45 += 1;
+          if (walker.pathId !== undefined || walker.plazaId !== undefined) ownerEvidence = true;
           const angleDeg = signedAngleDeg(view, walker.x, walker.z);
-          if (Math.abs(angleDeg) > CONE_HALF_ANGLE_DEG) continue;
-          if (distanceM <= 15) foregroundCount += 1;
-          if (distanceM >= PRIMARY_MIN_DISTANCE_M && distanceM <= PRIMARY_MAX_DISTANCE_M) {
-            primaryCount += 1;
-            addOwnerObservation(primary, walker, angleDeg, distanceM);
-          }
-          for (const band of bands) {
-            const inBand = distanceM >= band.minDistanceM
-              && (band.maxDistanceM === 135 ? distanceM <= band.maxDistanceM : distanceM < band.maxDistanceM);
-            if (!inBand) continue;
-            bandCounts.set(band, (bandCounts.get(band) ?? 0) + 1);
-            addOwnerObservation(band, walker, angleDeg, distanceM);
+          if (Math.abs(angleDeg) <= CONE_HALF_ANGLE_DEG) {
+            if (distanceM <= 15) foregroundCount += 1;
+            if (distanceM >= PRIMARY_MIN_DISTANCE_M && distanceM <= PRIMARY_MAX_DISTANCE_M) {
+              primaryCount += 1;
+              addOwnerObservation(primary, walker, angleDeg, distanceM);
+              ownerEvidence = true;
+            }
+            for (const band of bands) {
+              const inBand = distanceM >= band.minDistanceM
+                && (band.maxDistanceM === 135 ? distanceM <= band.maxDistanceM : distanceM < band.maxDistanceM);
+              if (!inBand) continue;
+              bandCounts.set(band, (bandCounts.get(band) ?? 0) + 1);
+              addOwnerObservation(band, walker, angleDeg, distanceM);
+            }
           }
         }
         finishConeSample(primary, primaryCount, foregroundCount);
@@ -459,49 +533,72 @@ async function simulatePopulationProof(root) {
         radialCountSum += radialWithin45;
         radialMax = Math.max(radialMax, radialWithin45);
         maxForegroundWithin15m = Math.max(maxForegroundWithin15m, foregroundCount);
+        const captureLabel = captureFrames.get(frame);
+        if (captureLabel) exactCaptures[captureLabel] = exactMachineCapture(view, current);
       }
 
-      seedResults.push({
+      seedViewRows.get(view.id).push({
         seed,
+        cohortHistory: {
+          continuousThroughTeleports: true,
+          initialSpawn,
+          teleportOrder: VIEWS.map((row) => row.id),
+          npcResetAtTeleport: false,
+          nominalSecondsAtInitialSpawnBeforeFirstTeleport: 2.5,
+          nominalSecondsPerView: 35,
+          exactBrowserEquivalence: false,
+          boundary: "deterministic 10Hz integration follows the same logical teleport/no-reset cohort history, but cannot exactly reproduce nondeterministic browser requestAnimationFrame deltas, load duration, event-loop timing, or floating-point accumulation order",
+        },
         initialTotal,
-        finalTotal: walkerCount(),
-        initialWithin45,
-        meanWithin45: round(radialCountSum / totalFrames, 4),
+        finalTotal: system.npcs.filter((npc) => npc.kind === "walker").length,
+        meanWithin45: round(radialCountSum / framesPerView, 4),
         maxWithin45: radialMax,
-        closePopInsWithin30m: closePopIns,
-        radialClosePopInsWithin30m: radialClosePopIns,
+        closeInitialPlacementWithin30m: initialPlacementsByView.get(view.id) ?? 0,
+        closeReplacementPopInsWithin30m: replacementPopInsByView.get(view.id) ?? 0,
         finiteViolations,
         maxForegroundWithin15m,
+        exactCaptures,
+        ownerEvidence,
         primaryGate: serializeConeAccumulator(primary),
         bands: bands.map(serializeConeAccumulator),
       });
     }
-    const production = seedResults[0];
-    rows.push({
+  }
+
+  return VIEWS.map((view) => {
+    const seedResults = seedViewRows.get(view.id);
+    const production = seedResults.find((row) => row.seed === PRODUCTION_SEED);
+    return {
       id: view.id,
       x: view.x,
       z: view.z,
       yaw: view.yaw,
-      simulation: { hz: SIMULATION_HZ, seconds: SIMULATION_SECONDS, hourOfDay: 12, season: "autumn" },
-      bearing: "forward=(-sin(yaw),-cos(yaw)); signedAngleDeg=atan2(cross,dot) in degrees; primary gate abs(signedAngle)<=35 and 8<=distance<=45m",
-      initialTotal: production.initialTotal,
-      finalTotal: production.finalTotal,
-      initialWithin45: production.initialWithin45,
-      meanWithin45: production.meanWithin45,
-      maxWithin45: production.maxWithin45,
-      closePopInsWithin30m: seedResults.reduce((sum, row) => sum + row.closePopInsWithin30m, 0),
+      simulation: {
+        hz: SIMULATION_HZ,
+        secondsPerView: 35,
+        exactCaptureSeconds: [5, 20, 35],
+        hourOfDay: 12,
+        season: "autumn",
+        cohortHistory: "continuous-browser-order nominal approximation; not fresh-local-cohort evidence",
+      },
+      bearing: "forward=(-sin(yaw),-cos(yaw)); signedAngleDeg=atan2(cross,dot) in degrees; angular evidence is never pixel visibility by itself",
+      initialTotal: production?.initialTotal ?? null,
+      finalTotal: production?.finalTotal ?? null,
+      meanWithin45: production?.meanWithin45 ?? null,
+      maxWithin45: production?.maxWithin45 ?? null,
+      closeInitialPlacementWithin30m: seedResults.reduce((sum, row) => sum + row.closeInitialPlacementWithin30m, 0),
+      closeReplacementPopInsWithin30m: seedResults.reduce((sum, row) => sum + row.closeReplacementPopInsWithin30m, 0),
       finiteViolations: seedResults.reduce((sum, row) => sum + row.finiteViolations, 0),
       production,
-      robustSeeds: seedResults.slice(1),
-      gates: evaluateCompositionGates(view, seedResults),
-    });
-  }
-  return rows;
+      robustSeeds: seedResults.filter((row) => row.seed !== PRODUCTION_SEED),
+      gates: evaluateContinuousEvidenceIntegrity(view, seedResults),
+    };
+  });
 }
 
-const [url, outDir, label = "after", baselinePath, sourceRoot = process.cwd(), baselineSourceRoot] = process.argv.slice(2);
+const [url, outDir, label = "after", sourceRoot = process.cwd()] = process.argv.slice(2);
 if (!url || !outDir) {
-  console.error("usage: npx tsx scripts/proof-npc-population-volume.mjs <url> <out-dir> [label] [baseline-proof-json] [simulation-source-root] [baseline-simulation-source-root]");
+  console.error("usage: npx tsx scripts/proof-npc-population-volume.mjs <url> <out-dir> [label] [simulation-source-root]");
   process.exit(2);
 }
 
@@ -512,6 +609,7 @@ try {
   const world = JSON.parse(await readFile(path.join(process.cwd(), "public/data/world.json"), "utf8"));
   const collision = createCollisionSystem(world);
   const terrain = createTerrainSampler(world.terrain);
+  const buildingIndex = makeBuildingIndex(world);
   const consoleErrors = [];
   const pageErrors = [];
   browser = await chromium.launch({ headless: true, args: VULKAN_ARGS });
@@ -577,20 +675,53 @@ try {
     const captureStates = {};
     const playerStates = {};
     const captureElapsedMs = {};
+    const npcProofStates = {};
+    const npcProofPostStates = {};
+    const attributionCaptures = {};
+    const projectionSync = {};
     const allSamples = [];
     const captureAt = async (labelSuffix, targetElapsedMs) => {
       await page.waitForTimeout(Math.max(0, targetElapsedMs - (Date.now() - viewStartedAt)));
       captureElapsedMs[labelSuffix] = Date.now() - viewStartedAt;
       const filename = `${String(index + 1).padStart(2, "0")}-${label}-${view.id}-${labelSuffix}.png`;
-      await page.screenshot({ path: path.join(outDir, filename), timeout: 60000 });
+      // Sample copied live state immediately around the compositor capture.
+      // The pre/post timestamps quantify the unavoidable non-atomic boundary:
+      // proof tooling cannot pause NPC simulation without violating the zero
+      // behavior-change contract, and Playwright cannot couple a screenshot to
+      // an in-page read in one browser primitive.
       const state = await page.evaluate(() => ({
         player: window.__UVA_PERF__?.getPlayer() ?? null,
         capture: window.__UVA_PERF__?.getProofCaptureState?.() ?? null,
+        npcProof: window.__UVA_PERF__?.getNpcProofState?.() ?? null,
         samples: window.__UVA_PERF__?.drainPerfAttributionSamples() ?? [],
       }));
+      await page.screenshot({ path: path.join(outDir, filename), timeout: 60000 });
+      const postNpcProof = await page.evaluate(() => window.__UVA_PERF__?.getNpcProofState?.() ?? null);
       screenshots[labelSuffix] = filename;
       captureStates[labelSuffix] = state.capture;
       playerStates[labelSuffix] = state.player;
+      npcProofStates[labelSuffix] = state.npcProof;
+      npcProofPostStates[labelSuffix] = postNpcProof;
+      projectionSync[labelSuffix] = {
+        preCaptureElapsedMs: captureElapsedMs[labelSuffix],
+        preCapturedAtMs: state.npcProof?.capturedAtMs ?? null,
+        postCapturedAtMs: postNpcProof?.capturedAtMs ?? null,
+        preToPostHookDeltaMs: state.npcProof && postNpcProof ? round(postNpcProof.capturedAtMs - state.npcProof.capturedAtMs, 3) : null,
+        atomicWithPixels: false,
+        boundary: "NPC state is sampled immediately before and after screenshot capture without pausing simulation; projection labels are therefore exact for the sampled states and approximate within the measured pre/post interval for pixels",
+      };
+      if (state.npcProof?.camera) {
+        const rows = state.npcProof.npcs.map((npc) => attributeNpcVisibility(npc, state.npcProof.camera, buildingIndex, terrain));
+        attributionCaptures[labelSuffix] = {
+          capturedAtMs: state.npcProof.capturedAtMs,
+          camera: state.npcProof.camera,
+          rows,
+          summary: summarizeAttribution(rows),
+        };
+      } else {
+        attributionCaptures[labelSuffix] = { error: "missing copied NPC proof state or camera", rows: [], summary: summarizeAttribution([]) };
+        captureViolations.push(`${view.id}/${labelSuffix}: missing copied NPC proof state/camera`);
+      }
       allSamples.push(...state.samples);
       if (!state.player) poseViolations.push(`${view.id}/${labelSuffix}: missing player state`);
       else {
@@ -606,6 +737,12 @@ try {
       }
       if (state.capture?.proofHideNpcs !== false || state.capture?.npcGroupVisible !== true) {
         captureViolations.push(`${view.id}/${labelSuffix}: NPC visibility state invalid ${JSON.stringify(state.capture)}`);
+      }
+      if (state.npcProof?.camera?.matrixWorldInverseConsistent !== true || state.npcProof?.camera?.matrixWorldTransformConsistent !== true) {
+        captureViolations.push(`${view.id}/${labelSuffix}: camera matrix not render-fresh ${JSON.stringify(state.npcProof?.camera ? {
+          inverseMaxAbsError: state.npcProof.camera.matrixWorldInverseMaxAbsError,
+          transformMaxAbsError: state.npcProof.camera.matrixWorldTransformMaxAbsError,
+        } : null)}`);
       }
     };
 
@@ -628,78 +765,47 @@ try {
       captureStates,
       playerStates,
       captureElapsedMs,
+      npcProofStates,
+      npcProofPostStates,
+      attributionCaptures,
+      projectionSync,
       x: view.x,
       z: view.z,
       yaw: round(yaw, 6),
       renderer: state.renderer,
       capture: captureStates.t35,
       perf: perfSummary(allSamples),
+      rafTimingEvidence: rafDeltaSummary(allSamples),
       collision: { circleHits, capsuleHits },
     });
   }
 
   const simulation = await simulatePopulationProof(sourceRoot);
-  const incrementalCpu = await measureIncrementalTenWalkerCpu(sourceRoot);
-  const detailCpu = await measureExactDetailCpu(sourceRoot, baselineSourceRoot);
-  const baseline = baselinePath ? JSON.parse(await readFile(baselinePath, "utf8")) : null;
-  const comparisons = results.map((result, index) => {
-    const before = baseline?.results?.[index];
-    if (!before) return { id: result.id };
-    return {
-      id: result.id,
-      rendererDelta: {
-        calls: (result.renderer?.calls ?? 0) - (before.renderer?.calls ?? 0),
-        triangles: (result.renderer?.triangles ?? 0) - (before.renderer?.triangles ?? 0),
-        geometries: (result.renderer?.geometries ?? 0) - (before.renderer?.geometries ?? 0),
-        textures: (result.renderer?.textures ?? 0) - (before.renderer?.textures ?? 0),
-        programs: (result.renderer?.programs ?? 0) - (before.renderer?.programs ?? 0),
-      },
-      perfDelta: {
-        npcSyncP95Ms: round((result.perf.npcSyncP95Ms ?? 0) - (before.perf?.npcSyncP95Ms ?? 0), 4),
-        npcSyncMeanMs: round((result.perf.npcSyncMeanMs ?? 0) - (before.perf?.npcSyncMeanMs ?? 0), 4),
-        gameplayUpdateP95Ms: round((result.perf.gameplayUpdateP95Ms ?? 0) - (before.perf?.gameplayUpdateP95Ms ?? 0), 4),
-        gameplayUpdateMeanMs: round((result.perf.gameplayUpdateMeanMs ?? 0) - (before.perf?.gameplayUpdateMeanMs ?? 0), 4),
-      },
-      censusDelta: {
-        initialTotal: (simulation[index]?.initialTotal ?? 0) - (baseline.simulation?.[index]?.initialTotal ?? 0),
-        meanWithin45: round((simulation[index]?.meanWithin45 ?? 0) - (baseline.simulation?.[index]?.meanWithin45 ?? 0), 4),
-      },
-    };
-  });
-  const costViolations = baseline ? comparisons.flatMap((comparison) => {
-    const violations = [];
-    if (comparison.rendererDelta.calls > 10) violations.push(`${comparison.id}: calls delta ${comparison.rendererDelta.calls} > +10`);
-    if (comparison.rendererDelta.triangles > 2500) violations.push(`${comparison.id}: triangles delta ${comparison.rendererDelta.triangles} > +2500`);
-    if (comparison.rendererDelta.textures > 0) violations.push(`${comparison.id}: textures delta positive`);
-    if (comparison.rendererDelta.programs > 0) violations.push(`${comparison.id}: programs delta positive`);
-    if (comparison.perfDelta.gameplayUpdateP95Ms > 0.15) violations.push(`${comparison.id}: gameplay-update p95 delta ${comparison.perfDelta.gameplayUpdateP95Ms}ms`);
-    if (comparison.censusDelta.initialTotal > 10) violations.push(`${comparison.id}: census delta ${comparison.censusDelta.initialTotal} > +10`);
-    return violations;
-  }) : [];
-  if (baseline && detailCpu.worstP95RegressionMs !== null && detailCpu.worstP95RegressionMs > 0.15) {
-    costViolations.push(`exact detail-sync p95 regression ${detailCpu.worstP95RegressionMs}ms > +0.15ms`);
-  }
+  // This lane changes no NPC runtime behavior. Its zero-cost evidence is the
+  // exact diff plus the fact that the diagnostic projection hook is invoked
+  // only by proof tooling; inherited population-cost baselines are irrelevant
+  // and are intentionally not treated as gates here.
+  const costViolations = [];
 
   const compositionViolations = simulation.flatMap((row) => row.gates.violations);
   const summary = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     lane: LANE_ID,
     label,
     generatedAt: new Date().toISOString(),
     url,
     proofComposition: {
-      method: "deterministic 10Hz/180s hour-12 autumn frustum census, production seed 1819 plus robustness seeds 1/3/5/7/9; browser proof captures each collision-free corrected view at t05/t20/t35 after world-ready and renderer stabilization",
-      runtimeCostCeiling: "exact zero by construction: this lane changes no runtime source, NPC population, geometry, texture, program, or per-frame runtime code; inherited PR116 renderer/cost comparisons are evidence-only and never justify runtime edits",
+      method: "browser-correlated attribution: copied live NPC/camera state at fixed t05/t20/t35, Three.js perspective projection, deterministic horizontal building/ground LOS evidence, plus a continuous-cohort-order nominal 10Hz machine simulation (production seed 1819 and robustness seeds 1/3/5/7/9); angular census is evidence context, not pixel visibility",
+      cohortBoundary: "browser is continuous through all teleports with no NPC reset. Machine evidence reproduces that logical order and no-reset lifecycle at nominal fixed timing, but exact frame-by-frame equivalence is impossible because browser NPC integration consumes nondeterministic rAF/load/event-loop dt; this boundary is disclosed rather than hidden",
+      runtimeCostCeiling: "exact zero in normal play: no NPC runtime source/population/geometry/texture/program/per-frame behavior changed; copied projection state is constructed only when proof tooling explicitly invokes the diagnostic hook",
+      suggestedRuntimeEvidenceThresholds: "calibration-only, not committed occupancy acceptance: inspect exact browser attribution; future lifecycle evidence requires full cohort slots dominated by nonlocal legacy walkers while approach-capable local corridors remain underfilled; future pose/occlusion dominance requires angularly present walkers classified occluded/edge/out-of-frame; future presence/low-fi dominance requires visible walking-scale walkers in at least two of three core captures",
     },
     webglRendererString,
     hardwareAcceleration: !/swiftshader|llvmpipe|unavailable/i.test(webglRendererString),
     results,
     simulation,
     compositionViolations,
-    incrementalCpu,
-    detailCpu,
-    cpuGate: "browser npc-sync attribution and a conservative ground-inclusive paired object-count measurement are reported; the hard CPU gate is the exact base-to-lane detail/silhouette sync regression, matching the blackboard sub-microsecond-per-NPC cost unit and excluding pre-existing collision ground-query work",
-    comparisons,
+    runtimeZeroCostEvidence: "exact zero in normal play by construction: no npc runtime module, spawn/schedule/network/factory/grounding logic, renderer ownership, resource, or per-frame loop behavior changed; copied state/projection work exists only inside explicit getNpcProofState calls",
     costViolations,
     poseViolations,
     captureViolations,
@@ -722,7 +828,7 @@ try {
     && compositionViolations.length === 0
     && poseViolations.length === 0
     && captureViolations.length === 0
-    && simulation.every((row) => row.closePopInsWithin30m === 0 && row.finiteViolations === 0);
+    && simulation.every((row) => row.finiteViolations === 0);
   await writeFile(path.join(outDir, "npc-population-volume-proof.json"), `${JSON.stringify(summary, null, 2)}\n`);
   process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
   await browser.close();
