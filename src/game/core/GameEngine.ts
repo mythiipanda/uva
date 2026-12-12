@@ -172,6 +172,7 @@ export class GameEngine {
   private blobShadows: BlobShadows | null = null;
   private readonly npcObjects = new Map<string, THREE.Group>();
   private readonly discObjects = new Map<string, THREE.Mesh>();
+  private readonly npcGroundSamples = new Map<string, { x: number; z: number; y: number; elapsed: number }>();
   private readonly liveIds = new Set<string>();
   private bridgeObject: THREE.Object3D | null = null;
   private readonly interactions = createInteractionRegistry();
@@ -553,6 +554,7 @@ export class GameEngine {
     for (const object of this.discObjects.values()) disposeNpcObject(object);
     this.npcObjects.clear();
     this.discObjects.clear();
+    this.npcGroundSamples.clear();
     this.blobShadows?.dispose();
     this.blobShadows = null;
     this.npcGroup?.removeFromParent();
@@ -1172,6 +1174,7 @@ export class GameEngine {
       for (const object of this.discObjects.values()) disposeNpcObject(object);
       this.npcObjects.clear();
       this.discObjects.clear();
+      this.npcGroundSamples.clear();
       this.liveIds.clear();
       return;
     }
@@ -1192,9 +1195,34 @@ export class GameEngine {
         this.npcObjects.set(npc.id, object);
         group.add(object);
       }
-      const groundY = npc.kind === "shuttle" ? sampleVehicleGround(collision, npc.x, npc.z) : sampleNpcGround(collision, npc.x, npc.z);
       const cameraDistance = Math.hypot(npc.x - cameraX, npc.z - cameraZ);
       const lod = npcVisualLod(npc.kind, cameraDistance);
+      // Beyond the humanoid hide distance the height is not observable and the
+      // object pose is skipped in the NPC visual sync. Reuse the last coherent
+      // height rather than paying a collision raycast for every hidden walker.
+      let groundY = object.position.y;
+      if (lod !== "hidden") {
+        if (npc.kind === "shuttle") {
+          groundY = sampleVehicleGround(collision, npc.x, npc.z);
+        } else {
+          // Ground ownership is static during a frame-to-frame walk cycle, while
+          // the collision query is the dominant NPC sync cost. Reuse a nearby
+          // sample and refresh after a short horizontal stride (or after hidden
+          // LOD has made a sample stale). Detail pedestrians refresh often enough
+          // for walking-scale slopes; distant silhouettes use a coarser stride
+          // because a centimeter-scale terrain lag is not visually resolvable.
+          const cached = this.npcGroundSamples.get(npc.id);
+          const moveGate = lod === "detail" ? 0.25 : 0.6;
+          const ageGate = lod === "detail" ? 0.8 : 1.6;
+          const moved = cached ? Math.hypot(npc.x - cached.x, npc.z - cached.z) : Infinity;
+          if (!cached || moved >= moveGate || elapsed - cached.elapsed >= ageGate) {
+            groundY = sampleNpcGround(collision, npc.x, npc.z);
+            this.npcGroundSamples.set(npc.id, { x: npc.x, z: npc.z, y: groundY, elapsed });
+          } else {
+            groundY = cached.y;
+          }
+        }
+      }
       syncNpcObject(object, npc, elapsed, groundY, cameraDistance);
       if (lod !== "hidden") this.blobShadows?.add(npc.x, npc.z, npc.kind === "shuttle" ? 2.1 : 0.55, groundY);
     }
@@ -1202,6 +1230,7 @@ export class GameEngine {
       if (!live.has(id)) {
         disposeNpcObject(object);
         this.npcObjects.delete(id);
+        this.npcGroundSamples.delete(id);
       }
     }
     live.clear();

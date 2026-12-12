@@ -54,6 +54,8 @@ interface HumanBuildOptions {
 
 interface NpcVisualState {
   detailMesh: THREE.Mesh | null;
+  detailRoot: THREE.Group | null;
+  silhouetteMesh: THREE.Mesh | null;
   visualHeading: number;
   lastElapsed: number;
   lod?: NpcVisualLod;
@@ -368,8 +370,10 @@ function silhouette(npc: NpcState): THREE.Mesh {
   return mesh;
 }
 
-function attachSilhouette(group: THREE.Group, npc: NpcState): void {
-  group.add(silhouette(npc));
+function attachSilhouette(group: THREE.Group, npc: NpcState): THREE.Mesh {
+  const mesh = silhouette(npc);
+  group.add(mesh);
+  return mesh;
 }
 
 export interface NpcVisualAssetStats {
@@ -423,12 +427,20 @@ export function createNpcObject(npc: NpcState): THREE.Group {
     );
     stripe.position.y = 1.6;
     detail.add(stripe);
-  } else {
+  }
+  let silhouetteMesh: THREE.Mesh | null = null;
+  if (npc.kind !== "shuttle") {
     detailMesh = humanMesh(npc);
     detail.add(detailMesh);
-    attachSilhouette(group, npc);
+    silhouetteMesh = attachSilhouette(group, npc);
   }
-  npcVisualStates.set(group, { detailMesh, visualHeading: Number.NaN, lastElapsed: Number.NaN });
+  npcVisualStates.set(group, {
+    detailMesh,
+    detailRoot: detail,
+    silhouetteMesh,
+    visualHeading: Number.NaN,
+    lastElapsed: Number.NaN,
+  });
   return group;
 }
 
@@ -445,7 +457,7 @@ export function createDiscObject(): THREE.Mesh {
 export function syncNpcObject(group: THREE.Group, npc: NpcState, elapsedSeconds: number, groundY = 0, cameraDistance = 0): void {
   let visual = npcVisualStates.get(group);
   if (!visual) {
-    visual = { detailMesh: null, visualHeading: Number.NaN, lastElapsed: Number.NaN };
+    visual = { detailMesh: null, detailRoot: null, silhouetteMesh: null, visualHeading: Number.NaN, lastElapsed: Number.NaN };
     npcVisualStates.set(group, visual);
   }
 
@@ -453,10 +465,20 @@ export function syncNpcObject(group: THREE.Group, npc: NpcState, elapsedSeconds:
   const lod = npcVisualLod(npc.kind, cameraDistance, visual.lod);
   visual.lod = lod;
   group.visible = lod !== "hidden";
-  const detail = group.getObjectByName("npc-detail");
-  const far = group.getObjectByName("npc-silhouette");
+  const detail = visual.detailRoot;
+  const far = visual.silhouetteMesh;
   if (detail) detail.visible = lod === "detail";
   if (far) far.visible = lod === "silhouette";
+
+  if (lod === "hidden") {
+    // Hidden pedestrians have no visible gait or turning continuity to solve.
+    // Keep the object transform coherent and skip the pose work entirely; when
+    // the LOD becomes visible again the ordinary smoothed pose resumes.
+    visual.visualHeading = npc.heading;
+    visual.lastElapsed = elapsedSeconds;
+    group.rotation.y = npc.heading;
+    return;
+  }
 
   const rawDt = Number.isFinite(visual.lastElapsed) ? elapsedSeconds - visual.lastElapsed : 0;
   const dt = clamp(rawDt, 0, 0.08);
