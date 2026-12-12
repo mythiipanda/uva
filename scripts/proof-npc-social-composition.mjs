@@ -16,7 +16,7 @@ import {
 import { createSeededRng } from "../src/game/npc/schedule.ts";
 import { UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM, UVA_PROOF_HIDE_NPCS_QUERY_PARAM } from "../src/lib/interface.ts";
 
-const LANE_ID = "r6socialcomp1";
+const LANE_ID = "r6npcform1";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const VIEWPORT = { width: 1280, height: 800 };
@@ -98,6 +98,25 @@ function projectedHorizontalAngleDeg(projected, camera) {
 
 function npcById(state, id) {
   return state?.npcs?.find((npc) => npc.id === id) ?? null;
+}
+
+function npcCensus(state) {
+  const byLod = {};
+  const byKind = {};
+  for (const npc of state?.npcs ?? []) {
+    byLod[npc.lod ?? "unknown"] = (byLod[npc.lod ?? "unknown"] ?? 0) + 1;
+    byKind[npc.kind ?? "unknown"] = (byKind[npc.kind ?? "unknown"] ?? 0) + 1;
+  }
+  return { total: state?.npcs?.length ?? 0, byLod, byKind };
+}
+
+function sameRendererKeys(a, b) {
+  return Boolean(a && b)
+    && a.calls === b.calls
+    && a.triangles === b.triangles
+    && a.geometries === b.geometries
+    && a.textures === b.textures
+    && a.programs === b.programs;
 }
 
 function nearestNpc(state, kind, x, z) {
@@ -479,13 +498,27 @@ try {
     await page.evaluate(() => window.__UVA_PERF__?.resetPerfAttribution());
     await page.waitForTimeout(1400);
     const samples = await page.evaluate(() => window.__UVA_PERF__?.drainPerfAttributionSamples() ?? []);
-    const pre = await npcState(page);
-    const hygieneBefore = await canvasHygiene(page);
     const filename = `${view.id}-${label}.png`;
-    await page.screenshot({ path: path.join(outDir, filename), timeout: 60000 });
-    const post = await npcState(page);
-    const hygieneAfter = await canvasHygiene(page);
-    const renderer = await page.evaluate(() => window.__UVA_PERF__?.getRendererInfo?.() ?? null);
+    let pre = null;
+    let post = null;
+    let hygieneBefore = null;
+    let hygieneAfter = null;
+    let rendererBefore = null;
+    let rendererAfter = null;
+    let rendererStable = false;
+    let rendererStabilityAttempts = 0;
+    for (; rendererStabilityAttempts < 4 && !rendererStable; rendererStabilityAttempts += 1) {
+      if (rendererStabilityAttempts > 0) await page.waitForTimeout(120);
+      pre = await npcState(page);
+      hygieneBefore = await canvasHygiene(page);
+      rendererBefore = await page.evaluate(() => window.__UVA_PERF__?.getRendererInfo?.() ?? null);
+      await page.screenshot({ path: path.join(outDir, filename), timeout: 60000 });
+      rendererAfter = await page.evaluate(() => window.__UVA_PERF__?.getRendererInfo?.() ?? null);
+      post = await npcState(page);
+      hygieneAfter = await canvasHygiene(page);
+      rendererStable = sameRendererKeys(rendererBefore, rendererAfter);
+    }
+    const renderer = rendererAfter;
     const geometryOwner = await page.evaluate(() => window.__UVA_PERF__?.getGeometryOwnerProofStatus?.() ?? null);
     const proofCapture = await page.evaluate(() => window.__UVA_PERF__?.getProofCaptureState?.() ?? null);
     const evidence = (view.vignettes ?? []).map((vignette) => vignetteEvidence(vignette, post, collision));
@@ -498,6 +531,7 @@ try {
     if (proofCapture?.proofHideLocalAvatar !== true || proofCapture?.localAvatarGroupVisible !== false) {
       violations.push(`${view.id}: local avatar is not proof-hidden`);
     }
+    if (!rendererStable) violations.push(`${view.id}: renderer keys unstable across repeated exact capture after ${rendererStabilityAttempts} attempts`);
     const capture = {
       filename,
       pose: { x: round(view.pose.x, 4), z: round(view.pose.z, 4), yaw: round(view.pose.yaw, 6), groundY: round(groundY, 4) },
@@ -514,7 +548,12 @@ try {
         matrixWorldTransformConsistent: post.camera.matrixWorldTransformConsistent,
       } : null,
       vignettes: evidence,
+      npcCensusPre: npcCensus(pre),
+      npcCensusPost: npcCensus(post),
       renderer,
+      rendererBefore,
+      rendererStable,
+      rendererStabilityAttempts,
       geometryOwner,
       proofCapture,
       realtime: { mode: "offline-static-preview-no-realtime-endpoint", remotePlayerCensus: 0 },

@@ -8,7 +8,7 @@ import { sampleNpcGround } from "../src/game/npc/grounding.ts";
 import { axisCoords, axisPoint, lawnAxis } from "../src/game/world/lawn.ts";
 import { UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM } from "../src/lib/interface.ts";
 
-const LANE_ID = "r6humanform1";
+const LANE_ID = "r6npcform1";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const REGIONS = [
@@ -95,6 +95,14 @@ function cameraBehindNpc(npc, backM, sideM) {
   return { x, z, yaw: yawToward(x, z, npc.x, npc.z), targetId: npc.id };
 }
 
+function cameraFrontNpc(npc, frontM, sideM) {
+  const forward = forwardForYaw(npc.heading);
+  const right = { x: -forward.z, z: forward.x };
+  const x = npc.x + forward.x * frontM + right.x * sideM;
+  const z = npc.z + forward.z * frontM + right.z * sideM;
+  return { x, z, yaw: yawToward(x, z, npc.x, npc.z), targetId: npc.id };
+}
+
 function cameraAlongLawn(axis, npc, distanceM, lateralOffset = 0) {
   const coords = axisCoords(axis, npc.x, npc.z);
   const backwardT = coords.t - distanceM;
@@ -116,6 +124,25 @@ function cameraCollisionCounts(collision, terrain, pose) {
 
 function npcById(state, id) {
   return state?.npcs?.find((npc) => npc.id === id) ?? null;
+}
+
+function npcCensus(state) {
+  const byLod = {};
+  const byKind = {};
+  for (const npc of state?.npcs ?? []) {
+    byLod[npc.lod ?? "unknown"] = (byLod[npc.lod ?? "unknown"] ?? 0) + 1;
+    byKind[npc.kind ?? "unknown"] = (byKind[npc.kind ?? "unknown"] ?? 0) + 1;
+  }
+  return { total: state?.npcs?.length ?? 0, byLod, byKind };
+}
+
+function sameRendererKeys(a, b) {
+  return Boolean(a && b)
+    && a.calls === b.calls
+    && a.triangles === b.triangles
+    && a.geometries === b.geometries
+    && a.textures === b.textures
+    && a.programs === b.programs;
 }
 
 function selectWalker(state, anchor, radiusM) {
@@ -181,7 +208,7 @@ try {
     window.localStorage.setItem("uva-simulator:interface", JSON.stringify({
       version: 2,
       state: {
-        settings: { qualityPreference: "high", season: "autumn", timeOfDay: "day", sound: false, reducedMotion: true, firstPerson: true },
+        settings: { qualityPreference: "high", season: "autumn", timeOfDay: "day", sound: false, reducedMotion: true, firstPerson: false },
         customization: { displayName: "Proof", skinTone: "#C68642", shirtColor: "#E57200", pantsColor: "#232D4B", hat: "cap" },
         discoveredLandmarks: landmarkIds,
         foundMarks: [],
@@ -211,19 +238,43 @@ try {
   });
 
   const views = [];
-  async function captureScreenshot(viewId, shotId, targetId, extra = {}) {
-    const pre = await npcState(page);
+  async function captureScreenshot(viewId, shotId, targetId, extra = {}, recompose = null) {
     const filename = `${viewId}-${shotId}-${label}.png`;
-    await page.screenshot({ path: path.join(outDir, filename), timeout: 60000 });
-    const post = await npcState(page);
+    let pre = null;
+    let post = null;
+    let rendererBefore = null;
+    let rendererAfter = null;
+    let rendererStable = false;
+    let rendererStabilityAttempts = 0;
+    for (; rendererStabilityAttempts < 4 && !rendererStable; rendererStabilityAttempts += 1) {
+      if (rendererStabilityAttempts > 0) await page.waitForTimeout(120);
+      if (recompose) {
+        await recompose();
+        // Allow one rendered frame after a moving-target recomposition so the
+        // repeated renderer read measures the exact recomposed frustum.
+        await page.waitForTimeout(100);
+      }
+      pre = await npcState(page);
+      rendererBefore = await page.evaluate(() => window.__UVA_PERF__?.getRendererInfo?.() ?? null);
+      await page.screenshot({ path: path.join(outDir, filename), timeout: 60000 });
+      rendererAfter = await page.evaluate(() => window.__UVA_PERF__?.getRendererInfo?.() ?? null);
+      post = await npcState(page);
+      rendererStable = sameRendererKeys(rendererBefore, rendererAfter);
+    }
     const targetPre = npcById(pre, targetId);
     const targetPost = npcById(post, targetId);
-    const renderer = await page.evaluate(() => window.__UVA_PERF__?.getRendererInfo?.() ?? null);
+    const renderer = rendererAfter;
     const samples = await page.evaluate(() => window.__UVA_PERF__?.drainPerfAttributionSamples() ?? []);
     await page.evaluate(() => window.__UVA_PERF__?.resetPerfAttribution());
     const capture = {
       filename,
       targetId,
+      npcCensusPre: npcCensus(pre),
+      npcCensusPost: npcCensus(post),
+      renderer,
+      rendererBefore,
+      rendererStable,
+      rendererStabilityAttempts,
       targetPre: targetPre ? {
         x: round(targetPre.x, 4),
         z: round(targetPre.z, 4),
@@ -243,12 +294,12 @@ try {
         projectedFrameLabel: targetPost.projected?.frameLabel ?? null,
       } : null,
       groundingPre: groundingEvidence(targetPre, collision),
-      renderer,
       perf: perfSummary(samples),
       ...extra,
     };
     if (!targetPre) violations.push(`${viewId}/${shotId}: target ${targetId} missing before capture`);
     if (!targetPost) violations.push(`${viewId}/${shotId}: target ${targetId} missing after capture`);
+    if (!rendererStable) violations.push(`${viewId}/${shotId}: renderer keys unstable across repeated exact capture after ${rendererStabilityAttempts} attempts`);
     return capture;
   }
 
@@ -271,13 +322,27 @@ try {
       capsuleHits: collision.resolveCapsule(closePose.x, closePose.z, 0.62, closeGroundY + 0.03, closeGroundY + 1.95).length,
     };
     const captures = [];
-    captures.push(await captureScreenshot(region.id, "stride-a", target.id, {
-      viewDefinition: "camera fixed 3.8m behind and 1.1m right of the selected seeded walker at selection time; yaw exactly faces the walker",
+    const closeExtra = {
+      viewDefinition: "camera recomposed 3.8m behind and 1.1m right of the selected seeded walker immediately before each exact capture attempt; yaw exactly faces the walker",
       anchor: region.anchor,
       selectedWalker: { id: target.id, x: round(target.x, 4), z: round(target.z, 4), heading: round(target.heading, 5) },
       camera: { x: round(closePose.x, 4), z: round(closePose.z, 4), yaw: round(closePose.yaw, 6), groundY: round(closeGroundY, 4) },
       collision: closeCollision,
-    }));
+    };
+    const recomposeClose = async () => {
+      const state = await npcState(page);
+      const current = npcById(state, target.id);
+      if (!current) return;
+      const pose = cameraBehindNpc(current, CLOSE_BACK_M, CLOSE_SIDE_M);
+      const groundY = await teleport(page, terrain, pose);
+      closeExtra.camera = { x: round(pose.x, 4), z: round(pose.z, 4), yaw: round(pose.yaw, 6), groundY: round(groundY, 4) };
+      closeExtra.collision = {
+        circleHits: collision.resolveCircle(pose.x, pose.z, 0.62, groundY).length,
+        capsuleHits: collision.resolveCapsule(pose.x, pose.z, 0.62, groundY + 0.03, groundY + 1.95).length,
+      };
+      closeExtra.recomposedWalker = { id: current.id, x: round(current.x, 4), z: round(current.z, 4), heading: round(current.heading, 5) };
+    };
+    captures.push(await captureScreenshot(region.id, "stride-a", target.id, closeExtra, recomposeClose));
     await page.waitForTimeout(720);
     const strideBState = await npcState(page);
     const strideBTarget = npcById(strideBState, target.id);
@@ -292,13 +357,71 @@ try {
         circleHits: collision.resolveCircle(strideBPose.x, strideBPose.z, 0.62, strideBGroundY).length,
         capsuleHits: collision.resolveCapsule(strideBPose.x, strideBPose.z, 0.62, strideBGroundY + 0.03, strideBGroundY + 1.95).length,
       };
-      captures.push(await captureScreenshot(region.id, "stride-b", target.id, {
-        viewDefinition: "camera re-fixed 3.8m behind and 1.1m right of the same walker before the second stride capture; yaw exactly faces the walker",
+      const strideBExtra = {
+        viewDefinition: "camera recomposed 3.8m behind and 1.1m right of the same walker immediately before each exact second-stride capture attempt; yaw exactly faces the walker",
         camera: { x: round(strideBPose.x, 4), z: round(strideBPose.z, 4), yaw: round(strideBPose.yaw, 6), groundY: round(strideBGroundY, 4) },
         collision: strideBCollision,
+      };
+      captures.push(await captureScreenshot(region.id, "stride-b", target.id, strideBExtra, async () => {
+        const state = await npcState(page);
+        const current = npcById(state, target.id);
+        if (!current) return;
+        const pose = cameraBehindNpc(current, CLOSE_BACK_M, CLOSE_SIDE_M);
+        const groundY = await teleport(page, terrain, pose);
+        strideBExtra.camera = { x: round(pose.x, 4), z: round(pose.z, 4), yaw: round(pose.yaw, 6), groundY: round(groundY, 4) };
+        strideBExtra.collision = {
+          circleHits: collision.resolveCircle(pose.x, pose.z, 0.62, groundY).length,
+          capsuleHits: collision.resolveCapsule(pose.x, pose.z, 0.62, groundY + 0.03, groundY + 1.95).length,
+        };
       }));
     } else {
       captures.push(await captureScreenshot(region.id, "stride-b", target.id));
+    }
+
+    const frontState = await npcState(page);
+    const frontTarget = npcById(frontState, target.id);
+    if (frontTarget) {
+      const frontCandidates = [1.2, -1.2].map((sideM) => {
+        const pose = cameraFrontNpc(frontTarget, 4.6, sideM);
+        return { pose, sideM, collision: cameraCollisionCounts(collision, terrain, pose) };
+      });
+      const selectedFront = frontCandidates.find((candidate) => candidate.collision.circleHits === 0 && candidate.collision.capsuleHits === 0) ?? frontCandidates[0];
+      const frontPose = selectedFront.pose;
+      const frontGroundY = await teleport(page, terrain, frontPose);
+      await page.waitForTimeout(300);
+      await page.evaluate(() => window.__UVA_PERF__?.resetPerfAttribution());
+      await page.waitForTimeout(300);
+      const frontCollision = {
+        circleHits: collision.resolveCircle(frontPose.x, frontPose.z, 0.62, frontGroundY).length,
+        capsuleHits: collision.resolveCapsule(frontPose.x, frontPose.z, 0.62, frontGroundY + 0.03, frontGroundY + 1.95).length,
+      };
+      const frontExtra = {
+        viewDefinition: "camera recomposed 4.6m ahead and 1.2m to the collision-free side of the same walker immediately before each exact capture attempt, yielding a close front/three-quarter face, collar, shirt-front, and hand view; yaw exactly faces the walker",
+        camera: { x: round(frontPose.x, 4), z: round(frontPose.z, 4), yaw: round(frontPose.yaw, 6), groundY: round(frontGroundY, 4), sideM: selectedFront.sideM },
+        collision: frontCollision,
+        collisionCandidates: frontCandidates.map((candidate) => ({ sideM: candidate.sideM, circleHits: candidate.collision.circleHits, capsuleHits: candidate.collision.capsuleHits })),
+      };
+      captures.push(await captureScreenshot(region.id, "front-three-quarter", target.id, frontExtra, async () => {
+        const state = await npcState(page);
+        const current = npcById(state, target.id);
+        if (!current) return;
+        const candidatesNow = [1.2, -1.2].map((sideM) => {
+          const pose = cameraFrontNpc(current, 4.6, sideM);
+          return { pose, sideM, collision: cameraCollisionCounts(collision, terrain, pose) };
+        });
+        const selectedNow = candidatesNow.find((candidate) => candidate.collision.circleHits === 0 && candidate.collision.capsuleHits === 0) ?? candidatesNow[0];
+        const pose = selectedNow.pose;
+        const groundY = await teleport(page, terrain, pose);
+        frontExtra.camera = { x: round(pose.x, 4), z: round(pose.z, 4), yaw: round(pose.yaw, 6), groundY: round(groundY, 4), sideM: selectedNow.sideM };
+        frontExtra.collision = {
+          circleHits: collision.resolveCircle(pose.x, pose.z, 0.62, groundY).length,
+          capsuleHits: collision.resolveCapsule(pose.x, pose.z, 0.62, groundY + 0.03, groundY + 1.95).length,
+        };
+        frontExtra.collisionCandidates = candidatesNow.map((candidate) => ({ sideM: candidate.sideM, circleHits: candidate.collision.circleHits, capsuleHits: candidate.collision.capsuleHits }));
+      }));
+      if (frontExtra.collision.circleHits !== 0 || frontExtra.collision.capsuleHits !== 0) violations.push(`${region.id}: front-three-quarter camera collision hits ${JSON.stringify(frontExtra.collision)}`);
+    } else {
+      violations.push(`${region.id}: front-three-quarter target ${target.id} missing`);
     }
     for (const capture of captures) {
       const distance = capture.targetPre?.distanceM;
@@ -307,8 +430,8 @@ try {
       const groundDelta = capture.groundingPre?.visualMinusSampledGroundM;
       if (groundDelta === null || groundDelta === undefined || groundDelta < -0.025 || groundDelta > 0.07) violations.push(`${region.id}: grounding delta ${groundDelta} outside [-0.025,0.07]`);
     }
-    if (closeCollision.circleHits !== 0 || closeCollision.capsuleHits !== 0) violations.push(`${region.id}: close camera collision hits ${JSON.stringify(closeCollision)}`);
-    if (strideBCollision && (strideBCollision.circleHits !== 0 || strideBCollision.capsuleHits !== 0)) violations.push(`${region.id}: stride-b camera collision hits ${JSON.stringify(strideBCollision)}`);
+    if (captures[0]?.collision && (captures[0].collision.circleHits !== 0 || captures[0].collision.capsuleHits !== 0)) violations.push(`${region.id}: close camera collision hits ${JSON.stringify(captures[0].collision)}`);
+    if (captures[1]?.collision && (captures[1].collision.circleHits !== 0 || captures[1].collision.capsuleHits !== 0)) violations.push(`${region.id}: stride-b camera collision hits ${JSON.stringify(captures[1].collision)}`);
     views.push({ id: region.id, kind: "close-detail", targetId: target.id, camera: closePose, captures, collision: closeCollision });
   }
 
@@ -361,8 +484,8 @@ try {
     generatedAt: new Date().toISOString(),
     url,
     acceptanceViews: [
-      "lawn-close-walker stride-a/stride-b: 3.8m behind and 1.1m right of a seeded Lawn walker",
-      "commerce-close-walker stride-a/stride-b: 3.8m behind and 1.1m right of a seeded Commerce walker",
+      "lawn-close-walker stride-a/stride-b plus front-three-quarter: recomposed 3.8m behind and 1.1m right, then recomposed 4.6m ahead and 1.2m to the collision-free side of a seeded Lawn walker",
+      "commerce-close-walker stride-a/stride-b plus front-three-quarter: recomposed 3.8m behind and 1.1m right, then recomposed 4.6m ahead and 1.2m to the collision-free side of a seeded Commerce walker",
       "lawn-distant-silhouette: 58m from a seeded Lawn walker along the measured open-Lawn axis, outside the 45m detail cutoff",
     ],
     webglRendererString,
