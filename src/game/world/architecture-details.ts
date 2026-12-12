@@ -75,6 +75,9 @@ export interface SelectiveDepthOpeningMetadata {
   wallSubdivisionMode: SelectiveDepthWallSubdivisionMode;
   finishFrameMode: SelectiveDepthFinishFrameMode;
   shaderReconciliationMode: SelectiveDepthShaderReconciliationMode;
+  /** Bounded Hotels E/F repetitive-sash dimensional pilot ownership. This is
+   * metadata only; it never changes massing, collision, or facade ownership. */
+  repetitiveBayDepthPilot?: "hotels-e-f-terrace-range-v1";
 }
 
 export interface SelectiveDepthPlan {
@@ -155,6 +158,30 @@ export const ORDINARY_FABRIC_DEPTH_REJECTED_CANDIDATES: readonly OrdinaryFabricD
 ]);
 
 const ORDINARY_FABRIC_DEPTH_COHORT = new Set<string>(ORDINARY_FABRIC_DEPTH_COHORT_BUILDING_IDS);
+
+/** Bounded repetitive-facade dimensional pilot: the two tall Hotels E/F
+ * terrace-range members around the academical core. The family rhythm is not
+ * invented here: scripts/lib/architecture-infer.ts manually classifies Hotels
+ * A-F as terrace-range punched masonry with 2.90 m floor pitch, 2.45 m bay
+ * pitch, and 0.78 x 1.34 m sash openings; Hotel E also has measured lidar
+ * height evidence in measured-building-evidence.ts. Only these two tall,
+ * active cohort members receive full front-edge sash-depth conversion. The
+ * low Hotels A-D remain explicitly out of scope rather than extrapolating a
+ * two-row rhythm into one-story massing. */
+export const REPETITIVE_TERRACE_BAY_DEPTH_PILOT = Object.freeze({
+  id: "hotels-e-f-terrace-range-v1",
+  buildingIds: Object.freeze(["w44528089", "w44528648"] as const),
+  evidenceBasis: "manual Hotels A-F terrace-range typology and exact in-repo floor/bay/sash rhythm fields; measured Hotel E roof/height evidence; bounded 160 mm masonry sash reveal already used by the ordinary-fabric depth contract",
+  bounds: "front facade only; valid repetitive sash rows/columns from the existing opening census; entrance bay excluded; no fallback or low-rise hotel activation",
+} as const);
+
+function usesRepetitiveTerraceBayDepthPilot(building: WorldBuilding, facade: ResolvedFacade): boolean {
+  return (REPETITIVE_TERRACE_BAY_DEPTH_PILOT.buildingIds as readonly string[]).includes(building.id)
+    && facade.typology === "terrace-range"
+    && facade.opening === "punched"
+    && facade.groundFloor === "punched"
+    && facade.confidence === "manual";
+}
 
 export const CORNER_URBAN_FABRIC_BOUNDS = Object.freeze({
   minX: 210,
@@ -1673,49 +1700,88 @@ export function planSelectiveDepthFacade(
       entranceKey = key;
     }
 
-    // Distribute the bounded geometric allowance across the measured height.
-    // The procedural/applied rhythm remains continuous behind it; these are
-    // depth exemplars, not a replacement census of every opening.
-    const baseRowAllowance = Math.floor(windowAllowance / floors);
-    const extraRowAllowance = windowAllowance % floors;
-    const maxRowAllowance = clamp(baseRowAllowance + (extraRowAllowance > 0 ? 1 : 0), 1, bays);
-    const masterColumns = evenlyDistributedBayIndices(bays, maxRowAllowance);
-    const selectMasterColumns = (count: number) => {
-      if (count >= masterColumns.length) return masterColumns;
-      if (count === 1) return [masterColumns[Math.floor((masterColumns.length - 1) / 2)]!];
-      return Array.from({ length: count }, (_, index) => masterColumns[Math.round(index * (masterColumns.length - 1) / Math.max(1, count - 1))]!)
-        .filter((bay, index, selected) => selected.indexOf(bay) === index);
-    };
-    let windowsPlaced = 0;
-    for (let floor = 0; floor < floors && windowsPlaced < windowAllowance; floor += 1) {
-      const rowAllowance = clamp(baseRowAllowance + (floor < extraRowAllowance ? 1 : 0), 1, maxRowAllowance);
-      const columns = selectMasterColumns(rowAllowance);
-      for (const bay of columns) {
-        if (windowsPlaced >= windowAllowance) break;
-        let centerY = 1.76 + floor * floorPitch + 0.16;
-        centerY = Math.min(centerY, height - 0.76 - spec.height / 2);
-        if (centerY - spec.height / 2 < 0.82) continue;
-        const along = first + bay * spec.spacing;
-        if (
-          floor === 0 &&
-          includeEntrance &&
-          Math.abs(along - entryAlong) < entryWidth / 2 + spec.width / 2 + 0.34
-        ) {
-          continue;
+    if (usesRepetitiveTerraceBayDepthPilot(building, facade)) {
+      // Hotels E/F pilot: convert the complete valid repetitive sash lattice
+      // on the street/Lawn-facing edge, excluding only the evidenced entrance
+      // bay. This deliberately uses the same firstCenterY and validity test as
+      // the facade ownership census below. The previous +0.16 m exemplar offset made
+      // upper rows fail reconciliation back onto that census, so the deep sash
+      // openings were discarded before rendering even though their metadata
+      // existed. Rows that cannot fit inside the measured wall height are
+      // omitted instead of clamped onto a neighboring floor.
+      for (let floor = 0; floor < floors; floor += 1) {
+        const centerY = 1.76 + floor * floorPitch;
+        if (centerY - spec.height / 2 < 0.82 || centerY + spec.height / 2 > height - 0.76) continue;
+        for (let bay = 0; bay < bays; bay += 1) {
+          const along = first + bay * spec.spacing;
+          if (
+            floor === 0 &&
+            includeEntrance &&
+            Math.abs(along - entryAlong) < entryWidth / 2 + spec.width / 2 + 0.34
+          ) {
+            continue;
+          }
+          const opening = selectiveOpeningMetadata(
+            building,
+            edge,
+            facade,
+            `${keyPrefix}:punched-f${floor}-bay-${bay}`,
+            "punched",
+            along,
+            spec.width,
+            centerY - spec.height / 2,
+            centerY + spec.height / 2,
+            depths.punched,
+          );
+          opening.repetitiveBayDepthPilot = REPETITIVE_TERRACE_BAY_DEPTH_PILOT.id;
+          openings.push(opening);
         }
-        openings.push(selectiveOpeningMetadata(
-          building,
-          edge,
-          facade,
-          `${keyPrefix}:punched-f${floor}-bay-${bay}`,
-          "punched",
-          along,
-          spec.width,
-          centerY - spec.height / 2,
-          centerY + spec.height / 2,
-          depths.punched,
-        ));
-        windowsPlaced += 1;
+      }
+    } else {
+      // Distribute the bounded geometric allowance across the measured height.
+      // The procedural/applied rhythm remains continuous behind it; these are
+      // depth exemplars, not a replacement census of every opening.
+      const baseRowAllowance = Math.floor(windowAllowance / floors);
+      const extraRowAllowance = windowAllowance % floors;
+      const maxRowAllowance = clamp(baseRowAllowance + (extraRowAllowance > 0 ? 1 : 0), 1, bays);
+      const masterColumns = evenlyDistributedBayIndices(bays, maxRowAllowance);
+      const selectMasterColumns = (count: number) => {
+        if (count >= masterColumns.length) return masterColumns;
+        if (count === 1) return [masterColumns[Math.floor((masterColumns.length - 1) / 2)]!];
+        return Array.from({ length: count }, (_, index) => masterColumns[Math.round(index * (masterColumns.length - 1) / Math.max(1, count - 1))]!)
+          .filter((bay, index, selected) => selected.indexOf(bay) === index);
+      };
+      let windowsPlaced = 0;
+      for (let floor = 0; floor < floors && windowsPlaced < windowAllowance; floor += 1) {
+        const rowAllowance = clamp(baseRowAllowance + (floor < extraRowAllowance ? 1 : 0), 1, maxRowAllowance);
+        const columns = selectMasterColumns(rowAllowance);
+        for (const bay of columns) {
+          if (windowsPlaced >= windowAllowance) break;
+          let centerY = 1.76 + floor * floorPitch + 0.16;
+          centerY = Math.min(centerY, height - 0.76 - spec.height / 2);
+          if (centerY - spec.height / 2 < 0.82) continue;
+          const along = first + bay * spec.spacing;
+          if (
+            floor === 0 &&
+            includeEntrance &&
+            Math.abs(along - entryAlong) < entryWidth / 2 + spec.width / 2 + 0.34
+          ) {
+            continue;
+          }
+          openings.push(selectiveOpeningMetadata(
+            building,
+            edge,
+            facade,
+            `${keyPrefix}:punched-f${floor}-bay-${bay}`,
+            "punched",
+            along,
+            spec.width,
+            centerY - spec.height / 2,
+            centerY + spec.height / 2,
+            depths.punched,
+          ));
+          windowsPlaced += 1;
+        }
       }
     }
   }
@@ -2811,6 +2877,12 @@ export function planFacadeOpenings(
       });
     });
     for (const deep of selectiveDepth.openings) {
+      // Pilot punched openings are representation upgrades of exact logical
+      // census cells. Do not self-conflict those cells into the omitted state
+      // before the upgrade pass below. All non-pilot behavior is deliberately
+      // left unchanged: expanding true depth beyond the bounded Hotels E/F
+      // family requires separate cost and visual evidence.
+      if (deep.repetitiveBayDepthPilot === REPETITIVE_TERRACE_BAY_DEPTH_PILOT.id) continue;
       for (const cell of cellsByEdge.get(deep.edgeIndex) ?? []) {
         if (overlapsRectangle(cell, deep.alongMeters, deep.widthMeters, deep.y0Meters, deep.y1Meters, deep.kind === "punched" ? 0.02 : 0.34)) {
           cell.opening.representation = "omitted";
