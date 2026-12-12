@@ -8,7 +8,7 @@ describe("vegetation polish", () => {
 
     const positions = geometry.getAttribute("position") as THREE.BufferAttribute;
     const colors = geometry.getAttribute("color") as THREE.BufferAttribute;
-    expect(positions.count / 3).toBe(90);
+    expect((geometry.index ? geometry.index.count : positions.count) / 3).toBe(120);
 
     geometry.computeBoundingBox();
     const box = geometry.boundingBox!;

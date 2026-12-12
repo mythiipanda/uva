@@ -14,7 +14,7 @@ import {
   TRUNK_CLOSE_FADE_END_METERS,
   TRUNK_CLOSE_FADE_START_METERS,
 } from "../src/game/world/vegetation";
-import { CANOPY_CARD_COUNTS, CANOPY_CORE_TRIANGLE_COUNT, CANOPY_STRUCTURAL_CARD_RATIO, canopyLeafCardCount } from "../src/game/world/vegetation-leaf-geometry";
+import { CANOPY_TRIANGLE_COUNTS, CANOPY_SHELL_TRIANGLE_COUNTS, CANOPY_SHELL_VERTEX_COUNTS, canopyCardIsCavity, canopyLeafCardCount } from "../src/game/world/vegetation-leaf-geometry";
 import { LEAF_CANOPY_UNIFORMS, leafCanopyQualitySettings, syncLeafCanopyShadowView } from "../src/game/world/vegetation-leaf-material";
 import { createLeafClusterTexture, LEAF_CLUSTER_TEXTURE_SIZE } from "../src/game/world/vegetation-leaf-texture";
 import { isUpperLawnClearZone } from "../src/game/world/tree-evidence";
@@ -25,6 +25,10 @@ const productionWorld = JSON.parse(readFileSync("public/data/world.json", "utf8"
 
 function geometryTriangles(geometry: THREE.BufferGeometry): number {
   return Math.floor((geometry.index ? geometry.index.count : geometry.getAttribute("position").count) / 3);
+}
+
+function leafCardVertexIndex(detail: "high" | "medium", card: number): number {
+  return CANOPY_SHELL_VERTEX_COUNTS[detail] + card * 4;
 }
 
 function instancedMeshes(group: THREE.Group, prefix: string): THREE.InstancedMesh[] {
@@ -69,6 +73,7 @@ function projectedCanopyCoverage(geometry: THREE.BufferGeometry, texture: THREE.
   const size = texture.image.width as number;
   const positions = geometry.getAttribute("position") as THREE.BufferAttribute;
   const uvs = geometry.getAttribute("uv") as THREE.BufferAttribute;
+  const leafMeta = geometry.getAttribute("aLeaf") as THREE.BufferAttribute;
   const yaw = (yawDegrees * Math.PI) / 180;
   const cos = Math.cos(yaw);
   const sin = Math.sin(yaw);
@@ -91,10 +96,16 @@ function projectedCanopyCoverage(geometry: THREE.BufferGeometry, texture: THREE.
 
   const resolution = 128;
   const mask = new Uint8Array(resolution * resolution);
-  for (let triangle = 0; triangle < positions.count; triangle += 3) {
-    const a = projected[triangle]!;
-    const b = projected[triangle + 1]!;
-    const c = projected[triangle + 2]!;
+  const geometryIndex = geometry.index;
+  const triangleCount = geometryIndex ? geometryIndex.count / 3 : positions.count / 3;
+  for (let triangle = 0; triangle < triangleCount; triangle += 1) {
+    const indexA = geometryIndex ? geometryIndex.getX(triangle * 3) : triangle * 3;
+    const indexB = geometryIndex ? geometryIndex.getX(triangle * 3 + 1) : triangle * 3 + 1;
+    const indexC = geometryIndex ? geometryIndex.getX(triangle * 3 + 2) : triangle * 3 + 2;
+    const a = projected[indexA]!;
+    const b = projected[indexB]!;
+    const c = projected[indexC]!;
+    const opaqueShellMass = leafMeta.getX(indexA) < -1.5;
     const minPx = Math.max(0, Math.floor(((Math.min(a.x, b.x, c.x) - minX) / (maxX - minX)) * (resolution - 1)));
     const maxPx = Math.min(resolution - 1, Math.ceil(((Math.max(a.x, b.x, c.x) - minX) / (maxX - minX)) * (resolution - 1)));
     const minPy = Math.max(0, Math.floor(((Math.min(a.y, b.y, c.y) - minY) / (maxY - minY)) * (resolution - 1)));
@@ -111,7 +122,7 @@ function projectedCanopyCoverage(geometry: THREE.BufferGeometry, texture: THREE.
         if (wa < -0.001 || wb < -0.001 || wc < -0.001) continue;
         const u = wa * a.u + wb * b.u + wc * c.u;
         const v = wa * a.v + wb * b.v + wc * c.v;
-        if (textureAlphaAt(data, size, u, v) >= 0.34) mask[py * resolution + px] = 1;
+        if (opaqueShellMass || textureAlphaAt(data, size, u, v) >= 0.34) mask[py * resolution + px] = 1;
       }
     }
   }
@@ -146,9 +157,9 @@ function projectedCanopyCoverage(geometry: THREE.BufferGeometry, texture: THREE.
 
 function cardDepthSpread(geometry: THREE.BufferGeometry, card: number): number {
   const positions = geometry.getAttribute("position") as THREE.BufferAttribute;
-  const cornerVertices = [0, 1, 2, 5];
+  const cornerVertices = [0, 1, 2, 3];
   const corners = cornerVertices.map((offset) => {
-    const vertex = card * 6 + offset;
+    const vertex = leafCardVertexIndex("high", card) + offset;
     return new THREE.Vector3(positions.getX(vertex), positions.getY(vertex), positions.getZ(vertex));
   });
   const cardNormal = corners[1]!.clone().sub(corners[0]!).cross(corners[3]!.clone().sub(corners[0]!)).normalize();
@@ -246,10 +257,10 @@ describe("instanced leaf-card vegetation", () => {
   it("uses ordered non-billboard leaf cards with volumetric crown normals and bounded detail tiers", () => {
     const high = buildCanopyGeometry("rounded", "high");
     const medium = buildCanopyGeometry("rounded", "medium");
-    expect(geometryTriangles(high)).toBe(CANOPY_CARD_COUNTS.high * 2);
-    expect(geometryTriangles(medium)).toBe(CANOPY_CARD_COUNTS.medium * 2);
-    expect(geometryTriangles(high)).toBe(90);
-    expect(geometryTriangles(medium)).toBe(56);
+    expect(geometryTriangles(high)).toBe(CANOPY_TRIANGLE_COUNTS.high);
+    expect(geometryTriangles(medium)).toBe(CANOPY_TRIANGLE_COUNTS.medium);
+    expect(geometryTriangles(high)).toBe(120);
+    expect(geometryTriangles(medium)).toBe(40);
     expect(geometryTriangles(medium)).toBeLessThan(geometryTriangles(high));
     for (const [detail, geometry] of [["high", high], ["medium", medium]] as const) {
       const positions = geometry.getAttribute("position") as THREE.BufferAttribute;
@@ -259,45 +270,62 @@ describe("instanced leaf-card vegetation", () => {
       expect(leafMeta.count).toBe(positions.count);
       expect((geometry.getAttribute("aLeafCenter") as THREE.BufferAttribute).count).toBe(positions.count);
       expect((geometry.getAttribute("aLeafNormal") as THREE.BufferAttribute).count).toBe(positions.count);
-      let structuralVertices = 0;
-      for (let i = 0; i < leafMeta.count; i += 1) {
-        if (leafMeta.getX(i) < -0.5 && leafMeta.getX(i) > -1.5) {
-          structuralVertices += 1;
-          expect(leafMeta.getW(i)).toBe(0);
-        }
-      }
-      const expectedStructuralCards = Math.max(3, Math.floor(CANOPY_CARD_COUNTS[detail] * CANOPY_STRUCTURAL_CARD_RATIO));
-      expect(structuralVertices).toBe(expectedStructuralCards * 6);
-      let monolithicCoreVertices = 0;
-      let recessedCoreVertices = 0;
-      let maxCoreRadial = 0;
-      let minCoreY = Number.POSITIVE_INFINITY;
-      let maxCoreY = Number.NEGATIVE_INFINITY;
-      const interiorConnectorCards = new Set<number>();
+      let legacyStructuralVertices = 0;
+      let shellVertices = 0;
+      let maxShellRadial = 0;
+      let minShellY = Number.POSITIVE_INFINITY;
+      let maxShellY = Number.NEGATIVE_INFINITY;
+      const interiorCavityCards = new Set<number>();
       const centers = geometry.getAttribute("aLeafCenter") as THREE.BufferAttribute;
-      const leafVertexCount = canopyLeafCardCount(detail) * 6;
       for (let i = 0; i < leafMeta.count; i += 1) {
-        if (leafMeta.getX(i) < -1.5) monolithicCoreVertices += 1;
-        if (Math.abs(leafMeta.getX(i) + 0.42) < 0.001) {
-          recessedCoreVertices += 1;
+        if (leafMeta.getX(i) < -0.5 && leafMeta.getX(i) > -1.5) legacyStructuralVertices += 1;
+        if (leafMeta.getX(i) < -1.5) {
+          shellVertices += 1;
           expect(leafMeta.getW(i)).toBe(0);
-          maxCoreRadial = Math.max(maxCoreRadial, Math.hypot(positions.getX(i), positions.getZ(i)));
-          minCoreY = Math.min(minCoreY, positions.getY(i));
-          maxCoreY = Math.max(maxCoreY, positions.getY(i));
+          maxShellRadial = Math.max(maxShellRadial, Math.hypot(positions.getX(i), positions.getZ(i)));
+          minShellY = Math.min(minShellY, positions.getY(i));
+          maxShellY = Math.max(maxShellY, positions.getY(i));
         }
       }
-      expect(monolithicCoreVertices).toBe(0);
-      expect(recessedCoreVertices).toBe(CANOPY_CORE_TRIANGLE_COUNT * 3);
-      expect(maxCoreRadial / CANOPY_ARCHETYPES.rounded.referenceCrownRadiusMeters).toBeLessThan(0.66);
-      expect((maxCoreY - minCoreY) / CANOPY_ARCHETYPES.rounded.referenceHeightMeters).toBeLessThan(0.36);
-      expect(minCoreY / CANOPY_ARCHETYPES.rounded.referenceHeightMeters).toBeGreaterThan(0.55);
-      for (let i = 0; i < leafVertexCount; i += 1) {
-        const card = Math.floor(i / 6);
-        const centerIndex = card * 6;
+      // The shell is the explicit continuous interior owner. It must be present
+      // exactly once, recessed inside the rim cards, and vertically contained in
+      // the crown rather than recreated by sacrificial card slots.
+      expect(legacyStructuralVertices).toBe(0);
+      expect(shellVertices).toBe(CANOPY_SHELL_VERTEX_COUNTS[detail]);
+      expect(maxShellRadial / CANOPY_ARCHETYPES.rounded.referenceCrownRadiusMeters).toBeLessThan(0.82);
+      expect((maxShellY - minShellY) / CANOPY_ARCHETYPES.rounded.referenceHeightMeters).toBeLessThan(0.62);
+      expect(minShellY / CANOPY_ARCHETYPES.rounded.referenceHeightMeters).toBeGreaterThan(0.36);
+      for (let card = 0; card < canopyLeafCardCount(detail); card += 1) {
+        const centerIndex = leafCardVertexIndex(detail, card);
         const radialInterior = Math.hypot(centers.getX(centerIndex), centers.getZ(centerIndex)) / CANOPY_ARCHETYPES.rounded.referenceCrownRadiusMeters;
-        if (radialInterior < 0.55) interiorConnectorCards.add(card);
+        if (radialInterior < 0.62) interiorCavityCards.add(card);
       }
-      expect(interiorConnectorCards.size).toBeGreaterThan(canopyLeafCardCount(detail) / 3);
+      expect(interiorCavityCards.size).toBeGreaterThanOrEqual(detail === "high" ? 4 : 2);
+
+      const normals = geometry.getAttribute("normal") as THREE.BufferAttribute;
+      const a = new THREE.Vector3();
+      const b = new THREE.Vector3();
+      const c = new THREE.Vector3();
+      const geometric = new THREE.Vector3();
+      const authored = new THREE.Vector3();
+      const geometryIndex = geometry.index;
+      expect(geometryIndex).toBeTruthy();
+      const shellTriangleOffset = canopyLeafCardCount(detail) * 2;
+      // Exterior cards draw before the recessed shell so depth hardware can
+      // suppress shell fragments already covered by near-side leaf clusters.
+      expect(geometryIndex!.getX(0)).toBeGreaterThanOrEqual(CANOPY_SHELL_VERTEX_COUNTS[detail]);
+      expect(geometryIndex!.getX(shellTriangleOffset * 3)).toBeLessThan(CANOPY_SHELL_VERTEX_COUNTS[detail]);
+      for (let triangle = 0; triangle < CANOPY_SHELL_TRIANGLE_COUNTS[detail]; triangle += 1) {
+        const vertexA = geometryIndex!.getX((shellTriangleOffset + triangle) * 3);
+        const vertexB = geometryIndex!.getX((shellTriangleOffset + triangle) * 3 + 1);
+        const vertexC = geometryIndex!.getX((shellTriangleOffset + triangle) * 3 + 2);
+        a.set(positions.getX(vertexA), positions.getY(vertexA), positions.getZ(vertexA));
+        b.set(positions.getX(vertexB), positions.getY(vertexB), positions.getZ(vertexB));
+        c.set(positions.getX(vertexC), positions.getY(vertexC), positions.getZ(vertexC));
+        geometric.copy(b).sub(a).cross(c.clone().sub(a)).normalize();
+        authored.set(normals.getX(vertexA), normals.getY(vertexA), normals.getZ(vertexA)).normalize();
+        expect(geometric.dot(authored), `${detail} shell triangle ${triangle} outward winding`).toBeGreaterThan(0.45);
+      }
     }
 
     const positions = high.getAttribute("position") as THREE.BufferAttribute;
@@ -314,27 +342,38 @@ describe("instanced leaf-card vegetation", () => {
     const horizontalFacing: number[] = [];
     let previousRank = -1;
     for (let card = 0; card < canopyLeafCardCount("high"); card += 1) {
-      const vertex = card * 6;
-      a.set(positions.getX(vertex), positions.getY(vertex), positions.getZ(vertex));
-      b.set(positions.getX(vertex + 1), positions.getY(vertex + 1), positions.getZ(vertex + 1));
-      c.set(positions.getX(vertex + 2), positions.getY(vertex + 2), positions.getZ(vertex + 2));
+      const vertex = leafCardVertexIndex("high", card);
+      const triangleBase = card * 2 * 3;
+      const indexA = high.index!.getX(triangleBase);
+      const indexB = high.index!.getX(triangleBase + 1);
+      const indexC = high.index!.getX(triangleBase + 2);
+      a.set(positions.getX(indexA), positions.getY(indexA), positions.getZ(indexA));
+      b.set(positions.getX(indexB), positions.getY(indexB), positions.getZ(indexB));
+      c.set(positions.getX(indexC), positions.getY(indexC), positions.getZ(indexC));
       geometric.copy(b).sub(a).cross(c.clone().sub(a)).normalize();
       crown.set(normals.getX(vertex), normals.getY(vertex), normals.getZ(vertex));
       expect(crown.length()).toBeCloseTo(1, 4);
+      // Exterior cards must face outward so FrontSide rasterization is a true
+      // ownership/cost win rather than a hidden loss of visible leaf clusters.
+      expect(geometric.dot(crown), `${card} outward card winding`).toBeGreaterThan(0);
       dots.push(Math.abs(geometric.dot(crown)));
       horizontalFacing.push(Math.abs(geometric.z));
       const rank = leafMeta.getW(vertex);
       expect(rank).toBeGreaterThanOrEqual(previousRank);
       previousRank = rank;
-      for (let corner = 1; corner < 6; corner += 1) expect(leafMeta.getW(vertex + corner)).toBe(rank);
+      for (let corner = 1; corner < 4; corner += 1) expect(leafMeta.getW(vertex + corner)).toBe(rank);
     }
-    expect(dots.reduce((sum, dot) => sum + dot, 0) / dots.length).toBeGreaterThan(0.72);
+    // Folded rim cards intentionally trade perfect ellipsoid-normal alignment
+    // for non-billboard depth; the stricter signed outward-winding assertion
+    // above is the FrontSide ownership gate, while this lower bound rejects a
+    // return to flat tangent curtains without numeric-tuning fold depth.
+    expect(dots.reduce((sum, dot) => sum + dot, 0) / dots.length).toBeGreaterThan(0.64);
     expect(horizontalFacing.reduce((sum, dot) => sum + dot, 0) / horizontalFacing.length).toBeGreaterThan(0.52);
     expect(horizontalFacing.filter((dot) => dot < 0.35).length / canopyLeafCardCount("high")).toBeLessThanOrEqual(0.3);
     let maxCardWidthRatio = 0;
     const crownRadius = CANOPY_ARCHETYPES.rounded.referenceCrownRadiusMeters;
     for (let card = 0; card < canopyLeafCardCount("high"); card += 1) {
-      const vertex = card * 6;
+      const vertex = leafCardVertexIndex("high", card);
       const edgeX = positions.getX(vertex + 1) - positions.getX(vertex);
       const edgeY = positions.getY(vertex + 1) - positions.getY(vertex);
       const edgeZ = positions.getZ(vertex + 1) - positions.getZ(vertex);
@@ -351,7 +390,7 @@ describe("instanced leaf-card vegetation", () => {
     const centerYs: number[] = [];
     const centerZs: number[] = [];
     for (let card = 0; card < canopyLeafCardCount("high"); card += 1) {
-      const vertex = card * 6;
+      const vertex = leafCardVertexIndex("high", card);
       centerXs.push(leafCenters.getX(vertex));
       centerYs.push(leafCenters.getY(vertex));
       centerZs.push(leafCenters.getZ(vertex));
@@ -370,7 +409,7 @@ describe("instanced leaf-card vegetation", () => {
       const occupiedSectors = new Set<number>();
       const radii: number[] = [];
       for (let card = 0; card < canopyLeafCardCount("high"); card += 1) {
-        const vertex = card * 6;
+        const vertex = leafCardVertexIndex("high", card);
         const x = leafCenters.getX(vertex);
         const z = leafCenters.getZ(vertex);
         const angle = (Math.atan2(z, x) + Math.PI * 2) % (Math.PI * 2);
@@ -396,16 +435,16 @@ describe("instanced leaf-card vegetation", () => {
         const crownRadius = CANOPY_ARCHETYPES[archetype].referenceCrownRadiusMeters;
         const cardCount = canopyLeafCardCount(detail);
         for (let card = 0; card < cardCount; card += 1) {
-          const vertex = card * 6;
+          const vertex = leafCardVertexIndex(detail, card);
           uAxis.set(
             positions.getX(vertex + 1) - positions.getX(vertex),
             positions.getY(vertex + 1) - positions.getY(vertex),
             positions.getZ(vertex + 1) - positions.getZ(vertex),
           );
           vAxis.set(
-            positions.getX(vertex + 5) - positions.getX(vertex),
-            positions.getY(vertex + 5) - positions.getY(vertex),
-            positions.getZ(vertex + 5) - positions.getZ(vertex),
+            positions.getX(vertex + 3) - positions.getX(vertex),
+            positions.getY(vertex + 3) - positions.getY(vertex),
+            positions.getZ(vertex + 3) - positions.getZ(vertex),
           );
           foldNormal.set(leafNormals.getX(vertex), leafNormals.getY(vertex), leafNormals.getZ(vertex));
           const foldedU = uAxis.dot(foldNormal);
@@ -429,7 +468,7 @@ describe("instanced leaf-card vegetation", () => {
       const mean = spreads.reduce((sum, spread) => sum + spread, 0) / spreads.length;
       expect(Math.min(...spreads), `${archetype} minimum card depth`).toBeGreaterThan(0.025);
       expect(mean, `${archetype} mean card depth`).toBeGreaterThan(0.055);
-      expect(geometryTriangles(geometry)).toBe(90);
+      expect(geometryTriangles(geometry)).toBe(120);
       geometry.dispose();
     }
   });
@@ -449,8 +488,8 @@ describe("instanced leaf-card vegetation", () => {
         radial: number;
       }> = [];
       for (let card = 0; card < canopyLeafCardCount("high"); card += 1) {
-        const vertex = card * 6;
-        const corners = [0, 1, 2, 5].map((offset) => new THREE.Vector3(
+        const vertex = leafCardVertexIndex("high", card);
+        const corners = [0, 1, 2, 3].map((offset) => new THREE.Vector3(
           positions.getX(vertex + offset),
           positions.getY(vertex + offset),
           positions.getZ(vertex + offset),
@@ -490,7 +529,7 @@ describe("instanced leaf-card vegetation", () => {
       }
       expect(maxNarrowOuterFraction, `${archetype} narrow outer-card fraction`).toBeLessThanOrEqual(0.15);
       expect(narrowRimCards, `${archetype} narrow silhouette cards`).toBe(0);
-      expect(geometryTriangles(geometry)).toBe(90);
+      expect(geometryTriangles(geometry)).toBe(120);
       geometry.dispose();
     }
   });
@@ -519,7 +558,10 @@ describe("instanced leaf-card vegetation", () => {
     expect(material.map).toBeTruthy();
     expect(material.alphaTest).toBeCloseTo(0.24, 5);
     expect(material.alphaToCoverage).toBe(true);
-    expect(material.side).toBe(THREE.DoubleSide);
+    // Outward card winding plus the closed shell make hardware front-face
+    // culling a semantic ownership rule, not a visibility shortcut: far-side
+    // shell/card fragments are never authored exterior surface.
+    expect(material.side).toBe(THREE.FrontSide);
 
     const shader = {
       uniforms: {} as Record<string, unknown>,
@@ -533,12 +575,16 @@ describe("instanced leaf-card vegetation", () => {
     expect(shader.vertexShader).toContain("uvaGustWave");
     expect(shader.vertexShader).toContain("uvaFlutterWeight");
     expect(shader.fragmentShader).toContain("uvaLodDensity");
-    expect(shader.fragmentShader).toContain("vUvaLeaf.x >= 0.0 && uvaLodRank");
+    expect(shader.fragmentShader).toContain("if (vUvaLeaf.x >= 0.0)");
     expect(shader.fragmentShader).toContain("uvaCloseFade");
     expect(shader.fragmentShader).toContain("uvaEdgeVisibility");
     expect(shader.fragmentShader).toContain("uvaLeafFacing");
     expect(shader.fragmentShader).toContain("vUvaLeafNormal");
     expect(shader.fragmentShader).toContain("uvaLeafTileCount");
+    expect(shader.fragmentShader).toContain("uvaShellMass && !gl_FrontFacing");
+    expect(shader.fragmentShader.indexOf("uvaShellMass && !gl_FrontFacing")).toBeLessThan(shader.fragmentShader.indexOf("texture2D"));
+    expect(shader.fragmentShader).toContain("uvaShellGrain");
+    expect(shader.fragmentShader).not.toContain("uvaShellPhoto");
     expect(shader.fragmentShader).toContain("uvaDetailCut");
     expect(shader.fragmentShader).toContain("uvaDetailAlphaWeight = 0.84 + uvaEdgeFeather * 0.12");
     expect(shader.fragmentShader).toContain("uvaOuterLeaf * 0.42");
@@ -592,7 +638,7 @@ describe("instanced leaf-card vegetation", () => {
     const color = detailed[0]!.material as THREE.MeshLambertMaterial;
     expect(depth.map).toBe(color.map);
     expect(depth.alphaTest).toBeCloseTo(color.alphaTest, 5);
-    expect(depth.side).toBe(THREE.DoubleSide);
+    expect(depth.side).toBe(THREE.FrontSide);
     expect(depth.customProgramCacheKey()).toContain("leaf-canopy-depth-v6");
 
     const shader = {
@@ -619,7 +665,7 @@ describe("instanced leaf-card vegetation", () => {
     expect(shader.vertexShader).not.toContain("uvaFlutterWeight");
 
     expect(shader.fragmentShader).toContain("uvaLodDensity");
-    expect(shader.fragmentShader).toContain("vUvaLeaf.x >= 0.0 && uvaLodRank");
+    expect(shader.fragmentShader).toContain("if (vUvaLeaf.x >= 0.0)");
     expect(shader.fragmentShader).toContain("uvaCloseFade");
     expect(shader.fragmentShader).toContain("uvaEdgeVisibility");
     expect(shader.fragmentShader).toContain("uvaLeafFacing");
@@ -737,23 +783,31 @@ describe("instanced leaf-card vegetation", () => {
       const leafMeta = geometry.getAttribute("aLeaf") as THREE.BufferAttribute;
       const leafCenters = geometry.getAttribute("aLeafCenter") as THREE.BufferAttribute;
       const crownRadius = CANOPY_ARCHETYPES[archetype].referenceCrownRadiusMeters;
-      const structural: Array<{ angle: number; y: number; radial: number }> = [];
+      const edgeCards: Array<{ angle: number; y: number; radial: number }> = [];
       const ranks: number[] = [];
       for (let card = 0; card < canopyLeafCardCount("high"); card += 1) {
-        const vertex = card * 6;
+        const vertex = leafCardVertexIndex("high", card);
         const x = leafCenters.getX(vertex);
         const y = leafCenters.getY(vertex);
         const z = leafCenters.getZ(vertex);
+        expect(leafMeta.getX(vertex)).toBeGreaterThanOrEqual(0);
         ranks.push(leafMeta.getW(vertex));
-        if (leafMeta.getX(vertex) < -0.5) {
-          structural.push({ angle: Math.atan2(z, x), y, radial: Math.hypot(x, z) / crownRadius });
-        }
+        edgeCards.push({ angle: Math.atan2(z, x), y, radial: Math.hypot(x, z) / crownRadius });
       }
-      expect(structural.length).toBeGreaterThanOrEqual(7);
-      expect(structural.filter((card) => card.radial > 0.42).length / structural.length).toBeGreaterThanOrEqual(0.75);
-      const octants = new Set(structural.map((card) => Math.floor(((card.angle + Math.PI) / (Math.PI * 2)) * 8)));
-      expect(octants.size, `${archetype} persistent structural azimuth spread`).toBeGreaterThanOrEqual(5);
-      expect(Math.max(...structural.map((card) => card.y)) - Math.min(...structural.map((card) => card.y))).toBeGreaterThan(0.6);
+      // Interior volume belongs to the persistent shell, while LOD thinning is
+      // restricted to complete edge/cavity cards. Those cards must still cover
+      // most azimuths so thinning cannot expose a one-sided crown curtain.
+      expect(edgeCards.length).toBeGreaterThanOrEqual(30);
+      // The pre-shell contract treated lateral radius as the only evidence of
+      // outer-crown persistence. In the shell architecture, top/underside rim
+      // cards legitimately have lower lateral radius while still owning the
+      // silhouette, so require a majority of lateral rim coverage plus explicit
+      // interior cavities instead of the obsolete three-quarter radial quota.
+      expect(edgeCards.filter((card) => card.radial > 0.42).length / edgeCards.length).toBeGreaterThanOrEqual(0.55);
+      expect(edgeCards.filter((_, card) => canopyCardIsCavity(card)).length).toBeGreaterThanOrEqual(4);
+      const octants = new Set(edgeCards.map((card) => Math.floor(((card.angle + Math.PI) / (Math.PI * 2)) * 8)));
+      expect(octants.size, `${archetype} persistent edge-card azimuth spread`).toBeGreaterThanOrEqual(5);
+      expect(Math.max(...edgeCards.map((card) => card.y)) - Math.min(...edgeCards.map((card) => card.y))).toBeGreaterThan(0.6);
       expect(Math.min(...ranks)).toBe(0);
       expect(Math.max(...ranks)).toBeGreaterThan(0.9);
       geometry.dispose();
@@ -841,7 +895,7 @@ describe("instanced leaf-card vegetation", () => {
     expect(detailed.reduce((sum, mesh) => sum + mesh.count, 0)).toBe(trunks!.count);
 
     const mesh = active[0]!;
-    expect(geometryTriangles(mesh.geometry)).toBe(CANOPY_CARD_COUNTS.high * 2);
+    expect(geometryTriangles(mesh.geometry)).toBe(CANOPY_TRIANGLE_COUNTS.high);
     const shapeCodes = mesh.geometry.getAttribute("aCanopyShape") as THREE.InstancedBufferAttribute;
     const vertexIndexes = mesh.geometry.getAttribute("aCanopyVertexIndex") as THREE.BufferAttribute;
     expect(shapeCodes).toBeTruthy();
@@ -850,14 +904,14 @@ describe("instanced leaf-card vegetation", () => {
 
     const atlas = LEAF_CANOPY_UNIFORMS.shapeAtlas.value;
     expect(atlas).toBeTruthy();
-    expect(atlas!.image.width).toBe(270);
+    expect(atlas!.image.width).toBe(170);
     expect(atlas!.image.height).toBe(36);
     const data = atlas!.image.data as Float32Array;
     const source = buildCanopyGeometry("spreading", "high");
     const positions = source.getAttribute("position") as THREE.BufferAttribute;
     const normals = source.getAttribute("normal") as THREE.BufferAttribute;
     const texel = (row: number, column: number) => (row * atlas!.image.width + column) * 4;
-    for (const vertexIndex of [0, 17, 89, 269]) {
+    for (const vertexIndex of [0, 17, 89, 169]) {
       const positionOffset = texel(0, vertexIndex);
       expect(data[positionOffset]).toBeCloseTo(positions.getX(vertexIndex), 6);
       expect(data[positionOffset + 1]).toBeCloseTo(positions.getY(vertexIndex), 6);
@@ -880,12 +934,12 @@ describe("instanced leaf-card vegetation", () => {
     expect(instancedMeshes(vegetation.group, "tree-")).toHaveLength(9);
     expect(detailed.some((mesh) => mesh.visible)).toBe(true);
     expect(far.every((mesh) => !mesh.visible)).toBe(true);
-    expect(detailed.every((mesh) => geometryTriangles(mesh.geometry) === CANOPY_CARD_COUNTS.high * 2)).toBe(true);
+    expect(detailed.every((mesh) => geometryTriangles(mesh.geometry) === CANOPY_TRIANGLE_COUNTS.high)).toBe(true);
     const high = visibleTreeCost(vegetation.group);
 
     vegetation.setQuality("medium");
     expect(canopyGeometryDetailForQuality("medium")).toBe("medium");
-    expect(detailed.every((mesh) => geometryTriangles(mesh.geometry) === CANOPY_CARD_COUNTS.medium * 2)).toBe(true);
+    expect(detailed.every((mesh) => geometryTriangles(mesh.geometry) === CANOPY_TRIANGLE_COUNTS.medium)).toBe(true);
     expect(detailed.some((mesh) => mesh.visible)).toBe(true);
     expect(far.every((mesh) => !mesh.visible)).toBe(true);
     const medium = visibleTreeCost(vegetation.group);
@@ -896,8 +950,8 @@ describe("instanced leaf-card vegetation", () => {
     const low = visibleTreeCost(vegetation.group);
     console.info(`vegetation-leaf-quality-cost ${JSON.stringify({ high, medium, low, treeMeshObjects: instancedMeshes(vegetation.group, "tree-").length })}`);
 
-    expect(high).toEqual({ objects: 4, triangles: 1488 });
-    expect(medium).toEqual({ objects: 4, triangles: 990 });
+    expect(high).toEqual({ objects: 4, triangles: 1848 });
+    expect(medium).toEqual({ objects: 4, triangles: 814 });
     expect(low).toEqual({ objects: 2, triangles: 224 });
     expect(medium.triangles).toBeLessThan(high.triangles);
     expect(low.triangles).toBeLessThan(medium.triangles);

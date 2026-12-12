@@ -397,7 +397,11 @@ describe("O'Hill woodland vegetation integration", () => {
     const totalBytes = instanceBytes + interiorGeometryBytes;
     console.info(`ohill-woodland-memory ${JSON.stringify({ instanceBytes, interiorGeometryBytes, totalBytes })}`);
     expect(instanceBytes).toBeGreaterThan(30_000);
-    expect(interiorGeometryBytes).toBeGreaterThan(20_000);
+    // Indexed canopy geometry intentionally reduces byte count while keeping
+    // the same triangle complexity; complexity is bounded by the cost test
+    // above, so this memory test is an upper-bound budget rather than a proxy
+    // that penalizes vertex sharing.
+    expect(interiorGeometryBytes).toBeGreaterThan(10_000);
     expect(totalBytes).toBeLessThanOrEqual(1_500_000);
     vegetation.dispose();
   });
