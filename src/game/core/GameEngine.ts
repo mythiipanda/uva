@@ -96,6 +96,48 @@ function disposeNpcObject(object: THREE.Object3D): void {
   });
 }
 
+
+export interface NpcProofProjection {
+  valid: boolean;
+  viewZ: number;
+  ndcX: number | null;
+  ndcY: number | null;
+  ndcZ: number | null;
+  screenX: number | null;
+  screenY: number | null;
+  frameLabel: "in-frame" | "edge" | "out-of-frame" | "behind-camera" | "invalid";
+}
+
+/** Perspective-project one copied proof point with the same Three.js matrix
+ * path used by rendering. The caller owns camera matrix freshness; this pure
+ * helper performs the perspective divide through Vector3.project(). */
+export function projectNpcProofPoint(
+  camera: THREE.PerspectiveCamera,
+  x: number,
+  y: number,
+  z: number,
+  viewportWidth: number,
+  viewportHeight: number,
+): NpcProofProjection {
+  const center = new THREE.Vector3(x, y, z);
+  const viewPoint = center.clone().applyMatrix4(camera.matrixWorldInverse);
+  const clip = center.clone().project(camera);
+  const finite = Number.isFinite(clip.x) && Number.isFinite(clip.y) && Number.isFinite(clip.z);
+  const inDepth = viewPoint.z < 0 && clip.z >= -1 && clip.z <= 1;
+  const inPlane = finite && Math.abs(clip.x) <= 1 && Math.abs(clip.y) <= 1;
+  const edge = finite && inDepth && inPlane && (Math.abs(clip.x) > 0.82 || Math.abs(clip.y) > 0.86);
+  return {
+    valid: finite && viewPoint.z < 0,
+    viewZ: viewPoint.z,
+    ndcX: finite ? clip.x : null,
+    ndcY: finite ? clip.y : null,
+    ndcZ: finite ? clip.z : null,
+    screenX: finite && viewportWidth > 0 ? ((clip.x + 1) / 2) * viewportWidth : null,
+    screenY: finite && viewportHeight > 0 ? ((1 - clip.y) / 2) * viewportHeight : null,
+    frameLabel: !finite || viewPoint.z >= 0 ? "behind-camera" : !inDepth || !inPlane ? "out-of-frame" : edge ? "edge" : "in-frame",
+  };
+}
+
 export class GameEngine {
   private readonly container: HTMLElement;
   private readonly emit: GameEventListener;
@@ -554,6 +596,44 @@ export class GameEngine {
           proofHideNpcs: boolean;
           npcGroupVisible: boolean | null;
         };
+        getNpcProofState: () => {
+          capturedAtMs: number;
+          player: { x: number; y: number; z: number; yaw: number } | null;
+          camera: {
+            position: { x: number; y: number; z: number };
+            quaternion: { x: number; y: number; z: number; w: number };
+            fov: number;
+            aspect: number;
+            near: number;
+            far: number;
+            viewportWidth: number;
+            viewportHeight: number;
+            projectionMatrix: number[];
+            matrixWorldInverse: number[];
+            matrixWorldInverseConsistent: boolean;
+            matrixWorldInverseMaxAbsError: number;
+            matrixWorldTransformConsistent: boolean;
+            matrixWorldTransformMaxAbsError: number;
+          } | null;
+          npcs: Array<{
+            id: string;
+            kind: NpcState["kind"];
+            activity: NpcState["activity"];
+            x: number;
+            z: number;
+            visualOriginY: number | null;
+            torsoY: number | null;
+            heading: number;
+            speed: number;
+            phase: number;
+            ownerType: "path" | "plaza" | "unowned";
+            ownerId: string | null;
+            distanceM: number;
+            signedAngleDeg: number;
+            lod: "detail" | "silhouette" | "hidden" | "unspawned";
+            projected: NpcProofProjection;
+          }>;
+        };
         getPerfAttribution: () => ReturnType<typeof perfAttribution.snapshot>;
         drainPerfAttributionSamples: () => ReturnType<typeof perfAttribution.drainSamples>;
         configurePerfAttribution: (config: Parameters<typeof perfAttribution.configure>[0]) => void;
@@ -718,6 +798,114 @@ export class GameEngine {
         proofHideNpcs: this.engineOptions.proofHideNpcs === true,
         npcGroupVisible: this.npcGroup?.visible ?? null,
       }),
+      // Diagnostic-only copied census for browser-correlated NPC proof. Every
+      // row is scalar data copied at invocation time; no mutable NPC, object,
+      // camera, or renderer internals are exposed, and normal play performs no
+      // projection/census work unless proof tooling explicitly calls this hook.
+      getNpcProofState: () => {
+        const player = (() => {
+          if (!this.controller) return null;
+          const { x, y, z, yaw } = this.controller.transform;
+          return { x, y, z, yaw };
+        })();
+        const camera = this.camera;
+        const inverseConsistency = (() => {
+          if (!camera) return { consistent: false, maxAbsError: Number.NaN, inverseConsistent: false, inverseMaxAbsError: Number.NaN, transformConsistent: false, transformMaxAbsError: Number.NaN };
+          // Do not mutate camera state in a read-only diagnostic. The capture
+          // must correlate with the matrix used for presented pixels; verify
+          // that renderer-maintained matrixWorldInverse really is the inverse
+          // of matrixWorld instead of silently refreshing it mid-frame.
+          const expected = camera.matrixWorld.clone().invert();
+          const expectedWorld = new THREE.Matrix4().compose(camera.position, camera.quaternion, camera.scale);
+          let maxAbsError = 0;
+          let transformMaxAbsError = 0;
+          for (let index = 0; index < 16; index += 1) {
+            maxAbsError = Math.max(maxAbsError, Math.abs(expected.elements[index]! - camera.matrixWorldInverse.elements[index]!));
+            transformMaxAbsError = Math.max(transformMaxAbsError, Math.abs(expectedWorld.elements[index]! - camera.matrixWorld.elements[index]!));
+          }
+          return {
+            consistent: maxAbsError <= 1e-7 && transformMaxAbsError <= 1e-6,
+            maxAbsError: Math.max(maxAbsError, transformMaxAbsError),
+            inverseConsistent: maxAbsError <= 1e-7,
+            inverseMaxAbsError: maxAbsError,
+            transformConsistent: transformMaxAbsError <= 1e-6,
+            transformMaxAbsError,
+          };
+        })();
+        const canvas = this.renderer?.domElement;
+        const viewportWidth = canvas?.clientWidth || canvas?.width || 0;
+        const viewportHeight = canvas?.clientHeight || canvas?.height || 0;
+        const cameraCopy = camera ? {
+          position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+          quaternion: { x: camera.quaternion.x, y: camera.quaternion.y, z: camera.quaternion.z, w: camera.quaternion.w },
+          fov: camera.fov,
+          aspect: camera.aspect,
+          near: camera.near,
+          far: camera.far,
+          viewportWidth,
+          viewportHeight,
+          projectionMatrix: [...camera.projectionMatrix.elements],
+          matrixWorldInverse: [...camera.matrixWorldInverse.elements],
+          matrixWorldInverseConsistent: inverseConsistency.inverseConsistent,
+          matrixWorldInverseMaxAbsError: inverseConsistency.inverseMaxAbsError,
+          matrixWorldTransformConsistent: inverseConsistency.transformConsistent,
+          matrixWorldTransformMaxAbsError: inverseConsistency.transformMaxAbsError,
+        } : null;
+        const npcs = this.npcStates().map((state) => {
+          const ownerState = state as NpcState & { pathId?: string; plazaId?: string };
+          const dx = player ? state.x - player.x : 0;
+          const dz = player ? state.z - player.z : 0;
+          const distanceM = player ? Math.hypot(dx, dz) : Number.NaN;
+          const forwardX = player ? -Math.sin(player.yaw) : 0;
+          const forwardZ = player ? -Math.cos(player.yaw) : 0;
+          const signedAngleDeg = player
+            ? Math.atan2(forwardX * dz - forwardZ * dx, forwardX * dx + forwardZ * dz) * 180 / Math.PI
+            : Number.NaN;
+          const object = this.npcObjects.get(state.id);
+          const detail = object?.getObjectByName("npc-detail");
+          const silhouette = object?.getObjectByName("npc-silhouette");
+          const lod = !object ? "unspawned" as const
+            : object.visible === false ? "hidden" as const
+              : detail?.visible === true ? "detail" as const
+                : silhouette?.visible === true ? "silhouette" as const
+                  : "hidden" as const;
+          // Project the torso/head area rather than the feet. The object origin
+          // is measured ground; +0.9m is the humanoid mass center and is purely
+          // a proof projection convention, not a runtime transform.
+          const torsoY = object ? object.position.y + 0.9 : null;
+          const projected = camera && object && torsoY !== null
+            ? projectNpcProofPoint(camera, state.x, torsoY, state.z, viewportWidth, viewportHeight)
+            : {
+              valid: false,
+              viewZ: Number.NaN,
+              ndcX: null,
+              ndcY: null,
+              ndcZ: null,
+              screenX: null,
+              screenY: null,
+              frameLabel: "invalid" as const,
+            };
+          return {
+            id: state.id,
+            kind: state.kind,
+            activity: state.activity,
+            x: state.x,
+            z: state.z,
+            visualOriginY: object?.position.y ?? null,
+            torsoY,
+            heading: state.heading,
+            speed: state.speed,
+            phase: state.phase,
+            ownerType: ownerState.pathId !== undefined ? "path" as const : ownerState.plazaId !== undefined ? "plaza" as const : "unowned" as const,
+            ownerId: ownerState.pathId ?? ownerState.plazaId ?? null,
+            distanceM,
+            signedAngleDeg,
+            lod,
+            projected,
+          };
+        });
+        return { capturedAtMs: performance.now(), player, camera: cameraCopy, npcs };
+      },
       getPerfAttribution: () => perfAttribution.snapshot(),
       drainPerfAttributionSamples: () => perfAttribution.drainSamples(),
       configurePerfAttribution: (config) => perfAttribution.configure(config),
