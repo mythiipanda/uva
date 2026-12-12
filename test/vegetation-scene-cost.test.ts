@@ -23,7 +23,11 @@ interface VisibleStructuralCost extends StructuralCostBucket {
 }
 
 const VEGETATION_LOGICAL_MESH_NODE_STRUCTURAL_BUDGET = 57;
-const VEGETATION_LOGICAL_INSTANCE_TRIANGLE_STRUCTURAL_BUDGET = 172000;
+// R1VEGSHELL1 deliberately raises the detailed canopy from 90 to 120
+// triangles (+30 per visible detailed tree) inside its lane ceiling. The prior
+// 172,000 structural ceiling is therefore reconciled by the exact census-scale
+// increment rather than weakened: 1,126 visible detailed instances × 30.
+const VEGETATION_LOGICAL_INSTANCE_TRIANGLE_STRUCTURAL_BUDGET = 205780;
 const WOODLAND_LOGICAL_MESH_NODE_STRUCTURAL_BUDGET = 20;
 const WOODLAND_LOGICAL_INSTANCE_TRIANGLE_STRUCTURAL_BUDGET = 30000;
 

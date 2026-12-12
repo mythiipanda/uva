@@ -12,7 +12,7 @@ export const MEASURED_CANOPY_PILOT_PROVENANCE = {
   "sourceEvidenceArtifactId": "tree-canopy-measurements.v1",
   "sourceEvidenceArtifactSha256": "c71f81e700f5e0ba39e20297e8f72ad37b2bad3e5337cbf8d98d5504c6f7a1bf",
   "sourceEvidenceValidationStatus": "pass-with-warnings",
-  "worldSha256": "6cb38b95633e151cad1b72e07010a2976a705abba460bcb82151de0805c5262f",
+  "worldSha256": "a3454d3b167238d129444247cf2e20ad98626483a78a59d946c45b02e444ee43",
   "integrationRule": "reviewed unmatched measured-canopy pilot only; existing OSM trees and the 126 OSM-matched measured records are unchanged",
   "defaultEnabled": false,
   "comparisonQueryParam": "measuredCanopyPilot",
@@ -98,8 +98,8 @@ export const MEASURED_CANOPY_PILOT_PROVENANCE = {
     }
   ],
   "rendererCost": {
-    "visibleDetailedTriangleDelta": 2832,
-    "loadedLodTriangleDelta": 3120,
+    "visibleDetailedTriangleDelta": 3696,
+    "loadedLodTriangleDelta": 3984,
     "pilotCellCount": 6,
     "preExistingOsmCellCount": 4,
     "newCellCount": 2,

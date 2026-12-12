@@ -15,7 +15,7 @@ import {
 import { hashString, mulberry32, valueNoise2 } from "./geo";
 import { axisCoords, lawnAxis } from "./lawn";
 import { MEASURED_CANOPY_PILOT_EVIDENCE } from "./measured-canopy-pilot";
-import { buildLeafCardCanopyGeometry, CANOPY_CARD_COUNTS, type CanopyGeometryDetail } from "./vegetation-leaf-geometry";
+import { buildLeafCardCanopyGeometry, type CanopyGeometryDetail } from "./vegetation-leaf-geometry";
 import {
   applyLeafCanopyMaterial,
   configureLeafCanopyQuality,
@@ -428,7 +428,7 @@ export function buildCanopyGeometry(archetype: CanopyArchetype = "rounded", deta
     referenceCrownRadiusMeters: spec.referenceCrownRadiusMeters,
     crownBaseRatio: CANOPY_CROWN_BASE_RATIOS[archetype],
     silhouette: archetype,
-    cardCount: CANOPY_CARD_COUNTS[detail],
+    detail,
   });
 }
 
@@ -517,7 +517,7 @@ function buildWoodlandInteriorCanopyGeometry(archetype: CanopyArchetype): THREE.
     referenceCrownRadiusMeters: spec.referenceCrownRadiusMeters,
     crownBaseRatio: CANOPY_CROWN_BASE_RATIOS[archetype],
     silhouette: archetype,
-    cardCount: 20,
+    detail: "medium",
   });
 }
 
@@ -1400,7 +1400,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
       // the leaf shader instead, so seasonal hue remains intact.
       emissive: 0x000000,
       emissiveIntensity: 0,
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
     });
     canopyMaterial.alphaToCoverage = true;
     applyStylizedLighting(trunkMaterial);

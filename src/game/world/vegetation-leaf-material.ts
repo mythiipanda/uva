@@ -84,18 +84,43 @@ export function syncLeafCanopyShadowView(camera: THREE.Camera): void {
 
 const LEAF_MAP_FRAGMENT = /* glsl */ `
 #ifdef USE_MAP
+  // The shell is a closed outward-wound volume. Hardware front-face culling
+  // removes its far side before raster work; retain this fragment guard as a
+  // semantic backstop for depth/edge cases while sparse cards also use their
+  // outward-facing winding as the authored exterior surface.
+  bool uvaShellMass = vUvaLeaf.x < -1.5;
+  if (uvaShellMass && !gl_FrontFacing) discard;
   // aLeafCenter.w is the world-scale card radius after instance scaling. Use
   // it to repeat cluster detail at an approximately constant walking-scale leaf
   // size instead of stretching one cluster across a 3–5 m measured-crown card.
   // Keep the repeat scale at branchlet/clump size rather than individual
   // leaf-particle size. Excess tiling was legible as high-frequency confetti
   // on large measured crown cards even though the texture itself is smooth.
-  float uvaLeafTileCount = clamp( floor( vUvaLeafCenter.w * 1.15 + 0.5 ), 1.0, 4.0 );
+  float uvaLeafTileScale = uvaShellMass ? 1.8 : 1.15;
+  float uvaLeafTileMax = uvaShellMass ? 5.0 : 4.0;
+  float uvaLeafTileCount = clamp( floor( vUvaLeafCenter.w * uvaLeafTileScale + 0.5 ), 1.0, uvaLeafTileMax );
   vec2 uvaLeafDetailUv = fract( vMapUv * uvaLeafTileCount + vec2( abs( vUvaLeaf.x ) * 0.373, abs( vUvaLeaf.x ) * 0.191 ) );
   float uvaCardEdge = max( abs( vMapUv.x - 0.5 ), abs( vMapUv.y - 0.5 ) ) * 2.0;
   float uvaLeafAlpha = 0.0;
   vec3 uvaLeafRgb = vec3(0.0);
-  if (uvaLeafPhotoActive > 0.5 && vUvaPhotoPilot > 0.5) {
+  // Negative shell-sentinel vertices own the continuous interior crown mass.
+  // They still receive leaf-mass color grain, but raster alpha/photo cutouts
+  // belong only to nonnegative sparse edge cards.
+  if (uvaShellMass) {
+    // Continuous shell mass needs leaf-scale luminance grain but no raster
+    // cutout. The continuous procedural sample is the sole fetch: gaps in its
+    // cluster alpha become darker leaf cavities rather than sky holes. Do not
+    // spend a second photographic fetch across the full shell surface.
+    // Shell mass is continuous and low-frequency: sample a continuous scaled
+    // backed-center UV field with a positive mip bias rather than paying for
+    // discontinuous fract() tiling across the crown interior. Exterior cards
+    // still own walking-scale leaf breakup.
+    vec2 uvaShellDetailUv = vMapUv * 1.8 + vec2( abs( vUvaLeaf.x ) * 0.373, abs( vUvaLeaf.x ) * 0.191 );
+    vec4 uvaDetailLeaf = texture2D( map, uvaShellDetailUv, 0.75 );
+    float uvaShellGrain = 0.74 + uvaDetailLeaf.a * 0.34;
+    uvaLeafAlpha = 1.0;
+    uvaLeafRgb = uvaDetailLeaf.rgb * (0.46 + uvaDetailLeaf.g * 0.72) * uvaShellGrain;
+  } else if (uvaLeafPhotoActive > 0.5 && vUvaPhotoPilot > 0.5) {
     // LeafSet027 supplies coherent photographic silhouettes. The donor alpha
     // is the sole cutout owner here: tile repetition below preserves walking
     // scale, but no independently offset detail field is multiplied into alpha.
@@ -118,12 +143,8 @@ const LEAF_MAP_FRAGMENT = /* glsl */ `
     // Repeated leaf-cluster detail participates in the interior as well as
     // the rim. Without this the backing alpha still reads as one continuous
     // construction-paper sheet at walking distance; clustered cutouts let
-    // overlapping cards show depth while the dark recessed core prevents sky
+    // overlapping cards show depth while the recessed shell prevents sky
     // pinholes from becoming noise.
-    // Shell foliage uses the repeated cutout strongly through the card interior,
-    // not only at the rim. The recessed backing remains visible through those
-    // separations, so hidden mass is not redrawn at full density on every
-    // overlapping card.
     float uvaDetailAlphaWeight = 0.84 + uvaEdgeFeather * 0.12;
     uvaLeafAlpha = uvaMacroLeaf.a * mix( 1.0, uvaDetailCut, uvaDetailAlphaWeight );
     // The green channel is a close luminance proxy for this green-biased
@@ -135,6 +156,7 @@ const LEAF_MAP_FRAGMENT = /* glsl */ `
   // value while outer lobes keep a narrow sunlit rim. This is intentionally
   // smooth and card-coherent rather than per-pixel noise, so the result reads
   // as layered woody canopy depth instead of confetti.
+  if (uvaShellMass) uvaLeafAlpha = 1.0;
   float uvaCanopyInterior = 1.0 - smoothstep( 0.42, 0.9, vUvaLeaf.z );
   float uvaCardCenterShadow = ( 1.0 - smoothstep( 0.25, 0.85, uvaCardEdge ) ) * 0.0945;
   float uvaOuterRimLift = smoothstep( 0.52, 0.92, vUvaLeaf.z ) * 0.096;
@@ -145,33 +167,37 @@ const LEAF_MAP_FRAGMENT = /* glsl */ `
 
 const LEAF_FRAGMENT_LOD = /* glsl */ `
 {
-  float uvaLeafDistance = length(vUvaWorldPosition - cameraPosition);
-  float uvaLodDensity = 1.0 - smoothstep(uvaLeafThinStart, uvaLeafThinEnd, uvaLeafDistance);
-  float uvaLodRank = vUvaLeaf.w * 0.92;
-  // Card-stable thinning is intentionally identical in color and shadow depth.
-  // Screen-door gl_FragCoord noise crawled across the crown with camera motion;
-  // this stable per-card phase preserves complete silhouette cards instead.
-  float uvaLodDither = (fract(abs(vUvaLeaf.x) * 17.17 + 0.373) - 0.5) * 0.18;
-  if (vUvaLeaf.x >= 0.0 && uvaLodRank > uvaLodDensity + uvaLodDither) discard;
-  float uvaLeafCenterDistance = max(0.0, length(vUvaLeafCenter.xyz - cameraPosition) - vUvaLeafCenter.w);
-  float uvaCloseFade = smoothstep(uvaLeafCloseStart, uvaLeafCloseEnd, uvaLeafCenterDistance);
-  // Close-range and grazing-angle removal now modulate alpha before the
-  // alpha-test/alpha-to-coverage step. Regular cards dissolve feather-soft
-  // instead of popping out as rectangular holes; negative-seeded structural
-  // cards remain continuous; the crown has no monolithic interior core.
-  if (vUvaLeaf.x >= 0.0 && uvaCloseFade < 0.999) {
-    float uvaCloseCard = fract(abs(vUvaLeaf.x) * 19.19 + 0.271);
-    float uvaCloseAlpha = smoothstep(uvaCloseCard - 0.08, uvaCloseCard + 0.08, uvaCloseFade);
-    diffuseColor.a *= uvaCloseAlpha;
-  }
-  if (vUvaLeaf.x >= 0.0 && vUvaLeaf.z > 0.46) {
-    float uvaLeafFacing = abs(dot(normalize(vUvaLeafNormal), normalize(vViewPosition)));
-    float uvaOuterLeaf = smoothstep(0.46, 0.72, vUvaLeaf.z);
-    float uvaEdgeVisibility = mix(1.0, smoothstep(0.025, 0.11, uvaLeafFacing), uvaOuterLeaf * 0.42);
-    if (uvaEdgeVisibility < 0.999) {
-      float uvaEdgeCard = fract(abs(vUvaLeaf.x) * 13.73 + 0.419);
-      float uvaEdgeAlpha = smoothstep(uvaEdgeCard - 0.08, uvaEdgeCard + 0.08, uvaEdgeVisibility);
-      diffuseColor.a *= uvaEdgeAlpha;
+  // Negative shell-sentinel fragments are permanent continuous crown mass:
+  // they skip all card thinning/grazing arithmetic instead of paying the cost
+  // and then discarding the result through predicate guards.
+  if (vUvaLeaf.x >= 0.0) {
+    float uvaLeafDistance = length(vUvaWorldPosition - cameraPosition);
+    float uvaLodDensity = 1.0 - smoothstep(uvaLeafThinStart, uvaLeafThinEnd, uvaLeafDistance);
+    float uvaLodRank = vUvaLeaf.w * 0.92;
+    // Card-stable thinning is intentionally identical in color and shadow depth.
+    // Screen-door gl_FragCoord noise crawled across the crown with camera motion;
+    // this stable per-card phase preserves complete silhouette cards instead.
+    float uvaLodDither = (fract(abs(vUvaLeaf.x) * 17.17 + 0.373) - 0.5) * 0.18;
+    if (uvaLodRank > uvaLodDensity + uvaLodDither) discard;
+    float uvaLeafCenterDistance = max(0.0, length(vUvaLeafCenter.xyz - cameraPosition) - vUvaLeafCenter.w);
+    float uvaCloseFade = smoothstep(uvaLeafCloseStart, uvaLeafCloseEnd, uvaLeafCenterDistance);
+    // Close-range and grazing-angle removal modulate alpha before the
+    // alpha-test/alpha-to-coverage step. Regular cards dissolve feather-soft
+    // instead of popping out as rectangular holes.
+    if (uvaCloseFade < 0.999) {
+      float uvaCloseCard = fract(abs(vUvaLeaf.x) * 19.19 + 0.271);
+      float uvaCloseAlpha = smoothstep(uvaCloseCard - 0.08, uvaCloseCard + 0.08, uvaCloseFade);
+      diffuseColor.a *= uvaCloseAlpha;
+    }
+    if (vUvaLeaf.z > 0.46) {
+      float uvaLeafFacing = abs(dot(normalize(vUvaLeafNormal), normalize(vViewPosition)));
+      float uvaOuterLeaf = smoothstep(0.46, 0.72, vUvaLeaf.z);
+      float uvaEdgeVisibility = mix(1.0, smoothstep(0.025, 0.11, uvaLeafFacing), uvaOuterLeaf * 0.42);
+      if (uvaEdgeVisibility < 0.999) {
+        float uvaEdgeCard = fract(abs(vUvaLeaf.x) * 13.73 + 0.419);
+        float uvaEdgeAlpha = smoothstep(uvaEdgeCard - 0.08, uvaEdgeCard + 0.08, uvaEdgeVisibility);
+        diffuseColor.a *= uvaEdgeAlpha;
+      }
     }
   }
 }
@@ -474,9 +500,13 @@ uvaCanopyLit += uvaCanopyAlbedoHue * (0.045 + uvaCanopyUpFill * 0.035) * (1.0 - 
 // Lighting-of-the-Lawn installation graze outer leaves rather than lighting
 // the whole crown uniformly. Reuse the shared atmosphere uniforms and keep the
 // contribution albedo-modulated, so autumn russet/gold separation survives
-// while crown edges gain depth and warmth without any extra light, shadow pass,
-// geometry, or draw call. The small coefficients are authored visual
-// calibration, not a measured irradiance value.
+// while exterior leaf-cluster edges gain depth and warmth without any extra
+// light, shadow pass, geometry, or draw call. The recessed shell skips this
+// exterior-rim term: it is interior mass, not the authored sunlit silhouette.
+// The small coefficients are authored visual calibration, not a measured
+// irradiance value.
+vec3 outgoingLight = uvaCanopyLit + totalEmissiveRadiance;
+if (!uvaShellMass) {
 vec2 uvaCanopyAzimuth = uvaCanopyWorldNormal.xz / max(length(uvaCanopyWorldNormal.xz), 0.001);
 vec2 uvaCanopySunAzimuth = uvaSunAzimuth / max(length(uvaSunAzimuth), 0.001);
 float uvaCanopySunEdge = max(dot(uvaCanopyAzimuth, uvaCanopySunAzimuth), 0.0);
@@ -485,7 +515,8 @@ float uvaCanopyGrazingBase = clamp(1.0 - abs(dot(uvaCanopyWorldNormal, uvaCanopy
 float uvaCanopyGrazingEdge = uvaCanopyGrazingBase * uvaCanopyGrazingBase;
 uvaCanopyLit += uvaCanopyAlbedo * vec3(1.0, 0.34, 0.055) * uvaGoldenAmount * uvaCanopySunEdge * (0.3 + uvaCanopyGrazingEdge * 0.7) * 0.07;
 uvaCanopyLit += uvaCanopyAlbedo * vec3(1.0, 0.42, 0.08) * uvaLotlWashAmount * (0.24 + uvaCanopyUpFill * 0.42 + uvaCanopyGrazingEdge * 0.22) * 0.075;
-vec3 outgoingLight = uvaCanopyLit + totalEmissiveRadiance;`,
+outgoingLight = uvaCanopyLit + totalEmissiveRadiance;
+}`,
     );
   };
   material.customProgramCacheKey = () => `${baseCacheKey()}-leaf-canopy-instanced-v9`;
@@ -502,20 +533,20 @@ if (uvaLeafPhotoActive > 0.5 && vUvaPhotoPilot > 0.5) {
   diffuseColor.a = uvaLeafAlpha;
 }
 #endif
-{
+if (vUvaLeaf.x >= 0.0) {
   float uvaLeafDistance = length(vUvaLeafCenter.xyz - uvaLeafViewPosition);
   float uvaLodDensity = 1.0 - smoothstep(uvaLeafThinStart, uvaLeafThinEnd, uvaLeafDistance);
   float uvaLodRank = vUvaLeaf.w * 0.92;
   float uvaLodDither = (fract(vUvaLeaf.x * 17.17 + 0.373) - 0.5) * 0.18;
-  if (vUvaLeaf.x >= 0.0 && uvaLodRank > uvaLodDensity + uvaLodDither) discard;
+  if (uvaLodRank > uvaLodDensity + uvaLodDither) discard;
   float uvaLeafCenterDistance = max(0.0, length(vUvaLeafCenter.xyz - uvaLeafViewPosition) - vUvaLeafCenter.w);
   float uvaCloseFade = smoothstep(uvaLeafCloseStart, uvaLeafCloseEnd, uvaLeafCenterDistance);
-  if (vUvaLeaf.x >= 0.0 && uvaCloseFade < 0.999) {
+  if (uvaCloseFade < 0.999) {
     float uvaCloseCard = fract(abs(vUvaLeaf.x) * 19.19 + 0.271);
     float uvaCloseAlpha = smoothstep(uvaCloseCard - 0.08, uvaCloseCard + 0.08, uvaCloseFade);
     diffuseColor.a *= uvaCloseAlpha;
   }
-  if (vUvaLeaf.x >= 0.0 && vUvaLeaf.z > 0.46) {
+  if (vUvaLeaf.z > 0.46) {
     vec3 uvaLeafViewDirection = normalize(uvaLeafViewPosition - vUvaLeafCenter.xyz);
     float uvaLeafFacing = abs(dot(normalize(vUvaLeafNormal), uvaLeafViewDirection));
     float uvaOuterLeaf = smoothstep(0.46, 0.72, vUvaLeaf.z);
@@ -543,7 +574,7 @@ export function createLeafCanopyDepthMaterial(map: THREE.Texture, alphaTest: num
     depthPacking: THREE.RGBADepthPacking,
     map,
     alphaTest,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
   });
   const baseOnBeforeCompile = material.onBeforeCompile.bind(material);
   const baseCacheKey = material.customProgramCacheKey.bind(material);

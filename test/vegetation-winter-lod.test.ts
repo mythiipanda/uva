@@ -13,6 +13,7 @@ import {
   WINTER_LOD_NEAR_DISTANCE_METERS,
 } from "../src/game/world/vegetation";
 import { treePlacement } from "../src/game/world/tree-evidence";
+import { CANOPY_TRIANGLE_COUNTS } from "../src/game/world/vegetation-leaf-geometry";
 import { emptyWorldSnapshot } from "../scripts/lib/world-schema";
 
 function treeTestWorld(count = 1): WorldSnapshot {
@@ -213,7 +214,10 @@ describe("winter distance-tiered volumetric bare-branch architecture", () => {
     expect(nearTwig.visible).toBe(false);
     expect(midStructural.visible).toBe(false);
     expect(detailedCanopies.some((mesh) => mesh.visible)).toBe(true);
-    expect(summerCost.triangles).toBe(16 + 18 + 90);
+    // The nonwinter restore census tracks the deliberately upgraded 120-triangle
+    // shell-edge canopy exactly; winter ownership remains the separate volumetric
+    // wood tiers below and does not pay this leaf cost.
+    expect(summerCost.triangles).toBe(16 + 18 + CANOPY_TRIANGLE_COUNTS.high);
 
     vegetation.setSeason("winter");
     vegetation.updateView(0, 0);

@@ -118,7 +118,7 @@ describe("measured canopy visual integration pilot", () => {
     expect(MEASURED_CANOPY_PILOT_PROVENANCE.sourceEvidenceArtifactSha256).toBe(
       "c71f81e700f5e0ba39e20297e8f72ad37b2bad3e5337cbf8d98d5504c6f7a1bf",
     );
-    expect(MEASURED_CANOPY_PILOT_PROVENANCE.worldSha256).toBe("6cb38b95633e151cad1b72e07010a2976a705abba460bcb82151de0805c5262f");
+    expect(MEASURED_CANOPY_PILOT_PROVENANCE.worldSha256).toBe("a3454d3b167238d129444247cf2e20ad98626483a78a59d946c45b02e444ee43");
     expect(MEASURED_CANOPY_PILOT_PROVENANCE.sourceEvidenceValidationStatus).toBe("pass-with-warnings");
     expect(MEASURED_CANOPY_PILOT_PROVENANCE.selectionAreas).toHaveLength(4);
     expect(MEASURED_CANOPY_PILOT_PROVENANCE.areaCounts).toEqual([
@@ -128,8 +128,8 @@ describe("measured canopy visual integration pilot", () => {
       { areaId: "fifeville-carter-harrison-corridor", candidateCount: 14, selectedCount: 11, rejectedCount: 3 },
     ]);
     expect(MEASURED_CANOPY_PILOT_PROVENANCE.rendererCost).toEqual({
-      visibleDetailedTriangleDelta: 2832,
-      loadedLodTriangleDelta: 3120,
+      visibleDetailedTriangleDelta: 3696,
+      loadedLodTriangleDelta: 3984,
       pilotCellCount: 6,
       preExistingOsmCellCount: 4,
       newCellCount: 2,
@@ -167,7 +167,7 @@ describe("measured canopy visual integration pilot", () => {
     expect(report).toContain("minimum crown-edge gap is **8.33 m**");
     expect(report).toContain("minimum crown-edge gap is **0.64 m** to buildings");
     expect(report).toContain("evidence artifact recorded mask/join world hash");
-    expect(report).toContain("6cb38b95633e151cad1b72e07010a2976a705abba460bcb82151de0805c5262f");
+    expect(report).toContain("a3454d3b167238d129444247cf2e20ad98626483a78a59d946c45b02e444ee43");
     expect(report).toContain("?measuredCanopyPilot=1");
     expect(report).toContain("central-grounds-southeast-fringe");
     expect(report).toContain("`building-edge-below-pilot-margin` | 5");
@@ -273,7 +273,7 @@ describe("measured canopy visual integration pilot", () => {
       console.info(
         `measured-canopy-cost ${JSON.stringify({ areaId: viewpoint.areaId, viewpoint: { x: viewpoint.x, z: viewpoint.z }, visibleDelta: measured.visible, loadedDelta: measured.loaded })}`,
       );
-      expect(measured.loaded, `${viewpoint.areaId} loaded cost`).toEqual({ objects: 18, meshObjects: 18, triangles: 3264 });
+      expect(measured.loaded, `${viewpoint.areaId} loaded cost`).toEqual({ objects: 18, meshObjects: 18, triangles: 3984 });
       expect(measured.visible, `${viewpoint.areaId} visible cost`).toEqual({
         objects: viewpoint.visibleObjects,
         meshObjects: viewpoint.visibleMeshObjects,
