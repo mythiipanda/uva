@@ -113,6 +113,56 @@ export const SEASONAL_ATMOSPHERE_CALIBRATION: Record<Season, SeasonalAtmosphereC
   },
 };
 
+
+export const CLOUD_PANORAMA_WIDTH = 64;
+export const CLOUD_PANORAMA_HEIGHT = 16;
+export const CLOUD_PANORAMA_RGBA_BYTES = CLOUD_PANORAMA_WIDTH * CLOUD_PANORAMA_HEIGHT * 4;
+export const CLOUD_PANORAMA_GPU_BYTES_WITH_MIPS = 5468;
+
+const CLOUD_PANORAMA_BASE64 = "DLBo/1HQZv9Mz2T/LsRh/xq9XP8dwVj/LstS/yzMTv8Vwkv/A7RL/wCtTf8AplL/AKFY/wChX/8Aomb/AaJt/wCadP8AkHn/AIl8/wCGgP8AgYf/AHyP/wCAl/8KlKH/KqGs/x2Xtv8Fg77/BYLB/zqfwf93uL3/YbK5/yufs/8Okq3/BY2o/wKMpP8Bi6D/BJCf/w6Yn/8XnqH/I6Kj/yejpf8dnaj/DpSq/wmOrf8ZmLD/OqWz/0ept/8sm7z/EIvB/xuPx/9Loc3/dK7T/22o2f9Fl97/I4fh/xB94P8Mfdj/Bn7L/wKBuv8Ag6b/AH2S/wB3f/8Ac3H/AIRp/wmndP8SrnL/EK5u/xSzaP8jvmL/RM5b/2DbVf9S2E//KcpM/wW1TP8Ao07/AJhU/wCWW/8AnWP/AqRr/weldP8FoH3/AZeF/wCRiv8Ai47/AH6R/wBwkv8AaZP/AHmW/waTnP8Ql6T/Aoir/wGEsP8hmrH/WbGv/0ytrf8Ymar/BIyn/wKLpf8CjKL/Aoyg/wWQoP8LlqD/EJig/xacof8Vm6H/B5Gi/wCEov8AeqP/AH2m/waNqf8dmq3/GZW0/wqIu/8PiMP/QpzL/3qt0v9wptn/TJbg/yuI5P8ihOT/H4Xe/xeG0v8RisL/DpCw/wqVnf8Dl4z/AZl9/wGedf8AkIv/AIyG/wCPff8FpHL/Lr9o/1bRXv9w3lb/YtxQ/zPNTf8Gtkz/AKBP/wCVVf8AlV3/AJ9l/wanbv8NqHj/C6GE/wWXj/8DkZf/AIic/wB5m/8Aa5X/AGSO/wBri/8AgI3/A5KU/waSnf8EjaT/Gpum/0Gqpv87qKb/FJil/wSOpP8DjaP/A42h/wONoP8GkaD/C5Wg/w6XoP8Vm5//F5ye/waSnf8AhJv/AHib/wB1nP8AgZ7/CJGj/w2Sqv8EhrT/A4G9/xuNx/89ltD/NY/Z/x2B4v8vhun/WpXp/1KV5P89ktr/MpTN/yOUvv8ema7/GZ2f/w+dlP8El43/D5Sn/wSPnv8Ck4//C6N+/zq/bv9Zz2H/dNxX/23dUf8+z03/CbdM/wCfUP8AlFb/AJZe/wCiZ/8MqnH/E6l9/w+gi/8HlZn/DZSl/weNqv8Agqb/AHiZ/wBviv8Aa3//AHV9/wCKhP8Km4//CpeZ/xObnP8no53/KaOf/xKZof8GkKL/BY+i/wWPof8Ej6D/B5Kg/wuUoP8MlZ//F5ye/x2gm/8LmJf/AIuU/wB+kv8AeJL/AICT/wKQl/8OlqD/CI2r/wSFt/8KhML/D4PO/wV22v8XfeX/g5/t/6Op7/+No+v/a5zj/0uW2P8ukcz/HI/A/xeRtv8Xla3/FZap/0yivf8qm7L/Dpag/xGhiv89vHb/SMdl/2PUWv9x3FL/T9NO/w+7Tf8AoVH/AJZY/wCcYf8Jqmz/GK52/xmohP8RnJX/FZem/ymZtP8mlrn/IJiw/wSQnP8AiYX/AHtz/wB5a/8AhG//BqB7/xKjhv8Imoz/BpiP/xCck/8TnJj/D5ic/wuVnv8Jk6D/CZKg/wqToP8JkqD/CZOf/xuenP8rp5b/GKKQ/wWYiv8AjYb/AIWE/wCJhP8Cloj/Ep6S/xudn/8cl67/GY+9/wl/y/8Uf9r/lKTo/9e48v/aufT/yrPx/5il6v9WlOL/KYnZ/xqH0P8fjMj/OpnC/1Sjv/9OnMn/Q52//xiVrf8Ai5b/CKB//yq5bP8kvV7/PcpV/znLUP8bv0//AatU/wClXP8MrWj/MLd1/yqvgv8WoJL/Hpum/zqduf9KnMf/QJnH/zGauf8Ej5//AJCB/wCJZv8Ag1b/AIJS/wCVWv8CpWT/AJhr/wCKcv8AkXv/DaGF/yOnj/8gopf/Fpuc/xSZoP8NlaH/Bo+h/weSnf8eoZj/K6qP/xalhf8DnXz/AJZ1/wCWcP8Anm//BqN0/w6jf/8ZopD/LaKi/ymYtf8rkcj/m6vb/+rC6//0xvb/9MX4//DB9f/Msu//eJvo/y2H4f8Le9n/DH7T/yaMzv9Al8v/IIrN/zCUxf8ilbb/AIei/wB6i/8Af3f/AIxm/wCOWv8Al1P/AKRT/wCnWf8BpGT/AqBz/wachP8Ilpb/FZWp/0ugvv9zpM//W5nZ/y6N0/8ajr//Aoyh/wCMfv8Ah1z/AINC/wCFNP8AiDP/AJA6/wCNQv8Ag0z/AIRb/wCRa/8AmHz/CpyL/xadl/8gnqD/Hpyj/xycof8goJz/GqGS/wufhv8Bm3n/AJNs/wCQYf8AoVr/F7pX/yG8XP8OrWn/C6N8/ymmlP9mr6z/vL7E//TL2//8z+7//NL5//zZ+f/81fb/9cPx/5qi6/8zh+P/AW/c/wBt1v8FetH/EoPO/wZ7zv8DfMb/B4a4/wKIpv8AgZP/AH1//wB7bf8Agl//AItX/wCYVv8ApF3/AqNr/wCWfv8Ah5P/A4mo/2anvv+1tdD/d57d/zKI4P9CktX/VaK//1iwov8nr37/AKVZ/wCYN/8AkR//AIwU/wCKFv8AhR7/AH0r/wB7Pf8AhFP/AIxp/wCUf/8ZoZL/OKef/0Cnpf8/qKL/Oqma/yaojv8WqH//BaVv/wCYX/8Ak1L/AKFI/wGzRP8Ftkj/AKZW/wCUbP8BlYj/XK+l/8/Fwv/4zdv//9Xv///h+v//5vr//973//3H8f+eo+v/MYbk/wFu3f8Aa9f/AXTS/wZ70P8NftL/AHXJ/wBxuv8Afaf/AIeS/wCJfv8Aimz/AI9e/wCbVf8CrlT/H7tc/y66a/8frH//DpqV/zehrP+ArcH/gabS/1mW3P9ald7/larU/6q5wP+/zKT/ttiE/4LZX/8fyjr/AL8b/wC9B/8ApwL/AJcJ/wCGGP8AiC3/AJxG/wiuYf9HvHr/kceQ/63Jn/+ewqX/e7mi/2K2mf9MtYz/NbV8/xGubP8Am1v/AJFN/wCVQ/8Amz7/AJxC/wCbUf8Ammj/BpyE/zWko/99rMH/wrXb///R7///5/n//+z5///h9v/8xvH/l6Hq/yqE4/8CcN3/AG/Y/wd51f8TgdT/V5jX/0+azv83mr3/MKCo/x+kkf8DnXr/AJNl/wCRVf8Ankv/BLRK/yTCUv87w2L/Obl3/y6rj/9Kqab/aqm8/2Sgzv9Hktn/Lonb/0KU0/9Mn8H/V6yp/2W9jP9+02r/MMtG/wC5Jv8Aug7/AKwE/wCUCv8Aghn/AJkv/yjISP+a32L/ccl5/0m1jf9OsJr/cLig/3O6nf9Ss5X/JKmJ/wiie/8BoGv/AJxc/wCaT/8AmUb/AJZC/wCWRv8Ao1T/GLJr/zqzhv8nn6P/JJLA/2qd2f/3x+3//Of3//zt+P/84fX/9sTw/4qe6v8lguP/CXfe/xR/2/8yjNn/RpLZ/9a+3f/QwNP/xcTA/6/Hqf9/xI//J7R1/wCfXf8AmEv/AJw//wCfPv8AnUf/AJxY/wCebv8Roof/WbGg/4S0t/9coMn/LYzV/wV32P8JfdH/FIrC/xiVrf8VnpX/Fqx3/xa6Vv8Atjb/AKIe/wCREv8Aexb/AIAk/wCrOP913k//ouFl/1jDeP8zsYf/JKeR/0exlf9rvJP/XLuN/zKxhP8Tqnj/BaZr/wCiXv8AoFT/AJ5M/wCeSf8Ao03/Ba5a/ym3b/9BtYj/FZij/wiFvf83j9b/27vp//bg8//26fX/9t7y/+vB7v+Gn+n/LIXj/yeF3/9Ok97/e6He/7Wy3v/t0uH/69LW/+DSw//G0ar/jMqO/yu3cv8Ao1n/AJ5E/wCkOP8Apzf/AKFA/wCZUf8AmWj/C6GB/1Cym/9xsbP/R5zG/y6O0v8ujNX/SZjP/1ejwv9bq7L/TbCd/yGshP8GqWf/A7NL/wCuM/8AnSf/AJYp/wCkNf8UwUX/nedX/6jjaP9uy3b/N7WB/xWlh/8nq4v/V7yJ/2jDhf9bwn7/SsF1/xy1a/8DqWH/AKRY/wCoUv8Fs1D/ErpU/xS2YP83u3P/QLSK/waPo/8Acrv/AXPS/1yW4//Ot+3/5cLu/9+/7f+0rur/b5rm/1SU4/9vneH/m6rh/7y14v/ixeL/49bj/+PW1//Z1MT/vdGq/4XKjf8puHH/AKJW/wCbQv8ApDX/AKwz/wCnPf8AnE7/AJdl/wSdfv81q5n/TKix/zWXxP82ktD/ZaHT/4Crzv9zrMP/Zq61/2e2o/9hvo//Prx4/x+6Yv8Vvk//FMJF/x7GRv83zU3/ed5X/63qYv+a32z/VsZ0/xmtev8BmX7/ApuA/x6tf/9Wwnz/i9Z3/43Zcf9Jxmv/FLRk/wivXv8HsFr/FLlX/yTAWv8uv2X/W8d2/1+/jP8QlqP/AHa5/wBwzf8hhdz/Zprk/4Ci5f9+oeT/i6bk/6Ct4/+1teL/vrji/7644//Gu+P/3cnk/9fW4//W1tj/ztTE/7LQqv98yY3/Jrhw/wChVf8AmED/AKIz/wCsMv8AqDr/AJxM/wCUYv8AmHz/HqOX/zCgr/8qlcP/O5bP/1Se0v9Bmc3/JpPD/xaRt/8QlKj/GKCY/yivh/8ltHb/H7dq/xm3ZP8MsWP/G7hm/2vUaf+m523/htpw/zm+c/8DoXT/AIl1/wCEdv8AkHX/BaN0/1TIcf97127/RMZq/xGyZ/8BpmP/Aqhg/w60Xv8twmD/YNBp/47Zef+P0I3/O6qj/xWQuP8sk8r/VpzW/2Cd3P96ptz/qbbc/83I3v/W0eD/19bi/9XO4//HweT/wb7l/9LJ5f/J1uT/ydfY/8DTxP+jz6r/cMiN/yG3b/8An1T/AJQ//wCfMv8AqzD/AKc4/wCaSf8AkGD/AJJ6/wyblf8cma7/JpXB/zSVzv8ei9H/A3rM/wBzxP8Adbj/AHWr/wB1nf8Ae4//AIaD/wCSe/8BnXj/DKh3/yi3dv9NxnX/atF0/13Nc/8kuHH/AJlw/wCBcP8Adm//AHZv/wB5bv8AhW3/AJZs/wCcav8AlGj/AI5n/wCXZf8Cp2T/Ibtl/3LXbf+o5nv/reCO/3O/o/9Zrbb/b67H/3Cq0v9Undf/OJPX/yeM2P9Eltv/nLXe/8XM4f/GzOT/vcLm/7e/5v/EyeX/utDm/7nT2v+szsX/iMir/1fCjP8Usm7/AJlS/wCNPP8AmC7/AKMs/wChNf8AmEb/AIxd/wCIeP8AjpP/D5Os/yeXwP8ij83/BHvQ/wBwzP8Ab8T/AHO4/wByq/8AcJ3/AHCQ/wB4hf8Ag37/AJF8/w+pe/9Ewnr/Q8N4/z3Cdv8/xHP/F7Jx/wCXb/8Afm7/AHRt/wBubf8AZ23/AGds/wBxa/8AfGr/AIJp/wCFaP8Ajmf/AJpn/w6waP9f0XD/nOV+/6fjj/+KzKP/hcK1/5TBxP99s9D/T57W/zGS1/8ji9j/PJXb/4ix3v+vxOH/q8Dl/6G55/+guOj/sMLn/w==";
+
+function decodeCloudPanoramaBytes(): Uint8Array {
+  const binary = atob(CLOUD_PANORAMA_BASE64);
+  const data = new Uint8Array(CLOUD_PANORAMA_RGBA_BYTES);
+  for (let index = 0; index < data.length; index += 1) data[index] = binary.charCodeAt(index);
+  return data;
+}
+
+/**
+ * Deterministic authored cloud-coverage panorama decoded at startup. It is a
+ * coverage/shading control texture, not a photograph or color lookup: the dome
+ * shader derives every chromatic cloud value from the live sky/sun uniforms.
+ * The horizontal lattice wraps exactly, avoiding a horizon seam while the full
+ * 360 degree period prevents nearby tiling motifs. 64x16 RGBA8 costs 4,096
+ * source bytes and exactly 5,468 GPU bytes including the mip chain.
+ */
+export function createCloudPanoramaTexture(): THREE.DataTexture {
+  const width = CLOUD_PANORAMA_WIDTH;
+  const height = CLOUD_PANORAMA_HEIGHT;
+  // Baked deterministic control data generated from wrapping value-noise
+  // lattices (7x2, 15x5, 23x8 plus a 9x3 vertical warp). Baking the small
+  // control panorama into the source keeps startup decode below the 4ms
+  // stutter budget even on a cold shared VM; it is not an external image or
+  // photographic/copyrighted texture. Red is coverage, green is shading
+  // variation, blue is broad-cover structure, and alpha is opaque.
+  const data = decodeCloudPanoramaBytes();
+  const texture = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.needsUpdate = true;
+  texture.name = "cloud-panorama-generated";
+  texture.userData = {
+    sourceBytes: CLOUD_PANORAMA_RGBA_BYTES,
+    gpuBytesWithMips: CLOUD_PANORAMA_GPU_BYTES_WITH_MIPS,
+    dimensions: [width, height],
+  };
+  return texture;
+}
+
 export class SkyRig {
   readonly group = new THREE.Group();
   private readonly dome: THREE.Mesh;
@@ -126,24 +176,17 @@ export class SkyRig {
     glowColor: { value: THREE.Color };
     glowStrength: { value: number };
     warmth: { value: number };
+    cloudPanorama: { value: THREE.DataTexture };
+    cloudVisibility: { value: number };
   };
   private readonly sun: THREE.DirectionalLight;
   private readonly moon: THREE.DirectionalLight;
   private readonly hemi: THREE.HemisphereLight;
   private readonly ambient: THREE.AmbientLight;
-  private readonly clouds: THREE.InstancedMesh;
-  private readonly cloudUniforms: {
-    lightColor: { value: THREE.Color };
-    shadeColor: { value: THREE.Color };
-    sunDirection: { value: THREE.Vector3 };
-    sunWarmth: { value: number };
-    opacity: { value: number };
-  };
   private readonly stars: THREE.Points;
   private readonly starsMaterial: THREE.PointsMaterial;
   private readonly fireflies: THREE.Points;
   private readonly firefliesMaterial: THREE.PointsMaterial;
-  private readonly cloudSeeds: { x: number; y: number; z: number; s: number; aspect: number; speed: number }[] = [];
   private readonly disposables: { dispose(): void }[] = [];
   private boundScene: THREE.Scene | null;
   private previousFog: THREE.Fog | THREE.FogExp2 | null = null;
@@ -158,7 +201,6 @@ export class SkyRig {
   private fog: THREE.FogExp2 | null = null;
   private timeHours = 15;
   private eveningArtificialLightAmount = 0;
-  private cloudUpdateElapsed = Number.NEGATIVE_INFINITY;
   private quality: QualityLevel = "high";
   private season: Season = "autumn";
   private shadows: boolean;
@@ -178,10 +220,7 @@ export class SkyRig {
   };
   private readonly tmpColorA = new THREE.Color();
   private readonly backgroundColor = new THREE.Color();
-  private readonly tmpMatrix = new THREE.Matrix4();
   private readonly tmpVec = new THREE.Vector3();
-  private readonly tmpQuat = new THREE.Quaternion();
-  private readonly tmpScale = new THREE.Vector3();
 
   constructor(options: SkyRigOptions = {}) {
     this.group.name = "sky-rig";
@@ -201,6 +240,7 @@ export class SkyRig {
     }
 
     const domeGeometry = new THREE.SphereGeometry(760, 24, 12);
+    const cloudPanorama = createCloudPanoramaTexture();
     this.domeUniforms = {
       topColor: { value: new THREE.Color(SKY_PRESETS.day.sky) },
       midColor: { value: new THREE.Color(SKY_PRESETS.day.mid) },
@@ -210,6 +250,8 @@ export class SkyRig {
       glowColor: { value: new THREE.Color(0xffcf9e) },
       glowStrength: { value: 0 },
       warmth: { value: 0 },
+      cloudPanorama: { value: cloudPanorama },
+      cloudVisibility: { value: 0 },
     };
     this.domeMaterial = new THREE.ShaderMaterial({
       uniforms: this.domeUniforms,
@@ -232,6 +274,8 @@ export class SkyRig {
         uniform vec3 glowColor;
         uniform float glowStrength;
         uniform float warmth;
+        uniform sampler2D cloudPanorama;
+        uniform float cloudVisibility;
         varying vec3 vDir;
         void main() {
           vec3 d = normalize(vDir);
@@ -260,6 +304,20 @@ export class SkyRig {
           float disc = smoothstep(0.99925, 0.99965, sunAmount) * 2.4;
           col += glowColor * (halo + disc) * glowStrength;
           col += horizon * pow(1.0 - clamp(abs(d.y) * 4.2, 0.0, 1.0), 2.0) * (0.055 + warmth * 0.035);
+          if (cloudVisibility > 0.0) {
+            float azimuth = atan(d.z, d.x) * 0.15915494309189535 + 0.5;
+            float cloudV = clamp((d.y - 0.02) / 0.68, 0.0, 1.0);
+            vec4 cloudTexel = texture(cloudPanorama, vec2(azimuth, cloudV));
+            float altitudeEnvelope = smoothstep(0.018, 0.075, d.y) * (1.0 - smoothstep(0.82, 0.96, d.y));
+            float cloudAmount = smoothstep(0.16, 0.78, cloudTexel.r) * altitudeEnvelope * cloudVisibility;
+            vec3 skyDerivedCloud = mix(midColor, topColor, 0.28);
+            float cloudDaylight = clamp(glowStrength * 2.0833333333, 0.0, 1.0);
+            skyDerivedCloud = mix(skyDerivedCloud, vec3(1.0), 0.38 * cloudDaylight * (1.0 - warmth * 0.35));
+            float sunwardCloud = pow(max(lateral, 0.0), 2.0);
+            skyDerivedCloud = mix(skyDerivedCloud, horizonSunColor, warmth * (0.08 + sunwardCloud * 0.18));
+            skyDerivedCloud *= 0.9 + cloudTexel.g * 0.16;
+            col = mix(col, skyDerivedCloud, clamp(cloudAmount, 0.0, 0.46));
+          }
           gl_FragColor = vec4(col, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -270,7 +328,7 @@ export class SkyRig {
     this.dome.name = "sky-dome";
     this.dome.renderOrder = -10;
     this.dome.position.set(this.center.x, 0, this.center.z);
-    this.disposables.push(domeGeometry, this.domeMaterial);
+    this.disposables.push(domeGeometry, this.domeMaterial, cloudPanorama);
     this.group.add(this.dome);
 
     this.hemi = new THREE.HemisphereLight(0xfff3e0, 0x33402c, SKY_PRESETS.day.hemi);
@@ -313,115 +371,6 @@ export class SkyRig {
     this.disposables.push(this.stars.geometry, this.starsMaterial);
     this.group.add(this.stars);
 
-    const cloudGeometry = new THREE.PlaneGeometry(46, 18, 1, 1);
-    this.cloudUniforms = {
-      lightColor: { value: new THREE.Color(0xfff7eb) },
-      shadeColor: { value: new THREE.Color(0x91a6bd) },
-      sunDirection: { value: new THREE.Vector3(0, 1, 0) },
-      sunWarmth: { value: 0 },
-      opacity: { value: 0.72 },
-    };
-    const cloudMaterial = new THREE.ShaderMaterial({
-      uniforms: this.cloudUniforms,
-      transparent: true,
-      depthWrite: false,
-      fog: false,
-      vertexShader: /* glsl */ `
-        uniform vec3 sunDirection;
-        varying vec2 vUv;
-        varying float vSeed;
-        varying vec2 vSunward;
-        void main() {
-          vUv = uv;
-          vec4 center = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-          vec2 cloudScale = vec2(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz));
-          center.xy += position.xy * cloudScale;
-          vSeed = fract(instanceMatrix[3].z * 0.311 + instanceMatrix[3].y * 0.173 + cloudScale.x * 0.071);
-          vec3 sunView = normalize((viewMatrix * vec4(sunDirection, 0.0)).xyz);
-          vSunward = length(sunView.xy) > 0.001 ? normalize(sunView.xy) : vec2(0.0, 1.0);
-          gl_Position = projectionMatrix * center;
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform vec3 lightColor;
-        uniform vec3 shadeColor;
-        uniform float sunWarmth;
-        uniform float opacity;
-        varying vec2 vUv;
-        varying float vSeed;
-        varying vec2 vSunward;
-        float cloudHash(vec2 p) {
-          vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-          p3 += dot(p3, p3.yzx + 33.33);
-          return fract((p3.x + p3.y) * p3.z);
-        }
-        float cloudNoise(vec2 p) {
-          vec2 i = floor(p);
-          vec2 f = fract(p);
-          f = f * f * (3.0 - 2.0 * f);
-          float a = cloudHash(i);
-          float b = cloudHash(i + vec2(1.0, 0.0));
-          float c = cloudHash(i + vec2(0.0, 1.0));
-          float d = cloudHash(i + vec2(1.0, 1.0));
-          return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-        }
-        float puff(vec2 uv, vec2 center, vec2 radius) {
-          vec2 q = (uv - center) / radius;
-          return 1.0 - smoothstep(0.48, 1.0, dot(q, q));
-        }
-        void main() {
-          float seed = vSeed * 41.0;
-          vec2 lowWarp = vec2(
-            cloudNoise(vUv * 2.7 + vec2(seed, seed * 0.37)),
-            cloudNoise(vUv * 2.7 + vec2(seed + 17.1, seed * 0.53))
-          ) - 0.5;
-          vec2 uv = vUv + lowWarp * 0.105;
-          float wobble = (vSeed - 0.5) * 0.11;
-          float shape = puff(uv, vec2(0.25 + wobble, 0.43), vec2(0.25, 0.25));
-          shape = max(shape, puff(uv, vec2(0.43, 0.57 - wobble * 0.5), vec2(0.29, 0.31)));
-          shape = max(shape, puff(uv, vec2(0.62 - wobble, 0.5), vec2(0.28, 0.25)));
-          shape = max(shape, puff(uv, vec2(0.78 + wobble * 0.4, 0.4), vec2(0.2, 0.19)));
-          shape = max(shape, puff(uv, vec2(0.5 + wobble, 0.34), vec2(0.43, 0.18)) * 0.9);
-          float edgeNoise = (cloudNoise(vUv * 5.8 + vec2(seed * 0.71, seed)) - 0.5) * 0.18;
-          edgeNoise += (cloudNoise(vUv * 13.0 + vec2(seed + 5.3, seed * 1.7)) - 0.5) * 0.055;
-          float silhouette = smoothstep(0.12, 0.58, shape + edgeNoise * clamp(shape + 0.25, 0.0, 1.0));
-          float bounds = smoothstep(0.0, 0.075, vUv.x) * (1.0 - smoothstep(0.925, 1.0, vUv.x)) * smoothstep(0.0, 0.09, vUv.y) * (1.0 - smoothstep(0.9, 1.0, vUv.y));
-          float alpha = clamp(silhouette * bounds, 0.0, 1.0) * opacity;
-          if (alpha < 0.012) discard;
-          float underside = (1.0 - smoothstep(0.2, 0.64, vUv.y)) * smoothstep(0.18, 0.72, shape);
-          float litGradient = clamp(vUv.y * 0.86 + shape * 0.22 - 0.02, 0.0, 1.0);
-          vec3 col = mix(shadeColor, lightColor, litGradient);
-          col = mix(col, shadeColor * 0.86, underside * 0.48);
-          vec2 radial = vUv - vec2(0.5, 0.46);
-          radial /= max(length(radial), 0.001);
-          float sunSide = dot(radial, vSunward) * 0.5 + 0.5;
-          float sunwardEdge = smoothstep(0.48, 0.96, sunSide) * (1.0 - underside * 0.58) * smoothstep(0.2, 0.75, shape);
-          vec3 warmLight = lightColor * vec3(1.11, 1.01, 0.86);
-          col = mix(col, warmLight, sunwardEdge * sunWarmth * 0.52);
-          gl_FragColor = vec4(col, alpha);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }
-      `,
-    });
-    this.disposables.push(cloudGeometry, cloudMaterial);
-    const rng = mulberry32(1337);
-    const cloudCount = 14;
-    for (let i = 0; i < cloudCount; i += 1) {
-      this.cloudSeeds.push({
-        x: (rng() - 0.5) * 1500,
-        y: 150 + rng() * 90,
-        z: (rng() - 0.5) * 1500,
-        s: 0.6 + rng() * 1.5,
-        aspect: 0.82 + rng() * 0.58,
-        speed: 1.5 + rng() * 2.5,
-      });
-    }
-    this.clouds = new THREE.InstancedMesh(cloudGeometry, cloudMaterial, cloudCount);
-    this.clouds.name = "clouds";
-    this.clouds.frustumCulled = false;
-    this.group.add(this.clouds);
-
     this.firefliesMaterial = new THREE.PointsMaterial({
       color: 0xb8e36a,
       size: 0.55,
@@ -436,7 +385,6 @@ export class SkyRig {
     this.group.add(this.fireflies);
 
     this.applyTimeOfDay();
-    this.updateClouds(0);
   }
 
   setTimeOfDay(hours: number): void {
@@ -476,7 +424,6 @@ export class SkyRig {
       camera.updateProjectionMatrix();
     }
     this.applyTimeOfDay();
-    this.clouds.visible = profile.clouds;
     this.stars.visible = profile.stars;
     this.fireflies.visible = profile.fireflies;
   }
@@ -534,12 +481,6 @@ export class SkyRig {
     const instrumented = perfAttribution.enabled;
     if (instrumented) perfAttribution.beginPhase("sky-update");
     try {
-    // Cloud drift is slow enough that a quarter-second cadence is visually
-    // identical while avoiding a full instance-buffer upload every frame.
-    if (this.clouds.visible && elapsedSeconds - this.cloudUpdateElapsed >= 0.24) {
-      this.cloudUpdateElapsed = elapsedSeconds;
-      this.updateClouds(elapsedSeconds);
-    }
     const flicker = 0.6 + 0.4 * Math.sin(elapsedSeconds * 5.3) * Math.sin(elapsedSeconds * 1.7);
     const fireflySeason = this.season === "summer" || this.season === "spring" ? 1 : 0;
     this.firefliesMaterial.opacity = this.sample.night * fireflySeason * 0.85 * flicker;
@@ -696,10 +637,7 @@ export class SkyRig {
     this.domeUniforms.sunDir.value.copy(this.tmpVec.normalize());
     this.domeUniforms.glowColor.value.copy(s.sunColor).lerp(this.tmpColorA.setHex(0xfff4e0), 0.32);
     this.domeUniforms.glowStrength.value = daylight * 0.48;
-    this.cloudUniforms.lightColor.value.setHex(0xfff8ee).lerp(s.sunColor, 0.3).multiplyScalar(0.52 + daylight * 0.48);
-    this.cloudUniforms.shadeColor.value.copy(s.mid).lerp(s.fog, 0.58).multiplyScalar(0.48 + daylight * 0.52);
-    this.cloudUniforms.sunDirection.value.copy(this.domeUniforms.sunDir.value);
-    this.cloudUniforms.opacity.value = 0.62 * (1 - s.night * 0.82);
+    this.domeUniforms.cloudVisibility.value = QUALITY_PROFILES[this.quality].clouds ? 0.58 * (1 - s.night * 0.88) : 0;
 
     const flatSunLength = Math.max(0.001, Math.hypot(sunEast, sunSouth));
     ATMOSPHERE_UNIFORMS.sunAzimuth.value.set(sunEast / flatSunLength, sunSouth / flatSunLength);
@@ -715,7 +653,6 @@ export class SkyRig {
     // material wash; bulb/wire geometry remains owned by the LOTL installation.
     ATMOSPHERE_UNIFORMS.lotlWashAmount.value = lotlIllumination(this.season, this.nightAmount);
     this.domeUniforms.warmth.value = goldenAmount;
-    this.cloudUniforms.sunWarmth.value = goldenAmount;
     ATMOSPHERE_UNIFORMS.nightAmount.value = s.night;
     ATMOSPHERE_UNIFORMS.fogMax.value = s.fogMax * seasonal.fogMaxScale;
     ATMOSPHERE_UNIFORMS.fogDesat.value = 0.19 - s.night * 0.09;
@@ -762,19 +699,7 @@ export class SkyRig {
     return { presetA: "night", presetB: "night", t: 0 };
   }
 
-  private updateClouds(elapsed: number): void {
-    const wrap = 900;
-    for (let i = 0; i < this.cloudSeeds.length; i += 1) {
-      const c = this.cloudSeeds[i]!;
-      const x = this.center.x + ((((c.x + elapsed * c.speed) % (wrap * 2)) + wrap * 2) % (wrap * 2)) - wrap;
-      this.tmpVec.set(x, c.y, this.center.z + c.z);
-      this.tmpQuat.identity();
-      this.tmpScale.set(c.s * c.aspect, c.s, c.s);
-      this.tmpMatrix.compose(this.tmpVec, this.tmpQuat, this.tmpScale);
-      this.clouds.setMatrixAt(i, this.tmpMatrix);
-    }
-    this.clouds.instanceMatrix.needsUpdate = true;
-  }
+
 }
 
 function buildStarGeometry(): THREE.BufferGeometry {
