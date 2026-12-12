@@ -17,6 +17,13 @@ export interface ArchitectureDetailOptions {
   entranceAlongMeters?: number;
   holes?: readonly Vec2[][];
   openingPlan?: FacadeOpeningPlan | null;
+  /** Exact edges whose opening cells are already owned by a custom architectural
+   * assembly. Wall masonry still emits; only duplicate opening placement is
+   * suppressed. */
+  suppressedOpeningEdgeIndices?: readonly number[];
+  /** Exact ownership override for low one-story wallplates whose ground-floor
+   * aperture head does not need the taller-building entablature reserve. */
+  openingTopReserveMeters?: number;
 }
 
 export interface ArchitectureDetailSummary {
@@ -2651,6 +2658,13 @@ export interface FacadeOpeningPlan {
 export interface FacadeOpeningPlanOptions {
   frontEdgeIndex?: number;
   entranceAlongMeters?: number;
+  /** Exact edges whose logical opening cells are owned by a custom assembly;
+   * filtering happens before representation assignment so no upper or duplicate
+   * cell can reactivate on those edges. */
+  suppressedOpeningEdgeIndices?: readonly number[];
+  /** Exact ownership override for low one-story wallplates whose ground-floor
+   * aperture head does not need the taller-building entablature reserve. */
+  openingTopReserveMeters?: number;
 }
 
 function deterministicUnitInterval(key: string): number {
@@ -2791,6 +2805,7 @@ export function planFacadeOpenings(
   // and residential punched censuses both register to it exactly; style-specific
   // detail may project outward, but the logical aperture center cannot drift.
   const firstCenterY = 1.76;
+  const openingTopReserve = options.openingTopReserveMeters ?? 0.76;
 
   interface LogicalCell {
     opening: PlannedFacadeOpening;
@@ -2803,10 +2818,11 @@ export function planFacadeOpenings(
   const ranked = new Map<number, number>();
   [...edges].sort((a, b) => b.length - a.length).forEach((edge, rank) => ranked.set(edge.index, rank));
 
+  const suppressedOpeningEdges = new Set(options.suppressedOpeningEdgeIndices ?? []);
   for (const edge of edges) {
     const edgeCells: LogicalCell[] = [];
     cellsByEdge.set(edge.index, edgeCells);
-    if (edge.length < spec.minEdge) continue;
+    if (edge.length < spec.minEdge || suppressedOpeningEdges.has(edge.index)) continue;
     const endInset = Math.min(style === "classical" ? 1.25 : 0.9, edge.length * 0.17);
     const usable = edge.length - endInset * 2;
     if (usable < openingWidth + 0.35) continue;
@@ -2822,7 +2838,7 @@ export function planFacadeOpenings(
       const along = first + bay * bayPitch;
       for (let floor = 0; floor < floors; floor += 1) {
         const centerY = firstCenterY + floor * floorPitch;
-        const valid = centerY - openingHeight / 2 >= 0.82 && centerY + openingHeight / 2 <= height - 0.76;
+        const valid = centerY - openingHeight / 2 >= 0.82 && centerY + openingHeight / 2 <= height - openingTopReserve;
         if (!valid) continue;
         const key = `${building.id}:e${edge.index}:f${floor}:b${bay}`;
         const opening: PlannedFacadeOpening = {
@@ -3122,6 +3138,7 @@ function pushWindows(
   selectiveDepthPlan?: SelectiveDepthPlan | null,
   exactEntrances?: readonly MccormickEntrancePlacement[],
   openingPlan?: FacadeOpeningPlan | null,
+  suppressedOpeningEdgeIndices?: readonly number[],
 ): number {
   const mccormickDormitory = facade?.typology === "georgian-revival" && isMccormickGeorgianDorm(building.id);
   const spec = windowSpec(style, facade, mccormickDormitory);
@@ -3161,8 +3178,9 @@ function pushWindows(
   const ranked = new Map<number, number>();
   [...edges].sort((a, b) => b.length - a.length).forEach((edge, rank) => ranked.set(edge.index, rank));
   const layouts = new Map<number, { bays: number; first: number; bayOrder: number[] }>();
+  const suppressedOpeningEdges = new Set(suppressedOpeningEdgeIndices ?? []);
   for (const edge of edges) {
-    if (edge.length < spec.minEdge || (ranked.get(edge.index) ?? 99) >= spec.edgeLimit) continue;
+    if (edge.length < spec.minEdge || (ranked.get(edge.index) ?? 99) >= spec.edgeLimit || suppressedOpeningEdges.has(edge.index)) continue;
     const endInset = Math.min(style === "classical" ? 1.25 : 0.9, edge.length * 0.17);
     const usable = edge.length - endInset * 2;
     if (usable < spec.width + 0.35) continue;
@@ -3600,6 +3618,7 @@ export function pushBuildingArchitecture(
   const longest = edges.reduce((best, edge) => (edge.length > (best?.length ?? -1) ? edge : best), undefined as FacadeEdge | undefined);
   const preferred = options.frontEdgeIndex === undefined ? undefined : edges.find((edge) => edge.index === options.frontEdgeIndex);
   const primary = preferred ?? longest;
+  const customOwnedOpeningEdges = new Set(options.suppressedOpeningEdgeIndices ?? []);
   summary.frontEdgeIndex = primary?.index ?? null;
 
   const openingPlan = options.openingPlan !== undefined
@@ -3607,6 +3626,8 @@ export function pushBuildingArchitecture(
     : planFacadeOpenings(building, ring, height, {
       ...(options.frontEdgeIndex === undefined ? {} : { frontEdgeIndex: options.frontEdgeIndex }),
       ...(options.entranceAlongMeters === undefined ? {} : { entranceAlongMeters: options.entranceAlongMeters }),
+      ...(options.suppressedOpeningEdgeIndices === undefined ? {} : { suppressedOpeningEdgeIndices: options.suppressedOpeningEdgeIndices }),
+      ...(options.openingTopReserveMeters === undefined ? {} : { openingTopReserveMeters: options.openingTopReserveMeters }),
     });
   // Storefront and other deliberately out-of-scope opening systems retain the
   // legacy bounded selective-depth path. Punched masonry uses the selective
@@ -3662,7 +3683,7 @@ export function pushBuildingArchitecture(
     summary.cornerStorefrontAwningBays += storefront.awningBays;
     summary.entrances = 1;
     summary.primaryEntranceEvidence = options.entranceAlongMeters === undefined ? "typology-inferred" : "mapped-osm";
-  } else if (!options.skipEntrance && primary && primary.length > 5.2 && !isParking && building.kind !== "parking" && mccormickEntrances.length === 0) {
+  } else if (!options.skipEntrance && primary && !customOwnedOpeningEdges.has(primary.index) && primary.length > 5.2 && !isParking && building.kind !== "parking" && mccormickEntrances.length === 0) {
     const serviceDoor = detailFacade?.entrance === "service";
     const entranceAllowed = detailFacade === undefined || detailFacade.confidence !== "fallback" || serviceDoor;
     if ((style !== "sparse" || serviceDoor) && detailFacade?.entrance !== "none" && entranceAllowed) {
@@ -3747,6 +3768,7 @@ export function pushBuildingArchitecture(
       selectiveDepthPlan,
       mccormickEntrances,
       openingPlan,
+      options.suppressedOpeningEdgeIndices,
     );
   if (!isParking && options.holes && options.holes.length > 0) {
     const courtyard = pushCourtyardArchitecture(solid, glazing, building, options.holes, height, style, options.skipRoofline ?? false, rng, detailFacade);

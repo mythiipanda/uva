@@ -1,5 +1,6 @@
 import type { WorldBuilding } from "@/types/world";
 import { hashString, mulberry32, signedArea } from "./geo";
+import { LAWN_RANGE_MASSING_EVIDENCE_BY_ID } from "./lawn-range-evidence";
 import { MEASURED_BUILDING_HEIGHT_BY_ID, MEASURED_BUILDING_HEIGHT_IDS } from "./measured-building-evidence";
 
 export const BRANDON_BOUNDED_INFERRED_HEIGHT_BY_ID: ReadonlyMap<string, number> = new Map([
@@ -39,6 +40,13 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 export function resolveBuildingHeight(building: WorldBuilding): number {
+  const lawnRangeEvidence = LAWN_RANGE_MASSING_EVIDENCE_BY_ID.get(building.id);
+  if (lawnRangeEvidence) {
+    if (lawnRangeEvidence.wallPlateMeters > lawnRangeEvidence.maximumWallPlateMeters) {
+      throw new Error(`Lawn connector ${building.id} evidence exceeds the bounded wallplate cap`);
+    }
+    return lawnRangeEvidence.wallPlateMeters;
+  }
   const measured = MEASURED_BUILDING_HEIGHT_BY_ID.get(building.id);
   if (measured) return Math.max(1.5, measured.heightMeters);
   const boundedInferred = BRANDON_BOUNDED_INFERRED_HEIGHT_BY_ID.get(building.id);
