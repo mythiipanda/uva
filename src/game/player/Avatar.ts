@@ -110,6 +110,28 @@ function createLoftGeometry(rings: readonly LoftRing[], radialSegments: number, 
   return geometry;
 }
 
+/** Deterministic broad value shading encoded as normalized grayscale vertex
+ * colors. This deliberately uses byte colors rather than floats: the whole
+ * avatar's added vertex-color memory stays far below the construction budget. */
+function applyVertexShading<T extends THREE.BufferGeometry>(
+  geometry: T,
+  shadeAt: number | ((x: number, y: number, z: number) => number) = 1,
+): T {
+  const positions = geometry.attributes.position!;
+  const colors = new Uint8Array(positions.count * 3);
+  for (let i = 0; i < positions.count; i += 1) {
+    const shade = typeof shadeAt === "number"
+      ? shadeAt
+      : shadeAt(positions.getX(i), positions.getY(i), positions.getZ(i));
+    const value = Math.round(THREE.MathUtils.clamp(shade, 0, 1) * 255);
+    colors[i * 3] = value;
+    colors[i * 3 + 1] = value;
+    colors[i * 3 + 2] = value;
+  }
+  geometry.setAttribute("color", new THREE.Uint8BufferAttribute(colors, 3, true));
+  return geometry;
+}
+
 interface ShoeSection {
   z: number;
   halfWidth: number;
@@ -153,6 +175,34 @@ function createShoeGeometry(sections: readonly ShoeSection[]): THREE.BufferGeome
   return geometry;
 }
 
+/** Twelve-triangle open hair shell over the crown, back of head, and nape.
+ * Three columns and four rows are sufficient at walking scale; the shell is
+ * anatomy/head ownership rather than a separate accessory mesh family. */
+function createHairCapGeometry(): THREE.BufferGeometry {
+  const rows = [
+    [[-0.052, 0.348, -0.002], [0, 0.355, 0.018], [0.052, 0.348, -0.002]],
+    [[-0.112, 0.302, 0.088], [0, 0.31, 0.126], [0.112, 0.302, 0.088]],
+    [[-0.128, 0.208, 0.102], [0, 0.212, 0.146], [0.128, 0.208, 0.102]],
+    [[-0.108, 0.104, 0.092], [0, 0.104, 0.126], [0.108, 0.104, 0.092]],
+  ] as const;
+  const positions = rows.flat().flat();
+  const indices: number[] = [];
+  for (let row = 0; row < rows.length - 1; row += 1) {
+    for (let column = 0; column < 2; column += 1) {
+      const a = row * 3 + column;
+      const b = a + 1;
+      const c = a + 3;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
 export function strideCycleLength(speed: number): number {
   return Math.min(3.1, Math.max(1.55, 1.55 + Math.max(0, speed) * 0.18));
 }
@@ -166,12 +216,13 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
   const skin = customization.skinTone ?? "#e0a884";
   const shirt = customization.shirtColor ?? "#e57200";
   const pants = customization.pantsColor ?? "#232d4b";
-  const accent = customization.accentColor ?? "#e57200";
+  const accent = customization.accentColor ?? "#232d4b";
   const hat = customization.hat ?? "none";
 
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
   const trackGeometry = <T extends THREE.BufferGeometry>(geometry: T): T => {
+    if (!geometry.attributes.color) applyVertexShading(geometry, 1);
     geometries.push(geometry);
     return geometry;
   };
@@ -180,11 +231,11 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
     return material;
   };
 
-  const skinMat = trackMaterial(new THREE.MeshStandardMaterial({ color: skin, roughness: 0.82 }));
-  const shirtMat = trackMaterial(new THREE.MeshStandardMaterial({ color: shirt, roughness: 0.78 }));
-  const pantsMat = trackMaterial(new THREE.MeshStandardMaterial({ color: pants, roughness: 0.84 }));
-  const accentMat = trackMaterial(new THREE.MeshStandardMaterial({ color: accent, roughness: 0.7 }));
-  const darkMat = trackMaterial(new THREE.MeshStandardMaterial({ color: "#221a14", roughness: 0.9 }));
+  const skinMat = trackMaterial(new THREE.MeshLambertMaterial({ color: skin, vertexColors: true }));
+  const shirtMat = trackMaterial(new THREE.MeshLambertMaterial({ color: shirt, vertexColors: true }));
+  const pantsMat = trackMaterial(new THREE.MeshLambertMaterial({ color: pants, vertexColors: true }));
+  const accentMat = trackMaterial(new THREE.MeshLambertMaterial({ color: accent, vertexColors: true }));
+  const darkMat = trackMaterial(new THREE.MeshLambertMaterial({ color: "#221a14", vertexColors: true }));
 
   const group = new THREE.Group();
   group.name = "uva-avatar";
@@ -203,25 +254,26 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
   hips.add(legL, legR);
 
   // Pants are one continuous loft per hip joint: thigh width at the hip,
-  // narrowing through the calf to the ankle. They intentionally remain faceted
-  // and restrained rather than inflated/capsular.
-  const legGeo = trackGeometry(createLoftGeometry([
-    { y: -0.43, rx: 0.052, rz: 0.055 },
-    { y: -0.25, rx: 0.073, rz: 0.068 },
+  // narrowing through the calf to the ankle. The long lower ring restores a
+  // human hip-to-sole proportion while the existing hip-joint animation remains
+  // unchanged; ankle vertices carry a restrained darker cloth-value band.
+  const legGeo = trackGeometry(applyVertexShading(createLoftGeometry([
+    { y: -0.74, rx: 0.052, rz: 0.055 },
+    { y: -0.39, rx: 0.073, rz: 0.068 },
     { y: -0.02, rx: 0.092, rz: 0.086 },
-  ], 5));
-  const shoeGeo = trackGeometry(createShoeGeometry([
+  ], 5), (_x, y) => y < -0.7 ? 0.84 : y < -0.3 ? 0.96 : 1));
+  const shoeGeo = trackGeometry(applyVertexShading(createShoeGeometry([
     { z: 0.105, halfWidth: 0.068, soleY: -0.055, topY: 0.04 },
     { z: -0.015, halfWidth: 0.083, soleY: -0.055, topY: 0.035 },
     { z: -0.15, halfWidth: 0.048, soleY: -0.055, topY: 0.008 },
-  ]));
+  ]), (_x, y) => y < -0.05 ? 0.9 : 1));
   for (const [leg, side] of [[legL, "left"], [legR, "right"]] as const) {
     const limb = new THREE.Mesh(legGeo, pantsMat);
     limb.name = `avatar-${side}-pants-leg`;
     leg.add(limb);
     const shoe = new THREE.Mesh(shoeGeo, darkMat);
     shoe.name = `avatar-${side}-shoe`;
-    shoe.position.set(0, -0.465, 0);
+    shoe.position.set(0, -0.78, 0);
     leg.add(shoe);
   }
 
@@ -233,19 +285,19 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
   // A four-ring shirt last: hip hem, narrower waist, broader chest, and gently
   // wider shoulders. This supplies human taper without adding a separate pelvis,
   // chest rig, or any change to the existing torso joint semantics.
-  const torsoMesh = new THREE.Mesh(trackGeometry(createLoftGeometry([
+  const torsoMesh = new THREE.Mesh(trackGeometry(applyVertexShading(createLoftGeometry([
     { y: 0.015, rx: 0.17, rz: 0.095 },
     { y: 0.16, rx: 0.145, rz: 0.083 },
     { y: 0.36, rx: 0.185, rz: 0.102 },
     { y: 0.535, rx: 0.215, rz: 0.105 },
-  ], 6)), shirtMat);
+  ], 6), (_x, y) => y < 0.04 ? 0.86 : y < 0.18 ? 0.94 : 1)), shirtMat);
   torsoMesh.name = "avatar-tapered-shirt-torso";
   torso.add(torsoMesh);
 
-  const collar = new THREE.Mesh(trackGeometry(createLoftGeometry([
+  const collar = new THREE.Mesh(trackGeometry(applyVertexShading(createLoftGeometry([
     { y: 0.525, rx: 0.153, rz: 0.108 },
     { y: 0.585, rx: 0.132, rz: 0.094 },
-  ], 6, false)), accentMat);
+  ], 6, false), (_x, y) => y < 0.55 ? 0.84 : 0.94)), accentMat);
   collar.name = "avatar-accent-collar";
   torso.add(collar);
 
@@ -257,17 +309,17 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
   armR.position.set(0.29, 0.5, 0);
   torso.add(armL, armR);
 
-  const sleeveGeo = trackGeometry(createLoftGeometry([
+  const sleeveGeo = trackGeometry(applyVertexShading(createLoftGeometry([
     { y: -0.005, rx: 0.075, rz: 0.078 },
     { y: -0.15, rx: 0.064, rz: 0.066 },
-    { y: -0.295, rx: 0.052, rz: 0.055 },
-  ], 5));
-  const handGeo = trackGeometry(createLoftGeometry([
-    { y: -0.285, rx: 0.052, rz: 0.055 },
-    { y: -0.39, rx: 0.043, rz: 0.045 },
-    { y: -0.475, rx: 0.052, rz: 0.058 },
-    { y: -0.525, rx: 0.032, rz: 0.036 },
-  ], 4));
+    { y: -0.295, rx: 0.06, rz: 0.063 },
+  ], 5), (_x, y) => y < -0.27 ? 0.84 : y < -0.12 ? 0.95 : 1));
+  const handGeo = trackGeometry(applyVertexShading(createLoftGeometry([
+    { y: -0.285, rx: 0.047, rz: 0.034 },
+    { y: -0.39, rx: 0.055, rz: 0.03 },
+    { y: -0.475, rx: 0.064, rz: 0.035 },
+    { y: -0.525, rx: 0.034, rz: 0.02 },
+  ], 4), (_x, y) => y < -0.49 ? 0.9 : y < -0.38 ? 0.96 : 1));
   for (const [arm, side] of [[armL, "left"], [armR, "right"]] as const) {
     const sleeve = new THREE.Mesh(sleeveGeo, shirtMat);
     sleeve.name = `avatar-${side}-shirt-sleeve`;
@@ -284,17 +336,25 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
 
   // Cranium, cheek, jaw, and crown rings keep the head recognizably cranial at
   // walking scale while avoiding both the former cube and uncanny facial detail.
-  const skull = new THREE.Mesh(trackGeometry(createLoftGeometry([
+  const skull = new THREE.Mesh(trackGeometry(applyVertexShading(createLoftGeometry([
+    { y: -0.075, rx: 0.068, rz: 0.058 },
     { y: 0.015, rx: 0.1, rz: 0.09 },
     { y: 0.075, rx: 0.135, rz: 0.118 },
     { y: 0.18, rx: 0.153, rz: 0.135 },
     { y: 0.29, rx: 0.132, rz: 0.116 },
     { y: 0.345, rx: 0.045, rz: 0.04 },
-  ], 5)), skinMat);
+  ], 5), (_x, y) => y < -0.04 ? 0.8 : y < 0.04 ? 0.92 : 1)), skinMat);
   skull.name = "avatar-ellipsoid-skull";
   head.add(skull);
 
-  const eyeGeo = trackGeometry(new THREE.CircleGeometry(0.018, 5));
+  const hair = new THREE.Mesh(
+    trackGeometry(applyVertexShading(createHairCapGeometry(), (_x, y) => y < 0.13 ? 0.86 : 0.98)),
+    darkMat,
+  );
+  hair.name = "avatar-hair-cap-back";
+  head.add(hair);
+
+  const eyeGeo = trackGeometry(new THREE.CircleGeometry(0.018, 4));
   const eyeL = new THREE.Mesh(eyeGeo, darkMat);
   eyeL.name = "avatar-left-eye";
   eyeL.position.set(-0.055, 0.2, -0.126);
@@ -309,14 +369,14 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
 
   if (hat === "cap") {
     const dome = new THREE.Mesh(
-      trackGeometry(new THREE.SphereGeometry(0.2, 6, 4, 0, Math.PI * 2, 0, Math.PI / 2)),
+      trackGeometry(applyVertexShading(new THREE.SphereGeometry(0.2, 6, 4, 0, Math.PI * 2, 0, Math.PI / 2), (_x, y) => y < 0.035 ? 0.82 : 1)),
       accentMat,
     );
     dome.name = "avatar-cap-dome";
     dome.scale.set(1, 0.82, 0.95);
     dome.position.y = 0.315;
     head.add(dome);
-    const brimGeo = trackGeometry(new THREE.BoxGeometry(0.27, 0.025, 0.22));
+    const brimGeo = trackGeometry(applyVertexShading(new THREE.BoxGeometry(0.27, 0.025, 0.22), (_x, y) => y < 0 ? 0.8 : 1));
     const brimPositions = brimGeo.attributes.position!;
     for (let i = 0; i < brimPositions.count; i += 1) {
       if (brimPositions.getZ(i) < 0) {
@@ -330,7 +390,7 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
     brim.position.set(0, 0.325, -0.22);
     head.add(brim);
   } else if (hat === "beanie") {
-    const capMesh = new THREE.Mesh(trackGeometry(new THREE.SphereGeometry(0.21, 6, 4)), pantsMat);
+    const capMesh = new THREE.Mesh(trackGeometry(applyVertexShading(new THREE.SphereGeometry(0.21, 6, 4), (_x, y) => y < -0.12 ? 0.9 : 1)), pantsMat);
     capMesh.name = "avatar-beanie-crown";
     capMesh.scale.set(1, 0.65, 1);
     capMesh.position.y = 0.32;
@@ -340,11 +400,11 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
     pom.position.y = 0.46;
     head.add(pom);
   } else if (hat === "cavalier") {
-    const brim = new THREE.Mesh(trackGeometry(new THREE.CylinderGeometry(0.34, 0.34, 0.03, 8)), darkMat);
+    const brim = new THREE.Mesh(trackGeometry(applyVertexShading(new THREE.CylinderGeometry(0.34, 0.34, 0.03, 6), (_x, y) => y < 0 ? 0.84 : 1)), darkMat);
     brim.name = "avatar-cavalier-brim";
     brim.position.y = 0.33;
     head.add(brim);
-    const crown = new THREE.Mesh(trackGeometry(new THREE.CylinderGeometry(0.15, 0.18, 0.17, 6)), darkMat);
+    const crown = new THREE.Mesh(trackGeometry(new THREE.CylinderGeometry(0.15, 0.18, 0.17, 5)), darkMat);
     crown.name = "avatar-cavalier-crown";
     crown.position.y = 0.42;
     head.add(crown);

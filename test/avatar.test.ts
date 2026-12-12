@@ -98,31 +98,117 @@ describe("avatar human form reconstruction", () => {
     });
     let meshes = 0;
     let triangles = 0;
+    let vertexColorBytes = 0;
     const materials = new Set<THREE.Material>();
+    const geometries = new Set<THREE.BufferGeometry>();
     let textures = 0;
     avatar.group.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
       meshes += 1;
       triangles += triangleCount(object.geometry);
+      if (!geometries.has(object.geometry)) {
+        geometries.add(object.geometry);
+        const color = object.geometry.attributes.color as THREE.BufferAttribute | undefined;
+        expect(color, `${object.name} vertex colors`).toBeDefined();
+        vertexColorBytes += color?.array.byteLength ?? 0;
+      }
       for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
         materials.add(material);
+        expect(material).toBeInstanceOf(THREE.MeshLambertMaterial);
+        expect((material as THREE.MeshLambertMaterial).vertexColors).toBe(true);
         for (const value of Object.values(material)) {
           if (value instanceof THREE.Texture) textures += 1;
         }
       }
     });
-    expect(meshes).toBeLessThanOrEqual(16);
+    expect(meshes).toBeLessThanOrEqual(17);
     expect(triangles).toBeLessThanOrEqual(420);
+    expect(triangles).toBe({ none: 364, cap: 418, beanie: 416, cavalier: 420 }[hat]);
     expect(materials.size).toBeLessThanOrEqual(5);
     expect(textures).toBe(0);
+    expect(vertexColorBytes).toBeGreaterThan(0);
+    expect(vertexColorBytes).toBeLessThanOrEqual(3.5 * 1024);
     avatar.dispose();
+  });
+
+  it("grounds the longer legs with a neutral sole clearance in the audited contact band", () => {
+    const avatar = createAvatar();
+    const hipHeight = 0.86;
+    const shoe = avatar.group.getObjectByName("avatar-left-shoe") as THREE.Mesh;
+    const pants = avatar.group.getObjectByName("avatar-left-pants-leg") as THREE.Mesh;
+    shoe.geometry.computeBoundingBox();
+    pants.geometry.computeBoundingBox();
+    const soleClearance = hipHeight + shoe.position.y + shoe.geometry.boundingBox!.min.y;
+    const hipToVisibleSole = hipHeight - soleClearance;
+    expect(soleClearance).toBeGreaterThanOrEqual(0.015);
+    expect(soleClearance).toBeLessThanOrEqual(0.035);
+    expect(hipToVisibleSole).toBeGreaterThanOrEqual(0.8);
+    expect(pants.geometry.boundingBox!.min.y).toBeLessThanOrEqual(-0.73);
+    avatar.dispose();
+  });
+
+  it("keeps shoe soles above ground through walking and realistic landing recovery", () => {
+    const minimumSoleY = (avatar: ReturnType<typeof createAvatar>): number => {
+      avatar.group.updateMatrixWorld(true);
+      const box = new THREE.Box3();
+      let minimum = Infinity;
+      for (const side of ["left", "right"] as const) {
+        const shoe = avatar.group.getObjectByName(`avatar-${side}-shoe`) as THREE.Mesh;
+        box.setFromObject(shoe);
+        minimum = Math.min(minimum, box.min.y);
+      }
+      return minimum;
+    };
+
+    const walking = createAvatar();
+    let walkingMinimum = Infinity;
+    for (let frame = 1; frame <= 240; frame += 1) {
+      const z = -frame * 0.045;
+      walking.update(1 / 60, transformFor("walk", z), 0, { speed: 2.7, vx: 0, vz: -2.7, grounded: true });
+      walkingMinimum = Math.min(walkingMinimum, minimumSoleY(walking));
+    }
+    expect(walkingMinimum).toBeGreaterThan(0.015);
+    walking.dispose();
+
+    const landing = createAvatar();
+    let landingMinimum = Infinity;
+    for (let frame = 1; frame <= 90; frame += 1) {
+      const elapsed = frame / 60;
+      landing.update(1 / 60, transformFor("idle"), 0, { speed: 0, grounded: true, landingRecovery: Math.max(0, 0.34 - elapsed) });
+      landingMinimum = Math.min(landingMinimum, minimumSoleY(landing));
+    }
+    expect(landingMinimum).toBeGreaterThan(0);
+    landing.dispose();
+  });
+
+  it.each(["none", "cap", "beanie", "cavalier"] as const)("keeps one low-cost hair mass visible for %s hats", (hat) => {
+    const avatar = createAvatar({ hat });
+    const hair = avatar.group.getObjectByName("avatar-hair-cap-back") as THREE.Mesh | undefined;
+    expect(hair).toBeDefined();
+    expect(triangleCount(hair!.geometry)).toBe(12);
+    expect((hair!.material as THREE.MeshLambertMaterial).color.getHexString()).toBe("221a14");
+    avatar.dispose();
+  });
+
+  it("uses UVA blue fallback accent while preserving explicit accent overrides", () => {
+    const fallback = createAvatar({ hat: "cap", shirtColor: "#e57200" });
+    const collar = fallback.group.getObjectByName("avatar-accent-collar") as THREE.Mesh;
+    const cap = fallback.group.getObjectByName("avatar-cap-dome") as THREE.Mesh;
+    expect((collar.material as THREE.MeshLambertMaterial).color.getHexString()).toBe("232d4b");
+    expect((cap.material as THREE.MeshLambertMaterial).color.getHexString()).toBe("232d4b");
+    fallback.dispose();
+
+    const explicit = createAvatar({ hat: "cap", accentColor: "#444444" });
+    const explicitCollar = explicit.group.getObjectByName("avatar-accent-collar") as THREE.Mesh;
+    expect((explicitCollar.material as THREE.MeshLambertMaterial).color.getHexString()).toBe("444444");
+    explicit.dispose();
   });
 
   it("keeps customization colors on the intended clothing, skin, shoe, and accent owners", () => {
     const avatar = createAvatar({ hat: "cap", skinTone: "#111111", shirtColor: "#222222", pantsColor: "#333333", accentColor: "#444444" });
     const colorOf = (name: string) => {
       const mesh = avatar.group.getObjectByName(name) as THREE.Mesh;
-      return (mesh.material as THREE.MeshStandardMaterial).color.getHexString();
+      return (mesh.material as THREE.MeshLambertMaterial).color.getHexString();
     };
     expect(colorOf("avatar-tapered-shirt-torso")).toBe("222222");
     expect(colorOf("avatar-left-pants-leg")).toBe("333333");
@@ -144,7 +230,7 @@ describe("avatar human form reconstruction", () => {
     });
     const colorOf = (avatar: ReturnType<typeof createAvatar>, name: string) => {
       const mesh = avatar.group.getObjectByName(name) as THREE.Mesh | undefined;
-      return mesh ? (mesh.material as THREE.MeshStandardMaterial).color.getHexString() : null;
+      return mesh ? (mesh.material as THREE.MeshLambertMaterial).color.getHexString() : null;
     };
 
     const none = make("none");

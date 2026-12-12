@@ -64,6 +64,7 @@ const scratchQuat = new THREE.Quaternion();
 const scratchScale = new THREE.Vector3();
 const scratchEuler = new THREE.Euler();
 const scratchColor = new THREE.Color();
+const scratchAshMetadataColor = new THREE.Color();
 const scratchAutumnColor = new THREE.Color();
 const scratchHsl = { h: 0, s: 0, l: 0 };
 
@@ -98,6 +99,64 @@ const CONSOLIDATED_CANOPY_SHAPE_CODES: Record<CanopyArchetype, number> = {
 // pilot sequence. The neighboring ash-aligned trees remain procedural rather
 // than receiving an invented maple silhouette.
 export const LEAFSET027_PHOTO_PILOT_TREE_IDS = ["n3465657217", "n3465657194", "n3465656975"] as const;
+
+/** Exact Wolf Josey/OSM crosswalk-approved ash cohort for the measured bark
+ * pilot. These are the only trees whose trunk instance color becomes negative-
+ * red species metadata; every other tree keeps its ordinary positive albedo. */
+export const ASH_BARK_GREEN_PILOT_TREE_IDS = ["n3465657226", "n3465656973"] as const;
+export const ASH_BARK_WHITE_PILOT_TREE_IDS = ["n3465657225", "n3465657211", "n3465657195", "n3465656987", "n3465656980"] as const;
+export const ASH_BARK_PILOT_TREE_IDS = [...ASH_BARK_GREEN_PILOT_TREE_IDS, ...ASH_BARK_WHITE_PILOT_TREE_IDS] as const;
+export type AshBarkSpecies = "green" | "white";
+const ASH_BARK_SPECIES_BY_TREE_ID = new Map<string, AshBarkSpecies>([
+  ...ASH_BARK_GREEN_PILOT_TREE_IDS.map((id) => [id, "green"] as const),
+  ...ASH_BARK_WHITE_PILOT_TREE_IDS.map((id) => [id, "white"] as const),
+]);
+export const ASH_BARK_METADATA_GREEN_BASE = 302000;
+export const ASH_BARK_METADATA_WHITE_BASE = 302100;
+export const ASH_BARK_METADATA_VARIANT_COUNT = 100;
+
+export interface AshBarkMeasuredParameters {
+  fineSpacingMeters: number;
+  coarseSpacingMeters: number;
+  crestWidthMeters: number;
+  apertureWidthMeters: number;
+  verticalPitchMeters: number;
+  reliefDepthMeters: number;
+  primarySlope: number;
+  coarseSlopeA: number;
+  coarseSlopeB: number;
+}
+
+/** Evidence-constrained pilot values from R1BARKMETRIC0 section 8.2. Fine and
+ * coarse tangential scales are measured exact-species envelopes; relief is a
+ * deliberately conservative shader bump envelope, not a claimed population
+ * distribution. White-ash vertical pitch remains unresolved evidence, so it is
+ * exposed as a sensitivity parameter rather than documented as measured. */
+export const ASH_BARK_PARAMETERS: Record<AshBarkSpecies, AshBarkMeasuredParameters> = {
+  green: {
+    fineSpacingMeters: 0.026,
+    coarseSpacingMeters: 0.046,
+    crestWidthMeters: 0.018,
+    apertureWidthMeters: 0.007,
+    verticalPitchMeters: 0.13,
+    reliefDepthMeters: 0.016,
+    primarySlope: 0.32,
+    coarseSlopeA: 0.36,
+    coarseSlopeB: 0.31,
+  },
+  white: {
+    fineSpacingMeters: 0.026,
+    coarseSpacingMeters: 0.035,
+    crestWidthMeters: 0.015,
+    apertureWidthMeters: 0.002,
+    verticalPitchMeters: 0.12,
+    reliefDepthMeters: 0.011,
+    primarySlope: 0.28,
+    coarseSlopeA: 0.3,
+    coarseSlopeB: 0.27,
+  },
+};
+export const ASH_BARK_WHITE_VERTICAL_PITCH_SENSITIVITY_METERS = [0.09, 0.18] as const;
 
 type TreeBand = 0 | 1 | 2 | 3;
 
@@ -1161,9 +1220,192 @@ export function buildWinterWoodGeometry(tier: "near" | "mid", component: "struct
 export const TRUNK_CLOSE_FADE_START_METERS = 1.2;
 export const TRUNK_CLOSE_FADE_END_METERS = 5.2;
 
+function ashFract(value: number): number {
+  return value - Math.floor(value);
+}
+
+function ashHash12(x: number, y: number): number {
+  return ashFract(Math.sin(x * 127.1 + y * 311.7) * 43758.5453123);
+}
+
+function ashSmooth01(value: number): number {
+  const t = Math.max(0, Math.min(1, value));
+  return t * t * (3 - 2 * t);
+}
+
+/** Seam-continuous value noise on the periodic cylindrical angular coordinate.
+ * `cellsAround` is an integer lattice count per turn; the x lattice indices wrap
+ * explicitly, so noise and its smooth interpolation join exactly at +/-pi. */
+function ashPeriodicValueNoise(angularTurns: number, verticalCoordinate: number, cellsAround: number, seed: number): number {
+  const x = angularTurns * cellsAround + seed;
+  const y = verticalCoordinate - seed * 0.37;
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = ashSmooth01(x - ix);
+  const fy = ashSmooth01(y - iy);
+  const wrap = (index: number) => ((index % cellsAround) + cellsAround) % cellsAround;
+  const x0 = wrap(ix);
+  const x1 = wrap(ix + 1);
+  const a = ashHash12(x0, iy);
+  const b = ashHash12(x1, iy);
+  const c = ashHash12(x0, iy + 1);
+  const d = ashHash12(x1, iy + 1);
+  return (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy;
+}
+
+function ashSmoothstep(edge0: number, edge1: number, value: number): number {
+  return ashSmooth01((value - edge0) / (edge1 - edge0));
+}
+
+/** Periodic ridge profile in physical metres. The plateau widths are explicit
+ * evidence parameters: broad crest, narrow flat-bottomed surface aperture, and
+ * a short rounded transition rather than a sinusoidal broad albedo wave. */
+export function ashBarkRidgeProfile(cycles: number, spacingMeters: number, crestWidthMeters: number, apertureWidthMeters: number): number {
+  const distance = Math.abs(ashFract(cycles + 0.5) - 0.5) * spacingMeters;
+  const crestEdge = crestWidthMeters * 0.5;
+  const apertureEdge = spacingMeters * 0.5 - apertureWidthMeters * 0.5;
+  if (distance <= crestEdge) return 1;
+  if (distance >= apertureEdge) return 0;
+  return 1 - ashSmooth01((distance - crestEdge) / Math.max(apertureEdge - crestEdge, 0.000001));
+}
+
+/** TypeScript twin of the exact-owner GLSL heightfield. Coordinates are
+ * physical cylindrical metres: tangential arc length `s` and vertical bole
+ * height `y`. The two scales interact multiplicatively: narrow primary
+ * fissures own the deepest recesses, while warped diagonal coarse families
+ * group and modulate them into imperfect interlace. */
+export function ashBarkHeight01(species: AshBarkSpecies, tangentialMeters: number, verticalMeters: number, variantUnit: number, referenceRadiusMeters = species === "green" ? 0.5 : 0.42): number {
+  const p = ASH_BARK_PARAMETERS[species];
+  const seed = variantUnit * 19.73 + (species === "green" ? 4.17 : 11.31);
+  const yPitch = verticalMeters / p.verticalPitchMeters;
+  const radius = Math.max(referenceRadiusMeters, 0.05);
+  const circumference = Math.PI * 2 * radius;
+  // Angular frequencies are integers per cylindrical turn. That makes every
+  // carrier exactly seam-continuous at +/-pi while rounding keeps the physical
+  // spacing at the pilot reference radius inside the measured envelopes.
+  const fineFrequency = Math.max(8, Math.round(circumference / p.fineSpacingMeters));
+  const coarseFrequency = Math.max(3, Math.round(circumference / p.coarseSpacingMeters));
+  const fineSpacing = circumference / fineFrequency;
+  const coarseSpacing = circumference / coarseFrequency;
+  const angularTurns = tangentialMeters / circumference;
+
+  const fineWarpA = (ashPeriodicValueNoise(angularTurns, verticalMeters * 0.53, 9, seed) - 0.5) * 0.26;
+  // Reuse the already evaluated warped carrier with an offset for the sparse
+  // secondary/branching crest. Branch localization comes from independent
+  // split noise below; this avoids another full noise octave in the fragment.
+  const fineWarpB = fineWarpA * 0.87 - 0.09;
+  const primaryCycles = angularTurns * fineFrequency + (verticalMeters * p.primarySlope) / fineSpacing + fineWarpA;
+  const secondaryCycles = angularTurns * fineFrequency + (verticalMeters * p.primarySlope * 0.86) / fineSpacing + 0.47 + fineWarpB;
+  const primary = ashBarkRidgeProfile(primaryCycles, fineSpacing, p.crestWidthMeters, p.apertureWidthMeters);
+  const secondary = ashBarkRidgeProfile(secondaryCycles, fineSpacing, p.crestWidthMeters * 0.82, p.apertureWidthMeters);
+  // A localized secondary crest appears/disappears over vertical pitch-scale
+  // domains. Because the primary remains present, this forms branching and
+  // merging ridges rather than a second globally repeating lattice.
+  const splitNoise = ashPeriodicValueNoise(angularTurns, yPitch * 0.69, coarseFrequency, seed * 1.73);
+  const splitWeight = ashSmoothstep(0.68, 0.92, splitNoise);
+  const branchWeight = ashSmoothstep(0.3, 0.78, splitWeight);
+  const fine = Math.max(primary, secondary * branchWeight);
+
+  const coarseWarpA = (ashPeriodicValueNoise(angularTurns, verticalMeters * 0.29, 7, seed * 0.31) - 0.5) * 0.56;
+  const coarseWarpB = (ashPeriodicValueNoise(angularTurns, verticalMeters * 0.33, 5, seed * 0.23) - 0.5) * 0.58;
+  const coarseCyclesA = angularTurns * coarseFrequency + (verticalMeters * p.coarseSlopeA) / coarseSpacing + coarseWarpA;
+  const coarseCyclesB = angularTurns * coarseFrequency - (verticalMeters * p.coarseSlopeB) / coarseSpacing + 0.31 + coarseWarpB;
+  const coarseA = ashBarkRidgeProfile(coarseCyclesA, coarseSpacing, p.crestWidthMeters, p.apertureWidthMeters * 1.35);
+  const coarseB = ashBarkRidgeProfile(coarseCyclesB, coarseSpacing, p.crestWidthMeters * 0.9, p.apertureWidthMeters * 1.35);
+  const familyNoise = ashPeriodicValueNoise(angularTurns, yPitch * 0.41, Math.max(3, Math.round(coarseFrequency * 0.39)), seed * 2.11);
+  const familyA = ashSmoothstep(0.5, 0.78, familyNoise);
+  const familyB = 1 - ashSmoothstep(0.22, 0.5, familyNoise);
+  const coarseNetwork = Math.max(coarseA * (0.08 + familyA * 0.92), coarseB * (0.08 + familyB * 0.92));
+  const coarse = coarseNetwork;
+
+  const fineWithinPlates = fine * (0.38 + coarse * 0.62);
+  return Math.min(1, Math.max(0, fineWithinPlates));
+}
+
+/** Physical conservative bump depth in metres. No geometry is displaced; this
+ * is the measured heightfield represented by the normal/albedo hybrid. */
+export function ashBarkHeightMeters(species: AshBarkSpecies, tangentialMeters: number, verticalMeters: number, variantUnit: number, referenceRadiusMeters?: number): number {
+  return ashBarkHeight01(species, tangentialMeters, verticalMeters, variantUnit, referenceRadiusMeters) * ASH_BARK_PARAMETERS[species].reliefDepthMeters;
+}
+
 function applyWoodBarkDetailMaterial(material: THREE.MeshLambertMaterial, simplifiedBranchDetail = false): void {
   const baseOnBeforeCompile = material.onBeforeCompile;
   const baseCacheKey = material.customProgramCacheKey;
+  const green = ASH_BARK_PARAMETERS.green;
+  const white = ASH_BARK_PARAMETERS.white;
+  const greenBase = new THREE.Color(TREE_TRUNK).offsetHSL(-0.006, 0.005, 0.026);
+  const whiteBase = new THREE.Color(TREE_TRUNK).offsetHSL(0.004, -0.055, 0.045);
+  const colorGlsl = (color: THREE.Color) => `vec3(${color.r.toFixed(6)}, ${color.g.toFixed(6)}, ${color.b.toFixed(6)})`;
+  const f = (value: number) => value.toFixed(7);
+  const ashFunctions = simplifiedBranchDetail ? "" : /* glsl */ `
+float uvaAshHash12(vec2 p) {
+  return fract(sin(p.x * 127.1 + p.y * 311.7) * 43758.5453123);
+}
+float uvaAshRidgeProfile(float cycles, float spacingMeters, float crestWidthMeters, float apertureWidthMeters) {
+  float ridgeDistance = abs(fract(cycles + 0.5) - 0.5) * spacingMeters;
+  float crestEdge = crestWidthMeters * 0.5;
+  float apertureEdge = spacingMeters * 0.5 - apertureWidthMeters * 0.5;
+  return 1.0 - smoothstep(crestEdge, apertureEdge, ridgeDistance);
+}
+float uvaAshPeriodicValueNoise(float angularTurns, float verticalCoordinate, float cellsAround, float seed) {
+  float x = angularTurns * cellsAround + seed;
+  float y = verticalCoordinate - seed * 0.37;
+  vec2 i = floor(vec2(x, y));
+  vec2 fp = fract(vec2(x, y));
+  vec2 u = fp * fp * (3.0 - 2.0 * fp);
+  float x0 = mod(i.x, cellsAround);
+  float x1 = mod(i.x + 1.0, cellsAround);
+  float a = uvaAshHash12(vec2(x0, i.y));
+  float b = uvaAshHash12(vec2(x1, i.y));
+  float c = uvaAshHash12(vec2(x0, i.y + 1.0));
+  float d = uvaAshHash12(vec2(x1, i.y + 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+float uvaAshHeight01(float species, float tangentialMeters, float verticalMeters, float variantUnit, float referenceRadiusMeters) {
+  float fineSpacingMeasured = species < 1.5 ? ${f(green.fineSpacingMeters)} : ${f(white.fineSpacingMeters)};
+  float coarseSpacingMeasured = species < 1.5 ? ${f(green.coarseSpacingMeters)} : ${f(white.coarseSpacingMeters)};
+  float crestWidth = species < 1.5 ? ${f(green.crestWidthMeters)} : ${f(white.crestWidthMeters)};
+  float apertureWidth = species < 1.5 ? ${f(green.apertureWidthMeters)} : ${f(white.apertureWidthMeters)};
+  float verticalPitch = species < 1.5 ? ${f(green.verticalPitchMeters)} : ${f(white.verticalPitchMeters)};
+  float primarySlope = species < 1.5 ? ${f(green.primarySlope)} : ${f(white.primarySlope)};
+  float coarseSlopeA = species < 1.5 ? ${f(green.coarseSlopeA)} : ${f(white.coarseSlopeA)};
+  float coarseSlopeB = species < 1.5 ? ${f(green.coarseSlopeB)} : ${f(white.coarseSlopeB)};
+  float seed = variantUnit * 19.73 + (species < 1.5 ? 4.17 : 11.31);
+  float yPitch = verticalMeters / verticalPitch;
+  float radius = max(referenceRadiusMeters, 0.05);
+  float circumference = 6.2831853 * radius;
+  float fineFrequency = max(8.0, floor(circumference / fineSpacingMeasured + 0.5));
+  float coarseFrequency = max(3.0, floor(circumference / coarseSpacingMeasured + 0.5));
+  float fineSpacing = circumference / fineFrequency;
+  float coarseSpacing = circumference / coarseFrequency;
+  float angularTurns = tangentialMeters / circumference;
+
+  float fineWarpA = (uvaAshPeriodicValueNoise(angularTurns, verticalMeters * 0.53, 9.0, seed) - 0.5) * 0.26;
+  float fineWarpB = fineWarpA * 0.87 - 0.09;
+  float primaryCycles = angularTurns * fineFrequency + (verticalMeters * primarySlope) / fineSpacing + fineWarpA;
+  float secondaryCycles = angularTurns * fineFrequency + (verticalMeters * primarySlope * 0.86) / fineSpacing + 0.47 + fineWarpB;
+  float primary = uvaAshRidgeProfile(primaryCycles, fineSpacing, crestWidth, apertureWidth);
+  float secondary = uvaAshRidgeProfile(secondaryCycles, fineSpacing, crestWidth * 0.82, apertureWidth);
+  float splitNoise = uvaAshPeriodicValueNoise(angularTurns, yPitch * 0.69, coarseFrequency, seed * 1.73);
+  float splitWeight = smoothstep(0.68, 0.92, splitNoise);
+  float branchWeight = smoothstep(0.3, 0.78, splitWeight);
+  float fine = max(primary, secondary * branchWeight);
+
+  float coarseWarpA = (uvaAshPeriodicValueNoise(angularTurns, verticalMeters * 0.29, 7.0, seed * 0.31) - 0.5) * 0.56;
+  float coarseWarpB = (uvaAshPeriodicValueNoise(angularTurns, verticalMeters * 0.33, 5.0, seed * 0.23) - 0.5) * 0.58;
+  float coarseCyclesA = angularTurns * coarseFrequency + (verticalMeters * coarseSlopeA) / coarseSpacing + coarseWarpA;
+  float coarseCyclesB = angularTurns * coarseFrequency - (verticalMeters * coarseSlopeB) / coarseSpacing + 0.31 + coarseWarpB;
+  float coarseA = uvaAshRidgeProfile(coarseCyclesA, coarseSpacing, crestWidth, apertureWidth * 1.35);
+  float coarseB = uvaAshRidgeProfile(coarseCyclesB, coarseSpacing, crestWidth * 0.9, apertureWidth * 1.35);
+  float familyNoise = uvaAshPeriodicValueNoise(angularTurns, yPitch * 0.41, max(3.0, floor(coarseFrequency * 0.39 + 0.5)), seed * 2.11);
+  float familyA = smoothstep(0.5, 0.78, familyNoise);
+  float familyB = 1.0 - smoothstep(0.22, 0.5, familyNoise);
+  float coarseNetwork = max(coarseA * (0.08 + familyA * 0.92), coarseB * (0.08 + familyB * 0.92));
+  float coarse = coarseNetwork;
+  float fineWithinPlates = fine * (0.38 + coarse * 0.62);
+  return clamp(fineWithinPlates, 0.0, 1.0);
+}
+`;
   const barkDetail = simplifiedBranchDetail
     ? /* glsl */ `
 {
@@ -1179,29 +1421,104 @@ function applyWoodBarkDetailMaterial(material: THREE.MeshLambertMaterial, simpli
 }
 `
     : /* glsl */ `
+float uvaAshBarkHeightMeters = 0.0;
+float uvaAshBarkNormalWeight = 0.0;
 {
-  float uvaWoodAngle = atan(vUvaWoodLocal.z, vUvaWoodLocal.x);
-  float uvaWoodY = vUvaWoodLocal.y;
-  float uvaBarkLongWave = sin(uvaWoodAngle * 9.0 + sin(uvaWoodY * 2.7) * 0.9 + sin(uvaWoodY * 11.3 + uvaWoodAngle * 2.0) * 0.32);
-  float uvaBarkFineWave = sin(uvaWoodY * 21.0 + uvaWoodAngle * 4.0) * sin(uvaWoodAngle * 3.0 - uvaWoodY * 5.2);
-  float uvaBarkGroove = smoothstep(0.15, 0.95, uvaBarkLongWave * 0.5 + 0.5);
-  float uvaBarkTone = 0.93 + uvaBarkGroove * 0.1 + uvaBarkFineWave * 0.025;
-  float uvaBarkHeightLift = smoothstep(0.0, 2.2, uvaWoodY) * 0.035;
-  vec3 uvaBarkMultiplier = vec3(uvaBarkTone + uvaBarkHeightLift, uvaBarkTone * 0.985 + uvaBarkHeightLift, uvaBarkTone * 0.94 + uvaBarkHeightLift);
-  float uvaBarkDetailDistance = length(vUvaWorldPosition - cameraPosition);
-  float uvaBarkDetailWeight = 1.0 - smoothstep(18.0, 70.0, uvaBarkDetailDistance);
-  diffuseColor.rgb *= mix(vec3(1.0), uvaBarkMultiplier, uvaBarkDetailWeight);
+  float uvaAshSpecies = 0.0;
+  float uvaAshVariant = 0.0;
+  float uvaAshMetadataKey = floor(-vUvaTrunkInstanceColor.r + 0.5);
+  if (uvaAshMetadataKey >= ${ASH_BARK_METADATA_GREEN_BASE}.0 && uvaAshMetadataKey < ${ASH_BARK_METADATA_WHITE_BASE}.0) {
+    uvaAshSpecies = 1.0;
+    uvaAshVariant = uvaAshMetadataKey - ${ASH_BARK_METADATA_GREEN_BASE}.0;
+  } else if (uvaAshMetadataKey >= ${ASH_BARK_METADATA_WHITE_BASE}.0 && uvaAshMetadataKey < ${ASH_BARK_METADATA_WHITE_BASE + ASH_BARK_METADATA_VARIANT_COUNT}.0) {
+    uvaAshSpecies = 2.0;
+    uvaAshVariant = uvaAshMetadataKey - ${ASH_BARK_METADATA_WHITE_BASE}.0;
+  }
+  if (uvaAshSpecies > 0.5) {
+    float uvaAshWidthScale = clamp(vUvaTrunkInstanceColor.g, 0.7, 1.9);
+    float uvaAshHeightScale = clamp(vUvaTrunkInstanceColor.b, 0.9, 2.3);
+    float uvaAshLocalRadius = max(length(vUvaWoodLocal.xz), 0.001);
+    float uvaAshAngle = atan(vUvaWoodLocal.z, vUvaWoodLocal.x);
+    // Physical cylindrical coordinates in metres: tangential arc length and
+    // vertical height after the exact instance scales, never texture repeats.
+    float uvaAshS = uvaAshAngle * uvaAshLocalRadius * uvaAshWidthScale;
+    float uvaAshY = vUvaWoodLocal.y * uvaAshHeightScale;
+    float uvaAshVariantUnit = clamp(uvaAshVariant / ${(ASH_BARK_METADATA_VARIANT_COUNT - 1).toFixed(1)}, 0.0, 1.0);
+    float uvaAshReferenceRadius = max(0.31 * uvaAshWidthScale, 0.05);
+    float uvaAshReferenceS = uvaAshAngle * uvaAshReferenceRadius;
+    float uvaAshHeightValue = uvaAshHeight01(uvaAshSpecies, uvaAshReferenceS, uvaAshY, uvaAshVariantUnit, uvaAshReferenceRadius);
+    float uvaAshReliefDepth = uvaAshSpecies < 1.5 ? ${f(green.reliefDepthMeters)} : ${f(white.reliefDepthMeters)};
+    float uvaAshDetailDistance = length(vUvaWorldPosition - cameraPosition);
+    float uvaAshPixelPitch = max(fwidth(uvaAshS), fwidth(uvaAshY));
+    float uvaAshDetailWeight = (1.0 - smoothstep(18.0, 70.0, uvaAshDetailDistance))
+      * (1.0 - smoothstep(0.018, 0.055, uvaAshPixelPitch));
+    uvaAshBarkHeightMeters = uvaAshHeightValue * uvaAshReliefDepth;
+    uvaAshBarkNormalWeight = uvaAshDetailWeight;
+    vec3 uvaAshBase = uvaAshSpecies < 1.5 ? ${colorGlsl(greenBase)} : ${colorGlsl(whiteBase)};
+    float uvaAshInstanceTone = 0.965 + uvaAshVariantUnit * 0.055;
+    // Nonlinear recess occlusion: narrow fissure bottoms receive most of the
+    // darkening; broad coarse modulation changes relief grouping but not base
+    // hue in wide waves. Crest lift remains deliberately subordinate.
+    float uvaAshRecess = pow(1.0 - uvaAshHeightValue, 2.35);
+    float uvaAshCrest = smoothstep(0.72, 0.98, uvaAshHeightValue);
+    float uvaAshRecessStrength = uvaAshSpecies < 1.5 ? 0.34 : 0.28;
+    vec3 uvaAshColor = uvaAshBase * uvaAshInstanceTone;
+    uvaAshColor *= 1.0 - uvaAshRecess * uvaAshRecessStrength;
+    uvaAshColor *= 1.0 + uvaAshCrest * 0.052;
+    diffuseColor.rgb = mix(uvaAshBase * uvaAshInstanceTone, uvaAshColor, uvaAshDetailWeight);
+  } else {
+    float uvaWoodAngle = atan(vUvaWoodLocal.z, vUvaWoodLocal.x);
+    float uvaWoodY = vUvaWoodLocal.y;
+    float uvaBarkLongWave = sin(uvaWoodAngle * 9.0 + sin(uvaWoodY * 2.7) * 0.9 + sin(uvaWoodY * 11.3 + uvaWoodAngle * 2.0) * 0.32);
+    float uvaBarkFineWave = sin(uvaWoodY * 21.0 + uvaWoodAngle * 4.0) * sin(uvaWoodAngle * 3.0 - uvaWoodY * 5.2);
+    float uvaBarkGroove = smoothstep(0.15, 0.95, uvaBarkLongWave * 0.5 + 0.5);
+    float uvaBarkTone = 0.93 + uvaBarkGroove * 0.1 + uvaBarkFineWave * 0.025;
+    float uvaBarkHeightLift = smoothstep(0.0, 2.2, uvaWoodY) * 0.035;
+    vec3 uvaBarkMultiplier = vec3(uvaBarkTone + uvaBarkHeightLift, uvaBarkTone * 0.985 + uvaBarkHeightLift, uvaBarkTone * 0.94 + uvaBarkHeightLift);
+    float uvaBarkDetailDistance = length(vUvaWorldPosition - cameraPosition);
+    float uvaBarkDetailWeight = 1.0 - smoothstep(18.0, 70.0, uvaBarkDetailDistance);
+    diffuseColor.rgb *= mix(vec3(1.0), uvaBarkMultiplier, uvaBarkDetailWeight);
+  }
 }
 `;
   material.onBeforeCompile = (shader, renderer) => {
     baseOnBeforeCompile(shader, renderer);
     shader.vertexShader = shader.vertexShader
-      .replace("#define LAMBERT", "#define LAMBERT\nvarying vec3 vUvaWoodLocal;")
+      .replace("#define LAMBERT", "#define LAMBERT\nvarying vec3 vUvaWoodLocal;\nvarying vec3 vUvaTrunkInstanceColor;")
       .replace("#include <begin_vertex>", `#include <begin_vertex>
-        vUvaWoodLocal = position;`);
+        vUvaWoodLocal = position;
+        #ifdef USE_INSTANCING_COLOR
+          vUvaTrunkInstanceColor = instanceColor;
+        #else
+          vUvaTrunkInstanceColor = vec3(1.0);
+        #endif`);
     shader.fragmentShader = shader.fragmentShader
-      .replace("#define LAMBERT", "#define LAMBERT\nvarying vec3 vUvaWoodLocal;")
+      .replace("#define LAMBERT", `#define LAMBERT
+varying vec3 vUvaWoodLocal;
+varying vec3 vUvaTrunkInstanceColor;
+${ashFunctions}`)
+      // This material instance is trunk/branch wood only, so a negative raw
+      // instance red can never be facade/paver/bluestone ownership here. Keep
+      // the shared monolithic metadata cascade from claiming exact ash keys:
+      // sanitize only the cascade input while the bark branch continues to
+      // decode raw per-instance ownership from vUvaTrunkInstanceColor.
+      .replace(
+        "vec3 uvaInputColor = vColor.rgb;",
+        `vec3 uvaInputColor = vColor.rgb;
+if (vUvaTrunkInstanceColor.r < -0.5) uvaInputColor = vec3(0.24, 0.17, 0.11);`,
+      )
       .replace("#include <color_fragment>", `#include <color_fragment>${barkDetail}`);
+    if (!simplifiedBranchDetail) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "normal = uvaPerturbNormalArb(-vViewPosition, normal, uvaProceduralBumpDerivative, faceDirection);",
+        `normal = uvaPerturbNormalArb(-vViewPosition, normal, uvaProceduralBumpDerivative, faceDirection);
+        if (uvaAshBarkNormalWeight > 0.0001) {
+          vec2 uvaAshBumpDerivative = vec2(dFdx(uvaAshBarkHeightMeters), dFdy(uvaAshBarkHeightMeters)) * (2.35 * uvaAshBarkNormalWeight);
+          uvaAshBumpDerivative = clamp(uvaAshBumpDerivative, vec2(-0.065), vec2(0.065));
+          normal = uvaPerturbNormalArb(-vViewPosition, normal, uvaAshBumpDerivative, faceDirection);
+        }`,
+      );
+    }
     // Bark under a crown should remain a shaded brown surface rather than a
     // black silhouette. Reuse the shared shader's shadedness/night terms and
     // modulate the tiny fill by albedo, so this is restrained woody ambient
@@ -1215,7 +1532,7 @@ float uvaWoodFill = (${simplifiedBranchDetail ? "0.04" : "0.026"} + uvaFullyShad
 vec3 outgoingLight = uvaStylized + uvaWoodLift * uvaWoodFill + totalEmissiveRadiance;`,
     );
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-wood-bark-detail-v2${simplifiedBranchDetail ? "-branch" : ""}`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-wood-bark-detail-v3${simplifiedBranchDetail ? "-branch" : "-measured-ash"}`;
 }
 
 function applyTrunkCloseFadeMaterial(material: THREE.MeshLambertMaterial): void {
@@ -1651,7 +1968,19 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
           (trunkRng() - 0.5) * 0.07,
           0.035 + (trunkRng() - 0.5) * 0.055,
         );
-        trunks.setColorAt(i, scratchColor);
+        const ashSpecies = ASH_BARK_SPECIES_BY_TREE_ID.get(tree.id) ?? null;
+        if (ashSpecies) {
+          // Negative-red metadata is exact instance ownership, not albedo. The
+          // trunk-only shader reconstructs species base color and decodes the
+          // physical instance scales from green/blue; branches/winter wood keep
+          // the ordinary positive scratchColor below and therefore cannot opt in.
+          const metadataBase = ashSpecies === "green" ? ASH_BARK_METADATA_GREEN_BASE : ASH_BARK_METADATA_WHITE_BASE;
+          const variant = hashString(`${tree.id}:ash-bark-variant`) % ASH_BARK_METADATA_VARIANT_COUNT;
+          scratchAshMetadataColor.setRGB(-(metadataBase + variant), plan.trunkWidthScale, plan.trunkHeightScale);
+          trunks.setColorAt(i, scratchAshMetadataColor);
+        } else {
+          trunks.setColorAt(i, scratchColor);
+        }
 
         const crownRng = mulberry32(hashString(`${tree.id}:crown-pose`));
         scratchEuler.set(

@@ -8,25 +8,46 @@ import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
 import { axisPoint, lawnAxis } from "../src/game/world/lawn.ts";
 import { UVA_PROOF_HIDE_NPCS_QUERY_PARAM } from "../src/lib/interface.ts";
 
-const LANE_ID = "r6avatarform1";
+const LANE_ID = "r6avatarmat1";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
+const HEAVY_LOCK_DIR = "/tmp/uva-heavy-validation.lock";
+const LOCK_OWNER = `${LANE_ID}:${process.pid}`;
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const HATS = ["none", "cap", "beanie", "cavalier"];
+const COST_VIEW_IDS = ["lawn-idle-third-person", "lawn-walk-back-midstride", "lawn-idle-front-close-shape", "lawn-walk-front-midstride"];
+const VERTEX_COLOR_MEMORY_BUDGET_BYTES = 3.5 * 1024;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function acquireBrowserProofLock() {
+/** Acquire both serialization domains without holding one while merely waiting
+ * for the other. That avoids cross-lane deadlock on this shared VM: whenever
+ * either lock is busy, this lane owns neither lock while it sleeps. */
+async function acquireSerializedProofLocks() {
   const started = Date.now();
   for (;;) {
     try {
-      mkdirSync(LOCK_DIR);
-      writeFileSync(path.join(LOCK_DIR, "owner"), `${LANE_ID}\n`, "utf8");
-      return;
+      mkdirSync(HEAVY_LOCK_DIR);
+      writeFileSync(path.join(HEAVY_LOCK_DIR, "owner"), `${LOCK_OWNER}\n`, "utf8");
     } catch (error) {
       if (error?.code !== "EEXIST") throw error;
-      if (Date.now() - started > 12 * 60 * 1000) {
+      if (Date.now() - started > 15 * 60 * 1000) {
+        const owner = existsSync(path.join(HEAVY_LOCK_DIR, "owner")) ? readFileSync(path.join(HEAVY_LOCK_DIR, "owner"), "utf8").trim() : "unknown";
+        throw new Error(`timed out waiting for heavy validation lock owned by ${owner}`);
+      }
+      await sleep(1000);
+      continue;
+    }
+
+    try {
+      mkdirSync(LOCK_DIR);
+      writeFileSync(path.join(LOCK_DIR, "owner"), `${LOCK_OWNER}\n`, "utf8");
+      return;
+    } catch (error) {
+      releaseHeavyValidationLock();
+      if (error?.code !== "EEXIST") throw error;
+      if (Date.now() - started > 15 * 60 * 1000) {
         const owner = existsSync(path.join(LOCK_DIR, "owner")) ? readFileSync(path.join(LOCK_DIR, "owner"), "utf8").trim() : "unknown";
         throw new Error(`timed out waiting for browser proof lock owned by ${owner}`);
       }
@@ -35,13 +56,21 @@ async function acquireBrowserProofLock() {
   }
 }
 
-function releaseBrowserProofLock() {
-  const ownerPath = path.join(LOCK_DIR, "owner");
+function releaseOwnedLock(lockDir) {
+  const ownerPath = path.join(lockDir, "owner");
   if (!existsSync(ownerPath)) return;
   const owner = readFileSync(ownerPath, "utf8").trim();
-  if (owner !== LANE_ID) throw new Error(`refusing to release browser proof lock owned by ${owner}`);
+  if (owner !== LOCK_OWNER && owner !== LANE_ID) return;
   unlinkSync(ownerPath);
-  rmdirSync(LOCK_DIR);
+  rmdirSync(lockDir);
+}
+
+function releaseBrowserProofLock() {
+  releaseOwnedLock(LOCK_DIR);
+}
+
+function releaseHeavyValidationLock() {
+  releaseOwnedLock(HEAVY_LOCK_DIR);
 }
 
 function round(value, digits = 5) {
@@ -89,13 +118,17 @@ function avatarCensus(customization) {
   let triangles = 0;
   const materials = new Set();
   const geometryIds = new Set();
+  let vertexColorBytes = 0;
   const meshRows = [];
   avatar.group.traverse((object) => {
     if (!object.isMesh) return;
     meshes += 1;
     const tris = geometryTriangles(object.geometry);
     triangles += tris;
-    geometryIds.add(object.geometry.id);
+    if (!geometryIds.has(object.geometry.id)) {
+      geometryIds.add(object.geometry.id);
+      vertexColorBytes += object.geometry.attributes.color?.array?.byteLength ?? 0;
+    }
     for (const material of Array.isArray(object.material) ? object.material : [object.material]) materials.add(material);
     meshRows.push({
       name: object.name || "(unnamed)",
@@ -117,7 +150,7 @@ function avatarCensus(customization) {
     hierarchy.push(names.join("/"));
   });
   avatar.dispose();
-  return { hat: customization.hat ?? "none", meshes, triangles, materials: materials.size, textures, uniqueGeometries: geometryIds.size, meshRows, hierarchy };
+  return { hat: customization.hat ?? "none", meshes, triangles, materials: materials.size, textures, uniqueGeometries: geometryIds.size, vertexColorBytes, meshRows, hierarchy };
 }
 
 function offlineCensus() {
@@ -150,7 +183,9 @@ function captureByView(rows, viewId) {
 }
 
 function weightedPerfEvidence(rows) {
-  const valid = (rows ?? []).filter((row) => row.perf?.frames > 0);
+  const valid = (rows ?? []).filter((row) => row.perf?.frames > 0 && (
+    row.costFixedView === true || (row.costFixedView === undefined && COST_VIEW_IDS.some((viewId) => row.filename?.startsWith(`${viewId}-`)))
+  ));
   const frames = valid.reduce((sum, row) => sum + row.perf.frames, 0);
   const weighted = (key) => frames === 0 ? null : valid.reduce((sum, row) => sum + (row.perf[key] ?? 0) * row.perf.frames, 0) / frames;
   const max = (key) => valid.length === 0 ? null : Math.max(...valid.map((row) => row.perf[key] ?? 0));
@@ -186,7 +221,7 @@ function compareWithBaseline(candidateCensus, candidateCaptures, baseline) {
     };
   });
   const rendererDeltas = {};
-  for (const viewId of ["lawn-idle-third-person", "lawn-walk-back-midstride", "lawn-idle-front-close-shape", "lawn-walk-front-midstride"]) {
+  for (const viewId of COST_VIEW_IDS) {
     const before = captureByView(baseline.captures, viewId)?.renderer;
     const after = captureByView(candidateCaptures, viewId)?.renderer;
     if (!before || !after) continue;
@@ -206,9 +241,9 @@ function compareWithBaseline(candidateCensus, candidateCaptures, baseline) {
   return { baselineLabel: baseline.label ?? null, baselineGeneratedAt: baseline.generatedAt ?? null, censusDeltas, rendererDeltas, performance };
 }
 
-await acquireBrowserProofLock();
 let browser;
 try {
+  await acquireSerializedProofLocks();
   await mkdir(outDir, { recursive: true });
   const world = JSON.parse(await readFile(path.join(process.cwd(), "public/data/world.json"), "utf8"));
   const collision = createCollisionSystem(world);
@@ -235,8 +270,8 @@ try {
     window.localStorage.setItem("uva-simulator:interface", JSON.stringify({
       version: 2,
       state: {
-        settings: { qualityPreference: "high", season: "autumn", timeOfDay: "day", sound: false, reducedMotion: true, firstPerson: false },
-        customization: { displayName: "AvatarProof", skinTone: "#C68642", shirtColor: "#E57200", pantsColor: "#232D4B", hat: "cap", accentColor: "#F7F7F7" },
+        settings: { qualityPreference: "high", season: "winter", timeOfDay: "sunset", sound: false, reducedMotion: true, firstPerson: false },
+        customization: { displayName: "AvatarProof", skinTone: "#C68642", shirtColor: "#E57200", pantsColor: "#232D4B", hat: "cap" },
         discoveredLandmarks: landmarkIds,
         foundMarks: [],
       },
@@ -313,6 +348,61 @@ try {
     return row;
   }
 
+  async function setShellVisible(visible) {
+    await page.evaluate((show) => {
+      const main = document.querySelector("main");
+      if (!main) return;
+      [...main.children].forEach((child, index) => {
+        if (index > 0 && child instanceof HTMLElement) child.style.display = show ? "" : "none";
+      });
+    }, visible);
+  }
+
+  async function closeCustomizeOverlay() {
+    await page.getByRole("dialog", { name: "Your Cavalier" }).getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("dialog", { name: "Your Cavalier" }).waitFor({ state: "detached", timeout: 10000 });
+    await setShellVisible(false);
+  }
+
+  async function applyCustomizationControl(control) {
+    await setShellVisible(true);
+    await page.keyboard.press("c");
+    await page.getByRole("dialog", { name: "Your Cavalier" }).waitFor({ state: "visible", timeout: 10000 });
+    const pickColor = async (group, color) => {
+      await page.locator(`input[aria-label="${group} ${color}"]`).evaluate((input) => input.click());
+      await page.waitForTimeout(80);
+    };
+    if (control.shirtColor) await pickColor("Jersey", control.shirtColor);
+    if (control.pantsColor) await pickColor("Trousers", control.pantsColor);
+    if (control.skinTone) await pickColor("Complexion", control.skinTone);
+    if (control.hat) {
+      const label = { none: "No hat", cap: "Ball cap", beanie: "Beanie", cavalier: "Cavalier hat" }[control.hat];
+      await page.getByRole("radiogroup", { name: "Hat" }).getByRole("radio", { name: label, exact: true }).click();
+      await page.waitForTimeout(120);
+    }
+    await closeCustomizeOverlay();
+    await page.waitForTimeout(350);
+  }
+
+  async function applySeasonControl(season, timeOfDay) {
+    await setShellVisible(true);
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog", { name: "Paused" }).waitFor({ state: "visible", timeout: 10000 });
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("dialog", { name: "Settings" }).waitFor({ state: "visible", timeout: 10000 });
+    const seasonLabel = { spring: "Spring", summer: "Summer", autumn: "Autumn", winter: "Winter" }[season];
+    const timeLabel = { live: "Live", dawn: "Dawn", day: "Day", sunset: "Sunset", night: "Night" }[timeOfDay];
+    await page.getByRole("radiogroup", { name: "Season" }).getByRole("radio", { name: seasonLabel, exact: true }).click();
+    await page.getByRole("radiogroup", { name: "Time of day" }).getByRole("radio", { name: timeLabel, exact: true }).click();
+    await page.waitForTimeout(300);
+    await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("dialog", { name: "Paused" }).waitFor({ state: "visible", timeout: 10000 });
+    await page.getByRole("button", { name: "Back to the Grounds", exact: true }).click();
+    await page.getByRole("dialog", { name: "Paused" }).waitFor({ state: "detached", timeout: 10000 });
+    await setShellVisible(false);
+    await page.waitForTimeout(900);
+  }
+
   const startCollision = playerCapsuleHits(collision, terrain, startX, startZ);
   const pathCollision = [];
   for (let step = 0; step <= 12; step += 2) {
@@ -325,68 +415,145 @@ try {
     violations.push("lawn avatar proof start/path is not collision-free");
   }
 
-  await teleport(startX, startZ, walkYaw);
-  await page.waitForTimeout(1100);
+  async function waitForPerfFrames(viewId, target = 125) {
+    try {
+      await page.waitForFunction((needed) => (window.__UVA_PERF__?.getPerfAttribution?.().ringSamples ?? 0) >= needed, target, { timeout: 9000 });
+    } catch {
+      violations.push(`${viewId}: fewer than ${target} attribution frames were recorded before capture`);
+    }
+  }
+
   await page.evaluate(() => window.__UVA_PERF__?.resetPerfAttribution());
-  await page.waitForTimeout(350);
-  await capture("lawn-idle-third-person", {
-    viewDefinition: "default production third-person camera behind the visible local avatar, standing idle on the open measured Lawn axis",
-    playerStart: { x: round(startX, 4), z: round(startZ, 4), yaw: round(walkYaw, 6), lawnT: startT, lawnL: startL },
-    collision: startCollision,
+  await capture("production-default-winter-sunset-first-screen", {
+    costFixedView: false,
+    viewDefinition: "fresh production-default first screen before proof teleport: default cap customization, winter/sunset, third person, initial spawn",
   });
 
-  await teleport(startX, startZ, walkYaw);
-  await page.waitForTimeout(400);
-  await page.keyboard.down("KeyW");
-  await page.waitForTimeout(900);
-  const walking = await capture("lawn-walk-back-midstride", {
-    viewDefinition: "default production third-person camera behind the visible local avatar while walking forward along the open Lawn axis",
-    input: "KeyW held for 900ms before capture",
-  });
-  await page.keyboard.up("KeyW");
-  const walkForwardDisplacementM = walking.post.player ? Math.hypot(walking.post.player.x - startX, walking.post.player.z - startZ) : 0;
-  walking.walkForwardDisplacementM = round(walkForwardDisplacementM, 4);
-  if (walkForwardDisplacementM < 1.8) violations.push(`walk-back capture displacement ${walkForwardDisplacementM}m is too small for a walking proof`);
+  async function captureFixedCoreViews(prefix = "", costFixedView = true) {
+    const viewId = (base) => prefix ? `${prefix}-${base}` : base;
+    await teleport(startX, startZ, walkYaw);
+    await page.waitForTimeout(900);
+    await page.evaluate(() => window.__UVA_PERF__?.resetPerfAttribution());
+    await waitForPerfFrames(viewId("lawn-idle-third-person"));
+    await capture(viewId("lawn-idle-third-person"), {
+      costFixedView,
+      viewDefinition: "default production third-person camera behind the visible local avatar, standing idle on the open measured Lawn axis",
+      playerStart: { x: round(startX, 4), z: round(startZ, 4), yaw: round(walkYaw, 6), lawnT: startT, lawnL: startL },
+      collision: startCollision,
+    });
 
-  // Walk forward first so the articulated body yaw is established, then turn only
-  // the camera back toward the avatar. Teleport does not reset facingYaw, so this
-  // is a stable production-camera front/three-quarter view rather than a mesh cheat.
-  await teleport(startX, startZ, walkYaw);
-  await page.waitForTimeout(250);
-  await page.keyboard.down("KeyW");
-  await page.waitForTimeout(1050);
-  await page.keyboard.up("KeyW");
-  const stateAfterWalk = await playerState();
-  const px = stateAfterWalk.player?.x ?? startX;
-  const pz = stateAfterWalk.player?.z ?? startZ;
-  await teleport(px, pz, reverseCameraYaw);
-  await page.waitForTimeout(650);
-  await page.evaluate(() => window.__UVA_PERF__?.resetPerfAttribution());
-  await page.waitForTimeout(250);
-  await capture("lawn-idle-front-close-shape", {
-    viewDefinition: "production third-person camera turned back toward the visible local avatar after forward walking; idle close torso/limb/head shape inspection view",
-    input: "walk forward, release, then reverse only camera yaw at the same position",
-  });
+    await teleport(startX, startZ, walkYaw);
+    await page.waitForTimeout(350);
+    await page.evaluate(() => window.__UVA_PERF__?.resetPerfAttribution());
+    await page.keyboard.down("KeyW");
+    await waitForPerfFrames(viewId("lawn-walk-back-midstride"));
+    const walking = await capture(viewId("lawn-walk-back-midstride"), {
+      costFixedView,
+      viewDefinition: "default production third-person camera behind the visible local avatar while walking forward along the open Lawn axis",
+      input: "KeyW held for at least 125 attribution frames before capture",
+    });
+    await page.keyboard.up("KeyW");
+    const walkForwardDisplacementM = walking.post.player ? Math.hypot(walking.post.player.x - startX, walking.post.player.z - startZ) : 0;
+    walking.walkForwardDisplacementM = round(walkForwardDisplacementM, 4);
+    if (walkForwardDisplacementM < 1.8) violations.push(`${viewId("lawn-walk-back-midstride")}: capture displacement ${walkForwardDisplacementM}m is too small for a walking proof`);
 
-  await teleport(px, pz, reverseCameraYaw);
-  await page.waitForTimeout(250);
-  await page.keyboard.down("KeyS");
-  await page.waitForTimeout(820);
-  const backpedal = await capture("lawn-walk-front-midstride", {
-    viewDefinition: "production third-person camera looking at the avatar front while backpedaling toward the camera, exposing a mid-stride front pose",
-    input: "KeyS held for 820ms before capture",
+    // Walk forward first so the articulated body yaw is established, then turn only
+    // the camera back toward the avatar. Teleport does not reset facingYaw, so this
+    // is a stable production-camera front/three-quarter view rather than a mesh cheat.
+    await teleport(startX, startZ, walkYaw);
+    await page.waitForTimeout(250);
+    await page.keyboard.down("KeyW");
+    await page.waitForTimeout(1050);
+    await page.keyboard.up("KeyW");
+    const stateAfterWalk = await playerState();
+    const px = stateAfterWalk.player?.x ?? startX;
+    const pz = stateAfterWalk.player?.z ?? startZ;
+    await teleport(px, pz, reverseCameraYaw);
+    await page.waitForTimeout(650);
+    await page.evaluate(() => window.__UVA_PERF__?.resetPerfAttribution());
+    await waitForPerfFrames(viewId("lawn-idle-front-close-shape"));
+    await capture(viewId("lawn-idle-front-close-shape"), {
+      costFixedView,
+      viewDefinition: "production third-person camera turned back toward the visible local avatar after forward walking; idle close torso/limb/head shape inspection view",
+      input: "walk forward, release, then reverse only camera yaw at the same position",
+    });
+
+    await teleport(px, pz, reverseCameraYaw);
+    await page.waitForTimeout(250);
+    await page.evaluate(() => window.__UVA_PERF__?.resetPerfAttribution());
+    await page.keyboard.down("KeyS");
+    await waitForPerfFrames(viewId("lawn-walk-front-midstride"));
+    const backpedal = await capture(viewId("lawn-walk-front-midstride"), {
+      costFixedView,
+      viewDefinition: "production third-person camera looking at the avatar front while backpedaling toward the camera, exposing a mid-stride front pose",
+      input: "KeyS held for at least 125 attribution frames before capture",
+    });
+    await page.keyboard.up("KeyS");
+    const backpedalDisplacementM = backpedal.post.player ? Math.hypot(backpedal.post.player.x - px, backpedal.post.player.z - pz) : 0;
+    backpedal.backpedalDisplacementM = round(backpedalDisplacementM, 4);
+    if (backpedalDisplacementM < 1.2) violations.push(`${viewId("lawn-walk-front-midstride")}: capture displacement ${backpedalDisplacementM}m is too small for a walking proof`);
+    return { px, pz };
+  }
+
+  await captureFixedCoreViews();
+  await applySeasonControl("summer", "sunset");
+  await captureFixedCoreViews("summer-control", false);
+  await applySeasonControl("winter", "sunset");
+
+  async function captureCustomizationControl(control) {
+    await applyCustomizationControl(control);
+    await teleport(startX, startZ, walkYaw);
+    await page.waitForTimeout(350);
+    await page.keyboard.down("KeyW");
+    await page.waitForTimeout(950);
+    if (control.captureBack) {
+      await capture(control.captureBack, {
+        costFixedView: false,
+        customizationControl: control,
+        viewDefinition: "winter/sunset walking back view for hair nape, clothing color separation, and hat control",
+      });
+    }
+    await page.keyboard.up("KeyW");
+    const stateAfterWalk = await playerState();
+    const px = stateAfterWalk.player?.x ?? startX;
+    const pz = stateAfterWalk.player?.z ?? startZ;
+    await teleport(px, pz, reverseCameraYaw);
+    await page.waitForTimeout(700);
+    await capture(control.captureFront, {
+      costFixedView: false,
+      customizationControl: control,
+      viewDefinition: "winter/sunset front/three-quarter idle close shape view for clothing colors, skin ownership, hair, and hat control",
+    });
+  }
+
+  await captureCustomizationControl({
+    label: "light-shirt-dark-pants-dark-skin-hat-none",
+    shirtColor: "#F2EAD6",
+    pantsColor: "#232020",
+    skinTone: "#4A3120",
+    hat: "none",
+    captureBack: "custom-light-shirt-dark-pants-dark-skin-hat-none-walk-back",
+    captureFront: "custom-light-shirt-dark-pants-dark-skin-hat-none-front",
   });
-  await page.keyboard.up("KeyS");
-  const backpedalDisplacementM = backpedal.post.player ? Math.hypot(backpedal.post.player.x - px, backpedal.post.player.z - pz) : 0;
-  backpedal.backpedalDisplacementM = round(backpedalDisplacementM, 4);
-  if (backpedalDisplacementM < 1.2) violations.push(`walk-front capture displacement ${backpedalDisplacementM}m is too small for a walking proof`);
+  await captureCustomizationControl({
+    label: "dark-shirt-light-pants-light-skin-cavalier",
+    shirtColor: "#232020",
+    pantsColor: "#F2EAD6",
+    skinTone: "#F6D7B0",
+    hat: "cavalier",
+    captureFront: "custom-dark-shirt-light-pants-light-skin-cavalier-front",
+  });
 
   const census = offlineCensus();
   for (const row of census) {
     if (row.triangles > 420) violations.push(`${row.hat}: avatar triangle count ${row.triangles} exceeds 420`);
-    if (row.meshes > 16) violations.push(`${row.hat}: avatar mesh count ${row.meshes} exceeds 16`);
+    if (row.meshes > 17) violations.push(`${row.hat}: avatar mesh count ${row.meshes} exceeds 17`);
     if (row.materials > 5) violations.push(`${row.hat}: avatar material count ${row.materials} exceeds 5`);
     if (row.textures !== 0) violations.push(`${row.hat}: avatar texture count ${row.textures} is not zero`);
+    if (row.vertexColorBytes > VERTEX_COLOR_MEMORY_BUDGET_BYTES) violations.push(`${row.hat}: vertex-color memory ${row.vertexColorBytes} exceeds ${VERTEX_COLOR_MEMORY_BUDGET_BYTES} bytes`);
+  }
+  for (const row of captures.filter((captureRow) => captureRow.costFixedView === true)) {
+    if ((row.perf?.frames ?? 0) < 120) violations.push(`${row.filename}: attribution frames ${row.perf?.frames ?? 0} below 120`);
   }
 
   const baseline = baselineProofPath ? JSON.parse(await readFile(baselineProofPath, "utf8")) : null;
@@ -394,6 +561,14 @@ try {
   if (baselineComparison && baselineComparison.performance.before.frames >= 120 && baselineComparison.performance.after.frames >= 120) {
     if (baselineComparison.performance.avatarUpdateWeightedMeanDeltaMs > 0.02) {
       violations.push(`avatar update weighted mean regressed by ${baselineComparison.performance.avatarUpdateWeightedMeanDeltaMs}ms/frame (>0.02ms budget)`);
+    }
+  }
+  if (baselineComparison) {
+    for (const [viewId, delta] of Object.entries(baselineComparison.rendererDeltas)) {
+      if ((delta.calls?.delta ?? 0) > 1) violations.push(`${viewId}: renderer calls increased by ${delta.calls.delta} (>+1 budget)`);
+      if ((delta.triangles?.delta ?? 0) > 20) violations.push(`${viewId}: renderer triangles increased by ${delta.triangles.delta} (>+20 budget)`);
+      if ((delta.textures?.delta ?? 0) > 0) violations.push(`${viewId}: renderer textures increased by ${delta.textures.delta} (>+0 budget)`);
+      if ((delta.programs?.delta ?? 0) > 1) violations.push(`${viewId}: renderer programs increased by ${delta.programs.delta} (>+1 budget)`);
     }
   }
 
@@ -440,4 +615,5 @@ try {
 } finally {
   if (browser) await browser.close().catch(() => {});
   releaseBrowserProofLock();
+  releaseHeavyValidationLock();
 }
