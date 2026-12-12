@@ -122,11 +122,12 @@ describe("avatar human form reconstruction", () => {
       }
     });
     expect(meshes).toBe({ none: 14, cap: 16, beanie: 16, cavalier: 17 }[hat]);
-    expect(triangles).toBe({ none: 364, cap: 418, beanie: 416, cavalier: 420 }[hat]);
+    expect(triangles).toBe({ none: 992, cap: 1046, beanie: 1044, cavalier: 1048 }[hat]);
+    expect(triangles).toBeLessThanOrEqual(hat === "none" ? 1100 : 1250);
     expect(geometries.size).toBe({ none: 9, cap: 11, beanie: 11, cavalier: 12 }[hat]);
     expect(materials.size).toBe(5);
     expect(textures).toBe(0);
-    expect(vertexColorBytes).toBe({ none: 456, cap: 633, beanie: 621, cavalier: 750 }[hat]);
+    expect(vertexColorBytes).toBe({ none: 1059, cap: 1236, beanie: 1224, cavalier: 1353 }[hat]);
     avatar.dispose();
   });
 
@@ -143,6 +144,24 @@ describe("avatar human form reconstruction", () => {
     expect(soleClearance).toBeLessThanOrEqual(0.035);
     expect(hipToVisibleSole).toBeGreaterThanOrEqual(0.8);
     expect(pants.geometry.boundingBox!.min.y).toBeLessThanOrEqual(-0.73);
+
+    const rowWidth = (geometry: THREE.BufferGeometry, row: number, radial: number) => {
+      let minX = Infinity, maxX = -Infinity;
+      const positions = geometry.attributes.position!;
+      for (let column = 0; column < radial; column += 1) {
+        minX = Math.min(minX, positions.getX(row * radial + column));
+        maxX = Math.max(maxX, positions.getX(row * radial + column));
+      }
+      return maxX - minX;
+    };
+    expect(rowWidth(pants.geometry, 2, 8)).toBeGreaterThan(rowWidth(pants.geometry, 3, 8) * 1.1);
+    expect(rowWidth(pants.geometry, 4, 8)).toBeGreaterThan(rowWidth(pants.geometry, 2, 8) * 1.08);
+    expect(rowWidth(pants.geometry, 0, 8)).toBeLessThan(rowWidth(pants.geometry, 2, 8) * 0.62);
+
+    const shoePositions = shoe.geometry.attributes.position!;
+    const shoeSectionWidth = (section: number) => shoePositions.getX(section * 6 + 1) - shoePositions.getX(section * 6);
+    expect(shoeSectionWidth(4)).toBeLessThan(shoeSectionWidth(1) * 0.65);
+    expect(shoePositions.getY(3)).toBeGreaterThan(shoePositions.getY(4 * 6 + 3) + 0.04);
     avatar.dispose();
   });
 
@@ -184,7 +203,7 @@ describe("avatar human form reconstruction", () => {
     const avatar = createAvatar({ hat });
     const hair = avatar.group.getObjectByName("avatar-hair-cap-back") as THREE.Mesh | undefined;
     expect(hair).toBeDefined();
-    expect(triangleCount(hair!.geometry)).toBe(12);
+    expect(triangleCount(hair!.geometry)).toBe(32);
     expect((hair!.material as THREE.MeshLambertMaterial).color.getHexString()).toBe("221a14");
     avatar.dispose();
   });
@@ -204,15 +223,44 @@ describe("avatar human form reconstruction", () => {
   });
 
 
-  it("uses the existing arm rings as a continuous tapered sleeve, forearm, wrist, and flattened hand", () => {
+  it("keeps shoulder joints overlapped with the torso instead of detached rectangular arm plates", () => {
+    const avatar = createAvatar();
+    const arm = avatar.group.getObjectByName("avatar-arm-left-joint")!;
+    expect(Math.abs(arm.position.x)).toBeCloseTo(0.255, 5);
+    // Deltoid maximum radius is 0.064 and torso shoulder radius is 0.2, so
+    // the inner deltoid overlaps the chest/shoulder mass rather than tangenting it.
+    expect(Math.abs(arm.position.x) - 0.064).toBeLessThan(0.2);
+    avatar.dispose();
+  });
+
+  it("keeps the skull neck, jaw, and cranium as distinct continuous anatomical rings", () => {
+    const avatar = createAvatar();
+    const skull = avatar.group.getObjectByName("avatar-ellipsoid-skull") as THREE.Mesh;
+    expect(triangleCount(skull.geometry)).toBe(112);
+    const positions = skull.geometry.attributes.position!;
+    const rowWidth = (row: number) => {
+      let minX = Infinity, maxX = -Infinity;
+      for (let column = 0; column < 8; column += 1) {
+        minX = Math.min(minX, positions.getX(row * 8 + column));
+        maxX = Math.max(maxX, positions.getX(row * 8 + column));
+      }
+      return maxX - minX;
+    };
+    expect(rowWidth(0)).toBeLessThan(rowWidth(1) * 0.82);
+    expect(rowWidth(1)).toBeLessThan(rowWidth(4) * 0.68);
+    expect(rowWidth(6)).toBeLessThan(rowWidth(4) * 0.3);
+    avatar.dispose();
+  });
+
+  it("uses the existing arm meshes as a continuous deltoid, sleeve, forearm, wrist, palm, and tapered hand", () => {
     const avatar = createAvatar();
     const sleeve = avatar.group.getObjectByName("avatar-left-shirt-sleeve") as THREE.Mesh;
     const hand = avatar.group.getObjectByName("avatar-left-forearm-hand") as THREE.Mesh;
     const ringStats = (geometry: THREE.BufferGeometry) => {
       const positions = geometry.attributes.position!;
       const rows = new Map<string, { count: number; minX: number; maxX: number; minZ: number; maxZ: number }>();
-      const ringCount = geometry === sleeve.geometry ? 3 : 4;
-      const radial = geometry === sleeve.geometry ? 5 : 4;
+      const ringCount = 6;
+      const radial = 8;
       for (let ring = 0; ring < ringCount; ring += 1) {
         let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
         for (let i = 0; i < radial; i += 1) {
@@ -232,14 +280,17 @@ describe("avatar human form reconstruction", () => {
     hand.geometry.computeBoundingBox();
 
     // The cuff and upper forearm overlap rather than meeting as two separate
-    // tubes, then the forearm narrows into the wrist before the palm widens.
+    // tubes. The forearm keeps a subtle belly, narrows decisively at the wrist,
+    // widens into a flattened palm, then closes to a small rounded hand tip.
     expect(sleeve.geometry.boundingBox!.min.y).toBeLessThan(hand.geometry.boundingBox!.max.y);
-    expect(sleeveRings[2]!.width).toBeLessThan(sleeveRings[0]!.width * 0.78);
-    expect(Math.abs(sleeveRings[2]!.width - handRings[0]!.width)).toBeLessThan(0.018);
-    expect(handRings[1]!.width).toBeLessThan(handRings[0]!.width * 0.84);
-    expect(handRings[2]!.width).toBeGreaterThan(handRings[1]!.width * 1.28);
-    expect(handRings[2]!.depth).toBeLessThan(handRings[2]!.width * 0.48);
-    expect(handRings[3]!.width).toBeLessThan(handRings[2]!.width * 0.48);
+    expect(sleeveRings[0]!.width).toBeLessThan(sleeveRings[2]!.width * 0.5);
+    expect(sleeveRings[5]!.width).toBeLessThan(sleeveRings[2]!.width * 0.82);
+    expect(Math.abs(sleeveRings[5]!.width - handRings[0]!.width)).toBeLessThan(0.01);
+    expect(handRings[1]!.width).toBeLessThan(handRings[0]!.width * 1.03);
+    expect(handRings[2]!.width).toBeLessThan(handRings[1]!.width * 0.8);
+    expect(handRings[3]!.width).toBeGreaterThan(handRings[2]!.width * 1.28);
+    expect(handRings[3]!.depth).toBeLessThan(handRings[3]!.width * 0.48);
+    expect(handRings[5]!.width).toBeLessThan(handRings[3]!.width * 0.48);
     avatar.dispose();
   });
 
@@ -254,27 +305,29 @@ describe("avatar human form reconstruction", () => {
     expect(torsoHemLowestHipRelative).toBeLessThan(pants.geometry.boundingBox!.max.y);
 
     const positions = torso.geometry.attributes.position!;
-    const hemY = [...Array(6).keys()].map((i) => positions.getY(i));
+    const hemY = [...Array(8).keys()].map((i) => positions.getY(i));
     expect(Math.max(...hemY) - Math.min(...hemY)).toBeGreaterThan(0.015);
     expect(Math.max(...hemY) - Math.min(...hemY)).toBeLessThan(0.04);
     avatar.dispose();
   });
 
-  it("keeps the hair nape tapered below hats instead of a rectangular helmet shell", () => {
+  it("keeps the scalp-following hair curved into a tapered nape below hats", () => {
     const avatar = createAvatar({ hat: "cap" });
     const hair = avatar.group.getObjectByName("avatar-hair-cap-back") as THREE.Mesh;
     const positions = hair.geometry.attributes.position!;
+    expect(positions.count).toBe(25);
     const rowWidth = (row: number) => {
       let minX = Infinity, maxX = -Infinity;
-      for (let column = 0; column < 3; column += 1) {
-        minX = Math.min(minX, positions.getX(row * 3 + column));
-        maxX = Math.max(maxX, positions.getX(row * 3 + column));
+      for (let column = 0; column < 5; column += 1) {
+        minX = Math.min(minX, positions.getX(row * 5 + column));
+        maxX = Math.max(maxX, positions.getX(row * 5 + column));
       }
       return maxX - minX;
     };
-    expect(rowWidth(3)).toBeLessThan(rowWidth(2) * 0.68);
-    expect(positions.getY(10)).toBeLessThan(positions.getY(9) - 0.02);
-    expect(positions.getY(10)).toBeLessThan(positions.getY(11) - 0.02);
+    expect(rowWidth(4)).toBeLessThan(rowWidth(3) * 0.55);
+    expect(rowWidth(0)).toBeLessThan(rowWidth(2) * 0.78);
+    expect(positions.getY(22)).toBeLessThan(positions.getY(17) - 0.1);
+    expect(positions.getZ(22)).toBeGreaterThan(positions.getZ(2));
     avatar.dispose();
   });
 

@@ -2566,8 +2566,13 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
    * near/mid tiers pay for volumetric wood. */
   function refreshWinterWoodLod(force = false): boolean {
     if (treeCells.length === 0 || winterLodCells.size === 0 || canopiesAllowed) return false;
-    const x = viewX ?? 0;
-    const z = viewZ ?? 0;
+    // Do not invent a view at the world origin during cold boot. The first
+    // legitimate camera evaluation must own the initial tier classification;
+    // otherwise origin-seeded mid/far cells would incorrectly survive inside
+    // the near distance through hysteresis and require a second repack.
+    if (viewX === null || viewZ === null) return false;
+    const x = viewX;
+    const z = viewZ;
     let tierChanged = false;
     for (const lodCell of winterLodCells.values()) {
       let nearest = Infinity;

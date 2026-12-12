@@ -263,9 +263,11 @@ describe("vegetation scene cost", () => {
     expect(midInstances).toBeLessThanOrEqual(150);
     expect(farInstances).toBeGreaterThan(500);
     // The logical census includes frustum-visible parent cells, not only the
-    // individually centered trees. Keeping the entire replacement below this
-    // bound leaves ample room inside the stricter browser-rendered +75k cap.
-    expect(scaffolds.logicalInstanceTriangles).toBeLessThanOrEqual(62000);
+    // individually centered trees. Correct cold-boot ownership raises this exact
+    // close-tree census to 62,840 because nearby cells no longer begin life in
+    // cheaper origin-seeded tiers; keep only a small deterministic headroom while
+    // remaining far below the stricter browser-rendered +75k cap.
+    expect(scaffolds.logicalInstanceTriangles).toBeLessThanOrEqual(63000);
     renderer.dispose();
   }, 30_000);
 

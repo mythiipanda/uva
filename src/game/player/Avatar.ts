@@ -59,6 +59,12 @@ interface LoftRing {
   rz: number;
   x?: number;
   z?: number;
+  /** Optional asymmetric depth scale for the avatar's front (negative local Z)
+   * and back (positive local Z). The small amount of directed asymmetry is what
+   * lets calf, chest, cranium, and jaw forms read anatomically rather than as
+   * repeated circular rope sections, while remaining deterministic and indexed. */
+  frontScale?: number;
+  backScale?: number;
 }
 
 /** Low-ring elliptical loft used for clothed body volumes. The ring counts are
@@ -70,10 +76,12 @@ function createLoftGeometry(rings: readonly LoftRing[], radialSegments: number, 
   for (const ring of rings) {
     for (let i = 0; i < radialSegments; i += 1) {
       const angle = (i / radialSegments) * Math.PI * 2;
+      const depthDirection = Math.sin(angle);
+      const depthScale = depthDirection < 0 ? ring.frontScale ?? 1 : ring.backScale ?? 1;
       positions.push(
         (ring.x ?? 0) + Math.cos(angle) * ring.rx,
         ring.y,
-        (ring.z ?? 0) + Math.sin(angle) * ring.rz,
+        (ring.z ?? 0) + depthDirection * ring.rz * depthScale,
       );
     }
   }
@@ -113,6 +121,11 @@ function createLoftGeometry(rings: readonly LoftRing[], radialSegments: number, 
 /** Deterministic broad value shading encoded as normalized grayscale vertex
  * colors. This deliberately uses byte colors rather than floats: the whole
  * avatar's added vertex-color memory stays far below the construction budget. */
+function softRamp(value: number, start: number, end: number): number {
+  const t = THREE.MathUtils.clamp((value - start) / (end - start), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
 function applyVertexShading<T extends THREE.BufferGeometry>(
   geometry: T,
   shadeAt: number | ((x: number, y: number, z: number) => number) = 1,
@@ -139,24 +152,32 @@ interface ShoeSection {
   topY: number;
 }
 
-/** Elongated wedge/prism shoe last. It keeps a flat sole, a higher heel/midfoot,
- * and a lower narrowed toe instead of reading as a uniform rectangular block. */
+/** Closed shoe last lofted along the foot. Each section is a six-point rounded
+ * last cross-section: a flat sole, softly broken sidewalls, and a narrower
+ * instep/top. Multiple lengthwise sections give heel, ankle, instep, ball, and
+ * toe taper instead of a rectangular shoe box. */
 function createShoeGeometry(sections: readonly ShoeSection[]): THREE.BufferGeometry {
   const positions: number[] = [];
   const indices: number[] = [];
+  const perimeter = 6;
   for (const section of sections) {
+    const height = section.topY - section.soleY;
+    const w = section.halfWidth;
+    const sole = section.soleY;
     positions.push(
-      -section.halfWidth, section.soleY, section.z,
-      section.halfWidth, section.soleY, section.z,
-      section.halfWidth, section.topY, section.z,
-      -section.halfWidth, section.topY, section.z,
+      -w, sole, section.z,
+      w, sole, section.z,
+      w * 0.96, sole + height * 0.28, section.z,
+      w * 0.68, sole + height * 0.82, section.z,
+      -w * 0.68, sole + height * 0.82, section.z,
+      -w * 0.96, sole + height * 0.28, section.z,
     );
   }
   for (let sectionIndex = 0; sectionIndex < sections.length - 1; sectionIndex += 1) {
-    const lower = sectionIndex * 4;
-    const upper = (sectionIndex + 1) * 4;
-    for (let i = 0; i < 4; i += 1) {
-      const next = (i + 1) % 4;
+    const lower = sectionIndex * perimeter;
+    const upper = (sectionIndex + 1) * perimeter;
+    for (let i = 0; i < perimeter; i += 1) {
+      const next = (i + 1) % perimeter;
       const a = lower + i;
       const b = lower + next;
       const c = upper + i;
@@ -164,18 +185,19 @@ function createShoeGeometry(sections: readonly ShoeSection[]): THREE.BufferGeome
       indices.push(a, d, b, a, c, d);
     }
   }
-  // Shoe uppers narrow relative to the sole using the same section vertices,
-  // so the heel/ankle transition reads as a continuous last rather than a box.
-  for (let sectionIndex = 0; sectionIndex < sections.length; sectionIndex += 1) {
-    const base = sectionIndex * 4;
-    for (const vertexIndex of [base + 2, base + 3]) {
-      positions[vertexIndex * 3] = (positions[vertexIndex * 3] ?? 0) * 0.86;
+  const addCap = (sectionIndex: number, reverse: boolean) => {
+    const centerIndex = positions.length / 3;
+    const section = sections[sectionIndex]!;
+    positions.push(0, (section.soleY + section.topY) * 0.5, section.z);
+    const base = sectionIndex * perimeter;
+    for (let i = 0; i < perimeter; i += 1) {
+      const next = (i + 1) % perimeter;
+      if (reverse) indices.push(centerIndex, base + next, base + i);
+      else indices.push(centerIndex, base + i, base + next);
     }
-  }
-  // End caps are quads split on the diagonal.
-  indices.push(0, 1, 2, 0, 2, 3);
-  const end = (sections.length - 1) * 4;
-  indices.push(end, end + 2, end + 1, end, end + 3, end + 2);
+  };
+  addCap(0, false);
+  addCap(sections.length - 1, true);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geometry.setIndex(indices);
@@ -183,23 +205,25 @@ function createShoeGeometry(sections: readonly ShoeSection[]): THREE.BufferGeome
   return geometry;
 }
 
-/** Twelve-triangle open hair shell over the crown, back of head, and nape.
- * Three columns and four rows are sufficient at walking scale; the shell is
- * anatomy/head ownership rather than a separate accessory mesh family. */
+/** Five-by-five scalp-following hair sheet. The front row is a shallow curved
+ * hairline, the middle rows wrap over the cranium, and the last row narrows to
+ * a soft nape point. It remains one deterministic mesh family and avoids the
+ * separate helmet/block silhouette while adding no facial detail. */
 function createHairCapGeometry(): THREE.BufferGeometry {
   const rows = [
-    [[-0.096, 0.346, 0.012], [0, 0.356, 0.044], [0.096, 0.346, 0.012]],
-    [[-0.138, 0.298, 0.094], [0, 0.309, 0.139], [0.138, 0.298, 0.094]],
-    [[-0.126, 0.196, 0.104], [0, 0.205, 0.148], [0.126, 0.196, 0.104]],
-    [[-0.074, 0.106, 0.087], [0, 0.074, 0.124], [0.074, 0.106, 0.087]],
+    [[-0.096, 0.315, 0.0], [-0.052, 0.34, -0.025], [0, 0.355, -0.035], [0.052, 0.34, -0.025], [0.096, 0.315, 0.0]],
+    [[-0.132, 0.285, 0.055], [-0.085, 0.31, 0.085], [0, 0.318, 0.105], [0.085, 0.31, 0.085], [0.132, 0.285, 0.055]],
+    [[-0.14, 0.22, 0.105], [-0.09, 0.235, 0.14], [0, 0.24, 0.155], [0.09, 0.235, 0.14], [0.14, 0.22, 0.105]],
+    [[-0.12, 0.12, 0.1], [-0.07, 0.13, 0.135], [0, 0.135, 0.15], [0.07, 0.13, 0.135], [0.12, 0.12, 0.1]],
+    [[-0.055, 0.035, 0.075], [-0.025, 0.018, 0.105], [0, 0.0, 0.12], [0.025, 0.018, 0.105], [0.055, 0.035, 0.075]],
   ] as const;
   const positions = rows.flat().flat();
   const indices: number[] = [];
   for (let row = 0; row < rows.length - 1; row += 1) {
-    for (let column = 0; column < 2; column += 1) {
-      const a = row * 3 + column;
+    for (let column = 0; column < 4; column += 1) {
+      const a = row * 5 + column;
       const b = a + 1;
-      const c = a + 3;
+      const c = a + 5;
       const d = c + 1;
       indices.push(a, c, b, b, c, d);
     }
@@ -261,20 +285,25 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
   legR.position.set(0.12, 0, 0);
   hips.add(legL, legR);
 
-  // Pants are one continuous loft per hip joint: thigh width at the hip,
-  // narrowing through the calf to the ankle. The long lower ring restores a
-  // human hip-to-sole proportion while the existing hip-joint animation remains
-  // unchanged; ankle vertices carry a restrained darker cloth-value band.
+  // Pants are one continuous anatomical leg loft per hip joint. The rings are
+  // thigh, mid-thigh, knee, calf belly, ankle, and lower ankle; positive-Z calf
+  // mass and negative-Z knee/front asymmetry keep the silhouette human rather
+  // than rope-like while the hip-joint animation contract remains unchanged.
   const legGeo = trackGeometry(applyVertexShading(createLoftGeometry([
-    { y: -0.74, rx: 0.056, rz: 0.046, z: 0.018 },
-    { y: -0.43, rx: 0.079, rz: 0.067, z: 0.01 },
-    { y: -0.02, rx: 0.096, rz: 0.085 },
-  ], 5), (_x, y) => y < -0.7 ? 0.84 : y < -0.3 ? 0.96 : 1));
+    { y: -0.77, rx: 0.043, rz: 0.035, z: 0.006, backScale: 1.04 },
+    { y: -0.69, rx: 0.052, rz: 0.043, z: 0.008, backScale: 1.08 },
+    { y: -0.53, rx: 0.078, rz: 0.066, z: 0.018, backScale: 1.18, frontScale: 0.9 },
+    { y: -0.38, rx: 0.066, rz: 0.057, z: -0.002, backScale: 0.94, frontScale: 1.04 },
+    { y: -0.18, rx: 0.089, rz: 0.078, z: -0.004, backScale: 0.98 },
+    { y: -0.015, rx: 0.101, rz: 0.087, z: 0, backScale: 1.02 },
+  ], 8), (_x, y, z) => 0.9 + 0.1 * softRamp(y, -0.76, -0.03) - 0.035 * softRamp(z, 0.02, 0.09)));
   const shoeGeo = trackGeometry(applyVertexShading(createShoeGeometry([
-    { z: 0.108, halfWidth: 0.058, soleY: -0.055, topY: 0.055 },
-    { z: -0.012, halfWidth: 0.073, soleY: -0.055, topY: 0.043 },
-    { z: -0.155, halfWidth: 0.047, soleY: -0.055, topY: 0.008 },
-  ]), (_x, y) => y < -0.05 ? 0.88 : y < 0.02 ? 0.95 : 1));
+    { z: 0.112, halfWidth: 0.056, soleY: -0.055, topY: 0.058 },
+    { z: 0.045, halfWidth: 0.069, soleY: -0.055, topY: 0.048 },
+    { z: -0.035, halfWidth: 0.066, soleY: -0.055, topY: 0.022 },
+    { z: -0.105, halfWidth: 0.061, soleY: -0.055, topY: 0.005 },
+    { z: -0.166, halfWidth: 0.04, soleY: -0.055, topY: -0.018 },
+  ]), (_x, y) => 0.88 + 0.12 * softRamp(y, -0.055, 0.05)));
   for (const [leg, side] of [[legL, "left"], [legR, "right"]] as const) {
     const limb = new THREE.Mesh(legGeo, pantsMat);
     limb.name = `avatar-${side}-pants-leg`;
@@ -290,36 +319,41 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
   torso.position.y = 0.06;
   hips.add(torso);
 
-  // A four-ring shirt last: hip hem, narrower waist, broader chest, and gently
-  // wider shoulders. This supplies human taper without adding a separate pelvis,
-  // chest rig, or any change to the existing torso joint semantics.
+  // A seven-ring shirt last: shaped hip hem, pelvis, waist, lower chest, chest,
+  // shoulder line, and trapezius/neck transition. The added rings are spent on
+  // anatomical continuity rather than accessories; depth scaling differentiates
+  // chest/front and upper-back mass without changing joint semantics.
   const torsoGeometry = createLoftGeometry([
-    { y: -0.09, rx: 0.188, rz: 0.104, z: 0.004 },
-    { y: 0.135, rx: 0.143, rz: 0.078 },
-    { y: 0.35, rx: 0.181, rz: 0.098, z: -0.004 },
-    { y: 0.535, rx: 0.207, rz: 0.104 },
-  ], 6);
+    { y: -0.115, rx: 0.183, rz: 0.101, z: 0.005, backScale: 1.04 },
+    { y: -0.045, rx: 0.19, rz: 0.106, z: 0.002, backScale: 1.02 },
+    { y: 0.085, rx: 0.145, rz: 0.079, z: 0.002, frontScale: 0.96, backScale: 0.98 },
+    { y: 0.21, rx: 0.162, rz: 0.086, z: -0.002, frontScale: 1.04, backScale: 0.96 },
+    { y: 0.355, rx: 0.185, rz: 0.098, z: -0.005, frontScale: 1.08, backScale: 0.96 },
+    { y: 0.49, rx: 0.2, rz: 0.1, z: 0, frontScale: 1.02, backScale: 1.04 },
+    { y: 0.565, rx: 0.106, rz: 0.084, z: 0.003, backScale: 1.08 },
+  ], 8);
   // Contour only the existing hem-ring vertices: slightly lower at the back and
   // higher at the front. This breaks the single flat trapezoid/pelvis edge while
   // keeping the exact ring count, topology, and shirt color ownership unchanged.
   {
     const positions = torsoGeometry.attributes.position!;
-    for (let i = 0; i < 6; i += 1) {
+    for (let i = 0; i < 8; i += 1) {
       const z = positions.getZ(i);
       const backness = THREE.MathUtils.clamp((z - 0.004) / 0.1, 0, 1);
       const frontness = THREE.MathUtils.clamp((0.004 - z) / 0.1, 0, 1);
-      positions.setY(i, positions.getY(i) - backness * 0.018 + frontness * 0.006);
+      positions.setY(i, positions.getY(i) - backness * 0.012 + frontness * 0.004);
     }
     torsoGeometry.computeVertexNormals();
   }
-  const torsoMesh = new THREE.Mesh(trackGeometry(applyVertexShading(torsoGeometry, (_x, y) => y < -0.025 ? 0.86 : y < 0.16 ? 0.94 : 1)), shirtMat);
+  const torsoMesh = new THREE.Mesh(trackGeometry(applyVertexShading(torsoGeometry, (x, y) => 0.91 + 0.09 * softRamp(y, -0.09, 0.52) - 0.025 * softRamp(Math.abs(x), 0.13, 0.22))), shirtMat);
   torsoMesh.name = "avatar-tapered-shirt-torso";
   torso.add(torsoMesh);
 
   const collar = new THREE.Mesh(trackGeometry(applyVertexShading(createLoftGeometry([
-    { y: 0.525, rx: 0.153, rz: 0.108 },
-    { y: 0.585, rx: 0.132, rz: 0.094 },
-  ], 6, false), (_x, y) => y < 0.55 ? 0.84 : 0.94)), accentMat);
+    { y: 0.53, rx: 0.145, rz: 0.098 },
+    { y: 0.557, rx: 0.126, rz: 0.087 },
+    { y: 0.585, rx: 0.102, rz: 0.076 },
+  ], 8, false), (_x, y) => 0.84 + 0.1 * softRamp(y, 0.53, 0.585))), accentMat);
   collar.name = "avatar-accent-collar";
   torso.add(collar);
 
@@ -327,21 +361,26 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
   const armR = new THREE.Group();
   armL.name = "avatar-arm-left-joint";
   armR.name = "avatar-arm-right-joint";
-  armL.position.set(-0.29, 0.5, 0);
-  armR.position.set(0.29, 0.5, 0);
+  armL.position.set(-0.255, 0.5, 0);
+  armR.position.set(0.255, 0.5, 0);
   torso.add(armL, armR);
 
   const sleeveGeo = trackGeometry(applyVertexShading(createLoftGeometry([
-    { y: -0.005, rx: 0.077, rz: 0.079 },
-    { y: -0.115, rx: 0.066, rz: 0.066, z: -0.005 },
-    { y: -0.235, rx: 0.055, rz: 0.045, z: -0.01 },
-  ], 5), (_x, y) => y < -0.21 ? 0.86 : y < -0.12 ? 0.95 : 1));
+    { y: 0.038, rx: 0.024, rz: 0.023, z: 0.002, backScale: 1.02 },
+    { y: 0.016, rx: 0.05, rz: 0.049, z: 0.002, backScale: 1.03 },
+    { y: -0.035, rx: 0.064, rz: 0.064, z: 0, backScale: 1.04 },
+    { y: -0.11, rx: 0.058, rz: 0.056, z: -0.003 },
+    { y: -0.18, rx: 0.052, rz: 0.048, z: -0.007, frontScale: 1.03 },
+    { y: -0.238, rx: 0.05, rz: 0.042, z: -0.01, backScale: 0.95 },
+  ], 8), (_x, y) => 0.9 + 0.1 * softRamp(y, -0.235, 0.035)));
   const handGeo = trackGeometry(applyVertexShading(createLoftGeometry([
-    { y: -0.225, rx: 0.053, rz: 0.042, z: -0.01 },
-    { y: -0.39, rx: 0.041, rz: 0.029, z: -0.018 },
-    { y: -0.49, rx: 0.058, rz: 0.024, z: -0.011 },
-    { y: -0.57, rx: 0.023, rz: 0.012 },
-  ], 4), (_x, y) => y < -0.52 ? 0.88 : y < -0.38 ? 0.96 : 1));
+    { y: -0.225, rx: 0.053, rz: 0.043, z: -0.01, backScale: 0.95 },
+    { y: -0.305, rx: 0.052, rz: 0.04, z: -0.012, backScale: 1.08 },
+    { y: -0.41, rx: 0.039, rz: 0.028, z: -0.018, backScale: 0.92 },
+    { y: -0.475, rx: 0.056, rz: 0.022, z: -0.014, frontScale: 0.82, backScale: 0.9 },
+    { y: -0.545, rx: 0.043, rz: 0.017, z: -0.006, frontScale: 0.76, backScale: 0.88 },
+    { y: -0.59, rx: 0.012, rz: 0.007, z: 0, frontScale: 0.8, backScale: 0.8 },
+  ], 8), (_x, y, z) => 0.91 + 0.09 * softRamp(y, -0.58, -0.24) - 0.025 * softRamp(z, 0.0, 0.04)));
   for (const [arm, side] of [[armL, "left"], [armR, "right"]] as const) {
     const sleeve = new THREE.Mesh(sleeveGeo, shirtMat);
     sleeve.name = `avatar-${side}-shirt-sleeve`;
@@ -356,16 +395,18 @@ export function createAvatar(customization: AvatarCustomization = {}): AvatarHan
   head.position.y = 0.62;
   torso.add(head);
 
-  // Cranium, cheek, jaw, and crown rings keep the head recognizably cranial at
-  // walking scale while avoiding both the former cube and uncanny facial detail.
+  // Cranium, cheek, jaw, neck, and crown rings keep the head recognizably
+  // cranial at walking scale. Front depth is mildly compressed while the rear
+  // cranium stays round; this is anatomical shaping, not facial feature detail.
   const skull = new THREE.Mesh(trackGeometry(applyVertexShading(createLoftGeometry([
-    { y: -0.075, rx: 0.073, rz: 0.061 },
-    { y: 0.015, rx: 0.088, rz: 0.078 },
-    { y: 0.075, rx: 0.132, rz: 0.114 },
-    { y: 0.18, rx: 0.153, rz: 0.135 },
-    { y: 0.29, rx: 0.132, rz: 0.116 },
-    { y: 0.345, rx: 0.045, rz: 0.04 },
-  ], 5), (_x, y) => y < -0.04 ? 0.8 : y < 0.04 ? 0.92 : 1)), skinMat);
+    { y: -0.085, rx: 0.064, rz: 0.052, z: 0.005, frontScale: 0.86, backScale: 0.95 },
+    { y: -0.035, rx: 0.083, rz: 0.069, z: -0.005, frontScale: 0.88, backScale: 0.98 },
+    { y: 0.045, rx: 0.104, rz: 0.092, z: -0.012, frontScale: 0.86, backScale: 1.0 },
+    { y: 0.13, rx: 0.135, rz: 0.121, z: 0.002, frontScale: 0.9, backScale: 1.06 },
+    { y: 0.225, rx: 0.143, rz: 0.128, z: 0.008, frontScale: 0.88, backScale: 1.08 },
+    { y: 0.305, rx: 0.115, rz: 0.105, z: 0.01, frontScale: 0.86, backScale: 1.02 },
+    { y: 0.36, rx: 0.035, rz: 0.032, z: 0.008, frontScale: 0.9, backScale: 0.95 },
+  ], 8), (_x, y, z) => 0.88 + 0.12 * softRamp(y, -0.08, 0.16) - 0.025 * softRamp(z, 0.05, 0.14))), skinMat);
   skull.name = "avatar-ellipsoid-skull";
   head.add(skull);
 
