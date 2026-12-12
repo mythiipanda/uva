@@ -31,7 +31,9 @@ export default mergeConfig(
         {
           test: {
             name: "parallel",
-            exclude: [...configDefaults.exclude, ...heavySceneTestFiles],
+            // Ignored proof/audit archives may carry copied source-test files
+            // as evidence; they are not executable repository tests.
+            exclude: [...configDefaults.exclude, "**/.artifacts/**", ...heavySceneTestFiles],
             sequence: { groupOrder: 2 },
           },
         },
