@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import type { WorldSnapshot } from "../src/types/world";
@@ -58,6 +59,91 @@ function visibleTreeCost(group: THREE.Group): { visibleObjects: number; triangle
 
 function matrixBytes(mesh: THREE.InstancedMesh): string {
   return createHash("sha256").update(Buffer.from(mesh.instanceMatrix.array.buffer)).digest("hex");
+}
+
+type WinterTierName = "near" | "mid" | "far";
+
+interface WinterOwnershipEntry {
+  tier: WinterTierName;
+  x: number;
+  z: number;
+}
+
+const productionWorld = JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
+const PRODUCTION_FIRSTSCREEN = { x: -61.56, z: 144.46, yaw: -0.35009, boomMeters: 5.4 } as const;
+const PRODUCTION_FIRSTSCREEN_CAMERA = (() => {
+  const forwardX = -Math.sin(PRODUCTION_FIRSTSCREEN.yaw);
+  const forwardZ = -Math.cos(PRODUCTION_FIRSTSCREEN.yaw);
+  return {
+    x: PRODUCTION_FIRSTSCREEN.x - forwardX * PRODUCTION_FIRSTSCREEN.boomMeters,
+    z: PRODUCTION_FIRSTSCREEN.z - forwardZ * PRODUCTION_FIRSTSCREEN.boomMeters,
+    forwardX,
+    forwardZ,
+  };
+})();
+
+function activeMatrixBytes(mesh: THREE.InstancedMesh): string {
+  return createHash("sha256")
+    .update(Buffer.from(mesh.instanceMatrix.array.buffer, 0, mesh.count * 16 * Float32Array.BYTES_PER_ELEMENT))
+    .digest("hex");
+}
+
+function winterOwnership(group: THREE.Group): {
+  entries: WinterOwnershipEntry[];
+  counts: Record<WinterTierName, number>;
+  activeMatrixHashes: Record<WinterTierName, string[]>;
+} {
+  const entries: WinterOwnershipEntry[] = [];
+  const activeMatrixHashes: Record<WinterTierName, string[]> = { near: [], mid: [], far: [] };
+  group.traverse((object) => {
+    if (!(object instanceof THREE.InstancedMesh)) return;
+    const tier: WinterTierName | null = object.name.startsWith("tree-winter-near-structural-scaffolds-")
+      ? "near"
+      : object.name.startsWith("tree-winter-mid-structural-scaffolds-")
+        ? "mid"
+        : object.name.startsWith("tree-branch-scaffolds-")
+          ? "far"
+          : null;
+    if (tier === null) return;
+    activeMatrixHashes[tier].push(activeMatrixBytes(object));
+    for (let index = 0; index < object.count; index += 1) {
+      const offset = index * 16;
+      entries.push({
+        tier,
+        x: object.instanceMatrix.array[offset + 12]!,
+        z: object.instanceMatrix.array[offset + 14]!,
+      });
+    }
+  });
+  entries.sort((a, b) => a.x - b.x || a.z - b.z || a.tier.localeCompare(b.tier));
+  for (const hashes of Object.values(activeMatrixHashes)) hashes.sort();
+  return {
+    entries,
+    counts: {
+      near: entries.filter((entry) => entry.tier === "near").length,
+      mid: entries.filter((entry) => entry.tier === "mid").length,
+      far: entries.filter((entry) => entry.tier === "far").length,
+    },
+    activeMatrixHashes,
+  };
+}
+
+function productionFirstscreenConeCensus(entries: readonly WinterOwnershipEntry[]): Record<WinterTierName, number> {
+  const census: Record<WinterTierName, number> = { near: 0, mid: 0, far: 0 };
+  for (const entry of entries) {
+    const dx = entry.x - PRODUCTION_FIRSTSCREEN_CAMERA.x;
+    const dz = entry.z - PRODUCTION_FIRSTSCREEN_CAMERA.z;
+    const distance = Math.hypot(dx, dz);
+    if (distance > 220 || distance === 0) continue;
+    const dot = (dx / distance) * PRODUCTION_FIRSTSCREEN_CAMERA.forwardX + (dz / distance) * PRODUCTION_FIRSTSCREEN_CAMERA.forwardZ;
+    const cross = (dx / distance) * PRODUCTION_FIRSTSCREEN_CAMERA.forwardZ - (dz / distance) * PRODUCTION_FIRSTSCREEN_CAMERA.forwardX;
+    if (Math.abs((Math.atan2(cross, dot) * 180) / Math.PI) <= 40) census[entry.tier] += 1;
+  }
+  return census;
+}
+
+function winterOwnerAt(entries: readonly WinterOwnershipEntry[], x: number, z: number): WinterTierName | null {
+  return entries.find((entry) => Math.hypot(entry.x - x, entry.z - z) < 0.001)?.tier ?? null;
 }
 
 type WinterChain = ReturnType<typeof buildWinterBranchSkeleton>["chains"][number];
@@ -366,6 +452,67 @@ describe("winter distance-tiered volumetric bare-branch architecture", () => {
       expect(ratio).toBeLessThanOrEqual(0.62);
       expect(chain.radii[0]!).toBeLessThan(parentRadius);
     }
+  });
+
+  it("makes cold-boot winter activation census identical to view-before-activation at the production default camera", () => {
+    const activationFirst = buildVegetation(productionWorld);
+    activationFirst.setSeason("winter");
+    activationFirst.updateView(PRODUCTION_FIRSTSCREEN_CAMERA.x, PRODUCTION_FIRSTSCREEN_CAMERA.z);
+    const activationFirstOwnership = winterOwnership(activationFirst.group);
+
+    const viewFirst = buildVegetation(productionWorld);
+    viewFirst.updateView(PRODUCTION_FIRSTSCREEN_CAMERA.x, PRODUCTION_FIRSTSCREEN_CAMERA.z);
+    viewFirst.setSeason("winter");
+    const viewFirstOwnership = winterOwnership(viewFirst.group);
+
+    expect(activationFirstOwnership.entries).toEqual(viewFirstOwnership.entries);
+    expect(activationFirstOwnership.counts).toEqual(viewFirstOwnership.counts);
+    expect(activationFirstOwnership.activeMatrixHashes).toEqual(viewFirstOwnership.activeMatrixHashes);
+    expect(productionFirstscreenConeCensus(activationFirstOwnership.entries)).toEqual({ near: 5, mid: 19, far: 19 });
+    expect(productionFirstscreenConeCensus(viewFirstOwnership.entries)).toEqual({ near: 5, mid: 19, far: 19 });
+
+    for (const treeId of ["n3465746670", "n3465656984"]) {
+      const tree = productionWorld.points.find((point) => point.id === treeId)!;
+      const placement = treePlacement(tree);
+      expect(Math.hypot(placement.x - PRODUCTION_FIRSTSCREEN_CAMERA.x, placement.z - PRODUCTION_FIRSTSCREEN_CAMERA.z)).toBeLessThan(WINTER_LOD_NEAR_DISTANCE_METERS);
+      expect(winterOwnerAt(activationFirstOwnership.entries, placement.x, placement.z)).toBe("near");
+      expect(winterOwnerAt(viewFirstOwnership.entries, placement.x, placement.z)).toBe("near");
+    }
+
+    activationFirst.dispose();
+    viewFirst.dispose();
+  });
+
+  it("applies hysteresis only after a legitimate cold-boot camera evaluation", () => {
+    const vegetation = buildVegetation(treeTestWorld());
+    const nearStructural = instancedMeshes(vegetation.group, "tree-winter-near-structural-scaffolds-")[0]!;
+    const nearTwig = instancedMeshes(vegetation.group, "tree-winter-near-twig-scaffolds-")[0]!;
+    const midStructural = instancedMeshes(vegetation.group, "tree-winter-mid-structural-scaffolds-")[0]!;
+    const scaffold = instancedMeshes(vegetation.group, "tree-branch-scaffolds-")[0]!;
+
+    vegetation.setSeason("winter");
+    vegetation.updateView(0, 0);
+    expect(nearStructural.count).toBe(1);
+    expect(nearTwig.count).toBe(1);
+    expect(midStructural.count).toBe(0);
+
+    vegetation.updateView(60, 10);
+    expect(nearStructural.count).toBe(1);
+    expect(midStructural.count).toBe(0);
+    vegetation.updateView(80, 10);
+    expect(nearStructural.count).toBe(0);
+    expect(midStructural.count).toBe(1);
+    vegetation.updateView(45, 10);
+    expect(nearStructural.count).toBe(0);
+    expect(midStructural.count).toBe(1);
+    vegetation.updateView(20, 10);
+    expect(nearStructural.count).toBe(1);
+    expect(midStructural.count).toBe(0);
+    vegetation.updateView(220, 10);
+    expect(nearStructural.count).toBe(0);
+    expect(midStructural.count).toBe(0);
+    expect(scaffold.count).toBe(1);
+    vegetation.dispose();
   });
 
   it("swaps winter tiers atomically with hysteresis and restores the exact nonwinter instance census", () => {
