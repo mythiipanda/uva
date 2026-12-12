@@ -8,14 +8,14 @@ import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
 import { axisPoint, lawnAxis } from "../src/game/world/lawn.ts";
 import { UVA_PROOF_HIDE_NPCS_QUERY_PARAM } from "../src/lib/interface.ts";
 
-const LANE_ID = "r6avatarform2";
+const LANE_ID = "r6avatarform3";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const HEAVY_LOCK_DIR = "/tmp/uva-heavy-validation.lock";
 const LOCK_OWNER = `${LANE_ID}:${process.pid}`;
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const HATS = ["none", "cap", "beanie", "cavalier"];
 const COST_VIEW_IDS = ["lawn-idle-third-person", "lawn-walk-back-midstride", "lawn-idle-front-close-shape", "lawn-walk-front-midstride"];
-const VERTEX_COLOR_MEMORY_BUDGET_BYTES = 3.5 * 1024;
+const VERTEX_COLOR_MEMORY_BUDGET_BYTES = 2 * 1024;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -234,16 +234,15 @@ function compareWithBaseline(candidateCensus, candidateCaptures, baseline) {
       vertexColorBytesAfter: row.vertexColorBytes,
       vertexIndexBytesBefore: before?.vertexIndexBytes ?? null,
       vertexIndexBytesAfter: row.vertexIndexBytes,
-      exactTopologyUnchanged: before ? [
-        row.triangles === before.triangles,
-        row.meshes === before.meshes,
-        row.materials === before.materials,
-        row.textures === before.textures,
-        row.uniqueGeometries === before.uniqueGeometries,
-        row.uniqueVertexCount === before.uniqueVertexCount,
-        row.vertexPositionBytes === before.vertexPositionBytes,
-        row.vertexColorBytes === before.vertexColorBytes,
-        row.vertexIndexBytes === before.vertexIndexBytes,
+      // Triangle/vertex growth is intentional in this lane and is attributed
+      // explicitly. Mesh, material, texture, and unique geometry family counts
+      // remain hard non-increasing gates because those affect renderer workload
+      // and ownership complexity beyond the bounded foreground triangle spend.
+      meshMaterialTextureGeometryCountsNonIncreasing: before ? [
+        row.meshes <= before.meshes,
+        row.materials <= before.materials,
+        row.textures <= before.textures,
+        row.uniqueGeometries <= before.uniqueGeometries,
       ].every(Boolean) : null,
     };
   });
@@ -570,10 +569,19 @@ try {
     hat: "cavalier",
     captureFront: "custom-dark-shirt-light-pants-light-skin-cavalier-front",
   });
+  await captureCustomizationControl({
+    label: "light-shirt-dark-pants-dark-skin-beanie",
+    shirtColor: "#F2EAD6",
+    pantsColor: "#232020",
+    skinTone: "#4A3120",
+    hat: "beanie",
+    captureFront: "custom-light-shirt-dark-pants-dark-skin-beanie-front",
+  });
 
   const census = offlineCensus();
   for (const row of census) {
-    if (row.triangles > 420) violations.push(`${row.hat}: avatar triangle count ${row.triangles} exceeds 420`);
+    const triangleBudget = row.hat === "none" ? 1100 : 1250;
+    if (row.triangles > triangleBudget) violations.push(`${row.hat}: avatar triangle count ${row.triangles} exceeds ${triangleBudget}`);
     if (row.meshes > 17) violations.push(`${row.hat}: avatar mesh count ${row.meshes} exceeds 17`);
     if (row.materials > 5) violations.push(`${row.hat}: avatar material count ${row.materials} exceeds 5`);
     if (row.textures !== 0) violations.push(`${row.hat}: avatar texture count ${row.textures} is not zero`);
@@ -587,8 +595,8 @@ try {
   const baselineComparison = compareWithBaseline(census, captures, baseline);
   if (baselineComparison) {
     for (const row of baselineComparison.censusDeltas) {
-      if (row.exactTopologyUnchanged !== true) {
-        violations.push(`${row.hat}: deterministic avatar census/topology/memory accounting is not exactly unchanged versus baseline`);
+      if (row.meshMaterialTextureGeometryCountsNonIncreasing !== true) {
+        violations.push(`${row.hat}: avatar mesh/material/texture/unique-geometry count increased versus baseline`);
       }
     }
   }
@@ -600,7 +608,10 @@ try {
   if (baselineComparison) {
     for (const [viewId, delta] of Object.entries(baselineComparison.rendererDeltas)) {
       if ((delta.calls?.delta ?? 0) > 0) violations.push(`${viewId}: renderer draw calls increased by ${delta.calls.delta} (>+0 budget)`);
-      if ((delta.triangles?.delta ?? 0) > 0) violations.push(`${viewId}: renderer triangles increased by ${delta.triangles.delta} (>+0 budget)`);
+      const capTriangleDelta = baselineComparison.censusDeltas.find((row) => row.hat === "cap")?.trianglesDelta ?? null;
+      if (delta.triangles?.delta !== capTriangleDelta) {
+        violations.push(`${viewId}: renderer triangle delta ${delta.triangles.delta} is not exactly the visible cap-avatar census delta ${capTriangleDelta}`);
+      }
       if ((delta.geometries?.delta ?? 0) > 0) violations.push(`${viewId}: renderer geometry cache/memory increased by ${delta.geometries.delta} (>+0 budget)`);
       if ((delta.textures?.delta ?? 0) > 0) violations.push(`${viewId}: renderer textures increased by ${delta.textures.delta} (>+0 budget)`);
       if ((delta.programs?.delta ?? 0) > 0) violations.push(`${viewId}: renderer shader programs increased by ${delta.programs.delta} (>+0 budget)`);
