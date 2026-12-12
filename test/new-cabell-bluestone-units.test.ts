@@ -153,6 +153,10 @@ describe("New Cabell curved bluestone unit ownership", () => {
     expect(materialsSource).toContain("uvaCurvedTransverseJoint");
     expect(materialsSource).toContain("uvaCurvedCourseJoint");
     expect(materialsSource).toContain("0.965 + uvaCurvedToneSeed * 0.07");
-    expect(materialsSource).toContain("uvaCurvedJointCoverage * 0.045");
+    // R1WALKMAT2 intentionally recesses the same 10 mm joint more shallowly
+    // (0.028 rather than the old printed 0.045) so the seam remains physical
+    // without becoming a blue pinstripe; keep pinning the exact revised owner
+    // constant rather than merely requiring any nonzero joint response.
+    expect(materialsSource).toContain("uvaCurvedJointCoverage * 0.028");
   });
 });
