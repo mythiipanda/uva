@@ -16,7 +16,7 @@ import {
 } from "../src/game/world/vegetation.ts";
 import { treePlacement } from "../src/game/world/tree-evidence.ts";
 
-const LANE_ID = "r1winterlod1-winter-lod";
+const LANE_ID = "r1winterform1-winter-form";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const HEAVY_VALIDATION_LOCK_DIR = "/tmp/uva-heavy-validation.lock";
 const LOCK_OWNER = path.join(LOCK_DIR, "owner");
@@ -143,6 +143,8 @@ const winterTopology = (() => {
       secondaryWood: diameterRange(skeleton.segments.filter((segment) => segment.order === 2), "radiusEnd"),
       twigRoots: diameterRange(skeleton.segments.filter((segment) => segment.order === 3), "radiusStart"),
       twigTips: diameterRange(skeleton.segments.filter((segment) => segment.order === 3), "radiusEnd"),
+      fourthOrderRoots: diameterRange(skeleton.segments.filter((segment) => segment.order === 4), "radiusStart"),
+      fourthOrderTips: diameterRange(skeleton.segments.filter((segment) => segment.order === 4), "radiusEnd"),
     },
   };
   for (const geometry of Object.values(geometries)) geometry.dispose();
@@ -209,6 +211,18 @@ const controlView = {
 };
 
 async function sampleFrames(page, frames = 96) {
+  // Frame-cost evidence is contractually tied to the high-quality winter-close
+  // pose, not whichever canonical fixed view happened to be captured last.
+  // Restore that exact pose and fully settle/warm the renderer before opening
+  // the attribution ring.
+  await page.evaluate(() => {
+    window.__UVA_PERF__?.teleport(-66.71, 88.93, -3.14159, 0.405);
+    window.__UVA_PERF__?.resetPerfAttribution?.();
+  });
+  await page.waitForTimeout(1250);
+  await page.evaluate(async () => {
+    for (let frame = 0; frame < 24; frame += 1) await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
   await page.evaluate(() => {
     window.__UVA_PERF__?.configurePerfAttribution?.({ enabled: true, capacity: 180 });
     window.__UVA_PERF__?.setPerfAttributionEnabled?.(true);
@@ -311,6 +325,77 @@ async function preparePage(browser, season, consoleErrors, pageErrors) {
   await page.waitForTimeout(1800);
   await installCleanCanvasCapture(page);
   return { context, page };
+}
+
+async function captureDefaultStart(browser, outDir, consoleErrors, pageErrors) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(`[default-start] ${msg.text()}`);
+  });
+  page.on("pageerror", (error) => pageErrors.push(`[default-start] ${error.message}`));
+  const proofUrl = new URL(url);
+  proofUrl.searchParams.set("uvaPerfAttrib", "ring");
+  proofUrl.searchParams.set("uvaPerfAttribCapacity", "240");
+  await page.goto(proofUrl.toString(), { waitUntil: "domcontentloaded" });
+  const enter = page.getByRole("button", { name: /enter the grounds/i }).first();
+  await enter.waitFor({ state: "visible", timeout: 90000 });
+  const clickedAt = Date.now();
+  await enter.click({ timeout: 60000 });
+  await page.waitForFunction(() => Boolean(window.__UVA_PERF__?.getPlayer?.()), null, { timeout: 90000 });
+  const enteredAt = Date.now();
+  const waitUntilElapsed = async (elapsedMs) => {
+    const remaining = elapsedMs - (Date.now() - enteredAt);
+    if (remaining > 0) await page.waitForTimeout(remaining);
+  };
+  const startDir = path.join(outDir, "default-start");
+  await mkdir(startDir, { recursive: true });
+
+  await waitUntilElapsed(1000);
+  const file1 = path.join(startDir, `01-${label}-default-start-winter-1s-ui.png`);
+  await page.screenshot({ path: file1, timeout: 60000 });
+  const state1 = await page.evaluate(() => ({
+    player: window.__UVA_PERF__?.getPlayer?.() ?? null,
+    renderer: window.__UVA_PERF__?.getRendererInfo?.() ?? null,
+    quality: window.__UVA_PERF__?.getQualityStatus?.() ?? null,
+    loading: window.__UVA_PERF__?.getWorldLoading?.() ?? null,
+  }));
+
+  await waitUntilElapsed(5000);
+  const file5 = path.join(startDir, `02-${label}-default-start-winter-5s-ui.png`);
+  await page.screenshot({ path: file5, timeout: 60000 });
+  await installCleanCanvasCapture(page);
+  const file5Canvas = path.join(startDir, `03-${label}-default-start-winter-5s-canvas.png`);
+  await page.screenshot({ path: file5Canvas, timeout: 60000 });
+  const state5 = await page.evaluate(() => ({
+    player: window.__UVA_PERF__?.getPlayer?.() ?? null,
+    renderer: window.__UVA_PERF__?.getRendererInfo?.() ?? null,
+    quality: window.__UVA_PERF__?.getQualityStatus?.() ?? null,
+    loading: window.__UVA_PERF__?.getWorldLoading?.() ?? null,
+  }));
+  const player = state5.player;
+  const collisionReport = player ? (() => {
+    const raycastGroundY = collision.raycastDown(player.x, player.z, player.y + 80);
+    const circleHits = collision.resolveCircle(player.x, player.z, 0.62, player.y).map((hit) => hit.id);
+    const capsuleHits = collision.resolveCapsule(player.x, player.z, 0.62, player.y + 0.03, player.y + 1.95).map((hit) => hit.id);
+    return { raycastGroundY, circleHits, capsuleHits };
+  })() : null;
+  await context.close();
+  return {
+    id: "default-start-winter-real-menu-entry",
+    files: {
+      winter1sUi: `default-start/${path.basename(file1)}`,
+      winter5sUi: `default-start/${path.basename(file5)}`,
+      winter5sCanvasOnly: `default-start/${path.basename(file5Canvas)}`,
+    },
+    settings: "fresh browser context with no injected settings: product default winter/sunset/auto-quality/third-person path",
+    clickedAt: new Date(clickedAt).toISOString(),
+    enteredAt: new Date(enteredAt).toISOString(),
+    state1,
+    state5,
+    collision: collisionReport,
+    collisionViolation: collisionReport ? collisionReport.circleHits.length > 0 || collisionReport.capsuleHits.length > 0 : true,
+  };
 }
 
 async function captureView(page, view, outSeasonDir, index, consoleErrors, pageErrors) {
@@ -457,6 +542,8 @@ try {
   const lodTransition = await captureLodTransition(winter.page, winterDir, consoleErrors, pageErrors);
   await winter.context.close();
 
+  const defaultStart = await captureDefaultStart(browser, outDir, consoleErrors, pageErrors);
+
   const autumn = await preparePage(browser, "autumn", consoleErrors, pageErrors);
   const autumnDir = path.join(outDir, "autumn");
   await mkdir(autumnDir, { recursive: true });
@@ -465,12 +552,12 @@ try {
 
   summary = {
     schemaVersion: 1,
-    artifact: "r1winterlod1-winter-lod-proof",
+    artifact: "r1winterform1-winter-form-proof",
     laneId: LANE_ID,
     label,
     generatedAt: new Date().toISOString(),
     url,
-    ok: consoleErrors.length === 0 && pageErrors.length === 0 && !lodTransition.temporalPopViolation && !lodTransition.collisionViolation && results.every((result) => (
+    ok: consoleErrors.length === 0 && pageErrors.length === 0 && !lodTransition.temporalPopViolation && !lodTransition.collisionViolation && !defaultStart.collisionViolation && results.every((result) => (
       !result.collisionViolation
       && !result.exactPoseViolation
       && !result.temporalPopViolation
@@ -483,7 +570,7 @@ try {
       nearMeters: WINTER_LOD_NEAR_DISTANCE_METERS,
       midMeters: WINTER_LOD_MID_DISTANCE_METERS,
       hysteresisMeters: WINTER_LOD_HYSTERESIS_METERS,
-      construction: "near full volumetric hierarchy plus volumetric twigs; mid reduced volumetric structural hierarchy without distal twigs; far exact legacy scaffold",
+      construction: "near full volumetric hierarchy plus bounded order-4 volumetric twigs; mid curved structural hierarchy with coarse terminals in the same mesh; far exact legacy scaffold",
     },
     lockOwnership: {
       browserLock: LOCK_DIR,
@@ -521,6 +608,7 @@ try {
     },
     frameTimes,
     lodTransition,
+    defaultStart,
     views: results,
     consoleErrors,
     pageErrors,

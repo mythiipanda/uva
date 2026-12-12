@@ -78,12 +78,14 @@ describe("winter distance-tiered volumetric bare-branch architecture", () => {
     const nearTwig = buildWinterWoodGeometry("near", "twig");
     const midStructural = buildWinterWoodGeometry("mid", "structural");
     expect(geometryTriangles(nearStructural)).toBe(620);
-    expect(geometryTriangles(nearTwig)).toBe(444);
-    expect(geometryTriangles(midStructural)).toBe(84);
+    expect(geometryTriangles(nearTwig)).toBe(732);
+    expect(geometryTriangles(midStructural)).toBe(192);
+    expect(attributeBytes(nearStructural) + attributeBytes(nearTwig) + attributeBytes(midStructural)).toBe(64848);
     expect(attributeBytes(nearStructural) + attributeBytes(nearTwig) + attributeBytes(midStructural)).toBeLessThanOrEqual(64 * 1024);
     expect(nearStructural.userData.winterLod.primaryCount).toBe(8);
     expect(nearStructural.userData.winterLod.maximumAzimuthGapDegrees).toBeLessThanOrEqual(75);
-    expect(nearTwig.userData.winterLod.terminalTipCount).toBeGreaterThanOrEqual(24);
+    expect(nearTwig.userData.winterLod.terminalTipCount).toBe(98);
+    expect(midStructural.userData.winterLod.terminalTipCount).toBe(16);
     expect(nearStructural.index).not.toBeNull();
     expect(nearTwig.index).not.toBeNull();
     nearStructural.dispose();
@@ -91,11 +93,11 @@ describe("winter distance-tiered volumetric bare-branch architecture", () => {
     midStructural.dispose();
   });
 
-  it("uses connected curved three-order topology and faceted non-planar prism cross sections", () => {
+  it("uses connected curved four-order topology and faceted non-planar prism cross sections", () => {
     const skeleton = buildWinterBranchSkeleton("near");
     expect(skeleton.primaryAzimuthsDegrees).toHaveLength(8);
     expect(skeleton.maximumAzimuthGapDegrees).toBeLessThanOrEqual(75);
-    expect(skeleton.terminalTips).toHaveLength(74);
+    expect(skeleton.terminalTips).toHaveLength(98);
     expect(new Set(skeleton.terminalTips.map((tip) => tip.map((value) => value.toFixed(5)).join(","))).size).toBe(skeleton.terminalTips.length);
 
     const primaryChains = skeleton.segments.filter((segment) => segment.order === 1);
@@ -114,6 +116,40 @@ describe("winter distance-tiered volumetric bare-branch architecture", () => {
         expect(kinkDegrees).toBeLessThan(55);
       }
     }
+
+
+
+    const orderCounts = new Map<number, number>();
+    for (const segment of skeleton.segments) orderCounts.set(segment.order, (orderCounts.get(segment.order) ?? 0) + 1);
+    expect(orderCounts.get(1)).toBe(24);
+    expect(orderCounts.get(2)).toBe(74);
+    expect(orderCounts.get(3)).toBe(74);
+    expect(orderCounts.get(4)).toBe(48);
+    for (let primary = 0; primary < 8; primary += 1) {
+      expect(skeleton.segments.filter((segment) => segment.order === 4 && segment.primaryIndex === primary)).toHaveLength(6);
+    }
+    const orderFourStarts = skeleton.segments.filter((segment) => segment.order === 4).map((segment) => segment.start[1]);
+    expect(Math.min(...orderFourStarts)).toBeLessThan(3.1);
+    expect(Math.max(...orderFourStarts)).toBeGreaterThan(5.0);
+
+    const terminalRadii = skeleton.terminalTips.map((tip) => Math.hypot(tip[0], tip[2])).sort((a, b) => a - b);
+    const terminalHeights = skeleton.terminalTips.map((tip) => tip[1]).sort((a, b) => a - b);
+    const nearestRank = (values: number[], q: number) => values[Math.floor((values.length - 1) * q)]!;
+    expect(nearestRank(terminalRadii, 0.9) / 1.9).toBeGreaterThanOrEqual(0.85);
+    expect(nearestRank(terminalRadii, 0.9) / 1.9).toBeLessThanOrEqual(1.0);
+    expect(Math.max(...terminalRadii) / 1.9).toBeLessThanOrEqual(1.03);
+    expect(nearestRank(terminalHeights, 0.9) / 5.6).toBeGreaterThanOrEqual(0.88);
+    expect(nearestRank(terminalHeights, 0.9) / 5.6).toBeLessThanOrEqual(1.0);
+    expect(Math.max(...terminalHeights) / 5.6).toBeLessThanOrEqual(1.02);
+    expect(skeleton.terminalTips.filter((tip) => tip[1] < 0.7 * 5.6)).toHaveLength(24);
+    expect(skeleton.terminalTips.filter((tip) => Math.abs(Math.hypot(tip[0], tip[2]) - 1.86) < 0.00000001)).toHaveLength(0);
+    expect(skeleton.terminalTips.filter((tip) => Math.abs(tip[1] - 5.48) < 0.00000001)).toHaveLength(0);
+    const terminalAzimuths = skeleton.terminalTips
+      .map((tip) => ((Math.atan2(tip[2], tip[0]) * 180) / Math.PI + 360) % 360)
+      .sort((a, b) => a - b);
+    const azimuthGaps = terminalAzimuths.map((azimuth, index) => ((terminalAzimuths[(index + 1) % terminalAzimuths.length]! - azimuth + 360) % 360));
+    expect(Math.max(...azimuthGaps)).toBeLessThanOrEqual(45);
+    expect(new Set(azimuthGaps.map((gap) => gap.toFixed(3))).size).toBeGreaterThan(20);
 
     const structural = buildWinterWoodGeometry("near", "structural");
     const positions = structural.getAttribute("position") as THREE.BufferAttribute;
@@ -136,6 +172,27 @@ describe("winter distance-tiered volumetric bare-branch architecture", () => {
       expect(b.clone().sub(a).cross(c.clone().sub(a)).length()).toBeGreaterThan(0.0000001);
     }
     structural.dispose();
+  });
+
+
+  it("keeps mid-tier distal structure inside one exact 32-segment structural mesh", () => {
+    const skeleton = buildWinterBranchSkeleton("mid");
+    expect(skeleton.segments).toHaveLength(32);
+    expect(skeleton.terminalTips).toHaveLength(16);
+    expect(skeleton.segments.filter((segment) => segment.order === 1)).toHaveLength(16);
+    expect(skeleton.segments.filter((segment) => segment.order === 2)).toHaveLength(8);
+    expect(skeleton.segments.filter((segment) => segment.order === 3 && segment.component === "structural")).toHaveLength(8);
+    expect(skeleton.segments.every((segment) => segment.component === "structural")).toBe(true);
+    for (let primary = 0; primary < 8; primary += 1) {
+      const chain = skeleton.segments.filter((segment) => segment.order === 1 && segment.primaryIndex === primary);
+      expect(chain).toHaveLength(2);
+      expect(Math.hypot(chain[0]!.end[0] - chain[1]!.start[0], chain[0]!.end[1] - chain[1]!.start[1], chain[0]!.end[2] - chain[1]!.start[2])).toBeLessThan(0.00001);
+      expect(skeleton.segments.some((segment) => segment.order === 3 && segment.primaryIndex === primary)).toBe(true);
+    }
+    const geometry = buildWinterWoodGeometry("mid", "structural");
+    expect(geometryTriangles(geometry)).toBe(192);
+    expect(geometry.userData.winterLod.terminalOwnership).toBe("coarse structural terminal prisms");
+    geometry.dispose();
   });
 
   it("proves exact pilot post-instance physical diameter units for roots, distal wood, and twig tips", () => {
@@ -176,25 +233,31 @@ describe("winter distance-tiered volumetric bare-branch architecture", () => {
     const twigTipMinor = minor(twigTipRadii);
     const twigTipMajor = major(twigTipRadii);
 
-    // Elliptical instance scaling means every cross-section has a minor and
+    // Structural radii include the deliberate 1.18 mature-crown calibration;
+    // fine order-3/4 twig radii are intentionally unchanged. Elliptical
+    // instance scaling means every cross-section has a minor and
     // major horizontal diameter. These are exact post-instance measurements,
     // not normalized skeleton radii or legacy planar ribbon half-widths.
-    expect(Math.min(...lowerRootMinor)).toBeCloseTo(0.1231903370991973, 8);
-    expect(Math.max(...lowerRootMinor)).toBeCloseTo(0.1437220599490635, 8);
-    expect(Math.min(...lowerRootMajor)).toBeCloseTo(0.1521982944797501, 8);
-    expect(Math.max(...lowerRootMajor)).toBeCloseTo(0.17756467689304178, 8);
-    expect(Math.min(...primaryTipMinor)).toBeCloseTo(0.039420907871743134, 8);
-    expect(Math.max(...primaryTipMinor)).toBeCloseTo(0.04599105918370033, 8);
-    expect(Math.min(...primaryTipMajor)).toBeCloseTo(0.04870345423352003, 8);
-    expect(Math.max(...primaryTipMajor)).toBeCloseTo(0.05682069660577337, 8);
-    expect(Math.max(...secondaryMajor)).toBeCloseTo(0.060371990143634216, 8);
-    expect(Math.min(...secondaryMinor)).toBeCloseTo(0.011308872945706315, 8);
+    expect(Math.min(...lowerRootMinor)).toBeCloseTo(0.1453645977770528, 8);
+    expect(Math.max(...lowerRootMinor)).toBeCloseTo(0.16959203073989493, 8);
+    expect(Math.min(...lowerRootMajor)).toBeCloseTo(0.1795939874861051, 8);
+    expect(Math.max(...lowerRootMajor)).toBeCloseTo(0.2095263187337893, 8);
+    expect(Math.min(...primaryTipMinor)).toBeCloseTo(0.04651667128865689, 8);
+    expect(Math.max(...primaryTipMinor)).toBeCloseTo(0.05426944983676638, 8);
+    expect(Math.min(...primaryTipMajor)).toBeCloseTo(0.057470075995553635, 8);
+    expect(Math.max(...primaryTipMajor)).toBeCloseTo(0.06704842199481258, 8);
+    expect(Math.max(...secondaryMajor)).toBeCloseTo(0.07123894836948837, 8);
+    expect(Math.min(...secondaryMinor)).toBeCloseTo(0.013344470075933451, 8);
     expect(Math.max(...twigRootMinor)).toBeCloseTo(0.01639686199815705, 8);
     expect(Math.max(...twigRootMajor)).toBeCloseTo(0.02025787484394822, 8);
     expect(Math.max(...twigTipMinor)).toBeCloseTo(0.005346802825485994, 8);
     expect(Math.max(...twigTipMajor)).toBeCloseTo(0.006605828753461376, 8);
     expect(Math.max(...twigRootMajor)).toBeLessThan(0.025);
     expect(Math.max(...twigTipMajor)).toBeLessThan(0.01);
+    const fourthOrder = segments.filter((segment) => segment.order === 4);
+    expect(fourthOrder).toHaveLength(48);
+    expect(Math.max(...fourthOrder.map((segment) => diameterMajor(segment.radiusStart)))).toBeLessThan(0.007);
+    expect(Math.max(...fourthOrder.map((segment) => diameterMajor(segment.radiusEnd)))).toBeLessThan(0.0035);
   });
 
   it("swaps winter tiers atomically with hysteresis and restores the exact nonwinter instance census", () => {
