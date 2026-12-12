@@ -145,7 +145,6 @@ export function createRemotePlayerManager(options: RemotePlayerManagerOptions = 
       shirtColor: identity.customization.shirtColor,
       pantsColor: identity.customization.pantsColor,
       hat: identity.customization.hat,
-      accentColor: identity.customization.shirtColor,
     });
     avatar.group.name = `remote-player-${identity.id}`;
     // Remote movers stay out of the baked sun shadow map; GameEngine grounds
