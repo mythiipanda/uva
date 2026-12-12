@@ -47,6 +47,11 @@ export interface CoverEntry {
   edge: number;
   wear: number;
   mowing: number;
+  mowingAxisX: number;
+  mowingAxisZ: number;
+  mowingStrength: number;
+  mowingCoordinateOffset: number;
+  mowingBandWidth: number;
   ringScale: number;
 }
 
@@ -119,6 +124,8 @@ export function buildTurfClumpGeometry(instanceCapacity = 1): THREE.BufferGeomet
   const cornerNormalX = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
   const cornerNormalY = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
   const cornerNormalZ = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
+  const cornerWear = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
+  const mowingParams = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
@@ -127,6 +134,8 @@ export function buildTurfClumpGeometry(instanceCapacity = 1): THREE.BufferGeomet
   geometry.setAttribute("uvaTurfCornerNormalX", cornerNormalX);
   geometry.setAttribute("uvaTurfCornerNormalY", cornerNormalY);
   geometry.setAttribute("uvaTurfCornerNormalZ", cornerNormalZ);
+  geometry.setAttribute("uvaTurfCornerWear", cornerWear);
+  geometry.setAttribute("uvaTurfMowingParams", mowingParams);
   geometry.setIndex(indices);
   geometry.computeBoundingSphere();
   return geometry;
@@ -183,7 +192,11 @@ function writeInstanceColors(mesh: THREE.InstancedMesh, entries: readonly CoverE
         // its 5.4 m lanes are intentional maintenance structure rather than
         // carrier-scale noise. Sparse static carriers retain the legacy color
         // model because they are outside this lane's proven ownership.
-        scratchColor.multiplyScalar(Math.max(0.86, 1 + entry.mowing * 0.042));
+        // Continuous pass structure is evaluated in world space in the shader;
+        // do not quantize it into one albedo step per 20-35 cm carrier. Keep a
+        // very small legacy instance response only as cross-fade continuity for
+        // sparse static carriers sharing this material.
+        scratchColor.multiplyScalar(Math.max(0.9, 1 + entry.mowing * 0.012));
       } else {
         const wear = clamp01(entry.wear);
         const edge = clamp01(entry.edge);
@@ -264,6 +277,60 @@ function lawnMowingTone(layout: LawnPanelLayout | null, x: number, z: number): n
   return (lightPass ? 1 : -0.78) * centerWeight;
 }
 
+interface CoverMowingParams {
+  axisX: number;
+  axisZ: number;
+  strength: number;
+  coordinateOffset: number;
+  bandWidth: number;
+}
+
+const INACTIVE_MOWING_PARAMS: CoverMowingParams = {
+  axisX: 0,
+  axisZ: 0,
+  strength: 0,
+  coordinateOffset: 0,
+  bandWidth: 0,
+};
+
+function coverMowingParams(
+  kind: TurfKind,
+  placement: ReturnType<GroundDetailLookup["samplePlacement"]>,
+  lawnLayout: LawnPanelLayout | null,
+  x: number,
+  z: number,
+): CoverMowingParams {
+  if (kind === "lawn" && lawnLayout) {
+    // The shader standardizes lateral coordinates as dot(p, (-axisZ, axisX)).
+    // Encoding the negative Lawn travel axis makes that vector exactly the
+    // positive axisCoords(l) direction, preserving the terrain/panel lane phase
+    // while keeping the signed travel direction internally consistent.
+    const axisX = -lawnLayout.axis.dx;
+    const axisZ = -lawnLayout.axis.dz;
+    const acrossX = -axisZ;
+    const acrossZ = axisX;
+    const c = axisCoords(lawnLayout.axis, x, z);
+    const panel = lawnPanelIndex(lawnLayout, c.t);
+    const bandWidth = 5.4;
+    const originLateral = lawnLayout.axis.ox * acrossX + lawnLayout.axis.oz * acrossZ;
+    return {
+      axisX,
+      axisZ,
+      strength: 0.042,
+      coordinateOffset: (-originLateral - lawnLayout.minL) / bandWidth + (panel % 2) * 0.5,
+      bandWidth,
+    };
+  }
+  if (placement.mowingStrength <= 0 || placement.mowingBandWidth <= 0) return INACTIVE_MOWING_PARAMS;
+  return {
+    axisX: placement.mowingAxisX,
+    axisZ: placement.mowingAxisZ,
+    strength: placement.mowingStrength,
+    coordinateOffset: placement.mowingCoordinateOffset,
+    bandWidth: placement.mowingBandWidth,
+  };
+}
+
 function plantablePlacement(placement: ReturnType<GroundDetailLookup["samplePlacement"]>): boolean {
   return placement.regionKind !== null && !placement.hardscape && placement.corridor <= 0;
 }
@@ -315,6 +382,7 @@ function collectGrassEntries(
         if (!kind) continue;
         const seed = Math.floor(rng() * 0xffffffff);
         const local = mulberry32(seed);
+        const mowingParams = coverMowingParams(kind, placement, lawnLayout, x, z);
         entries.push({
           x,
           z,
@@ -326,6 +394,11 @@ function collectGrassEntries(
           edge: placement.edge,
           wear: placement.wear,
           mowing: kind === "lawn" ? lawnMowingTone(lawnLayout, x, z) : 0,
+          mowingAxisX: mowingParams.axisX,
+          mowingAxisZ: mowingParams.axisZ,
+          mowingStrength: mowingParams.strength,
+          mowingCoordinateOffset: mowingParams.coordinateOffset,
+          mowingBandWidth: mowingParams.bandWidth,
           ringScale: 1,
         });
         if (entries.length >= STATIC_TURF_TARGET) return entries;
@@ -386,6 +459,7 @@ export function generateNearTurfEntries(options: NearTurfGenerationOptions): Cov
         const closeSusceptibility = valueNoise2(wearNoiseX * 1.9 - 2.2, wearNoiseZ * 1.9 + 5.6);
         wearSusceptibility = broadSusceptibility * 0.85 + closeSusceptibility * 0.15;
       }
+      const mowingParams = coverMowingParams(kind, placement, options.lawnLayout ?? null, x, z);
       candidateEntries.push({
         x,
         z,
@@ -397,6 +471,11 @@ export function generateNearTurfEntries(options: NearTurfGenerationOptions): Cov
         edge: placement.edge,
         wear: placement.wear,
         mowing: kind === "lawn" ? lawnMowingTone(options.lawnLayout ?? null, x, z) : 0,
+        mowingAxisX: mowingParams.axisX,
+        mowingAxisZ: mowingParams.axisZ,
+        mowingStrength: mowingParams.strength,
+        mowingCoordinateOffset: mowingParams.coordinateOffset,
+        mowingBandWidth: mowingParams.bandWidth,
         ringScale: 1 - smoothstep(config.radius * 0.9, config.radius, distance) * 0.12,
       });
       wearPenalties.push(wearPenalty);
@@ -439,11 +518,14 @@ function fillInstances(
   y: number,
   terrain?: TerrainSampler,
   liftJitter = 0,
+  detail?: GroundDetailLookup,
 ): void {
   const cornerHeights = mesh.geometry.getAttribute("uvaTurfCornerHeights") as THREE.InstancedBufferAttribute | undefined;
   const cornerNormalX = mesh.geometry.getAttribute("uvaTurfCornerNormalX") as THREE.InstancedBufferAttribute | undefined;
   const cornerNormalY = mesh.geometry.getAttribute("uvaTurfCornerNormalY") as THREE.InstancedBufferAttribute | undefined;
   const cornerNormalZ = mesh.geometry.getAttribute("uvaTurfCornerNormalZ") as THREE.InstancedBufferAttribute | undefined;
+  const cornerWearAttribute = mesh.geometry.getAttribute("uvaTurfCornerWear") as THREE.InstancedBufferAttribute | undefined;
+  const mowingParamsAttribute = mesh.geometry.getAttribute("uvaTurfMowingParams") as THREE.InstancedBufferAttribute | undefined;
   const cornerSignX = [-1, 1, 1, -1];
   const cornerSignZ = [-1, -1, 1, 1];
   interface TerrainCornerSample {
@@ -484,6 +566,20 @@ function fillInstances(
     terrainCornerCache?.set(key, sample);
     return sample;
   };
+  // Wear uses the same shared-corner cache strategy as terrain conformance.
+  // Because adjacent near carriers sample identical world corners, bilinear
+  // interpolation is continuous across the carpet instead of becoming one
+  // stepped wear color per square carrier.
+  const wearCornerCache = detail ? new Map<number, number>() : null;
+  const sampleWearCorner = (x: number, z: number, fallback: number): number => {
+    if (!detail) return fallback;
+    const key = Math.round((x + 2048) * 2048) * 16777216 + Math.round((z + 2048) * 2048);
+    const cached = wearCornerCache?.get(key);
+    if (cached !== undefined) return cached;
+    const wear = detail.samplePlacement(x, z).wear;
+    wearCornerCache?.set(key, wear);
+    return wear;
+  };
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i]!;
     const widthScale = entry.scaleXZ * entry.ringScale;
@@ -499,9 +595,11 @@ function fillInstances(
     const objectNormalX: [number, number, number, number] = [0, 0, 0, 0];
     const objectNormalY: [number, number, number, number] = [1, 1, 1, 1];
     const objectNormalZ: [number, number, number, number] = [0, 0, 0, 0];
+    const cornerWear: [number, number, number, number] = [entry.wear, entry.wear, entry.wear, entry.wear];
     for (let corner = 0; corner < 4; corner += 1) {
       const cornerX = entry.x + cornerSignX[corner]! * halfWidth;
       const cornerZ = entry.z + cornerSignZ[corner]! * halfWidth;
+      cornerWear[corner] = sampleWearCorner(cornerX, cornerZ, entry.wear);
       if (terrain) {
         const sample = sampleTerrainCorner(cornerX, cornerZ);
         // Exact shared corner heights make abutting carriers continuous on the
@@ -521,6 +619,18 @@ function fillInstances(
       }
     }
     if (cornerHeights) cornerHeights.setXYZW(i, heights[0], heights[1], heights[2], heights[3]);
+    if (cornerWearAttribute) cornerWearAttribute.setXYZW(i, cornerWear[0], cornerWear[1], cornerWear[2], cornerWear[3]);
+    if (mowingParamsAttribute) {
+      // xy carries the signed unit mowing axis scaled by its calibrated strength;
+      // zw carry the continuous lane coordinate offset and physical pass width.
+      mowingParamsAttribute.setXYZW(
+        i,
+        entry.mowingAxisX * entry.mowingStrength,
+        entry.mowingAxisZ * entry.mowingStrength,
+        entry.mowingCoordinateOffset,
+        entry.mowingBandWidth,
+      );
+    }
     if (cornerNormalX && cornerNormalY && cornerNormalZ) {
       cornerNormalX.setXYZW(i, objectNormalX[0], objectNormalX[1], objectNormalX[2], objectNormalX[3]);
       cornerNormalY.setXYZW(i, objectNormalY[0], objectNormalY[1], objectNormalY[2], objectNormalY[3]);
@@ -532,6 +642,8 @@ function fillInstances(
   if (cornerNormalX) cornerNormalX.needsUpdate = true;
   if (cornerNormalY) cornerNormalY.needsUpdate = true;
   if (cornerNormalZ) cornerNormalZ.needsUpdate = true;
+  if (cornerWearAttribute) cornerWearAttribute.needsUpdate = true;
+  if (mowingParamsAttribute) mowingParamsAttribute.needsUpdate = true;
 }
 
 function prepareEntries(entries: CoverEntry[]): CoverEntry[] {
@@ -574,7 +686,11 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         attribute vec4 uvaTurfCornerHeights;
         attribute vec4 uvaTurfCornerNormalX;
         attribute vec4 uvaTurfCornerNormalY;
-        attribute vec4 uvaTurfCornerNormalZ;`,
+        attribute vec4 uvaTurfCornerNormalZ;
+        attribute vec4 uvaTurfCornerWear;
+        attribute vec4 uvaTurfMowingParams;
+        varying vec4 vUvaTurfMowingParams;
+        varying float vUvaTurfWear;`,
       )
       .replace(
         "#include <beginnormal_vertex>",
@@ -593,6 +709,8 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
           float uvaTurfBack = mix(uvaTurfCornerHeights.x, uvaTurfCornerHeights.y, uv.x);
           float uvaTurfFront = mix(uvaTurfCornerHeights.w, uvaTurfCornerHeights.z, uv.x);
           transformed.y += mix(uvaTurfBack, uvaTurfFront, uv.y);
+          vUvaTurfMowingParams = uvaTurfMowingParams;
+          vUvaTurfWear = mix(mix(uvaTurfCornerWear.x, uvaTurfCornerWear.y, uv.x), mix(uvaTurfCornerWear.w, uvaTurfCornerWear.z, uv.x), uv.y);
         }`,
       );
     shader.fragmentShader = shader.fragmentShader
@@ -601,7 +719,9 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         `#define LAMBERT
         uniform vec3 uvaTurfCarpetColor;
         uniform sampler2D uvaTurfMicrotextureAtlas;
-        uniform float uvaTurfMicrotextureAtlasActive;`,
+        uniform float uvaTurfMicrotextureAtlasActive;
+        varying vec4 vUvaTurfMowingParams;
+        varying float vUvaTurfWear;`,
       )
       .replace(
         "float uvaSurfaceMicroRelief = 0.0;",
@@ -646,6 +766,55 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         // wormlike marks everywhere.
         float uvaTurfDensityNoise = uvaValueNoise(uvaTurfP * 0.85 + vec2(9.4, 3.6));
         float uvaTurfDensity = 0.72 + smoothstep(0.18, 0.86, uvaTurfDensityNoise) * 0.28;
+        // Low-frequency irrigated-sward moisture/fertility ownership. These two
+        // octave positions intentionally replace the prior metre-scale flat
+        // tonal noise rather than adding cost: broad care patches now survive
+        // into the walking/mid-distance field, while close photographic/fiber
+        // carriers still own the fine scale. Coordinates are rotated away from
+        // world axes and incommensurate so the smooth fields do not print a
+        // rectangular lattice on the nearly planar Lawn.
+        vec2 uvaTurfMacroUv = vec2(
+          uvaTurfP.x * 0.891007 + uvaTurfP.y * 0.45399,
+          -uvaTurfP.x * 0.45399 + uvaTurfP.y * 0.891007
+        );
+        float uvaTurfToneBroad = uvaValueNoise(uvaTurfMacroUv * 0.052 + vec2(6.2, 2.8));
+        float uvaTurfToneClose = uvaValueNoise(uvaTurfMacroUv * 0.127 + vec2(2.4, 8.9));
+        float uvaTurfDryBroad = uvaValueNoise(uvaTurfP * 0.041 + vec2(12.7, 4.4));
+        float uvaTurfDryClose = uvaValueNoise(uvaTurfMacroUv * 0.093 + vec2(4.8, 11.6));
+        float uvaTurfWearAmount = smoothstep(0.04, 0.82, clamp(vUvaTurfWear, 0.0, 1.0));
+        float uvaTurfWearFiberHeight = 1.0 - uvaTurfWearAmount * 0.58;
+        // Region-aware mowing ownership arrives per instance as a signed unit
+        // axis scaled by strength plus a continuous world-space lane coordinate
+        // offset/width. The fragment field itself is therefore continuous
+        // across the instanced carrier grid. Pass positions are gently warped
+        // by the same broad care field and each pass receives a bounded
+        // deterministic vigor variation: real mowing lanes remain legible as
+        // maintenance structure, but not as an exact periodic barcode overlay.
+        float uvaTurfMowingCentered = 0.0;
+        float uvaTurfMowingStrength = length(vUvaTurfMowingParams.xy);
+        if (uvaTurfMowingStrength > 0.00001 && vUvaTurfMowingParams.w > 0.001) {
+          vec2 uvaTurfMowingAxis = vUvaTurfMowingParams.xy / uvaTurfMowingStrength;
+          vec2 uvaTurfMowingAcross = vec2(-uvaTurfMowingAxis.y, uvaTurfMowingAxis.x);
+          float uvaTurfLaneRaw = dot(uvaTurfP, uvaTurfMowingAcross) / vUvaTurfMowingParams.w + vUvaTurfMowingParams.z;
+          float uvaTurfLaneWarp = (uvaTurfDryBroad - 0.5) * 0.17 + (uvaTurfToneBroad - 0.5) * 0.07;
+          float uvaTurfLane = uvaTurfLaneRaw + uvaTurfLaneWarp;
+          float uvaTurfLaneIndex = floor(uvaTurfLane);
+          float uvaTurfLanePhase = uvaTurfLane - uvaTurfLaneIndex;
+          float uvaTurfLaneCenter = smoothstep(0.035, 0.24, uvaTurfLanePhase) * (1.0 - smoothstep(0.76, 0.965, uvaTurfLanePhase));
+          float uvaTurfLaneSeed = uvaHash12(vec2(uvaTurfLaneIndex * 1.618034 + vUvaTurfMowingParams.z * 7.31, uvaTurfLaneIndex * 0.739 - vUvaTurfMowingParams.z * 3.17));
+          float uvaTurfLaneVigor = 0.62 + uvaTurfLaneSeed * 0.58;
+          float uvaTurfPassSign = mix(1.0, -0.82, step(0.5, mod(uvaTurfLaneIndex + 1024.0, 2.0)));
+          vec2 uvaTurfViewXZ = cameraPosition.xz - vUvaWorldPosition.xz;
+          float uvaTurfViewGroundDistance = max(length(uvaTurfViewXZ), 0.001);
+          vec2 uvaTurfViewDirection = uvaTurfViewXZ / uvaTurfViewGroundDistance;
+          float uvaTurfAxialView = abs(dot(uvaTurfViewDirection, uvaTurfMowingAxis));
+          float uvaTurfGrazing = smoothstep(0.55, 0.9, uvaTurfViewGroundDistance / max(uvaTurfDistance, 0.001));
+          float uvaTurfMowingDistanceGate = smoothstep(2.2, 7.0, uvaTurfDistance) * (1.0 - smoothstep(58.0, 115.0, uvaTurfDistance));
+          float uvaTurfMowingAnisotropy = (0.22 + 0.78 * smoothstep(0.18, 0.72, uvaTurfAxialView)) * uvaTurfGrazing;
+          float uvaTurfMowingCare = 0.78 + uvaTurfToneBroad * 0.44;
+          uvaTurfMowingCentered = uvaTurfPassSign * uvaTurfLaneCenter * uvaTurfLaneVigor * uvaTurfMowingCare
+            * uvaTurfMowingAnisotropy * uvaTurfMowingDistanceGate * uvaTurfMowingStrength * 0.82;
+        }
         // Photographic Grass001 residual ownership follows the same measured
         // Lawn corridor as the terrain cascade. This is still material/color
         // ownership only: no grass instance geometry, density, orientation, or
@@ -810,31 +979,45 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         // equally light or dark produces the uniform worm/coral noise rejected
         // in review.
         float uvaTurfFiberContrast = uvaTurfFiberSigned * 0.88 + (uvaTurfFiberCoverage - 0.18) * 0.68;
-        float uvaTurfFiberCentered = clamp(uvaTurfFiberContrast, -0.68, 0.68) * uvaTurfDetailFade * uvaTurfPhotoSyntheticFiberShare;
+        float uvaTurfFiberCentered = clamp(uvaTurfFiberContrast, -0.68, 0.68) * uvaTurfDetailFade * uvaTurfPhotoSyntheticFiberShare * uvaTurfWearFiberHeight;
         float uvaTurfPhotoLuminance = uvaTurfPhotoMicroCentered * 0.55 + uvaTurfPhotoMesoCentered * 0.72 + uvaTurfPhotoBroadMesoCentered * 1.45;
         float uvaTurfPhotoGreenChroma = uvaTurfPhotoChromaCentered * 0.62;
         // Restrained broad tonal variation: low-frequency enough to read as
         // maintained turf rather than noise, and luminance-led so it does not
-        // create dry yellow blotches on the Lawn or residential greens.
-        float uvaTurfToneBroad = uvaValueNoise(uvaTurfP * 0.38 + vec2(6.2, 2.8));
-        float uvaTurfToneClose = uvaValueNoise(uvaTurfP * 1.15 + vec2(2.4, 8.9));
+        // create dry yellow blotches on the Lawn or residential greens. Unlike
+        // the retired metre-scale tonal carrier, these broad/meso moisture
+        // frequencies persist through the mid-distance ensemble view.
         float uvaTurfToneCentered =
-          (uvaTurfToneBroad - 0.5) * (1.0 - smoothstep(10.0, 32.0, uvaTurfDistance)) * 0.62 +
-          (uvaTurfToneClose - 0.5) * (1.0 - smoothstep(4.0, 13.0, uvaTurfDistance)) * 0.3;
+          (uvaTurfToneBroad - 0.5) * (1.0 - smoothstep(34.0, 95.0, uvaTurfDistance)) * 0.68 +
+          (uvaTurfToneClose - 0.5) * (1.0 - smoothstep(9.0, 30.0, uvaTurfDistance)) * 0.32;
         float uvaTurfDistanceFade = smoothstep(7.0, 22.0, uvaTurfDistance);
         diffuseColor.rgb = mix(diffuseColor.rgb, uvaTurfCarpetColor, uvaTurfDistanceFade * 0.52);
         // Broad olive/brown wear and moisture variation. This is deliberately
         // low-frequency and luminance/hue restrained: it should break the
         // neon-green carpet into living turf without becoming dry yellow
         // patchwork or erasing the measured green Lawn identity.
-        float uvaTurfDryBroad = uvaValueNoise(uvaTurfP * 0.21 + vec2(12.7, 4.4));
-        float uvaTurfDryClose = uvaValueNoise(uvaTurfP * 1.05 + vec2(4.8, 11.6));
-        float uvaTurfDryCentered = clamp(((uvaTurfDryBroad - 0.5) * 0.55 + (uvaTurfDryClose - 0.5) * 0.45) * 1.9, -0.24, 0.24) * (1.0 - smoothstep(24.0, 48.0, uvaTurfDistance));
+        float uvaTurfDryCentered = clamp(((uvaTurfDryBroad - 0.5) * 0.62 + (uvaTurfDryClose - 0.5) * 0.38) * 1.55, -0.18, 0.18) * (1.0 - smoothstep(42.0, 92.0, uvaTurfDistance));
         float uvaTurfSparseCentered = 0.81 - uvaTurfDensity;
-        diffuseColor.rgb *= 1.0 + uvaTurfFiberCentered * 0.72 + uvaTurfFillCentered * 0.42 + uvaTurfToneCentered * 0.16 + uvaTurfDryCentered * 0.14 - uvaTurfSparseCentered * 0.035 + uvaTurfPhotoLuminance;
-        diffuseColor.r *= 1.08 + uvaTurfDryCentered * 0.28 + uvaTurfSparseCentered * 0.06;
-        diffuseColor.g *= 0.948 - uvaTurfDryCentered * 0.08 - uvaTurfSparseCentered * 0.035;
-        diffuseColor.b *= 0.91 - uvaTurfDryCentered * 0.38 - uvaTurfSparseCentered * 0.16;
+        diffuseColor.rgb *= 1.0 + uvaTurfFiberCentered * 0.72 + uvaTurfFillCentered * 0.42 * (1.0 - uvaTurfWearAmount * 0.35) + uvaTurfToneCentered * 0.2 + uvaTurfDryCentered * 0.12 + uvaTurfMowingCentered - uvaTurfSparseCentered * 0.035 + uvaTurfPhotoLuminance;
+        diffuseColor.r *= 1.08 + uvaTurfDryCentered * 0.18 + uvaTurfSparseCentered * 0.06;
+        diffuseColor.g *= 0.948 - uvaTurfDryCentered * 0.045 - uvaTurfSparseCentered * 0.035;
+        diffuseColor.b *= 0.91 - uvaTurfDryCentered * 0.25 - uvaTurfSparseCentered * 0.16;
+        // Measured entrance/circulation influence is continuous across shared
+        // carrier corners. Its visual signature is shorter/sparser fiber plus
+        // restrained olive desaturation and value loss; it is deliberately not
+        // a brown soil decal, silhouette, or hard graphic outline.
+        float uvaTurfWearLuminance = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(uvaTurfWearLuminance), uvaTurfWearAmount * 0.12);
+        diffuseColor.rgb *= 1.0 - uvaTurfWearAmount * 0.038;
+        diffuseColor.r *= 1.0 + uvaTurfWearAmount * 0.018;
+        diffuseColor.g *= 1.0 - uvaTurfWearAmount * 0.006;
+        diffuseColor.b *= 1.0 - uvaTurfWearAmount * 0.048;
+        // Mowing response is primarily luminance/anisotropy. Only a very small
+        // warm/cool leaf-lay bias is needed; strong hue separation would read
+        // as painted lanes rather than cut grass.
+        diffuseColor.r *= 1.0 + uvaTurfMowingCentered * 0.16;
+        diffuseColor.g *= 1.0 + uvaTurfMowingCentered * 0.055;
+        diffuseColor.b *= 1.0 - uvaTurfMowingCentered * 0.1;
         // Living turf is never perfectly hue-flat at walking scale: brighter
         // fibre/patch marks lean slightly warm-yellow (more leaf surface lit
         // by the sun) while darker marks lean cool (shadowed soil-side
@@ -846,10 +1029,10 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         diffuseColor.g *= 1.0 + uvaTurfPhotoGreenChroma;
         diffuseColor.b *= 1.0 - uvaTurfPhotoGreenChroma * 0.48;
         diffuseColor.rgb += vec3(0.019, 0.034, 0.0016) * uvaTurfFiberCentered;
-        float uvaSurfaceMicroRelief = clamp(uvaTurfFiberCentered * 0.115 + uvaTurfFillCentered * 0.08 + uvaTurfToneCentered * 0.012 + uvaTurfPhotoMicroCentered * 0.085 + uvaTurfPhotoMesoCentered * 0.045 + uvaTurfPhotoBroadMesoCentered * 0.025, -0.08, 0.08);`,
+        float uvaSurfaceMicroRelief = clamp(uvaTurfFiberCentered * 0.115 + uvaTurfFillCentered * (1.0 - uvaTurfWearAmount * 0.35) * 0.08 + uvaTurfToneCentered * 0.012 + uvaTurfMowingCentered * 0.16 + uvaTurfPhotoMicroCentered * 0.085 + uvaTurfPhotoMesoCentered * 0.045 + uvaTurfPhotoBroadMesoCentered * 0.025, -0.08, 0.08);`,
       );
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-turf-distance-fade-v23-turfphoto1`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-turf-distance-fade-v23-turfphoto1-macrostructure1`;
 }
 
 export interface GroundCoverOptions {
@@ -872,6 +1055,11 @@ export function buildGroundCover(world: WorldSnapshot, terrain?: TerrainSampler,
     edge: 0,
     wear: 0,
     mowing: 0,
+    mowingAxisX: 0,
+    mowingAxisZ: 0,
+    mowingStrength: 0,
+    mowingCoordinateOffset: 0,
+    mowingBandWidth: 0,
     ringScale: 1,
   })));
   const coverBounds = measureEntries([...grassEntries, ...leafEntries]);
@@ -887,13 +1075,13 @@ export function buildGroundCover(world: WorldSnapshot, terrain?: TerrainSampler,
   grass.count = grassEntries.length;
   grass.receiveShadow = true;
   grass.frustumCulled = false;
-  fillInstances(grass, grassEntries, STATIC_TURF_SURFACE_LIFT, terrain, 0.0015);
+  fillInstances(grass, grassEntries, STATIC_TURF_SURFACE_LIFT, terrain, 0.0015, detail);
   writeInstanceColors(grass, grassEntries, "summer", false);
   group.add(grass);
 
   const nearCapacity = Math.max(...Object.values(NEAR_TURF_QUALITY_CONFIG).map((config) => config.budget));
   const nearTurfGeometry = buildTurfClumpGeometry(nearCapacity);
-  for (const attributeName of ["uvaTurfCornerHeights", "uvaTurfCornerNormalX", "uvaTurfCornerNormalY", "uvaTurfCornerNormalZ"]) {
+  for (const attributeName of ["uvaTurfCornerHeights", "uvaTurfCornerNormalX", "uvaTurfCornerNormalY", "uvaTurfCornerNormalZ", "uvaTurfCornerWear", "uvaTurfMowingParams"]) {
     (nearTurfGeometry.getAttribute(attributeName) as THREE.InstancedBufferAttribute).setUsage(THREE.DynamicDrawUsage);
   }
   const near = new THREE.InstancedMesh(nearTurfGeometry, turfMaterial, nearCapacity);
@@ -958,7 +1146,7 @@ export function buildGroundCover(world: WorldSnapshot, terrain?: TerrainSampler,
       axis,
       lawnLayout,
     });
-    fillInstances(near, nearEntries, TURF_SURFACE_LIFT, terrain);
+    fillInstances(near, nearEntries, TURF_SURFACE_LIFT, terrain, 0, detail);
     writeInstanceColors(near, nearEntries, season, false, true);
     if (near.instanceColor) near.instanceColor.setUsage(THREE.DynamicDrawUsage);
     near.count = nearEntries.length;

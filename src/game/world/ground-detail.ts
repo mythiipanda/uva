@@ -32,6 +32,15 @@ export interface TurfDetailSample {
   edge: number;
   regionId: string | null;
   regionKind: "grass" | "sports" | null;
+  /** Unit major-axis direction of the owning turf region's mowing passes. */
+  mowingAxisX: number;
+  mowingAxisZ: number;
+  /** Zero where the region is too small/round for a coherent mowing direction. */
+  mowingStrength: number;
+  /** Physical pass spacing in metres for the owning region. */
+  mowingBandWidth: number;
+  /** World-space offset for `dot(position, acrossAxis) / width + offset`. */
+  mowingCoordinateOffset: number;
 }
 
 export interface GroundDetailStats {
@@ -48,6 +57,11 @@ export interface TurfPlacementSample {
   wear: number;
   corridor: number;
   hardscape: boolean;
+  mowingAxisX: number;
+  mowingAxisZ: number;
+  mowingStrength: number;
+  mowingBandWidth: number;
+  mowingCoordinateOffset: number;
 }
 
 export interface GroundDetailLookup {
@@ -309,11 +323,35 @@ function createHardscapeRegion(area: WorldArea): HardscapeRegion | null {
   };
 }
 
-function mowingAmount(region: TurfRegion, x: number, z: number): number {
+function mowingMetadata(region: TurfRegion): {
+  axisX: number;
+  axisZ: number;
+  strength: number;
+  bandWidth: number;
+  coordinateOffset: number;
+} {
   const halfWidth = Math.max(1, region.axis.halfWidth);
   const aspect = region.axis.halfLength / halfWidth;
   const aspectStrength = smoothstep(1.12, 1.65, aspect);
-  if (aspectStrength <= 0 || region.area < 90 || region.axis.halfWidth < 6) return 0;
+  const active = aspectStrength > 0 && region.area >= 90 && region.axis.halfWidth >= 6;
+  const strength = active ? region.bandStrength * aspectStrength : 0;
+  // Ground-detail's historical lane coordinate is lateral = rx*-dirZ + rz*dirX.
+  // Preserve that exact handedness and fold the constant region-center term into
+  // one world-space offset so instanced shader fragments can evaluate the same
+  // continuous coordinate without any region lookup or texture read.
+  const centerLateral = region.axis.center[0] * -region.axis.dirZ + region.axis.center[1] * region.axis.dirX;
+  return {
+    axisX: region.axis.dirX,
+    axisZ: region.axis.dirZ,
+    strength,
+    bandWidth: region.bandWidth,
+    coordinateOffset: region.bandPhase - centerLateral / region.bandWidth,
+  };
+}
+
+function mowingAmount(region: TurfRegion, x: number, z: number): number {
+  const metadata = mowingMetadata(region);
+  if (metadata.strength <= 0) return 0;
   const rx = x - region.axis.center[0];
   const rz = z - region.axis.center[1];
   const lateral = rx * -region.axis.dirZ + rz * region.axis.dirX;
@@ -323,7 +361,7 @@ function mowingAmount(region: TurfRegion, x: number, z: number): number {
   const centerWeight = smoothstep(0.035, 0.18, fraction) * (1 - smoothstep(0.82, 0.965, fraction));
   const alternating = bandIndex % 2 === 0 ? 1 : -1;
   const modulation = 0.78 + valueNoise2(x * 0.021 + region.seed * 0.00003, z * 0.021 - region.seed * 0.00002) * 0.44;
-  return alternating * centerWeight * region.bandStrength * aspectStrength * modulation;
+  return alternating * centerWeight * metadata.strength * modulation;
 }
 
 function edgeDistance(region: TurfRegion, x: number, z: number): number {
@@ -357,11 +395,21 @@ export function composeTurfDetailTint(
     blue *= shade;
   }
   if (options.wear !== false && sample.wear > 0) {
-    const amount = Math.min(0.44, sample.wear * 0.4);
+    // Traffic wear is a living-turf hue/value/chroma response, not exposed-soil
+    // decal compositing. The dry palette supplies only a small olive hue bias;
+    // most of the signal is desaturation plus a bounded value loss so entrance
+    // and path margins remain continuous grass rather than brown stickers.
+    const wearSmooth = smoothstep(0.04, 0.82, sample.wear);
+    const amount = Math.min(0.22, wearSmooth * 0.18);
     red += (DRY_SOIL_RGB[0] - red) * amount;
     green += (DRY_SOIL_RGB[1] - green) * amount;
     blue += (DRY_SOIL_RGB[2] - blue) * amount;
-    const shade = 1 - sample.wear * 0.095;
+    const luminance = red * 0.2126 + green * 0.7152 + blue * 0.0722;
+    const desaturate = wearSmooth * 0.11;
+    red += (luminance - red) * desaturate;
+    green += (luminance - green) * desaturate;
+    blue += (luminance - blue) * desaturate;
+    const shade = 1 - wearSmooth * 0.055;
     red *= shade;
     green *= shade;
     blue *= shade;
@@ -533,16 +581,29 @@ export function createGroundDetailLookup(
     // Vertex colors own only broad turf signals. Fine fiber/close clumping is
     // deliberately left to the continuous shader cascade; baking 3-7 m noise
     // into sparse cap vertices produced angular pale faceting on the Lawn.
-    const broadNoise = valueNoise2(x * 0.018 + 2.8, z * 0.018 - 7.4);
+    // Irrigated turf moisture/fertility ownership is deliberately low
+    // frequency: roughly 35-70 m care patches rather than metre-scale noise.
+    // Moist vigorous areas lose a little value but gain green chroma; thinner
+    // or less fertile areas lift slightly warm. The two incommensurate rotated
+    // noise coordinates avoid a world-axis lattice while remaining continuous
+    // enough for sparse terrain vertices.
+    const broadNoise = valueNoise2(x * 0.014 + 2.8, z * 0.014 - 7.4);
+    const fertilityNoise = valueNoise2((x * 0.891007 + z * 0.45399) * 0.027 + 5.6, (-x * 0.45399 + z * 0.891007) * 0.027 - 3.9);
     const dryNoise = Math.max(0, valueNoise2(x * 0.033 + 12.4, z * 0.033 - 2.7) - 0.59) * 1.25;
-    const tone = (broadNoise - 0.5) * 0.026;
+    const moisture = broadNoise - 0.5;
+    const fertility = fertilityNoise - 0.5;
+    const valueTone = -moisture * 0.022 + fertility * 0.016;
+    const greenChroma = moisture * 0.024 + fertility * 0.011;
     const fine: readonly [number, number, number] = [
-      1 + tone + dryNoise * 0.055,
-      1 + tone * 0.76 + dryNoise * 0.016,
-      1 + tone * 0.55 - dryNoise * 0.038,
+      1 + valueTone - greenChroma * 0.24 + dryNoise * 0.048,
+      1 + valueTone + greenChroma * 0.58 + dryNoise * 0.014,
+      1 + valueTone - greenChroma * 0.68 - dryNoise * 0.034,
     ];
 
     const region = regionAt(x, z);
+    const mowingInfo = region
+      ? mowingMetadata(region)
+      : { axisX: 0, axisZ: 0, strength: 0, bandWidth: 0, coordinateOffset: 0 };
     let edge = 0;
     let mowing = 0;
     if (region) {
@@ -565,11 +626,19 @@ export function createGroundDetailLookup(
       edge,
       regionId: region?.id ?? null,
       regionKind: region?.kind ?? null,
+      mowingAxisX: mowingInfo.axisX,
+      mowingAxisZ: mowingInfo.axisZ,
+      mowingStrength: mowingInfo.strength,
+      mowingBandWidth: mowingInfo.bandWidth,
+      mowingCoordinateOffset: mowingInfo.coordinateOffset,
     };
   };
 
   const samplePlacement = (x: number, z: number): TurfPlacementSample => {
     const region = regionAt(x, z);
+    const mowingInfo = region
+      ? mowingMetadata(region)
+      : { axisX: 0, axisZ: 0, strength: 0, bandWidth: 0, coordinateOffset: 0 };
     let edge = 0;
     if (region) {
       const edgeNoise = valueNoise2(x * 0.047 + 8.5, z * 0.047 - 1.6);
@@ -587,6 +656,11 @@ export function createGroundDetailLookup(
       wear: clamp01(combineInfluence(pathWear, entranceWear)),
       corridor: circulation.corridor,
       hardscape: hardscapeAt(x, z),
+      mowingAxisX: mowingInfo.axisX,
+      mowingAxisZ: mowingInfo.axisZ,
+      mowingStrength: mowingInfo.strength,
+      mowingBandWidth: mowingInfo.bandWidth,
+      mowingCoordinateOffset: mowingInfo.coordinateOffset,
     };
   };
 
