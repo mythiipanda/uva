@@ -121,13 +121,12 @@ describe("avatar human form reconstruction", () => {
         }
       }
     });
-    expect(meshes).toBeLessThanOrEqual(17);
-    expect(triangles).toBeLessThanOrEqual(420);
+    expect(meshes).toBe({ none: 14, cap: 16, beanie: 16, cavalier: 17 }[hat]);
     expect(triangles).toBe({ none: 364, cap: 418, beanie: 416, cavalier: 420 }[hat]);
-    expect(materials.size).toBeLessThanOrEqual(5);
+    expect(geometries.size).toBe({ none: 9, cap: 11, beanie: 11, cavalier: 12 }[hat]);
+    expect(materials.size).toBe(5);
     expect(textures).toBe(0);
-    expect(vertexColorBytes).toBeGreaterThan(0);
-    expect(vertexColorBytes).toBeLessThanOrEqual(3.5 * 1024);
+    expect(vertexColorBytes).toBe({ none: 456, cap: 633, beanie: 621, cavalier: 750 }[hat]);
     avatar.dispose();
   });
 
@@ -202,6 +201,81 @@ describe("avatar human form reconstruction", () => {
     const explicitCollar = explicit.group.getObjectByName("avatar-accent-collar") as THREE.Mesh;
     expect((explicitCollar.material as THREE.MeshLambertMaterial).color.getHexString()).toBe("444444");
     explicit.dispose();
+  });
+
+
+  it("uses the existing arm rings as a continuous tapered sleeve, forearm, wrist, and flattened hand", () => {
+    const avatar = createAvatar();
+    const sleeve = avatar.group.getObjectByName("avatar-left-shirt-sleeve") as THREE.Mesh;
+    const hand = avatar.group.getObjectByName("avatar-left-forearm-hand") as THREE.Mesh;
+    const ringStats = (geometry: THREE.BufferGeometry) => {
+      const positions = geometry.attributes.position!;
+      const rows = new Map<string, { count: number; minX: number; maxX: number; minZ: number; maxZ: number }>();
+      const ringCount = geometry === sleeve.geometry ? 3 : 4;
+      const radial = geometry === sleeve.geometry ? 5 : 4;
+      for (let ring = 0; ring < ringCount; ring += 1) {
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+        for (let i = 0; i < radial; i += 1) {
+          const vertex = ring * radial + i;
+          minX = Math.min(minX, positions.getX(vertex));
+          maxX = Math.max(maxX, positions.getX(vertex));
+          minZ = Math.min(minZ, positions.getZ(vertex));
+          maxZ = Math.max(maxZ, positions.getZ(vertex));
+        }
+        rows.set(String(ring), { count: radial, minX, maxX, minZ, maxZ });
+      }
+      return [...rows.values()].map((row) => ({ width: row.maxX - row.minX, depth: row.maxZ - row.minZ }));
+    };
+    const sleeveRings = ringStats(sleeve.geometry);
+    const handRings = ringStats(hand.geometry);
+    sleeve.geometry.computeBoundingBox();
+    hand.geometry.computeBoundingBox();
+
+    // The cuff and upper forearm overlap rather than meeting as two separate
+    // tubes, then the forearm narrows into the wrist before the palm widens.
+    expect(sleeve.geometry.boundingBox!.min.y).toBeLessThan(hand.geometry.boundingBox!.max.y);
+    expect(sleeveRings[2]!.width).toBeLessThan(sleeveRings[0]!.width * 0.78);
+    expect(Math.abs(sleeveRings[2]!.width - handRings[0]!.width)).toBeLessThan(0.018);
+    expect(handRings[1]!.width).toBeLessThan(handRings[0]!.width * 0.84);
+    expect(handRings[2]!.width).toBeGreaterThan(handRings[1]!.width * 1.28);
+    expect(handRings[2]!.depth).toBeLessThan(handRings[2]!.width * 0.48);
+    expect(handRings[3]!.width).toBeLessThan(handRings[2]!.width * 0.48);
+    avatar.dispose();
+  });
+
+  it("overlaps and contours the shirt hem over the hip joints without adding pelvis geometry", () => {
+    const avatar = createAvatar();
+    const torsoJoint = avatar.group.getObjectByName("avatar-torso-joint")!;
+    const torso = avatar.group.getObjectByName("avatar-tapered-shirt-torso") as THREE.Mesh;
+    const pants = avatar.group.getObjectByName("avatar-left-pants-leg") as THREE.Mesh;
+    torso.geometry.computeBoundingBox();
+    pants.geometry.computeBoundingBox();
+    const torsoHemLowestHipRelative = torsoJoint.position.y + torso.geometry.boundingBox!.min.y;
+    expect(torsoHemLowestHipRelative).toBeLessThan(pants.geometry.boundingBox!.max.y);
+
+    const positions = torso.geometry.attributes.position!;
+    const hemY = [...Array(6).keys()].map((i) => positions.getY(i));
+    expect(Math.max(...hemY) - Math.min(...hemY)).toBeGreaterThan(0.015);
+    expect(Math.max(...hemY) - Math.min(...hemY)).toBeLessThan(0.04);
+    avatar.dispose();
+  });
+
+  it("keeps the hair nape tapered below hats instead of a rectangular helmet shell", () => {
+    const avatar = createAvatar({ hat: "cap" });
+    const hair = avatar.group.getObjectByName("avatar-hair-cap-back") as THREE.Mesh;
+    const positions = hair.geometry.attributes.position!;
+    const rowWidth = (row: number) => {
+      let minX = Infinity, maxX = -Infinity;
+      for (let column = 0; column < 3; column += 1) {
+        minX = Math.min(minX, positions.getX(row * 3 + column));
+        maxX = Math.max(maxX, positions.getX(row * 3 + column));
+      }
+      return maxX - minX;
+    };
+    expect(rowWidth(3)).toBeLessThan(rowWidth(2) * 0.68);
+    expect(positions.getY(10)).toBeLessThan(positions.getY(9) - 0.02);
+    expect(positions.getY(10)).toBeLessThan(positions.getY(11) - 0.02);
+    avatar.dispose();
   });
 
   it("keeps customization colors on the intended clothing, skin, shoe, and accent owners", () => {
