@@ -8,7 +8,7 @@ import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
 import { axisPoint, lawnAxis } from "../src/game/world/lawn.ts";
 import { UVA_PROOF_HIDE_NPCS_QUERY_PARAM } from "../src/lib/interface.ts";
 
-const LANE_ID = "r6avatarmat1";
+const LANE_ID = "r6avatarform2";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const HEAVY_LOCK_DIR = "/tmp/uva-heavy-validation.lock";
 const LOCK_OWNER = `${LANE_ID}:${process.pid}`;
@@ -119,6 +119,9 @@ function avatarCensus(customization) {
   const materials = new Set();
   const geometryIds = new Set();
   let vertexColorBytes = 0;
+  let vertexPositionBytes = 0;
+  let vertexIndexBytes = 0;
+  let uniqueVertexCount = 0;
   const meshRows = [];
   avatar.group.traverse((object) => {
     if (!object.isMesh) return;
@@ -128,6 +131,9 @@ function avatarCensus(customization) {
     if (!geometryIds.has(object.geometry.id)) {
       geometryIds.add(object.geometry.id);
       vertexColorBytes += object.geometry.attributes.color?.array?.byteLength ?? 0;
+      vertexPositionBytes += object.geometry.attributes.position?.array?.byteLength ?? 0;
+      vertexIndexBytes += object.geometry.index?.array?.byteLength ?? 0;
+      uniqueVertexCount += object.geometry.attributes.position?.count ?? 0;
     }
     for (const material of Array.isArray(object.material) ? object.material : [object.material]) materials.add(material);
     meshRows.push({
@@ -150,7 +156,7 @@ function avatarCensus(customization) {
     hierarchy.push(names.join("/"));
   });
   avatar.dispose();
-  return { hat: customization.hat ?? "none", meshes, triangles, materials: materials.size, textures, uniqueGeometries: geometryIds.size, vertexColorBytes, meshRows, hierarchy };
+  return { hat: customization.hat ?? "none", meshes, triangles, materials: materials.size, textures, uniqueGeometries: geometryIds.size, uniqueVertexCount, vertexPositionBytes, vertexColorBytes, vertexIndexBytes, meshRows, hierarchy };
 }
 
 function offlineCensus() {
@@ -218,6 +224,27 @@ function compareWithBaseline(candidateCensus, candidateCaptures, baseline) {
       materialsAfter: row.materials,
       texturesBefore: before?.textures ?? null,
       texturesAfter: row.textures,
+      uniqueGeometriesBefore: before?.uniqueGeometries ?? null,
+      uniqueGeometriesAfter: row.uniqueGeometries,
+      uniqueVertexCountBefore: before?.uniqueVertexCount ?? null,
+      uniqueVertexCountAfter: row.uniqueVertexCount,
+      vertexPositionBytesBefore: before?.vertexPositionBytes ?? null,
+      vertexPositionBytesAfter: row.vertexPositionBytes,
+      vertexColorBytesBefore: before?.vertexColorBytes ?? null,
+      vertexColorBytesAfter: row.vertexColorBytes,
+      vertexIndexBytesBefore: before?.vertexIndexBytes ?? null,
+      vertexIndexBytesAfter: row.vertexIndexBytes,
+      exactTopologyUnchanged: before ? [
+        row.triangles === before.triangles,
+        row.meshes === before.meshes,
+        row.materials === before.materials,
+        row.textures === before.textures,
+        row.uniqueGeometries === before.uniqueGeometries,
+        row.uniqueVertexCount === before.uniqueVertexCount,
+        row.vertexPositionBytes === before.vertexPositionBytes,
+        row.vertexColorBytes === before.vertexColorBytes,
+        row.vertexIndexBytes === before.vertexIndexBytes,
+      ].every(Boolean) : null,
     };
   });
   const rendererDeltas = {};
@@ -558,6 +585,13 @@ try {
 
   const baseline = baselineProofPath ? JSON.parse(await readFile(baselineProofPath, "utf8")) : null;
   const baselineComparison = compareWithBaseline(census, captures, baseline);
+  if (baselineComparison) {
+    for (const row of baselineComparison.censusDeltas) {
+      if (row.exactTopologyUnchanged !== true) {
+        violations.push(`${row.hat}: deterministic avatar census/topology/memory accounting is not exactly unchanged versus baseline`);
+      }
+    }
+  }
   if (baselineComparison && baselineComparison.performance.before.frames >= 120 && baselineComparison.performance.after.frames >= 120) {
     if (baselineComparison.performance.avatarUpdateWeightedMeanDeltaMs > 0.02) {
       violations.push(`avatar update weighted mean regressed by ${baselineComparison.performance.avatarUpdateWeightedMeanDeltaMs}ms/frame (>0.02ms budget)`);
@@ -565,10 +599,11 @@ try {
   }
   if (baselineComparison) {
     for (const [viewId, delta] of Object.entries(baselineComparison.rendererDeltas)) {
-      if ((delta.calls?.delta ?? 0) > 1) violations.push(`${viewId}: renderer calls increased by ${delta.calls.delta} (>+1 budget)`);
-      if ((delta.triangles?.delta ?? 0) > 20) violations.push(`${viewId}: renderer triangles increased by ${delta.triangles.delta} (>+20 budget)`);
+      if ((delta.calls?.delta ?? 0) > 0) violations.push(`${viewId}: renderer draw calls increased by ${delta.calls.delta} (>+0 budget)`);
+      if ((delta.triangles?.delta ?? 0) > 0) violations.push(`${viewId}: renderer triangles increased by ${delta.triangles.delta} (>+0 budget)`);
+      if ((delta.geometries?.delta ?? 0) > 0) violations.push(`${viewId}: renderer geometry cache/memory increased by ${delta.geometries.delta} (>+0 budget)`);
       if ((delta.textures?.delta ?? 0) > 0) violations.push(`${viewId}: renderer textures increased by ${delta.textures.delta} (>+0 budget)`);
-      if ((delta.programs?.delta ?? 0) > 1) violations.push(`${viewId}: renderer programs increased by ${delta.programs.delta} (>+1 budget)`);
+      if ((delta.programs?.delta ?? 0) > 0) violations.push(`${viewId}: renderer shader programs increased by ${delta.programs.delta} (>+0 budget)`);
     }
   }
 
