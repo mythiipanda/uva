@@ -2,7 +2,7 @@ import { distance2D } from "@/game/events/world";
 import type { GameplayWorld } from "@/game/events/types";
 import type { Vec2, WorldLine, WorldSnapshot } from "@/types/world";
 import { closestPointOnSegment } from "@/game/world/geo";
-import { axisCoords, axisPoint, type LawnAxis } from "@/game/world/lawn";
+import { axisCoords, axisPoint, axisYaw, type LawnAxis } from "@/game/world/lawn";
 import { buildLawnSection, LAWN_TERRACE_EDGE_TS } from "@/game/world/lawn-section";
 import {
   JOGGER_COUNT,
@@ -211,60 +211,267 @@ interface LawnAxisCompositionSlot {
   l: number;
 }
 
-/**
- * Authored Lawn-life slots in axis coordinates. They sit inside validated
- * grass panels, in three widely separated pairs rather than as a uniform random
- * scatter: one north pair visible along the Rotunda-facing axis, one laterally
- * separated pair just south of the central crossing, and one south-Lawn pair.
- * The fixed slots are composition, not added population; the seeded walker
- * cohort remains dynamic.
- */
-const LAWN_SITTER_SLOTS: readonly LawnAxisCompositionSlot[] = [
-  { t: 145, l: -15 },
-  { t: 147, l: -12 },
-  { t: 183, l: 13 },
-  { t: 183, l: 17 },
-  { t: 260, l: -15 },
-  { t: 263, l: -12 },
-];
-
 /** Open northern-panel Lawn grass used by the existing two-person frisbee activity. */
 const LAWN_FRISBEE_CENTER_SLOT: LawnAxisCompositionSlot = { t: 134, l: 0 };
 
-interface SocialClusterDefinition {
+type StaticSocialVignetteCenter =
+  | { space: "lawn-axis"; t: number; l: number }
+  | { space: "world"; position: Vec2 };
+
+interface StaticSocialVignetteMemberDefinition {
+  role: string;
+  /** Polar offset in the vignette frame: zero degrees is the group forward direction. */
+  offset: { radiusM: number; angleDeg: number };
+  face: "center";
+}
+
+interface StaticSocialVignetteDefinition {
   id: string;
-  supportPathId: string;
+  kind: "sitter" | "singer";
+  purpose: "seated-conversation" | "standing-conversation";
+  center: StaticSocialVignetteCenter;
+  orientation: { reference: "lawn-axis-forward" | "world-forward"; yawOffsetDeg: number };
+  members: readonly StaticSocialVignetteMemberDefinition[];
+  validation: {
+    interpersonalSpacingM: readonly [number, number];
+    circulationClearanceM: number;
+    canonicalViewSetback?: { x: number; z: number; minDistanceM: number };
+  };
+}
+
+export interface ResolvedStaticSocialVignetteMember {
+  role: string;
+  slotId: string;
+  x: number;
+  z: number;
+  heading: number;
+  offsetRadiusM: number;
+  offsetAngleDeg: number;
+}
+
+export interface ResolvedStaticSocialVignette {
+  id: string;
+  kind: "sitter" | "singer";
+  purpose: "seated-conversation" | "standing-conversation";
   center: Vec2;
-  members: readonly Vec2[];
+  groupYaw: number;
+  validation: StaticSocialVignetteDefinition["validation"];
+  members: readonly ResolvedStaticSocialVignetteMember[];
 }
 
 /**
- * Small standing conversation clusters reusing the existing singer/standing
- * NPC capacity. The support-path gate keeps these production-composed slots
- * out of sparse synthetic test worlds; each position is beside a validated
- * pedestrian corridor rather than in a building or a walking lane center.
+ * Validation-only canonical composition pose. This is not a runtime camera
+ * rule: it prevents authored static vignettes from re-entering the immediate
+ * foreground of the signature Lawn axis view.
  */
-const SOCIAL_CLUSTER_DEFINITIONS: readonly SocialClusterDefinition[] = [
+const CANONICAL_LAWN_VIEW_SETBACK = { x: -70, z: 130, minDistanceM: 5 };
+
+/**
+ * Atomic static-social vignettes. A member has no independent authored world
+ * coordinate; its position and facing are derived once from the vignette's
+ * center, orientation, and polar offset. The north pair is deliberately outside
+ * the canonical foreground while remaining close enough to read as one small
+ * seated conversation at walking scale.
+ */
+export const LAWN_SEATED_SOCIAL_VIGNETTES: readonly StaticSocialVignetteDefinition[] = [
+  {
+    id: "lawn-north-seated-conversation",
+    kind: "sitter",
+    purpose: "seated-conversation",
+    center: { space: "lawn-axis", t: 162, l: -16 },
+    orientation: { reference: "lawn-axis-forward", yawOffsetDeg: 0 },
+    members: [
+      { role: "east-member", offset: { radiusM: 0.95, angleDeg: 90 }, face: "center" },
+      { role: "west-member", offset: { radiusM: 0.95, angleDeg: 270 }, face: "center" },
+    ],
+    validation: {
+      interpersonalSpacingM: [1.4, 2.4],
+      circulationClearanceM: LAWN_STATIC_PATH_CLEARANCE,
+      canonicalViewSetback: CANONICAL_LAWN_VIEW_SETBACK,
+    },
+  },
+  {
+    id: "lawn-crossing-seated-conversation",
+    kind: "sitter",
+    purpose: "seated-conversation",
+    center: { space: "lawn-axis", t: 188, l: 15 },
+    orientation: { reference: "lawn-axis-forward", yawOffsetDeg: 0 },
+    members: [
+      { role: "east-member", offset: { radiusM: 0.95, angleDeg: 90 }, face: "center" },
+      { role: "west-member", offset: { radiusM: 0.95, angleDeg: 270 }, face: "center" },
+    ],
+    validation: {
+      interpersonalSpacingM: [1.4, 2.4],
+      circulationClearanceM: LAWN_STATIC_PATH_CLEARANCE,
+      canonicalViewSetback: CANONICAL_LAWN_VIEW_SETBACK,
+    },
+  },
+  {
+    id: "lawn-south-seated-conversation",
+    kind: "sitter",
+    purpose: "seated-conversation",
+    center: { space: "lawn-axis", t: 265, l: -14 },
+    orientation: { reference: "lawn-axis-forward", yawOffsetDeg: 0 },
+    members: [
+      { role: "east-member", offset: { radiusM: 0.95, angleDeg: 90 }, face: "center" },
+      { role: "west-member", offset: { radiusM: 0.95, angleDeg: 270 }, face: "center" },
+    ],
+    validation: {
+      interpersonalSpacingM: [1.4, 2.4],
+      circulationClearanceM: LAWN_STATIC_PATH_CLEARANCE,
+      canonicalViewSetback: CANONICAL_LAWN_VIEW_SETBACK,
+    },
+  },
+];
+
+interface StandingSocialVignetteDefinition extends StaticSocialVignetteDefinition {
+  supportPathId: string;
+}
+
+/**
+ * Small standing conversations reusing the existing singer/standing NPC
+ * capacity. The support-path gate keeps these production-composed vignettes out
+ * of sparse synthetic test worlds; each group is beside validated circulation
+ * rather than in a building or walking-lane center.
+ */
+export const STANDING_SOCIAL_VIGNETTES: readonly StandingSocialVignetteDefinition[] = [
   {
     id: "rotunda-colonnade-edge",
+    kind: "singer",
+    purpose: "standing-conversation",
     supportPathId: "w267801599",
-    center: [1.5, 60.9],
+    center: { space: "world", position: [1.5, 60.9] },
+    orientation: { reference: "world-forward", yawOffsetDeg: 0 },
     members: [
-      [1.2, 62.8],
-      [-0.4, 60.8],
-      [2.4, 59.2],
+      { role: "east-member", offset: { radiusM: 1.2, angleDeg: 90 }, face: "center" },
+      { role: "southwest-member", offset: { radiusM: 1.2, angleDeg: 210 }, face: "center" },
+      { role: "northwest-member", offset: { radiusM: 1.2, angleDeg: 330 }, face: "center" },
     ],
+    validation: {
+      interpersonalSpacingM: [1.4, 2.8],
+      circulationClearanceM: LAWN_STATIC_PATH_CLEARANCE,
+    },
   },
   {
     id: "commerce-green-edge",
+    kind: "singer",
+    purpose: "standing-conversation",
     supportPathId: "w273582966",
-    center: [45.75, 304.45],
+    center: { space: "world", position: [45.75, 304.45] },
+    orientation: { reference: "world-forward", yawOffsetDeg: 0 },
     members: [
-      [44.95, 303.65],
-      [46.55, 305.25],
+      { role: "southeast-member", offset: { radiusM: Math.SQRT2 * 0.8, angleDeg: 45 }, face: "center" },
+      { role: "northwest-member", offset: { radiusM: Math.SQRT2 * 0.8, angleDeg: 225 }, face: "center" },
     ],
+    validation: {
+      interpersonalSpacingM: [1.4, 2.8],
+      circulationClearanceM: LAWN_STATIC_PATH_CLEARANCE,
+    },
   },
 ];
+
+function degreesToRadians(degrees: number): number {
+  return degrees * Math.PI / 180;
+}
+
+function resolvePolarMember(
+  definition: StaticSocialVignetteDefinition,
+  member: StaticSocialVignetteMemberDefinition,
+  center: Vec2,
+  groupYaw: number,
+): ResolvedStaticSocialVignetteMember {
+  const angle = groupYaw + degreesToRadians(member.offset.angleDeg);
+  const x = center[0] + Math.sin(angle) * member.offset.radiusM;
+  const z = center[1] + Math.cos(angle) * member.offset.radiusM;
+  return {
+    role: member.role,
+    slotId: `${definition.id}:${member.role}`,
+    x,
+    z,
+    heading: headingToward(x, z, center[0], center[1]),
+    offsetRadiusM: member.offset.radiusM,
+    offsetAngleDeg: member.offset.angleDeg,
+  };
+}
+
+export function validateStaticSocialVignette(vignette: ResolvedStaticSocialVignette): string[] {
+  const errors: string[] = [];
+  const [minSpacing, maxSpacing] = vignette.validation.interpersonalSpacingM;
+  if (!(minSpacing > 0) || !(maxSpacing >= minSpacing)) {
+    errors.push(`${vignette.id}: invalid interpersonal spacing envelope`);
+  }
+  if (!(vignette.validation.circulationClearanceM > 0)) {
+    errors.push(`${vignette.id}: circulation clearance must be positive`);
+  }
+  if (vignette.members.length < 2) errors.push(`${vignette.id}: vignette requires at least two members`);
+  const roles = new Set<string>();
+  for (const member of vignette.members) {
+    if (!Number.isFinite(member.x) || !Number.isFinite(member.z) || !Number.isFinite(member.heading)) {
+      errors.push(`${vignette.id}/${member.role}: non-finite derived member pose`);
+    }
+    if (roles.has(member.role)) errors.push(`${vignette.id}/${member.role}: duplicate role`);
+    roles.add(member.role);
+    if (vignette.validation.canonicalViewSetback) {
+      const setback = vignette.validation.canonicalViewSetback;
+      const canonicalDistance = distance2D(member.x, member.z, setback.x, setback.z);
+      if (canonicalDistance < setback.minDistanceM) {
+        errors.push(`${vignette.id}/${member.role}: canonical-view distance ${canonicalDistance.toFixed(3)} below ${setback.minDistanceM}`);
+      }
+    }
+  }
+  for (const [index, member] of vignette.members.entries()) {
+    for (const other of vignette.members.slice(index + 1)) {
+      const spacing = distance2D(member.x, member.z, other.x, other.z);
+      if (spacing < minSpacing || spacing > maxSpacing) {
+        errors.push(`${vignette.id}/${member.role}/${other.role}: spacing ${spacing.toFixed(3)} outside [${minSpacing},${maxSpacing}]`);
+      }
+      if (spacing <= 0.62 * 2) {
+        errors.push(`${vignette.id}/${member.role}/${other.role}: capsule overlap at radius 0.62`);
+      }
+    }
+  }
+  return errors;
+}
+
+function assertValidStaticSocialVignette(vignette: ResolvedStaticSocialVignette): ResolvedStaticSocialVignette {
+  const errors = validateStaticSocialVignette(vignette);
+  if (errors.length > 0) throw new Error(`invalid static social vignette: ${errors.join("; ")}`);
+  return vignette;
+}
+
+export function resolveStaticSocialVignette(
+  definition: StaticSocialVignetteDefinition,
+  center: Vec2,
+  groupYaw: number,
+): ResolvedStaticSocialVignette {
+  return assertValidStaticSocialVignette({
+    id: definition.id,
+    kind: definition.kind,
+    purpose: definition.purpose,
+    center,
+    groupYaw,
+    validation: definition.validation,
+    members: definition.members.map((member) => resolvePolarMember(definition, member, center, groupYaw)),
+  });
+}
+
+export function resolveLawnSeatedSocialVignettes(axis: LawnAxis): ResolvedStaticSocialVignette[] {
+  return LAWN_SEATED_SOCIAL_VIGNETTES.map((definition) => {
+    if (definition.center.space !== "lawn-axis") throw new Error(`${definition.id}: expected Lawn-axis center`);
+    const center = axisPoint(axis, definition.center.t, definition.center.l);
+    const groupYaw = axisYaw(axis) + degreesToRadians(definition.orientation.yawOffsetDeg);
+    return resolveStaticSocialVignette(definition, center, groupYaw);
+  });
+}
+
+export function resolveStandingSocialVignette(definition: StandingSocialVignetteDefinition): ResolvedStaticSocialVignette {
+  if (definition.center.space !== "world") throw new Error(`${definition.id}: expected world center`);
+  return resolveStaticSocialVignette(
+    definition,
+    definition.center.position,
+    degreesToRadians(definition.orientation.yawOffsetDeg),
+  );
+}
 
 function headingToward(x: number, z: number, targetX: number, targetZ: number): number {
   return Math.atan2(targetX - x, targetZ - z);
@@ -302,9 +509,32 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
     lawnAmbientZone !== null &&
     lawnAmbientZone.maxT - lawnAmbientZone.minT > 250 &&
     lawnAmbientZone.maxL - lawnAmbientZone.minL > 45;
-  const socialClusters = SOCIAL_CLUSTER_DEFINITIONS.filter((cluster) =>
-    world.lines?.some((line) => line.id === cluster.supportPathId),
-  );
+  let lawnSeatedVignettesCache: ResolvedStaticSocialVignette[] | null = null;
+  let socialVignettesCache: ResolvedStaticSocialVignette[] | null = null;
+
+  function lawnSeatedVignettes(): ResolvedStaticSocialVignette[] {
+    // Resolve once at first static-spawn admission, never per frame. Until that
+    // point members have no independent coordinates: the vignette is the only
+    // authored compositional unit.
+    if (lawnSeatedVignettesCache) return lawnSeatedVignettesCache;
+    lawnSeatedVignettesCache =
+      lawnAmbientZone && composedLawnSlots
+        ? resolveLawnSeatedSocialVignettes(lawnAmbientZone.axis).filter((vignette) =>
+            vignette.validation.circulationClearanceM === LAWN_STATIC_PATH_CLEARANCE &&
+            lawnAmbientPointClear(lawnAmbientZone, vignette.center[0], vignette.center[1]) &&
+            vignette.members.every((member) => lawnAmbientPointClear(lawnAmbientZone, member.x, member.z)),
+          )
+        : [];
+    return lawnSeatedVignettesCache;
+  }
+
+  function socialVignettes(): ResolvedStaticSocialVignette[] {
+    if (socialVignettesCache) return socialVignettesCache;
+    socialVignettesCache = STANDING_SOCIAL_VIGNETTES.filter((vignette) =>
+      world.lines?.some((line) => line.id === vignette.supportPathId),
+    ).map((vignette) => resolveStandingSocialVignette(vignette));
+    return socialVignettesCache;
+  }
 
   const walkTargets: Vec2[] = [
     ...world.landmarks.map((l) => l.position),
@@ -706,24 +936,21 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
 
   function spawnSitters(ctx: NpcContext): void {
     if (lawnAmbientZone && composedLawnSlots) {
-      // Static Lawn life is a stable world composition. Admit each authored
-      // slot only while it is inside the existing spawn/cull bubble; because
-      // the bubble is substantially larger than the humanoid hide distance,
-      // ordinary walking never manufactures a visible pop-in. Slot identity
-      // also prevents the prior far-end cull/respawn churn within one Lawn visit.
+      // Static Lawn life is owned by whole vignettes, not by independently
+      // hand-placed people. Admit derived members only while their vignette is
+      // inside the existing spawn/cull bubble; slot identity still prevents the
+      // prior far-end cull/respawn churn within one Lawn visit.
       const occupiedSlots = new Set<string>();
       for (const npc of npcs) {
         if (npc.kind === "sitter" && npc.ambientSlotId !== undefined) occupiedSlots.add(npc.ambientSlotId);
       }
-      for (const [index, slot] of LAWN_SITTER_SLOTS.entries()) {
-        const slotId = `lawn-sitter-${index}`;
-        if (occupiedSlots.has(slotId)) continue;
-        const point = axisPoint(lawnAmbientZone.axis, slot.t, slot.l);
-        if (!nearPlayer(point, ctx, cullRadius - STATIC_AMBIENT_SPAWN_MARGIN)) continue;
-        const partner = LAWN_SITTER_SLOTS[index % 2 === 0 ? index + 1 : index - 1]!;
-        const partnerPoint = axisPoint(lawnAmbientZone.axis, partner.t, partner.l);
-        const npc = makeNpc("sitter", point[0], point[1], headingToward(point[0], point[1], partnerPoint[0], partnerPoint[1]), 0, "sitting");
-        npc.ambientSlotId = slotId;
+      for (const vignette of lawnSeatedVignettes()) {
+        if (!nearPlayer(vignette.center, ctx, cullRadius - STATIC_AMBIENT_SPAWN_MARGIN)) continue;
+        for (const member of vignette.members) {
+          if (occupiedSlots.has(member.slotId)) continue;
+          const npc = makeNpc("sitter", member.x, member.z, member.heading, 0, "sitting");
+          npc.ambientSlotId = member.slotId;
+        }
       }
       return;
     }
@@ -793,26 +1020,26 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
   }
 
   function spawnSingers(ctx: NpcContext): void {
-    if (socialClusters.length > 0) {
+    const standingVignettes = socialVignettes();
+    if (standingVignettes.length > 0) {
       const occupiedSlots = new Set<string>();
       for (const npc of npcs) {
         if (npc.kind === "singer" && npc.ambientSlotId !== undefined) occupiedSlots.add(npc.ambientSlotId);
       }
-      for (const cluster of socialClusters) {
-        if (!nearPlayer(cluster.center, ctx, cullRadius - STATIC_AMBIENT_SPAWN_MARGIN)) continue;
-        for (const [index, member] of cluster.members.entries()) {
-          const slotId = `${cluster.id}-${index}`;
-          if (occupiedSlots.has(slotId)) continue;
+      for (const vignette of standingVignettes) {
+        if (!nearPlayer(vignette.center, ctx, cullRadius - STATIC_AMBIENT_SPAWN_MARGIN)) continue;
+        for (const member of vignette.members) {
+          if (occupiedSlots.has(member.slotId)) continue;
           const npc = makeNpc(
             "singer",
-            member[0],
-            member[1],
-            headingToward(member[0], member[1], cluster.center[0], cluster.center[1]),
+            member.x,
+            member.z,
+            member.heading,
             0,
             "singing",
-            cluster.id,
+            vignette.id,
           );
-          npc.ambientSlotId = slotId;
+          npc.ambientSlotId = member.slotId;
         }
       }
       return;
